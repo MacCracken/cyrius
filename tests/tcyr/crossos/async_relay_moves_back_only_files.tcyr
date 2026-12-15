@@ -141,7 +141,7 @@ fn test_m4(): i64 {
 
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("agnos: SKIP — its relay has no would-block (no non-blocking fd): nothing is moved back");
-assert(1 == 1, "agnos: named SKIP");
+assert_skip("agnos: its relay has no would-block (no non-blocking fd), so nothing is moved back");
 #endif
 #ifndef CYRIUS_TARGET_AGNOS
 test_m1();

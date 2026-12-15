@@ -145,8 +145,13 @@ fn _ho_rows(dir, tag): i64 {
     file_write_all(b, "bbbb", 4);
     file_write_all(c, "cccccccc", 8);
     fd = file_open(b, O_WRONLY, 0);
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: 2b — its sys_rename keeps the peer's own arity (no 2-argument form)");
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     assert_eq(sys_rename(c, b), onto_held,
       _ho_join(tag, ": 2b sys_rename(c, b), b held for writing, is 0 (Windows answered -13)"));
+    #endif
     file_close(fd);
     var want2b = 8;
     if (wine == 1) { want2b = 4; }
@@ -187,7 +192,13 @@ fn _ho_rows(dir, tag): i64 {
     # 4b. sys_unlink (DeleteFileW, 87) of a file held open for writing.
     file_write_all(b, "bbbb", 4);
     fd = file_open(b, O_WRONLY, 0);
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: 4b — its sys_unlink keeps the peer's own arity (length-carrying)");
+    xunlink(b);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     assert_eq(sys_unlink(b), 0, _ho_join(tag, ": 4b sys_unlink(b), b held for writing, is 0 (Windows answered -13)"));
+    #endif
     file_close(fd);
     assert_eq(file_exists(b), 0, _ho_join(tag, ": 4b the name b is gone after the close"));
     xunlink(b); xunlink(c); xunlink(d);

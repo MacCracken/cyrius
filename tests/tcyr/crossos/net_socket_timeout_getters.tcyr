@@ -165,7 +165,7 @@ fn _gt_error_rows(): i64 {
         assert_eq(sock_get_send_timeout(cfd), _gt_ebadf(), "G7 a closed socket's send timeout: the same");
     }
     assert_eq(sock_get_recv_timeout(0 - 1), _gt_ebadf(), "G7 fd -1: -EBADF (Windows -WSAENOTSOCK)");
-    var path = "_net_timeout_getters_probe.bin";
+    var path = test_scratch("_net_timeout_getters_probe");
     xunlink(path);
     var ffd = file_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);
     assert(ffd >= 0, "G7 a scratch file");

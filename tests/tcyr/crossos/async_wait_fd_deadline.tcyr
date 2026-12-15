@@ -606,11 +606,11 @@ fn test_d12(): i64 {
 alloc_init();
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("agnos: SKIP — no reactor (reads block); the _ms parks are the no-op park");
-assert(1 == 1, "agnos: named SKIP");
+assert_skip("agnos: no reactor (reads block); the _ms parks are the no-op park");
 #endif
 #ifdef CYRIUS_TARGET_CX
 test_group("cx: SKIP — cxvm serves no epoll wait");
-assert(1 == 1, "cx: named SKIP");
+assert_skip("cx: cxvm serves no epoll wait");
 #endif
 #ifndef CYRIUS_TARGET_AGNOS
 #ifndef CYRIUS_TARGET_CX
