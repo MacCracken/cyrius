@@ -71,8 +71,8 @@ probe 'sock_set_send_timeout(lfd, 2, 0);
 var ct, cfd = sock_accept(lfd);
 syscall(999, 1, sys_write(cfd, "abc", 3));'
 trace send0
-check "the accepted send gives up (-1) after the listener's 2 s (9 clock reads), not 30 s" \
-    "-1 9" "$(mark 1) $(reads 0)"
+check "the accepted send gives up (-11, EAGAIN; -1 until 6.7.21's a23) after the listener's 2 s (9 clock reads), not 30 s" \
+    "-11 9" "$(mark 1) $(reads 0)"
 
 echo "axis 3 — a listener with no timeout leaves the accepted socket on the default:"
 probe 'var ct, cfd = sock_accept(lfd);

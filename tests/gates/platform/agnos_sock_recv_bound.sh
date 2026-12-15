@@ -109,7 +109,7 @@ check "sock_recv -1 (peer closed) still reads as EOF 0, at once" "0 1" "$(mark 1
 trace send3
 check "sys_write re-sends the remainder after short counts (3+3+3+1 = 10 in 4 calls)" "10 4" "$(mark 2) $(count2 48)"
 trace send0
-check "sys_write retries a 0 (no ACK progress) until the deadline, then -1 (nothing sent)" "-1" "$(mark 2)"
+check "sys_write retries a 0 (no ACK progress) until the deadline, then -11 (EAGAIN: nothing sent; -1 until 6.7.21's a23)" "-11" "$(mark 2)"
 check "  …and it did retry, not return on the first 0" "yes" "$([ "$(count2 48)" -gt 1 ] && echo yes || echo no)"
 
 echo ""

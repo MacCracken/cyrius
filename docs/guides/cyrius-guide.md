@@ -9556,7 +9556,8 @@ errno ONLY: the bytes read were consumed and an unknown prefix of them reached `
 (`sock_send_all`'s contract). A send timeout ends the relay with its errno on every
 target: on a blocking `wfd` the expiry of `SO_SNDTIMEO` (`sock_set_send_timeout`) is
 the answer — `-EAGAIN` on Linux and macOS (a blocking fd never would-block, so its
-`-EAGAIN` is the timeout's), `-WSAETIMEDOUT` (-10060) on Windows, -1 on agnos. It is
+`-EAGAIN` is the timeout's), `-WSAETIMEDOUT` (-10060) on Windows, `-EAGAIN` (-11) on agnos
+(6.7.21's a23: agnos's `sys_write` answered -1 there, a dead connection's answer). It is
 not cooperative: a source that cannot be moved back, into a full non-blocking `wfd`,
 blocks the thread and the runtime with it until the peer reads — bound it with a
 blocking socket and a send timeout. (6.7.21's D3 — 6.7.20 waited at every would-block,

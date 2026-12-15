@@ -695,9 +695,9 @@ fn _tn_can_poll(): i64 {
 #   Linux    read(2); send(fd, buf, n, MSG_NOSIGNAL) — write(2) for an fd that is not a socket
 #   macOS    read(2) / write(2), the socket set SO_NOSIGPIPE once per connection (_tn_nosigpipe)
 #   Windows  ws2_32 recv / send — ReadFile / WriteFile for a HANDLE that is not a socket
-#   agnos    read / write: the peer routes a tagged socket fd to sock_recv#49 / sock_send#48 (the
-#            write through _agnos_sock_write, sys_write's route with its send timeout's -11 kept,
-#            6.7.21), and agnos raises no signal for a dead connection (#48 answers -1)
+#   agnos    read / write: the peer routes a tagged socket fd to sock_recv#49 / sock_send#48 (an
+#            expired send timeout answers -11, 6.7.21's a23), and agnos raises no signal for a dead
+#            connection (#48 answers -1)
 # Each returns the byte count, 0 (read: end of stream), or a negative error: -errno, or on
 # Windows -WSAGetLastError (_tn_eagain and _tn_is_notsock read those).
 # ⛔ 6.6.14 — WHY. (a) The leaves were sys_read / sys_write on every target, and on Windows those
@@ -788,11 +788,6 @@ fn _tn_os_write(fd, buf, n): i64 {
     if (s == 0 - 88) { return sys_write(fd, buf, n); }   # ENOTSOCK: a pipe / file fd
     return s;
     #endif
-    #ifdef CYRIUS_TARGET_AGNOS
-    # A tagged socket: sys_write's route, its -11 kept (the send timeout passed with nothing sent;
-    # sys_write folds it into the dead conn's -1), so _tn_sock_timed_out can tell the two. 6.7.21
-    if (_agnos_is_sock_fd(fd) == 1) { return _agnos_sock_write(fd, buf, n); }
-    #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_LINUX
     return sys_write(fd, buf, n);                    # macOS (SO_NOSIGPIPE: _tn_nosigpipe), agnos
@@ -857,7 +852,7 @@ fn _tn_eintr(e): i64 {
 #            counts as the timeout. A non-blocking socket answers WSAEWOULDBLOCK (10035), which
 #            stays a failure.
 #   agnos    -11 on a tagged socket: the syscall peer's per-socket deadline expired with nothing
-#            read or sent (sock_recv's poll, _agnos_sock_write's send loop); a closed or dead conn
+#            read or sent (sock_recv's poll, sys_write's send loop); a closed or dead conn
 #            answers 0 or -1.
 # A custom transport's results are its own: its callers never ask this.
 # ⛔ 6.7.21 — WHY. Both were TLS_ERR_IO, the dead-socket answer, so a caller that armed a socket
