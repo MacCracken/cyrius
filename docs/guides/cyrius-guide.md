@@ -10720,8 +10720,9 @@ Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own f
 aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter); any `=0` names no
 format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
 (it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
-its per-target compiles; a knob exported in the shell now stops a direct run or a `cyrius build`
-on ARM with the line — unset it.
+its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
+ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
+environment, knobs included) with the line — unset it.
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
