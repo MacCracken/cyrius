@@ -10587,8 +10587,8 @@ image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
 the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
 Linux ELF and defines `CYRIUS_TARGET_LINUX`, and with `CYRIUS_MACHO=1` an x86_64 Mach-O with
 `CYRIUS_TARGET_MACOS` — the image `cycc` writes for that target, byte for byte (6.7.21; through
-6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's Windows arms —
-`getenv` answered unset, an `object;` named no `_args_sp0` — and its Mach-O faulted).
+6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's Windows arms,
+where `getenv` answered unset, and its Mach-O faulted).
 ⚠ Before v6.6.6 the cx driver predefined none of them, so every
 per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
 not compile for cx at all).
