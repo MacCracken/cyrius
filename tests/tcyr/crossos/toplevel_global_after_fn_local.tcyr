@@ -1,14 +1,15 @@
 # toplevel_global_after_fn_local.tcyr — 6.7.21: a TOP-LEVEL statement reads the GLOBAL it names, never a parameter or
 # local of the fn defined just before it. The fn epilogue left the local count set (it cleared only the in-fn flag), so
 # a lookup at top level still found the last fn's parameters and locals, and every top-level reader not guarded on the
-# in-fn flag took the global for that stale frame slot. Measured through 6.7.20 on x86_64, aarch64, cx and PE (since
-# 6.7.9 for the generic rows): a generic call bound T from the stale local — `fn other(x)` last, `var x: f64 = 1.5;`,
-# `bits(x)` ran the i64 instance, an f32 global sizeof(T) 8, an i64 global under a stale `x: f64` the f64 instance,
-# `&x` / `*S` / `**S` / a struct value through `p: *T` / `q: T` / `p: **T` sizeof 8 where the struct is 24 — and a
-# compound assignment (`x += 2`, `x *= 3`, `x <<= 2`, a `for` step, a `while` body) loaded the global from a frame slot
-# top level does not have: SIGSEGV on x86_64 / aarch64, exit 5 on PE, a wrong value on cx; under a stale struct or
-# vector local it was refused as a struct / vector compound assignment. Each row below defines its own `*_other` fn
-# right before its top-level statements, so the stale names are exactly the ones the row reads.
+# in-fn flag took the global for that stale frame slot. Measured through 6.7.20 on x86_64, aarch64, cx and PE and on the
+# four hardware hosts (since 6.7.9 for the generic rows): a generic call bound T from the stale local — `fn other(x)`
+# last, `var x: f64 = 1.5;`, `bits(x)` ran the i64 instance, an f32 global sizeof(T) 8, an i64 global under a stale
+# `x: f64` the f64 instance, `&x` / `*S` / `**S` / a struct value through `p: *T` / `q: T` / `p: **T` sizeof 8 where the
+# struct is 24 — and a compound assignment (`x += 2`, `x *= 3`, `x <<= 2`, a `for` step, a `while` body) loaded the
+# global from a frame slot top level does not have: SIGSEGV on x86_64 / aarch64 (Linux) and macOS x86_64, 0xC0000005 on
+# Windows (exit 5 under wine), a wrong value on cx and macOS arm64; under a stale struct or vector local it was refused
+# as a struct / vector compound assignment. Each row below defines its own `*_other` fn right before its top-level
+# statements, so the stale names are exactly the ones the row reads.
 #
 # Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/generic_toplevel_stale_local.sh, on the four
 # hardware hosts by the release gate's cross-OS leg. CHANGELOG [6.7.21]

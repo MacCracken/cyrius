@@ -7,24 +7,26 @@
 # flag (in their own fn or their caller) were right, the nine reachable at top level without one read the stale slot —
 # the generic inference's six (`_infer_conc_at`, `_ic_ascalar`, `_gsc_name`, `_gsc_addr_of`, `_ic_pp_name`,
 # `_ic_pp_addr`), `_asg_compound_load`, `_try_vec_direct` and `_spv_local`. Measured through 6.7.20 on x86_64, aarch64,
-# cx and PE: a generic call bound T from the stale local (since 6.7.9 — `fn other(x)` last and `var x: f64 = 1.5;` ran
-# `bits(x)`'s i64 instance; the reverse, `&x` / `*S` / `**S` / a struct value through `p: *T` / `q: T` / `p: **T`, all
-# at sizeof 8), a compound assignment loaded the global from a frame slot (SIGSEGV on x86_64 / aarch64, exit 5 on PE, a
-# wrong value on cx; under a stale struct / vector local a false struct / vector refusal), a SIMD intrinsic ran its
-# direct xmm path on frame slots (SIGSEGV) and a value-form vector argument passed a frame slot's address (SIGSEGV;
-# cx compiled it) where the same program with the names apart is refused. Now the epilogue resets the local count
-# with the flag: no local outlives its fn (a fn emitted inside another — a generic instance, the async constructor — is
-# put back by `_fnst_restore`). The compiler's own top level and the whole corpus compile byte-identical (no corpus file
-# reached a stale local: an instrumented FINDLOCAL saw none). Spec: the 6.7.21 docs pass's f32gen#10 (no issue file; a
-# miscompile of valid cyrius, no decision).
+# cx and PE (under wine): a generic call bound T from the stale local (since 6.7.9 — `fn other(x)` last and
+# `var x: f64 = 1.5;` ran `bits(x)`'s i64 instance; the reverse, `&x` / `*S` / `**S` / a struct value through `p: *T` /
+# `q: T` / `p: **T`, all at sizeof 8), a compound assignment loaded the global from a frame slot (SIGSEGV on x86_64 /
+# aarch64, exit 5 on PE, a wrong value on cx; under a stale struct / vector local a false struct / vector refusal), a
+# SIMD intrinsic ran its direct xmm path on frame slots (x86_64 and PE only: SIGSEGV / exit 5; aarch64 and cx refused
+# it) and a value-form vector argument passed a frame slot's address (SIGSEGV on x86_64 / aarch64, exit 5 on PE; cx
+# compiled it and ran it) where the same program with the names apart is refused. Now the epilogue resets the local
+# count with the flag: no local outlives its fn (a fn emitted inside another — a generic instance, the async constructor
+# — is put back by `_fnst_restore`). The compiler's own top level and the whole corpus compile byte-identical (no corpus
+# file reached a stale local: an instrumented FINDLOCAL saw none). Spec: the 6.7.21 docs pass's f32gen#10 (no issue
+# file; a miscompile of valid cyrius, no decision).
 #
 #   R  the spec's repros verbatim (b1 – b4, c1 – c10, s1 / s2, e1 – e3) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
 #      cx (cxvm) and PE (wine): each exits with its "should" value (b1 1 / b3 4 / c3 4 / c5 8 / c6 4 / c9 1 / s1 24
 #      were 2 / 8 / 8 / 4 / 8 / 2 / 8); the renamed and in-fn controls unchanged
 #   F  compile only, every leg: a SIMD intrinsic at top level under stale f64v2 locals named like its operands is
-#      refused "SIMD intrinsics must be called inside a function" (x86_64 compiled it: SIGSEGV), and `lanes(w)` with
-#      `w` a global array under a stale `w: f64v2` local is the value-form vector refusal (x86_64 / aarch64 compiled
-#      it: SIGSEGV; cx compiled it) — each the message the same program with the names apart gets
+#      refused "SIMD intrinsics must be called inside a function" (x86_64 and PE compiled it: SIGSEGV / exit 5 under
+#      wine; aarch64 and cx refused it already), and `lanes(w)` with `w` a global array under a stale `w: f64v2` local
+#      is the value-form vector refusal (x86_64 / aarch64 compiled it: SIGSEGV; PE compiled it: exit 5 under wine; cx
+#      compiled it and ran it: exit 7) — each the message the same program with the names apart gets
 #   T  tests/tcyr/crossos/toplevel_global_after_fn_local.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file
 #      (one row per `assert_eq(` call), warning-free on x86_64; the release gate's cross-OS leg runs it on ecb / ach /
