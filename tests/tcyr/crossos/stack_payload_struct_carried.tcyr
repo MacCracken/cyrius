@@ -165,6 +165,10 @@ fn g_boxed(): i64 {
     var b3 = bx_field(26, 56);
     assert_eq(load64(b3 + 8), 56, "boxed B2(s.b, ..): the field");
     assert_eq(load64(b3 + 16), 26, "boxed B2(.., s.a): the field");
+    var b4 = Bv(str_from("abc"));
+    assert_eq(str_len(load64(b4 + 8)), 3, "boxed Bv: a Str payload is its handle");
+    var b5 = B2(26 | (56 << 32), 0);
+    assert_eq(load64(b5 + 8) >> 32, 56, "boxed B2: z | (a << 32) packed");
     return 0;
 }
 

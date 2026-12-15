@@ -37,7 +37,7 @@
 #           the heap record stored one word — an 8-byte record's bytes, a 16 / 24-byte one's first field — and
 #           `var p: S16 = load64(b + 8);` read that word as the address (the staged repro: rc 0, exit 139). Refused
 #           with D6's words: B0 the repro verbatim, every size x every source, every spelling; BK what carries a record
-#           (a handle, a `*T`, packed bytes, a field) compiles and runs; X B0 on every cross leg.
+#           (a handle, a `*T`, a `Str`, packed bytes, a field) compiles and runs; X B0 on every cross leg.
 #
 # MUTATION LEDGER (2026-12-14; the tree with the one change, its 2-stage cycc, this gate run with CYCC=; M1-M4 measured
 # before S19 and axis 5 were rows — they are M5's and M6 / M7's):
@@ -54,7 +54,7 @@
 #   M7 the constructor's fn flag 4194304 not set           -> RED 13: V1-V8, X V1 on every leg
 #   M8 CYCC= the tree before a19 (fd8006cd1: `_ssc_vpay`   -> RED 36: B0, BL/BP/BF/BC/BD x 4 sizes, BS1-BS12 (BS11b
 #      for a `: stack` constructor only)                       too), X B0 on the macho_x86 and pe legs; BK green
-#   real tree                                              -> GREEN 125
+#   real tree                                              -> GREEN 126
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -364,6 +364,16 @@ fn m(): i64 {
 }
 sys_exit_group(m());
 ' 56
+accept "BK2 a Str, z | (a << 32) packed: read back" "$H$BX"'fn m(): i64 {
+    var s: Str = str_from("abc");
+    var b1 = Bv(s);
+    var b2 = B2(26 | (56 << 32), 0);
+    if (str_len(load64(b1 + 8)) != 3) { return 1; }
+    if ((load64(b2 + 8) >> 32) != 56) { return 2; }
+    return 56;
+}
+sys_exit_group(m());
+' 56
 
 # ── the cross legs: the frontend refusal is every backend's (each compiler built from this tree; Mach-O x86_64 is
 #    CYRIUS_MACHO=1 on this compiler, Mach-O arm64 CYRIUS_MACHO_ARM=1 on the aarch64 one, PE CYRIUS_TARGET_WIN=1) ──
@@ -399,10 +409,10 @@ if build cx main_cx; then CC="$D/cc_cx"; leg cx; CC=$CC0; fi
 CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; leg pe; unset CYRIUS_TARGET_WIN
 
 echo "stack_payload_struct_refused: $pass passed, $fail failed ($nrows rows)"
-# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + (1 + 20 + 13 + 1, axis 6) + 5 legs x 6 = 125. A lost block (a loop dropped, a
+# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + (1 + 20 + 13 + 2, axis 6) + 5 legs x 6 = 126. A lost block (a loop dropped, a
 # leg skipped) is RED, not a shorter green.
-if [ "$nrows" -lt 125 ]; then
-    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 125"; exit 1
+if [ "$nrows" -lt 126 ]; then
+    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 126"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
