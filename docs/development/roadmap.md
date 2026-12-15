@@ -113,7 +113,8 @@ name the phase. Measured at the 6.7.20 open (the inventories in `~/.cache/c6/672
 
 *Stdlib pass* — refactor and optimize the non-folded stdlib (95 `lib/*.cyr` + 7 `lib/unicode/*.cyr`; the 12 folds are
 their own repos) so it does not slow programs or the build. Every phase keeps results identical on the differential
-corpus, `docs/api-surface.snapshot` unchanged and the removed-symbol census at 0; timings are interleaved A/B, min of ≥ 5,
+corpus, `docs/api-surface.snapshot` changed only by the absorbed issues' asked APIs (P2a: those plus `fl_allocator`, the
+freeing Allocator its acceptance names) and the removed-symbol census at 0; timings are interleaved A/B, min of ≥ 5,
 load stated.
 
 | Phase | Release | Scope | Acceptance | Absorbs |
@@ -132,7 +133,7 @@ open). None of it changes what compiles or what a program does.
 
 | Phase | Release | Scope | Acceptance |
 |---|---|---|---|
-| A. A skip is a SKIP | 6.7.21 | `assert_skip` in `lib/assert.cyr`; every `.tcyr` grader in one bite (`cyrius test`, programs/checks, ci.yml, the cross-OS runner, cass's `.bat`); the 74 tautological sites; `CORPUS_FLOOR` (503) raised to the count | a ratchet gate at 0 tautological sites; the four-host union shows every `.tcyr` with ≥ 1 real assertion; a mutant reader that drops the skip field goes red |
+| A. A skip is a SKIP | ✅ 6.7.21 | `assert_skip` in `lib/assert.cyr`; every `.tcyr` grader in one bite (`cyrius test`, programs/checks, ci.yml, the cross-OS runner, the cass leg's inline cmd line (scripts/cross-os-selfhost.sh)); the 72 tautological sites in 49 files (75 with the two self-comparisons and the init template the ratchet met); `CORPUS_FLOOR` (503) raised to the count | a ratchet gate at 0 tautological sites; the four-host union shows every `.tcyr` with ≥ 1 real assertion; a mutant reader that drops the skip field goes red |
 | B. No gate passes on a do-nothing compiler | 6.7.21 | the 10 vacuous gates; a stub-compiler sweep gate | 0 gates green under either stub outside a reasoned allowlist; the sweep's own mutant goes red |
 | C. Kill the surviving mutants | 6.7.21 (rows), 6.7.22 (driver) | rows for the 7 survivors (overflow, slice, str); a mutation driver written in cyrius and a score-floor gate (slice, overflow, str, the network parsers' bounds) | 13 / 13 sample mutants killed, each by a named row; a new survivor is RED |
 | D. Every gate's mutation proof re-runs | 6.7.22 | the 150 gates that ignore `$CYCC`; the 118 with no proof | `CYCC_CEIL` = 0; 0 gates without a re-runnable mutant; the prose-only ledger count recorded and ratcheted |
