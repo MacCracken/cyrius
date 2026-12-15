@@ -816,13 +816,25 @@ case "$HOST" in
       && grep -qxF "error: --win is not available from the macOS CLI: cycc emits Mach-O only (build PE images on x86_64 Linux or Windows)" _win.log \
       && test ! -e _winp/w.exe' \
       || { echo "WIN_FAIL: ecb — cyrius build --win was not refused by name, or wrote w.exe (~/$RD/_win.log)"; exit 1; }
-    # 6.7.21 (a42) — a format knob this compiler's cross twin `CYRIUS_MACHO_ARM=1 cycc_aarch64` reads none
-    # of (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) leaves its image as the twin leaves its own: the
-    # plain arm64 Mach-O, rc 0, the plain stderr (the x86_64 macOS compiler refuses them, as `CYRIUS_MACHO=1
-    # cycc` does: the ach leg). fork_flag_parity.sh's machoknobs row holds the source. CHANGELOG [6.7.21]
-    ssh $SSHO ecb "cd ~/$RD && "'CYRIUS_MACHO_ARM=1 ./r1r < _ec.cyr > _fk0 2> _fk0.err \
-      && for e in CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1; do env CYRIUS_MACHO_ARM=1 $e ./r1r < _ec.cyr > _fk1 2> _fk1.err && cmp -s _fk0 _fk1 && cmp -s _fk0.err _fk1.err || exit 1; done' \
-      || { echo "FMT_FAIL: ecb — a format knob CYRIUS_MACHO_ARM=1 cycc_aarch64 ignores changed the native compiler's image or stderr, or failed it (~/$RD/_fk0*, _fk1*)"; exit 1; }
+    # 6.7.21 (a43) — the x86-only output-format knobs (CYRIUS_TARGET_WIN / _EFI: a PE, CYRIUS_MACHO: an x86_64
+    # Mach-O, CYRIUS_TARGET_AGNOS), which this compiler's cross twin `CYRIUS_MACHO_ARM=1 cycc_aarch64` refuses (no
+    # emitter for them on the aarch64 backend), are refused here too, before the compile: rc 1, no output, stderr
+    # exactly one line naming the first knob set (EFI over WIN, then MACHO, then AGNOS) and this compiler. Through
+    # 6.7.20 both wrote the plain arm64 Mach-O, rc 0. Its own selector beside one changes nothing; `=0` names no
+    # format: the plain image; under a knob `--emit-js` and `--version` still answer (the TS modes and the argv
+    # scan run before the refusal). fork_flag_parity.sh's a64fmt rows hold the source and the twin; only this
+    # host runs the compiler. CHANGELOG [6.7.21]
+    ssh $SSHO ecb "cd ~/$RD && "'_fk() { _f=0; env "$@" ./r1r < _ec.cyr > _fk.out 2> _fk.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(cat _fk.err)" = "error: $K requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux." ]; } \
+      && K=CYRIUS_TARGET_WIN=1 && _fk CYRIUS_TARGET_WIN=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 && _fk CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1 \
+      && K=CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
+      && K=CYRIUS_MACHO=1 && _fk CYRIUS_MACHO=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_MACHO=1 && _fk CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 \
+      && K=CYRIUS_TARGET_AGNOS=1 && _fk CYRIUS_TARGET_AGNOS=1 \
+      && printf "let x: number = 1;\n" > _fk.ts \
+      && CYRIUS_TARGET_WIN=1 ./r1r --emit-js _fk.ts > _fkj 2> _fk.err && grep -qx "let x = 1;" _fkj \
+      && CYRIUS_TARGET_WIN=1 ./r1r --version > _fkv 2> _fk.err && grep -q "^cycc" _fkv \
+      && CYRIUS_MACHO_ARM=1 ./r1r < _ec.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
+      && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 ./r1r < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
+      || { echo "FMT_FAIL: ecb — an x86-only format knob was not refused before the compile by the arm64 macOS compiler (rc 1, no output, only its line), or under CYRIUS_TARGET_WIN=1 its --emit-js / --version did not answer, or the knobs at =0 changed its image (~/$RD/_fk.err, _fk.out, _fkj, _fkv, _fk0, _fk1)"; exit 1; }
     # 6.6.20 — the macOS argv scan honours --syntax-only (_ARGV_FLAG_ONE bit 8). `cyrius lint`
     # passes it on every POSIX host; this driver never read it, so lint refused a file whose only
     # fault was a name defined in another file. Only this host can run the arm64 scan.
@@ -1071,6 +1083,27 @@ case "$HOST" in
       && printf "var x = 1;\n" > _k.cyr && CYRIUS_KERNEL=1 ./n1 < _k.cyr > _k1 && CYRIUS_KERNEL=1 ./r1 < _k.cyr > _k2 \
       && cmp -s _k1 _k2 && [ "$(od -An -j24 -N8 -tx8 _k1 | tr -d " \n")" = 0000000040000078 ]' \
       || { echo "FLAG_FAIL: pi — the native compiler mishandled --syntax-only / --pie / CYRIUS_PIE / CYRIUS_MACHO_ARM / CYRIUS_KERNEL (~/$RD/_so.err, _pie1, _pie2, _mo.err, _k1)"; exit 1; }
+    # 6.7.21 (a43) — the x86-only output-format knobs (CYRIUS_TARGET_WIN / _EFI: a PE, CYRIUS_MACHO: an x86_64
+    # Mach-O, CYRIUS_TARGET_AGNOS) on both ARM compilers: refused before the compile, rc 1, no output, stderr
+    # exactly one line naming the first knob set (EFI over WIN, then MACHO, then AGNOS) and the compiler — the
+    # native one (n1) itself, r1 (main_aarch64.cyr) cycc_aarch64's line; n1 refuses CYRIUS_MACHO_ARM=1 first, as
+    # cycc does. Through 6.7.20 each wrote its plain aarch64 ELF, rc 0. The four at `=0` name no format: the plain
+    # image. fork_flag_parity.sh's a64fmt rows (qemu) hold the same; this is the hardware. CHANGELOG [6.7.21]
+    ssh $SSHO pi "cd ~/$RD && "'printf "fn main(): i64 { return 42; }\n" > _fm.cyr \
+      && _fk() { _c=$1; shift; _f=0; env "$@" $_c < _fm.cyr > _fk.out 2> _fk.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(cat _fk.err)" = "$W" ]; } \
+      && for c in ./n1 ./r1; do \
+           if [ $c = ./n1 ]; then T=" requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux."; \
+           else T=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64."; fi; \
+           W="error: CYRIUS_TARGET_WIN=1$T" && _fk $c CYRIUS_TARGET_WIN=1 && _fk $c CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1 \
+           && W="error: CYRIUS_TARGET_EFI=1$T" && _fk $c CYRIUS_TARGET_EFI=1 && _fk $c CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
+           && W="error: CYRIUS_MACHO=1$T" && _fk $c CYRIUS_MACHO=1 && _fk $c CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 \
+           && W="error: CYRIUS_TARGET_AGNOS=1$T" && _fk $c CYRIUS_TARGET_AGNOS=1 \
+           && $c < _fm.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
+           && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 $c < _fm.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1 || exit 1; \
+         done \
+      && W="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)" \
+      && _fk ./n1 CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1' \
+      || { echo "FMT_FAIL: pi — an x86-only format knob was not refused before the compile by the native compiler n1 or by r1 (rc 1, no output, only its line), or the knobs at =0 changed the image (~/$RD/_fk.err, _fk.out, _fk0, _fk1)"; exit 1; }
     # 6.7.15 (D38) — the TypeScript front end on both ARM compilers (n1, the native fork; r1,
     # main_aarch64.cyr): --parse-ts exits 0 on a clean .ts and 1 on a bad one, and `--emit-js
     # <file>` writes x86_64 Linux's bytes. Until 6.7.15 every compiler but x86_64 Linux's skipped
