@@ -4881,13 +4881,15 @@ derived struct also gets `T_to_json_a(a, p, sb)`: the same bytes, every append t
 (the builder grows through the Allocator `a`), a nested derived struct's or enum's field through that
 type's own `_to_json_a`; it returns -1 when any append was refused and 0 otherwise, and never exits.
 After a -1 the builder holds an unfinished document: discard it. A field whose type's writer is
-hand-written (no `#derive` above wrote a `_to_json_a` for it) is written through that `<type>_to_json`
-in both writers, a negative answer from it counted as -1; it can still end the process itself. A
-program that already defines a fn named `T_to_json_a` for a derived struct `T` (or `E_to_json_a` for a
-derived enum `E`) now meets the derive's: one taking 3 parameters gets the duplicate-fn warning and
-replaces the derive's writer — the last definition wins, and a nested struct's `_to_json_a` then calls
-the user's fn — while one taking any other number of parameters stops the build (`duplicate fn
-'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes 3`). Rename it.
+hand-written (no `#derive` wrote a `_to_json_a` for it: a struct no `#derive` above registered, or a
+type no derive registers — an enum `#derive`d anywhere in the unit has its own, 6.7.21's a41) is
+written through that `<type>_to_json` in both writers, a negative answer from it counted as -1; it can
+still end the process itself. A program that already defines a fn named `T_to_json_a` for a derived
+struct `T` (or `E_to_json_a` for a derived enum `E`) now meets the derive's: one taking 3 parameters
+gets the duplicate-fn warning and replaces the derive's writer — the last definition wins, and a nested
+struct's `_to_json_a` then calls the user's fn — while one taking any other number of parameters stops
+the build (`duplicate fn 'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes
+3`). Rename it.
 
 ```cyrius
 include "lib/bayan.cyr"

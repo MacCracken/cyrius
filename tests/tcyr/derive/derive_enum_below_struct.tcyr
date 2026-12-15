@@ -9,8 +9,10 @@
 # `#ifdef`'d-out arm is not: the conditionals decide first (U below). The include shapes are
 # tests/tcyr/derive/derive_across_includes.tcyr's.
 #
-# Mutation that reddens this file: drop the `_pp_dfwd_add` call from pass.cyr's `_pp_derive_line` (the names are never
-# recorded) — the build is refused again (the reachable undefined `F_from_json`).
+# Mutations that redden this file: drop the `_pp_dfwd_add` call from pass.cyr's `_pp_derive_line` (the names are never
+# recorded) — the build is refused again (the reachable undefined `F_from_json`); serialize.cyr's PP_DSER_OWN /
+# PP_DSER_OWNEND taking `own` from a registration only (an enum derived below written through the hand-written path in
+# `Te_to_json_a`) — the refused-grow row RED (0, not -1).
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -25,6 +27,11 @@ include "lib/assert.cyr"
 # An enum field (three variants), a one-variant enum field, a Vec of the enum: both enums derived below.
 #derive(Serialize)
 struct T { f: F; o: One; fs: Vec<F>; n; }
+
+# One enum field, for the `_a` writer's refused-grow row: the derive wrote F's `F_to_json_a`, so `Te_to_json_a` calls
+# it (an enum derived anywhere in the unit has its own; a hand-written writer's path is `F_to_json`, the plain verbs).
+#derive(Serialize)
+struct Te { v: F; }
 
 # A struct derived above the enum its field names, nested and as a Vec element of a struct derived above it too.
 #derive(Serialize)
@@ -131,6 +138,48 @@ fn t_written_a(): i64 {
     if (rc != 0) { return 0 - 1; }
     return str_eq_cstr(str_builder_build(sb), "{\"f\":\"FB\",\"o\":null,\"fs\":[],\"n\":1}");
 }
+# An allocator that refuses its k-th request only (the rest from the heap), as crossos/derive_writer_refused.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc(size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    var m = osz;
+    if (nsz < m) { m = nsz; }
+    memcpy(np, old, m);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# A builder holding 59 bytes of `x`: `{"v":` fills it to 64, so a variant's name needs the first grow.
+fn sb_59(): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 59) { str_builder_putc(sb, 120); i = i + 1; }
+    return sb;
+}
+# `Te_to_json_a` past `sb_59`, the name's grow refused alone: `F_to_json_a` grows through `a` and answers -1; a
+# hand-written writer's `F_to_json` would grow through the heap, and the result would be 0. `a_ok` 1: nothing refused,
+# 1 when the bytes are the plain writer's.
+fn te_written_a(a_ok): i64 {
+    var te: Te;
+    te.v = FB;
+    var sb = sb_59();
+    if (a_ok == 0) { return Te_to_json_a(once_allocator(1), &te, sb); }
+    if (Te_to_json_a(default_alloc(), &te, sb) != 0) { return 0 - 2; }
+    var s0 = sb_59();
+    Te_to_json(&te, s0);
+    return str_eq(str_builder_build(sb), str_builder_build(s0));
+}
 fn ac_rows(): i64 {
     var ac: Ac;
     Ac_set_f(&ac, FB);
@@ -162,6 +211,8 @@ test_group("an enum field, a one-variant enum field and a Vec of the enum, all d
 assert_eq(sizeof(T), 32, "sizeof(T) — each enum field is its 8-byte value");
 assert_eq(t_written(), 1, "T written by name (6.7.20: \"f\":null, \"o\":null)");
 assert_eq(t_written_a(), 1, "T_to_json_a by name; a value that is no variant is null");
+assert_eq(te_written_a(1), 1, "Te_to_json_a past a 59-byte fill: the name, nothing refused");
+assert_eq(te_written_a(0), 0 - 1, "Te_to_json_a: the name's grow refused through `a` is -1 (the enum's own F_to_json_a)");
 var tdoc = "{\"f\":\"FB\",\"o\":\"ONLY\",\"fs\":[\"FA\",\"FC\",\"FX\",7,\"FB\"],\"n\":3}";
 var tq = T_from_json_str(tdoc);
 var tw = T_from_json(bayan_json_parse(str_from(tdoc)));
