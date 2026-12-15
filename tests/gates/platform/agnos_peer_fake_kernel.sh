@@ -76,6 +76,10 @@
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
 # no agnos return) -> its first syscall is `sc 7 -100 …` (Linux openat's shape sent to agnos
 # open), no version is written and stdin is compiled; `--syntax-only` is ignored (C3, C4 FAIL).
+# C11 (6.7.21's a44): the agnos cycc_cx refuses the output knobs from its OWN environment and argv (the
+# CYRIUS_TARGET_AGNOS=1 that built it is the host cycc's): exit 1, the one line, before its arena. Mutant
+# measured: main_cx.cyr's `_cx_output_knob_refused` call deleted (the 6.7.20 shape) -> each run exit 0,
+# seven mmap#27, a 104 B .cyx (C11 FAIL). fork_flag_parity.sh's cxfmt rows hold the Linux and PE builds.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -846,6 +850,27 @@ if [ "$cxok" = 1 ]; then
     check "C8 a drifted cyrius.cyml pin on agnos: warned (exit 0); CYRIUS_STRICT_PIN=1 -> exit 1 naming it; CYRIUS_NO_WARN_PIN_DRIFT=1 -> silent" \
         "warning: cyrius.cyml pins 0.0.1 but cycc is $pdv / exit 0 | error: cyrius.cyml pins 0.0.1 but cycc is $pdv / exit 1 | 0 / exit 0" \
         "$(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8.log" | grep -o "^warning: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8.log") | $(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8s.log" | grep -o "^error: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8s.log") | $(grep -c 'pins 0.0.1' "$T/c8n.log" || true) / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8n.log")"
+    # C11 (6.7.21's a44): the output knobs are read from the RUNNING compiler's environment — CYRIUS_TARGET_AGNOS=1
+    # chose how this cycc_cx was built (the host cycc's), and the built one, run with it, refuses it as every cx
+    # build does: exit 1, the one line on fd 2, no .cyx on fd 3, before the arena (no mmap#27). `=0` names nothing:
+    # the Linux cycc_cx's .cyx. It read none of them and wrote its plain .cyx, exit 0.
+    c11=""
+    for kv in CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1 CYRIUS_MACHO_ARM=1 CYRIUS_PIE=1 CYRIUS_KERNEL=1 --pie; do
+        case $kv in
+            --pie) env -i "$T/sct" "$T/cxag" cli --pie < "$T/c7.cyr" > "$T/c11.log" 3> "$T/c11.cyx" 2>&1 || true ;;
+            *) env -i "$kv" "$T/sct" "$T/cxag" cli < "$T/c7.cyr" > "$T/c11.log" 3> "$T/c11.cyx" 2>&1 || true ;;
+        esac
+        c11="$c11$(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c11.log") $(awk '$1 == "sc" && $2 == 27 { c++ } END { print c + 0 }' "$T/c11.log")#27 $(wc -c < "$T/c11.cyx" | tr -d ' ')B $(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c11.log" | tr '\n' '|')"
+    done
+    cxt=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx."
+    cxp=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one"
+    check "C11 the agnos cycc_cx refuses CYRIUS_TARGET_AGNOS=1 / _WIN=1 / CYRIUS_MACHO_ARM=1 / CYRIUS_PIE=1 / CYRIUS_KERNEL=1 / --pie from its own environment and argv (6.7.21's a44): exit 1, no mmap#27, no .cyx, the line" \
+        "exit 1 0#27 0B error: CYRIUS_TARGET_AGNOS=1$cxt|exit 1 0#27 0B error: CYRIUS_TARGET_WIN=1$cxt|exit 1 0#27 0B error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.|exit 1 0#27 0B error: the cx bytecode output and CYRIUS_PIE=1$cxp|exit 1 0#27 0B error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)|exit 1 0#27 0B error: the cx bytecode output and --pie$cxp|" \
+        "$c11"
+    env -i CYRIUS_TARGET_AGNOS=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 "$T/sct" "$T/cxag" cli < "$T/c7.cyr" > "$T/c11z.log" 3> "$T/c11z.cyx" 2>&1 || true
+    same=no; [ -s "$T/c11z.cyx" ] && cmp -s "$T/c11z.cyx" "$T/c1l.cyx" && same=yes
+    check "C11 the knobs =0 name nothing: exit 0, the Linux cycc_cx's .cyx" "exit 0 | yes" \
+        "$(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c11z.log") | $same"
 fi
 # ── axis 14, C7 — src/main.cyr built for agnos: the native agnos cycc (6.7.20) ──────────────────
 # issues/archived/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md. Its arena was brk — agnos's 12 is
