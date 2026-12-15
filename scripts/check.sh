@@ -2280,6 +2280,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/lsp_indexes_every_decl_spelling.sh"
 # definition past the cut answered null) and refuses a document over 64 MiB by name.
 _chk_gate "$ROOT/tests/gates/toolchain/lsp_reads_whole_document.sh"
 
+# 6.7.22 — cyrius-lsp colors every word the compiler reserves: the statement keywords IS_KEYWORD_TOK
+# reserves (spelled by TOKNAME) and five keyword-like builtins, driven through semanticTokens/full.
+# The hand list had lacked switch / case / mod / pub / public / use / asm / private / object / async /
+# await; the required set is derived from the compiler, so the list cannot drift again.
+_chk_gate "$ROOT/tests/gates/toolchain/lsp_keywords_cover_the_reserved_set.sh"
+
 # 6.7.12 — cyrius-lsp publishes each diagnostic at cycc's column (the column out of the message),
 # on the URI of the file it names (an included file's error is not pinned to the open file's
 # line), clears a file a recompile no longer names, compiles every cyrius extension, and in a

@@ -3669,9 +3669,18 @@ fn _lsp_is_keyword(buf, off, len, total): i64 {
         if (memeq(buf + off, "var", 3) == 1) { return 1; }
         if (memeq(buf + off, "for", 3) == 1) { return 1; }
         if (memeq(buf + off, "dyn", 3) == 1) { return 1; }   # 6.7.8 (the checked trait object)
+        # 6.7.22: the statement keywords IS_KEYWORD_TOK reserves that the highlighter had never
+        # colored (switch / case, the module and visibility words, asm, object), and the two
+        # reserved async builtins — lsp_keywords_cover_the_reserved_set.sh holds the list to the
+        # compiler's, so it cannot drift again. CHANGELOG [6.7.22]
+        if (memeq(buf + off, "mod", 3) == 1) { return 1; }
+        if (memeq(buf + off, "pub", 3) == 1) { return 1; }
+        if (memeq(buf + off, "use", 3) == 1) { return 1; }
+        if (memeq(buf + off, "asm", 3) == 1) { return 1; }
     }
     if (len == 4) {
         if (memeq(buf + off, "else", 4) == 1) { return 1; }
+        if (memeq(buf + off, "case", 4) == 1) { return 1; }   # 6.7.22
         if (memeq(buf + off, "elif", 4) == 1) { return 1; }
         if (memeq(buf + off, "enum", 4) == 1) { return 1; }
         if (memeq(buf + off, "impl", 4) == 1) { return 1; }
@@ -3692,6 +3701,8 @@ fn _lsp_is_keyword(buf, off, len, total): i64 {
         if (memeq(buf + off, "trait", 5) == 1) { return 1; }   # 6.7.0 (A1)
         if (memeq(buf + off, "const", 5) == 1) { return 1; }   # 6.7.2 (B1)
         if (memeq(buf + off, "false", 5) == 1) { return 1; }   # 6.7.3 (B2)
+        if (memeq(buf + off, "async", 5) == 1) { return 1; }   # 6.7.22 (a reserved builtin)
+        if (memeq(buf + off, "await", 5) == 1) { return 1; }   # 6.7.22 (a reserved builtin)
     }
     if (len == 6) {
         if (memeq(buf + off, "return", 6) == 1) { return 1; }
@@ -3701,10 +3712,14 @@ fn _lsp_is_keyword(buf, off, len, total): i64 {
         # = compile-time size operator. Both were missing from the highlighter.
         if (memeq(buf + off, "secret", 6) == 1) { return 1; }
         if (memeq(buf + off, "sizeof", 6) == 1) { return 1; }
+        if (memeq(buf + off, "switch", 6) == 1) { return 1; }   # 6.7.22
+        if (memeq(buf + off, "public", 6) == 1) { return 1; }   # 6.7.22 (pub's spelling, the same token)
+        if (memeq(buf + off, "object", 6) == 1) { return 1; }   # 6.7.22 (`object;`)
     }
     if (len == 7) {
         if (memeq(buf + off, "include", 7) == 1) { return 1; }
         if (memeq(buf + off, "default", 7) == 1) { return 1; }
+        if (memeq(buf + off, "private", 7) == 1) { return 1; }   # 6.7.22 (v6.5.0's visibility word)
     }
     if (len == 8) {
         if (memeq(buf + off, "continue", 8) == 1) { return 1; }
