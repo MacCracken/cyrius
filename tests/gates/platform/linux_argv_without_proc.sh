@@ -13,8 +13,9 @@
 # `_args_sp0` (lib/syscalls_linux_common.cyr) as its first code, before any global initializer
 # runs (src/main.cyr; EPARK_ARGS_SP0, src/backend/aarch64/emit.cyr, for the aarch64 cross and
 # native compilers alike); args_init copies argv from there and `_env_load` flattens envp from
-# there. A global, not a register: a `shared;` / `object;` image has no landing, its anchor stays 0,
-# and the stdlib falls back to /proc exactly as before. CHANGELOG [6.7.21]
+# there. A global, not a register: a `shared;` / `object;` image has no landing (a foreign host's
+# loader, or cyrld's `_start`, stores no anchor), its anchor stays 0, and the stdlib falls back to
+# /proc exactly as before. CHANGELOG [6.7.21]
 #
 # ROWS (Linux only; anything else is a named SKIP, exit 77)
 #   A1  the FILED repro verbatim (lib/{syscalls,alloc,string,fmt,io,args}.cyr before it, as the triage
@@ -34,6 +35,11 @@
 #   A5  a `shared;` .so called from a C host (cc): its anchor is 0 and args_init reads /proc as before
 #       (`anchor=0 args_init=9 argc=3`); with the host's descriptors used up first, the fallback's
 #       -EMFILE (`args_init=-24 argc=0`). No cc -> a named SKIP.
+#   A5c the filed repro as an `object;` module linked into an executable by cyrld
+#       (programs/cyrld.cyr): its `_start` calls `_cyrius_init` and stores no anchor, so it falls
+#       back to /proc too — `args_init=23 argc=4`, and under `ulimit -n 3` `args_init=-24 argc=0`.
+#       The documented fallback set (guide, lib/args.cyr, lib/io.cyr) names it; filed at 6.7.21
+#       (the store needs an object-format change: an object exports no data symbol cyrld can find).
 #   A6  aarch64 under qemu-aarch64 (a cross compiler built from src/main_aarch64.cyr here): every fd
 #       used up under `ulimit -n 64`, then args_init + argc + getenv -> the whole command line and the
 #       variable (qemu needs descriptors of its own, so the probe exhausts them itself); A3's whole
@@ -461,6 +467,17 @@ EOF
 else
     skip "A5 — no cc to build the C host"
 fi
+# A5c: an `object;` program linked by cyrld — no landing either.
+check "A5c cyrld builds" yes "$(build "$CC" programs/cyrld.cyr "$D/cyrld")"
+{ printf 'object;\n%s\n' "$LIBS"; cat "$REPRO"; } > "$D/lm.cyr"
+check "A5c the filed repro as an object; module builds" yes "$(build "$CC" "$D/lm.cyr" "$D/lm.o")"
+mkdir -p "$D/l"
+rc=0; "$D/cyrld" -o "$D/l/linked" "$D/lm.o" > "$D/ld.out" 2>&1 || rc=$?
+check "A5c cyrld links it" 0 "$rc"
+check "A5c a cyrld-linked program has no landing: args_init reads /proc" "args_init=23 argc=4" \
+    "$(runin "$D/l" "" ./linked one two three)"
+check "A5c and under ulimit -n 3, the fallback's -EMFILE" "args_init=-24 argc=0" \
+    "$(runin "$D/l" 3 ./linked one two three)"
 
 echo "aarch64 (qemu)"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
@@ -495,5 +512,5 @@ if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a shared; object falls back to /proc"
+echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a shared; object and a cyrld-linked object; program fall back to /proc"
 exit 0

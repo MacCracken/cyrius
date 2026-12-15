@@ -753,10 +753,10 @@ fn EVSTORE(S, idx): i64 {
 # anchor `_args_sp0` (lib/syscalls_linux_common.cyr) as a Linux executable's FIRST landing code, so
 # lib/args.cyr and getenv read the initial stack, not /proc. Called right after EPATCH, before
 # EMIT_GVAR_INITS (a `var r = main();` initializer runs inside that block), by the cross AND the
-# native driver, so their bytes match. Only kmode 0 (a `shared;` / `object;` image has no landing:
-# its anchor stays 0 and the stdlib falls back to /proc), never Mach-O (x28 parks there), and only
-# when the program declares the anchor, as src/main.cyr's x86 landing. x0 / x1 are free at the
-# landing. CHANGELOG [6.7.21]
+# native driver, so their bytes match. Only kmode 0 (a `shared;` / `object;` image has no landing —
+# a foreign host's, or cyrld's `_start`, stores no anchor: it stays 0 and the stdlib falls back to
+# /proc), never Mach-O (x28 parks there), and only when the program declares the anchor, as
+# src/main.cyr's x86 landing. x0 / x1 are free at the landing. CHANGELOG [6.7.21]
 fn EPARK_ARGS_SP0(S): i64 {
     if (_TARGET_MACHO != 0) { return 0; }
     if (L64(S + 0x18FCA0) != 0) { return 0; }

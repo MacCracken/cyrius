@@ -1973,8 +1973,9 @@ fn _env_load(): i64 {
     # 6.7.21: a Linux executable reads the entry stack's envp — past argv and its NULL — through the
     # anchor its landing stored (lib/syscalls_linux_common.cyr's `_args_sp0`), as macOS does above:
     # no /proc, no fd, so a chroot without /proc and a process with no free descriptor see their
-    # environment. The anchor is 0 only where no landing ran (a `shared;` / `object;` image in a
-    # foreign host, a `kernel;` image), which reads /proc/self/environ below. CHANGELOG [6.7.21]
+    # environment. The anchor is 0 only where no landing ran (a `shared;` / `object;` image —
+    # loaded by a foreign host, or linked by cyrld, whose `_start` stores no anchor — and a
+    # `kernel;` image), which reads /proc/self/environ below. CHANGELOG [6.7.21]
     #ifdef CYRIUS_TARGET_LINUX
     var lsp = _args_sp0;
     if (lsp != 0) { return _env_load_vec(lsp + 8 + (load64(lsp) + 1) * 8); }
