@@ -169,22 +169,30 @@ guarantee:
   `GetLastError` through the PE errno table every PE open answers through (0xF04F) — a missing file
   or directory -2, a refusal -13 (a sharing violation too: `C:\pagefile.sys` reads -13 on cass, as
   its open does), a code with no row -1 (a missing UNC server, `ERROR_BAD_NETPATH`). A path the PE
-  routes cannot widen makes no `GetFileAttributesW` call, and answers the code the widen reported:
-  invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), as its open; a full form past 32,767
-  units -2 on real Windows (`GetFullPathNameW` says `ERROR_INVALID_NAME`; its open answers -1, the
-  PE routes' answer for a path they cannot widen) and -1 under wine, which reports no code — cxvm
-  primes the code first, and wine's access read the guest's previous failure until it did. The PE
-  peer's `sys_access` answers -1 for every failure, its native contract, and cxvm passed that on: a
-  guest read `EPERM` where the file did not exist (the staged repro printed `access -1` on cass and
-  under wine). The mode is existence there, as the native `sys_access` decides: `W_OK` of a read-only
+  routes cannot widen makes no `GetFileAttributesW` call and sets the code itself (6.7.21's D4, the
+  user, 2026-12-14: "Darwin's answers"): a name that is not valid UTF-8 -2 and a full form past
+  32,767 units -36, as its open answers. Until 6.7.21 the access answered the code the widen
+  reported — invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), a full form past the limit
+  -2 on real Windows (`ERROR_INVALID_NAME`) and -1 under wine, which reported no code (6.7.20's cxvm
+  primed the code first, and wine's access read the guest's previous failure until it did) — and
+  its open -1. The PE peer's `sys_access` answered -1 for every failure until 6.7.21 (it answers
+  through the same table since, 6.7.21's a11), and until 6.7.20 cxvm passed that on: a guest read
+  `EPERM` where the file did not exist (the staged repro printed `access -1` on cass and under
+  wine). The mode is existence there, as the native `sys_access` decides: `W_OK` of a read-only
   file and `X_OK` of any file answer 0 (a DOS read-only bit is not write permission, and Windows has
   no execute bit), where a POSIX host answers -13 for a file without the permission. A symlink is
   followed there, as Linux follows it: `GetFileAttributesW` reads a final reparse point itself (a
   dangling link would read 0), so a name surrogate (a symlink or a junction) is opened following it,
-  a file or a directory alike, and that open's errno answers — a dangling link -2, a link to a file
-  or a directory 0, a FILE link whose target became a directory -13 (real Windows does not follow
-  one; the guest's open of it answers -13 too; wine follows it, 0); any other reparse point (a cloud
-  placeholder, a dedup file) is a file, and exists. As its open does, a name under a regular file
+  a file or a directory alike, and that open's errno answers — a dangling link -2, a loop -40, a link
+  to a file or a directory 0, and a target the open reached but would not open 0 too, for it
+  exists: a file another program holds without sharing (-13 under wine), a FILE link whose target
+  became a directory (real Windows does not follow one, and the guest's open of it answers -13;
+  6.7.20's cxvm answered -13 for its access too; wine follows it), and its mirror, a DIRECTORY link
+  (or junction) whose target became a file (real Windows refuses to follow it `ERROR_DIRECTORY`,
+  -20, which the 6.7.21 peer answered until its review; wine follows it); any other reparse point (a
+  cloud placeholder, a dedup file) is a file, and exists. Since 6.7.21 this is the native PE `sys_access` (6.7.21's D5,
+  the user, 2026-12-14: "Follow the link" — it answered 0 for a dangling link), which cxvm serves a
+  guest through on every host. As its open does, a name under a regular file
   (`f/x`) answers -2 there (Linux -20; `f/` is -20 on cass, -2 under wine) and a component past 255
   bytes, or a path past 4095, -2 (Linux -36). A guest's `path_which` keeps Linux's `PATH` rules on
   every host — the entry named `PATH` exactly, split on `:`, only `/`-absolute entries — and on a

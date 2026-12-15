@@ -69,10 +69,22 @@
 # w4cx review): access follows a symlink on every host, as Linux's does — a dangling link -2, a link to
 # a file and a link to a directory 0 (a Windows host's cxvm asked GetFileAttributesW, which reads a
 # final reparse point itself: the dangling link answered 0 under wine and on cass), and a file link
-# whose target became a directory after it was made 0 (real Windows cannot follow a file link to a
-# directory: -13 on cass, as the guest's open of it; wine follows it, 0).
+# whose target became a directory after it was made 0 on every host since 6.7.21 (real Windows does
+# not follow a file link to a directory: its open is -13 on cass, and a target the follow reached
+# exists — 6.7.20's cxvm answered -13 there; wine follows it, 0), as is its mirror, a directory link
+# whose target became a file (real Windows refuses that follow ERROR_DIRECTORY, -20, which the 6.7.21
+# peer answered until its review; wine follows it). Since 6.7.21 (D5) cxvm serves access
+# through the host's sys_access on every host: the Windows peer's follows the link natively
+# (`_win_access_link`, cxvm's `_cx_win_access_link` moved into lib/syscalls_windows.cyr). Row 24
+# (6.7.21's D4, the user, 2026-12-14: "Darwin's answers"): a name that is not valid UTF-8 — access, open, unlink, rmdir,
+# truncate and rename's source -2 on every host; mkdir, an O_CREAT open, rename's target and a link
+# named it make the name on Linux (removed again) and answer -84 (EILSEQ) on a Darwin host (its 92,
+# mapped) and on Windows; a link TO it is made on Linux and Darwin and refused -84 on Windows (a Windows
+# host's PE routes refused the name before any Win32 call and answered -1 for every call: the filed
+# repro's 15 on wine and cass).
 #
 # AXES
+#   (axes 1, 2, 3 and 5 also leave their run directory empty — 6.7.21, MU23)
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
 #   2  the fixture on the x86_64 cxvm built from this tree: exit 77, `cxh lin=0`
 #   3  the fixture on an aarch64 cxvm built from this tree, under qemu-aarch64: exit 77 (named SKIP
@@ -94,10 +106,10 @@
 #      host: a mode past R_OK | W_OK | X_OK is -22 before the path is read (a Mac's cxvm answered 0 /
 #      -2 and a Windows host's 0 / -1 / -14 / -2, and every host's -14 for a path outside the guest's
 #      memory), X_OK of a 0644 file -13 on a POSIX host and 0 on Windows (access is existence there, as
-#      the native arm decides), and a relative path of 32,766 bytes -36 on a POSIX host, and on Windows
-#      an open -1 (the PE routes make no call for a path whose full form they cannot hold) and an access
-#      -2 or -1 (the code Windows reported for it — real Windows' ERROR_INVALID_NAME, none under wine —
-#      never the code of the failure before it, which wine's access answered: mkdir's -17)
+#      the native arm decides), and a relative path of 32,766 bytes -36 on every host: past PATH_MAX on
+#      a POSIX one, and on Windows past what the PE routes take, which answer -36 for its open and its
+#      access without a call (6.7.21's D4; the open answered -1 and the access the code Windows reported
+#      — real Windows' ERROR_INVALID_NAME, none under wine — until then)
 #
 # MUTATION LEDGER (6.7.15, measured):
 #   MU1 the 6.7.14 cxvm (git show 2eeb53c46:programs/cxvm.cyr) -> RED 4: axis 3 (exit 3,
@@ -177,6 +189,23 @@
 #       (exit 2, `pe=4194304`: the dangling link's access 0), measured, and on cass the same; the
 #       follow-open as a plain O_RDONLY open (no O_DIRECTORY, so no BACKUP_SEMANTICS) -> RED 1: axis 5
 #       (exit 2, `pe=4194304`: the directory link -13), measured, and on cass the same
+# MU22 (6.7.21's D4, rows 20 and 24) src/, lib/ and programs/cxvm.cyr at dfa5614ea (the widen's refusal
+#       answering -1) with this fixture -> RED 1: axis 5 (exit 2, `pe=8912896`: row 20's 32,766-byte
+#       open -1 and access -1 under wine, row 24's every call -1), measured; cass's cxvm.exe from this
+#       tree exits 78, `pe=0`, measured. (6.7.20's priming widen in `_cx_host_access`, MU18's last
+#       mutation, is gone: the refusal sets its own code.)
+# MU23 (6.7.21, the run-directory check) the fixture without its two removals -> RED 4: axes 1 / 2 / 3
+#       (`left cxh_child cxh_f`), axis 5 (`left cxh_f`: no fork on Windows), measured
+# MU24 (6.7.21's D5, row 23: cxvm's access is the host's sys_access, which follows a link on Windows
+#       natively) lib/syscalls_windows.cyr's sys_access without its reparse-point branch -> RED 1: axis 5
+#       (exit 2, `pe=4194304`: the dangling link's access 0), measured; `_win_access_link` without its
+#       -13 -> 0 (a target the follow reached exists) -> no local axis sees it (wine follows a file link
+#       to a directory): on cass exit 2, `pe=4194304` (the file link whose target became a directory
+#       -13), measured, as the 6.7.20 cxvm (its `_cx_win_access_link`) reads on cass with this fixture
+# MU25 (the review of 6.7.21's D5, row 23's directory link whose target became a file) `_win_access_link`
+#       without its -20 -> 0 for a DIRECTORY link (lib/syscalls_windows.cyr at 652ce59c4) -> no local
+#       axis sees it (wine follows a directory link to a file): on cass exit 2, `pe=4194304` (that
+#       link's access -20), measured; this tree's cxvm.exe exits 78, `pe=0`, there
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).
@@ -233,12 +262,16 @@ fi
 "$CX" < "$FX" > "$T/cxh.cyx" 2> "$T/cxh.err" || true
 [ -s "$T/cxh.cyx" ] || { echo "FAIL: $G — the fixture does not build for cx: $(grep -m1 '^error' "$T/cxh.err")"; exit 1; }
 
-# _runrow AXIS WANT OUTFILE RC WHAT — the run exited WANT and printed `cxh lin=0` (77) / `pe=0` (78).
+# _runrow AXIS WANT OUTFILE RC WHAT DIR — the run exited WANT and printed `cxh lin=0` (77) / `pe=0` (78),
+# and left its run directory DIR empty (6.7.21: the open row's cxh_f and the fork row's cxh_child were
+# left behind on every host).
 _runrow() {
     _line=$(grep -m1 '^cxh ' "$3" | tr -d '\r' || true)
     _mark="lin=0 "
     [ "$2" = 78 ] && _mark="pe=0"
+    _left=$(ls -A "$6" 2>/dev/null | paste -sd' ' -)
     if [ "$4" != "$2" ]; then bad "axis $1: $5 exited $4, want $2 ('$_line'; $(grep -m1 '^cxvm:' "$3" || true))"; return; fi
+    if [ -n "$_left" ]; then bad "axis $1: $5 left $_left in its run directory"; return; fi
     case "$_line " in *"$_mark"*) ok "axis $1: $5 exits $2 ('$_line')" ;; *) bad "axis $1: $5 exited $2 but printed '$_line'" ;; esac
 }
 
@@ -246,13 +279,13 @@ _runrow() {
 mkdir -p "$T/a1"
 if _build "$T/nat" "$FX"; then
     rc=0; (cd "$T/a1" && timeout 60 "$T/nat" > "$T/a1.out" 2>&1) || rc=$?
-    _runrow 1 77 "$T/a1.out" "$rc" "the fixture built natively (x86_64 Linux, the oracle)"
+    _runrow 1 77 "$T/a1.out" "$rc" "the fixture built natively (x86_64 Linux, the oracle)" "$T/a1"
 else bad "axis 1: the fixture does not build natively: $(grep -m1 '^error' "$T/nat.err")"; fi
 
 # axis 2 — the x86_64 cxvm.
 mkdir -p "$T/a2"
 rc=0; (cd "$T/a2" && timeout 60 "$VM" < "$T/cxh.cyx" > "$T/a2.out" 2>&1) || rc=$?
-_runrow 2 77 "$T/a2.out" "$rc" "the fixture on the x86_64 cxvm"
+_runrow 2 77 "$T/a2.out" "$rc" "the fixture on the x86_64 cxvm" "$T/a2"
 
 # axes 3 / 4 — an aarch64 cxvm under qemu (the aarch64 cross compiler also serves axis 6).
 A64=0
@@ -269,7 +302,7 @@ elif [ ! -s "$T/cxvm_a64" ]; then bad "axes 3 / 4: the aarch64 cross compiler do
 else
     mkdir -p "$T/a3"
     rc=0; (cd "$T/a3" && timeout 120 qemu-aarch64 "$T/cxvm_a64" < "$T/cxh.cyx" > "$T/a3.out" 2>&1) || rc=$?
-    _runrow 3 77 "$T/a3.out" "$rc" "the fixture on the aarch64 cxvm (qemu)"
+    _runrow 3 77 "$T/a3.out" "$rc" "the fixture on the aarch64 cxvm (qemu)" "$T/a3"
     "$CX" < tests/tcyr/crossos/audit_walk_fifo.tcyr > "$T/aw.cyx" 2> "$T/aw.err" || true
     if [ -s "$T/aw.cyx" ]; then
         mkdir -p "$T/a4"
@@ -300,7 +333,7 @@ if _build "$T/cycc_win" src/main_win.cyr; then
         WINE=1
         mkdir -p "$T/a5" "$WHM"
         rc=0; _wine "$T/a5" "$T/cxh.cyx" "$T/a5.out" || rc=$?
-        _runrow 5 78 "$T/a5.out" "$rc" "the fixture on the PE cxvm (wine)"
+        _runrow 5 78 "$T/a5.out" "$rc" "the fixture on the PE cxvm (wine)" "$T/a5"
     else
         echo "  SKIP: axis 5 — wine not installed (cass runs the fixture in scripts/cross-os-selfhost.sh)"
         skip=$((skip + 1))

@@ -10370,15 +10370,26 @@ retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windo
 -21 (`EISDIR`) to `sys_unlink` / `xunlink`, `sys_truncate` and an open for writing, as on Linux
 (6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
 refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
-refusal of anything else — a file another handle holds open, which `DeleteFileW` refuses where
-Linux unlinks it — stays -13. A rename onto the other kind answers as Linux and macOS do since
+refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
+`DeleteFileW` refuses where Linux unlinks it — stays -13. A file a cyrius descriptor holds open
+renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
+passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
+as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held
+descriptor keeps reading the bytes it opened — real Windows removes the name at once (NTFS's POSIX
+delete), wine keeps it until the last handle closes. Another process may now rename or delete a
+file a cyrius program holds open, as on Linux. A rename onto a held file (`file_rename`,
+`sys_rename`, `file_write_atomic`'s last step) is refused by `MoveFileExW` even then, so that -13
+is retried once by handle with POSIX semantics (reroute 0xF051: `SetFileInformationByHandle`,
+`FileRenameInfoEx`, `REPLACE_IF_EXISTS | POSIX_SEMANTICS`): Windows 10 1709+ on NTFS replaces the
+name; a target held by a program that did not share delete, an older Windows, FAT / exFAT / SMB
+and wine keep -13. A rename onto the other kind answers as Linux and macOS do since
 6.7.17 (6.7.17's D35 / D36): a directory onto an existing file is -20 (`ENOTDIR`) and the file
 keeps its bytes — `MoveFileExW`'s `MOVEFILE_REPLACE_EXISTING` let the directory replace it, and the
 rename answered 0 — and a file onto a directory is -21 (`EISDIR`; it was -13). The target is asked
 (`GetFileAttributesW`) just before a directory's move, so unlike Linux's refusal it is not atomic: a
 file made at the target in that instant can still be replaced. A directory onto a directory stays
 -13 (Windows cannot replace one; Linux answers 0 for an empty target, -39 for a full one), and so
-does a file onto a file another handle holds open (Linux replaces it). A rename to another volume
+does a file onto a file held open without share-delete (Linux replaces it). A rename to another volume
 is -18 (`EXDEV`) and the source stays, as rename(2) answers (6.7.17's D96; it was -1): `MoveFileExW`
 is not given `MOVEFILE_COPY_ALLOWED` and fails `ERROR_NOT_SAME_DEVICE`, which the table maps to -18 —
 a caller that copies and deletes on -18 takes that branch on Windows too. `sys_ftruncate`
@@ -10387,7 +10398,15 @@ answers -22 for a descriptor it cannot truncate, as Linux does: a pipe or a cons
 `/dev/null` as a no-op and answers 0), and one without write access — a read-only descriptor and,
 on Windows only, an `O_APPEND` one (its handle has `FILE_APPEND_DATA` without `FILE_WRITE_DATA`;
 Linux truncates it). `sys_truncate("NUL", n)` is -22 too, as `truncate` of `/dev/null` is on Linux
-and macOS. A path that is not valid UTF-8 still answers -1: no Win32 call is made for it.
+and macOS. A path Windows cannot store answers Darwin's errno, with no Win32 call made for it
+(6.7.21's D4, the user, 2026-12-14; it answered -1, `EPERM`, until then): a name that is not valid
+UTF-8 is -2 (`ENOENT`) to a lookup — `sys_open` without `O_CREAT`, `sys_access`, `sys_unlink` /
+`xunlink`, `sys_rmdir` / `xrmdir`, `sys_truncate`, a rename's source — and -84 (`EILSEQ`) to a
+create — `sys_mkdir`, an `O_CREAT` open, a rename's target, `xsymlink`'s link name and its target
+(Linux makes such a name; Darwin refuses the creates with its own 92 and makes a link whose target
+is invalid); a path whose full form passes 32,767 UTF-16 units is -36 (`ENAMETOOLONG`) to every
+call — for a relative link target, its full form against the link's directory. A Windows host's
+cxvm answers a cx guest the same values.
 
 A close of fd 0 / 1 / 2 closes the std stream, as on Linux (6.7.16): `sys_close(2)` answers 0, the
 std handle is closed and its slot cleared (`SetStdHandle(.., INVALID_HANDLE_VALUE)`), so a later
@@ -10469,7 +10488,9 @@ is -13 (-EACCES; -1 before 6.7.14) on Windows, where Linux returns a read fd.
 open a directory. Under write access, `O_CREAT` or `O_TRUNC` a directory is -21 (`EISDIR`), as on
 Linux, since 6.7.16 (6.7.16's D95): `CreateFileW` refuses it `ERROR_ACCESS_DENIED`, and on that -13
 `sys_open` asks the name (`GetFileAttributesW`) — a directory is -21 (-17 under `O_CREAT|O_EXCL`),
-anything else keeps -13.
+anything else keeps -13. `file_exists`, a read-only open, asks a -13 once more with `O_DIRECTORY`, so
+a directory exists on Windows as on Linux and macOS (6.7.21's a13; it answered 0 there, natively and
+for a cx guest on a Windows host); a name the program may not open still reads as absent.
 
 Before v6.6.9 all three flags were accepted and ignored: `O_CREAT|O_EXCL` over a dangling
 symlink **created the symlink's target** (with or without `O_NOFOLLOW` — sigil's keyfile,
@@ -10572,13 +10593,23 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 - A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
   `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
   ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
-  through the PE errno table its `open` answers through — the PE `sys_access` answers -1 for every
-  failure (its native contract, unchanged), so a guest read `EPERM` there until 6.7.20. The mode is
+  through the PE errno table its `open` answers through (a guest read `EPERM` there until 6.7.20); a
+  name that is not valid UTF-8 is -2 and one whose full form passes 32,767 units -36, as natively
+  (6.7.21's D4). The native `sys_access` answers through the same table since 6.7.21 (6.7.21's a11;
+  -1 for every failure before). The mode is
   existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
   (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
-  follows it: a dangling link is -2, and a link to a file or a directory 0 (`GetFileAttributesW`
-  reads the link itself, so cxvm opens a symlink or junction following it and answers that open — a
-  FILE link whose target became a directory is -13 on real Windows, which does not follow one).
+  follows it — natively too since 6.7.21 (6.7.21's D5, the user, 2026-12-14: "Follow the link"; the
+  native `sys_access` answered 0 for a dangling link, and cxvm, which serves a guest through it, has
+  followed one since 6.7.20): a dangling link is -2, a loop -40, and a link to a file or a directory
+  0. `GetFileAttributesW` reads the link itself, so a symlink or junction is opened following it and
+  that open answers; a target it reached but would not open exists, and is 0 — a file another
+  program holds without sharing (-13 under wine), and on real Windows, which does not follow a link
+  to the other kind, a directory behind a FILE link (-13; 6.7.20's cxvm answered that) and a file
+  behind a DIRECTORY link or junction (-20, `ERROR_DIRECTORY`; the 6.7.21 peer answered that until
+  its review). An open THROUGH such a link stays refused on real Windows (-13), so `file_exists` of
+  one is 0 there. `file_create_exclusive` still reads a dangling link as a name that exists (-17): it
+  asks the link itself.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
@@ -10802,7 +10833,8 @@ two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
 
 A path is UTF-8 in the cyrius API and is widened to UTF-16LE where it meets kernel32 —
 `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`, surrogate pairs included. Invalid UTF-8,
-or a path with no room, is REFUSED (the call returns -1) — never guessed or cut — and a path
+or a path with no room, is REFUSED — never guessed or cut: the call answers -2 for a lookup and -84
+for a create of an invalid name, -36 past 32,767 units (6.7.21's D4; -1 until then) — and a path
 whose full form is 248 units or more is passed as `\\?\<full>` (`\\?\UNC\…` for a share). That
 holds for open / create / mkdir / unlink / rename / rmdir since 6.6.11, for the directory
 calls (`is_dir`, `dir_list`, `is_symlink`, `sys_access`, `xmkdir_p`) since 6.6.12, and for

@@ -80,7 +80,9 @@
 #           RemoveDirectoryW (and TWICE per MoveFileExW call) — and, since 6.6.12, of
 #           GetFileAttributesW / FindFirstFileW (0xF019 / 0xF016 take a NARROW path now; they took
 #           a stdlib-widened, unprefixed one and so still hit MAX_PATH) — and, since 6.7.12, of
-#           CreateSymbolicLinkW (TWICE: the link, and its target) — must be fed by one widen, and
+#           CreateSymbolicLinkW (TWICE: the link, and its target) — and, since 6.7.21, of
+#           SetFileInformationByHandle (TWICE: the rename by handle's old and new names; its own
+#           CreateFileW of the old name is no open's) — must be fed by one widen, and
 #           every widen must carry the three things that ARE the fix: CP_UTF8 (`mov $0xfde9,%ecx`)
 #           followed by MB_ERR_INVALID_CHARS (`mov $0x8,%edx`), and the long-path branch
 #           (`cmp $0xf8,%eax`); each path frame carries its page probe (`test %rsp,(%rsp)`), and
@@ -121,6 +123,10 @@
 # carries the long-path branch, the target's behind the absolute test. BUILT AND RUN 2026-10-15:
 #   the target decoded only again (W2's emitter)        FAIL     PASS                FAIL, 12 rows (symlink_long_path.exe)
 #   the target fed by the full widen (no absolute test) FAIL     PASS                -
+# 6.7.21 (pe lane, W2) — the rename by handle (0xF051) widens its old and new names in one frame; its
+# CreateFileW of the old name is counted out of the opens. BUILT AND RUN 2026-12-14:
+#   ERENAMEH_PE handing the NEW name over un-widened    FAIL     -                   -
+#     (29 narrow paths, 28 widens; the old accounting read the same tree 28 / 29 and failed green code)
 # wine enforces no MAX_PATH and commits the whole stack, so the long-path branch and the probe are
 # invisible to it: for those two, axis 2b is the only LOCAL guard and cass the hardware one.
 #
@@ -292,8 +298,12 @@ else
     nrd=$(calls_to RemoveDirectoryW); nmv=$(calls_to MoveFileExW)
     nga=$(calls_to GetFileAttributesW); nff=$(calls_to FindFirstFileW)   # narrow since 6.6.12
     nsl=$(calls_to CreateSymbolicLinkW)   # narrow since 6.7.12: the link widened, the target decoded only
-    want_w=$((ncf + ncd + ndf + nrd + nga + nff + 2 * nmv + 2 * nsl))
-    frames=$((ncf + ncd + ndf + nrd + nga + nff + nmv + nsl))
+    # 6.7.21: the rename by handle (0xF051, file_rename's retry onto a held file) widens BOTH names in
+    # one frame and opens the old one with its own CreateFileW, so that CreateFileW is no open's.
+    nrh=$(calls_to SetFileInformationByHandle)
+    nopen=$((ncf - nrh))
+    want_w=$((nopen + ncd + ndf + nrd + nga + nff + 2 * nmv + 2 * nsl + 2 * nrh))
+    frames=$((nopen + ncd + ndf + nrd + nga + nff + nmv + nsl + nrh))
     nw=$(grep -cE 'mov[[:space:]]+\$0xfde9,%ecx' "$D/pdis" || true)
     n8=$(awk '/mov[[:space:]]+\$0xfde9,%ecx/ {p=1; next} p && /mov[[:space:]]+\$0x8,%edx/ {n++} {p=0} END {print n+0}' "$D/pdis" || true)
     nlong=$(grep -cE 'cmp[[:space:]]+\$0xf8,%eax' "$D/pdis" || true)
@@ -301,8 +311,8 @@ else
     nprobe=$(grep -cE 'test[[:space:]]+%rsp,\(%rsp\)' "$D/pdis" || true)
     nloop=$(grep -cE 'mov[[:space:]]+%ax,\(%rdi,%rcx,2\)|cmp[[:space:]]+\$0x104,%ecx' "$D/pdis" || true)
     nimp=$(grep -cE '[[:space:]](MultiByteToWideChar|GetFullPathNameW)$' "$D/pimp" || true)
-    if [ "$ncf" -lt 1 ] || [ "$ncd" -lt 1 ] || [ "$ndf" -lt 1 ] || [ "$nrd" -lt 1 ] || [ "$nmv" -lt 1 ] || [ "$nga" -lt 1 ] || [ "$nff" -lt 1 ] || [ "$nsl" -lt 1 ]; then
-        echo "  FAIL axis 2b (anti-vacuous): the PE build does not reach every narrow-path reroute (CreateFileW $ncf, CreateDirectoryW $ncd, DeleteFileW $ndf, RemoveDirectoryW $nrd, MoveFileExW $nmv, GetFileAttributesW $nga, FindFirstFileW $nff, CreateSymbolicLinkW $nsl call site(s))"
+    if [ "$nopen" -lt 1 ] || [ "$ncd" -lt 1 ] || [ "$ndf" -lt 1 ] || [ "$nrd" -lt 1 ] || [ "$nmv" -lt 1 ] || [ "$nga" -lt 1 ] || [ "$nff" -lt 1 ] || [ "$nsl" -lt 1 ] || [ "$nrh" -lt 1 ]; then
+        echo "  FAIL axis 2b (anti-vacuous): the PE build does not reach every narrow-path reroute (CreateFileW $ncf, CreateDirectoryW $ncd, DeleteFileW $ndf, RemoveDirectoryW $nrd, MoveFileExW $nmv, GetFileAttributesW $nga, FindFirstFileW $nff, CreateSymbolicLinkW $nsl, SetFileInformationByHandle $nrh call site(s))"
         fail=1
     elif [ "$nimp" != "2" ]; then
         echo "  FAIL axis 2b: MultiByteToWideChar / GetFullPathNameW are not both imported ($nimp of 2)"

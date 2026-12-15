@@ -16,9 +16,10 @@
 # THE AXES
 #   axis 1  `syscall(0xF050, a, b, c)` (argc 4) builds with CYRIUS_TARGET_WIN=1 and is not reported
 #           as unrouted; with two arguments it IS reported — the route is literal-and-arity.
-#   axis 2  the routed-number note names `0xF050 (kernel32: GetEnvironmentVariableW)` and ENDS with
-#           it — the newest entry pins the note's hand-counted byte length (0xF04F's gate,
-#           pe_last_error_reroute.sh, did until 6.7.19).
+#   axis 2  the routed-number note names `0xF050 (kernel32: GetEnvironmentVariableW)` and is printed
+#           whole past it (6.7.21: 0xF051 follows it, and the END — the note's hand-counted byte
+#           length — is pinned by the newest reroute's gate, pe_rename_by_handle_reroute.sh; this one
+#           did from 6.7.19).
 #   axis 3  the axis-1 build IMPORTS GetEnvironmentVariableW; the PE compiler (src/main_win.cyr) and
 #           the PE CLI (cbt/cyrius.cyr) import it and do NOT import GetEnvironmentVariableA (objdump
 #           -p; skipped by name without an objdump that reads PE).
@@ -96,12 +97,13 @@ build s "0xF050, 0, 0"
 if grep -q "syscall 61520 with 2 argument" "$D/s.err"; then ok
 else bad "axis 1: syscall(0xF050, a, b) (one argument short) was not reported"; fi
 
-# axis 2: the note names 0xF050 and ends with it.
+# axis 2: the note names 0xF050 and is printed whole past it.
 if grep -q '^  note: CYRIUS_TARGET_WIN=1 routes' "$D/s.err"; then
     note=$(grep '^  note: CYRIUS_TARGET_WIN=1 routes' "$D/s.err" || true)
     case "$note" in
+        *'+ 0xF050 (kernel32: GetEnvironmentVariableW) + '*) ok ;;
         *'+ 0xF050 (kernel32: GetEnvironmentVariableW).') ok ;;
-        *'0xF050 (kernel32: GetEnvironmentVariableW)'*) bad "axis 2: the note names 0xF050 but does not END with it — its byte count is wrong" ;;
+        *'0xF050 (kernel32: GetEnvironmentVariableW)'*) bad "axis 2: the note names 0xF050 but is cut short after it — its byte count is wrong" ;;
         *) bad "axis 2: the routed-number note does not name 0xF050 (kernel32: GetEnvironmentVariableW) — or it is cut short: ...$(printf '%s' "$note" | tail -c 60)" ;;
     esac
 else
@@ -221,4 +223,4 @@ echo "$pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips axis/axes above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 [ "$pass" -ge 10 ] || { echo "FAIL: $G: only $pass rows ran (floor 10)"; exit 1; }
-echo "PASS: $G — 0xF050 routed at its arity, named last, imported by the compiler and the CLI in place of GetEnvironmentVariableA; no first-party code asks the A call; a value round-trips through every env verb under wine; a CJK overlay, home and test directory reach the compiler, the CLI and a unit whole"
+echo "PASS: $G — 0xF050 routed at its arity, named in the note, imported by the compiler and the CLI in place of GetEnvironmentVariableA; no first-party code asks the A call; a value round-trips through every env verb under wine; a CJK overlay, home and test directory reach the compiler, the CLI and a unit whole"
