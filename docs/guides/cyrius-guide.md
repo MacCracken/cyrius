@@ -4936,11 +4936,15 @@ exactly as if both sat in one file (6.7.21's a33; through 6.7.20 a `#derive` in 
 see one in a file the entry includes, nor an included file's one in the files IT includes — each
 include depth's derives were expanded before the next one's — so an enum field there was written
 `null` and not decoded, a `Vec` of it decoded empty, and a nested struct was refused by the layout
-check). A type derived below the struct — later in the file, or in a file included after it — is not
-seen, in one file or across files: a nested struct is refused (`struct field type 'B' is declared
-after its use`), an enum field written `null` and not decoded. A `u64` field is not supported (the
-build fails naming `u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four
-was refused as an undefined `u8_to_json` / `cstring_to_json` / …):
+check). A type derived below the struct in that order — later in the same file, in a file included
+after it, or in a file that includes the struct's file but derives it below that `include` (the
+entry's `#derive enum F` under `include "b.cyr"`) — is not seen, in one file or across files: a nested
+struct is refused (`struct field type 'B' is declared after its use`), an enum field written `null`
+and not decoded, a `Vec` of it written by name and decoded empty. (Through 6.7.20 the last of those
+shapes was seen — the deeper file's derives expanded last — and an enum field of two or more variants
+there was refused by the layout check.) A `u64` field is not supported (the build fails naming
+`u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
+undefined `u8_to_json` / `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
