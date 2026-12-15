@@ -1228,9 +1228,11 @@ fn find_tools(): i64 {
     # `_dep_is_cyrius_source_repo()` matches `[package].name` exactly, so `cyrius-x` and every
     # consumer are unaffected — never a filename probe, for the reason the v6.5.37 pin fix
     # documents at length. Safe to call here: `alloc_init()` runs before `find_tools()`.
-    # v6.5.42 — a wrapper invoked by a path (argv[0] holds a `/`: the pin redirect's re-exec of
-    # versions/<v>/bin/cyrius, ./build/cyrius) prefers the cycc SITTING BESIDE IT; one a shell found on
-    # $PATH by bare name has no sibling to prefer (`_wrapper_dir`). Ordered
+    # v6.5.42 — a wrapper that knows its own path prefers the cycc SITTING BESIDE IT: on POSIX one
+    # invoked by a path (argv[0] holds a `/`: the pin redirect's re-exec of versions/<v>/bin/cyrius,
+    # ./build/cyrius); a POSIX wrapper a shell found on $PATH by bare name has no sibling to prefer
+    # (`_wrapper_dir`); a Windows wrapper reads its own path from GetModuleFileNameW
+    # (`_wrapper_exe_win`), so its sibling always wins. Ordered
     # deliberately: AFTER the in-repo branch above, so v6.5.37's fix is not re-broken (in the
     # cyrius source repo ./build/cycc must still win), and BEFORE `installed_cc`, which is the
     # branch that was silently answering for every versioned wrapper.
