@@ -36,10 +36,11 @@
 #       -EMFILE (`args_init=-24 argc=0`). No cc -> a named SKIP.
 #   A6  aarch64 under qemu-aarch64 (a cross compiler built from src/main_aarch64.cyr here): every fd
 #       used up under `ulimit -n 64`, then args_init + argc + getenv -> the whole command line and the
-#       variable (qemu needs descriptors of its own, so the probe exhausts them itself); an empty and a
-#       non-ASCII argument read from the stack equal /proc's; --pie; and the native
-#       compiler (src/main_aarch64_native.cyr, built by the cross) emits the probe byte-identical to
-#       the cross. No qemu-aarch64 -> a named SKIP.
+#       variable (qemu needs descriptors of its own, so the probe exhausts them itself); A3's whole
+#       list of shapes (argv[0] only, one and three empty arguments, the non-ASCII four, 2,000
+#       arguments, the 3 MB line, the 3,000-variable environment) read from the stack equal /proc's;
+#       --pie; and the native compiler (src/main_aarch64_native.cyr, built by the cross) emits the
+#       probe byte-identical to the cross. No qemu-aarch64 -> a named SKIP.
 #   A7  getenv with every fd used up (`ulimit -n 64` and the probe's own opens), under `ulimit -n 3`
 #       and in the chroot answers the variable (it answered unset); x86 --pie likewise.
 #   A9  the compilers themselves (6.7.21: src/common/util.cyr declares the same anchor, so the
@@ -69,7 +70,9 @@
 #                                                               every A3, every A4, every A7
 #   the store moved after EMIT_GVAR_INITS (src/main.cyr)     -> 16 rows RED: the same but the bare
 #                                                               fn main (its auto-call runs after)
-#   EPARK_ARGS_SP0's call removed from src/main_aarch64.cyr  -> 4 rows RED: every A6
+#   EPARK_ARGS_SP0's call removed from src/main_aarch64.cyr  -> 10 rows RED: every A6 (the two
+#                                                               getenv rows, A3's seven shapes, the
+#                                                               native compiler's probe now differs)
 #   lib/io.cyr's Linux envp arm removed (getenv via /proc)   -> 6 rows RED: every A7, A6's two getenv rows
 #                                                               (and A8, once it existed)
 #   cbt/core.cyr's `_cbt_environ` back to its /proc read      -> 1 row RED: A8
@@ -355,39 +358,46 @@ if [ "$g1" = yes ]; then
         "0 10" "$rc $xrc"
 fi
 
-# A3: the stack blob equals the /proc blob, args and environment, in one process.
+# A3 (and A6 under qemu): the stack blob equals the /proc blob, args and environment, in one
+# process. CMPTAG names the rows, CMPDIR holds the probe `p`, CMPRUN is its runner ("" or
+# qemu-aarch64 — one word, expanded unquoted).
 mkdir -p "$D/c" && cp "$D/cmp" "$D/c/p"
 # $1 label, $2 expected argc, $3.. the arguments
 cmprow() {
     _l=$1; _n=$2; shift 2
-    _o=$(runin "$D/c" "" ./p "$@")
+    _o=$(runin "$CMPDIR" "" $CMPRUN ./p "$@")
     _want_len=$(printf '%s' "$_o" | sed -n 's/.* proc=\([0-9-]*\) .*/\1/p')
-    check "A3 $_l" "anchor=1 stack=$_want_len proc=$_want_len argc=$_n args=same env=same" "$_o"
+    check "$CMPTAG $_l" "anchor=1 stack=$_want_len proc=$_want_len argc=$_n args=same env=same" "$_o"
 }
-cmprow "argv[0] only" 1
-cmprow "one empty argument" 2 ""
-cmprow "three empty arguments" 4 "" "" ""
-cmprow "non-ASCII: é, 日本, an emoji, a raw 0xFF" 5 "$(printf 'caf\303\251')" "$(printf '\346\227\245\346\234\254')" \
-    "$(printf '\360\237\230\200')" "$(printf 'x\377y')"
-set --
-i=0
-while [ "$i" -lt 2000 ]; do set -- "$@" "a$i"; i=$((i + 1)); done
-cmprow "2,000 arguments" 2001 "$@"
-set --
-# A command line past the /proc path's first 2 MiB buffer: 30 x 100,000 bytes.
-am=$( (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null; getconf ARG_MAX) 2>/dev/null)
-case $am in ''|*[!0-9]*) am=0 ;; esac
-if [ "$am" -ge 3500000 ]; then
-    BIG=$(awk 'BEGIN { s = ""; for (i = 0; i < 100000; i++) s = s "a"; print s }')
-    o=$( (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null
-          set --; i=0; while [ "$i" -lt 30 ]; do set -- "$@" "$BIG"; i=$((i + 1)); done
-          cd "$D/c" && ./p "$@") 2>&1) || true
-    check "A3 a 3 MB command line" "anchor=1 stack=$((4 + 30 * 100001)) proc=$((4 + 30 * 100001)) argc=31 args=same env=same" "$o"
-else
-    skip "A3 3 MB — the stack limit cannot be raised far enough (ARG_MAX $am)"
-fi
-check "A3 an environment of 3,000 extra variables matches /proc" "anchor=1 stack=4 proc=4 argc=1 args=same env=same" \
-    "$(cd "$D/c" && env $(i=0; while [ "$i" -lt 3000 ]; do printf 'ARGVQ_%d=v%d ' "$i" "$i"; i=$((i + 1)); done) ./p 2>&1)"
+# The whole list of shapes, for one probe and runner.
+cmprows() {
+    cmprow "argv[0] only" 1
+    cmprow "one empty argument" 2 ""
+    cmprow "three empty arguments" 4 "" "" ""
+    cmprow "non-ASCII: é, 日本, an emoji, a raw 0xFF" 5 "$(printf 'caf\303\251')" "$(printf '\346\227\245\346\234\254')" \
+        "$(printf '\360\237\230\200')" "$(printf 'x\377y')"
+    set --
+    i=0
+    while [ "$i" -lt 2000 ]; do set -- "$@" "a$i"; i=$((i + 1)); done
+    cmprow "2,000 arguments" 2001 "$@"
+    set --
+    # A command line past the /proc path's first 2 MiB buffer: 30 x 100,000 bytes.
+    am=$( (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null; getconf ARG_MAX) 2>/dev/null)
+    case $am in ''|*[!0-9]*) am=0 ;; esac
+    if [ "$am" -ge 3500000 ]; then
+        BIG=$(awk 'BEGIN { s = ""; for (i = 0; i < 100000; i++) s = s "a"; print s }')
+        o=$( (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)" 2>/dev/null
+              set --; i=0; while [ "$i" -lt 30 ]; do set -- "$@" "$BIG"; i=$((i + 1)); done
+              cd "$CMPDIR" && $CMPRUN ./p "$@") 2>&1) || true
+        check "$CMPTAG a 3 MB command line" "anchor=1 stack=$((4 + 30 * 100001)) proc=$((4 + 30 * 100001)) argc=31 args=same env=same" "$o"
+    else
+        skip "$CMPTAG 3 MB — the stack limit cannot be raised far enough (ARG_MAX $am)"
+    fi
+    check "$CMPTAG an environment of 3,000 extra variables matches /proc" "anchor=1 stack=4 proc=4 argc=1 args=same env=same" \
+        "$(cd "$CMPDIR" && env $(i=0; while [ "$i" -lt 3000 ]; do printf 'ARGVQ_%d=v%d ' "$i" "$i"; i=$((i + 1)); done) $CMPRUN ./p 2>&1)"
+}
+CMPTAG=A3; CMPDIR="$D/c"; CMPRUN=""
+cmprows
 
 # A4: the entry shapes, under ulimit -n 3 (only the stack can answer there).
 mkdir -p "$D/e" && cp "$D/repro" "$D/e/r" && cp "$D/bare" "$D/e/b" && cp "$D/toplevel" "$D/e/t" && cp "$D/thread" "$D/e/th"
@@ -460,8 +470,10 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     check "A6 every fd used up: argv and getenv from the stack" "args_init=9 argc=3 last=bb ARGVQ=hello" \
         "$(export ARGVQ=hello; runin "$D/a" 64 qemu-aarch64 ./q a bb)"
     check "A6 --pie: the same" "args_init=10 argc=3 last=bb ARGVQ=pie" "$(export ARGVQ=pie; runin "$D/a" 64 qemu-aarch64 ./qp a bb)"
-    o=$(cd "$D/a" && qemu-aarch64 ./p "" "$(printf 'caf\303\251')" x 2>&1)
-    check "A6 the stack blob equals /proc's (an empty and a non-ASCII argument)" "anchor=1 stack=13 proc=13 argc=4 args=same env=same" "$o"
+    # A3's whole list of shapes on the aarch64 probe (qemu emulates /proc/self/cmdline from the
+    # guest's argv; the environment is qemu's own, passed through).
+    CMPTAG=A6; CMPDIR="$D/a"; CMPRUN=qemu-aarch64
+    cmprows
     rc=0; "$D/cca" < src/main_aarch64_native.cyr > "$D/ccn" 2> "$D/ccn.err" || rc=$?
     chmod +x "$D/ccn"
     check "the native aarch64 compiler builds (by the cross)" yes "$( [ "$rc" = 0 ] && [ -s "$D/ccn" ] && echo yes || echo "no (rc $rc)")"
