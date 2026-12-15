@@ -684,16 +684,16 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
     if (k == 9) { return PP_DENUM_FIELD(S, out, op, fi, 0); }   # 6.7.21's a29
     return PP_DNEST_SCAN(S, out, op, fi);
 }
-# ⛔ 6.7.11 — THE SCANNER'S NESTED-STRUCT FIELD. `T_from_json_str` skipped the value of a field typed
-# with a `#derive`d struct to its first `,` / `}` at ANY depth: the field stayed 0, the inner object's
-# next key was read as an OUTER key and its `}` ended the scan, so every field after it was lost; an
-# unknown key holding an object derailed the scan the same way (`{"a":1,"x":{"q":7,"b":9},"b":4}` gave
-# b = 9). The object is now decoded through the inner struct's own `<T>_from_json_str` and copied
-# inline, as the pairs form does, and the value is then walked whole with `_cy_json_skipval` (string-
-# and depth-aware; PP_DSCAN_KEYS) — so is an unknown key's. The `{` guard matters: `<T>_from_json_str` scans
-# forward to the FIRST `{`, so a `null` would decode a LATER object; such a value leaves the field 0. A type
-# no `#derive(Serialize)` / `#derive(Deserialize)` above has registered as a STRUCT (a plain struct,
-# one derived further down, an accessors-only struct — it has no decoder) is skipped only, as before: its arm is empty
+# ⛔ 6.7.11 — THE SCANNER'S NESTED-STRUCT FIELD. `T_from_json_str` skipped the value of a field typed with a `#derive`d
+# struct to its first `,` / `}` at ANY depth: the field stayed 0, the inner object's next key was read as an OUTER key
+# and its `}` ended the scan, so every field after it was lost; an unknown key holding an object derailed the scan the
+# same way (`{"a":1,"x":{"q":7,"b":9},"b":4}` gave b = 9). The object is now decoded through the inner struct's own
+# `<T>_from_json_str` and copied inline, as the pairs form does, and the value is then walked whole by the scanner's
+# closing walk (PP_DSCAN_KEYS: `_cy_jvval` since 6.7.21's a30, `_cy_json_skipval` before; string- and depth-aware) —
+# so is an unknown key's. The `{` guard matters: `<T>_from_json_str` scans forward to the FIRST `{`, so a `null` would
+# decode a LATER object; such a value leaves the field 0. A type no `#derive(Serialize)` / `#derive(Deserialize)`
+# above has registered as a STRUCT (a plain struct, one derived further down, an accessors-only struct — it has no
+# decoder) is skipped only, as before: its arm is empty
 # (issues/archived/2026-10-12-derive-scanner-loses-fields-after-nested-struct.md). CHANGELOG [6.7.11] A field typed
 # with a derived enum, skipped here too through 6.7.20, has its own arm (PP_DENUM_FIELD, 6.7.21's a29).
 # 6.7.19: an inner object its decoder refuses (an unterminated key, a refused allocation: its 0) refuses the outer one
@@ -787,11 +787,12 @@ fn PP_DVEC_DEC(out, op, off, vk, src): i64 {
 # calling `T_from_json`), so the field came back 0 — and at two or more variants the struct did not build at all (the
 # field was sized as the enum's member table, PP_DERIVE_FSZ). Each decoder now hands the value's first byte as the
 # scanner sees it — the scanner's `json + _p`, the pairs form's `_q` (PP_DPAIRS_Q: a quoted value's opening `"`) — to
-# the enum's `_E_from_json_val(p, a)` (derive.cyr PP_DENUM_VAL_FN, written with the enum's codecs): a JSON string naming
-# a variant stores its value, any other value (an unknown name, a number, `null`, an object, an array) 0 — the guide's
-# scalar rule, a value of another shape reads 0. A call, no branch (PP_DFKIND's note: the x86 jump-target cap); the
-# scanner's closing `_cy_json_skipval` walks the value whole. `pairs` 1: the pairs form's arm, PP_DPAIRS_Q's
-# `if (v != 0) {` closed after the call (a missing key leaves the field 0). CHANGELOG [6.7.21]
+# the enum's `_E_from_json_val(p, a)` (derive.cyr PP_DENUM_VAL_FN, written with the enum's codecs): a JSON string
+# naming a variant stores its value, any other value (an unknown name, a number, `null`, an object, an array) 0 — the
+# guide's scalar rule, a value of another shape reads 0. A call, no branch (PP_DFKIND's note: the x86 jump-target
+# cap); the scanner's closing `_cy_jvval` (PP_DSCAN_KEYS) walks the value whole from its first byte. `pairs` 1: the
+# pairs form's arm, PP_DPAIRS_Q's `if (v != 0) {` closed after the call (a missing key leaves the field 0).
+# CHANGELOG [6.7.21]
 fn PP_DENUM_FIELD(S, out, op, fi, pairs): i64 {
     if (pairs == 1) { op = PP_DPAIRS_Q(out, op); }
     op = op + PP_EMIT_STR(out, op, "_");

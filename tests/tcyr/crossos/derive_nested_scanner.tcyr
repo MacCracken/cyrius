@@ -2,17 +2,17 @@
 # `#derive`d struct field and skips any value WHOLE (issues/2026-10-12-derive-scanner-loses-fields-after-
 # nested-struct.md).
 #
-# Through 6.7.10 the scanner's nested-struct arm and its unknown-key arm skipped a value to its first `,`
-# or `}` at ANY depth: inside `{"x":2,"y":3}` that is the `,` after `"x":2`, so the nested field stayed 0,
-# the inner `"y":3` was read as an OUTER key and the inner `}` ended the scan — every field after the nested
-# one was lost (`Out`: 1 0 0 0), an outer field sharing an inner key's name took the inner value (`Out2`:
-# y = 3), and an unknown key holding an object fed its keys to the outer struct (`P`: b = 9). The nested
-# object is now decoded through the inner struct's own `<T>_from_json_str` and copied inline (as the pairs
-# form `T_from_json(bayan_json_parse(..))` always did), and every such value is walked whole with
-# `_cy_json_skipval` (string- and depth-aware). A nested value that is not an object (`null`) leaves the
-# field 0 — it never decodes a LATER object — and a field typed with a struct no `#derive(Serialize)` /
-# `#derive(Deserialize)` registered (an accessors-only one among them) is skipped whole; one typed with a derived enum
-# (6.7.21's a29) decodes by its variant's name. The scanner and the pairs form agree on every row.
+# Through 6.7.10 the scanner's nested-struct arm and its unknown-key arm skipped a value to its first `,` or `}` at
+# ANY depth: inside `{"x":2,"y":3}` that is the `,` after `"x":2`, so the nested field stayed 0, the inner `"y":3` was
+# read as an OUTER key and the inner `}` ended the scan — every field after the nested one was lost (`Out`: 1 0 0 0),
+# an outer field sharing an inner key's name took the inner value (`Out2`: y = 3), and an unknown key holding an
+# object fed its keys to the outer struct (`P`: b = 9). The nested object is now decoded through the inner struct's
+# own `<T>_from_json_str` and copied inline (as the pairs form `T_from_json(bayan_json_parse(..))` always did), and
+# every such value is walked whole (`_cy_jvval` since 6.7.21's a30; `_cy_json_skipval` before; string- and
+# depth-aware). A nested value that is not an object (`null`) leaves the field 0 — it never decodes a LATER object —
+# and a field typed with a struct no `#derive(Serialize)` / `#derive(Deserialize)` registered (an accessors-only one
+# among them) is skipped whole; one typed with a derived enum (6.7.21's a29) decodes by its variant's name. The
+# scanner and the pairs form agree on every row.
 #
 # ⭐ WHY THIS FILE IS IN crossos/ (6.7.12; it was tests/tcyr/derive/): the scanner is code the preprocessor emits
 # into the program, the same on every target, but what it runs on — bayan's parse, the Str and byte walks — ran
