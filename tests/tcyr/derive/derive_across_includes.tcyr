@@ -321,6 +321,8 @@ var tcw = Tc_from_json(bayan_json_parse(str_from(tcdoc)));
 assert_eq(at(tcq, 0), 63, "scanner: c by name (a33: 0; 6.7.20: refused at the layout backstop)");
 assert_eq(at(tcw, 0), 63, "pairs form: c by name");
 assert_eq(vat(at(tcq, 8), 1), 63, "scanner: cs[1] by name");
+assert_eq(vat(at(tcw, 8), 1), 63, "pairs form: cs[1] by name");
+if (tcw != 0) { assert_eq(vec_len(at(tcw, 8)), 2, "pairs form: cs holds both names"); }
 if (tcq != 0) { assert_eq(str_eq_cstr(tc_json(tcq), tcdoc), 1, "Tc written back as read"); }
 
 test_group("an enum derived only in an #ifdef'd-out arm below the struct stays unknown");
