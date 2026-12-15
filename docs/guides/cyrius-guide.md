@@ -139,6 +139,12 @@ into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 
 Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
 so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose); a runtime
 untyped value (`var x: f64 = load64(p);`) is the legal boxed-float idiom and is not judged.
+An `f32` slot reads only the low 32 bits, so it judges binary32's own patterns (6.7.21): an
+infinity or NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000` — no float literal spells
+one; `lib/math.cyr`'s `F32_NAN` is written so) is exempt, and every other nonzero integer
+constant warns, one at or above 2^52 included — `var x: f32 = 0x3FF0000000000000;` stores bits
+that read 0.0, and through 6.7.20 it was silent there, in every slot above and in an `f32[N]`
+list element. A finite f32 pattern in hex (`0x3F800000`) still warns: write `1.0`.
 
 **An f64 value initializing an `f32` rounds to f32 (6.7.6).** `var x: f32 = 1.5;` — a local, a
 global (before or after the first top-level statement) or a `for` init — stores 1.5 rounded to the
@@ -4995,7 +5001,16 @@ target: a finite result within **1 ulp** of the correctly rounded value, and the
 C special values — `ln`/`log2` of ±0 is -inf, of **any** negative number is NaN, of +inf is
 +inf; `exp`/`exp2` overflow to +inf and underflow through the subnormals to +0; NaN in gives
 NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 they
-call `lib/math.cyr`'s `_f64_*_polyfill` fns (fdlibm ports), so include `lib/math.cyr` there.
+call `lib/math.cyr`'s `_f64_*_polyfill` fns (ln / log2 fdlibm and msun ports; exp / exp2 Arm's
+table-driven design, glibc's since 2.28 — 6.7.21), so include `lib/math.cyr` there.
+
+Neither path is **correctly rounded**. Measured against MPFR, x87 misrounds about 5 % of normal
+`exp` results (0.03 % of `exp2`'s), and the exp / exp2 polyfills about 0.1 % of normal results
+and 0.002 % of subnormal ones. A program that needs the correctly rounded value calls
+`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`, `ganita_f64_log2_cr`, …;
+there is no `exp2` one). (Before 6.7.21 the exp / exp2 polyfills were fdlibm's `e_exp.c`, which
+rounded a subnormal result twice — `exp(-708.625718966676)` one subnormal ulp low — and
+misrounded about 10 % of normal results, `exp(1.0)` included.)
 
 What is NOT promised is the same **bits** on every target. x86 runs x87 instructions and
 aarch64 runs the polyfill; both are within 1 ulp, but they can land on different sides of a
@@ -5003,8 +5018,11 @@ rounding boundary. When a program needs identical output everywhere (a golden fi
 simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
 `_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
 so they give the same bits on every target, and `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`
-pins them. Despite the `_` prefix these four are supported entry points (listed in
-`docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan ones since 6.6.9.
+pins them — the same bits on every target, not across cyrius versions (6.7.21 changed the last
+bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2` results, all but ~0.15 % of
+those to the correctly rounded value). Despite the `_` prefix these four are supported
+entry points (listed in `docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan
+ones since 6.6.9.
 (Before 6.6.8 the aarch64 polyfills returned finite values for ln of 0, of +inf and of most
 negatives — `ln(-1.5)` was +4.27e9 — wrapped `exp(1000)` to a negative number,
 and were up to 2,300 ulp off; and on Windows the x87 `f64_exp` ran at 53-bit precision and
@@ -5024,6 +5042,44 @@ x87 `fsin`/`fcos`, which reduce with a 66-bit π — `sin(π)` was 1.6e11 ulp of
 returned 1e19 — and the aarch64 polyfills were up to millions of ulp off near multiples of π/2,
 returned `sin(π) = -0`, and gave +inf or NaN for huge arguments.) Huge arguments cost more:
 above 2^20·π/2 the reduction multiplies by as many bits of 2/π as it needs, about 0.5 µs a call.
+
+**The floating-point remainder is a `lib/math.cyr` fn, not `%` (6.7.21).** `f64_fmod(x, y)` is C's
+`fmod` and Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an exact integer, so nothing rounds
+— the result has x's sign and |r| < |y|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where the inline
+`1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0 (the quotient rounds to 10.0). x = ±inf or y = ±0 gives the
+NaN `0xFFF8000000000000`, a NaN operand comes back quieted (x's if x is one, else y's), y = ±inf gives
+x, and an exact multiple gives a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). `f64_rem_euclid(x,
+y)` is Rust's `rem_euclid`: `f64_fmod`, plus |y| when that is negative. That add rounds, so a tiny
+negative x gives |y| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0); compare with |y| when you need a
+strict [0, |y|). `f32_fmod` / `f32_rem_euclid` are the binary32 forms (the invalid NaN is
+`0xFFC00000`). All four give glibc's bits on every target: they use integer operations, one exact
+`f64_from` and, for rem_euclid, one `f64_add`. **`%` on two f64 operands is still the integer
+remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0, `a % b` is
+`0x001E000000000000`, not 1.5.
+
+**`f64_round` rounds a half to EVEN** — the IEEE default, what x86's `roundsd` (immediate 0) and
+aarch64's `frintn` do, on every target (cx runs the host's): `f64_round(0.5)` is +0, `f64_round(2.5)` is
+2.0, `f64_round(-2.5)` is -2.0. Rust's `round` and C's `round` round a half AWAY from zero: that is
+`lib/math.cyr`'s `f64_round_ties_away` (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0, where
+`f64_floor(x + 0.5)` gives 1), and `f32_round_ties_away` at binary32 (6.7.21).
+
+**Rust's f64 / f32 surface (6.7.21).** `lib/math.cyr` carries what a Rust port needs, so a port no longer
+keeps a private copy: `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal`, `f64_copysign`,
+`f64_sin_cos` (`var s, c = f64_sin_cos(x);` binds two `f64`s), `f64_total_cmp` (IEEE totalOrder, -1 / 0 / 1:
+-NaN < -inf < -0 < +0 < +inf < +NaN — a deterministic sort key), `f64_fract_trunc` (Rust's `fract`, x −
+trunc(x): `f64_fract_trunc(-2.75)` is -0.75, where `f64_fract` stays floor-based, 0.25), `f64_round_ties_away`,
+`f64_from_u64` (`u as f64` — `f64_from` reads its word as a SIGNED i64, so `f64_from(2^63)` is -2^63),
+`u64_add_sat` (the `+|` operator saturates SIGNED i64), and Rust's saturating `as` from a float,
+`f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`: a NaN → 0, truncated, clamped to the type's range (`f64_to` is
+the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). Each has an `f32_` form on
+binary32 bits (`f32_min`, `f32_max` and `f32_clamp` too), and Rust's constants are typed globals, so they are
+float operands: `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN`
+and the `F32_*` twins (`F64_EPSILON * 4.0` is 2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as
+before). Every one except `f64_sin_cos` answers what x86_64 rustc answers, bit for bit, on every target —
+`tests/gates/stdlib/f64_rust_surface_oracle.sh` re-derives the crossos row's table from rustc and checks 10^6
+random rows against it. `f64_sin_cos` gives `f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's
+sin / cos (rustc's `sin_cos` calls the platform libm). The one place Rust leaves the bits open, `min` / `max`
+of two NaNs, returns the second operand.
 
 ## SIMD Vectors
 

@@ -103,6 +103,14 @@
 #           exits 0, warning-free; `k * z` of an untyped closure parameter warns kind 1, as in a fn (mutation below).
 #   axis 22 (6.7.19) kind 3 on a closure's capture of an untyped float-initialised variable (`|z| -c`), in a nested
 #           closure and through a copy, as in the fn; an integer, a typed f64, a parameter, a re-judged one do not.
+#   axis 23 (6.7.21) kind 4 at an f32 slot judges f32's own bits (`_ic_val_k`): an f32 slot reads the LOW 32 bits,
+#           so a constant at or above 2^52 there (0x3FF0000000000000, a negated one, a const, an enum constant)
+#           stored bits that read 0.0 and was SILENT — the f64 rule took it for a bit pattern; it warns now in every
+#           slot (a global, a global array element, a local, an assignment, a field, a struct literal, an argument).
+#           A binary32 infinity / NaN pattern (0x7F800000, 0x7FC00000, 0xFF800000, 0xFFC00001: no float literal
+#           spells one) is exempt in the same slots, and is stored as written (the run checks each). A finite f32
+#           pattern in hex (0x3F800000) still warns; f64 slots are unchanged. Mutation (2026-12-14): the fix
+#           reverted (the compiler before it, as CYCC) -> RED (warnings at lines 10 11 11 21 .. 31).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -776,5 +784,63 @@ build "$W/a22.cyr"
 got=$(grep "$K3" "$W/e" | sed -n 's/^warning:<source>:\([0-9]*\):.*/\1/p' | tr '\n' ' ')
 [ "$got" = "4 5 6 7 8 " ] || { bad "axis 22: kind-3 warnings at lines '$got', want '4 5 6 7 8 '"; sed -n 1,8p "$W/e"; }
 
+# --- axis 23 (6.7.21): kind 4 at an f32 slot judges binary32 bits ---
+# Lines 7-9 and 13-20 warn (a constant at or above 2^52, or negative, into an f32 slot: silent through 6.7.20);
+# 21 (a finite f32 pattern) and 22 (0x7FC00000 into an f64) warn as before; 10-11 and 23-32 do not (a binary32
+# infinity / NaN pattern in every slot; an f64 pattern into an f64). The run checks the exempt slots hold their bits.
+cat > "$W/a23.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+struct Q { a: f32; }
+enum E { BIG = 0x3FF0000000000000, FNAN = 0x7FC00000 }
+const CB = 0x7FF8000000000000;
+const CN = 0x7FC00000;
+fn g(x: f32): i64 { return load64(&x) & 0xFFFFFFFF; }
+var GA: f32 = 0x3FF0000000000000;
+var GB: f32 = CB;
+var GW: f32[2] = {0x3FF0000000000000, 1.5};
+var GN: f32 = 0x7FC0_0000;
+var GV: f32[2] = {0x7FC00000, 0xFF800000};
+fn main(): i64 {
+    var a: f32 = 0x3FF0000000000000;
+    var b: f32 = -0x3FF0000000000000;
+    a = 0x4000000000000000;
+    var q: Q;
+    q.a = 0x3FF0000000000000;
+    var qq = Q { 0x3FF0000000000000 };
+    var w = g(0x3FF0000000000000);
+    var c: f32 = BIG;
+    var h: f32 = 0x3F80_0000;
+    var e: f64 = 0x7FC00000;
+    var n1: f32 = 0x7F80_0000;
+    var n2: f32 = 0xFF80_0000;
+    var n3: f32 = 0xFFC0_0001;
+    var n4: f32 = CN;
+    var n5: f32 = FNAN;
+    n1 = 0x7FC00001;
+    q.a = 0x7F800000;
+    var qn = Q { 0x7FC00000 };
+    var wn = g(0x7FC00000);
+    var d: f64 = 0x3FF0000000000000;
+    if (load64(&GN) != 0x7FC00000) { return 1; }
+    if (load64(&n1) != 0x7FC00001) { return 2; }
+    if (load64(&n2) != 0xFF800000) { return 3; }
+    if (load64(&n4) != 0x7FC00000) { return 4; }
+    if ((load64(&q) & 0xFFFFFFFF) != 0x7F800000) { return 5; }
+    if (wn != 0x7FC00000) { return 6; }
+    if (load32(&GV) != 0x7FC00000) { return 7; }
+    if (load32(&GV + 4) != 0xFF800000) { return 8; }
+    if ((load64(&qn) & 0xFFFFFFFF) != 0x7FC00000) { return 9; }
+    if (load64(&n5) != 0x7FC00000) { return 10; }
+    if (load64(&n3) != 0xFFC00001) { return 11; }
+    return 0;
+}
+syscall(60, main());
+EOF
+build "$W/a23.cyr"; chmod +x "$W/o" 2>/dev/null || true
+got=$(grep "$K4" "$W/e" | sed -n 's/^warning:<source>:\([0-9]*\):.*/\1/p' | tr '\n' ' ')
+[ "$got" = "7 8 9 13 14 15 17 18 19 20 21 22 " ] || { bad "axis 23: kind-4 warnings at lines '$got', want '7 8 9 13 14 15 17 18 19 20 21 22 '"; sed -n 1,14p "$W/e"; }
+rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
+[ "$rc" = 0 ] || bad "axis 23: exit $rc, want 0 (an exempt f32 slot does not hold the pattern written)"
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits)"

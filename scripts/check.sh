@@ -1756,6 +1756,18 @@ _chk_gate "$ROOT/tests/gates/ir-opt/ir_dump_names.sh"
 # ±inf becomes `inf - inf`. Filed from ganita's P(-1) audit, where sinh/cosh(±inf) came back NaN
 # and the consumer could not tell whose bug it was.
 _chk_gate "$ROOT/tests/gates/codegen/f64_exp_infinite_argument.sh"
+# 6.7.21 (the user's D2) — lib/math.cyr's f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid are
+# glibc's fmod / fmodf and Rust's rem_euclid bit for bit: 10^6 + 250,000 pairs through a C oracle, the
+# checked-in special grid and the crossos row's pinned hashes re-derived from glibc (SKIP without cc).
+_chk_gate "$ROOT/tests/gates/stdlib/f64_fmod_glibc_oracle.sh"
+# 6.7.21 — lib/math.cyr's Rust f64 / f32 surface (the class tests, fract / round, the saturating `as` casts,
+# min / max / copysign / total_cmp / clamp, u64 as f64, u64 saturating add) is rustc's bit for bit: the crossos
+# row's 1,379-row table re-derived from rustc, 10^6 random rows recomputed by it (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
+# 6.7.21 — lib/math.cyr's exp / exp2 polyfills (aarch64's f64_exp / f64_exp2) are Arm's table-driven design bit for
+# bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
+# (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).
+_chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured

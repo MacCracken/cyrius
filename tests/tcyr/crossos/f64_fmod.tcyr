@@ -1,0 +1,238 @@
+# f64_fmod.tcyr — f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid are EXACT and give glibc's
+# bits on every target (lib/math.cyr, CHANGELOG [6.7.21]; the proposal
+# docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md, the user's D2).
+#
+# Cyrius had no floating-point remainder: f64 `%` is the integer remainder of the bits (6.7.13's
+# D12, unchanged), and the inline forms x - trunc(x/y)·y / x - floor(x/y)·y round the quotient
+# (fmod(1, 0.1) came back 0, not 0.09999999999999995).
+#
+# ⭐ EVERY EXPECTED VALUE COMES FROM OUTSIDE THE CODE UNDER TEST:
+#   * the proposal's 20 rows and the f32 rows carry glibc 2.44's bits (x86-64);
+#   * the special grid is tests/data/f64_fmod_grid.txt — 2,304 binary64 and 1,024 binary32 rows of
+#     glibc's fmod / fmodf and Rust's rem_euclid rule, which tests/gates/stdlib/f64_fmod_glibc_oracle.sh
+#     re-derives from glibc on every check run;
+#   * the determinism row's two hashes were computed by that gate's C oracle (`chk hash`) over the
+#     same xorshift pairs with glibc's fmod, and the gate re-checks the two literals below.
+# A grid COUNT FLOOR guards the read: an unreadable or truncated file fails here, it does not pass
+# green with zero rows checked.
+#
+# ⚠ CROSS-HOST: the bits must be identical on x86_64, aarch64, PE, both Mach-O targets and cx. The
+# core is integer operations plus one f64_from (exact below 2^53) and one f64_add (rem_euclid), so a
+# target whose `%`, shifts, int->f64 conversion or f32 widen / narrow differed would show here.
+# CWD = repo root (the cross-OS leg ships tests/data); the grid is opened at a relative path.
+include "lib/assert.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+
+alloc_init();
+
+var INF = 0x7FF0000000000000;
+var NEG_ZERO = 0x8000000000000000;
+var FINF = 0x7F800000;
+
+fn rows_proposal(): i64 {
+    test_group("the proposal's 20 rows (glibc's bits)");
+    assert_eq(f64_fmod(1.0, 0.1), 0x3FB9999999999996, "fmod(1, 0.1) = 0.09999999999999995");
+    assert_eq(f64_fmod(-7.5, 3.0), -1.5, "fmod(-7.5, 3) = -1.5");
+    assert_eq(f64_fmod(5.5, -2.0), 1.5, "fmod(5.5, -2) = 1.5");
+    assert_eq(f64_fmod(0x4376345785D8A000, 3.0), 1.0, "fmod(1e17, 3) = 1");
+    assert_eq(f64_fmod(-6.0, 3.0), NEG_ZERO, "fmod(-6, 3) = -0");
+    assert_eq(f64_fmod(NEG_ZERO, 5.0), NEG_ZERO, "fmod(-0, 5) = -0");
+    assert_eq(f64_fmod(3.0, INF), 3.0, "fmod(3, inf) = 3");
+    assert_eq(f64_fmod(0x7FEFFFFFFFFFFFFF, 3), 2, "fmod(DBL_MAX, 3·2^-1074) = 2·2^-1074");
+    assert_eq(f64_fmod(0x0010000000000000, 3), 1, "fmod(2^-1022, 3·2^-1074) = 2^-1074");
+    assert_eq(f64_fmod(0x7FEFFFFFFFFFFFFF, 1), 0, "fmod(DBL_MAX, 2^-1074) = +0");
+    assert_eq(f64_fmod(INF, 1.0), 0xFFF8000000000000, "fmod(inf, 1) = NaN 0xFFF8...");
+    assert_eq(f64_fmod(1.0, 0), 0xFFF8000000000000, "fmod(1, 0) = NaN 0xFFF8...");
+    assert_eq(f64_fmod(1.0, NEG_ZERO), 0xFFF8000000000000, "fmod(1, -0) = NaN 0xFFF8...");
+    assert_eq(f64_fmod(0x7FF0000000000001, 1.0), 0x7FF8000000000001, "fmod(sNaN, 1) = x quieted");
+    assert_eq(f64_fmod(1.0, 0xFFF8000000001234), 0xFFF8000000001234, "fmod(1, -NaN:1234) = y");
+    assert_eq(f64_rem_euclid(0xBBC79CA10C924223, 24.0), 24.0, "rem_euclid(-1e-20, 24) = 24 (the add rounds up)");
+    assert_eq(f64_rem_euclid(NEG_ZERO, 24.0), NEG_ZERO, "rem_euclid(-0, 24) = -0");
+    assert_eq(f64_rem_euclid(-1.0, INF), INF, "rem_euclid(-1, inf) = +inf");
+    assert_eq(f64_rem_euclid(-7.5, -3.0), 1.5, "rem_euclid(-7.5, -3) = 1.5");
+    assert_eq(f64_rem_euclid(-25.0, 24.0), 23.0, "rem_euclid(-25, 24) = 23");
+    return 0;
+}
+
+fn rows_f32(): i64 {
+    test_group("binary32 (glibc's fmodf bits)");
+    assert_eq(f32_fmod(0x3F800000, 0x3DCCCCCD), 0x3DCCCCCB, "f32_fmod(1, 0.1f)");
+    assert_eq(f32_fmod(0xC0F00000, 0x40400000), 0xBFC00000, "f32_fmod(-7.5, 3) = -1.5");
+    assert_eq(f32_fmod(0x40B00000, 0xC0000000), 0x3FC00000, "f32_fmod(5.5, -2) = 1.5");
+    assert_eq(f32_fmod(0xC0C00000, 0x40400000), 0x80000000, "f32_fmod(-6, 3) = -0");
+    assert_eq(f32_fmod(0x00800000, 3), 2, "f32_fmod(2^-126, 3·2^-149) = 2·2^-149");
+    assert_eq(f32_fmod(0x7F7FFFFF, 1), 0, "f32_fmod(FLT_MAX, 2^-149) = +0");
+    assert_eq(f32_fmod(FINF, 0x3F800000), 0xFFC00000, "f32_fmod(inf, 1) = NaN 0xFFC00000");
+    assert_eq(f32_fmod(0x3F800000, 0), 0xFFC00000, "f32_fmod(1, 0) = NaN 0xFFC00000");
+    assert_eq(f32_fmod(0x3F800000, 0x80000000), 0xFFC00000, "f32_fmod(1, -0) = NaN 0xFFC00000");
+    assert_eq(f32_fmod(0x7F800001, 0x3F800000), 0x7FC00001, "f32_fmod(sNaN, 1) = x quieted");
+    assert_eq(f32_fmod(0x3F800000, 0xFFC01234), 0xFFC01234, "f32_fmod(1, -NaN:1234) = y");
+    assert_eq(f32_fmod(0x40400000, FINF), 0x40400000, "f32_fmod(3, inf) = 3");
+    # sharira's gait edge: -2^-26 + 1.0 rounds to 1.0 in binary32 (the narrow after the f64 add too)
+    assert_eq(f32_rem_euclid(0xB2800000, 0x3F800000), 0x3F800000, "f32_rem_euclid(-2^-26, 1) = 1.0");
+    assert_eq(f32_rem_euclid(0x80000000, 0x41C00000), 0x80000000, "f32_rem_euclid(-0, 24) = -0");
+    assert_eq(f32_rem_euclid(0xBF800000, FINF), FINF, "f32_rem_euclid(-1, inf) = +inf");
+    assert_eq(f32_rem_euclid(0xC0F00000, 0xC0400000), 0x3FC00000, "f32_rem_euclid(-7.5, -3) = 1.5");
+    assert_eq(f32_rem_euclid(0xC1C80000, 0x41C00000), 0x41B80000, "f32_rem_euclid(-25, 24) = 23");
+    # the high 32 bits of the slot are not part of an f32 (f32_to ignores them); the result is canonical
+    assert_eq(f32_fmod(0xFFFFFFFF40F00000, 0x40400000), 0x3FC00000, "f32_fmod ignores the slot's high half");
+    assert_eq(f32_fmod(0xFFFFFFFF7F800001, 0x3F800000), 0x7FC00001, "a NaN with a dirty high half comes back 32 bits");
+    return 0;
+}
+
+fn _gx_out(s): i64 { syscall(SYS_WRITE, 1, s, strlen(s)); return 0; }
+
+# One hex field of a grid row into *out; returns the position after it and its space.
+fn _gx_hex(buf, pos, len, out): i64 {
+    var v = 0;
+    while (pos < len) {
+        var c = load8(buf + pos);
+        var d = 0 - 1;
+        if (c >= 48 && c <= 57) { d = c - 48; }
+        if (c >= 97 && c <= 102) { d = c - 87; }
+        if (d < 0) { break; }
+        v = (v << 4) | d;
+        pos = pos + 1;
+    }
+    store64(out, v);
+    if (pos < len && load8(buf + pos) == 32) { pos = pos + 1; }
+    return pos;
+}
+
+fn rows_grid(): i64 {
+    test_group("the special grid, tests/data/f64_fmod_grid.txt (glibc's bits)");
+    var cap = 1 << 19;
+    var buf = alloc(cap);
+    var len = file_read_all("tests/data/f64_fmod_grid.txt", buf, cap);
+    assert_gt(len, 0, "the grid file reads");
+    if (len <= 0) { return 0; }
+    assert_lt(len, cap, "the grid fits the read buffer");
+    var v: i64[4];
+    var pos = 0;
+    var nd = 0;
+    var nf = 0;
+    var bad = 0;
+    while (pos < len) {
+        var tag = load8(buf + pos);
+        if (tag == 68 || tag == 70) {
+            pos = pos + 2;
+            var k = 0;
+            while (k < 4) { pos = _gx_hex(buf, pos, len, &v + k * 8); k = k + 1; }
+            var x = v[0];
+            var y = v[1];
+            var gf = 0;
+            var gr = 0;
+            if (tag == 68) { gf = f64_fmod(x, y); gr = f64_rem_euclid(x, y); nd = nd + 1; }
+            else { gf = f32_fmod(x, y); gr = f32_rem_euclid(x, y); nf = nf + 1; }
+            if (gf != v[2] || gr != v[3]) {
+                if (bad < 4) {
+                    _gx_out("  WRONG x="); fmt_hex0x(x); _gx_out(" y="); fmt_hex0x(y);
+                    _gx_out(" fmod="); fmt_hex0x(gf); _gx_out(" want "); fmt_hex0x(v[2]);
+                    _gx_out(" rem_euclid="); fmt_hex0x(gr); _gx_out(" want "); fmt_hex0x(v[3]); _gx_out("\n");
+                }
+                bad = bad + 1;
+            }
+        }
+        while (pos < len && load8(buf + pos) != 10) { pos = pos + 1; }
+        pos = pos + 1;
+    }
+    assert_eq(bad, 0, "grid rows wrong");
+    assert_eq(nd, 2304, "binary64 grid rows read (48 x 48)");
+    assert_eq(nf, 1024, "binary32 grid rows read (32 x 32)");
+    return 0;
+}
+
+# The determinism row. ⚠ The generator below is the C oracle's (`chk hash` in
+# tests/gates/stdlib/f64_fmod_glibc_oracle.sh), call for call: change one and the pins break.
+var _dr_s = 0;
+var _dr_h = 0;
+fn _dr_rnd(): i64 {
+    var s = _dr_s;
+    s = s ^ (s << 13);
+    s = s ^ (s >> 7);
+    s = s ^ (s << 17);
+    _dr_s = s;
+    return s;
+}
+fn _dr_below(k): i64 { return (_dr_rnd() >> 1) % k; }
+fn _dr_fold(v): i64 { _dr_h = (_dr_h ^ v) * 0x100000001B3; return 0; }
+var _DR_W64: i64[4] = { 0x4038000000000000, 0x4076800000000000, 0x401921FB54442D18, 0x3FB999999999999A };
+var _DR_W32: i64[4] = { 0x3F800000, 0x41C00000, 0x43B40000, 0x3DCCCCCD };
+
+fn _dr_f64(): i64 {
+    _dr_s = 0x2545F4914F6CDD1D;
+    _dr_h = 0xCBF29CE484222325;
+    var i = 0;
+    while (i < 100000) {
+        var x = 0;
+        var y = 0;
+        var m = 0;
+        var sg = 0;
+        var c = i % 4;
+        if (c == 0) { x = _dr_rnd(); y = _dr_rnd(); }
+        if (c == 1) {
+            var ey = 1 + _dr_below(1900);
+            var ex = ey + _dr_below(64);
+            m = _dr_rnd(); sg = _dr_rnd() & 0x8000000000000000; x = sg | (ex << 52) | (m & 0x000FFFFFFFFFFFFF);
+            m = _dr_rnd(); sg = _dr_rnd() & 0x8000000000000000; y = sg | (ey << 52) | (m & 0x000FFFFFFFFFFFFF);
+        }
+        if (c == 2) {
+            m = _dr_rnd(); sg = _dr_rnd() & 0x8000000000000000; y = sg | (m & 0x000FFFFFFFFFFFFF);
+            x = _dr_rnd();
+        }
+        if (c == 3) {
+            y = load64(&_DR_W64 + _dr_below(4) * 8); sg = _dr_rnd() & 0x8000000000000000; y = y | sg;
+            m = _dr_below(1 << 41); x = f64_div(f64_from(m - (1 << 40)), 1024.0);
+        }
+        _dr_fold(f64_fmod(x, y));
+        _dr_fold(f64_rem_euclid(x, y));
+        i = i + 1;
+    }
+    return _dr_h;
+}
+
+fn _dr_f32(): i64 {
+    _dr_s = 0x2545F4914F6CDD1D;
+    _dr_h = 0xCBF29CE484222325;
+    var i = 0;
+    while (i < 25000) {
+        var x = 0;
+        var y = 0;
+        var m = 0;
+        var sg = 0;
+        var c = i % 4;
+        if (c == 0) { x = _dr_rnd() & 0xFFFFFFFF; y = _dr_rnd() & 0xFFFFFFFF; }
+        if (c == 1) {
+            var ey = 1 + _dr_below(220);
+            var ex = ey + _dr_below(32);
+            m = _dr_rnd(); sg = _dr_rnd() & 0x80000000; x = sg | (ex << 23) | (m & 0x007FFFFF);
+            m = _dr_rnd(); sg = _dr_rnd() & 0x80000000; y = sg | (ey << 23) | (m & 0x007FFFFF);
+        }
+        if (c == 2) {
+            m = _dr_rnd(); sg = _dr_rnd() & 0x80000000; y = sg | (m & 0x007FFFFF);
+            x = _dr_rnd() & 0xFFFFFFFF;
+        }
+        if (c == 3) {
+            y = load64(&_DR_W32 + _dr_below(4) * 8); sg = _dr_rnd() & 0x80000000; y = y | sg;
+            m = _dr_below(1 << 24); x = f32_from(f64_div(f64_from(m - (1 << 23)), 64.0));
+        }
+        _dr_fold(f32_fmod(x, y));
+        _dr_fold(f32_rem_euclid(x, y));
+        i = i + 1;
+    }
+    return _dr_h;
+}
+
+fn rows_determinism(): i64 {
+    test_group("determinism: 10^5 f64 and 25,000 f32 xorshift pairs, folded (glibc's hashes)");
+    assert_eq(_dr_f64(), 0x49E8D17B2EBC02AC, "f64_fmod + f64_rem_euclid hash");
+    assert_eq(_dr_f32(), 0x1EFC8A70F373477F, "f32_fmod + f32_rem_euclid hash");
+    return 0;
+}
+
+rows_proposal();
+rows_f32();
+rows_grid();
+rows_determinism();
+var r = assert_summary();

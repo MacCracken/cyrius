@@ -1212,19 +1212,32 @@ Scalar f64 math, SIMD vector types, matrices/linear algebra, and big numbers.
 
 Scalar f64 primitives that stayed in the stdlib after the v6.1.26 **ganita
 carve**: the `F64_*` bit-pattern constants, comparison / rounding / clamping
-ops, integer gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values
-are f64 **bit patterns** carried in i64.
+ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
+binary32 forms, 6.7.21), Rust's f64 / f32 surface (the class tests, `copysign`,
+`sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
+`u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
+gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values are f64 **bit
+patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
 `f64_atan` builtins call on aarch64, and what `f64_sin` / `f64_cos` call on
 **every** target (6.6.9 — x86 no longer emits x87 `fsin`/`fcos`, so those two
-builtins need `include "lib/math.cyr"` everywhere). All seven are fdlibm ports
-with a ≤1-ulp bound and IEEE special values, and are **supported public entry
-points** for one purpose: they use only f64 add/sub/mul/div and integer bit
-operations, so they return the **same bits on every target**, where the exp/ln
-family and `f64_atan` builtins are only promised to be within 1 ulp (x86 and
-Windows run x87, aarch64 the polyfill). Call them directly when output must
-match across targets (a golden file, a seeded simulation). The `_` prefix is
+builtins need `include "lib/math.cyr"` everywhere). Five are fdlibm / msun ports
+and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's since
+2.28; 6.7.21), all with a ≤1-ulp bound and IEEE special values, and they are
+**supported public entry points** for one purpose: they use only f64
+add/sub/mul/div and integer bit operations, so they return the **same bits on
+every target**, where the exp/ln family and `f64_atan` builtins are only promised
+to be within 1 ulp (x86 and Windows run x87, aarch64 the polyfill). Call them
+directly when output must match across targets (a golden file, a seeded
+simulation) — the same bits on every target, not across cyrius versions (6.7.21
+changed the last bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2`
+results, all but ~0.15 % of those to the correctly rounded value). **Neither path is
+correctly rounded**: against MPFR, x87 misrounds about 5 % of normal `exp` results
+(0.03 % of `exp2`'s) and the exp / exp2 polyfills about 0.1 % of normal results
+and 0.002 % of subnormal ones; for the correctly rounded value call
+`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`,
+`ganita_f64_log2_cr`, …; it has no `exp2`). The `_` prefix is
 historical; the names are pinned by `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`,
 `trig_polyfill.tcyr` and `exp2_atan_bigtrig.tcyr`, which call them and check their
 bits. (Their internal helpers — `_f64_rem_pio2`, `_f64_k_sin`, `_f64_k_cos` and
@@ -1241,19 +1254,36 @@ the `_f64_trig_*` fns — remain private.)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `f64_clamp` | `f64_clamp(x, lo, hi) → i64` | Clamp x to [lo, hi] |
-| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values |
-| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values |
+| `f64_clamp` | `f64_clamp(x, lo, hi) → i64` | Clamp x to [lo, hi]; a NaN x passes through (Rust's `clamp`) |
+| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values — Rust's `f64::min`: a NaN operand on either side is ignored, so `f64_min(1.0, NaN)` is 1.0 (6.7.21; it was NaN). For a quiet NaN that is IEEE 754-2008 minNum (C's `fmin`); a signalling NaN is ignored the same way, where minNum / glibc's `fmin` return a quiet NaN. Both NaN → b (Rust documents only "a NaN"; rustc returns a); equal operands (+0 / -0 too) → b |
+| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values — Rust's `f64::max`, the same NaN rule as `f64_min` (maxNum / C's `fmax` for a quiet NaN; a signalling NaN ignored too) (6.7.21) |
 | `f64_lerp` | `f64_lerp(a, b, t) → i64` | Linear interpolation |
 | `f64_sign` | `f64_sign(x) → i64` | Sign: -1.0, 0.0, or 1.0 |
-| `f64_fract` | `f64_fract(x) → i64` | Fractional part |
+| `f64_fract` | `f64_fract(x) → i64` | Fractional part, FLOOR-based: x − floor(x), in [0, 1]. The subtraction rounds, so a tiny negative x gives 1.0 (`f64_fract(-1e-20)` is 1.0) — `f64_fract(-2.75)` is 0.25. Rust's `fract` / C's `modf` are trunc-based: `f64_fract_trunc` |
+| `f64_fmod` | `f64_fmod(x, y) → i64` | 6.7.21 — C's `fmod`, Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an EXACT integer, so nothing rounds; x's sign, \|r\| < \|y\|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where `1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0. C11 F.10.7.1's specials: x = ±inf or y = ±0 → `0xFFF8000000000000` (glibc x86-64's NaN, also `ganita_f64_fmod`'s); a NaN operand → x's if x is one, else y's, quiet bit set; y = ±inf → x; x = ±0 → x; an exact multiple → a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). glibc's bits, the **same on every target** (integer operations, no hardware remainder). f64 `%` is still the integer remainder of the bits (6.7.13's D12) |
+| `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` |
+| `f32_fmod` | `f32_fmod(x, y) → i64` | 6.7.21 — binary32 (the bits in the low 32, as `f32_from` gives them; the high half is ignored): C's `fmodf`, the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact: both widen to f64, the f64 core runs, the result narrows without rounding |
+| `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) |
+| `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal` | `(x) → 0 / 1` | 6.7.21 — Rust's class tests, on the bits: a NaN (quiet or signalling, either sign); neither infinite nor NaN; ±inf; normal (not ±0, a subnormal, ±inf or a NaN) |
+| `f64_copysign` | `f64_copysign(x, y) → i64` | 6.7.21 — \|x\| with y's sign bit (a NaN's sign too) — Rust's `copysign` |
+| `f64_sin_cos` | `f64_sin_cos(x) → (f64, f64)` | 6.7.21 — Rust's `sin_cos`: `var s, c = f64_sin_cos(x);` binds two `f64`s, the bits `f64_sin` / `f64_cos` give (the same polyfills, on every target) |
+| `f64_total_cmp` | `f64_total_cmp(a, b) → -1 / 0 / 1` | 6.7.21 — Rust's `total_cmp`, IEEE 754 totalOrder on the bits: −NaN < −inf < … < −0 < +0 < … < +inf < +NaN — a deterministic sort key with NaN or signed zeros among the keys |
+| `f64_fract_trunc` | `f64_fract_trunc(x) → i64` | 6.7.21 — Rust's `fract` / C's `modf`: x − trunc(x), x's sign, exact — `f64_fract_trunc(-2.75)` is -0.75. An integer (±0 too) → +0; ±inf → `0xFFF8000000000000`; a NaN quieted |
+| `f64_round_ties_away` | `f64_round_ties_away(x) → i64` | 6.7.21 — Rust's `round`: the nearest integer, a half rounded AWAY from zero (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0; -0.4 → -0). The builtin `f64_round` rounds a half to EVEN (0.5 → 0, 2.5 → 2) |
+| `f64_from_u64` | `f64_from_u64(u) → i64` | 6.7.21 — Rust's `u as f64` for a u64 / usize: the nearest double, ties to even. `f64_from` reads its word as a SIGNED i64 (`f64_from(2^63)` is −2^63); `f64_from_u64(2^63)` is 2^63, `f64_from_u64(u64::MAX)` is 2^64 |
+| `u64_add_sat` | `u64_add_sat(a, b) → i64` | 6.7.21 — a + b as u64s, u64::MAX on a carry out of bit 63 (Rust's `u64::saturating_add`; the `+\|` operator saturates SIGNED i64) |
+| `f64_to_i8_sat` … `f64_to_u64_sat` | `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat(x) → i64` | 6.7.21 — Rust's saturating `x as T`: a NaN → 0; truncated toward zero; clamped to T's range, ±inf included (negatives → 0 for an unsigned T). `f64_to_i32_sat(1e10)` is 2147483647 and `f64_to_u16_sat(70000.0)` 65535, where `f64_to` gives 1e10 and 70000. `_i64_sat` is `f64_to`; `_u64_sat` returns the u64's bits (≥ 2^63 reads as a negative i64) |
+| `f32_min` / `f32_max` / `f32_clamp` | `(a, b)` / `(x, lo, hi) → i64` | 6.7.21 — the binary32 forms of `f64_min` / `f64_max` / `f64_clamp`, the same NaN rule (a NaN operand on either side ignored; both NaN → b; equal operands → b; a NaN x passes `clamp`); compared through the exact widening `f32_to`; 32 bits back |
+| `f32_is_nan` / `f32_is_finite` / `f32_is_infinite` / `f32_is_normal`, `f32_copysign`, `f32_total_cmp` | as the f64 forms | 6.7.21 — on the binary32 bits (the low 32; the high half is ignored) |
+| `f32_fract_trunc` / `f32_round_ties_away` | `(x) → i64` | 6.7.21 — Rust's `f32::fract` / `f32::round` (`f32_round_ties_away(2.5f)` is 3.0f, `0x40400000`); ±inf → `0xFFC00000` for fract; exact through the widening |
+| `f32_to_i8_sat` … `f32_to_u64_sat` | `(x) → i64` | 6.7.21 — Rust's saturating `x as T` from an f32 (the f64 rules on the exact widening) |
 | `gcd` | `gcd(a, b) → i64` | Greatest common divisor |
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
 | `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag; on success `*out` is exactly `f64_parse(s)` |
-| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow), **same bits on every target** (6.6.8) |
-| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k, IEEE specials, **same bits on every target** (6.6.8) |
+| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
+| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
 | `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |
 | `_f64_log2_polyfill` | `_f64_log2_polyfill(x) → i64` | log2 x — ≤1 ulp, `log2(2^k) == k` exactly; specials as ln; **same bits on every target** (6.6.8) |
 | `_f64_sin_polyfill` | `_f64_sin_polyfill(x) → i64` | sin x — ≤1 ulp for every finite x (Payne-Hanek reduction up to DBL_MAX); ±0 kept, ±inf/NaN→NaN; the `f64_sin` builtin on every target; **same bits on every target** (a NaN's sign aside) (6.6.9) |
@@ -1265,6 +1295,14 @@ Constants include `F64_ONE` / `F64_TWO` / `F64_HALF` / `F64_PI` (+ `PI_2`,
 `F64_LOG2E` / `F64_SQRT2` / `F64_FRAC_1_SQRT2`, plus the Dekker
 double-double constants (`F64_DD_SPLIT`, `F64_2PI_*`, `F64_PI2_*`,
 `F64_TRIG_BIG`) of the pre-6.6.9 trig reduction, kept as public constants.
+These are UNTYPED words holding bits: `F64_PI * x` is integer arithmetic on the
+bits (write `f64_mul(F64_PI, x)`, or bind it to an `f64` first). **Rust's
+constants are TYPED (6.7.21)**, so `F64_EPSILON * 4.0` is float arithmetic:
+`F64_MAX`, `F64_MIN_POSITIVE` (2^-1022), `F64_EPSILON` (2^-52), `F64_INFINITY`,
+`F64_NEG_INFINITY`, `F64_NAN` (`0x7FF8000000000000`) — `var … : f64` — and their
+`f32` twins `F32_MAX`, `F32_MIN_POSITIVE` (2^-126), `F32_EPSILON` (2^-23),
+`F32_INFINITY`, `F32_NEG_INFINITY`, `F32_NAN` (`0x7FC00000`). There is no
+`F64_MIN` (Rust's `MIN` is −MAX, C's `DBL_MIN` is `MIN_POSITIVE`).
 
 > ⛔ **Carved out — no longer in `lib/math.cyr`.** The transcendental,
 > hyperbolic, power and combinatorial fns moved into `lib/ganita.cyr` at
