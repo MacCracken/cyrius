@@ -12270,7 +12270,8 @@ fn bayan_pdf_has_deflate(): bool { if (_pdf_deflate_fp == 0) { return false; } r
 # === Last-error mirror =======================================================
 #
 # Populated by the globals-compat entry points AFTER a parse returns, purely so
-# single-threaded callers keep a convenient accessor (json.cyr:256-266 pattern).
+# single-threaded callers keep a convenient accessor (the pattern of json.cyr's
+# _json_err_msg / _json_err_pos slots).
 # Concurrent parsers must read the error from their own PdfState.
 
 var _pdf_err_msg = 0;
@@ -14216,8 +14217,8 @@ fn bayan_pdf_ttf_units_per_em(f): i64 {
 #
 # EVERY accessor here is reachable from parsed input, so every one of them is
 # total: a 0 pointer, a wrong tag, or an out-of-range index yields 0 (or the
-# empty Str) and NEVER aborts. That is not politeness — vec_get calls _vec_die
-# and exit(1)s the whole process on an out-of-range index (lib/vec.cyr:78-84),
+# empty Str) and NEVER aborts. That is not politeness — vec_get (lib/vec.cyr)
+# exit(1)s the whole process on an out-of-range index, through _vec_die,
 # so a missing bounds check here is a remote kill switch, not a wrong answer.
 
 # PdfPair (16) — one dict entry, insertion-ordered.
@@ -14526,8 +14527,8 @@ fn _pdfo_eq_dict(x, y, depth): i64 {
 # === Object cells — constructors =============================================
 #
 # Every allocating constructor has an `_a` twin taking the Allocator first, with
-# the bare form a one-line delegate to default_alloc() — json.cyr:301-303's
-# grammar exactly. All of them return 0 on OOM; none of them abort, and from
+# the bare form a one-line delegate to default_alloc() — the grammar of json.cyr's
+# value constructors (bayan_json_v_null_a / bayan_json_v_null) exactly. All of them return 0 on OOM; none of them abort, and from
 # 1.11.3 one that cannot finish gives its cell back to `a`.
 
 # Allocator-first variant of bayan_pdf_obj_null.
@@ -14597,7 +14598,8 @@ fn bayan_pdf_obj_real_new(scaled, places): i64 {
 #
 # The `: cstring` annotation is load-bearing, not decoration: passing a Str here
 # makes strlen walk the 16-byte Str header instead of the text, and the length
-# comes back as junk (json.cyr:542-561 documents the measured case, "hello" -> 3).
+# comes back as junk (the banner on bayan_json_v_obj_get_by_cstr in json.cyr;
+# the measured case, "hello" -> 3).
 fn bayan_pdf_obj_name_new_a(a, n: cstring): i64 {
     var o = _pdfo_alloc_a(a, PTAG_NAME);
     if (o == 0) { return 0; }
@@ -14715,7 +14717,7 @@ fn bayan_pdf_obj_ref_new(num, gen): i64 {
 # === Object cells — inspection ===============================================
 
 # Tag of an object cell (PTAG_*), or 0 - 1 for a null pointer. The 0 - 1
-# sentinel mirrors bayan_json_v_tag (json.cyr:442) so the two trees answer
+# sentinel mirrors bayan_json_v_tag (json.cyr) so the two trees answer
 # "not an object at all" the same way.
 fn bayan_pdf_obj_tag(o): i64 {
     if (o == 0) { return 0 - 1; }
@@ -14961,7 +14963,8 @@ fn bayan_pdf_obj_dict_value(o, i): i64 {
 # strlen walks the 16-byte Str header, terminates on the data pointer's zero
 # high bytes, and returns a junk length. The compare misses, this silently
 # answers "not found", and the caller SIGSEGVs somewhere else entirely on
-# str_len(0). That is json.cyr:542-561 and the bayan 1.4.1 CHANGELOG entry.
+# str_len(0). That is the banner on bayan_json_v_obj_get_by_cstr in json.cyr and
+# the bayan 1.4.1 CHANGELOG entry.
 # Use bayan_pdf_obj_dict_get_by_str for the Str-typed spelling.
 fn bayan_pdf_obj_dict_get(o, key: cstring): i64 {
     if (o == 0) { return 0; }
@@ -14976,7 +14979,8 @@ fn bayan_pdf_obj_dict_get(o, key: cstring): i64 {
 #
 # NOT named `..._dict_get_str`: a trailing `_str` is a reserved cyrius overload
 # slot, and claiming it would make bayan_pdf_obj_dict_get("Type") silently route
-# here instead. That is exactly the 1.3.0 breakage json.cyr:582-587 records.
+# here instead. That is exactly the 1.3.0 breakage json.cyr records above
+# bayan_json_v_parse_buf.
 fn bayan_pdf_obj_dict_get_by_str(o, key: Str): i64 {
     if (o == 0) { return 0; }
     if (key == 0) { return 0; }
@@ -15022,7 +15026,10 @@ fn bayan_pdf_obj_ref_gen(o): i64 {
 
 # Allocator-first variant of bayan_pdf_obj_array_push. 0 on success, 0 - 1 on a
 # non-array target or a grow OOM. vec_push_a is used rather than vec_push
-# because vec_push aborts the process on grow OOM (lib/vec.cyr:132-140).
+# because vec_push aborts the process on grow OOM (vec_push in lib/vec.cyr).
+#
+# The buffer a growth outgrows goes back to `a` (vec_push_a, cyrius 6.7.21), so when `a` frees,
+# the array must have been made through `a` (1.11.5). Through the bump heap or an arena, any array.
 fn bayan_pdf_obj_array_push_a(a, arr, v): i64 {
     if (arr == 0) { return 0 - 1; }
     if (load64(arr) != PTAG_ARR) { return 0 - 1; }
@@ -15046,6 +15053,9 @@ fn bayan_pdf_obj_array_push(arr, v): i64 {
 # `key: cstring` for the same reason as bayan_pdf_obj_dict_get; the bytes are
 # copied into a Str header that borrows them, matching str_from's semantics, so
 # a caller passing a buffer it later mutates must clone first.
+#
+# The buffer a growth outgrows goes back to `a` (vec_push_a, cyrius 6.7.21), so when `a` frees,
+# the dict must have been made through `a` (1.11.5). Through the bump heap or an arena, any dict.
 fn bayan_pdf_obj_dict_set_a(a, d, key: cstring, v): i64 {
     if (d == 0) { return 0 - 1; }
     if (load64(d) != PTAG_DICT) { return 0 - 1; }
@@ -16876,7 +16886,7 @@ fn bayan_pdf_obj_parse_ctx_a(a, ps, buf, len): i64 {
 # Globals-compat wrapper over the reentrant path: the parse itself owns a
 # stack-local PdfState and is therefore thread-safe, and only afterwards does
 # it mirror the per-call error into the legacy bayan_pdf_last_error()/_pos()
-# slots — json.cyr:1087-1093's pattern exactly. Concurrent callers must use
+# slots — bayan_json_v_parse_buf's pattern (json.cyr) exactly. Concurrent callers must use
 # bayan_pdf_obj_parse_ctx_a and read bayan_pdf_state_error()/_pos() instead.
 #
 # NAMED `_buf`, NOT `_str`: Cyrius routes `X(a, ...)` to `X_str` whenever `a`
@@ -17479,7 +17489,7 @@ fn bayan_pdf_obj_to_bytes(o): Str {
 # avoid. A file that needs repair is a file the caller should be told about.
 
 # Result variants for the two _r loaders. Prefixed `Pdf` because enum variant
-# names share one global namespace (json.cyr:18-21) — a bare `IoErr` here would
+# names share one global namespace (json.cyr's JsonError) — a bare `IoErr` here would
 # collide with IoError's own variants.
 enum PdfError {
     PdfIoErr;
@@ -19861,7 +19871,7 @@ fn bayan_pdf_parse_ctx(ps, buf, len): i64 {
 }
 
 # Parse a PDF from a byte span, mirroring the failure into the legacy
-# bayan_pdf_last_error() slots afterwards (json.cyr:1087-1093's pattern).
+# bayan_pdf_last_error() slots afterwards (bayan_json_v_parse_buf's pattern, json.cyr).
 #
 # NAMED `_buf`, NOT `_str`: a trailing `_str` is a reserved cyrius overload
 # slot, so a cstr+len form occupying it would silently swallow every
@@ -24536,7 +24546,7 @@ fn _pdfw_push_obj(a, doc, o): i64 {
     }
     var num = vec_len(objs);
     # vec_push_a, never vec_push: vec_push exit(1)s the process on a grow OOM
-    # (lib/vec.cyr:132-140), and a writer must report OOM, not abort a caller.
+    # (vec_push in lib/vec.cyr), and a writer must report OOM, not abort a caller.
     if (vec_push_a(a, objs, o) < 0) { return 0; }
     return num;
 }
