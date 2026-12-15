@@ -4914,10 +4914,11 @@ integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d st
 A field typed with a `#derive`d enum (declared above the struct) is the 8-byte value at any number
 of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
 the field's address was passed, and every value was written `null`), and both decoders read it back
-by name (6.7.21's a29): a JSON string naming a variant gives that variant's value, through the enum's
-own `E_from_json_str`, and any other value — a name that is no variant, a number (a variant's value
-too), `null`, `true` / `false`, an object, an array — reads 0, the scalar rule below. A name is
-compared as written, as a key is (`"\u0041"` is no `A`). Through 6.7.20 only an enum of ONE variant
+by name (6.7.21's a29): a JSON string naming a variant gives that variant's value, compared as the
+enum's own `E_from_json_str` compares it, and any other value — a name that is no variant, a number
+(a variant's value too), `null`, `true` / `false`, an object, an array — reads 0, the scalar rule
+below. A name is compared as written, as a key is (`"\u0041"` is no `A`). The decoders never go
+through `E_from_json_str`'s Result, so decoding such a field needs no lib/result.cyr. Through 6.7.20 only an enum of ONE variant
 built as a struct field: at two or more the derive's layout check refused the build (`#assert failed:
 #derive: field offsets disagree with the struct layout`), the derive sizing the field as the enum's
 member table, 8 bytes a variant; and neither decoder read it — the scanner left it 0, and the pairs
@@ -5095,7 +5096,9 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
 - **`_E_from_json_val(p, a)`** (6.7.21) is how a derived struct's decoders read a field or a
   `Vec<E>` element typed with the enum: at a JSON value's first byte `p`, a string naming a variant
   stores its value at `a` and answers 1; any other value stores 0 and answers 0 (a bare name is no
-  JSON string). It is the decoders' helper, not API.
+  JSON string). It compares the names itself, member by member as `E_from_json_str` does, and
+  returns no Result, so a struct's decoders reading the enum need no lib/result.cyr. It is the
+  decoders' helper, not API.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.

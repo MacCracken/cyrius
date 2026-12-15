@@ -84,8 +84,8 @@ fn Plain_from_json(pairs): i64 { var r = alloc(8); store64(r, 0); return r; }
 #derive(Serialize)
 struct WP { a: i64; pl: Plain; b: i64; }
 
-# A field typed with a derived ENUM: both decoders read it by its variant's name, through the enum's own
-# `One_from_json_str` (6.7.21's a29). Through 6.7.20 the scanner skipped it (the field 0) and the pairs form called a
+# A field typed with a derived ENUM: both decoders read it by its variant's name, compared as the enum's own
+# `One_from_json_str` compares it (6.7.21's a29; `_One_from_json_val`, no Result). Through 6.7.20 the scanner skipped it (the field 0) and the pairs form called a
 # `One_from_json` no derive writes — this file defined one by hand, so it built.
 #derive(Serialize)
 enum One { ONLY = 5; }

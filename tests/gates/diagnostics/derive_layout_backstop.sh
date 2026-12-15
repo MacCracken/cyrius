@@ -38,11 +38,14 @@
 #      decoders read it by name; h2 one variant: the same, and no `undefined function 'E_from_json'`
 #      warning (the pairs form called one no derive writes); h3 two variants under accessors: `S_n`
 #      reads offset 8; h4 a derived enum in a program WITHOUT lib/result.cyr builds as through 6.7.20 (the
-#      warnings `undefined function 'Ok'` / `'Err'` of `E_from_json_str`, no error) and writes by name —
-#      the field reader the enum's derive now writes (`_E_from_json_val`) reads Ok's tag from `Ok(0)`; a
-#      bare `Ok` there was an undefined variable, an error. CYCC= the tree before (93b330527) -> RED 3 (h1
-#      and h3 refused by the backstop, h2 refused for its reachable undefined `E_from_json`); the reader
-#      comparing with a bare `Ok` -> h4 RED.
+#      warnings `undefined function 'Ok'` / `'Err'` of the unreachable `E_from_json_str`, no error) and
+#      writes by name; h5 the same program shape with one- and two-variant enum fields and a `Vec<E>` whose
+#      struct's scanner `S_from_json_str` is reachable: builds (no reachable undefined fn) and decodes each
+#      by name — the field reader the enum's derive writes (`_E_from_json_val`) compares the names itself
+#      and never reaches `E_from_json_str`'s Result (through 6.7.20 a program decoding a one-variant field
+#      so built and left it 0). CYCC= the tree before (93b330527) -> RED 4 (h1, h3 and h5 refused by the
+#      backstop, h2 for its reachable undefined `E_from_json`); the reader calling `E_from_json_str` (a29's
+#      first cut, f4f8f4562) -> h5 RED alone (refused: reachable undefined `Ok` / `Err`).
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -233,6 +236,36 @@ else
     chmod +x "$T/h4.bin"; hrc=0; "$T/h4.bin" || hrc=$?
     if [ "$hrc" -eq 42 ]; then ok "H: a derived enum without lib/result.cyr builds (Ok / Err warned, as before) and writes by name"
     else bad "H: a derived enum without lib/result.cyr ran with $hrc, want 42"; fi
+fi
+
+printf 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+#derive(Serialize)
+enum E1 { ONLY = 4; }
+#derive(Serialize)
+enum E2 { A = 3; B = 7; }
+#derive(Serialize)
+struct S { o: E1; e: E2; es: Vec<E2>; n; }
+fn main() { alloc_init();
+var q = S_from_json_str("{\\"o\\":\\"ONLY\\",\\"e\\":\\"B\\",\\"es\\":[\\"A\\",\\"X\\",\\"B\\"],\\"n\\":2}");
+if (q == 0) { return 9; }
+if (load64(q) != 4 || load64(q + 8) != 7 || load64(q + 24) != 2) { return 1; }
+var es = load64(q + 16); if (vec_len(es) != 2) { return 2; }
+if (vec_get(es, 0) != 3 || vec_get(es, 1) != 7) { return 3; }
+return 42; }
+var r = main(); syscall(SYS_EXIT, r);
+' > "$T/h5.cyr"
+build h5
+if [ "$rc" -ne 0 ] || grep -q '^error' "$T/h5.err"; then bad "H: enum fields + a Vec<E> decoded without lib/result.cyr were refused: $(grep 'reachable call site\|^error' "$T/h5.err" | tr '\n' '|')"
+elif grep -q 'reachable call site' "$T/h5.err"; then bad "H: enum fields + a Vec<E> decoded without lib/result.cyr: $(grep -m1 'reachable call site' "$T/h5.err")"
+else
+    chmod +x "$T/h5.bin"; hrc=0; "$T/h5.bin" || hrc=$?
+    if [ "$hrc" -eq 42 ]; then ok "H: enum fields and a Vec<E> decode by name in a program without lib/result.cyr (no reachable Ok / Err)"
+    else bad "H: enum fields + a Vec<E> decoded without lib/result.cyr ran with $hrc, want 42"; fi
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi

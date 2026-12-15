@@ -1152,18 +1152,18 @@ assert_eq(a21_nds(a21_nd(3, 0)), 4004, "a21 set: a Vec<Self> document 4 levels d
 
 # ── a #derive'd ENUM field, and a Vec of it, decode by the variant's NAME in both decoders (6.7.21's a29) ──
 # Through 6.7.20 a field typed with a derived enum of two or more variants did not build (the derive sized it as the
-# enum's member table, 8 bytes a variant, where the struct holds the 8-byte value: the layout check refused it), and
-# at one variant neither decoder read it (the scanner skipped it, the pairs form called an `E_from_json` no derive
-# writes); a `Vec<E>` decoded to an empty vec in both (the element loop of a `Vec<struct>`, objects only). Now both
-# read the value through the enum's own `E_from_json_str`: a string naming a variant gives its value, any other value
-# (an unknown name, a number, `null`, `true`, an object, an array) 0 — the guide's scalar rule — and in a `Vec<E>` such
-# an element is skipped whole, as a `Vec` of integers skips an element that is no number. A name is compared as
-# written (`"\u0045A"` is no `EA`), as a key is. Each row: both decoders, written back by `Ef_to_json` (0, no variant
-# of Ek, is `null`), the same text, `want`; and the raw `e` both decoders hold, `we`. Mutations (2026-12-14, x86_64;
-# the compiler built from the tree with the one change): the tree before (93b330527) does not build this file (Ef's
-# field refused by the layout check); the enum field's arms emitted empty (PP_DENUM_FIELD) RED 10; `_cy_vecdec_enum`
-# pushing every element (`_E_from_json_val`'s answer ignored) RED 12; a `Vec<E>` taken by the `Vec<struct>` element loop
-# again (PP_DVEC_ENUM answering 0) RED 14.
+# enum's member table, 8 bytes a variant, where the struct holds the 8-byte value: the layout check refused it), and at
+# one variant neither decoder read it (the scanner skipped it, the pairs form called an `E_from_json` no derive writes);
+# a `Vec<E>` decoded to an empty vec in both (the element loop of a `Vec<struct>`, objects only). Now both read the
+# value by name (`_E_from_json_val`, the names compared as `E_from_json_str` compares them, no Result): a string naming
+# a variant gives its value, any other value (an unknown name, a number, `null`, `true`, an object, an array) 0 — the
+# guide's scalar rule — and in a `Vec<E>` such an element is skipped whole, as a `Vec` of integers skips an element that
+# is no number. A name is compared as written (`"\u0045A"` is no `EA`), as a key is. Each row: both decoders, written
+# back by `Ef_to_json` (0, no variant of Ek, is `null`), the same text, `want`; and the raw `e` both decoders hold,
+# `we`. Mutations (2026-12-14, x86_64; the compiler built from the tree with the one change): the tree before
+# (93b330527) does not build this file (Ef's field refused by the layout check); the enum field's arms emitted empty
+# (PP_DENUM_FIELD) RED 10; `_cy_vecdec_enum` pushing every element (`_E_from_json_val`'s answer ignored) RED 12; a
+# `Vec<E>` taken by the `Vec<struct>` element loop again (PP_DVEC_ENUM answering 0) RED 14.
 fn ef_json(p) {
     var sb = str_builder_new();
     Ef_to_json(p, sb);
