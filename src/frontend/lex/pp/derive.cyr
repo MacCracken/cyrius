@@ -408,6 +408,149 @@ fn PP_DERIVE_SKIPDIRS(S, base, ip, bl): i64 {
     return ip;
 }
 
+# 1 `#derive(Serialize)`, 2 `#derive(Deserialize)`, 3 `#derive(accessors)` at `base + dip`; 0 for any other line.
+fn _pp_dkind(base, dip, bl): i64 {
+    if (ISDERIVE(base, dip, bl) == 1) { return 1; }
+    if (ISDERIVE_DE(base, dip, bl) == 1) { return 2; }
+    if (ISDERIVE_ACC(base, dip, bl) == 1) { return 3; }
+    return 0;
+}
+
+# 6.7.21 (a33): the end of the `#derive` construct whose directive line starts at `ip`, for pass.cyr's
+# `_pp_derive_line`, which carries a construct verbatim to a later walk — the offset past its closing-`}` line, where
+# the derive's handlers stop (PP_PARSE_STRUCT_DEF: the stacked `#` and blank lines, the declaration from its line's
+# start to the `}` that closes its body, the rest of that line) — or -1 when it is not the plain shape: a line in it a
+# pass would act on (`_pp_dline_odd`), a header the derive does not take (`_pp_dhead`), a body never closed. ⚠ It
+# mirrors PP_DERIVE_SKIPDIRS / PP_PARSE_STRUCT_DEF's extent: a change to theirs is a change to this. CHANGELOG [6.7.21]
+fn _pp_dspan(base, ip, bl): i64 {
+    var p = PP_SKIPLINE(base, ip, bl);
+    var q = p;
+    var go = 1;
+    while (go == 1) {
+        q = p;
+        while (q < bl) {
+            var b = load8(base + q);
+            if (PP_DBLANK(b) == 0) { if (b != 13) { break; } }
+            q = q + 1;
+        }
+        if (q >= bl) { return 0 - 1; }
+        var c = load8(base + q);
+        if (c == 10) { p = q + 1; }
+        elif (c == 35) {
+            if (_pp_dline_odd(base, p, bl, 0) == 1) { return 0 - 1; }
+            p = PP_SKIPLINE(base, q, bl);
+        }
+        else { go = 0; }
+    }
+    if (_pp_dhead(base, q, bl) == 0) { return 0 - 1; }
+    return _pp_dbody_end(base, p, bl);
+}
+
+# 1 iff a line pass acts on the line starting at `ls` (PP_PASS / PP_IFDEF_PASS's chains): an `include` or a `#ref`
+# at column 0; a `#@` marker, a conditional or `#define` (PP_DISDIR), a `#bounds`; with `dv` 1, a `#derive` too (one
+# inside a declaration's body; above the declaration a stacked `#derive` is the construct's own line).
+fn _pp_dline_odd(base, ls, bl, dv): i64 {
+    if (ISINCLUDE(base, ls, bl) == 1) { return 1; }
+    if (ISREF(base, ls, bl) == 1) { return 1; }
+    var d = PP_SKIP_WS(base, ls, bl);
+    if (d + 1 >= bl) { return 0; }
+    if (load8(base + d) != 35) { return 0; }
+    if (load8(base + d + 1) == 64) { return 1; }
+    if (PP_DISDIR(base, d, bl) == 1) { return 1; }
+    if (_bnd_word(base, d, bl) == 1) { return 1; }
+    if (dv == 1) { if (_pp_dkind(base, d, bl) > 0) { return 1; } }
+    return 0;
+}
+
+# 1 iff the declaration at `q` has a header the derive takes (PP_PARSE_STRUCT_DEF, PP_DERIVE_HEADER): an optional
+# `public` / `pub`, then `struct` or `enum`, a name of 1 to 31 identifier bytes, an enum's optional `: <type>`, then
+# the `{` — the trivia between them PP_DTRIV's (`_pp_dtriv`: a K&R `{` on its own line is the same header).
+fn _pp_dhead(base, q, bl): i64 {
+    var p = q;
+    if (_pp_dkw(base, p, bl, "public", 6) == 1) { p = _pp_dtriv(base, p + 7, bl); }
+    elif (_pp_dkw(base, p, bl, "pub", 3) == 1) { p = _pp_dtriv(base, p + 4, bl); }
+    if (p < 0) { return 0; }
+    var en = 0;
+    if (_pp_dkw(base, p, bl, "struct", 6) == 1) { p = _pp_dtriv(base, p + 7, bl); }
+    elif (_pp_dkw(base, p, bl, "enum", 4) == 1) { p = _pp_dtriv(base, p + 5, bl); en = 1; }
+    else { return 0; }
+    if (p < 0) { return 0; }
+    var n = p;
+    while (p < bl) { if (CCLASS(load8(base + p)) < 2) { break; } p = p + 1; }
+    if (p == n) { return 0; }
+    if (p - n > 31) { return 0; }
+    p = _pp_dtriv(base, p, bl);
+    if (p < 0) { return 0; }
+    if (en == 1) { if (p < bl) { if (load8(base + p) == 58) {
+                p = _pp_dtriv(base, p + 1, bl);
+                if (p < 0) { return 0; }
+                while (p < bl) { if (CCLASS(load8(base + p)) < 2) { break; } p = p + 1; }
+                p = _pp_dtriv(base, p, bl);
+                if (p < 0) { return 0; }
+            } } }
+    if (p >= bl) { return 0; }
+    if (load8(base + p) != 123) { return 0; }
+    return 1;
+}
+
+# PP_DTRIV's trivia from `p` (blanks, CR, LF, a `#` comment to its line's end): the first byte past it, or -1 at a `#`
+# line a pass acts on (`_pp_dline_odd`).
+fn _pp_dtriv(base, p, bl): i64 {
+    while (p < bl) {
+        var c = load8(base + p);
+        if (c == 35) {
+            var ls = p;
+            while (ls > 0) { if (PP_DBLANK(load8(base + ls - 1)) == 0) { break; } ls = ls - 1; }
+            var first = 1;
+            if (ls > 0) { if (load8(base + ls - 1) != 10) { first = 0; } }
+            if (first == 1) { if (_pp_dline_odd(base, ls, bl, 1) == 1) { return 0 - 1; } }
+            p = PP_SKIPLINE(base, p, bl);
+        }
+        elif (PP_DBLANK(c) == 1) { p = p + 1; }
+        elif (c == 10) { p = p + 1; }
+        elif (c == 13) { p = p + 1; }
+        else { return p; }
+    }
+    return p;
+}
+
+# 1 iff the `n`-byte keyword `w` and then a blank (a space or a tab) stand at `p`.
+fn _pp_dkw(base, p, bl, w, n): i64 {
+    if (p + n + 1 > bl) { return 0; }
+    var i = 0;
+    while (i < n) { if (load8(base + p + i) != load8(w + i)) { return 0; } i = i + 1; }
+    return PP_DBLANK(load8(base + p + n));
+}
+
+# PP_PARSE_STRUCT_DEF's brace walk from the declaration's line start `ls`: the offset past the line of the `}` that
+# closes the body, or -1 when the body never closes or a line inside it is one a pass acts on.
+fn _pp_dbody_end(b, ls, n): i64 {
+    var depth = 0;
+    var i = ls;
+    var st = 0;
+    var bol = 0;
+    while (i < n) {
+        if (bol == 1) {
+            if (PP_LEXST_INSTR(st) == 0) { if (_pp_dline_odd(b, i, n, 1) == 1) { return 0 - 1; } }
+            bol = 0;
+        }
+        var ch = load8(b + i);
+        if (st == 0) {
+            if (ch == 123) { depth = depth + 1; }
+            if (ch == 125) { depth = depth - 1; if (depth == 0) { return PP_SKIPLINE(b, i + 1, n); } }
+        }
+        var adv = 1;
+        if (st == 0) { if (ch != 34) { if (ch != 35) { if (ch != 39) { adv = 0; } } } }
+        elif (st == 3) { if (ch != 10) { adv = 0; } }
+        if (adv == 1) {
+            if (load8(b + i) == 35) { st = PP_LEXST_AT(b, i, n, st); } else { st = PP_LEXST(st, load8(b + i)); }
+        }
+        if (ch == 10) { bol = 1; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
 # Check the declaration header after its name: an optional `: stack` (enum only, as
 # PARSE_ENUM_DEF takes it), then the `{`. Anything else — a generic `<T>` list included,
 # which #derive has never supported — is refused here instead of reaching a generated fn
@@ -928,6 +1071,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # 6.6.7 — the copy runs PP_LEXST alongside, so a `{` / `}` inside a `#` comment or a char
     # literal (`enum E { LB = '{'; }` is legal) neither opens nor closes the declaration. The
     # bytes are still copied one for one, which is what keeps the line accounting exact.
+    # ⚠ `_pp_dbody_end` walks this same extent for a construct that waits for a later walk (6.7.21's a33).
     var depth = 0;
     var cp = struct_start;
     var lst = 0;

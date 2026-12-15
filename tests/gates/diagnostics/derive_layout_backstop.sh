@@ -46,6 +46,17 @@
 #      so built and left it 0). CYCC= the tree before (93b330527) -> RED 4 (h1, h3 and h5 refused by the
 #      backstop, h2 for its reachable undefined `E_from_json`); the reader calling `E_from_json_str` (a29's
 #      first cut, f4f8f4562) -> h5 RED alone (refused: reachable undefined `Ok` / `Err`).
+#   I  (6.7.21's a33) a `#derive` sees the types `#derive`d in the files included above it, as if both sat in one
+#      file, and a type derived below it stays the forward reference it is in one file. i1 the issue's nested shape:
+#      the entry's struct over a struct derived in an included file builds (6.7.20: refused by this backstop, naming
+#      a struct that IS derived) and decodes; i2 an enum derived in a file included AFTER the struct: the one-file
+#      answer (built with the `F_from_json` warning, written `null`), byte for byte; i3 the same one include deeper
+#      (the entry includes a file that includes the struct's file, then derives the enum — through 6.7.20 the
+#      deeper struct was derived last and saw it); i4 a nested struct derived after the struct: the parser's
+#      refusal at the struct's line, as in one file; i5 the lines of a derive that waited for the include walk: an
+#      error inside its body, one after it, and the backstop at a K&R struct's `}` line, each where it is written.
+#      CYCC= the tree before (879b652d3) -> RED 2 (i1 refused, i3 decodes by name); a derive not waiting for the
+#      walk that processes an include (`_pp_dcarry = 1;` dropped from pass.cyr's `_pp_include_line`) -> the same 2.
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -268,5 +279,78 @@ else
     else bad "H: enum fields + a Vec<E> decoded without lib/result.cyr ran with $hrc, want 42"; fi
 fi
 
+# --- I: a derive sees the types derived in the files included above it (6.7.21's a33) ---
+# The included files sit in $T: an absolute include, permitted for these builds only.
+ibuild() {   # <name> -> rc in $rc, stderr in $T/<name>.err
+    rc=0
+    CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$?
+}
+irun() {     # <name> -> the program's stdout in $out, its exit in $xrc
+    chmod +x "$T/$1.bin"; xrc=0; out=$("$T/$1.bin") || xrc=$?
+}
+printf '#derive(Serialize)\nstruct In { x; y; }\n' > "$T/i_in.cyr"
+printf '%s
+include "%s/i_in.cyr"
+#derive(Serialize)
+struct Out { a; inn: In; b; }
+fn main() { alloc_init(); var q = Out_from_json_str("{\\"a\\":1,\\"inn\\":{\\"x\\":2,\\"y\\":3},\\"b\\":4}");
+if (q == 0) { return 9; } var sb = str_builder_new(); Out_to_json(q, sb);
+if (str_eq_cstr(str_builder_build(sb), "{\\"a\\":1,\\"inn\\":{\\"x\\":2,\\"y\\":3},\\"b\\":4}") != 1) { return 1; }
+if (sizeof(Out) != 32) { return 2; } return 38 + load64(q + 24); }
+var r = main(); syscall(SYS_EXIT, r);
+' "$HDR" "$T" > "$T/i1.cyr"
+ibuild i1
+if [ "$rc" -ne 0 ]; then bad "I: i1 the entry's struct over a struct derived in an included file was refused: $(grep -m1 '^error' "$T/i1.err")"
+else
+    irun i1
+    if [ "$xrc" -eq 42 ]; then ok "I: i1 the entry's struct over a struct derived in an included file builds, sized 32, and decodes (6.7.20: refused by this backstop)"
+    else bad "I: i1 ran with $xrc, want 42"; fi
+fi
+# i2 / i3: an enum derived after the struct, across files and one include deeper, against the one-file answer.
+IMAIN='fn main() { alloc_init(); var t: T; t.f = FB; t.n = 3; var sb = str_builder_new(); T_to_json(&t, sb); str_println(str_builder_build(sb)); return 0; }
+var r = main(); syscall(SYS_EXIT, r);'
+printf '%s\n#derive(Serialize)\nstruct T { f: F; n; }\n#derive(Serialize)\nenum F { FA = 3; FB = 7; }\n%s\n' "$HDR" "$IMAIN" > "$T/i_one.cyr"
+printf '#derive(Serialize)\nenum F { FA = 3; FB = 7; }\n' > "$T/i_f.cyr"
+printf '%s\n#derive(Serialize)\nstruct T { f: F; n; }\ninclude "%s/i_f.cyr"\n%s\n' "$HDR" "$T" "$IMAIN" > "$T/i2.cyr"
+printf '#derive(Serialize)\nstruct T { f: F; n; }\n' > "$T/i_t.cyr"
+printf 'include "%s/i_t.cyr"\n#derive(Serialize)\nenum F { FA = 3; FB = 7; }\n' "$T" > "$T/i_mid.cyr"
+printf '%s\ninclude "%s/i_mid.cyr"\n%s\n' "$HDR" "$T" "$IMAIN" > "$T/i3.cyr"
+ibuild i_one; one_rc=$rc; one_w=$(grep '^warning' "$T/i_one.err")
+if [ "$one_rc" -ne 0 ]; then bad "I: the one-file forward reference (the control) was refused: $(grep -m1 '^error' "$T/i_one.err")"
+else
+    irun i_one; one_out=$out
+    for n in i2 i3; do
+        if [ "$n" = i2 ]; then what="an enum derived in a file included after the struct"
+        else what="an enum derived after the include of the struct's file, one include deeper"; fi
+        ibuild "$n"
+        if [ "$rc" -ne 0 ]; then bad "I: $n $what was refused: $(grep -m1 '^error' "$T/$n.err")"; continue; fi
+        irun "$n"
+        if [ "$out" != "$one_out" ]; then bad "I: $n $what wrote '$out', one file writes '$one_out'"
+        elif [ "$(grep '^warning' "$T/$n.err")" != "$one_w" ]; then bad "I: $n $what warned '$(grep '^warning' "$T/$n.err" | tr '\n' '|')', one file '$one_w'"
+        else ok "I: $n $what is the forward reference it is in one file ('$out', the same warning)"; fi
+    done
+fi
+# i4: a nested struct derived after the struct — the parser's refusal at the struct's line, in one file and across.
+printf '%s\n#derive(Serialize)\nstruct Out { a; inn: In; b; }\n#derive(Serialize)\nstruct In { x; y; }\nvar r = 0;\n' "$HDR" > "$T/i4a.cyr"
+printf '%s\n#derive(Serialize)\nstruct Out { a; inn: In; b; }\ninclude "%s/i_in.cyr"\nvar r = 0;\n' "$HDR" "$T" > "$T/i4b.cyr"
+ibuild i4a; e1=$(grep -m1 '^error' "$T/i4a.err"); r1=$rc
+ibuild i4b; e2=$(grep -m1 '^error' "$T/i4b.err"); r2=$rc
+want_line=$(grep -n '^struct Out' "$T/i4b.cyr" | cut -d: -f1)
+if [ "$r1" -eq 0 ] || [ "$r2" -eq 0 ]; then bad "I: i4 a nested struct derived after the struct BUILT (one file rc $r1, across files rc $r2)"
+elif [ "$e1" != "$e2" ]; then bad "I: i4 across files '$e2', one file '$e1'"
+elif ! printf '%s' "$e2" | grep -q "^error:<source>:$want_line:.*declared after its use"; then bad "I: i4 not the parser's refusal at line $want_line: $e2"
+else ok "I: i4 a nested struct derived after the struct is refused at its line ($want_line), across files as in one file"; fi
+# i5: the lines of a derive that waited for the include walk (every derive after an `include` that read a file).
+printf '%s\n\n#derive(Serialize)\nstruct T {\n    a;\n    b = ;\n}\nvar r = 0;\n' "$HDR" > "$T/i5a.cyr"
+printf '%s\n#derive(Serialize)\nstruct T { a; b; }\n\nfn main(): i64 { return undefined_thing; }\nvar r = main();\n' "$HDR" > "$T/i5b.cyr"
+printf '%s\nstruct Inner { a; b; }\n#derive(Serialize)\nstruct Outer\n{\n    x: Inner;\n    y;\n}\nvar r = 0;\n' "$HDR" > "$T/i5c.cyr"
+ibuild i5a; la=$(grep -n '^    b = ;' "$T/i5a.cyr" | cut -d: -f1)
+ibuild i5b; lb=$(grep -n 'undefined_thing' "$T/i5b.cyr" | cut -d: -f1)
+ibuild i5c; lc=$(grep -n '^}' "$T/i5c.cyr" | head -1 | cut -d: -f1)
+if ! grep -q "^error:<source>:$la:7: expected identifier" "$T/i5a.err"; then bad "I: i5 an error inside the waiting derive's body is not at $la:7: $(grep -m1 '^error' "$T/i5a.err")"
+elif ! grep -q "^error:<source>:$lb:25: undefined variable 'undefined_thing'" "$T/i5b.err"; then bad "I: i5 an error after the waiting derive is not at $lb:25: $(grep -m1 '^error' "$T/i5b.err")"
+elif ! grep -q "^error:<source>:$lc:2: #assert failed: #derive: $MSG" "$T/i5c.err"; then bad "I: i5 the backstop of a waiting K&R struct is not at its } line $lc: $(grep -m1 '^error' "$T/i5c.err")"
+else ok "I: i5 a derive that waited for the include walk keeps its lines: errors at $la:7, $lb:25, the backstop at $lc:2"; fi
+
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), and a derived enum field builds at any number of variants and decodes by name (H)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, a type derived below it still the forward reference (I)"

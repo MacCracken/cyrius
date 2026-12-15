@@ -1,0 +1,7 @@
+# derive_across_includes: an enum and a struct `#derive`d in a file the entry includes; the entry's derived structs
+# name them (tests/tcyr/derive/derive_across_includes.tcyr, 6.7.21's a33).
+#derive(Serialize)
+enum F { FA = 3; FB = 7; }
+
+#derive(Serialize)
+struct In { x; y; }
