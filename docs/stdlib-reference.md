@@ -2206,7 +2206,7 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
 
-A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that differ) takes only the root-owned system helper (CYRIUS-2026-0041). Since 6.7.21 AT_SECURE is read from the initial stack's auxv, so a non-dumpable process that is no secure exec, and a process in a chroot without `/proc` or with no free fd, load through the `$HOME` helper (each was refused -9: its `/proc/self/auxv` read failed, which read as a secure exec); a process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed.
+A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that differ) takes only the root-owned system helper (CYRIUS-2026-0041). Since 6.7.21 AT_SECURE is read from the initial stack's auxv, so a non-dumpable process that is no secure exec, and a process in a chroot without `/proc`, load through the `$HOME` helper (each was refused -9: its `/proc/self/auxv` read failed, which read as a secure exec). A process with no free descriptor is no longer taken for a secure exec either, but the loader cannot open its helper there: it answers -1 (`FDL_ERR_HELPER_MISSING`; it was -9). A process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

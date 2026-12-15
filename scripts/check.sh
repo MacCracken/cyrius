@@ -2260,7 +2260,8 @@ _chk_gate "$ROOT/tests/gates/platform/linux_argv_without_proc.sh"
 # dynlib_read_auxv and auxv_get): the filed repro under `ulimit -n 3`, in a chroot without /proc and
 # with every fd used up; fdlopen's secure-exec test reads the stack's AT_SECURE (a non-dumpable
 # process is no secure exec, a real setuid exec in a user namespace is one, no readable auxv fails
-# closed); fdlopen loads in those places; qemu-aarch64; cx keeps its answer.
+# closed); fdlopen loads non-dumpable and in a chroot without /proc (both were -9), and with every
+# fd held answers -1, its helper unopenable (it was -9); qemu-aarch64; cx keeps its answer.
 _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's

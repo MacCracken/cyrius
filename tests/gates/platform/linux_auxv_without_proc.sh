@@ -432,5 +432,5 @@ if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — the auxv comes from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, every fd used up); AT_SECURE decides a secure exec (a non-dumpable process is none, a real setuid exec is one, no readable auxv fails closed); fdlopen loads where it could not"
+echo "PASS: $G — the auxv comes from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, every fd used up); AT_SECURE decides a secure exec (a non-dumpable process is none, a real setuid exec is one, no readable auxv fails closed); fdlopen loads non-dumpable and in a /proc-less chroot (both were -9)"
 exit 0
