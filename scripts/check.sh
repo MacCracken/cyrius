@@ -3237,7 +3237,8 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_f64_result.sh"
 _chk_gate "$ROOT/tests/gates/frontend/generic_f32_type_arg.sh"
 # 6.7.21 — a top-level statement reads the global it names, never a parameter or local of the last-defined fn: the
 # fn epilogue left the local count set, so a top-level generic call bound T from the stale local (since 6.7.9) and a
-# top-level compound assignment loaded the global from a frame slot (SIGSEGV). The spec's 19 repros, the refusals
+# top-level compound assignment loaded the global from a frame slot (SIGSEGV on x86_64; 0xC0000005 on Windows; a
+# wrong value on cx and macOS arm64). The spec's 19 repros, the refusals
 # and 30 rows, x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_toplevel_stale_local.sh"
 # 6.7.11 — a scalar type argument never shares a generic instance with a struct: f64's fragment was a

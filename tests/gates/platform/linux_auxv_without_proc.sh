@@ -3,7 +3,7 @@
 # descriptor — through the anchor its landing stores, and fdlopen's secure-exec test takes the
 # kernel's AT_SECURE from there (6.7.21).
 #
-# THE BUG (the 6.7.21 argv lane's staged find, 2026-12-14-auxv-read-only-from-proc-self-auxv; the
+# THE BUG (the 6.7.21 argv lane's find — 6.7.21's a28, a staged find, never filed; the
 # agent default a28). 6.7.21 made every Linux executable store its entry stack pointer into
 # `_args_sp0`, so argv and envp come from the initial stack — but the kernel puts the auxv on the
 # same stack, right after envp's NULL, and lib/dynlib.cyr's `dynlib_read_auxv` still opened

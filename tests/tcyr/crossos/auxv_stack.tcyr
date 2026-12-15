@@ -1,7 +1,7 @@
 # auxv_stack.tcyr — CROSS-HOST, 6.7.21: a Linux executable reads its auxiliary vector from its
 # initial stack, through the `_args_sp0` anchor its landing stores, as argv and envp are read.
 #
-# The argv lane's staged find (2026-12-14-auxv-read-only-from-proc-self-auxv): dynlib_read_auxv read
+# The argv lane's find (6.7.21's a28, a staged find, never filed): dynlib_read_auxv read
 # only /proc/self/auxv, so in a chroot without /proc, with no free descriptor or in a non-dumpable
 # process it answered -1 and dynlib_auxv_get 0 for every tag (`auxv=-1 pagesz=0`); fdlopen then
 # took every such process for a secure exec and refused to load. The kernel lays the vector out

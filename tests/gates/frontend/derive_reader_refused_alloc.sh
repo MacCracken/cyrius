@@ -31,8 +31,7 @@
 #   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
 #       twice decodes to 0 through both decoders, at the top and in a nested object, and `T_from_json(0)` is 0 — it
 #       prints `1` (the slot's tree: 213001, the scanner last-wins and the pairs form's 0 a zeroed struct).
-#   D   (6.7.21's a32, the derive review) the staged repro
-#       (6721_staging/derive/2026-12-14-derive-scanner-faults-on-a-document-nested-past-the-stack.md): D.cyr below, a
+#   D   (6.7.21's a32, the derive review) the staged repro (6.7.21's a32 — a staged find, never filed): D.cyr below, a
 #       `Vec<Self>` document argv(1) deep (`{"kids":[` d times, then `]}` d times: 2d levels) through
 #       `T_from_json_str`. bayan_json_parse refuses a document nested past 128 levels (`_JP_MAX_DEPTH`, the top-level
 #       object counted), and the scanner now refuses at the same level, before it recurses (src/frontend/lex/pp/
@@ -160,8 +159,7 @@ else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 TC=tests/tcyr/crossos/derive_decoders_agree.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 TFLOOR=831
-# R3: the 6.7.21 fe review's staged repro, VERBATIM (6721_staging/fe/2026-12-14-derive-pairs-form-reads-a-refused-
-# document-as-absent-keys.md, 6.7.21's a20 + a21): one number — units 1 when the nested pairs decode of
+# R3: the 6.7.21 fe review's staged repro, VERBATIM (6.7.21's a20 + a21 — a staged find, never filed): one number — units 1 when the nested pairs decode of
 # {"inn":{"x":2,"x":3},"n":5} returned 0 (else tens its inn.x, hundreds its n), thousands the scanner's inn.x of the
 # same text, ten-thousands 1 + the top-level pairs decode's n of {"n":1,"n":2} (nothing when it returned 0), hundred-
 # thousands the scanner's n of it. The decided answer prints 1: every decode of a document holding a key twice is 0.

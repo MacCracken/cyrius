@@ -5238,7 +5238,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # ⛔ 6.7.21 — no local outlives its fn. GFLC stayed at this body's slot count, so FINDLOCAL at top level found the
     # last fn's parameters and locals, and every top-level reader not guarded on GINFN read them: a generic call's
     # argument named like the last fn's parameter bound T from that parameter (`fn other(x)` last, `var x: f64`;
-    # `bits(x)` ran the i64 instance), and `x += 2` loaded the global from a frame slot top level has not (SIGSEGV).
+    # `bits(x)` ran the i64 instance), and `x += 2` loaded the global from a frame slot top level has not (SIGSEGV on
+    # x86_64; 0xC0000005 on Windows; a wrong value on cx and macOS arm64).
     # A fn emitted inside another (a generic instance, the async constructor) is put back by `_fnst_restore`.
     # tests/gates/frontend/generic_toplevel_stale_local.sh. CHANGELOG [6.7.21]
     SFLC(S, 0);

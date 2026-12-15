@@ -9,7 +9,7 @@
 # (16,777,216 / 268,435,456). Linux's lib/alloc.cyr has chunked since 6.1.19. Now both take its
 # chunked bump: past the reservation a request goes to the current spill chunk, a fresh chunk of
 # a grain (PE 16 MB, Mach-O 256 MB) when it does not fit, and alloc_used() counts it.
-# (2026-12-14-pe-macho-heap-every-alloc-past-the-reservation-maps-its-own-region; CHANGELOG [6.7.21])
+# (6.7.21's a34 — a staged find, never filed; CHANGELOG [6.7.21])
 #
 # THE ROWS (every target; the filler is reserved, never touched, so each costs address space only)
 #   P   the first region filled: 1,000 alloc(24) past it sit side by side (one chunk, not a mapping

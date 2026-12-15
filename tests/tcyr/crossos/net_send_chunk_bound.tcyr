@@ -12,7 +12,7 @@
 # 1 GiB with 1.5 GiB more commit held; throughput flat from 1 MiB to 256 MiB a call. The TLS
 # transport's write leaf asked for INT_MAX, which cass refused in every run measured. Wine takes
 # a send whole too (its afd), so the Windows rows are RED under wine on the old caps as well.
-# (issues/2026-12-13-cass-net-rw-over-int-max-s1-wsaenobufs-at-1gib.md; agent default a10.)
+# (6.7.20's agent default a10 — a staged find, never filed.)
 #
 # THE ROWS (each on a fresh connected loopback TCP pair, the sender non-blocking, its peer reading
 # nothing — W6's and W7's drained by a thread; the buffer is 64 MiB, so no request reaches past it)

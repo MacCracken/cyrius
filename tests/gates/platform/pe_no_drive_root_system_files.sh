@@ -92,7 +92,7 @@ wrun() {  # wrun DIR EXE — run EXE under wine from DIR, its stdout on ours
         WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$2" )
 }
 
-# The filed repro (issues/2026-12-13-native-pe-pwd-grp-shadow-read-a-planted-drive-root-etc.md, a12), verbatim.
+# The staged repro (6.7.20's a12, CYRIUS-2026-0056 — a staged find, never filed as an issue), verbatim.
 cat > "$D/pwroot.cyr" << 'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
