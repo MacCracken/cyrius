@@ -97,15 +97,33 @@ fn is_fn_line(line, len): i64 {
     return 0;
 }
 
+# 1 when the `#` at line[si] is the word `#bounds` as the preprocessor reads it
+# (src/frontend/lex/pp/preprocess.cyr `_bnd_word`): the line ends, or a byte that is no
+# identifier byte follows — so `#bounds# note` is the directive (honoured), not a comment.
+fn _doc_bounds_at(line, si, len): i64 {
+    if (si + 7 > len) { return 0; }
+    if (_lex_attr_is(line, si, si + 7, "bounds", 0) == 0) { return 0; }   # the six letters
+    if (si + 7 == len) { return 1; }
+    var c = load8(line + si + 7);
+    if (c >= 48 && c <= 57) { return 0; }
+    if (c >= 65 && c <= 90) { return 0; }
+    if (c >= 97 && c <= 122) { return 0; }
+    if (c == 95) { return 0; }
+    return 1;
+}
+
 # 1 when the `#` at line[si] opens a preprocessor DIRECTIVE line — a conditional (`#ifdef`,
 # `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`, `#endplat`), `#define`, `#ref`,
-# `#derive(...)`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`, `#@module`,
-# `#@pkgver`): the words the preprocessor's predicates (src/frontend/lex/pp/: ISIFDEF .. ISSRCLINE,
-# ISDEFINE, ISREF, ISDERIVE, PP_IS_HOST_ONLY) consume, each ending at a blank or the line's end
-# (`#derive` at its `(` too) — the word boundary `_lex_attr_is` applies. Such a line is no doc
-# comment: `#endif` above a fn was its whole documentation (`--check` passed it, and the
-# markdown read "endif"), and a doc above `#ifndef X` / `fn f` came out as "ifndef X".
-# CHANGELOG [6.7.21]
+# `#bounds`, `#derive`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`,
+# `#@module`, `#@pkgver`): the words the preprocessor's predicates (src/frontend/lex/pp/:
+# ISIFDEF .. ISSRCLINE, ISDEFINE, ISREF, ISDERIVE, PP_IS_HOST_ONLY) consume, each ending at a
+# blank or the line's end — the word boundary `_lex_attr_is` applies. `#bounds` ends where
+# `_bnd_word` ends it (`_doc_bounds_at`): every `#bounds` line is honoured or refused, never a
+# comment. Any `#derive` word line (ending at a blank, the line's end or `(`) is taken as a
+# directive: the three spellings the preprocessor consumes (`#derive(Serialize)`,
+# `(Deserialize)`, `(accessors)`) and a misspelt one alike. Such a line is no doc comment:
+# `#endif` above a fn was its whole documentation (`--check` passed it, and the markdown read
+# "endif"), and a doc above `#ifndef X` / `fn f` came out as "ifndef X". CHANGELOG [6.7.21]
 fn _doc_dir_at(line, si, len): i64 {
     if (si >= len) { return 0; }
     if (load8(line + si) != 35) { return 0; }
@@ -119,6 +137,7 @@ fn _doc_dir_at(line, si, len): i64 {
     if (_lex_attr_is(line, si, len, "endplat", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "define", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "ref", 0) > 0) { return 1; }
+    if (_doc_bounds_at(line, si, len) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "derive", 1) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "host_only", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "@file", 0) > 0) { return 1; }

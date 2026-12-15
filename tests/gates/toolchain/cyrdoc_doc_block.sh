@@ -22,8 +22,13 @@
 #       = the count) and its markdown entry carries no doc line
 #   D2  `# doc` / `#ifndef X` / `#inline` / fn: the doc is "doc for h" (not "ifndef X"), and
 #       --check counts h documented
-#   D3  every directive word the preprocessor consumes, `#<w> X` alone above a fn: undocumented;
-#       its word-boundary twin `#<w>x note` is a comment, so the fn is documented
+#   D3  every directive word the preprocessor consumes (18, `#bounds` among them), `#<w> X` alone
+#       above a fn: undocumented; its word-boundary twin `#<w>x note` is a comment, so the fn is
+#       documented
+#   D4  `#bounds` in compiled entry files (valid cyrius: the preprocessor honours or refuses every
+#       `#bounds` line, never reads one as a comment): `# doc` / `#bounds` / fn renders "doc for f";
+#       `#bounds` alone above a fn leaves it undocumented; `#bounds# a note` (its word ends at any
+#       non-identifier byte, preprocess.cyr `_bnd_word`) is the directive too
 #   T1  a tab-indented doc (`<TAB># tab doc`, and `<SP><TAB><SP># mixed doc`) renders without its
 #       indentation and `#`: only spaces were stripped, so the line printed whole, `#` and all
 #   B0  the filed repro: `cyrdoc lib/chrono.cyr | grep -A1 'fn iso8601_parse_ok'` prints the doc's
@@ -40,8 +45,8 @@
 #
 # MUTATION LEDGER (6.7.21) — each a scratch copy of programs/cyrdoc.cyr, built here through
 # CYRDOC_SRC=<copy> (the knob exists for this ledger; unset, the gate builds programs/cyrdoc.cyr):
-#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1-D3, T1, B0-B4
-#   M2  the walk above a fn no longer steps over directive lines                 RED D1, D2
+#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1-D4, T1, B0-B4
+#   M2  the walk above a fn no longer steps over directive lines                 RED D1, D2, D4
 #   M3  `_doc_dir_at` matching a byte prefix (no `_lex_attr_is` boundary)        RED D3
 #   M4  the doc strip skipping spaces only (the 6.7.20 strip)                    RED T1
 #   M5  the doc is the one line directly above (the walk never climbs)           RED B0, B1, B2, B3, B4
@@ -50,6 +55,8 @@
 #   M8  the bare `#` lines at the block's ends kept                              RED B3, B5
 #   M9  is_comment_line without the `_doc_dir_at` test                           RED D2, B4
 #   M10 the climb stops only at an empty line (a code line is taken)            RED D2, D3, T1, B2-B5
+#   M11 `_doc_dir_at` without the `#bounds` test                                RED D3, D4
+#   M12 `_doc_bounds_at` ending the word at a blank only (`_lex_attr_is`'s rule)  RED D4
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=cyrdoc_doc_block
@@ -98,7 +105,7 @@ else fail "D1/D2 premise: dir.cyr does not compile and exit 3 (compile rc $prc, 
 
 # ── D3: every directive word, and its word-boundary twin ──
 D3BAD=""; D3N=0
-for w in ifdef ifndef if elif else endif ifplat endplat define ref derive host_only @file @srcline @incdir @module @pkgver; do
+for w in ifdef ifndef if elif else endif ifplat endplat define ref bounds derive host_only @file @srcline @incdir @module @pkgver; do
     D3N=$((D3N + 1))
     printf 'fn g(): i64 { return 0; }\n#%s X\npub fn f(): i64 { return 1; }\n' "$w" > "$W/w.cyr"
     chk w.cyr
@@ -107,8 +114,28 @@ for w in ifdef ifndef if elif else endif ifplat endplat define ref derive host_o
     chk w.cyr; gen w.cyr
     [ "$CRC" = 1 ] && [ "$(undoc)" = "g" ] && [ "$(entry f)" = "${w}x note" ] || D3BAD="$D3BAD [#${w}x note: rc $CRC, '$(undoc)', doc '$(entry f)']"
 done
-if [ -z "$D3BAD" ] && [ "$D3N" -ge 17 ]; then echo "  ok D3: $D3N directive words — \`#<w> X\` is no doc, \`#<w>x note\` is one"
+if [ -z "$D3BAD" ] && [ "$D3N" -ge 18 ]; then echo "  ok D3: $D3N directive words — \`#<w> X\` is no doc, \`#<w>x note\` is one"
 else fail "D3 ($D3N words):$D3BAD"; fi
+
+# ── D4: `#bounds` in compiled entry files — each a premise (it compiles and exits as written) ──
+D4BAD=""
+printf '# doc for f\n#bounds\npub fn f(): i64 { var a: i64[2]; a[0] = 7; return a[0]; }\nsyscall(60, f());\n' > "$W/bd1.cyr"
+printf '#bounds\npub fn g(): i64 { return 3; }\nsyscall(60, g());\n' > "$W/bd2.cyr"
+printf '# doc for f\n#bounds# a note\npub fn f(): i64 { var a: i64[2]; a[0] = 7; return a[0]; }\nsyscall(60, f());\n' > "$W/bd3.cyr"
+printf '#bounds# a note\npub fn g(): i64 { return 3; }\nsyscall(60, g());\n' > "$W/bd4.cyr"
+for bd in bd1:7:f:doc bd2:3:g:none bd3:7:f:doc bd4:3:g:none; do
+    bf=${bd%%:*}; br=${bd#*:}; bx=${br%%:*}; br=${br#*:}; bn=${br%%:*}; bk=${br#*:}
+    if premise "$W/$bf.cyr" "$bx"; then
+        gen "$bf.cyr"; chk "$bf.cyr"
+        if [ "$bk" = doc ]; then
+            [ "$GRC" = 0 ] && [ "$(entry "$bn")" = "doc for f" ] && [ "$CRC" = 0 ] || D4BAD="$D4BAD [$bf: rc $GRC, doc '$(entry "$bn")' (want 'doc for f'), --check rc $CRC (want 0)]"
+        else
+            [ "$GRC" = 0 ] && [ -z "$(entry "$bn")" ] && [ "$CRC" = 1 ] && [ "$(undoc)" = "$bn" ] || D4BAD="$D4BAD [$bf: rc $GRC, doc '$(entry "$bn")' (want none), --check rc $CRC (want 1), undocumented '$(undoc)']"
+        fi
+    else D4BAD="$D4BAD [$bf premise: compile rc $prc, exit $xrc (want 0, $bx)]"; fi
+done
+if [ -z "$D4BAD" ]; then echo "  ok D4: \`#bounds\` (and \`#bounds# a note\`) is no doc — stepped over below a doc, alone it documents nothing"
+else fail "D4:$D4BAD"; fi
 
 # ── T1: a tab-indented doc ──
 printf '\t# tab doc\nfn t1(): i64 { return 1; }\n \t # mixed doc\nfn t2(): i64 { return 2; }\nsyscall(60, t1() + t2());\n' > "$W/tab.cyr"

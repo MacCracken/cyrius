@@ -7430,16 +7430,16 @@ track it. A blank `#` line, a code line or a `#skip-lint` line ends the paragrap
 
 **What `cyrdoc` reads as a fn's doc (6.7.21).** The whole contiguous `#` comment block directly
 above the fn. Attribute lines (`#inline`, `#must_use`, `#deprecated("…")`) and preprocessor
-directive lines (`#ifdef X`, `#endif`, `#define`, `#derive(…)`, …) between the block and the fn
-are stepped over; the block stops at a blank line, at a code, attribute or directive line, and
-at a banner — `#` plus at least one `=`, `-`, `#` or `*` and nothing else but blanks (`# =====`,
-`# ---- ----`). A bare `#` is a paragraph break inside the doc (an empty line in the markdown,
-dropped at the block's ends); a titled divider such as `# ---- Parsing ----` is doc text. Until
-6.7.21 the markdown carried only the ONE line directly above the fn, so a multi-line doc came out
-as its last line, and a directive line read as a doc comment (`#endif` above a fn was its whole
-documentation). `cyrdoc --check` counts a fn documented when a doc line sits directly above it,
-past attribute and directive lines — so a directive alone documents nothing, and a banner right
-above the fn still counts (its markdown entry has no text).
+directive lines (`#ifdef X`, `#endif`, `#define`, `#bounds`, `#derive(…)`, …) between the block
+and the fn are stepped over; the block stops at a blank line, at a code, attribute or directive
+line, and at a banner — `#` plus at least one `=`, `-`, `#` or `*` and nothing else but blanks
+(`# =====`, `# ---- ----`). A bare `#` is a paragraph break inside the doc (an empty line in the
+markdown, dropped at the block's ends); a titled divider such as `# ---- Parsing ----` is doc
+text. Until 6.7.21 the markdown carried only the ONE line directly above the fn, so a multi-line
+doc came out as its last line, and a directive line read as a doc comment (`#endif` above a fn
+was its whole documentation). `cyrdoc --check` counts a fn documented when a doc line sits
+directly above it, past attribute and directive lines — so a directive alone documents nothing,
+and a banner right above the fn still counts (its markdown entry has no text).
 
 The same across-the-line reading covers the other statement shapes the compiler accepts:
 a declaration header wrapped anywhere (`var` / `A = 1 + B;`, `var A:` / `i64 = …`,
