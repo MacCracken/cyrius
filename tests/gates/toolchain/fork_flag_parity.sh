@@ -584,7 +584,7 @@ done < "$T/cs.exempt"
 # cycc's own refusals check them: CYRIUS_MACHO_ARM=1 (cycc's line, naming ./build/cycc_cx), then the PE by
 # CYRIUS_TARGET_EFI=1 over CYRIUS_TARGET_WIN=1, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (a43's line), PIE
 # (a39's rule: PIE names an ELF output, and a .cyx is none), CYRIUS_KERNEL=1 last — with a `kernel;`
-# source's line, the one copy `_cx_mode_line` writes for both. Each SYS_WRITE count is its literal's length.
+# source's line, the one copy `_cx_mode_line` writes for both. Each `_ew` count is its literal's length.
 # cycc_cx read none of them and wrote its plain .cyx, rc 0, without a word. The live rows are below (cxfmt).
 rows=$((rows + 1))
 sed 's/#.*//' src/main_cx.cyr > "$T/cf.code"
@@ -617,11 +617,11 @@ l7=$(grep -nF 'if (kernel == 1) { return _cx_mode_line(1); }' "$T/cf.fn" | head 
 { [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ -n "$l5" ] && [ -n "$l6" ] && [ -n "$l7" ] \
   && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] && [ "$l4" -lt "$l5" ] && [ "$l5" -lt "$l6" ] && [ "$l6" -lt "$l7" ]; } \
     || miss="$miss order(MACHO_ARM ${l1:-none} < EFI ${l2:-none} < WIN ${l3:-none} < MACHO ${l4:-none} < AGNOS ${l5:-none} < PIE ${l6:-none} < KERNEL ${l7:-none})"
-grep -qF 'syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);' "$T/cf.fn" || miss="$miss line(CYRIUS_MACHO_ARM)"
-grep -qF 'syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);' "$T/cf.fn" || miss="$miss tail(the x86_64 backend)"
-grep -qF 'syscall(SYS_WRITE, 2, " select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);' "$T/cf.fn" || miss="$miss tail(PIE)"
+grep -qF '_ew("error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);' "$T/cf.fn" || miss="$miss line(CYRIUS_MACHO_ARM)"
+grep -qF '_ew(" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);' "$T/cf.fn" || miss="$miss tail(the x86_64 backend)"
+grep -qF '_ew(" select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);' "$T/cf.fn" || miss="$miss tail(PIE)"
 awk '/^fn _cx_mode_refused\(/,/^}/' "$T/cf.emit" | grep -qF 'return _cx_mode_line(km);' || miss="$miss _cx_mode_refused(writes its own line, not _cx_mode_line's)"
-sed -n 's/.*syscall(SYS_WRITE, 2, "\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p; s/.*k = "\([^"]*\)"; kl = \([0-9][0-9]*\);.*/\1|\2/p' "$T/cf.fn" > "$T/cf.lits"
+sed -n 's/.*_ew("\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p; s/.*k = "\([^"]*\)"; kl = \([0-9][0-9]*\);.*/\1|\2/p' "$T/cf.fn" > "$T/cf.lits"
 awk '/^fn _cx_mode_line\(/,/^}/' "$T/cf.emit" | sed -n 's/.*_ew("\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p' >> "$T/cf.lits"
 [ "$(wc -l < "$T/cf.lits" | tr -d ' ')" -ge 14 ] || miss="$miss literals($(wc -l < "$T/cf.lits" | tr -d ' ') found, floor 14)"
 while IFS='|' read -r lit num; do
