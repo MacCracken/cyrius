@@ -10630,6 +10630,22 @@ what the `--target` alone does (decision D20). Through 6.7.11 a combination sile
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
+The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
+(and `CYRIUS_TARGET_EFI=1`: the two together are one UEFI PE), `CYRIUS_MACHO=1` and
+`CYRIUS_TARGET_AGNOS=1` name three formats, and since 6.7.21 two of them named at once are refused
+before the compile, by `cycc` and `cycc.exe` alike — rc 1, no output, one line naming them:
+
+```
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
+error: CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select two emit targets; set one
+```
+
+`CYRIUS_TARGET_WIN=0` names no format (on `cycc.exe` it selects the ELF), so it pairs with any of
+them. Through 6.7.20 a pair built rc 0 from three precedences — the target predefine PE first, the
+writer Mach-O first, each codegen flag on its own: `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` wrote a
+Mach-O compiled from the stdlib's Windows arms with Win64 codegen (it faulted on macOS), and
+`CYRIUS_TARGET_AGNOS=1` beside a PE or Mach-O format put the agnos codegen arms into that image.
+
 ### Conditional Compilation
 
 Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
@@ -10640,10 +10656,10 @@ image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
 the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
 Linux ELF and defines `CYRIUS_TARGET_LINUX`, with `CYRIUS_MACHO=1` an x86_64 Mach-O with
 `CYRIUS_TARGET_MACOS`, and with `CYRIUS_TARGET_AGNOS=1` an agnos ELF with `CYRIUS_TARGET_AGNOS` (a
-format named alone picks it, as on `cycc`) — the image `cycc` writes for that target, byte for byte
-(6.7.21; through 6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's
-Windows arms, where `getenv` answered unset, and its Mach-O faulted; it ignored
-`CYRIUS_TARGET_AGNOS` and wrote a Linux ELF).
+format named alone picks it, as on `cycc`; two named at once are refused, above) — the image
+`cycc` writes for that target, byte for byte (6.7.21; through 6.7.20 it defined `CYRIUS_TARGET_WIN`
+in every mode, so its ELF took the stdlib's Windows arms, where `getenv` answered unset, and its
+Mach-O faulted; it ignored `CYRIUS_TARGET_AGNOS` and wrote a Linux ELF).
 ⚠ Before v6.6.6 the cx driver predefined none of them, so every
 per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
 not compile for cx at all).

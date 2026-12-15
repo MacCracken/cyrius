@@ -34,6 +34,17 @@
 #              cycc.exe), refuse it BEFORE the compile: rc 1, no output, the refusal the only
 #              diagnostic. They refused only at emit, after a "syscall N not routed by the Mach-O
 #              ARM translation" warning per syscall in the program (130 for a stdlib program).
+#   formats  — (6.7.21's a36) the x86 forks (cycc, the PE host stage, cycc.exe) refuse two output
+#              formats named at once — every pair of PE (CYRIUS_TARGET_WIN=1 / CYRIUS_TARGET_EFI=1),
+#              Mach-O (CYRIUS_MACHO=1) and agnos (CYRIUS_TARGET_AGNOS=1), the PE named by both of its
+#              knobs, and all three: rc 1, no output, stderr exactly one line naming the knobs (the
+#              CLI's 6.7.12 D20 wording, "select two emit targets"). They built rc 0 from three
+#              precedences (a Mach-O from the Windows stdlib arms with Win64 codegen; agnos codegen in a
+#              PE or Mach-O image). Controls: CYRIUS_TARGET_WIN=1 with CYRIUS_TARGET_EFI=1 is one format
+#              (CYRIUS_TARGET_EFI=1's UEFI PE) and CYRIUS_TARGET_WIN=0 names none (beside CYRIUS_MACHO=1,
+#              the Mach-O); `--version` and `--emit-js` still answer under a pair (they branch off above
+#              the knobs). Static: every src/main*.cyr that reads two families' knobs calls the refusal;
+#              main_aarch64.cyr and main_aarch64_native.cyr read one (CYRIUS_MACHO_ARM), the rest none.
 #   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
 #              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
 #              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
@@ -90,6 +101,11 @@
 #   the `--sy` arms deleted from main_cx.cyr           -> RED "syntax cx" + "syntax cx.exe_wine"
 #   the CYRIUS_KERNEL / _BASE reads deleted from the native fork
 #                                                      -> RED "kernel native_qemu default" + "kernel native_qemu 0x40200000"
+#   (6.7.21, a36) the `_x86_formats_exclusive` calls dropped from main.cyr and main_win.cyr
+#                                                      -> RED "formats x86 / win_host / cycc.exe_wine <each pair>"
+#                                                         + the two static "formats: src/main*.cyr" rows
+#   (6.7.21, a36) the call dropped from main_win.cyr alone -> RED "formats win_host / cycc.exe_wine <each pair>"
+#                                                         + "formats: src/main_win.cyr" (x86's rows green)
 #   (6.7.21) main.cyr's four count-knob loops back in place of `_env_decimal`
 #                                                      -> RED "caps x86 <each knob>: rc 139 at 0x"
 #   (6.7.21, a35) main_win.cyr's `_x86_regalloc_knobs()` call deleted
@@ -361,6 +377,70 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     done
 done
 
+# ── formats: two output formats named at once are refused (6.7.21's a36) ───────────────────
+# Static: a fork that reads knobs of two or more format families — PE (CYRIUS_TARGET_WIN /
+# CYRIUS_TARGET_EFI), Mach-O (CYRIUS_MACHO / CYRIUS_MACHO_ARM), agnos (CYRIUS_TARGET_AGNOS) — calls
+# the refusal (`_x86_formats_exclusive`, src/backend/x86/fixup.cyr; a non-x86 fork would need its own
+# `*_formats_exclusive`). At 6.7.21 that is src/main.cyr and src/main_win.cyr; every other fork reads
+# one family at most (main_aarch64.cyr and main_aarch64_native.cyr CYRIUS_MACHO_ARM) or none.
+nfam=0
+for f in src/main*.cyr; do
+    sed 's/#.*//' "$f" > "$T/fm.code"
+    fams=0
+    grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_(WIN|EFI)"' "$T/fm.code" && fams=$((fams + 1))
+    grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_MACHO(_ARM)?"' "$T/fm.code" && fams=$((fams + 1))
+    grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_AGNOS"' "$T/fm.code" && fams=$((fams + 1))
+    [ "$fams" -ge 2 ] || continue
+    nfam=$((nfam + 1)); rows=$((rows + 1))
+    grep -q '_formats_exclusive(' "$T/fm.code" || bad "formats: $f reads $fams format families' knobs and never refuses two named at once (_formats_exclusive)"
+done
+[ "$nfam" -ge 2 ] || { rows=$((rows + 1)); bad "formats: $nfam fork(s) read two format families (floor 2: src/main.cyr, src/main_win.cyr) — the extraction is stale"; }
+# The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
+# exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the
+# UEFI PE named by both PE knobs is CYRIUS_TARGET_EFI=1's image, and CYRIUS_TARGET_WIN=0 names no
+# format (beside CYRIUS_MACHO=1: the Mach-O).
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+    while IFS='|' read -r pair named cnt; do
+        [ -n "$pair" ] || continue
+        want="error: $named select $cnt emit targets; set one"
+        rc=0; env $pair $c < "$T/hc.cyr" > "$T/fo" 2> "$T/fo.err" || rc=$?
+        echo x >> "$T/nrows"
+        got=$(tr -d '\r' < "$T/fo.err")
+        if [ "$rc" != 1 ] || [ -s "$T/fo" ] || [ "$got" != "$want" ]; then
+            echo "  FAIL: fork_flag_parity formats $l $pair: rc $rc, $(wc -c < "$T/fo" | tr -d ' ') bytes out, $(wc -l < "$T/fo.err" | tr -d ' ') stderr line(s) — $(head -1 "$T/fo.err" | tr -d '\r') (want rc 1, no output, only '$want')"; echo x >> "$T/red"
+        fi
+    done <<XF
+CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1|CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1|CYRIUS_TARGET_EFI=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1|CYRIUS_MACHO=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1|CYRIUS_TARGET_WIN=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1|CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1|CYRIUS_TARGET_EFI=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1 CYRIUS_TARGET_AGNOS=1|CYRIUS_TARGET_WIN=1, CYRIUS_MACHO=1 and CYRIUS_TARGET_AGNOS=1|three
+XF
+    r0=0; env CYRIUS_TARGET_EFI=1 $c < programs/efi_probe.cyr > "$T/fe0" 2> /dev/null || r0=$?
+    r1=0; env CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 $c < programs/efi_probe.cyr > "$T/fe1" 2> "$T/fe1.err" || r1=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ "$(head -c 2 "$T/fe1")" != MZ ] || ! cmp -s "$T/fe0" "$T/fe1"; then
+        echo "  FAIL: fork_flag_parity formats $l CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1: rc $r1 (EFI alone rc $r0) — $(head -1 "$T/fe1.err" | tr -d '\r') (want one format: CYRIUS_TARGET_EFI=1's UEFI PE)"; echo x >> "$T/red"
+    fi
+    r0=0; env CYRIUS_MACHO=1 $c < "$T/hc.cyr" > "$T/fm0" 2> /dev/null || r0=$?
+    r1=0; env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO=1 $c < "$T/hc.cyr" > "$T/fm1" 2> "$T/fm1.err" || r1=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ "$(head -c 4 "$T/fm1" | od -An -tx1 | tr -d ' \n')" != cffaedfe ] || ! cmp -s "$T/fm0" "$T/fm1"; then
+        echo "  FAIL: fork_flag_parity formats $l CYRIUS_TARGET_WIN=0 CYRIUS_MACHO=1: rc $r1 (MACHO alone rc $r0) — $(head -1 "$T/fm1.err" | tr -d '\r') (want CYRIUS_MACHO=1's Mach-O: WIN=0 names no format)"; echo x >> "$T/red"
+    fi
+    # `--version` and the TS modes branch off above the format knobs: a pair does not stop them.
+    printf 'let x: number = 1;\n' > "$T/fv.ts"
+    r0=0; env CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1 $c --version > "$T/fv" 2> /dev/null || r0=$?
+    r1=0; env CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1 $c --emit-js < "$T/fv.ts" > "$T/fj" 2> /dev/null || r1=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || ! grep -q '^cycc' "$T/fv" || [ "$r1" != 0 ] || ! grep -q '^let x = 1;' "$T/fj"; then
+        echo "  FAIL: fork_flag_parity formats $l --version / --emit-js under a format pair: rc $r0 '$(head -1 "$T/fv" | tr -d '\r')', rc $r1 '$(head -1 "$T/fj" | tr -d '\r')' (want both answered, rc 0)"; echo x >> "$T/red"
+    fi
+done
+
 # ── kernel: CYRIUS_KERNEL / CYRIUS_KERNEL_BASE on the aarch64 compilers ─────────────────
 entry() { od -An -j24 -N8 -tx8 "$1" | tr -d ' \n'; }
 printf 'var x = 1;\n' > "$T/k.cyr"
@@ -441,5 +521,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0

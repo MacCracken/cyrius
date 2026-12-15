@@ -34,10 +34,15 @@
 #   5  under wine: the x86 Mach-O mode (CYRIUS_MACHO=1) writes the Linux compiler's Mach-O of the
 #      same source — CYRIUS_TARGET_MACOS, SysV codegen and the landing's r15 park — where it wrote
 #      one built from the Windows stdlib arms with Win64 codegen ("syscall 61465 not routed").
-#      And the pairs that name a second format beside CYRIUS_MACHO=1 (CYRIUS_TARGET_WIN=1,
-#      CYRIUS_TARGET_EFI=1) get cycc's answer from cycc.exe: the same exit code, the same bytes and
-#      the same first error line. Parity, not the pair's own answer — it stays right if cycc
-#      later answers the pair differently (6.7.21 review fix).
+#      And (6.7.21's a36) two formats named at once — every pair of the PE (CYRIUS_TARGET_WIN=1 /
+#      CYRIUS_TARGET_EFI=1), Mach-O (CYRIUS_MACHO=1) and agnos (CYRIUS_TARGET_AGNOS=1) families, the PE
+#      named by both of its knobs, and all three — are refused by cycc AND cycc.exe before the
+#      compile: rc 1, no output, stderr exactly the one line naming the knobs. They built rc 0 from
+#      three precedences (cycc's `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` Mach-O, from the Windows arms
+#      with Win64 codegen, exited 139 on ach; an agnos knob beside PE or Mach-O changed that image),
+#      and a31 made cycc.exe mirror each. The controls: CYRIUS_TARGET_WIN=1 alone, CYRIUS_TARGET_WIN=0
+#      beside CYRIUS_MACHO=1 (WIN=0 names no format) and CYRIUS_TARGET_WIN=1 with CYRIUS_TARGET_EFI=1
+#      (one format, a UEFI PE: its image is CYRIUS_TARGET_EFI=1's) still build, cycc.exe's == cycc's.
 #   6  under wine: the UEFI mode (CYRIUS_TARGET_EFI=1) writes the Linux compiler's image of
 #      programs/efi_probe.cyr (the landing's ImageHandle / SystemTable save, `_x86_landing`).
 #   7  under wine: a UEFI program defining `fn efi_main(handle, st)` — cycc.exe's image calls it
@@ -76,9 +81,12 @@
 # → row 8 RED on every mode. 6.7.21 review fixes, built and run: the kmode order applied only
 # outside the default PE mode (its two `_init_km == 1` tests ANDed with `(_TARGET_PE == 0 ||
 # _TARGET_EFI_APPLICATION == 1)`) → row 8's kernel-PE case RED, its ELF and UEFI cases green;
-# main_win's `if (_win_macho != 0) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }` made
-# `_win_pe = 0` (CYRIUS_TARGET_WIN=1 ignored beside CYRIUS_MACHO=1) → row 5's
-# `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` case RED (cycc.exe wrote its 81,920 B Mach-O, cycc 118,784 B).
+# (Row 5's pair parity, which a `_win_pe = 0` mutation turned RED here, is a36's refusal since.)
+# MUTATION (6.7.21, a36, a scratch copy of the tree, cycc and cycc.exe built from it): the
+# `_x86_formats_exclusive` calls dropped from src/main.cyr and src/main_win.cyr -> all 14 row 5 pair
+# rows RED (rc 0 with an image, or rc 1 at the first kernel32 route's error — never the one line);
+# the controls green. The call dropped from src/main_win.cyr alone -> its 7 cycc.exe pair rows
+# and row 13 (`_x86_formats_exclusive()`) RED, cycc's 7 green.
 # MUTATION (6.7.21, a35, each a scratch copy of the tree, cycc.exe built from it and the gate run):
 #   the CYRIUS_TARGET_AGNOS read (`_win_agnos = 0`)     -> agnos-ELF, agnos-alone, row 13 RED
 #   `_TARGET_AGNOS = _win_agnos` deleted                 -> agnos-ELF, agnos-alone RED (83,848 B: no park)
@@ -97,6 +105,11 @@
 # the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are
 # the Linux compiler's byte for byte; that ELF prints `hi` / `home`, rc 7, on Linux, and that
 # Mach-O prints the same on ach (real Intel macOS), where the pre-fix cycc.exe's Mach-O exited 139.
+# 6.7.21 (a36), on cass: cycc.exe refuses row 5's seven format pairs (rc 1, 0 B written, stderr the one
+# line) where the pre-fix cycc.exe wrote a 118,784 B Mach-O (WIN + MACHO, and all three), an 81,920 B
+# Mach-O (AGNOS + MACHO) and a 114,688 B PE (AGNOS + WIN), rc 0, or stopped at a kernel32 route (EFI);
+# the controls' images (MACHO, AGNOS, WIN=0, WIN, EFI, WIN + EFI, WIN=0 + MACHO) are cycc's byte for
+# byte, and cycc.exe -> c2.exe -> c3.exe there is a fixpoint equal to the cross-built cycc.exe.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -208,16 +221,49 @@ XH
         else _bad "the repro's Mach-O from cycc.exe differs from the Linux compiler's"; fi
       else pass=$((pass + 1)); fi
     fi
-    for pair in "CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1" "CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1"; do
-      rl=0; env $pair "$CC" < "$T/h.cyr" > "$T/pr.lin" 2> "$T/pr.lin.err" || rl=$?
-      rp=0; env $pair wine "$T/cycc.exe" < "$T/h.cyr" > "$T/pr.pe" 2> "$T/pr.pe.err" || rp=$?
-      el=$(grep -m1 '^error' "$T/pr.lin.err" || true)
-      ep=$(grep -m1 '^error' "$T/pr.pe.err" | tr -d '\r' || true)
-      if [ "$rl" -ne "$rp" ]; then _bad "$pair: cycc.exe rc $rp, the Linux compiler rc $rl — $ep"
-      elif ! cmp -s "$T/pr.lin" "$T/pr.pe"; then _bad "$pair: cycc.exe's output differs from the Linux compiler's"
-      elif [ "$el" != "$ep" ]; then _bad "$pair: cycc.exe's error '$ep' is not the Linux compiler's '$el'"
+    # Two formats named at once (6.7.21's a36): refused by both compilers before the compile — rc 1,
+    # no output, the one line naming the knobs (the PE named by CYRIUS_TARGET_EFI=1 when it is set).
+    # PAIR|THE KNOBS THE LINE NAMES|COUNT WORD
+    while IFS='|' read -r pair named cnt; do
+      [ -n "$pair" ] || continue
+      want="error: $named select $cnt emit targets; set one"
+      for who in cycc cycc.exe; do
+        rc=0
+        if [ $who = cycc ]; then env $pair "$CC" < "$T/h.cyr" > "$T/pr.out" 2> "$T/pr.err" || rc=$?
+        else env $pair wine "$T/cycc.exe" < "$T/h.cyr" > "$T/pr.out" 2> "$T/pr.err" || rc=$?; fi
+        got=$(tr -d '\r' < "$T/pr.err")
+        if [ "$rc" -ne 1 ] || [ -s "$T/pr.out" ] || [ "$got" != "$want" ]; then
+          _bad "$pair: $who rc $rc, $(wc -c < "$T/pr.out" | tr -d ' ') B out, $(wc -l < "$T/pr.err" | tr -d ' ') stderr line(s) — '$(head -1 "$T/pr.err" | tr -d '\r')' (want rc 1, no output, only '$want')"
+        else pass=$((pass + 1)); fi
+      done
+    done <<XP
+CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1|CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1|CYRIUS_TARGET_EFI=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1|CYRIUS_MACHO=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1|CYRIUS_TARGET_WIN=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1|CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1|two
+CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1|CYRIUS_TARGET_EFI=1 and CYRIUS_MACHO=1|two
+CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1 CYRIUS_TARGET_AGNOS=1|CYRIUS_TARGET_WIN=1, CYRIUS_MACHO=1 and CYRIUS_TARGET_AGNOS=1|three
+XP
+    # The controls: one format named still builds, byte for byte cycc's — CYRIUS_TARGET_WIN=1 alone (the
+    # PE cycc.exe writes by default), CYRIUS_TARGET_WIN=0 beside CYRIUS_MACHO=1 (WIN=0 names no format:
+    # the Mach-O) — and CYRIUS_TARGET_WIN=1 with CYRIUS_TARGET_EFI=1 is ONE format (a UEFI PE): its image
+    # is CYRIUS_TARGET_EFI=1's (programs/efi_probe.cyr), on both compilers.
+    while IFS='|' read -r nm src ev bs; do
+      [ -n "$nm" ] || continue
+      r0=0; env $bs "$CC" < "$src" > "$T/ct.base" 2> /dev/null || r0=$?
+      r1=0; env $ev "$CC" < "$src" > "$T/ct.lin" 2> "$T/ct.lin.err" || r1=$?
+      rp=0; env $ev wine "$T/cycc.exe" < "$src" > "$T/ct.pe" 2> "$T/ct.pe.err" || rp=$?
+      if [ "$r0" -ne 0 ] || [ "$r1" -ne 0 ] || [ ! -s "$T/ct.lin" ]; then _bad "$nm: the Linux compiler rc $r1 (base rc $r0) — $(grep -m1 '^error' "$T/ct.lin.err")"
+      elif ! cmp -s "$T/ct.base" "$T/ct.lin"; then _bad "$nm: the Linux compiler's image ($ev) is not its image with $bs"
+      elif [ "$rp" -ne 0 ]; then _bad "$nm: cycc.exe ($ev) rc $rp — $(grep -m1 '^error' "$T/ct.pe.err")"
+      elif ! cmp -s "$T/ct.lin" "$T/ct.pe"; then _bad "$nm: cycc.exe's image ($ev) differs from the Linux compiler's"
       else pass=$((pass + 1)); fi
-    done
+    done <<XC
+win-alone|$T/h.cyr|CYRIUS_TARGET_WIN=1|CYRIUS_TARGET_WIN=1
+win0-macho|$T/h.cyr|CYRIUS_TARGET_WIN=0 CYRIUS_MACHO=1|CYRIUS_MACHO=1
+win-efi|programs/efi_probe.cyr|CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1|CYRIUS_TARGET_EFI=1
+XC
 
     # ── row 6: the UEFI mode writes the Linux compiler's image ───────────────────────────────
     CYRIUS_TARGET_EFI=1 "$CC" < programs/efi_probe.cyr > "$T/efi.lin" 2> /dev/null
@@ -343,5 +389,5 @@ fi
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR) and main_win.cyr reads every knob main.cyr reads"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR), both refuse two output formats named at once, and main_win.cyr reads every knob main.cyr reads"
 exit 0

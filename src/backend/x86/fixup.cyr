@@ -2364,6 +2364,43 @@ fn _env_decimal(name, dflt): i64 {
     return v;
 }
 
+# ONE OUTPUT FORMAT PER COMPILE (6.7.21's a36). The format knobs name three families: PE
+# (CYRIUS_TARGET_WIN=1 and / or CYRIUS_TARGET_EFI=1 — together one UEFI PE), Mach-O (CYRIUS_MACHO=1)
+# and agnos (CYRIUS_TARGET_AGNOS=1). Two named at once built rc 0 from three precedences — the
+# target predefine PE > Mach-O > agnos, each codegen flag on its own, the writer Mach-O first — so
+# a Mach-O came out of the stdlib's Windows arms with Win64 codegen and faulted on macOS. Refused
+# before the compile, in one line naming them: the CLI's 6.7.12 D20 rule (cbt/cli_args.cyr
+# `_cli_targets_exclusive`) on the compiler's own environment. The PE is named by
+# CYRIUS_TARGET_EFI=1 when it is set (CYRIUS_TARGET_WIN=1 beside it restates the container).
+# `pe` is CYRIUS_TARGET_WIN=1 or CYRIUS_TARGET_EFI=1. 1 after writing the line, else 0; src/main.cyr
+# and src/main_win.cyr exit 1 on it. CHANGELOG [6.7.21]
+fn _x86_formats_exclusive(pe, efi, macho, agnos): i64 {
+    var n = 0;
+    if (pe == 1 || efi == 1) { n = n + 1; }
+    if (macho == 1) { n = n + 1; }
+    if (agnos == 1) { n = n + 1; }
+    if (n < 2) { return 0; }
+    syscall(SYS_WRITE, 2, "error: ", 7);
+    var k = 0;
+    if (efi == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_EFI=1", 19); }
+    elif (pe == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_WIN=1", 19); }
+    if (macho == 1) { k = _x86_fmt_name(k, n, "CYRIUS_MACHO=1", 14); }
+    if (agnos == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_AGNOS=1", 21); }
+    if (n == 2) { syscall(SYS_WRITE, 2, " select two emit targets; set one\n", 34); }
+    else { syscall(SYS_WRITE, 2, " select three emit targets; set one\n", 36); }
+    return 1;
+}
+# The (k + 1)-th of `n` knob names, after its separator: none before the first, " and " before the
+# last, ", " between (the CLI's list). k + 1.
+fn _x86_fmt_name(k, n, s, len): i64 {
+    if (k > 0) {
+        if (k == n - 1) { syscall(SYS_WRITE, 2, " and ", 5); }
+        else { syscall(SYS_WRITE, 2, ", ", 2); }
+    }
+    syscall(SYS_WRITE, 2, s, len);
+    return k + 1;
+}
+
 # The register allocator's knobs, read before PREPROCESS (pass 2 consults them):
 #   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints per-fn (lidx, count, first_cp, last_cp) for every fn
 #     that runs the regalloc peephole — a value starting with `1` turns it on.
