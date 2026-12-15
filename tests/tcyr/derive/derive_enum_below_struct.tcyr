@@ -49,9 +49,10 @@ public struct Ac
 #derive(Serialize)
 struct V { k: Kt; }
 
-# An enum derived only in an `#ifdef`'d-out arm is not: U's field is a type no derive registered, written through its
-# own hand-written `Ck_to_json(<the field's address>, sb)` and not decoded, as through 6.7.20 (a registered name would
-# make U's codecs call `Ck_to_json(<the value>, sb)` and an undefined `_Ck_from_json_val`: this file would be refused).
+# An enum derived only in an `#ifdef`'d-out arm is not: U's field is a type no derive registered, as through 6.7.20 —
+# written through its own hand-written `Ck_to_json(<the field's address>, sb)`; the scanner skips it, and the pairs form
+# decodes an object there through the hand-written `Ck_from_json` (a registered name would make U's codecs call
+# `Ck_to_json(<the value>, sb)` and an undefined `_Ck_from_json_val`: this file would be refused).
 #derive(Serialize)
 struct U { c: Ck; m; }
 
@@ -83,7 +84,11 @@ fn Ck_to_json(p, sb) {
     str_builder_add_cstr(sb, "null");
     return 0;
 }
-fn Ck_from_json(pairs) { return 0; }
+fn Ck_from_json(pairs) {
+    var c = alloc(8);
+    store64(c, CB);
+    return c;
+}
 #endif
 
 fn t_json(t): Str { var sb = str_builder_new(); T_to_json(t, sb); return str_builder_build(sb); }
@@ -213,9 +218,15 @@ test_group("an enum derived only in an #ifdef'd-out arm stays unknown");
 u_rows();
 var uq = U_from_json_str("{\"c\":\"CB\",\"m\":5}");
 var uw = U_from_json(bayan_json_parse(str_from("{\"c\":\"CB\",\"m\":5}")));
-assert_eq(at(uq, 0), 0, "scanner: c not decoded (no derived enum of that name)");
-assert_eq(at(uw, 0), 0, "pairs form: c not decoded");
+assert_eq(at(uq, 0), 0, "scanner: a string at c not decoded (no derived enum of that name)");
+assert_eq(at(uw, 0), 0, "pairs form: a string at c not decoded");
 assert_eq(at(uq, 8), 5, "scanner: m");
 assert_eq(at(uw, 8), 5, "pairs form: m");
+var uoq = U_from_json_str("{\"c\":{\"v\":1},\"m\":6}");
+var uow = U_from_json(bayan_json_parse(str_from("{\"c\":{\"v\":1},\"m\":6}")));
+assert_eq(at(uoq, 0), 0, "scanner: an object at c skipped whole");
+assert_eq(at(uoq, 8), 6, "scanner: m after the skipped object");
+assert_eq(at(uow, 0), CB, "pairs form: an object at c decoded through the hand-written Ck_from_json");
+assert_eq(at(uow, 8), 6, "pairs form: m after the object");
 
 var r = assert_summary();

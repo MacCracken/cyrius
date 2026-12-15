@@ -4944,7 +4944,9 @@ the struct's file and derives it below that `include` (the entry's `#derive enum
 field of a struct nested in this one or held in its `Vec` — the struct's codecs calling the enum's,
 defined below them (a call resolves anywhere in the unit). An enum `#derive`d only in an `#ifdef`'d-out
 arm is not known (the conditionals decide first): a field of that name is a type no derive registered,
-written through a hand-written `<type>_to_json(<the field's address>, sb)` and not decoded. Through
+written through a hand-written `<type>_to_json(<the field's address>, sb)`; the scanner skips it, and
+the pairs form decodes an object there through a hand-written `<type>_from_json`, which a program
+calling `T_from_json` defines (a nested type no derive registered, below). Through
 6.7.20 an enum derived below the struct was not seen: an enum field was written `null` and not decoded
 (`warning: undefined function 'F_from_json'`; a program that called `T_from_json` was refused), a `Vec`
 of it written by name and decoded empty — and in the include-chain shape, where the deeper file's

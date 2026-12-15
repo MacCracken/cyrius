@@ -17,8 +17,8 @@ public enum Fb
 enum Hb { HB1 = 41; HB2 = 43; }
 
 # The conditionals decide first: an enum derived only in an `#ifdef`'d-out arm is not known, so the entry's `Ub`
-# field of `Kb` is a type no derive registered — written through this hand-written writer, by the field's address, and
-# not decoded.
+# field of `Kb` is a type no derive registered — written through this hand-written writer, by the field's address; the
+# scanner skips it, and the pairs form decodes an object there through this hand-written `Kb_from_json`.
 #ifdef DERIVE_ACROSS_INCLUDES_NEVER
 #derive(Serialize)
 enum Kb { KB1 = 51; KB2 = 53; }
@@ -29,5 +29,9 @@ fn Kb_to_json(p, sb) {
     str_builder_add_cstr(sb, "null");
     return 0;
 }
-fn Kb_from_json(pairs) { return 0; }
+fn Kb_from_json(pairs) {
+    var c = alloc(8);
+    store64(c, KB2);
+    return c;
+}
 #endif
