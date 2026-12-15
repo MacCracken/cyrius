@@ -542,11 +542,12 @@ done
 # this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on
 # Linux."; none, WIN=0, EFI=0, AGNOS=0, MACHO_ARM=0, WIN=yes, CYRIUS_MACHO=1, WIN=0 + MACHO=1 — the twin's
 # image and stderr byte for byte (the stdlib program's runs: rc 0). `--version` and `--emit-js` still answer
-# under CYRIUS_TARGET_WIN=1. The 6.7.20-shaped compiler wrote an image, rc 0, in 20 of the 22 refused rows (the
-# plain one; under WIN + PIE the PIE build's) and a40's kernel line in WIN + KERNEL's two. On ecb (real Apple
-# Silicon) the arm64 one (cross == native == native2) gives `CYRIUS_MACHO_ARM=1 cycc_aarch64`'s answer in the
-# same 38: the twin reads no PE / agnos / CYRIUS_MACHO knob, so each leaves the plain image (WIN + KERNEL:
-# a40's arm64 line). Live rows at every release gate:
+# under CYRIUS_TARGET_WIN=1. The compiler before a42 (eb731e35b, which already read CYRIUS_PIE and
+# CYRIUS_KERNEL) wrote an image, rc 0, in 20 of the 22 refused rows (the plain one; under WIN + PIE the PIE
+# build's) and a40's kernel line in WIN + KERNEL's two; 6.7.20's wrote the plain image in all 22. On ecb
+# (real Apple Silicon) the arm64 one (cross == native == native2) gives `CYRIUS_MACHO_ARM=1 cycc_aarch64`'s
+# answer in the same 38: the twin reads no PE / agnos / CYRIUS_MACHO knob, so each leaves the plain image
+# (WIN + KERNEL: a40's arm64 line). Live rows at every release gate:
 # scripts/cross-os-selfhost.sh's ach leg (FMT_FAIL: each refusal, its exact line, no output) and ecb leg
 # (FMT_FAIL: the four foreign knobs leave the plain image).
 # The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
