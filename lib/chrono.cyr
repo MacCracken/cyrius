@@ -559,6 +559,8 @@ fn iso8601_now(): i64 {
 # seconds at out and returns 1, or returns 0 when it does not parse (out unchanged). Any year
 # 0000-9999, before 1970 too. The form to use when -1 is a possible answer: -1 is
 # 1969-12-31T23:59:59Z, and also iso8601_parse's error. CHANGELOG [6.7.21]
+# A day the month does not have (2023-02-29, 2023-04-31, day 00) does not parse: until 6.7.21
+# the day was counted on from the month's first, so 2023-02-29 read as 2023-03-01 (a25).
 # Every digit field must hold digits (_chrono_rd answers -1 for any other byte): until 6.7.21
 # each byte was read as `byte - 48`, so a non-digit counted as a digit. That matters now that
 # iso8601 writes a year outside 0000-9999 with a sign: "+100001-01-01T00:00:00Z" would read as
@@ -578,6 +580,7 @@ fn iso8601_parse_ok(s, out): i64 {
     if (mo < 1) { return 0; }
     if (mo > 12) { return 0; }
     if (dy < 1) { return 0; }
+    if (dy > _chrono_mlen(yr, mo)) { return 0; }
     if (hr < 0) { return 0; }
     if (hr > 23) { return 0; }
     if (mn < 0) { return 0; }
@@ -802,6 +805,8 @@ fn _chrono_ymd_to_epoch_secs(yr, mo, dy, hr, mn, sc): i64 {
 # Parse a string per a strftime format -> epoch NANOSECONDS, or -1 on mismatch.
 # Numeric specifiers read a fixed-width field (%Y=4; %y/%m/%d/%e/%H/%M/%S=2; %j=3);
 # non-`%` format chars must match the input literally. Mirrors iso8601_parse's contract.
+# A day the month does not have, or a %j of 000 or past the year's last day, is -1 (a25: the
+# day rolled into the next month until 6.7.21, and %j 000 read as no %j). CHANGELOG [6.7.21]
 # Any date a DateTime holds (1677-09-21T00:12:44Z - 2262-04-11T23:47:16Z); -1 outside it.
 fn dt_strptime(s, fmt): i64 {
     var slen = strlen(s);
@@ -877,7 +882,7 @@ fn dt_strptime(s, fmt): i64 {
             } elif (spec == 106) {                # %j (day-of-year; resolved below)
                 if (si + 3 > slen) { return 0 - 1; }
                 doy = _chrono_rd(s, si, 3);
-                if (doy < 0) { return 0 - 1; }
+                if (doy < 1) { return 0 - 1; }   # a non-digit, or 000 (no day 0 of a year)
                 si = si + 3;
             } else {                              # unknown spec: require literal "%<c>"
                 if (si + 2 > slen) { return 0 - 1; }
@@ -909,6 +914,7 @@ fn dt_strptime(s, fmt): i64 {
     if (month < 1) { return 0 - 1; }
     if (month > 12) { return 0 - 1; }
     if (day < 1) { return 0 - 1; }
+    if (day > _chrono_mlen(year, month)) { return 0 - 1; }   # the year is final here
     if (hour > 23) { return 0 - 1; }
     if (minute > 59) { return 0 - 1; }
     if (second > 59) { return 0 - 1; }

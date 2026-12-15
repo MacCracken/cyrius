@@ -65,6 +65,34 @@ fn test_strptime() {
     assert_eq(dt_strptime("2026-13-01T00:00:00Z", "%Y-%m-%dT%H:%M:%SZ"), 0 - 1, "out-of-range month -> -1");
 }
 
+# 6.7.21's a25: a day the month does not have is -1, never the date it rolls into (6.7.20 read
+# 2023-02-30 as 2023-03-02). The check runs once every field is read, so the year a %d or %e
+# is judged against is the one the input names, wherever %Y sits.
+fn test_strptime_day_the_month_lacks() {
+    test_group("dt_strptime: a day the month does not have");
+    var ymd = "%Y-%m-%d";
+    var ns = 1000000000;
+    assert_eq(dt_strptime("2023-02-30", ymd), 0 - 1, "2023-02-30 -> -1 (6.7.20: 2023-03-02)");
+    assert_eq(dt_strptime("2023-02-29", ymd), 0 - 1, "2023-02-29 -> -1");
+    assert_eq(dt_strptime("2023-04-31", ymd), 0 - 1, "2023-04-31 -> -1");
+    assert_eq(dt_strptime("2023-01-99", ymd), 0 - 1, "2023-01-99 -> -1");
+    assert_eq(dt_strptime("2023-01-00", ymd), 0 - 1, "2023-01-00 -> -1");
+    assert_eq(dt_strptime("1900-02-29", ymd), 0 - 1, "1900-02-29 -> -1 (1900 is not a leap year)");
+    assert_eq(dt_strptime("2024-02-29", ymd), 1709164800 * ns, "2024-02-29 parses (leap)");
+    assert_eq(dt_strptime("2023-04-30", ymd), 1682812800 * ns, "2023-04-30 parses");
+    assert_eq(dt_strptime("2023-12-31", ymd), 1703980800 * ns, "2023-12-31 parses");
+    assert_eq(dt_strptime("2023-04-31", "%Y-%m-%e"), 0 - 1, "%e 31 in April -> -1");
+    assert_eq(dt_strptime("2023-02- 0", "%Y-%m-%e"), 0 - 1, "%e ' 0' -> -1");
+    assert_eq(dt_strptime("2024-02-29", "%Y-%m-%e"), 1709164800 * ns, "%e 29 in a leap February");
+    assert_eq(dt_strptime("23-02-29", "%y-%m-%d"), 0 - 1, "%y 23-02-29 -> -1");
+    assert_eq(dt_strptime("24-02-29", "%y-%m-%d"), 1709164800 * ns, "%y 24-02-29 parses");
+    assert_eq(dt_strptime("29/02/2023", "%d/%m/%Y"), 0 - 1, "29/02/2023 -> -1: %d read before %Y");
+    assert_eq(dt_strptime("29/02/2024", "%d/%m/%Y"), 1709164800 * ns, "29/02/2024: %d read before %Y");
+    # No %Y: the year is 1970, which has no February 29.
+    assert_eq(dt_strptime("02-29", "%m-%d"), 0 - 1, "02-29 with no %Y (1970) -> -1");
+    assert_eq(dt_strptime("02-28", "%m-%d"), 5011200 * ns, "02-28 with no %Y (1970)");
+}
+
 # 6.7.21 (issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md): the calendar is
 # proleptic Gregorian for any year. The filed repro's six lines, verbatim in value: each was
 # WRONG but the 1972 control (1958 parsed to 0, 1969-12-31T23:59:59 to 31535999, epoch -1
@@ -133,6 +161,7 @@ fn main() {
     test_arithmetic();
     test_format();
     test_strptime();
+    test_strptime_day_the_month_lacks();
     test_before_1970();
     test_dt_before_1970();
     return assert_summary();

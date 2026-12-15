@@ -1656,7 +1656,10 @@ year. Until 6.7.21 the calendar counted forward from 1970 only: a date before 19
 negative epoch decoded and printed as garbage, with no error. A `dt_*` DateTime (epoch nanoseconds) holds
 1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z; `dt_strptime` answers −1 outside it. Its calendar fields and
 `dt_format` take floor(dt / 1e9) (a DateTime of −1 ns is 1969-12-31T23:59:59), while `dt_epoch_secs` truncates
-toward zero (−1 ns gives 0).
+toward zero (−1 ns gives 0). `iso8601_parse` / `iso8601_parse_ok` and `dt_strptime` refuse a day the month does not
+have — 2023-02-29 (and 1900-02-29), 2023-04-31; a day 00 as before — and `dt_strptime` a `%j` of 000 or past the
+year's last day; until 6.7.21 the day rolled into the next month (2023-02-30 read as 2023-03-02) and `%j` 000 read as
+January 1. `dt_strptime` judges the day against the year the input names wherever `%Y` sits, 1970 when it names none.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1675,7 +1678,7 @@ toward zero (−1 ns gives 0).
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
 | `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
-| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse `YYYY-MM-DDTHH:MM:SS` (any 4-digit year; bytes past the 19th unread) to epoch seconds, returns -1 on error. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A non-digit in a digit field, and so the expanded form, is an error (6.7.21) |
+| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse `YYYY-MM-DDTHH:MM:SS` (any 4-digit year; bytes past the 19th unread) to epoch seconds, returns -1 on error. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A non-digit in a digit field, and so the expanded form, is an error, and so is a day the month does not have (2023-02-29, 2023-04-31; 6.7.21) |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
 
 ### flags.cyr
