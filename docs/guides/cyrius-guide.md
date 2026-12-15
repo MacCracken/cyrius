@@ -6205,7 +6205,10 @@ coverage) and prints the line once beside its report. Through 6.7.20 `--version`
 `help` / `--help`, `which`, `repl` and a bare `cyrius` printed the error and then ran with this
 CLI's own toolchain, exit 0 — the pin silently dropped (`--version` printed its own version); every
 other verb already exited 1 at its own manifest read, and now stops one step earlier, with the
-same line once.
+same line once. `cyriusly use` and `cyriusly use <version>` refuse such a manifest the same way —
+the CLI's line once, exit 1, nothing written — and so read the legacy `cyrius.toml` when nothing
+stands at `cyrius.cyml`, as the CLI does (6.7.21's a24); through 6.7.20 `use` reported the pin
+and `use <version>` rewrote it ("Pinned", exit 0) in a manifest that stayed unparsable.
 
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or

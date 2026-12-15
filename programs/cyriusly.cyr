@@ -289,23 +289,26 @@ fn _cmd_help(): i64 {
 # `setup` said there was no cyrius.cyml. The CLI's rule (cbt/manifest.cyr `_mf_absent`): absent only
 # when the read says ENOENT (or ENOTDIR) and no symlink stands at the name. CHANGELOG [6.7.20]
 #
-# 1 when the read of ./cyrius.cyml that failed with the negative errno `e` means nothing is there.
-fn _cy_mf_absent(e): i64 {
+# 1 when the read of ./`path` (cyrius.cyml or cyrius.toml) that failed with the negative errno `e`
+# means nothing is there.
+fn _cy_mf_absent(path, e): i64 {
     if (e != 0 - 2 && e != 0 - 20) { return 0; }
-    if (is_symlink(str_from("cyrius.cyml")) == 1) { return 0; }
+    if (is_symlink(str_from(path)) == 1) { return 0; }
     return 1;
 }
 
-# Name the refused read (`e`, its negative errno) in the CLI's words (cbt/manifest.cyr `_mf_why`,
-# arm for arm: the cap with no errno, a symlink loop by its target's ELOOP); answers 1 (the exit
-# code).
-fn _cy_mf_unreadable(e): i64 {
-    _cy_err_s("cyriusly: cannot read cyrius.cyml: ");
+# Name the refused read of ./`path` (`e`, its negative errno) in the CLI's words
+# (cbt/manifest.cyr `_mf_why`, arm for arm: the cap with no errno, a symlink loop by its target's
+# ELOOP); answers 1 (the exit code).
+fn _cy_mf_unreadable(path, e): i64 {
+    _cy_err_s("cyriusly: cannot read ");
+    _cy_err_s(path);
+    _cy_err_s(": ");
     if (e == 0 - 27) {
         _cy_err_s("it is larger than 16 MiB, the manifest cap — `cyrius` refuses this manifest too\n");
         return 1;
     }
-    if (is_dir(str_from("cyrius.cyml")) == 1) { _cy_err_s("it is a directory"); }
+    if (is_dir(str_from(path)) == 1) { _cy_err_s("it is a directory"); }
     elif (e == 0 - 2) { _cy_err_s("it is a symlink whose target does not exist"); }
     elif (e == 0 - 13) { _cy_err_s("permission denied"); }
     elif (e == 0 - _cy_eloop()) { _cy_err_s("a symlink loop"); }
@@ -345,9 +348,245 @@ fn _cy_mf_here(): i64 {
     var n = 0;
     var b = _cy_mf_read(&n);
     if (b != 0) { return 1; }
-    if (_cy_mf_absent(n) == 1) { return 0; }
-    _cy_mf_unreadable(n);
+    if (_cy_mf_absent("cyrius.cyml", n) == 1) { return 0; }
+    _cy_mf_unreadable("cyrius.cyml", n);
     return 0 - 1;
+}
+
+# ── the manifest `cyrius` reads here, parsed as it parses it ────────────────────────────────
+# ⛔ 6.7.21 (a24) — A MANIFEST `cyrius` CANNOT PARSE IS REFUSED HERE TOO. The CLI refuses a
+# cyrius.cyml (or the legacy cyrius.toml) holding a value that never closes — an array, an inline
+# table, a `"""` / `'''` string, a quoted key that opens one — on every verb but `coverage
+# --programs` (6.7.21's a2): its pin cannot be read. `use` read the pin with a byte scanner that
+# never saw the unclosed value, so it reported "(pinned in cyrius.cyml)", rc 0, and `use <v>`
+# rewrote the pin of a manifest that stayed unparsable and said "Pinned", rc 0. The walker below
+# is cbt/manifest.cyr's `_toml_*` rule (programs/dev/helper_common.cyr holds the same copy as
+# `_hc_toml_*`): the same answers, so cyriusly and `cyrius` refuse the same files, in the same
+# words. CHANGELOG [6.7.21]
+
+var _cy_mf_name = 0;        # the manifest `_cy_mf_load` read: "cyrius.cyml", or the legacy "cyrius.toml"
+var _cy_mf_raw = 0;         # its bytes, whole (what `use <v>` edits and writes back)
+var _cy_mf_rawn = 0;
+var _cy_mf_hd = 0;          # its TOML header: past a UTF-8 BOM, cut at a `---` line (the CYML body is prose)
+var _cy_mf_hn = 0;
+var _cy_toml_unclosed = 0;  # set by a skip that ran off the header's end
+
+fn _cy_toml_eol(buf, n, p): i64 {
+    while (p < n && load8(buf + p) != 10) { p = p + 1; }
+    if (p < n) { return p + 1; }
+    return n;
+}
+
+fn _cy_toml_ws(buf, n, p): i64 {
+    while (p < n) {
+        var c = load8(buf + p);
+        if (c != 32 && c != 9 && c != 13) { return p; }
+        p = p + 1;
+    }
+    return p;
+}
+
+# A bare-key byte: A-Z a-z 0-9 _ - and `.` (a dotted key reads as ONE token).
+fn _cy_toml_keych(c): i64 {
+    if (c >= 48 && c <= 57) { return 1; }
+    if (c >= 65 && c <= 90) { return 1; }
+    if (c >= 97 && c <= 122) { return 1; }
+    if (c == 95 || c == 45 || c == 46) { return 1; }
+    return 0;
+}
+
+# Offset just past the string that opens at buf[p] (`"`, `'`, `"""` or `'''`); an unterminated
+# single-line string stops at its line end, an unterminated `"""` / `'''` sets _cy_toml_unclosed.
+fn _cy_toml_skip_string(buf, n, p): i64 {
+    var q = load8(buf + p);
+    if (p + 2 < n && load8(buf + p + 1) == q && load8(buf + p + 2) == q) {
+        var i = p + 3;
+        while (i + 2 < n) {
+            var c = load8(buf + i);
+            if (q == 34 && c == 92) { i = i + 2; continue; }
+            if (c == q && load8(buf + i + 1) == q && load8(buf + i + 2) == q) {
+                i = i + 3;
+                if (i < n && load8(buf + i) == q) { i = i + 1; }     # `""""` / `"""""` close
+                if (i < n && load8(buf + i) == q) { i = i + 1; }
+                return i;
+            }
+            i = i + 1;
+        }
+        _cy_toml_unclosed = 1;
+        return n;
+    }
+    var j = p + 1;
+    while (j < n) {
+        var d = load8(buf + j);
+        if (d == 10) { return j; }
+        if (d == q) { return j + 1; }
+        if (q == 34 && d == 92) { j = j + 1; }
+        j = j + 1;
+    }
+    return n;
+}
+
+# Offset just past the value at buf[p]: a string, an array or inline table (nested, multi-line,
+# strings and comments inside), or p itself for a bare token.
+fn _cy_toml_skip_value(buf, n, p): i64 {
+    if (p >= n) { return n; }
+    var c = load8(buf + p);
+    if (c == 34 || c == 39) { return _cy_toml_skip_string(buf, n, p); }
+    if (c != 91 && c != 123) { return p; }
+    var depth = 0;
+    while (p < n) {
+        c = load8(buf + p);
+        if (c == 34 || c == 39) { p = _cy_toml_skip_string(buf, n, p); continue; }
+        if (c == 35) {
+            while (p < n && load8(buf + p) != 10) { p = p + 1; }
+            continue;
+        }
+        if (c == 91 || c == 123) { depth = depth + 1; }
+        if (c == 93 || c == 125) {
+            depth = depth - 1;
+            if (depth == 0) { return p + 1; }
+        }
+        p = p + 1;
+    }
+    _cy_toml_unclosed = 1;
+    return n;
+}
+
+# The line at `p` into `info` (4 x 8 B): kind (0 = blank / comment / not a key line, 1 = `[table]`,
+# 2 = `[[array]]`, 3 = `key = value`), name offset, name length, value offset. Returns where the
+# NEXT line starts — past a multi-line value, so no line inside one is taken for a header or a key.
+fn _cy_toml_line(buf, n, p, info): i64 {
+    store64(info, 0);
+    p = _cy_toml_ws(buf, n, p);
+    if (p >= n) { return n; }
+    var c = load8(buf + p);
+    if (c == 91) {
+        var k = 1;
+        var s = p + 1;
+        if (s < n && load8(buf + s) == 91) { k = 2; s = s + 1; }
+        s = _cy_toml_ws(buf, n, s);
+        var e = s;
+        while (e < n && load8(buf + e) != 93 && load8(buf + e) != 10) { e = e + 1; }
+        var t = e;
+        while (t > s && (load8(buf + t - 1) == 32 || load8(buf + t - 1) == 9)) { t = t - 1; }
+        store64(info, k);
+        store64(info + 8, s);
+        store64(info + 16, t - s);
+        return _cy_toml_eol(buf, n, e);
+    }
+    var ks = p;
+    var ke = p;
+    if (c == 34 || c == 39) {
+        var qe = _cy_toml_skip_string(buf, n, p);
+        ks = p + 1;
+        ke = qe - 1;
+        p = qe;
+    } else {
+        while (p < n && _cy_toml_keych(load8(buf + p)) == 1) { p = p + 1; }
+        ke = p;
+    }
+    if (ke <= ks) { return _cy_toml_eol(buf, n, p); }
+    p = _cy_toml_ws(buf, n, p);
+    if (p >= n || load8(buf + p) != 61) { return _cy_toml_eol(buf, n, p); }
+    p = _cy_toml_ws(buf, n, p + 1);
+    store64(info, 3);
+    store64(info + 8, ks);
+    store64(info + 16, ke - ks);
+    store64(info + 24, p);
+    return _cy_toml_eol(buf, n, _cy_toml_skip_value(buf, n, p));
+}
+
+# A value in the header that never closes, named in `cyrius`'s words (cbt/manifest.cyr
+# `_mf_unclosed`: the file, the line the value opens on, its table and key); 1 after naming it, 0
+# when there is none.
+fn _cy_mf_unclosed(): i64 {
+    var buf = _cy_mf_hd;
+    var n = _cy_mf_hn;
+    var info[32];
+    var hk = 0;
+    var hs = 0;
+    var hl = 0;
+    var p = 0;
+    _cy_toml_unclosed = 0;
+    while (p < n) {
+        var at = p;
+        p = _cy_toml_line(buf, n, p, &info);
+        var kind = load64(&info);
+        if (kind == 1 || kind == 2) {
+            hk = kind;
+            hs = buf + load64(&info + 8);
+            hl = load64(&info + 16);
+        }
+        if (_cy_toml_unclosed == 1) {
+            if (kind == 3) { at = load64(&info + 24); }
+            var ln = 1;
+            var i = 0;
+            while (i < at) {
+                if (load8(buf + i) == 10) { ln = ln + 1; }
+                i = i + 1;
+            }
+            _cy_err_s("error: ");
+            _cy_err_s(_cy_mf_name);
+            _cy_err_s(":");
+            fmt_int_fd(2, ln);
+            _cy_err_s(": ");
+            if (kind == 3) {
+                if (hk == 2) { _cy_err_s("["); }
+                if (hk != 0) {
+                    _cy_err_s("[");
+                    syscall(1, 2, hs, hl);
+                    _cy_err_s("]");
+                }
+                if (hk == 2) { _cy_err_s("]"); }
+                if (hk != 0) { _cy_err_s(" "); }
+                syscall(1, 2, buf + load64(&info + 8), load64(&info + 16));
+                _cy_err_s(" opens a value that never closes");
+            } else {
+                _cy_err_s("a quoted key opens a string that never closes");
+            }
+            _cy_err_s(" (an array, inline table or \"\"\"/''' string with no end): every line after it ");
+            _cy_err_s("would be read as part of it; close it\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+# Load the manifest `cyrius` reads here — ./cyrius.cyml, else the legacy ./cyrius.toml when nothing
+# stands at the cyml's name (cbt/manifest.cyr `_mf_read_in`) — whole, under the CLI's cap: 1 when
+# loaded (`_cy_mf_name`, `_cy_mf_raw` / `_cy_mf_rawn`, its header at `_cy_mf_hd` / `_cy_mf_hn`), 0
+# when neither name holds anything, or -1 after naming why `cyrius` refuses it: it cannot be read
+# (6.7.20's a8) or it holds a value that never closes (6.7.21's a24).
+fn _cy_mf_load(): i64 {
+    var n = 0;
+    _cy_mf_name = "cyrius.cyml";
+    var b = file_read_whole_max(_cy_mf_name, _CY_MF_MAX, &n);
+    if (b == 0 && _cy_mf_absent(_cy_mf_name, n) == 1) {
+        _cy_mf_name = "cyrius.toml";
+        b = file_read_whole_max(_cy_mf_name, _CY_MF_MAX, &n);
+        if (b == 0 && _cy_mf_absent(_cy_mf_name, n) == 1) { return 0; }
+    }
+    if (b == 0) {
+        _cy_mf_unreadable(_cy_mf_name, n);
+        return 0 - 1;
+    }
+    _cy_mf_raw = b;
+    _cy_mf_rawn = n;
+    var bom = 0;
+    if (n >= 3 && load8(b) == 239 && load8(b + 1) == 187 && load8(b + 2) == 191) { bom = 3; }
+    _cy_mf_hd = b + bom;
+    var hn = n - bom;
+    var i = 0;
+    while (i + 3 < hn) {
+        if (load8(_cy_mf_hd + i) == 10 && memeq(_cy_mf_hd + i + 1, "---", 3) == 1) {
+            hn = i;
+            break;
+        }
+        i = i + 1;
+    }
+    _cy_mf_hn = hn;
+    if (_cy_mf_unclosed() == 1) { return 0 - 1; }
+    return 1;
 }
 
 # v5.11.26: rewrite cyrius.cyml's `[package].cyrius = "..."` field.
@@ -361,8 +600,8 @@ fn _write_cyml_cyrius_pin(ver_cstr): i64 {
     # written BACK — so a bigger cyrius.cyml came out truncated at 65,535 bytes, cut mid-line,
     # while `use` printed "Pinned" and exited 0. Measured: a 144,090-byte manifest lost 78,555
     # bytes. CHANGELOG [6.6.6]
-    var n = 0;
-    var buf = _cy_mf_read(&n);                   # `use` named any refusal first (_cy_mf_here)
+    var n = _cy_mf_rawn;
+    var buf = _cy_mf_raw;                        # `use` loaded it and named any refusal (_cy_mf_load)
     if (buf == 0 || n <= 0) {
         syscall(1, 2, "error: failed to read cyrius.cyml\n", 34);
         return 1;
@@ -481,9 +720,11 @@ fn _print_resolved_version(): i64 {
     # was invisible, so `cyriusly use` with no argument reported the GLOBAL default for a
     # repo that is in fact pinned. CHANGELOG [6.6.6] Up to the CLI's 16 MiB cap: a larger one is
     # refused by name, as every `cyrius` verb refuses it. CHANGELOG [6.7.20]
-    var n = 0;
-    var buf = _cy_mf_read(&n);
-    if (buf == 0 && _cy_mf_absent(n) == 0) { return _cy_mf_unreadable(n); }   # 6.7.20 (a8)
+    var ml = _cy_mf_load();                      # 6.7.20 (a8), 6.7.21 (a24): a refusal is named
+    if (ml < 0) { return 1; }
+    var n = _cy_mf_rawn;
+    var buf = 0;
+    if (ml == 1 && streq(_cy_mf_name, "cyrius.cyml") == 1) { buf = _cy_mf_raw; }
     if (buf != 0) {
         if (n > 0) {
             var p = 0;
@@ -706,9 +947,9 @@ fn _cmd_use_v2(ver_cstr, is_global): i64 {
 
     if (is_global == 0) {
         # Per-repo default — write cyrius.cyml's [package].cyrius field.
-        var mh = _cy_mf_here();                  # 6.7.20 (a8): an unreadable one is named
+        var mh = _cy_mf_load();                  # 6.7.20 (a8), 6.7.21 (a24): a refusal is named
         if (mh < 0) { return 1; }
-        if (mh == 0) {
+        if (mh == 0 || streq(_cy_mf_name, "cyrius.cyml") == 0) {
             syscall(1, 2, "error: no cyrius.cyml in this directory.\n", 41);
             #ifdef CYRIUS_TARGET_WIN
             # not `--global`, which Windows refuses (6.7.16's D84); install.ps1 switches it there

@@ -61,8 +61,18 @@
 #       failed"); Y8 / Y8b a manifest past 16 MiB, the CLI's cap: `use` and `use <v>` refuse it in
 #       the CLI's words, nothing written (`use` read it whole and reported its pin, rc 0), and Y8c
 #       the CLI's own refusal of that file is the same sentence
-# As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1 and Y2 rows SKIP by name and the gate
-# exits 77 (the P rows need no mode 000 and run).
+#       6.7.21 (a24) — a manifest the CLI READS and cannot PARSE (a value that never closes) is
+#       refused by cyriusly too: `use` and `use 1.2.3` print the CLI's own line once, rc 1, nothing
+#       on stdout, the manifest byte-identical, and the CLI refuses the file with that line (`use`
+#       reported the pin, rc 0; `use 1.2.3` rewrote it, "Pinned", rc 0). Y9 the suiteb review's
+#       verbatim array, Y10 an inline table, Y11 a `"""` and Y12 a `'''` string, Y13 a quoted key,
+#       Y14 an `[[array]]` table's value (line 8), Y15 the verbatim manifest behind a UTF-8 BOM, Y16 a
+#       legacy cyrius.toml with no cyrius.cyml. Y17 / Y17b controls: a multi-line array that closes,
+#       and a never-closing value in the CYML body after `---`, are read (the pin reported, `use
+#       1.2.3` pins it). Y18 a mode-000 legacy cyrius.toml with no cyrius.cyml (the manifest `cyrius`
+#       reads there): refused by name in `use` and `use 1.2.3` (the global default, rc 0)
+# As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1, Y2 and Y18 rows SKIP by name and the
+# gate exits 77 (the P rows need no mode 000 and run).
 #
 # Hermetic: a mktemp CYRIUS_HOME with the CLI built FROM SOURCE as the pin's own wrapper; path
 # deps only. CYRIUS_GATE_CLI=<built cyrius> runs it against another CLI; else a non-Linux host
@@ -79,6 +89,14 @@
 #   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 Y7 Y8 Y8b (global default rc 0 / "no cyrius.cyml")
 #   the 451a0a91c cyriusly (CYRIUS_GATE_CYRIUSLY; the  -> Y7 ("the read failed (errno 40)"), Y8 (its pin, rc 0),
 #   6.7.20 w3lib review)                                  Y8b ("Pinned cyrius.cyml to 1.2.3", rc 0)
+# The Y9 - Y18 rows (6.7.21, a24; measured 2026-12-14, the fixed cyriusly 144/144):
+#   the 9730e0c2b cyriusly (6.7.21 before a24)         -> 18 red: Y9 - Y15 `use` (the pin, rc 0) and `use 1.2.3`
+#                                                         ("Pinned", rc 0); Y16 and Y18 `use` (the global
+#                                                         default, rc 0) and `use 1.2.3` ("no cyrius.cyml")
+#   no `---` header cut                                -> Y17b (both rows: the body's value refused)
+#   no legacy cyrius.toml fallback                     -> Y16, Y18 (4 rows)
+#   the UTF-8 BOM not stepped over                     -> none: EQUIVALENT for this check (the BOM bytes
+#                                                         read as a non-key line; the line count is the same)
 # The P axis (6.7.21, a2; measured 2026-12-14, the unmutated CLI 113/113):
 #   the 6d086abd9 CLI (6.7.20)                         -> 11 red: P1 --version, help, no verb (rc 0; --version
 #                                                         printed 6.7.20); P2 --version; P3 bare coverage (the
@@ -443,12 +461,81 @@ yrun "$P" use 1.2.3; yrefused "Y8b ... cyriusly use 1.2.3 refuses it" "$CAP"
 [ "$(cksum < "$P/cyrius.cyml")" = "$ysum" ] || bad "Y8b ... cyriusly use 1.2.3 rewrote the manifest"
 run "$P" --version; refused "Y8c ... and the CLI refuses that file in the same words" "$P" "error: cannot read cyrius.cyml: $CAP"
 rm -f "$P/cyrius.cyml"
+# Y9 - Y16 (6.7.21's a24): a manifest `cyrius` reads and cannot PARSE — a value that never closes —
+# is refused by `cyriusly use` and `use <v>` in the CLI's words: that one line, rc 1, nothing on
+# stdout, the manifest byte-identical; the CLI refuses the same file with the same line. Through
+# 6.7.20 `use` reported the pin, rc 0, and `use 1.2.3` rewrote it ("Pinned", rc 0) in a manifest
+# that stayed unparsable. Y9 is the suiteb review's verbatim manifest.
+yuncl() {  # <label> <file> <the CLI's line>
+    _ys=$(cksum < "$P/$2")
+    for _yv in "use" "use 1.2.3"; do
+        # shellcheck disable=SC2086
+        yrun "$P" $_yv
+        if [ "$rc" -eq 1 ] && [ "$(grep -cxF "$3" "$W/e")" = 1 ] && [ "$(wc -l < "$W/e")" = 1 ] && [ ! -s "$W/o" ] \
+           && [ "$(cksum < "$P/$2")" = "$_ys" ]; then ok "$1: cyriusly $_yv refuses it in the CLI's words, nothing written"
+        else bad "$1: cyriusly $_yv (rc=$rc): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"; fi
+    done
+    run "$P" --version
+    if [ "$rc" -eq 1 ] && grep -qxF "$3" "$W/e"; then ok "$1: ... the CLI refuses it in the same words"
+    else bad "$1: the CLI (rc=$rc): $(head -1 "$W/e")"; fi
+}
+P="$W/y9"; rm -rf "$P"; mkdir -p "$P"
+printf "$VERBATIM" > "$P/cyrius.cyml"
+yuncl "Y9 an array that never closes (the verbatim repro)" cyrius.cyml "$UNCL"
+YPH='[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "6.7.20"\n\n[x]\n'
+for s in 'k = {a = 1\n|[x] k|Y10 an inline table' 'k = """abc\n|[x] k|Y11 a """ string' "k = '''abc\\n|[x] k|Y12 a ''' string" \
+         '"""k = 1\n|a quoted key opens a string that never closes|Y13 a quoted key' '[[t]]\nk = ["a"\n|[[t]] k|Y14 an [[array]] table'; do
+    body=${s%%|*}; rest=${s#*|}; what=${rest%%|*}; label=${rest#*|}
+    printf "$YPH$body" > "$P/cyrius.cyml"
+    ln=7; [ "$label" = "Y14 an [[array]] table" ] && ln=8
+    if [ "$label" = "Y13 a quoted key" ]; then want="error: cyrius.cyml:$ln: $what (an array, inline table or \"\"\"/''' string with no end): every line after it would be read as part of it; close it"
+    else want="error: cyrius.cyml:$ln: $what$TAIL"; fi
+    yuncl "$label that never closes" cyrius.cyml "$want"
+done
+printf '\357\273\277'"$VERBATIM" > "$P/cyrius.cyml"
+yuncl "Y15 the verbatim manifest behind a UTF-8 BOM (line 7, as the CLI counts it)" cyrius.cyml "$UNCL"
+rm -f "$P/cyrius.cyml"; printf "$VERBATIM" > "$P/cyrius.toml"
+yuncl "Y16 a legacy cyrius.toml (no cyrius.cyml) with a value that never closes" cyrius.toml "error: cyrius.toml:7: [x] k$TAIL"
+rm -f "$P/cyrius.toml"
+# Y17 controls (anti-over-reach): a value that closes on a later line, and a never-closing one in
+# the CYML body after `---` (prose, which the CLI never parses), are read: `use` reports the pin,
+# `use 1.2.3` pins it.
+for s in '[x]\nk = [\n  "a",\n]\n|Y17 a multi-line array that closes' '---\nk = ["a"\n|Y17b a never-closing value in the CYML body after ---'; do
+    body=${s%%|*}; label=${s#*|}
+    printf '[package]\nname = "p"\ncyrius = "6.7.20"\n'"$body" > "$P/cyrius.cyml"
+    yrun "$P" use
+    if [ "$rc" -eq 0 ] && grep -qxF "cyrius 6.7.20 (pinned in cyrius.cyml)" "$W/o" && [ ! -s "$W/e" ]; then ok "$label: cyriusly use reports the pin, rc 0"
+    else bad "$label: cyriusly use (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+    yrun "$P" use 1.2.3
+    if [ "$rc" -eq 0 ] && grep -qxF "Pinned cyrius.cyml to 1.2.3" "$W/o" && grep -qxF 'cyrius = "1.2.3"' "$P/cyrius.cyml"; then ok "$label: cyriusly use 1.2.3 pins it, rc 0"
+    else bad "$label: cyriusly use 1.2.3 (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+done
+rm -f "$P/cyrius.cyml"
+# Y18: the legacy cyrius.toml is the manifest `cyrius` reads when nothing stands at cyrius.cyml, so
+# one that cannot be read is refused by name too (6.7.20's a8, for the toml): `use` reported the
+# global default, rc 0.
+if [ "$ROOTUSER" = 1 ]; then
+    echo "  SKIP: Y18 — running as root (uid 0 reads a mode-000 file)"; GATE_SKIPS=$((GATE_SKIPS + 1))
+else
+    printf '[package]\nname = "y"\ncyrius = "1.2.3"\n' > "$P/cyrius.toml"; chmod 000 "$P/cyrius.toml"
+    for _yv in "use" "use 1.2.3"; do
+        # shellcheck disable=SC2086
+        yrun "$P" $_yv
+        if [ "$rc" -eq 1 ] && grep -qxF "cyriusly: cannot read cyrius.toml: permission denied (errno 13) — \`cyrius\` refuses this manifest too" "$W/e" \
+           && ! grep -q "global default" "$W/o"; then ok "Y18 a mode-000 legacy cyrius.toml (no cyrius.cyml): cyriusly $_yv refuses it by name"
+        else bad "Y18 cyriusly $_yv (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+    done
+    run "$P" --version
+    if [ "$rc" -eq 1 ] && grep -qxF "error: cannot read cyrius.toml: permission denied (errno 13)" "$W/e"; then ok "Y18 ... the CLI refuses it in the same words"
+    else bad "Y18 the CLI (rc=$rc): $(head -1 "$W/e")"; fi
+    chmod 644 "$P/cyrius.toml"; rm -f "$P/cyrius.toml"
+fi
 
-floor=64
-if [ "$ROOTUSER" = 0 ]; then floor=113; fi
+floor=92
+if [ "$ROOTUSER" = 0 ]; then floor=144; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass rows ran (floor $floor)"; exit 1; }
 # 6.6.11 (K1): a row that could not run makes the gate a SKIP (77), never a PASS.
 if [ "$GATE_SKIPS" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS row group(s) above could not run (root); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too, and by cyriusly use; one that cannot be parsed by the pin redirect (coverage --programs excepted); absent stays absent"
+echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too, and by cyriusly use; one that cannot be parsed by the pin redirect (coverage --programs excepted) and by cyriusly use; absent stays absent"
