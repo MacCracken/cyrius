@@ -979,6 +979,8 @@ error:<source>:18:23: $ZZ"
 # compilers from the tree, so they stay green): `_dl_dname` without its `_dl_dname_kind` call -> RED 12: DV4 DV4b DV7c
 # DV7e on x86 / PE / Mach-O (the helpers parsed as the user's: "a `public` declaration must come before the first
 # top-level statement"); `_dl_dname_vec` without the `_cy_vecs_*` / `_cy_venc_more` names -> RED 6: DV4 DV4b.
+# 6.7.21 (the derive lane), measured the same way (2026-12-14): `_dl_dname` without its `_dl_dname_ks` call (a21's
+# scanner body `_<T>_from_json_ks`) -> RED 9: DV4 DV4b DV7e on x86 / PE / Mach-O.
 row5 DV4b "6.7.19: every field kind's helper family stepped on a refused derive's line" "${DH}var a = 1;
 a = 2;
 #derive(Serialize)

@@ -31,11 +31,18 @@
 #   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
 #       twice decodes to 0 through both decoders, at the top and in a nested object, and `T_from_json(0)` is 0 — it
 #       prints `1` (the slot's tree: 213001, the scanner last-wins and the pairs form's 0 a zeroed struct).
+#   D   (6.7.21's a21, the derive review) a `Vec<Self>` document nested 20,000 deep decodes through
+#       `T_from_json_str` on an 8 MB stack, as 6.7.20's scanner did (x86_64: 52,374 deep at most): the decode's key set
+#       is one, held by `T_from_json_str` and shared by its nested decodes through `_T_from_json_ks`
+#       (src/frontend/lex/pp/serialize.cyr PP_DJK_HELPERS). The first cut kept a 1064-byte set in every nesting
+#       level's frame: it faulted from 6,782 deep (exit 139; PE: no output). Now 43,624 (x86_64, 192 bytes a level).
+#       x86 legs and aarch64 under `ulimit -s 8192`, PE under wine (its own stack reserve); not cx (cxvm takes ~70 s
+#       for this decode 3,000 deep: the element walk re-walks each element, quadratic in the depth).
 #   T   tests/tcyr/crossos/derive_decoders_agree.tcyr on every leg, cx included: its "refused read" rows hold every
 #       other shape — a bare value's text copy, a cstring, a nested object's parse (the pairs form), a null / missing
 #       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
-#       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows — and every leg's total
-#       is the x86 run's (floor 803).
+#       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows and the key set's — and
+#       every leg's total is the x86 run's (floor 831).
 # Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
 # and for T, W and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
@@ -58,6 +65,9 @@
 # rows) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 102. With the writer (a8, W and R1 cases 2 / 3 / 4):
 # CYCC= the tree before -> RED 15: R3, T and W (the tcyr does not build: `Bn8_to_json_a` undefined) on those five
 # legs; R1 cases 2 / 3 / 4 green there (the kept abort, and wave 1's str_join); real tree -> GREEN 199.
+# The derive review's fixes (2026-12-14): D (+6). CYCC= the first cut (a783b69a7, a 1064-byte key set in every
+# scanner's frame) -> RED 10: D (x86 exit 139, PE no output) and T (its chain-of-33 allocation row: the first cut's
+# per-object sets allocate no table) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 205.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -120,7 +130,7 @@ if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
 else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 TC=tests/tcyr/crossos/derive_decoders_agree.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
-TFLOOR=803
+TFLOOR=831
 # R3: the 6.7.21 fe review's staged repro, VERBATIM (6721_staging/fe/2026-12-14-derive-pairs-form-reads-a-refused-
 # document-as-absent-keys.md, 6.7.21's a20 + a21): one number — units 1 when the nested pairs decode of
 # {"inn":{"x":2,"x":3},"n":5} returned 0 (else tens its inn.x, hundreds its n), thousands the scanner's inn.x of the
@@ -160,6 +170,38 @@ fn main(): i64 {
 }
 syscall(60, main());
 R3EOF
+
+# D: a `Vec<Self>` document nested argv(1) deep, through the scanner; prints 1 when it decoded.
+cat > "$D/D.cyr" <<'DEOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/args.cyr"
+include "lib/bayan.cyr"
+#derive(Serialize)
+struct Node { n; kids: Vec<Node>; }
+fn main(): i64 {
+    alloc_init();
+    args_init();
+    var d = atoi(argv(1));
+    var buf = alloc(d * 11 + 64);
+    var p = 0;
+    var i = 0;
+    while (i < d) { memcpy(buf + p, "{\"kids\":[", 9); p = p + 9; i = i + 1; }
+    i = 0;
+    while (i < d) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; }
+    store8(buf + p, 0);
+    var r = Node_from_json_str(buf);
+    fmt_int(r != 0); println("");
+    return 0;
+}
+syscall(60, main());
+DEOF
 
 # build <leg> <src> <out>: 0 when it built (an `error` line or an empty output is no build).
 build() {
@@ -231,6 +273,14 @@ w_leg() {
     else ok; fi
 }
 
+# D on a leg: the document 20,000 deep decodes (prints 1) on an 8 MB stack.
+d_leg() {
+    bd="$D/d.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$D/D.cyr" "$bd"; then bad "D $1: the depth probe did not build: $(grep '^error' "$bd.err" | head -1)"; return 0; fi
+    DR=$( (ulimit -s 8192 2> /dev/null; run "$1" "$bd" 20000; printf '%s\n%s\n' "$RC" "$OUT") )
+    RC=$(printf '%s\n' "$DR" | head -1); got=$(printf '%s\n' "$DR" | sed -n '2,$p' | tail -1)
+    if [ "$RC" = 0 ] && [ "$got" = 1 ]; then ok; else bad "D $1: exit $RC, '$got' (want exit 0, '1': 20,000 deep on 8 MB)"; fi
+}
 # R3 on a leg: the staged repro prints the decided `1`.
 r3_leg() {
     b3="$D/r3.$(echo "$1" | tr ':=' '__')"
@@ -286,6 +336,7 @@ for leg in $LEGS; do
         done
     done
     r3_leg "$leg"
+    d_leg "$leg"
     case $leg in
         x86|x86:*)
             b2="$D/r2.$(echo "$leg" | tr ':=' '__')"
@@ -307,5 +358,6 @@ echo "$G: $oks passed, $fails failed, $skips skipped"
 if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86 legs x 16)"; exit 1; fi
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
     "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
-    "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2)"
+    "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \
+    "Vec<Self> document 20,000 deep on an 8 MB stack (D)"
 exit 0
