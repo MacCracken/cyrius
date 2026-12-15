@@ -2402,6 +2402,27 @@ fn _x86_fmt_name(k, n, s, len): i64 {
     return k + 1;
 }
 
+# A PE OUTPUT HAS NO POSITION-INDEPENDENT MODE (6.7.21's a39). CYRIUS_PIE=1 / --pie names an ELF
+# output (an ET_DYN at base 0, rip-relative code); beside a PE it selected the rip-relative codegen
+# while the PE writer laid the image out at its fixed base, so cycc wrote an image that faulted at
+# load (0xC0000005 on Windows), rc 0. Refused before the compile in one line naming both — a36's
+# two-formats line, and the Windows CLI's 6.7.12 `--pie` refusal (cbt/cli_args.cyr) applied to the
+# compilers. `pe`: the output is a PE; `win` / `efi`: CYRIUS_TARGET_WIN=1 / CYRIUS_TARGET_EFI=1 named
+# it (EFI first, as `_x86_formats_exclusive` names it), else it is the compiler's default (cycc.exe);
+# `pie`: `_pie_mode`; `pie_env`: CYRIUS_PIE=1 set (named; else `--pie` set it). 1 after writing the
+# line, else 0; src/main.cyr and src/main_win.cyr exit 1 on it. CHANGELOG [6.7.21]
+fn _x86_pe_pie_refused(pe, win, efi, pie, pie_env): i64 {
+    if (pe != 1 || pie != 1) { return 0; }
+    syscall(SYS_WRITE, 2, "error: ", 7);
+    if (efi == 1) { syscall(SYS_WRITE, 2, "CYRIUS_TARGET_EFI=1", 19); }
+    elif (win == 1) { syscall(SYS_WRITE, 2, "CYRIUS_TARGET_WIN=1", 19); }
+    else { syscall(SYS_WRITE, 2, "the default PE output", 21); }
+    if (pie_env == 1) { syscall(SYS_WRITE, 2, " and CYRIUS_PIE=1", 17); }
+    else { syscall(SYS_WRITE, 2, " and --pie", 10); }
+    syscall(SYS_WRITE, 2, " select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one\n", 99);
+    return 1;
+}
+
 # The register allocator's knobs, read before PREPROCESS (pass 2 consults them):
 #   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints per-fn (lidx, count, first_cp, last_cp) for every fn
 #     that runs the regalloc peephole — a value starting with `1` turns it on.
