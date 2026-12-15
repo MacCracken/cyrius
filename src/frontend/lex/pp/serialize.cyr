@@ -312,7 +312,8 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
 # (PP_DVEC_END), as a refused allocation has since 68d914ce6: the 0 it returned at once. CHANGELOG [6.7.19]
 #
 # Field `fi`'s kind, in the order every codec tests it: 1 untyped, 2 a `Vec` the derive takes (PP_DERIVE_SERIALIZE_BODY
-# refused `Vec<Str>`), 3 f64 / f32, 4 `Str`, 5 a builtin integer, 6 bool, 7 cstring, 8 any other type (a nested struct).
+# refused `Vec<Str>`), 3 f64 / f32, 4 `Str`, 5 a builtin integer, 6 bool, 7 cstring, 9 a `#derive`d enum (6.7.21's
+# a29: PP_DENUM_FIELD), 8 any other type (a nested struct).
 fn PP_DFKIND(S, fi): i64 {
     var t = S + 0x1FE000 + fi * 32;
     if (load8(t) == 0) { return 1; }
@@ -322,6 +323,7 @@ fn PP_DFKIND(S, fi): i64 {
     if (PP_DFIELD_INT(S, fi) > 0) { return 5; }
     if (_pp_is_bool_ty(t) == 1) { return 6; }
     if (PP_DFIELD_CSTR(S, fi) == 1) { return 7; }
+    if (PP_DERIVE_ENUM(t) == 1) { return 9; }
     return 8;
 }
 # ⛔ 6.7.21's a8 — THE WRITER THAT REPORTS A REFUSED ALLOCATION. `Name_to_json(ptr, sb)` appends through the back-compat
@@ -415,7 +417,7 @@ fn PP_DSER_FIELD(S, out, op, fi, wa): i64 {
     if (k == 3) { return PP_DFLT_SER(out, op, PP_DFIELD_FLT(S, fi), off, wa); }
     if (k == 6) { return PP_DBOOL_SER(out, op, off, wa); }
     if (k == 7) { return PP_DCSTR_SER(out, op, off, wa); }
-    if (k == 8) { return PP_DSER_NEST(S, out, op, fi, wa); }
+    if (k >= 8) { return PP_DSER_NEST(S, out, op, fi, wa); }   # 9: a derived enum's value (PP_DSER_NEST)
     if (k == 4) {
         op = PP_DSER_ADD(out, op, "str_builder_add_json_str", wa);
         op = op + PP_EMIT_STR(out, op, "load64(ptr + ");
@@ -567,6 +569,7 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
     if (k == 1) { return PP_DPAIRS_INT(out, op, 64, off); }
     if (k == 2) {
         var vk = _pp_vec_elem(S, S + 0x1FE000 + fi * 32);
+        if (PP_DVEC_ENUM(S, fi) == 1) { return PP_DVECE_DEC(out, op, off, "_cy_json_arr(v)"); }   # 6.7.21's a29
         if (vk == 300) { return PP_DVECS_PAIRS(S, out, op, fi); }
         return PP_DVEC_DEC(out, op, off, vk, "_cy_json_arr(v)");
     }
@@ -575,6 +578,7 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
     if (k == 5) { return PP_DPAIRS_INT(out, op, PP_DFIELD_INT(S, fi), off); }
     if (k == 6) { return PP_DBOOL_PAIRS(out, op, off); }
     if (k == 7) { return PP_DCSTR_PAIRS(out, op, off); }
+    if (k == 9) { return PP_DENUM_FIELD(S, out, op, fi, 1); }   # 6.7.21's a29
     return PP_DNEST_PAIRS(S, out, op, fi);
 }
 # A nested struct decodes only from an object, as the scanner's arm (PP_DNEST_SCAN): bayan_json_parse starts at the
@@ -652,6 +656,7 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
     if (k == 1) { return PP_DSCAN_CALL(out, op, "_cy_jdec_int", off, 64); }
     if (k == 2) {
         var vk = _pp_vec_elem(S, S + 0x1FE000 + fi * 32);
+        if (PP_DVEC_ENUM(S, fi) == 1) { return PP_DVECE_DEC(out, op, off, "json + _p"); }   # 6.7.21's a29
         if (vk == 300) { return PP_DVECS_SCAN(S, out, op, fi, 1); }
         return PP_DVEC_DEC(out, op, off, vk, "json + _p");
     }
@@ -660,6 +665,7 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
     if (k == 5) { return PP_DSCAN_CALL(out, op, "_cy_jdec_int", off, PP_DFIELD_INT(S, fi)); }
     if (k == 6) { return PP_DBOOL_SCAN(out, op, off); }
     if (k == 7) { return PP_DCSTR_SCAN(out, op, off); }
+    if (k == 9) { return PP_DENUM_FIELD(S, out, op, fi, 0); }   # 6.7.21's a29
     return PP_DNEST_SCAN(S, out, op, fi);
 }
 # ⛔ 6.7.11 — THE SCANNER'S NESTED-STRUCT FIELD. `T_from_json_str` skipped the value of a field typed
@@ -671,9 +677,9 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
 # and depth-aware; PP_DSCAN_KEYS) — so is an unknown key's. The `{` guard matters: `<T>_from_json_str` scans
 # forward to the FIRST `{`, so a `null` would decode a LATER object; such a value leaves the field 0. A type
 # no `#derive(Serialize)` / `#derive(Deserialize)` above has registered as a STRUCT (a plain struct,
-# one derived further down, an accessors-only struct — it has no decoder — a derived enum, whose
-# `E_from_json_str` returns a Result) is skipped only, as before: its arm is empty
-# (issues/archived/2026-10-12-derive-scanner-loses-fields-after-nested-struct.md). CHANGELOG [6.7.11]
+# one derived further down, an accessors-only struct — it has no decoder) is skipped only, as before: its arm is empty
+# (issues/archived/2026-10-12-derive-scanner-loses-fields-after-nested-struct.md). CHANGELOG [6.7.11] A field typed
+# with a derived enum, skipped here too through 6.7.20, has its own arm (PP_DENUM_FIELD, 6.7.21's a29).
 # 6.7.19: an inner object its decoder refuses (an unterminated key, a refused allocation: its 0) refuses the outer one
 # — it was dropped and the outer struct came back with the field 0 — through `_cy_nestcp`'s 0 into `_vok`, which the
 # decoder returns at its end. CHANGELOG [6.7.19]
@@ -753,6 +759,68 @@ fn PP_DVEC_DEC(out, op, off, vk, src): i64 {
     op = op + PP_EMIT_STR(out, op, ")); _vok = _vok & (load64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, ") != 0);\n");
+    return op;
+}
+# ⛔ 6.7.21's a29 — A FIELD TYPED WITH A `#derive`d ENUM DECODES BY ITS VARIANT'S NAME, IN BOTH DECODERS. The writer
+# writes the variant's name (PP_DSER_NEST); the scanner skipped the field (`E_from_json_str` returns a Result, 6.7.11)
+# and the pairs form called an `E_from_json` no derive writes (a warning in every such program, a refused build in one
+# calling `T_from_json`), so the field came back 0 — and at two or more variants the struct did not build at all (the
+# field was sized as the enum's member table, PP_DERIVE_FSZ). Each decoder now hands the value's first byte as the
+# scanner sees it — the scanner's `json + _p`, the pairs form's `_q` (PP_DPAIRS_Q: a quoted value's opening `"`) — to
+# the enum's `_E_from_json_val(p, a)` (derive.cyr PP_DENUM_VAL_FN, written with the enum's codecs): a JSON string naming
+# a variant stores its value, any other value (an unknown name, a number, `null`, an object, an array) 0 — the guide's
+# scalar rule, a value of another shape reads 0. A call, no branch (PP_DFKIND's note: the x86 jump-target cap); the
+# scanner's closing `_cy_json_skipval` walks the value whole. `pairs` 1: the pairs form's arm, PP_DPAIRS_Q's
+# `if (v != 0) {` closed after the call (a missing key leaves the field 0). CHANGELOG [6.7.21]
+fn PP_DENUM_FIELD(S, out, op, fi, pairs): i64 {
+    if (pairs == 1) { op = PP_DPAIRS_Q(out, op); }
+    op = op + PP_EMIT_STR(out, op, "_");
+    op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
+    if (pairs == 1) { op = op + PP_EMIT_STR(out, op, "_from_json_val(_q, ptr + "); }
+    else { op = op + PP_EMIT_STR(out, op, "_from_json_val(json + _p, ptr + "); }
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    if (pairs == 1) { return op + PP_EMIT_STR(out, op, "); }\n"); }
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# 1 when field `fi` is a `Vec<E>` of a `#derive`d enum E (6.7.21's a29), E's name left in `_pp_dvel`.
+fn PP_DVEC_ENUM(S, fi): i64 {
+    var t = S + 0x1FE000 + fi * 32;
+    if (_pp_vec_elem(S, t) != 300) { return 0; }
+    PP_DVEC_ELNAME(0, t);
+    return PP_DERIVE_ENUM(&_pp_dvel);
+}
+# 6.7.21's a29 — a `Vec<E>` of a derived enum decodes each element by its name, in both decoders: the array at `src`
+# (the scanner's `json + _p`, the pairs form's `_cy_json_arr(v)`) through `_cy_vecdec_enum` (PP_DVECE_HELPER) and the
+# enum's `_E_from_json_val`, by address: a string naming a variant pushes its value, and any other element (an unknown
+# name, a number, `null`, an object) is walked whole and skipped, as a `Vec` of integers skips an element that is no
+# number; a value that is no array is an empty vec. The element loop of a `Vec<#derive struct>` took it, which reads
+# objects only: every name was dropped, and an object element was pushed as 1 (`E_from_json_str`'s Err tag, the one
+# register a call argument takes). A refused allocation clears `_vok`, as PP_DVEC_DEC's. E's name is in `_pp_dvel`
+# (PP_DVEC_ENUM). CHANGELOG [6.7.21]
+fn PP_DVECE_DEC(out, op, off, src): i64 {
+    op = op + PP_EMIT_STR(out, op, "store64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ", _cy_vecdec_enum(");
+    op = op + PP_EMIT_STR(out, op, src);
+    op = op + PP_EMIT_STR(out, op, ", &_");
+    op = op + PP_EMIT_STR(out, op, &_pp_dvel);
+    op = op + PP_EMIT_STR(out, op, "_from_json_val)); _vok = _vok & (load64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ") != 0);\n");
+    return op;
+}
+# `_cy_vecdec_enum(bp, f)` (PP_DVECE_DEC), `_cy_vecdec_int`'s walk with each element read through the enum's
+# `_E_from_json_val` at `f` (fncall2: 1 and the value for a variant's name).
+fn PP_DVECE_HELPER(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_vecdec_enum(bp, f) {\nvar v = vec_new();\n");
+    op = op + PP_EMIT_STR(out, op, "if (v == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var p = 0;\nvar e = 0;\nif (load8(bp + p) == 91) { p = p + 1;\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "while (load8(bp + p) == 32 || load8(bp + p) == 10 || load8(bp + p) == 13");
+    op = op + PP_EMIT_STR(out, op, " || load8(bp + p) == 9 || load8(bp + p) == 44) { p = p + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load8(bp + p);\nif (c == 93 || c == 0) { break; }\nvar es = p;\n");
+    op = op + PP_EMIT_STR(out, op, "if (fncall2(f, bp + p, &e) == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (vec_push_a(default_alloc(), v, e) < 0) { return 0; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_json_skipval(bp, p);\nif (p == es) { p = p + 1; }\n}\n}\nreturn v;\n}\n");
     return op;
 }
 # 1 when the struct has a field of kind `k` (PP_DFKIND).
@@ -1027,13 +1095,17 @@ fn PP_DJK_F(out, op): i64 {
 # the bits emitted so far): 64 `_cy_jdec_int` (an untyped or builtin-integer field; PP_DINT_HELPER), 128
 # `_cy_jdec_num` (f64 / f32; PP_DNUM_HELPER), 256 `_cy_jdec_bool` (PP_DBOOL_HELPER), 512 `_cy_jdec_str` /
 # `_cy_pdec_str` and 1024 `_cy_jdec_cstr` / `_cy_pdec_cstr` (PP_DTEXT_HELPERS), 2048 `_cy_pdec_isobj` / `_cy_nestcp`
-# (a nested field: PP_DNEST_PAIRS, PP_DNEST_SCAN). A family is emitted only where its kind is, so a program calls
+# (a nested field: PP_DNEST_PAIRS, PP_DNEST_SCAN) and (6.7.21's a29) 4096 `_cy_vecdec_enum` (a `Vec<E>` of a derived
+# enum, the pseudo-kind 10: PP_DVECE_DEC). A family is emitted only where its kind is, so a program calls
 # only the library functions its fields did inline (str_json_unescape_cstr only with a cstring field).
 # CHANGELOG [6.7.19]
 fn PP_DKIND_SHARED(S, out, op, field_count): i64 {
     var i = 0;
     while (i < field_count) {
-        if (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DKIND_ONE(out, op, PP_DFKIND(S, i)); }   # 6.7.20's a1
+        if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
+            op = PP_DKIND_ONE(out, op, PP_DFKIND(S, i));
+            if (PP_DVEC_ENUM(S, i) == 1) { op = PP_DKIND_ONE(out, op, 10); }   # 6.7.21's a29: `Vec<E>`
+        }
         i = i + 1;
     }
     return op;
@@ -1048,6 +1120,7 @@ fn PP_DKIND_ONE(out, op, k): i64 {
     if (k == 4) { b = 512; }
     if (k == 7) { b = 1024; }
     if (k == 8) { b = 2048; }
+    if (k == 10) { b = 4096; }   # 6.7.21's a29: a `Vec<E>` of a derived enum (PP_DKIND_SHARED)
     if (b == 0) { return op; }
     if ((_pp_dkind_done & b) != 0) { return op; }
     _pp_dkind_done = _pp_dkind_done | b;
@@ -1057,6 +1130,7 @@ fn PP_DKIND_ONE(out, op, k): i64 {
     if (b == 256) { return PP_DBOOL_HELPER(out, op); }
     if (b == 512) { return PP_DTEXT_HELPERS(out, op, "str", "str_json_unescape", "str_from_buf"); }
     if (b == 1024) { return PP_DTEXT_HELPERS(out, op, "cstr", "str_json_unescape_cstr", "str_cstr_from_buf"); }
+    if (b == 4096) { return PP_DVECE_HELPER(out, op); }
     op = op + PP_EMIT_STR(out, op, "public fn _cy_pdec_isobj(v) {\nif (v == 0) { return 0; }\nvar q = str_data(v);\nif (load8(q - 1) == 34) { q = q - 1; }\nif (load8(q) == 123) { return 1; }\nreturn 0;\n}\n");
     op = op + PP_EMIT_STR(out, op, "public fn _cy_nestcp(a, q, n) {\nif (q == 0) { return 0; }\nmemcpy(a, q, n);\nreturn 1;\n}\n");
     return op;
@@ -1070,7 +1144,8 @@ fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
     var i = 0;
     while (i < field_count) {
         if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
-            if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) { vs = 1; }
+            # a `Vec<#derive struct>` (6.7.21's a29: not a `Vec<E>`, PP_DVECE_DEC)
+            if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) { if (PP_DVEC_ENUM(S, i) == 0) { vs = 1; } }
             if (PP_DPAIRS_NEEDQ(S, i) == 1) { q = 1; }
         }
         i = i + 1;
@@ -1079,8 +1154,9 @@ fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
     if (q == 1) { op = op + PP_EMIT_STR(out, op, "var _q = 0;\n"); }
     return PP_DVOK_DECL(S, out, op, field_count);
 }
-# 1 when field `fi`'s pairs arm reads through `_q` (PP_DPAIRS_Q): an untyped, builtin integer, f64 / f32 or bool field;
-# or holds its object's pairs there (PP_DNEST_PAIRS, 6.7.21): a nested one. CHANGELOG [6.7.21]
+# 1 when field `fi`'s pairs arm reads through `_q` (PP_DPAIRS_Q): an untyped, builtin integer, f64 / f32, bool or
+# (6.7.21's a29) derived-enum field; or holds its object's pairs there (PP_DNEST_PAIRS, 6.7.21): a nested one.
+# CHANGELOG [6.7.21]
 fn PP_DPAIRS_NEEDQ(S, fi): i64 {
     var k = PP_DFKIND(S, fi);
     if (k == 1) { return 1; }
@@ -1088,6 +1164,7 @@ fn PP_DPAIRS_NEEDQ(S, fi): i64 {
     if (k == 5) { return 1; }
     if (k == 6) { return 1; }
     if (k == 8) { return 1; }
+    if (k == 9) { return 1; }   # 6.7.21's a29: a derived enum's value at `_q` (PP_DENUM_FIELD)
     return 0;
 }
 # The LAST `#derive` registration of the name at `tn` (NUL-terminated) this run, 1-based; 0 = none.
@@ -1121,7 +1198,7 @@ fn PP_DERIVE_STRUCT(tn): i64 {
 # the shared helpers each is emitted with once per compilation (2 `_cy_enum_name_eq`, 4 `_cy_vecdec_int`, 8
 # `_cy_vecdec_f64`, 16 `_cy_json_skipval` (6.7.19 and `_cy_json_key`), 6.7.19's 32 `_cy_json_arr` / `_cy_vecfill` /
 # `_cy_vecpush` / `_cy_vecs_open` / `_cy_vecs_step` / `_cy_vecs_next` / `_cy_venc_more` (PP_DVEC_SHARED) and the field
-# kinds' 64 .. 2048 (PP_DKIND_SHARED)). CHANGELOG [6.7.16] [6.7.19]
+# kinds' 64 .. 4096 (PP_DKIND_SHARED)). CHANGELOG [6.7.16] [6.7.19] [6.7.21]
 fn PP_DERIVE_CODEC(r): i64 {
     if (r == 0) { return 0; }
     return load64(_pp_derive_codec + (r - 1) * 8);
@@ -1136,11 +1213,12 @@ fn PP_DERIVE_FAM_ADD(b): i64 {
     store64(a, load64(a) | b);
     return 0;
 }
-# The bytes a nested field typed `tn` copies in a decoder: its `#derive` registration's size, else 8.
+# The bytes a nested field typed `tn` copies in a decoder: its `#derive` registration's field size (PP_DERIVE_FSZ: an
+# enum's 8), else 8.
 fn PP_DERIVE_TSZ(tn): i64 {
     var r = PP_DERIVE_LAST(tn);
     if (r == 0) { return 8; }
-    return load64(_pp_derive_sizes + (r - 1) * 8);
+    return PP_DERIVE_FSZ(r - 1);
 }
 
 # v5.10.14 — Serialize entry point. Parses struct, emits body,

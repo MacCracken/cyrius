@@ -4910,17 +4910,22 @@ fn demo(): i64 {
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
 integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
-A field typed with a `#derive`d enum is written as its variant's name, through the enum's own
-`E_to_json` (6.7.21; through 6.7.20 the field's address was passed, and every value was written
-`null`) — but today only an enum of ONE variant builds as a struct field: with two or more variants
-the derive's layout check refuses the build (`#assert failed: #derive: field offsets disagree with
-the struct layout`), since the derive sizes the field as the enum's member table (8 bytes a variant)
-where the struct holds the 8-byte value. Neither decoder reads such a field back: the scanner leaves
-it 0, and the pairs form calls an `E_from_json` no derive writes (`warning: undefined function
-'E_from_json'`; a program that calls `T_from_json` is refused). Whether it decodes, and so builds at
-any number of variants, is the 6.7.21 derive review's open question. A `Vec<E>` of a derived enum, of
-any number of variants, is written by name (a value that is no variant `null`) and decodes to an
-empty vec in both decoders. A `u64` field is not supported (the build fails naming
+A field typed with a `#derive`d enum (declared above the struct) is the 8-byte value at any number
+of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
+the field's address was passed, and every value was written `null`), and both decoders read it back
+by name (6.7.21's a29): a JSON string naming a variant gives that variant's value, through the enum's
+own `E_from_json_str`, and any other value — a name that is no variant, a number (a variant's value
+too), `null`, `true` / `false`, an object, an array — reads 0, the scalar rule below. A name is
+compared as written, as a key is (`"\u0041"` is no `A`). Through 6.7.20 only an enum of ONE variant
+built as a struct field: at two or more the derive's layout check refused the build (`#assert failed:
+#derive: field offsets disagree with the struct layout`), the derive sizing the field as the enum's
+member table, 8 bytes a variant; and neither decoder read it — the scanner left it 0, and the pairs
+form called an `E_from_json` no derive writes (`warning: undefined function 'E_from_json'`; a program
+that called `T_from_json` was refused). A `Vec<E>` of a derived enum is written by name (a value that
+is no variant `null`) and decodes element by element the same way, an element that is no variant
+walked whole and skipped, as a `Vec` of integers skips one that is no number; through 6.7.20 it
+decoded to an empty vec in both decoders. Both decoders read such a value through `_E_from_json_val`,
+which the enum's derive writes beside its codecs. A `u64` field is not supported (the build fails naming
 `u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
 undefined `u8_to_json` / `cstring_to_json` / …):
 
@@ -5056,6 +5061,10 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
   read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`
   (6.7.19; through 6.7.18 it was dereferenced and faulted).
+- **`_E_from_json_val(p, a)`** (6.7.21) is how a derived struct's decoders read a field or a
+  `Vec<E>` element typed with the enum: at a JSON value's first byte `p`, a string naming a variant
+  stores its value at `a` and answers 1; any other value stores 0 and answers 0 (a bare name is no
+  JSON string). It is the decoders' helper, not API.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
@@ -5833,19 +5842,20 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct, and since 6.7.21 `T_to_json_a` and the scanner's body
-  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` for an enum), exactly
-  as its `#derive(accessors)` getters already did. The codecs' shared helpers
-  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
-  `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`, `_cy_vecs_open` / `_step` / `_next`,
-  `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` / `_cstr`, `_cy_pdec_str` / `_cstr` /
-  `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a` and the key set's `_cy_jkhex`, `_cy_jku8`,
-  `_cy_jkstrict`, `_cy_jkcp`, `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`) are written ONCE
-  per compilation, into the file of the first derive that needs each, and are always public,
-  whatever that file and that struct declare — so every `private` file's derived codecs reach
-  them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second
-  `private` file deriving a struct was refused with `'_cy_json_skipval' is private to its file`).
-  A global declared after the first top-level statement is file-private like any other
-  (it used to be unstamped on that path).
+  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
+  reader `_E_from_json_val` for an enum), exactly as its `#derive(accessors)` getters already did.
+  The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
+  `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
+  `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
+  `_cstr`, `_cy_pdec_str` / `_cstr` / `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a`,
+  `_cy_vecdec_enum` and the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
+  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`) are written ONCE per
+  compilation, into the file of the first derive that needs each, and are always public, whatever
+  that file and that struct declare — so every `private` file's derived codecs reach them (the enum
+  helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
+  deriving a struct was refused with `'_cy_json_skipval' is private to its file`). A global declared
+  after the first top-level statement is file-private like any other (it used to be unstamped on
+  that path).
 - **Where the `private` marker sits in the file does not matter, and a FORWARD reference is
   checked like any other (6.6.5).** The marker applies to the whole file it appears in —
   including definitions written *above* it, and including globals. And a reference that

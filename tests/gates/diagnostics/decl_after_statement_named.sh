@@ -983,6 +983,11 @@ error:<source>:18:23: $ZZ"
 # scanner body `_<T>_from_json_ks`) -> RED 9: DV4 DV4b DV7e on x86 / PE / Mach-O; `_dl_dname` without its
 # `_dl_dname_jk` call (a21's key-set helpers `_cy_jk*`) -> RED 12: DV4 DV4b DV7c DV7e; `_dl_dname` without its
 # `to_json_a` and `_dl_dname_vec` without its `_cy_venc_more_a` (a8's writer) -> RED 12: DV4 DV4b DV5 DV7e.
+# 6.7.21's a29 (2026-12-14, measured the same way): a derived enum also writes `_<E>_from_json_val` (a field's reader)
+# and a struct with a `Vec<E>` the shared `_cy_vecdec_enum` (PP_DERIVE_FAM bit 4096). `_dl_dname` without its
+# `_from_json_val` arm -> RED 3: DV5 on x86 / PE / Mach-O ("fn '_E_from_json_val' is defined inside fn 'f'");
+# `_dl_dname_kind` without `_cy_vecdec_enum` -> RED 3: DV4c on x86 / PE / Mach-O (the refused struct's helper parsed,
+# the walk stopped before its codecs).
 row5 DV4b "6.7.19: every field kind's helper family stepped on a refused derive's line" "${DH}var a = 1;
 a = 2;
 #derive(Serialize)
@@ -994,6 +999,20 @@ return 7 + zz;
 }
 syscall(60, a + f() + zz);
 " "error:<source>:10:1: a \`struct\` declaration must come before the first top-level statement (line 8)
+error:<source>:13:1: a \`struct\` declaration $IR a fn body
+error:<source>:14:12: $ZZ
+error:<source>:16:23: $ZZ"
+row5 DV4c "6.7.21's a29: a refused enum's reader and a refused struct's Vec<E> helper stepped" "${DH}var a = 1;
+a = 2;
+#derive(Serialize)
+enum ek { K1; K2; }
+fn f(): i64 {
+#derive(Serialize)
+struct Q { e: ek; ve: Vec<ek>; }
+return 7 + zz;
+}
+syscall(60, a + f() + zz);
+" "error:<source>:10:1: an \`enum\` declaration must come before the first top-level statement (line 8)
 error:<source>:13:1: a \`struct\` declaration $IR a fn body
 error:<source>:14:12: $ZZ
 error:<source>:16:23: $ZZ"

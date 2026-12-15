@@ -31,6 +31,8 @@
 #   i8          98             bool        164            Vec<f64>      109
 #   u32         98             Str         76             Vec<pt>       23
 #   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
+#   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
+#   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
 # x86_64 Mach-O (CYRIUS_MACHO=1, built: its magic checked; it runs on ach, outside this gate).
@@ -48,6 +50,9 @@
 #                                                                            `[]` as an empty vec is); Mach-O builds green
 # Its first form (the agree lane: 127 Vec<i64>, 127 Vec<f64>, 20 Vec<pt>, as derive_vec_fields_jump_cap.sh): the agree
 # lane's compiler before its review fix (9141b6cda) -> RED 12; the integration head before it (5710513b1) -> RED 9.
+# 6.7.21's a29 (2026-12-14), the two enum rows: the tree before (93b330527) -> RED 7: `enum ev` refused on all four legs
+# (the derive's layout check: the field sized as the enum's member table), `Vec<ev>`'s run legs exit 3 (its document
+# decoded to empty vecs).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -89,7 +94,7 @@ gen() {
     k=$1; mid=$2
     W=''
     isv=0
-    case $k in vi|vf|vp) isv=1 ;; esac
+    case $k in vi|vf|vp|ve) isv=1 ;; esac
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
@@ -111,10 +116,15 @@ gen() {
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5]");' ;;
         vp)   ty=': Vec<pt>';     z='[]'
               V='str_builder_add_cstr(sb, "[{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":1}]");' ;;
+        en)   ty=': ev';          z='null'
+              V='if (i % 2 == 0) { str_builder_add_cstr(sb, "\"EA\""); } else { str_builder_add_cstr(sb, "\"EB\""); }' ;;
+        ve)   ty=': Vec<ev>';     z='[]'
+              V='str_builder_add_cstr(sb, "[\"EB\",\"EA\"]");' ;;
     esac
     [ -n "$W" ] || W=$V
     zq=$(printf '%s' "$z" | sed 's/"/\\"/g')
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    case $k in en|ve) printf '#derive(Serialize)\nenum ev { EA = 3; EB = 7; }\n' ;; esac
     printf '#derive(Serialize)\nstruct pt { x; y; }\n#derive(accessors)\n#derive(Serialize)\nstruct Big {\n'
     i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
     printf '}\n#derive(Serialize)\nstruct Mid {\n'
@@ -248,10 +258,12 @@ row nest 164 'nested pt'
 row vi 109 'Vec<i64>'
 row vf 109 'Vec<f64>'
 row vp 23 'Vec<pt>'
+row en 128 'enum ev'
+row ve 128 'Vec<ev>'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 52 ]; then bad "the rows reached $total verdicts (want 52: 13 rows x 4 legs)"; fi
+if [ "$total" -ne 60 ]; then bad "the rows reached $total verdicts (want 60: 15 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -31,11 +31,18 @@
 #   G  controls: the same name declared twice IDENTICALLY (agnosys + sigil vendored side by side
 #      in nine repos), or with the same field names at the same offsets and other field TYPES
 #      (garjan + prani's DcBlocker: f64 then i64) -> build and run
-#   H  (6.7.21, the derive review: what the guide says of an enum field) a struct field typed with a
-#      `#derive`d enum of TWO variants -> refused by the backstop (the derive sizes the field as the
-#      enum's member table, 16, the parser as the 8-byte value: the user's open question); of ONE
-#      variant -> builds, and `T_to_json` writes the variant's name. The rows move with the decision.
-#      CYCC= the tree before 1387720b1 (fd8006cd1) -> the one-variant row RED (the field written `null`).
+#   H  (6.7.21's a29) a struct field typed with a `#derive`d enum builds at any number of variants: the
+#      derive sizes it as the 8-byte value the parser lays out (PP_DERIVE_FSZ; it used the enum's member
+#      table, 8 bytes a variant, so at TWO variants the backstop refused the struct, naming a struct).
+#      h1 two variants under Serialize: builds with no diagnostic, sizeof 16, written by name, both
+#      decoders read it by name; h2 one variant: the same, and no `undefined function 'E_from_json'`
+#      warning (the pairs form called one no derive writes); h3 two variants under accessors: `S_n`
+#      reads offset 8; h4 a derived enum in a program WITHOUT lib/result.cyr builds as through 6.7.20 (the
+#      warnings `undefined function 'Ok'` / `'Err'` of `E_from_json_str`, no error) and writes by name —
+#      the field reader the enum's derive now writes (`_E_from_json_val`) reads Ok's tag from `Ok(0)`; a
+#      bare `Ok` there was an undefined variable, an error. CYCC= the tree before (93b330527) -> RED 3 (h1
+#      and h3 refused by the backstop, h2 refused for its reachable undefined `E_from_json`); the reader
+#      comparing with a bare `Ok` -> h4 RED.
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -156,37 +163,77 @@ else
     else bad "G: a same-layout redefinition with other field types ran with $grc, want 28"; fi
 fi
 
-# --- H: a field typed with a derived enum: two variants refused, one builds (6.7.21, the guide's statement) ---
+# --- H: a field typed with a derived enum builds at any number of variants and decodes by name (6.7.21's a29) ---
+# hrow <name> <what>: built with no error and no undefined-function warning, and run: exit 42.
+hrow() {
+    build "$1"
+    if [ "$rc" -ne 0 ] || grep -q '^error' "$T/$1.err"; then bad "H: $2 was refused: $(grep -m1 '^error' "$T/$1.err")"
+    elif grep -q 'undefined function' "$T/$1.err"; then bad "H: $2: $(grep -m1 'undefined function' "$T/$1.err")"
+    else
+        chmod +x "$T/$1.bin"; hrc=0; "$T/$1.bin" || hrc=$?
+        if [ "$hrc" -eq 42 ]; then ok "H: $2"
+        else bad "H: $2 ran with $hrc, want 42"; fi
+    fi
+}
 printf '%s
 #derive(Serialize)
 enum E { A = 3; B = 7; }
 #derive(Serialize)
 struct S { e: E; n; }
-fn main() { return 0; }
+fn main() { alloc_init(); var s: S; s.e = B; s.n = 2; var sb = str_builder_new(); S_to_json(&s, sb);
+if (str_eq_cstr(str_builder_build(sb), "{\\"e\\":\\"B\\",\\"n\\":2}") != 1) { return 1; }
+if (sizeof(S) != 16) { return 2; }
+var d = "{\\"e\\":\\"B\\",\\"n\\":2}";
+var q = S_from_json_str(d); var w = S_from_json(bayan_json_parse(str_from(d)));
+if (q == 0 || w == 0) { return 3; }
+if (load64(q) != 7 || load64(w) != 7) { return 4; }
+return 42; }
 var r = main(); syscall(SYS_EXIT, r);
 ' "$HDR" > "$T/h1.cyr"
-build h1
-first=$(grep -E '^(error|warning)' "$T/h1.err" | grep -v 'unreachable' | head -1)
-if [ "$rc" -eq 0 ]; then bad "H: a field typed with a two-variant derived enum BUILT (rc 0) — update the guide's enum-field paragraph"
-elif ! printf '%s' "$first" | grep -q "$MSG"; then bad "H: the two-variant enum field is refused, but not by the backstop first: $first"
-else ok "H: a field typed with a two-variant derived enum is refused by the backstop"; fi
+hrow h1 "a two-variant derived enum field builds, is written and read back by name (6.7.20: refused)"
 printf '%s
 #derive(Serialize)
 enum E { ONLY = 4; }
-fn E_from_json(p): i64 { return 0; }
 #derive(Serialize)
 struct S { e: E; n; }
 fn main() { alloc_init(); var s: S; s.e = 4; s.n = 2; var sb = str_builder_new(); S_to_json(&s, sb);
-if (str_eq_cstr(str_builder_build(sb), "{\\"e\\":\\"ONLY\\",\\"n\\":2}") == 1) { return 42; } return 1; }
+if (str_eq_cstr(str_builder_build(sb), "{\\"e\\":\\"ONLY\\",\\"n\\":2}") != 1) { return 1; }
+var d = "{\\"e\\":\\"ONLY\\",\\"n\\":2}";
+var q = S_from_json_str(d); var w = S_from_json(bayan_json_parse(str_from(d)));
+if (q == 0 || w == 0) { return 3; }
+if (load64(q) != 4 || load64(w) != 4) { return 4; }
+return 42; }
 var r = main(); syscall(SYS_EXIT, r);
 ' "$HDR" > "$T/h2.cyr"
-build h2
-if [ "$rc" -ne 0 ] || grep -q '^error' "$T/h2.err"; then bad "H: a field typed with a one-variant derived enum was refused: $(grep '^error' "$T/h2.err" | head -1)"
+hrow h2 "a one-variant derived enum field is written and read back by name, no E_from_json warning"
+printf '%s
+#derive(Serialize)
+enum E { A = 3; B = 7; }
+#derive(accessors)
+struct S { e: E; n; }
+fn main() { var s: S; s.e = B; s.n = 35; return S_n(&s) + S_e(&s); }
+var r = main(); syscall(SYS_EXIT, r);
+' "$HDR" > "$T/h3.cyr"
+hrow h3 "accessors over a two-variant derived enum field: S_n reads offset 8 (6.7.20: refused)"
+printf 'include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+#derive(Serialize)
+enum DE { DA; DB; }
+fn main() { alloc_init(); var sb = str_builder_new(); DE_to_json(DB, sb);
+if (str_eq_cstr(str_builder_build(sb), "\\"DB\\"") == 1) { return 42; } return 1; }
+var r = main(); syscall(SYS_EXIT, r);
+' > "$T/h4.cyr"
+build h4
+if [ "$rc" -ne 0 ] || grep -q '^error' "$T/h4.err"; then bad "H: a derived enum without lib/result.cyr was refused: $(grep -m1 '^error' "$T/h4.err")"
+elif [ "$(grep -c '^warning: undefined function' "$T/h4.err")" != 2 ]; then bad "H: a derived enum without lib/result.cyr: want the two Ok / Err warnings, got: $(grep '^warning' "$T/h4.err" | tr '\n' '|')"
 else
-    chmod +x "$T/h2.bin"; hrc=0; "$T/h2.bin" || hrc=$?
-    if [ "$hrc" -eq 42 ]; then ok "H: a one-variant derived enum field builds and is written by name"
-    else bad "H: the one-variant enum field ran with $hrc, want 42 ({\"e\":\"ONLY\",\"n\":2})"; fi
+    chmod +x "$T/h4.bin"; hrc=0; "$T/h4.bin" || hrc=$?
+    if [ "$hrc" -eq 42 ]; then ok "H: a derived enum without lib/result.cyr builds (Ok / Err warned, as before) and writes by name"
+    else bad "H: a derived enum without lib/result.cyr ran with $hrc, want 42"; fi
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), and an enum field builds at one variant and not at two (H)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), and a derived enum field builds at any number of variants and decodes by name (H)"
