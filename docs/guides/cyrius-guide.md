@@ -10680,6 +10680,21 @@ writer Mach-O first, each codegen flag on its own: `CYRIUS_TARGET_WIN=1 CYRIUS_M
 Mach-O compiled from the stdlib's Windows arms with Win64 codegen (it faulted on macOS), and
 `CYRIUS_TARGET_AGNOS=1` beside a PE or Mach-O format put the agnos codegen arms into that image.
 
+PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
+`CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
+with no format named, its default PE — stops before the compile, rc 1, no output, one line naming
+both (a `kernel;` source and `CYRIUS_KERNEL=1` are no exception):
+
+```
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
+error: the default PE output and --pie select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
+```
+
+Through 6.7.20 `CYRIUS_TARGET_WIN=1 cycc` with PIE wrote, rc 0, a PE from the position-independent
+codegen that faulted at load, writing into its own image (0xC0000005 on Windows). `cycc.exe` ignored
+the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TARGET_AGNOS=1`, and
+`cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
+
 ### Conditional Compilation
 
 Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
@@ -11155,7 +11170,8 @@ in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names sinc
 `CYRIUS_ELF64_KERNEL`, `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, `CYRIUS_REGALLOC_PICKER_CAP` /
 `_AUTO_CAP` / `_DUMP`, and `CYRIUS_IR` with its passes and bisection knobs — so for the same source
 and environment it writes `cycc`'s image byte for byte; with no output format named it writes PE,
-and there `CYRIUS_PIE` / `CYRIUS_KERNEL` mean what they mean to `CYRIUS_TARGET_WIN=1 cycc`
+and there `CYRIUS_KERNEL` means what it means to `CYRIUS_TARGET_WIN=1 cycc` and `CYRIUS_PIE` /
+`--pie` is refused as `cycc` refuses it beside a PE (6.7.21's a39, § *Cross-Building for Windows*)
 (through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
 knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
 on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
@@ -11592,6 +11608,15 @@ error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch
 
 ⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0
 (a bare-metal build also printed a `kernel: entry …` line for an ELF that was never written).
+
+The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (the x86_64 one
+`CYRIUS_ELF64_KERNEL` too) as their cross twins `CYRIUS_MACHO=1 cycc` and `CYRIUS_MACHO_ARM=1
+cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
+rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
+this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
+`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. Through 6.7.20 both ignored it and
+wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` act only in
+kernel mode: alone, they leave the Mach-O as it was.
 
 The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
 compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,
@@ -12034,7 +12059,11 @@ PIE is a Linux ELF mode. The Windows CLI refuses `--pie` by name — `error: --p
 from the Windows CLI: cycc.exe emits PE only, which has no --pie mode …`, rc 1, nothing written —
 since 6.7.12; before, cycc.exe ignored it and wrote the same image as a plain build. (`cycc.exe`
 run directly reads `--pie` and `CYRIUS_PIE=1` as `cycc` does since 6.7.21: with
-`CYRIUS_TARGET_WIN=0` it writes `cycc`'s ET_DYN.) On macOS
+`CYRIUS_TARGET_WIN=0` it writes `cycc`'s ET_DYN.) Beside a PE output — `CYRIUS_TARGET_WIN=1` or
+`CYRIUS_TARGET_EFI=1` on `cycc`, or `cycc.exe`'s default — both compilers refuse it before the
+compile since 6.7.21 (a39): rc 1, no output, `error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two
+emit targets (PIE names an ELF output; a PE has no position-independent mode); set one` (the PE it
+wrote faulted at load; a PE is relocated through its `.reloc` section instead). On macOS
 (6.7.13, decision D43) the arm64 CLI accepts `--pie` as already met: every arm64 Mach-O cycc writes
 is position-independent (`MH_PIE` set, mach_header flags `0x00200084`), so the image is the plain
 build's. The x86_64 macOS CLI refuses it by name, rc 1, nothing written — `error: --pie is not
@@ -12043,7 +12072,9 @@ Through 6.7.12 both Macs passed `CYRIUS_PIE=1` to a compiler that reads none and
 The x86_64 macOS compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO=1 cycc` does
 since 6.7.21 — rip-relative code in the same fixed-address image (no `MH_PIE`) — and so the other
 knobs that shape `cycc`'s code: `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, the `CYRIUS_REGALLOC_*`
-knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them).
+knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them). The arm64 macOS
+compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO_ARM=1 cycc_aarch64` does
+since 6.7.21 — the image is the plain build's, already position-independent.
 
 Non-PIE output is **byte-identical** across all corpus inputs — the feature
 is fully opt-in and inert when disabled (v6.1.5 vs v6.1.6 differential = zero

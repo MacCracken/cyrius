@@ -708,13 +708,15 @@ fn _cli_features_all(): i64 {
 }
 
 # 6.7.11 — A TARGET THE HOST'S COMPILER CANNOT EMIT IS REFUSED BY NAME (user, 2026-10-13). The
-# PE-hosted compiler (src/main_win.cyr) and the two Mach-O ones read none of CYRIUS_TARGET_AGNOS /
+# PE-hosted compiler (src/main_win.cyr) and the two Mach-O ones then read none of CYRIUS_TARGET_AGNOS /
 # CYRIUS_KERNEL / CYRIUS_ELF64_KERNEL, and compile()'s Windows arm never even passes them, so
 # `--agnos` and both bare-metal `--target` values silently built the HOST format, printed OK and
 # exited 0 — on Windows (wine), ecb and ach alike (measured) — plus a "kernel: entry …" line for an
-# ELF that was never written. A dropped flag that changes the artifact is the 6.6.5 one-argument
-# rule's defect. What the host emits, or 0 on Linux: x86_64 Linux honours the selectors (src/main.cyr
-# reads them); the aarch64 Linux CLI is `_cli_host_emits_no_x86` below. CHANGELOG [6.7.11]
+# ELF that was never written. (Since 6.7.21 cycc.exe reads them as cycc does (a35), and the Mach-O
+# ones read CYRIUS_KERNEL, which they refuse for a Mach-O (a40); these refusals stay.) A dropped
+# flag that changes the artifact is the 6.6.5 one-argument rule's defect. What the host emits, or 0
+# on Linux: x86_64 Linux honours the selectors (src/main.cyr reads them); the aarch64 Linux CLI is
+# `_cli_host_emits_no_x86` below. CHANGELOG [6.7.11] [6.7.21]
 fn _cli_host_emits_only(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return "the Windows CLI: cycc.exe emits PE only";
@@ -759,11 +761,14 @@ fn _cli_host_refuses(flag, x86): i64 {
     return 1;
 }
 
-# 6.7.12 (D5, the user 2026-10-15) — `--pie` from the Windows CLI: cycc.exe reads no CYRIUS_PIE
-# (PE has no position-independent mode here; DYNAMIC_BASE would need a .reloc section cycc does not
-# emit), so `cyrius build --pie` wrote the same image as a plain build at rc 0. Refused by name, as
-# a target the host cannot emit is (6.7.11). 1 after naming it, else 0. CHANGELOG [6.7.12]
-# 6.7.13 (D43, the user 2026-10-15) — the macOS CLIs: neither Mach-O compiler reads CYRIUS_PIE. The
+# 6.7.12 (D5, the user 2026-10-15) — `--pie` from the Windows CLI: cycc.exe then read no CYRIUS_PIE
+# (a PE has no position-independent mode; it is relocated through its .reloc section, DYNAMIC_BASE,
+# since v5.5.35), so `cyrius build --pie` wrote the same image as a plain build at rc 0. Refused by
+# name, as a target the host cannot emit is (6.7.11); since 6.7.21 (a39) cycc and cycc.exe refuse
+# PIE beside a PE themselves (`_x86_pe_pie_refused`). 1 after naming it, else 0. CHANGELOG [6.7.12] [6.7.21]
+# 6.7.13 (D43, the user 2026-10-15) — the macOS CLIs: neither Mach-O compiler read CYRIUS_PIE then (both
+# read it since 6.7.21 — the x86_64 one rip-relative code in the same image layout, the arm64 one the
+# image it already wrote). The
 # x86_64 one writes a fixed-address Mach-O (no MH_PIE), so `--pie` dropped a real request at rc 0
 # and is refused by name there. The arm64 one sets MH_PIE in every image (emit_arm64.cyr, flags
 # 0x00200084), so `--pie` is already met and accepted. CYRIUS_ARCH_AARCH64, never CYRIUS_ARCH_X86:

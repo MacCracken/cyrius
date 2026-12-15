@@ -58,9 +58,19 @@
 #      plain 75,552 B Linux ELF, rc 0, in every case.
 #  10  under wine: a format named alone picks it, as on cycc — CYRIUS_TARGET_AGNOS=1 without
 #      CYRIUS_TARGET_WIN writes cycc's agnos ELF (with no format named cycc.exe writes PE).
-#  11  under wine: CYRIUS_PIE=1, CYRIUS_KERNEL=1 and `--pie` in cycc.exe's PE mode write what cycc's
-#      CYRIUS_TARGET_WIN=1 build writes; `--pie` in the ELF mode; a `kernel;` source's PIE (PE and ELF),
-#      CYRIUS_ELF64_KERNEL=1 and CYRIUS_KERNEL_BASE in the ELF mode.
+#  11  under wine: CYRIUS_KERNEL=1 in cycc.exe's PE mode writes what cycc's CYRIUS_TARGET_WIN=1 build
+#      writes; `--pie` in the ELF mode; a `kernel;` source's PIE (ELF), CYRIUS_ELF64_KERNEL=1 and
+#      CYRIUS_KERNEL_BASE in the ELF mode.
+# 11b  under wine (6.7.21's a39): PIE beside a PE output is refused before the compile — CYRIUS_PIE=1 or
+#      `--pie` with CYRIUS_TARGET_WIN=1 / CYRIUS_TARGET_EFI=1 (a `kernel;` source and CYRIUS_KERNEL=1 no
+#      exception), by cycc AND cycc.exe under the same environment: rc 1, no output, stderr exactly the
+#      one line naming both, the same line from both; and by cycc.exe with no format named (its default
+#      PE; cycc's default is an ELF, row 11's pie-* rows), naming "the default PE output". Each row is
+#      anti-vacuous: the same environment without the PIE knob builds, rc 0 (cycc; cycc.exe for its
+#      default rows). Through the a35 lane these were byte-equality rows: cycc's CYRIUS_TARGET_WIN=1
+#      PIE image — rip-relative code in the fixed-base PE layout — faulted at load (wine: a page fault
+#      on write; cass: 0xC0000005), rc 0, and cycc.exe wrote it byte for byte. ELF PIE (row 9's pie-ELF,
+#      row 11's pie-flag-ELF / pie-kernel-src-ELF) still equals cycc's.
 #  12  under wine: the codegen knobs — CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
 #      CYRIUS_REGALLOC_AUTO_CAP=0, CYRIUS_IR=3 and its CYRIUS_FOLD_OFF / CYRIUS_LASE_OFF / CYRIUS_DCE_CAP
 #      / CYRIUS_DSE_CAP (PE), three of them in the ELF mode — and CYRIUS_IR=2's dump (stderr and image
@@ -90,8 +100,14 @@
 # MUTATION (6.7.21, a35, each a scratch copy of the tree, cycc.exe built from it and the gate run):
 #   the CYRIUS_TARGET_AGNOS read (`_win_agnos = 0`)     -> agnos-ELF, agnos-alone, row 13 RED
 #   `_TARGET_AGNOS = _win_agnos` deleted                 -> agnos-ELF, agnos-alone RED (83,848 B: no park)
-#   the CYRIUS_PIE read deleted                          -> pie-ELF, pie-PE, pie-kernel-src-PE / -ELF, row 13 RED
-#   both --pie arms deleted                              -> pie-flag-PE, pie-flag-ELF RED
+#   the CYRIUS_PIE read deleted                          -> pie-ELF, pie-kernel-src-ELF, row 13 RED
+#   both --pie arms deleted                              -> pie-flag-ELF RED
+#   (a35's pie-PE / pie-flag-PE / pie-kernel-src-PE byte-equality rows are row 11b's refusals since a39)
+# MUTATION (6.7.21, a39, a scratch copy of the tree, cycc and cycc.exe built from it, the gate run):
+#   both `_x86_pe_pie_refused` calls dropped (src/main.cyr, src/main_win.cyr) -> all 19 row 11b legs RED
+#   (rc 0: the 114,176 B PIE-mode PE, the 1,536 B UEFI image, a `kernel;` source's 2,560 B PE)
+#   the call dropped from src/main_win.cyr alone -> row 11b's 11 cycc.exe legs RED (cycc's 8 green) and
+#   row 13 RED (`_x86_pe_pie_refused()` is not called in main_win.cyr)
 #   the CYRIUS_KERNEL read deleted                       -> kernel-ELF, kernel-base-ELF, kernel-PE, row 13 RED
 #   the CYRIUS_KERNEL_BASE store deleted                 -> kernel-base-ELF, kernel-base-src RED
 #   the CYRIUS_FRAMETRIM read deleted                    -> frametrim-PE, frametrim-ELF, row 13 RED
@@ -110,6 +126,13 @@
 # Mach-O (AGNOS + MACHO) and a 114,688 B PE (AGNOS + WIN), rc 0, or stopped at a kernel32 route (EFI);
 # the controls' images (MACHO, AGNOS, WIN=0, WIN, EFI, WIN + EFI, WIN=0 + MACHO) are cycc's byte for
 # byte, and cycc.exe -> c2.exe -> c3.exe there is a fixpoint equal to the cross-built cycc.exe.
+# 6.7.21 (a39), on cass: the pre-fix cycc.exe with CYRIUS_PIE=1 wrote the 114,176 B PE rc 0, and it exited
+# -1073741819 (0xC0000005) at load; the fixed cycc.exe (self-built there: cycc.exe -> c2.exe -> c3.exe, a
+# fixpoint equal to the cross-built one) refuses CYRIUS_PIE=1 / --pie with no format named, beside
+# CYRIUS_TARGET_WIN=1 (both) and CYRIUS_TARGET_EFI=1, and a `kernel;` source's — rc 1, 0 B, stderr the
+# Linux compilers' line byte for byte; the plain PE (prints `hi` / `home`, rc 7), CYRIUS_TARGET_WIN=0's
+# PIE (env and flag), CYRIUS_MACHO=1 / CYRIUS_TARGET_AGNOS=1 with CYRIUS_PIE=1 and the UEFI image are
+# cycc's byte for byte, and `--version` under CYRIUS_PIE=1 answers.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -320,13 +343,10 @@ kernel-ELF|h|$W0 CYRIUS_KERNEL=1|||$W0
 kernel-base-ELF|h|$W0 CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000|||$W0
 # row 10 — a format named alone picks it (no CYRIUS_TARGET_WIN): the agnos ELF
 agnos-alone|h|CYRIUS_TARGET_AGNOS=1|||$W0
-# row 11 — CYRIUS_PIE / CYRIUS_KERNEL / --pie in cycc.exe's PE mode mean what they mean in cycc's
-# CYRIUS_TARGET_WIN=1 build; --pie in the ELF mode; a kernel; source (k.cyr)'s PIE, ELF64 class and base
-pie-PE|h|CYRIUS_PIE=1|$W1||$W1
+# row 11 — CYRIUS_KERNEL in cycc.exe's PE mode means what it means in cycc's CYRIUS_TARGET_WIN=1 build;
+# --pie in the ELF mode; a kernel; source (k.cyr)'s PIE, ELF64 class and base (PIE in the PE mode: row 11b)
 kernel-PE|h|CYRIUS_KERNEL=1|$W1||$W1
-pie-flag-PE|h||$W1|--pie|$W1
 pie-flag-ELF|h|$W0||--pie|$W0
-pie-kernel-src-PE|k|CYRIUS_PIE=1|$W1||$W1
 pie-kernel-src-ELF|k|$W0 CYRIUS_PIE=1|||$W0
 elf64-kernel-src|k|$W0 CYRIUS_ELF64_KERNEL=1|||$W0
 kernel-base-src|k|$W0 CYRIUS_KERNEL_BASE=0x200000|||$W0
@@ -345,7 +365,54 @@ frametrim-ELF|h|$W0 CYRIUS_FRAMETRIM=0|||$W0
 reloadelim-ELF|rp|$W0 CYRIUS_RELOADELIM=0|||$W0
 ir3-ELF|h|$W0 CYRIUS_IR=3|||$W0
 XR
-    [ "$RN" -ge 25 ] || _bad "rows 9 – 12 ran $RN knob row(s) (floor 25)"
+    [ "$RN" -ge 22 ] || _bad "rows 9 – 12 ran $RN knob row(s) (floor 22)"
+    # ── row 11b: PIE beside a PE output is refused before the compile (6.7.21's a39) ──────────────
+    # NAME|SOURCE|ENV|ARGV|WHO|THE PE NAMED|THE PIE NAMED. WHO both: cycc and cycc.exe under ENV, the same
+    # line from each; WHO exe: cycc.exe alone (no format named: its default PE). Anti-vacuous: ENV and ARGV
+    # without the PIE knob build (rc 0, an image) — on cycc for a both row, on cycc.exe for an exe row.
+    cp programs/efi_probe.cyr "$T/efi.cyr"
+    PN=0
+    while IFS='|' read -r nm src ev av who pen pin; do
+      [ -n "$nm" ] || continue
+      case $nm in '#'*) continue ;; esac
+      PN=$((PN + 1))
+      want="error: $pen and $pin select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one"
+      cev=""
+      for e in $ev; do case $e in CYRIUS_PIE=*) ;; *) cev="$cev $e" ;; esac; done
+      if [ "$who" = both ]; then
+        r0=0; env $cev "$CC" < "$T/$src.cyr" > "$T/pp.base" 2> /dev/null || r0=$?
+      else
+        r0=0; env $cev wine "$T/cycc.exe" < "$T/$src.cyr" > "$T/pp.base" 2> /dev/null || r0=$?
+      fi
+      if [ "$r0" -ne 0 ] || [ ! -s "$T/pp.base" ]; then _bad "$nm: without the PIE knob ($cev) the build rc $r0 (anti-vacuous: want rc 0, an image)"; continue; fi
+      for w in cycc cycc.exe; do
+        [ "$who" = exe ] && [ $w = cycc ] && continue
+        rc=0
+        if [ $w = cycc ]; then env $ev "$CC" $av < "$T/$src.cyr" > "$T/pp.out" 2> "$T/pp.err" || rc=$?
+        else env $ev wine "$T/cycc.exe" $av < "$T/$src.cyr" > "$T/pp.out" 2> "$T/pp.err" || rc=$?; fi
+        got=$(tr -d '\r' < "$T/pp.err")
+        if [ "$rc" -ne 1 ] || [ -s "$T/pp.out" ] || [ "$got" != "$want" ]; then
+          _bad "$nm: $w ($ev $av) rc $rc, $(wc -c < "$T/pp.out" | tr -d ' ') B out, $(wc -l < "$T/pp.err" | tr -d ' ') stderr line(s) — '$(head -1 "$T/pp.err" | tr -d '\r')' (want rc 1, no output, only '$want')"
+        else pass=$((pass + 1)); fi
+      done
+    done <<XQ
+# the three a35 rows (pie-PE, pie-flag-PE, pie-kernel-src-PE), now with CYRIUS_TARGET_WIN=1 on both compilers
+pie-PE|h|$W1 CYRIUS_PIE=1||both|CYRIUS_TARGET_WIN=1|CYRIUS_PIE=1
+pie-flag-PE|h|$W1|--pie|both|CYRIUS_TARGET_WIN=1|--pie
+pie-kernel-src-PE|k|$W1 CYRIUS_PIE=1||both|CYRIUS_TARGET_WIN=1|CYRIUS_PIE=1
+# CYRIUS_KERNEL=1, the knob and the flag together (the knob named), the UEFI PE (named by CYRIUS_TARGET_EFI=1,
+# with or without CYRIUS_TARGET_WIN=1 beside it; CYRIUS_TARGET_WIN=0 names no format)
+pie-kernel-knob-PE|h|$W1 CYRIUS_KERNEL=1 CYRIUS_PIE=1||both|CYRIUS_TARGET_WIN=1|CYRIUS_PIE=1
+pie-knob-flag-PE|h|$W1 CYRIUS_PIE=1|--pie|both|CYRIUS_TARGET_WIN=1|CYRIUS_PIE=1
+pie-EFI|efi|CYRIUS_TARGET_EFI=1 CYRIUS_PIE=1||both|CYRIUS_TARGET_EFI=1|CYRIUS_PIE=1
+pie-flag-WIN-EFI|efi|$W1 CYRIUS_TARGET_EFI=1|--pie|both|CYRIUS_TARGET_EFI=1|--pie
+pie-WIN0-EFI|efi|$W0 CYRIUS_TARGET_EFI=1 CYRIUS_PIE=1||both|CYRIUS_TARGET_EFI=1|CYRIUS_PIE=1
+# cycc.exe with no format named: its default PE
+pie-default-PE|h|CYRIUS_PIE=1||exe|the default PE output|CYRIUS_PIE=1
+pie-flag-default-PE|h||--pie|exe|the default PE output|--pie
+pie-kernel-src-default-PE|k|CYRIUS_PIE=1||exe|the default PE output|CYRIUS_PIE=1
+XQ
+    [ "$PN" -ge 11 ] || _bad "row 11b ran $PN refusal row(s) (floor 11)"
     # row 12: CYRIUS_IR=2's dump is cycc's — this fork tested the mode through a held `_read_env` pointer,
     # which pass 2's CYRIUS_TYPE_CHECK read overwrote, so it dumped nothing.
     rl=0; env $W1 CYRIUS_IR=2 CYRIUS_TYPE_CHECK=1 "$CC" < "$T/h.cyr" > "$T/d2.lin" 2> "$T/d2.lin.err" || rl=$?
@@ -389,5 +456,5 @@ fi
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR), both refuse two output formats named at once, and main_win.cyr reads every knob main.cyr reads"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR), both refuse two output formats named at once and PIE beside a PE output, and main_win.cyr reads every knob main.cyr reads"
 exit 0

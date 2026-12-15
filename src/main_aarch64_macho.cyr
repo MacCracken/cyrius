@@ -105,6 +105,7 @@ if ((_vflags & 1) == 1) {
 if ((_vflags & 4) == 4) { _allow_undef = 1; }
 if ((_vflags & 8) == 8) { _syntax_only = 1; }   # --syntax-only (see _syntax_only, util.cyr). CHANGELOG [6.6.20]
 if ((_vflags & 16) == 16) { _strict_mode = 1; }   # --strict (see _strict_mode, util.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
+if ((_vflags & 32) == 32) { _pie_mode = 1; }   # --pie, as src/main_aarch64.cyr reads it (below: CYRIUS_PIE). CHANGELOG [6.7.21]
 _ts_args_macho();   # --lex-ts / --parse-ts / --emit-js and the path after one. CHANGELOG [6.7.15]
 #endif
 
@@ -173,6 +174,19 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");
 PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
 # v5.10.39 — non-PE targets support f64v2/f64v4 value-form param ABI.
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+# The knobs `CYRIUS_MACHO_ARM=1 cycc_aarch64` reads, read where src/main_aarch64.cyr reads them, so the same environment
+# gets its answer: CYRIUS_KERNEL=1 (kernel mode) and CYRIUS_KERNEL_BASE=0x<hex> (its load base) — the Mach-O writer's
+# refusal, rc 1, no output, "`kernel;` is not supported for arm64 Mach-O output", as a `kernel;` source gets it (this
+# fork read neither and wrote the plain userland Mach-O, rc 0; 6.7.21's a40) — and CYRIUS_PIE (and --pie, the argv
+# scan above), which an arm64 Mach-O already meets: its code is adrp/add PC-relative and every image MH_PIE.
+# CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
+var _kbase_env_m = _read_env("CYRIUS_KERNEL_BASE");
+if (_kbase_env_m != 0) {
+    var _kb_m = _parse_hex_env(_kbase_env_m);
+    if (_kb_m != 0) { S64(S + 0x18FCE8, _kb_m); }
+}
 PREPROCESS(S);
 
 # Build file map from #@file markers (for file:line error messages)

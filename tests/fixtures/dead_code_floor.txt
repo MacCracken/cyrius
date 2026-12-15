@@ -59,7 +59,6 @@ _ir_succ_union a64 a64m a64n cx
 _ir_uses_rax a64 a64m a64n cx
 _ir_uses_rcx a64 a64m a64n cx
 _ir_write_emovi_at a64 a64m a64n cx
-_parse_hex_env a64m x86m
 _prof_clock_ns a64 a64m a64n win x86m
 _prov_kill a64 a64m a64n cx
 _prov_read a64 a64m a64n cx
@@ -82,6 +81,7 @@ _wpnr_grow a64 a64m a64n cx
 _x86_efi_main_call x86m
 _x86_fmt_name x86m
 _x86_formats_exclusive x86m
+_x86_pe_pie_refused x86m
 ir_apply_lase a64 a64m a64n cx
 ir_bb_new a64 a64m a64n cx
 ir_bb_set_cond a64 a64m a64n cx

@@ -51,9 +51,9 @@ fn PARSE_PROG(S): i64 {
     # v6.5.24 — bare-metal forbidden-module check (bare-metal deliverable #4), reported
     # HERE rather than at the include site. The preprocessor records which host-only
     # module was pulled (PP_IS_HOST_ONLY / PP_NOTE_HOST_ONLY in lex/pp/include.cyr) but CANNOT
-    # decide: `PREPROCESS(S)` runs at main.cyr:1189 and the CYRIUS_KERNEL env is not read
-    # until :1217, so kernel_mode (S+0x18FCA0) is still 0 while includes expand — the
-    # first cut checked it there and the gate never fired.
+    # decide: src/main.cyr (and src/main_win.cyr, src/main_x86_macho.cyr) read the CYRIUS_KERNEL
+    # env only after `PREPROCESS(S)`, so kernel_mode (S+0x18FCA0) is still 0 while includes
+    # expand — the first cut checked it there and the gate never fired.
     # ⭐ End-of-PARSE_PROG catches BOTH declaration paths: the
     # `--target=<arch>-bare-metal-elf` triple (env, set before parse) AND the source
     # `kernel;` directive, which is only known once every top-level statement above has

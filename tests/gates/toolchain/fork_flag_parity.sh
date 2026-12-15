@@ -23,11 +23,22 @@
 #              aarch64 /proc walkers and the macOS argv scan never read it, so lint refused
 #              valid multi-file module files on pi, ecb and ach. (REFACTOR-01) The cx driver
 #              (all four of its per-target argv blocks) reads it too, for parity. (REVBE-02)
-#   pie      — every aarch64 compiler honours `--pie` and CYRIUS_PIE=1 (ET_DYN that runs) and
-#              defaults to ET_EXEC. The native fork read neither and wrote ET_EXEC, rc 0. (6.7.21's
-#              a35) So do the x86 forks in their ELF mode — cycc, the PE host stage and cycc.exe with
-#              CYRIUS_TARGET_WIN=0: src/main_win.cyr read neither (both of its argv walks) and wrote
-#              ET_EXEC, rc 0.
+#   pie      — every aarch64 ELF compiler honours `--pie` and CYRIUS_PIE=1 (ET_DYN that runs) and
+#              defaults to ET_EXEC; the arm64 macOS compiler reads them too (6.7.21's a40), inert: every
+#              arm64 Mach-O is MH_PIE (machoknobs). The native aarch64 fork read neither and wrote
+#              ET_EXEC, rc 0. (6.7.21's a35) So do the x86 forks in their ELF mode — cycc, the PE host
+#              stage and cycc.exe with CYRIUS_TARGET_WIN=0: src/main_win.cyr read neither (both of its
+#              argv walks) and wrote ET_EXEC, rc 0. (6.7.21's a39) In their PE mode — CYRIUS_TARGET_WIN=1,
+#              CYRIUS_TARGET_EFI=1 and, on the PE host stage and cycc.exe, no format named (their
+#              default) — CYRIUS_PIE=1 and --pie are refused before the compile: rc 1, no output, stderr
+#              exactly the one line naming the PE and the PIE knob. cycc wrote a PE whose rip-relative
+#              code the fixed-base PE layout did not fit — it faulted at load (0xC0000005 on cass), rc 0
+#              — and since a35 cycc.exe wrote it too. Controls: `--version` / `--emit-js` still answer
+#              under PE + PIE; CYRIUS_PIE=1 beside CYRIUS_MACHO=1 builds the Mach-O and beside
+#              CYRIUS_TARGET_AGNOS=1 the agnos ET_DYN. Static: every src/main*.cyr that can write a PE
+#              (reads CYRIUS_TARGET_WIN / CYRIUS_TARGET_EFI) and reads PIE calls `_x86_pe_pie_refused`;
+#              main_aarch64.cyr, main_aarch64_native.cyr, main_aarch64_macho.cyr and main_x86_macho.cyr
+#              read PIE and write no PE (ELF / Mach-O only).
 #   macho    — the native aarch64 fork, which has no Mach-O emitter, REFUSES CYRIUS_MACHO_ARM=1
 #              by name (rc 1, no output). It compiled the program and wrote 0 bytes, rc 0.
 #              (6.7.21) The x86 forks, which have no arm64 emitter (cycc, the PE host stage,
@@ -68,6 +79,16 @@
 #              --target=aarch64-bare-metal-elf` injects) and CYRIUS_KERNEL_BASE: the image's
 #              entry is base + 0x78 and it is byte-identical to the cross's. The native fork read
 #              neither: asked for a kernel image it wrote a 65 KB userland ELF, rc 0, without a word.
+#              (6.7.21's a40) Every compiler that writes Mach-O answers CYRIUS_KERNEL=1 as it answers a
+#              `kernel;` source — the Mach-O writer's refusal, rc 1, no output, stderr exactly
+#              "error: `kernel;` is not supported for x86_64 (arm64) Mach-O output (...)", with
+#              CYRIUS_KERNEL_BASE / CYRIUS_ELF64_KERNEL beside it too; alone, those two leave the Mach-O
+#              byte for byte: cycc, the PE host stage, cycc.exe (CYRIUS_MACHO=1) and cycc_aarch64
+#              (CYRIUS_MACHO_ARM=1) here; the two native Mach-O compilers on ach / ecb (static rows:
+#              machoknobs). Those read neither knob and wrote the plain userland Mach-O, rc 0.
+#   machoknobs — (6.7.21's a40, static) src/main_x86_macho.cyr reads every knob src/main.cyr reads and
+#              src/main_aarch64_macho.cyr every knob src/main_aarch64.cyr reads (derived), --pie too;
+#              the format knobs, CYRIUS_PROF and CYRIUS_DEBUG_PHASES exempt by name (see the block).
 #   bounds   — (6.7.8, C2-7) every runnable fork decides the bounds-checked mode the same way (the
 #              shared PREPROCESS's `_bnd_setup`): the CYRIUS_BOUNDS predefine, observed through an
 #              `#ifdef CYRIUS_BOUNDS` arm that names an undeclared marker (rc 1 naming it = on, rc
@@ -115,10 +136,25 @@
 #                                                      -> RED "pie win_host flag" + "pie cycc.exe_wine flag"
 #   (6.7.21, a35) main_win.cyr's CYRIUS_PIE read deleted
 #                                                      -> RED "pie win_host env" + "pie cycc.exe_wine env"
+#   (6.7.21, a39) both `_x86_pe_pie_refused` calls dropped (main.cyr, main_win.cyr)
+#                                                      -> RED the two static "pepie: src/main*.cyr" rows +
+#                                                         "pepie x86 / win_host / cycc.exe_wine <each env>" (15)
+#   (6.7.21, a39) the call dropped from main_win.cyr alone -> RED "pepie: src/main_win.cyr" + the win_host and
+#                                                         cycc.exe_wine rows (11; x86's green)
 #   (6.7.21) main_x86_macho.cyr's `_x86_ir_passes` call deleted -> RED "x86knobs: src/main_x86_macho.cyr ... _x86_ir_passes()"
 #   (6.7.21) main_x86_macho.cyr's initial jump back to EJMP0   -> RED "x86knobs: ... _wpjs_add_raw(S, jmp_patch)"
 #   (6.7.21) main_x86_macho.cyr's bit-32 test deleted          -> RED "x86knobs: ... --pie(bit 32)"
 #   (6.7.21) main_win.cyr's CYRIUS_FRAMETRIM read deleted      -> RED "x86knobs: src/main_win.cyr ... CYRIUS_FRAMETRIM"
+#   (6.7.21, a40) main_x86_macho.cyr's CYRIUS_KERNEL / _BASE / CYRIUS_ELF64_KERNEL reads deleted
+#                                                      -> RED "machoknobs: src/main_x86_macho.cyr ... CYRIUS_ELF64_KERNEL
+#                                                         CYRIUS_KERNEL CYRIUS_KERNEL_BASE"
+#   (6.7.21, a40) main_aarch64_macho.cyr's CYRIUS_KERNEL read and its bit-32 test deleted
+#                                                      -> RED "machoknobs: src/main_aarch64_macho.cyr ... CYRIUS_KERNEL
+#                                                         --pie(bit 32)"
+#   (6.7.21, a40) main.cyr's and main_win.cyr's CYRIUS_KERNEL reads deleted (CYCC = the mutant)
+#                                                      -> RED "kernel-macho x86 / win_host / cycc.exe_wine" x the three
+#                                                         CYRIUS_KERNEL=1 rows each (rc 0, an 81,920 B Mach-O) +
+#                                                         "machoknobs: src/main.cyr passes 6 knob name(s) (floor 7)"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -178,6 +214,38 @@ for f in src/main.cyr src/main_win.cyr src/main_x86_macho.cyr; do
         *) grep -q 'load8(_vbuf + _vi + 2) == 112 && load8(_vbuf + _vi + 3) == 105 && load8(_vbuf + _vi + 4) == 101' "$T/xk.code" || miss="$miss --pie" ;;
     esac
     [ -z "$miss" ] || bad "x86knobs: $f does not read what src/main.cyr reads:$miss"
+done
+
+# ── static: each Mach-O compiler reads every knob its cross twin reads (6.7.21's a40) ───────────
+# src/main_x86_macho.cyr is `CYRIUS_MACHO=1 cycc` built to run on an Intel Mac, src/main_aarch64_macho.cyr
+# `CYRIUS_MACHO_ARM=1 cycc_aarch64` built to run on Apple Silicon: every CYRIUS_* name the twin's driver
+# (src/main.cyr, src/main_aarch64.cyr) passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` /
+# `_env_decimal` is passed to one of them in the fork (derived, floor 7 / 4 names; the shared readers
+# `_x86_regalloc_knobs` / `_x86_ir_*` are the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
+# the Darwin argv scan). Exempt by name: the format knobs (CYRIUS_TARGET_WIN / _EFI /
+# _AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM — the fork's format is fixed: Mach-O), CYRIUS_PROF (main.cyr's
+# stderr phase timings) and CYRIUS_DEBUG_PHASES (main_aarch64.cyr's stderr phase line) — no byte of an image.
+# Neither fork read CYRIUS_KERNEL / CYRIUS_KERNEL_BASE (nor the x86 one CYRIUS_ELF64_KERNEL): asked for a
+# kernel image, each wrote the plain userland Mach-O, rc 0, where the twin refuses `kernel;` for Mach-O
+# (rc 1) and both forks refused a `kernel;` source. The forks run only on a Mac: their rows are the ach /
+# ecb measurement in the kernel section's note below.
+for pair in "src/main.cyr|src/main_x86_macho.cyr|7" "src/main_aarch64.cyr|src/main_aarch64_macho.cyr|4"; do
+    twin=${pair%%|*}; rest=${pair#*|}; f=${rest%%|*}; floor=${rest#*|}
+    rows=$((rows + 1))
+    sed 's/#.*//' "$f" > "$T/mk.code"
+    sed 's/#.*//' "$twin" | grep -oE '(_env_var_is_[01]|_read_env|_env_decimal)\("CYRIUS_[A-Z0-9_]+"' \
+        | sed -E 's/.*\("//; s/"$//' | sort -u > "$T/mk.names"
+    miss=""; n=0
+    while read -r k; do
+        case $k in CYRIUS_TARGET_WIN|CYRIUS_TARGET_EFI|CYRIUS_TARGET_AGNOS|CYRIUS_MACHO|CYRIUS_MACHO_ARM|CYRIUS_PROF|CYRIUS_DEBUG_PHASES) continue ;; esac
+        n=$((n + 1))
+        grep -qE "(_env_var_is_[01]|_read_env|_env_decimal)\(\"$k\"" "$T/mk.code" || miss="$miss $k"
+    done < "$T/mk.names"
+    case $f in
+        */main_aarch64_macho.cyr) grep -qE '_vflags & 32\) == 32\) \{ _pie_mode = 1; \}' "$T/mk.code" || miss="$miss --pie(bit 32)" ;;
+    esac
+    [ "$n" -ge "$floor" ] || bad "machoknobs: $twin passes $n knob name(s) to the env readers (floor $floor) — the extraction is stale"
+    [ -z "$miss" ] || bad "machoknobs: $f does not read what $twin reads:$miss"
 done
 
 # ── build the runnable forks ────────────────────────────────────────────────────────────
@@ -442,6 +510,57 @@ XF
     fi
 done
 
+# ── pepie: PIE beside a PE output (6.7.21's a39) — every fork that can write a PE refuses it before the compile ──
+# (after the formats rows: it reads their hc.cyr and fv.ts)
+# Static: a fork that reads CYRIUS_TARGET_WIN / CYRIUS_TARGET_EFI (it can write a PE) and sets `_pie_mode`
+# calls `_x86_pe_pie_refused` (floor 2: src/main.cyr, src/main_win.cyr); a fork that sets `_pie_mode` and
+# reads neither writes no PE (the aarch64 forks, the x86 Mach-O compiler: ELF / Mach-O only).
+npe=0
+for f in src/main*.cyr; do
+    sed 's/#.*//' "$f" > "$T/pp.code"
+    grep -q '_pie_mode = 1' "$T/pp.code" || continue
+    grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_(WIN|EFI)"' "$T/pp.code" || continue
+    npe=$((npe + 1)); rows=$((rows + 1))
+    grep -q '_x86_pe_pie_refused(' "$T/pp.code" || bad "pepie: $f can write a PE and reads PIE, and never refuses the two together (_x86_pe_pie_refused)"
+done
+[ "$npe" -ge 2 ] || { rows=$((rows + 1)); bad "pepie: $npe fork(s) read PIE and a PE knob (floor 2: src/main.cyr, src/main_win.cyr) — the extraction is stale"; }
+# The x86 forks: rc 1, no output, stderr exactly the one line. ENV|ARGV|THE PE NAMED|THE PIE NAMED|FORKS
+# (all: cycc, the PE host stage, cycc.exe; win: the two whose default is PE).
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+    while IFS='|' read -r ev av pen pin forks; do
+        [ -n "$pen" ] || continue
+        [ "$forks" = win ] && [ "$l" = x86 ] && continue
+        want="error: $pen and $pin select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one"
+        rc=0; env $ev $c $av < "$T/hc.cyr" > "$T/pp" 2> "$T/pp.err" || rc=$?
+        echo x >> "$T/nrows"
+        got=$(tr -d '\r' < "$T/pp.err")
+        if [ "$rc" != 1 ] || [ -s "$T/pp" ] || [ "$got" != "$want" ]; then
+            echo "  FAIL: fork_flag_parity pepie $l $ev $av: rc $rc, $(wc -c < "$T/pp" | tr -d ' ') bytes out, $(wc -l < "$T/pp.err" | tr -d ' ') stderr line(s) — $(head -1 "$T/pp.err" | tr -d '\r') (want rc 1, no output, only '$want')"; echo x >> "$T/red"
+        fi
+    done <<XP
+CYRIUS_TARGET_WIN=1 CYRIUS_PIE=1||CYRIUS_TARGET_WIN=1|CYRIUS_PIE=1|all
+CYRIUS_TARGET_WIN=1|--pie|CYRIUS_TARGET_WIN=1|--pie|all
+CYRIUS_TARGET_EFI=1 CYRIUS_PIE=1||CYRIUS_TARGET_EFI=1|CYRIUS_PIE=1|all
+CYRIUS_PIE=1||the default PE output|CYRIUS_PIE=1|win
+|--pie|the default PE output|--pie|win
+XP
+    # Controls: --version and --emit-js branch off above the knobs (a PE + PIE pair does not stop them);
+    # PIE beside the Mach-O and agnos formats still builds (Mach-O magic; the agnos ET_DYN).
+    r0=0; env CYRIUS_TARGET_WIN=1 CYRIUS_PIE=1 $c --version > "$T/pv" 2> /dev/null || r0=$?
+    r1=0; env CYRIUS_TARGET_WIN=1 CYRIUS_PIE=1 $c --emit-js < "$T/fv.ts" > "$T/pj" 2> /dev/null || r1=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || ! grep -q '^cycc' "$T/pv" || [ "$r1" != 0 ] || ! grep -q '^let x = 1;' "$T/pj"; then
+        echo "  FAIL: fork_flag_parity pepie $l --version / --emit-js under CYRIUS_TARGET_WIN=1 CYRIUS_PIE=1: rc $r0 '$(head -1 "$T/pv" | tr -d '\r')', rc $r1 '$(head -1 "$T/pj" | tr -d '\r')' (want both answered, rc 0)"; echo x >> "$T/red"
+    fi
+    r0=0; env CYRIUS_MACHO=1 CYRIUS_PIE=1 $c < "$T/hc.cyr" > "$T/pm" 2> /dev/null || r0=$?
+    r1=0; env CYRIUS_TARGET_AGNOS=1 CYRIUS_PIE=1 $c < "$T/hc.cyr" > "$T/pa" 2> /dev/null || r1=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || [ "$(head -c 4 "$T/pm" | od -An -tx1 | tr -d ' \n')" != cffaedfe ] || [ "$r1" != 0 ] || [ "$(etype "$T/pa")" != 0300 ]; then
+        echo "  FAIL: fork_flag_parity pepie $l CYRIUS_PIE=1 beside CYRIUS_MACHO=1 rc $r0 / CYRIUS_TARGET_AGNOS=1 rc $r1, e_type $(etype "$T/pa") (want both built: a Mach-O, an ET_DYN)"; echo x >> "$T/red"
+    fi
+done
+
 # ── kernel: CYRIUS_KERNEL / CYRIUS_KERNEL_BASE on the aarch64 compilers ─────────────────
 entry() { od -An -j24 -N8 -tx8 "$1" | tr -d ' \n'; }
 printf 'var x = 1;\n' > "$T/k.cyr"
@@ -464,6 +583,57 @@ printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
         if [ "$l" = a64_cross ]; then cp "$T/kimg" "$T/kref_$base"
         elif ! cmp -s "$T/kimg" "$T/kref_$base"; then
             echo "  FAIL: fork_flag_parity kernel $l $base: the image differs from the cross's"; echo x >> "$T/red"
+        fi
+    done
+done
+# The compilers that write Mach-O (6.7.21's a40) — cycc, the PE host stage and cycc.exe under CYRIUS_MACHO=1,
+# cycc_aarch64 under CYRIUS_MACHO_ARM=1 — answer CYRIUS_KERNEL=1 as they answer a `kernel;` source: the
+# Mach-O writer's refusal, rc 1, no output, stderr exactly the one line; with CYRIUS_KERNEL_BASE (and, x86,
+# CYRIUS_ELF64_KERNEL) beside it too. Those two act only in kernel mode: alone, each leaves the Mach-O
+# byte for byte. Anti-vacuous: the format knob alone builds a Mach-O, rc 0. The native Mach-O compilers
+# (src/main_x86_macho.cyr, src/main_aarch64_macho.cyr) run only on a Mac — the machoknobs static rows
+# above, and HARDWARE (6.7.21, KN4): on ach (real Intel macOS) and ecb (real Apple Silicon, ad-hoc signed)
+# each native compiler built from this tree (cross == native == native2) gives its twin's answer with no
+# format knob — rc, image and stderr byte for byte, 56 (ach) / 40 (ecb) compiles: 4 probes (`var x = 1;`, a
+# `kernel;` source, a stdlib program, a #host_only include) x CYRIUS_KERNEL=1 (+ CYRIUS_KERNEL_BASE, + x86
+# CYRIUS_ELF64_KERNEL, + CYRIUS_PIE, + --pie): rc 1, 0 B, the Mach-O line, or for the #host_only include
+# and under CYRIUS_BOUNDS=1 the twin's earlier kernel-mode refusal (kernel mode set at the twin's phase);
+# CYRIUS_KERNEL_BASE / CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL=0 alone, CYRIUS_PIE=1 and --pie (inert on arm64),
+# CYRIUS_FRAMETRIM=0 and CYRIUS_IR=3 (x86): the twin's image, which runs. Plus every 9th tcyr (92) x 4 envs
+# (plain, KERNEL_BASE, ELF64_KERNEL or PIE, KERNEL=1) == the twin's, 368 each. The 6.7.20-shaped forks
+# differed in 36 / 30 of the probe files and the 90 corpus KERNEL=1 rows: the plain userland Mach-O, rc 0.
+printf 'kernel;\nvar x = 1;\n' > "$T/ks.cyr"
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in
+        x86|win_host|cycc.exe_wine) fmt=CYRIUS_MACHO=1; arch=x86_64; kb=0x200000; e64=CYRIUS_ELF64_KERNEL=1 ;;
+        a64_cross|aarch64_qemu) fmt=CYRIUS_MACHO_ARM=1; arch=arm64; kb=0x40200000; e64= ;;
+        *) continue ;;
+    esac
+    want="error: \`kernel;\` is not supported for $arch Mach-O output (no emitter for it on this target: x86_64 ELF implements kernel;/shared;/object;, aarch64 ELF kernel;, PE kernel; only)"
+    r0=0; env $fmt $c < "$T/hc.cyr" > "$T/mk0" 2> "$T/mk0.err" || r0=$?
+    echo x >> "$T/nrows"
+    if [ "$r0" != 0 ] || [ "$(head -c 4 "$T/mk0" | od -An -tx1 | tr -d ' \n')" != cffaedfe ]; then
+        echo "  FAIL: fork_flag_parity kernel-macho $l $fmt: rc $r0 — $(head -1 "$T/mk0.err" | tr -d '\r') (want a Mach-O, rc 0)"; echo x >> "$T/red"; continue
+    fi
+    while IFS='|' read -r ev src; do
+        [ -n "$src" ] || continue
+        rc=0; env $fmt $ev $c < "$T/$src" > "$T/mk" 2> "$T/mk.err" || rc=$?
+        echo x >> "$T/nrows"
+        got=$(tr -d '\r' < "$T/mk.err")
+        if [ "$rc" != 1 ] || [ -s "$T/mk" ] || [ "$got" != "$want" ]; then
+            echo "  FAIL: fork_flag_parity kernel-macho $l $fmt ${ev:-<a kernel; source>}: rc $rc, $(wc -c < "$T/mk" | tr -d ' ') bytes out, $(wc -l < "$T/mk.err" | tr -d ' ') stderr line(s) — $(head -1 "$T/mk.err" | tr -d '\r') (want rc 1, no output, only '$want')"; echo x >> "$T/red"
+        fi
+    done <<XK
+CYRIUS_KERNEL=1|hc.cyr
+CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=$kb|hc.cyr
+${e64:+CYRIUS_KERNEL=1 $e64|hc.cyr}
+|ks.cyr
+XK
+    for ev in "CYRIUS_KERNEL_BASE=$kb" $e64; do
+        rc=0; env $fmt $ev $c < "$T/hc.cyr" > "$T/mk1" 2> /dev/null || rc=$?
+        echo x >> "$T/nrows"
+        if [ "$rc" != 0 ] || ! cmp -s "$T/mk0" "$T/mk1"; then
+            echo "  FAIL: fork_flag_parity kernel-macho $l $fmt $ev: rc $rc, the image differs from $fmt's alone (want it byte for byte: the knob acts only in kernel mode)"; echo x >> "$T/red"
         fi
     done
 done
@@ -522,5 +692,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0
