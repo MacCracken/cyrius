@@ -6208,7 +6208,12 @@ other verb already exited 1 at its own manifest read, and now stops one step ear
 same line once. `cyriusly use` and `cyriusly use <version>` refuse such a manifest the same way —
 the CLI's line once, exit 1, nothing written — and so read the legacy `cyrius.toml` when nothing
 stands at `cyrius.cyml`, as the CLI does (6.7.21's a24); through 6.7.20 `use` reported the pin
-and `use <version>` rewrote it ("Pinned", exit 0) in a manifest that stayed unparsable.
+and `use <version>` rewrote it ("Pinned", exit 0) in a manifest that stayed unparsable. Both
+also find `[package] cyrius` by the CLI's own rule (6.7.21): `use` names the pin `cyrius` runs — a
+quoted `"cyrius"` key, an escaped pin, the legacy `cyrius.toml`'s pin (`(pinned in cyrius.toml)`)
+— and never a `cyrius =` line inside a string, the CYML body or another table, and `use <version>`
+rewrites exactly that key (a pin spread over several lines is replaced whole). A project whose
+manifest is the legacy `cyrius.toml` is not rewritten: `cyrius update` migrates it first.
 
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or

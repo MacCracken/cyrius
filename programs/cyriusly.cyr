@@ -589,10 +589,147 @@ fn _cy_mf_load(): i64 {
     return 1;
 }
 
-# v5.11.26: rewrite cyrius.cyml's `[package].cyrius = "..."` field.
-# Reads file, locates [package] section, replaces existing `cyrius`
-# field value OR appends one if absent. Returns 0 on success, 1 on
-# error. Format-preserving: only touches the field's value line.
+# ⛔ 6.7.21 — `use` READS, AND `use <v>` REWRITES, THE `[package] cyrius` THE CLI READS. Both had
+# their own byte scanners: `[package]` matched anywhere in the file (inside an earlier string or
+# comment, or in the CYML body after `---`, which the CLI never parses), a line inside a multi-line
+# array that began with `[` ended the table, a `cyrius = ` line inside a `"""` string was the pin,
+# and a quoted `"cyrius"` key, a second `[package]` table, an escaped pin (`"6.7.20"`) and the
+# legacy cyrius.toml were never read. So `use` named a pin `cyrius` does not run (or the global
+# default beside one it does), and `use <v>` rewrote a key the CLI does not read, printing "Pinned"
+# while the pin stayed what it was. Both now walk the header with the CLI's rule
+# (`_cy_mf_find_pin`, cbt/manifest.cyr `_toml_find`) and decode the value as `_toml_str_at` does.
+# CHANGELOG [6.7.21]
+
+var _cy_pin_at = 0;      # the header offset of the line holding [package] cyrius, or -1
+var _cy_pin_next = 0;    # where the line after its value starts
+var _cy_pkg_body = 0;    # where the line after the first `[package]` header starts, or -1
+
+# The header offset of `[package] cyrius`'s value — the first occurrence, in any `[package]` table,
+# names compared whole (a quoted key is its name) — or -1; `_cy_pin_at` / `_cy_pin_next` /
+# `_cy_pkg_body` are left for `use <v>`. cbt/manifest.cyr `_toml_find(.., "package", "cyrius")`.
+fn _cy_mf_find_pin(): i64 {
+    var buf = _cy_mf_hd;
+    var n = _cy_mf_hn;
+    var info[32];
+    var insec = 0;
+    var p = 0;
+    _cy_pin_at = 0 - 1;
+    _cy_pkg_body = 0 - 1;
+    while (p < n) {
+        var at = p;
+        p = _cy_toml_line(buf, n, p, &info);
+        var kind = load64(&info);
+        if (kind == 1 || kind == 2) {
+            insec = 0;
+            if (kind == 1 && load64(&info + 16) == 7) {
+                if (memeq(buf + load64(&info + 8), "package", 7) == 1) {
+                    insec = 1;
+                    if (_cy_pkg_body < 0) { _cy_pkg_body = p; }
+                }
+            }
+        } elif (kind == 3 && insec == 1 && load64(&info + 16) == 6) {
+            if (memeq(buf + load64(&info + 8), "cyrius", 6) == 1) {
+                _cy_pin_at = at;
+                _cy_pin_next = p;
+                return load64(&info + 24);
+            }
+        }
+    }
+    return 0 - 1;
+}
+
+fn _cy_toml_hex(c): i64 {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return 0 - 1;
+}
+
+# Append code point `cp` to `out` at `o` as UTF-8; returns the new offset.
+fn _cy_toml_put_cp(out, o, cp): i64 {
+    if (cp < 128) {
+        store8(out + o, cp);
+        return o + 1;
+    }
+    if (cp < 2048) {
+        store8(out + o, 192 | (cp >> 6));
+        store8(out + o + 1, 128 | (cp & 63));
+        return o + 2;
+    }
+    if (cp < 65536) {
+        store8(out + o, 224 | (cp >> 12));
+        store8(out + o + 1, 128 | ((cp >> 6) & 63));
+        store8(out + o + 2, 128 | (cp & 63));
+        return o + 3;
+    }
+    store8(out + o, 240 | (cp >> 18));
+    store8(out + o + 1, 128 | ((cp >> 12) & 63));
+    store8(out + o + 2, 128 | ((cp >> 6) & 63));
+    store8(out + o + 3, 128 | (cp & 63));
+    return o + 4;
+}
+
+# The single-line string at buf[p] — basic `"…"` (escapes decoded) or literal `'…'` (verbatim) — as
+# a fresh cstr; 0 when it is not a quote, a `"""` / `'''` string, unterminated on its line, or
+# carries an invalid escape. cbt/manifest.cyr `_toml_str_at`.
+fn _cy_toml_str_at(buf, n, p): i64 {
+    if (p >= n) { return 0; }
+    var q = load8(buf + p);
+    if (q != 34 && q != 39) { return 0; }
+    if (p + 2 < n && load8(buf + p + 1) == q && load8(buf + p + 2) == q) { return 0; }
+    var e = p + 1;
+    while (e < n) {
+        var c = load8(buf + e);
+        if (c == 10) { return 0; }
+        if (c == q) { break; }
+        if (q == 34 && c == 92) { e = e + 1; }
+        e = e + 1;
+    }
+    if (e >= n) { return 0; }
+    var out = alloc(e - p + 1);
+    var o = 0;
+    var i = p + 1;
+    while (i < e) {
+        var b = load8(buf + i);
+        if (q == 34 && b == 92) {
+            var x = load8(buf + i + 1);
+            i = i + 2;
+            if (x == 110) { store8(out + o, 10); o = o + 1; }
+            elif (x == 116) { store8(out + o, 9); o = o + 1; }
+            elif (x == 114) { store8(out + o, 13); o = o + 1; }
+            elif (x == 98) { store8(out + o, 8); o = o + 1; }
+            elif (x == 102) { store8(out + o, 12); o = o + 1; }
+            elif (x == 34 || x == 92) { store8(out + o, x); o = o + 1; }
+            elif (x == 117 || x == 85) {
+                var nd = 4;
+                if (x == 85) { nd = 8; }
+                var cp = 0;
+                var k = 0;
+                while (k < nd) {
+                    if (i + k >= e) { return 0; }
+                    var h = _cy_toml_hex(load8(buf + i + k));
+                    if (h < 0) { return 0; }
+                    cp = cp * 16 + h;
+                    k = k + 1;
+                }
+                if (cp > 1114111) { return 0; }
+                i = i + nd;
+                o = _cy_toml_put_cp(out, o, cp);
+            } else { return 0; }
+        } else {
+            store8(out + o, b);
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    store8(out + o, 0);
+    return out;
+}
+
+# v5.11.26: rewrite cyrius.cyml's `[package].cyrius = "..."` field — the line holding the key the
+# CLI reads (`_cy_mf_find_pin`; a value running over several lines is replaced whole), or a new
+# line at the top of the first `[package]` table. Returns 0 on success, 1 on error. Every other
+# byte is kept. `use` loaded the manifest (`_cy_mf_load`) and named any refusal.
 fn _write_cyml_cyrius_pin(ver_cstr): i64 {
     var vlen = strlen(ver_cstr);
     # v6.6.6: the WHOLE manifest (up to the CLI's 16 MiB cap, 6.7.20: a larger one is refused,
@@ -600,93 +737,46 @@ fn _write_cyml_cyrius_pin(ver_cstr): i64 {
     # written BACK — so a bigger cyrius.cyml came out truncated at 65,535 bytes, cut mid-line,
     # while `use` printed "Pinned" and exited 0. Measured: a 144,090-byte manifest lost 78,555
     # bytes. CHANGELOG [6.6.6]
+    var buf = _cy_mf_raw;
     var n = _cy_mf_rawn;
-    var buf = _cy_mf_raw;                        # `use` loaded it and named any refusal (_cy_mf_load)
-    if (buf == 0 || n <= 0) {
-        syscall(1, 2, "error: failed to read cyrius.cyml\n", 34);
-        return 1;
-    }
-
-    # Locate [package] header.
-    var pkg_pos = 0;
-    while (pkg_pos < n) {
-        if (memeq(buf + pkg_pos, "[package]", 9) == 1) { break; }
-        pkg_pos = pkg_pos + 1;
-    }
-    if (pkg_pos >= n) {
+    _cy_mf_find_pin();
+    if (_cy_pkg_body < 0) {
         syscall(1, 2, "error: cyrius.cyml has no [package] section\n", 44);
         return 1;
     }
-    # Skip to end of [package] header line.
-    var scan = pkg_pos + 9;
-    while (scan < n && load8(buf + scan) != 10) { scan = scan + 1; }
-    if (scan < n) { scan = scan + 1; }
-    var pkg_body_start = scan;
-
-    # Walk lines until next section header (`[` at line start) or EOF.
-    # Look for existing `cyrius = "..."` line.
-    var existing_line_start = 0 - 1;
-    var existing_line_end = 0 - 1;
-    var p = pkg_body_start;
-    while (p < n) {
-        # Skip leading whitespace within line for `[` check.
-        var ls = p;
-        while (ls < n && (load8(buf + ls) == 32 || load8(buf + ls) == 9)) { ls = ls + 1; }
-        if (load8(buf + ls) == 91) { break; }   # `[` → next section
-        # `cyrius` field?
-        if (memeq(buf + ls, "cyrius", 6) == 1) {
-            var after = ls + 6;
-            while (after < n && (load8(buf + after) == 32 || load8(buf + after) == 9)) {
-                after = after + 1;
-            }
-            if (after < n && load8(buf + after) == 61) {
-                existing_line_start = p;
-                # Find end of line.
-                var le = p;
-                while (le < n && load8(buf + le) != 10) { le = le + 1; }
-                existing_line_end = le;
-            }
-        }
-        # Skip to end of line.
-        while (p < n && load8(buf + p) != 10) { p = p + 1; }
-        if (p < n) { p = p + 1; }
+    # The raw span [s, e) the new line replaces (empty: an insert). Header offsets are past the BOM;
+    # a span that ends at the header's last line (a `---` follows) or at EOF with no newline runs to
+    # the raw line end, so the new line's own newline never doubles one and never lands mid-line.
+    var off = _cy_mf_hd - buf;
+    var s = off + _cy_pkg_body;
+    var e = s;
+    if (_cy_pin_at >= 0) {
+        s = off + _cy_pin_at;
+        e = off + _cy_pin_next;
     }
+    if (e > off && load8(buf + e - 1) != 10) { e = _cy_toml_eol(buf, n, e); }
+    if (_cy_pin_at < 0) { s = e; }
+    # `[package]` as the file's last bytes, no newline after it: the new line starts on its own line
+    # (6.7.20 wrote `[package]cyrius = "<v>"`, which the CLI reads as the header and drops the pin).
+    var lead = 0;
+    if (s > off && load8(buf + s - 1) != 10) { lead = 1; }
 
-    # Build the new line: `cyrius = "X.Y.Z"\n`.
-    var new_line_len = 11 + vlen + 2;  # `cyrius = "` (10) + value + `"\n` (2) — actually 10+vlen+2
-    var new_line = alloc(new_line_len + 1);
-    memcpy(new_line, "cyrius = \"", 10);
-    memcpy(new_line + 10, ver_cstr, vlen);
-    store8(new_line + 10 + vlen, 34);   # `"`
-    store8(new_line + 10 + vlen + 1, 10);  # `\n`
-    store8(new_line + 10 + vlen + 2, 0);
-    var new_line_bytes = 10 + vlen + 2;
-
-    # Build output buffer.
-    var out = alloc(n + new_line_bytes + 4);
-    var out_n = 0;
-    if (existing_line_start >= 0) {
-        # Replace: copy [0..start), new_line, [end..n)
-        memcpy(out, buf, existing_line_start);
-        out_n = existing_line_start;
-        memcpy(out + out_n, new_line, new_line_bytes);
-        out_n = out_n + new_line_bytes;
-        var rest = n - existing_line_end - 1;
-        if (existing_line_end + 1 < n) {
-            memcpy(out + out_n, buf + existing_line_end + 1, rest);
-            out_n = out_n + rest;
-        }
-    } else {
-        # Insert at top of [package] body. Copy [0..pkg_body_start),
-        # new_line, [pkg_body_start..n).
-        memcpy(out, buf, pkg_body_start);
-        out_n = pkg_body_start;
-        memcpy(out + out_n, new_line, new_line_bytes);
-        out_n = out_n + new_line_bytes;
-        var rest2 = n - pkg_body_start;
-        memcpy(out + out_n, buf + pkg_body_start, rest2);
-        out_n = out_n + rest2;
+    var out = alloc(n + vlen + 16);
+    memcpy(out, buf, s);
+    var out_n = s;
+    if (lead == 1) {
+        store8(out + out_n, 10);
+        out_n = out_n + 1;
     }
+    memcpy(out + out_n, "cyrius = \"", 10);
+    out_n = out_n + 10;
+    memcpy(out + out_n, ver_cstr, vlen);
+    out_n = out_n + vlen;
+    store8(out + out_n, 34);
+    store8(out + out_n + 1, 10);
+    out_n = out_n + 2;
+    memcpy(out + out_n, buf + e, n - e);
+    out_n = out_n + n - e;
     store8(out + out_n, 0);
 
     # v6.6.6: the user's manifest is replaced crash-safe and the write is CHECKED — this was an
@@ -707,52 +797,21 @@ fn _write_cyml_cyrius_pin(ver_cstr): i64 {
 # v5.11.25 dispatcher: tells the user which version a `cyrius` in
 # this cwd would actually use.
 #
-# ⛔ 6.6.20 (CBT-01's second reader, the package-pin path bug) — this reads `[package].cyrius` with its own inline
-# scan, and it printed the value raw: a manifest pinning `"6.6<ESC>]0;owned<BEL>…../../x"` set the
-# terminal title and cleared the screen, and a traversal pin was reported as a valid pin while
-# `cyrius` itself refuses that manifest. The value now gets the CLI reader's rule
-# (`_dep_read_cyml_cyrius_field`, cbt/deps/pin.cyr — `_` INCLUDED, so cyriusly never refuses a pin
-# `cyrius` accepts), a refusal shows it with non-printing bytes as \xNN, and a present pin that is
-# not a single-line quoted string is refused rather than read as "no pin". CHANGELOG [6.6.20]
+# ⛔ 6.6.20 (CBT-01's second reader, the package-pin path bug) — the value was printed raw: a
+# manifest pinning `"6.6<ESC>]0;owned<BEL>…../../x"` set the terminal title and cleared the screen,
+# and a traversal pin was reported as a valid pin while `cyrius` itself refuses that manifest. The
+# value gets the CLI reader's rule (`_dep_read_cyml_cyrius_field`, cbt/deps/pin.cyr — `_` INCLUDED,
+# so cyriusly never refuses a pin `cyrius` accepts), a refusal shows it with non-printing bytes as
+# \xNN, and a present pin that is not a single-line quoted string is refused rather than read as
+# "no pin". CHANGELOG [6.6.20] The manifest is the one the CLI reads, read whole under its 16 MiB
+# cap (CHANGELOG [6.6.6], [6.7.20]), and the pin is found and decoded by its rule (above,
+# CHANGELOG [6.7.21]).
 fn _print_resolved_version(): i64 {
-    # Reuse _dep_read_cyml_cyrius_field's logic inline — small.
-    # v6.6.6: the WHOLE manifest (was a 65535-byte cap): a `[package]` section past the cap
-    # was invisible, so `cyriusly use` with no argument reported the GLOBAL default for a
-    # repo that is in fact pinned. CHANGELOG [6.6.6] Up to the CLI's 16 MiB cap: a larger one is
-    # refused by name, as every `cyrius` verb refuses it. CHANGELOG [6.7.20]
     var ml = _cy_mf_load();                      # 6.7.20 (a8), 6.7.21 (a24): a refusal is named
     if (ml < 0) { return 1; }
-    var n = _cy_mf_rawn;
-    var buf = 0;
-    if (ml == 1 && streq(_cy_mf_name, "cyrius.cyml") == 1) { buf = _cy_mf_raw; }
-    if (buf != 0) {
-        if (n > 0) {
-            var p = 0;
-            while (p < n) {
-                if (memeq(buf + p, "[package]", 9) == 1) { break; }
-                p = p + 1;
-            }
-            if (p < n) {
-                p = p + 9;
-                while (p < n) {
-                    while (p < n && (load8(buf + p) == 10 || load8(buf + p) == 32 || load8(buf + p) == 9)) {
-                        p = p + 1;
-                    }
-                    if (p >= n) { break; }
-                    if (load8(buf + p) == 91) { break; }
-                    if (memeq(buf + p, "cyrius", 6) == 1) {
-                        var a = p + 6;
-                        while (a < n && (load8(buf + a) == 32 || load8(buf + a) == 9)) { a = a + 1; }
-                        if (a < n && load8(buf + a) == 61) {
-                            a = a + 1;
-                            while (a < n && (load8(buf + a) == 32 || load8(buf + a) == 9)) { a = a + 1; }
-                            return _cy_report_pin(buf, n, a);
-                        }
-                    }
-                    while (p < n && load8(buf + p) != 10) { p = p + 1; }
-                }
-            }
-        }
+    if (ml == 1) {
+        var v = _cy_mf_find_pin();
+        if (v >= 0) { return _cy_report_pin(v); }
     }
     # Fall back to global current.
     var cbuf[64];
@@ -763,32 +822,32 @@ fn _print_resolved_version(): i64 {
     return 0;
 }
 
-# The `[package].cyrius` value starting at buf[a] (just past `= `): print it as the resolved pin,
-# or refuse it by name (exit 1). A single-line `"…"` or `'…'` string only — a basic string
-# carrying a TOML escape holds a `\`, which no pin's shape allows. 6.6.20 (CBT-01)
-fn _cy_report_pin(buf, n, a): i64 {
-    var q = 0;
-    if (a < n) { q = load8(buf + a); }
-    var e = a + 1;
-    if (q == 34 || q == 39) {
-        while (e < n && load8(buf + e) != q && load8(buf + e) != 10) { e = e + 1; }
-    }
-    if ((q != 34 && q != 39) || e >= n || load8(buf + e) != q) {
-        var uq = "cyriusly: cyrius.cyml [package] cyrius must be a quoted version string — `cyrius` refuses this manifest too\n";
-        syscall(1, 2, uq, strlen(uq));
+# The `[package].cyrius` value at header offset `a` (just past `= `): print it as the resolved pin,
+# or refuse it by name (exit 1) as the CLI does — not a single-line quoted string (a bare token, a
+# `"""` string, a bad escape), or not a version once decoded. 6.6.20 (CBT-01)
+fn _cy_report_pin(a): i64 {
+    var pin = _cy_toml_str_at(_cy_mf_hd, _cy_mf_hn, a);
+    if (pin == 0) {
+        _cy_err_s("cyriusly: ");
+        _cy_err_s(_cy_mf_name);
+        _cy_err_s(" [package] cyrius must be a quoted version string — `cyrius` refuses this manifest too\n");
         return 1;
     }
-    var vs = a + 1;
-    if (_cy_shape_ok(buf + vs, e - vs, 1) == 0) {
-        syscall(1, 2, "cyriusly: cyrius.cyml [package] cyrius = '", 42);
-        _cy_err_shown(buf + vs, e - vs);
+    var pn = strlen(pin);
+    if (_cy_shape_ok(pin, pn, 1) == 0) {
+        _cy_err_s("cyriusly: ");
+        _cy_err_s(_cy_mf_name);
+        _cy_err_s(" [package] cyrius = '");
+        _cy_err_shown(pin, pn);
         var why = "' is not a version\n  a pin names a directory under <home>/versions: a leading digit, then only [0-9A-Za-z._-], no '..' — `cyrius` refuses this manifest too\n";
         syscall(1, 2, why, strlen(why));
         return 1;
     }
     syscall(1, 1, "cyrius ", 7);
-    syscall(1, 1, buf + vs, e - vs);
-    syscall(1, 1, " (pinned in cyrius.cyml)\n", 25);
+    syscall(1, 1, pin, pn);
+    syscall(1, 1, " (pinned in ", 12);
+    syscall(1, 1, _cy_mf_name, strlen(_cy_mf_name));
+    syscall(1, 1, ")\n", 2);
     return 0;
 }
 
@@ -949,7 +1008,14 @@ fn _cmd_use_v2(ver_cstr, is_global): i64 {
         # Per-repo default — write cyrius.cyml's [package].cyrius field.
         var mh = _cy_mf_load();                  # 6.7.20 (a8), 6.7.21 (a24): a refusal is named
         if (mh < 0) { return 1; }
-        if (mh == 0 || streq(_cy_mf_name, "cyrius.cyml") == 0) {
+        if (mh == 1 && streq(_cy_mf_name, "cyrius.toml") == 1) {
+            # The legacy manifest — `cyrius` reads its pin; cyriusly pins a cyrius.cyml only. "cd to a
+            # project root" sent the user away from the root they were in. CHANGELOG [6.7.21]
+            _cy_err_s("error: no cyrius.cyml in this directory: its manifest is the legacy cyrius.toml\n");
+            _cy_err_s("  `cyrius update` migrates it to cyrius.cyml; then cyriusly use <version> pins it\n");
+            return 1;
+        }
+        if (mh == 0) {
             syscall(1, 2, "error: no cyrius.cyml in this directory.\n", 41);
             #ifdef CYRIUS_TARGET_WIN
             # not `--global`, which Windows refuses (6.7.16's D84); install.ps1 switches it there

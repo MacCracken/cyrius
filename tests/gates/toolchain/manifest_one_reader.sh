@@ -31,6 +31,18 @@
 #      the first line is read (name / version / the toolchain pin in --print-config, and version
 #      reaches the program as CYRIUS_PKG_VERSION), and a TRANSITIVE dep manifest whose first line
 #      is `[deps.X]` behind a BOM still resolves X. Before, both read as absent without a word.
+#  11. (6.7.21) cyriusly (programs/cyriusly.cyr) carries the same rule for `[package] cyrius`: `use`
+#      names the pin the CLI RUNS and `use 4.5.6` rewrites exactly that key, so the CLI then runs
+#      4.5.6 and every other byte is kept — 19 shapes against a marker store. Its own scanners
+#      matched `[package]` anywhere (an earlier string, the CYML body), stopped at a nested array's
+#      `[` line, took a `cyrius =` line inside a `"""` string, and never read a quoted key, a second
+#      [package] table, an escaped pin or the legacy cyrius.toml; `use 4.5.6` rewrote a key the CLI
+#      does not read ("Pinned", the pin unchanged), left a multi-line pin's tail behind, and wrote
+#      `[package]cyrius = "4.5.6"` after a final `[package]` with no newline (the pin dropped).
+#      Mutations (measured 2026-12-14, CYRIUS_GATE_CYRIUSLY): the 45c7a088c cyriusly -> 11 of the
+#      19 shapes red (the 8 green: a BOM, a BOM with no pin, the header's last line x3, 3 controls);
+#      the span not run to the raw line end -> the 2 header's-last-line rows (a blank line before
+#      `---`); no newline led in before an insert at EOF -> the no-trailing-newline [package] row.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -176,5 +188,84 @@ printf '[package]\nname = "t"\n\n[deps.foo]\npath = "%s"\nmodules = ["dist/foo.c
 cmp -s "$W/a10bar/dist/bar.cyr" "$W/a10t/lib/bar.cyr" || fail10 "axis 10 transitive: a [deps.bar] behind a BOM in a dep's manifest was not resolved: $(tail -2 "$W/a10.out" | tr '\n' ' ')"
 [ "$A10" = 0 ] && echo "  ok axis 10: a leading UTF-8 BOM is stepped over: [package] name / version / pin are read, and a transitive [deps.X] on a BOM'd first line resolves"
 
+# ── axis 11: cyriusly reads, and rewrites, the [package] cyrius the CLI reads ───────────
+# (6.7.21) `cyriusly use` reported, and `cyriusly use <v>` rewrote, the pin with their own byte
+# scanners: `[package]` matched inside an earlier string and in the CYML body, a multi-line array
+# line starting `[` ended the table, a `cyrius =` line inside a `"""` string was the pin, and a
+# quoted key, a second [package] table, an escaped pin and the legacy cyrius.toml were not read.
+# Each row: `use` names the pin the CLI RUNS (a marker store: versions/<v>/bin/cyrius prints
+# PINNED-<v>), and after `use 4.5.6` the file is EXACTLY the expected one and the CLI runs 4.5.6.
+# CYRIUS_GATE_CYRIUSLY=<built cyriusly> runs it against another binary.
+A11=0
+fail11() { fail "$@"; A11=1; }
+if [ -n "${CYRIUS_GATE_CYRIUSLY:-}" ]; then cp "$CYRIUS_GATE_CYRIUSLY" "$W/cyriusly"
+else "$CC" < programs/cyriusly.cyr > "$W/cyriusly" 2> "$W/build.err" || { echo "FAIL: manifest_one_reader: programs/cyriusly.cyr does not build"; tail -3 "$W/build.err"; exit 1; }; fi
+chmod +x "$W/cyriusly"
+H11="$W/h11"
+for v in 1.2.3 4.5.6 9.9.9 6.0.0; do
+    mkdir -p "$H11/versions/$v/bin"; printf '#!/bin/sh\necho PINNED-%s\n' "$v" > "$H11/versions/$v/bin/cyrius"; chmod +x "$H11/versions/$v/bin/cyrius"
+done
+printf '6.0.0\n' > "$H11/current"
+cy11() { ( cd "$W/a11" && CYRIUS_HOME="$H11" "$W/cyriusly" "$@" ) > "$W/a11.out" 2> "$W/a11.err"; }
+cli11() { ( cd "$W/a11" && unset CYRIUS_RESOLVED && CYRIUS_HOME="$H11" "$W/cyrius" --version ) 2>&1 | head -1; }
+# row <label> <file> <manifest> <pin or - for none or ! for refused> <expected after `use 4.5.6`, or - when it must refuse>
+row11() {
+    rm -rf "$W/a11"; mkdir -p "$W/a11"; printf "$3" > "$W/a11/$2"; cp "$W/a11/$2" "$W/a11.orig"
+    r=0; cy11 use || r=$?
+    case "$4" in
+        -) { [ "$r" = 0 ] && grep -qxF "cyrius 6.0.0 (~/.cyrius/current — global default)" "$W/a11.out"; } \
+               || fail11 "axis 11 $1: use (rc $r): $(head -1 "$W/a11.out") $(head -1 "$W/a11.err")"
+           [ "$(cli11)" = "cyrius $V" ] || fail11 "axis 11 $1 premise: the CLI runs a pin: $(cli11)" ;;
+        !) { [ "$r" = 1 ] && grep -qF "must be a quoted version string" "$W/a11.err" && [ ! -s "$W/a11.out" ]; } \
+               || fail11 "axis 11 $1: use (rc $r) did not refuse the pin: $(head -1 "$W/a11.out") $(head -1 "$W/a11.err")"
+           case "$(cli11)" in *"must be a quoted version string"*) ;; *) fail11 "axis 11 $1 premise: the CLI does not refuse the pin: $(cli11)" ;; esac ;;
+        *) { [ "$r" = 0 ] && grep -qxF "cyrius $4 (pinned in $2)" "$W/a11.out"; } \
+               || fail11 "axis 11 $1: use (rc $r) named $(head -1 "$W/a11.out") $(head -1 "$W/a11.err"), the CLI runs $(cli11)"
+           [ "$(cli11)" = "PINNED-$4" ] || fail11 "axis 11 $1 premise: the CLI runs $(cli11), not $4" ;;
+    esac
+    r=0; cy11 use 4.5.6 || r=$?
+    if [ "$5" = - ]; then
+        { [ "$r" = 1 ] && cmp -s "$W/a11/$2" "$W/a11.orig"; } || fail11 "axis 11 $1: use 4.5.6 (rc $r) did not refuse, or wrote: $(head -1 "$W/a11.out") $(head -1 "$W/a11.err")"
+        if [ "$2" = cyrius.toml ] && [ -e "$W/a11/cyrius.cyml" ]; then fail11 "axis 11 $1: use 4.5.6 created a cyrius.cyml"; fi
+    else
+        printf "$5" > "$W/a11.want"
+        { [ "$r" = 0 ] && grep -qxF "Pinned cyrius.cyml to 4.5.6" "$W/a11.out" && cmp -s "$W/a11/$2" "$W/a11.want"; } \
+            || fail11 "axis 11 $1: use 4.5.6 (rc $r) wrote $(tr '\n' '|' < "$W/a11/$2"), want $(tr '\n' '|' < "$W/a11.want")"
+        [ "$(cli11)" = "PINNED-4.5.6" ] || fail11 "axis 11 $1: after use 4.5.6 the CLI runs $(cli11), not 4.5.6"
+    fi
+}
+row11 "[package] named in an earlier string" cyrius.cyml \
+    '[x]\nnote = "see [package]"\ncyrius = "9.9.9"\n\n[package]\nname = "p"\ncyrius = "1.2.3"\n' 1.2.3 \
+    '[x]\nnote = "see [package]"\ncyrius = "9.9.9"\n\n[package]\nname = "p"\ncyrius = "4.5.6"\n'
+row11 "[package] only in the CYML body" cyrius.cyml '[build]\nentry = "src/main.cyr"\n---\n[package]\ncyrius = "9.9.9"\n' - -
+grep -qxF "error: cyrius.cyml has no [package] section" "$W/a11.err" || fail11 "axis 11 [package] only in the CYML body: use 4.5.6 said $(head -1 "$W/a11.err")"
+row11 "a multi-line array whose inner line starts [" cyrius.cyml \
+    '[package]\nname = "p"\nkw = [\n  ["a"],\n]\ncyrius = "1.2.3"\n' 1.2.3 '[package]\nname = "p"\nkw = [\n  ["a"],\n]\ncyrius = "4.5.6"\n'
+row11 "a quoted key" cyrius.cyml '[package]\nname = "p"\n"cyrius" = "1.2.3"\n' 1.2.3 '[package]\nname = "p"\ncyrius = "4.5.6"\n'
+row11 "a cyrius = line inside a \"\"\" string" cyrius.cyml \
+    '[package]\nname = "p"\ndescription = """\ncyrius = "9.9.9"\n"""\ncyrius = "1.2.3"\n' 1.2.3 \
+    '[package]\nname = "p"\ndescription = """\ncyrius = "9.9.9"\n"""\ncyrius = "4.5.6"\n'
+row11 "a legacy cyrius.toml" cyrius.toml '[package]\nname = "p"\ncyrius = "1.2.3"\n' 1.2.3 -
+grep -qxF "error: no cyrius.cyml in this directory: its manifest is the legacy cyrius.toml" "$W/a11.err" || fail11 "axis 11 a legacy cyrius.toml: use 4.5.6 said $(head -1 "$W/a11.err")"
+row11 "an escaped pin (\\\\u002e)" cyrius.cyml '[package]\nname = "p"\ncyrius = "1.2\\u002e3"\n' 1.2.3 '[package]\nname = "p"\ncyrius = "4.5.6"\n'
+row11 "a \"\"\" pin" cyrius.cyml '[package]\nname = "p"\ncyrius = """1.2.3"""\n' ! '[package]\nname = "p"\ncyrius = "4.5.6"\n'
+row11 "a multi-line array pin (replaced whole)" cyrius.cyml '[package]\ncyrius = [\n  "1.2.3",\n]\nname = "p"\n' ! '[package]\ncyrius = "4.5.6"\nname = "p"\n'
+row11 "[package] as the last bytes, no newline" cyrius.cyml '[build]\nentry = "src/main.cyr"\n[package]' - '[build]\nentry = "src/main.cyr"\n[package]\ncyrius = "4.5.6"\n'
+row11 "a second [package] table holds the pin" cyrius.cyml '[package]\nname = "p"\n[x]\nk = 1\n[package]\ncyrius = "1.2.3"\n' 1.2.3 \
+    '[package]\nname = "p"\n[x]\nk = 1\n[package]\ncyrius = "4.5.6"\n'
+row11 "a BOM" cyrius.cyml '\357\273\277[package]\nname = "p"\ncyrius = "1.2.3"\n' 1.2.3 '\357\273\277[package]\nname = "p"\ncyrius = "4.5.6"\n'
+row11 "a BOM, no pin (inserted)" cyrius.cyml '\357\273\277[package]\nname = "p"\n' - '\357\273\277[package]\ncyrius = "4.5.6"\nname = "p"\n'
+row11 "the pin on the header's last line (a --- body follows)" cyrius.cyml '[package]\nname = "p"\ncyrius = "1.2.3"\n---\nbody\n' 1.2.3 \
+    '[package]\nname = "p"\ncyrius = "4.5.6"\n---\nbody\n'
+row11 "a blank line between the pin and ---" cyrius.cyml '[package]\nname = "p"\ncyrius = "1.2.3"\n\n---\nbody\n' 1.2.3 \
+    '[package]\nname = "p"\ncyrius = "4.5.6"\n\n---\nbody\n'
+row11 "[package] on the header's last line, no pin (a --- body follows)" cyrius.cyml '[build]\nentry = "src/main.cyr"\n[package]\n---\nbody\n' - \
+    '[build]\nentry = "src/main.cyr"\n[package]\ncyrius = "4.5.6"\n---\nbody\n'
+row11 "control: a commented pin line" cyrius.cyml '[package]\nname = "p"\ncyrius = "1.2.3"  # pinned\nversion = "1"\n' 1.2.3 \
+    '[package]\nname = "p"\ncyrius = "4.5.6"\nversion = "1"\n'
+row11 "control: no pin (inserted at the top of [package])" cyrius.cyml '[package]\nname = "p"\nversion = "1"\n' - '[package]\ncyrius = "4.5.6"\nname = "p"\nversion = "1"\n'
+row11 "control: the last line, no newline" cyrius.cyml '[package]\nname = "p"\ncyrius = "1.2.3"' 1.2.3 '[package]\nname = "p"\ncyrius = "4.5.6"\n'
+[ "$A11" = 0 ] && echo "  ok axis 11: cyriusly use names the pin the CLI runs, and use 4.5.6 rewrites exactly that key (19 shapes: a [package] in a string or the CYML body, a nested array, a quoted key, a \"\"\" string, the legacy cyrius.toml, an escape, a \"\"\" / array pin, no trailing newline, a second [package], a BOM, the header's last line)"
+
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: manifest_one_reader (whole manifest, TOML values, CYML body, package, 16 MiB refusal, unclosed values, BOM)"
+echo "PASS: manifest_one_reader (whole manifest, TOML values, CYML body, package, 16 MiB refusal, unclosed values, BOM; cyriusly's pin read and rewrite)"
