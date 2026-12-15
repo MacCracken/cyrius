@@ -1,0 +1,9 @@
+object;
+# 6.7.21 (a27): a unit that declares the args anchor (`_args_sp0`, lib/syscalls_linux_common.cyr's) — its object
+# names it as a LOCAL STT_OBJECT (EMITELF_OBJ, src/backend/x86/fixup.cyr), which cyrld's `_start` stores the entry
+# stack pointer into. pe_hosted_elf_object.sh compares the Windows-hosted compiler's .o of it with the Linux one.
+var _args_sp0 = 0;
+fn anchor_argc(): i64 {
+    if (_args_sp0 == 0) { return 0 - 1; }
+    return load64(_args_sp0);
+}

@@ -15,9 +15,11 @@
 #   1  x86 Mach-O compiler build: zero "syscall 12 not routed" warnings (was 2). No wine needed.
 #   2  source pin: no SYS_BRK / syscall(12 anywhere in src/backend/x86/fixup.cyr.
 #   3  under wine (SKIP without it): the PE compiler built FROM SOURCE, run with
-#      CYRIUS_TARGET_WIN=0 over the four object fixtures in tests/fixtures/linker/, exits 0 and
+#      CYRIUS_TARGET_WIN=0 over the object fixtures in tests/fixtures/linker/ (floor 5), exits 0 and
 #      writes an .o byte-identical to the Linux compiler's for the same fixture. The Linux .o
-#      must itself be an ELF relocatable (anti-vacuous: two empty files are equal too).
+#      must itself be an ELF relocatable (anti-vacuous: two empty files are equal too). anchor.cyr
+#      declares the args anchor, so its .o carries the anchor's symbol (6.7.21, a27: EMITELF_OBJ's
+#      symbol table is shared by both hosts) — its Linux .o must name `_args_sp0`.
 # MUTATION (6.6.10, built and run): restore the brk pair → row 1 reports 2 warnings, row 2
 # names the line, row 3 fails every fixture with the brk error — RED on all three.
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
@@ -76,12 +78,15 @@ else
       if [ "$(head -c 4 "$T/$b.lin.o" | od -An -tx1 | tr -d ' ')" != "7f454c46" ] || [ "$(od -An -tu1 -j16 -N1 "$T/$b.lin.o" | tr -d ' ')" != "1" ]; then
         _bad "$b: the Linux compiler's output is not an ELF relocatable (anti-vacuous)"; continue
       fi
+      if [ "$b" = anchor ] && ! grep -q _args_sp0 "$T/$b.lin.o"; then
+        _bad "anchor: the Linux .o names no _args_sp0 (the args anchor's symbol, 6.7.21)"; continue
+      fi
       rc=0; CYRIUS_TARGET_WIN=0 wine "$T/cycc.exe" < "$fx" > "$T/$b.pe.o" 2> "$T/$b.pe.err" || rc=$?
       if [ "$rc" -ne 0 ]; then _bad "$b: cycc.exe (CYRIUS_TARGET_WIN=0) rc $rc — $(grep -m1 '^error' "$T/$b.pe.err")"
       elif ! cmp -s "$T/$b.lin.o" "$T/$b.pe.o"; then _bad "$b: the Windows-hosted .o differs from the Linux .o"
       else pass=$((pass + 1)); fi
     done
-    [ "$nfx" -ge 4 ] || _bad "only $nfx object fixtures under tests/fixtures/linker (floor 4)"
+    [ "$nfx" -ge 5 ] || _bad "only $nfx object fixtures under tests/fixtures/linker (floor 5)"
     _wine_down; rm -rf "$T/wp"
   fi
 fi

@@ -33,6 +33,7 @@ var R_X86_64_GOTPCREL = 9;
 
 # Symbol type/bind (st_info)
 var STT_NOTYPE  = 0;
+var STT_OBJECT  = 1;
 var STT_FUNC    = 2;
 var STT_SECTION = 3;
 var STB_LOCAL  = 0;
@@ -67,7 +68,10 @@ var MOD_SYMTAB_SIZE[64];
 var MOD_STRTAB_OFF[64];
 var MOD_RELA_OFF[64];
 var MOD_RELA_SIZE[64];
+var MOD_ANCHOR[64];         # 6.7.21: the module's args anchor `_args_sp0` — 1 in .data, 2 in .bss, 0 none
+var MOD_ANCHOR_VAL[64];     # its offset in that section
 var MOD_COUNT = 0;
+var ANCHOR_COUNT = 0;       # the modules with an anchor: one 13-byte store each in the `_start` stub
 
 # ================================================================
 # Merged global symbol table.
@@ -251,9 +255,63 @@ fn load_module(path): i64 {
     if (symtab_link > 0) {
         store64(&MOD_STRTAB_OFF + id * 8, read_u64(sh_base, symtab_link * 64 + 24));
     }
+    find_args_anchor(id);
     MOD_COUNT = MOD_COUNT + 1;
     return id;
 }
+
+# ⛔ 6.7.21 (a27) — THE `_start` STUB STORES EVERY MODULE'S ARGS ANCHOR. A cycc executable's landing stores its
+# entry stack pointer into the stdlib global `_args_sp0` (lib/syscalls_linux_common.cyr), so args_init / getenv
+# read argv and envp off the initial stack: no /proc, no fd. A cyrld-linked program has no landing — the stub
+# below is its entry — and stored nothing, so it read /proc only: `args_init=-24 argc=0` with no free fd, an
+# empty command line and environment in a chroot without /proc. cycc's `object;` writer names the anchor (a
+# LOCAL STT_OBJECT in the module's .data or .bss: EMITELF_OBJ, src/backend/x86/fixup.cyr); this records where
+# it sits, and emit_executable stores rsp into each module's copy (every module that includes the stdlib has
+# its own) before the first `_cyrius_init` call. A module without the stdlib has none and links as before.
+# CHANGELOG [6.7.21]
+fn find_args_anchor(mi): i64 {
+    store64(&MOD_ANCHOR + mi * 8, 0);
+    store64(&MOD_ANCHOR_VAL + mi * 8, 0);
+    var buf = load64(&MOD_BUF + mi * 8);
+    var symtab_off = load64(&MOD_SYMTAB_OFF + mi * 8);
+    var strtab_off = load64(&MOD_STRTAB_OFF + mi * 8);
+    var nsyms = load64(&MOD_SYMTAB_SIZE + mi * 8) / 24;
+    var dsh = load64(&MOD_DATA_SHNDX + mi * 8);
+    var bsh = load64(&MOD_BSS_SHNDX + mi * 8);
+    var si = 1;
+    while (si < nsyms) {
+        var sym = buf + symtab_off + si * 24;
+        if ((load8(sym + 4) & 15) == STT_OBJECT) {
+            if (streq(buf + strtab_off + read_u32(sym, 0), "_args_sp0") == 1) {
+                var shn = read_u16(sym, 6);
+                var kind = 0;
+                if (dsh != 0 && shn == dsh) { kind = 1; }
+                if (bsh != 0 && shn == bsh) { kind = 2; }
+                if (kind != 0) {
+                    store64(&MOD_ANCHOR + mi * 8, kind);
+                    store64(&MOD_ANCHOR_VAL + mi * 8, read_u64(sym, 8));
+                    ANCHOR_COUNT = ANCHOR_COUNT + 1;
+                    return 1;
+                }
+            }
+        }
+        si = si + 1;
+    }
+    return 0;
+}
+
+# The final VA of module mi's args anchor (DATA_VA / BSS_VA set), or -1 when it has none.
+fn args_anchor_va(mi): i64 {
+    var kind = load64(&MOD_ANCHOR + mi * 8);
+    var val = load64(&MOD_ANCHOR_VAL + mi * 8);
+    if (kind == 1) { return DATA_VA + load64(&MOD_DATA_BASE + mi * 8) + val; }
+    if (kind == 2) { return BSS_VA + load64(&MOD_BSS_BASE + mi * 8) + val; }
+    return 0 - 1;
+}
+
+# The `_start` stub's bytes: a 13-byte anchor store per module with an anchor, a 5-byte call per module, and the
+# 9-byte exit (emit_executable).
+fn stub_bytes(): i64 { return 13 * ANCHOR_COUNT + 5 * MOD_COUNT + 9; }
 
 # Pass 1: concatenate .text — assign each module a base offset in merged output.
 fn assign_text_layout(): i64 {
@@ -311,12 +369,12 @@ fn assign_data_layout(): i64 {
 }
 
 # The merged sections' VAs: data right after text (16-byte aligned), rodata after data, and the .bss
-# past the file's end — the _start stub (5 B per module + 9) follows rodata in emit_executable —
+# past the file's end — the _start stub (stub_bytes) follows rodata in emit_executable —
 # 16-aligned (6.7.20: memory only, p_memsz > p_filesz). Set after the layout and again after compaction.
 fn set_data_vas(): i64 {
     DATA_VA = align16(ENTRY_VA + MERGED_TEXT_SIZE);
     RODATA_VA = align8(DATA_VA + MERGED_DATA_SIZE);
-    BSS_VA = (align8(RODATA_VA + MERGED_RODATA_SIZE + 5 * MOD_COUNT + 9) + 15) & (0 - 16);
+    BSS_VA = (align8(RODATA_VA + MERGED_RODATA_SIZE + stub_bytes()) + 15) & (0 - 16);
     return 0;
 }
 
@@ -1080,11 +1138,12 @@ fn remap_intra_module_calls(): i64 {
 }
 
 # Write the linked merged sections as an ET_EXEC ELF to `out_path`.
-# Entry is a 14-byte `_start` stub that calls `_cyrius_init` of the FIRST
-# module and exits with rax as status. Stub needed because _cyrius_init
+# Entry is a `_start` stub (stub_bytes) that stores the entry rsp into each
+# module's args anchor, calls every module's `_cyrius_init` and exits with the
+# last one's rax as status. Stub needed because _cyrius_init
 # ends with `leave; ret` — returning to argc would SIGSEGV.
 # Layout: 64 B ELF header + 56 B program header + merged_text (aligned) +
-# merged_data (aligned) + merged_rodata (aligned) + 14 B _start, then
+# merged_data (aligned) + merged_rodata (aligned) + the _start stub, then
 # .shstrtab + section header table appended past the loaded segment.
 # Single PT_LOAD RWX — beta2 doesn't enforce W^X protection; that's for
 # multi-segment work later.
@@ -1106,10 +1165,11 @@ fn emit_executable(out_path): i64 {
     var rodata_off = data_off + MERGED_DATA_SIZE;
     rodata_off = align8(rodata_off);
     var stub_off = rodata_off + MERGED_RODATA_SIZE;
-    # Stub = one `call _cyrius_init` per module (5 bytes each, reverse
+    # Stub = the args-anchor stores (13 bytes per module that has one, 6.7.21), then one
+    # `call _cyrius_init` per module (5 bytes each, reverse
     # cmdline order so deps init first, cmdline-arg-0 init last — its rax
     # becomes the exit status). Plus 9 bytes for `mov edi,eax; mov eax,60; syscall`.
-    var stub_size = 5 * MOD_COUNT + 9;
+    var stub_size = stub_bytes();
     var total = stub_off + stub_size;
     total = align8(total);
 
@@ -1173,6 +1233,10 @@ fn emit_executable(out_path): i64 {
         ri = ri + 1;
     }
     # ---- _start stub at stub_off ----
+    # First, for each module with an args anchor (find_args_anchor; 6.7.21), while rsp is still the
+    # entry stack pointer ([rsp] = argc, argv, NULL, envp — the store a cycc executable's landing makes):
+    #   48 B8 imm64         movabs rax, &_args_sp0   (any VA: no disp32 range to outgrow)
+    #   48 89 20            mov [rax], rsp
     # For each module in REVERSE cmdline order:
     #   E8 xx xx xx xx      call _cyrius_init of that module
     # then:
@@ -1181,8 +1245,19 @@ fn emit_executable(out_path): i64 {
     #   0F 05               syscall
     # Reverse order → deps init first, cmdline-arg-0 (main) init LAST,
     # so its rax is what gets piped to exit.
-    var mi = MOD_COUNT - 1;
     var cur_off = stub_off;
+    var ai = 0;
+    while (ai < MOD_COUNT) {
+        var anchor_va = args_anchor_va(ai);
+        if (anchor_va >= 0) {
+            store8(O + cur_off, 0x48); store8(O + cur_off + 1, 0xB8);
+            store64(O + cur_off + 2, anchor_va);
+            store8(O + cur_off + 10, 0x48); store8(O + cur_off + 11, 0x89); store8(O + cur_off + 12, 0x20);
+            cur_off = cur_off + 13;
+        }
+        ai = ai + 1;
+    }
+    var mi = MOD_COUNT - 1;
     while (mi >= 0) {
         var init_va = find_local_sym(mi, "_cyrius_init");
         if (init_va < 0) {
