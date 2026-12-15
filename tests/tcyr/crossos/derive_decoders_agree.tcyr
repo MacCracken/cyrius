@@ -907,4 +907,21 @@ assert_eq(wv_once(0, wv_n0), 0, "refused vec: scanner, one refused allocation re
 assert_eq(wv_once(1, wv_n1), 0,
   "refused vec: pairs, one refused allocation returns 0 (6.7.20: a refused key gave an empty vec)");
 
+# ── a document bayan refused is the pairs form's 0, as the scanner's 0 json is (6.7.21's a20) ──
+# `T_from_json(0)` — bayan_json_parse's answer for a refused allocation, or (bayan 1.11.1) a duplicate key — decoded as
+# an object of absent keys: a zeroed, non-zero struct, which the caller could not tell from `{}`. It returns 0 now,
+# before its struct allocation (the scanner's `T_from_json_str(0)` has since 6.5.37). Mutation (2026-12-14, x86_64:
+# the emitted `if (pairs == 0) { return 0; }` dropped, = the tree before): RED 5.
+assert_eq(Kp_from_json(0), 0, "a20: pairs Kp_from_json(0) returns 0 (6.7.20: a zeroed struct)");
+assert_eq(Kp_from_json_str(0), 0, "a20: scanner Kp_from_json_str(0) returns 0, as before");
+assert_eq(All_from_json(0), 0, "a20: pairs All_from_json(0), every field kind, returns 0 (6.7.20: a zeroed struct)");
+assert_eq(V_from_json(0), 0, "a20: pairs V_from_json(0), a Vec field, returns 0 (6.7.20: a struct with an empty vec)");
+var a20_ta = test_allocator();
+alloc_push(a20_ta);
+var a20_q = Kp_from_json(0);
+alloc_pop();
+assert_eq(test_allocator_alloc_count(a20_ta), 0, "a20: pairs Kp_from_json(0) allocates nothing (6.7.20: its struct)");
+assert_eq(Kp_from_json(bayan_json_parse(str_from("{\"n\":1,\"n\":2}"))), 0,
+  "a20: pairs, a duplicate key bayan refuses returns 0 (6.7.20: a zeroed struct, n 0)");
+
 var r = assert_summary();

@@ -4836,7 +4836,9 @@ came back as a struct with that field 0 (a nested struct's every field), as if t
 the key; the scanner `T_from_json_str` still reads a duplicate key last-wins. The pairs form also
 allocated a `Str` key per field (`str_from("<field>")`), a refused one reading its field absent
 too; it now looks each key up as the C string it is (`bayan_json_get_by_cstr`), allocating none.
-A `null` or missing `Str` / `cstring` allocates nothing and is no failure. It needs `lib/bayan.cyr`
+A `null` or missing `Str` / `cstring` allocates nothing and is no failure. `T_from_json(0)` — what
+`bayan_json_parse` answers for a document it refuses — returns 0, as `T_from_json_str(0)` does
+(6.7.21; through 6.7.20 it returned a zeroed struct, every key read as absent). It needs `lib/bayan.cyr`
 in scope. A field name declared twice (a warning; an error under `--strict`, see [Structs](#structs))
 has one key, the first field's: the writer writes it once and both decoders fill only the first
 field, the later one left 0 (6.7.20; the pairs form filled both).

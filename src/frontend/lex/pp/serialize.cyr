@@ -222,10 +222,13 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # field came back a wild pointer (a missing Vec field is an empty vec, its arm's own store). The 0 check
     # comes with the memset (a refused allocation is 0, the failure return; it was written through).
     # CHANGELOG [6.7.19]
+    # 6.7.21's a20: a 0 `pairs` (a document bayan_json_parse refused — a refused allocation, or a duplicate key since
+    # bayan 1.11.1) is the decoder's 0, as the scanner's 0 `json` is: it was decoded as an object of absent keys, a
+    # zeroed non-zero struct. CHANGELOG [6.7.21]
     op = op + PP_EMIT_STR(out, op, _svis);
     op = op + PP_EMIT_STR(out, op, "fn ");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
-    op = op + PP_EMIT_STR(out, op, "_from_json(pairs) {\nvar ptr = alloc(");
+    op = op + PP_EMIT_STR(out, op, "_from_json(pairs) {\nif (pairs == 0) { return 0; }\nvar ptr = alloc(");
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nif (ptr == 0) { return 0; }\nmemset(ptr, 0, ");
     op = op + PP_EMIT_INT(out, op, cumul_off);
@@ -475,8 +478,9 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
 # allocation was refused, which the decoder returns (the memcpy read the 0 and faulted). CHANGELOG [6.7.19]
 # 6.7.21: an object bayan_json_parse refuses (its 0: a refused allocation, or a duplicate key since bayan 1.11.1)
 # clears `_vok` too, by a compare (no jump: PP_DFKIND's note). The inner decoder is still called on the 0, as it was:
-# a derived one answers a zeroed struct for no pairs, which `_cy_nestcp` copied in, so the field read as an object of
-# absent keys (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.21]
+# a derived one answered a zeroed struct for no pairs, which `_cy_nestcp` copied in, so the field read as an object of
+# absent keys (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); since a20 it
+# answers 0, and a hand-written `<type>_from_json` gets bayan's 0 as it always did. CHANGELOG [6.7.21]
 fn PP_DNEST_PAIRS(S, out, op, fi): i64 {
     var tn = S + 0x1FE000 + fi * 32;
     op = op + PP_EMIT_STR(out, op, "if (_cy_pdec_isobj(v) == 1) { _q = bayan_json_parse(v); ");
