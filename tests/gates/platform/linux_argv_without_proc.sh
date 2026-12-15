@@ -53,6 +53,15 @@
 #   A8  the CLI, built as it ships, in the chroot: `CYRIUS_HOME=/zz/home cyrius which` prints
 #       /zz/home/bin/cycc (cbt/core.cyr's `_cbt_environ` read /proc/self/environ itself, so the CLI
 #       had no environment there: `error: which: no cycc found (looked ... in /root/.cyrius/bin`).
+#   A10 the compiler's /proc FALLBACK, through the seed's gen1 (bootstrap/asm -> cybs -> gen1, as
+#       scripts/seed-derive-cycc.sh builds it). cybs emits no landing store, so gen1 is the one
+#       compiler whose three readers still take /proc — and nothing else drives that code now.
+#       A10c (anti-vacuous): under `ulimit -n 3` gen1's --version is unseen (an ELF), so gen1 has
+#       no anchor and the rows ran /proc. `gen1 --version` and `gen1 <300 B> --version` print the
+#       version (_cmdline_read); `env -i PAD=<9000 B>` then CYRIUS_PIE=1 -> ET_DYN, CYRIUS_TARGET_WIN=1
+#       -> MZ, neither -> ET_EXEC (_read_env past 8 KB); `env -i CYRIUS_HOME=<h>` resolves a stdlib
+#       include (_env_scan_homes). The fuller /proc matrices run gen1 too: include_fallback_cyrius_home,
+#       compiler_reads_whole_environment, emit_js_per_host_fork axis 5.
 #
 # MUTATION LEDGER (6.7.21, a scratch copy of src/ lib/ and this gate, build/cycc rebuilt from each
 # mutant by the tree's compiler, gate re-run):
@@ -67,6 +76,13 @@
 #   the compiler's three stack reads removed (_cmdline_read,  -> 8 rows RED: every A9
 #   _read_env, _env_scan_homes)                                (A9e stays green: /proc)
 #   _read_env_vec reading `entry[len(name)]` before the match -> 2 rows RED: A9e's cycc rows (rc 139)
+#   the compiler's three /proc arms gutted at once (a return -> 5 rows RED: A10's two --version rows,
+#   before each open: _cmdline_read, _read_env,                  CYRIUS_PIE, CYRIUS_TARGET_WIN and
+#   _env_scan_homes; 6.7.21's review — before A10 no gate        CYRIUS_HOME (A10c and the control stay
+#   went RED under it)                                           green); and the gen1 rows elsewhere:
+#                                                                compiler_reads_whole_environment 12,
+#                                                                emit_js_per_host_fork axis 5 5,
+#                                                                include_fallback_cyrius_home 32
 #
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
@@ -305,6 +321,39 @@ for a9 in main_cx:cycc main_win:cycc_win; do
     check "A9 the Linux-hosted $a9s compiler builds" 0 "$rc"
     check "A9 $a9s --version under ulimit -n 3" "$a9n $VER" "$(runin "$D" 3 "$D/$a9s" --version < /dev/null)"
 done
+
+# A10: the compiler's /proc fallback, through the seed's gen1 (the one compiler built without the
+# landing store: cybs emits none). CHANGELOG [6.7.21]
+g1=no
+{ bootstrap/asm < bootstrap/cybs.cyr > "$D/cybs" 2> "$D/g1.err" && chmod +x "$D/cybs" \
+    && "$D/cybs" < src/main.cyr > "$D/gen1" 2>> "$D/g1.err" && [ -s "$D/gen1" ] && chmod +x "$D/gen1" && g1=yes; }
+check "A10 gen1 builds (seed -> cybs -> gen1)" yes "$g1"
+if [ "$g1" = yes ]; then
+    # The output file is opened BEFORE the limit (a shell under `ulimit -n 3` can open nothing).
+    ( exec > "$D/g1c"; ulimit -n 3 && exec "$D/gen1" --version ) < /dev/null 2> /dev/null
+    check "A10c control: gen1 has no anchor — under ulimit -n 3 its /proc read fails, --version is unseen (an ELF)" \
+        "177 E L F" "$(od -An -N4 -c "$D/g1c" | tr -s ' ' | sed 's/^ //; s/ $//')"
+    check "A10 gen1 --version (_cmdline_read's /proc arm)" "cycc $VER" "$(runin "$D" "" "$D/gen1" --version < /dev/null)"
+    L300=$(awk 'BEGIN { s = ""; for (i = 0; i < 300; i++) s = s "z"; print s }')
+    check "A10 gen1 <a 300-byte argument> --version (the /proc read is whole)" "cycc $VER" \
+        "$(runin "$D" "" "$D/gen1" "$L300" --version < /dev/null)"
+    P9K=$(awk 'BEGIN { s = ""; for (i = 0; i < 9000; i++) s = s "x"; print s }')
+    rc=0; env -i PAD="$P9K" CYRIUS_PIE=1 "$D/gen1" < "$D/a9e.cyr" > "$D/g1p" 2> /dev/null || rc=$?
+    check "A10 env -i PAD=<9000 B> CYRIUS_PIE=1 gen1: ET_DYN (_read_env's /proc arm past 8 KB)" "0 3" \
+        "$rc $(od -An -tu2 -j16 -N2 "$D/g1p" 2>/dev/null | tr -d ' ')"
+    rc=0; env -i PAD="$P9K" CYRIUS_TARGET_WIN=1 "$D/gen1" < "$D/a9e.cyr" > "$D/g1w" 2> /dev/null || rc=$?
+    check "A10 env -i PAD=<9000 B> CYRIUS_TARGET_WIN=1 gen1: a PE" "0 MZ" "$rc $(head -c 2 "$D/g1w")"
+    rc=0; env -i PAD="$P9K" "$D/gen1" < "$D/a9e.cyr" > "$D/g1e" 2> /dev/null || rc=$?
+    check "A10 control: env -i PAD=<9000 B> gen1, no selector: ET_EXEC" "0 2" \
+        "$rc $(od -An -tu2 -j16 -N2 "$D/g1e" 2>/dev/null | tr -d ' ')"
+    mkdir -p "$D/h10/versions/$VER/lib"
+    printf 'fn ten(): i64 { return 10; }\n' > "$D/h10/versions/$VER/lib/a10ten.cyr"
+    printf 'include "lib/a10ten.cyr"\nvar x = ten();\nsyscall(60, x);\n' > "$D/a10.cyr"
+    rc=0; (cd "$D" && env -i CYRIUS_HOME="$D/h10" "$D/gen1" < a10.cyr > a10 2> a10.err) || rc=$?
+    xrc=x; [ "$rc" = 0 ] && { chmod +x "$D/a10"; xrc=0; "$D/a10" || xrc=$?; }
+    check "A10 env -i CYRIUS_HOME=<h> gen1: the stdlib include resolves, exit 10 (_env_scan_homes' /proc arm)" \
+        "0 10" "$rc $xrc"
+fi
 
 # A3: the stack blob equals the /proc blob, args and environment, in one process.
 mkdir -p "$D/c" && cp "$D/cmp" "$D/c/p"
