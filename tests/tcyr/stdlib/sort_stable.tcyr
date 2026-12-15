@@ -1,0 +1,785 @@
+# sort_stable.tcyr — lib/sort.cyr, the stable sorts (issues/archived/2026-11-11-no-stable-sort.md;
+# the cmp(ctx, a, b) shape 6.7.21's D2 carries with the heap; CHANGELOG [6.7.21]).
+#
+# ⛔ THE COMPARISON ORDER IS THE CONTRACT (lib/sort.cyr's header): a bottom-up merge, run widths
+# 1, 2, 4, ...; at width w the runs [i, i + w) and [i + w, min(i + 2w, n)) merge for i = 0, 2w,
+# ...; a merge takes the right head r only when cmp(r, l) < 0, l the left head. Rows M pin it with
+# hashes computed ONCE outside the tree by a Python model of that contract (not committed): the
+# same passes over a list; a splitmix64 stream (state += 0x9E3779B97F4A7C15, then the two
+# xor-shift-multiply rounds; rnd(n) = (next >> 1) % n); every output element through FNV-1a 64
+# over its two little-endian u32 halves, from 0xcbf29ce484222325. A change of merge pattern, an
+# insertion cutoff, a pre-scan or a swapped argument order changes them.
+#
+# ROWS
+#   R  the filed repro (pravash's), switched to vec_sort_stable_by as its header asks: 256
+#      elements, 8 keys -> 0 adjacent equal-key pairs out of input order (vec_sort_by: 125)
+#   B  bhava's pins, descending by partial_cmp(..).unwrap_or(Equal) (a NaN ties with every key):
+#      [1.0, NaN, 2.0] -> [2.0, 1.0, NaN] and [0.5, NaN, 0.25, 0.75] -> [0.75, 0.5, NaN, 0.25],
+#      through the words, vec and sized forms
+#   M  model hashes: 500 arrays (n = 1 + rnd(40)) of keys from 13 values (NaN, -NaN, a NaN payload,
+#      ±0, ±inf, ...) index-sorted descending by partial_cmp through the words, vec and sized forms;
+#      300 arrays (n = 1 + rnd(64)) under a deterministic intransitive comparator, through the
+#      words, vec and sized forms
+#   F  f64_sort_stable: -NaN, a -NaN payload, -inf, ..., -0.0, +0.0, subnormals, ..., inf, a NaN
+#      payload, NaN, each twice, in IEEE totalOrder (Rust's f64::total_cmp)
+#   W  the words form: the ctx reaches cmp (bodh's index array by an f64 salience in a ctx table,
+#      descending, ±0 tied, so they keep index order); cmp 0 = signed i64 order
+#   S  stride records: 24 bytes (key, id, payload), 12 (4-byte copies), 5 (byte copies, unaligned)
+#   E  edges on every form: n = 0, 1, 2; n < 0, a null or overlapping scratch, esize <= 0,
+#      n * esize past i64, a sized sort without cmp -> -1 with the array unchanged
+#   D  differential: 10,000 tie-heavy keys (16 values) against a reference top-down merge sort on
+#      the words, vec and sized forms; 10,000 random f64 bit patterns against the reference on the
+#      total-order key
+#   A  allocation: vec_sort_stable_by_a with the allocator refusing answers -1 with the vec unchanged
+#      (buffer and contents) and 0 once it serves; through a counting freeing Allocator one block of
+#      n words and its free per sort, nothing for n < 2; vec_sort_stable_by under an alloc_push scope
+#      that refuses answers -1 (never an abort); allocator 0 / vec 0 -> -1
+#   N  comparators that are no order (random answers, always -1, always +1): a permutation, and
+#      every call returns
+include "lib/sort.cyr"
+include "lib/assert.cyr"
+
+var _rs = 0;
+fn _rng(): i64 {
+    _rs = _rs + 0x9E3779B97F4A7C15;
+    var z = _rs;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    return z ^ (z >> 31);
+}
+fn _rnd(n): i64 { return (_rng() >> 1) % n; }
+
+var FNV_P = 0x100000001b3;
+fn _mixw(h, w): i64 {
+    h = (h ^ (w & 0xFFFFFFFF)) * FNV_P;
+    return (h ^ (w >> 32)) * FNV_P;
+}
+
+# f64 bit patterns
+var F_ONE = 0x3FF0000000000000;
+var F_TWO = 0x4000000000000000;
+var F_HALF = 0x3FE0000000000000;
+var F_QUART = 0x3FD0000000000000;
+var F_3Q = 0x3FE8000000000000;
+var F_NAN = 0x7FF8000000000000;
+
+# ---- comparators ----
+
+# Words (key << 32 | id): the key only.
+fn _cmp_hi(ctx, a, b): i64 {
+    var ka = a >> 32;
+    var kb = b >> 32;
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+fn _cmp2_hi(a, b): i64 { return _cmp_hi(0, a, b); }
+
+# Rust's |a, b| b.partial_cmp(a).unwrap_or(Equal) on two f64 bit patterns: descending, a NaN ties
+# with every key, -0.0 ties with +0.0.
+fn _pdesc(ka, kb): i64 {
+    if (f64_lt(kb, ka) == 1) { return 0 - 1; }
+    if (f64_lt(ka, kb) == 1) { return 1; }
+    return 0;
+}
+fn _cmp_pd_bits(ctx, a, b): i64 { return _pdesc(a, b); }
+fn _cmp2_pd_bits(a, b): i64 { return _pdesc(a, b); }
+fn _cmp_pd_ptr(ctx, pa, pb): i64 { return _pdesc(load64(pa), load64(pb)); }
+
+# Indices into a key table: the words form gets the table as ctx, the vec form reads _KT.
+var _KT = 0;
+fn _cmp_pd_idx(ctx, a, b): i64 { return _pdesc(load64(ctx + a * 8), load64(ctx + b * 8)); }
+fn _cmp2_pd_idx(a, b): i64 { return _pdesc(load64(_KT + a * 8), load64(_KT + b * 8)); }
+
+# A deterministic comparator that is no order at all: the sign of a hash of the ordered pair.
+fn _hc(a, b): i64 {
+    var x = a * 1000003 + b * 7919 + 17;
+    x = (x ^ (x >> 31)) * 0xBF58476D1CE4E5B9;
+    x = x ^ (x >> 29);
+    return ((x >> 1) % 3) - 1;
+}
+fn _cmp_hc(ctx, a, b): i64 { return _hc(a, b); }
+fn _cmp2_hc(a, b): i64 { return _hc(a, b); }
+fn _cmp_hc_ptr(ctx, pa, pb): i64 { return _hc(load64(pa), load64(pb)); }
+
+# Records: an i64 key at +0 / a u32 key at +0 / a byte key at +0.
+fn _cmp_k64(ctx, pa, pb): i64 {
+    var ka = load64(pa);
+    var kb = load64(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+fn _cmp_k32(ctx, pa, pb): i64 {
+    var ka = load32(pa);
+    var kb = load32(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+fn _cmp_k8(ctx, pa, pb): i64 {
+    var ka = load8(pa);
+    var kb = load8(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# The total-order key, as lib/sort.cyr spells it (Rust's f64::total_cmp).
+fn _tk(bits): i64 { return bits ^ ((0 - (bits >> 63)) >> 1); }
+fn _cmp_tk(ctx, a, b): i64 {
+    var ka = _tk(a);
+    var kb = _tk(b);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+var _ctx_seen = 0;
+fn _cmp_ctx(ctx, a, b): i64 {
+    _ctx_seen = ctx;
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+fn _cmp_rand(ctx, a, b): i64 { return _rnd(3) - 1; }
+fn _cmp_neg(ctx, a, b): i64 { return 0 - 1; }
+fn _cmp_pos(ctx, a, b): i64 { return 1; }
+
+# ---- the reference: a top-down stable merge sort of words, [lo, hi) ----
+fn _ref(p, lo, hi, tmp, cmp, ctx): i64 {
+    if (hi - lo < 2) { return 0; }
+    var mid = lo + (hi - lo) / 2;
+    _ref(p, lo, mid, tmp, cmp, ctx);
+    _ref(p, mid, hi, tmp, cmp, ctx);
+    var a = lo;
+    var b = mid;
+    var k = lo;
+    while (k < hi) {
+        var tb = 0;
+        if (a >= mid) { tb = 1; }
+        else {
+            if (b < hi) {
+                if (fncall3(cmp, ctx, load64(p + b * 8), load64(p + a * 8)) < 0) { tb = 1; }
+            }
+        }
+        if (tb == 1) {
+            store64(tmp + k * 8, load64(p + b * 8));
+            b = b + 1;
+        } else {
+            store64(tmp + k * 8, load64(p + a * 8));
+            a = a + 1;
+        }
+        k = k + 1;
+    }
+    k = lo;
+    while (k < hi) {
+        store64(p + k * 8, load64(tmp + k * 8));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when the n words at p and q are equal.
+fn _same(p, q, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load64(p + i * 8) != load64(q + i * 8)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn _put(p, i, x): i64 { store64(p + i * 8, x); return 0; }
+
+# 1 when the n words at p are a permutation of 0 .. n - 1 (seen: n words of scratch).
+fn _perm(p, n, seen): i64 {
+    var k = 0;
+    while (k < n) {
+        store64(seen + k * 8, 0);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < n) {
+        var x = load64(p + k * 8);
+        if (x < 0) { return 0; }
+        if (x >= n) { return 0; }
+        if (load64(seen + x * 8) != 0) { return 0; }
+        store64(seen + x * 8, 1);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# A counting Allocator over alloc(): what it served and what came back.
+var _ca_allocs = 0;
+var _ca_frees = 0;
+var _ca_size = 0;
+var _ca_last = 0;
+var _ca_freed = 0;
+fn _ca_alloc(state, size): i64 {
+    _ca_allocs = _ca_allocs + 1;
+    _ca_size = size;
+    _ca_last = alloc(size);
+    return _ca_last;
+}
+fn _ca_realloc(state, p, os, ns): i64 { return 0; }
+fn _ca_free(state, p): i64 {
+    _ca_frees = _ca_frees + 1;
+    _ca_freed = p;
+    return 0;
+}
+fn _ca_reset(state): i64 { return 0; }
+fn _at(p, i): i64 { return load64(p + i * 8); }
+
+alloc_init();
+var BUF = alloc(10000 * 8);
+var TMP = alloc(10000 * 8);
+var REF = alloc(10000 * 8);
+var RT = alloc(10000 * 8);
+var REC = alloc(10000 * 24 + 8);
+var RTMP = alloc(10000 * 24 + 8);
+var KEYS = alloc(64 * 8);
+var i = 0;
+var j = 0;
+var n = 0;
+var t = 0;
+var bad = 0;
+var vm = 0;
+var vh = 0;
+var x = 0;
+var key = 0;
+var id = 0;
+var k12 = 0;
+var w12 = 0;
+var k5 = 0;
+var w5 = 0;
+var id5 = 0;
+var kd = 0;
+var fb = 0;
+var ra = 0;
+var rb = 0;
+
+# ---- R — the filed repro, switched to the stable sort ----
+test_group("R  the filed repro: equal keys keep their input order");
+var v = vec_new();
+i = 0;
+while (i < 256) {
+    vec_push(v, (((i * 37) % 8) << 32) | i);
+    i = i + 1;
+}
+assert_eq(vec_sort_stable_by(v, &_cmp2_hi), 0, "R: vec_sort_stable_by answers 0");
+var moved = 0;
+var unsorted = 0;
+i = 1;
+while (i < 256) {
+    ra = vec_get(v, i - 1);
+    rb = vec_get(v, i);
+    if ((ra >> 32) == (rb >> 32)) {
+        if ((ra & 0xFFFFFFFF) > (rb & 0xFFFFFFFF)) { moved = moved + 1; }
+    }
+    if ((ra >> 32) > (rb >> 32)) { unsorted = unsorted + 1; }
+    i = i + 1;
+}
+assert_eq(moved, 0, "R: adjacent equal-key pairs out of input order: 0 (vec_sort_by: 125)");
+assert_eq(unsorted, 0, "R: keys ascending");
+var rsum = 0;
+i = 0;
+while (i < 256) {
+    rsum = rsum + (vec_get(v, i) & 0xFFFFFFFF);
+    i = i + 1;
+}
+assert_eq(rsum, 255 * 256 / 2, "R: every input index is still there");
+
+# ---- B — bhava's pins: a comparator that is no total order ----
+test_group("B  a NaN key under partial_cmp: the bottom-up order");
+_put(BUF, 0, F_ONE);
+_put(BUF, 1, F_NAN);
+_put(BUF, 2, F_TWO);
+assert_eq(sort_stable_words(BUF, 3, TMP, &_cmp_pd_bits, 0), 0, "B: words answers 0");
+assert(_at(BUF, 0) == F_TWO && _at(BUF, 1) == F_ONE && _at(BUF, 2) == F_NAN,
+  "B: words [1.0, NaN, 2.0] descending -> [2.0, 1.0, NaN]");
+_put(BUF, 0, F_HALF);
+_put(BUF, 1, F_NAN);
+_put(BUF, 2, F_QUART);
+_put(BUF, 3, F_3Q);
+sort_stable_words(BUF, 4, TMP, &_cmp_pd_bits, 0);
+assert(_at(BUF, 0) == F_3Q && _at(BUF, 1) == F_HALF && _at(BUF, 2) == F_NAN && _at(BUF, 3) == F_QUART,
+  "B: words [0.5, NaN, 0.25, 0.75] -> [0.75, 0.5, NaN, 0.25] (an insertion sort: [0.5, NaN, 0.75, 0.25])");
+var vb = vec_new();
+vec_push(vb, F_ONE);
+vec_push(vb, F_NAN);
+vec_push(vb, F_TWO);
+vec_sort_stable_by(vb, &_cmp2_pd_bits);
+assert(vec_get(vb, 0) == F_TWO && vec_get(vb, 1) == F_ONE && vec_get(vb, 2) == F_NAN,
+  "B: vec [1.0, NaN, 2.0] -> [2.0, 1.0, NaN]");
+var vb4 = vec_new();
+vec_push(vb4, F_HALF);
+vec_push(vb4, F_NAN);
+vec_push(vb4, F_QUART);
+vec_push(vb4, F_3Q);
+vec_sort_stable_by(vb4, &_cmp2_pd_bits);
+assert(vec_get(vb4, 0) == F_3Q && vec_get(vb4, 1) == F_HALF && vec_get(vb4, 2) == F_NAN && vec_get(vb4, 3) == F_QUART,
+  "B: vec [0.5, NaN, 0.25, 0.75] -> [0.75, 0.5, NaN, 0.25]");
+# sized: (f64 key, tag) records, 16 bytes
+store64(REC, F_HALF);
+store64(REC + 8, 10);
+store64(REC + 16, F_NAN);
+store64(REC + 24, 11);
+store64(REC + 32, F_QUART);
+store64(REC + 40, 12);
+store64(REC + 48, F_3Q);
+store64(REC + 56, 13);
+assert_eq(sort_stable_sized(REC, 4, 16, RTMP, &_cmp_pd_ptr, 0), 0, "B: sized answers 0");
+assert(load64(REC + 8) == 13 && load64(REC + 24) == 10 && load64(REC + 40) == 11 && load64(REC + 56) == 12,
+  "B: sized [0.5, NaN, 0.25, 0.75] -> [0.75, 0.5, NaN, 0.25], each tag with its key");
+assert(load64(REC) == F_3Q && load64(REC + 16) == F_HALF && load64(REC + 32) == F_NAN && load64(REC + 48) == F_QUART,
+  "B: sized keys moved with their records");
+
+# ---- M — the model hashes ----
+test_group("M  the comparison order, hashed against the contract's model");
+var _PAL: i64[13];
+store64(&_PAL + 0 * 8, 0x3FF0000000000000);
+store64(&_PAL + 1 * 8, 0x7FF8000000000000);
+store64(&_PAL + 2 * 8, 0x4000000000000000);
+store64(&_PAL + 3 * 8, 0x3FE0000000000000);
+store64(&_PAL + 4 * 8, 0x3FD0000000000000);
+store64(&_PAL + 5 * 8, 0x3FE8000000000000);
+store64(&_PAL + 6 * 8, 0x0000000000000000);
+store64(&_PAL + 7 * 8, 0x8000000000000000);
+store64(&_PAL + 8 * 8, 0xFFF8000000000000);
+store64(&_PAL + 9 * 8, 0x7FF0000000000000);
+store64(&_PAL + 10 * 8, 0xFFF0000000000000);
+store64(&_PAL + 11 * 8, 0xBFF0000000000000);
+store64(&_PAL + 12 * 8, 0x7FF0000000000001);
+
+var hw = 0xcbf29ce484222325;
+var hv = 0xcbf29ce484222325;
+var hs = 0xcbf29ce484222325;
+var mrc = 0;
+_rs = 0x5157;
+_KT = KEYS;
+t = 0;
+while (t < 500) {
+    n = 1 + _rnd(40);
+    vm = vec_new();
+    i = 0;
+    while (i < n) {
+        _put(KEYS, i, load64(&_PAL + _rnd(13) * 8));
+        _put(BUF, i, i);
+        vec_push(vm, i);
+        store64(REC + i * 16, _at(KEYS, i));
+        store64(REC + i * 16 + 8, i);
+        i = i + 1;
+    }
+    mrc = mrc | sort_stable_words(BUF, n, TMP, &_cmp_pd_idx, KEYS);
+    mrc = mrc | vec_sort_stable_by(vm, &_cmp2_pd_idx);
+    mrc = mrc | sort_stable_sized(REC, n, 16, RTMP, &_cmp_pd_ptr, 0);
+    i = 0;
+    while (i < n) {
+        hw = _mixw(hw, _at(BUF, i));
+        hv = _mixw(hv, vec_get(vm, i));
+        hs = _mixw(hs, load64(REC + i * 16 + 8));
+        i = i + 1;
+    }
+    t = t + 1;
+}
+assert_eq(mrc, 0, "M: 1,500 sorts answer 0");
+assert_eq(hw, 0xf57689a5314f6cbc, "M: 500 index sorts by partial_cmp (NaN keys), words form = the model");
+assert_eq(hv, 0xf57689a5314f6cbc, "M: the same 500 through vec_sort_stable_by = the model");
+assert_eq(hs, 0xf57689a5314f6cbc, "M: the same 500 as (key, index) records through sort_stable_sized = the model");
+
+hw = 0xcbf29ce484222325;
+hv = 0xcbf29ce484222325;
+hs = 0xcbf29ce484222325;
+_rs = 0xC0FFEE;
+t = 0;
+while (t < 300) {
+    n = 1 + _rnd(64);
+    vh = vec_new();
+    i = 0;
+    while (i < n) {
+        x = _rnd(1000);
+        _put(BUF, i, x);
+        vec_push(vh, x);
+        store64(REC + i * 8, x);
+        i = i + 1;
+    }
+    mrc = mrc | sort_stable_words(BUF, n, TMP, &_cmp_hc, 0);
+    mrc = mrc | vec_sort_stable_by(vh, &_cmp2_hc);
+    mrc = mrc | sort_stable_sized(REC, n, 8, RTMP, &_cmp_hc_ptr, 0);
+    i = 0;
+    while (i < n) {
+        hw = _mixw(hw, _at(BUF, i));
+        hv = _mixw(hv, vec_get(vh, i));
+        hs = _mixw(hs, load64(REC + i * 8));
+        i = i + 1;
+    }
+    t = t + 1;
+}
+assert_eq(mrc, 0, "M: 900 more sorts answer 0");
+assert_eq(hw, 0xf3f367170deb02c5, "M: 300 sorts under an intransitive comparator, words form = the model");
+assert_eq(hv, 0xf3f367170deb02c5, "M: the same 300 through vec_sort_stable_by = the model");
+assert_eq(hs, 0xf3f367170deb02c5, "M: the same 300 through sort_stable_sized (8-byte records) = the model");
+
+# ---- F — f64_sort_stable in totalOrder ----
+test_group("F  f64_sort_stable: IEEE totalOrder, no comparator call");
+var _ORD: i64[14];
+store64(&_ORD + 0 * 8, 0xFFF8000000000000);    # -NaN
+store64(&_ORD + 1 * 8, 0xFFF0000000000001);    # -NaN, payload 1
+store64(&_ORD + 2 * 8, 0xFFF0000000000000);    # -inf
+store64(&_ORD + 3 * 8, 0xC000000000000000);    # -2.0
+store64(&_ORD + 4 * 8, 0xBFF0000000000000);    # -1.0
+store64(&_ORD + 5 * 8, 0x8000000000000001);    # -min subnormal
+store64(&_ORD + 6 * 8, 0x8000000000000000);    # -0.0
+store64(&_ORD + 7 * 8, 0x0000000000000000);    # +0.0
+store64(&_ORD + 8 * 8, 0x0000000000000001);    # min subnormal
+store64(&_ORD + 9 * 8, 0x3FF0000000000000);    # 1.0
+store64(&_ORD + 10 * 8, 0x4000000000000000);   # 2.0
+store64(&_ORD + 11 * 8, 0x7FF0000000000000);   # inf
+store64(&_ORD + 12 * 8, 0x7FF0000000000001);   # NaN, payload 1
+store64(&_ORD + 13 * 8, 0x7FF8000000000000);   # NaN
+# each value twice, in a scrambled order: index (k * 11) % 28 takes value k / 2
+i = 0;
+while (i < 28) {
+    _put(BUF, (i * 11) % 28, load64(&_ORD + (i / 2) * 8));
+    i = i + 1;
+}
+assert_eq(f64_sort_stable(BUF, 28, TMP), 0, "F: answers 0");
+bad = 0;
+i = 0;
+while (i < 28) {
+    if (_at(BUF, i) != load64(&_ORD + (i / 2) * 8)) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "F: -NaN, -NaN(1), -inf, -2, -1, -min sub, -0.0, +0.0, min sub, 1, 2, inf, NaN(1), NaN");
+_put(BUF, 0, 0x0000000000000000);
+_put(BUF, 1, 0x8000000000000000);
+f64_sort_stable(BUF, 2, TMP);
+assert(_at(BUF, 0) == 0x8000000000000000 && _at(BUF, 1) == 0, "F: [+0.0, -0.0] -> [-0.0, +0.0]");
+
+# ---- W — the words form ----
+test_group("W  sort_stable_words: the ctx reaches cmp; cmp 0 is signed order");
+# bodh's attention bottleneck: indices by descending salience, ±0 tied (keep index order)
+_put(KEYS, 0, F_HALF);
+_put(KEYS, 1, 0x8000000000000000);
+_put(KEYS, 2, F_3Q);
+_put(KEYS, 3, 0);
+_put(KEYS, 4, F_HALF);
+_put(KEYS, 5, F_QUART);
+_put(KEYS, 6, 0x8000000000000000);
+i = 0;
+while (i < 7) {
+    _put(BUF, i, i);
+    i = i + 1;
+}
+sort_stable_words(BUF, 7, TMP, &_cmp_pd_idx, KEYS);
+assert(_at(BUF, 0) == 2 && _at(BUF, 1) == 0 && _at(BUF, 2) == 4 && _at(BUF, 3) == 5,
+  "W: saliences [0.5, -0.0, 0.75, +0.0, 0.5, 0.25, -0.0] -> 2, 0, 4, 5 first");
+assert(_at(BUF, 4) == 1 && _at(BUF, 5) == 3 && _at(BUF, 6) == 6, "W: then the zeros in index order: 1, 3, 6");
+_ctx_seen = 0;
+_put(BUF, 0, 2);
+_put(BUF, 1, 1);
+sort_stable_words(BUF, 2, TMP, &_cmp_ctx, 0x5A5A);
+assert_eq(_ctx_seen, 0x5A5A, "W: cmp gets the ctx");
+_put(BUF, 0, 3);
+_put(BUF, 1, 0 - 1);
+_put(BUF, 2, 0x7FFFFFFFFFFFFFFF);
+_put(BUF, 3, 0x8000000000000000);
+_put(BUF, 4, 0);
+_put(BUF, 5, 2);
+assert_eq(sort_stable_words(BUF, 6, TMP, 0, 0), 0, "W: cmp 0 answers 0");
+assert(_at(BUF, 0) == 0x8000000000000000 && _at(BUF, 1) == 0 - 1 && _at(BUF, 2) == 0,
+  "W: cmp 0: i64 min, -1, 0 first");
+assert(_at(BUF, 3) == 2 && _at(BUF, 4) == 3 && _at(BUF, 5) == 0x7FFFFFFFFFFFFFFF, "W: cmp 0: then 2, 3, i64 max");
+var vz = vec_new();
+vec_push(vz, 5);
+vec_push(vz, 0 - 7);
+vec_push(vz, 0);
+vec_sort_stable_by(vz, 0);
+assert(vec_get(vz, 0) == 0 - 7 && vec_get(vz, 1) == 0 && vec_get(vz, 2) == 5,
+  "W: vec_sort_stable_by(v, 0): signed order");
+
+# ---- S — stride records ----
+test_group("S  sort_stable_sized: records of 24, 12 and 5 bytes");
+_rs = 0x5EED;
+n = 3001;
+i = 0;
+while (i < n) {
+    key = _rnd(16);
+    _put(BUF, i, (key << 32) | i);
+    store64(REC + i * 24, key);
+    store64(REC + i * 24 + 8, i);
+    store64(REC + i * 24 + 16, i * 0x0101010101 + 7);
+    i = i + 1;
+}
+sort_stable_words(BUF, n, TMP, &_cmp_hi, 0);
+assert_eq(sort_stable_sized(REC, n, 24, RTMP, &_cmp_k64, 0), 0, "S: 24-byte answers 0");
+bad = 0;
+i = 0;
+while (i < n) {
+    id = _at(BUF, i) & 0xFFFFFFFF;
+    if (load64(REC + i * 24) != (_at(BUF, i) >> 32)) { bad = bad + 1; }
+    if (load64(REC + i * 24 + 8) != id) { bad = bad + 1; }
+    if (load64(REC + i * 24 + 16) != id * 0x0101010101 + 7) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "S: 3,001 24-byte records = the stable word order, payloads intact");
+# 12-byte: (u32 key, u32 id, u32 ~id) in input order (the words were sorted above: rebuild input)
+_rs = 0x5EED;
+i = 0;
+while (i < n) {
+    k12 = _rnd(16);
+    store32(REC + i * 12, k12);
+    store32(REC + i * 12 + 4, i);
+    store32(REC + i * 12 + 8, (0 - 1 - i) & 0xFFFFFFFF);
+    i = i + 1;
+}
+assert_eq(sort_stable_sized(REC, n, 12, RTMP, &_cmp_k32, 0), 0, "S: 12-byte answers 0");
+bad = 0;
+i = 0;
+while (i < n) {
+    w12 = _at(BUF, i);
+    if (load32(REC + i * 12) != (w12 >> 32)) { bad = bad + 1; }
+    if (load32(REC + i * 12 + 4) != (w12 & 0xFFFFFFFF)) { bad = bad + 1; }
+    if (load32(REC + i * 12 + 8) != ((0 - 1 - (w12 & 0xFFFFFFFF)) & 0xFFFFFFFF)) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "S: 3,001 12-byte records = the stable word order (4-byte copies)");
+# 5-byte: (u8 key, u32 id at +1, unaligned), the array at an odd address
+var R5 = REC + 1;
+_rs = 0x5EED;
+i = 0;
+while (i < n) {
+    k5 = _rnd(16);
+    store8(R5 + i * 5, k5);
+    store8(R5 + i * 5 + 1, i & 255);
+    store8(R5 + i * 5 + 2, (i >> 8) & 255);
+    store8(R5 + i * 5 + 3, (i >> 16) & 255);
+    store8(R5 + i * 5 + 4, 0xA5);
+    i = i + 1;
+}
+assert_eq(sort_stable_sized(R5, n, 5, RTMP + 3, &_cmp_k8, 0), 0, "S: 5-byte answers 0");
+bad = 0;
+i = 0;
+while (i < n) {
+    w5 = _at(BUF, i);
+    id5 = load8(R5 + i * 5 + 1) | (load8(R5 + i * 5 + 2) << 8) | (load8(R5 + i * 5 + 3) << 16);
+    if (load8(R5 + i * 5) != (w5 >> 32)) { bad = bad + 1; }
+    if (id5 != (w5 & 0xFFFFFFFF)) { bad = bad + 1; }
+    if (load8(R5 + i * 5 + 4) != 0xA5) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "S: 3,001 5-byte records at an odd address = the stable word order (byte copies)");
+
+# ---- E — edges ----
+test_group("E  n = 0, 1, 2; refused arguments leave the array unchanged");
+_put(BUF, 0, 9);
+_put(BUF, 1, 4);
+assert_eq(sort_stable_words(BUF, 0, 0, &_cmp_hi, 0), 0, "E: words n = 0, no scratch: 0");
+assert_eq(sort_stable_words(BUF, 1, 0, &_cmp_hi, 0), 0, "E: words n = 1, no scratch: 0");
+assert_eq(_at(BUF, 0), 9, "E: words n = 1 leaves it");
+assert_eq(sort_stable_words(BUF, 2, 0, 0, 0), 0 - 1, "E: words n = 2, scratch 0: -1");
+assert(_at(BUF, 0) == 9 && _at(BUF, 1) == 4, "E: ... the array unchanged");
+assert_eq(sort_stable_words(0, 2, TMP, 0, 0), 0 - 1, "E: words, array 0: -1");
+assert_eq(sort_stable_words(BUF, 0 - 1, TMP, 0, 0), 0 - 1, "E: words n < 0: -1");
+assert_eq(sort_stable_words(BUF, 2, BUF, 0, 0), 0 - 1, "E: words, scratch = the array: -1");
+_put(BUF, 2, 1);
+_put(BUF, 3, 0);
+assert_eq(sort_stable_words(BUF, 4, BUF + 24, 0, 0), 0 - 1, "E: words, scratch overlapping the tail: -1");
+assert_eq(sort_stable_words(BUF + 24, 4, BUF, 0, 0), 0 - 1, "E: words, scratch overlapping the head: -1");
+assert(_at(BUF, 0) == 9 && _at(BUF, 1) == 4 && _at(BUF, 2) == 1 && _at(BUF, 3) == 0, "E: ... unchanged");
+assert_eq(sort_stable_words(BUF, 0x1000000000000000, TMP, 0, 0), 0 - 1, "E: words, n * 8 past i64: -1");
+assert_eq(sort_stable_words(BUF, 2, BUF + 16, 0, 0), 0, "E: words, scratch right after the array: 0");
+assert(_at(BUF, 0) == 4 && _at(BUF, 1) == 9, "E: words n = 2: [9, 4] -> [4, 9]");
+_put(BUF, 0, (3 << 32) | 0);
+_put(BUF, 1, (3 << 32) | 1);
+sort_stable_words(BUF, 2, TMP, &_cmp_hi, 0);
+assert(_at(BUF, 0) == (3 << 32) && _at(BUF, 1) == ((3 << 32) | 1), "E: words n = 2, a tie: input order");
+
+_put(BUF, 0, F_TWO);
+_put(BUF, 1, F_ONE);
+assert_eq(f64_sort_stable(BUF, 0, 0), 0, "E: f64 n = 0: 0");
+assert_eq(f64_sort_stable(BUF, 1, 0), 0, "E: f64 n = 1: 0");
+assert_eq(f64_sort_stable(BUF, 2, 0), 0 - 1, "E: f64 n = 2, scratch 0: -1");
+assert_eq(f64_sort_stable(BUF, 0 - 1, TMP), 0 - 1, "E: f64 n < 0: -1");
+assert_eq(f64_sort_stable(BUF, 2, BUF + 8), 0 - 1, "E: f64, overlapping scratch: -1");
+assert(_at(BUF, 0) == F_TWO && _at(BUF, 1) == F_ONE, "E: ... unchanged");
+assert_eq(f64_sort_stable(BUF, 2, TMP), 0, "E: f64 n = 2: 0");
+assert(_at(BUF, 0) == F_ONE && _at(BUF, 1) == F_TWO, "E: f64 [2, 1] -> [1, 2]");
+
+store64(REC, 5);
+store64(REC + 8, 1);
+store64(REC + 16, 2);
+store64(REC + 24, 2);
+assert_eq(sort_stable_sized(REC, 0, 16, 0, &_cmp_k64, 0), 0, "E: sized n = 0: 0");
+assert_eq(sort_stable_sized(REC, 1, 16, 0, &_cmp_k64, 0), 0, "E: sized n = 1, no scratch: 0");
+assert_eq(sort_stable_sized(REC, 2, 16, 0, &_cmp_k64, 0), 0 - 1, "E: sized n = 2, scratch 0: -1");
+assert_eq(sort_stable_sized(REC, 2, 0, RTMP, &_cmp_k64, 0), 0 - 1, "E: sized esize 0: -1");
+assert_eq(sort_stable_sized(REC, 2, 0 - 8, RTMP, &_cmp_k64, 0), 0 - 1, "E: sized esize -8: -1");
+assert_eq(sort_stable_sized(REC, 2, 16, RTMP, 0, 0), 0 - 1, "E: sized cmp 0: -1");
+assert_eq(sort_stable_sized(REC, 0 - 1, 16, RTMP, &_cmp_k64, 0), 0 - 1, "E: sized n < 0: -1");
+assert_eq(sort_stable_sized(REC, 0x0800000000000000, 16, RTMP, &_cmp_k64, 0), 0 - 1, "E: sized n * esize past i64: -1");
+assert_eq(sort_stable_sized(REC, 2, 16, REC + 16, &_cmp_k64, 0), 0 - 1, "E: sized, overlapping scratch: -1");
+assert(load64(REC) == 5 && load64(REC + 16) == 2, "E: ... unchanged");
+assert_eq(sort_stable_sized(REC, 2, 16, RTMP, &_cmp_k64, 0), 0, "E: sized n = 2: 0");
+assert(load64(REC) == 2 && load64(REC + 8) == 2 && load64(REC + 16) == 5 && load64(REC + 24) == 1,
+  "E: sized [(5, 1), (2, 2)] -> [(2, 2), (5, 1)]");
+
+# ---- D — differential against a reference merge sort ----
+test_group("D  10,000 tie-heavy keys: every form = a reference top-down merge sort");
+_rs = 0xD1FF;
+n = 10000;
+var vd = vec_new();
+i = 0;
+while (i < n) {
+    kd = (_rnd(16) << 32) | i;
+    _put(BUF, i, kd);
+    _put(REF, i, kd);
+    vec_push(vd, kd);
+    store64(REC + i * 24, kd >> 32);
+    store64(REC + i * 24 + 8, i);
+    store64(REC + i * 24 + 16, 0 - i);
+    i = i + 1;
+}
+_ref(REF, 0, n, RT, &_cmp_hi, 0);
+sort_stable_words(BUF, n, TMP, &_cmp_hi, 0);
+assert_eq(_same(BUF, REF, n), 1, "D: sort_stable_words = the reference");
+vec_sort_stable_by(vd, &_cmp2_hi);
+assert_eq(_same(load64(vd), REF, n), 1, "D: vec_sort_stable_by = the reference");
+sort_stable_sized(REC, n, 24, RTMP, &_cmp_k64, 0);
+bad = 0;
+i = 0;
+while (i < n) {
+    if (load64(REC + i * 24 + 8) != (_at(REF, i) & 0xFFFFFFFF)) { bad = bad + 1; }
+    if (load64(REC + i * 24 + 16) != 0 - (_at(REF, i) & 0xFFFFFFFF)) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "D: sort_stable_sized (24 bytes) = the reference");
+bad = 0;
+i = 1;
+while (i < n) {
+    if (_cmp_hi(0, _at(REF, i - 1), _at(REF, i)) > 0) { bad = bad + 1; }
+    if ((_at(REF, i - 1) >> 32) == (_at(REF, i) >> 32)) {
+        if ((_at(REF, i - 1) & 0xFFFFFFFF) > (_at(REF, i) & 0xFFFFFFFF)) { bad = bad + 1; }
+    }
+    i = i + 1;
+}
+assert_eq(bad, 0, "D: the reference itself is ordered and stable");
+i = 0;
+while (i < n) {
+    fb = _rng();
+    _put(BUF, i, fb);
+    _put(REF, i, fb);
+    i = i + 1;
+}
+_ref(REF, 0, n, RT, &_cmp_tk, 0);
+f64_sort_stable(BUF, n, TMP);
+assert_eq(_same(BUF, REF, n), 1, "D: f64_sort_stable over 10,000 random bit patterns = the reference on the key");
+
+# ---- A — allocation ----
+test_group("A  the vec forms: one scratch block, given back; a refusal is -1");
+var CA = allocator_new(&_ca_alloc, &_ca_realloc, &_ca_free, &_ca_reset, 0);
+var va = vec_new();
+i = 0;
+while (i < 100) {
+    vec_push(va, ((i % 5) << 32) | (99 - i));
+    i = i + 1;
+}
+assert_eq(vec_sort_stable_by_a(CA, va, &_cmp2_hi), 0, "A: counting Allocator: 0");
+assert_eq(_ca_allocs, 1, "A: one allocation");
+assert_eq(_ca_size, 800, "A: of n words (100 * 8)");
+assert_eq(_ca_frees, 1, "A: one free");
+assert_eq(_ca_freed, _ca_last, "A: of that block");
+assert(vec_get(va, 0) == 99 && vec_get(va, 1) == ((0 << 32) | 94) && vec_get(va, 20) == ((1 << 32) | 98),
+  "A: sorted stably (key 0: 99, 94, ...; key 1 from 98)");
+var v1 = vec_new();
+vec_push(v1, 7);
+var v0 = vec_new();
+assert_eq(vec_sort_stable_by_a(CA, v0, &_cmp2_hi), 0, "A: an empty vec: 0");
+assert_eq(vec_sort_stable_by_a(CA, v1, &_cmp2_hi), 0, "A: one element: 0");
+assert(_ca_allocs == 1 && _ca_frees == 1, "A: n < 2 allocates nothing");
+
+var ta = test_allocator();
+var vr = vec_new();
+i = 0;
+while (i < 40) {
+    vec_push(vr, ((i % 3) << 32) | i);
+    i = i + 1;
+}
+var vrd = load64(vr);
+test_allocator_fail_after(ta, test_allocator_alloc_count(ta));
+assert_eq(vec_sort_stable_by_a(ta, vr, &_cmp2_hi), 0 - 1, "A: the allocator refusing: -1");
+assert_eq(load64(vr), vrd, "A: ... the buffer unchanged");
+bad = 0;
+i = 0;
+while (i < 40) {
+    if (vec_get(vr, i) != (((i % 3) << 32) | i)) { bad = bad + 1; }
+    i = i + 1;
+}
+assert_eq(bad, 0, "A: ... the elements unchanged");
+assert_eq(vec_len(vr), 40, "A: ... the length unchanged");
+test_allocator_fail_after(ta, 0 - 1);
+assert_eq(vec_sort_stable_by_a(ta, vr, &_cmp2_hi), 0, "A: the same sort once it serves: 0");
+assert(vec_get(vr, 0) == 0 && vec_get(vr, 1) == 3 && vec_get(vr, 14) == ((1 << 32) | 1), "A: ... sorted stably");
+assert_eq(vec_sort_stable_by_a(0, vr, &_cmp2_hi), 0 - 1, "A: allocator 0: -1");
+assert_eq(vec_sort_stable_by_a(ta, 0, &_cmp2_hi), 0 - 1, "A: vec 0: -1");
+
+var tz = test_allocator();
+test_allocator_fail_after(tz, 0);
+var vs = vec_new();
+vec_push(vs, 3);
+vec_push(vs, 1);
+vec_push(vs, 2);
+assert_eq(alloc_push(tz), 0, "A: an alloc_push scope that refuses everything");
+var src = vec_sort_stable_by(vs, 0);
+alloc_pop();
+assert_eq(src, 0 - 1, "A: vec_sort_stable_by under it: -1, never an abort");
+assert(vec_get(vs, 0) == 3 && vec_get(vs, 1) == 1 && vec_get(vs, 2) == 2, "A: ... the vec unchanged");
+assert_eq(vec_sort_stable_by(vs, 0), 0, "A: outside the scope: 0");
+assert(vec_get(vs, 0) == 1 && vec_get(vs, 1) == 2 && vec_get(vs, 2) == 3, "A: ... sorted");
+
+# ---- N — comparators that are no order ----
+test_group("N  any comparator: a permutation, and the call returns");
+var SEEN = alloc(1000 * 8);
+_rs = 0xBAD;
+var cmps: i64[3];
+store64(&cmps, &_cmp_rand);
+store64(&cmps + 8, &_cmp_neg);
+store64(&cmps + 16, &_cmp_pos);
+var c = 0;
+while (c < 3) {
+    i = 0;
+    while (i < 1000) {
+        _put(BUF, i, (i * 7) % 1000);
+        i = i + 1;
+    }
+    assert_eq(sort_stable_words(BUF, 1000, TMP, load64(&cmps + c * 8), 0), 0, "N: 1,000 words: 0");
+    assert_eq(_perm(BUF, 1000, SEEN), 1, "N: ... a permutation of the input");
+    i = 0;
+    while (i < 1000) {
+        store64(REC + i * 8, (i * 13) % 1000);
+        i = i + 1;
+    }
+    assert_eq(sort_stable_sized(REC, 1000, 8, RTMP, load64(&cmps + c * 8), 0), 0, "N: 1,000 records: 0");
+    assert_eq(_perm(REC, 1000, SEEN), 1, "N: ... a permutation of the input");
+    c = c + 1;
+}
+# always -1: every merge takes the right run first, so each pass swaps its two runs: reversed
+i = 0;
+while (i < 8) {
+    _put(BUF, i, i);
+    i = i + 1;
+}
+sort_stable_words(BUF, 8, TMP, &_cmp_neg, 0);
+assert(_at(BUF, 0) == 7 && _at(BUF, 3) == 4 && _at(BUF, 7) == 0, "N: always -1 on 0..7 (n a power of 2): reversed");
+i = 0;
+while (i < 8) {
+    _put(BUF, i, i);
+    i = i + 1;
+}
+sort_stable_words(BUF, 8, TMP, &_cmp_pos, 0);
+assert(_at(BUF, 0) == 0 && _at(BUF, 7) == 7, "N: always +1: the input order");
+
+var r = assert_summary();

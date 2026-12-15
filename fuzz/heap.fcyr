@@ -1,0 +1,236 @@
+# Fuzz: lib/heap.cyr (6.7.21's D2) — a random run of push, pop, replace_top, from_array, clear and
+# reserve on one of three heaps: a word heap whose comparator reads only the high half (ties
+# everywhere), a cmp == 0 word heap (signed order, inline), and a sized heap of a random esize
+# (1 .. 40) whose comparator reads only the first byte. After EVERY op the heap is checked against a
+# shadow list kept beside it: the same length, the heap property (no element orders strictly before
+# its parent), the same multiset (count, sum and xor of a per-element fingerprint), and every pop or
+# replace_top answers an element no live element orders strictly before. A mismatch exits 1 in the
+# case, and fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k> reruns it alone). The heap
+# grows through the case's arena (alloc + copy + free_via) or default_alloc() (realloc in place),
+# alternately, so `cyrius fuzz --poison` puts a redzone past every buffer.
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/heap.cyr"
+include "fuzz/fz_driver.cyr"
+
+var _hz_sh = 0;     # the shadow: up to 512 elements of up to 40 bytes, unordered
+var _hz_n = 0;
+var _hz_es = 8;
+var _hz_kind = 0;   # 0 word / high-half cmp, 1 word / cmp 0, 2 sized / first-byte cmp
+var _hz_el = 0;
+var _hz_out = 0;
+
+fn _hz_cmp_hi(ctx, a, b) {
+    var ka = a >> 32;
+    var kb = b >> 32;
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+fn _hz_cmp_b0(ctx, pa, pb) {
+    var ka = load8(pa);
+    var kb = load8(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# 1 when the element at p orders strictly before the one at q (the heap's own order).
+fn _hz_before(p, q) {
+    if (_hz_kind == 0) {
+        if (_hz_cmp_hi(0, load64(p), load64(q)) < 0) { return 1; }
+        return 0;
+    }
+    if (_hz_kind == 1) {
+        if (load64(p) < load64(q)) { return 1; }
+        return 0;
+    }
+    if (_hz_cmp_b0(0, p, q) < 0) { return 1; }
+    return 0;
+}
+
+fn _hz_fp(p) {
+    var h = 1469598103934665603;
+    var i = 0;
+    while (i < _hz_es) {
+        h = (h ^ load8(p + i)) * 1099511628211;
+        i = i + 1;
+    }
+    return h;
+}
+
+fn _hz_fail(what) {
+    print("heap fuzz: ", 11);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# A random element into p: a small key (ties) and random other bytes.
+fn _hz_gen(p) {
+    if (_hz_kind == 0) {
+        store64(p, (fz_below(6) << 32) | fz_below(0x7fffffff));
+        return 0;
+    }
+    if (_hz_kind == 1) {
+        store64(p, fz_below(9) - 4);
+        return 0;
+    }
+    var i = 0;
+    while (i < _hz_es) {
+        store8(p + i, fz_below(256));
+        i = i + 1;
+    }
+    store8(p, fz_below(5));
+    return 0;
+}
+
+fn _hz_sh_add(p) {
+    memcpy(_hz_sh + _hz_n * 40, p, _hz_es);
+    _hz_n = _hz_n + 1;
+    return 0;
+}
+
+# Take the element whose bytes are at p out of the shadow; it must be one no shadow element
+# orders strictly before.
+fn _hz_sh_take(p) {
+    var i = 0;
+    var at = 0 - 1;
+    while (i < _hz_n) {
+        if (_hz_before(_hz_sh + i * 40, p) == 1) { _hz_fail("an element that orders after another left first"); }
+        if (at < 0) {
+            if (memeq(_hz_sh + i * 40, p, _hz_es) == 1) { at = i; }
+        }
+        i = i + 1;
+    }
+    if (at < 0) { _hz_fail("an element that was never pushed came out"); }
+    _hz_n = _hz_n - 1;
+    memcpy(_hz_sh + at * 40, _hz_sh + _hz_n * 40, _hz_es);
+    return 0;
+}
+
+fn _hz_check(h) {
+    var n = heap_len(h);
+    if (n != _hz_n) { _hz_fail("the length differs from the shadow"); }
+    if (n > heap_cap(h)) { _hz_fail("len past cap"); }
+    var d = heap_data(h);
+    var i = 1;
+    while (i < n) {
+        if (_hz_before(d + i * _hz_es, d + ((i - 1) / 2) * _hz_es) == 1) { _hz_fail("the heap property broke"); }
+        i = i + 1;
+    }
+    var s1 = 0;
+    var x1 = 0;
+    var s2 = 0;
+    var x2 = 0;
+    i = 0;
+    while (i < n) {
+        var f = _hz_fp(d + i * _hz_es);
+        s1 = s1 + f;
+        x1 = x1 ^ f;
+        var g = _hz_fp(_hz_sh + i * 40);
+        s2 = s2 + g;
+        x2 = x2 ^ g;
+        i = i + 1;
+    }
+    if (s1 != s2) { _hz_fail("the multiset differs from the shadow"); }
+    if (x1 != x2) { _hz_fail("the multiset differs from the shadow"); }
+    return 0;
+}
+
+fn _hz_case(k) {
+    _hz_kind = fz_below(3);
+    _hz_es = 8;
+    if (_hz_kind == 2) { _hz_es = 1 + fz_below(40); }
+    var a = fz_arena();
+    if (fz_one_in(2) == 1) { a = default_alloc(); }
+    _hz_n = 0;
+    var h = 0;
+    var n0 = fz_below(40);
+    var i = 0;
+    while (i < n0) {
+        _hz_gen(_hz_el);
+        memcpy(_hz_out + i * _hz_es, _hz_el, _hz_es);
+        _hz_sh_add(_hz_el);
+        i = i + 1;
+    }
+    if (_hz_kind == 0) { h = heap_from_array_a(a, _hz_out, n0, &_hz_cmp_hi, 0); }
+    if (_hz_kind == 1) { h = heap_from_array_a(a, _hz_out, n0, 0, 0); }
+    if (_hz_kind == 2) { h = heap_from_array_sized_a(a, _hz_out, n0, _hz_es, &_hz_cmp_b0, 0); }
+    if (h == 0) { _hz_fail("from_array refused"); }
+    _hz_check(h);
+    var ops = 1 + fz_below(300);
+    i = 0;
+    while (i < ops) {
+        var op = fz_below(20);
+        if (op < 10) {
+            if (_hz_n < 500) {
+                _hz_gen(_hz_el);
+                var rc = 0;
+                if (_hz_kind < 2) { rc = heap_push(h, load64(_hz_el)); }
+                else { rc = heap_push_at(h, _hz_el); }
+                if (rc != 0) { _hz_fail("push refused"); }
+                _hz_sh_add(_hz_el);
+            }
+        }
+        if (op >= 10) {
+            if (op < 16) {
+                if (_hz_n == 0) {
+                    if (_hz_kind < 2) {
+                        if (heap_pop(h) != 0) { _hz_fail("an empty pop answered an element"); }
+                    } else {
+                        if (heap_pop_into(h, _hz_out) != 0) { _hz_fail("an empty pop_into answered 1"); }
+                    }
+                } else {
+                    if (_hz_kind < 2) { store64(_hz_out, heap_pop(h)); }
+                    else {
+                        if (heap_pop_into(h, _hz_out) != 1) { _hz_fail("pop_into answered 0"); }
+                    }
+                    _hz_sh_take(_hz_out);
+                }
+            }
+        }
+        if (op >= 16) {
+            if (op < 19) {
+                _hz_gen(_hz_el);
+                if (_hz_n > 0) {
+                    if (_hz_kind < 2) { store64(_hz_out, heap_replace_top(h, load64(_hz_el))); }
+                    else { heap_replace_top_at(h, _hz_el, _hz_out); }
+                    _hz_sh_take(_hz_out);
+                    _hz_sh_add(_hz_el);
+                }
+            }
+        }
+        if (op == 19) {
+            if (fz_one_in(4) == 1) {
+                heap_clear(h);
+                _hz_n = 0;
+            } else {
+                var cap = heap_cap(h);
+                if (heap_reserve(h, fz_below(64)) != 0) { _hz_fail("reserve refused"); }
+                if (heap_cap(h) < cap) { _hz_fail("reserve shrank the buffer"); }
+            }
+        }
+        _hz_check(h);
+        i = i + 1;
+    }
+    fz_mix(heap_len(h));
+    fz_mix_bytes(heap_data(h), heap_len(h) * _hz_es);
+    heap_free(h);
+    return 0;
+}
+
+alloc_init();
+_hz_sh = alloc(520 * 40);
+_hz_el = alloc(64);
+_hz_out = alloc(520 * 40);
+var _ec = fz_run("heap fuzz", 3000, &_hz_case);
+sys_exit(_ec);

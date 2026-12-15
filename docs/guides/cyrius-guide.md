@@ -9647,6 +9647,11 @@ include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump all
                           # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
 include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
 include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
+include "lib/heap.cyr"    # Binary heap / priority queue, min-first, Rust BinaryHeap's sift order
+                          # (6.7.21): heap_new(cmp, ctx), heap_push / heap_pop / heap_peek /
+                          # heap_replace_top; struct elements: heap_new_sized, heap_push_at, heap_pop_into
+include "lib/sort.cyr"    # Stable sorts, one fixed bottom-up merge order (6.7.21): vec_sort_stable_by(v, cmp),
+                          # sort_stable_words(ptr, n, tmp, cmp, ctx), sort_stable_sized (records), f64_sort_stable
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
                           # + the portable x* wrapper set (see below)
 include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte

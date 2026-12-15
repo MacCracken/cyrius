@@ -200,7 +200,7 @@ Dynamic array. Elements are i64. Includes: alloc, fnptr.
 | `vec_find` | `vec_find(v, val) → idx/-1` | Linear search |
 | `vec_remove` | `vec_remove(v, idx)` | Remove + shift left |
 | `vec_truncate` | `vec_truncate(v, new_len) → 0` | Shrink to `new_len` (no-op if already shorter); keeps capacity + buffer, so it's the bounded-memory save/restore primitive under a bump allocator |
-| `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator. **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
+| `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator (introsort: **not stable** — equal keys come out in the algorithm's order; a stable sort is `vec_sort_stable_by` in [sort.cyr](#sortcyr-6721)). **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
 | `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (Hoare quickselect, median-of-3; O(n) expected). Aborts on out-of-range `k` |
 | `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_push_a` returns -1 on grow OOM where `vec_push` aborts the process |
 
@@ -1688,6 +1688,98 @@ forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` 
 | `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both |
 
 ## Collections (additional)
+
+### heap.cyr (6.7.21)
+
+Binary heap / priority queue. Includes: alloc, fnptr. Opt-in (`include "lib/heap.cyr"`; not in
+the `[deps].stdlib` auto-prepend). Two element kinds share one header: a **word heap** holds
+8-byte elements and `cmp(ctx, x, y)` gets the words; a **sized heap** holds `esize`-byte elements
+(any `esize >= 1`, structs), copied in and out, and `cmp(ctx, pa, pb)` gets pointers to them.
+`cmp` is `vec_sort_by`'s contract with a context first: negative when `a` orders first, 0 on a
+tie, positive after; only the sign is read, and it must be a total preorder. **Min-first**: the
+element that orders first is at the root and pops first, so a drain is ascending. A word heap
+made with `cmp == 0` orders its words as signed i64 with the compare inline (no call; the same
+layout as a comparator answering that order).
+
+**The algorithm is the contract: Rust std's `BinaryHeap`.** After the same calls the backing
+array (`heap_data`) is Rust's, element for element — a port passes `cmp(ctx, a, b) =
+Ord::cmp(b, a)` (Rust's heap is a max-heap). push is `sift_up`; pop is `sift_down_to_bottom` then
+`sift_up`; `replace_top` is `*heap.peek_mut().unwrap() = x` (`sift_down(0)`); `from_array` is
+`From<Vec<T>>` (`rebuild`). Every comparison asks whether one element orders strictly before
+another (`cmp(p, q) < 0`): a pushed element stays below an equal parent, the right child wins a
+tie between children, and a sinking element stays above an equal child. Pushing a heap's array
+in index order into an empty heap rebuilds that array (serde's `BinaryHeap` reader does that).
+Pinned against Rust 1.100.1's `BinaryHeap` by `tests/tcyr/stdlib/heap.tcyr` (38 traces).
+
+**Allocation.** The Allocator given at creation serves every block. A refusal is a return value,
+never an abort: constructors return 0, `heap_push` / `heap_push_at` / `heap_reserve` return -1
+with the heap unchanged, and a size past `HEAP_BYTES_MAX` (a `var`, 1 TiB) is refused the same
+way. pop, peek, `replace_top` and clear never allocate (a sized heap's moving element sits in a
+hole allocated with the header). Growth is `max(2·cap, len + extra, 8)` and gives the outgrown
+buffer back — on the bump allocator (`default_alloc()`, `bump_allocator()`) through
+`realloc_via`, which extends the top block in place; through any other Allocator a new block, the
+copy, and `free_via` of the old one unless it returned the same pointer. **The backing array is a
+view**: element `i` at `heap_data(h) + i·heap_esize(h)` for `i < heap_len(h)`, read-only, valid
+until the next push or reserve; the header's first 16 bytes are `(data, len)`, the slice / vec
+prefix. Not thread-safe. The word ops take a word heap and the pointer ops a sized one; a
+mismatch is not checked.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `heap_new_a` / `heap_new` | `heap_new_a(a, cmp, ctx) → h/0` / `heap_new(cmp, ctx)` | A word heap through Allocator `a` / `default_alloc()`; no buffer until the first push. 0 when refused (or `a` is 0) |
+| `heap_new_sized_a` / `heap_new_sized` | `heap_new_sized_a(a, esize, cmp, ctx) → h/0` / `heap_new_sized(esize, cmp, ctx)` | A sized heap; 0 when refused, `esize` is not positive or past `HEAP_BYTES_MAX`, or `cmp` is 0 |
+| `heap_from_array_a` | `heap_from_array_a(a, src, n, cmp, ctx) → h/0` | A word heap of a copy of `src[0..n)`, heapified as `From<Vec<T>>`; 0 (nothing kept) when refused or `n < 0` |
+| `heap_from_array_sized_a` | `heap_from_array_sized_a(a, src, n, esize, cmp, ctx) → h/0` | The same for `n` elements of `esize` bytes |
+| `heap_push` / `heap_push_at` | `heap_push(h, x) → 0/-1` / `heap_push_at(h, src) → 0/-1` | Push a word / the `esize` bytes at `src` (copied before any growth, so `src` may point into the heap); -1 with the heap unchanged when growth is refused |
+| `heap_pop` / `heap_pop_into` | `heap_pop(h) → x/0` / `heap_pop_into(h, dst) → 1/0` | The first element / 1 with it copied to `dst` (skipped when `dst` is 0; not into the heap's buffer); 0 when empty (a word heap that stores 0 checks `heap_len` first) |
+| `heap_peek` / `heap_peek_at` | `heap_peek(h) → x/0` / `heap_peek_at(h) → ptr/0` | The first element / a pointer to it; 0 when empty |
+| `heap_replace_top` / `heap_replace_top_at` | `heap_replace_top(h, x) → old/0` / `heap_replace_top_at(h, src, dst) → 1/0` | Replace the first element and sift it down; answers the old one / copies it to `dst` first (`dst` may be `src`). Empty: nothing changes, 0 |
+| `heap_len` / `heap_cap` / `heap_esize` | `(h) → i64` | Elements held / held before the next growth / element bytes (8 for a word heap) |
+| `heap_data` | `heap_data(h) → ptr` | The backing array (0 before the first buffer) |
+| `heap_reserve` | `heap_reserve(h, extra) → 0/-1` | Room for `extra` more; -1 with the heap unchanged when refused or past `HEAP_BYTES_MAX` (`heap_reserve(h, i64 max)` is -1) |
+| `heap_clear` | `heap_clear(h) → 0` | Empty it, keeping the buffer |
+| `heap_free` | `heap_free(h) → 0` | The buffer and the header back to the Allocator (`h == 0` is a no-op) |
+
+### sort.cyr (6.7.21)
+
+Stable sorts with a fixed comparison order. Includes: alloc, fnptr, vec. Opt-in (`include
+"lib/sort.cyr"`; not in the `[deps].stdlib` auto-prepend). Equal keys keep their **input order**
+(`vec_sort_by` is introsort and does not), on a vec, a raw word array, an array of `esize`-byte
+records, or a raw f64 array. `cmp` is `vec_sort_by`'s contract — negative when its first element
+orders first, 0 on a tie, positive after; only the sign is read — with a context first on the slice
+forms (`cmp(ctx, a, b)`, the heap's shape). On the word forms `cmp == 0` is signed i64 order, the
+compare inline.
+
+**The comparison order is the contract, fixed across releases**, so a port can transcribe a
+comparator that is no total order (Rust's `partial_cmp(..).unwrap_or(Equal)` on a float key, where
+a NaN ties with every key) and a model computes the same answer. A bottom-up merge sort: run widths
+`w = 1, 2, 4, …` while `w < n`; at width `w` the runs `[i, i+w)` and `[i+w, min(i+2w, n))` merge for
+`i = 0, 2w, 4w, …` (a last run with no partner is carried over); a merge compares the heads as
+`cmp(r, l)`, `r` the right run's and `l` the left's, takes `r` only when the answer is **negative**
+and `l` otherwise, and once a run is spent copies the rest of the other with no comparison. No
+pre-scan, no insertion-sort cutoff, no galloping. So `[1.0, NaN, 2.0]` sorted descending by
+`partial_cmp` gives `[2.0, 1.0, NaN]`, and `[0.5, NaN, 0.25, 0.75]` gives `[0.75, 0.5, NaN, 0.25]`
+(a top-down merge or an insertion sort gives other answers). Whatever the comparator answers, the
+result is a permutation of the input: no fault, no endless loop; at most `n·⌈log2 n⌉` comparisons.
+Pinned by `tests/tcyr/stdlib/sort_stable.tcyr` (800 arrays sorted through the words, vec and sized
+forms, hashed against a model of this rule; `f64_sort_stable` by its totalOrder rows).
+
+**Allocation.** The slice forms take the caller's scratch — `n` words (`n·esize` bytes for records),
+not overlapping the array — and allocate nothing. The vec forms take `n` words from an Allocator and
+give them back with `free_via`, a no-op on the bump allocator (`default_alloc()`, so
+`vec_sort_stable_by`), whose blocks come back only at `alloc_reset`: a program that sorts in a loop
+passes a freeing Allocator, or its own scratch to `sort_stable_words(load64(v), vec_len(v), tmp, …)`.
+A refusal is a return value, never an abort: every form answers 0, or -1 with the array unchanged
+when `n < 0`, the array or scratch is 0 (`n >= 2`), the scratch overlaps the array, `esize <= 0` or
+`n·esize` passes i64, a sized sort has no `cmp`, or the vec forms' allocator refuses (or `a` / `v`
+is 0). Fewer than 2 elements need no scratch. Nothing global is written.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `sort_stable_words` | `sort_stable_words(ptr, n, tmp, cmp, ctx) → 0/-1` | `n` words at `ptr` by `cmp(ctx, a, b)` on the words (`cmp` 0: signed i64, inline); `tmp`: `n` words |
+| `sort_stable_sized` | `sort_stable_sized(ptr, n, esize, tmp, cmp, ctx) → 0/-1` | `n` records of `esize` bytes by `cmp(ctx, pa, pb)` on pointers to two records (into `ptr` or `tmp`, valid during the call); `tmp`: `n·esize` bytes |
+| `f64_sort_stable` | `f64_sort_stable(ptr, n, tmp) → 0/-1` | `n` f64s by IEEE 754 totalOrder (Rust's `f64::total_cmp`: -NaN < -inf < … < -0.0 < +0.0 < … < inf < NaN, NaNs by payload) with no comparator call: the array holds each value's key `bits ^ ((0 - (bits >> 63)) >> 1)` (signed i64 order) while it sorts, and its bits again on return; `tmp`: `n` words |
+| `vec_sort_stable_by_a` / `vec_sort_stable_by` | `vec_sort_stable_by_a(a, v, cmp) → 0/-1` / `vec_sort_stable_by(v, cmp)` | A vec by `vec_sort_by`'s `cmp(a, b)` (`cmp` 0: signed i64), the `n`-word scratch from Allocator `a` / `default_alloc()` |
 
 ### hashmap_fast.cyr
 

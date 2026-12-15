@@ -1,0 +1,156 @@
+# sort_stable_order.tcyr — lib/sort.cyr's stable sorts on every host's CPU and allocator
+# (issues/archived/2026-11-11-no-stable-sort.md; CHANGELOG [6.7.21]). The full rows are
+# tests/tcyr/stdlib/sort_stable.tcyr; this is the cross-host subset (CYRIUS_CROSS_OS_FULL=0 runs it
+# on ecb / ach / cass / pi):
+#   R  the filed repro switched to vec_sort_stable_by: 0 equal-key pairs out of input order, the
+#      scratch from each backend's bump heap
+#   B  bhava's pins through a partial_cmp comparator (the host's float compare: a NaN ties with
+#      every key, -0.0 with +0.0): [1.0, NaN, 2.0] -> [2.0, 1.0, NaN], [0.5, NaN, 0.25, 0.75] ->
+#      [0.75, 0.5, NaN, 0.25]
+#   M  500 index sorts by that comparator over NaN, -NaN, ±0, ±inf keys hash to the contract's
+#      model (the generator and the hash: sort_stable.tcyr's header)
+#   F  f64_sort_stable: -NaN < -inf < -0.0 < +0.0 < inf < NaN, NaN payloads by their bits
+#   A  a refused scratch answers -1 with the vec unchanged
+include "lib/sort.cyr"
+include "lib/assert.cyr"
+
+var _rs = 0;
+fn _rng(): i64 {
+    _rs = _rs + 0x9E3779B97F4A7C15;
+    var z = _rs;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    return z ^ (z >> 31);
+}
+fn _rnd(n): i64 { return (_rng() >> 1) % n; }
+
+fn _mixw(h, w): i64 {
+    h = (h ^ (w & 0xFFFFFFFF)) * 0x100000001b3;
+    return (h ^ (w >> 32)) * 0x100000001b3;
+}
+
+fn _cmp2_hi(a, b): i64 {
+    var ka = a >> 32;
+    var kb = b >> 32;
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# Rust's |a, b| b.partial_cmp(a).unwrap_or(Equal) on two f64 bit patterns.
+fn _pdesc(ka, kb): i64 {
+    if (f64_lt(kb, ka) == 1) { return 0 - 1; }
+    if (f64_lt(ka, kb) == 1) { return 1; }
+    return 0;
+}
+fn _cmp_pd_bits(ctx, a, b): i64 { return _pdesc(a, b); }
+fn _cmp_pd_idx(ctx, a, b): i64 { return _pdesc(load64(ctx + a * 8), load64(ctx + b * 8)); }
+
+alloc_init();
+var BUF = alloc(64 * 8);
+var TMP = alloc(64 * 8);
+var KEYS = alloc(64 * 8);
+var i = 0;
+var n = 0;
+var t = 0;
+var bad = 0;
+
+test_group("R  the filed repro, switched to the stable sort");
+var v = vec_new();
+while (i < 256) {
+    vec_push(v, (((i * 37) % 8) << 32) | i);
+    i = i + 1;
+}
+assert_eq(vec_sort_stable_by(v, &_cmp2_hi), 0, "R: vec_sort_stable_by answers 0");
+var moved = 0;
+i = 1;
+while (i < 256) {
+    var ra = vec_get(v, i - 1);
+    var rb = vec_get(v, i);
+    if ((ra >> 32) > (rb >> 32)) { moved = moved + 1; }
+    if ((ra >> 32) == (rb >> 32)) {
+        if ((ra & 0xFFFFFFFF) > (rb & 0xFFFFFFFF)) { moved = moved + 1; }
+    }
+    i = i + 1;
+}
+assert_eq(moved, 0, "R: sorted, and 0 adjacent equal-key pairs out of input order (vec_sort_by: 125)");
+
+test_group("B  a NaN key under partial_cmp: the bottom-up order");
+store64(BUF, 0x3FF0000000000000);
+store64(BUF + 8, 0x7FF8000000000000);
+store64(BUF + 16, 0x4000000000000000);
+sort_stable_words(BUF, 3, TMP, &_cmp_pd_bits, 0);
+assert(load64(BUF) == 0x4000000000000000 && load64(BUF + 8) == 0x3FF0000000000000
+  && load64(BUF + 16) == 0x7FF8000000000000,
+  "B: [1.0, NaN, 2.0] -> [2.0, 1.0, NaN]");
+store64(BUF, 0x3FE0000000000000);
+store64(BUF + 8, 0x7FF8000000000000);
+store64(BUF + 16, 0x3FD0000000000000);
+store64(BUF + 24, 0x3FE8000000000000);
+sort_stable_words(BUF, 4, TMP, &_cmp_pd_bits, 0);
+assert(load64(BUF) == 0x3FE8000000000000 && load64(BUF + 8) == 0x3FE0000000000000
+  && load64(BUF + 16) == 0x7FF8000000000000 && load64(BUF + 24) == 0x3FD0000000000000,
+  "B: [0.5, NaN, 0.25, 0.75] -> [0.75, 0.5, NaN, 0.25]");
+
+test_group("M  500 sorts with NaN and ±0 keys = the contract's model");
+var _PAL: i64[13];
+store64(&_PAL + 0 * 8, 0x3FF0000000000000);
+store64(&_PAL + 1 * 8, 0x7FF8000000000000);
+store64(&_PAL + 2 * 8, 0x4000000000000000);
+store64(&_PAL + 3 * 8, 0x3FE0000000000000);
+store64(&_PAL + 4 * 8, 0x3FD0000000000000);
+store64(&_PAL + 5 * 8, 0x3FE8000000000000);
+store64(&_PAL + 6 * 8, 0x0000000000000000);
+store64(&_PAL + 7 * 8, 0x8000000000000000);
+store64(&_PAL + 8 * 8, 0xFFF8000000000000);
+store64(&_PAL + 9 * 8, 0x7FF0000000000000);
+store64(&_PAL + 10 * 8, 0xFFF0000000000000);
+store64(&_PAL + 11 * 8, 0xBFF0000000000000);
+store64(&_PAL + 12 * 8, 0x7FF0000000000001);
+var h = 0xcbf29ce484222325;
+_rs = 0x5157;
+t = 0;
+while (t < 500) {
+    n = 1 + _rnd(40);
+    i = 0;
+    while (i < n) {
+        store64(KEYS + i * 8, load64(&_PAL + _rnd(13) * 8));
+        store64(BUF + i * 8, i);
+        i = i + 1;
+    }
+    bad = bad | sort_stable_words(BUF, n, TMP, &_cmp_pd_idx, KEYS);
+    i = 0;
+    while (i < n) {
+        h = _mixw(h, load64(BUF + i * 8));
+        i = i + 1;
+    }
+    t = t + 1;
+}
+assert_eq(bad, 0, "M: 500 sorts answer 0");
+assert_eq(h, 0xf57689a5314f6cbc, "M: the outputs hash to the model's");
+
+test_group("F  f64_sort_stable: IEEE totalOrder");
+store64(BUF, 0x7FF8000000000000);          # NaN
+store64(BUF + 8, 0x0000000000000000);      # +0.0
+store64(BUF + 16, 0xFFF0000000000000);     # -inf
+store64(BUF + 24, 0x7FF0000000000001);     # NaN, payload 1
+store64(BUF + 32, 0x8000000000000000);     # -0.0
+store64(BUF + 40, 0x7FF0000000000000);     # inf
+store64(BUF + 48, 0xFFF8000000000000);     # -NaN
+assert_eq(f64_sort_stable(BUF, 7, TMP), 0, "F: answers 0");
+assert(load64(BUF) == 0xFFF8000000000000 && load64(BUF + 8) == 0xFFF0000000000000
+  && load64(BUF + 16) == 0x8000000000000000 && load64(BUF + 24) == 0,
+  "F: -NaN, -inf, -0.0, +0.0 first");
+assert(load64(BUF + 32) == 0x7FF0000000000000 && load64(BUF + 40) == 0x7FF0000000000001
+  && load64(BUF + 48) == 0x7FF8000000000000, "F: then inf, NaN(1), NaN");
+
+test_group("A  a refused scratch is -1, the vec unchanged");
+var ta = test_allocator();
+test_allocator_fail_after(ta, 0);
+var vr = vec_new();
+vec_push(vr, 3);
+vec_push(vr, 1);
+assert_eq(vec_sort_stable_by_a(ta, vr, 0), 0 - 1, "A: the allocator refusing: -1");
+assert(vec_get(vr, 0) == 3 && vec_get(vr, 1) == 1, "A: ... the vec unchanged");
+
+var r = assert_summary();

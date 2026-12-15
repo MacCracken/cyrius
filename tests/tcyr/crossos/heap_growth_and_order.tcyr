@@ -1,0 +1,187 @@
+# heap_growth_and_order.tcyr — lib/heap.cyr on every host's allocator and CPU (6.7.21's D2;
+# CHANGELOG [6.7.21]). The full rows are tests/tcyr/stdlib/heap.tcyr; this is the cross-host
+# subset (CYRIUS_CROSS_OS_FULL=0 runs it on ecb / ach / cass / pi):
+#   G  a heap on default_alloc() grows its buffer IN PLACE on each backend's bump heap (Linux mmap
+#      chunks, macOS / Windows reserves, cx's guest break): 4,096 pushes keep the first buffer's
+#      address, and the heap's bytes stay within 1.1x of the final buffer (an alloc + copy per
+#      doubling kept every outgrown buffer: 2x)
+#   T  two traces hash to Rust 1.100.1 BinaryHeap's (generated once outside the tree; the driver
+#      and the generator are described in tests/tcyr/stdlib/heap.tcyr's header): esize 12 (copies
+#      4 bytes at a time) at range 16, seed 0, and mastishk's SpikeEvent (f64 total_cmp over ±0.0,
+#      ±inf, NaN payloads, subnormals) at seed 1, both through test_allocator (alloc + copy)
+#   R  a push past capacity with the allocator refusing answers -1, the heap unchanged
+include "lib/heap.cyr"
+include "lib/assert.cyr"
+
+var _rs = 0;
+fn _rng(): i64 {
+    _rs = _rs + 0x9E3779B97F4A7C15;
+    var z = _rs;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    return z ^ (z >> 31);
+}
+fn _rnd(n): i64 { return (_rng() >> 1) % n; }
+
+var FNV_P = 0x100000001b3;
+fn _mix(h, p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        h = (h ^ load32(p + i)) * FNV_P;
+        i = i + 4;
+    }
+    return h;
+}
+fn _ckpt(h, hp): i64 {
+    var n = heap_len(hp);
+    h = (h ^ (n & 0xFFFFFFFF)) * FNV_P;
+    h = (h ^ (n >> 32)) * FNV_P;
+    return _mix(h, heap_data(hp), n * heap_esize(hp));
+}
+
+var _PAL: i64[13];
+store64(&_PAL + 0 * 8, 0x0000000000000000);
+store64(&_PAL + 1 * 8, 0x8000000000000000);
+store64(&_PAL + 2 * 8, 0x3FF8000000000000);
+store64(&_PAL + 3 * 8, 0xBFF8000000000000);
+store64(&_PAL + 4 * 8, 0x4000000000000000);
+store64(&_PAL + 5 * 8, 0xC00A000000000000);
+store64(&_PAL + 6 * 8, 0x7FF0000000000000);
+store64(&_PAL + 7 * 8, 0xFFF0000000000000);
+store64(&_PAL + 8 * 8, 0x7FF8000000000000);
+store64(&_PAL + 9 * 8, 0xFFF8000000000000);
+store64(&_PAL + 10 * 8, 0x7FF0000000000001);
+store64(&_PAL + 11 * 8, 0x0000B8157268FDAF);
+store64(&_PAL + 12 * 8, 0x8000B8157268FDAF);
+
+# Element `id` into buf: spike (es 16) or the esize-12 key / id / tail layout.
+fn _gen(spike, range, id, buf): i64 {
+    if (spike == 1) {
+        store64(buf, load64(&_PAL + _rnd(13) * 8));
+        store64(buf + 8, _rnd(4));
+        return 0;
+    }
+    store32(buf, _rnd(range));
+    store32(buf + 4, id & 0xFFFFFFFF);
+    var j = 8;
+    while (j < 12) {
+        store8(buf + j, (id + j) & 255);
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn _cmp_k32(ctx, pa, pb): i64 {
+    var ka = load32(pa);
+    var kb = load32(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+fn _total(bits): i64 { return bits ^ ((0 - (bits >> 63)) >> 1); }
+fn _cmp_spike(ctx, pa, pb): i64 {
+    var a = _total(load64(pa));
+    var b = _total(load64(pb));
+    if (a != b) {
+        if (a < b) { return 0 - 1; }
+        return 1;
+    }
+    var sa = load64(pa + 8);
+    var sb = load64(pb + 8);
+    if (sa < sb) { return 0 - 1; }
+    if (sa > sb) { return 1; }
+    return 0;
+}
+
+var _el = alloc(32);
+var _eo = alloc(32);
+var _src = alloc(50 * 16);
+
+# The generator's trace (3,000 ops) on a sized heap through `al`; answers its hash.
+fn _trace(spike, seed, range, al): i64 {
+    _rs = seed;
+    var es = 12;
+    var cmp = &_cmp_k32;
+    if (spike == 1) {
+        es = 16;
+        cmp = &_cmp_spike;
+    }
+    var id = 0;
+    var n0 = _rnd(50);
+    var i = 0;
+    while (i < n0) {
+        _gen(spike, range, id, _src + i * es);
+        id = id + 1;
+        i = i + 1;
+    }
+    var hp = heap_from_array_sized_a(al, _src, n0, es, cmp, 0);
+    if (hp == 0) { return 0; }
+    var h = _ckpt(0xcbf29ce484222325, hp);
+    i = 0;
+    while (i < 3000) {
+        var op = _rnd(10);
+        if (op < 6) {
+            _gen(spike, range, id, _el);
+            id = id + 1;
+            heap_push_at(hp, _el);
+        } else {
+            if (op < 9) {
+                if (heap_pop_into(hp, _eo) == 0) { h = (h ^ 0xEE) * FNV_P; }
+                else { h = _mix(h, _eo, es); }
+            } else {
+                _gen(spike, range, id, _el);
+                id = id + 1;
+                if (heap_replace_top_at(hp, _el, _eo) == 1) { h = _mix(h, _eo, es); }
+            }
+        }
+        if (i % 1000 == 999) { h = _ckpt(h, hp); }
+        i = i + 1;
+    }
+    return _ckpt(h, hp);
+}
+
+test_group("G  growth in place on default_alloc()");
+var used0 = alloc_used();
+var hg = heap_new(0, 0);
+heap_push(hg, 4095);
+var first = heap_data(hg);
+var i = 1;
+while (i < 4096) {
+    heap_push(hg, 4095 - i);
+    i = i + 1;
+}
+assert_eq(heap_cap(hg), 4096, "G: cap 4,096");
+assert_eq(heap_data(hg), first, "G: the buffer kept its address (realloc in place)");
+assert(alloc_used() - used0 <= 72 + 32768 * 11 / 10, "G: within 1.1x of the final buffer");
+var ok = 1;
+i = 0;
+while (i < 4096) {
+    if (heap_pop(hg) != i) { ok = 0; }
+    i = i + 1;
+}
+assert_eq(ok, 1, "G: 4,096 pops drain 0 .. 4,095 in order");
+
+test_group("T  Rust BinaryHeap's array after the same calls");
+var ta = test_allocator();
+assert_eq(_trace(0, 0x4000 + 0x100, 16, ta), 0x7f90775fbe6fe793, "T: esize 12, range 16, seed 0");
+assert_eq(_trace(1, 0x7000 + 1, 2, ta), 0x1b27e2b50bfd7a79, "T: SpikeEvent, seed 1");
+
+test_group("R  a refused growth changes nothing");
+var hr = heap_new_sized_a(ta, 12, &_cmp_k32, 0);
+i = 0;
+while (i < 8) {
+    store32(_el, 20 - i);
+    store32(_el + 4, i);
+    store32(_el + 8, 0);
+    heap_push_at(hr, _el);
+    i = i + 1;
+}
+var rd = heap_data(hr);
+test_allocator_fail_after(ta, test_allocator_alloc_count(ta));
+store32(_el, 1);
+assert_eq(heap_push_at(hr, _el), 0 - 1, "R: push past cap, the allocator refusing: -1");
+assert_eq(heap_len(hr), 8, "R: len unchanged");
+assert_eq(heap_data(hr), rd, "R: buffer unchanged");
+assert_eq(load32(heap_peek_at(hr)), 13, "R: top unchanged");
+
+var r = assert_summary();
