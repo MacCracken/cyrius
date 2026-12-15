@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.21** (2026-12-15) — repair release 2: the two proposals (`#deprecated` on a `var` / `const`, `path_which`), 36 issues, the refactor and speed pass over `src/` and `cbt/` (cycc −27.7 %, self_compile 2.35x faster on the same box), the refold (sakshi 2.7.1, sigil 3.14.6, patra 1.17.2, sandhi 1.14.9, niyama 1.2.2, yantra 1.3.1, and bayan 1.11.4 — tagged after this release); 21 lanes over four waves; CYRIUS-2026-0055 – 0056 · cycc **2,141,968 B** · `cycc-native-aarch64` **2,452,672 B** · **780** `.tcyr`, **459** in `crossos/` · **107** `lib/*.cyr` · **649** shell gates under `tests/gates/<bucket>/` · api-surface **6,609** · **84** open issues (none placed at 6.7.20, 58 unplaced) · **5** open proposals · next ledger id **CYRIUS-2026-0057**
+**Current head: v6.7.21** (2026-12-15) — repair release 3: the two proposals (`lib/heap.cyr`, the stdlib binary heap; exact `f64_fmod` / `f64_rem_euclid`), 30 issues, the stdlib pass P0 – P2a and the test-suite pass A – C, `offsetof(T, f)` and `T = f32` bound by an f32 argument, the refold (bayan 1.11.5, sigil 3.14.7, sandhi 1.14.10, sankoch 2.10.2 — tagged after this release); 34 lanes over nine waves; no ledger id spent · cycc **2,227,056 B** · `cycc-native-aarch64` **2,529,624 B** · **830** `.tcyr`, **487** in `crossos/` · **109** `lib/*.cyr` · **674** shell gates under `tests/gates/<bucket>/` · api-surface **6,730** · **54** open issues (none placed at 6.7.21, 38 unplaced) · **3** open proposals · next ledger id **CYRIUS-2026-0057**
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -51,7 +51,7 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 | Release | Content |
 |---|---|
 | 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
-| 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) |
+| 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) — 6.7.20 and 6.7.21 ✅ shipped; 6.7.22 next |
 | closeout | **after the review follow-ups** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
@@ -105,6 +105,18 @@ the refactor / optimization pass over `src/` and `cbt/` the user asked for, buil
 the slot-open scouts' verified candidates (x86 compare-and-branch fusion, constant operands, the callee-saved saves,
 the `jmp +0` placeholders; lexer / preprocessor speed; the PE, Mach-O and cx consolidations; the CLI's consolidations).
 
+**6.7.21** ✅ shipped 2026-12-15 ([CHANGELOG [6.7.21]](../../CHANGELOG.md); decisions D1 – D8, agent defaults
+a1 – a44): the proposals [the stdlib binary heap](proposals/archived/2026-12-02-stdlib-binary-heap.md)
+(`lib/heap.cyr`, with a stable sort in `lib/sort.cyr`) and
+[exact `f64_fmod` / `f64_rem_euclid`](proposals/archived/2026-12-02-exact-f64-fmod-and-rem-euclid.md); 30 issues
+resolved: the 10 placed before the open (six the stdlib pass absorbed, the four filed at the 6.7.20 close) and 20
+picked at the open (a1), all archived in [issues/archived/](issues/archived/); the stdlib pass P0 – P2a and the
+test-suite pass A – C (C's mutation driver stays at 6.7.22), ✅ in the tables below; the user's three language
+decisions: a struct value refused as a variant payload (D6), `offsetof(T, f)` (D7) and `T = f32` bound by an f32
+argument (D8); and the refold of bayan 1.11.5, sigil 3.14.7, sandhi 1.14.10 and sankoch 2.10.2 (tagged after this
+release). 34 lanes over nine waves; no new issue filed (the cap of five unspent): every later find was repaired in a
+further wave.
+
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two
 proposals and 25 – 30 issues; the issues a phase absorbs count toward that release's 25 – 30, and their Placement lines
@@ -119,9 +131,9 @@ load stated.
 
 | Phase | Release | Scope | Acceptance | Absorbs |
 |---|---|---|---|---|
-| P0 baseline + bench repair | 6.7.21, wave 0 | `bench_hashmap` (stable keys, a miss fails); rows for the unbenched hot paths (string, str, fmt, hashmap_fast, io, fs, regex, unicode, chrono, getenv, sha1); deterministic counters (`alloc_used`, include-alone compile ms and bytes) | every row exits 0; hashmap rows spread ≤ 10 % over 5 runs; the baseline table in the CHANGELOG; no `lib/` diff | — |
-| P1 string core + str builder | 6.7.21 | `lib/string.cyr` compare / scan word-at-a-time (aligned loads only on aarch64); `lib/str.cyr` whole; `regex.cyr`'s `str_replace(_all)` | memeq_64 ≥ 3×, streq ≥ 1.5×, memchr_64 ≥ 2×, str contains ≥ 1.5×; `str_replace_all` terminates (new contains old, empty old) in O(n) heap; a 1 MB builder ≤ 2.1× its result, `str_join` ≤ 1.1× | the strlen layout cost; the str builder's outgrown buffer |
-| P2a growth paths | 6.7.21 | vec, hashmap rehash / constructors, `sock_bind`, normalize's step buffers, alloc / freelist failure injection | 100k pushes ≤ 1.1× live heap; outgrown buffers freed through a freeing Allocator; `sock_bind` delta 0; the forks that include vec / alloc self-host (ecb, ach, pi, cxvm), `cycc-native-aarch64` in lockstep | vec's outgrown buffer; the two-block constructors; fl / vec failure injection; `sock_bind` |
+| P0 baseline + bench repair | ✅ 6.7.21 | `bench_hashmap` (stable keys, a miss fails); rows for the unbenched hot paths (string, str, fmt, hashmap_fast, io, fs, regex, unicode, chrono, getenv, sha1); deterministic counters (`alloc_used`, include-alone compile ms and bytes) | every row exits 0; hashmap rows spread ≤ 10 % over 5 runs; the baseline table in the CHANGELOG; no `lib/` diff | — |
+| P1 string core + str builder | ✅ 6.7.21 | `lib/string.cyr` compare / scan word-at-a-time (aligned loads only on aarch64); `lib/str.cyr` whole; `regex.cyr`'s `str_replace(_all)` | memeq_64 ≥ 3×, streq ≥ 1.5×, memchr_64 ≥ 2×, str contains ≥ 1.5×; `str_replace_all` terminates (new contains old, empty old) in O(n) heap; a 1 MB builder ≤ 2.1× its result, `str_join` ≤ 1.1× | the strlen layout cost; the str builder's outgrown buffer |
+| P2a growth paths | ✅ 6.7.21 | vec, hashmap rehash / constructors, `sock_bind`, normalize's step buffers, alloc / freelist failure injection | 100k pushes ≤ 1.1× live heap; outgrown buffers freed through a freeing Allocator; `sock_bind` delta 0; the forks that include vec / alloc self-host (ecb, ach, pi, cxvm), `cycc-native-aarch64` in lockstep | vec's outgrown buffer; the two-block constructors; fl / vec failure injection; `sock_bind` |
 | P2b allocator + thread lifetimes | 6.7.22 | freelist, `arena_free`, thread / thread_local / thread_macos | a 64 KB block re-allocated maps once; 10k thread start / join keeps the heap flat; the poison corpus green; crossos on all four hosts | freelist over 4K; the quarantined refill; `arena_free`; thread handles / TLS / channels; the macOS detached thread |
 | P3 print + walk syscalls | 6.7.22 | the print helpers (one write on the short path); the fs lister / walker (`audit_walk`'s folded in, every name kept); chrono + the syscalls leaf | stdout / stderr byte-identical (golden rows); walking tests/ issues no stat / readlink; every walk returns the parent's list on all four hosts | the coarse epoch clock; the monotonic clock |
 | P4 algorithmic hot spots | 6.7.22, two lanes | the regex engine (one pass, no module globals, the code-point mode); unicode normalize / casefold; keccak; `fmt_int_buf` | `a*b` over 4 KB from 10.6 s to < 10 ms and linear; NFC / NFKC on 64 KB ≤ 5 ms and ≤ 2× heap; keccak ≥ 1.5×; fmt int ≥ 1.3×; outputs identical | bote's quadratic regex; keccak's rho-pi division |
@@ -134,8 +146,8 @@ open). None of it changes what compiles or what a program does.
 | Phase | Release | Scope | Acceptance |
 |---|---|---|---|
 | A. A skip is a SKIP | ✅ 6.7.21 | `assert_skip` in `lib/assert.cyr`; every `.tcyr` grader in one bite (`cyrius test`, programs/checks, ci.yml, the cross-OS runner, the cass leg's inline cmd line (scripts/cross-os-selfhost.sh)); the 72 tautological sites in 49 files (75 with the two self-comparisons and the init template the ratchet met); `CORPUS_FLOOR` (503) raised to the count | a ratchet gate at 0 tautological sites; the four-host union shows every `.tcyr` with ≥ 1 real assertion; a mutant reader that drops the skip field goes red |
-| B. No gate passes on a do-nothing compiler | 6.7.21 | the 10 vacuous gates; a stub-compiler sweep gate | 0 gates green under either stub outside a reasoned allowlist; the sweep's own mutant goes red |
-| C. Kill the surviving mutants | 6.7.21 (rows), 6.7.22 (driver) | rows for the 7 survivors (overflow, slice, str); a mutation driver written in cyrius and a score-floor gate (slice, overflow, str, the network parsers' bounds) | 13 / 13 sample mutants killed, each by a named row; a new survivor is RED |
+| B. No gate passes on a do-nothing compiler | ✅ 6.7.21 | the 10 vacuous gates; a stub-compiler sweep gate | 0 gates green under either stub outside a reasoned allowlist; the sweep's own mutant goes red |
+| C. Kill the surviving mutants | ✅ 6.7.21 (rows); 6.7.22 (driver) | rows for the 7 survivors (overflow, slice, str); a mutation driver written in cyrius and a score-floor gate (slice, overflow, str, the network parsers' bounds) | 13 / 13 sample mutants killed, each by a named row; a new survivor is RED |
 | D. Every gate's mutation proof re-runs | 6.7.22 | the 150 gates that ignore `$CYCC`; the 118 with no proof | `CYCC_CEIL` = 0; 0 gates without a re-runnable mutant; the prose-only ledger count recorded and ratcheted |
 | E. Coverage you can gate on | 6.7.22 | `cyrius coverage --exec` per-host twins; a compiler-coverage mode; per-module floors | the floor gate goes red when a test is deleted; core `lib/` ≥ 84.3 % executed (ratchet); the never-entered `src/` list feeds the closeout's dead-code pass |
 | F. Cleanup and speed | 6.7.22 | gate-harness duplication, corpus re-walks, the fuzz and bench corpora | check.sh wall time A/B recorded; every bench fails on a wrong result; the fuzz / bench floors re-derived |

@@ -755,6 +755,2021 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.21
+
+Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
+agent defaults are a1 – a44 (CHANGELOG [6.7.21]'s head). Each lane's block below says what stops compiling, what
+computes something different, and how to migrate.
+
+These need care at the pin bump, the breaking ones first:
+- **A struct value as a variant's payload stops compiling, at every size (D6, a19):** `Ok(n)`, `Err(n)`, `Some(n)`, a
+  `: stack` variant's `V(n)` and a boxed variant's, with n a struct value. Carry a pointer to a record that outlives
+  the call, or pack its bytes into an integer; a `*T`, a handle, a `Str` and a field carry as before (lanes fe, fe2).
+- **An f32 argument binds `T = f32` (D8):** `g(f)` with `f: f32` and no `<..>` runs the f32 instance, float math,
+  where it ran the i64 instance on the bits, and `sizeof(T)` there is 4. `g<i64>(f)` keeps the old instance. A bounded
+  `g(f)` whose trait has no `impl … for f32` stops compiling (lane f32gen; at top level, lane geninf).
+- **An `: f32` parameter's integer default is read as binary32, in both directions (a18):** `= 0x3FF0000000000000`
+  is now refused (write `1.0`), and an infinity / NaN pattern such as `= 0x7FC00000` now compiles (lane fe2).
+- **The stdlib pass's contracts (lanes strcore, growth):**
+  - `str_replace_all` is one pass over its input: `("aab", "ab", "b")` gives `"ab"` (was `"b"`), and an empty `old`
+    returns the input.
+  - A vec, a string builder and a map's rehash give the buffer they outgrow back. Code that freed it itself now frees
+    it twice, a pointer to the old data dies at the growth, and a vec or map grown through a freeing Allocator must
+    take every buffer from it.
+  - `vec_push_a` / `map_set_a` / `map_u64_set_a` past the size cap answer -1 instead of ending the process.
+  - A builder is one 96-byte block, and its plain appenders grow through the Allocator that made it.
+  - A refused two-block constructor frees what it was granted, so a custom Allocator's free slot is now called there.
+- **bayan 1.11.5 needs this pin, and this pin needs it:** bayan ≤ 1.11.4 frees those outgrown buffers a second time
+  under a freeing Allocator (lane bayanf).
+- **An exported output knob can now stop a build** (rc 1, no output, one line naming it): two output formats at once
+  (a36); PIE beside a PE (a39, `cyrius build --win --pie` too); `CYRIUS_KERNEL=1` on a macOS compiler (a40); a format
+  knob the x86_64 macOS (a42), aarch64 (a43) or cx (a44) compiler cannot write. A `cyrius build` that hands the
+  compiler such a knob from the shell stops the same way. `cycc.exe` now writes cycc's image for cycc's knobs (a35).
+  Unset the knob (lanes knobs – knobs5).
+- **121 new public stdlib fns, none removed:** a program's own fn of one of those names (heap's and sort's only when it
+  includes them) stops compiling under `--strict` or at another arity (6.7.19's D6). A program that declares `F64_MAX`
+  … `F32_NAN` untyped or with another type stops compiling either way (lane math).
+- **Also computes something different:** chrono's dates before 1970 and its refused malformed dates (lanes chrono,
+  lib2); `f64_min` / `f64_max` with a NaN second operand (lane math); Windows path errno (D4, D5, a11, lane pe);
+  `async_relay_once` at would-block (D3, lane async); a TLS read under an expired socket timeout (a10, a22); the pin
+  redirect beside an unparsable manifest (a2, lane suiteb); a global named `_args_sp0` (lane argv).
+
+
+#### Dead-code elimination — `&f` edges, dead globals and their literals dropped, `shared;` exports kept (lane dce, wave 1)
+
+Most of this lane acts only under `CYRIUS_DCE=1`. With the flag unset, every program builds byte-identical to 6.7.20,
+except in three cases:
+- DC-3 newly refuses one shape;
+- the `N unreachable fns` note counts differently (DC-1, DC-2);
+- the `large static data` hint has new text (DC-7).
+
+**DC-1 — a `shared;` object's exports are dead-code roots**
+- A `shared;` object built with `CYRIUS_DCE=1` now keeps and runs its exports. Before, they were NOP-filled, and a
+  host's call into one returned garbage. Nothing to migrate.
+- Its `N unreachable fns` note no longer counts the exports, with the flag set or unset. It counts only the internal
+  fns (a `_`-prefixed name, or private) that nothing calls. A build that grepped or pinned the count sees a smaller
+  number.
+
+**DC-2 — an `&f` reaches `f` from the fn that holds it**
+- Under `CYRIUS_DCE=1`, binaries shrink where a fn's address was taken only in dead code. An async program here went
+  26,608 -> 14,320 B.
+- The `N unreachable fns` note counts more fns, with the flag set or unset. cycc's own note went 59 -> 68. The fns
+  newly counted are:
+  - a fn whose address only dead code takes;
+  - a closure formed only in dead fns, listed as `__clNNNNN` under `CYRIUS_DCE_VERBOSE=1`;
+  - a dyn method whose dyn is formed only in dead code;
+  - an async body that only dead code constructs.
+
+  A gate that pins the count has to re-measure it.
+- No valid program computes anything different, because a pointer exists only once a live load forms it.
+- The issue's workaround is no longer needed. That workaround published a fn as a closure in place of `&f` so that
+  DCE would drop it. A plain `&f` in a dead fn now keeps nothing.
+
+**DC-3 — an undefined call in a live generic instance nested in a dead fn is refused**
+- **Stops compiling:** a program with a call to an undefined fn inside a generic instance that is:
+  - emitted inside a dead fn (the dead fn named the instance first), and
+  - called from live code.
+
+  The build fails with `error: refusing to emit binary with 1 reachable undefined function(s) (pass --allow-undef to
+  downgrade)` and exit 1, with or without `CYRIUS_DCE=1`.
+- In 6.7.20 such a program built, with the call left as a `ud2` that traps (SIGILL) when reached. The same program
+  without the dead fn was already refused.
+- **Migrate:** the call is reachable. Define the fn, or add the `include` that defines it. `--allow-undef` downgrades
+  the refusal to the old `ud2`, as it does for any reachable undefined call.
+
+**DC-4 — a refused build prints no dead-code note**
+- This changes stderr only:
+  - a build refused for a reachable undefined call no longer prints `note: N unreachable fns (…)` above the refusal;
+  - under `--allow-undef`, the `warning: undefined function` lines now print BEFORE the note.
+- A script that expected the note on a refused build, or expected the note to come first, has to read the new order.
+
+**DC-7 — `CYRIUS_DCE=1` drops a global no surviving code names**
+- **Smaller binaries:** under the flag, binaries lose the globals that only dead code names. They lose the memory, and
+  for an initialized global the file bytes too. The filed repro's 4 KiB ring and a dead initializer list are gone.
+- **Reads through a neighbour's address change:** a program that reaches a global only through another global's
+  address (`load8(&a + 1)` to read `b`, never naming `b`) now reads whatever is laid out next under the flag. The
+  guide has always said not to do this ("Do not reach a global by adding an offset to the address of the one declared
+  before it"). **Migrate:** name every global you read. The repo's own `global_struct_store_width.tcyr` had to.
+- **The `large static data` hint changed (flag unset):**
+  - new text: `hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`;
+  - old text: `… bytes inside M unreachable fn(s) — DCE NOPs code but keeps .bss; restructure with alloc() …`;
+  - it now also counts a top-level buffer that only a dead fn uses.
+- **With the flag set:**
+  - the advisory counts only the kept globals, so a program whose large statics are all dead no longer prints it;
+  - the image caps (2 GiB of memory, a PE's SizeOfImage) count only the kept globals, so a program refused for dead
+    globals past a cap now builds.
+- With the flag unset, builds are byte-identical.
+
+**DC-8 — `CYRIUS_DCE=1` keeps only the string bytes surviving code reads**
+- **Smaller binaries:** under the flag, a binary loses the literals that only dead code reads.
+  - A program that includes lib/bayan.cyr or lib/unicode/ sheds the Unicode tables it never calls. A hello-world
+    including lib/unicode/ went 321,336 -> 12,776 B.
+  - `const` string tables whose readers are dead go with them.
+- **Reads through another literal's address change:** code that reaches one literal's bytes through ANOTHER literal's
+  address (`"ab" + 3` to read the next literal) now reads whatever follows. That was never defined.
+- A global whose only use is its own lone-literal initializer keeps its 8-byte slot, but the slot no longer points at
+  that literal.
+- **Which global's literal stays:** the exit-value load every program ends with reads one global, so that global's
+  literal initializer stays. That global is:
+  - the one the top level's code stores into last: a declaration whose initializer runs as code, or a top-level
+    assignment;
+  - when nothing stores, the last global declared above the first top-level statement.
+
+  A global whose value the image holds stores nothing and is passed over: `var t: i64[2] = {1, 2};`, a zeroed
+  `var z: i64[64];`, or `var b = 3;` above that statement.
+- So a table's literal stays when its global is the last one the top level stores into. **Migrate:** declare the
+  program's own run-time-initialized globals after the tables, as `var exit_code = main();` does (a15).
+- With the flag unset, builds are byte-identical.
+
+#### Growth paths, the stdlib pass P2a and P1's string builder — freelist failure injection, `vec` / `str_builder` / the map rehash free what they outgrow, two-block constructors, `sock_bind` (lane growth, wave 1)
+
+The decisions are 6.7.21's agent defaults a3 (the string builder) and a6 (the size cap), 2026-12-14. Three triage
+defaults have no id: `vec_get` / `vec_set` / `vec_select_nth` keep their abort beside the new checked forms (the
+issue's ask 3 allows it); of the hashmap issue's either/or, the context walk, the slot layout staying the file's; and a
+vec or map grown through a freeing Allocator must take every buffer from it (6.7.20's vec doc permitted mixing). Each
+block names its CHANGELOG [6.7.21] bite.
+
+Some bites have no block, for these reasons:
+- GR-2, GR-7, GR-13, GR-15, GR-5r and GR-16r are comments, docs, a test and a check row.
+- GR-3r fixes `vec_reserve_a`, which is new in this release.
+- GR-19 turns `_sb_grow_a`'s wrapped "success", which let a write run past the buffer, into -1.
+- GR-9 / GR-10 (`sock_bind` / `sock_connect` allocate nothing), GR-12 (`str_normalize`) and GR-14 (casefold) give the
+  same answers and only allocate less. The `Err(12)` a bind or connect could answer can no longer happen, and an
+  allocation-counting sweep refuses them at different k.
+
+⛔ **bayan:** at this pin, bayan ≤ 1.11.4 frees the buffer a vec or builder outgrows a second time under any allocator
+that frees (GR-3, GR-16). bayan 1.11.5 needs this pin, and this pin needs bayan 1.11.5. A project that vendors bayan
+moves both together.
+
+**New public names (6.7.19's D6 rule)** — GR-1, GR-3, GR-8 and GR-17 add 20:
+- `fl_fail_after`, `fl_allocator`, `fl_capacity`, `fl_class_free_count`, `fl_live_count`;
+- `vec_free_a`, `vec_try_get`, `vec_try_set`, `vec_try_select_nth`, `vec_with_capacity`, `vec_with_capacity_a`,
+  `vec_reserve_a`, `vec_from_buf`, `vec_from_buf_a`;
+- `map_get_key`, `map_iter_ctx`;
+- `str_builder_putc_a`, `str_builder_add_byte_a`, `str_builder_add_json_str_a`, `str_builder_add_json_cstr_a`.
+
+A program that defines its own public fn of one of these names now meets one of three outcomes (measured on
+`fl_capacity`):
+- **With the same arity**, it builds with `warning: duplicate fn 'X' (last definition wins; first defined in lib/…)`,
+  and every call, the stdlib's own included, reaches the program's fn. For example, `str_split_a` calls `vec_free_a`,
+  and the plain `str_builder_putc` / `_add_byte` / `_add_json_str` / `_add_json_cstr` call their `_a` forms.
+- **With another arity**, it stops compiling: `duplicate fn 'X' disagrees about arity`.
+- **Under `--strict`**, it stops compiling at any arity.
+
+Rename the program's fn, or make it private to its file.
+
+**GR-1 — `fl_fail_after(n)`, `fl_allocator()` and public freelist accounting (no decision: the filing's fix)**
+- Nothing that compiles changes what it does, apart from the five new names above.
+- A soak or test that read the private `_fl_heads` / `_fl_capacity` / `_poison_fl_n` can move to `fl_class_free_count` /
+  `fl_capacity` / `fl_live_count`. The private names are unchanged in 6.7.21.
+  - `fl_capacity` takes the user pointer and also decodes a poisoned block (it answers the request). `_fl_capacity(ptr -
+    16)` read a poisoned block's redzone.
+- `fl_fail_after` is a single-threaded test hook. Do not leave it set across threads that allocate.
+
+**GR-3 — a growing `vec` gives back the buffer it outgrows; `vec_free_a`; checked access; presizing (no decision: the filing's asks; the triage's default keeps the aborting accessors)**
+- **Changes what it computes: drop any free of a vec's outgrown buffer after `vec_push_a`.** This is the pattern
+  `old = load64(v); vec_push_a(a, v, x); if (load64(v) != old) { free_via(a, old); }`, which bayan ≤ 1.11.4 used at four
+  sites. Through an Allocator that frees, `vec_push_a` now frees the old buffer itself, so that line is a double free
+  (poison reports it). It was a no-op on bump and arena, so only freeing Allocators are affected.
+- **Changes what it computes: grow a vec through the Allocator that made it.** That means `vec_new_a(a)`,
+  `vec_with_capacity_a(a, …)` or `vec_from_buf_a(a, …)`, with `vec_push_a(a, …)` / `vec_reserve_a(a, …)`, one `a`
+  throughout. A vec made through one Allocator and grown through a different, freeing one now hands its old buffer to
+  the wrong Allocator: a `vec_new()` (bump) vec pushed with `vec_push_a(fl_allocator(), …)` hands a bump block to
+  `fl_free`. The old doc said mixing "is permitted but scatters allocations".
+  - A vec built over a caller's buffer (`vec_from_buf_a(a, buf, …)`) owns that buffer. Under a freeing `a`, `buf` must
+    come from `a`.
+- **Changes what it computes: a pointer into a vec's data, or a `vec_as_slice` snapshot, held across a push dangles**
+  after a growth through a freeing Allocator. Re-read `load64(v)` / `vec_as_slice` after each push that can grow.
+- **Changes what it computes: on the default allocator a vec's buffer may grow IN PLACE.** When the buffer is the heap's
+  top block, `load64(v)` is the same after the growth. A `load64(v) != old` test no longer detects every growth, and a
+  stale data pointer reads the live values where it read a frozen copy. Use `vec_cap(v)` to detect a growth. The upside:
+  100k pushes keep 1,048,600 B, where they kept 2,097,048 B.
+- **Changes what it computes: a lowered `VEC_CAP_MAX` that no doubling reaches** (e.g. 100). The vec grows to exactly the
+  cap (16, 32, 64, 100) and is refused at cap + 1. It was refused at the first doubling past the cap (the 65th push).
+  With the default cap, or any power of two, nothing changes.
+- **Starts working:**
+  - `vec_free_a(a, v)` releases a vec.
+  - `vec_try_get` / `vec_try_set` / `vec_try_select_nth` answer 0 instead of aborting outside [0, len).
+  - `vec_with_capacity(_a)`, `vec_reserve_a` and `vec_from_buf(_a)` size or adopt a buffer.
+  - pravash's column, svara's `svara_vec_adopt` and pramana's sort / selection stand-in (their UPSTREAM(L13) markers)
+    can convert.
+- **Unchanged:** `vec_get` / `vec_set` / `vec_select_nth` still exit 1 on a bad index, and `vec_push` still exits on a
+  refused growth.
+
+**GR-4 — one element past its size cap, a `vec` or map refuses the push instead of ending the process (a6, agent default 2026-12-14)**
+- **Changes what it computes.** One element past `VEC_CAP_MAX`, `vec_push_a` now returns -1 with the vec unchanged. It
+  ended the process with "vec: capacity overflow". Likewise, past `MAP_CAP_MAX`, `map_set_a` / `map_u64_set_a` return -1
+  with the map unchanged, where they ended the process with "map: capacity overflow" / "map_u64: capacity overflow".
+  - Code that ignored the return value of these three now continues with the element NOT stored. Check the -1, as for a
+    refused allocation.
+- **Unchanged:** `vec_push`, `map_set` and `map_u64_set` still exit at the cap with the same messages ("vec: capacity
+  overflow", "map: capacity overflow", "map_u64: capacity overflow"). A refused allocation still exits "vec: alloc
+  failed" / "map: alloc failed" from `vec_push` / `map_set`, and still returns -1 from `map_u64_set`.
+- **Starts working:** bayan's parsers (they push through `vec_push_a`) answer "out of memory in array" at the cap, the
+  same as for an exhausted arena. They no longer end the process: measured with `VEC_CAP_MAX = 64` and a 65-element
+  array, on this pin with bayan 1.11.5. pramana's and bodh's guard, which refuses any document longer than
+  2·`VEC_CAP_MAX` − 1 bytes (UPSTREAM(L13) / L8), can go once they pin 6.7.21 and bayan 1.11.5.
+
+**GR-5 — a constructor that takes two or more blocks gives back what it was granted when a later request is refused (no decision: the filing's fix; GR-6 adds `tls_native_keysched_new_in`)**
+
+The constructors: `vec_new_a`, `map_new_a`, `map_new_str_a`, `map_u64_new_a`, `str_cat_a`, `str_clone_a`,
+`str_from_int_a`, `str_builder_build_a`, `str_split_a`, `tls_native_transcript_init_in(a != 0, …)` and
+`tls_native_keysched_new_in(a != 0, …)`.
+- **Changes what it computes: a refused call now CALLS the Allocator's free slot** on its refusal path, which it never
+  did. A custom Allocator built with a 0 or a trapping free slot faults there. Give it a no-op free (`_alloc_free_noop`'s
+  shape: `fn f(state, ptr): i64 { return 0; }`).
+- **Changes what it computes: a refused call keeps nothing.** Never free anything after one of these answers 0: there is
+  nothing to free. A test that counted the kept block now sees 0. bayan's tests/pdf_writer.tcyr asserted 4 held blocks;
+  bayan 1.11.5 asserts 0.
+- **Unchanged:** the bump heap and arenas, whose free does nothing.
+
+**GR-8 — `map_get_key(m, key)` and `map_iter_ctx(m, fp, ctx)` (the triage's default: the context walk; the slot layout is not `map_entries`' contract)**
+- Nothing that compiles changes what it does, apart from the two new names above.
+- The hashmap slot layout (key +0, value +8, state +16, 24 bytes) is documented as the file's, not part of
+  `map_entries`' contract. Code that reads it should move:
+  - read a stored key with `map_get_key`;
+  - walk with `map_iter_ctx`, which passes a context and allocates nothing.
+- sandhi can drop `_map_lookup` + its offset-0 read (`_h2_pool_entry_key`) and its `map_entries` / `map_cap` walk (its
+  own UPSTREAM ask 11). `_map_lookup` keeps its name in 6.7.21.
+- Both answer 0 / walk nothing on a u64 map.
+
+**GR-11 — the stdlib pass P2a: a map's rehash gives back the table it outgrows (no decision: P2a's scope)**
+- **Changes what it computes: make and grow a map through one Allocator** (`map_new_a(a)` + `map_set_a(a, …)` /
+  `map_u64_set_a(a, …)`). The rehash now hands the old table to `free_via(a, …)`, on a doubling and on the same-capacity
+  rebuild alike. A map made with `map_new()` (the bump heap) and grown with `map_set_a(fl_allocator(), …)` hands a bump
+  block to `fl_free`.
+- **Changes what it computes: a pointer into `map_entries(m)` held across an insert of a NEW key dangles** after a
+  rehash through a freeing Allocator. It read the stale old table before. Re-read `map_entries` after each new-key insert,
+  or walk with `map_iter_ctx`.
+- **Unchanged:** maps grown through `map_set` / `map_u64_set` (the default allocator, whose free does nothing), arenas,
+  and overwrites of an existing key.
+
+**GR-16 — a string builder records its Allocator and gives back the buffer it outgrows (a3, agent default 2026-12-14)**
+- **Changes what it computes: a builder is one 96-byte block** (88 before): the header, the 64-byte inline buffer, and
+  the owner Allocator at sb + 88. Arena budgets and `alloc_used()` readings move 8 B per builder, `str_builder_new()`'s
+  included. Re-take any exact-heap figure that counts builders.
+  - A builder laid out by hand must be 96 bytes with the owner word at +88: zero makes it grow through
+    `default_alloc()`. An 88-byte block reads whatever follows it as its owner. buf / len / cap / inline keep their
+    offsets.
+- **Changes what it computes: a writer that frees the outgrown buffer itself after `_sb_grow_a` must stop.** The grow
+  frees it now, so that line is a double free under any freeing Allocator. bayan ≤ 1.11.4 does this in `_jb_room_a`,
+  `_pdfw_room` and `_pdfu_room`; bayan 1.11.5 drops them.
+- **Changes what it computes: the plain appenders grow through the builder's own Allocator** (`str_builder_add`,
+  `_add_cstr`, `_add_int`, `_putc`, `_add_byte`, `_add_json_str`, `_add_json_cstr`). They grew through `default_alloc()`
+  whatever made the builder. A builder made with `str_builder_new_a(arena)` and grown by a plain appender now grows
+  inside the arena. In a full fixed arena the plain verb exits 1 "str_builder: alloc failed", where it spilled to the
+  global heap. Size the arena for its builders, or use the `_a` verbs and check their -1.
+- **Changes what it computes: an `_a` appender that passes a different Allocator** grows through that one, gives the
+  outgrown buffer back to the previous owner, and makes the new one the owner. Later plain appenders grow through it.
+- **Changes what it computes: under a freeing Allocator, a pointer into the builder's buffer dies at a grow.** Re-read
+  `load64(sb)` after each append that can grow.
+- **Unchanged:** `str_builder_build` / `str_builder_build_a` (a build is not a grow; `str_builder_build` still builds
+  through `default_alloc()`), and the text every appender writes.
+- **Starts working:** 1 MB of putc + build keeps 2.05x its result (3.10x before), and a freeing Allocator gets every
+  outgrown buffer back. pravash's and bodh's advice to reuse one cleared builder (because an outgrown buffer was never
+  freed) can go.
+
+**GR-17 — `str_builder_putc_a`, `_add_byte_a`, `_add_json_str_a`, `_add_json_cstr_a` (a3, agent default 2026-12-14)**
+- Nothing that compiles changes what it does, apart from the four new names above. The plain `putc` / `add_byte` /
+  `add_json_str` / `add_json_cstr` write the same bytes (all 256 byte values checked) and keep their exit.
+- **Starts working:** a library can escape a JSON string or write a byte without risking its consumer's process.
+  pramana's reservation stand-in (`_sb_grow_a` before each f64 / string, UPSTREAM(L14)) and bodh's
+  (`_bdh_json_w_reserve`, L6) can go.
+
+**GR-18 — `str_join` sizes its result first and writes it once (no decision: the derive issue's proposal; P1's acceptance)**
+- **Changes what it computes: on a refused allocation `str_join` returns 0.** Before, a refused builder faulted in the
+  first append (exit 139), and a refused growth exited 1 "str_builder: alloc failed". A caller that used the result
+  unchecked faults later instead. Check for 0, as for `str_builder_build`.
+- The text is unchanged. A join now takes exactly its bytes + NUL and its header: 10,000 parts of 64 B keep 650,016 B
+  (2,747,128 before). An exact-heap figure moves.
+
+#### The stdlib pass P0 – P1 — the bench baseline, word-at-a-time string scans, one-pass `str_replace_all` (lane strcore, wave 1)
+
+**SC-14 — one substring searcher, `_mem_find`: two new stdlib fn names, `_mem_find` and `_mem_chr8`**
+- lib/string.cyr defines `_mem_find` and `_mem_chr8`. They are not in the API surface (it skips `_` names), but they
+  are ordinary module-level fns, not `private`.
+- A program or library that defines its own fn of either name now meets the stdlib's. It draws the duplicate-fn warning,
+  and the LAST definition wins: with yours after the string.cyr include, strstr, `str_contains`, `str_contains_cstr`,
+  `str_index_of_cstr`, `str_index_of`, `str_split`, `find_all` and `str_replace` call yours. Measured: a `_mem_find`
+  that returns 7 makes `strstr("hello", "ll")` answer 7.
+- Under `--strict` the second definition is an error naming both files.
+- Migrate: rename yours, or make it `private` to its file. No other file in lib/, cbt/, programs/ or src/ defines
+  either name.
+
+**SC-16 — `str_replace_all` replaces in one pass over its input, and every call ends** (a4, a5)
+- **Changed results (a4):** a replacement that forms a new match of `old` is no longer replaced again. Calls whose
+  replacements form no new match give exactly what they gave before.
+  - `str_replace_all("aab", "ab", "b")` → `"ab"` (was `"b"`).
+  - `("abb", "ab", "a")` → `"ab"` (was `"a"`).
+  - A squeeze, `str_replace_all(s, str_from("  "), str_from(" "))` over `"a    b"`, → `"a  b"` (was `"a b"`).
+- **Migrate:** code that relied on the re-scan loops itself, e.g.
+  `while (str_contains(r, old) == 1) { r = str_replace_all(r, old, new); }`. That ends only when every round shrinks the
+  string, as a squeeze does — the reason the re-scan is gone.
+- **Starts working:**
+  - An empty `old` returns `s` itself (a5). With a non-empty `new` it used to run out of memory and crash; with an empty
+    `new` it already returned `s`.
+  - A `new` containing `old` (`("xa", "a", "aa")` → `"xaa"`) and a chain like `("aab", "ab", "bbaa")` → `"abbaa"` return
+    their one-pass result. Both crashed (SIGSEGV after the heap ran out).
+  - A result that cannot be allocated returns 0, as `str_replace` does (it crashed). Test for 0 where the size may be
+    huge.
+- **Unchanged:** no match, or `old` equal to `new`, still returns the input pointer itself (`r == s` means nothing was
+  replaced). `str_replace` (the first match only) is unchanged; with an empty `old` it still inserts `new` at 0. No API change.
+
+Not a block — no program computes anything different, and nothing stops compiling:
+- **The scanners** (SC-9 – SC-13, SC-18r): every answer is unchanged, but the access pattern is not.
+  - strlen, memchr and strchr — and memeq / streq on aarch64 — read whole aligned words, including up to 7 bytes before
+    `s` and past the end inside the same word.
+  - On every target but aarch64, memeq and streq read unaligned words inside one 4 KiB page.
+  - No read touches a page the byte loops did not reach. A program run under an external byte-precise memory checker
+    sees those reads.
+  - `memchr(p, c, n)` with `c` outside 0..255 no longer reads `p` (with a null `p` it faulted).
+- **bench-history.sh** (SC-7, SC-20r, SC-21) is the repo's own script.
+- **The bench series step at 6.7.21:** bench-history.csv's string/*, str/* and hashmap/* series step for the new inputs
+  and the new code, and its hashmap lookup rows before 6.7.21 timed a miss.
+
+#### Test suite phase A — POSIX stdout through a pipe, `assert_skip`, no tautological asserts, the ratchet (lane suitea, wave 1)
+
+**TA-1 — `cyrius test` captures a test's stdout through a pipe, and a run whose output could not be held or echoed whole is a named FAIL**
+
+- **Stops passing:** a `cyrius test` run whose own stdout cannot take the echoed output. Examples are a full disk under
+  a redirected log, `> /dev/full`, or a file-size limit. Each test that would have passed with its echo lost is now
+  `FAIL: t.tcyr (its output could not be echoed whole: a write to stdout failed)`, and the run exits 1. It exited 0
+  with the log cut. To migrate, give the log room; nothing in the test changes.
+- **A test that wrote into a full temp directory** no longer passes on a cut log. On Linux and macOS hosts the capture
+  is a pipe, including `--aarch64` under qemu and `--win` under wine, so the whole output arrives and is graded. A run
+  whose output could not be captured or held is a named FAIL whatever it exited (`(not run: …)` / `(its output could
+  not be held whole: …)`). The same applies to `cyrius fuzz --poison=ab`'s two legs and `cyrius coverage --exec`'s
+  programs.
+- **A gate that reruns `cyrius test --win` when a log lacks a test's summary** (the filers' stopgap) can keep its rerun.
+  The loss it guarded was not reproduced, but a cut caused by a full temp can no longer pass.
+- **The batch deadline now ends at its configured value.** Measured with a printing test under a 3 s deadline:
+  - ecb: 3.49 → 3.04 s;
+  - ach: 3.47 → 3.05 s;
+  - pi: 3.17 → 3.07 s.
+
+  A test that finished only inside the old overrun now times out, by name. If it needs the time, raise `--timeout`,
+  `[test] timeout` or `CYRIUS_TEST_TIMEOUT`.
+- **The Windows CLI's capture file** is `run_out` in its private temp dir. `covx_out`, `fuzz_outa` and `fuzz_outb` are
+  no longer written. A cleanup script that named them has nothing to do.
+
+**TA-2 — `assert_skip`: a row a host cannot run is counted SKIPPED, and a skip-only file is graded SKIP**
+
+- **New public name: `assert_skip`** in lib/assert.cyr. The file also gains the private `_assert_skip`, `_assert_put`
+  and `_assert_summary_text`. A consumer's own `fn assert_skip` now warns `duplicate fn 'assert_skip' (last definition
+  wins; first defined in lib/assert.cyr)`, and the consumer's definition is the one that runs (measured). Rename it,
+  or drop it and use the stdlib's.
+- **The summary line** is unchanged unless the test calls `assert_skip`. With skips it reads `N passed, M failed, K
+  skipped (T total)`, where N counts real passes only.
+  - A parser that reads `N passed, M failed` at the line start keeps working.
+  - A parser that matches the whole line exactly must accept the `, K skipped` field.
+- **A test whose every row is an `assert_skip` is graded SKIP by `cyrius test`.** It exits 0, prints a `  SKIP: <file>
+  (no real assertion on this host)` row on stderr, and is not in the passed count. A suite prints `K skipped: …` on the
+  line after its unchanged `P passed, F failed`. A CI that counts `P passed` against a floor adds K, as cyrius's own
+  ci.yml does.
+- **The SKIP verdict reads the summary, not the source.** A test that prints `0 passed, 0 failed, K skipped` itself and
+  exits 0 is now a SKIP, not a PASS.
+- **Migrate placeholders:** replace `assert_eq(1, 1, "not on this platform")` with `assert_skip("not on this platform:
+  …")`. The file then reads SKIP where it runs nothing instead of claiming a pass.
+
+**TA-4 — `cyrius init`'s starter test asserts real values**
+
+- **A project scaffolded from 6.7.21** starts its `tests/<name>.tcyr` with a vec smoke group (push 42, read it back,
+  check the length). It used to start with `assert(1, "true is true")` and `assert_eq(1 + 1, 2, ..)`. It is still
+  `2 passed` on a fresh scaffold.
+- **Existing projects are unaffected**, because the template is read only at init. A project may replace its own copy
+  of the old rows the same way.
+
+**TA-6r — a SKIP whose echo fails, and fuzz `--poison=ab`'s A-leg echo, are named FAILs**
+
+- **Stops passing: `cyrius fuzz --poison=ab`** when its stdout cannot take a harness's A-leg output. The row is `FAIL:
+  h.fcyr (its output could not be echoed whole: a write to stdout failed)`, counted a failure; the harness passed with
+  its output lost.
+- **Stops passing: `cyrius test` on a skip-only test whose echo fails.** That is the same named FAIL, rc 1; it exited 0
+  with nothing echoed.
+- Migrate as for TA-1: give the log room.
+
+No block for TA-3 (tests only), TA-5 (a gate over this repo's own tests; a consumer's tests are not scanned), TA-7r
+(the `--help` and guide text; no verdict changes), TA-8r (the same gate) and TA-9r (a test).
+
+#### Math — exact `f64_fmod` / `f64_rem_euclid` (the proposal, D2), NaN-aware `f64_min` / `f64_max`, the Rust f64 surface, exp subnormals (lane math, wave 1)
+
+**MA-1 — `f64_min` / `f64_max` ignore a NaN operand on either side**
+
+- `f64_min(x, NaN)` and `f64_max(x, NaN)` now return x; they returned the NaN. This holds for a quiet or a signalling
+  NaN of either sign.
+- Every other input gives the same bits as 6.7.20: a NaN first operand, two NaNs (b, bit for bit), equal operands, and
+  the +0 / −0 order. `f64_clamp` is unchanged; a NaN x still passes through.
+- To migrate:
+  - Code that relied on a NaN second operand propagating through min / max must test for it itself (`f64_is_nan`,
+    MA-4).
+  - A golden file that pinned the old NaN-second rows must re-pin them.
+  - A port's private min / max with Rust's rule can be replaced by the stdlib's.
+- Nothing stops compiling.
+
+**MA-2 — `f64_fmod`, `f64_rem_euclid`, `f32_fmod` and `f32_rem_euclid` in lib/math.cyr**
+
+- These are four new public names. A program that includes lib/math.cyr and defines one of them itself, as `fn` or
+  `public fn`, stops compiling under `--strict` (6.7.19's D6). Examples are hisab's `public fn f64_fmod`, which is
+  vendored widely, and sankhya's `fn f64_fmod`. The build fails with rc 1 and this error (measured):
+
+  ```
+  duplicate fn 'f64_fmod' is defined in lib/math.cyr and <file>: under --strict two files may not define one public fn
+  ```
+
+  To fix it, delete the copy and call the stdlib's, rename it, or make its file private (`private` alone on a line).
+- Without `--strict` the build prints a warning and the last definition wins. hisab 3.4.1+'s body gives the same bits
+  as the stdlib's. sankhya's floor form, with its 1e-12 guard, does not.
+- The stdlib's `f64_rem_euclid` calls the private `_f64_fmod`, so whichever public `f64_fmod` wins, it cannot change
+  `f64_rem_euclid`.
+- Nothing that compiled changes value: f64 `%` is still the integer remainder of the bits.
+- An inline `x - f64_trunc(x / y) * y` or `x - f64_floor(x / y) * y` can become `f64_fmod` or `f64_rem_euclid`. The
+  inline forms round the quotient, so `fmod(1, 0.1)` came back 0.
+- `f64_rem_euclid` can round up to |y| itself: `f64_rem_euclid(-1e-20, 24.0)` is 24.0. A caller that needs a strict
+  [0, |y|) compares the result afterwards.
+
+**MA-3 — an integer constant stored into an `f32` slot is judged on binary32's bits**
+
+- Nothing stops compiling and nothing computes differently, under `--strict` too (measured). Only the warnings change.
+- New warning: a build that stores an integer constant of magnitude at or above 2^52 into an `f32` slot now prints the
+  kind-4 warning. This includes a negated constant, a const and an enum constant. The slot can be a global, a local, an
+  `f32[N]` element, an assignment, a field, a struct literal or an argument. The slot reads only the low 32 bits, so
+  `0x3FF0000000000000` there reads 0.0f, and through 6.7.20 there was no warning. Write a float literal instead, or the
+  binary32 pattern.
+- Lost warning: a build that stores a binary32 infinity / NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000`) into
+  an `f32` slot no longer warns.
+- A CI step that counts or greps warnings sees both changes.
+- `: f32` parameter defaults are not covered here. Wave 2 (a18, lane fe2) put an `: f32` parameter's integer default
+  under the same rule. That one is an error, and it has its own note.
+
+**MA-4 — Rust's f64 / f32 surface in lib/math.cyr**
+
+- 38 new public fns:
+  - `f64_is_nan`, `f64_is_finite`, `f64_is_infinite`, `f64_is_normal`, `f64_copysign`, `f64_sin_cos`,
+    `f64_total_cmp`, `f64_fract_trunc`, `f64_round_ties_away`, `f64_from_u64` and `u64_add_sat`;
+  - `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`;
+  - `f32_min`, `f32_max`, `f32_clamp`, `f32_is_nan`, `f32_is_finite`, `f32_is_infinite`, `f32_is_normal`,
+    `f32_copysign`, `f32_total_cmp`, `f32_fract_trunc` and `f32_round_ties_away`;
+  - `f32_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`.
+
+  A program that includes lib/math.cyr and defines one of these names itself stops compiling under `--strict` (6.7.19's
+  D6). Without it, the build prints a warning and the last definition wins. Delete the copy, rename it, or make its file
+  private.
+- 12 new TYPED globals:
+  - `: f64`: `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY` and `F64_NAN`;
+  - `: f32`: `F32_MAX`, `F32_MIN_POSITIVE`, `F32_EPSILON`, `F32_INFINITY`, `F32_NEG_INFINITY` and `F32_NAN`.
+
+  ⚠ A program that declares one of these names untyped or with another type STOPS COMPILING, with or without
+  `--strict`. For example, `var F64_EPSILON = 0x3CB0000000000000;` gives (measured):
+
+  ```
+  global 'F64_EPSILON' redeclared with a different type or size
+  ```
+
+  To fix it, delete the copy and use the stdlib's, which is a float operand (`F64_EPSILON * 4.0` is float arithmetic),
+  or rename it. A declaration with the same type and size still compiles: silently when it holds the stdlib's value,
+  and with a different value with `duplicate symbol 'F64_EPSILON' redefined with conflicting value (last definition
+  wins)`. It is one global, so every reader then sees the program's value (measured).
+- Nothing existing changes value: `f64_fract` (floor-based), `f64_round` (ties to even), `f64_from` (signed) and the
+  untyped `F64_PI` … words are as before. `f64_min` / `f64_max` change only as MA-1 describes.
+- A port that wants Rust's `fract`, `round`, `u as f64` or `as T` calls the new forms. The guide's § Math Builtins maps
+  each Rust form to its cyrius fn.
+
+**MA-5 — the exp / exp2 polyfills are Arm's table-driven design**
+
+- Two families change their last bit for about 10 % of normal and 0.9 % of subnormal results:
+  - on aarch64 (Linux, macOS): `f64_exp` / `f64_exp2`;
+  - on EVERY target: `_f64_exp_polyfill` / `_f64_exp2_polyfill`, called directly.
+
+  The review measured 200,000 arguments per class: of 42,263 changed results, all but 58 are now the correctly rounded
+  value. Those 58 moved by 1 ulp. Every result is still within 1 ulp.
+- A golden file or test that pinned those bits re-pins once: aarch64 output, or the polyfills' same-bits-everywhere
+  output. The bits are again identical on every target.
+- lib/ganita.cyr's sinh, cosh and expm1 call `f64_exp`, so their aarch64 outputs move within their documented bounds.
+  There is no fold change.
+- x86's `f64_exp` / `f64_exp2` builtins are unchanged (x87).
+- Nothing stops compiling and no name changes. A program that needs a correctly rounded exp calls ganita's
+  `ganita_f64_exp_cr`.
+
+#### PE — path errno by kind (D4), a held-open file renamed and unlinked, `sys_access` follows the link (D5) (lane pe, wave 1)
+
+**PE-1 — a path Windows cannot store answers Darwin's errno; the native `sys_access` answers the errno (D4, a11)**
+
+- Windows (native PE, and a cx guest on a Windows host's cxvm): a path call on a name that is not valid UTF-8 answers
+  -2 where it answered -1 when it is a lookup: `sys_open` / `file_open` without `O_CREAT` (an `O_TRUNC` open
+  included), `sys_access`, `sys_unlink` / `xunlink`, `sys_rmdir` / `xrmdir`, `sys_truncate`, and the source of
+  `sys_rename` / `file_rename`. It answers -84 (EILSEQ) when it is a create: `sys_mkdir` / `xmkdir`, an `O_CREAT`
+  open, a rename's target, and `xsymlink`'s link name or target. A path whose full form passes 32,767 UTF-16 units
+  answers -36 (ENAMETOOLONG) to every call. This includes `xsymlink` with a relative target whose full form against
+  the link's directory passes the limit; wine used to leave a 0-byte file at the link path there.
+- A caller testing `== -1` (or `== 0 - 1`) after one of these calls on such a name no longer matches. A `< 0` test
+  behaves as before. To tell the cases apart, test `== 0 - 2`, `== 0 - 84` or `== 0 - 36`, the same values Darwin
+  gives a lookup and a create. Linux still MAKES an invalid-UTF-8 name, and a native macOS build answers its own
+  numbers (-92 / -63).
+- Native PE `sys_access` answers the errno for every failure: -2 for a missing name, -13 for a refusal, -2 / -36 for a
+  name the routes cannot widen. It answered -1 for each. A `!= 0` / `< 0` test is unchanged; a test of `== -1` must
+  become `< 0`, or `== 0 - 2` for "absent". This includes `sys_access("")`, which answered -1 natively through 6.7.20
+  (the other wrappers already answered `""` -2 since 6.7.20).
+- A raw PE route given `""` answers -2 where it answered -1. The routes are `syscall(SYS_OPEN, "", …)`,
+  `syscall(83, "", …)`, `syscall(87, "")`, 0xF035, 0xF03B, 0xF034 / 0xF051 on either name, and 0xF03E's link name.
+  0xF019 / 0xF016 on `""` still return their sentinel, and a following `syscall(0xF04F)` now reads -2.
+- When both names of a raw two-path route are refused, a rename (0xF034, 0xF051) answers for its old name, as a
+  lookup, and a link (0xF03E) answers for its target, as a create.
+
+**PE-4 — a file another descriptor holds open renames, is replaced and unlinks on Windows as on Linux (a12)**
+
+- Windows (PE, and a cx guest on a Windows host): every file a cyrius program opens is opened with
+  `FILE_SHARE_DELETE` (share mode 7, was 3). While a cyrius descriptor holds a file, the program itself and other
+  processes can rename it, unlink it or replace it, as on Linux. Code that relied on an open descriptor to keep a file
+  from being deleted or replaced on Windows no longer gets that. Hold such a file with your own CreateFileW that
+  passes a share mode without delete (through `callptr`); a target held that way still answers -13.
+- `file_rename` / `sys_rename` / `file_write_atomic` onto a held file, `file_rename` from one, and `xunlink` /
+  `sys_unlink` of one now answer 0 on real Windows (Windows 10 1709+, NTFS). Each answered -13. A caller that tested
+  `== 0 - 13` there now sees 0. The held descriptor keeps reading the bytes it opened. Real Windows removes an unlinked
+  name at once. Wine keeps -13 for a rename ONTO a held file, and it keeps an unlinked name until the last close.
+- A rename onto a held file goes through the new rename by handle, which is not write-through. MoveFileExW's
+  `MOVEFILE_WRITE_THROUGH` path is unchanged for every other rename.
+- New routed number: `syscall(0xF051, old, new)` at argc 3 renames by handle with POSIX semantics (0 / -errno).
+  Through 6.7.20 it was unrouted on PE: it warned at compile time and returned -38. It still does at argc 2. The PE
+  "not routed" warning's note now ends with 0xF051, so a script that matches the note's full text must be updated.
+
+**PE-5 — `file_exists` of a directory is 1 on Windows (a13)**
+
+- Windows (native PE, and a cx guest on a Windows host): `file_exists(dir)` answers 1 where it answered 0. A caller
+  that used `file_exists` to mean "a regular file" on Windows needs `is_dir` beside it, as on Linux and macOS.
+  `file_open(dir, O_RDONLY)` is still -13 on Windows. Linux, macOS and agnos are unchanged.
+
+**PE-6 — a native Windows `sys_access` follows a symlink (D5)**
+
+- Windows (native PE): `sys_access(path, mode)` on a symlink or junction answers for its TARGET. A dangling link,
+  and a link into a missing directory, answer -2 (they answered 0). A link loop answers -40 (it answered 0). A live
+  link still answers 0, including one whose target exists but cannot be opened (an ACL, a file held without
+  share-read, or on real Windows a link of the other kind).
+- Code that used `sys_access(p, 0) == 0` on Windows to mean "the NAME exists, even as a dangling link" (a
+  create-exclusive or cleanup guard) must ask the name itself. Use `syscall(0xF019, path) != 0xFFFFFFFF`
+  (GetFileAttributesW, which does not follow), as lib/io.cyr's `_io_name_exists` now does, or use
+  `file_create_exclusive`, which still answers -17 over a dangling link and never makes its target.
+- A cx guest on a real-Windows host already followed links (6.7.20). Its `access()` of a FILE link whose target
+  became a directory now reads 0, where it read -13.
+
+**PE-8r — a native Windows `sys_access` of a DIRECTORY link whose target became a file answers 0 (D5)**
+
+- A cx guest on a real-Windows host: `access()` of a directory symlink or junction whose target is now a FILE reads 0,
+  where 6.7.20's cxvm passed on the follow-open's -20. Native PE programs: unchanged from 6.7.20 (0). On real Windows
+  an open THROUGH such a link, or through a file link to a directory, is still -13, so `file_exists` of either link is
+  0 there (Linux and wine answer 1). Test the link with `sys_access` when existence is the question.
+
+#### Generics bind `T = f32` (D8) (lane f32gen, wave 1)
+
+**FG-1 — `f32` is a type argument, and an f32 argument binds `T = f32`** (D8, the user, 2026-12-14)
+
+- **Computes something different: `g(f)` with `f: f32` and no `<..>`.** The same holds for `g(pf)` with `pf: *f32`, or
+  `g(&f)`, through a `p: *T` parameter.
+  - The binding sources are an f32 local, parameter or global, a closure's captured f32, and a call at an f32
+    instance.
+  - These calls now run the `f32` instance: float math, where they ran the i64 instance on the bit pattern. `dbl(f)`
+    (`x + x`, `f = 1.5`) is 0x40400000 (3.0f); it was 0x7F800000.
+  - `sizeof(T)` there is 4, not 8.
+  - The `: T` result is an f32: `var v = g(f);` declares an f32, a declaration-zone global takes f32, and so does a
+    destructure's element. An untyped `var` that receives a whole if-expression still stays an integer, as with f64.
+
+  A scalar f32 FIELD argument (`g(p.a)`), a float literal and an expression are unchanged (`i64`, `f64` and `i64`).
+
+  **Migrate:**
+  - A caller that wants float math needs no change.
+  - A caller that relied on the bit-pattern instance writes the type argument: `g<i64>(f)` still runs the i64 instance,
+    warning-free, as it did through 6.7.20 (measured on both compilers).
+- **New warning: `g(f) * 2.0`.** It now warns *f32 arithmetic with a non-f32 right operand* (kind 5). It warned
+  *integer arithmetic with an f64 right operand* (kind 2). **Migrate:** write an f32 operand
+  (`var two: f32 = 2.0; g(f) * two`).
+- **Stops compiling: a bounded `g(f)` (`fn g<T: Show>(x: T)`) whose trait has no `impl Show for f32`.** The error is
+  *its type argument does not implement trait 'Show'*, with a note naming `impl Show for f32`. Through 6.7.20 it ran the
+  `impl Show for i64` on the bits. **Migrate:** add `impl Show for f32 { .. }`, or write `g<i64>(f)` to keep the i64
+  impl.
+- **Stops compiling: capturing an f32-bound multi-value call into a tuple.** `var t: (i64, i64) = mm2(f);`, with
+  `fn mm2<T>(x: T): (T, i64)`, is refused with *cannot capture 'mm2' into tuple (i64, i64) - it returns 2 values,
+  (f32, i64)*. A tuple holds no f32 element. Through 6.7.20 it captured the i64 instance's words. **Migrate:**
+  - destructure, `var a, b = mm2(f);` (`a` is the f32);
+  - or write `mm2<i64>(f)` to keep the old words.
+- **New warning, at f64 too: an integer constant passed to `x: T` at a float instance warns** *an integer stored into an
+  f64/f32 slot keeps its integer bits (write a float literal)*. For example `gid<f64>(3)`, which was silent; it now
+  warns as `fd(3)` into `x: f64` does. Nothing stops compiling (not under `--strict` either), and the value is
+  unchanged. **Migrate:** write the float literal (`gid<f64>(3.0)`).
+- **Names:**
+  - A program's own `struct f32` used as a type argument still binds the struct, but its instance is now spelled
+    `g$.f32` (it was `g$f32`), as `struct f64`'s is `g$.f64`.
+  - `g$f32` is the scalar f32 instance.
+
+  **Migrate:** a script that greps instance names from the coverage dump, `cyrius syms` or a diagnostic reads the new
+  spelling.
+- **Diagnostics only:** the type-argument refusal now lists *i8/i16/i32/i64, f32/f64*, and `f32<..>` is *'f32' takes no
+  type arguments*. A check that matches the old message text (*… i8/i16/i32/i64, f64, or a type parameter in scope*)
+  reads the new one.
+- **Newly possible, nothing to migrate:**
+  - `g<f32>(x)`, `Box<f32>` (its `T` field 4 packed bytes) and `impl Tr for f32` as a bound's impl now compile.
+  - A library that generates its f64 tier from an f32 one by a source transform (the issue's filers do) can write one
+    generic body and instantiate it at both precisions. A formula that differs per precision branches on
+    `sizeof(T) == 4` (the agent default a7; there is no specialization syntax).
+  - A `: f32` return type stays refused (6.7.16's D9). Only a `: T` at an f32 instance returns an f32: binary32 in the
+    register an f64 return uses (xmm0 on the x86 family, x0 on aarch64, r0 on cx). ⚠ On aarch64 that is not AAPCS64's
+    s0, so it is not a C-`float`-compatible return (beyond D8's text, "the float return register").
+
+(FG-2r, FG-3r and FG-4r make the new f32 instance's returns round on every target, and FG-5r is prose. None of them
+changes a program that compiled at 6.7.20 beyond FG-1's block, so they get no block.)
+
+#### `offsetof(T, f)` (D7) and the typed-pointer field advice (lane offsetof, wave 1)
+
+**OF-1 — `offsetof(T, f)`, the `&x.f` refusal's advice per base, and two typed-pointer warnings**
+
+Nothing that compiled stops compiling, and no compiled value changes. The binaries are the same; only stderr and one
+refusal's text differ. What a build can meet:
+- **A new warning on `var q: *U = p + n;` / `q = p + n;`.** This covers p a `*T` with T a struct, and U another
+  struct or a scalar of another element size. It fires at a declaration, a declaration-zone global, an assignment to a
+  local, parameter or global, and a `for` step.
+  - Such a step moves n whole records of T, so a byte offset was almost certainly meant. Add `offsetof(T, f)` to an
+    untyped copy: `var a = p; var q: *U = a + offsetof(T, f);`.
+  - A literal 0 step (`p + 0`) is silent.
+- **A new warning on `&p + n`, `&p - n` or `n + &p`.** This covers p a typed pointer (`*T`, `**T`, a scalar `*i64`)
+  or a struct handle, as a local, parameter, capture or global. The result is n bytes from the pointer's own slot.
+  - For a field of what p points at, write `var a = p; a + offsetof(T, f)`; on a handle, write `h + offsetof(T, f)`.
+  - `&p - &q`, `load64(&p)` and a literal 0 step (`&p + 0`) are silent.
+- **Under `--strict` both stay warnings.** A CI step that requires an empty stderr sees them.
+- **The `&x.f` refusal's text is new.** A tool or test matching the old text, *write `&x + offset` or reach it through
+  a `*T`*, must match the stable prefix *the address of a field is not taken - * instead. The advice after the dash now
+  depends on the base: a `*T`, a handle, a struct value, or anything else.
+- **A program's own `offsetof` is untouched.** Its `fn offsetof(..)`, `var offsetof`, or a field or method of that name
+  keeps compiling, and `offsetof(x, 4)` with `x` a variable still calls the program's fn. The builtin is taken only when
+  the first argument is a name that is no value in scope, followed by `,` or `<`.
+- **Hand-kept offsets can retire.** A hand-restated offset, an offset enum or a generated `_at` helper can become
+  `offsetof(T, f.g)`. It gives the same packed offsets every field access uses, and it is a compile-time integer in a
+  const, an enum value, an array size, a case label and `#assert`. Through 6.7.20 there was no such builtin.
+
+OF-2r – OF-7 change nothing a 6.7.20 program meets beyond OF-1:
+- OF-2r names the right operand in OF-1's new warning text;
+- OF-3r exempts the literal 0 step;
+- OF-4r makes `offsetof` through a generic's T-typed field compile at a struct instance;
+- the rest are a guide fix, a gate's wording and a compiler-internal restructure.
+
+#### Front end — `return` of a dyn field, a struct value refused as a variant payload (D6), the derive reader's refused allocation (lane fe, wave 1)
+
+**FE-5 — a top-level struct copy-init from a field read through any head copies the struct**
+- ⚠ Stops compiling: a top-level struct copy-init in the declaration zone whose field is read through a head that
+  names a fn, method or global declared BELOW the copied global, e.g. `var G: Pt = (gp()).v;` above `fn gp(): *Box`
+  (or `= P.mp().v`, `= fncall0(&gp).v`, `= (*P).v`, with `gp` / `mp` / `P` declared below it).
+- Through 6.7.20 it compiled, G held the field's first word, and the first `G.x` SIGSEGV'd. It is now refused: *cannot
+  copy-init 'G' from a field whose source names a fn, method or global declared below it (declare it first):
+  '(gp()).v'*.
+- Migrate: declare the fn, method or global above G (6.6.12's documented rule: the source is declared above the copy).
+- Declared above G, the same line now copies the struct. No working program changes meaning: each such program
+  crashed.
+
+**FE-10 — in a generic's instance a value of T bound to a struct over 8 B is refused in D106 / D111's word slots, and a generic declared `: i64` judges its return**
+- ⚠ Stops compiling, in two shapes:
+  - A generic whose body passes, stores, tests or returns a value of T as a word (`take(x)` into `n: i64`, `z = x`,
+    `var z: i64 = x`, `if (x)`, `x == y`, `syscall(60, x)`, `b[0] = x`) now refuses the instance at T = a struct over
+    8 bytes, with the same words `fn g(x: Q)` gets. It computed with the struct's first field.
+  - `return x;` / `return mkp();` of a struct over 8 B, from a generic declared to return a non-type-parameter type
+    (`fn gr<T>(x: T): i64`), refuses at every instance: *a struct value cannot be returned as i64 -
+    'x' is the struct 'Q'*. It handed back the first word.
+- Migrate: bind a field (`take(x.a)`), pass a pointer (`p: *T`), or declare the return `: T`.
+- Unchanged: instances at T = i64 or a struct of 8 bytes or less, a field of x, a `*T`, and a `: T` return.
+
+**FE-11 — a struct value is no `: stack` variant's payload, at every size (D6)**
+- ⚠ Stops compiling (the user's D6, 2026-12-14): `Ok(n)`, `Err(n)`, `Some(n)` or a program's own `: stack` variant's
+  `V(n)`, with n a struct value of any size. That covers a local, a by-value parameter, a captured copy, a global, a
+  struct-typed field, `*p` of a `*T`, and a struct-returning call, method or operator. The error is *a struct value
+  cannot be a variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a record that outlives
+  the call, or pack its bytes into an integer*.
+- Migrate with one of three carriers:
+  - **A pointer to storage that outlives the call.** A handle: `var h: Nuc = alloc(8); h.z = z; h.a = a; return Ok(h);`,
+    read back with `var n: Nuc = v;` or `var n: Nuc = f()?;`. Or a `*T`, or a `Str`.
+  - **The bytes packed into an integer.** `Ok(load64(&n))` for 8 bytes, or `Ok(z | (a << 32))`; unpack them with
+    `store64` or a shift.
+  - **A field:** `Ok(n.a)`.
+- No working program changes meaning: code that compiled this way carried one word (an 8-byte record's bytes, a larger
+  record's first field), and binding it back to a struct read that word as an address, so it computed garbage or
+  crashed.
+- An ordinary fn's untyped parameter still takes a struct's word (`ok_via(0, n)`, 6.7.13's D5 (a)).
+- The same refusal for a BOXED variant's constructor is lane fe2's a19 (its own note).
+
+**FE-13 — a vector value into any enum variant's constructor is refused, as into any untyped parameter**
+- ⚠ Stops compiling: a vector value or a vector call as a variant's payload, `: stack` or boxed. That covers `Ok(w)`,
+  `Some(mkv())`, `Err(*p)`, a program's own `Vv(w)`, a boxed `Bv(w)` or `B2(1, w)`, and `Ok(wa)` of an array of
+  vectors, in a fn, a closure or at top level. The error is *a vector value cannot be passed to an integer parameter -
+  'w' is a vector, passed to 'Ok'* (6.7.16's D101 / 6.7.17's D24, which already refused it for every other untyped
+  parameter).
+- Through 6.7.20 it compiled and passed one word.
+- Migrate: carry `&w` to storage that outlives the call, or a lane (`Ok(load64(&w))`).
+
+**FE-14 — a refused key, Str / cstring copy or nested-object parse in a `#derive(Serialize)` reader returns 0**
+- **Changed result under a refused allocation.** A decode whose `Str` / `cstring` copy, or (in the pairs form) whose
+  nested object's `bayan_json_parse`, is refused now returns 0. It returned a non-zero struct with that field 0.
+  - A caller that checks the decoder's 0 (the documented failure return) is unaffected.
+  - One that does not now meets the 0, instead of a silently absent field.
+  - The pairs form no longer allocates a key per field, so a decode makes fewer allocations: a fault-injection test
+    that counts them sees new N values.
+- **⚠ A non-OOM shape changes too.** Through `T_from_json(pairs)`, a nested object that bayan refuses because it holds
+  a DUPLICATE KEY (bayan 1.11.1 refuses such a document) now makes the outer decode 0.
+  - `{"inn":{"x":2,"x":3},"n":5}` was inn 0 / n 5; it is now 0.
+  - At this lane the scanner `T_from_json_str` still read it last-wins (inn.x 3). Since lane derive's a21 the scanner
+    refuses it too, so both decoders answer 0.
+  - Migrate: send each key once; a program that relied on last-wins in the scanner reads 0 at the 6.7.21 pin.
+- **Emitted code changes.**
+  - Every `#derive(Serialize)` user's binary differs: the pairs form calls `bayan_json_get_by_cstr`, and a decoder with
+    a `Str` / `cstring` field keeps `_vok`.
+  - The emitted `public` helpers `_cy_jdec_str` / `_cy_jdec_cstr` take a 4th argument (the `_vok` address), and
+    `_cy_pdec_str` / `_cy_pdec_cstr` now answer 1 / 0.
+  - Only a program that calls those emitted helpers itself is affected: pass `&ok` and test it.
+
+#### async — the relay stops at would-block (D3); a park with a deadline on every arm, and socket waits park on Windows (a9) (lane async, wave 1)
+
+**AS-1 — `async_relay_once` stops at would-block when its source can be moved back (D3)**
+
+- **What changed.** `async_relay_once` relaying a regular FILE (or a block device) into a NON-BLOCKING socket or pipe
+  that would block now returns early:
+  - with a short count, or
+  - with `-EAGAIN` when the write side took nothing (Linux -11, macOS -35, Windows `-WSAEWOULDBLOCK` -10035).
+
+  6.7.20 waited until the write side took the whole read. Nothing is lost: the file is moved back by the unsent tail,
+  so its position equals the bytes reported.
+- **Migrate.**
+  - On `-EAGAIN`, or a count short of what you need, wait for the write side with `fd_wait_ready(wfd, 1, ms)`
+    (POLLOUT) and relay again, looping to 0 (EOF).
+  - A loop that treats every `<= 0` as the end now stops at the first `-EAGAIN`: test for the would-block value before
+    treating `<= 0` as the end.
+  - To keep 6.7.20's wait, loop as above, or relay into a blocking write side bounded with `sock_set_send_timeout`.
+  - A moved-back tail is read again by the next call. For example, a 32 MiB file into a ~2.5 MiB socket re-reads up to
+    `len` per call, so size `len` to the write side.
+- **Unchanged.**
+  - A pipe, socket, terminal or character-device source still waits until the write side takes everything it read.
+    It still blocks the thread, and the runtime, while a non-blocking write side stays full.
+  - On a blocking write side, the send timeout's expiry is still the answer (`-EAGAIN` on Linux / macOS,
+    `-WSAETIMEDOUT` on Windows).
+  - agnos is UNVERIFIED: there is no agnos host, and the repro is not run there. agnos has no non-blocking fd, so its
+    relay writes blocking, and a socket that is never drained ends at the send-stall bound with an error, not
+    `written == file pos` (from the code, not measured). The Acceptance's agnos leg needs an agnos-host run.
+
+**AS-2 — a park with a deadline; every socket wait parks on Windows (a9)**
+
+- **Windows: the socket waits now PARK the running task.** `async_wait_fd` / `async_wait_writable` / `async_wait_rw`
+  used to answer 0 and let the task run on, so a poll-structured task finished at its first return.
+  - A poll-structured task written for the epoll backend now behaves the same on Windows.
+  - Code that relied on the no-op (for example a Windows-only blocking read right after the call) now returns from the
+    task first and is re-run when the socket is ready. Return after the park, as on Linux / macOS.
+- **Windows: a handle that is not a socket is refused.** On a file, a pipe or descriptors 0 – 2, those waits now answer
+  -1 (not parked) where they answered 0. On -1, fall back to blocking I/O, as the contract's -1 says.
+- **TASK_SIZE and RT_SIZE grew.** TASK_SIZE: Linux, cx and macOS 64 → 80, Windows 56 → 88. RT_SIZE: Windows 48 → 64.
+  agnos is unchanged (48 / 48).
+  - An arena sized from the vars follows them; lib/sandhi.cyr's per-batch arena is sized that way.
+  - An arena sized from the old numbers must grow.
+  - A program that parks on Windows also needs one 104-byte poll record per socket parked on at once, taken from the
+    runtime's allocator and reused.
+- **Four new public names, on every arm:** `async_wait_fd_ms`, `async_wait_writable_ms`, `async_wait_rw_ms` and
+  `async_timed_out`. A program's own fn of any of these names collides.
+- **New, opt-in.** A park can carry a deadline: `ms` is relative, and `ms` < 0 means none. A woken task asks
+  `async_timed_out(rt)` first. A per-connection idle timer built on `async_with_timeout`, which costs a sentinel task and
+  its context per call, can become this park made again with the time left.
+
+(No block for AS-3, AS-4, AS-5 or the rest. AS-3, AS-4 and AS-5 turn a lost wake, a leaked timerfd and a re-parked
+finished task into the documented answers. The others are rows, comments and gates.)
+
+#### `lib/heap.cyr` — the binary-heap proposal (D2), and a stable sort (lane heap, wave 1)
+
+No bite changes what an existing program computes, and none makes a program stop compiling:
+- `lib/heap.cyr` and `lib/sort.cyr` are new and opt-in (`include` them). Neither is in `[deps].stdlib` or
+  auto-prepended.
+- `vec_sort_by` is unchanged. It is still introsort, and its row is now documented "not stable".
+- HP-3r, HP-4r and HP-5r are documentation.
+
+The two blocks below are additive notes for a project that adopts the modules, plus one pin-bump case caused by the
+new file names.
+
+**HP-1 — `lib/heap.cyr`, a binary heap / priority queue (additive)**
+- A program that does `include "lib/heap.cyr"` owns these flat-namespace names: `heap_*` (21 fns) and
+  `HEAP_BYTES_MAX`. The private prefix is `_bh_`. A project with its own `heap_push` and the like either does not
+  include lib/heap.cyr or renames its own fns (last-definition-wins).
+- For porters:
+  - `heap_pop` on an empty word heap answers 0. Check `heap_len` when 0 is a valid element.
+  - The order is min-first. Rust's `BinaryHeap` is a max-heap, so a port passes `cmp(ctx, a, b) = Ord::cmp(b, a)`.
+  - `heap_data` is a view, valid until the next push or reserve.
+  - A sized heap needs a comparator: `cmp` 0 is refused at construction (0).
+  - A word op on a sized heap is not checked.
+- A hand-rolled heap retires to `heap_new_sized_a(fl_allocator(), esize, &cmp, ctx)` (a freeing allocator) or to the
+  `default_alloc()` forms.
+- At the pin bump (read from cbt's code, not run):
+  - **Case.** A project that keeps a file of its OWN at `lib/heap.cyr`, outside its declared `[deps].stdlib` closure,
+    meets 6.7.12's D19 / 6.7.13's D41 pin-move refusal. The 6.7.21 snapshot now ships a `lib/heap.cyr` with other
+    bytes.
+  - **What `cyrius deps` does.** At the moved pin it names that file and refuses, rc 1, with cyrius.lock and lib/
+    unchanged.
+  - **The trap.** The refusal's remedy `cyrius lib sync --full` copies the stdlib's module over the project's file.
+  - **Migration.** Rename the project's file and its includes before bumping the pin.
+
+**HP-2 — `lib/sort.cyr`, stable sorts (additive)**
+- A program that does `include "lib/sort.cyr"` owns these flat-namespace names: `sort_stable_words`,
+  `sort_stable_sized`, `f64_sort_stable`, `vec_sort_stable_by` and `vec_sort_stable_by_a`. The private prefix is
+  `_srt_`. lib/sort.cyr includes lib/vec.cyr.
+- Porters retiring a stand-in (`_pv_msort`, pramana's `src/sort.cyr`, `_bhv_sort_stable`, bodh's P3):
+  - The merge order is bottom-up, and the right head is taken only on `cmp(r, l) < 0`.
+  - A stand-in that is top-down, or has an insertion cutoff, gives different answers for a NaN key under
+    `partial_cmp`. It gives the same answers for any total preorder.
+- `vec_sort_stable_by` on the default bump allocator keeps its n-word scratch until `alloc_reset`. A program that
+  sorts in a loop passes a freeing Allocator (`vec_sort_stable_by_a(fl_allocator(), v, cmp)`), or its own scratch to
+  `sort_stable_words(vec's data, n, tmp, …)`.
+- At the pin bump: a project that keeps its own `lib/sort.cyr` meets the same D19 / D41 case as `lib/heap.cyr` above.
+  Rename it before bumping the pin.
+
+#### net and sync — `sock_sendto`, the socket-timeout getters, `trylock` and timed locks (lane netsync, wave 1)
+
+Six new public names arrive: `sock_sendto/5`, `sock_sendto6/5`, `sock_get_recv_timeout/1` and
+`sock_get_send_timeout/1` in lib/net.cyr, and `mutex_trylock/1` and `mutex_timedlock/2` in lib/sync.cyr (all three
+arms). A program that already defines a fn of one of these names meets the stdlib's at the bump. Measured with this
+release's cycc:
+- **Same arity and signature:** `warning: duplicate fn '<name>' (last definition wins; first defined in lib/…)`, and
+  the build succeeds. The LAST definition binds for every caller, lib's own callers included. So a definition of yours
+  placed BEFORE the include is replaced by lib's.
+- **Another arity:** the build stops: `duplicate fn '<name>' disagrees about arity`, rc 1.
+- **Under `--strict`:** a redefinition across two files is an error naming both files, rc 1 (6.7.19's D6).
+
+Rename yours, make it `private` to its file, or drop it for the stdlib's.
+
+**NS-1 — `sock_sendto` / `sock_sendto6`**
+- Nothing that compiled changes behaviour, apart from the name collisions above.
+- A program that open-codes a datagram send (`sys_sendto` + lib/net's private `_net_sa4_fill`) can call
+  `sock_sendto(fd, buf, len, addr, port)` instead. It also works on Windows, where lib/syscalls_windows.cyr's raw
+  `sys_sendto` still declines with -38.
+- `sock_sendto` refuses a `len` over INT_MAX, or a negative one, with -EMSGSIZE (Linux -90, Darwin -40, Windows
+  -10040) and sends nothing.
+- lib/sandhi.cyr (the fold) is untouched; sandhi adopts the verb, and retires its Windows QU path, in its own release.
+
+**NS-2 — `sock_get_recv_timeout` / `sock_get_send_timeout`**
+- Nothing that compiled changes behaviour, apart from the name collisions above.
+- On agnos the getters answer the deadline the syscall peer enforces, so 30,000 (its default) when none was set,
+  never 0.
+
+**NS-3 — native TLS: an expired socket timeout is TLS_ERR_TIMEOUT, a dead socket stays TLS_ERR_IO (a10)**
+- A native handshake, `tls_native_read` / `tls_native_write`, or `tls_read` / `tls_write` on the native backend now
+  answers TLS_ERR_TIMEOUT (-22) where it answered TLS_ERR_IO (-12), when the socket's own timeout ended it:
+  `sock_set_recv_timeout` / `sock_set_send_timeout` (SO_RCVTIMEO / SO_SNDTIMEO) on a blocking socket. The ctx fails
+  either way, and a later read answers the same code.
+  - Code that treated -12 as "timed out or dead" must test -22 too.
+  - Code that needs "timed out" can drop an elapsed-time test and read the code.
+- Per target:
+  - Linux / macOS: a blocking socket's expired timeout.
+  - Windows: a WSAETIMEDOUT on a socket whose timeout for that direction is armed. With none armed it still reads -12,
+    as Linux's ETIMEDOUT does [NS-6r, NS-11r].
+  - agnos: every socket read is bounded, by the peer's 30 s default when none was set. So a native TLS read that waits
+    30 s with no timeout set now ends with -22, not -12. Use `tls_set_deadline`, or a longer
+    `sock_set_recv_timeout`, for a longer idle wait.
+- Still -12: a non-blocking socket's would-block, a reset peer and a closed peer.
+- The libssl backend answers the same since a22 (lane lib2's note).
+- On agnos, a socket write whose send timeout passes with nothing sent answers -11 since a23 (lane lib2's note).
+
+**NS-4 — agnos: the socket-timeout setters' refusals**
+- On agnos (`--agnos` / CYRIUS_TARGET_AGNOS=1), `sock_set_recv_timeout` / `sock_set_send_timeout` answer:
+  - -9 for a negative fd;
+  - -88 for any other fd that is no socket;
+  - -22 for a negative timeout.
+
+  They answered -1 (EPERM) for all three.
+- A caller testing `< 0` / `!= 0` behaves the same. One testing `== -1` (or `== 0 - 1`) no longer matches: test `< 0`.
+- Every other target is unchanged.
+
+**NS-5 — `mutex_trylock` / `mutex_timedlock`; the Windows mutex on WaitOnAddress**
+- The two new names: see the collisions above.
+- **lib/sync.cyr now includes lib/chrono.cyr, and with it lib/string.cyr.** A program that includes sync / thread /
+  patra / sandhi / sankoch without chrono, and defines a chrono or string name itself (`clock_now_ns`, `sleep_ms`, …),
+  now meets that name: the same three rules as above. No such program is in this tree.
+- **Windows: the mutex is no longer an SRWLOCK.**
+  - Unchanged: the API, MUTEX_SIZE (8), and "a zeroed cell is free".
+  - The cell now holds 0 / 1 / 2. Code that passed a `mutex_new` cell to kernel32's SRWLOCK functions itself must
+    stop.
+  - Parking needs Windows 8 or later (kernelbase's WaitOnAddress). On older Windows a contended lock retries every
+    1 ms (Sleep(1)).
+  - The uncontended lock / unlock pair measured 35 – 39 ns on cass (the SRWLOCK's was 30 – 33 ns).
+- **agnos / cx:** `mutex_lock` / `mutex_unlock` now write the cell (1 / 0), where they were no-ops.
+  - So `mutex_lock(0)` (a refused `mutex_new`) faults there, as it always did on Linux, macOS and Windows: null-check
+    `mutex_new`.
+  - `mutex_lock` still never waits there.
+- lib/sandhi.cyr (the fold) is untouched; sandhi can replace its `_h2_conn_admit` ticket poll with
+  `mutex_timedlock` in its own release.
+
+**NS-8r — agnos: the setters refuse a negative part and an overflow**
+- On agnos, `sock_set_recv_timeout` / `sock_set_send_timeout` now refuse with -22 two shapes that 6.7.20 took:
+  - a pair with one negative part whose sum was not negative. `(fd, 1, -1)` set 999,999 µs in 6.7.20, and
+    `(fd, -1, 2000000)` set 1 s;
+  - a `secs.usecs` past an i64 of microseconds whose product wrapped to a positive. `secs` = 2^50 was kept as about
+    648,518,346,341,352 ms.
+
+  Nothing is set, and the timeout in force stays.
+- Pass a non-negative `secs` and a non-negative `usecs`, as Windows has always required.
+- Linux and macOS are unchanged: the kernel judges the timeval there (a bad tv_usec is EDOM, -33; a negative tv_sec is
+  taken as 0).
+
+(NS-6r, NS-7r, NS-9r, NS-10r and NS-11r get no block of their own. NS-6r and NS-11r narrow NS-3 on Windows: a
+WSAETIMEDOUT on a socket with no timeout armed reads -12, as in 6.7.20. NS-9r fixes a getter that is new in this
+release. NS-7r and NS-10r are rows and comments.)
+
+#### Test suite phases B – C — the pin redirect refuses an unparsable manifest, surviving mutants killed, vacuous gates and the stub sweep (lane suiteb, wave 1)
+
+**TB-1 — the pin redirect refuses a manifest it can read but not parse**
+
+- The shape is a `cyrius.cyml`, or a legacy `cyrius.toml` with no `cyrius.cyml`, holding a value that never closes: an
+  unterminated array, inline table or `"""` / `'''` string, or a quoted key that opens one. Beside such a manifest,
+  every `cyrius` verb, and a bare `cyrius`, now prints the line once and exits 1 before it runs:
+  `error: cyrius.cyml:7: [x] k opens a value that never closes (an array, inline table or """/''' string with no end): every line after it would be read as part of it; close it`.
+  There is no version line, and nothing is written.
+- Through 6.7.20 the redirect printed that line and could not read the pin. A verb that reads no manifest of its own
+  then ran with the wrapper's own toolchain and exited 0: `--version` / `version`, `help` / `--help` / `-h`, `which`,
+  `repl`, `clean`, `install`, `fmt`, `lint`, `vet`, `doc`, `deny` and `header` given a file, `init <name>` and a bare
+  `cyrius`. The project's pin was silently dropped, so a script that read `$?` (or `cyrius --version`'s output) saw
+  success, and the version it saw was the wrapper's, not the pin's. `cyrius clean` emptied build/ and `cyrius init q`
+  created the project. Every verb that reads the manifest itself (build, test, deps, run, check, lib sync, …) already
+  exited 1 with the same line; it now stops one step earlier, and a bare `cyrius coverage` names the line once where
+  it named it twice.
+- **Migrate:** fix the manifest line the error names (close the value). A CI step that ran
+  `cyrius --version`, `cyrius fmt --check` or `cyrius lint` beside a broken manifest and passed now fails, which is the
+  point: the manifest was never read.
+- Still runs: `cyrius coverage --programs <glob>` / `--programs=<glob>` with no `--exec` (text coverage, 6.7.10's
+  user decision). It prints the line once beside its report, rc 0, as before.
+- Unchanged: under `CYRIUS_RESOLVED=1` (the second pass), `--version` beside such a manifest still prints its version
+  line, then the line, rc 0. The first pass now refuses before it re-execs, so a real second pass no longer meets one.
+- `cyriusly use` and `cyriusly use <version>` refuse the same manifest in the CLI's words (a24, lane tool's block).
+
+TB-2 – TB-21r change no program: they add tests, gate premise rows and the project's own dev scripts
+(scripts/stub-sweep.sh, release-gate.sh step 3b, scripts/differential.sh). Nothing compiles or runs differently.
+
+#### chrono — dates before 1970 (lane chrono, wave 1)
+
+**CH-2 — the calendar is proleptic Gregorian for every year: dates before 1970 parse, decode and print right, and a year outside 0000–9999 is written in the expanded form**
+
+Values change only where 6.7.20's answers were wrong: years 0000–1969, negative epochs, years outside 0000–9999, and
+malformed digit fields. A differential over 457,590 well-formed instants in 1970–9999 is identical old and new. What a
+program meets at the pin bump:
+- **`iso8601_parse` / `dt_strptime` of a date before 1970 return its real, negative epoch.** In 6.7.20 they returned the
+  1970 reading: `1958-01-01T00:00:00Z` gave 0 and now gives -378691200, and `0000-01-01T00:00:00Z` gave 0 and now
+  gives -62167219200.
+  - Migrate: drop any 1970-floor workaround. tanmatra's recipe (seconds since 1958 = `dt_epoch_secs(dt)` +
+    378,691,200) now holds before 1970 too, apart from `dt_epoch_secs`' truncation (the last item).
+- **`iso8601_parse("1969-12-31T23:59:59Z")` returns -1, which is also its error value.**
+  - Migrate: where that instant can occur, a caller that tests `== -1` for failure calls
+    `iso8601_parse_ok(s, &out)`. It returns 1 or 0, and `out` is written only on 1.
+  - `dt_strptime` has no such collision: it returns nanoseconds, always a multiple of 10^9, so -1 is never a date.
+- **`epoch_to_date`, `dt_year` … `dt_second`, `iso8601` and `dt_format` of a negative epoch give the real pre-1970
+  date.** In 6.7.20, epoch -1 was 1970-01-01 at second -1, printed `1970-01-01T00:00:0/Z`.
+  - Migrate: remove any guard that refused a negative epoch to avoid garbage text.
+- **A DateTime's calendar fields and `dt_format` floor its seconds.** A DateTime in (-1 s, 0) is 1969-12-31T23:59:59
+  (it was 1970-01-01T00:00:00).
+  - `dt_epoch_secs` still truncates toward zero (-1 ns gives 0), so `iso8601(dt_epoch_secs(dt))` and
+    `dt_format(dt, …)` disagree by one second for a DateTime with a fractional second before 1970.
+  - Migrate: where they must agree, floor it yourself:
+    `var s = dt / 1000000000; if (dt % 1000000000 < 0) { s = s - 1; }`.
+- **`iso8601` can return up to 29 characters.** A year outside 0000–9999 is written in ISO 8601's expanded form:
+  `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z`, `-292277022657-01-27T08:29:52Z` at i64 min. 0000–9999 is still
+  20 characters. The result is a 32-byte allocation (24 B before, plus the 48 B that leaked).
+  - Migrate: a caller that copied `iso8601`'s result into a fixed 20- or 24-byte field takes `strlen`, or sizes it
+    at 32.
+  - `iso8601_parse` refuses the expanded form (the grammar is 4-digit years): only 0000–9999 round-trips.
+- **`iso8601_parse` / `iso8601_parse_ok` return -1 / 0 for a non-digit in a digit field.** In 6.7.20 they computed a
+  number from byte - 48: `19:0-01-01T00:00:00Z` read as the year 2000 (946684800), and `+100001-01-01T00:00:00Z` as
+  3600.
+  - Migrate: nothing for well-formed input. A caller that relied on a lenient read of malformed text now gets the
+    error.
+  - The separators are still not checked: a space for the `T` still parses.
+- **`dt_strptime` returns -1 outside 1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z**, the instants a DateTime's i64
+  nanoseconds can hold. In 6.7.20 a date after 2262-04-11T23:47:16Z returned a wrapped value, and a date before 1677
+  its 1970-based reading.
+  - Migrate: check for -1. A date outside that range has no DateTime. For ISO 8601 text, `iso8601_parse_ok` gives
+    epoch seconds for any year 0000–9999.
+- **New public fn `iso8601_parse_ok`.**
+  - Under `--strict` (6.7.19's D6), a program or library that defines its own public `iso8601_parse_ok` stops
+    compiling: "duplicate fn 'iso8601_parse_ok' is defined in lib/chrono.cyr and …".
+  - Without `--strict` it builds with the `duplicate fn` warning, and the LAST definition wins for every caller,
+    including chrono's own `iso8601_parse`, which now calls `iso8601_parse_ok`. Measured: a consumer's
+    `iso8601_parse_ok` that wrote 12345 and returned 0 made `iso8601_parse("1970-01-02T00:00:00Z")` answer -1.
+  - Migrate: rename yours, or delete it and use the stdlib's.
+
+The same two parsers also changed in wave 2: they refuse a day the month does not have and a `%j` of 000 (a25). That
+change is in lane lib2's section.
+
+#### Linux argv and envp from the initial stack, no /proc (lane argv, wave 1)
+
+**AR-1 — Linux argv and envp from the initial stack, no /proc, no fd**
+
+- Nothing stops compiling. A cycc-built Linux executable now reads its command line and its environment from its
+  initial stack, so in a chroot or container without `/proc`, or with no free descriptor:
+  - `args_init()` returns the byte count (it returned -2 / -24) and `argc()` / `argv(n)` answer the arguments (0 / 0
+    before);
+  - getenv, `env_block` and `path_which` see the environment (every variable read as unset);
+  - a child built from `env_block` (`exec_cmd`'s envp) inherits it.
+
+  Elsewhere nothing changes: `args_init()` returns the same byte count it returned from `/proc`.
+- A consumer's "cannot read the command line" path, such as owl 1.5.3's `args_init() < 0` check, now runs only where no
+  landing ran. That is a `shared;` / `object;` image loaded by a foreign host, or a `kernel;` image. At this pin a
+  cyrld-linked `object;` program reads the stack too (lane link, a27). Keep the `< 0` check, since it is still the
+  contract on those images.
+- ⚠ **`_args_sp0` is now a compiler-to-stdlib name contract.** On Linux, a program that declares a global of that name
+  gets the entry stack pointer stored into it at start, before any initializer runs. Measured: `var _args_sp0 = 7;`
+  in a program without the stdlib read 7 through 6.7.20, and now reads the stack address. With the Linux stdlib
+  included, the redeclaration also warns `duplicate symbol '_args_sp0' redefined with conflicting value (last definition
+  wins)`. **Migrate:** rename such a global. The name is stdlib-private: never declare it, and never write it.
+- A test that drove the `/proc` path by taking `/proc` or the descriptors away now reads the stack. To drive the
+  fallback, zero `_args_sp0` before `args_init()` / the first getenv, as the stdlib's own gates do.
+
+**AR-2 — macOS getenv sees every variable of a large environment**
+
+- Nothing stops compiling. On macOS, in an environment of more than 4,097 variables, getenv and `env_block` now see every
+  variable. Each one past the 4,097th read as unset; measured with 5,000 on ecb and ach: `V4999=(unset)` before, its
+  value now. Nothing to change: a program that worked around the cut (re-reading the environment another way) may drop
+  the workaround.
+
+**AR-3 — the CLI reads its own environment through env_block, no /proc**
+
+- In a chroot without `/proc`, or with no free descriptor, the cyrius CLI now honours CYRIUS_HOME, HOME and its
+  `CYRIUS_*` knobs, and passes its children the environment. It had none there: the home fell to `/root/.cyrius`, and
+  `cyrius which` failed with `no cycc found`. Nothing to change.
+
+**AR-4 — the compilers read their flags, knobs and home from the initial stack**
+
+- This affects cycc, cycc_aarch64, the native aarch64 cycc, and the Linux-hosted cycc_win and cycc_cx, run in a chroot
+  without `/proc` or with no free descriptor. They now honour their flags, `CYRIUS_*` knobs and CYRIUS_HOME / HOME:
+  - `cycc --version` prints the version (it compiled stdin into an ELF at exit 0);
+  - cycc with `CYRIUS_PIE=1` gives an ET_DYN image and with `--win` / `CYRIUS_TARGET_WIN=1` a PE (both were ignored:
+    an ET_EXEC / an ELF);
+  - a stdlib include resolves through the home (it failed with `cannot open include file`).
+
+  Each compiler now gives there the answer it gives where `/proc` is readable. At the release head that answer is a
+  refusal (rc 1, one line, no output) where the knob names an output the compiler cannot write: PIE beside cycc_win's
+  default PE (a39) or a cx `.cyx` (a44), and `CYRIUS_TARGET_WIN=1` on the aarch64 and cx compilers (a43, a44). A
+  build in such an environment that relied on the wrong output now gets the format it asked for, or that refusal.
+- A command line of 2,097,152 bytes or more is still refused, but its message ends `(the command line is read whole; a
+  cut copy is never scanned)`. It ended `(/proc/self/cmdline is read whole; a cut copy is never scanned)`. A check that
+  matches the old text needs the new one.
+
+#### bayan 1.11.5 refolded — the fold stops freeing what the stdlib frees (lane bayanf, wave 2)
+
+⛔ bayan tags 1.11.5 only after cyrius 6.7.21 is out (1.11.4 is tagged at `2cd5a94`). cyrius 6.7.21 folds
+1.11.5 @ `fc19ac3`, its release commit at the close, with bayan's own `lib/` re-vendored against 6.7.21's final
+`lib/`. It includes wave 3's a30, which has its own block under the derive3 lane.
+
+A program that uses cyrius's own fold (`include "lib/bayan.cyr"` from the 6.7.21 stdlib) frees what it freed at
+6.7.20. Each buffer a bayan vec or builder outgrows is freed once: at 6.7.20 bayan freed it, and now the stdlib's
+grow does. What changes is in the three bullets below. BF-2r – BF-5r change only a test row, comments and docs, so
+they get no block.
+
+**BF-1 — bayan 1.11.5: the fold no longer frees the buffer a vec or a string builder outgrows**
+- **A project that vendors bayan itself** (its own lib/bayan.cyr, or bayan's dist/) must move bayan 1.11.5 and cyrius
+  6.7.21 together:
+  - **1.11.4 on 6.7.21** frees every outgrown vec / builder buffer twice under an Allocator that frees
+    (`fl_allocator()`, `poison_allocator()`, or the project's own). Seven paths do this: json's tree parser and
+    builder, the toml tree, yaml's line scanner, csv's records, the PDF writer and the PDF text extraction.
+    `poison_allocator()` reports "poison: double free" on each of them.
+  - **1.11.5 on 6.7.20** compiles (bayan's bundles still compile on 6.7.9), but it keeps every outgrown buffer.
+  - To migrate, re-vendor 1.11.5 in the same change as the 6.7.21 pin bump. Through the bump heap or an arena, either
+    pairing frees nothing, because `free_via` is a no-op there.
+- **The container rule for bayan's four public `_a` pushes.** `bayan_json_v_arr_push_a(a, …)`,
+  `bayan_json_v_obj_set_a(a, …)`, `bayan_pdf_obj_array_push_a(a, …)` and `bayan_pdf_obj_dict_set_a(a, …)` free the
+  outgrown buffer through `a` because 6.7.21's `vec_push_a` does, whichever bayan is vendored; 1.11.5 documents the
+  rule. So through an `a` that frees, the array / object / dict must have been made through that same `a`:
+  - **The case.** A container made on the bump heap (`bayan_json_v_arr_new()`, `bayan_pdf_obj_array_new()`, …) and
+    pushed through a freeing `a` hands `a` a block it never granted. Measured: 40 pushes through a block-tracking
+    freeing allocator free one block it never granted. Under `fl_allocator()` that is an `fl_free` of a bump pointer.
+  - **Migrate:** make the container with the same `a` (`bayan_json_v_arr_new_a(a)`, `bayan_json_v_obj_new_a(a)`,
+    `bayan_pdf_obj_array_new_a(a)`, `bayan_pdf_obj_dict_new_a(a)`), or push through the allocator the container came
+    from.
+  - Through the bump heap or an arena, any container still works.
+- **A counting or refusing lever on `default_alloc()`'s alloc slot.** On 6.7.21 such a lever no longer sees a vec or
+  builder grow on the bump heap, because 6.7.21 grows it through `realloc_via`, the realloc slot:
+  - **What changes:** the lever's request count drops by one per growth, and the growth is never refused. bayan's own
+    sweeps measured it: csv `parse_line` saw 21 of 22 requests, csv `write_line` 9 of 10, the toml tree 200 against
+    its `_a` form's 204, and toml `get_sections` 2 of 3.
+  - **Migrate:** swap the realloc slot too, with a wrapper that counts (and refuses) as the alloc one does. bayan
+    1.11.5's `_cs_sweep`, its toml-tree sweep and toml_conformance's `cf_arm` / `cf_disarm` do this.
+  - The change is the growth lane's vec / builder growth rule. It is listed here because bayan's suite met it.
+
+#### `#derive` — the writer's refused allocation (a8), a refused document reads 0 (a20), duplicate keys refused (a21) (lane derive, wave 2)
+
+Every program that uses `#derive(Serialize)` / `#derive(Deserialize)` builds to a different binary at this pin (new
+emitted fns and helpers; see each block). Wave 3's derive3 lane changes the same decoders further (a29 enum fields,
+a30 a malformed member, a32 the 128-level nesting cap): its own blocks.
+
+**DV-1 — `T_from_json(0)` returns 0**
+- Changed result: `T_from_json(p)` with `p` 0 — what `bayan_json_parse` answers for a document it refuses (a refused
+  allocation; a duplicate key since bayan 1.11.1) — returns 0. Through 6.7.20 it returned a non-zero struct with every
+  field 0, the same as for `{}`.
+- Migrate: test the decoder's result for 0, its documented failure return; a caller that already does is unaffected.
+  A program that used the zeroed struct as "the defaults" for a document bayan refused now takes that path itself on
+  the 0.
+
+**DV-2 — `T_from_json_str` refuses a duplicate key**
+- ⚠ Changed result: the scanner returns 0 for a document in which any object it decodes as a struct — the top one, a
+  nested struct's, a `Vec<struct>` element's — holds a key twice. Unknown keys count, and keys compare decoded, as
+  bayan compares them: `"n"` and `"\u006e"` are one key, an escape and its character's UTF-8 bytes are one key.
+  Through 6.7.20 the scanner read the key's last value (`{"n":5,"n":6}` gave n 6); the pairs form already refused it.
+- Migrate: a producer that emits a key twice (a hand-built patch, two objects merged by concatenation) must dedupe
+  before the document is decoded; test every decode for 0. An escaped spelling of a field name still fills no field
+  (keys MATCH fields as written, since 6.7.19) — it only counts as a duplicate of the plain one.
+- New names in every derived program: `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`, `_cy_jkinit`, `_cy_jkadd`,
+  `_cy_jkcmp`, `_cy_jksort`, `_cy_jkdone` (public, emitted once per compilation). A program that defines a fn of one of
+  these names meets the duplicate-fn rule (the same arity: a warning, and the last definition serves every caller;
+  another arity: the build is refused) — rename it; `_cy_…` names are the derive's.
+- Allocations: a decode whose open objects hold more than 32 keys at once (or an object of more than 32 keys) now
+  allocates a key table and a sort scratch; under an allocator that refuses them the decode returns 0.
+
+**DV-3 — a `#derive`d enum field is written by its variant's name**
+- Changed output: `T_to_json` writes a field typed with a `#derive`d enum as `"e":"NAME"`; through 6.7.20 it wrote
+  `"e":null` whatever the field held. A value that is no variant is still `null`. A `Vec<E>` is unchanged (written by
+  name before).
+- Migrate: a reader or a golden file that expected `null` at an enum field now sees the variant's name (the enum
+  derive's wire shape since 2026-08-19).
+- At the release head (wave 3's a29, its own block): a field typed with a `#derive`d enum builds at any number of
+  variants (through 6.7.20 two or more were refused at compile time), and both derived decoders read it back by name.
+
+**DV-4 — `T_to_json_a` / `E_to_json_a`**
+- ⚠ May stop compiling: every derived struct now defines `T_to_json_a(a, p, sb)` and every derived enum
+  `E_to_json_a(a, v, sb)`. A program that already defines a fn of that name for a derived `X`: taking 3 parameters it
+  gets the duplicate-fn warning and replaces the derive's writer (the last definition wins; a nested struct's
+  `_to_json_a` then calls the user's fn); taking any other number the build stops (`duplicate fn 'X_to_json_a'
+  disagrees about arity: this one takes 1, the one in ... takes 3`). Rename it either way. The same holds for the
+  shared helper `_cy_venc_more_a` (a struct with a `Vec` field).
+- Size: a derive user's binary built without CYRIUS_DCE=1 grows by the `_a` writers (+4 – 12 KB on the corpus's
+  derive tests); CYRIUS_DCE=1 removes an unused one.
+- To adopt it (optional — `T_to_json` is unchanged and still exits 1 on a refused grow): call
+  `X_to_json_a(a, p, sb)` with the allocator the builder should grow through (`default_alloc()` for the heap), test
+  for -1, and discard the builder after a -1 (it holds an unfinished document). A field whose type's writer is
+  hand-written is still written through that `<type>_to_json` (a negative answer counts as -1) and can still end the
+  process itself; the `_a` writer calls a field type's own `_to_json_a` only when a `#derive` wrote it, so derive that
+  type to have its field written without the exit.
+
+**DV-5r — `T_from_json_str` and its scan body `_T_from_json_ks`**
+- ⚠ May stop compiling: each derived struct's scanner is now `T_from_json_str(json)` (it holds the decode's key set,
+  1,056 bytes of its frame) plus its body `_<T>_from_json_ks`, which a nested struct's object and a `Vec<struct>`
+  element decode through. A program that defines a fn named `_<T>_from_json_ks` for a derived `T` meets the
+  duplicate-fn rule (at the release head the derive's takes three parameters, wave 3's a32) — rename it.
+- How deep a document the scanner reads is wave 3's a32: at the release head the scan body is
+  `_T_from_json_ks(json, ks, d)`, and the scanner returns 0 for a document nested past 128 levels (bayan's
+  `_JP_MAX_DEPTH`, the top object counted), so no document faults it. The depth figures measured at this lane's head
+  no longer apply.
+
+#### Front end — a struct value as a boxed variant's payload (a19), an `f32` parameter's integer default (a18), the cstring-argument warning (a16) (lane fe2, wave 2)
+
+**FF-1 — a struct value is no BOXED variant's payload either, at every size (a19)**
+- ⚠ Stops compiling (6.7.21's a19, the agent default extending the user's D6, 2026-12-14): a struct value passed to a
+  boxed enum variant's constructor (`enum B { V(x); }`, no `: stack`), at any size. That holds for every argument of a
+  multi-field `V2(x, y)` and for a generic boxed enum's constructor (`Gv(n)`). It covers a local, a by-value parameter,
+  a captured copy, a global, a struct-typed field, `*p` of a `*T`, and a struct-returning call, method or operator. The
+  error is *a struct value cannot be a variant's payload - 'n' is the struct 'S16', passed to 'V' - carry a pointer to
+  a record that outlives the call, or pack its bytes into an integer*.
+- What it did: the heap record stored one word, an 8-byte record's bytes or a 16- / 24-byte record's first field.
+  Binding it back to a struct (`var p: S16 = load64(b + 8);`) read that word as the record's address, so the program
+  crashed or read garbage. A program that read the word back as an integer (an 8-byte record unpacked with `>> 32`, or
+  a larger record's first field) got those values; it stops compiling too.
+- Migrate with the carriers D6 names for `Ok` / `Err` / `Some`:
+  - **A pointer to storage that outlives the call.** A handle: `var h: S16 = alloc(16); h.a = 26; h.b = 56; return
+    V(h);`, read back with `var p: S16 = load64(b + 8);`. Or a `*T`, or a `Str`.
+  - **The bytes packed into an integer.** `V(load64(&n))` for 8 bytes, or `V(z | (a << 32))`. This is the word the old
+    code stored, so a program that unpacked it reads the same values.
+  - **A field:** `V(n.a)`. This is the word a 16- / 24-byte record's old payload held.
+- Unchanged: an ordinary fn's untyped parameter still takes a struct's word (6.7.13's D5 (a)).
+
+**FF-2 — an `: f32` parameter's integer default is judged by binary32's rule (a18)**
+- ⚠ Stops compiling (6.7.21's a18, agent default 2026-12-14): an `: f32` parameter whose default is an integer of
+  magnitude 2^52 or more, an f64 bit pattern such as `= 0x3FF0000000000000` (f64 1.0), `= 0x8000000000000000` (f64
+  -0.0) or `= 0xBFF0000000000000`. It compiled with no diagnostic, and the parameter read the low 32 bits (0.0f for
+  each of these). The error is *parameter 'x' of 'f' is ': f32': an integer default is its bit pattern - write 1.0*.
+- Migrate: write a float. For the patterns above, whose low 32 bits are zero, `= 0.0` keeps what the program computed;
+  `= 1.0` (the value `0x3FF0000000000000` spells as an f64) is what it meant.
+- Newly compiles: an f32 infinity / NaN pattern default, `= 0x7FC00000`, `0x7F800000` or `0xFF800000` (any pattern
+  below 2^32 with the exponent all ones). It was refused; the callee now receives those bits. Use it for the f32 NaN /
+  infinity no float literal spells.
+- Unchanged: `: f64` defaults. A small nonzero integer (`= 3`, `= -1`) and a finite binary32 pattern (`= 0x3F800000`)
+  stay refused on an `: f32`, as through 6.7.20.
+
+#### A cyrld-linked executable reads argv and envp from the initial stack (a27) (lane link, wave 2)
+
+**LK-1 — a cyrld-linked executable reads argv and envp from the initial stack: an `object;` names its args anchor, cyrld's `_start` stores every module's**
+
+- **Starts working, nothing to change.** No source stops compiling. A program built from `object;` modules and linked
+  by cyrld now reads its command line and environment from its initial stack, as every cycc-built Linux executable
+  does since this release (argv's AR-1). In a chroot without `/proc`, or with no free descriptor:
+  - `args_init()` returns the byte count. It returned -2 / -24, and `argc()` was 0.
+  - getenv and `env_block` see the environment. Every variable read as unset.
+
+  Keep the `args_init() < 0` check. It is still the contract where no landing runs: a `shared;` / `object;` image
+  loaded by a foreign host (a C program linking a cyrius object), and a `kernel;` image.
+- **The stack read needs both halves from this release**: an `.o` from the 6.7.21 cycc and the 6.7.21 cyrld. Measured:
+  - a 6.7.21 `.o` linked by an older cyrld links, but reads `/proc` (`args_init=-24 argc=0` under `ulimit -n 3`);
+  - an older `.o` linked by the 6.7.21 cyrld links the same way and also reads `/proc`.
+
+  Rebuild the objects and cyrld together.
+- **The `object;` symbol table has one more entry when the unit declares `_args_sp0`.** On Linux that is every unit
+  that includes lib/syscalls.cyr. The entry is `_args_sp0`, an 8-byte LOCAL `STT_OBJECT` at index 5, in `.data` (2) or
+  `.bss` (7).
+  - The fn symbols start at index 6, not 5, and .symtab's sh_info (the first global) is 6.
+  - A unit that declares no anchor (no stdlib) keeps the 6.7.20 table byte for byte. 6.7.20's note "fn symbols start
+    at index 5" now holds only for such a unit.
+  - **Migrate:** a tool that addressed cycc's fn symbols by a fixed index (5 + n) must read sh_info or the names. ld,
+    lld and cyrld read the table normally.
+  - A C program linked with a cyrius object may still define its own global `_args_sp0`: the object's is LOCAL, so
+    there is no duplicate definition. The C global is untouched and the object's anchor stays 0 (`/proc`).
+- **A global named `_args_sp0` in an `object;` unit linked by cyrld is overwritten at start.** cyrld's `_start` stores
+  the entry stack pointer into it before any `_cyrius_init` runs, with or without the stdlib. Measured: an `object;`
+  module declaring `var _args_sp0 = 1;` read 1 when linked by cyrld through 6.7.20; it now reads the stack address.
+  This is argv's AR-1 name contract reaching cyrld links. **Migrate:** rename such a global. The name is
+  stdlib-private: never declare it, and never write it.
+- **A cyrld-linked executable's `_start` changed when any module carries the anchor.** It opens with one 13-byte store
+  per anchored module (`48 B8 imm64`, `48 89 20`) before the `call`s (`E8 …`), and the merged `.bss` starts that many
+  bytes later. A tool that recognised cyrld output by an `E8` at the entry point sees `48 B8`. A link with no anchored
+  module is byte-identical to 6.7.20's.
+
+#### The auxv from the initial stack; fdlopen reads the kernel's AT_SECURE (a28); sigil 3.14.7 (lane auxv, wave 2)
+
+**AX-1 — the auxiliary vector comes from the initial stack: `dynlib_read_auxv` and the new `auxv_get` read it through `_args_sp0`, and fdlopen's secure-exec test reads the stack's AT_SECURE**
+
+- **The auxv answers where it answered "none".** A cycc-built Linux executable copies its auxv from its initial stack.
+  So `dynlib_read_auxv` / `dynlib_auxv_get` now read the vector in a chroot or container without `/proc`, with no free
+  descriptor, and in a non-dumpable process. The filed repro printed `auxv=-1 pagesz=0` under `ulimit -n 3`; it now
+  prints `auxv=368 pagesz=4096`.
+  - -1 now means only that there is no landing and `/proc/self/auxv` cannot be opened: a `shared;` / `object;` image
+    loaded by a foreign host, or a `kernel;` image. It also stays -1 always on Windows and macOS. A cyrld-linked
+    executable reads the stack too (a27).
+  - Code that took -1 as "no /proc here" must ask another way.
+- **A process that is no secure exec is no longer taken for one.** fdlopen's secure-exec test now reads the kernel's
+  AT_SECURE from that copy, beside its uid / gid checks. This covers:
+  - a non-dumpable process: `prctl(PR_SET_DUMPABLE, 0)`, or one that changed its ids so that real == effective, such
+    as a root daemon dropping to a user;
+  - a process in a chroot without `/proc`;
+  - a process with no free fd.
+
+  Each of these was taken for a secure exec through 6.7.20 and is not one any more. A setuid / setgid /
+  file-capability exec stays a secure exec through AT_SECURE. A process whose real and effective ids still differ stays
+  one through the uid / gid check. What changes:
+  - `fdlopen_init_full` / `fdlopen_helper_available` take `$HOME/.cyrius/dlopen-helper` in such a process. They
+    answered -9 (`FDL_ERR_UNTRUSTED`) or required the root-owned system helper.
+  - fdlopen loads non-dumpable and in a `/proc`-less chroot.
+  - With no free fd, `fdlopen_init_full` answers -1 (`FDL_ERR_HELPER_MISSING`: the loader cannot open its helper),
+    where it answered -9. A caller that tested `== -9` for that case sees -1.
+
+  **Migrate:** to keep the trusted path in such a process, call `fdlopen_trusted_only(1)` before the first fdlopen
+  call. A process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed, unchanged.
+- **Whole pairs only.** `dynlib_read_auxv(buf, n)` with an `n` that is not a multiple of 16 returns whole pairs only. A
+  100-byte buffer gives 96, where it gave 100 with a partial pair. This holds on the stack arm and the `/proc` arm.
+  Nothing to change unless code relied on the count equalling `n`: pass a multiple of 16.
+- **`auxv_get` is a new stdlib name** (lib/syscalls.cyr, every target; 0 on macOS, Windows and agnos). A program that
+  defines its own `auxv_get` now meets a warning:
+
+  ```
+  warning:<file>:<line>:1: duplicate fn 'auxv_get' (last definition wins; first defined in lib/syscalls.cyr)
+  ```
+
+  Its definition wins, for every caller, including sigil 3.14.7's FSGSBASE probe. Measured: a program including
+  lib/sigil.cyr with `fn auxv_get(tag): i64 { return 0; }` reads `fsgsbase=0` on a host where it reads 1. Under
+  `--strict` it stops compiling, rc 1: `duplicate fn 'auxv_get' is defined in lib/syscalls.cyr and <source>: under
+  --strict two files may not define one public fn`. **Migrate:** rename the program's fn, or call the stdlib's.
+  Nothing else stops compiling.
+
+**AX-3 — sigil 3.14.7 folded: its FSGSBASE probe reads AT_HWCAP2 through `auxv_get`**
+
+- ⛔ sigil tags 3.14.7 only after cyrius 6.7.21.
+- No API change, and no result changes. A program that takes sigil from cyrius's lib/ has nothing to do. On FSGSBASE
+  hardware, in a chroot without `/proc`, with no free fd or in a non-dumpable process, sigil now takes its FSGSBASE path
+  where it read "no": this changes speed only.
+- **sigil 3.14.7 needs this pin.** A project that vendors sigil 3.14.7 from sigil's own repo needs cyrius 6.7.21's
+  stdlib. On an earlier stdlib the build stops with `error: refusing to emit binary with 1 reachable undefined
+  function(s)`, because `auxv_get` is undefined there. sigil's own pin moved 6.7.18 -> 6.7.21.
+
+#### chrono refuses a day the month lacks (a25); libssl and agnos under an expired socket timeout (a22, a23) (lane lib2, wave 2)
+
+No new public names and none removed (api-surface unchanged), and nothing stops compiling. Three answers change.
+
+**LB-1 — `iso8601_parse` / `iso8601_parse_ok` and `dt_strptime` refuse a day the month does not have and a `%j` of 000**
+- **A day past the end of its month is refused, where it was rolled into the next month.** `iso8601_parse` returns -1
+  and `iso8601_parse_ok` returns 0 (with `out` untouched). `dt_strptime` returns -1, for `%d`, `%e`, `%y` dates and a
+  `%j` day of the year.
+  - `iso8601_parse("2023-02-29T00:00:00Z")`: it was 2023-03-01 (1677628800).
+  - `"2023-04-31…"`: it was 2023-05-01. `"2023-01-99…"`: it was 2023-04-09.
+  - `dt_strptime("2023-02-30", "%Y-%m-%d")`: it was 2023-03-02.
+
+  Leap years follow the proleptic Gregorian rule: 2024-02-29, 2000-02-29 and 0000-02-29 parse, and 1900-02-29 is -1.
+- **`dt_strptime` judges the day against the year the input names**, wherever `%Y` / `%y` sits in the format
+  (`"29/02/2023"` with `"%d/%m/%Y"` is -1). A format with no year judges against 1970, so `"02-29"` with `"%m-%d"` is
+  -1. It was 1970-03-01.
+- **`dt_strptime` refuses a `%j` of 000** (`"2026-000"` with `"%Y-%j"`). It returned January 1, because a parsed 000
+  read as "no `%j`". A `%j` past the year's last day was -1 already.
+- Well-formed dates parse to the same values as in 6.7.20.
+- Migrate:
+  - Check for the error: `-1` from `iso8601_parse` / `dt_strptime`, or 0 from `iso8601_parse_ok`.
+  - Code that relied on the roll-forward to normalise a date (day + n past the month's end) does the arithmetic
+    itself. For example, parse the month's first day and add the days: `dt_add(dt, dur_days(n - 1))`.
+  - A format with no `%Y` that must accept February 29 names the year: parse `"2024-" + s` with `"%Y-%m-%d"`.
+
+**LB-2 — libssl: a handshake, `tls_read` or `tls_write` that the socket's own timeout ended answers TLS_ERR_TIMEOUT, as native does (a22)**
+- This applies to the libssl backend only (`tls_set_backend(TLS_BACKEND_LIBSSL)`, or a `-D CYRIUS_TLS_LIBSSL`
+  build), which runs on x86_64 Linux. It
+  covers a BLOCKING socket with `sock_set_recv_timeout` / `sock_set_send_timeout` (SO_RCVTIMEO / SO_SNDTIMEO) armed and
+  no `tls_set_deadline`.
+- When that timeout expires:
+  - `tls_read` / `tls_write` answer TLS_ERR_TIMEOUT (-22). They answered TLS_ERR_WOULD_BLOCK (-9) and left the
+    connection open.
+  - The connection is now ended, as on the native backend since a10: a later `tls_read` answers -22 again without
+    waiting, `tls_write` answers TLS_ERR_PROTOCOL (-19), and `tls_close` sends no close_notify.
+  - A handshake the timeout ended (`tls_connect_complete` / `tls_accept_complete` 0) records -22. It recorded
+    TLS_ERR_HANDSHAKE_FAILED (-2), which the next `tls_read` returned.
+- Unchanged: a non-blocking socket's would-block (-9 from read / write; a `*_complete` records -2), a read or write a
+  signal interrupted (-9), and a dead or reset peer (TLS_ERR_IO, -12).
+- Migrate:
+  - Code that used the socket timeout as an idle tick (`tls_read` → -9 → do other work → `tls_read` again) gets the
+    connection's end instead. Bound an idle wait with `tls_set_deadline` (a fresh deadline per read; a deadline's
+    -22 is terminal too) or wait for readability (`fd_wait_ready`) before reading. Or set the socket non-blocking,
+    where -9 still means "call again".
+  - Code that read TLS_ERR_HANDSHAKE_FAILED to detect a timed-out handshake reads -22. A test for "any failure"
+    (`*_complete` 0, a negative `tls_read`) is unaffected.
+
+**LB-3 — agnos: `sys_write` answers -11 (EAGAIN) when a socket's send timeout passes with nothing sent (a23)**
+- This applies to agnos builds only (`--agnos` / `CYRIUS_TARGET_AGNOS=1`). A write to a tagged socket whose send
+  timeout passes with nothing sent now answers -11 (EAGAIN): `sys_write`, `sock_send_all`, `async_send`'s task result
+  and `async_relay_once`. `sock_send` answers `Err(11)`. They answered -1 and `Err(1)`, the dead-connection answer.
+  - The send timeout is `sock_set_send_timeout`, or the syscall peer's 30 s default when none was set.
+  - A dead connection, or a tagged fd with no connection, is still -1 / `Err(1)`.
+  - A partial send at the deadline still answers the count sent.
+- This is Linux's answer for an expired SO_SNDTIMEO, and agnos `sys_read`'s for its receive timeout.
+- Migrate: a caller that tested `== -1` (or `Err(1)`) to detect the send timeout tests -11 (`Err(11)`), or any
+  negative for "the send failed". A caller that tests `< 0` behaves the same. Native TLS on agnos already answered
+  TLS_ERR_TIMEOUT for it (a10). This only changes what the TLS layer reads, not what it answers.
+
+#### cyrdoc renders a whole doc block (a26); `cyriusly use` refuses an unparsable manifest (a24) (lane tool, wave 2)
+
+**TL-1 — cyrdoc reads no preprocessor directive line as a fn's doc comment**
+
+- `cyrdoc --check`, `cyrius doc --check` and `cyrius audit`'s doc walk now count a public fn as UNDOCUMENTED when the
+  only line above it (past attribute lines) is a preprocessor directive: `#endif`, `#ifdef X`, `#ifndef X`, `#else`,
+  `#define`, `#ref`, `#derive(…)`, `#host_only`, a `#@…` source marker, and so on. The exit status is the count, so a CI
+  step that requires "0 undocumented" can go red at this pin. Through 6.7.20 the directive line itself was the fn's
+  "doc", and the markdown read "endif".
+- To migrate, give the fn a real doc comment, either directly above the fn (between the directive and the fn) or
+  directly above the directive. A directive between the doc and the fn is stepped over.
+- In the markdown, a doc written above a directive (`# doc` / `#ifndef X` / `fn f`) now renders as that doc. It used to
+  render as "ifndef X". Nothing to migrate.
+
+**TL-3 — cyrdoc renders a fn's whole contiguous doc block (a26)**
+
+- `cyrdoc <file>` / `cyrius doc <file>` markdown grows for every multi-line doc. Each entry carries the whole contiguous
+  `#` block above the fn where it carried that block's last line (for 2, the directive text
+  `ifndef CYRIUS_TARGET_AGNOS`); over cyrius's own lib/ at the lane head, 3,277 of 6,652 entries change: 3,245 grow to
+  their whole block and 32 boxed docs render no text. A consumer that diffs or post-processes generated API docs sees
+  the larger entries.
+- A section banner between a doc and its fn now cuts the doc. A banner is `#` plus only `=` / `-` / `#` / `*` and
+  blanks, such as `# ====` or `# ---- ----`. A doc boxed right above a fn (`# ====` / text / `# ====` / `fn`) renders
+  NO doc text; it used to render the lower banner. `--check` still counts such a fn documented. To render the box,
+  delete the banner line directly above the fn, or keep the banner above the doc and the doc directly above the fn. Do
+  not put a blank line between the box and the fn: a blank line ends the doc, and `--check` then counts the fn
+  undocumented. 32 of cyrius's own lib/ entries have this shape (lib/mabda.cyr, lib/sigil.cyr, lib/sakshi.cyr,
+  lib/sys.cyr).
+- A bare `#` (or `#` plus blanks) inside a doc is now a paragraph break: an empty line in the markdown, dropped at the
+  block's ends. A one-line doc made only of blanks (`#` plus two or more blanks, or `#<CR>` in a CRLF file) renders no
+  line; it used to print the blanks.
+- `--check` exit codes are unchanged by this bite.
+
+**TL-4 — `cyriusly use` / `cyriusly use <version>` refuse a manifest the CLI cannot parse (a24)**
+
+- In a project whose `cyrius.cyml`, or legacy `cyrius.toml`, holds a value that never closes (an array, an inline
+  table, a `"""` / `'''` string, a quoted key that opens one), both verbs now print the CLI's line (`error:
+  cyrius.cyml:<n>: [table] key opens a value that never closes …`) and exit 1, writing nothing.
+  - Through 6.7.20 they exited 0: `use` printed the pin, and `use <version>` rewrote it and said "Pinned", while every
+    `cyrius` verb refused the file.
+- A legacy `cyrius.toml` that cannot be read, with no `cyrius.cyml` beside it, is refused by name the same way, exit 1.
+  `use` used to report the global default for it, exit 0.
+- A script that runs `cyriusly use` to read the pin must handle exit 1. To fix the manifest, close the value the line
+  names, or make the file readable.
+
+**TL-5 — `cyriusly use` reads, and `use <version>` rewrites, the `[package] cyrius` the CLI reads**
+
+- `cyriusly use` now reports the pin `cyrius` actually runs:
+  - A legacy-`cyrius.toml` project says "(pinned in cyrius.toml)" where it said "(~/.cyrius/current — global default)".
+    A script that greps for "pinned in cyrius.cyml" should match "pinned in ".
+  - A quoted `"cyrius"` key, a pin in a second `[package]` table and an escaped pin (`"6.7.20"`) are now read.
+  - A `cyrius =` line inside a string, inside the CYML body after `---`, or under a table that is not `[package]` is no
+    longer taken for the pin.
+- `cyriusly use <version>` now refuses, exit 1, writing nothing, in a manifest whose only `[package]` sits in the CYML
+  body after `---`. It prints "error: cyrius.cyml has no [package] section". Through 6.7.20 it rewrote the prose body
+  and said "Pinned", exit 0, though the CLI read no pin. To migrate, move `[package]` (with its `cyrius` key) into the
+  header, above `---`.
+- In a project whose manifest is the legacy `cyrius.toml`, `cyriusly use <version>` still exits 1 and writes nothing.
+  Its message now names the remedy: run `cyrius update`, which migrates the toml to `cyrius.cyml`, then `cyriusly use
+  <version>`. It used to say "cd to a project root, or pass --global".
+- An empty `cyrius.cyml` under `use <version>` says "has no [package] section" (it said "failed to read
+  cyrius.cyml"). The exit status is 1 either way.
+- `use <version>` now rewrites exactly the key the CLI reads:
+  - a quoted key is replaced in place, not duplicated;
+  - a multi-line pin is replaced whole;
+  - a final `[package]` with no newline gets one before the inserted key.
+
+  Nothing to migrate.
+
+**TL-8r — cyrdoc reads no `#bounds` line as a fn's doc comment**
+
+- `#bounds`, the bounds-checked-mode directive, counts as a directive from this pin, as TL-1's words do. This covers
+  `#bounds# a note`, which the compiler honours. A public fn whose only line above it is `#bounds` (the guide places it
+  above the first fn of an entry file) is now UNDOCUMENTED under `cyrdoc --check` / `cyrius doc --check` / `cyrius
+  audit`. It used to count as documented, with "bounds" as its doc.
+- To migrate, put the fn's doc comment between `#bounds` and the fn, or above `#bounds`.
+
+#### `#derive` — enum fields (a29), bayan 1.11.5's malformed member (a30), the nesting cap (a32) (lane derive3, wave 3)
+
+**D3-1 — a field typed with a `#derive`d enum builds at any number of variants, and both decoders read it — and a `Vec<E>` — by name**
+- **Now builds:** a struct field typed with a `#derive`d enum of two or more variants (`e: E` with
+  `enum E { A = 3; B = 7; }`). It is the 8-byte value, accessors included. Through 6.7.20 it was refused:
+  `#assert failed: #derive: field offsets disagree with the struct layout (is a field typed with a struct that is not
+  itself #derive'd?)`.
+- **Changed result:** such a field (one variant too) DECODES by name in both decoders. Through 6.7.20:
+  - the scanner `T_from_json_str` left it 0;
+  - the pairs form called an `E_from_json` that no derive writes. Every such program warned
+    `undefined function 'E_from_json'`, and one that called `T_from_json` was refused.
+
+  Now a JSON string naming a variant gives that variant's value. Anything else reads 0: a name that is no variant, a
+  number (even a variant's value), `null`, `true` / `false`, an object or an array.
+  - If 0 is also one of the enum's values, an unknown or absent name reads as that variant. Give the variants non-zero
+    values when 0 must mean "absent", or carry the values in a `Vec<E>`, where an element that is no variant is
+    skipped.
+  - A program that hand-wrote an `E_from_json` so that `T_from_json` would link no longer has it called by the derive.
+    Delete it, or keep it unused.
+- **Changed result:** a `Vec<E>` decodes its names (`["A","B"]` is `[3, 7]`). Through 6.7.20 it was an empty vec for
+  any array of names, and an object element was pushed as 1. Code that relied on the empty vec now sees the elements.
+- **New emitted names:** every derived enum now also defines `_E_from_json_val`, and a struct with a `Vec<E>` field
+  gets the shared `_cy_vecdec_enum`. A program that already defines a fn of either name meets the duplicate-fn rule.
+  Rename it.
+- **Unchanged:**
+  - A program that derives an enum without lib/result.cyr builds on the native targets as through 6.7.20, with the
+    unreachable `E_from_json_str`'s `Ok` / `Err` warnings, even when its struct decodes the enum field (D3-4r).
+  - cx refuses any unresolved call, as before: include lib/result.cyr there.
+- **Where the enum is derived:** anywhere in the unit, at the release head. Lane derive4's item (a33) covers an enum
+  derived in a file included above the struct, and lane derive5's (a41) one derived below the struct.
+
+**D3-2 — bayan 1.11.5 refuses a JSON document its flat parse cannot read to the object's `}`, and the derive scanner reads each object it decodes by the same rules**
+- **Changed result in bayan** (folded 1.11.5): `bayan_json_parse` (and `_parse_a`, `_parse_file`, the `json_parse`
+  alias) return **0** in three cases. Each 0 carries `bayan_json_last_error()` / `_pos()`.
+  - **A malformed object document:** a raw control byte or bytes that are not UTF-8 in a key or a string; a key without
+    its `:`; a missing or cut value; a value followed by `:`; a wrong-kind closer; a value nested past 128 levels; a
+    stray byte where a key belongs. These returned the pairs read before the defect (bayan 1.5.10 – 1.11.4).
+  - **An object the input ends inside** returned the pairs so far.
+  - **A document with no `{`, an empty string included,** returned an empty vec.
+
+  Unchanged: `bayan_json_parse_file` still answers an empty vec for an empty or unreadable file, and a null source is
+  still an empty vec.
+  - **Migrate:** test the result for 0 before `vec_len` (`vec_len(0)` reads address 0). A 0 already came back for a
+    duplicate key (1.11.1) or a refused allocation. Code that read the leading pairs of a malformed document has no
+    partial answer any more: repair the document. `bayan_json_last_error()` names the reason, and
+    `bayan_json_last_error_pos()` the offset.
+- **Changed result in bayan:** `bayan_json_parse_file_r` answers `Err(JsonParseErr)` for a malformed, unterminated or
+  `{`-less file. Through 1.11.4 that file came back `Ok` (the pairs before the defect, or an empty vec). A refused
+  allocation, and an empty or unreadable file, stay `Err(JsonIoErr)`. A `match` on the Result now takes the `Err` arm
+  for such a file.
+- **Changed result in the `#derive` decoders:** both return 0, where through 6.7.20 the scanner decoded and the pairs
+  form returned a struct with later fields 0, for:
+  - a document with a raw control byte or invalid UTF-8 in a key or string;
+  - a key without its `:`, or with `::`;
+  - a stray byte where a key belongs;
+  - a `Vec<struct>` array holding a stray `}` (`[}]`, `[1}]`). Through 6.7.20 the stray `}` was skipped.
+
+  The scanner `T_from_json_str` also returns 0 for a truncated document; through 6.7.20 it returned the members before
+  the cut. Test every decode for 0. A document both decoders refuse is not one either decoder reads.
+- **New emitted names:** a program that defines a fn named `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` or `_cy_jvval` and
+  derives Serialize meets the duplicate-fn rule. Rename it.
+
+**D3-3 — the derive scanner refuses a document nested deeper than bayan's 128-level cap, before the recursion that faulted**
+- **Changed result:** `T_from_json_str` returns 0 for a document nested deeper than 128 levels. The top-level object
+  is level 1, and each object or array inside it one more, wherever it sits: a nested struct's object, a `Vec`
+  element, an unknown key's value, a `Vec<i64>` field. Through 6.7.20 it decoded such a document up to the stack's
+  depth and faulted past it (exit 139 from about 52,400 `Vec<Self>` repetitions on an 8 MB x86_64 stack).
+  - The pairs form already returns 0 there since bayan 1.11.5 (D3-2). Through 6.7.20 it returned the members before the
+    deep one.
+  - **Migrate:** keep documents within 128 levels, or decode deeper ones with your own reader.
+- **A program that raised bayan's `_JP_MAX_DEPTH`:** the scanner keeps 128, because its cap is fixed and builds
+  without bayan. Only the pairs form follows the var, and bayan's flat parse reads at most 129 levels whatever it
+  holds.
+- **New emitted names:** a program that defines fns named `_cy_vecs_at` / `_cy_vecs_ok` and derives a `Vec<struct>`
+  field meets the duplicate-fn rule. Rename them.
+- `_T_from_json_ks` (new in 6.7.21, wave 2) takes a third argument, the object's level (1 at the top). No released
+  program calls it.
+
+#### `cycc.exe`'s ELF and Mach-O modes predefine the target they write (a31); one x86 landing emitter (lane pewin, wave 3)
+
+This section covers only programs built by a compiler built from `src/main_win.cyr`. That is the Windows-hosted
+`cycc.exe`, and also its Linux-hosted cross. This lane leaves the bytes cycc, the aarch64 compilers and the x86 Mach-O
+compiler write unchanged for every source, and in `cycc.exe`'s default PE mode it changes only `kernel;` sources
+(PW-2). What the release's later waves change in those compilers' answers to the output knobs (a35, a36, a39, a40,
+a42 – a44) is in the knobs lanes' sections.
+
+**PW-1 — `cycc.exe`'s ELF and Mach-O modes predefine the target they write; every x86 fork lands through `_x86_landing`**
+
+- **`CYRIUS_TARGET_WIN=0` (an ELF or an `object;`):** `cycc.exe` now predefines `CYRIUS_TARGET_LINUX`, not
+  `CYRIUS_TARGET_WIN`, as cycc does. The stdlib's Linux arms compile, so `getenv` answers on Linux where it answered
+  unset, and an `object;` names the args anchor `_args_sp0` (a27). The ELF's entry stores the args anchor. The image
+  equals cycc's byte for byte.
+  - Source of your own that tested `#ifdef CYRIUS_TARGET_WIN` to mean "compiled by `cycc.exe`" now takes its
+    non-Windows arm in this mode. The predefine names the image's target, not the host. To select code for a Linux
+    ELF, test `CYRIUS_TARGET_LINUX`.
+- **`CYRIUS_MACHO=1` (an x86_64 Mach-O):** `cycc.exe` now predefines `CYRIUS_TARGET_MACOS`. It generates SysV code,
+  not Win64, and its entry parks r15 and aligns rsp. The image is cycc's Mach-O: 81,920 B for the a31 repro, where
+  6.7.20's was 118,784 B with 47 "syscall not routed" warnings and exited 139 on an Intel Mac. Nothing to migrate: the
+  old image did not run. As for the ELF mode, `#ifdef CYRIUS_TARGET_WIN` code takes its non-Windows arm.
+- **`CYRIUS_TARGET_EFI=1` (a UEFI image):** the entry now saves the firmware's ImageHandle and SystemTable in r14 /
+  r15 (6 bytes), as cycc's always did. Inline asm in a UEFI program built by `cycc.exe` that relied on r14 / r15
+  holding the firmware's values at the top level now sees ImageHandle / SystemTable there. That matches cycc's
+  image.
+- At this commit, `cycc.exe` gave cycc's answer for `CYRIUS_TARGET_WIN=1` together with `CYRIUS_MACHO=1`. Its
+  other ELF knobs (`CYRIUS_TARGET_AGNOS`, `CYRIUS_PIE`, `CYRIUS_KERNEL`) were ignored. At the release head, wave 4
+  changes both: the knobs lane's section covers them (a35 honours the knobs, a36 refuses two formats named at once).
+  Wave 6's a39 then refuses `CYRIUS_PIE=1` / `--pie` beside a PE output, `cycc.exe`'s default PE included (the knobs2
+  lane's section); its ELF mode (`CYRIUS_TARGET_WIN=0`) still writes cycc's PIE image.
+
+**PW-2 — `cycc.exe`'s UEFI images call `efi_main`, and its `kernel;` images run the program before the global
+initializers**
+
+- **UEFI:** a UEFI image built by `cycc.exe` from a source that defines `fn efi_main(handle, st)` now calls it, after
+  the top level, as cycc's always did. Firmware receives its return as the EFI_STATUS.
+  - A source that defined `efi_main` and ALSO relied on the top level's final value reaching the firmware (6.7.20's
+    `cycc.exe` never called `efi_main`) now returns `efi_main`'s result. Make `efi_main` return the status.
+- **`kernel;`:** a `kernel;` image built by `cycc.exe` now runs the top-level program first and its global
+  initializers after it. This holds in its default PE mode, under `CYRIUS_TARGET_EFI=1`, and under
+  `CYRIUS_TARGET_WIN=0`, as cycc's do. Constant initializers are baked into the image, and every other initializer
+  gets cycc's warning: `in a kernel build the initializer of 'x' runs after the top-level program`.
+  - A kernel that never returns from its program never runs those initializers, so the program reads 0 for them.
+    Fix them as for cycc: use a constant, assign the value in the program, or call a fn that returns it
+    (the guide's § Kernel builds).
+
+#### `#derive` — a derive in the entry sees types derived in the files it includes (a33) (lane derive4, wave 4)
+
+**D4-1 — a `#derive` sees the types `#derive`d in the files included above it, in the order the parser reads the unit**
+- **Now builds:** a struct `#derive`d below an `include`, with a field typed by a struct `#derive`d in a file included
+  above it (`inn: In`), at any include depth and under any derive kind (Serialize, Deserialize, accessors). Through
+  6.7.20 the layout backstop refused it:
+  `#assert failed: #derive: field offsets disagree with the struct layout (is a field typed with a struct that is not
+  itself #derive'd?)`. This covers both the entry over its includes and an included file over the files IT includes.
+  Nothing to do.
+- **Changed result:** an enum field typed by an enum `#derive`d in a file included above the struct.
+  - Through 6.7.20 it was written `null` and never decoded: the scanner left 0, and the pairs form called an
+    `F_from_json` that no derive writes. Every such program warned `undefined function 'F_from_json'`, and one that
+    called `T_from_json` was refused.
+  - Now it is written by its variant's name and both decoders read it back by name. a29's rule applies: anything that
+    is no variant's name reads 0. Output that showed `"f":null` shows `"f":"FB"`.
+  - If 0 is also one of the enum's values, an unknown or absent name reads as that variant (lane derive3's note).
+  - A hand-written `F_from_json`, added so that `T_from_json` would link, is no longer called by the derive. Delete it,
+    or keep it unused.
+- **Changed result:** a `Vec<F>` of such an enum. Through 6.7.20 it was written by name but decoded to an empty vec in
+  both decoders. Now each element is decoded by name. Code that relied on the empty vec sees the elements.
+- **An enum `#derive`d BELOW the struct** (later in its file, in a file included after it, or the include-chain shape,
+  where a file that includes the struct's file derives the enum below that `include`) is a41's change, in lane
+  derive5's item.
+- **Still refused, different message:** a derived struct name declared in an included file and again, with another
+  layout, in the entry.
+  - The build fails as before. The error now names the entry's declaration, the later one in reading order:
+    `error:<source>:L:C: #assert failed: #derive: struct 'SP' is defined again with different field names, order or
+    size -- …`.
+  - Through 6.7.20 there were two errors: that refusal at the included file's declaration, and the layout backstop
+    (`field offsets disagree with the struct layout`) at the entry's.
+  - A script that greps the old file:line, or counts two errors, sees one error at the entry's line.
+- **Unchanged:** these behave as through 6.7.20:
+  - a nested struct (a field, or a `Vec`'s element) `#derive`d below the struct in reading order, in one file or across
+    files: refused by the parser, `struct field type 'B' is declared after its use`. Derive it above the struct;
+  - a `#derive` that the conditionals leave out;
+  - a `Vec<struct>` whose element is derived in an included file;
+  - a `#derive` construct holding a directive line (still refused at once).
+
+#### The PE and Mach-O heaps grow in chunks past their first reservation (a34) (lane heapmw, wave 4)
+
+This section covers only programs built for Windows (PE) or macOS (Mach-O, arm64 and x86_64). On Linux, aarch64
+Linux, agnos and cx nothing a program does changes. The repro's Linux binary is byte-identical before and after this
+lane, and a `CYRIUS_POISON` build there only loses four shadow fns it never called. No public API changes. Nothing
+stops compiling unless a program names the removed private poison names (below). The review fixes (HM-2r – HM-5r)
+change tests, a comment and the guide only.
+
+**HM-1 — the PE and Mach-O heaps grow in chunks past their reservation, and `alloc_used()` counts every block**
+
+- **Changed result: `alloc_used()` past the reservation.** On Windows and macOS, `alloc_used()` now counts blocks
+  past the first 16 MB (Windows) / 256 MB (macOS). Through 6.7.20 it froze at the reservation's size: 16,777,216 /
+  268,435,456.
+  - A program that compared `alloc_used()` with a bound, or logged it, now sees the true total, as on Linux. A bound
+    that held only because the number stopped growing can now trip.
+  - A meter or leak test that passed on Windows or macOS only because the meter was frozen can now fail. Read it as
+    you would the same failure on Linux.
+  - A request larger than a grain (16 MB / 256 MB) is counted too. Through 6.7.20 such a request had its own mapping,
+    uncounted.
+  - The same holds in a `CYRIUS_POISON` build. `alloc_used()` counts each request wherever it lands, as on Linux.
+    Through 6.7.20 it counted only what the non-poison reservation would have held.
+- **Changed placement.** Small blocks past the reservation now sit side by side in a spill chunk: 16 MB on Windows,
+  256 MB on macOS. Through 6.7.20 each was a mapping of its own. On Windows that cost 64 KB of address space and a
+  committed page per block: 1,000,000 × `alloc(24)` spanned ~19.7 GB, and now spans ~24 MB. No program can have
+  relied on where a block lands. To migrate, nothing.
+  - **Commit charge on Windows.** A spill chunk is committed whole: the first block past the reservation charges
+    16 MB against the commit limit (the RAM is demand-zero). Through 6.7.20 it charged one page.
+  - **The chunk switch.** The reservation is still tried first, so after a spill a small request that fits the
+    reservation's tail lands there, as in 6.7.20. A request larger than a grain still has a mapping of its own.
+- **`alloc_reset()` and the spill chunks.** On Windows and macOS, `alloc_reset()` rewinds the reservation and drops
+  the spill chunks. They are forgotten, not unmapped: they stay mapped until exit and are never re-issued, and the
+  next spill maps a fresh, zeroed chunk. Linux leaves its later chunks the same way.
+  - So a loop that calls `alloc_reset()` each epoch and goes past the reservation in each epoch maps one fresh chunk
+    per epoch. On Windows that is 16 MB of commit charge per epoch. Measured under wine at the merged tree: each
+    epoch's first block past the reservation sits 16,777,216 B past the previous epoch's.
+  - Through 6.7.20 such a loop mapped one region per block past the reservation, also never re-issued.
+  - To keep such a loop's footprint flat, keep an epoch's peak inside the reservation (16 MB on Windows), or give the
+    epoch an arena of its own and reset that.
+- **`realloc_via` past the reservation.** On the bump heap (`default_alloc()`, `bump_allocator()`), the top block of
+  the current spill chunk now grows in place: the same pointer comes back, and `alloc_used()` moves by the growth.
+  Through 6.7.20 a block past the reservation was never the top, so every growth moved it. The old block stayed valid
+  until `alloc_reset()` either way. Code that used the returned pointer, as it must, is unaffected.
+- **Private globals.** `_heap_base` / `_heap_ptr` / `_heap_end` still name the reservation only.
+  - Code that read `_heap_ptr - _heap_base` as "bytes used" keeps reading the reservation alone. Call
+    `alloc_used()`.
+  - The spill chunk has its own private names (`_heap_spill_base` / `_heap_spill_ptr` / `_heap_spill_end`), and
+    `_heap_used` is the running total.
+  - lib/poison.cyr's private `_poison_shadow` and its `_poison_shadow_take` / `_poison_shadow_undo` /
+    `_poison_shadow_grow` are removed. They existed only in a `CYRIUS_POISON` build, where code that names them now
+    stops compiling: `undefined variable '_poison_shadow'`, or a reachable undefined function refused, rc 1 (probed
+    under `CYRIUS_TARGET_WIN=1` at the merged tree). Delete the reference: `alloc_used()` is the count they replayed.
+
+#### `cycc.exe` honours cycc's other output knobs (a35); two output formats named at once are refused (a36) (lane knobs, wave 4)
+
+This section covers direct compiler runs only:
+- `cycc.exe`, and its Linux-hosted stage built from `src/main_win.cyr`, under the knobs below;
+- the x86_64 macOS compiler under the code knobs;
+- cycc and `cycc.exe` under two output-format knobs at once.
+
+A program's source compiles and runs as before. cycc's own output is unchanged for every environment that names one
+format. KN-1 (the count knobs) only turns a compiler fault into the right answer, so it has no block.
+
+**KN-2 — `cycc.exe` reads every knob that shapes cycc's image, as cycc reads it**
+
+- A direct `cycc.exe` run with one of these knobs now gets cycc's image for that environment. Through 6.7.20 it
+  ignored the knob and wrote the plain image, rc 0.
+  - `CYRIUS_TARGET_AGNOS=1` gives an agnos ELF, with `CYRIUS_TARGET_AGNOS` predefined. Alone it wrote a PE; with
+    `CYRIUS_TARGET_WIN=0` it wrote a Linux ELF. Unset it to get the PE.
+  - `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=0` gives an ET_DYN.
+  - `CYRIUS_KERNEL=1` (with `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` as cycc reads them) gives a kernel image,
+    in the ELF or the PE mode.
+  - `CYRIUS_MACHO=1 CYRIUS_KERNEL=1` stops compiling: it now gets cycc's refusal, ``error: `kernel;` is not supported
+    for x86_64 Mach-O output …``, rc 1, no output. It wrote a userland Mach-O, rc 0. Drop `CYRIUS_KERNEL` for a
+    Mach-O build.
+  - `CYRIUS_FRAMETRIM=0`, `CYRIUS_RELOADELIM=0`, the `CYRIUS_REGALLOC_*` knobs and `CYRIUS_IR` (with its bisection
+    knobs) change its code as they change cycc's. Its `CYRIUS_IR=2` dump is cycc's; with `CYRIUS_TYPE_CHECK=1` set it
+    printed none.
+- **To migrate:** a script, or a Windows shell with one of these exported, that relied on `cycc.exe` ignoring it now
+  gets a different image. Unset the knob for the old image.
+- PIE in the PE mode (no format named, or `CYRIUS_TARGET_WIN=1` / `CYRIUS_TARGET_EFI=1`) is refused at the release
+  head: a39, in lane knobs2's section. Through 6.7.20 `cycc.exe` ignored PIE there and wrote the plain PE.
+- The Windows CLI still refuses `--agnos` and `--pie`, so `cyrius build` on Windows is unchanged.
+
+**KN-3 — the x86_64 macOS compiler reads the knobs that shape cycc's code**
+
+- On an Intel Mac, a direct compiler run with one of these knobs now gets `CYRIUS_MACHO=1 cycc`'s code for it, where
+  it wrote its plain Mach-O: `CYRIUS_PIE=1` / `--pie` (rip-relative code in the same fixed-address image, no
+  `MH_PIE`), `CYRIUS_FRAMETRIM=0`, `CYRIUS_RELOADELIM=0`, a `CYRIUS_REGALLOC_*` knob, or `CYRIUS_IR`.
+- Nothing stops compiling, and the images run. Unset the knob for the old image.
+- The x86_64 macOS CLI still refuses `--pie`. `CYRIUS_KERNEL` on this compiler is a40, in lane knobs2's section, and
+  the format knobs are a42, in lane knobs3's.
+
+**KN-4 — two output formats named at once are refused before the compile**
+
+- **Stops compiling:** a compiler run that names two of the three formats now stops with rc 1, no output and one
+  line. This covers a direct run, a script, or an inherited environment. The formats are PE (`CYRIUS_TARGET_WIN=1` /
+  `CYRIUS_TARGET_EFI=1`), Mach-O (`CYRIUS_MACHO=1`) and agnos (`CYRIUS_TARGET_AGNOS=1`):
+
+  ```
+  error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
+  ```
+
+  - All three named gives `… select three emit targets; set one`.
+  - Through 6.7.20 such a run built rc 0, an image for no one target: a Mach-O from the stdlib's Windows arms with
+    Win64 codegen (it exited 139 on macOS), or a PE or Mach-O with the agnos codegen arms. With
+    `CYRIUS_TARGET_EFI=1` it stopped at the first kernel32 route instead.
+  - **To migrate:** set the one format meant, and unset the other.
+  - Since later waves, a compiler with a fixed format refuses a foreign format knob before the compile too, each with
+    its own line: the x86_64 macOS compiler (a42, lane knobs3), the aarch64 compilers (a43, lane knobs4) and
+    `cycc_cx` (a44, lane knobs5).
+- **Unaffected:**
+  - `CYRIUS_TARGET_WIN=1` with `CYRIUS_TARGET_EFI=1` (one UEFI PE, built as before);
+  - `CYRIUS_TARGET_WIN=0` beside any format (it names none);
+  - `--version` and the TS modes;
+  - `cyrius build` given a target flag (`--win`, `--agnos`, a bare-metal `--target`), which drops the inherited
+    target selectors from the compiler's environment (since 6.6.20). A plain `cyrius build` in a shell that exports
+    two of them now meets the refusal.
+
+#### Top level reads the global it names, never a stale local of the last fn (lane geninf, wave 5)
+
+**GI-1 — a top-level statement reads the global it names, never a parameter or local of the last-defined fn** (no
+decision: a miscompile of valid cyrius, met by the 6.7.21 docs pass)
+
+This affects only top-level code that names a global spelled like a parameter or local of the fn defined just before
+it. The same statement inside a fn, or with the global named apart, is unchanged. Nothing else changes.
+
+- **Computes something different: a top-level generic call on such a global.** Through 6.7.20 it ran the instance the
+  stale local gave (each shape since its binding landed: an f64 6.7.9, a struct pointer 6.7.14, an i32 pointee 6.7.15,
+  a struct value through `q: T` at least since 6.6.11):
+  - an f64 global ran the i64 instance;
+  - an i64 global under a stale `x: f64` ran the f64 instance;
+  - `&x` of an i32 global (under a stale `*Big`) or of a struct global, a `*S` or `**S` global, or a struct value
+    through `p: *T` / `q: T` / `p: **T` bound at `sizeof(T)` 8.
+
+  It now runs the instance the documented rules give: 6.7.9's f64 binding and 6.7.15's D11 (a). That is the instance
+  the same call already got inside a fn. An f32 global binds f32 at top level as anywhere else. That is D8's change
+  (lane f32gen); 6.7.20 bound no f32, so nothing f32-specific moves here.
+
+  **Migrate:** nothing, for a program that meant the documented instance. A program that leaned on the old instance
+  writes the type argument. `bits<i64>(x)` runs the i64 instance at top level and in a fn alike; it gives the f64
+  repro's old exit 2 (measured at the integration head).
+- **Computes now: a top-level compound assignment to such a global.** This covers `x += 2`, `x *= 3`, `x <<= 2`, a
+  `for` step and a `while` body. Through 6.7.20 it gave:
+  - SIGSEGV on Linux x86_64 / aarch64 and macOS x86_64;
+  - 0xC0000005 on Windows;
+  - a wrong value on cx and macOS arm64;
+  - under a stale struct / vector local, a refusal as a struct / vector compound assignment.
+
+  It now computes the value the source says.
+
+  **Migrate:** nothing. A program that renamed the global or wrote `x = x + 2` to avoid the crash can keep it.
+- **Stops compiling: a top-level SIMD intrinsic or value-form vector argument under such names.**
+  - **The SIMD intrinsic:** `f64v_add(&r, &a, &b, 2)` with `r` / `a` / `b` named like the last fn's `f64v2` locals.
+    Through 6.7.20 it compiled on x86_64 and PE: SIGSEGV on x86_64, and exit 5 for PE under wine. aarch64 and cx
+    refused it already.
+  - **The value-form vector argument:** `lanes(w)`, with `w` a global array named like the last fn's `w: f64v2`.
+    Through 6.7.20 it compiled: SIGSEGV on x86_64 and aarch64, and exit 5 for PE under wine. On cx it ran, reading a
+    frame slot that top level does not have.
+
+  Each is now refused with the message the same program gets with other names: "SIMD intrinsics must be called inside a
+  function", and "a value-form vector argument to 'lanes' is a local of its type, …".
+
+  **Migrate:** move the SIMD call into a fn, and pass a vector argument from a local of its type (or a call that
+  returns one, or `*p`), as the refusal says. Either was already required anywhere else.
+
+#### `#derive` — an enum derived below the struct that uses it is read by name (a41) (lane derive5, wave 6)
+
+**D5-1 — a field typed with an enum `#derive`d below its struct is written and read by name**
+- **Changed result: an enum `#derive`d below the struct that names it.** This covers a struct `#derive`d with a field,
+  or a `Vec<E>`, typed with an enum `#derive`d BELOW it, and the enum field of a struct nested in it or held in its
+  `Vec`. "Below" means later in its file, in a file included after the struct's, or in a file that includes the struct's
+  file and derives the enum below that `include`, at any depth.
+  - Through 6.7.20 (later in its file, or in a file included after it; the include-chain shape is the item below) the
+    field was written `null`, and neither decoder read it: the scanner left it 0, and a `Vec<E>` decoded to an empty
+    vec. The pairs form called an `E_from_json` that no derive writes, so every such program warned
+    `undefined function 'E_from_json'`.
+  - Now the writer writes the variant's name, and both decoders read it back by name. A name that is no variant, or a
+    value that is not a string, reads 0. If 0 is also one of the enum's values, an unknown or absent name reads as that
+    variant.
+  - Output that showed `"f":null` shows `"f":"FB"`. Code that relied on the 0, or on the empty vec, sees the values.
+- **Now builds: a program that calls such a struct's `T_from_json`.** Through 6.7.20 it was refused for a reachable
+  undefined `E_from_json`. A hand-written `E_from_json`, added to make it link, is no longer called by the derive:
+  delete it, or keep it unused.
+- **Now builds: the include-chain shape.** Here the entry, or any file, derives `enum F` below its `include` of the
+  file that derives the struct.
+  - Through 6.7.20, a field of two or more variants there was refused by the layout backstop
+    (`#assert failed: #derive: field offsets disagree with the struct layout (is a field typed with a struct that is
+    not itself #derive'd?)`), and a field of one variant was written `null`.
+  - It now builds, and the field, and a `Vec<E>` of the enum, carry their values by name in both decoders. A
+    one-variant enum there now shows its name where it showed `null`.
+- **Unchanged:**
+  - An enum `#derive`d only in an `#ifdef`'d-out arm is still no derived enum. A hand-written
+    `<type>_to_json(<the field's address>, sb)` keeps being called, and the scanner skips the field. The pairs form keeps
+    calling a hand-written `<type>_from_json` on an object value, which a program calling `T_from_json` must define.
+  - A nested struct derived below its struct is still refused: `struct field type 'B' is declared after its use`.
+    Derive it above the struct that holds it.
+- **Diagnostics: a refused `#derive` is reported later.** A `#derive` the compiler refuses (`Vec<Str>`, a struct with no
+  fields, accessors on an enum) is now reported after the preprocessor errors of the lines below it (a stray `#else` /
+  `#endif`, an unclosed `#ifdef`).
+  - It is not reported at all when a later `include` cannot be opened: that error ends the build first. Fix it, and the
+    derive's refusal follows.
+  - Through 6.7.20 the derive was refused where it stood, first and alone. The program is refused either way. A script
+    that expects the derive's error first, or alone, sees the other error first.
+
+#### Compiler knobs — a PE output asked for PIE is refused (a39); the macOS compilers read the kernel-mode knobs (a40) (lane knobs2, wave 6)
+
+This section covers compiler runs, and the builds that hand a compiler these knobs. A program's source compiles and
+runs as before. K2-2, K2-4 and the review fixes (K2-5r – K2-7r) change comments and gate text only, so they have no
+block. a39 supersedes the knobs lane's KN-2 note wherever it described PE + PIE as building an image.
+
+**K2-1 — a PE output asked for PIE is refused before the compile, by cycc and `cycc.exe`**
+
+- **Stops compiling:** a compile with `CYRIUS_PIE=1` (or `--pie`) and a PE output now stops with rc 1, no output and
+  one line:
+
+  ```
+  error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
+  ```
+
+  - **cycc** with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1`, including `cyrius build --win --pie` on Linux. The
+    line names `CYRIUS_TARGET_EFI=1` when that is set, and `--pie` when the flag set the mode on a direct compiler run
+    (`cyrius build --pie` hands the compiler `CYRIUS_PIE=1`, so its line names the knob). Through 6.7.20 these built
+    rc 0, and the Windows PE faulted at load (0xC0000005).
+  - **A direct `cycc.exe` run in its PE mode:** no format named (the line says `the default PE output`), or
+    `CYRIUS_TARGET_WIN=1` / `CYRIUS_TARGET_EFI=1`. Through 6.7.20 `cycc.exe` ignored `CYRIUS_PIE` and `--pie` and
+    wrote the plain, working PE. So a Windows environment that carries a stray `CYRIUS_PIE=1` into `cycc.exe`, or into
+    `cyrius build` / `cyrius lint` (which pass the environment to it), now gets the refusal. Measured for these notes
+    under wine, with `cyrius.exe` and `cycc.exe` cross-built from the release tree: `cyrius build` gives rc 1, the
+    `the default PE output and CYRIUS_PIE=1 …` line and `FAILED (compiler exit 1)`, and `cyrius lint`'s compile
+    pre-pass reports the same line ("does not parse or compile, so lint checks were NOT run").
+  - A `kernel;` source or `CYRIUS_KERNEL=1` is no exception.
+- **To migrate:** for a PE, unset `CYRIUS_PIE` and drop `--pie`. A PE is relocated through its `.reloc` section
+  (DYNAMIC_BASE) without PIE. For a position-independent ELF from `cycc.exe`, set `CYRIUS_TARGET_WIN=0`.
+- **Unaffected:** ELF PIE (cycc; `cycc.exe` with `CYRIUS_TARGET_WIN=0`), PIE beside `CYRIUS_MACHO=1` or
+  `CYRIUS_TARGET_AGNOS=1`, `CYRIUS_PIE=0` beside a PE, and `--version` and the TS modes. The Windows CLI's own `--pie`
+  refusal (6.7.12, D5) is unchanged.
+
+**K2-3 — the macOS compilers refuse `CYRIUS_KERNEL=1` as their cross compilers do**
+
+- **Stops compiling:** a direct run of the macOS compiler (cycc on an Intel or an Apple Silicon Mac) with
+  `CYRIUS_KERNEL=1` in its environment now stops with rc 1 and no output. The line is ``error: `kernel;` is not
+  supported for x86_64 Mach-O output (no emitter for it on this target: …)`` (`arm64 Mach-O` on Apple Silicon). As on
+  the cross compiler, a kernel-mode refusal can come first: a `#host_only` include (`error: bare-metal build includes
+  host-only module: …`) or `CYRIUS_BOUNDS=1`.
+  - Through 6.7.20 it wrote the plain userland Mach-O, rc 0. A `kernel;` source and the cross compilers
+    (`CYRIUS_MACHO=1 cycc`, `cycc.exe`, `CYRIUS_MACHO_ARM=1 cycc_aarch64`) were already refused.
+  - The macOS CLIs never set `CYRIUS_KERNEL` themselves: they refuse `--target=<arch>-bare-metal-elf`. A plain
+    `cyrius build` passes the environment through, though, so a shell that exports `CYRIUS_KERNEL=1` meets the
+    refusal there too. That is read from cbt/ (`_cc_child_envp` drops only the five format selectors), not run on a
+    Mac. The same path on x86_64 Linux, measured for these notes, hands an exported `CYRIUS_KERNEL=1` to cycc, which
+    writes its kernel image.
+  - At the release head a foreign format knob beside it is refused first, before the compile (a42 / a43: the knobs3
+    and knobs4 blocks). On an Intel Mac, the refusal of a program with a late global initializer follows the twin's
+    warnings (K3-4r).
+- **To migrate:** unset `CYRIUS_KERNEL` on the Mac. Build kernel images on Linux.
+- **Unaffected:** `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` alone (they act only in kernel mode) leave the
+  Mach-O unchanged. The arm64 compiler now reads `CYRIUS_PIE` / `--pie`, and its image is unchanged: every arm64
+  Mach-O is already MH_PIE.
+
+#### sankoch 2.10.2 refolded — the arena guard's comments name the chunked PE / Mach-O heap, and a crossos row holds the guard on it (lane sankf, wave 6)
+
+(none)
+
+⛔ sankoch 2.10.2 @ `c1ae704` is untagged: the user tags it only after cyrius 6.7.21 is out. It changes no API, output
+or verdict. Every program that includes `lib/sankoch.cyr` compiles to the same bytes as with the 2.10.1 fold (measured
+on x86_64, aarch64, PE, both Mach-O targets and cx). A project that vendors sankoch itself can stay on 2.10.1 under
+6.7.21: its guard answers right on the chunked heap, and only its comment describes the old one. SF-2r – SF-4r change
+only a test row and a gate.
+
+#### Compiler knobs — the x86_64 macOS compiler refuses the output-format knobs its twin refuses (a42); one-script words; the kernel-mode order (lane knobs3, wave 7)
+
+This section covers runs of the x86_64 macOS compiler (cycc on an Intel Mac), and the builds that hand it these
+knobs. A program's source compiles and runs as before. K3-2 (comments, and a gate on cyrius's own tree), K3-3
+(comments, a test header and a gate label) and K3-4r (stderr only, on a Mach-O kernel build that was refused before
+and is refused now) have no block.
+
+**K3-1 — the x86_64 macOS compiler refuses the output-format knobs `CYRIUS_MACHO=1 cycc` refuses**
+
+- **Stops compiling:** on an Intel Mac, a direct `cycc` run with `CYRIUS_TARGET_WIN=1`, `CYRIUS_TARGET_EFI=1`,
+  `CYRIUS_TARGET_AGNOS=1` or `CYRIUS_MACHO_ARM=1` in its environment now stops before the compile with rc 1, no output
+  and one line:
+
+  ```
+  error: the x86_64 Mach-O output and CYRIUS_TARGET_WIN=1 select two emit targets; set one
+  error: the x86_64 Mach-O output, CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select three emit targets; set one
+  error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux.
+  ```
+
+  - `CYRIUS_TARGET_EFI=1` and `CYRIUS_TARGET_AGNOS=1` alone get the first line with their own name;
+    `CYRIUS_TARGET_WIN=1` with `CYRIUS_TARGET_EFI=1` is one PE, named `CYRIUS_TARGET_EFI=1`; a PE knob beside
+    `CYRIUS_TARGET_AGNOS=1` gets the three-targets line; `CYRIUS_MACHO_ARM=1` beside any of them gets its own line.
+  - `cyrius build` hands its compiler the shell's environment, so a build on an Intel Mac under one of these knobs
+    exported in the shell stops the same way. The macOS CLIs never set them themselves (they refuse `--win` and
+    `--agnos`).
+  - Through 6.7.20 the compiler read none of them and wrote its plain x86_64 Mach-O, rc 0, without a word: the knob
+    never did anything there.
+- **To migrate:** unset the knob on the Intel Mac. Build PE, UEFI and agnos images on x86_64 Linux (or PE on Windows),
+  and an arm64 Mach-O on an Apple Silicon Mac or with `CYRIUS_MACHO_ARM=1 cycc_aarch64` on Linux.
+- **Unaffected:** a value other than `1` (`=0`, `=yes`) names no format; `CYRIUS_MACHO` (the compiler's own format)
+  changes nothing; `--version` and the TypeScript modes still answer. On Apple Silicon this lane changed nothing: at
+  its head the arm64 compiler, like `CYRIUS_MACHO_ARM=1 cycc_aarch64`, wrote the plain arm64 image. Wave 8's a43 (lane
+  knobs4) makes the aarch64 compilers refuse `CYRIUS_TARGET_WIN` / `_EFI` / `_AGNOS` and `CYRIUS_MACHO`: see that
+  lane's block.
+
+#### Compiler knobs — the aarch64 compilers refuse the x86-only output-format knobs (a43) (lane knobs4, wave 8)
+
+This section covers runs of the aarch64 compilers, and the builds that hand them these knobs:
+- `cycc_aarch64`, on x86_64 Linux;
+- `cycc` on an aarch64 Linux board;
+- `cycc` on an Apple Silicon Mac.
+
+A program's source compiles and runs as before. Every image these compilers write without such a knob is unchanged.
+K4-2r (a gate row and a hardware row) has no block. Wave 9's a44 (lane knobs5) gives the cx compiler, `cycc_cx`, the
+same answers: see that lane's block.
+
+**K4-1 — the aarch64 compilers refuse the x86-only output-format knobs**
+
+- **Stops compiling:** an aarch64 compiler run with `CYRIUS_TARGET_WIN=1`, `CYRIUS_TARGET_EFI=1`,
+  `CYRIUS_TARGET_AGNOS=1` or `CYRIUS_MACHO=1` in its environment now stops before the compile. It exits rc 1, writes
+  no output, and prints one line naming the knob and, on the native compilers, the compiler:
+
+  ```
+  error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
+  error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux.
+  error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux.
+  ```
+
+  - **Where it is met:**
+    - a direct run of any of the three compilers;
+    - `cyrius build` on an aarch64 Linux board or an Apple Silicon Mac under such a knob exported in the shell. The
+      CLI hands its compiler the shell's environment.
+    - On x86_64 Linux, `cyrius build --aarch64` under an exported knob. `--aarch64` injects no target selector, so
+      the CLI passes the inherited ones to `cycc_aarch64`. Measured at the docs pass: rc 1, the line above, then
+      `FAILED (compiler exit 1)`. The `cycc_aarch64` built before a43 wrote the plain 65,968 B aarch64 ELF there,
+      rc 0.
+  - **With several set,** the line names the first in cycc's order: `CYRIUS_TARGET_EFI=1` over
+    `CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`. The native aarch64 Linux compiler
+    still refuses `CYRIUS_MACHO_ARM=1` first, with its 6.6.20 line.
+  - **`CYRIUS_MACHO_ARM=1 cycc_aarch64` with WIN and `CYRIUS_KERNEL=1`** now gives the WIN line, where 6.7.20 gave
+    ``error: `kernel;` is not supported for arm64 Mach-O output …``. It is rc 1 with no output either way, so only a
+    script that matched the kernel text under both knobs notices. (The arm64 macOS compiler wrote the plain userland
+    Mach-O under those knobs through 6.7.20, so for it this is the refusal above.)
+  - **Through 6.7.20** each compiler read none of these knobs and wrote its plain aarch64 image (an ELF, or the arm64
+    Mach-O), rc 0, without a word. The knob never did anything there.
+- **To migrate:**
+  - Unset the knob for the ARM build. Pass it as a prefix on the one x86 compile that needs it, not as an export in a
+    shell that also builds for ARM.
+  - Build PE, UEFI, agnos and x86_64 Mach-O images with cycc on x86_64 Linux, which builds all four.
+  - A script that checked the old answer must expect the refusal. The one in this tree was cross-os-selfhost.sh's ecb
+    `FMT` row, which required the plain image under the four knobs; it now requires the refusal.
+- **Unaffected:**
+  - A value other than `1` (`=0`, `=yes`) names no format: the image is the plain build's byte for byte.
+  - `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format, and the arm64 macOS compiler ignores it (its own
+    selector), as before.
+  - `--version` and the TypeScript modes still answer under a knob.
+  - `cyrius distlib` and cyrius-lsp drop these knobs from their compiles' environment.
+  - The aarch64 Linux and macOS CLIs never set these knobs themselves (they refuse `--win` and `--agnos`).
+  - The images are unchanged, as measured: 69 corpus `.tcyr` × {plain, `CYRIUS_MACHO_ARM=1`} on `cycc_aarch64` and 20
+    on the native compiler give 0 differences. On real hardware the images equal the cross compiler's: pi, and ecb in
+    40 of 40 compiles.
+
+#### Compiler knobs — the cx compiler answers the output knobs every other compiler reads, and a census row closes the class (a44); `cyrius build --target=cx` passes compile()'s flags (lane knobs5, wave 9)
+
+This section covers the cx compiler, `cycc_cx` (every build of it: x86_64 Linux, `cx.exe`, macOS, aarch64 Linux, agnos),
+and `cyrius build --target=cx`. A program's source compiles and its `.cyx` runs as before when none of the knobs or
+flags below is set. Every `.cyx` built without one is unchanged: 830 corpus `.tcyr` × 4 environments gave 0
+differences, and a plain `--target=cx` build equals the direct `cycc_cx`'s `.cyx`. K5-1, K5-4, K5-2r – K5-2r3 (gate
+texts, hardware rows, wording, comments) and K5-5 (a gate fix) have no block.
+
+**K5-2 — the cx compiler answers every output knob another compiler reads, refusing the seven that name a format or mode it cannot write**
+
+- **Stops compiling:** `cycc_cx` run with `CYRIUS_TARGET_WIN=1`, `CYRIUS_TARGET_EFI=1`, `CYRIUS_TARGET_AGNOS=1`,
+  `CYRIUS_MACHO=1`, `CYRIUS_MACHO_ARM=1`, `CYRIUS_PIE=1` or `CYRIUS_KERNEL=1` in its environment, or with `--pie` on
+  its command line, now stops before the compile. It exits rc 1, writes no `.cyx`, and prints one line naming the
+  first knob set, in cycc's order (MACHO_ARM; then EFI over WIN, MACHO, AGNOS; then PIE; then KERNEL):
+
+  ```
+  error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
+  error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
+  error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
+  error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
+  ```
+
+  (`CYRIUS_TARGET_EFI=1`, `CYRIUS_MACHO=1` and `CYRIUS_TARGET_AGNOS=1` get the WIN line under their own names; `--pie`
+  alone gets the PIE line naming `--pie`.)
+  - **Where it is met:**
+    - a direct `cycc_cx` run, on every build of it;
+    - `cyrius build --target=cx` under such a knob exported in the shell: the CLI hands `cycc_cx` the shell's
+      environment, so the build stops with the line;
+    - the agnos recipe: a shell that exported `CYRIUS_TARGET_AGNOS=1` to build `cycc_cx` for agnos and then runs the
+      built compiler with the knob still set. The built `cycc_cx` reads its own environment and refuses it.
+    - `--syntax-only` under a knob is refused too, as on every other compiler.
+  - **Through 6.7.20** `cycc_cx` read none of these knobs and wrote its plain `.cyx`, rc 0, without a word: the knob
+    never did anything there.
+- **To migrate:**
+  - Unset the knob for cx compiles. A knob meant for one native compile goes as a prefix on that one command, never as
+    an export in a shell that also builds for cx.
+  - Build the agnos `cycc_cx` as a prefix, `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr > cycc_cx`: the knob is for
+    the HOST `cycc` and chooses how `cycc_cx` is built. Never leave it exported for the built compiler.
+  - Build PE, UEFI, agnos, Mach-O, PIE and kernel images with the native compilers (`cycc`, `cycc_aarch64`). A `.cyx`
+    has no such form.
+  - A script that ran `cycc_cx` under one of these knobs and expected the plain `.cyx` must expect the refusal. None
+    in this tree did.
+- **Unaffected:**
+  - Any value but `1` (`=0`, `=yes`) names nothing: the `.cyx` is the plain build's byte for byte.
+  - `CYRIUS_ELF64_KERNEL` and `CYRIUS_KERNEL_BASE` alone leave the `.cyx` unchanged, as they leave cycc's own image.
+  - `cycc_cx --version` still answers under a knob.
+
+**K5-3 — `cyrius build --target=cx` passes the compiler flags compile() passes cycc**
+
+- **Changed:** `cyrius build --target=cx` now hands `cycc_cx` the flags every other `cyrius build` hands `cycc`. Each
+  now gives its decided answer on cx, as on every other target:
+  - `--bounds` or `[build] bounds = true`: the `.cyx` is built in the bounds-checked mode (`CYRIUS_BOUNDS` defined,
+    the checks compiled in). A program that indexes out of bounds now stops at the index. Measured for these notes on
+    x86_64 Linux's cxvm: `var a: i64[4];` read at index 9 ran on to exit 5 unchecked, and under the bounds mode stops
+    with `bounds: index 9 out of [0, 4) at <source>:2`, rc 134. An `#ifdef CYRIUS_BOUNDS` arm now compiles.
+  - `--strict` or `[build] strict = true`: one public fn defined in two files is refused (rc 1, no `.cyx`, naming
+    both files), where it only warned and the last definition won.
+  - `--strict-pin`: a drifted `cyrius.cyml` pin fails the build, where it only warned.
+  - `--pie`: refused by `cycc_cx` (rc 1, no `.cyx`, the PIE line above, naming `CYRIUS_PIE=1`: the CLI passes `--pie`
+    as `CYRIUS_PIE=1`). Through 6.7.20 it built the plain `.cyx`, rc 0, from the x86_64 and aarch64 Linux CLIs and
+    the arm64 macOS CLI. The Windows and x86_64 macOS CLIs refuse `--pie` themselves, as before.
+  - `--dce` reaches it too, and is a no-op on cx (no `.cyx` changes).
+  - **Through 6.7.20** the cx compile passed none of these: each built the plain `.cyx`, rc 0. (`CYRIUS_BOUNDS=1`
+    exported in the shell did reach it, inherited.)
+- **To migrate:**
+  - A `--target=cx` build with `--strict` or `[build] strict` that defines a public fn in two files: remove one
+    definition, or make one of them non-public.
+  - A `--target=cx` build with `--strict-pin`: move the pin to the toolchain in use.
+  - A `--target=cx` build with `--bounds` or `[build] bounds` that reads out of bounds: fix the index. The program was
+    reading past its array on cx all along.
+  - Drop `--pie` from a `--target=cx` build: a `.cyx` has no position-independent form.
+  - `cyrius run` and `cyrius test` are not affected: `cyrius run` runs a `.cyx` through cxvm with no compile and
+    compiles a `.cyr` natively, and only `cyrius build` routes a `.cyr` to `cycc_cx`.
+
 ### 6.7.20
 
 Repair release 2. Most of it changes no program; what follows is what can. The user's decisions are D1 – D18; the
