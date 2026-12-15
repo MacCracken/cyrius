@@ -182,7 +182,13 @@ fn main(): i64 {
     # --- 6.7.19: a non-number element is walked whole ---
     vmid_rows("{\"xs\":[1,\"]\",2],\"k\":5,\"ys\":[3]}", 21513, "a ']' inside a string element: xs [1,2], k 5, ys [3]", "a ']' inside a string element (pairs)");
     vmid_rows("{\"xs\":[\"x1\",{\"a\":2},3],\"k\":5,\"ys\":[]}", 13500, "digits inside a string / an object are no elements: xs [3]", "digits inside a string / an object (pairs)");
-    vmid_rows("{\"xs\":[null,true,[4,5],6],\"k\":5,\"ys\":[}]}", 16500, "null, true, a nested array skipped: xs [6]; ys [}] empty", "null, true, a nested array; [}] (pairs)");
+    vmid_rows("{\"xs\":[null,true,[4,5],6],\"k\":5,\"ys\":[]}", 16500, "null, true, a nested array skipped: xs [6]", "null, true, a nested array (pairs)");
+    # 6.7.21's a30: `[}]` closes an array with `}`, which bayan refuses (it matches each closer to its opener), so both
+    # decoders refuse the document; through 6.7.20 both read ys as empty (the scanner skipped the `}`, and bayan stopped
+    # at ys, so the pairs form read xs and k without it).
+    assert_eq(vmid_from_json_str("{\"xs\":[6],\"k\":5,\"ys\":[}]}"), 0,
+      "a30: ys [}] refuses the document (6.7.20: ys empty)");
+    assert_eq(vmid_from_json(bayan_json_parse(str_from("{\"xs\":[6],\"k\":5,\"ys\":[}]}"))), 0, "a30: ys [}] (pairs)");
     # --- 6.7.19: a TAB / LF / CR around the colon is whitespace (RFC 8259) — the scanner skipped only a
     # space, so a Vec field after `:\n` decoded empty (6.7.18 scanned on to the `[`) and the k after it 0 ---
     vmid_rows("{\"xs\":\n[1,2],\"k\":\t5,\"ys\":\r\n[7]}", 21517, "TAB / LF / CR after the colon: xs [1,2], k 5, ys [7]", "TAB / LF / CR after the colon (pairs)");

@@ -5001,17 +5001,31 @@ allows all four there). Through 6.7.18 the scanner skipped only spaces around th
 where the pairs form decoded it. A `Vec` of integers or `f64` decoded there only because its decode
 scanned forward to the first `[` (the defect described below).
 
-**What the scanner refuses.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
+**What both decoders refuse.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
 and (6.7.19) for a key whose closing quote never comes before the NUL — at the top, inside a nested
 object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Through 6.7.18 the key
 scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
 allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
-field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
-as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0
-(a `Vec` field, an empty vec).
-In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
-stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
-a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
+field left 0 or a 0 element (which `T_to_json` then faulted on). Since 6.7.21 (its agent default a30,
+with bayan 1.11.5) both decoders return 0 for every object `bayan_json_parse` cannot read to its `}` —
+the top one, a nested struct's, a `Vec<struct>` element's: a raw control byte (below 0x20) or bytes
+that are not UTF-8 in a key or a string, at any depth of a value; a key without its `:`; a `:`
+without a value; a bare value cut by `"` `:` `[` `]` or `{`, or ended by the input's end; a value
+followed by `:`; a closer of the wrong kind; a byte where a key belongs that is no `"`, `,`, `}` or
+whitespace; and the input ending before the `}`. The scanner reads each object it decodes by bayan's
+rules, so the two decoders give one answer for one text. Through 6.7.20 bayan answered the pairs
+before such a member, so the pairs form returned a struct with every later field 0, while the
+scanner read on: `{"a<TAB>":1,"n":2}` gave n 0 through one and n 2 through the other, and a
+truncated document decoded as far as it went. What bayan tolerates both still read: bytes before the
+object and after its `}`, a missing or doubled comma, a bare value it does not validate (`{"n":abc}`,
+a control byte in one included), an escape JSON does not define, and an unknown key's (or another
+type's field's) object, whose strings and closers are checked but not its members. A
+well-formed object with unknown keys is a success with every missing field 0 (a `Vec` field, an empty
+vec).
+In a `Vec<struct>` array, an element that is not an object is walked whole and skipped. A stray `}`
+there (`[}]`, `[1}]`, an element that lost its `{`) is a closer of the wrong kind, which both decoders
+refuse (6.7.21's a30; through 6.7.20 it was skipped, the next whole element decoded). Through 6.7.18
+it spun the decoder forever.
 
 A **`Vec<T>` field whose value is not an array** (`null`, a number, a string, an object) decodes to an
 empty vec in both decoders, and in a `Vec` of integers or `f64` an element that is not a number (a
@@ -5848,8 +5862,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
   `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
   `_cstr`, `_cy_pdec_str` / `_cstr` / `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a`,
-  `_cy_vecdec_enum` and the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
-  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`) are written ONCE per
+  `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
+  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, and the object reader's
+  `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file

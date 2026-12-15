@@ -1202,13 +1202,16 @@ fn _dl_dname_kind(p, fam): i64 {
     if ((fam & 4096) != 0) { if (PP_CSEQ(p, "_cy_vecdec_enum") == 1) { return 1; } }   # 6.7.21's a29
     return 0;
 }
-# 1 = `p` names one of the scanner's key-set helpers, emitted with `_cy_json_skipval` (PP_DERIVE_FAM bit 16; lex/pp/
-# serialize.cyr PP_DJK_HELPERS, 6.7.21's a21). CHANGELOG [6.7.21]
+# 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its
+# object reader's (PP_DJV_HELPERS, 6.7.21's a30), emitted with `_cy_json_skipval` (PP_DERIVE_FAM bit 16).
+# CHANGELOG [6.7.21]
 fn _dl_dname_jk(p): i64 {
     if (_dl_dname_pair(p, "_cy_jkhex", "_cy_jku8") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_jkstrict", "_cy_jkcp") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_jkinit", "_cy_jkadd") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_jkcmp", "_cy_jksort") == 1) { return 1; }
+    if (_dl_dname_pair(p, "_cy_jvstr", "_cy_jvcolon") == 1) { return 1; }
+    if (_dl_dname_pair(p, "_cy_jvspan", "_cy_jvval") == 1) { return 1; }
     return PP_CSEQ(p, "_cy_jkdone");
 }
 # 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's scanner body `_<T>_from_json_ks`

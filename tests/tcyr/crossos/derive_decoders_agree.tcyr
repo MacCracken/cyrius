@@ -1260,4 +1260,171 @@ assert(ef_n0 > 3 && ef_n1 > 3, "a29 refused: both decode it whole with nothing r
 assert_eq(ef_kept(ef_rd, 0, ef_n0), 0, "a29 refused: scanner, each allocation refused alone returns 0");
 assert_eq(ef_kept(ef_rd, 1, ef_n1), 0, "a29 refused: pairs, each allocation refused alone returns 0");
 
+# ── a document bayan cannot read to its object's `}` is refused by BOTH decoders (6.7.21's a30) ──
+# bayan_json_parse stopped at the first member it could not read — a raw control byte or bytes that are no UTF-8 in a
+# key or a string, a key without its `:`, a value missing or cut, a value followed by `:`, a closer of the wrong kind, a
+# stray byte where a key belongs, the input ending first — and answered the pairs before it (bayan 1.5.10 – 1.11.4),
+# which the pairs form decoded as a struct with every later field absent, while the scanner read such text leniently
+# and found the later fields (the derive review's repro: n 0 from the pairs form, 2 from the scanner). bayan 1.11.5
+# refuses each document (0), and the scanner reads each object it decodes by bayan's rules (PP_DJV_HELPERS): one
+# answer for one text. Each `a21_n` row is Kp's n through both decoders, `scanner * 100 + pairs`, -101 for both 0.
+# Mutations (2026-12-14, x86_64; the compiler built from the tree with the one change, or lib/bayan.cyr mutated in a
+# scratch copy): bayan's refusals answering the pairs so far again (its stop through 614ddb3) RED 44, the sweep among
+# them; the scanner's string check (`_cy_jvstr`) taking every byte RED 20; the value walk (`_cy_jvval`) without its
+# checks (the 6.7.20 `_cy_json_skipval` walk) RED 26; a stray byte where a key belongs stepped again RED 6; the input's
+# end before the `}` taken as the object's end RED 5; `_cy_jvcolon` skipping any run of `:` RED 6; `_cy_jvspan`'s kind
+# check dropped RED 3; the 6.7.20 scanner (f4f8f4562's compiler) with bayan 1.11.5 RED 44; the tree before
+# (f4f8f4562 with bayan @ 614ddb3) RED 47.
+# The derive review's four documents, verbatim (the staged repro prints `bayan pairs=0 pairs-form n=(0) scanner n=(0)`
+# for each; it printed scanner n=2 for the first three, and pairs-form n=0 for all four).
+assert_eq(a21_n("{\"a\t\":1,\"n\":2}"), 0 - 101,
+  "a30: a raw TAB in a key refuses it in both (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"a\":\"x\ty\",\"n\":2}"), 0 - 101, "a30: a raw TAB in a string value (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"a\xff\":1,\"n\":2}"), 0 - 101,
+  "a30: a byte that is no UTF-8 in a key (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"\\t\":1,\"\t\":2,\"n\":3}"), 0 - 101,
+  "a30: the escape \\t, then a raw TAB as a key (6.7.20: scanner 0 by a21's duplicate, pairs a struct, n 0)");
+# Every byte bayan's string check refuses, in a key and in a value, after the field the pairs form used to keep.
+assert_eq(a21_n("{\"n\":2,\"a\x01\":1}"), 0 - 101, "a30: 0x01 in a later key (6.7.20: scanner 2, pairs 2)");
+assert_eq(a21_n("{\"n\":2,\"a\":\"x\x1fy\"}"), 0 - 101, "a30: 0x1F in a later value");
+assert_eq(a21_n("{\"n\":2,\"a\":\"x\ny\"}"), 0 - 101, "a30: a raw LF in a value");
+assert_eq(a21_n("{\"n\":2,\"a\":\"x\\\x02\"}"), 0 - 101, "a30: a raw 0x02 behind a backslash");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\x80\"}"), 0 - 101, "a30: a lone continuation byte");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\xC0\x80\"}"), 0 - 101, "a30: an overlong NUL");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\xED\xA0\x80\"}"), 0 - 101, "a30: a surrogate's bytes");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\xF4\x90\x80\x80\"}"), 0 - 101, "a30: past U+10FFFF");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\xE2\x82\"}"), 0 - 101, "a30: a sequence the closing quote cuts");
+assert_eq(a21_n("{\"n\":2,\"a\":\"\xF5\x80\x80\x80\"}"), 0 - 101, "a30: an 0xF5 lead");
+assert_eq(a21_n("{\"n\":2,\"z\":{\"q\":[\"\x01\"]}}"), 0 - 101, "a30: 0x01 in a string inside an unknown key's value");
+# Their neighbours stand in both: DEL, whole UTF-8 (U+00E9, U+10FFFF), an escaped control byte, an escape bayan does
+# not define, a control byte in a bare value (bayan validates no bare value).
+assert_eq(a21_n("{\"a\":\"\x7F\xC3\xA9\xF4\x8F\xBF\xBF\\u0001\\q\",\"n\":2}"), 202,
+  "a30: DEL, U+00E9, U+10FFFF, \\u0001 and \\q are text in both");
+assert_eq(a21_n("{\"z\":1\x01,\"n\":2}"), 202, "a30: a bare value holding 0x01 stands in both");
+# Every other member bayan cannot read, at the first member and after n.
+assert_eq(a21_n("{\"n\" 2}"), 0 - 101, "a30: a key without its ':' (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"n\":2,\"k\" 1}"), 0 - 101, "a30: a later key without its ':' (6.7.20: scanner 2, pairs 2)");
+assert_eq(a21_n("{\"n\"::2}"), 0 - 101, "a30: '::' (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"k\":,\"n\":2}"), 0 - 101, "a30: ':' then ',' (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"n\":2,\"k\":}"), 0 - 101, "a30: ':' then '}'");
+assert_eq(a21_n("{\"k\":1:2,\"n\":2}"), 0 - 101, "a30: a bare value cut by ':'");
+assert_eq(a21_n("{\"k\":1\"x\",\"n\":2}"), 0 - 101, "a30: a bare value cut by '\"'");
+assert_eq(a21_n("{\"k\":1[2],\"n\":2}"), 0 - 101, "a30: a bare value cut by '['");
+assert_eq(a21_n("{\"k\":\"b\":2,\"n\":2}"), 0 - 101, "a30: a value followed by ':' (it was the next key)");
+assert_eq(a21_n("{\"k\":[1},\"n\":2}"), 0 - 101, "a30: '[' closed by '}'");
+assert_eq(a21_n("{\"k\":{\"x\":1]],\"n\":2}"), 0 - 101, "a30: '{' closed by ']'");
+assert_eq(a21_n("{\"n\":2, x \"k\":1}"), 0 - 101, "a30: a stray word where a key belongs (6.7.20: scanner 2, pairs 2)");
+assert_eq(a21_n("{\"n\":2, {\"k\":1}}"), 0 - 101, "a30: a stray '{' where a key belongs");
+assert_eq(a21_n("{\"n\":2,\"k\":[1]]}"), 0 - 101, "a30: a stray ']' after a value");
+# An object is read to its `}` or not at all: the input ending first is refused, wherever it ends.
+assert_eq(a21_n("{\"n\":2"), 0 - 101, "a30: the input ending on a bare value (6.7.20: scanner 2, pairs 0)");
+assert_eq(a21_n("{\"n\":2,\"k\":\"1\""), 0 - 101, "a30: ending after a whole member (6.7.20: scanner 2, pairs 2)");
+assert_eq(a21_n("{\"n\":2,"), 0 - 101, "a30: ending after a comma");
+assert_eq(a21_n("{\"n\":2,\"k\":\"xy"), 0 - 101, "a30: ending inside a string value");
+assert_eq(a21_n("{\"n\":2,\"k\":[1,{\"q\":\"x"), 0 - 101, "a30: ending inside a nested value's string");
+assert_eq(a21_n("{"), 0 - 101, "a30: a lone '{' (6.7.20: a struct, n 0, in both)");
+assert_eq(a21_n("[1]"), 0 - 101, "a30: no '{' at all (6.7.20: scanner 0, pairs a struct, n 0)");
+assert_eq(a21_n(""), 0 - 101, "a30: an empty document (6.7.20: scanner 0, pairs a struct, n 0)");
+# What bayan tolerates, both decoders read: a missing or doubled comma, bytes around the first object, a member after
+# the `}` ignored, whitespace everywhere it may stand, `{}`.
+assert_eq(a21_n("{\"n\":2 \"k\":1}"), 202, "a30: a missing comma stands in both");
+assert_eq(a21_n("{,,\"n\":2,,}"), 202, "a30: doubled and trailing commas stand in both");
+assert_eq(a21_n(" xy{\"n\":2}{\"n\":3"), 202, "a30: bytes before the object and after its '}' are not read");
+assert_eq(a21_n(" {\t\"n\"\r\n:\n2 ,\"k\" : [ ] }\n"), 202, "a30: whitespace around every token");
+assert_eq(a21_n("{}"), 0, "a30: {} is a struct with n 0 in both");
+# Nested: a nested struct's object is read by the same rules in both (the pairs form parses it again through bayan);
+# an unknown key's object, or one in a field of another type, is walked as a value, its strings and closers checked,
+# its members not. `a21_both` bits: 1 the scanner, 2 the pairs form returned a struct.
+assert_eq(a21_both("{\"inn\":{\"x\" 2},\"n\":5}", 3), 0, "a30: a nested struct's key without ':' refuses it in both");
+assert_eq(a21_both("{\"inn\":{\"x\":\"\x01\"},\"n\":5}", 3), 0, "a30: a nested struct's value holding 0x01");
+assert_eq(a21_both("{\"inn\":{\"x\":2,\"y\":3,},\"n\":5}", 3), 3, "a30: a trailing comma in it stands");
+assert_eq(a21_both("{\"inn\":{\"x\":2 x},\"n\":5}", 3), 0, "a30: a stray word in a nested object");
+assert_eq(a21_both("{\"z\":{\"x\" 2},\"n\":5}", 3), 3,
+  "a30: an unknown key's object's members are not read: it stands");
+assert_eq(a21_both("{\"n\":{\"x\" 2},\"inn\":{\"x\":1}}", 3), 3, "a30: nor an integer field's object's");
+assert_eq(a21_both("{\"n\":5,\"s\":{\"x\":\"a\xff\"}}", 1), 0,
+  "a30: a Str field's object holding 0xFF: refused in both");
+# A `Vec<struct>` element is read as its own object in both (the pairs form through the scanner's element loop).
+fn a30_seq(d): i64 {
+    var r = 0;
+    if (seq_from_json_str(d) != 0) { r = r + 1; }
+    if (seq_from_json(bayan_json_parse(str_from(d))) != 0) { r = r + 2; }
+    return r;
+}
+assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1,\"y\":2},{\"x\" 3}]}"), 0,
+  "a30: an element's key without ':' refuses it in both");
+assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1,\"y\":\"\t\"}]}"), 0, "a30: an element's value holding a TAB");
+assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1},\"\x01\"]}"), 0, "a30: a string element holding 0x01");
+assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1},3 x,{\"y\":2}]}"), 3, "a30: a bare element is not read: it stands");
+# Every byte of an every-kind document replaced by each of 22 bytes, a byte inserted there, the byte deleted, and the
+# document cut there: 11,914 documents, each through both decoders — both refuse it, or both decode it and write it
+# back byte for byte. With the 6.7.20 scanner, 6,080 disagreed against bayan 1.11.5 and 4,670 against bayan through
+# 614ddb3 (one decoder refused, or the two structs written back apart).
+var a30_bad = 0;
+var a30_refused = 0;
+var a30_read = 0;
+# Each document's decodes draw from one arena, reset after it: 23,828 decodes would hold ~40 MB of heap, past cx's
+# guest heap (it stopped at 5 MB) and past the PE heap's 16 MB reservation, beyond which every allocation is its own
+# VirtualAlloc (a run of minutes under wine).
+var a30_ar = arena_allocator_growable(65536);
+# One damaged document through both decoders; the first few that disagree go to stderr.
+fn a30_one(d): i64 {
+    alloc_push(a30_ar);
+    var x = All_from_json_str(d);
+    var y = All_from_json(bayan_json_parse(str_from(d)));
+    var same = 1;
+    if ((x == 0) != (y == 0)) { same = 0; }
+    elif (x == 0) { a30_refused = a30_refused + 1; }
+    else {
+        a30_read = a30_read + 1;
+        same = str_eq(all_json(x), all_json(y));
+    }
+    alloc_pop();
+    reset_via(a30_ar);
+    if (same == 1) { return 0; }
+    a30_bad = a30_bad + 1;
+    if (a30_bad <= 3) {
+        syscall(1, 2, "  a30 sweep, the decoders disagree on: ", 39);
+        syscall(1, 2, d, strlen(d));
+        syscall(1, 2, "\n", 1);
+    }
+    return 0;
+}
+var a30_base = "{\"inn\":{\"x\":-3,\"y\":4},\"u\":5,\"i\":-6,\"n8\":-7,\"k16\":-300,\"w8\":255,\"w16\":65535," +
+    "\"w32\":4000000000,\"f\":1.5,\"g\":0.1,\"b\":true,\"s\":\"hi\",\"c\":\"ci\",\"vi\":[1,-2,3],\"vf\":[0.5,-1e3]," +
+    "\"ve\":[{\"inner\":{\"x\":1,\"y\":2},\"id\":9,\"kids\":[{\"a\":1,\"s\":\"k\",\"xs\":[4,5]}],\"name\":\"e\"," +
+    "\"c\":\"ec\"}]}";
+var a30_n = strlen(a30_base);
+var a30_with = "\"\\:,{}[] \t\na1-.e\x01\x80\xFF\xC3\x1F\x7F";
+var a30_nw = strlen(a30_with);
+var a30_d = alloc(a30_n + 8);
+var a30_i = 0;
+while (a30_i < a30_n) {
+    var a30_k = 0;
+    while (a30_k < a30_nw) {
+        var a30_c = load8(a30_with + a30_k);
+        memcpy(a30_d, a30_base, a30_n);
+        store8(a30_d + a30_n, 0);
+        store8(a30_d + a30_i, a30_c);
+        a30_one(a30_d);
+        memcpy(a30_d, a30_base, a30_i);
+        store8(a30_d + a30_i, a30_c);
+        memcpy(a30_d + a30_i + 1, a30_base + a30_i, a30_n - a30_i);
+        store8(a30_d + a30_n + 1, 0);
+        a30_one(a30_d);
+        a30_k = a30_k + 1;
+    }
+    memcpy(a30_d, a30_base, a30_i);
+    memcpy(a30_d + a30_i, a30_base + a30_i + 1, a30_n - a30_i - 1);
+    store8(a30_d + a30_n - 1, 0);
+    a30_one(a30_d);
+    memcpy(a30_d, a30_base, a30_i);
+    store8(a30_d + a30_i, 0);
+    a30_one(a30_d);
+    a30_i = a30_i + 1;
+}
+assert_eq(a30_bad, 0, "a30 sweep: every damaged document gets one answer from both decoders");
+assert_eq(a30_refused + a30_read, 11914, "a30 sweep: 11,914 documents (259 bytes x (22 x 2 + 2))");
+assert(a30_refused > 5000 && a30_read > 3000, "a30 sweep: thousands refused and thousands read (not vacuous)");
+
 var r = assert_summary();

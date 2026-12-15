@@ -160,6 +160,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
         op = op + PP_EMIT_STR(out, op, "public fn _cy_json_key(k, kl, nm) {\nvar i = 0;\nvar s = 0;\nvar n = 0;\nwhile (load8(nm + s) != 0) {\nn = load8(nm + s) - 48;\n");
         op = op + PP_EMIT_STR(out, op, "if (n == kl) { if (memeq(k, nm + s + 1, kl) == 1) { return i; } }\ns = s + n + 1;\ni = i + 1;\n}\nreturn 0 - 1;\n}\n");
         op = PP_DJK_HELPERS(out, op);   # 6.7.21's a21: the scanner's key set
+        op = PP_DJV_HELPERS(out, op);   # 6.7.21's a30: the scanner reads an object as bayan_json_parse does
         _pp_skipval_done = 1;
         PP_DERIVE_FAM_ADD(16);   # 6.7.16
     }
@@ -283,13 +284,22 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # Str value scan is: a key holding `\"` ended at that quote, the rest of the key was read as a
     # value and every key after it was lost (the pairs form read it right). The key's bytes are
     # compared as written (`\u006b` is no `k`, in both decoders). CHANGELOG [6.7.19]
-    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { if (load8(json + _p) == 92 && load8(json + _p + 1) != 0) { _p = _p + 1; } _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_km = _cy_jkadd(_kset, _k0, _km, json + _ks, _kl);\n_p = _p + 1;\n");
+    # 6.7.21's a30: the key's end is bayan's (`_cy_jvstr`: a raw control byte or bytes that are no UTF-8 refuse it, a
+    # backslash steps only a `"` or `\` behind it — it stepped any byte). CHANGELOG [6.7.21]
+    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\n_p = _cy_jvstr(json, _p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (_p < 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var _kl = _p - _ks;\n_km = _cy_jkadd(_kset, _k0, _km, json + _ks, _kl);\n");
     # Skip colon + whitespace — TAB / LF / CR too, as RFC 8259 allows them around the name separator:
     # only a space was skipped, so `"k":\n5` left a scalar / Str / bool / cstring field 0 and a Vec
     # field empty, where the pairs form decoded it. CHANGELOG [6.7.19]
-    op = op + PP_EMIT_STR(out, op, "while (load8(json + _p) == 32 || load8(json + _p) == 58 || load8(json + _p) == 9 || load8(json + _p) == 10 || load8(json + _p) == 13) { _p = _p + 1; }\n");
+    # 6.7.21's a30: exactly one `:` and a value after it (`_cy_jvcolon`; it skipped any run of `:` and whitespace, so
+    # `{"n" 5}` and `{"n"::5}` read n 5 where bayan refuses them). `_vs` is the value's first byte. CHANGELOG [6.7.21]
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_jvcolon(json, _p + 1);\nif (_p < 0) { return 0; }\n_vs = _p;\n");
     op = PP_DSCAN_KEYS(S, out, op, field_count);
-    op = op + PP_EMIT_STR(out, op, "} else { _p = _p + 1; }\n}\n");
+    # 6.7.21's a30: a byte where a key belongs that is no `"`, `,`, `}` or whitespace refuses the object (it was
+    # stepped, so `{"a":1, {"n":2}}` read the nested n), and so does the NUL before its `}` (it decoded as far as it
+    # went).
+    op = op + PP_EMIT_STR(out, op, "} else { return 0; }\n}\nif (load8(json + _p) == 0) { return 0; }\n");
     # 6.7.21's a21: an object holding a key twice is refused, as bayan_json_parse refuses it (PP_DJK_HELPERS).
     op = op + PP_EMIT_STR(out, op, "if (_cy_jkdone(_kset, _k0) == 0) { return 0; }\n");
     op = PP_DVEC_END(S, out, op, field_count, 1);
@@ -605,11 +615,12 @@ fn PP_DNEST_PAIRS(S, out, op, fi): i64 {
 }
 # The scanner's key, past its `:`: `_fi` is its field (`_cy_json_key`, the FIRST field of that name, as the `if` /
 # `elif` chain of name compares it replaces), each field's arm runs under `if (_fi == k)` (a field whose arm is empty,
-# a nested type no `#derive` above decodes, has none), and the value is then walked whole with `_cy_json_skipval`:
-# after a well-formed value it moves nothing; an object, an array or a string where a scalar was expected is skipped,
-# so its inner keys are never read as this struct's (6.7.13,
-# issues/archived/2026-10-14-derive-scanner-scalar-field-holding-object-derails-scan.md), and an unknown key's value is
-# skipped whole (6.7.11: to its first `,` / `}` at any depth). CHANGELOG [6.7.11] [6.7.13] [6.7.19]
+# a nested type no `#derive` above decodes, has none), and the value is then walked whole from its first byte (`_vs`):
+# an object, an array or a string where a scalar was expected is skipped, so its inner keys are never read as this
+# struct's (6.7.13, issues/archived/2026-10-14-derive-scanner-scalar-field-holding-object-derails-scan.md), and an
+# unknown key's value is skipped whole (6.7.11: to its first `,` / `}` at any depth). Since 6.7.21's a30 the walk is
+# `_cy_jvval`, bayan's reading of a value (PP_DJV_HELPERS): a value bayan refuses refuses the object. CHANGELOG [6.7.11]
+# [6.7.13] [6.7.19] [6.7.21]
 fn PP_DSCAN_KEYS(S, out, op, field_count): i64 {
     op = op + PP_EMIT_STR(out, op, "var _fi = _cy_json_key(json + _ks, _kl, \"");
     var i = 0;
@@ -629,7 +640,7 @@ fn PP_DSCAN_KEYS(S, out, op, field_count): i64 {
         if (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DSCAN_ARM(S, out, op, i); }
         i = i + 1;
     }
-    op = op + PP_EMIT_STR(out, op, "_p = _cy_json_skipval(json, _p);\n");
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_jvval(json, _vs);\nif (_p < 0) { return 0; }\n");   # 6.7.21's a30
     return op;
 }
 # The scanner's `if (_fi == fi) { .. }` arm, none when the field's arm is empty.
@@ -1088,6 +1099,80 @@ fn PP_DJK_F(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "_cy_jksort(x, x + n * 8, n);\ni = 1;\n");
     op = op + PP_EMIT_STR(out, op, "while (i < n) { if (_cy_jkcmp(load64(x + i * 8 - 8), load64(x + i * 8)) == 0) { ");
     op = op + PP_EMIT_STR(out, op, "return 0; } i = i + 1; }\nreturn 1;\n}\n");
+    return op;
+}
+# ⛔ 6.7.21's a30 — THE SCANNER REFUSES EVERY OBJECT BAYAN REFUSES, SO BOTH DECODERS GIVE ONE ANSWER FOR ONE TEXT.
+# bayan_json_parse refuses a document it cannot read to its object's `}` (bayan 1.11.5: through 1.11.4 it answered the
+# pairs before the defect, which the pairs form decoded as a struct with every later field absent), and each object the
+# scanner decodes as a struct — the top one, a nested struct's, a `Vec<struct>` element's, each one the pairs form
+# reads through bayan or this scanner — is now read by bayan's rules: its keys and its every value through
+# `_cy_jvstr` (bayan's `_json_flat_str_end`: a raw byte below 0x20, or bytes that are no UTF-8 — `_cy_jku8`, bayan's
+# `_jp_utf8_bad` — refuse; a backslash steps only a `"` or `\` behind it), a key's `:` through `_cy_jvcolon`, a value
+# through `_cy_jvval` (a string; an object or array walked whole by `_cy_jvspan`, bayan's `_json_flat_span_end`, its
+# strings checked and its closers matched to their openers; a bare value ended by whitespace, `,` or `}` and never by
+# the input's end; no `:` after it), a byte where a key belongs that is no `"`, `,`, `}` or whitespace refuses, and so
+# does the input ending before the `}` (6.7.20's scanner read the members before it). The scanner read them leniently:
+# `{"a<TAB>":1,"n":2}` gave n 2 where bayan stopped (the 6.7.21 derive review). The value's walk starts at its first
+# byte (`_vs`), so what a field's arm read does not move it. Past the 128 levels `_cy_jvspan`'s kind stack holds, a
+# value's closers are counted, not matched: bayan refuses there by its nesting cap (6.7.21's a32). One call per value
+# and per key, no branch per field (the jump-target cap, PP_DFKIND's note). Emitted once per compilation with
+# `_cy_json_skipval` (PP_DERIVE_FAM bit 16). CHANGELOG [6.7.21]
+fn PP_DJV_HELPERS(out, op): i64 {
+    op = PP_DJV_A(out, op);
+    op = PP_DJV_B(out, op);
+    return PP_DJV_C(out, op);
+}
+# `_cy_jvstr(bp, i)`: the index of the `"` that closes the string whose body starts at bp[i], -1 for a byte the body
+# may not hold or the NUL first. `_cy_jvcolon(bp, p)`: past a key's closing quote, the index of its value's first byte
+# (whitespace, one `:`, whitespace), -1 when the `:` or the value is missing.
+fn PP_DJV_A(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvstr(bp, i) {\nvar c = 0;\nvar n = 0;\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "c = load8(bp + i);\nif (c == 34) { return i; }\nif (c < 32) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 92) { i = i + 1; c = load8(bp + i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 34 || c == 92) { i = i + 1; } }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c < 128) { i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "else { n = _cy_jku8(bp, i + 4, i); if (n == 0) { return 0 - 1; } i = i + n; }\n");
+    op = op + PP_EMIT_STR(out, op, "}\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvcolon(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 9 || c == 10 || c == 13) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c != 58) { return 0 - 1; }\np = p + 1;\nc = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 9 || c == 10 || c == 13) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 0) { return 0 - 1; }\nreturn p;\n}\n");
+    return op;
+}
+# `_cy_jvspan(bp, p)`: the index past the object or array that opens at bp[p], -1 when a string in it is refused, a
+# closer is of the wrong kind, or the NUL comes first: a 128-level kind stack, as bayan's (16 bytes of its frame).
+fn PP_DJV_B(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvspan(bp, p) {\nvar kb[16];\nvar d = 0;\nvar c = 0;\nvar m = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (1 == 1) {\nc = load8(bp + p);\nif (c == 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 34) { p = _cy_jvstr(bp, p + 1); if (p < 0) { return 0 - 1; } }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) {\nif (d < 128) {\nm = 1 << (d & 7);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 123) { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) | m); }\n");
+    op = op + PP_EMIT_STR(out, op, "else { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) & (255 - m)); }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "d = d + 1;\n} elif (c == 125 || c == 93) {\nd = d - 1;\nif (d < 128) {\n");
+    op = op + PP_EMIT_STR(out, op, "m = (load8(&kb + (d >> 3)) >> (d & 7)) & 1;\nif (c == 125) { m = 1 - m; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (m != 0) { return 0 - 1; }\n}\nif (d == 0) { return p + 1; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "p = p + 1;\n}\nreturn 0 - 1;\n}\n");
+    return op;
+}
+# `_cy_jvval(bp, p)`: past the value that starts at bp[p] and the whitespace after it, the index of the next byte; -1
+# when the value is refused (a string, `_cy_jvstr`; an object or array, `_cy_jvspan`; a bare value empty, cut by `"`
+# `:` `[` `]` or `{`, or ended by the NUL), or when a `:` follows it (it was the next key).
+fn PP_DJV_C(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvval(bp, p) {\nvar c = load8(bp + p);\nvar e = p;\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 34) { e = _cy_jvstr(bp, p + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (e < 0) { return 0 - 1; } e = e + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) { e = _cy_jvspan(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (e < 0) { return 0 - 1; } }\n");
+    op = op + PP_EMIT_STR(out, op, "else {\nwhile (c != 0 && c != 9 && c != 10 && c != 13 && c != 32 && c != 34 && c ");
+    op = op + PP_EMIT_STR(out, op, "!= 44 && c != 58 && c != 91 && c != 93 && c != 123 && c != 125) { e = e + 1; c = ");
+    op = op + PP_EMIT_STR(out, op, "load8(bp + e); }\nif (e == p || c == 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c > 32 && c != 44 && c != 125) { return 0 - 1; }\n}\nc = load8(bp + e);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 9 || c == 10 || c == 13) {\n");
+    op = op + PP_EMIT_STR(out, op, "e = e + 1; c = load8(bp + e); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 58) { return 0 - 1; }\nreturn e;\n}\n");
     return op;
 }
 # ⛔ 6.7.19 — THE FIELD KINDS' SHARED HELPERS (PP_DFKIND's note), each family emitted ONCE per compilation, `public`,

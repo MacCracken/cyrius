@@ -23,6 +23,11 @@
 # plain decodes (no fork / alarm, so they run on every target): a regression hangs this file, and the
 # runner's CYRIUS_TEST_TIMEOUT names it. Mutation (2026-12-11, a scratch tree rebuilt with the guard
 # deleted): the file never returns (killed by the timeout).
+#
+# 6.7.21's a30 — each of those documents closes an array with `}` (or lost an element's `{` inside one), which
+# bayan refuses, so both decoders now refuse it: 0. The element loop still walks the array first (the scanner reads
+# the value's bytes by bayan's rules after its field's arm), so a regression of the guard still hangs this file;
+# through 6.7.20 each decoded with the stray bytes skipped.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -174,26 +179,24 @@ fn main(): i64 {
     var ce = Curve_from_json_str("{\"points\":[],\"scale\":1.0}");
     assert_eq(vec_len(Curve_points(ce)), 0, "control: valid, empty list");
     assert_eq(Curve_scale(ce), 0x3FF0000000000000, "control: empty list, scale 1.0");
-    var c1 = Curve_from_json_str("{\"points\":[}],\"scale\":1.0}");
-    assert_nonnull(c1, "[}] returns (6.7.18: spun forever)");
-    assert_eq(vec_len(Curve_points(c1)), 0, "[}]: the '}' skipped, no element");
-    assert_eq(Curve_scale(c1), 0x3FF0000000000000, "[}]: the array did not swallow scale");
-    var c2 = Curve_from_json_str("{\"points\":[1}],\"scale\":1.0}");
-    assert_nonnull(c2, "[1}] returns (6.7.18: spun forever)");
-    assert_eq(vec_len(Curve_points(c2)), 0, "[1}]: the scalar and the '}' skipped");
-    assert_eq(Curve_scale(c2), 0x3FF0000000000000, "[1}]: scale 1.0");
-    var c3 = Curve_from_json_str("{\"points\":[\"time\":0.0,\"value\":0.85},{\"time\":1.0,\"value\":1.25}],\"scale\":1.0}");
-    assert_nonnull(c3, "an element that lost its '{' returns (6.7.18: spun forever)");
-    assert_eq(vec_len(Curve_points(c3)), 1, "lost '{': skipped; the next, whole element decodes");
-    assert_eq(Pt_time(vec_get(Curve_points(c3), 0)), 0x3FF0000000000000, "lost '{': points[0].time 1.0");
-    assert_eq(Pt_value(vec_get(Curve_points(c3), 0)), 0x3FF4000000000000, "lost '{': points[0].value 1.25");
-    assert_eq(Curve_scale(c3), 0x3FF0000000000000, "lost '{': scale 1.0");
-    # Two Vec<struct> fields: the stray bytes in each are skipped, the second array still decodes, and the
-    # struct writes back clean.
-    var t2 = tv2_from_json_str("{\"a\":[}],\"b\":[1}, {\"t\":1.0,\"v\":2.0}]}");
-    assert_nonnull(t2, "two Vec<struct> fields with stray '}': returns");
-    var t2b = str_builder_new(); tv2_to_json(t2, t2b);
-    assert_eq(str_eq(str_builder_build(t2b), str_from("{\"a\":[],\"b\":[{\"t\":1.0,\"v\":2.0}]}")), 1, "two Vec<struct> fields: re-encodes {\"a\":[],\"b\":[{\"t\":1.0,\"v\":2.0}]}");
+    # 6.7.21's a30: each returns (the guard) and is refused by both decoders (bayan refuses a wrong-kind closer).
+    var c1d = "{\"points\":[}],\"scale\":1.0}";
+    assert_eq(Curve_from_json_str(c1d), 0,
+      "[}] returns, refused (6.7.18: spun forever; 6.7.20: no element, scale 1.0)");
+    assert_eq(Curve_from_json(bayan_json_parse(str_from(c1d))), 0, "[}]: the pairs form refuses it too");
+    var c2d = "{\"points\":[1}],\"scale\":1.0}";
+    assert_eq(Curve_from_json_str(c2d), 0,
+      "[1}] returns, refused (6.7.18: spun forever; 6.7.20: no element, scale 1.0)");
+    assert_eq(Curve_from_json(bayan_json_parse(str_from(c2d))), 0, "[1}]: the pairs form refuses it too");
+    var c3d = "{\"points\":[\"time\":0.0,\"value\":0.85},{\"time\":1.0,\"value\":1.25}],\"scale\":1.0}";
+    assert_eq(Curve_from_json_str(c3d), 0,
+      "an element that lost its '{' returns, refused (6.7.18: spun forever; 6.7.20: the next element, scale 1.0)");
+    assert_eq(Curve_from_json(bayan_json_parse(str_from(c3d))), 0, "lost '{': the pairs form refuses it too");
+    # Two Vec<struct> fields, a stray '}' in each.
+    var t2d = "{\"a\":[}],\"b\":[1}, {\"t\":1.0,\"v\":2.0}]}";
+    assert_eq(tv2_from_json_str(t2d), 0, "two Vec<struct> fields with stray '}': returns, refused (6.7.20: a [], b 1)");
+    assert_eq(tv2_from_json(bayan_json_parse(str_from(t2d))), 0,
+      "two Vec<struct> fields: the pairs form refuses it too");
 
     # --- 6.7.19: a TAB / LF / CR around the colon is whitespace (RFC 8259) — the scanner skipped only a space,
     # so a Vec<struct> after `:\n` decoded empty, and so did an element's own field ---

@@ -5998,19 +5998,21 @@ fn bayan_f32_to_display(bits, buf): i64 {
 # top-level members into key/value pairs of raw source bytes (callers convert
 # with str_to_int etc.). A member whose value is an object or an array comes
 # back whole, as its raw source span, and bayan_json_parse reads that span
-# again. Malformed input stops it, keeping the pairs read before the defect.
+# again. A document whose object it cannot read to its `}` it refuses, as 0
+# (1.11.5: it kept the pairs read before the defect).
 # bayan_json_v_parse, the tagged-tree engine further down, builds every level,
 # decodes escapes, and refuses a malformed document outright;
 # bayan_json_stream_parse walks the same grammar as events.
 
 # v5.8.30: Result-returning *_r variants for the file-loading
-# parsers (`bayan_json_parse_file_r`). Bare `bayan_json_parse(src)` keeps its
-# best-effort vec return — no clean -1 surface to migrate.
+# parsers (`bayan_json_parse_file_r`). Bare `bayan_json_parse(src)` returns its
+# vec, or 0 for a document it refuses, the reason in bayan_json_last_error().
 
 # v5.8.30 — JsonError variants. `JsonIoErr` covers any underlying
 # IoError raised while reading the source file, or a refused
-# allocation; `JsonParseErr` is a document the parse refuses, which
-# is one with a repeated key (1.11.3; nothing returned it before);
+# allocation; `JsonParseErr` is a document the parse refuses: one with
+# a repeated key (1.11.3; nothing returned it before), or (1.11.5) one it
+# cannot read to its object's `}`;
 # `JsonOther` is the catch-all. Keep variant-name prefix `Json` to avoid colliding
 # with IoError's `Io*` variants in the global enum-variant
 # namespace.
@@ -6377,7 +6379,8 @@ fn _json_flat_span_end(data, slen, i): i64 {
 # Parse a JSON object string into a vec of key-value pairs.
 # Handles: {"key": "value", "key2": "value2", "num": 42, "obj": {"a": [1, 2]}}
 # Returns vec of json_pair pointers, one per TOP-LEVEL member, in source order,
-# or 0 when an allocation is refused, never a partial vec. 1.5.9 checked no
+# or 0 when it refuses the document (MALFORMED INPUT and DUPLICATE KEY below)
+# or an allocation is refused, never a partial vec. 1.5.9 checked no
 # allocation: it carried on past a refused Str and could hand a shorter vec back
 # as success, and a refused growth of the vec ended the process.
 # bayan_json_get_by_cstr(0, key) answers 0, as for an absent key.
@@ -6403,8 +6406,14 @@ fn _json_flat_span_end(data, slen, i): i64 {
 # source, even one inside a string, and reads members from there. For a document
 # whose top level is an array or a string the result is unspecified.
 #
-# MALFORMED INPUT STOPS THE PARSE (1.5.10). The vec holds the pairs read before
-# the first defect it stops on, never one after it. Those defects are:
+# MALFORMED INPUT REFUSES THE DOCUMENT (1.11.5): 0, with "malformed member" and
+# the byte offset of the member it could not read (its key's `"`, or the byte
+# where a key belongs) in bayan_json_last_error() / _pos(). From 1.5.10 to 1.11.4
+# the parse stopped there and answered the pairs read before it, a non-zero vec:
+# a reader then took every later key for absent, so {"a<TAB>":1,"n":2} was an
+# object without n, where a reader of the same bytes that refuses them refuses
+# it (cyrius's #derive scanner) and one that reads on finds n 2 — the
+# duplicate-key reasoning below. The defects are:
 #   - a key not followed by `:`. The scan used to skip to the NEXT `:` in the
 #     document, wherever it was, so the key took the next pair's value;
 #   - a `:` not followed by a value. `,` was skipped in every state, so
@@ -6419,13 +6428,16 @@ fn _json_flat_span_end(data, slen, i): i64 {
 #   - a string, a key or one inside a nested value, holding a raw byte below 0x20 or bytes that are
 #     not UTF-8 (1.11.2: JSON forbids both, and the tree parser refuses them);
 #   - a closer of the wrong kind;
-#   - where a key belongs, any byte but whitespace, `,`, `"` or `}`.
+#   - where a key belongs, any byte but whitespace, `,`, `"` or `}`;
+#   - the input ending before the object's `}` ("unterminated object", at the
+#     input's end), and a document with no `{` at all ("expected '{'", at its
+#     end): an object is read to its `}` or not at all.
 #
 # DEPTH IS CAPPED, AS THE TREE PARSER CAPS IT. A VALID member nested deeper than
 # _JP_MAX_DEPTH (128) levels, counting the top-level object (a value that opens
-# 128 levels of its own), is refused at that member, as bayan_json_v_parse
-# refuses the document (RFC 8259 section 9 allows the limit): that member and
-# every member after it are absent. 127 levels inside the value parse. The flat
+# 128 levels of its own), is refused, as bayan_json_v_parse refuses the
+# document (RFC 8259 section 9 allows the limit): a defect, so the parse answers
+# 0 (1.11.5). 127 levels inside the value parse. The flat
 # scan's own stack holds 128 levels inside a value, so raising _JP_MAX_DEPTH past
 # 129 lets the tree parser go deeper but not this one, which then refuses there.
 #
@@ -6475,20 +6487,27 @@ fn _json_flat_key_dec(a, data, slen, kq, ke): i64 {
     return 0;
 }
 
-# The flat parse's refused allocation at the member that starts at `pos`: the key set given back,
+# The flat parse refusing its document at byte `pos` for the reason `msg`: the key set given back,
 # the reason recorded. Returns 0, the parse's own answer.
-fn _json_flat_oom(ks, pos): i64 {
+fn _json_flat_refuse(ks, msg, pos): i64 {
     _jk_free(ks);
-    _json_err_msg = "out of memory";
+    _json_err_msg = msg;
     _json_err_pos = pos;
     return 0;
 }
+
+# The flat parse's refused allocation at the member that starts at `pos`.
+fn _json_flat_oom(ks, pos): i64 { return _json_flat_refuse(ks, "out of memory", pos); }
+
+# The flat parse's malformed member, read from `pos` (1.11.5): see MALFORMED INPUT above.
+fn _json_flat_bad(ks, pos): i64 { return _json_flat_refuse(ks, "malformed member", pos); }
 
 # 1.5.10 — Allocator-as-first-arg variant of bayan_json_parse: every allocation
 # (the vec, each key and value Str, each pair, each growth of the vec) goes
 # through `a`. Returns 0 when `a` refuses any of them, never a partial vec.
 #
-# Every 0 says why in bayan_json_last_error() (1.11.3): "duplicate key", or "out of memory". The
+# Every 0 says why in bayan_json_last_error() (1.11.3): "duplicate key", "out of memory", or
+# (1.11.5) "malformed member", "unterminated object" or "expected '{'" (MALFORMED INPUT above). The
 # slots are cleared first, so a refusal no longer keeps an earlier call's "duplicate key". What a
 # refused parse had already taken stays with `a`: give it an arena, or the default heap.
 #
@@ -6508,12 +6527,11 @@ fn bayan_json_parse_a(a, src): i64 {
     _jk_init(&kset, a);
     var ji = 0;
     # Skip to the first `{` byte (see PASS AN OBJECT DOCUMENT above).
-    while (ji < slen) {
-        if (bs[ji] == 123) { ji = ji + 1; break; }
-        ji = ji + 1;
-    }
-    # One member per pass. Every `break` but the `}` one is a defect: it ends the
-    # parse with the pairs read so far.
+    while (ji < slen && bs[ji] != 123) { ji = ji + 1; }
+    if (ji >= slen) { return _json_flat_refuse(&kset, "expected '{'", slen); }
+    ji = ji + 1;
+    # One member per pass. Only the object's `}` answers the pairs: every other way out is a defect,
+    # which refuses the document (1.11.5; it ended the parse with the pairs read so far).
     while (ji < slen) {
         var c = bs[ji];
         # Whitespace or `,`. Space and `,` are tested first: they are most of the
@@ -6522,16 +6540,16 @@ fn bayan_json_parse_a(a, src): i64 {
         # whitespace map plus bit 44.
         if (c == 32 || c == 44) { ji = ji + 1; }
         elif ((c < 64) && (((0x100100002600 >> c) & 1) == 1)) { ji = ji + 1; }
-        elif (c == 125) { break; }
+        elif (c == 125) { _jk_free(&kset); return pairs; }
         elif (c == 34) {
             var ks = ji + 1;
             var ke = _json_flat_str_end(data, slen, ks);
-            if (ke < 0) { break; }
+            if (ke < 0) { return _json_flat_bad(&kset, ks - 1); }
             # The key's own `:`, after whitespace — not the next `:` anywhere.
             ji = _json_flat_skip_ws(data, slen, ke + 1);
-            if (ji >= slen || bs[ji] != 58) { break; }
+            if (ji >= slen || bs[ji] != 58) { return _json_flat_bad(&kset, ks - 1); }
             ji = _json_flat_skip_ws(data, slen, ji + 1);
-            if (ji >= slen) { break; }
+            if (ji >= slen) { return _json_flat_bad(&kset, ks - 1); }
             var vc = bs[ji];
             var vs = ji;
             var ve = 0;
@@ -6541,41 +6559,36 @@ fn bayan_json_parse_a(a, src): i64 {
                 # give a = xyz.
                 vs = ji + 1;
                 ve = _json_flat_str_end(data, slen, vs);
-                if (ve < 0) { break; }
+                if (ve < 0) { return _json_flat_bad(&kset, ks - 1); }
                 ji = ve + 1;
                 vk = JSON_K_STRING;
             } elif (vc == 123 || vc == 91) {
                 ve = _json_flat_span_end(data, slen, ji);
-                if (ve < 0) { break; }
+                if (ve < 0) { return _json_flat_bad(&kset, ks - 1); }
                 ji = ve;
                 vk = JSON_K_ARRAY;
                 if (vc == 123) { vk = JSON_K_OBJECT; }
             } else {
                 # Empty: the `:` meets `,` `}` `]` or `:`, so there is no value.
                 ve = _json_flat_bare_end(data, slen, ji);
-                if (ve == ji || ve >= slen) { break; }
+                if (ve == ji || ve >= slen) { return _json_flat_bad(&kset, ks - 1); }
                 # Cut: bare_end stops only at whitespace (every such byte is
                 # <= 32) or a structural byte, and of those only `,` and `}`
                 # may follow a whole value.
                 var tc = bs[ve];
-                if (tc > 32 && tc != 44 && tc != 125) { break; }
+                if (tc > 32 && tc != 44 && tc != 125) { return _json_flat_bad(&kset, ks - 1); }
                 ji = ve;
             }
             # A value followed by `:` was the next KEY: this key had none.
             ji = _json_flat_skip_ws(data, slen, ji);
-            if (ji < slen && bs[ji] == 58) { break; }
+            if (ji < slen && bs[ji] == 58) { return _json_flat_bad(&kset, ks - 1); }
             var kd = _json_flat_key_dec(a, data, slen, ks - 1, ke);
             if (kd < 0) { return _json_flat_oom(&kset, ks - 1); }
             var fresh = 0;
             if (kd == 0) { fresh = _jk_add(&kset, data + ks, ke - ks); }
             else { fresh = _jk_add(&kset, str_data(kd), str_len(kd)); }
             if (fresh < 0) { return _json_flat_oom(&kset, ks - 1); }
-            if (fresh == 0) {
-                _jk_free(&kset);
-                _json_err_msg = "duplicate key";
-                _json_err_pos = ks - 1;
-                return 0;
-            }
+            if (fresh == 0) { return _json_flat_refuse(&kset, "duplicate key", ks - 1); }
             var k = str_new_a(a, data + ks, ke - ks);
             if (k == 0) { return _json_flat_oom(&kset, ks - 1); }
             var v = str_new_a(a, data + vs, ve - vs);
@@ -6586,11 +6599,10 @@ fn bayan_json_parse_a(a, src): i64 {
         } else {
             # Where a key belongs. A stray `{` or `[` here used to be stepped
             # over byte by byte, so {"a":1, {"b":2}} surfaced the nested b.
-            break;
+            return _json_flat_bad(&kset, ji);
         }
     }
-    _jk_free(&kset);
-    return pairs;
+    return _json_flat_refuse(&kset, "unterminated object", slen);
 }
 
 # Find value by key in parsed JSON: the value Str of the FIRST pair whose key is `key`, or 0 if
@@ -6784,8 +6796,9 @@ fn _json_slurp(path): Str {
 
 # An empty vec when the file cannot be opened or read to its end, or is empty, and
 # also when the read buffer's allocation is refused (_json_slurp gives 0 for all
-# but the empty file). 0 when the parse refuses: a duplicate key, or a refused
-# allocation inside it, as bayan_json_parse returns, with the reason in
+# but the empty file). 0 when the parse refuses: a duplicate key, a malformed
+# document (1.11.5: one bayan_json_parse cannot read to its object's `}`), or a
+# refused allocation inside it, as bayan_json_parse returns, with the reason in
 # bayan_json_last_error(), which is clear otherwise (1.11.3: it kept an earlier
 # call's).
 #
@@ -6804,7 +6817,8 @@ fn bayan_json_parse_file(path): i64 {
 # IoError surfaces as Err(JsonIoErr) instead of being silently
 # converted to an empty vec (the back-compat behavior of
 # `bayan_json_parse_file`). Ok always holds a vec: a document the parse refuses for
-# a duplicate key is Err(JsonParseErr), and a refused allocation, reading or
+# a duplicate key or (1.11.5) a malformed member, an unterminated object or no
+# object at all is Err(JsonParseErr), and a refused allocation, reading or
 # parsing, Err(JsonIoErr) (1.11.3). Both were Ok(0), so a file a peer wrote came
 # back as a success whose first vec_len read address 0.
 fn bayan_json_parse_file_r(path): i64 {
@@ -6832,8 +6846,8 @@ fn bayan_json_parse_file_r(path): i64 {
     if (src == 0) { return Err(JsonIoErr); }
     var pairs = bayan_json_parse(src);
     if (pairs == 0) {
-        if (streq(_json_err_msg, "duplicate key") == 1) { return Err(JsonParseErr); }
-        return Err(JsonIoErr);
+        if (streq(_json_err_msg, "out of memory") == 1) { return Err(JsonIoErr); }
+        return Err(JsonParseErr);
     }
     return Ok(pairs);
 }
