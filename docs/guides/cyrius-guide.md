@@ -4893,7 +4893,15 @@ A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` writte
 integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
 A field typed with a `#derive`d enum is written as its variant's name, through the enum's own
 `E_to_json` (6.7.21; through 6.7.20 the field's address was passed, and every value was written
-`null`); the decoders do not read it back. A `u64` field is not supported (the build fails naming
+`null`) — but today only an enum of ONE variant builds as a struct field: with two or more variants
+the derive's layout check refuses the build (`#assert failed: #derive: field offsets disagree with
+the struct layout`), since the derive sizes the field as the enum's member table (8 bytes a variant)
+where the struct holds the 8-byte value. Neither decoder reads such a field back: the scanner leaves
+it 0, and the pairs form calls an `E_from_json` no derive writes (`warning: undefined function
+'E_from_json'`; a program that calls `T_from_json` is refused). Whether it decodes, and so builds at
+any number of variants, is the 6.7.21 derive review's open question. A `Vec<E>` of a derived enum, of
+any number of variants, is written by name (a value that is no variant `null`) and decodes to an
+empty vec in both decoders. A `u64` field is not supported (the build fails naming
 `u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
 undefined `u8_to_json` / `cstring_to_json` / …):
 

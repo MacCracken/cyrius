@@ -93,6 +93,14 @@ fn One_from_json(pairs): i64 { var r = alloc(8); store64(r, 0); return r; }
 #derive(Serialize)
 struct WE { a: i64; e: One; b: i64; }
 
+# A `Vec` of a derived enum of TWO variants (6.7.21, the derive review): a struct FIELD typed with it is refused by the
+# derive's layout check (the guide; diagnostics/derive_layout_backstop.sh H), a `Vec` of it is not: written by name,
+# decoded to an empty vec (the element loop takes objects only).
+#derive(Serialize)
+enum Two { TA = 3; TB = 7; }
+#derive(Serialize)
+struct WV { a: i64; es: Vec<Two>; b: i64; }
+
 # A field typed with an ACCESSORS-ONLY struct: `#derive(accessors)` registers the struct but emits no
 # `T_from_json_str`, so the scanner skips the field whole (it built through 6.7.10). Hand-written pairs codecs,
 # as Plain has.
@@ -216,6 +224,34 @@ fn rows_plain(): i64 {
     return 0;
 }
 
+# 6.7.21 (the derive review): a `Vec<Two>` is written by its variants' names (a value that is no variant `null`) by
+# both writers, and both decoders read an empty vec for it, the scalars around it kept.
+fn rows_vec_enum(): i64 {
+    var v: WV;
+    v.a = 1; v.b = 4; v.es = vec_new();
+    vec_push(v.es, TA); vec_push(v.es, TB); vec_push(v.es, 9);
+    var sb = str_builder_new();
+    WV_to_json(&v, sb);
+    assert_eq(str_eq_cstr(str_builder_build(sb), "{\"a\":1,\"es\":[\"TA\",\"TB\",null],\"b\":4}"), 1,
+      "a Vec of a two-variant derived enum is written by name");
+    var sa = str_builder_new();
+    assert_eq(WV_to_json_a(default_alloc(), &v, sa), 0, "... the _a writer answers 0");
+    assert_eq(str_eq_cstr(str_builder_build(sa), "{\"a\":1,\"es\":[\"TA\",\"TB\",null],\"b\":4}"), 1,
+      "... and writes the same bytes");
+    var d = "{\"a\":1,\"es\":[\"TA\",\"TB\"],\"b\":4}";
+    var q = WV_from_json_str(d);
+    assert(q != 0, "a Vec of a derived enum: the scanner decodes the struct");
+    if (q != 0) {
+        assert_eq(vec_len(load64(q + 8)) * 1000 + load64(q) * 10 + load64(q + 16), 14, "... es empty, a 1, b 4");
+    }
+    var w = WV_from_json(bayan_json_parse(str_from(d)));
+    assert(w != 0, "a Vec of a derived enum: the pairs form decodes the struct");
+    if (w != 0) {
+        assert_eq(vec_len(load64(w + 8)) * 1000 + load64(w) * 10 + load64(w + 16), 14, "... es empty, a 1, b 4");
+    }
+    return 0;
+}
+
 fn main(): i64 {
     rows_filed();
     rows_positions();
@@ -223,6 +259,7 @@ fn main(): i64 {
     rows_unknown();
     rows_null();
     rows_plain();
+    rows_vec_enum();
     return 0;
 }
 var m = main();
