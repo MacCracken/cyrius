@@ -1054,7 +1054,8 @@ fn _poison_grow_top(u, old_req, new_req): i64 {
     return 1;
 }
 
-# 1 when [blk, blk + ot) ends at the bump pointer, inside the heap's current chunk / reserve.
+# 1 when [blk, blk + ot) ends at the bump pointer, inside the heap's current chunk / reserve —
+# on macOS / Windows the current spill chunk past the reserve too (CHANGELOG [6.7.21]).
 fn _poison_is_top(blk, ot): i64 {
     var top = 0;
     _alloc_lock_acquire();
@@ -1063,6 +1064,12 @@ fn _poison_is_top(blk, ot): i64 {
             if (blk + ot == _heap_ptr) { top = 1; }
         }
     }
+    #ifdef CYRIUS_TARGET_MACOS
+    if (_alloc_top_region(blk, ot) == 2) { top = 1; }
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (_alloc_top_region(blk, ot) == 2) { top = 1; }
+    #endif
     _alloc_lock_release();
     return top;
 }

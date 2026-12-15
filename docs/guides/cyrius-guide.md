@@ -7398,8 +7398,8 @@ untrue.
 `cyrius fuzz --poison` builds every harness with `#define CYRIUS_POISON`, which turns the stdlib
 allocators into poisoning ones (6.6.18, P6):
 
-- **What is covered.** `alloc()` (the bump heap and the `big` own-mapping path, on Linux, macOS and
-  Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
+- **What is covered.** `alloc()` (the bump heap, its chunks and the `big` own-mapping path, on
+  Linux, macOS and Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
   `poison_allocator_over(inner)`. Each block gets a 32-byte LEADING and a trailing redzone filled
   with the poison byte (0xA5 by default; `poison_fill_set(b)` takes 1..255), sits on a live list,
   and is filled and quarantined when freed — never reused. agnos and cx `alloc()` are not
@@ -10235,6 +10235,17 @@ agnos host**. That leg is named as not run; it is not counted as coverage.
 **arenas**, an **allocator vtable** so a library can take its memory source as a parameter, and
 **allocation scopes** that route `alloc()` itself to an Allocator for a library that takes none.
 
+**How the bump heap grows.** Every target bumps a first region, then chunks past it, and
+`alloc_used()` counts every block wherever it lands. Linux maps 256 MB chunks (16 MB on a board
+that refuses one) and agnos 2 MB ones, the bump pointer moving into each new chunk (a request larger
+than the grain gets a chunk rounded up to it). macOS and Windows bump a fixed reserve first (256 MB /
+16 MB) and, past it, spill chunks of a grain (256 MB / 16 MB): a request goes to the reserve while it
+fits, else to the current spill chunk, else to a fresh one; a request larger than a grain gets a
+mapping of its own and the current chunk stays (6.7.21 — until then every request past the reserve
+took its own VirtualAlloc / mmap, 24 bytes too, and `alloc_used()` stopped at the reserve's size).
+cx grows its one region, the guest break. `alloc_reset()` rewinds the first region and drops the
+chunks past it; a later spill maps a fresh, zeroed one.
+
 ### `alloc_reset()` invalidates everything
 
 ```
@@ -10328,25 +10339,25 @@ accessors — the hot path simply stopped calling them.
 
 `realloc_via` on the bump heap (`default_alloc()`, `bump_allocator()`) **grows the top block in
 place** (6.7.19): when the block is the newest allocation (its end is the bump pointer) and the
-current chunk has room (macOS / Windows: the reserve; cx: the guest break, which moves), the same
-pointer comes back with its bytes kept, and every byte past `old_size` reads 0, as a fresh
-block's would. Anything else still allocates a new block and copies `min(old_size, new_size)`
-bytes, and the old block stays until `alloc_reset()` (the bump heap cannot free): a block that is
-not the top, a shrink or same-size call, a growth past the chunk's end, and any call inside an
-`alloc_push` scope (the block moves into the scope, as before). So a buffer that doubles with
-nothing allocated in between costs its final size, not every size it passed through —
-`file_read_whole*` grows a pipe's buffer this way on the bump heap (through any other Allocator,
-`file_read_whole_a` allocates the larger buffer, copies, and hands the old one to `free_via`, so
-a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
-counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
-end; a block whose redzone was already written is copied instead, so the report keeps its
-evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved away from —
-the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test allocator's until
-its own — and `poison_allocator()` follows the same contract: the outgrown block stays listed live,
-so a write through the old pointer is not a poison report. `fl_allocator()` (`lib/freelist.cyr`,
-6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block,
-so — as over any freeing Allocator of your own — never use the old pointer after a moving
-realloc.
+current chunk has room (macOS / Windows: the reserve, or the spill chunk past it; cx: the guest
+break, which moves), the same pointer comes back with its bytes kept, and every byte past
+`old_size` reads 0, as a fresh block's would. Anything else still allocates a new block and copies
+`min(old_size, new_size)` bytes, and the old block stays until `alloc_reset()` (the bump heap
+cannot free): a block that is not the top, a shrink or same-size call, a growth past the chunk's
+end, and any call inside an `alloc_push` scope (the block moves into the scope, as before). So a
+buffer that doubles with nothing allocated in between costs its final size, not every size it
+passed through — `file_read_whole*` grows a pipe's buffer this way on the bump heap (through any
+other Allocator, `file_read_whole_a` allocates the larger buffer, copies, and hands the old one to
+`free_via`, so a stub realloc is never called and a poison allocator quarantines what it outgrew).
+`alloc_used()` counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone
+moves to its new end; a block whose redzone was already written is copied instead, so the report
+keeps its evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved
+away from — the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test
+allocator's until its own — and `poison_allocator()` follows the same contract: the outgrown block
+stays listed live, so a write through the old pointer is not a poison report. `fl_allocator()`
+(`lib/freelist.cyr`, 6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy +
+`fl_free` of the old block, so — as over any freeing Allocator of your own — never use the old
+pointer after a moving realloc.
 
 A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
 with nothing allocated in between keeps its final buffer only — it kept twice that), through any

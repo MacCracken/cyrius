@@ -10,18 +10,21 @@
 # --poison` reaches a harness; it switches the mode on for this whole program.
 #
 # ⭐ IN crossos/ DELIBERATELY: the macOS and Windows alloc() bodies are separate files with
-# two return paths each (the bump heap and the `big` mapping) and they only run on real
-# hardware — the release gate's cross-OS leg executes this directory and nothing else.
+# three places a block lands (the reserve, a spill chunk past it since 6.7.21, and a `big`
+# request's own mapping) and they only run on real hardware — the release gate's cross-OS leg
+# executes this directory.
 # The test traps nothing (poison_trap_set(0)) and restores every byte it clobbers, so the
 # assert_summary() sweep finds a clean heap.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 
-# 6.6.18 review — macOS / Windows only: alloc() picks the bump reserve or its own `big`
-# mapping by whether the request FITS, and alloc_used() counts only the reserve. The redzones
-# fill the reserve sooner, so the poisoned build must still count exactly the requests the
-# non-poison build would have fit (a shadow counter), or alloc_used() under --poison drifts.
+# macOS / Windows only: alloc() bumps a fixed reserve first and spill chunks past it (6.7.21), and
+# alloc_used() counts a request wherever it lands. The redzones fill the reserve sooner, so a block
+# the non-poison build would put in the reserve can land past it here; it must still count its
+# request, or alloc_used() under --poison drifts. (6.6.18 – 6.7.20 counted only what the non-poison
+# reserve held — a request past it took a mapping of its own, uncounted — and replayed that split
+# with a shadow counter.) CHANGELOG [6.7.21]
 #ifdef CYRIUS_TARGET_MACOS
 fn _reserve_fit_check(): i64 { return _reserve_fit_body(); }
 #endif
@@ -30,20 +33,28 @@ fn _reserve_fit_check(): i64 { return _reserve_fit_body(); }
 #endif
 
 fn _reserve_fit_body(): i64 {
-    test_group("macOS / Windows: the reserve-fit split is the non-poison one");
-    var rem = (_heap_end - _heap_base) - alloc_used();    # non-poison room left in the reserve
+    test_group("macOS / Windows: past the reserve every request counts, as without poison");
     var u0 = alloc_used();
-    var f = alloc(rem - 64);
-    assert_nonnull(f, "a filler that fits the non-poison reserve");
-    assert_eq(alloc_used() - u0, rem - 64, "it is counted, though its poisoned size cannot fit the reserve");
-    assert_eq(load8(f + rem - 64), poison_fill(), "and it is armed");
+    var left = _poison_bump_total(8) + 8;      # room for a poisoned alloc(8), not for an alloc(24)
+    var rq = (_heap_end - _heap_ptr) - _POISON_HDR - _POISON_RZ - _POISON_RZ - left;
+    var f = alloc(rq);
+    assert_nonnull(f, "a filler that leaves the reserve `left` bytes, its redzones included");
+    assert_eq(alloc_used() - u0, rq, "it counts its request");
     u0 = alloc_used();
-    alloc(64);
-    assert_eq(alloc_used() - u0, 64, "the reserve's last 64 bytes still count");
+    var a = alloc(24);                         # 24 + the header and both redzones: past `left`
+    var b = alloc(24);
+    assert_nonnull(a, "a request whose redzones do not fit the reserve's last bytes");
+    assert(a < _heap_base || a >= _heap_end, "it lands past the reserve");
+    assert_eq(b - a, _poison_bump_total(24), "the next one beside it, in the same spill chunk");
+    assert_eq(alloc_used() - u0, 48, "both count, as without poison (until 6.7.21 neither did)");
+    assert_eq(load8(a + 24), poison_fill(), "past the reserve a block is armed");
+    store8(a + 24, 0x41);
+    assert_eq(poison_sweep(), 1, "and an overwrite past it is seen");
+    store8(a + 24, poison_fill());
     u0 = alloc_used();
-    var over = alloc(8);
-    assert_nonnull(over, "a request past the reserve is served by its own mapping");
-    assert_eq(alloc_used() - u0, 0, "and, as without poison, not counted");
+    var c = alloc(8);
+    assert_eq(alloc_used() - u0, 8, "the reserve's last bytes still take a request that fits them");
+    assert(c >= _heap_base && c < _heap_end, "and it lands in the reserve, which is tried first");
     return 0;
 }
 
