@@ -369,7 +369,7 @@ else
     check "W9 --target=cx reaches its own arm (dry-run: emit-cx)" "0 1" "$rc $(grep -c '^dry-run: emit-cx hello.cyr' "$T/w.out")"
     rc=$(wrun build --dry-run --target=js hello.cyr out.js)
     check "W10 --target=js reaches its own arm (dry-run: emit-js)" "0 1" "$rc $(grep -c '^dry-run: emit-js hello.cyr' "$T/w.out")"
-    # 6.7.12 (D5): `--pie` built the same image as a plain build at rc 0 (cycc.exe reads no CYRIUS_PIE)
+    # 6.7.12 (D5): `--pie` built the same image as a plain build at rc 0 (cycc.exe then read no CYRIUS_PIE)
     rc=$(wrun build --pie hello.cyr pie.exe)
     check "W11 build --pie: rc 1, the named error, no output, nothing compiled" "1 1 none 0" \
         "$rc $(grep -cxF "$PIEFULL" "$T/w.err" || :) $(magic "$T/w/proj/pie.exe") $(grep -c 'compile' "$T/w.out")"
