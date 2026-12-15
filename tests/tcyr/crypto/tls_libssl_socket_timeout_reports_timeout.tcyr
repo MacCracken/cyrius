@@ -1,0 +1,480 @@
+# tls_libssl_socket_timeout_reports_timeout.tcyr — 6.7.21 (a22): on the LIBSSL backend a handshake,
+# tls_read or tls_write that the SOCKET's own timeout ended (SO_RCVTIMEO / SO_SNDTIMEO, set with
+# sock_set_recv_timeout / sock_set_send_timeout) answers TLS_ERR_TIMEOUT (-22), as 6.7.21's a10 made
+# the native backend answer (tests/tcyr/crossos/tls_native_socket_timeout_reports_timeout.tcyr, the
+# T-rows these mirror); a dead or reset socket stays TLS_ERR_IO (-12), and a non-blocking socket's
+# would-block stays TLS_ERR_WOULD_BLOCK (the agent's default a22, 2026-12-14).
+#
+# ⛔ WHY. OpenSSL reports a blocking socket's expired timeout as a would-block: recv / send answer
+# -1 with errno EAGAIN, which OpenSSL's socket BIO retries (BIO_sock_non_fatal_error), so
+# SSL_get_error says WANT_READ / WANT_WRITE. _tls_ssl_io_ret mapped that to TLS_ERR_WOULD_BLOCK, so
+# with no ctx deadline (measured, 6.7.21 slot open, x86_64 Linux, OpenSSL 3):
+#   - a client handshake to a server that never answers, SO_RCVTIMEO 200 ms: tls_connect_complete 0
+#     after ~202 ms, and the recorded code TLS_ERR_HANDSHAKE_FAILED (_tls_libssl_complete_fail turns
+#     a would-block into that) — no word of a timeout;
+#   - tls_read / tls_write: TLS_ERR_WOULD_BLOCK — "call again" — on a BLOCKING socket, which the
+#     contract says only a non-blocking one answers, and which leaves the connection open for a
+#     retry the native backend refuses.
+# Now _tls_ssl_nodl_ret asks the socket (_tls_ssl_sock_timed_out): BLOCKING (F_GETFL, no
+# O_NONBLOCK), the timeout armed for the direction libssl waited in (WANT_READ: SO_RCVTIMEO,
+# WANT_WRITE: SO_SNDTIMEO), and libc's errno EAGAIN straight after the call (an EINTR — a signal —
+# is a would-block to OpenSSL too, and stays one). Then the answer is TLS_ERR_TIMEOUT, kept on the
+# shim like every terminal code: a later tls_read returns it, tls_write TLS_ERR_PROTOCOL.
+#
+# THE ROWS
+#   C   the classifier on a real socket, no libssl needed (x86_64 Linux): the timeout only with the
+#       socket blocking, that direction's timeout armed and errno EAGAIN — WANT_READ under
+#       SO_RCVTIMEO, WANT_WRITE under SO_SNDTIMEO; never for EINTR, errno 0, SSL_ERROR_SYSCALL, a
+#       non-blocking socket, a timeout set back to 0, or a closed fd. Elsewhere (no libssl backend)
+#       it answers 0.
+#   L1  a libssl client handshake to a listener that never accepts or answers, SO_RCVTIMEO 200 ms:
+#       tls_connect_complete 0 after the timeout (>= 150 ms), recorded TLS_ERR_TIMEOUT (was
+#       TLS_ERR_HANDSHAKE_FAILED); tls_write then TLS_ERR_PROTOCOL
+#   L2  a libssl SERVER handshake whose client never sends its ClientHello, SO_RCVTIMEO 200 ms:
+#       tls_accept_complete 0 after the timeout, recorded TLS_ERR_TIMEOUT
+#   L3  tls_read on an established connection whose server never writes, SO_RCVTIMEO 200 ms:
+#       TLS_ERR_TIMEOUT after the timeout (was TLS_ERR_WOULD_BLOCK); a second tls_read the same at
+#       once, without touching the socket (sticky); tls_write TLS_ERR_PROTOCOL
+#   L4  a 64 KiB tls_write on an established connection into a full send path (the server never
+#       reads), SO_SNDTIMEO 200 ms: TLS_ERR_TIMEOUT after the timeout (was TLS_ERR_WOULD_BLOCK)
+#   L5  a NON-BLOCKING client socket (SO_RCVTIMEO armed too): tls_connect_complete 0 at once,
+#       recorded TLS_ERR_HANDSHAKE_FAILED — a would-block is no timeout (6.6.16's contract)
+#   L6  a peer that reset the connection (a raw byte drew its RST), 2 s socket timeouts: the
+#       handshake ends at once, recorded TLS_ERR_IO — a dead socket is no timeout
+#   L7  a peer that closed (a FIN, no RST drawn yet), 2 s socket timeouts: at once, TLS_ERR_IO
+# libssl is a Linux x86_64 fdlopen bridge: L1 – L7 are a named SKIP elsewhere, and without
+# libssl.so.3 or the dlopen helper (check.sh's tcyr phase stages one: check_tcyr_home_has_helper.sh).
+# The tls_read row of tls_libssl_read_errors.tcyr (a non-blocking socket with a 10 s SO_RCVTIMEO:
+# TLS_ERR_WOULD_BLOCK) is the established-connection twin of L5.
+#
+# MEASURED BEFORE (the 6.7.21 slot-open lib, x86_64 Linux, OpenSSL 3): L1 – L4 RED — the two
+# handshakes record TLS_ERR_HANDSHAKE_FAILED, tls_read / tls_write answer TLS_ERR_WOULD_BLOCK; the
+# C rows do not compile (no classifier). MEASURED AFTER: every row green.
+# CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/tls.cyr"
+
+#ifdef CYRIUS_TARGET_AGNOS
+var _agnos_skip = "  SKIP (agnos): libssl is a Linux fdlopen bridge, and these are loopback + fork rows\n";
+sys_write(1, _agnos_skip, strlen(_agnos_skip));
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+
+var _st_port = 0;              # the port of the last listener _st_listen made
+
+# "<a><b>" in a fresh arena string.
+fn _st_cat(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var p = alloc(la + lb + 1);
+    memcpy(p, a, la);
+    memcpy(p + la, b, lb);
+    store8(p + la + lb, 0);
+    return p;
+}
+
+fn _st_ms_since(t0): i64 { return (clock_now_ns() - t0) / 1000000; }
+
+# The classifier group: a real socket's state, the SSL error and errno handed in.
+fn test_classifier(): i64 {
+    test_group("6.7.21 (a22) — libssl: a would-block is the socket's timeout only when the socket says so");
+    assert_eq(_tls_libc_errno(), 0,
+      "C before libssl loads, errno reads 0 (no __errno_location): nothing is classified");
+    var tt, fd = tcp_socket();
+    assert(is_err_result(tt) == 0, "C a fresh blocking TCP socket");
+    if (is_err_result(tt) == 1) { return 0; }
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 0, "C no SO_RCVTIMEO armed: WANT_READ + EAGAIN is no timeout");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 3, 11), 0, "C no SO_SNDTIMEO armed: WANT_WRITE + EAGAIN is no timeout");
+    assert_eq(sock_set_recv_timeout(fd, 0, 200000), 0, "C SO_RCVTIMEO 200 ms");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 1, "C SO_RCVTIMEO armed: WANT_READ + EAGAIN is the timeout");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 3, 11), 0, "C …WANT_WRITE + EAGAIN is not (SO_SNDTIMEO unarmed)");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 4), 0, "C …WANT_READ + EINTR (a signal) is no timeout");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 0), 0, "C …WANT_READ with errno 0 is no timeout");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 5, 11), 0, "C …SSL_ERROR_SYSCALL is never a would-block, so never this");
+    assert_eq(sock_set_send_timeout(fd, 0, 200000), 0, "C SO_SNDTIMEO 200 ms");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 3, 11), 1, "C SO_SNDTIMEO armed: WANT_WRITE + EAGAIN is the timeout");
+    var saved = sock_set_nonblocking(fd);
+    assert(saved >= 0, "C the socket made non-blocking, both timeouts still armed");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 0, "C a non-blocking socket's WANT_READ + EAGAIN is a would-block");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 3, 11), 0, "C …and its WANT_WRITE + EAGAIN too");
+    sock_clear_nonblocking(fd, saved);
+    assert_eq(sock_set_recv_timeout(fd, 0, 0), 0, "C SO_RCVTIMEO back to none");
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 0, "C …and WANT_READ + EAGAIN is no timeout again");
+    sock_close(fd);
+    assert_eq(_tls_ssl_sock_timed_out(fd, 3, 11), 0, "C a closed fd is never a timeout (its state cannot be read)");
+    #endif
+    #endif
+    #ifndef CYRIUS_ARCH_X86
+    sock_set_recv_timeout(fd, 0, 200000);
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 0, "C off x86_64 Linux (no libssl backend) the classifier answers 0");
+    sock_close(fd);
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_TARGET_LINUX
+    sock_set_recv_timeout(fd, 0, 200000);
+    assert_eq(_tls_ssl_sock_timed_out(fd, 2, 11), 0, "C off x86_64 Linux (no libssl backend) the classifier answers 0");
+    sock_close(fd);
+    #endif
+    #endif
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+var _st_cert = 0;              # DER, self-signed P-256, CN = SAN DNS = localhost (tls_libssl_read_errors')
+var _st_key = 0;               # PKCS#8 DER
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _st_bound_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A listener on 127.0.0.1 (port in _st_port): the fd, or -1.
+fn _st_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 4);
+    _st_port = _st_bound_port(lfd);
+    if (is_err_result(bt) == 1 || is_err_result(st) == 1 || _st_port <= 0) {
+        sock_close(lfd);
+        return 0 - 1;
+    }
+    return lfd;
+}
+
+# A client connected to the last listener (the kernel completes it from the backlog): the fd, or -1.
+fn _st_dial(): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0 - 1; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _st_port);
+    if (is_err_result(kt) == 1) {
+        sock_close(cfd);
+        return 0 - 1;
+    }
+    return cfd;
+}
+
+fn _st_noverify(hctx, handle): i64 {
+    tls_set_verify(handle, 0, 0);
+    return 0;
+}
+
+# A libssl client ctx on `cfd` (no verification: no row gets as far as judging a certificate, and
+# L3 / L4's server is self-signed), before its handshake is driven.
+fn _st_client(cfd): i64 {
+    return tls_connect_alloc(cfd, "localhost", &_st_noverify, 0);
+}
+
+# What a failed libssl ctx recorded: every later tls_read answers it without calling SSL.
+fn _st_recorded(c): i64 {
+    var b[16];
+    return tls_read(c, &b, 16);
+}
+
+# L1: a client handshake whose reply never comes.
+fn _st_client_hs_row(): i64 {
+    var lfd = _st_listen();
+    assert(lfd >= 0, "L1 a listener that never accepts");
+    if (lfd < 0) { return 0; }
+    var cfd = _st_dial();
+    assert(cfd >= 0, "L1 a client connected to it");
+    if (cfd >= 0) {
+        assert_eq(sock_set_recv_timeout(cfd, 0, 200000), 0, "L1 SO_RCVTIMEO 200 ms");
+        var c = _st_client(cfd);
+        assert(c != 0, "L1 a libssl client ctx");
+        if (c != 0) {
+            var t0 = clock_now_ns();
+            var rc = tls_connect_complete(c);
+            var ms = _st_ms_since(t0);
+            assert_eq(rc, 0, "L1 tls_connect_complete fails");
+            assert(ms >= 150 && ms < 5000, "L1 …after the socket's timeout, not at once");
+            assert_eq(_st_recorded(c), TLS_ERR_TIMEOUT,
+              "L1 …and records TLS_ERR_TIMEOUT (was TLS_ERR_HANDSHAKE_FAILED)");
+            assert_eq(tls_write(c, "x", 1), TLS_ERR_PROTOCOL, "L1 a write on the failed ctx: TLS_ERR_PROTOCOL");
+            tls_close(c);
+        }
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+# L2: a libssl server handshake whose client never sends its ClientHello.
+fn _st_server_hs_row(): i64 {
+    var lfd = _st_listen();
+    assert(lfd >= 0, "L2 a listener");
+    if (lfd < 0) { return 0; }
+    var cfd = _st_dial();
+    var at, afd = sock_accept(lfd);
+    assert(cfd >= 0 && is_err_result(at) == 0, "L2 a client that connects and never writes, accepted");
+    if (cfd >= 0 && is_err_result(at) == 0) {
+        assert_eq(sock_set_recv_timeout(afd, 0, 200000), 0, "L2 the server's SO_RCVTIMEO 200 ms");
+        var creds: i64[4];
+        creds[0] = _st_cert;
+        creds[1] = 406;
+        creds[2] = _st_key;
+        creds[3] = 138;
+        var s = tls_accept_alloc(afd, &creds, 0, 0);
+        assert(s != 0, "L2 a libssl server ctx");
+        if (s != 0) {
+            var t0 = clock_now_ns();
+            var rc = tls_accept_complete(s);
+            var ms = _st_ms_since(t0);
+            assert_eq(rc, 0, "L2 tls_accept_complete fails");
+            assert(ms >= 150 && ms < 5000, "L2 …after the socket's timeout, not at once");
+            assert_eq(_st_recorded(s), TLS_ERR_TIMEOUT,
+              "L2 …and records TLS_ERR_TIMEOUT (was TLS_ERR_HANDSHAKE_FAILED)");
+            tls_close(s);
+        }
+        sock_close(afd);
+    }
+    if (cfd >= 0) { sock_close(cfd); }
+    sock_close(lfd);
+    return 0;
+}
+
+# The forked native server for L3 / L4: accept on the listener, complete the handshake, then hold the
+# connection without reading or writing until the parent kills it. Exits with the step that failed.
+fn _st_serve(lfd): i64 {
+    var at, afd = sock_accept(lfd);
+    if (is_err_result(at) == 1) { return 2; }
+    var srv = tls_native_new_server(_st_cert, 406, _st_key, 138);
+    if (srv == 0) { return 3; }
+    if (tls_native_server_load_creds(srv) != TLS_OK) { return 4; }
+    if (tls_native_accept(srv, afd) != TLS_OK) { return 5; }
+    sleep_ms(20000);
+    return 0;
+}
+
+# An established libssl connection to a forked native server that never reads or writes after its
+# handshake. Stores [ctx, client fd, server pid] in `out`; 1 on success, else 0 (with the label).
+fn _st_established(name, out): i64 {
+    store64(out, 0);
+    store64(out + 8, 0 - 1);
+    store64(out + 16, 0);
+    var lfd = _st_listen();
+    assert(lfd >= 0, _st_cat(name, " a listener"));
+    if (lfd < 0) { return 0; }
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_st_serve(lfd)); }
+    store64(out + 16, pid);
+    var cfd = _st_dial();
+    sock_close(lfd);
+    assert(cfd >= 0, _st_cat(name, " a client connected to the forked server"));
+    if (cfd < 0) { return 0; }
+    store64(out + 8, cfd);
+    sock_set_recv_timeout(cfd, 5, 0);            # never wait for ever if the server fails
+    var c = tls_connect_with_ctx_hook(cfd, "localhost", &_st_noverify, 0);
+    assert(c != 0, _st_cat(name, " the libssl handshake completes"));
+    if (c == 0) { return 0; }
+    store64(out, c);
+    return 1;
+}
+
+fn _st_teardown(out): i64 {
+    if (load64(out) != 0) { tls_close(load64(out)); }
+    if (load64(out + 8) >= 0) { sock_close(load64(out + 8)); }
+    var pid = load64(out + 16);
+    if (pid > 0) {
+        sys_kill(pid, 9);
+        var st[8];
+        sys_waitpid(pid, &st, 0);
+    }
+    return 0;
+}
+
+# L3: tls_read on an established connection whose server never writes.
+fn _st_read_row(): i64 {
+    var e: i64[3];
+    if (_st_established("L3", &e) == 1) {
+        var c = e[0];
+        assert_eq(sock_set_recv_timeout(e[1], 0, 200000), 0, "L3 SO_RCVTIMEO 200 ms");
+        var b[64];
+        var t0 = clock_now_ns();
+        var r = tls_read(c, &b, 64);
+        var ms = _st_ms_since(t0);
+        assert_eq(r, TLS_ERR_TIMEOUT, "L3 tls_read ends TLS_ERR_TIMEOUT (was TLS_ERR_WOULD_BLOCK)");
+        assert(ms >= 150 && ms < 5000, "L3 …after the socket's timeout, not at once");
+        t0 = clock_now_ns();
+        r = tls_read(c, &b, 64);
+        ms = _st_ms_since(t0);
+        assert_eq(r, TLS_ERR_TIMEOUT, "L3 a second tls_read answers the recorded TLS_ERR_TIMEOUT…");
+        assert(ms < 100, "L3 …at once, without waiting on the socket again");
+        assert_eq(tls_write(c, "x", 1), TLS_ERR_PROTOCOL, "L3 a write on the failed ctx: TLS_ERR_PROTOCOL");
+    }
+    _st_teardown(&e);
+    return 0;
+}
+
+# Fill `fd`'s send path (its send buffer and the peer's receive buffer) until a non-blocking send
+# would block and still would 50 ms later — loopback moves queued bytes on after the first
+# would-block, so one pass is not full. `fd` is left blocking. Returns the bytes queued, or -1.
+fn _st_fill(fd): i64 {
+    var buf = alloc(65536);
+    memset(buf, 0x5A, 65536);
+    var saved = sock_set_nonblocking(fd);
+    if (saved < 0) { return 0 - 1; }
+    var total = 0;
+    var moved = 1;
+    while (moved > 0) {
+        moved = 0;
+        var go = 1;
+        while (go == 1) {
+            var st, sv = sock_send(fd, buf, 65536);
+            if (is_err_result(st) == 0 && sv > 0) { moved = moved + sv; } else { go = 0; }
+        }
+        total = total + moved;
+        sleep_ms(50);
+    }
+    sock_clear_nonblocking(fd, saved);
+    return total;
+}
+
+# L4: a 64 KiB tls_write into a full send path (the server never reads).
+fn _st_write_row(): i64 {
+    var e: i64[3];
+    if (_st_established("L4", &e) == 1) {
+        var c = e[0];
+        # Raw bytes after the handshake: the server never reads, so they only fill the path.
+        assert(_st_fill(e[1]) > 0, "L4 the client's send path filled");
+        assert_eq(sock_set_send_timeout(e[1], 0, 200000), 0, "L4 SO_SNDTIMEO 200 ms");
+        var big = alloc(65536);
+        memset(big, 0x41, 65536);
+        var t0 = clock_now_ns();
+        var r = tls_write(c, big, 65536);
+        var ms = _st_ms_since(t0);
+        assert_eq(r, TLS_ERR_TIMEOUT, "L4 a 64 KiB tls_write ends TLS_ERR_TIMEOUT (was TLS_ERR_WOULD_BLOCK)");
+        assert(ms >= 150 && ms < 5000, "L4 …after the socket's timeout, not at once");
+        assert_eq(_st_recorded(c), TLS_ERR_TIMEOUT, "L4 …and the ctx keeps it: a later tls_read answers it");
+    }
+    _st_teardown(&e);
+    return 0;
+}
+
+# L5: a non-blocking client socket with nothing to read — its would-block is no timeout, even with
+# SO_RCVTIMEO armed.
+fn _st_nonblocking_row(): i64 {
+    var lfd = _st_listen();
+    assert(lfd >= 0, "L5 a listener that never accepts");
+    if (lfd < 0) { return 0; }
+    var cfd = _st_dial();
+    assert(cfd >= 0, "L5 a client connected to it");
+    if (cfd >= 0) {
+        assert_eq(sock_set_recv_timeout(cfd, 0, 200000), 0, "L5 SO_RCVTIMEO 200 ms");
+        assert(sock_set_nonblocking(cfd) >= 0, "L5 the client socket made non-blocking");
+        var c = _st_client(cfd);
+        assert(c != 0, "L5 a libssl client ctx");
+        if (c != 0) {
+            var t0 = clock_now_ns();
+            var rc = tls_connect_complete(c);
+            var ms = _st_ms_since(t0);
+            assert_eq(rc, 0, "L5 tls_connect_complete fails (a *_complete that would block)");
+            assert(ms < 100, "L5 …at once");
+            assert_eq(_st_recorded(c), TLS_ERR_HANDSHAKE_FAILED,
+              "L5 …recorded TLS_ERR_HANDSHAKE_FAILED, never TLS_ERR_TIMEOUT");
+            tls_close(c);
+        }
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+# L6 (`reset` 1) / L7 (0): a peer that closed the connection — and, for L6, whose RST a raw byte
+# drew — under a client with 2 s socket timeouts.
+fn _st_dead_row(reset, name): i64 {
+    var lfd = _st_listen();
+    assert(lfd >= 0, _st_cat(name, " a listener"));
+    if (lfd < 0) { return 0; }
+    var cfd = _st_dial();
+    var at, afd = sock_accept(lfd);
+    assert(cfd >= 0 && is_err_result(at) == 0, _st_cat(name, " a connected, accepted pair"));
+    if (cfd >= 0 && is_err_result(at) == 0) {
+        sock_close(afd);                             # the peer closes: a FIN
+        sleep_ms(50);
+        if (reset == 1) {
+            sock_send_all(cfd, "x", 1);              # a byte to a closed socket draws its RST
+            sleep_ms(100);
+        }
+        sock_set_recv_timeout(cfd, 2, 0);
+        sock_set_send_timeout(cfd, 2, 0);
+        var c = _st_client(cfd);
+        assert(c != 0, _st_cat(name, " a libssl client ctx"));
+        if (c != 0) {
+            var t0 = clock_now_ns();
+            var rc = tls_connect_complete(c);
+            var ms = _st_ms_since(t0);
+            assert_eq(rc, 0, _st_cat(name, " the handshake fails"));
+            assert(ms < 1500, _st_cat(name, " …at once, not after the 2 s socket timeout"));
+            assert_eq(_st_recorded(c), TLS_ERR_IO, _st_cat(name, " …recorded TLS_ERR_IO, never TLS_ERR_TIMEOUT"));
+            tls_close(c);
+        }
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+fn test_libssl_rows(): i64 {
+    test_group("6.7.21 (a22) — libssl: a socket timeout ends a handshake, a read or a write TLS_ERR_TIMEOUT");
+    assert(_fn_errno_location != 0, "libssl loaded: libc's __errno_location resolved (the classifier reads errno)");
+    _st_client_hs_row();
+    _st_server_hs_row();
+    _st_read_row();
+    _st_write_row();
+    test_group("6.7.21 (a22) — libssl: a would-block or a dead socket is no timeout");
+    _st_nonblocking_row();
+    _st_dead_row(1, "L6 (a reset peer)");
+    _st_dead_row(0, "L7 (a closed peer)");
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+test_classifier();
+var _st_ran = 0;
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+_st_cert = hex_decode(
+  "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+  "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+  "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+  "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+  "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+  "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+  "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+  "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+  "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+  812);
+_st_key = hex_decode(
+  "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+  "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+  "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+  276);
+tls_set_backend(TLS_BACKEND_LIBSSL);
+if (tls_available() == 1) {
+    test_libssl_rows();
+    _st_ran = 1;
+}
+#endif
+#endif
+if (_st_ran == 0) {
+    var _skip = "  SKIP: L1 – L7 — libssl.so.3 or the fdlopen helper ($HOME/.cyrius/dlopen-helper) is not available " +
+        "(libssl runs on Linux x86_64 only)\n";
+    sys_write(1, _skip, strlen(_skip));
+}
+#endif
+var r = assert_summary();
