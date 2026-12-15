@@ -954,10 +954,11 @@ fn _io_grows_in_place(a, own): i64 {
 # no size (a pipe, /proc) that doubles to its end costs its final capacity alone, not every
 # buffer it passed through (a pipe of 2^24 + 1 bytes took 67,104,880 bytes of heap, 4.0x; now
 # 33,554,440: the final capacity is under twice the file). That holds while the buffer fits the
-# heap's current chunk (Linux: the 256 MiB grain; the macOS / Windows reserve); a growth past its
-# end copies, as before (a 2^27 + 1 pipe: 402,653,200, was 536,866,952). Every other Allocator
-# gets alloc + copy + free_via (_io_grows_in_place). The caller's own { ptr, cap } buffer is
-# copied out of, never resized or freed. CHANGELOG [6.7.19]
+# heap's current chunk (Linux: the 256 MiB grain; macOS / Windows: the reserve, or the spill
+# chunk past it — CHANGELOG [6.7.21]); a growth past its end copies, as before (a 2^27 + 1 pipe:
+# 402,653,200, was 536,866,952). Every other Allocator gets alloc + copy + free_via
+# (_io_grows_in_place). The caller's own { ptr, cap } buffer is copied out of, never resized or
+# freed. CHANGELOG [6.7.19]
 fn _io_read_whole(a, rb, path, max): i64 {
     if (max < 0) { return 0 - 22; }                       # -EINVAL
     var fd = file_open(path, 0, 0);
