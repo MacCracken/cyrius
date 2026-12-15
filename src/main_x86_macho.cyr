@@ -167,6 +167,16 @@ PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 _x86_regalloc_knobs();
 PREPROCESS(S);
+# CYRIUS_KERNEL=1 (kernel mode) and CYRIUS_KERNEL_BASE=0x<hex> (its load base), read where src/main.cyr reads them:
+# so `CYRIUS_KERNEL=1` gets `CYRIUS_MACHO=1 CYRIUS_KERNEL=1 cycc`'s answer (and a `kernel;` source's) — the Mach-O
+# writer's refusal, rc 1, no output: "`kernel;` is not supported for x86_64 Mach-O output". This fork read neither and
+# wrote the plain userland Mach-O, rc 0 (6.7.21's a40). CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
+var _kbase_env = _read_env("CYRIUS_KERNEL_BASE");
+if (_kbase_env != 0) {
+    var _kb = _parse_hex_env(_kbase_env);
+    if (_kb != 0) { S64(S + 0x18FCE8, _kb); }
+}
 
 # Build file map from #@file markers (for file:line error messages)
 # v6.5.20: this call existed ONLY in main.cyr and main_win.cyr. The other five
@@ -211,6 +221,9 @@ if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 _TARGET_MACHO = 1;
 if (_env_var_is_0("CYRIUS_FRAMETRIM") == 1) { _FRAMETRIM_OK = 0; }
 if (_env_var_is_0("CYRIUS_RELOADELIM") == 1) { _RELOADELIM_OK = 0; }
+# CYRIUS_ELF64_KERNEL=1 (the kernel image's ELF class), before pass 1 as src/main.cyr reads it; it acts only in kernel
+# mode, which a Mach-O refuses (above). CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_ELF64_KERNEL") == 1) { _TARGET_ELF64_KERNEL = 1; }
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)

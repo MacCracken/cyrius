@@ -11598,6 +11598,15 @@ error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch
 ⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0
 (a bare-metal build also printed a `kernel: entry …` line for an ELF that was never written).
 
+The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (the x86_64 one
+`CYRIUS_ELF64_KERNEL` too) as their cross twins `CYRIUS_MACHO=1 cycc` and `CYRIUS_MACHO_ARM=1
+cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
+rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
+this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
+`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. Through 6.7.20 both ignored it and
+wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` act only in
+kernel mode: alone, they leave the Mach-O as it was.
+
 The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
 compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,
 code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at entry
@@ -12052,7 +12061,9 @@ Through 6.7.12 both Macs passed `CYRIUS_PIE=1` to a compiler that reads none and
 The x86_64 macOS compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO=1 cycc` does
 since 6.7.21 — rip-relative code in the same fixed-address image (no `MH_PIE`) — and so the other
 knobs that shape `cycc`'s code: `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, the `CYRIUS_REGALLOC_*`
-knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them).
+knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them). The arm64 macOS
+compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO_ARM=1 cycc_aarch64` does
+since 6.7.21 — the image is the plain build's, already position-independent.
 
 Non-PIE output is **byte-identical** across all corpus inputs — the feature
 is fully opt-in and inert when disabled (v6.1.5 vs v6.1.6 differential = zero
