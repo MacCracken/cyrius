@@ -382,7 +382,7 @@ var o: O = O { 0 };
 o.mk().p[0] = 5;
 syscall(60, 0);
 EOF2
-refused T6 "7:7: 'O.mk' $NS" "the filed repro: top-level \`o.mk().p[0] = 5;\`, one error"
+refused T6 "7:3: 'O.mk' $NS" "the filed repro: top-level \`o.mk().p[0] = 5;\`, one error"   # 6.7.21: at the call's name (it was the \`(\`, 7:7)
 TH='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
 struct H { n; p: *i64; }

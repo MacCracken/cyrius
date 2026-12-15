@@ -1563,17 +1563,39 @@ fn _async_mv_say(S, noff, cut, n): i64 {
 # 6.7.15: an undefined callee with a `.field` chain (`_call_undef`, parse/expr/postfix.cyr) moves it too.
 # CHANGELOG [6.7.15]
 # 6.7.15: the callee `noff` named as the source spells it — a method `Pt.dup`, not its fn `Pt_dup` (`_fn_src_name`).
+# ⛔ 6.7.21 — at the CALL, with its source line and caret (met in issues/2026-12-06-return-of-a-dyn-field-is-refused.md's
+# lane): it printed its head alone, at the cursor — inside the arguments (`G = mkb(3);` at the `3`) or past the `(`
+# — where the vector twin (`_svc_toplevel_err`) shows the line with the caret under the callee. `_rtsc_ti`.
 var _tsc_n = 0;
 fn _refuse_toplevel_struct_call(S, noff): i64 {
     if (_panic == 1) { return 0; }
+    var ti = _rtsc_ti(S);
     _ew("error:", 6);
-    _err_head(S);
+    _err_head_at(S, ti);
     _ew(": '", 3);
     PRSTR(S + 0xEC00000 + _fn_src_name(S, FINDFN(S, noff), noff));   # 6.7.15: a method `Pt.dup`, not `Pt_dup`
     _ew("' returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn\n", 103);
+    _err_excerpt_at(S, ti);
     _had_error = 1;
     _tsc_n = _tsc_n + 1;
     return 0;
+}
+# The call the cursor is in or just past: the innermost `(` at or before the cursor whose `)` is at or after the token
+# before it — its callee's name when a name precedes it (`mkb(`, `w.me(`), else the `(` itself (`g<P>(`); the cursor
+# when no `(` within 64 tokens qualifies. CHANGELOG [6.7.21]
+fn _rtsc_ti(S): i64 {
+    var c = GTI(S);
+    var k = c;
+    var lo = c - 64;
+    if (lo < 1) { lo = 1; }
+    while (k >= lo) {
+        if (TOKTYP(S, k) == 10) { if (_call_close(S, k) >= c - 1) {
+                if (TOKTYP(S, k - 1) == 2) { return k - 1; }
+                return k;
+            } }
+        k = k - 1;
+    }
+    return c;
 }
 # ERR_IDENT whose first name `noff` is the result of a call to fn `fi` (a struct-call record's `_sc_fi`; -1: a name as
 # written), printed as the source spells it (`_fn_src_name`: `Pt.dup`). Reported once per token and record — keyed on

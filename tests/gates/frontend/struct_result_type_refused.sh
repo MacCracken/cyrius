@@ -217,6 +217,7 @@
 #   M-SW2 `_sop_rchk` answering 0                       -> RED 13: SW4 SW5 SW9-SW16, SWX SW9 x3
 #   M-SW3 `_ssc_arg` answering 0                        -> RED 10: SW0-SW3 SW17-SW19, SWX SW0 x3
 #   M-SW4 `_ssc_ret` answering 0                        -> RED 6: SW6-SW8, SWX SW6 x3
+# SWG (6.7.21): the same slots in a generic's instance, x: T bound to a struct over 8 B (its block, after SWK4).
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -1866,11 +1867,57 @@ fn g(): i64 { var q = Q { 3, 4 }; return f(q); }'"$FTE" one
 refuse "SW18 a global into x: i64" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'fn g(): i64 { return take(GQ); }'"$FTE" one
 refuse "SW19 at top level: take(GQ)" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'var r0 = take(GQ);
 fn g(): i64 { return r0; }'"$FTE" one
+# SW20 (6.7.21, met beside D6) — a top-level call over 16 B into x: i64 refuses itself ("needs storage in a fn's frame");
+# D111's line followed it at the same token (two errors). One now: `_ssc_arg` runs only when the argument reported
+# nothing (`_bx_pcmpe_arg`). RED on ec63c2194 (2 error lines).
+refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
+var r0 = take(mk24());
+fn g(): i64 { return r0; }'"$FTE" one
 accept "SWK1 an untyped parameter and fncall1 take the word" "$WQ"'fn g(): i64 { var q = Q { 333, 444 }; return tu(q) - 333 + fncall1(&tu, q) - 333 + tu(mkp()) - 330; }'"$FTE" 3 'syscall(60, 3);'
 accept "SWK2 an operand after an integer one, a unary - / !" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; var s = 1 + q; var n = -q; var z = !q; return s * 10 + n + 3 + z; }'"$FTE" 40 'syscall(60, 40);'
 accept "SWK3 8 B, a handle, a field of the value keep their word" "$WQ"'fn g(): i64 { var s = S8 { 5 }; var h: Q = alloc(16); h.a = 1; var q = Q { 3, 4 }; var b: i64[8]; b[s] = 1; if (s) { if (h) { return take(s) + take(q.a) + b[5] + (h != 0); } } return 0; }'"$FTE" 10 'syscall(60, 10);'
 accept "SWK4 q + r dispatches, a fn with no declared return forwards its pair" "$WQ"'fn fw() { return mkp(); }
 fn g(): i64 { var q = Q { 3, 4 }; var r = q + q; var a, b = fw(); return r.b - 400 + b - 444 + a - 333; }'"$FTE" 44 'syscall(60, 44);'
+
+# SWG (6.7.21, met in issues/2026-11-08-small-struct-result-payload-read-as-address.md) — THE SAME SLOTS IN A GENERIC'S
+# INSTANCE. A name typed by a type parameter the instance binds to a struct over 8 B (`x: T`, `var y: T = x;` at T = Q
+# or Q3) is that struct, as the non-generic fn's `x: Q` is: `_ssv_scal` read T's "bound" code (`_tn_resolve_at`, class
+# 4) as a scalar annotation and stood the refusal down, and `_ssc_ret` skipped the return of EVERY generic fn, not only
+# a `: T` one — so each SWG row compiled and used x's first word (exit 3, the row's `q.a`). At T = S8 (8 B) or i64, a
+# field of x, a `*T` and a `: T` return keep their meaning (SWGK1-SWGK3). SWGX SWG1 on aarch64 / cx / PE.
+# (a scratch copy of the tree with the one change, its 2-stage cycc, this gate run from it with CYCC=:)
+#   M-SWG1 CYCC= the tree before it (59adf8f8d)          -> RED 12: SWG1-SWG11, SWGX SWG1 [pe] (aarch64 / cx build from
+#                                                         the tree)
+#   M-SWG2 `_ssv_scal` without its type-parameter line   -> RED 13: SWG1-SWG7 SWG9-SWG11, SWGX SWG1 x3
+#   M-SWG3 `_ssc_rtp` answering 1 in every generic       -> RED 2: SWG7 SWG8
+WG="$WQ"'fn gt<T>(x: T): i64 { return take(x); }
+fn gi<T>(x: T): T { return x; }
+'
+refuse "SWG1 take(x), x: T at T = Q" "$SWP - 'x' is the struct 'Q', passed to parameter 'x' of 'take'" "$WG"'fn g(): i64 { var q = Q { 3, 4 }; return gt(q); }'"$FTE" one
+refuse "SWG2 take(x) at an explicit T = Q3" "$SWP - 'x' is the struct 'Q3', passed to parameter 'x' of 'take'" "$WG"'fn g(): i64 { var q: Q3; q.a = 3; return gt<Q3>(q); }'"$FTE" one
+refuse "SWG3 var y: T = x; take(y)" "$SWP - 'y' is the struct 'Q', passed to parameter 'x' of 'take'" "$WG"'fn gy<T>(x: T): i64 { var y: T = x; return take(y); }
+fn g(): i64 { var q = Q { 3, 4 }; return gy(q); }'"$FTE" one
+refuse "SWG4 z = x; z: i64" "cannot assign 'z: i64' from 'x', $SVW - declare 'z: Q' or bind a field" "$WG"'fn ga<T>(x: T): i64 { var z: i64 = 0; z = x; return z; }
+fn g(): i64 { var q = Q { 3, 4 }; return ga(q); }'"$FTE" one
+refuse "SWG5 var z: i64 = x;" "cannot initialise 'z: i64' from 'x', $SVW" "$WG"'fn gd<T>(x: T): i64 { var z: i64 = x; return z; }
+fn g(): i64 { var q = Q { 3, 4 }; return gd(q); }'"$FTE" one
+refuse "SWG6 if (x)" "$SWU - 'x' is the struct 'Q'" "$WG"'fn gc<T>(x: T): i64 { if (x) { return 3; } return 0; }
+fn g(): i64 { var q = Q { 3, 4 }; return gc(q); }'"$FTE" one
+refuse "SWG7 return x; from a generic : i64" "$SWR - 'x' is the struct 'Q'" "$WG"'fn gr<T>(x: T): i64 { return x; }
+fn g(): i64 { var q = Q { 3, 4 }; return gr(q); }'"$FTE" one
+refuse "SWG8 return mkp(); from a generic : i64" "$SWR - 'mkp' returns the struct 'Q'" "$WG"'fn gm<T>(x: T): i64 { return mkp(); }
+fn g(): i64 { return gm(5); }'"$FTE" one
+refuse "SWG9 x == y, both T" "$SWU - 'x' is the struct 'Q'" "$WG"'fn ge<T>(x: T, y: T): i64 { if (x == y) { return 3; } return 0; }
+fn g(): i64 { var q = Q { 3, 4 }; return ge(q, q); }'"$FTE" one
+refuse "SWG10 syscall(60, x)" "$SWP - 'x' is the struct 'Q', passed to 'syscall'" "$WG"'fn gs<T>(x: T): i64 { return syscall(60, x); }
+fn g(): i64 { var q = Q { 3, 4 }; return gs(q); }'"$FTE" one
+refuse "SWG11 b[0] = x; an element" "cannot assign 'b\[0\]: i64' from 'x', $SVW" "$WG"'fn gb<T>(x: T): i64 { var b: i64[2]; b[0] = x; return b[0]; }
+fn g(): i64 { var q = Q { 3, 4 }; return gb(q); }'"$FTE" one
+accept "SWGK1 at T = S8 and i64 the word" "$WG"'fn g(): i64 { var s = S8 { 5 }; return gt(s) + gt(2); }'"$FTE" 7 'syscall(60, 7);'
+accept "SWGK2 a : T return at T = Q copies" "$WG"'fn g(): i64 { var q = Q { 3, 4 }; var r: Q = gi(q); return r.a * 10 + r.b; }'"$FTE" 34 'syscall(60, 34);'
+accept "SWGK3 a field of x, a *T keep their word" "$WG"'fn gf<T>(x: T): i64 { return take(x.a); }
+fn gp<T>(p: *T): i64 { if (take(p) != 0) { return 1; } return 0; }
+fn g(): i64 { var q = Q { 3, 4 }; return gf(q) * 10 + gp(&q); }'"$FTE" 31 'syscall(60, 31);'
 
 # TV (6.7.16, the user's D102, 2026-10-20; issues/archived/2026-10-20-generic-untyped-local-from-type-parameter-value-refused.md)
 # — AN UNTYPED `var y = x;` HOLDING A VALUE OF T TAKES T'S TYPE IN EACH INSTANCE. The stub scan saw no T-typed name in y,
@@ -2431,6 +2478,7 @@ fn g(): i64 { var z = 1; return gc(&z); }'"$FTE" one
     refuse_at "SWX [$1] SW0" "4:54: a struct value cannot be passed to an integer parameter - 'q' is the struct 'Q', passed to parameter 'x' of 'take'" "$SW0S"
     refuse "SWX [$1] SW6" "$SWR - 'q' is the struct 'Q'" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; return q; }'"$FTE" one
     refuse "SWX [$1] SW9" "$SWU - 'q' is the struct 'Q'" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; if (q) { return 1; } return 0; }'"$FTE" one
+    refuse "SWGX [$1] SWG1" "$SWP - 'x' is the struct 'Q', passed to parameter 'x' of 'take'" "$WG"'fn g(): i64 { var q = Q { 3, 4 }; return gt(q); }'"$FTE" one
     refuse "FEX [$1] FE1" "cannot assign 'pw\.n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; var pw: *W = &w; pw.n = mkp(); return w.n; }'"$FTE" one
     refuse "FEX [$1] FE15b" "cannot assign 'b\[1\]: u8' from 'mkp'" "$FQ"'fn g(): i64 { var b: u8[4]; b[1] = mkp(); return b[1]; }'"$FTE" one
     refuse "FEX [$1] FE17" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { mkp(), 0 }; return w.n; }'"$FTE" one
@@ -2450,10 +2498,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 735 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 735"; exit 1
+if [ $((nrefuse + naccept)) -lt 753 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 753"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

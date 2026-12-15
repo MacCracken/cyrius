@@ -2437,6 +2437,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
     var fsrc = GTI(S);   # 6.7.7: the source's first token (where a tuple field's refusal points)
+    var fen = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
     var fsc = _fsc_src(S, ft, lfn, term);   # 6.7.5: `term` — a for step's source ends at `)`
     if (fsc == 1) {
         _fsc_copy(S, idx, sid, off, STRUCTSZ(S, ft - 1));
@@ -2451,7 +2452,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
             _dsr_fld(S, fst_ti, fst_ti - 1, lfd);   # 6.7.17 (D16): a struct result over 8 B into a scalar field
         }
     }
-    _tup_fst_chk(S, ft, lfn, fsrc);   # 6.7.7 (R12): a value in rax is never a tuple
+    if (_err_n + _tsc_n == fen) { _tup_fst_chk(S, ft, lfn, fsrc); }   # 6.7.7 (R12): never a tuple; 6.7.21: once
     var fst_sz = FIELDSZ(S, ft);
     if (fst_sz == 0) { return _fst_end(S, term); }   # 6.7.13: a zero-size struct field stores no byte
     if (_fst_odd_sz(fst_sz) == 1) {

@@ -1,0 +1,320 @@
+# dyn_field_return.tcyr — 6.7.21: `return p.o;` of a dyn field, and `return G;` of a dyn global, in a fn declared
+# `: dyn Tr` COPY the dyn, as the guide's source table says ("another dyn of the same trait — a name, a field, a call
+# returning one — a copy") and as `var t: dyn Tr = p.o;` already did. Through 6.7.20 both were refused, "dyn Tr 'o'
+# (a field) used as a value" / "dyn Tr 'G' used as a value" (issues/2026-12-06-return-of-a-dyn-field-is-refused.md):
+# the return's pair arms took only a bare local or a call. The pair return runs on every ABI — rax:rdx (SysV and
+# Win64), x0:x1 (aarch64 ELF and Mach-O), cx's two registers — so every row runs on every host.
+#
+#   §repro    the filed program (its main's body as a fn): `get_field` beside `get_local`, 7 + 7
+#   §bases    the field read through every base a chain starts at: a pointer-mode handle, an inline local, a by-value
+#             parameter (address-passed, 24 B), a `*H` parameter, a `*H` local, a `*H` global, a pointer-mode handle
+#             global, an inline global; a field at a non-zero offset of each
+#   §chains   `w.h.o` through an inline field (a `*W`, an inline local W), `w.hp.o` through a `*H` field, three
+#             levels (`x.w.h.o`)
+#   §forms    parenthesised `return (p.o);` and `return ((p.o));`; a method returning `self.o` (an untyped self, a
+#             `self: *H`); a non-tail return beside a later one; a return in a fn with a `defer` (the pair survives
+#             the `defer` body); the result called at once (`get_field(h).v()`)
+#   §globals  `return G;` of a dyn global (a zone global and one after the first statement), parenthesised too
+#   §copy     the returned dyn is a COPY of the field's two words: after the field is overwritten with another type's
+#             dyn, the returned one still dispatches to the first (its data word and its vtable both kept)
+#   §heads    (met with the issue) a dyn field read through any HEAD is a source as through a name — `mkh(3).o` (a
+#             struct call), `gph().o` (a `: *H` call), `gpw().h.o`, `GP.mp().o`, `GP.me().o` (methods), `fncall1(&mkh,
+#             3).o`, `(*GP).o`, `(mkh(3)).o` — copied at a return, a declaration, an assignment, a field store, an
+#             argument, a struct-literal element and a for step; a `*Q` field through a head FORMS. Each was refused
+#             "cannot form dyn Tr from this expression" at every destination
+#   §toplevel the same at top level where no frame is needed — a declaration (after the first statement and in the
+#             declaration zone), an assignment, a field store, an argument; a struct result there is the call's one
+#             refusal (tests/gates/frontend/dyn_checked.sh RF10)
+# The refusals — a dyn of ANOTHER trait returned (a field, a local, a global: refused by name), a plain 16 B struct's
+# field keeping its documented two-register refusal — and the filed repro verbatim are compile-time:
+# tests/gates/frontend/dyn_checked.sh § RF, which also runs this file on x86 (IR=1 / IR=3 / DCE), aarch64 (qemu),
+# cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+# ── §repro: the filed program, its declarations verbatim ──────────────────────────────────────────
+trait Tr { fn v(self): i64; }
+struct Q { n; }
+impl Tr for Q { fn v(self): i64 { return self.n; } }
+struct H { a; o: dyn Tr; }
+
+fn get_field(x): dyn Tr { var p: H = x; return p.o; }                        # refused
+fn get_local(x): dyn Tr { var p: H = x; var t: dyn Tr = p.o; return t; }     # compiles
+
+fn repro(): i64 {
+    var q: Q = alloc(8);
+    q.n = 7;
+    var h: H = alloc(24);
+    h.o = q;
+    var a = get_field(h);
+    var b = get_local(h);
+    return a.v() + b.v();
+}
+
+# ── the types the other sections use ──────────────────────────────────────────────────────────────
+struct R { k; }
+impl Tr for R { fn v(self): i64 { return self.k * 1000; } }
+struct H2 { a; b; o: dyn Tr; c; }          # the dyn at offset 16, a word after it
+struct W { z; h: H; }
+struct WP { z; hp: *H; }
+struct X { y; w: W; }
+
+var GP: *H = 0;
+var GHH: H = 0;
+var ZQ = Q { 30 };
+var ZD: dyn Tr = &ZQ;
+var ZH = H { 0, ZD };
+
+# ── §bases ────────────────────────────────────────────────────────────────────────────────────────
+fn b_inline(q: *Q): dyn Tr {
+    var d: dyn Tr = q;
+    var p = H { 1, d };
+    return p.o;
+}
+fn b_byval(p: H): dyn Tr { return p.o; }
+fn b_ptr_param(p: *H): dyn Tr { return p.o; }
+fn b_ptr_local(x: *H): dyn Tr {
+    var p: *H = x;
+    return p.o;
+}
+fn b_ptr_global(): dyn Tr { return GP.o; }
+fn b_handle_global(): dyn Tr { return GHH.o; }
+fn b_inline_global(): dyn Tr { return ZH.o; }
+fn b_off16(p: *H2): dyn Tr { return p.o; }
+fn b_off16_handle(x): dyn Tr {
+    var p: H2 = x;
+    return p.o;
+}
+
+# ── §chains ───────────────────────────────────────────────────────────────────────────────────────
+fn c_ptr(w: *W): dyn Tr { return w.h.o; }
+fn c_inline(x: *H): dyn Tr {
+    var p: H = x;
+    var w = W { 1, p };
+    return w.h.o;
+}
+fn c_hop(w: *WP): dyn Tr { return w.hp.o; }
+fn c_three(x: *X): dyn Tr { return x.w.h.o; }
+
+# ── §forms ────────────────────────────────────────────────────────────────────────────────────────
+fn f_paren(p: *H): dyn Tr { return (p.o); }
+fn f_paren2(p: *H): dyn Tr { return ((p.o)); }
+impl H {
+    fn getu(self): dyn Tr { return self.o; }
+    fn getp(self: *H): dyn Tr { return self.o; }
+}
+fn f_nontail(p: *H, k): dyn Tr {
+    if (k > 0) { return p.o; }
+    return ZD;
+}
+var DFR = 0;
+fn f_defer(p: *H): dyn Tr {
+    defer { DFR = DFR + 1; }
+    return p.o;
+}
+
+# ── §globals ──────────────────────────────────────────────────────────────────────────────────────
+fn g_zone(): dyn Tr { return ZD; }
+fn g_paren(): dyn Tr { return (ZD); }
+var LQ = Q { 40 };
+var LD: dyn Tr = &LQ;
+fn g_late(): dyn Tr { return LD; }
+
+# ── the rows (in fns: a dyn is formed and received in a frame) ────────────────────────────────────
+fn rows_bases(q: *Q, h: *H): i64 {
+    var a1 = get_field(h);
+    assert_eq(a1.v(), 1, "§bases a pointer-mode handle (`var p: H = x;`)");
+    var a2 = b_inline(q);
+    assert_eq(a2.v(), 1, "§bases an inline local (`var p = H { 1, d };`)");
+    var a3 = b_byval(h);
+    assert_eq(a3.v(), 1, "§bases a by-value parameter (24 B, address-passed)");
+    var a4 = b_ptr_param(h);
+    assert_eq(a4.v(), 1, "§bases a `*H` parameter");
+    var a5 = b_ptr_local(h);
+    assert_eq(a5.v(), 1, "§bases a `*H` local");
+    var a6 = b_ptr_global();
+    assert_eq(a6.v(), 1, "§bases a `*H` global");
+    var a7 = b_handle_global();
+    assert_eq(a7.v(), 1, "§bases a pointer-mode handle global");
+    var a8 = b_inline_global();
+    assert_eq(a8.v(), 30, "§bases an inline global (`ZH.o`)");
+    var r2: R = alloc(8);
+    r2.k = 3;
+    var h2: H2 = alloc(sizeof(H2));
+    h2.a = 11;
+    h2.b = 12;
+    h2.o = r2;
+    h2.c = 13;
+    var a9 = b_off16(h2);
+    assert_eq(a9.v(), 3000, "§bases a dyn at offset 16 through a `*H2`");
+    var a10 = b_off16_handle(h2);
+    assert_eq(a10.v(), 3000, "§bases a dyn at offset 16 through a handle");
+    assert_eq(h2.a + h2.b + h2.c, 36, "§bases the words around the field untouched");
+    return 0;
+}
+fn rows_chains(q: *Q, h: *H): i64 {
+    var w: W = alloc(sizeof(W));
+    w.h.o = q;
+    var c1 = c_ptr(w);
+    assert_eq(c1.v(), 1, "§chains `w.h.o` through a `*W`");
+    var c2 = c_inline(h);
+    assert_eq(c2.v(), 1, "§chains `w.h.o` of an inline local W");
+    var wp: WP = alloc(sizeof(WP));
+    wp.hp = h;
+    var c3 = c_hop(wp);
+    assert_eq(c3.v(), 1, "§chains `w.hp.o` through a `*H` field");
+    var r2: R = alloc(8);
+    r2.k = 3;
+    var x: X = alloc(sizeof(X));
+    x.w.h.o = r2;
+    var c4 = c_three(x);
+    assert_eq(c4.v(), 3000, "§chains three levels, `x.w.h.o`");
+    return 0;
+}
+fn rows_forms(h: *H): i64 {
+    var f1 = f_paren(h);
+    assert_eq(f1.v(), 1, "§forms `return (p.o);`");
+    var f2 = f_paren2(h);
+    assert_eq(f2.v(), 1, "§forms `return ((p.o));`");
+    var f3 = h.getu();
+    assert_eq(f3.v(), 1, "§forms a method returning `self.o` (an untyped self)");
+    var f4 = h.getp();
+    assert_eq(f4.v(), 1, "§forms a method returning `self.o` (`self: *H`)");
+    var f5 = f_nontail(h, 1);
+    assert_eq(f5.v(), 1, "§forms a non-tail `return p.o;`");
+    var f6 = f_nontail(h, 0);
+    assert_eq(f6.v(), 30, "§forms the later `return ZD;` beside it");
+    var f7 = f_defer(h);
+    assert_eq(f7.v() * 10 + DFR, 11, "§forms in a `defer` fn: the pair survives the `defer` body, run once");
+    assert_eq(get_field(h).v(), 1, "§forms the result called at once");
+    return 0;
+}
+fn rows_globals(): i64 {
+    var g1 = g_zone();
+    assert_eq(g1.v(), 30, "§globals `return ZD;` of a declaration-zone dyn global");
+    var g2 = g_paren();
+    assert_eq(g2.v(), 30, "§globals `return (ZD);`");
+    var g3 = g_late();
+    assert_eq(g3.v(), 40, "§globals `return LD;` of a dyn global after the first statement");
+    return 0;
+}
+fn rows_copy(q: *Q, h: *H): i64 {
+    var r2: R = alloc(8);
+    r2.k = 3;
+    var before = b_ptr_param(h);
+    h.o = r2;
+    assert_eq(before.v(), 1, "§copy the returned dyn keeps the field's words after `h.o` is reseated to an R");
+    assert_eq(b_ptr_param(h).v(), 3000, "§copy a new return reads the reseated field");
+    q.n = 5;
+    assert_eq(before.v(), 5, "§copy the data word is the Q's address: a change to q is seen");
+    return 0;
+}
+fn rows(): i64 {
+    var q: Q = alloc(8);
+    q.n = 1;
+    var h: H = alloc(sizeof(H));
+    h.a = 99;
+    h.o = q;
+    GP = h;
+    GHH = h;
+    rows_bases(q, h);
+    rows_chains(q, h);
+    rows_forms(h);
+    rows_globals();
+    rows_copy(q, h);
+    assert_eq(h.a, 99, "the word before every field read stays 99");
+    return 0;
+}
+
+# ── §heads ────────────────────────────────────────────────────────────────────────────────────────
+struct HP { a; o: dyn Tr; pq: *Q; }
+struct HW { z; h: HP; }
+var ZQ2 = Q { 2 };
+var ZD2: dyn Tr = &ZQ2;
+var ZHP = HP { 0, ZD2, &ZQ2 };
+var ZHW = HW { 0, ZHP };
+fn gph(): *HP { return &ZHP; }
+fn gpw(): *HW { return &ZHW; }
+fn mkh(k): HP { var d: dyn Tr = &ZQ2; var h = HP { k, d, &ZQ2 }; return h; }
+impl HP {
+    fn mp(self): *HP { return &ZHP; }
+    fn me(self): HP { var d: dyn Tr = &ZQ2; var h = HP { 1, d, &ZQ2 }; return h; }
+}
+fn take(o: dyn Tr): i64 { return o.v(); }
+fn r_call(): dyn Tr { return mkh(3).o; }
+fn r_pcall(): dyn Tr { return gph().o; }
+fn r_chain(): dyn Tr { return gpw().h.o; }
+fn r_mp(): dyn Tr { return GPH.mp().o; }
+fn r_me(): dyn Tr { return GPH.me().o; }
+fn r_known(): dyn Tr { return fncall1(&mkh, 3).o; }
+fn r_deref(): dyn Tr { return (*GPH).o; }
+fn r_wrap(): dyn Tr { return (mkh(3)).o; }
+fn r_form(): dyn Tr { return gph().pq; }
+var GPH: *HP = &ZHP;
+fn heads_ret(): i64 {
+    var s = 0;
+    var d1 = r_call(); s = s + d1.v();
+    var d2 = r_pcall(); s = s + d2.v() * 10;
+    var d3 = r_chain(); s = s + d3.v() * 100;
+    var d4 = r_mp(); s = s + d4.v() * 1000;
+    var d5 = r_me(); s = s + d5.v() * 10000;
+    var d6 = r_known(); s = s + d6.v() * 100000;
+    var d7 = r_deref(); s = s + d7.v() * 1000000;
+    var d8 = r_wrap(); s = s + d8.v() * 10000000;
+    var d9 = r_form(); s = s + d9.v() * 100000000;
+    return s;
+}
+fn heads_dest(): i64 {
+    var q9: Q = alloc(8);
+    q9.n = 9;
+    var a: dyn Tr = gph().o;
+    var b: dyn Tr = q9;
+    b = mkh(3).o;
+    var w: HP = alloc(sizeof(HP));
+    w.o = q9;
+    w.o = (*GPH).o;
+    var t = take(GPH.me().o);
+    var l = HP { 4, fncall1(&mkh, 3).o, q9 };
+    var c: dyn Tr = q9;
+    var i = 0;
+    for (i = 0; i < 1; c = gpw().h.o) { i = i + 1; }
+    var f: dyn Tr = gpw().h.pq;
+    return a.v() + b.v() * 10 + w.o.v() * 100 + t * 1000 + l.o.v() * 10000 + c.v() * 100000 + f.v() * 1000000;
+}
+fn heads_copy(): i64 {
+    var q9: Q = alloc(8);
+    q9.n = 9;
+    var d = r_pcall();
+    ZHP.o = q9;
+    var s = d.v() * 10 + r_pcall().v();
+    ZHP.o = ZD2;
+    return s;
+}
+
+alloc_init();
+assert_eq(repro(), 14, "§repro the filed program: get_field + get_local = 7 + 7");
+rows();
+assert_eq(heads_ret(), 222222222,
+  "§heads `return` through a struct call, a `: *H` call, a chain, two methods, `fncall1`, `(*P)`, a wrap; a FORM");
+assert_eq(heads_dest(), 2222222,
+  "§heads a declaration, an assignment, a field store, an argument, a struct literal, a for step; a FORM");
+assert_eq(heads_copy(), 29, "§heads a copy: the returned dyn keeps its words after the field is reseated");
+
+# ── §toplevel ─────────────────────────────────────────────────────────────────────────────────────
+var ZT: dyn Tr = gph().o;                    # the declaration zone reads it when it runs
+assert_eq(ZT.v(), 2, "§toplevel a declaration-zone `var Z: dyn Tr = gph().o;`");
+var TD: dyn Tr = (*GPH).o;
+assert_eq(TD.v(), 2, "§toplevel `var G: dyn Tr = (*P).o;` after the first statement");
+var TM: dyn Tr = GPH.mp().o;
+assert_eq(TM.v(), 2, "§toplevel `var G: dyn Tr = P.mp().o;`");
+TD = gpw().h.o;
+assert_eq(TD.v(), 2, "§toplevel an assignment `G = gpw().h.o;`");
+var TH: HP = alloc(sizeof(HP));
+TH.o = LD;
+TH.o = fncall0(&gph).o;
+assert_eq(TH.o.v(), 2, "§toplevel a field store `h.o = fncall0(&gph).o;`");
+assert_eq(take(gph().o) + take((*GPH).o) * 10, 22, "§toplevel an argument `take(gph().o)`, `take((*P).o)`");
+
+var r = assert_summary();

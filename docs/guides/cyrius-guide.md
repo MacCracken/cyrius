@@ -2235,10 +2235,15 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. Unchanged by their own rules: an UNTYPED parameter and an indirect call's argument take the word
+first word. Unchanged by their own rules: an UNTYPED parameter (not a `: stack` variant's payload, 6.7.21's D6)
+and an indirect call's argument take the word
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
-operator's result is an integer*).
+operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
+the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) is that struct in every slot above
+(D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
+i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or
+a struct of 8 bytes or less, a field of x, a `*T` and a `: T` return keep their meaning.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled
@@ -2257,6 +2262,9 @@ was never written. Since 6.7.11 that includes a call that only STARTS the value:
 p;` (any operator that does not dispatch — a comparison, `& | ^ % << >>`, `&& ||`) is refused *… got
 `mk2`*, where it returned the comparison in the first register and mk2's stale second word;
 `return mk2(1);`, `return (mk2(1));` and a dispatching `return mk2(1) + p;` are unchanged. (The >16-byte form has error'd on an uncarryable shape since v5.5.36.)
+A fn declared `: dyn Tr` (a 16-byte struct) also returns a dyn FIELD or a dyn GLOBAL of its trait — `return p.o;`,
+`return G;` — as a copy, as its forming table lists them (6.7.21; see [Trait objects](#trait-objects-dyn-678)); a plain
+9-16 byte struct's field stays refused.
 The method may end a chain on any receiver, in both classes (6.7.16): `return w.p.q16();`, `return (*pw).p.q16();`,
 `return mk().p.q16();`, `return callptr(&gw, pw).p.q16();` return the struct as `return p.q16();` does — through 6.7.15
 they were refused (*… two registers … got `w`*, *return must be a bare local identifier ...*).
@@ -2561,8 +2569,10 @@ refused by name, at the call, in every spelling the receives read (by name, an e
 vector*, *a vector value cannot be passed to an integer parameter - 'mkv' returns a vector, passed to parameter 'n' of
 'takei'* (*an f64 parameter* for an `f64` one), *… passed to 'syscall'*. A vector fn's own `return`, a value-form or
 `*V` parameter and a parameter its callee ignores that is declared the vector (`fn takev(x: f64v2)`) are unchanged;
-a bool parameter or return and a struct or pointer parameter keep their own refusals. ⚠ Through 6.7.15 each handed
-over one word — x86_64 / aarch64 rax's leftover (0), cx / Windows lane 0 (41), `return mkv(41, 7) + 1;` 1 / 42 —
+a bool parameter or return and a struct or pointer parameter keep their own refusals. An enum variant's constructor is
+such an untyped parameter, `: stack` or boxed (6.7.21): `Ok(w)`, `Some(mkv())`, `Bv(w)` are refused *… passed to
+'Ok'* — through 6.7.20 they passed one word, the check standing down for a callee with no source definition. ⚠ Through
+6.7.15 each handed over one word — x86_64 / aarch64 rax's leftover (0), cx / Windows lane 0 (41), `return mkv(41, 7) + 1;` 1 / 42 —
 and `return mkv(41, 7);` faulted on Windows (exit 5: the tail call passed `mkv` no hidden result pointer); 6.7.12
 listed the untyped argument among the discarded results.
 
@@ -2678,13 +2688,19 @@ the first statement — gives `B` its own STRUCTSZ bytes and copies them. Before
 8-byte slot holding `A`'s first word, and `B.x` SIGSEGV'd. A field reached through a POINTER is
 such a source too (6.7.11): `var G: P3 = P.v;` with `P` a `*Box` global, `= (P.v)`, `= gp().v` with
 `fn gp(): *Box`, `= VV.p.v` through a `p: *Box` field — through 6.7.10 `G` held the field's first
-word and `G.x` SIGSEGV'd (a guest fault on cx), while the same line in a fn copied. A pointer-mode source
+word and `G.x` SIGSEGV'd (a guest fault on cx), while the same line in a fn copied. So is a field read through any
+other head (6.7.21): `= (*P).v`, `= P.mp().v` (a method returning `*Box`), `= (gp()).v`, `= fncall0(&gp).v`,
+`= gp().mp().v`, `= (G).v` — through 6.7.20 each held the first word and SIGSEGV'd, in both zones; a head whose struct
+result needs a frame (`= P.me().v`, `me` returning a `Box`) keeps its call's one refusal. And at top level a by-value
+argument `take(gp().v)` passes the field, as in a fn (6.7.21; it passed the first word, SIGSEGV). A pointer-mode source
 (`var p: P3 = mk();`, or a global initialised that way) still binds a second pointer to the same
 struct, exactly as in a fn. The source must be declared ABOVE the copy: `var B: P3 = A;` before
 `var A = P3 { .. };` is refused (`cannot copy-init 'B' from a global declared below it`), since
 globals are initialised in declaration order and `A` has not been initialised when `B` copies it;
 so is a call's field whose fn is declared below the copy in the leading block (`cannot copy-init 'G'
-from a field of a call to a fn declared below it`). **At 8 bytes or less too (6.7.16):** a source —
+from a field of a call to a fn declared below it`), and (6.7.21) a field through any other head naming something
+declared below it, named as written (`cannot copy-init 'G' from a field whose source names a fn, method or global
+declared below it (declare it first): 'P.mp().v'`). **At 8 bytes or less too (6.7.16):** a source —
 a whole global, a field chain's global, a `*T` global's name, any dereference — that a declaration
 BELOW the copy stores at run time is refused with the same words (`var A: P8 = *GP8;` above `var GP8:
 *P8 = &GS8;` read address 0 and faulted at startup; `var A: P8 = GS;` above `var GS = P8 { f() };` read
@@ -2777,7 +2793,9 @@ not a pointer to its struct type in a call to 'ri' - a struct value is no addres
 field, the callee, the method as `Pt.dup`, or `*pp`), once. Through 6.7.13 each pushed the value's
 first word as the address (139 on x86_64 and aarch64, a cx guest fault, exit 5 on Windows). An
 address is no struct value: `ri(&w + 0)`, a `*Pt` field `ri(w.p)`, a `: *Pt` call or method, and
-`ri(*ppi)` of a `**i64` pass as before.
+`ri(*ppi)` of a `**i64` pass as before. An untyped parameter keeps taking the word except a `: stack`
+variant's constructor (`Ok`, `Err`, `Some`, a program's own), which refuses a struct value at every
+size (6.7.21, D6: § *The value form*).
 
 **A pointer into a BY-VALUE struct parameter passes the struct it points at, at every size
 (6.7.10).** `bs1(&s)`, `bs1(sp)` with `sp: *S1`, `bs1(gp())` with `fn gp(): *S1`, `bs1(h.p)` with a
@@ -3928,7 +3946,16 @@ a `return` in a fn declared `: dyn Tr` — the compiler forms a dyn from a sourc
 | a literal: `5`, `-5`, `'A'` (`i64`), `2.5` (`f64`), `true` / `false` (`bool`) | as listed | the value |
 | another dyn of the same trait (a name, a field, a call returning one) | — | a copy |
 
-Parentheses around the whole source change nothing. A call through a fn pointer whose callee is
+Parentheses around the whole source change nothing. At a `return` the copy is the same: `return p.o;` of a dyn field
+— through a pointer-mode handle, a `*H`, a by-value parameter, an inline local or global, a chain `w.h.o` or `w.hp.o`,
+`self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, *dyn Tr 'o'
+(a field) used as a value*, and the local copy `var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait
+is refused by name — *cannot return dyn Tr2 'o2' (a field) from a fn returning dyn Tr - a dyn is copied only into a
+dyn of its own trait* (a name: through 6.7.20, *used as a value*). A field is read through any head, as through a
+name (6.7.21): `mk().o` (a call's struct result), `gp().o` (a `: *H` call), `w.m().o`, `fncall1(&mk, q).o`, `(*pw).o`,
+`(mk()).o` copy a dyn field and form from a `*T` field, at every destination — through 6.7.20 each was *cannot form
+dyn Tr from this expression*. At top level a head whose struct result needs a frame (`mk().o`) is that call's one
+refusal. A call through a fn pointer whose callee is
 written `&f` — `fncall1(&mkd, &q)`, `callptr((&mkd), &q)` — is the call `mkd(&q)`: a dyn result is a
 copy, a `*T` result forms (6.7.13; the user's decision D15, 2026-10-15 — through 6.7.12 it was refused
 as *any other expression*); a callee held in a variable is unknown and stays refused. `T` must
@@ -4737,9 +4764,17 @@ and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push
 visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
 return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
 growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
-the growth). It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
-`--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once and both
-decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
+the growth), and (6.7.21) when a `Str` or `cstring` field's copy is refused, or, in the pairs form,
+a nested object that `bayan_json_parse` refuses — a refused allocation, or (bayan 1.11.1) a
+duplicate key inside it: the decoder returns 0, never a field read as absent. Through 6.7.20 those
+came back as a struct with that field 0 (a nested struct's every field), as if the document lacked
+the key; the scanner `T_from_json_str` still reads a duplicate key last-wins. The pairs form also
+allocated a `Str` key per field (`str_from("<field>")`), a refused one reading its field absent
+too; it now looks each key up as the C string it is (`bayan_json_get_by_cstr`), allocating none.
+A `null` or missing `Str` / `cstring` allocates nothing and is no failure. It needs `lib/bayan.cyr`
+in scope. A field name declared twice (a warning; an error under `--strict`, see [Structs](#structs))
+has one key, the first field's: the writer writes it once and both decoders fill only the first
+field, the later one left 0 (6.7.20; the pairs form filled both).
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -7760,6 +7795,21 @@ fn use_res(): i64 {
   (`var v = f()?;`) and as a bare statement (`f()?;`). Propagating out of the enclosing function
   means *returning* a pair, so the Err path re-emits **both** halves — a version that restored
   only the tag would hand the caller a stale payload.
+- **The payload is one word, so a struct VALUE is no payload — at every size** (6.7.21; the user's
+  decision D6, 2026-12-14). `Ok(n)`, `Err(n)`, `Some(n)` or a program's own variant `V(n)` with `n`
+  a struct value — a local, a by-value parameter, a captured copy, a global, a struct-typed field,
+  `*p` of a `*T`, a struct-returning call, method or operator result, wrapped or not, in a fn, a
+  generic's instance or at top level — is refused at the argument: *a struct value cannot be a
+  variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a record that
+  outlives the call, or pack its bytes into an integer*. Through 6.7.20 it compiled and carried
+  one word — an 8-byte record's bytes (`Nuc { z: u32; a: u32 }` as `0x380000001a`), a 16 or 24-byte
+  record's FIRST FIELD alone — and binding the payload back to a struct (`var n: Nuc = v;`,
+  `var n: Nuc = f()?;`) declares a handle, which read that word as the record's address (a
+  SIGSEGV, or another record's fields). Carry the record as a pointer to storage that outlives
+  the call — a handle (`var h: Nuc = alloc(8); .. return Ok(h);`, read back with `var n: Nuc =
+  v;` or `f()?`), a `*T`, a `Str` — or as its bytes in an integer (`Ok(load64(&n))` for 8 bytes,
+  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). An ordinary fn's untyped parameter still
+  takes the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
 
 #### Bind the pair as a pair — the refusals
 

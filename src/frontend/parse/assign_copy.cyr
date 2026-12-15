@@ -184,6 +184,7 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     var fs = _fla_stp;
     if (term == 11) { _fla_stp = st; }   # 6.6.20: a for step's field source ends at `)`
     var w = _sc_arm(S);
+    var en = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
     PCMPE(S);
     _mv_asg_src(S, noff, st);   # 6.7.11: a multi-value call into a named struct
     var dx = _dyn_dst_chk(S, st, dt);   # 6.7.8: a whole dyn result goes only into that dyn
@@ -198,7 +199,8 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     if (t == 0 - 2) {
         if (_hl_psrc_copy(S, noff, st, term) == 1) { return 1; }   # 6.7.10: a `*T` global / call / field
         if (_istr_hcp(S, noff, st, term) == 1) { return 1; }   # 6.7.14 (D20 (a)): a `Str` method result / field
-        _fls_asg_check(S, noff, st); _tup_asg_chk(S, noff, st);   # 6.7.6: a `Str` field; 6.7.7 (R12): a value is never a tuple
+        _fls_asg_check(S, noff, st);   # 6.7.6: a `Str` field
+        if (_err_n + _tsc_n == en) { _tup_asg_chk(S, noff, st); }   # 6.7.7 (R12): a value is never a tuple; 6.7.21: once
         _istr_asg(S, noff, st);   # 6.7.13 (D7 (1)): an inline `Str` into a `Str` handle
         if (dt == 0) { return _asa_sval(S, noff, st, term); }   # 6.7.17 (D106): `y = q;`, q a struct value
         return 0;

@@ -1129,13 +1129,15 @@ fn _vsc_ret(S, st): i64 {
 # `_bx_pcmpe_arg`, the argument [t, cursor) for parameter `ord` of fn `fi` just parsed: one whole call declared to
 # return a vector into a parameter that takes a word. A bool parameter keeps its own words; a pointer of another kind, a
 # struct, a `*V` and a value-form vector theirs (6.7.13's D27, D30, D31); a callee with no definition the
-# undefined-function path's.
+# undefined-function path's. 6.7.21: an enum variant's constructor (fn flag 4194304) has no source definition and
+# untyped parameters, so `Ok(w)` / `Some(mkv(..))` / a boxed `V(w)` is refused as `take(w)` is: it passed one word.
+# CHANGELOG [6.7.21]
 fn _vsc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
     if (fi < 0) { return 0; }
     var a = _vop_val(S, t, GTI(S));   # 6.7.17 (D24): a name or `*pv` too
     if (a < 0) { return 0; }
-    if (GFDS(S, fi) == 0) { return 0; }
+    if (GFDS(S, fi) == 0) { if ((GFLG(S, fi) & 4194304) == 0) { return 0; } }
     if (_pbool_get(fi, ord) == 1) { return 0; }
     if (_vk_param(S, fi, ord) != 0) { return 0; }
     if (_pvec_param(S, fi, ord) != 0) { return 0; }

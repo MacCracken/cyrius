@@ -232,10 +232,10 @@ fn PP_DCSTR_SER(out, op, off): i64 {
 # ⛔ 6.7.19 — ONE HELPER PAIR PER TEXT KIND, NO BRANCH PER FIELD. Each decoder is ONE emitted function the user cannot
 # split, and an x86 function holds at most 1023 jump targets (backend/x86/jump.cyr): the arms below were inline, about
 # 24 targets a field, so a struct of 43 `Str` fields was refused on every x86 target where 6.7.18 built 76. So the
-# arm is one call — the scanner's `_p = _cy_jdec_<sfx>(json, _p, ptr + off);`, the pairs form's
-# `_cy_pdec_<sfx>(v, ptr + off);` — to helpers emitted once per compilation (PP_DKIND_SHARED), `sfx` `str` for a `Str`
-# field (`fname` str_json_unescape, `tname` str_from_buf) and `cstr` for a `: cstring` one (str_json_unescape_cstr,
-# str_cstr_from_buf). CHANGELOG [6.7.19]
+# arm is one call — the scanner's `_p = _cy_jdec_<sfx>(json, _p, ptr + off, &_vok);`, the pairs form's
+# `_vok = _vok & _cy_pdec_<sfx>(v, ptr + off);` (PP_DTEXT_ARM; 6.7.21 the `_vok`) — to helpers emitted once per
+# compilation (PP_DKIND_SHARED), `sfx` `str` for a `Str` field (`fname` str_json_unescape, `tname` str_from_buf) and
+# `cstr` for a `: cstring` one (str_json_unescape_cstr, str_cstr_from_buf). CHANGELOG [6.7.19]
 #
 # `_cy_pdec_<sfx>(v, a)`, the pairs form: `v` is bayan's Str over the value's source bytes, a quoted value WITHOUT its
 # quotes — so `null` and `"null"` are both the four bytes `null` there, told apart by the byte before them (a quoted
@@ -243,47 +243,63 @@ fn PP_DCSTR_SER(out, op, off): i64 {
 # `null` 0 (6.7.19's D5, the user, 2026-12-11: a `Str`'s gave the four-byte Str `null`), and any other bare value (a
 # number, `true` / `false`, an object, an array) `<tname>(its bytes)`, a copy of its text as written: 6.7.19's a6 (the
 # two decoders agree, as D8's sandhi_json_get_string keeps a non-string's token text). Through 6.7.18 that text was
-# unescaped too, so an object holding `\"` lost the backslash. A missing key (`v` 0) leaves the field.
+# unescaped too, so an object holding `\"` lost the backslash. A missing key (`v` 0) leaves the field. It answers 1,
+# or 0 when the copy is refused (`<fname>` / `<tname>` answer 0 only then), which the arm ANDs into `_vok`.
 #
-# `_cy_jdec_<sfx>(json, p, a)`, the scanner: at a quoted value, the position past its closing `"` (escape-aware: a `\"`
-# does not end it), the field `<fname>(its body)`. Any other value is walked with the shared `_cy_json_skipval`
+# `_cy_jdec_<sfx>(json, p, a, ok)`, the scanner: at a quoted value, the position past its closing `"` (escape-aware: a
+# `\"` does not end it), the field `<fname>(its body)`. Any other value is walked with the shared `_cy_json_skipval`
 # (string- and depth-aware: an object or array value does not end at its first inner `,` / `}`) and its trailing
 # whitespace trimmed: a bare `null` stores 0 (6.7.19's D5 for a `Str` too, where a `null` for a key read twice kept
 # the earlier string); any other value `<tname>(its text)`, a copy as written (6.7.19's a6: a `Str` field was left as it
 # was — 0, which `T_to_json` faulted on through 6.7.18 — and a `cstring`'s text was unescaped); an empty value leaves
-# the field. CHANGELOG [6.7.10] [6.7.19]
+# the field. A refused copy stores 0 at `ok` (the decoder's `_vok`: its return is the scan position).
+# CHANGELOG [6.7.10] [6.7.19]
+#
+# ⛔ 6.7.21 — A REFUSED COPY IS THE READER'S FAILURE, NOT AN ABSENT FIELD. The copy's 0 was stored as the field and the
+# decoder returned its struct: a refused `Str` / `cstring` copy read as a document without the key (`label` 0 where the
+# document said "x"). Now it clears `_vok` and the decoder returns 0 at its end (PP_DVEC_END), as 6.7.19 made a refused
+# struct, nested or `Vec` allocation (item 2 of
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.21]
 fn PP_DTEXT_HELPERS(out, op, sfx, fname, tname): i64 {
     op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_");
     op = op + PP_EMIT_STR(out, op, sfx);
-    op = op + PP_EMIT_STR(out, op, "(json, p, a) {\nvar vs = 0;\nvar e = 0;\nif (load8(json + p) == 34) { p = p + 1; vs = p; while (load8(json + p) != 34 && load8(json + p) != 0) { if (load8(json + p) == 92 && load8(json + p + 1) != 0) { p = p + 1; } p = p + 1; }\nstore64(a, ");
+    op = op + PP_EMIT_STR(out, op, "(json, p, a, ok) {\nvar vs = 0;\nvar e = 0;\nif (load8(json + p) == 34) { p = p + 1; vs = p; while (load8(json + p) != 34 && load8(json + p) != 0) { if (load8(json + p) == 92 && load8(json + p + 1) != 0) { p = p + 1; } p = p + 1; }\nstore64(a, ");
     op = op + PP_EMIT_STR(out, op, fname);
-    op = op + PP_EMIT_STR(out, op, "(json + vs, p - vs));\nif (load8(json + p) == 34) { p = p + 1; }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "(json + vs, p - vs));\nif (load64(a) == 0) { store64(ok, 0); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(json + p) == 34) { p = p + 1; }\nreturn p;\n}\n");
     op = op + PP_EMIT_STR(out, op, "vs = p; p = _cy_json_skipval(json, p); e = p;\nwhile (e > vs && load8(json + e - 1) <= 32) { e = e - 1; }\n");
     op = op + PP_EMIT_STR(out, op, "if (e - vs == 4 && memeq(json + vs, \"null\", 4) == 1) { store64(a, 0); } elif (e > vs) { store64(a, ");
     op = op + PP_EMIT_STR(out, op, tname);
-    op = op + PP_EMIT_STR(out, op, "(json + vs, e - vs)); }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "(json + vs, e - vs)); if (load64(a) == 0) { store64(ok, 0); } }\n");
+    op = op + PP_EMIT_STR(out, op, "return p;\n}\n");
     op = op + PP_EMIT_STR(out, op, "public fn _cy_pdec_");
     op = op + PP_EMIT_STR(out, op, sfx);
-    op = op + PP_EMIT_STR(out, op, "(v, a) {\nif (v == 0) { return 0; }\nif (load8(str_data(v) - 1) == 34) { store64(a, ");
+    op = op + PP_EMIT_STR(out, op, "(v, a) {\nif (v == 0) { return 1; }\nif (load8(str_data(v) - 1) == 34) { store64(a, ");
     op = op + PP_EMIT_STR(out, op, fname);
-    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } elif (str_eq_cstr(v, \"null\") == 1) { store64(a, 0); } else { store64(a, ");
+    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } elif (str_eq_cstr(v, \"null\") == 1) { store64(a, 0); return 1; } else { store64(a, ");
     op = op + PP_EMIT_STR(out, op, tname);
-    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); }\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); }\nif (load64(a) == 0) { return 0; }\nreturn 1;\n}\n");
     return op;
 }
-# The pairs form's arm through a field kind's helper: `<hname>(v, ptr + off);`.
-fn PP_DPAIRS_CALL(out, op, hname, off): i64 {
+# A text field's arm (PP_DTEXT_HELPERS), its refused copy into `_vok`: the pairs form's
+# `_vok = _vok & <hname>(v, ptr + off);` (`pairs` 1) or the scanner's `_p = <hname>(json, _p, ptr + off, &_vok);` — a
+# call each, no branch (the x86 jump-target cap, PP_DFKIND's note). CHANGELOG [6.7.21]
+fn PP_DTEXT_ARM(out, op, hname, off, pairs): i64 {
+    if (pairs == 1) { op = op + PP_EMIT_STR(out, op, "_vok = _vok & "); }
+    else { op = op + PP_EMIT_STR(out, op, "_p = "); }
     op = op + PP_EMIT_STR(out, op, hname);
-    op = op + PP_EMIT_STR(out, op, "(v, ptr + ");
+    if (pairs == 1) { op = op + PP_EMIT_STR(out, op, "(v, ptr + "); }
+    else { op = op + PP_EMIT_STR(out, op, "(json, _p, ptr + "); }
     op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ");\n");
+    if (pairs == 1) { op = op + PP_EMIT_STR(out, op, ");\n"); }
+    else { op = op + PP_EMIT_STR(out, op, ", &_vok);\n"); }
     return op;
 }
 fn PP_DCSTR_PAIRS(out, op, off): i64 {
-    return PP_DPAIRS_CALL(out, op, "_cy_pdec_cstr", off);
+    return PP_DTEXT_ARM(out, op, "_cy_pdec_cstr", off, 1);
 }
 fn PP_DCSTR_SCAN(out, op, off): i64 {
-    return PP_DSCAN_CALL(out, op, "_cy_jdec_cstr", off, 0);
+    return PP_DTEXT_ARM(out, op, "_cy_jdec_cstr", off, 0);
 }
 fn PP_DGETTER_EXPR(out, op, fbits, off, zx): i64 {
     op = op + PP_EMIT_STR(out, op, "return ");

@@ -520,6 +520,16 @@ fn _sarg_gv_sid(S, gvi): i64 {
 # reuses the -1 slot sentinel for freed block locals, so no arg-side heuristic works;
 # the callee's declared param type does. Str/Result/Option/Tagged/scalar params keep
 # their mask bit clear → value-passed (fixes the str_split/toml/vec_push_a regression).
+# ⛔ 6.7.21 — AT TOP LEVEL `take(gp().v)` PASSES THE FIELD, as in a fn (met in issues/2026-12-06-return-of-a-dyn-field-is-
+# refused.md's lane): a by-value struct parameter given a field of a call's result (`gp().v`, `gpv().w.v`, a `: *W`
+# callee) pushed the field's FIRST WORD as the struct's address — the call arm's top-level refusal (no frame for a struct
+# result) answers 0 for a call returning a pointer, and the value push followed: SIGSEGV. The fn arm (6.6.12) takes a
+# dotted call as the whole-field record; so does top level now (`_push_struct_expr_arg`), whose call refuses itself
+# when its result needs a frame. Any other call keeps its refusal. CHANGELOG [6.7.21]
+fn _sarg_top_call(S, fi, argc, tail): i64 {
+    if (_call_dotted(S, GTI(S)) == 1) { return _push_struct_expr_arg(S, fi, argc, tail); }
+    return _refuse_toplevel_struct_arg(S);
+}
 fn _try_push_struct_addr_arg(S, fi, argc, tail): i64 {
     if (fi < 0) { return 0; }
     if (_pm_struct(fi, argc) == 0) { return _sarg_vdo(S, fi, argc); }   # 6.6.17 (a10); 6.7.3 (6.7.14: `_sarg_vdo`)
@@ -553,7 +563,7 @@ fn _try_push_struct_addr_arg(S, fi, argc, tail): i64 {
     # retptr callee falls through to PARSE_FNCALL, which refuses it by name; a rax:rdx one is
     # refused here (as first committed it fell through too, and PARSE_FNCALL refuses only the
     # retptr class, so `hy(p2(1, 2))` compiled clean and SIGSEGV'd). CHANGELOG [6.6.6]
-    if (nx == 10) { if (GINFN(S) != 1) { return _refuse_toplevel_struct_arg(S); } }
+    if (nx == 10) { if (GINFN(S) != 1) { return _sarg_top_call(S, fi, argc, tail); } }
     # 6.6.20: and `h(mkg<S1>(..))` at top level (it fell to the value push).
     if (nx == 19) { if (GINFN(S) != 1) { if (_call_dotted(S, GTI(S)) == 0) {
                 if (_gcall_open(S, GTI(S)) >= 0) { return _refuse_toplevel_struct_arg(S); }

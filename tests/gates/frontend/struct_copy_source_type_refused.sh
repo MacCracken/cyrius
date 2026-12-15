@@ -262,6 +262,32 @@ refuse "R37 r.v = *(&q), a struct-typed field" "cannot copy '\*(&q)' into a stru
 refuse "R38 var G: Pt = *(&GQ) at top level" "cannot copy '\*(&GQ)' $MV: 'G'" \
     "${T}var GQ = Q { 1, 2, 3 }; var G: Pt = *(&GQ); syscall(60, G.x);"
 
+# 6.7.21 (met in issues/2026-12-06-return-of-a-dyn-field-is-refused.md's lane): a top-level copy-init from a field read
+# through any other head — `(*P).f`, `P.mp().f`, `(gp()).f`, `fncall0(&gp).f`, `(G).f` — is a whole source too
+# (`_gci_xsrc`; the values: tests/tcyr/crossos/struct_field_value_copy.tcyr, both zones). Through 6.7.20 each held the
+# field's FIRST WORD in a pointer-mode slot (SIGSEGV at `G.x`). A leaf of another struct is refused by name (R39, R40);
+# a head pass 1 could not type, declared below G, is refused naming the source as written (R41, R42); a head whose
+# struct result needs a frame keeps its call's ONE refusal (R43, R44: the copy-init added "a struct-typed field source
+# this global declaration cannot copy" before `_gci_take_in` saw the call's report).
+# Mutants (2026-12-14, a scratch copy of src/, CYCC= its compiler): the lane's b2e0ce030 -> RED 4: R39-R42 compiled
+# (the value store; R43 / R44 were one error there too); `_gci_below` without `_gci_xbelow` (the old message) -> RED
+# 2: R41 named 'PW', R42 named 'struct' (a `(`'s token value); `_gci_take_in` without the report check -> RED 2:
+# R43 R44 (two errors).
+SX='impl RB { fn mp(self): *RB { return &GR; } fn me(self): RB { var r: RB; r.n = 1; return r; } }
+'
+refuse "R39 leading block, (*PW).q (a Q leaf) into a Pt" "cannot copy 'q' $MV: 'G'" \
+    "${T}${SP}${SX}var G: Pt = (*PW).q; syscall(60, G.x);"
+refuse "R40 after a statement, PW.mp().q into a Pt" "cannot copy 'q' $MV: 'G'" \
+    "${T}${SP}${SX}syscall(1, 1, \"\", 0); var G: Pt = PW.mp().q; syscall(60, G.x);"
+refuse "R41 leading block, PW.mp().v with the impl declared below" "cannot copy-init 'G' from a field whose source names a fn, method or global declared below it (declare it first): 'PW.mp().v'" \
+    "${T}${SP}var G: Pt = PW.mp().v; ${SX}fn go(): i64 { return G.x * 10 + G.y; } syscall(60, go());"
+refuse "R42 leading block, (*PB).v with the *RB global declared below" "cannot copy-init 'G' from a field whose source names a fn, method or global declared below it (declare it first): '(\*PB).v'" \
+    "${T}${SP}var G: Pt = (*PB).v; var PB: *RB = &GR; fn go(): i64 { return G.x * 10 + G.y; } syscall(60, go());"
+refuse "R43 leading block, PW.me().v (a struct result, no frame)" "'RB.me' returns a struct by value, and a struct result needs storage in a fn's frame" \
+    "${T}${SP}${SX}var G: Pt = PW.me().v; fn go(): i64 { return G.x; } syscall(60, go());"
+refuse "R44 after a statement, PW.me().v" "'RB.me' returns a struct by value, and a struct result needs storage in a fn's frame" \
+    "${T}${SP}${SX}syscall(1, 1, \"\", 0); var G: Pt = PW.me().v; syscall(60, G.x);"
+
 echo "=== a struct-typed FIELD from a *U global, a : *U call, a *U field (6.7.11) ==="
 # issues/archived/2026-10-13-struct-field-destination-from-pointer-global-call-or-field.md: `o.s = GP` / `gp()` / `w.p`
 # copy the struct now (tests/tcyr/crossos/struct_pointer_source_copy.tcyr); a `*U` of another struct is refused

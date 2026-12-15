@@ -100,6 +100,14 @@ struct In0 { x: i32; y: i64; }
 #derive(Serialize)
 struct On { a; inn: In0; b; }
 
+# The refused-read rows' structs (6.7.21): a `Str`, a `cstring` and a nested struct, each before a scalar.
+#derive(Serialize)
+struct Ts { s: Str; n; }
+#derive(Serialize)
+struct Tc { c: cstring; n; }
+#derive(Serialize)
+struct Tn { inn: In0; n; }
+
 # The differential's structs.
 #derive(accessors)
 #derive(Serialize)
@@ -454,9 +462,11 @@ assert_eq(test_allocator_alloc_count(rf_ts), 1, "scanner: it asked for the struc
 
 # Every allocation from the k-th on refused, k = 0 .. a whole decode's count, through each decoder: none faults.
 # The scanner memset a refused struct (the outer one at k 0, the nested one's at k 1); the pairs form copied a
-# nested struct from the 0 its decoder returned for a refused allocation. Each now returns 0 for those. (A
-# refused key or value allocation still decodes the field as absent: item 2 of
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md.)
+# nested struct from the 0 its decoder returned for a refused allocation. Each now returns 0 for those (6.7.19), and
+# (6.7.21) so does every other refusal: the pairs form allocates no key, and a refused nested bayan_json_parse is 0
+# (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md: a refused key decoded its
+# field as absent, and a refused parse the nested struct as an object of absent keys).
+var sw_n = 0;   # the last sweep's allocation count
 fn sweep(d, w): i64 {
     var pd = bayan_json_parse(str_from(d));
     var t = test_allocator();
@@ -465,6 +475,7 @@ fn sweep(d, w): i64 {
     if (w == 0) { whole = On_from_json_str(d); } else { whole = On_from_json(pd); }
     alloc_pop();
     var n = test_allocator_alloc_count(t);
+    sw_n = n;
     if (whole == 0) { return 0 - 1; }
     if (load64(whole) != 1 || load64(whole + 20) != 4) { return 0 - 1; }
     var k = 0;
@@ -485,8 +496,116 @@ var sw_d = "{\"a\":1,\"inn\":{\"x\":2,\"y\":3},\"b\":4}";
 assert_eq(sweep(sw_d, 0), 2,
   "scanner: refusing from each allocation on, none faults; the outer and the nested struct's return 0");
 var sw_p = sweep(sw_d, 1);
-assert(sw_p >= 2,
-  "pairs: refusing from each allocation on, none faults; the struct's and the nested decode's return 0");
+assert(sw_n > 2, "pairs: the decode asks for the struct, the nested object's parse and the nested struct");
+assert_eq(sw_p, sw_n,
+  "pairs: refusing from each allocation on, every decode returns 0 (6.7.20: the keys' refusals kept the struct)");
+
+# ── a refused KEY, a refused Str / cstring COPY, a refused nested-object PARSE: the reader's failure, 0 (6.7.21) ──
+# Item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md. Each read as an absent value,
+# and the decoder returned its struct: a refused `str_from("<field>")` key (the pairs form) left that field 0, a
+# refused Str / cstring copy (both decoders) left the field 0, and a refused bayan_json_parse of a nested object (the
+# pairs form) copied in a zeroed struct. Now the pairs form looks the key up as the C string it is (no allocation),
+# and a refused copy or parse clears `_vok`, so the decoder returns 0. Each allocation of a whole decode is refused
+# ALONE (once_allocator: every other one served, which a refuse-from-k-on sweep never reaches — there the next
+# refused allocation hides the dropped one), through both decoders: none of those decodes may return a struct.
+# Mutations (2026-12-14, x86_64; the compiler built from the tree with the one change): the tree before (6180a0987)
+# RED 25; the text helpers' refused copy not reported (no `ok` store, `_cy_pdec_*` answering 1) RED 10; the pairs key
+# back to `str_from("<field>")` RED 20; the nested parse's `(_q != 0)` dropped RED 2; a missing key's
+# `_cy_pdec_*` answering 0 (a failure) RED 1, then exit 139 on the 0 a later row reads.
+var rr_pd = 0;
+# One decode of `d` into a Ts (k 1) / Tc (2) / Tn (3) / All (4) / Kp (5) through decoder `w` (0 the scanner, 1 the
+# pairs form over `rr_pd`).
+fn rr_one(d, w, k): i64 {
+    if (k == 1) { if (w == 0) { return Ts_from_json_str(d); } return Ts_from_json(rr_pd); }
+    if (k == 2) { if (w == 0) { return Tc_from_json_str(d); } return Tc_from_json(rr_pd); }
+    if (k == 3) { if (w == 0) { return Tn_from_json_str(d); } return Tn_from_json(rr_pd); }
+    if (k == 4) { if (w == 0) { return All_from_json_str(d); } return All_from_json(rr_pd); }
+    if (w == 0) { return Kp_from_json_str(d); }
+    return Kp_from_json(rr_pd);
+}
+# The allocations a whole decode makes, -1 when nothing refused and it still does not decode.
+fn rr_count(d, w, k): i64 {
+    rr_pd = bayan_json_parse(str_from(d));
+    var t = test_allocator();
+    alloc_push(t);
+    var q = rr_one(d, w, k);
+    alloc_pop();
+    if (q == 0) { return 0 - 1; }
+    return test_allocator_alloc_count(t);
+}
+# Each of the `n` allocations refused alone: the number of those decodes that returned a struct.
+fn rr_kept(d, w, k, n): i64 {
+    rr_pd = bayan_json_parse(str_from(d));
+    var kept = 0;
+    var i = 1;
+    while (i <= n) {
+        var t = once_allocator(i);
+        alloc_push(t);
+        var q = rr_one(d, w, k);
+        alloc_pop();
+        if (q != 0) { kept = kept + 1; }
+        i = i + 1;
+    }
+    return kept;
+}
+# `d` through decoder `w`, then its every allocation refused alone: the count (want `n`) and no struct kept.
+fn rr_rows(d, w, k, n, what): i64 {
+    var c = rr_count(d, w, k);
+    assert_eq(c, n, what);
+    if (c > 0) { assert_eq(rr_kept(d, w, k, c), 0, what); }
+    return 0;
+}
+# The pairs form allocates no key: a struct of two scalars asks for its struct alone (6.7.20: 3, a Str per key).
+assert_eq(rr_count("{\"n\":1,\"k\":2}", 1, 5), 1, "refused read: pairs Kp allocates no key (6.7.20: 3)");
+assert_eq(rr_count("{\"n\":1,\"k\":2}", 0, 5), 1, "refused read: scanner Kp asks for its struct alone");
+# A quoted Str: the struct, the decoded bytes, the Str header; a bare value's text the same (str_from_buf).
+rr_rows("{\"s\":\"a\\\"b\",\"n\":5}", 0, 1, 3, "refused read: scanner Ts, a refused quoted Str copy returns 0");
+rr_rows("{\"s\":\"a\\\"b\",\"n\":5}", 1, 1, 3, "refused read: pairs Ts, a refused quoted Str copy returns 0");
+rr_rows("{\"s\":42,\"n\":5}", 0, 1, 3, "refused read: scanner Ts, a refused Str text copy returns 0");
+rr_rows("{\"s\":42,\"n\":5}", 1, 1, 3, "refused read: pairs Ts, a refused Str text copy returns 0");
+# A cstring: the struct and the copy.
+rr_rows("{\"c\":\"x\",\"n\":5}", 0, 2, 2, "refused read: scanner Tc, a refused quoted cstring copy returns 0");
+rr_rows("{\"c\":\"x\",\"n\":5}", 1, 2, 2, "refused read: pairs Tc, a refused quoted cstring copy returns 0");
+rr_rows("{\"c\":true,\"n\":5}", 0, 2, 2, "refused read: scanner Tc, a refused cstring text copy returns 0");
+rr_rows("{\"c\":true,\"n\":5}", 1, 2, 2, "refused read: pairs Tc, a refused cstring text copy returns 0");
+# A nested object: the scanner's nested struct (6.7.19); the pairs form's parse of the object, then the nested struct.
+rr_rows("{\"inn\":{\"x\":2,\"y\":3},\"n\":5}", 0, 3, 2, "refused read: scanner Tn, a refused nested struct returns 0");
+var rr_tn = rr_count("{\"inn\":{\"x\":2,\"y\":3},\"n\":5}", 1, 3);
+assert(rr_tn > 2, "refused read: pairs Tn asks for the struct, the object's parse and the nested struct");
+assert_eq(rr_kept("{\"inn\":{\"x\":2,\"y\":3},\"n\":5}", 1, 3, rr_tn), 0,
+  "refused read: pairs Tn, a refused nested parse returns 0 (6.7.20: the nested struct zeroed)");
+# A null or a missing Str / cstring / nested object allocates nothing and is no failure: the struct, the field 0, the
+# scalar `n` (at `noff`: 8, or 12 after Tn's packed In0) read.
+fn rr_null(d, w, k, noff): i64 {
+    rr_pd = bayan_json_parse(str_from(d));
+    var t = test_allocator();
+    alloc_push(t);
+    var q = rr_one(d, w, k);
+    alloc_pop();
+    if (q == 0) { return 0 - 1; }
+    if (load64(q) != 0) { return 0 - 2; }
+    if (load64(q + noff) != 5) { return 0 - 3; }
+    return test_allocator_alloc_count(t);
+}
+assert_eq(rr_null("{\"s\":null,\"n\":5}", 0, 1, 8), 1, "refused read: scanner Ts, a null Str is 0, the struct kept");
+assert_eq(rr_null("{\"s\":null,\"n\":5}", 1, 1, 8), 1, "refused read: pairs Ts, a null Str is 0, the struct kept");
+assert_eq(rr_null("{\"n\":5}", 0, 1, 8), 1, "refused read: scanner Ts, a missing Str is 0, the struct kept");
+assert_eq(rr_null("{\"n\":5}", 1, 1, 8), 1, "refused read: pairs Ts, a missing Str is 0, the struct kept");
+assert_eq(rr_null("{\"c\":null,\"n\":5}", 0, 2, 8), 1,
+  "refused read: scanner Tc, a null cstring is 0, the struct kept");
+assert_eq(rr_null("{\"c\":null,\"n\":5}", 1, 2, 8), 1, "refused read: pairs Tc, a null cstring is 0, the struct kept");
+assert_eq(rr_null("{\"n\":5}", 1, 2, 8), 1, "refused read: pairs Tc, a missing cstring is 0, the struct kept");
+assert_eq(rr_null("{\"n\":5}", 1, 3, 12), 1, "refused read: pairs Tn, a missing nested object is 0, the struct kept");
+# Every field kind at once: the differential's first document, every allocation of its decode refused alone.
+var rr_all = "{\"inn\":{\"x\":-3,\"y\":4},\"u\":5,\"i\":-6,\"n8\":-7,\"k16\":-300,\"w8\":255,\"w16\":65535," +
+    "\"w32\":4000000000,\"f\":1.5,\"g\":0.1,\"b\":true,\"s\":\"hi\",\"c\":\"ci\",\"vi\":[1,-2,3],\"vf\":[0.5,-1e3]," +
+    "\"ve\":[{\"inner\":{\"x\":1,\"y\":2},\"id\":9,\"kids\":[{\"a\":1,\"s\":\"k\",\"xs\":[4,5]}],\"name\":\"e\"," +
+    "\"c\":\"ec\"}]}";
+var rr_a0 = rr_count(rr_all, 0, 4);
+var rr_a1 = rr_count(rr_all, 1, 4);
+assert(rr_a0 > 10 && rr_a1 > 10, "refused read: All decodes whole through both with nothing refused");
+assert_eq(rr_kept(rr_all, 0, 4, rr_a0), 0, "refused read: scanner All, every allocation refused alone returns 0");
+assert_eq(rr_kept(rr_all, 1, 4, rr_a1), 0, "refused read: pairs All, every allocation refused alone returns 0");
 
 # ── a MISSING Vec key is an empty vec in both decoders (6.7.19's a9) ──
 # The scanner stores a Vec field only in the arm of a key it reads, so a key the document lacked was left 0 (the
@@ -600,8 +719,8 @@ vl_rows("{\"es\":[{\"a8\":[1],\"a16\":[1],\"a32\":[1],\"a64\":[1],\"af\":[1.0],\
 
 # A refused allocation of a missing key's vec is the reader's failure return, 0 (the derive's rule for a refused
 # allocation, 6.7.19's a6): every allocation from the k-th on refused, k = 0 .. a whole decode's count, through each
-# decoder — a decode either returns 0 or every Vec field is a vec (the pairs form stored the refused 0; a refused
-# KEY allocation still decodes its field as absent, item 2 of the 2026-11-07 refused-allocation issue).
+# decoder — a decode either returns 0 or every Vec field is a vec (the pairs form stored the refused 0). The pairs form
+# allocates no key since 6.7.21, so it asks for what the scanner asks for.
 var vs_pd = 0;
 # The allocations a whole decode of `d` into a V (k = 1) / Vk (2) / Vo (3) makes through decoder `w` (0 scanner).
 fn vs_one(d, w, k): i64 {
@@ -649,7 +768,8 @@ assert_eq(vs_bad("{\"n\":5}", 0, 2, 13), 0, "refused (a9): scanner Vk, never a 0
 assert_eq(vs_bad("{\"a\":1,\"vk\":{},\"b\":2}", 0, 3, 14), 0, "refused (a9): scanner Vo, never a 0 Vec field");
 var vs_n1 = vs_count("{}", 1, 1);
 var vs_n2 = vs_count("{\"n\":5}", 1, 2);
-assert(vs_n1 > 2 && vs_n2 > 12, "refused (a9): pairs V / Vk ask for each missing key's vec");
+assert_eq(vs_n1, 3, "refused (a9): pairs V {} asks for the struct and the vec, as the scanner (6.7.20: 4, a key)");
+assert_eq(vs_n2, 13, "refused (a9): pairs Vk asks for the struct and six vecs, as the scanner (6.7.20: 20, 7 keys)");
 assert_eq(vs_bad("{}", 1, 1, vs_n1), 0,
   "refused (a9): pairs V, never a 0 Vec field (6.7.18: the refused 0 stored)");
 assert_eq(vs_bad("{\"n\":5}", 1, 2, vs_n2), 0,
@@ -706,13 +826,6 @@ fn wv_full(v): i64 {
     if (vec_len(v) != 17) { return 0; }
     return 1;
 }
-# 1 when Vec field `v` is a vec holding all 17 elements or none (its key decoded as absent: a refused key
-# allocation, item 2 of the 2026-11-07 refused-allocation issue) — never a 0 handle, never a vec cut short.
-fn wv_field_ok(v): i64 {
-    if (v == 0) { return 0; }
-    if (vec_len(v) == 0) { return 1; }
-    return wv_full(v);
-}
 # 1 when `q` holds the whole document: 17 integers, 17 f64s and 17 elements (the 17th grew each vec).
 fn wv_whole(q): i64 {
     if (q == 0) { return 0; }
@@ -767,11 +880,10 @@ fn once_allocator(k): i64 {
     store64(st + 8, k);
     return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
 }
-# The k-th request alone refused (k = 1 .. n): the number of decodes that returned neither 0 nor a struct whose
-# every Vec field is a vec (`whole` 1: the scanner, which allocates no key, gives 0 or the whole document; the
-# pairs form, in every field, a vec holding its whole array or none — a refused KEY allocation still decodes its
-# field as absent, item 2 of the 2026-11-07 refused-allocation issue — never a 0 handle nor a vec cut short).
-fn wv_once(w, n, whole): i64 {
+# The k-th request alone refused (k = 1 .. n): the number of decodes that returned neither 0 nor the whole document
+# (6.7.21: the pairs form too — it allocated a key per field, and a refused one decoded its field as an empty vec,
+# item 2 of the 2026-11-07 refused-allocation issue).
+fn wv_once(w, n): i64 {
     var bad = 0;
     var k = 1;
     while (k <= n) {
@@ -779,13 +891,7 @@ fn wv_once(w, n, whole): i64 {
         alloc_push(t);
         var q = wv_one(w);
         alloc_pop();
-        if (q != 0) {
-            if (whole == 1) {
-                if (wv_whole(q) != 1) { bad = bad + 1; }
-            } elif (wv_field_ok(Wv_xs(q)) != 1 || wv_field_ok(Wv_fs(q)) != 1 || wv_field_ok(Wv_ps(q)) != 1) {
-                bad = bad + 1;
-            }
-        }
+        if (q != 0) { if (wv_whole(q) != 1) { bad = bad + 1; } }
         k = k + 1;
     }
     return bad;
@@ -797,8 +903,8 @@ assert_eq(wv_from(0, wv_n0), 0,
   "refused vec: scanner, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
 assert_eq(wv_from(1, wv_n1), 0,
   "refused vec: pairs, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
-assert_eq(wv_once(0, wv_n0, 1), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
-assert_eq(wv_once(1, wv_n1, 0), 0,
-  "refused vec: pairs, one refused allocation never leaves a 0 Vec field nor a vec cut short");
+assert_eq(wv_once(0, wv_n0), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_once(1, wv_n1), 0,
+  "refused vec: pairs, one refused allocation returns 0 (6.7.20: a refused key gave an empty vec)");
 
 var r = assert_summary();
