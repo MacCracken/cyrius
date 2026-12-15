@@ -1,5 +1,5 @@
 # f64_rust_surface.tcyr — Rust's f64 / f32 surface in lib/math.cyr gives Rust's answers, BIT FOR BIT, on every
-# target (CHANGELOG [6.7.21]; issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md, item 2 and the
+# target (CHANGELOG [6.7.21]; issues/archived/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md, item 2 and the
 # pramana / sharira / bodh / bhava asks).
 #
 # Every port carried a private copy of this surface (impetus, kimiya, pravash, ushma, pramana, rasayan, sharira,

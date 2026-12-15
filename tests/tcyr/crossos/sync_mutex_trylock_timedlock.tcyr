@@ -1,5 +1,5 @@
 # sync_mutex_trylock_timedlock.tcyr — 6.7.21: lib/sync.cyr's mutex_trylock and mutex_timedlock on
-# every target (issues/2026-12-08-sync-has-no-trylock-or-timed-lock.md).
+# every target (issues/archived/2026-12-08-sync-has-no-trylock-or-timed-lock.md).
 #
 # ⛔ WHY. lib/sync.cyr offered mutex_new / mutex_lock / mutex_unlock and nothing else, because
 # Windows' SRWLOCK could not wait with a deadline. So a waiter with a deadline (sandhi's pooled

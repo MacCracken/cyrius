@@ -5,7 +5,7 @@
 # 4,097 entries ("a runaway array means the anchor is wrong"), so in a larger environment every
 # later variable read as unset — measured on ecb (arm64) and ach (x86_64) with 5,000:
 # `V4096=v4096 V4999=(unset)`. Met while giving Linux the same stack reader (6.7.21,
-# issues/2026-10-31-cyrius-linux-argv-needs-proc.md); both now go through one flattener,
+# issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md); both now go through one flattener,
 # `_env_load_vec`, which keeps every entry. Linux's /proc path and Windows' per-name lookup were
 # never capped: there this file is the premise.
 #

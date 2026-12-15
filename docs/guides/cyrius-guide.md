@@ -11549,7 +11549,7 @@ the arguments from there and `getenv` / `env_block` take the environment from th
 descriptor, no `/proc`. Before 6.7.21 both read only `/proc/self/cmdline` / `/proc/self/environ`,
 so in a chroot or container without `/proc`, or with no free fd (an inherited `ulimit -n`), a
 program saw `args_init()` -2 / -24, `argc()` 0 and every variable unset
-(issues/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
+(issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
 NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) and emits the
 store only when the program declares it, so a program without the stdlib emits nothing (the
 compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It

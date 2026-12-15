@@ -1,4 +1,4 @@
-# `thread_local_alloc` is a plain read-then-bump, so two threads claiming at once can get the same slot — open — RESOLVED
+# `thread_local_alloc` is a plain read-then-bump, so two threads claiming at once can get the same slot — RESOLVED
 
 > ✅ **RESOLVED in v6.7.19** (iotls lane, unit L2, `35c418a60` (L-4); no decision needed): a claim is a CAS loop on `_tlocal_next_slot` (atomic_load, -1 past the last slot, atomic_cas s → s + 1), callable from any thread at any time — the proposed fix's first form; the header's "NOT atomic / main thread only" contract is gone. Two threads claiming at once get two slots: measured as four barrier-released workers × 28 claims × 100 rounds, 3,373 (pi) to 8,068 (ach) duplicate hand-outs before on every real-thread target (x86_64, qemu-aarch64, pi, ecb, ach, wine, cass), none after. Row: tests/tcyr/crossos/thread_local_alloc_concurrent.tcyr (C1 no slot twice and none refused, C2 the 113th claim is -1, S the single-thread order on every target, cx and agnos included). CHANGELOG [6.7.19])
 

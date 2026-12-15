@@ -262,7 +262,7 @@ refuse "R37 r.v = *(&q), a struct-typed field" "cannot copy '\*(&q)' into a stru
 refuse "R38 var G: Pt = *(&GQ) at top level" "cannot copy '\*(&GQ)' $MV: 'G'" \
     "${T}var GQ = Q { 1, 2, 3 }; var G: Pt = *(&GQ); syscall(60, G.x);"
 
-# 6.7.21 (met in issues/2026-12-06-return-of-a-dyn-field-is-refused.md's lane): a top-level copy-init from a field read
+# 6.7.21 (met in issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md's lane): a top-level copy-init from a field read
 # through any other head — `(*P).f`, `P.mp().f`, `(gp()).f`, `fncall0(&gp).f`, `(G).f` — is a whole source too
 # (`_gci_xsrc`; the values: tests/tcyr/crossos/struct_field_value_copy.tcyr, both zones). Through 6.7.20 each held the
 # field's FIRST WORD in a pointer-mode slot (SIGSEGV at `G.x`). A leaf of another struct is refused by name (R39, R40);

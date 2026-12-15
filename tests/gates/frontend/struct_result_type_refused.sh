@@ -1880,7 +1880,7 @@ accept "SWK3 8 B, a handle, a field of the value keep their word" "$WQ"'fn g(): 
 accept "SWK4 q + r dispatches, a fn with no declared return forwards its pair" "$WQ"'fn fw() { return mkp(); }
 fn g(): i64 { var q = Q { 3, 4 }; var r = q + q; var a, b = fw(); return r.b - 400 + b - 444 + a - 333; }'"$FTE" 44 'syscall(60, 44);'
 
-# SWG (6.7.21, met in issues/2026-11-08-small-struct-result-payload-read-as-address.md) — THE SAME SLOTS IN A GENERIC'S
+# SWG (6.7.21, met in issues/archived/2026-11-08-small-struct-result-payload-read-as-address.md) — THE SAME SLOTS IN A GENERIC'S
 # INSTANCE. A name typed by a type parameter the instance binds to a struct over 8 B (`x: T`, `var y: T = x;` at T = Q
 # or Q3) is that struct, as the non-generic fn's `x: Q` is: `_ssv_scal` read T's "bound" code (`_tn_resolve_at`, class
 # 4) as a scalar annotation and stood the refusal down, and `_ssc_ret` skipped the return of EVERY generic fn, not only

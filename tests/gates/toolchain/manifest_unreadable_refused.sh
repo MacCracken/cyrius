@@ -221,7 +221,7 @@ else
 fi
 
 # ── P: a manifest that reads and cannot be PARSED — a value that never closes (6.7.21, a2) ───
-# The issue's verbatim manifest (issues/2026-12-13-pin-redirect-runs-on-a-manifest-with-an-unclosed-value.md).
+# The issue's verbatim manifest (issues/archived/2026-12-13-pin-redirect-runs-on-a-manifest-with-an-unclosed-value.md).
 VERBATIM='[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "6.7.20"\n\n[x]\nk = ["a"\n'
 TAIL=" opens a value that never closes (an array, inline table or \"\"\"/''' string with no end): every line after it would be read as part of it; close it"
 UNCL="error: cyrius.cyml:7: [x] k$TAIL"

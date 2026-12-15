@@ -1,5 +1,5 @@
 #!/bin/sh
-# test_capture_tail.sh — 6.7.21 (a14; issues/2026-12-03-test-win-drops-the-tail-of-a-test-output.md).
+# test_capture_tail.sh — 6.7.21 (a14; issues/archived/2026-12-03-test-win-drops-the-tail-of-a-test-output.md).
 # `cyrius test` holds a test's WHOLE output, and a run whose output could not be held or echoed
 # whole FAILS by name — it is never graded on what was left.
 #

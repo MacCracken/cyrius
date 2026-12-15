@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/stdlib/f64_fmod_glibc_oracle.sh — 6.7.21 (the user's D2: the exact f64_fmod / f64_rem_euclid
-# proposal, docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md).
+# proposal, docs/development/proposals/archived/2026-12-02-exact-f64-fmod-and-rem-euclid.md).
 #
 # lib/math.cyr's f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid answer what glibc's fmod / fmodf
 # and Rust's rem_euclid rule answer, BIT FOR BIT, NaN payloads included. Every expected value comes from

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/gates/stdlib/f64_rust_surface_oracle.sh — 6.7.21 (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md,
+# tests/gates/stdlib/f64_rust_surface_oracle.sh — 6.7.21 (issues/archived/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md,
 # item 2 and the pramana / sharira / bodh / bhava asks: Rust's f64 / f32 surface in lib/math.cyr).
 #
 # lib/math.cyr's f64_is_nan / _is_finite / _is_infinite / _is_normal, f64_fract_trunc, f64_round_ties_away,

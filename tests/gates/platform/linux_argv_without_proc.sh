@@ -2,7 +2,7 @@
 # Gate: a Linux executable reads its command line and its environment from its INITIAL STACK — no
 # /proc, no file descriptor — through the anchor its landing stores (6.7.21).
 #
-# THE BUG (issues/2026-10-31-cyrius-linux-argv-needs-proc.md, found by owl's P(-1) audit). On Linux
+# THE BUG (issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md, found by owl's P(-1) audit). On Linux
 # args_init() read argv only from /proc/self/cmdline, and getenv the environment only from
 # /proc/self/environ. Where that open fails — a chroot or a minimal container without /proc, a
 # process with no free descriptor (an inherited `ulimit -n`, fd exhaustion) — the program lost its

@@ -5518,7 +5518,7 @@ on a struct, two gates and seven test files, one of them new (tests/tcyr/crossos
 the head). No issue file is closed: the derive lane's two staged a6 files (the pairs form's `Vec<#derive struct>` field;
 a `Str` field holding a number) are resolved by E-1 and E-2 and never filed (the `issues/2026-12-11-derive-…` paths in
 the subjects of `b12ae1201`, `766310303` and `0d06634a4` name those staged notes), and E-3r and E-5 fix item 1 of
-docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md, whose items 2 and 3 stay
+docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md, whose items 2 and 3 stay
 open. Two things this lane left are fixed by later waves and do not ship: a missing `Vec` key still differed between the
 decoders at the lane's head (the pairs form an empty vec, the scanner 0 — reported for the user, unchanged; E-3r) — the
 agree lane's a9 (wave 2c, its own section) makes it an empty vec in both; and the lane's arms deepened the x86 shortfall
@@ -5679,7 +5679,7 @@ H-1, its own section).
   `T_from_json_str`, and `vec_len` of that 0 faults). It predates 6.7.19 and aligning either side changes what a 6.7.18
   program computes, so the lane left it, stated it in the guide and reported it for the user; the agree lane's a9
   (wave 2c, its own section) makes it an empty vec in both, so the difference does not ship.
-- Advances [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+- Advances [docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
   (a Progress line); the issue stays open (E-5).
 
 #### E-5 — both decoders return 0 for a refused struct allocation (lane derive2, commit 6899a21b8)
@@ -5703,7 +5703,7 @@ H-1, its own section).
   pairs nested check dropped → 139 (sweep k 3 .. 11). The guide says both return 0. (No decision needed: a fault fixed
   to the decoders' own failure value.)
 - Item 1 of
-  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+  [docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
   is fixed in both readers, with E-3r (its Progress line says so); items 2 (a refused key or `Str` copy decodes the
   field as absent) and 3 (the writer can only exit) stay open and unplaced, so the issue stays open.
 
@@ -7093,7 +7093,7 @@ reach it), and the x86 jump-target counts that derive2's `Str` arms and `Vec<str
   Mach-O arm64 (`CYRIUS_MACHO_ARM=1`, ad-hoc signed), ach Mach-O x86_64 (`CYRIUS_MACHO=1`), cass a PE under
   `C:\cyrius-tests` (rc read with `cmd /v !errorlevel!`).
 - Progress on
-  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md):
+  [docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md):
   item 1 now covers a `Vec` field's own allocations (G-2r writes it into the file); item 2 (a refused key or `Str`
   copy still decodes its field as absent) and item 3 (the writer can only exit) stay open, and so does the file.
 
@@ -7215,7 +7215,7 @@ reach it), and the x86 jump-target counts that derive2's `Str` arms and `Vec<str
   key, `str_from("<field>")`, or `Str` copy still decodes its field as absent) and item 3 (the writer can only exit)
   stay open. Docs only.
 - Review fix to G-2:
-  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+  [docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
   stays open.
 
 #### G-4 — build_log_informative reaches its verdict under `bash -eo pipefail` (lane agree, commit 44948eb83)

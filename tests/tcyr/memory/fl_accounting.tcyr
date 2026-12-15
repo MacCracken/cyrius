@@ -4,7 +4,7 @@
 # every owner as it was; to count blocks it read the private _fl_heads, _fl_capacity and
 # _poison_fl_n, so a rename in a release failed its build (bhava, 2026-12-09). fl_capacity(ptr),
 # fl_class_free_count(size) and fl_live_count() are the public spellings.
-# (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
+# (issues/archived/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
 #
 # Rows: fl_capacity at every class edge (the documented classes 16 ... 4096), on the large path
 # (the request) and for 0; fl_class_free_count follows allocations and frees of its class only,

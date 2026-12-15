@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/frontend/derive_reader_refused_alloc.sh — 6.7.21 (item 2 of
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+# issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
 #
 # A REFUSED ALLOCATION INSIDE A `#derive(Serialize)` READER IS ITS FAILURE, 0 — NEVER A STRUCT WITH THAT FIELD ABSENT.
 # The two decoders (`T_from_json_str` the scanner, `T_from_json(pairs)` the pairs form) return 0 when an allocation

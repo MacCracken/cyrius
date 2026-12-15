@@ -5,7 +5,7 @@
 # WHY. One element past VEC_CAP_MAX, vec_push_a ended the process ("vec: capacity overflow")
 # although it returned -1 when its Allocator refused the growth, and bayan's JSON parser pushes
 # every array element through it — so a peer's document could end the reader (pramana, bodh;
-# issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md). The map's identical cap
+# issues/archived/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md). The map's identical cap
 # (MAP_CAP_MAX) ended the process the same way from map_set_a / map_u64_set_a. 6.7.21's agent
 # default a6: the allocator-taking forms return -1 with the container unchanged (rows in
 # tests/tcyr/stdlib/vec_capacity_refused.tcyr), and the plain vec_push / map_set / map_u64_set

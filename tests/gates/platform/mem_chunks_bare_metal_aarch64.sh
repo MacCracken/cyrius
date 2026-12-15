@@ -32,7 +32,7 @@
 #      (L / R: the bytes, and the rest of the buffer as it was)
 #   N  strlen at s offset 0..7 (one digit each), every n 0..64: NULs below s in its word, 0x01 after
 #      the NUL (6.7.21: strlen reads the 8-aligned word holding s and masks the bytes before s, with
-#      no byte prologue — issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md)
+#      no byte prologue — issues/archived/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md)
 #   E  memeq, a2 - a = d mod 8 (one digit per d, 0..7), a at offset 0..7, every n 0..40: 1 when equal
 #      (the bytes around both ranges differ), 0 for a byte flipped at every position (6.7.21, stdlib pass
 #      P1: aligned words when a and a2 are equal mod 8, a2 merged from aligned words otherwise)

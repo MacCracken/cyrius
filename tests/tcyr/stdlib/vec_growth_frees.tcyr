@@ -7,7 +7,7 @@
 # (default_alloc(), bump_allocator()) grows through realloc_via, which extends the heap's top block
 # where it stands; any other Allocator gets alloc_via + copy + free_via of the outgrown buffer,
 # both skipped when alloc_via hands back the buffer the vec holds (svara's adopting Allocator).
-# (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md; CHANGELOG [6.7.21])
+# (issues/archived/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md; CHANGELOG [6.7.21])
 #
 # Rows: the filed repro's counting Allocator over the freelist sees 10 allocs and 8 frees (0 frees
 # before); fl_allocator() puts the outgrown 128-byte buffer back on its class list and hands it

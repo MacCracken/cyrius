@@ -8,7 +8,7 @@
 # passes no context. map_get_key(m, key) answers the stored key (Rust's get_key_value) and
 # map_iter_ctx(m, fp, ctx) calls fp(ctx, key, value) once per live entry; the slot layout stays the
 # file's, not map_entries' contract (6.7.21's agent default).
-# (issues/2026-12-08-hashmap-has-no-get-key-and-entry-layout-is-private.md; CHANGELOG [6.7.21])
+# (issues/archived/2026-12-08-hashmap-has-no-get-key-and-entry-layout-is-private.md; CHANGELOG [6.7.21])
 #
 # Rows: a cstr map stored under record A answers A for an equal but distinct B, and 0 for a miss
 # or a deleted key; an overwrite through B stores B; the reuse pattern (look up, store again under

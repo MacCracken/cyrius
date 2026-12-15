@@ -415,7 +415,7 @@
 #       `_dyn_xchain`) -> RED 10: RF10a-c, RF11a, RF11b, RF12 ("cannot form .."), RF9 x86 IR=1 / 3 / DCE and PE; MX2 `_dyn_xchain` without its `*T`
 #       FORM arm -> RED 4: RF9 x86 IR=1 / 3 / DCE and PE (§heads' FORM rows refused); MX3 `_dyn_xchain` taking any
 #       struct leaf as a copy -> RED 1: RF13 (another struct's copy refusal)
-#       Filed: docs/development/issues/2026-12-06-return-of-a-dyn-field-is-refused.md
+#       Filed: docs/development/issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md
 #       Mutants (2026-12-14, a scratch copy of src/ with the one change, CYCC= its compiler; the aarch64 / cx legs'
 #       compilers are built from the tree's src, so they stay green): the lane's base dfa5614ea -> RED 12: RF1 x86 /
 #       PE, RF2-RF5 ("used as a value"), RF8a (and that line too), RF8b, RF9 x86 IR=1 / IR=3 / DCE and PE; `_dyn_ret_cp`

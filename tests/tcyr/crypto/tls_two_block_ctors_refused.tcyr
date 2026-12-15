@@ -5,7 +5,7 @@
 # then the SHA-256 / SHA-384 context — and answered 0 when the second was refused with the state
 # block kept: the caller, holding 0, had no pointer to free it by, so an Allocator that frees lost
 # it. Now the refused constructor frees the state first (the global bump, a == 0, frees nothing).
-# (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md;
+# (issues/archived/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md;
 # CHANGELOG [6.7.21]) tls_native_keysched_new_in(a, algo), met beside it, has the same shape with
 # three blocks — the state, the zero-PSK scratch, the Early Secret — and kept one or two of them.
 #

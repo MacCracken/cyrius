@@ -1,7 +1,7 @@
 #!/bin/sh
 # dce_drops_dead_literals.sh — 6.7.21. CYRIUS_DCE=1 keeps only the string bytes some surviving code reads: a literal
 # only dead code reads — inside a dead fn, behind a `const`, or a global's initializer whose global only dead fns read
-# — is not in the image. issues/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md
+# — is not in the image. issues/archived/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md
 #
 # THE DEFECT. FIXUP wrote the string pool whole, so a 100,000-byte literal only a dead fn read stayed (the filed
 # repro: 104,528 B against 4,520 B), and every consumer of agnostik carried bayan's 307 KB of Unicode tables. Now,

@@ -1,4 +1,4 @@
-# sandhi: `sandhi_json_get_string` returns the raw JSON token — escapes undecoded, `null` as "null" — open — RESOLVED
+# sandhi: `sandhi_json_get_string` returns the raw JSON token — escapes undecoded, `null` as "null" — RESOLVED
 
 > ✅ **RESOLVED in v6.7.19** (sandhi 1.14.8, `666203c` / `d5801b6`, vendored byte-identical by the refold lane, commit ff6bc1895; the user's D8, 2026-12-11 — "Decode"): `sandhi_json_get_string(_a)` decodes the JSON string (escapes, `\uXXXX` and surrogate pairs to UTF-8; an invalid escape, a lone surrogate or `\u0000` gives 0, sandhi's own rule beyond D8's text), a JSON `null` gives 0, a number / bool / object / array keeps its token text; `sandhi_json_get_raw(_a)` returns the raw token; `sandhi_json_get_int(_a)` reads `true` as 1, `false` / `null` as 0. CHANGELOG [6.7.19]
 

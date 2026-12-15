@@ -42,7 +42,7 @@
 #       floor (88) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never a
 #       wait; R7: the filed repro returns and relays on to EOF; R8: a socket source waits (a16); R9:
 #       a character device (/dev/zero) waits too — on ecb and ach fstat's type is what refuses it
-#   G7  the filed repro (issues/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md),
+#   G7  the filed repro (issues/archived/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md),
 #       verbatim — a 32 MiB file into a non-blocking loopback socket whose peer never reads, len
 #       64 MiB — natively and under qemu-aarch64 (a named SKIP without it), timeout 20: `written N
 #       file pos N` with N > 0, `1 passed, 0 failed`, exit 0 (6.7.20: 124 — it waited in poll)

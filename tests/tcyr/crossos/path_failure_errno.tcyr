@@ -439,7 +439,7 @@ assert_eq(syscall(0xF04F), 0 - 2, "...and the code it set reads -2");
 assert_eq(sys_access(f, 0), 0, "the file the refused renames named is still there");
 #endif
 
-# A name Windows cannot store (issues/2026-12-13-pe-unwidenable-path-answers-eperm.md; 6.7.21's D4, the
+# A name Windows cannot store (issues/archived/2026-12-13-pe-unwidenable-path-answers-eperm.md; 6.7.21's D4, the
 # user, 2026-12-14: "Darwin's answers"). The PE routes refuse a path that is not valid UTF-8, or whose
 # full form passes 32,767 UTF-16 units, before any Win32 call, and every call answered -1 (EPERM) for
 # it, natively and on a Windows host's cxvm (the filed cx repro: 15 on wine and cass, 16 on Linux).

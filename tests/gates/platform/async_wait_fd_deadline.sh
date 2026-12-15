@@ -10,7 +10,7 @@
 # ⛔ WHY. Through 6.7.20 async_wait_fd / async_wait_writable took no time: with no task ready the
 # epoll reactor waited with no limit (`_async_poll(rt, 0 - 1)`) and the kqueue one with a null
 # timeout, so a task parked on a quiet socket was never woken — a cooperative server could not give
-# a connection its own idle timer (issues/2026-12-08-async-has-no-park-with-a-deadline.md, filed from
+# a connection its own idle timer (issues/archived/2026-12-08-async-has-no-park-with-a-deadline.md, filed from
 # sandhi's run_async audit). On Windows async_wait_fd answered 0 without parking, so a
 # poll-structured task finished at its first return.
 #

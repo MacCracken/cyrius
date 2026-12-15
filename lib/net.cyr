@@ -1014,7 +1014,7 @@ fn sock_send_all(fd, buf, len): i64 {
 # unconnected socket sends to 224.0.0.251:5353 and reads the unicast answer, which comes from the
 # responder's own address) reached for the raw sys_sendto and the private _net_sa4_fill, and on
 # Windows, where sys_sendto declines with -38, could not send it at all
-# (issues/2026-12-08-net-has-no-public-sendto.md). CHANGELOG [6.7.21]
+# (issues/archived/2026-12-08-net-has-no-public-sendto.md). CHANGELOG [6.7.21]
 fn sock_sendto(fd, buf, len, addr, port): i64 {
     var sa[16];   # 16-byte sockaddr_in
     return _net_os_sendto(fd, buf, len, _net_sa4_fill(&sa, addr, port), 16);

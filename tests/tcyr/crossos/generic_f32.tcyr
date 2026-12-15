@@ -11,7 +11,7 @@
 # `p: *T` a `*f32` local, global or field chain and `&f`. A scalar f32 FIELD infers i64, as an f64 field does (the
 # guide's whole-argument rule). `fn f(): f32` stays refused (6.7.16's D9). There is no specialization syntax: a body
 # that differs per precision branches on `sizeof(T)` (the agent default a7). Filed:
-# docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md
+# docs/development/issues/archived/2026-12-02-generics-refuse-f32-type-argument.md
 #
 # Every f32 expectation is a BIT PATTERN: `bw(x)` hands the value's raw word back untyped, so an f64 result (or any
 # upper-word garbage) cannot pass for an f32 one. Run on x86_64 / IR / DCE / aarch64 / cx / PE by

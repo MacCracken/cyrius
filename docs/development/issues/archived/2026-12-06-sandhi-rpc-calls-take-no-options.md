@@ -1,4 +1,4 @@
-# sandhi: the RPC / WebDriver calls take no request options (no timeout, cap, pool; no DELETE with options) — open — RESOLVED
+# sandhi: the RPC / WebDriver calls take no request options (no timeout, cap, pool; no DELETE with options) — RESOLVED
 
 > ✅ **RESOLVED in v6.7.19** (sandhi 1.14.8, `519d0c3` / `34c992c`, vendored byte-identical by the refold lane, commit ff6bc1895): `sandhi_http_put_opts(_a)` and `sandhi_http_delete_opts(_a)` are new, and every `sandhi_wd_*` / `sandhi_ap_*` verb takes its endpoint's registered options (`sandhi_rpc_set_default_options`: timeout, reply cap, pool) — a call can be bounded in time and its reply cap raised, DELETE included. CHANGELOG [6.7.19]
 

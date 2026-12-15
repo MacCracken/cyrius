@@ -5,7 +5,7 @@
 # consumer fixed over fl_alloc (sandhi's HPACK dynamic-table insert, 2026-12-07) could not get a
 # row. fl_fail_after(n) has test_allocator_fail_after's semantics: n calls served, then every call
 # refused (0) until fl_fail_after(-1); each call to it restarts the count.
-# (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
+# (issues/archived/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
 #
 # Rows: the class path, the large path and fl_calloc (both of its paths) are all refused once the
 # count is spent, and a free block waiting on its class list is refused too (the hook runs before

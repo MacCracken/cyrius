@@ -47,7 +47,7 @@
 #                                 one already past makes it a trylock. A free lock is taken
 #                                 whatever the deadline.
 # WHY: a waiter with a deadline (sandhi's pooled HTTP/2 exchange under its total_ms) could only
-# poll lock-free state every few ms (issues/2026-12-08-sync-has-no-trylock-or-timed-lock.md).
+# poll lock-free state every few ms (issues/archived/2026-12-08-sync-has-no-trylock-or-timed-lock.md).
 # Until 6.7.21 the surface was new / lock / unlock alone, because Windows' SRWLOCK could not
 # wait with a deadline. CHANGELOG [6.7.21]
 #

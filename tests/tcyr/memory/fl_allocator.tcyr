@@ -5,7 +5,7 @@
 # outgrew, and a test could not tell a buffer that was released from one that leaked.
 # fl_allocator() puts lib/freelist.cyr behind lib/alloc.cyr's vtable: alloc_via is fl_alloc,
 # free_via is fl_free, realloc_via is fl_alloc + copy + fl_free of the old block, reset_via is a
-# no-op. (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md, the heap
+# no-op. (issues/archived/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md, the heap
 # proposal's open question 3; CHANGELOG [6.7.21])
 #
 # Rows: one static Allocator for every call; alloc_via / free_via really free (the block goes back

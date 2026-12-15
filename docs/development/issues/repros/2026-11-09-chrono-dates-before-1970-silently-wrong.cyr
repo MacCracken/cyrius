@@ -7,7 +7,7 @@
 # once fixed: every "got" equals its "want" (or the call reports -1 / an error), and the exit is
 # 0. Today on 6.7.18 five of the six lines differ and the exit is 5.
 #
-# Filed with docs/development/issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md.
+# Filed with docs/development/issues/archived/2026-11-09-chrono-dates-before-1970-silently-wrong.md.
 # Found by tanmatra's chrono bridge, whose epoch is 1958-01-01 (TAI).
 #
 #   cyrius build docs/development/issues/repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr /tmp/cpre

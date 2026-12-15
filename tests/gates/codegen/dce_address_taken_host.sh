@@ -1,7 +1,7 @@
 #!/bin/sh
 # dce_address_taken_host.sh — 6.7.21. An `&f` reaches f from the fn that holds it, as a call does: the dead-code
 # pass (FIXUP's reachability, x86 and aarch64) roots an address load only outside every fn, and follows one inside
-# a fn from that fn — the innermost one. issues/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md
+# a fn from that fn — the innermost one. issues/archived/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md
 #
 # THE DEFECT. Every type-3 fixup (an address load: `&f`, a closure literal, a dyn's vtable fill, an async fn's
 # Future) was a ROOT wherever it sat (runtime.cyr _dce_t3_roots), so an `&f` inside a fn nothing calls kept f and

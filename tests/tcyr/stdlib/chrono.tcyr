@@ -78,7 +78,7 @@ assert_eq(is_leap_year(0 - 100), 0, "year -100 not leap");
 assert_eq(is_leap_year(0 - 400), 1, "year -400 leap");
 
 # ---- 6.7.21: the calendar is proleptic Gregorian for every year an i64 epoch reaches
-# (issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md). Until then every routine
+# (issues/archived/2026-11-09-chrono-dates-before-1970-silently-wrong.md). Until then every routine
 # counted forward from 1970: the writer printed a pre-1970 field as non-digit bytes. ----
 test_group("iso8601 writes any epoch");
 assert_streq(iso8601(0 - 1), "1969-12-31T23:59:59Z", "-1 (was 1970-01-01T00:00:0/Z)");

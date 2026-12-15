@@ -1,7 +1,7 @@
 # args_stack_anchor.tcyr — CROSS-HOST, 6.7.21: a Linux executable reads its command line and its
 # environment from its initial stack, through the `_args_sp0` anchor its landing stores.
 #
-# issues/2026-10-31-cyrius-linux-argv-needs-proc.md: on Linux args_init() read argv only from
+# issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md: on Linux args_init() read argv only from
 # /proc/self/cmdline and getenv the environment only from /proc/self/environ, so a chroot without
 # /proc or a process with no free descriptor lost both (`args_init=-24 argc=0`). Now the x86_64 and
 # aarch64 landings (the cross and the native compiler) store the entry stack pointer into the

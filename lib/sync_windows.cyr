@@ -16,7 +16,7 @@
 # the kernel32 reroutes 0xF008 / 0xF009 / 0xF00A. An SRWLOCK cannot be waited on with a deadline
 # (there is TryAcquireSRWLockExclusive, but no timed acquire), so mutex_timedlock could not exist
 # on Windows and the portable surface stayed new / lock / unlock
-# (issues/2026-12-08-sync-has-no-trylock-or-timed-lock.md). lib/thread_win.cyr's channel keeps
+# (issues/archived/2026-12-08-sync-has-no-trylock-or-timed-lock.md). lib/thread_win.cyr's channel keeps
 # its own inline SRWLOCK (it never calls mutex_*). CHANGELOG [6.7.21]
 #
 # HOW IT IS CALLED. No PE reroute takes WaitOnAddress / WakeByAddressSingle, and kernel32 does not

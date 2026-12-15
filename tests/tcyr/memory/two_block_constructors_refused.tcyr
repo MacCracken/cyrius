@@ -8,7 +8,7 @@
 # str_cat_a / str_clone_a / str_builder_build_a (its length, + 1 for the NUL the last two write),
 # str_from_int_a's 24-byte buffer, and everything str_split_a had split so far. Now the refused
 # constructor frees what it took before answering 0.
-# (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md, bayan
+# (issues/archived/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md, bayan
 # 1.11.3's audit; CHANGELOG [6.7.21])
 #
 # Rows: the filed repro's sweep, verbatim in what it asks — refuse each request of each

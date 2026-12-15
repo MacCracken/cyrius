@@ -5,7 +5,7 @@
 # it fail in a test, so the fix shipped without a row. The recipe needs no new hook: since 6.7.19
 # an alloc_push scope routes every alloc() — default_alloc()'s growth included — to an Allocator,
 # and test_allocator() refuses on demand. Push a test_allocator set to fail after n allocations,
-# run the code, pop. (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md;
+# run the code, pop. (issues/archived/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md;
 # docs/stdlib-reference.md § vec.cyr; CHANGELOG [6.7.21])
 #
 # Rows: a full default-allocator Vec's growth refused inside the scope -> vec_push_a returns -1

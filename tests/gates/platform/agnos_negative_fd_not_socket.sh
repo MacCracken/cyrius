@@ -45,7 +45,7 @@
 #       no host-observable answer (the arm's guard answers first; net_connect_nb's error is -1
 #       either way): axis 13 of agnos_peer_fake_kernel.sh pins them by trace (no #56 / #47).
 #
-# 6.7.21 — A4: the socket timeout getters (issues/2026-12-08-net-has-no-socket-timeout-getters.md).
+# 6.7.21 — A4: the socket timeout getters (issues/archived/2026-12-08-net-has-no-socket-timeout-getters.md).
 # On agnos sock_get_recv_timeout / sock_get_send_timeout read the syscall peer's per-socket
 # deadline table, in ms: 30000 (the peer's default) on a fresh socket, never 0; 1500 after 1.5 s;
 # 1 after 500 us; 30000 again after 0. A non-socket fd is refused first, as the other arms: -9 for

@@ -46,7 +46,7 @@ sandhi's pooled servers hand each accepted connection to their workers over one 
 the last of its threads to let go of it. The channel is what a start still keeps: 56 + `backlog` · 8 + 32 bytes and
 an 8-byte mutex, 1,120 B at the default backlog of 128 (Linux). Measured with `alloc_used()` around ten start/stop
 cycles of a 16-worker, backlog-128 pool: 1,136 B a start, the channel and `sock_bind`'s sockaddr (filed separately,
-`2026-12-08-sock-bind-allocates-its-sockaddr.md`); 4,792 B before 1.14.7.
+`archived/2026-12-08-sock-bind-allocates-its-sockaddr.md`); 4,792 B before 1.14.7.
 
 sandhi needs only item 2. With `chan_free`, it frees the channel in `_sandhi_pool_rec_release`
 (sandhi `src/server/mod.cyr`), which runs once the start's last thread has let go, so no thread can touch the channel

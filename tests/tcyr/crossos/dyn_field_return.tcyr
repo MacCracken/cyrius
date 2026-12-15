@@ -1,7 +1,7 @@
 # dyn_field_return.tcyr — 6.7.21: `return p.o;` of a dyn field, and `return G;` of a dyn global, in a fn declared
 # `: dyn Tr` COPY the dyn, as the guide's source table says ("another dyn of the same trait — a name, a field, a call
 # returning one — a copy") and as `var t: dyn Tr = p.o;` already did. Through 6.7.20 both were refused, "dyn Tr 'o'
-# (a field) used as a value" / "dyn Tr 'G' used as a value" (issues/2026-12-06-return-of-a-dyn-field-is-refused.md):
+# (a field) used as a value" / "dyn Tr 'G' used as a value" (issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md):
 # the return's pair arms took only a bare local or a call. The pair return runs on every ABI — rax:rdx (SysV and
 # Win64), x0:x1 (aarch64 ELF and Mach-O), cx's two registers — so every row runs on every host.
 #

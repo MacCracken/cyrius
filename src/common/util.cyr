@@ -1970,7 +1970,7 @@ fn _gv_has_bytes(S, vi): i64 {
 # nothing that runs: `_dce_data_drops` (runtime.cyr) marks it here, a byte per global (1 = dropped), and the layout
 # gives it no place while the image writers skip its bytes. It was laid out and written whole, so a `var _ring:
 # u8[4096];` that only a dead fn touched kept its 4 KiB of memory and an initializer list its file bytes too. 0 = none
-# dropped: CYRIUS_DCE unset, cx, `object;`, a failed compile. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# dropped: CYRIUS_DCE unset, cx, `object;`, a failed compile. issues/archived/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
 # — CHANGELOG [6.7.21]
 var _gv_drop = 0;
 fn _gv_dropped(vi): i64 {

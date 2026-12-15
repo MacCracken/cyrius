@@ -93,7 +93,7 @@ fn test_strptime_day_the_month_lacks() {
     assert_eq(dt_strptime("02-28", "%m-%d"), 5011200 * ns, "02-28 with no %Y (1970)");
 }
 
-# 6.7.21 (issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md): the calendar is
+# 6.7.21 (issues/archived/2026-11-09-chrono-dates-before-1970-silently-wrong.md): the calendar is
 # proleptic Gregorian for any year. The filed repro's six lines, verbatim in value: each was
 # WRONG but the 1972 control (1958 parsed to 0, 1969-12-31T23:59:59 to 31535999, epoch -1
 # decoded to 1970-01-01 hour 0).

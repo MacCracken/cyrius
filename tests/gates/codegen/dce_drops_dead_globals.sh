@@ -1,7 +1,7 @@
 #!/bin/sh
 # dce_drops_dead_globals.sh — 6.7.21. CYRIUS_DCE=1 lays out only the globals some surviving code names: a global
 # whose every use sits in a fn the dead-code pass removes takes no place in the image — no memory, and no file bytes
-# for one with a value. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# for one with a value. issues/archived/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
 #
 # THE DEFECT. FIXUP laid out every global (x86 _fx_var_layout, the aarch64 FIXUP's _gv_layout) and the writers put
 # every byte of the ones with a value in the file, before and whatever the reachability pass decided, so a `var

@@ -6,7 +6,7 @@
 # that answered the vec's growth requests with its rendered buffer. vec_with_capacity(_a) makes the
 # first buffer hold n elements (any n), vec_reserve_a makes room for n more (exactly len + n), and
 # vec_from_buf(_a) adopts the caller's buffer with no copy; vec_push_a doubles from whatever
-# capacity it finds. (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md, svara's section;
+# capacity it finds. (issues/archived/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md, svara's section;
 # CHANGELOG [6.7.21])
 #
 # Rows: the svara repro's 4,410 words through vec_with_capacity keep exactly words + header (they

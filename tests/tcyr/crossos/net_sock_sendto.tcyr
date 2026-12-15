@@ -6,7 +6,7 @@
 # answer, which comes from the responder's own address, so a connected socket would drop it)
 # reached for lib/syscalls' raw sys_sendto and lib/net's private _net_sa4_fill on Linux and macOS,
 # and on Windows, where sys_sendto declines with -38 (ws2_32's sendto was not routed), could not
-# send it at all (issues/2026-12-08-net-has-no-public-sendto.md). Both verbs go through one
+# send it at all (issues/archived/2026-12-08-net-has-no-public-sendto.md). Both verbs go through one
 # per-OS primitive, _net_os_sendto: sendto(2) with MSG_NOSIGNAL on Linux, SO_NOSIGPIPE + sendto on
 # macOS, ws2_32's sendto through GetProcAddress + callptr on Windows, -38 on agnos and cx.
 #

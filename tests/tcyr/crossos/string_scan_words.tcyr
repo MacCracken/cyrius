@@ -1,7 +1,7 @@
 # string_scan_words.tcyr — 6.7.21: lib/string.cyr's word-at-a-time scanners against byte-loop references, at
 # every start offset mod 8, and at guard pages (stdlib pass P1, roadmap § 6.7.21).
 #
-# strlen (issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md). Through 6.7.20 strlen
+# strlen (issues/archived/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md). Through 6.7.20 strlen
 # walked BYTES to the next 8-byte boundary before reading words, so the same 13-byte string cost 1.7x more at
 # offset 1 than at offset 0 (cycc packs literals unaligned). It now reads the 8-aligned word holding s, forces
 # the word's bytes BEFORE s to 0xFF, and finds the NUL's index in the hit word by a multiply. What can go wrong

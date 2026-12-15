@@ -1,7 +1,7 @@
 # tls_native_socket_timeout_reports_timeout.tcyr — 6.7.21 (a10): a native TLS handshake, read or
 # write that the SOCKET's own timeout ended (SO_RCVTIMEO / SO_SNDTIMEO, set with
 # sock_set_recv_timeout / sock_set_send_timeout) answers TLS_ERR_TIMEOUT (-22); a dead or reset
-# socket stays TLS_ERR_IO (-12) (issues/2026-12-08-net-has-no-socket-timeout-getters.md, its TLS
+# socket stays TLS_ERR_IO (-12) (issues/archived/2026-12-08-net-has-no-socket-timeout-getters.md, its TLS
 # half; the agent's default a10).
 #
 # ⛔ WHY. The default transport's read and write loops (_tn_io_read_full / _tn_io_write_all in

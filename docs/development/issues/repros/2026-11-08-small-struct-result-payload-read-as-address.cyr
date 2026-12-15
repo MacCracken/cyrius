@@ -7,7 +7,7 @@
 # fixed: either a compile error at the binding, or both reads print 56 and the exit is 0. Today
 # the first field read is SIGSEGV (exit 139).
 #
-# Filed with docs/development/issues/2026-11-08-small-struct-result-payload-read-as-address.md.
+# Filed with docs/development/issues/archived/2026-11-08-small-struct-result-payload-read-as-address.md.
 # Found by tanmatra's Cyrius port (M1, probing `Nucleus { z: u32; a: u32 }` for M2).
 #
 #   cyrius build docs/development/issues/repros/2026-11-08-small-struct-result-payload-read-as-address.cyr /tmp/srp

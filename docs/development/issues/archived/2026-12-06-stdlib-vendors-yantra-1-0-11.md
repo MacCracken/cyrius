@@ -1,4 +1,4 @@
-# stdlib: `cyrius lib sync --full` vendors yantra 1.0.11 as `lib/yantra.cyr` — open — RESOLVED
+# stdlib: `cyrius lib sync --full` vendors yantra 1.0.11 as `lib/yantra.cyr` — RESOLVED
 
 > ✅ **RESOLVED in v6.7.19** (lane refold, commit fd8b0f9f1): `lib/yantra.cyr` is yantra 1.3.0, byte-identical to `cyrius distlib` at its tag `a4e2c93` on a clean `git archive` (reproducible; yantra's `dist/` is untracked), and `docs/ecosystem.md`'s fold table names the tag (`fold_table_matches_vendored.sh`). A full `cyrius lib sync` vendors the current fold. CHANGELOG [6.7.19]
 

@@ -10,7 +10,7 @@
 # alloc_via + copy + free_via(owner, old) on any other Allocator; the inline buffer at sb + 24 is
 # never freed; an `_a` grow through another Allocator frees through the recorded owner and records
 # the new one; the plain appenders grow through the recorded owner.
-# (issues/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md; CHANGELOG [6.7.21])
+# (issues/archived/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md; CHANGELOG [6.7.21])
 #
 # Rows: the filed probe (4,096 x 64 B through a counting freelist Allocator) frees the 11
 # out-of-line buffers it outgrew (0 before; its 12 grows start from the inline buffer); the inline
@@ -257,7 +257,7 @@ assert_eq(load8(load64(s8) + 64), 33, "the text moved with it");
 assert_eq(load64(s8 + 8), 64 + 1 + 128, "len 193");
 
 # ---- the four non-aborting verbs (6.7.21's a3; the issue's pramana / bodh ask and
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md item 3) ----
+# issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md item 3) ----
 
 # The 6.7.20 escaper, putc by putc: the bytes str_builder_add_json_str wrote before it counted
 # the escaped length first. The new forms must write exactly these.

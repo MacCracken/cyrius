@@ -9,7 +9,7 @@
 # builtin on the target it runs on (x87 on x86_64, the polyfill on aarch64). Expected once fixed: every "got"
 # equals its "want" and the exit is 0. Today on 6.7.18 all six differ and the exit is 6.
 #
-# Filed with docs/development/issues/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md, from kimiya
+# Filed with docs/development/issues/archived/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md, from kimiya
 # (its M3 kinetics port: Arrhenius A·exp(−Ea/RT) at low T, aarch64 up to 39 ulp from the Rust oracle).
 #
 #   cyrius build docs/development/issues/repros/2026-11-09-exp-polyfill-double-rounds-subnormal-results.cyr /tmp/expdr

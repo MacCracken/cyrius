@@ -13,7 +13,7 @@
 # T = f32: an f32 local, parameter, global, capture, a call at an f32 instance, and through `p: *T` a `*f32` / `&f`
 # (`_ic_pscalar`'s 0x24) — each the WHOLE argument, the 6.7.9 rule. An untyped `var` (a local, the declaration zone, a
 # late global, a destructure, a method chain) takes the f32 as it takes an f64. The instance is `g$f32`, never `g$i32`.
-# Filed: docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md
+# Filed: docs/development/issues/archived/2026-12-02-generics-refuse-f32-type-argument.md
 #
 #   R1 the filed repro's two fns, verbatim, with a harness line: p0_generic() is 0x40400000 (3.0f) — exit 33 — on
 #      x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); it was refused at the type argument

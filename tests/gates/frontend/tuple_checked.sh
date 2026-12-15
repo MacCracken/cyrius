@@ -543,7 +543,7 @@ refused r12k "$A12 'G'" "R12k: a global, \`G = 5\` at top level" "${TH}var GH = 
 refused r12l "$A12 'G'" "R12l: a classic-for step \`G = 5\`" "${TH}var GH = H { 1, 2, 3, 4 };\nvar G: (i64, i64) = GH.p;\nfn f(): i64 {\n    for (var i = 0; i < 2; G = 5) { i = i + 1; }\n    return 0;\n}\nsyscall(60, f());\n"
 refused r12m "cannot copy 'p' into a variable of a different struct/vector type: 't'" "R12m: a struct into a tuple (by sid)" "${P}${TT}    var p: P;\n    t = p;${TE}"
 refused r12n "cannot copy 'u' into a variable of a different struct/vector type: 't'" "R12n: another tuple type" "${TT}    var u: (i64, f64);\n    t = u;${TE}"
-# 6.7.21 (met in issues/2026-12-06-return-of-a-dyn-field-is-refused.md's lane): a top-level source that reports its own
+# 6.7.21 (met in issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md's lane): a top-level source that reports its own
 # refusal — a field of a struct call's result, which needs a frame (`mkh(3).p`) — is that one line: the assignment and
 # the field store added R12's "not a tuple" before it. RED on the lane's beddfb647: R12t / R12u (two lines each).
 refused r12t "'mkh' returns a struct by value, and a struct result needs storage in a fn's frame" "R12t: \`G = mkh(3).p\` at top level: the call's one refusal" "${TH}fn mkh(k): H { var h: H; h.a = k; return h; }\nvar GH = H { 1, 2, 3, 4 };\nvar G: (i64, i64) = GH.p;\nsyscall(1, 1, \"\", 0);\nG = mkh(3).p;\nsyscall(60, 0);\n"

@@ -32,7 +32,7 @@ diagnostic and computes on the bit patterns:
    `f64_floor(7)` is +0 and `f32_from(7)` is +0. The same constant passed to a user fn's f64 parameter warns (kind 4,
    6.7.11's ARG-7, whose list of argument paths names no builtin).
 5. **`%` with a float left operand** is the integer remainder of the bit patterns: 5.5 % 2.0 is 0x00B00000 at f32 and
-   7.5 % 2.0 is 0x001E000000000000 at f64. `proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md` records the f64
+   7.5 % 2.0 is 0x001E000000000000 at f64. `proposals/archived/2026-12-02-exact-f64-fmod-and-rem-euclid.md` records the f64
    case under Interactions and leaves a diagnostic out of its bite.
 
 And one text:

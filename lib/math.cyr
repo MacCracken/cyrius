@@ -1031,7 +1031,7 @@ fn f32_rem_euclid(x, y): i64 {
 # RUST'S f64 / f32 SURFACE (CHANGELOG [6.7.21])
 # ================================================================
 # The f64 / f32 methods a Rust port needs, each a private copy in every port until now
-# (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md): the class tests, copysign,
+# (issues/archived/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md): the class tests, copysign,
 # sin_cos, total_cmp, the trunc-based fract, round half away from zero, `u64 as f64`, an unsigned
 # saturating add and Rust's saturating `as` from a float to each integer type. Where Rust's
 # answer is defined on the bits they are bit tests and integer operations, so every target gives

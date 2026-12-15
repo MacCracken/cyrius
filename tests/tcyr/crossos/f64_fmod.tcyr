@@ -1,6 +1,6 @@
 # f64_fmod.tcyr — f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid are EXACT and give glibc's
 # bits on every target (lib/math.cyr, CHANGELOG [6.7.21]; the proposal
-# docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md, the user's D2).
+# docs/development/proposals/archived/2026-12-02-exact-f64-fmod-and-rem-euclid.md, the user's D2).
 #
 # Cyrius had no floating-point remainder: f64 `%` is the integer remainder of the bits (6.7.13's
 # D12, unchanged), and the inline forms x - trunc(x/y)·y / x - floor(x/y)·y round the quotient

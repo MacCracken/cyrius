@@ -259,7 +259,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     #
     # A refused struct allocation returns 0 too (6.7.19): the memset wrote through the 0 and faulted, at
     # the top and in a nested object's or an element's decode (item 1 of
-    # issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.19]
+    # issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.19]
     # 6.7.21's a32: an object nested past the cap returns 0 before it allocates or reads a byte (PP_DJV_CAP).
     op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset, _dd) {\nif (json == 0) { return 0; }\nif (_dd > ");
     op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
@@ -343,7 +343,7 @@ fn PP_DFKIND(S, fi): i64 {
 # ⛔ 6.7.21's a8 — THE WRITER THAT REPORTS A REFUSED ALLOCATION. `Name_to_json(ptr, sb)` appends through the back-compat
 # `str_builder_*` verbs, which end the process on a refused grow ("str_builder: alloc failed", CYRIUS-2026-0004's
 # abort), and returns 0: a program serializing through the derive could not survive running out of memory (item 3 of
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). Every `#derive(Serialize)` struct now also
+# issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). Every `#derive(Serialize)` struct now also
 # gets `Name_to_json_a(a, ptr, sb)`: the same bytes, each append through its `_a` verb (`str_builder_add_cstr_a`,
 # `_add_int_a`, `_add_json_str_a`, `_add_json_cstr_a`: -1 with the builder unchanged on a refused grow through `a`),
 # `_rc = _rc | <verb>_a(a, sb, ..);` — an OR, no jump (PP_DFKIND's note: the 1023-jump-target cap) — a nested derived
@@ -560,7 +560,7 @@ fn PP_DVGET(out, op, fi): i64 {
 # 6.7.21: the name is looked up as the C string it is (`bayan_json_get_by_cstr`, the same compare: length, then bytes),
 # so a decode allocates no key: a refused `str_from("<field>")` passed 0, which bayan answers "absent", and the decoder
 # returned its struct with that field 0 where the document said 2 (item 2 of
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); every decode also leaked a Str header per
+# issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); every decode also leaked a Str header per
 # field. CHANGELOG [6.7.21]
 fn PP_DPAIRS_KEY(S, out, op, fi): i64 {
     op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_cstr(pairs, \"");
@@ -603,7 +603,7 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
 # 6.7.21: an object bayan_json_parse refuses (its 0: a refused allocation, or a duplicate key since bayan 1.11.1)
 # clears `_vok` too, by a compare (no jump: PP_DFKIND's note). The inner decoder is still called on the 0, as it was:
 # a derived one answered a zeroed struct for no pairs, which `_cy_nestcp` copied in, so the field read as an object of
-# absent keys (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); since a20 it
+# absent keys (item 2 of issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); since a20 it
 # answers 0, and a hand-written `<type>_from_json` gets bayan's 0 as it always did. CHANGELOG [6.7.21]
 fn PP_DNEST_PAIRS(S, out, op, fi): i64 {
     var tn = S + 0x1FE000 + fi * 32;

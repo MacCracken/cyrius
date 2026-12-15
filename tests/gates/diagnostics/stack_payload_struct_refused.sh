@@ -1,6 +1,6 @@
 #!/bin/sh
 # stack_payload_struct_refused.sh — 6.7.21 (D6, the user's decision, 2026-12-14: "refuse at every size";
-# issues/2026-11-08-small-struct-result-payload-read-as-address.md). A STRUCT VALUE IS NO `: stack` VARIANT'S PAYLOAD.
+# issues/archived/2026-11-08-small-struct-result-payload-read-as-address.md). A STRUCT VALUE IS NO `: stack` VARIANT'S PAYLOAD.
 #
 # THE DEFECT (measured on 6.7.18 – 6.7.20, x86_64; identically on aarch64 and PE). A `: stack` enum's payload
 # constructor (`Ok`, `Err`, `Some`, a program's own) takes its payload in an untyped parameter, which takes a word

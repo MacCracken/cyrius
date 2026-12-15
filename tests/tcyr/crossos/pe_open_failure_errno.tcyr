@@ -14,7 +14,7 @@
 # CREATE_NEW over an existing DIRECTORY fails with ERROR_ACCESS_DENIED on Windows 11 (wine says
 # ERROR_FILE_EXISTS), so file_create_exclusive asks the name and answers -17 as every other target
 # does — the third group pins that. CHANGELOG [6.7.14]
-# The last group (issues/2026-12-13-pe-sys-access-answers-0-for-a-dangling-symlink.md, 6.7.21's D5):
+# The last group (issues/archived/2026-12-13-pe-sys-access-answers-0-for-a-dangling-symlink.md, 6.7.21's D5):
 # access follows a symlink on Windows too, natively — a dangling link answered 0 there. CHANGELOG [6.7.21]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

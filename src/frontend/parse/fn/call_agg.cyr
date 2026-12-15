@@ -1563,7 +1563,7 @@ fn _async_mv_say(S, noff, cut, n): i64 {
 # 6.7.15: an undefined callee with a `.field` chain (`_call_undef`, parse/expr/postfix.cyr) moves it too.
 # CHANGELOG [6.7.15]
 # 6.7.15: the callee `noff` named as the source spells it — a method `Pt.dup`, not its fn `Pt_dup` (`_fn_src_name`).
-# ⛔ 6.7.21 — at the CALL, with its source line and caret (met in issues/2026-12-06-return-of-a-dyn-field-is-refused.md's
+# ⛔ 6.7.21 — at the CALL, with its source line and caret (met in issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md's
 # lane): it printed its head alone, at the cursor — inside the arguments (`G = mkb(3);` at the `3`) or past the `(`
 # — where the vector twin (`_svc_toplevel_err`) shows the line with the caret under the callee. `_rtsc_ti`.
 var _tsc_n = 0;

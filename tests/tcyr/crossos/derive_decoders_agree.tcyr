@@ -481,7 +481,7 @@ assert_eq(test_allocator_alloc_count(rf_ts), 1, "scanner: it asked for the struc
 # The scanner memset a refused struct (the outer one at k 0, the nested one's at k 1); the pairs form copied a
 # nested struct from the 0 its decoder returned for a refused allocation. Each now returns 0 for those (6.7.19), and
 # (6.7.21) so does every other refusal: the pairs form allocates no key, and a refused nested bayan_json_parse is 0
-# (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md: a refused key decoded its
+# (item 2 of issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md: a refused key decoded its
 # field as absent, and a refused parse the nested struct as an object of absent keys).
 var sw_n = 0;   # the last sweep's allocation count
 fn sweep(d, w): i64 {
@@ -518,7 +518,7 @@ assert_eq(sw_p, sw_n,
   "pairs: refusing from each allocation on, every decode returns 0 (6.7.20: the keys' refusals kept the struct)");
 
 # ── a refused KEY, a refused Str / cstring COPY, a refused nested-object PARSE: the reader's failure, 0 (6.7.21) ──
-# Item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md. Each read as an absent value,
+# Item 2 of issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md. Each read as an absent value,
 # and the decoder returned its struct: a refused `str_from("<field>")` key (the pairs form) left that field 0, a
 # refused Str / cstring copy (both decoders) left the field 0, and a refused bayan_json_parse of a nested object (the
 # pairs form) copied in a zeroed struct. Now the pairs form looks the key up as the C string it is (no allocation),

@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/diagnostics/field_offset_advice.sh — 6.7.21 (the user's D7, 2026-12-14;
-# issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md, sharira's port, probe L7).
+# issues/archived/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md, sharira's port, probe L7).
 #
 # THE DEFECT. `&x.f` is refused (6.7.13's D3 (b)) with "write `&x + offset` or reach it through a `*T`" — right for a
 # struct value, wrong for the pointer library code holds its records by: with `p: *Bone` (a 52-byte record), `p + 40`

@@ -327,7 +327,7 @@ This proposal is the case it set aside. N is fixed at compile time and the eleme
    - **A shared handle:** two struct copies share one buffer. Rust's `[T; N]` is `Copy`, and mastishk's
      `*self = Self::default()` must reset the elements, not rebind a buffer.
    - **No inline bytes** for `#[repr(C)]` or GPU layouts.
-   - **The open `vec` issues** (`issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md`).
+   - **The open `vec` issues** (`issues/archived/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md`).
 
    This proposal takes that design's metadata technique, not its representation.
 3. **A nested struct of N fields with pointer access (soorat's `SrM4`).**
@@ -378,7 +378,7 @@ Both stand-ins sit in the proposal's table, but sharira adds two observations:
   `issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md` has the details.
 - **On open question 1: a nested struct field needs an address too.** sharira's bones hold their rotation as a
   nested `SharQuat`, reached only through generated `: *T` helpers, because the refusal's `&x + offset` is wrong for a
-  `*T` (`issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md`, filed with this section). If `&s.f`
+  `*T` (`issues/archived/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md`, filed with this section). If `&s.f`
   becomes the exception for array fields, the same exception for nested struct fields would cover both; if the
   address gets another spelling, `offsetof(T, f)` would serve both.
 

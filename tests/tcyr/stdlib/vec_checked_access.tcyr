@@ -5,7 +5,7 @@
 # could call none of them unchecked; nor could it give a vec's storage back, there being no free.
 # vec_get / vec_set / vec_select_nth keep their abort for programs; the checked forms answer 1 / 0
 # and never touch what they were handed on a 0. vec_free_a gives the buffer, then the header, back
-# to the Allocator they came from. (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md;
+# to the Allocator they came from. (issues/archived/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md;
 # CHANGELOG [6.7.21])
 #
 # Rows: vec_try_get / vec_try_set / vec_try_select_nth answer 0 below 0, at len and past it (on an

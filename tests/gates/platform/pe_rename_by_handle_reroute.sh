@@ -7,7 +7,7 @@
 # ⛔ WHY: with dwShareMode 3 Windows refused every later open asking for delete access while a cyrius
 # descriptor held the file, and MoveFileExW and DeleteFileW ask for it: file_rename from or onto a
 # held file, file_write_atomic onto one and xunlink of one each answered -13 where Linux answers 0
-# (issues/2026-12-09-pe-a-file-another-descriptor-holds-open-cannot-be-renamed-or-unlinked.md, found
+# (issues/archived/2026-12-09-pe-a-file-another-descriptor-holds-open-cannot-be-renamed-or-unlinked.md, found
 # by bhava's port). Wine cannot show the replace (it refuses FileRenameInfoEx ERROR_ACCESS_DENIED in
 # every form): real Windows can — the cass cross-OS leg runs tests/tcyr/crossos/
 # held_open_rename_unlink.tcyr, whose replace rows are red there without the retry.

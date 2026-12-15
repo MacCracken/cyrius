@@ -6,7 +6,7 @@
 # builder faulted in the first append (garjan's fault-injection sweep, case 4). Now the join
 # counts its length, takes the result's bytes + NUL and its header, and copies each part once;
 # either allocation refused gives 0 (the refused header gives the bytes back).
-# (issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md — str_join; the stdlib
+# (issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md — str_join; the stdlib
 # pass P1: "str_join <= 1.1x"; CHANGELOG [6.7.21])
 #
 # Rows: the joined text for several shapes (one part, empty parts, an empty separator, a long

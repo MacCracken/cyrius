@@ -23,7 +23,7 @@
 # ⚠ In crossos/ so it runs on the real hosts: aarch64 is where the polyfill IS the builtin, and
 # Windows is where x87 precision control differs.
 #
-# ⛔ 6.7.21 (issues/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md, kimiya): exp / exp2 are
+# ⛔ 6.7.21 (issues/archived/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md, kimiya): exp / exp2 are
 # Arm's table-driven design, no longer fdlibm's e_exp.c kernel, which rounded a subnormal result TWICE
 # (y to 53 bits, then the 2^-1000 multiply onto the subnormal grid) and misrounded about 10 % of normal
 # results. Five pins below moved, each TO the correctly rounded value (the old bits marked "fdlibm").
@@ -130,7 +130,7 @@ fn special(op, x, c, bits, name): i64 {
     return 0;
 }
 
-# The filed repro's rows (issues/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md): x and
+# The filed repro's rows (issues/archived/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md): x and
 # exp(x) / exp2(x) correctly rounded (MPFR; glibc 2.44 agrees). The polyfill must give exactly that;
 # on aarch64 the polyfill IS the builtin, so the builtin must too.
 fn repro_row(op, x, want, name): i64 {

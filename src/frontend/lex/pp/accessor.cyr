@@ -266,7 +266,7 @@ fn PP_DCSTR_SER(out, op, off, wa): i64 {
 # decoder returned its struct: a refused `Str` / `cstring` copy read as a document without the key (`label` 0 where the
 # document said "x"). Now it clears `_vok` and the decoder returns 0 at its end (PP_DVEC_END), as 6.7.19 made a refused
 # struct, nested or `Vec` allocation (item 2 of
-# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.21]
+# issues/archived/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.21]
 fn PP_DTEXT_HELPERS(out, op, sfx, fname, tname): i64 {
     op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_");
     op = op + PP_EMIT_STR(out, op, sfx);

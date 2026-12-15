@@ -537,7 +537,7 @@ fn _dce_hash_build(fnc): i64 {
 # (`_dce_in_loser`) is neither, as a call there is. The edges are a CSR, built once per FIXUP: host fi's targets
 # are `_dce_t3_tg[hd[fi] .. hd[fi + 1])`, and the propagations follow them when they pop fi (`_dce_t3_push`).
 # `_dce_host_build` must have run. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
-# issues/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md — CHANGELOG [6.7.21]
+# issues/archived/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md — CHANGELOG [6.7.21]
 var _dce_t3_hd = 0;   # fnc + 1 words (host fi's targets start at word fi); 0 = no graph (every target a root)
 var _dce_t3_tg = 0;
 fn _dce_t3_roots(live, fcnt): i64 {
@@ -888,7 +888,7 @@ fn _bm_set(b, i): i64 {
 # global no counted fixup names, a never-named one included — or 0 when none drops or it cannot be built (an alloc
 # failed, a body past 2 GiB): then every global stays. Both FIXUPs ask it after their sweep, with CYRIUS_DCE=1 to lay
 # out only the rest, unset for the advisory's hint (_dce_data_stash). Until 6.7.21 every global was laid out and
-# written, so a buffer only dead fns touched shipped whole. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# written, so a buffer only dead fns touched shipped whole. issues/archived/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
 # — CHANGELOG [6.7.21]
 var _dce_sw_base = 0;   # the removed bodies, start << 32 | end, merged, by start
 var _dce_sw_n = 0;
@@ -977,7 +977,7 @@ fn _dce_in_swept(coff): i64 {
 # an extent was not recorded, a writer the lexer does not know moved the pool (util.cyr _sp_set), a string fixup
 # names an offset past the pool, an alloc fails, or every byte is kept; else 1. Until 6.7.21 the pool was written
 # whole, so a literal only dead code read shipped (the filed repro: 100,000 bytes in a 104,528-byte binary).
-# issues/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md — CHANGELOG [6.7.21]
+# issues/archived/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md — CHANGELOG [6.7.21]
 var _dce_sx_k = 0;   # `_dce_sx_in`'s cursor into the recorded initializers
 fn _dce_str_compact(S, a64): i64 {
     if (_dce_sw_base == 0) { return 0; }

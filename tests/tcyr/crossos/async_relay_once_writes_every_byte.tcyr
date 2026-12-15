@@ -42,7 +42,7 @@
 #       -10060), never 0 (EOF); every count before it is the file's advance, and the file advanced
 #       past them (the failing call consumed its read). Real Windows takes the first 16 MiB send
 #       whole and times out on the second (cass); wine and Linux / macOS time out on the first.
-#   R7  the filed repro (issues/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md):
+#   R7  the filed repro (issues/archived/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md):
 #       a 32 MiB file into a non-blocking socket whose peer never reads, len 64 MiB. The relay
 #       returns, `written` > 0 and equal to the file's position; relaying again into the still-full
 #       socket answers -EAGAIN (Linux -11, macOS -35, wine -10035) with the position unchanged —

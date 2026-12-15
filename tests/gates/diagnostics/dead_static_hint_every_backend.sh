@@ -21,7 +21,7 @@
 # CHANGELOG [6.6.10]
 #
 # 6.7.21 — THE HINT NAMES WHAT CYRIUS_DCE=1 DROPS. The flag drops every global no surviving code names
-# (runtime.cyr _dce_data_drops; issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md), so "DCE NOPs
+# (runtime.cyr _dce_data_drops; issues/archived/2026-12-07-dce-keeps-globals-only-dead-fns-use.md), so "DCE NOPs
 # code but keeps .bss" became false. Unset, the hint is "N bytes in M global(s) no reachable code uses —
 # CYRIUS_DCE=1 drops them" (_dce_data_stash), counted over the globals, not the dead fns' statics: a
 # top-level buffer only a dead fn uses is named too (the `top` fixture — 6.6.10's attribution missed it).

@@ -1,6 +1,6 @@
 # net_socket_timeout_getters.tcyr — 6.7.21: lib/net.cyr's sock_get_recv_timeout /
 # sock_get_send_timeout read a socket's SO_RCVTIMEO / SO_SNDTIMEO back, in milliseconds (0 = none),
-# on every host target (issues/2026-12-08-net-has-no-socket-timeout-getters.md).
+# on every host target (issues/archived/2026-12-08-net-has-no-socket-timeout-getters.md).
 #
 # ⛔ WHY. lib/net.cyr could set a socket's timeouts (sock_set_recv_timeout / _send_timeout) and not
 # read them: a wrapper (sandhi's sandhi_conn_send_all / _recv_all) that retries an interrupted call

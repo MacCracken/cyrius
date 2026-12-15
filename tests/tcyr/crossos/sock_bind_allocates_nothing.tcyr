@@ -2,7 +2,7 @@
 # stack, so it allocates nothing, failed or not, on every target that has BSD sockets.
 # CHANGELOG [6.7.21]
 #
-# THE GAP THIS GUARDS (issues/2026-12-08-sock-bind-allocates-its-sockaddr.md, sandhi 1.14.1's
+# THE GAP THIS GUARDS (issues/archived/2026-12-08-sock-bind-allocates-its-sockaddr.md, sandhi 1.14.1's
 # review): sock_bind built its address with sockaddr_in(), an alloc(16) the no-free heap never got
 # back, so a server restarted in a loop or retrying a busy port grew by 16 bytes a try — the
 # issue's loop (100 udp_socket + sock_bind(fd, 0, 0) + sock_close) measured 1600 bytes on x86_64
