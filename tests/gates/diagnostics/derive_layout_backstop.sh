@@ -31,6 +31,11 @@
 #   G  controls: the same name declared twice IDENTICALLY (agnosys + sigil vendored side by side
 #      in nine repos), or with the same field names at the same offsets and other field TYPES
 #      (garjan + prani's DcBlocker: f64 then i64) -> build and run
+#   H  (6.7.21, the derive review: what the guide says of an enum field) a struct field typed with a
+#      `#derive`d enum of TWO variants -> refused by the backstop (the derive sizes the field as the
+#      enum's member table, 16, the parser as the 8-byte value: the user's open question); of ONE
+#      variant -> builds, and `T_to_json` writes the variant's name. The rows move with the decision.
+#      CYCC= the tree before 1387720b1 (fd8006cd1) -> the one-variant row RED (the field written `null`).
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -151,5 +156,37 @@ else
     else bad "G: a same-layout redefinition with other field types ran with $grc, want 28"; fi
 fi
 
+# --- H: a field typed with a derived enum: two variants refused, one builds (6.7.21, the guide's statement) ---
+printf '%s
+#derive(Serialize)
+enum E { A = 3; B = 7; }
+#derive(Serialize)
+struct S { e: E; n; }
+fn main() { return 0; }
+var r = main(); syscall(SYS_EXIT, r);
+' "$HDR" > "$T/h1.cyr"
+build h1
+first=$(grep -E '^(error|warning)' "$T/h1.err" | grep -v 'unreachable' | head -1)
+if [ "$rc" -eq 0 ]; then bad "H: a field typed with a two-variant derived enum BUILT (rc 0) — update the guide's enum-field paragraph"
+elif ! printf '%s' "$first" | grep -q "$MSG"; then bad "H: the two-variant enum field is refused, but not by the backstop first: $first"
+else ok "H: a field typed with a two-variant derived enum is refused by the backstop"; fi
+printf '%s
+#derive(Serialize)
+enum E { ONLY = 4; }
+fn E_from_json(p): i64 { return 0; }
+#derive(Serialize)
+struct S { e: E; n; }
+fn main() { alloc_init(); var s: S; s.e = 4; s.n = 2; var sb = str_builder_new(); S_to_json(&s, sb);
+if (str_eq_cstr(str_builder_build(sb), "{\\"e\\":\\"ONLY\\",\\"n\\":2}") == 1) { return 42; } return 1; }
+var r = main(); syscall(SYS_EXIT, r);
+' "$HDR" > "$T/h2.cyr"
+build h2
+if [ "$rc" -ne 0 ] || grep -q '^error' "$T/h2.err"; then bad "H: a field typed with a one-variant derived enum was refused: $(grep '^error' "$T/h2.err" | head -1)"
+else
+    chmod +x "$T/h2.bin"; hrc=0; "$T/h2.bin" || hrc=$?
+    if [ "$hrc" -eq 42 ]; then ok "H: a one-variant derived enum field builds and is written by name"
+    else bad "H: the one-variant enum field ran with $hrc, want 42 ({\"e\":\"ONLY\",\"n\":2})"; fi
+fi
+
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), and one with the same names and offsets still builds (G)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), and an enum field builds at one variant and not at two (H)"

@@ -68,6 +68,8 @@
 # 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (dv_dup: `x` once, the compiler's
 # PP_DFIELD_SHADOW and the tool's _asf_fld_seen). The 6.7.19 tool lists dv_dup_x / dv_dup_set_x twice (axes 1 and 5);
 # the 6.7.19 compiler emits them twice (the duplicate-fn warning, last definition wins: axes 1 and 8).
+# 6.7.21's a8: every struct and enum derive also emits `<T>_to_json_a` (arity 3); the tool lists it (axis 5's table).
+# The tool without it: axis 2 RED (16 public `_to_json_a` omitted) and the private count 6 -> 22 (measured 2026-12-14).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -222,7 +224,8 @@ for f in $(comm -13 "$T/A.txt" "$T/E.txt"); do
     grep -q "'$f' is private to its file" "$T/c.err" || notpriv="$notpriv $f"
 done
 check "omitted fns that are NOT private (a miss)" "" "$notpriv"
-check "  (the private file's 5 non-public fns are the ones omitted)" 5 "$nomit"
+# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6).
+check "  (the private file's 6 non-public fns are the ones omitted)" 6 "$nomit"
 
 echo "axis 3 — one caller naming every listed fn with its listed arity compiles clean"
 {
@@ -254,6 +257,7 @@ dv_plain::dv_ad_h/1
 dv_plain::dv_ad_set_g/2
 dv_plain::dv_ad_set_h/2
 dv_plain::dv_ad_to_json/2
+dv_plain::dv_ad_to_json_a/3
 dv_plain::dv_da_d/1
 dv_plain::dv_da_e/1
 dv_plain::dv_da_from_json/1
@@ -261,22 +265,28 @@ dv_plain::dv_da_from_json_str/1
 dv_plain::dv_da_set_d/2
 dv_plain::dv_da_set_e/2
 dv_plain::dv_da_to_json/2
+dv_plain::dv_da_to_json_a/3
 dv_plain::dv_de_from_json/1
 dv_plain::dv_de_from_json_str/1
 dv_plain::dv_de_to_json/2
+dv_plain::dv_de_to_json_a/3
 dv_plain::dv_dup_from_json/1
 dv_plain::dv_dup_from_json_str/1
 dv_plain::dv_dup_set_x/2
 dv_plain::dv_dup_set_y/2
 dv_plain::dv_dup_to_json/2
+dv_plain::dv_dup_to_json_a/3
 dv_plain::dv_dup_x/1
 dv_plain::dv_dup_y/1
 dv_plain::dv_ea_from_json_str/1
 dv_plain::dv_ea_to_json/2
+dv_plain::dv_ea_to_json_a/3
 dv_plain::dv_en2_from_json_str/1
 dv_plain::dv_en2_to_json/2
+dv_plain::dv_en2_to_json_a/3
 dv_plain::dv_en_from_json_str/1
 dv_plain::dv_en_to_json/2
+dv_plain::dv_en_to_json_a/3
 dv_plain::dv_gap_from_json/1
 dv_plain::dv_gap_from_json_str/1
 dv_plain::dv_gap_k/1
@@ -288,11 +298,14 @@ dv_plain::dv_gap_set_m/2
 dv_plain::dv_gap_set_n/2
 dv_plain::dv_gap_set_o/2
 dv_plain::dv_gap_to_json/2
+dv_plain::dv_gap_to_json_a/3
 dv_plain::dv_ind_from_json/1
 dv_plain::dv_ind_from_json_str/1
 dv_plain::dv_ind_to_json/2
+dv_plain::dv_ind_to_json_a/3
 dv_plain::dv_lb_from_json_str/1
 dv_plain::dv_lb_to_json/2
+dv_plain::dv_lb_to_json_a/3
 dv_plain::dv_nosep_p/1
 dv_plain::dv_nosep_q/1
 dv_plain::dv_nosep_r/1
@@ -304,17 +317,20 @@ dv_plain::dv_ns_u/1
 dv_plain::dv_pb2_from_json/1
 dv_plain::dv_pb2_from_json_str/1
 dv_plain::dv_pb2_to_json/2
+dv_plain::dv_pb2_to_json_a/3
 dv_plain::dv_plain/2
 dv_plain::dv_pt_from_json/1
 dv_plain::dv_pt_from_json_str/1
 dv_plain::dv_pt_set_x/2
 dv_plain::dv_pt_set_y/2
 dv_plain::dv_pt_to_json/2
+dv_plain::dv_pt_to_json_a/3
 dv_plain::dv_pt_x/1
 dv_plain::dv_pt_y/1
 dv_plain::dv_pub_from_json/1
 dv_plain::dv_pub_from_json_str/1
 dv_plain::dv_pub_to_json/2
+dv_plain::dv_pub_to_json_a/3
 dv_plain::dv_pubfn/1
 dv_plain::dv_publicfn/0
 dv_plain::dv_tab_set_t1/2
@@ -324,14 +340,17 @@ dv_plain::dv_tab_t2/1
 dv_plain::dv_trail_from_json/1
 dv_plain::dv_trail_from_json_str/1
 dv_plain::dv_trail_to_json/2
+dv_plain::dv_trail_to_json_a/3
 dv_plain::dv_wrapped/4
 dv_priv::dv_outer/1
 dv_priv::dv_outer2/2
 dv_priv::dv_pen_from_json_str/1
 dv_priv::dv_pen_to_json/2
+dv_priv::dv_pen_to_json_a/3
 dv_priv::dv_shown_from_json/1
 dv_priv::dv_shown_from_json_str/1
 dv_priv::dv_shown_to_json/2
+dv_priv::dv_shown_to_json_a/3
 EOF
 check "the fixture snapshot equals the literal table (diff lines)" 0 "$(diff "$T/expect.snap" "$T/A.snap" | grep -c '^[<>]')"
 

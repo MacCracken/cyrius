@@ -107,6 +107,9 @@ struct Ts { s: Str; n; }
 struct Tc { c: cstring; n; }
 #derive(Serialize)
 struct Tn { inn: In0; n; }
+# The a21 key-set rows' self-nesting struct (6.7.21, the derive review: one key set a decode).
+#derive(Serialize)
+struct Nd { n; kids: Vec<Nd>; }
 
 # The differential's structs.
 #derive(accessors)
@@ -906,5 +909,230 @@ assert_eq(wv_from(1, wv_n1), 0,
 assert_eq(wv_once(0, wv_n0), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
 assert_eq(wv_once(1, wv_n1), 0,
   "refused vec: pairs, one refused allocation returns 0 (6.7.20: a refused key gave an empty vec)");
+
+# ── a document bayan refused is the pairs form's 0, as the scanner's 0 json is (6.7.21's a20) ──
+# `T_from_json(0)` — bayan_json_parse's answer for a refused allocation, or (bayan 1.11.1) a duplicate key — decoded as
+# an object of absent keys: a zeroed, non-zero struct, which the caller could not tell from `{}`. It returns 0 now,
+# before its struct allocation (the scanner's `T_from_json_str(0)` has since 6.5.37). Mutation (2026-12-14, x86_64:
+# the emitted `if (pairs == 0) { return 0; }` dropped, = the tree before): RED 5.
+assert_eq(Kp_from_json(0), 0, "a20: pairs Kp_from_json(0) returns 0 (6.7.20: a zeroed struct)");
+assert_eq(Kp_from_json_str(0), 0, "a20: scanner Kp_from_json_str(0) returns 0, as before");
+assert_eq(All_from_json(0), 0, "a20: pairs All_from_json(0), every field kind, returns 0 (6.7.20: a zeroed struct)");
+assert_eq(V_from_json(0), 0, "a20: pairs V_from_json(0), a Vec field, returns 0 (6.7.20: a struct with an empty vec)");
+var a20_ta = test_allocator();
+alloc_push(a20_ta);
+var a20_q = Kp_from_json(0);
+alloc_pop();
+assert_eq(test_allocator_alloc_count(a20_ta), 0, "a20: pairs Kp_from_json(0) allocates nothing (6.7.20: its struct)");
+assert_eq(Kp_from_json(bayan_json_parse(str_from("{\"n\":1,\"n\":2}"))), 0,
+  "a20: pairs, a duplicate key bayan refuses returns 0 (6.7.20: a zeroed struct, n 0)");
+
+# ── a DUPLICATE KEY refuses the document in both decoders (6.7.21's a21) ──
+# bayan_json_parse refuses an object holding one key twice (bayan 1.11.1, keys compared DECODED), so the pairs form
+# answers 0 for it (a20, above), while the scanner read it last-wins: `{"n":5,"n":6}` gave n 6, a nested object's
+# duplicate its last value inside a struct the pairs form refused. The scanner now keeps each object's keys (a key set
+# on its frame: 32 keys in place, a heap table past them) and refuses a duplicate as bayan does — the top object, a
+# nested struct's, a `Vec<struct>` element's; a key bayan's string parser decodes compared by its decoded characters,
+# any other by its bytes; an unknown key's too; a value's own keys (an unknown key's object, a Str's text) are not
+# the object's. The staged repro (its four answers in one number) printed 213001 on the slot's tree; now 1, which
+# tests/gates/frontend/derive_reader_refused_alloc.sh R3 runs verbatim. Mutations (2026-12-14, x86_64; the compiler
+# built from the tree with the one change): `_cy_jkdone` answering 1 RED 24; the strict decode off (every key its
+# bytes) RED 9; the first 32 keys' as-they-come check dropped RED 15; the merge sort's adjacent check (past 32)
+# dropped RED 5; the tree before (a20 and a21) RED 27.
+# The scanner (bit 1) and the pairs form (bit 2) each returned a struct.
+fn a21_both(d, k): i64 {
+    rr_pd = bayan_json_parse(str_from(d));
+    var r = 0;
+    if (rr_one(d, 0, k) != 0) { r = r + 1; }
+    if (rr_one(d, 1, k) != 0) { r = r + 2; }
+    return r;
+}
+# Kp's `n` from both decoders, as `scanner * 100 + pairs` (-1 for a 0 struct).
+fn a21_n(d): i64 {
+    var a = Kp_from_json_str(d);
+    var b = Kp_from_json(bayan_json_parse(str_from(d)));
+    var x = 0 - 1;
+    var y = 0 - 1;
+    if (a != 0) { x = load64(a); }
+    if (b != 0) { y = load64(b); }
+    return x * 100 + y;
+}
+assert_eq(a21_both("{\"n\":5,\"n\":6}", 5), 0, "a21: a key twice at the top refuses it in both (6.7.20 scanner: n 6)");
+assert_eq(a21_both("{\"n\":5,\"k\":1,\"n\":6}", 5), 0, "a21: a key twice, another between, refuses it in both");
+assert_eq(a21_both("{\"inn\":{\"x\":2,\"x\":3},\"n\":5}", 3), 0,
+  "a21: a key twice in a nested struct's object refuses it in both (6.7.20 scanner: x 3)");
+assert_eq(a21_both("{\"n\":5,\"\\u006e\":6}", 5), 0, "a21: n and \\u006e are one key, decoded, in both");
+assert_eq(a21_both("{\"\\u006e\":5,\"n\":6}", 5), 0, "a21: \\u006e then n, one key, in both");
+assert_eq(a21_both("{\"n\":5,\"\\u006E\":6}", 5), 0, "a21: an upper-case hex escape is the same key");
+assert_eq(a21_both("{\"z\":1,\"z\":2,\"n\":5}", 5), 0, "a21: an unknown key twice refuses it in both");
+assert_eq(a21_both("{\"\\u00e9\":1,\"\\u00E9\":2,\"n\":5}", 5), 0, "a21: two escapes of U+00E9 are one key");
+assert_eq(a21_both("{\"\\u00e9\":1,\"\xC3\xA9\":2,\"n\":5}", 5), 0, "a21: an escape and its UTF-8 bytes are one key");
+assert_eq(a21_both("{\"\\ud83d\\ude00\":1,\"\xF0\x9F\x98\x80\":2,\"n\":5}", 5), 0,
+  "a21: a surrogate pair and its UTF-8 bytes are one key");
+assert_eq(a21_both("{\"\\/\":1,\"/\":2,\"n\":5}", 5), 0, "a21: \\/ and / are one key");
+assert_eq(a21_both("{\"\\q\":1,\"\\\\q\":2,\"n\":5}", 5), 0,
+  "a21: an escape bayan does not take is its bytes: \\q is \\\\q decoded, one key");
+assert_eq(a21_n("{\"n\":5,\"\\u006f\":6}"), 505, "a21: n and \\u006f are two keys: n 5 in both");
+assert_eq(a21_n("{\"\\ud800\":1,\"\\uD800\":2,\"n\":5}"), 505,
+  "a21: two lone surrogates bayan does not decode compare as their bytes: two keys, n 5 in both");
+assert_eq(a21_n("{\"z\":{\"a\":1,\"a\":2},\"n\":5}"), 505, "a21: an unknown key's object's keys are not this object's");
+assert_eq(a21_n("{\"n\":5,\"N\":6}"), 505, "a21: n and N are two keys");
+assert_eq(a21_both("{\"s\":\"{\\\"a\\\":1,\\\"a\\\":2}\",\"n\":5}", 1), 3,
+  "a21: a Str's text holding a key twice is no key");
+# A `Vec<#derive struct>` element's object: its own decoder (the scanner, in both) refuses it, and so the document.
+var a21_sd = "{\"id\":7,\"pts\":[{\"x\":1,\"x\":2}]}";
+assert_eq(seq_from_json_str(a21_sd), 0, "a21: scanner, a key twice in a Vec<struct> element refuses the document");
+assert_eq(seq_from_json(bayan_json_parse(str_from(a21_sd))), 0,
+  "a21: pairs, a key twice in a Vec<struct> element refuses the document");
+# Past 32 keys the set moves to a heap table and is sorted at the object's end: `n` keys k0 .. k<n-1> and Kp's n 5,
+# then (`dup` 1) k7 again, (2) k7 as `\u006b7`, (3) k0 again (the first and the last key).
+fn a21_big(n, dup): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{");
+    var i = 0;
+    while (i < n) {
+        str_builder_add_cstr(sb, "\"k");
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, "\":1,");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "\"n\":5");
+    if (dup == 1) { str_builder_add_cstr(sb, ",\"k7\":2"); }
+    if (dup == 2) { str_builder_add_cstr(sb, ",\"\\u006b7\":2"); }
+    if (dup == 3) { str_builder_add_cstr(sb, ",\"k0\":2"); }
+    str_builder_add_cstr(sb, "}");
+    return str_data(str_builder_build(sb));
+}
+assert_eq(a21_n(a21_big(40, 0)), 505, "a21: 41 keys, none twice: n 5 in both");
+assert_eq(a21_n(a21_big(40, 1)), 0 - 101, "a21: 42 keys, k7 twice: refused in both");
+assert_eq(a21_n(a21_big(40, 2)), 0 - 101, "a21: 42 keys, k7 and \\u006b7: refused in both");
+assert_eq(a21_n(a21_big(40, 3)), 0 - 101, "a21: 42 keys, k0 first and last: refused in both");
+assert_eq(a21_n(a21_big(300, 0)), 505, "a21: 301 keys, none twice: n 5 in both");
+assert_eq(a21_n(a21_big(300, 1)), 0 - 101, "a21: 302 keys, k7 twice: refused in both");
+assert_eq(a21_n(a21_big(31, 1)), 0 - 101, "a21: 33 keys, the duplicate the 33rd: refused in both");
+assert_eq(a21_n(a21_big(30, 1)), 0 - 101, "a21: 32 keys, the duplicate the 32nd (held in place): refused in both");
+# An object of 32 keys or fewer allocates nothing more (the rows above: Kp asks for its struct alone); past them the
+# scanner asks for its struct, the key table (64 keys) and the sort's scratch — and each refused alone is the
+# reader's failure, 0, never a document read without its duplicate check.
+rr_rows(a21_big(40, 0), 0, 5, 3,
+  "a21: scanner, 41 keys: the struct, the key table and the sort's scratch, each refused alone returns 0");
+rr_rows(a21_big(31, 0), 0, 5, 1, "a21: scanner, 32 keys: the struct alone");
+rr_rows(a21_big(100, 0), 0, 5, 4, "a21: scanner, 101 keys: the table grown twice (64, 128), each refusal returns 0");
+
+# ── ONE KEY SET A DECODE (6.7.21's a21, the derive review) ──
+# The first cut kept a 1064-byte set in every scanner's frame, and the scanner recurses through a nested struct and a
+# `Vec<struct>` element, so a `Vec<Self>` document paid it once a nesting level: 6.7.20 decoded one nested 52,343
+# deep on an 8 MB stack, the first cut faulted from 6,782 (derive_reader_refused_alloc.sh D holds 20,000). Now
+# `T_from_json_str` holds the one set and a nested object or an element decodes through its `_T_from_json_ks` with it:
+# an object's keys are the entries from its start on, and its `}` truncates the set back, so a nested object's keys
+# are never its parent's; the chain's first 32 keys are held in place, a heap table past them. Mutations (2026-12-14,
+# x86_64; the compiler built from the tree with the one change): `_cy_jkdone` not truncating the set RED 15; the
+# as-they-come compare from entry 0, not the object's start, RED 4; the sort's range from entry 0 RED 2; the first cut
+# (a783b69a7: a set in every frame) RED 1, the chain-of-33 allocation row (its depth fault is the gate's D).
+# Tn's documents: `no` unknown outer keys k0 .., then `inn` holding x, y and `ni` unknown keys z0 .., then n 5; `dup`
+# 1: x again inside inn (its last key), 2: k0 again after inn, 3: an outer z0 after inn, 4: an outer x after inn,
+# 5: the outer keys named z0 .. as inn's are (3, 4 and 5 are no duplicates: inn's keys are not Tn's).
+fn a21_chain(no, ni, dup): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{");
+    var i = 0;
+    while (i < no) {
+        if (dup == 5) { str_builder_add_cstr(sb, "\"z"); } else { str_builder_add_cstr(sb, "\"k"); }
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, "\":1,");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "\"inn\":{\"x\":2,\"y\":3");
+    i = 0;
+    while (i < ni) {
+        str_builder_add_cstr(sb, ",\"z");
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, "\":1");
+        i = i + 1;
+    }
+    if (dup == 1) { str_builder_add_cstr(sb, ",\"x\":4"); }
+    str_builder_add_cstr(sb, "},");
+    if (dup == 2) { str_builder_add_cstr(sb, "\"k0\":2,"); }
+    if (dup == 3) { str_builder_add_cstr(sb, "\"z0\":2,"); }
+    if (dup == 4) { str_builder_add_cstr(sb, "\"x\":2,"); }
+    str_builder_add_cstr(sb, "\"n\":5}");
+    return str_data(str_builder_build(sb));
+}
+# Tn's n from both decoders, as `scanner * 100 + pairs`: -1 for a 0 struct, -2 for an inn.x that is not 2.
+fn a21_tn1(q): i64 {
+    if (q == 0) { return 0 - 1; }
+    if ((load64(q) & 0xFFFFFFFF) != 2) { return 0 - 2; }
+    return load64(q + 12);
+}
+fn a21_tn(d): i64 {
+    return a21_tn1(Tn_from_json_str(d)) * 100 + a21_tn1(Tn_from_json(bayan_json_parse(str_from(d))));
+}
+assert_eq(a21_tn(a21_chain(0, 0, 4)), 505, "a21 set: an outer x after a nested object holding x is no duplicate");
+assert_eq(a21_tn(a21_chain(2, 3, 3)), 505, "a21 set: an outer z0 after a nested object holding z0 is no duplicate");
+assert_eq(a21_tn(a21_chain(2, 3, 1)), 0 - 101, "a21 set: x twice in the nested object, outer keys before it: refused");
+assert_eq(a21_tn(a21_chain(2, 3, 2)), 0 - 101, "a21 set: k0 twice in the outer object, a nested object between");
+# The chain past 32 keys (29 outer + 12 nested: the heap table), each object 32 keys or fewer.
+assert_eq(a21_tn(a21_chain(28, 10, 0)), 505, "a21 set: a chain of 41 keys (the heap table), none twice: decoded");
+assert_eq(a21_tn(a21_chain(28, 10, 1)), 0 - 101, "a21 set: a chain of 42 keys, x twice in the nested object");
+assert_eq(a21_tn(a21_chain(28, 10, 2)), 0 - 101, "a21 set: a chain of 41 keys, k0 again after the nested object");
+assert_eq(a21_tn(a21_chain(28, 10, 3)), 505, "a21 set: a chain of 41 keys, an outer z0 after it is no duplicate");
+assert_eq(a21_tn(a21_chain(28, 10, 4)), 505, "a21 set: a chain of 41 keys, an outer x after it is no duplicate");
+# A nested object of more than 32 keys (sorted at its end), its range starting past the outer keys.
+assert_eq(a21_tn(a21_chain(5, 40, 0)), 505, "a21 set: a nested object of 42 keys after 6 outer ones: decoded");
+assert_eq(a21_tn(a21_chain(5, 40, 1)), 0 - 101, "a21 set: a nested object of 43 keys, x twice: refused (the sort)");
+assert_eq(a21_tn(a21_chain(5, 40, 3)), 505, "a21 set: an outer z0 after a 42-key nested object is no duplicate");
+# An outer object of more than 32 keys with a nested object in it (the outer sort: inn's keys are out of its range).
+assert_eq(a21_tn(a21_chain(40, 5, 0)), 505, "a21 set: an outer object of 42 keys holding a nested one: decoded");
+assert_eq(a21_tn(a21_chain(40, 5, 2)), 0 - 101, "a21 set: an outer object of 43 keys, k0 twice: refused (the sort)");
+assert_eq(a21_tn(a21_chain(40, 5, 3)), 505, "a21 set: an outer object of 43 keys, z0 also inn's: no duplicate");
+assert_eq(a21_tn(a21_chain(40, 5, 4)), 505, "a21 set: an outer object of 43 keys, x also inn's: no duplicate");
+# Every key of the nested object also its parent's (a key compared as it comes meets its parent's of one hash).
+assert_eq(a21_tn(a21_chain(20, 20, 5)), 505, "a21 set: 20 outer keys, the nested object's 22 the same names: decoded");
+assert_eq(a21_tn(a21_chain(10, 28, 5)), 505, "a21 set: 10 outer keys, the nested object's 30 the same names: decoded");
+assert_eq(a21_tn(a21_chain(40, 40, 5)), 505, "a21 set: 40 outer keys, the nested object's 42 the same names: decoded");
+assert_eq(a21_tn(a21_chain(10, 40, 5)), 505, "a21 set: 10 outer keys, the nested object's 42 the same names: decoded");
+# What the scanner allocates: a chain of 32 keys (15 outer, 17 nested) the two structs alone; of 33 the key table too,
+# each refused alone the reader's 0.
+rr_rows(a21_chain(14, 15, 0), 0, 3, 2, "a21 set: scanner, a chain of 32 keys: the two structs alone");
+rr_rows(a21_chain(14, 16, 0), 0, 3, 3, "a21 set: scanner, a chain of 33 keys: the two structs and the key table");
+# A `Vec<Self>` document `dp` levels deep under a top Nd (dp + 1 objects, two keys each: a chain of 2 dp + 2 keys);
+# `dup` 1: the innermost object's n twice, 2: the top object's n again after its kids.
+fn a21_nd(dp, dup): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < dp) {
+        str_builder_add_cstr(sb, "{\"n\":1,\"kids\":[");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "{\"n\":1");
+    if (dup == 1) { str_builder_add_cstr(sb, ",\"n\":2"); }
+    str_builder_add_cstr(sb, "}");
+    i = 0;
+    while (i < dp) {
+        str_builder_add_cstr(sb, "]");
+        if (dup == 2) { if (i == dp - 1) { str_builder_add_cstr(sb, ",\"n\":2"); } }
+        str_builder_add_cstr(sb, "}");
+        i = i + 1;
+    }
+    return str_data(str_builder_build(sb));
+}
+# The levels a decoded Nd holds down its first kids (0 for a 0 struct).
+fn a21_ndd(q): i64 {
+    var d = 0;
+    while (q != 0) {
+        d = d + 1;
+        if (vec_len(load64(q + 8)) == 0) { return d; }
+        q = vec_get(load64(q + 8), 0);
+    }
+    return d;
+}
+# Both decoders' levels, as `scanner * 1000 + pairs`.
+fn a21_nds(d): i64 {
+    return a21_ndd(Nd_from_json_str(d)) * 1000 + a21_ndd(Nd_from_json(bayan_json_parse(str_from(d))));
+}
+assert_eq(a21_nds(a21_nd(40, 0)), 41041, "a21 set: a Vec<Self> document 41 levels deep (a chain of 82 keys): decoded");
+assert_eq(a21_nds(a21_nd(40, 1)), 0, "a21 set: 41 levels, the innermost object's n twice: refused in both");
+assert_eq(a21_nds(a21_nd(40, 2)), 0, "a21 set: 41 levels, the top object's n again after its kids: refused in both");
+assert_eq(a21_nds(a21_nd(3, 0)), 4004, "a21 set: a Vec<Self> document 4 levels deep: decoded");
 
 var r = assert_summary();

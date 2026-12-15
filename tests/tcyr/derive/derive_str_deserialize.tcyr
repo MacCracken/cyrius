@@ -189,12 +189,22 @@ fn main(): i64 {
     assert_eq(load64(R_from_json(bayan_json_parse(jt)) + 8), 0, "D5 pairs: a bare null closing the object is 0");
     dec_r(str_from("{\"n\":3,\"s\":\"null\",\"m\":4}"), "null", 4, 3, 4, "D5 a quoted \"null\" stays the four-byte string");
     round_r("null", 4, "{\"n\":5,\"s\":\"null\",\"m\":6}", "D5 the Str `null` is written quoted and comes back the string");
-    # The scanner takes a key's LAST value (as for every field type); a later bare null is that 0.
-    # (bayan's pairs form refuses a document with a duplicate key — 1.11.1.)
-    assert_eq(load64(R_from_json_str("{\"n\":1,\"s\":\"x\",\"s\":null,\"m\":2}") + 8), 0,
-      "D5 scanner: a key read twice, the later bare null is 0 (it kept \"x\")");
-    var rdx = R_from_json_str("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}");
-    chk_r(rdx, "x", 1, 1, 2, "D5 scanner: a key read twice, the later string wins over the null");
+    # A key the object holds twice refuses the document in both decoders (6.7.21's a21): the scanner took the key's
+    # LAST value — a later bare null 0, a later string over a null — where bayan's pairs form has refused it since
+    # bayan 1.11.1 (tests/tcyr/crossos/derive_decoders_agree.tcyr holds the a21 rows).
+    assert_eq(R_from_json_str("{\"n\":1,\"s\":\"x\",\"s\":null,\"m\":2}"), 0,
+      "a21 scanner: a Str key read twice refuses the document (6.7.20: the later bare null, 0)");
+    assert_eq(R_from_json_str("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}"), 0,
+      "a21 scanner: a Str key read twice refuses the document (6.7.20: the later string, \"x\")");
+    assert_eq(R_from_json(bayan_json_parse(str_from("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}"))), 0,
+      "a21 pairs: a Str key read twice refuses the document (bayan 1.11.1; 6.7.20: a zeroed struct)");
+    assert_eq(R_from_json(bayan_json_parse(str_from("{\"n\":1,\"s\":\"x\",\"s\":null,\"m\":2}"))), 0,
+      "a21 pairs: a Str key read twice, the later null, refuses the document");
+    assert_eq(R_from_json_str("{\"n\":1,\"s\":\"x\",\"\\u0073\":\"y\",\"m\":2}"), 0,
+      "a21 scanner: s and its escape \\u0073 are one key, decoded, as bayan compares them (6.7.20: s \"x\")");
+    assert_eq(R_from_json(bayan_json_parse(str_from("{\"n\":1,\"s\":\"x\",\"\\u0073\":\"y\",\"m\":2}"))), 0,
+      "a21 pairs: s and its escape \\u0073 are one key");
+    assert(R_from_json_str("{\"n\":1,\"s\":\"x\",\"S\":\"y\",\"m\":2}") != 0, "a21 scanner: s and S are two keys");
     # 6.7.19: a TAB / LF / CR around the colon is whitespace — the scanner skipped only a space, so a Str
     # after `:\n` stayed 0 (the pairs form read it).
     dec_r(str_from("{\"n\":1,\"s\":\n\"ab\",\"m\":2}"), "ab", 2, 1, 2, "a Str after an LF following the colon: \"ab\", both decoders");

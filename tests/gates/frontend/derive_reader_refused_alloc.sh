@@ -10,7 +10,9 @@
 # returned its struct, non-zero, holding a value the document did not say. The pairs form now looks the key up as
 # the C string it is (`bayan_json_get_by_cstr`: no allocation), and a refused copy or parse clears the decoder's
 # `_vok`, so it returns 0 at its end (src/frontend/lex/pp/accessor.cyr PP_DTEXT_HELPERS / PP_DTEXT_ARM,
-# serialize.cyr PP_DPAIRS_KEY / PP_DNEST_PAIRS). Item 1 (a refused struct allocation, 6.7.19) is R2's.
+# serialize.cyr PP_DPAIRS_KEY / PP_DNEST_PAIRS). Item 1 (a refused struct allocation, 6.7.19) is R2's. Item 3 (6.7.21's
+# a8, wave 2): the writer that reports a refused allocation, `Name_to_json_a`, is W's; the filed repro's cases 2 / 3 / 4
+# (the back-compat writer and str_builder_putc keep their exit, str_join returns 0) are R1's.
 #
 #   R1  the filed repro VERBATIM (its manifest's stdlib list prepended in order: syscalls string alloc str fmt vec io
 #       args math bayan; it replaces `alloc` with one refusing the N-th request after fi_arm(N)), cases 1 (the
@@ -18,15 +20,36 @@
 #       allocations in each decoder (the struct, the label's decoded bytes, its Str header), so N = 1 .. 3 print
 #       `0 returned` and N = 0, 4 .. 6 (nothing refused) the whole struct, `kind = 2, label = x`. Through 6.7.20:
 #       case 1 N = 2 / 3 and case 5 N = 4 .. 6 gave `label = (null)`, case 5 N = 3 `kind = 0`, and case 5 N = 2
-#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0.
+#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0. Cases 2 / 3 / 4 at N = 0 .. 5
+#       (6.7.21's wave 2): N = 1 exits 1 "str_builder: alloc failed" for 2 / 3 (the back-compat abort, kept; their
+#       `_a` twins are W's), and case 4 (str_join) prints `0 returned` at N = 1 / 2 (6.7.20: exit 139 at N = 1).
+#   W   tests/tcyr/crossos/derive_writer_refused.tcyr on every leg, cx included: `Name_to_json_a` (6.7.21's a8)
+#       returns -1 for each refused allocation of every field kind's arm and never exits, its bytes the plain
+#       writer's; every leg's total the first run's (floor 96).
 #   R2  the filed real-heap repro VERBATIM under `ulimit -v 1048576` (x86_64 legs): the heap exhausted, the
 #       scanner prints `0 returned`, exit 0 (6.7.18: exit 139 in the memset; fixed in 6.7.19, kept as a row).
+#   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
+#       twice decodes to 0 through both decoders, at the top and in a nested object, and `T_from_json(0)` is 0 — it
+#       prints `1` (the slot's tree: 213001, the scanner last-wins and the pairs form's 0 a zeroed struct).
+#   D   (6.7.21's a21, the derive review) a `Vec<Self>` document nested 20,000 deep decodes through
+#       `T_from_json_str` on an 8 MB stack, as 6.7.20's scanner did (x86_64: 52,374 deep at most): the decode's key set
+#       is one, held by `T_from_json_str` and shared by its nested decodes through `_T_from_json_ks`
+#       (src/frontend/lex/pp/serialize.cyr PP_DJK_HELPERS). The first cut kept a 1064-byte set in every nesting
+#       level's frame: it faulted from 6,782 deep (exit 139; PE: no output). Now 43,624 (x86_64, 192 bytes a level).
+#       x86 legs and aarch64 under `ulimit -s 8192`, PE under wine (its own stack reserve); not cx (cxvm takes ~70 s
+#       for this decode 3,000 deep: the element walk re-walks each element, quadratic in the depth).
 #   T   tests/tcyr/crossos/derive_decoders_agree.tcyr on every leg, cx included: its "refused read" rows hold every
 #       other shape — a bare value's text copy, a cstring, a nested object's parse (the pairs form), a null / missing
 #       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
-#       struct's decode refused alone, through both decoders — and every leg's total is the x86 run's (floor 764).
+#       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows and the key set's — and
+#       every leg's total is the x86 run's (floor 831).
+#   X   (6.7.21's a8, the derive review) a program that already defines `<T>_to_json_a` / `<E>_to_json_a` for a
+#       derived struct / enum: taking 3 parameters it gets the duplicate-fn warning and replaces the derive's writer
+#       (the last definition wins: a nested struct's `_to_json_a` calls the user's fn); any other arity stops the
+#       build (`duplicate fn '..' disagrees about arity`). The guide said "the duplicate-fn warning" for both. x86 only
+#       (the frontend's answer, one on every target).
 # Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
-# and for T cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
+# and for T, W and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
 #
 # MUTATION LEDGER (2026-12-14; a scratch copy of src/ with the one change, its compiler built by the tree's cycc, this
@@ -43,6 +66,17 @@
 #   a missing key's `_cy_pdec_*` answering 0             -> RED 5: T on the same five legs (exit 139 after its first
 #                                                          failing row reads the 0)
 #   real tree                                            -> GREEN 95
+# 6.7.21's a20 / a21 (wave 2, 2026-12-14): CYCC= the tree before (fd8006cd1) -> RED 10: R3 (213001) and T (27 of its
+# rows) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 102. With the writer (a8, W and R1 cases 2 / 3 / 4):
+# CYCC= the tree before -> RED 15: R3, T and W (the tcyr does not build: `Bn8_to_json_a` undefined) on those five
+# legs; R1 cases 2 / 3 / 4 green there (the kept abort, and wave 1's str_join); real tree -> GREEN 199.
+# The derive review's fixes (2026-12-14): D (+6). CYCC= the first cut (a783b69a7, a 1064-byte key set in every
+# scanner's frame) -> RED 10: D (x86 exit 139, PE no output) and T (its chain-of-33 allocation row: the first cut's
+# per-object sets allocate no table) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 205. X (+3): CYCC= the
+# tree before a8 (fd8006cd1, no `_to_json_a` derived) -> X RED 3 (X1 `Q_to_json_a` undefined, X2 / X3 build: rc 0);
+# real tree -> GREEN 208. R1 cases 2 / 3 / 4 at N = 5 (+18: the filed repro's N = 1 .. 5, every leg): CYCC= the
+# tree before (fd8006cd1) -> case 4 N = 5 green (6.7.21's wave-1 str_join), cases 2 / 3 green (the kept abort's N = 1
+# only); real tree -> GREEN 226.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -105,7 +139,117 @@ if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
 else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 TC=tests/tcyr/crossos/derive_decoders_agree.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
-TFLOOR=764
+TFLOOR=831
+# R3: the 6.7.21 fe review's staged repro, VERBATIM (6721_staging/fe/2026-12-14-derive-pairs-form-reads-a-refused-
+# document-as-absent-keys.md, 6.7.21's a20 + a21): one number — units 1 when the nested pairs decode of
+# {"inn":{"x":2,"x":3},"n":5} returned 0 (else tens its inn.x, hundreds its n), thousands the scanner's inn.x of the
+# same text, ten-thousands 1 + the top-level pairs decode's n of {"n":1,"n":2} (nothing when it returned 0), hundred-
+# thousands the scanner's n of it. The decided answer prints 1: every decode of a document holding a key twice is 0.
+# The slot's tree printed 213001 (the scanner last-wins, the pairs form's T_from_json(0) a zeroed struct); a20 alone 203001.
+cat > "$D/R3.cyr" <<'R3EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/bayan.cyr"
+#derive(Serialize)
+struct In { x; }
+#derive(Serialize)
+struct Out { inn: In; n; }
+#derive(Serialize)
+struct P { n; }
+fn main(): i64 {
+    alloc_init();
+    var s = "{\"inn\":{\"x\":2,\"x\":3},\"n\":5}";
+    var a = Out_from_json(bayan_json_parse(str_from(s)));
+    var b = Out_from_json_str(s);
+    var r = 0;
+    if (a == 0) { r = r + 1; } else { r = r + 10 * load64(a) + 100 * load64(a + 8); }
+    if (b != 0) { r = r + 1000 * load64(b); }
+    var c = P_from_json(bayan_json_parse(str_from("{\"n\":1,\"n\":2}")));
+    var d = P_from_json_str("{\"n\":1,\"n\":2}");
+    if (c != 0) { r = r + 10000 * (1 + load64(c)); }
+    if (d != 0) { r = r + 100000 * load64(d); }
+    fmt_int(r); println("");
+    return 0;
+}
+syscall(60, main());
+R3EOF
+
+# D: a `Vec<Self>` document nested argv(1) deep, through the scanner; prints 1 when it decoded.
+cat > "$D/D.cyr" <<'DEOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/args.cyr"
+include "lib/bayan.cyr"
+#derive(Serialize)
+struct Node { n; kids: Vec<Node>; }
+fn main(): i64 {
+    alloc_init();
+    args_init();
+    var d = atoi(argv(1));
+    var buf = alloc(d * 11 + 64);
+    var p = 0;
+    var i = 0;
+    while (i < d) { memcpy(buf + p, "{\"kids\":[", 9); p = p + 9; i = i + 1; }
+    i = 0;
+    while (i < d) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; }
+    store8(buf + p, 0);
+    var r = Node_from_json_str(buf);
+    fmt_int(r != 0); println("");
+    return 0;
+}
+syscall(60, main());
+DEOF
+
+# X: the user's `<name>_to_json_a` of arity 3 (X1, a struct's: the nested writer calls it) and of arity 1 (X2 a
+# struct's, X3 an enum's).
+XH='include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/result.cyr"
+include "lib/bayan.cyr"'
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+struct P { n; }
+#derive(Serialize)
+struct Q { p: P; m; }
+fn P_to_json_a(a, x, sb): i64 { str_builder_add_cstr(sb, "\"U\""); return 0; }
+fn main(): i64 {
+    alloc_init();
+    var q: Q;
+    q.p.n = 1; q.m = 5;
+    var sb = str_builder_new();
+    var rc = Q_to_json_a(default_alloc(), &q, sb);
+    str_println(str_builder_build(sb));
+    return rc;
+}
+syscall(60, main());' > "$D/X1.cyr"
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+struct P { n; }
+#derive(Serialize)
+struct Q { p: P; m; }
+fn P_to_json_a(x): i64 { return x + 1; }
+fn main(): i64 { alloc_init(); fmt_int(P_to_json_a(4)); println(""); return 0; }
+syscall(60, main());' > "$D/X2.cyr"
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+enum E { A; B; }
+fn E_to_json_a(v): i64 { return v; }
+fn main(): i64 { return E_to_json_a(0); }
+syscall(60, main());' > "$D/X3.cyr"
 
 # build <leg> <src> <out>: 0 when it built (an `error` line or an empty output is no build).
 build() {
@@ -157,9 +301,46 @@ t_leg() {
     elif [ "$tot" != "$TWANT" ]; then bad "T $1: $tot rows, the x86 run's $TWANT"
     else ok; fi
 }
+# W (6.7.21's a8): tests/tcyr/crossos/derive_writer_refused.tcyr — `Name_to_json_a` returns -1 for every refused
+# allocation and never exits, its bytes the plain writer's — on a leg; every leg's total the first run's (floor 96).
+TW=tests/tcyr/crossos/derive_writer_refused.tcyr
+WFLOOR=96
+WWANT=""
+w_leg() {
+    wb="$D/w.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$TW" "$wb"; then bad "W $1: $TW did not build: $(grep '^error' "$wb.err" | head -1)"; return 0; fi
+    run "$1" "$wb"
+    last=$(printf '%s\n' "$OUT" | tail -1)
+    tot=$(printf '%s\n' "$last" | sed -n 's/^\([0-9][0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p')
+    if [ "$RC" != 0 ] || [ -z "$tot" ]; then
+        bad "W $1: exit $RC, '$last'"; printf '%s\n' "$OUT" | grep FAIL | head -5; return 0
+    fi
+    [ -n "$WWANT" ] || WWANT=$tot
+    if [ "$tot" -lt "$WFLOOR" ]; then bad "W $1: $tot rows, the floor is $WFLOOR"
+    elif [ "$tot" != "$WWANT" ]; then bad "W $1: $tot rows, the first run's $WWANT"
+    else ok; fi
+}
+
+# D on a leg: the document 20,000 deep decodes (prints 1) on an 8 MB stack.
+d_leg() {
+    bd="$D/d.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$D/D.cyr" "$bd"; then bad "D $1: the depth probe did not build: $(grep '^error' "$bd.err" | head -1)"; return 0; fi
+    DR=$( (ulimit -s 8192 2> /dev/null; run "$1" "$bd" 20000; printf '%s\n%s\n' "$RC" "$OUT") )
+    RC=$(printf '%s\n' "$DR" | head -1); got=$(printf '%s\n' "$DR" | sed -n '2,$p' | tail -1)
+    if [ "$RC" = 0 ] && [ "$got" = 1 ]; then ok; else bad "D $1: exit $RC, '$got' (want exit 0, '1': 20,000 deep on 8 MB)"; fi
+}
+# R3 on a leg: the staged repro prints the decided `1`.
+r3_leg() {
+    b3="$D/r3.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$D/R3.cyr" "$b3"; then bad "R3 $1: the staged repro did not build: $(grep '^error' "$b3.err" | head -1)"; return 0; fi
+    run "$1" "$b3"
+    got=$(printf '%s\n' "$OUT" | tail -1)
+    if [ "$RC" = 0 ] && [ "$got" = 1 ]; then ok; else bad "R3 $1: exit $RC, '$got' (want exit 0, '1')"; fi
+}
 
 for leg in $LEGS; do
     t_leg "$leg"
+    w_leg "$leg"
     b="$D/r1.$(echo "$leg" | tr ':=' '__')"
     if ! build "$leg" "$D/R1.cyr" "$b"; then
         bad "R1 $leg: the filed repro did not build: $(grep '^error' "$b.err" | head -1)"; continue
@@ -180,6 +361,31 @@ for leg in $LEGS; do
             fi
         done
     done
+    # R1 cases 2 (Probe_to_json past the builder's inline buffer) and 3 (str_builder_putc on a full builder): the
+    # back-compat verbs keep CYRIUS-2026-0004's exit — N = 1 (the one grow refused) exits 1 "str_builder: alloc
+    # failed" (the PE leg drops stderr: its exit alone), any other N `0 returned`; their `_a` twins return -1
+    # (tests/tcyr/crossos/derive_writer_refused.tcyr (E)). Case 4 (str_join): N = 1 / 2 (its bytes, its header) `0
+    # returned` — 6.7.20 faulted at N = 1 (exit 139) — and N = 0 / 3 / 4 / 5 a Str. (6.7.21's wave 2, the writer unit;
+    # N = 5 since the derive review: the filed repro's cases run N = 1 .. 5.)
+    for c in 2 3 4; do
+        for n in 0 1 2 3 4 5; do
+            run "$leg" "$b" "$c" "$n"
+            got=$(printf '%s\n' "$OUT" | tail -1)
+            if [ "$c" != 4 ] && [ "$n" = 1 ]; then
+                if [ "$RC" != 1 ]; then bad "R1 $leg case $c N=1: exit $RC (want 1, the back-compat abort): $got"
+                elif [ "$leg" != pe ] && [ "$got" != 'str_builder: alloc failed' ]; then
+                    bad "R1 $leg case $c N=1: '$got' (want 'str_builder: alloc failed')"
+                else ok; fi
+            elif [ "$RC" != 0 ]; then bad "R1 $leg case $c N=$n: exit $RC (want 0): $got"
+            elif [ "$c" = 4 ] && [ "$n" != 1 ] && [ "$n" != 2 ]; then
+                case $got in 0\ *|'') bad "R1 $leg case 4 N=$n: '$got' (want a Str's address)" ;; *' returned') ok ;;
+                    *) bad "R1 $leg case 4 N=$n: '$got' (want '<address> returned')" ;; esac
+            elif [ "$got" = '0 returned' ]; then ok
+            else bad "R1 $leg case $c N=$n: '$got' (want '0 returned')"; fi
+        done
+    done
+    r3_leg "$leg"
+    d_leg "$leg"
     case $leg in
         x86|x86:*)
             b2="$D/r2.$(echo "$leg" | tr ':=' '__')"
@@ -192,12 +398,33 @@ for leg in $LEGS; do
     esac
 done
 
+# X (x86): arity 3 replaces the derive's writer with a warning; any other arity is a compile error.
+XRC=0; "$CC" < "$D/X1.cyr" > "$D/x1" 2> "$D/x1.err" || XRC=$?
+if [ "$XRC" != 0 ] || grep -q '^error' "$D/x1.err"; then bad "X1: the arity-3 P_to_json_a did not build: $(grep '^error' "$D/x1.err" | head -1)"
+elif ! grep -q "^warning:<source>:[0-9]*:1: duplicate fn 'P_to_json_a' (last definition wins" "$D/x1.err"; then
+    bad "X1: no duplicate-fn warning for the arity-3 P_to_json_a: $(head -2 "$D/x1.err" | tr '\n' '|')"
+else
+    chmod +x "$D/x1"; run x86 "$D/x1"
+    if [ "$RC" = 0 ] && [ "$OUT" = '{"p":"U","m":5}' ]; then ok
+    else bad "X1: exit $RC, '$OUT' (want exit 0, '{\"p\":\"U\",\"m\":5}': Q's nested writer calls the user's)"; fi
+fi
+for x in 2 3; do
+    case $x in 2) xn=P_to_json_a ;; 3) xn=E_to_json_a ;; esac
+    XRC=0; "$CC" < "$D/X$x.cyr" > "$D/x$x" 2> "$D/x$x.err" || XRC=$?
+    if [ "$XRC" != 1 ]; then bad "X$x: rc $XRC for the arity-1 $xn (want 1, a refused build)"
+    elif grep -q "^error:<source>:[0-9]*:1: duplicate fn '$xn' disagrees about arity: this one takes 1, the one in <source> takes 3" "$D/x$x.err"; then ok
+    else bad "X$x: '$(grep '^error' "$D/x$x.err" | head -1)' (want \"duplicate fn '$xn' disagrees about arity\")"; fi
+done
+
 [ -n "$CXC" ] && t_leg cx
+[ -n "$CXC" ] && w_leg cx
+[ -n "$CXC" ] && r3_leg cx
 
 echo "$G: $oks passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ] || exit 1
 if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86 legs x 16)"; exit 1; fi
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
-    "returns 0: the filed repro (R1) and the tcyr (T) on x86 / IR / DCE / aarch64 / PE (T on cx too)," \
-    "the real heap (R2)"
+    "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
+    "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \
+    "Vec<Self> document 20,000 deep on an 8 MB stack (D)"
 exit 0
