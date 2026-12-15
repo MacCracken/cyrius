@@ -3378,16 +3378,32 @@ _chk_gate "$ROOT/tests/gates/platform/pe_reroute_failure_errno.sh"
 # .tcyr on cass. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 
-# 6.7.20 (w4lib lane, M2; agent default a16) — async_relay_once writes every byte it read before it
-# returns: a short write resumes, a would-block write waits for the write side (fd_wait_ready; cx,
-# which has no such wait, sleeps 1 ms) and resumes. It wrote once and answered the bytes WRITTEN, so a
-# 32 MiB file relayed into a full non-blocking socket lost 30.9 MB. A blocking socket's -EAGAIN is
-# SO_SNDTIMEO's expiry and the answer (the review fix: it was waited out for ever on Linux / macOS).
-# Rows: a 1 MiB file into a non-blocking stdout pipe drained after 1 s, natively, on cx and under
-# qemu-aarch64; agnos's resume loop under the scripted fake kernel (G5: a short write resumes at the
-# remainder, a failed one is the answer); the crossos .tcyr under wine and natively (R6, the send
-# timeout). Hardware: the same .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
+# 6.7.20 (a16) / 6.7.21 (D3) — async_relay_once loses no byte it read: a short write resumes; a
+# would-block write stops it when the source is a file, moved back by what was not written (the bytes
+# taken, or -EAGAIN for none), and waits for the write side otherwise (fd_wait_ready; cx sleeps 1 ms).
+# It wrote once and answered the bytes WRITTEN (a 32 MiB file into a full non-blocking socket lost
+# 30.9 MB); a16 then waited at every would-block, so the filed repro never returned. A blocking
+# socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer. Rows: a 1 MiB file into a non-blocking
+# stdout pipe drained after 1 s, relayed to EOF, natively, on cx and under qemu-aarch64; agnos's
+# resume loop under the scripted fake kernel (G5); the crossos .tcyr under wine and natively; the
+# filed repro verbatim (G7); a FIFO source keeps a16 (G8), and /dev/zero (the .tcyr's R9: on the Macs
+# fstat's type is what refuses a character device); the move-back decision on cx (G9: a guest
+# has no fstat, so a source whose SEEK_END lies before its position is refused — Darwin's character
+# devices answer 0). Hardware: the same .tcyr on every cross-OS host, async_relay_moves_back_only_
+# files on the POSIX hosts' cxvm too. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/async_relay_once_writes_all.sh"
+
+# 6.7.21 — a park with a deadline: async_wait_fd_ms / async_wait_writable_ms / async_wait_rw_ms park
+# until the fd is ready or `ms` pass, and async_timed_out says which. The reactor waited with no
+# limit (a task parked on a quiet socket was never woken), and on Windows async_wait_fd did not park
+# at all (6.7.21's a9: AFD poll, one poll per socket). Rows: the crossos .tcyr natively, under
+# qemu-aarch64 and under wine (D1 - D12: the deadline, data first, deadline order, a full socket, no
+# stale registration, ms < 0, no sentinel task, the Windows park, a second waiter survives the
+# first's expiry, a retired waiter leaves the fd to the other, outside a task a park answers -1 and
+# async_timed_out 0, the plain writable / rw parks and async_wait_rw_ms on a full socket); its cx
+# build runs its named SKIP; the agnos surface links. Hardware: the same .tcyr on every cross-OS
+# host. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/async_wait_fd_deadline.sh"
 
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
 # them through GetStdHandle (`_pe_fd_to_handle_rcx`), as the read / write / flush reroutes do; they

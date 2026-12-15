@@ -1,0 +1,159 @@
+# async_relay_moves_back_only_files.tcyr — 6.7.21's D3 stops async_relay_once at a would-block only
+# when its source can be MOVED BACK: the read's unwritten tail put back, so the next read returns it.
+# This file holds that decision itself — each arm's move-back helper (lib/async.cyr's
+# _async_relay_unread for x86_64 / aarch64 Linux and cx, async_macos.cyr's _asm_relay_unread,
+# async_win.cyr's _asw_relay_unread) — on the sources a relay meets. The relay around it is
+# async_relay_once_writes_every_byte.tcyr's (its R9 relays /dev/zero into a full socket).
+#
+# ⛔ WHY. A seek that answers success is not a stream that moved: Darwin seeks a character device
+# without moving its stream (/dev/zero read 5 bytes: lseek(SEEK_CUR) answers 5, the seek back to 0
+# answers 0, the next read goes on). Natively fstat's type refuses one (S_IFCHR). A cx guest has no
+# fstat (cxvm serves none: -38), so on a Darwin host the seek decided alone and the helper answered
+# 1 — the relay would answer -EAGAIN with the read's tail lost (6.7.21 review: ecb's and ach's cxvm,
+# `/dev/zero read 5 fstat -38 cur 5 unread 1 cur 0`). Without a type the helper now also refuses a
+# source whose SEEK_END lies before its position: Darwin's character devices answer 0 there.
+#
+# ROWS
+#   M1  a regular file read 5 bytes in is moved back: the helper answers 1, the position is 0 and
+#       the next read returns the same 5 bytes; asked for more than was read it answers 0, the
+#       position untouched (every target, cx included)
+#   M2  /dev/zero read 5 bytes in is not moved: the helper answers 0, the position where it was
+#   M3  /dev/urandom the same
+#   M4  (cx only) a source whose SEEK_END lies before its position is refused — what Darwin's
+#       character devices answer a guest; a Linux host gives it with a file truncated beneath the
+#       read (natively fstat decides instead: a regular file is moved back however its size moved)
+# M2 / M3 are POSIX: a named skip on Windows (no /dev). agnos skips the file by name: its relay has
+# no would-block (no non-blocking fd), so nothing is moved back.
+# Runs natively in the crossos corpus on every host, on each POSIX host's cxvm in the cross-OS leg
+# (CO_CXP: ecb's and ach's cxvm are where M2 / M3 bite) and on this host's cxvm in
+# tests/gates/platform/async_relay_once_writes_all.sh G9 (where M4 bites). CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/async.cyr"
+
+alloc_init();
+
+#ifndef CYRIUS_TARGET_AGNOS
+# The arm's move-back helper: 1 when `fd` was moved back by `k` bytes, else 0.
+fn _mb_unread(fd, k): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return _asw_relay_unread(fd, k);
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return _asm_relay_unread(fd, k);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_MACOS
+    return _async_relay_unread(fd, k);
+    #endif
+    #endif
+}
+
+fn test_m1(): i64 {
+    test_group("M1 a regular file read 5 bytes in is moved back");
+    var path = test_scratch("_mb_m1");
+    assert_eq(file_write_all(path, "0123456789", 10), 10, "M1 a 10-byte file");
+    var fd = file_open(path, 0, 0);
+    assert(fd >= 0, "M1 the file opens");
+    var b[16];
+    memset(&b, 0, 16);
+    assert_eq(sys_read(fd, &b, 5), 5, "M1 5 bytes read");
+    assert_eq(_mb_unread(fd, 7), 0, "M1 asked for 7 (more than was read): 0");
+    assert_eq(sys_lseek(fd, 0, 1), 5, "M1 ... the position untouched");
+    assert_eq(_mb_unread(fd, 5), 1, "M1 asked for the 5 read: moved back (1)");
+    assert_eq(sys_lseek(fd, 0, 1), 0, "M1 ... the position is 0");
+    memset(&b, 0, 16);
+    assert_eq(sys_read(fd, &b, 5), 5, "M1 read again: 5 bytes");
+    assert_eq(memeq(&b, "01234", 5), 1, "M1 ... the same 5 bytes");
+    sys_close(fd);
+    xunlink(path);
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+# M2 / M3: read 5 bytes of the character device `path`, then ask the helper to move it back by 5.
+# `out` = { the fd @0, the read's count @8, the position before @16, the helper's answer @24, the
+# position after @32 }. (The rows assert at the call site: the cross-OS leg counts assertion lines.)
+fn _mb_chardev(path, out): i64 {
+    var fd = file_open(path, 0, 0);
+    store64(out, fd);
+    if (fd < 0) { return 0; }
+    var b[16];
+    store64(out + 8, sys_read(fd, &b, 5));
+    var c0 = sys_lseek(fd, 0, 1);
+    store64(out + 16, c0);
+    var u = _mb_unread(fd, 5);
+    store64(out + 24, u);
+    store64(out + 32, sys_lseek(fd, 0, 1));
+    if (u != 0) {
+        sys_write(2, "  ", 2); sys_write(2, path, strlen(path)); sys_write(2, " cur ", 5); fmt_int_fd(2, c0);
+        sys_write(2, " moved back to ", 15); fmt_int_fd(2, load64(out + 32)); sys_write(2, "\n", 1);
+    }
+    sys_close(fd);
+    return 0;
+}
+
+fn test_m2(): i64 {
+    test_group("M2 /dev/zero read 5 bytes in is not moved back");
+    var o: i64[5];
+    _mb_chardev("/dev/zero", &o);
+    assert(load64(&o) >= 0, "M2 /dev/zero opens");
+    assert_eq(load64(&o + 8), 5, "M2 5 bytes read");
+    assert_eq(load64(&o + 24), 0, "M2 not moved back (0): its stream does not move with a seek");
+    assert_eq(load64(&o + 32), load64(&o + 16), "M2 ... the position where it was");
+    return 0;
+}
+
+fn test_m3(): i64 {
+    test_group("M3 /dev/urandom read 5 bytes in is not moved back");
+    var o: i64[5];
+    _mb_chardev("/dev/urandom", &o);
+    assert(load64(&o) >= 0, "M3 /dev/urandom opens");
+    assert_eq(load64(&o + 8), 5, "M3 5 bytes read");
+    assert_eq(load64(&o + 24), 0, "M3 not moved back (0): its stream does not move with a seek");
+    assert_eq(load64(&o + 32), load64(&o + 16), "M3 ... the position where it was");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+fn test_m4(): i64 {
+    test_group("M4 cx: a source whose SEEK_END lies before its position is not moved back");
+    var path = test_scratch("_mb_m4");
+    assert_eq(file_write_all(path, "0123456789", 10), 10, "M4 a 10-byte file");
+    var fd = file_open(path, 2, 0);
+    assert(fd >= 0, "M4 the file opens read-write");
+    var b[16];
+    assert_eq(sys_read(fd, &b, 5), 5, "M4 5 bytes read");
+    assert_eq(sys_ftruncate(fd, 0), 0, "M4 the file truncated beneath the read: SEEK_END 0, the position 5");
+    assert_eq(_mb_unread(fd, 5), 0, "M4 not moved back (0): the guest has no fstat, the end decides");
+    assert_eq(sys_lseek(fd, 0, 1), 5, "M4 ... the position where it was");
+    sys_close(fd);
+    xunlink(path);
+    return 0;
+}
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("agnos: SKIP — its relay has no would-block (no non-blocking fd): nothing is moved back");
+assert(1 == 1, "agnos: named SKIP");
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+test_m1();
+#ifdef CYRIUS_TARGET_WIN
+test_group("M2 / M3 Windows: SKIP — no /dev character devices");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+test_m2();
+test_m3();
+#endif
+#ifdef CYRIUS_TARGET_CX
+test_m4();
+#endif
+#endif
+var r = assert_summary();

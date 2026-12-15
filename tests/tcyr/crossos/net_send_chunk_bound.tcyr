@@ -27,9 +27,10 @@
 #       socket associated with it. Skipped BY NAME under wine, whose overlapped WSASend completes
 #       only once the peer drains it (real Windows takes it whole: 16 MiB at once on cass)
 #   W6  async_relay_once of a file holding 16 MiB + 4 KiB into the socket, its peer drained by a
-#       thread, len 64 MiB: on Windows one relay READS at most 16 MiB (one send; the file is not a
-#       socket, so the read takes the ReadFile fallback), elsewhere the whole file; the count is
-#       the file's position and what the peer received
+#       thread, len 64 MiB, relayed until EOF (waiting for the socket at each -EAGAIN): on Windows
+#       one relay READS at most 16 MiB (one send; the file is not a socket, so the read takes the
+#       ReadFile fallback) and the first sends all 16 MiB; every count is the file's advance, and
+#       the counts total the file and what the peer received
 #   W7  async_relay_once of a 32 MiB file into a BLOCKING socket whose peer a thread drains, len
 #       64 MiB: the count written is the file's position and what the peer received — nothing read
 #       is dropped (Windows: one call reads and sends 16 MiB; elsewhere the blocking write takes
@@ -42,10 +43,10 @@
 # green (the kernel answers short; their builds are byte-identical before and after). W7 (the
 # 6.7.20 review): with the relay's read at 1 GiB and its send at 16 MiB it failed under wine and on
 # cass ("written 16 MiB, file position 32 MiB"); green on every other target.
-# W6's peer is drained since the relay writes every byte it reads (6.7.20's a16,
-# tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr): with a peer that reads nothing it
-# waits for room for ever — it was a short count with the rest of the read lost.
-# CHANGELOG [6.7.20]
+# W6 loops to EOF since a relay from a file into a full non-blocking socket stops at the would-block
+# with the file moved back (6.7.21's D3, tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr):
+# one call relayed the whole 16 MiB + 4 KiB only under 6.7.20's a16, which waited for room.
+# CHANGELOG [6.7.21]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -65,8 +66,13 @@ var M32 = 33554432;
 var M64 = 67108864;
 
 var EAG = 11;               # how sock_send_all reports a full non-blocking socket: -EAGAIN
+var REAG = 11;              # how async_relay_once reports one: -EAGAIN, Windows -WSAEWOULDBLOCK
 #ifdef CYRIUS_TARGET_MACOS
 EAG = 35;
+REAG = 35;
+#endif
+#ifdef CYRIUS_TARGET_WIN
+REAG = 10035;
 #endif
 
 # The port (host order) socket `fd` is bound to, or -1.
@@ -282,26 +288,62 @@ fn _sc_rows(buf): i64 {
 }
 
 # W6's body: relay the `flen`-byte file `sfd` into the non-blocking socket `fd` while a thread
-# drains its peer; close `fd` (the drainer's EOF) and join. One relay reads at most one send on
-# Windows (16 MiB) and the whole file elsewhere; its count is the file's position and the bytes
-# the peer received.
+# drains its peer, until EOF — a relay that would block stops with the file moved back (6.7.21's
+# D3), so the loop waits for the socket and relays again; close `fd` (the drainer's EOF) and join.
+# One relay reads at most one send on Windows (16 MiB), which an empty socket takes whole; every
+# count is the file's advance, and the counts total the file and the bytes the peer received.
 fn _sc_relay_bounded(rt, sfd, fd, buf, flen): i64 {
     _sc_drained = 0;
     var th = thread_create(&_sc_drain, 0);
     assert(th != 0, "W6: a drain thread");
     if (th == 0) { return 0; }
-    var w6 = async_relay_once(rt, sfd, fd, buf, M64);
+    var first = 0;
+    var calls = 0;
+    var bad = 0;
+    var big = 0;
+    var total = 0;
+    var last = 1;
+    while (last > 0) {
+        var b = sys_lseek(sfd, 0, 1);
+        var w = async_relay_once(rt, sfd, fd, buf, M64);
+        var a = sys_lseek(sfd, 0, 1);
+        if (calls == 0) { first = w; }
+        calls = calls + 1;
+        if (w == 0 - REAG) {
+            if (a != b) { bad = bad + 1; }           # a stop leaves the file where it was
+            var r = fd_wait_ready(fd, 1, 0 - 1);
+            if (r < 0) {
+                if (r != 0 - 4) { last = r; }
+            }
+        } else {
+            if (w <= 0) { last = w; }
+            if (w > 0) {
+                if (w != a - b) { bad = bad + 1; }
+                if (w > M16) { big = big + 1; }
+                total = total + w;
+            }
+        }
+    }
     var pos = sys_lseek(sfd, 0, 1);
     sock_shutdown(fd, 1);
     thread_join(th);
+    if (bad != 0 || last != 0) {
+        sys_write(2, "  W6 ended with ", 16); fmt_int_fd(2, last);
+        sys_write(2, " after ", 7); fmt_int_fd(2, calls); sys_write(2, " calls, ", 8); fmt_int_fd(2, bad);
+        sys_write(2, " not the file's advance\n", 24);
+    }
     #ifdef CYRIUS_TARGET_WIN
-    assert_eq(w6, M16, "W6 Windows: one relay of a 16 MiB + 4 KiB file reads and sends 16 MiB, one send");
+    assert_eq(first, M16, "W6 Windows: the first relay of a 16 MiB + 4 KiB file reads and sends 16 MiB, one send");
+    assert_eq(big, 0, "W6 Windows: no relay reads past one send (16 MiB)");
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    assert_eq(w6, flen, "W6 one relay of a 16 MiB + 4 KiB file relays all of it");
+    assert(first > 0, "W6 the first relay answers a positive count");
     #endif
-    assert_eq(pos, w6, "W6 the count is the file's position: the relay read no more than it sent");
-    assert_eq(_sc_drained, w6, "W6 the peer received every byte relayed");
+    assert_eq(last, 0, "W6 the loop ends at EOF (0), no error");
+    assert_eq(bad, 0, "W6 every count is the file's advance: the relay read no more than it sent");
+    assert_eq(total, flen, "W6 the counts total the file");
+    assert_eq(pos, flen, "W6 the file was read to its end");
+    assert_eq(_sc_drained, flen, "W6 the peer received every byte relayed");
     return 0;
 }
 

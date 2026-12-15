@@ -1,0 +1,168 @@
+#!/bin/sh
+# async_wait_fd_deadline.sh — a park with a deadline (6.7.21): async_wait_fd_ms /
+# async_wait_writable_ms / async_wait_rw_ms park the running task until its fd is ready or `ms`
+# milliseconds pass, and async_timed_out(rt) tells the woken task which. The reactor waits no longer
+# than the soonest parked deadline, wakes that task at it and takes its fd out of the set unless
+# another task still waits on it — no sentinel task, nothing allocated per park. On Windows every
+# socket wait parks (6.7.21's a9), on AFD poll; agnos keeps blocking (the _ms parks are its no-op
+# park, async_timed_out 0).
+#
+# ⛔ WHY. Through 6.7.20 async_wait_fd / async_wait_writable took no time: with no task ready the
+# epoll reactor waited with no limit (`_async_poll(rt, 0 - 1)`) and the kqueue one with a null
+# timeout, so a task parked on a quiet socket was never woken — a cooperative server could not give
+# a connection its own idle timer (issues/2026-12-08-async-has-no-park-with-a-deadline.md, filed from
+# sandhi's run_async audit). On Windows async_wait_fd answered 0 without parking, so a
+# poll-structured task finished at its first return.
+#
+# ROWS
+#   G1  x86_64 Linux: tests/tcyr/crossos/async_wait_fd_deadline.tcyr under timeout(1), `<N> passed,
+#       0 failed` with N at its floor (71) — D1 - D12 (the file's header names them; D12 the plain
+#       async_wait_writable / async_wait_rw parks and async_wait_rw_ms, on a full socket)
+#   G2  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same, floor 71
+#   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 70 (D5 (a) skips
+#       by name there: a cancelled AFD poll drains through the port)
+#   G4  cx (cycc_cx + cxvm from this tree): the file builds and runs its named SKIP (cxvm serves no
+#       epoll wait), exit 0
+#   G5  agnos: a probe that parks with the three _ms forms and asks async_timed_out builds for agnos
+#       (CYRIUS_TARGET_AGNOS=1) — the surface links there (the arm answers 0: no reactor)
+# Every other host target runs the same .tcyr on its hardware (the cross-OS legs: ecb, ach, cass, pi).
+#
+# MUTANTS (6.7.21 async Y2, 2026-12-14, wine 11.23; each in a scratch copy of the tree):
+#   lib/async.cyr's step polls with -1 again and      RED G1 G2 — D1 - D6, D9 FAIL (each bounded by
+#   never expires (no deadline)                       async_with_timeout), D7's bare async_run hangs (124)
+#   lib/async.cyr's expiry leaves the fd registered   RED G1 G2 — D5 (a): EPOLL_CTL_DEL answers 0, the
+#   (no _async_fd_rearm)                              timed-out fd still in the set (want -ENOENT)
+#   lib/async.cyr's expiry DELs the fd whatever       RED G1 G2 — D9: the plain park on the same socket
+#   waits on it                                       is never woken (13 where 132)
+#   lib/async_win.cyr's async_wait_fd back to the     RED G3 — D8: async_with_timeout answers 1, the task
+#   no-op park (return 0)                             finished at its first return
+#   lib/async_macos.cyr's poll back to a null         D1 - D6, D9 RED on ecb (the .tcyr by hand there;
+#   timeout, no expiry                                D7's bare async_run hangs: alarm 142)
+#   lib/async_macos.cyr's expiry leaves the filter    D5 (a) RED on ecb (EV_DELETE answers 0, want
+#   (no _async_kev_unregister)                        -ENOENT)
+#   lib/async_agnos.cyr without async_timed_out       RED G5 (a reachable undefined function)
+#   lib/async.cyr's _async_retire back to an          RED G1 G2 — D10: the second waiter on the socket
+#   unconditional EPOLL_CTL_DEL (6.7.20)              is never woken (async_with_timeout 0 after 3 s)
+#   lib/async_win.cyr with a poll per task (no        D9 D10 RED on cass (51 / 6: the survivor's poll,
+#   record shared by a socket's waiters)              issued second, is never completed); G3 green —
+#                                                     wine completes both polls
+#   the three arms' _async_step without the current-  RED G1 G2 G3 — D11: outside a task after a run
+#   task slot put back (6.7.20)                       async_timed_out answers 1, a park 0 (the DONE
+#                                                     task re-parked)
+#   lib/async_win.cyr's async_wait_writable /         RED G3 — D12 (a) (b): async_with_timeout answers 1,
+#   async_wait_rw / async_wait_rw_ms and lib/async.   the task finished at its first return; (c) (d):
+#   cyr's async_wait_rw / async_wait_rw_ms as the     no wake, no async_timed_out (64 / 6 under wine
+#   no-op park (return 0; 6.7.21 review)              and on cass); RED G1 G2 — D12 (b) (c) (d) (66 / 5)
+# Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+_abs() { case $1 in /*|'') printf '%s' "$1" ;; *) printf '%s/%s' "$(pwd)" "$1" ;; esac; }
+CC=$(_abs "${CYCC:-$ROOT/build/cycc}")
+G=async_wait_fd_deadline
+TC=tests/tcyr/crossos/async_wait_fd_deadline.tcyr
+[ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
+command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+WP="$T/wp"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$T"' EXIT INT TERM
+cd "$ROOT" || exit 1
+ulimit -c 0 2>/dev/null || true
+[ -f "$TC" ] || { echo "FAIL: $G — $TC is missing"; exit 1; }
+
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); }
+bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
+
+# _grade NAME DIR RC FLOOR — the .tcyr's summary in DIR/out: exit 0, `<N> passed, 0 failed`, N >= FLOOR.
+_grade() {
+    sl=$(tr -d '\r' < "$2/out" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || sl=""
+    np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
+    nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+    if [ "$3" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge "$4" ]; then ok
+    else bad "$1: exit $3, '$sl' (want $4+ passed, 0 failed): $(tr -d '\r' < "$2/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
+}
+
+# G1 — x86_64 Linux.
+mkdir -p "$T/g1"
+"$CC" < "$TC" > "$T/g1/t" 2> "$T/g1/build"; chmod +x "$T/g1/t"
+if [ -s "$T/g1/t" ]; then
+    rc=0; ( cd "$T/g1" && timeout 120 ./t > out 2>&1 ) || rc=$?
+    _grade "G1 x86_64 Linux" "$T/g1" "$rc" 71
+else bad "G1: $TC does not build: $(grep -m2 error "$T/g1/build" | tr '\n' ' ')"; fi
+
+# G2 — aarch64 Linux under qemu-aarch64.
+if ! command -v qemu-aarch64 >/dev/null 2>&1; then
+    echo "  SKIP: G2 (no qemu-aarch64 on PATH) — pi runs $TC"
+else
+    mkdir -p "$T/g2"
+    "$CC" < src/main_aarch64.cyr > "$T/cycc_a64" 2> "$T/g2/eb"; chmod +x "$T/cycc_a64"
+    if [ ! -s "$T/cycc_a64" ]; then bad "G2: cannot build the aarch64 compiler from this tree"
+    else
+        "$T/cycc_a64" < "$TC" > "$T/g2/t" 2> "$T/g2/build"; chmod +x "$T/g2/t"
+        if [ -s "$T/g2/t" ]; then
+            rc=0; ( cd "$T/g2" && timeout 120 qemu-aarch64 ./t > out 2>&1 ) || rc=$?
+            _grade "G2 aarch64 (qemu-aarch64)" "$T/g2" "$rc" 71
+        else bad "G2: $TC does not build for aarch64: $(grep -m2 error "$T/g2/build" | tr '\n' ' ')"; fi
+    fi
+fi
+
+# G3 — Windows under wine.
+if ! command -v wine >/dev/null 2>&1; then
+    echo "  SKIP: G3 (no wine on PATH) — cass runs $TC"
+else
+    mkdir -p "$T/g3" "$WP" "$T/whome"
+    CYRIUS_TARGET_WIN=1 "$CC" < "$TC" > "$T/g3/t.exe" 2> "$T/g3/build" || true
+    if [ ! -s "$T/g3/t.exe" ]; then bad "G3: the PE build of $TC produced no binary: $(grep -m2 error "$T/g3/build" | tr '\n' ' ')"
+    else
+        rc=0
+        ( cd "$T/g3" && WINEPREFIX="$WP" HOME="$T/whome" XDG_CACHE_HOME="$T/whome/.cache" WINEDEBUG=-all \
+            timeout 240 wine ./t.exe > out 2>&1 ) || rc=$?
+        _grade "G3 Windows (wine)" "$T/g3" "$rc" 70
+    fi
+fi
+
+# G4 — cx: the file builds for cx and its named SKIP runs.
+mkdir -p "$T/g4"
+"$CC" < src/main_cx.cyr > "$T/cycc_cx" 2> "$T/g4/eb1"; chmod +x "$T/cycc_cx"
+"$CC" < programs/cxvm.cyr > "$T/cxvm" 2> "$T/g4/eb2"; chmod +x "$T/cxvm"
+if [ ! -s "$T/cycc_cx" ] || [ ! -s "$T/cxvm" ]; then bad "G4: cannot build cycc_cx / cxvm from this tree"
+else
+    "$T/cycc_cx" < "$TC" > "$T/g4/t.cyx" 2> "$T/g4/build"
+    if [ -s "$T/g4/t.cyx" ]; then
+        rc=0; ( cd "$T/g4" && timeout 60 "$T/cxvm" < t.cyx > out 2>&1 ) || rc=$?
+        if grep -q 'cx: SKIP' "$T/g4/out"; then _grade "G4 cx (cxvm)" "$T/g4" "$rc" 1
+        else bad "G4 cx: no named SKIP line (exit $rc): $(head -c 300 "$T/g4/out" | tr '\n' ' ')"; fi
+    else bad "G4: $TC does not build for cx: $(grep -m2 error "$T/g4/build" | tr '\n' ' ')"; fi
+fi
+
+# G5 — agnos: the surface links.
+mkdir -p "$T/g5"
+cat > "$T/g5/p.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/syscalls.cyr"
+include "lib/async.cyr"
+var _r = 0;
+fn _task(rt): i64 {
+    _r = async_wait_fd_ms(rt, 0, 10) + async_wait_writable_ms(rt, 1, 10) + async_wait_rw_ms(rt, 1, 10);
+    return _r + async_timed_out(rt);
+}
+alloc_init();
+var rt = async_new();
+async_spawn(rt, &_task, rt);
+async_run(rt);
+syscall(60, _r);
+EOF
+( cd "$ROOT" && CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/g5/p.cyr" > "$T/g5/p" 2> "$T/g5/build" ) || true
+if [ -s "$T/g5/p" ] && ! grep -q 'undefined' "$T/g5/build"; then ok
+else bad "G5 agnos: the _ms parks do not link: $(grep -m3 -E 'error|undefined' "$T/g5/build" | tr '\n' ' ')"; fi
+
+[ $((pass + fail)) -ge 3 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"
+echo "$G: $pass passed, $fail failed"
+[ "$fail" = 0 ]
