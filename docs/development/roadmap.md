@@ -113,8 +113,8 @@ resolved: the 10 placed before the open (six the stdlib pass absorbed, the four 
 picked at the open (a1), all archived in [issues/archived/](issues/archived/); the stdlib pass P0 – P2a and the
 test-suite pass A – C (C's mutation driver stays at 6.7.22), ✅ in the tables below; the user's three language
 decisions: a struct value refused as a variant payload (D6), `offsetof(T, f)` (D7) and `T = f32` bound by an f32
-argument (D8); and the refold of bayan 1.11.5, sigil 3.14.7, sandhi 1.14.10 and sankoch 2.10.2 (tagged after this
-release). 34 lanes over nine waves; no new issue filed (the cap of five unspent): every later find was repaired in a
+argument (D8); and the refold of bayan 1.11.5, sigil 3.14.7, sandhi 1.14.10 and sankoch 2.10.2 (all four tagged 2026-12-15:
+sandhi and sankoch on their 6.7.18 pin, bayan and sigil after this release; 6.7.20's bayan 1.11.4 re-cut at `2cd5a94`). 34 lanes over nine waves; no new issue filed (the cap of five unspent): every later find was repaired in a
 further wave.
 
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
@@ -163,7 +163,8 @@ The [cycle-discipline.md](cycle-discipline.md) checklist, ticked into its ledger
 - **Compliance:** the security re-scan (the full audit ran in 6.7.18); folds byte-identical to their tags (yantra,
   bayan); `verify-store.sh`.
 - **Docs:** CHANGELOG / roadmap / state; vidya (tuples, defaults, `dyn`, the bounds mode, packed fields, coverage);
-  the backlog re-triaged to 0 open.
+  the cyrius-agent skills in `cyrius-plugins` where a rule they state changed (`writing-cyrius`'s "rules that bite",
+  `cyrius-language-dev`'s loop); the backlog re-triaged to 0 open.
 
 ### Proposals — later in the 6.7.x line (the user, 2026-10-15: "keep proposals for later in 6.7.x line")
 
