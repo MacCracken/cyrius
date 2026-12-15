@@ -23,20 +23,22 @@
 #              aarch64 /proc walkers and the macOS argv scan never read it, so lint refused
 #              valid multi-file module files on pi, ecb and ach. (REFACTOR-01) The cx driver
 #              (all four of its per-target argv blocks) reads it too, for parity. (REVBE-02)
-#   pie      — every aarch64 compiler honours `--pie` and CYRIUS_PIE=1 (ET_DYN that runs) and
-#              defaults to ET_EXEC. The native fork read neither and wrote ET_EXEC, rc 0. (6.7.21's
-#              a35) So do the x86 forks in their ELF mode — cycc, the PE host stage and cycc.exe with
-#              CYRIUS_TARGET_WIN=0: src/main_win.cyr read neither (both of its argv walks) and wrote
-#              ET_EXEC, rc 0. (6.7.21's a39) In their PE mode — CYRIUS_TARGET_WIN=1, CYRIUS_TARGET_EFI=1
-#              and, on the PE host stage and cycc.exe, no format named (their default) — CYRIUS_PIE=1 and
-#              --pie are refused before the compile: rc 1, no output, stderr exactly the one line naming
-#              the PE and the PIE knob. cycc wrote a PE whose rip-relative code the fixed-base PE layout
-#              did not fit — it faulted at load (0xC0000005 on cass), rc 0 — and since a35 cycc.exe wrote
-#              it too. Controls: `--version` / `--emit-js` still answer under PE + PIE; CYRIUS_PIE=1 beside
-#              CYRIUS_MACHO=1 builds the Mach-O and beside CYRIUS_TARGET_AGNOS=1 the agnos ET_DYN. Static:
-#              every src/main*.cyr that can write a PE (reads CYRIUS_TARGET_WIN / CYRIUS_TARGET_EFI) and
-#              reads PIE calls `_x86_pe_pie_refused`; main_aarch64.cyr, main_aarch64_native.cyr and
-#              main_x86_macho.cyr read PIE and write no PE (ELF / Mach-O only).
+#   pie      — every aarch64 ELF compiler honours `--pie` and CYRIUS_PIE=1 (ET_DYN that runs) and
+#              defaults to ET_EXEC; the arm64 macOS compiler reads them too (6.7.21's a40), inert: every
+#              arm64 Mach-O is MH_PIE (machoknobs). The native aarch64 fork read neither and wrote
+#              ET_EXEC, rc 0. (6.7.21's a35) So do the x86 forks in their ELF mode — cycc, the PE host
+#              stage and cycc.exe with CYRIUS_TARGET_WIN=0: src/main_win.cyr read neither (both of its
+#              argv walks) and wrote ET_EXEC, rc 0. (6.7.21's a39) In their PE mode — CYRIUS_TARGET_WIN=1,
+#              CYRIUS_TARGET_EFI=1 and, on the PE host stage and cycc.exe, no format named (their
+#              default) — CYRIUS_PIE=1 and --pie are refused before the compile: rc 1, no output, stderr
+#              exactly the one line naming the PE and the PIE knob. cycc wrote a PE whose rip-relative
+#              code the fixed-base PE layout did not fit — it faulted at load (0xC0000005 on cass), rc 0
+#              — and since a35 cycc.exe wrote it too. Controls: `--version` / `--emit-js` still answer
+#              under PE + PIE; CYRIUS_PIE=1 beside CYRIUS_MACHO=1 builds the Mach-O and beside
+#              CYRIUS_TARGET_AGNOS=1 the agnos ET_DYN. Static: every src/main*.cyr that can write a PE
+#              (reads CYRIUS_TARGET_WIN / CYRIUS_TARGET_EFI) and reads PIE calls `_x86_pe_pie_refused`;
+#              main_aarch64.cyr, main_aarch64_native.cyr, main_aarch64_macho.cyr and main_x86_macho.cyr
+#              read PIE and write no PE (ELF / Mach-O only).
 #   macho    — the native aarch64 fork, which has no Mach-O emitter, REFUSES CYRIUS_MACHO_ARM=1
 #              by name (rc 1, no output). It compiled the program and wrote 0 bytes, rc 0.
 #              (6.7.21) The x86 forks, which have no arm64 emitter (cycc, the PE host stage,
