@@ -22,6 +22,9 @@
 #       never the old one re-issued unscrubbed)
 # Measured before the fix (6.7.21's tree at 879b652d3): P and C fail on PE (wine) and Mach-O —
 # alloc_used() unchanged by the blocks, each block its own mapping (on Linux every row passes).
+# Every row holds in the poison mode too (`CYRIUS_POISON=1 sh scripts/check.sh` compiles the corpus
+# so): a block's span is then _poison_bump_total(n), its user pointer sits _POISON_HDR + _POISON_RZ
+# into it, and alloc_used() still counts the request (_span / _uoff below).
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 
@@ -63,10 +66,34 @@ fn _first_base(): i64 {
     return _heap_base;
 }
 
-# Fill `n` bytes (when n > 0) with a filler nobody touches; 1 when it was served (or nothing to do).
-fn _fill_region(n): i64 {
-    if (n <= 0) { return 1; }
-    if (alloc(n) == 0) { return 0; }
+# The bytes alloc(n) takes from its region: n rounded to 8, plus the header and both redzones in
+# the poison mode.
+fn _span(n): i64 {
+    #ifdef CYRIUS_POISON
+    return _poison_bump_total(n);
+    #endif
+    return (n + 7) & (0 - 8);
+}
+
+# Where alloc()'s pointer sits in the block it took: the block's first byte, or past the poison
+# header and leading redzone.
+fn _uoff(): i64 {
+    #ifdef CYRIUS_POISON
+    return _POISON_HDR + _POISON_RZ;
+    #endif
+    return 0;
+}
+
+# Fill `n` bytes (8-aligned) with one filler nobody touches: it requests n less a block's overhead
+# (0 outside the poison mode), so its span is exactly n. The request (what alloc_used() counts) goes
+# to *req; 0 when n leaves no room for a block (n <= 0, or under poison n < _span(8)). 1 when it was
+# served or there was nothing to fill.
+fn _fill_region(n, req): i64 {
+    store64(req, 0);
+    var q = n - (_span(8) - 8);
+    if (q <= 0) { return 1; }
+    if (alloc(q) == 0) { return 0; }
+    store64(req, q);
     return 1;
 }
 
@@ -91,33 +118,35 @@ fn _run(out): i64 {
 
 alloc_init();
 var ends: i64[2];
+var fq = 0;            # the last filler's request
+var S24 = _span(24);   # one alloc(24)'s stride
 
 test_group("P: past the first region, small blocks share a chunk and count");
 var u0 = alloc_used();
 var room = _first_room();
-assert_eq(_fill_region(room), 1, "P: a filler takes the first region's room");
-assert_eq(alloc_used() - u0, room, "P: the filler counts");
+assert_eq(_fill_region(room, &fq), 1, "P: a filler takes the first region's room");
+assert_eq(alloc_used() - u0, load64(&fq), "P: the filler counts");
 u0 = alloc_used();
 assert_eq(_run(&ends), 1, "P: 1,000 x alloc(24) past it");
 var f = load64(&ends);
 var l = load64(&ends + 8);
-assert_eq(l - f, 999 * 24, "P: side by side in one chunk (each was a mapping of its own on PE / Mach-O)");
+assert_eq(l - f, 999 * S24, "P: side by side in one chunk (each was a mapping of its own on PE / Mach-O)");
 assert_eq(alloc_used() - u0, 24000, "P: alloc_used() counts every one (it froze at the reservation)");
 assert_eq(load64(f), 0, "P: the first block holds its stamp");
 assert_eq(load64(l), 999, "P: the last block holds its stamp");
-assert_eq(load64(f + 24 * 500), 500, "P: a block between holds its stamp");
+assert_eq(load64(f + S24 * 500), 500, "P: a block between holds its stamp");
 
 test_group("C: a full chunk past it is followed by a fresh one");
 #ifndef CYRIUS_TARGET_CX
 var sroom = _spill_room();
 u0 = alloc_used();
-assert_eq(_fill_region(sroom), 1, "C: a filler takes the chunk's room");
-assert_eq(_spill_room(), 0, "C: the chunk is full");
+assert_eq(_fill_region(sroom, &fq), 1, "C: a filler takes the chunk's room");
+assert(_spill_room() < _span(8), "C: the chunk is full (no block fits)");
 assert_eq(_run(&ends), 1, "C: 1,000 x alloc(24) more");
 var f2 = load64(&ends);
 var l2 = load64(&ends + 8);
-assert_eq(l2 - f2, 999 * 24, "C: side by side in the fresh chunk");
-assert_eq(alloc_used() - u0, sroom + 24000, "C: alloc_used() counts the filler and every block");
+assert_eq(l2 - f2, 999 * S24, "C: side by side in the fresh chunk");
+assert_eq(alloc_used() - u0, load64(&fq) + 24000, "C: alloc_used() counts the filler and every block");
 assert_eq(load64(l2), 999, "C: the last block holds its stamp");
 assert_eq(load64(l), 999, "C: the previous chunk's last block still holds its stamp");
 #endif
@@ -136,7 +165,7 @@ if (grain > 0) {
     store64(big + grain, 77);
     assert_eq(load64(big + grain), 77, "G: its last word is writable");
     var t1 = alloc(24);
-    assert_eq(t1, t0 + 24, "G: the next small block follows the last one: the current chunk stayed");
+    assert_eq(t1, t0 + S24, "G: the next small block follows the last one: the current chunk stayed");
 } else {
     println("  skip: Linux / agnos move the bump pointer into a big request's chunk; cx has no chunks");
 }
@@ -146,15 +175,15 @@ var base = _first_base();
 alloc_reset();
 assert_eq(alloc_used(), 0, "R: alloc_used() restarts at 0");
 var r0 = alloc(24);
-assert_eq(r0, base, "R: the first block after the reset is the first region's first byte");
+assert_eq(r0, base + _uoff(), "R: the first block after the reset is the first region's first byte");
 #ifndef CYRIUS_TARGET_CX
 room = _first_room();
-assert_eq(_fill_region(room), 1, "R: the first region filled again");
+assert_eq(_fill_region(room, &fq), 1, "R: the first region filled again");
 var r1 = alloc(24);
 assert(r1 != 0, "R: a block past it");
 assert_eq(load64(r1), 0, "R: it reads 0 (a fresh chunk, not the stamped one re-issued)");
 assert_eq(load64(r1 + 16), 0, "R: its last word too");
-assert_eq(alloc_used(), 24 + room + 24, "R: alloc_used() counts from the reset");
+assert_eq(alloc_used(), 24 + load64(&fq) + 24, "R: alloc_used() counts from the reset");
 #endif
 
 var r = assert_summary();
