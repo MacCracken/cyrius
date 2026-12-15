@@ -97,14 +97,54 @@ fn is_fn_line(line, len): i64 {
     return 0;
 }
 
+# 1 when the `#` at line[si] opens a preprocessor DIRECTIVE line — a conditional (`#ifdef`,
+# `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`, `#endplat`), `#define`, `#ref`,
+# `#derive(...)`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`, `#@module`,
+# `#@pkgver`): the words the preprocessor's predicates (src/frontend/lex/pp/: ISIFDEF .. ISSRCLINE,
+# ISDEFINE, ISREF, ISDERIVE, PP_IS_HOST_ONLY) consume, each ending at a blank or the line's end
+# (`#derive` at its `(` too) — the word boundary `_lex_attr_is` applies. Such a line is no doc
+# comment: `#endif` above a fn was its whole documentation (`--check` passed it, and the
+# markdown read "endif"), and a doc above `#ifndef X` / `fn f` came out as "ifndef X".
+# CHANGELOG [6.7.21]
+fn _doc_dir_at(line, si, len): i64 {
+    if (si >= len) { return 0; }
+    if (load8(line + si) != 35) { return 0; }
+    if (_lex_attr_is(line, si, len, "ifdef", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "ifndef", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "if", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "elif", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "else", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "endif", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "ifplat", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "endplat", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "define", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "ref", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "derive", 1) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "host_only", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "@file", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "@srcline", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "@incdir", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "@module", 0) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "@pkgver", 0) > 0) { return 1; }
+    return 0;
+}
+
+# 1 if the line is a preprocessor directive line (`_doc_dir_at` at its first non-space byte).
+fn is_dir_line(line, len): i64 {
+    return _doc_dir_at(line, _doc_skip_sp(line, 0, len), len);
+}
+
 # 1 if the line's first non-space byte is a `#` that opens a COMMENT. v6.6.5: a `#inline`
 # / `#must_use` line is an attribute, not documentation — it used to count as the fn's
-# doc comment, so an undocumented `#inline` fn passed `--check`.
+# doc comment, so an undocumented `#inline` fn passed `--check`. 6.7.21: nor is a directive
+# line (`_doc_dir_at`). CHANGELOG [6.7.21]
 fn is_comment_line(line, len): i64 {
     var si = _doc_skip_sp(line, 0, len);
     if (si < len) {
         if (load8(line + si) == 35) {
-            if (_doc_attr_len(line, si, len) == 0) { return 1; }
+            if (_doc_attr_len(line, si, len) != 0) { return 0; }
+            if (_doc_dir_at(line, si, len) != 0) { return 0; }
+            return 1;
         }
     }
     return 0;
@@ -212,13 +252,18 @@ fn process_file(filepath, check_mode) {
             _total_fns += 1;
 
             # Check if the line before is a comment — past any attribute-only lines
-            # (`#inline` / `#must_use` on their own line sit between a doc and its fn)
+            # (`#inline` / `#must_use` on their own line sit between a doc and its fn) and
+            # directive lines (`#ifndef X` guarding the fn its doc sits above; 6.7.21)
             var has_doc = 0;
             var doc_start = 0;
             var doc_len = 0;
             var pi = fi - 1;
             while (pi >= 0) {
-                if (is_attr_line(buf + vec_get(line_starts, pi), vec_get(lines, pi)) == 0) { break; }
+                var ql = buf + vec_get(line_starts, pi);
+                var qn = vec_get(lines, pi);
+                if (is_attr_line(ql, qn) == 0) {
+                    if (is_dir_line(ql, qn) == 0) { break; }
+                }
                 pi = pi - 1;
             }
             if (pi >= 0) {
