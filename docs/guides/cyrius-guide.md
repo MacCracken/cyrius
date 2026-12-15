@@ -10738,6 +10738,36 @@ codegen that faulted at load, writing into its own image (0xC0000005 on Windows)
 the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TARGET_AGNOS=1`, and
 `cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
 
+The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
+(a44) it answers every output knob another compiler reads. The two that shape a kernel image only
+leave the `.cyx` alone (below); the seven that name a format or mode it cannot write are refused,
+before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
+`CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
+`CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`: the aarch64 compilers'
+line), PIE (`CYRIUS_PIE=1`, or `--pie`: PIE names an ELF output, as beside a PE), then
+`CYRIUS_KERNEL=1` (the line a `kernel;` source gets):
+
+```text
+error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
+error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
+error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
+error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
+```
+
+Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
+nothing; `CYRIUS_ELF64_KERNEL` and `CYRIUS_KERNEL_BASE` shape a kernel image only, which cx refuses,
+so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still answers
+(`--syntax-only` does not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike
+— on Linux, as a PE (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs
+are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built.
+`cyrius build --target=cx` hands it the shell's environment, so a knob exported there now stops the
+build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
+above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op
+on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
+Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
+`tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
+fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.
+
 ### Conditional Compilation
 
 Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
@@ -11670,21 +11700,25 @@ code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at e
 `≥ 0x200000` (agnos user-range floor).
 
 **The cx compiler on agnos.** `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr` builds `cycc_cx` as an
-agnos program. It reads `--version`, `--syntax-only` and `--strict` (6.7.19), and its environment (every `CYRIUS_*` knob;
-the first 256 entries, as `getenv` there), off the init stack agnos builds at exec (agnos has no
-`/proc`); maps its 246 MiB arena and the preprocessor's 24 MiB source buffer with agnos `mmap` (#27)
-— a buffer that cannot be mapped is named (`error: cannot map the preprocessor's 24 MiB source
-buffer`, exit 1, on every target); opens each include with agnos `open` (#7: the name and its
-length); and checks the working directory's `cyrius.cyml` pin against its own version as every
-host's compiler does (6.7.12's D5: a warning, a failure under `CYRIUS_STRICT_PIN=1`, silent under
-`CYRIUS_NO_WARN_PIN_DRIFT=1`). Before 6.7.16 it opened `/proc/self/cmdline` with Linux `openat`'s
-argument shape, so `cycc_cx --version` compiled stdin and `--syntax-only` was ignored; it read no
-environment, so every knob was dead (and a refusal naming one — `async fn requires CYRIUS_ASYNC=1` —
-unactionable); it opened includes with the `openat` shape too, so none was found; it mapped the
-preprocessor's buffer with Linux `mmap` (#9 — agnos `mkdir`), so every compile died; and it had no
-pin-drift check, so a drifted pin built silently whatever the two pin knobs said. It runs whole
-under the fake kernel of `tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG
-[6.7.16].
+agnos program — the knob is a prefix on that ONE command, for the host `cycc`; it is not an export.
+The built `cycc_cx` reads its own environment, and since 6.7.21 (a44) refuses `CYRIUS_TARGET_AGNOS=1`
+there as every cx build refuses a knob naming a format it cannot write (*Cross-Building for
+Windows*): a shell that exported the knob for the build and then runs the agnos `cycc_cx` gets the
+line, exit 1 — unset it. It reads `--version`, `--syntax-only`, `--strict` (6.7.19) and `--pie`
+(6.7.21), and its environment (every `CYRIUS_*` knob; the first 256 entries, as `getenv` there), off
+the init stack agnos builds at exec (agnos has no `/proc`); maps its 246 MiB arena and the
+preprocessor's 24 MiB source buffer with agnos `mmap` (#27) — a buffer that cannot be mapped is
+named (`error: cannot map the preprocessor's 24 MiB source buffer`, exit 1, on every target); opens
+each include with agnos `open` (#7: the name and its length); and checks the working directory's
+`cyrius.cyml` pin against its own version as every host's compiler does (6.7.12's D5: a warning, a
+failure under `CYRIUS_STRICT_PIN=1`, silent under `CYRIUS_NO_WARN_PIN_DRIFT=1`). Before 6.7.16 it
+opened `/proc/self/cmdline` with Linux `openat`'s argument shape, so `cycc_cx --version` compiled
+stdin and `--syntax-only` was ignored; it read no environment, so every knob was dead (and a refusal
+naming one — `async fn requires CYRIUS_ASYNC=1` — unactionable); it opened includes with the
+`openat` shape too, so none was found; it mapped the preprocessor's buffer with Linux `mmap` (#9 —
+agnos `mkdir`), so every compile died; and it had no pin-drift check, so a drifted pin built
+silently whatever the two pin knobs said. It runs whole under the fake kernel of
+`tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG [6.7.16].
 
 ### AGNOS Syscall ABI
 

@@ -835,6 +835,21 @@ case "$HOST" in
       && CYRIUS_MACHO_ARM=1 ./r1r < _ec.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
       && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 ./r1r < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
       || { echo "FMT_FAIL: ecb — an x86-only format knob was not refused before the compile by the arm64 macOS compiler (rc 1, no output, only its line), or under CYRIUS_TARGET_WIN=1 its --emit-js / --version did not answer, or the knobs at =0 changed its image (~/$RD/_fk.err, _fk.out, _fkj, _fkv, _fk0, _fk1)"; exit 1; }
+    # 6.7.21 (a44) — the native cycc_cx (built above from src/main_cx.cyr) reads the output knobs from its own
+    # environment and argv and refuses each before the compile: rc 1, no .cyx, stderr exactly one line — a PE /
+    # Mach-O / agnos knob a43's line naming ./build/cycc_cx, CYRIUS_MACHO_ARM=1 cycc's, CYRIUS_PIE=1 and --pie the
+    # PIE line, CYRIUS_KERNEL=1 a `kernel;` source's. Through 6.7.20 it wrote the plain .cyx, rc 0. The knobs at
+    # `=0` name nothing: _nat.cyx byte for byte. fork_flag_parity.sh's cxfmt rows hold the rest. CHANGELOG [6.7.21]
+    ssh $SSHO ecb "cd ~/$RD && "'_ck() { _f=0; env "$@" ./cycc_cx $A < _co_cx.cyr > _ck.out 2> _ck.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _ck.out ] && [ "$(cat _ck.err)" = "$W" ]; } \
+      && X=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx." && P=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one" && A= \
+      && W="error: CYRIUS_TARGET_WIN=1$X" && _ck CYRIUS_TARGET_WIN=1 && W="error: CYRIUS_TARGET_EFI=1$X" && _ck CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
+      && W="error: CYRIUS_MACHO=1$X" && _ck CYRIUS_MACHO=1 && W="error: CYRIUS_TARGET_AGNOS=1$X" && _ck CYRIUS_TARGET_AGNOS=1 \
+      && W="error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx." && _ck CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
+      && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
+      && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
+      && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
+      || { echo "CXK_FAIL: ecb — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.6.20 — the macOS argv scan honours --syntax-only (_ARGV_FLAG_ONE bit 8). `cyrius lint`
     # passes it on every POSIX host; this driver never read it, so lint refused a file whose only
     # fault was a name defined in another file. Only this host can run the arm64 scan.
@@ -957,6 +972,21 @@ case "$HOST" in
       && _fk CYRIUS_MACHO_ARM=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
       && ./r1 < _ec.cyr > _fk0 2> /dev/null && CYRIUS_TARGET_WIN=0 ./r1 < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
       || { echo "FMT_FAIL: ach — a format knob CYRIUS_MACHO=1 cycc refuses was not refused before the compile by the native compiler (rc 1, no output, only the line), or CYRIUS_TARGET_WIN=0 changed its image (~/$RD/_fk.err, _fk.out)"; exit 1; }
+    # 6.7.21 (a44) — the native cycc_cx (built above from src/main_cx.cyr) reads the output knobs from its own
+    # environment and argv and refuses each before the compile: rc 1, no .cyx, stderr exactly one line — a PE /
+    # Mach-O / agnos knob a43's line naming ./build/cycc_cx, CYRIUS_MACHO_ARM=1 cycc's, CYRIUS_PIE=1 and --pie the
+    # PIE line, CYRIUS_KERNEL=1 a `kernel;` source's. Through 6.7.20 it wrote the plain .cyx, rc 0. The knobs at
+    # `=0` name nothing: _nat.cyx byte for byte. fork_flag_parity.sh's cxfmt rows hold the rest. CHANGELOG [6.7.21]
+    ssh $SSHO ach "cd ~/$RD && "'_ck() { _f=0; env "$@" ./cycc_cx $A < _co_cx.cyr > _ck.out 2> _ck.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _ck.out ] && [ "$(cat _ck.err)" = "$W" ]; } \
+      && X=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx." && P=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one" && A= \
+      && W="error: CYRIUS_TARGET_WIN=1$X" && _ck CYRIUS_TARGET_WIN=1 && W="error: CYRIUS_TARGET_EFI=1$X" && _ck CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
+      && W="error: CYRIUS_MACHO=1$X" && _ck CYRIUS_MACHO=1 && W="error: CYRIUS_TARGET_AGNOS=1$X" && _ck CYRIUS_TARGET_AGNOS=1 \
+      && W="error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx." && _ck CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
+      && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
+      && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
+      && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
+      || { echo "CXK_FAIL: ach — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.7.21 (the knobs3 review) — a kernel-mode program runs its deferred gvar inits after the program, as its twin
     # `CYRIUS_MACHO=1 cycc` runs them, so the Mach-O kernel refusal follows the same late-initializer warning: rc 1,
     # no output, stderr byte for byte the twin's (computed here; it must hold the warning and the refusal, or the
@@ -1104,6 +1134,21 @@ case "$HOST" in
       && W="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)" \
       && _fk ./n1 CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1' \
       || { echo "FMT_FAIL: pi — an x86-only format knob was not refused before the compile by the native compiler n1 or by r1 (rc 1, no output, only its line), or the knobs at =0 changed the image (~/$RD/_fk.err, _fk.out, _fk0, _fk1)"; exit 1; }
+    # 6.7.21 (a44) — the native cycc_cx (built above from src/main_cx.cyr) reads the output knobs from its own
+    # environment and argv and refuses each before the compile: rc 1, no .cyx, stderr exactly one line — a PE /
+    # Mach-O / agnos knob a43's line naming ./build/cycc_cx, CYRIUS_MACHO_ARM=1 cycc's, CYRIUS_PIE=1 and --pie the
+    # PIE line, CYRIUS_KERNEL=1 a `kernel;` source's. Through 6.7.20 it wrote the plain .cyx, rc 0. The knobs at
+    # `=0` name nothing: _nat.cyx byte for byte. fork_flag_parity.sh's cxfmt rows hold the rest. CHANGELOG [6.7.21]
+    ssh $SSHO pi "cd ~/$RD && "'_ck() { _f=0; env "$@" ./cycc_cx $A < _co_cx.cyr > _ck.out 2> _ck.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _ck.out ] && [ "$(cat _ck.err)" = "$W" ]; } \
+      && X=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx." && P=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one" && A= \
+      && W="error: CYRIUS_TARGET_WIN=1$X" && _ck CYRIUS_TARGET_WIN=1 && W="error: CYRIUS_TARGET_EFI=1$X" && _ck CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
+      && W="error: CYRIUS_MACHO=1$X" && _ck CYRIUS_MACHO=1 && W="error: CYRIUS_TARGET_AGNOS=1$X" && _ck CYRIUS_TARGET_AGNOS=1 \
+      && W="error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx." && _ck CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
+      && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
+      && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
+      && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
+      || { echo "CXK_FAIL: pi — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.7.15 (D38) — the TypeScript front end on both ARM compilers (n1, the native fork; r1,
     # main_aarch64.cyr): --parse-ts exits 0 on a clean .ts and 1 on a bad one, and `--emit-js
     # <file>` writes x86_64 Linux's bytes. Until 6.7.15 every compiler but x86_64 Linux's skipped
@@ -1189,6 +1234,19 @@ case "$HOST" in
       :   # all cass legs passed (self-host fixpoint + the 5 exit-42 guards + cx-C portable-.cyx I/O + the 6.6.11 cx thread fixture + the 6.7.15 cx host-dispatch fixture + v6.4.22 native cycc_cx compile→run round-trip)
     else
       echo "SELFHOST_FAIL: cass — Windows self-host fixpoint (fc /b c2.exe c3.exe) or an exit-code guard FAILED (rc=$?). NOT SELFHOST_OK."
+      exit 1
+    fi
+    # 6.7.21 (a44) — the native cycc_cx.exe (built above by c2.exe) refuses an output knob from its own environment:
+    # rc 1, no .cyx, exactly a43's line naming ./build/cycc_cx; CYRIUS_TARGET_WIN=0 names nothing (nat.cyx's .cyx
+    # byte for byte). Through 6.7.20 it wrote the plain .cyx, rc 0. CHANGELOG [6.7.21]
+    if ssh $SSHO cass 'cmd /v /c "cd /d C:\cyrius-tests\'"$RD"' && set CYRIUS_TARGET_WIN=1&& cycc_cx.exe < _co_cx.cyr > _ck.out 2> _ck.err & if !errorlevel! NEQ 1 (exit 1) else (exit 0)"' \
+       && ssh $SSHO cass 'cmd /v /c "cd /d C:\cyrius-tests\'"$RD"' && set CYRIUS_TARGET_WIN=0&& cycc_cx.exe < _co_cx.cyr > _ck0 2> _ck0.err & if !errorlevel! NEQ 0 (exit 1) else (exit 0)"' \
+       && scp -q $SSHO "cass:$WRDS/_ck.out" "cass:$WRDS/_ck.err" "cass:$WRDS/_ck0" "cass:$WRDS/nat.cyx" "$CO_TMP/" \
+       && [ ! -s "$CO_TMP/_ck.out" ] && [ "$(tr -d '\r' < "$CO_TMP/_ck.err")" = "error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx." ] \
+       && cmp -s "$CO_TMP/_ck0" "$CO_TMP/nat.cyx"; then
+      :
+    else
+      echo "CXK_FAIL: cass — the native cycc_cx.exe did not refuse CYRIUS_TARGET_WIN=1 (rc 1, no .cyx, only its line), or CYRIUS_TARGET_WIN=0 changed its .cyx (C:\cyrius-tests\\$RD\_ck.err, _ck.out, _ck0)"
       exit 1
     fi
     # 6.7.16 — the cx crossos leg on cass's cxvm.exe (see CO_CXW above): the rows with no Windows

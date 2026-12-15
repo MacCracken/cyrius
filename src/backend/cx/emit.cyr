@@ -1452,13 +1452,54 @@ fn ASM_KW_IN(S): i64 {
 # 6.6.10 — `kernel;` / `shared;` have no cx emitter: pass 1 (main_cx.cyr) recorded the mode
 # and nothing read it, so the .cyx was byte-identical to no directive. Refused by name.
 # (`object;` never reaches here: the cx pass 1 does not accept it.) CHANGELOG [6.6.10]
-fn _cx_mode_refused(S): i64 {
-    var km = L64(S + 0x18FCA0);
-    if (km == 0) { return 0; }
+# The line, one copy: CYRIUS_KERNEL=1 gets it too (`_cx_output_knob_refused`, below).
+fn _cx_mode_line(km): i64 {
     _ew("error: `", 8);
     if (km == 1) { _ew("kernel;", 7); } else { _ew("shared;", 7); }
     _ew("` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)\n", 124);
     return 1;
+}
+fn _cx_mode_refused(S): i64 {
+    var km = L64(S + 0x18FCA0);
+    if (km == 0) { return 0; }
+    return _cx_mode_line(km);
+}
+
+# THE OUTPUT KNOBS (6.7.21's a44). Every other fork reads the output knobs and refuses a format its
+# backend cannot write (a36 / a42 / a43); cycc_cx read none of them and wrote its plain .cyx, rc 0,
+# without a word. src/main_cx.cyr passes each read (exactly "1", as cycc reads them) before the
+# compile and exits 1 on a 1 here: one line, the first knob set in the order cycc's own refusals
+# check them — CYRIUS_MACHO_ARM=1 (cycc's line, naming this compiler); the PE by CYRIUS_TARGET_EFI=1
+# over CYRIUS_TARGET_WIN=1, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (a43's line, naming this compiler);
+# PIE — `pie` the flag (CYRIUS_PIE=1 or --pie), `pie_env` 1 when CYRIUS_PIE=1 named it — refused as
+# a39 refuses it beside a PE (PIE names an ELF output); CYRIUS_KERNEL=1 last (a `kernel;` source's
+# line, as a40 gave the Mach-O compilers theirs). 0 when none is set. CHANGELOG [6.7.21]
+fn _cx_output_knob_refused(macho_arm, win, efi, macho, agnos, pie, pie_env, kernel): i64 {
+    if (macho_arm == 1) {
+        syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);
+        return 1;
+    }
+    var k = 0;
+    var kl = 0;
+    if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }
+    elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }
+    elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }
+    elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }
+    if (k != 0) {
+        syscall(SYS_WRITE, 2, "error: ", 7);
+        syscall(SYS_WRITE, 2, k, kl);
+        syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);
+        return 1;
+    }
+    if (pie == 1) {
+        syscall(SYS_WRITE, 2, "error: the cx bytecode output and ", 34);
+        if (pie_env == 1) { syscall(SYS_WRITE, 2, "CYRIUS_PIE=1", 12); }
+        else { syscall(SYS_WRITE, 2, "--pie", 5); }
+        syscall(SYS_WRITE, 2, " select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);
+        return 1;
+    }
+    if (kernel == 1) { return _cx_mode_line(1); }
+    return 0;
 }
 # 6.6.11 — modules OUTSIDE the cx target's scope, refused BY NAME before anything is lexed.
 # lib/tls.cyr, lib/tls_native.cyr and the lib/sigil.cyr fold compile to several MB of cx

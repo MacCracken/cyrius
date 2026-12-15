@@ -7,6 +7,8 @@
 #       = 2 since 6.7.20's a7, the zero tail; 1 until then) that `cyrius run` executes
 #       with the correct exit code;
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
+#   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc (`_emit_cx`); mutation: its
+#       POSIX child back to `_envp` and [cc, NUL] -> RED at the --pie row (a 104 B .cyx, rc 0).
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -71,4 +73,28 @@ io_rc=0; io_out=$("$CYR" run "$T/io.cyx" 2>/dev/null) || io_rc=$?
 [ "$io_out" = "cx-io-ok" ] || { echo "FAIL: cx I/O stdout=[$io_out] (want cx-io-ok)"; exit 1; }
 [ "$io_rc" = "9" ] || { echo "FAIL: cx I/O guest write returned $io_rc (want 9 bytes)"; exit 1; }
 
-echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C)"
+# (7) 6.7.21: the CLI hands cycc_cx compile()'s flags (`_emit_cx`, cbt/build.cyr: the `_cc_flag_inject`
+# environment entries and the `_cc_flags` argv). It passed none of them, each rc 0: `--pie` built a .cyx
+# where cycc_cx refuses PIE (6.7.21's a44), `--bounds` compiled with no bounds mode, `--strict` only warned
+# of a public fn defined in two files. Anti-vacuous: each source builds without its flag.
+printf 'var x = 1;\nsyscall(60, x);\n' > "$T/p.cyr"
+rc=0; "$CYR" build --target=cx --pie "$T/p.cyr" "$T/p.cyx" > "$T/p.out" 2>&1 || rc=$?
+{ [ "$rc" = 1 ] && [ ! -f "$T/p.cyx" ] && grep -qF 'error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one' "$T/p.out"; } \
+    || { echo "FAIL: build --target=cx --pie: rc $rc, .cyx $([ -f "$T/p.cyx" ] && echo written || echo none) — $(grep -m1 error "$T/p.out") (want cycc_cx's PIE refusal, rc 1, no .cyx)"; exit 1; }
+"$CYR" build --target=cx "$T/p.cyr" "$T/p0.cyx" >/dev/null 2>&1 || { echo "FAIL: build --target=cx without --pie (the control)"; exit 1; }
+printf '#ifdef CYRIUS_BOUNDS\nvar r = cx_bounds_marker_q;\n#endif\nsyscall(60, 3);\n' > "$T/b.cyr"
+rc=0; "$CYR" build --target=cx --bounds "$T/b.cyr" "$T/b.cyx" > "$T/b.out" 2>&1 || rc=$?
+{ [ "$rc" = 1 ] && grep -q cx_bounds_marker_q "$T/b.out"; } \
+    || { echo "FAIL: build --target=cx --bounds: rc $rc — cycc_cx compiled without the bounds mode (want rc 1 naming the CYRIUS_BOUNDS arm's marker)"; exit 1; }
+rc=0; "$CYR" build --target=cx "$T/b.cyr" "$T/b0.cyx" >/dev/null 2>&1 && "$CYR" run "$T/b0.cyx" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 3 ] || { echo "FAIL: build --target=cx without --bounds (the control): exit $rc (want the .cyx to run to 3)"; exit 1; }
+mkdir -p "$T/st"
+printf 'pub fn dupf(): i64 { return 1; }\n' > "$T/st/da.cyr"
+printf 'include "da.cyr"\npub fn dupf(): i64 { return 2; }\nsyscall(60, dupf());\n' > "$T/st/d.cyr"
+rc=0; ( cd "$T/st" && "$CYR" build --target=cx --strict d.cyr d.cyx ) > "$T/st.out" 2>&1 || rc=$?
+{ [ "$rc" = 1 ] && [ ! -f "$T/st/d.cyx" ] && grep -q "duplicate fn 'dupf' is defined in da.cyr and" "$T/st.out"; } \
+    || { echo "FAIL: build --target=cx --strict: rc $rc — $(grep -m1 dupf "$T/st.out") (want the --strict refusal naming da.cyr, rc 1, no .cyx)"; exit 1; }
+rc=0; ( cd "$T/st" && "$CYR" build --target=cx d.cyr d0.cyx ) > "$T/st0.out" 2>&1 || rc=$?
+{ [ "$rc" = 0 ] && grep -q "last definition wins" "$T/st0.out"; } || { echo "FAIL: build --target=cx without --strict (the control): rc $rc"; exit 1; }
+
+echo "PASS: cx --target=cx build/run + versioned .cyx; f64 arithmetic + comparisons work; globals distinct; transcendentals fail loud; guest I/O writes to stdout (cx arc A/B/C); --pie, --bounds and --strict reach cycc_cx (6.7.21)"

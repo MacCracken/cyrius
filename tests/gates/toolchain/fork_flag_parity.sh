@@ -58,7 +58,8 @@
 #              the knobs). Static: every src/main*.cyr that reads two families' knobs calls the refusal —
 #              but the aarch64 forks, which read the PE / x86_64 Mach-O / agnos knobs only to refuse each
 #              one (a64fmt: they write none of them), and the x86 Mach-O compiler refuses them beside its
-#              own format through `_x86_formats_exclusive` (machofmt); cx reads none.
+#              own format through `_x86_formats_exclusive` (machofmt); the cx compiler reads every one
+#              only to refuse it (cxfmt: it writes cx bytecode alone).
 #   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
 #              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
 #              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
@@ -120,6 +121,27 @@
 #              on the ARM board) and ecb leg (FMT_FAIL: the arm64 macOS compiler r1r, whose --version and
 #              --emit-js it also runs under CYRIUS_TARGET_WIN=1) — rc 1, 0 B, exactly the line, `=0` the plain
 #              image; the measurement is the formats section's note.
+#   cxfmt    — (6.7.21's a44) the cx compiler (cycc_cx; cx.exe, the same driver built as a PE, under wine)
+#              answers every output knob another fork reads: the seven that name a format or mode it
+#              cannot write are refused, before the compile and before its arena:
+#              rc 1, no output, stderr exactly one line naming the first set in cycc's order —
+#              CYRIUS_MACHO_ARM=1 ("requires the aarch64 backend. Use ./build/cycc_aarch64, not
+#              ./build/cycc_cx."), CYRIUS_TARGET_EFI=1 over _WIN=1, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1
+#              ("requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx."), PIE (CYRIUS_PIE=1
+#              over --pie: "the cx bytecode output and <it> select two emit targets (PIE names an ELF output,
+#              and a .cyx is none); set one"), CYRIUS_KERNEL=1 (a `kernel;` source's line). It read none of
+#              them and wrote its plain .cyx, rc 0, without a word. Controls: `=0` and WIN=yes, and
+#              CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE alone (a kernel image's shape only; cycc's own image
+#              is unchanged under each) leave the .cyx byte for byte; `--version` answers under a knob;
+#              `--syntax-only` is refused under one, as on cycc. Static: the call's eight reads, after the
+#              argv walks and before the arena and PREPROCESS; the helper's order, its decided lines whole.
+#              The agnos build of cycc_cx: tests/gates/platform/agnos_peer_fake_kernel.sh axis 14 (C11);
+#              HARDWARE: cross-os-selfhost.sh's CXK rows on all four hosts (the formats section's note).
+#   census   — (6.7.21's a44, static) the class closes: every src/main*.cyr (derived, floor 7) reads every
+#              output knob any of them reads (derived: the `_env_var_is_1` / `_read_env` CYRIUS_* names,
+#              floor 9, and --pie in every argv walk), exempt only by a CENSUS_EXEMPT row naming its kind
+#              (`-` no byte of an image, `selector` the fork's own format, `honoured` answered as cycc does
+#              without a read) and its reason; a row that exempts nothing is RED.
 #   kmorder  — (6.7.21, static) every x86 fork runs a kernel-mode program in src/main.cyr's order: the
 #              program, then the deferred gvar inits, which warn of each initializer left to that late
 #              replay (`_gvk_arm`); in every other mode the gvar inits first. The block from
@@ -239,6 +261,32 @@
 #   (6.7.21, a43) fixup.cyr's native tail length 114 -> 100
 #                                                      -> RED "a64fmt: ... len(writes 100 of ...)" + every
 #                                                         "a64fmt native_qemu <knob>" row (the line cut short)
+#   (6.7.21, a44) main_cx.cyr's CYRIUS_TARGET_AGNOS read replaced by 0
+#                                                      -> RED 8: "census: src/main_cx.cyr ... CYRIUS_TARGET_AGNOS (read by
+#                                                         src/main.cyr, ...)", the cxfmt static row, "cxfmt cx / cx.exe_wine
+#                                                         CYRIUS_TARGET_AGNOS=1" (rc 0, the plain .cyx) and its pairs
+#   (6.7.21, a44) main_win.cyr's CYRIUS_KERNEL read deleted
+#                                                      -> RED 7: "census: src/main_win.cyr ... CYRIUS_KERNEL" + the six
+#                                                         "kernel-macho win_host / cycc.exe_wine" rows
+#   (6.7.21, a44) main_cx.cyr's `_cx_output_knob_refused` call deleted (the 6.7.20 shape)
+#                                                      -> RED 39: census (the seven knobs), the static row, every cxfmt
+#                                                         knob / pair row on cx and cx.exe_wine (rc 0, 144 bytes)
+#   (6.7.21, a44) the call moved after the arena       -> RED "cxfmt: ... order(refusal 230 < the arena 192)" + "cxfmt cx
+#                                                         under ulimit -v" (the arena's line, not the knob's)
+#   (6.7.21, a44) emit.cyr's WIN named before EFI      -> RED the static order row + "cxfmt cx / cx.exe_wine
+#                                                         CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1"
+#   (6.7.21, a44) main_cx.cyr's GetCommandLineW --pie arm deleted
+#                                                      -> RED "census: src/main_cx.cyr ... --pie (read in 2 of its 3 argv
+#                                                         walk(s))" + "cxfmt cx.exe_wine --pie" and "CYRIUS_KERNEL=1 --pie"
+#   (6.7.21, a44) `_cx_mode_refused` writing its own kernel line
+#                                                      -> RED the static row + "cxfmt cx / cx.exe_wine a `kernel;` source"
+#   (6.7.21, a44) the PIE tail's count 80 -> 70        -> RED 11: the static len row + every PIE row (the line cut)
+#   (6.7.21, a44) a CENSUS_EXEMPT row exempting CYRIUS_TARGET_WIN on src/main_cx.cyr
+#                                                      -> RED "census: CENSUS_EXEMPT exempts CYRIUS_TARGET_WIN on
+#                                                         src/main_cx.cyr, which reads it — a stale row"
+#   (6.7.21, a44) a new fork, src/main_zz.cyr (main_cx.cyr without its refusal call)
+#                                                      -> RED "census: src/main_zz.cyr ... CYRIUS_ELF64_KERNEL (read by
+#                                                         ...); CYRIUS_KERNEL ...; ..." (+ the strict row's arm count)
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -454,6 +502,133 @@ for f in src/main_win.cyr src/main_x86_macho.cyr; do
     sed 's/#.*//' "$f" | awk '/^_tl_enum_inits\(S\);/ { exit } { print }' | grep -qF 'var _init_km = L64(S + 0x18FCA0);' || miss="$miss _init_km(read before the block)"
     [ -z "$miss" ] || bad "kmorder: $f does not run a kernel-mode program in src/main.cyr's order:$miss"
 done
+
+# ── static: the census — every fork reads every output knob any fork reads (6.7.21's a44) ──────────
+# The class a36 / a42 / a43 / a44 closed one compiler at a time — a format knob one fork refused while a
+# sibling never read it and wrote its plain image, rc 0, without a word (the x86_64 macOS compiler, the
+# three aarch64 compilers, then cycc_cx) — closes here for every fork, a fork added later too. Derived,
+# never listed: the forks are src/main*.cyr (floor 7); an output knob is a CYRIUS_* name a fork's own
+# driver passes to `_env_var_is_1` (an on / off knob: a format, PIE, kernel mode) or `_read_env` (a valued
+# one: CYRIUS_KERNEL_BASE) — the union of every fork's (floor 9) — and --pie, read off the command line
+# (every fork's argv walks: as many `_pie_mode = 1` arms as `_strict_mode = 1` arms, the strict rows'
+# count). Not in it: the `_env_var_is_0` reads, default-on opt-outs of one backend's passes
+# (CYRIUS_MONOMORPH, CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM — x86knobs holds the x86 forks'), and the knobs
+# the shared PREPROCESS reads (CYRIUS_BOUNDS, CYRIUS_COVERAGE, CYRIUS_POISON — every fork's by
+# construction: the bounds / coverage rows, poison_env_rung.sh). Every fork reads every knob, exempt only
+# by a CENSUS_EXEMPT row, each with its kind and reason: `-` a name read for no byte of any image (out of
+# the union for every fork), `selector` the knob selecting the fork's own fixed format, `honoured` a knob
+# the fork answers as cycc does without reading it. A row that exempts nothing — its fork reads the knob,
+# no fork reads it, its fork is gone — is RED too, so the table cannot rot.
+cat > "$T/cs.exempt" <<'XE'
+*|CYRIUS_PROF|-|src/main.cyr's stderr phase timings: no byte of an image
+*|CYRIUS_DEBUG_PHASES|-|src/main_aarch64.cyr's stderr phase line: no byte of an image
+src/main_x86_macho.cyr|CYRIUS_MACHO|selector|it writes the x86_64 Mach-O, the knob set or not
+src/main_aarch64_macho.cyr|CYRIUS_MACHO_ARM|selector|it writes the arm64 Mach-O, the knob set or not
+src/main_aarch64.cyr|CYRIUS_ELF64_KERNEL|honoured|an aarch64 kernel image is ELF64 always (the ELF32 / ELF64 kernel choice is the x86 ELF writer's)
+src/main_aarch64_native.cyr|CYRIUS_ELF64_KERNEL|honoured|an aarch64 kernel image is ELF64 always
+src/main_aarch64_macho.cyr|CYRIUS_ELF64_KERNEL|honoured|it shapes a kernel image only, and a Mach-O kernel is refused (6.7.21's a40); its twin cycc_aarch64 reads none either
+src/main_cx.cyr|CYRIUS_ELF64_KERNEL|honoured|it shapes a kernel image only, and cx refuses kernel mode (CYRIUS_KERNEL=1, `kernel;`); alone it leaves the .cyx as it leaves cycc's image (the cxfmt rows)
+src/main_cx.cyr|CYRIUS_KERNEL_BASE|honoured|a kernel image's load base only, as CYRIUS_ELF64_KERNEL (the cxfmt rows)
+XE
+: > "$T/cs.all"
+: > "$T/cs.pie"
+nfk=0
+for f in src/main*.cyr; do
+    nfk=$((nfk + 1))
+    b=$(basename "$f" .cyr)
+    sed 's/#.*//' "$f" | grep -oE '(_env_var_is_1|_read_env)\("CYRIUS_[A-Z0-9_]+"' | sed -E 's/.*\("//; s/"$//' | LC_ALL=C sort -u > "$T/cs.$b"
+    sed "s|^|$f |" "$T/cs.$b" >> "$T/cs.all"
+    ns=$(sed 's/#.*//' "$f" | grep -c '_strict_mode = 1;' || true)
+    np=$(sed 's/#.*//' "$f" | grep '_pie_mode = 1' | grep -vc 'CYRIUS_PIE' || true)
+    echo "$f $ns $np" >> "$T/cs.pie"
+done
+cut -d' ' -f2 "$T/cs.all" | LC_ALL=C sort -u > "$T/cs.u0"
+awk -F'|' '$3 == "-" { print $2 }' "$T/cs.exempt" | LC_ALL=C sort -u > "$T/cs.no"
+LC_ALL=C comm -23 "$T/cs.u0" "$T/cs.no" > "$T/cs.union"
+nk=$(wc -l < "$T/cs.union" | tr -d ' ')
+pie_any=$(awk '$3 > 0 { n++ } END { print n + 0 }' "$T/cs.pie")
+rows=$((rows + 1))
+{ [ "$nfk" -ge 7 ] && [ "$nk" -ge 9 ] && [ "$pie_any" -ge 1 ]; } \
+    || bad "census: $nfk fork(s) (floor 7), $nk output knob(s) in the union (floor 9), --pie read by $pie_any fork(s) (floor 1) — the extraction is stale"
+for f in src/main*.cyr; do
+    rows=$((rows + 1))
+    b=$(basename "$f" .cyr)
+    miss=""
+    while read -r k; do
+        grep -qx "$k" "$T/cs.$b" && continue
+        awk -F'|' -v f="$f" -v k="$k" '($1 == f || $1 == "*") && $2 == k { e = 1 } END { exit !e }' "$T/cs.exempt" && continue
+        miss="$miss $k (read by $(awk -v k="$k" '$2 == k { printf "%s%s", s, $1; s = ", " }' "$T/cs.all"));"
+    done < "$T/cs.union"
+    if [ "$pie_any" -ge 1 ]; then
+        pn=$(awk -v f="$f" '$1 == f { print $2 }' "$T/cs.pie"); pp=$(awk -v f="$f" '$1 == f { print $3 }' "$T/cs.pie")
+        [ "$pp" -ge "$pn" ] || miss="$miss --pie (read in $pp of its $pn argv walk(s));"
+    fi
+    [ -z "$miss" ] || bad "census: $f does not read every output knob a fork reads (6.7.21's a44):$miss"
+done
+while IFS='|' read -r ef ek ekind ewhy; do
+    [ -n "$ek" ] || continue
+    rows=$((rows + 1))
+    case $ekind in -|selector|honoured) ;; *) bad "census: CENSUS_EXEMPT's $ef|$ek row has no kind (-, selector, honoured)" ;; esac
+    [ -n "$ewhy" ] || bad "census: CENSUS_EXEMPT's $ef|$ek row gives no reason"
+    awk -v k="$ek" '$2 == k { e = 1 } END { exit !e }' "$T/cs.all" || bad "census: CENSUS_EXEMPT names $ek, which no fork reads — a stale row"
+    if [ "$ef" != "*" ]; then
+        if [ ! -f "$ef" ]; then bad "census: CENSUS_EXEMPT names $ef, which is no fork — a stale row"
+        elif grep -qx "$ek" "$T/cs.$(basename "$ef" .cyr)"; then bad "census: CENSUS_EXEMPT exempts $ek on $ef, which reads it — a stale row"; fi
+    fi
+done < "$T/cs.exempt"
+
+# ── static: the cx compiler refuses the seven format / mode knobs before the compile (6.7.21's a44) ──
+# src/main_cx.cyr reads CYRIUS_PIE (beside --pie, its argv walks') and passes the eight reads to
+# `_cx_output_knob_refused` (src/backend/cx/emit.cyr) after its three argv walks (--version answers first)
+# and before the arena and PREPROCESS, exiting 1 on it. The helper names the first knob set in the order
+# cycc's own refusals check them: CYRIUS_MACHO_ARM=1 (cycc's line, naming ./build/cycc_cx), then the PE by
+# CYRIUS_TARGET_EFI=1 over CYRIUS_TARGET_WIN=1, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1 (a43's line), PIE
+# (a39's rule: PIE names an ELF output, and a .cyx is none), CYRIUS_KERNEL=1 last — with a `kernel;`
+# source's line, the one copy `_cx_mode_line` writes for both. Each SYS_WRITE count is its literal's length.
+# cycc_cx read none of them and wrote its plain .cyx, rc 0, without a word. The live rows are below (cxfmt).
+rows=$((rows + 1))
+sed 's/#.*//' src/main_cx.cyr > "$T/cf.code"
+miss=""
+lr=$(grep -nF 'if (_cx_output_knob_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), _pie_mode, _env_var_is_1("CYRIUS_PIE"), _env_var_is_1("CYRIUS_KERNEL")) == 1) { syscall(SYS_EXIT, 1); }' "$T/cf.code" | head -1 | cut -d: -f1)
+lpe=$(grep -nF 'if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }' "$T/cf.code" | head -1 | cut -d: -f1)
+lw=$(grep -nE '_strict_mode = 1;|_pie_mode = 1' "$T/cf.code" | grep -v 'CYRIUS_PIE' | tail -1 | cut -d: -f1)
+la=$(grep -n '^var S = ' "$T/cf.code" | head -1 | cut -d: -f1)
+lp=$(grep -n '^PREPROCESS(S);' "$T/cf.code" | head -1 | cut -d: -f1)
+[ -n "$lr" ] || miss="$miss _cx_output_knob_refused(MACHO_ARM,WIN,EFI,MACHO,AGNOS,_pie_mode,PIE,KERNEL)"
+[ -n "$lpe" ] || miss="$miss CYRIUS_PIE(read into _pie_mode)"
+if [ -n "$lr" ]; then
+    { [ -n "$lpe" ] && [ "$lpe" -lt "$lr" ]; } || miss="$miss order(CYRIUS_PIE read ${lpe:-none} < refusal $lr)"
+    { [ -n "$lw" ] && [ "$lw" -lt "$lr" ]; } || miss="$miss order(the last argv walk ${lw:-none} < refusal $lr)"
+    { [ -n "$la" ] && [ "$lr" -lt "$la" ]; } || miss="$miss order(refusal $lr < the arena ${la:-none})"
+    { [ -n "$lp" ] && [ "$lr" -lt "$lp" ]; } || miss="$miss order(refusal $lr < PREPROCESS ${lp:-none})"
+fi
+[ -z "$miss" ] || bad "cxfmt: src/main_cx.cyr does not refuse the output knobs before the compile:$miss"
+rows=$((rows + 1))
+sed 's/#.*//' src/backend/cx/emit.cyr > "$T/cf.emit"
+awk '/^fn _cx_output_knob_refused\(/,/^}/' "$T/cf.emit" > "$T/cf.fn"
+miss=""
+l1=$(grep -nF 'if (macho_arm == 1) {' "$T/cf.fn" | head -1 | cut -d: -f1)
+l2=$(grep -nF 'if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }' "$T/cf.fn" | head -1 | cut -d: -f1)
+l3=$(grep -nF 'elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }' "$T/cf.fn" | head -1 | cut -d: -f1)
+l4=$(grep -nF 'elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }' "$T/cf.fn" | head -1 | cut -d: -f1)
+l5=$(grep -nF 'elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }' "$T/cf.fn" | head -1 | cut -d: -f1)
+l6=$(grep -nF 'if (pie == 1) {' "$T/cf.fn" | head -1 | cut -d: -f1)
+l7=$(grep -nF 'if (kernel == 1) { return _cx_mode_line(1); }' "$T/cf.fn" | head -1 | cut -d: -f1)
+{ [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ -n "$l5" ] && [ -n "$l6" ] && [ -n "$l7" ] \
+  && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] && [ "$l4" -lt "$l5" ] && [ "$l5" -lt "$l6" ] && [ "$l6" -lt "$l7" ]; } \
+    || miss="$miss order(MACHO_ARM ${l1:-none} < EFI ${l2:-none} < WIN ${l3:-none} < MACHO ${l4:-none} < AGNOS ${l5:-none} < PIE ${l6:-none} < KERNEL ${l7:-none})"
+grep -qF 'syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);' "$T/cf.fn" || miss="$miss line(CYRIUS_MACHO_ARM)"
+grep -qF 'syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);' "$T/cf.fn" || miss="$miss tail(the x86_64 backend)"
+grep -qF 'syscall(SYS_WRITE, 2, " select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);' "$T/cf.fn" || miss="$miss tail(PIE)"
+awk '/^fn _cx_mode_refused\(/,/^}/' "$T/cf.emit" | grep -qF 'return _cx_mode_line(km);' || miss="$miss _cx_mode_refused(writes its own line, not _cx_mode_line's)"
+sed -n 's/.*syscall(SYS_WRITE, 2, "\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p; s/.*k = "\([^"]*\)"; kl = \([0-9][0-9]*\);.*/\1|\2/p' "$T/cf.fn" > "$T/cf.lits"
+awk '/^fn _cx_mode_line\(/,/^}/' "$T/cf.emit" | sed -n 's/.*_ew("\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p' >> "$T/cf.lits"
+[ "$(wc -l < "$T/cf.lits" | tr -d ' ')" -ge 14 ] || miss="$miss literals($(wc -l < "$T/cf.lits" | tr -d ' ') found, floor 14)"
+while IFS='|' read -r lit num; do
+    blen=$(printf '%s' "$lit" | sed 's/\\n/N/g' | wc -c | tr -d ' ')
+    [ "$blen" = "$num" ] || miss="$miss len(writes $num of '$lit''s $blen bytes)"
+done < "$T/cf.lits"
+[ -z "$miss" ] || bad "cxfmt: src/backend/cx/emit.cyr's _cx_output_knob_refused does not name the first knob whole:$miss"
 
 # ── build the runnable forks ────────────────────────────────────────────────────────────
 mk() {   # $1 = out, $2 = source, $3 = compiler, $4.. = env
@@ -682,6 +857,104 @@ if [ "$HAVE_QEMU" = 1 ]; then
         || bad "a64fmt native_qemu CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1: rc $rc — $(head -1 "$T/af.err") (want its CYRIUS_MACHO_ARM refusal alone, first: cycc's order)"
 fi
 
+# ── cxfmt: the cx compiler refuses the seven format / mode knobs before the compile (6.7.21's a44) ──
+# cycc_cx (x86_64 Linux) and cx.exe (the same driver built as a PE, under wine): each knob alone and the
+# pairs that fix the order (cycc's: CYRIUS_MACHO_ARM=1, the PE by EFI over WIN, CYRIUS_MACHO=1,
+# CYRIUS_TARGET_AGNOS=1, PIE — CYRIUS_PIE=1 named over --pie — then CYRIUS_KERNEL=1) — rc 1, no output,
+# stderr exactly the one line. Before the compile: cw.cyr's duplicate fn warns once it compiles
+# (anti-vacuous: checked on the plain run); `--syntax-only` under a knob is refused as cycc refuses it
+# (a35's rule). A `kernel;` source gets CYRIUS_KERNEL=1's line. Controls: the seven knobs `=0`,
+# CYRIUS_TARGET_WIN=yes, and CYRIUS_ELF64_KERNEL=1 / CYRIUS_KERNEL_BASE alone (they shape a kernel image
+# only: the census's `honoured` rows — cycc's own image is byte for byte its plain one under each) leave
+# the plain .cyx byte for byte; `--version` answers under a knob. x86_64 only: under `ulimit -v` (the
+# 246 MiB arena refused) a knob still gets its line — read before the arena. cycc_cx read none of them
+# and wrote its plain .cyx, rc 0, without a word.
+printf 'fn dupf(): i64 { return 1; }\nfn dupf(): i64 { return 2; }\nvar r = dupf();\n' > "$T/cw.cyr"
+printf 'kernel;\nvar x = 1;\n' > "$T/cks.cyr"
+CXT=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx."
+CXP=" select two emit targets (PIE names an ELF output, and a .cyx is none); set one"
+CXK='error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)'
+CXFORKS="cx|$T/cx"
+[ "$HAVE_WINE" = 1 ] && CXFORKS="$CXFORKS
+cx.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cx.exe"
+printf '%s\n' "$CXFORKS" | while IFS='|' read -r l c; do
+    rc=0; $c < "$T/cw.cyr" > "$T/cw0" 2> "$T/cw0.err" || rc=$?
+    echo x >> "$T/nrows"
+    if [ "$rc" != 0 ] || [ ! -s "$T/cw0" ] || ! grep -q "duplicate fn 'dupf'" "$T/cw0.err"; then
+        echo "  FAIL: fork_flag_parity cxfmt $l plain: rc $rc, $(wc -c < "$T/cw0" | tr -d ' ') bytes, no duplicate-fn warning (the 'before the compile' rows would be vacuous)"; echo x >> "$T/red"; continue
+    fi
+    while IFS='|' read -r ev av named; do
+        [ -n "$named" ] || continue
+        case $named in
+            MACHO_ARM) want="error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx." ;;
+            PIE=1) want="error: the cx bytecode output and CYRIUS_PIE=1$CXP" ;;
+            --pie) want="error: the cx bytecode output and --pie$CXP" ;;
+            KERNEL) want=$CXK ;;
+            *) want="error: $named$CXT" ;;
+        esac
+        rc=0; env $ev $c $av < "$T/cw.cyr" > "$T/cwk" 2> "$T/cwk.err" || rc=$?
+        echo x >> "$T/nrows"
+        got=$(tr -d '\r' < "$T/cwk.err")
+        if [ "$rc" != 1 ] || [ -s "$T/cwk" ] || [ "$got" != "$want" ]; then
+            echo "  FAIL: fork_flag_parity cxfmt $l ${ev:-} ${av:-}: rc $rc, $(wc -c < "$T/cwk" | tr -d ' ') bytes out, $(wc -l < "$T/cwk.err" | tr -d ' ') stderr line(s) — $(head -1 "$T/cwk.err" | tr -d '\r') (want rc 1, no output, only '$want')"; echo x >> "$T/red"
+        fi
+    done <<XX
+CYRIUS_MACHO_ARM=1||MACHO_ARM
+CYRIUS_TARGET_WIN=1||CYRIUS_TARGET_WIN=1
+CYRIUS_TARGET_EFI=1||CYRIUS_TARGET_EFI=1
+CYRIUS_MACHO=1||CYRIUS_MACHO=1
+CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
+CYRIUS_PIE=1||PIE=1
+|--pie|--pie
+CYRIUS_KERNEL=1||KERNEL
+CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1||MACHO_ARM
+CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1||CYRIUS_TARGET_EFI=1
+CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1||CYRIUS_MACHO=1
+CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1||CYRIUS_TARGET_WIN=1
+CYRIUS_TARGET_AGNOS=1 CYRIUS_PIE=1||CYRIUS_TARGET_AGNOS=1
+CYRIUS_PIE=1|--pie|PIE=1
+CYRIUS_PIE=1 CYRIUS_KERNEL=1||PIE=1
+CYRIUS_KERNEL=1|--pie|--pie
+CYRIUS_KERNEL=1 CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
+CYRIUS_TARGET_WIN=1|--syntax-only|CYRIUS_TARGET_WIN=1
+XX
+    rc=0; $c < "$T/cks.cyr" > "$T/cwk" 2> "$T/cwk.err" || rc=$?
+    echo x >> "$T/nrows"
+    if [ "$rc" != 1 ] || [ -s "$T/cwk" ] || [ "$(tr -d '\r' < "$T/cwk.err")" != "$CXK" ]; then
+        echo "  FAIL: fork_flag_parity cxfmt $l a \`kernel;\` source: rc $rc — $(head -1 "$T/cwk.err" | tr -d '\r') (want CYRIUS_KERNEL=1's line, rc 1, no output)"; echo x >> "$T/red"
+    fi
+    for ev in "CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_MACHO_ARM=0 CYRIUS_TARGET_AGNOS=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0" \
+              CYRIUS_TARGET_WIN=yes CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000; do
+        rc=0; env $ev $c < "$T/cw.cyr" > "$T/cw1" 2> /dev/null || rc=$?
+        echo x >> "$T/nrows"
+        if [ "$rc" != 0 ] || ! cmp -s "$T/cw0" "$T/cw1"; then
+            echo "  FAIL: fork_flag_parity cxfmt $l $ev: rc $rc — the .cyx is not the plain build's byte for byte (it names no format)"; echo x >> "$T/red"
+        fi
+    done
+    rc=0; env CYRIUS_TARGET_WIN=1 $c --version < /dev/null > "$T/cwv" 2> /dev/null || rc=$?
+    echo x >> "$T/nrows"
+    if [ "$rc" != 0 ] || ! grep -q '^cycc' "$T/cwv"; then
+        echo "  FAIL: fork_flag_parity cxfmt $l --version under CYRIUS_TARGET_WIN=1: rc $rc '$(head -1 "$T/cwv" | tr -d '\r')' (want it answered, rc 0)"; echo x >> "$T/red"
+    fi
+    if [ "$l" = cx ]; then
+        rc=0; ( ulimit -v 65536; env CYRIUS_TARGET_WIN=1 $c < "$T/cw.cyr" > "$T/cwk" 2> "$T/cwk.err" ) || rc=$?
+        r0=0; ( ulimit -v 65536; $c < "$T/cw.cyr" > /dev/null 2> "$T/cwa.err" ) || r0=$?
+        echo x >> "$T/nrows"
+        if [ "$rc" != 1 ] || [ "$(cat "$T/cwk.err")" != "error: CYRIUS_TARGET_WIN=1$CXT" ] || [ "$r0" = 0 ] || ! grep -q 'cannot map the 246 MiB compiler arena' "$T/cwa.err"; then
+            echo "  FAIL: fork_flag_parity cxfmt cx under ulimit -v: CYRIUS_TARGET_WIN=1 rc $rc '$(head -1 "$T/cwk.err")', plain rc $r0 '$(head -1 "$T/cwa.err")' (want the knob's line — read before the arena — and, plain, the arena refused)"; echo x >> "$T/red"
+        fi
+    fi
+done
+# The honoured rows' premise: cycc's image under CYRIUS_ELF64_KERNEL=1 / CYRIUS_KERNEL_BASE alone (no kernel
+# mode) is its plain image byte for byte — the cx compiler gives cycc's answer by leaving its own alone.
+r0=0; "$CC" < "$T/cw.cyr" > "$T/ce0" 2> /dev/null || r0=$?
+for ev in CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000; do
+    rc=0; env $ev "$CC" < "$T/cw.cyr" > "$T/ce1" 2> /dev/null || rc=$?
+    rows=$((rows + 1))
+    { [ "$r0" = 0 ] && [ "$rc" = 0 ] && cmp -s "$T/ce0" "$T/ce1"; } \
+        || bad "cxfmt x86 $ev: rc $rc (plain rc $r0) — cycc's image is not its plain one byte for byte (the census's honoured rows for cx assume it)"
+done
+
 # ── caps: the count knobs read their value's leading digits ─────────────────────────────
 # K=0x writes K=0's bytes, rc 0 (the loop's stop at the `x` re-read a byte 99,999 past the scratch:
 # rc 139); anti-vacuous: K=0 differs from the run without it. DCE / DSE caps act under CYRIUS_IR=3.
@@ -718,7 +991,8 @@ done
 # `*_formats_exclusive`). At 6.7.21 that is src/main.cyr, src/main_win.cyr and src/main_x86_macho.cyr (its
 # own Mach-O fixed: a PE or agnos knob beside it is the pair — 6.7.21's a42, the machofmt row). The aarch64
 # forks read the PE / x86_64 Mach-O / agnos knobs only to refuse each one (`_a64_x86_format_refused`, 6.7.21's
-# a43, the a64fmt row), so no two of them ever build: exempt. src/main_cx.cyr reads none.
+# a43, the a64fmt row), so no two of them ever build: exempt. So does src/main_cx.cyr (cx bytecode only):
+# `_cx_output_knob_refused`, 6.7.21's a44, the cxfmt row.
 nfam=0
 for f in src/main*.cyr; do
     sed 's/#.*//' "$f" > "$T/fm.code"
@@ -728,6 +1002,7 @@ for f in src/main*.cyr; do
     grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_AGNOS"' "$T/fm.code" && fams=$((fams + 1))
     [ "$fams" -ge 2 ] || continue
     grep -q '_a64_x86_format_refused(' "$T/fm.code" && continue
+    grep -q '_cx_output_knob_refused(' "$T/fm.code" && continue
     nfam=$((nfam + 1)); rows=$((rows + 1))
     grep -q '_formats_exclusive(' "$T/fm.code" || bad "formats: $f reads $fams format families' knobs and never refuses two named at once (_formats_exclusive)"
 done
@@ -764,6 +1039,17 @@ done
 # (FMT_FAIL: each a43 refusal, its exact line, no output; --version / --emit-js answered under
 # CYRIUS_TARGET_WIN=1; the knobs at `=0` the plain image) and pi leg
 # (FMT_FAIL: n1 and r1 the same).
+# HARDWARE (6.7.21's a44, KN7) — cycc_cx built from this tree for each host (the aarch64 ELF by cycc_aarch64,
+# the arm64 Mach-O by CYRIUS_MACHO_ARM=1 cycc_aarch64 (ad-hoc signed), the x86_64 Mach-O by CYRIUS_MACHO=1 cycc,
+# cx.exe by CYRIUS_TARGET_WIN=1 cycc) on pi, ecb, ach and cass (C:\cyrius-tests): 21 rows each — the seven knobs
+# alone, four pairs, --pie, the seven at `=0`, WIN=yes, CYRIUS_ELF64_KERNEL=1, CYRIUS_KERNEL_BASE, a `kernel;`
+# source, --version and --syntax-only under CYRIUS_TARGET_WIN=1 — give x86_64 Linux's answers line for line
+# (rc 1, 0 B, the one line; `=0` / yes / the two kernel-image knobs the plain .cyx, 144 B, byte for byte the
+# Linux cycc_cx's on all four). The pre-a44 builds (from 2a0c6a890) wrote that plain .cyx, rc 0, in every
+# knob row on all four. No host's login environment holds a CYRIUS_* variable. Live rows at every release
+# gate: scripts/cross-os-selfhost.sh's CXK rows (the ecb / ach / pi legs' native cycc_cx under each knob, a
+# pair, --pie and `=0`; cass's cycc_cx.exe under CYRIUS_TARGET_WIN=1 and =0) — RED (CXK_FAIL) with the pre-a44
+# cycc_cx on each of the four.
 # The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
 # exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the
 # UEFI PE named by both PE knobs is CYRIUS_TARGET_EFI=1's image, and CYRIUS_TARGET_WIN=0 names no
@@ -816,7 +1102,8 @@ done
 # calls `_x86_pe_pie_refused` (floor 2: src/main.cyr, src/main_win.cyr); a fork that sets `_pie_mode` and
 # reads neither writes no PE, nor does one that reads them only to refuse them — beside its fixed format (the
 # x86 Mach-O compiler, `_x86_formats_exclusive(..., 2, ...)`: 6.7.21's a42, the machofmt row) or outright (the
-# aarch64 forks, ELF / Mach-O only: `_a64_x86_format_refused`, 6.7.21's a43, the a64fmt row).
+# aarch64 forks, ELF / Mach-O only: `_a64_x86_format_refused`, 6.7.21's a43, the a64fmt row), nor the cx
+# compiler, which refuses PIE itself (`_cx_output_knob_refused`, 6.7.21's a44, the cxfmt row).
 npe=0
 for f in src/main*.cyr; do
     sed 's/#.*//' "$f" > "$T/pp.code"
@@ -824,6 +1111,7 @@ for f in src/main*.cyr; do
     grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_(WIN|EFI)"' "$T/pp.code" || continue
     grep -qE '_x86_formats_exclusive\(.*, 2, ' "$T/pp.code" && continue
     grep -q '_a64_x86_format_refused(' "$T/pp.code" && continue
+    grep -q '_cx_output_knob_refused(' "$T/pp.code" && continue
     npe=$((npe + 1)); rows=$((rows + 1))
     grep -q '_x86_pe_pie_refused(' "$T/pp.code" || bad "pepie: $f can write a PE and reads PIE, and never refuses the two together (_x86_pe_pie_refused)"
 done
@@ -1006,5 +1294,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE, as cycc leaves its image (cxfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0
