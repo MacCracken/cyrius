@@ -1599,13 +1599,16 @@ fn _cfg_reset(): i64 {
     return 0;
 }
 
-# "[section] key" — where a manifest value came from.
+# "[section] key" — where a manifest value came from. The key may be the manifest's own bytes
+# (`_cfg_warn_section` names every key it finds), so it is shown escaped (`_shown`, the 6.6.20
+# CBT-01 rule): a quoted `"x<ESC>[2Jy"` key cleared the screen in the unknown-key warning. A
+# printable key comes back as-is. CHANGELOG [6.7.21]
 fn _cfg_where(section, key): i64 {
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "[");
     str_builder_add_cstr(sb, section);
     str_builder_add_cstr(sb, "] ");
-    str_builder_add_cstr(sb, key);
+    str_builder_add_cstr(sb, _shown(key));
     return str_data(str_builder_build(sb));
 }
 
