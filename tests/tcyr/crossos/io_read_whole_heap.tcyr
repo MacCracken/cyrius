@@ -592,10 +592,10 @@ if (ofd < 0 || _fd_path(ofd) == 0) {
     file_close(ofd);
 }
 
-# The heap meter is LIVE to the end: Windows and macOS count only their first reserve (16 MB /
-# 256 MB) in alloc_used(), and a request past it maps on its own, uncounted, so an exhausted
-# reserve would pass every delta row above vacuously. A buffer as large as the largest measured
-# one is still counted.
+# The heap meter is LIVE to the end: through 6.7.20 Windows and macOS counted only their first
+# reserve (16 MB / 256 MB) in alloc_used(), a request past it mapped on its own, uncounted, and an
+# exhausted reserve would have passed every delta row above vacuously (6.7.21 counts every chunk).
+# A buffer as large as the largest measured one is still counted.
 test_group("meter: alloc_used() still counts a K-byte buffer");
 u0 = alloc_used();
 var live = alloc(K + 2);

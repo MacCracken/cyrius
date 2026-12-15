@@ -15,7 +15,7 @@
 #   G   the top block grows in place: the same pointer, its bytes kept, the old trailing
 #       redzone now 0 (user bytes), the new one armed from the new end's exact byte to its
 #       last, the leading redzone intact, a clean sweep, alloc_used() moves by the rounded
-#       growth alone (macOS / Windows: the shadow count, the non-poison build's number)
+#       growth alone (the request's, as without poison, on every target since 6.7.21)
 #   O   an overflow past the GROWN end is seen by the sweep, and one past the old end is not a
 #       redzone any more
 #   K   not grown in place (the copy keeps the evidence and the header stays true): a block whose

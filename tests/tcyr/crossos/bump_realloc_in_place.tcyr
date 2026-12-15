@@ -6,7 +6,8 @@
 # newest block, so every size it passed through stayed on the heap — file_read_whole* on a pipe
 # of 2^24 + 1 bytes took 67,104,880 bytes (4.0x the data), kept 4 KiB + 8 KiB + ... + 32 MiB.
 # Now a realloc of the top block (its end is the bump pointer) extends it in place, bounded by
-# the current chunk (macOS / Windows: the reserve; cx: the guest break, which moves).
+# the current chunk (macOS / Windows: the reserve, or the spill chunk past it since 6.7.21; cx: the
+# guest break, which moves).
 # (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md; CHANGELOG [6.7.19])
 #
 # THE ROWS (every target: the Linux arm, macOS, Windows and cx bodies of _alloc_top_resize)
@@ -18,8 +19,12 @@
 #       copy; old_ptr 0 allocates and copies nothing
 #   A   inside an alloc_push scope the growth goes to the scope, as before: a new block, the
 #       global heap unchanged (alloc_used()), the scope counts it; after the pop, in place again
-#   E   (LAST: it fills the chunk) the chunk's end bounds the growth: growing to exactly the end
-#       is in place, one word more copies; on cx a growth past the guest break moves the break
+#   E   (it fills the chunk) the chunk's end bounds the growth: growing to exactly the end is in
+#       place, one word more copies; on cx a growth past the guest break moves the break
+#   S   (LAST; macOS / Windows) past the full reserve a block lands in a spill chunk, and that
+#       chunk's top block grows in place too: the same pointer, its bytes kept, the rest 0,
+#       alloc_used() moves by the growth alone, the next block lands past it (6.7.21: until then
+#       each block past the reserve was a mapping of its own, never a top). CHANGELOG [6.7.21]
 # Measured before the fix (x86_64, lib/ from the lane's base): 7 of the 35 rows fail — T's
 # pointer moved and alloc_used() counted the whole new block (4), A's row after the pop, and E's
 # in-place growth to the chunk's end (2); N, A's scope rows and E's copy pass either way.
@@ -171,6 +176,31 @@ var b3 = realloc_via(A, b1, 8 + room, 8 + room + 8);
 assert(b3 != b1, "E: one word past the chunk's end copies");
 assert_eq(_has(b3, 8, 5), 1, "E: the copy's bytes");
 assert_eq(_nonzero(b3, 8, 8 + room + 8), 0, "E: the copy's rest 0");
+#endif
+
+# S: macOS / Windows only (Linux and agnos move the bump pointer into each new chunk, which E's
+# copy already did; cx has no chunks).
+fn _spill_rows(): i64 {
+    test_group("S: past the reserve, a spill chunk's top block grows in place too");
+    var s1 = alloc(8);
+    assert(s1 != 0, "S: alloc(8) past the full reserve");
+    _fill(s1, 8, 5);
+    assert(s1 < _heap_base || s1 >= _heap_end, "S: it lands past the reserve");
+    var u1 = alloc_used();
+    var s2 = realloc_via(A, s1, 8, 4096);
+    assert_eq(s2, s1, "S: the same pointer (each block past the reserve was its own mapping)");
+    assert_eq(_has(s2, 8, 5), 1, "S: its bytes kept");
+    assert_eq(_nonzero(s2, 8, 4096), 0, "S: the rest 0");
+    assert_eq(alloc_used() - u1, 4096 - 8, "S: alloc_used() counts the growth alone");
+    var s3 = alloc(8);
+    assert(s3 >= s1 + 4096, "S: the next block lands past the grown one");
+    return 0;
+}
+#ifdef CYRIUS_TARGET_MACOS
+_spill_rows();
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_spill_rows();
 #endif
 
 var r = assert_summary();

@@ -1,0 +1,160 @@
+# alloc_past_the_reserve.tcyr — 6.7.21 (a34): past its first region the bump heap grows in CHUNKS
+# on every target, and alloc_used() keeps counting.
+#
+# ⛔ WHY. lib/alloc_windows.cyr and lib/alloc_macos.cyr bump one fixed reservation (16 MB on PE,
+# 256 MB on Mach-O). A request that did not fit it took a mapping of its OWN (6.4.52's large-object
+# path, with no size threshold) and the bump pointer never moved past it, so once the reservation
+# was used EVERY alloc() — 24 bytes too — was its own VirtualAlloc / mmap (1,000,000 x alloc(24)
+# spanned ~19.7 GB of address space under wine) and alloc_used() froze at the reservation's size
+# (16,777,216 / 268,435,456). Linux's lib/alloc.cyr has chunked since 6.1.19. Now both take its
+# chunked bump: past the reservation a request goes to the current spill chunk, a fresh chunk of
+# a grain (PE 16 MB, Mach-O 256 MB) when it does not fit, and alloc_used() counts it.
+# (2026-12-14-pe-macho-heap-every-alloc-past-the-reservation-maps-its-own-region; CHANGELOG [6.7.21])
+#
+# THE ROWS (every target; the filler is reserved, never touched, so each costs address space only)
+#   P   the first region filled: 1,000 alloc(24) past it sit side by side (one chunk, not a mapping
+#       each), their bytes hold what was written, and alloc_used() counts every one
+#   C   the chunk they landed in filled too: the next 1,000 sit side by side in a fresh one
+#   G   (macOS / Windows) a request larger than a grain keeps a mapping of its own: the current
+#       chunk stays, so the next small block follows the last one; alloc_used() counts it
+#   R   alloc_reset() rewinds the first region (the next block is its first byte), alloc_used()
+#       restarts at 0, and a block past the first region after the reset reads 0 (a fresh chunk,
+#       never the old one re-issued unscrubbed)
+# Measured before the fix (6.7.21's tree at 879b652d3): P and C fail on PE (wine) and Mach-O —
+# alloc_used() unchanged by the blocks, each block its own mapping (on Linux every row passes).
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+# Bytes left in the region the next block that fits lands in: the reservation on macOS / Windows,
+# the current chunk on Linux and agnos, the slack below the guest break on cx.
+fn _first_room(): i64 { return _heap_end - _heap_ptr; }
+
+# Bytes left in the chunk the last block past the first region landed in.
+fn _spill_room(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return _heap_spill_end - _heap_spill_ptr;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    return _heap_spill_end - _heap_spill_ptr;
+    #endif
+    return _heap_end - _heap_ptr;
+}
+
+# The spill chunks' grain on macOS / Windows; 0 elsewhere (Linux and agnos move the bump pointer
+# into a big request's chunk, cx has no chunks).
+fn _spill_grain(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return _MACOS_HEAP_GRAIN;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    return _WIN_HEAP_GRAIN;
+    #endif
+    return 0;
+}
+
+# The first region's first byte: where the first block after alloc_reset() lands.
+fn _first_base(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return _heap_first_base;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _heap_first_base;
+    #endif
+    return _heap_base;
+}
+
+# Fill `n` bytes (when n > 0) with a filler nobody touches; 1 when it was served (or nothing to do).
+fn _fill_region(n): i64 {
+    if (n <= 0) { return 1; }
+    if (alloc(n) == 0) { return 0; }
+    return 1;
+}
+
+# 1,000 alloc(24) in a row, each block stamped with its index; the first at load64(out), the last
+# at load64(out + 8). 0 when one is refused.
+fn _run(out): i64 {
+    var first = alloc(24);
+    if (first == 0) { return 0; }
+    store64(first, 0);
+    var last = first;
+    var i = 1;
+    while (i < 1000) {
+        last = alloc(24);
+        if (last == 0) { return 0; }
+        store64(last, i);
+        i = i + 1;
+    }
+    store64(out, first);
+    store64(out + 8, last);
+    return 1;
+}
+
+alloc_init();
+var ends: i64[2];
+
+test_group("P: past the first region, small blocks share a chunk and count");
+var u0 = alloc_used();
+var room = _first_room();
+assert_eq(_fill_region(room), 1, "P: a filler takes the first region's room");
+assert_eq(alloc_used() - u0, room, "P: the filler counts");
+u0 = alloc_used();
+assert_eq(_run(&ends), 1, "P: 1,000 x alloc(24) past it");
+var f = load64(&ends);
+var l = load64(&ends + 8);
+assert_eq(l - f, 999 * 24, "P: side by side in one chunk (each was a mapping of its own on PE / Mach-O)");
+assert_eq(alloc_used() - u0, 24000, "P: alloc_used() counts every one (it froze at the reservation)");
+assert_eq(load64(f), 0, "P: the first block holds its stamp");
+assert_eq(load64(l), 999, "P: the last block holds its stamp");
+assert_eq(load64(f + 24 * 500), 500, "P: a block between holds its stamp");
+
+test_group("C: a full chunk past it is followed by a fresh one");
+#ifndef CYRIUS_TARGET_CX
+var sroom = _spill_room();
+u0 = alloc_used();
+assert_eq(_fill_region(sroom), 1, "C: a filler takes the chunk's room");
+assert_eq(_spill_room(), 0, "C: the chunk is full");
+assert_eq(_run(&ends), 1, "C: 1,000 x alloc(24) more");
+var f2 = load64(&ends);
+var l2 = load64(&ends + 8);
+assert_eq(l2 - f2, 999 * 24, "C: side by side in the fresh chunk");
+assert_eq(alloc_used() - u0, sroom + 24000, "C: alloc_used() counts the filler and every block");
+assert_eq(load64(l2), 999, "C: the last block holds its stamp");
+assert_eq(load64(l), 999, "C: the previous chunk's last block still holds its stamp");
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx has one region, the guest break (it grows in place; tests/gates/codegen/cx_heap_guest_brk.sh)");
+#endif
+
+test_group("G: a request larger than a grain keeps a mapping of its own (macOS / Windows)");
+var grain = _spill_grain();
+if (grain > 0) {
+    var t0 = alloc(24);
+    u0 = alloc_used();
+    var big = alloc(grain + 8);
+    assert(big != 0, "G: alloc(grain + 8)");
+    assert_eq(alloc_used() - u0, grain + 8, "G: it counts");
+    store64(big + grain, 77);
+    assert_eq(load64(big + grain), 77, "G: its last word is writable");
+    var t1 = alloc(24);
+    assert_eq(t1, t0 + 24, "G: the next small block follows the last one: the current chunk stayed");
+} else {
+    println("  skip: Linux / agnos move the bump pointer into a big request's chunk; cx has no chunks");
+}
+
+test_group("R: alloc_reset() rewinds the first region");
+var base = _first_base();
+alloc_reset();
+assert_eq(alloc_used(), 0, "R: alloc_used() restarts at 0");
+var r0 = alloc(24);
+assert_eq(r0, base, "R: the first block after the reset is the first region's first byte");
+#ifndef CYRIUS_TARGET_CX
+room = _first_room();
+assert_eq(_fill_region(room), 1, "R: the first region filled again");
+var r1 = alloc(24);
+assert(r1 != 0, "R: a block past it");
+assert_eq(load64(r1), 0, "R: it reads 0 (a fresh chunk, not the stamped one re-issued)");
+assert_eq(load64(r1 + 16), 0, "R: its last word too");
+assert_eq(alloc_used(), 24 + room + 24, "R: alloc_used() counts from the reset");
+#endif
+
+var r = assert_summary();

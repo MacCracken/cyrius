@@ -60,11 +60,6 @@ var _poison_fl_head = 0;
 # many older blocks it could not reach.
 var _poison_nlisted = 0;
 var _poison_fl_n = 0;
-# macOS / Windows: the bump offset alloc() WOULD have reached without poison — it advances by
-# the rounded request exactly when the non-poison request would have fit the reserve, so
-# their alloc_used() (and the reserve-or-`big` split it reflects) is the non-poison one even
-# though the redzones fill the real reserve sooner. Updated under alloc.cyr's lock.
-var _poison_shadow = 0;
 # Bytes of alloc() blocks that serve ARENA requests (and the 8 extra header bytes per arena).
 # Without poison those bytes live inside the arena's own chunk, so alloc_used() subtracts them:
 # poison never changes what alloc_used() reports.
@@ -501,46 +496,16 @@ fn _poison_alloc_armed(): i64 {
 
 # alloc()'s poison arm (CYRIUS_POISON): `blk` is a span of _poison_bump_total(req) bytes
 # fresh from the heap (zeroed). Arm it as an `alloc` block, publish it, return the user ptr.
-# `counted` (meta bit 52) records whether alloc_used() counted this request — always on
-# Linux; on macOS / Windows only when the non-poison request would have fit the reserve.
-# An arena that takes the block hides exactly what was counted.
+# `counted` (meta bit 52) records whether alloc_used() counted this request; an arena that takes
+# the block hides exactly what was counted. Every alloc() passes 1: Linux always did, and macOS /
+# Windows count every chunk since 6.7.21 — until then a request past their reserve took a mapping
+# of its own, uncounted, and a shadow offset (`_poison_shadow`, gone) replayed the non-poison
+# reserve-fit split. CHANGELOG [6.7.21]
 fn _poison_arm_alloc(blk, req, counted): i64 {
     var u = _poison_arm_bump(blk, req, 1);
     if (counted == 1) { store64(blk + 8, load64(blk + 8) | (1 << 52)); }
     _poison_publish(blk);
     return u;
-}
-
-# macOS / Windows alloc(), under its lock: advance the shadow offset when the non-poison
-# request would fit a reserve of `cap` bytes. Returns 1 when it counted.
-fn _poison_shadow_take(req, cap): i64 {
-    var r8 = (req + 7) & (0 - 8);
-    if (_poison_shadow - _poison_hidden + r8 > cap) { return 0; }
-    _poison_shadow = _poison_shadow + r8;
-    return 1;
-}
-
-# The allocation failed after it was counted: take it back. Under alloc.cyr's lock.
-fn _poison_shadow_undo(req, counted): i64 {
-    if (counted == 1) { _poison_shadow = _poison_shadow - ((req + 7) & (0 - 8)); }
-    return 0;
-}
-
-# macOS / Windows alloc.cyr _alloc_top_resize, under its lock: the armed block `blk` grew in
-# place by `d` bytes (its rounded request grew by `d`). Without poison that growth is counted when
-# the reserve of `cap` bytes has room for it; when it has not, the non-poison realloc moves the
-# block to its own mapping, which is never counted. So a counted block advances the shadow by `d`
-# when the non-poison growth fits, and otherwise loses its COUNTED bit: the block it stands for is
-# no longer in the reserve. Returns 1 when it counted. CHANGELOG [6.7.19]
-fn _poison_shadow_grow(blk, d, cap): i64 {
-    var meta = load64(blk + 8);
-    if (((meta >> 52) & 1) == 0) { return 0; }
-    if (_poison_shadow - _poison_hidden + d > cap) {
-        store64(blk + 8, meta - (1 << 52));
-        return 0;
-    }
-    _poison_shadow = _poison_shadow + d;
-    return 1;
 }
 
 # Allocate `n` bytes with both redzones armed and the block on the live list, whatever the
