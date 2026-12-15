@@ -2341,3 +2341,252 @@ fn EMITELF(S): i64 {
     return 0;
 }
 
+
+# ================================================================
+# THE DRIVER'S KNOBS — read the same way by every x86 fork that calls these (src/main.cyr and
+# src/main_win.cyr), so an environment that shapes cycc's image shapes cycc.exe's alike.
+# ================================================================
+
+# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
+# when `name` is unset, else the value's leading decimal digits (0 when it starts with none — so
+# `-1` reads as 0: no sign is read). The driver spelled this loop four times; a byte below `0`
+# ended it, but a byte above `9` (a letter, `:` ...) set its index to 99999 and tested the byte
+# THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as `2x` faulted the
+# compiler (rc 139) or read on through memory. CHANGELOG [6.7.21]
+fn _env_decimal(name, dflt): i64 {
+    var p = _read_env(name);
+    if (p == 0) { return dflt; }
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + (load8(p + i) - 48);
+        i = i + 1;
+    }
+    return v;
+}
+
+# ONE OUTPUT FORMAT PER COMPILE (6.7.21's a36). The format knobs name three families: PE
+# (CYRIUS_TARGET_WIN=1 and / or CYRIUS_TARGET_EFI=1 — together one UEFI PE), Mach-O (CYRIUS_MACHO=1)
+# and agnos (CYRIUS_TARGET_AGNOS=1). Two named at once built rc 0 from three precedences — the
+# target predefine PE > Mach-O > agnos, each codegen flag on its own, the writer Mach-O first — so
+# a Mach-O came out of the stdlib's Windows arms with Win64 codegen and faulted on macOS. Refused
+# before the compile, in one line naming them: the CLI's 6.7.12 D20 rule (cbt/cli_args.cyr
+# `_cli_targets_exclusive`) on the compiler's own environment. The PE is named by
+# CYRIUS_TARGET_EFI=1 when it is set (CYRIUS_TARGET_WIN=1 beside it restates the container).
+# `pe` is CYRIUS_TARGET_WIN=1 or CYRIUS_TARGET_EFI=1. 1 after writing the line, else 0; src/main.cyr
+# and src/main_win.cyr exit 1 on it. CHANGELOG [6.7.21]
+fn _x86_formats_exclusive(pe, efi, macho, agnos): i64 {
+    var n = 0;
+    if (pe == 1 || efi == 1) { n = n + 1; }
+    if (macho == 1) { n = n + 1; }
+    if (agnos == 1) { n = n + 1; }
+    if (n < 2) { return 0; }
+    syscall(SYS_WRITE, 2, "error: ", 7);
+    var k = 0;
+    if (efi == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_EFI=1", 19); }
+    elif (pe == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_WIN=1", 19); }
+    if (macho == 1) { k = _x86_fmt_name(k, n, "CYRIUS_MACHO=1", 14); }
+    if (agnos == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_AGNOS=1", 21); }
+    if (n == 2) { syscall(SYS_WRITE, 2, " select two emit targets; set one\n", 34); }
+    else { syscall(SYS_WRITE, 2, " select three emit targets; set one\n", 36); }
+    return 1;
+}
+# The (k + 1)-th of `n` knob names, after its separator: none before the first, " and " before the
+# last, ", " between (the CLI's list). k + 1.
+fn _x86_fmt_name(k, n, s, len): i64 {
+    if (k > 0) {
+        if (k == n - 1) { syscall(SYS_WRITE, 2, " and ", 5); }
+        else { syscall(SYS_WRITE, 2, ", ", 2); }
+    }
+    syscall(SYS_WRITE, 2, s, len);
+    return k + 1;
+}
+
+# The register allocator's knobs, read before PREPROCESS (pass 2 consults them):
+#   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints per-fn (lidx, count, first_cp, last_cp) for every fn
+#     that runs the regalloc peephole — a value starting with `1` turns it on.
+#   CYRIUS_REGALLOC_PICKER_CAP=N (v5.6.20 O4b) caps the Poletto-Sarkar picker's assignments per fn:
+#     0 = none (every local on the stack). Unset keeps the compiled-in -1 (uncapped).
+#   CYRIUS_REGALLOC_AUTO_CAP=N (v5.6.24, default ON) caps the auto-enable: 0 = only an explicit
+#     `#regalloc`; N = the first N eligible fns (x86, no inline asm). Unset keeps the compiled-in -1
+#     (every eligible fn).
+# -1 (uncapped) is the compiled-in default; the environment value is read as digits only
+# (`_env_decimal`), so `-1` reads as 0.
+fn _x86_regalloc_knobs(): i64 {
+    var d = _read_env("CYRIUS_REGALLOC_DUMP");
+    if (d != 0) {
+        if (load8(d) == 49) { _ra_dump_enabled = 1; }
+    }
+    _ra_picker_cap = _env_decimal("CYRIUS_REGALLOC_PICKER_CAP", _ra_picker_cap);
+    _ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
+    return 0;
+}
+
+# CYRIUS_IR=1|2|3 — the IR mode, read before pass 2: the value's first character (0 when unset);
+# 1..3 take the IR arena. A SNAPSHOT, never the pointer: `_read_env` answers with ONE shared
+# scratch buffer that every later read overwrites — pass 2's own knob reads among them. src/main.cyr
+# held the pointer until v6.5.2 (CYRIUS_IR=3's fixed point silently never ran) and
+# src/main_win.cyr until 6.7.21, so cycc.exe's CYRIUS_IR=2 dump tested a later knob's byte.
+# CHANGELOG [6.5.2] [6.7.21]
+fn _x86_ir_mode(S): i64 {
+    var e = _read_env("CYRIUS_IR");
+    if (e == 0) { return 0; }
+    var m = load8(e);
+    if (m >= 49 && m <= 51) {
+        IR_SENABLE(S, 1);   # takes the IR arena (src/common/ir.cyr) — CHANGELOG [6.7.14]
+        ir_reset(S);
+    }
+    return m;
+}
+
+# What CYRIUS_IR=3's fixed point did, for the `ir:` line (`_x86_ir_report`).
+var _irx_fold_n = 0;
+var _irx_fold_bytes = 0;
+var _irx_dce_n = 0;
+var _irx_dse_n = 0;
+var _irx_iters = 0;
+
+# CYRIUS_IR=3's fixed point (v5.6.18 O3c): const-fold -> DCE -> dead-store, repeated while any of
+# them fires (a removed store can leave its LOAD_IMM foldable or dead), at most 8 rounds. Every IR
+# pass has a bisection cap from day 1: CYRIUS_DCE_CAP / CYRIUS_DSE_CAP and CYRIUS_FOLD_OFF
+# (`fold_off`). -1 (uncapped) is the caps' compiled-in default; the environment value is read as
+# digits only (`_env_decimal`), so `-1` reads as 0. LASE is applied once afterwards by the caller.
+fn _x86_ir_fixpoint(S, fold_off): i64 {
+    var dce_cap = _env_decimal("CYRIUS_DCE_CAP", 0 - 1);
+    var dse_cap = _env_decimal("CYRIUS_DSE_CAP", 0 - 1);
+    var changed = 1;
+    var pack = 0;
+    var n = 0;
+    while (changed == 1) {
+        changed = 0;
+        _irx_iters = _irx_iters + 1;
+        pack = 0;
+        if (fold_off == 0) { pack = ir_const_fold(S); }
+        n = (pack >> 32) & 0xFFFFFFFF;
+        if (n > 0) {
+            _irx_fold_n = _irx_fold_n + n;
+            _irx_fold_bytes = _irx_fold_bytes + (pack & 0xFFFFFFFF);
+            changed = 1;
+        }
+        n = ir_dce_capped(S, dce_cap);
+        if (n > 0) { _irx_dce_n = _irx_dce_n + n; changed = 1; }
+        n = ir_dead_store_capped(S, dse_cap);
+        if (n > 0) { _irx_dse_n = _irx_dse_n + n; changed = 1; }
+        if (_irx_iters >= 8) { changed = 0; }
+    }
+    return 0;
+}
+
+# The `ir:` stderr line: nodes, BBs, edges, LASE candidates (and the bytes applied), then what the
+# fixed point folded / eliminated and how many rounds it took.
+fn _x86_ir_report(S, bbs, edges, lase_n, lase_bytes): i64 {
+    syscall(SYS_WRITE, 2, "ir: ", 4);
+    PRNUM(IR_NCNT(S));
+    syscall(SYS_WRITE, 2, " nodes, ", 8);
+    PRNUM(bbs);
+    syscall(SYS_WRITE, 2, " BBs, ", 6);
+    PRNUM(edges);
+    syscall(SYS_WRITE, 2, " edges, ", 8);
+    PRNUM(lase_n);
+    syscall(SYS_WRITE, 2, " LASE", 5);
+    if (lase_bytes > 0) {
+        syscall(SYS_WRITE, 2, " (", 2);
+        PRNUM(lase_bytes);
+        syscall(SYS_WRITE, 2, "B applied)", 10);
+    }
+    if (_irx_fold_n > 0) {
+        syscall(SYS_WRITE, 2, ", ", 2);
+        PRNUM(_irx_fold_n);
+        syscall(SYS_WRITE, 2, " folds (", 8);
+        PRNUM(_irx_fold_bytes);
+        syscall(SYS_WRITE, 2, "B)", 2);
+    }
+    if (_irx_dce_n > 0) {
+        syscall(SYS_WRITE, 2, ", ", 2);
+        PRNUM(_irx_dce_n);
+        syscall(SYS_WRITE, 2, " DCE", 4);
+    }
+    if (_irx_dse_n > 0) {
+        syscall(SYS_WRITE, 2, ", ", 2);
+        PRNUM(_irx_dse_n);
+        syscall(SYS_WRITE, 2, " DSE", 4);
+    }
+    if (_irx_iters > 1) {
+        syscall(SYS_WRITE, 2, " (", 2);
+        PRNUM(_irx_iters);
+        syscall(SYS_WRITE, 2, " fp iters)", 10);
+    }
+    syscall(SYS_WRITE, 2, "\n", 1);
+    return 0;
+}
+
+# v6.5.68 — whole-program NOP compaction. THE SEAM: after the IR passes have written every NOP
+# they will write, and before FIXUP, the first consumer of a stored code position (its patch loop
+# bakes rel32s from `_fnt_offsets` and the fixup CPs); nothing between the two reads one. A
+# saturated registry declines the whole pass, named (6.6.20) — here its runs are the IR passes'
+# NOPs, not dead code, so the shared reason's "dead-code runs" is replaced. CHANGELOG [6.6.20]
+fn _x86_ir_compact(S): i64 {
+    var wpn = _wpnr_n;   # read first: wp_compact clears the run count it consumes. CHANGELOG [6.7.14]
+    var wpd = wp_compact(S);
+    if (wpd > 0) {
+        # FIXUP rounds the code end up to 8 without writing, so zero the pad past the moved code:
+        # it held pre-compaction bytes (as the CYRIUS_DCE=1 pass's did). CHANGELOG [6.7.14]
+        _wp_pad_to(S, GCP(S), (GCP(S) + 7) & (0 - 8));
+        syscall(SYS_WRITE, 2, "wp-compact: ", 12);
+        PRNUM(wpd);
+        syscall(SYS_WRITE, 2, " bytes reclaimed (", 18);
+        PRNUM(wpn);
+        syscall(SYS_WRITE, 2, " runs, ", 7);
+        PRNUM(_wpsw_n);
+        syscall(SYS_WRITE, 2, " switch tables)\n", 16);
+    }
+    var why = _wp_registry_why();
+    if (_wpnr_ovf == 1) { why = "the NOP-run registry could not grow (alloc failed)"; }
+    if (why != 0) {
+        PRSTR("wp-compact declined: ");
+        PRSTR(why);
+        PRSTR(" (the IR passes' NOPs stay in place)\n");
+    }
+    return 0;
+}
+
+# The IR passes after EEXIT (CYRIUS_IR=1|2|3, `mode` from `_x86_ir_mode`), ONE copy for every x86
+# fork that drives them: src/main_win.cyr carried its own, analysis-only, so cycc.exe's CYRIUS_IR=3
+# image was not cycc's (no fixed point, no LASE, no compaction) and its CYRIUS_IR=2 dump read a
+# stale pointer (6.7.21's a35). LASE + DCE + dead-store patch the code buffer under CYRIUS_IR=3
+# since v5.6.12 (parse's direct emits wrapped in IR_RAW_EMIT; v5.6.14 records each loop top as a
+# BB split); dead-block elimination stays off (its `all_nop` test passes vacuously on an empty BB).
+# CYRIUS_FOLD_OFF / CYRIUS_LASE_OFF are 0/1 snapshots (v6.5.2); CYRIUS_IR_LIVENESS prints the
+# cross-BB liveness fixpoint's counts (v6.3.27). CHANGELOG [6.7.21]
+fn _x86_ir_passes(S, mode): i64 {
+    var bbs = ir_build_bbs(S);
+    var edges = ir_build_edges(S);
+    var fold_off = 0;
+    if (_read_env("CYRIUS_FOLD_OFF") != 0) { fold_off = 1; }
+    var lase_off = 0;
+    if (_read_env("CYRIUS_LASE_OFF") != 0) { lase_off = 1; }
+    var live_iters = ir_liveness_cfg(S);
+    if (_read_env("CYRIUS_IR_LIVENESS") != 0) {
+        syscall(SYS_WRITE, 2, "IR liveness: bbs=", 17); PRNUM(bbs);
+        syscall(SYS_WRITE, 2, " iters=", 7); PRNUM(live_iters);
+        syscall(SYS_WRITE, 2, " exit0=", 7); PRNUM(ir_count_exit_bbs(S));
+        syscall(SYS_WRITE, 2, " spills=", 8); PRNUM(_ir_find_spill_intervals(S));
+        syscall(SYS_WRITE, 2, "\n", 1);
+    }
+    var lase_n = ir_lase(S);
+    var lase_bytes = 0;
+    _irx_fold_n = 0;
+    _irx_fold_bytes = 0;
+    _irx_dce_n = 0;
+    _irx_dse_n = 0;
+    _irx_iters = 0;
+    if (mode == 51) {
+        _x86_ir_fixpoint(S, fold_off);
+        # LASE applied once, after the fixed point: it picks up every IR_ELIMINATED it left.
+        if (lase_off == 0) { lase_bytes = ir_apply_lase(S); }
+    }
+    _x86_ir_report(S, bbs, edges, lase_n, lase_bytes);
+    _x86_ir_compact(S);
+    if (mode == 50) { ir_dump(S); }   # CYRIUS_IR=2: the verbose dump
+    return 0;
+}

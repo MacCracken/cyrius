@@ -10,20 +10,20 @@ EADD_RSP_IMM8 x86m
 EMOV_RCX_R14 x86m
 EMOV_RDX_R15 x86m
 EPARK_ARGS_SP0 a64m
-IR_BB_COUNT a64 a64m a64n cx x86m
-IR_BB_FIRST a64 a64m a64n cx x86m
-IR_BB_SUCC0 a64 a64m a64n cx win x86m
-IR_BB_SUCC1 a64 a64m a64n cx win x86m
-IR_LIVEIN a64 a64m a64n cx win x86m
-IR_LIVEOUT a64 a64m a64n cx win x86m
-IR_NODE_A1 a64 a64m a64n cx x86m
+IR_BB_COUNT a64 a64m a64n cx
+IR_BB_FIRST a64 a64m a64n cx
+IR_BB_SUCC0 a64 a64m a64n cx
+IR_BB_SUCC1 a64 a64m a64n cx
+IR_LIVEIN a64 a64m a64n cx
+IR_LIVEOUT a64 a64m a64n cx
+IR_NODE_A1 a64 a64m a64n cx
 IR_NODE_A2 a64 a64m a64n cx
-IR_NODE_FL a64 a64m a64n cx x86m
-IR_SBCNT a64 a64m a64n cx x86m
-IR_SCURBB a64 a64m a64n cx x86m
-IR_SENABLE a64 a64m a64n cx x86m
-IR_SLIVEIN a64 a64m a64n cx win x86m
-IR_SLIVEOUT a64 a64m a64n cx win x86m
+IR_NODE_FL a64 a64m a64n cx
+IR_SBCNT a64 a64m a64n cx
+IR_SCURBB a64 a64m a64n cx
+IR_SENABLE a64 a64m a64n cx
+IR_SLIVEIN a64 a64m a64n cx
+IR_SLIVEOUT a64 a64m a64n cx
 TS_PEEKLINE a64 a64m a64n win x86 x86m
 _EMIT_GVAR_STATIC_INITS cx
 _IR_REC a64 a64m a64n cx
@@ -35,31 +35,31 @@ _dce_drift_check a64 a64m a64n
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
 _gvk_arm a64 a64m a64n cx x86m
-_ir_arena_init a64 a64m a64n cx x86m
-_ir_bb_transfer a64 a64m a64n cx win x86m
-_ir_bbs_grow a64 a64m a64n cx x86m
-_ir_clobbers_rax a64 a64m a64n cx x86m
-_ir_compute_fold a64 a64m a64n cx win x86m
-_ir_def_rax_pure a64 a64m a64n cx win x86m
-_ir_def_rcx_any a64 a64m a64n cx win x86m
-_ir_def_rcx_pure a64 a64m a64n cx win x86m
-_ir_emovi_size a64 a64m a64n cx win x86m
-_ir_find_bb_for_cp_at a64 a64m a64n cx x86m
-_ir_find_bb_for_patch_at a64 a64m a64n cx x86m
-_ir_find_spill_intervals a64 a64m a64n cx win x86m
-_ir_flags_read_next a64 a64m a64n cx win x86m
-_ir_fold_consume_span a64 a64m a64n cx win x86m
-_ir_is_foldable_binop a64 a64m a64n cx win x86m
-_ir_liveness_bail a64 a64m a64n cx win x86m
-_ir_op_opaque_stack a64 a64m a64n cx win x86m
-_ir_opname a64 a64m a64n cx x86m
-_ir_set_bb a64 a64m a64n cx x86m
-_ir_succ_livein a64 a64m a64n cx win x86m
-_ir_succ_union a64 a64m a64n cx win x86m
-_ir_uses_rax a64 a64m a64n cx win x86m
-_ir_uses_rcx a64 a64m a64n cx win x86m
-_ir_write_emovi_at a64 a64m a64n cx win x86m
-_parse_hex_env a64m win x86m
+_ir_arena_init a64 a64m a64n cx
+_ir_bb_transfer a64 a64m a64n cx
+_ir_bbs_grow a64 a64m a64n cx
+_ir_clobbers_rax a64 a64m a64n cx
+_ir_compute_fold a64 a64m a64n cx
+_ir_def_rax_pure a64 a64m a64n cx
+_ir_def_rcx_any a64 a64m a64n cx
+_ir_def_rcx_pure a64 a64m a64n cx
+_ir_emovi_size a64 a64m a64n cx
+_ir_find_bb_for_cp_at a64 a64m a64n cx
+_ir_find_bb_for_patch_at a64 a64m a64n cx
+_ir_find_spill_intervals a64 a64m a64n cx
+_ir_flags_read_next a64 a64m a64n cx
+_ir_fold_consume_span a64 a64m a64n cx
+_ir_is_foldable_binop a64 a64m a64n cx
+_ir_liveness_bail a64 a64m a64n cx
+_ir_op_opaque_stack a64 a64m a64n cx
+_ir_opname a64 a64m a64n cx
+_ir_set_bb a64 a64m a64n cx
+_ir_succ_livein a64 a64m a64n cx
+_ir_succ_union a64 a64m a64n cx
+_ir_uses_rax a64 a64m a64n cx
+_ir_uses_rcx a64 a64m a64n cx
+_ir_write_emovi_at a64 a64m a64n cx
+_parse_hex_env a64m x86m
 _prof_clock_ns a64 a64m a64n win x86m
 _prov_kill a64 a64m a64n cx
 _prov_read a64 a64m a64n cx
@@ -80,20 +80,22 @@ _wpjs_grow a64 a64m a64n cx
 _wpnr_add a64 a64m a64n cx
 _wpnr_grow a64 a64m a64n cx
 _x86_efi_main_call x86m
-ir_apply_lase a64 a64m a64n cx win x86m
-ir_bb_new a64 a64m a64n cx x86m
-ir_bb_set_cond a64 a64m a64n cx x86m
-ir_bb_set_succ a64 a64m a64n cx x86m
-ir_build_bbs a64 a64m a64n cx x86m
-ir_build_edges a64 a64m a64n cx x86m
-ir_const_fold a64 a64m a64n cx win x86m
-ir_count_exit_bbs a64 a64m a64n cx win x86m
-ir_dce_capped a64 a64m a64n cx win x86m
-ir_dead_store_capped a64 a64m a64n cx win x86m
-ir_dump a64 a64m a64n cx x86m
+_x86_fmt_name x86m
+_x86_formats_exclusive x86m
+ir_apply_lase a64 a64m a64n cx
+ir_bb_new a64 a64m a64n cx
+ir_bb_set_cond a64 a64m a64n cx
+ir_bb_set_succ a64 a64m a64n cx
+ir_build_bbs a64 a64m a64n cx
+ir_build_edges a64 a64m a64n cx
+ir_const_fold a64 a64m a64n cx
+ir_count_exit_bbs a64 a64m a64n cx
+ir_dce_capped a64 a64m a64n cx
+ir_dead_store_capped a64 a64m a64n cx
+ir_dump a64 a64m a64n cx
 ir_emit1 a64 a64m a64n cx
-ir_lase a64 a64m a64n cx x86m
-ir_liveness_cfg a64 a64m a64n cx win x86m
-ir_reset a64 a64m a64n cx x86m
-ir_set_bb a64 a64m a64n cx x86m
+ir_lase a64 a64m a64n cx
+ir_liveness_cfg a64 a64m a64n cx
+ir_reset a64 a64m a64n cx
+ir_set_bb a64 a64m a64n cx
 wp_compact a64 a64m a64n cx

@@ -1058,6 +1058,10 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
 # agnos binary). See agnos/docs/development/agnos-userland-abi.md.
 var _is_agnos_build = 0;
 if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
+# Two output formats named at once (PE, Mach-O, agnos) are refused here, before the predefines,
+# in one line naming both knobs; the branches below and the `_TARGET_*` flags then see one format.
+# `_x86_formats_exclusive` (src/backend/x86/fixup.cyr). CHANGELOG [6.7.21]
+if (_x86_formats_exclusive(_is_pe_build, _is_efi_build, _is_macho_build, _is_agnos_build) == 1) { syscall(SYS_EXIT, 1); }
 # v6.4.81: CYRIUS_HAS_VAL_SIMD_PARAMS is predefined on EVERY branch below.
 # It used to be missing from the PE and Mach-O CROSS arms while all six NATIVE
 # forks defined it (main_win.cyr since v6.4.31, main_cx.cyr since .54,
@@ -1107,52 +1111,9 @@ if (_prof_on_env != 0) {
 var _prof_t0 = 0;
 if (_prof_on == 1) { _prof_t0 = _prof_clock_ns(); }
 
-# v5.6.19 O4a: regalloc interval-table inspection knob.
-# CYRIUS_REGALLOC_DUMP=1 prints per-fn (lidx, count, first_cp, last_cp)
-# for every fn that runs the regalloc peephole. Foundation for v5.6.20
-# Poletto-Sarkar — verify intervals match expectations before wiring
-# the algorithm.
-var _ra_dump_env = _read_env("CYRIUS_REGALLOC_DUMP");
-if (_ra_dump_env != 0) {
-    if (load8(_ra_dump_env) == 49) { _ra_dump_enabled = 1; }
-}
-# v5.6.20 O4b: CYRIUS_REGALLOC_PICKER_CAP=N — bisection knob for
-# the new Poletto-Sarkar picker. Caps total assignments per fn.
-# -1 = uncapped; 0 = no assignments (fall back to all-stack).
-var _ra_picker_cap_env = _read_env("CYRIUS_REGALLOC_PICKER_CAP");
-if (_ra_picker_cap_env != 0) {
-    _ra_picker_cap = 0;
-    var _rpci = 0;
-    while (load8(_ra_picker_cap_env + _rpci) >= 48) {
-        if (load8(_ra_picker_cap_env + _rpci) > 57) { _rpci = 99999; }
-        else {
-            _ra_picker_cap = _ra_picker_cap * 10 + (load8(_ra_picker_cap_env + _rpci) - 48);
-            _rpci = _rpci + 1;
-        }
-    }
-}
-# v5.6.24 default-on: CYRIUS_REGALLOC_AUTO_CAP=N overrides the
-# auto-enable cap. v5.6.22 shipped infra DISABLED. v5.6.23 narrowed
-# the gate to skip inline-asm fns (layout-collision fix). v5.6.24
-# fixed the picker bug surfaced by default-on (SysV ECALLPOPS for
-# 8+ arg calls clobbered r12-r14 = picker's pinned-local regs) and
-# flipped the default to ON.
-#   < 0  = uncapped (every eligible fn) — compiled-in DEFAULT
-#   == 0 = disabled (back to explicit #regalloc opt-in only)
-#   > N  = first N eligible fns (bisection knob)
-# "Eligible" = x86 backend + no inline asm in body.
-var _ra_auto_cap_env = _read_env("CYRIUS_REGALLOC_AUTO_CAP");
-if (_ra_auto_cap_env != 0) {
-    _ra_auto_cap = 0;
-    var _raci = 0;
-    while (load8(_ra_auto_cap_env + _raci) >= 48) {
-        if (load8(_ra_auto_cap_env + _raci) > 57) { _raci = 99999; }
-        else {
-            _ra_auto_cap = _ra_auto_cap * 10 + (load8(_ra_auto_cap_env + _raci) - 48);
-            _raci = _raci + 1;
-        }
-    }
-}
+# The register allocator's knobs — CYRIUS_REGALLOC_DUMP, _PICKER_CAP, _AUTO_CAP — read by
+# `_x86_regalloc_knobs` (src/backend/x86/fixup.cyr), which src/main_win.cyr calls too. CHANGELOG [6.7.21]
+_x86_regalloc_knobs();
 
 # v5.10.0 — per-phase timing for CYRIUS_PROF=1. Each major phase
 # captures its end timestamp; the prof epilogue (`prof: compile`, below)
@@ -1312,26 +1273,12 @@ _tl_pass1(S, 1);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/fron
 # dead. Real elimination lives in backend/x86/fixup.cyr (CYRIUS_DCE=1), on the
 # compiled result, where reachability actually belongs.
 
-var _ir_env = _read_env("CYRIUS_IR");
-# v6.5.2 — SNAPSHOT the mode character; do NOT hold the pointer.
-# `_read_env` (src/backend/common/env.cyr) returns `&_env_scratch`, ONE shared
-# 256-byte global, so its result is only valid until the NEXT `_read_env` call. Further
-# down, the fixpoint block reads CYRIUS_FOLD_OFF and CYRIUS_LASE_OFF — which overwrite
-# that buffer — and the old code then did `load8(_ir_env) == 51`, reading whichever knob
-# was fetched last. Consequence: setting either knob made `load8(_ir_env)` return '1'
-# instead of '3' and the ENTIRE CYRIUS_IR=3 fixpoint block silently did not run.
-# That is why the ir3 issue's bisection table showed five identical hashes — every one of
-# those rows was the same no-op, so the table pointed at a "pass cascade" that had never
-# executed. The real defect was in const_fold alone (see tests/gates/ir-opt/ir3_fold_jump_span.sh).
-var _ir_mode = 0;
-if (_ir_env != 0) {
-    _ir_mode = load8(_ir_env);
-    var _ir_ch = _ir_mode;
-    if (_ir_ch >= 49 && _ir_ch <= 51) {
-        IR_SENABLE(S, 1);   # takes the IR arena (src/common/ir.cyr) — CHANGELOG [6.7.14]
-        ir_reset(S);
-    }
-}
+# CYRIUS_IR=1|2|3: the mode character, a SNAPSHOT (v6.5.2: holding `_read_env`'s pointer read
+# whichever knob was fetched last, so CYRIUS_IR=3's fixed point silently never ran — the ir3
+# issue's five identical bisection hashes; the real defect was const_fold's, see
+# tests/gates/ir-opt/ir3_fold_jump_span.sh). Read by `_x86_ir_mode` (src/backend/x86/fixup.cyr),
+# which src/main_win.cyr calls too. CHANGELOG [6.5.2] [6.7.21]
+var _ir_mode = _x86_ir_mode(S);
 
 # Pass 2: Parse struct and fn definitions (vars already registered)
 _tl_pass2(S, 1);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
@@ -1499,192 +1446,10 @@ EMACHO_SYSX_STUBS(S);
 # CHANGELOG [6.7.14]
 EPE_ERRNO_STUBS(S);
 
-# cycc: IR stats/dump
-if (IR_ENABLED(S) == 1) {
-    var ir_bbs = ir_build_bbs(S);
-    var ir_edges = ir_build_edges(S);
-    # v6.3.28 bisection knobs (per the DCE_CAP/DSE_CAP methodology — isolate an
-    # unsound pass on the CYRIUS_IR=3 substrate). Default 0 → all passes run.
-    # v6.5.2 — SNAPSHOT each knob as a 0/1 flag immediately. `_read_env` hands back a
-    # pointer into ONE shared 256-byte scratch buffer, so holding two of its results at
-    # once is meaningless: the second call overwrites what the first points at, and the
-    # `_read_env("CYRIUS_IR_LIVENESS")` a few lines down overwrites it a third time.
-    # Both knobs were therefore whatever was read LAST, which is why CYRIUS_FOLD_OFF and
-    # CYRIUS_LASE_OFF appeared to do nothing and the ir3 issue's bisection table was
-    # unusable. Compare-to-0 at the point of the call, keep the flag, drop the pointer.
-    var _fold_off = 0;
-    if (_read_env("CYRIUS_FOLD_OFF") != 0) { _fold_off = 1; }
-    var _lase_off = 0;
-    if (_read_env("CYRIUS_LASE_OFF") != 0) { _lase_off = 1; }
-    # v6.3.27: cross-BB liveness fixpoint (pure analysis — writes only the
-    # ir_live_in/out arrays; the substrate .28 copy-prop + .29 cross-BB DSE use).
-    var ir_live_iters = ir_liveness_cfg(S);
-    if (_read_env("CYRIUS_IR_LIVENESS") != 0) {
-        syscall(SYS_WRITE, 2, "IR liveness: bbs=", 17); PRNUM(ir_bbs);
-        syscall(SYS_WRITE, 2, " iters=", 7); PRNUM(ir_live_iters);
-        syscall(SYS_WRITE, 2, " exit0=", 7); PRNUM(ir_count_exit_bbs(S));
-        syscall(SYS_WRITE, 2, " spills=", 8); PRNUM(_ir_find_spill_intervals(S));
-        syscall(SYS_WRITE, 2, "\n", 1);
-    }
-    var ir_lase_n = ir_lase(S);
-    # v5.6.12: LASE + DBE codebuf patching ENABLED under CYRIUS_IR=3.
-    # Safety precondition: parse/*.cyr's 15 direct-emit blocks are now
-    # wrapped with IR_RAW_EMIT markers so DBE's `all_nop` check returns
-    # 0 when a BB contains raw emits (no spurious NOP-fill). LASE's
-    # 16-byte range limit remains intact.
-    var ir_lase_bytes = 0;
-    var ir_dbe_bytes = 0;
-    # v5.6.14: LASE correctness fix shipped. Root cause was
-    # parse/ctrl.cyr capturing while/for loop_top = GCP(S) WITHOUT
-    # recording an IR_NOP landing pad, so ir_build_bbs didn't split
-    # BBs at loop tops. JMP_BACK targets then landed mid-BB, letting
-    # LASE eliminate LOAD_LOCALs that were "same-BB after STORE_LOCAL"
-    # only on first entry — loop-back iterations had rax clobbered.
-    # Parse now records IR_NOP at each loop_top (4 sites in
-    # parse/ctrl.cyr). Also closed three coverage gaps in EMULH,
-    # EIDIV, ELODC by recording IR_RAX_CLOBBER.
-    #
-    # DBE remains disabled — needs its own correctness audit (suspect
-    # #3 from v5.6.14 roadmap: ir_dead_block_elim's `all_nop == 1`
-    # check passes vacuously on zero-IR-node BBs).
-    var ir_fold_n = 0;
-    var ir_fold_bytes = 0;
-    var ir_dce_n = 0;
-    var ir_dce_bytes = 0;
-    var ir_dse_n = 0;
-    var ir_fp_iter = 0;
-    if (_ir_mode == 51) {
-        # v5.6.18 cap knobs (per the v5.6.17 saved bisection methodology —
-        # every IR pass gets a CYRIUS_<PASS>_CAP knob from day 1).
-        var _dce_cap_env = _read_env("CYRIUS_DCE_CAP");
-        var _dce_cap = 0 - 1;
-        if (_dce_cap_env != 0) {
-            _dce_cap = 0;
-            var _dci = 0;
-            while (load8(_dce_cap_env + _dci) >= 48) {
-                if (load8(_dce_cap_env + _dci) > 57) { _dci = 99999; }
-                else {
-                    _dce_cap = _dce_cap * 10 + (load8(_dce_cap_env + _dci) - 48);
-                    _dci = _dci + 1;
-                }
-            }
-        }
-        var _dse_cap_env = _read_env("CYRIUS_DSE_CAP");
-        var _dse_cap = 0 - 1;
-        if (_dse_cap_env != 0) {
-            _dse_cap = 0;
-            var _dsi = 0;
-            while (load8(_dse_cap_env + _dsi) >= 48) {
-                if (load8(_dse_cap_env + _dsi) > 57) { _dsi = 99999; }
-                else {
-                    _dse_cap = _dse_cap * 10 + (load8(_dse_cap_env + _dsi) - 48);
-                    _dsi = _dsi + 1;
-                }
-            }
-        }
-        # v5.6.18 Phase O3c: fixed-point driver — repeats LASE-apply →
-        # const-fold → DCE → dead-store until no new candidates fire.
-        # Cascading: dead-store removes a STORE_LOCAL whose preceding
-        # LOAD_IMM may then become eligible for fold/DCE; the loop
-        # catches those. Hard cap at 8 iterations as a safety belt.
-        var _changed = 1;
-        while (_changed == 1) {
-            _changed = 0;
-            ir_fp_iter = ir_fp_iter + 1;
-            var fp_fold_pack = 0; if (_fold_off == 0) { fp_fold_pack = ir_const_fold(S); }
-            var fp_fold_n = (fp_fold_pack >> 32) & 0xFFFFFFFF;
-            if (fp_fold_n > 0) {
-                ir_fold_n = ir_fold_n + fp_fold_n;
-                ir_fold_bytes = ir_fold_bytes + (fp_fold_pack & 0xFFFFFFFF);
-                _changed = 1;
-            }
-            var fp_dce_n = ir_dce_capped(S, _dce_cap);
-            if (fp_dce_n > 0) { ir_dce_n = ir_dce_n + fp_dce_n; _changed = 1; }
-            var fp_dse_n = ir_dead_store_capped(S, _dse_cap);
-            if (fp_dse_n > 0) { ir_dse_n = ir_dse_n + fp_dse_n; _changed = 1; }
-            if (ir_fp_iter >= 8) { _changed = 0; }
-        }
-        # Apply LASE once at the end — picks up all IR_ELIMINATEDs from
-        # all passes (DCE + dead-store).
-        if (_lase_off == 0) { ir_lase_bytes = ir_apply_lase(S); }
-        ir_dce_bytes = ir_lase_bytes;  # legacy field name; reflects total NOP-fill
-        # DBE pinned to a later investigation slot.
-        # ir_dbe_bytes = ir_dead_block_elim(S);
-    }
-    syscall(SYS_WRITE, 2, "ir: ", 4);
-    PRNUM(IR_NCNT(S));
-    syscall(SYS_WRITE, 2, " nodes, ", 8);
-    PRNUM(ir_bbs);
-    syscall(SYS_WRITE, 2, " BBs, ", 6);
-    PRNUM(ir_edges);
-    syscall(SYS_WRITE, 2, " edges, ", 8);
-    PRNUM(ir_lase_n);
-    syscall(SYS_WRITE, 2, " LASE", 5);
-    if (ir_lase_bytes > 0) {
-        syscall(SYS_WRITE, 2, " (", 2);
-        PRNUM(ir_lase_bytes);
-        syscall(SYS_WRITE, 2, "B applied)", 10);
-    }
-    if (ir_fold_n > 0) {
-        syscall(SYS_WRITE, 2, ", ", 2);
-        PRNUM(ir_fold_n);
-        syscall(SYS_WRITE, 2, " folds (", 8);
-        PRNUM(ir_fold_bytes);
-        syscall(SYS_WRITE, 2, "B)", 2);
-    }
-    if (ir_dce_n > 0) {
-        syscall(SYS_WRITE, 2, ", ", 2);
-        PRNUM(ir_dce_n);
-        syscall(SYS_WRITE, 2, " DCE", 4);
-    }
-    if (ir_dse_n > 0) {
-        syscall(SYS_WRITE, 2, ", ", 2);
-        PRNUM(ir_dse_n);
-        syscall(SYS_WRITE, 2, " DSE", 4);
-    }
-    if (ir_fp_iter > 1) {
-        syscall(SYS_WRITE, 2, " (", 2);
-        PRNUM(ir_fp_iter);
-        syscall(SYS_WRITE, 2, " fp iters)", 10);
-    }
-    if (ir_dbe_bytes > 0) {
-        syscall(SYS_WRITE, 2, ", ", 2);
-        PRNUM(ir_dbe_bytes);
-        syscall(SYS_WRITE, 2, "B DBE", 5);
-    }
-    syscall(SYS_WRITE, 2, "\n", 1);
-    # v6.5.68 — whole-program NOP compaction. THE SEAM: after the IR fixpoint has written
-    # every NOP it is going to write, and before FIXUP, which is the first consumer of a
-    # stored code position (its patch loop bakes rel32s from `_fnt_offsets` and the fixup
-    # CPs). Nothing between the two reads one, so this is the only correct place.
-    var _wpn = _wpnr_n;   # read first: wp_compact clears the run count it consumes. CHANGELOG [6.7.14]
-    var _wpd = wp_compact(S);
-    if (_wpd > 0) {
-        # FIXUP rounds the code end up to 8 without writing, so zero the pad past the moved code:
-        # it held pre-compaction bytes (as the CYRIUS_DCE=1 pass's did). CHANGELOG [6.7.14]
-        _wp_pad_to(S, GCP(S), (GCP(S) + 7) & (0 - 8));
-        syscall(SYS_WRITE, 2, "wp-compact: ", 12);
-        PRNUM(_wpd);
-        syscall(SYS_WRITE, 2, " bytes reclaimed (", 18);
-        PRNUM(_wpn);
-        syscall(SYS_WRITE, 2, " runs, ", 7);
-        PRNUM(_wpsw_n);
-        syscall(SYS_WRITE, 2, " switch tables)\n", 16);
-    }
-    # 6.6.20: a saturated registry declined the whole pass here with no word — the IR passes'
-    # NOPs simply stayed in the binary. Name it, as the CYRIUS_DCE=1 note does. CHANGELOG [6.6.20]
-    var _wpwhy = _wp_registry_why();
-    # Here the run registry holds the IR passes' NOP runs (LASE, const-fold), not dead code —
-    # FIXUP's dead-code pass comes later — so the shared reason's "dead-code runs" is wrong.
-    if (_wpnr_ovf == 1) { _wpwhy = "the NOP-run registry could not grow (alloc failed)"; }
-    if (_wpwhy != 0) {
-        PRSTR("wp-compact declined: ");
-        PRSTR(_wpwhy);
-        PRSTR(" (the IR passes' NOPs stay in place)\n");
-    }
-    # CYRIUS_IR=2: verbose dump
-    if (_ir_mode == 50) { ir_dump(S); }
-}
+# CYRIUS_IR: the IR passes (CYRIUS_IR=3's fixed point, LASE, the whole-program NOP compaction at
+# the seam before FIXUP, the `ir:` line, CYRIUS_IR=2's dump) — ONE copy, `_x86_ir_passes`
+# (src/backend/x86/fixup.cyr), which src/main_win.cyr calls too. CHANGELOG [6.7.21]
+if (IR_ENABLED(S) == 1) { _x86_ir_passes(S, _ir_mode); }
 
 # Fixup + ELF + write
 FIXUP(S);
