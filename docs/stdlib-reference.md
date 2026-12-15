@@ -825,6 +825,12 @@ so a PE build that links the file warns at nothing (6.7.20).
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
 
+`dynlib_read_auxv(buf, maxbytes) → bytes/-1/-2/-3` copies this process's auxv — whole (tag, value) pairs up to and including
+AT_NULL, within `maxbytes` rounded down to 16 — and `dynlib_auxv_get(buf, bytes, tag) → value/0` reads one entry of the copy.
+Since 6.7.21 a Linux executable's copy comes from its initial stack (lib/syscalls.cyr's reader, which `auxv_get` shares), so a
+chroot without `/proc`, a process with no free fd and a non-dumpable process read it (each answered -1 from
+`/proc/self/auxv`); -1 on macOS and Windows, 0 bytes on agnos.
+
 ### regex.cyr
 
 Glob matching, string search/replace, **and** a Thompson-NFA / Pike regex
@@ -893,6 +899,12 @@ one fn so the `#ifdef`-blind static checker sees a single definition):
 |----------|-----------|-------------|
 | `signal_ignore` | `signal_ignore(signum) → 0/-errno` | Set the disposition to `SIG_IGN`. For SIGPIPE it is needed for pipes and raw `write(2)`s only — `lib/net.cyr`'s socket writers never raise SIGPIPE since 6.6.16 |
 | `signal_default` | `signal_default(signum) → 0/-errno` | v6.5.7 — set it back to `SIG_DFL`. **Not optional alongside `signal_ignore`**: `SIG_IGN` is *inherited across `execve`* (a handler is reset, an ignore is not), so a process that ignores a signal then fork+execve's a child hands that child a disposition its own code never chose. Call it in the child between fork and execve |
+
+The auxiliary vector (defined in `syscalls.cyr` itself, every target, 6.7.21):
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `auxv_get` | `auxv_get(tag) → value/0` | The value the kernel passed this process for auxv entry `tag` (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, AT_RANDOM 25, AT_HWCAP2 26, AT_SYSINFO_EHDR 33, …), or 0 when the vector has no such entry or none can be read. On Linux from the initial stack, through the `_args_sp0` anchor the landing stores (no `/proc`, no fd), else `/proc/self/auxv` (a `shared;` / `object;` / `kernel;` image); 0 on macOS, Windows and agnos. `dynlib_read_auxv` (dynlib.cyr) copies the whole vector the same way |
 
 Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
 
@@ -2192,7 +2204,9 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 ### fdlopen.cyr
 
-Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: alloc, string, mmap, dynlib, fnptr.
+Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
+
+A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that differ) takes only the root-owned system helper (CYRIUS-2026-0041). Since 6.7.21 AT_SECURE is read from the initial stack's auxv, so a non-dumpable process that is no secure exec, and a process in a chroot without `/proc`, load through the `$HOME` helper (each was refused -9: its `/proc/self/auxv` read failed, which read as a secure exec). A process with no free descriptor is no longer taken for a secure exec either, but the loader cannot open its helper there: it answers -1 (`FDL_ERR_HELPER_MISSING`; it was -9). A process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

@@ -118,10 +118,11 @@ fn main(): i64 {
     var so2 = _write_tiny_so();
     assert_eq(dynlib_open(so2), 0, "dynlib_open(<aarch64 ET_DYN>) == 0 on x86 — e_machine belt (was: a handle)");
     xunlink(so2);
-    # 6.7.20: the auxv reader's Windows arm (CYRIUS-2026-0056) left Linux's read as it was.
+    # 6.7.20: the auxv reader's Windows arm (CYRIUS-2026-0056) left Linux's read as it was; 6.7.21
+    # reads the initial stack's vector (tests/tcyr/crossos/auxv_stack.tcyr). CHANGELOG [6.7.21]
     var auxl = alloc(4096);
     var auxn = dynlib_read_auxv(auxl, 4096);
-    assert(auxn > 0, "dynlib_read_auxv() reads /proc/self/auxv on x86-Linux");
+    assert(auxn > 0, "dynlib_read_auxv() reads the process's auxv on x86-Linux");
     assert_eq(auxn % 16, 0, "… whole (type, value) pairs");
     assert(dynlib_auxv_get(auxl, auxn, 6) > 0, "… AT_PAGESZ is there");
     #endif

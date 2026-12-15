@@ -1,0 +1,164 @@
+# auxv_stack.tcyr — CROSS-HOST, 6.7.21: a Linux executable reads its auxiliary vector from its
+# initial stack, through the `_args_sp0` anchor its landing stores, as argv and envp are read.
+#
+# The argv lane's staged find (2026-12-14-auxv-read-only-from-proc-self-auxv): dynlib_read_auxv read
+# only /proc/self/auxv, so in a chroot without /proc, with no free descriptor or in a non-dumpable
+# process it answered -1 and dynlib_auxv_get 0 for every tag (`auxv=-1 pagesz=0`); fdlopen then
+# took every such process for a secure exec and refused to load. The kernel lays the vector out
+# right above envp's NULL; lib/syscalls.cyr copies it from there (`_auxv_copy`, behind
+# dynlib_read_auxv and the new public `auxv_get(tag)`). The no-/proc / no-fd / setuid shapes are
+# tests/gates/platform/linux_auxv_without_proc.sh's; this file runs on every host's own arm — pi is
+# real aarch64 Linux.
+#
+# THE ROWS
+#   L1  (Linux) the anchor is set; the copy is whole pairs ending in AT_NULL; auxv_get agrees with
+#       dynlib_auxv_get on every tag the kernel passes; AT_PAGESZ is a power of two >= 4096, AT_UID /
+#       AT_EUID / AT_GID / AT_EGID are this process's ids, AT_SECURE is 0 (no secure exec), an absent
+#       tag and AT_NULL answer 0
+#   L2  (Linux, when /proc is readable) the /proc fallback (the anchor zeroed) reads the same bytes
+#   L3  (Linux) a caller's buffer bounds the copy to whole pairs, and nothing past the bound is
+#       written; on the /proc fallback too (it filled `maxbytes`, a partial pair included)
+#   L4  (Linux) the anchor decides: a forged initial stack is read (AT_SECURE 1, AT_PAGESZ 12345),
+#       and an empty vector (argc 0, no argv, no envp, AT_NULL alone) is 16 bytes, every tag 0
+#   M1  (macOS) no auxv: -1, every tag 0 — as before
+#   W1  (Windows) no auxv: -1 and every tag 0, nothing opened (CYRIUS-2026-0056) — as before
+#   X1  (cx) the guest reads cxvm's /proc/self/auxv where the host has one, as before; the public
+#       reader agrees with dynlib_auxv_get either way
+# CHANGELOG [6.7.21]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/dynlib.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+var ab = alloc(4096);
+var n = dynlib_read_auxv(ab, 4096);
+
+#ifdef CYRIUS_TARGET_LINUX
+test_group("L1: the auxv is the initial stack's");
+assert(_args_sp0 != 0, "L1 the landing stored the anchor");
+assert_gt(n, 16, "L1 dynlib_read_auxv copies the vector (was -1 without /proc or a free fd)");
+assert_eq(n % 16, 0, "L1 whole (tag, value) pairs");
+assert_eq(load64(ab + n - 16), 0, "L1 the copy ends with AT_NULL");
+var pg = auxv_get(6);
+var pgok = 0;
+if (pg >= 4096) { if ((pg & (pg - 1)) == 0) { pgok = 1; } }
+assert_eq(pgok, 1, "L1 AT_PAGESZ is a power of two >= 4096");
+var tags: i64[18];
+tags[0] = 3; tags[1] = 4; tags[2] = 5; tags[3] = 6; tags[4] = 7; tags[5] = 8; tags[6] = 9;
+tags[7] = 11; tags[8] = 12; tags[9] = 13; tags[10] = 14; tags[11] = 16; tags[12] = 17;
+tags[13] = 23; tags[14] = 25; tags[15] = 26; tags[16] = 31; tags[17] = 33;
+var agree = 0;
+var ti = 0;
+while (ti < 18) {
+    if (auxv_get(tags[ti]) == dynlib_auxv_get(ab, n, tags[ti])) { agree = agree + 1; }
+    ti = ti + 1;
+}
+assert_eq(agree, 18, "L1 auxv_get(tag) == dynlib_auxv_get on 18 tags");
+assert_eq(auxv_get(11), sys_getuid(), "L1 AT_UID is the real uid");
+assert_eq(auxv_get(12), sys_geteuid(), "L1 AT_EUID is the effective uid");
+assert_eq(auxv_get(13), sys_getgid(), "L1 AT_GID is the real gid");
+assert_eq(auxv_get(14), sys_getegid(), "L1 AT_EGID is the effective gid");
+assert_eq(auxv_get(23), 0, "L1 AT_SECURE is 0 (this run is no secure exec)");
+assert(auxv_get(25) != 0, "L1 AT_RANDOM points at the kernel's 16 bytes");
+assert_eq(auxv_get(999999), 0, "L1 a tag the vector lacks answers 0");
+assert_eq(auxv_get(0), 0, "L1 AT_NULL answers 0");
+
+test_group("L2: the /proc fallback reads the same bytes");
+var sp0 = _args_sp0;
+var pfd = sys_open("/proc/self/auxv", 0, 0);
+if (pfd >= 0) {
+    sys_close(pfd);
+    var pb = alloc(4096);
+    _args_sp0 = 0;
+    var pn = dynlib_read_auxv(pb, 4096);
+    var ppg = auxv_get(6);
+    var p100 = dynlib_read_auxv(pb + 2048, 100);
+    _args_sp0 = sp0;
+    assert_eq(pn, n, "L2 /proc/self/auxv holds as many bytes as the stack's vector");
+    assert_eq(memeq(pb, ab, n), 1, "L2 ... the same bytes");
+    assert_eq(ppg, pg, "L2 auxv_get(AT_PAGESZ) through /proc agrees");
+    assert_eq(p100, 96, "L3 /proc: a 100-byte buffer takes 6 whole pairs (it read 100)");
+} else {
+    assert_skip("L2 /proc/self/auxv cannot be read here (no /proc, no fd, a non-dumpable runner): the comparison");
+}
+
+test_group("L3: the caller's buffer bounds the copy to whole pairs");
+var bb = alloc(4096);
+memset(bb, 0xAA, 4096);
+assert_eq(dynlib_read_auxv(bb, 16), 16, "L3 16 bytes: the first pair");
+assert_eq(load64(bb), load64(ab), "L3 ... its tag");
+assert_eq(load64(bb + 8), load64(ab + 8), "L3 ... its value");
+assert_eq(load8(bb + 16), 0xAA, "L3 ... and nothing past it");
+memset(bb, 0xAA, 4096);
+assert_eq(dynlib_read_auxv(bb, 31), 16, "L3 31 bytes: one whole pair, never a partial one");
+assert_eq(load8(bb + 16), 0xAA, "L3 ... nothing past it");
+assert_eq(dynlib_read_auxv(bb, n - 16), n - 16, "L3 a buffer one pair short: all but AT_NULL");
+assert_eq(load8(bb + n - 16), 0xAA, "L3 ... nothing past it");
+assert_eq(dynlib_read_auxv(bb, n + 100), n, "L3 a larger buffer: the whole vector, AT_NULL included");
+assert_eq(memeq(bb, ab, n), 1, "L3 ... the same bytes");
+assert_eq(dynlib_read_auxv(bb, 15), 0 - 3, "L3 a buffer under one pair is refused (-3)");
+assert_eq(dynlib_read_auxv(0, 4096), 0 - 3, "L3 a null buffer is refused (-3)");
+
+test_group("L4: the anchor decides — a forged initial stack");
+var fk = alloc(128);
+memset(fk, 0, 128);
+store64(fk, 1);              # argc
+store64(fk + 8, "prog");     # argv[0]
+store64(fk + 16, 0);         # argv's NULL
+store64(fk + 24, "E=1");     # envp[0]
+store64(fk + 32, 0);         # envp's NULL
+store64(fk + 40, 23);        # AT_SECURE
+store64(fk + 48, 1);
+store64(fk + 56, 6);         # AT_PAGESZ
+store64(fk + 64, 12345);
+store64(fk + 72, 0);         # AT_NULL
+store64(fk + 80, 0);
+var fe = alloc(64);
+memset(fe, 0, 64);           # argc 0, argv's NULL, envp's NULL, AT_NULL
+_args_sp0 = fk;
+var f23 = auxv_get(23);
+var f6 = auxv_get(6);
+var f33 = auxv_get(33);
+var fnb = dynlib_read_auxv(bb, 4096);
+_args_sp0 = fe;
+var e6 = auxv_get(6);
+var enb = dynlib_read_auxv(bb + 2048, 4096);
+_args_sp0 = sp0;
+assert_eq(f23, 1, "L4 the forged AT_SECURE is read");
+assert_eq(f6, 12345, "L4 the forged AT_PAGESZ is read");
+assert_eq(f33, 0, "L4 a tag the forged vector lacks answers 0");
+assert_eq(fnb, 48, "L4 dynlib_read_auxv copies the forged vector: 3 pairs");
+assert_eq(load64(bb + 32), 0, "L4 ... ending with AT_NULL");
+assert_eq(enb, 16, "L4 an empty vector (argc 0, no argv, no envp) is AT_NULL alone");
+assert_eq(e6, 0, "L4 ... every tag 0");
+assert_eq(auxv_get(6), pg, "L4 the anchor restored, the real vector again");
+#endif
+
+#ifdef CYRIUS_TARGET_MACOS
+test_group("M1: macOS has no auxv");
+assert_eq(n, 0 - 1, "M1 dynlib_read_auxv answers -1 (no /proc/self/auxv), as before");
+assert_eq(auxv_get(6), 0, "M1 auxv_get answers 0");
+assert_eq(dynlib_read_auxv(0, 4096), 0 - 3, "M1 a null buffer is refused (-3)");
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("W1: Windows has no auxv");
+assert_eq(n, 0 - 1, "W1 dynlib_read_auxv answers -1 and opens nothing (CYRIUS-2026-0056), as before");
+assert_eq(auxv_get(6), 0, "W1 auxv_get answers 0");
+assert_eq(dynlib_read_auxv(0, 4096), 0 - 3, "W1 a null buffer is refused (-3)");
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+test_group("X1: cx reads cxvm's /proc/self/auxv where its host has one");
+if (n > 0) {
+    assert_eq(n % 16, 0, "X1 whole pairs");
+    assert_eq(auxv_get(6), dynlib_auxv_get(ab, n, 6), "X1 auxv_get agrees with dynlib_auxv_get");
+} else {
+    assert_eq(n, 0 - 1, "X1 no /proc on this host: -1, as before");
+    assert_eq(auxv_get(6), 0, "X1 ... and auxv_get 0");
+}
+#endif
+
+var r = assert_summary();

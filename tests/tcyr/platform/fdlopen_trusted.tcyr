@@ -196,6 +196,42 @@ sys_symlink("/etc/passwd", vln);
 assert_eq(_fdlopen_mmap_elf_v(vln, vinfo, 1), 0 - 9, "verify 1: a symlink at the name is refused -9 (O_NOFOLLOW), even to a root-owned file");
 assert_eq(_fdlopen_mmap_elf_v("/etc/passwd", vinfo, 1), 0 - 4, "verify 1: a root-owned 0644 regular file passes the check (refused only as not ELF, -4)");
 sys_unlink(vln);
+
+# 6.7.21: the secure-exec test reads AT_SECURE from the initial stack's auxv (dynlib_read_auxv, through
+# the `_args_sp0` anchor), the kernel's own answer — the one glibc's __libc_enable_secure reads. It
+# read /proc/self/auxv, which every non-dumpable process reads as EACCES, so such a process (and
+# any process in a chroot without /proc, or with no free fd) was taken for a secure exec; now only
+# a process with NO readable auxv at all (no landing ran, /proc unreadable) fails closed. The
+# forged-anchor rows stand in for the kernel's AT_SECURE = 1 (tests/gates/platform/
+# linux_auxv_without_proc.sh runs a real setuid exec in a user namespace). CHANGELOG [6.7.21]
+test_group("AT_SECURE from the initial stack decides a secure exec (6.7.21)");
+var sx_sp = _args_sp0;
+var sx_fk = alloc(96);
+memset(sx_fk, 0, 96);
+store64(sx_fk + 24, 23);     # argc 0, argv's NULL, envp's NULL, then AT_SECURE = 1, AT_NULL
+store64(sx_fk + 32, 1);
+_args_sp0 = sx_fk;
+var sx_one = _fdlopen_secure_exec();
+store64(sx_fk + 32, 0);      # AT_SECURE = 0
+var sx_zero = _fdlopen_secure_exec();
+_args_sp0 = sx_sp;
+assert_eq(sx_one, 1, "AT_SECURE 1 in the stack's auxv (uid == euid, gid == egid) is a secure exec");
+assert_eq(sx_zero, 0, "AT_SECURE 0 there is not");
+sys_prctl(4, 0, 0, 0, 0);    # PR_SET_DUMPABLE 0: /proc/self/auxv turns root-owned 0400
+var sx_pfd = sys_open("/proc/self/auxv", 0, 0);
+if (sx_pfd >= 0) { sys_close(sx_pfd); }
+var sx_nd = _fdlopen_secure_exec();
+_args_sp0 = 0;
+var sx_none = _fdlopen_secure_exec();
+_args_sp0 = sx_sp;
+sys_prctl(4, 1, 0, 0, 0);    # dumpable again
+assert_eq(sx_nd, 0, "a non-dumpable process that is no secure exec is not one (it was 1: /proc refused)");
+if (sys_geteuid() != 0) {
+    assert_eq(sx_pfd, 0 - 13, "... while /proc/self/auxv refuses it (EACCES)");
+    assert_eq(sx_none, 1, "no auxv readable at all (no anchor, /proc refused): fail closed, a secure exec");
+} else {
+    assert_skip("root reads a non-dumpable /proc/self/auxv: the EACCES and no-auxv-at-all rows");
+}
 #endif
 #endif
 

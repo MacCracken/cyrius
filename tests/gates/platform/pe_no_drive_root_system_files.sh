@@ -24,8 +24,9 @@
 #   R3 (wine) every lookup in a PE build answers -1 (pwd_getpwnam / pwd_getpwuid / grp_getgrnam /
 #      grp_getgrgid / grp_getgrouplist / shadow_getspnam).
 #   R4 (always) x86 Linux is unchanged: the repro prints root's home from the host's /etc/passwd, 0.
-#   R5 (always) emit-level, the sweep: lib/dynlib.cyr `dynlib_read_auxv` — a PE build carries no
-#      /proc/self/auxv (the x86 Linux build does). It read C:\proc\self\auxv: page size, AT_RANDOM /
+#   R5 (always) emit-level, the sweep: lib/dynlib.cyr `dynlib_read_auxv` (since 6.7.21 lib/syscalls.cyr's
+#      `_auxv_copy`, which `auxv_get` shares) — a PE build carries no /proc/self/auxv (the x86 Linux
+#      build does: its no-landing fallback). It read C:\proc\self\auxv: page size, AT_RANDOM /
 #      AT_SYSINFO_EHDR pointers out of a file another user may plant.
 #   R6 (wine) dynlib_read_auxv answers -1 in a PE build (the open-failed answer; wine's own auxv, 368 B,
 #      before), and -3 for a NULL buffer still.
@@ -51,7 +52,8 @@
 #   MU4 lib/shadow.cyr's base alone -> RED R1 (/etc/shadow); R3 cannot see it (wine's /etc/shadow is
 #       root-only, -1 either way), which is why R1 is emit-level.
 #   MU5 lib/dynlib.cyr's base (no Windows arm in dynlib_read_auxv) -> RED R5 (/proc/self/auxv in the PE
-#       build), R6 (`368 -3`).
+#       build), R6 (`368 -3`). Re-measured 2026-12-14 on its 6.7.21 home: lib/syscalls.cyr `_auxv_copy`
+#       with its Windows arm and guard removed -> RED R5, R6 (`368 -3`), R7 (L"/proc/self/auxv").
 #   MU6 lib/regression.cyr's base (the two parent-side /dev/null opens) -> RED R7 (2 x CreateFileW
 #       L"/dev/null"); MU1 and MU5 are RED in R7 too (L"/etc/passwd" … L"/proc/self/auxv").
 #   MU7 cbt/build.cyr's base run_script -> RED R8 (both verbs: `error: failed to spawn tool: /bin/sh`,

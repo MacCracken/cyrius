@@ -11321,6 +11321,23 @@ startup stores nothing), and a `kernel;` image — and there `args_init()` reads
 `/proc/self/cmdline` and getenv `/proc/self/environ`, as before. macOS and
 agnos read the same stack through a parked register (below); Windows asks `GetCommandLineW`.
 
+**The auxiliary vector comes from the same stack (6.7.21).** The kernel lays the auxv — (tag,
+value) pairs ending in AT_NULL — right above envp's NULL, and `lib/syscalls.cyr` reads it there
+through the same anchor: `auxv_get(tag)` answers one value (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE
+23, AT_HWCAP2 26, ...; 0 for a tag the vector lacks), and `dynlib_read_auxv(buf, max)` copies the
+pairs (whole pairs up to and including AT_NULL, within `max` rounded down to 16 — the `/proc` read
+used to fill `max`, a partial pair included). Before 6.7.21 both read only `/proc/self/auxv`, so in
+a chroot without `/proc`, with no free fd, or in a non-dumpable process (whose `/proc/self/auxv` is
+root-owned 0400) `dynlib_read_auxv` answered -1 and every tag 0. Where no landing ran the reader
+takes `/proc/self/auxv` as before; macOS answers -1 / 0 (no such file), Windows -1 / 0 without
+opening anything (CYRIUS-2026-0056), agnos 0 bytes, and a cx guest reads cxvm's own vector.
+`lib/fdlopen.cyr`'s secure-exec test reads AT_SECURE from that copy — the kernel's own answer for a
+setuid / setgid exec, file capabilities or an LSM transition, the value glibc's
+`__libc_enable_secure` reads — beside its uid / gid checks: a non-dumpable process that is no
+secure exec is no longer taken for one (it was, because its `/proc/self/auxv` read failed), and a
+process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed and takes
+the trusted helper.
+
 `args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
 bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
 and a **negative errno** when the command line cannot be read: -12 when a buffer cannot be
