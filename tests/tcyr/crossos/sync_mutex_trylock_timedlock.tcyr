@@ -1,0 +1,203 @@
+# sync_mutex_trylock_timedlock.tcyr — 6.7.21: lib/sync.cyr's mutex_trylock and mutex_timedlock on
+# every target (issues/2026-12-08-sync-has-no-trylock-or-timed-lock.md).
+#
+# ⛔ WHY. lib/sync.cyr offered mutex_new / mutex_lock / mutex_unlock and nothing else, because
+# Windows' SRWLOCK could not wait with a deadline. So a waiter with a deadline (sandhi's pooled
+# HTTP/2 exchange under its total_ms) had to poll a flag of its own every 1 – 4 ms. Now:
+#   mutex_trylock(m)                1 when it took the lock, 0 when the lock is held
+#   mutex_timedlock(m, deadline_ns) 1 when taken, 0 when the deadline passed first; the deadline is
+#                                   absolute on lib/chrono's monotonic clock_now_ns, and one already
+#                                   past is a trylock
+# Linux parks on the futex, macOS on __ulock and Windows on WaitOnAddress (the SRWLOCK is gone);
+# agnos and cx have one thread, so the cell records the hold and both answer from it at once.
+#
+# THE ROWS
+#   T1  trylock on a free lock answers 1 and the cell reads held (1); on a held lock 0, the cell
+#       untouched; 1 again after unlock; 0 on a lock mutex_lock holds
+#   T2  timedlock on a free lock answers 1 at once
+#   T3  another thread holds the lock for 300 ms: a +50 ms timedlock answers 0, no sooner than its
+#       deadline and before the holder released; the holder's unlock leaves the cell free (0)
+#   T4  the holder releases at 100 ms: a +2 s timedlock answers 1, only after that release and
+#       long before its deadline
+#   T5  a past deadline is a trylock: on a held lock 0 at once and the cell left at 1 (no waiter
+#       announced) — for now - 1, for 0 and for INT64_MIN (compared, never subtracted: a wrapped
+#       subtraction would wait for ever); on a free lock 1
+#   T6  4 threads x 20,000 iterations mixing mutex_lock, trylock (mutex_lock when it fails) and a
+#       20 us timedlock retried until it takes: the shared counter is exact, every thread finishes
+#       and the cell ends free. The 20 us deadline makes timed waiters give up under contention
+#       (68 – 251 give-ups a run, measured on x86_64), beside untimed waiters parked on the same
+#       cell. The one give-up shape no run can force (a waiter that took a wake, then found the
+#       cell barged) is pinned by tests/gates/concurrency/sync_mutex_three_state.sh.
+#   agnos and cx run T1, T2 and T5; T3, T4 and T6 need a second thread (THREADS_CONCURRENT) and are
+#   skipped there by name.
+#
+# MEASURED BEFORE (the 6.7.20 lib): the file does not compile on any target — neither verb exists.
+# CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/thread.cyr"
+include "lib/chrono.cyr"
+
+var _tl_m = 0;
+# The holder's cells: [0] it holds the lock · [1] clock_now_ns just before its unlock · [2] how long
+# it holds, in ms. Top-level `var x[N]` is N 8-byte slots.
+var _tl_h[4];
+var _tl_count = 0;
+
+# Takes the lock, says so, holds it for _tl_h[2] ms, records the time and releases it.
+fn _tl_holder(arg): i64 {
+    mutex_lock(_tl_m);
+    atomic_store(&_tl_h, 1);
+    sleep_ms(load64(&_tl_h + 16));
+    store64(&_tl_h + 8, clock_now_ns());
+    mutex_unlock(_tl_m);
+    return 0;
+}
+
+# Start a holder for `ms` ms and wait (at most 5 s) until it holds the lock: its handle, or 0.
+fn _tl_start_holder(ms): i64 {
+    store64(&_tl_h, 0);
+    store64(&_tl_h + 8, 0);
+    store64(&_tl_h + 16, ms);
+    var t = thread_create(&_tl_holder, 0);
+    if (t == 0) { return 0; }
+    var waited = 0;
+    while (atomic_load(&_tl_h) == 0 && waited < 5000) {
+        sleep_ms(1);
+        waited = waited + 1;
+    }
+    return t;
+}
+
+# T6's worker: i % 3 picks mutex_lock, trylock (mutex_lock when it fails) or a 20 us timedlock
+# retried until it takes the lock.
+fn _tl_mixer(arg): i64 {
+    var i = 0;
+    while (i < 20000) {
+        var k = i % 3;
+        if (k == 0) { mutex_lock(_tl_m); }
+        if (k == 1) {
+            if (mutex_trylock(_tl_m) == 0) { mutex_lock(_tl_m); }
+        }
+        if (k == 2) {
+            while (mutex_timedlock(_tl_m, clock_now_ns() + 20000) == 0) { }
+        }
+        _tl_count = _tl_count + 1;
+        mutex_unlock(_tl_m);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _tl_single_rows(): i64 {
+    var m = mutex_new();
+    assert(m != 0, "mutex_new returned a cell");
+    if (m == 0) { return 0; }
+
+    test_group("T1 mutex_trylock");
+    assert_eq(mutex_trylock(m), 1, "T1 trylock on a free lock takes it (1)");
+    assert_eq(load64(m), 1, "T1 …and the cell reads held, no waiters (1)");
+    assert_eq(mutex_trylock(m), 0, "T1 trylock on a held lock answers 0");
+    assert_eq(load64(m), 1, "T1 …and leaves the cell as it was");
+    assert_eq(mutex_unlock(m), 0, "T1 unlock");
+    assert_eq(load64(m), 0, "T1 …frees the cell (0)");
+    assert_eq(mutex_trylock(m), 1, "T1 trylock after the unlock takes it again");
+    mutex_unlock(m);
+    mutex_lock(m);
+    assert_eq(mutex_trylock(m), 0, "T1 trylock on a lock mutex_lock holds answers 0");
+    mutex_unlock(m);
+
+    test_group("T2 mutex_timedlock on a free lock");
+    var t0 = clock_now_ns();
+    var r = mutex_timedlock(m, t0 + 1000000000);
+    var el = clock_now_ns() - t0;
+    assert_eq(r, 1, "T2 timedlock (+1 s) on a free lock takes it (1)");
+    assert(el < 100000000, "T2 …at once (under 100 ms)");
+    assert_eq(load64(m), 1, "T2 …and the cell reads held (1)");
+    mutex_unlock(m);
+
+    test_group("T5 a past deadline is a trylock");
+    mutex_lock(m);
+    t0 = clock_now_ns();
+    assert_eq(mutex_timedlock(m, t0 - 1), 0, "T5 now - 1 on a held lock answers 0");
+    assert_eq(mutex_timedlock(m, 0), 0, "T5 deadline 0 on a held lock answers 0");
+    assert_eq(mutex_timedlock(m, 0x8000000000000000), 0,
+      "T5 deadline INT64_MIN on a held lock answers 0 (compared, never wrapped into a long wait)");
+    el = clock_now_ns() - t0;
+    assert(el < 50000000, "T5 …all three at once (under 50 ms)");
+    assert_eq(load64(m), 1, "T5 …and the cell left at 1: a trylock announces no waiter");
+    mutex_unlock(m);
+    assert_eq(mutex_timedlock(m, t0 - 1), 1, "T5 a past deadline on a free lock takes it (1)");
+    mutex_unlock(m);
+    assert_eq(load64(m), 0, "T5 the cell is free at the end (0)");
+    return 0;
+}
+
+fn _tl_thread_rows(): i64 {
+    _tl_m = mutex_new();
+    assert(_tl_m != 0, "mutex_new returned a cell for the thread rows");
+    if (_tl_m == 0) { return 0; }
+
+    test_group("T3 timedlock against a 300 ms holder, +50 ms deadline");
+    var t = _tl_start_holder(300);
+    assert(t != 0, "T3 the holder thread started");
+    if (t == 0) { return 0; }
+    assert_eq(atomic_load(&_tl_h), 1, "T3 the holder holds the lock");
+    var t0 = clock_now_ns();
+    var r = mutex_timedlock(_tl_m, t0 + 50000000);
+    var t1 = clock_now_ns();
+    var rel = load64(&_tl_h + 8);
+    assert_eq(r, 0, "T3 timedlock answers 0: the deadline passed first");
+    assert(t1 - t0 >= 50000000, "T3 …no sooner than its 50 ms deadline");
+    assert(t1 - t0 < 300000000, "T3 …and well before the holder's 300 ms were up");
+    assert(rel == 0 || t1 < rel, "T3 …it returned while the holder still held the lock");
+    if (r == 1) { mutex_unlock(_tl_m); }
+    assert_eq(thread_join(t), 0, "T3 the holder finished");
+    assert_eq(load64(_tl_m), 0, "T3 the holder's unlock leaves the cell free (0), the waiter's 2 cleared");
+
+    test_group("T4 timedlock against a 100 ms holder, +2 s deadline");
+    t = _tl_start_holder(100);
+    assert(t != 0, "T4 the holder thread started");
+    if (t == 0) { return 0; }
+    t0 = clock_now_ns();
+    r = mutex_timedlock(_tl_m, t0 + 2000000000);
+    t1 = clock_now_ns();
+    rel = load64(&_tl_h + 8);
+    assert_eq(r, 1, "T4 timedlock answers 1: the holder released before the deadline");
+    assert(rel != 0 && t1 >= rel, "T4 …it took the lock only after the holder released it");
+    assert(t1 - t0 < 1000000000, "T4 …near the 100 ms release, long before the 2 s deadline");
+    if (r == 1) { mutex_unlock(_tl_m); }
+    assert_eq(thread_join(t), 0, "T4 the holder finished");
+    assert_eq(load64(_tl_m), 0, "T4 the cell is free at the end (0)");
+
+    test_group("T6 4 threads x 20000: lock, trylock and timedlock mixed");
+    _tl_count = 0;
+    var w1 = thread_create(&_tl_mixer, 0);
+    var w2 = thread_create(&_tl_mixer, 0);
+    var w3 = thread_create(&_tl_mixer, 0);
+    var w4 = thread_create(&_tl_mixer, 0);
+    assert(w1 != 0 && w2 != 0 && w3 != 0 && w4 != 0, "T6 four workers spawned");
+    # COMPLETION is the stranded-waiter assertion: a lost wakeup hangs a join and the harness's
+    # timeout fails the file.
+    assert_eq(thread_join(w1), 0, "T6 worker 1 finished (no stranded waiter)");
+    assert_eq(thread_join(w2), 0, "T6 worker 2 finished");
+    assert_eq(thread_join(w3), 0, "T6 worker 3 finished");
+    assert_eq(thread_join(w4), 0, "T6 worker 4 finished");
+    assert_eq(_tl_count, 80000, "T6 4 x 20000 increments, none lost: every verb excluded");
+    assert_eq(load64(_tl_m), 0, "T6 the cell is free at the end (0), not stuck at 2");
+    return 0;
+}
+
+alloc_init();
+_tl_single_rows();
+if (THREADS_CONCURRENT == 1) {
+    _tl_thread_rows();
+}
+if (THREADS_CONCURRENT == 0) {
+    println("  skip: T3, T4, T6 — thread_create starts no second thread on this target");
+}
+
+var r = assert_summary();

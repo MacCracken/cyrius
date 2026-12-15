@@ -29,8 +29,10 @@
 #             - `var X = syscall(...);` where every later use of X in that fn is `X & 0xFFFFFFFF`
 #               or `_net_wsa_rc(X`.
 #           Anything else (`return syscall(0xF033, ...)`, `if (syscall(...) == 0)`) is RED.
-#   axis 3  lib/async_win.cyr: every `var X = callptr(...)` (the ConnectEx / AcceptEx BOOLs) is
-#           used only as `X & 0xFFFFFFFF`.
+#   axis 3  lib/async_win.cyr and (6.7.21) lib/net.cyr: every `callptr(...)` result (the
+#           ConnectEx / AcceptEx BOOLs; ws2_32's sendto, an `int`, which no reroute takes) is masked
+#           in place (`callptr(...) & 0xFFFFFFFF`) or is `var X = callptr(...);` with X used only as
+#           `X & 0xFFFFFFFF`. A callptr returns rax as the callee left it, so only eax is defined.
 #   axis 4  each never-zero error helper (_sw_wsa_err, _net_wsa_err, _tn_win_sockerr and, 6.6.17,
 #           lib/async_win.cyr's _asw_wsa_err) masks and maps an error of 0 to -1, so a failure can
 #           never read as success.
@@ -56,7 +58,7 @@
 #           runs the changed path on Windows and pins the real codes.
 #   self    the scanner is run on a CLEAN fixture (must pass) and on one mutant per rule (each
 #           must fail) before it scans lib/, so a scanner that went blind cannot read GREEN.
-#   floors  >= 7 WSAGetLastError sites, >= 25 int-reroute sites, >= 2 callptr sites, >= 3 files,
+#   floors  >= 7 WSAGetLastError sites, >= 25 int-reroute sites, >= 3 callptr sites, >= 3 files,
 #           >= 6 async_win kernel32 BOOL sites, >= 8 in process_win.cyr + syscalls_windows.cyr.
 #
 # MUTATION LEDGER — built and run 2026-10-04 (lane net, bite net-3; x86_64 Linux), each mutant
@@ -82,6 +84,10 @@
 #     raw, ProcessPrng)
 #   (6.6.20, review) the 7fc4f513 lib/async_win.cyr (both GetExitCodeProcess results discarded)
 #                                                                       axis 5 FAIL: 2 rows
+#   (6.7.21, lane netsync) lib/net.cyr's _net_os_sendto without the `& 0xFFFFFFFF` on its callptr
+#                                                                       axis 3 FAIL: 2 rows (the
+#     SOCKET_ERROR test and the count returned); before 6.7.21 axis 3 read async_win.cyr only, so
+#     a new ws2_32 callptr in lib/net.cyr was not scanned at all
 # No compiler and no wine: the gate cds to its ROOT and passes from any cwd.
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.6.16]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: pe_wsa_lasterr_masked: cannot resolve ROOT"; exit 1; }
@@ -224,10 +230,19 @@ scan() {
             }
             s = substr(s, st + 8)
         }
-        # axis 3: callptr BOOLs in async_win.cyr
-        if (FILENAME ~ /async_win\.cyr$/ && line ~ /var[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*callptr\(/) {
-            vn = line; sub(/^.*var[ \t]+/, "", vn); sub(/[ \t]*=.*$/, "", vn)
-            nv++; VN[nv] = vn; VA[nv] = "axis3"; VW[nv] = "callptr (a BOOL)"; nc++
+        # axis 3: callptr results in async_win.cyr (BOOLs) and net.cyr (the ws2_32 sendto int)
+        if (FILENAME ~ /(async_win|net)\.cyr$/ && match(line, /callptr\(/)) {
+            st = RSTART; cp = closeparen(line, st + 7); pre = substr(line, 1, st - 1); nc++
+            if (cp == 0) { bad("axis3", "callptr(...) spans lines — the scanner cannot verify it") }
+            else {
+                post = substr(line, cp + 1)
+                if (masked(post)) { }                                                        # masked in place
+                else if (pre ~ /(^|[{;])[ \t]*var[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*$/ && post ~ /^[ \t]*;/) {
+                    vn = pre; sub(/^.*var[ \t]+/, "", vn); sub(/[ \t]*=.*$/, "", vn)
+                    nv++; VN[nv] = vn; VA[nv] = "axis3"; VW[nv] = "callptr"
+                }
+                else bad("axis3", "callptr result tested or returned unmasked — only eax is defined")
+            }
         }
     }
     END {
@@ -337,6 +352,28 @@ mutant_in process_win.cyr 's/if ((pr \& 0xFFFFFFFF) == 0)/if (pr == 0)/'        
 mutant_in process_win.cyr 's/return syscall(61469, h, 137) \& 0xFFFFFFFF;/return syscall(61469, h, 137);/' "TerminateProcess BOOL returned raw"
 mutant_in syscalls_windows.cyr 's/if ((syscall(0xF01A, buf, len) \& 0xFFFFFFFF) != 0)/if (syscall(0xF01A, buf, len) != 0)/' "ProcessPrng BOOL unmasked"
 
+# (6.7.21) axis 3 over net.cyr: ws2_32's sendto through callptr (an `int`), masked in place — the
+# clean fixture passes and counts its site; dropping the mask, or returning the callptr raw, fails.
+cat > "$D/fx/net.cyr" <<'EOF'
+fn st(f, s): i64 {
+    var n = callptr(f, s, 0, 0, 0, 0, 16) & 0xFFFFFFFF;   # an int: only eax is defined
+    if (n == 0xFFFFFFFF) { return 0 - 1; }
+    return n;
+}
+EOF
+out=$(scan "$D/fx/net.cyr")
+if printf '%s\n' "$out" | grep -q '^BAD'; then bad "self: the clean net.cyr fixture is flagged: $(printf '%s' "$out" | grep '^BAD' | head -3 | tr '\n' ' ')"
+elif ! printf '%s\n' "$out" | grep -q '^COUNT 0 0 1 0 0 0$'; then bad "self: the clean net.cyr counts read '$(printf '%s' "$out" | tail -1)', want 'COUNT 0 0 1 0 0 0'"
+else ok; fi
+mutant_net() {  # $1 = sed expression, $2 = label
+    sed "$1" "$D/fx/net.cyr" > "$D/fx/m/net.cyr"
+    if cmp -s "$D/fx/net.cyr" "$D/fx/m/net.cyr"; then bad "self: mutant '$2' did not apply"; return; fi
+    if scan "$D/fx/m/net.cyr" | grep -q "^BAD axis3 "; then ok
+    else bad "self: mutant '$2' is not caught on axis3"; fi
+}
+mutant_net 's/ \& 0xFFFFFFFF;   # an int/;   # an int/'                                   "net.cyr callptr int unmasked"
+mutant_net 's/^    var n = callptr(\(.*\)) \& 0xFFFFFFFF;.*$/    return callptr(\1);/'           "net.cyr callptr int returned raw"
+
 # ── the tree ───────────────────────────────────────────────────────────────────────────────────
 FILES=$(find lib -name '*.cyr' | LC_ALL=C sort)
 [ -n "$FILES" ] || { echo "FAIL: pe_wsa_lasterr_masked: no lib/**/*.cyr found"; exit 1; }
@@ -352,7 +389,7 @@ nw=${2:-0}; ni=${3:-0}; nc=${4:-0}; nh=${5:-0}; nb=${6:-0}; nbo=${7:-0}
 nfiles=$(grep -l -e '0xF024' -e '61476' $FILES 2>/dev/null | wc -l)
 [ "$nw" -ge 7 ]  && ok || bad "floor: $nw WSAGetLastError sites in lib/ (want >= 7) — the scan went blind or a site moved"
 [ "$ni" -ge 25 ] && ok || bad "floor: $ni int-reroute sites in lib/ (want >= 25)"
-[ "$nc" -ge 2 ]  && ok || bad "floor: $nc async_win callptr sites (want >= 2: ConnectEx, AcceptEx)"
+[ "$nc" -ge 3 ]  && ok || bad "floor: $nc callptr sites in async_win.cyr + net.cyr (want >= 3: ConnectEx, AcceptEx, sendto)"
 [ "$nh" -eq 4 ]  && ok || bad "axis 4: $nh of the 4 never-zero helpers (_sw_wsa_err, _net_wsa_err, _tn_win_sockerr, _asw_wsa_err) found and correct"
 [ "$nfiles" -ge 3 ] && ok || bad "floor: $nfiles files carry WSAGetLastError (want >= 3)"
 [ "$nb" -ge 6 ]  && ok || bad "floor: $nb async_win kernel32 BOOL sites (want >= 6: two SetWaitableTimer, three RegisterWait, CreateProcessW)"
@@ -362,5 +399,5 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL: pe_wsa_lasterr_masked: $fail failed, $pass passed"
     exit 1
 fi
-echo "PASS: pe_wsa_lasterr_masked ($pass checks; $nw WSAGetLastError sites, $ni int-reroute sites, $nc callptr BOOLs, $nh helpers, $nb + $nbo kernel32 BOOLs)"
+echo "PASS: pe_wsa_lasterr_masked ($pass checks; $nw WSAGetLastError sites, $ni int-reroute sites, $nc callptr sites, $nh helpers, $nb + $nbo kernel32 BOOLs)"
 exit 0

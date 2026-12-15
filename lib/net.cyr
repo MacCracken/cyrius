@@ -90,6 +90,7 @@ enum IpOpt {
 }
 const _NET_EINPROGRESS = 36;
 const _NET_SO_REUSE = 0x0004;        # sock_reuse's option: SO_REUSEADDR
+const _NET_EMSGSIZE = 40;            # Darwin EMSGSIZE: a datagram the socket cannot carry
 #else
 #ifdef CYRIUS_TARGET_WIN
 # 6.6.11: Winsock (winsock2.h / ws2ipdef.h). The option values are the BSD ones, and the
@@ -113,6 +114,7 @@ enum IpOpt {
     IP_DROP_MEMBERSHIP = 13;
 }
 const _NET_EINPROGRESS = 10035;      # WSAEWOULDBLOCK: a non-blocking connect is under way
+const _NET_EMSGSIZE = 10040;         # WSAEMSGSIZE: a datagram the socket cannot carry
 # ⛔ sock_reuse's option on Windows is SO_EXCLUSIVEADDRUSE (~SO_REUSEADDR), NOT SO_REUSEADDR.
 # Windows' SO_REUSEADDR lets ANOTHER socket bind a port this server is using and take its
 # traffic; Linux's only lets a restarted server rebind past TIME_WAIT. EXCLUSIVEADDRUSE is the
@@ -138,6 +140,7 @@ enum IpOpt {
 }
 const _NET_EINPROGRESS = 115;
 const _NET_SO_REUSE = 2;             # sock_reuse's option: SO_REUSEADDR
+const _NET_EMSGSIZE = 90;            # Linux EMSGSIZE: a datagram the socket cannot carry
 #endif
 #endif
 
@@ -313,6 +316,20 @@ fn _net_wsa_nbio(fd, on): i64 {
     if (syscall(0xF049, fd, 0x8004667E, &v) != 0) { return _net_wsa_err(); }   # FIONBIO
     return 0;
 }
+
+# ws2_32!sendto, resolved once (0 when it cannot be found). No PE reroute takes it, so it is found
+# through GetModuleHandleA / GetProcAddress (0xF013 / 0xF014) and called with callptr —
+# lib/process_win.cyr's `_win_sysdir` shape. ws2_32.dll is already loaded: the caller's
+# _net_wsa_init imports it (the WSAStartup reroute). Two threads racing the first call store the
+# same pointer. CHANGELOG [6.7.21]
+var _net_sendto_p = 0;
+fn _net_wsa_sendto_fn(): i64 {
+    if (_net_sendto_p != 0) { return _net_sendto_p; }
+    var ws = syscall(0xF013, "ws2_32.dll");                    # GetModuleHandleA
+    if (ws == 0) { return 0; }
+    _net_sendto_p = syscall(0xF014, ws, "sendto");             # GetProcAddress
+    return _net_sendto_p;
+}
 #endif
 
 # Send up to `len` bytes on socket `fd`: the count, or -errno.
@@ -337,6 +354,49 @@ fn _net_os_send(fd, buf, len): i64 {
     # sent), so sock_send_all of a buffer over 2 GiB - 1 failed on macOS; a short count is legal
     # and every caller takes one, as on Windows above. CHANGELOG [6.7.19]
     return _fd_write_nosigpipe(fd, buf, _io_rw_chunk(len));   # never SIGPIPE on a socket (CYRIUS-2026-0025)
+    #endif
+}
+
+# Send ONE datagram of `len` bytes from `buf` to the address `sa` (`salen` bytes: a sockaddr_in or
+# a sockaddr_in6): the bytes sent, or -errno.
+# A datagram is never split, so there is no per-request chunk here (_io_rw_chunk /
+# _win_send_chunk would cut it in two). Instead a `len` over INT_MAX — a negative one included,
+# a size_t that large — answers -EMSGSIZE with nothing sent, on every target: Linux would clamp
+# it to INT_MAX, Darwin refuses it -EINVAL and Windows' `int len` would wrap.
+# A stream socket never raises SIGPIPE here: MSG_NOSIGNAL on Linux, SO_NOSIGPIPE on macOS, as
+# _fd_write_nosigpipe (CYRIUS-2026-0025). Windows: ws2_32's sendto (the raw sys_sendto there
+# declines with -38). agnos has no BSD datagram socket (udp_socket is Err(1) there): -38.
+# cx: cxvm serves no sendto, so -38 too. CHANGELOG [6.7.21]
+fn _net_os_sendto(fd, buf, len, sa, salen): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (len < 0 || len > 0x7FFFFFFF) { return 0 - _NET_EMSGSIZE; }
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
+    var up = _net_wsa_init();
+    if (up < 0) { return up; }
+    var f = _net_wsa_sendto_fn();
+    if (f == 0) { return 0 - 38; }
+    var n = callptr(f, fd, buf, len, 0, sa, salen) & 0xFFFFFFFF;   # an int: only eax is defined
+    if (n == 0xFFFFFFFF) { return _net_wsa_io_err(); }              # SOCKET_ERROR
+    return n;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var flags = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    flags = 0x4000;                                    # MSG_NOSIGNAL: EPIPE, never SIGPIPE
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    var one[8];
+    store64(&one, 1);
+    var r = sys_setsockopt(fd, 0xFFFF, 0x1022, &one, 4);    # SOL_SOCKET, SO_NOSIGPIPE
+    if (r == 0 - 22) { return 0 - 32; }              # EINVAL: shut down both ways -> EPIPE, unsent
+    if (r < 0) { return r; }                         # EBADF, ENOTSOCK: sendto would answer the same
+    #endif
+    return sys_sendto(fd, buf, len, flags, sa, salen);
+    #endif
     #endif
 }
 
@@ -483,6 +543,21 @@ fn _net_os_setopt(fd, level, name, val, vallen): i64 {
     #endif
 }
 
+# getsockopt(fd, level, name, val, lenp): 0 or -errno. `lenp` points to the value's byte length
+# (an int: the low 4 bytes of an 8-byte word), which the OS rewrites with the length it stored.
+# Windows: ws2_32 getsockopt (the 0xF026 reroute, as _net_win_connect_nb's SO_ERROR read). POSIX:
+# getsockopt(2), syscall 55 — renumbered on Mach-O and aarch64 Linux by ESYSXLAT, as
+# net_connect_sa_nb's. CHANGELOG [6.7.21]
+fn _net_os_getopt(fd, level, name, val, lenp): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
+    return _net_wsa_rc(syscall(0xF026, fd, level, name, val, lenp));
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return syscall(55, fd, level, name, val, lenp);
+    #endif
+}
+
 # setsockopt with a 4-byte int value `v`, held on the stack (setsockopt copies it in): 0 or
 # -errno. The one body for the int options sock_reuse, sock_reuseport, sock_set_nodelay and the
 # multicast TTL / loop / interface setters each open-coded. CHANGELOG [6.7.18]
@@ -520,7 +595,7 @@ fn _net_set_timeo(fd, opt, secs, usecs): i64 {
     #ifdef CYRIUS_TARGET_WIN
     # Windows takes a DWORD of MILLISECONDS, not a timeval. 0 still means "never time out", so a
     # sub-millisecond remainder rounds UP: 500 us must not become 0 = block forever.
-    if (secs < 0 || usecs < 0) { return 0 - 22; }              # EINVAL, as Linux says for a bad timeval
+    if (secs < 0 || usecs < 0) { return 0 - 22; }              # EINVAL: a DWORD holds neither
     var ms = secs * 1000 + (usecs + 999) / 1000;
     if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
     var dw[8];
@@ -544,6 +619,77 @@ fn _net_set_timeo(fd, opt, secs, usecs): i64 {
     #endif
     return _net_os_setopt(fd, SOL_SOCKET, opt, tv, 16);
     #endif
+}
+
+# Read SO_RCVTIMEO / SO_SNDTIMEO (`opt`) back: the timeout in milliseconds, 0 for none, or -errno.
+# Windows stores a DWORD of milliseconds; POSIX a timeval, whose microseconds round UP to a whole
+# millisecond so a set sub-millisecond timeout never reads as 0 ("none"). Linux keeps the timeout
+# in jiffies, so a value reads back rounded up to the tick (500 us is {0, 1000} at HZ 1000).
+# A success that stored fewer bytes than the value's size is no reading: -EINVAL, never 0 ("none").
+# qemu-user (11.1) answers SO_RCVTIMEO / SO_SNDTIMEO so — 0 with a stored length of 0 and nothing
+# written — while the same aarch64 binary reads the timeout on hardware. CHANGELOG [6.7.21]
+fn _net_get_timeo(fd, opt): i64 {
+    var v[16];
+    var vlen[8];
+    memset(&v, 0, 16);
+    #ifdef CYRIUS_TARGET_WIN
+    store64(&vlen, 4);
+    var rw = _net_os_getopt(fd, SOL_SOCKET, opt, &v, &vlen);
+    if (rw < 0) { return rw; }
+    if ((load64(&vlen) & 0xFFFFFFFF) < 4) { return 0 - 10022; }   # WSAEINVAL: nothing stored
+    return load32(&v) & 0xFFFFFFFF;                            # a DWORD of milliseconds
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    store64(&vlen, 16);
+    var r = _net_os_getopt(fd, SOL_SOCKET, opt, &v, &vlen);
+    if (r < 0) { return r; }
+    if ((load64(&vlen) & 0xFFFFFFFF) < 16) { return 0 - 22; }     # EINVAL: no timeval stored
+    var secs = load64(&v);
+    #ifdef CYRIUS_TARGET_MACOS
+    var usecs = load32(&v + 8) & 0xFFFFFFFF;                   # Darwin's tv_usec is an i32
+    #else
+    var usecs = load64(&v + 8);
+    #endif
+    return secs * 1000 + (usecs + 999) / 1000;
+    #endif
+}
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+# agnos: 0 when `fd` is a tagged socket fd, else Linux's answer for it — -EBADF (9) for a negative
+# fd, -ENOTSOCK (88) for any other (sock_bind's refusal). CHANGELOG [6.7.21]
+fn _net_agnos_sock_err(fd): i64 {
+    if (_agnos_is_sock_fd(fd) == 1) { return 0; }
+    if (fd < 0) { return 0 - 9; }
+    return 0 - 88;
+}
+
+# agnos: the deadline in force for tagged socket `fd` from the syscall peer's table `tbl`
+# (_agnos_sock_rcvto_us / _agnos_sock_sndto_us), in milliseconds rounded up — the peer's 30 s
+# default when none was set, never 0 — or _net_agnos_sock_err's refusal. No kernel call.
+# The peer's value is always >= 1 us, so `(t - 1) / 1000 + 1` rounds up with no sum past
+# INT64_MAX: `(t + 999) / 1000` wrapped to a negative "errno" for a timeout set within 999 us of
+# INT64_MAX (the 6.7.21 netsync review). CHANGELOG [6.7.21]
+fn _net_agnos_get_tmo(tbl, fd): i64 {
+    var e = _net_agnos_sock_err(fd);
+    if (e < 0) { return e; }
+    return (_agnos_sock_tmo(tbl, fd) - 1) / 1000 + 1;
+}
+
+# agnos: record a `secs`.`usecs` deadline for tagged socket `fd` in the syscall peer's table `tbl`
+# (0 / 0: back to the peer's 30 s default): 0, _net_agnos_sock_err's refusal for an fd that is no
+# socket, or -EINVAL (22) when `secs` or `usecs` is negative — either one, as the Windows arm
+# (_net_set_timeo) refuses: a mixed-sign pair (1, -1) must not net to a positive timeout — or
+# when secs.usecs is more microseconds than an i64 holds (~292,000 years; the product is never
+# formed, so it cannot wrap to a negative the peer refuses -1, or to a positive it would keep).
+# ⛔ 6.7.21 — WHY. Both failures were the peer's -1 (EPERM), where every other agnos net arm and
+# Linux answer -EBADF / -ENOTSOCK for the fd. CHANGELOG [6.7.21]
+fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {
+    var e = _net_agnos_sock_err(fd);
+    if (e < 0) { return e; }
+    if (secs < 0 || usecs < 0) { return 0 - 22; }
+    if (secs > (0x7FFFFFFFFFFFFFFF - usecs) / 1000000) { return 0 - 22; }
+    return _agnos_sock_set_tmo(tbl, fd, secs * 1000000 + usecs);
 }
 #endif
 
@@ -611,7 +757,7 @@ fn sock_set_recv_timeout(fd, secs, usecs): i64 {
     # like SO_RCVTIMEO. ⚠ secs = usecs = 0 restores the peer's 30 s default rather
     # than meaning "never" as on Linux — an agnos socket read is always bounded.
     # (This was a no-op that ignored `secs` until v6.6.7.) CHANGELOG [6.6.7]
-    return _agnos_sock_set_tmo(&_agnos_sock_rcvto_us, fd, secs * 1000000 + usecs);
+    return _net_agnos_set_tmo(&_agnos_sock_rcvto_us, fd, secs, usecs);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     # A timeval on POSIX, a DWORD of milliseconds on Windows — _net_set_timeo owns the layouts.
@@ -634,10 +780,37 @@ fn sock_set_send_timeout(fd, secs, usecs): i64 {
     # (agnos 1.57.13) each call is also handed the window left as its ceiling (6.7.11).
     # secs = usecs = 0 restores the 30 s default. (This comment used to claim a "poll path"
     # that did not exist and the call ignored `secs`, until v6.6.7.) CHANGELOG [6.6.7]
-    return _agnos_sock_set_tmo(&_agnos_sock_sndto_us, fd, secs * 1000000 + usecs);
+    return _net_agnos_set_tmo(&_agnos_sock_sndto_us, fd, secs, usecs);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return _net_set_timeo(fd, SO_SNDTIMEO, secs, usecs);
+    #endif
+}
+
+# The receive timeout (SO_RCVTIMEO) socket `fd` has, in milliseconds: 0 when none is set (a
+# blocking read waits for ever), or a negative errno (an fd that is not a socket: -ENOTSOCK). A
+# timeout set with sock_set_recv_timeout reads back rounded UP to a whole millisecond — never 0 for
+# a set sub-millisecond one — and on Linux up to the kernel's tick (1 ms at HZ 1000, 4 ms at 250).
+# agnos: the deadline the syscall peer enforces, so 30,000 (its default) when none was set, never 0
+# — an agnos socket read is always bounded. CHANGELOG [6.7.21]
+fn sock_get_recv_timeout(fd): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _net_agnos_get_tmo(&_agnos_sock_rcvto_us, fd);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return _net_get_timeo(fd, SO_RCVTIMEO);
+    #endif
+}
+
+# The send timeout (SO_SNDTIMEO) socket `fd` has, in milliseconds: 0 when none is set, or a
+# negative errno — sock_get_recv_timeout's contract, for the send side (agnos: 30,000 when none
+# was set). CHANGELOG [6.7.21]
+fn sock_get_send_timeout(fd): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _net_agnos_get_tmo(&_agnos_sock_sndto_us, fd);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return _net_get_timeo(fd, SO_SNDTIMEO);
     #endif
 }
 
@@ -826,6 +999,30 @@ fn sock_send_all(fd, buf, len): i64 {
         off += n;
     }
     return len;
+}
+
+# Send ONE datagram: `len` bytes from `buf` to the IPv4 `addr` (packed, network byte order — the
+# sock_connect form) and host-order `port`, on socket `fd`, which needs no connect (a udp_socket
+# that was never bound is given an ephemeral port by its first send). Returns the bytes sent —
+# all of `len`: a datagram is never split — or -errno: -EMSGSIZE for a datagram the socket cannot
+# carry, a `len` over INT_MAX (or negative) included, with nothing sent; -EAGAIN when a
+# non-blocking socket would block or SO_SNDTIMEO expires; -38 on agnos and cx. No Result box (as
+# sock_send_all) and the sockaddr is on the stack, so nothing is allocated.
+# ⛔ WHY: lib/net sent only on a connected socket. An mDNS one-shot query (RFC 6762 §5.1: one
+# unconnected socket sends to 224.0.0.251:5353 and reads the unicast answer, which comes from the
+# responder's own address) reached for the raw sys_sendto and the private _net_sa4_fill, and on
+# Windows, where sys_sendto declines with -38, could not send it at all
+# (issues/2026-12-08-net-has-no-public-sendto.md). CHANGELOG [6.7.21]
+fn sock_sendto(fd, buf, len, addr, port): i64 {
+    var sa[16];   # 16-byte sockaddr_in
+    return _net_os_sendto(fd, buf, len, _net_sa4_fill(&sa, addr, port), 16);
+}
+
+# sock_sendto's IPv6 twin, on an AF_INET6 socket: `addr16` points to the 16-byte address (network
+# byte order), `port` is host-order. The same answers. CHANGELOG [6.7.21]
+fn sock_sendto6(fd, buf, len, addr16, port): i64 {
+    var sa[28];   # 28-byte sockaddr_in6
+    return _net_os_sendto(fd, buf, len, _net_sa6_fill(&sa, addr16, port), 28);
 }
 
 # Receive data from socket. Returns Result(bytes_read).

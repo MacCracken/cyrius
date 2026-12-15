@@ -37,8 +37,9 @@
 # sync (sync arrives transitively via alloc/atomic/patra) got 3 `duplicate fn`
 # warnings — and if the two impls ever drifted, link order silently picked the
 # winner. Delegating here makes sync the single owner: sync's own #ifdef routing
-# selects the backend (Linux futex / Windows SRWLOCK / macOS __ulock lock / agnos
-# no-op) and include-once dedup collapses the both-included case to one definition.
+# selects the backend (Linux futex / Windows WaitOnAddress (6.7.21; an SRWLOCK before) /
+# macOS __ulock lock / agnos and cx one-thread cell) and include-once dedup collapses the
+# both-included case to one definition.
 # The channel code below (and in thread_win/thread_agnos) uses these symbols;
 # sync.cyr includes its own definers (6.6.9); so does this file — the syscall peer, alloc and
 # mmap.cyr were a Requires line for the caller, and a bare include was a hard error.
@@ -61,8 +62,9 @@ include "lib/thread_win.cyr"
 # cooperative-iron single-core model — true threads wait on the 1.46.x
 # kstacks), so route to a single-threaded SERIAL fallback, exactly as the
 # Windows path routes to thread_win.cyr. thread_agnos.cyr runs thread bodies
-# inline and makes mutexes no-ops — correct (if unparallelized) for the
-# spawn-workers-then-join throughput model sigil's crypto batch uses.
+# inline, and lib/sync.cyr's agnos arm gives it a mutex that never waits, its
+# cell recording the hold (CHANGELOG [6.7.21]) — correct (if unparallelized)
+# for the spawn-workers-then-join throughput model sigil's crypto batch uses.
 #ifdef CYRIUS_TARGET_AGNOS
 include "lib/thread_agnos.cyr"
 #endif
@@ -80,7 +82,8 @@ include "lib/thread_agnos.cyr"
 #
 # cx (6.6.11): no peer file. cx compiles the body below with THREADS_CONCURRENT = 0 and
 # thread_create / thread_create_detached returning 0 (failure) — cxvm has one guest thread and
-# no clone; mutex_* come from sync.cyr's cx no-op arm; gettid() is 1; the channel ring works
+# no clone; mutex_* come from sync.cyr's cx arm (it never waits; its cell records the hold,
+# CHANGELOG [6.7.21]); gettid() is 1; the channel ring works
 # single-threaded. _CX_NO_FUTEX: no SYS_FUTEX is ever issued on cx — cxvm hands an unknown
 # syscall to the HOST kernel with guest offsets for pointers, and a Darwin host kills the VM
 # with SIGSYS for it (measured on ecb and ach). A blocking chan_send/chan_recv that would wait

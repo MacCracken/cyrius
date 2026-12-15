@@ -64,13 +64,15 @@ fn _cm_worker(arg): i64 {
 # parked on, so it enters and leaves the kernel and changes nothing:
 #   Linux  — FUTEX_WAKE, the exact syscall unlock's slow path issues          → 0 woken
 #   macOS  — __ulock_wake, the same for lib/sync_macos.cyr                     → -ENOENT (-2)
-#   Windows — the lock is kernel32's SRWLOCK, so no cyrius-owned slow path exists. The
-#             reference is a zero-timeout WaitForSingleObject on the current-process
-#             pseudo-handle (NtWaitForSingleObject): a running process is never signaled,
-#             so it returns WAIT_TIMEOUT (0x102). Sleep(0) measured cheaper on cass (254 vs
-#             367 ns) but it YIELDS to any ready thread, so on a busy box it would time the
-#             scheduler and loosen the bound — and a Sleep(0) mutant is caught anyway
-#             (see the measurements in main).
+#   Windows — a zero-timeout WaitForSingleObject on the current-process pseudo-handle
+#             (NtWaitForSingleObject): a running process is never signaled, so it returns
+#             WAIT_TIMEOUT (0x102). Sleep(0) measured cheaper on cass (254 vs 367 ns) but it
+#             YIELDS to any ready thread, so on a busy box it would time the scheduler and
+#             loosen the bound — and a Sleep(0) mutant is caught anyway (see the measurements
+#             in main). Since 6.7.21 the Windows lock is the same 3-state cell, its slow path
+#             kernelbase's WakeByAddressSingle (lib/sync_windows.cyr; an SRWLOCK before). That
+#             call is NOT the reference: with nobody parked it stays in user mode — measured
+#             34 ns on cass against WaitForSingleObject's 451 — so it would collapse the bound.
 # Any other target has no arm and fails the precondition assertion closed.
 fn _cm_ref_syscall(cell): i64 {
     #ifdef CYRIUS_TARGET_LINUX

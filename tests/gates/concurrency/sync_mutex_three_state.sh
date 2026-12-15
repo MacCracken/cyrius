@@ -76,9 +76,28 @@ check "waits on the literal 2" 1 \
 check "no load()/re-read in the FUTEX_WAIT argument" 0 \
     "$(printf '%s\n' "$BODY" | grep -c 'FUTEX_WAIT | FUTEX_PRIVATE_FLAG, load' || true)"
 
-echo "axis 4 — the other backends are untouched (this is the Linux branch only):"
-check "sync_macos.cyr not modified by the 3-state change" 1 \
-    "$([ -f lib/sync_macos.cyr ] && echo 1 || echo 0)"
+# 6.7.21 — the macOS arm (v6.5.44) and the Windows arm (6.7.21: it was an SRWLOCK, which cannot
+# wait with a deadline) are the same three-state lock, so the axes that cannot be seen at runtime
+# hold on each of them too. This axis read "the other backends are untouched" and checked only that
+# lib/sync_macos.cyr existed. CHANGELOG [6.7.21]
+MAC=$(cat lib/sync_macos.cyr)
+WIN=$(cat lib/sync_windows.cyr)
+echo "axis 4 — the macOS and Windows arms are the same three-state lock:"
+for arm in MAC WIN; do
+    eval "A=\$$arm"
+    check "$arm: lock announces waiters by taking the cell to 2" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'atomic_cas(m, 0, 2)' || true)"
+    check "$arm: a woken waiter UPGRADES a held cell 1->2 before re-parking" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'atomic_cas(m, 1, 2)' || true)"
+    check "$arm: unlock returns early on a successful 1->0" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'if (atomic_cas(m, 1, 0) == 1) { return 0; }' || true)"
+done
+check "MAC: parks on the literal 2 (__ulock_wait)" 1 \
+    "$(printf '%s\n' "$MAC" | grep -c 'sys_ulock_wait(1, m, 2, ' || true)"
+check "WIN: parks on the literal 2 (WaitOnAddress's compare value)" 1 \
+    "$(printf '%s\n' "$WIN" | grep -c 'store64(&cmp, 2);' || true)"
+check "WIN: no SRWLOCK reroute left in the mutex (0xF008 / 0xF009 / 0xF00A = 61448-61450)" 0 \
+    "$(printf '%s\n' "$WIN" | grep -cE 'syscall\((6144[89]|61450)' || true)"
 check "MUTEX_SIZE stays 8 (no ABI/layout change)" 1 \
     "$(grep -c 'MUTEX_SIZE = 8' lib/sync.cyr || true)"
 
@@ -139,6 +158,32 @@ else
     check "and nothing else fired (the preconditions and correctness hold)" 1 \
         "$(grep -c ' 1 failed' "$D/mt.out" || true)"
 fi
+
+# ⛔ 6.7.21 — mutex_timedlock's give-up, on every blocking arm. An unlock that finds the cell at 2
+# clears it and wakes ONE waiter, trusting that waiter to re-acquire as 2. A timed waiter that took
+# that wake and then gives up — its deadline passed and a barger took the cell first — would leave
+# the cell at 1 with others parked: the barger's unlock takes the no-syscall path and they are
+# stranded. So a waiter that parked gives up only once the cell reads 2 (or it takes the lock), and
+# one that never parked returns at once and leaves the cell alone (a trylock's answer). The window
+# is nanoseconds wide: the woken waiter's own `cas(m, 1, 2)` re-marks a cell a barger took first,
+# so a waiter that gives up at once, parked or not, went GREEN on x86_64 in 30 of 30 runs of the
+# T6 stress — only the source can pin it. The deadline is COMPARED with the clock, never subtracted first: `deadline - now`
+# wraps for a deadline near INT64_MIN and waits for ever (T5 hangs; mutation-measured).
+# MUTATION LEDGER (2026-12-14, a scratch root, this box), one FAIL each: the Linux arm's
+# `parked == 0` guard disabled; the macOS give-up without the `== 2` test; the Windows deadline
+# subtracted; the Windows `cas(m, 1, 2)` deleted (axis 4); a Windows mutex_lock back on the SRWLOCK
+# reroute (axis 4); the macOS __ulock_wait value re-read from the cell (axis 4).
+echo "axis 7 — a timed waiter gives up without stranding a waiter (6.7.21):"
+LNX=$BODY
+for arm in LNX MAC WIN; do
+    eval "A=\$$arm"
+    check "$arm: a waiter that never parked answers 0 at once (no wake taken)" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'if (parked == 0) { return 0; }' || true)"
+    check "$arm: a waiter that parked gives up only with the cell at 2" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'if (expired == 1 && atomic_load(m) == 2) { return 0; }' || true)"
+    check "$arm: the deadline is compared with the clock, never subtracted first" 1 \
+        "$(printf '%s\n' "$A" | grep -c 'if (deadline <= now) {' || true)"
+done
 
 echo ""
 if [ "$fails" = "0" ]; then

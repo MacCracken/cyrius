@@ -49,6 +49,14 @@
 #   2 -> 11 (1 4 6 7); 3 -> 6 (3 8, the dl03 rows among them); 4 -> 6 (2 5 6 8); 5 -> 17
 #   (1 2 4 5 6 7 8); 6 -> 14 (1 2 3 4 6 7); 7 -> 2 (7); 8 -> 13 (4 5 6 7 8, the dl03 rows
 #   among them). Every one still RED.
+# 6.7.21 (6.7.21's a10 — an expired socket timeout ends a native TLS write TLS_ERR_TIMEOUT, a dead
+# socket TLS_ERR_IO): the loop answers -11 (Linux's EAGAIN for an expired SO_SNDTIMEO) when its
+# deadline passed with nothing sent, and -1 only for a dead conn — both were -1, so the TLS layer
+# could not tell them apart. sys_write keeps its -1 for both (its contract; axis 8's dl0 row);
+# _agnos_sock_write is sys_write's route with the -11 kept (axis 9), the one TLS's leaf calls.
+#  10. the deadline's -11 back to -1 (`expired` never set)
+#        -> 4 FAIL: axes 2, 5, 6 (-1, not -11) and axis 9's timeout row
+#  11. sys_write without its -11 -> -1 fold      -> 1 FAIL: axis 8's dl0 row (-11, not -1)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_sock_send_deadline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -97,11 +105,11 @@ check "a 100-byte send under a 1 s whole-transfer deadline stops at it: 12 bytes
 check "  …after 4 sock_send#48 calls" "4" "$(count 48)"
 check "  …and 5 clock reads (the arm + one per call that moved bytes)" "5" "$(count 95)"
 
-# ── axis 2 — rearm=0 with no progress at all: still the deadline, and -1 (nothing sent) ──────
+# ── axis 2 — rearm=0 with no progress at all: still the deadline, and -11 (nothing sent) ─────
 echo "axis 2 — rearm=0 when #48 never makes progress:"
 probe "var r = _agnos_sock_send_dl(0, &big, 100, 1000000, 0);"
 trace send0
-check "a send that never moves a byte returns -1 at the deadline" "-1" "$(mark 1)"
+check "a send that never moves a byte returns -11 (EAGAIN) at the deadline — not a dead conn's -1 (6.7.21)" "-11" "$(mark 1)"
 check "  …after 4 sock_send#48 calls (retried, not given up on the first 0)" "4" "$(count 48)"
 
 # ── axis 3 — rearm=1 (sys_write's route) is the 6.6.7 STALL bound, unchanged ─────────────────
@@ -136,7 +144,7 @@ check "  …no sock_send#48 at all, and 5 clock reads (unchanged)" "0 5" "$(coun
 echo "axis 5 — rearm=0 on a #109 kernel when nothing moves:"
 probe "var r = _agnos_sock_send_dl(0, &big, 100, 1000000, 0);"
 trace dl0
-check "a send that never moves a byte returns -1 at the deadline" "-1" "$(mark 1)"
+check "a send that never moves a byte returns -11 at the deadline (6.7.21)" "-11" "$(mark 1)"
 check "  …after 4 #109 sends with ceilings 1 s, 0.75, 0.5, 0.25 s — no call after expiry, none with 0" \
     "1000000 750000 500000 250000" "$(ceil109)"
 
@@ -151,7 +159,7 @@ check "  …and the probe comes before the first #48" "109" \
 check "  …7 sock_send#48 calls (4 bounded by the deadline + 3 for the 9 bytes)" "7" "$(count 48)"
 probe "var r = _agnos_sock_send_dl(0, &big, 100, 1000000, 0);"
 trace send0
-check "no progress on an older kernel: -1 at the deadline, 1 probe and 4 #48 calls" "-1 0:0 4" \
+check "no progress on an older kernel: -11 at the deadline, 1 probe and 4 #48 calls" "-11 0:0 4" \
     "$(mark 1) $(c109) $(count 48)"
 
 # ── axis 7 — a dead conn on a #109 kernel is NOT proof the number is unknown ──────────────────
@@ -172,7 +180,7 @@ check "  …in 34 #109 sends, every one with the whole 1 s window as its ceiling
     "$(ceil109 | wc -w | tr -d ' ') $(ceil109 | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 probe "sock_set_send_timeout(fd, 1, 0); var r = sys_write(fd, &big, 100);"
 trace dl0
-check "with no progress the window is not re-armed: ceilings 1 s, 0.75, 0.5, 0.25 s, then -1" \
+check "with no progress the window is not re-armed: ceilings 1 s, 0.75, 0.5, 0.25 s, then sys_write's -1" \
     "-1 1000000 750000 500000 250000" "$(mark 1) $(ceil109)"
 # dl03: one stall, then a trickle. The stall shrinks the window left to 0.75 s; the next call
 # moves bytes, which re-arms the window AND refreshes the ceiling to the whole 1 s — every call
@@ -184,6 +192,18 @@ check "one stall then progress: all 100 bytes, in 35 #109 sends (the stall + 33 
 check "  …ceilings 1 s, 0.75 s (the stall), then the whole 1 s window again for every later call" \
     "1000000 750000 1000000 1000000 1000000 | 1000000" \
     "$(ceil109 | cut -d' ' -f1-5) | $(ceil109 | cut -d' ' -f3- | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+
+# ── axis 9 — _agnos_sock_write: sys_write's route with the timeout's -11 kept (6.7.21) ────────
+echo "axis 9 — _agnos_sock_write (native TLS's write leaf) tells the send timeout from a dead conn:"
+probe "sock_set_send_timeout(fd, 1, 0); var r = _agnos_sock_write(fd, &big, 100);"
+trace dl0
+check "no progress under a 1 s send timeout: -11 (sys_write answers -1 for the same)" "-11" "$(mark 1)"
+probe "sock_set_send_timeout(fd, 1, 0); store64(&_agnos_conn_tbl + (fd & 7) * 8, 2); var r = _agnos_sock_write(fd, &big, 100);"
+trace dl3dead
+check "a dead conn (conn 1: #109 and #48 answer -1): -1, never -11" "-1" "$(mark 1)"
+probe "sock_set_send_timeout(fd, 1, 0); var r = _agnos_sock_write(fd, &big, 100);"
+trace dl3
+check "a trickle under the stall bound: all 100 bytes, as sys_write" "100" "$(mark 1)"
 
 echo ""
 if [ "$fails" = "0" ]; then
