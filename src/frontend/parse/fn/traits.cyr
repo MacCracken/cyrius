@@ -1352,7 +1352,7 @@ fn _bnd_site_miss(S, blk, slot, ri, mti, tpn, isptr): i64 {
     return _bnd_site_refuse(S, ri, mti, 0 - 1, tpn, isptr);
 }
 
-# Scalar `conc` (-8 / -4 / -2 / -1, f64 -9) or struct sid: 1 iff `tn` names that type.
+# Scalar `conc` (-8 / -4 / -2 / -1, f64 -9, f32 -10) or struct sid: 1 iff `tn` names that type.
 fn _bnd_type_is(S, tn, conc): i64 {
     if (conc > 0) { return STREQ(S, tn, L64(S + 0x1A6018 + (conc - 1) * 8)); }
     var p = S + 0xEC00000 + tn;
@@ -1363,6 +1363,7 @@ fn _bnd_type_is(S, tn, conc): i64 {
     elif (conc == 0 - 2) { c1 = 49; c2 = 54; }
     elif (conc == 0 - 1) { c1 = 56; c2 = 0; }
     elif (conc == 0 - 9) { c0 = 102; }
+    elif (conc == 0 - 10) { c0 = 102; c1 = 51; c2 = 50; }   # 6.7.21: f32
     elif (conc != 0 - 8) { return 0; }
     if (load8(p) != c0) { return 0; }
     if (load8(p + 1) != c1) { return 0; }
@@ -1420,6 +1421,7 @@ fn _bnd_pr_conc(S, conc): i64 {
     elif (conc == 0 - 2) { PRSTR("i16"); }
     elif (conc == 0 - 1) { PRSTR("i8"); }
     elif (conc == 0 - 9) { PRSTR("f64"); }
+    elif (conc == 0 - 10) { PRSTR("f32"); }
     else { PRSTR("i64"); }
     return 0;
 }

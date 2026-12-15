@@ -1665,7 +1665,7 @@ fn GFUNS(S, si, fi): i64 {
 }
 # v6.3.9 (F-fns): the ACTIVE generic-instantiation binding — up to 2 type-params,
 # each {name-offset -> CANONICAL concrete-type token}. The token: <0 = scalar of
-# width -tok (i64=-8, i32=-4, i16=-2, i8=-1); >0 = struct sid (1-based, FINDSTRUCT
+# width -tok (i64=-8, i32=-4, i16=-2, i8=-1), f64 -9, f32 -10 (6.7.21); >0 = struct sid (1-based, FINDSTRUCT
 # form); 0 = unbound (so `_tp_cN != 0` is the live-slot test, cheap-guarding the 4
 # resolution-site consults). Scoped: bound right before a generic body replay,
 # cleared after. Default (_MONOMORPH_OK=0) leaves all four at 0 → every consult is

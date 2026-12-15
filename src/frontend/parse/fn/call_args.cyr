@@ -182,6 +182,7 @@ fn _fsn_conc(S, wp, c, lim, depth): i64 {
 fn _fsn_scalar(c): i64 {
     if (c == 0 - 8) { return "i64"; }
     if (c == 0 - 9) { return "f64"; }
+    if (c == 0 - 10) { return "f32"; }
     if (c == 0 - 4) { return "i32"; }
     if (c == 0 - 2) { return "i16"; }
     if (c == 0 - 1) { return "i8"; }
@@ -1537,7 +1538,7 @@ fn _mv_callee_any(S, fi): i64 {
     if (fi < 0) { return 0; }
     var rs = GFRS(S, fi);
     if (rs > 0) { return 0; }        # a named struct
-    if (rs < 0 - 9) { return 0; }    # a handle (Result / Option / Tagged / cstring) or a vector
+    if (rs < 0 - 10) { return 0; }   # a handle (Result / Option / ..) or a vector; -10 is an f32 instance's (6.7.21)
     if (_fn_ret_arity(S, fi) != 0) { return 1; }
     return 0;
 }

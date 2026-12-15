@@ -8,8 +8,9 @@
 # chain, `&x` of a signed narrow or f64 local or global; a generic method, a forward, a `: T` result, a tail call and
 # a declaration-zone call. A `pp: **T` reads the pointee of its `**T` argument the same way: a `**i32` local, `&p` of
 # a `*i32`, a `: **i32` call, `&G` of a `*i32` global, a `**i32` field. The pointees that are no type argument —
-# `*u8`..`*u64`, `*f32`, `*bool` — and `*i64`, `&u` of a `u32`, a `***i32` through `**T`, an `x: T` parameter given
-# any pointer: i64, unchanged. The filed repro verbatim and the refusals:
+# `*u8`..`*u64`, `*bool` — and `*i64`, `&u` of a `u32`, a `***i32` through `**T`, an `x: T` parameter given
+# any pointer: i64, unchanged. A `*f32` binds f32 since 6.7.21 (the user's D8: f32 became a type argument; its rows
+# are tests/tcyr/crossos/generic_f32.tcyr's). The filed repro verbatim and the refusals:
 # tests/gates/frontend/generic_ptr_param_infer.sh.
 #
 # CROSS-HOST: frontend typing, but each instance's element loads (narrow, sign-extended), steps and f64 results
@@ -85,7 +86,7 @@ fn ps_meth(): i64 {
 fn ps_fw(): i64 { var a: i32[4]; sp_fill(&a); var pa: *i32 = &a; return sp_fw(pa); }
 fn ps_tail(): i64 { var a: i32[4]; sp_fill(&a); var pa: *i32 = &a; return sp_tail(pa); }
 fn ps_expl(): i64 { var a: i32[4]; sp_fill(&a); var pa: *i32 = &a; return sp_sz<i32>(pa) * 100 + sp_second<i32>(pa); }
-# PN — the pointees that are no type argument, and the other shape, stay i64 (sizeof 8).
+# PN — the pointees that are no type argument, and the other shape, stay i64 (sizeof 8); a `*f32` binds f32 (6.7.21).
 fn pn_u8(): i64 { var a: u8[8]; var p: *u8 = &a; return sp_sz(p); }
 fn pn_u32(): i64 { var a: u32[2]; var p: *u32 = &a; var u: u32 = 4; return sp_sz(p) * 10 + sp_sz(&u); }
 fn pn_f32(): i64 { var a: f32[2]; var p: *f32 = &a; return sp_sz(p); }
@@ -132,7 +133,7 @@ assert_eq(ps_expl(), 409, "PS: the explicit `<i32>` (unchanged)");
 assert_eq(SP_TZ, 404, "PS: a top-level call through a `*i32` global");
 assert_eq(pn_u8(), 8, "PN: a `*u8` stays i64");
 assert_eq(pn_u32(), 88, "PN: a `*u32` and `&u` of a u32 stay i64");
-assert_eq(pn_f32(), 8, "PN: a `*f32` stays i64 (no type argument)");
+assert_eq(pn_f32(), 4, "PN: a `*f32` binds f32 since 6.7.21 (D8; it stayed i64 while f32 was no type argument)");
 assert_eq(pn_bool(), 88, "PN: a `*bool` and `&b` of a bool stay i64");
 assert_eq(pn_i64(), 88, "PN: a `*i64` and `&n` are i64");
 assert_eq(pn_gu(), 8, "PN: `&G` of a u16 global stays i64");

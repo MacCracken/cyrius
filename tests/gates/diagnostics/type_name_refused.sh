@@ -93,6 +93,10 @@
 #   `_ret_ann_alt` without its u128 arm       -> RED u128_ret (the reserved-keyword text)
 #   `_sfield_alt` without its u128 line       -> RED u128_field / u128_ufield
 #   `_u128_refuse` without `_tn_once`         -> RED u128_generic, u128_tr_dflt (once per instance / impl)
+# and at 6.7.21 (f32 a type argument, the user's D8; measured on scratch copies of the tree):
+#   `_crt_name` taking `f32` (-10) as the      -> RED ret_f32 (`fn f(): f32` compiled, exit 0, a binary) —
+#   type-argument leaf takes it                  6.7.16's D9 lost
+#   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -164,6 +168,12 @@ for frag in "f64, bool, a vector type" "a pointer *T" "a multi-value (T1, T2[, T
     check "ret_known: the note names '$frag'" yes "$(grep '^  note: a return type is ' "$T/ret_known.err" | grep -qF -- "$frag" && echo yes || echo no)"
 done
 refused ret_enum      'enum Color { RED = 0; }\nfn f(): Color { return 0; }\nsyscall(60, f());\n' "type 'Color' cannot be a fn return type"
+# 6.7.21 (the user's D8): f32 became a TYPE ARGUMENT — read at the type-argument leaf, not by the return-type classifier —
+# so a fn still cannot be declared `: f32` (6.7.16's D9); and the type-argument refusal's vocabulary now says f32/f64.
+refused ret_f32       'fn f(): f32 { return 0; }\nsyscall(60, f());\n' "type 'f32' cannot be a fn return type"
+TAV='as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)'
+refused targ_u32      'fn g<T>(v: T): i64 { return 1; }\nfn m(): i64 { return g<u32>(4); }\nsyscall(60, m());\n' "unknown type 'u32' $TAV"
+refused targ_bool     'fn g<T>(v: T): i64 { return 1; }\nfn m(): i64 { return g<bool>(4); }\nsyscall(60, m());\n' "unknown type 'bool' $TAV"
 refused ret_tparam_m0 'fn g<T>(a: T): T { return a; }\nsyscall(60, g(3));\n' "type parameter 'T' cannot be this fn's return type" 1 CYRIUS_MONOMORPH=0
 refused mret_unknown  'fn f(): (i64, Nonexist) { return (1, 2); }\nvar a, b = f();\nsyscall(60, a + b);\n' "unknown type 'Nonexist' in a multi-value return type"
 refused mret_prefix   'fn f(): (i64, u8x) { return (1, 2); }\nvar a, b = f();\nsyscall(60, a + b);\n' "unknown type 'u8x' in a multi-value return type"

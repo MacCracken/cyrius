@@ -106,14 +106,16 @@ fn PARSE_VAR(S): i64 {
         _dt_icall_pair(S, _dt_n);   # 6.7.17: `var a, b, c = callptr(&f, 4);` / `fncall1(&f, 4)`, f a pair
         if (_dt_fi >= 0) {
             var _dt_rs = GFRS(S, _dt_fi);
-            if (_dt_rs == 0 - 9) { _dt_ftype = F64_TYID; _dt_t1 = F64_TYID; _dt_t2 = F64_TYID; _dt_t3 = F64_TYID; }
+            _dt_ftype = _rs_ftype(_dt_rs);   # 6.7.21 (D8): an f32 instance's `: T` is f32
+            if (_dt_ftype != 0) { _dt_t1 = _dt_ftype; _dt_t2 = _dt_ftype; _dt_t3 = _dt_ftype; }
             _dt_arity_check(S, _dt_fi, _dt_n);   # 6.6.17 (a5): the declared AND the one-value arity
             if (_dt_rs == MULTIRET_SID) {
                 # Declared `: (T1, T2[, T3])` — take the element types from the signature, so
-                # the bindings need no annotation of their own.
-                if (GFRT(S, _dt_fi, 0) == 0 - 9) { _dt_t1 = F64_TYID; }
-                if (GFRT(S, _dt_fi, 1) == 0 - 9) { _dt_t2 = F64_TYID; }
-                if (GFRT(S, _dt_fi, 2) == 0 - 9) { _dt_t3 = F64_TYID; }
+                # the bindings need no annotation of their own. 6.7.21 (D8): an f32 instance's `(T, ..)` element
+                # (-10) is f32, as an f64 one is f64.
+                _dt_t1 = _rs_ftype(GFRT(S, _dt_fi, 0));
+                _dt_t2 = _rs_ftype(GFRT(S, _dt_fi, 1));
+                _dt_t3 = _rs_ftype(GFRT(S, _dt_fi, 2));
             }
         }
         PCMPE(S);
@@ -668,6 +670,8 @@ fn PARSE_VAR(S): i64 {
                     # downstream arithmetic. F64_TYID is 0x40000001, not a small
                     # positive width, so it cannot reach that path.
                     SLTYPE(S, li, F64_TYID);
+                } elif (_ti_inferred_sid == 0 - 10) {
+                    SLTYPE(S, li, F32_TYID);   # 6.7.21 (D8): `var v = gid(f);` at an f32 instance
                 } elif (dfc != 0) {
                     SLTYPE(S, li, dfc);   # 6.6.11: `var t = p.y;` — see _decl_float_copy
                 } else {

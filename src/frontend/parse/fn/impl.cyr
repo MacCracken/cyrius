@@ -220,7 +220,12 @@ fn _ctp_third(S): i64 {
 # or parameter, an f64 global (`_infer_conc_global`) and a float literal, each as the WHOLE
 # argument (`_gen_arg_whole`; `g(h * 2.0)` stays i64, as `g(p + 1)` does). They inferred i64, so
 # `gid(h)` ran the i64 base and its result was an untyped word — `gid(h) * 2.0` multiplied the
-# double's bits. An f32 is not a type argument (nor a return type): it stays i64. CHANGELOG [6.7.9]
+# double's bits. CHANGELOG [6.7.9]
+# ⛔ 6.7.21 — AN f32 ARGUMENT BINDS T = f32 (-10), as an f64 one binds f64 (the user's decision D8, 2026-12-14: "Yes,
+# bind T = f32"): an f32 local, parameter, global or capture, a call at an f32 instance (`gid(gid(f))`), and through
+# `p: *T` a `*f32` local / global / field chain or `&f` — each the WHOLE argument (a scalar f32 field infers i64, as an
+# f64 one does). `g(f)` with `f: f32` ran the i64 instance on the bits; it now calls `g$f32`, whose math is single
+# precision. A float literal stays f64 (it is one). CHANGELOG [6.7.21]
 # ⛔ 6.7.14 — `ptr` 1: the carrying parameter is `p: *T` (`_ic_arg`), where a pointer binds what it POINTS AT; 0:
 # `x: T`, where no pointer binds (see `_ic_arg`). CHANGELOG [6.7.14]
 # ⛔ 6.7.15 — and what it points at may be a SCALAR (the user's decision D11 (a), 2026-10-18): see `_ic_pscalar`.
@@ -244,6 +249,7 @@ fn _infer_conc_at(S, ptr): i64 {
                 if (_ic_lt <= 0 - 2048) { return 0 - 8; }
                 if (GLPTRP(S, _ic_lli) == 1) { return _ic_ptr_slot(S, _ic_lli, _ic_lt, ptr); }   # 6.7.14: a `*S` slot
                 if (_load_lt(S, _ic_lli) == F64_TYID) { return 0 - 9; }   # 6.7.9
+                if (_load_lt(S, _ic_lli) == F32_TYID) { return 0 - 10; }   # 6.7.21 (D8)
                 if (_ic_lt < 0) { return 0 - _ic_lt; }
                 return 0 - 8;
             }
@@ -279,6 +285,7 @@ fn _ic_pscalar(w): i64 {
         elif (ed == 0x42) { r = 0 - 2; }
         elif (ed == 0x44) { r = 0 - 4; }
         elif (ed == 0x28) { r = 0 - 9; }
+        elif (ed == 0x24) { r = 0 - 10; }   # 6.7.21 (D8): a `*f32` binds f32
     }
     if (r != 0 - 8) { _gi_sc = 1; }
     return r;
@@ -296,6 +303,7 @@ fn _ic_cap(S, noff, ptr): i64 {
     var t = _cl_snap_type(esl);
     if (_cl_snap_ptrp(esl) == 0) { if (t < 0) { if (t > 0 - 2048) { return 0 - t; } } }
     if (_cl_snap_ptrp(esl) == 0) { if (t == F64_TYID) { return 0 - 9; } }   # CHANGELOG [6.7.16]
+    if (_cl_snap_ptrp(esl) == 0) { if (t == F32_TYID) { return 0 - 10; } }   # 6.7.21 (D8): a captured f32
     if (ptr == 0) { return _infer_conc_global(S, noff, 0); }
     if (_cl_snap_ptrp(esl) == 0) { return _infer_conc_global(S, noff, 0); }
     if (t <= 0 - 2048) { return _infer_conc_global(S, noff, 0); }
@@ -328,6 +336,7 @@ fn _ic_ascalar(S, noff): i64 {
         if (GLAGG(S, li) == 1) { return 0 - 8; }
         var lt = _load_lt(S, li);
         if (lt == F64_TYID) { return _ic_sc_mark(0 - 9); }
+        if (lt == F32_TYID) { return _ic_sc_mark(0 - 10); }   # 6.7.21 (D8): `&f`, f an f32
         if (lt == 1 || lt == 2 || lt == 4) { if (GSLICE_W(S, li) < 0) { return _ic_sc_mark(0 - lt); } }
         return 0 - 8;
     }
@@ -336,6 +345,7 @@ fn _ic_ascalar(S, noff): i64 {
     if (GVSGN(S, vi) >= 0x100) { return 0 - 8; }   # an array
     var gt = GVTYPE(S, vi);
     if (gt == F64_TYID) { return _ic_sc_mark(0 - 9); }
+    if (gt == F32_TYID) { return _ic_sc_mark(0 - 10); }   # 6.7.21 (D8)
     if (GVPM(S, vi) != 0) { return 0 - 8; }
     if (GVSGN(S, vi) != 1) { return 0 - 8; }
     var gsz = L64(_vars_base + vi * 8);
@@ -850,6 +860,7 @@ fn _ic_call_rs(S, fi, ptr): i64 {
     if (ptr == 1) { if (_fn_ret_ps(ifi) > 0) { return _ic_rps(S, ifi, r, 1); } }   # 6.7.15: a scalar pointee too
     var ir = GFRS(S, ifi);
     if (ir == 0 - 9) { return ir; }
+    if (ir == 0 - 10) { return ir; }   # 6.7.21 (D8): an f32 instance's `: T`
     if (ir > 0) { return ir; }
     return r;
 }
@@ -914,6 +925,7 @@ fn _infer_conc_global(S, noff, ptr): i64 {
         if (_gv_ptr_word(S, vi) > 0) { return _ic_pscalar(_gv_ptr_word(S, vi)); }   # 6.7.15 (D11): a `*i32` global
     }
     if (GVTYPE(S, vi) == F64_TYID) { return 0 - 9; }   # 6.7.9: an f64 global binds f64
+    if (GVTYPE(S, vi) == F32_TYID) { return 0 - 10; }   # 6.7.21 (D8): an f32 global binds f32
     if (GVPM(S, vi) == 0) { return 0 - 8; }
     var t = GVTYPE(S, vi);
     if (t > 0) { return t; }

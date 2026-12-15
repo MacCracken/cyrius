@@ -332,7 +332,7 @@ fn _icall_scalar(S, cfi, beg): i64 {
     _icall_fi = cfi;
     SPSC(S, _icall_ps);
     if (cfi < 0) { return 0; }
-    if (GFRS(S, cfi) == 0 - 9) { EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); }
+    _call_ret_flt(S, GFRS(S, cfi));   # 6.7.21: + an f32 instance's
     if (_bx_fn_is_bool(S, cfi) == 1) { _BX_MARK(S); }   # D30: last, after any emission
     return 0;
 }

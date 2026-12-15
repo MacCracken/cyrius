@@ -92,11 +92,34 @@ fn _tc_small_sret_divert(S, cfi): i64 {
 # mutual f64 recursion stay TCO (the prescan records GFRS for a fn declared below). aarch64 and
 # cx return an f64 in x0 / r0, the integer register, so there is nothing to divert for.
 fn _tc_f64_ret_divert(S, cfi): i64 {
-    if (_cur_fn_ret_scalar != 0 - 9) { return 0; }
+    var rs = _cur_fn_ret_scalar;
+    if (rs == 0 - 10) { return _tc_f32_ret_divert(S, cfi); }
+    if (rs == MULTIRET_SID) { return _tc_mret_f32_divert(S, cfi); }
+    if (rs != 0 - 9) { return 0; }
     if (_AARCH64_BACKEND != 0) { return 0; }
     if (_TARGET_CX != 0) { return 0; }
     if (cfi < 0) { return 1; }
-    if (GFRS(S, cfi) != 0 - 9) { return 1; }
+    if (GFRS(S, cfi) != rs) { return 1; }
+    return 0;
+}
+# 6.7.21 (D8) — an f32 instance's `: T` (-10) is boxed as an f64 is AND its return ROUNDS an f64 value to binary32
+# (PARSE_RETURN's `_f32_init_round`), which a `jmp` skips on every target: `return fd(2.5);` into a `: f64` fd handed
+# the caller binary64 bits as an f32 on aarch64 / Mach-O arm64 / cx, where the box is a no-op. So a callee of its own
+# class keeps the `jmp`; on the x86 family every other callee diverts (the box), and on aarch64 / cx an f64 one does
+# (the round) — an integer or untyped callee's word is returned as it is either way, so it keeps its `jmp` there.
+# CHANGELOG [6.7.21]
+fn _tc_f32_ret_divert(S, cfi): i64 {
+    if (cfi >= 0) { if (GFRS(S, cfi) == 0 - 10) { return 0; } }
+    if (_AARCH64_BACKEND == 0) { if (_TARGET_CX == 0) { return 1; } }
+    if (cfi < 0) { return 0; }
+    if (GFRS(S, cfi) == 0 - 9) { return 1; }
+    return 0;
+}
+# ... and a multi-value fn whose element is an f32 instance's T: a forward of a callee returning an f64 there rounds it
+# (`_mret_f32_mask`, PARSE_RETURN's `_bx_pcmpe_ret_fwd`), on every target — the values are integer-register words, so
+# no other forward diverts. CHANGELOG [6.7.21]
+fn _tc_mret_f32_divert(S, cfi): i64 {
+    if (_mret_f32_mask(S, _cur_fn_ix, cfi) != 0) { return 1; }
     return 0;
 }
 # What the CALLEE needs from PARSE_FNCALL that the tail path's plain argument loop never does.
@@ -1055,9 +1078,12 @@ fn _PARSE_RETURN_ARMS(S): i64 {
         vec_push(rp_vec, br_rp);
         return 0;
     }
-    _bx_pcmpe_ret(S);   # PCMPE, then (6.7.3) a bool fn's value is checked
+    _bx_pcmpe_ret_fwd(S);   # PCMPE, then (6.7.3) a bool fn's value is checked; 6.7.21: a forward's f32 elements rounded
     # v6.4.55: scalar f64 return (sentinel -9) — the rax→xmm0 move SysV/Win64 want is emitted
     # once at the return landing since 6.6.20 (`_ret_box_f64`), so it covers every arm.
+    # 6.7.21 (D8): an f32 instance's `: T` (-10) carries binary32, so an f64 value returned there rounds once, as one
+    # written into any f32 slot does (6.7.6's D2): `return 1.5;` at T = f32 handed back 1.5's binary64. CHANGELOG [6.7.21]
+    if (_cur_fn_ret_scalar == 0 - 10) { _f32_init_round(S, F32_TYID); }
     _expect_step(S, 5);
     # Emit jmp to epilogue (record as return patch)
     var rp = EJMP0(S);

@@ -3216,6 +3216,11 @@ _chk_gate "$ROOT/tests/gates/frontend/call_result_type.sh"
 # refused naming i64, or ran the dead stub), and a refused explicit instance gets one note, its type's.
 # The filed repros, the warnings, the bounds, and 56 rows, x86 / IR / DCE / aarch64 / cx / PE.
 _chk_gate "$ROOT/tests/gates/frontend/generic_f64_result.sh"
+# 6.7.21 — f32 is a type argument and an f32 argument binds T = f32 (the user's D8): `g<f32>(x)` was refused and
+# `g(f)` ran the i64 instance on the bits. The filed repro, the warnings (an integer constant into `x: T` at f32 and
+# f64), the refusals, the instance names (`$f32`, never `$i32`) and 109 rows, x86 / IR / DCE / aarch64 / cx / PE.
+# Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/generic_f32_type_arg.sh"
 # 6.7.11 — a scalar type argument never shares a generic instance with a struct: f64's fragment was a
 # bare `i`, so `gen<f64>` and `gen<i>` (a `struct i`) shared `gen$i` and the second call ran the first's
 # body. f64 is `$f64`, and a struct named exactly like a scalar is `$.f64` (the user's decision C,

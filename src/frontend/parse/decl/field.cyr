@@ -471,6 +471,7 @@ fn _var_rhs_msid(S, ti): i64 {
     if (o == mt + 1) { mf = _mcall_gen(S, mf, o, rcv, 0); }
     var rs = GFRS(S, mf);
     if (rs == 0 - 9) { return rs; }
+    if (rs == 0 - 10) { return rs; }   # 6.7.21 (D8): `var w = p.id(f);` at V = f32
     if (rs <= 0) { return 0; }
     if (rs > 2047) { return 0; }
     if (STRUCTSZ(S, rs - 1) > 8) { return 0; }
@@ -490,6 +491,7 @@ fn _var_rhs_post(S, sid0, pscale, sl, start, ann): i64 {
     if (sl != 0) { return sid0; }
     # 6.7.13: a leading `: f64` call's f64 only when the whole initialiser still is one (`_var_rhs_csid`).
     if (sid0 == 0 - 9) { if (GESTYPE(S) != F64_TYID) { sid0 = 0; } }
+    if (sid0 == 0 - 10) { if (GESTYPE(S) != F32_TYID) { sid0 = 0; } }   # 6.7.21 (D8): an f32 instance's, alike
     var os = _sc_small_whole(S, start);
     if (os > 0) { return os; }
     if (_var_rhs_if64(S, start) == 1) { return 0 - 9; }   # 6.7.14 (D25 (a)): `var a = fncall0(&f);` (not fncall0's `: i64`)
@@ -567,6 +569,7 @@ fn _var_rhs_mch2(S, ti, end): i64 {
     if (k != end) { return 0; }
     if (m == 0) { return 0; }
     if (GESTYPE(S) == F64_TYID) { return 0 - 9; }
+    if (GESTYPE(S) == F32_TYID) { return 0 - 10; }   # 6.7.21 (D8): `var wf = gw.v.id(f);` at V = f32
     return _var_rhs_mstr(S);
 }
 # The `Str` struct when the method the chain just parsed ended with (`_mcall_last`, reset by `_var_rhs_msid` before

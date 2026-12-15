@@ -355,11 +355,13 @@ fn _tup_ek(S, sid, k): i64 {
 }
 # Element `k` of multi-value fn `fi`'s declared return, by class: 1 f64, 3 bool, 0 an integer-class
 # value (i8..i64, `*T`, cstring, a `Str` / Result / Option / Tagged handle), 9 a struct value or a
-# vector (no tuple element holds one).
+# vector (no tuple element holds one). 6.7.21 (D8): 2 an f32 instance's `T` element — no tuple element holds one
+# either, so a capture of it into a tuple is refused naming `(f32, ..)`, as an f64 one into `(i64, ..)` is.
 fn _mret_ek(S, fi, k): i64 {
     if ((GFLG(S, fi) & (8192 << k)) != 0) { return 3; }
     var c = GFRT(S, fi, k);
     if (c == 0 - 9) { return 1; }
+    if (c == 0 - 10) { return 2; }
     if (c <= 0 - 2048) { return 9; }
     if (c > 0) {
         var cl = _classify_param_type(S, L64(S + 0x1A6018 + (c - 1) * 8));
@@ -377,6 +379,7 @@ fn _mret_spell(S, fi): i64 {
         if (k > 0) { PRSTR(", "); }
         var e = _mret_ek(S, fi, k);
         if (e == 1) { PRSTR("f64"); }
+        elif (e == 2) { PRSTR("f32"); }
         elif (e == 3) { PRSTR("bool"); }
         elif (e == 0) { PRSTR("i64"); }
         elif (GFRT(S, fi, k) > 0) { PRSTR(S + 0xEC00000 + _fsn_one(S, GFRT(S, fi, k))); }   # 6.7.16: `Box<Pt>`, not `Box$Pt`

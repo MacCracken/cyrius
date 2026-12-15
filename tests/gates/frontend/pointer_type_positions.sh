@@ -194,7 +194,7 @@ refused PG2 "1:33: $NT as the target of pointer 's'" "PG2 slice<**Nope>" "${F}va
 refused PG3 "1:31: $NT for variable 's'" "PG3 [**fn(Nope): i64]" "${F}var s: [**fn(Nope): i64] = 0;${E}"
 refused PG4 "1:28: a pointer to a slice is not a type (6.7.8: slices are fn-locals) - pass &s as a plain pointer and read slice_ptr / slice_len" \
     "PG4 [**[u8]]" "${F}var s: [**[u8]] = 0;${E}"
-refused PG5 "2:32: $NT as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)" \
+refused PG5 "2:32: $NT as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)" \
     "PG5 [**Box<Nope>]" "struct Box<T> { v: T; }\n${F}var s: [**Box<Nope>] = 0;${E}"
 refused PG7 "1:27: a tuple type cannot be a pointer target \`*( .. )\`" "PG7 [*( .. )]: R3's line, as \`var p: *(i64, i64)\`'s" "${F}var s: [*(i64, i64)] = 0;${E}"
 refused PG8 "1:33: a tuple type cannot be a pointer target \`*( .. )\`" "PG8 slice<**( .. )>" "${F}var s: slice<**(i64, f64)> = 0;${E}"
