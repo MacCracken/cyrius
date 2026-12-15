@@ -47,14 +47,15 @@
 #      backstop, h2 for its reachable undefined `E_from_json`); the reader calling `E_from_json_str` (a29's
 #      first cut, f4f8f4562) -> h5 RED alone (refused: reachable undefined `Ok` / `Err`).
 #   I  (6.7.21's a33) a `#derive` sees the types `#derive`d in the files included above it, as if both sat in one
-#      file, and a type derived below it stays the forward reference it is in one file. i1 the issue's nested shape:
+#      file, and a type derived below it is the forward reference it is in one file. i1 the issue's nested shape:
 #      the entry's struct over a struct derived in an included file builds (6.7.20: refused by this backstop, naming
 #      a struct that IS derived) and decodes; i2 an enum derived in a file included AFTER the struct: the one-file
 #      answer (built with the `F_from_json` warning, written `null`), byte for byte; i3 the same one include deeper
-#      (the entry includes a file that includes the struct's file, then derives the enum — through 6.7.20 the
-#      deeper struct was derived last and saw it); i4 a nested struct derived after the struct: the parser's
-#      refusal at the struct's line, as in one file; i5 the lines of a derive that waited for the include walk: an
-#      error inside its body, one after it, and the backstop at a K&R struct's `}` line, each where it is written.
+#      (the entry includes a file that includes the struct's file, then derives the enum — at 879b652d3 (a29 before
+#      a33) the deeper struct was derived last and decoded it by name; 6.7.20 refused it at the layout backstop);
+#      i4 a nested struct derived after the struct: the parser's refusal at the struct's line, as in one file; i5
+#      the lines of a derive that waited for the include walk: an error inside its body, one after it, and the
+#      backstop at a K&R struct's `}` line, each where it is written.
 #      CYCC= the tree before (879b652d3) -> RED 2 (i1 refused, i3 decodes by name); a derive not waiting for the
 #      walk that processes an include (`_pp_dcarry = 1;` dropped from pass.cyr's `_pp_include_line`) -> the same 2.
 #
@@ -353,4 +354,4 @@ elif ! grep -q "^error:<source>:$lc:2: #assert failed: #derive: $MSG" "$T/i5c.er
 else ok "I: i5 a derive that waited for the include walk keeps its lines: errors at $la:7, $lb:25, the backstop at $lc:2"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, a type derived below it still the forward reference (I)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, a type derived below it the forward reference it is in one file (I)"
