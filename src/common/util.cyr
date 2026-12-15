@@ -4149,7 +4149,12 @@ fn _find_gvar_by_name(S, name_cstr, name_len): i64 {
         if (GVDEAD(S, vi) != 0) { ok = 0; }
         if (_vecp_base != 0) { if (load8(_vecp_base + vi) != 0) { ok = 0; } }
         if (load64(_vars_base + vi * 8) != 8) { ok = 0; }
-        p = S + 0xEC00000 + load64(_varn_base + vi * 8);
+        # A slot's name is read only when it IS a name-pool offset (the pool is 8 MB, lex.cyr LEXID): a
+        # NUMBER token where a declared name belongs (`var 140737488355327 = 1;`) registers its value
+        # there, and reading it faulted (rc 139; intrinsic_names_reserved.sh). CHANGELOG [6.7.21]
+        p = load64(_varn_base + vi * 8);
+        if (p < 0 || p >= 8388608) { ok = 0; p = 0; }
+        p = S + 0xEC00000 + p;
         i = 0;
         while (ok == 1 && i < name_len) {
             if (load8(p + i) != load8(name_cstr + i)) { ok = 0; }
