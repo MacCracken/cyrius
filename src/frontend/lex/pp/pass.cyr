@@ -1013,6 +1013,8 @@ fn PP_IFDEF_PASS(S): i64 {
     # directives in the parser input. Loop terminates when a pass does
     # no include expansion (had_new_include==0); bounded at 16 iters
     # as a safety net against pathological depth.
+    # 6.7.21's a41: and one walk more after a walk that read nothing but carried `#derive`s (the expansion walk, `dexp`);
+    # the bound counts the 16 include walks, not that one. CHANGELOG [6.7.21]
     var iter = 0;
     var had_new_include = 1;
     var dexp = 0;
