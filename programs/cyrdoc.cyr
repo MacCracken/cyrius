@@ -311,15 +311,15 @@ fn process_file(filepath, check_mode) {
                     syscall(1, 1, line + fo, se - fo);
                     syscall(1, 1, "`\n", 2);
                     if (has_doc == 1) {
-                        # Print doc comment (strip leading # )
-                        var ds = doc_start;
-                        while (ds < doc_start + doc_len) {
-                            if (load8(buf + ds) != 32) { break; }
-                            ds += 1;
-                        }
-                        if (load8(buf + ds) == 35) { ds += 1; }
-                        if (load8(buf + ds) == 32) { ds += 1; }
-                        var dlen = doc_start + doc_len - ds;
+                        # Print doc comment: strip the indentation (spaces AND tabs, as
+                        # is_comment_line skips them), the `#` and one space, within the line.
+                        # 6.7.21: only spaces were stripped, so a tab-indented doc printed
+                        # whole, `#` and all. CHANGELOG [6.7.21]
+                        var de = doc_start + doc_len;
+                        var ds = doc_start + _doc_skip_sp(buf + doc_start, 0, doc_len);
+                        if (ds < de) { if (load8(buf + ds) == 35) { ds += 1; } }
+                        if (ds < de) { if (load8(buf + ds) == 32) { ds += 1; } }
+                        var dlen = de - ds;
                         if (dlen > 0) {
                             syscall(1, 1, buf + ds, dlen);
                             syscall(1, 1, "\n", 1);

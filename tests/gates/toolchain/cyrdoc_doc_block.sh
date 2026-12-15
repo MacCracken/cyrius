@@ -17,12 +17,15 @@
 #       --check counts h documented
 #   D3  every directive word the preprocessor consumes, `#<w> X` alone above a fn: undocumented;
 #       its word-boundary twin `#<w>x note` is a comment, so the fn is documented
+#   T1  a tab-indented doc (`<TAB># tab doc`, and `<SP><TAB><SP># mixed doc`) renders without its
+#       indentation and `#`: only spaces were stripped, so the line printed whole, `#` and all
 #
 # MUTATION LEDGER (6.7.21) — each a scratch copy of programs/cyrdoc.cyr, built here through
 # CYRDOC_SRC=<copy> (the knob exists for this ledger; unset, the gate builds programs/cyrdoc.cyr):
-#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1, D2, D3
+#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1, D2, D3, T1
 #   M2  the walk above a fn no longer steps over directive lines                 RED D1, D2
 #   M3  `_doc_dir_at` matching a byte prefix (no `_lex_attr_is` boundary)        RED D3
+#   M4  the doc strip skipping spaces only (the 6.7.20 strip)                    RED T1
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=cyrdoc_doc_block
@@ -82,6 +85,14 @@ for w in ifdef ifndef if elif else endif ifplat endplat define ref derive host_o
 done
 if [ -z "$D3BAD" ] && [ "$D3N" -ge 17 ]; then echo "  ok D3: $D3N directive words — \`#<w> X\` is no doc, \`#<w>x note\` is one"
 else fail "D3 ($D3N words):$D3BAD"; fi
+
+# ── T1: a tab-indented doc ──
+printf '\t# tab doc\nfn t1(): i64 { return 1; }\n \t # mixed doc\nfn t2(): i64 { return 2; }\nsyscall(60, t1() + t2());\n' > "$W/tab.cyr"
+if premise "$W/tab.cyr" 3; then
+    gen tab.cyr
+    if [ "$GRC" = 0 ] && [ "$(entry t1)" = "tab doc" ] && [ "$(entry t2)" = "mixed doc" ]; then echo "  ok T1: a tab-indented doc renders without its indentation and \`#\`"
+    else fail "T1: rc $GRC, t1 '$(entry t1)' (want 'tab doc'), t2 '$(entry t2)' (want 'mixed doc')"; fi
+else fail "T1 premise: tab.cyr does not compile and exit 3 (compile rc $prc, exit $xrc)"; fi
 
 if [ "$FAIL" -gt 0 ]; then echo "FAIL: $G — $FAIL row(s)"; exit 1; fi
 echo "PASS: $G"
