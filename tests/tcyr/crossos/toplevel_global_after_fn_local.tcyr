@@ -1,0 +1,150 @@
+# toplevel_global_after_fn_local.tcyr — 6.7.21: a TOP-LEVEL statement reads the GLOBAL it names, never a parameter or
+# local of the fn defined just before it. The fn epilogue left the local count set (it cleared only the in-fn flag), so
+# a lookup at top level still found the last fn's parameters and locals, and every top-level reader not guarded on the
+# in-fn flag took the global for that stale frame slot. Measured through 6.7.20 on x86_64, aarch64, cx and PE (since
+# 6.7.9 for the generic rows): a generic call bound T from the stale local — `fn other(x)` last, `var x: f64 = 1.5;`,
+# `bits(x)` ran the i64 instance, an f32 global sizeof(T) 8, an i64 global under a stale `x: f64` the f64 instance,
+# `&x` / `*S` / `**S` / a struct value through `p: *T` / `q: T` / `p: **T` sizeof 8 where the struct is 24 — and a
+# compound assignment (`x += 2`, `x *= 3`, `x <<= 2`, a `for` step, a `while` body) loaded the global from a frame slot
+# top level does not have: SIGSEGV on x86_64 / aarch64, exit 5 on PE, a wrong value on cx; under a stale struct or
+# vector local it was refused as a struct / vector compound assignment. Each row below defines its own `*_other` fn
+# right before its top-level statements, so the stale names are exactly the ones the row reads.
+#
+# Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/generic_toplevel_stale_local.sh, on the four
+# hardware hosts by the release gate's cross-OS leg. CHANGELOG [6.7.21]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+struct SlPt { a; b; c; }
+struct SlBig { a; b; c; d; e; }
+fn sl_fbits<T>(q: T): i64 { var two: T = 2.0; var t: T = 3.0; var y: T = q * two; if (y == t) { return 1; } return 2; }
+fn sl_ibits<T>(q: T): i64 { var two: T = 2; var y: T = q * two; if (y == 6) { return 1; } return 2; }
+fn sl_tsz<T>(q: T): i64 { return sizeof(T); }
+fn sl_psz<T>(p: *T): i64 { return sizeof(T); }
+fn sl_ppsz<T>(p: **T): i64 { return sizeof(T); }
+
+# --- a generic call binds T from the global its argument names ---
+fn sl_b1_other(sl_b1x): i64 { return sl_b1x; }
+var sl_b1x: f64 = 1.5;
+assert_eq(sl_fbits(sl_b1x), 1, "an f64 global named like the last fn's parameter binds f64 (was the i64 instance)");
+fn sl_b2_other(sl_b2q): i64 { return sl_b2q; }
+var sl_b2x: f64 = 1.5;
+assert_eq(sl_fbits(sl_b2x), 1, "control: the same f64 global, named apart");
+fn sl_b3_other(sl_b3x): i64 { return sl_b3x; }
+var sl_b3x: f32 = 1.5;
+assert_eq(sl_tsz(sl_b3x), 4, "an f32 global named like the last fn's parameter binds f32 (was sizeof 8)");
+fn sl_b4_other(sl_b4q): i64 { return sl_b4q; }
+var sl_b4x: f32 = 1.5;
+assert_eq(sl_tsz(sl_b4x), 4, "control: the same f32 global, named apart");
+fn sl_c9_other(sl_c9x: f64): i64 { return 0; }
+var sl_c9x = 3;
+assert_eq(sl_ibits(sl_c9x), 1, "an i64 global under a stale `x: f64` stays i64 (was the f64 instance)");
+fn sl_c5_other(sl_c5x: f32): i64 { return 0; }
+var sl_c5x = 7;
+assert_eq(sl_tsz(sl_c5x), 8, "an i64 global under a stale `x: f32` stays i64 (was sizeof 4)");
+fn sl_c3_other(sl_c3x): i64 { return sl_c3x; }
+var sl_c3x: f32 = 1.5;
+assert_eq(sl_psz(&sl_c3x), 4, "&x of an f32 global through p: *T binds f32 (was sizeof 8)");
+fn sl_c6_other(sl_c6x: *SlBig): i64 { return 0; }
+var sl_c6x: i32 = 7;
+assert_eq(sl_psz(&sl_c6x), 4, "&x of an i32 global under a stale `x: *Big` binds i32 (was sizeof 8)");
+fn sl_s1_other(sl_s1x): i64 { return sl_s1x; }
+var sl_s1x = SlPt { 1, 2, 3 };
+assert_eq(sl_psz(&sl_s1x), 24, "&x of a struct global through p: *T binds the struct (was sizeof 8)");
+fn sl_sp_other(sl_spx): i64 { return sl_spx; }
+var sl_sp_pt = SlPt { 1, 2, 3 };
+var sl_spx: *SlPt = &sl_sp_pt;
+assert_eq(sl_psz(sl_spx), 24, "a *S global through p: *T binds S (was sizeof 8)");
+fn sl_sv_other(sl_svx): i64 { return sl_svx; }
+var sl_svx = SlPt { 1, 2, 3 };
+assert_eq(sl_tsz(sl_svx), 24, "a struct global by value through q: T binds the struct (was sizeof 8)");
+fn sl_pp_other(sl_ppx): i64 { return sl_ppx; }
+var sl_pp_pt = SlPt { 1, 2, 3 };
+var sl_pp_p: *SlPt = &sl_pp_pt;
+var sl_ppx: **SlPt = &sl_pp_p;
+assert_eq(sl_ppsz(sl_ppx), 24, "a **S global through p: **T binds S (was sizeof 8)");
+fn sl_pa_other(sl_pax): i64 { return sl_pax; }
+var sl_pa_pt = SlPt { 1, 2, 3 };
+var sl_pax: *SlPt = &sl_pa_pt;
+assert_eq(sl_ppsz(&sl_pax), 24, "&x of a *S global through p: **T binds S (was sizeof 8)");
+fn sl_c1_other(sl_c1x): i64 { return sl_c1x; }
+var sl_c1x: f64 = 1.5;
+fn sl_c1_in(): i64 { return sl_fbits(sl_c1x); }
+assert_eq(sl_c1_in(), 1, "control: the same call inside a fn");
+fn sl_c2_other(sl_c2x): i64 { return sl_c2x; }
+fn sl_c2_after(sl_c2q): i64 { return sl_c2q; }
+var sl_c2x: f64 = 1.5;
+assert_eq(sl_fbits(sl_c2x), 1, "control: the fn naming the global's parameter is not the last one");
+
+# --- a non-generic top-level statement reads the global too ---
+fn sl_o1_other(sl_o1x): i64 { return sl_o1x; }
+var sl_o1x = 5;
+sl_o1x += 2;
+assert_eq(sl_o1x, 7, "x += 2 under a stale untyped parameter (was SIGSEGV)");
+fn sl_o2_other(sl_o2x: *i64): i64 { return 0; }
+var sl_o2x = 5;
+sl_o2x += 2;
+assert_eq(sl_o2x, 7, "x += 2 under a stale `x: *i64` (was SIGSEGV)");
+fn sl_o3_other(sl_o3x: i8): i64 { return 0; }
+var sl_o3x = 300;
+sl_o3x += 2;
+assert_eq(sl_o3x, 302, "x += 2 under a stale `x: i8` (was SIGSEGV)");
+fn sl_o4_other(sl_o4x: f64): i64 { return 0; }
+var sl_o4x = 5;
+sl_o4x *= 3;
+assert_eq(sl_o4x, 15, "x *= 3 under a stale `x: f64` (was SIGSEGV)");
+fn sl_o5_other(sl_o5x: SlPt): i64 { return 0; }
+var sl_o5x = 5;
+sl_o5x += 2;
+assert_eq(sl_o5x, 7, "x += 2 under a stale struct parameter (was refused as a struct compound assignment)");
+fn sl_o6_other(): i64 { var sl_o6x: f64v2; return 0; }
+var sl_o6x = 5;
+sl_o6x += 2;
+assert_eq(sl_o6x, 7, "x += 2 under a stale vector local (was refused as a vector compound assignment)");
+fn sl_o7_other(sl_o7x: i16): i64 { return 0; }
+var sl_o7x = 3;
+sl_o7x <<= 2;
+sl_o7x |= 1;
+assert_eq(sl_o7x, 13, "x <<= 2; x |= 1; under a stale `x: i16` (was SIGSEGV)");
+fn sl_o8_other(sl_o8x): i64 { var y = 1; return sl_o8x + y; }
+var sl_o8x = 5;
+sl_o8x -= 2;
+assert_eq(sl_o8x, 3, "x -= 2 under a stale untyped parameter beside a local (was SIGSEGV)");
+fn sl_o9_other(sl_o9y): i64 { var sl_o9x = 1; return sl_o9y + sl_o9x; }
+var sl_o9x = 5;
+sl_o9x -= 2;
+assert_eq(sl_o9x, 3, "x -= 2 under a stale LOCAL of the last fn (was SIGSEGV)");
+var sl_o10buf[64];
+fn sl_o10_other(sl_o10gp: *i64): i64 { return 0; }
+var sl_o10gp: *i32 = &sl_o10buf;
+sl_o10gp += 1;
+var sl_o10d = sl_o10gp;
+assert_eq(sl_o10d - &sl_o10buf, 4, "gp += 1 on a *i32 global under a stale `gp: *i64` steps 4 (was SIGSEGV)");
+fn sl_o11_other(sl_o11i): i64 { return sl_o11i; }
+var sl_o11i = 0;
+var sl_o11s = 0;
+for (sl_o11i = 0; sl_o11i < 4; sl_o11i += 1) { sl_o11s += sl_o11i; }
+assert_eq(sl_o11s * 10 + sl_o11i, 64, "a for loop's i += 1 under a stale parameter i (was SIGSEGV)");
+fn sl_o12_other(sl_o12n): i64 { var sl_o12acc = 0; return sl_o12n + sl_o12acc; }
+var sl_o12n = 0;
+var sl_o12acc = 0;
+while (sl_o12n < 5) { sl_o12acc += sl_o12n; sl_o12n += 1; }
+assert_eq(sl_o12acc, 10, "a while body's compound assignments under a stale parameter and local (was SIGSEGV)");
+fn sl_o13_other(sl_o13x: *i64): i64 { return 0; }
+var sl_o13x = 5;
+sl_o13x = sl_o13x + 2;
+assert_eq(sl_o13x, 7, "control: x = x + 2 (the plain assignment read the global through 6.7.20 too)");
+fn sl_o14_other(sl_o14h: f64): i64 { return 0; }
+var sl_o14h = 3;
+var sl_o14y = sl_o14h * 2;
+assert_eq(sl_o14y, 6, "control: an i64 global's arithmetic under a stale `h: f64`");
+var sl_o15buf[64];
+fn sl_o15_other(sl_o15gp): i64 { return sl_o15gp; }
+var sl_o15gp: *i32 = &sl_o15buf;
+var sl_o15q = sl_o15gp + 1;
+assert_eq(sl_o15q - &sl_o15buf, 4, "control: gp + 1 on a *i32 global under a stale untyped gp steps 4");
+
+var r = assert_summary();

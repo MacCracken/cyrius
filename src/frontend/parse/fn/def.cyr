@@ -5235,6 +5235,13 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fs_floor = _fs_saved_floor;
     SLVAR(S, saved_lv);
     SINFN(S, 0);
+    # ⛔ 6.7.21 — no local outlives its fn. GFLC stayed at this body's slot count, so FINDLOCAL at top level found the
+    # last fn's parameters and locals, and every top-level reader not guarded on GINFN read them: a generic call's
+    # argument named like the last fn's parameter bound T from that parameter (`fn other(x)` last, `var x: f64`;
+    # `bits(x)` ran the i64 instance), and `x += 2` loaded the global from a frame slot top level has not (SIGSEGV).
+    # A fn emitted inside another (a generic instance, the async constructor) is put back by `_fnst_restore`.
+    # tests/gates/frontend/generic_toplevel_stale_local.sh. CHANGELOG [6.7.21]
+    SFLC(S, 0);
     # v4.8.4-alpha5: clear #regalloc mirror so nested/sibling fns without
     # the directive don't inherit it.
     _cur_fn_regalloc = 0;
