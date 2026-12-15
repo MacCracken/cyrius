@@ -690,7 +690,8 @@ those.
   handshake. The reason: native — `tls_native_get_last_error(handle)` on the native handle the
   hook received (a `TLS_ERR_*`: `TLS_ERR_TIMEOUT`, `TLS_ERR_ALERT`,
   `TLS_ERR_CERT_HOSTNAME_MISMATCH`, …); libssl (6.6.16) — the next `tls_read` returns it: the
-  failure is recorded on the ctx as a `TLS_ERR_*` (`TLS_ERR_TIMEOUT` for a deadline,
+  failure is recorded on the ctx as a `TLS_ERR_*` (`TLS_ERR_TIMEOUT` for a deadline, or — since
+  6.7.21 (a22) — the socket's own SO_RCVTIMEO / SO_SNDTIMEO expiring on a blocking socket,
   `TLS_ERR_ALERT` / `TLS_ERR_PROTOCOL` / `TLS_ERR_IO` from libssl's error, and
   `TLS_ERR_HANDSHAKE_FAILED` (-2) when libssl named no terminal error — a non-blocking socket
   with nothing ready and no deadline among them: use `tls_set_deadline`, not retries). After it,
