@@ -59,13 +59,16 @@
 #      that waited for the include walk: an error inside its body, one after it, and the backstop at a K&R struct's
 #      `}` line, each where it is written; i6 the include-nesting cap counts include walks, not the walk that expands
 #      the derives (a41): a 16-deep include chain whose deepest file holds a `#derive` builds and runs its accessors,
-#      as through 6.7.20, and a 17-deep one is refused by name (`preprocessor include nesting exceeded 16 levels`).
-#      CYCC= the tree before a41 (e4f995f0e) -> RED 3 (the control, i2, i3 refused); no enum name recorded early (the
-#      `_pp_dfwd_add` call dropped from pass.cyr's `_pp_derive_line`) -> the same 3; the entry's derives expanded where
-#      PP_PASS meets them (`_pp_dcarry = 0;` at PP_PASS's start) -> RED 3 (i1, the control, i2); the derives expanded
-#      one walk early, in the walk after PP_PASS whatever it read (PP_IFDEF_PASS's `dexp` set on `_pp_dheld` alone) ->
-#      i2 RED; the cap counting the expansion walk as an include level (PP_IFDEF_PASS's `if (iter >= 16) {`, the
-#      `+ dexp` dropped) -> i6 RED (the 16-deep chain refused).
+#      as through 6.7.20, and a 17-deep one is refused by name (`preprocessor include nesting exceeded 16 levels`);
+#      i7 a plain derive the derive refuses (`Vec<Str>`) is refused in the expansion walk: after a stray `#else` below
+#      it (both reported, the `#else` first), and not at all past an `include` that cannot be opened (6.7.20 refused
+#      the derive first, alone).
+#      CYCC= the tree before a41 (e4f995f0e) -> RED 4 (the control, i2, i3 refused; i7); no enum name recorded early
+#      (the `_pp_dfwd_add` call dropped from pass.cyr's `_pp_derive_line`) -> RED 3 (the control, i2, i3); the entry's
+#      derives expanded where PP_PASS meets them (`_pp_dcarry = 0;` at PP_PASS's start) -> RED 4 (i1, the control, i2,
+#      i7); the derives expanded one walk early, in the walk after PP_PASS whatever it read (PP_IFDEF_PASS's `dexp` set
+#      on `_pp_dheld` alone) -> i2 RED; the cap counting the expansion walk as an include level (PP_IFDEF_PASS's
+#      `if (iter >= 16) {`, the `+ dexp` dropped) -> i6 RED (the 16-deep chain refused).
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -381,6 +384,18 @@ else
     elif ! grep -q '^error: preprocessor include nesting exceeded 16 levels$' "$T/ch17.err"; then bad "I: i6 the 17-deep chain was not refused by the cap: $(grep -m1 '^error' "$T/ch17.err")"
     else ok "I: i6 a 16-deep include chain with a #derive in its deepest file builds and runs (7); 17 deep is refused by the cap"; fi
 fi
+# i7: a plain derive the derive refuses is refused in the expansion walk (a41): after a later line's preprocessor error,
+# and not at all when a later include cannot be opened (that ends the build first).
+VMSG='error: #derive Vec<Str> field is not supported'
+printf '#derive(Serialize)\nstruct T { s: Vec<Str>; n; }\n#else\nvar r = 0;\n' > "$T/i7a.cyr"
+printf '#derive(Serialize)\nstruct T { s: Vec<Str>; n; }\ninclude "%s/no_such_file.cyr"\nvar r = 0;\n' "$T" > "$T/i7b.cyr"
+ibuild i7a; ra=$rc; ea=$(grep '^error' "$T/i7a.err" | tr '\n' '|')
+ibuild i7b; rb=$rc; eb=$(grep '^error' "$T/i7b.err" | tr '\n' '|')
+want_a="error:<source>:3:1: #else without a matching #if / #ifdef / #ifndef / #ifplat|$VMSG"
+want_b="error: cannot open include file: $T/no_such_file.cyr|"
+if [ "$ra" -eq 0 ] || [ "${ea#"$want_a"}" = "$ea" ]; then bad "I: i7 a refused derive above a stray #else: rc $ra, '$ea', want the #else error, then the derive's"
+elif [ "$rb" -eq 0 ] || [ "$eb" != "$want_b" ]; then bad "I: i7 a refused derive above an include that cannot be opened: rc $rb, '$eb', want '$want_b' alone"
+else ok "I: i7 a refused plain derive is refused in the expansion walk: after a later line's #else error, and not past an include that cannot be opened"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, an enum derived below it by name, and the include-nesting cap counts include walks only (I)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, an enum derived below it by name, the include-nesting cap counts include walks only, and a refused derive is refused in the expansion walk (I)"

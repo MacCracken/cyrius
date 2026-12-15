@@ -518,7 +518,10 @@ fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
 # the conditionals take); the walk after the first one that reads nothing expands them all, top to bottom — the reading
 # order, as a33's — every enum's name known (PP_DERIVE_ENUM). A construct that is not the plain shape (`_pp_dspan` -1: a
 # line inside it a pass acts on, a header the derive refuses) expands where it stands, as through 6.7.20: the derive
-# reads those lines raw and refuses them there, before any later error. CHANGELOG [6.7.21]
+# reads those lines raw and refuses them there, before any later error. A plain construct the derive refuses
+# (`Vec<Str>`, a struct with no fields, accessors on an enum) is refused in the expansion walk instead: after the
+# preprocessor errors of the lines below it, and not at all when a later `include` cannot be opened, which ends the
+# build first (through 6.7.20 it was refused where it stood). CHANGELOG [6.7.21]
 var _pp_dcarry = 0;
 var _pp_dheld = 0;   # the walk carried a `#derive` (6.7.21's a41)
 var _pp_dread = 0;   # the walk read a file (`_pp_include_line`; 6.7.21's a41)
