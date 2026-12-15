@@ -24,7 +24,10 @@
 #              valid multi-file module files on pi, ecb and ach. (REFACTOR-01) The cx driver
 #              (all four of its per-target argv blocks) reads it too, for parity. (REVBE-02)
 #   pie      — every aarch64 compiler honours `--pie` and CYRIUS_PIE=1 (ET_DYN that runs) and
-#              defaults to ET_EXEC. The native fork read neither and wrote ET_EXEC, rc 0.
+#              defaults to ET_EXEC. The native fork read neither and wrote ET_EXEC, rc 0. (6.7.21's
+#              a35) So do the x86 forks in their ELF mode — cycc, the PE host stage and cycc.exe with
+#              CYRIUS_TARGET_WIN=0: src/main_win.cyr read neither (both of its argv walks) and wrote
+#              ET_EXEC, rc 0.
 #   macho    — the native aarch64 fork, which has no Mach-O emitter, REFUSES CYRIUS_MACHO_ARM=1
 #              by name (rc 1, no output). It compiled the program and wrote 0 bytes, rc 0.
 #              (6.7.21) The x86 forks, which have no arm64 emitter (cycc, the PE host stage,
@@ -32,7 +35,8 @@
 #              diagnostic. They refused only at emit, after a "syscall N not routed by the Mach-O
 #              ARM translation" warning per syscall in the program (130 for a stdlib program).
 #   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
-#              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on cycc: `K=0x`
+#              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
+#              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
 #              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
 #              The driver's four hand loops stopped at a non-digit by re-testing a byte 99,999 past
 #              the 256-byte env scratch: `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
@@ -76,6 +80,12 @@
 #                                                      -> RED "kernel native_qemu default" + "kernel native_qemu 0x40200000"
 #   (6.7.21) main.cyr's four count-knob loops back in place of `_env_decimal`
 #                                                      -> RED "caps x86 <each knob>: rc 139 at 0x"
+#   (6.7.21, a35) main_win.cyr's `_x86_regalloc_knobs()` call deleted
+#                                                      -> RED "caps win_host / cycc.exe_wine" PICKER / AUTO
+#   (6.7.21, a35) main_win.cyr's --pie arms deleted (both walks)
+#                                                      -> RED "pie win_host flag" + "pie cycc.exe_wine flag"
+#   (6.7.21, a35) main_win.cyr's CYRIUS_PIE read deleted
+#                                                      -> RED "pie win_host env" + "pie cycc.exe_wine env"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -240,6 +250,28 @@ printf '%s\n' "$AFORKS" | while IFS='|' read -r l c; do
         fi
     done
 done
+# The x86 forks (6.7.21's a35): cycc, and the PE host stage and cycc.exe in their ELF mode
+# (CYRIUS_TARGET_WIN=0) — both argv walks of src/main_win.cyr (/proc, GetCommandLineW) read --pie.
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+    for how in none env flag; do
+        rc=0
+        case $how in
+            none) env CYRIUS_TARGET_WIN=0 $c < "$T/m.cyr" > "$T/pie" 2> "$T/pie.err" || rc=$? ;;
+            env)  env CYRIUS_TARGET_WIN=0 CYRIUS_PIE=1 $c < "$T/m.cyr" > "$T/pie" 2> "$T/pie.err" || rc=$? ;;
+            flag) env CYRIUS_TARGET_WIN=0 $c --pie < "$T/m.cyr" > "$T/pie" 2> "$T/pie.err" || rc=$? ;;
+        esac
+        want=0300; [ $how = none ] && want=0200
+        got=$(etype "$T/pie")
+        echo x >> "$T/nrows"
+        if [ "$rc" != 0 ] || [ "$got" != "$want" ]; then
+            nm=EXEC; [ "$got" = 0300 ] && nm=DYN
+            echo "  FAIL: fork_flag_parity pie $l $how: rc $rc, e_type $nm ($got, want $want)"; echo x >> "$T/red"; continue
+        fi
+        chmod +x "$T/pie"; r=0; "$T/pie" || r=$?
+        [ "$r" = 42 ] || { echo "  FAIL: fork_flag_parity pie $l $how: the binary exited $r (want 42)"; echo x >> "$T/red"; }
+    done
+done
 if [ "$HAVE_QEMU" = 1 ]; then
     rc=0; env CYRIUS_MACHO_ARM=1 qemu-aarch64 "$T/a64n" < "$T/m.cyr" > "$T/mo" 2> "$T/mo.err" || rc=$?
     rows=$((rows + 1))
@@ -272,7 +304,7 @@ include "lib/io.cyr"
 print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
 XC
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
-    case $l in x86) ;; *) continue ;; esac
+    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
     for kv in "CYRIUS_REGALLOC_PICKER_CAP|" "CYRIUS_REGALLOC_AUTO_CAP|" "CYRIUS_DCE_CAP|CYRIUS_IR=3" "CYRIUS_DSE_CAP|CYRIUS_IR=3"; do
         k=${kv%%|*}; ir=${kv#*|}
         r0=0; env $ir $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
@@ -369,5 +401,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0

@@ -130,6 +130,15 @@ if (_vn > 0) {
         }
         # "--strict" (6.7.19's D6), the whole word (see _strict_mode, util.cyr). CHANGELOG [6.7.19]
         if (_arg_is_strict(_vbuf + _vi, _vn - _vi) == 1) { _strict_mode = 1; }
+        # "--pie" (v6.1.6) — position-independent codegen, as src/main.cyr reads it (and CYRIUS_PIE=1,
+        # below). chars p(112) i(105) e(101); "--pa" is --parse-ts. CHANGELOG [6.7.21]
+        if (_vi + 5 <= _vn) {
+            if (load8(_vbuf + _vi) == 45 && load8(_vbuf + _vi + 1) == 45) {
+                if (load8(_vbuf + _vi + 2) == 112 && load8(_vbuf + _vi + 3) == 105 && load8(_vbuf + _vi + 4) == 101) {
+                    _pie_mode = 1;
+                }
+            }
+        }
         # Skip to next arg (past next \0)
         while (_vi < _vn && load8(_vbuf + _vi) != 0) { _vi = _vi + 1; }
         _vi = _vi + 1;
@@ -142,9 +151,10 @@ if (_vn > 0) {
 # so we walk it char-by-char (2 bytes each, ASCII low byte) and, at each
 # token start (string start or just after an unquoted space), test the
 # first four chars for "--ve" (--version → print + exit), "--sy" or "--al"
-# (set the flag), and the whole token for "--strict" (`_warg_is_strict`, 6.7.19).
-# Reading +6 max stays inside the kernel-owned, double-NUL-terminated buffer
-# (`_warg_is_strict` reads past a char only while every char before it matched).
+# (set the flag), the first five for "--pie" (6.7.21), and the whole token for
+# "--strict" (`_warg_is_strict`, 6.7.19). Every read stays inside the kernel-owned,
+# double-NUL-terminated buffer: past +6 a char is read only while every char before
+# it matched (`--pie`'s +8, `_warg_is_strict`).
 # ASCII-only, like lib/args_win.cyr; a path containing "--version" mid-token is
 # not at a token start, so no false hit.
 #ifdef CYRIUS_TARGET_WIN
@@ -187,6 +197,13 @@ if (_vw != 0) {
                             }
                             # "--strict" (6.7.19's D6): the whole token. CHANGELOG [6.7.19]
                             if (_warg_is_strict(_vw + _wi) == 1) { _strict_mode = 1; }
+                            # "--pie" (v6.1.6, as src/main.cyr reads it): UTF-16 p(112) i(105)
+                            # e(101); +8 is read only once +6 matched. CHANGELOG [6.7.21]
+                            if (load8(_vw + _wi + 4) == 112) {
+                                if (load8(_vw + _wi + 6) == 105) {
+                                    if (load8(_vw + _wi + 8) == 101) { _pie_mode = 1; }
+                                }
+                            }
                         }
                     }
                     _wtok = 0;
@@ -281,14 +298,17 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # name the target that format is for: exactly what src/main.cyr predefines for the same output, so the
 # image this compiler writes is the program cycc writes. PE is this compiler's default (cycc with
 # CYRIUS_TARGET_WIN=1): CYRIUS_TARGET_WIN (and CYRIUS_TARGET_EFI under CYRIUS_TARGET_EFI=1, which
-# implies PE). CYRIUS_TARGET_WIN=0 asks for a Linux ELF — CYRIUS_TARGET_LINUX — and CYRIUS_MACHO=1
-# for an x86_64 Mach-O — CYRIUS_TARGET_MACOS — unless CYRIUS_TARGET_WIN=1 is also set, as cycc
-# reads the same pair; CYRIUS_MACHO_ARM=1 is refused, by name, as cycc refuses it. The predefine stood here unconditionally and the format switches came
+# implies PE). CYRIUS_TARGET_WIN=0 asks for a Linux ELF — CYRIUS_TARGET_LINUX — CYRIUS_MACHO=1 for an
+# x86_64 Mach-O — CYRIUS_TARGET_MACOS — and CYRIUS_TARGET_AGNOS=1 for an agnos ELF — CYRIUS_TARGET_AGNOS
+# — the last two unless CYRIUS_TARGET_WIN=1 is also set, as cycc reads the same pairs (6.7.21's a35: a
+# format named alone picks it here as on cycc); CYRIUS_MACHO_ARM=1 is refused, by name, as cycc refuses
+# it. The predefine stood here unconditionally and the format switches came
 # after it (before pass 1), so an ELF from cycc.exe took the stdlib's Windows arms (getenv answered
 # unset; 6.7.21's `_args_sp0` anchor is a Linux arm) and a Mach-O took them with Win64 codegen. Every
 # target predefines CYRIUS_HAS_VAL_SIMD_PARAMS (src/main.cyr, v6.4.81). The `_TARGET_*` flags are set
-# from the same three values before pass 1, below. CHANGELOG [6.7.21]
+# from the same values before pass 1, below. CHANGELOG [6.7.21]
 var _win_efi = _env_var_is_1("CYRIUS_TARGET_EFI");
+var _win_agnos = _env_var_is_1("CYRIUS_TARGET_AGNOS");
 var _win_macho = 0;
 if (_env_var_is_1("CYRIUS_MACHO") == 1) { _win_macho = 1; }
 # The x86 backend has no arm64 emitter: refused before the compile, with cycc's line (src/main.cyr),
@@ -299,7 +319,7 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
 }
 var _win_pe = 1;
 if (_env_var_is_0("CYRIUS_TARGET_WIN") == 1) { _win_pe = 0; }
-if (_win_macho != 0) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }
+if (_win_macho != 0 || _win_agnos == 1) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }
 if (_win_efi == 1) { _win_pe = 1; }
 if (_win_pe == 1) {
     # Windows-shaped stdlib peers (syscalls_windows.cyr, alloc_windows.cyr, ...). Under UEFI also
@@ -309,10 +329,24 @@ if (_win_pe == 1) {
     if (_win_efi == 1) { PP_PREDEFINE(S, "CYRIUS_TARGET_EFI"); }
 } else { if (_win_macho != 0) {
         PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
-    } else {
-        PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
-    } }
+    } else { if (_win_agnos == 1) {
+            # agnos ring-3: x86_64 ELF, the agnos syscall ABI — not CYRIUS_TARGET_LINUX (src/main.cyr).
+            PP_PREDEFINE(S, "CYRIUS_TARGET_AGNOS");
+        } else {
+            PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
+        } } }
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+# ⛔ 6.7.21 (a35) — EVERY OTHER KNOB THAT SHAPES CYCC'S IMAGE IS READ HERE AS src/main.cyr READS IT, at
+# the same point of the compile, so for the same source and environment this compiler writes cycc's
+# bytes: CYRIUS_PIE (and --pie, in both argv walks above), the register allocator's knobs,
+# CYRIUS_KERNEL / CYRIUS_KERNEL_BASE, CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM, CYRIUS_TARGET_AGNOS's
+# `_TARGET_AGNOS` (the landing's agnos park, EEXIT's agnos exit), CYRIUS_ELF64_KERNEL, and CYRIUS_IR
+# with its passes. In PE mode CYRIUS_PIE / CYRIUS_KERNEL mean what they mean in cycc's
+# CYRIUS_TARGET_WIN=1 build. This fork read none of them: asked for an agnos ELF, a PIE or a kernel
+# image it wrote the plain image, rc 0, without a word. The Windows CLI still refuses --agnos and --pie
+# (cbt/cli_args.cyr). pe_hosted_elf_object.sh rows 9 – 12. CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+_x86_regalloc_knobs();
 
 # Preprocess includes
 PREPROCESS(S);
@@ -336,6 +370,15 @@ S64(S + 0x18DA08, 0);       # in_fn
 S64(S + 0x18DA10, 0);       # local_cnt
 S64(S + 0x18F830, 0);       # struct_count
 S64(S + 0x18FCA0, 0);       # kernel_mode
+# CYRIUS_KERNEL=1 forces kernel mode (cbt's `--target=<arch>-bare-metal-elf`); CYRIUS_KERNEL_BASE=0x<hex>
+# sets the kernel load / link base (cell 0x18FCE8; 0 = the built-in 0x100000) — src/main.cyr's reads,
+# after the kmode reset as there. CHANGELOG [6.2.27] [6.3.3] [6.7.21]
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
+var _kbase_env = _read_env("CYRIUS_KERNEL_BASE");
+if (_kbase_env != 0) {
+    var _kb = _parse_hex_env(_kbase_env);
+    if (_kb != 0) { S64(S + 0x18FCE8, _kb); }
+}
 S64(S + 0x18FCB8, 1);       # cur_line (starts at 1)
 S64(S + 0x18FCC0, 0);       # scope_depth
 S64(S + 0x1903D8, 0);       # expr_stype
@@ -380,6 +423,14 @@ if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 # CHANGELOG [6.7.21]
 _TARGET_MACHO = _win_macho;
 _TARGET_PE = _win_pe;
+# The codegen knobs src/main.cyr reads at this point (6.7.21's a35): the callee-saved frame trim and
+# the redundant-reload elimination (default ON, `=0` opts out), agnos's exit and landing park
+# (`_TARGET_AGNOS`, read as cycc reads it, beside any other format), and the ELF64 kernel class.
+# CHANGELOG [6.7.21]
+if (_env_var_is_0("CYRIUS_FRAMETRIM") == 1) { _FRAMETRIM_OK = 0; }
+if (_env_var_is_0("CYRIUS_RELOADELIM") == 1) { _RELOADELIM_OK = 0; }
+_TARGET_AGNOS = _win_agnos;
+if (_env_var_is_1("CYRIUS_ELF64_KERNEL") == 1) { _TARGET_ELF64_KERNEL = 1; }
 # UEFI Application output via CYRIUS_TARGET_EFI=1 (v5.11.47). Same
 # PE32+ container, MS x64 ABI, and .reloc as the Windows path —
 # Subsystem byte flips 3 → 0xA (IMAGE_SUBSYSTEM_EFI_APPLICATION), no
@@ -395,15 +446,10 @@ _tl_pass1(S, 1);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/fron
 # v6.5.17 — the DCE pre-scan referenced-name bitmap is GONE with the parse-time
 # body skip it fed. See src/main.cyr for the full note.
 
-# cycc: opt-in IR recording via CYRIUS_IR=1|2
-var _ir_env = _read_env("CYRIUS_IR");
-if (_ir_env != 0) {
-    var _ir_ch = load8(_ir_env);
-    if (_ir_ch >= 49 && _ir_ch <= 51) {
-        IR_SENABLE(S, 1);   # takes the IR arena (src/common/ir.cyr) — CHANGELOG [6.7.14]
-        ir_reset(S);
-    }
-}
+# CYRIUS_IR=1|2|3: the mode character, a snapshot (`_x86_ir_mode`, src/backend/x86/fixup.cyr — the
+# reading src/main.cyr makes; this fork held the pointer, so its CYRIUS_IR=2 dump tested whatever
+# knob pass 2 read last). CHANGELOG [6.7.21]
+var _ir_mode = _x86_ir_mode(S);
 
 # v6.3.5 AR-01 — monomorphization opt-in is now read BEFORE pass-1 (v6.3.39 Windows
 # parity). This site retired.
@@ -520,39 +566,11 @@ EMACHO_SYSX_STUBS(S);
 # CHANGELOG [6.7.14]
 EPE_ERRNO_STUBS(S);
 
-# cycc: IR stats/dump
-if (IR_ENABLED(S) == 1) {
-    var ir_bbs = ir_build_bbs(S);
-    var ir_edges = ir_build_edges(S);
-    var ir_lase_n = ir_lase(S);
-    # LASE/DBE codebuf patching disabled — IR doesn't capture all emit
-    # calls. NOP-filling an IR node's CP range can destroy adjacent
-    # non-IR code. Analysis-only until ALL emission goes through IR.
-    var ir_lase_bytes = 0;
-    var ir_dbe_bytes = 0;
-    # DBE disabled — IR doesn't capture all emit calls (EB/E2/E3 direct,
-    # EEXIT, ESTOREPARM, etc. are not instrumented). NOP-filling a BB's
-    # CP range can destroy non-IR code. Safe only after ALL emission goes
-    # through IR. Tracked for beta.
-    # if (load8(_ir_env) == 51) { ir_dbe_bytes = ir_dead_block_elim(S); }
-    syscall(SYS_WRITE, 2, "ir: ", 4);
-    PRNUM(IR_NCNT(S));
-    syscall(SYS_WRITE, 2, " nodes, ", 8);
-    PRNUM(ir_bbs);
-    syscall(SYS_WRITE, 2, " BBs, ", 6);
-    PRNUM(ir_edges);
-    syscall(SYS_WRITE, 2, " edges, ", 8);
-    PRNUM(ir_lase_n);
-    syscall(SYS_WRITE, 2, " LASE", 5);
-    if (ir_dbe_bytes > 0) {
-        syscall(SYS_WRITE, 2, ", ", 2);
-        PRNUM(ir_dbe_bytes);
-        syscall(SYS_WRITE, 2, "B DBE", 5);
-    }
-    syscall(SYS_WRITE, 2, "\n", 1);
-    # CYRIUS_IR=2: verbose dump
-    if (load8(_ir_env) == 50) { ir_dump(S); }
-}
+# CYRIUS_IR: the IR passes — `_x86_ir_passes` (src/backend/x86/fixup.cyr), src/main.cyr's ONE copy:
+# CYRIUS_IR=3's fixed point, LASE, the NOP compaction at the seam before FIXUP, the `ir:` line,
+# CYRIUS_IR=2's dump. This fork's own copy was analysis-only, so its CYRIUS_IR=3 image was not cycc's
+# (6.7.21's a35). CHANGELOG [6.7.21]
+if (IR_ENABLED(S) == 1) { _x86_ir_passes(S, _ir_mode); }
 
 # Fixup + ELF + write
 FIXUP(S);

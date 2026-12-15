@@ -3,6 +3,7 @@
 # with CYRIUS_TARGET_WIN=0) byte-identical to the Linux one, and EMITELF_OBJ uses no raw brk.
 # 6.7.21 (a31): and in every output mode it writes the program cycc writes for that target — its
 # ELF, Mach-O and UEFI images equal the Linux compiler's, stdlib included (rows 3 – 6).
+# 6.7.21 (a35): and under every other knob that shapes cycc's image it writes cycc's bytes (rows 9 – 13).
 #
 # THE BUG. EMITELF_OBJ (src/backend/x86/fixup.cyr) extended brk for its scratch tables, on the
 # stale premise "Compiler has no alloc()". It was the last raw brk in shared x86 code:
@@ -46,6 +47,25 @@
 #      orders it in every mode; cycc.exe emitted the gvar inits first in every mode (6.7.21). Each
 #      case's Linux image is built under the same env as cycc.exe's (CYRIUS_TARGET_WIN=0 is cycc's
 #      default ELF), so the cases differ only in the env string.
+#   9  under wine (6.7.21's a35): the a35 filing's repro, verbatim — with CYRIUS_TARGET_WIN=0 plus
+#      CYRIUS_TARGET_AGNOS=1 / CYRIUS_PIE=1 / CYRIUS_KERNEL=1 (± CYRIUS_KERNEL_BASE) cycc.exe writes
+#      cycc's agnos ELF / ET_DYN / kernel image byte for byte; it read none of the knobs and wrote the
+#      plain 75,552 B Linux ELF, rc 0, in every case.
+#  10  under wine: a format named alone picks it, as on cycc — CYRIUS_TARGET_AGNOS=1 without
+#      CYRIUS_TARGET_WIN writes cycc's agnos ELF (with no format named cycc.exe writes PE).
+#  11  under wine: CYRIUS_PIE=1, CYRIUS_KERNEL=1 and `--pie` in cycc.exe's PE mode write what cycc's
+#      CYRIUS_TARGET_WIN=1 build writes; `--pie` in the ELF mode; a `kernel;` source's PIE (PE and ELF),
+#      CYRIUS_ELF64_KERNEL=1 and CYRIUS_KERNEL_BASE in the ELF mode.
+#  12  under wine: the codegen knobs — CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
+#      CYRIUS_REGALLOC_AUTO_CAP=0, CYRIUS_IR=3 and its CYRIUS_FOLD_OFF / CYRIUS_LASE_OFF / CYRIUS_DCE_CAP
+#      / CYRIUS_DSE_CAP (PE), three of them in the ELF mode — and CYRIUS_IR=2's dump (stderr and image
+#      equal to cycc's, with CYRIUS_TYPE_CHECK=1 set: its read in pass 2 overwrote the IR pointer this
+#      fork held, so it dumped nothing). Every row 9 – 12 case is anti-vacuous: cycc's image with the
+#      knob differs from cycc's without it, same mode (floor 25 cases).
+#  13  static, no wine: every CYRIUS_* name src/main.cyr passes to `_env_var_is_1` / `_env_var_is_0` /
+#      `_read_env` / `_env_decimal` is passed to one of them in src/main_win.cyr too, and every shared
+#      `_x86_*` helper main.cyr's top level calls is called there; CYRIUS_PROF (timings on stderr) is
+#      the one exemption, by name.
 # MUTATION (6.6.10, built and run): restore the brk pair → row 1 reports 2 warnings, row 2
 # names the line, row 3 fails every fixture with the brk error — RED on all three.
 # MUTATION (6.7.21, a31, built and run): src/main_win.cyr's predefines back to the unconditional
@@ -59,6 +79,19 @@
 # main_win's `if (_win_macho != 0) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }` made
 # `_win_pe = 0` (CYRIUS_TARGET_WIN=1 ignored beside CYRIUS_MACHO=1) → row 5's
 # `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` case RED (cycc.exe wrote its 81,920 B Mach-O, cycc 118,784 B).
+# MUTATION (6.7.21, a35, each a scratch copy of the tree, cycc.exe built from it and the gate run):
+#   the CYRIUS_TARGET_AGNOS read (`_win_agnos = 0`)     -> agnos-ELF, agnos-alone, row 13 RED
+#   `_TARGET_AGNOS = _win_agnos` deleted                 -> agnos-ELF, agnos-alone RED (83,848 B: no park)
+#   the CYRIUS_PIE read deleted                          -> pie-ELF, pie-PE, pie-kernel-src-PE / -ELF, row 13 RED
+#   both --pie arms deleted                              -> pie-flag-PE, pie-flag-ELF RED
+#   the CYRIUS_KERNEL read deleted                       -> kernel-ELF, kernel-base-ELF, kernel-PE, row 13 RED
+#   the CYRIUS_KERNEL_BASE store deleted                 -> kernel-base-ELF, kernel-base-src RED
+#   the CYRIUS_FRAMETRIM read deleted                    -> frametrim-PE, frametrim-ELF, row 13 RED
+#   the CYRIUS_RELOADELIM read deleted                   -> reloadelim-PE, reloadelim-ELF, row 13 RED
+#   the CYRIUS_ELF64_KERNEL read deleted                 -> elf64-kernel-src, row 13 RED
+#   the `_x86_regalloc_knobs()` call deleted             -> picker-cap-PE, auto-cap-PE, row 13 RED
+#   `_x86_ir_passes` back to the fork's analysis-only block -> the six ir3 cases, row 13 RED
+#   `_x86_ir_mode` back to the held pointer              -> ir2-dump (2 lines, not 21,608), row 13 RED
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
 # identical to Linux); wine is the local approximation. 6.7.21 (a31), on cass: cycc.exe's ELF of
 # the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are
@@ -211,12 +244,104 @@ XH
       elif ! cmp -s "$T/$4.lin" "$T/$4.pe"; then _bad "$4: cycc.exe's image ($1) differs from the Linux compiler's"
       else pass=$((pass + 1)); fi
     done
+
+    # ── rows 9 – 12: every other knob that shapes cycc's image, read as cycc reads it (6.7.21's a35) ──
+    # One row per knob: NAME|SOURCE|ENV (both compilers)|EXTRA (cycc only)|ARGV (both)|BASE (cycc's run
+    # without the knob, same mode). cycc.exe writes PE with no format named, so a PE-mode row gives
+    # cycc CYRIUS_TARGET_WIN=1 as EXTRA. Each row: cycc's image under ENV differs from its BASE image
+    # (anti-vacuous: the knob shapes the bytes), and cycc.exe's image under ENV is cycc's, byte for byte.
+    printf 'fn h(x): i64 {\n    var cl = |y| y + 1;\n    var r = x + 2;\n    var s = r * 3;\n    return s;\n}\nsyscall(60, h(2) - 12);\n' > "$T/rp.cyr"
+    W0=CYRIUS_TARGET_WIN=0
+    W1=CYRIUS_TARGET_WIN=1
+    RN=0
+    while IFS='|' read -r nm src ev ex av bs; do
+      [ -n "$nm" ] || continue
+      case $nm in '#'*) continue ;; esac
+      RN=$((RN + 1))
+      r0=0; env $bs "$CC" < "$T/$src.cyr" > "$T/kb.base" 2> /dev/null || r0=$?
+      r1=0; env $ev $ex "$CC" $av < "$T/$src.cyr" > "$T/kb.lin" 2> "$T/kb.lin.err" || r1=$?
+      if [ "$r0" -ne 0 ] || [ "$r1" -ne 0 ] || [ ! -s "$T/kb.lin" ]; then _bad "$nm: the Linux compiler rc $r1 (base rc $r0) — $(grep -m1 '^error' "$T/kb.lin.err")"; continue; fi
+      if cmp -s "$T/kb.base" "$T/kb.lin"; then _bad "$nm: the knob changed nothing in the Linux compiler's image (anti-vacuous)"; continue; fi
+      rc=0; env $ev wine "$T/cycc.exe" $av < "$T/$src.cyr" > "$T/kb.pe" 2> "$T/kb.pe.err" || rc=$?
+      if [ "$rc" -ne 0 ]; then _bad "$nm: cycc.exe ($ev $av) rc $rc — $(grep -m1 '^error' "$T/kb.pe.err")"
+      elif ! cmp -s "$T/kb.lin" "$T/kb.pe"; then _bad "$nm: cycc.exe's image ($ev $av) differs from the Linux compiler's ($(wc -c < "$T/kb.pe" | tr -d ' ') B vs $(wc -c < "$T/kb.lin" | tr -d ' ') B)"
+      else pass=$((pass + 1)); fi
+    done <<XR
+# row 9 — the a35 filing's repro, verbatim: the ELF mode with each output knob
+agnos-ELF|h|$W0 CYRIUS_TARGET_AGNOS=1|||$W0
+pie-ELF|h|$W0 CYRIUS_PIE=1|||$W0
+kernel-ELF|h|$W0 CYRIUS_KERNEL=1|||$W0
+kernel-base-ELF|h|$W0 CYRIUS_KERNEL=1 CYRIUS_KERNEL_BASE=0x200000|||$W0
+# row 10 — a format named alone picks it (no CYRIUS_TARGET_WIN): the agnos ELF
+agnos-alone|h|CYRIUS_TARGET_AGNOS=1|||$W0
+# row 11 — CYRIUS_PIE / CYRIUS_KERNEL / --pie in cycc.exe's PE mode mean what they mean in cycc's
+# CYRIUS_TARGET_WIN=1 build; --pie in the ELF mode; a kernel; source (k.cyr)'s PIE, ELF64 class and base
+pie-PE|h|CYRIUS_PIE=1|$W1||$W1
+kernel-PE|h|CYRIUS_KERNEL=1|$W1||$W1
+pie-flag-PE|h||$W1|--pie|$W1
+pie-flag-ELF|h|$W0||--pie|$W0
+pie-kernel-src-PE|k|CYRIUS_PIE=1|$W1||$W1
+pie-kernel-src-ELF|k|$W0 CYRIUS_PIE=1|||$W0
+elf64-kernel-src|k|$W0 CYRIUS_ELF64_KERNEL=1|||$W0
+kernel-base-src|k|$W0 CYRIUS_KERNEL_BASE=0x200000|||$W0
+# row 12 — the codegen knobs: frame trim, reload elimination, the register allocator's caps, CYRIUS_IR=3
+# and its bisection knobs (PE mode), and three of them in the ELF mode
+frametrim-PE|h|CYRIUS_FRAMETRIM=0|$W1||$W1
+reloadelim-PE|rp|CYRIUS_RELOADELIM=0|$W1||$W1
+picker-cap-PE|h|CYRIUS_REGALLOC_PICKER_CAP=0|$W1||$W1
+auto-cap-PE|h|CYRIUS_REGALLOC_AUTO_CAP=0|$W1||$W1
+ir3-PE|h|CYRIUS_IR=3|$W1||$W1
+ir3-fold-off-PE|h|CYRIUS_IR=3 CYRIUS_FOLD_OFF=1|$W1||$W1 CYRIUS_IR=3
+ir3-lase-off-PE|h|CYRIUS_IR=3 CYRIUS_LASE_OFF=1|$W1||$W1 CYRIUS_IR=3
+ir3-dce-cap-PE|h|CYRIUS_IR=3 CYRIUS_DCE_CAP=0|$W1||$W1 CYRIUS_IR=3
+ir3-dse-cap-PE|h|CYRIUS_IR=3 CYRIUS_DSE_CAP=0|$W1||$W1 CYRIUS_IR=3
+frametrim-ELF|h|$W0 CYRIUS_FRAMETRIM=0|||$W0
+reloadelim-ELF|rp|$W0 CYRIUS_RELOADELIM=0|||$W0
+ir3-ELF|h|$W0 CYRIUS_IR=3|||$W0
+XR
+    [ "$RN" -ge 25 ] || _bad "rows 9 – 12 ran $RN knob row(s) (floor 25)"
+    # row 12: CYRIUS_IR=2's dump is cycc's — this fork tested the mode through a held `_read_env` pointer,
+    # which pass 2's CYRIUS_TYPE_CHECK read overwrote, so it dumped nothing.
+    rl=0; env $W1 CYRIUS_IR=2 CYRIUS_TYPE_CHECK=1 "$CC" < "$T/h.cyr" > "$T/d2.lin" 2> "$T/d2.lin.err" || rl=$?
+    rp=0; env CYRIUS_IR=2 CYRIUS_TYPE_CHECK=1 wine "$T/cycc.exe" < "$T/h.cyr" > "$T/d2.pe" 2> "$T/d2.pe.err" || rp=$?
+    nl=$(wc -l < "$T/d2.lin.err" | tr -d ' ')
+    if [ "$rl" -ne 0 ] || [ "$nl" -lt 1000 ]; then _bad "ir2-dump: the Linux compiler rc $rl, $nl stderr line(s) (anti-vacuous: want the dump)"
+    elif [ "$rp" -ne 0 ] || ! cmp -s "$T/d2.lin.err" "$T/d2.pe.err" || ! cmp -s "$T/d2.lin" "$T/d2.pe"; then
+      _bad "ir2-dump: cycc.exe rc $rp, $(wc -l < "$T/d2.pe.err" | tr -d ' ') stderr line(s) — not the Linux compiler's $nl-line dump and image"
+    else pass=$((pass + 1)); fi
     _wine_down; rm -rf "$T/wp"
   fi
+fi
+
+# ── row 13: every knob src/main.cyr reads, src/main_win.cyr reads (static; no wine) ─────────────────
+# The names main.cyr passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` / `_env_decimal` must each
+# be passed to one of them in main_win.cyr too (a predefine's string does not count), and the shared
+# `_x86_*` driver helpers its top level calls (each reads its own knobs: the register allocator's,
+# CYRIUS_IR's passes) must each be called there — so a knob added to cycc alone is red here
+# before cycc.exe silently ignores it. One name is exempt, by name: CYRIUS_PROF (compile timings on
+# stderr; it shapes no byte of the image, and the PE clock reads 0).
+_knames() { sed 's/#.*//' "$1" | grep -oE '(_env_var_is_[01]|_read_env|_env_decimal)\("CYRIUS_[A-Z0-9_]+"' | grep -oE 'CYRIUS_[A-Z0-9_]+' | sort -u; }
+_khelp() { sed 's/#.*//' "$1" | grep -oE '(^|[=({;] *)_x86_[a-z0-9_]+\(' | grep -oE '_x86_[a-z0-9_]+' | sort -u; }
+_knames src/main.cyr > "$T/kn.main"
+_knames src/main_win.cyr > "$T/kn.win"
+_khelp src/main.cyr > "$T/kh.main"
+nk=$(wc -l < "$T/kn.main" | tr -d ' ')
+if [ "$nk" -lt 12 ] || ! grep -qx CYRIUS_PIE "$T/kn.main" || ! grep -qx _x86_regalloc_knobs "$T/kh.main"; then
+  _bad "row 13: read $nk knob name(s) from src/main.cyr (floor 12, CYRIUS_PIE and _x86_regalloc_knobs among them) — the extraction is stale"
+else
+  miss=""
+  for k in $(cat "$T/kn.main"); do
+    [ "$k" = CYRIUS_PROF ] && continue
+    grep -qx "$k" "$T/kn.win" || miss="$miss $k"
+  done
+  for h in $(cat "$T/kh.main"); do
+    sed 's/#.*//' src/main_win.cyr | grep -q "$h(" || miss="$miss $h()"
+  done
+  if [ -n "$miss" ]; then _bad "row 13: src/main.cyr reads what src/main_win.cyr does not:$miss"; else pass=$((pass + 1)); fi
 fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images (ELF, UEFI, PE) match Linux byte for byte, as do its images under every knob that shapes cycc's (agnos, PIE, kernel, codegen, CYRIUS_IR) and main_win.cyr reads every knob main.cyr reads"
 exit 0

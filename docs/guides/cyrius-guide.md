@@ -10638,10 +10638,12 @@ code. The compiler defines exactly one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_
 image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
 `CYRIUS_TARGET_EFI`). The target named is the one the image is for, whichever host compiles it:
 the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
-Linux ELF and defines `CYRIUS_TARGET_LINUX`, and with `CYRIUS_MACHO=1` an x86_64 Mach-O with
-`CYRIUS_TARGET_MACOS` — the image `cycc` writes for that target, byte for byte (6.7.21; through
-6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's Windows arms,
-where `getenv` answered unset, and its Mach-O faulted).
+Linux ELF and defines `CYRIUS_TARGET_LINUX`, with `CYRIUS_MACHO=1` an x86_64 Mach-O with
+`CYRIUS_TARGET_MACOS`, and with `CYRIUS_TARGET_AGNOS=1` an agnos ELF with `CYRIUS_TARGET_AGNOS` (a
+format named alone picks it, as on `cycc`) — the image `cycc` writes for that target, byte for byte
+(6.7.21; through 6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's
+Windows arms, where `getenv` answered unset, and its Mach-O faulted; it ignored
+`CYRIUS_TARGET_AGNOS` and wrote a Linux ELF).
 ⚠ Before v6.6.6 the cx driver predefined none of them, so every
 per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
 not compile for cx at all).
@@ -11095,7 +11097,16 @@ Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that charact
 A call answered in the ANSI code page, where a character with no form there was lost. The compiler
 reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`, `CYRIUS_SYMS` and the
 rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none of them), and a path
-in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names since 6.7.19; the CLI
+in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names since 6.7.19. Since
+6.7.21 every knob that shapes `cycc`'s image is read by `cycc.exe` as `cycc` reads it —
+`CYRIUS_TARGET_AGNOS`, `CYRIUS_PIE` and `--pie`, `CYRIUS_KERNEL` / `CYRIUS_KERNEL_BASE`,
+`CYRIUS_ELF64_KERNEL`, `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, `CYRIUS_REGALLOC_PICKER_CAP` /
+`_AUTO_CAP` / `_DUMP`, and `CYRIUS_IR` with its passes and bisection knobs — so for the same source
+and environment it writes `cycc`'s image byte for byte; with no output format named it writes PE,
+and there `CYRIUS_PIE` / `CYRIUS_KERNEL` mean what they mean to `CYRIUS_TARGET_WIN=1 cycc`
+(through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
+knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
+on `cycc` and `cycc.exe` (`2x` is 2; through 6.7.20 a trailing non-digit faulted `cycc`). The CLI
 reads its home and `TEMP`, and sets the variables it hands the compiler and a test
 (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
@@ -11967,7 +11978,9 @@ CYRIUS_PIE=1 cyrius build src/main.cyr build/myapp
 
 PIE is a Linux ELF mode. The Windows CLI refuses `--pie` by name — `error: --pie is not available
 from the Windows CLI: cycc.exe emits PE only, which has no --pie mode …`, rc 1, nothing written —
-since 6.7.12; before, cycc.exe ignored it and wrote the same image as a plain build. On macOS
+since 6.7.12; before, cycc.exe ignored it and wrote the same image as a plain build. (`cycc.exe`
+run directly reads `--pie` and `CYRIUS_PIE=1` as `cycc` does since 6.7.21: with
+`CYRIUS_TARGET_WIN=0` it writes `cycc`'s ET_DYN.) On macOS
 (6.7.13, decision D43) the arm64 CLI accepts `--pie` as already met: every arm64 Mach-O cycc writes
 is position-independent (`MH_PIE` set, mach_header flags `0x00200084`), so the image is the plain
 build's. The x86_64 macOS CLI refuses it by name, rc 1, nothing written — `error: --pie is not
