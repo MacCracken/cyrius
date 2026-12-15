@@ -47,8 +47,8 @@
 #
 # A libssl-backend client (this process) against a forked native server that misbehaves on cue.
 # A named SKIP when libssl.so.3 or the fdlopen helper is missing. SIGPIPE is ignored here: the
-# tls_write row writes to a closed peer on purpose, and libssl's own SIGPIPE exposure is a separate
-# backlog item, not this test's subject.
+# tls_write row writes to a closed peer on purpose, and libssl's SIGPIPE hold (6.6.14,
+# _tls_ssl_call) is tls_libssl_sigpipe.tcyr's subject, not this test's.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
