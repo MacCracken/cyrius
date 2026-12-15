@@ -1,0 +1,6 @@
+# derive_across_includes, include depth 1, included right after outer.cyr: its struct names leaf.cyr's types, but this
+# file includes nothing. leaf.cyr is read by outer.cyr's include, in the walk that reaches this file, so this derive
+# waits on ANOTHER file's include (6.7.21's a33) — a wait scoped to the file whose include was read would expand it
+# before G and Pt register.
+#derive(Serialize)
+struct Sib { g: G; p: Pt; }

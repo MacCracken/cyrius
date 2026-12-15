@@ -11,8 +11,11 @@
 # (outer.cyr's Mid). Every derive below follows the includes, so each waits for the walk that has processed them
 # (src/frontend/lex/pp/pass.cyr `_pp_derive_line`).
 #
-# Mutation that reddens this file: delete `_pp_dcarry = 1;` from `_pp_include_line` (pass.cyr) — the old order: the
-# build is refused by the layout backstop (Out's nested `In`).
+# Mutations that redden this file: delete `_pp_dcarry = 1;` from `_pp_include_line` (pass.cyr) — the old order: the
+# build is refused by the layout backstop (Out's nested `In`); tie the wait to the file whose include was read (clear
+# `_pp_dcarry` at each `#@file` marker of an included file PP_IFDEF_PASS copies, and set it back at the entry's to
+# whether the walk read a file) — sibling.cyr's Sib expands before leaf.cyr's G and Pt, and the backstop refuses the
+# build (Sib's nested `Pt`).
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -28,6 +31,7 @@ include "tests/fixtures/derive_across_includes/never.cyr"
 #endif
 include "tests/fixtures/derive_across_includes/types.cyr"
 include "tests/fixtures/derive_across_includes/outer.cyr"
+include "tests/fixtures/derive_across_includes/sibling.cyr"
 include "tests/fixtures/derive_across_includes/conditional.cyr"
 
 # The issue's two shapes: an enum field and a Vec of it; a nested struct.
@@ -73,6 +77,7 @@ fn ds_json(d): Str { var sb = str_builder_new(); Ds_to_json(d, sb); return str_b
 fn st_json(s): Str { var sb = str_builder_new(); St_to_json(s, sb); return str_builder_build(sb); }
 fn d2_json(d): Str { var sb = str_builder_new(); D2_to_json(d, sb); return str_builder_build(sb); }
 fn mid_json(m): Str { var sb = str_builder_new(); Mid_to_json(m, sb); return str_builder_build(sb); }
+fn sib_json(b): Str { var sb = str_builder_new(); Sib_to_json(b, sb); return str_builder_build(sb); }
 fn uses_json(u): Str { var sb = str_builder_new(); Uses_to_json(u, sb); return str_builder_build(sb); }
 
 # `vec_get(v, i)`, or -1 when `v` is 0 or shorter (a row reads past nothing when a decode came back short).
@@ -191,6 +196,14 @@ assert_eq(vat(at(mq, 24), 0), 13, "scanner: gs[0] by name");
 assert_eq(at(mq, 32), 6, "scanner: k at 32");
 assert_eq(vat(at(mw, 24), 1), 11, "pairs form: gs[1] by name");
 if (mq != 0) { assert_eq(str_eq_cstr(mid_json(mq), mdoc), 1, "Mid written back as read"); }
+
+test_group("a sibling's include: sibling.cyr's struct, leaf.cyr's types, read by outer.cyr's include");
+assert_eq(sizeof(Sib), 24, "sizeof(Sib) — Pt's 16 bytes");
+var sbdoc = "{\"g\":\"GB\",\"p\":{\"px\":4,\"py\":5}}";
+var sbq = Sib_from_json_str(sbdoc);
+assert_eq(at(sbq, 0), 13, "scanner: g by name");
+assert_eq(at(sbq, 16), 5, "scanner: p.py at 16");
+if (sbq != 0) { assert_eq(str_eq_cstr(sib_json(sbq), sbdoc), 1, "Sib written back as read"); }
 
 test_group("an #ifdef'd-out derive registers nothing");
 assert_eq(sizeof(In), 16, "In is types.cyr's (never.cyr is never read)");
