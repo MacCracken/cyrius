@@ -225,14 +225,11 @@ fn PP_IS_HOST_ONLY(buf, n): i64 {
     return 0;
 }
 
-# Record the first host-only module pulled, and error immediately IF this build already
-# knows it is a kernel build. kernel_mode (S+0x18FCA0) is set from CYRIUS_KERNEL by
-# main.cyr BEFORE preprocessing, which is the `--target=...-bare-metal-elf` path the
-# arc's acceptance names.
-# ⚠ HONEST LIMITATION: a build that declares itself with the SOURCE `kernel;` directive
-# instead of the triple sets kernel_mode during PARSE, i.e. after this runs, so that
-# path is not caught here. Recording the name in `_pp_hostonly_name` is what leaves a
-# later parse-time check possible without re-reading any file.
+# Copy the first host-only module's name (127 bytes at most) into `_pp_hostonly_name`, for the
+# report. Nothing is decided while includes expand: kernel mode is not known yet on every fork
+# (src/main.cyr reads CYRIUS_KERNEL after PREPROCESS; a source's `kernel;` is read in pass 1), so
+# the end of PARSE_PROG (parse/prog.cyr) refuses the pull — for the `--target=...-bare-metal-elf`
+# triple (CYRIUS_KERNEL=1) and a `kernel;` source alike. CHANGELOG [6.7.21]
 fn _pp_ho_copy_name(fname): i64 {
     var i = 0;
     while (i < 127) {
