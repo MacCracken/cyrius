@@ -161,6 +161,73 @@ fn is_attr_line(line, len): i64 {
     return 1;
 }
 
+# 1 if the line is a BANNER: a `#` (at its first non-blank byte) followed by at least one `=`,
+# `-`, `#` or `*` and nothing but those and blanks — `# ======`, `# ---- ----`, `####`. A section
+# divider, never doc text: it ends a doc block (6.7.21's a26). A bare `#` (blanks or nothing after
+# it) is no banner: it is the paragraph break inside a doc. CHANGELOG [6.7.21]
+fn is_banner_line(line, len): i64 {
+    var si = _doc_skip_sp(line, 0, len);
+    if (si >= len) { return 0; }
+    if (load8(line + si) != 35) { return 0; }
+    var mark = 0;
+    var k = si + 1;
+    while (k < len) {
+        var c = load8(line + k);
+        if (c == 61 || c == 45 || c == 35 || c == 42) { mark = 1; }
+        elif (c != 32 && c != 9 && c != 13) { return 0; }
+        k += 1;
+    }
+    return mark;
+}
+
+# The offset in `line` where a doc line's TEXT starts: past the indentation (spaces AND tabs, as
+# is_comment_line skips them), the `#` and one space, within the line. 6.7.21: only spaces were
+# stripped, so a tab-indented doc printed whole, `#` and all. CHANGELOG [6.7.21]
+fn _doc_text_at(line, len): i64 {
+    var ds = _doc_skip_sp(line, 0, len);
+    if (ds < len) { if (load8(line + ds) == 35) { ds += 1; } }
+    if (ds < len) { if (load8(line + ds) == 32) { ds += 1; } }
+    return ds;
+}
+
+# 1 if the doc line's text (from _doc_text_at) holds only blanks — a bare `#` paragraph break.
+fn _doc_text_blank(line, len): i64 {
+    var k = _doc_text_at(line, len);
+    while (k < len) {
+        var c = load8(line + k);
+        if (c != 32 && c != 9 && c != 13) { return 0; }
+        k += 1;
+    }
+    return 1;
+}
+
+# The markdown of the doc block on lines `top` .. `bot` (inclusive, indices into the file's line
+# table): each line's text on a line of its own, a bare `#` an empty line (the paragraph break),
+# with the bare lines at the block's two ends dropped — so a one-line doc renders exactly as it
+# always did. CHANGELOG [6.7.21]
+fn _doc_emit_block(buf, line_starts, lines, top, bot): i64 {
+    while (top <= bot) {
+        if (_doc_text_blank(buf + vec_get(line_starts, top), vec_get(lines, top)) == 0) { break; }
+        top += 1;
+    }
+    while (bot >= top) {
+        if (_doc_text_blank(buf + vec_get(line_starts, bot), vec_get(lines, bot)) == 0) { break; }
+        bot = bot - 1;
+    }
+    var i = top;
+    while (i <= bot) {
+        var dl = buf + vec_get(line_starts, i);
+        var dn = vec_get(lines, i);
+        if (_doc_text_blank(dl, dn) == 0) {
+            var ds = _doc_text_at(dl, dn);
+            syscall(1, 1, dl + ds, dn - ds);
+        }
+        syscall(1, 1, "\n", 1);
+        i += 1;
+    }
+    return 0;
+}
+
 # The offset just past the string or char literal whose opening quote is at line[p] (a `\`
 # escapes the next byte), else len.
 fn _doc_lit_end(line, p, len): i64 {
@@ -255,8 +322,8 @@ fn process_file(filepath, check_mode) {
             # (`#inline` / `#must_use` on their own line sit between a doc and its fn) and
             # directive lines (`#ifndef X` guarding the fn its doc sits above; 6.7.21)
             var has_doc = 0;
-            var doc_start = 0;
-            var doc_len = 0;
+            var doc_top = 0;
+            var doc_bot = 0 - 1;
             var pi = fi - 1;
             while (pi >= 0) {
                 var ql = buf + vec_get(line_starts, pi);
@@ -267,12 +334,22 @@ fn process_file(filepath, check_mode) {
                 pi = pi - 1;
             }
             if (pi >= 0) {
-                var pstart = vec_get(line_starts, pi);
-                var plen = vec_get(lines, pi);
-                if (is_comment_line(buf + pstart, plen) == 1) {
+                if (is_comment_line(buf + vec_get(line_starts, pi), vec_get(lines, pi)) == 1) {
+                    # --check: a fn with any doc line is documented, as before 6.7.21.
                     has_doc = 1;
-                    doc_start = pstart;
-                    doc_len = plen;
+                    # The doc is the WHOLE contiguous comment block ending here (6.7.21's a26):
+                    # the one line directly above made a multi-line doc render as its last line,
+                    # often a fragment. It stops at a blank line, a non-comment line (code, an
+                    # attribute or directive line above it) or a banner. CHANGELOG [6.7.21]
+                    doc_bot = pi;
+                    doc_top = pi + 1;
+                    while (doc_top > 0) {
+                        var bl = buf + vec_get(line_starts, doc_top - 1);
+                        var bn = vec_get(lines, doc_top - 1);
+                        if (is_comment_line(bl, bn) == 0) { break; }
+                        if (is_banner_line(bl, bn) == 1) { break; }
+                        doc_top = doc_top - 1;
+                    }
                 }
             }
 
@@ -310,21 +387,7 @@ fn process_file(filepath, check_mode) {
                     syscall(1, 1, "### `", 5);
                     syscall(1, 1, line + fo, se - fo);
                     syscall(1, 1, "`\n", 2);
-                    if (has_doc == 1) {
-                        # Print doc comment: strip the indentation (spaces AND tabs, as
-                        # is_comment_line skips them), the `#` and one space, within the line.
-                        # 6.7.21: only spaces were stripped, so a tab-indented doc printed
-                        # whole, `#` and all. CHANGELOG [6.7.21]
-                        var de = doc_start + doc_len;
-                        var ds = doc_start + _doc_skip_sp(buf + doc_start, 0, doc_len);
-                        if (ds < de) { if (load8(buf + ds) == 35) { ds += 1; } }
-                        if (ds < de) { if (load8(buf + ds) == 32) { ds += 1; } }
-                        var dlen = de - ds;
-                        if (dlen > 0) {
-                            syscall(1, 1, buf + ds, dlen);
-                            syscall(1, 1, "\n", 1);
-                        }
-                    }
+                    if (has_doc == 1) { _doc_emit_block(buf, line_starts, lines, doc_top, doc_bot); }
                     syscall(1, 1, "\n", 1);
                 }
             }

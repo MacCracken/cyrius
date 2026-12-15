@@ -8,6 +8,13 @@
 # as "ifndef CYRIUS_TARGET_AGNOS" (lib/callback.cyr's fork_with_pre_exec, lib/regression.cyr's
 # regression_ssh_skip_check). A directive line is now neither doc text nor the doc's end when it
 # sits between the doc and the fn, as an attribute line is.
+# And the doc was that one line: a multi-line doc rendered as its LAST line, often a fragment
+# (6.7.21's a26: lib/chrono.cyr's iso8601_parse_ok read "the year -4900 at 01:00 instead of being
+# refused. ..."). The doc is now the whole contiguous `#` comment block directly above the fn,
+# stopping at a blank line, a non-comment line (code, an attribute or directive line) or a banner
+# (`#` plus at least one `=` / `-` / `#` / `*` and nothing else but blanks); a bare `#` is the
+# paragraph break inside it. `--check` counts a fn documented exactly as before: any doc line
+# directly above it.
 #
 # ROWS (the cyrdoc under test is built HERE from programs/cyrdoc.cyr by build/cycc; each
 # compiled fixture is a premise: it compiles and exits as written)
@@ -19,13 +26,30 @@
 #       its word-boundary twin `#<w>x note` is a comment, so the fn is documented
 #   T1  a tab-indented doc (`<TAB># tab doc`, and `<SP><TAB><SP># mixed doc`) renders without its
 #       indentation and `#`: only spaces were stripped, so the line printed whole, `#` and all
+#   B0  the filed repro: `cyrdoc lib/chrono.cyr | grep -A1 'fn iso8601_parse_ok'` prints the doc's
+#       FIRST line, and the entry is the whole block — derived from the source by awk, not cyrdoc
+#   B1  a blank line ends the block            B2  a code line ends it (a trailing comment too)
+#   B3  a banner ends it — `# ====`, `# ----`, `####`, an indented `#  * * * *`, `#=-=-=-=`; a
+#       titled divider (`# ---- text ----`) is doc text; a bare `#` is a paragraph break (an empty
+#       line), dropped at the block's two ends; a banner right above the fn leaves no text
+#   B4  `#must_use` / `#deprecated("…")` between the doc and the fn are stepped over; a directive
+#       ABOVE the doc ends it; B4b --check counts all 13 fns documented (k, a banner above it, too)
+#   B5  one-line docs (plain, under an attribute, a bare `#`, extra indentation): the whole
+#       markdown byte-identical to 6.7.20's (that cyrdoc passes B4b and B5 — the over-correction
+#       guards)
 #
 # MUTATION LEDGER (6.7.21) — each a scratch copy of programs/cyrdoc.cyr, built here through
 # CYRDOC_SRC=<copy> (the knob exists for this ledger; unset, the gate builds programs/cyrdoc.cyr):
-#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1, D2, D3, T1
+#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1-D3, T1, B0-B4
 #   M2  the walk above a fn no longer steps over directive lines                 RED D1, D2
 #   M3  `_doc_dir_at` matching a byte prefix (no `_lex_attr_is` boundary)        RED D3
 #   M4  the doc strip skipping spaces only (the 6.7.20 strip)                    RED T1
+#   M5  the doc is the one line directly above (the walk never climbs)           RED B0, B1, B2, B3, B4
+#   M6  no banner stop (is_banner_line answers 0)                                RED B3
+#   M7  a banner needs no mark (a bare `#` ends the block)                       RED B3
+#   M8  the bare `#` lines at the block's ends kept                              RED B3, B5
+#   M9  is_comment_line without the `_doc_dir_at` test                           RED D2, B4
+#   M10 the climb stops only at an empty line (a code line is taken)            RED D2, D3, T1, B2-B5
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=cyrdoc_doc_block
@@ -93,6 +117,114 @@ if premise "$W/tab.cyr" 3; then
     if [ "$GRC" = 0 ] && [ "$(entry t1)" = "tab doc" ] && [ "$(entry t2)" = "mixed doc" ]; then echo "  ok T1: a tab-indented doc renders without its indentation and \`#\`"
     else fail "T1: rc $GRC, t1 '$(entry t1)' (want 'tab doc'), t2 '$(entry t2)' (want 'mixed doc')"; fi
 else fail "T1 premise: tab.cyr does not compile and exit 3 (compile rc $prc, exit $xrc)"; fi
+
+# ── B0: the filed repro (6.7.21's a26, from the chrono lane): `cyrdoc lib/chrono.cyr | grep -A1
+#    'fn iso8601_parse_ok'` printed the doc's LAST line, a fragment. The expected doc is derived
+#    here from the source — the contiguous `#` lines directly above the fn, each stripped of its
+#    `# ` — never from cyrdoc. ──
+want0=$(awk '/^fn iso8601_parse_ok\(/ { for (i = n; i >= 1 && L[i] ~ /^#/; i--) top = i; for (i = top; i <= n; i++) print L[i]; exit } { L[++n] = $0 }' lib/chrono.cyr | sed 's/^# \{0,1\}//')
+n0=$(printf '%s\n' "$want0" | grep -c .)
+GRC=0; timeout 20 "$W/cyrdoc" lib/chrono.cyr > "$W/md" 2>&1 < /dev/null || GRC=$?
+got0=$(entry iso8601_parse_ok | tr '|' '\n')
+first0=$(grep -A1 'fn iso8601_parse_ok' "$W/md" | sed -n 2p)
+if [ "$n0" -lt 2 ]; then fail "B0 premise: iso8601_parse_ok's doc in lib/chrono.cyr is $n0 line(s) — the row needs a multi-line doc"
+elif [ "$GRC" = 0 ] && [ "$got0" = "$want0" ] && [ "$first0" = "$(printf '%s\n' "$want0" | head -1)" ]; then
+    echo "  ok B0: the filed repro — iso8601_parse_ok's whole $n0-line doc, its first line right under the heading"
+else fail "B0: rc $GRC; the line under the heading is '$first0', want '$(printf '%s\n' "$want0" | head -1)' ($n0 lines expected, $(printf '%s\n' "$got0" | grep -c .) rendered)"; fi
+
+# ── B1 - B5: each stop rule, on one compiled fixture ──
+cat > "$W/blk.cyr" <<'EOF'
+# a note about something else
+
+# f line one
+# f line two
+fn f(): i64 { return 1; }
+var gx = 1;   # a trailing comment on code
+# g line one
+# g line two
+fn g(): i64 { return gx; }
+# section title
+# ================
+# h line one
+# h line two
+fn h(): i64 { return 3; }
+# section title
+# ----------------
+# h2 line
+fn h2(): i64 { return 4; }
+# section title
+####
+# h3 line
+fn h3(): i64 { return 5; }
+# section title
+    #  * * * *
+# h4 line
+fn h4(): i64 { return 6; }
+# section title
+#=-=-=-=
+# h5 line
+fn h5(): i64 { return 7; }
+# ---- a titled divider is text ----
+# t line
+fn t(): i64 { return 8; }
+# p paragraph one
+#
+# p paragraph two
+fn p(): i64 { return 9; }
+#
+# q line
+#
+fn q(): i64 { return 10; }
+# k doc above a banner
+# ================
+fn k(): i64 { return 11; }
+# a line one
+# a line two
+#must_use
+#deprecated("a is old")
+fn a(): i64 { return 12; }
+#ifndef CYRIUS_DOC_GATE_NEVER_DEFINED
+# c line one
+# c line two
+fn c(): i64 { return 13; }
+#endif
+syscall(60, f() + g() + h() + h2() + h3() + h4() + h5() + t() + p() + q() + k() + a() + c() - 90);
+EOF
+if premise "$W/blk.cyr" 0; then
+    gen blk.cyr; chk blk.cyr
+    B1=$(entry f); B2=$(entry g)
+    B3=""; for fx in h h2 h3 h4 h5 t p q k; do B3="$B3 $fx=[$(entry $fx)]"; done
+    B4="a=[$(entry a)] c=[$(entry c)]"
+    [ "$GRC" = 0 ] && [ "$B1" = "f line one|f line two" ] && echo "  ok B1: a blank line ends the block (f: 'f line one|f line two')" || fail "B1 (blank): rc $GRC, f '$B1', want 'f line one|f line two'"
+    [ "$B2" = "g line one|g line two" ] && echo "  ok B2: a code line ends the block (g: 'g line one|g line two')" || fail "B2 (code): g '$B2', want 'g line one|g line two'"
+    want3=" h=[h line one|h line two] h2=[h2 line] h3=[h3 line] h4=[h4 line] h5=[h5 line] t=[---- a titled divider is text ----|t line] p=[p paragraph one||p paragraph two] q=[q line] k=[]"
+    [ "$B3" = "$want3" ] && echo "  ok B3: a banner ends the block (=, -, #, * and mixed, indented); a titled divider is text; a bare \`#\` is a paragraph break, dropped at the ends; a banner right above the fn leaves no text" || fail "B3 (banner): got '$B3', want '$want3'"
+    [ "$B4" = "a=[a line one|a line two] c=[c line one|c line two]" ] && echo "  ok B4: attribute lines between the doc and the fn are stepped over; a directive above the doc ends it" || fail "B4 (attribute / directive): got '$B4'"
+    # --check counts a fn documented exactly as before 6.7.21: any doc line directly above
+    # (past attribute and directive lines) — k's banner included. 13 fns, all documented.
+    [ "$CRC" = 0 ] && [ "$(tail -n 1 "$W/ck")" = "13 documented, 0 undocumented (13 total)" ] && echo "  ok B4b: --check counts every fn of the fixture documented, k (a banner above it) too" || fail "B4b: --check rc $CRC: $(tail -n 1 "$W/ck")"
+else fail "B1-B4 premise: blk.cyr does not compile and exit 0 (compile rc $prc, exit $xrc)"; head -3 "$W/p.err"; fi
+
+# ── B5: a one-line doc renders exactly as it did (the whole file, byte for byte) ──
+cat > "$W/one.cyr" <<'EOF'
+fn o0(): i64 { return 0; }
+# o1's one line
+fn o1(): i64 { return 1; }
+# o2's one line, under an attribute
+#inline
+fn o2(): i64 { return 2; }
+#
+fn o3(): i64 { return 3; }
+#    indented text keeps its extra blanks
+fn o4(): i64 { return 4; }
+syscall(60, o0() + o1() + o2() + o3() + o4() - 10);
+EOF
+printf '# API Reference: one.cyr\n\n### `fn o0(): i64`\n\n### `fn o1(): i64`\no1'"'"'s one line\n\n### `fn o2(): i64`\no2'"'"'s one line, under an attribute\n\n### `fn o3(): i64`\n\n### `fn o4(): i64`\n   indented text keeps its extra blanks\n\n' > "$W/one.want"
+if premise "$W/one.cyr" 0; then
+    gen one.cyr
+    if [ "$GRC" = 0 ] && cmp -s "$W/md" "$W/one.want"; then echo "  ok B5: one-line docs (plain, under an attribute, a bare \`#\`, extra indentation) render byte-identical to 6.7.20"
+    else fail "B5: rc $GRC; the markdown differs from 6.7.20's: $(diff "$W/one.want" "$W/md" | head -6 | tr '\n' '|')"; fi
+else fail "B5 premise: one.cyr does not compile and exit 0 (compile rc $prc, exit $xrc)"; fi
 
 if [ "$FAIL" -gt 0 ]; then echo "FAIL: $G — $FAIL row(s)"; exit 1; fi
 echo "PASS: $G"
