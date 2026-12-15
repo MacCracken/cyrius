@@ -24,19 +24,22 @@
 #       untouched. An allocator that re-issued the dropped spill chunk hands the small block out over
 #       the canary's slot (the magic survives) and the buffer over the tables: crc64, table-driven on
 #       every target, reads the caller's bytes (crc32 too on x86; arm64 runs it on CRC32X)
-#   D   alloc_reset() with the bump pointer back in the region: seen — the canary is re-armed inside it
-#       — and after the next reset a caller's buffer over everything sankoch then held survives a zlib
-#       round-trip (a guard without the stranded test leaves the canary outside, the DEFLATE tables in
-#       the region, and the round-trip writes through them: sankoch 2.8.0's measured overwrite)
+#   D   alloc_reset() with the bump pointer back in the region: seen — the canary armed before it is
+#       replaced by a new one inside the region (on cx the old one was inside too, so the new address is
+#       the only sign) — and after the next reset a caller's buffer over everything sankoch then held
+#       survives a zlib round-trip (a guard without the stranded test leaves the canary outside, the
+#       DEFLATE tables in the region, and the round-trip writes through them: sankoch 2.8.0's measured
+#       overwrite)
 # cx's heap is one region alloc_reset() zeroes whole (filling it would starve sankoch), so only D runs
 # there: tests/gates/codegen/cx_crossos_rows_run.sh R37 runs this file natively and on cxvm, each leg
 # against the assertion lines its target compiles. Every row holds in the poison mode too: a filler
 # leaves room for no redzoned block.
-# Mutants, each built from a scratch lib/ (6.7.21): alloc_reset() re-issuing the dropped spill chunk
+# Mutants, each built from a scratch copy (6.7.21): alloc_reset() re-issuing the dropped spill chunk
 # (`_heap_spill_ptr = _heap_spill_base`) -> C's crc64 row RED on wine, cass, ecb and ach (crc32 too
 # on the x86 three); `_sankoch_reserve_stranded` without `ptr < armed` -> D's re-arm row RED, then the
 # round-trip faults, on the same four; the Linux arm of `_sankoch_canary_stranded` removed -> the same
-# on Linux x86_64.
+# on Linux x86_64; sankoch's magic checks bypassed, or the cx arm's `crc32_init_table()` removed -> D's
+# re-arm row RED on cx (cx_crossos_rows_run's ledger w).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -261,6 +264,7 @@ fn cell_c_unseen_reset_is_safe(): i64 {
 #endif
 
 fn cell_d_seen_reset_rearms_inside(): i64 {
+    var c0 = _sankoch_canary;
     alloc_reset();
     var v1 = alloc(64);
     assert_eq(_rg_has(v1), 1, "D: after the reset a caller's block is in the region again");
@@ -268,7 +272,8 @@ fn cell_d_seen_reset_rearms_inside(): i64 {
     assert(_rg_clen > 0, "D: zlib_compress after the reset");
     assert_eq(_rg_dlen, 4096, "D: zlib_decompress after the reset gives back every byte");
     assert_eq(_rg_ok, 1, "D: the round-trip after the reset is exact");
-    assert_eq(_rg_has(_sankoch_canary), 1, "D: the reset was seen and the canary re-armed inside the region");
+    var fresh = c0 != 0 && _sankoch_canary != c0 && _rg_has(_sankoch_canary) == 1;
+    assert(fresh, "D: the reset was seen: the canary armed before it was replaced by one inside the region");
     assert_eq(crc32(&_rg_data, 64), _rg_want, "D: crc32 exact after the rebuild");
     var words = (_heap_ptr - _rg_lo() + 64) / 8;
     alloc_reset();

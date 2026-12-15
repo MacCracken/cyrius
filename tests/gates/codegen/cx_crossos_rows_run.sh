@@ -290,8 +290,10 @@
 #   w. (6.7.21, R37; the real tree 97/97) lib/sankoch.cyr's magic checks bypassed in a scratch copy
 #      (`_sankoch_arena_guard` reading the magic as always present, `_sankoch_arena_quiet`'s check
 #      dropped: cx sees a reset only through the magic) -> R37 RED on both legs (native exit 139; cxvm
-#      exit 1: D's crc32 row, then "guest address out of range"), 95 green; the CYRIUS_TARGET_LINUX arm
-#      of `_sankoch_canary_stranded` removed -> R37 native RED (D's re-arm row, then exit 139), cxvm
+#      exit 1: D's re-arm and crc32 rows, then "guest address out of range"), 95 green; the
+#      CYRIUS_TARGET_LINUX arm of `_sankoch_canary_stranded` removed -> R37 native RED (D's re-arm row,
+#      then exit 139), cxvm green, 96 green; the row's cx arm without its `crc32_init_table()` (no
+#      canary armed before D's reset) -> R37 cxvm RED (12 passed, 1 failed: D's re-arm row), native
 #      green, 96 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
