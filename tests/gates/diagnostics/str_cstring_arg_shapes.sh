@@ -607,8 +607,8 @@ else _bad "axis 6 a self-referring record: rc $rc (want 1, the receiver refused)
 # definition: a LATER parameter named `n`, `len` or `<x>_len`, untyped or declared an integer, is the cstring's length.
 # The data-pointer warning stands down there and only there: a Str itself (its header) still warns, a cstring-only
 # callee still warns, and an integer literal stays v6.5.3's hard error. MUTATION (2026-12-14): CYCC= the tree before
-# (dacba5187) -> RED 4: L1 3 warnings, L2 8 (every data pointer above), X x1 on the macho_x86 and pe legs (2 each;
-# the aarch64 / cx compilers are built from the tree); L1 runs, L3, L4 and every x3 green. ----
+# (dacba5187) -> RED 5: L1 3 warnings, L2 8 (every data pointer above), L2b 3, X x1 on the macho_x86 and pe legs (5
+# each; the aarch64 / cx compilers are built from the tree); L1 runs, L3, L3b, L4 and every x3 green. ----
 L7H='include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -645,6 +645,24 @@ printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
 fn later_n(p: cstring, c, n): i64 { return n; }
 var rc = main();' > "$T/row.cyr"
 row "L2 n / len / _len, untyped / i64 / u8, a default, a method, named, a forward callee" 0
+# L2b / L3b: a callee defined AFTER the call. Pass 1 records no integer kind, so the type is read from the
+# declaration's own token (`_cstr_tok_int`); a0105cf54 read `_pbool_get` and still warned on each L2b row
+# (MUTATION 2026-12-14: CYCC= a0105cf54's compiler -> RED 3: L2b 3 warnings, X x1 on macho_x86 / pe).
+printf '%s\n%s\n' "$L7H" 'struct U { n; }
+fn main(): i64 {
+    alloc_init(); var s = str_from("hello"); var o: U; o.n = 0;
+    return fl(str_data(s), 0, 5) + fk(str_data(s)) + o.m(str_data(s), 5);
+}
+fn fl(p: cstring, c, len: i64): i64 { return len; }
+fn fk(p: cstring, key_len: u32 = 9): i64 { return key_len; }
+impl U { fn m(self, p: cstring, n: i64): i64 { return n; } }
+var rc = main();' > "$T/row.cyr"
+row "L2b a forward callee declared an integer: len: i64, key_len: u32 = 9, a method in a later impl (n: i64)" 0
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 { alloc_init(); var s = str_from("hello"); return fs(str_data(s), s) + fN(str_data(s), 5); }
+fn fs(p: cstring, n: Str): i64 { return 0; }
+fn fN(p: cstring, N): i64 { return N; }
+var rc = main();' > "$T/row.cyr"
+row "L3b a forward callee still warned: n: Str, N" 2
 printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
     alloc_init(); var s = str_from("hello");
     var r = strlen(str_data(s)) + lb(5, str_data(s)) + lk(str_data(s), 5) + ls(str_data(s), s);
@@ -664,21 +682,30 @@ if [ "$(cat "$T/row.cyr.rc")" = 1 ] && [ "$n" = 2 ] && grep -q "passing integer 
     _ok "axis 7 L4: an integer literal into memchr / lc is still the hard error (0 exempt): 2 errors, rc 1"
 else _bad "axis 7 L4: rc $(cat "$T/row.cyr.rc"), $n literal error(s) (want rc 1, 2)"; grep '^error' "$T/row.cyr.err" || true; fi
 
-# axis 7 X: the rule is the frontend's, so every fork answers the same: L1 quiet, L3's eight warnings, on aarch64,
-# Mach-O arm64 (CYRIUS_MACHO_ARM=1 on it), Mach-O x86_64 (CYRIUS_MACHO=1), cx and PE (CYRIUS_TARGET_WIN=1), each
-# compiler built from this tree.
-printf '%s\n%s\n' "$L7H" 'fn idx(s: Str, c): i64 { return memchr(str_data(s), c, str_len(s)); }
-fn main(): i64 { alloc_init(); var s = str_from("hello"); return idx(s, 108) + memchr(s.data, 104, 5); }
+# axis 7 X: the rule is the frontend's, so every fork answers the same: L1 + L2b quiet, L3's + L3b's ten warnings, on
+# aarch64, Mach-O arm64 (CYRIUS_MACHO_ARM=1 on it), Mach-O x86_64 (CYRIUS_MACHO=1), cx and PE (CYRIUS_TARGET_WIN=1),
+# each compiler built from this tree.
+printf '%s\n%s\n' "$L7H" 'struct U { n; }
+fn idx(s: Str, c): i64 { return memchr(str_data(s), c, str_len(s)); }
+fn main(): i64 {
+    alloc_init(); var s = str_from("hello"); var o: U; o.n = 0;
+    return idx(s, 108) + memchr(s.data, 104, 5) + fl(str_data(s), 0, 5) + fk(str_data(s)) + o.m(str_data(s), 5);
+}
+fn fl(p: cstring, c, len: i64): i64 { return len; }
+fn fk(p: cstring, key_len: u32 = 9): i64 { return key_len; }
+impl U { fn m(self, p: cstring, n: i64): i64 { return n; } }
 var rc = main();' > "$T/x1.cyr"
 printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
     alloc_init(); var s = str_from("hello");
     var r = strlen(str_data(s)) + lb(5, str_data(s)) + lk(str_data(s), 5) + ls(str_data(s), s);
     r = r + lnl(str_data(s), 5) + lf(str_data(s), 1.0) + memchr(s, 104, 5) + lc(s, 5);
-    return r;
+    return r + fs(str_data(s), s) + fN(str_data(s), 5);
 }
+fn fs(p: cstring, n: Str): i64 { return 0; }
+fn fN(p: cstring, N): i64 { return N; }
 var rc = main();' > "$T/x3.cyr"
 xleg() {   # $1 leg, $2 compiler; the environment the caller exported
-    for xr in x1:0 x3:8; do
+    for xr in x1:0 x3:10; do
         f=${xr%%:*}; w=${xr##*:}
         if CYRIUS_TYPE_CHECK=1 "$2" < "$T/$f.cyr" > "$T/$f.bin" 2> "$T/$f.err"; then
             n=$(grep -c "$NEEDLE" "$T/$f.err" || true)
