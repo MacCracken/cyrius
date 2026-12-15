@@ -10976,7 +10976,9 @@ same thing. A number held in a `var` flushes too since v6.6.9 (before it, the ru
 negative errno through the Win32 table since 6.7.16 (a bad fd -9, a read-only one -13; -1 before).
 `file_rename` passes
 `MOVEFILE_WRITE_THROUGH`, so `file_write_atomic`'s write → flush → rename is durable as well as
-atomic.
+atomic — except a rename onto a file another descriptor holds open: `MoveFileExW` refuses it, and
+the by-handle retry that replaces the name (6.7.21's a12, above) has no write-through flag, so that
+rename is atomic but not flushed when it returns.
 
 Before v6.6.7 `xfsync` returned 0 on Windows **without flushing, for any fd** (even one that did not
 exist), a raw 74/75 returned -38, and the rename was not write-through. Code that checked for

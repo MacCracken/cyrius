@@ -4375,8 +4375,8 @@ fn EMOVEFILEEX_PE(S): i64 {
 # once the handle is open (0x20020 B: the 20-byte header + 32,775 units and the NUL fit), so the frame
 # is MoveFileExW's `_PE_PATH_FRAME2`: [rsp+0x40] old wide, 0x48 new narrow, 0x50 new wide, 0x58 / 0x60
 # the widen's WHY, 0x68 the handle, 0x70 the answer. Not write-through: SetFileInformationByHandle has
-# no such flag (MoveFileExW's MOVEFILE_WRITE_THROUGH flushes a copy-and-delete move, not a same-volume
-# rename). CHANGELOG [6.7.21]
+# no such flag, so this retry's rename is atomic but not flushed when it returns (the docs say so).
+# CHANGELOG [6.7.21]
 fn ERENAMEH_PE(S): i64 {
     _pe_ens(S, PEI_CREATEFILEW);
     _pe_ens(S, PEI_SETFILEINFORMATIONBYHANDLE);
