@@ -819,8 +819,11 @@ fn _pd_fits(c, v): i64 {
 }
 # The default kinds (k: 0 i64, 1 f64, 2 string, 3 bool) a parameter's type takes — untyped: an
 # integer, a bool or a string (its literal's address, as a positional); an integer type: an
-# integer in its range or a bool; bool: a bool; f64 / f32: a float, or 0 / an IEEE bit pattern
-# (`_ic_val_ok`, the `var x: f64 = n` rule); cstring: a string or 0; `*T`: an integer. 1 = taken.
+# integer in its range or a bool; bool: a bool; f64 / f32: a float, or an integer the slot's own
+# rule exempts (`_ic_val_k`, the `var x: f64 = n` / `var x: f32 = n` rule: 0, an f64 bit pattern
+# at or above 2^52; for an f32 a binary32 infinity / NaN pattern — 6.7.21's a18, it judged an f32 by
+# the f64 rule: `= 0x3FF0000000000000` read 0.0f, `= 0x7FC00000` was refused); cstring: a string or
+# 0; `*T`: an integer. 1 = taken. CHANGELOG [6.7.21]
 fn _pd_kind_ok(S, fi, en, k, v): i64 {
     var c = _pd_pclass(S, fi, L64(en + 8), L64(_pd_row(fi) + 16));
     if (c == 0 - 12) { return _pd_type_refused(S, L64(en + 8)); }   # 6.7.11
@@ -842,7 +845,7 @@ fn _pd_kind_ok(S, fi, en, k, v): i64 {
     if (c == 2 || c == 3) {
         if (k == 1) { return 1; }
         if (k == 0) {
-            if (_ic_val_ok(v) == 0) { return 1; }
+            if (_ic_val_k(v, c - 1) == 0) { return 1; }
             return _pd_d7(S, fi, en, 0);
         }
         return _pd_d7(S, fi, en, "a float");

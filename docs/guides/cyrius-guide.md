@@ -863,7 +863,7 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   | untyped | an integer, a bool, or a string (its literal's address, as a positional `"…"` passes) |
   | `i8` … `i64`, `u8` … `u64`, an enum type | an integer in the type's range, or a bool |
   | `bool` | a bool |
-  | `f64`, `f32` | a float; an integer only as `0` or an IEEE bit pattern (write `1.0`, not `1`). Into an `f32` it rounds, as every f32 write does |
+  | `f64`, `f32` | a float; an integer only as `0` or an IEEE bit pattern (write `1.0`, not `1`) — for an `f64` one at or above 2^52, for an `f32` a binary32 infinity or NaN pattern (`0x7FC00000`, `0xFF800000`; 6.7.21), each slot's own rule (§ *Number Literals*). A float rounds into an `f32`, as every f32 write does |
   | `cstring` | a string, or `0` |
   | `*T` | an integer (`p: *u8 = 0`) |
   | `Str`, a struct, a vector, `u128`, `Result` / `Option` / a tagged enum, a tuple, a type parameter, `self` | nothing: these take no default |
@@ -968,6 +968,8 @@ fn k(a, x = 1.5): i64 { return a; }
 # error: parameter 'x' of 'k' is untyped: a float default needs it declared ': f64' (or ': f32')
 fn m(a, x: f64 = 1): i64 { return a; }
 # error: parameter 'x' of 'm' is ': f64': an integer default is its bit pattern - write 1.0
+fn m2(a, x: f32 = 0x3FF0000000000000): i64 { return a; }
+# error: parameter 'x' of 'm2' is ': f32': an integer default is its bit pattern - write 1.0
 fn n(a, x: u8 = 300): i64 { return a; }
 # error: the default 300 does not fit parameter 'x' of 'n' (': u8')
 var c = |a, b = 1| a + b;
