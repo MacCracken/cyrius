@@ -312,20 +312,27 @@ fi
 check "V4d no auxv readable at all (the anchor zeroed, ulimit -n 3): a secure exec, fail closed" \
     "euid0=$(id -u) proc=0 auxv=0 at_secure=0 uid=$(id -u) euid=$(id -u) secure=1" "$(runin "$D/r" 3 ./s 3)"
 # V4c: a real setuid exec in a user namespace. The probe is exec'd through an fd opened before
-# setpriv drops to uid 1, so the scratch path need not be searchable by uid 1.
+# setpriv drops to uid 1, so the scratch path need not be searchable by uid 1. It is exec'd from a
+# private tmpfs the namespace mounts over $D/m, never from the mktemp dir: a nosuid TMPDIR (/tmp is
+# nosuid on many boxes) ignores the setuid bit, and the row was a SKIP there — which the release gate
+# refuses (RG_SKIP_ALLOW is empty). A tmpfs mounted inside the namespace honours it. CHANGELOG [6.7.21]
 v4c=no
 if command -v setpriv > /dev/null 2>&1 && unshare --map-auto --map-root-user true > /dev/null 2>&1; then v4c=yes; fi
 if [ "$v4c" = yes ]; then
     cp "$D/r/s" "$D/r/su" && chmod 4755 "$D/r/su"
     cp "$D/r/s" "$D/r/sn" && chmod 755 "$D/r/sn"
-    # $1 the binary, $2 the mode, $3 a ulimit -n or "".
+    mkdir -p "$D/m"
+    # $1 the binary, $2 the mode, $3 a ulimit -n or "". The copy on the namespace's tmpfs keeps
+    # $1's permission bits (the setuid one included).
     suid_run() {
-        unshare --map-auto --map-root-user sh -c '
-            exec 9< "$1"
+        unshare --map-auto --map-root-user --mount sh -c '
+            mount -t tmpfs -o mode=0755 cyrius-v4c "$4" || { echo "no tmpfs mount in the namespace"; exit 1; }
+            cp "$1" "$4/p" && chmod "$(stat -c %a "$1")" "$4/p" || { echo "no copy onto the tmpfs"; exit 1; }
+            exec 9< "$4/p"
             if [ -n "$3" ]; then
                 exec setpriv --reuid=1 --regid=1 --clear-groups sh -c "ulimit -n $3 && exec /proc/self/fd/9 $2"
             fi
-            exec setpriv --reuid=1 --regid=1 --clear-groups /proc/self/fd/9 "$2"' sh "$@" 2>&1
+            exec setpriv --reuid=1 --regid=1 --clear-groups /proc/self/fd/9 "$2"' sh "$1" "$2" "$3" "$D/m" 2>&1
     }
     first=$(suid_run "$D/r/su" 0 "")
     case $first in
@@ -337,7 +344,7 @@ if [ "$v4c" = yes ]; then
             check "V4c control: the same exec without the setuid bit is no secure exec" \
                 "euid0=1 proc=1 auxv=1 at_secure=0 uid=1 euid=1 secure=0" "$(suid_run "$D/r/sn" 0 "")"
             ;;
-        *) skip "V4c — the setuid bit took no effect here (a nosuid scratch mount? TMPDIR=${TMPDIR:-/tmp}): $first" ;;
+        *) skip "V4c — the setuid bit took no effect on the namespace's tmpfs: $first" ;;
     esac
 else
     skip "V4c — no setpriv, or no subordinate ids for \`unshare --map-auto --map-root-user\`"
