@@ -96,6 +96,7 @@ if ((_vflags & 1) == 1) {
 if ((_vflags & 4) == 4) { _allow_undef = 1; }
 if ((_vflags & 8) == 8) { _syntax_only = 1; }   # --syntax-only (see _syntax_only, util.cyr). CHANGELOG [6.6.20]
 if ((_vflags & 16) == 16) { _strict_mode = 1; }   # --strict (see _strict_mode, util.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
+if ((_vflags & 32) == 32) { _pie_mode = 1; }   # --pie, as src/main.cyr reads it (below: CYRIUS_PIE). CHANGELOG [6.7.21]
 _ts_args_macho();   # --lex-ts / --parse-ts / --emit-js and the path after one. CHANGELOG [6.7.15]
 #endif
 
@@ -157,6 +158,14 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # never env-gated.
 PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+# The knobs that shape `CYRIUS_MACHO=1 cycc`'s image, read as src/main.cyr reads them, so this native
+# compiler writes cycc's Mach-O under them: CYRIUS_PIE (and --pie, the argv scan above) and the register
+# allocator's knobs here, before PREPROCESS; the frame trim and reload elimination before pass 1;
+# CYRIUS_IR with its passes after pass 1 / after EEXIT — the shared `_x86_*` helpers
+# (src/backend/x86/fixup.cyr). This fork read none of them, so `CYRIUS_FRAMETRIM=0` or `CYRIUS_IR=3`
+# changed the cross-built Mach-O and not this one's (measured on ach, 6.7.21). CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+_x86_regalloc_knobs();
 PREPROCESS(S);
 
 # Build file map from #@file markers (for file:line error messages)
@@ -180,8 +189,14 @@ LEX(S);
 # x28==0 at entry, so its `if (m_base==0) return 0` guard fires; x86 r13 is
 # non-zero garbage.) See issue layer 6 — argv prologue.
 
-# Emit initial jmp over fn bodies
-var jmp_patch = EJMP0(S);
+# Emit initial jmp over fn bodies — raw, its disp32 put in the whole-program registry unconditionally,
+# as src/main.cyr and src/main_win.cyr emit it: EJMP0 records it only when a compaction is already armed,
+# and CYRIUS_IR is armed after pass 1, so under CYRIUS_IR=3 the seam's compaction moved the code under it
+# and left this jump short (the image faulted, rc 139). CHANGELOG [6.7.21]
+EB(S, 0xE9);
+var jmp_patch = GCP(S);
+EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+_wpjs_add_raw(S, jmp_patch);
 
 # v6.3.39 (x86-macho monomorph parity): read CYRIUS_MONOMORPH BEFORE pass-1 (pass-1
 # captures generic structs' GSTP type-param encoding only when _MONOMORPH_OK==1; the
@@ -194,6 +209,8 @@ if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
 # Dedicated x86 Mach-O target.
 _TARGET_MACHO = 1;
+if (_env_var_is_0("CYRIUS_FRAMETRIM") == 1) { _FRAMETRIM_OK = 0; }
+if (_env_var_is_0("CYRIUS_RELOADELIM") == 1) { _RELOADELIM_OK = 0; }
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)
@@ -209,6 +226,9 @@ _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/fron
 
 # v6.3.5 AR-01 — monomorphization opt-in is now read BEFORE pass-1 (v6.3.39 x86-macho
 # parity). This site retired.
+
+# CYRIUS_IR=1|2|3: the mode character, a snapshot (`_x86_ir_mode`). CHANGELOG [6.7.21]
+var _ir_mode = _x86_ir_mode(S);
 
 # Pass 2: Parse struct and fn definitions (vars already registered)
 _tl_pass2(S, 0);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
@@ -277,6 +297,8 @@ EMACHO_SYSX_STUBS(S);
 # placeholders patched — same placement, same FIXUP assert. A no-op with no such site.
 # CHANGELOG [6.7.14]
 EPE_ERRNO_STUBS(S);
+# CYRIUS_IR: the IR passes, src/main.cyr's ONE copy (`_x86_ir_passes`). CHANGELOG [6.7.21]
+if (IR_ENABLED(S) == 1) { _x86_ir_passes(S, _ir_mode); }
 
 # Fixup + emit (EMITELF dispatches to Mach-O on _TARGET_MACHO==1) + write
 FIXUP(S);

@@ -40,6 +40,18 @@
 #              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
 #              The driver's four hand loops stopped at a non-digit by re-testing a byte 99,999 past
 #              the 256-byte env scratch: `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
+#   x86knobs — (6.7.21, static) cycc, cycc.exe and the x86 Mach-O compiler read every knob that
+#              shapes cycc's code the same way: the shared readers `_x86_regalloc_knobs` /
+#              `_x86_ir_mode` / `_x86_ir_passes`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,
+#              CYRIUS_RELOADELIM, and the initial jump registered for the compaction
+#              (`_wpjs_add_raw`). The x86 Mach-O compiler read none of them (its CYRIUS_IR=3 image,
+#              once read, faulted: its EJMP0 initial jump was registered only when a compaction was
+#              already armed). HARDWARE (ach, real Intel macOS, 6.7.21): the native compiler built
+#              from this tree (cross == native == native2) writes `CYRIUS_MACHO=1 cycc`'s image byte
+#              for byte under CYRIUS_FRAMETRIM=0, CYRIUS_RELOADELIM=0, CYRIUS_REGALLOC_PICKER_CAP=0,
+#              _AUTO_CAP=0 / =0x, CYRIUS_IR=3 (+ FOLD_OFF / LASE_OFF / DCE_CAP=0 / DSE_CAP=0),
+#              CYRIUS_IR=2 (the dump too), CYRIUS_PIE=1 and --pie — 14 of 14, each image runs; the
+#              6.7.20-shaped compiler differed in 12 (it wrote the plain image).
 #   kernel   — every aarch64 compiler honours CYRIUS_KERNEL=1 (what `cyrius build
 #              --target=aarch64-bare-metal-elf` injects) and CYRIUS_KERNEL_BASE: the image's
 #              entry is base + 0x78 and it is byte-identical to the cross's. The native fork read
@@ -86,6 +98,10 @@
 #                                                      -> RED "pie win_host flag" + "pie cycc.exe_wine flag"
 #   (6.7.21, a35) main_win.cyr's CYRIUS_PIE read deleted
 #                                                      -> RED "pie win_host env" + "pie cycc.exe_wine env"
+#   (6.7.21) main_x86_macho.cyr's `_x86_ir_passes` call deleted -> RED "x86knobs: src/main_x86_macho.cyr ... _x86_ir_passes()"
+#   (6.7.21) main_x86_macho.cyr's initial jump back to EJMP0   -> RED "x86knobs: ... _wpjs_add_raw(S, jmp_patch)"
+#   (6.7.21) main_x86_macho.cyr's bit-32 test deleted          -> RED "x86knobs: ... --pie(bit 32)"
+#   (6.7.21) main_win.cyr's CYRIUS_FRAMETRIM read deleted      -> RED "x86knobs: src/main_win.cyr ... CYRIUS_FRAMETRIM"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -121,6 +137,30 @@ for f in src/main*.cyr; do
     if sed 's/#.*//' "$f" | grep -qE '^var _strict_mode'; then
         bad "strict: $f declares its own _strict_mode (the flag is src/common/util.cyr's)"
     fi
+done
+
+# ── static: every x86 fork reads the knobs that shape cycc's code (6.7.21) ─────────────────
+# cycc, cycc.exe and the x86 Mach-O compiler call the shared readers (`_x86_regalloc_knobs`,
+# `_x86_ir_mode`, `_x86_ir_passes`, src/backend/x86/fixup.cyr), read CYRIUS_PIE / CYRIUS_FRAMETRIM /
+# CYRIUS_RELOADELIM, read --pie (inline on the two /proc / GetCommandLineW walks, bit 32 of
+# `_ARGV_FLAG_ONE` on the Darwin scan), and put their initial jump in the compaction registry
+# unconditionally (`_wpjs_add_raw(S, jmp_patch)` — CYRIUS_IR arms after pass 1, so an EJMP0 there
+# went unrepaired). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
+if ! sed 's/#.*//' src/common/util.cyr | grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}'; then
+    rows=$((rows + 1)); bad "x86knobs: src/common/util.cyr's _ARGV_FLAG_ONE answers no bit 32 for --pie"
+fi
+for f in src/main.cyr src/main_win.cyr src/main_x86_macho.cyr; do
+    rows=$((rows + 1))
+    sed 's/#.*//' "$f" > "$T/xk.code"
+    miss=""
+    for h in _x86_regalloc_knobs _x86_ir_mode _x86_ir_passes; do grep -q "$h(" "$T/xk.code" || miss="$miss $h()"; done
+    for k in CYRIUS_PIE CYRIUS_FRAMETRIM CYRIUS_RELOADELIM; do grep -qE "(_env_var_is_[01]|_read_env)\(\"$k\"" "$T/xk.code" || miss="$miss $k"; done
+    grep -q '_wpjs_add_raw(S, jmp_patch)' "$T/xk.code" || miss="$miss _wpjs_add_raw(S, jmp_patch)"
+    case $f in
+        */main_x86_macho.cyr) grep -qE '_vflags & 32\) == 32\) \{ _pie_mode = 1; \}' "$T/xk.code" || miss="$miss --pie(bit 32)" ;;
+        *) grep -q 'load8(_vbuf + _vi + 2) == 112 && load8(_vbuf + _vi + 3) == 105 && load8(_vbuf + _vi + 4) == 101' "$T/xk.code" || miss="$miss --pie" ;;
+    esac
+    [ -z "$miss" ] || bad "x86knobs: $f does not read what src/main.cyr reads:$miss"
 done
 
 # ── build the runnable forks ────────────────────────────────────────────────────────────

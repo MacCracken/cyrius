@@ -11106,7 +11106,8 @@ and environment it writes `cycc`'s image byte for byte; with no output format na
 and there `CYRIUS_PIE` / `CYRIUS_KERNEL` mean what they mean to `CYRIUS_TARGET_WIN=1 cycc`
 (through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
 knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
-on `cycc` and `cycc.exe` (`2x` is 2; through 6.7.20 a trailing non-digit faulted `cycc`). The CLI
+on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; through 6.7.20 a trailing non-digit
+faulted `cycc`). The CLI
 reads its home and `TEMP`, and sets the variables it hands the compiler and a test
 (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
@@ -11986,6 +11987,10 @@ is position-independent (`MH_PIE` set, mach_header flags `0x00200084`), so the i
 build's. The x86_64 macOS CLI refuses it by name, rc 1, nothing written — `error: --pie is not
 available from the macOS x86_64 CLI: its cycc writes a fixed-address Mach-O (no MH_PIE mode)`.
 Through 6.7.12 both Macs passed `CYRIUS_PIE=1` to a compiler that reads none and said OK at rc 0.
+The x86_64 macOS compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO=1 cycc` does
+since 6.7.21 — rip-relative code in the same fixed-address image (no `MH_PIE`) — and so the other
+knobs that shape `cycc`'s code: `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, the `CYRIUS_REGALLOC_*`
+knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them).
 
 Non-PIE output is **byte-identical** across all corpus inputs — the feature
 is fully opt-in and inert when disabled (v6.1.5 vs v6.1.6 differential = zero
