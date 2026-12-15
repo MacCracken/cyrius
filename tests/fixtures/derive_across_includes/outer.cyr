@@ -1,0 +1,6 @@
+# derive_across_includes, include depth 1: includes leaf.cyr (depth 2), then derives a struct naming leaf.cyr's types
+# (a file's derive sees those of the files IT includes above it, 6.7.21's a33).
+include "tests/fixtures/derive_across_includes/leaf.cyr"
+
+#derive(Serialize)
+struct Mid { g: G; p: Pt; gs: Vec<G>; k; }

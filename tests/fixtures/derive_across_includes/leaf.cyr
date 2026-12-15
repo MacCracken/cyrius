@@ -1,0 +1,7 @@
+# derive_across_includes, include depth 2 (outer.cyr includes it): the types outer.cyr's struct and the entry's D2
+# name.
+#derive(Serialize)
+enum G { GA = 11; GB = 13; }
+
+#derive(Serialize)
+struct Pt { px; py; }

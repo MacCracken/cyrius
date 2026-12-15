@@ -1,0 +1,4 @@
+# derive_across_includes: included only under `#ifdef DERIVE_ACROSS_INCLUDES_NEVER`, which nothing defines, so this
+# file is never read and its derive never registered (the entry's `In` is types.cyr's two-field one).
+#derive(Serialize)
+struct In { x; y; z; w; }

@@ -501,14 +501,36 @@ fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
 # +1 and a SYNTHESIZED fn landed in the generated block past the struct). The handlers emit the whole generated block
 # on the struct's closing-`}` line and pad the consumed directive lines, so the construct occupies exactly the source
 # lines it replaced — no marker, and one less entry per derive against the 1024-entry file-map cap. See
-# PP_PARSE_STRUCT_DEF and `_pp_flatten`. PP_IFDEF_PASS is the pass that sees derives inside INCLUDED files, which is
-# where all 93 of agnosai's live (kavach alone turned 3 source lines into 112). The caller runs this only while the
-# line is emitted.
-fn _pp_derive_line(S, base, dip, bl, out, op): i64 {
-    if (ISDERIVE(base, dip, bl) == 1) { return PP_DERIVE_SERIALIZE(S, base, dip, bl, out, op); }
-    if (ISDERIVE_DE(base, dip, bl) == 1) { return PP_DERIVE_DESER(S, base, dip, bl, out, op); }
-    if (ISDERIVE_ACC(base, dip, bl) == 1) { return PP_DERIVE_ACCESSORS(S, base, dip, bl, out, op); }
-    return 0 - 1;
+# PP_PARSE_STRUCT_DEF and `_pp_flatten`. Derives inside INCLUDED files expand in PP_IFDEF_PASS, which is where all 93
+# of agnosai's live (kavach alone turned 3 source lines into 112). The caller runs this only while the line is emitted.
+#
+# ⛔ 6.7.21 (a33, agent default, 2026-12-14) — A `#derive` EXPANDS ONLY ONCE EVERYTHING BEFORE IT IS PROCESSED, so the
+# derives expand, and register their types, in the order the parser reads the unit. A derive registers its type as it
+# expands (PP_PARSE_STRUCT_DEF), and a field typed with a derived enum or struct is laid out and decoded through that
+# registration; but a walk READFILEs an included file's text in raw, for the NEXT walk to process, so the entry's
+# derives (PP_PASS) expanded before every included file's, and a file's before those of the files it includes: a
+# struct derived in the entry with a field typed by an enum derived in an included file wrote it `null` and never
+# decoded it, and a nested struct derived there was refused by the layout backstop. Once a walk has read a file
+# (`_pp_dcarry`), each `#derive` after it is CARRIED — copied verbatim (`_pp_dspan`), to expand in a later walk, the
+# first one in which nothing before it is left raw. A type derived after the struct is still the forward reference it
+# is in one file. A construct that is not the plain shape (`_pp_dspan` -1: a line inside it a pass acts on, a header
+# the derive refuses) expands where it stands, as through 6.7.20: the derive reads those lines raw and refuses them
+# there, before any later error. CHANGELOG [6.7.21]
+var _pp_dcarry = 0;
+fn _pp_derive_line(S, base, ip, dip, bl, out, op): i64 {
+    var k = _pp_dkind(base, dip, bl);
+    if (k == 0) { return 0 - 1; }
+    if (_pp_dcarry == 1) {
+        var e = _pp_dspan(base, ip, bl);
+        if (e > ip) {
+            _pp_copy(out + op, base + ip, e - ip);
+            store64(S + 0x197008, op + e - ip);
+            return e;
+        }
+    }
+    if (k == 1) { return PP_DERIVE_SERIALIZE(S, base, dip, bl, out, op); }
+    if (k == 2) { return PP_DERIVE_DESER(S, base, dip, bl, out, op); }
+    return PP_DERIVE_ACCESSORS(S, base, dip, bl, out, op);
 }
 
 # An `include "<file>"` line at `ip` (column 0; the caller runs this only while the line is emitted). `top` 1 is
@@ -554,6 +576,7 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
         PP_NEUT_FMARK(out + op, nr);
         op = op + nr;
         _pp_inc_read = 1;
+        _pp_dcarry = 1;   # 6.7.21 (a33): this walk left raw text behind; a `#derive` after it waits (`_pp_derive_line`)
     }
     # v6.5.0 Phase 1 — the RESUME marker. Without it the enclosing file's remaining text inherits the INCLUDED file's
     # identity, because FM_BUILD derives each span as the gap to the NEXT marker: that made `private` mis-scope in
@@ -569,6 +592,7 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
 
 fn PP_PASS(S): i64 {
     _xm_reset();   # 6.7.17: the expansion map starts here (`_xm`, util.cyr)
+    _pp_dcarry = 0;   # 6.7.21 (a33): nothing read yet (`_pp_derive_line`)
     var bl = GBL(S);
     var out = S + 0x459D000;
     var op = 0;
@@ -764,7 +788,7 @@ fn PP_PASS(S): i64 {
                 } }
             # `#derive` and `include`: one handler each for both passes (`_pp_derive_line`, `_pp_include_line`). CHANGELOG [6.7.20]
             if (handled == 0) { if (skip_depth == 0) {
-                    var drp = _pp_derive_line(S, S + _SRCB, dip, bl, out, op);
+                    var drp = _pp_derive_line(S, S + _SRCB, ip, dip, bl, out, op);
                     if (drp >= 0) { ip = drp; op = load64(S + 0x197008); bol = 1; handled = 1; }
                 } }
             if (handled == 0) { if (skip_depth == 0) {
@@ -983,6 +1007,7 @@ fn PP_IFDEF_PASS(S): i64 {
             _die(1);
         }
         had_new_include = 0;
+        _pp_dcarry = 0;   # 6.7.21 (a33): each walk processes what the last one read (`_pp_derive_line`)
         var bl = GBL(S);
         # Copy the preprocessed source to the temp buffer
         _pp_copy(tmp, S + 0x459D000, bl);
@@ -1060,7 +1085,7 @@ fn PP_IFDEF_PASS(S): i64 {
                     if (cip >= 0) { ip = cip; op = _pp_line_op; pp_depth = _ppl_depth; skip_depth = _ppl_skip; bol = 1; handled = 1; }
                 }
                 if (handled == 0) { if (skip_depth == 0) {
-                        var drp = _pp_derive_line(S, tmp, dip, bl, out, op);
+                        var drp = _pp_derive_line(S, tmp, ip, dip, bl, out, op);
                         if (drp >= 0) { ip = drp; op = load64(S + 0x197008); bol = 1; handled = 1; }
                     } }
                 # 6.7.17 (the user's D100): a #ref line in an included file, expanded as the entry's are — column 0,

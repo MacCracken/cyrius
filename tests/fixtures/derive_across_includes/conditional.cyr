@@ -1,0 +1,10 @@
+# derive_across_includes: the conditionals decide before a `#derive` registers. Only the taken arm's `Sk` (two fields)
+# is registered — had the other arm's been registered first, the taken one would be refused as a redefinition with a
+# different layout, and the entry's `Uses` would be sized from three fields.
+#ifdef DERIVE_ACROSS_INCLUDES_NEVER
+#derive(Serialize)
+struct Sk { a; b; c; }
+#else
+#derive(Serialize)
+struct Sk { a; b; }
+#endif
