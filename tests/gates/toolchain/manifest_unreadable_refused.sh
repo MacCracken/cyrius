@@ -19,8 +19,9 @@
 #       one line, rc 1, nothing written (no lib/, cyrius.lock or build/)
 #   R   the same under CYRIUS_RESOLVED=1 — each verb's own manifest read refuses it
 #   P   6.7.21 (a2): a manifest that can be READ but not PARSED — a value that never closes — is refused
-#       by the pin redirect too. It named the line, then ran the verb with no pin and exited 0
-#       (`--version` printed this wrapper's own version). Built from the issue's verbatim manifest:
+#       by the pin redirect too. It named the line; a verb that reads no manifest of its own then ran
+#       with no pin and exited 0 (`--version` printed this wrapper's own version); a verb that reads the
+#       manifest itself exited 1 at its own read. Built from the issue's verbatim manifest:
 #   P1  every A verb but `coverage --programs`, and no verb at all: the line exactly once, rc 1, no
 #       `^cyrius ` version line, nothing written
 #   P2  pinned to an installed 9.9.9 whose `cyrius` prints a marker: refused, the marker never

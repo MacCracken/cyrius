@@ -9,7 +9,7 @@
 #   _fnt_structmask  a >8 B struct param pushed BY VALUE into a callee that derefs it   SIGSEGV
 #   _fnt_strmask     a `"lit"` into a `: Str` param, never wrapped in str_from()        0 for 5
 #   _fnt_simdmask    a vector pushed as an int arg, shifting every LATER argument       920 for 923
-#   _fnt_cstrmask    an integer literal into a `: cstring` param — v6.5.3's HARD ERROR  SIGSEGV
+#   _fnt_cstrmask    an integer literal into a `: cstring` param — 6.5.2's HARD ERROR   SIGSEGV
 #   (+ no _CHECK_ARITY at all: `q.one(5,99)` built and returned 6; `q.one()` built and
 #    returned whatever was in the register nothing set)
 #

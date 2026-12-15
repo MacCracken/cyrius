@@ -14,8 +14,8 @@
 # stopping at a blank line, a non-comment line (code, an attribute or directive line) or a banner
 # (`#` plus at least one `=` / `-` / `#` / `*` and nothing else but blanks); a bare `#` is the
 # paragraph break inside it. `--check` counts as before, except that a directive line alone no
-# longer documents a fn (D1): a fn is documented when a doc line sits directly above it, past
-# attribute and directive lines.
+# longer documents a fn (gate row D1): a fn is documented when a doc line sits directly above
+# it, past attribute and directive lines.
 #
 # ROWS (the cyrdoc under test is built HERE from programs/cyrdoc.cyr by build/cycc; each
 # compiled fixture is a premise: it compiles and exits as written)

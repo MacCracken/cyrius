@@ -17,9 +17,9 @@
 #   * the refusal's advice names its base (`_aff_say`, src/frontend/parse/expr/subscript.cyr): a `*T` "'p' is a '*Bone':
 #     `p + n` steps n records and `&p` is the pointer's own address; add `offsetof(Bone, rot)` to an untyped copy", a
 #     handle "write `h + offsetof(..)`", a value "write `&o + offsetof(..)`", anything else both readings;
-#   * warning (i) (`_tps_warn`, src/frontend/parse/decl/gvar_init.cyr): a `*T` plus or minus an integer stored into a
-#     `*U` of another struct, or of another size, at every site D18 (a) warns at (a declaration, a zone global, an
-#     assignment to a local / parameter / global, a for step);
+#   * warning (i) (`_tps_warn`, src/frontend/parse/decl/gvar_init.cyr): a `*T` (T a struct) plus or minus an integer
+#     stored into a `*U` of another struct or of another element size, at every site D18 (a) warns at (a declaration,
+#     a zone global, an assignment to a local / parameter / global, a for step);
 #   * warning (ii) (`_asw_post`, src/frontend/parse/expr/pexpr.cyr): `&p ± n` / `n + &p` with p a typed pointer or a
 #     struct handle (a local, parameter, capture or global).
 #

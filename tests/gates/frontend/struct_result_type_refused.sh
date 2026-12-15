@@ -1867,9 +1867,10 @@ fn g(): i64 { var q = Q { 3, 4 }; return f(q); }'"$FTE" one
 refuse "SW18 a global into x: i64" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'fn g(): i64 { return take(GQ); }'"$FTE" one
 refuse "SW19 at top level: take(GQ)" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'var r0 = take(GQ);
 fn g(): i64 { return r0; }'"$FTE" one
-# SW20 (6.7.21, met beside D6) — a top-level call over 16 B into x: i64 refuses itself ("needs storage in a fn's frame");
-# D111's line followed it at the same token (two errors). One now: `_ssc_arg` runs only when the argument reported
-# nothing (`_bx_pcmpe_arg`). RED on ec63c2194 (2 error lines).
+# SW20 (6.7.21, met beside D6) — a top-level call over 16 B into x: i64 refuses itself ("needs storage in a fn's
+# frame"); through 6.7.20 D111's line came first (at the callee), then the frame refusal past the `(` (two errors). One
+# now, at the callee: `_ssc_arg` runs only when the argument reported nothing (`_bx_pcmpe_arg`). RED on ec63c2194 (2
+# error lines).
 refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
 var r0 = take(mk24());
 fn g(): i64 { return r0; }'"$FTE" one

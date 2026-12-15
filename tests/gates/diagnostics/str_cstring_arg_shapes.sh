@@ -606,7 +606,7 @@ else _bad "axis 6 a self-referring record: rc $rc (want 1, the receiver refused)
 # right, and drew "passing a Str's data pointer to 'memchr' which expects a cstring". The rule, from the callee's own
 # definition: a LATER parameter named `n`, `len` or `<x>_len`, untyped or declared an integer, is the cstring's length.
 # The data-pointer warning stands down there and only there: a Str itself (its header) still warns, a cstring-only
-# callee still warns, and an integer literal stays v6.5.3's hard error. MUTATION (2026-12-14): CYCC= the tree before
+# callee still warns, and an integer literal stays 6.5.2's hard error. MUTATION (2026-12-14): CYCC= the tree before
 # (dacba5187) -> RED 5: L1 3 warnings, L2 8 (every data pointer above), L2b 3, X x1 on the macho_x86 and pe legs (5
 # each; the aarch64 / cx compilers are built from the tree); L1 runs, L3, L3b, L4 and every x3 green. ----
 L7H='include "lib/syscalls.cyr"

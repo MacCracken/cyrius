@@ -212,11 +212,11 @@ run_bench() {
     local src="$1"
     local name=$(basename "$src" .bcyr)
 
-    # Compile. 6.7.21 — a bench that is missing or does not compile is a named FAIL and the run ends 1,
-    # as one that exits non-zero or prints no row (below): "SKIP: (compile failed)" recorded nothing
-    # and ended 0, so CI's `--tier2` job stayed green when a tier bench stopped compiling standalone.
-    # `< "$src"`, not `cat "$src" |`: a missing file fails the redirect, where cycc would compile the
-    # empty stdin into a runnable binary. CHANGELOG [6.7.21]
+    # Compile. 6.7.21 — a bench that is missing or does not compile is a named FAIL and the run ends
+    # 1, as one that exits non-zero or prints no row (below): "SKIP: <name> (compile failed)"
+    # recorded nothing and ended 0, so CI's `--tier2` job stayed green when a tier bench stopped
+    # compiling standalone. `< "$src"`, not `cat "$src" |`: a missing file fails the redirect, where
+    # cycc would compile the empty stdin into a runnable binary. CHANGELOG [6.7.21]
     local cc_rc first
     if [ ! -f "$src" ]; then
         echo "  FAIL: $name is missing ($src) — no rows recorded"

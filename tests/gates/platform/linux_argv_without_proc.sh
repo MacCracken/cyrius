@@ -41,8 +41,8 @@
 #   A5c the filed repro as an `object;` module linked into an executable by cyrld
 #       (programs/cyrld.cyr): `args_init=23 argc=4`, and the SAME under `ulimit -n 3` (it was
 #       `args_init=-24 argc=0`: cyrld's `_start` stored no anchor and the object named none —
-#       issues 2026-12-14-cyrld-linked-executable-stores-no-args-anchor, 6.7.21's a27); in a chroot
-#       without /proc `args_init=22 argc=4`. Control: the anchor zeroed first, `args_init=-24 argc=0`.
+#       the argv lane's staged find, never filed — 6.7.21's a27); in a chroot without /proc
+#       `args_init=22 argc=4`. Control: the anchor zeroed first, `args_init=-24 argc=0`.
 #   A5d two modules, each link order, under `ulimit -n 3`: a stdlib module (args, getenv) and one with
 #       its own anchor — zero (.bss) or with a value (.data) — or none (no stdlib): argv, the variable
 #       and the other module's anchor (`aux_argc=4`: its own copy was stored too) all read.

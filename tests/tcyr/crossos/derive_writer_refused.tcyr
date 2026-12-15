@@ -41,11 +41,10 @@ include "lib/math.cyr"
 include "lib/bayan.cyr"
 include "lib/assert.cyr"
 
-# A derived enum (one variant: a derived struct's layout of an enum field agrees only for one) and its pairs-form
-# stand-in (the pairs form calls `<E>_from_json` for an object value; a name is none).
+# A derived enum. One variant is only the fixture (rows C pass 9 as no variant); any number builds since 6.7.21's
+# a29, and nothing calls a pairs-form `Wk_from_json`, so the file defines none.
 #derive(Serialize)
 enum Wk { WKONE = 5; }
-fn Wk_from_json(pairs): i64 { return 0; }
 
 #derive(Serialize)
 struct Wi { x: i32; s: Str; }
