@@ -666,6 +666,27 @@ _rep "$T/rep" "$rc" "$T/o" "$T/e"
 _golden "cymlcheck/tracked" "$T/rep"
 _axis_end "cymlcheck: 116 TOML cases, the recursion limit, CR LF and the tracked-tree walk match cymlcheck.py (tomllib)"
 
+# ── cymlcheck's entry marker is an EXACT line, as bayan's cyml reader has it (6.7.22) ──────
+# vidya's loader reads `.cyml` through bayan, where a marker is a line that is exactly
+# `[[entries]]`: an indented `[[entries]]` in an entry's body (vidya's own format examples, in
+# language/tooling.cyml and field_notes/language/stdlib_format.cyml) is text. cymlcheck.py stripped
+# the line first and split there, so the example's next lines read as a TOML header with no `=`:
+# four false errors that stood in every vidya count and hid a real one (an invalid `\.` escape in
+# resolved_traps.cyml). No golden — the replaced script was the one that was wrong. Two files: the
+# indented marker is one valid entry; the same marker at column 0 is still a boundary (control).
+_axis_begin
+CX="$T/cymlx"
+mkdir -p "$CX/content"
+printf '[[entries]]\nname = "a"\n---\nAn example of the format:\n\n    [[entries]]\n    name x\n    ---\n    body\n' > "$CX/content/ind.cyml"
+printf '[[entries]]\nname = "a"\n---\nbody\n[[entries]]\nname x\n---\nbody\n' > "$CX/content/col0.cyml"
+"$BIN/cymlcheck" "$CX" content/ind.cyml > "$T/o" 2> "$T/e" || true
+grep -q 'TOTAL errors: 0 (1 entries, 1 files)' "$T/o" \
+  || _fail "cymlcheck: an indented [[entries]] in a body split the entry ($(grep TOTAL "$T/o" || echo 'no TOTAL line'))"
+"$BIN/cymlcheck" "$CX" content/col0.cyml > "$T/o" 2> "$T/e" || true
+grep -q 'TOTAL errors: 1 (2 entries, 1 files)' "$T/o" \
+  || _fail "cymlcheck: a column-0 [[entries]] is no longer a boundary ($(grep TOTAL "$T/o" || echo 'no TOTAL line'))"
+_axis_end "cymlcheck: an entry marker is a line that is exactly [[entries]] (bayan's rule) — an indented one in a body is text; a column-0 one still splits"
+
 # ── the default checkout (6.7.17's review) ───────────────────────────────────────────────
 # With no CYRIUS_REPO / --repo a helper works on the cyrius checkout around the current
 # directory: the nearest directory holding src/main.cyr whose manifest's `[package] name` is

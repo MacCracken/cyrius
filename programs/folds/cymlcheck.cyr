@@ -79,7 +79,10 @@ fn main(): i64 {
         var li = 0;
         while (li < vec_len(lines)) {
             var l = vec_get(lines, li);
-            if (hc_eqc(hc_strip(l), "[[entries]]") == 1) {
+            # A marker is a line that is EXACTLY `[[entries]]`, as bayan's cyml reader (vidya's loader)
+            # reads it: an indented `[[entries]]` inside an entry's example body is text, never a
+            # boundary (it read as two false errors each in vidya's tooling / stdlib_format). CHANGELOG [6.7.22]
+            if (hc_eqc(l, "[[entries]]") == 1) {
                 var ch = vec_new();
                 vec_push(ch, start);
                 vec_push(ch, cur);
