@@ -501,7 +501,7 @@ var _dsr_sid = 0;
 var _dsr_fno = 0;
 var _dsr_at = 0;
 var _dsr_afi = 0;
-# 1 while a `: stack` variant's payload is judged (`_ssc_vpay`): `_dsr_rec` / `_ssv_at` then take a struct of ANY size.
+# 1 while a variant's payload is judged (`_ssc_vpay`): `_dsr_rec` / `_ssv_at` then take a struct of ANY size.
 var _ssc_pay = 0;
 # `_rcv_big`, or at a variant's payload (`_ssc_pay` 1) every struct whose word is not its address: any size, not a
 # `Str` (a heap handle), a tuple or a dyn (`_dx_plain`). CHANGELOG [6.7.21]
@@ -516,11 +516,13 @@ fn _dsr_rec(S, ti): i64 {
     var fno = 0;
     var at = ti;
     var afi = 0 - 1;
+    var isv = 0;
     if (_sc_whole(S, ti) != 0 - 2) {
         sid = _sc_sid;
         fno = _sc_fn;
         afi = _sc_fi;
         at = _sc_beg;
+        isv = _dsr_iex(S);
     } else {
         var c = _dsr_call(S, ti);
         if (c < 0) { return _dsr_val(S, ti); }   # 6.7.17 (D106): a struct value that is no call
@@ -532,11 +534,26 @@ fn _dsr_rec(S, ti): i64 {
         at = c;
     }
     if (_ssc_big(S, sid) == 0) { return 0; }
+    if (isv == 1) {
+        _ssv_a = at;
+        _ssv_e = _sc_end;
+        fno = TOKVAL(S, at);
+    }
     _dsr_sid = sid;
     _dsr_fno = fno;
     _dsr_at = at;
     _dsr_afi = afi;
-    _dsr_isv = 0;
+    _dsr_isv = isv;
+    return 1;
+}
+# 1 when the struct-call record `_sc_whole` matched is an if-expression's (`_ie_struct_result`: no fn, `_sc_fn` the
+# struct's own name): a VALUE, named as written ("'if (c) { n } else { q }' is the struct 'S8'"), never "'S8' returns
+# the struct 'S8'" as though the struct were a fn. CHANGELOG [6.7.21]
+fn _dsr_iex(S): i64 {
+    if (_sc_fi >= 0) { return 0; }
+    if (_sc_sid <= 0) { return 0; }
+    if (_sc_sid >= 2048) { return 0; }
+    if (_sc_fn != L64(S + 0x1A6018 + (_sc_sid - 1) * 8)) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (D106, the user's decision, 2026-10-22: "refuse it as the struct call is there", the struct twin of D24)
@@ -754,7 +771,7 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
     if (fi < 0) { return 0; }
-    if ((GFLG(S, fi) & 2097152) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6): a `: stack` variant's payload
+    if ((GFLG(S, fi) & 4194304) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6, a19): a variant's payload
     if (GFDS(S, fi) == 0) { return 0; }
     if (GFTP(S, fi) != 0) { return 0; }   # a generic's base: T binds at the call
     var pk = _pbool_get(fi, ord);
@@ -771,16 +788,18 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     return _ssc_err(S, 1, fi, ord);
 }
 # ⛔ 6.7.21 (D6, the user's decision, 2026-12-14: "refuse at every size") — A STRUCT VALUE IS NO VARIANT PAYLOAD. A
-# `: stack` enum's payload constructor (`Ok`, `Err`, `Some`, a program's own; fn flag 2097152, set where pass 1
-# registers it) takes its payload in an untyped parameter, so `Ok(n)` passed the struct's word: an 8-byte `Nuc { z:
-# u32; a: u32 }` its bytes (0x380000001a), a 16 or 24-byte one its FIRST FIELD alone, silently — and binding the
-# payload back to a struct (`var n: Nuc = v;`, `var n: Nuc = f()?;`) reads that word as the struct's address (SIGSEGV,
-# or another record's fields). Refused at the argument [t, cursor), at EVERY size, by D111's machinery with the size
-# gate off (`_ssc_pay`): a struct value (`_ssv_at`: an inline local, a by-value parameter, a captured copy, an inline
-# global, a struct-typed field, `*p` of a `*T`) or a whole struct call, method or operator result (`_dsr_rec`), wrapped
-# or not, in a fn, a closure, a generic's instance or at top level. Its word stays where it is the value's address or a
-# scalar: a handle, a `*T`, a `Str`, a field of the value (`Ok(n.a)`), `load64(&n)`. 6.7.13's D5 (a) (an untyped
-# parameter takes the word) stands for every other fn. 0 / 1. CHANGELOG [6.7.21]
+# `: stack` enum's payload constructor (`Ok`, `Err`, `Some`, a program's own) takes its payload in an untyped
+# parameter, so `Ok(n)` passed the struct's word: an 8-byte `Nuc { z: u32; a: u32 }` its bytes (0x380000001a), a 16
+# or 24-byte one its FIRST FIELD alone, silently — and binding the payload back to a struct (`var n: Nuc = v;`, `var
+# n: Nuc = f()?;`) reads that word as the struct's address (SIGSEGV, or another record's fields). A BOXED variant's
+# constructor (`enum B { V(x); }`, every argument of `V2(x, y)`) stored the same one word in its heap record (6.7.21's
+# a19). Every constructor carries fn flag 4194304, set where pass 1 registers it (enum.cyr). Refused at the argument
+# [t, cursor), at EVERY size, by D111's machinery with the size gate off (`_ssc_pay`): a struct value (`_ssv_at`: an
+# inline local, a by-value parameter, a captured copy, an inline global, a struct-typed field, `*p` of a `*T`) or a
+# whole struct call, method or operator result (`_dsr_rec`), wrapped or not, in a fn, a closure, a generic's instance
+# or at top level. Its word stays where it is the value's address or a scalar: a handle, a `*T`, a `Str`, a field of
+# the value (`Ok(n.a)`), `load64(&n)`. 6.7.13's D5 (a) (an untyped parameter takes the word) stands for every other
+# fn. 0 / 1. CHANGELOG [6.7.21]
 fn _ssc_vpay(S, fi, t): i64 {
     _ssc_pay = 1;
     var r = _dsr_rec(S, t);

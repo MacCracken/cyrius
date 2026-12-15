@@ -601,6 +601,128 @@ if timeout 30 "$CC" < "$T/w5.cyr" > "$T/w5.cyr.bin" 2> "$T/w5.cyr.err"; then rc=
 if [ "$rc" = 1 ] && grep -q "no struct type in scope for 's'" "$T/w5.cyr.err"; then _ok "axis 6 a self-referring record: refused (rc 1), the compiler finished"
 else _bad "axis 6 a self-referring record: rc $rc (want 1, the receiver refused): $(grep '^error' "$T/w5.cyr.err" | head -1)"; fi
 
+# ---- axis 7 (6.7.21's a16, the agent default taken at the wave-1 integration): a `: cstring` parameter with its
+# length beside it. memchr(s: cstring, c, n) reads n bytes, never a NUL, so `memchr(str_data(s), c, str_len(s))` is
+# right, and drew "passing a Str's data pointer to 'memchr' which expects a cstring". The rule, from the callee's own
+# definition: a LATER parameter named `n`, `len` or `<x>_len`, untyped or declared an integer, is the cstring's length.
+# The data-pointer warning stands down there and only there: a Str itself (its header) still warns, a cstring-only
+# callee still warns, and an integer literal stays v6.5.3's hard error. MUTATION (2026-12-14): CYCC= the tree before
+# (dacba5187) -> RED 5: L1 3 warnings, L2 8 (every data pointer above), L2b 3, X x1 on the macho_x86 and pe legs (5
+# each; the aarch64 / cx compilers are built from the tree); L1 runs, L3, L3b, L4 and every x3 green. ----
+L7H='include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct T { n; }
+fn lc(p: cstring, len): i64 { return len; }
+fn lt(p: cstring, buf_len: i64): i64 { return buf_len; }
+fn lu(p: cstring, x, n: u8): i64 { return n; }
+fn ld(p: cstring, n = 2): i64 { return n; }
+fn T_ln(self, k: cstring, n): i64 { return n; }
+fn lb(n, p: cstring): i64 { return n; }
+fn lk(p: cstring, k): i64 { return k; }
+fn ls(p: cstring, n: Str): i64 { return 0; }
+fn lnl(p: cstring, nlen): i64 { return nlen; }
+fn lf(p: cstring, n: f64): i64 { return 0; }'
+printf '%s\n%s\n' "$L7H" 'fn idx(s: Str, c): i64 { return memchr(str_data(s), c, str_len(s)); }
+fn idx2(s: Str, c): i64 { var i = memchr(str_data(s), c, str_len(s)); return i; }
+fn main(): i64 { alloc_init(); var s = str_from("hello"); return idx(s, 108) * 10 + idx2(s, 111) + memchr(s.data, 104, 5); }
+var rc = main();
+syscall(60, rc);' > "$T/row.cyr"
+row "L1 memchr(str_data(s), c, str_len(s)): a tail call, a call, s.data" 0
+if [ "$(cat "$T/row.cyr.rc")" = 0 ]; then
+    chmod +x "$T/row.cyr.bin"; rc=0; "$T/row.cyr.bin" > /dev/null 2>&1 || rc=$?
+    if [ "$rc" = 24 ]; then _ok "axis 7 L1 runs: the indexes 2, 4, 0 (24)"
+    else _bad "axis 7 L1 runs: exit $rc, want 24"; fi
+fi
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
+    alloc_init(); var s = str_from("hello"); var o: T; o.n = 0;
+    var r = lc(str_data(s), 5) + lt(str_data(s), 5) + lu(str_data(s), 0, 5) + ld(str_data(s));
+    r = r + o.ln(str_data(s), 5) + lc(p: str_data(s), len: 5) + later_n(str_data(s), 0, 5);
+    r = r + lc(s.data, 5);
+    return r;
+}
+fn later_n(p: cstring, c, n): i64 { return n; }
+var rc = main();' > "$T/row.cyr"
+row "L2 n / len / _len, untyped / i64 / u8, a default, a method, named, a forward callee" 0
+# L2b / L3b: a callee defined AFTER the call. Pass 1 records no integer kind, so the type is read from the
+# declaration's own token (`_cstr_tok_int`); a0105cf54 read `_pbool_get` and still warned on each L2b row
+# (MUTATION 2026-12-14: CYCC= a0105cf54's compiler -> RED 3: L2b 3 warnings, X x1 on macho_x86 / pe).
+printf '%s\n%s\n' "$L7H" 'struct U { n; }
+fn main(): i64 {
+    alloc_init(); var s = str_from("hello"); var o: U; o.n = 0;
+    return fl(str_data(s), 0, 5) + fk(str_data(s)) + o.m(str_data(s), 5);
+}
+fn fl(p: cstring, c, len: i64): i64 { return len; }
+fn fk(p: cstring, key_len: u32 = 9): i64 { return key_len; }
+impl U { fn m(self, p: cstring, n: i64): i64 { return n; } }
+var rc = main();' > "$T/row.cyr"
+row "L2b a forward callee declared an integer: len: i64, key_len: u32 = 9, a method in a later impl (n: i64)" 0
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 { alloc_init(); var s = str_from("hello"); return fs(str_data(s), s) + fN(str_data(s), 5); }
+fn fs(p: cstring, n: Str): i64 { return 0; }
+fn fN(p: cstring, N): i64 { return N; }
+var rc = main();' > "$T/row.cyr"
+row "L3b a forward callee still warned: n: Str, N" 2
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
+    alloc_init(); var s = str_from("hello");
+    var r = strlen(str_data(s)) + lb(5, str_data(s)) + lk(str_data(s), 5) + ls(str_data(s), s);
+    r = r + lnl(str_data(s), 5) + lf(str_data(s), 1.0) + memchr(s, 104, 5) + lc(s, 5);
+    return r;
+}
+var rc = main();' > "$T/row.cyr"
+row "L3 still warned: cstring-only, the length before, another name, n: Str / f64, nlen, a Str itself" 8
+if grep -q "passing Str-typed 's' to 'memchr'" "$T/row.cyr.err" && grep -q "passing a Str's data pointer 'str_data(s)' to 'strlen'" "$T/row.cyr.err"; then
+    _ok "axis 7 L3: a Str into memchr is the header warning; strlen(str_data(s)) the data-pointer one"
+else _bad "axis 7 L3: the kept warnings are not worded as before"; grep "$NEEDLE" "$T/row.cyr.err" || true; fi
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 { var a = memchr(42, 104, 5); var b = lc(7, 5); var z = memchr(0, 104, 0); return a + b + z; }
+var rc = main();' > "$T/row.cyr"
+build "$T/row.cyr" 1
+n=$(grep -c "^error.*passing integer literal" "$T/row.cyr.err" || true)
+if [ "$(cat "$T/row.cyr.rc")" = 1 ] && [ "$n" = 2 ] && grep -q "passing integer literal 42 to 'memchr' which expects a cstring" "$T/row.cyr.err"; then
+    _ok "axis 7 L4: an integer literal into memchr / lc is still the hard error (0 exempt): 2 errors, rc 1"
+else _bad "axis 7 L4: rc $(cat "$T/row.cyr.rc"), $n literal error(s) (want rc 1, 2)"; grep '^error' "$T/row.cyr.err" || true; fi
+
+# axis 7 X: the rule is the frontend's, so every fork answers the same: L1 + L2b quiet, L3's + L3b's ten warnings, on
+# aarch64, Mach-O arm64 (CYRIUS_MACHO_ARM=1 on it), Mach-O x86_64 (CYRIUS_MACHO=1), cx and PE (CYRIUS_TARGET_WIN=1),
+# each compiler built from this tree.
+printf '%s\n%s\n' "$L7H" 'struct U { n; }
+fn idx(s: Str, c): i64 { return memchr(str_data(s), c, str_len(s)); }
+fn main(): i64 {
+    alloc_init(); var s = str_from("hello"); var o: U; o.n = 0;
+    return idx(s, 108) + memchr(s.data, 104, 5) + fl(str_data(s), 0, 5) + fk(str_data(s)) + o.m(str_data(s), 5);
+}
+fn fl(p: cstring, c, len: i64): i64 { return len; }
+fn fk(p: cstring, key_len: u32 = 9): i64 { return key_len; }
+impl U { fn m(self, p: cstring, n: i64): i64 { return n; } }
+var rc = main();' > "$T/x1.cyr"
+printf '%s\n%s\n' "$L7H" 'fn main(): i64 {
+    alloc_init(); var s = str_from("hello");
+    var r = strlen(str_data(s)) + lb(5, str_data(s)) + lk(str_data(s), 5) + ls(str_data(s), s);
+    r = r + lnl(str_data(s), 5) + lf(str_data(s), 1.0) + memchr(s, 104, 5) + lc(s, 5);
+    return r + fs(str_data(s), s) + fN(str_data(s), 5);
+}
+fn fs(p: cstring, n: Str): i64 { return 0; }
+fn fN(p: cstring, N): i64 { return N; }
+var rc = main();' > "$T/x3.cyr"
+xleg() {   # $1 leg, $2 compiler; the environment the caller exported
+    for xr in x1:0 x3:10; do
+        f=${xr%%:*}; w=${xr##*:}
+        if CYRIUS_TYPE_CHECK=1 "$2" < "$T/$f.cyr" > "$T/$f.bin" 2> "$T/$f.err"; then
+            n=$(grep -c "$NEEDLE" "$T/$f.err" || true)
+            if [ "$n" -eq "$w" ]; then _ok "axis 7 X [$1] $f: $n warning(s)"
+            else _bad "axis 7 X [$1] $f: $n warning(s), want $w"; fi
+        else _bad "axis 7 X [$1] $f: did not compile: $(grep '^error' "$T/$f.err" | head -1)"; fi
+    done
+}
+if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ]; then
+    chmod +x "$T/cc_a64"; xleg aarch64 "$T/cc_a64"
+    CYRIUS_MACHO_ARM=1; export CYRIUS_MACHO_ARM; xleg macho_arm64 "$T/cc_a64"; unset CYRIUS_MACHO_ARM
+else _bad "axis 7 X: src/main_aarch64.cyr did not build"; fi
+CYRIUS_MACHO=1; export CYRIUS_MACHO; xleg macho_x86 "$CC"; unset CYRIUS_MACHO
+if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ]; then chmod +x "$T/cc_cx"; xleg cx "$T/cc_cx"
+else _bad "axis 7 X: src/main_cx.cyr did not build"; fi
+CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; xleg pe "$CC"; unset CYRIUS_TARGET_WIN
+
 echo "str_cstring_arg_shapes: $pass ok, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 echo "PASS: str-cstring-arg-shapes"

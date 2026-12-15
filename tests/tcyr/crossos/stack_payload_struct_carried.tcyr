@@ -10,6 +10,8 @@
 # Through 6.7.20 `Ok(n)` compiled and carried ONE word — an 8-byte record's bytes, a 16 / 24-byte record's first field
 # alone — and binding it back to a struct read that word as an address (the filed repro: SIGSEGV).
 # An ordinary untyped fn still takes a record's word (6.7.13's D5 (a), kept whole by D6): `ok_via(0, n)`.
+# A BOXED variant's constructor (`enum Bx { Bv(x); B2(x, y); }`, no `: stack`) is refused a struct value the same way
+# (6.7.21's a19: its heap record stored one word); the same carriers, read back from the record (+8, +16).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -21,6 +23,7 @@ struct Nuc { z: u32; a: u32; }
 struct Two { a; b; }
 struct Three { a; b; c; }
 enum Slot: stack { Empty(); Held(x); }
+enum Bx { Bv(x); B2(x, y); }
 
 var REC: Three = Three { 26, 56, 3 };
 
@@ -131,7 +134,46 @@ fn g_field(): i64 {
     return 0;
 }
 
+# ── a boxed variant's record carries the same three ──
+fn bx_handle(a, b): i64 {
+    var h: Two = alloc(16);
+    h.a = a;
+    h.b = b;
+    return Bv(h);
+}
+fn bx_pair(z, a): i64 {
+    var n: Nuc;
+    n.z = z;
+    n.a = a;
+    return B2(load64(&n), &REC);
+}
+fn bx_field(a, b): i64 {
+    var s: Two;
+    s.a = a;
+    s.b = b;
+    return B2(s.b, s.a);
+}
+
+fn g_boxed(): i64 {
+    var b = bx_handle(26, 56);
+    var w: Two = load64(b + 8);
+    assert_eq(load64(b), Bv, "boxed Bv: the tag");
+    assert_eq(w.a + w.b, 82, "a 16-byte record through a boxed handle payload: both fields");
+    var b2 = bx_pair(26, 56);
+    assert_eq(load64(b2 + 8), 0x380000001a, "boxed B2: load64(&n) of an 8-byte record, its bytes");
+    assert_eq(three_sum(load64(b2 + 16)), 85, "boxed B2: a *T in the second slot, every field");
+    var b3 = bx_field(26, 56);
+    assert_eq(load64(b3 + 8), 56, "boxed B2(s.b, ..): the field");
+    assert_eq(load64(b3 + 16), 26, "boxed B2(.., s.a): the field");
+    var b4 = Bv(str_from("abc"));
+    assert_eq(str_len(load64(b4 + 8)), 3, "boxed Bv: a Str payload is its handle");
+    var b5 = B2(26 | (56 << 32), 0);
+    assert_eq(load64(b5 + 8) >> 32, 56, "boxed B2: z | (a << 32) packed");
+    return 0;
+}
+
 g_pointer();
 g_packed();
 g_field();
+g_boxed();
 var r = assert_summary();

@@ -49,6 +49,10 @@ fn typed(x: f64 = 1.5, y: f32 = 0.1, t: bool = true, u: u8 = 200,
     return r + load8(cs) - 97 + load8(s) - 104;
 }
 fn f32bits(a, y: f32 = 0.1): i64 { return load32(&y) & 0xFFFFFFFF; }
+# 6.7.21 (a18): an `: f32` default takes binary32's infinity / NaN patterns (no float literal spells one), as every
+# other f32 slot does; through 6.7.20 the f64 rule refused them.
+fn f32nan(a, y: f32 = 0x7FC00000): i64 { return load32(&y) & 0xFFFFFFFF; }
+fn f32ninf(a, y: f32 = 0xFF800000): i64 { return load32(&y) & 0xFFFFFFFF; }
 fn lo32(p): i64 { return load32(p) & 0xFFFFFFFF; }
 fn lt_dflt(a, b = A < B, c = 4): i64 { return a * 100 + b * 10 + c; }
 const fn cf(a, b = sq2(1, 2), c = 3): i64 { return a * 100 + b * 10 + c; }
@@ -229,6 +233,8 @@ fn filled(): i64 {
     var t: f32 = 0.1;
     assert_eq(f32bits(1), lo32(&t), "A10: an f32 default rounds as `var t: f32 = 0.1` does");
     assert_eq(f32bits(1), 0x3DCCCCCD, "A10: ... to 0.1's f32 bits");
+    assert_eq(f32nan(1), 0x7FC00000, "A10b: an f32 NaN pattern default passes its bits (a18)");
+    assert_eq(f32ninf(1), 0xFF800000, "A10b: an f32 -infinity pattern default passes its bits (a18)");
     var p = Pt { 6, 1 };
     assert_eq(p.m(), 613, "A11: p.m() fills k and j");
     assert_eq(p.m(0), 603, "A11: p.m(0) fills j");

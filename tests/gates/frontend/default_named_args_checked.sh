@@ -205,6 +205,11 @@
 #   (6.7.15, the u128 default issue)
 #   MU7 `_pd_kind_ok`'s class -6 stand-down dropped       -> U7a-U7c (2 error lines: D9's "is a 128-bit
 #                                                          integer: it takes no default" printed first)
+#   (6.7.21, a18)
+#   MA18 CYCC= the tree before a18 (8259ca478: `_pd_kind_ok`'s c == 3 arm on `_ic_val_ok`, the f64 rule)
+#                                                       -> RED 7: R6c R6d (built, rc 0), R6g (refused), A1-A3 and A6
+#                                                          (the tcyr refused at f32nan's default; the aarch64 / cx
+#                                                          legs build their compilers from the tree); R6e R6f R6h green
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -259,6 +264,22 @@ refused r04 "a parameter default cannot hold a block or an if-expression - decla
 refused r05 "parameter 'x' of 'f' is untyped: a float default needs it declared ': f64' (or ': f32')" "R5: a float default on an untyped parameter" "fn f(a, x = 1.5): i64 { return a; }$E" "1:13"
 refused r06 "parameter 'x' of 'f' is ': f64': an integer default is its bit pattern - write 1.0" "R6: an integer default on an f64 parameter" "fn f(a, x: f64 = 1): i64 { return a; }$E" "1:18"
 refused r06b "parameter 'y' of 'f' is ': f32': an integer default is its bit pattern" "R6b: on an f32 parameter" "fn f(a, y: f32 = 3): i64 { return a; }$E" "1:18"
+# R6c-R6h (6.7.21's a18): an `: f32` default is judged by binary32's own rule (`_ic_val_k(v, 2)`, every other f32 slot's
+# since 6.7.21): an infinity / NaN pattern below 2^32 is exempt, every other nonzero integer refused — 2^52 and up
+# included. Through 6.7.20 it took the f64 rule: `= 0x3FF0000000000000` compiled and read 0.0f, `= 0x7FC00000` was refused.
+refused r06c "parameter 'x' of 'f' is ': f32': an integer default is its bit pattern - write 1.0" "R6c: the staged repro verbatim, f64 1.0's bits on an f32" 'include "lib/syscalls.cyr"\nfn f(x: f32 = 0x3FF0000000000000): i64 { return load64(&x) & 0xFFFFFFFF; }\nfn main(): i64 { if (f() == 0) { return 7; } return 1; }\nsyscall(60, main());\n' "2:15"
+refused r06d "parameter 'y' of 'f' is ': f32': an integer default is its bit pattern" "R6d: f64 -0.0's bits on an f32" "fn f(a, y: f32 = 0x8000000000000000): i64 { return a; }$E" "1:18"
+refused r06e "parameter 'y' of 'f' is ': f32': an integer default is its bit pattern" "R6e: a finite binary32 pattern (f32 1.0) on an f32" "fn f(a, y: f32 = 0x3F800000): i64 { return a; }$E" "1:18"
+refused r06f "parameter 'x' of 'f' is ': f64': an integer default is its bit pattern" "R6f: the f32 NaN pattern on an f64 (the f64 rule unchanged)" "fn f(a, x: f64 = 0x7FC00000): i64 { return a; }$E" "1:18"
+exits r06g 1 "R6g: the f32 NaN / infinity patterns taken, their bits read back" 'include "lib/syscalls.cyr"\nfn g(x: f32 = 0x7FC00000): i64 { return load64(&x) & 0xFFFFFFFF; }\nfn pi(x: f32 = 0x7F800000): i64 { return load64(&x) & 0xFFFFFFFF; }\nfn ni(x: f32 = 0xFF800000): i64 { return load64(&x) & 0xFFFFFFFF; }\nfn m(): i64 { if (g() != 0x7FC00000) { return 2; } if (pi() != 0x7F800000) { return 3; } if (ni() != 0xFF800000) { return 4; } return 1; }\nsyscall(60, m());\n'
+exits r06h 1 "R6h: an f64 bit pattern on an f64 (the f64 rule unchanged)" 'include "lib/syscalls.cyr"\nfn h(x: f64 = 0x3FF0000000000000): i64 { return f64_to(x); }\nsyscall(60, h());\n'
+# R6m / R2m / R15m / C13m (met beside a18): a refusal at a METHOD's definition names it as the source spells it,
+# `P.m` (`_pd_fq`, as the call-site twin `_pd_pofc` has since 6.7.14), never its table name `P_m`. MUTATION
+# (2026-12-14): CYCC= the tree before (a3457b910) -> RED 4: each row "refused, but not as expected" ('P_m', 'P_isr').
+refused r06m "parameter 'x' of 'P.m' is ': f32': an integer default is its bit pattern - write 1.0" "R6m: a method's : f32 default names the method P.m" "struct P { a; }\nimpl P { fn m(self, x: f32 = 0x3FF0000000000000): i64 { return 0; } }$E" "2:30"
+refused r02m "$NOTC: 'a' is a parameter of 'P.m'" "R2m: a method's default naming its own parameter names P.m" "struct P { v; }\nimpl P { fn m(self, a, b = a * 2): i64 { return b; } }$E" "2:28"
+refused r15m "fn 'P.m' is defined twice and declares parameter defaults" "R15m: a method defined twice with defaults names P.m" "struct P { v; }\nimpl P {\n    fn m(self, a, b = 1): i64 { return a; }\n    fn m(self, a, b): i64 { return b; }\n}$E" "4:8"
+refused c13m "a reordered named call needs a frame: not inside #naked fn 'P.isr'" "C13m: a reordered named call in a #naked method names P.isr" "fn f(a, b): i64 { return a; }\nstruct P { v; }\nimpl P {\n    #naked\n    fn isr(self) { f(b: 1, a: 2); asm { iretq } }\n}$E" "5:22"
 refused r07 "parameter 'b' of 'f' is ': bool': its default must be a bool" "R7: a default that is not a bool, for a bool" "fn f(a, b: bool = 1): i64 { return a; }$E" "1:19"
 refused r07b "parameter 'n' of 'f' is ': i64': its default must be an integer" "R7b: a string default for an integer type" "fn f(a, n: i64 = \"s\"): i64 { return a; }$E" "1:18"
 refused r07c "parameter 's' of 'f' is ': cstring': its default must be a string (or 0)" "R7c: a nonzero integer for a cstring" "fn f(a, s: cstring = 7): i64 { return a; }$E" "1:22"

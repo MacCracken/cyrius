@@ -863,7 +863,7 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   | untyped | an integer, a bool, or a string (its literal's address, as a positional `"…"` passes) |
   | `i8` … `i64`, `u8` … `u64`, an enum type | an integer in the type's range, or a bool |
   | `bool` | a bool |
-  | `f64`, `f32` | a float; an integer only as `0` or an IEEE bit pattern (write `1.0`, not `1`). Into an `f32` it rounds, as every f32 write does |
+  | `f64`, `f32` | a float; an integer only as `0` or an IEEE bit pattern (write `1.0`, not `1`) — for an `f64` one at or above 2^52, for an `f32` a binary32 infinity or NaN pattern (`0x7FC00000`, `0xFF800000`; 6.7.21), each slot's own rule (§ *Number Literals*). A float rounds into an `f32`, as every f32 write does |
   | `cstring` | a string, or `0` |
   | `*T` | an integer (`p: *u8 = 0`) |
   | `Str`, a struct, a vector, `u128`, `Result` / `Option` / a tagged enum, a tuple, a type parameter, `self` | nothing: these take no default |
@@ -968,6 +968,8 @@ fn k(a, x = 1.5): i64 { return a; }
 # error: parameter 'x' of 'k' is untyped: a float default needs it declared ': f64' (or ': f32')
 fn m(a, x: f64 = 1): i64 { return a; }
 # error: parameter 'x' of 'm' is ': f64': an integer default is its bit pattern - write 1.0
+fn m2(a, x: f32 = 0x3FF0000000000000): i64 { return a; }
+# error: parameter 'x' of 'm2' is ': f32': an integer default is its bit pattern - write 1.0
 fn n(a, x: u8 = 300): i64 { return a; }
 # error: the default 300 does not fit parameter 'x' of 'n' (': u8')
 var c = |a, b = 1| a + b;
@@ -2300,7 +2302,7 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. Unchanged by their own rules: an UNTYPED parameter (not a `: stack` variant's payload, 6.7.21's D6)
+first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
 and an indirect call's argument take the word
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
@@ -2858,9 +2860,10 @@ not a pointer to its struct type in a call to 'ri' - a struct value is no addres
 field, the callee, the method as `Pt.dup`, or `*pp`), once. Through 6.7.13 each pushed the value's
 first word as the address (139 on x86_64 and aarch64, a cx guest fault, exit 5 on Windows). An
 address is no struct value: `ri(&w + 0)`, a `*Pt` field `ri(w.p)`, a `: *Pt` call or method, and
-`ri(*ppi)` of a `**i64` pass as before. An untyped parameter keeps taking the word except a `: stack`
-variant's constructor (`Ok`, `Err`, `Some`, a program's own), which refuses a struct value at every
-size (6.7.21, D6: § *The value form*).
+`ri(*ppi)` of a `**i64` pass as before. An untyped parameter keeps taking the word except an enum
+variant's constructor — a `: stack` one (`Ok`, `Err`, `Some`, a program's own) or a boxed one (`enum B
+{ V(x); }`, every argument of `V2(x, y)`) — which refuses a struct value at every size (6.7.21, D6 and
+a19: § *The value form*).
 
 **A pointer into a BY-VALUE struct parameter passes the struct it points at, at every size
 (6.7.10).** `bs1(&s)`, `bs1(sp)` with `sp: *S1`, `bs1(gp())` with `fn gp(): *S1`, `bs1(h.p)` with a
@@ -4218,6 +4221,22 @@ paths skipped the wrap: the callee received a raw cstring pointer and every
 
 If you would rather not depend on the wrap at all, `f(str_from("abcde"))` is
 always correct and always has been.
+
+### A `Str` passed to a `: cstring` parameter warns
+
+A `: cstring` parameter reads a NUL-terminated `char*`. Handing it a `Str` (a `{data, len}` header)
+WARNS — *passing Str-typed 's' to 'lookup' which expects a cstring (a Str is a {data, len} header, not a
+char\*)* — and so does handing it a `Str`'s data pointer (`str_data(s)`, `s.data`): a `Str`'s bytes are
+not NUL-terminated at its length (a slice borrows its parent's), so the callee reads past it. The hint
+offers `str_cstr(s)` (a NUL-terminated copy) or annotating the parameter `: Str`, and names a `_str`
+sibling (*call 'f_str', which takes a Str*) when one exists. An integer literal other than `0` (the NULL)
+is an ERROR there: *passing integer literal 42 to 'f' which expects a cstring (a POINTER, not a number)*.
+
+A callee that takes the length beside the pointer never looks for a NUL, so a data pointer is right
+there and does not warn (6.7.21, a16): a parameter AFTER the `: cstring` one named `n`, `len` or
+`<x>_len`, untyped or declared an integer, is its length — `memchr(s: cstring, c, n)`, so
+`memchr(str_data(s), c, str_len(s))` is quiet. It is read from the callee's own declaration, defined
+before the call or after it; a `Str` itself still warns there, and an integer literal is still the error.
 
 ### An inline `Str` passes its header (6.7.13)
 
@@ -7917,8 +7936,20 @@ fn use_res(): i64 {
   SIGSEGV, or another record's fields). Carry the record as a pointer to storage that outlives
   the call — a handle (`var h: Nuc = alloc(8); .. return Ok(h);`, read back with `var n: Nuc =
   v;` or `f()?`), a `*T`, a `Str` — or as its bytes in an integer (`Ok(load64(&n))` for 8 bytes,
-  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). An ordinary fn's untyped parameter still
-  takes the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
+  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). A BOXED variant's constructor (`enum B {
+  V(x); }`, no `: stack`; each argument of `V2(x, y)`) is refused a struct value the same way, in
+  the same words (6.7.21, a19, the agent default the user can turn): its heap record stored the same
+  one word, and `var p: S16 = load64(b + 8);` read it as the address. The same carriers fill its
+  slots (`V(h)`, `V2(load64(&n), &rec)`, `V(n.a)`). An ordinary fn's untyped parameter still takes
+  the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
+
+```
+struct S16 { a; b; }
+enum B { V(x); }
+fn mk(): i64 { var n: S16; n.a = 26; n.b = 56; return V(n); }
+# error: a struct value cannot be a variant's payload - 'n' is the struct 'S16', passed to 'V' - carry a pointer to a record that outlives the call, or pack its bytes into an integer
+fn mk2(): i64 { var h: S16 = alloc(16); h.a = 26; h.b = 56; return V(h); }   # a handle: the record outlives the call
+```
 
 #### Bind the pair as a pair — the refusals
 

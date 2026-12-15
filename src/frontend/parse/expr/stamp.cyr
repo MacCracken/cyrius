@@ -584,6 +584,12 @@ fn _inl_param_marks(S, fi, s0, s1, pc): i64 {
 # The name of parameter `ord` of fn `fi`, read from its definition's tokens (the `<..>` of a type
 # argument and a parameter's default skipped), or -1.
 fn _bx_pname(S, fi, ord): i64 {
+    var i = _bx_ptok(S, fi, ord);
+    if (i < 0) { return 0 - 1; }
+    return TOKVAL(S, i);
+}
+# `_bx_pname`'s walk: the TOKEN of that name (its `: type` follows it), or -1. CHANGELOG [6.7.21]
+fn _bx_ptok(S, fi, ord): i64 {
     var i = _gen_def_open(S, fi);
     if (i < 0) { return 0 - 1; }
     i = i + 1;
@@ -597,7 +603,7 @@ fn _bx_pname(S, fi, ord): i64 {
             if (t == 11) { return 0 - 1; }
             if (t == 4) { i = _pl_dflt_end(S, i); continue; }   # 6.7.7: a default (`<` is an operator there)
             if (t == 31) { k = k + 1; want = 1; }
-            elif (want == 1) { if (t == 2) { if (k == ord) { return TOKVAL(S, i); } want = 0; } }
+            elif (want == 1) { if (t == 2) { if (k == ord) { return i; } want = 0; } }
         }
         if (t == 10 || t == 19) { d = d + 1; }
         if (t == 11) { d = d - 1; }

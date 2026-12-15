@@ -371,11 +371,10 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # declares no fn and stays accepted (`E.mulh64`). CHANGELOG [6.6.20]
                     _RSV_INTRINSIC_DECL(S, vnoff, vti, 0);
                     var rfi = REGFN(S, _enum_ctor_noff(S, vnoff));
-                    # 6.7.21 (D6): a `: stack` payload constructor (fn flag 2097152), marked here, before any
-                    # body calls it; flag 256 (pass 2) also marks a wrapper forwarding its pair. Every constructor
-                    # (fn flag 4194304): untyped parameters and no source definition, which `_vsc_arg` asks.
-                    # CHANGELOG [6.7.21]
-                    if (is_stack_enum == 1) { if (ctor_arity == 1) { SFLG(S, rfi, GFLG(S, rfi) | 2097152); } }
+                    # 6.7.21 (D6, a19): every constructor, `: stack` or boxed (fn flag 4194304), marked here,
+                    # before any body calls it — flag 256 (pass 2) also marks a wrapper forwarding its pair. Untyped
+                    # parameters and no source definition: `_vsc_arg` lets it through, `_ssc_arg` judges each
+                    # argument as a payload. CHANGELOG [6.7.21]
                     SFLG(S, rfi, GFLG(S, rfi) | 4194304);
                 }
             } else {
