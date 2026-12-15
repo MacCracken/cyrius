@@ -54,6 +54,10 @@
 #   V6  aarch64 under qemu-aarch64 (a cross compiler built from src/main_aarch64.cyr here): every fd
 #       used up by the probe (qemu needs descriptors of its own, so `ulimit -n 64` and the probe's
 #       own opens), the repro's line equals the plain run's; the anchor-zeroed control -1 / 0.
+#   V8  the vendored sigil (3.14.7): `_sigil_fsgsbase`, its FSGSBASE probe, takes the same reader
+#       (`auxv_get`): plainly it answers AT_HWCAP2's bit 1 as /proc/self/auxv states it (read by the
+#       probe itself), and the same under `ulimit -n 3` and in the /proc-less chroot (3.14.6 opened
+#       /proc/self/auxv itself and answered 0 there on an x86 host with FSGSBASE).
 #   V7  the other targets build the repro and keep their answers: cx under cxvm reads cxvm's own
 #       /proc/self/auxv, as before (the plain x86 line); PE and both Mach-O targets build it
 #       (tests/tcyr/crossos/auxv_stack.tcyr asserts -1 / 0 on cass, ecb and ach;
@@ -67,6 +71,8 @@
 #                                                               every-fd-held (-9), V6
 #   `_fdlopen_secure_exec` without its AT_SECURE check       -> 2 rows RED: V4c plain and ulimit -n 3
 #   `_fdlopen_secure_exec` failing open (no auxv -> 0)       -> 1 row RED: V4d
+#   lib/sigil.cyr back to sigil 3.14.6 (its own /proc read)  -> 2 rows RED: V8 ulimit -n 3 and chroot
+#                                                               (`fsgsbase=0`, this host has FSGSBASE)
 #
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
@@ -235,6 +241,36 @@ fn main(): i64 {
 var r = main();
 syscall(SYS_EXIT, r);
 EOF
+# V8: the vendored sigil's FSGSBASE probe. No argument: AT_HWCAP2's bit 1 as /proc/self/auxv states
+# it, read here with no stdlib reader, beside the probe's answer; any argument: the answer alone.
+cat > "$D/sg.cyr" <<'EOF'
+include "lib/sigil.cyr"
+include "lib/args.cyr"
+fn proc_bit(): i64 {
+    var aux[1024];
+    var fd = sys_open("/proc/self/auxv", 0, 0);
+    if (fd < 0) { return 0 - 1; }
+    var n = sys_read(fd, &aux, 1024);
+    sys_close(fd);
+    var bit = 0;
+    var i = 0;
+    while (i + 16 <= n) {
+        if (load64(&aux + i) == 0) { i = n; }
+        if (load64(&aux + i) == 26) { bit = (load64(&aux + i + 8) >> 1) & 1; }
+        i = i + 16;
+    }
+    return bit;
+}
+fn main(): i64 {
+    args_init();
+    if (argc() == 1) { print("proc=", 5); fmt_int(proc_bit()); print(" ", 1); }
+    print("fsgsbase=", 9); fmt_int(_sigil_fsgsbase());
+    print("\n", 1);
+    return 0;
+}
+var r = main();
+syscall(SYS_EXIT, r);
+EOF
 
 mkdir -p "$D/r"
 check "the repro builds" yes "$(build "$CC" "$D/repro.cyr" "$D/r/p")"
@@ -346,6 +382,18 @@ else
     else
         skip "V5 chroot — no mount namespace for an unprivileged user (unshare -rm failed)"
     fi
+fi
+
+# V8: the vendored sigil's probe takes the same reader.
+check "the sigil probe builds" yes "$(build "$CC" "$D/sg.cyr" "$D/r/sg")"
+SG=$(runin "$D/r" "" ./sg)
+case $SG in "proc=0 fsgsbase=0"|"proc=1 fsgsbase=1") okg=yes ;; *) okg="no: $SG" ;; esac
+check "V8 sigil's _sigil_fsgsbase is AT_HWCAP2's bit 1 as /proc/self/auxv states it" yes "$okg"
+SGW="fsgsbase=${SG#proc=? fsgsbase=}"
+check "V8 ... the same under ulimit -n 3 (3.14.6 answered 0)" "$SGW" "$(runin "$D/r" 3 ./sg q)"
+if [ -d "$D/j" ]; then
+    cp "$D/r/sg" "$D/j/sg"
+    check "V8 ... and in the chroot without /proc" "$SGW" "$(unshare -r chroot "$D/j" /sg q 2>&1)"
 fi
 
 # V6: aarch64 under qemu.
