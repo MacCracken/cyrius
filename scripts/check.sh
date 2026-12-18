@@ -1804,6 +1804,10 @@ _chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
 # exactly zero. #95 (rdtsc) is the only correct monotonic source there — and cyrius already
 # documented that, two files away from the code that walked into it.
 _chk_gate "$ROOT/tests/gates/platform/agnos_monotonic_clock_rdtsc.sh"
+# 6.7.22 — clock_epoch_secs asks Linux for CLOCK_REALTIME_COARSE and clock_epoch_ns for
+# CLOCK_REALTIME (read from qemu -strace: the values cannot tell them apart), and cxvm serves the
+# wall-clock ids as wall time. Mutations in its header.
+_chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 
 # ⛔ v6.6.1 — `CYRIUS_DCE=1` emitted a PE that faulted 0xC0000005 BEFORE main, and an x86 Mach-O
 # that SIGSEGV'd on real Intel-Mac hardware. v6.5.72 made DCE physically remove dead bodies and

@@ -103,7 +103,8 @@ guarantee:
   target answers `-ENOENT` (-2) on every host, as Linux answers it before the link name is read
   (6.7.20: a Darwin host made the link and a Windows one answered -1 — natively a Mac still makes it,
   and the native PE `sys_symlink` answers -2 too); `getrandom` (318) / `clock_gettime` (228) are
-  host-served with the same check. **`brk` (12) is served in guest space (6.7.14):** the break starts
+  host-served with the same check (ids 0, 5, 8 and 11 are the host's wall clock — 0 alone until
+  6.7.22 — and every other id its monotonic one). **`brk` (12) is served in guest space (6.7.14):** the break starts
   at the image end rounded up to 16 — past the zero tail since 6.7.20's a7 — and moves while it stays
   1 MiB below both the live guest sp and the segment's top — sp is a register the guest can raise
   past the segment, and the break is bounded by the segment whatever sp says (otherwise brk answers

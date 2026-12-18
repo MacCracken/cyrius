@@ -19,6 +19,7 @@ include "lib/string.cyr"
 
 var CLOCK_REALTIME = 0;
 var CLOCK_MONOTONIC = 1;
+var CLOCK_REALTIME_COARSE = 5;   # Linux: the wall clock as of the last tick (6.7.22)
 
 # Get current time in nanoseconds (monotonic clock): lib/syscalls.cyr's sys_clock_monotonic_ns, which
 # carries each target's source and the reasons (agnos #95 / #40, the macOS reroutes, Windows QPC).
@@ -39,6 +40,13 @@ fn clock_now_ms(): i64 {
 # (no sub-second), or 0 if the RTC is mid-update/unreadable (callers treat
 # 0 as "unknown", not epoch; sigil's _x509_in_window skips the cert window
 # when now==0). This is what tls_native's cert-validity check binds to.
+#
+# Linux reads CLOCK_REALTIME_COARSE: the wall time the kernel cached at its last tick (1 - 10 ms ago),
+# so the call never reads the clocksource, which costs about a microsecond on an HPET host. A whole
+# second cannot show the difference but at its edge: for up to one tick after a second begins this can
+# answer one second less than clock_epoch_ns() / 1000000000, which reads the exact clock.
+# cx keeps CLOCK_REALTIME: a cxvm before 6.7.22 serves every id but 0 from the MONOTONIC clock, so a
+# guest asking it for id 5 would get its host's uptime. CHANGELOG [6.7.22]
 fn clock_epoch_secs(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return sys_time_unix();
@@ -59,7 +67,12 @@ fn clock_epoch_secs(): i64 {
     #endif
     #ifndef CYRIUS_TARGET_MACOS
     #ifndef CYRIUS_TARGET_WIN
+    #ifdef CYRIUS_TARGET_CX
     syscall(228, CLOCK_REALTIME, &ts);
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    syscall(228, CLOCK_REALTIME_COARSE, &ts);
+    #endif
     return load64(&ts);
     #endif
     #endif

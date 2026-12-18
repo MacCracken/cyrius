@@ -154,8 +154,36 @@ fn test_dt_before_1970() {
     assert_eq(dt_strptime("0000-01-01", "%Y-%m-%d"), 0 - 1, "dt_strptime: 0000-01-01 -> -1");
 }
 
+# 6.7.22: on Linux clock_epoch_secs reads the coarse wall clock (id 5). Every target's answer is the
+# same clock as clock_epoch_ns to the second. RED on cx when chrono asks cxvm for id 5 there: a cxvm
+# before 6.7.22 answered it from the monotonic clock, so the epoch read as the host's uptime.
+fn test_epoch_secs_is_the_wall_clock() {
+    test_group("clock_epoch_secs and clock_epoch_ns read one wall clock");
+    var i = 0;
+    var off = 0;
+    while (i < 200) {
+        var lo = clock_epoch_ns() / 1000000000;
+        var s = clock_epoch_secs();
+        var hi = clock_epoch_ns() / 1000000000;
+        if (s < lo - 1) { off += 1; }        # the coarse clock may lag by a tick over a second's edge
+        if (s > hi) { off += 1; }
+        i += 1;
+    }
+    assert_eq(off, 0, "200 reads: never over a second behind clock_epoch_ns, never ahead of it");
+    assert(clock_epoch_secs() > 1700000000, "...and it is an epoch (past 2023-11), not an uptime");
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    var ts[16];
+    store64(&ts, 0);
+    assert_eq(sys_clock_gettime(CLOCK_REALTIME_COARSE, &ts), 0, "sys_clock_gettime(CLOCK_REALTIME_COARSE) answers 0");
+    assert(load64(&ts) > 1700000000, "...with the wall clock, through cxvm too");
+    #endif
+    #endif
+}
+
 fn main() {
     alloc_init();
+    test_epoch_secs_is_the_wall_clock();
     test_accessors();
     test_duration_units();
     test_arithmetic();

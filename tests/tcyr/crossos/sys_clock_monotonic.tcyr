@@ -104,10 +104,10 @@ fn test_gettime(): i64 {
     assert(w >= e0 - 1000000000, "CLOCK_REALTIME (0): the wall clock");
     assert(w <= e1 + 1000000000, "…within a second of clock_epoch_ns");
     assert_eq(sys_clock_gettime(1, 0), 0 - 14, "a null timespec: -EFAULT");
-    #ifndef CYRIUS_TARGET_CX
     var c = gettime_ns(5);
     assert(c >= e0 - 1000000000, "CLOCK_REALTIME_COARSE (5): the wall clock too");
     assert(c <= clock_epoch_ns() + 1000000000, "…within a second of clock_epoch_ns");
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(sys_clock_gettime(99, &ts), 0 - 22, "an unknown clock id: -EINVAL");
     #endif
     return 0;
