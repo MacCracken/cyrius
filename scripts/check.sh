@@ -2450,7 +2450,8 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_accept_timeout_inherit.sh"
 _chk_gate "$ROOT/tests/gates/platform/agnos_process_peer_parity.sh"
 
 # 6.7.22 — exec_feed (bytes into a child's stdin while its stderr is read): agnos's syscalls against the
-# fake kernel, the .tcyr natively and on cxvm, and five mutants (SIGPIPE, the exit, the deadlock, PATH).
+# fake kernel, the .tcyr natively and on cxvm, what the child wrote just before it exited (Linux, agnos,
+# wine), and eight mutants (SIGPIPE, the exit, the deadlock, PATH, the last read on each of the three).
 _chk_gate "$ROOT/tests/gates/platform/exec_feed_contract.sh"
 
 # 6.6.10 bite 13 — lib/regression_agnos.cyr's spawn / capture / deadline verbs run real children

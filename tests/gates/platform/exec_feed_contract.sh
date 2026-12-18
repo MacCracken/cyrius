@@ -1,6 +1,7 @@
 #!/bin/sh
 # exec_feed_contract.sh — 6.7.22. lib/process.cyr's exec_feed (bytes into a child's stdin while its
-# stderr is read) keeps its contract on the two targets no host runs, and its .tcyr can fail.
+# stderr is read) keeps its contract on the two targets no host runs, its .tcyr can fail, and what the
+# child wrote just before it exited is kept on every target.
 #
 # ⛔ WHY. The verb exists for four traps (issues/2026-11-14-process-has-no-spawn-that-feeds-stdin.md):
 # a deadlock against a child that fills its stderr first, the SIGPIPE of a child that does not read,
@@ -13,14 +14,23 @@
 #      fds 0 / 1 / 2, the child's ends closed before the first read, every pipe read and write
 #      O_NONBLOCK, stdout drained (never a closed read end) and stderr kept; one interleaved pump
 #      (mode rgin accepts stdin only once its output has been read); the child's exit ends the call
-#      with its pipes still open; a refused call leaves no arm behind.
+#      with its pipes still open; stderr that arrives with the exit is kept (mode rglate); a refused
+#      call leaves no arm behind.
 #   B  tests/tcyr/crossos/exec_feed.tcyr natively, and on cxvm (which starts no process: -1, by name).
 #      The four hosts run it in the cross-OS leg.
+#   C  THE LAST READ, on x86_64 Linux and under wine (no wine: a named SKIP, exit 77). A child may
+#      write its error and exit between the pump's last read and the moment its exit is seen; the call
+#      reads that before it returns. The window is microseconds wide (2 losses in 9,000 runs without the
+#      read), so B cannot see it. Here lib/ is a copy whose pump never reads stderr itself: the POSIX
+#      poll loop's read is cut out, and the Windows reader thread waits until it is told to stop. What
+#      is kept is then the last read's alone, with no timing in it: 4 bytes and exit 5.
 #   M  ANTI-VACUOUS, built in: B against a copy of lib/ with one edit must FAIL, and the edit must
 #      change the file:
 #        M1 the held read end is closed before the writes   M2 the pump never asks for the child's exit
 #        M3 stdin is written out before stderr is read      M4 a bare name is not looked up
 #        M5 (agnos, axis A) the pump writes with the blocking write
+#      and the last read removed keeps 0 bytes: M6 (POSIX, axis C), M7 (agnos, axis A), M8 (Windows,
+#      axis C).
 #      Measured 2026-12-18 (x86_64 Linux): every mutant RED; 6.7.21's lib/ does not compile B.
 #
 # Nothing is written inside the tree. Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.22]
@@ -34,8 +44,18 @@ if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then echo "SKIP: $G — x86_64
 T="$ROOT/tests/tcyr/crossos/exec_feed.tcyr"
 [ -f "$T" ] || { echo "FAIL: $G — $T is missing"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -rf "$D"' EXIT
-fails=0
+# A PRIVATE wine prefix and HOME under $D; the teardown stops THIS prefix's wineserver and removes its
+# server dir, which `wineserver -k` leaves behind (pe_getenv_wide_reroute.sh's).
+WP="$D/wp"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$D"' EXIT
+fails=0; skips=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — expected [$2], got [$3]"; fi; }
@@ -95,6 +115,8 @@ check "a death by SIGKILL: 128 + 9 and the signal bit" "137 1 0" "$(mark feed rg
 trace feed rgin
 check "a child that reads on only once its output is drained: no deadlock, every byte accepted" "5000 5000" \
     "$(mark feed rgin 1 | cut -d' ' -f1) $(insum feed rgin)"
+trace feed rglate
+check "stderr written just before the exit: read after #4 has answered, and kept" "5000 5 71 | 7 0 0" "$(mark feed rglate 1) | $(mark feed rglate 2)"
 probe "$ROOT" long 'sa(0, "/bin/child");
 var n = exec_feed(av(1), &inp, 120000, &err, 64, &el, &st);
 syscall(999, 1, n < 120000, n > 0, load64(&st));'
@@ -128,6 +150,56 @@ mutant() {
     if cmp -s "lib/$2" "$D/$1.m/lib/$2"; then bad "$1: the edit changed nothing in lib/$2 — the mutation has drifted"; return 1; fi
 }
 
+# last <name> <file under lib/> <edit that stops the pump reading> [<edit that removes the last read>]:
+# $D/<name>.m holds the copy; each edit must change the file.
+last() {
+    mutant "$1" "$2" "$3" || return 1
+    [ -n "${4:-}" ] || return 0
+    sed "$4" "$D/$1.m/lib/$2" > "$D/$1.2"
+    if cmp -s "$D/$1.2" "$D/$1.m/lib/$2"; then bad "$1: the edit changed nothing in lib/$2 — the mutation has drifted"; return 1; fi
+    mv "$D/$1.2" "$D/$1.m/lib/$2"
+}
+# "<stderr bytes kept> <st[0]>" of a run whose child writes 4 bytes to stderr and exits 5. It runs ITSELF.
+cat > "$D/last.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+fn go(): i64 {
+    alloc_init();
+    args_init();
+    if (argc() > 1) { sys_write(2, "late", 4); sys_exit(5); }
+    var a = vec_new();
+    vec_push(a, argv(0));
+    vec_push(a, "child");
+    var err[64];
+    var st[16];
+    var el = 0;
+    exec_feed(a, "x", 1, &err, 64, &el, &st);
+    print_num(el);
+    syscall(1, 1, " ", 1);
+    println_int(load64(&st));
+    return 0;
+}
+sys_exit(go());
+EOF
+WSEEN=no
+if command -v wine > /dev/null 2>&1; then
+    WSEEN=yes
+    mkdir "$WP" "$D/whome" "$D/w"
+fi
+# wrun <name>: $D/w/<name>.exe under wine, its output in <name>.out
+wrun() {
+    ( cd "$D/w" && WINEPREFIX="$WP" HOME="$D/whome" XDG_CACHE_HOME="$D/whome/.cache" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 240 wine "./$1.exe" > "$1.out" 2> /dev/null ) || true
+}
+# lbuild <name> <1 for a Windows build, else 0> <out>: the probe against $D/<name>.m/lib
+lbuild() {
+    ( cd "$D/$1.m" && { if [ "$2" = 1 ]; then export CYRIUS_TARGET_WIN=1; fi; "$CC" < "$D/last.cyr" > "$3" 2> "$3.err"; } ) \
+        && [ -s "$3" ] && chmod +x "$3" || { bad "C $1: the probe does not build: $(grep -m2 '^error' "$3.err" | tr '\n' ' ')"; return 1; }
+}
+
 echo "B, M — the .tcyr, and four libs it must refuse:"
 MUT=""
 add() { if mutant "$1" "$2" "$3"; then if build "$D/$1.m" "$CC" "$D/$1"; then MUT="$MUT $1"; else bad "$1: the mutant does not build: $(grep -m1 '^error' "$D/$1.err")"; fi; fi; }
@@ -140,6 +212,19 @@ add M4 process.cyr '/^fn _proc_prog(/,/^}/s/return path_which(a0);/return a0;/'
 P=""
 if build "$ROOT" "$CC" "$D/t"; then run t 120 & P="$!"; else bad "B native: the row does not build: $(grep -m2 '^error' "$D/t.err" | tr '\n' ' ')"; echo 1 > "$D/t.rc"; : > "$D/t.out"; fi
 for m in $MUT; do run "$m" 20 & P="$P $!"; done
+# C: the last read, with M6 and M8 (run below beside the others; a wine prefix takes seconds to make)
+NOREAD='/^fn _proc_feed_pump(/,/^}/s/^ *if (load16(&pfd + 14) != 0) {.*$//'
+WAITS='/^fn _win_feed_reader(/,/^}/s/^    var drop\[4096\];$/&\n    while (load64(a + 32) == 0) { syscall(0xF00F, 1); }/'
+if last C process.cyr "$NOREAD" && lbuild C 0 "$D/C"; then { timeout 60 "$D/C" > "$D/C.out" 2>&1 || true; } & P="$P $!"; fi
+if last M6 process.cyr "$NOREAD" '/^fn _proc_feed_close(/,/^}/s/^    while (load64(fs + 32) < cap.*$//' && lbuild M6 0 "$D/M6"; then
+    { timeout 60 "$D/M6" > "$D/M6.out" 2>&1 || true; } & P="$P $!"
+fi
+if [ "$WSEEN" = yes ]; then
+    if last W process_win.cyr "$WAITS" && lbuild W 1 "$D/w/W.exe" \
+       && last M8 process_win.cyr "$WAITS" '/^fn _win_feed_rest(/,/^}/s/^    var go = 1;$/    var go = 0;/' && lbuild M8 1 "$D/w/M8.exe"; then
+        { wrun W; wrun M8; } & P="$P $!"
+    fi
+fi
 CX=no
 if "$CC" < src/main_cx.cyr > "$D/ccx" 2> "$D/ccx.err" && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> "$D/cxvm.err" \
    && chmod +x "$D/ccx" "$D/cxvm" && build "$ROOT" "$D/ccx" "$D/t.cyx"; then CX=yes; fi
@@ -156,11 +241,25 @@ if mutant M5 process_agnos.cyr '/^fn _agp_feed_in(/,/^}/s/sys_write_nb(/sys_writ
     trace feed5 rg
     if [ "$(nonblock feed5 rg)" != 1 ]; then ok "M5 is RED (a4 = $(nonblock feed5 rg))"; else bad "M5: the mutant is GREEN"; fi
 fi
+if mutant M7 process_agnos.cyr '/^fn _agp_feed_pump(/,/^}/s/^    while (load64(fs + 32) < cap.*$//'; then
+    probe "$D/M7.m" feed7 "$BODY"
+    trace feed7 rglate
+    if [ "$(mark feed7 rglate 1)" = "5000 0 0" ]; then ok "M7 is RED (0 stderr bytes kept)"; else bad "M7: expected [5000 0 0], got [$(mark feed7 rglate 1)]"; fi
+fi
 if [ "$CX" = yes ]; then
     rc=0; ( cd "$D" && timeout 60 ./cxvm < t.cyx > c.out 2>&1 ) || rc=$?
     check "B cxvm: runs nothing, and says so (exit, passed, failed)" "0 2 0" "$rc $(tally "$D/c.out")"
 else bad "B cxvm: cycc_cx, cxvm or the row does not build: $(cat "$D"/ccx.err "$D"/cxvm.err "$D"/t.cyx.err 2>/dev/null | grep -m2 '^error' | tr '\n' ' ')"; fi
+echo "C — what the child wrote just before it exited (bytes kept, exit code):"
+said() { tr -d '\r' < "$1" 2> /dev/null | tr '\n' ' ' | sed 's/ $//'; }
+check "x86_64 Linux: read after its exit was seen" "4 5" "$(said "$D/C.out")"
+check "M6 without that read is RED" "0 5" "$(said "$D/M6.out")"
+if [ "$WSEEN" = yes ]; then
+    check "Windows (wine): read after its thread was stopped" "4 5" "$(said "$D/w/W.out")"
+    check "M8 without that read is RED" "0 5" "$(said "$D/w/M8.out")"
+else echo "  SKIP: C Windows, M8 — wine not found (no host runs a copy of lib/ with an edit)"; skips=1; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL $G: $fails check(s)"; exit 1; fi
+if [ "$skips" -ne 0 ]; then echo "SKIP: $G — the Windows leg of C could not run; every other row passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS $G"
 exit 0
