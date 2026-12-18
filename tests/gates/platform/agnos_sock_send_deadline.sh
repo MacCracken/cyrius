@@ -7,9 +7,9 @@
 # ⛔ WHY. Native TLS writes had no deadline (the 2026-10-01 tls-native-no-deadline filing). On
 # agnos a socket write is sock_send#48 retried by the peer under the socket's own STALL bound: a
 # peer that ACKs a few bytes every few seconds re-arms it on each call, so no caller-chosen
-# deadline could end the transfer. agnos has no poll(2) — fd_wait_ready declines there with -38 —
-# so the bound has to live inside the peer's send loop. rearm=0 is that bound; sys_write must not
-# change, which axis 3 pins.
+# deadline could end the transfer. fd_wait_ready declines there with -38 before agnos 1.57.18 (and a
+# writable socket says nothing about how long one #48 then takes), so the bound has to live inside
+# the peer's send loop. rearm=0 is that bound; sys_write must not change, which axis 3 pins.
 #
 # Every axis runs the peer against the scripted fake kernel (tests/fixtures/agnos_sctrace.cyr, a
 # PTRACE_SYSEMU tracer: nothing executes, every answer is scripted). In `send3` #48 accepts

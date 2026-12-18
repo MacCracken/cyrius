@@ -5667,6 +5667,9 @@ syscalls_x86_64_agnos::sys_chan_endow_stdio/1
 syscalls_x86_64_agnos::sys_chan_mint/1
 syscalls_x86_64_agnos::sys_chan_recv/3
 syscalls_x86_64_agnos::sys_chan_send/3
+syscalls_x86_64_agnos::sys_chan_winsz/1
+syscalls_x86_64_agnos::sys_chan_winsz_px/1
+syscalls_x86_64_agnos::sys_chan_winsz_set/5
 syscalls_x86_64_agnos::sys_chdir/1
 syscalls_x86_64_agnos::sys_chmod/2
 syscalls_x86_64_agnos::sys_chroot/1
@@ -5676,7 +5679,8 @@ syscalls_x86_64_agnos::sys_console_mode/2
 syscalls_x86_64_agnos::sys_dup/1
 syscalls_x86_64_agnos::sys_epoll_create/0
 syscalls_x86_64_agnos::sys_epoll_ctl/3
-syscalls_x86_64_agnos::sys_epoll_wait/3
+syscalls_x86_64_agnos::sys_epoll_set/3
+syscalls_x86_64_agnos::sys_epoll_wait/4
 syscalls_x86_64_agnos::sys_exec_redirect/2
 syscalls_x86_64_agnos::sys_exec_redirect_add/2
 syscalls_x86_64_agnos::sys_exec_redirect_clear/0
@@ -5705,6 +5709,7 @@ syscalls_x86_64_agnos::sys_fstatat/4
 syscalls_x86_64_agnos::sys_fstatfs/2
 syscalls_x86_64_agnos::sys_fsync/1
 syscalls_x86_64_agnos::sys_ftruncate/2
+syscalls_x86_64_agnos::sys_getcwd/2
 syscalls_x86_64_agnos::sys_getdents/3
 syscalls_x86_64_agnos::sys_getegid/0
 syscalls_x86_64_agnos::sys_geteuid/0
@@ -5767,10 +5772,12 @@ syscalls_x86_64_agnos::sys_net_rx_packets/0
 syscalls_x86_64_agnos::sys_net_tx_bytes/0
 syscalls_x86_64_agnos::sys_net_tx_packets/0
 syscalls_x86_64_agnos::sys_open/3
+syscalls_x86_64_agnos::sys_open_mode/4
 syscalls_x86_64_agnos::sys_open_tree/3
 syscalls_x86_64_agnos::sys_pause/0
 syscalls_x86_64_agnos::sys_pipe/1
 syscalls_x86_64_agnos::sys_pivot_root/2
+syscalls_x86_64_agnos::sys_power_source/0
 syscalls_x86_64_agnos::sys_ppoll/5
 syscalls_x86_64_agnos::sys_process_vm_readv/6
 syscalls_x86_64_agnos::sys_process_vm_writev/6
@@ -5811,6 +5818,7 @@ syscalls_x86_64_agnos::sys_snd_write_nb/3
 syscalls_x86_64_agnos::sys_sock_accept/1
 syscalls_x86_64_agnos::sys_sock_close/1
 syscalls_x86_64_agnos::sys_sock_connect/3
+syscalls_x86_64_agnos::sys_sock_connect_dl/4
 syscalls_x86_64_agnos::sys_sock_listen/1
 syscalls_x86_64_agnos::sys_sock_peer/1
 syscalls_x86_64_agnos::sys_sock_recv/3

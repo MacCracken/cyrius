@@ -961,6 +961,7 @@ fn sock_connect(fd, addr, port) : Result {
         if (fd < 0) { return Err(9); }             # EBADF for a negative fd,
         return Err(88);                            # ENOTSOCK for any other
     }
+    if (_agnos_sock_in_use(fd) == 1) { return Err(106); }   # EISCONN, as sys_connect. CHANGELOG [6.7.22]
     var conn = sys_sock_connect(_agnos_bswap32(addr), port, 0);
     if (conn < 0) { return Err(1); }
     _agnos_sock_bind(fd, conn);
@@ -1239,9 +1240,11 @@ const _NET_WAIT_MS_MAX = 1000000000000;
 # Wait until `fd` is readable (`want_write` == 0) or writable, or until `ms` milliseconds pass (0:
 # one look, no wait; < 0 or above _NET_WAIT_MS_MAX: no limit). Returns 1 ready (an error or a
 # hang-up included: the call that follows reports it), 0 when the time passed, or the wait's own
-# negative error (agnos: -38, it has no poll). An interrupted (-EINTR) or early wake waits again
-# for what is left of `ms`, measured on the monotonic clock. The one wait under it is
-# fd_wait_ready: poll on Linux and macOS, WSAPoll on Windows.
+# negative error (agnos: -38 on a kernel before 1.57.18). An interrupted (-EINTR) or early wake waits
+# again for what is left of `ms`, measured on the monotonic clock. The one wait under it is
+# fd_wait_ready: poll on Linux and macOS, WSAPoll on Windows. On agnos it is what fd_wait_ready is
+# built on, epoll_wait#21, and "ready" is its event mask (> 0), from which net_connect_nb tells a
+# connect that was refused: agnos has no SO_ERROR to ask. CHANGELOG [6.7.22]
 # ⛔ 6.7.19 (issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. poll(2) is
 # never restarted after a signal handler, SA_RESTART or not, and net_connect_sa_nb made one raw
 # poll and read its -EINTR as a failed connect (_NET_CONN_NB_ERR) while the connect was still on
@@ -1254,8 +1257,14 @@ fn _net_wait_ms(fd, want_write, ms): i64 {
     if (lim > 0) { dl = clock_now_ns() + lim * 1000000; }
     var left = lim;
     while (1 == 1) {
+        #ifdef CYRIUS_TARGET_AGNOS
+        var r = _agnos_fd_wait(fd, want_write, left);
+        if (r > 0) { return r; }
+        #endif
+        #ifndef CYRIUS_TARGET_AGNOS
         var r = fd_wait_ready(fd, want_write, left);
         if (r > 0) { return 1; }
+        #endif
         if (r < 0 && r != 0 - 4) { return r; }
         if (lim == 0) {
             if (r == 0) { return 0; }
@@ -1277,17 +1286,40 @@ fn _net_wait_ms(fd, want_write, ms): i64 {
 # happens there, not inline here.
 fn net_connect_nb(fd, addr, port, timeout_ms): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    # AGNOS has no non-blocking connect — sock_connect(#47) blocks ~8s (kernel-
-    # fixed) polling for the SYN-ACK, itself a bounded-timeout connect. The
-    # fcntl/poll/getsockopt/connect dance below is Linux-only (syscalls
-    # 72/7/55/42, absent from the agnos ABI), so route to the blocking #47 path;
-    # timeout_ms is advisory here. 0 connected, _NET_CONN_NB_ERR on full/timeout/RST — and on an
-    # fd that is not a tagged socket fd, BEFORE #47 (its conn would leak). CHANGELOG [6.7.12]
+    # The fcntl/poll/getsockopt/connect dance below is Linux-only (syscalls 72/7/55/42, absent from
+    # the agnos ABI). agnos 1.57.18's sock_connect#47 sends the SYN and answers the conn id at once;
+    # the wait for EPOLLOUT is bounded by timeout_ms, EPOLLERR / EPOLLHUP is a refusal, and a conn that
+    # did not connect is closed (#50) with the fd left as tcp_socket made it. ⛔ Not #47 with
+    # timeout_ms as its own deadline: that answers -1 both for a refusal and for the time running out.
+    # That form serves only a process with no fd left for the wait's epoll instance (a tagged socket takes
+    # none, so a connect works there): asked BEFORE the SYN goes out, and the clock then tells the two
+    # apart. 0 would not wait at all, so one look is 1 ms.
+    # An older kernel's #47 blocks ~8 s, whatever timeout_ms says: 0, or _NET_CONN_NB_ERR for every
+    # failure (timeout_ms was advisory on every kernel until 6.7.22). An fd that is not a tagged socket
+    # fd is refused BEFORE #47 (its conn would leak). CHANGELOG [6.7.12] [6.7.22]
     if (_agnos_is_sock_fd(fd) == 0) { return _NET_CONN_NB_ERR; }
-    var aconn = sys_sock_connect(_agnos_bswap32(addr), port, 0);
+    if (_agnos_sock_in_use(fd) == 1) { return _NET_CONN_NB_ERR; }   # EISCONN: connected or listening
+    var nb = _agnos_has_1718();
+    var aconn = 0 - 1;
+    if (nb == 1 && _agnos_ep_inst() < 0) {
+        var own = timeout_ms;
+        if (own == 0) { own = 1; }
+        var at0 = clock_now_ms();
+        aconn = sys_sock_connect_dl(_agnos_bswap32(addr), port, 0, own);
+        if (aconn >= 0) { _agnos_sock_bind(fd, aconn); return _NET_CONN_NB_OK; }
+        if (timeout_ms >= 0 && clock_now_ms() - at0 >= timeout_ms) { return _NET_CONN_NB_TIMEOUT; }
+        return _NET_CONN_NB_ERR;
+    }
+    if (nb == 1) { aconn = sys_sock_connect_dl(_agnos_bswap32(addr), port, 0, 0); }
+    else { aconn = sys_sock_connect(_agnos_bswap32(addr), port, 0); }
     if (aconn < 0) { return _NET_CONN_NB_ERR; }
     _agnos_sock_bind(fd, aconn);
-    return _NET_CONN_NB_OK;
+    if (nb == 0) { return _NET_CONN_NB_OK; }
+    var am = _net_wait_ms(fd, 1, timeout_ms);
+    if (am > 0 && (am & (EPOLLERR | EPOLLHUP)) == 0) { return _NET_CONN_NB_OK; }
+    _agnos_sock_unbind(fd);
+    if (am == 0) { return _NET_CONN_NB_TIMEOUT; }
+    return _NET_CONN_NB_ERR;
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     # The sockaddr_in is on the stack (no alloc — net_connect_nb runs from regression / probe

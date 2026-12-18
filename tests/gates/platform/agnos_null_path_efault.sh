@@ -8,11 +8,13 @@
 # page fault in the caller's process, where x86_64 / aarch64 Linux, macOS and Windows answer -14. Each arm now
 # answers -14 for a NULL name before strlen (the first name first, as Linux reads two), and _io_name_exists
 # answers "exists nowhere". CHANGELOG [6.7.20]
+# 6.7.22: sys_chdir counts its path's length for agnos's chdir#112 and is the peer's own wrapper, not one of
+# lib/io.cyr's: N13, its guard in lib/syscalls_x86_64_agnos.cyr. CHANGELOG [6.7.22]
 #
 # HOW: each call is its own agnos ELF, run directly on the x86_64 Linux host — it works because a guarded call
 # issues no syscall and the program ends with the HOST's exit(2) (agnos_negative_fd_not_socket.sh's method).
 # Anything but an x86_64 Linux host is a named SKIP (exit 77).
-#   N1-N12  each wrapper with a NULL name exits 14 (the guarded answer, negated).
+#   N1-N13  each wrapper with a NULL name exits 14 (the guarded answer, negated).
 #   M1      ANTI-VACUOUS, built in: the same programs against a copy of lib/ with every NULL guard of the form
 #           `if (<name> == 0) { return 0 - 14; }` removed must NOT exit 14 (measured: SIGSEGV, rc 139; a mutant that does not build is a failure, never a pass) — the
 #           rows see the guards, not some other path to 14.
@@ -53,7 +55,8 @@ xlink(0, "n")
 xlink("o", 0)
 file_rename(0, "n")
 file_rename("o", 0)
-xstat(0, &b)'
+xstat(0, &b)
+sys_chdir(0)'
 
 echo "N — each wrapper with a NULL name, on the tree's lib/:"
 n=0
@@ -65,12 +68,16 @@ while IFS= read -r c; do
     else echo "  FAIL: N$n $c — expected exit 14, got [$got]"; fails=$((fails + 1)); fi
 done < "$T/calls"
 
-echo "M1 — the same calls with lib/io.cyr's NULL guards removed must not exit 14:"
+echo "M1 — the same calls with the NULL guards of lib/io.cyr and the peer removed must not exit 14:"
 mkdir -p "$T/mut"
 cp -R "$R/lib" "$T/mut/lib"
-grep -Ev '^[[:space:]]*if \((path|target|linkpath|oldpath|newpath) == 0\) \{ return 0 - 14; \}' "$R/lib/io.cyr" > "$T/mut/lib/io.cyr"
-if cmp -s "$R/lib/io.cyr" "$T/mut/lib/io.cyr"; then
-    echo "  FAIL: M1 — the mutant removed no guard (the pattern no longer matches the fix)"; fails=$((fails + 1))
+unguarded=
+for f in lib/io.cyr lib/syscalls_x86_64_agnos.cyr; do
+    grep -Ev '^[[:space:]]*if \((path|target|linkpath|oldpath|newpath) == 0\) \{ return 0 - 14; \}' "$R/$f" > "$T/mut/$f"
+    if cmp -s "$R/$f" "$T/mut/$f"; then unguarded="$unguarded $f"; fi
+done
+if [ -n "$unguarded" ]; then
+    echo "  FAIL: M1 — the mutant removed no guard in$unguarded (the pattern no longer matches the fix)"; fails=$((fails + 1))
 else
     m=0; still=0
     while IFS= read -r c; do
@@ -85,6 +92,6 @@ else
 fi
 rows=$((rows + 1))
 
-if [ "$rows" -lt 13 ]; then echo "FAIL: $G: only $rows rows ran (floor 13)"; exit 1; fi
+if [ "$rows" -lt 14 ]; then echo "FAIL: $G: only $rows rows ran (floor 14)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL $G: $fails failure(s)"; exit 1; fi
 echo "PASS: $G ($rows rows)"

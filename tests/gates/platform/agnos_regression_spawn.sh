@@ -191,8 +191,9 @@ check "a child that reads no more stdin until its stdout is drained: it complete
 check "  …ALL 2100 source bytes reach its stdin (fd 4), in <= 512 B pieces the pipe accepted" "2100" \
     "$(insum pipe rgin)"
 check "  …and each of its six stdout answers was written to the output file (fd 20)" "6" "$(wcount pipe rgin 20)"
-check "the output file is opened AO_WRONLY|AO_CREAT|AO_TRUNC (0x301 = 769), then the source read-only" \
-    "8:769 11:0" "$(awk '$1 == "sc" && $2 == 7 { printf "%s%s:%s", s, $4, $5; s = " " } END { print "" }' "$(L pipe rgin)")"
+# 6.7.22: the create carries its mode — a3 = 0x301 | AO_MODE | 0644 << 32 (it was 769, the mode dropped).
+check "the output file is opened AO_WRONLY|AO_CREAT|AO_TRUNC at 0644, then the source read-only" \
+    "8:1803886281473 11:0" "$(awk '$1 == "sc" && $2 == 7 { printf "%s%s:%s", s, $4, $5; s = " " } END { print "" }' "$(L pipe rgin)")"
 check "no file fd is ever redirected into the child (#62 targets are pipe ends only)" "0:3 257:6 258:8" \
     "$(args12 pipe rgin 62)"
 check "the source is read in chunks of at most 2048 (no whole-file buffer)" "2048" \

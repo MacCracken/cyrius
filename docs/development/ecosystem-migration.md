@@ -799,6 +799,76 @@ No public function is added, removed or given another arity; each fold pins 6.7.
   which were 1. A quiet NaN there still gives 1, and plain `ganita_f64_pow` is unchanged.
 - **A yukti private is gone:** `_yk_sakshi_clock_guard` (sakshi falls back to the reference clock itself).
 
+#### agnos — the 1.57.17 / 1.57.18 peers (lane agnos)
+
+Only lib/http.cyr changes a program for another target: a wait that fails for any reason (-12, -9), not -38 alone, now
+leaves the read or send bounded by the socket's own timeout (AG-6). AG-5's four arguments are the agent default a3; the
+rest is what the source already says.
+
+**AG-1 — agnos: `sys_chdir` changes the directory on an agnos 1.57.18+ kernel**
+- It answered -38 on every kernel. On 1.57.18 and later it is `chdir`#112: 0, or -1 for a name that is no directory,
+  and -14 for a NULL path. On an older kernel it is still -38, with no kernel call but the one `#114` probe.
+- Every later relative path the program hands a syscall then resolves from that directory. A program that read -38 as
+  "agnos has no working directory" and kept its own from `$PWD` goes on working; one that calls `sys_chdir` and ignores
+  the answer now moves.
+- `sys_getcwd(buf, size)` is new there, and its length leaves the NUL out: 4 for "/etc", where Linux's getcwd(2) says 5.
+- `SYS_CHDIR` and `SYS_GETCWD` are now names on agnos. A raw `syscall(SYS_CHDIR, path)` used to stop the agnos build; it
+  compiles now and passes a stale length. Call `sys_chdir`.
+
+**AG-2 — agnos: `is_symlink` sees a link to a long target on a kernel before 1.57.18**
+- It asked `readlink`#70 with 8 bytes, which agnos refused for a longer target through 1.57.17, so it answered 0 for
+  every link whose target is over 8 bytes. It asks `lstat`#102 now and answers 1. So `dir_walk` and the walkers built
+  on it list such a link and no longer descend it, and a contained write through a directory link is refused.
+- A `readdir`#81 / `readdir_at`#101 record's byte 63 is flags: test `byte & RD_DIR`, never `== 1`. From 1.57.18 a
+  directory whose name was cut reads 3 (`RD_DIR | RD_CUT`).
+- A `sys_readlink` answer equal to the buffer's size may be a cut target from 1.57.18; it was -1.
+
+**AG-3 — agnos: a file is created with the mode the caller gives**
+- `file_open(path, O_CREAT | …, mode)`, `file_create_exclusive(path, mode)` and what is built on them dropped the mode
+  on agnos, so a key or a store created at 0600 was 0644, readable by every user. On a 1.57.18+ kernel the mode now
+  reaches the create (its bits above 07777 cut, as on Linux). agnos has no umask: the file gets the mode as given.
+- `file_write_atomic` / `file_replace_atomic` keep an existing file's rwx bits there, as on Linux and macOS.
+- A file that is already there keeps the mode it has. One created at 0600 by an earlier release is 0644 until it is
+  created again; agnos has no call that changes a mode (`sys_chmod` answers 0 and does nothing).
+- A syscall trace of an agnos create reads `a3` with `AO_MODE` (0x4000) and the mode in bits 32 and up.
+
+**AG-4 — agnos: `xfsync` / `sys_fsync` / `sys_fdatasync` sync one file**
+- On a 1.57.18+ kernel they are `fsync`#115 of that fd, where they were `sync`#12, the whole system. They answer -1 for
+  a failed flush and for an fd that is no file (the console, a pipe, a socket), as Linux refuses it; they answered 0
+  for anything. A caller that checks the answer on stdout or a pipe now sees the -1.
+- A program that relied on one `xfsync` to flush its other files calls `sys_sync()`. An older kernel is unchanged.
+- ⚠ patra's `jsonl_append` to the console or a pipe answers `PATRA_ERR_IO` there with patra 1.17.2, though the record
+  was written: it reads the new -1 as a failed flush. A patra release that asks the fd's kind repairs it. A regular
+  file is unaffected.
+
+**AG-5 — agnos: `sys_epoll_wait` takes Linux's four arguments (a3, agent default 2026-12-18)**
+- `sys_epoll_wait(epfd, events, max)` stops compiling for agnos: `'sys_epoll_wait' expects 4 arguments, got 3`. Pass
+  the timeout, in ms: 0 is the poll it was, < 0 waits without limit. The agnos build of a portable caller that passes
+  four was refused through 6.7.21 and compiles now.
+- The records are unchanged, 12 bytes each, and a record's data is still the fd (the target) itself. -4 is a new
+  answer: a signal came first. A `max` below 1 is -1.
+- On agnos, `async_await_readable_ms(fd, ms)` now keeps its bound on a channel end, a signalfd and a timerfd too
+  (1.57.18): it answered 1 at once, and the read that followed had no limit. A pipe, a file and the keyboard still
+  answer 1 at once. The first wait opens an epoll instance that stays open: one of the process's 32 fds. A program
+  that closes every fd may close it too: the next wait opens another.
+
+**AG-6 — agnos: `fd_wait_ready` waits, and `net_connect_nb` honours its timeout (agnos 1.57.18)**
+- `fd_wait_ready` answered -38 for every fd. It now answers 1 / 0 / -4 for a tagged socket, a channel end, a signalfd
+  and a timerfd, as on Linux, and -9 for a pipe, a file and the console, which agnos cannot watch. A kernel before
+  1.57.18 still answers -38. A caller that read any negative as "read without waiting" still can.
+- What is built on it starts to work there: `ws_recv_frame_timeout` answers `WS_RECV_TIMEOUT` where it answered
+  `WS_RECV_ERROR`; lib/http.cyr's waits keep their bound; and in sandhi a stream's idle turn comes, a request's
+  deadline and the drain after a refused request end on time, and an idle connection the peer has closed is not reused.
+- lib/http.cyr, on every target: a wait that fails for any reason now sets the socket's own timeout to the time left, so
+  the read or send after it is bounded. Only -38 did; after any other failure the call could block past the deadline.
+- ⚠ `net_connect_nb(fd, addr, port, timeout_ms)` blocked up to ~8 s whatever `timeout_ms` was, so a connect slower
+  than its timeout still succeeded. It is now `_NET_CONN_NB_TIMEOUT` (-2) at `timeout_ms`, and a `timeout_ms` of 0 is
+  one look, which a remote host cannot meet. Give the connect the time it needs. A refusal is `_NET_CONN_NB_ERR` (-1)
+  as soon as it arrives. After either, the fd is as `tcp_socket` made it, and the caller still closes it.
+- `sock_connect` on an fd that is connected or listening is `Err(106)` (EISCONN) and `net_connect_nb` is -1, on every
+  agnos kernel, as on Linux and as `sys_connect` there. Each opened a second connection and lost the first, which kept
+  one of the kernel's 8 slots until exit. Close the fd and take a new one to connect again.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

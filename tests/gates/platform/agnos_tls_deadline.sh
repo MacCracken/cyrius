@@ -7,8 +7,8 @@
 #
 # ⛔ WHY. Native TLS had no deadline at all (issue 2026-10-01-tls-native-no-deadline): a record
 # read looped until the record was complete, so a peer dripping one byte inside the socket timeout
-# held it for days. On Linux and macOS the bound is a poll before each read; agnos has no poll
-# (fd_wait_ready declines with -38), so lib/tls_native_conn.cyr hands the time left to the peer's
+# held it for days. On Linux and macOS the bound is a poll before each read; agnos has no such wait
+# before 1.57.18 (fd_wait_ready declines with -38), so lib/tls_native_conn.cyr hands the time left to the peer's
 # own deadline-taking calls instead: _agnos_sock_recv_block(conn, …, rem_us) for a read, and
 # _agnos_sock_send_dl(conn, …, rem_us, rearm 0) for a write — a bound on the WHOLE transfer. Only
 # a run against a kernel shows which call the TLS layer actually makes and when it stops, and

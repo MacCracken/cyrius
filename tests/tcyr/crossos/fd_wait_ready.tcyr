@@ -6,12 +6,14 @@
 # filing): a peer could pin a client thread for ever. Bounding them needs one wait on a
 # caller-owned fd that works on every target, and the stdlib had none — process.cyr's
 # _proc_poll_in is read-only and private, net.cyr's WSAPoll is the Windows connect wait, and
-# async_await_readable_ms is read-only (macOS and Windows build it on this wait since 6.6.19). Each peer's wrapper is a different mechanism:
+# async_await_readable_ms is read-only (macOS and Windows build it on this wait since 6.6.19). Each
+# peer's wrapper is a different mechanism:
 #   * Linux x86_64 — poll(7) itself;
 #   * aarch64-Linux — ESYSXLAT turns 7 into ppoll(73) and the int ms into a timespec;
 #   * macOS (arm64 and Intel) — 7 becomes BSD poll(230);
 #   * Windows — ws2_32!WSAPoll (0xF04A) over a WSAPOLLFD with POLLRDNORM / POLLWRNORM;
-#   * agnos — declines with -38 (its socket waits live inside the peer).
+#   * agnos — epoll#19 - #21 on one instance (agnos 1.57.18); an older kernel declines with -38. No
+#     cross-OS host runs agnos: axis 23 of tests/gates/platform/agnos_peer_fake_kernel.sh runs both.
 # So only running it on each host proves it: a compile on five targets is not a wrapper that RUNS.
 #
 # ROWS: an empty socket times out (0, after about the timeout, not at once and not for ever);
@@ -186,8 +188,8 @@ fn _fw_pipe_rows(): i64 {
 fn main(): i64 {
     alloc_init();
     #ifdef CYRIUS_TARGET_AGNOS
-    test_group("6.6.13 — agnos declines fd_wait_ready with -38 (no poll; socket waits live in the peer)");
-    assert_eq(fd_wait_ready(0, 0, 0), 0 - 38, "fd_wait_ready declines on agnos");
+    test_group("6.7.22 — agnos: a negative fd is an error on every kernel (-9, or -38 before 1.57.18)");
+    assert(fd_wait_ready(0 - 1, 0, 0 - 1) < 0, "fd -1, indefinite timeout: negative, and it returns");
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     _fw_socket_rows();
