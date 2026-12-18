@@ -18,6 +18,7 @@
 # cx: fl_alloc answers 0 by design (lib/freelist.cyr's _fl_mmap), so there TK draws from alloc()
 # and frees nothing — its live / bad bookkeeping is the same — and the poison rows do not apply.
 include "lib/bayan.cyr"
+include "lib/bayan-pdf.cyr"   # the PDF rows: bayan's second file since 6.7.22
 include "lib/freelist.cyr"
 include "lib/poison.cyr"
 include "lib/assert.cyr"

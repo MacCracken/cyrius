@@ -207,7 +207,13 @@ need lib/thread_local.cyr 1 '^const _TLS_REG_WORDS = _TLS_REG_MAX \* 2 \+ 1;' "t
 need lib/thread_local.cyr 1 '^var _tls_reg\[_TLS_REG_WORDS\];' "the arm64-macOS thread registry's first chunk"
 
 echo "axis 4 — no stale 'array size must be a literal' claim in cyrius's own lib/:"
-OWN=$(ls lib/*.cyr | grep -vE '^lib/(bayan|ganita|mabda|niyama|patra|sakshi|sandhi|sankoch|sigil|vani|yantra|yukti)\.cyr$')
+# The folds are read from docs/ecosystem.md's table (6.7.22: a hand-written list of twelve stood here, so
+# the thirteenth fold file, lib/bayan-pdf.cyr, was graded as cyrius's own). CHANGELOG [6.7.22]
+FOLDF=$(sed -n 's/^| `\(lib\/[^`]*\.cyr\)` |.*/\1/p' docs/ecosystem.md)
+NFOLD=$(printf '%s\n' "$FOLDF" | grep -c . || true)
+[ "$NFOLD" -ge 13 ] || _fail "docs/ecosystem.md's fold table gave $NFOLD fold files (floor 13) — the reader matched too little"
+for f in $FOLDF; do [ -f "$f" ] || _fail "docs/ecosystem.md's fold table names $f, which is not in lib/"; done
+OWN=$(ls lib/*.cyr | grep -vxF "$FOLDF")
 STALE=$(grep -nE 'must be a (LITERAL|literal)' $OWN 2>/dev/null || true)
 if [ -z "$STALE" ]; then _ok "none"
 else _fail "an array size has been a const context since 6.7.2; size the buffer by its bound: $STALE"; fi

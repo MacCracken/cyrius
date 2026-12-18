@@ -680,10 +680,6 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     var _kf = _dep_keep_fold_over_profile(dep_name, dst, wdst, mod_path);
                     if (_kf < 0) { return errors + 1; }
                     if (_kf == 1) {
-                        # 6.7.13: the fold stands in for this named dep's module, so it is a leaf
-                        # pulled on the dep's behalf — distlib's verify then splices it (and what
-                        # it includes) as the dep's and records neither as the bundle's own need.
-                        _dep_note_nd_leaf(dep_name);
                         dep_had_success = 1;
                         mi = mi + 1;
                         continue;

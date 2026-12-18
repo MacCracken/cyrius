@@ -73,8 +73,11 @@ bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
 # axis 1 — static. `|| true`: with no fold row, `-e` + pipefail would end the gate before the row
 # that says so.
-FOLDS=$(grep -o '^| `lib/[a-z_0-9]*\.cyr`' "$ROOT/docs/ecosystem.md" | sed 's/^| `lib\///; s/`$//' | tr '\n' ' ' || true)
-[ -n "$FOLDS" ] || bad "axis 1: no fold rows read from docs/ecosystem.md"
+# The name is whatever stands between the backticks (6.7.22: the class was [a-z_0-9], which read past
+# `lib/bayan-pdf.cyr` in silence and graded that fold as cyrius's own). CHANGELOG [6.7.22]
+FOLDS=$(grep -o '^| `lib/[^`]*\.cyr`' "$ROOT/docs/ecosystem.md" | sed 's/^| `lib\///; s/`$//' | tr '\n' ' ' || true)
+[ "$(echo $FOLDS | wc -w)" -ge 13 ] || bad "axis 1: $(echo $FOLDS | wc -w | tr -d ' ') fold rows read from docs/ecosystem.md (floor 13)"
+for f in $FOLDS; do [ -f "$ROOT/lib/$f" ] || bad "axis 1: docs/ecosystem.md's fold table names lib/$f, which is not in lib/"; done
 # cbt/ recursively (its commands/ and deps/ pieces): a one-level glob skips them in silence
 # (cbt_readers_recursive.sh).
 for f in "$ROOT"/lib/*.cyr $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do

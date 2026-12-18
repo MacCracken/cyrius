@@ -26,7 +26,7 @@
 #
 # AXES
 #   1  the detector, self-tested on a fixture with every shape above (exact hit set)
-#   2  anti-vacuous floors: folds excluded >= 10, files scanned >= 80, alloc sites >= 150
+#   2  anti-vacuous floors: fold files excluded >= 13 (6.7.22: bayan ships two), files scanned >= 80, alloc sites >= 150
 #      (200 until 6.6.13, when the native TLS client's 45 raw `alloc(` sites moved to the
 #      ctx-allocator choke point `_tn_alloc(` — still zero-checked, no longer this census's
 #      shape: 238 -> 193; 6.6.20 made `alloc_via(` / `_tn_alloc(` / `_tn_alloc_a(` its shape
@@ -109,7 +109,8 @@ AWK
 scan() { awk -f "$W/scan.awk" "$@" | sort -t: -k1,1 -k2,2n; }
 
 # ── the scan set ─────────────────────────────────────────────────────────────────────────
-grep -oE '^\| `lib/[a-z0-9_]+\.cyr` \|' docs/ecosystem.md | sed -E 's/^\| `(lib\/[a-z0-9_]+\.cyr)` \|$/\1/' | sort -u > "$W/folds"
+# The name is whatever stands between the backticks (6.7.22: [a-z0-9_] read past lib/bayan-pdf.cyr).
+grep -oE '^\| `lib/[^`]+\.cyr` \|' docs/ecosystem.md | sed -E 's/^\| `(lib\/[^`]+\.cyr)` \|$/\1/' | sort -u > "$W/folds"
 ls lib/*.cyr lib/*/*.cyr 2>/dev/null | sort | grep -vxF -f "$W/folds" > "$W/files"
 NF=$(wc -l < "$W/folds" | tr -d ' ')
 NS=$(wc -l < "$W/files" | tr -d ' ')
@@ -206,7 +207,7 @@ sort "$W/fxhits" > "$W/fxgot"
 cmp -s "$W/fxgot" "$W/fxwant" || { _fail "axis 1: the detector's hits on the fixture are not the planted eight:"; diff "$W/fxwant" "$W/fxgot" | sed 's/^/      /'; }
 
 echo "axis 2: anti-vacuous floors"
-[ "$NF" -ge 10 ] || _fail "axis 2: only $NF vendored folds read from docs/ecosystem.md (floor 10) — the fold table moved?"
+[ "$NF" -ge 13 ] || _fail "axis 2: only $NF vendored fold files read from docs/ecosystem.md (floor 13) — the fold table moved?"
 while read -r f; do [ -f "$f" ] || _fail "axis 2: the fold table names $f, which is not in lib/"; done < "$W/folds"
 [ "$NS" -ge 80 ] || _fail "axis 2: only $NS first-party lib files scanned (floor 80)"
 [ "$NA" -ge 150 ] || _fail "axis 2: only $NA alloc sites in the scanned files (floor 150)"

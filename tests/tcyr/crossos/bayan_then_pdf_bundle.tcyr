@@ -1,0 +1,29 @@
+# bayan_then_pdf_bundle.tcyr — lib/bayan.cyr, then lib/bayan-pdf.cyr, in one program (6.7.22)
+#
+# bayan ships as two files since 1.11.6 (6.7.22's D5): lib/bayan.cyr carries no PDF, lib/bayan-pdf.cyr does,
+# and they share no name. Each is called here after the other's globals are set up;
+# pdf_then_bayan_bundle.tcyr is the other include order. CHANGELOG [6.7.22]
+include "lib/bayan.cyr"
+include "lib/bayan-pdf.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+test_group("a PDF page is written and read back");
+var doc = bayan_pdf_new();
+var page = bayan_pdf_add_page(doc, bayan_pdf_page_size_w(PDF_PAGE_A4), bayan_pdf_page_size_h(PDF_PAGE_A4));
+bayan_pdf_text_begin(page);
+bayan_pdf_text_font(page, PDF_FONT_HELVETICA, 11000);
+bayan_pdf_text_show_line(page, str_from("one bundle each"));
+bayan_pdf_text_end(page);
+var back = bayan_pdf_parse(bayan_pdf_to_bytes(doc));
+assert_neq(back, 0, "the written file parses");
+assert_gte(str_index_of_cstr(bayan_pdf_extract_text(back), "one bundle each"), 0, "its text comes back");
+
+test_group("a JSON document is read");
+var v = bayan_json_v_parse(str_from("{\"n\": 7}"));
+assert_neq(v, 0, "the document parses");
+assert_eq(bayan_json_v_int(bayan_json_v_obj_get_by_cstr(v, "n")), 7, "n is 7");
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);

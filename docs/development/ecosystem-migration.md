@@ -755,6 +755,50 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+Repair release 4.
+
+#### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
+
+- **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through
+  `lib/bayan.cyr` (or through `lib/ws.cyr`, `lib/ws_server.cyr` or `lib/yantra.cyr`, which include it). The compiler
+  names the function or the constant; for a function, `cyrius build` adds `hint: 'bayan_pdf_new' is defined by stdlib
+  leaf 'bayan-pdf'`. A program that only names a constant gets `undefined variable 'PDF_PAGE_A4'` and no hint: the same
+  include fixes it.
+- **The whole fix is one line**, before or after bayan's: `include "lib/bayan-pdf.cyr"`, or `"bayan-pdf"` beside
+  `"bayan"` in `[deps] stdlib`. No function is renamed, removed or changed, and a program that uses only PDF can drop
+  `lib/bayan.cyr`: the two files share no name and neither needs the other.
+- **A library whose `dist/` calls `bayan_pdf_*`:** add the leaf, then run `cyrius distlib` again. A sidecar generated
+  before this release names `bayan` alone, and a consumer of it gets the undefined function.
+- **A dependency that ships bayan's own PDF module** (`[deps.bayan]` with `dist/bayan-pdf.cyr`, `src/pdf.cyr` or the
+  sub-module `pdf`) beside the stdlib leaf `bayan` or `bayan-pdf`: `cyrius deps` vendors the stdlib's
+  `lib/bayan-pdf.cyr` in its place, one copy, and a note says so.
+- **Smaller:** a program that only includes bayan is 475,552 B (was 714,976), `lib/ws.cyr` 496,296 B (735,728),
+  `lib/ws_server.cyr` 1,799,392 B (2,034,720); x86_64, without `CYRIUS_DCE=1`. Both files together are 714,976 B, as
+  before.
+
+#### `cyrius distlib` records a leaf it missed (lane refold)
+
+- A bundle that lists the stdlib leaf `ct` (any leaf), has its own `[deps.ct]` on a thin profile, and calls the stdlib's
+  `ct` itself now gets `ct` in its sidecar and requires block. They lacked it, behind a "still undefined" warning at
+  exit 0, and a consumer's build stopped on the function. `cyrius distlib --check` reports such a `dist/` as stale:
+  regenerate it.
+
+#### The folds — yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1 (lane refold)
+
+No public function is added, removed or given another arity; each fold pins 6.7.21. What can differ:
+- **yukti 2.5.1, Windows only:** a path in `/proc`, `/sys`, `/run` or `/dev` answers as a missing file does on Linux (no
+  mount, no device, an empty list, `Err`), nothing is opened there, and `/usr/bin/udevadm` is never started. Those names
+  are rooted on the current drive, where any local user may create them. A root the caller passes is still read.
+- **mabda 4.5.4, Windows only:** `native_open_render_node`, `native_probe_device` and `native_nv_open_card_node` answer
+  -2 (-ENOENT) and both native contexts `Err`, without opening `/dev/dri`.
+- **vani 1.3.2:** `vani_observability_enable` answers -1 in two more x86 cases, a TSC calibration that fails and a
+  clock setup another thread is still running. Call it before starting threads that log.
+- **ganita 1.5.1:** `ganita_f64_pow_cr` / `ganita_f32_pow_cr` give a quiet NaN for pow(sNaN, ±0) and pow(+1, sNaN),
+  which were 1. A quiet NaN there still gives 1, and plain `ganita_f64_pow` is unchanged.
+- **A yukti private is gone:** `_yk_sakshi_clock_guard` (sakshi falls back to the reference clock itself).
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

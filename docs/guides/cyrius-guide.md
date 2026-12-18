@@ -6950,9 +6950,10 @@ of those leaves brings by its own include — `tagged` lists `boxed` in for `tag
 it published `boxed`). The bundle's OWN call into such a leaf is recorded, listed or not. So is
 (6.7.13) a fold `cyrius deps` keeps in place of a named dep's thin profile (`note: [deps.sigil]
 dist/sigil-mldsa.cyr not vendored — 'sigil' is a stdlib leaf here …`, a `modules` file or a
-`modular` sub-module): the fold, and what it includes, stand in for that dep's module, so they are
-its need — until 6.7.13 a named dep with no sidecar of its own got them written into the bundle's
-(bote-core: `sigil ct`).
+`modular` sub-module; since 6.7.22, when the stdlib itself ships that profile, as it does
+`lib/bayan-pdf.cyr`, the note says so and that file is included in the module's place): the fold,
+and what it includes, stand in for that dep's module, so they are its need — until 6.7.13 a named
+dep with no sidecar of its own got them written into the bundle's (bote-core: `sigil ct`).
 
 The bundle carries the same leaves, in the same order, as a compile-verified **requires block**
 (`# Requires (compile-verified; the leaves of dist/<pkg>.deps):` and one `include
@@ -10175,6 +10176,9 @@ include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
                           #   hand it a lock another thread held, and its first alloc spins for ever)
 include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
 include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
+include "lib/bayan.cyr"   # Data formats + big-int (bayan_*): json, toml, cyml, csv, base64, yaml, markdown, u128, u256
+include "lib/bayan-pdf.cyr" # PDF (bayan_pdf_*), and only here since 6.7.22: lib/bayan.cyr no longer carries it. The
+                          # two share no name: include either alone, or both in either order
 ```
 
 ### The portable `x*` wrapper set — never hand-roll `sys_*`
@@ -11269,12 +11273,14 @@ compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
   user's plant was the program's user database (measured on cass: the filed repro's
   `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
   wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
-- The stdlib holds that rule for every Linux system path a Windows program could reach — except the
-  yukti fold (mount / block-device queries: `/proc/self/mountinfo`, `/proc/mounts`, `/sys/…`) and the
-  mabda fold (`/dev/dri`), filed for their upstream releases: the resolver never reads `/etc/hosts`
-  or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to `/dev/urandom` (6.6.11), the trust
-  store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv` never reads `/proc/self/environ`
-  (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
+- The stdlib holds that rule for every Linux system path a Windows program could reach, the folds
+  included since 6.7.22: yukti answers a path in `/proc`, `/sys`, `/run` or `/dev` as a missing file
+  and never starts `/usr/bin/udevadm` (a root the caller passes is still read), and mabda's DRM node
+  opens answer -ENOENT (until then a planted `C:\proc\self\mountinfo` was `find_mount_point`'s answer
+  and a planted `C:\dev\dri\renderD128` the GPU's render node; both measured on cass). The resolver
+  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
+  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
+  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
   (CYRIUS-2026-0048) — nor, since 6.7.20, `cyriusly`'s: with no `CYRIUS_HOME`, `USERPROFILE` or
   `HOME` it refuses by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, …`, exit 1)
   where it read `C:\root\.cyrius` (measured on cass: a planted `current` was `cyriusly version`'s
