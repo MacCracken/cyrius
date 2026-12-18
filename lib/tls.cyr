@@ -1536,8 +1536,10 @@ fn tls_accept(sock, cert, cert_len, key, key_len): i64 {
 #       reset_via(a);                            # rewind → flat RSS
 #   }
 #
-# Use arena_new/arena_allocator ONCE (not per connection — arena_free doesn't
-# munmap); reset_via (NOT alloc_reset) between connections. The arena cap must
+# Use arena_new/arena_allocator ONCE and reset_via (NOT alloc_reset) between connections:
+# one arena reused costs nothing per connection; one made and freed per connection keeps
+# 96 bytes each (arena_free hands its chunk to the next arena of that capacity, 6.7.22).
+# The arena cap must
 # cover the worst single handshake, since reset only fires between connections.
 # The libssl backend manages its own memory, so `a` doesn't apply there — it
 # routes to the global tls_accept_alloc. tls_accept_alloc is the a==0 wrapper.

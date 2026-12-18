@@ -112,8 +112,8 @@ check "_bench_walk_dir roots (benches + tests, NOT tests/bcyr)" 2 "$n_bench"
 n_bcyr=$(grep -c '_bench_walk_dir("tests/bcyr"' cbt/commands/benches.cyr || true)
 check "no explicit tests/bcyr walk" 0 "$n_bcyr"
 n_repo=$(ls fuzz/*.fcyr 2>/dev/null | wc -l | tr -d ' ')
-n_fl=0; [ "$n_repo" -ge 11 ] && n_fl=1   # a floor, never a pinned count (6.7.18 added five harnesses)
-check "fuzz/*.fcyr on disk (floor 11)" 1 "$n_fl"
+n_fl=0; [ "$n_repo" -ge 20 ] && n_fl=1   # a floor, never a pinned count (6.7.22: raised to the 20 there are)
+check "fuzz/*.fcyr on disk (floor 20)" 1 "$n_fl"
 
 
 # ── v6.5.8: ARGUMENT HYGIENE ACROSS THE VERB SURFACE.

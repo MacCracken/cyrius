@@ -48,6 +48,11 @@
 #      row and axis 5's timeout row (-12, not -22)
 #   8. (6.7.21's a23) sys_write mapping its send timeout's -11 to -1 (6.7.20's answer) -> FAIL
 #      axis 5's timeout row (-12): the TLS write leaf is sys_write on agnos, as in 6.7.20
+# 6.7.22: the idle timeout (tls_native_set_idle_timeout), alone or beside the deadline (axis 6). A read's
+# bound is handed to the peer as the deadline's is; a write runs one rearm=0 send loop per idle window and
+# goes on from a window in which bytes moved.
+#   9. _tn_io_read_full taking the agnos path for a deadline only    -> FAIL axis 6's first read row
+#  10. _tn_agnos_write_all ending at its first partial window        -> FAIL axis 6's trickle row
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_tls_deadline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -181,6 +186,32 @@ check "a dead conn (#109 and #48 answer -1): TLS_ERR_IO (-12), never a timeout" 
 probe "var r = _tn_io_read_full(&cx, fd, &big, 16);"
 trace eof
 check "a closed conn (sock_recv#49 -1) with no deadline: TLS_ERR_IO (-12)" "-12" "$(mark 1)"
+
+# ── axis 6 — the idle timeout (6.7.22): alone or under a far deadline, started again by moving bytes ──
+echo "axis 6 — an idle timeout ends a stalled read or write; moving bytes start it again (6.7.22):"
+ID1="tls_native_set_idle_timeout(&cx, 1000);"
+FAR="tls_native_set_deadline(&cx, clock_now_ns() + 100000000000);"
+probe "$ID1 var r = _tn_io_read_full(&cx, fd, &big, 16);"
+trace us
+check "a read with nothing arriving, idle 1 s alone: TLS_ERR_TIMEOUT (-22) after 7 clock reads and 3 polls" "-22 7 3" "$(mark 1) $(count 95) $(count 49)"
+probe "$FAR $ID1 var r = _tn_io_read_full(&cx, fd, &big, 16);"
+trace us
+check "  …under a 100 s deadline: TLS_ERR_TIMEOUT (-22) after 8 and 3" "-22 8 3" "$(mark 1) $(count 95) $(count 49)"
+probe "$ID1 var r = _tn_io_read_full(&cx, fd, &big, 16);"
+trace eof
+check "  a closed conn under it: TLS_ERR_IO (-12), never a timeout" "-12" "$(mark 1)"
+probe "$ID1 var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl0
+check "a write with no progress, idle 1 s alone: TLS_ERR_TIMEOUT (-22)" "-22" "$(mark 1)"
+probe "$ID1 var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl3
+check "  a trickle (3 bytes a call) moves bytes in every window: all 100" "100" "$(mark 1)"
+probe "$ID1 $DL1 var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl3
+check "  the same trickle under a +1 s deadline: TLS_ERR_TIMEOUT (-22)" "-22" "$(mark 1)"
+probe "$ID1 store64(&_agnos_conn_tbl + (fd & 7) * 8, 2); var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl3dead
+check "  a dead conn under it: TLS_ERR_IO (-12)" "-12" "$(mark 1)"
 
 echo ""
 if [ "$fails" = "0" ]; then

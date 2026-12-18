@@ -36,7 +36,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
-FLOOR=17   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove
+FLOOR=20   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count
 HSECS=${FUZZ_HARNESS_SECS:-120}
 RSECS=${FUZZ_RUN_SECS:-900}
 CC=${CYCC:-"$ROOT/build/cycc"}

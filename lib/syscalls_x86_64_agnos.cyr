@@ -2315,7 +2315,8 @@ fn is_err(ret): i64 {
 # Wall-clock seconds since the Unix epoch (UTC), or 0 if the RTC is
 # unreadable (treat 0 as "unknown", NOT epoch). RTC granularity →
 # whole seconds, no sub-second. Wired into chrono.cyr's clock_epoch_secs
-# + tls_native's cert-window check on AGNOS.
+# + tls_native's cert-window check on AGNOS, where a 0 fails a verifying
+# handshake TLS_ERR_CLOCK (6.7.22; it skipped the date check).
 fn sys_time_unix(): i64 { return syscall(SYS_TIME_UNIX); }
 
 # Monotonic milliseconds since boot (#40). No args, no fault surface. Since agnos 1.57.7 it is

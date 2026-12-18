@@ -51,9 +51,9 @@ done
 
 # PREMISE ROW — a find that matches nothing would report "0 failures" and read as success.
 # An unmatched glob scoring a fake PASS is a documented failure mode in this tree.
-# 6.7.21: the floor is the count (26 benches + 17 fuzz harnesses); it was 10, so 33 sources could
-# vanish under a reading "all compile". Raise it with the corpus. CHANGELOG [6.7.21]
-if [ "$n" -lt 43 ]; then
+# The floor is the count (6.7.22: 26 benches + 20 fuzz harnesses); it was 10 until 6.7.21, so 33 sources
+# could vanish under a reading "all compile". Raise it with the corpus. CHANGELOG [6.7.21]
+if [ "$n" -lt 46 ]; then
     echo "  FAIL premise: only $n bench/fuzz sources found — the search is wrong, not the tree"
     fail=1
 else
