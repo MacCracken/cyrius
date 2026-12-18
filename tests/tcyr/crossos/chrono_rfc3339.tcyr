@@ -8,8 +8,11 @@
 #
 # WHERE THE EXPECTED VALUES COME FROM. The epochs are Python's datetime arithmetic, not this library's. The
 # parser and the writer were also compared with Rust chrono 0.4.45 on 400,000 generated texts (2026-12-18):
-# no instant differed, and nothing chrono refuses was read. `relaxed` refuses two things chrono reads, a
-# field of one digit and an unsigned year of other than four: the filing asks for neither.
+# no instant differed, and nothing chrono refuses was read in them. `relaxed` is the filing's list, not all
+# chrono reads: it refuses a field of one digit, a year of other than four digits without a sign or of under
+# 4 or over 12 with one, the minus sign U+2212 in an offset (chrono's strict reader takes it too), more than
+# one colon in an offset, and a blank outside ASCII (test_refused holds each). And it reads an expanded year
+# past chrono's own range, -262143 to +262142.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -174,6 +177,25 @@ fn test_refused() {
         refuses(bad[i], 1);
         i = i + 1;
     }
+
+    test_group("rfc3339_parse refuses, strict and relaxed: what Rust's chrono reads and the filing does not list");
+    var not_read: i64[10];
+    not_read[0] = "2026-04-01T12:34:56\xE2\x88\x9201:00";      # U+2212, the minus sign: chrono's strict reader too
+    not_read[1] = "2026-04-01T12:34:56+01::00";
+    not_read[2] = "2026-04-01T12:34:56+01: :00";
+    not_read[3] = "2026-4-01T12:34:56Z";
+    not_read[4] = "2026-04-01T12:34:5Z";
+    not_read[5] = "+226-04-01T12:34:56Z";
+    not_read[6] = "+0000000002026-04-01T12:34:56Z";
+    not_read[7] = "\xC2\xA02026-04-01T12:34:56Z";               # U+00A0, a blank outside ASCII
+    not_read[8] = "2026-04-01T12:34:56\xE3\x80\x80Z";           # U+3000
+    not_read[9] = "2026-04-01T12:34:56Z\xC2\x85";               # U+0085
+    i = 0;
+    while (i < 10) {
+        refuses(not_read[i], 0);
+        refuses(not_read[i], 1);
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -205,6 +227,7 @@ fn test_relaxed() {
     refuses("-999999999999-01-01T00:00:00Z", 1);
     refuses("+1000000000000-01-01T00:00:00Z", 1);
     refuses("+999-01-01T00:00:00Z", 1);
+    only_relaxed("+262143-01-01T00:00:00Z", 8210266876800, 0);    # one year past chrono's last
     return 0;
 }
 

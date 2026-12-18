@@ -561,9 +561,10 @@ fn _rfc3339_zone(p, n, i, off, relaxed): i64 {
 #
 # Strict (the default): YYYY-MM-DD, T or t, HH:MM:SS, an optional fraction of any length (the first nine
 # digits kept), then Z, z or an offset +HH:MM / -HH:MM, which is applied: 12:34:56+01:00 is 11:34:56Z.
-# `relaxed` (non-zero) also reads what Rust's chrono does in text it did not write itself: a space for
-# the T, blanks round the fields and the whole text, an offset +HHMM, UTC for Z; and the expanded year
-# (a sign and 4 - 12 digits) iso8601 and rfc3339_fmt write outside 0000-9999.
+# `relaxed` (non-zero) also reads these forms, which Rust's chrono reads: a space for the T, ASCII blanks
+# round the fields and the whole text, an offset +HHMM, UTC for Z, and the expanded year (a sign and
+# 4 - 12 digits) iso8601 and rfc3339_fmt write outside 0000-9999. chrono reads a few more (a one-digit
+# field, U+2212 for an offset's minus); rfc3339_parse does not.
 #
 # nanos is 0 - 999999999 and counts forward from secs, before 1970 too. A leap second (:60, in any
 # minute) is second 59 with 1000000000 added to nanos, chrono's form: an epoch second has no 60.
