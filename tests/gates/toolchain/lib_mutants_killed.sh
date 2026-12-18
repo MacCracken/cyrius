@@ -14,7 +14,8 @@
 # WHAT IS PINNED
 #   S   the driver over a fixture tree, first — a blind driver would read every list as GREEN:
 #       S1  kills: a .tcyr, a gate named by a list, a gate by its own `# mutant:` header, a one-line
-#           fn, a fn defined twice, a `-` (whole file), `\n` and `\"` in an anchor          -> exit 0
+#           fn, a fn defined twice, a shell function, a `-` (whole file), `\n` and `\"` in an
+#           anchor                                                                         -> exit 0
 #       S2  an anchor that occurs 0 times, 2 times; no such fn; no such file                -> RED each
 #       S3  a mutant that leaves its killer green                                          -> RED
 #       S4  a killer red with nothing changed; one green whose named row is already red     -> RED
@@ -132,9 +133,13 @@ printf '"'"'include "lib/m.cyr"\nsyscall(60, clamp(50));\n'"'"' > "$T/p.cyr"
 [ "$(head -c 4 "$T/p" | od -An -tx1 | tr -d '"' \\\\n'"')" = 7f454c46 ] || { echo "  FAIL: the probe is no ELF"; exit 1; }
 rc=0; "$T/p" || rc=$?
 [ "$rc" = 10 ] || { echo "  FAIL: clamp(50) is $rc, want 10"; exit 1; }
-echo "PASS"'
-{ echo '#!/bin/sh'; echo '# a fixture gate that declares its own mutant'
-  echo '# mutant: own lib/m.cyr clamp "return 10;" => "return 12;" -> "clamp(50) is 12"'; echo "$HEAD"; } > "$FX/tests/gates/fx/own.sh"
+verdict() {
+    echo PASS
+}
+verdict'
+{ echo '#!/bin/sh'; echo '# a fixture gate that declares its own mutants'
+  echo '# mutant: own lib/m.cyr clamp "return 10;" => "return 12;" -> "clamp(50) is 12"'
+  echo '# mutant: shfn tests/gates/fx/own.sh verdict "echo PASS" => "echo \"  FAIL: no verdict\"; exit 1" -> "no verdict"'; echo "$HEAD"; } > "$FX/tests/gates/fx/own.sh"
 { echo '#!/bin/sh'; echo "$HEAD"; echo '# mutant: late lib/m.cyr clamp "return 10;" => "return 12;" -> "clamp(50) is 12"'; } > "$FX/tests/gates/fx/late.sh"
 printf '#!/bin/sh\necho "SKIP: fx - this host has no such thing"\nexit 77\n' > "$FX/tests/gates/fx/skips.sh"
 printf '#!/bin/sh\necho "RED row of a gate in another format"\ngrep -q "return 10;" lib/m.cyr\n' > "$FX/tests/gates/fx/redword.sh"
@@ -166,14 +171,14 @@ k5 lib/m.cyr quoted \"\\\"q\\\";\\n    return\" => \"\\\"r\\\";\\n    return\" -
 k6 lib/m.cyr clamp \"return 10;\" => \"return 12;\" -> tests/gates/fx/own.sh \"clamp(50) is 12\"
 k7 lib/m.cyr twin \"x = x + 1;\\n    return\" => \"return\" -> $T \"twin adds two\"" \
     "killed k1 " "killed k2 " "killed k3 " "killed k4 " "killed k5 " "killed k6 " "killed k7 " "GREEN - 7 of 7"
-_run "S1 a gate's own \`# mutant:\` header line, its killer itself" 0 tests/gates/fx/own.sh \
-    "killed own lib/m.cyr clamp [tests/gates/fx/own.sh] clamp(50) is 12"
+_run "S1 a gate's own \`# mutant:\` header lines, their killer itself, one in a shell function" 0 tests/gates/fx/own.sh \
+    "killed own lib/m.cyr clamp [tests/gates/fx/own.sh] clamp(50) is 12" "killed shfn tests/gates/fx/own.sh verdict "
 mu "S2 an anchor that occurs nowhere" 1 "a lib/m.cyr clamp \"x > 9\" => \"x > 8\" -> $T \"clamp caps\"" "STALE ANCHOR: <old> occurs 0 times in clamp"
 mu "S2 an anchor that occurs twice" 1 "a lib/m.cyr twin \"x = x + 1;\" => \"\" -> $T \"twin adds two\"" "STALE ANCHOR: <old> occurs 2 times in twin"
 mu "S2 an anchor only another fn holds, no such fn, no such file" 1 "a lib/m.cyr clamp \"return 1;\" => \"\" -> $T \"one\"
 b lib/m.cyr clam \"x > 10\" => \"\" -> $T \"one\"
 c lib/n.cyr clamp \"x > 10\" => \"\" -> $T \"one\"" \
-    "a lib/m.cyr clamp: STALE ANCHOR" "STALE ANCHOR: no \`fn clam\` in lib/m.cyr" "STALE ANCHOR: no file lib/n.cyr"
+    "a lib/m.cyr clamp: STALE ANCHOR" "STALE ANCHOR: no fn \`clam\` in lib/m.cyr" "STALE ANCHOR: no file lib/n.cyr"
 mu "S3 a mutant that leaves its killer green" 1 "a lib/m.cyr clamp \"x > 10\" => \"x >= 10\" -> $T \"clamp caps\"" "SURVIVED: [tests/tcyr/$T] is green" "RED - 0 of 1"
 mu "S4 a killer red with nothing changed" 1 "a lib/m.cyr clamp \"x > 10\" => \"x > 11\" -> fx/red.tcyr \"clamp caps\"" "PRISTINE RED: [tests/tcyr/fx/red.tcyr] the killer is red with nothing changed: exited 1"
 mu "S4 a killer that exits 0 with its named row already red" 1 "a lib/m.cyr one \"1\" => \"3\" -> fx/liar.tcyr \"one\"" "PRISTINE RED: [tests/tcyr/fx/liar.tcyr] exit 0, and yet a red row: one"

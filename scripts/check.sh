@@ -3680,6 +3680,11 @@ _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 # line ... each RED by name), then the real lists at 100 %: 14 slice / overflow / str mutants, 9 network-
 # parser bounds, one raw read. A change that moves an anchored line re-derives the anchor with it.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
+# 6.7.22 (test-suite pass F) — tests/gates/gate.inc holds the helpers a gate sources (`ok`, `bad`, `_wine_down
+# <prefix>`: one copy for the 138 the wine gates carry). Run here: the line formats and counters, the
+# wineserver calls on the prefix it is handed, that prefix's server dir gone and no other's, a no-op without
+# a prefix, an EXIT trap under `bash -eo pipefail`, and a real wineserver stopped (H6: SKIP by name without wine).
+_chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

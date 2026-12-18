@@ -24,9 +24,9 @@
 #                                                                   is that gate
 #   <file>    from the tree's root
 #   <fn>      the fn whose body holds <old>: from a line opening `fn <fn>(` (or `fn <fn><`, after any
-#             `private` / `pub`) to the first line that is `}` at the same indentation. A name defined
-#             more than once (one arm per target) is searched in every definition. `-` is the whole
-#             file (a script, a table, text outside any fn)
+#             `private` / `pub`; a shell function's `<fn>() {`) to the first line that is `}` at the same
+#             indentation. A name defined more than once (one arm per target) is searched in every
+#             definition. `-` is the whole file (a table, text outside any fn)
 #   <old>     text that occurs EXACTLY ONCE there: 0 or 2+ is RED ("stale anchor"), never skipped
 #   <killer>  a .tcyr (a path under tests/tcyr/) or a gate (a .sh path from the root)
 #   <row>     a .tcyr: the assertion label, whole, of its `  FAIL: <label>` line. A gate: text on an
@@ -277,7 +277,8 @@ fn _mu_source(arg): i64 {
 
 # ── the edit ─────────────────────────────────────────────────────────────────────────────
 
-# When the line s[st:en] opens a definition of `name`, its indentation; else -1.
+# When the line s[st:en] opens a definition of `name`, its indentation; else -1. A shell function's
+# line is `name() {` (a gate, a script, tests/gates/gate.inc).
 fn _mu_defines(s, st, en, name): i64 {
     var i = st;
     while (i < en) { if (hc_at(s, i) != 32) { break; } i = i + 1; }
@@ -285,6 +286,7 @@ fn _mu_defines(s, st, en, name): i64 {
     var l = hc_sub(s, i, en);
     if (hc_pre(l, "private ") == 1) { l = hc_sub(l, 8, hc_n(l)); }
     if (hc_pre(l, "pub ") == 1) { l = hc_sub(l, 4, hc_n(l)); }
+    if (hc_pre_s(l, hc_catc(name, "() {")) == 1) { return ind; }
     if (hc_pre(l, "fn ") == 0) { return 0 - 1; }
     l = hc_sub(l, 3, hc_n(l));
     if (hc_pre_s(l, name) == 0 || hc_n(l) == hc_n(name)) { return 0 - 1; }
@@ -347,7 +349,7 @@ fn _mu_edit(s, m: Mutant): i64 {
         }
         if (body >= 0) { _mu_count(s, body, n, m.old); }
     }
-    if (defs == 0) { _mu_why = hc_cat3(hc_s("no `fn "), m.fname, hc_ccat("` in ", m.file)); return 0; }
+    if (defs == 0) { _mu_why = hc_cat3(hc_s("no fn `"), m.fname, hc_ccat("` in ", m.file)); return 0; }
     if (_mu_hits != 1) {
         var sb = hc_sb();
         hc_sbc(sb, "<old> occurs ");
