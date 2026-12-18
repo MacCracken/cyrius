@@ -2267,7 +2267,7 @@ fn _agnos_epoll_poll(epfd, events_ptr, max, timeout): i64 {
         if (timeout >= 0) {
             var el = slept;
             var t = syscall(SYS_UPTIME_US);
-            if (t0 >= 0 && (t - t0) / 1000 > el) { el = (t - t0) / 1000; }
+            if (t0 >= 0 && t >= 0 && (t - t0) / 1000 > el) { el = (t - t0) / 1000; }   # -1: refused
             if (el >= timeout) { return 0; }
             if (nap > timeout - el) { nap = timeout - el; }
         }
