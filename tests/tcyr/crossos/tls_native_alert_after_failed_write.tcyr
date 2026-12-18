@@ -1,0 +1,336 @@
+# tls_native_alert_after_failed_write.tcyr — 6.7.22: a native TLS write that fails because the connection is
+# gone reports the alert the peer had already sent, not a dead socket, on every host target.
+#
+# ⛔ WHY (issues/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md). A TLS 1.3 server that
+# refuses the client's certificate sends its alert after the client's handshake completed, and closes; with
+# the client's bytes unread its kernel resets the connection. The client's next write failed TLS_ERR_IO (-12)
+# and so did every read, with the alert still in the receive queue. Now the write reads what is queued,
+# without waiting, and answers TLS_ERR_ALERT (-17) when an alert is there.
+#
+# THE ROWS (the peer is this program, spawned as a TLS server; it sends its records in one write)
+#   F   the filed case: FAIL_IF_NO_PEER_CERT, a client with no certificate; write, then read. Windows
+#       discards the receive queue at the reset, the alert with it (measured on cass and wine): -12 there
+#   Q   the peer's records are queued and the client's own write side is shut (EPIPE / WSAESHUTDOWN, the
+#       receive queue kept on every OS): an alert alone, behind a ticket, a KeyUpdate, application data, with
+#       plaintext held; TLS 1.2 too
+#   N   no alert to find: nothing queued and half a record, on a LIVE peer (the write must not wait for
+#       more), a close_notify, an unauthenticated plaintext alert, an alert past the 32-record bound,
+#       a custom transport (never read)
+#   K   a read whose KeyUpdate answer fails on the dead connection reports the alert behind it
+# MEASURED BEFORE (both calls of _tn_queued_alert removed): F, Q and K read -12 — 25 of 114 rows RED on
+# x86_64, pi, ecb and ach, 23 of 113 on cass and wine. AFTER: all green on the six.
+# MUTATIONS measured RED: _tn_queued_alert not called from tls_native_write (F, Q) or _tn_send_key_update (K);
+# its 0 ms readiness check dropped (N's two live rows); its KeyUpdate not rotating the receive keys (Q).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+include "lib/tls_native.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+enum AlertTest { ID_ACCEPT_MS = 15000; ID_CHILD_MS = 60000; ID_LINGER_MS = 2500; }
+
+var _id_cert = 0;              # DER, self-signed P-256, CN = SAN DNS = localhost (tls_native_socket_transport's)
+var _id_key = 0;
+fn _id_creds(): i64 {
+    _id_cert = hex_decode(
+      "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+      "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+      "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+      "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+      "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+      "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+      "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+      "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+      "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+      812);
+    _id_key = hex_decode(
+      "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+      "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+      "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+      276);
+    return 0;
+}
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _id_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+fn _id_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 4);
+    return lfd;
+}
+
+fn _id_dial(port): i64 {
+    var ct, fd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0 - 1; }
+    var kt, kv = sock_connect(fd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(fd); return 0 - 1; }
+    return fd;
+}
+
+# ── the child: a TLS server ──
+var _id_out = 0;               # the records it sends, in one write
+var _id_outn = 0;
+fn _id_put(s, ct, p, n): i64 {
+    var r = _tn_seal_ct(s, ct, p, n, _id_out + _id_outn, 512);
+    if (r > 0) { _id_outn = _id_outn + r; }
+    return r;
+}
+
+# Accept as TLS `ver`, then do what `scn` says. Its exit code: 0 done, else the step that failed.
+fn _id_serve(fd, scn, ver): i64 {
+    var s = tls_native_new_server(_id_cert, 406, _id_key, 138);
+    if (s == 0) { return 2; }
+    if (tls_native_server_load_creds(s) != TLS_OK) { return 3; }
+    tls_native_set_version_range(s, ver, ver);
+    if (streq(scn, "auth") == 1) {
+        tls_native_set_verify(s, TLS_VERIFY_FAIL_IF_NO_PEER_CERT);
+        if (tls_native_accept(s, fd) != TLS_ERR_CERT_INVALID) { return 4; }
+        return 0;                                # its alert is sent; the client's Finished stays unread
+    }
+    if (tls_native_accept(s, fd) != TLS_OK) { return 5; }
+    if (fd_wait_ready(fd, 0, 10000) != 1) { return 6; }        # the client's "hello": never read
+    _id_out = alloc(65536);
+    var m[128];
+    memset(&m, 0x42, 128);
+    var alert = 1;
+    if (streq(scn, "none") == 1) { alert = 0; }
+    if (streq(scn, "half") == 1) { alert = 2; }
+    if (streq(scn, "tick") == 1) { _id_put(s, TLS_CT_HANDSHAKE, "\x04\x00\x00\x04\x00\x00\x00\x00", 8); }
+    if (streq(scn, "keyu") == 1) {
+        _id_put(s, TLS_CT_HANDSHAKE, "\x18\x00\x00\x01\x01", 5);
+        _tn_rotate_send_keys(s);
+    }
+    if (streq(scn, "data") == 1) { _id_put(s, TLS_CT_APPLICATION_DATA, &m, 100); }
+    if (streq(scn, "many") == 1) {
+        var i = 0;
+        while (i < 40) { _id_put(s, TLS_CT_APPLICATION_DATA, &m, 1); i = i + 1; }
+    }
+    if (streq(scn, "clos") == 1) { _id_put(s, TLS_CT_ALERT, "\x01\x00", 2); }
+    if (streq(scn, "plai") == 1) {
+        memcpy(_id_out, "\x15\x03\x03\x00\x02\x02\x28", 7);
+        _id_outn = 7;
+        alert = 0;
+    }
+    if (alert != 0) { _id_put(s, TLS_CT_ALERT, "\x02\x28", 2); }     # fatal handshake_failure
+    if (alert == 2) { _id_outn = _id_outn - 3; }
+    if (_id_outn > 0) {
+        if (sock_send_all(fd, _id_out, _id_outn) != _id_outn) { return 7; }
+    }
+    # Hold the connection until the client shuts its side; for the two live rows, past that too.
+    var b = alloc(4096);
+    var go = 1;
+    while (go == 1) {
+        var rt, rv = sock_recv(fd, b, 4096);
+        if (is_err_result(rt) == 1 || rv <= 0) { go = 0; }
+    }
+    if (streq(scn, "none") == 1 || streq(scn, "half") == 1) { sleep_ms(ID_LINGER_MS); }
+    return 0;
+}
+
+# argv(1): the scenario and the version's digit, "auth3"
+fn _id_child(arg, port): i64 {
+    _id_creds();
+    var fd = _id_dial(port);
+    if (fd < 0) { return 30; }
+    sock_set_recv_timeout(fd, 20, 0);
+    var scn = alloc(8);
+    memcpy(scn, arg, 4);
+    store8(scn + 4, 0);
+    var ver = TLS_VERSION_1_3;
+    if (load8(arg + 4) == 0x32) { ver = TLS_VERSION_1_2; }
+    var rc = _id_serve(fd, scn, ver);
+    sock_close(fd);
+    return rc;
+}
+
+# ── the parent: the client ──
+var _id_pid = 0;
+# Spawn this test as the child for `scn` and accept its connection: the fd, or -1 (asserted).
+fn _id_start(scn): i64 {
+    var lfd = _id_listen();
+    if (lfd < 0) { assert(0 == 1, "a listener"); return 0 - 1; }
+    var pbuf[32];
+    fmt_int_buf(_id_port(lfd), &pbuf);
+    var pt, pid = spawn(argv(0), scn, &pbuf);
+    if (is_err_result(pt) == 1) { assert(0 == 1, "spawn the child"); sock_close(lfd); return 0 - 1; }
+    _id_pid = pid;
+    if (fd_wait_ready(lfd, 0, ID_ACCEPT_MS) != 1) {
+        assert(0 == 1, "the child connected within 15 s");
+        sock_close(lfd);
+        return 0 - 1;
+    }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { assert(0 == 1, "accept the child"); return 0 - 1; }
+    sock_set_recv_timeout(afd, 10, 0);
+    return afd;
+}
+fn _id_child_code(): i64 {
+    var wt, wv = wait_pid(_id_pid);
+    if (is_err_result(wt) == 1) { return 0 - 1; }
+    return wv;
+}
+
+var _id_fd = 0;
+# A client connected to the child's `scn` server, or 0 (asserted).
+fn _id_client(scn): i64 {
+    _id_fd = _id_start(scn);
+    if (_id_fd < 0) { return 0; }
+    var c = tls_native_new_client("localhost", 9);
+    tls_native_set_ca_bundle(c, _id_cert, 406, 1);
+    if (load8(scn + 4) == 0x32) { tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+    var r = tls_native_connect(c, _id_fd);
+    assert_eq(r, TLS_OK, "the client's handshake completes");
+    if (r != TLS_OK) { sock_close(_id_fd); return 0; }
+    return c;
+}
+
+# The client's write side shut with the child's records queued: the next write answers `want`, at once, and
+# so does every read after it.
+fn _id_row(scn, held, want, name): i64 {
+    var c = _id_client(scn);
+    if (c == 0) { return 0; }
+    assert_eq(tls_native_write(c, "hello", 5), 5, "  a first write succeeds");
+    var b[128];
+    var live = 0;
+    if (streq(scn, "none3") == 1) { live = 1; }
+    if (live == 0) { assert_eq(fd_wait_ready(_id_fd, 0, 10000), 1, "  the peer's records are queued"); }
+    if (held == 1) { assert_eq(tls_native_read(c, &b, 10), 10, "  10 of its 100 bytes read, 90 held"); }
+    sock_shutdown(_id_fd, 1);
+    var t0 = clock_now_ns();
+    assert_eq(tls_native_write(c, "again", 5), want, name);
+    assert((clock_now_ns() - t0) / 1000000 < 1500, "  …at once");
+    assert_eq(tls_native_get_last_error(c), want, "  the ctx keeps it");
+    if (held == 1) {
+        assert_eq(load64(c + TLS_CTX_OFF_READ_HOLD_LEN) - load64(c + TLS_CTX_OFF_READ_HOLD_OFF), 90, "  90 still held");
+        assert_eq(load8(load64(c + TLS_CTX_OFF_READ_HOLD) + 50) & 0xFF, 0x42, "  …and untouched");
+    }
+    assert_eq(tls_native_read(c, &b, 16), want, "  and a later read answers it");
+    tls_native_close(c);
+    sock_close(_id_fd);
+    assert_eq(_id_child_code(), 0, "  the child's half held");
+    return 0;
+}
+
+fn _id_filed_row(): i64 {
+    test_group("6.7.22 — F: a server's refusal of the client's certificate, behind a reset");
+    var c = _id_client("auth3");
+    if (c == 0) { return 0; }
+    assert_eq(_id_child_code(), 0, "the server refused the missing certificate, sent its alert and closed");
+    # A stack that resets only when the next bytes arrive (macOS) takes one write first.
+    var w = 5;
+    var i = 0;
+    while (w == 5 && i < 200) {
+        w = tls_native_write(c, "hello", 5);
+        if (w == 5) { sleep_ms(10); }
+        i = i + 1;
+    }
+    var b[16];
+    var r = tls_native_read(c, &b, 16);
+    sys_write(1, "  write ", 8); fmt_int(w); sys_write(1, ", read ", 7); fmt_int(r); println("");
+    #ifdef CYRIUS_TARGET_WIN
+    if (w == TLS_ERR_IO) {
+        println("  not run: windows: this stack discarded the receive queue at the reset, the alert with it");
+        assert_eq(r, TLS_ERR_IO, "the write and the read agree: TLS_ERR_IO");
+        sock_close(_id_fd);
+        return 0;
+    }
+    #endif
+    assert_eq(w, TLS_ERR_ALERT, "the failing write answers TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    assert_eq(r, TLS_ERR_ALERT, "  and so does the read after it");
+    sock_close(_id_fd);
+    return 0;
+}
+
+# A close_notify before the alert: the stream ended, and nothing after it is read.
+fn _id_close_row(): i64 {
+    _id_row("clos3", 0, TLS_ERR_IO, "a close_notify, then an alert: TLS_ERR_IO, nothing after the close is read");
+    return 0;
+}
+
+var _id_reads = 0;
+fn _id_count_read(h, buf, n): i64 { _id_reads = _id_reads + 1; return 0 - 1; }
+fn _id_fail_write(h, buf, n): i64 { return 0 - 1; }
+
+fn _id_custom_row(): i64 {
+    var c = _id_client("aler3");
+    if (c == 0) { return 0; }
+    assert_eq(tls_native_write(c, "hello", 5), 5, "  a first write succeeds");
+    assert_eq(fd_wait_ready(_id_fd, 0, 10000), 1, "  the alert is queued");
+    tls_native_set_transport(&_id_count_read, &_id_fail_write, 0);
+    assert_eq(tls_native_write(c, "again", 5), TLS_ERR_IO, "a custom transport's failed write: TLS_ERR_IO");
+    assert_eq(_id_reads, 0, "  its read_fn is never called for it");
+    tls_native_set_transport(0, 0, 0);
+    sock_close(_id_fd);
+    assert_eq(_id_child_code(), 0, "  the child's half held");
+    return 0;
+}
+
+fn _id_read_row(): i64 {
+    test_group("6.7.22 — K: a read whose KeyUpdate answer cannot be sent reports the alert behind it");
+    var c = _id_client("keyu3");
+    if (c == 0) { return 0; }
+    assert_eq(tls_native_write(c, "hello", 5), 5, "  a first write succeeds");
+    assert_eq(fd_wait_ready(_id_fd, 0, 10000), 1, "  the KeyUpdate and the alert are queued");
+    sock_shutdown(_id_fd, 1);
+    var b[16];
+    assert_eq(tls_native_read(c, &b, 16), TLS_ERR_ALERT, "the read answers TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    assert_eq(tls_native_read(c, &b, 16), TLS_ERR_ALERT, "  and keeps it");
+    sock_close(_id_fd);
+    assert_eq(_id_child_code(), 0, "  the child's half held");
+    return 0;
+}
+
+fn _id_run(): i64 {
+    _id_creds();
+    proc_set_timeout_ms(ID_CHILD_MS);
+    _id_filed_row();
+    test_group("6.7.22 — Q: an alert already queued is what a failed write reports");
+    _id_row("aler3", 0, TLS_ERR_ALERT, "an alert alone: TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    _id_row("tick3", 0, TLS_ERR_ALERT, "a NewSessionTicket, then the alert: TLS_ERR_ALERT");
+    _id_row("keyu3", 0, TLS_ERR_ALERT, "a KeyUpdate, then the alert under the next keys: TLS_ERR_ALERT");
+    _id_row("data3", 0, TLS_ERR_ALERT, "application data, then the alert: TLS_ERR_ALERT");
+    _id_row("data3", 1, TLS_ERR_ALERT, "the alert, with plaintext held: TLS_ERR_ALERT");
+    _id_row("aler2", 0, TLS_ERR_ALERT, "TLS 1.2, an alert alone: TLS_ERR_ALERT");
+    _id_row("data2", 0, TLS_ERR_ALERT, "TLS 1.2, application data, then the alert: TLS_ERR_ALERT");
+    test_group("6.7.22 — N: no alert to find: TLS_ERR_IO as before, and no waiting");
+    _id_row("none3", 0, TLS_ERR_IO, "nothing queued, the peer alive: TLS_ERR_IO");
+    _id_row("half3", 0, TLS_ERR_IO, "part of the alert's record queued, the peer alive: TLS_ERR_IO");
+    _id_row("plai3", 0, TLS_ERR_IO, "a PLAINTEXT alert, which anyone on the path can write: TLS_ERR_IO");
+    _id_row("many3", 0, TLS_ERR_IO, "40 records before the alert, past the bound of 32: TLS_ERR_IO");
+    _id_close_row();
+    _id_custom_row();
+    _id_read_row();
+    return 0;
+}
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_AGNOS
+assert_skip("agnos: no host to run on, and fd_wait_ready declines there: the write answers TLS_ERR_IO");
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+args_init();
+if (argc() > 2) { sys_exit(_id_child(argv(1), atoi(argv(2)))); }
+_id_run();
+#endif
+var r = assert_summary();

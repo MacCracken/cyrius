@@ -1332,6 +1332,7 @@ fn _tn_send_key_update(ctx, request_update): i64 {
     var rn = _tn_seal_ct(ctx, TLS_CT_HANDSHAKE, &msg, _TLS_HANDSHAKE_HEADER_LEN + 1, &rec, 64);
     if (rn < 0) { return rn; }
     var w = _tn_io_write_all(ctx, fd, &rec, rn);
+    if (w == TLS_ERR_IO) { return _tn_queued_alert(ctx, fd); }   # the peer's alert may be queued behind it (6.7.22)
     if (w < 0) { return w; }
     return _tn_rotate_send_keys(ctx);
 }
@@ -1348,6 +1349,12 @@ fn _tn_send_key_update(ctx, request_update): i64 {
 # time — the post-handshake KeyUpdate flood.) Returns TLS_OK or a negative error.
 # CHANGELOG [6.7.18]
 fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
+    return _tn_post_handshake(ctx, msg, msg_len, 1);
+}
+
+# _tn_handle_post_handshake, answering an update_requested KeyUpdate only when `answer` is 1: a caller whose
+# write side is gone (_tn_queued_alert) still rotates the receive keys, or could open nothing after it.
+fn _tn_post_handshake(ctx, msg, msg_len, answer): i64 {
     var pos = 0;
     while (pos + _TLS_HANDSHAKE_HEADER_LEN <= msg_len) {
         var htype = load8(msg + pos) & 0xFF;
@@ -1365,7 +1372,7 @@ fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
             store64(ctx + TLS_CTX_OFF_KEY_UPDATES, kus);
             var rr = _tn_rotate_recv_keys(ctx);
             if (rr < 0) { return rr; }
-            if (req == 1) {
+            if (req == 1 && answer == 1) {
                 var sr = _tn_send_key_update(ctx, 0);
                 if (sr < 0) { return sr; }
             }

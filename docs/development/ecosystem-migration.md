@@ -759,6 +759,10 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 #### Native TLS (lane tls)
 
+**TLS-1 — Windows: a copy of a distrusted certificate is distrusted too (a fix, no decision)**
+- A certificate in the `Disallowed` store is matched by what its issuer signed, not by its whole DER, so a copy with
+  another valid ECDSA signature is refused. Nothing else changes; there is nothing to migrate.
+
 **TLS-2 — a verifying handshake whose clock cannot be read fails TLS_ERR_CLOCK (a2, an agent default)**
 - Changes what it computes: `tls_native_connect` / `tls_native_accept` (and `tls_connect*` / `tls_accept*` over them)
   that verify the peer fail with `TLS_ERR_CLOCK` (-24) when the wall clock answers 0 or less. They accepted the
@@ -767,6 +771,19 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
   returns 0. Nothing changes where the clock reads, or under `TLS_VERIFY_NONE`.
 - Migrate: give `now_fn` a real time, or ask for unchecked dates by name with `tls_native_set_time_unchecked(ctx, 1)`
   before the handshake (in the pre-handshake hook, on the handle).
+
+**TLS-3 — new public names: an inactivity timeout and the held-plaintext count**
+- `tls_set_idle_timeout` / `tls_pending` (lib/tls.cyr), `tls_native_set_idle_timeout` / `tls_native_pending` /
+  `tls_native_set_time_unchecked` and the code `TLS_ERR_CLOCK` are new: a program with its own function of one of those
+  names renames it (6.7.19's D6). With neither a deadline nor an idle timeout set, reads and writes are as before.
+- A caller that re-armed `tls_set_deadline` before every read to bound a silent peer can use the idle timeout instead,
+  which does not cut a slow record that is still arriving.
+
+**TLS-4 — native TLS: a failed write reports the alert the peer had already sent (a fix, no decision)**
+- Changes what it computes: `tls_write` / `tls_native_write` answer `TLS_ERR_ALERT` (-17), not `TLS_ERR_IO` (-12), when
+  the connection is gone but the peer's alert had arrived — a server refusing the client's certificate in TLS 1.3 — and
+  so does every later read. A retry on `TLS_ERR_IO` no longer retries such a refusal. Windows drops the alert with the
+  reset, so it stays `TLS_ERR_IO` there.
 
 ### 6.7.21
 

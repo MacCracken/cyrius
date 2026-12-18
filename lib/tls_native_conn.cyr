@@ -595,7 +595,8 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
 # follows it). Every negative result FAILS the ctx (_tn_ctx_fail: state ERROR, LAST_ERR = the
 # code) and a later tls_native_read returns LAST_ERR again, so an attacked or truncated stream
 # never reads as a clean end of stream. A record write reports TLS_ERR_IO or TLS_ERR_TIMEOUT (the
-# deadline, the idle timeout, or an expired SO_SNDTIMEO since 6.7.21) and fails the ctx the same way.
+# deadline, the idle timeout, or an expired SO_SNDTIMEO since 6.7.21) and fails the ctx the same way —
+# TLS_ERR_ALERT instead of TLS_ERR_IO when the peer's alert was already queued (_tn_queued_alert, 6.7.22).
 # ⛔ 6.6.13 — WHY. A sealed fatal alert left the ctx CONNECTED (the next read went back to the
 # socket), EOF was not sticky, a fatal-level close_notify read as EOF, user_canceled read as an
 # error, an over-length record read as TLS_ERR_IO, and every handshake read site reported the
@@ -1601,9 +1602,62 @@ fn _tn_ctx_buf(ctx, off, n): i64 {
     return b;
 }
 
+# Read exactly `n` bytes ALREADY QUEUED on `fd` into `buf`, never waiting: 1, or 0 when fewer are there, the
+# stream ended, or the read failed. Every read follows a readiness check of 0 ms, so none can block.
+fn _tn_queued_full(fd, buf, n): i64 {
+    var got = 0;
+    while (got < n) {
+        if (fd_wait_ready(fd, 0, 0) != 1) { return 0; }
+        var r = _tn_os_read(fd, buf + got, n - got);
+        if (r > 0) { got = got + r; }
+        elif (_tn_eintr(r) == 0) { return 0; }
+    }
+    return 1;
+}
+
+# What a record write that failed TLS_ERR_IO on the connected `ctx` reports: TLS_ERR_ALERT when the records
+# the peer had already sent — queued on `fd`, read without waiting — open to an alert, else TLS_ERR_IO. Only
+# an alert that AUTHENTICATES counts: each record is opened as tls_native_read opens it. A ticket is
+# skipped, a KeyUpdate rotates the receive keys and is not answered (the write side is gone), application
+# data is dropped as the failed ctx drops it; held plaintext is not touched. A close_notify, half a record,
+# any other error, or TLS_POST_HANDSHAKE_DRAIN_MAX records with no alert end it. The default transport
+# only: a custom one cannot be asked what is queued; agnos's fd_wait_ready declines, so it finds nothing.
+# ⛔ 6.7.22 — WHY. A server that refuses the client's certificate in TLS 1.3 sends its alert after the
+# client's handshake completed, and closes with the client's bytes unread, so its kernel resets the
+# connection: the client's next write failed the ctx TLS_ERR_IO with the alert unread in the receive
+# queue, and every read answered TLS_ERR_IO — a refusal read as a dead socket, which a client may retry.
+# Issue 2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write; CHANGELOG [6.7.22]
+fn _tn_queued_alert(ctx, fd): i64 {
+    if (_tn_tx_read != 0) { return TLS_ERR_IO; }
+    if (_tn_tx_write != 0) { return TLS_ERR_IO; }
+    if (load64(ctx + TLS_CTX_OFF_PEER_CLOSED) != 0) { return TLS_ERR_IO; }   # nothing after it is read
+    var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
+    var inbuf = _tn_ctx_buf(ctx, TLS_CTX_OFF_READ_BUF, cap + TLS_RECORD_MAX_CIPHERTEXT);
+    if (inbuf == 0) { return TLS_ERR_IO; }
+    var plain = inbuf + cap;
+    var guard = 0;
+    while (guard < TLS_POST_HANDSHAKE_DRAIN_MAX) {
+        guard = guard + 1;
+        if (_tn_queued_full(fd, inbuf, TLS_RECORD_HEADER_LEN) == 0) { return TLS_ERR_IO; }
+        var len = _tn_be16_r(inbuf + 3);
+        if (len > TLS_RECORD_MAX_CIPHERTEXT) { return TLS_ERR_IO; }
+        if (_tn_queued_full(fd, inbuf + TLS_RECORD_HEADER_LEN, len) == 0) { return TLS_ERR_IO; }
+        var ict = 0;
+        var n = _tn_open_record(ctx, inbuf, TLS_RECORD_HEADER_LEN + len, plain, TLS_RECORD_MAX_CIPHERTEXT, &ict);
+        if (n == TLS_ERR_ALERT) { return TLS_ERR_ALERT; }
+        if (n < 0) { return TLS_ERR_IO; }
+        if (ict == TLS_CT_ALERT && n == _TN_ALERT_EOF) { return TLS_ERR_IO; }
+        if (ict == TLS_CT_HANDSHAKE) {
+            if (_tn_post_handshake(ctx, plain, n, 0) < 0) { return TLS_ERR_IO; }
+        }
+    }
+    return TLS_ERR_IO;
+}
+
 # Send `len` bytes from `buf` over the connected ctx. Returns bytes
 # written (>=0) or a negative TLS_ERR_*. Partial writes return the
-# actual count; callers must loop on short writes.
+# actual count; callers must loop on short writes. A write the socket refuses is TLS_ERR_ALERT when
+# the peer's alert was already queued (_tn_queued_alert, 6.7.22), else TLS_ERR_IO.
 fn tls_native_write(ctx, buf, len): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (load64(ctx + TLS_CTX_OFF_STATE) != TLS_STATE_CONNECTED) { return TLS_ERR_PROTOCOL; }
@@ -1614,6 +1668,7 @@ fn tls_native_write(ctx, buf, len): i64 {
     var rn = tls_native_seal_app(ctx, buf, len, rec, len + 64);
     if (rn < 0) { return rn; }
     var w = _tn_io_write_all(ctx, fd, rec, rn);
+    if (w == TLS_ERR_IO) { w = _tn_queued_alert(ctx, fd); }
     if (w < 0) { return _tn_ctx_fail(ctx, w); }
     return len;
 }
