@@ -5,6 +5,10 @@
 # SHAKE-256 4 KB should land within 2× sigil's existing sha256_4kb
 # (~250 µs per call). Anything ≤ 500 µs ships; > 500 µs queues a
 # perf pass for v5.4.16 closeout.
+#
+# 6.7.22: each row compares its output with the known digest and a wrong one exits 1 — the rows
+# timed whatever the permutation computed, so a broken one was only a different number.
+# CHANGELOG [6.7.22]
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -19,8 +23,7 @@ var _bench_msg = 0;
 var _bench_out = 0;
 
 fn work_shake256_empty() {
-    var out[32];
-    shake256("", 0, &out, 32);
+    shake256("", 0, _bench_out, 32);
     return 0;
 }
 
@@ -41,6 +44,33 @@ fn work_shake256_extend_1kb() {
     return 0;
 }
 
+# 1 when the 32 bytes at p are the ones the 64 lowercase hex digits `hx` spell.
+fn _is_hex32(p, hx): i64 {
+    var i = 0;
+    while (i < 64) {
+        var nib = (load8(p + i / 2) >> (4 - (i & 1) * 4)) & 15;
+        var c = 48 + nib;
+        if (nib > 9) { c = 87 + nib; }
+        if (load8(hx + i) != c) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Time `fp` n times as row `name` onto `all`, then hold the 32 bytes it left at _bench_out + off to
+# `want`: 1, with `FAIL: <name>: wrong result` on stderr, when they differ.
+fn _row(all, name, fp, n, off, want): i64 {
+    memset(_bench_out, 0, 1024);
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_is_hex32(_bench_out + off, want) == 1) { return 0; }
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, name, strlen(name));
+    sys_write(2, ": wrong result\n", 15);
+    return 1;
+}
+
 fn main() {
     alloc_init();
 
@@ -54,22 +84,15 @@ fn main() {
     }
 
     var all = vec_new();
-
-    var b1 = bench_new("keccak/shake256/empty");
-    bench_run(b1, &work_shake256_empty, 1000);
-    vec_push(all, b1);
-
-    var b2 = bench_new("keccak/shake256/4KB");
-    bench_run(b2, &work_shake256_4kb, 200);
-    vec_push(all, b2);
-
-    var b3 = bench_new("keccak/shake128/4KB");
-    bench_run(b3, &work_shake128_4kb, 200);
-    vec_push(all, b3);
-
-    var b4 = bench_new("keccak/shake256/extend_1KB");
-    bench_run(b4, &work_shake256_extend_1kb, 500);
-    vec_push(all, b4);
+    if (_row(all, "keccak/shake256/empty", &work_shake256_empty, 1000, 0,
+        "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f") != 0) { return 1; }
+    if (_row(all, "keccak/shake256/4KB", &work_shake256_4kb, 200, 0,
+        "fe970a79ad364bcd3ff28069425a579a158e2ce2dec533655ff1dd561f4b0a55") != 0) { return 1; }
+    if (_row(all, "keccak/shake128/4KB", &work_shake128_4kb, 200, 0,
+        "ee2d795caf9fe13f5c53988c04cb73eb026139f7bf28603f1343956271ad8e43") != 0) { return 1; }
+    # The last 32 bytes of the 1 KB: every squeezed block before them went into them.
+    if (_row(all, "keccak/shake256/extend_1KB", &work_shake256_extend_1kb, 500, 992,
+        "f475e3417dd0c7b2f1d67db7ee07dfc40518f978450867626d688591764be1cc") != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

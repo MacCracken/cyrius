@@ -48,7 +48,7 @@ var out1 = alloc(32);
 shake128("", 0, out1, 32);
 assert_eq(bytes_eq_hex(out1, 32,
     "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"),
-    1, "SHAKE128('') first 32 bytes");
+  1, "SHAKE128('') first 32 bytes");
 
 # ── SHAKE-128, empty input, 64-byte output ──
 # Extended output exercises the squeeze loop's re-permute.
@@ -58,8 +58,9 @@ test_group("SHAKE-128 — empty input, 64 bytes");
 var out2 = alloc(64);
 shake128("", 0, out2, 64);
 assert_eq(bytes_eq_hex(out2, 64,
-    "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef263cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e2"),
-    1, "SHAKE128('') 64-byte extended output");
+    "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26" +
+    "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e2"),
+  1, "SHAKE128('') 64-byte extended output");
 
 # ── SHAKE-256, empty input, 32-byte output ──
 # NIST known answer: first 32 bytes of SHAKE256("") =
@@ -69,7 +70,7 @@ var out3 = alloc(32);
 shake256("", 0, out3, 32);
 assert_eq(bytes_eq_hex(out3, 32,
     "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"),
-    1, "SHAKE256('') first 32 bytes");
+  1, "SHAKE256('') first 32 bytes");
 
 # ── SHAKE-256, empty input, 64 bytes ──
 # Second half verifies squeeze continuation.
@@ -77,8 +78,9 @@ test_group("SHAKE-256 — empty input, 64 bytes");
 var out4 = alloc(64);
 shake256("", 0, out4, 64);
 assert_eq(bytes_eq_hex(out4, 64,
-    "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be"),
-    1, "SHAKE256('') extends to 64 bytes");
+    "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f" +
+    "d75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be"),
+  1, "SHAKE256('') extends to 64 bytes");
 
 # ── SHAKE-128, short ASCII input ──
 # "The quick brown fox jumps over the lazy dog" is a known test input.
@@ -90,7 +92,7 @@ var out5 = alloc(32);
 shake128(msg, 43, out5, 32);
 assert_eq(bytes_eq_hex(out5, 32,
     "f4202e3c5852f9182a0430fd8144f0a74b95e7417ecae17db0f8cfeed0e3e66e"),
-    1, "SHAKE128('The quick brown fox…') first 32 bytes");
+  1, "SHAKE128('The quick brown fox…') first 32 bytes");
 
 # ── 4 KB input → SHAKE-256 (bench-shape round-trip) ──
 # Verifies correctness at the benchmark input size. We don't know the
@@ -113,13 +115,48 @@ var digest_a2 = alloc(32);
 shake256(msg4k_a, 4096, digest_a1, 32);
 shake256(msg4k_a, 4096, digest_a2, 32);
 assert_eq(memeq(digest_a1, digest_a2, 32), 1,
-    "SHAKE256(4KB A) is deterministic across two runs");
+  "SHAKE256(4KB A) is deterministic across two runs");
 
 # Flip byte 2047 of msg_b
 store8(msg4k_b + 2047, load8(msg4k_b + 2047) ^ 1);
 var digest_b = alloc(32);
 shake256(msg4k_b, 4096, digest_b, 32);
 assert_eq(memeq(digest_a1, digest_b, 32), 0,
-    "SHAKE256 avalanches on a single bit flip in the middle block");
+  "SHAKE256 avalanches on a single bit flip in the middle block");
+
+# ── Every message length 0 .. 400, chained (6.7.22) ──
+# The rho-pi walk is written out with its constants; a wrong lane or rotation changes the first
+# permutation, and the lengths cross both rates (136 and 168) and their pad edges. Each digest
+# is XORed into the next message, so one value covers them all. The expected values are 6.7.21's,
+# whose walk computed each step. CHANGELOG [6.7.22]
+fn _kc_chain(which, out): i64 {
+    var m[400];
+    var i = 0;
+    while (i < 400) { store8(&m + i, (i * 7 + 3) & 0xFF); i = i + 1; }
+    var n = 0;
+    while (n <= 400) {
+        if (which == 128) { shake128(&m, n, out, 64); } else { shake256(&m, n, out, 64); }
+        i = 0;
+        while (i < 64) {
+            var at = (n + i) % 400;
+            store8(&m + at, load8(&m + at) ^ load8(out + i));
+            i = i + 1;
+        }
+        n = n + 1;
+    }
+    return 0;
+}
+test_group("message lengths 0 to 400, chained");
+var ch = alloc(64);
+_kc_chain(128, ch);
+assert_eq(bytes_eq_hex(ch, 64,
+    "d1cc4f5579d1670c6cd6f5794dbbcb0713eae7bb84f2663500fec357993eb28d" +
+    "a9466133ed26fcd1fe5638317b322b90d3ac14f3b2107007408cd3aae40625e1"),
+  1, "SHAKE128 over every length 0 .. 400");
+_kc_chain(256, ch);
+assert_eq(bytes_eq_hex(ch, 64,
+    "b06446e8e77d14f24edce7e9fda2ce4b71841527579214a81c0dc73852357a43" +
+    "d77a6df02547b0ed9f21c25857d42f0d51a296fa13c612ad7b69845aa1e12c32"),
+  1, "SHAKE256 over every length 0 .. 400");
 
 var r = assert_summary();
