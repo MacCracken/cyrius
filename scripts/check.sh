@@ -3674,6 +3674,12 @@ _chk_gate "$ROOT/tests/gates/diagnostics/dce_note_not_after_error.sh"
 # interrupted, and five mutants of it (no call log; no /proc attribution; the overlay read from the index; no
 # skip-after-a-call arm; a finished gate's pid kept) are caught. `# check: serial`.
 _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
+# 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
+# mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
+# First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
+# line ... each RED by name), then the real lists at 100 %: 13 slice / overflow / str mutants, 9 network-
+# parser bounds, one raw read. A change that moves an anchored line re-derives the anchor with it.
+_chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

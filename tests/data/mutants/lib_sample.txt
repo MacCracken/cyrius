@@ -1,5 +1,6 @@
-# lib_sample.txt — the test-suite pass's 13 SAMPLE LIB MUTANTS (6.7.21, phase C): the declared list
-# 6.7.22's mutation driver runs. Acceptance: 13 / 13 killed, each by the row named here.
+# lib_sample.txt — the test-suite pass's 13 SAMPLE LIB MUTANTS (6.7.21, phase C): a declared list
+# programs/dev/mutate.cyr runs (tests/gates/toolchain/lib_mutants_killed.sh, 6.7.22). Acceptance: every
+# one killed, each by the row named here.
 #
 # One mutant per line (a line starting with `#`, or blank, is a comment):
 #
@@ -10,7 +11,8 @@
 #   <old>   text that occurs EXACTLY ONCE in that body (the reachability premise: an anchor that
 #           occurs 0 or 2+ times is RED, never skipped), replaced by <new>. Inside the quotes `\n` is
 #           a newline, `\"` a quote, `\\` a backslash.
-#   <test>  the .tcyr (under tests/tcyr/) that kills it.
+#   <test>  the .tcyr (under tests/tcyr/) that kills it; a gate (a .sh path from the root) may stand here
+#           too, its row the text after FAIL on an output line (net_parsers.txt).
 #   <row>   the assertion label that goes red in that test (`  FAIL: <row> (got …)`), its exit non-zero.
 #
 # M1 – M7 SURVIVED the 6.7.20 inventory (the corpus and the related gates passed with each applied);

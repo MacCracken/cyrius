@@ -1,0 +1,1001 @@
+# programs/dev/mutate.cyr — the mutation driver: apply each DECLARED mutant alone in a scratch copy
+# of the tree, run the test or gate that must catch it, and require the NAMED row to go red.
+#
+# WHY. A row is worth what it catches. 6.7.21 killed the seven lib mutants the 6.7.20 inventory saw
+# survive, by hand; a later edit to a test (or to the module) can let one through again and every
+# suite stays green. The declaration is the record, this program re-runs it. It finds no mutant of
+# its own: an undeclared survivor is invisible to it.
+#
+# Usage:  cyrius run programs/dev/mutate.cyr [options] <source>...
+#   <source>       a list of mutants (*.txt, e.g. tests/data/mutants/lib_sample.txt), or a gate (*.sh)
+#                  whose header declares its own — both paths from the tree's root, or absolute
+#   --list         parse the sources and print the mutants, one per line; run nothing
+#   --tree DIR     the tree to copy (default: the checkout, $CYRIUS_REPO or the one around the cwd)
+#   --cc FILE      the compiler (default $CYCC, else <tree>/build/cycc)
+#   --jobs N       mutants run at once, each worker in a copy of its own (default 1)
+#   --timeout S    a killer's deadline in seconds, its whole process group (default 300)
+#   --floor N      fewer mutants read than N is RED (default 1)
+#   --keep         keep the scratch directory and print its path
+#
+# THE DECLARATION, one line (both sources, one parser):
+#
+#   <id> <file> <fn> "<old>" => "<new>" -> <killer> "<row>"         in a list
+#   # mutant: <id> <file> <fn> "<old>" => "<new>" -> "<row>"        in a gate's header: the killer
+#                                                                   is that gate
+#   <file>    from the tree's root
+#   <fn>      the fn whose body holds <old>: from a line opening `fn <fn>(` (or `fn <fn><`, after any
+#             `private` / `pub`) to the first line that is `}` at the same indentation. A name defined
+#             more than once (one arm per target) is searched in every definition. `-` is the whole
+#             file (a script, a table, text outside any fn)
+#   <old>     text that occurs EXACTLY ONCE there: 0 or 2+ is RED ("stale anchor"), never skipped
+#   <killer>  a .tcyr (a path under tests/tcyr/) or a gate (a .sh path from the root)
+#   <row>     a .tcyr: the assertion label, whole, of its `  FAIL: <label>` line. A gate: text on an
+#             output line after the word FAIL, BAD or RED
+#   Inside the quotes `\n` is a newline, `\"` a quote, `\\` a backslash; no other escape exists.
+#   In a list a line starting with `#`, or blank, is a comment. In a gate only the leading comment
+#   block is the header; a `# mutant:` line at column 0 below it is RED, not ignored.
+#
+# WHAT IS REQUIRED. Each killer first runs on the untouched copy and must exit 0. Then, per mutant:
+#   killed        the killer exits non-zero and the named row is red               (the only green one)
+#   SURVIVED      the killer exits 0
+#   WRONG ROW     the killer is red, the named row is not
+#   STALE ANCHOR  <old> is not in <fn> exactly once, or <file> / <fn> is not there
+#   NO BUILD      the mutated program, compiler or tool does not compile (no test ran)
+#   TIMED OUT     the killer passed its deadline
+#   PRISTINE RED  the killer is red, or its row is, with nothing changed
+# and the mutated file is put back and compared with the original before the next one.
+# A killer that exits 77 on the untouched copy could not run: its mutants are NOT MEASURED, by name.
+#
+# WHAT IS REBUILT. A mutant under lib/ is compiled into the killer's own programs by the unchanged
+# compiler. Under src/ the copy's build/cycc is rebuilt from the mutated source by the unchanged
+# compiler, and $CYCC names it; under cbt/ the copy's build/cyrius, and for programs/<t>.cyr its
+# build/<t>, when the tree has one built.
+#
+# SAFETY. Nothing is written under --tree, and nothing under ~/.cyrius: the copy is a shared clone
+# (its `origin` removed) with the working tree's changes laid over it — a plain copy when the tree is
+# not the top of a git checkout — and a killer runs with HOME, TMPDIR, WINEPREFIX and CYRIUS_HOME
+# inside the scratch, with no `.cyrius` directory on PATH, and with an `ssh` and an `scp` that refuse.
+# Scratch: one directory under $TMPDIR (else /tmp), removed at the end; an interrupted run leaves it.
+#
+# Exit: 0 every mutant killed · 1 RED (any verdict above but killed, a malformed declaration, a
+# source that declares none, the floor) · 2 usage / setup · 77 nothing red, but a mutant NOT MEASURED.
+# Needs git (for a checkout), cp, chmod, sh and coreutils timeout on PATH. Its gate:
+# tests/gates/toolchain/lib_mutants_killed.sh. CHANGELOG [6.7.22]
+
+include "programs/dev/helper_common.cyr"
+
+var PROG = "mutate";
+
+var _mu_red = 0;        # RED lines printed
+var _mu_muts = 0;       # vec of mutants (struct Mutant)
+var _mu_killers = 0;    # vec of distinct killer paths (Str), in order of first use
+var _mu_tree = 0;       # --tree, absolute
+var _mu_cc = 0;         # the unchanged compiler, absolute
+var _mu_w = 0;          # the scratch directory
+var _mu_secs = 300;
+
+struct Mutant {
+    id;         # each a Str
+    file;
+    fname;
+    old;
+    new;
+    killer;
+    row;
+    src;        # the source that declares it
+}
+
+fn _mu_say(a, b): i64 {
+    hc_out(a);
+    hc_outln(b);
+    return 0;
+}
+
+# One RED line: `  RED <what>: <why>`.
+fn _mu_bad(what, why): i64 {
+    _mu_red = _mu_red + 1;
+    hc_outc("  RED ");
+    hc_out(what);
+    hc_outc(": ");
+    hc_outln(why);
+    return 0;
+}
+
+# ── the declaration ──────────────────────────────────────────────────────────────────────
+
+var _mu_p = 0;          # the parse position
+var _mu_why = 0;        # why a parse, an edit or a build failed (a Str)
+
+fn _mu_ws(s): i64 {
+    while (_mu_p < hc_n(s)) {
+        var c = hc_at(s, _mu_p);
+        if (c != 32 && c != 9) { break; }
+        _mu_p = _mu_p + 1;
+    }
+    return 0;
+}
+
+# The next run of non-blank bytes, or 0 at the end of the line.
+fn _mu_word(s): i64 {
+    _mu_ws(s);
+    var st = _mu_p;
+    while (_mu_p < hc_n(s)) {
+        var c = hc_at(s, _mu_p);
+        if (c == 32 || c == 9) { break; }
+        _mu_p = _mu_p + 1;
+    }
+    if (_mu_p == st) { return 0; }
+    return hc_sub(s, st, _mu_p);
+}
+
+# The literal word `w` (`=>`, `->`): 1 when it is next.
+fn _mu_expect(s, w): i64 {
+    var t = _mu_word(s);
+    if (t == 0) { return 0; }
+    return hc_eqc(t, w);
+}
+
+# A quoted string, its escapes decoded, or 0 with _mu_why set.
+fn _mu_quoted(s, what): i64 {
+    _mu_ws(s);
+    var n = hc_n(s);
+    if (_mu_p >= n) { _mu_why = hc_cat3(hc_s("no \"<"), hc_s(what), hc_s(">\"")); return 0; }
+    if (hc_at(s, _mu_p) != 34) {
+        _mu_why = hc_cat3(hc_s("<"), hc_s(what), hc_s("> is not a quoted string"));
+        return 0;
+    }
+    _mu_p = _mu_p + 1;
+    var sb = hc_sb();
+    while (_mu_p < n) {
+        var c = hc_at(s, _mu_p);
+        _mu_p = _mu_p + 1;
+        if (c == 34) { return hc_sbend(sb); }
+        if (c == 92) {
+            var e = 0;
+            if (_mu_p < n) { e = hc_at(s, _mu_p); }
+            _mu_p = _mu_p + 1;
+            if (e == 110) { c = 10; }
+            elif (e == 34 || e == 92) { c = e; }
+            else {
+                var known = hc_s("> holds an escape that is not \\n, \\\" or \\\\");
+                _mu_why = hc_cat3(hc_s("<"), hc_s(what), known);
+                return 0;
+            }
+        }
+        hc_sbb(sb, c);
+    }
+    _mu_why = hc_cat3(hc_s("<"), hc_s(what), hc_s(">'s quote never closes"));
+    return 0;
+}
+
+# Parse one declaration. `self` is the declaring gate's path, or 0 for a list (whose lines name
+# their killer). The mutant, or 0 with _mu_why set.
+fn _mu_parse(s, src, self): i64 {
+    _mu_p = 0;
+    var m: Mutant = alloc(sizeof(Mutant));
+    m.src = src;
+    m.id = _mu_word(s);
+    m.file = _mu_word(s);
+    m.fname = _mu_word(s);
+    if (m.fname == 0) { _mu_why = hc_s("a declaration opens `<id> <file> <fn>`"); return 0; }
+    m.old = _mu_quoted(s, "old");
+    if (m.old == 0) { return 0; }
+    if (hc_n(m.old) == 0) { _mu_why = hc_s("<old> is empty: it occurs everywhere"); return 0; }
+    if (_mu_expect(s, "=>") == 0) { _mu_why = hc_s("no `=>` after \"<old>\""); return 0; }
+    m.new = _mu_quoted(s, "new");
+    if (m.new == 0) { return 0; }
+    if (hc_eq(m.old, m.new) == 1) { _mu_why = hc_s("<old> and <new> are the same text: it mutates nothing"); return 0; }
+    if (_mu_expect(s, "->") == 0) { _mu_why = hc_s("no `->` after \"<new>\""); return 0; }
+    _mu_ws(s);
+    var named = 0;
+    if (_mu_p < hc_n(s)) { if (hc_at(s, _mu_p) != 34) { named = _mu_word(s); } }
+    if (self != 0) {
+        if (named != 0) { _mu_why = hc_s("a gate's own declaration names no killer: it is this gate"); return 0; }
+        m.killer = self;
+    } else {
+        if (named == 0) { _mu_why = hc_s("no <killer> after `->`"); return 0; }
+        if (hc_suf(named, ".tcyr") == 1) { m.killer = hc_ccat("tests/tcyr/", named); }
+        elif (hc_suf(named, ".sh") == 1) { m.killer = named; }
+        else { _mu_why = hc_s("<killer> is neither a .tcyr nor a .sh"); return 0; }
+    }
+    m.row = _mu_quoted(s, "row");
+    if (m.row == 0) { return 0; }
+    if (hc_n(m.row) == 0) { _mu_why = hc_s("<row> is empty: any red line would do"); return 0; }
+    if (_mu_word(s) != 0) { _mu_why = hc_s("text after \"<row>\""); return 0; }
+    return m;
+}
+
+fn _mu_killer_idx(k): i64 {
+    var i = 0;
+    while (i < vec_len(_mu_killers)) {
+        if (hc_eq(vec_get(_mu_killers, i), k) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# Parse `text` (one declaration at `src:line`) onto _mu_muts, or say why not.
+fn _mu_take(text, src, line, self): i64 {
+    var at = hc_cat3(src, hc_s(":"), hc_itoa(line));
+    var m: Mutant = _mu_parse(text, src, self);
+    if (m == 0) { _mu_bad(at, hc_ccat("malformed declaration: ", _mu_why)); return 0; }
+    var i = 0;
+    while (i < vec_len(_mu_muts)) {
+        var o: Mutant = vec_get(_mu_muts, i);
+        if (hc_eq(o.id, m.id) == 1 && hc_eq(o.src, src) == 1) {
+            _mu_bad(at, hc_cat3(hc_s("the id "), m.id, hc_s(" is declared twice")));
+            return 0;
+        }
+        i = i + 1;
+    }
+    vec_push(_mu_muts, m);
+    if (_mu_killer_idx(m.killer) < 0) { vec_push(_mu_killers, m.killer); }
+    return 0;
+}
+
+# Read one source. A list's every line that is no comment is a declaration; a gate's header (its
+# leading comment block) holds `# mutant:` lines.
+fn _mu_source(arg): i64 {
+    var path = hc_join2(_mu_tree, arg);
+    var src = arg;
+    var root = hc_catc(_mu_tree, "/");
+    if (hc_pre_s(arg, root) == 1) { src = hc_sub(arg, hc_n(root), hc_n(arg)); }
+    var gate = hc_suf(src, ".sh");
+    if (gate == 0 && hc_suf(src, ".txt") == 0) {
+        _mu_bad(src, hc_s("a source is a list (*.txt) or a gate (*.sh)"));
+        return 0;
+    }
+    var text = hc_read(hc_cstr(path));
+    if (text == 0) { _mu_bad(src, hc_s("cannot be read")); return 0; }
+    var before = vec_len(_mu_muts);
+    var red0 = _mu_red;
+    var ls = hc_split(text, 10);
+    var header = 1;
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = hc_rstrip_set(vec_get(ls, i), "\r");
+        i = i + 1;
+        if (gate == 1) {
+            var bare = hc_n(hc_strip_set(l, " \t"));
+            if (bare != 0) { if (hc_at(l, 0) != 35) { header = 0; } }
+            if (hc_pre(l, "# mutant:") == 0) { continue; }
+            if (header == 0) {
+                _mu_bad(hc_cat3(src, hc_s(":"), hc_itoa(i)),
+                  hc_s("a `# mutant:` line below the gate's leading comment block is not read"));
+                continue;
+            }
+            _mu_take(hc_sub(l, 9, hc_n(l)), src, i, src);
+            continue;
+        }
+        if (hc_n(hc_strip_set(l, " \t")) == 0) { continue; }
+        if (hc_at(l, 0) == 35) { continue; }
+        _mu_take(l, src, i, 0);
+    }
+    if (vec_len(_mu_muts) == before && _mu_red == red0) { _mu_bad(src, hc_s("declares no mutant")); }
+    return 0;
+}
+
+# ── the edit ─────────────────────────────────────────────────────────────────────────────
+
+# When the line s[st:en] opens a definition of `name`, its indentation; else -1.
+fn _mu_defines(s, st, en, name): i64 {
+    var i = st;
+    while (i < en) { if (hc_at(s, i) != 32) { break; } i = i + 1; }
+    var ind = i - st;
+    var l = hc_sub(s, i, en);
+    if (hc_pre(l, "private ") == 1) { l = hc_sub(l, 8, hc_n(l)); }
+    if (hc_pre(l, "pub ") == 1) { l = hc_sub(l, 4, hc_n(l)); }
+    if (hc_pre(l, "fn ") == 0) { return 0 - 1; }
+    l = hc_sub(l, 3, hc_n(l));
+    if (hc_pre_s(l, name) == 0 || hc_n(l) == hc_n(name)) { return 0 - 1; }
+    var c = hc_at(l, hc_n(name));
+    if (c == 40 || c == 60) { return ind; }
+    return 0 - 1;
+}
+
+# 1 when the line s[st:en] is `}` at indentation `ind`.
+fn _mu_closes(s, st, en, ind): i64 {
+    if (en - st != ind + 1) { return 0; }
+    var i = st;
+    while (i < en - 1) { if (hc_at(s, i) != 32) { return 0; } i = i + 1; }
+    if (hc_at(s, en - 1) == 125) { return 1; }
+    return 0;
+}
+
+var _mu_hits = 0;       # occurrences of <old> seen so far
+var _mu_hit_at = 0;     # the last one's offset
+
+fn _mu_count(s, st, en, old): i64 {
+    var i = hc_find(s, old, st);
+    while (i >= 0) {
+        if (i + hc_n(old) > en) { return 0; }
+        _mu_hits = _mu_hits + 1;
+        _mu_hit_at = i;
+        i = hc_find(s, old, i + 1);
+    }
+    return 0;
+}
+
+# The file's text with the mutant applied, or 0 with _mu_why set (a stale anchor).
+fn _mu_edit(s, m: Mutant): i64 {
+    _mu_hits = 0;
+    var defs = 0;
+    var n = hc_n(s);
+    if (hc_eqc(m.fname, "-") == 1) {
+        defs = 1;
+        _mu_count(s, 0, n, m.old);
+    } else {
+        var st = 0;
+        var body = 0 - 1;       # the open definition's first byte, or -1 between definitions
+        var ind = 0;
+        while (st < n) {
+            var en = hc_findb(s, 10, st);
+            if (en < 0) { en = n; }
+            if (body < 0) {
+                ind = _mu_defines(s, st, en, m.fname);
+                if (ind >= 0) {
+                    body = st;
+                    defs = defs + 1;
+                    # a one-line fn closes on the line that opens it
+                    if (hc_suf(hc_sub(s, st, en), "}") == 1) { _mu_count(s, body, en, m.old); body = 0 - 1; }
+                }
+            } elif (_mu_closes(s, st, en, ind) == 1) {
+                _mu_count(s, body, en, m.old);
+                body = 0 - 1;
+            }
+            st = en + 1;
+        }
+        if (body >= 0) { _mu_count(s, body, n, m.old); }
+    }
+    if (defs == 0) { _mu_why = hc_cat3(hc_s("no `fn "), m.fname, hc_ccat("` in ", m.file)); return 0; }
+    if (_mu_hits != 1) {
+        var sb = hc_sb();
+        hc_sbc(sb, "<old> occurs ");
+        hc_sbi(sb, _mu_hits);
+        hc_sbc(sb, " times in ");
+        if (hc_eqc(m.fname, "-") == 0) { hc_sba(sb, m.fname); hc_sbc(sb, " of "); }
+        hc_sba(sb, m.file);
+        hc_sbc(sb, " (want exactly 1): re-derive the anchor");
+        _mu_why = hc_sbend(sb);
+        return 0;
+    }
+    return hc_cat3(hc_sub(s, 0, _mu_hit_at), m.new, hc_sub(s, _mu_hit_at + hc_n(m.old), n));
+}
+
+# ── the scratch copy ─────────────────────────────────────────────────────────────────────
+
+fn _mu_setup_die(msg): i64 {
+    hc_run(hc_argv("rm", "-rf", hc_cstr(_mu_w), 0, 0, 0), 0, 0, 0, 0, 0, 0);
+    return hc_die(PROG, msg, 2);
+}
+
+# Run `argv` in `cwd`, quiet; a failure ends the program (setup).
+fn _mu_do(argv, cwd): i64 {
+    var out = hc_capture(argv, 0, cwd, HC_SAME, 0);
+    if (hc_last_rc == 0) { return 0; }
+    var sb = hc_sb();
+    var i = 0;
+    while (i < vec_len(argv) && i < 6) { hc_sbc(sb, vec_get(argv, i)); hc_sbc(sb, " "); i = i + 1; }
+    hc_sbc(sb, "exited ");
+    hc_sbi(sb, hc_last_rc);
+    hc_sbc(sb, ": ");
+    hc_sba(sb, out);
+    return _mu_setup_die(hc_sbend(sb));
+}
+
+# `git -C <tree> <args…> ` as a vec of the NUL-separated names it prints.
+fn _mu_git_names(argv): i64 {
+    var out = hc_capture(argv, 0, 0, 0, 0);
+    if (hc_last_rc != 0) { _mu_setup_die(hc_s("git could not list the working tree's changes")); }
+    var v = vec_new();
+    var ps = hc_split(out, 0);
+    var i = 0;
+    while (i < vec_len(ps)) {
+        if (hc_n(vec_get(ps, i)) > 0) { vec_push(v, hc_cstr(vec_get(ps, i))); }
+        i = i + 1;
+    }
+    return v;
+}
+
+# 1 when --tree is the top directory of a git checkout.
+fn _mu_is_git_top(): i64 {
+    var q = hc_argv("git", "-C", hc_cstr(_mu_tree), "rev-parse", "--show-toplevel", 0);
+    var out = hc_capture(q, 0, 0, "/dev/null", 0);
+    if (hc_last_rc != 0) { return 0; }
+    var a[256];
+    var b[256];
+    if (sys_stat(hc_cstr(hc_dup(hc_rstrip_set(out, "\n"))), &a) != 0) { return 0; }
+    if (sys_stat(hc_cstr(_mu_tree), &b) != 0) { return 0; }
+    if (load64(&a) == load64(&b) && load64(&a + 8) == load64(&b + 8)) { return 1; }
+    return 0;
+}
+
+# The tree at `dst`: a shared clone with the working tree's state against HEAD laid over it (staged
+# or not, untracked files, deletions: scripts/stub-sweep.sh's _sw_copy), else a plain copy.
+fn _mu_copy(dst): i64 {
+    var t = hc_cstr(_mu_tree);
+    if (_mu_is_git_top() == 0) {
+        hc_mkdirs(dst);
+        _mu_do(hc_argv("cp", "-R", "-p", hc_cstr(hc_catc(_mu_tree, "/.")), dst, 0), 0);
+        return 0;
+    }
+    _mu_do(hc_argv("git", "clone", "-q", "--shared", t, dst), 0);
+    _mu_do(hc_argv("git", "-C", dst, "remote", "remove", "origin"), 0);
+    var d = hc_argv("git", "-C", t, "diff", "-z", "--name-only");
+    vec_push(d, "--no-renames");
+    vec_push(d, "--diff-filter=d");
+    vec_push(d, "HEAD");
+    vec_push(d, "--");
+    var over = _mu_git_names(d);
+    d = hc_argv("git", "-C", t, "ls-files", "-z", "-o");
+    vec_push(d, "--exclude-standard");
+    var more = _mu_git_names(d);
+    var i = 0;
+    while (i < vec_len(more)) { vec_push(over, vec_get(more, i)); i = i + 1; }
+    # cp --parents in batches: the names come from the tree, the cwd is the tree
+    i = 0;
+    while (i < vec_len(over)) {
+        var c = hc_argv("cp", "-d", "-p", "--parents", "-t", dst);
+        vec_push(c, "--");
+        var k = 0;
+        while (i < vec_len(over) && k < 256) { vec_push(c, vec_get(over, i)); i = i + 1; k = k + 1; }
+        _mu_do(c, t);
+    }
+    d = hc_argv("git", "-C", t, "diff", "-z", "--name-only");
+    vec_push(d, "--no-renames");
+    vec_push(d, "--diff-filter=D");
+    vec_push(d, "HEAD");
+    vec_push(d, "--");
+    var gone = _mu_git_names(d);
+    i = 0;
+    while (i < vec_len(gone)) { sys_unlink(hc_cstr(hc_joinc(hc_s(dst), vec_get(gone, i)))); i = i + 1; }
+    return 0;
+}
+
+# Worker `k`'s directory, and a path inside it.
+fn _mu_wd(k): i64 { return hc_cat(hc_joinc(_mu_w, "w"), hc_itoa(k)); }
+fn _mu_wp(k, rel): i64 { return hc_cstr(hc_joinc(_mu_wd(k), rel)); }
+
+fn _mu_write(pathc, text, mode): i64 {
+    if (hc_write_new(pathc, text) != 0) { _mu_setup_die(hc_ccat("cannot write ", hc_s(pathc))); }
+    sys_chmod(pathc, mode);
+    return 0;
+}
+
+# Worker `k`'s copy, its built tools and compiler, its CYRIUS_HOME (bin and lib are the copy's own,
+# so one edit reaches both) and the refusing ssh / scp.
+fn _mu_stage(k): i64 {
+    if (hc_mkdirs(_mu_wp(k, "shim")) != 0) { _mu_setup_die(hc_ccat("cannot create ", _mu_wd(k))); }
+    var tree = _mu_wp(k, "tree");
+    _mu_copy(tree);
+    hc_mkdirs(_mu_wp(k, "tree/build"));
+    var bd = hc_joinc(_mu_tree, "build");
+    var es = hc_listdir(hc_cstr(bd));
+    var i = 0;
+    if (es != 0) {
+        while (i < vec_len(es)) {
+            var e = hc_cstr(vec_get(es, i));
+            var from = hc_cstr(hc_joinc(bd, e));
+            if (hc_is_file(from) == 1 && hc_is_exec(from) == 1) {
+                var to = _mu_wp(k, hc_cstr(hc_ccat("tree/build/", hc_s(e))));
+                _mu_do(hc_argv("cp", "-p", from, to, 0, 0), 0);
+            }
+            i = i + 1;
+        }
+    }
+    # renamed over, never written through: the clone's build/cycc may be running elsewhere
+    _mu_do(hc_argv("cp", hc_cstr(_mu_cc), _mu_wp(k, "tree/build/cycc.new"), 0, 0, 0), 0);
+    sys_chmod(_mu_wp(k, "tree/build/cycc.new"), 0x1ED);
+    sys_rename(_mu_wp(k, "tree/build/cycc.new"), _mu_wp(k, "tree/build/cycc"));
+    var v = hc_read(_mu_wp(k, "tree/VERSION"));
+    if (v == 0) { v = hc_s("0.0.0"); }
+    v = hc_strip(v);
+    var slot = hc_ccat("home/versions/", v);
+    hc_mkdirs(_mu_wp(k, hc_cstr(slot)));
+    sys_symlink(_mu_wp(k, "tree/build"), _mu_wp(k, hc_cstr(hc_catc(slot, "/bin"))));
+    sys_symlink(_mu_wp(k, "tree/lib"), _mu_wp(k, hc_cstr(hc_catc(slot, "/lib"))));
+    sys_symlink(hc_cstr(hc_cat3(hc_s("versions/"), v, hc_s("/bin"))), _mu_wp(k, "home/bin"));
+    sys_symlink(hc_cstr(hc_cat3(hc_s("versions/"), v, hc_s("/lib"))), _mu_wp(k, "home/lib"));
+    _mu_write(_mu_wp(k, "home/current"), hc_catc(v, "\n"), 0x1A4);
+    _mu_write(_mu_wp(k, hc_cstr(hc_catc(slot, "/VERSION"))), hc_catc(v, "\n"), 0x1A4);
+    var refuse = "#!/bin/sh\necho \"mutate: ${0##*/} is refused: no killer reaches a host\" >&2\nexit 255\n";
+    _mu_write(_mu_wp(k, "shim/ssh"), hc_s(refuse), 0x1ED);
+    _mu_write(_mu_wp(k, "shim/scp"), hc_s(refuse), 0x1ED);
+    return 0;
+}
+
+# The environment of worker `k`'s compiles and killers: the caller's, without the switches that
+# change what a compile emits or which tool a gate drives, and with every directory a run may write
+# inside the scratch.
+fn _mu_env(k): i64 {
+    var e = hc_env_list();
+    hc_env_unset(e, "CYRIUS_BOUNDS");
+    hc_env_unset(e, "CYRIUS_POISON");
+    hc_env_unset(e, "CYRIUS_COVERAGE");
+    hc_env_unset(e, "CYRIUS_COVERAGE_FILE");
+    hc_env_unset(e, "CYRIUS_DCE");
+    hc_env_unset(e, "CYRIUS_PIE");
+    hc_env_unset(e, "CYRIUS_IR");
+    hc_env_unset(e, "CYRIUS_TARGET_WIN");
+    hc_env_unset(e, "CYRIUS_BIN");
+    hc_env_unset(e, "CYRIUS_REPO");
+    var sb = hc_sb();
+    hc_sbc(sb, _mu_wp(k, "shim"));
+    hc_sbc(sb, ":");
+    hc_sbc(sb, _mu_wp(k, "home/bin"));
+    var path = hc_getenv("PATH");
+    if (path != 0) {
+        var ds = hc_split(path, 58);
+        var i = 0;
+        while (i < vec_len(ds)) {
+            if (hc_has(vec_get(ds, i), "/.cyrius") == 0) { hc_sbc(sb, ":"); hc_sba(sb, vec_get(ds, i)); }
+            i = i + 1;
+        }
+    }
+    hc_env_set(e, "PATH", hc_sbend(sb));
+    hc_env_setc(e, "PWD", _mu_wp(k, "tree"));
+    hc_env_setc(e, "HOME", _mu_wp(k, "h"));
+    hc_env_setc(e, "TMPDIR", _mu_wp(k, "t"));
+    hc_env_setc(e, "WINEPREFIX", _mu_wp(k, "h/wine"));
+    hc_env_setc(e, "XDG_CACHE_HOME", _mu_wp(k, "h/.cache"));
+    hc_env_setc(e, "CYRIUS_HOME", _mu_wp(k, "home"));
+    hc_env_setc(e, "CYCC", _mu_wp(k, "tree/build/cycc"));
+    return e;
+}
+
+# ── running ──────────────────────────────────────────────────────────────────────────────
+
+# `cc < src > out` in worker `k`'s copy, `out` renamed into place: 1, or 0 with _mu_why set.
+fn _mu_compile(k, env, cc, src, out): i64 {
+    var tmp = hc_cstr(hc_ccat(out, hc_s(".new")));
+    var errp = _mu_wp(k, "cc.err");
+    var rc = hc_run(hc_argv(cc, 0, 0, 0, 0, 0), env, _mu_wp(k, "tree"), src, tmp, errp, 0);
+    var b = hc_read(tmp);
+    var n = 0;
+    if (b != 0) { n = hc_n(b); }
+    if (rc == 0 && n > 0) {
+        sys_chmod(tmp, 0x1ED);
+        if (sys_rename(tmp, out) == 0) { return 1; }
+    }
+    sys_unlink(tmp);
+    var sb = hc_sb();
+    hc_sbc(sb, src);
+    hc_sbc(sb, " does not compile (rc ");
+    hc_sbi(sb, rc);
+    hc_sbc(sb, "): ");
+    var es = hc_read(errp);
+    if (es != 0) {
+        var ls = hc_split(es, 10);
+        var i = 0;
+        while (i < vec_len(ls)) {
+            if (hc_pre(vec_get(ls, i), "error") == 1) { hc_sba(sb, vec_get(ls, i)); break; }
+            i = i + 1;
+        }
+    }
+    _mu_why = hc_sbend(sb);
+    return 0;
+}
+
+# The build/ binary a mutant in `file` changes (a name), and its entry source: 0 when none does.
+fn _mu_tool_of(file, entryp): i64 {
+    if (hc_pre(file, "src/") == 1) { store64(entryp, "src/main.cyr"); return "cycc"; }
+    if (hc_pre(file, "cbt/") == 1) { store64(entryp, "cbt/cyrius.cyr"); return "cyrius"; }
+    if (hc_pre(file, "programs/") == 1 && hc_suf(file, ".cyr") == 1) {
+        var rest = hc_sub(file, 9, hc_n(file) - 4);
+        if (hc_findb(rest, 47, 0) < 0) { store64(entryp, hc_cstr(file)); return hc_cstr(hc_dup(rest)); }
+    }
+    return 0;
+}
+
+# Run killer `kp` in worker `k`'s copy, its output (both streams) to `outp`. Its exit code; 124 at
+# the deadline; -1 with _mu_why set when its own program did not compile.
+fn _mu_run_killer(k, env, kp, outp): i64 {
+    var tree = _mu_wp(k, "tree");
+    hc_rmtree(_mu_wp(k, "t"));
+    hc_rmtree(_mu_wp(k, "h"));
+    hc_mkdirs(_mu_wp(k, "t"));
+    hc_mkdirs(_mu_wp(k, "h"));
+    var a = hc_argv("timeout", "-k", "10", hc_cstr(hc_itoa(_mu_secs)), 0, 0);
+    if (hc_suf(kp, ".sh") == 1) {
+        vec_push(a, "sh");
+        vec_push(a, hc_cstr(kp));
+    } else {
+        var bin = _mu_wp(k, "killer");
+        if (_mu_compile(k, env, _mu_wp(k, "tree/build/cycc"), hc_cstr(kp), bin) == 0) { return 0 - 1; }
+        vec_push(a, bin);
+    }
+    var rc = hc_run(a, env, tree, "/dev/null", outp, HC_SAME, 0);
+    if (rc == 137) { return 124; }
+    return rc;
+}
+
+# A run's record: `<verdict>\n<text>`, the parent's only view of a worker.
+fn _mu_note(stem, idx, verdict, text): i64 {
+    var sb = hc_sb();
+    hc_sbc(sb, verdict);
+    hc_sbc(sb, "\n");
+    hc_sba(sb, text);
+    _mu_write(hc_cstr(hc_cat(hc_joinc(_mu_w, stem), hc_itoa(idx))), hc_sbend(sb), 0x1A4);
+    return 0;
+}
+
+# 1 when worker `k`'s copy of `rel` holds exactly `want`.
+fn _mu_holds(pathc, want): i64 {
+    var got = hc_read(pathc);
+    if (got == 0) { return 0; }
+    return hc_eq(got, want);
+}
+
+# Mutant `i` in worker `k`: the edit, the rebuild, the killer, the restore.
+fn _mu_one(k, env, i): i64 {
+    var m: Mutant = vec_get(_mu_muts, i);
+    var target = _mu_wp(k, hc_cstr(hc_ccat("tree/", m.file)));
+    var orig = hc_read(target);
+    if (orig == 0) { return _mu_note("m", i, "STALE", hc_ccat("no file ", m.file)); }
+    var text = _mu_edit(orig, m);
+    if (text == 0) { return _mu_note("m", i, "STALE", _mu_why); }
+    var entry = 0;
+    var tool = _mu_tool_of(m.file, &entry);
+    var toolp = 0;
+    var saved = _mu_wp(k, "tool.orig");
+    if (tool != 0) {
+        toolp = _mu_wp(k, hc_cstr(hc_ccat("tree/build/", hc_s(tool))));
+        if (hc_is_file(toolp) == 0) { toolp = 0; }
+    }
+    if (hc_replace_file(target, text) != 0) {
+        return _mu_note("m", i, "BROKEN", hc_s("the mutated file could not be written"));
+    }
+    var rc = 0 - 1;
+    var outp = hc_cstr(hc_cat(hc_joinc(_mu_w, "o"), hc_itoa(i)));
+    var built = 1;
+    if (toolp != 0) {
+        # the unchanged compiler builds it, also when the tool IS the compiler
+        sys_unlink(saved);
+        if (sys_rename(toolp, saved) != 0) {
+            hc_replace_file(target, orig);
+            return _mu_note("m", i, "BROKEN", hc_s("a built tool could not be set aside"));
+        }
+        var cc = _mu_wp(k, "tree/build/cycc");
+        if (streq(tool, "cycc") == 1) { cc = saved; }
+        built = _mu_compile(k, env, cc, entry, toolp);
+    }
+    if (built == 1) { rc = _mu_run_killer(k, env, m.killer, outp); }
+    var why = _mu_why;
+    var back = hc_replace_file(target, orig);
+    if (toolp != 0) { if (sys_rename(saved, toolp) != 0) { back = 0 - 1; } }
+    if (back != 0 || _mu_holds(target, orig) == 0) {
+        return _mu_note("m", i, "BROKEN", hc_catc(m.file, " was not restored in the copy"));
+    }
+    if (rc < 0) { return _mu_note("m", i, "NOBUILD", why); }
+    return _mu_note("m", i, "RAN", hc_itoa(rc));
+}
+
+# Task `t` is this worker's when it is the first to create its claim directory.
+fn _mu_claim(stem, t): i64 {
+    if (sys_mkdir(hc_cstr(hc_cat(hc_joinc(_mu_w, stem), hc_itoa(t))), 0x1C0) == 0) { return 1; }
+    return 0;
+}
+
+# One worker: every killer on the untouched copy, then every mutant.
+fn _mu_worker(k, phase): i64 {
+    var env = _mu_env(k);
+    var i = 0;
+    if (phase == 0) {
+        _mu_stage(k);
+        while (i < vec_len(_mu_killers)) {
+            if (_mu_claim("ck", i) == 1) {
+                var kp = vec_get(_mu_killers, i);
+                if (hc_is_file(_mu_wp(k, hc_cstr(hc_ccat("tree/", kp)))) == 0) {
+                    _mu_note("p", i, "NOBUILD", hc_s("no such file"));
+                } else {
+                    var rc = _mu_run_killer(k, env, kp, hc_cstr(hc_cat(hc_joinc(_mu_w, "q"), hc_itoa(i))));
+                    if (rc < 0) { _mu_note("p", i, "NOBUILD", _mu_why); }
+                    else { _mu_note("p", i, "RAN", hc_itoa(rc)); }
+                }
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+    while (i < vec_len(_mu_muts)) {
+        if (_mu_claim("cm", i) == 1) { _mu_one(k, env, i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Run a phase in `jobs` forked workers; ends the program when one did not finish.
+fn _mu_phase(jobs, phase): i64 {
+    var pids = vec_new();
+    var k = 0;
+    while (k < jobs) {
+        var pid = sys_fork();
+        if (pid == 0) {
+            _mu_worker(k, phase);
+            sys_exit(0);
+        }
+        if (pid < 0) { _mu_setup_die(hc_s("fork failed")); }
+        vec_push(pids, pid);
+        k = k + 1;
+    }
+    var bad = 0;
+    k = 0;
+    while (k < jobs) {
+        var st[16];
+        store64(&st, 0);
+        var w = sys_waitpid(vec_get(pids, k), &st, 0);
+        while (w == 0 - 4) { w = sys_waitpid(vec_get(pids, k), &st, 0); }
+        if (w < 0 || load32(&st) != 0) { bad = 1; }
+        k = k + 1;
+    }
+    if (bad == 1) { _mu_setup_die(hc_s("a worker did not finish")); }
+    return 0;
+}
+
+# ── the verdict ──────────────────────────────────────────────────────────────────────────
+
+# 1 when some line of `out` is the named row, red. A .tcyr's is `  FAIL: <label>`, then nothing or
+# the tail lib/assert.cyr adds; a gate's holds the row's text after FAIL, BAD or RED.
+fn _mu_row_red(out, row, tcyr): i64 {
+    var ls = hc_split(out, 10);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = vec_get(ls, i);
+        i = i + 1;
+        if (tcyr == 1) {
+            if (hc_pre(l, "  FAIL: ") == 0) { continue; }
+            var rest = hc_sub(l, 8, hc_n(l));
+            if (hc_pre_s(rest, row) == 0) { continue; }
+            rest = hc_sub(rest, hc_n(row), hc_n(rest));
+            if (hc_n(rest) == 0 || hc_pre(rest, " (got ") == 1 || hc_eqc(rest, " (strings differ)") == 1) { return 1; }
+            continue;
+        }
+        var w = hc_findc(l, "FAIL", 0);
+        if (w < 0) { w = hc_findc(l, "BAD", 0); }
+        if (w < 0) { w = hc_findc(l, "RED", 0); }
+        if (w < 0) { continue; }
+        if (hc_find(l, row, w) >= 0) { return 1; }
+    }
+    return 0;
+}
+
+# The last non-blank line of `out`, for a message.
+fn _mu_tail(out): i64 {
+    var ls = hc_split(hc_rstrip(out), 10);
+    return hc_uhead(hc_strip(vec_get(ls, vec_len(ls) - 1)), 160);
+}
+
+# A worker's record `<stem><idx>`: its verdict, the text after it at *textp.
+fn _mu_record(stem, idx, textp): i64 {
+    var s = hc_read(hc_cstr(hc_cat(hc_joinc(_mu_w, stem), hc_itoa(idx))));
+    if (s == 0) { store64(textp, hc_s("")); return hc_s("MISSING"); }
+    var nl = hc_findb(s, 10, 0);
+    store64(textp, hc_dup(hc_sub(s, nl + 1, hc_n(s))));
+    return hc_dup(hc_sub(s, 0, nl));
+}
+
+fn _mu_output(stem, idx): i64 {
+    var s = hc_read(hc_cstr(hc_cat(hc_joinc(_mu_w, stem), hc_itoa(idx))));
+    if (s == 0) { return hc_s(""); }
+    return s;
+}
+
+# `exited <rc>: <last line>`
+fn _mu_exited(rc, out): i64 {
+    var sb = hc_sb();
+    hc_sbc(sb, "exited ");
+    hc_sbi(sb, rc);
+    hc_sbc(sb, ": ");
+    hc_sba(sb, _mu_tail(out));
+    return hc_sbend(sb);
+}
+
+# Why killer `i` cannot judge (a Str), 0 when it can; *skipp is 1 when it exited 77.
+fn _mu_pristine(i, skipp): i64 {
+    store64(skipp, 0);
+    var text = 0;
+    var v = _mu_record("p", i, &text);
+    if (hc_eqc(v, "RAN") == 0) { return hc_ccat("the killer could not run with nothing changed: ", text); }
+    var rc = 0;
+    hc_pyint(text, &rc);
+    if (rc == 0) { return 0; }
+    var out = _mu_output("q", i);
+    if (rc == 77) { store64(skipp, 1); return _mu_tail(out); }
+    return hc_ccat("the killer is red with nothing changed: ", _mu_exited(rc, out));
+}
+
+# The verdict on mutant `i`: 1 killed, 0 red (said), -1 not measured (said).
+fn _mu_judge(i): i64 {
+    var m: Mutant = vec_get(_mu_muts, i);
+    var label = hc_sb();
+    hc_sba(label, m.id);
+    hc_sbc(label, " ");
+    hc_sba(label, m.file);
+    hc_sbc(label, " ");
+    hc_sba(label, m.fname);
+    var what = hc_sbend(label);
+    var ki = _mu_killer_idx(m.killer);
+    var skip = 0;
+    var why = _mu_pristine(ki, &skip);
+    var by = hc_cat3(hc_s("["), m.killer, hc_s("] "));
+    var said = hc_cat3(what, hc_s(" "), by);
+    if (skip == 1) { hc_outc("  NOT MEASURED "); _mu_say(said, why); return 0 - 1; }
+    if (why != 0) { _mu_bad(hc_catc(what, ": PRISTINE RED"), hc_cat(by, why)); return 0; }
+    var tcyr = hc_suf(m.killer, ".tcyr");
+    if (_mu_row_red(_mu_output("q", ki), m.row, tcyr) == 1) {
+        _mu_bad(hc_catc(what, ": PRISTINE RED"), hc_cat(by, hc_ccat("exit 0, and yet a red row: ", m.row)));
+        return 0;
+    }
+    var text = 0;
+    var v = _mu_record("m", i, &text);
+    if (hc_eqc(v, "STALE") == 1) { _mu_bad(hc_catc(what, ": STALE ANCHOR"), text); return 0; }
+    if (hc_eqc(v, "NOBUILD") == 1) {
+        _mu_bad(hc_catc(what, ": NO BUILD"), hc_catc(text, " - not a kill"));
+        return 0;
+    }
+    if (hc_eqc(v, "RAN") == 0) { _mu_bad(hc_cat3(what, hc_s(": "), v), text); return 0; }
+    var rc = 0;
+    hc_pyint(text, &rc);
+    var out = _mu_output("o", i);
+    if (rc == 124) { _mu_bad(hc_catc(what, ": TIMED OUT"), hc_catc(by, "passed its deadline")); return 0; }
+    if (rc == 0) {
+        _mu_bad(hc_catc(what, ": SURVIVED"), hc_catc(by, "is green with the mutant applied"));
+        return 0;
+    }
+    if (_mu_row_red(out, m.row, tcyr) == 0) {
+        _mu_bad(hc_catc(what, ": WRONG ROW"), hc_cat(by, hc_cat3(_mu_exited(rc, out), hc_s(" - not red: "), m.row)));
+        return 0;
+    }
+    hc_outc("  killed ");
+    _mu_say(said, m.row);
+    return 1;
+}
+
+# ── main ─────────────────────────────────────────────────────────────────────────────────
+
+fn _mu_usage(why): i64 {
+    hc_errc("mutate: ");
+    hc_errc(why);
+    hc_errc("\nusage: cyrius run programs/dev/mutate.cyr [--list] [--tree DIR] [--cc FILE] [--jobs N]\n");
+    hc_errc("           [--timeout S] [--floor N] [--keep] <list.txt | gate.sh>...\n");
+    sys_exit(2);
+    return 2;
+}
+
+# An option's whole number >= lo.
+fn _mu_num(i, lo): i64 {
+    var v = 0;
+    if (i >= argc()) { _mu_usage("an option is missing its value"); }
+    if (hc_pyint(hc_arg(i), &v) == 0 || v < lo) {
+        _mu_usage("--jobs and --timeout take a number >= 1, --floor one >= 0");
+    }
+    return v;
+}
+
+fn _mu_print_list(): i64 {
+    var i = 0;
+    while (i < vec_len(_mu_muts)) {
+        var m: Mutant = vec_get(_mu_muts, i);
+        var sb = hc_sb();
+        hc_sba(sb, m.src);
+        hc_sbc(sb, " ");
+        hc_sba(sb, m.id);
+        hc_sbc(sb, " ");
+        hc_sba(sb, m.file);
+        hc_sbc(sb, " ");
+        hc_sba(sb, m.fname);
+        hc_sbc(sb, " ");
+        hc_sba(sb, m.killer);
+        hc_sbc(sb, " ");
+        hc_sba(sb, m.row);
+        hc_outln(hc_sbend(sb));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    args_init();
+    var srcs = vec_new();
+    var tree = 0;
+    var cc = 0;
+    var jobs = 1;
+    var floor = 1;
+    var keep = 0;
+    var list = 0;
+    var i = 1;
+    while (i < argc()) {
+        var a = hc_arg(i);
+        i = i + 1;
+        if (hc_eqc(a, "--list") == 1) { list = 1; }
+        elif (hc_eqc(a, "--keep") == 1) { keep = 1; }
+        elif (hc_eqc(a, "--jobs") == 1) { jobs = _mu_num(i, 1); i = i + 1; }
+        elif (hc_eqc(a, "--timeout") == 1) { _mu_secs = _mu_num(i, 1); i = i + 1; }
+        elif (hc_eqc(a, "--floor") == 1) { floor = _mu_num(i, 0); i = i + 1; }
+        elif (hc_eqc(a, "--tree") == 1 || hc_eqc(a, "--cc") == 1) {
+            if (i >= argc()) { _mu_usage("an option is missing its value"); }
+            if (hc_eqc(a, "--tree") == 1) { tree = hc_arg(i); } else { cc = hc_arg(i); }
+            i = i + 1;
+        }
+        elif (hc_pre(a, "-") == 1) { _mu_usage("unknown option"); }
+        else { vec_push(srcs, a); }
+    }
+    if (vec_len(srcs) == 0) { _mu_usage("no source given"); }
+    if (tree == 0) { tree = hc_repo_root_sh(); }
+    if (tree == 0) {
+        hc_die(PROG, hc_s("no cyrius checkout here (run it from the checkout, or give --tree)"), 2);
+    }
+    _mu_tree = hc_dup(hc_normpath(hc_join2(hc_pwd(), tree)));
+    if (hc_is_dir(hc_cstr(_mu_tree)) == 0) { hc_die(PROG, hc_ccat("not a directory: ", _mu_tree), 2); }
+
+    _mu_muts = vec_new();
+    _mu_killers = vec_new();
+    i = 0;
+    while (i < vec_len(srcs)) { _mu_source(vec_get(srcs, i)); i = i + 1; }
+    var n = vec_len(_mu_muts);
+    if (list == 1) {
+        _mu_print_list();
+        if (_mu_red > 0) { return 1; }
+        return 0;
+    }
+    if (n < floor) {
+        _mu_bad(hc_s("floor"), hc_cat3(hc_itoa(n), hc_s(" mutant(s) read, under the floor of "), hc_itoa(floor)));
+    }
+    if (n == 0) { hc_outc("mutate: RED - nothing to run\n"); return 1; }
+
+    if (cc == 0) { cc = hc_getenv_ne("CYCC"); }
+    if (cc == 0) { cc = hc_joinc(_mu_tree, "build/cycc"); }
+    _mu_cc = hc_dup(hc_normpath(hc_join2(hc_pwd(), cc)));
+    if (hc_is_exec(hc_cstr(_mu_cc)) == 0) { hc_die(PROG, hc_ccat("no compiler at ", _mu_cc), 2); }
+    if (hc_which("timeout") == 0) { hc_die(PROG, hc_s("needs coreutils timeout"), 2); }
+    var tmp = hc_getenv_ne("TMPDIR");
+    if (tmp == 0) { tmp = hc_s("/tmp"); }
+    _mu_w = hc_mkdtemp(hc_cstr(tmp), "mutate.");
+    if (_mu_w == 0) { hc_die(PROG, hc_ccat("cannot create a scratch directory in ", tmp), 2); }
+    if (jobs > n) { jobs = n; }
+    var sb = hc_sb();
+    hc_sbc(sb, "mutate: ");
+    hc_sbi(sb, n);
+    hc_sbc(sb, " mutant(s), ");
+    hc_sbi(sb, vec_len(_mu_killers));
+    hc_sbc(sb, " killer(s), ");
+    hc_sbi(sb, jobs);
+    hc_sbc(sb, " at once; compiler ");
+    hc_sba(sb, _mu_cc);
+    hc_sbc(sb, "\n");
+    hc_out(hc_sbend(sb));
+
+    _mu_phase(jobs, 0);
+    _mu_phase(jobs, 1);
+    var killed = 0;
+    var unmeasured = 0;
+    i = 0;
+    while (i < n) {
+        var v = _mu_judge(i);
+        if (v == 1) { killed = killed + 1; }
+        if (v < 0) { unmeasured = unmeasured + 1; }
+        i = i + 1;
+    }
+    if (keep == 1) { _mu_say(hc_s("mutate: scratch kept at "), _mu_w); }
+    else {
+        hc_run(hc_argv("chmod", "-R", "u+rwx", hc_cstr(_mu_w), 0, 0), 0, 0, 0, 0, "/dev/null", 0);
+        hc_rmtree(hc_cstr(_mu_w));
+    }
+    sb = hc_sb();
+    hc_sbc(sb, "mutate: ");
+    if (_mu_red > 0) { hc_sbc(sb, "RED"); } elif (unmeasured > 0) { hc_sbc(sb, "SKIP"); } else { hc_sbc(sb, "GREEN"); }
+    hc_sbc(sb, " - ");
+    hc_sbi(sb, killed);
+    hc_sbc(sb, " of ");
+    hc_sbi(sb, n);
+    hc_sbc(sb, " mutants killed, each by its named row");
+    if (unmeasured > 0) { hc_sbc(sb, "; "); hc_sbi(sb, unmeasured); hc_sbc(sb, " NOT MEASURED"); }
+    hc_sbc(sb, "\n");
+    hc_out(hc_sbend(sb));
+    if (_mu_red > 0) { return 1; }
+    if (unmeasured > 0) { return 77; }
+    return 0;
+}
+
+var r = main();
+sys_exit(r);

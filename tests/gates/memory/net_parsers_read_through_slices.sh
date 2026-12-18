@@ -26,6 +26,10 @@
 #
 # RED before 6.7.18: the static rows name every raw load, and with the same check removed the
 # parent's raw loads read on past the message (the probe exits 0 with whatever the heap held).
+#
+# MUTATION, re-run by tests/gates/toolchain/lib_mutants_killed.sh: the line below (an S row), and the nine
+# bounds of tests/data/mutants/net_parsers.txt (the M rows' controls).
+# mutant: raw_read lib/net.cyr _net_dns_skip "var b = s[off];" => "var b = load8(r + off);" -> "S lib/net.cyr: _net_dns_skip still reads raw"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=net_parsers_read_through_slices
@@ -56,8 +60,17 @@ no_raw() {
 # caught LABEL FILE OLD NEW PROBE WANT — in a copy of lib/ replace the one line equal to OLD (after
 # its indentation) with NEW, build PROBE (a file under $T) against the real lib/ and the copy: the
 # real one must exit 0 printing WANT, the copy exit 134 with `slice bounds violation`.
+# The control runs FIRST: with one of these checks gone from the tree itself, its row is the one that
+# names the parser's wrong answer — the OLD-line premise said only "update the gate", and returned
+# before any parser ran (tests/data/mutants/net_parsers.txt holds each such mutant). CHANGELOG [6.7.22]
 caught() {
     _lbl=$1; _file=$2; _old=$3; _new=$4; _probe=$5; _want=$6
+    rc=0; ( cd "$ROOT" && "$CC" < "$T/$_probe" > "$T/real" 2> "$T/real.err" ) || rc=$?
+    if [ "$rc" != 0 ] || [ ! -s "$T/real" ]; then _fail "M $_lbl: the probe did not build against lib/ (rc $rc)"; return; fi
+    chmod +x "$T/real"
+    rc=0; _out=$("$T/real" 2>&1) || rc=$?
+    if [ "$rc" = 0 ] && [ "$_out" = "$_want" ]; then _ok "M $_lbl: control — the real parser answers '$_want'"
+    else _fail "M $_lbl: control — the real parser exited $rc printing '$_out' (want 0, '$_want')"; fi
     _n=$(grep -cxF "    $_old" "$ROOT/$_file"; true)
     _n2=$(grep -cxF "        $_old" "$ROOT/$_file"; true)
     _n3=$(grep -cxF "            $_old" "$ROOT/$_file"; true)
@@ -65,12 +78,6 @@ caught() {
     rm -rf "$T/mut" && mkdir -p "$T/mut" && cp -R "$ROOT/lib" "$T/mut/lib"
     awk -v o="$_old" -v n="$_new" '{ s = $0; sub(/^ +/, "", s); if (s == o) { ind = substr($0, 1, length($0) - length(s)); print ind n } else print }' \
         "$ROOT/$_file" > "$T/mut/$_file"
-    rc=0; ( cd "$ROOT" && "$CC" < "$T/$_probe" > "$T/real" 2> "$T/real.err" ) || rc=$?
-    if [ "$rc" != 0 ] || [ ! -s "$T/real" ]; then _fail "M $_lbl: the probe did not build against lib/ (rc $rc)"; return; fi
-    chmod +x "$T/real"
-    rc=0; _out=$("$T/real" 2>&1) || rc=$?
-    if [ "$rc" = 0 ] && [ "$_out" = "$_want" ]; then _ok "M $_lbl: control — the real parser answers '$_want'"
-    else _fail "M $_lbl: control — the real parser exited $rc printing '$_out' (want 0, '$_want')"; fi
     rc=0; ( cd "$T/mut" && "$CC" < "$T/$_probe" > "$T/mutb" 2> "$T/mut.err" ) || rc=$?
     if [ "$rc" != 0 ] || [ ! -s "$T/mutb" ]; then _fail "M $_lbl: the probe did not build against the mutated copy (rc $rc)"; return; fi
     chmod +x "$T/mutb"
