@@ -1960,6 +1960,55 @@ fn _net_dns_answer(r, n, q, qlen): i64 {
     return 0 - 1;
 }
 
+# One datagram from the non-blocking socket `fd` into r[0, 512): its length, or -errno.
+fn _net_dns_recv(fd, r): i64 {
+    var n = _net_os_recv(fd, r, 512);
+    #ifdef CYRIUS_TARGET_WIN
+    # A datagram longer than the buffer: Windows fills the buffer and answers WSAEMSGSIZE, where
+    # POSIX cuts it and answers 512. A stray one must not end the wait on either.
+    if (n == 0 - _NET_EMSGSIZE) { return 512; }
+    #endif
+    return n;
+}
+
+# Send the query q[0, qlen) on `fd` — a non-blocking datagram socket connected to the nameserver —
+# and wait for its reply: the first A address, or a negative number. Two sends at most, each waited
+# on for 2 s from its send; with a bound `ms` >= 0 both are over by `ms`, and the first gives way at
+# half of it, so that a lost query is asked again however short the bound.
+# ⛔ The clock ends a wait, never a datagram: each read used to wait its own 2 s, so a stray datagram
+# every 1.9 s held a lookup for 30 s, and an EMPTY datagram or a signal handler ended the try.
+# Eight strays still end one (each is a guess at the transaction id). CHANGELOG [6.7.22]
+fn _net_dns_exchange(fd, q, qlen, ms): i64 {
+    var r[512];
+    var t0 = clock_now_ns();
+    var found = 0 - 2;
+    var tries = 0;
+    while (found == 0 - 2 && tries < 2) {
+        if (sock_send_all(fd, q, qlen) != qlen) { return 0 - 1; }
+        var until = clock_now_ns() + 2000000000;
+        if (ms >= 0) {
+            var cut = t0 + ms * 1000000;
+            if (tries == 0) { cut = t0 + ms * 500000; }
+            if (cut < until) { until = cut; }
+        }
+        var reads = 0;
+        while (found == 0 - 2 && reads < 8) {
+            var left = until - clock_now_ns();
+            if (left <= 0) { break; }
+            if (_net_wait_ms(fd, 0, (left + 999999) / 1000000) != 1) { break; }
+            var n = _net_dns_recv(fd, &r);
+            if (n >= 0) {
+                found = _net_dns_answer(&r, n, q, qlen);
+                reads += 1;
+            } elif (n != 0 - 4 && n != 0 - 11 && n != 0 - 35) {
+                break;      # not EINTR, nor EAGAIN (Linux 11, Darwin 35): the port is closed, the net down
+            }
+        }
+        tries += 1;
+    }
+    return found;
+}
+
 # Resolve `host` by ONE DNS A query over UDP to the nameserver `ns` (packed, network byte
 # order) at `port`. Returns the first A address of the reply, or -1: a name DNS cannot carry,
 # no entropy for the query id, no socket, NXDOMAIN / no A record, or no reply (two sends, 2 s
@@ -1967,8 +2016,18 @@ fn _net_dns_answer(r, n, q, qlen): i64 {
 # connected so only `ns` is heard.
 # No heap: the query and reply buffers are on the stack (512 B — no EDNS is offered).
 fn net_dns_query_ipv4(host, ns, port): i64 {
+    return net_dns_query_ipv4_ms(host, ns, port, 0 - 1);
+}
+
+# net_dns_query_ipv4 that is over within `ms` milliseconds, its two sends and every datagram that is
+# not the reply included: -1 when the time passes first. `ms` only shortens the wait — the two
+# sends' 2 s each stay the most it takes. 0: -1 with nothing sent; < 0 (or above 10^12): no bound
+# of its own, as net_dns_query_ipv4. CHANGELOG [6.7.22]
+fn net_dns_query_ipv4_ms(host, ns, port, ms): i64 {
+    var lim = ms;
+    if (lim > _NET_WAIT_MS_MAX) { lim = 0 - 1; }
+    if (lim == 0) { return 0 - 1; }
     var q[512];
-    var r[512];
     var id = _net_dns_id();
     if (id < 0) { return 0 - 1; }
     var qlen = _net_dns_build(&q, id, host);
@@ -1977,20 +2036,8 @@ fn net_dns_query_ipv4(host, ns, port): i64 {
     if (is_err_result(ft) == 1) { return 0 - 1; }
     var ct, cv = sock_connect(fd, ns, port);
     if (is_err_result(ct) == 1) { sock_close(fd); return 0 - 1; }
-    sock_set_recv_timeout(fd, 2, 0);
-    var found = 0 - 2;
-    var tries = 0;
-    while (found == 0 - 2 && tries < 2) {
-        if (sock_send_all(fd, &q, qlen) != qlen) { found = 0 - 1; }
-        var reads = 0;
-        while (found == 0 - 2 && reads < 8) {
-            var rt, rn = sock_recv(fd, &r, 512);
-            if (is_err_result(rt) == 1) { reads = 8; }
-            elif (rn <= 0) { reads = 8; }
-            else { found = _net_dns_answer(&r, rn, &q, qlen); reads += 1; }
-        }
-        tries += 1;
-    }
+    var found = 0 - 1;
+    if (sock_set_nonblocking(fd) >= 0) { found = _net_dns_exchange(fd, &q, qlen, lim); }
     sock_close(fd);
     if (found < 0) { return 0 - 1; }
     return found;
@@ -2003,25 +2050,86 @@ fn net_dns_query_ipv4(host, ns, port): i64 {
 # has no BSD UDP socket, so there only the first three steps can succeed. On Windows the last
 # two steps are the system resolver instead (see _net_resolve_win).
 fn net_resolve_ipv4(host): i64 {
+    return net_resolve_ipv4_ms(host, 0 - 1);
+}
+
+# net_resolve_ipv4 that is over within `ms` milliseconds: -1 when the time passes first, as for a
+# name that does not resolve (the caller holds the clock). < 0: no bound of its own, as
+# net_resolve_ipv4. The steps that ask no server — a literal, `localhost`, the hosts file — answer
+# whatever `ms` is, 0 included. On Windows the lookup is the system resolver's, cancelled when the
+# time passes (_net_resolve_win_ms); a Windows before 8 has no lookup that can be cancelled, and
+# answers -1 rather than run past `ms`. CHANGELOG [6.7.22]
+fn net_resolve_ipv4_ms(host, ms): i64 {
     if (host == 0) { return 0 - 1; }
     if (load8(host) == 0) { return 0 - 1; }
     var lit = net_parse_ipv4(host);
     if (lit != 0 - 1) { return lit; }
     if (net_is_localhost(host)) { return INADDR_LOOPBACK(); }
     #ifdef CYRIUS_TARGET_WIN
-    var w = _net_resolve_win(host);
-    return w;
+    if (ms < 0) { return _net_resolve_win(host); }
+    return _net_resolve_win_ms(host, ms);
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    var h = net_hosts_ipv4("/etc/hosts", host);
-    if (h != 0 - 1) { return h; }
-    var ns = net_nameserver_ipv4("/etc/resolv.conf");
-    if (ns == 0 - 1) { ns = INADDR_LOOPBACK(); }
-    return net_dns_query_ipv4(host, ns, 53);
+    return _net_resolve_files(host, "/etc/hosts", "/etc/resolv.conf", 53, ms);
     #endif
 }
 
+#ifndef CYRIUS_TARGET_WIN
+# The steps after the literal and localhost, over the hosts(5) file `hosts` and the resolv.conf(5)
+# file `conf`, the nameserver at `port`. One clock: what the files took comes off the query's `ms`.
+fn _net_resolve_files(host, hosts, conf, port, ms): i64 {
+    var t0 = clock_now_ns();
+    var h = net_hosts_ipv4(hosts, host);
+    if (h != 0 - 1) { return h; }
+    var ns = net_nameserver_ipv4(conf);
+    if (ns == 0 - 1) { ns = INADDR_LOOPBACK(); }
+    var left = ms;
+    if (ms > 0) {
+        left = ms - (clock_now_ns() - t0) / 1000000;
+        if (left < 0) { left = 0; }
+    }
+    return net_dns_query_ipv4_ms(host, ns, port, left);
+}
+#endif
+
 #ifdef CYRIUS_TARGET_WIN
+# Whether the system resolver may be asked for `host` (Winsock is started on the way). Refused: a
+# name with a byte that is not printable ASCII (getaddrinfo reads an ANSI code-page string, and
+# IDNs need punycode first), and a name Windows would parse as an ADDRESS although net_parse_ipv4
+# refused it ("010.0.0.1", "127.1", "0x7f000001") — the strict-literal rule must not be undone one
+# layer down. Measured: wine's getaddrinfo (glibc) reads all three as addresses; Windows' own
+# refused them on cass, so there this is defence. CHANGELOG [6.6.11]
+fn _net_win_lookup_ok(host): bool {
+    var n = strlen(host);
+    if (n == 0 || n > 254) { return false; }
+    var i = 0;
+    while (i < n) {
+        var c = load8(host + i);
+        if (c <= 32 || c >= 127) { return false; }
+        i += 1;
+    }
+    if (_net_wsa_init() != 0) { return false; }
+    var hints[48];                                  # ADDRINFOA
+    memset(&hints, 0, 48);
+    store32(&hints, 4);                             # ai_flags = AI_NUMERICHOST
+    store32(&hints + 4, AF_INET);                   # ai_family
+    var res[8];
+    store64(&res, 0);
+    if (_net_wsa_rc(syscall(0xF02B, host, 0, &hints, &res)) != 0) { return true; }
+    syscall(0xF02C, load64(&res));                  # freeaddrinfo
+    return false;                                   # a numeric form the strict parser refused
+}
+
+# The first IPv4 address in the ADDRINFOA / ADDRINFOEXW list at `ai`, or -1. Both hold ai_family @4
+# and ai_addr @32 on Win64 (sin_addr is at +4 there); `next` is ai_next's offset, 40 or 64.
+fn _net_win_first_ipv4(ai, next): i64 {
+    while (ai != 0) {
+        if (load32(ai + 4) == AF_INET && load64(ai + 32) != 0) { return load32(load64(ai + 32) + 4); }
+        ai = load64(ai + next);
+    }
+    return 0 - 1;
+}
+
 # net_resolve_ipv4's Windows steps: getaddrinfo, the SYSTEM resolver — the real hosts file
 # (%SystemRoot%\System32\drivers\etc\hosts) and the adapters' DNS servers. Returns the first
 # IPv4 address, or -1.
@@ -2030,42 +2138,71 @@ fn net_resolve_ipv4(host): i64 {
 # any authenticated user may create folders at the root of the system drive, so the POSIX steps
 # let an unprivileged local user redirect every other user's lookups; and port 53 is not
 # privileged there, so the fallback nameserver is whoever binds it first. CHANGELOG [6.6.11]
-# Refused before any lookup: a name with a byte that is not printable ASCII (getaddrinfo reads
-# an ANSI code-page string, and IDNs need punycode first), and a name Windows would parse as an
-# ADDRESS although net_parse_ipv4 refused it ("010.0.0.1", "127.1", "0x7f000001") — the
-# strict-literal rule must not be undone one layer down. Measured: wine's getaddrinfo (glibc)
-# reads all three as addresses; Windows' own refused them on cass, so there this is defence.
 fn _net_resolve_win(host): i64 {
-    var n = strlen(host);
-    if (n == 0 || n > 254) { return 0 - 1; }
-    var i = 0;
-    while (i < n) {
-        var c = load8(host + i);
-        if (c <= 32 || c >= 127) { return 0 - 1; }
-        i += 1;
-    }
-    if (_net_wsa_init() != 0) { return 0 - 1; }
+    if (!_net_win_lookup_ok(host)) { return 0 - 1; }
     var hints[48];                                  # ADDRINFOA
     memset(&hints, 0, 48);
-    store32(&hints, 4);                             # ai_flags = AI_NUMERICHOST
     store32(&hints + 4, AF_INET);                   # ai_family
     var res[8];
     store64(&res, 0);
-    if (_net_wsa_rc(syscall(0xF02B, host, 0, &hints, &res)) == 0) {
-        syscall(0xF02C, load64(&res));              # freeaddrinfo
-        return 0 - 1;                               # a numeric form the strict parser refused
-    }
-    store32(&hints, 0);
-    store64(&res, 0);
     if (_net_wsa_rc(syscall(0xF02B, host, 0, &hints, &res)) != 0) { return 0 - 1; }
-    var addr = 0 - 1;
-    var ai = load64(&res);
-    while (ai != 0 && addr == 0 - 1) {
-        # ADDRINFOA on Win64: ai_family @4, ai_addr @32, ai_next @40; sin_addr is at +4.
-        if (load32(ai + 4) == AF_INET && load64(ai + 32) != 0) { addr = load32(load64(ai + 32) + 4); }
-        ai = load64(ai + 40);
-    }
+    var addr = _net_win_first_ipv4(load64(&res), 40);
     syscall(0xF02C, load64(&res));                  # freeaddrinfo
+    return addr;
+}
+
+# _net_resolve_win over within `ms` (>= 0) milliseconds: the same resolver through GetAddrInfoExW,
+# started OVERLAPPED, waited on for `ms` and cancelled when they pass.
+# ⛔ NEVER its `timeout` argument: Windows answers WSAEINVAL to one without an OVERLAPPED — even for
+# localhost — and ignores it beside one, while wine honours it (measured on cass). And NEVER return
+# before the event is set: the OVERLAPPED and the result pointer are in THIS frame, and a lookup
+# still running writes to them — the wait after the cancel is not optional.
+# The entry points are found at run time (Windows 8 and later have them; _net_wsa_sendto_fn's way),
+# and a missing one is -1, never a lookup without a bound. CHANGELOG [6.7.22]
+fn _net_resolve_win_ms(host, ms): i64 {
+    if (!_net_win_lookup_ok(host)) { return 0 - 1; }
+    var ws = syscall(0xF013, "ws2_32.dll");                              # GetModuleHandleA
+    var kr = syscall(0xF013, "kernel32.dll");
+    if (ws == 0 || kr == 0) { return 0 - 1; }
+    var f_start = syscall(0xF014, ws, "GetAddrInfoExW");                 # GetProcAddress
+    var f_cancel = syscall(0xF014, ws, "GetAddrInfoExCancel");
+    var f_result = syscall(0xF014, ws, "GetAddrInfoExOverlappedResult");
+    var f_free = syscall(0xF014, ws, "FreeAddrInfoExW");
+    var f_event = syscall(0xF014, kr, "CreateEventW");
+    if (f_start == 0 || f_cancel == 0 || f_result == 0 || f_free == 0 || f_event == 0) { return 0 - 1; }
+    var wide[512];                                  # at most 254 ASCII bytes, as UTF-16, and a NUL
+    var i = 0;
+    while (load8(host + i) != 0) {
+        store16(&wide + i * 2, load8(host + i));
+        i += 1;
+    }
+    store16(&wide + i * 2, 0);
+    var hints[72];                                  # ADDRINFOEXW
+    memset(&hints, 0, 72);
+    store32(&hints + 4, AF_INET);                   # ai_family
+    var ov[32];                                     # OVERLAPPED: hEvent @24
+    memset(&ov, 0, 32);
+    var res[8];
+    var lookup[8];
+    store64(&res, 0);
+    store64(&lookup, 0);
+    var ev = callptr(f_event, 0, 1, 0, 0);          # manual-reset, not signalled
+    if (ev == 0) { return 0 - 1; }
+    store64(&ov + 24, ev);
+    var rc = callptr(f_start, &wide, 0, 0, 0, &hints, &res, 0, &ov, 0, &lookup) & 0xFFFFFFFF;
+    if (rc == 997) {                                # WSA_IO_PENDING
+        var dw = ms;
+        if (dw > 0x7FFFFFFF) { dw = 0x7FFFFFFF; }   # 24 days: the resolver gives up long before
+        if ((syscall(61441, ev, dw) & 0xFFFFFFFF) != 0) {       # WaitForSingleObject
+            callptr(f_cancel, &lookup);
+            syscall(61441, ev, 0xFFFFFFFF);         # the cancelled lookup's own end
+        }
+        rc = callptr(f_result, &ov) & 0xFFFFFFFF;
+    }
+    var addr = 0 - 1;
+    if (rc == 0) { addr = _net_win_first_ipv4(load64(&res), 64); }
+    if (load64(&res) != 0) { callptr(f_free, load64(&res)); }
+    syscall(3, ev);                                 # CloseHandle
     return addr;
 }
 #endif

@@ -2784,6 +2784,7 @@ net::net_connect_nb6/4
 net::net_connect_nb6_scoped/5
 net::net_connect_sa_nb/4
 net::net_dns_query_ipv4/3
+net::net_dns_query_ipv4_ms/4
 net::net_drop_multicast/3
 net::net_hosts_ipv4/2
 net::net_hosts_ipv6/4
@@ -2795,6 +2796,7 @@ net::net_nameserver_ipv6/3
 net::net_parse_ipv4/1
 net::net_parse_ipv6/2
 net::net_resolve_ipv4/1
+net::net_resolve_ipv4_ms/2
 net::net_set_multicast_if/2
 net::net_set_multicast_loop/2
 net::net_set_multicast_ttl/2

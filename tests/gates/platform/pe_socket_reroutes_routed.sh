@@ -109,6 +109,7 @@ fn main(): i64 {
     sock_sendto6_scoped(ud, "x", 1, &bv, 9, 1);
     net_if_index("eth0");
     net_resolve_ipv4("example.invalid");
+    net_resolve_ipv4_ms("example.invalid", 10);
     net_dns_query_ipv4("example.invalid", INADDR_LOOPBACK(), 53);
     http_get("http://127.0.0.1:9/");
     var gt, gv = http_get_r("http://127.0.0.1:9/");

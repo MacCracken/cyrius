@@ -59,6 +59,10 @@ fn _rp_windows_group(): i64 {
     var got = net_resolve_ipv4("cyrprobe-planted.invalid");
     assert_neq(got, planted, "the name planted in the drive-root etc\\hosts does not resolve to it");
     assert_eq(got, 0 - 1, "…it does not resolve at all (.invalid never does, RFC 6761)");
+    # 6.7.22: the lookup with a bound is another Windows call (GetAddrInfoExW); the same rules hold.
+    var gotms = net_resolve_ipv4_ms("cyrprobe-planted.invalid", 10000);
+    assert_neq(gotms, planted, "…nor through net_resolve_ipv4_ms");
+    assert_eq(gotms, 0 - 1, "…which does not resolve it at all either");
     if (made_file == 1) { sys_unlink("/etc/hosts"); }
     if (made_dir == 1) { sys_rmdir("/etc"); }
 
@@ -68,12 +72,16 @@ fn _rp_windows_group(): i64 {
     assert_eq(net_resolve_ipv4("010.0.0.1"), 0 - 1, "a leading-zero part (octal to inet_aton)");
     assert_eq(net_resolve_ipv4("127.1"), 0 - 1, "two-part shorthand");
     assert_eq(net_resolve_ipv4("0x7f000001"), 0 - 1, "a hex address");
+    assert_eq(net_resolve_ipv4_ms("010.0.0.1", 10000), 0 - 1, "a leading-zero part, with a bound");
+    assert_eq(net_resolve_ipv4_ms("127.1", 10000), 0 - 1, "two-part shorthand, with a bound");
+    assert_eq(net_resolve_ipv4_ms("0x7f000001", 10000), 0 - 1, "a hex address, with a bound");
     var nb = alloc(16);
     memcpy(nb, "caf", 3);
     store8(nb + 3, 0xC3);
     store8(nb + 4, 0xA9);
     memcpy(nb + 5, ".invalid", 9);
     assert_eq(net_resolve_ipv4(nb), 0 - 1, "a non-ASCII name is refused (no code-page guessing)");
+    assert_eq(net_resolve_ipv4_ms(nb, 10000), 0 - 1, "a non-ASCII name, with a bound");
 
     test_group("6.6.11 — Windows: the system resolver answers");
     # The machine's own name always resolves locally (no DNS), through the getaddrinfo walk.

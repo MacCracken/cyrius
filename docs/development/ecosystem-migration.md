@@ -794,6 +794,13 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - A caller of the private `_net_is_localhost` / `_net_conf_scan` moves to the public names. Both still answer as before
   until a sandhi release has moved.
 
+**TLS-6 — a name lookup takes a deadline: net_resolve_ipv4_ms, net_dns_query_ipv4_ms**
+- Two new public names in lib/net.cyr, renamed as under TLS-5 when a program has its own. A caller that checked its
+  deadline before `net_resolve_ipv4` passes what is left of it instead; on Windows that bounds the system resolver too.
+- Changes what it computes: `net_dns_query_ipv4`, and `net_resolve_ipv4` over it on Linux and macOS, keeps listening for
+  its 2 s after an empty datagram or a signal handler, where either ended that send's wait, and gives up after the two
+  sends' 4 s when stray datagrams keep coming (each read waited 2 s of its own, so up to 30 s).
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
