@@ -572,9 +572,10 @@ fn _fl_poison_fill(p, n): i64 {
 # The top byte stays 0, as in every plain block's word. fl_alloc's pop checks the block against the
 # recorded fill and restores the class. The check byte is there because the word is itself within
 # reach of a write after the free (it is the eight bytes below a plain block's pointer): without it
-# a changed class, offset or request was silent, and a zeroed fill read as "not filled". ⛔ A marked word is past 8, so it must be decoded BEFORE
-# any `cls > 8` test reads it as a large block's total: the first block of an arena chunk is
-# page-aligned and would be unmapped. CHANGELOG [6.7.22]
+# a changed class, offset or request was silent, and a zeroed fill read as "not filled".
+# ⛔ A marked word is past 8, so it must be decoded BEFORE any `cls > 8` test reads it as a large
+# block's total: the first block of an arena chunk is page-aligned and would be unmapped.
+# CHANGELOG [6.7.22]
 const _FL_ST_QUAR = 0x51;
 
 # The class word of a class block freed as `blk + off`, its capacity filled with `fill`.

@@ -10,9 +10,10 @@
 # byte position that can be written, in every class; fl_calloc's and realloc_via's pops; what must
 # stay silent — a clean cycle, a block freed with poison off, a fill byte changed in between, mode
 # off at the pop; a smashed class word, also one left as 0 or negative, and any one byte of it; a
-# plain block whose byte below the pointer was smashed, at the start of a chunk; a block freed twice, plain or poisoned, the first block of an arena chunk included (its header is
-# page-aligned, so a marked word read as a large block's total would unmap the chunk) and under a
-# fill whose low digit is 3 (the fill then decodes as an fl block's meta word). The exit-86 half is
+# plain block whose byte below the pointer was smashed, at the start of a chunk; a block freed
+# twice, plain or poisoned, the first block of an arena chunk included (its header is page-aligned,
+# so a marked word read as a large block's total would unmap the chunk) and under a fill whose low
+# digit is 3 (the fill then decodes as an fl block's meta word). The exit-86 half is
 # tests/gates/memory/poison_mode_observable.sh, with the mutants.
 #
 # cx: a named SKIP (cxvm cannot map guest memory, so fl_alloc answers 0).
