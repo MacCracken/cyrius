@@ -1,4 +1,14 @@
 # Bench: freelist allocator
+#
+# 6.7.22 — every row checks its answer and the bench exits 1 when one is wrong: a refused block, a
+# fl_calloc block that holds a byte its last owner left, a word that does not read back. The three
+# old rows gained those loads and compares (about a nanosecond a row), not another operation.
+#
+# The 64 KB rows time the large-block cycle. Through 6.7.21 each one mapped and unmapped:
+#   alloc_free_64KB          the bare cycle
+#   alloc_touch_free_64KB    one store in each of its 16 pages, so a fresh mapping's page faults count
+#   calloc_64KB              the zeroing a reused block owes (a fresh mapping owed none)
+# CHANGELOG [6.7.22]
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/alloc.cyr"
@@ -8,29 +18,66 @@ include "lib/syscalls.cyr"
 include "lib/freelist.cyr"
 include "lib/bench.cyr"
 
-fn work_alloc_free_64() { var p = fl_alloc(64); fl_free(p); return 0; }
-fn work_alloc_free_1k() { var p = fl_alloc(1024); fl_free(p); return 0; }
-fn work_calloc_64() { var p = fl_calloc(64); fl_free(p); return 0; }
+var _bad = 0;
+
+fn work_alloc_free_64() { var p = fl_alloc(64); if (p == 0) { _bad = 1; } fl_free(p); return 0; }
+fn work_alloc_free_1k() { var p = fl_alloc(1024); if (p == 0) { _bad = 1; } fl_free(p); return 0; }
+
+# Leaves a word behind, so the next call's zeroing has something to clear.
+fn work_calloc_64() {
+    var p = fl_calloc(64);
+    if (load64(p + 56) != 0) { _bad = 1; }
+    store64(p + 56, 0 - 1);
+    fl_free(p);
+    return 0;
+}
+
+fn work_alloc_free_64k() { var p = fl_alloc(65536); if (p == 0) { _bad = 1; } fl_free(p); return 0; }
+
+fn work_alloc_touch_free_64k() {
+    var p = fl_alloc(65536);
+    var i = 0;
+    while (i < 65536) { store64(p + i, i + 1); i = i + 4096; }
+    if (load64(p + 61440) != 61441) { _bad = 1; }
+    fl_free(p);
+    return 0;
+}
+
+fn work_calloc_64k() {
+    var p = fl_calloc(65536);
+    if (load64(p + 65528) != 0) { _bad = 1; }
+    store64(p + 65528, 0 - 1);
+    fl_free(p);
+    return 0;
+}
 
 var N = 10000;
+
+fn _fail(what): i64 {
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, what, strlen(what));
+    sys_write(2, ": wrong result\n", 15);
+    return 1;
+}
+
+fn _row(all, name, fp, n): i64 {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_bad != 0) { return _fail(name); }
+    return 0;
+}
 
 fn main() {
     alloc_init();
     fl_init();
     var all = vec_new();
-
-    var b1 = bench_new("freelist/alloc_free_64");
-    bench_run(b1, &work_alloc_free_64, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("freelist/alloc_free_1KB");
-    bench_run(b2, &work_alloc_free_1k, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("freelist/calloc_64");
-    bench_run(b3, &work_calloc_64, N);
-    vec_push(all, b3);
-
+    if (_row(all, "freelist/alloc_free_64", &work_alloc_free_64, N) != 0) { return 1; }
+    if (_row(all, "freelist/alloc_free_1KB", &work_alloc_free_1k, N) != 0) { return 1; }
+    if (_row(all, "freelist/calloc_64", &work_calloc_64, N) != 0) { return 1; }
+    if (_row(all, "freelist/alloc_free_64KB", &work_alloc_free_64k, N) != 0) { return 1; }
+    if (_row(all, "freelist/alloc_touch_free_64KB", &work_alloc_touch_free_64k, N) != 0) { return 1; }
+    if (_row(all, "freelist/calloc_64KB", &work_calloc_64k, N) != 0) { return 1; }
     bench_report_all(all);
     return 0;
 }

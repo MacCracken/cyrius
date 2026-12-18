@@ -61,7 +61,7 @@ if [ "$nraw" != "2" ]; then
 fi
 # both alloc sites must call the dispatcher.
 grep -q "_fl_mmap(FL_ARENA_SIZE)" "$F" || { echo "FAIL: _fl_arena_alloc doesn't route through _fl_mmap"; exit 1; }
-grep -q "_fl_mmap(total)" "$F" || { echo "FAIL: fl_alloc large path doesn't route through _fl_mmap"; exit 1; }
+grep -q "_fl_mmap(_fl_map_len(total))" "$F" || { echo "FAIL: fl_alloc large path doesn't route through _fl_mmap"; exit 1; }
 
 echo "PASS: freelist_agnos_mmap — Linux round-trip=42; agnos build clean; _fl_mmap dispatches the agnos single-arg mmap ABI"
 exit 0

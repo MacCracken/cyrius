@@ -2214,6 +2214,11 @@ _chk_gate "$ROOT/tests/gates/platform/target_peer_return_types_agree.sh"
 # arena refill under `ulimit -v`, which the crossos .tcyr cannot reach portably.
 _chk_gate "$ROOT/tests/gates/memory/alloc_failure_returns_zero.sh"
 
+# 6.7.22 — a large (> 4096) fl_alloc block freed and allocated again is mapped once: the mmap /
+# munmap of 1,000 cycles counted with qemu-x86_64 -strace (SKIP by name without it), every munmap
+# the mapped length, fl_calloc of a reused block zero. Four mutants, rebuilt each run.
+_chk_gate "$ROOT/tests/gates/memory/freelist_large_block_maps_once.sh"
+
 # 6.6.20 (HEAP-09) — a compiler that cannot map its 246 MiB arena refuses by name instead of
 # dying with SIGSEGV 139 and no message: x86, the aarch64 cross, cx and the PE host stage under
 # `ulimit -v`, x86 under `ulimit -d`, the native aarch64 fork under qemu across a limit sweep.

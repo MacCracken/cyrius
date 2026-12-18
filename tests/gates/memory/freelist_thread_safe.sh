@@ -40,6 +40,8 @@ TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: freelist_thread_safe: mktemp 
 trap 'rm -rf "$TMP"' EXIT
 
 fail() { echo "FAIL: $1"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || fail "freelist_thread_safe: no compiler at $CC"
 
 # ⛔ EVERY PROBE RUN IS TIME-BOUNDED. This gate executes freelist code built from a
 # possibly-broken lib/, and the freelist's failure mode is a SPINLOCK — a defect here
@@ -78,7 +80,7 @@ scan() {
 # match, and under bash -eo pipefail its writer's SIGPIPE fails the pipeline — the
 # `_fl_arena_alloc` check below would read a PRESENT lock call as absent (a false PASS).
 # CHANGELOG [6.7.19]
-for fnname in fl_alloc fl_free fl_init; do
+for fnname in fl_alloc fl_free fl_init _fl_big_take _fl_big_give; do
     scan lib/freelist.cyr "$fnname" > "$TMP/body" || true
     [ -s "$TMP/body" ] || fail "could not locate fn $fnname in lib/freelist.cyr"
     grep -q '_fl_lock_acquire()' "$TMP/body" || fail "fn $fnname does not acquire _fl_lock"
@@ -89,8 +91,13 @@ done
 scan lib/freelist.cyr _fl_arena_alloc > "$TMP/body" || true
 grep -q '_fl_lock_acquire()' "$TMP/body" \
     && fail "_fl_arena_alloc takes the lock itself — fl_alloc already holds it, so this self-deadlocks (the spinlock is not recursive)"
-grep -q 'CALLER MUST HOLD' lib/freelist.cyr \
-    || fail "_fl_arena_alloc's caller-locked contract is undocumented — the next editor will call it unlocked"
+# The large-block cache's eviction (6.7.22) is caller-locked the same way.
+scan lib/freelist.cyr _fl_big_evict > "$TMP/body" || true
+[ -s "$TMP/body" ] || fail "could not locate fn _fl_big_evict in lib/freelist.cyr"
+grep -q '_fl_lock_acquire()' "$TMP/body" \
+    && fail "_fl_big_evict takes the lock itself — _fl_big_give already holds it, so this self-deadlocks"
+[ "$(grep -c 'CALLER MUST HOLD' lib/freelist.cyr || true)" -ge 2 ] \
+    || fail "_fl_arena_alloc's or _fl_big_evict's caller-locked contract is undocumented — the next editor will call it unlocked"
 
 # ── E. every lock call site carries the `_threads_active` gate ───────
 # (Lettered E because it was added last; RUN here, ahead of D, because it is a pure
@@ -112,8 +119,9 @@ sites=$(grep -n '_fl_lock_acquire()\|_fl_lock_release()' lib/freelist.cyr \
         | grep -v ':fn _fl_lock_' | grep -v ':[[:space:]]*#' || true)
 nsites=$(printf '%s\n' "$sites" | grep -c '.' || true)
 ngated=$(printf '%s\n' "$sites" | grep -c 'if (_threads_active != 0) { _fl_lock_' || true)
-# Anti-vacuous floor: fl_init 2, fl_alloc 3 (one acquire, two returns), fl_free 2.
-[ "$nsites" -ge 7 ] || fail "only $nsites _fl_lock_acquire/release call sites in lib/freelist.cyr (expected >= 7: fl_init 2, fl_alloc 3, fl_free 2) — a locked path has disappeared and axis E would pass on a shrinking set"
+# Anti-vacuous floor: fl_init 2, fl_alloc 3 (one acquire, two returns), fl_free 2, _fl_free_poisoned 2,
+# the fork pair 2, fl_class_free_count 2, and the large-block cache's pop 2 and push 2 (6.7.22).
+[ "$nsites" -ge 17 ] || fail "only $nsites _fl_lock_acquire/release call sites in lib/freelist.cyr (expected >= 17: fl_init 2, fl_alloc 3, fl_free 2, _fl_free_poisoned 2, the fork pair 2, fl_class_free_count 2, _fl_big_take 2, _fl_big_give 2) — a locked path has disappeared and axis E would pass on a shrinking set"
 if [ "$nsites" != "$ngated" ]; then
     printf '%s\n' "$sites" | grep -v 'if (_threads_active != 0) { _fl_lock_'
     fail "$((nsites - ngated)) of $nsites lock call sites in lib/freelist.cyr (listed above) are NOT wrapped in \`if (_threads_active != 0)\`. An ungated ACQUIRE beside gated releases takes the lock and never gives it back, so single-threaded fl_alloc spins forever; an ungated RELEASE drops a lock it never took, so mutual exclusion is silently gone once threads exist. Gate every site or none."
@@ -160,6 +168,12 @@ fn _wpop(arg): i64 {
 fn _warena(arg): i64 {
     while (atomic_load(&_bar) == 0) { }
     store64(&_p + arg * 8, fl_alloc(16));
+    return 0;
+}
+
+fn _wbig(arg): i64 {
+    while (atomic_load(&_bar) == 0) { }
+    store64(&_p + arg * 8, fl_alloc(5000));
     return 0;
 }
 
@@ -221,13 +235,25 @@ fn main(): i64 {
         r = r + 1;
     }
     if (bad != 0) { return 1; }
+    # The large-block cache's pop (6.7.22), R2's shape: one kept two-page mapping whose header page
+    # was never touched, so the pop's `load64(blk)` faults between its load and its store.
+    r = 0;
+    while (r < 256) {
+        var big = _fl_mmap(8192);
+        store64(&_fl_big + 2 * 8, big);
+        _fl_big_bytes = 8192;
+        _go(&_wbig);
+        if (_count_of(big + 16) > 1) { bad = bad + 1; }
+        r = r + 1;
+    }
+    if (bad != 0) { return 2; }
     return 0;
 }
 var rc = main();
 syscall(60, rc);
 EOF
 
-"$ROOT/build/cycc" < "$TMP/probe.cyr" > "$TMP/good" 2> "$TMP/good.err" || fail "probe build against the real stdlib"
+"$CC" < "$TMP/probe.cyr" > "$TMP/good" 2> "$TMP/good.err" || fail "probe build against the real stdlib"
 chmod +x "$TMP/good"
 # The probe's exit IS the answer: `gr=0; … || gr=$?`, or bash -eo pipefail ends the gate at the
 # lock-stripped probe (which fails by design) with no verdict. CHANGELOG [6.7.19]
@@ -246,10 +272,22 @@ sed -e 's/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/
 nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 [ "$nstrip" -ge 6 ] || fail "the mutant strip matched only $nstrip lock call sites (expected >= 6) — the sed no longer matches the source, so axis D would pass vacuously"
 cp "$TMP/probe.cyr" "$TMP/mut/probe.cyr"
-( cd "$TMP/mut" && "$ROOT/build/cycc" < probe.cyr > mut.bin 2> mut.err ) || fail "probe build against the stripped stdlib"
+( cd "$TMP/mut" && "$CC" < probe.cyr > mut.bin 2> mut.err ) || fail "probe build against the stripped stdlib"
 chmod +x "$TMP/mut/mut.bin"
 mr=0; run_bounded "$TMP/mut/mut.bin" || mr=$?
 [ "$mr" != "0" ] || fail "the pinned probe PASSED against a freelist with the lock stripped out — the gate cannot see the race it exists to catch (vacuous)"
 
-echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy)"
+# The same for the large-block cache alone (6.7.22): only _fl_big_take / _fl_big_give unlocked. The
+# class and arena rounds stay green there, so exit 2 is the large rounds' own verdict.
+sed -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/' \
+    -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_release(); }/\1# stripped/' \
+    lib/freelist.cyr > "$TMP/mut/lib/freelist.cyr" || exit 2
+nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
+[ "$nstrip" = 4 ] || fail "the large-cache strip matched $nstrip lock call sites (expected 4: _fl_big_take 2, _fl_big_give 2)"
+( cd "$TMP/mut" && "$CC" < probe.cyr > mut2.bin 2> mut2.err ) || fail "probe build against the stdlib with the large cache unlocked"
+chmod +x "$TMP/mut/mut2.bin"
+mr=0; run_bounded "$TMP/mut/mut2.bin" || mr=$?
+[ "$mr" = 2 ] || fail "the pinned probe answered $mr with only the large-block cache unlocked (want 2: one mapping handed to two threads) — the gate cannot see that race"
+
+echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init and the large-block cache locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy and on one with only the large cache stripped)"
 exit 0

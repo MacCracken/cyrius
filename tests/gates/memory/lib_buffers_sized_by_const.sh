@@ -83,6 +83,9 @@
 # MUTATION LEDGER (6.7.21, P2a's normalize step buffers, in the tree, each RED naming its site):
 #   unicode/normalize.cyr the compat step buffer written out as `var step_buf[144];`            -> axis 1
 #   unicode/normalize.cyr `var _UC_CANON_MAX_CPS = 3;`                                          -> axis 2
+# MUTATION LEDGER (6.7.22, the large-block cache, in a scratch copy, each RED naming its site):
+#   freelist.cyr back to `var _fl_big: i64[73];`                                                -> axis 1
+#   freelist.cyr `var _FL_BIG_PAGES = 72;`                                                      -> axis 2
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -137,6 +140,8 @@ need lib/regex.cyr 2 'var splits2?: i64\[_RE_MAX_SPLITS\];' "the {n,m} split tab
 need lib/regex.cyr 2 'if \(sn2? >= _RE_MAX_SPLITS\)' "the {n,m} guards refuse at the size they index"
 need lib/freelist.cyr 1 '^var _fl_heads: i64\[_FL_NCLASSES\];' "one head per size class (was [72] = 72 slots)"
 need lib/freelist.cyr 1 'while \(i < _FL_NCLASSES\)' "the head reset walks the classes it sized"
+need lib/freelist.cyr 1 '^var _fl_big: i64\[_FL_BIG_PAGES \+ 1\];' "the large-block cache: one head per mapping length (6.7.22)"
+need lib/freelist.cyr 1 'var i = _FL_BIG_PAGES;' "its eviction walks the lengths it sized"
 need lib/dynlib.cyr 1 '^var _dynlib_registry: i64\[_DYNLIB_MAX \* 2\];' "the loaded-library registry, 2 words an entry (was [256] = 256 slots)"
 need lib/dynlib.cyr 1 '_dynlib_reg_count >= _DYNLIB_MAX' "the registry refuses at the size it holds"
 need lib/async.cyr 7 '^const _AK_[A-Z]+ = _PROC_KILL_STATE( \+ [0-9]+)?;' "the epoll kill task's ctx words, named from the kill state's size"
@@ -177,7 +182,7 @@ need lib/unicode/normalize.cyr 1 'unicode_compat_decomp\(cp, &step_buf, _UC_COMP
 echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
-           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" \
+           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \

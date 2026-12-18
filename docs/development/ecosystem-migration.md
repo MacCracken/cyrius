@@ -755,6 +755,22 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+#### The stdlib pass P2b — allocator lifetimes (lane alloc, wave 1)
+
+**AL-1 — a freed `fl_alloc` block over 4 KB is kept and reused (a4, agent default 2026-12-18)**
+- **Changes what it computes: a large `fl_alloc` block may hold old bytes.** Past 4096 bytes a block was always a fresh
+  mapping, so it read zero; from 6.7.22 it may be one the program freed, with what it left there, as a block of 4096
+  bytes or less always could. `fl_calloc` still reads zero at every size. Code that relied on it: use `fl_calloc`, or
+  clear the block. `cyrius fuzz --poison` finds it (poison mode fills every new block).
+- **A use after free of a large block no longer faults** outside poison mode while the block is kept. Under
+  `CYRIUS_POISON` / `fl_poison_enable()` every large free still unmaps, so it still does.
+- A second `fl_free` of a large block prints `poison: double free — fl block <addr> (<size> bytes)` and answers 0 while
+  the block is kept; it was a SIGSEGV.
+- Up to 2 MB of freed mappings stay with the process. A block over 256 KB is unmapped at its free, as before.
+- **What can go:** a spare chunk, a size-class list or an arena of your own kept only to avoid the map / unmap cycle.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
