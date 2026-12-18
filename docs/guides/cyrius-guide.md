@@ -3836,6 +3836,10 @@ on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (its k
 `AO_APPEND` yet). cx takes no `#naked`, so such a fn is an ordinary counted one there.
 `cyrius coverage --exec` runs host binaries only, so it never runs cx bytecode.
 
+**The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler.
+In the cyrius checkout, `cyrius run programs/dev/cccov.cyr --jobs 4` (6.7.22) builds the compiler in this
+mode, has it compile the `.tcyr` corpus and itself, and lists the `src/` fns no compile entered.
+
 **Reserved names.** The dump is four fns the compiler appends to the program —
 `__cyrius_cov_cp`, `__cyrius_cov_num`, `__cyrius_cov_w` and `__cyrius_cov_dump`; the `__cyrius_`
 prefix is the compiler's, as for the bounds checker. Under the mode a program's own fn whose name

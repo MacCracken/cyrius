@@ -1,0 +1,465 @@
+# programs/dev/cccov.cyr — compiler coverage: which fns of src/ the compiler itself enters while it
+# compiles the test corpus and itself.
+#
+# WHY. `cyrius coverage --exec` measures the fns a TEST PROGRAM enters, so it never sees the
+# compiler. The compiler is a cyrius program too: built in the execution-coverage mode
+# (CYRIUS_COVERAGE=1) it appends the fns each compile entered to a file. A helper, not a CLI flag: a
+# project has no compiler source to measure.
+#
+# Usage:  cyrius run programs/dev/cccov.cyr [options]
+#   --corpus DIR   compile every .tcyr under DIR (default tests/tcyr of the tree), recursively
+#   --jobs N       compiles run at once (default 1)
+#   --tree DIR     the tree whose src/ is measured (default: the checkout, $CYRIUS_REPO or the one
+#                  around the cwd)
+#   --cc FILE      the compiler (default $CYCC, else <tree>/build/cycc)
+#   --keep         keep the scratch directory and print its path
+#
+# WHAT IT RUNS. <cc> builds src/main.cyr in the mode, once per job (the dump's path is fixed in the
+# image). That compiler then compiles src/main.cyr and each corpus file, with the caller's CYRIUS_*
+# switches removed: the default mode of the x86_64 Linux compiler, nothing else.
+#
+# WHAT IS REQUIRED, else RED and exit 1:
+#   - the instrumented compiler's own compile of src/main.cyr is <cc>, byte for byte. A compiler the
+#     mode changed would be another compiler; a stale build/cycc reads the same, so rebuild it first
+#     (programs/dev/fixpoint.cyr)
+#   - every corpus file compiles, and each compile leaves its record
+#
+# WHAT IT PRINTS. The never-entered fns, `  <file>:<line> <name>` by file, then the figures. The total
+# is read from the instrumented image, whose map lists every fn compiled into it: a file of src/ this
+# compiler does not contain (the aarch64 and cx back ends, the other forks) is not in it. The fns of
+# another mode's directories (OTHER_MODES, below) are in the image, but no default compile can enter
+# them: they are counted apart, neither in the figure nor in the list.
+#
+# ⚠ THE LIST IS NOT A DEAD-CODE LIST. IR=3, DCE, PIE, `object;` / `shared;`, the bounds, poison and
+# coverage modes, the other targets, --strict and most refusals did not run. A fn on it is one no
+# default compile of this corpus needs: a place to look, for a missing test or for dead code.
+#
+# Nothing is written in the tree. Scratch: one directory under $TMPDIR (else /tmp), removed at the
+# end; an interrupted run leaves it. Exit: 0 measured · 1 RED · 2 usage / setup. Linux only. Its gate:
+# tests/gates/toolchain/compiler_coverage_helper.sh. CHANGELOG [6.7.22]
+
+include "programs/dev/helper_common.cyr"
+
+var PROG = "cccov";
+
+# The directories another target or another input language reaches (CYRIUS_TARGET_WIN, CYRIUS_MACHO,
+# a TypeScript source, --target=js), in the order they are printed.
+fn _cc_other_mode(i): i64 {
+    if (i == 0) { return "src/backend/js/"; }
+    if (i == 1) { return "src/backend/macho/"; }
+    if (i == 2) { return "src/backend/pe/"; }
+    if (i == 3) { return "src/frontend/ts/"; }
+    return 0;
+}
+
+var _cc_tree = 0;      # --tree, absolute (a Str)
+var _cc_cc = 0;        # the compiler, absolute
+var _cc_w = 0;         # the scratch directory
+var _cc_files = 0;     # the corpus: cstr paths, sorted
+var _cc_map = 0;       # the image's fns by index: `<file>:<line> <name>`, empty for one not counted
+var _cc_naked = 0;     # ... and 1 for a fn the mode does not instrument
+var _cc_hit = 0;       # one byte per index: entered by some compile this process read
+var _cc_rb = 0;        # the dump buffer, reused: { ptr, cap }
+
+# `<scratch>/<stem><k>`, a cstr.
+fn _cc_at(stem, k): i64 { return hc_cstr(hc_cat(hc_joinc(_cc_w, stem), hc_itoa(k))); }
+
+fn _cc_clean(): i64 { return hc_rmtree(hc_cstr(_cc_w)); }
+
+fn _cc_die(msg, code): i64 {
+    if (_cc_w != 0) { _cc_clean(); }
+    return hc_die(PROG, msg, code);
+}
+
+# The caller's environment without any CYRIUS_ variable: no mode, no overlay, no policy switch. The
+# five modes by name, as every helper that builds the compiler drops them
+# (tests/gates/frontend/bounds_mode_checked.sh E4f reads for it), then whatever else is set.
+fn _cc_env(): i64 {
+    var all = hc_env_list();
+    hc_env_unset(all, "CYRIUS_BOUNDS");
+    hc_env_unset(all, "CYRIUS_POISON");
+    hc_env_unset(all, "CYRIUS_COVERAGE");
+    hc_env_unset(all, "CYRIUS_DCE");
+    hc_env_unset(all, "CYRIUS_PIE");
+    var out = vec_new();
+    var i = 0;
+    while (i < vec_len(all)) {
+        var e = vec_get(all, i);
+        if (hc_pre(hc_s(e), "CYRIUS_") == 0) { vec_push(out, e); }
+        i = i + 1;
+    }
+    return out;
+}
+
+# ── the image and its dumps ──────────────────────────────────────────────────────────────
+
+# Read the fn map out of the instrumented image `pathc`: the dump path and a NUL, then one line per
+# fn index, closed by a NUL (src/frontend/parse/cov.cyr `_cov_map`). 1, or 0 when it holds none.
+fn _cc_read_map(pathc, dumpc): i64 {
+    var img = hc_read(pathc);
+    if (img == 0) { return 0; }
+    var pl = strlen(dumpc);
+    var at = hc_find(img, hc_mk(dumpc, pl + 1), 0);
+    if (at < 0) { return 0; }
+    var end = hc_findb(img, 0, at + pl + 1);
+    if (end < 0) { return 0; }
+    var ls = hc_split(hc_sub(img, at + pl + 1, end), 10);
+    _cc_map = vec_new();
+    _cc_naked = vec_new();
+    var n = vec_len(ls) - 1;            # every line ends in a newline: the last piece is empty
+    var i = 0;
+    while (i < n) {
+        var l = vec_get(ls, i);
+        var nk = 0;
+        if (hc_pre(l, "!") == 1) { nk = 1; l = hc_sub(l, 1, hc_n(l)); }
+        vec_push(_cc_map, l);
+        vec_push(_cc_naked, nk);
+        i = i + 1;
+    }
+    _cc_hit = alloc(n + 1);
+    memset(_cc_hit, 0, n + 1);
+    if (n < 1) { return 0; }
+    return 1;
+}
+
+# Read and remove the record one compile left at `pathc`. Its lines come in the map's order, so the
+# two are walked side by side. 1, or 0 when there is none or a line of it is not in the map.
+fn _cc_read_dump(pathc): i64 {
+    var n = file_read_whole_into(_cc_rb, pathc, 1 << 30);
+    sys_unlink(pathc);
+    if (n < 20) { return 0; }
+    var b = load64(_cc_rb);
+    if (memeq(b, "# cyrius-coverage 1\n", 20) == 0) { return 0; }
+    var fi = 0;
+    var p = 20;
+    while (p < n) {
+        var e = p;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        var s = p;
+        while (s < e && load8(b + s) != 32) { s = s + 1; }
+        s = s + 1;
+        if (s >= e) { return 0; }
+        var l = hc_mk(b + s, e - s);
+        while (fi < vec_len(_cc_map) && hc_eq(vec_get(_cc_map, fi), l) == 0) { fi = fi + 1; }
+        if (fi == vec_len(_cc_map)) { return 0; }
+        if (load8(b + p) != 45) { store8(_cc_hit + fi, 1); }
+        fi = fi + 1;
+        p = e + 1;
+    }
+    return 1;
+}
+
+# ── the workers ──────────────────────────────────────────────────────────────────────────
+
+# The compiler's first error line in `errc`, for a message.
+fn _cc_error(errc, rc): i64 {
+    var es = hc_read(errc);
+    if (es != 0) {
+        var ls = hc_split(es, 10);
+        var i = 0;
+        while (i < vec_len(ls)) {
+            if (hc_pre(vec_get(ls, i), "error") == 1) { return vec_get(ls, i); }
+            i = i + 1;
+        }
+    }
+    return hc_ccat("exit ", hc_itoa(rc));
+}
+
+# Worker `k` of `jobs`: its own instrumented compiler, its share of the corpus. What went wrong, one
+# line each, to `<scratch>/bad<k>`; what it entered, one byte per fn, to `<scratch>/hit<k>`.
+fn _cc_worker(k, jobs): i64 {
+    var env = _cc_env();
+    var tree = hc_cstr(_cc_tree);
+    var dump = _cc_at("dump", k);
+    var icc = _cc_at("icc", k);
+    var errc = _cc_at("err", k);
+    var out = _cc_at("out", k);
+    var bad = hc_sb();
+    if (k > 0) { _cc_build(k); }
+    _cc_rb = alloc(16);
+    store64(_cc_rb, 0);
+    store64(_cc_rb + 8, 0);
+    if (k == 0) {
+        var rc = hc_run(hc_argv(icc, 0, 0, 0, 0, 0), env, tree, "src/main.cyr", out, errc, 0);
+        var mine = hc_read(out);
+        var want = hc_read(hc_cstr(_cc_cc));
+        if (rc != 0 || mine == 0) {
+            hc_sbc(bad, "  RED src/main.cyr does not compile with the instrumented compiler: ");
+            hc_sba(bad, _cc_error(errc, rc));
+            hc_sbc(bad, "\n");
+        } elif (hc_eq(mine, want) == 0) {
+            hc_sbc(bad, "  RED the instrumented compiler's compile of src/main.cyr is not ");
+            hc_sba(bad, _cc_cc);
+            hc_sbc(bad, " (a stale compiler, or the mode changed what it emits)\n");
+        }
+        if (_cc_read_dump(dump) == 0) { hc_sbc(bad, "  RED src/main.cyr: the compile left no coverage record\n"); }
+        sys_unlink(out);
+    }
+    var i = k;
+    while (i < vec_len(_cc_files)) {
+        var f = vec_get(_cc_files, i);
+        var r = hc_run(hc_argv(icc, 0, 0, 0, 0, 0), env, tree, f, "/dev/null", errc, 0);
+        var got = _cc_read_dump(dump);
+        if (r != 0 || got == 0) {
+            hc_sbc(bad, "  RED ");
+            hc_sbc(bad, f);
+            if (r != 0) { hc_sbc(bad, " does not compile: "); hc_sba(bad, _cc_error(errc, r)); }
+            else { hc_sbc(bad, ": the compile left no coverage record"); }
+            hc_sbc(bad, "\n");
+        }
+        i = i + jobs;
+    }
+    if (hc_write_new(_cc_at("hit", k), hc_mk(_cc_hit, vec_len(_cc_map))) != 0) { return 1; }
+    if (hc_write_new(_cc_at("bad", k), hc_sbend(bad)) != 0) { return 1; }
+    return 0;
+}
+
+# Build worker `k`'s instrumented compiler. Ends the program when it does not build.
+fn _cc_build(k): i64 {
+    var env = _cc_env();
+    hc_env_setc(env, "CYRIUS_COVERAGE", "1");
+    hc_env_setc(env, "CYRIUS_COVERAGE_FILE", _cc_at("dump", k));
+    var icc = _cc_at("icc", k);
+    var errc = _cc_at("err", k);
+    var a = hc_argv(hc_cstr(_cc_cc), 0, 0, 0, 0, 0);
+    var rc = hc_run(a, env, hc_cstr(_cc_tree), "src/main.cyr", icc, errc, 0);
+    if (rc != 0) {
+        _cc_die(hc_ccat("src/main.cyr does not build in the coverage mode: ", _cc_error(errc, rc)), 2);
+    }
+    sys_chmod(icc, 0x1C0);
+    return 0;
+}
+
+# Fork the workers, wait for each, and join what they entered. The RED lines they left, printed; how
+# many.
+fn _cc_run(jobs): i64 {
+    var pids = vec_new();
+    var k = 0;
+    while (k < jobs) {
+        var pid = sys_fork();
+        if (pid == 0) { sys_exit(_cc_worker(k, jobs)); }
+        if (pid < 0) { _cc_die(hc_s("fork failed"), 2); }
+        vec_push(pids, pid);
+        k = k + 1;
+    }
+    var lost = 0;
+    k = 0;
+    while (k < jobs) {
+        var st[16];
+        store64(&st, 0);
+        var w = sys_waitpid(vec_get(pids, k), &st, 0);
+        while (w == 0 - 4) { w = sys_waitpid(vec_get(pids, k), &st, 0); }
+        if (w < 0 || load32(&st) != 0) { lost = 1; }
+        k = k + 1;
+    }
+    if (lost == 1) { _cc_die(hc_s("a worker did not finish"), 2); }
+    var red = 0;
+    k = 0;
+    while (k < jobs) {
+        var h = hc_read(_cc_at("hit", k));
+        var b = hc_read(_cc_at("bad", k));
+        if (h == 0 || b == 0) { _cc_die(hc_s("a worker left no result"), 2); }
+        var i = 0;
+        while (i < hc_n(h)) {
+            if (hc_at(h, i) == 1) { store8(_cc_hit + i, 1); }
+            i = i + 1;
+        }
+        hc_out(b);
+        red = red + hc_countc(b, "\n");
+        k = k + 1;
+    }
+    return red;
+}
+
+# ── the report ───────────────────────────────────────────────────────────────────────────
+
+# The index of the OTHER_MODES directory map line `l` is in, or -1.
+fn _cc_mode_of(l): i64 {
+    var i = 0;
+    while (_cc_other_mode(i) != 0) {
+        if (hc_pre(l, _cc_other_mode(i)) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The directory of a map line's file: up to its last `/` before the `:`.
+fn _cc_dir(l): i64 {
+    var c = hc_findb(l, 58, 0);
+    var s = c;
+    while (s > 0 && hc_at(l, s - 1) != 47) { s = s - 1; }
+    return hc_sub(l, 0, s);
+}
+
+# `<label padded> <entered> of <total> (<p.p> %)`, a line.
+fn _cc_row(label, a, n): i64 {
+    var sb = hc_sb();
+    hc_sba(sb, hc_ljust(label, 34));
+    hc_sba(sb, hc_rjust(hc_itoa(a), 6));
+    hc_sbc(sb, " of ");
+    hc_sba(sb, hc_rjust(hc_itoa(n), 5));
+    var t = (a * 1000) / n;
+    hc_sbc(sb, "  (");
+    hc_sbi(sb, t / 10);
+    hc_sbc(sb, ".");
+    hc_sbi(sb, t % 10);
+    hc_sbc(sb, " %)");
+    return hc_outln(hc_sbend(sb));
+}
+
+# The list, then a row per directory, then the total.
+fn _cc_report(): i64 {
+    var dirs = vec_new();               # a Str per directory, then its two counts
+    var ent = vec_new();
+    var tot = vec_new();
+    var missed = vec_new();
+    var other: i64[8];
+    var naked = 0;
+    var lib = 0;
+    var i = 0;
+    while (i < 8) { other[i] = 0; i = i + 1; }
+    i = 0;
+    while (i < vec_len(_cc_map)) {
+        var l = vec_get(_cc_map, i);
+        var hit = load8(_cc_hit + i);
+        var nk = vec_get(_cc_naked, i);
+        i = i + 1;
+        if (hc_n(l) == 0) { continue; }
+        # the entry file is `<source>` to the compiler: here it is src/main.cyr
+        if (hc_pre(l, "<source>:") == 1) { l = hc_ccat("src/main.cyr", hc_sub(l, 8, hc_n(l))); }
+        if (hc_pre(l, "src/") == 0) { lib = lib + 1; continue; }
+        if (nk == 1) { naked = naked + 1; continue; }
+        var m = _cc_mode_of(l);
+        if (m >= 0) { other[m] = other[m] + 1; continue; }
+        var d = _cc_dir(l);
+        var k = 0;
+        while (k < vec_len(dirs) && hc_eq(vec_get(dirs, k), d) == 0) { k = k + 1; }
+        if (k == vec_len(dirs)) { vec_push(dirs, d); vec_push(ent, 0); vec_push(tot, 0); }
+        vec_set(tot, k, vec_get(tot, k) + 1);
+        if (hit == 1) { vec_set(ent, k, vec_get(ent, k) + 1); }
+        else { vec_push(missed, l); }
+    }
+    var a = 0;
+    var n = 0;
+    i = 0;
+    while (i < vec_len(dirs)) { a = a + vec_get(ent, i); n = n + vec_get(tot, i); i = i + 1; }
+    if (n == 0) { _cc_die(hc_s("the image's map names no fn of src/"), 2); }
+    var nm = hc_itoa(vec_len(missed));
+    hc_out(hc_cat3(hc_s("never entered ("), nm, hc_s(") - not a dead-code list: see the header\n")));
+    i = 0;
+    while (i < vec_len(missed)) { hc_outln(hc_ccat("  ", vec_get(missed, i))); i = i + 1; }
+    hc_outc("by directory\n");
+    var names = vec_new();
+    i = 0;
+    while (i < vec_len(dirs)) { vec_push(names, vec_get(dirs, i)); i = i + 1; }
+    hc_sort(names);
+    i = 0;
+    while (i < vec_len(names)) {
+        var q = 0;
+        while (hc_eq(vec_get(dirs, q), vec_get(names, i)) == 0) { q = q + 1; }
+        _cc_row(hc_ccat("  ", vec_get(names, i)), vec_get(ent, q), vec_get(tot, q));
+        i = i + 1;
+    }
+    var sb = hc_sb();
+    hc_sbc(sb, "not in the figure:");
+    i = 0;
+    while (_cc_other_mode(i) != 0) {
+        hc_sbc(sb, " ");
+        hc_sbc(sb, _cc_other_mode(i));
+        hc_sbc(sb, " ");
+        hc_sbi(sb, other[i]);
+        hc_sbc(sb, ",");
+        i = i + 1;
+    }
+    hc_sbc(sb, " #naked ");
+    hc_sbi(sb, naked);
+    hc_sbc(sb, ", lib/ ");
+    hc_sbi(sb, lib);
+    hc_outln(hc_sbend(sb));
+    return _cc_row(hc_s("cccov: src/ fns entered"), a, n);
+}
+
+# ── main ─────────────────────────────────────────────────────────────────────────────────
+
+# Every .tcyr under `dirc` (a path from the tree, or absolute), sorted.
+fn _cc_corpus(dirc): i64 {
+    var abs = hc_cstr(hc_join2(_cc_tree, hc_s(dirc)));
+    if (hc_is_dir(abs) == 0) { _cc_die(hc_ccat("not a directory: ", hc_s(abs)), 2); }
+    var all = vec_new();
+    var failed = vec_new();
+    if (dir_walk_checked(str_from(abs), all, failed) != 0) {
+        _cc_die(hc_ccat("cannot list ", vec_get(failed, 0)), 2);
+    }
+    var v = vec_new();
+    var i = 0;
+    while (i < vec_len(all)) {
+        if (hc_suf(vec_get(all, i), ".tcyr") == 1) { vec_push(v, vec_get(all, i)); }
+        i = i + 1;
+    }
+    if (vec_len(v) == 0) { _cc_die(hc_ccat("no .tcyr under ", hc_s(abs)), 2); }
+    hc_sort(v);
+    _cc_files = vec_new();
+    i = 0;
+    while (i < vec_len(v)) { vec_push(_cc_files, hc_cstr(vec_get(v, i))); i = i + 1; }
+    return 0;
+}
+
+fn main(): i64 {
+    hc_opt("corpus", 1);
+    hc_opt("jobs", 1);
+    hc_opt("tree", 1);
+    hc_opt("cc", 1);
+    hc_opt("keep", 0);
+    hc_parse(PROG, "cccov [--corpus DIR] [--jobs N] [--tree DIR] [--cc FILE] [--keep]", 0);
+    var tree = hc_optv("tree");
+    if (tree == 0) { tree = hc_repo_root_sh(); }
+    if (tree == 0) {
+        _cc_die(hc_s("no cyrius checkout here (run it from the checkout, or give --tree)"), 2);
+    }
+    _cc_tree = hc_dup(hc_normpath(hc_join2(hc_pwd(), tree)));
+    if (hc_is_file(hc_cstr(hc_joinc(_cc_tree, "src/main.cyr"))) == 0) {
+        _cc_die(hc_ccat("no src/main.cyr in ", _cc_tree), 2);
+    }
+    var cc = hc_optv("cc");
+    if (cc == 0) { cc = hc_getenv_ne("CYCC"); }
+    if (cc == 0) { cc = hc_joinc(_cc_tree, "build/cycc"); }
+    _cc_cc = hc_dup(hc_normpath(hc_join2(hc_pwd(), cc)));
+    if (hc_is_exec(hc_cstr(_cc_cc)) == 0) { _cc_die(hc_ccat("no compiler at ", _cc_cc), 2); }
+    var jobs = 1;
+    if (hc_optv("jobs") != 0) {
+        if (hc_pyint(hc_optv("jobs"), &jobs) == 0 || jobs < 1) { _cc_die(hc_s("--jobs takes a number >= 1"), 2); }
+    }
+    var corpus = "tests/tcyr";
+    if (hc_optv("corpus") != 0) { corpus = hc_cstr(hc_dup(hc_optv("corpus"))); }
+    _cc_corpus(corpus);
+    if (jobs > vec_len(_cc_files)) { jobs = vec_len(_cc_files); }
+
+    var tmp = hc_getenv_ne("TMPDIR");
+    if (tmp == 0) { tmp = hc_s("/tmp"); }
+    _cc_w = hc_mkdtemp(hc_cstr(tmp), "cccov.");
+    if (_cc_w == 0) { _cc_die(hc_ccat("cannot create a scratch directory in ", tmp), 2); }
+    _cc_w = hc_dup(hc_normpath(hc_join2(hc_pwd(), _cc_w)));
+    _cc_build(0);
+    if (_cc_read_map(_cc_at("icc", 0), _cc_at("dump", 0)) == 0) {
+        _cc_die(hc_s("the instrumented compiler carries no fn map"), 2);
+    }
+    var red = _cc_run(jobs);
+    if (red == 0) {
+        _cc_report();
+        var sb = hc_sb();
+        hc_sbc(sb, "cccov: GREEN - src/main.cyr and ");
+        hc_sbi(sb, vec_len(_cc_files));
+        hc_sbc(sb, " .tcyr compiled; the instrumented compiler's src/main.cyr is ");
+        hc_sba(sb, _cc_cc);
+        hc_outln(hc_sbend(sb));
+    } else {
+        hc_out(hc_cat3(hc_s("cccov: RED - "), hc_itoa(red), hc_s(" problem(s); nothing was measured\n")));
+    }
+    if (hc_optv("keep") != 0) { hc_outln(hc_ccat("cccov: scratch kept at ", _cc_w)); }
+    else { _cc_clean(); }
+    if (red > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit(r);

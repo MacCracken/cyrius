@@ -3690,6 +3690,11 @@ _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
 # wineserver calls on the prefix it is handed, that prefix's server dir gone and no other's, a no-op without
 # a prefix, an EXIT trap under `bash -eo pipefail`, and a real wineserver stopped (H6: SKIP by name without wine).
 _chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
+# 6.7.22 (test-suite pass E) — programs/dev/cccov.cyr, compiler coverage: the tree's compiler built in the
+# execution-coverage mode compiles a corpus and itself, and the src/ fns it never entered are listed. Over
+# one- and two-file corpora here: its src/main.cyr is $CYCC byte for byte, every listed fn is declared at the
+# line named, a corpus file that does not compile or another compiler is RED, --jobs 2 equals --jobs 1.
+_chk_gate "$ROOT/tests/gates/toolchain/compiler_coverage_helper.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain
