@@ -52,7 +52,8 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 |---|---|
 | 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
 | 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) — 6.7.20 and 6.7.21 ✅ shipped; 6.7.22 next |
-| closeout | **after the review follow-ups** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
+| 6.7.23 | repair release 5: the 14 issues no release held (the user, 2026-12-18), after 6.7.22 |
+| closeout | **after 6.7.23** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
 release runs its lanes in waves, at most two `src/` lanes at a time. Each lane owns its files, and a cross-lane hunk
@@ -90,7 +91,7 @@ Sized from every open issue and the three remaining features (the 6.7.x release-
 
 6.7.19 — repair release 1 after the audit — ✅ shipped: its record (the decisions D1 – D9 and the agent defaults a1 – a13, the eight wave-1 lanes and the refold, the four integration waves, CYRIUS-2026-0051 – 0054, the twelve folds) is CHANGELOG [6.7.19], one line in [completed-phases.md](completed-phases.md); its resolved issues are in [issues/archived/](issues/archived/).
 
-### 6.7.20 – 6.7.22 — repair releases 2 – 4, then the closeout (number open)
+### 6.7.20 – 6.7.23 — repair releases 2 – 5, then the closeout (number open)
 
 The user, 2026-12-11: ".20-.22 will do the same thing, pickup two proposed items and repair 25-30 issues" — each release picks two proposals from [proposals/](proposals/) and repairs 25 – 30 issues from the open queue, fixing what
 its lanes meet and filing at most five finds for a later one (the user, 2026-12-12: "gain ground on the open issues do
@@ -116,6 +117,30 @@ decisions: a struct value refused as a variant payload (D6), `offsetof(T, f)` (D
 argument (D8); and the refold of bayan 1.11.5, sigil 3.14.7, sandhi 1.14.10 and sankoch 2.10.2 (all four tagged 2026-12-15:
 sandhi and sankoch on their 6.7.18 pin, bayan and sigil after this release; 6.7.20's bayan 1.11.4 re-cut at `2cd5a94`). 34 lanes over nine waves; no new issue filed (the cap of five unspent): every later find was repaired in a
 further wave.
+
+**6.7.23** — repair release 5 (the user, 2026-12-18: "lets add 6.7.23 as repair release 5 for the remaining unplaced
+issues, before the closeout"). It takes the 14 issues no release held, and whatever 6.7.22 files (at most five):
+
+- **Floats:** [the f32 decimal parse](issues/2026-11-12-no-f32-decimal-parse.md) ·
+  [f32 returns, f32 constants and f16](issues/2026-11-15-f32-returns-consts-and-f16.md) (its constants need that parse) ·
+  [the undiagnosed f32 mixes](issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) ·
+  [a scalar fma](issues/2026-11-15-no-scalar-fma.md) ·
+  [the fixed-precision float text](issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+- **The derives:** [`#derive(Debug)` and the shortest float digits](issues/2026-11-13-derive-debug-and-shortest-float-digits.md)
+  (its printer shares a bignum with the fixed-precision one) ·
+  [the JSON array and tagged-variant shapes](issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md) ·
+  [the writer-only `Serialize`](issues/2026-12-11-derive-serialize-writer-only.md).
+- **Performance:** [`#inline`'s limits](issues/2026-11-11-inline-refuses-small-numeric-helpers.md) ·
+  [struct values and f64v4 lanes](issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md) ·
+  [the derived accessors' cost](issues/2026-11-16-derived-accessor-costs-more-than-load-store.md).
+- **Stdlib:** [local time](issues/2026-11-03-chrono-has-no-local-time.md) ·
+  [Unicode lowercase, properties and the UTF-8 decoder](issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md).
+- **sigil, in its own repo:** [runtime logging](issues/2026-10-12-sigil-has-no-runtime-logging.md), released and refolded.
+
+Its open has the one decision round: every new spelling (the f32 forms, the fma, the derive attributes), the new float
+warnings, the Unicode data version and sigil's log levels. The one proposal left,
+[data-carrying enum variants](proposals/2026-12-02-data-carrying-enum-variants.md), is not placed in it; its stage 2 is
+the tagged-variant half of the JSON-shapes issue, so that open decides the two together.
 
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two
@@ -206,7 +231,7 @@ checked `dyn`, sigil 3.14.0's cbank retirement, …; sandhi's libssl session-res
 - [No `sock_set_nodelay`, and Windows `sys_setsockopt` is a -38 stub although net.cyr reaches ws2_32 setsockopt — `TCP_NODELAY` is never set on PE (asked by yantra)](issues/archived/2026-10-08-sock-set-nodelay-windows-route.md)
 - [`xflock` has no Windows route (`LockFileEx` not wired) — patra's crash recovery never runs on Windows (asked by patra)](issues/archived/2026-10-08-xflock-windows-lockfileex-not-wired.md)
 - [yantra: nine test files include `src/web.cyr` / `src/mobile.cyr` without `src/security.cyr` (undefined-function warnings)](issues/archived/2026-10-08-yantra-tests-miss-security-include.md)
-- [sigil has no runtime logging: none of its `src/` files calls sakshi](issues/2026-10-12-sigil-has-no-runtime-logging.md) — unplaced (the user, 2026-10-12: "leave it for later")
+- [sigil has no runtime logging: none of its `src/` files calls sakshi](issues/2026-10-12-sigil-has-no-runtime-logging.md) — 6.7.23 (the user, 2026-12-18)
 - **Adoptions 6.7.9 opened** — prepared 2026-10-11 as fold patches pinned to cyrius 6.7.9, refolded in 6.7.10
   (CHANGELOG [6.7.10], with the sakshi and sigil fixes): yukti → `sys_ppoll`; bayan → `f64_parse_n`; yantra → `sock_set_nodelay`.
 - **Constraints on any fold release**: never change the fold API cyrius's own `lib/` calls (sigil's 73 fns, 8 of them

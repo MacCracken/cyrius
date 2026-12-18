@@ -2,6 +2,7 @@
 
 **Status:** 🟡 **OPEN** (feature request) — verified on cyrius 6.7.18 (x86_64), 2026-11-15: no scalar fma in the stdlib
 or in ganita.
+**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
 **Discovered:** 2026-11-15, by pramana's Rust → Cyrius port (M0 step 9e, the FMA-free port of CORE-MATH's erf and erfc;
 `pramana/docs/development/port-parity.md` §6.7).
 **Reporter:** pramana 2.0.0 port (conversion ledger L12; `pramana/docs/development/pramana-port-plan.md` §10).

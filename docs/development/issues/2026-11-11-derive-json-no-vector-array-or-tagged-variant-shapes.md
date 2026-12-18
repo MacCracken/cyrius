@@ -2,6 +2,7 @@
 
 **Status:** 🟡 **OPEN** (feature request) — checked against cyrius 6.7.18's guide ("Derive Serialize on a struct / an
 enum"), 2026-11-11.
+**Placement:** 6.7.23 — the derives (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (the language review, its port plan §1.1). impetus needed
 the same shapes and hand-wrote its codecs (its ADR 0010; its port plan §8, "Derive features for serde-shaped JSON",
 not filed).

@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09 (x86_64 Linux; aarch64 under qemu-user; PE under
 wine 11.23).
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.23 — stdlib: local time and Unicode (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
 **Discovered:** 2026-12-09, bhava's probe P5 (bhava `scripts/probes/p5_stdlib.cyr`, `docs/development/port-parity.md`
 §14.12), which holds `lib/unicode` to bhava's Rust 1.100 reference (`scripts/oracle/text_ref.py`) over every code point.
 **Severity:** Medium. A port of Rust text code cannot use `lib/unicode` for lowercase, `is_alphabetic`,

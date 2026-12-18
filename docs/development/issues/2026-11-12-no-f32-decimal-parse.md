@@ -1,6 +1,7 @@
 # No f32 decimal parse: `f32_from(f64_parse_n(..))` rounds twice, and a reader can't get serde's f32 — open
 
 **Status:** 🟡 **OPEN** (feature request), verified on cyrius 6.7.18 (x86_64), 2026-11-12.
+**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
 **Discovered:** 2026-11-12, by pravash's Rust → Cyrius port (M7 part a: the f32 fields of `SphKernelParams`,
 `GridKernelParams` and `ShallowKernelParams`, which pravash's JSON reads as serde_json does).
 **Reporter:** pravash 2.0.0 port (conversion ledger L15; `pravash/docs/development/pravash-port-plan.md` §8). The

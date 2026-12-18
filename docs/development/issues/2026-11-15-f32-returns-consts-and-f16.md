@@ -1,6 +1,7 @@
 # f32 as a first-class type for GPU-facing code: `fn f(): f32` and `const K: f32` are refused, and there are no f16 helpers
 
 **Status:** 🟡 **OPEN** — feature request, verified on cyrius 6.7.18 (x86_64), 2026-11-15.
+**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
 **Discovered:** 2026-11-15, by soorat's Rust → Cyrius port, probes P1–P3:
 - the probes: `soorat/scripts/probes/math/tests/p2_math.tcyr`, `p1_layout.tcyr`;
 - the write-up: `soorat/docs/development/port-parity.md` §1.1–1.3, conversion ledger L8.

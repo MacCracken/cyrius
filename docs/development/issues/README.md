@@ -307,24 +307,9 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [A distrusted certificate is matched by its whole encoding, so a re-encoded copy is not — open](2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate.md)
 - [`lib/syscalls_x86_64_agnos.cyr` has no `sys_boot_kernel`#116 peer](2026-12-11-agnos-sys-boot-kernel-116-peer.md)
 
-**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (1)
+**6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (14)
 
-- [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
-
-**Open by design — placed arcs, not bugs** (6)
-
-- [A constant `if` condition is tested at run time and its dead arm is emitted (DEAD-10)](2026-10-08-constant-if-arms-not-folded.md)
-- [cyrius's own `lib/` still spells its public constants as `var` — the public-constants-are-`const` migration (asked by the folds' W2 sweeps)](2026-10-08-lib-public-constants-const-migration.md)
-- [`cyrius.cyml` has no named build profiles (`[build.PROFILE]`), and `[build] target` is held — warned, never read](2026-10-08-manifest-build-profiles-and-target-unread.md)
-- [Native TLS capability limits: no RSA client/server keys, leaf-only Certificate, empty certificate_authorities, 8 KiB one-record client Certificate (1.3), no libssl `tls_set_groups`, no X448 / secp521r1](2026-10-08-native-tls-capability-limits.md)
-- [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
-- [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
-
-**Unplaced** (16)
-
-- [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi](2026-10-12-sigil-has-no-runtime-logging.md)
-- [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 - [`lib/chrono.cyr` has no local time (no tzfile, no `TZ`), so kriya's `date`, `ls -l`, `stat` and `touch -t` are UTC-only](2026-11-03-chrono-has-no-local-time.md)
 - [`#derive(Serialize)` can't write serde's array form for a vector struct or its tagged form for a data-carrying variant — open](2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md)
 - [`#inline` refuses the small helpers numeric kernels are made of (more than 2 parameters, a pointer parameter) — open (performance request)](2026-11-11-inline-refuses-small-numeric-helpers.md)
@@ -338,6 +323,24 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`x < 0.5` on an f32, and four other float mixes, compile with no diagnostic and compute on the bits — open](2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
 - [`lib/unicode` has no full lowercase, the properties Rust's text functions read, or a strict UTF-8 decoder — open](2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
 - [`#derive(Serialize)` has no writer-only form — a library's public struct exports zero-filling decoders it may not want — open](2026-12-11-derive-serialize-writer-only.md)
+
+**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (1)
+
+- [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
+
+**Open by design — placed arcs, not bugs** (6)
+
+- [A constant `if` condition is tested at run time and its dead arm is emitted (DEAD-10)](2026-10-08-constant-if-arms-not-folded.md)
+- [cyrius's own `lib/` still spells its public constants as `var` — the public-constants-are-`const` migration (asked by the folds' W2 sweeps)](2026-10-08-lib-public-constants-const-migration.md)
+- [`cyrius.cyml` has no named build profiles (`[build.PROFILE]`), and `[build] target` is held — warned, never read](2026-10-08-manifest-build-profiles-and-target-unread.md)
+- [Native TLS capability limits: no RSA client/server keys, leaf-only Certificate, empty certificate_authorities, 8 KiB one-record client Certificate (1.3), no libssl `tls_set_groups`, no X448 / secp521r1](2026-10-08-native-tls-capability-limits.md)
+- [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
+- [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
+
+**Unplaced** (2)
+
+- [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
+- [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 
 ## Recommended security floor
 
