@@ -40,8 +40,10 @@ fn clock_now_ms(): i64 {
 # Get current epoch seconds (wall clock). v6.2.3: agnos now has a real
 # wall clock via time_unix(#46, RTC-derived) — returns whole Unix seconds
 # (no sub-second), or 0 if the RTC is mid-update/unreadable (callers treat
-# 0 as "unknown", not epoch; sigil's _x509_in_window skips the cert window
-# when now==0). This is what tls_native's cert-validity check binds to.
+# 0 as "unknown", not epoch). ⚠ Never hand that 0 to a certificate check as the
+# time: to sigil's _x509_in_window it means "do not check the dates". Native TLS
+# reads the same sources itself (_tn_now_unix) and fails a verifying handshake
+# TLS_ERR_CLOCK on a 0. CHANGELOG [6.7.22]
 #
 # Linux reads CLOCK_REALTIME_COARSE: the wall time the kernel cached at its last tick (1 - 10 ms ago),
 # so the call never reads the clocksource, which costs about a microsecond on an HPET host. A whole
@@ -262,7 +264,7 @@ fn _chrono_init_mdays(): i64 {
     # ⚠ The reader is safe with a writer-side fence ONLY because it has an address
     # dependency on the published pointer (it loads `_chrono_mdays`, then loads through
     # it), which aarch64 honours. A flag publish with no such dependency needs an acquire
-    # on the reader too — which is why `lib/regex.cyr` is deliberately NOT fenced here.
+    # on the reader too.
     #ifdef CYRIUS_ARCH_AARCH64
     atomic_fence();
     #endif

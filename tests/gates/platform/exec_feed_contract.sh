@@ -47,14 +47,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=$
 # A PRIVATE wine prefix and HOME under $D; the teardown stops THIS prefix's wineserver and removes its
 # server dir, which `wineserver -k` leaves behind (pe_getenv_wide_reroute.sh's).
 WP="$D/wp"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT
+. tests/gates/gate.inc
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 fails=0; skips=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
