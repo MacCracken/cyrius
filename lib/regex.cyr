@@ -335,14 +335,6 @@ fn _re_alloc_class(st: *_ReC): i64 {
     return ci;
 }
 
-# Add the byte (code-point mode: the ASCII character) c to class ci's bitmap.
-fn _re_class_set(st: *_ReC, ci, c): i64 {
-    if (st.base == 0) { return 0; }
-    var off = st.class_base + ci * 32 + (c >> 3);
-    store8(off, load8(off) | (1 << (c & 7)));
-    return 0;
-}
-
 # How many characters a class keeps in its bitmap.
 fn _re_bitmap_top(st: *_ReC): i64 {
     if (st.uni == 1) { return 128; }
@@ -352,10 +344,15 @@ fn _re_bitmap_top(st: *_ReC): i64 {
 # Add lo .. hi (nothing when hi is below lo) to class ci, the last one there is.
 fn _re_class_range(st: *_ReC, ci, lo, hi): i64 {
     var top = _re_bitmap_top(st);
-    while (lo <= hi && lo < top) {
-        _re_class_set(st, ci, lo);
-        lo = lo + 1;
+    if (st.base != 0) {
+        var bits = st.class_base + ci * 32;
+        var c = lo;
+        while (c <= hi && c < top) {
+            store8(bits + (c >> 3), load8(bits + (c >> 3)) | (1 << (c & 7)));
+            c = c + 1;
+        }
     }
+    if (lo < top) { lo = top; }
     if (lo > hi) { return 0; }
     if (st.base != 0) { store64(st.range_base + st.range_n * 8, (lo << 32) | hi); }
     st.range_n = st.range_n + 1;
@@ -441,7 +438,7 @@ fn _re_class_fill(st: *_ReC, ci, kind, neg): i64 {
     var c = 0;
     var top = _re_bitmap_top(st);
     while (c < top) {
-        if (_re_in_shorthand(kind, c) != neg) { _re_class_set(st, ci, c); }
+        if (_re_in_shorthand(kind, c) != neg) { _re_class_range(st, ci, c, c); }
         c = c + 1;
     }
     return 0;
