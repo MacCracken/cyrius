@@ -34,7 +34,7 @@ var _wt_key = 0;
 var _wt_ctx = 0;           # a connected libssl shim the main thread made
 var _wt_fd = 0 - 1;        # a spare socket for the worker's connect / accept attempts
 var _wt_got = 0;           # what each worker call returned: 37 i64 slots in a MAP_SHARED page,
-                           # so the parent reads them even if the child dies part-way
+# so the parent reads them even if the child dies part-way
 var _wt_n = 0;
 
 # The MAP_SHARED page's other slots (i64 index): each row's libssl-call count, and what main saw
