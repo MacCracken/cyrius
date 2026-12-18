@@ -47,6 +47,23 @@ fn _uc_u24(s, off) {
     | (((e & 15) + (e >> 6) * 9) << 4) | ((f & 15) + (f >> 6) * 9);
 }
 
+# The offset of the record for code point cp among the n records of `width` hex chars at `piece`,
+# sorted by their leading u24; -1 when there is none. A step is a shift, a multiply and one
+# decode: the searches that span a table's pieces divide twice a step to find the piece.
+# CHANGELOG [6.7.22]
+fn _uc_find(piece, n, width, cp) {
+    var lo = 0;
+    var hi = n - 1;
+    while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var src = _uc_u24(piece, mid * width);
+        if (cp == src) { return mid * width; }
+        if (cp < src) { hi = mid - 1; }
+        else { lo = mid + 1; }
+    }
+    return 0 - 1;
+}
+
 # ── UTF-8 codec (v5.8.55: lifted here from per-module duplicates) ─────
 #
 # Pre-v5.8.55 each unicode/* module that needed UTF-8 codec helpers

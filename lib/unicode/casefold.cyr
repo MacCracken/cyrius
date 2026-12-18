@@ -91,21 +91,18 @@ fn _uc_fold_piece(idx) {
 fn unicode_to_upper(cp) {
     if (cp < 0) { return cp; }
     if (cp > 1114111) { return cp; }
-    var lo = 0;
-    var hi = _UNICODE_UPPER_RECORD_COUNT - 1;
-    while (lo <= hi) {
-        var mid = (lo + hi) / 2;
-        var p_idx = mid / _UNICODE_UPPER_RECORDS_PER_PIECE;
-        var p_off = (mid - p_idx * _UNICODE_UPPER_RECORDS_PER_PIECE) * 12;
-        var piece = _uc_upper_piece(p_idx);
-        var src = _uc_u24(piece, p_off);
-        if (cp < src) { hi = mid - 1; }
-        else {
-            if (cp > src) { lo = mid + 1; }
-            else { return _uc_u24(piece, p_off + 6); }
-        }
+    # The last piece that starts at or before cp, then one search inside it.
+    var p = 0;
+    while (p + 1 < _UNICODE_UPPER_PIECE_COUNT) {
+        if (cp < _uc_u24(_uc_upper_piece(p + 1), 0)) { break; }
+        p = p + 1;
     }
-    return cp;
+    var n = _UNICODE_UPPER_RECORD_COUNT - p * _UNICODE_UPPER_RECORDS_PER_PIECE;
+    if (n > _UNICODE_UPPER_RECORDS_PER_PIECE) { n = _UNICODE_UPPER_RECORDS_PER_PIECE; }
+    var piece = _uc_upper_piece(p);
+    var off = _uc_find(piece, n, 12, cp);
+    if (off < 0) { return cp; }
+    return _uc_u24(piece, off + 6);
 }
 
 # The simple (1:1) lowercase mapping of code point `cp`, or `cp` unchanged when it has none or is
@@ -113,21 +110,18 @@ fn unicode_to_upper(cp) {
 fn unicode_to_lower(cp) {
     if (cp < 0) { return cp; }
     if (cp > 1114111) { return cp; }
-    var lo = 0;
-    var hi = _UNICODE_LOWER_RECORD_COUNT - 1;
-    while (lo <= hi) {
-        var mid = (lo + hi) / 2;
-        var p_idx = mid / _UNICODE_LOWER_RECORDS_PER_PIECE;
-        var p_off = (mid - p_idx * _UNICODE_LOWER_RECORDS_PER_PIECE) * 12;
-        var piece = _uc_lower_piece(p_idx);
-        var src = _uc_u24(piece, p_off);
-        if (cp < src) { hi = mid - 1; }
-        else {
-            if (cp > src) { lo = mid + 1; }
-            else { return _uc_u24(piece, p_off + 6); }
-        }
+    # The last piece that starts at or before cp, then one search inside it.
+    var p = 0;
+    while (p + 1 < _UNICODE_LOWER_PIECE_COUNT) {
+        if (cp < _uc_u24(_uc_lower_piece(p + 1), 0)) { break; }
+        p = p + 1;
     }
-    return cp;
+    var n = _UNICODE_LOWER_RECORD_COUNT - p * _UNICODE_LOWER_RECORDS_PER_PIECE;
+    if (n > _UNICODE_LOWER_RECORDS_PER_PIECE) { n = _UNICODE_LOWER_RECORDS_PER_PIECE; }
+    var piece = _uc_lower_piece(p);
+    var off = _uc_find(piece, n, 12, cp);
+    if (off < 0) { return cp; }
+    return _uc_u24(piece, off + 6);
 }
 
 # The simple (1:1) titlecase mapping of code point `cp`, or `cp` unchanged when it has none or is
@@ -135,21 +129,18 @@ fn unicode_to_lower(cp) {
 fn unicode_to_title(cp) {
     if (cp < 0) { return cp; }
     if (cp > 1114111) { return cp; }
-    var lo = 0;
-    var hi = _UNICODE_TITLE_RECORD_COUNT - 1;
-    while (lo <= hi) {
-        var mid = (lo + hi) / 2;
-        var p_idx = mid / _UNICODE_TITLE_RECORDS_PER_PIECE;
-        var p_off = (mid - p_idx * _UNICODE_TITLE_RECORDS_PER_PIECE) * 12;
-        var piece = _uc_title_piece(p_idx);
-        var src = _uc_u24(piece, p_off);
-        if (cp < src) { hi = mid - 1; }
-        else {
-            if (cp > src) { lo = mid + 1; }
-            else { return _uc_u24(piece, p_off + 6); }
-        }
+    # The last piece that starts at or before cp, then one search inside it.
+    var p = 0;
+    while (p + 1 < _UNICODE_TITLE_PIECE_COUNT) {
+        if (cp < _uc_u24(_uc_title_piece(p + 1), 0)) { break; }
+        p = p + 1;
     }
-    return cp;
+    var n = _UNICODE_TITLE_RECORD_COUNT - p * _UNICODE_TITLE_RECORDS_PER_PIECE;
+    if (n > _UNICODE_TITLE_RECORDS_PER_PIECE) { n = _UNICODE_TITLE_RECORDS_PER_PIECE; }
+    var piece = _uc_title_piece(p);
+    var off = _uc_find(piece, n, 12, cp);
+    if (off < 0) { return cp; }
+    return _uc_u24(piece, off + 6);
 }
 
 # ────────
