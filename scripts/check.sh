@@ -1798,6 +1798,9 @@ _chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
 # bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
 # (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).
 _chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
+# 6.7.22 (P3) — a short line or field from println / println_int / str_println / fmt_hex0x / fmt_pad / fmt_float is
+# one write with 6.7.21's bytes: the write calls in each helper's body, the crossos row here and on cxvm, 4 mutants.
+_chk_gate "$ROOT/tests/gates/stdlib/print_helpers_one_write.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured
@@ -2240,6 +2243,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/walkers_fail_closed_unreadable_dir.sh"
 # Hardware: tests/tcyr/crossos/fs_dirlist.tcyr's FIFO rows (Linux + macOS hosts).
 _chk_gate "$ROOT/tests/gates/platform/dir_list_fifo_refused.sh"
 
+# 6.7.22 (P3) — dir_walk takes each entry's type from the listing: walking tests/ makes no stat and no
+# readlink (qemu-x86_64 -strace), at most 200 heap bytes a path, and the same list when the filesystem
+# records no type; the crossos row on cxvm (against the 6.7.21 walker's rule); agnos's arm over scripted
+# records; 4 built-in mutants.
+_chk_gate "$ROOT/tests/gates/platform/fs_walk_types_from_listing.sh"
+
 # 6.7.12 — lib/audit_walk.cyr's Linux lister (behind audit_fmt_walk / audit_lint_walk /
 # audit_doc_walk) opens with O_DIRECTORY too: a FIFO or a file handed to a walker is reported as
 # an unlistable directory (ENOTDIR) at once, where O_RDONLY alone blocked the walk for good. x86 +
@@ -2439,6 +2448,11 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_accept_timeout_inherit.sh"
 # 6.6.8 bite 7 — the agnos peers of process.cyr and regression.cyr define every host verb at the
 # same arity (derived from the #ifndef CYRIUS_TARGET_AGNOS regions, not a hand list).
 _chk_gate "$ROOT/tests/gates/platform/agnos_process_peer_parity.sh"
+
+# 6.7.22 — exec_feed (bytes into a child's stdin while its stderr is read): agnos's syscalls against the
+# fake kernel, the .tcyr natively and on cxvm, what the child wrote just before it exited (Linux, agnos,
+# wine), and eight mutants (SIGPIPE, the exit, the deadlock, PATH, the last read on each of the three).
+_chk_gate "$ROOT/tests/gates/platform/exec_feed_contract.sh"
 
 # 6.6.10 bite 13 — lib/regression_agnos.cyr's spawn / capture / deadline verbs run real children
 # (they were constant stubs): pipes on fds 0/1/2 armed through #62, outputs DRAINED by one

@@ -20,7 +20,7 @@
 # getdents64 body compiled for PE and answered -1 for every directory, `.` included. Its rows run
 # on every target (same -1/-2/-3/-4 contract everywhere). An EMPTY path is refused on every
 # target (on Windows "<empty>\*" was the drive root, which dir_list then listed). And on Windows
-# GetLastError (0xF04B) is routed — `_dir_list_into_vec` reads it after FindNextFileW returns 0 to
+# GetLastError (0xF04B) is routed — `_fs_list` reads it after FindNextFileW returns 0 to
 # tell the end (ERROR_NO_MORE_FILES) from a failure part-way, which used to end the listing as if
 # it were complete; the Windows rows check the reroute returns the real last error. CHANGELOG [6.6.12]
 #

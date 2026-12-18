@@ -1,0 +1,278 @@
+# print_one_write.tcyr — a short line or field from the print helpers is ONE write, and the bytes are
+# the ones 6.7.21 printed: println, str_println, println_str, println_int, print_num, fmt_hex0x,
+# fmt_pad, fmt_float.
+#
+# Through 6.7.21 println / println_int / str_println wrote the text and its newline separately
+# (println("") wrote zero bytes first), fmt_hex0x its "0x" separately, fmt_pad one write per space
+# and a padded fmt_float two or three — so a line cost extra syscalls and another process writing to
+# the same output could land inside it. CHANGELOG [6.7.22]
+#
+# HOW A WRITE IS COUNTED. fd 1 is pointed at one end of a SOCK_DGRAM socketpair: each write is one
+# message, so the messages are the writes. The writer is non-blocking — an AF_UNIX datagram queue
+# may hold as few as 10 — so a helper that writes too often fails its row and never hangs.
+# Three targets check the BYTES only, and say so by name:
+#   cx       cxvm serves no socketpair: fd 1 is a file there
+#   Windows, agnos  no socketpair and no dup2: this program runs itself again and reads the child's
+#            stdout
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+
+# The six line lengths of the println family, then one case per helper shape.
+var N_LEN = 6;
+var N_CASES = 41;
+
+fn _len_of(i): i64 {
+    if (i == 0) { return 0; }
+    if (i == 1) { return 1; }
+    if (i == 2) { return 255; }
+    if (i == 3) { return 256; }
+    if (i == 4) { return 257; }
+    return 5000;
+}
+
+# `n` bytes of text (a..z repeating) at `p`, NUL after them.
+fn _text(p, n): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, 97 + i % 26); i = i + 1; }
+    store8(p + n, 0);
+    return n;
+}
+
+fn _fill(p, c, n): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, c); i = i + 1; }
+    return n;
+}
+
+# The cstring `s` at `p`; its length.
+fn _put(p, s): i64 {
+    var n = 0;
+    while (load8(s + n) != 0) { store8(p + n, load8(s + n)); n = n + 1; }
+    return n;
+}
+
+# 2^100, which fmt_float prints in the exponent form.
+fn _two100(): i64 { return 0x4630000000000000; }
+# 3.125
+fn _f3125(): i64 { return 0x4009000000000000; }
+
+# Call case `c`'s helper.
+fn _emit(c): i64 {
+    var t[5008];
+    var n = 0;
+    if (c < N_LEN) { _text(&t, _len_of(c)); return println(&t); }
+    if (c < 2 * N_LEN) { n = _text(&t, _len_of(c - N_LEN)); return str_println(str_new(&t, n)); }
+    if (c < 3 * N_LEN) { n = _text(&t, _len_of(c - 2 * N_LEN)); return println_str(str_new(&t, n)); }
+    if (c == 18) { return println_int(0); }
+    if (c == 19) { return println_int(0 - 7); }
+    if (c == 20) { return println_int(1 << 63); }
+    if (c == 21) { return print_num(1 << 63); }
+    if (c == 22) { return fmt_hex0x(0); }
+    if (c == 23) { return fmt_hex0x(255); }
+    if (c == 24) { return fmt_hex0x(0 - 1); }
+    if (c == 25) { return fmt_pad(0); }
+    if (c == 26) { return fmt_pad(0 - 3); }
+    if (c == 27) { return fmt_pad(1); }
+    if (c == 28) { return fmt_pad(64); }
+    if (c == 29) { return fmt_pad(65); }
+    if (c == 30) { return fmt_pad(500); }
+    if (c == 31) { return fmt_float(_f3125(), 2); }
+    if (c == 32) { return fmt_float(_f3125(), 25); }
+    if (c == 33) { return fmt_float(_f3125(), 254); }
+    if (c == 34) { return fmt_float(_f3125(), 255); }
+    if (c == 35) { return fmt_float(0xC3E0000000000000, 30); }
+    if (c == 36) { return fmt_float(_two100(), 3); }
+    if (c == 37) { return fmt_float(_two100(), 40); }
+    if (c == 38) { return fmt_float(_two100(), 300); }
+    if (c == 39) { return fmt_float(0xFFF0000000000000, 25); }
+    return fmt_float(_f3125(), 0 - 2);
+}
+
+# Case `c`'s bytes as 6.7.21 printed them, at `p`; returns how many.
+fn _want(c, p): i64 {
+    var n = 0;
+    if (c < 3 * N_LEN) {
+        n = _text(p, _len_of(c % N_LEN));
+        store8(p + n, 10);
+        return n + 1;
+    }
+    if (c == 18) { return _put(p, "0\n"); }
+    if (c == 19) { return _put(p, "-7\n"); }
+    if (c == 20) { return _put(p, "-9223372036854775808\n"); }
+    if (c == 21) { return _put(p, "-9223372036854775808"); }
+    if (c == 22) { return _put(p, "0x0"); }
+    if (c == 23) { return _put(p, "0xff"); }
+    if (c == 24) { return _put(p, "0xffffffffffffffff"); }
+    if (c == 25 || c == 26) { return 0; }
+    if (c == 27) { return _fill(p, 32, 1); }
+    if (c == 28) { return _fill(p, 32, 64); }
+    if (c == 29) { return _fill(p, 32, 65); }
+    if (c == 30) { return _fill(p, 32, 500); }
+    if (c == 31) { return _put(p, "3.12"); }
+    if (c == 32) { n = _put(p, "3.125"); return n + _fill(p + n, 48, 22); }
+    if (c == 33) { n = _put(p, "3.125"); return n + _fill(p + n, 48, 251); }
+    if (c == 34) { n = _put(p, "3.125"); return n + _fill(p + n, 48, 252); }
+    if (c == 35) { n = _put(p, "-9223372036854775808."); return n + _fill(p + n, 48, 30); }
+    if (c == 36) { return _put(p, "1.268e+30"); }
+    if (c == 37) { n = _put(p, W_2P100); n = n + _fill(p + n, 48, 22); return n + _put(p + n, "e+30"); }
+    if (c == 38) { n = _put(p, W_2P100); n = n + _fill(p + n, 48, 282); return n + _put(p + n, "e+30"); }
+    if (c == 39) { return _put(p, "-inf"); }
+    return _put(p, W_NEGDEC);
+}
+
+# How many writes case `c` makes.
+fn _writes(c): i64 {
+    if (c < 3 * N_LEN) { if (_len_of(c % N_LEN) > 255) { return 2; } return 1; }
+    if (c == 25 || c == 26) { return 0; }
+    if (c == 29) { return 2; }
+    if (c == 30) { return 8; }
+    if (c == 34) { return 5; }                  # 257 bytes: the head, then 237 zeros 64 to a write
+    if (c == 38) { return 7; }                  # head, 282 zeros in 5, exponent
+    return 1;
+}
+
+# 2^100 at 18 decimals without its exponent, and 3.125 at -2 decimals, as 6.7.21 printed them.
+var W_2P100 = "1.267650600228229401";
+var W_NEGDEC = "3.0";
+
+fn _label(c): i64 {
+    if (c < N_LEN) { return "println"; }
+    if (c < 2 * N_LEN) { return "str_println"; }
+    if (c < 3 * N_LEN) { return "println_str"; }
+    if (c < 21) { return "println_int"; }
+    if (c == 21) { return "print_num"; }
+    if (c < 25) { return "fmt_hex0x"; }
+    if (c < 31) { return "fmt_pad"; }
+    return "fmt_float";
+}
+
+var got_n = 0;         # bytes the last capture read
+var got_w = 0;         # its writes, where they can be counted
+
+# Windows's and agnos's _capture: case `c` in a child, its stdout read back.
+fn _capture_child(c, out, cap): i64 {
+    var num[24];
+    fmt_int_buf(c, &num);
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, "emit");
+    vec_push(av, &num);
+    got_n = exec_capture(av, out, cap);
+    return 0;
+}
+#ifdef CYRIUS_TARGET_WIN
+fn _capture(c, out, cap): i64 { return _capture_child(c, out, cap); }
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+fn _capture(c, out, cap): i64 { return _capture_child(c, out, cap); }
+#endif
+#ifdef CYRIUS_TARGET_CX
+fn _capture(c, out, cap): i64 {
+    var name[64];
+    var k = _put(&name, "cyrius_p1w_cx_");
+    fmt_int_buf(sys_getpid(), &name + k);
+    var save = sys_dup(1);
+    var fd = sys_open(&name, O_RDWR | O_CREAT | O_TRUNC, 384);
+    sys_dup2(fd, 1);
+    _emit(c);
+    sys_dup2(save, 1);
+    sys_close(save);
+    sys_close(fd);
+    got_n = file_read_all(&name, out, cap);
+    xunlink(&name);
+    return 0;
+}
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+var sv: i32[2];
+
+# SO_SNDBUF and SO_RCVBUF to 64 KiB: Darwin refuses an AF_UNIX datagram over 2048 bytes otherwise.
+fn _room(fd): i64 {
+    var v[8];
+    store64(&v, 65536);
+    #ifdef CYRIUS_TARGET_MACOS
+    sys_setsockopt(fd, 0xFFFF, 0x1001, &v, 4);
+    sys_setsockopt(fd, 0xFFFF, 0x1002, &v, 4);
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    sys_setsockopt(fd, 1, 7, &v, 4);
+    sys_setsockopt(fd, 1, 8, &v, 4);
+    #endif
+    return 0;
+}
+
+fn _capture(c, out, cap): i64 {
+    var save = sys_dup(1);
+    sys_dup2(load32(&sv), 1);
+    _emit(c);
+    sys_dup2(save, 1);
+    sys_close(save);
+    got_n = 0;
+    got_w = 0;
+    var more = 1;
+    while (more == 1) {
+        var r = sys_read(load32(&sv + 4), out + got_n, cap - got_n);
+        if (r < 0) { more = 0; }                 # -EAGAIN: no message left
+        else { got_n = got_n + r; got_w = got_w + 1; }
+    }
+    return 0;
+}
+#endif
+#endif
+#endif
+
+alloc_init();
+args_init();
+if (argc() >= 3 && streq(argv(1), "emit") == 1) {
+    _emit(atoi(argv(2)));
+    syscall(60, 0);
+}
+
+var counted = 1;
+#ifdef CYRIUS_TARGET_WIN
+counted = 0;
+println("  bytes only on Windows: no socketpair or dup2 here, the writes are not counted");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+counted = 0;
+println("  bytes only on agnos: no socketpair or dup2 here, the writes are not counted");
+#endif
+#ifdef CYRIUS_TARGET_CX
+counted = 0;
+println("  bytes only on cx: cxvm serves no socketpair, the writes are not counted");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+assert_eq(sys_socketpair(1, 2, 0, &sv), 0, "premise: an AF_UNIX datagram pair");
+_room(load32(&sv));
+_room(load32(&sv + 4));
+assert_eq(fd_set_nonblocking(load32(&sv)) >= 0, 1, "premise: the writer does not block");
+assert_eq(fd_set_nonblocking(load32(&sv + 4)) >= 0, 1, "premise: the reader does not block");
+#endif
+#endif
+#endif
+
+var out = alloc(8192);
+var want = alloc(8192);
+var last = 0;
+for (var c = 0; c < N_CASES; c = c + 1) {
+    if (_label(c) != last) { last = _label(c); test_group(last); }
+    var wn = _want(c, want);
+    _capture(c, out, 8192);
+    assert_eq(got_n, wn, "the byte count");
+    assert_eq(memeq(out, want, wn), 1, "the bytes");
+    if (counted == 1) { assert_eq(got_w, _writes(c), "the number of writes"); }
+}
+var r = assert_summary();
+syscall(60, r);

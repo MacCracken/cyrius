@@ -1,5 +1,5 @@
 #!/bin/sh
-# Gate: dir_list_into / dir_list_checked (and dir_list, which shares _dir_list_into_vec) REFUSE
+# Gate: dir_list_into / dir_list_checked (and dir_list, which shares _fs_list) REFUSE
 # a path that is not a directory at the open, so a FIFO there fails at once instead of blocking
 # the caller forever (6.7.11).
 #
@@ -26,7 +26,7 @@
 #
 # MUTATION LEDGER (6.7.11, x86_64 Linux + qemu-aarch64, each edit made to the tree's lib/fs.cyr):
 #   both open sites back to `O_RDONLY`            -> M0 (0 sites), A1 + A5 'timeout': RED
-#   only _dir_list_into_vec's site (dir_list_checked) -> M0 (1 site), A1 + A5 'timeout': RED
+#   only _fs_list's site (dir_list_checked)           -> M0 (1 site), A1 + A5 'timeout': RED
 #   only dir_list_into's site                     -> M0 (1 site), A1 + A5 'timeout': RED
 #
 # Nothing is written inside the tree: every probe, binary and FIFO lives in a mktemp -d.

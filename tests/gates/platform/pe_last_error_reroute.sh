@@ -4,7 +4,7 @@
 #
 # ⛔ WHY: FindNextFileW returns 0 both at the end of a directory and when enumeration fails, and
 # only GetLastError tells them apart (ERROR_NO_MORE_FILES = 18 is the end). There was no reroute
-# for it — only ws2_32's WSAGetLastError (0xF024) — so `_dir_list_into_vec` treated every 0 as
+# for it — only ws2_32's WSAGetLastError (0xF024) — so `_dir_list_into_vec` (6.7.22: `_fs_list`) treated every 0 as
 # the end: a listing that failed half-way came back as a complete, shorter directory, which every
 # walker (dir_walk, find_files, `cyrius test`) then trusted. The value must be read BEFORE
 # FindClose, which can overwrite it. The same release gave `dir_list_into` its Windows arm (it
@@ -129,7 +129,7 @@ nread=$(code "$FSW" | awk '
     s == 2 && NF { if ($0 ~ /!= 18/) n++; s = 0; next }
     END { print n + 0 }')
 if [ "$nnext" -lt 2 ]; then
-    bad "axis 4 (anti-vacuous): only $nnext FindNextFileW loop(s) in lib/fs_win.cyr (floor 2: _dir_list_into_vec, _dir_list_into_win)"
+    bad "axis 4 (anti-vacuous): only $nnext FindNextFileW loop(s) in lib/fs_win.cyr (floor 2: _fs_list, _dir_list_into_win)"
 elif [ "$nread" != "$nnext" ]; then
     bad "axis 4: $nnext FindNextFileW loop(s) but $nread read GetLastError, then FindClose, then test for ERROR_NO_MORE_FILES (18) — a failed listing ends like a complete one"
 else ok; fi

@@ -71,6 +71,8 @@
 # -2 (alive) once, then status 7; and #4 WAIT-ANY (pid -1) answers -1 (no children).
 #   rg      — nothing else.
 #   rgsig   — #4 on pid 2 answers 265 (0x100 | SIGKILL) after its first -2.
+#   rglate  — a child that writes to stderr just before it exits: fd 7 answers -2 until #4 has
+#             answered the child's status, then its 5 bytes once, then 0 (EOF). CHANGELOG [6.7.22]
 #   rghang  — a child that never ends by itself: pipe reads answer -2 for ever; #4 answers -2 until
 #             a #16 has been seen, then 265; uptime_us#95 advances 0.25 s per read, so a deadline
 #             fires (a 1 s bound is 5 reads, the 120 s default 481).
@@ -390,6 +392,7 @@ var _rg_killed = 0;          # 1 once a kill#16 has been seen
 var _rg_owed = 0;            # rgin: 1 when fd 5 owes the reader its 5 bytes
 var _rg_in_closed = 0;       # rgin: 1 once the stdin write end (fd 4) is closed
 var _rg_anyn = 0;            # #4 WAIT-ANY calls so far
+var _rg_late = 0;            # rglate: 1 once the child's status has been answered, 2 once fd 7 was read
 
 # 1 iff `mode` starts with the two bytes `a` `b`.
 fn _st_pre2(mode, a, b): i64 {
@@ -490,6 +493,13 @@ fn _st_rg_pipe_read(pid, mode, fd, buf, len, k): i64 {
         if (_rg_in_closed == 1) { return 0; }
         return 0 - 2;
     }
+    if (_st_mode_is(mode, "rglate") == 1 && fd == 7) {
+        if (_rg_late == 0) { return 0 - 2; }
+        if (_rg_late == 2) { return 0; }
+        _rg_late = 2;
+        _st_poke_bytes(pid, buf, 64 + fd, 5);
+        return 5;
+    }
     if (_st_pre2(mode, 97, 115) == 1) {              # as*: the async_timeout result pipe
         if (k > 0) { return 0; }
         if (_st_mode_is(mode, "asshort") == 1) { _st_poke_bytes(pid, buf, 9, 3); return 3; }
@@ -527,6 +537,7 @@ fn _st_rg_wait(mode, a1): i64 {
     _rg_anyn = _rg_anyn + 1;
     if (_rg_anyn == 1) { return 0 - 2; }
     if (_st_mode_is(mode, "rgsig") == 1) { return 265; }
+    if (_rg_late == 0) { _rg_late = 1; }
     return 7;
 }
 

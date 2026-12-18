@@ -2998,6 +2998,7 @@ process::exec_capture_str/3
 process::exec_cmd/1
 process::exec_env/2
 process::exec_env_str/2
+process::exec_feed/7
 process::exec_vec/1
 process::exec_vec_str/1
 process::getpid/0
@@ -3018,6 +3019,7 @@ process_agnos::exec_capture_str/3
 process_agnos::exec_cmd/1
 process_agnos::exec_env/2
 process_agnos::exec_env_str/2
+process_agnos::exec_feed/7
 process_agnos::exec_vec/1
 process_agnos::exec_vec_str/1
 process_agnos::getpid/0
@@ -3034,6 +3036,7 @@ process_win::exec_capture_str/3
 process_win::exec_cmd/1
 process_win::exec_env/2
 process_win::exec_env_str/2
+process_win::exec_feed/7
 process_win::exec_vec/1
 process_win::exec_vec_str/1
 process_win::getpid/0
