@@ -1,0 +1,162 @@
+# secure_start_std_fds.tcyr — CROSS-HOST, 6.7.22: a Linux executable started SET-ID with fd 0, 1 or 2
+# closed opens /dev/null on it before any program code runs
+# (issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md). Until then the first
+# file the program opened took the number, and its stderr went into that file with its privileges.
+#
+# HOW. The landing decides by AT_SECURE in the auxv on the entry stack, so a forged entry stack is a
+# secure start to it: a forked child closes the std fds, then jumps to this program's OWN entry point
+# (AT_ENTRY) with a stack whose auxv holds AT_SECURE 1. The whole landing runs again, and the second
+# start (argv[1] is "std-fd-probe") reports through its exit status. No privilege and no set-id file is
+# needed, so it runs on every host; tests/gates/platform/secure_exec_reopens_std_fds.sh runs the filed
+# repro in a REAL set-id exec.
+#
+# THE ROWS (Linux; the other targets have no AT_SECURE and run none)
+#   S1  AT_SECURE 1, each of fds 0, 1, 2 closed, and all three: the first open returns the number it
+#       returns with none closed, and stray I/O on the reopened fd still fails with EBADF
+#   S2  AT_SECURE 1, none closed: the three are left as they are (a write to fd 1 arrives)
+#   S3  AT_SECURE 0, and no AT_SECURE entry: the first open takes the closed number, as under libc
+#   S4  AT_SECURE 1 and no /dev/null to be had (RLIMIT_NOFILE 0): exit 127, the program never runs
+# CHANGELOG [6.7.22]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+# The second start. Exit status: the first open's number, + 16 when a read of fd 0 is EBADF, + 32 when a
+# write to fd 1 is, + 64 when a write to fd 2 is.
+fn probe_child(): i64 {
+    var sp = _args_sp0;
+    if (load64(sp) != 2) { return 0; }
+    if (streq(load64(sp + 16), "std-fd-probe") == 0) { return 0; }
+    var b[8];
+    var rc = sys_open("/dev/zero", 0, 0);
+    if (rc < 0) { sys_exit(120); }
+    if (rc > 15) { sys_exit(121); }
+    # With a std fd closed and not reopened, these reach /dev/zero: 0 read or written is not EBADF.
+    if (sys_read(0, &b, 0) == 0 - 9) { rc = rc + 16; }
+    if (sys_write(1, "x", 1) == 0 - 9) { rc = rc + 32; }
+    if (sys_write(2, "", 0) == 0 - 9) { rc = rc + 64; }
+    sys_exit(rc);
+    return 0;
+}
+# The first initializer, so nothing but the landing runs before it in the second start.
+var probe_ran = probe_child();
+
+#ifdef CYRIUS_ARCH_X86
+var NR_PRLIMIT64 = 302;
+fn jump_to(sp, entry): i64 {
+    asm {
+        param_load(rcx, 1);        # entry
+        param_load(rax, 0);        # sp
+        0x48; 0x89; 0xC4;          # mov rsp, rax
+        0xFF; 0xE1;                # jmp rcx
+    }
+    return 0;
+}
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+var NR_PRLIMIT64 = 261;
+fn jump_to(sp, entry): i64 {
+    asm {
+        param_load(x0, 0);         # sp
+        param_load(x1, 1);         # entry
+        0x1F; 0x00; 0x00; 0x91;    # mov sp, x0
+        0x20; 0x00; 0x1F; 0xD6;    # br x1
+    }
+    return 0;
+}
+#endif
+
+# Start this program again with the std fds in `mask` closed (bit n: fd n), an auxv whose AT_SECURE is
+# `sec` (-1: no such entry), fd 1 on `out` when it is >= 0, and no fd to be had when `nofile` is 1.
+# Returns the second start's exit status, or 1000 + its signal.
+fn start(mask, sec, out, nofile): i64 {
+    var top = alloc(1048576);
+    if (top == 0) { return 0 - 1; }
+    var sp = (top + 1044480) & (0 - 16);
+    store64(sp, 2);
+    store64(sp + 8, "probe");
+    store64(sp + 16, "std-fd-probe");
+    store64(sp + 24, 0);
+    store64(sp + 32, "A=1");
+    store64(sp + 40, 0);
+    var a = sp + 48;
+    store64(a, 6);
+    store64(a + 8, 4096);
+    a = a + 16;
+    if (sec >= 0) {
+        store64(a, 23);
+        store64(a + 8, sec);
+        a = a + 16;
+    }
+    store64(a, 0);
+    store64(a + 8, 0);
+    var entry = auxv_get(9);
+    var pid = sys_fork();
+    if (pid < 0) { return pid; }
+    if (pid == 0) {
+        if (out >= 0) { sys_dup2(out, 1); }
+        if ((mask & 1) != 0) { sys_close(0); }
+        if ((mask & 2) != 0) { sys_close(1); }
+        if ((mask & 4) != 0) { sys_close(2); }
+        if (nofile == 1) {
+            var lim: i64[2];
+            lim[0] = 0;
+            lim[1] = 0;
+            if (syscall(NR_PRLIMIT64, 0, 7, &lim, 0) != 0) { sys_exit(122); }
+        }
+        jump_to(sp, entry);
+        sys_exit(123);
+    }
+    var st = 0;
+    if (sys_waitpid(pid, &st, 0) != pid) { return 0 - 2; }
+    if ((st & 127) != 0) { return 1000 + (st & 127); }
+    return (st >> 8) & 255;
+}
+
+# This process's own fds 0 - 2 are open from here on, and `free` is what an open returns then.
+var free = sys_open("/dev/null", 2, 0);
+while (free >= 0 && free < 3) { free = sys_open("/dev/null", 2, 0); }
+sys_close(free);
+var null = sys_open("/dev/null", 2, 0);      # the child's fd 1 where fd 1 is not the point
+var first = sys_open("/dev/null", 2, 0);     # what the second start's first open returns
+sys_close(first);
+var none = start(0, 0, null, 0);
+
+test_group("S1 a secure start with a std fd closed: the number is not handed out");
+assert_eq(none, first, "control: none closed, an ordinary start: the first open");
+assert_eq(start(1, 1, null, 0), first + 16, "fd 0 closed: the first open is not 0; a read of fd 0 is EBADF");
+assert_eq(start(2, 1, null, 0), first + 32, "fd 1 closed: the first open is not 1; a write to fd 1 is EBADF");
+assert_eq(start(4, 1, null, 0), first + 64, "fd 2 closed: the first open is not 2; a write to fd 2 is EBADF");
+assert_eq(start(7, 1, null, 0), first + 112, "all three closed: the same, on each");
+
+test_group("S2 a secure start with the std fds open leaves them alone");
+var pfd: i64[1];
+assert_eq(sys_pipe(&pfd), 0, "a pipe for the second start's fd 1");
+var rfd = load32(&pfd);
+var wfd = load32(&pfd + 4);
+assert_eq(start(0, 1, wfd, 0), first + 2, "none closed: the first open, two fds on; no EBADF anywhere");
+sys_close(wfd);
+var got[8];
+assert_eq(sys_read(rfd, &got, 8), 1, "its write to fd 1 arrived");
+assert_eq(load8(&got), 120, "... the byte it wrote");
+sys_close(rfd);
+
+test_group("S3 an ordinary start keeps the closed number free, as libc does");
+assert_eq(start(1, 0, null, 0), 0, "AT_SECURE 0, fd 0 closed: the first open is 0");
+assert_eq(start(2, 0, null, 0) & 15, 1, "AT_SECURE 0, fd 1 closed: the first open is 1");
+assert_eq(start(4, 0, null, 0) & 15, 2, "AT_SECURE 0, fd 2 closed: the first open is 2");
+assert_eq(start(4, 0 - 1, null, 0) & 15, 2, "no AT_SECURE in the auxv: the same");
+
+test_group("S4 a secure start that cannot open /dev/null does not run");
+assert_eq(start(4, 1, null, 1), 127, "RLIMIT_NOFILE 0, fd 2 closed: exit 127");
+assert_eq(start(0, 1, null, 1), 120, "control: none closed, the same limit: it runs (its own open fails)");
+sys_close(null);
+#endif
+#ifndef CYRIUS_TARGET_LINUX
+assert_skip("the set-id start's std-fd check is the Linux landing's (AT_SECURE)");
+#endif
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);

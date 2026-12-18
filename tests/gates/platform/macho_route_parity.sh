@@ -86,11 +86,14 @@ allow_reason() {
     SYS_MEMFD_CREATE) echo "both|Darwin has no memfd_create at all (the nearest thing is shm_open, a named object in a global namespace, not a bare fd). lib/syscalls_linux_common.cyr's sys_memfd_create declines with -78 under #ifdef CYRIUS_TARGET_MACOS, so neither backend ever emits 319/279 — the sys_utimensat shape (v6.6.5)" ;;
     SYS_NANOSLEEP|SYS_SCHED_YIELD)
                       echo "both|Darwin has neither as a syscall (nanosleep and sched_yield are libsystem calls over __semwait_signal / swtch_pri). The shared wrappers COMPOSE them from poll(7), which IS routed on both backends (7 → BSD 230), under #ifdef CYRIUS_TARGET_MACOS — so the peers' 35/101 and 24/124 are never emitted there. ⚠ Raw x86 35 is separately rerouted to the same poll by EMACHO_NANOSLEEP_X86 (x86) and EMACHO_NANOSLEEP_ARM (arm64), which is why it does not appear as an unrouted literal either (v6.6.5)" ;;
+    SYS_CLOCK_GETTIME)
+                      echo "both|Darwin has no clock_gettime syscall: the literal 228 is rerouted at PARSE time on both backends (src/frontend/parse/expr/callee.cyr _macho_route_lit: EMACHO_CLOCK_X86 / EMACHO_CLOCK_ARM), so it reaches neither table this gate parses. Both issuers (sys_clock_gettime, sys_clock_monotonic_ns) pass the reroute's arity (6.7.22)" ;;
     SYS_PIDFD_OPEN)   echo "both|pidfd is Linux-only; no Darwin peer" ;;
     SYS_TIMERFD_CREATE|SYS_TIMERFD_SETTIME)
                       echo "both|Darwin has no timerfd; timers are kqueue EVFILT_TIMER, a different API" ;;
     SYS_SIGNALFD4)    echo "both|Darwin has no signalfd (kqueue EVFILT_SIGNAL). NOTE the arm peer's SYS_SIGNALFD4=74 collides with the fsync row 74->95, so it LOOKS routed; it is not a route for this capability" ;;
     SYS_UTIMENSAT)    echo "both|Darwin has no utimensat; the wrapper returns -ENOSYS on macOS (see the v6.1.20 at-family note)" ;;
+    SYS_FCHMODAT2)    echo "both|Darwin has no fchmodat2 (its fchmodat 467 reads the flags itself); sys_fchmodat2 declines with -78 under #ifdef CYRIUS_TARGET_MACOS, so neither Mac emits 452. Both peers declare the name for portable source (6.7.22)" ;;
     SYS_DUP3)         echo "both|Darwin has no dup3, and a renumber to dup2 would silently DROP the flags argument: arm64-macOS carried exactly that row (24 -> 90) until 6.6.12, so dup3(old, new, O_CLOEXEC) returned the fd with FD_CLOEXEC clear (measured on ecb). Both peers now implement sys_dup2 via x86 dup2 33 (routed -> 90 on both backends; the arm peer under #ifdef CYRIUS_TARGET_MACOS), so neither Mac emits a dup3 number and a raw one fails with SIGSYS / -ENOSYS on both" ;;
     SYS_EXECVEAT)     echo "both|Darwin has no execveat; execve(59) is routed and is what the macOS paths use" ;;
     SYS_OPEN_TREE|SYS_MOVE_MOUNT|SYS_FSOPEN|SYS_FSCONFIG|SYS_FSMOUNT)
@@ -109,7 +112,7 @@ allow_reason() {
     SYS_SETXATTR|SYS_LSETXATTR|SYS_FSETXATTR|SYS_GETXATTR|SYS_LGETXATTR|SYS_FGETXATTR|SYS_LISTXATTR|SYS_LLISTXATTR|SYS_FLISTXATTR|SYS_REMOVEXATTR|SYS_LREMOVEXATTR|SYS_FREMOVEXATTR)
                       echo "both|Darwin HAS the xattr family, but not as a renumber: its getxattr/setxattr take two extra arguments (position, options) and its list/remove calls an options word, so a bare row would pass garbage in those slots. The wrappers decline with -78 under #ifdef CYRIUS_TARGET_MACOS, so neither Mac emits 188..199 / 1005..1016. An arg-extending route is the path if a consumer ever needs xattrs on macOS (6.6.12)" ;;
     SYS_STATX)        echo "both|Darwin has no statx; sys_statx declines with -78 on macOS (sys_stat is the portable call), so 332/1291 are never emitted there (6.6.12)" ;;
-    SYS_GETCWD)       echo "both|Darwin has no getcwd syscall (slot 326 is unused). The only issuer, programs/cyrius-init.cyr _cwd_path, takes an open(\".\") + fcntl(F_GETPATH) arm under #ifdef CYRIUS_TARGET_MACOS (as cbt/deps/vendor.cyr _abs_path has since 6.0.41), so neither Mac emits 79/17 — proven by compiling it in darwin_syscall_literals_routed.sh axis 2. Until 6.6.8 it did emit them: invisible here while this scan read lib/ only (v6.6.8)" ;;
+    SYS_GETCWD)       echo "both|Darwin has no getcwd syscall (slot 326 is unused). The one issuer in shipped code, sys_getcwd (lib/syscalls_linux_common.cyr, 6.7.22), takes an open(\".\") + fcntl(F_GETPATH) arm under #ifdef CYRIUS_TARGET_MACOS; the CLI, cyrius-init and the LSP call it. So neither Mac emits 79/17 — proven by compiling it in darwin_syscall_literals_routed.sh axis 2. Until 6.6.8 it did emit them: invisible here while this scan read lib/ only (v6.6.8)" ;;
     SYS_UNAME)        echo "both|Darwin has no uname(2); lib/sys.cyr reads the same fields via sysctl (routed as the private alias 1202->202)" ;;
     SYS_SYSINFO)      echo "both|Darwin has no sysinfo(2); lib/sys.cyr derives it from sysctl + gettimeofday (1202/1116, both routed). The x86 peer declares the name since 6.6.10, for the same portable-source reason as the arm peer" ;;
     SYS_PAUSE)        echo "x86|Darwin has no pause(2); the x86 peer declares it but its sys_pause declines with -78 (6.6.5), so no macOS build emits it" ;;
@@ -188,12 +191,12 @@ grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' "$PEER_X86" | sed 's/ = / /; s/;//' | sort -
 grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' "$PEER_ARM" | sed 's/ = / /; s/;//' | sort -u > "$TMP/peer_arm"
 # Names a wrapper actually ISSUES. A constant nobody calls cannot break anything.
 # v6.6.8 — SCOPE WIDENED from lib/*.cyr to lib/ cbt/ programs/ tests/. The stdlib-only scan could
-# not see programs/cyrius-init.cyr's `syscall(SYS_GETCWD, …)` — unrouted on BOTH Macs (Darwin has
-# no getcwd syscall), a SIGSYS on Intel and a stale-x16 call on Apple Silicon whenever $PWD was
-# unset, and invisible to every gate. A name issued only under a non-Darwin #ifdef still counts
+# not see the `syscall(SYS_GETCWD, …)` programs/cyrius-init.cyr then had — unrouted on BOTH Macs
+# (Darwin has no getcwd syscall), a SIGSYS on Intel and a stale-x16 call on Apple Silicon whenever
+# $PWD was unset, and invisible to every gate. A name issued only under a non-Darwin #ifdef still counts
 # here (this scan is name-level); such a name carries an allow-list reason that says where its
 # Darwin arm is, and darwin_syscall_literals_routed.sh axis 2 proves the claim by compiling the
-# builds. Allow-listing SYS_GETCWD before cyrius-init had its Darwin arm would have turned THAT
+# builds. Allow-listing SYS_GETCWD before that call had a Darwin arm would have turned THAT
 # gate red, which is the point of having both. CHANGELOG [6.6.8]
 find lib cbt programs tests \( -name '*.cyr' -o -name '*.tcyr' -o -name '*.bcyr' -o -name '*.fcyr' \) -print \
   | sort | xargs grep -ohE 'syscall\(SYS_[A-Z0-9_]+' | sed 's/syscall(//' | sort -u > "$TMP/issued"

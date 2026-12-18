@@ -214,28 +214,10 @@ fn _cwd_read(buf, cap): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return _win_cwd_read(buf, cap);
     #endif
-    #ifdef CYRIUS_TARGET_MACOS
-    # Darwin has NO getcwd syscall (slot 326 is unused → SIGSYS). Derive
-    # the cwd from the "." fd via fcntl(F_GETPATH): open(".") then
-    # fcntl(fd, F_GETPATH=50, buf) writes the absolute path, returns 0/-errno.
-    # See CHANGELOG [6.0.41]; v6.6.8 spells it through the stdlib wrappers
-    # instead of raw 2/72/3. (F_GETPATH needs MAXPATHLEN = 1024 bytes.)
-    if (cap < 1024) { return 0 - 1; }
-    var fd = sys_open(".", 0, 0);
-    if (fd < 0) { return 0 - 1; }
-    var fr = sys_fcntl(fd, 50, buf);
-    sys_close(fd);
-    if (fr != 0) { return 0 - 1; }
-    return strlen(buf);
-    #endif
-    #ifndef CYRIUS_TARGET_MACOS
     #ifndef CYRIUS_TARGET_WIN
-    # syscall 79 = getcwd(buf, size); returns length incl. nul, or -errno.
-    # (aarch64-Linux: ESYSXLAT renumbers x86 79 → aarch64 getcwd 17.)
-    var n = syscall(79, buf, cap);
+    var n = sys_getcwd(buf, cap);       # the length with its NUL, or -errno
     if (n <= 0) { return 0 - 1; }
     return n - 1;
-    #endif
     #endif
 }
 

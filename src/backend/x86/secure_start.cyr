@@ -1,0 +1,108 @@
+# ================================================================
+# x86_64 Linux: a SET-ID start reopens a closed fd 0, 1 or 2 (6.7.22)
+# ================================================================
+#
+# ⛔ WHY. An unprivileged user can start a set-id program with a std fd closed (`prog 2>&-`). The next
+# open returns the lowest free number, so the first file the program opened BECAME its stderr, and a
+# diagnostic, often holding argv text, was written into that file with the program's privileges. glibc
+# and musl close this for a set-id exec before any program code runs; a cyrius executable has no libc,
+# and a guard in `main` or in a library is too late: a top-level `var log = file_open(...)` runs in the
+# gvar-init block. So the ENTRY does it. The kernel's own answer decides: AT_SECURE (23) in the auxv,
+# which sits on the entry stack after envp's NULL, so an ordinary start pays a short walk and no
+# syscall, and keeps libc's behaviour too (a closed std fd stays closed).
+#
+# On a secure exec each of fds 0, 1, 2 that answers EBADF to fcntl(F_GETFD) is opened on /dev/null
+# (O_NOFOLLOW), WRITE-ONLY for 0 and READ-ONLY for 1 and 2, as glibc does: a stray read or write still
+# fails, as it did on the closed fd, and only the number can no longer be reused. The fds below the one
+# being opened are all open by then, so the open returns exactly that number; anything else ends the
+# program with 127, before its first statement.
+#
+# ONE COPY OF THE BYTES, TWO WRITERS: `_x86_landing` (src/backend/x86/emit.cyr) for a cycc executable and
+# programs/cyrld.cyr's `_start` for a linked one. Position-independent, 128 bytes, rsp as it was on entry;
+# it leaves rax 0 and clobbers rbx, rcx, rsi, rdi and r11, none of them live at an entry. Every instruction is one
+# src/backend/x86/decode.cyr sizes. The aarch64 sibling is ESECURE_STD_FDS (src/backend/aarch64/emit.cyr).
+# tests/gates/platform/secure_exec_reopens_std_fds.sh. CHANGELOG [6.7.22]
+#
+#   00  48 8B 04 24           mov  rax, [rsp]              ; argc
+#   04  48 8D 44 C4 10        lea  rax, [rsp+rax*8+16]     ; envp
+#   09  48 83 C0 08      env: add  rax, 8
+#   0D  48 83 78 F8 00        cmp  qword [rax-8], 0
+#   12  75 F5                 jne  env
+#   14  48 8B 08         aux: mov  rcx, [rax]              ; a_type
+#   17  48 83 C0 10           add  rax, 16
+#   1B  48 85 C9              test rcx, rcx               ; AT_NULL: no AT_SECURE
+#   1E  74 5D                 je   done
+#   20  48 83 F9 17           cmp  rcx, 23                ; AT_SECURE
+#   24  75 EE                 jne  aux
+#   26  48 83 78 F8 00        cmp  qword [rax-8], 0
+#   2B  74 50                 je   done
+#   2D  6A 6C                 push 'l'                    ; "/dev/null" on the stack
+#   2F  48 B8 "/dev/nul"      mov  rax, imm64
+#   39  50                    push rax
+#   3A  31 DB                 xor  ebx, ebx
+#   3C  6A 48 58         fd:  push 72; pop rax            ; fcntl(ebx, F_GETFD)
+#   3F  89 DF                 mov  edi, ebx
+#   41  6A 01 5E              push 1; pop rsi
+#   44  0F 05                 syscall
+#   46  48 83 F8 F7           cmp  rax, -9                ; -EBADF
+#   4A  75 25                 jne  next
+#   4C  48 89 E7              mov  rdi, rsp
+#   4F  BE 00 00 02 00        mov  esi, 0x20000           ; O_RDONLY | O_NOFOLLOW
+#   54  85 DB                 test ebx, ebx
+#   56  75 03                 jne  open
+#   58  83 CE 01              or   esi, 1                 ; fd 0: O_WRONLY
+#   5B  6A 02 58        open: push 2; pop rax             ; open(path, flags)
+#   5E  0F 05                 syscall
+#   60  48 39 D8              cmp  rax, rbx
+#   63  74 0C                 je   next
+#   65  BF 7F 00 00 00        mov  edi, 127
+#   6A  B8 E7 00 00 00        mov  eax, 231               ; exit_group
+#   6F  0F 05                 syscall
+#   71  83 C3 01        next: add  ebx, 1
+#   74  83 FB 03              cmp  ebx, 3
+#   77  72 C3                 jb   fd
+#   79  48 83 C4 10           add  rsp, 16
+#   7D  31 C0           done: xor  eax, eax               ; the kernel's 0 (below)
+#   7F  90                    nop                         ; pads the 128
+#
+# ⚠ rax LEAVES AS 0, as the kernel starts a process: a program that never sets an exit value exits with
+# what rax holds, so it exited 0, and would exit with an address of this walk.
+fn x86_secure_start_len(): i64 { return 128; }
+
+# Word w (0 - 31, four bytes little-endian) of the code above.
+fn x86_secure_start_word(w): i64 {
+    if (w < 16) {
+        if (w == 0) { return 0x24048B48; }
+        if (w == 1) { return 0xC4448D48; }
+        if (w == 2) { return 0xC0834810; }
+        if (w == 3) { return 0x78834808; }
+        if (w == 4) { return 0xF57500F8; }
+        if (w == 5) { return 0x48088B48; }
+        if (w == 6) { return 0x4810C083; }
+        if (w == 7) { return 0x5D74C985; }
+        if (w == 8) { return 0x17F98348; }
+        if (w == 9) { return 0x8348EE75; }
+        if (w == 10) { return 0x7400F878; }
+        if (w == 11) { return 0x486C6A50; }
+        if (w == 12) { return 0x65642FB8; }
+        if (w == 13) { return 0x756E2F76; }
+        if (w == 14) { return 0xDB31506C; }
+        return 0x8958486A;
+    }
+    if (w == 16) { return 0x5E016ADF; }
+    if (w == 17) { return 0x8348050F; }
+    if (w == 18) { return 0x2575F7F8; }
+    if (w == 19) { return 0xBEE78948; }
+    if (w == 20) { return 0x00020000; }
+    if (w == 21) { return 0x0375DB85; }
+    if (w == 22) { return 0x6A01CE83; }
+    if (w == 23) { return 0x050F5802; }
+    if (w == 24) { return 0x74D83948; }
+    if (w == 25) { return 0x007FBF0C; }
+    if (w == 26) { return 0xE7B80000; }
+    if (w == 27) { return 0x0F000000; }
+    if (w == 28) { return 0x01C38305; }
+    if (w == 29) { return 0x7203FB83; }
+    if (w == 30) { return 0xC48348C3; }
+    return 0x90C03110;
+}

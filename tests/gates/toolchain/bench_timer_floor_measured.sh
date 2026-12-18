@@ -55,8 +55,15 @@
 #      ⚠ M7 is why axis E does not rely on the PE import table alone: the reverted build
 #        STILL carried both QueryPerformance imports, because the now-unreachable helper
 #        stays in the binary. The source-derived check is what kills it.
-#   M8 the raw helper drops the QPF read  → "does not spell QueryPerformanceFrequency"
+#   M8 the raw helper drops the QPF read  → "does not read QueryPerformanceFrequency"
 #   M9 the raw helper renamed out of the module → "no longer self-sufficient for PE"
+# 6.7.22: chrono's clock is lib/syscalls.cyr's sys_clock_monotonic_ns, whose WIN arm IS sys_qpc_ns —
+# chrono has included lib/syscalls.cyr since 6.6.9, the edge M5 was about — so axis E reads chrono's
+# route there. M5, M7 and M8 re-derived for chrono; M6 and M9 stand for bench:
+#   M5 clock_now_ns no longer the leaf's read → "is not lib/syscalls.cyr's sys_clock_monotonic_ns"
+#   M7 sys_clock_monotonic_ns's WIN arm on GetTickCount64
+#                                         → "has no CYRIUS_TARGET_WIN arm that returns a local call"
+#   M8 sys_qpc_ns drops the sys_qpf read  → "does not read QueryPerformanceFrequency"
 # The gate also runs clean under `bash -eo pipefail` (rc 0) as well as under /bin/sh,
 # which is what `_gate_run` execs: every intentionally-failing invocation is written
 # `rc=0; cmd || rc=$?`, since the bare form aborted the gate at exit 4 before its own
@@ -905,8 +912,10 @@ nbr=$(sed 's/^[[:space:]]*//' "$TMP/out" | grep -c '^\[')
 # closure cannot rescue it either — it derives its edges from literal `include "lib/X.cyr"`
 # lines, and neither file has one. (This comment named `_distlib_union_declared_stdlib`, which
 # 6.6.18 removed — P4; the sidecar is compile-verified now.)
-# Both now spell 0xF038/0xF039 raw. This axis CROSS-BUILDS the two probes for PE rather
-# than grepping for the wrapper name, so it also fails if the raw route stops compiling.
+# bench spells 0xF038/0xF039 raw. chrono did too until 6.7.22; its clock is now the syscalls leaf's
+# sys_clock_monotonic_ns, reached through the include it has carried since 6.6.9, so that include is
+# what keeps it self-sufficient. This axis CROSS-BUILDS the two probes for PE rather than grepping
+# for the wrapper name, so it also fails if either route stops compiling.
 for mod in chrono bench; do
     if [ "$mod" = chrono ]; then
         cat > "$TMP/self_$mod.cyr" <<'EOS'
@@ -941,19 +950,37 @@ EOS
     # simply reverted to GetTickCount64 — measured: mutant M7 (chrono's arm rewritten to
     # `syscall(228, 1, &ts) * 1000000`) still built, and still carried both QueryPerformance
     # imports, because the now-unreachable helper is kept in the binary.
-    entry=clock_now_ns
-    [ "$mod" = bench ] && entry=now_ns
-    grep -q "^fn $entry(" "lib/$mod.cyr" || fail "lib/$mod.cyr has no fn $entry — axis E cannot find the clock entry point"
-    armfn=$(scan "lib/$mod.cyr" "$entry" \
+    entry=now_ns; cfile=lib/bench.cyr; afile=lib/bench.cyr
+    if [ "$mod" = chrono ]; then
+        # chrono's clock is one call down: clock_now_ns -> sys_clock_monotonic_ns (lib/syscalls.cyr)
+        # -> sys_qpc_ns (lib/syscalls_windows.cyr), each file included by the one above it (6.7.22).
+        grep -q '^include "lib/syscalls.cyr"$' lib/chrono.cyr \
+            || fail "lib/chrono.cyr does not include lib/syscalls.cyr, where its clock (sys_clock_monotonic_ns) is defined"
+        scan lib/chrono.cyr clock_now_ns | grep -q '^ *return sys_clock_monotonic_ns();$' \
+            || fail "lib/chrono.cyr's clock_now_ns is not lib/syscalls.cyr's sys_clock_monotonic_ns — axis E would judge a clock chrono does not read"
+        entry=sys_clock_monotonic_ns; cfile=lib/syscalls.cyr; afile=lib/syscalls_windows.cyr
+        grep -q "^include \"$afile\"$" "$cfile" || fail "$cfile no longer includes $afile — the Windows clock route has moved"
+    fi
+    grep -q "^fn $entry(" "$cfile" || fail "$cfile has no fn $entry — axis E cannot find the clock entry point"
+    armfn=$(scan "$cfile" "$entry" \
         | awk '/#ifdef CYRIUS_TARGET_WIN/{w=1;next} w&&/#endif/{w=0} w&&/^ *return [_A-Za-z0-9]+\(\);/{print; exit}' \
         | sed 's/^ *return //; s/().*//')
-    [ -n "$armfn" ] || fail "lib/$mod.cyr's $entry has no CYRIUS_TARGET_WIN arm that returns a local call — the Windows clock route has been changed or removed"
-    grep -q "^fn $armfn(" "lib/$mod.cyr" \
-        || fail "lib/$mod.cyr's Windows clock arm calls $armfn, which is NOT defined in this file — that is exactly the self-sufficiency break (it was sys_qpc_ns, from lib/syscalls_windows.cyr)"
-    scan "lib/$mod.cyr" "$armfn" | grep -q 'syscall(61496' \
-        || fail "lib/$mod.cyr's $armfn does not spell QueryPerformanceCounter (raw 61496 / 0xF038) — the Windows clock is back on a coarser source"
-    scan "lib/$mod.cyr" "$armfn" | grep -q 'syscall(61497' \
-        || fail "lib/$mod.cyr's $armfn does not spell QueryPerformanceFrequency (raw 61497 / 0xF039) — a QPC count with no frequency is not nanoseconds"
+    [ -n "$armfn" ] || fail "$cfile's $entry has no CYRIUS_TARGET_WIN arm that returns a local call — the Windows clock route has been changed or removed"
+    grep -q "^fn $armfn(" "$afile" \
+        || fail "$cfile's Windows clock arm calls $armfn, which is NOT defined in $afile — that is exactly the self-sufficiency break (in lib/bench.cyr it was sys_qpc_ns, from lib/syscalls_windows.cyr)"
+    # Each counter spelled raw in that fn (bench), or read through the peer's one-line wrapper
+    # (sys_qpc / sys_qpf), which must then spell the number itself.
+    scan "$afile" "$armfn" | sed 's/#.*//' > "$TMP/armfn_$mod"
+    _reads() {  # number wrapper
+        grep -q "syscall($1" "$TMP/armfn_$mod" && return 0
+        grep -q "$2(" "$TMP/armfn_$mod" || return 1
+        scan "$afile" "$2" > "$TMP/wrapfn_$mod"
+        grep -q "syscall($1" "$TMP/wrapfn_$mod"
+    }
+    _reads 61496 sys_qpc \
+        || fail "$afile's $armfn does not read QueryPerformanceCounter (61496 / 0xF038) — the Windows clock is back on a coarser source"
+    _reads 61497 sys_qpf \
+        || fail "$afile's $armfn does not read QueryPerformanceFrequency (61497 / 0xF039) — a QPC count with no frequency is not nanoseconds"
     # ANTI-VACUOUS #2: and the PE import table must name both routes, so a source that
     # merely MENTIONS them while the emitter stopped routing them fails here.
     nqp=$(strings -a "$TMP/self_$mod.exe" 2>/dev/null | grep -c 'QueryPerformance' || true)

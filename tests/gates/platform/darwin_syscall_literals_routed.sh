@@ -31,8 +31,8 @@
 #      peers (macho_route_parity reads only `syscall(SYS_*` names).
 #   2. THE BUILDS. Every programs/*.cyr, cbt/cyrius.cyr and tests/tcyr/crossos/*.tcyr compiled
 #      for each Mac must print ZERO "not routed" warnings. This is what sees a NAMED constant
-#      (cyrius-init's `syscall(SYS_GETCWD, …)`, unrouted on both Macs and invisible to any
-#      literal scan) and a vendored fold's private number (yukti's `SYS_PPOLL = 271`) — and it
+#      (cyrius-init's `syscall(SYS_GETCWD, …)` until 6.6.8, unrouted on both Macs and invisible to
+#      any literal scan) and a vendored fold's private number (yukti's `SYS_PPOLL = 271`) — and it
 #      is the "builds that pull in sigil or yukti warn" report from the 6.6.7 review, pinned.
 #
 # Exemptions carry a reason; an unexplained one is how this rots:
@@ -64,7 +64,7 @@
 #   * drop the aarch64 peer's #ifdef CYRIUS_TARGET_MACOS decline in sys_epoll_wait   → axis 1: arm 232, axis 2
 #   * drop dynlib_bootstrap_tls's #ifndef CYRIUS_TARGET_MACOS around the raw 158      → axis 1: x86 158
 #   * delete ESYSXLAT's `_esx_arm(S, 16, 54)` row                                      → axis 1: arm 16 (ioctl test)
-#   * revert cyrius-init's Darwin _cwd_path arm                                        → axis 2: x86 79, arm 17
+#   * cyrius-init's _cwd_path back on a raw `syscall(SYS_GETCWD, …)` (sys_getcwd, 6.7.22) → axis 2: x86 79, arm 17
 #   * revert parse_expr's arity check (_macho_reroute_argc)                            → control: 228 argc 2
 #   * restore yukti's un-declined _yk_ppoll                                            → axis 2: x86 271, arm 1073
 #   * restore `_macho_reroute_argc`'s `tgt == 1` guard on 35 (6.6.10)                 → control: arm 35 argc 2

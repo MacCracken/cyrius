@@ -771,6 +771,58 @@ fn EPARK_ARGS_SP0(S): i64 {
     return 0;
 }
 
+# 6.7.22: a SET-ID start reopens a closed fd 0, 1 or 2 on /dev/null, the aarch64 half of
+# src/backend/x86/secure_start.cyr (which keeps the why and the modes): AT_SECURE read from the auxv on the entry
+# stack, then fcntl(F_GETFD) on each, and openat where it answers EBADF; exit 127 when that fails. An
+# ordinary start walks the vector and issues no syscall. After EPARK_ARGS_SP0 at a Linux executable's
+# landing, by the cross AND the native driver: kmode 0, never Mach-O (no auxv there). x9, x10, x11 and x19
+# are free there, and sp is left as it was. CHANGELOG [6.7.22]
+fn ESECURE_STD_FDS(S): i64 {
+    if (_TARGET_MACHO != 0) { return 0; }
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    EW(S, 0xF94003E9);   # ldr x9, [sp]                  argc
+    EW(S, 0x910043EA);   # add x10, sp, #16
+    EW(S, 0x8B090D4A);   # add x10, x10, x9, lsl #3      envp
+    EW(S, 0xF8408549);   # env: ldr x9, [x10], #8
+    EW(S, 0xB5FFFFE9);   # cbnz x9, env
+    EW(S, 0xA8C12D49);   # aux: ldp x9, x11, [x10], #16   a_type, a_val
+    EW(S, 0xB4000449);   # cbz x9, done                  AT_NULL: no AT_SECURE
+    EW(S, 0xF1005D3F);   # cmp x9, #23                   AT_SECURE
+    EW(S, 0x54FFFFA1);   # b.ne aux
+    EW(S, 0xB40003EB);   # cbz x11, done
+    EW(S, 0xD28C85E9);   # movz x9, "/d"                 "/dev/null" on the stack
+    EW(S, 0xF2AECCA9);   # movk x9, "ev", lsl #16
+    EW(S, 0xF2CDC5E9);   # movk x9, "/n", lsl #32
+    EW(S, 0xF2ED8EA9);   # movk x9, "ul", lsl #48
+    EW(S, 0xD2800D8B);   # mov x11, 'l'
+    EW(S, 0xA9BF2FE9);   # stp x9, x11, [sp, #-16]!
+    EW(S, 0xD2800013);   # mov x19, #0
+    EW(S, 0xAA1303E0);   # fd: mov x0, x19                fcntl(x19, F_GETFD)
+    EW(S, 0xD2800021);   # mov x1, #1
+    EW(S, 0xD2800328);   # mov x8, #25
+    EW(S, 0xD4000001);   # svc #0
+    EW(S, 0xB100241F);   # cmn x0, #9                    -EBADF
+    EW(S, 0x540001A1);   # b.ne next
+    EW(S, 0x92800C60);   # mov x0, #-100                 openat(AT_FDCWD, path, flags)
+    EW(S, 0x910003E1);   # mov x1, sp
+    EW(S, 0xD2900002);   # mov x2, #0x8000               O_RDONLY | O_NOFOLLOW (arm64's value)
+    EW(S, 0xB5000053);   # cbnz x19, open
+    EW(S, 0xD2900022);   # mov x2, #0x8001               fd 0: O_WRONLY
+    EW(S, 0xD2800708);   # open: mov x8, #56
+    EW(S, 0xD4000001);   # svc #0
+    EW(S, 0xEB13001F);   # cmp x0, x19
+    EW(S, 0x54000080);   # b.eq next
+    EW(S, 0xD2800FE0);   # mov x0, #127
+    EW(S, 0xD2800BC8);   # mov x8, #94                   exit_group
+    EW(S, 0xD4000001);   # svc #0
+    EW(S, 0x91000673);   # next: add x19, x19, #1
+    EW(S, 0xF1000E7F);   # cmp x19, #3
+    EW(S, 0x54FFFD83);   # b.lo fd
+    EW(S, 0xD2800000);   # mov x0, #0                    a program with no exit value exits 0
+    EW(S, 0x910043FF);   # add sp, sp, #16
+    return 0;
+}
+
 # Load: mov x1, <addr>; ldr x0, [x1]
 fn EVLOAD(S, idx): i64 {
     RECFIX(S, idx);

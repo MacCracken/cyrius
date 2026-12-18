@@ -67,6 +67,8 @@ fn _SYSX_MEANT(n): i64 {
     if (n == 258) { return "mkdirat"; }
     if (n == 264) { return "renameat"; }
     if (n == 265) { return "linkat"; }
+    if (n == 266) { return "symlinkat"; }
+    if (n == 267) { return "readlinkat"; }
     if (n == 268) { return "fchmodat"; }
     return 0;
 }
@@ -128,6 +130,8 @@ fn _SYSX_USE(n): i64 {
     if (n == 258) { return "SYS_MKDIRAT"; }
     if (n == 264) { return "SYS_RENAMEAT"; }
     if (n == 265) { return "SYS_LINKAT"; }
+    if (n == 266) { return "SYS_SYMLINKAT"; }
+    if (n == 267) { return "SYS_READLINKAT"; }
     if (n == 268) { return "SYS_FCHMODAT"; }
     return 0;
 }
@@ -193,6 +197,8 @@ fn _SYSX_ACTUALLY(n): i64 {
     if (n == 271) { return "process_vm_writev"; }
     if (n == 264) { return "name_to_handle_at"; }
     if (n == 265) { return "open_by_handle_at"; }
+    if (n == 266) { return "clock_adjtime"; }
+    if (n == 267) { return "syncfs"; }
     if (n == 268) { return "setns"; }
     return 0;
 }

@@ -16,10 +16,14 @@
 # and sleeps 1 ms between tries instead.
 #
 # ROWS (G1 - G3: a 1 MiB file relayed, len 2 MiB a call, into the probe's own stdout — a pipe made
-# NON-BLOCKING, whose reader waits 1 s before draining, so 64 KiB of room. The probe prints its first
-# call as `relayed <count> pos <file position>`, then relays until EOF, waiting for stdout at each
+# NON-BLOCKING, whose reader drains nothing before the first call has answered. The probe prints the pipe's
+# room (F_GETPIPE_SZ) and its first call as `relayed <count> pos <file position>`, then relays until EOF, waiting for stdout at each
 # -EAGAIN (fd_wait_ready; on cx a 1 ms sleep when it answers -ENOSYS), and exits 0 only when every
 # count was the file's advance, every -EAGAIN left the file where it was, and the counts total 1 MiB)
+#   ⚠ The room is ASKED FOR and the reader waits for the `relayed` line (6.7.22). It was 65536 and a reader 1 s
+#   late: Linux gives a new pipe 2 pages once the user's pipes pass fs.pipe-user-pages-soft, and a probe that starts
+#   late meets a draining reader, so a loaded box read `relayed 8192` / `relayed 131072`. RELAY_ROOM=8192 gives the
+#   probe such a pipe and RELAY_LATE=3 such a start: the gate passes with either.
 #   G1  x86_64 Linux: `relayed 65536 pos 65536` (the pipe's room; the file moved back past it), exit
 #       0, and the reader received the file byte-identical (6.7.19: `relayed 65536 pos 1048576`;
 #       6.7.20: `relayed 1048576 pos 1048576` after waiting for the reader)
@@ -132,6 +136,10 @@ if (file_write_all(src, buf, M1) != M1) { rc = 2; }
 var sfd = file_open(src, 0, 0);
 if (sfd < 0) { rc = 3; }
 if (fd_set_nonblocking(1) < 0) { rc = 4; }
+#ifdef RELAY_SMALL
+syscall(SYS_FCNTL, 1, 1031, 8192);          # F_SETPIPE_SZ: the pipe a user past the pipe limit gets
+#endif
+var room = syscall(SYS_FCNTL, 1, 1032, 0);  # F_GETPIPE_SZ; an error where the host has none
 var w = 0;
 var pos = 0;
 var total = 0;
@@ -143,7 +151,13 @@ if (rc == 0) {
         var b = sys_lseek(sfd, 0, 1);
         var x = async_relay_once(0, sfd, 1, buf, M1 * 2);
         var a = sys_lseek(sfd, 0, 1);
-        if (calls == 0) { w = x; pos = a; }
+        if (calls == 0) {                            # the reader starts on this line
+            w = x;
+            pos = a;
+            sys_write(2, "room ", 5); fmt_int_fd(2, room);
+            sys_write(2, "\nrelayed ", 9); fmt_int_fd(2, w); sys_write(2, " pos ", 5); fmt_int_fd(2, pos);
+            sys_write(2, "\n", 1);
+        }
         calls = calls + 1;
         if (x == 0 - 11) {
             stops = stops + 1;
@@ -164,8 +178,6 @@ if (rc == 0) {
     }
     file_close(sfd);
 }
-sys_write(2, "relayed ", 8); fmt_int_fd(2, w); sys_write(2, " pos ", 5); fmt_int_fd(2, pos);
-sys_write(2, "\n", 1);
 sys_write(2, "total ", 6); fmt_int_fd(2, total); sys_write(2, " calls ", 7); fmt_int_fd(2, calls);
 sys_write(2, " stops ", 7); fmt_int_fd(2, stops); sys_write(2, "\n", 1);
 if (rc == 0) {
@@ -174,11 +186,19 @@ if (rc == 0) {
 syscall(60, rc);
 EOF
 
-# Run the probe `$2` (with the runner words in $3..) in the scratch dir `$1`, its stdout a pipe whose
-# reader waits 1 s; leave `got.bin`, `err` and `rc` there.
+if [ -n "${RELAY_ROOM:-}" ]; then { echo '#define RELAY_SMALL'; cat "$T/probe.cyr"; } > "$T/probe2.cyr" && mv "$T/probe2.cyr" "$T/probe.cyr"; fi
+# The reader of a probe's stdout, run in its directory: nothing is read before the first call has answered or the
+# probe has ended. After 20 s it reads anyway, so a relay that waits for its reader still ends, and shows it.
+_drain() {
+    i=0
+    while [ ! -s rc ] && ! grep -q '^relayed .*pos [0-9]' err 2> /dev/null && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+    cat > got.bin
+}
+# Run the probe `$2` (with the runner words in $3..) in the scratch dir `$1`, its stdout a pipe read by `_drain`;
+# leave `got.bin`, `err` and `rc` there.
 _run() {
     d=$1; shift
-    ( cd "$d" && { timeout 60 "$@" 2> err; echo $? > rc; } | { sleep 1; cat > got.bin; } )
+    ( cd "$d" && { sleep "${RELAY_LATE:-0}"; timeout 60 "$@" 2> err; echo $? > rc; } | _drain )
 }
 
 # A row: the first call's line, the exit and the bytes the reader received.
@@ -187,8 +207,15 @@ _row() {
     line=$(cat "$d/err" 2>/dev/null | tr -d '\r' | grep -m1 '^relayed' || true)
     tl=$(cat "$d/err" 2>/dev/null | tr -d '\r' | grep -m1 '^total' || true)
     rc=$(cat "$d/rc" 2>/dev/null || echo none)
-    if [ "$line" = "relayed 65536 pos 65536" ] && [ "$rc" = 0 ] && cmp -s "$d/got.bin" "$d/_relay_src.bin"; then ok
-    else bad "$name: '$line' ($tl), exit $rc, received $(wc -c < "$d/got.bin" 2>/dev/null | tr -d ' ') B (want 'relayed 65536 pos 65536', exit 0, the file byte-identical)"; fi
+    # The pipe's room; where the host does not say (cxvm has no F_GETPIPE_SZ), what the first call took, when that is
+    # whole pages and short of the file.
+    room=$(cat "$d/err" 2>/dev/null | tr -d '\r' | sed -n 's/^room //p' | head -1)
+    if [ "${room:-0}" -le 0 ] 2> /dev/null; then
+        room=$(printf '%s' "$line" | sed -n 's/^relayed \([0-9][0-9]*\) .*/\1/p'); room=${room:-0}
+        if [ "$room" -le 0 ] || [ "$room" -ge 1048576 ] || [ $((room % 4096)) -ne 0 ]; then room="<whole pages, short of the file>"; fi
+    fi
+    if [ "$line" = "relayed $room pos $room" ] && [ "$rc" = 0 ] && cmp -s "$d/got.bin" "$d/_relay_src.bin"; then ok
+    else bad "$name: '$line' ($tl), exit $rc, received $(wc -c < "$d/got.bin" 2>/dev/null | tr -d ' ') B (want 'relayed $room pos $room', the pipe's room, exit 0, the file byte-identical)"; fi
 }
 
 # G1 — x86_64 Linux.
@@ -205,7 +232,7 @@ if [ ! -s "$T/cycc_cx" ] || [ ! -s "$T/cxvm" ]; then bad "G2: cannot build the c
 else
     "$T/cycc_cx" < "$T/probe.cyr" > "$T/g2/p.cyx" 2> "$T/g2/build"
     if [ -s "$T/g2/p.cyx" ]; then
-        ( cd "$T/g2" && { timeout 60 "$T/cxvm" < p.cyx 2> err; echo $? > rc; } | { sleep 1; cat > got.bin; } )
+        ( cd "$T/g2" && { sleep "${RELAY_LATE:-0}"; timeout 60 "$T/cxvm" < p.cyx 2> err; echo $? > rc; } | _drain )
         _row "G2 cx (cxvm)" "$T/g2"
     else bad "G2: the probe does not build for cx: $(grep -m2 error "$T/g2/build" | tr '\n' ' ')"; fi
 fi

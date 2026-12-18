@@ -525,6 +525,15 @@ fn main(): i64 {
     # 6.7.20 — fchdir and dup: shared on Linux / macOS, a -38 decline on PE (both) and agnos (fchdir).
     sys_fchdir(3);
     sys_dup(1);
+    # 6.7.22 — the leaf's monotonic clock, and the at-family's last three: -38 on PE and agnos, a -78
+    # decline for fchmodat2 on macOS. sys_getcwd is a -38 decline on PE.
+    sys_clock_monotonic_ns();
+    sys_symlinkat("/a", AT_FDCWD, "/b");
+    sys_readlinkat(AT_FDCWD, "/b", &rb, 64);
+    sys_fchmodat2(AT_FDCWD, "/b", 420, AT_SYMLINK_NOFOLLOW);
+    #ifndef CYRIUS_TARGET_AGNOS
+    sys_getcwd(&rb, 64);
+    #endif
     return 0;
 }
 var r = main();

@@ -10652,7 +10652,7 @@ another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RW
 data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
 the code and it are zeros outside both segments' file sizes. On x86_64 (`p_align` 4 KB) that is
 under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
-executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 592 B with `CYRIUS_WX=0`) and its size
+executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 752 B with `CYRIUS_WX=0`) and its size
 moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
 That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
 and only a 64 KB-aligned data offset keeps the code's last page and the data's first apart on all
@@ -11629,6 +11629,17 @@ secure exec is no longer taken for one (it was, because its `/proc/self/auxv` re
 process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed and takes
 the trusted helper.
 
+**A set-id start reopens a closed fd 0, 1 or 2 (Linux, 6.7.22).** When the kernel marks the start
+secure (AT_SECURE: a setuid / setgid exec, file capabilities, an LSM transition), the same start-up
+code runs `fcntl(F_GETFD)` on fds 0, 1 and 2 and opens `/dev/null` on each one that is closed, before
+any global initializer: write-only for 0 and read-only for 1 and 2, as glibc does, so a stray read or
+write still fails with -9 and only the number is taken. If that open fails the program exits 127
+without running. Until 6.7.22 a set-id program run with `2>&-` got fd 2 from its first open, and its
+diagnostics went into that file with its privileges. An ordinary start is unchanged: no syscall, and a
+closed std fd stays closed, as under libc. It needs no stdlib, on x86_64 and aarch64, static, `--pie`
+and cyrld-linked; a `shared;` or `object;` image in a foreign host, and a `kernel;` image, carry none of
+it (the host process owns its fds). The check is Linux's: a set-id program on macOS gets none from cyrius.
+
 `args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
 bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
 and a **negative errno** when the command line cannot be read: -12 when a buffer cannot be
@@ -12039,6 +12050,12 @@ The rules, in order:
    issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
    now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
    peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
+   ⭐ 6.7.22 added `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` to the shared
+   Linux / macOS peer, with the names x86_64 lacked (`SYS_SYMLINKAT` 266, `SYS_READLINKAT` 267) and
+   `SYS_FCHMODAT2` (452 on every arch). Both Macs reach Darwin's symlinkat 474 / readlinkat 473;
+   Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor (`F_GETPATH`) and keeps
+   Linux's answer, the length with its NUL; `sys_fchmodat2` is -78. A raw 266 or 267 on
+   ELF-aarch64 (clock_adjtime, syncfs there) now warns with the name to spell.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);
@@ -12092,7 +12109,10 @@ The rules, in order:
    threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number
    plus 1. Any other arity is reported by name (`syscall 228 not routed at this arity`).
    Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
-   instead.
+   instead — or, for the clock alone, `sys_clock_monotonic_ns()`,
+   which `lib/syscalls.cyr` has on every target since 6.7.22 and which `clock_now_ns` is.
+   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx) keeps Linux's contract on both Macs: Linux's
+   clock ids (Darwin's `CLOCK_MONOTONIC` is 6, and its 1 is no clock) and a filled timespec.
    ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
    that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
    Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's

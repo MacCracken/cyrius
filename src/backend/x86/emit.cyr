@@ -480,6 +480,19 @@ fn EALIGN_RSP_16(S): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xE4); EB(S, 0xF0);
     return 0;
 }
+# 6.7.22: the set-id start's std-fd check, the 128 bytes src/backend/x86/secure_start.cyr lists, eight at a
+# time. A Linux executable's landing only (`_x86_landing`). IR-opaque. CHANGELOG [6.7.22]
+fn _x86_secure_start(S): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    var n = x86_secure_start_len() / 4;
+    var w = 0;
+    while (w < n) {
+        E8(S, x86_secure_start_word(w) | (x86_secure_start_word(w + 1) << 32));
+        w = w + 2;
+    }
+    _flags_reflect_rax = 0;
+    return 0;
+}
 # ⛔ THE x86 ENTRY LANDING — the bytes a process entry runs before the gvar inits, for the target
 # the image is for, in this order (each relies on the ones before it):
 #   UEFI       `lea r13, [rsp]` (EPARK_EFI_RSP): EEXIT returns to firmware with `mov rsp, r13; ret`,
@@ -501,7 +514,8 @@ fn EALIGN_RSP_16(S): i64 {
 #              getenv read the initial stack, not /proc (a chroot without /proc, no free fd). A global,
 #              not a register: a `shared;` image has no landing, its anchor stays 0 and the stdlib
 #              falls back to /proc. Only when the program declares the anchor (found by name, as
-#              `main` is); a program without the stdlib emits nothing. rcx is free here.
+#              `main` is); a program without the stdlib stores nothing. rcx is free here. THEN, whatever
+#              the program includes, the set-id start's std-fd check (src/backend/x86/secure_start.cyr).
 #   UEFI       `mov r14, rcx; mov r15, rdx`: ImageHandle and SystemTable, saved for the efi_main
 #              trampoline (both callee-saved in SysV and MS x64, so they survive the gvar inits).
 # All of it runs BEFORE EMIT_GVAR_INITS: a `var r = main();` initializer runs inside that block, so a
@@ -526,6 +540,7 @@ fn _x86_landing(S): i64 {
             _EVRCX(S, vi);      # rcx = &_args_sp0   (movabs; lea [rip+] under --pie)
             E3(S, 0x218948);    # mov [rcx], rsp     (48 89 21)
         }
+        _x86_secure_start(S);   # 6.7.22: a set-id start's closed fd 0 / 1 / 2 -> /dev/null
     }
     if (_TARGET_EFI_APPLICATION == 1) {
         EMOV_R14_RCX(S);    # 49 89 CE
@@ -1656,6 +1671,10 @@ fn EMACHO_SYSXLAT(S): i64 {
     _msx(S, 264, 0x20001D1);  # renameat   264 → 465
     _msx(S, 265, 0x20001D7);  # linkat     265 → 471
     _msx(S, 268, 0x20001D3);  # fchmodat   268 → 467
+    # 6.7.22: the last two of the family the arm64 chain routes (36 → 474, 78 → 473); the numbers
+    # are that chain's, and (target, dirfd, linkpath) / (dirfd, path, buf, size) match Linux's.
+    _msx(S, 266, 0x20001DA);  # symlinkat  266 → 474
+    _msx(S, 267, 0x20001D9);  # readlinkat 267 → 473
     # v6.5.16: lstat. This peer's SYS_LSTAT is 6; Darwin's lstat is **190** (legacy
     # struct), not the stat64 spelling 340 — same layout argument as newfstatat above,
     # live-probed on ach (190 → mode@8=0100644, size@72=400).

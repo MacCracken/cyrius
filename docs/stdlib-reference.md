@@ -916,13 +916,17 @@ The single public include point for syscalls; it delegates to a per-target peer
 (`syscalls_x86_64_linux` / `syscalls_aarch64_linux` / `syscalls_macos` /
 `syscalls_windows` / `syscalls_x86_64_agnos`, the last two **standalone**) plus
 the shared `syscalls_linux_common` (which the macOS peer also includes). Never include a peer
-directly. On x86_64 Linux at 6.7.20 that resolves to **142 `SYS_*` number constants + 127 `sys_*`
-wrappers** (23 wrappers in the x86_64 peer, 104 in linux_common) — re-derive with
+directly. On x86_64 Linux at 6.7.22 that resolves to **146 `SYS_*` number constants + 132 `sys_*`
+wrappers** (23 wrappers in the x86_64 peer, 109 in linux_common) — re-derive with
 `grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr` and
 `grep -cE '^\s*SYS_[A-Z0-9_]+\s*=' lib/syscalls_x86_64_linux.cyr`. The peer files
 are the signature reference for the wrappers not listed here (`cyrdoc <peer>` renders them).
 
-Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`.
+Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22), `sys_symlinkat` / `sys_readlinkat` / `sys_getcwd` / `sys_fchmodat2` (6.7.22).
+
+Links by directory fd, the working directory, and chmod with flags (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
+
+Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22).
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
 
@@ -1707,7 +1711,7 @@ RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr
 
 ### chrono.cyr
 
-Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic.
+Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`).
 
 The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
 date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
@@ -1722,9 +1726,9 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds |
+| `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (`syscalls.cyr`'s `sys_clock_monotonic_ns` since 6.7.22: include that leaf alone if this is all you need) |
 | `clock_now_ms` | `clock_now_ms() → i64` | Current monotonic time in milliseconds |
-| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds |
+| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000` |
 | `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds |
 | `sleep_ms` | `sleep_ms(ms)` | Sleep for ms milliseconds (portable across Linux/macOS/Windows/agnos). `ms < 0` sleeps 0; above INT_MAX it sleeps INT_MAX (~24.8 days), never its low 32 bits (6.6.20) |
 | `dur_new` | `dur_new(secs, nsecs) → ptr` | Create duration struct {secs, nsecs} |
@@ -1737,8 +1741,10 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
 | `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
-| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse `YYYY-MM-DDTHH:MM:SS` (any 4-digit year; bytes past the 19th unread) to epoch seconds, returns -1 on error. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A non-digit in a digit field, and so the expanded form, is an error, and so is a day the month does not have (2023-02-29, 2023-04-31; 6.7.21) |
+| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. Until 6.7.22 an offset was read as `Z`, and a wrong separator, a missing `Z` and trailing text were accepted. A leap second (`:60`), the expanded year form and a day the month does not have (6.7.21) are errors |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
+| `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
+| `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds, chrono's form |
 
 ### flags.cyr
 

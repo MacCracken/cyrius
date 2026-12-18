@@ -16,6 +16,7 @@ include "lib/io.cyr"
 include "lib/vec.cyr"
 include "lib/args.cyr"
 include "lib/syscalls.cyr"
+include "src/backend/x86/secure_start.cyr"    # the set-id start's std-fd check a cycc landing carries (6.7.22)
 
 # ELF section type constants
 var SHT_NULL     = 0;
@@ -309,9 +310,9 @@ fn args_anchor_va(mi): i64 {
     return 0 - 1;
 }
 
-# The `_start` stub's bytes: a 13-byte anchor store per module with an anchor, a 5-byte call per module, and the
-# 9-byte exit (emit_executable).
-fn stub_bytes(): i64 { return 13 * ANCHOR_COUNT + 5 * MOD_COUNT + 9; }
+# The `_start` stub's bytes: a 13-byte anchor store per module with an anchor, the set-id start's std-fd check
+# (src/backend/x86/secure_start.cyr, 6.7.22), a 5-byte call per module, and the 9-byte exit (emit_executable).
+fn stub_bytes(): i64 { return 13 * ANCHOR_COUNT + x86_secure_start_len() + 5 * MOD_COUNT + 9; }
 
 # Pass 1: concatenate .text — assign each module a base offset in merged output.
 fn assign_text_layout(): i64 {
@@ -1140,8 +1141,8 @@ fn remap_intra_module_calls(): i64 {
 
 # Write the linked merged sections as an ET_EXEC ELF to `out_path`.
 # Entry is a `_start` stub (stub_bytes) that stores the entry rsp into each
-# module's args anchor, calls every module's `_cyrius_init` and exits with the
-# last one's rax as status. Stub needed because _cyrius_init
+# module's args anchor, reopens a set-id start's closed std fds, calls every
+# module's `_cyrius_init` and exits with the last one's rax as status. Stub needed because _cyrius_init
 # ends with `leave; ret` — returning to argc would SIGSEGV.
 # Layout: 64 B ELF header + 56 B program header + merged_text (aligned) +
 # merged_data (aligned) + merged_rodata (aligned) + the _start stub, then
@@ -1166,8 +1167,8 @@ fn emit_executable(out_path): i64 {
     var rodata_off = data_off + MERGED_DATA_SIZE;
     rodata_off = align8(rodata_off);
     var stub_off = rodata_off + MERGED_RODATA_SIZE;
-    # Stub = the args-anchor stores (13 bytes per module that has one, 6.7.21), then one
-    # `call _cyrius_init` per module (5 bytes each, reverse
+    # Stub = the args-anchor stores (13 bytes per module that has one, 6.7.21), the set-id start's
+    # std-fd check (6.7.22), then one `call _cyrius_init` per module (5 bytes each, reverse
     # cmdline order so deps init first, cmdline-arg-0 init last — its rax
     # becomes the exit status). Plus 9 bytes for `mov edi,eax; mov eax,60; syscall`.
     var stub_size = stub_bytes();
@@ -1238,6 +1239,8 @@ fn emit_executable(out_path): i64 {
     # entry stack pointer ([rsp] = argc, argv, NULL, envp — the store a cycc executable's landing makes):
     #   48 B8 imm64         movabs rax, &_args_sp0   (any VA: no disp32 range to outgrow)
     #   48 89 20            mov [rax], rsp
+    # Then the 128 bytes a cycc landing runs on a set-id start (src/backend/x86/secure_start.cyr): the linked
+    # program has no landing, so without them its first open took a closed std fd's number. CHANGELOG [6.7.22]
     # For each module in REVERSE cmdline order:
     #   E8 xx xx xx xx      call _cyrius_init of that module
     # then:
@@ -1257,6 +1260,13 @@ fn emit_executable(out_path): i64 {
             cur_off = cur_off + 13;
         }
         ai = ai + 1;
+    }
+    var swords = x86_secure_start_len() / 4;
+    var sw = 0;
+    while (sw < swords) {
+        store32(O + cur_off, x86_secure_start_word(sw));
+        cur_off = cur_off + 4;
+        sw = sw + 1;
     }
     var mi = MOD_COUNT - 1;
     while (mi >= 0) {

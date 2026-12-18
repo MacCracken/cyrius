@@ -194,14 +194,16 @@ fn _cx_host_getrandom(buf, len, flags): i64 {
 # {sec, nsec}; this note said "untouched" for both until 6.6.10) — and Windows routes it to
 # GetTickCount64, milliseconds since boot. Neither Mac leaves a Linux timespec. So read
 # the host clock through lib/chrono.cyr, which is written per host, and fill the timespec
-# here. clk 0 (CLOCK_REALTIME) is wall time; every other id is the monotonic clock. No host errno
+# here. Linux's wall clocks — 0 CLOCK_REALTIME, 5 CLOCK_REALTIME_COARSE, 8 CLOCK_REALTIME_ALARM, 11
+# CLOCK_TAI — are wall time (until 6.7.22 only 0 was, and the other three answered uptime); every
+# other id is the monotonic clock. No host errno
 # reaches the guest from here (lib/chrono.cyr's readers answer nanoseconds; the one failure is
 # cxvm's own -EFAULT, 14 on Darwin too), so it needs no _cx_errno_linux (6.7.16).
 # CHANGELOG [6.6.8]
 fn _cx_host_clock_gettime(clk, ts): i64 {
     if (ts == 0) { return 0 - 14; }   # -EFAULT, as Linux answers a null timespec
     var ns = 0;
-    if (clk == 0) { ns = clock_epoch_ns(); } else { ns = clock_now_ns(); }
+    if (clk == 0 || clk == 5 || clk == 8 || clk == 11) { ns = clock_epoch_ns(); } else { ns = clock_now_ns(); }
     store64(ts, ns / 1000000000);
     store64(ts + 8, ns % 1000000000);
     return 0;

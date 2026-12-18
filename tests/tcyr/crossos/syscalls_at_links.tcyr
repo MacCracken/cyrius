@@ -1,0 +1,182 @@
+# syscalls_at_links.tcyr — 6.7.22: `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and
+# `sys_fchmodat2` exist on every target, and do what their names say where the target has the call.
+#
+# ⛔ WHY. None of the four had a wrapper, and x86_64 had no name for two of the numbers, so kriya
+# spelled 266 / 267 / 452 and SYS_GETCWD per arch (issues/2026-11-03-stdlib-has-no-symlinkat-
+# readlinkat-getcwd-fchmodat2.md). A tree walker copying a link needs the dirfd forms: sys_symlink
+# and sys_readlink resolve from the cwd. Before the fix this file does not compile.
+#
+# Each row separates the right call from a near miss: the same link name exists under the dirfd and
+# in the cwd with a DIFFERENT text, so a call that dropped its dirfd reads the other one. Both Macs
+# reach Darwin's own numbers (x86 through EMACHO_SYSXLAT's 266 / 267 rows, arm64 through ESYSXLAT's
+# 36 / 78), and sys_getcwd there is open(".") + F_GETPATH, held to Linux's contract: the length with
+# its NUL, and -ERANGE with nothing written when that does not fit.
+# Windows and cx decline all four with -38; agnos declines the three by-fd ones.
+#
+# Mutations, each RED here: sys_symlinkat passing AT_FDCWD for its dirfd (x86_64); EMACHO_SYSXLAT's
+# 266 and 267 targets swapped (ach); sys_getcwd's macOS arm answering the length without the NUL, or
+# dropping its size check (ecb, ach). CHANGELOG [6.7.22]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+var buf[64];
+
+fn poison(): i64 {
+    store64(&buf, 0x5A5A5A5A5A5A5A5A);
+    store64(&buf + 8, 0x5A5A5A5A5A5A5A5A);
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+var _al_native = 1;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+var _al_native = 1;
+#endif
+#ifdef CYRIUS_TARGET_WIN
+var _al_native = 0;
+#endif
+#ifdef CYRIUS_TARGET_CX
+var _al_native = 0;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+var _al_native = 0;
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# "<a>/<b>", NUL-terminated (no doubled slash when `a` is "/").
+fn join(a, b): i64 {
+    var al = strlen(a);
+    var bl = strlen(b);
+    var out = alloc(al + bl + 2);
+    memcpy(out, a, al);
+    if (al == 0 || load8(a + al - 1) != 47) { store8(out + al, 47); al = al + 1; }
+    memcpy(out + al, b, bl);
+    store8(out + al + bl, 0);
+    return out;
+}
+
+# 1 when the `n` bytes a readlinkat wrote are `want`, the byte after them untouched.
+fn text_is(n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    if (memeq(&buf, want, n) != 1) { return 0; }
+    return load8(&buf + n) == 0x5A;
+}
+
+fn link_rows(root, name, dfd): i64 {
+    test_group("6.7.22 — symlinkat / readlinkat resolve the name under the dirfd, or under the cwd");
+    assert_eq(sys_symlinkat("under", dfd, name), 0, "sys_symlinkat(\"under\", dirfd, name) is 0");
+    assert_eq(sys_symlinkat("in-the-cwd", AT_FDCWD, name), 0, "the same name in the cwd is free: AT_FDCWD is 0");
+    poison();
+    var n = sys_readlinkat(dfd, name, &buf, 64);
+    assert_eq(text_is(n, "under"), 1, "sys_readlinkat(dirfd, name) reads \"under\", no NUL");
+    poison();
+    n = sys_readlinkat(AT_FDCWD, name, &buf, 64);
+    assert_eq(text_is(n, "in-the-cwd"), 1, "sys_readlinkat(AT_FDCWD, name) reads the cwd's");
+    poison();
+    n = sys_readlink(join(root, name), &buf, 64);
+    assert_eq(text_is(n, "under"), 1, "sys_readlink of <root>/<name> agrees: it is there");
+    poison();
+    assert_eq(sys_readlinkat(dfd, name, &buf, 3), 3, "a 3-byte buffer takes 3 bytes");
+    assert_eq(load8(&buf + 3), 0x5A, "...and the byte after them is untouched");
+    assert_eq(sys_symlinkat("again", dfd, name), 0 - 17, "a taken name is -EEXIST");
+    assert_eq(sys_readlinkat(dfd, "absent", &buf, 64), 0 - 2, "an absent name is -ENOENT");
+    assert_eq(sys_readlinkat(AT_FDCWD, root, &buf, 64), 0 - 22, "a directory is no symlink: -EINVAL");
+    assert_eq(sys_readlinkat(0 - 1, name, &buf, 64), 0 - 9, "a relative name under a bad dirfd is -EBADF");
+    return 0;
+}
+
+fn mode_rows(name, dfd): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    test_group("6.7.22 — macOS has no fchmodat2: -78 (Darwin's ENOSYS)");
+    assert_eq(sys_fchmodat2(dfd, name, 420, AT_SYMLINK_NOFOLLOW), 0 - 78, "sys_fchmodat2 is -78");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    test_group("6.7.22 — fchmodat2: the kernel reads the flags, or is older than 6.6");
+    var r = sys_fchmodat2(dfd, name, 420, AT_SYMLINK_NOFOLLOW);
+    if (r == 0 - 38) {
+        assert_skip("this kernel has no fchmodat2 (Linux 6.6): -38, as documented");
+        return 0;
+    }
+    assert_eq(r, 0 - 95, "AT_SYMLINK_NOFOLLOW on a symlink is -EOPNOTSUPP");
+    var file = test_scratch("atl_file");
+    var fd = sys_openat(dfd, file, O_WRONLY | O_CREAT | O_EXCL, 420);
+    assert_gte(fd, 0, "premise: a file under the dirfd");
+    sys_close(fd);
+    var st[256];
+    assert_eq(sys_fchmodat2(dfd, file, 256, 0), 0, "sys_fchmodat2(dirfd, file, 0400, 0) is 0");
+    assert_eq(sys_fstatat(dfd, file, &st, 0), 0, "...the file stats");
+    assert_eq(load32(&st + STAT_MODE) & 0x1FF, 256, "...and its mode is 0400");
+    assert_eq(sys_unlinkat(dfd, file, 0), 0, "the file removed");
+    #endif
+    return 0;
+}
+
+fn cwd_rows(root): i64 {
+    test_group("6.7.22 — sys_getcwd: the absolute path, its length with the NUL");
+    var p0[1100];
+    var p1[1100];
+    var n0 = sys_getcwd(&p0, 1024);
+    assert(n0 > 0, "the working directory reads back");
+    assert_eq(load8(&p0), 47, "...absolute");
+    assert_eq(n0, strlen(&p0) + 1, "...and the answer is its length with the NUL");
+    assert_eq(sys_chdir(root), 0, "premise: chdir into the fixture directory");
+    var want = join(&p0, root);
+    var n1 = sys_getcwd(&p1, 1024);
+    assert_eq(streq(&p1, want), 1, "after chdir it is <cwd>/<root>");
+    assert_eq(n1, strlen(want) + 1, "...with that length");
+    poison();
+    assert_eq(sys_getcwd(&buf, 4), 0 - 34, "a 4-byte buffer is -ERANGE");
+    assert_eq(load64(&buf), 0x5A5A5A5A5A5A5A5A, "...and nothing was written");
+    assert_eq(sys_getcwd(&p1, n1 - 1), 0 - 34, "one byte short (no room for the NUL) is -ERANGE");
+    assert_eq(sys_getcwd(&p1, n1), n1, "exactly enough fits");
+    assert_eq(sys_getcwd(0, 1024), 0 - 14, "a null buffer is -EFAULT");
+    assert_eq(sys_chdir(&p0), 0, "back to the starting directory");
+    return 0;
+}
+
+fn native_rows(): i64 {
+    var root = test_scratch("atl_root");
+    var name = test_scratch("atl_link");
+    assert_eq(sys_mkdir(root, 493), 0, "premise: the fixture directory is created");
+    var dfd = sys_open(root, O_RDONLY | O_DIRECTORY, 0);
+    assert_gte(dfd, 0, "premise: it opens as a directory");
+    link_rows(root, name, dfd);
+    mode_rows(name, dfd);
+    cwd_rows(root);
+    test_group("the fixtures are removed");
+    assert_eq(sys_unlinkat(dfd, name, 0), 0, "the link under the dirfd removed");
+    assert_eq(sys_unlink(name), 0, "the link in the cwd removed");
+    sys_close(dfd);
+    assert_eq(sys_rmdir(root), 0, "the directory removed");
+    return 0;
+}
+native_rows();
+#endif
+#endif
+#endif
+
+if (_al_native == 0) {
+    test_group("6.7.22 — no at-family here: the by-fd calls decline with -ENOSYS (-38)");
+    poison();
+    assert_eq(sys_symlinkat("t", AT_FDCWD, "atl_declined"), 0 - 38, "sys_symlinkat is -38");
+    assert_eq(sys_readlinkat(AT_FDCWD, "atl_declined", &buf, 64), 0 - 38, "sys_readlinkat is -38");
+    assert_eq(sys_fchmodat2(AT_FDCWD, "atl_declined", 420, 0), 0 - 38, "sys_fchmodat2 is -38");
+    assert_eq(load64(&buf), 0x5A5A5A5A5A5A5A5A, "...and the buffer keeps what the caller stored");
+}
+# agnos gives sys_getcwd its own number (#113), so only Windows and cx decline it.
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_getcwd(&buf, 64), 0 - 38, "windows: sys_getcwd is -38 (no GetCurrentDirectoryW route)");
+assert_eq(load64(&buf), 0x5A5A5A5A5A5A5A5A, "...and writes nothing");
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_eq(sys_getcwd(&buf, 64), 0 - 38, "cx: sys_getcwd is -38 (cxvm does not serve 79)");
+assert_eq(load64(&buf), 0x5A5A5A5A5A5A5A5A, "...and writes nothing");
+#endif
+
+var r = assert_summary();

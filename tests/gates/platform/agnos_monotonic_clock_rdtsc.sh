@@ -13,6 +13,12 @@
 # requires each to test the result `< 0` / `>= 0`, with any #40 read strictly after that test.
 # A new copy (a socket deadline, a third clock) is pinned the moment it is written.
 #
+# 6.7.22 — the read moved from lib/chrono.cyr's clock_now_ns down to lib/syscalls.cyr's
+# sys_clock_monotonic_ns, which clock_now_ns now is: axis 1 pins the new fn as the latched reader,
+# and axis 2 builds BOTH spellings (chrono's, and the leaf alone), so a clock_now_ns that stopped
+# delegating fails there. Mutations: clock_now_ns returning sys_uptime_ms() * 1000000 -> axis 1
+# (a #40 reader with no #95) RED; the latch assignment deleted -> axis 1 RED.
+#
 # ⛔ WHY. A foreground `run` program on AGNOS executes with IF CLEARED — only /bin/agnsh gets
 # IF=1 — so the 100 Hz timer ISR never fires, `timer_ticks` never advances, and #40 is FROZEN
 # for that program's entire run. Anything timing itself with it measured exactly ZERO, forever,
@@ -66,7 +72,7 @@ cd "$R" || { echo "FAIL agnos_monotonic_clock_rdtsc: cannot cd to the tree root 
 #   (c) any #40 read — `sys_uptime_ms()`, `syscall(40)`, `syscall(SYS_UPTIME_MS)`; spelling it
 #       raw does not dodge the axis — must come AFTER that test, i.e. only as the fallback.
 # A fn that reads #40 and NOT #95 fails too: that is the frozen-timer_ticks clock of v6.6.0.
-# clock_now_ns and bench's now_ns must also LATCH (assign a top-level flag after the test), so a
+# sys_clock_monotonic_ns and bench's now_ns must also LATCH (assign a top-level flag after the test), so a
 # refused boot costs one #95 call and not one per read. Prints "BAD <file>:<fn> <why>" per
 # violation and "OK <file>:<fn> [latch]" per conforming reader.
 A1=$(awk '
@@ -114,12 +120,12 @@ BAD1=$(printf '%s\n' "$A1" | grep '^BAD ' || true)
   echo "FAIL agnos_monotonic_clock_rdtsc axis1: a #95 (uptime_us) reader does not handle the -1 sentinel:"
   printf '%s\n' "$BAD1" | sed 's/^BAD /    /'
   echo "  #95 answers -1 whenever TSC calibration was refused (always under mirshi); an unchecked"
-  echo "  read is a clock that stands still. Test it and fall back to #40 (see lib/chrono.cyr)."; exit 1; }
+  echo "  read is a clock that stands still. Test it and fall back to #40 (see lib/syscalls.cyr)."; exit 1; }
 NR1=$(printf '%s\n' "$A1" | grep -c '^OK ' || true)
-# ANTI-VACUOUS: an awk that matched nothing reports nothing wrong. chrono, bench and sakshi
+# ANTI-VACUOUS: an awk that matched nothing reports nothing wrong. syscalls, bench and sakshi
 # all read #95 today, so fewer than 3 readers means the scan is broken, not the tree clean.
-[ "$NR1" -ge 3 ] || { echo "FAIL agnos_monotonic_clock_rdtsc axis1: derived only $NR1 #95 readers in lib/ (expected >= 3: chrono, bench, sakshi) — the scan is reading nothing"; exit 1; }
-for want in 'lib/chrono.cyr:clock_now_ns' 'lib/bench.cyr:now_ns'; do
+[ "$NR1" -ge 3 ] || { echo "FAIL agnos_monotonic_clock_rdtsc axis1: derived only $NR1 #95 readers in lib/ (expected >= 3: syscalls, bench, sakshi) — the scan is reading nothing"; exit 1; }
+for want in 'lib/syscalls.cyr:sys_clock_monotonic_ns' 'lib/bench.cyr:now_ns'; do
   printf '%s\n' "$A1" | grep -q "^OK $want latch\$" || {
     echo "FAIL agnos_monotonic_clock_rdtsc axis1: $want is not a LATCHED #95 reader."
     echo "  It must read #95 first and, on the first < 0 answer, set a top-level flag and use #40"
@@ -143,9 +149,13 @@ include "lib/chrono.cyr"
 fn main(): i64 { return clock_now_ns(); }
 var e = main();
 EOF
-CYRIUS_DCE=1 CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/c.cyr" > "$T/c.out" 2>"$T/c.err" || {
-  echo "FAIL agnos_monotonic_clock_rdtsc axis2: CYRIUS_TARGET_AGNOS build failed"
-  grep -E '^error' "$T/c.err" | head -3 | sed 's/^/    /'; exit 1; }
+# 6.7.22: the same read from the syscalls leaf alone, with no chrono in the build.
+printf '%s\n' 'include "lib/syscalls.cyr"' 'fn main(): i64 { return sys_clock_monotonic_ns(); }' 'var e = main();' > "$T/leaf.cyr"
+for p in c leaf; do
+  CYRIUS_DCE=1 CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/$p.cyr" > "$T/$p.out" 2>"$T/$p.err" || {
+    echo "FAIL agnos_monotonic_clock_rdtsc axis2: CYRIUS_TARGET_AGNOS build of the $p probe failed"
+    grep -E '^error' "$T/$p.err" | head -3 | sed 's/^/    /'; exit 1; }
+done
 
 if command -v llvm-objdump > /dev/null 2>&1; then
   # ⚠ DISASSEMBLE TO A FILE, THEN GREP — never `objdump | grep`. `grep -q` closes the pipe
@@ -153,15 +163,17 @@ if command -v llvm-objdump > /dev/null 2>&1; then
   # 141 → this gate false-REDs with axis 3's message under `bash -eo pipefail` while passing
   # under /bin/sh. `grep -c` is no safer: it exits 1 on a count of 0, which aborts the
   # assignment under `set -e`. Both shapes are spelled out below. CHANGELOG [6.6.5].
-  llvm-objdump -d --no-show-raw-insn "$T/c.out" > "$T/c.dis" 2>/dev/null || true
-  N95=$(_nsys 0x5f "$T/c.dis")
-  [ "$N95" -ge 1 ] || {
-    echo "FAIL agnos_monotonic_clock_rdtsc axis2: the AGNOS build emits no syscall 95 (0x5f)."
-    echo "  The uptime_us wrapper is not reaching the binary, so axis 1 proves nothing."; exit 1; }
-  N40=$(_nsys 0x28 "$T/c.dis")
-  [ "$N40" -ge 1 ] || {
-    echo "FAIL agnos_monotonic_clock_rdtsc axis2: the AGNOS build emits no syscall 40 (0x28) —"
-    echo "  clock_now_ns has lost its #40 fallback, so a refused-calibration boot has no clock."; exit 1; }
+  for p in c leaf; do
+    llvm-objdump -d --no-show-raw-insn "$T/$p.out" > "$T/$p.dis" 2>/dev/null || true
+    N95=$(_nsys 0x5f "$T/$p.dis")
+    [ "$N95" -ge 1 ] || {
+      echo "FAIL agnos_monotonic_clock_rdtsc axis2: the AGNOS build of the $p probe emits no syscall 95 (0x5f)."
+      echo "  The uptime_us wrapper is not reaching the binary, so axis 1 proves nothing."; exit 1; }
+    N40=$(_nsys 0x28 "$T/$p.dis")
+    [ "$N40" -ge 1 ] || {
+      echo "FAIL agnos_monotonic_clock_rdtsc axis2: the AGNOS build of the $p probe emits no syscall 40 (0x28) —"
+      echo "  the clock has lost its #40 fallback, so a refused-calibration boot has no clock."; exit 1; }
+  done
 else
   echo "  (llvm-objdump absent — axis 2 emission check NOT run)"; GATE_SKIPS=$((GATE_SKIPS + 1))
 fi
@@ -248,5 +260,5 @@ if [ "$GATE_SKIPS" -gt 0 ]; then
   exit 77
 fi
 
-echo "PASS agnos_monotonic_clock_rdtsc: $NR1 #95 readers in lib/ all test the -1 sentinel, #40 only as the fallback, clock_now_ns + bench now_ns latched · both AGNOS builds emit syscall 95 + 40 and no raw 228 · the Linux path still uses clock_gettime"
+echo "PASS agnos_monotonic_clock_rdtsc: $NR1 #95 readers in lib/ all test the -1 sentinel, #40 only as the fallback, sys_clock_monotonic_ns + bench now_ns latched · both AGNOS builds emit syscall 95 + 40 and no raw 228 · the Linux path still uses clock_gettime"
 exit 0

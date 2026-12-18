@@ -1807,6 +1807,10 @@ _chk_gate "$ROOT/tests/gates/stdlib/print_helpers_one_write.sh"
 # exactly zero. #95 (rdtsc) is the only correct monotonic source there — and cyrius already
 # documented that, two files away from the code that walked into it.
 _chk_gate "$ROOT/tests/gates/platform/agnos_monotonic_clock_rdtsc.sh"
+# 6.7.22 — clock_epoch_secs asks Linux for CLOCK_REALTIME_COARSE and clock_epoch_ns for
+# CLOCK_REALTIME (read from qemu -strace: the values cannot tell them apart), and cxvm serves the
+# wall-clock ids as wall time. Mutations in its header.
+_chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 
 # ⛔ v6.6.1 — `CYRIUS_DCE=1` emitted a PE that faulted 0xC0000005 BEFORE main, and an x86 Mach-O
 # that SIGSEGV'd on real Intel-Mac hardware. v6.5.72 made DCE physically remove dead bodies and
@@ -2280,6 +2284,10 @@ _chk_gate "$ROOT/tests/gates/platform/linux_argv_without_proc.sh"
 # closed); fdlopen loads non-dumpable and in a chroot without /proc (both were -9), and with every
 # fd held answers -1, its helper unopenable (it was -9); qemu-aarch64; cx keeps its answer.
 _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
+# 6.7.22 — a SET-ID start with fd 0, 1 or 2 closed opens /dev/null on it before the program runs: the filed
+# repro in a real set-id exec (cycc, --pie, cyrld-linked), no syscall added to an ordinary start, aarch64
+# under qemu through a forged entry stack, and the three mutants that reopen the hole.
+_chk_gate "$ROOT/tests/gates/platform/secure_exec_reopens_std_fds.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_decls` (the reader coverage and distlib use): pub/public, attributes, indentation,
