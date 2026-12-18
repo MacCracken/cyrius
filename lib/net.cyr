@@ -961,6 +961,7 @@ fn sock_connect(fd, addr, port) : Result {
         if (fd < 0) { return Err(9); }             # EBADF for a negative fd,
         return Err(88);                            # ENOTSOCK for any other
     }
+    if (_agnos_sock_in_use(fd) == 1) { return Err(106); }   # EISCONN, as sys_connect. CHANGELOG [6.7.22]
     var conn = sys_sock_connect(_agnos_bswap32(addr), port, 0);
     if (conn < 0) { return Err(1); }
     _agnos_sock_bind(fd, conn);
@@ -1294,6 +1295,7 @@ fn net_connect_nb(fd, addr, port, timeout_ms): i64 {
     # failure (timeout_ms was advisory on every kernel until 6.7.22). An fd that is not a tagged socket
     # fd is refused BEFORE #47 (its conn would leak). CHANGELOG [6.7.12] [6.7.22]
     if (_agnos_is_sock_fd(fd) == 0) { return _NET_CONN_NB_ERR; }
+    if (_agnos_sock_in_use(fd) == 1) { return _NET_CONN_NB_ERR; }   # EISCONN: connected or listening
     var nb = _agnos_has_1718();
     var aconn = 0 - 1;
     if (nb == 1) { aconn = sys_sock_connect_dl(_agnos_bswap32(addr), port, 0, 0); }

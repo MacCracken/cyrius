@@ -117,7 +117,9 @@
 # not checked -> 1 FAIL (EP_TCP | 3 waits on conn 3); the INT_MAX clamp gone -> 1 FAIL; SC_TIMED dropped
 # -> 5 FAIL; the connect given #47's own deadline -> 3 FAIL (a timeout reads as a refusal); EPOLLERR /
 # EPOLLHUP not read -> 1 FAIL (a refusal is "connected"); a failed connect's conn not closed -> 4 FAIL,
-# its slot left bound -> 2 FAIL; http arming the socket's timeout on -38 alone -> 1 FAIL.
+# its slot left bound -> 2 FAIL; http arming the socket's timeout on -38 alone -> 1 FAIL. The connect
+# on a connected fd (it took a second conn and lost the first, a leak): either arm's check removed
+# -> 2 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1627,6 +1629,28 @@ check "a connect whose wait cannot be made is _NET_CONN_NB_ERR, its conn closed"
 run "$T/a23c.cyr" epold
 check "a kernel before 1.57.18 keeps the blocking #47 with a3 = 0: 0 connected, no epoll" "2130706433 8080 0 0 / 0 34 0" \
     "$(after 330 47) / $(mark 331) $(mark 333) $(awk '$1 == "sc" && ($2 == 19 || $2 == 20 || $2 == 21) { c++ } END { print c + 0 }' "$T/run.log")"
+cat > "$T/a23e.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+var c_t, c = tcp_socket();
+sock_connect(c, INADDR_LOOPBACK(), 8080);
+var l_t, l = tcp_socket();
+sock_bind(l, INADDR_LOOPBACK(), 8081);
+sock_listen(l, 4);
+syscall(999, 350, 0);
+var a_t, a = sock_connect(c, INADDR_LOOPBACK(), 8082);
+var b_t, b = sock_connect(l, INADDR_LOOPBACK(), 8082);
+syscall(999, 351, err_code_of(a_t, a) * 1000 + err_code_of(b_t, b));
+syscall(999, 352, net_connect_nb(c, INADDR_LOOPBACK(), 8082, 500) * 10 + net_connect_nb(l, INADDR_LOOPBACK(), 8082, 500));
+syscall(999, 353, _agnos_fd_conn(c) * 10 + _agnos_fd_listen(l));
+sys_exit(0);
+EOF
+for km in epsim epold; do
+    run "$T/a23e.cyr" "$km"
+    check "$km: a connected and a listening fd refuse a connect (Err(106) EISCONN; -1 from net_connect_nb) with no #47, and keep their ids" \
+        "106106 -11 31 0" "$(mark 351) $(mark 352) $(mark 353) $(awk '$1 == "sc" && $2 == 999 && $3 == 350 { on = 1 } on && $1 == "sc" && $2 == 47 { c++ } END { print c + 0 }' "$T/run.log")"
+done
 cat > "$T/a23w.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/tagged.cyr"

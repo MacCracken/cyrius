@@ -814,6 +814,9 @@ Nothing here changes a program for another target. No decision: each is what the
   than its timeout still succeeded. It is now `_NET_CONN_NB_TIMEOUT` (-2) at `timeout_ms`, and a `timeout_ms` of 0 is
   one look, which a remote host cannot meet. Give the connect the time it needs. A refusal is `_NET_CONN_NB_ERR` (-1)
   as soon as it arrives. After either, the fd is as `tcp_socket` made it, and the caller still closes it.
+- `sock_connect` on an fd that is connected or listening is `Err(106)` (EISCONN) and `net_connect_nb` is -1, on every
+  agnos kernel, as on Linux and as `sys_connect` there. Each opened a second connection and lost the first, which kept
+  one of the kernel's 8 slots until exit. Close the fd and take a new one to connect again.
 
 ### 6.7.21
 

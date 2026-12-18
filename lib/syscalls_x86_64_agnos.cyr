@@ -2670,8 +2670,7 @@ fn sys_listen(fd, backlog): i64 {
 # one -1 for all of them).
 fn sys_connect(fd, sockaddr, addrlen): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 88; }
-    if (_agnos_fd_conn(fd) >= 0) { return 0 - 106; }
-    if (_agnos_fd_listen(fd) >= 0) { return 0 - 106; }
+    if (_agnos_sock_in_use(fd) == 1) { return 0 - 106; }
     var ip[8];
     var port[8];
     var r = _agnos_sa_in(sockaddr, addrlen, &ip, &port);
@@ -2928,6 +2927,15 @@ fn _agnos_sock_bind(fd, conn_id): i64 {
         store64(&_agnos_sock_rcvto_us + slot * 8, load64(&_agnos_sock_rcvto_us + (from - 1) * 8));
         store64(&_agnos_sock_sndto_us + slot * 8, load64(&_agnos_sock_sndto_us + (from - 1) * 8));
     }
+    return 0;
+}
+
+# 1 iff socket fd `fd` is connected or listening already, else 0: a connect on it is EISCONN (-106), as
+# on Linux. Its slot names ONE kernel id, so a second conn would replace the first, which nothing
+# could then close. CHANGELOG [6.7.22]
+fn _agnos_sock_in_use(fd): i64 {
+    if (_agnos_fd_conn(fd) >= 0) { return 1; }
+    if (_agnos_fd_listen(fd) >= 0) { return 1; }
     return 0;
 }
 
