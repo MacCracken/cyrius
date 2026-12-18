@@ -193,7 +193,8 @@ var TLS_EV_RECV_CV       = 3;   # received peer CertificateVerify (client-auth)
 var TLS_EV_RECV_FINISHED = 4;   # received peer Finished
 
 # Allocate + zero-init a context for `role`, applying handshake
-# defaults: state INIT, verify NONE, version range 1.2..1.3.
+# defaults: state INIT, verify NONE, version range 1.2..1.3 (a client offers its maximum alone, TLS 1.3:
+# tls_native_set_version_range).
 # Returns the ctx pointer (>0) or 0 on OOM.
 # v6.2.25: arena-parameterized ctor. `a` is an Allocator handle (lib/alloc.cyr,
 # 0 = global bump). When non-zero, the ctx struct AND every per-connection alloc

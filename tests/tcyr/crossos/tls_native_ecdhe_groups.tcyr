@@ -48,6 +48,9 @@
 # tls_native_set_groups and the ClientHellos it shapes; a deterministic mutation pass over the new
 # parsers.
 #
+# 6.7.22 — the version the client offers (D6, the user): TLS 1.3 alone unless the connection is pinned to 1.2,
+# over every client default / range / pin x server default / pin that decides one.
+#
 # MUTATIONS measured RED: see the ledger at the end of this file.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -188,7 +191,9 @@ var _gx_sgroups: i64[3]; # the server's (its accept hook installs it)
 var _gx_sn = 0;
 var _gx_s13only = 0;     # 1: the server's accept hook pins it to TLS 1.3
 var _gx_cert = 0;        # the server certificate: 0 Ed25519, 1 ECDSA P-256, 2 ECDSA P-384
+var _gx_s12only = 0;     # 1: … to TLS 1.2
 var _gx_v12 = 0;         # the client is pinned to TLS 1.2
+var _gx_cwide = 0;       # 1: the client sets the range 1.2 .. 1.3 itself
 var _gx_chost = 0;       # the client's host (0: none, so no SNI)
 var _gx_calpn = 0;       # 1: the client offers ALPN "h2"
 # Observations: [0] client tls_native_connect, [1] the client's read after "ping" (4 = "pong",
@@ -276,6 +281,9 @@ fn _gx_srv_hook(hctx, handle): i64 {
     if (_gx_s13only == 1) {
         if (tls_native_set_version_range(handle, TLS_VERSION_1_3, TLS_VERSION_1_3) != TLS_OK) { return 1; }
     }
+    if (_gx_s12only == 1) {
+        if (tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2) != TLS_OK) { return 1; }
+    }
     if (_gx_sn > 0) {
         if (tls_native_set_groups(handle, &_gx_sgroups, _gx_sn) != TLS_OK) { return 1; }
     }
@@ -301,6 +309,7 @@ fn _gx_client_run(): i64 {
         tls_native_set_alpn(c, &ap, 3);
     }
     if (_gx_v12 == 1) { tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+    if (_gx_cwide == 1) { tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_3); }
     if (_gx_cn > 0) { tls_native_set_groups(c, &_gx_cgroups, _gx_cn); }
     var rc = tls_native_connect(c, GX_CLIENT);
     _gx_obs[0] = rc;
@@ -590,6 +599,50 @@ fn test_matrix12(): i64 {
     _gx_row(1, 0);
     _gx_ok("an Ed25519 certificate is not bound by the list (a client listing only P-256)", GX_256, 0);
     _gx_cl(0, 0, 0);
+    return 0;
+}
+
+# How often the client's ClientHello carries a supported_versions that lists TLS 1.3 alone, byte for
+# byte: 00 2b, length 3, a 2-byte list, 0x0304.
+fn _gx_ch_13_alone(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i + 7 <= _gx_cs_len) {
+        if (memeq(_gx_cs + i, "\x00\x2b\x00\x03\x02\x03\x04", 7) == 1) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+# 6.7.22's D6 (the user): a native client left at its default offers TLS 1.3 alone, and the program
+# that must reach a 1.2-only server pins that connection. A client offers its maximum only, so the
+# range 1.2 .. 1.3 is the default again. The server's default takes both.
+fn test_version_default(): i64 {
+    test_group("6.7.22 — the version a native client offers: TLS 1.3 alone, 1.2 when it is pinned (D6)");
+    _gx_cl(0, 0, 0); _gx_sl(0, 0, 0);
+    _gx_s13only = 1;
+    _gx_row(0, 0);
+    _gx_ok("a default client, a TLS 1.3-only server", GX_X, 0);
+    assert_eq(_gx_ch_13_alone(), 1, "  its ClientHello lists TLS 1.3 and nothing else");
+    _gx_cwide = 1;
+    _gx_row(0, 0);
+    _gx_ok("a client with the range 1.2 .. 1.3, a TLS 1.3-only server", GX_X, 0);
+    _gx_s13only = 0;
+    _gx_s12only = 1;
+    _gx_row(0, 0);
+    _gx_none("a client with the range 1.2 .. 1.3, a TLS 1.2-only server: refused, no 1.2 was offered");
+    assert_eq(_gx_ch_13_alone(), 1, "  its ClientHello lists TLS 1.3 and nothing else");
+    _gx_cwide = 0;
+    _gx_row(0, 0);
+    _gx_none("a default client, a TLS 1.2-only server: refused");
+    _gx_row(1, 0);
+    _gx_ok("a client pinned to TLS 1.2, a TLS 1.2-only server", GX_X, 0);
+    _gx_s12only = 0;
+    _gx_row(1, 0);
+    _gx_ok("a client pinned to TLS 1.2, a default server", GX_X, 0);
+    assert_eq(_gx_ch_13_alone(), 0, "  its ClientHello does not list TLS 1.3");
+    _gx_row(0, 0);
+    _gx_ok("a default client, a default server: TLS 1.3", GX_X, 0);
     return 0;
 }
 
@@ -1896,6 +1949,7 @@ fn _gx_all(): i64 {
     test_accept12_direct();
     test_matrix13();
     test_matrix12();
+    test_version_default();
     test_client_refusals();
     test_client_direct_refusals();
     test_server_refusals();
@@ -1973,5 +2027,8 @@ fn _gx_all(): i64 {
 # same alert, or that only bound a read (the parser-mutation group asserts no such input faults);
 # and checks this work did not write (the rest of the 1.2 client's ServerKeyExchange parse, the
 # 1.2 server's client-certificate reads).
+# 6.7.22's D6 rows, each measured RED on x86_64 over the 949: a new ctx's maximum version 1.2 (a default
+# client then offers 1.2: 213 RED, the default-client rows among them); its minimum 1.3 (a default server
+# refuses a 1.2 client: 159 RED, the row of a pinned client and a default server among them).
 _gx_all();
 var r = assert_summary();

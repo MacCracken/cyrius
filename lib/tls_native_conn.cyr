@@ -255,11 +255,16 @@ fn tls_native_client_verify_hostname(ctx): i64 {
     return _tn_ctx_fail(ctx, TLS_ERR_CERT_HOSTNAME_MISMATCH);
 }
 
-# Set the minimum + maximum TLS protocol version. Both args use the
-# TlsProtocolVersion enum (TLS_VERSION_1_2 / TLS_VERSION_1_3). Default
-# is 1.2 .. 1.3; setting both to 1.2 forces the TLS 1.2 path (so
-# connect()/accept() dispatch to the 1.2 drivers); setting both to 1.3
-# forces 1.3. Returns TLS_OK or TLS_ERR_INVALID_PARAM.
+# Set the minimum + maximum TLS protocol version, before the handshake. Both args use the
+# TlsProtocolVersion enum (TLS_VERSION_1_2 / TLS_VERSION_1_3); a new ctx holds 1.2 .. 1.3.
+# A CLIENT offers its MAXIMUM alone, never both versions: left at its default it offers TLS 1.3 only
+# and fails against a server that speaks only 1.2 (TLS_ERR_ALERT). To reach such a server pin the ctx,
+# in the pre-handshake hook under lib/tls.cyr:
+#   tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2)
+# TLS 1.3 alone stays the default and the using program asks for 1.2 itself (6.7.22's D6, the user,
+# 2026-12-18). A SERVER at its default accepts 1.2 and 1.3 clients; both at 1.3 refuses a 1.2 client
+# (protocol_version), both at 1.2 answers every client with 1.2. Returns TLS_OK or
+# TLS_ERR_INVALID_PARAM. CHANGELOG [6.7.22]
 fn tls_native_set_version_range(ctx, min_ver, max_ver): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (min_ver != TLS_VERSION_1_2) {
