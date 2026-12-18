@@ -7413,12 +7413,16 @@ allocators into poisoning ones (6.6.18, P6):
   Linux, macOS and Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
   `poison_allocator_over(inner)`. Each block gets a 32-byte LEADING and a trailing redzone filled
   with the poison byte (0xA5 by default; `poison_fill_set(b)` takes 1..255), sits on a live list,
-  and is filled and quarantined when freed — never reused. agnos and cx `alloc()` are not
+  and is filled and quarantined when freed. A bump or arena block is never reused; an `fl_alloc`
+  block goes back on its class list and is handed out again. agnos and cx `alloc()` are not
   instrumented (the seam still compiles there).
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
-  it returns how many blocks are bad, plus one for each list that does not end (below).
+  it returns how many blocks are bad, plus one for each list that does not end (below). A write to
+  a freed `fl_alloc` block is reported, `[after-free]`, when the block is handed out again (6.7.22;
+  before that it was refilled unchecked). No sweep visits a class list, so a write to a block that
+  is never handed out again is not seen; one past 4096 bytes is unmapped at its free and faults.
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
   changed [leading|trailing|after-free|header]` — and the harness exits **86**, a code reserved for
@@ -7429,7 +7433,8 @@ allocators into poisoning ones (6.6.18, P6):
   on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
   `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A poisoned block
   freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
-  filled its record of the request) and is never on its class list twice (6.7.19). A walk of a
+  filled its record of the request) and is never on its class list twice (6.7.19); so is a plain
+  block freed twice once poison mode is on (6.7.22). A walk of a
   live list stops at the list's count, so a list that does not end — a poisoned block
   `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
   under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):

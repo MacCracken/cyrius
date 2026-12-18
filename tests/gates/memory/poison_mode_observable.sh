@@ -148,6 +148,52 @@ r9b=$(verdict)
 if [ "$r9a" = "fail" ] && [ "$r9b" = "pass" ]; then echo "  ok axis 9: assert_summary() fails a run whose only overwrite nothing else looked at (and only under --poison)"
 else echo "  FAIL axis 9: assert_summary() under --poison=$r9a (want fail), without=$r9b (want pass) — the summary does not sweep"; fail=1; fi
 
+# --- axis 10 (6.7.22): a write after fl_free is seen when the block is handed out again ---
+# The filed repro, built as `cyrius fuzz --poison` builds a harness. Verbatim it counts (exit 0 =
+# seen); with its poison_trap_set(0) line removed the default trap ends it at the refill, exit 86.
+CC=${CYCC:-"$ROOT/build/cycc"}
+Q=2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.cyr
+QR=$(find "$ROOT/docs/development/issues" -name "$Q" | head -1)
+[ -n "$QR" ] || { echo "  FAIL axis 10: the filed repro $Q is not under docs/development/issues"; fail=1; QR=/dev/null; }
+# qrun <source> <dir holding lib/>: compile under CYRIUS_POISON and run; sets QRC, output in $D/q.out.
+qrun() {
+    { echo '#define CYRIUS_POISON'; cat "$1"; } > "$D/q.cyr"
+    QRC=0; (cd "$2" && "$CC" < "$D/q.cyr" > "$D/q.bin" 2> "$D/q.err") || QRC=$?
+    if [ "$QRC" != 0 ] || [ ! -s "$D/q.bin" ]; then QRC="compile-failed"; : > "$D/q.out"; return 0; fi
+    chmod +x "$D/q.bin"
+    (ulimit -c 0; "$D/q.bin" > "$D/q.out" 2>&1) || QRC=$?
+}
+grep -v 'poison_trap_set(0)' "$QR" > "$D/trap.cyr" || true
+qrun "$QR" "$ROOT"; a=$QRC
+qrun "$D/trap.cyr" "$ROOT"; b=$QRC
+if [ "$a" = 0 ] && [ "$b" = 86 ] && grep -q "8 byte(s) changed \[after-free\]" "$D/q.out"; then
+    echo "  ok axis 10: the filed write after fl_free is reported at the refill; with the default trap it exits 86"
+else echo "  FAIL axis 10: the filed repro exited $a (want 0), and $b (want 86) with the default trap — a write after fl_free is not seen"; fail=1; fi
+
+# --- axis 11 (6.7.22): its mutants, each built from a copy of lib/, turn the row file RED ---
+#   the check at the pop removed; the CURRENT fill compared instead of the recorded one; the mark read
+#   after the large-block test (the first block of an arena chunk is then unmapped); the mark read
+#   after _poison_fl_owns (a fill of 0x33 is then followed as a list link)
+ROWS="$ROOT/tests/tcyr/crossos/fl_quarantine_write_seen.tcyr"
+qrun "$ROWS" "$ROOT"
+[ "$QRC" = 0 ] || { echo "  FAIL axis 11: $ROWS exited $QRC on the shipped lib"; fail=1; }
+qmut() {
+    rm -rf "$D/m"; mkdir -p "$D/m/lib"; cp "$ROOT"/lib/*.cyr "$D/m/lib/"
+    awk "$2" "$ROOT/lib/freelist.cyr" > "$D/m/lib/freelist.cyr"
+    if cmp -s "$ROOT/lib/freelist.cyr" "$D/m/lib/freelist.cyr"; then
+        echo "  FAIL axis 11: mutant '$1' changed nothing — it no longer matches lib/freelist.cyr"; fail=1; return 0
+    fi
+    qrun "$ROWS" "$D/m"
+    case $QRC in
+        0|compile-failed) echo "  FAIL axis 11: mutant '$1' is not RED (exit $QRC)"; fail=1;;
+        *) echo "  ok axis 11: mutant '$1' is RED (exit $QRC)";;
+    esac
+}
+qmut "no check at the pop" '/if \(w > 8\) \{ _fl_quar_check/ { print "        store64(head + 8, cls);"; next } { print }'
+qmut "the current fill" '/var fill = \(w >> 40\) & 0xFF;/ { print "    var fill = poison_fill();"; next } { print }'
+qmut "the mark read after the large test" '/_fl_freed_twice\(cls, ptr/ { held = $0; next } { print } /^        if \(\(cls >> 48\) == _FL_ST_KEPT\)/ { k = 1 } k && /^        }/ { print held; k = 0 }'
+qmut "the mark read after the ownership test" '/_fl_freed_twice\(load64\(blk \+ 8\), ptr, 0\)/ { next } { print }'
+
 # --- axis 6: the flag is positional-independent and not eaten as the path argument ---
 "$CLI" fuzz --poison "$D/mode.fcyr" > "$D/out.txt" 2>&1 || true
 if grep -q "1 passed, 0 failed" "$D/out.txt"; then echo "  ok axis 6: --poison before the path works too"

@@ -771,6 +771,16 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - Up to 2 MB of freed mappings stay with the process. A block over 256 KB is unmapped at its free, as before.
 - **What can go:** a spare chunk, a size-class list or an arena of your own kept only to avoid the map / unmap cycle.
 
+**AL-2 — poison mode reports a write to a freed `fl_alloc` block (no decision: the detection the reference promised)**
+- **A `cyrius fuzz --poison` run, or `CYRIUS_POISON=1 cyrius test`, can now fail** where it passed: a write through a
+  pointer after its `fl_free` ends the program with exit 86 and `poison: redzone overwrite — fl block <addr> (<size>
+  bytes): <n> byte(s) changed [after-free]` when `fl_alloc` next hands that block out. It is a real use after free; the
+  address and the size are the freed block's. Without the compile flag it is counted.
+- A plain block freed twice with poison mode on is reported as a double free at the second `fl_free`.
+- A soak that counted unfilled blocks itself through `_fl_heads` / `_fl_capacity` can assert `fl_poison_violations()`.
+  ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
+  block no longer answers its class.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
