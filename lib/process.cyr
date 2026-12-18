@@ -57,8 +57,9 @@ include "lib/process_agnos.cyr"
 #endif
 
 # ── path_which: a bare program name looked up on $PATH, on every target (6.7.20) ──────────────
-# execve(2) does no PATH lookup (that is libc's execvp), and every exec_* verb here takes a resolved
-# path, so a caller that runs a tool by name without a shell needs the lookup itself. The rules
+# execve(2) does no PATH lookup (that is libc's execvp), and every exec_* verb here but exec_feed
+# (6.7.22, which asks path_which itself) takes a resolved path, so a caller that runs a tool by name
+# without a shell needs the lookup itself. The rules
 # (proposals/archived/2026-11-06-path-which.md; 6.7.20's D2 and a2):
 #   1. Only ABSOLUTE entries are searched. An empty entry, `.` and any relative one are skipped: what
 #      they name is chosen by the current directory, the PATH hijack (6.6.20 started the stdlib's own

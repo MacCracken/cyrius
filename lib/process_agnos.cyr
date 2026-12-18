@@ -7,7 +7,8 @@
 #   * SPAWN FROM DISK with a real argv — spawn_path#43 with SPAWN_F_ARGV, through
 #     sys_spawn_argv — and SPAWN_F_CLEANFD, so the child holds fds 0/1/2 (after any
 #     redirect) and nothing else of ours. argv[0] is the path the kernel opens: an absolute
-#     path on the ext2 root. There is no PATH search and no shell.
+#     path on the ext2 root. There is no PATH search (but exec_feed's, through path_which) and
+#     no shell.
 #   * WAIT with WAIT_BLOCK (sys_waitpid_block, 1.57.7). A plain #4 is a POLL that answers -2
 #     while the child lives; this module used to take that -2 as the result, so `run`
 #     returned Err before the child had finished and every `exec_*` reported "-2" as an
