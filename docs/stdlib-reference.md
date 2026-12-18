@@ -859,12 +859,12 @@ chroot without `/proc`, a process with no free fd and a non-dumpable process rea
 ### regex.cyr
 
 Glob matching, string search/replace, **and** a Thompson-NFA / Pike regex
-engine (v5.7.18). `private`-by-default since v6.5.0: 44 of its 55 fns are
-`_re_*` implementation detail and calling one from outside the file is now a
-diagnostic. The 11 `public` fns below are the whole API surface.
+engine (v5.7.18). `private`-by-default since v6.5.0: its `_re_*` fns are
+implementation detail and calling one from outside the file is a diagnostic.
+The `public` fns below are the whole API surface.
 (`lib/niyama.cyr` is the separate 5-engine regex fold — see
 [ecosystem.md](ecosystem.md); this module is the stdlib primitive.)
-Includes: alloc, string, str, vec, and mmap (6.7.19).
+Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
 
 **Glob + search/replace:**
 
@@ -886,12 +886,25 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 | `regex_search_at` | `regex_search_at(nfa, s, len, from) → start/-1` | As `regex_search`, starting at `from` |
 | `regex_group_start` | `regex_group_start(nfa, n) → off/-1` | Capture-group `n` start (group 0 = whole match; `n` 0–9) |
 | `regex_group_end` | `regex_group_end(nfa, n) → off/-1` | Capture-group `n` end |
+| `regex_compile_a` | `regex_compile_a(a, pat, flags) → prog/0` | As `regex_compile`, from Allocator `a`; `flags` is 0 (bytes) or `REGEX_UNICODE` (code points), and an unknown one is refused (6.7.22) |
+| `regex_search_a` | `regex_search_a(a, prog, s, len, from, caps) → start/-1/-2` | First match in `s[0 .. len)` at or after `from`; `caps` is 0 or the caller's `i64[20]` (group `n` starts at `caps + n * 16` and ends at `+ 8`), written on a match. -2: `a` refused the scratch memory, which is one block and given back (6.7.22) |
+| `regex_match_a` | `regex_match_a(a, prog, s, len, caps) → 1/0/-2` | The same, anchored at offset 0 (6.7.22) |
 
-The matcher's own state (two thread lists and a generation table, about 1.4 MB, set up by the
-first match) survives `alloc_reset()` (6.7.19): it is three private mappings, each bounded by
-`ALLOC_MAX`; on cx and agnos, which have none, it is heap and is taken again after a reset. Only
-the NFA `regex_compile` returned is the caller's heap, invalidated by a reset like any other
-allocation.
+A search is one pass over the text, so its time is the text's length times the pattern's size, and
+a match takes no memory (6.7.22; through 6.7.21 a search restarted at every offset, 4 KB of `a`
+searched for `a*b` took 3 s, and each start kept 320 bytes of heap). The program
+`regex_compile` returns is one heap block sized by the pattern, with the buffers its matches work
+in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it like any other
+allocation. Two threads may compile at once, and match at once with a program each. To share one
+program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
+answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
+whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
+
+A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
+Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
+class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.
+The pattern must be valid UTF-8, or the compile answers 0; the text is read as `lib/unicode` reads
+it, a byte that starts no character being U+FFFD, one for each byte.
 
 ---
 
@@ -1823,12 +1836,12 @@ forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` 
 | `unicode_category` | `unicode_category(cp) → gc` | GeneralCategory, 0..29 (`GeneralCategory` enum); `GC_CN` (29) for an unassigned code point |
 | `unicode_to_upper` / `unicode_to_lower` / `unicode_to_title` | `(cp) → cp` | Simple 1:1 case mapping; `cp` unchanged when none |
 | `unicode_fold` | `unicode_fold(cp, out_buf, cap) → n` | Full case folding (CaseFolding.txt C + F, no Turkish `T`): 1–3 code points into `out_buf` (i64 slots); 0 if `cap < 3` |
-| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; `ß` stays `ß` — use `unicode_fold` for full folding) |
+| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; an invalid byte becomes U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |
-| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Allocates three blocks — the decomposition buffer (`(str_len × 3 + 4)` words, × 18 for a K-form), the UTF-8 result and its `Str` header — and 0 when one is refused; the decomposition walk itself allocates nothing (6.7.21: a heap step buffer per code point and per nested step, 32 KB of the 60 KB the NFC of 1,000 ASCII bytes kept) |
-| `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both |
+| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A byte that is not UTF-8 becomes U+FFFD |
+| `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both; 0 too when an allocation is refused |
 
 ## Collections (additional)
 

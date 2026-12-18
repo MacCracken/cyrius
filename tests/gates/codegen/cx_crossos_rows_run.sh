@@ -9,7 +9,7 @@
 # runner executes a crossos .tcyr on cxvm, so the cx half of those fixes would otherwise ship as a
 # false green — a row in tests/tcyr/crossos/ proves nothing about cx until something runs it there.
 #
-# ROWS (97, all required — the count is checked, so a row that silently stops running is RED)
+# ROWS (105, all required — the count is checked, so a row that silently stops running is RED)
 #   R1  B01 inline rows (V1: plain / compound for steps and compound-op loads on packed u8 / i8 /
 #       u16 globals and narrow locals): exit 0 AND the `cx-rows B01 ok` marker — native, then cxvm.
 #       On cx this needs B06's width-correct EVSTORE_W / EFLSTORE_W as well as B01's frontend fix.
@@ -140,12 +140,11 @@
 #       `_cx_heap_resets`, which no other gate reads. Before the fix cx answered (unset), then the
 #       planted body, as natively.
 #   R29 (6.7.19; the same class, lib/regex.cyr) tests/tcyr/crossos/regex_survives_alloc_reset.tcyr —
-#       the matcher's memo (two thread lists and a generation table, taken once per process) is
-#       never written into the program's memory after alloc_reset(): a search after a reset and a
-#       plant where the heap restarts gives the right offset and changes no planted word. native
-#       and cxvm each print `<N> passed, 0 failed`, N derived from the source (16, floor 16). cx
-#       keeps the memo on the heap and takes it again after a reset (`_cx_heap_resets`). Before the
-#       fix both legs changed 92 / 99 planted words (R2 / R3).
+#       a search after alloc_reset() and a plant where the heap restarts gives the right offset and
+#       changes no planted word (6.7.18: 92 / 99 words on both legs, R2 / R3). 6.7.19's fix kept a
+#       memo that cx took again after a reset; since 6.7.22 the matcher's buffers are in the
+#       compiled program and a match takes no memory (R0). native and cxvm each print `<N> passed,
+#       0 failed`, N derived from the source (17, floor 17).
 #   R30 (6.7.19; issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md's rows)
 #       tests/tcyr/crossos/net_connect_nb_eintr.tcyr on cxvm — cx raises no signals and cxvm serves
 #       no socket-address call (bind / getsockname answer -38), so the file compiles none of its
@@ -167,11 +166,12 @@
 #       compiles for cx (it was refused: argv / args_init undefined) and its one cx row, argv(0) == 0,
 #       passes (E1-E3 re-run the program by its argv(0) through execve, neither of which cx has);
 #       natively E1-E3. N derived per target (floors 3 native, 1 cx).
-#   R34 (6.7.19) tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr — getenv's environment block
-#       and lib/regex.cyr's memo, first set up inside an alloc_push scope, are taken from the GLOBAL heap
-#       on cx (`_alloc_unscoped`), so the scope's reset_via() and a plant over the arena leave both
-#       intact: native and cxvm each print `<N> passed, 0 failed` (floors 15, 15). Before the fix cxvm
-#       gave 11 passed, 2 failed (getenv answered 0; the search changed 92 planted words).
+#   R34 (6.7.19) tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr — getenv's environment block,
+#       first set up inside an alloc_push scope, is taken from the GLOBAL heap on cx (`_alloc_unscoped`),
+#       so the scope's reset_via() and a plant over the arena leave it intact; a first regex search
+#       inside a scope takes nothing from it (6.7.22: it has no memo to set up). native and cxvm each
+#       print `<N> passed, 0 failed` (floors 16, 16). Before the fix cxvm gave 11 passed, 2 failed
+#       (getenv answered 0; the search changed 92 planted words).
 #   R35 (6.7.20; issues/archived/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md, the niyama 1.2.2
 #       refold) tests/tcyr/crossos/niyama_survives_alloc_reset.tcyr — each niyama engine (BRE, re2, pcre,
 #       fuzzy, vim) on a fresh heap, a search after alloc_reset() and a 4 MiB plant where the heap restarts
@@ -193,6 +193,19 @@
 #       region, and a caller's buffer over everything sankoch held survives a zlib round-trip. native
 #       and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 35 native, 13
 #       cx).
+#   R38 (6.7.22; issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+#       tests/tcyr/crossos/regex_one_pass.tcyr — a search is one pass that keeps no heap, the instruction
+#       cap counts the whole program, and the golden patterns answer as 6.7.21's engine did: native and
+#       cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 145 native, 79 cx —
+#       cx runs half of the golden patterns, for time).
+#   R39 (6.7.22; the same filing) tests/tcyr/crossos/regex_shared_program.tcyr — two workers with a program
+#       each, then two sharing one through regex_search_a / regex_match_a, give every answer and change no
+#       byte of the shared program; the _a calls' groups, refusals and given-back scratch. cx has no
+#       threads: its workers run in turn. Floors 33 native, 33 cx.
+#   R40 (6.7.22; the same filing) tests/tcyr/text/regex_codepoints.tcyr — REGEX_UNICODE matches code
+#       points and byte mode is unchanged. Floors 50 native, 50 cx.
+#   R41 (6.7.22) tests/tcyr/crossos/fmt_i64_min.tcyr — fmt_int_buf's two digits a divide: i64::MIN, every
+#       length edge and every two-digit tail, in both signs. Floors 19 native, 19 cx.
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -266,7 +279,9 @@
 #      _env_load's cx reset check alone removed -> R28 cxvm RED (the same three), native green, 79 green.
 #   q. (6.7.19, R29; the real tree 82/82) lib/regex.cyr at 9bbe2b32f (the memo from alloc(), taken once)
 #      in a scratch copy -> R29 RED on both legs (14 passed, 2 failed: R2 / R3's planted words), 80
-#      green; _re_m_lazy_init's reset check alone removed -> R29 cxvm RED (the same two), native green, 81 green.
+#      green. (6.7.22) lib/regex.cyr at 6.7.21 (a memo, two save arrays a run) -> R29 RED
+#      on both legs (15 passed, 2 failed: R0's match and search refused), R34 RED on both (15 passed, 1
+#      failed: S2's search took 960 bytes from the scope).
 #   r. (6.7.19, R30; the real tree 83/83) net_connect_nb_eintr.tcyr at 5732d8515 (no cx guard, no cx
 #      premise rows) in a scratch copy -> R30 cxvm RED (exit 3, 1 passed, 3 failed of the 21 the
 #      source compiles for cx: SIGALRM, the loopback pair, the closed port), 82 green; the two cx
@@ -295,6 +310,12 @@
 #      then exit 139), cxvm green, 96 green; the row's cx arm without its `crc32_init_table()` (no
 #      canary armed before D's reset) -> R37 cxvm RED (12 passed, 1 failed: D's re-arm row), native
 #      green, 96 green.
+#   x. (6.7.22, R39-R41; the real tree 105/105; each mutant lib/ in a scratch copy, the four files R38-R41 read
+#      built and run natively and on cxvm) lib/regex.cyr's `_re_run_a` also keeping the groups in the shared
+#      program -> R39 RED on both legs (32 passed, 1 failed); `_re_run` stepping one byte in code-point mode
+#      (the decoder's length dropped) -> R40 RED on both (28 passed, 22 failed); lib/fmt.cyr's fmt_int_buf
+#      writing a wrong second digit (`two - tens * 9`) -> R41 RED on both (12 passed, 7 failed) and R38 native
+#      RED (its 145 prints as 149). The other rows of R38-R41 stay green under each.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -883,10 +904,10 @@ elif "$CX" < "$src" > "$T/ge.cyx" 2> "$T/gece"; then
     summary "R28 $src cxvm" "$T/geco" "$RC" "$w"
 else bad "R28 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/gece")"; fi
 
-# ── R29 — regex_survives_alloc_reset (6.7.19): the matcher's memo outlives alloc_reset() on cx too ──
-echo "R29 — tests/tcyr/crossos/regex_survives_alloc_reset.tcyr (regex_search after alloc_reset(); cx takes its heap memo again; 6.7.19):"
-tcyr_native tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 16
-tcyr_cx     tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 16
+# ── R29 — regex_survives_alloc_reset (6.7.19): a search after alloc_reset() writes only its program ──
+echo "R29 — tests/tcyr/crossos/regex_survives_alloc_reset.tcyr (regex_search after alloc_reset(); a match takes no memory; 6.7.19, 6.7.22):"
+tcyr_native tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 17
+tcyr_cx     tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 17
 
 # ── R30 — net_connect_nb_eintr (6.7.19): no signal or loopback row compiles for cx; its premise rows run ──
 src=tests/tcyr/crossos/net_connect_nb_eintr.tcyr
@@ -926,10 +947,10 @@ tgt_pair R32 tests/tcyr/crossos/args_survive_alloc_reset.tcyr 8 8
 echo "R33 — exec_cmd_forwards_environment.tcyr (the filed repro: argv() compiles for cx; 6.7.19's a8):"
 tgt_pair R33 tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr 3 1
 
-# ── R34 — lazy_state_outlives_alloc_scope (6.7.19): getenv's block and the regex memo set up inside an
-#    alloc_push scope live on the GLOBAL heap on cx, not in the scope ──
+# ── R34 — lazy_state_outlives_alloc_scope (6.7.19): getenv's block set up inside an alloc_push scope
+#    lives on the GLOBAL heap on cx, not in the scope; a regex search takes nothing from the scope ──
 echo "R34 — lazy_state_outlives_alloc_scope.tcyr (a first getenv / search inside a scope survives its reset; 6.7.19):"
-tgt_pair R34 tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr 15 15
+tgt_pair R34 tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr 16 16
 
 # ── R35 — niyama_survives_alloc_reset (6.7.20): niyama's engines keep their memos past alloc_reset() on cx ──
 echo "R35 — niyama_survives_alloc_reset.tcyr (each engine's memo outlives alloc_reset(); cx takes its heap memo again; 6.7.20):"
@@ -943,8 +964,22 @@ tgt_pair R36 tests/tcyr/crossos/path_which_rules.tcyr 45 41
 echo "R37 — sankoch_reset_guard_past_the_reserve.tcyr (the sankoch fold's reset guard: on cx a reset is seen through the canary's magic; 6.7.21):"
 tgt_pair R37 tests/tcyr/crossos/sankoch_reset_guard_past_the_reserve.tcyr 35 13
 
-WANT=97
+# ── R38 — regex_one_pass (6.7.22): the one-pass regex search and its golden answers on cx ──
+echo "R38 — regex_one_pass.tcyr (one pass, no heap, 6.7.21's answers; 6.7.22):"
+tgt_pair R38 tests/tcyr/crossos/regex_one_pass.tcyr 145 79
+
+# ── R39 / R40 — lib/regex.cyr's _a calls and code-point mode (6.7.22) on cx ──
+echo "R39 — regex_shared_program.tcyr (one program searched by two workers, only read; 6.7.22):"
+tgt_pair R39 tests/tcyr/crossos/regex_shared_program.tcyr 33 33
+echo "R40 — regex_codepoints.tcyr (REGEX_UNICODE matches code points; 6.7.22):"
+tgt_pair R40 tests/tcyr/text/regex_codepoints.tcyr 50 50
+
+# ── R41 — fmt_i64_min (6.7.22): fmt_int_buf's two digits a divide on cx ──
+echo "R41 — fmt_i64_min.tcyr (fmt_int_buf at every length edge and two-digit tail; 6.7.22):"
+tgt_pair R41 tests/tcyr/crossos/fmt_i64_min.tcyr 19 19
+
+WANT=105
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block and the regex memo set up inside an alloc_push scope survive the scope's reset on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41)"
 exit 0

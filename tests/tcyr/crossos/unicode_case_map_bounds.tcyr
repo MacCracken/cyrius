@@ -1,0 +1,184 @@
+# unicode_case_map_bounds.tcyr — 6.7.22: str_lower_unicode / str_upper_unicode stay inside their buffer.
+#
+# WHY. Both took 2n + 8 bytes for n bytes of input, on the premise that a code point grows by at
+# most one byte. An invalid byte is decoded as U+FFFD, three bytes for one, so a text whose
+# invalid bytes outnumber the rest by more than eight was written past its block: 100 bytes of
+# 0xFF wrote 300 bytes into 208, over the result's own Str header and the next allocation. The
+# buffer is sized by a counting pass over the same mapping now. CHANGELOG [6.7.22]
+#
+# Rows: invalid and truncated UTF-8 of every shape (the text is exactly its U+FFFDs, NUL-terminated,
+# and the header and the next allocation lie outside it and stay untouched: RED before 6.7.22); the
+# size of the result's block; and every code point, U+0000 to U+10FFFF, through both mappings against
+# the per-code-point API, with the largest growth any of them has (2 bytes to 3) pinned by count.
+# cxvm interprets: there every batch below U+3000 (each growing code point is) and 1 in 64 above.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/casefold.cyr"
+
+alloc_init();
+
+# The fixture's own encoder, so a defect in the library's cannot hide here. Returns the length.
+fn _cm_put(p, cp): i64 {
+    if (cp < 0x80) { store8(p, cp); return 1; }
+    if (cp < 0x800) { store8(p, 0xC0 | (cp >> 6)); store8(p + 1, 0x80 | (cp & 63)); return 2; }
+    if (cp < 0x10000) {
+        store8(p, 0xE0 | (cp >> 12));
+        store8(p + 1, 0x80 | ((cp >> 6) & 63));
+        store8(p + 2, 0x80 | (cp & 63));
+        return 3;
+    }
+    store8(p, 0xF0 | (cp >> 18));
+    store8(p + 1, 0x80 | ((cp >> 12) & 63));
+    store8(p + 2, 0x80 | ((cp >> 6) & 63));
+    store8(p + 3, 0x80 | (cp & 63));
+    return 4;
+}
+
+fn _cm_len(cp): i64 {
+    var t[8];
+    return _cm_put(&t, cp);
+}
+
+# 1 when the blocks [a, a + an) and [b, b + bn) do not share a byte.
+fn _cm_apart(a, an, b, bn): i64 {
+    if (a + an <= b) { return 1; }
+    if (b + bn <= a) { return 1; }
+    return 0;
+}
+
+# 1 when r holds `n` times U+FFFD, then a NUL, clear of its own header and of the 64 bytes
+# allocated after it, which a plant survives.
+fn _cm_all_fffd(r, n): i64 {
+    if (r == 0) { return 0; }
+    if (str_len(r) != n * 3) { return 0; }
+    var d = str_data(r);
+    var next = alloc(64);
+    if (_cm_apart(d, n * 3 + 1, r, 16) != 1) { return 0; }
+    if (_cm_apart(d, n * 3 + 1, next, 64) != 1) { return 0; }
+    memset(next, 0xA5, 64);
+    var i = 0;
+    while (i < n) {
+        if (load8(d + i * 3) != 0xEF) { return 0; }
+        if (load8(d + i * 3 + 1) != 0xBF) { return 0; }
+        if (load8(d + i * 3 + 2) != 0xBD) { return 0; }
+        i = i + 1;
+    }
+    if (load8(d + n * 3) != 0) { return 0; }
+    i = 0;
+    while (i < 64) {
+        if (load8(next + i) != 0xA5) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The invalid bytes at p, n of them, repeated to `total` bytes: both mappings must give `total`
+# U+FFFDs (each of these bytes is invalid on its own).
+fn _cm_invalid(p, n, total, what): i64 {
+    var b = alloc(total);
+    var i = 0;
+    while (i < total) { store8(b + i, load8(p + i % n)); i = i + 1; }
+    assert_eq(_cm_all_fffd(str_lower_unicode(str_new(b, total)), total), 1, what);
+    assert_eq(_cm_all_fffd(str_upper_unicode(str_new(b, total)), total), 1, what);
+    return 0;
+}
+
+test_group("invalid bytes: one becomes three, inside the block");
+var one[8];
+store8(&one, 0xFF);
+_cm_invalid(&one, 1, 100, "100 x 0xFF");
+_cm_invalid(&one, 1, 11, "11 x 0xFF (the shortest that passed the 2n + 8 block, rounded to 32)");
+_cm_invalid(&one, 1, 1, "1 x 0xFF");
+_cm_invalid(&one, 1, 5000, "5,000 x 0xFF");
+store8(&one, 0x80);
+_cm_invalid(&one, 1, 100, "100 x a continuation byte");
+store8(&one, 0xC3);
+_cm_invalid(&one, 1, 100, "100 x a 2-byte lead with no continuation");
+store8(&one, 0xE2);
+_cm_invalid(&one, 1, 100, "100 x a 3-byte lead with no continuation");
+store8(&one, 0xF0);
+_cm_invalid(&one, 1, 100, "100 x a 4-byte lead with no continuation");
+store8(&one, 0xE2); store8(&one + 1, 0x82);
+_cm_invalid(&one, 2, 100, "100 bytes of a 3-byte sequence cut after 2");
+store8(&one, 0xF0); store8(&one + 1, 0x9F); store8(&one + 2, 0x98);
+_cm_invalid(&one, 3, 99, "99 bytes of a 4-byte sequence cut after 3");
+
+test_group("the result's block is its text and a NUL");
+var ff = alloc(1000);
+memset(ff, 0xFF, 1000);
+var ffs = str_new(ff, 1000);
+var g0 = alloc_used();
+var ffr = str_lower_unicode(ffs);
+assert_eq(alloc_used() - g0, 3024, "1,000 x 0xFF: 3,001 bytes (rounded to 3,008) + the header");
+assert_eq(str_len(ffr), 3000, "its length is 3,000");
+var mixed = str_lower_unicode(str_from("\xC3A\xFFÉ"));
+assert_eq(str_eq(mixed, str_from("\uFFFDa\uFFFDé")), 1, "invalid bytes between valid text: the valid text maps");
+
+# Every code point, 2,048 a Str: the source, and what the per-code-point API says each maps to.
+var CM_STEP = 2048;
+var cm_src: i64[1024];
+var cm_want: i64[1152];
+var cm_grow1 = 0;        # code points whose mapping is one byte longer
+var cm_grow_more = 0;    # ... two or more
+var cm_bad = 0;
+
+fn _cm_batch(first, upper): i64 {
+    var n = 0;
+    var w = 0;
+    var cp = first;
+    while (cp < first + CM_STEP) {
+        var m = cp;
+        if (upper == 1) { m = unicode_to_upper(cp); } else { m = unicode_to_lower(cp); }
+        n = n + _cm_put(&cm_src + n, cp);
+        var ml = _cm_put(&cm_want + w, m);
+        w = w + ml;
+        var d = ml - _cm_len(cp);
+        if (d == 1) { cm_grow1 = cm_grow1 + 1; }
+        if (d > 1) { cm_grow_more = cm_grow_more + 1; }
+        cp = cp + 1;
+    }
+    var s = str_new(&cm_src, n);
+    var r = 0;
+    if (upper == 1) { r = str_upper_unicode(s); } else { r = str_lower_unicode(s); }
+    if (r == 0) { cm_bad = cm_bad + 1; return 0; }
+    if (str_len(r) != w) { cm_bad = cm_bad + 1; return 0; }
+    if (memeq(str_data(r), &cm_want, w) != 1) { cm_bad = cm_bad + 1; return 0; }
+    if (load8(str_data(r) + w) != 0) { cm_bad = cm_bad + 1; }
+    return 0;
+}
+
+# The next batch after the one at `cp`.
+fn _cm_next(cp): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    if (cp >= 0x3000) { return cp + CM_STEP * 64; }
+    #endif
+    return cp + CM_STEP;
+}
+
+fn _cm_every(upper): i64 {
+    cm_grow1 = 0;
+    cm_grow_more = 0;
+    cm_bad = 0;
+    var cp = 0;
+    while (cp <= 0x10FFFF) {
+        alloc_reset();          # the inputs are globals: each batch starts from an empty heap
+        _cm_batch(cp, upper);
+        cp = _cm_next(cp);
+    }
+    return 0;
+}
+
+test_group("every code point through both mappings");
+_cm_every(0);
+assert_eq(cm_bad, 0, "lowercase: every Str is what unicode_to_lower gives each code point");
+assert_eq(cm_grow1, 2, "two code points grow by one byte in lowercase (U+023A, U+023E)");
+assert_eq(cm_grow_more, 0, "none grows by more");
+_cm_every(1);
+assert_eq(cm_bad, 0, "uppercase: every Str is what unicode_to_upper gives each code point");
+assert_eq(cm_grow1, 20, "20 code points grow by one byte in uppercase (U+0250 to U+2C6F is one)");
+assert_eq(cm_grow_more, 0, "none grows by more");
+
+var r = assert_summary();

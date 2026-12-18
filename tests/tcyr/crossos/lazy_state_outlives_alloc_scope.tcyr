@@ -1,25 +1,26 @@
 # lazy_state_outlives_alloc_scope.tcyr — 6.7.19
 #
-# Two stdlib blocks are set up lazily on first use and kept for the life of the process:
-# lib/io.cyr's environment block (getenv / env_block) and lib/regex.cyr's matcher memo. 6.7.19 moved
-# both off the resettable heap natively (private mappings); on cx (and agnos, for the memo), which
-# have no mapping, they stay on the heap and are taken again after an alloc_reset(), counted by the
-# heap's reset count. 6.7.19 also added alloc_push scopes (D7): inside one, alloc() draws from the
-# scope's Allocator. A FIRST getenv or regex search inside a scope put the block in the SCOPE — and
-# the scope's reset_via() moves no heap-reset count, so the block was read and written after the
-# scope's memory went to its next owner: on cx getenv answered 0 (the measured repro exited 4) and
-# a search wrote over the new owner's bytes. Both are taken from the global heap now
-# (`_alloc_unscoped`, lib/alloc.cyr). Natively the rows hold by construction (mappings).
+# lib/io.cyr's environment block (getenv / env_block) is set up lazily on first use and kept for the
+# life of the process. 6.7.19 moved it off the resettable heap natively (a private mapping); on cx,
+# which has no mapping, it stays on the heap and is taken again after an alloc_reset(), counted by
+# the heap's reset count. 6.7.19 also added alloc_push scopes (D7): inside one, alloc() draws from
+# the scope's Allocator. A FIRST getenv inside a scope put the block in the SCOPE — and the scope's
+# reset_via() moves no heap-reset count, so the block was read after the scope's memory went to its
+# next owner: on cx getenv answered 0 (the measured repro exited 4). It is taken from the global
+# heap now (`_alloc_unscoped`, lib/alloc.cyr). Natively the rows hold by construction (a mapping).
+# lib/regex.cyr's matcher memo was the second such block, and a first search inside a scope wrote
+# over the scope's next owner. It is gone (6.7.22): the matcher's buffers are in the compiled
+# program, so S2 pins that a search inside a scope takes nothing from it.
 #
-# THE ROWS — one Allocator, an arena big enough for the memo (~1.4 MB):
+# THE ROWS — one Allocator, a 2 MiB arena:
 #   S1  getenv's first call inside the scope (CYRIUS_TEST_ENV, else PATH: no environment-specific
 #       value is pinned, the answer is compared by length and hash); then pop, reset the arena,
 #       and plant 0x55 bytes over the arena's memory through a second scope: getenv still answers
 #       the first value, and no planted word changed.
-#   S2  a regex compiled outside any scope, first searched inside one (the memo's set-up); then
-#       pop, reset the arena, plant: the next searches answer the right offsets, and no planted
-#       word changed.
-# CHANGELOG [6.7.19]
+#   S2  a regex compiled outside any scope, first searched inside one: the scope serves nothing;
+#       then pop, reset the arena, plant: the next searches answer the right offsets, and no
+#       planted word changed.
+# CHANGELOG [6.7.19] [6.7.22]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -90,15 +91,17 @@ fn _lso_rows(): i64 {
     }
     assert_eq(_lso_changed(p), 0, "S1: no planted word changed");
 
-    test_group("S2: the regex memo first set up inside an alloc_push scope");
+    test_group("S2: a regex first searched inside an alloc_push scope");
     reset_via(al);
     var re = regex_compile("a+b");
     assert(re != 0, "S2: the NFA compiles (outside any scope)");
     if (re == 0) { return 0; }
     assert_eq(alloc_push(al), 0, "S2: the scope opens");
     var o0 = regex_search(re, "xxaaab");
+    var u0 = alloc_scope_used();
     alloc_pop();
-    assert_eq(o0, 2, "S2: the first search inside the scope (the memo's set-up)");
+    assert_eq(o0, 2, "S2: the first search inside the scope");
+    assert_eq(u0, 0, "S2: the search takes nothing from the scope");
     reset_via(al);
     var q = _lso_plant(al);
     assert_neq(q, 0, "S2: the plant over the arena's memory");

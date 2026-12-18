@@ -15,7 +15,8 @@
 #
 # 6.7.9 (issues/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md) closed what 6.7.6 left:
 # the agnos env blob's 1024 (now `_SPAWN_ENV_MAX`, with the public `SPAWN_ENV_MAX` twin), regex's
-# two split tables and their guards (`_RE_MAX_SPLITS`), two top-level arrays declared 8x their
+# two split tables and their guards (`_RE_MAX_SPLITS`; since 6.7.22 the tables are gone and the bound
+# sizes nothing), two top-level arrays declared 8x their
 # size (a bare top-level `var x[N]` is N SLOTS: `_fl_heads[72]` was 576 B for 9 heads,
 # `_dynlib_registry[256]` 2,048 B for 256 B), the async kill-task ctx words hard-coded after the
 # 40-byte kill state (now named from `_PROC_KILL_STATE`), and — axis 6 — the 6.7.6 split's own
@@ -83,6 +84,13 @@
 # MUTATION LEDGER (6.7.21, P2a's normalize step buffers, in the tree, each RED naming its site):
 #   unicode/normalize.cyr the compat step buffer written out as `var step_buf[144];`            -> axis 1
 #   unicode/normalize.cyr `var _UC_CANON_MAX_CPS = 3;`                                          -> axis 2
+#   (6.7.22: one walk covers both decompositions, so the canonical step buffer and its const are gone)
+# MUTATION LEDGER (6.7.22, P4's segment buffer, in the tree, each RED naming its site):
+#   unicode/normalize.cyr `var seg: i64[32];`                                                  -> axis 1
+#   unicode/normalize.cyr the cap back to `store64(&st + _UC_ST_CAP, 32);`                      -> axis 1
+#   unicode/normalize.cyr `var _UC_SEG_CPS = 32;`                                               -> axis 2
+#   unicode/normalize.cyr `var _UC_ST_SIZE = 72;`                                               -> axis 2
+#   regex.cyr `var _RE_FRAMES = 32;` (regex_compile_a's stack of open groups)                   -> axis 2
 # MUTATION LEDGER (6.7.22, the large-block cache, in a scratch copy, each RED naming its site):
 #   freelist.cyr back to `var _fl_big: i64[73];`                                                -> axis 1
 #   freelist.cyr `var _FL_BIG_PAGES = 72;`                                                      -> axis 2
@@ -136,8 +144,8 @@ need lib/async_agnos.cyr 1 'var e\[_SPAWN_ENV_MAX\];' "agnos async env blob"
 need lib/process_agnos.cyr 1 '_agp_put_elem\(b, off, _SPAWN_ENV_MAX, ' "the env vec is capped at the blob it fills"
 need lib/regression_agnos.cyr 1 '_agnos_blob_ptrs\(e, 0, _SPAWN_ENV_MAX, envp, 0, 1\)' "the regression envp is capped at its blob"
 need lib/async_agnos.cyr 1 '_agnos_blob_ptrs\(&e, 0, _SPAWN_ENV_MAX, envp, 0, 1\)' "the async envp is capped at its blob"
-need lib/regex.cyr 2 'var splits2?: i64\[_RE_MAX_SPLITS\];' "the {n,m} split tables"
-need lib/regex.cyr 2 'if \(sn2? >= _RE_MAX_SPLITS\)' "the {n,m} guards refuse at the size they index"
+need lib/regex.cyr 1 'var fr: _ReG\[_RE_FRAMES\];' "regex_compile_a's stack of open groups (6.7.22; the {n,m} split tables are gone)"
+need lib/regex.cyr 1 'if \(depth > _RE_FRAMES\)' "a pattern nested deeper than it takes a heap block"
 need lib/freelist.cyr 1 '^var _fl_heads: i64\[_FL_NCLASSES\];' "one head per size class (was [72] = 72 slots)"
 need lib/freelist.cyr 1 'while \(i < _FL_NCLASSES\)' "the head reset walks the classes it sized"
 need lib/freelist.cyr 1 '^var _fl_big: i64\[_FL_BIG_PAGES \+ 1\];' "the large-block cache: one head per mapping length (6.7.22)"
@@ -171,22 +179,24 @@ need lib/pam.cyr 1 'if \(plen > _PAM_MAX_PASSWORD\) \{ return PAM_AUTH_FAIL; \}'
 # beside its own `kb_len > 96` guard — two copies of one bound.
 need lib/tls_native_hs12.cyr 1 'secret var kb_b\[_TLS12_KEY_BLOCK_MAX\];' "the TLS 1.2 key_block (every key and IV of the epoch)"
 need lib/tls_native_hs12.cyr 1 'if \(kb_len > _TLS12_KEY_BLOCK_MAX\) \{ return TLS_ERR_INTERNAL; \}' "...refused past the size it holds"
-# 6.7.21 (P2a): str_normalize's decomposition walk takes its step buffers on the stack (it took a
-# heap step buffer per code point and per nested step), each sized by the decomposition bound it
-# passes as the cap.
-need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_CANON_MAX_CPS \* 8\];' "the canonical walk's step buffer"
-need lib/unicode/normalize.cyr 1 'unicode_canonical_decomp\(cp, &step_buf, _UC_CANON_MAX_CPS\);' "...filled at most to the cap it sized"
-need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_COMPAT_MAX_CPS \* 8\];' "the compat walk's step buffer"
-need lib/unicode/normalize.cyr 1 'unicode_compat_decomp\(cp, &step_buf, _UC_COMPAT_MAX_CPS\);' "...filled at most to the cap it sized"
+# 6.7.21 (P2a): str_normalize's decomposition walk takes its step buffer on the stack (it took a
+# heap step buffer per code point and per nested step), sized by the decomposition bound it passes
+# as the cap. 6.7.22 (P4): one walk for both decompositions, and a segment's slots on the stack.
+need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_COMPAT_MAX_CPS \* 8\];' "the decomposition walk's step buffer"
+need lib/unicode/normalize.cyr 2 'unicode_(compat|canonical)_decomp\(cp, &step_buf, _UC_COMPAT_MAX_CPS\);' "...filled at most to the cap it sized"
+need lib/unicode/normalize.cyr 1 'var seg: i64\[_UC_SEG_CPS\];' "the segment's slots"
+need lib/unicode/normalize.cyr 1 'store64\(&st \+ _UC_ST_CAP, _UC_SEG_CPS\);' "...filled at most to the cap it sized"
+need lib/unicode/normalize.cyr 1 'var st\[_UC_ST_SIZE\];' "the walk's state"
 
 echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
-           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
+           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_FRAMES" "lib/freelist.cyr:_FL_NCLASSES" "lib/freelist.cyr:_FL_BIG_PAGES" \
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
-           "lib/unicode/normalize.cyr:_UC_CANON_MAX_CPS" "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
+           "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
+           "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi

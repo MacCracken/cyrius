@@ -154,35 +154,58 @@ fn fmt_byte(b): i64 {
     return 0;
 }
 
+# The decimal digits of m <= 0, 1 to 19 (0 has one). It takes the value negated because every i64,
+# i64::MIN included, has a negative form; compares only, the short numbers first.
+# CHANGELOG [6.7.22]
+fn _fmt_dec_len(m): i64 {
+    if (m > -100) { if (m > -10) { return 1; } return 2; }
+    if (m > -10000) { if (m > -1000) { return 3; } return 4; }
+    if (m > -1000000) { if (m > -100000) { return 5; } return 6; }
+    if (m > -100000000) { if (m > -10000000) { return 7; } return 8; }
+    if (m > -10000000000) { if (m > -1000000000) { return 9; } return 10; }
+    if (m > -1000000000000) { if (m > -100000000000) { return 11; } return 12; }
+    if (m > -100000000000000) { if (m > -10000000000000) { return 13; } return 14; }
+    if (m > -10000000000000000) { if (m > -1000000000000000) { return 15; } return 16; }
+    if (m > -1000000000000000000) { if (m > -100000000000000000) { return 17; } return 18; }
+    return 19;
+}
+
 # Convert integer to string in buffer, return length.
 # Writes EXACTLY len + 1 bytes at buf (the digits and a NUL) — at most 21 (sign + 19 digits
 # + NUL). ⛔ CYRIUS-2026-0028: the digits used to be built in place from buf+23 downward and then
 # shifted, so every call wrote 24 bytes whatever the number's length, overrunning any
 # `buf + pos` caller with less room — fmt_float_buf inside fmt_float's own stack buffer,
-# and heap callers such as `alloc(32) + 10`. The scratch is a local now (the fmt_hex_buf
-# shape). CHANGELOG [6.6.18]
+# and heap callers such as `alloc(32) + 10`. CHANGELOG [6.6.18]
+#
+# The length is known first, so the digits go straight to their place, two a divide: a digit
+# each took two divides (n % 10, n / 10) and a copy out of a scratch. CHANGELOG [6.7.22]
 fn fmt_int_buf(n, buf): i64 {
-    var bi = 23;
-    var neg: i64 = 0;
-    var tmp[24];
-    # i64::MIN: see fmt_int above. This is the site the filing was written against —
-    # `str_from_int(i64::MIN)` was the one-character string "-", and bayan then
-    # serialised `{"n":-}`, which is not JSON, with no error raised at any layer.
-    # 24-byte scratch still suffices: 19 digits + sign.
-    if (n < 0) { neg = 1; }
-    if (n == 0) { store8(&tmp + bi, 48); bi = bi - 1; }
-    while (n != 0) {
-        var d = n % 10;
-        if (d < 0) { d = 0 - d; }
-        store8(&tmp + bi, 48 + d); bi = bi - 1; n = n / 10;
+    # m is -|n|, never |n|: `0 - n` is a NO-OP at i64::MIN (see fmt_int above). This is the site
+    # that filing was written against — `str_from_int(i64::MIN)` was the one-character string
+    # "-", and bayan then serialised `{"n":-}`, which is not JSON, with no error at any layer.
+    var m = 0 - n;
+    var len = 0;
+    if (n < 0) { store8(buf, 45); len = 1; m = n; }
+    len = len + _fmt_dec_len(m);
+    var p = buf + len;
+    store8(p, 0);
+    while (m <= -100) {
+        var q = m / 100;
+        var two = q * 100 - m;              # the last two digits, 0 .. 99
+        var tens = (two * 103) >> 10;       # two / 10, exact up to 178
+        p = p - 2;
+        store8(p, 48 + tens);
+        store8(p + 1, 48 + two - tens * 10);
+        m = q;
     }
-    if (neg == 1) { store8(&tmp + bi, 45); bi = bi - 1; }
-    var len = 23 - bi;
-    var src = bi + 1;
-    for (var si = 0; si < len; si = si + 1) {
-        store8(buf + si, load8(&tmp + src + si));
+    m = 0 - m;                              # 0 .. 99
+    if (m >= 10) {
+        var hi = (m * 103) >> 10;
+        store8(p - 2, 48 + hi);
+        store8(p - 1, 48 + m - hi * 10);
+    } else {
+        store8(p - 1, 48 + m);
     }
-    store8(buf + len, 0);
     return len;
 }
 

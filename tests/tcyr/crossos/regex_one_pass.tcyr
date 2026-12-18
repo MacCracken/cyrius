@@ -1,0 +1,301 @@
+# regex_one_pass.tcyr — 6.7.22
+#
+# regex_search ran the whole Pike machine once from every start offset, and each run kept two
+# 160-byte heap blocks: a*b over 4 KB of 'a' took 3 s (quadratic in the text), and searching
+# 60,000 'a's for z kept 19.2 MB of heap for good. A search is ONE pass over the text now, and a
+# match takes no memory.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+#
+# THE ROWS
+#   S1  the filed repro: the search's answer, and the heap it keeps
+#   S2  a*b over 4 KB and 8 KB of 'a' inside a second (x86_64: 0.6 ms for 4 KB; it was 3 s, and four
+#       times that for 8 KB); cx, whose interpreter is slower, has 10
+#   S3  REGEX_MAX_INSTRS (4,096) counts the program's closing SAVE and MATCH: 4,093 literal bytes is the
+#       longest pattern; 4,094 and 4,095 compiled to a program with no MATCH, and matching one
+#       faulted or ended the match at -1
+#   S4  a `from` below 0 searches from 0 (it read the bytes before the text), one past the end is -1
+#   G   the answers are 6.7.21's: for each pattern a hash of regex_match, every match of a scan and
+#       all ten groups over six texts (empty, words, high bytes, 1,500 bytes of words and of noise),
+#       taken from 6.7.21's engine; 0 is a pattern it refuses (cx: every other pattern, for time)
+# CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/regex.cyr"
+
+fn _op_filed(): i64 {
+    var nfa = regex_compile("z");
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 60000) { str_builder_add_cstr(sb, "a"); i = i + 1; }
+    var s = str_data(str_builder_build(sb));
+    var h0 = alloc_used();
+    assert_eq(regex_search(nfa, s), 0 - 1, "S1: no z in 60,000 a's");
+    assert_eq(alloc_used() - h0, 0, "S1: the search keeps no heap (was 19,200,320 bytes)");
+    return 0;
+}
+
+var _OP_MS = 1000;
+#ifdef CYRIUS_TARGET_CX
+_OP_MS = 10000;
+#endif
+
+# Milliseconds `a*b` takes over n bytes of 'a'; -1 when it finds a match.
+fn _op_astb_ms(n): i64 {
+    var p = alloc(n + 1);
+    if (p == 0) { return 0 - 1; }
+    memset(p, 97, n);
+    store8(p + n, 0);
+    var re = regex_compile("a*b");
+    var t0 = clock_now_ns();
+    if (regex_search(re, p) != 0 - 1) { return 0 - 1; }
+    return (clock_now_ns() - t0) / 1000000;
+}
+
+# n literal 'a's: 0 when the pattern is refused, else 1 + the end regex_match gives group 0.
+fn _op_literals(n): i64 {
+    var p = alloc(n + 1);
+    if (p == 0) { return 0 - 1; }
+    memset(p, 97, n);
+    store8(p + n, 0);
+    var re = regex_compile(p);
+    if (re == 0) { return 0; }
+    if (regex_match(re, p) != 1) { return 0 - 2; }
+    return 1 + regex_group_end(re, 0);
+}
+
+var _GO_N = 1500;
+var _go_long = 0;       # _GO_N bytes over a b c d 0 9 _ space \n \t - @ . and bytes 0x80..0xFF
+var _go_text = 0;       # _GO_N bytes of words, numbers and newlines
+
+fn _go_init(): i64 {
+    _go_long = alloc(_GO_N + 1);
+    _go_text = alloc(_GO_N + 1);
+    if (_go_long == 0 || _go_text == 0) { return 0; }
+    var pick = "abcabcd09_ \n\t-@.";
+    var words = "key=42 the quick\tfox_7 12.5 ann@ex.com\nzz 007 a-b ";
+    var wl = strlen(words);
+    var x = 1;
+    var i = 0;
+    while (i < _GO_N) {
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+        var k = (x >> 16) & 31;
+        if (k < 16) { store8(_go_long + i, load8(pick + k)); }
+        else { store8(_go_long + i, 97 + (k & 1)); }
+        if (k == 31) { store8(_go_long + i, 128 + ((x >> 8) & 127)); }
+        store8(_go_text + i, load8(words + (i + (i / 97)) % wl));
+        i = i + 1;
+    }
+    store8(_go_long + _GO_N, 0);
+    store8(_go_text + _GO_N, 0);
+    return 1;
+}
+
+fn _go_mix(h, v): i64 { return ((h * 31) + v + 2) & 0xFFFFFFFFFFFF; }
+
+# Every group's start and end.
+fn _go_groups(h, re): i64 {
+    var g = 0;
+    while (g < 10) {
+        h = _go_mix(_go_mix(h, regex_group_start(re, g)), regex_group_end(re, g));
+        g = g + 1;
+    }
+    return h;
+}
+
+# regex_match, then every match of a scan (each search from the last match's end, or one past an
+# empty one), at most `most` of them.
+fn _go_scan(h, re, s, most): i64 {
+    h = _go_groups(_go_mix(h, regex_match(re, s)), re);
+    var len = strlen(s);
+    var from = 0;
+    while (most > 0 && from <= len + 1) {
+        var at = regex_search_at(re, s, len, from);
+        h = _go_groups(_go_mix(h, at), re);
+        if (at < 0) { return h; }
+        var e = regex_group_end(re, 0);
+        if (e > from) { from = e; } else { from = from + 1; }
+        most = most - 1;
+    }
+    return h;
+}
+
+fn _go_hash(p): i64 {
+    var re = regex_compile(p);
+    if (re == 0) { return 0; }
+    var h = 7;
+    h = _go_scan(h, re, "", 4);
+    h = _go_scan(h, re, "a", 4);
+    h = _go_scan(h, re, "aab\nabc ab_1-é 00 b", 40);
+    h = _go_scan(h, re, "key=42; x_9=007\tÀÿ caféé\n", 40);
+    h = _go_scan(h, re, _go_text, 60);
+    h = _go_scan(h, re, _go_long, 60);
+    h = _go_mix(h, regex_search_at(re, _go_long, _GO_N, _GO_N - 3));
+    h = _go_mix(h, regex_search_at(re, _go_long, _GO_N, _GO_N));
+    return _go_groups(_go_mix(h, regex_search_at(re, _go_long, _GO_N, _GO_N + 1)), re);
+}
+
+alloc_init();
+
+test_group("S1: the filed repro");
+_op_filed();
+
+test_group("S2: the search is linear in the text");
+var ms4 = _op_astb_ms(4096);
+var ms8 = _op_astb_ms(8192);
+assert(ms4 >= 0 && ms4 < _OP_MS, "S2: a*b over 4 KB is linear (was 3 s)");
+assert(ms8 >= 0 && ms8 < _OP_MS, "S2: a*b over 8 KB is linear (was four times that)");
+
+test_group("S3: the instruction cap counts the whole program");
+assert_eq(_op_literals(4093), 4094, "S3: 4,093 literal bytes compile and match to their end");
+assert_eq(_op_literals(4094), 0, "S3: 4,094 are refused (a program with no MATCH)");
+assert_eq(_op_literals(4095), 0, "S3: 4,095 are refused (a program with no SAVE 1 and no MATCH)");
+assert_eq(_op_literals(4096), 0, "S3: 4,096 are refused, as before");
+
+test_group("S4: where a search starts");
+var rs = regex_compile("^a");
+assert_eq(regex_search_at(rs, "ab", 2, 0 - 1), 0, "S4: from -1 is from 0");
+assert_eq(regex_search_at(rs, "ab", 2, 2), 0 - 1, "S4: from the end: no match");
+assert_eq(regex_search_at(rs, "ab", 2, 3), 0 - 1, "S4: from past the end: -1");
+
+test_group("G: the answers are 6.7.21's");
+assert_eq(_go_init(), 1, "G: the two long texts");
+assert_eq(_go_hash(""), 169850064601743, "G: ");
+assert_eq(_go_hash("abc"), 231820024581187, "G: abc");
+assert_eq(_go_hash("."), 138717103292024, "G: .");
+assert_eq(_go_hash(".+?b"), 168454342767014, "G: .+?b");
+assert_eq(_go_hash("$"), 134907273650929, "G: $");
+assert_eq(_go_hash("^a"), 231055863509840, "G: ^a");
+assert_eq(_go_hash("^.*$"), 172338244953326, "G: ^.*$");
+assert_eq(_go_hash("[ab]+$"), 221214321829923, "G: [ab]+$");
+assert_eq(_go_hash("a+"), 216181459848130, "G: a+");
+assert_eq(_go_hash("a*?"), 169850064601743, "G: a*?");
+assert_eq(_go_hash("a??"), 169850064601743, "G: a??");
+assert_eq(_go_hash("(a*)b"), 103954591200351, "G: (a*)b");
+assert_eq(_go_hash("(a|ab)(c|bcd)?"), 18672590248583, "G: (a|ab)(c|bcd)?");
+assert_eq(_go_hash("(a*)(a*)"), 91899667787753, "G: (a*)(a*)");
+assert_eq(_go_hash("((a)|(b))+"), 97482151834627, "G: ((a)|(b))+");
+assert_eq(_go_hash("(a|b|c|d)+"), 218028334464417, "G: (a|b|c|d)+");
+assert_eq(_go_hash("|a"), 169850064601743, "G: |a");
+assert_eq(_go_hash("(a|)b"), 153826083809377, "G: (a|)b");
+assert_eq(_go_hash("(?:ab)+"), 117814697614632, "G: (?:ab)+");
+assert_eq(_go_hash("((((((((a))))))))"), 206766534542124, "G: ((((((((a))))))))");
+assert_eq(_go_hash("a{3}"), 38479572172762, "G: a{3}");
+assert_eq(_go_hash("a{2,4}?"), 278934299430999, "G: a{2,4}?");
+assert_eq(_go_hash("a{2,}?"), 278934299430999, "G: a{2,}?");
+assert_eq(_go_hash("a{0,3}b"), 219553389135479, "G: a{0,3}b");
+assert_eq(_go_hash("a{0,}b"), 219553389135479, "G: a{0,}b");
+assert_eq(_go_hash("(a){2}(b)"), 78465970421562, "G: (a){2}(b)");
+assert_eq(_go_hash("(a|b){2,5}c"), 265686152340595, "G: (a|b){2,5}c");
+assert_eq(_go_hash("(a{1,2}){2}"), 264777455504347, "G: (a{1,2}){2}");
+assert_eq(_go_hash("[^a]"), 140077328766147, "G: [^a]");
+assert_eq(_go_hash("[]a]"), 0, "G: []a]");
+assert_eq(_go_hash("[a-]"), 74588898234507, "G: [a-]");
+assert_eq(_go_hash("[a\\]]"), 171122735455012, "G: [a\\]]");
+assert_eq(_go_hash("[\\D]+"), 265223994447842, "G: [\\D]+");
+assert_eq(_go_hash("[\\w-]+"), 111132569027430, "G: [\\w-]+");
+assert_eq(_go_hash("[^\\w]"), 113128642811376, "G: [^\\w]");
+assert_eq(_go_hash("[\\S]+x?"), 146015075325066, "G: [\\S]+x?");
+assert_eq(_go_hash("[c-a]"), 89291036982464, "G: [c-a]");
+assert_eq(_go_hash("[\\n\\t]"), 175342541013232, "G: [\\n\\t]");
+assert_eq(_go_hash("\\D+"), 265223994447842, "G: \\D+");
+assert_eq(_go_hash("\\W+"), 61349043834224, "G: \\W+");
+assert_eq(_go_hash("\\S+"), 146015075325066, "G: \\S+");
+assert_eq(_go_hash("\\w+@\\w+\\.com"), 237810640667226, "G: \\w+@\\w+\\.com");
+assert_eq(_go_hash("([a-z]+)=([0-9]+)"), 51467775527784, "G: ([a-z]+)=([0-9]+)");
+assert_eq(_go_hash("^\\d+\\.\\d+"), 89291036982464, "G: ^\\d+\\.\\d+");
+assert_eq(_go_hash("\\b\\w+\\b"), 25292118459083, "G: \\b\\w+\\b");
+assert_eq(_go_hash("\\w\\B"), 249482528090790, "G: \\w\\B");
+assert_eq(_go_hash("\\B"), 216118374230247, "G: \\B");
+assert_eq(_go_hash("(^a|b$)"), 177941703527427, "G: (^a|b$)");
+assert_eq(_go_hash("(?:^|\\n)(\\w+)"), 126105579647558, "G: (?:^|\\n)(\\w+)");
+assert_eq(_go_hash("[é]"), 200934934300293, "G: [é]");
+assert_eq(_go_hash("É|é"), 271733383067897, "G: É|é");
+assert_eq(_go_hash("é+"), 271733383067897, "G: é+");
+assert_eq(_go_hash("-?[0-9]+"), 258904545894184, "G: -?[0-9]+");
+assert_eq(_go_hash("(x+x+)+y"), 89291036982464, "G: (x+x+)+y");
+assert_eq(_go_hash("(a*)*"), 153873537621641, "G: (a*)*");
+assert_eq(_go_hash("(a+)*c"), 45643902858924, "G: (a+)*c");
+assert_eq(_go_hash("((a+)(b+))+"), 58515148907576, "G: ((a+)(b+))+");
+assert_eq(_go_hash("\\\\"), 89291036982464, "G: \\\\");
+assert_eq(_go_hash("\\x"), 83420445438131, "G: \\x");
+assert_eq(_go_hash("(a"), 0, "G: (a");
+assert_eq(_go_hash("*a"), 0, "G: *a");
+assert_eq(_go_hash("a{"), 0, "G: a{");
+assert_eq(_go_hash("a{,3}"), 0, "G: a{,3}");
+assert_eq(_go_hash("[a"), 0, "G: [a");
+assert_eq(_go_hash("a{1001}"), 0, "G: a{1001}");
+assert_eq(_go_hash("a]"), 0, "G: a]");
+assert_eq(_go_hash("\\"), 0, "G: \\");
+#ifndef CYRIUS_TARGET_CX
+assert_eq(_go_hash("a"), 171122735455012, "G: a");
+assert_eq(_go_hash("a.c"), 255504838074584, "G: a.c");
+assert_eq(_go_hash(".*"), 52903636688919, "G: .*");
+assert_eq(_go_hash("^"), 13048433916535, "G: ^");
+assert_eq(_go_hash("^$"), 226412686694315, "G: ^$");
+assert_eq(_go_hash("b$"), 161156425488569, "G: b$");
+assert_eq(_go_hash("^[a-c]+"), 84086679324273, "G: ^[a-c]+");
+assert_eq(_go_hash("a*"), 136158567988790, "G: a*");
+assert_eq(_go_hash("a?"), 133303830204458, "G: a?");
+assert_eq(_go_hash("a+?"), 171122735455012, "G: a+?");
+assert_eq(_go_hash("a*b"), 219553389135479, "G: a*b");
+assert_eq(_go_hash("(a|b)*c"), 253086158154030, "G: (a|b)*c");
+assert_eq(_go_hash("(ab|a)(bc|c)?"), 44431707340141, "G: (ab|a)(bc|c)?");
+assert_eq(_go_hash("(a+)(b+)?"), 91729271904094, "G: (a+)(b+)?");
+assert_eq(_go_hash("((a*)b)*"), 145525197534830, "G: ((a*)b)*");
+assert_eq(_go_hash("a|"), 133303830204458, "G: a|");
+assert_eq(_go_hash("(|a)+"), 182629767453487, "G: (|a)+");
+assert_eq(_go_hash("(?:a|b)+c"), 142317188281897, "G: (?:a|b)+c");
+assert_eq(_go_hash("(a)(b)(c)(d)"), 89291036982464, "G: (a)(b)(c)(d)");
+assert_eq(_go_hash("(a)(b)?(c)?(d)?( )?(_)?(0)?(9)?"), 130959088746931, "G: (a)(b)?(c)?(d)?( )?(_)?(0)?(9)?");
+assert_eq(_go_hash("a{2,4}"), 100057936944087, "G: a{2,4}");
+assert_eq(_go_hash("a{2,}"), 100057936944087, "G: a{2,}");
+assert_eq(_go_hash("a{0}b"), 153115860033115, "G: a{0}b");
+assert_eq(_go_hash("a{0,3}?b"), 219553389135479, "G: a{0,3}?b");
+assert_eq(_go_hash("a{0,}?b"), 219553389135479, "G: a{0,}?b");
+assert_eq(_go_hash("(ab){1,3}"), 189044064431534, "G: (ab){1,3}");
+assert_eq(_go_hash("(?:a{1,2}){2}"), 100057936944087, "G: (?:a{1,2}){2}");
+assert_eq(_go_hash("[a-c]{3}\\d"), 44764837889432, "G: [a-c]{3}\\d");
+assert_eq(_go_hash("[^a-c\\n]+"), 272067506901174, "G: [^a-c\\n]+");
+assert_eq(_go_hash("[^]"), 138717103292024, "G: [^]");
+assert_eq(_go_hash("[-a]+"), 263306570176247, "G: [-a]+");
+assert_eq(_go_hash("[\\d_]+"), 130662942564578, "G: [\\d_]+");
+assert_eq(_go_hash("[^\\D]+"), 116953734675208, "G: [^\\D]+");
+assert_eq(_go_hash("[\\W]+"), 61349043834224, "G: [\\W]+");
+assert_eq(_go_hash("[\\s]+"), 206408863876970, "G: [\\s]+");
+assert_eq(_go_hash("[a\\-c]+"), 73870788351000, "G: [a\\-c]+");
+assert_eq(_go_hash("[a-\\d]+"), 203650368543424, "G: [a-\\d]+");
+assert_eq(_go_hash("\\d+"), 116953734675208, "G: \\d+");
+assert_eq(_go_hash("\\w+"), 127642692618471, "G: \\w+");
+assert_eq(_go_hash("\\s+"), 206408863876970, "G: \\s+");
+assert_eq(_go_hash("\\d{2,3}"), 171745027129715, "G: \\d{2,3}");
+assert_eq(_go_hash("[a-z]+@[a-z]+\\.com"), 206875903854138, "G: [a-z]+@[a-z]+\\.com");
+assert_eq(_go_hash("([a-z_]+)(?:=|@)(\\w+)"), 160856598791763, "G: ([a-z_]+)(?:=|@)(\\w+)");
+assert_eq(_go_hash("\\bthe\\b"), 263776286039309, "G: \\bthe\\b");
+assert_eq(_go_hash("\\B\\w"), 61754679350954, "G: \\B\\w");
+assert_eq(_go_hash("\\b"), 132343871114626, "G: \\b");
+assert_eq(_go_hash("(\\b|a)+"), 226640780045461, "G: (\\b|a)+");
+assert_eq(_go_hash("(^|[^a])b"), 251611913640875, "G: (^|[^a])b");
+assert_eq(_go_hash("é"), 271733383067897, "G: é");
+assert_eq(_go_hash("[à-ÿ]"), 166441885031328, "G: [à-ÿ]");
+assert_eq(_go_hash("caf."), 96014197790111, "G: caf.");
+assert_eq(_go_hash("[^é]+"), 11966002078378, "G: [^é]+");
+assert_eq(_go_hash("0x[0-9a-fA-F]+"), 89291036982464, "G: 0x[0-9a-fA-F]+");
+assert_eq(_go_hash("(a?){4}a{4}"), 261286576633903, "G: (a?){4}a{4}");
+assert_eq(_go_hash("(a*)+b"), 103954591200351, "G: (a*)+b");
+assert_eq(_go_hash("(?:a*?b)+?c"), 44195965915096, "G: (?:a*?b)+?c");
+assert_eq(_go_hash("\\."), 215723672114972, "G: \\.");
+assert_eq(_go_hash("\\a\\0"), 89291036982464, "G: \\a\\0");
+assert_eq(_go_hash("^\\s*(\\w+)\\s*=\\s*(.*)$"), 11962286211671, "G: ^\\s*(\\w+)\\s*=\\s*(.*)$");
+assert_eq(_go_hash("a)"), 0, "G: a)");
+assert_eq(_go_hash("a**"), 0, "G: a**");
+assert_eq(_go_hash("a{2"), 0, "G: a{2");
+assert_eq(_go_hash("a{3,2}"), 0, "G: a{3,2}");
+assert_eq(_go_hash("(?=a)"), 0, "G: (?=a)");
+assert_eq(_go_hash("a{0,65}"), 0, "G: a{0,65}");
+assert_eq(_go_hash("a}"), 0, "G: a}");
+#endif
+
+var r = assert_summary();

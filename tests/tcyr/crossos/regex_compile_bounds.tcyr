@@ -1,0 +1,99 @@
+# regex_compile_bounds.tcyr — 6.7.22
+#
+# lib/regex.cyr's parser was recursion, and a {n,m} parsed its atom's SOURCE again for each copy.
+# Met while its state was moved into a struct
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md).
+#
+# THE ROWS
+#   N1  a {0,1} inside a {0,1}, 30 deep, compiles at once (each level parsed its atom twice, so
+#       22 levels took 341 ms and 30 over a minute) and matches
+#   N2  64,000 nested groups compile and match (the parser's recursion ran off the stack: SIGSEGV);
+#       16,000 on cx, whose guest memory is 8 MiB
+#   N3  a repeat count past 2^63 is refused, as any count no program can hold ({18446744073709551617}
+#       wrapped to {1}, and the pattern matched one copy)
+#   N4  a {n,m} copy numbers its groups after the copy before it, a {0,m} after the dropped one, and
+#       an alternation inside keeps its branches: the answers 6.7.21 gave
+#   N5  64 classes compile, 65 do not, whether written out or repeated; a \D inside the last one's
+#       brackets needs no class of its own (the 64th was refused)
+# CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/regex.cyr"
+
+var _CB_DEEP = 64000;
+#ifdef CYRIUS_TARGET_CX
+_CB_DEEP = 16000;
+#endif
+
+# `pre` n times, then `mid`, then `post` n times.
+fn _cb_nest(pre, mid, post, n): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < n) { str_builder_add_cstr(sb, pre); i = i + 1; }
+    str_builder_add_cstr(sb, mid);
+    i = 0;
+    while (i < n) { str_builder_add_cstr(sb, post); i = i + 1; }
+    return str_data(str_builder_build(sb));
+}
+
+# The matched length of `pat` at the start of s; -1 no match, -2 refused.
+fn _cb_len(pat, s): i64 {
+    var re = regex_compile(pat);
+    if (re == 0) { return 0 - 2; }
+    if (regex_match(re, s) == 0) { return 0 - 1; }
+    return regex_group_end(re, 0);
+}
+
+# Group g of pat's first match in s as start * 100 + end; -1 unset, -2 no match or refused.
+fn _cb_group(pat, s, g): i64 {
+    var re = regex_compile(pat);
+    if (re == 0) { return 0 - 2; }
+    if (regex_search(re, s) < 0) { return 0 - 2; }
+    if (regex_group_start(re, g) < 0) { return 0 - 1; }
+    return regex_group_start(re, g) * 100 + regex_group_end(re, g);
+}
+
+alloc_init();
+
+test_group("N1: nested optional repeats");
+var p1 = _cb_nest("(?:", "a", "){0,1}", 30);
+var t0 = clock_now_ns();
+var n1 = _cb_len(p1, "ab");
+var ms = (clock_now_ns() - t0) / 1000000;
+assert_eq(n1, 1, "N1: 30 nested {0,1} compile and match");
+assert(ms < 4000, "N1: in under 4 s (was over a minute)");
+assert_eq(_cb_len(_cb_nest("(?:", "a", "){0,}", 30), "aaab"), 3, "N1: 30 nested {0,}");
+
+test_group("N2: deep groups");
+assert_eq(_cb_len(_cb_nest("(?:", "a", ")", _CB_DEEP), "ab"), 1, "N2: deeply nested groups compile and match");
+assert_eq(_cb_len(_cb_nest("(?:", "a", "", _CB_DEEP), "ab"), 0 - 2, "N2: as many left open are refused");
+assert_eq(_cb_len(_cb_nest("(?:", "a|b", ")?", 2000), "ba"), 1, "N2: 2,000 nested optional groups");
+
+test_group("N3: a repeat count no program can hold");
+assert_eq(_cb_len("a{18446744073709551617}", "aaa"), 0 - 2, "N3: {2^64 + 1} is refused (was {1})");
+assert_eq(_cb_len("a{18446744073709551617,}", "aaa"), 0 - 2, "N3: {2^64 + 1,} is refused (was {1,})");
+assert_eq(_cb_len("a{1,18446744073709551618}", "aaa"), 0 - 2, "N3: {1,2^64 + 2} is refused (was {1,2})");
+assert_eq(_cb_len("a{0003}", "aaaa"), 3, "N3: leading zeros");
+assert_eq(_cb_len("a{2000,}", "aaa"), 0 - 1, "N3: {2000,} compiles, as before");
+
+test_group("N4: the copies of a repeat");
+assert_eq(_cb_group("(a){2}(b)", "aab", 2), 102, "N4: the second copy is group 2");
+assert_eq(_cb_group("(a){2}(b)", "aab", 3), 203, "N4: the group after it is 3");
+assert_eq(_cb_group("(a){0,2}b", "aab", 1), 0 - 1, "N4: a {0,m}'s dropped copy is group 1");
+assert_eq(_cb_group("(a){0,2}b", "aab", 3), 102, "N4: its second copy is group 3");
+assert_eq(_cb_group("(a|bc|d){2,3}e", "xabcde", 3), 405, "N4: alternatives in three copies");
+assert_eq(_cb_group("((a|b)c){2,}", "acbcac", 5), 406, "N4: nested groups in a starred copy");
+assert_eq(_cb_group("(?:(a)|b){1,3}?c", "abac", 3), 203, "N4: lazy copies");
+assert_eq(_cb_len("(a){5}(b){5}", "aaaaabbbbb"), 0 - 2, "N4: ten groups are refused, as before");
+
+test_group("N5: the class cap");
+assert_eq(_cb_len(_cb_nest("[a-c]", "", "", 64), "a"), 0 - 1, "N5: 64 classes compile");
+assert_eq(_cb_len(_cb_nest("[a-c]", "", "", 65), "a"), 0 - 2, "N5: 65 do not");
+assert_eq(_cb_len("\\d{64}", "1"), 0 - 1, "N5: a class repeated 64 times compiles");
+assert_eq(_cb_len("\\d{65}", "1"), 0 - 2, "N5: 65 times does not, as before");
+assert_eq(_cb_len(_cb_nest("[a-c]", "[\\D]", "", 63), "a"), 0 - 1, "N5: a \\D in the 64th's brackets");
+
+var r = assert_summary();
