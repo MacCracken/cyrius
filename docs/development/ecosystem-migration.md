@@ -794,6 +794,16 @@ Nothing here changes a program for another target. No decision: each is what the
   for anything. A caller that checks the answer on stdout or a pipe now sees the -1.
 - A program that relied on one `xfsync` to flush its other files calls `sys_sync()`. An older kernel is unchanged.
 
+**AG-5 — agnos: `sys_epoll_wait` takes Linux's four arguments**
+- `sys_epoll_wait(epfd, events, max)` stops compiling for agnos: `'sys_epoll_wait' expects 4 arguments, got 3`. Pass
+  the timeout, in ms: 0 is the poll it was, < 0 waits without limit. The agnos build of a portable caller that passes
+  four was refused through 6.7.21 and compiles now.
+- The records are unchanged, 12 bytes each, and a record's data is still the fd (the target) itself. -4 is a new
+  answer: a signal came first. A `max` below 1 is -1.
+- On agnos, `async_await_readable_ms(fd, ms)` now keeps its bound on a channel end, a signalfd and a timerfd too
+  (1.57.18): it answered 1 at once, and the read that followed had no limit. A pipe, a file and the keyboard still
+  answer 1 at once. The first wait opens an epoll instance that stays open: one of the process's 32 fds.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

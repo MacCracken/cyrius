@@ -30,10 +30,11 @@
 # async_await_readable was a no-op returning 0 at once, so sandhi's cooperative accept loop spun
 # at 100 % CPU there and async_await_readable_ms did not exist. Axis 7 pins the peers: macOS
 # (lib/async_macos.cyr, BSD poll) and Windows (lib/async_win.cyr, WSAPoll) define it over
-# fd_wait_ready, agnos (lib/async_agnos.cyr) over the socket adapter's readiness stash, each
+# fd_wait_ready, agnos (lib/async_agnos.cyr) over one epoll_wait#21 (agnos 1.57.18, 6.7.22) and, on
+# an older kernel, over the socket adapter's readiness stash, each
 # legacy wrapper delegates with no bound, and a probe calling it builds for all three. They RUN in
 # tests/tcyr/crossos/async_await_readable_ms.tcyr on ecb, ach and cass, and agnos under the fake
-# kernel (tests/gates/platform/agnos_peer_fake_kernel.sh axis 8).
+# kernel (tests/gates/platform/agnos_peer_fake_kernel.sh axis 22, and axis 8 for the older kernel).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -179,9 +180,12 @@ for f in lib/async_macos.cyr lib/async_win.cyr; do
     check "$f: async_await_readable delegates with no bound" 1 \
         "$(printf '%s\n' "$l" | grep -cE 'async_await_readable_ms\(fd, 0 - 1\)')"
 done
-# agnos (6.6.19): no poll at all — the socket adapter's readiness stash (_agnos_fd_ready), run
-# under the scripted fake kernel by tests/gates/platform/agnos_peer_fake_kernel.sh axis 8.
+# agnos: one wait in the kernel with the caller's ms (_agnos_fd_wait, 6.7.22), then, where there is
+# none, the socket adapter's readiness stash (_agnos_fd_ready, 6.6.19). Both run under the scripted
+# fake kernel: tests/gates/platform/agnos_peer_fake_kernel.sh axes 22 and 8.
 b=$(_fnbody lib/async_agnos.cyr async_await_readable_ms)
+check "lib/async_agnos.cyr: async_await_readable_ms waits with _agnos_fd_wait(fd, 0, ...) before it probes" yes \
+    "$(printf '%s\n' "$b" | awk '/_agnos_fd_wait\(fd, 0, left\)/ && !w { w = NR } /_agnos_fd_ready\(fd\)/ && !p { p = NR } END { print (w && p && w < p) ? "yes" : "no" }')"
 check "lib/async_agnos.cyr: async_await_readable_ms probes _agnos_fd_ready(fd) before and after each sleep, and honours ms" "2 yes" \
     "$(printf '%s\n' "$b" | grep -cE 'if \(_agnos_fd_ready\(fd\) != 0\) \{ return 1; \}' || true) $(printf '%s\n' "$b" | grep -qE 'el >= ms' && echo yes || echo no)"
 l=$(_fnbody lib/async_agnos.cyr async_await_readable)

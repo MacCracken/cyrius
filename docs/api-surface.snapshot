@@ -5679,7 +5679,8 @@ syscalls_x86_64_agnos::sys_console_mode/2
 syscalls_x86_64_agnos::sys_dup/1
 syscalls_x86_64_agnos::sys_epoll_create/0
 syscalls_x86_64_agnos::sys_epoll_ctl/3
-syscalls_x86_64_agnos::sys_epoll_wait/3
+syscalls_x86_64_agnos::sys_epoll_set/3
+syscalls_x86_64_agnos::sys_epoll_wait/4
 syscalls_x86_64_agnos::sys_exec_redirect/2
 syscalls_x86_64_agnos::sys_exec_redirect_add/2
 syscalls_x86_64_agnos::sys_exec_redirect_clear/0

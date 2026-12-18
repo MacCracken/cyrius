@@ -10235,13 +10235,15 @@ anywhere else is not run on the other hosts).
 **The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
 `sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
-`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97) and `sys_open_mode` (#7) (6.7.22).
+`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7) and
+`sys_epoll_set` (#20) (6.7.22).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
 `CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18 and 21, which run
+Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21 and 22, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
-a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode. Those legs are named as not
+a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
+the wire ending an epoll wait. Those legs are named as not
 run; they are not counted as coverage.
 
 ## Allocators & Arenas
@@ -11761,6 +11763,15 @@ NUL-terminated path every target's does (the wrapper counts its length), answeri
 for a name that is no directory, or -14 for a NULL path. `sys_getcwd(buf, size)` answers the path's
 length **without** its NUL, where Linux's getcwd(2) counts it, or -1 when it does not fit. On a kernel
 before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_fchdir` still does.
+
+**Waiting for readiness** (agnos 1.57.17 / 1.57.18; peers since v6.7.22):
+`sys_epoll_wait(epfd, events, max, timeout)` takes Linux's four arguments and waits in the kernel
+(through 6.7.21 the agnos wrapper took three and only polled; a kernel before 1.57.18 is still polled,
+asleep in between). A watch is made with `sys_epoll_set(epfd, target, events)`: `target` is a signalfd,
+timerfd or channel fd, or `EP_TCP | id` for a TCP conn or listener — a kernel id, not the tagged fd
+`tcp_socket` gives — and 0 events deletes it. Three things differ from Linux: a record's `data` is the
+target, not a value of the caller's; `sys_epoll_ctl`'s op 2 clears every watch; and the kernel never
+frees an instance's watch list, so keep one instance per process and make a new one after `sys_fork`.
 
 **agnos-native open flags** (`AO_*`, NOT Linux `O_*`):
 ```

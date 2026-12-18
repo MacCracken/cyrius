@@ -139,6 +139,26 @@
 # lstat#102 then answer the LAST name a create (AO_CREAT) made with its mode, 0644 where the kernel
 # takes none. write#1 accepts the whole count. fsync#115 (k1718) answers 0 for a file's fd, 3..31,
 # and -1 for any other and for fd 9, a file whose flush fails.
+# The ep* modes (6.7.22) model epoll#19 - #21 and the waits around it on ONE clock, which only waits
+# and sleeps move: a timed #21 that ends moves it to the event, or by its a4; sleep_ms#41 by its ms.
+# uptime_us#95 and uptime_ms#40 read it (it starts at 1 s). They are an agnos 1.57.18 kernel
+# (#114 answers 0x1101) but epold. What there is to watch:
+#   fd 6, a channel end (#97 CH_MINT hands out 6 and 7): writable always, readable once a record was
+#     sent on 7; EP_TCP | 1, a listener (sock_listen#56 answers id 1): a conn at 1.5 s, which
+#     sock_accept#57 hands out as conn 5, -1 before; EP_TCP | 3, the conn sock_connect#47 makes:
+#     connected (EPOLLOUT) 200 ms after it, readable 400 ms after it (sock_recv#49 then answers
+#     one byte 'P', 0 before). A #20 op 3 on any other target answers -1, as a pipe or a file does.
+#   getpid#2 answers 100, and 101 once fork#96 has answered 0 (the CHILD side runs on).
+#   epoll_create#19 answers fd 10, 11, …; an instance holds one watch here. #21 without bit 32 in
+#   its a3 polls, and a wait with nothing to end it is logged `hang` and answers -1. #47 with bit 32
+#   in its a3 and a4 = 0 answers the id at once; any other #47 waits for the connect, at most 8 s.
+#   epsim   — the above.
+#   epref   — the peer refuses: conn 3 shows EPOLLIN | EPOLLERR | EPOLLHUP after 200 ms, never OUT.
+#   epblack — conn 3 never shows anything (a blackholed address).
+#   epintr  — the first timed #21 that waits moves the clock 100 ms and answers -4.
+#   epnone  — #19 answers -1 (no fd left).
+#   epstale — a #20 op 3 with no events answers -1 and deletes nothing.
+#   epold   — agnos 1.57.17: #114 answers -1; the tracer polls for every #21, whatever its a3.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
@@ -736,6 +756,119 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     return _st_answer(mode, nr, k, a1, a3);
 }
 
+# ── ep* (6.7.22): epoll on a clock of its own (see the mode list at the top) ──
+fn _st_is_ep(mode): i64 { return _st_pre2(mode, 101, 112); }   # "ep"
+
+var _ep_us = 1000000;        # the clock, in µs
+var _ep_tg = 0 - 1;          # the one watch: its target (-1 = none) and its events
+var _ep_ev = 0;
+var _ep_conn_at = 0 - 1;     # when #47 made conn 3 (-1 = not yet)
+var _ep_inbox = 0;           # records waiting at channel end 6
+var _ep_forked = 0;          # 1 once a #96 was answered
+var _ep_intr = 0;            # epintr: 1 once its -4 was answered
+
+# When the watch next shows something, in µs (a time already past: now; -1: never), and the mask it
+# shows then, through `mp`.
+fn _st_ep_next(mode, mp): i64 {
+    if (_ep_tg == 6) {
+        if ((_ep_ev & 4) != 0) { store64(mp, 4); return 0; }
+        if ((_ep_ev & 1) != 0 && _ep_inbox > 0) { store64(mp, 1); return 0; }
+        return 0 - 1;
+    }
+    if (_ep_tg == 0x10001) {
+        if ((_ep_ev & 1) != 0) { store64(mp, 1); return 1500000; }
+        return 0 - 1;
+    }
+    if (_ep_tg != 0x10003 || _ep_conn_at < 0) { return 0 - 1; }
+    if (_st_mode_is(mode, "epblack") == 1) { return 0 - 1; }
+    if (_st_mode_is(mode, "epref") == 1) { store64(mp, 0x19); return _ep_conn_at + 200000; }
+    if ((_ep_ev & 4) != 0) { store64(mp, 4); return _ep_conn_at + 200000; }
+    if ((_ep_ev & 1) != 0) { store64(mp, 1); return _ep_conn_at + 400000; }
+    return 0 - 1;
+}
+
+# epoll_wait#21(epfd, buf, max, timeout).
+fn _st_ep_wait(pid, mode, buf, max, tmo): i64 {
+    var ms = 0;
+    if (_st_mode_is(mode, "epold") == 0 && (max & 0x100000000) != 0) {
+        if ((max & 0xFFFFFFFF) == 0) { return 0 - 1; }
+        ms = tmo;
+    }
+    if (ms != 0 && _ep_intr == 0 && _st_mode_is(mode, "epintr") == 1) {
+        _ep_intr = 1;
+        _ep_us = _ep_us + 100000;
+        return 0 - 4;
+    }
+    var mask[8];
+    store64(&mask, 0);
+    var at = _st_ep_next(mode, &mask);
+    if (at >= 0 && (at <= _ep_us || ms < 0 || at <= _ep_us + ms * 1000)) {
+        if (at > _ep_us) { _ep_us = at; }
+        _st_poke(pid, buf, load64(&mask) | ((_ep_tg & 0xFFFFFFFF) << 32));
+        _st_poke_bytes(pid, buf + 8, 0, 4);
+        return 1;
+    }
+    if (ms < 0) { _st_line("hang", max, tmo, 0, 0, 0); return 0 - 1; }
+    _ep_us = _ep_us + ms * 1000;
+    return 0;
+}
+
+fn _st_ep_answer(pid, mode, nr, k, regs): i64 {
+    var a1 = load64(regs + 112);
+    var a2 = load64(regs + 104);
+    var a3 = load64(regs + 96);
+    var a4 = load64(regs + 56);
+    if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
+    if (nr == 114 && _st_mode_is(mode, "epold") == 0) { return 0x1101; }
+    if (nr == 95) { return _ep_us; }
+    if (nr == 40) { return _ep_us / 1000; }
+    if (nr == 41) { _ep_us = _ep_us + a1 * 1000; return 0; }
+    if (nr == 2) { return 100 + _ep_forked; }
+    if (nr == 96) { _ep_forked = 1; return 0; }
+    if (nr == 19) {
+        if (_st_mode_is(mode, "epnone") == 1) { return 0 - 1; }
+        return 10 + k;
+    }
+    if (nr == 20) {
+        if (a2 == 2) { _ep_tg = 0 - 1; return 0; }
+        if (a2 == 1) { a4 = 1; }
+        if (a4 == 0) {
+            if (_ep_tg != a3 || _st_mode_is(mode, "epstale") == 1) { return 0 - 1; }
+            _ep_tg = 0 - 1;
+            return 0;
+        }
+        if (a3 != 6 && a3 != 0x10001 && a3 != 0x10003) { return 0 - 1; }
+        _ep_tg = a3;
+        _ep_ev = a4;
+        return 0;
+    }
+    if (nr == 21) { return _st_ep_wait(pid, mode, a2, a3, a4); }
+    if (nr == 47) {
+        _ep_conn_at = _ep_us;
+        if ((a3 >> 32) == 1 && a4 == 0 && _st_mode_is(mode, "epold") == 0) { return 3; }
+        if (_st_mode_is(mode, "epblack") == 1) { _ep_us = _ep_us + 8000000; return 0 - 1; }
+        _ep_us = _ep_us + 200000;
+        if (_st_mode_is(mode, "epref") == 1) { return 0 - 1; }
+        return 3;
+    }
+    if (nr == 56) { return 1; }
+    if (nr == 57) {
+        if (_ep_us < 1500000) { return 0 - 1; }
+        return 5;
+    }
+    if (nr == 49) {
+        if (_ep_conn_at < 0 || _ep_us < _ep_conn_at + 400000) { return 0; }
+        _st_poke_bytes(pid, a2, 80, 1);
+        return 1;
+    }
+    if (nr == 97) {
+        if (a1 == 1) { _st_poke(pid, a2, 6); _st_poke(pid, a2 + 8, 7); return 0; }
+        if (a1 == 2) { _ep_inbox = _ep_inbox + 1; return a4; }
+        return 0;
+    }
+    return _st_answer(mode, nr, k, a1, a3);
+}
+
 # ── cli (6.7.16): a command-line program run to its end (see the mode list at the top) ──
 fn _st_is_cli(mode): i64 {
     if (_st_mode_is(mode, "cli") == 1) { return 1; }
@@ -834,7 +967,7 @@ fn _st_cli_read(pid, fd, buf, len): i64 {
 # on its 2-byte `syscall` with a Linux anonymous mmap in the registers and resumed with
 # PTRACE_SYSCALL to that syscall's EXIT stop — PTRACE_GET_SYSCALL_INFO's op 2 after an op 1 (the
 # skipped call reports an exit stop of its own first; the op needs PTRACE_O_TRACESYSGOOD, which
-# main sets in this mode and the k* ones). At most three stops: anything else and the child is killed, never let
+# main sets in this mode and the k* and ep* ones). At most three stops: anything else and the child is killed, never let
 # run on — its next syscall would execute for real. `regs` is restored and the map answered (0
 # when Linux refused it: agnos's failure value).
 fn _st_cli_mmap(pid, regs, len): i64 {
@@ -976,10 +1109,10 @@ fn main(): i64 {
     syscall(61, pid, &st, 0, 0);
     # PTRACE_O_EXITKILL: a tracer that dies takes its child with it. Detached, the child ran on
     # NATIVELY — every agnos number it asked for became a different Linux call (open#7 poll,
-    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli and k* add PTRACE_O_TRACESYSGOOD: syscall
+    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli, k* and ep* add PTRACE_O_TRACESYSGOOD: syscall
     # stops report SIGTRAP | 0x80, which PTRACE_GET_SYSCALL_INFO needs.
     var opts = 0x100000;
-    if (_st_is_cli(mode) == 1 || _st_is_k(mode) == 1) { opts = opts | 1; }
+    if (_st_is_cli(mode) == 1 || _st_is_k(mode) == 1 || _st_is_ep(mode) == 1) { opts = opts | 1; }
     syscall(101, 0x4200, pid, 0, opts);   # PTRACE_SETOPTIONS
     var regs[216];                        # struct user_regs_struct
     var n = 0;
@@ -1032,6 +1165,7 @@ fn main(): i64 {
         elif (_st_is_sk(mode) == 1) { ans = _st_sk_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_cli(mode) == 1) { ans = _st_cli_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_k(mode) == 1) { ans = _st_k_answer(pid, mode, nr, k, &regs); }
+        elif (_st_is_ep(mode) == 1) { ans = _st_ep_answer(pid, mode, nr, k, &regs); }
         else { ans = _st_answer(mode, nr, k, load64(&regs + 112), load64(&regs + 96)); }
         store64(&regs + 80, ans);
         syscall(101, 13, pid, 0, &regs);    # PTRACE_SETREGS

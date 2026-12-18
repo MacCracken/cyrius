@@ -104,6 +104,13 @@
 # through sync#12 on its -1 -> 4 FAIL (a failed flush reads as done); every fsync as sync#12 -> 6 FAIL;
 # file_open dropping the mode -> 5 FAIL, not cutting it to 07777 -> 1 FAIL; _io_tmp_mode at the constant
 # 0644 -> 1 FAIL (a 0600 file replaced at 0644); sys_open_mode's range check gone -> 2 FAIL.
+# 6.7.22: axis 22 epoll's timed wait and SET, and the one-fd wait async_await_readable_ms parks on
+# (issues/archived/2026-11-04-agnos-epoll-timeout-epollout-tcp-ids-peer.md). Mutants measured: the
+# EPW_TIMED bit dropped -> 12 FAIL; the timed form sent to an older kernel -> 3 FAIL; the readiness stash
+# not asked first -> 2 FAIL (the wait sleeps through a conn and a byte already taken); EP_TCP dropped from
+# a socket's target -> 10 FAIL; an instance per wait -> 1 FAIL, the pid not compared -> 1 FAIL (a forked
+# child waits on its parent's list); the watch not deleted -> 5 FAIL, the clear after a refused delete
+# gone -> 1 FAIL; -EINTR ending the wait -> 1 FAIL, the whole bound waited again after it -> 1 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1388,6 +1395,123 @@ run "$T/a21r.cyr" k1718
 check "F1 the filed repro: all five asserts hold on a 1.57.18 kernel" "500" "$(mark 260)"
 run "$T/a21r.cyr" k1717
 check "F1   on an older one the first and third do not, as it says (0644; the console's sync answers 0)" "505" "$(mark 260)"
+
+# ── axis 22 — epoll's timed wait, SET, and the one-fd wait on it (agnos 1.57.17 / 1.57.18; 6.7.22) ──
+# The tracer's ep* modes model the watch and its clock, so a row reads both the registers and how
+# long the wait took. Only a live agnos kernel can show a real wait of 200 ms and a byte off the wire
+# ending it: not run (no agnos host).
+echo "axis 22 — sys_epoll_set / sys_epoll_wait, and async_await_readable_ms parked on them (6.7.22):"
+cat > "$T/a22.cyr" <<'EOF'
+fn f7(a, b, c, d, e, f, g): i64 { return a + g; }
+var buf[64];
+syscall(999, 270, &buf);
+var ep = sys_epoll_create();
+var t = sys_uptime_us();
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 271, sys_epoll_wait(ep, &buf, 4, 200));
+syscall(999, 272, sys_uptime_us() - t);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 273, sys_epoll_wait(ep, &buf, 4, 0));
+syscall(47, 1, 1, 0);
+syscall(999, 274, 0);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 275, sys_epoll_set(ep, EP_TCP | 3, EPOLLOUT));
+syscall(999, 276, sys_epoll_wait(ep, &buf, 4 | EPW_TIMED, 0 - 1));
+syscall(999, 277, load32(&buf) * 1000000 + load64(&buf + 4));
+syscall(999, 278, sys_epoll_wait(ep, &buf, 0, 5) * 10 + sys_epoll_wait(ep, &buf, 0 - 1, 5));
+syscall(999, 279, sys_epoll_set(ep, EP_TCP | 3, 0) * 10 + sys_epoll_set(ep, 3, EPOLLIN));
+syscall(999, 280, EPOLL_CTL_SET * 100000000 + EPOLLRDHUP * 10000 + EPOLLHUP * 100 + EPOLLERR * 10 + EPOLLOUT + EPOLLIN);
+sys_exit(0);
+EOF
+run "$T/a22.cyr" epsim
+check "sys_epoll_wait(ep, buf, 4, 200) is one #21(ep, buf, 4 | 1 << 32, 200), answering 0 after 200 ms with no sleep" \
+    "10 $(mark 270) 4294967300 200 / 0 200000 1 0" "$(after 270 21) / $(mark 271) $(mark 272) $(between 270 21) $(between 270 41)"
+check "a timeout of 0 and one of -1 reach a4 as given; a max that carries the flag already is the same max" \
+    "10 $(mark 270) 4294967300 0 / 10 $(mark 270) 4294967300 -1" "$(after 272 21) / $(after 275 21)"
+check "sys_epoll_set(ep, EP_TCP | 3, EPOLLOUT) is #20(ep, 3, 0x10003, 4)" "10 3 65539 4 / 0" "$(after 274 20) / $(mark 275)"
+check "a ready watch answers 1, its record the mask (4) and the target (65539)" "1 4065539" "$(mark 276) $(mark 277)"
+check "a max below 1 is -1, with no #21" "-11 0" "$(mark 278) $(between 277 21)"
+check "events 0 deletes (#20(ep, 3, 0x10003, 0)); a target the kernel cannot watch is -1" "10 3 65539 0 / -1" \
+    "$(after 278 20) / $(mark 279)"
+check "SET = 3, IN = 1, OUT = 4, ERR = 8, HUP = 16, RDHUP = 0x2000" "381921685" "$(mark 280)"
+run "$T/a22.cyr" epold
+check "a kernel before 1.57.18 is polled with the caller's own max, sleeping in between: 0 at the timeout" \
+    "10 $(mark 270) 4 0 / 0 200000 yes" \
+    "$(after 270 21) / $(mark 271) $(mark 272) $([ "$(between 270 41)" -ge 2 ] && [ "$(between 270 41)" -le 12 ] && echo yes || echo no)"
+check "  no #21 there carries bit 32; a timeout of 0 is one poll and no sleep; -1 waits for the record" "0 / 0 1 0 / 1 4065539" \
+    "$(awk '$1 == "sc" && $2 == 21 && $5 > 4294967295 { c++ } END { print c + 0 }' "$T/run.log") / $(mark 273) $(between 272 21) $(between 272 41) / $(mark 276) $(mark 277)"
+printf 'var buf[64];\nsyscall(999, 271, sys_epoll_wait(3, &buf, 4, 200));\nsys_exit(0);\n' > "$T/a22k.cyr"
+run "$T/a22k.cyr" k1717
+check "  and with no clock to read (#95 refused) the sleeps alone end it, 200 ms of them" "0 200" \
+    "$(mark 271) $(awk '$1 == "sc" && $2 == 41 { s += $3 } END { print s + 0 }' "$T/run.log")"
+printf 'include "lib/syscalls.cyr"\nvar b[16];\nsys_epoll_wait(3, &b, 1);\nsys_exit(0);\n' > "$T/a22n.cyr"
+rc=0; CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/a22n.cyr" > "$T/a22n.bin" 2> "$T/a22n.err" || rc=$?
+check "a 3-argument sys_epoll_wait is refused on agnos, naming the count" "1 1" \
+    "$rc $(grep -c "'sys_epoll_wait' expects 4 arguments, got 3" "$T/a22n.err" || true)"
+cat > "$T/a22a.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+include "lib/async.cyr"
+var l_t, l = tcp_socket();
+sock_bind(l, INADDR_LOOPBACK(), 8080);
+sock_listen(l, 4);
+syscall(999, 289, 0);
+syscall(999, 290, async_await_readable_ms(l, 300));
+syscall(999, 291, async_await_readable_ms(l, 0 - 1));
+var a_t, a = sock_accept(l);
+syscall(999, 292, _agnos_fd_conn(a));
+syscall(999, 293, _agnos_fd_ready(l));
+syscall(999, 294, async_await_readable_ms(l, 0 - 1));
+var c_t, c = tcp_socket();
+sock_connect(c, INADDR_LOOPBACK(), 8080);
+syscall(999, 295, 0);
+syscall(999, 296, async_await_readable_ms(c, 5000));
+_agnos_fd_ready(c);
+syscall(999, 297, 0);
+syscall(999, 298, async_await_readable_ms(c, 0 - 1));
+var b[8];
+store64(&b, 0);
+syscall(999, 299, sys_read(c, &b, 1) * 1000 + load8(&b));
+var ch[16];
+sys_chan_mint(&ch);
+syscall(999, 300, async_await_readable_ms(load64(&ch), 300));
+sys_chan_send(load64(&ch + 8), "x", 1);
+syscall(999, 301, async_await_readable_ms(load64(&ch), 300));
+syscall(999, 302, async_await_readable_ms(3, 300) * 10 + async_await_readable_ms(0 - 1, 300));
+sys_fork();
+syscall(999, 303, async_await_readable_ms(load64(&ch), 300));
+syscall(999, 304, async_await_readable_ms(load64(&ch), 300));
+sys_exit(0);
+EOF
+# watch <tag>: the #20 (op, target, events) and #21 (max, timeout) calls between marker <tag> and the next
+watch() { awk -v t="$1" '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == t) { on = 1; next } } on && $1 == "sc" && $2 == 20 { printf "%s20 %s %s %s", s, $4, $5, $6; s = " / " } on && $1 == "sc" && $2 == 21 { printf "%s21 %s %s", s, $5, $6; s = " / " }' "$T/run.log"; }
+run "$T/a22a.cyr" epsim
+check "async_await_readable_ms on a listener is one wait in the kernel (SET, #21, delete): 0 after 300 ms, no sleep, no #57" \
+    "20 3 65537 1 / 21 4294967297 300 / 20 3 65537 0; 0 0 0" "$(watch 289); $(mark 290) $(between 289 41) $(between 289 57)"
+check "  with no limit it waits for the conn and takes nothing (no #57); sock_accept then gets it" \
+    "20 3 65537 1 / 21 4294967297 -1 / 20 3 65537 0; 1 0 5" "$(watch 290); $(mark 291) $(between 290 57) $(mark 292)"
+check "  a conn the probe took already is ready with no epoll call at all (a wait would sleep through it)" "1 1 0" \
+    "$(mark 293) $(mark 294) $(watch 293 | wc -c | tr -d ' ')"
+check "a conn: one wait, 1 when its byte is there, with no #49" "20 3 65539 1 / 21 4294967297 5000 / 20 3 65539 0; 1 0" \
+    "$(watch 295); $(mark 296) $(between 295 49)"
+check "  a byte the probe took already is ready with no epoll call, and the read delivers it ('P')" "1 0 1080" \
+    "$(mark 298) $(watch 297 | wc -c | tr -d ' ') $(mark 299)"
+check "a channel's end keeps the bound (0 after 300 ms; it answered 1 at once), and reads 1 once a record is there" \
+    "20 3 6 1 / 21 4294967297 300 / 20 3 6 0; 0 1" "$(watch 299); $(mark 300) $(mark 301)"
+check "a pipe (the kernel refuses its watch) and fd -1 answer 1 at once, as before: the read that follows waits" "11 20 3 3 1" \
+    "$(mark 302) $(watch 301)"
+check "one #19 for all of it; a forked child makes an instance of its own, once" "1 1 0" \
+    "$(awk '$1 == "sc" && $2 == 999 && $3 == 302 { exit } $1 == "sc" && $2 == 19 { c++ } END { print c + 0 }' "$T/run.log") $(between 302 19) $(between 303 19)"
+run "$T/a22a.cyr" epintr
+check "a signal (-4) does not end the wait: it goes on for the 200 ms left of 300" "300 200 / 0" \
+    "$(awk '$1 == "sc" && $2 == 999 && $3 == 290 { exit } $1 == "sc" && $2 == 21 { printf "%s%s", s, $6; s = " " }' "$T/run.log") / $(mark 290)"
+run "$T/a22a.cyr" epnone
+check "with no epoll instance to have, the probe loop answers: 0, then the conn, pre-accepted and handed out" "0 1 5 0" \
+    "$(mark 290) $(mark 291) $(mark 292) $(awk '$1 == "sc" && $2 == 21 { c++ } END { print c + 0 }' "$T/run.log")"
+run "$T/a22a.cyr" epstale
+check "a delete the kernel refuses is followed by the clear of every watch, #20(ep, 2, 0)" \
+    "20 3 65537 1 / 21 4294967297 -1 / 20 3 65537 0 / 20 2 0 0" "$(watch 290)"
 
 echo ""
 if [ "$fails" = "0" ]; then
