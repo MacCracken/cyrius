@@ -39,6 +39,10 @@
 # 6.7.13: no `_dep_note_nd_leaf` in the module loop's kept-fold branch → K1 K3 K4 RED (ct / boxed
 # recorded; K4's ct recorded for nd's ct_eq_bytes_lens, not the bundle's ct_eq_bytes); none in
 # `_dep_pull_submodule`'s → K2 RED; the CLI before the fix → K1-K4 RED.
+#   K5-K8 (6.7.22) the thin profile is the BUNDLE's own `[deps.ct]`: its call into the kept fold records
+#      ct (K5), a pure module nothing (K6); with no leaf ct the dep's module is vendored and ct stays the
+#      dep's (K7); bayan's two files, the stdlib's lib/bayan-pdf.cyr standing in (K8).
+#      MUTATION (measured): `_distlib_dep_stood_in` answering 0 -> RED K5 and K8, the rest green.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -199,6 +203,43 @@ _dl k4
 if [ "$rc" -eq 0 ] && [ "$(cat "$W/k4.sc")" = "ct" ] && grep -q "ct recorded for 'ct_eq_bytes'" "$W/k4.out"; then
     ok "K4 a module that itself calls ct_eq_bytes: ct recorded (its own need)"
 else bad "K4 (rc=$rc, sidecar: $(cat "$W/k4.sc")): $(grep -E "recorded|named dep's|error" "$W/k4.out" | head -2)"; fi
+
+# K5-K8 (6.7.22): the bundle's OWN `[deps.ct]` is the thin profile the fold was kept over. `ct` was then
+# read as the consumer's pinned module, so the bundle's own call into the fold went unrecorded (D2's
+# "still undefined" warning, rc 0) and its consumers' builds stopped on the undefined function.
+_projo() {   # <the [deps.X] block> <the bundle's stdlib leaves> <src/a.cyr body>
+    rm -rf "$P"; mkdir -p "$P/src"
+    printf '[package]\nname = "dla"\nversion = "0.0.1"\nlanguage = "cyrius"\ncyrius = "%s"\n\n[build]\nentry = "main.cyr"\noutput = "build/m"\n\n[lib]\nmodules = ["src/a.cyr"]\n\n[deps]\nstdlib = [%s]\n\n%s\n' "$V" "$2" "$1" > "$P/cyrius.cyml"
+    printf '%s\n' "$3" > "$P/src/a.cyr"
+    printf 'include "src/a.cyr"\nsyscall(SYS_EXIT, 0);\n' > "$P/main.cyr"
+}
+CTTHIN=$(printf '[deps.ct]\ngit = "file://%s/o/ctthin"\ntag = "v1"\nmodules = ["dist/ct-thin.cyr"]' "$W")
+_projo "$CTTHIN" '"syscalls", "ct"' 'fn own_eq(a, b): i64 { return ct_eq_bytes(a, b, 1); }'
+_dl k5
+if [ "$rc" -eq 0 ] && [ "$(cat "$W/k5.sc")" = "ct" ] && grep -q "ct recorded for 'ct_eq_bytes'" "$W/k5.out" && ! grep -q 'still undefined' "$W/k5.out"; then
+    ok "K5 the bundle calls the fold kept over its own thin [deps.ct]: ct recorded"
+else bad "K5 (rc=$rc, sidecar: $(cat "$W/k5.sc")): $(grep -E "recorded|still undefined|error" "$W/k5.out" | head -2 | cut -c1-200)"; fi
+# K6: anti-vacuous — the same manifest, a pure module: nothing recorded
+_projo "$CTTHIN" '"syscalls", "ct"' "$PURE"
+_dl k6
+if [ "$rc" -eq 0 ] && [ "$(cat "$W/k6.sc")" = "NONE" ] && ! grep -q ' recorded for ' "$W/k6.out"; then
+    ok "K6 the same manifest, a pure module: nothing recorded, no sidecar"
+else bad "K6 (rc=$rc, sidecar: $(cat "$W/k6.sc")): $(grep -E "recorded|error" "$W/k6.out" | head -2)"; fi
+# K7: anti-vacuous — no leaf ct, so the dep's own module IS vendored: ct stays the consumer's pinned module
+_projo "$CTTHIN" '"syscalls"' 'fn own_thin(): i64 { return ctthin_thin(); }'
+_dl k7
+if [ "$rc" -eq 0 ] && [ "$(cat "$W/k7.sc")" = "NONE" ] && [ -f "$P/lib/ct-thin.cyr" ] && ! grep -q 'still undefined' "$W/k7.out"; then
+    ok "K7 with no leaf ct the thin module is vendored and spliced as the dep's: nothing recorded"
+else bad "K7 (rc=$rc, sidecar: $(cat "$W/k7.sc")): $(grep -E "recorded|still undefined|error" "$W/k7.out" | head -2)"; fi
+# K8: the profile the STDLIB ships (lib/bayan-pdf.cyr, 6.7.22's D5) stood in: each of bayan's two files recorded
+_thin bayanpdf dist/bayan-pdf.cyr v1
+_projo "$(printf '[deps.bayan]\ngit = "file://%s/o/bayanpdf"\ntag = "v1"\nmodules = ["dist/bayan-pdf.cyr"]' "$W")" '"syscalls", "bayan"' \
+    'fn own_pdf(): i64 { return bayan_pdf_new(); }
+fn own_json(s): i64 { return bayan_json_v_parse(s); }'
+_dl k8
+if [ "$rc" -eq 0 ] && [ "$(tr ' ' '\n' < "$W/k8.sc" | sort | tr '\n' ' ')" = "bayan bayan-pdf " ] && ! grep -q 'still undefined' "$W/k8.out"; then
+    ok "K8 bayan's two files: a call into each records bayan-pdf and bayan"
+else bad "K8 (rc=$rc, sidecar: $(cat "$W/k8.sc")): $(grep -E "recorded|still undefined|error" "$W/k8.out" | head -3 | cut -c1-200)"; fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

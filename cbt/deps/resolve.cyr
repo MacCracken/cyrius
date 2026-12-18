@@ -205,6 +205,7 @@ fn _deps_pass_reset(): i64 {
     _dep_includes = vec_new();
     _dep_nd_modules = vec_new();     # 6.6.9: named-dep modules, for distlib's verify unit
     _dep_nd_leaves = vec_new();      # 6.6.9: stdlib leaves pulled for named deps (same)
+    _dep_nd_stood_in = vec_new();    # 6.7.22: named deps a stdlib file stood in for (same)
     _dep_closure = vec_new();        # 6.7.12: every path this resolve vendors (_dep_copy_file)
     _dep_decl_all = vec_new();       # 6.7.12 (D25): every tagged declaration a manifest read holds
     _dep_decl_root = vec_new();      # ... and the root manifest's own
@@ -700,10 +701,12 @@ fn _deps_test_scope(buf, n, dir0): i64 {
     var sv_inc = _dep_includes;
     var sv_ndm = _dep_nd_modules;
     var sv_ndl = _dep_nd_leaves;
+    var sv_nds = _dep_nd_stood_in;
     _dep_test_includes = vec_new();
     _dep_includes = _dep_test_includes;
     _dep_nd_modules = vec_new();
     _dep_nd_leaves = vec_new();
+    _dep_nd_stood_in = vec_new();
     _dep_test_pass = 1;
     _dep_ctx_kind = 0;
     _dep_ctx_owner = 0;
@@ -713,6 +716,7 @@ fn _deps_test_scope(buf, n, dir0): i64 {
     _dep_includes = sv_inc;
     _dep_nd_modules = sv_ndm;
     _dep_nd_leaves = sv_ndl;
+    _dep_nd_stood_in = sv_nds;
     return errs;
 }
 

@@ -351,6 +351,7 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
         if (_dep_copy_stdlib_recursive(root, prof, 1) == 1) { return 0 - 1; }
     }
     _dep_note_nd_leaf(owner);
+    if (_dep_nd_stood_in != 0) { vec_push(_dep_nd_stood_in, dep); }   # distlib's exclude set asks it
     _ew("note: [deps.");
     _ew_shown(dep);
     _ew("] ");

@@ -42,6 +42,9 @@ var _dep_nd_modules = 0;
 # scope through the named dep, so distlib's verify splices them WITHOUT recording them — else a
 # named dep's own needs are written into the bundle's sidecar.
 var _dep_nd_leaves = 0;
+# 6.7.22 — the named deps a module of which a stdlib file stood in for (`_dep_keep_fold_over_profile`,
+# cbt/deps/stdlib.cyr). distlib's exclude set asks it (`_distlib_named_deps`). CHANGELOG [6.7.22]
+var _dep_nd_stood_in = 0;
 # v5.7.14: transitive dep resolution state.
 # _dep_visited: vec<cstr> of dep names already resolved (closest-wins skip).
 # _dep_queue:   vec<cstr> of absolute manifest dirs whose own [deps.X]
