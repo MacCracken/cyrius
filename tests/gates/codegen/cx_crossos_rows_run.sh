@@ -196,8 +196,8 @@
 #   R38 (6.7.22; issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #       tests/tcyr/crossos/regex_one_pass.tcyr — a search is one pass that keeps no heap, the instruction
 #       cap counts the whole program, and the golden patterns answer as 6.7.21's engine did: native and
-#       cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 145 native, 60 cx —
-#       cx runs every other half of the patterns, for time).
+#       cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 145 native, 79 cx —
+#       cx runs half of the golden patterns, for time).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -952,7 +952,7 @@ tgt_pair R37 tests/tcyr/crossos/sankoch_reset_guard_past_the_reserve.tcyr 35 13
 
 # ── R38 — regex_one_pass (6.7.22): the one-pass regex search and its golden answers on cx ──
 echo "R38 — regex_one_pass.tcyr (one pass, no heap, 6.7.21's answers; 6.7.22):"
-tgt_pair R38 tests/tcyr/crossos/regex_one_pass.tcyr 145 60
+tgt_pair R38 tests/tcyr/crossos/regex_one_pass.tcyr 145 79
 
 WANT=99
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
