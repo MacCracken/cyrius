@@ -1289,14 +1289,21 @@ fn _io_under(root, rel, n): i64 {
 }
 
 # 1 when `root`/<the `n` bytes at `rel`> is a symlink (dangling or not), 0 otherwise; -12 on a
-# refused alloc. readlink, not lstat: routed on every POSIX peer and agnos (lib/fs.cyr is_symlink
-# is the same test).
+# refused alloc. readlink, not lstat: routed on every POSIX peer. agnos asks lstat (_agnos_is_link):
+# its readlink refused a target longer than these 8 bytes through kernel 1.57.17, so a directory link
+# read as no link and the containment below let a write through it. The same test as lib/fs.cyr's
+# is_symlink. CHANGELOG [6.7.22]
 fn _io_is_link_under(root, rel, n): i64 {
     var p = _io_under(root, rel, n);
     if (p == 0) { return 0 - 12; }
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _agnos_is_link(p, strlen(p));
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     var lb[8];
     if (xreadlink(p, &lb, 8) > 0) { return 1; }
     return 0;
+    #endif
 }
 
 # Why a normalised in-root path must not be written: 0 when it may, 5 when a component NAMES
@@ -1575,8 +1582,8 @@ fn _io_name_exists(path): i64 {
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     # lstat#102 (agnos 1.56.x+): stat that does NOT follow the final link, so a dangling one
-    # answers. (readlink cannot stand in for it: agnos refuses a buffer shorter than the
-    # target instead of truncating — measured on agnos-qemu 1.57.10.)
+    # answers. (readlink cannot stand in for it: it answers a link alone, and through agnos 1.57.17
+    # refused a buffer shorter than the target — measured on agnos-qemu 1.57.10.)
     if (path == 0) { return 0; }   # a NULL name exists nowhere (6.7.20: strlen(0) read address 0)
     var pn = strlen(path);
     var st[64];

@@ -95,6 +95,10 @@
 # -38 stub back -> 3 FAIL; the raw 1-argument call -> 3 FAIL (length = the path's address); no kernel
 # probe -> 2 FAIL (an old kernel's -1 for -38); the length counting the NUL -> 3 FAIL; the NULL guard
 # gone -> 1 FAIL (a fault), and N13 of agnos_null_path_efault.sh.
+# 6.7.22: axis 20 the link test by lstat#102, and RdRec
+# (issues/archived/2026-11-08-agnos-readlink-readdir-lseek-wrapper-docs.md). Mutants measured:
+# is_symlink's 8-byte readlink back -> 3 FAIL (0 for the link on k1717); _io_is_link_under's -> 1 FAIL
+# (k1717); no readlink fallback -> 2 FAIL (k1652); stat#33, which follows the link, for lstat -> 6 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1272,6 +1276,40 @@ run "$T/a19r.cyr" k1718
 check "D1 the filed repro exits 0 on a 1.57.18 kernel" "exit 0" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
 run "$T/a19r.cyr" plain
 check "D1   and 1 (its own \"no chdir\") on an older one" "exit 1" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
+
+# ── axis 20 — is this name a link? asked of lstat#102 (6.7.22) ──────────────────────────────────
+# lib/fs.cyr's is_symlink and lib/io.cyr's _io_is_link_under asked readlink#70 with an 8-byte buffer,
+# which agnos refused for a longer target through 1.57.17: the link read as a plain name. The fake
+# kernel's link names a 100-byte target, as the filing's /sl does. The filing's own repro reads a
+# real link and a real listing: not run (no agnos host).
+echo "axis 20 — is_symlink and the write containment see a link with a long target on every kernel (6.7.22):"
+cat > "$T/a20.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
+syscall(999, 230, 0);
+syscall(999, 231, is_symlink(str_from("/t/l")));
+syscall(999, 232, is_symlink(str_from("/t/f")) * 100 + is_symlink(str_from("/t/d")) * 10 + is_symlink(str_from("/t/x")));
+syscall(999, 233, _io_is_link_under("/t", "l", 1) * 100 + _io_is_link_under("/t", "d", 1) * 10 + _io_is_link_under("/t", "x", 1));
+var lb[8];
+syscall(999, 234, sys_readlink("/t/l", 4, &lb, 8));
+syscall(999, 235, RD_NAME_MAX * 1000000 + RD_REC_SZ * 1000 + RD_CUT * 10 + RD_DIR);
+sys_exit(0);
+EOF
+for km in k1718 k1717 k1652; do
+    run "$T/a20.cyr" "$km"
+    want="1 0"
+    [ "$km" = k1652 ] && want="1 1"       # no lstat: readlink is the fallback
+    check "$km: is_symlink(a link) is 1, from lstat#102 (readlink#70 only where lstat is refused)" "1 $want" \
+        "$(mark 231) $(between 230 102) $(between 230 70)"
+    check "$km:   and 0 for a file, a directory and a missing name" "0" "$(mark 232)"
+    check "$km: _io_is_link_under agrees: a link, not a directory, not a missing name" "100" "$(mark 233)"
+done
+run "$T/a20.cyr" k1717
+check "a 1.57.17 kernel refuses the 8-byte readlink of that link (what the link test asked before)" "-1" "$(mark 234)"
+check "RD_NAME_MAX = 62, RD_REC_SZ = 64, RD_CUT = 2, RD_DIR = 1" "62064021" "$(mark 235)"
 
 echo ""
 if [ "$fails" = "0" ]; then

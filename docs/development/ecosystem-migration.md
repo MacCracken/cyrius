@@ -771,6 +771,14 @@ Nothing here changes a program for another target. No decision: each is what the
 - `SYS_CHDIR` and `SYS_GETCWD` are now names on agnos. A raw `syscall(SYS_CHDIR, path)` used to stop the agnos build; it
   compiles now and passes a stale length. Call `sys_chdir`.
 
+**AG-2 — agnos: `is_symlink` sees a link to a long target on a kernel before 1.57.18**
+- It asked `readlink`#70 with 8 bytes, which agnos refused for a longer target through 1.57.17, so it answered 0 for
+  every link whose target is over 8 bytes. It asks `lstat`#102 now and answers 1. So `dir_walk` and the walkers built
+  on it list such a link and no longer descend it, and a contained write through a directory link is refused.
+- A `readdir`#81 / `readdir_at`#101 record's byte 63 is flags: test `byte & RD_DIR`, never `== 1`. From 1.57.18 a
+  directory whose name was cut reads 3 (`RD_DIR | RD_CUT`).
+- A `sys_readlink` answer equal to the buffer's size may be a cut target from 1.57.18; it was -1.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

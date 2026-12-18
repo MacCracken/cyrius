@@ -127,6 +127,14 @@
 #           (old & ~clear) | set (CM_FLUSH is never kept), and -1 to an unknown bit;
 #           chdir#112 answers 0 to "/etc" alone and -1 to any other name; getcwd#113 writes "/etc"
 #           and its NUL and answers 4, or -1 with nothing written when its size is below 5.
+#   k1717 — agnos 1.57.17: none of #112 - #115, and readlink#70 refuses a target longer than its
+#           buffer.
+#   k1652 — agnos 1.56.52: k1717 with no lstat#102 either (-1).
+# In the k* modes a name is what its LAST byte says: `l` a symlink whose target is 100 bytes (8 in
+# k1652), `d` a directory, `f` a file (0644), `s` a file at 0600; any other name is missing. stat#33
+# (a link followed: a 0644 file) and lstat#102 write the 48-byte record and answer 0, or -1;
+# readlink#70 answers a link's byte count, cut to the buffer in k1718, and -1 to the rest; and
+# mmap#27 maps for real, as in cli, so a probe has a heap.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
@@ -593,6 +601,8 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
 
 # ── k* (6.7.22): a kernel by its version (see the mode list at the top) ──
 fn _st_is_k(mode): i64 {
+    if (_st_mode_is(mode, "k1717") == 1) { return 1; }
+    if (_st_mode_is(mode, "k1652") == 1) { return 1; }
     return _st_mode_is(mode, "k1718");
 }
 
@@ -612,10 +622,56 @@ fn _st_name_is(pid, addr, n, want): i64 {
     return 1;
 }
 
+# The st_mode the child's `n`-byte name at `addr` has by its last byte, 0 when it is missing.
+fn _st_k_mode_of(pid, addr, n): i64 {
+    if (n < 1) { return 0; }
+    var w[8];
+    store64(&w, 0);
+    syscall(101, 2, pid, addr + n - 1, &w);  # PTRACE_PEEKDATA (raw: the word lands at &w)
+    var c = load8(&w);
+    if (c == 108) { return 0xA1FF; }         # l
+    if (c == 100) { return 0x41ED; }         # d
+    if (c == 102) { return 0x81A4; }         # f
+    if (c == 115) { return 0x8180; }         # s
+    return 0;
+}
+
+# Answer stat#33 / lstat#102: the 48-byte record for st_mode `m` at `buf`, or -1 for a missing name.
+fn _st_k_stat(pid, buf, m): i64 {
+    if (m == 0) { return 0 - 1; }
+    _st_poke(pid, buf, m);
+    _st_poke(pid, buf + 8, 1);
+    _st_poke(pid, buf + 16, 100);
+    _st_poke(pid, buf + 24, 7);
+    _st_poke(pid, buf + 32, 8);
+    _st_poke(pid, buf + 40, 0);
+    return 0;
+}
+
 fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     var a1 = load64(regs + 112);
     var a2 = load64(regs + 104);
     var a3 = load64(regs + 96);
+    if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
+    if (nr == 33 || nr == 102 || nr == 70) {
+        var m = _st_k_mode_of(pid, a1, a2);
+        if (nr == 33) {
+            if (m == 0xA1FF) { m = 0x81A4; }
+            return _st_k_stat(pid, a3, m);
+        }
+        if (nr == 102) {
+            if (_st_mode_is(mode, "k1652") == 1) { return 0 - 1; }
+            return _st_k_stat(pid, a3, m);
+        }
+        var cap = load64(regs + 56);
+        if (m != 0xA1FF || cap < 1) { return 0 - 1; }
+        var tl = 100;
+        if (_st_mode_is(mode, "k1652") == 1) { tl = 8; }
+        if (cap >= tl) { return tl; }
+        if (_st_mode_is(mode, "k1718") == 1) { return cap; }
+        return 0 - 1;
+    }
+    if (_st_mode_is(mode, "k1718") == 0) { return _st_answer(mode, nr, k, a1, a3); }
     if (nr == 114) { return 0x1101; }
     if (nr == 110) {
         if ((a1 & 7) != a1 || (a2 & 5) != a2) { return 0 - 1; }
@@ -737,7 +793,7 @@ fn _st_cli_read(pid, fd, buf, len): i64 {
 # on its 2-byte `syscall` with a Linux anonymous mmap in the registers and resumed with
 # PTRACE_SYSCALL to that syscall's EXIT stop — PTRACE_GET_SYSCALL_INFO's op 2 after an op 1 (the
 # skipped call reports an exit stop of its own first; the op needs PTRACE_O_TRACESYSGOOD, which
-# main sets in this mode). At most three stops: anything else and the child is killed, never let
+# main sets in this mode and the k* ones). At most three stops: anything else and the child is killed, never let
 # run on — its next syscall would execute for real. `regs` is restored and the map answered (0
 # when Linux refused it: agnos's failure value).
 fn _st_cli_mmap(pid, regs, len): i64 {
@@ -879,10 +935,10 @@ fn main(): i64 {
     syscall(61, pid, &st, 0, 0);
     # PTRACE_O_EXITKILL: a tracer that dies takes its child with it. Detached, the child ran on
     # NATIVELY — every agnos number it asked for became a different Linux call (open#7 poll,
-    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli adds PTRACE_O_TRACESYSGOOD: syscall
+    # mkdir#9 mmap, exit#0 read). CHANGELOG [6.7.16] cli and k* add PTRACE_O_TRACESYSGOOD: syscall
     # stops report SIGTRAP | 0x80, which PTRACE_GET_SYSCALL_INFO needs.
     var opts = 0x100000;
-    if (_st_is_cli(mode) == 1) { opts = opts | 1; }
+    if (_st_is_cli(mode) == 1 || _st_is_k(mode) == 1) { opts = opts | 1; }
     syscall(101, 0x4200, pid, 0, opts);   # PTRACE_SETOPTIONS
     var regs[216];                        # struct user_regs_struct
     var n = 0;

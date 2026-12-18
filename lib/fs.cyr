@@ -495,7 +495,9 @@ var DIR_WALK_MAX_DEPTH = 64;
 #
 # readlink is the portable test — it returns the target length (>= 0) for a symlink and
 # -EINVAL for anything else. Present on x86-linux (#89), macOS (#89), aarch64-linux (via
-# readlinkat #78) and agnos.
+# readlinkat #78). agnos asks lstat instead (_agnos_is_link, in its syscall peer): its readlink
+# refused a buffer shorter than the target through kernel 1.57.17, so the 8-byte probe answered 0 for
+# every link to more than 8 bytes, and `dir_walk` descended it. CHANGELOG [6.7.22]
 # ⛔ 6.6.9 — THE PE ARM RETURNED 0 FOR EVERYTHING, which failed OPEN in two places:
 # `dir_walk` descended every junction and directory symlink on Windows (the loop guard
 # above never fired there), and cyrius's own symlinked-lib write refusal
@@ -532,13 +534,14 @@ fn is_symlink(path: Str): i64 {
     return 0;
     #endif
     #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
     var lbuf[8];
+    #endif
     var cpath[4096];
     var cn = _fs_cpath(path, &cpath, 4096);             # 6.6.11: exactly the Str's bytes
     if (cn < 0) { return 0; }
     #ifdef CYRIUS_TARGET_AGNOS
-    if (sys_readlink(&cpath, cn, &lbuf, 8) >= 0) { return 1; }
-    return 0;
+    return _agnos_is_link(&cpath, cn);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     if (sys_readlink(&cpath, &lbuf, 8) >= 0) { return 1; }

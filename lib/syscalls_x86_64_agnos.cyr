@@ -120,7 +120,7 @@ enum SysNrAgnos {
     SYS_UNAME = 34;                # uname(buf, len=64) → 0; 4×16-byte fields (§4.3)
     SYS_SYSINFO = 35;             # sysinfo(buf, len=40) → 0; 5×u64, byte-direct (§4.4)
     SYS_LSEEK = 58;               # lseek(fd, offset, whence) → new pos / -1; whence 0=SET/1=CUR/2=END
-    #   (agnos 1.46.x — repositions the VFS_EXT2_FILE cursor). Linux peer = 8.
+    #   (agnos 1.46.x; an AO_DIRECTORY fd too since 1.57.18 — see sys_lseek). Linux peer = 8.
     SYS_FLOCK = 59;               # flock(fd, op) → 0 / -1 / -2 (table full); op SH=1/EX=2/UN=8 (+NB=4);
     #   inode-keyed advisory lock; SH/EX WAIT since agnos 1.57.7 (was non-blocking); owner = the PID;
     #   released on close#6 + exit. Linux peer = 73.
@@ -149,7 +149,8 @@ enum SysNrAgnos {
     SYS_SND_AVAIL  = 69;          # snd_avail(slot) → free frames / -1; non-blocking
     SYS_READLINK   = 70;          # readlink(path, pathlen, buf, buflen) → target bytes / -1 (a4=r10).
     #   Symlink-INTROSPECTION peer of SYS_SYMLINK=63: reads the link's TEXT target NO-FOLLOW into
-    #   buf (≤ buflen, NOT NUL-terminated); -1 if path absent / not a symlink / target > buflen / non-ext2.
+    #   buf, cut to buflen since agnos 1.57.18 (NOT NUL-terminated); -1 if path absent / not a symlink —
+    #   see sys_readlink.
     SYS_SHM_CREATE = 71;          # shm_create(size) → id (>=1) / -1 — kernel-owned COPY-based shared buffer
     SYS_SHM_WRITE  = 72;          # shm_write(id, user_src, size) → 0 / -1
     SYS_SHM_READ   = 73;          # shm_read(id, user_dst, size)  → 0 / -1
@@ -212,6 +213,16 @@ enum FdKind {
     FDK_EPOLL = 8;
     FDK_TIMERFD = 9;
     FDK_DEVICE = 10;    # another character device (none is registered today)
+}
+
+# A readdir#81 / readdir_at#101 record: 64 bytes, the NUL-terminated name at +0 and FLAGS in its last
+# byte, +63. ⚠ Mask the flags, never compare the byte: from agnos 1.57.18 a directory whose name was
+# cut reads 3, and `== 1` calls it a file. CHANGELOG [6.7.22]
+enum RdRec {
+    RD_NAME_MAX = 62;   # the longest name a record holds; a longer one is cut
+    RD_DIR = 1;         # byte 63, bit 0: a directory
+    RD_CUT = 2;         # byte 63, bit 1: the name was over 62 bytes and is cut, on a UTF-8 boundary
+    RD_REC_SZ = 64;
 }
 
 # power_source#114's answer word (SYS_POWER_SOURCE above; agnos 1.57.18). The low byte is the STATE,
@@ -1136,8 +1147,12 @@ fn sys_chmod(path, mode): i64 { return 0; }
 # compatible (kernel ignores a3 until then). Explicit length, no NUL.
 fn sys_open(name, namelen, flags): i64 { return syscall(SYS_OPEN, name, namelen, flags); }
 
-# lseek(fd, offset, whence) — reposition a VFS_EXT2_FILE cursor (agnos 1.46.x).
+# lseek(fd, offset, whence) — reposition an open file (agnos 1.46.x).
 # whence 0=SEEK_SET / 1=SEEK_CUR / 2=SEEK_END. Returns the new absolute pos / -1.
+# A DIRECTORY fd (AO_DIRECTORY, ext2 and ZFS) is taken too since agnos 1.57.18, and its position is
+# an opaque cookie: (fd, 0, SEEK_CUR) is telldir, (fd, cookie, SEEK_SET) is seekdir — good across a
+# close and reopen of the same directory. SEEK_END there, and a negative result, are -1.
+# CHANGELOG [6.7.22]
 # Same arg order as Linux lseek (the agnos kernel handler reads a1/a2/a3), so a
 # raw `syscall(SYS_LSEEK, fd, off, whence)` is ABI-correct on agnos too.
 fn sys_lseek(fd, off, whence): i64 { return syscall(SYS_LSEEK, fd, off, whence); }
@@ -1458,7 +1473,9 @@ fn sys_fsconfig(fd, cmd, key, value, aux): i64 { return 0 - 38; }
 fn sys_fsmount(fd, flags, attr_flags): i64 { return 0 - 38; }
 
 # Read directory entries from `dir_fd` into `buf` (cap `bufsize`),
-# packed AgnosDirent records. Returns bytes written, 0 at end, or -1.
+# packed AgnosDirent records. Returns bytes written, 0 at end, or -1 — since agnos 1.57.18 also when
+# `bufsize` cannot hold the next record, 8 bytes and a name of up to 255 (ext2 answered 0, the end).
+# CHANGELOG [6.7.22]
 fn sys_getdents(dir_fd, buf, bufsize): i64 { return syscall(SYS_GETDENTS, dir_fd, buf, bufsize); }
 
 # Stat `path` (length `pathlen`) into `statbuf` (AgnosStat, ≥0x200000).
@@ -1659,13 +1676,32 @@ fn sys_symlink(target, targetlen, linkpath, linkpathlen): i64 {
 }
 
 # Read the TEXT target of the symlink at `path` (len `pathlen`) into `buf` (cap `buflen`),
-# returning the target byte count (≤ buflen, NOT NUL-terminated) or -1. 4-arg, a4 in r10. The
+# returning the byte count copied (≤ buflen, NOT NUL-terminated) or -1. 4-arg, a4 in r10. The
 # no-follow INTROSPECTION peer of sys_symlink#63 (agnos readlink#70) — resolves the FINAL path
 # component WITHOUT following it, so a `--agnos` symlink manager (hapi) can SEE an existing link +
-# read its target (there is no lstat peer, and path-based sys_stat#33 FOLLOWS the final symlink).
-# -1 on: path absent / not a symlink / target > buflen / non-ext2. (issue 2026-07-08.)
+# read its target (path-based sys_stat#33 FOLLOWS the final symlink; sys_lstat#102 does not).
+# Since agnos 1.57.18 a target longer than `buflen` is CUT to it, as on Linux: an answer equal to
+# `buflen` may be a cut one. Through 1.57.17 it was -1, so a short buffer is no test for a link there —
+# _agnos_is_link below asks lstat. -1 on: path absent / not a symlink / buflen < 1 / a corrupt link /
+# a mount that is neither ext2 nor ZFS. (issue 2026-07-08.) CHANGELOG [6.7.22]
 fn sys_readlink(path, pathlen, buf, buflen): i64 {
     return syscall(SYS_READLINK, path, pathlen, buf, buflen);
+}
+
+# 1 iff the final component of `path` (`pathlen` bytes) is a symlink, dangling or not, else 0: the
+# link test of lib/fs.cyr's is_symlink and lib/io.cyr's write containment. lstat#102 answers it on
+# every kernel since 1.56.53. Both asked readlink with 8 bytes through 6.7.21, which a kernel before
+# 1.57.18 refuses for a longer target: the link read as no link, and a tree walk or a contained write
+# went through it. Where lstat refuses — a kernel before 1.56.53, a missing name, a mount it does not
+# cover — readlink is still asked. CHANGELOG [6.7.22]
+fn _agnos_is_link(path, pathlen): i64 {
+    var st[48];   # STAT_BUFSZ
+    if (sys_lstat(path, pathlen, &st) == 0) {
+        if ((load64(&st + STAT_MODE) & 0xF000) == 0xA000) { return 1; }
+        return 0;
+    }
+    if (sys_readlink(path, pathlen, &st, 8) >= 0) { return 1; }
+    return 0;
 }
 
 # ---- agnos shm band (#71-74): COPY-based, kernel-owned shared buffer (agnos 1.53.9). A writer
@@ -1707,8 +1743,11 @@ fn sys_blk_close(h): i64                 { return syscall(SYS_BLK_CLOSE, h); }
 # on Linux x86_64 #81 is `fchdir`, so this band lives only in the agnos syscall stdlib (included
 # under #ifdef CYRIUS_TARGET_AGNOS). (issue 2026-07-10-agnos-sys-readdir-wrapper.)
 # readdir(path, buf, max) — list `path` into `buf` as `max` fixed 64-byte records (name NUL-term
-# at +0, type at +63: 1=dir/0=file; `.`/`..` omitted) → entry count (>=0), or <0 (-1 bad ptr/not
-# ext2, -2 not found, -4 not a dir).
+# at +0, FLAGS at +63 — RdRec's RD_DIR and, since agnos 1.57.18, RD_CUT; `.`/`..` omitted) → entry
+# count (>=0), or <0 (-1 bad ptr/not ext2, -2 not found, -4 not a dir). ⚠ Test `byte & RD_DIR`:
+# through 6.7.21 this line read "type at +63: 1=dir/0=file", and `== 1` takes a directory with a cut
+# name (3) for a file. A name over 62 bytes is cut here; sys_getdents gives it whole.
+# CHANGELOG [6.7.22]
 fn sys_readdir(path, buf, max): i64      { return syscall(SYS_READDIR, path, buf, max); }
 
 # ---- agnos RESUMABLE directory listing (#101, agnos 1.56.50; kernel `ext2_readdir_at_sys`).
@@ -1720,14 +1759,16 @@ fn sys_readdir(path, buf, max): i64      { return syscall(SYS_READDIR, path, buf
 #   in   0 to start at the top of the directory
 #   out  the byte offset to resume from, or -1 when the directory is exhausted
 # → entry count (>=0), or <0 (-1 bad ptr/not ext2, -2 not found, -4 not a dir, -5 misaligned cursor).
+# The records are sys_readdir's (RdRec): mask byte 63.
 #
 # ⚠ THE CURSOR IS A BYTE OFFSET INTO THE DIRECTORY FILE — POSIX `telldir`'s cookie, and the only
 # value that survives ext2 directories being a chain of variable-length records. It is NOT an entry
 # index; do not compute one from it.
 # ⚠ Callers loop `while (cur != -1)`. Passing -1 back in returns 0 and changes nothing, so a loop
 # that overruns by one is harmless rather than an infinite restart from the top.
-# ⛔ THE CURSOR MUST BE 4-BYTE ALIGNED and inside the directory, or the kernel returns -5. ext2
-# records are 4-byte aligned; an offset inside a record would parse a header out of a filename.
+# ⛔ THE CURSOR MUST BE 4-BYTE ALIGNED, or the kernel returns -5 — its only meaning since agnos
+# 1.57.18. There an aligned cursor inside a record moves to the next record (an older kernel answered
+# -5), and one at or past the end is exhausted: 0 entries, cursor -1. CHANGELOG [6.7.22]
 #
 # ⛔ DO NOT IMPLEMENT THIS BY GIVING `sys_readdir` A 4th ARGUMENT. That is what agnos refused to do
 # kernel-side, for the cyrius fact measured on 6.5.35 and recorded against #100: the compiler pops
