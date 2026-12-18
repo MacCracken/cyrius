@@ -48,6 +48,54 @@ fn _eq_str(n, want): i64 {
     return 1;
 }
 
+# 1 when fmt_int_buf(n) is not `want` with a minus sign before it when `neg` is 1, NUL-terminated.
+fn _edge(n, neg, want): i64 {
+    var b[24];
+    var l = fmt_int_buf(n, &b);
+    if (l != strlen(want) + neg) { return 1; }
+    if (neg == 1) { if (load8(&b) != 45) { return 1; } }
+    return 1 - streq(&b + neg, want);
+}
+
+# How many of 10^k - 1, 10^k and 10^k + 1 (k = 1 .. 18, both signs) render wrong. The expected text
+# is built here, digit by digit.
+fn _pow_edges(): i64 {
+    var w[24];
+    var bad = 0;
+    var p = 10;
+    var k = 1;
+    while (k <= 18) {
+        memset(&w, 57, k);                  # k nines
+        store8(&w + k, 0);
+        bad = bad + _edge(p - 1, 0, &w) + _edge(1 - p, 1, &w);
+        memset(&w, 48, k + 1);              # a 1 and k zeros
+        store8(&w, 49);
+        store8(&w + k + 1, 0);
+        bad = bad + _edge(p, 0, &w) + _edge(0 - p, 1, &w);
+        store8(&w + k, 49);                 # ... ending in 1
+        bad = bad + _edge(p + 1, 0, &w) + _edge(0 - p - 1, 1, &w);
+        p = p * 10;
+        k = k + 1;
+    }
+    return bad;
+}
+
+# How many of 100 .. 199 (both signs) render wrong: each two-digit tail there is.
+fn _two_digit_tails(): i64 {
+    var w[8];
+    var bad = 0;
+    var t = 0;
+    while (t < 100) {
+        store8(&w, 49);
+        store8(&w + 1, 48 + t / 10);
+        store8(&w + 2, 48 + t % 10);
+        store8(&w + 3, 0);
+        bad = bad + _edge(100 + t, 0, &w) + _edge(0 - 100 - t, 1, &w);
+        t = t + 1;
+    }
+    return bad;
+}
+
 fn main(): i64 {
     alloc_init();
 
@@ -71,6 +119,12 @@ fn main(): i64 {
     assert_eq(_eq_str(0 - 100, "-100"), 1, "trailing zeros survive");
     assert_eq(_eq_str(1234567890, "1234567890"), 1, "ten digits");
     assert_eq(_eq_str(0 - 1234567890, "-1234567890"), 1, "ten digits negative");
+
+    # ── Every length edge, both signs (6.7.22): fmt_int_buf finds the length by comparing with
+    # the powers of ten and writes two digits a divide, so 10^k - 1, 10^k and 10^k + 1 are where
+    # a wrong bound or a lost leading digit shows. CHANGELOG [6.7.22]
+    assert_eq(_pow_edges(), 0, "10^k - 1, 10^k and 10^k + 1, k = 1 .. 18, in both signs");
+    assert_eq(_two_digit_tails(), 0, "every two-digit tail, 100 .. 199, in both signs");
 
     # ── str_from_int is the consumer-facing path the filing was written against.
     var s = str_from_int(imin);
