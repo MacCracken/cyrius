@@ -117,7 +117,10 @@ CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/k.cyr" > "$T/k.bin" 2>/dev/null && chmod +x "$
 "$T/sct" "$T/k.bin" plain > "$T/k.log" 2> "$T/k.err" &
 tp=$!
 i=0
-while [ "$(grep -c '^sc 1 ' "$T/k.log" 2>/dev/null || true)" -lt 20 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+# The log may not exist yet: grep then prints nothing, and an empty count ended the wait at once —
+# no child to look for, this row red on a busy box. An empty count is 0. CHANGELOG [6.7.22]
+klines() { kn=$(grep -c '^sc 1 ' "$T/k.log" 2>/dev/null || true); echo "${kn:-0}"; }
+while [ "$(klines)" -lt 20 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
 kc=$(tr -d ' \n' < "/proc/$tp/task/$tp/children" 2>/dev/null || true)
 # A kill / wait of a process that may be gone is `|| true`: the wait on a SIGKILLed job is 137,
 # which ended the gate here under bash -eo pipefail with no verdict. CHANGELOG [6.7.19]
