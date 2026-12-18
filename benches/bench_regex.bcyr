@@ -1,11 +1,10 @@
-# bench_regex.bcyr — lib/regex.cyr: compile, a short search, and the quadratic no-match shape
+# bench_regex.bcyr — lib/regex.cyr: compile, a short search, and the no-match shape that was quadratic
 #
-# 6.7.21 (stdlib pass P0): the engine had no row. regex/a_star_b_1k is bote's filed shape
+# regex/a_star_b_1k and _4k are bote's filed shape
 # (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md): `a*b` searched
-# over a run of 'a' with no 'b' restarts the Pike run at every offset, so it is quadratic in the
-# input — 1 KB takes ~90 ms a search today and 4 KB ~10.6 s, so the row is CAPPED at 1 KB and five
-# searches (the stdlib pass's P4 takes it to linear; re-widen the row then). A wrong answer exits 1.
-# CHANGELOG [6.7.21]
+# over a run of 'a' with no 'b'. Through 6.7.21 the machine restarted at every offset — 1 KB took
+# ~90 ms a search and 4 KB ~10.6 s, so there was no 4 KB row. It is one pass now: 4 KB costs about
+# four times 1 KB. A wrong answer exits 1. CHANGELOG [6.7.22]
 
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -22,6 +21,7 @@ var _re_email = 0;
 var _re_astb = 0;
 var _text64 = 0;        # 64 bytes with one address at 40
 var _a1k = 0;           # 1,024 x 'a'
+var _a4k = 0;           # 4,096 x 'a'
 var _bad = 0;
 
 # An 8-aligned NUL-terminated heap copy of C string s.
@@ -45,6 +45,11 @@ fn work_search_64() {
 
 fn work_a_star_b_1k() {
     if (regex_search(_re_astb, _a1k) != 0 - 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_a_star_b_4k() {
+    if (regex_search(_re_astb, _a4k) != 0 - 1) { _bad = 1; }
     return 0;
 }
 
@@ -81,11 +86,15 @@ fn main() {
     _a1k = alloc(1025);
     memset(_a1k, 97, 1024);
     store8(_a1k + 1024, 0);
+    _a4k = alloc(4097);
+    memset(_a4k, 97, 4096);
+    store8(_a4k + 4096, 0);
 
     var all = vec_new();
     if (_row(all, "regex/compile_email", &work_compile, 2000) != 0) { return 1; }
     if (_row(all, "regex/search_64", &work_search_64, 2000) != 0) { return 1; }
-    if (_row(all, "regex/a_star_b_1k", &work_a_star_b_1k, 5) != 0) { return 1; }
+    if (_row(all, "regex/a_star_b_1k", &work_a_star_b_1k, 200) != 0) { return 1; }
+    if (_row(all, "regex/a_star_b_4k", &work_a_star_b_4k, 50) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

@@ -238,9 +238,9 @@ var REGEX_OFF_MATCH_START = 40;
 var REGEX_OFF_MATCH_END   = 48;
 var REGEX_OFF_SAVES       = 56;
 
-var REGEX_MAX_INSTRS = 4096;
-var REGEX_MAX_CLASSES = 64;
-var REGEX_MAX_SAVES = 20;
+const REGEX_MAX_INSTRS = 4096;
+const REGEX_MAX_CLASSES = 64;
+const REGEX_MAX_SAVES = 20;
 
 var _re_pat = 0;
 var _re_pat_len = 0;
@@ -1017,6 +1017,9 @@ public fn regex_compile(pat): i64 {
     if (_re_err == 1 || _re_pos != _re_pat_len) { return 0; }
     _re_emit_save(1);
     _re_emit_op(REOP_MATCH);
+    # The last two count against REGEX_MAX_INSTRS too: 4,094 or 4,095 literal bytes compiled to a
+    # program with no MATCH, and a match ran off its end. CHANGELOG [6.7.22]
+    if (_re_err == 1) { return 0; }
     store64(nfa + REGEX_OFF_INSTR_COUNT, _re_instr_n);
     store64(nfa + REGEX_OFF_CLASS_COUNT, _re_class_n);
     store64(nfa + REGEX_OFF_CAPTURES,    _re_capture_n);
@@ -1140,24 +1143,30 @@ fn _re_add_thread(list_base, pc, input, input_len, pos, saves, instrs): i64 {
     return 0;
 }
 
-# Run the NFA against `input[start_pos..input_len)`. On match, write the
-# capture saves into nfa's header and return the match-end position.
-# Returns -1 on no match.
-fn _re_pike_run(nfa, input, input_len, start_pos): i64 {
+# Run the NFA against `input[start_pos..input_len)`: anchored at start_pos when `anchored` is 1,
+# else the leftmost match at or after it. On match, write the capture saves into nfa's header and
+# return the match-end position. Returns -1 on no match.
+#
+# An unanchored run is ONE pass: until a match is recorded, every position adds a thread at pc 0
+# after (so with a lower priority than) the threads of every earlier start, which is what running
+# the machine once from each start offset answered, in O(len x program) instead of O(len^2 x
+# program). The two save arrays are on the stack: they were two heap blocks a run, kept for good.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+fn _re_pike_run(nfa, input, input_len, start_pos, anchored): i64 {
     if (_re_m_lazy_init() != 0) { return 0 - 1; }   # 6.6.10: its buffers could not be allocated
     var instrs = nfa + load64(nfa + REGEX_OFF_INSTRS_OFF);
     var instr_count = load64(nfa + REGEX_OFF_INSTR_COUNT);
     var class_base = nfa + load64(nfa + REGEX_OFF_CLASSES_OFF);
     var matched = 0 - 1;
-    var saves_scratch = alloc(REGEX_MAX_SAVES * 8);
-    if (saves_scratch == 0) { return 0 - 1; }
+    var ss: i64[REGEX_MAX_SAVES];
+    var saves_scratch = &ss;
     var k = 0;
     while (k < REGEX_MAX_SAVES) {
         store64(saves_scratch + k * 8, 0 - 1);
         k = k + 1;
     }
-    var match_saves = alloc(REGEX_MAX_SAVES * 8);
-    if (match_saves == 0) { return 0 - 1; }
+    var ms: i64[REGEX_MAX_SAVES];
+    var match_saves = &ms;
     var k2 = 0;
     while (k2 < REGEX_MAX_SAVES) {
         store64(match_saves + k2 * 8, 0 - 1);
@@ -1245,9 +1254,16 @@ fn _re_pike_run(nfa, input, input_len, start_pos): i64 {
         # Re-init lastgen for the new generation: lazy via gen tag — since
         # _re_m_gen is monotonically increasing, comparison automatically
         # rejects entries from prior generations. No clearing needed.
-        if (pos > input_len) { done = 1; }
-        elif (load64(cur) == 0) { done = 1; }
-        else { pos = pos + 1; }
+        if (pos >= input_len) { done = 1; }
+        else {
+            pos = pos + 1;
+            if (anchored == 0 && matched < 0) {
+                var kz = 0;
+                while (kz < REGEX_MAX_SAVES) { store64(saves_scratch + kz * 8, 0 - 1); kz = kz + 1; }
+                _re_add_thread(cur, 0, input, input_len, pos, saves_scratch, instrs);
+            }
+            elif (load64(cur) == 0) { done = 1; }
+        }
     }
     if (matched >= 0) {
         var ks5 = 0;
@@ -1279,7 +1295,7 @@ fn _re_class_get_at(class_base, ci, c): i64 {
 public fn regex_match(nfa, s): i64 {
     if (nfa == 0) { return 0; }
     var len = strlen(s);
-    var r = _re_pike_run(nfa, s, len, 0);
+    var r = _re_pike_run(nfa, s, len, 0, 1);
     if (r >= 0) { return 1; }
     return 0;
 }
@@ -1291,16 +1307,13 @@ public fn regex_search(nfa, s): i64 {
     return regex_search_at(nfa, s, len, 0);
 }
 
-# regex_search_at — like regex_search but starts at offset `from`.
+# regex_search_at — like regex_search but starts at offset `from` (below 0: at 0).
 public fn regex_search_at(nfa, s, len, from): i64 {
     if (nfa == 0) { return 0 - 1; }
-    var i = from;
-    while (i <= len) {
-        var r = _re_pike_run(nfa, s, len, i);
-        if (r >= 0) { return i; }
-        i = i + 1;
-    }
-    return 0 - 1;
+    if (from < 0) { from = 0; }    # it read the bytes before s
+    if (from > len) { return 0 - 1; }
+    if (_re_pike_run(nfa, s, len, from, 0) < 0) { return 0 - 1; }
+    return load64(nfa + REGEX_OFF_MATCH_START);
 }
 
 # regex_group_start — capture-group n start (group 0 = whole match).

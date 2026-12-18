@@ -57,6 +57,8 @@
 #   * 6.7.19: lib/regex.cyr's lazy-init memo back to three alloc()s (9bbe2b32f's regex.cyr) -> rc 1,
 #     "regex_match k=3: allocated MORE than its stated count" (the first match takes the memo's
 #     three allocations from the heap again; regex_survives_alloc_reset.tcyr is why it must not)
+#   * 6.7.22: lib/regex.cyr's two save arrays back on alloc() (6.7.21's regex.cyr) -> rc 1,
+#     "regex_match allocates nothing k=1: allocated MORE than its stated count"
 # Linux x86_64 only (the harness is host-built); the static census covers the other targets.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -249,12 +251,10 @@ fn main(): i64 {
     _fi_arm(1); _refused("regex_compile", 1, regex_compile("a+b"), 0);
     var re = regex_compile("a+b");
     if (re == 0) { return _bad("regex_compile", 0, "no NFA with every allocation served"); }
-    # _re_pike_run: two allocations per run. Its lazy-init memo (two thread lists and the generation
-    # table) is three private mappings since 6.7.19, not heap, so the first match allocates no more
-    # than any other (regex_survives_alloc_reset.tcyr pins the mappings' ALLOC_MAX bound).
-    _fi_arm(1); _refused("regex_match/_re_pike_run saves_scratch", 1, regex_match(re, "aab"), 0);
-    _fi_arm(2); _refused("regex_match/_re_pike_run match_saves", 2, regex_match(re, "aab"), 0);
-    _fi_arm(3); _served("regex_match", 3, regex_match(re, "aab") == 1);
+    # A match and a search allocate NOTHING (6.7.22): each run took two 160-byte save arrays, and a
+    # search ran once from every start offset (bote's filing). They are on the stack.
+    _fi_arm(1); _served("regex_match allocates nothing", 1, regex_match(re, "aab") == 1);
+    _fi_arm(1); _served("regex_search allocates nothing", 1, regex_search(re, "xxaab") == 2);
 
     # sha1 allocates NOTHING (6.7.19): its padded copy and its schedule were heap buffers no
     # call freed; both are stack buffers now, so an armed first alloc must never be reached —
