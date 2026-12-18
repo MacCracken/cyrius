@@ -2370,7 +2370,8 @@ ungated copy of that column here went stale row by row; it is not kept.)
 | `lib/vani.cyr` | vani | Audio (ALSA PCM + ring buffer + mixer) |
 | `lib/niyama.cyr` | niyama | Regex (5 engines: bre / re2 / pcre / fuzzy / vim) |
 | `lib/mabda.cyr` | mabda | GPU / compute (AMD-native) |
-| `lib/bayan.cyr` | bayan | Data formats + big-int (json / toml / cyml / csv / base64 / yaml / pdf / round-trip f64 ↔ decimal / bigint `u256` / u128) — carved v6.1.25, `bayan_*` + legacy aliases |
+| `lib/bayan.cyr` | bayan | Data formats + big-int (json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint `u256` / u128) — carved v6.1.25, `bayan_*` + legacy aliases |
+| `lib/bayan-pdf.cyr` | bayan (its second file, 6.7.22) | PDF writer, reader and text extraction, page layout and tables, TrueType embedding — `bayan_pdf_*`; not in `lib/bayan.cyr`, with which it shares no name (alone, or both in either order) |
 | `lib/ganita.cyr` | ganita | Linear algebra + advanced math (matrix / linalg / transcendental + fibonacci/binomial / an f32 scalar tier) — carved v6.1.26, `ganita_*` + legacy aliases |
 | `lib/yantra.cyr` | yantra | UI / end-to-end testing (WebDriver + Appium + Chromium-CDP RPC) |
 

@@ -25,7 +25,7 @@
 # (a prior `= 0` read as "no constant" — fixed in the compiler, see global_redeclaration_one_definition.sh
 # W / XF — and a same-value pair is silent by design, the two-files-one-global rule), found only by
 # the 6.7.11 distlib census; sankoch 2.8.7 renamed its side `_bre_ovf`. This gate looked at four folds.
-#   axis 3  the fold list is DERIVED from docs/ecosystem.md's folded-distlib table (floor 12): every
+#   axis 3  the fold list is DERIVED from docs/ecosystem.md's folded-distlib table (floor 13 files): every
 #           fold compiles together after the prelude, in table order and reversed, rc 0, with no
 #           collision / mixed-return warning located in any fold.
 #   axis 4  census: a top-level `var` or `fn` name declared by TWO folds is a collision whatever its
@@ -36,6 +36,8 @@
 #   f2 `var _bre_err = 0;` / `var _bre_err = 5;` in niyama / sankoch      -> RED axis 3 both orders and
 #      axis 4; with a compiler before D30 the reverse order (niyama's 0 first, then 5) is silent
 #   f3 a fold row dropped from docs/ecosystem.md's table (11 folds)        -> RED the floor
+#   f4 (6.7.22) the bayan-pdf row dropped -> RED the floor (12 files); lib/bayan.cyr replaced by bayan
+#      1.11.5, which still carries PDF -> RED axes 3 and 4 (the two bayan files share 1.11.5's PDF names)
 #
 # PREMISE (6.7.21, test-suite pass B): every build must be a non-empty ELF that runs to exit 42.
 # The vendor-id run exited 0 on success and axis 3 checked rc 0 alone, so a compiler that
@@ -125,13 +127,14 @@ printf '%s\ninclude "lib/mabda.cyr"\ninclude "lib/yukti.cyr"\ninclude "lib/vani.
 build_run myv
 
 # ── axis 3: every fold in docs/ecosystem.md, compiled together ──────────────────────────────────
-FOLDS=$(grep -oE '^\| `lib/[a-z_0-9]+\.cyr`' docs/ecosystem.md | sed -E 's/.*lib\/([a-z_0-9]+)\.cyr.*/\1/')
+# The name is whatever stands between the backticks (6.7.22: [a-z_0-9] read past lib/bayan-pdf.cyr).
+FOLDS=$(grep -oE '^\| `lib/[^`]+\.cyr`' docs/ecosystem.md | sed -E 's/^\| `lib\/([^`]+)\.cyr`$/\1/')
 NF=0
 for f in $FOLDS; do
     NF=$((NF + 1))
     [ -f "lib/$f.cyr" ] || { echo "FAIL: fold-namespace-collisions: docs/ecosystem.md names lib/$f.cyr, which is missing"; fail=1; }
 done
-if [ "$NF" -lt 12 ]; then echo "FAIL: fold-namespace-collisions: docs/ecosystem.md's fold table gave $NF folds (floor 12) — the reader matched too little"; exit 1; fi
+if [ "$NF" -lt 13 ]; then echo "FAIL: fold-namespace-collisions: docs/ecosystem.md's fold table gave $NF fold files (floor 13) — the reader matched too little"; exit 1; fi
 FALT=$(printf '%s\n' $FOLDS | paste -sd'|' -)
 REV=""
 for f in $FOLDS; do REV="$f $REV"; done
@@ -187,5 +190,5 @@ if [ -s "$D/folds.hit" ]; then
 fi
 
 [ "$fail" -eq 0 ] || exit 1
-echo "PASS: fold-namespace-collisions: yukti + mabda + vani + sakshi compile together with no cross-fold collision or mixed return, both orders; both vendor ids keep their values; all $NF folds compile together both ways and run to their exit, and no top-level name is declared by two folds ($NV var / $NFN fn names)"
+echo "PASS: fold-namespace-collisions: yukti + mabda + vani + sakshi compile together with no cross-fold collision or mixed return, both orders; both vendor ids keep their values; all $NF fold files compile together both ways and run to their exit, and no top-level name is declared by two folds ($NV var / $NFN fn names)"
 exit 0

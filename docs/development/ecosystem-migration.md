@@ -759,6 +759,23 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 Repair release 4.
 
+#### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
+
+- **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through
+  `lib/bayan.cyr` (or through `lib/ws.cyr`, `lib/ws_server.cyr` or `lib/yantra.cyr`, which include it). The compiler
+  names the function; `cyrius build` adds `hint: 'bayan_pdf_new' is defined by stdlib leaf 'bayan-pdf'`.
+- **The whole fix is one line**, before or after bayan's: `include "lib/bayan-pdf.cyr"`, or `"bayan-pdf"` beside
+  `"bayan"` in `[deps] stdlib`. No function is renamed, removed or changed, and a program that uses only PDF can drop
+  `lib/bayan.cyr`: the two files share no name and neither needs the other.
+- **A library whose `dist/` calls `bayan_pdf_*`:** add the leaf, then run `cyrius distlib` again. A sidecar generated
+  before this release names `bayan` alone, and a consumer of it gets the undefined function.
+- **A dependency that ships bayan's own PDF module** (`[deps.bayan]` with `dist/bayan-pdf.cyr`, `src/pdf.cyr` or the
+  sub-module `pdf`) beside the stdlib leaf `bayan` or `bayan-pdf`: `cyrius deps` vendors the stdlib's
+  `lib/bayan-pdf.cyr` in its place, one copy, and a note says so.
+- **Smaller:** a program that only includes bayan is 475,552 B (was 714,976), `lib/ws.cyr` 496,296 B (735,728),
+  `lib/ws_server.cyr` 1,799,392 B (2,034,720); x86_64, without `CYRIUS_DCE=1`. Both files together are 714,976 B, as
+  before.
+
 #### The folds — yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1 (lane refold)
 
 No public function is added, removed or given another arity; each fold pins 6.7.21. What can differ:

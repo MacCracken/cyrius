@@ -35,6 +35,10 @@
 #     supplied random through lib/tls.cyr) — the leaves are not hand-supplied any more.
 #   * the include walk blinded (its grep never matches) -> RED on the anti-vacuous row
 #     (the walk from lib/sandhi.cyr does not reach lib/sigil.cyr).
+# MUTATION PROOF (6.7.22, measured): the bayan-pdf row dropped from the table -> RED, the floor (12/12);
+# misspelled (`lib/bayan-pfd.cyr`) -> RED, no FOLD_DEPS row; `include "lib/str.cyr"` cut from
+# lib/bayan-pdf.cyr's requires block -> RED, its str_* names left undefined (no other leaf of the
+# block brings str in; the other seven are each reached through another, so cutting one is green).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -60,8 +64,10 @@ trap 'rm -rf "$D"' EXIT
 
 # The fold set is DERIVED from docs/ecosystem.md's fold table (the same rows
 # fold_table_matches_vendored.sh reads), never listed here.
-FOLDS=$(grep -oE '^\| `lib/[a-z0-9_]+\.cyr` \|' "$ROOT/docs/ecosystem.md" \
-    | sed -E 's/^\| `lib\/([a-z0-9_]+)\.cyr`.*/\1/' | tr '\n' ' ')
+# The name is whatever stands between the backticks (6.7.22: [a-z0-9_] read past lib/bayan-pdf.cyr, so
+# that fold was never built for agnos and nothing said so). CHANGELOG [6.7.22]
+FOLDS=$(grep -oE '^\| `lib/[^`]+\.cyr` \|' "$ROOT/docs/ecosystem.md" \
+    | sed -E 's/^\| `lib\/([^`]+)\.cyr`.*/\1/' | tr '\n' ' ')
 NFOLDS=$(echo $FOLDS | wc -w)
 
 # Each fold's DECLARED fold dependencies — the fold names in its own repo's `cyrius.cyml`
@@ -79,7 +85,7 @@ fold_deps() {
         vani)   echo "sakshi patra yukti" ;;
         sandhi) echo "sakshi sigil" ;;
         yukti)  echo "sakshi patra" ;;
-        sankoch|sakshi|bayan|ganita|niyama) echo "" ;;
+        sankoch|sakshi|bayan|bayan-pdf|ganita|niyama) echo "" ;;   # bayan-pdf names nothing of bayan
         *) echo "UNDECLARED" ;;
     esac
 }
@@ -134,8 +140,8 @@ _folds_reached() {
     while [ -n "$(echo $_queue)" ]; do
         _nq=""
         for _m in $_queue; do
-            for _i in $(grep -hoE '^[[:space:]]*include "lib/[a-z0-9_/]+\.cyr"' "lib/$_m.cyr" 2>/dev/null \
-                    | sed -E 's/.*"lib\/([a-z0-9_\/]+)\.cyr"/\1/'); do
+            for _i in $(grep -hoE '^[[:space:]]*include "lib/[^"]+\.cyr"' "lib/$_m.cyr" 2>/dev/null \
+                    | sed -E 's/.*"lib\/([^"]+)\.cyr"/\1/'); do
                 case "$_seen" in *" $_i "*) continue ;; esac
                 _seen="$_seen$_i "
                 case " $FOLDS " in
@@ -191,7 +197,7 @@ probe() {
     if [ "$_arc" != "0" ]; then
         # Attribute to the file the compiler names: with declared closures a break in a DEP
         # still shows up under every fold that declares it.
-        culprit=$(grep -m1 -oE "^error:lib/[a-z_0-9/]+\.cyr" "$D/ag.err" | sed 's/^error://' || true)
+        culprit=$(grep -m1 -oE "^error:lib/[^:]+\.cyr" "$D/ag.err" | sed 's/^error://' || true)
         if [ -n "$culprit" ] && [ "$culprit" != "lib/$_d.cyr" ]; then
             echo "  FAIL: probe '$_d' builds for Linux but NOT for agnos — break is in $culprit (a declared dep or a leaf, not $_d itself):"
         else
@@ -259,11 +265,11 @@ case " $(_folds_reached sandhi) " in
 esac
 
 # v6.6.6: a FLOOR on what was actually checked — a run that checked (nearly) nothing must not
-# read as PASS. Since 6.6.19 there is no SKIP: every fold in the table is checked (12 of 12).
+# read as PASS. Since 6.6.19 there is no SKIP: every fold file in the table is checked (13 of 13).
 # Mutation (6.6.6): build/cycc replaced by `exit 1` in a scratch copy -> this gate FAILs "0/12
 # checked"; the 6.6.5 gate PASSed the same run. TMPDIR=/nonexistent and a chmod-555 TMPDIR -> FAIL.
-if [ "$checked" -lt 10 ]; then
-    echo "FAIL: folds-agnos-parity — only $checked/$NFOLDS folds were checked (floor 10) — the harness, not the folds, is broken"
+if [ "$checked" -lt 13 ]; then
+    echo "FAIL: folds-agnos-parity — only $checked/$NFOLDS fold files were checked (floor 13) — the harness, not the folds, is broken"
     exit 1
 fi
 

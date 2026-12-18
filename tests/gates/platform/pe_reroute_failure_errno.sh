@@ -1023,8 +1023,11 @@ esac
 # no raw handle reroute; the census reads every other lib/*.cyr.
 # `|| true`: with no fold row, `-e` + pipefail ended the gate here, before the row that says so.
 # CHANGELOG [6.7.17]
-FOLDS=$(grep -o '^| `lib/[a-z_0-9]*\.cyr`' "$ROOT/docs/ecosystem.md" | sed 's/^| `lib\///; s/`$//' | tr '\n' ' ' || true)
-[ -n "$FOLDS" ] || bad "axis 6: no fold rows read from docs/ecosystem.md"
+# The name is whatever stands between the backticks (6.7.22: the class was [a-z_0-9], which read past
+# `lib/bayan-pdf.cyr` in silence). CHANGELOG [6.7.22]
+FOLDS=$(grep -o '^| `lib/[^`]*\.cyr`' "$ROOT/docs/ecosystem.md" | sed 's/^| `lib\///; s/`$//' | tr '\n' ' ' || true)
+[ "$(echo $FOLDS | wc -w)" -ge 13 ] || bad "axis 6: $(echo $FOLDS | wc -w | tr -d ' ') fold rows read from docs/ecosystem.md (floor 13)"
+for lf in $FOLDS; do [ -f "$ROOT/lib/$lf" ] || bad "axis 6: docs/ecosystem.md's fold table names lib/$lf, which is not in lib/"; done
 for lf in "$ROOT"/lib/*.cyr; do
     case " $FOLDS " in *" $(basename "$lf") "*) continue ;; esac
     awk -v F="$(basename "$lf")" '

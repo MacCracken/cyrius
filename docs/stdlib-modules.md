@@ -1,7 +1,7 @@
 # Standard Library — Module Index
 
-> Categorized inventory of the Cyrius standard library: **109 `lib/*.cyr`
-> modules** plus the `lib/unicode/` family (3 modules and 4 data / decoder sidecars), at 6.7.21 —
+> Categorized inventory of the Cyrius standard library: **110 `lib/*.cyr`
+> modules** plus the `lib/unicode/` family (3 modules and 4 data / decoder sidecars), at 6.7.22 —
 > the twelve folded stdlibs vendored byte-identical among them (sandhi-pattern), with **0 git
 > deps**. Every module appears once in the category table below, the per-OS / per-target peers
 > and the `tls_native_*` splits in a row of their own (their public surface IS the parent's).
@@ -26,6 +26,7 @@ It is history and does not move; current fold versions live in
 - **v6.1.25** — bayan 1.0.0 (data-format & big-integer **carve** OUT of stdlib: json / toml / cyml / csv / base64 / bigint / u128 → `lib/bayan.cyr`, public fns renamed `bayan_*` with back-compat aliases; opt-in `include "lib/bayan.cyr"`).
 - **v6.1.26** — ganita 1.0.0 (linear-algebra & advanced-math **carve**: matrix + linalg + the advanced half of math → `lib/ganita.cyr`, renamed `ganita_*` with aliases. Closes Phase E — the stdlib data/math carve).
 - **v6.2.26** — yantra 1.0.0 (UI / end-to-end testing: WebDriver + Appium + Chromium-CDP RPC).
+- **v6.7.22** — bayan 1.11.6 ships two files: PDF leaves `lib/bayan.cyr` for `lib/bayan-pdf.cyr`; a program that calls `bayan_pdf_*` includes the second.
 
 Mabda (GPU integration) folded into stdlib at 3.0.1 (v6.0.x,
 sandhi-pattern), removed from `[deps]`; with mabda vendored its
@@ -88,7 +89,7 @@ the category table is the *initial* fold, not the current pin (see
 | Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` + f64-builtin polyfills), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |
 | **SIMD** | **simd** — typed vectors (f32v4/f64v2/f64v4/f32v8 + integer vectors i8v16/i16v8/i32v4/i64v2 + unsigned) + packed flat-array verbs (`f32v_`/`f64v_`/`iv_` add/sub/mul/div/sqrt/abs/fmadd/dot/scale/axpy, `iv_dp8`); **Phase 5 complete (v6.4.32)** on all four backends — x86 SSE+AVX2, aarch64 NEON, Win64 PE (value-form params + returns), cx bytecode (per-lane scalar). See `lib/simd.cyr`. |
 | **Data (protobuf)** | **protobuf** — protobuf proto3 wire encode/decode (`lib/protobuf.cyr`). |
-| **Data formats + big-int (bayan)** | **bayan** — json / toml / cyml / csv / base64 / yaml / pdf / round-trip f64 ↔ decimal / bigint (`u256`) / u128; folded v6.1.25, opt-in `include "lib/bayan.cyr"`; canonical `bayan_*` API + legacy aliases (`json_parse`, `u256_add`, …). The modules that call carved fns — `ws`, `ws_server`, the sigil and yantra folds — include it themselves (6.6.19); `tls_native` gets it through sigil. |
+| **Data formats + big-int (bayan)** | **bayan** — json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint (`u256`) / u128; folded v6.1.25, opt-in `include "lib/bayan.cyr"`; **bayan-pdf** — PDF (`bayan_pdf_*`), bayan's second file since 6.7.22, opt-in `include "lib/bayan-pdf.cyr"`, alone or beside bayan in either order; canonical `bayan_*` API + legacy aliases (`json_parse`, `u256_add`, …). The modules that call carved fns — `ws`, `ws_server`, the sigil and yantra folds — include it themselves (6.6.19); `tls_native` gets it through sigil. |
 | **Linear algebra + advanced math (ganita)** | **ganita** — matrix (`ganita_mat_*`) + linalg (LU/det/inv/Cholesky/QR/least-squares/eigen/SVD) + advanced math (transcendental + fibonacci/binomial) + an f32 scalar tier; folded v6.1.26, opt-in `include "lib/ganita.cyr"`; `ganita_*` + legacy aliases (`mat_mul`, `f64_pow`, …). The bundle includes stdlib `math` itself (the f64 polyfills). |
 | Unicode | unicode/categories, unicode/casefold, unicode/normalize (NFC/NFD/NFKC/NFKD) — Unicode 17.0.0; data sidecars unicode/_categories_data, unicode/_casefold_data, unicode/_normalize_data and the shared decoder unicode/_decode |
 | Crypto | sha1, keccak, ct (constant-time primitives), **random** (kernel entropy via getrandom) |

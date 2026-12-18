@@ -6950,9 +6950,10 @@ of those leaves brings by its own include — `tagged` lists `boxed` in for `tag
 it published `boxed`). The bundle's OWN call into such a leaf is recorded, listed or not. So is
 (6.7.13) a fold `cyrius deps` keeps in place of a named dep's thin profile (`note: [deps.sigil]
 dist/sigil-mldsa.cyr not vendored — 'sigil' is a stdlib leaf here …`, a `modules` file or a
-`modular` sub-module): the fold, and what it includes, stand in for that dep's module, so they are
-its need — until 6.7.13 a named dep with no sidecar of its own got them written into the bundle's
-(bote-core: `sigil ct`).
+`modular` sub-module; since 6.7.22, when the stdlib itself ships that profile, as it does
+`lib/bayan-pdf.cyr`, the note says so and that file is included in the module's place): the fold,
+and what it includes, stand in for that dep's module, so they are its need — until 6.7.13 a named
+dep with no sidecar of its own got them written into the bundle's (bote-core: `sigil ct`).
 
 The bundle carries the same leaves, in the same order, as a compile-verified **requires block**
 (`# Requires (compile-verified; the leaves of dist/<pkg>.deps):` and one `include
@@ -10175,6 +10176,9 @@ include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
                           #   hand it a lock another thread held, and its first alloc spins for ever)
 include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
 include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
+include "lib/bayan.cyr"   # Data formats + big-int (bayan_*): json, toml, cyml, csv, base64, yaml, markdown, u128, u256
+include "lib/bayan-pdf.cyr" # PDF (bayan_pdf_*), and only here since 6.7.22: lib/bayan.cyr no longer carries it. The
+                          # two share no name: include either alone, or both in either order
 ```
 
 ### The portable `x*` wrapper set — never hand-roll `sys_*`
