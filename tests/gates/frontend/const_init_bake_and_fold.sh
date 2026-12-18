@@ -214,14 +214,24 @@ same S4 7 'const C = 5;\nvar X: u8 = C;\nvar Y: i32 = 0 - C;\nsyscall(60, X + Y 
 same S5 5 'var R = (0 - 0x7FFFFFFFFFFFFFFF - 1) % (0 - 1);\nsyscall(60, R + 5);\n' 'var R = 0;\nsyscall(60, R + 5);\n'
 same S6 8 'enum CfMax { CF_MAX = 0x7FFFFFFFFFFFFFFF; }\nvar Q = (0 - CF_MAX - 1) / (0 - 1);\nsyscall(60, (Q >> 63) + 7);\n' \
           'enum CfMax { CF_MAX = 0x7FFFFFFFFFFFFFFF; }\nvar Q = 0x8000000000000000;\nsyscall(60, (Q >> 63) + 7);\n'
+# The entry code of $1, in hex: the x86_64 entry `jmp` (5 bytes at 176, after the ELF headers), then the 5 bytes
+# after the landing. The landing is the set-id start's std-fd check in every Linux executable, 128 bytes since 6.7.22
+# (src/backend/x86/secure_start.cyr): it is checked to be there, first and last instructions, then stepped over.
+entry_code() {
+  l=$(od -An -v -tx1 -j 181 -N 128 "$1" | tr -d ' \n')
+  case $l in
+    488b0424*4883c41031c090) od -An -tx1 -j 176 -N 5 "$1" | tr -d ' \n'; od -An -tx1 -j 309 -N 5 "$1" | tr -d ' \n' ;;
+    *) echo "no-landing-check:$l" ;;
+  esac
+}
 # S7 — `var Z = 0;` (folded zero, baked over the zero BSS) has no startup code either: the code after the x86_64
-# entry `jmp` (e9 00 00 00 00, no fn) is the program's own `mov eax, 60` (b8 3c 00 00 00); through 6.7.13 it was
+# entry `jmp` (e9 00 00 00 00, no fn) and the landing is the program's own `mov eax, 60` (b8 3c 00 00 00); through 6.7.13 it was
 # the store (31 c0 48 b9 ..). The literal form cannot be compared byte for byte: a static global is not the
 # "last var" the replayed entry is (_gv_slvar).
 rows=$((rows + 1))
 printf 'var Z = 0;\nsyscall(60, Z + 5);\n' > "$W/S7.cyr"
 if "$CC" < "$W/S7.cyr" > "$W/S7" 2> "$W/S7.err"; then
-  e=$(od -An -tx1 -j 176 -N 10 "$W/S7" | tr -d ' \n')
+  e=$(entry_code "$W/S7")
   [ "$e" = e900000000b83c000000 ] || bad "S7: \`var Z = 0;\` entry code is $e, want e900000000b83c000000 (no startup store)"
   chmod +x "$W/S7"; x=0; "$W/S7" > /dev/null 2>&1 || x=$?
   [ "$x" -eq 5 ] || bad "S7: exit $x, expected 5"
@@ -271,14 +281,14 @@ same S15 2 'var p: (i64, i64) = (1, 2);\nsyscall(60, load64(&p + 8));\n' "$ZL"
 same S22 35 'enum E { A = 3; B = 4; }\nstruct P { a; b; }\nvar p = P { A, E.B + 1 };\nsyscall(60, load64(&p) * 10 + load64(&p + 8));\n' \
             'enum E { A = 3; B = 4; }\nstruct P { a; b; }\nvar p: i64[2] = { 3, 5 };\nsyscall(60, load64(&p) * 10 + load64(&p + 8));\n'
 same S16 2 'kernel;\nstruct P { a; b; }\nvar p = P { 1, 2 };\nsyscall(60, load64(&p + 8));\n' "kernel;\nstruct P { a; b; }\n$ZL" CYRIUS_ELF64_KERNEL=1
-# S17-S24 — the program's first instruction follows the x86_64 entry `jmp` (e9 00 00 00 00), its `mov eax, 60` (b8 3c
+# S17-S24 — the program's first instruction follows the x86_64 entry `jmp` (e9 00 00 00 00) and the landing, its `mov eax, 60` (b8 3c
 # 00 00 00): no store before it. S17 the filed repro verbatim (exit 2), S18 the named form, S19 a tuple, S20 a nested
 # struct of narrow fields, S21 f64 / f32 fields, S23 a generic struct's literal, S24 a wrap.
 entry() {
   rows=$((rows + 1))
   printf '%b' "$3" > "$W/$1.cyr"
   if "$CC" < "$W/$1.cyr" > "$W/$1" 2> "$W/$1.err"; then
-    e=$(od -An -tx1 -j 176 -N 10 "$W/$1" | tr -d ' \n')
+    e=$(entry_code "$W/$1")
     [ "$e" = e900000000b83c000000 ] || bad "$1: entry code is $e, want e900000000b83c000000 (no startup store)"
     chmod +x "$W/$1"; x=0; timeout 10 "$W/$1" > /dev/null 2>&1 || x=$?
     [ "$x" -eq "$2" ] || bad "$1: exit $x, expected $2"
@@ -511,7 +521,7 @@ printf 'struct F { d: f64; n; }\nvar f = F { 3, 7 };\nsyscall(60, load64(&f) + f
 rc=0; "$CC" < "$W/v6.cyr" > "$W/v6" 2> "$W/v6.err" || rc=$?
 if [ "$rc" -eq 0 ]; then
   grep -q '^warning:<source>:2:14: an integer stored into an f64/f32 slot keeps its integer bits' "$W/v6.err" || bad "V6: no integer-into-f64-field warning at 2:14: $(grep -m1 -E '^(error|warning)' "$W/v6.err")"
-  e=$(od -An -tx1 -j 176 -N 10 "$W/v6" | tr -d ' \n')
+  e=$(entry_code "$W/v6")
   [ "$e" = e900000000b83c000000 ] || bad "V6: entry code is $e, want e900000000b83c000000 (no startup store)"
   chmod +x "$W/v6"; x=0; "$W/v6" > /dev/null 2>&1 || x=$?
   [ "$x" -eq 10 ] || bad "V6: exit $x, expected 10"
