@@ -31,6 +31,8 @@
 #   9  `port` with a PARTIAL tree (main-cyr-port, ci.yml removed): exit 1, no "Created
 #      src/main.cyr" / "Created .github/workflows/ci.yml" for the files it did not write, no
 #      "ready for porting", while "Created cyrius.cyml" (written) still prints
+#  10  the in-place project's directory with $PWD unset, and with it empty: `_cwd_path` asks
+#      sys_getcwd (its own raw getcwd until 6.7.22), so the path and the name are the directory's
 #
 # MUTATION LEDGER (6.7.9 quick 13, measured in the lane worktree; each mutant applied alone to the
 # fixed source, the real tree 0 RED):
@@ -43,6 +45,7 @@
 #   * port's two Created lines made unconditional again         ->  2 RED (axis 9)
 #   * port's early `_rw_report` return removed                  ->  1 RED (axis 9: "ready for porting")
 #   * the template-dir refusal made unconditional (in-place too)->  3 RED (axis 6)
+#   * _cwd_path's sys_getcwd line removed (6.7.22)              ->  2 RED (axis 10: "." for the path)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -172,6 +175,14 @@ check "no 'Created .github/workflows/ci.yml' either" 0 "$(has 'Created .github/w
 check "'Created cyrius.cyml' for the file it did write" 1 "$(has 'Created cyrius.cyml')"
 check "no 'ready for porting'" 0 "$(has 'ready for porting')"
 check "the report: 2 templates missing from the dir" 1 "$(has "  2 template(s) missing from $TPL")"
+
+echo "axis 10 — the working directory without \$PWD:"
+fresh; mkdir -p "$D/w/nopwd"; HERE=$(cd "$D/w/nopwd" && pwd -P)   # getcwd's spelling, whatever TMPDIR is
+DRY="Dry run: cyrius init --language=none $HERE (in-place, skip-existing)"
+( cd "$D/w/nopwd" && env -u PWD "$BIN" --language=none --dry-run . ) > "$D/out" 2>&1 && RC=0 || RC=$?
+check "\$PWD unset: init --dry-run . exits 0 and names the directory" "0 1" "$RC $(has "$DRY")"
+( cd "$D/w/nopwd" && env PWD= "$BIN" --language=none --dry-run . ) > "$D/out" 2>&1 && RC=0 || RC=$?
+check "\$PWD empty: the same" "0 1" "$RC $(has "$DRY")"
 
 echo ""
 if [ "$fails" -eq 0 ]; then

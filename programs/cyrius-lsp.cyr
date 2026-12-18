@@ -2331,23 +2331,12 @@ fn _compile_via_wrapper_run(unit, root, deps, selector, no_redirect): i64 {
     return _lsp_run_capture(_cyrius_path, argv, envp, root, 2);
 }
 
-# 6.7.13 — this server's working directory (a fresh string), or 0 when it cannot be read: the
-# CLI's `_cwd_read` (cbt/deps/vendor.cyr) — Darwin has no getcwd syscall, so fcntl(F_GETPATH) on ".".
+# 6.7.13 — this server's working directory (a fresh string), or 0 when it cannot be read (always, on
+# Windows): lib/syscalls' sys_getcwd, as the CLI's `_cwd_read` (cbt/deps/vendor.cyr) reads it.
 fn _lsp_cwd(): i64 {
     var buf = alloc(4096);
-    #ifdef CYRIUS_TARGET_MACOS
-    var fd = sys_open(".", 0, 0);
-    if (fd < 0) { return 0; }
-    var fr = sys_fcntl(fd, 50, buf);
-    sys_close(fd);
-    if (fr != 0) { return 0; }
+    if (sys_getcwd(buf, 4096) <= 0) { return 0; }
     return buf;
-    #endif
-    #ifndef CYRIUS_TARGET_MACOS
-    var n = syscall(79, buf, 4096);   # getcwd (aarch64: ESYSXLAT 79 -> 17)
-    if (n <= 0) { return 0; }
-    return buf;
-    #endif
 }
 
 # 6.7.13 — `path` relative to `cwd` when it lies under it (`cwd` + "/" + rest: the rest), else

@@ -527,8 +527,7 @@ fn _gate(name, script_rel): i64 {
 
 fn _resolve_root(): i64 {
     var cwd_buf = alloc(4096);
-    var n = syscall(79, cwd_buf, 4096);   # SYS_GETCWD on x86_64
-    if (n <= 0) {
+    if (sys_getcwd(cwd_buf, 4096) <= 0) {
         store8(cwd_buf, 46);   # '.'
         store8(cwd_buf + 1, 0);
     }
