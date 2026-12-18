@@ -575,7 +575,7 @@ fn _fl_freed_twice(w, ptr, req): i64 {
     return 1;
 }
 
-# A block fl_alloc popped whose class word `w` is not a bare class: give it back its class `cls`
+# A block fl_alloc popped whose class word `w` is not its list's class: give it back its class `cls`
 # and, in poison mode, report what was written to it since its free — its bytes against the fill
 # that free recorded ([after-free]), or the word itself ([header]).
 fn _fl_quar_check(blk, w, cls): i64 {
@@ -763,10 +763,11 @@ fn fl_alloc(size): i64 {
         store64(&_fl_heads + cls * 8, load64(head));
         store64(head, 0);
         if (_threads_active != 0) { _fl_lock_release(); }
-        # A class word that is not a bare class: the block was quarantined. Its class comes back
-        # whatever the mode is now. CHANGELOG [6.7.22]
+        # Any class word but this list's own class: the block was quarantined, or the word was
+        # written after the free (0..8, or a set top bit, included). The class comes back whatever
+        # the mode is now. CHANGELOG [6.7.22]
         var w = load64(head + 8);
-        if (w > 8) { _fl_quar_check(head, w, cls); }
+        if (w != cls) { _fl_quar_check(head, w, cls); }
         # Poison AFTER the lock is dropped — the block is exclusively ours by now, and
         # filling inside the critical section would lengthen it for a fuzz-only mode.
         if (_fl_poison == 1) {

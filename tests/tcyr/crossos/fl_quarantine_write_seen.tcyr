@@ -9,7 +9,7 @@
 # The free now records, in the block's class word, the fill it left. Rows: the filed shape; every
 # byte position that can be written, in every class; fl_calloc's and realloc_via's pops; what must
 # stay silent — a clean cycle, a block freed with poison off, a fill byte changed in between, mode
-# off at the pop; a smashed class word; a block freed twice, plain or poisoned, the first block of
+# off at the pop; a smashed class word, also one left as 0 or negative; a block freed twice, plain or poisoned, the first block of
 # an arena chunk included (its header is page-aligned, so a marked word read as a large block's
 # total would unmap the chunk) and under a fill whose low digit is 3 (the fill then decodes as an fl
 # block's meta word). The exit-86 half is tests/gates/memory/poison_mode_observable.sh, with the
@@ -163,6 +163,33 @@ fn rows_header(): i64 {
     assert_eq(fl_capacity(q), 400, "and the block is whole");
     fl_free(q);
     assert_eq(seen(), 0, "it frees cleanly");
+
+    # A word that no longer reads as a mark: negative, or a bare class. The pop looked at a word past
+    # 8 only, so neither was reported, nor any other write to the block, and the class stayed wrong.
+    store8(p - 72 + 15, 0x80);
+    store64(p, 7);
+    q = fl_alloc(400);
+    assert_eq(seen(), 1, "its top bit set: one report");
+    assert_eq(load64(q - 72 + 8), 5, "...and the class is back");
+    fl_free(q);
+    store64(p - 72 + 8, 0);
+    store64(p, 7);
+    q = fl_alloc(400);
+    assert_eq(seen(), 1, "zeroed: one report");
+    assert_eq(load64(q - 72 + 8), 5, "...and the class is back");
+    fl_free(q);
+    # The word under a PLAIN block's pointer is this one: the commonest underwrite, p[-1] as an i64.
+    fl_poison_disable();
+    var a = fl_alloc(1000);
+    fl_poison_enable();
+    fl_free(a);
+    store64(a - 8, 0);
+    var b = fl_alloc(900);                         # 900 + 88: the same class
+    assert_eq(b - 72, a - 16, "a plain block freed in poison mode comes back");
+    assert_eq(seen(), 1, "its word zeroed after the free: one report");
+    assert_eq(load64(b - 72 + 8), 6, "...and the class is back");
+    fl_free(b);
+    assert_eq(seen(), 0, "it frees cleanly too");
     return 0;
 }
 
