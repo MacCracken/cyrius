@@ -554,17 +554,28 @@ fn _fl_poison_fill(p, n): i64 {
 # looking, so a write through a stale pointer was never reported. The block cannot simply be
 # compared with the current fill: it may have been freed with poison mode off, or under another
 # fill byte. So the free records what it left, in the class word at blk+8:
-#     bits 0..7 the class · 8..15 blk -> the freed pointer · 16..39 its request (a plain block's
-#     capacity) · 40..47 the fill its capacity was set to, 0 = not filled · 48..55 _FL_ST_QUAR
+#     bits 0..7 the class · 8..15 blk -> the freed pointer · 16..31 its request (a plain block's
+#     capacity) · 32..39 a check byte over the others · 40..47 the fill its capacity was set to,
+#     0 = not filled · 48..55 _FL_ST_QUAR
 # The top byte stays 0, as in every plain block's word. fl_alloc's pop checks the block against the
-# recorded fill and restores the class. ⛔ A marked word is past 8, so it must be decoded BEFORE
+# recorded fill and restores the class. The check byte is there because the word is itself within
+# reach of a write after the free (it is the eight bytes below a plain block's pointer): without it
+# a changed class, offset or request was silent, and a zeroed fill read as "not filled". ⛔ A marked word is past 8, so it must be decoded BEFORE
 # any `cls > 8` test reads it as a large block's total: the first block of an arena chunk is
 # page-aligned and would be unmapped. CHANGELOG [6.7.22]
 const _FL_ST_QUAR = 0x51;
 
 # The class word of a class block freed as `blk + off`, its capacity filled with `fill`.
 fn _fl_quar_word(cls, off, req, fill): i64 {
-    return cls | (off << 8) | (req << 16) | (fill << 40) | (_FL_ST_QUAR << 48);
+    var w = cls | (off << 8) | (req << 16) | (fill << 40) | (_FL_ST_QUAR << 48);
+    return w | (_fl_quar_sum(w) << 32);
+}
+
+# The check byte of the mark `w`. The weights are odd, so no change to one byte leaves it the same.
+fn _fl_quar_sum(w): i64 {
+    var t = (w & 0xFF) + ((w >> 8) & 0xFF) * 3 + ((w >> 16) & 0xFF) * 5;
+    t = t + ((w >> 24) & 0xFF) * 7 + ((w >> 40) & 0xFF) * 9;
+    return t & 0xFF;
 }
 
 # 1 when the class word `w` says its block is freed already; reports the double free.
@@ -581,7 +592,11 @@ fn _fl_freed_twice(w, ptr, req): i64 {
 fn _fl_quar_check(blk, w, cls): i64 {
     store64(blk + 8, cls);
     if (_fl_poison == 0) { return 0; }
-    if ((w >> 48) != _FL_ST_QUAR) {
+    var whole = 0;
+    if ((w >> 48) == _FL_ST_QUAR && (w & 0xFF) == cls) {
+        if (((w >> 32) & 0xFF) == _fl_quar_sum(w)) { whole = 1; }
+    }
+    if (whole == 0) {
         _fl_poison_viol = _fl_poison_viol + 1;
         return _poison_report(3, 4, blk + _FL_PHDR + _POISON_RZ, 0, 8);
     }
@@ -590,7 +605,7 @@ fn _fl_quar_check(blk, w, cls): i64 {
     var bad = _poison_count_bad(blk + 16, _fl_capacity(blk), fill);
     if (bad == 0) { return 0; }
     _fl_poison_viol = _fl_poison_viol + 1;
-    return _poison_report(3, 3, blk + ((w >> 8) & 0xFF), (w >> 16) & 0xFFFFFF, bad);
+    return _poison_report(3, 3, blk + ((w >> 8) & 0xFF), (w >> 16) & 0xFFFF, bad);
 }
 
 # Free a block whose header decoded as POISONED (the byte below `ptr` is nonzero). It must
@@ -825,7 +840,7 @@ fn fl_free(ptr): i64 {
     var cls = load64(blk + 8);
     if (cls > 8) {
         # First of all a plain block already freed in poison mode: its word is the quarantine mark.
-        if (_fl_freed_twice(cls, ptr, (cls >> 16) & 0xFFFFFF) == 1) { return 0; }
+        if (_fl_freed_twice(cls, ptr, (cls >> 16) & 0xFFFF) == 1) { return 0; }
         # Large allocation. A large block is a mapping of its own, so its header is
         # page-aligned; one that is not was never a large block (a header an underwrite
         # smashed) and munmap'ing `cls` bytes from it would unmap a neighbour.

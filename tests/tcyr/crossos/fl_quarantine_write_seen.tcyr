@@ -9,11 +9,11 @@
 # The free now records, in the block's class word, the fill it left. Rows: the filed shape; every
 # byte position that can be written, in every class; fl_calloc's and realloc_via's pops; what must
 # stay silent — a clean cycle, a block freed with poison off, a fill byte changed in between, mode
-# off at the pop; a smashed class word, also one left as 0 or negative; a block freed twice, plain or poisoned, the first block of
-# an arena chunk included (its header is page-aligned, so a marked word read as a large block's
-# total would unmap the chunk) and under a fill whose low digit is 3 (the fill then decodes as an fl
-# block's meta word). The exit-86 half is tests/gates/memory/poison_mode_observable.sh, with the
-# mutants.
+# off at the pop; a smashed class word, also one left as 0 or negative, and any one byte of it; a
+# block freed twice, plain or poisoned, the first block of an arena chunk included (its header is
+# page-aligned, so a marked word read as a large block's total would unmap the chunk) and under a
+# fill whose low digit is 3 (the fill then decodes as an fl block's meta word). The exit-86 half is
+# tests/gates/memory/poison_mode_observable.sh, with the mutants.
 #
 # cx: a named SKIP (cxvm cannot map guest memory, so fl_alloc answers 0).
 include "lib/assert.cyr"
@@ -190,6 +190,37 @@ fn rows_header(): i64 {
     assert_eq(load64(b - 72 + 8), 6, "...and the class is back");
     fl_free(b);
     assert_eq(seen(), 0, "it frees cleanly too");
+
+    # One byte of the word at a time, set to 0 and to its complement, the block freed as a plain one
+    # and as a poisoned one. Each was silent in the low five bytes.
+    var missed = 0;
+    var wrong = 0;
+    var writes = 0;
+    var k = 0;
+    while (k < 32) {
+        if (k >= 16) { fl_poison_disable(); }
+        var c = fl_alloc(900 + (k / 16) * 100);
+        fl_poison_enable();
+        fl_free(c);
+        var at = b - 72 + 8 + k % 8;
+        var was = load8(at);
+        var v = 0;
+        if ((k / 8) % 2 == 1) { v = was ^ 0xFF; }
+        store8(at, v);
+        var d = fl_alloc(900);
+        if (d != b) { wrong = wrong + 1; }
+        if (load64(d - 72 + 8) != 6) { wrong = wrong + 1; }
+        var want = 1;
+        if (v == was) { want = 0; }
+        writes = writes + want;
+        if (seen() != want) { missed = missed + 1; }
+        fl_free(d);
+        k = k + 1;
+    }
+    assert_eq(writes, 29, "29 of the 32 stores change the byte (both top bytes and 1024's low one are 0)");
+    assert_eq(missed, 0, "every changed byte is one report, an unchanged one none");
+    assert_eq(wrong, 0, "and each time the block comes back with its class");
+    assert_eq(seen(), 0, "no other detection");
     return 0;
 }
 
