@@ -126,7 +126,8 @@ var FL_ARENA_SIZE = 65536;
 # ⚠ A reused block holds what its last owner left, as a size-class block always has: blk+0 is 1 in
 # one (0 in a fresh mapping), which is how fl_calloc knows that it owes the zeroing.
 # ⚠ Poison mode uses the cache in neither direction: there a large block is always its own fresh
-# mapping and its free always unmaps, so a use after free still faults.
+# mapping, of its exact size, and its free always unmaps, so a use after free and an overrun past
+# its last page still fault.
 const _FL_BIG_MAX = 262144;
 const _FL_BIG_PAGES = 72;          # _FL_BIG_MAX + the 16-byte header: 65 pages, 72 in steps of 8
 const _FL_BIG_BUDGET = 2097152;
@@ -329,8 +330,8 @@ fn _fl_big_pages(total): i64 {
     return (pg + 7) & (0 - 8);
 }
 
-# The bytes mapped for a large block of `total` bytes: what fl_alloc maps and _fl_unmap must
-# release, or the tail pages leak.
+# The bytes mapped for a large plain block of `total` bytes: what fl_alloc maps and _fl_unmap must
+# release, or the tail pages leak. A poisoned one is mapped at `total` itself.
 fn _fl_map_len(total): i64 {
     var pg = _fl_big_pages(total);
     if (pg == 0) { return total; }
@@ -638,7 +639,13 @@ fn _fl_free_poisoned(ptr): i64 {
     }
     if (_poison_fl_check(blk) > 0) { _fl_poison_viol = _fl_poison_viol + 1; }
     var cls = load64(blk + 8);
-    if (cls > 8) { return _fl_unmap(blk, cls); }
+    if (cls > 8) {
+        # Mapped at its exact size (fl_alloc): _fl_unmap's rounded length would take a neighbour's
+        # pages with it. CHANGELOG [6.7.22]
+        var u = syscall(SYS_MUNMAP, blk, cls);
+        if (u < 0) { return u; }
+        return 0;
+    }
     var req = load64(blk + 32) & 0xFFFFFFFFFFFF;
     var fill = 0;                          # mode off by now: marked as freed, not filled
     if (_fl_poison == 1) {
@@ -767,7 +774,11 @@ fn fl_alloc(size): i64 {
         var total = csize + 16;
         var kept = _fl_big_take(total);
         if (kept != 0) { return kept + 16; }
-        var blk = _fl_mmap(_fl_map_len(total));
+        # A poisoned block is mapped at its exact size: nothing of it enters the cache, and up to
+        # 28 KB of rounding would be silent slack where a far overrun used to fault.
+        var mlen = total;
+        if (_fl_poison == 0) { mlen = _fl_map_len(total); }
+        var blk = _fl_mmap(mlen);
         # -errno on Linux/Darwin, 0 on agnos/PE — hence `<= 0`, before any store.
         if (blk <= 0) { return 0; }
         store64(blk, 0);
@@ -822,7 +833,7 @@ fn fl_alloc(size): i64 {
     return blk + 16;
 }
 
-# Release the mapping of a large block whose total word is `cls` (_fl_map_len gives the mapped
+# Release the mapping of a large plain block whose total word is `cls` (_fl_map_len gives the mapped
 # length back from it): 0, or the kernel's -errno when it REFUSED — the mapping
 # is then still there (leaked), and the caller is told rather than handed a silent 0.
 # ⛔ Until 6.6.20 both large-block frees ran `syscall(SYS_MUNMAP, blk, cls); return 0;`, so a
