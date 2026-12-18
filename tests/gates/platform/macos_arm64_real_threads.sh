@@ -84,12 +84,21 @@ done
 _tc_body() { awk '/^fn thread_create\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/$1"; }
 _tc_body lib/thread_agnos.cyr | grep -q 'fncall1(fp, arg)' \
     || fail "lib/thread_agnos.cyr's thread_create no longer runs the body inline (fncall1) — re-derive its THREADS_CONCURRENT from its mechanism"
-# (6.7.19: its parameter block is a stack block, so the call reads `syscall(61447, &a)`.)
+# (6.7.19: its parameter block is a stack block, so the call reads `syscall(61447, &a)`; 6.7.22: the
+# thread enters through `_thr_win_entry`, which runs the body and gives the slot block back.)
 _tc_body lib/thread_win.cyr | grep -q 'syscall(61447, &a)' \
     || fail "lib/thread_win.cyr's thread_create no longer calls CreateThread (reroute 0xF007 = 61447), so THREADS_CONCURRENT = 1 is no longer justified"
 if _tc_body lib/thread_win.cyr | grep -q 'fncall1('; then
     fail "lib/thread_win.cyr's thread_create runs a body inline (fncall1) — that is a serial backend, and THREADS_CONCURRENT = 1 would be a lie"
 fi
+_tc_body lib/thread_win.cyr | grep -q '&_thr_win_entry);' \
+    || fail "lib/thread_win.cyr's thread_create does not start the thread on _thr_win_entry — nothing else gives its slot block back (1 KB a thread)"
+WE=$(awk '/^fn _thr_win_entry\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/lib/thread_win.cyr" | sed 's/#.*//')
+WB=$(printf '%s\n' "$WE" | grep -n 'fncall1(' | cut -d: -f1)
+WC=$(printf '%s\n' "$WE" | grep -n 'syscall(61454, idx, 0);' | cut -d: -f1)
+WG=$(printf '%s\n' "$WE" | grep -n '_tlocal_pool_give(rec);' | cut -d: -f1)
+[ -n "$WB" ] && [ -n "$WC" ] && [ -n "$WG" ] && [ "$WB" -lt "$WC" ] && [ "$WC" -lt "$WG" ] \
+    || fail "_thr_win_entry must run the body, clear the TLS index, then give the slot block back, in that order — a block given back while the index still names it is two threads' slots"
 grep -qE '^var THREADS_CONCURRENT = 1;' "$ROOT/lib/thread_win.cyr" \
     || fail "lib/thread_win.cyr's thread_create is CreateThread (real threads) but it does not declare THREADS_CONCURRENT = 1"
 grep -qE '^var THREADS_CONCURRENT = 1;' "$ROOT/lib/thread.cyr" \

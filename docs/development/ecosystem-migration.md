@@ -792,6 +792,11 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
   `alloc_push` scope served any chunk of gives nothing back.
 - **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
 
+**AL-5 — a macOS or Windows thread's blocks are used again**
+- **A macOS thread handle is gone after `thread_join`,** as it always was on Linux: a second `thread_join`, or a
+  `thread_is_done`, on it may now name another thread. Neither was ever valid.
+- Windows `thread_create` answers 0 when the thread's slot block is refused; the first slot access faulted.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

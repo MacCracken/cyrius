@@ -4,8 +4,9 @@
 #
 # Win32 has no clone/futex; this maps the cyrius thread surface onto kernel32
 # (the PE-internal 0xF00N reroutes — see backend/pe/emit.cyr + backend/x86/emit.cyr):
-#   thread_create → CreateThread (0xF007). The cyrius thread-body fn is a valid
-#     MS-x64 ThreadProc directly — PE arg0 == RCX == lpParameter — so NO trampoline.
+#   thread_create → CreateThread (0xF007) on `_thr_win_entry`, which runs the body and then gives the
+#     thread's slot block back. A cyrius fn is a valid MS-x64 ThreadProc as it stands — PE arg0 ==
+#     RCX == lpParameter — so the entry is plain cyrius, not asm. CHANGELOG [6.7.22]
 #   thread_join   → WaitForSingleObject(INFINITE) (0xF001) + CloseHandle (syscall 3).
 #   mutex_*       → lib/sync.cyr's Windows arm (lib/sync_windows.cyr): the 3-state 8-byte cell
 #     parked on kernelbase's WaitOnAddress (6.7.21; an SRWLOCK through 6.7.20).
@@ -25,6 +26,8 @@
 #
 # >>> include "lib/fnptr.cyr"
 include "lib/fnptr.cyr"
+# The thread's slot block: _tlocal_pool_take / _give, _tlocal_win_index and its sizes. CHANGELOG [6.7.22]
+include "lib/thread_local.cyr"
 
 # v6.5.44 — THREADS_CONCURRENT: does thread_create actually produce a SECOND thread?
 # 1 = the body runs concurrently with the caller; 0 = it runs INLINE at create (serial peer).
@@ -37,11 +40,24 @@ include "lib/fnptr.cyr"
 # asserted here (CHANGELOG [6.6.16]).
 var THREADS_CONCURRENT = 1;   # REAL CreateThread threads (v6.0.61)
 
-# Create a real OS thread: CreateThread(NULL, 0, fp, arg, 0, NULL). fp is the
-# cyrius thread-body fn pointer (&body) — a single-i64-param fn returning i64,
-# which compiled for PE is already a valid MS-x64 ThreadProc (lpParameter arrives
-# in RCX = the cyrius arg0 register). Returns the OS thread HANDLE (0 on failure),
-# matching thread.cyr's "pointer or 0" contract. The 6 CreateThread params are
+# The ThreadProc: a single-i64-param fn returning i64, which compiled for PE is already a valid MS-x64
+# one (lpParameter arrives in RCX = the cyrius arg0 register). `rec` is the thread's slot block from
+# thread_create, the body and its argument in the two words past the slots. Nothing ran at a thread's
+# exit before, so the block it had taken on its first slot access was never used again.
+# ⛔ THE INDEX IS CLEARED BEFORE THE BLOCK IS GIVEN BACK: from the give on, its slots are another
+# thread's. The body's result stays the thread's exit code. CHANGELOG [6.7.22]
+fn _thr_win_entry(rec): i64 {
+    var idx = _tlocal_win_index();
+    syscall(61454, idx, rec);       # TlsSetValue
+    var r = fncall1(load64(rec + _TLOCAL_WIN_NB), load64(rec + _TLOCAL_WIN_NB + 8));
+    syscall(61454, idx, 0);
+    _tlocal_pool_give(rec);
+    return r;
+}
+
+# Create a real OS thread running fn(arg): CreateThread(NULL, 0, _thr_win_entry, rec, 0, NULL).
+# Returns the OS thread HANDLE (0 on failure, or when the thread's slot block is refused), matching
+# thread.cyr's "pointer or 0" contract. The 6 CreateThread params are
 # packed into a struct + passed by address (the 0xF007 reroute reads them).
 # The struct is a 48-byte STACK block: the reroute loads all six fields into registers and stack
 # arguments before CreateThread runs, so nothing reads it after the call. It was alloc(48), never
@@ -50,14 +66,20 @@ var THREADS_CONCURRENT = 1;   # REAL CreateThread threads (v6.0.61)
 fn thread_create(fp, arg): i64 {
     alloc_init();
     _threads_active = 1;   # v6.3.17 PF-02: arm the shared-heap lock before CreateThread
+    var rec = _tlocal_pool_take(&_tlocal_win_pool, _TLOCAL_WIN_REC);
+    if (rec == 0) { return 0; }
+    store64(rec + _TLOCAL_WIN_NB, fp);
+    store64(rec + _TLOCAL_WIN_NB + 8, arg);
     var a[48];
     store64(&a,      0);    # lpThreadAttributes = NULL
     store64(&a + 8,  0);    # dwStackSize = 0 (default)
-    store64(&a + 16, fp);   # lpStartAddress = the cyrius body
-    store64(&a + 24, arg);  # lpParameter
+    store64(&a + 16, &_thr_win_entry);   # lpStartAddress
+    store64(&a + 24, rec);  # lpParameter
     store64(&a + 32, 0);    # dwCreationFlags = 0 (run immediately)
     store64(&a + 40, 0);    # lpThreadId = NULL
-    return syscall(61447, &a);   # CreateThread → HANDLE in rax
+    var h = syscall(61447, &a);   # CreateThread → HANDLE in rax
+    if (h == 0) { _tlocal_pool_give(rec); }
+    return h;
 }
 
 # Join: WaitForSingleObject(handle, INFINITE) then CloseHandle. Mirrors

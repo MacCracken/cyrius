@@ -719,15 +719,21 @@ fn _tlocal_win_index(): i64 {
 
 # A thread's block is carved from private mappings (`_tlocal_slab`), never alloc(): TlsGetValue goes
 # on answering a block after alloc_reset() has zeroed the heap and issued it again. CHANGELOG [6.7.19]
-const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8;    # one thread's block
+# And it comes from a pool: lib/thread_win.cyr's thread_create takes one for the thread it starts, and
+# that thread gives it back when its body returns, so the next thread uses it again. A thread took
+# its block on its first slot access and kept it past its exit, 1 KB a thread. CHANGELOG [6.7.22]
+const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8;    # one thread's slots
+const _TLOCAL_WIN_REC = _TLOCAL_WIN_NB + 16;     # then thread_create's two words: the body, its argument
+var _tlocal_win_pool = 0;
 
-# Resolve (lazily allocating) THIS thread's _TLOCAL_MAX_SLOTS-slot block:
-# the process-global TLS index, then this thread's own zeroed block at it.
+# Resolve THIS thread's _TLOCAL_MAX_SLOTS-slot block: the process-global TLS index, then this
+# thread's own zeroed block at it. thread_create's threads have theirs from the start; the main
+# thread, and one the program started some other way, take theirs here and keep it.
 fn _tlocal_win_block(): i64 {
     var idx = _tlocal_win_index();
     var blk = syscall(61453, idx);                   # TlsGetValue(idx)
     if (blk == 0) {
-        blk = _tlocal_slab(_TLOCAL_WIN_NB);          # zeroed
+        blk = _tlocal_pool_take(&_tlocal_win_pool, _TLOCAL_WIN_REC);   # zeroed
         if (blk == 0) { return 0; }
         syscall(61454, idx, blk);                    # TlsSetValue(idx, blk)
     }

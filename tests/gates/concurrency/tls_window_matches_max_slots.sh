@@ -82,10 +82,13 @@ for NAME in _tlocal_macos _tlocal_agnos _tlocal_fallback; do
         || fail "lib/thread_local.cyr: '$NAME' is not 'var $NAME[_TLOCAL_MAX_SLOTS];' — a literal size is a second copy of the slot count, and a smaller one lets slot stores run off the end"
 done
 # 6.7.19: the Windows block is carved from private mappings (_tlocal_slab), no longer alloc(NB):
-# the size is still the one const.
+# the size is still the one const. 6.7.22: it comes from a pool of them, the slots and thread_create's
+# two words, and both takers (the first slot access, thread_create) ask for that one size.
 grep -qE '^const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS \* 8;' "$ROOT/lib/thread_local.cyr" \
-    && grep -qE 'blk = _tlocal_slab\(_TLOCAL_WIN_NB\);' "$ROOT/lib/thread_local.cyr" \
-    || fail "lib/thread_local.cyr: the Windows per-thread block is not _tlocal_slab(_TLOCAL_WIN_NB) with _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8"
+    && grep -qE '^const _TLOCAL_WIN_REC = _TLOCAL_WIN_NB \+ 16;' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE 'blk = _tlocal_pool_take\(&_tlocal_win_pool, _TLOCAL_WIN_REC\);' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE 'var rec = _tlocal_pool_take\(&_tlocal_win_pool, _TLOCAL_WIN_REC\);' "$ROOT/lib/thread_win.cyr" \
+    || fail "the Windows per-thread block is not _tlocal_pool_take(&_tlocal_win_pool, _TLOCAL_WIN_REC) at both takers, with _TLOCAL_WIN_REC = _TLOCAL_WIN_NB + 16 and _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8"
 # 6.7.22: an arm64-macOS registry entry keeps its block (the slots, then the control block) and a
 # later claim zeroes the slots it sized.
 grep -qE '^const _TLS_CTL_OFF = _TLOCAL_MAX_SLOTS \* 8;' "$ROOT/lib/thread_local.cyr" \
