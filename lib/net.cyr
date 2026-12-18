@@ -2220,9 +2220,10 @@ fn _net_resolve_win_ms(host, ms): i64 {
     var lookup[8];
     store64(&res, 0);
     store64(&lookup, 0);
-    var ev = callptr(f_event, 0, 1, 0, 0);          # manual-reset, not signalled
+    # A HANDLE has 32 significant bits on Win64, so the mask loses nothing (pe_wsa_lasterr_masked axis 3).
+    store64(&ov + 24, callptr(f_event, 0, 1, 0, 0) & 0xFFFFFFFF);   # manual-reset, not signalled
+    var ev = load64(&ov + 24);
     if (ev == 0) { return 0 - 1; }
-    store64(&ov + 24, ev);
     var rc = callptr(f_start, &wide, 0, 0, 0, &hints, &res, 0, &ov, 0, &lookup) & 0xFFFFFFFF;
     if (rc == 997) {                                # WSA_IO_PENDING
         var dw = ms;
@@ -2235,7 +2236,9 @@ fn _net_resolve_win_ms(host, ms): i64 {
     }
     var addr = 0 - 1;
     if (rc == 0) { addr = _net_win_first_ipv4(load64(&res), 64); }
-    if (load64(&res) != 0) { callptr(f_free, load64(&res)); }
+    if (load64(&res) != 0) {
+        callptr(f_free, load64(&res));
+    }
     syscall(3, ev);                                 # CloseHandle
     return addr;
 }
