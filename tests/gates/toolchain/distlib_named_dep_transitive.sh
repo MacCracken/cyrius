@@ -39,10 +39,12 @@
 # 6.7.13: no `_dep_note_nd_leaf` in the module loop's kept-fold branch → K1 K3 K4 RED (ct / boxed
 # recorded; K4's ct recorded for nd's ct_eq_bytes_lens, not the bundle's ct_eq_bytes); none in
 # `_dep_pull_submodule`'s → K2 RED; the CLI before the fix → K1-K4 RED.
-#   K5-K8 (6.7.22) the thin profile is the BUNDLE's own `[deps.ct]`: its call into the kept fold records
+#   K5-K9 (6.7.22) the thin profile is the BUNDLE's own `[deps.ct]`: its call into the kept fold records
 #      ct (K5), a pure module nothing (K6); with no leaf ct the dep's module is vendored and ct stays the
-#      dep's (K7); bayan's two files, the stdlib's lib/bayan-pdf.cyr standing in (K8).
-#      MUTATION (measured): `_distlib_dep_stood_in` answering 0 -> RED K5 and K8, the rest green.
+#      dep's (K7); bayan's two files, the stdlib's lib/bayan-pdf.cyr standing in (K8); `--modular`'s index
+#      names the kept fold a module includes, `a = ["lib:ct"]` (K9; it was `a = []`).
+#      MUTATION (measured): `_distlib_dep_stood_in` answering 0 -> RED K5, K8 and K9, the rest green; the CLI
+#      before the fix -> the same three.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -204,7 +206,7 @@ if [ "$rc" -eq 0 ] && [ "$(cat "$W/k4.sc")" = "ct" ] && grep -q "ct recorded for
     ok "K4 a module that itself calls ct_eq_bytes: ct recorded (its own need)"
 else bad "K4 (rc=$rc, sidecar: $(cat "$W/k4.sc")): $(grep -E "recorded|named dep's|error" "$W/k4.out" | head -2)"; fi
 
-# K5-K8 (6.7.22): the bundle's OWN `[deps.ct]` is the thin profile the fold was kept over. `ct` was then
+# K5-K9 (6.7.22): the bundle's OWN `[deps.ct]` is the thin profile the fold was kept over. `ct` was then
 # read as the consumer's pinned module, so the bundle's own call into the fold went unrecorded (D2's
 # "still undefined" warning, rc 0) and its consumers' builds stopped on the undefined function.
 _projo() {   # <the [deps.X] block> <the bundle's stdlib leaves> <src/a.cyr body>
@@ -240,6 +242,14 @@ _dl k8
 if [ "$rc" -eq 0 ] && [ "$(tr ' ' '\n' < "$W/k8.sc" | sort | tr '\n' ' ')" = "bayan bayan-pdf " ] && ! grep -q 'still undefined' "$W/k8.out"; then
     ok "K8 bayan's two files: a call into each records bayan-pdf and bayan"
 else bad "K8 (rc=$rc, sidecar: $(cat "$W/k8.sc")): $(grep -E "recorded|still undefined|error" "$W/k8.out" | head -3 | cut -c1-200)"; fi
+# K9: `--modular` writes its index from the same exclude set: a module that includes the kept fold names it
+_projo "$CTTHIN" '"syscalls", "ct"' 'include "lib/ct.cyr"
+fn own_eq(a, b): i64 { return ct_eq_bytes(a, b, 1); }'
+_cy deps > "$W/k9.deps" 2>&1 || bad "k9 setup: deps failed: $(tail -2 "$W/k9.deps")"
+rc=0; _cy distlib --modular > "$W/k9.out" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && grep -qxF 'a = ["lib:ct"]' "$P/dist/dla/index.cyml" 2> /dev/null; then
+    ok "K9 distlib --modular, a module that includes the fold kept over its own thin [deps.ct]: the index row is a = [\"lib:ct\"]"
+else bad "K9 (rc=$rc, index row: $(grep '^a = ' "$P/dist/dla/index.cyml" 2> /dev/null || echo none)): $(tail -2 "$W/k9.out" | cut -c1-200)"; fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
