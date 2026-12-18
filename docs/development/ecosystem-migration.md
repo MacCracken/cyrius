@@ -763,7 +763,9 @@ Repair release 4.
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through
   `lib/bayan.cyr` (or through `lib/ws.cyr`, `lib/ws_server.cyr` or `lib/yantra.cyr`, which include it). The compiler
-  names the function; `cyrius build` adds `hint: 'bayan_pdf_new' is defined by stdlib leaf 'bayan-pdf'`.
+  names the function or the constant; for a function, `cyrius build` adds `hint: 'bayan_pdf_new' is defined by stdlib
+  leaf 'bayan-pdf'`. A program that only names a constant gets `undefined variable 'PDF_PAGE_A4'` and no hint: the same
+  include fixes it.
 - **The whole fix is one line**, before or after bayan's: `include "lib/bayan-pdf.cyr"`, or `"bayan-pdf"` beside
   `"bayan"` in `[deps] stdlib`. No function is renamed, removed or changed, and a program that uses only PDF can drop
   `lib/bayan.cyr`: the two files share no name and neither needs the other.
