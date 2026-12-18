@@ -171,12 +171,15 @@ if [ "$a" = 0 ] && [ "$b" = 86 ] && grep -q "8 byte(s) changed \[after-free\]" "
 else echo "  FAIL axis 10: the filed repro exited $a (want 0), and $b (want 86) with the default trap — a write after fl_free is not seen"; fail=1; fi
 
 # --- axis 11 (6.7.22): its mutants, each built from a copy of lib/, turn the row file RED ---
-#   the check at the pop removed; the CURRENT fill compared instead of the recorded one; the mark read
-#   after the large-block test (the first block of an arena chunk is then unmapped); the mark read
-#   after _poison_fl_owns (a fill of 0x33 is then followed as a list link)
+#   the check at the pop removed; the CURRENT fill compared instead of the recorded one; the mark not
+#   read by fl_free (it is then a large block's total); read after the page-alignment test (a double
+#   free is then named a smashed [header]); read after _poison_fl_owns (a fill of 0x33 is then
+#   followed as a list link). The names are checked too: the file smashes one header, so its run
+#   prints exactly one [header] line.
 ROWS="$ROOT/tests/tcyr/crossos/fl_quarantine_write_seen.tcyr"
+headers() { grep -c '\[header\]' "$D/q.out" || true; }
 qrun "$ROWS" "$ROOT"
-[ "$QRC" = 0 ] || { echo "  FAIL axis 11: $ROWS exited $QRC on the shipped lib"; fail=1; }
+[ "$QRC" = 0 ] && [ "$(headers)" = 1 ] || { echo "  FAIL axis 11: $ROWS exited $QRC with $(headers) [header] line(s) on the shipped lib (want 0 and 1)"; fail=1; }
 qmut() {
     rm -rf "$D/m"; mkdir -p "$D/m/lib"; cp "$ROOT"/lib/*.cyr "$D/m/lib/"
     awk "$2" "$ROOT/lib/freelist.cyr" > "$D/m/lib/freelist.cyr"
@@ -184,14 +187,15 @@ qmut() {
         echo "  FAIL axis 11: mutant '$1' changed nothing — it no longer matches lib/freelist.cyr"; fail=1; return 0
     fi
     qrun "$ROWS" "$D/m"
-    case $QRC in
-        0|compile-failed) echo "  FAIL axis 11: mutant '$1' is not RED (exit $QRC)"; fail=1;;
-        *) echo "  ok axis 11: mutant '$1' is RED (exit $QRC)";;
+    case "$QRC $(headers)" in
+        "0 1"|compile-failed*) echo "  FAIL axis 11: mutant '$1' is not RED (exit $QRC)"; fail=1;;
+        *) echo "  ok axis 11: mutant '$1' is RED (exit $QRC, $(headers) [header] line(s))";;
     esac
 }
 qmut "no check at the pop" '/if \(w > 8\) \{ _fl_quar_check/ { print "        store64(head + 8, cls);"; next } { print }'
 qmut "the current fill" '/var fill = \(w >> 40\) & 0xFF;/ { print "    var fill = poison_fill();"; next } { print }'
-qmut "the mark read after the large test" '/_fl_freed_twice\(cls, ptr/ { held = $0; next } { print } /^        if \(\(cls >> 48\) == _FL_ST_KEPT\)/ { k = 1 } k && /^        }/ { print held; k = 0 }'
+qmut "the mark not read by fl_free" '/_fl_freed_twice\(cls, ptr/ { next } { print }'
+qmut "the mark read after the alignment test" '/_fl_freed_twice\(cls, ptr/ { held = $0; next } { print } /^        if \(\(cls >> 48\) == _FL_ST_KEPT\)/ { k = 1 } k && /^        }/ { print held; k = 0 }'
 qmut "the mark read after the ownership test" '/_fl_freed_twice\(load64\(blk \+ 8\), ptr, 0\)/ { next } { print }'
 
 # --- axis 6: the flag is positional-independent and not eaten as the path argument ---
