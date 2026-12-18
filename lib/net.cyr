@@ -2024,6 +2024,31 @@ fn net_dns_query_ipv4(host, ns, port): i64 {
 # sends' 2 s each stay the most it takes. 0: -1 with nothing sent; < 0 (or above 10^12): no bound
 # of its own, as net_dns_query_ipv4. CHANGELOG [6.7.22]
 fn net_dns_query_ipv4_ms(host, ns, port, ms): i64 {
+    return _net_dns_lookup(host, ns, 0, 0, port, ms);
+}
+
+# A datagram socket connected to the nameserver at `port`: the packed IPv4 `ns`, or, when `ns6` is
+# not 0, the IPv6 address in the 16 bytes there on the interface with index `scope` (0: no scope).
+# The fd, or -1.
+fn _net_dns_open(ns, ns6, scope, port): i64 {
+    if (ns6 == 0) {
+        var ft, fd = udp_socket();
+        if (is_err_result(ft) == 1) { return 0 - 1; }
+        var ct, cv = sock_connect(fd, ns, port);
+        if (is_err_result(ct) == 1) { sock_close(fd); return 0 - 1; }
+        return fd;
+    }
+    #ifndef CYRIUS_TARGET_AGNOS
+    var fd6 = sys_socket(AF_INET6, SOCK_DGRAM, 0);
+    if (fd6 < 0) { return 0 - 1; }
+    if (net_connect_nb6_scoped(fd6, ns6, port, scope, 2000) != _NET_CONN_NB_OK) { sock_close(fd6); return 0 - 1; }
+    return fd6;
+    #endif
+    return 0 - 1;
+}
+
+# net_dns_query_ipv4_ms against the nameserver _net_dns_open's arguments name.
+fn _net_dns_lookup(host, ns, ns6, scope, port, ms): i64 {
     var lim = ms;
     if (lim > _NET_WAIT_MS_MAX) { lim = 0 - 1; }
     if (lim == 0) { return 0 - 1; }
@@ -2032,10 +2057,8 @@ fn net_dns_query_ipv4_ms(host, ns, port, ms): i64 {
     if (id < 0) { return 0 - 1; }
     var qlen = _net_dns_build(&q, id, host);
     if (qlen < 0) { return 0 - 1; }
-    var ft, fd = udp_socket();
-    if (is_err_result(ft) == 1) { return 0 - 1; }
-    var ct, cv = sock_connect(fd, ns, port);
-    if (is_err_result(ct) == 1) { sock_close(fd); return 0 - 1; }
+    var fd = _net_dns_open(ns, ns6, scope, port);
+    if (fd < 0) { return 0 - 1; }
     var found = 0 - 1;
     if (sock_set_nonblocking(fd) >= 0) { found = _net_dns_exchange(fd, &q, qlen, lim); }
     sock_close(fd);
@@ -2046,7 +2069,8 @@ fn net_dns_query_ipv4_ms(host, ns, port, ms): i64 {
 # Resolve a host name or IPv4 literal to the packed network-byte-order address `sock_connect`
 # takes, or -1. In order: a dotted-quad literal; `localhost` and any `*.localhost` name, which
 # are always 127.0.0.1 (RFC 6761); the IPv4 entries of /etc/hosts; one DNS A query to the first
-# IPv4 `nameserver` in /etc/resolv.conf — 127.0.0.1 when it names none, as glibc does. agnos
+# IPv4 `nameserver` in /etc/resolv.conf, else to its first IPv6 one (6.7.22) — 127.0.0.1 when it
+# names none, as glibc does. agnos
 # has no BSD UDP socket, so there only the first three steps can succeed. On Windows the last
 # two steps are the system resolver instead (see _net_resolve_win).
 fn net_resolve_ipv4(host): i64 {
@@ -2077,18 +2101,28 @@ fn net_resolve_ipv4_ms(host, ms): i64 {
 #ifndef CYRIUS_TARGET_WIN
 # The steps after the literal and localhost, over the hosts(5) file `hosts` and the resolv.conf(5)
 # file `conf`, the nameserver at `port`. One clock: what the files took comes off the query's `ms`.
+# ⛔ An IPv6 nameserver is asked when no IPv4 one is listed: a resolv.conf that holds only IPv6 ones
+# (an IPv6-only network's, a container's) sent every lookup to 127.0.0.1, where nothing usually
+# answers. CHANGELOG [6.7.22]
 fn _net_resolve_files(host, hosts, conf, port, ms): i64 {
     var t0 = clock_now_ns();
     var h = net_hosts_ipv4(hosts, host);
     if (h != 0 - 1) { return h; }
     var ns = net_nameserver_ipv4(conf);
-    if (ns == 0 - 1) { ns = INADDR_LOOPBACK(); }
+    var ns6 = 0;
+    var b6[16];
+    var scope[8];
+    store64(&scope, 0);
+    if (ns == 0 - 1) {
+        if (net_nameserver_ipv6(conf, &b6, &scope) == 0) { ns6 = &b6; }
+        else { ns = INADDR_LOOPBACK(); }
+    }
     var left = ms;
     if (ms > 0) {
         left = ms - (clock_now_ns() - t0) / 1000000;
         if (left < 0) { left = 0; }
     }
-    return net_dns_query_ipv4_ms(host, ns, port, left);
+    return _net_dns_lookup(host, ns, ns6, load64(&scope), port, left);
 }
 #endif
 

@@ -800,6 +800,8 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - Changes what it computes: `net_dns_query_ipv4`, and `net_resolve_ipv4` over it on Linux and macOS, keeps listening for
   its 2 s after an empty datagram or a signal handler, where either ended that send's wait, and gives up after the two
   sends' 4 s when stray datagrams keep coming (each read waited 2 s of its own, so up to 30 s).
+- Changes what it computes: where resolv.conf lists IPv6 nameservers only, `net_resolve_ipv4` (Linux, macOS) asks the
+  first of them. It asked 127.0.0.1, so a name resolved only where something listened there.
 
 ### 6.7.21
 

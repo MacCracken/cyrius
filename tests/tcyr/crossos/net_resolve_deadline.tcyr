@@ -17,11 +17,12 @@
 #   Q7  no bound: a stray every 900 ms ends with the two sends (about 4 s), not 8 reads a send
 #   Q8  two signal handlers run while the answer is on its way: the answer (Linux, macOS)
 #   F   the steps by file (Linux, macOS): the hosts file answers at 0 ms; a silent nameserver
-#       from resolv.conf is bounded; its answer is taken
+#       from resolv.conf is bounded; its answer is taken; a resolv.conf with only an IPv6
+#       nameserver (::1 here) has that one asked — 127.0.0.1 was asked before 6.7.22
 #   R   net_resolve_ipv4_ms at 0 ms: a literal and localhost answer without a lookup
 #   W   Windows, the SYSTEM resolver: 0 ms is -1 at once; a name that takes it longer ends at
-#       100 ms; this computer's address is net_resolve_ipv4's; 120 cancelled
-#       lookups leave the process's handle count where it was
+#       100 ms; this computer's address is net_resolve_ipv4's; cancelled
+#       lookups keep no handle
 #
 # MEASURED BEFORE (the 6.7.21 lib): no _ms verb exists. net_dns_query_ipv4 with a silent
 # nameserver took 4,086 ms on x86_64 and 4,017 ms on cass; a single-label name took cass's
@@ -250,6 +251,34 @@ fn _rd_signal_rows(): i64 {
     return 0;
 }
 
+# A datagram socket on [::1], its port in _rd_port, its reads bounded by 5 s: the fd, or -1.
+fn _rd_bind6(): i64 {
+    var lo6[16];
+    memset(&lo6, 0, 16);
+    store8(&lo6 + 15, 1);
+    var fd = sys_socket(AF_INET6, SOCK_DGRAM, 0);
+    if (fd < 0) { return 0 - 1; }
+    var sa[28];
+    var sl[8];
+    store64(&sl, 28);
+    if (sys_bind(fd, _net_sa6_fill(&sa, &lo6, 0), 28) != 0) { sock_close(fd); return 0 - 1; }
+    if (sys_getsockname(fd, &sa, &sl) != 0) { sock_close(fd); return 0 - 1; }
+    _rd_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    sock_set_recv_timeout(fd, 5, 0);
+    return fd;
+}
+
+# The fake nameserver's thread on _rd_bind6's socket: one query, its answer.
+fn _rd_server6(arg): i64 {
+    var q[1024];
+    var sa[28];
+    var sl[8];
+    store64(&sl, 28);
+    var n = sys_recvfrom(_rd_fd, &q, 512, 0, &sa, &sl);
+    if (n >= 12) { sys_sendto(_rd_fd, &q, _rd_answer(&q, n), 0, &sa, 28); }
+    return 0;
+}
+
 # The resolver's steps over this file's own hosts and resolv.conf.
 fn _rd_file_rows(): i64 {
     test_group("6.7.22 — F: the hosts file, then the nameserver resolv.conf names");
@@ -273,6 +302,16 @@ fn _rd_file_rows(): i64 {
     assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 5000), _rd_ip(10, 1, 2, 3), "F its answer is taken");
     thread_join(th);
     sock_close(_rd_fd);
+    var c6 = "nameserver ::1\n";
+    assert_eq(file_write_all(conf, c6, strlen(c6)), strlen(c6), "F a resolv.conf with only an IPv6 nameserver");
+    _rd_fd = _rd_bind6();
+    if (_rd_fd < 0) { println("  skip: F — this host has no IPv6 loopback"); }
+    else {
+        th = thread_create(&_rd_server6, 0);
+        assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 5000), _rd_ip(10, 1, 2, 3), "F …and it is asked");
+        thread_join(th);
+        sock_close(_rd_fd);
+    }
     xunlink(hosts);
     xunlink(conf);
     return 0;
@@ -326,18 +365,25 @@ fn _rd_windows_rows(): i64 {
     _rd_say("  bounded / unbounded (ms): "); fmt_int(bounded); _rd_say(" / "); fmt_int(whole); println("");
     _rd_took(bounded, 90, 600, "W …at about 100 ms");
     if (whole < 600) { println("  skip: W — this host refuses such a name quickly, so the row above says less"); }
-    # The first lookups start the resolver's own threads, about 40 handles that stay: a full round
-    # first, then the count. Measured on cass over 420 more lookups: 0 to 12; with the event left
-    # open, one each.
-    var k = 0;
-    while (k < 60) { net_resolve_ipv4_ms("cyrprobe-warm.invalid", 0); k = k + 1; }
+    # Windows keeps handles of its own for the resolver's threads: a one-off rise of 16 to 168
+    # (measured on cass), then none over 600 more lookups. An event left open is one more for EVERY
+    # lookup, so the smallest rise of five rounds tells the two apart.
+    var least = 1000000;
     var before = _rd_handles();
-    k = 0;
-    while (k < 120) { net_resolve_ipv4_ms("cyrprobe-leak.invalid", 0); k = k + 1; }
-    var grew = _rd_handles() - before;
     assert(before > 0, "W the process's handles can be counted");
-    _rd_say("  handles over 120 cancelled lookups: "); fmt_int(grew); println("");
-    assert(grew < 60, "W 120 cancelled lookups keep no handle (an event each would be 120)");
+    _rd_say("  handles after each 60 cancelled lookups: "); fmt_int(before);
+    var round = 0;
+    while (round < 5) {
+        var k = 0;
+        while (k < 60) { net_resolve_ipv4_ms("cyrprobe-leak.invalid", 0); k = k + 1; }
+        var now = _rd_handles();
+        _rd_say(" "); fmt_int(now);
+        if (now - before < least) { least = now - before; }
+        before = now;
+        round = round + 1;
+    }
+    println("");
+    assert(least < 30, "W a cancelled lookup keeps no handle (an event each would be 60 a round)");
     return 0;
 }
 #endif

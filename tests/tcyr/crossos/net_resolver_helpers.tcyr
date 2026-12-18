@@ -482,6 +482,29 @@ fn _rh_wire_rows(): i64 {
     assert_eq(is_err_result(qt), 0, "…arrives");
     assert_eq(qn, 3, "…whole");
     sock_close(tx);
+    # The resolver itself: resolv.conf names this address with its zone, and no IPv4 nameserver.
+    var conf[128];
+    memset(&conf, 0, 128);
+    var w = _rh_add(&conf, 0, "nameserver ");
+    var k = 0;
+    while (k < 16) {
+        var hex = "0123456789abcdef";
+        store8(&conf + w, load8(hex + (load8(&ll + k) >> 4)));
+        store8(&conf + w + 1, load8(hex + (load8(&ll + k) & 15)));
+        w = w + 2;
+        if (k % 2 == 1 && k < 15) { store8(&conf + w, 58); w = w + 1; }
+        k = k + 1;
+    }
+    store8(&conf + w, 37);                                  # '%', then the index in decimal
+    fmt_int_buf(ix, &conf + w + 1);
+    var path = _rh_conf(&conf);
+    assert_eq(_net_resolve_files("a.example", "cy6722-no-hosts-file", path, _rh_port, 300), 0 - 1,
+      "net_resolve_ipv4's steps, a link-local nameserver that stays silent: -1");
+    xunlink(path);
+    var query[512];
+    var dt, dn = sock_recv(ufd, &query, 512);
+    assert_eq(is_err_result(dt), 0, "…and that nameserver got the query");
+    assert_eq(dn, 27, "…for a.example, whole");
     sock_close(ufd);
     var lfd = _rh_bind6(SOCK_STREAM, &ll, ix);
     assert(lfd >= 0, "a listener on the same address");
