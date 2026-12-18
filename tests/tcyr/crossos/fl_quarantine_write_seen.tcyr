@@ -10,7 +10,7 @@
 # byte position that can be written, in every class; fl_calloc's and realloc_via's pops; what must
 # stay silent — a clean cycle, a block freed with poison off, a fill byte changed in between, mode
 # off at the pop; a smashed class word, also one left as 0 or negative, and any one byte of it; a
-# block freed twice, plain or poisoned, the first block of an arena chunk included (its header is
+# plain block whose byte below the pointer was smashed, at the start of a chunk; a block freed twice, plain or poisoned, the first block of an arena chunk included (its header is
 # page-aligned, so a marked word read as a large block's total would unmap the chunk) and under a
 # fill whose low digit is 3 (the fill then decodes as an fl block's meta word). The exit-86 half is
 # tests/gates/memory/poison_mode_observable.sh, with the mutants.
@@ -236,6 +236,26 @@ fn first_of_chunk(): i64 {
     return 0;
 }
 
+# The byte below a plain block's pointer smashed while it is live, at the start of a chunk: fl_free
+# took the block for a poisoned one and read 64 bytes below the pointer, off the mapping (a SIGSEGV
+# when nothing is mapped there).
+fn rows_smashed_below_first(): i64 {
+    test_group("the first block of a chunk with the byte below its pointer smashed");
+    fl_poison_disable();
+    var first = first_of_chunk();
+    assert(first != 0, "a block at the start of an arena chunk");
+    store8(first - 1, 7);
+    assert_eq(fl_free(first), 0, "fl_free answers 0");
+    assert_eq(seen(), 1, "...with one report, plain mode");
+    fl_poison_enable();
+    assert_eq(fl_free(first), 0, "the same in poison mode");
+    assert_eq(seen(), 1, "...one report");
+    store8(first - 1, 0);                          # the header whole again
+    assert_eq(fl_free(first), 0, "and the block, its header put back, frees");
+    assert_eq(seen(), 0, "...cleanly");
+    return 0;
+}
+
 fn rows_double_free(): i64 {
     test_group("a block freed twice is a double free, not a large block or a smashed header");
     fl_poison_disable();
@@ -294,6 +314,7 @@ fn run(): i64 {
     rows_other_pops();
     rows_silent();
     rows_header();
+    rows_smashed_below_first();
     rows_double_free();
     # The reports above are this file's own: leave nothing for assert_summary's poison sweep.
     poison_reset();

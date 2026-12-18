@@ -616,6 +616,15 @@ fn _fl_quar_check(blk, w, cls): i64 {
 # _poison_fl_owns, which takes a marked word for a large block's total and would then follow links
 # that are fill.
 fn _fl_free_poisoned(ptr): i64 {
+    # A poisoned block's pointer is blk + 72, always 8 past a multiple of 16; a plain one's is
+    # blk + 16, a multiple of 16. One that is not the first kind is a plain block whose byte below
+    # the pointer was smashed (or no block): say so before reading at ptr - 64, which for the first
+    # block of an arena chunk is off the mapping and faulted. CHANGELOG [6.7.22]
+    if ((ptr & 15) != 8) {
+        _fl_poison_viol = _fl_poison_viol + 1;
+        _poison_report(3, 4, ptr, 0, 8);
+        return 0;
+    }
     var blk = ptr - _FL_PHDR - _POISON_RZ;
     if (_fl_freed_twice(load64(blk + 8), ptr, 0) == 1) { return 0; }
     _poison_lock_acquire();

@@ -178,7 +178,7 @@ else echo "  FAIL axis 10: the filed repro exited $a (want 0), and $b (want 86) 
 #   silent); the mark's check byte not compared (a changed byte of it is then silent). The names are
 #   checked too: the file smashes $HDRS headers, so its run prints exactly that many [header] lines.
 ROWS="$ROOT/tests/tcyr/crossos/fl_quarantine_write_seen.tcyr"
-HDRS=33
+HDRS=35
 headers() { grep -c '\[header\]' "$D/q.out" || true; }
 qrun "$ROWS" "$ROOT"
 [ "$QRC" = 0 ] && [ "$(headers)" = "$HDRS" ] || { echo "  FAIL axis 11: $ROWS exited $QRC with $(headers) [header] line(s) on the shipped lib (want 0 and $HDRS)"; fail=1; }
@@ -201,6 +201,28 @@ qmut "the current fill" '/var fill = \(w >> 40\) & 0xFF;/ { print "    var fill 
 qmut "the mark not read by fl_free" '/_fl_freed_twice\(cls, ptr/ { next } { print }'
 qmut "the mark read after the alignment test" '/_fl_freed_twice\(cls, ptr/ { held = $0; next } { print } /^        if \(\(cls >> 48\) == _FL_ST_KEPT\)/ { k = 1 } k && /^        }/ { print held; k = 0 }'
 qmut "the mark read after the ownership test" '/_fl_freed_twice\(load64\(blk \+ 8\), ptr, 0\)/ { next } { print }'
+
+# --- axis 12 (6.7.22): a plain block at the start of its chunk, the byte below its pointer smashed ---
+# fl_free took it for a poisoned block and read 64 bytes below the pointer. The probe's is the first
+# mapping of a fresh process, so nothing is mapped there: a SIGSEGV instead of the report. The row
+# file holds the same shape, with another chunk below it. Mutant: the alignment test removed.
+cat > "$D/first.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+poison_trap_set(0);
+fl_poison_disable();
+var p = fl_alloc(4096);
+if (((p - 16) & 4095) != 0) { syscall(60, 99); }
+store8(p - 1, 7);
+if (fl_free(p) != 0) { syscall(60, 98); }
+syscall(60, fl_poison_violations());
+EOF
+qrun "$D/first.cyr" "$ROOT"; a=$QRC; h=$(headers)
+awk '/if \(\(ptr & 15\) != 8\)/ { sub(/\(ptr & 15\) != 8/, "ptr == 0") } { print }' "$ROOT/lib/freelist.cyr" > "$D/m/lib/freelist.cyr"
+cmp -s "$ROOT/lib/freelist.cyr" "$D/m/lib/freelist.cyr" && { echo "  FAIL axis 12: the mutant changed nothing — it no longer matches lib/freelist.cyr"; fail=1; }
+qrun "$D/first.cyr" "$D/m"; b=$QRC
+if [ "$a" = 1 ] && [ "$h" = 1 ] && [ "$b" = 139 ]; then echo "  ok axis 12: a smashed byte below the first block of a chunk is one [header] report (its mutant: exit 139)"
+else echo "  FAIL axis 12: the smashed first block exited $a with $h [header] line(s) (want 1 and 1), its mutant $b (want 139)"; fail=1; fi
 
 # --- axis 6: the flag is positional-independent and not eaten as the path argument ---
 "$CLI" fuzz --poison "$D/mode.fcyr" > "$D/out.txt" 2>&1 || true
