@@ -493,7 +493,8 @@ HANDLE that is not a socket still goes through `ReadFile` / `WriteFile`.
 
 **SIGPIPE, native (6.6.14, CYRIUS-2026-0021):** a record write — `tls_write`, a handshake flight, the
 close_notify `tls_close` sends, a fatal alert — to a peer that has reset the connection fails with
-`TLS_ERR_IO`; it never raises SIGPIPE, so it cannot kill a process that has not ignored the signal.
+`TLS_ERR_IO` (`tls_write`: `TLS_ERR_ALERT` when the peer's alert was already queued, 6.7.22); it
+never raises SIGPIPE, so it cannot kill a process that has not ignored the signal.
 Linux sends with `MSG_NOSIGNAL`; macOS sets `SO_NOSIGPIPE` on the socket before the connection's
 first write (a socket that refuses it — xnu does once the connection is reset — fails the write
 with `TLS_ERR_IO` instead of writing); Windows and agnos raise no such signal. The process-wide
