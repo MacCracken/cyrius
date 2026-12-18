@@ -15,7 +15,8 @@
 #
 # 6.7.9 (issues/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md) closed what 6.7.6 left:
 # the agnos env blob's 1024 (now `_SPAWN_ENV_MAX`, with the public `SPAWN_ENV_MAX` twin), regex's
-# two split tables and their guards (`_RE_MAX_SPLITS`), two top-level arrays declared 8x their
+# two split tables and their guards (`_RE_MAX_SPLITS`; since 6.7.22 the tables are gone and the bound
+# sizes nothing), two top-level arrays declared 8x their
 # size (a bare top-level `var x[N]` is N SLOTS: `_fl_heads[72]` was 576 B for 9 heads,
 # `_dynlib_registry[256]` 2,048 B for 256 B), the async kill-task ctx words hard-coded after the
 # 40-byte kill state (now named from `_PROC_KILL_STATE`), and — axis 6 — the 6.7.6 split's own
@@ -88,6 +89,8 @@
 #   unicode/normalize.cyr `var seg: i64[32];`                                                  -> axis 1
 #   unicode/normalize.cyr the cap back to `store64(&st + _UC_ST_CAP, 32);`                      -> axis 1
 #   unicode/normalize.cyr `var _UC_SEG_CPS = 32;`                                               -> axis 2
+#   unicode/normalize.cyr `var _UC_ST_SIZE = 72;`                                               -> axis 2
+#   regex.cyr `var _RE_FRAMES = 32;` (regex_compile_a's stack of open groups)                   -> axis 2
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -183,11 +186,12 @@ need lib/unicode/normalize.cyr 1 'var st\[_UC_ST_SIZE\];' "the walk's state"
 echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
-           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" \
+           "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_FRAMES" "lib/freelist.cyr:_FL_NCLASSES" \
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
-           "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
+           "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_ST_SIZE" \
+           "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi
