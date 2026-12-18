@@ -3082,10 +3082,13 @@ random::random_bytes/2
 regex::find_all/2
 regex::glob_match/2
 regex::regex_compile/1
+regex::regex_compile_a/3
 regex::regex_group_end/2
 regex::regex_group_start/2
 regex::regex_match/2
+regex::regex_match_a/5
 regex::regex_search/2
+regex::regex_search_a/6
 regex::regex_search_at/4
 regex::str_glob/2
 regex::str_replace/3

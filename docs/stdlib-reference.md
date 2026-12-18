@@ -861,13 +861,18 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 | `regex_search_at` | `regex_search_at(nfa, s, len, from) → start/-1` | As `regex_search`, starting at `from` |
 | `regex_group_start` | `regex_group_start(nfa, n) → off/-1` | Capture-group `n` start (group 0 = whole match; `n` 0–9) |
 | `regex_group_end` | `regex_group_end(nfa, n) → off/-1` | Capture-group `n` end |
+| `regex_compile_a` | `regex_compile_a(a, pat, flags) → prog/0` | As `regex_compile`, from Allocator `a`; `flags` is 0, and an unknown one is refused (6.7.22) |
+| `regex_search_a` | `regex_search_a(a, prog, s, len, from, caps) → start/-1/-2` | First match in `s[0 .. len)` at or after `from`; `caps` is 0 or the caller's `i64[20]` (group `n` starts at `caps + n * 16` and ends at `+ 8`), written on a match. -2: `a` refused the scratch memory, which is one block and given back (6.7.22) |
+| `regex_match_a` | `regex_match_a(a, prog, s, len, caps) → 1/0/-2` | The same, anchored at offset 0 (6.7.22) |
 
 A search is one pass over the text, so its time is the text's length times the pattern's size, and
 a match takes no memory (6.7.22; through 6.7.21 a search restarted at every offset, 4 KB of `a`
 searched for `a*b` took 10.6 s, and each start kept 320 bytes of heap). The program
 `regex_compile` returns is one heap block sized by the pattern, with the buffers its matches work
 in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it like any other
-allocation. Two threads may compile at once, and match at once with a program each. A pattern
+allocation. Two threads may compile at once, and match at once with a program each. To share one
+program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
+answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
 
 ---

@@ -4,7 +4,8 @@
 # for programs that use its names through this file (6.7.19); nothing here needs it since 6.7.22.
 #
 # Glob helpers (top): glob_match, str_glob, find_all, str_replace, str_replace_all.
-# Full regex engine (below): regex_compile, regex_match, regex_search, regex_group_*.
+# Full regex engine (below): regex_compile, regex_match, regex_search, regex_group_*; and over a
+# shared program with a caller's Allocator regex_compile_a, regex_search_a, regex_match_a.
 
 # 6.6.9: str_replace / find_all / the regex groups call string, alloc, str and vec helpers; a
 # bare include left ten of them undefined. CHANGELOG [6.6.9]
@@ -708,13 +709,34 @@ fn _re_pass(st: *_ReC, base, class_base): i64 {
     return 1;
 }
 
-# Compile a null-terminated regex pattern. Returns an opaque program (one heap block, sized by the
-# pattern), or 0 on a syntax error or when the block is refused.
+# The program for st's pattern, from Allocator a: one pass to size it, one to write it. 0 when
+# refused.
+fn _re_build(a, st: *_ReC): i64 {
+    if (_re_pass(st, 0, 0) == 0) { return 0; }
+    var slots = 2 * (st.cap_n + 1);
+    var classes = _RP_HDR + st.peak * 16;
+    var scratch = classes + st.classes * 32;
+    var prog = alloc_via(a, scratch + _re_scratch_size(st.n, slots));
+    if (prog == 0) { return 0; }
+    if (_re_pass(st, prog + _RP_HDR, prog + classes) == 0) { return 0; }
+    store64(prog + _RP_COUNT, st.n);
+    store64(prog + _RP_SLOTS, slots);
+    store64(prog + _RP_CLASSES, classes);
+    store64(prog + _RP_SCRATCH, scratch);
+    memset(prog + _RP_SAVES, 255, REGEX_MAX_SAVES * 8);    # every group -1
+    return prog;
+}
+
+# Compile a null-terminated pattern from Allocator a. `flags` is 0 (any other bit is refused).
+# Returns an opaque program, one block of a's sized by the pattern (free_via(a, prog) gives it
+# back), or 0 on a syntax error or a refused allocation.
 #
-# The block holds the buffers regex_match and regex_search work in, so a match takes no memory and
-# keeps nothing between programs: they were one 1.4 MB memo for the process, which two threads
-# matching at once corrupted, whatever their programs. (The same filing.) CHANGELOG [6.7.22]
-public fn regex_compile(pat): i64 {
+# regex_search_a and regex_match_a only read a program, so threads may share one. regex_match,
+# regex_search and regex_search_at take it too, but work in buffers inside it and keep the last
+# match's groups there: one thread at a time.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+public fn regex_compile_a(a, pat, flags): i64 {
+    if (flags != 0) { return 0; }
     var n = strlen(pat);
     var st: _ReC;
     st.pat = pat;
@@ -724,27 +746,24 @@ public fn regex_compile(pat): i64 {
     st.frames = &fr;
     var depth = _re_frames_for(pat, n);
     if (depth > _RE_FRAMES) {
-        st.frames = alloc(depth * sizeof(_ReG));
-        if (st.frames == 0) { return 0; }
+        var deep = alloc_via(a, depth * sizeof(_ReG));
+        if (deep == 0) { return 0; }
+        st.frames = deep;
+        var prog = _re_build(a, &st);
+        free_via(a, deep);
+        return prog;
     }
-    return _re_build(&st);
+    return _re_build(a, &st);
 }
 
-# The program for st's pattern: one pass to size it, one to write it. 0 when refused.
-fn _re_build(st: *_ReC): i64 {
-    if (_re_pass(st, 0, 0) == 0) { return 0; }
-    var slots = 2 * (st.cap_n + 1);
-    var classes = _RP_HDR + st.peak * 16;
-    var scratch = classes + st.classes * 32;
-    var prog = alloc(scratch + _re_scratch_size(st.n, slots));
-    if (prog == 0) { return 0; }
-    if (_re_pass(st, prog + _RP_HDR, prog + classes) == 0) { return 0; }
-    store64(prog + _RP_COUNT, st.n);
-    store64(prog + _RP_SLOTS, slots);
-    store64(prog + _RP_CLASSES, classes);
-    store64(prog + _RP_SCRATCH, scratch);
-    memset(prog + _RP_SAVES, 255, REGEX_MAX_SAVES * 8);    # every group -1
-    return prog;
+# Compile a null-terminated regex pattern. Returns an opaque program (one heap block, sized by the
+# pattern), or 0 on a syntax error or when the block is refused.
+#
+# The block holds the buffers regex_match and regex_search work in, so a match takes no memory and
+# keeps nothing between programs: they were one 1.4 MB memo for the process, which two threads
+# matching at once corrupted, whatever their programs. (The same filing.) CHANGELOG [6.7.22]
+public fn regex_compile(pat): i64 {
+    return regex_compile_a(default_alloc(), pat, 0);
 }
 
 # === Pike's NFA matcher ===============================================
@@ -962,4 +981,44 @@ public fn regex_group_end(nfa, n): i64 {
     if (nfa == 0)        { return 0 - 1; }
     if (n < 0 || n > 9)  { return 0 - 1; }
     return load64(nfa + _RP_SAVES + n * 16 + 8);
+}
+
+# A run over a shared program in scratch from Allocator a: 1 with the saves in `best`, 0 no match,
+# -2 when the scratch is refused.
+fn _re_run_a(a, prog, s, len, from, anchored, best): i64 {
+    var scratch = alloc_via(a, _re_scratch_size(load64(prog + _RP_COUNT), load64(prog + _RP_SLOTS)));
+    if (scratch == 0) { return 0 - 2; }
+    var r = _re_run(prog, scratch, s, len, from, anchored, best);
+    free_via(a, scratch);
+    return r;
+}
+
+# regex_search_a — the first match of `prog` in s[0 .. len) at or after offset `from` (below 0: at
+# 0). Returns its start offset, -1 for no match, or -2 when Allocator a refuses the scratch memory.
+#
+# `caps` is 0, or the caller's i64[20] for the ten groups: group n starts at caps + n * 16 and ends
+# at caps + n * 16 + 8, -1 when unset; written on a match only. The program is only read, so
+# threads may search with one at once, each with its own caps. The scratch is one block, given back
+# with free_via before the return (a bump heap or an arena keeps it until its reset).
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+public fn regex_search_a(a, prog, s, len, from, caps): i64 {
+    if (prog == 0) { return 0 - 1; }
+    if (from < 0) { from = 0; }
+    if (from > len) { return 0 - 1; }
+    var best: i64[REGEX_MAX_SAVES];
+    var r = _re_run_a(a, prog, s, len, from, 0, &best);
+    if (r < 0) { return r; }
+    if (r == 0) { return 0 - 1; }
+    if (caps != 0) { memcpy(caps, &best, REGEX_MAX_SAVES * 8); }
+    return load64(&best);
+}
+
+# regex_match_a — does `prog` match s[0 .. len) from offset 0? 1 (with the groups in `caps`, as
+# regex_search_a), 0, or -2 when Allocator a refuses the scratch memory. CHANGELOG [6.7.22]
+public fn regex_match_a(a, prog, s, len, caps): i64 {
+    if (prog == 0) { return 0; }
+    var best: i64[REGEX_MAX_SAVES];
+    var r = _re_run_a(a, prog, s, len, 0, 1, &best);
+    if (r == 1 && caps != 0) { memcpy(caps, &best, REGEX_MAX_SAVES * 8); }
+    return r;
 }

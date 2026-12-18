@@ -8,6 +8,12 @@
 #   T1  two threads at once, each compiling its own two patterns over and over and searching with
 #       the program it got: every compile succeeds, every offset and group is right
 #       (6.7.21: hundreds of wrong answers, or a fault)
+#   T2  two threads searching with ONE program at once through regex_search_a and regex_match_a, each
+#       with its own groups: every answer is right, and no byte of the program changed
+#   A   the three _a calls on one thread: the groups in caps (untouched without a match, and 0 for
+#       none asked), -1 / 0 for no match, a length that ends before a NUL, `from`, an unknown flag
+#       refused, the scratch and the program given back to a freeing Allocator, and the plain calls
+#       answering on a program regex_compile_a made
 # cx has no threads: there each worker runs to its end in turn.
 # CHANGELOG [6.7.22]
 include "lib/assert.cyr"
@@ -16,6 +22,7 @@ include "lib/string.cyr"
 #ifndef CYRIUS_TARGET_CX
 include "lib/thread.cyr"
 #endif
+include "lib/freelist.cyr"
 include "lib/regex.cyr"
 
 # Each worker's wrong answers, and the rounds it finished.
@@ -77,6 +84,46 @@ fn _sp_compiler(id): i64 {
     return 0;
 }
 
+# The shared program, and the allocator its users take their scratch from.
+var _sp_prog = 0;
+var _sp_al = 0;
+
+# 1 when the shared program finds in s its match at `at`, with group 2 the bytes from g2 to e2.
+fn _sp_shared(s, at, g2, e2): i64 {
+    var caps: i64[20];
+    if (regex_search_a(_sp_al, _sp_prog, s, strlen(s), 0, &caps) != at) { return 0; }
+    if (load64(&caps + 32) != g2 || load64(&caps + 40) != e2) { return 0; }
+    if (regex_match_a(_sp_al, _sp_prog, s + at, strlen(s) - at, &caps) != 1) { return 0; }
+    return load64(&caps + 32) == g2 - at;
+}
+
+fn _sp_searcher(id): i64 {
+    var i = 0;
+    while (i < _SP_ROUNDS) {
+        if (id == 0) { _sp_count(0, 1 - _sp_shared("-- key=42;", 3, 7, 9)); }
+        else { _sp_count(1, 1 - _sp_shared("a long name=7 here", 7, 12, 13)); }
+        i = i + 1;
+    }
+    store64(&_sp_done + id * 8, i);
+    return 0;
+}
+
+# An Allocator that counts its blocks still out (the heap's own, one thread).
+var _sp_out = 0;
+var _sp_taken = 0;
+fn _sp_ct_alloc(state, size): i64 { _sp_out = _sp_out + 1; _sp_taken = _sp_taken + 1; return alloc(size); }
+fn _sp_ct_free(state, p): i64 { _sp_out = _sp_out - 1; return 0; }
+fn _sp_ct_realloc(state, p, o, n): i64 { return 0; }
+fn _sp_ct_reset(state): i64 { return 0; }
+
+# A hash of n bytes at p.
+fn _sp_hash(p, n): i64 {
+    var h = 5381;
+    var i = 0;
+    while (i < n) { h = (h * 33 + load8(p + i)) & 0xFFFFFFFFFFFF; i = i + 1; }
+    return h;
+}
+
 alloc_init();
 
 test_group("T1: two threads compile and search at once");
@@ -84,5 +131,50 @@ assert_eq(_sp_pair(&_sp_compiler), 1, "T1: both threads ran");
 assert_eq(load64(&_sp_done) + load64(&_sp_done + 8), 2 * _SP_ROUNDS, "T1: every round");
 assert_eq(load64(&_sp_bad), 0, "T1: the first thread's wrong answers");
 assert_eq(load64(&_sp_bad + 8), 0, "T1: the second thread's wrong answers");
+
+test_group("T2: two threads search with one program");
+var par = arena_allocator(65536);
+_sp_prog = regex_compile_a(par, "(\\w+)=(\\d+)", 0);
+assert_neq(_sp_prog, 0, "T2: the program, from an arena");
+_sp_al = default_alloc();
+#ifndef CYRIUS_TARGET_CX
+_sp_al = fl_allocator();    # it maps its memory, which cx cannot
+#endif
+var pbytes = arena_used(allocator_state(par));
+var phash = _sp_hash(_sp_prog, pbytes);
+assert_eq(_sp_pair(&_sp_searcher), 1, "T2: both threads ran");
+assert_eq(load64(&_sp_done) + load64(&_sp_done + 8), 2 * _SP_ROUNDS, "T2: every round");
+assert_eq(load64(&_sp_bad), 0, "T2: the first thread's wrong answers");
+assert_eq(load64(&_sp_bad + 8), 0, "T2: the second thread's wrong answers");
+assert_eq(_sp_hash(_sp_prog, pbytes), phash, "T2: no byte of the program changed");
+
+test_group("A: the _a calls");
+var cp: i64[20];
+memset(&cp, 7, 160);
+assert_eq(regex_search_a(_sp_al, _sp_prog, "x = 1", 5, 0, &cp), 0 - 1, "A: no match is -1");
+assert_eq(regex_match_a(_sp_al, _sp_prog, "=1", 2, &cp), 0, "A: no match at the start is 0");
+assert_eq(load64(&cp), 0x0707070707070707, "A: caps is untouched without a match");
+assert_eq(regex_search_a(_sp_al, _sp_prog, "..ab=12", 6, 0, &cp), 2, "A: the search ends at len");
+assert_eq(load64(&cp + 8), 6, "A: group 0 ends there, inside the number");
+assert_eq(load64(&cp + 24), 4, "A: group 1's end");
+assert_eq(load64(&cp + 48), 0 - 1, "A: a group the pattern has not is -1");
+assert_eq(regex_search_a(_sp_al, _sp_prog, "a=1 b=2", 7, 1, 0), 4, "A: from 1, no groups asked");
+assert_eq(regex_search_a(_sp_al, _sp_prog, "a=1", 3, 0 - 5, 0), 0, "A: from below 0 is from 0");
+assert_eq(regex_search_a(_sp_al, _sp_prog, "a=1", 3, 4, 0), 0 - 1, "A: from past the end is -1");
+assert_eq(regex_search_a(_sp_al, 0, "a=1", 3, 0, 0), 0 - 1, "A: no program: -1");
+assert_eq(regex_match_a(_sp_al, 0, "a=1", 3, 0), 0, "A: no program: 0");
+assert_eq(regex_compile_a(_sp_al, "a", 0x100), 0, "A: an unknown flag is refused");
+assert_eq(regex_compile_a(_sp_al, "(a", 0), 0, "A: a syntax error is 0");
+var ct = allocator_new(&_sp_ct_alloc, &_sp_ct_realloc, &_sp_ct_free, &_sp_ct_reset, 0);
+var fp = regex_compile_a(ct, "(a|b)+c", 0);
+assert_eq(_sp_taken, 1, "A: a program is one block");
+assert_eq(regex_search_a(ct, fp, "xabac", 5, 0, 0), 1, "A: a program from a counting Allocator");
+assert_eq(_sp_taken, 2, "A: a search takes one block");
+assert_eq(_sp_out, 1, "A: and gives it back");
+assert_eq(regex_match_a(ct, fp, "xabac", 5, 0), 0, "A: a match that fails");
+assert_eq(_sp_out, 1, "A: gives its block back too");
+assert_eq(regex_search(fp, "abxbac"), 3, "A: regex_search takes the program too");
+assert_eq(regex_group_start(fp, 1), 4, "A: and keeps its groups in it");
+assert_eq(_sp_taken, 3, "A: in the program's own buffers");
 
 var r = assert_summary();

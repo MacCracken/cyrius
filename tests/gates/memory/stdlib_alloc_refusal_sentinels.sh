@@ -255,6 +255,20 @@ fn main(): i64 {
     # search ran once from every start offset (bote's filing). They are on the stack.
     _fi_arm(1); _served("regex_match allocates nothing", 1, regex_match(re, "aab") == 1);
     _fi_arm(1); _served("regex_search allocates nothing", 1, regex_search(re, "xxaab") == 2);
+    # The caller's-Allocator calls (6.7.22): a compile takes the program, and first a block for the
+    # open groups of a pattern with more than 30 `(`; a search or match takes its scratch, -2 refused.
+    var rda = default_alloc();
+    var rcaps: i64[20];
+    _fi_arm(1); _refused("regex_compile_a", 1, regex_compile_a(rda, "a+b", 0), 0);
+    _fi_arm(2); _served("regex_compile_a", 2, regex_compile_a(rda, "a+b", 0) != 0);
+    var rdeep = "(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a)))))))))))))))))))))))))))))))";
+    _fi_arm(1); _refused("regex_compile_a deep groups", 1, regex_compile_a(rda, rdeep, 0), 0);
+    _fi_arm(2); _refused("regex_compile_a deep program", 2, regex_compile_a(rda, rdeep, 0), 0);
+    _fi_arm(3); _served("regex_compile_a deep", 3, regex_compile_a(rda, rdeep, 0) != 0);
+    _fi_arm(1); _refused("regex_search_a", 1, regex_search_a(rda, re, "xxaab", 5, 0, &rcaps), 0 - 2);
+    _fi_arm(2); _served("regex_search_a", 2, regex_search_a(rda, re, "xxaab", 5, 0, &rcaps) == 2);
+    _fi_arm(1); _refused("regex_match_a", 1, regex_match_a(rda, re, "aab", 3, &rcaps), 0 - 2);
+    _fi_arm(2); _served("regex_match_a", 2, regex_match_a(rda, re, "aab", 3, &rcaps) == 1);
 
     # sha1 allocates NOTHING (6.7.19): its padded copy and its schedule were heap buffers no
     # call freed; both are stack buffers now, so an armed first alloc must never be reached —
