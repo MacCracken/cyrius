@@ -636,7 +636,8 @@ enum SysNrAgnosTimer {
 enum SysNrAgnosNet {
     SYS_GETRANDOM = 45;    # getrandom(buf, len, flags) → bytes / 0 (len<=0) / -1 (bad range)
     SYS_TIME_UNIX = 46;    # time_unix() → unix seconds UTC / 0 if RTC unreadable
-    SYS_SOCK_CONNECT = 47; # sock_connect(dst_ip, dst_port, src_port) → conn_id 0..7 / -1; BLOCKS ~8s
+    SYS_SOCK_CONNECT = 47; # sock_connect(dst_ip, dst_port, src_port[, ms=a4 under SC_TIMED]) → conn_id
+    #   0..7 / -1; BLOCKS ~8s, or at most `ms` (agnos 1.57.18) — see sys_sock_connect_dl
     SYS_SOCK_SEND = 48;    # sock_send(conn_id, buf, len) → len / committed count (maybe 0) after ~8 s
     #   with no ACK progress (1.57.7) / -1 (nothing committed, conn gone, or not the caller's); BLOCKS
     SYS_SOCK_RECV = 49;    # sock_recv(conn_id, buf, maxlen) → bytes / 0=WOULD_BLOCK / -1=EOF (inverted from Linux)
@@ -1033,17 +1034,26 @@ fn sys_fcntl(fd, cmd, arg): i64 { return 0 - 38; }
 fn fd_set_nonblocking(fd): i64 { return 0 - 38; }
 # Restore saved fd status flags. agnos has no fd status flags.
 fn fd_restore_flags(fd, saved): i64 { return 0 - 38; }
-# Wait for an fd to be ready. Declines (-38): agnos has no poll, and its socket reads are
-# already deadline-bounded inside the peer (_agnos_sock_recv_block / _agnos_sock_send_dl take
-# the wait in µs). CHANGELOG [6.6.13]
-fn fd_wait_ready(fd, want_write, timeout_ms): i64 { return 0 - 38; }
+# Wait until `fd` is readable (`want_write` == 0) or writable, at most `timeout_ms` (0 one look, < 0 no
+# limit), taking nothing from it: every peer's contract, on epoll_wait#21 (agnos 1.57.18). 1 ready (an
+# error or a hang-up included: the next call reports it), 0 the time passed, -4 a signal came first,
+# -9 an fd agnos cannot watch — it watches sockets, channel ends, signalfds and timerfds; a pipe, a
+# file and the console it does not, and their reads block — or -12, no epoll instance. ⛔ On an older
+# kernel -38, never -9: "no wait here" is what makes a caller bound the next call by the socket's own
+# timeout instead (lib/http.cyr). CHANGELOG [6.7.22]
+fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
+    var m = _agnos_fd_wait(fd, want_write, timeout_ms);
+    if (m > 0) { return 1; }
+    return m;
+}
 # ── 6.7.9: agnos peers for three linux_common wrappers this peer lacked, so portable source
 # naming them failed to COMPILE here ("reachable undefined function") and yukti `#ifdef`'d
 # every call. ⛔ Same rule as the blocks above — no Linux `SYS_*` constant is minted: Linux 16
 # (ioctl) is agnos `kill` (SYS_KILL above), and 262 (newfstatat) / 271 (ppoll) are no agnos
 # call, so they would fall through the dispatch chain. Each declines with -38/-ENOSYS.
 # CHANGELOG [6.7.9]
-# Wait on an array of pollfd entries. agnos has no poll (fd_wait_ready's reason above).
+# Wait on an array of pollfd entries. agnos has no poll(2): wait on one fd with fd_wait_ready, on
+# several with sys_epoll_set / sys_epoll_wait.
 fn sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize): i64 { return 0 - 38; }
 # Device control. agnos has no ioctl; its devices are reached through their own calls
 # (blk_open / blk_read, the gpu band).
@@ -1454,7 +1464,7 @@ fn sys_reboot(magic1, magic2, cmd, arg): i64 {
 fn sys_power_source(): i64 { return syscall(SYS_POWER_SOURCE); }
 
 # 1 iff this kernel has what agnos 1.57.18 added (chdir#112, getcwd#113, fsync#115, an epoll watch on
-# a channel — and the timed epoll_wait#21 of 1.57.17), else 0. Asked of
+# a channel, sock_connect#47's deadline — and the timed epoll_wait#21 of 1.57.17), else 0. Asked of
 # #114 ONCE per process, and only when a wrapper needs it: #114 reads no argument and writes
 # nothing, and its filing (2026-11-08) says its word is never negative and that a kernel before
 # 1.57.18 answers -1, its answer to an unknown number — so the sign is the version, where #112,
@@ -2322,6 +2332,9 @@ fn sys_nanosleep(req, rem): i64 {
     return syscall(SYS_SLEEP_MS, ms);
 }
 
+# #47's src_port bit 32: a4 is the connect's deadline in ms (agnos 1.57.18). CHANGELOG [6.7.22]
+var SC_TIMED = 0x100000000;
+
 # Raw TCP. sock_connect(#47) does socket()+connect() in one and BLOCKS
 # ~8s; dst_ip is the kernel ip4() form (oct1<<24)|…|oct4 (net.cyr byte-
 # swaps its network-order addr before calling). conn_id 0..7, or -1.
@@ -2330,6 +2343,17 @@ fn sys_sock_connect(dst_ip, dst_port, src_port): i64 {
     var c = syscall(SYS_SOCK_CONNECT, dst_ip, dst_port, src_port);
     _agnos_accept_mark(c, 0);
     _agnos_peek_clear(c);          # 6.6.19: a recycled conn id never inherits a peeked byte
+    return c;
+}
+# sys_sock_connect bounded by `ms` (agnos 1.57.18): > 0 waits at most that long (the kernel's ~8 s at
+# most), < 0 the ~8 s alone; -1 refused or out of time, with the conn released. 0 does not wait: the id
+# comes back with the SYN out, and EPOLLOUT on EP_TCP | id says connected, EPOLLERR / EPOLLHUP refused
+# or given up (close it then, sys_sock_close). `src_port` 0 = auto. ⚠ An older kernel ignores `ms` and
+# takes its ~8 s; sys_power_source() < 0 is one. net_connect_nb (lib/net.cyr) asks. CHANGELOG [6.7.22]
+fn sys_sock_connect_dl(dst_ip, dst_port, src_port, ms): i64 {
+    var c = syscall(SYS_SOCK_CONNECT, dst_ip, dst_port, SC_TIMED | (src_port & 0xFFFFFFFF), ms);
+    _agnos_accept_mark(c, 0);
+    _agnos_peek_clear(c);
     return c;
 }
 # Send `len` bytes over an ESTABLISHED conn (#48). BLOCKS only the caller (agnos 1.57.7) and
@@ -2904,6 +2928,14 @@ fn _agnos_sock_bind(fd, conn_id): i64 {
         store64(&_agnos_sock_rcvto_us + slot * 8, load64(&_agnos_sock_rcvto_us + (from - 1) * 8));
         store64(&_agnos_sock_sndto_us + slot * 8, load64(&_agnos_sock_sndto_us + (from - 1) * 8));
     }
+    return 0;
+}
+
+# Close tagged socket fd `fd`'s conn (#50) and leave the fd as tcp_socket made it: reserved, not
+# connected. For a connect that failed after its conn was bound; the caller still closes the fd.
+fn _agnos_sock_unbind(fd): i64 {
+    sys_sock_close(_agnos_fd_conn(fd));
+    store64(&_agnos_conn_tbl + (fd & 7) * 8, 0 - 1);
     return 0;
 }
 

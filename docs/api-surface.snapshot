@@ -5818,6 +5818,7 @@ syscalls_x86_64_agnos::sys_snd_write_nb/3
 syscalls_x86_64_agnos::sys_sock_accept/1
 syscalls_x86_64_agnos::sys_sock_close/1
 syscalls_x86_64_agnos::sys_sock_connect/3
+syscalls_x86_64_agnos::sys_sock_connect_dl/4
 syscalls_x86_64_agnos::sys_sock_listen/1
 syscalls_x86_64_agnos::sys_sock_peer/1
 syscalls_x86_64_agnos::sys_sock_recv/3

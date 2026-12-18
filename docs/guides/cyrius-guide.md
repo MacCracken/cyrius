@@ -10235,15 +10235,15 @@ anywhere else is not run on the other hosts).
 **The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
 `sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
-`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7) and
-`sys_epoll_set` (#20) (6.7.22).
+`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7),
+`sys_epoll_set` (#20) and `sys_sock_connect_dl` (#47) (6.7.22).
 No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
 `CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21 and 22, which run
+Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18 and 21–23, which run
 each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
 answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
 a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
-the wire ending an epoll wait. Those legs are named as not
+the wire ending an epoll wait, a real connect's deadline. Those legs are named as not
 run; they are not counted as coverage.
 
 ## Allocators & Arenas
@@ -11772,6 +11772,10 @@ timerfd or channel fd, or `EP_TCP | id` for a TCP conn or listener — a kernel 
 `tcp_socket` gives — and 0 events deletes it. Three things differ from Linux: a record's `data` is the
 target, not a value of the caller's; `sys_epoll_ctl`'s op 2 clears every watch; and the kernel never
 frees an instance's watch list, so keep one instance per process and make a new one after `sys_fork`.
+For one fd, `fd_wait_ready(fd, want_write, ms)` does all of that and takes the tagged fd: it works on
+agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, answers -9 for a pipe, a file or
+the console (their reads block), and -38 on a kernel before 1.57.18. `net_connect_nb` and
+`ws_recv_frame_timeout` wait through the same call, so both keep their bound there.
 
 **agnos-native open flags** (`AO_*`, NOT Linux `O_*`):
 ```

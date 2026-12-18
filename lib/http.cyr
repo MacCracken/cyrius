@@ -212,13 +212,15 @@ fn _http_wait_ms(dl): i64 {
 }
 
 # Wait up to `ms` (> 0) for socket `fd` to be readable (`want_write` == 0) or writable. True ready
-# (an error or hang-up included: the next call reports it), false the time ran out. Where there is
-# no poll (agnos, cx) the socket's own timeout bounds the next call instead, and this answers true.
+# (an error or hang-up included: the next call reports it), false the time ran out. Where the wait
+# cannot be made (cx and an agnos kernel before 1.57.18 have none: -38; no memory or no epoll instance
+# for it: -12) the socket's own timeout bounds the next call instead, and this answers true.
+# ⛔ Every failed wait, not -38 alone: after a -12 the read was bounded by nothing. CHANGELOG [6.7.22]
 fn _http_wait(fd, want_write, ms): bool {
     var r = fd_wait_ready(fd, want_write, ms);
     while (r == 0 - 4) { r = fd_wait_ready(fd, want_write, ms); }   # EINTR: wait again
     if (r == 0) { return false; }
-    if (r == 0 - 38) {
+    if (r < 0) {
         if (want_write == 0) { sock_set_recv_timeout(fd, ms / 1000, (ms % 1000) * 1000); }
         else { sock_set_send_timeout(fd, ms / 1000, (ms % 1000) * 1000); }
     }
@@ -264,7 +266,7 @@ fn _http_exchange(a, addr, port, req): (i64, i64) {
         if (ms > 0 && !_http_wait(fd, 0, ms)) { sock_close(fd); return (0 - 1, 0); }
         var rd_r_tag, rd_r = sock_recv(fd, rbuf + total, 65536 - total);
         if (is_err_result(rd_r_tag) == 1) {
-            # Where the socket's own timeout bounded the read (no poll), its expiry (EAGAIN) is a
+            # Where the socket's own timeout bounded the read (no wait), its expiry (EAGAIN) is a
             # deadline that passed, not the end of the response.
             if (ms > 0 && (rd_r == _NET_EAGAIN || _http_wait_ms(dl) == 0)) { sock_close(fd); return (0 - 1, 0); }
             break;

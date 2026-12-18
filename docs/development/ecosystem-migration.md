@@ -804,6 +804,17 @@ Nothing here changes a program for another target. No decision: each is what the
   (1.57.18): it answered 1 at once, and the read that followed had no limit. A pipe, a file and the keyboard still
   answer 1 at once. The first wait opens an epoll instance that stays open: one of the process's 32 fds.
 
+**AG-6 — agnos: `fd_wait_ready` waits, and `net_connect_nb` honours its timeout (agnos 1.57.18)**
+- `fd_wait_ready` answered -38 for every fd. It now answers 1 / 0 / -4 for a tagged socket, a channel end, a signalfd
+  and a timerfd, as on Linux, and -9 for a pipe, a file and the console, which agnos cannot watch. A kernel before
+  1.57.18 still answers -38. A caller that read any negative as "read without waiting" still can.
+- What is built on it starts to work there: `ws_recv_frame_timeout` answers `WS_RECV_TIMEOUT` where it answered
+  `WS_RECV_ERROR`, and lib/http.cyr's waits and a server's stop-flag wait keep their bound.
+- ⚠ `net_connect_nb(fd, addr, port, timeout_ms)` blocked up to ~8 s whatever `timeout_ms` was, so a connect slower
+  than its timeout still succeeded. It is now `_NET_CONN_NB_TIMEOUT` (-2) at `timeout_ms`, and a `timeout_ms` of 0 is
+  one look, which a remote host cannot meet. Give the connect the time it needs. A refusal is `_NET_CONN_NB_ERR` (-1)
+  as soon as it arrives. After either, the fd is as `tcp_socket` made it, and the caller still closes it.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

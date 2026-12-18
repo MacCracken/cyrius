@@ -111,6 +111,13 @@
 # a socket's target -> 10 FAIL; an instance per wait -> 1 FAIL, the pid not compared -> 1 FAIL (a forked
 # child waits on its parent's list); the watch not deleted -> 5 FAIL, the clear after a refused delete
 # gone -> 1 FAIL; -EINTR ending the wait -> 1 FAIL, the whole bound waited again after it -> 1 FAIL.
+# 6.7.22: axis 23 fd_wait_ready, sys_sock_connect_dl and net_connect_nb's timeout
+# (issues/archived/2026-11-08-agnos-fd-wait-ready-and-sock-connect-deadline.md). Mutants measured:
+# fd_wait_ready's -38 stub back -> 13 FAIL; -9 for -38 on an older kernel -> 11 FAIL; the 0..31 range
+# not checked -> 1 FAIL (EP_TCP | 3 waits on conn 3); the INT_MAX clamp gone -> 1 FAIL; SC_TIMED dropped
+# -> 5 FAIL; the connect given #47's own deadline -> 3 FAIL (a timeout reads as a refusal); EPOLLERR /
+# EPOLLHUP not read -> 1 FAIL (a refusal is "connected"); a failed connect's conn not closed -> 4 FAIL,
+# its slot left bound -> 2 FAIL; http arming the socket's timeout on -38 alone -> 1 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1512,6 +1519,145 @@ check "with no epoll instance to have, the probe loop answers: 0, then the conn,
 run "$T/a22a.cyr" epstale
 check "a delete the kernel refuses is followed by the clear of every watch, #20(ep, 2, 0)" \
     "20 3 65537 1 / 21 4294967297 -1 / 20 3 65537 0 / 20 2 0 0" "$(watch 290)"
+
+# ── axis 23 — fd_wait_ready, and a connect with a caller's deadline (agnos 1.57.18; 6.7.22) ──────
+# W1 is the filed repro's channel half as calls: 0 after the 300 ms, 1 once a record is there, 1 for
+# the write side. Its other half needs a host that sends and a listener whose backlog is full: only a
+# live agnos kernel can show those (not run, no agnos host); the tracer's clock stands in for them.
+echo "axis 23 — fd_wait_ready is one watch and one timed wait; net_connect_nb honours its timeout (6.7.22):"
+cat > "$T/a23.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+var ch[16];
+sys_chan_mint(&ch);
+var fa = load64(&ch);
+var t = sys_uptime_us();
+syscall(999, 310, 0);
+syscall(999, 311, fd_wait_ready(fa, 0, 300));
+syscall(999, 312, sys_uptime_us() - t);
+sys_chan_send(load64(&ch + 8), "x", 1);
+syscall(999, 313, fd_wait_ready(fa, 0, 300) * 10 + fd_wait_ready(fa, 1, 0));
+syscall(999, 314, fd_wait_ready(3, 0, 300));
+var u_t, u = tcp_socket();
+syscall(999, 315, 0);
+var bad = 0;
+if (fd_wait_ready(0 - 1, 0, 300) != 0 - 9) { bad = bad + 1; }
+if (fd_wait_ready(32, 0, 300) != 0 - 9) { bad = bad + 10; }
+if (fd_wait_ready(EP_TCP | 3, 0, 300) != 0 - 9) { bad = bad + 100; }
+if (fd_wait_ready(AGNOS_SOCK_TAG + 9, 1, 300) != 0 - 9) { bad = bad + 1000; }
+if (fd_wait_ready(u, 1, 0 - 1) != 0 - 9) { bad = bad + 10000; }
+syscall(999, 316, bad);
+var l_t, l = tcp_socket();
+sock_bind(l, INADDR_LOOPBACK(), 8080);
+sock_listen(l, 4);
+syscall(999, 317, 0);
+syscall(999, 318, fd_wait_ready(l, 0, 0 - 5));
+_agnos_fd_ready(l);
+syscall(999, 319, 0);
+syscall(999, 320, fd_wait_ready(l, 0, 300));
+var c_t, c = tcp_socket();
+sock_connect(c, INADDR_LOOPBACK(), 8080);
+syscall(999, 321, 0);
+syscall(999, 322, fd_wait_ready(c, 0, 0x10000000000));
+syscall(999, 323, fd_wait_ready(c, 1, 0));
+sys_exit(0);
+EOF
+run "$T/a23.cyr" epsim
+check "W1 a channel end: 0 after the 300 ms it was given, then 1 with a record there, and 1 for writing" "0 300000 11" \
+    "$(mark 311) $(mark 312) $(mark 313)"
+check "  each wait is #20 SET, one #21 with the deadline in a4, #20 SET with no events" "20 3 6 1 / 21 4294967297 300 / 20 3 6 0" "$(watch 310)"
+check "an fd the kernel refuses to watch (a pipe) is -9, with no #21" "-9 20 3 3 1" "$(mark 314) $(watch 313)"
+check "a negative fd, 32, a raw EP_TCP word, AGNOS_SOCK_TAG + 9 and an unconnected socket are -9 with no #20" "0 0" \
+    "$(mark 316) $(between 315 20)"
+check "a listener is target EP_TCP | its listen id, any negative timeout is -1" "20 3 65537 1 / 21 4294967297 -1 / 20 3 65537 0; 1" \
+    "$(watch 317); $(mark 318)"
+check "  and 1 with no kernel call when the probe holds a conn" "1 0" \
+    "$(mark 320) $(awk '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == 319) { on = 1; next } } on && $1 == "sc" { c++ } END { print c + 0 }' "$T/run.log")"
+check "a conn is EP_TCP | its conn id; a timeout above INT_MAX is INT_MAX; want_write asks for EPOLLOUT" \
+    "20 3 65539 1 / 21 4294967297 2147483647 / 20 3 65539 0; 1; 20 3 65539 4 / 21 4294967297 0 / 20 3 65539 0; 1" \
+    "$(watch 321); $(mark 322); $(watch 322); $(mark 323)"
+printf 'include "lib/alloc.cyr"\ninclude "lib/tagged.cyr"\ninclude "lib/net.cyr"\nsyscall(999, 311, fd_wait_ready(6, 0, 300));\nsyscall(999, 312, fd_wait_ready(3, 0, 300) * 100 + fd_wait_ready(0 - 1, 0, 300));\nsys_exit(0);\n' > "$T/a23o.cyr"
+run "$T/a23o.cyr" epintr
+check "a signal during the wait is -4 (the caller looks at its clock and waits again)" "-4" "$(mark 311)"
+run "$T/a23o.cyr" epnone
+check "no epoll instance to be had is -12" "-12" "$(mark 311)"
+for km in epold k1717 plain; do
+    run "$T/a23o.cyr" "$km"
+    check "$km, a kernel before 1.57.18: -38 for every fd, with no call but one #114" "-38 -3838 1 0" \
+        "$(mark 311) $(mark 312) $(awk '$1 == "sc" && $2 == 114 { a++ } $1 == "sc" && $2 != 114 && $2 != 999 && $2 != 0 { b++ } END { print a + 0, b + 0 }' "$T/run.log")"
+done
+cat > "$T/a23c.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+var c_t, c = tcp_socket();
+var t = sys_uptime_us();
+syscall(999, 330, 0);
+syscall(999, 331, net_connect_nb(c, INADDR_LOOPBACK(), 8080, 1500));
+syscall(999, 332, sys_uptime_us() - t);
+syscall(999, 333, _agnos_fd_conn(c) * 10 + load64(&_agnos_conn_tbl + (c & 7) * 8));
+var d_t, d = tcp_socket();
+syscall(999, 334, net_connect_nb(d, INADDR_LOOPBACK(), 8080, 0));
+syscall(999, 335, net_connect_nb(d, INADDR_LOOPBACK(), 8080, 250));
+sys_close(c);
+syscall(999, 336, sys_sock_connect_dl(0x7F000001, 8080, 5000, 700));
+syscall(999, 337, sys_sock_connect_dl(0x7F000001, 8080, 0 - 1, 0 - 1));
+sys_exit(0);
+EOF
+closes() { awk -v t="$1" '$1 == "sc" && $2 == 999 { if (on) exit; if ($3 == t) { on = 1; next } } on && $1 == "sc" && $2 == 50 { printf "%s%s", s, $3; s = " " } END { if (s == "") printf "none" }' "$T/run.log"; }
+run "$T/a23c.cyr" epsim
+check "net_connect_nb: #47(ip, port, 1 << 32, 0) then one wait for EPOLLOUT; 0 after the 200 ms it took, conn 3 bound, no #50" \
+    "2130706433 8080 4294967296 0 / 20 3 65539 4 / 21 4294967297 1500 / 20 3 65539 0 / 0 200000 34 none" \
+    "$(after 330 47) / $(watch 330) / $(mark 331) $(mark 332) $(mark 333) $(closes 330)"
+check "  timeout 0 is one look: -2, the conn closed; the same fd then connects" "-2 3 0" "$(mark 334) $(closes 333) $(mark 335)"
+check "sys_sock_connect_dl is #47 with bit 32, the low 32 bits of src_port, and ms in a4" \
+    "2130706433 8080 4294972296 700 / 2130706433 8080 8589934591 -1" "$(after 335 47) / $(after 336 47)"
+run "$T/a23c.cyr" epblack
+check "a blackholed address: _NET_CONN_NB_TIMEOUT (-2) at 1500 ms, its conn closed, the fd left unconnected" "-2 1500000 3 -11" \
+    "$(mark 331) $(mark 332) $(closes 330) $(mark 333)"
+run "$T/a23c.cyr" epref
+check "a refusal: _NET_CONN_NB_ERR (-1) when it comes, 200 ms in, its conn closed, the fd left unconnected" "-1 200000 3 -11" \
+    "$(mark 331) $(mark 332) $(closes 330) $(mark 333)"
+run "$T/a23c.cyr" epintr
+check "a signal does not end a connect: the wait goes on for the 1400 ms left" "1500 1400 / 0 none" \
+    "$(awk '$1 == "sc" && $2 == 999 && $3 == 331 { exit } $1 == "sc" && $2 == 21 { printf "%s%s", s, $6; s = " " }' "$T/run.log") / $(mark 331) $(closes 330)"
+run "$T/a23c.cyr" epnone
+check "a connect whose wait cannot be made is _NET_CONN_NB_ERR, its conn closed" "-1 3" "$(mark 331) $(closes 330)"
+run "$T/a23c.cyr" epold
+check "a kernel before 1.57.18 keeps the blocking #47 with a3 = 0: 0 connected, no epoll" "2130706433 8080 0 0 / 0 34 0" \
+    "$(after 330 47) / $(mark 331) $(mark 333) $(awk '$1 == "sc" && ($2 == 19 || $2 == 20 || $2 == 21) { c++ } END { print c + 0 }' "$T/run.log")"
+cat > "$T/a23w.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+include "lib/http.cyr"
+include "lib/ws.cyr"
+alloc_init();
+var c_t, c = tcp_socket();
+sock_connect(c, INADDR_LOOPBACK(), 8080);
+var ok = 0;
+if (_http_wait(c, 0, 150)) { ok = 1; }
+syscall(999, 340, ok);
+syscall(999, 341, load64(&_agnos_sock_rcvto_us + (c & 7) * 8));
+var ws = alloc(64);
+memset(ws, 0, 64);
+store64(ws, c);
+store64(ws + 8, WS_OPEN);
+var op[8];
+var ln[8];
+var st[8];
+ws_recv_frame_timeout(ws, 20, &op, &ln, &st);
+syscall(999, 342, load64(&st) * 10 + ws_state(ws));
+sys_exit(0);
+EOF
+run "$T/a23w.cyr" epsim
+check "http's wait ends at its deadline (false, the socket's own timeout untouched); ws_recv_frame_timeout is WS_RECV_TIMEOUT, still OPEN" \
+    "0 0 11" "$(mark 340) $(mark 341) $(mark 342)"
+run "$T/a23w.cyr" epnone
+check "  where the wait cannot be made (-12), http bounds the read by the socket's own timeout: 150 ms" "1 150000" "$(mark 340) $(mark 341)"
+run "$T/a23w.cyr" epold
+check "  and on a kernel before 1.57.18 (-38) too; the frame wait is WS_RECV_ERROR there" "1 150000 31" "$(mark 340) $(mark 341) $(mark 342)"
 
 echo ""
 if [ "$fails" = "0" ]; then
