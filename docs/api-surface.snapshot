@@ -6000,6 +6000,7 @@ tls_native_conn::tls_native_get_version/1
 tls_native_conn::tls_native_read/3
 tls_native_conn::tls_native_set_deadline/2
 tls_native_conn::tls_native_set_entropy/1
+tls_native_conn::tls_native_set_time_unchecked/2
 tls_native_conn::tls_native_set_transport/3
 tls_native_conn::tls_native_set_version_range/3
 tls_native_conn::tls_native_write/3

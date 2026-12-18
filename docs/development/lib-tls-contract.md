@@ -418,6 +418,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_BAD_RECORD` | -3 | A malformed record: a header declaring more than the 16,640-byte ciphertext ceiling (record_overflow), a frame too short to open, an alert that is not exactly 2 bytes. | native |
 | `TLS_ERR_BAD_HANDSHAKE` | -4 | A post-handshake KeyUpdate whose body is not exactly one byte, 0 or 1 (RFC 8446 §4.6.3; 6.7.18 — it took any body and rotated the keys). | native |
 | `TLS_ERR_WRONG_THREAD` | -23 | The call came from a thread other than the main thread (6.6.14). It was refused without touching libssl and the connection is unchanged: make it on the main thread (see "Thread safety"). Not a connection failure. | libssl |
+| `TLS_ERR_CLOCK` | -24 | The handshake verifies its peer and the wall clock cannot be read (it answers 0 or less: agnos's dead RTC, a transport's `now_fn`, a failed `clock_gettime`), so no certificate date can be judged (6.7.22; until then the dates were skipped without a word). `*_complete` returns 0 and the ctx keeps the code; a server sends `internal_error`. `tls_native_set_time_unchecked(ctx, 1)` accepts certificates with their dates unchecked, by name; `TLS_VERIFY_NONE` reads no clock. | native |
 | `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket had nothing ready (`WANT_READ` / `WANT_WRITE`) and no deadline is set: call again. A blocking socket answers it only for a would-block that is not its own timeout expiring — a signal (`EINTR`) interrupting the wait; the expiry is `TLS_ERR_TIMEOUT` (6.7.21). Read and write only — a `*_complete` that would block FAILS, finally (`TLS_ERR_HANDSHAKE_FAILED` below). The native backend needs a BLOCKING socket — there `EAGAIN` reads as `TLS_ERR_IO` and fails the connection; bound a native read with `tls_set_deadline` instead. `sock_accept` satisfies the blocking requirement on every target, whatever the listener's mode (6.6.16: before it, Windows and macOS handed the accepted socket the listener's non-blocking mode — `FIONBIO` / `O_NONBLOCK` — so a server with a non-blocking listener and no deadline failed every native handshake `TLS_ERR_IO` there, and only there). | libssl |
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
 | `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). | native |
@@ -440,7 +441,8 @@ error). Until 6.6.14 a SECOND libssl read after a fatal alert returned 0 — Ope
 end. Either way: `tls_close`. A libssl-only build
 (`-D CYRIUS_TLS_LIBSSL`) defines only the codes its backend returns — `TLS_ERR_NOT_IMPLEMENTED`,
 `_HANDSHAKE_FAILED` (6.6.16), `_WOULD_BLOCK`, `_INVALID_PARAM`, `_IO`, `_ALERT`, `_PROTOCOL`,
-`_TIMEOUT`, `_WRONG_THREAD` — with the same values;
+`_TIMEOUT`, `_WRONG_THREAD`, and `_CLOCK` (native only, defined so a program naming it builds either
+way; 6.7.22) — with the same values;
 a consumer naming any other code compiles against the default build only.
 
 #### ChangeCipherSpec (native, 6.6.13)

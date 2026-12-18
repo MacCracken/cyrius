@@ -755,6 +755,19 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+#### Native TLS (lane tls)
+
+**TLS-2 — a verifying handshake whose clock cannot be read fails TLS_ERR_CLOCK (a2, an agent default)**
+- Changes what it computes: `tls_native_connect` / `tls_native_accept` (and `tls_connect*` / `tls_accept*` over them)
+  that verify the peer fail with `TLS_ERR_CLOCK` (-24) when the wall clock answers 0 or less. They accepted the
+  certificate with its dates unchecked, an expired one included.
+- Who meets it: an agnos host whose RTC cannot be read, and a freestanding host whose transport has a `now_fn` that
+  returns 0. Nothing changes where the clock reads, or under `TLS_VERIFY_NONE`.
+- Migrate: give `now_fn` a real time, or ask for unchecked dates by name with `tls_native_set_time_unchecked(ctx, 1)`
+  before the handshake (in the pre-handshake hook, on the handle).
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

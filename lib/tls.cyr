@@ -94,6 +94,8 @@ var TLS_ERR_ALERT = 0 - 17;
 var TLS_ERR_PROTOCOL = 0 - 19;
 var TLS_ERR_TIMEOUT = 0 - 22;
 var TLS_ERR_WRONG_THREAD = 0 - 23;
+# Native only — libssl reads the clock itself; defined so a program naming it builds either way (6.7.22).
+var TLS_ERR_CLOCK = 0 - 24;
 #endif
 
 var TLS_BACKEND_LIBSSL = 0;

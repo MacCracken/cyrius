@@ -2691,11 +2691,12 @@ fn _tn_ct_eq(a, b, n): i64 {
 # a 2-byte extensions block after each certificate, `is13` = 1, TLS 1.2 entries do not): parse the
 # leaf and up to 16 further certificates (TLS order; an extra one that does not parse is skipped,
 # as the client skips one), verify the chain to the ctx's trust roots as a TLS CLIENT identity
-# (_tn_verify_chain, _TN_PURPOSE_CLIENT, at _tn_now_unix()) and store the leaf at
+# (_tn_verify_chain, _TN_PURPOSE_CLIENT, at _tn_verify_now(ctx)) and store the leaf at
 # TLS_CTX_OFF_CLIENT_CERT, where tls_native_get_peer_cert_der / _spki_der read it. The entries
 # must fill the list exactly. Returns TLS_OK or a negative TLS_ERR_* with the ctx failed:
 # TLS_ERR_BAD_HANDSHAKE (framing), TLS_ERR_CERT_INVALID (the leaf does not parse, or the chain
-# does not verify — no trust roots included), TLS_ERR_OOM. The DER stays in `list`'s buffer,
+# does not verify — no trust roots included), TLS_ERR_CLOCK (the wall clock cannot be read, 6.7.22),
+# TLS_ERR_OOM. The DER stays in `list`'s buffer,
 # which the parsed certs point into. CHANGELOG [6.6.14] (CYRIUS-2026-0019)
 fn _tn_server_take_client_chain(ctx, list, list_len, is13): i64 {
     var inters = _tn_alloc(ctx, 8 + 16 * 8);
@@ -2734,7 +2735,9 @@ fn _tn_server_take_client_chain(ctx, list, list_len, is13): i64 {
     }
     if (leaf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
     store64(inters, nint);
-    var vr = _tn_verify_chain(ctx, leaf, inters, _tn_now_unix(), _TN_PURPOSE_CLIENT);
+    var now = _tn_verify_now(ctx);
+    if (now < 0) { return now; }
+    var vr = _tn_verify_chain(ctx, leaf, inters, now, _TN_PURPOSE_CLIENT);
     if (vr != TLS_OK) { return vr; }
     store64(ctx + TLS_CTX_OFF_CLIENT_CERT, leaf);
     return TLS_OK;

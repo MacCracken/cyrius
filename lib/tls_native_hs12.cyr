@@ -4096,7 +4096,8 @@ fn _tn_chain_try(ca, anchor, path, depth, now_unix, purpose, pol, spent): i64 {
 
 # Client: verify the server's certificate chain — its leaf and the intermediates it sent, as a TLS
 # server identity — by the path building of _tn_verify_chain (above; v6.1.19, RFC 5280 §6.1 /
-# RFC 8446 §4.4.2). `now_unix` is the validation time (the caller supplies it). Returns TLS_OK on a
+# RFC 8446 §4.4.2). `now_unix` is the validation time (the caller supplies it); 0 checks no dates, the
+# caller's own choice — a handshake never passes an unreadable clock's 0 here (_tn_verify_now). Returns TLS_OK on a
 # verified path to a trusted, in-window CA root, else TLS_ERR_CERT_INVALID (the ctx failed).
 fn tls_native_client_verify_chain(ctx, now_unix): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }

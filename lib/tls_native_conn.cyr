@@ -312,7 +312,9 @@ var _tn_tx_rand = 0;    # fn-ptr: rand(buf, n)          → bytes filled (==n on
 # documented single-transport-per-process model):
 #   - read_fn(handle, buf, n)  → bytes (>0), or <=0 on EOF/error (sys_read sense)
 #   - write_fn(handle, buf, n) → bytes (>0), or <=0 on error (sys_write sense)
-#   - now_fn()                 → wall-clock Unix seconds (0 = unknown)
+#   - now_fn()                 → wall-clock Unix seconds; 0 or less = the clock cannot be read: a
+#     handshake that verifies its peer then fails TLS_ERR_CLOCK, unless the ctx accepts certificates
+#     with their dates unchecked (tls_native_set_time_unchecked). CHANGELOG [6.7.22]
 #   - Pass VALID fn-pointers — like any fn-pointer vtable (cf. the allocator
 #     vtable), a garbage/freed address is undefined behavior; there is no way to
 #     validate an arbitrary address is a real fn.
@@ -352,12 +354,20 @@ fn tls_native_set_entropy(rand_fn): i64 {
 # in any ESYSXLAT table, so on aarch64 (and macOS arm64) svc x8=201 is listen(2),
 # returning a NEGATIVE errno that read as a pre-epoch "now" → every cert looked
 # not-yet-valid → CERT_INVALID. v6.2.3: AGNOS has no clock_gettime — route to
-# time_unix(#46, RTC-derived Unix seconds). Returns 0 if the RTC is unreadable;
-# sigil's _x509_in_window treats now==0 as "skip the window check", so a dead RTC
-# degrades to unchecked validity rather than rejecting every cert. v6.2.4: a
+# time_unix(#46, RTC-derived Unix seconds; 0 if the RTC is unreadable). v6.2.4: a
 # custom transport's now() (if installed) takes precedence — the freestanding-TLS
 # clock hook.
+# The time, always > 0, or 0 when the clock cannot be read: a source that answers 0 or less, a failed
+# clock_gettime. ⚠ 0 must never reach the chain verifier as a time — to sigil's _x509_in_window it
+# means "do not check the dates" — so the callers go through _tn_verify_now, which refuses it.
 fn _tn_now_unix(): i64 {
+    var t = _tn_clock_unix();
+    if (t <= 0) { return 0; }
+    return t;
+}
+
+# The wall clock as its source gives it (see _tn_now_unix): Unix seconds, or 0 or less when unreadable.
+fn _tn_clock_unix(): i64 {
     if (_tn_tx_now != 0) { return fncall0(_tn_tx_now); }
     #ifdef CYRIUS_TARGET_AGNOS
     return sys_time_unix();
@@ -373,16 +383,47 @@ fn _tn_now_unix(): i64 {
     # Windows has no clock_gettime — GetSystemTimeAsFileTime (PE reroute 0xF01B)
     # fills a FILETIME (100ns ticks since 1601-01-01 UTC); /1e7 then subtract the
     # 1601→1970 gap (11644473600 s) for Unix epoch seconds.
+    store64(&ts, 0);
     syscall(0xF01B, &ts);
     return load64(&ts) / 10000000 - 11644473600;
     #endif
     #ifndef CYRIUS_TARGET_MACOS
     #ifndef CYRIUS_TARGET_WIN
-    syscall(228, 0, &ts);   # 0 = CLOCK_REALTIME
+    if (syscall(228, 0, &ts) != 0) { return 0; }   # 0 = CLOCK_REALTIME; a failure fills nothing (6.7.22)
     return load64(&ts);
     #endif
     #endif
     #endif
+}
+
+# Accept the peer's certificates on `ctx` with their dates UNCHECKED (`on` != 0), or check them again
+# (0, the default). For a host with no readable clock — a bare-metal kernel before its RTC is set — that
+# must still connect: a verifying handshake there fails TLS_ERR_CLOCK otherwise. While it is on, an
+# EXPIRED or not-yet-valid certificate is accepted, on a host whose clock does read too; everything else
+# about the chain and the hostname is checked as always. Per connection, client or server; set it before
+# connect / accept (in lib/tls.cyr's pre-handshake hook, on the handle). It changes nothing under
+# TLS_VERIFY_NONE. Returns TLS_OK, or TLS_ERR_INVALID_PARAM for ctx 0. CHANGELOG [6.7.22]
+fn tls_native_set_time_unchecked(ctx, on): i64 {
+    if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
+    var v = 0;
+    if (on != 0) { v = 1; }
+    store64(ctx + TLS_CTX_OFF_TIME_UNCHECKED, v);
+    return TLS_OK;
+}
+
+# The time a handshake of `ctx` judges the peer's certificates at, for _tn_verify_chain: the wall clock;
+# 0 — the verifier's "do not check the dates" — only when the ctx asked for exactly that; or
+# TLS_ERR_CLOCK, the ctx failed with it, when the clock cannot be read.
+# ⛔ 6.7.22 — WHY. An unreadable clock answered 0 and went to the verifier as it was, so a host with a
+# dead RTC, or a now_fn that returns 0, accepted EXPIRED certificates from a trusted CA without a word
+# — one value for "unchecked on purpose" and "the clock failed". A code of its own, so a dead RTC does
+# not read as a bad certificate. Issue
+# 2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity; CHANGELOG [6.7.22]
+fn _tn_verify_now(ctx): i64 {
+    if (load64(ctx + TLS_CTX_OFF_TIME_UNCHECKED) != 0) { return 0; }
+    var now = _tn_now_unix();
+    if (now == 0) { return _tn_ctx_fail(ctx, TLS_ERR_CLOCK); }
+    return now;
 }
 
 # v6.2.28: the entropy leaf every TLS-handshake getrandom site funnels through.
@@ -404,9 +445,12 @@ fn _tn_rand_bytes(buf, n): i64 {
 # verify to a trusted root, and — a TLS identity with no name to bind to is
 # meaningless — a host MUST be set and match a dNSName or iPAddress SAN. An IP
 # connection sets the IP literal as the host (iPAddress-SAN matched).
+# A clock that cannot be read fails it too, TLS_ERR_CLOCK (_tn_verify_now, 6.7.22).
 fn _tn_connect_verify(ctx): i64 {
     if (load64(ctx + TLS_CTX_OFF_VERIFY) == TLS_VERIFY_NONE) { return TLS_OK; }
-    var cr = tls_native_client_verify_chain(ctx, _tn_now_unix());
+    var now = _tn_verify_now(ctx);
+    if (now < 0) { return now; }
+    var cr = tls_native_client_verify_chain(ctx, now);
     if (cr != TLS_OK) { return cr; }
     if (load64(ctx + TLS_CTX_OFF_HOST) == 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_CERT_HOSTNAME_MISMATCH);
