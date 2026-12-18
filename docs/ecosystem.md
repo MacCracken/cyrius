@@ -83,18 +83,18 @@ only, not git resolution.
 ## Downstream server-stack arc
 
 10-layer hardened-server stack is consumer of the Cyrius
-toolchain. Current status: **kavach is the last port blocking
-completion**. Once kavach
-lands, the server OS stack is feature-complete at the consumer
-layer. No direct Cyrius-compiler release targets this — progress
-is tracked in consumer repos. Listed here so it's not forgotten
-across account switches.
+toolchain. Current status: **kavach, the last port this page named
+as blocking it, is ported** (the user, 2026-12-18). Whether anything
+else still holds the stack open is not recorded here: no direct
+Cyrius-compiler release targets it, and its progress is tracked in
+the consumer repos. Listed here so it's not forgotten across
+account switches.
 
 ## Deferred consumer projects
 
 - **CYIM** — postponed until the server base OS is wrapped.
-  No Cyrius release target;
-  resumes when the server-stack arc above closes.
+  No Cyrius release target; resumes when the user says the
+  server-stack arc above has closed.
 - **sandhi repo extraction** — completed at v5.7.0 fold (see
   table above). Original "before v5.6.x closeout" target was
   revised to v5.7.0 clean-break per [sandhi ADR
