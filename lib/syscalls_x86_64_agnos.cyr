@@ -1146,6 +1146,9 @@ fn sys_read_nb(fd, buf, count): i64 {
 # conn (#50) and frees the table slot (even if never connected).
 # A negative fd (a failed open's -1) is -1 here, agnos's own answer for an fd that does not
 # exist, and touches no socket slot. CHANGELOG [6.7.11]
+# The fd of the one-fd waits' epoll instance (_agnos_ep_inst) may be closed too, as a daemon closes
+# 3..31: the next wait makes a new one, where it waited on a closed fd, or on whatever the program
+# opened at that number. CHANGELOG [6.7.22]
 fn sys_close(fd): i64 {
     if (fd < 0) { return 0 - 1; }
     if (_agnos_is_sock_fd(fd) == 1) {
@@ -1175,6 +1178,7 @@ fn sys_close(fd): i64 {
         if (v > 0) { return syscall(SYS_SOCK_CLOSE, v - 1); }     # client/accepted conn: FIN
         return 0;
     }
+    if (fd == _agnos_ep_fd - 1) { _agnos_ep_fd = 0; }
     return syscall(SYS_CLOSE, fd);
 }
 
@@ -2527,8 +2531,8 @@ fn _agnos_stash_ready(fd): i64 {
     return 0;
 }
 
-# The process's one epoll instance for single-fd waits: its fd + 1 (0 = none yet) and the pid that
-# made it. CHANGELOG [6.7.22]
+# The process's one epoll instance for single-fd waits: its fd + 1 (0 = none yet, or sys_close closed
+# it) and the pid that made it. CHANGELOG [6.7.22]
 var _agnos_ep_fd = 0;
 var _agnos_ep_pid = 0;
 

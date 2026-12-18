@@ -110,7 +110,8 @@
 # not asked first -> 2 FAIL (the wait sleeps through a conn and a byte already taken); EP_TCP dropped from
 # a socket's target -> 10 FAIL; an instance per wait -> 1 FAIL, the pid not compared -> 1 FAIL (a forked
 # child waits on its parent's list); the watch not deleted -> 5 FAIL, the clear after a refused delete
-# gone -> 1 FAIL; -EINTR ending the wait -> 1 FAIL, the whole bound waited again after it -> 1 FAIL.
+# gone -> 1 FAIL; -EINTR ending the wait -> 1 FAIL, the whole bound waited again after it -> 1 FAIL;
+# sys_close not forgetting the instance's fd -> 1 FAIL (-9 on the closed fd, no second #19).
 # 6.7.22: axis 23 fd_wait_ready, sys_sock_connect_dl and net_connect_nb's timeout
 # (issues/archived/2026-11-08-agnos-fd-wait-ready-and-sock-connect-deadline.md). Mutants measured:
 # fd_wait_ready's -38 stub back -> 13 FAIL; -9 for -38 on an older kernel -> 11 FAIL; the 0..31 range
@@ -1512,6 +1513,23 @@ check "a pipe (the kernel refuses its watch) and fd -1 answer 1 at once, as befo
     "$(mark 302) $(watch 301)"
 check "one #19 for all of it; a forked child makes an instance of its own, once" "1 1 0" \
     "$(awk '$1 == "sc" && $2 == 999 && $3 == 302 { exit } $1 == "sc" && $2 == 19 { c++ } END { print c + 0 }' "$T/run.log") $(between 302 19) $(between 303 19)"
+# 6.7.22 review: a daemon closes 3..31, the instance's fd among them, and the next wait needs a new one.
+cat > "$T/a22d.cyr" <<'EOF'
+var ch[16];
+sys_chan_mint(&ch);
+syscall(999, 305, fd_wait_ready(load64(&ch), 1, 300));
+var i = 3;
+while (i < 32) { sys_close(i); i = i + 1; }
+syscall(999, 306, 0);
+syscall(999, 307, fd_wait_ready(load64(&ch), 1, 300));
+syscall(999, 308, 0);
+syscall(999, 309, fd_wait_ready(load64(&ch), 1, 300));
+sys_exit(0);
+EOF
+run "$T/a22d.cyr" epsim
+check "a program that closes the instance's fd gets a new one on its next wait (one #19, fd 11), and keeps it" \
+    "1 10 / 1 1 11 / 1 0 11" \
+    "$(mark 305) $(awk '$1 == "sc" && $2 == 20 { print $3; exit }' "$T/run.log") / $(mark 307) $(between 306 19) $(after 306 20 | cut -d' ' -f1) / $(mark 309) $(between 308 19) $(after 308 20 | cut -d' ' -f1)"
 run "$T/a22a.cyr" epintr
 check "a signal (-4) does not end the wait: it goes on for the 200 ms left of 300" "300 200 / 0" \
     "$(awk '$1 == "sc" && $2 == 999 && $3 == 290 { exit } $1 == "sc" && $2 == 21 { printf "%s%s", s, $6; s = " " }' "$T/run.log") / $(mark 290)"
