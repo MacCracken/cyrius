@@ -4,7 +4,8 @@
 number: `#97` channel endpoints become `epoll_wait`#21 targets, and a flag folded into `sock_connect`#47's src_port),
 where it is reviewed and gated (`scripts/smoke/pty-backpressure-smoke.sh`). Do not add the constants before agnos's
 `1.57.18` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr` — `fd_wait_ready` (:919, today `return 0 - 38`), `SYS_SOCK_CONNECT`'s
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G2) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr` — `fd_wait_ready` (:919, today `return 0 - 38`), `SYS_SOCK_CONNECT`'s
 comment (:551) and `sys_sock_connect` (:2037); `lib/net.cyr` `net_connect_nb` / `net_connect_sa_nb`'s agnos arms
 (:1025-:1037, "AGNOS has no non-blocking connect … timeout_ms is advisory here").
 **Builds on:** `2026-11-04-agnos-epoll-timeout-epollout-tcp-ids-peer.md` (the `EPW_TIMED` / op-3 SET / `EP_TCP` peer,

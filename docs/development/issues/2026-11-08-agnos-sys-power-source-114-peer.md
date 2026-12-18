@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-08). agnos has assigned and built the number in its 1.57.18 cut, where
 it is reviewed and gated (`scripts/smoke/power-source-smoke.sh`). Do not mint it here before agnos's `1.57.18` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr`. The `SysNrAgnos` constant in number order after the 1.57.18 cwd pair
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr`. The `SysNrAgnos` constant in number order after the 1.57.18 cwd pair
 (`#112` / `#113`, filed separately), or beside `SYS_REBOOT = 13` (:74), the other power number — cyrius's call. A
 `PowerSrc` enum beside the `FdKind` one (:194). `sys_power_source()` beside `sys_reboot()` (:1302).
 **Filed:** 2026-11-08, by agnos. agnos minted and built the number; cyrius owns the peer.

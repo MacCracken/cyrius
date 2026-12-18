@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-08) for its **1.57.18** cut. No new syscall number; no wrapper's
 arity changes. Do not edit before agnos's `1.57.18` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr` — the comments above `sys_readlink` (:1503-1508), `sys_readdir`
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr` — the comments above `sys_readlink` (:1503-1508), `sys_readdir`
 (:1547-1554), `sys_readdir_at` (:1556-1585), `sys_lseek` (:1056-1060); optionally a `RdRec` enum beside `FdKind`
 (:194); optionally `lib/fs.cyr` `is_symlink` (:514).
 **Filed:** 2026-11-08, by agnos (track T3: issues `2026-11-06-readlink-refuses-a-buffer-shorter-than-the-target`,

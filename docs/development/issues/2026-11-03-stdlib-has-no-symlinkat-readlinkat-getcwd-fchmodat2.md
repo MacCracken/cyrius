@@ -1,7 +1,7 @@
 # The stdlib wraps no `symlinkat`, `readlinkat`, `getcwd` or `fchmodat2` — OPEN
 
 **Status:** 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18.
-**Placement:** unpinned — 6.x-line backlog. Four thin wrappers, plus two x86 table names.
+**Placement:** 6.7.22 — clocks, syscall wrappers, start-up, RFC 3339 (picked at the open, 2026-12-18; wave 1, lane sys, unit S1) — never 7.x.
 **Discovered:** 2026-11-03 by kriya (coreutils-equivalent), converting its last raw syscalls to stdlib
 wrappers for 1.8.4. kriya's sweep took its numeric `syscall(N, …)` literals from 44 to four. These are
 the calls left; the fourth is `fchdir`, filed separately

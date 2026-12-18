@@ -3,7 +3,8 @@
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-04). agnos built the ABI in its 1.57.17 cut (no new syscall number:
 a flag folded into #21's `max`, a new op 3 on #20), where it is reviewed and gated (`scripts/smoke/epoll-smoke.sh`).
 Do not add the constants before agnos's `1.57.17` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr` — the `SYS_EPOLL_*` comments (:81-:83) and the three wrappers
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G2) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr` — the `SYS_EPOLL_*` comments (:81-:83) and the three wrappers
 `sys_epoll_create` / `sys_epoll_ctl` / `sys_epoll_wait` (:1980-:1988); `lib/async_agnos.cyr`, whose comments say
 "no epoll parking" (:7, :43, :90, :250, :368), can park on it once the peer exists.
 **Filed:** 2026-11-04, by agnos. agnos owns the ABI (`agnos/docs/development/agnos-userland-abi.md` rows #19-#21);

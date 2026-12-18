@@ -1,7 +1,7 @@
 # A distrusted certificate is matched by its whole encoding, so a re-encoded copy is not — open
 
 **Status:** 🟡 **OPEN**.
-**Placement:** unpinned.
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T1) — never 7.x.
 **Discovered:** 2026-12-10, by sigil 3.14.1's audit (beside finding X509-IDENT-1).
 **Severity:** Low. Anyone who holds the distrusted certificate can make the second form; the deny keys and signature
 hashes still catch what they list.

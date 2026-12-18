@@ -1,7 +1,7 @@
 # `_net_conf_scan` / `_net_is_localhost` are private, the nameserver scan is IPv4-only, and there is no IPv6 text parser — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): `_net_is_localhost` (lib/net.cyr:1268) and `_net_conf_scan` (:1326) are still private, no `net_parse_ipv6` exists, and `_net_sa6_fill` (:180) leaves `sin6_scope_id` 0.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T2) — never 7.x.
 **Discovered:** 2026-12-07, by sandhi 1.14.1's P(-1) audit.
 **Severity:** Low. A consumer depends on private names, or copies them.
 **Affects:** cyrius ≤ 6.7.18 (`lib/net.cyr`); sandhi as vendored in `lib/sandhi.cyr`.

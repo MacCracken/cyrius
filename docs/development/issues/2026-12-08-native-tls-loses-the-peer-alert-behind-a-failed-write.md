@@ -1,7 +1,7 @@
 # Native TLS: a write that fails on a reset fails the ctx, and the peer's alert already queued is never read — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): a `TLS_ERR_IO` from the record write path fails the ctx, and nothing reads the records already queued on the socket first.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T1) — never 7.x.
 **Discovered:** 2026-12-07, by the review of sandhi 1.14.1's repairs.
 **Severity:** Low. A server's TLS refusal reads as a socket failure, which a client may retry.
 **Affects:** cyrius ≤ 6.7.18 (`lib/tls_native_conn.cyr`).

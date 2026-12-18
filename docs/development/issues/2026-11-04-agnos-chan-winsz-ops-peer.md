@@ -3,7 +3,8 @@
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-04). agnos built the two ops in its 1.57.17 cut (no new syscall
 number: two ops in `#97 chan_op`'s op-dispatched band), where they are reviewed and gated. Do not add the constants
 before agnos's `1.57.17` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr` — the two `ChanOp` members after `CH_ENDOW = 0x05` (:376), and the
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr` — the two `ChanOp` members after `CH_ENDOW = 0x05` (:376), and the
 wrappers after `sys_chan_endow_disarm` (:463). The `CH_OP_SUPPORTED` note (:392) gains "0xFF from agnos 1.57.17".
 **Filed:** 2026-11-04, by agnos. agnos owns the ops; cyrius owns the peer.
 **Affects:** cyrius **6.7.18**. The ops exist from agnos **1.57.17**.

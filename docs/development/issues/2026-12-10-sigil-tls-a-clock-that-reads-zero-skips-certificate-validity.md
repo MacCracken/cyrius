@@ -1,7 +1,7 @@
 # A clock that reads 0 turns off certificate validity checks in native TLS — open
 
 **Status:** 🟡 **OPEN** — by design today: `_tn_now_unix`'s comment chooses it for a dead RTC.
-**Placement:** unpinned.
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T1) — never 7.x.
 **Discovered:** 2026-12-10, by sigil 3.14.1's audit (finding X509-TIME-1).
 **Severity:** Low. An expired or not-yet-valid certificate is accepted on a host whose clock cannot be read.
 **Affects:** cyrius ≤ 6.7.18 (`lib/tls_native_conn.cyr`: `_tn_now_unix`; its callers in `tls_native_conn.cyr` and

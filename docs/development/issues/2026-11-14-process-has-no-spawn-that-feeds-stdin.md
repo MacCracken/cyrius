@@ -1,6 +1,7 @@
 # lib/process.cyr has no spawn that feeds the child's stdin while reading its stderr — open
 
 **Status:** 🟡 **OPEN** — cyrius 6.7.18, read 2026-11-14.
+**Placement:** 6.7.22 — process: a spawn that feeds stdin (picked at the open, 2026-12-18; wave 1, lane walk, unit K2) — never 7.x.
 **Filed:** 2026-11-14, by **selah** (Rust → Cyrius port, M5: the clipboard; ledger L3 in
 `selah/docs/development/selah-port-plan.md` §6).
 **Affects:** `lib/process.cyr`. Every consumer that pipes data into a tool (`wl-copy`, `xclip`, `gpg`, `zstd`, a

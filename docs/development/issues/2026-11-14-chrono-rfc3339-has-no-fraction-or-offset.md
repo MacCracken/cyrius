@@ -1,7 +1,7 @@
 # `lib/chrono.cyr` writes and reads RFC 3339 in whole seconds only, and reads no offset other than `Z` — open
 
 **Status:** 🟡 **OPEN** (feature request) — verified on 6.7.18 (x86_64), 2026-11-14.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.22 — clocks, syscall wrappers, start-up, RFC 3339 (picked at the open, 2026-12-18; wave 1, lane sys, unit S2) — never 7.x.
 **Discovered:** 2026-11-14, by selah's Rust → Cyrius port (M1, its history timestamps).
 **Reporter:** selah 1.0.0 port (`selah/docs/development/selah-port-plan.md` §6, ledger row L5).
 **Cyrius version at time of report:** 6.7.18

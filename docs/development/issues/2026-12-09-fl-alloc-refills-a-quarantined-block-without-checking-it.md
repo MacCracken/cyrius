@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09 (x86_64 Linux; aarch64 under qemu-user; PE under
 wine 11.23). `lib/freelist.cyr` and `lib/poison.cyr` are unchanged on main since the 6.7.18 tag.
-**Placement:** 6.7.22 — the stdlib pass, phase P2b: allocator and thread lifetimes (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: Unplaced — filed by bhava for triage.) — never 7.x.
+**Placement:** 6.7.22 — the stdlib pass P2b: allocator and thread lifetimes (picked at the open, 2026-12-18; wave 1, lane alloc, unit A1) — never 7.x.
 **Discovered:** 2026-12-09, bhava's memory soak, probe P3 (bhava `scripts/probes/p3_soak.cyr`,
 `docs/development/port-parity.md` §14.9).
 **Severity:** Low–Medium. A detection the stdlib reference promises ("freed blocks quarantined as fill") does not happen.

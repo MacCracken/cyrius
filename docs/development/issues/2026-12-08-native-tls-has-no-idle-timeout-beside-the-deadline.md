@@ -1,7 +1,7 @@
 # Native TLS: with a deadline set there is no inactivity timeout, and no way to ask whether plaintext is held — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): `tls_set_deadline` (lib/tls.cyr:1271) is the only time bound a native ctx takes; there is no `tls_set_idle_timeout` and no `tls_pending`.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T1) — never 7.x.
 **Discovered:** 2026-12-07, by sandhi 1.14.1's P(-1) audit (finding S3-04) and its review.
 **Severity:** Medium. Under a deadline, a client cannot keep a per-read / per-write inactivity timeout on HTTPS.
 **Affects:** cyrius ≤ 6.7.18 (`lib/tls_native_conn.cyr`, `lib/tls.cyr`).

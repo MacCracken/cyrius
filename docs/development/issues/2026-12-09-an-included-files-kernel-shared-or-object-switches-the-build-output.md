@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09: the
 [repro](repros/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.sh) exits 1.
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.22 — frontend and CLI (picked at the open, 2026-12-18; wave 2, lane lang, unit F1) — never 7.x.
 **Discovered:** 2026-12-09, bhava's Rust → Cyrius port (M0 part 3b; the dependency-bundle probe P12,
 `bhava/docs/development/port-parity.md` §14.6, rounds r6 km1 and r6v ob1): the three forms define no name, but in an
 included file they switch the consumer's build output.

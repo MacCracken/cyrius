@@ -1,7 +1,7 @@
 # `net_resolve_ipv4` takes no deadline on Windows, so a caller's time budget cannot cover DNS — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): `net_resolve_ipv4(host)` (lib/net.cyr:1530) takes no time argument, and its Windows steps (:1550) are `getaddrinfo`.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.22 — native TLS and the resolver (picked at the open, 2026-12-18; wave 1, lane tls, unit T2) — never 7.x.
 **Discovered:** 2026-12-07, by sandhi 1.14.1's P(-1) audit (finding S4-25).
 **Severity:** Low. A request's whole-request deadline does not bound its DNS lookup on Windows.
 **Affects:** cyrius ≤ 6.7.18 on Windows (`lib/net.cyr`); sandhi's client as vendored in `lib/sandhi.cyr`.

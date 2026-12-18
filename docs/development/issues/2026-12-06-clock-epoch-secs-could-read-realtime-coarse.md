@@ -1,7 +1,7 @@
 # `clock_epoch_secs` reads `CLOCK_REALTIME` for a whole-second answer; `CLOCK_REALTIME_COARSE` gives the same second without the clocksource read — open
 
 **Status:** 🟡 **OPEN** — read against cyrius 6.7.18 (`lib/chrono.cyr`), 2026-12-06.
-**Placement:** 6.7.22 — the stdlib pass, phase P3: print and walk syscalls, chrono (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog. The user places it.) — never 7.x.
+**Placement:** 6.7.22 — clocks, syscall wrappers, start-up, RFC 3339 (picked at the open, 2026-12-18; wave 1, lane sys, unit S1) — never 7.x.
 **Filed:** 2026-12-06, from yukti's 2.4.1 P(-1) audit (finding I084).
 **Severity:** Low (performance). Nothing is wrong. Each call costs about a
 microsecond and a half more than its answer needs.

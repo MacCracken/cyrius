@@ -1,7 +1,8 @@
 # `lib/syscalls_x86_64_agnos.cyr` has no `CM_NOSERIAL` (console_mode#110 bit 4) peer
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-08). agnos has defined and built the bit in its 1.57.18 cut, where it is reviewed and gated (`scripts/smoke/console-ansi-smoke.sh`, phase N). Do not add it here before agnos's `1.57.18` tag.
-**Placement:** the stdlib lane. `lib/syscalls_x86_64_agnos.cyr`: one constant in `enum AgnosConsoleMode`, after `CM_FLUSH = 2`. `sys_console_mode(set, clear)` (v6.7.11) is unchanged — the bit travels in `set` / `clear` like the other two.
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** the stdlib lane. `lib/syscalls_x86_64_agnos.cyr`: one constant in `enum AgnosConsoleMode`, after `CM_FLUSH = 2`. `sys_console_mode(set, clear)` (v6.7.11) is unchanged — the bit travels in `set` / `clear` like the other two.
 **Filed:** 2026-11-08, by agnos. agnos owns the ABI; cyrius owns the peer.
 **Affects:** cyrius **6.7.18**. The bit exists from agnos **1.57.18**; an older kernel answers -1 to it (an unknown bit).
 **Severity:** low. A program can pass the literal 4 today; the constant is what keeps it from being a magic number, and what `agnos_abi_doc_parity` will read.

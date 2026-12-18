@@ -1,7 +1,7 @@
 # The runtime never reopens a closed fd 0, 1 or 2 at start, even in a set-id exec — open
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07 (x86_64 Linux; aarch64 under qemu-user).
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.22 — clocks, syscall wrappers, start-up, RFC 3339 (picked at the open, 2026-12-18; wave 1, lane sys, unit S2) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (sakshi `docs/audit/2026-12-07-2.6.1-audit.md`,
 check 8).
 **Severity:** Medium. Security hardening, exploitable only under specific conditions. A set-id cyrius

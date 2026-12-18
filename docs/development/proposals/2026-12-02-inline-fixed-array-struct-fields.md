@@ -2,9 +2,8 @@
 
 **Filed:** 2026-12-02 from mastishk (Rust 1.3.0 → Cyrius 2.0.0 port), cyrius 6.7.18.
 **Status:** 🟡 **PROPOSED**. A language addition with measured consumer workarounds. Nothing is blocked.
-**Placement:** the maintainer's call. It is additive: `f: T[N]` is a parse error at 6.7.18, so no program that compiles
-today changes meaning. It splits into bites: (A) parse, layout, `s.f[i]` and the bounds check; (B) struct literals and
-global images; (C) the derives; (D) struct elements. It could sit with the 6.7.x proposals (`roadmap.md:106`).
+**Placement:** 6.7.22 (wave 2, lane arrays, units R1 and R2) — never 7.x.
+**Decision (user, 2026-12-18, at the 6.7.22 open):** D1 — picked as one of 6.7.22's two proposals.
 **Severity:** Quality of life and port fidelity, with correctness edges. 52 struct or layout definitions in 9 repos
 stand in for a fixed array today. Three hazards come with them: elements read untyped through `load64`, byte offsets
 kept by hand, and, for the nested-struct form, the open High-severity field-store-of-call bug (probe r7 below).

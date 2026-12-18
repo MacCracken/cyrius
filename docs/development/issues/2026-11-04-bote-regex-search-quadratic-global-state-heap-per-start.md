@@ -6,7 +6,7 @@
 **Affected stdlib:** `lib/regex.cyr`
 **Severity:** Medium. A consumer that searches a client's string with `regex_search` gives that client quadratic time and an unbounded heap. Any consumer with threads cannot use the module at all. It would be High if a stdlib consumer exposed it today; bote, which needed a regex engine for JSON Schema's `pattern`, wrote its own (below).
 **Status:** open.
-**Placement:** 6.7.22 — the stdlib pass, phase P4: regex engine (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout) — never 7.x.
+**Placement:** 6.7.22 — the stdlib pass P4 (picked at the open, 2026-12-18; wave 1, lane algo, unit R1) — never 7.x.
 
 ## Summary
 

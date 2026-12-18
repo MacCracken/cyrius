@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-08). agnos has assigned and built both numbers in its **1.57.18** cut,
 where they are reviewed and gated (`scripts/smoke/cwd-smoke.sh`). Do not mint them here before agnos's `1.57.18` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr`: `SYS_CHDIR = 112;` and `SYS_GETCWD = 113;` after `SYS_FD_KIND = 111`;
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr`: `SYS_CHDIR = 112;` and `SYS_GETCWD = 113;` after `SYS_FD_KIND = 111`;
 the wrappers replace the explicit `fn sys_chdir(path): i64 { return 0 - 38; }` stub (CHANGELOG [6.5.7]) and sit beside it.
 **Filed:** 2026-11-08, by agnos. agnos minted and built the numbers; cyrius owns the peer.
 **Affects:** cyrius **6.7.18**. `#112` / `#113` exist from agnos **1.57.18**.

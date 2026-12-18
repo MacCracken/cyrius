@@ -2,8 +2,8 @@
 
 **Filed:** 2026-11-09 from tentib 1.5.1 (the 2-bit ternary weight store), cyrius 6.7.18.
 **Status:** 🟡 **PROPOSED**. A capability gap with a measured consumer workaround. Nothing is blocked.
-**Placement:** the maintainer's call. The minimal ask (A) is small and uniform across targets. The table lookup (B)
-can follow on its own.
+**Placement:** 6.7.22 — parts (A) and (B) (wave 2, lane lang, unit V1) — never 7.x.
+**Decision (user, 2026-12-18, at the 6.7.22 open):** D1 — picked as one of 6.7.22's two proposals.
 **Severity:** Performance. Every correct program still compiles and runs, but any kernel that reads packed bits
 (2-bit or 4-bit fields, bit planes, nibbles) has to unpack them one scalar byte at a time. It then feeds them to
 vector ops that are 10× faster than the unpack.

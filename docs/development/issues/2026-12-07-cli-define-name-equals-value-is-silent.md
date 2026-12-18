@@ -1,7 +1,7 @@
 # `-D NAME=VALUE` defines a name spelled `NAME=VALUE`, and a bare `-D NAME` reads as 0 in `#if`; neither warns — open
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07.
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.22 — frontend and CLI (picked at the open, 2026-12-18; wave 2, lane lang, unit F2) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit.
 **Severity:** Low. The build succeeds and compiles the wrong `#if` arm, with no diagnostic. sakshi's
 `-D SAKSHI_LEVEL=3` keeps every level (the default 5), and a bare `-D SAKSHI_LEVEL` compiles out all

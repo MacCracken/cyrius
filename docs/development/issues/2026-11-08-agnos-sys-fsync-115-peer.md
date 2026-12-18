@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-11-08). agnos assigned and built `#115` and the `AO_MODE` open flag in its
 1.57.18 cut, where they are reviewed and gated. Do not mint them here before agnos's `1.57.18` tag.
-**Placement:** `lib/syscalls_x86_64_agnos.cyr` — `SYS_FSYNC = 115` after `SYS_FD_KIND = 111` (:99); `AO_MODE` and
+**Placement:** 6.7.22 — the agnos syscall peers (picked at the open, 2026-12-18; wave 1, lane agnos, unit G1) — never 7.x.
+**Where:** `lib/syscalls_x86_64_agnos.cyr` — `SYS_FSYNC = 115` after `SYS_FD_KIND = 111` (:99); `AO_MODE` and
 `AO_MODE_SHIFT` beside `AO_EXCL` in the `AgnosOpenFlag` enum (:494); `sys_fsync` / `sys_fdatasync` (:835-837) onto #115;
 a mode-carrying `sys_open_mode` beside `sys_open` (:1054). `lib/io.cyr` — `file_open(path, flags, mode)` (:96) passes the
 mode on agnos; `xfsync(fd)` (:359) calls `sys_fsync(fd)`.
