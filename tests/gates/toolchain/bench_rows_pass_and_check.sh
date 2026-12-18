@@ -31,9 +31,10 @@
 #   row 6  MUTANT, through row 1's own runner: bench_hashmap.bcyr with its key stride set to 0 —
 #          every key one borrowed buffer, the filed shape — must exit NON-ZERO and name the
 #          hashmap row on stderr. The edit must apply (the line it targets is checked first).
-#   row 7  one mutant per bench 6.7.22 gave a check, through the same runner: the timed fn made to do the
-#          wrong work (a memcpy over an overlap, a loop one short, a wrong case, a right operand that
-#          runs, a kernel that stores nothing) must exit NON-ZERO naming ITS row, and must apply
+#   row 7  a mutant or more per bench 6.7.22 gave a check, through the same runner: the timed fn made to do
+#          the wrong work (a memcpy over an overlap, a loop one short, a wrong case, another constructor, a
+#          right operand that runs, a kernel that stores nothing) must exit NON-ZERO naming ITS row, and
+#          must apply
 #   row 8  CENSUS: every bench has a failure path in its code — the text `FAIL` it prints, or a call into
 #          benches/bench_check.cyr; one without is RED unless UNCHECKED names it
 #
@@ -172,12 +173,17 @@ mut mulmod mulmod/binary_slow 's/{ r = (r + a) % m; }/{ r = (r + a + 1) % m; }/'
 mut regalloc regalloc/nested_plain 's/while (j < 4)/while (j < 3)/'
 mut shortcircuit shortcircuit/and_skip 's/if (p != 0 && expensive(p) > 0)/if (expensive(p) > 0 \&\& p != 0)/'
 mut switch dispatch/switch_8 's/case 5: { return 6; }/case 5: { return 7; }/'
+mut switch dispatch/chain_8 's/while (i < 8) { sum = sum + dispatch_chain_8(/while (i < 7) { sum = sum + dispatch_chain_8(/'
+mut switch dispatch/switch_16 's/while (i < 16) { sum = sum + dispatch_switch_16(/while (i < 1) { sum = sum + dispatch_switch_16(/'
+mut tagged tagged/Ok 's/var t, v = Ok(42);/var t, v = Err(42);/'
+mut tagged tagged/Err 's/var t, v = Err(1);/var t, v = Ok(1);/'
+mut tagged tagged/Some 's/var t, v = Some(42);/var t, v = None();/'
 mut tagged tagged/chain 's/var r_tag, r = Ok(10);/var r_tag, r = Err(10);/'
 mut vec vec/push_100 's/while (i < 100) { vec_push(v, i)/while (i < 99) { vec_push(v, i)/'
 mut f32_gemm simd/f32_gemm_48_scalar '/store32(_C.*, acc);/d'
 mut f32v8_gemm simd/f32v8_gemm_64_sse_128 '/store32(_C.*, f32v_dot(/d'
 mut i8_gemm simd/i8_gemm_64_scalar '/store32(_C.*, acc);/d'
-[ "$fail" -ne 0 ] || echo "  ok: row 7: $nmut benches exit non-zero, naming the row, when its timed fn does the wrong work"
+[ "$fail" -ne 0 ] || echo "  ok: row 7: $nmut mutants: each bench exits non-zero, naming the row whose timed fn does the wrong work"
 
 # row 8 — the census. UNCHECKED: the benches still without a check (none is to be added).
 UNCHECKED="fmt freelist keccak"   # each gets its check with its module's 6.7.22 rewrite

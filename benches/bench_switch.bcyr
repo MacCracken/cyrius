@@ -90,30 +90,36 @@ fn dispatch_switch_16(x) {
 
 # The benchmark calls each dispatch across all its values every
 # iteration — averages out the "lucky early match" bias that would
-# otherwise favor chain dispatch when the first case hits.
+# otherwise favor chain dispatch when the first case hits. A lap
+# answers the sum of its dispatches, 1 + 2 + ... + the cases, so a
+# short or wrong one is seen. CHANGELOG [6.7.22]
 fn work_chain_8() {
     var i = 0;
-    while (i < 8) { dispatch_chain_8(i); i = i + 1; }
-    return 0;
+    var sum = 0;
+    while (i < 8) { sum = sum + dispatch_chain_8(i); i = i + 1; }
+    return sum;
 }
 fn work_switch_8() {
     var i = 0;
-    while (i < 8) { dispatch_switch_8(i); i = i + 1; }
-    return 0;
+    var sum = 0;
+    while (i < 8) { sum = sum + dispatch_switch_8(i); i = i + 1; }
+    return sum;
 }
 fn work_chain_16() {
     var i = 0;
-    while (i < 16) { dispatch_chain_16(i); i = i + 1; }
-    return 0;
+    var sum = 0;
+    while (i < 16) { sum = sum + dispatch_chain_16(i); i = i + 1; }
+    return sum;
 }
 fn work_switch_16() {
     var i = 0;
-    while (i < 16) { dispatch_switch_16(i); i = i + 1; }
-    return 0;
+    var sum = 0;
+    while (i < 16) { sum = sum + dispatch_switch_16(i); i = i + 1; }
+    return sum;
 }
 
-# Each dispatch, case by case, outside the timed laps (which drop the answers): x -> x + 1 below
-# `cases`, 0 past them.
+# Each dispatch, case by case, outside the timed laps: x -> x + 1 below `cases`, 0 past them. Then the
+# row, its lap's sum checked.
 fn _row(all, name, dispatch, cases, fp): i64 {
     var x = 0;
     while (x < cases) {
@@ -121,7 +127,7 @@ fn _row(all, name, dispatch, cases, fp): i64 {
         x = x + 1;
     }
     if (fncall1(dispatch, cases) != 0) { return bc_fail(name, "a value past the cases did not take the default"); }
-    return bc_time(all, name, fp, N);
+    return bc_row(all, name, fp, N, cases * (cases + 1) / 2);
 }
 
 var N = 100000;
