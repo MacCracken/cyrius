@@ -687,7 +687,7 @@ Process management with Result returns.
 | `path_which_in` | `path_which_in(path_env, name) → cstr/0` | The same search over a PATH-shaped string (`:`-separated; `;` on Windows) the caller holds; 0 for a 0 list (6.7.20) |
 
 **`exec_feed` — bytes into a child's stdin (6.7.22).** For a tool that reads its input on stdin (`wl-copy`, `gpg`,
-`zstd`, a formatter). On every target:
+`zstd`, a formatter). On every target but cx, whose cxvm starts no process (the answer is -1 and `st[0]` is -1):
 - **It cannot deadlock**: input and stderr move together, and stderr past `err_cap` is read and dropped. `err_len_out`
   gets the bytes kept (0 for either when not wanted).
 - **A child that exits without reading does not end the caller**: no SIGPIPE is raised, and the caller's signal mask

@@ -10821,7 +10821,7 @@ platform variant at compile time, so sources stay target-agnostic.
 - `exec_vec(args)`, `exec_capture(args, buf, buflen)`, `exec_env(args, env)` — vec-based forms
 - `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
 - `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st)` — `data[0..n)` on the child's stdin, its stderr kept
-  (6.7.22; every target)
+  (6.7.22; every target but cx, where it is -1)
 - `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
 - `path_which(name)` / `path_which_in(path_env, name)` — the program a bare name runs, looked up on `PATH` (6.7.20;
   every target): `<dir>\<name>.exe` in each absolute `;` entry, or `<name>` as given when it ends in `.exe`; never a
