@@ -759,7 +759,9 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 #### agnos — the 1.57.17 / 1.57.18 peers (lane agnos)
 
-Nothing here changes a program for another target. No decision: each is what the source already says.
+Only lib/http.cyr changes a program for another target: a wait that fails for any reason (-12, -9), not -38 alone, now
+leaves the read or send bounded by the socket's own timeout (AG-6). AG-5's four arguments are the agent default a3; the
+rest is what the source already says.
 
 **AG-1 — agnos: `sys_chdir` changes the directory on an agnos 1.57.18+ kernel**
 - It answered -38 on every kernel. On 1.57.18 and later it is `chdir`#112: 0, or -1 for a name that is no directory,
@@ -793,8 +795,11 @@ Nothing here changes a program for another target. No decision: each is what the
   a failed flush and for an fd that is no file (the console, a pipe, a socket), as Linux refuses it; they answered 0
   for anything. A caller that checks the answer on stdout or a pipe now sees the -1.
 - A program that relied on one `xfsync` to flush its other files calls `sys_sync()`. An older kernel is unchanged.
+- ⚠ patra's `jsonl_append` to the console or a pipe answers `PATRA_ERR_IO` there with patra 1.17.2, though the record
+  was written: it reads the new -1 as a failed flush. A patra release that asks the fd's kind repairs it. A regular
+  file is unaffected.
 
-**AG-5 — agnos: `sys_epoll_wait` takes Linux's four arguments**
+**AG-5 — agnos: `sys_epoll_wait` takes Linux's four arguments (a3, agent default 2026-12-18)**
 - `sys_epoll_wait(epfd, events, max)` stops compiling for agnos: `'sys_epoll_wait' expects 4 arguments, got 3`. Pass
   the timeout, in ms: 0 is the poll it was, < 0 waits without limit. The agnos build of a portable caller that passes
   four was refused through 6.7.21 and compiles now.
@@ -802,14 +807,18 @@ Nothing here changes a program for another target. No decision: each is what the
   answer: a signal came first. A `max` below 1 is -1.
 - On agnos, `async_await_readable_ms(fd, ms)` now keeps its bound on a channel end, a signalfd and a timerfd too
   (1.57.18): it answered 1 at once, and the read that followed had no limit. A pipe, a file and the keyboard still
-  answer 1 at once. The first wait opens an epoll instance that stays open: one of the process's 32 fds.
+  answer 1 at once. The first wait opens an epoll instance that stays open: one of the process's 32 fds. A program
+  that closes every fd may close it too: the next wait opens another.
 
 **AG-6 — agnos: `fd_wait_ready` waits, and `net_connect_nb` honours its timeout (agnos 1.57.18)**
 - `fd_wait_ready` answered -38 for every fd. It now answers 1 / 0 / -4 for a tagged socket, a channel end, a signalfd
   and a timerfd, as on Linux, and -9 for a pipe, a file and the console, which agnos cannot watch. A kernel before
   1.57.18 still answers -38. A caller that read any negative as "read without waiting" still can.
 - What is built on it starts to work there: `ws_recv_frame_timeout` answers `WS_RECV_TIMEOUT` where it answered
-  `WS_RECV_ERROR`, and lib/http.cyr's waits and a server's stop-flag wait keep their bound.
+  `WS_RECV_ERROR`; lib/http.cyr's waits keep their bound; and in sandhi a stream's idle turn comes, a request's
+  deadline and the drain after a refused request end on time, and an idle connection the peer has closed is not reused.
+- lib/http.cyr, on every target: a wait that fails for any reason now sets the socket's own timeout to the time left, so
+  the read or send after it is bounded. Only -38 did; after any other failure the call could block past the deadline.
 - ⚠ `net_connect_nb(fd, addr, port, timeout_ms)` blocked up to ~8 s whatever `timeout_ms` was, so a connect slower
   than its timeout still succeeded. It is now `_NET_CONN_NB_TIMEOUT` (-2) at `timeout_ms`, and a `timeout_ms` of 0 is
   one look, which a remote host cannot meet. Give the connect the time it needs. A refusal is `_NET_CONN_NB_ERR` (-1)
