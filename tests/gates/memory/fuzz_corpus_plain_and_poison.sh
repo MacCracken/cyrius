@@ -26,6 +26,13 @@
 # poison_ab_differential.sh; every harness here passes it too (6.7.18), at twice the cost.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+# 6.7.22: freelist, hashmap, str_coerce and vec draw their cases from fuzz/fz_driver.cyr's seeds (each was
+# one fixed run, so its --poison run repeated it). Re-runnable, one lib mutant per harness they must
+# catch (`cyrius run programs/dev/mutate.cyr tests/gates/memory/fuzz_corpus_plain_and_poison.sh`):
+# mutant: hashmap lib/hashmap.cyr map_delete "store64(ep + 16, 2);" => "store64(ep + 16, 0);" -> "hashmap fuzz: FAIL case"
+# mutant: vec lib/vec.cyr vec_remove "ri < len - 1" => "ri < len - 2" -> "vec fuzz: FAIL case"
+# mutant: str_coerce lib/str.cyr str_cat_a "    if (newlen == 0) { return str_from_a(alloc, \"\"); }\n" => "" -> "str coerce fuzz: FAIL case"
+# mutant: freelist lib/freelist.cyr _fl_class "if (size <= 256) { return 4; }" => "if (size <= 257) { return 4; }" -> "freelist fuzz: FAIL case"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
