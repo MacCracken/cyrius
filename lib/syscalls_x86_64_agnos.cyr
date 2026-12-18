@@ -131,8 +131,8 @@ enum SysNrAgnos {
     #   the actual program-exit syscall (#0) rather than scan for any `mov eax,60`.
     SYS_CONSOLE_MODE = 110;       # console_mode(set, clear) → the console's flags BEFORE the call / -1
     #   (agnos 1.57.13). Bits: AgnosConsoleMode below — CM_NOECHO a mode, CM_FLUSH a set-only action,
-    #   CM_NOSERIAL per process (1.57.18); see sys_console_mode. A new number, not an arity widen: unused argument registers carry
-    #   stale values on this ABI. CHANGELOG [6.7.11]
+    #   CM_NOSERIAL per process (1.57.18); see sys_console_mode. A new number, not an arity widen: unused
+    #   argument registers carry stale values on this ABI. CHANGELOG [6.7.11]
     SYS_SYMLINK = 63;             # symlink(target, targetlen, linkpath, linkpathlen) → 0 / -1 (a4=r10).
     #   target/targetlen = the link's TEXT contents (1..4096 B; NOT a path the kernel resolves);
     #   linkpath/linkpathlen = where the link is created (ext2 only). agnos #63 — the next free
@@ -926,7 +926,7 @@ fn sys_getegid(): i64 { return 0; }
 # socket). A read-only fd syncs its file too, and a directory fd is 0. A kernel before 1.57.18 has no
 # per-file flush: there it is sync#12, every mounted filesystem, a superset, whose answer is 0.
 # ⛔ The kernel is picked by its version, never by falling back on a -1: #115 answers -1 for a flush
-# that FAILED too (a ZFS commit's deferred EIO), and a retry through sync#12 would report it as done.
+# that FAILED too (a ZFS commit's late EIO), and a retry through sync#12 would report it as done.
 # CHANGELOG [6.7.22]
 fn sys_fsync(fd): i64 {
     if (_agnos_has_1718() == 1) { return syscall(SYS_FSYNC, fd); }
