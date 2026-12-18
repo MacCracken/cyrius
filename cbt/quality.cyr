@@ -260,6 +260,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (vec_len(xprog_files) > 0) { srcs = _cov_drop_corpus(srcs, xprog_files); }
     var all_path = vec_new();                 # every public fn, for --per-entry
     var all_name = vec_new();
+    var all_bare = vec_new();                 # ... and its name without its `mod` (6.7.22)
 
     var total_files = 0;
     var covered_files = 0;
@@ -304,6 +305,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         var called = 0;
         var xcalled = 0;
         var pos = 0;
+        _src_mod_n = 0;
         var lno = 0;                          # this line's number, as a coverage record counts it
         var xpath = 0;                        # this file as a record's key, and as a bundle's module
         var xmod = 0;
@@ -317,7 +319,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
             var le = pos;
             while (le < ln) { if (load8(lbuf + le) == 10) { break; } le = le + 1; }
             var ns = 0 - 1;
-            if (depth == 0) { ns = _src_public_fn_at(lbuf, pos, le, fpriv); }
+            if (depth == 0) { ns = _src_public_fn_at(lbuf, _src_mod_at(lbuf, pos, le), le, fpriv); }
             depth = depth + _src_brace_delta(lbuf, pos, le);
             if (depth < 0) { depth = 0; }
             var fname_len = 0;
@@ -329,36 +331,41 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
             if (ns >= 0) {
                 pub_fns = pub_fns + 1;
                 total_fns = total_fns + 1;
+                # 6.7.22: the name a test writes — `net_dial` for `dial` below `mod net;`, where a
+                # `use net.dial;` lets it write `dial` too
+                var sym = _src_symbol(lbuf, ns, fname_len);
+                var bare = str_from_buf(lbuf + ns, fname_len);
                 if (per_entry == 1) {
                     vec_push(all_path, spath);
-                    vec_push(all_name, str_from_buf(lbuf + ns, fname_len));
+                    vec_push(all_name, sym);
+                    vec_push(all_bare, bare);
                 }
                 # ⛔ 6.6.8: a WHOLE-IDENTIFIER match over a corpus whose comments, strings and
                 # char literals are blanked. A raw substring match counted `check_due` as
                 # referenced by every `check_due_at(` and `str_lt` by a comment naming it, so
                 # samay's `--min 100` passed with functions no test referenced. (6.6.10: a
                 # token ending at the corpus's last byte is a token — axis 2's v6.5.8 case.)
-                if (_src_ids_has(refs, lbuf + ns, fname_len) == 1) {
+                if (_cov_named(refs, sym, bare) == 1) {
                     called = called + 1;
                     covered_fns = covered_fns + 1;
                 } else {
                     vec_push(miss_path, spath);
-                    vec_push(miss_name, str_from_buf(lbuf + ns, fname_len));
+                    vec_push(miss_name, sym);
                 }
                 if (xids != 0) {
                     var nth = _covx_nth(xseen, xpath, lbuf + ns, fname_len);
-                    if (_covx_hit(xids, xpath, lno, xmod, nth, lbuf + ns, fname_len) == 1) {
+                    if (_covx_hit(xids, xpath, lno, xmod, nth, sym, bare) == 1) {
                         xcalled = xcalled + 1;
                         xcovered_fns = xcovered_fns + 1;
                     } else {
                         var why = 0;
-                        if (_covx_hit(_covx_kids, xpath, lno, xmod, nth, lbuf + ns, fname_len) == 1) { why = 1; }
-                        elif (_src_ids_has(_covx_names, lbuf + ns, fname_len) == 1) {
+                        if (_covx_hit(_covx_kids, xpath, lno, xmod, nth, sym, bare) == 1) { why = 1; }
+                        elif (_src_ids_has(_covx_names, str_data(sym), str_len(sym)) == 1) {
                             why = 2;
                             xtwins = xtwins + 1;
                         }
                         vec_push(xmiss_path, spath);
-                        vec_push(xmiss_name, str_from_buf(lbuf + ns, fname_len));
+                        vec_push(xmiss_name, sym);
                         vec_push(xmiss_why, why);
                     }
                 }
@@ -463,7 +470,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (_verbose == 1 || (gate_fail == 1 && xids == 0)) { _cov_print_misses(miss_path, miss_name); }
     if (xids != 0 && (_verbose == 1 || gate_fail == 1)) { _covx_print_misses(xmiss_path, xmiss_name, xmiss_why); }
     if (per_entry == 1) {
-        if (_cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name) != 0) { return 1; }
+        if (_cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name, all_bare) != 0) { return 1; }
     }
     var rc = 0;
     if (min_pct >= 0) {
@@ -575,10 +582,17 @@ fn _cov_print_misses(miss_path, miss_name): i64 {
     return 0;
 }
 
+# 1 when the identifiers `set` hold a fn's registered name or, for one below a `mod`, the name a
+# `use` gives it (its own). CHANGELOG [6.7.22]
+fn _cov_named(set, sym, bare): i64 {
+    if (_src_ids_has(set, str_data(sym), str_len(sym)) == 1) { return 1; }
+    return _src_ids_has(set, str_data(bare), str_len(bare));
+}
+
 # 6.6.17 (P5-A) — `--per-entry`: for each corpus entry (a .tcyr or a RUN program), the public fns
 # it references — whole identifiers in its CODE, the rule the totals use, read from the entry's
 # own slice of the blanked corpus.
-fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name): i64 {
+fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name, all_bare): i64 {
     println("");
     println("-- References by corpus entry --");
     var ei = 0;
@@ -593,8 +607,7 @@ fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name):
         var hit = vec_new();
         var fi = 0;
         while (fi < vec_len(all_name)) {
-            var nm = vec_get(all_name, fi);
-            if (_src_ids_has(set, str_data(nm), str_len(nm)) == 1) { vec_push(hit, fi); }
+            if (_cov_named(set, vec_get(all_name, fi), vec_get(all_bare, fi)) == 1) { vec_push(hit, fi); }
             fi = fi + 1;
         }
         var ep = vec_get(ent_path, ei);
@@ -1101,9 +1114,6 @@ var _covx_oom = 0;          # 1 once a key could not be kept: the figures would 
 # callout's) are one string. Windows' `\` reads as `/`, and letter case is folded on Windows and
 # macOS, whose file systems open `src/Shapes.cyr` for `src/shapes.cyr`. A fresh cstr.
 fn _covx_path(p): i64 {
-    #ifdef CYRIUS_TARGET_WIN
-    p = _tc_fwd_slashes(p);
-    #endif
     var a = _abs_path(p);
     #ifdef CYRIUS_TARGET_WIN
     a = _tc_fwd_slashes(a);
@@ -1206,8 +1216,9 @@ fn _covx_from(path): i64 {
 # module's declarations of the name it is (the k-th: distlib drops lines, so a source's own line
 # numbers do not carry over). Only a bundle in this project's ./dist counts: a vendored one under
 # lib/ is another package, whose module may be named as one here is.
-# Answers 0 for any other file, else { modules, ordinals }: two vecs by line (`dist:<module>`, or
-# 0 before the first; 0 on a line that declares no fn). CHANGELOG [6.7.22]
+# Answers 0 for any other file, else { modules, ordinals, names }: three vecs by line
+# (`dist:<module>`, or 0 before the first; 0 on a line that declares no fn; the name declared, a
+# Str, as the source spells it: a record's may carry a `mod`). CHANGELOG [6.7.22]
 var _covx_bun_path = 0;     # the bundles indexed this run, and their indexes
 var _covx_bun_idx = 0;
 fn _covx_bundle(p): i64 {
@@ -1249,6 +1260,7 @@ fn _covx_bundle_index(p): i64 {
     _src_blank_noncode(b, n);
     var mods = vec_new();
     var ords = vec_new();
+    var nams = vec_new();
     var seen = _src_ids_new(0);
     if (seen == 0) { _covx_oom = 1; return 0; }
     var owner = 0;
@@ -1260,19 +1272,25 @@ fn _covx_bundle_index(p): i64 {
         var mk = _covx_marker(t, s, e);
         if (mk != 0) { owner = mk; depth = 0; }
         var k = 0;
+        var nm = 0;
         if (owner != 0 && depth == 0) {
-            var ns = _src_decl_at(b, s, e);
-            if (ns >= 0) { k = _covx_nth(seen, owner, b + ns, _src_ident_end(b, ns, e) - ns); }
+            var ns = _src_decl_at(b, _src_mod_at(b, s, e), e);
+            if (ns >= 0) {
+                nm = str_new(b + ns, _src_ident_end(b, ns, e) - ns);
+                k = _covx_nth(seen, owner, str_data(nm), str_len(nm));
+            }
         }
         depth = depth + _src_brace_delta(b, s, e);
         if (depth < 0) { depth = 0; }
         vec_push(mods, owner);
         vec_push(ords, k);
+        vec_push(nams, nm);
         s = e + 1;
     }
-    var idx = alloc(16);
+    var idx = alloc(24);
     store64(idx, mods);
     store64(idx + 8, ords);
+    store64(idx + 16, nams);
     return idx;
 }
 
@@ -1318,11 +1336,12 @@ fn _covx_keep(set, b, n): i64 {
     return 0;
 }
 
-# 1 when `set` holds the declaration of nm[0, nl) at line `ln` of the source whose key path is
-# `p`, its `k`-th of that name — entered there, or in this project's bundle of module `owner`.
-fn _covx_hit(set, p, ln, owner, k, nm, nl): i64 {
-    if (_covx_has(set, p, 58, ln, nm, nl) == 1) { return 1; }
-    return _covx_has(set, owner, 35, k, nm, nl);
+# 1 when `set` holds the fn registered as `sym` and declared as `bare` at line `ln` of the source
+# whose key path is `p`, its `k`-th of that name — entered there, or in this project's bundle of
+# module `owner`.
+fn _covx_hit(set, p, ln, owner, k, sym, bare): i64 {
+    if (_covx_has(set, p, 58, ln, str_data(sym), str_len(sym)) == 1) { return 1; }
+    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));
 }
 
 # Read one dump: every record after a `# cyrius-coverage 1` header joins the sets
@@ -1387,7 +1406,10 @@ fn _covx_record(r, n): i64 {
     var bun = vec_get(_covx_buns, i);
     if (bun != 0 && ln >= 1 && ln <= vec_len(load64(bun))) {
         var ord = vec_get(load64(bun + 8), ln - 1);
-        if (ord > 0) { _covx_add(set, vec_get(load64(bun), ln - 1), 35, ord, nm, k); }
+        if (ord > 0) {
+            var dn = vec_get(load64(bun + 16), ln - 1);
+            _covx_add(set, vec_get(load64(bun), ln - 1), 35, ord, str_data(dn), str_len(dn));
+        }
     }
     return 1;
 }
@@ -2266,9 +2288,10 @@ fn _hdr_guard_else(b, ns, nl, rk): i64 {
 var _hdr_pairs = 0;     # _src_ids set: the names whose call returns a stack enum's pair
 # _hdr_fns: the file's depth-0 fns, _HDR_FN bytes each — +0 name off, +8 len, +16 body `{` (-1
 # none), +24 its `}`, +32 return class, +40 / +48 the pair call that makes it pair-returning
-# (len 0: none), +56 1 when that call is propagated by `?` (6.7.13).
+# (len 0: none), +56 1 when that call is propagated by `?` (6.7.13), +64 its registered name
+# (`_src_symbol`, a Str; 6.7.22).
 var _hdr_fns = 0;
-var _HDR_FN = 64;
+var _HDR_FN = 72;
 
 # The offset of the matching `}` of the `{` at b[p] in the blanked buffer, or len.
 fn _hdr_block_end(b, len, p): i64 {
@@ -2464,6 +2487,14 @@ fn _hdr_enum_members(b, len, r, own): i64 {
     return 0;
 }
 
+# The fn record `f` returns a pair: a call of it by either name it goes by, its own (a `use`) and
+# its `mod`'s, is one. CHANGELOG [6.7.22]
+fn _hdr_pair_add(b, f): i64 {
+    var sym = load64(f + 64);
+    _src_ids_add(_hdr_pairs, b + load64(f), load64(f + 8));
+    return _src_ids_add(_hdr_pairs, str_data(sym), str_len(sym));
+}
+
 # The pre-pass: every depth-0 fn of the (blanked) file, its body and return class; the pair
 # names; then the propagation to a fixpoint (each fn it reaches records the call it returns).
 fn _hdr_pair_scan(b, len): i64 {
@@ -2471,12 +2502,13 @@ fn _hdr_pair_scan(b, len): i64 {
     _hdr_pairs = _src_ids_new(len);
     var own = _src_ids_new(len);
     var pos = 0;
+    _src_mod_n = 0;
     var depth = 0;
     while (pos < len) {
         var le = pos;
         while (le < len) { if (load8(b + le) == 10) { break; } le = le + 1; }
         if (depth == 0) {
-            var ns = _src_decl_at(b, pos, le);
+            var ns = _src_decl_at(b, _src_mod_at(b, pos, le), le);
             if (ns >= 0) {
                 var nl = _src_ident_end(b, ns, le) - ns;
                 var op = _src_skip_ws(b, ns + nl, le);
@@ -2494,6 +2526,7 @@ fn _hdr_pair_scan(b, len): i64 {
                     store64(f + 40, 0);
                     store64(f + 48, 0);
                     store64(f + 56, 0);
+                    store64(f + 64, _src_symbol(b, ns, nl));
                     vec_push(_hdr_fns, f);
                     _src_ids_add(own, b + ns, nl);
                 }
@@ -2520,7 +2553,7 @@ fn _hdr_pair_scan(b, len): i64 {
     i = 0;
     while (i < vec_len(_hdr_fns)) {
         var f4 = vec_get(_hdr_fns, i);
-        if (load64(f4 + 32) == 4) { _src_ids_add(_hdr_pairs, b + load64(f4), load64(f4 + 8)); }
+        if (load64(f4 + 32) == 4) { _hdr_pair_add(b, f4); }
         i = i + 1;
     }
     var changed = 1;
@@ -2535,7 +2568,7 @@ fn _hdr_pair_scan(b, len): i64 {
                     store64(g + 40, via);
                     store64(g + 48, _hdr_via_n);
                     store64(g + 56, _hdr_via_q);
-                    _src_ids_add(_hdr_pairs, b + load64(g), load64(g + 8));
+                    _hdr_pair_add(b, g);
                     changed = 1;
                 }
             }
@@ -2659,6 +2692,7 @@ fn cmd_header(arg): i64 {
     println("");
 
     var pos = 0;
+    _src_mod_n = 0;                           # 6.7.22: `mod net;` makes a fn below it `net_<fn>`
     var depth = 0;                            # brace depth: an `impl` method is not FFI surface
     while (pos < hn) {
         var ls = pos;
@@ -2673,7 +2707,7 @@ fn cmd_header(arg): i64 {
         depth = depth + _src_brace_delta(hbuf, ls, le);
         if (depth < 0) { depth = 0; }
         if (d0 != 0) { continue; }
-        var fname_start = _src_public_fn_at(hbuf, ls, le, fpriv);
+        var fname_start = _src_public_fn_at(hbuf, _src_mod_at(hbuf, ls, le), le, fpriv);
         if (fname_start < 0) { continue; }
 
         # Extract function name; its `(` must follow on the same line
@@ -2726,7 +2760,8 @@ fn cmd_header(arg): i64 {
         } else {
             _ow("cyr_val ");
         }
-        sys_write(STDOUT_FD, hbuf + fname_start, fname_len);
+        var sym = _src_symbol(hbuf, fname_start, fname_len);
+        sys_write(STDOUT_FD, str_data(sym), str_len(sym));
         _ow("(");
         # 6.7.11 — a fully variadic `fn f(...)` is `(void)` in C: pre-C23 C refuses a bare
         # `(...)`, and the callee reads no argument (a cyrius variadic tail is never read:

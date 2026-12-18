@@ -110,6 +110,9 @@
 #   the parameter walk skips spaces alone (a newline is a name)     → H13 FAIL (7)
 #   the trailing trim drops spaces alone (a newline before `,`)     → H13 FAIL (the comments row)
 #   _hdr_only_ellipsis blind to newlines (a wrapped `...` alone)    → H13 FAIL (the variadic row, cc)
+# 6.7.22 — H14, A FILE UNDER `mod`: the compiler registers `dial` below `mod net;` as `net_dial`, and
+# the header declared `dial`, a symbol no object holds, so a C caller did not link.
+#   _src_mod_at never sets a name (the 6.7.21 header)               → H14 FAIL (prototypes, refusal, C)
 #   an empty list only when `(` meets `)` (`fn e0(` / `)` → `e0()`) → H13 FAIL (the (void) row)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -798,6 +801,48 @@ if command -v cc > /dev/null 2>&1; then
         "$(cc -std=c11 -pedantic-errors -fsyntax-only -x c o13c.c > /dev/null 2>&1; echo $?) $(cc -std=c11 -pedantic-errors -fsyntax-only -x c o13tc.c > /dev/null 2>&1; echo $?) $(cc -std=c11 -pedantic-errors -fsyntax-only -x c o13 > /dev/null 2>&1; echo $?)"
 else
     echo "  SKIP (named): H13's C arity row — no C compiler (cc) on this host"; skips=$((skips + 1))
+fi
+
+# ── H14 (6.7.22): a fn below `mod NAME;` is `NAME_fn`, the symbol its object holds.
+echo "H14 — a file under mod declares the symbols it defines:"
+cat > md.cyr <<'EOF'
+object;
+fn above(a): i64 { return a; }
+mod net;
+fn dial(a, b): i64 { return a * 10 + b; }
+fn main(a): i64 { return a + 1; }
+fn two(a): (i64, i64) { return (a, a + 1); }
+pub mod tel; fn dial(a): i64 { return a + 2; }
+EOF
+rc14=0; "$CY" header md.cyr > o14 2> e14 || rc14=$?
+check "exit 0, nothing on stderr" "0 0" "$rc14 $(wc -c < e14 | tr -d ' ')"
+check "above the mod line, below it, a main below it, below a second mod" "1 1 1 1" \
+    "$(has o14 'cyr_val above(cyr_val a);') $(has o14 'cyr_val net_dial(cyr_val a, cyr_val b);') $(has o14 'cyr_val net_main(cyr_val a);') $(has o14 'cyr_val tel_dial(cyr_val a);')"
+check "no prototype by the bare name" 0 "$(grep -cE ' (dial|main|two)\(' o14 || true)"
+printf 'mod net;\nfn mk(a): Result { return Ok(a); }\nfn f(a): i64 { return net_mk(a); }\nuse net.mk;\nfn g(a): i64 { return mk(a); }\n' > md2.cyr
+rc14b=0; "$CY" header md2.cyr > o14b 2> e14b || rc14b=$?
+check "a word fn that returns a mod fn's pair is refused, by net_mk and by mk" "1 2" "$rc14b $(grep -c '^error: cyrius header: ' e14b || true)"
+if [ "$CCX86" = 1 ]; then
+    cp o14 ffi14.h
+    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/md.cyr" > "$D/md.o" 2> /dev/null) || :
+    cat > c14.c <<'CEOF'
+#include <stdio.h>
+#include "ffi14.h"
+extern void _cyrius_init(void);
+int main(void) {
+    _cyrius_init();
+    cyr_val2 t = net_two(8);
+    printf("%ld %ld %ld %ld %ld %ld\n", (long)above(5), (long)net_dial(4, 2), (long)net_main(6), (long)tel_dial(1), (long)t.w0, (long)t.w1);
+    return 0;
+}
+CEOF
+    if cc -std=c11 -O1 -mno-red-zone c14.c md.o -I. -o c14 > cc14.err 2>&1; then
+        check "a C caller links and reads every value" "5 42 7 3 8 9" "$(./c14 2>&1)"
+    else
+        check "the C caller links against the mod object" 0 1; sed 's/^/    /' cc14.err | head -5
+    fi
+else
+    echo "  SKIP (named): H14's C caller — $CCX86_WHY"; skips=$((skips + 1))
 fi
 cd "$ROOT" || exit 2
 echo ""

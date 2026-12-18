@@ -30,15 +30,21 @@
 #   D11 this repo's lib/: a program that allocates enters lib/alloc.cyr, and leaves every fn of
 #       lib/alloc_macos.cyr, lib/alloc_windows.cyr, lib/alloc_agnos.cyr and lib/alloc_cx.cyr
 #       unexecuted
+#   M1  a fn below `mod net;` is `net_<fn>`: a test that calls `net_dial(..)`, and one that writes
+#       `use net.ring;` and calls `ring(..)`, reference it; a miss is listed by the name a test must
+#       write; a fn above the `mod` line, and one below a second `mod`, go by theirs; --per-entry too
+#   M2  the same fns executed, in the file and through the project's bundle
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/coverage_exec_by_declaration.sh`):
-# mutant: by_name cbt/quality.cyr _covx_hit "    return _covx_has(set, owner, 35, k, nm, nl);" => "    return _src_ids_has(_covx_names, nm, nl);" -> "D1 the other platform's file"
+# mutant: by_name cbt/quality.cyr _covx_hit "    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));" => "    return _src_ids_has(_covx_names, str_data(sym), str_len(sym));" -> "D1 the other platform's file"
 # mutant: no_line cbt/quality.cyr _covx_key "    o = o + fmt_int_buf(num, _covx_kb + o);" => "    if (sep == 35) { o = o + fmt_int_buf(num, _covx_kb + o); }" -> "D2 the arm that did not run"
 # mutant: raw_path cbt/quality.cyr _covx_path "if (m == 1 && load8(a + s) == 46) { continue; }" => "" -> "D3 ./src"
 # mutant: no_beside cbt/quality.cyr _covx_opened "if (file_exists(b) == 1) { return b; }" => "" -> "D3 beside the entry"
 # mutant: no_store cbt/quality.cyr _covx_opened "if (file_exists(make_path(slot, f)) == 1) { return f; }" => "" -> "D4 a lib/ beside the entry"
 # mutant: no_bundle cbt/quality.cyr _covx_record "if (ord > 0)" => "if (ord < 0)" -> "D5 the bundle's fns"
 # mutant: any_bundle cbt/quality.cyr _covx_bundle "    if (strlen(p) <= dl || memeq(p, _covx_dist, dl) == 0) { return 0; }" => "" -> "D6 a vendored bundle"
+# mutant: no_mod cbt/srcscan.cyr _src_mod_at "    _src_mod_n = e - s;" => "" -> "M1 a mod file's references"
+# mutant: no_use cbt/quality.cyr _cov_named "    return _src_ids_has(set, str_data(bare), str_len(bare));" => "    return 0;" -> "M1 a mod file's references"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -236,6 +242,34 @@ unset CYRIUS_ASYNC
 if grep -q '^  modu.cyr  .* 1/2 executed$' "$W/out" && miss 'src/modu.cyr: modu_dead'; then ok "D7 a [build] modules file is measured as itself"; else bad "D7 a [build] modules file $(got)"; fi
 if grep -q '^  k.cyr  .* 5/5 executed$' "$W/out"; then ok "D8 a private file's pub fn, a const fn, an #inline fn, a generic instance and an async fn count"; else bad "D8 the kinds of fn $(got)"; fi
 
+# ── M1 M2: a file under `mod` ─────────────────────────────────────────────────────────────────────
+proj mods
+printf '\n[lib]\nmodules = ["src/last.cyr", "src/m.cyr"]\n' >> "$P/cyrius.cyml"
+printf 'fn last_f(): i64 { return 1; }\n' > "$P/src/last.cyr"
+cat > "$P/src/m.cyr" <<'EOF'
+fn above(): i64 { return 1; }
+mod net;
+fn dial(a): i64 { return a; }
+fn ring(a): i64 { return a; }
+fn hang(a): i64 { return a; }
+fn main(a): i64 { return a; }
+pub mod tel; fn dial(a): i64 { return a + 1; }
+EOF
+printf 'include "src/last.cyr"\ninclude "src/m.cyr"\nuse net.ring;\nvar r = last_f() + above() + net_dial(1) + ring(1) + tel_dial(1) - 6;\nsyscall(60, r);\n' > "$P/tests/tcyr/t.tcyr"
+cov -v --per-entry
+want='  src/m.cyr: net_hang;  src/m.cyr: net_main;'
+miss=$(sed -n '/^-- Unreferenced (/,/^$/p' "$W/out" | grep '^  src/' | tr '\n' ';')
+if [ "$RC" = 0 ] && grep -q '^  Functions referenced: 5/7 (' "$W/out" && [ "$miss" = "$want" ] \
+    && grep -qx '  tests/tcyr/t.tcyr: 5 of 7 public fns' "$W/out" && grep -qx '      src/m.cyr: tel_dial' "$W/out"; then
+    ok "M1 a mod file's references count by either name a test can write (5 of 7), its misses are net_hang and net_main"
+else bad "M1 a mod file's references (rc $RC: $(grep -m1 'Functions referenced' "$W/out"); unreferenced '$miss', want '$want')"; fi
+cov --exec -v
+if ran 5/7 && miss 'src/m.cyr: net_hang' && miss 'src/m.cyr: net_main'; then ok "M2 a mod file's fns count as executed"; else bad "M2 a mod file's fns $(got)"; fi
+( cd "$P" && TMPDIR="$W/tmp" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" distlib ) > "$W/out" 2> "$W/err" || true
+sed -i 's|^include "src/last.cyr"$|include "dist/mods.cyr"|; /^include "src\/m.cyr"$/d' "$P/tests/tcyr/t.tcyr"
+cov --exec -v
+if grep -q '^# --- m.cyr ---$' "$P/dist/mods.cyr" && ran 5/7; then ok "M2 ... and through the project's bundle"; else bad "M2 through the bundle $(got)"; fi
+
 # ── D11: this repo's lib/ ─────────────────────────────────────────────────────────────────────────
 proj repo
 cp -R lib "$P/lib"
@@ -251,6 +285,6 @@ grep -qxF '  lib/alloc_macos.cyr: alloc  (a twin: another declaration of this na
 if [ -z "$bad11" ]; then ok "D11 a fn run only in lib/alloc.cyr leaves its macos, windows, agnos and cx twins unexecuted"
 else bad "D11 this repo's alloc twins:$bad11"; fi
 
-[ "$GATE_ROWS" -ge 20 ] || bad "only $GATE_ROWS rows ran"
+[ "$GATE_ROWS" -ge 23 ] || bad "only $GATE_ROWS rows ran"
 [ "$GATE_FAILS" = 0 ] || { echo "FAIL: $G — $GATE_FAILS row(s)"; exit 1; }
 echo "PASS: $G ($GATE_ROWS rows: executed coverage is counted by file and line; platform files and #ifdef arms no longer count for each other)"

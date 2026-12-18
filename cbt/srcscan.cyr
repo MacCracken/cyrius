@@ -275,13 +275,57 @@ fn _src_public_fn_at(buf, ls, le, fpriv): i64 {
     return ns;
 }
 
+# ⛔ 6.7.22 — A FN BELOW `mod NAME;` IS `NAME_fn` TO EVERYONE BUT ITS OWN LINE: the compiler registers
+# that name (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a caller, a C host and a coverage
+# record use it. `cyrius coverage` asked for the bare name and read every such file as 0 % referenced
+# and 0 % executed; `cyrius header` wrote prototypes for symbols that do not exist. The walkers of a
+# file reset `_src_mod_n`, ask `_src_mod_at` at each depth-0 line and name a fn by `_src_symbol`.
+# CHANGELOG [6.7.22]
+var _src_mod_s = 0;     # the `mod` in force at the line last asked about: its name's offset
+var _src_mod_n = 0;     # ... and length; 0 = none
+
+# Where the declaration on the depth-0 line buf[ls, le) starts: past the `mod NAME;` the line opens
+# with (after `private;`, `pub` / `public`; the `;` is optional, as the compiler has it), which is
+# then in force, else ls.
+fn _src_mod_at(buf, ls, le): i64 {
+    var p = _src_skip_ws(buf, ls, le);
+    if (_src_word_at(buf, p, le, "private", 7) == 1) {
+        p = _src_skip_ws(buf, p + 7, le);
+        if (p >= le) { return ls; }
+        if (load8(buf + p) != 59) { return ls; }
+        p = _src_skip_ws(buf, p + 1, le);
+    }
+    if (_src_word_at(buf, p, le, "pub", 3) == 1) { p = _src_skip_ws(buf, p + 3, le); }
+    elif (_src_word_at(buf, p, le, "public", 6) == 1) { p = _src_skip_ws(buf, p + 6, le); }
+    if (_src_word_at(buf, p, le, "mod", 3) == 0) { return ls; }
+    var s = _src_skip_ws(buf, p + 3, le);
+    var e = _src_ident_end(buf, s, le);
+    if (e == s) { return ls; }
+    _src_mod_s = s;
+    _src_mod_n = e - s;
+    p = _src_skip_ws(buf, e, le);
+    if (p < le && load8(buf + p) == 59) { p = p + 1; }
+    return p;
+}
+
+# The name the compiler registers for the fn buf[ns, ns+len) under the `mod` in force: a fresh Str.
+fn _src_symbol(buf, ns, len): i64 {
+    if (_src_mod_n == 0) { return str_from_buf(buf + ns, len); }
+    var sb = str_builder_new();
+    str_builder_add(sb, str_new(buf + _src_mod_s, _src_mod_n));
+    str_builder_add_cstr(sb, "_");
+    str_builder_add(sb, str_new(buf + ns, len));
+    return str_builder_build(sb);
+}
+
 # 1 when the identifier buf[ns, ns+len) is a program's ENTRY POINT, `main` — invoked by its
 # own file's top-level `syscall(60, main())` (or the epilogue's auto-call), never named by an
 # API caller or a test. `cyrius header` skips it (its prototype collides with the C host's
 # `int main`, 6.6.8) and `cyrius coverage` skips it (a test can never reference it, so it
-# capped every project with an entry point below 100 % — 6.6.11). One rule, both tools.
+# capped every project with an entry point below 100 % — 6.6.11). One rule, both tools. A `main`
+# below a `mod` is `NAME_main`, an ordinary fn (6.7.22).
 fn _src_is_entry_fn(buf, ns, len): i64 {
-    if (len != 4) { return 0; }
+    if (len != 4 || _src_mod_n != 0) { return 0; }
     return memeq(buf + ns, "main", 4);
 }
 
