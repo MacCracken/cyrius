@@ -1,0 +1,266 @@
+# fs_walk_types.tcyr — the tree walkers take each entry's type from the directory listing (6.7.22)
+# and return exactly the list, in the order, that the 6.7.21 walker did.
+#
+# dir_walk used to drop the type the listing had given it and ask the filesystem again: is_dir up to
+# twice per entry, is_symlink for every directory. _old_walk below IS that walker's rule, spelled
+# with the public is_dir / is_symlink / path_join / dir_list_checked, so every walk here is compared
+# with it element by element on each host — over linked directories and files, a link loop, a link to
+# itself, a dangling link, an empty directory and one that cannot be listed.
+#
+# The unknown type (a filesystem that does not record one answers DT_UNKNOWN) is forced through
+# _fs_entry, the one place that resolves it. CHANGELOG [6.7.22]
+#
+# Links need Developer Mode or an elevated process on Windows: where xsymlink is refused the linked
+# directory is a junction (`mklink /J`, no privilege) and the other link rows are named as not run.
+# The permission rows need a POSIX mode and a non-root user; they hold the one difference, a directory
+# whose parent may be read but not searched.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/audit_walk.cyr"
+
+var ROOT = 0;
+
+# "<root><tail>", NUL-terminated.
+fn _at(tail): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "cyrius_fswt_");
+    str_builder_add_int(sb, sys_getpid());
+    str_builder_add_cstr(sb, tail);
+    return str_data(str_builder_build(sb));
+}
+
+# The 6.7.21 walker's rule.
+fn _old_walk(path: Str, results, failed, prunes): i64 {
+    var names = vec_new();
+    if (dir_list_checked(path, names) < 0) { vec_push(failed, path); }
+    for (var i = 0; i < vec_len(names); i = i + 1) {
+        var name = vec_get(names, i);
+        var skip = 0;
+        if (prunes != 0) {
+            for (var k = 0; k < vec_len(prunes); k = k + 1) {
+                if (str_eq(name, vec_get(prunes, k)) == 1) { skip = 1; }
+            }
+        }
+        if (skip == 0) {
+            var full = path_join(path, name);
+            if (is_dir(full) == 1 && is_symlink(full) == 0) { _old_walk(full, results, failed, prunes); }
+            else { vec_push(results, full); }
+        }
+    }
+    return vec_len(results);
+}
+
+# 1 iff the vecs of Str `a` and `b` hold the same strings in the same order.
+fn _same(a, b): i64 {
+    if (vec_len(a) != vec_len(b)) { return 0; }
+    for (var i = 0; i < vec_len(a); i = i + 1) {
+        if (str_eq(vec_get(a, i), vec_get(b, i)) != 1) { return 0; }
+    }
+    return 1;
+}
+
+# How many of the Strs in `v` equal the cstring `s`.
+fn _count(v, s): i64 {
+    var n = 0;
+    for (var i = 0; i < vec_len(v); i = i + 1) { n = n + str_eq(vec_get(v, i), str_from(s)); }
+    return n;
+}
+
+# The type _fs_entry gives entry `name` of ROOT when the filesystem says DT_UNKNOWN.
+fn _asked(name, join): i64 {
+    var names = vec_new();
+    var types = vec_new();
+    if (_fs_entry(str_from(ROOT), join, name, strlen(name), 0, names, types) != 0) { return 0 - 1; }
+    return vec_get(types, 0);
+}
+
+# Every walk of ROOT equals the 6.7.21 walker's. `nfail` directories cannot be listed.
+fn _compare(nfail): i64 {
+    var root = str_from(ROOT);
+    var want = vec_new();
+    var wfail = vec_new();
+    _old_walk(root, want, wfail, 0);
+    assert_eq(vec_len(wfail), nfail, "premise: the directories that cannot be listed");
+    var r = vec_new();
+    var f = vec_new();
+    assert_eq(dir_walk_checked(root, r, f), nfail, "dir_walk_checked counts them");
+    assert_eq(_same(r, want), 1, "dir_walk_checked returns the 6.7.21 list, in order");
+    assert_eq(_same(f, wfail), 1, "…and names the same directories");
+    var r2 = vec_new();
+    if (nfail == 0) {                                  # else it warns on stderr, by design
+        assert_eq(dir_walk(root, r2), vec_len(want), "dir_walk returns the count");
+        assert_eq(_same(r2, want), 1, "dir_walk returns the 6.7.21 list, in order");
+    }
+    var ext = str_from(".cyr");
+    var wext = vec_new();
+    for (var i = 0; i < vec_len(want); i = i + 1) {
+        if (path_has_ext(vec_get(want, i), ext) == 1) { vec_push(wext, vec_get(want, i)); }
+    }
+    var f2 = vec_new();
+    assert_eq(_same(find_files_checked(root, ext, f2), wext), 1, "find_files_checked: the .cyr ones, in order");
+    if (nfail == 0) {
+        assert_eq(_same(find_files(root, ext), wext), 1, "find_files: the .cyr ones, in order");
+        var p = vec_new();
+        vec_push(p, str_from("b"));
+        vec_push(p, str_from("f1.cyr"));
+        var wp = vec_new();
+        _old_walk(root, wp, wfail, p);
+        assert_eq(vec_len(wp) < vec_len(want), 1, "premise: the prunes cut something");
+        var rp = vec_new();
+        dir_walk_with_prunes(root, rp, p);
+        assert_eq(_same(rp, wp), 1, "dir_walk_with_prunes returns the 6.7.21 list, in order");
+    }
+    return 0;
+}
+
+alloc_init();
+ROOT = _at("");
+xmkdir(ROOT, 493);
+xmkdir(_at("/a"), 493);
+xmkdir(_at("/a/b"), 493);
+xmkdir(_at("/empty"), 493);
+xmkdir(_at("/shut"), 493);
+file_write_all(_at("/top.cyr"), "x\n", 2);
+file_write_all(_at("/a/f1.cyr"), "x\n", 2);
+file_write_all(_at("/a/f2.txt"), "x\n", 2);
+file_write_all(_at("/a/b/g.cyr"), "x\n", 2);
+file_write_all(_at("/shut/q.cyr"), "x\n", 2);
+assert_eq(is_dir(str_from(_at("/a/b"))), 1, "premise: the fixture tree was made");
+
+test_group("a tree with no links");
+_compare(0);
+var rs = vec_new();
+dir_walk(str_from(_at("/")), rs);
+assert_eq(_count(rs, _at("/top.cyr")), 1, "a root that ends in '/' gets no second one");
+assert_eq(vec_len(dir_list(str_from(ROOT))), 4, "dir_list still gives bare names…");
+assert_eq(_count(dir_list(str_from(ROOT)), "top.cyr"), 1, "…the entry's own");
+assert_eq(_count(dir_list_full(str_from(ROOT)), _at("/top.cyr")), 1, "dir_list_full gives paths");
+
+test_group("linked directories and files, a loop, a dangling link");
+var links = 1;
+if (xsymlink("a", _at("/dlink")) != 0) { links = 0; }
+#ifdef CYRIUS_TARGET_WIN
+if (links == 0) {
+    var mk = vec_new();
+    vec_push(mk, "cmd.exe");
+    vec_push(mk, "/c");
+    vec_push(mk, "mklink");
+    vec_push(mk, "/J");
+    vec_push(mk, _at("\\dlink"));
+    vec_push(mk, _at("\\a"));
+    assert_eq(exec_vec(mk), 0, "`mklink /J` makes the linked directory");
+    println("  not run: the file / dangling / loop link rows (this process may not create symlinks)");
+}
+#endif
+#ifndef CYRIUS_TARGET_WIN
+assert_eq(links, 1, "premise: symlinks are made");
+#endif
+if (links == 1) {
+    xsymlink("f1.cyr", _at("/a/flink.cyr"));
+    xsymlink("..", _at("/a/loop"));
+    xsymlink("self", _at("/self"));
+    xsymlink("nowhere", _at("/dangling.cyr"));
+}
+assert_eq(is_symlink(str_from(_at("/dlink"))), 1, "premise: dlink is a link to a directory");
+_compare(0);
+var rl = vec_new();
+dir_walk(str_from(ROOT), rl);
+assert_eq(_count(rl, _at("/dlink")), 1, "the linked directory is recorded");
+assert_eq(_count(rl, _at("/dlink/f1.cyr")), 0, "…and not descended");
+if (links == 1) {
+    assert_eq(_count(rl, _at("/a/loop")), 1, "the loop is recorded, once");
+    assert_eq(_count(rl, _at("/dangling.cyr")), 1, "the dangling link is recorded");
+}
+
+test_group("an unknown type is asked of the filesystem");
+assert_eq(_asked("a", 1), DT_DIR, "a directory, by its path");
+assert_eq(_asked("a", 0), DT_DIR, "a directory, by its name");
+assert_eq(_asked("top.cyr", 1), DT_REG, "a file, by its path");
+assert_eq(_asked("top.cyr", 0), DT_REG, "a file, by its name");
+assert_eq(_asked("dlink", 1), DT_LNK, "a linked directory is a link, by its path");
+assert_eq(_asked("dlink", 0), DT_LNK, "a linked directory is a link, by its name");
+
+test_group("the audit's listers give the same types");
+var an = vec_new();
+var at = vec_new();
+assert_eq(_aw_dir_list_typed(str_from(ROOT), an, at), 0, "_aw_dir_list_typed lists");
+var pn = vec_new();
+var pt = vec_new();
+assert_eq(_aw_dir_list_portable(str_from(ROOT), pn, pt), 0, "_aw_dir_list_portable lists");
+assert_eq(_same(an, pn), 1, "the two name the same entries");
+var okt = 1;
+for (var ti = 0; ti < vec_len(an); ti = ti + 1) {
+    var tf = path_join(str_from(ROOT), vec_get(an, ti));
+    var tw = DT_REG;
+    if (is_symlink(tf) == 1) { tw = DT_LNK; } elif (is_dir(tf) == 1) { tw = DT_DIR; }
+    if (vec_get(at, ti) != tw || vec_get(pt, ti) != tw) { okt = 0; }
+}
+assert_eq(okt, 1, "each type is what is_symlink and is_dir say");
+
+#ifndef CYRIUS_TARGET_WIN
+test_group("a directory that cannot be listed");
+if (sys_geteuid() == 0) {
+    println("  skip: running as root (uid 0 reads a mode-000 directory) — permission rows not run");
+} else {
+    var cm = sys_chmod(_at("/shut"), 0);
+    #ifdef CYRIUS_TARGET_CX
+    if (cm == 0 - 38) { println("  skip: cxvm serves no chmod — permission rows not run"); cm = 1; }
+    #endif
+    if (cm != 1) {
+        assert_eq(cm, 0, "premise: shut/ is mode 000");
+        _compare(1);
+        sys_chmod(_at("/shut"), 493);
+
+        # The one place the list differs from 6.7.21's: a/ may be read but not searched, so stat says
+        # nothing about a/b and the old walker took that directory for a FILE. The listing says it is
+        # a directory; it cannot be opened, and it is named.
+        assert_eq(sys_chmod(_at("/a"), 292), 0, "premise: a/ is mode 444");
+        var rr = vec_new();
+        var rf = vec_new();
+        assert_eq(dir_walk_checked(str_from(ROOT), rr, rf), 1, "a directory under an unsearchable one is a failure");
+        assert_eq(_count(rf, _at("/a/b")), 1, "…by name");
+        assert_eq(_count(rr, _at("/a/b")), 0, "…and no file");
+        assert_eq(_count(rr, _at("/a/f1.cyr")), 1, "the files beside it are still listed");
+        sys_chmod(_at("/a"), 493);
+    }
+}
+#endif
+
+if (links == 1) {
+    xunlink(_at("/a/flink.cyr"));
+    xunlink(_at("/self"));
+    xunlink(_at("/dangling.cyr"));
+    #ifdef CYRIUS_TARGET_WIN
+    xrmdir(_at("/a/loop"));
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    xunlink(_at("/a/loop"));
+    #endif
+}
+#ifdef CYRIUS_TARGET_WIN
+xrmdir(_at("/dlink"));
+#endif
+#ifndef CYRIUS_TARGET_WIN
+xunlink(_at("/dlink"));
+#endif
+xunlink(_at("/shut/q.cyr"));
+xunlink(_at("/a/b/g.cyr"));
+xunlink(_at("/a/f2.txt"));
+xunlink(_at("/a/f1.cyr"));
+xunlink(_at("/top.cyr"));
+xrmdir(_at("/shut"));
+xrmdir(_at("/empty"));
+xrmdir(_at("/a/b"));
+xrmdir(_at("/a"));
+xrmdir(ROOT);
+assert_eq(is_dir(str_from(ROOT)), 0, "the fixture was removed");
+var r = assert_summary();
+syscall(60, r);

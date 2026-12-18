@@ -11,8 +11,9 @@
 # getdents64 could say ENOTDIR, so the walk never returned. It now copies exactly the Str's bytes
 # (lib/fs.cyr's _fs_cpath) and opens O_RDONLY | O_DIRECTORY | O_CLOEXEC: the kernel refuses a
 # non-directory at path resolution (-ENOTDIR), which the walkers report as "cannot list
-# directory (subtree NOT checked), error 20". macOS / Windows / agnos route through
-# dir_list_checked, which takes O_DIRECTORY since 6.7.11 (dir_list_fifo_refused.sh). CHANGELOG [6.7.12]
+# directory (subtree NOT checked), error 20". Since 6.7.22 the lister is lib/fs.cyr's _fs_list on
+# every target (dir_list's, dir_list_fifo_refused.sh), and this gate holds the walkers to it.
+# CHANGELOG [6.7.12], [6.7.22]
 #
 # AXES (Linux only — the gate needs mkfifo and timeout; anything else is a named SKIP, exit 77).
 #   A1-A3  x86_64, the FILED repro verbatim (audit_fmt_walk over "aw_probe_target", printing its
@@ -24,8 +25,8 @@
 #   A4-A5, B2  the same FIFO / file / three-walker rows on aarch64 under qemu-aarch64 (a cross
 #          compiler built from src/main_aarch64.cyr here; aarch64's O_DIRECTORY is not x86's).
 #          No qemu-aarch64 -> those rows are a named SKIP and the gate exits 77, never a PASS.
-#   M1-M2  ANTI-VACUOUS, built in: the repro against a copy of lib/audit_walk.cyr whose open is
-#          put back to plain O_RDONLY must TIME OUT on the FIFO (124), on x86 and under qemu —
+#   M1-M2  ANTI-VACUOUS, built in: the repro against a copy of lib/ whose _fs_list (lib/fs.cyr)
+#          opens with plain O_RDONLY must TIME OUT on the FIFO (124), on x86 and under qemu —
 #          so a FIFO row that passes is one that would have hung. The copy must differ in exactly
 #          that one line, or the mutation has drifted and the gate is RED.
 #
@@ -53,7 +54,7 @@ check() {
     else echo "  FAIL: $1 — expected '$2', got '$3'"; fails=$((fails + 1)); fi
 }
 
-# $1 = the include line for audit_walk.cyr. The filed repro, verbatim but for that line.
+# The filed repro, verbatim.
 mkprobe() {
     cat <<EOF
 include "lib/alloc.cyr"
@@ -65,7 +66,7 @@ include "lib/syscalls.cyr"
 include "lib/io.cyr"
 include "lib/fs.cyr"
 include "lib/process.cyr"
-include "$1"
+include "lib/audit_walk.cyr"
 
 fn main(): i64 {
     alloc_init();
@@ -121,17 +122,17 @@ var r = main();
 syscall(SYS_EXIT, r);
 EOF
 
-# The mutant: lib/audit_walk.cyr with the lister's open back to plain O_RDONLY.
-sed 's/sys_open(&cpath, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)/sys_open(\&cpath, O_RDONLY, 0)/' \
-    lib/audit_walk.cyr > "$D/aw_mut.cyr"
+# The mutant: lib/ with _fs_list's open back to plain O_RDONLY.
+mkdir "$D/m" && cp -R lib "$D/m/lib"
+sed '/^fn _fs_list(/,/^}/s/sys_open(&cpath, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)/sys_open(\&cpath, O_RDONLY, 0)/' \
+    lib/fs.cyr > "$D/m/lib/fs.cyr"
 check "M0 the mutation reverts exactly the one open" 1 \
-    "$(diff lib/audit_walk.cyr "$D/aw_mut.cyr" | grep -c '^>' | tr -d ' ')"
-mkprobe "lib/audit_walk.cyr" > "$D/p.cyr"
-mkprobe "$D/aw_mut.cyr" > "$D/pm.cyr"
+    "$(diff lib/fs.cyr "$D/m/lib/fs.cyr" | grep -c '^>' | tr -d ' ')"
+mkprobe > "$D/p.cyr"
 
-build() {   # $1 compiler, $2 source, $3 output
+build() {   # $1 compiler, $2 source, $3 output, $4 the tree whose lib/ it includes (this one)
     rc=0
-    CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1 "$1" < "$2" > "$3" 2> "$3.err" || rc=$?
+    ( cd "${4:-$ROOT}" && "$1" < "$2" > "$3" 2> "$3.err" ) || rc=$?
     chmod +x "$3" 2>/dev/null
     [ "$rc" = 0 ] && [ -s "$3" ] && echo yes || echo "no (rc $rc: $(grep -v 'unreachable fns' "$3.err" | head -2))"
 }
@@ -155,8 +156,8 @@ NOTE="aw_probe_target: cannot list directory (subtree NOT checked), error 20"
 WANTB="1|$NOTE|1|$NOTE|1|$NOTE"
 
 echo "x86_64"
-check "probe builds (tree lib/audit_walk.cyr)" yes "$(build "$CC" "$D/p.cyr" "$D/p")"
-check "probe builds (mutant audit_walk.cyr)" yes "$(build "$CC" "$D/pm.cyr" "$D/pm")"
+check "probe builds (tree lib/)" yes "$(build "$CC" "$D/p.cyr" "$D/p")"
+check "probe builds (mutant lib/fs.cyr)" yes "$(build "$CC" "$D/p.cyr" "$D/pm" "$D/m")"
 check "three-walker probe builds" yes "$(build "$CC" "$D/walkers.cyr" "$D/pw")"
 check "A1 a FIFO is refused at once, reported as an unlistable directory" "0|1" "$(run_on fifo 10 "$D/p")"
 check "A2 a regular file likewise" "0|1" "$(run_on file 10 "$D/p")"
@@ -169,8 +170,8 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     rc=0; "$CC" < src/main_aarch64.cyr > "$D/cca" 2> "$D/cca.err" || rc=$?
     chmod +x "$D/cca"
     check "cycc_aarch64 cross-built from src" yes "$( [ "$rc" = 0 ] && [ -s "$D/cca" ] && echo yes || echo "no (rc $rc)")"
-    check "probe builds (tree lib/audit_walk.cyr)" yes "$(build "$D/cca" "$D/p.cyr" "$D/pa")"
-    check "probe builds (mutant audit_walk.cyr)" yes "$(build "$D/cca" "$D/pm.cyr" "$D/pma")"
+    check "probe builds (tree lib/)" yes "$(build "$D/cca" "$D/p.cyr" "$D/pa")"
+    check "probe builds (mutant lib/fs.cyr)" yes "$(build "$D/cca" "$D/p.cyr" "$D/pma" "$D/m")"
     check "three-walker probe builds" yes "$(build "$D/cca" "$D/walkers.cyr" "$D/pwa")"
     check "A4 a FIFO is refused at once" "0|1" "$(run_on fifo 20 qemu-aarch64 "$D/pa")"
     check "A5 a regular file likewise" "0|1" "$(run_on file 20 qemu-aarch64 "$D/pa")"

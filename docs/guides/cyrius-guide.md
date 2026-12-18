@@ -11137,7 +11137,10 @@ durability on Windows was told it had it.
 **Directory Enumeration** (v6.1.18+)
 - `dir_list(path)` → `vec` of `Str` filenames
 - `is_dir(path)` → 1 (directory) or 0 (not found / file)
-- `dir_walk(path, results)` — recursive enumeration (appends file paths to the `results` vec)
+- `dir_walk(path, results)` — recursive enumeration (appends file paths to the `results` vec). Each
+  entry's type comes from the listing itself on every target (6.7.22; it was asked of the filesystem
+  again, up to three calls an entry). A directory the walk cannot open, one under a parent that may be
+  read but not searched included, is never listed as a file: `dir_walk_checked` names it
 
 These reroute to `FindFirstFileW`, `FindNextFileW`, `FindClose` (0xF016–0xF018),
 and `GetFileAttributesW` (0xF019) on Windows. Since 6.6.12 the path goes to the
