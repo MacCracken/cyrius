@@ -839,7 +839,7 @@ implementation detail and calling one from outside the file is a diagnostic.
 The `public` fns below are the whole API surface.
 (`lib/niyama.cyr` is the separate 5-engine regex fold — see
 [ecosystem.md](ecosystem.md); this module is the stdlib primitive.)
-Includes: alloc, string, str, vec, and mmap (6.7.19).
+Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
 
 **Glob + search/replace:**
 
@@ -861,7 +861,7 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 | `regex_search_at` | `regex_search_at(nfa, s, len, from) → start/-1` | As `regex_search`, starting at `from` |
 | `regex_group_start` | `regex_group_start(nfa, n) → off/-1` | Capture-group `n` start (group 0 = whole match; `n` 0–9) |
 | `regex_group_end` | `regex_group_end(nfa, n) → off/-1` | Capture-group `n` end |
-| `regex_compile_a` | `regex_compile_a(a, pat, flags) → prog/0` | As `regex_compile`, from Allocator `a`; `flags` is 0, and an unknown one is refused (6.7.22) |
+| `regex_compile_a` | `regex_compile_a(a, pat, flags) → prog/0` | As `regex_compile`, from Allocator `a`; `flags` is 0 (bytes) or `REGEX_UNICODE` (code points), and an unknown one is refused (6.7.22) |
 | `regex_search_a` | `regex_search_a(a, prog, s, len, from, caps) → start/-1/-2` | First match in `s[0 .. len)` at or after `from`; `caps` is 0 or the caller's `i64[20]` (group `n` starts at `caps + n * 16` and ends at `+ 8`), written on a match. -2: `a` refused the scratch memory, which is one block and given back (6.7.22) |
 | `regex_match_a` | `regex_match_a(a, prog, s, len, caps) → 1/0/-2` | The same, anchored at offset 0 (6.7.22) |
 
@@ -874,6 +874,12 @@ allocation. Two threads may compile at once, and match at once with a program ea
 program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
 answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
+
+A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
+Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
+class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.
+The pattern must be valid UTF-8, or the compile answers 0; the text is read as `lib/unicode` reads
+it, a byte that starts no character being U+FFFD, one for each byte.
 
 ---
 

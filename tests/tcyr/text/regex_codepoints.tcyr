@@ -1,0 +1,131 @@
+# regex_codepoints.tcyr — 6.7.22
+#
+# lib/regex.cyr matches bytes: `^.{3}$` refused the three characters of "été" (five bytes), and
+# `[é-ü]` was a class of bytes. regex_compile_a's REGEX_UNICODE matches code points; a program
+# compiled without it answers as before.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+#
+# THE ROWS
+#   B   the filed cases, in byte mode (unchanged) and in code-point mode
+#   C   one step is one code point: ., literals, ranges over 2, 3 and 4-byte characters, negation,
+#       repeats, escapes; offsets are byte offsets; \w \d \s \b are ASCII
+#   R   a class written out of order, overlapping and touching; 300 ranges, highest first
+#   I   the text's bad bytes read as U+FFFD, one a byte
+#   P   a pattern that is not valid UTF-8 is refused, and compiles in byte mode
+# CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/regex.cyr"
+
+# The end of `pat`'s match at the start of s; -1 no match, -2 refused.
+fn _rc_end(pat, s, flags): i64 {
+    var caps: i64[20];
+    var a = default_alloc();
+    var re = regex_compile_a(a, pat, flags);
+    if (re == 0) { return 0 - 2; }
+    if (regex_match_a(a, re, s, strlen(s), &caps) != 1) { return 0 - 1; }
+    return load64(&caps + 8);
+}
+
+# The same in code-point mode.
+fn _rc_u(pat, s): i64 { return _rc_end(pat, s, REGEX_UNICODE); }
+
+# Code-point mode: the offset of pat's first match in s at or after `from`.
+fn _rc_at(pat, s, from): i64 {
+    var a = default_alloc();
+    var re = regex_compile_a(a, pat, REGEX_UNICODE);
+    if (re == 0) { return 0 - 2; }
+    return regex_search_a(a, re, s, strlen(s), from, 0);
+}
+
+# A class of 300 one-character ranges U+3000, U+3002 .. U+3256, written highest first: how many of
+# U+3000 .. U+3257 it answers wrong.
+fn _rc_many(): i64 {
+    var pb[1000];
+    var n = 1;
+    store8(&pb, 91);
+    var i = 299;
+    while (i >= 0) { n = n + _uc_emit_utf8(&pb + n, 0x3000 + i * 2); i = i - 1; }
+    store8(&pb + n, 93);
+    store8(&pb + n + 1, 0);
+    var a = default_alloc();
+    var re = regex_compile_a(a, &pb, REGEX_UNICODE);
+    if (re == 0) { return 0 - 1; }
+    var bad = 0;
+    var cb[8];
+    i = 0;
+    while (i < 600) {
+        var w = _uc_emit_utf8(&cb, 0x3000 + i);
+        if (regex_match_a(a, re, &cb, w, 0) != 1 - (i & 1)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+alloc_init();
+
+test_group("B: the filed cases");
+assert_eq(_rc_end("^.{3}$", "été", 0), 0 - 1, "B: bytes: ^.{3}$ refuses the five bytes of été");
+assert_eq(_rc_end("^...$", "abc", 0), 3, "B: bytes: ^...$ takes abc");
+assert_eq(_rc_end("^[é-ü]$", "ö", 0), 0 - 1, "B: bytes: ^[é-ü]$ refuses ö");
+assert_eq(_rc_u("^.{3}$", "été"), 5, "B: code points: ^.{3}$ takes été");
+assert_eq(_rc_u("^...$", "abc"), 3, "B: code points: ^...$ takes abc");
+assert_eq(_rc_u("^[é-ü]$", "ö"), 2, "B: code points: ^[é-ü]$ takes ö");
+var rb = regex_compile("^.{3}$");
+assert_eq(regex_match(rb, "été"), 0, "B: regex_compile stays byte mode");
+
+test_group("C: one step is one code point");
+assert_eq(_rc_u("é漢😀", "é漢😀"), 9, "C: literals of 2, 3 and 4 bytes");
+assert_eq(_rc_u("...", "é漢😀"), 9, "C: . takes each whole");
+assert_eq(_rc_u("é+", "ééé"), 6, "C: a repeat takes the character");
+assert_eq(_rc_end("é+", "ééé", 0), 2, "C: bytes: it repeats é's last byte");
+assert_eq(_rc_u("漢{2}x", "漢漢x"), 7, "C: {n} copies the character");
+assert_eq(_rc_u("[é-漢]+", "éя漢語"), 7, "C: a range from 2 to 3 bytes ends at 漢");
+assert_eq(_rc_u("[a-😀]+", "zé漢😀😁"), 10, "C: a range from 1 to 4 bytes ends at 😀");
+assert_eq(_rc_u("[^漢]+", "aé😀漢"), 7, "C: a negated class takes whole characters");
+assert_eq(_rc_u("[^é]", "é"), 0 - 1, "C: and refuses its own");
+assert_eq(_rc_u("\\é\\.", "é."), 3, "C: an escaped character is itself");
+assert_eq(_rc_u("[\\é\\]]+", "]é]"), 4, "C: in a class too");
+assert_eq(_rc_at("漢", "aé漢", 0), 3, "C: the offset is in bytes");
+assert_eq(_rc_at(".", "é漢", 1), 1, "C: a search from inside a character reads its tail as a bad byte");
+assert_eq(_rc_u("\\w+", "aé"), 1, "C: \\w is ASCII");
+assert_eq(_rc_u("\\W", "é"), 2, "C: \\W takes é whole");
+assert_eq(_rc_u("\\D\\S", "😀é"), 6, "C: so do \\D and \\S");
+assert_eq(_rc_u("[\\D]", "😀"), 4, "C: and \\D in brackets");
+assert_eq(_rc_u("[^\\D]", "😀"), 0 - 1, "C: whose negation is the digits");
+assert_eq(_rc_u("a\\b", "aé"), 1, "C: \\b is between ASCII word characters and the rest");
+var cp: i64[20];
+var ru = regex_compile_a(default_alloc(), "(.)(=)(.)", REGEX_UNICODE);
+assert_eq(regex_search_a(default_alloc(), ru, "..é=漢", 8, 0, &cp), 2, "C: a match inside a text");
+assert_eq(load64(&cp + 24), 4, "C: group 1 ends at byte 4");
+assert_eq(load64(&cp + 48) * 10 + load64(&cp + 56), 58, "C: group 3 is bytes 5 to 8");
+assert_eq(regex_search(ru, "..é=漢"), 2, "C: regex_search keeps the program's mode");
+
+test_group("R: a class is sorted ranges");
+assert_eq(_rc_u("[ü-ÿé-öa漢]+", "aéöüÿ漢"), 12, "R: written out of order");
+assert_eq(_rc_u("[é-öð-üý]+", "éðüýþ"), 8, "R: overlapping and touching");
+assert_eq(_rc_u("[é-öð-ñ]+", "òö÷"), 4, "R: one range inside another");
+assert_eq(_rc_u("[ü-é]", "ö"), 0 - 1, "R: a range backwards is empty, as in byte mode");
+assert_eq(_rc_many(), 0, "R: 300 ranges, highest first: wrong answers");
+
+test_group("I: bad bytes in the text");
+assert_eq(_rc_u("^..$", "\xFF\xC3"), 2, "I: each is one character");
+assert_eq(_rc_u("^..$", "\xE6\xBC"), 2, "I: a truncated character is one for each byte");
+assert_eq(_rc_u("�", "\xFF"), 1, "I: it is U+FFFD");
+assert_eq(_rc_u("�", "�"), 3, "I: as the character itself");
+assert_eq(_rc_u("[^a]", "\xF7\xBF\xBF\xBF"), 4, "I: the decoder's highest form, in a negated class");
+assert_eq(_rc_u("[\\D]", "\xF7\xBF\xBF\xBF"), 4, "I: and in \\D's range");
+
+test_group("P: a pattern that is not UTF-8");
+assert_eq(_rc_u("\xFF", "a"), 0 - 2, "P: a bad byte");
+assert_eq(_rc_u("[\xC3]", "a"), 0 - 2, "P: a lone lead byte in a class");
+assert_eq(_rc_u("a\xE6\xBC", "a"), 0 - 2, "P: a truncated character");
+assert_eq(_rc_u("\xC0\xAF", "a"), 0 - 2, "P: an overlong form");
+assert_eq(_rc_u("\xED\xA0\x80", "a"), 0 - 2, "P: a surrogate");
+assert_eq(_rc_u("\xF4\x90\x80\x80", "a"), 0 - 2, "P: past U+10FFFF");
+assert_eq(_rc_u("\xF4\x8F\xBF\xBF", "\xF4\x8F\xBF\xBF"), 4, "P: U+10FFFF is a character");
+assert_eq(_rc_end("\xFF+", "\xFF\xFFz", 0), 2, "P: byte mode takes any byte");
+assert_eq(_rc_end("a", "a", 2), 0 - 2, "P: an unknown flag is refused");
+
+var r = assert_summary();

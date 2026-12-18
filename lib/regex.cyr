@@ -14,6 +14,8 @@ include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/vec.cyr"
 include "lib/mmap.cyr"
+# The code-point mode's UTF-8 decoder (it carries no tables). CHANGELOG [6.7.22]
+include "lib/unicode/_decode.cyr"
 
 # Match a glob pattern against a string
 # Supports: * (zero or more chars), ? (exactly one char)
@@ -198,6 +200,9 @@ public fn str_replace_all(s, old, new_str): i64 {
 # lazy via trailing ?), alternation |, grouping (...) capturing and
 # (?:...) non-capturing, word boundaries \b \B.
 #
+# A pattern matches BYTES: . and a negated class take one byte, and [é] is the class of é's two
+# bytes. With REGEX_UNICODE it matches code points: see regex_compile_a.
+#
 # Not supported (a regular-language matcher): backreferences, lookaround,
 # Unicode property classes (\p{L}), the multiline flag. The folded regex
 # library lib/niyama.cyr (docs/ecosystem.md) has five engines; its bre
@@ -208,11 +213,15 @@ public fn str_replace_all(s, old, new_str): i64 {
 #   +8    slots           save slots a thread carries: 2 x (capture groups + 1)
 #   +16   classes         offset of the class bitmaps
 #   +24   scratch         offset of the matcher's buffers (_re_scratch_size)
-#   +32   saves[20]       the last match: group 0 and 9 user groups x (start, end), -1 = unset
-#   +192  the instructions, 16 B each
+#   +32   ranges          offset of the code-point ranges, or 0 in byte mode
+#   +40   saves[20]       the last match: group 0 and 9 user groups x (start, end), -1 = unset
+#   +200  the instructions, 16 B each
 #
-# Instruction (16 B): byte 0 = opcode; byte 1 = small_arg; bytes 4..7 = arg1 (u32); word 1 = arg2 (u64).
-# Class bitmap: 32 B (256-bit).
+# Instruction (16 B): byte 0 = opcode; byte 1 = small_arg (a class, a save slot); bytes 4..7 = arg1
+# (u32: a branch target, a character); word 1 = arg2 (u64: a SPLIT's second target).
+# A class is 32 B. Byte mode: a 256-bit bitmap. Code-point mode: a 128-bit bitmap of the ASCII
+# members, then the index of its first range and how many it has: the members past ASCII, sorted,
+# no two touching, each one word, lowest << 32 | highest.
 
 const REOP_MATCH      = 0;
 const REOP_CHAR       = 1;
@@ -231,11 +240,19 @@ const REGEX_MAX_INSTRS = 4096;
 const REGEX_MAX_CLASSES = 64;
 const REGEX_MAX_SAVES = 20;
 
+# regex_compile_a's flags. REGEX_UNICODE: pattern and text are UTF-8, and one step is one code point.
+# CHANGELOG [6.7.22]
+public enum RegexFlag { REGEX_UNICODE = 1; }
+
+# The highest value _uc_decode_utf8 gives (a 4-byte form): the end of "every other code point".
+const _RE_CP_MAX = 0x1FFFFF;
+
 const _RP_COUNT   = 0;
 const _RP_SLOTS   = 8;
 const _RP_CLASSES = 16;
 const _RP_SCRATCH = 24;
-const _RP_SAVES   = 32;
+const _RP_RANGES  = 32;
+const _RP_SAVES   = 40;
 const _RP_HDR     = _RP_SAVES + REGEX_MAX_SAVES * 8;
 
 # An atom or a group as its quantifier needs it: where its code starts, and how many classes and
@@ -255,12 +272,15 @@ struct _ReC {
     pat_len;
     pos;
     base;          # the instructions being written, or 0 while counting
-    class_base;    # the class bitmaps
+    class_base;    # the classes, and the ranges of the code-point ones
+    range_base;
+    uni;           # 1: code points (REGEX_UNICODE)
     frames: *_ReG; # the open groups
     n;             # instructions so far, and the most there ever were (a {0} gives its atom back)
     peak;
     classes;       # classes stored, and counted: a {n} shares its atom's and counts each copy's
     class_n;
+    range_n;       # ranges stored
     cap_n;         # capture groups so far
     err;
 }
@@ -292,7 +312,7 @@ fn _re_emit_raw(st: *_ReC, w0, w1): i64 {
 }
 
 fn _re_emit_op(st: *_ReC, op)        { return _re_emit_raw(st, op, 0); }
-fn _re_emit_char(st: *_ReC, c)       { return _re_emit_raw(st, REOP_CHAR | (c << 8), 0); }
+fn _re_emit_char(st: *_ReC, c)       { return _re_emit_raw(st, REOP_CHAR | (c << 32), 0); }
 fn _re_emit_class(st: *_ReC, neg, ci): i64 {
     var op = REOP_CLASS;
     if (neg == 1) { op = REOP_NCLASS; }
@@ -306,27 +326,95 @@ fn _re_emit_save(st: *_ReC, idx)     { return _re_emit_raw(st, REOP_SAVE | (idx 
 fn _re_alloc_class(st: *_ReC): i64 {
     if (st.class_n >= REGEX_MAX_CLASSES) { st.err = 1; return 0; }
     var ci = st.classes;
-    if (st.base != 0) { memset(st.class_base + ci * 32, 0, 32); }
+    if (st.base != 0) {
+        memset(st.class_base + ci * 32, 0, 32);
+        if (st.uni == 1) { store64(st.class_base + ci * 32 + 16, st.range_n); }
+    }
     st.classes = ci + 1;
     st.class_n = st.class_n + 1;
     return ci;
 }
 
+# Add the byte (code-point mode: the ASCII character) c to class ci's bitmap.
 fn _re_class_set(st: *_ReC, ci, c): i64 {
     if (st.base == 0) { return 0; }
-    if (c < 0)   { return 0; }
-    if (c > 255) { return 0; }
     var off = st.class_base + ci * 32 + (c >> 3);
     store8(off, load8(off) | (1 << (c & 7)));
     return 0;
 }
 
+# How many characters a class keeps in its bitmap.
+fn _re_bitmap_top(st: *_ReC): i64 {
+    if (st.uni == 1) { return 128; }
+    return 256;
+}
+
+# Add lo .. hi (nothing when hi is below lo) to class ci, the last one there is.
 fn _re_class_range(st: *_ReC, ci, lo, hi): i64 {
-    var c = lo;
-    while (c <= hi) {
-        _re_class_set(st, ci, c);
-        c = c + 1;
+    var top = _re_bitmap_top(st);
+    while (lo <= hi && lo < top) {
+        _re_class_set(st, ci, lo);
+        lo = lo + 1;
     }
+    if (lo > hi) { return 0; }
+    if (st.base != 0) { store64(st.range_base + st.range_n * 8, (lo << 32) | hi); }
+    st.range_n = st.range_n + 1;
+    return 0;
+}
+
+# Move p[i] down the max-heap p[0 .. n).
+fn _re_sift(p, i, n): i64 {
+    var v = load64(p + i * 8);
+    while (2 * i + 1 < n) {
+        var kid = 2 * i + 1;
+        if (kid + 1 < n) { if (load64(p + kid * 8 + 8) > load64(p + kid * 8)) { kid = kid + 1; } }
+        if (load64(p + kid * 8) <= v) { store64(p + i * 8, v); return 0; }
+        store64(p + i * 8, load64(p + kid * 8));
+        i = kid;
+    }
+    store64(p + i * 8, v);
+    return 0;
+}
+
+# Sort the n words at p (a heap sort: the ranges are as many as the pattern writes).
+fn _re_sort(p, n): i64 {
+    var i = n / 2 - 1;
+    while (i >= 0) { _re_sift(p, i, n); i = i - 1; }
+    i = n - 1;
+    while (i > 0) {
+        var v = load64(p);
+        store64(p, load64(p + i * 8));
+        store64(p + i * 8, v);
+        _re_sift(p, 0, i);
+        i = i - 1;
+    }
+    return 0;
+}
+
+# The class ci is whole: sort its ranges, join those that touch, and record how many are left.
+fn _re_class_end(st: *_ReC, ci): i64 {
+    if (st.base == 0 || st.uni == 0) { return 0; }
+    var cls = st.class_base + ci * 32;
+    var p = st.range_base + load64(cls + 16) * 8;
+    var n = st.range_n - load64(cls + 16);
+    _re_sort(p, n);
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var r = load64(p + i * 8);
+        var last = 0;
+        if (k > 0) { last = load64(p + k * 8 - 8); }
+        if (k > 0 && (r >> 32) <= (last & 0xFFFFFFFF) + 1) {
+            if ((r & 0xFFFFFFFF) > (last & 0xFFFFFFFF)) {
+                store64(p + k * 8 - 8, ((last >> 32) << 32) | (r & 0xFFFFFFFF));
+            }
+        } else {
+            store64(p + k * 8, r);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    store64(cls + 24, k);
     return 0;
 }
 
@@ -345,11 +433,14 @@ fn _re_in_shorthand(kind, c): i64 {
     return 0;
 }
 
-# Add to class ci the bytes of \d, \w or \s, or with neg 1 every other byte.
+# Add to class ci the bytes of \d, \w or \s, or with neg 1 every other byte (code-point mode:
+# every other code point; the three are ASCII in both modes).
 fn _re_class_fill(st: *_ReC, ci, kind, neg): i64 {
+    if (neg == 1 && st.uni == 1) { _re_class_range(st, ci, 128, _RE_CP_MAX); }
     if (st.base == 0) { return 0; }
     var c = 0;
-    while (c < 256) {
+    var top = _re_bitmap_top(st);
+    while (c < top) {
         if (_re_in_shorthand(kind, c) != neg) { _re_class_set(st, ci, c); }
         c = c + 1;
     }
@@ -358,17 +449,25 @@ fn _re_class_fill(st: *_ReC, ci, kind, neg): i64 {
 
 # === Pattern decoder ==================================================
 
-# Decode the next char in the pattern (handles backslash escapes for
-# in-pattern bytes only — NOT classes like \d). Advances st.pos. Sets
-# st.err on EOF.
-fn _re_lit_byte(st: *_ReC): i64 {
+# The pattern's next byte, or in code-point mode its next character (the pattern is valid UTF-8
+# there); 0 with the pattern refused at its end.
+fn _re_char(st: *_ReC): i64 {
     if (st.pos >= st.pat_len) { st.err = 1; return 0; }
-    var c = load8(st.pat + st.pos);
+    if (st.uni == 1) {
+        var cp = 0;
+        st.pos = st.pos + _uc_decode_utf8(st.pat, st.pos, st.pat_len, &cp);
+        return cp;
+    }
     st.pos = st.pos + 1;
+    return load8(st.pat + st.pos - 1);
+}
+
+# The next literal character: one character, or a backslash escape for one (not \d and its kind,
+# which are classes).
+fn _re_lit(st: *_ReC): i64 {
+    var c = _re_char(st);
     if (c != 92) { return c; }
-    if (st.pos >= st.pat_len) { st.err = 1; return 0; }
-    var e = load8(st.pat + st.pos);
-    st.pos = st.pos + 1;
+    var e = _re_char(st);
     if (e == 110) { return 10; }
     if (e == 114) { return 13; }
     if (e == 116) { return 9; }
@@ -377,6 +476,21 @@ fn _re_lit_byte(st: *_ReC): i64 {
     if (e == 102) { return 12; }
     if (e == 118) { return 11; }
     return e;
+}
+
+# Is p[0 .. n) valid UTF-8? The decoder takes overlong forms, surrogates and values past U+10FFFF,
+# which are not.
+fn _re_utf8_ok(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var cp = 0;
+        var w = _uc_decode_utf8(p, i, n, &cp);
+        if (_uc_utf8_len(cp) != w) { return 0; }           # an overlong form; a bad byte (U+FFFD, one byte)
+        if (cp > 0x10FFFF) { return 0; }
+        if (cp >= 0xD800 && cp <= 0xDFFF) { return 0; }
+        i = i + w;
+    }
+    return 1;
 }
 
 # === Pattern parser ===================================================
@@ -424,6 +538,7 @@ fn _re_parse_class(st: *_ReC): i64 {
         var c = load8(st.pat + st.pos);
         if (c == 93) {
             st.pos = st.pos + 1;
+            _re_class_end(st, ci);
             return _re_emit_class(st, neg, ci);
         }
         var e = 0;
@@ -433,11 +548,11 @@ fn _re_parse_class(st: *_ReC): i64 {
             _re_class_fill(st, ci, kind, e < 97);
             st.pos = st.pos + 2;
         } else {
-            var lo = _re_lit_byte(st);
+            var lo = _re_lit(st);
             var hi = lo;
             if (st.pos + 1 < st.pat_len && load8(st.pat + st.pos) == 45 && load8(st.pat + st.pos + 1) != 93) {
                 st.pos = st.pos + 1;
-                hi = _re_lit_byte(st);
+                hi = _re_lit(st);
             }
             _re_class_range(st, ci, lo, hi);
         }
@@ -464,14 +579,12 @@ fn _re_parse_atom(st: *_ReC): i64 {
             if (e == 98) { return _re_emit_op(st, REOP_BOUNDARY); }
             return _re_emit_op(st, REOP_NBOUNDARY);
         }
-        return _re_emit_char(st, _re_lit_byte(st));
     }
-    st.pos = st.pos + 1;
-    if (c == 46) { return _re_emit_op(st, REOP_ANY); }
-    if (c == 94) { return _re_emit_op(st, REOP_BOL); }
-    if (c == 36) { return _re_emit_op(st, REOP_EOL); }
-    if (c == 91) { return _re_parse_class(st); }
-    return _re_emit_char(st, c);
+    if (_re_eat(st, 46) == 1) { return _re_emit_op(st, REOP_ANY); }
+    if (_re_eat(st, 94) == 1) { return _re_emit_op(st, REOP_BOL); }
+    if (_re_eat(st, 36) == 1) { return _re_emit_op(st, REOP_EOL); }
+    if (_re_eat(st, 91) == 1) { return _re_parse_class(st); }
+    return _re_emit_char(st, _re_lit(st));
 }
 
 # Copy the k instructions at `from` to `to` (past `from`; the two may overlap). Their branches stay
@@ -688,14 +801,17 @@ fn _re_parse(st: *_ReC): i64 {
 # two thread lists (a pc and the saves), a mark per instruction, and the pending-branch stack.
 fn _re_scratch_size(n, slots): i64 { return n * (2 * (8 + slots * 8) + 8 + 16); }
 
-# One parse of the whole pattern into base / class_base (0, 0: count only). 1, or 0 when refused.
-fn _re_pass(st: *_ReC, base, class_base): i64 {
+# One parse of the whole pattern into base / class_base / range_base (0s: count only). 1, or 0 when
+# refused.
+fn _re_pass(st: *_ReC, base, class_base, range_base): i64 {
     st.base = base;
     st.class_base = class_base;
+    st.range_base = range_base;
     st.pos = 0;
     st.n = 0;
     st.classes = 0;
     st.class_n = 0;
+    st.range_n = 0;
     st.cap_n = 0;
     st.err = 0;
     _re_emit_save(st, 0);
@@ -712,33 +828,43 @@ fn _re_pass(st: *_ReC, base, class_base): i64 {
 # The program for st's pattern, from Allocator a: one pass to size it, one to write it. 0 when
 # refused.
 fn _re_build(a, st: *_ReC): i64 {
-    if (_re_pass(st, 0, 0) == 0) { return 0; }
+    if (_re_pass(st, 0, 0, 0) == 0) { return 0; }
     var slots = 2 * (st.cap_n + 1);
     var classes = _RP_HDR + st.peak * 16;
-    var scratch = classes + st.classes * 32;
+    var ranges = classes + st.classes * 32;
+    var scratch = ranges + st.range_n * 8;
     var prog = alloc_via(a, scratch + _re_scratch_size(st.n, slots));
     if (prog == 0) { return 0; }
-    if (_re_pass(st, prog + _RP_HDR, prog + classes) == 0) { return 0; }
+    if (_re_pass(st, prog + _RP_HDR, prog + classes, prog + ranges) == 0) { return 0; }
     store64(prog + _RP_COUNT, st.n);
     store64(prog + _RP_SLOTS, slots);
     store64(prog + _RP_CLASSES, classes);
     store64(prog + _RP_SCRATCH, scratch);
+    store64(prog + _RP_RANGES, ranges * st.uni);
     memset(prog + _RP_SAVES, 255, REGEX_MAX_SAVES * 8);    # every group -1
     return prog;
 }
 
-# Compile a null-terminated pattern from Allocator a. `flags` is 0 (any other bit is refused).
-# Returns an opaque program, one block of a's sized by the pattern (free_via(a, prog) gives it
-# back), or 0 on a syntax error or a refused allocation.
+# Compile a null-terminated pattern from Allocator a. Returns an opaque program, one block of a's
+# sized by the pattern (free_via(a, prog) gives it back), or 0 on a syntax error, a refused
+# allocation or a flag this version does not know.
+#
+# `flags` is 0 for a pattern over bytes, as regex_compile's, or REGEX_UNICODE for one over code
+# points: the pattern must be valid UTF-8, a character or a range in it is of code points, and . and
+# a negated class take one whole code point of the text. \w \d \s and \b stay ASCII, and every
+# offset is still a BYTE offset. The text is read as lib/unicode's decoder reads it: a byte that
+# starts no character is U+FFFD, one for each byte.
 #
 # regex_search_a and regex_match_a only read a program, so threads may share one. regex_match,
 # regex_search and regex_search_at take it too, but work in buffers inside it and keep the last
 # match's groups there: one thread at a time.
 # (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
 public fn regex_compile_a(a, pat, flags): i64 {
-    if (flags != 0) { return 0; }
+    if (flags != 0 && flags != REGEX_UNICODE) { return 0; }
     var n = strlen(pat);
+    if (flags == REGEX_UNICODE) { if (_re_utf8_ok(pat, n) == 0) { return 0; } }
     var st: _ReC;
+    st.uni = flags;
     st.pat = pat;
     st.pat_len = n;
     st.peak = 0;
@@ -859,13 +985,28 @@ fn _re_add(m: *_ReM, pc, pos, saves): i64 {
     return 0;
 }
 
-# Does the consuming instruction w0 take byte c?
-fn _re_takes(w0, c, classes): i64 {
+# Is code point c in one of the n sorted ranges at p?
+fn _re_in_ranges(p, n, c): i64 {
+    var lo = 0;
+    while (lo < n) {
+        var mid = (lo + n) >> 1;
+        var r = load64(p + mid * 8);
+        if (c < (r >> 32)) { n = mid; }
+        elif (c > (r & 0xFFFFFFFF)) { lo = mid + 1; }
+        else { return 1; }
+    }
+    return 0;
+}
+
+# Does the consuming instruction w0 take the character c? `ranges` is 0 in byte mode.
+fn _re_takes(w0, c, classes, ranges): i64 {
     var op = w0 & 0xFF;
-    var arg = (w0 >> 8) & 0xFF;
-    if (op == REOP_CHAR) { if (c == arg) { return 1; } return 0; }
+    if (op == REOP_CHAR) { if (c == (w0 >> 32)) { return 1; } return 0; }
     if (op == REOP_ANY) { return 1; }
-    var hit = (load8(classes + arg * 32 + (c >> 3)) >> (c & 7)) & 1;
+    var cls = classes + ((w0 >> 8) & 0xFF) * 32;
+    var hit = 0;
+    if (ranges == 0 || c < 128) { hit = (load8(cls + (c >> 3)) >> (c & 7)) & 1; }
+    else { hit = _re_in_ranges(ranges + load64(cls + 16) * 8, load64(cls + 24), c); }
     if (op == REOP_NCLASS) { return 1 - hit; }
     return hit;
 }
@@ -881,6 +1022,8 @@ fn _re_takes(w0, c, classes): i64 {
 fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
     var n = load64(prog + _RP_COUNT);
     var classes = prog + load64(prog + _RP_CLASSES);
+    var ranges = load64(prog + _RP_RANGES);
+    if (ranges != 0) { ranges = prog + ranges; }
     var m: _ReM;
     m.instrs = prog + _RP_HDR;
     m.slots = load64(prog + _RP_SLOTS);
@@ -905,7 +1048,15 @@ fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
         var t = cur;
         var end = cur + m.count * m.stride;
         var c = 0 - 1;
-        if (pos < len) { c = load8(s + pos); }
+        var w = 1;
+        if (pos < len) {
+            c = load8(s + pos);
+            if (c >= 128 && ranges != 0) {
+                var cp = 0;
+                w = _uc_decode_utf8(s, pos, len, &cp);
+                c = cp;
+            }
+        }
         m.gen = m.gen + 1;
         m.list = nxt;
         m.count = 0;
@@ -920,13 +1071,13 @@ fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
                 t = end;
             } else {
                 if (c >= 0) {
-                    if (_re_takes(w0, c, classes) == 1) { _re_add(&m, pc + 1, pos + 1, t + 8); }
+                    if (_re_takes(w0, c, classes, ranges) == 1) { _re_add(&m, pc + 1, pos + w, t + 8); }
                 }
                 t = t + m.stride;
             }
         }
         if (c < 0) { return matched; }
-        pos = pos + 1;
+        pos = pos + w;
         if (anchored == 0 && matched == 0) { _re_add(&m, 0, pos, &unset); }
         elif (m.count == 0) { return matched; }
         var swap = cur;
