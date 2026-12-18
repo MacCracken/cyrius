@@ -821,3 +821,20 @@ capability-gaining exec sets; a process that is no secure exec takes `$HOME` fro
 gave it, so no attacker crosses a boundary), and a20 / a21 / a30 (the two derive decoders and bayan answering
 differently for one malformed or duplicate-key document: no cyrius component validates with one and acts on the
 other).
+
+## Addendum (6.7.22, 2026-12-18) — three finds judged vulnerabilities at the 6.7.22 wave-1 integration
+
+- **CYRIUS-2026-0058 (P2)** — `str_lower_unicode` / `str_upper_unicode` sized their buffer 2n + 8 and wrote U+FFFD, three
+  bytes, for each invalid byte: 100 bytes of 0xFF wrote 300 into 208, over the next heap block. Whoever supplies the text
+  corrupts the heap of a program that maps its case. 5.8.50 through 6.7.21. Fixed in 6.7.22 (lane algo, `1dfac207b`): a
+  counting pass sizes the block. No in-tree caller.
+- **CYRIUS-2026-0059 (P2)** — a set-id Linux program started with fd 0, 1 or 2 closed wrote its diagnostics into the first
+  file it opened, with its privileges. A local unprivileged user starts it that way. Every Linux executable through
+  6.7.21. Fixed in 6.7.22 (lane sys, `cfc763fb1`): the entry code opens `/dev/null` there under AT_SECURE, before any
+  initializer. macOS not verified (it needs root on a Mac).
+- **CYRIUS-2026-0060 (P3)** — Windows, native TLS: a distrusted certificate was matched by its whole encoding, so a copy
+  with the other valid form of its ECDSA signature was accepted. The peer must hold that certificate's key. 6.6.14
+  through 6.7.21. Fixed in 6.7.22 (lane tls, `270a518c3`): matched by the tbsCertificate.
+
+Judged bugs at the same time (no id): a clock that reads 0 turning off certificate date checks (the peer does not choose
+the host's clock), and sigil's 64-byte arena header under `CYRIUS_POISON` (a fuzz-only build mode).
