@@ -10879,6 +10879,8 @@ its words as elements none of which holds a `"`.
   same contract on every target
 - `chan_new(cap)`, `chan_send(ch, val)`, `chan_recv(ch)`, `chan_try_recv(ch)`,
   `chan_try_send(ch, val)`, `chan_close(ch)` — thread-safe FIFO ring
+- `chan_free(ch)` — release a channel no thread is using any more: join its threads first
+  (6.7.22, every target). `alloc_reset()` and `alloc_pop()` do not release one
 
 Mutexes are preemptive-safe (block contending threads). Since 6.6.16 the channel
 blocks exactly as on Linux (`CHAN_BLOCKING = 1`): `chan_recv` waits for a value and

@@ -5891,6 +5891,7 @@ tagged::unwrap/2
 tagged::unwrap_or/3
 test::test_each/2
 thread::chan_close/1
+thread::chan_free/1
 thread::chan_new/1
 thread::chan_recv/1
 thread::chan_send/2
@@ -5904,6 +5905,7 @@ thread::thread_create_detached/2
 thread::thread_is_done/1
 thread::thread_join/1
 thread_agnos::chan_close/1
+thread_agnos::chan_free/1
 thread_agnos::chan_new/1
 thread_agnos::chan_recv/1
 thread_agnos::chan_send/2
@@ -5923,6 +5925,7 @@ thread_local::thread_local_set/2
 thread_local::thread_local_set/2
 thread_local::thread_local_use_foreign_tls/0
 thread_macos::chan_close/1
+thread_macos::chan_free/1
 thread_macos::chan_new/1
 thread_macos::chan_recv/1
 thread_macos::chan_send/2
@@ -5935,6 +5938,7 @@ thread_macos::thread_create_detached/2
 thread_macos::thread_is_done/1
 thread_macos::thread_join/1
 thread_win::chan_close/1
+thread_win::chan_free/1
 thread_win::chan_new/1
 thread_win::chan_recv/1
 thread_win::chan_send/2

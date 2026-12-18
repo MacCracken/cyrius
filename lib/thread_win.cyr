@@ -22,12 +22,14 @@
 # The public surface MUST match lib/thread.cyr's so consumers stay
 # target-agnostic: thread_create / thread_join / gettid / mutex_new /
 # mutex_lock / mutex_unlock / chan_new / chan_send / chan_recv /
-# chan_close / chan_try_recv.
+# chan_close / chan_try_recv / chan_try_send / chan_free.
 #
 # >>> include "lib/fnptr.cyr"
 include "lib/fnptr.cyr"
 # The thread's slot block: _tlocal_pool_take / _give, _tlocal_win_index and its sizes. CHANGELOG [6.7.22]
 include "lib/thread_local.cyr"
+# The channel's one block (chan_new / chan_free). CHANGELOG [6.7.22]
+include "lib/freelist.cyr"
 
 # v6.5.44 — THREADS_CONCURRENT: does thread_create actually produce a SECOND thread?
 # 1 = the body runs concurrently with the caller; 0 = it runs INLINE at create (serial peer).
@@ -319,14 +321,23 @@ fn _chan_take(ch): i64 {
     return v;
 }
 
-# Create a channel with capacity `cap` (its waiter queues sit after the ring's `cap` slots);
-# 0 if an allocation fails.
+const _CHAN_HDR = 64;                     # the 56-byte header, 16-aligned: the ring starts here
+const _CHAN_CAP_MAX = 0xFFFFFFFFFFFFFF;   # past it the block's size would wrap
+
+# Create a channel with capacity `cap` (its waiter queues sit after the ring's `cap` slots).
+# 0 when its block is refused, or for a negative `cap`. One block from lib/freelist.cyr, never
+# alloc(): the header with its inline lock, the ring and the queues. chan_free gives it back, and
+# neither alloc_reset() nor an alloc_pop() takes it from the threads waiting on it. The block may hold
+# an earlier owner's bytes, so every word but the ring's slots is written here. ALLOC_MAX still
+# bounds it. CHANGELOG [6.7.22]
 fn chan_new(cap): i64 {
     alloc_init();
-    var ch = alloc(56);
+    if (cap < 0 || cap > _CHAN_CAP_MAX) { return 0; }
+    var n = _CHAN_HDR + cap * 8 + 32;
+    if (n > ALLOC_MAX) { return 0; }
+    var ch = fl_alloc(n);
     if (ch == 0) { return 0; }
-    var buf = alloc(cap * 8 + 32);
-    if (buf == 0) { return 0; }
+    var buf = ch + _CHAN_HDR;
     store64(ch, buf);          # buf
     store64(ch + 8, cap);      # cap
     store64(ch + 16, 0);       # head
@@ -450,5 +461,15 @@ fn chan_close(ch): i64 {
         syscall(61450, ch + 40);
         if (p != 0) { _chan_post(p); }
     }
+    return 0;
+}
+
+# Release a channel that no thread is using: its header, ring, wait block and mutex are one freelist
+# block. Returns 0, and 0 for a null channel (a5). What is still queued is dropped, not freed. ⛔ Every
+# thread that could still touch `ch` must be done with it, the ones chan_close woke included: join
+# them first. A send, a receive or a close on a freed channel is a use after free. CHANGELOG [6.7.22]
+# An SRWLOCK needs no teardown, and the wait ports are the process's pool's, never a channel's.
+fn chan_free(ch): i64 {
+    if (ch != 0) { fl_free(ch); }
     return 0;
 }

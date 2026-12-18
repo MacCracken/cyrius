@@ -792,6 +792,17 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
   `alloc_push` scope served any chunk of gives nothing back.
 - **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
 
+**AL-4 — a channel is one freelist block, and `chan_free(ch)` releases it (a5, agent default 2026-12-18)**
+- **A channel made inside an `alloc_push` scope, or before an `alloc_reset()`, is no longer released with it.** Call
+  `chan_free(ch)` once no thread can touch it: after `chan_close`, when every thread that used it is joined. A send, a
+  receive or a close on a freed channel is a use after free, and `cyrius fuzz --poison` reports a write to one.
+- **`alloc_used()` no longer counts a channel**, and `chan_new` answers 0 for a negative capacity (it wrote outside its
+  ring). On cx the channel stays on the heap and `chan_free` keeps it.
+- A program that includes `lib/thread.cyr` now takes in `lib/freelist.cyr` and `lib/poison.cyr`: a larger binary
+  without `CYRIUS_DCE=1`.
+- **Unchanged:** the 56-byte header (`closed` at +48), and what every other `chan_*` fn answers.
+- **What can go:** a list of idle channels kept for reuse because nothing released one.
+
 **AL-5 — a macOS or Windows thread's blocks are used again**
 - **A macOS thread handle is gone after `thread_join`,** as it always was on Linux: a second `thread_join`, or a
   `thread_is_done`, on it may now name another thread. Neither was ever valid.

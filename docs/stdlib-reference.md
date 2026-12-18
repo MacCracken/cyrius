@@ -1134,12 +1134,13 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 | `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 taken, 0 held (see sync.cyr below) |
 | `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by an absolute `clock_now_ns` deadline: 1 taken, 0 the deadline passed first (see sync.cyr below) |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release mutex; wakes one waiter (release barrier) |
-| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap |
+| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap; 0 when refused or `cap` is negative. One `freelist.cyr` block since 6.7.22 (the heap on cx): release it with `chan_free`; `alloc_reset()` and `alloc_pop()` do not |
 | `chan_send` | `chan_send(ch, val) → 0/-1` | Send value to channel (blocks if full where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns -1 if closed) |
 | `chan_recv` | `chan_recv(ch) → val` | Receive from channel (blocks if empty where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns 0 once closed and empty) |
 | `chan_try_send` | `chan_try_send(ch, val) → 0/-1/-2` | Non-blocking send: 0 enqueued, -1 closed, -2 full (nothing enqueued — the caller drops, retries or sheds). Same contract on every target |
 | `chan_try_recv` | `chan_try_recv(ch) → val/0` | Non-blocking receive (returns 0 if empty or closed) |
 | `chan_close` | `chan_close(ch) → 0` | Close channel; wakes every blocked receiver (0) and sender (-1) |
+| `chan_free` | `chan_free(ch) → 0` | 6.7.22 — release a channel **no thread is using** (join its threads first); 0 for a null channel. Queued values are dropped, not freed. On cx it keeps the memory |
 
 Two capabilities, exported by every thread peer, say what a target can do — ask them, never
 test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = the
