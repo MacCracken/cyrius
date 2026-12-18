@@ -13,11 +13,16 @@
 #   A3  its heap is at most 200 bytes per path (135 measured; 279 before).
 #   B   tests/tcyr/crossos/fs_walk_types.tcyr on cxvm (no runner executes a crossos file there):
 #       every walk against the 6.7.21 rule, over links, a loop and a dangling link.
+#   C   agnos, which no host runs: its _fs_list arm, cut whole out of lib/fs.cyr, with its three
+#       syscalls pointed at stubs that serve one getdents buffer. The type byte (1 file, 2 directory,
+#       3 symlink, 0 unknown, anything else a file) must come out as DT_*: dir_walk descends on that
+#       answer, so directory and symlink swapped would descend links and list directories as files.
 #   M   ANTI-VACUOUS, built in, each a copy of lib/ with one edit that must change lib/fs.cyr:
 #         M1 the listing answers DT_UNKNOWN for every entry: the SAME list, byte for byte, and at
 #            least one stat per path — the fallback works, and A2's count can see a stat
 #         M2 an unknown link answers DT_DIR          -> the .tcyr is RED
 #         M3 the walker descends links, not directories -> the .tcyr is RED
+#         M4 the agnos arm swaps directory and symlink  -> C is RED
 #       Measured 2026-12-18 (x86_64 Linux).
 #
 # Nothing is written inside the tree. Exit 77 = an axis could not run. CHANGELOG [6.7.22]
@@ -116,6 +121,79 @@ mutant() {  # $1 name, $2 the sed edit of lib/fs.cyr
 }
 mutant "M2 an unknown link answers DT_DIR" 's/{ type = DT_LNK; }/{ type = DT_DIR; }/'
 mutant "M3 the walker descends links, not directories" 's/if (vec_get(types, wi) == DT_DIR) {/if (vec_get(types, wi) == DT_LNK) {/'
+
+# C — the agnos arm over a scripted kernel.
+awk '/^#ifdef CYRIUS_TARGET_AGNOS/ { a = 1 } a && /^fn _fs_list\(/ { on = 1 } on { print } on && /^}/ { exit }' lib/fs.cyr > "$D/arm"
+cat > "$D/ag.head" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/fs.cyr"
+include "lib/fmt.cyr"
+const AO_DIRECTORY = 0x800;
+var served = 0;
+fn fk_open(p, n, f): i64 {
+    if (n != strlen(p) || f != AO_DIRECTORY) { return 0 - 1; }
+    return 7;
+}
+# One record: u16 reclen @0, u8 type @2, u8 namelen @3, u32 inode @4, the name @8 with no NUL.
+fn fk_rec(b, o, ty, name): i64 {
+    var n = strlen(name);
+    store16(b + o, 8 + n);
+    store8(b + o + 2, ty);
+    store8(b + o + 3, n);
+    store32(b + o + 4, 9);
+    memcpy(b + o + 8, name, n);
+    return o + 8 + n;
+}
+fn fk_dents(fd, b, n): i64 {
+    if (fd != 7 || n != 4096) { return 0 - 1; }
+    served += 1;
+    if (served > 1) { return 0; }
+    var o = fk_rec(b, 0, 2, ".");
+    o = fk_rec(b, o, 2, "..");
+    o = fk_rec(b, o, 1, "file");
+    o = fk_rec(b, o, 2, "dir");
+    o = fk_rec(b, o, 3, "link");
+    o = fk_rec(b, o, 4, "odd");
+    return fk_rec(b, o, 0, "unk");
+}
+fn fk_close(fd): i64 { return 0; }
+EOF
+cat > "$D/ag.tail" <<'EOF'
+alloc_init();
+var names = vec_new();
+var types = vec_new();
+fmt_int(ag_list(str_from("/no-such-agnos-root"), names, types, 0));
+for (var i = 0; i < vec_len(names); i = i + 1) {
+    syscall(SYS_WRITE, 1, " ", 1);
+    str_print(vec_get(names, i));
+    syscall(SYS_WRITE, 1, " ", 1);
+    fmt_int(vec_get(types, i));
+}
+syscall(SYS_EXIT, 0);
+EOF
+sed -e 's/^fn _fs_list(/fn ag_list(/' -e 's/sys_open(/fk_open(/' -e 's/sys_getdents(/fk_dents(/' \
+    -e 's/sys_close(/fk_close(/g' "$D/arm" > "$D/ag.arm"
+sed -e 's/if (ty == 2) { ty = DT_DIR; }/if (ty == 2) { ty = DT_LNK; }/' \
+    -e 's/elif (ty == 3) { ty = DT_LNK; }/elif (ty == 3) { ty = DT_DIR; }/' "$D/ag.arm" > "$D/agm.arm"
+# "<_fs_list's answer> <name> <type> ..." over the arm in $D/$1.arm
+ag_run() {
+    cat "$D/ag.head" "$D/$1.arm" "$D/ag.tail" > "$D/$1.cyr"
+    if build "$ROOT" "$D/$1.cyr" "$CC" "$D/$1"; then "$D/$1"
+    else echo "does not build: $(grep -m2 '^error' "$D/$1.err" | tr '\n' ' ')"; fi
+}
+if ! grep -q 'sys_getdents(' "$D/arm"; then bad "C agnos: no agnos _fs_list arm found in lib/fs.cyr — the extraction has drifted"
+elif grep -q 'sys_' "$D/ag.arm"; then bad "C agnos: the arm makes a syscall the probe does not script: $(grep -m1 'sys_' "$D/ag.arm")"
+else
+    got=$(ag_run ag)
+    if [ "$got" = "0 file 8 dir 4 link 10 odd 8 unk 8" ]; then ok "C agnos: $got ('.' and '..' skipped)"
+    else bad "C agnos: expected [0 file 8 dir 4 link 10 odd 8 unk 8], got [$got]"; fi
+    if cmp -s "$D/ag.arm" "$D/agm.arm"; then bad "M4: the edit changed nothing in the agnos arm — the mutation has drifted"
+    else
+        got=$(ag_run agm)
+        if [ "$got" = "0 file 8 dir 10 link 4 odd 8 unk 8" ]; then ok "M4 the agnos arm swaps directory and symlink is RED ($got)"
+        else bad "M4: expected the two types swapped, got [$got]"; fi
+    fi
+fi
 
 if [ "$fails" != 0 ]; then echo "FAIL: $G — $fails row(s)"; exit 1; fi
 if [ "$skips" != 0 ]; then echo "SKIP: $G — the syscall count could not run; every other row passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

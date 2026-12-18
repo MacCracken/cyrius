@@ -2245,7 +2245,8 @@ _chk_gate "$ROOT/tests/gates/platform/dir_list_fifo_refused.sh"
 
 # 6.7.22 (P3) — dir_walk takes each entry's type from the listing: walking tests/ makes no stat and no
 # readlink (qemu-x86_64 -strace), at most 200 heap bytes a path, and the same list when the filesystem
-# records no type; the crossos row on cxvm (against the 6.7.21 walker's rule); 3 built-in mutants.
+# records no type; the crossos row on cxvm (against the 6.7.21 walker's rule); agnos's arm over scripted
+# records; 4 built-in mutants.
 _chk_gate "$ROOT/tests/gates/platform/fs_walk_types_from_listing.sh"
 
 # 6.7.12 — lib/audit_walk.cyr's Linux lister (behind audit_fmt_walk / audit_lint_walk /
