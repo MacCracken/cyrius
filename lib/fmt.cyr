@@ -114,10 +114,13 @@ fn fmt_hex(n: i64): i64 {
     return 0;
 }
 
-# Print hex with 0x prefix
+# Print hex with 0x prefix — one write: fmt_hex_buf's <= 17 bytes after the "0x". CHANGELOG [6.7.22]
 fn fmt_hex0x(n: i64): i64 {
-    syscall(1, 1, "0x", 2);
-    fmt_hex(n);
+    var buf[24];
+    store8(&buf, 48);
+    store8(&buf + 1, 120);
+    var len = fmt_hex_buf(n, &buf + 2);
+    syscall(1, 1, &buf, len + 2);
     return 0;
 }
 
@@ -128,9 +131,15 @@ fn fmt_bool(b): i64 {
     return 0;
 }
 
-# Print N spaces
+# Print N spaces, 64 to a write (it was a write per space). CHANGELOG [6.7.22]
 fn fmt_pad(n): i64 {
-    while (n > 0) { syscall(1, 1, " ", 1); n = n - 1; }
+    var sp = "                                                                ";
+    while (n > 0) {
+        var k = n;
+        if (k > 64) { k = 64; }
+        syscall(1, 1, sp, k);
+        n = n - k;
+    }
     return 0;
 }
 
@@ -477,15 +486,18 @@ fn fmt_float_buf(val, buf, decimals): i64 {
 # CYRIUS-2026-0028: `buf` was 32 bytes, short of fmt_float_buf's worst case (see its header) — sign,
 # a 20-char integer field, '.', and the fraction field.
 # At most 18 decimals are formatted into the buffer (43 bytes at worst); any wider field is
-# the same '0' padding fmt_float_buf would write, sent in pieces — no heap, any `decimals`.
-# In the exponent form (|val| >= 1e20) that padding belongs to the mantissa, BEFORE the
-# `e+N`: the head is written, then the zeros, then the exponent. CHANGELOG [6.6.20]
+# the same '0' padding fmt_float_buf would write — no heap, any `decimals`. In the exponent form
+# (|val| >= 1e20) that padding belongs to the mantissa, BEFORE the `e+N`. CHANGELOG [6.6.20]
+# A field of at most 256 bytes is ONE write (head, zeros and exponent each took their own, so
+# another writer could split a number); a wider one is sent in those pieces. CHANGELOG [6.7.22]
 fn fmt_float(val, decimals): i64 {
-    var buf[64];
+    var buf[256];
     var d = decimals;
     if (d > 18) { d = 18; }
     var len = fmt_float_buf(val, &buf, d);
-    if (((val >> 52) & 0x7FF) == 0x7FF) {                 # inf / nan: no fraction field
+    var rest = decimals - d;
+    if (((val >> 52) & 0x7FF) == 0x7FF) { rest = 0; }     # inf / nan: no fraction field
+    if (rest <= 0) {
         syscall(1, 1, &buf, len);
         return 0;
     }
@@ -494,12 +506,17 @@ fn fmt_float(val, decimals): i64 {
         if (load8(&buf + ep) == 101) { break; }
         ep = ep + 1;
     }
+    if (rest <= 256 - len) {
+        memmove(&buf + ep + rest, &buf + ep, len - ep);
+        memset(&buf + ep, 48, rest);
+        syscall(1, 1, &buf, len + rest);
+        return 0;
+    }
     syscall(1, 1, &buf, ep);
-    var zeros = "00000000000000000000000000000000";
-    var rest = decimals - d;
+    var zeros = "0000000000000000000000000000000000000000000000000000000000000000";
     while (rest > 0) {
         var n = rest;
-        if (n > 32) { n = 32; }
+        if (n > 64) { n = 64; }
         syscall(1, 1, zeros, n);
         rest = rest - n;
     }

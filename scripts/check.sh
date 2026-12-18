@@ -1798,6 +1798,9 @@ _chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
 # bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
 # (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).
 _chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
+# 6.7.22 (P3) — a short line or field from println / println_int / str_println / fmt_hex0x / fmt_pad / fmt_float is
+# one write with 6.7.21's bytes: the write calls in each helper's body, the crossos row here and on cxvm, 4 mutants.
+_chk_gate "$ROOT/tests/gates/stdlib/print_helpers_one_write.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured
