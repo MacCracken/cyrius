@@ -803,7 +803,8 @@ Minimal HTTP/1.0 client.
 
 Deadlines (6.7.18, CYRIUS-2026-0049): `HTTP_IDLE_TIMEOUT_MS` (default 5000) bounds every wait — the
 connect, the request's send, each read for the next bytes — and `HTTP_TIMEOUT_MS` (default 30000)
-the whole exchange. Running out of either is a failure (`HTTP_ERROR` / `Err(HttpNetErr)`), never a
+the whole call, the host's name lookup included (6.7.22; it started after the lookup). Running out of
+either is a failure (`HTTP_ERROR` / `Err(HttpNetErr)`), never a
 truncated response returned as complete; 0 turns that bound off. Both are module vars, read once
 per call: lower them before fetching untrusted URLs. A status line whose code is not three digits
 reads as status 0 (6.7.18).

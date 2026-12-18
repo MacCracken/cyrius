@@ -803,6 +803,11 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - Changes what it computes: where resolv.conf lists IPv6 nameservers only, `net_resolve_ipv4` (Linux, macOS) asks the
   first of them. It asked 127.0.0.1, so a name resolved only where something listened there.
 
+**TLS-7 — http_get's HTTP_TIMEOUT_MS covers the name lookup (a fix, no decision)**
+- Changes what it computes: `http_get` / `http_get_r` / `http_get_a` fail (`HTTP_ERROR` / `Err(HttpNetErr)`) when
+  `HTTP_TIMEOUT_MS` passes during the host's lookup; the clock used to start after it. At the default, 30 s, no lookup
+  is cut on Linux or macOS (4 s at most). A caller that set it under a second for a host whose DNS is slow raises it.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

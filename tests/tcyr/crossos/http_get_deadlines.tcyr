@@ -6,6 +6,8 @@
 # ever (the audit's repro: `timeout 8 ./hang` exit 124), and the caller had no way to bound it. Now
 # HTTP_IDLE_TIMEOUT_MS (default 5000) bounds every wait and HTTP_TIMEOUT_MS (default 30000) the
 # whole exchange; running out of either is a failure, never a truncated response. CHANGELOG [6.7.18]
+# 6.7.22: the whole-call bound starts before the name lookup, which it used to leave out — on
+# Windows a name the resolver is slow to refuse held a 150 ms call for 1.3 s. CHANGELOG [6.7.22]
 #
 # Loopback TCP in this process: a listener that never accepts (the silent server) and a thread that
 # accepts and sends one byte every 100 ms (the dribbler). A watchdog thread fails the file instead of
@@ -130,6 +132,28 @@ fn _hd_group(): i64 {
     assert(ms < 4000, "… not long after it (< 4 s)");
     thread_join(dth);
     sock_close(dfd);
+
+    test_group("6.7.22 — the whole-call bound covers the name lookup");
+    var slot[16];
+    assert_eq(_http_prepare("127.0.0.1", 80, "/", &slot, 1), 0, "a deadline long past: a literal still answers");
+    t0 = clock_now_ns();
+    assert_eq(_http_prepare("cy6722-late.invalid", 80, "/", &slot, 1), 2, "… a name that needs a lookup does not");
+    assert((clock_now_ns() - t0) / 1000000 < 1000, "… and none is waited for");
+    #ifdef CYRIUS_TARGET_WIN
+    # A single-label name nothing answers to: the system resolver asks the link for it, which takes
+    # real Windows about 1.3 s (cass). Not timed under wine, whose GetAddrInfoExCancel cancels nothing.
+    HTTP_TIMEOUT_MS = 150;
+    t0 = clock_now_ns();
+    var r4 = http_get("http://cyrprobe-nohost-h/");
+    ms = (clock_now_ns() - t0) / 1000000;
+    assert(r4 != 0, "http_get of a name Windows is slow to refuse returns");
+    if (r4 != 0) { assert_eq(http_status(r4), HTTP_ERROR, "… HTTP_ERROR"); }
+    if (syscall(0xF014, syscall(0xF013, "ntdll.dll"), "wine_get_version") != 0) {
+        println("  skip: how long it took — wine cannot cancel a lookup (cass times this row)");
+    } else {
+        assert(ms < 800, "… after HTTP_TIMEOUT_MS (150), not when the resolver gives up");
+    }
+    #endif
     _hd_done = 1;
     thread_join(wd);
     HTTP_IDLE_TIMEOUT_MS = 5000;
