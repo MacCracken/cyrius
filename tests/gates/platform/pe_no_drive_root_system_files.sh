@@ -33,9 +33,15 @@
 #   R7 (wine, its file trace) the RUNTIME row: a PE probe calling every swept fn — the account lookups,
 #      dynlib_read_auxv, and lib/regression.cyr's regression_pipe_to_bin_capture / regression_exec_in_dir3
 #      with no capture file (which opened /dev/null, C:\dev\null on Windows, for writing before their
-#      fork answered -38) — makes no CreateFileW of a `/`-rooted path under WINEDEBUG=trace+file. The
-#      control: the probe's own relative file is in the trace (a wine built without traces is a named
-#      SKIP, never a pass); the answers are `4 -1 -1 -1 -1 -1 -1 -1`.
+#      fork answered -38) — hands Windows no `/`-rooted path under WINEDEBUG=trace+file,trace+process
+#      (an open, a listing, a stat, a mkdir or a program start). The control: the probe's own relative
+#      file is in the trace (a wine built without traces is a named SKIP, never a pass); the answers are
+#      `4 -1 -1 -1 -1 -1 -1 -1`.
+#      R7f (6.7.22) the same for the yukti and mabda folds' entry points: the mount, block-device, udev,
+#      GPU, audio, partition and optical queries, the mount / unmount / eject calls, the four that start
+#      /usr/bin/udevadm, and the DRM node opens, two native contexts included. yukti 2.5.1 refuses /proc,
+#      /sys, /run and /dev at RUN time (a caller's own root is still read), so the strings stay in the
+#      image and only the trace can grade it: never grep the .exe for them. CHANGELOG [6.7.22]
 #   R8 (wine) the CLI's sweep: cbt/build.cyr `run_script` ran `run_tool("/bin/sh", …)` — file_exists +
 #      CreateProcessW of the drive-relative C:\bin\sh — for `cyrius audit --internal` and `cyrius repl`.
 #      Measured on cass: a planted C:\bin\sh (a PE with no extension) RAN as the victim (exit 7, its
@@ -58,6 +64,10 @@
 #       L"/dev/null"); MU1 and MU5 are RED in R7 too (L"/etc/passwd" … L"/proc/self/auxv").
 #   MU7 cbt/build.cyr's base run_script -> RED R8 (both verbs: `error: failed to spawn tool: /bin/sh`,
 #       the script run by wine's Linux /bin/sh).
+#
+#   MU8 (2026-12-18) the 6.7.21 folds -> RED R7f, each alone: lib/yukti.cyr 2.5.0 (reads of /proc, /sys
+#       and /dev, a start of /usr/bin/udevadm), lib/mabda.cyr 4.5.3 (/dev/dri/renderD128, card0 ..).
+#       Re-runnable: YUKTI_LIB=<file> / MABDA_LIB=<file> grades another copy of the fold.
 #
 # CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
 set -u
@@ -183,6 +193,74 @@ syscall(SYS_WRITE, 1, "\n", 1);
 syscall(SYS_EXIT, 0);
 EOF
 
+# R7f: the yukti and mabda folds' entry points. `_no` is 1 for an Err, 0 for an Ok.
+cat > "$D/folds.cyr" << 'EOF'
+include "lib/yukti.cyr"
+include "lib/mabda.cyr"
+include "lib/fmt.cyr"
+alloc_init();
+fl_init();
+var ctl[64];
+var ver[64];
+fn _put(v): i64 { fmt_int(v); syscall(SYS_WRITE, 1, " ", 1); return 0; }
+fn _no(tag, payload): i64 { if (is_ok(tag)) { return 0; } return 1; }
+_put(file_read_all("sweep_ctl.txt", &ctl, 64));
+_put(find_mount_point("/dev/sda1"));
+_put(find_mount_point("proc"));
+_put(is_mounted("proc"));
+_put(read_procfs_text("/proc/self/mountinfo", PROC_READ_CAP));
+_put(vec_len(network_list_mounted()));
+var et, ev = enumerate_devices(str_from("/sys"));
+_put(_no(et, ev));
+_put(vec_len(enumerate_block_devices(str_from("/sys"))));
+_put(dh_scheduler(query_device_health(str_from("sda"))));
+_put(query_permissions("/dev/null"));
+_put(vec_len(enumerate_gpus()));
+_put(gpu_count());
+_put(yukti_audio_count());
+var pt, pv = read_partition_table("/dev/null");
+_put(_no(pt, pv));
+var dt, dv = drive_status("/dev/null");
+_put(_no(dt, dv));
+var tt, tv = read_toc("/dev/null");
+_put(_no(tt, tv));
+_put(is_dvd_video("/run/media/disc"));
+var st, sv = storage_mount("/dev/sda1", 0);
+_put(_no(st, sv));
+var ut, uv = storage_unmount("/run/media/sda1");
+_put(_no(ut, uv));
+var jt, jv = storage_eject("/dev/sda");
+_put(_no(jt, jv));
+syscall(SYS_WRITE, 1, "| ", 2);
+_put(vec_len(list_devices(0)));
+var qt, qv = query_device("/sys/block/sda");
+_put(_no(qt, qv));
+var rt, rv = reload_rules();
+_put(_no(rt, rv));
+var gt, gv = trigger_device("/sys/block/sda");
+_put(_no(gt, gv));
+syscall(SYS_WRITE, 1, "| ", 2);
+_put(native_open_render_node());
+_put(native_probe_device(&ver));
+var which = 77;
+_put(native_nv_open_card_node(&which));
+_put(which);
+var ct, cv = gpu_context_new_native();
+_put(_no(ct, cv));
+var nt, nv = gpu_context_new_native_nvidia();
+_put(_no(nt, nv));
+syscall(SYS_WRITE, 1, "\n", 1);
+syscall(SYS_EXIT, 0);
+EOF
+# The tree the fold probe compiles against: the repo's, or a copy with another yukti / mabda (MU8).
+FT="$ROOT"
+if [ -n "${YUKTI_LIB:-}${MABDA_LIB:-}" ]; then
+    FT="$D/foldtree"
+    { mkdir -p "$FT" && cp -R "$ROOT/lib" "$FT/lib"; } || { echo "FAIL: $G — could not copy lib/ for YUKTI_LIB / MABDA_LIB"; exit 1; }
+    if [ -n "${YUKTI_LIB:-}" ]; then cp "$YUKTI_LIB" "$FT/lib/yukti.cyr" || exit 1; fi
+    if [ -n "${MABDA_LIB:-}" ]; then cp "$MABDA_LIB" "$FT/lib/mabda.cyr" || exit 1; fi
+fi
+
 # _build OUT SRC [ENV=VAL] — compile SRC with $CC into OUT; 0 when OUT is non-empty.
 _build() {
     _o=$1; _s=$2; shift 2
@@ -235,7 +313,7 @@ else ok "R5: the PE build of dynlib_read_auxv carries no /proc/self/auxv (the x8
 # R2, R3, R6 — wine.
 if ! command -v wine > /dev/null 2>&1; then
     echo "  SKIP: R2-R3, R6-R8 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
-    skip=$((skip + 5))
+    skip=$((skip + 6))
 else
     mkdir -p "$WHM" "$D/w"
     if ! _build "$D/w/pwroot.exe" "$D/pwroot.cyr" CYRIUS_TARGET_WIN=1; then
@@ -262,26 +340,35 @@ else
             ok "R6: under wine dynlib_read_auxv answers -1 in a PE build (and -3 for a NULL buffer)"
         else bad "R6: under wine dynlib_read_auxv answers '$got' (exit $rc; want '-1 -3' — a count is a file read)"; fi
     else bad "R6: no PE auxv probe (R5 did not build it)"; fi
-    # R7 — the runtime row: wine's file trace sees every CreateFileW the probe makes.
-    if ! _build "$D/w/sweep.exe" "$D/sweep.cyr" CYRIUS_TARGET_WIN=1; then
-        bad "R7: the sweep probe does not build for PE: $(grep -m1 '^error' "$D/w/sweep.exe.err")"
-    else
-        printf 'ctl\n' > "$D/w/sweep_ctl.txt"
+    # R7, R7f — the runtime rows: wine's file and process traces see every path the probe hands Windows.
+    # r7 ROW EXE WHAT WANT — run EXE (its control file is sweep_ctl.txt), grade the trace, then WANT.
+    r7() {
         rc=0
-        ( cd "$D/w" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=trace+file \
-            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine sweep.exe ) \
-            > "$D/r7.out" 2> "$D/r7.trace" || rc=$?
-        got=$(tr -d '\r' < "$D/r7.out")
-        rooted=$(grep -o 'CreateFileW L"/[^"]*"' "$D/r7.trace" | sort -u | tr '\n' ' ' || true)
-        if ! grep -q 'CreateFileW L"sweep_ctl.txt"' "$D/r7.trace"; then
-            echo "  SKIP: R7 — wine's file trace shows no CreateFileW of the probe's own file (a wine built without traces?)"
+        ( cd "$D/w" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" \
+            WINEDEBUG=trace+file,trace+process WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' \
+            timeout 300 wine "$2" ) > "$D/$1.out" 2> "$D/$1.trace" || rc=$?
+        got=$(tr -d '\r' < "$D/$1.out")
+        # Trace lines only: wine prints its own prefix as L"/..." in others.
+        rooted=$(grep -aE ':trace:(file|process):.*L"/' "$D/$1.trace" | grep -aoE 'L"/[^"]*"' | sort -u | tr '\n' ' ' || true)
+        if ! grep -aq 'CreateFileW L"sweep_ctl.txt"' "$D/$1.trace"; then
+            echo "  SKIP: $1 — wine's file trace shows no CreateFileW of the probe's own file (a wine built without traces?)"
             skip=$((skip + 1))
         elif [ -n "$rooted" ]; then
-            bad "R7: under wine's file trace the PE probe opened $rooted— a Linux system path, C:\\… on Windows"
-        elif [ "$rc" != 0 ] || [ "$got" != '4 -1 -1 -1 -1 -1 -1 -1 ' ]; then
-            bad "R7: the sweep probe exits $rc answering '$got' (want '4 -1 -1 -1 -1 -1 -1 -1 ')"
-        else ok "R7: under wine's file trace a PE probe calling every swept fn opens no /-rooted path (its own file: seen)"; fi
-    fi
+            bad "$1: under wine's file and process traces the PE probe of $3 named $(printf '%s' "$rooted" | wc -w | tr -d ' ') /-rooted path(s), C:\\... on Windows: $(printf '%s' "$rooted" | cut -c1-400)"
+        elif [ "$rc" != 0 ] || [ "$got" != "$4" ]; then
+            bad "$1: the PE probe of $3 exits $rc answering '$got' (want '$4')"
+        else ok "$1: under wine's file and process traces a PE probe calling $3 names no /-rooted path (its own file: seen)"; fi
+    }
+    printf 'ctl\n' > "$D/w/sweep_ctl.txt"
+    if ! _build "$D/w/sweep.exe" "$D/sweep.cyr" CYRIUS_TARGET_WIN=1; then
+        bad "R7: the sweep probe does not build for PE: $(grep -m1 '^error' "$D/w/sweep.exe.err")"
+    else r7 R7 sweep.exe "every swept fn" '4 -1 -1 -1 -1 -1 -1 -1 '; fi
+    cd "$FT" || exit 1
+    if ! _build "$D/w/folds.exe" "$D/folds.cyr" CYRIUS_TARGET_WIN=1; then
+        bad "R7f: the yukti / mabda probe does not build for PE: $(grep -m1 '^error' "$D/w/folds.exe.err")"
+    else r7 R7f folds.exe "the yukti and mabda entry points" \
+        '4 0 0 0 0 0 1 0 0 0 0 0 0 1 1 1 0 1 1 1 | 0 1 1 1 | -2 -2 -2 77 1 1 '; fi
+    cd "$ROOT" || exit 1
     # R8 — the CLI's run_script: `audit --internal` and `repl` start no /bin/sh.
     mkdir -p "$D/cli/scripts"
     if ! _build "$D/cli/cyrius.exe" "$ROOT/cbt/cyrius.cyr" CYRIUS_TARGET_WIN=1; then

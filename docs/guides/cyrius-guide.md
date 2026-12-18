@@ -11269,12 +11269,14 @@ compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
   user's plant was the program's user database (measured on cass: the filed repro's
   `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
   wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
-- The stdlib holds that rule for every Linux system path a Windows program could reach — except the
-  yukti fold (mount / block-device queries: `/proc/self/mountinfo`, `/proc/mounts`, `/sys/…`) and the
-  mabda fold (`/dev/dri`), filed for their upstream releases: the resolver never reads `/etc/hosts`
-  or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to `/dev/urandom` (6.6.11), the trust
-  store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv` never reads `/proc/self/environ`
-  (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
+- The stdlib holds that rule for every Linux system path a Windows program could reach, the folds
+  included since 6.7.22: yukti answers a path in `/proc`, `/sys`, `/run` or `/dev` as a missing file
+  and never starts `/usr/bin/udevadm` (a root the caller passes is still read), and mabda's DRM node
+  opens answer -ENOENT (until then a planted `C:\proc\self\mountinfo` was `find_mount_point`'s answer
+  and a planted `C:\dev\dri\renderD128` the GPU's render node; both measured on cass). The resolver
+  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
+  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
+  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
   (CYRIUS-2026-0048) — nor, since 6.7.20, `cyriusly`'s: with no `CYRIUS_HOME`, `USERPROFILE` or
   `HOME` it refuses by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, …`, exit 1)
   where it read `C:\root\.cyrius` (measured on cass: a planted `current` was `cyriusly version`'s

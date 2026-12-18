@@ -755,6 +755,24 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+Repair release 4.
+
+#### The folds — yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1 (lane refold)
+
+No public function is added, removed or given another arity; each fold pins 6.7.21. What can differ:
+- **yukti 2.5.1, Windows only:** a path in `/proc`, `/sys`, `/run` or `/dev` answers as a missing file does on Linux (no
+  mount, no device, an empty list, `Err`), nothing is opened there, and `/usr/bin/udevadm` is never started. Those names
+  are rooted on the current drive, where any local user may create them. A root the caller passes is still read.
+- **mabda 4.5.4, Windows only:** `native_open_render_node`, `native_probe_device` and `native_nv_open_card_node` answer
+  -2 (-ENOENT) and both native contexts `Err`, without opening `/dev/dri`.
+- **vani 1.3.2:** `vani_observability_enable` answers -1 in two more x86 cases, a TSC calibration that fails and a
+  clock setup another thread is still running. Call it before starting threads that log.
+- **ganita 1.5.1:** `ganita_f64_pow_cr` / `ganita_f32_pow_cr` give a quiet NaN for pow(sNaN, ±0) and pow(+1, sNaN),
+  which were 1. A quiet NaN there still gives 1, and plain `ganita_f64_pow` is unchanged.
+- **A yukti private is gone:** `_yk_sakshi_clock_guard` (sakshi falls back to the reference clock itself).
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

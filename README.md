@@ -242,10 +242,10 @@ networking (sovereign native TLS 1.3, HTTP/2, WebSockets), crypto, Unicode
 
 The twelve folded sibling libraries, at the versions `lib/` carries
 (each file's `# Version:` header): sakshi 2.7.1 (tracing) · patra 1.17.2
-(storage) · sigil 3.14.7 (security / crypto) · vani 1.3.1 (audio) ·
-yukti 2.5.0 (hardware) · sankoch 2.10.2 (compression) · sandhi 1.14.10
-(HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.2 (regex) · mabda 4.5.3
-(GPU / compute) · bayan 1.11.5 (data formats + big-int) · ganita 1.5.0
+(storage) · sigil 3.14.7 (security / crypto) · vani 1.3.2 (audio) ·
+yukti 2.5.1 (hardware) · sankoch 2.10.2 (compression) · sandhi 1.14.10
+(HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.2 (regex) · mabda 4.5.4
+(GPU / compute) · bayan 1.11.5 (data formats + big-int) · ganita 1.5.1
 (linear algebra + advanced math) · yantra 1.3.1 (UI / E2E testing).
 Each is opt-in with an explicit `include "lib/<name>.cyr"`;
 [docs/ecosystem.md](docs/ecosystem.md) records the tag each was folded from
