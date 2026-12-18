@@ -84,6 +84,15 @@ fn _uc_emit_utf8(dst, cp) {
     return 4;
 }
 
+# The bytes _uc_emit_utf8 writes for code point cp (1..4): what a counting pass adds up, so a
+# buffer is sized by the bytes that go into it. CHANGELOG [6.7.22]
+fn _uc_utf8_len(cp) {
+    if (cp < 128) { return 1; }
+    if (cp < 2048) { return 2; }
+    if (cp < 65536) { return 3; }
+    return 4;
+}
+
 # Decode UTF-8 from src+offset; on success store cp into cp_out (i64
 # slot) and return bytes consumed (1..4). On invalid sequence, store
 # 0xFFFD (replacement) and return 1 (skip the bad byte). Caller bounds-
