@@ -837,9 +837,9 @@ rest is what the source already says.
   a failed flush and for an fd that is no file (the console, a pipe, a socket), as Linux refuses it; they answered 0
   for anything. A caller that checks the answer on stdout or a pipe now sees the -1.
 - A program that relied on one `xfsync` to flush its other files calls `sys_sync()`. An older kernel is unchanged.
-- ⚠ patra's `jsonl_append` to the console or a pipe answers `PATRA_ERR_IO` there with patra 1.17.2, though the record
-  was written: it reads the new -1 as a failed flush. A patra release that asks the fd's kind repairs it. A regular
-  file is unaffected.
+- patra 1.17.3, folded in this release, asks the fd's kind after a -1, so its `jsonl_append` to the console, a pipe or a
+  socket is `PATRA_OK` as before. ⚠ A project that pins patra 1.17.2 or older itself gets `PATRA_ERR_IO` there for a
+  record that was written: move it to 1.17.3. A regular file is unaffected.
 
 **AG-5 — agnos: `sys_epoll_wait` takes Linux's four arguments (a3, agent default 2026-12-18)**
 - `sys_epoll_wait(epfd, events, max)` stops compiling for agnos: `'sys_epoll_wait' expects 4 arguments, got 3`. Pass

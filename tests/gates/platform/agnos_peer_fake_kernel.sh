@@ -1408,6 +1408,21 @@ check "F1 the filed repro: all five asserts hold on a 1.57.18 kernel" "500" "$(m
 run "$T/a21r.cyr" k1717
 check "F1   on an older one the first and third do not, as it says (0644; the console's sync answers 0)" "505" "$(mark 260)"
 
+# patra's jsonl_append promises that an fd with nothing to sync is no failure: the console's -1 is not
+# one, a file's failed flush (fd 9) is. Holds from the patra release that asks the fd's kind.
+cat > "$T/a21p.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/patra.cyr"
+alloc_init();
+syscall(999, 261, jsonl_append(1, "{}", 2));
+syscall(999, 262, jsonl_append(5, "{}", 2));
+syscall(999, 263, jsonl_append(9, "{}", 2));
+sys_exit(0);
+EOF
+run "$T/a21p.cyr" k1718
+check "patra's jsonl_append: the console 0, a file 0, a file whose flush fails PATRA_ERR_IO (1)" "0 0 1" \
+    "$(mark 261) $(mark 262) $(mark 263)"
+
 # ── axis 22 — epoll's timed wait, SET, and the one-fd wait on it (agnos 1.57.17 / 1.57.18; 6.7.22) ──
 # The tracer's ep* modes model the watch and its clock, so a row reads both the registers and how
 # long the wait took. Only a live agnos kernel can show a real wait of 200 ms and a byte off the wire
