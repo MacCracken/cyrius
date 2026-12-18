@@ -578,7 +578,10 @@ fz=$(od -An -tx8 -j96 -N8 "$D/l/auxb_lm2/lk" | tr -d ' ')
 check "A5e auxb.o lm2.o: the first anchor (auxb's, .bss offset 0) is past the file's bytes" yes \
     "$( [ $((0x$av)) -ge $((0x400000 + 0x$fz)) ] && echo yes || echo "no (anchor 0x$av, file end 0x400000 + 0x$fz)")"
 rc=0; "$D/cyrld" -o "$D/l/auxn_only" "$D/auxn.o" > "$D/ld3.out" 2>&1 || rc=$?
-check "A5e an anchor-less module links, its stub starting with the call" "0 e8" "$rc $(stub "$D/l/auxn_only" 1)"
+# Since 6.7.22 every stub carries the set-id start's std-fd check, 128 bytes (src/backend/x86/secure_start.cyr), between
+# the anchor stores and the calls: with no anchor it comes first, and the call is byte 129.
+check "A5e an anchor-less module links, its stub the std-fd check, then the call: no store" "0 488b0424 e8" \
+    "$rc $(stub "$D/l/auxn_only" 4) $(stub "$D/l/auxn_only" 129 | tr -d '\n' | cut -c257-258)"
 # A5f: the anchor is LOCAL, so a C host linking a cyrius object by `ld` (cc) may define its own global of
 # that name: the link succeeds, the host's value is untouched, and the object's anchor stays 0 (no landing
 # stored it: the /proc fallback, as before).
