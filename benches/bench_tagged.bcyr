@@ -8,6 +8,7 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/tagged.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 fn work_ok() {
     Ok(42);
@@ -26,20 +27,17 @@ fn work_some() {
 
 fn work_unwrap() {
     var r_tag, r = Ok(42);
-    result_unwrap(r_tag, r);
-    return 0;
+    return result_unwrap(r_tag, r);
 }
 
 fn work_unwrap_or() {
     var n_tag, n = None();
-    unwrap_or(n_tag, n, 0);
-    return 0;
+    return unwrap_or(n_tag, n, 7);
 }
 
 fn work_is_ok() {
     var r_tag, r = Ok(42);
-    is_ok(r_tag);
-    return 0;
+    return is_ok(r_tag);
 }
 
 fn work_chain() {
@@ -47,7 +45,19 @@ fn work_chain() {
     if (is_ok(r_tag) == 1) {
         var v = result_unwrap(r_tag, r);
         Ok(v + 1);
+        return v;
     }
+    return 0;
+}
+
+# The constructors' own answers (their timed fns drop the pair): 1 (said) when one is wrong.
+fn _check_constructors(): i64 {
+    var ot, ov = Ok(42);
+    if (is_ok(ot) != 1 || ov != 42) { return bc_fail("tagged/Ok", "wrong result"); }
+    var et, ev = Err(1);
+    if (is_ok(et) != 0 || is_err_result(et) != 1 || ev != 1) { return bc_fail("tagged/Err", "wrong result"); }
+    var st, sv = Some(42);
+    if (is_some(st) != 1 || is_none(st) != 0 || sv != 42) { return bc_fail("tagged/Some", "wrong result"); }
     return 0;
 }
 
@@ -57,33 +67,14 @@ fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("tagged/Ok");
-    bench_run(b1, &work_ok, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("tagged/Err");
-    bench_run(b2, &work_err, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("tagged/Some");
-    bench_run(b3, &work_some, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("tagged/unwrap");
-    bench_run(b4, &work_unwrap, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("tagged/unwrap_or");
-    bench_run(b5, &work_unwrap_or, N);
-    vec_push(all, b5);
-
-    var b6 = bench_new("tagged/is_ok");
-    bench_run(b6, &work_is_ok, N);
-    vec_push(all, b6);
-
-    var b7 = bench_new("tagged/chain");
-    bench_run(b7, &work_chain, N);
-    vec_push(all, b7);
+    if (_check_constructors() != 0) { return 1; }
+    if (bc_row(all, "tagged/Ok", &work_ok, N, 0) != 0) { return 1; }
+    if (bc_row(all, "tagged/Err", &work_err, N, 0) != 0) { return 1; }
+    if (bc_row(all, "tagged/Some", &work_some, N, 0) != 0) { return 1; }
+    if (bc_row(all, "tagged/unwrap", &work_unwrap, N, 42) != 0) { return 1; }
+    if (bc_row(all, "tagged/unwrap_or", &work_unwrap_or, N, 7) != 0) { return 1; }
+    if (bc_row(all, "tagged/is_ok", &work_is_ok, N, 1) != 0) { return 1; }
+    if (bc_row(all, "tagged/chain", &work_chain, N, 10) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

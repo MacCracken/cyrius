@@ -15,6 +15,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 # --- if-chain, 8-way dispatch on consecutive values ---
 fn dispatch_chain_8(x) {
@@ -111,27 +112,28 @@ fn work_switch_16() {
     return 0;
 }
 
+# Each dispatch, case by case, outside the timed laps (which drop the answers): x -> x + 1 below
+# `cases`, 0 past them.
+fn _row(all, name, dispatch, cases, fp): i64 {
+    var x = 0;
+    while (x < cases) {
+        if (fncall1(dispatch, x) != x + 1) { return bc_fail(name, "wrong case taken"); }
+        x = x + 1;
+    }
+    if (fncall1(dispatch, cases) != 0) { return bc_fail(name, "a value past the cases did not take the default"); }
+    return bc_time(all, name, fp, N);
+}
+
 var N = 100000;
 
 fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("dispatch/chain_8");
-    bench_run(b1, &work_chain_8, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("dispatch/switch_8");
-    bench_run(b2, &work_switch_8, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("dispatch/chain_16");
-    bench_run(b3, &work_chain_16, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("dispatch/switch_16");
-    bench_run(b4, &work_switch_16, N);
-    vec_push(all, b4);
+    if (_row(all, "dispatch/chain_8", &dispatch_chain_8, 8, &work_chain_8) != 0) { return 1; }
+    if (_row(all, "dispatch/switch_8", &dispatch_switch_8, 8, &work_switch_8) != 0) { return 1; }
+    if (_row(all, "dispatch/chain_16", &dispatch_chain_16, 16, &work_chain_16) != 0) { return 1; }
+    if (_row(all, "dispatch/switch_16", &dispatch_switch_16, 16, &work_switch_16) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

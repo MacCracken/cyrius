@@ -30,6 +30,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 # v6.5.29 — bayan REQUIRES lib/str.cyr. It always declared `str` in its dist sidecar; the
 # requirement only became fatal at bayan 1.4.2, when the `_toml_parse_*` family changed from
 # returning an `i64` that carried a Str to returning `Str` outright, so the type is now NAMED
@@ -114,30 +115,23 @@ fn mr_round_fast(n, a) {
 var MR_N = 2305843009213693951;   # 2^61 - 1, a Mersenne prime
 var MR_A = 1234567890123456789;   # arbitrary large witness
 
-fn work_mulmod_slow() { mulmod_binary(MR_A, MR_A, MR_N); return 0; }
-fn work_mulmod_fast() { u64_mulmod(MR_A, MR_A, MR_N);   return 0; }
-fn work_mr_slow()     { mr_round_slow(MR_N, 2);         return 0; }
-fn work_mr_fast()     { mr_round_fast(MR_N, 2);         return 0; }
+fn work_mulmod_slow() { return mulmod_binary(MR_A, MR_A, MR_N); }
+fn work_mulmod_fast() { return u64_mulmod(MR_A, MR_A, MR_N); }
+fn work_mr_slow()     { return mr_round_slow(MR_N, 2); }
+fn work_mr_fast()     { return mr_round_fast(MR_N, 2); }
+var MM_WANT = 1148104933155774205;  # MR_A * MR_A mod MR_N, computed outside cyrius
 
 fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("mulmod/binary_slow");
-    bench_run(b1, &work_mulmod_slow, 100000);
-    vec_push(all, b1);
-
-    var b2 = bench_new("mulmod/u64_fast");
-    bench_run(b2, &work_mulmod_fast, 100000);
-    vec_push(all, b2);
-
-    var b3 = bench_new("miller_rabin/slow");
-    bench_run(b3, &work_mr_slow, 1000);
-    vec_push(all, b3);
-
-    var b4 = bench_new("miller_rabin/fast");
-    bench_run(b4, &work_mr_fast, 1000);
-    vec_push(all, b4);
+    # a round that can only answer "probably prime" passes the rows below: 2 is a witness against 2^61 - 3
+    if (mr_round_slow(MR_N - 2, 2) != 1) { return bc_fail("miller_rabin/slow", "a composite passed"); }
+    if (mr_round_fast(MR_N - 2, 2) != 1) { return bc_fail("miller_rabin/fast", "a composite passed"); }
+    if (bc_row(all, "mulmod/binary_slow", &work_mulmod_slow, 100000, MM_WANT) != 0) { return 1; }
+    if (bc_row(all, "mulmod/u64_fast", &work_mulmod_fast, 100000, MM_WANT) != 0) { return 1; }
+    if (bc_row(all, "miller_rabin/slow", &work_mr_slow, 1000, 0) != 0) { return 1; }
+    if (bc_row(all, "miller_rabin/fast", &work_mr_fast, 1000, 0) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

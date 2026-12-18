@@ -7,6 +7,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 var _vec = 0;
 
@@ -14,31 +15,41 @@ fn work_push_10() {
     var v = vec_new();
     var i = 0;
     while (i < 10) { vec_push(v, i); i = i + 1; }
-    return 0;
+    return v;
 }
 
 fn work_push_100() {
     var v = vec_new();
     var i = 0;
     while (i < 100) { vec_push(v, i); i = i + 1; }
-    return 0;
+    return v;
 }
 
 fn work_push_1000() {
     var v = vec_new();
     var i = 0;
     while (i < 1000) { vec_push(v, i); i = i + 1; }
-    return 0;
+    return v;
 }
 
 fn work_get() {
-    vec_get(_vec, 50);
-    return 0;
+    return vec_get(_vec, 50);
 }
 
 fn work_find() {
-    vec_find(_vec, 50);
-    return 0;
+    return vec_find(_vec, 50);
+}
+
+# A push row's fn answers the vec it built: 0 .. n-1, in order.
+fn _push_row(all, name, fp, n, len): i64 {
+    var v = fncall0(fp);
+    if (vec_len(v) != len) { return bc_fail(name, "wrong length"); }
+    var i = 0;
+    while (i < len) {
+        if (vec_get(v, i) != i) { return bc_fail(name, "wrong element"); }
+        i = i + 1;
+    }
+    return bc_time(all, name, fp, n);
 }
 
 var N = 10000;
@@ -53,25 +64,11 @@ fn main() {
 
     var all = vec_new();
 
-    var b1 = bench_new("vec/push_10");
-    bench_run(b1, &work_push_10, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("vec/push_100");
-    bench_run(b2, &work_push_100, 1000);
-    vec_push(all, b2);
-
-    var b3 = bench_new("vec/push_1000");
-    bench_run(b3, &work_push_1000, 100);
-    vec_push(all, b3);
-
-    var b4 = bench_new("vec/get");
-    bench_run(b4, &work_get, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("vec/find_100");
-    bench_run(b5, &work_find, N);
-    vec_push(all, b5);
+    if (_push_row(all, "vec/push_10", &work_push_10, N, 10) != 0) { return 1; }
+    if (_push_row(all, "vec/push_100", &work_push_100, 1000, 100) != 0) { return 1; }
+    if (_push_row(all, "vec/push_1000", &work_push_1000, 100, 1000) != 0) { return 1; }
+    if (bc_row(all, "vec/get", &work_get, N, 50) != 0) { return 1; }
+    if (bc_row(all, "vec/find_100", &work_find, N, 50) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

@@ -8,6 +8,7 @@ include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 fn work_ptr_eq() {
     # Pointer-identity comparison (1 cycle, interned strings)
@@ -50,21 +51,10 @@ fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("intern/ptr_eq");
-    bench_run(b1, &work_ptr_eq, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("intern/str_eq");
-    bench_run(b2, &work_str_eq, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("intern/streq");
-    bench_run(b3, &work_streq, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("intern/classify");
-    bench_run(b4, &work_classify_chain, N);
-    vec_push(all, b4);
+    if (bc_row(all, "intern/ptr_eq", &work_ptr_eq, N, 1) != 0) { return 1; }
+    if (bc_row(all, "intern/str_eq", &work_str_eq, N, 1) != 0) { return 1; }
+    if (bc_row(all, "intern/streq", &work_streq, N, 1) != 0) { return 1; }
+    if (bc_row(all, "intern/classify", &work_classify_chain, N, 5) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;
