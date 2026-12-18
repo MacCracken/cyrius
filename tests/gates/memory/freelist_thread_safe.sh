@@ -278,7 +278,9 @@ mr=0; run_bounded "$TMP/mut/mut.bin" || mr=$?
 [ "$mr" != "0" ] || fail "the pinned probe PASSED against a freelist with the lock stripped out — the gate cannot see the race it exists to catch (vacuous)"
 
 # The same for the large-block cache alone (6.7.22): only _fl_big_take / _fl_big_give unlocked. The
-# class and arena rounds stay green there, so exit 2 is the large rounds' own verdict.
+# class and arena rounds stay locked there, so the verdict is the large rounds' own: exit 2 (one
+# mapping handed to two threads), or a signal (a peer read the 1 the first one wrote into blk+0 as
+# the next link and followed it).
 sed -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/' \
     -e '/^fn _fl_big_/,/^}/s/^\( *\)if (_threads_active != 0) { _fl_lock_release(); }/\1# stripped/' \
     lib/freelist.cyr > "$TMP/mut/lib/freelist.cyr" || exit 2
@@ -287,7 +289,7 @@ nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 ( cd "$TMP/mut" && "$CC" < probe.cyr > mut2.bin 2> mut2.err ) || fail "probe build against the stdlib with the large cache unlocked"
 chmod +x "$TMP/mut/mut2.bin"
 mr=0; run_bounded "$TMP/mut/mut2.bin" || mr=$?
-[ "$mr" = 2 ] || fail "the pinned probe answered $mr with only the large-block cache unlocked (want 2: one mapping handed to two threads) — the gate cannot see that race"
+[ "$mr" = 2 ] || [ "$mr" -gt 128 ] || fail "the pinned probe answered $mr with only the large-block cache unlocked (want 2, one mapping handed to two threads, or a signal) — the gate cannot see that race"
 
 echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init and the large-block cache locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy and on one with only the large cache stripped)"
 exit 0
