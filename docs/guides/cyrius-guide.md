@@ -7421,7 +7421,8 @@ allocators into poisoning ones (6.6.18, P6):
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
   it returns how many blocks are bad, plus one for each list that does not end (below). A write to
   a freed `fl_alloc` block is reported, `[after-free]`, when the block is handed out again (6.7.22;
-  before that it was refilled unchecked). No sweep visits a class list, so a write to a block that
+  before that it was refilled unchecked) — `[header]` when it changed the word the free left its
+  record in, the eight bytes below a plain block's pointer. No sweep visits a class list, so a write to a block that
   is never handed out again is not seen; one past 4096 bytes is unmapped at its free and faults.
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
@@ -12027,9 +12028,10 @@ The rules, in order:
    returns ms) and **35** (nanosleep, x86-macOS) need the number plus exactly 2 arguments,
    **1700** (pthread_create, arm64-macOS) the number plus 4, **1701** (libSystem
    `fork()`, arm64-macOS, v6.6.13 — the child runs the atfork handlers, so it can create
-   threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number plus 1. Any other arity is reported by name (`syscall 228 not routed
-   at this arity`). Portable code calls `clock_now_ns()` / `sleep_ms()` /
-   `thread_create()` / `sys_fork()` instead.
+   threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number
+   plus 1. Any other arity is reported by name (`syscall 228 not routed at this arity`).
+   Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
+   instead.
    ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
    that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
    Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's

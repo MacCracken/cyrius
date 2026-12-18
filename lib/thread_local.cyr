@@ -252,7 +252,8 @@ var _tls_reg[_TLS_REG_WORDS];     # the first chunk, in .bss
 # thread matches it, because thread_create claimed it for a thread that has not stored its key yet,
 # or because its thread has exited and waits for its thread_join. A TSD address is never 1.
 const _TLS_KEY_HELD = 1;
-# An entry's block: the thread's slots, then its control block (lib/thread_macos.cyr's _THR_CTL).
+# An entry's block: the thread's slots, then its control block, _TLS_CTL_NB bytes (laid out in
+# lib/thread_macos.cyr's arm64 arm).
 const _TLS_CTL_OFF = _TLOCAL_MAX_SLOTS * 8;
 const _TLS_CTL_NB = 40;
 var _tls_main = 0;                # the main thread's key, recorded by the first thread_create

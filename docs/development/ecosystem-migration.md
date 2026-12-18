@@ -775,7 +775,8 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - **A `cyrius fuzz --poison` run, or `CYRIUS_POISON=1 cyrius test`, can now fail** where it passed: a write through a
   pointer after its `fl_free` ends the program with exit 86 and `poison: redzone overwrite — fl block <addr> (<size>
   bytes): <n> byte(s) changed [after-free]` when `fl_alloc` next hands that block out. It is a real use after free; the
-  address and the size are the freed block's. Without the compile flag it is counted.
+  address and the size are the freed block's. A write to the eight bytes below a plain block's pointer, where the free
+  leaves its record, is `[header]`, `(0 bytes)`. Without the compile flag it is counted.
 - A plain block freed twice with poison mode on is reported as a double free at the second `fl_free`.
 - A soak that counted unfilled blocks itself through `_fl_heads` / `_fl_capacity` can assert `fl_poison_violations()`.
   ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
