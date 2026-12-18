@@ -757,7 +757,30 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 ### 6.7.22
 
-#### The set-id start and RFC 3339 (lane sys, wave 1)
+#### Clocks, the at-family, the set-id start and RFC 3339 (lane sys, wave 1)
+
+**New public names in the clocks and the at-family**
+- Functions: `sys_clock_monotonic_ns` (`lib/syscalls.cyr`, every target), `sys_clock_gettime` (Linux, macOS, cx), and
+  `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` on every target (agnos's `sys_getcwd` is lane
+  agnos's).
+- Constants: `CLOCK_REALTIME_COARSE` (`lib/chrono.cyr`), `SYS_CLOCK_GETTIME` (228 in all three peers; aarch64-Linux
+  routes it to 113), `SYS_FCHMODAT2` (452), and on x86_64 and Intel macOS `SYS_SYMLINKAT` (266) and `SYS_READLINKAT`
+  (267), which the aarch64 peer had.
+- Migrate: a program that defines one of them drops its own. A function kept with the same parameter count draws the
+  duplicate-fn warning and every call, the stdlib's own included, reaches it: `clock_now_ns` calls
+  `sys_clock_monotonic_ns`. With another parameter count it stops compiling. A constant kept with another value, such
+  as `SYS_CLOCK_GETTIME = 113`, warns and changes what the stdlib calls.
+- A deadline no longer needs `chrono` or a raw `syscall(228, …)`: `sys_clock_monotonic_ns()`.
+
+**`clock_epoch_secs()` can be one second behind `clock_epoch_ns()` (Linux, an agent default)**
+- It reads `CLOCK_REALTIME_COARSE`, the time of the kernel's last tick. For up to one tick (1 to 10 ms) after a second
+  begins it can be one below `clock_epoch_ns() / 1000000000`.
+- Migrate: do not compare the two for equality, or order events by one against the other. Take both values from one
+  `clock_epoch_ns()` read.
+
+**A raw `syscall(266, …)` or `syscall(267, …)` in aarch64-Linux source now warns**
+- The numbers are x86_64's symlinkat and readlinkat; on aarch64 they are `clock_adjtime` and `syncfs`, which is what
+  such a call has always run there. Call `sys_symlinkat` / `sys_readlinkat`.
 
 **`iso8601_parse` / `iso8601_parse_ok` read RFC 3339, all of it (an agent default, a1)**
 - **An offset is applied, where it was read as `Z`.** `iso8601_parse("2026-04-01T12:34:56+01:00")` is 1775043296; it was
