@@ -776,6 +776,13 @@ Repair release 4.
   `lib/ws_server.cyr` 1,799,392 B (2,034,720); x86_64, without `CYRIUS_DCE=1`. Both files together are 714,976 B, as
   before.
 
+#### `cyrius distlib` records a leaf it missed (lane refold)
+
+- A bundle that lists the stdlib leaf `ct` (any leaf), has its own `[deps.ct]` on a thin profile, and calls the stdlib's
+  `ct` itself now gets `ct` in its sidecar and requires block. They lacked it, behind a "still undefined" warning at
+  exit 0, and a consumer's build stopped on the function. `cyrius distlib --check` reports such a `dist/` as stale:
+  regenerate it.
+
 #### The folds — yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1 (lane refold)
 
 No public function is added, removed or given another arity; each fold pins 6.7.21. What can differ:
