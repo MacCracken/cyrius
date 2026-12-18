@@ -21,15 +21,13 @@ include "lib/unicode/_decode.cyr"
 # Supports: * (zero or more chars), ? (exactly one char)
 # Returns 1 if match, 0 if not.
 # --- v6.5.0: this file is PRIVATE-BY-DEFAULT ---
-# 44 of its 55 fns are `_re_*` implementation detail with no caller outside this
-# file. `private` makes that structural instead of conventional: an external call
-# to one is now a diagnostic rather than something only a reviewer would catch.
-# The 11 fns below carrying `public` are the real API surface. NOTE: 9 have
-# in-tree callers; `regex_search_at` and `str_glob` have none, but the previous
-# non-underscore convention PUBLISHED them, so they stay public — adoption must
-# not silently shrink an API a consumer may already depend on. Verified
-# against every caller in lib/, src/, programs/, cbt/, tests/, benches/
-# and fuzz/.
+# The `_re_*` fns are implementation detail with no caller outside this file.
+# `private` makes that structural instead of conventional: an external call to
+# one is a diagnostic rather than something only a reviewer would catch. The fns
+# carrying `public` are the real API surface. `str_glob` has no in-tree caller
+# but a gate's probe; the earlier non-underscore convention PUBLISHED it, so it
+# stays public — adoption must not silently shrink an API a consumer may already
+# depend on.
 private
 
 # Match C string `text` against glob `pattern` (`*` any run, `?` any one byte); 1 or 0.
