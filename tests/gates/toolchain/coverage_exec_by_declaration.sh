@@ -34,6 +34,8 @@
 #       `use net.ring;` and calls `ring(..)`, reference it; a miss is listed by the name a test must
 #       write; a fn above the `mod` line, and one below a second `mod`, go by theirs; --per-entry too
 #   M2  the same fns executed, in the file and through the project's bundle
+#   M3  a `mod` that does not open its line (after a var, an enum, a one-line fn, the `}` of a longer one),
+#       one whose name is on the next line, two on one line: referenced, executed, and in the bundle
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/coverage_exec_by_declaration.sh`):
 # mutant: by_name cbt/quality.cyr _covx_hit "    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));" => "    return _src_ids_has(_covx_names, str_data(sym), str_len(sym));" -> "D1 the other platform's file"
@@ -43,7 +45,9 @@
 # mutant: no_store cbt/quality.cyr _covx_opened "if (file_exists(make_path(slot, f)) == 1) { return f; }" => "" -> "D4 a lib/ beside the entry"
 # mutant: no_bundle cbt/quality.cyr _covx_record "if (ord > 0)" => "if (ord < 0)" -> "D5 the bundle's fns"
 # mutant: any_bundle cbt/quality.cyr _covx_bundle "    if (strlen(p) <= dl || memeq(p, _covx_dist, dl) == 0) { return 0; }" => "" -> "D6 a vendored bundle"
-# mutant: no_mod cbt/srcscan.cyr _src_mod_at "    _src_mod_n = e - s;" => "" -> "M1 a mod file's references"
+# mutant: no_mod cbt/srcscan.cyr _src_mod_push "    vec_push(_src_mod_v, m);" => "" -> "M1 a mod file's references"
+# mutant: mod_opens cbt/srcscan.cyr _src_mods "if (d <= 0 && e - p == 3" => "if ((p == 0 || load8(buf + p - 1) == 10) && e - p == 3" -> "M3 a mod after another item"
+# mutant: mod_once cbt/srcscan.cyr _src_past_mods "        if (ls >= le) { return le; }" => "        return ls;" -> "M3 a mod after another item"
 # mutant: no_use cbt/quality.cyr _cov_named "    return _src_ids_has(set, str_data(bare), str_len(bare));" => "    return 0;" -> "M1 a mod file's references"
 # CHANGELOG [6.7.22]
 set -u
@@ -270,6 +274,25 @@ sed -i 's|^include "src/last.cyr"$|include "dist/mods.cyr"|; /^include "src\/m.c
 cov --exec -v
 if grep -q '^# --- m.cyr ---$' "$P/dist/mods.cyr" && ran 5/7; then ok "M2 ... and through the project's bundle"; else bad "M2 through the bundle $(got)"; fi
 
+# each file opens a `mod` of its own before it declares anything, so no file's reaches another's fns
+proj mods3
+printf '\n[lib]\nmodules = ["src/a.cyr", "src/b.cyr", "src/c.cyr", "src/d.cyr", "src/e.cyr", "src/f.cyr"]\n' >> "$P/cyrius.cyml"
+printf 'var q1 = 1; mod aa;\nfn dial(a): i64 { return a; }\n' > "$P/src/a.cyr"
+printf 'enum E2 { A2; } mod bb;\nfn dial(a): i64 { return a; }\n' > "$P/src/b.cyr"
+printf 'mod gg;\nfn zc(a): i64 { return a; } mod cc;\nfn dial(a): i64 { return a; }\n' > "$P/src/c.cyr"
+printf 'mod hh;\nfn zd(a): i64 {\n    return a;\n} mod dd;\nfn dial(a): i64 { return a; }\n' > "$P/src/d.cyr"
+printf 'mod\nee;\nfn dial(a): i64 { return a; }\n' > "$P/src/e.cyr"
+printf 'mod xx; mod ff; fn dial(a): i64 { return a; }\n' > "$P/src/f.cyr"
+for f in a b c d e f; do echo "include \"src/$f.cyr\""; done > "$P/tests/tcyr/t.tcyr"
+printf 'var r = aa_dial(1) + bb_dial(1) + gg_zc(1) + cc_dial(1) + hh_zd(1) + dd_dial(1) + ee_dial(1) + ff_dial(1) - 8;\nsyscall(60, r);\n' >> "$P/tests/tcyr/t.tcyr"
+cov --exec -v
+if ran 8/8 && grep -q '^  Functions referenced: 8/8 (' "$W/out"; then ok "M3 a mod after another item, over two lines, two on a line: 8 of 8 referenced and executed"
+else bad "M3 a mod after another item ($(grep -m1 'Functions referenced' "$W/out")) $(got)"; fi
+( cd "$P" && TMPDIR="$W/tmp" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" distlib ) > "$W/out" 2> "$W/err" || true
+sed -i '1s|.*|include "dist/mods3.cyr"|; 2,6d' "$P/tests/tcyr/t.tcyr"
+cov --exec -v
+if grep -q '^# --- f.cyr ---$' "$P/dist/mods3.cyr" && ran 8/8; then ok "M3 ... and through the project's bundle"; else bad "M3 through the bundle $(got)"; fi
+
 # ── D11: this repo's lib/ ─────────────────────────────────────────────────────────────────────────
 proj repo
 cp -R lib "$P/lib"
@@ -285,6 +308,6 @@ grep -qxF '  lib/alloc_macos.cyr: alloc  (a twin: another declaration of this na
 if [ -z "$bad11" ]; then ok "D11 a fn run only in lib/alloc.cyr leaves its macos, windows, agnos and cx twins unexecuted"
 else bad "D11 this repo's alloc twins:$bad11"; fi
 
-[ "$GATE_ROWS" -ge 23 ] || bad "only $GATE_ROWS rows ran"
+[ "$GATE_ROWS" -ge 25 ] || bad "only $GATE_ROWS rows ran"
 [ "$GATE_FAILS" = 0 ] || { echo "FAIL: $G — $GATE_FAILS row(s)"; exit 1; }
 echo "PASS: $G ($GATE_ROWS rows: executed coverage is counted by file and line; platform files and #ifdef arms no longer count for each other)"

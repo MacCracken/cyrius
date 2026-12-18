@@ -110,10 +110,11 @@
 #   the parameter walk skips spaces alone (a newline is a name)     → H13 FAIL (7)
 #   the trailing trim drops spaces alone (a newline before `,`)     → H13 FAIL (the comments row)
 #   _hdr_only_ellipsis blind to newlines (a wrapped `...` alone)    → H13 FAIL (the variadic row, cc)
+#   an empty list only when `(` meets `)` (`fn e0(` / `)` → `e0()`) → H13 FAIL (the (void) row)
 # 6.7.22 — H14, A FILE UNDER `mod`: the compiler registers `dial` below `mod net;` as `net_dial`, and
 # the header declared `dial`, a symbol no object holds, so a C caller did not link.
-#   _src_mod_at never sets a name (the 6.7.21 header)               → H14 FAIL (prototypes, refusal, C)
-#   an empty list only when `(` meets `)` (`fn e0(` / `)` → `e0()`) → H13 FAIL (the (void) row)
+#   `_src_mod_push` keeps no `mod` (the 6.7.21 header)              → H14 FAIL (prototypes, refusal, C)
+#   a `mod` read only where it opens its line                       → H14 FAIL (11: 9 of the 12 positions, the second mod, C)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"
@@ -822,6 +823,31 @@ check "no prototype by the bare name" 0 "$(grep -cE ' (dial|main|two)\(' o14 || 
 printf 'mod net;\nfn mk(a): Result { return Ok(a); }\nfn f(a): i64 { return net_mk(a); }\nuse net.mk;\nfn g(a): i64 { return mk(a); }\n' > md2.cyr
 rc14b=0; "$CY" header md2.cyr > o14b 2> e14b || rc14b=$?
 check "a word fn that returns a mod fn's pair is refused, by net_mk and by mk" "1 2" "$rc14b $(grep -c '^error: cyrius header: ' e14b || true)"
+# at14 <label> <the prototypes' names, sorted> <source>: a `mod` wherever the compiler takes one. The object's
+# own symbols are the oracle where this host's cycc writes an x86_64 one and nm reads it.
+nm14=0; if [ "$CCX86" = 1 ] && command -v nm > /dev/null 2>&1; then nm14=1; fi
+at14() {
+    printf "$3" > at14.cyr
+    "$CY" header at14.cyr > at14.h 2>&1 || true
+    check "$1" "$2" "$(sed -n 's/^cyr_val \([A-Za-z0-9_]*\)(.*/\1/p' at14.h | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    [ "$nm14" = 1 ] || return 0
+    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/at14.cyr" > "$D/at14.o" 2> /dev/null) || :
+    check "  ... the object's own symbols" "$2" "$(nm at14.o 2> /dev/null | sed -n 's/^[0-9a-f]* T //p' | grep -v '^_cyrius_init$' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+}
+FD='fn dial(a): i64 { return a; }\n'
+at14 "a mod after object; on its line" "net_dial" "object; mod net;\n$FD"
+at14 "after a var" "net_dial" "object;\nvar x = 1; mod net;\n$FD"
+at14 "after a one-line enum" "net_dial" "object;\nenum E { A; } mod net;\n$FD"
+at14 "after a one-line struct" "net_dial" "object;\nstruct S { a; } mod net;\n$FD"
+at14 "after a one-line fn" "net_dial z" "object;\nfn z(a): i64 { return a; } mod net;\n$FD"
+at14 "after the brace that closes a fn" "net_dial z" "object;\nfn z(a): i64 {\n    return a;\n} pub mod net;\n$FD"
+at14 "its name on the next line" "net_dial" "object;\nmod\nnet;\n$FD"
+at14 "its name and its ; below comments, a fn after it" "net_dial" "object;\nmod # a\n\n# b\nnet\n; $FD"
+at14 "two on a line, a fn after them" "tel_dial" "object;\nmod net; mod tel; $FD"
+at14 "private; two mods, a pub fn" "tel_dial" "object;\nprivate; mod net; pub mod tel; pub $FD"
+at14 "a word of a name, a string, a comment is none" "dial mod_x" "object;\nfn mod_x(a): i64 { return a; }\nvar q = \"mod net;\"; # mod net;\n$FD"
+at14 "three in one file, each from where it stands" "bel_dial bel_ring net_dial one zed_main" \
+    "object;\nfn one(a): i64 { return a; }\nmod net\n;\n${FD}var y = 2; mod tel; mod\nbel; ${FD}fn ring(a): i64 { return a; } mod zed;\nfn main(a): i64 { return a; }\n"
 if [ "$CCX86" = 1 ]; then
     cp o14 ffi14.h
     (cd "$ROOT" && "$ROOT/build/cycc" < "$D/md.cyr" > "$D/md.o" 2> /dev/null) || :

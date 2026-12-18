@@ -6818,10 +6818,10 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `tests/gates/toolchain/coverage_corpus_and_failopen.sh` axis 20.
 >
 > ⚠ **A fn below `mod net;` is `net_<fn>` to `coverage` and `cyrius header`** (6.7.22), the name the
-> compiler registers. `coverage` counts `fn dial` there when a test writes `net_dial(..)`, or `dial`
+> compiler registers, wherever on its line the `mod` stands. `coverage` counts `fn dial` there when a test writes `net_dial(..)`, or `dial`
 > after `use net.dial;`, and lists a miss as `net_dial`; `cyrius header` declares `net_dial`. Through
 > 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
-> did not link. Pinned by `coverage_exec_by_declaration.sh` M1 / M2 and
+> did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
 > `header_spellings_and_size.sh` H14.
 >
 > ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with

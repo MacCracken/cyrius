@@ -305,7 +305,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         var called = 0;
         var xcalled = 0;
         var pos = 0;
-        _src_mod_n = 0;
+        _src_mods(lbuf, ln);
         var lno = 0;                          # this line's number, as a coverage record counts it
         var xpath = 0;                        # this file as a record's key, and as a bundle's module
         var xmod = 0;
@@ -319,7 +319,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
             var le = pos;
             while (le < ln) { if (load8(lbuf + le) == 10) { break; } le = le + 1; }
             var ns = 0 - 1;
-            if (depth == 0) { ns = _src_public_fn_at(lbuf, _src_mod_at(lbuf, pos, le), le, fpriv); }
+            if (depth == 0) { ns = _src_public_fn_at(lbuf, _src_past_mods(lbuf, pos, le), le, fpriv); }
             depth = depth + _src_brace_delta(lbuf, pos, le);
             if (depth < 0) { depth = 0; }
             var fname_len = 0;
@@ -1265,6 +1265,7 @@ fn _covx_bundle_index(p): i64 {
     if (seen == 0) { _covx_oom = 1; return 0; }
     var owner = 0;
     var depth = 0;
+    _src_mods(b, n);
     var s = 0;
     while (s < n) {
         var e = s;
@@ -1274,7 +1275,7 @@ fn _covx_bundle_index(p): i64 {
         var k = 0;
         var nm = 0;
         if (owner != 0 && depth == 0) {
-            var ns = _src_decl_at(b, _src_mod_at(b, s, e), e);
+            var ns = _src_decl_at(b, _src_past_mods(b, s, e), e);
             if (ns >= 0) {
                 nm = str_new(b + ns, _src_ident_end(b, ns, e) - ns);
                 k = _covx_nth(seen, owner, str_data(nm), str_len(nm));
@@ -2502,13 +2503,13 @@ fn _hdr_pair_scan(b, len): i64 {
     _hdr_pairs = _src_ids_new(len);
     var own = _src_ids_new(len);
     var pos = 0;
-    _src_mod_n = 0;
+    _src_mods(b, len);
     var depth = 0;
     while (pos < len) {
         var le = pos;
         while (le < len) { if (load8(b + le) == 10) { break; } le = le + 1; }
         if (depth == 0) {
-            var ns = _src_decl_at(b, _src_mod_at(b, pos, le), le);
+            var ns = _src_decl_at(b, _src_past_mods(b, pos, le), le);
             if (ns >= 0) {
                 var nl = _src_ident_end(b, ns, le) - ns;
                 var op = _src_skip_ws(b, ns + nl, le);
@@ -2692,7 +2693,7 @@ fn cmd_header(arg): i64 {
     println("");
 
     var pos = 0;
-    _src_mod_n = 0;                           # 6.7.22: `mod net;` makes a fn below it `net_<fn>`
+    _src_mods(hbuf, hn);                      # 6.7.22: `mod net;` makes a fn below it `net_<fn>`
     var depth = 0;                            # brace depth: an `impl` method is not FFI surface
     while (pos < hn) {
         var ls = pos;
@@ -2707,7 +2708,7 @@ fn cmd_header(arg): i64 {
         depth = depth + _src_brace_delta(hbuf, ls, le);
         if (depth < 0) { depth = 0; }
         if (d0 != 0) { continue; }
-        var fname_start = _src_public_fn_at(hbuf, _src_mod_at(hbuf, ls, le), le, fpriv);
+        var fname_start = _src_public_fn_at(hbuf, _src_past_mods(hbuf, ls, le), le, fpriv);
         if (fname_start < 0) { continue; }
 
         # Extract function name; its `(` must follow on the same line
