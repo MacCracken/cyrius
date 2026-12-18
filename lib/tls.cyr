@@ -1281,9 +1281,10 @@ fn _tls_libssl_complete_fail(ctx, code): i64 {
 # Native backend: tls_native_set_deadline on the native ctx (which fails with the timeout). libssl
 # backend: the deadline is kept at shim +24 and every SSL_connect / SSL_accept / SSL_read /
 # SSL_write runs non-blocking, driven by SSL_get_error and fd_wait_ready (_tls_ssl_io), with the
-# socket's status flags restored after each call. With no deadline both backends behave exactly
-# as before. Returns 0, TLS_ERR_INVALID_PARAM (ctx 0, abs_ns < 0), or TLS_ERR_NOT_IMPLEMENTED on a
-# libssl without SSL_get_error — a deadline it could not honour is refused, never ignored.
+# socket's status flags restored after each call. With neither a deadline nor an idle timeout both
+# backends behave exactly as before. Returns 0, TLS_ERR_INVALID_PARAM (ctx 0, abs_ns < 0), or
+# TLS_ERR_NOT_IMPLEMENTED on a libssl without SSL_get_error — a deadline it could not honour is
+# refused, never ignored.
 fn tls_set_deadline(ctx, abs_ns): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (abs_ns < 0) { return TLS_ERR_INVALID_PARAM; }
@@ -1628,8 +1629,8 @@ fn _tls_libssl_sticky(ctx, r): i64 {
 # queue (cleared before every SSL_read / SSL_write, or a stale entry would decide it):
 #   SSL_ERROR_ZERO_RETURN (6), r == 0  -> 0 (close_notify read; libssl keeps returning it)
 #   SSL_ERROR_ZERO_RETURN (6), r < 0   -> TLS_ERR_PROTOCOL (a write after the peer shut down)
-#   SSL_ERROR_WANT_READ / _WRITE (2/3) -> TLS_ERR_WOULD_BLOCK (with no deadline, the socket's own
-#                                         timeout expiring is TLS_ERR_TIMEOUT: _tls_ssl_nodl_ret)
+#   SSL_ERROR_WANT_READ / _WRITE (2/3) -> TLS_ERR_WOULD_BLOCK (with no deadline or idle timeout, the
+#                                         socket's own expiring is TLS_ERR_TIMEOUT: _tls_ssl_nodl_ret)
 #   SSL_ERROR_SYSCALL (5)              -> TLS_ERR_IO
 #   SSL_ERROR_SSL (1), a received alert (lib SSL, reason 1000 + description) -> TLS_ERR_ALERT
 #   SSL_ERROR_SSL, unexpected EOF (reason 294: the stream ended with no close_notify) -> TLS_ERR_IO

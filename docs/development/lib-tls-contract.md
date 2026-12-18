@@ -293,14 +293,14 @@ only key exchange (a server ranking that curve first failed it) is gone too. Pin
 
 The v5.10.27 staged-connect surface exists to inject a cached session between `SSL_new` and
 `SSL_connect` — the timing window libssl requires for client-side resumption. Since 6.6.13 it is
-also where a deadline is set before the handshake (`tls_set_deadline`), and its `_in` form is the
-allocator-aware client connect.
+also where a deadline or an idle timeout is set before the handshake (`tls_set_deadline`;
+`tls_set_idle_timeout`, 6.7.22), and its `_in` form is the allocator-aware client connect.
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
 | `tls_connect_alloc(sock, host, hook_fp, hook_ctx)` | (i64, i64, fnptr, i64) → i64 | ctx-pre-handshake or 0 | Builds the connection without running the handshake: applies the defaults above, runs the hook, binds the leaf to `host` (libssl: `X509_VERIFY_PARAM` + SNI for a DNS name here; native: inside the handshake — see "Server identity") and records the socket. Returns 0 on libssl for a host with no reference identity (`0`, `""`, `[::1]`) unless the hook cleared verification. On success the caller MUST follow with `tls_connect_complete` (handshake) OR `tls_close` (cleanup). Hook semantics identical to `tls_connect_with_ctx_hook`. The a == 0 form of `tls_connect_alloc_in`: everything lives on the global heap. |
 | `tls_connect_alloc_in(a, sock, host, hook_fp, hook_ctx)` | (i64, i64, i64, fnptr, i64) → i64 | ctx-pre-handshake or 0 | **6.6.13.** `tls_connect_alloc` with an Allocator. Native: the ctx, the 40-byte shim, the handshake, a hook's trust store and ALPN list, and the per-ctx record buffers all come from `a`, so `tls_close(c); reset_via(a);` gives the whole connection back. A non-zero `a` MUST be an `arena_allocator` — see "Memory" for its rules and capacity. libssl: `a` does not apply (OpenSSL manages its own memory); the call runs the same libssl body as `tls_connect_alloc`. |
-| `tls_connect_complete(ctx)` | (i64) → i64 | 1 / 0 | Runs the client handshake on a ctx from `tls_connect_alloc(_in)` (libssl `SSL_connect`; native `tls_native_connect`, which verifies the chain and the hostname before it returns). 1 on success; 0 on failure, a deadline that passed included. **A 0 is final** on both backends (libssl since 6.6.16): the ctx keeps the failure, and nothing re-drives the handshake (see "Failure"). **On failure the ctx is NOT freed** — the caller MUST call `tls_close` (typically after inspecting the error, see "Failure"). Returns 0 on a null ctx without crash. |
+| `tls_connect_complete(ctx)` | (i64) → i64 | 1 / 0 | Runs the client handshake on a ctx from `tls_connect_alloc(_in)` (libssl `SSL_connect`; native `tls_native_connect`, which verifies the chain and the hostname before it returns). 1 on success; 0 on failure, a deadline or idle timeout that passed included. **A 0 is final** on both backends (libssl since 6.6.16): the ctx keeps the failure, and nothing re-drives the handshake (see "Failure"). **On failure the ctx is NOT freed** — the caller MUST call `tls_close` (typically after inspecting the error, see "Failure"). Returns 0 on a null ctx without crash. |
 
 ### Accept — server (v6.2.24 / v6.2.25)
 
@@ -411,7 +411,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | Code | Value | Meaning | Backend |
 |---|---|---|---|
 | `TLS_ERR_IO` | -12 | The socket failed (a dead or reset connection), or it closed with no close_notify (truncation). | both (libssl: `SSL_ERROR_SYSCALL`, and an unexpected EOF) |
-| `TLS_ERR_TIMEOUT` | -22 | The deadline set with `tls_set_deadline` passed, or no byte moved for the idle timeout set with `tls_set_idle_timeout` (6.7.22; see "Deadline"). Native also: the socket's own timeout expired — `SO_RCVTIMEO` / `SO_SNDTIMEO` (`sock_set_recv_timeout` / `_send_timeout`) on a blocking socket, the syscall peer's per-socket deadline on agnos — in a handshake, a read or a write (6.7.21's a10; it was `TLS_ERR_IO`, so an armed socket timeout could not be told from a dead connection). On Windows the expiry is `WSAETIMEDOUT`, which Winsock also gives a dropped connection: it counts as the timeout only on a socket whose timeout for that direction is armed, and is `TLS_ERR_IO` on one with none. libssl too (6.7.21's a22): OpenSSL reports that expiry as a would-block (`WANT_READ` / `WANT_WRITE` — the blocking `recv` / `send` answered `EAGAIN`, which its socket BIO retries), and with no deadline set the backend asks the socket (`_tls_ssl_sock_timed_out`): a BLOCKING socket whose timeout for the direction libssl waited in is armed (`WANT_READ`: `SO_RCVTIMEO`, `WANT_WRITE`: `SO_SNDTIMEO`) and errno `EAGAIN` straight after the call is the timeout, kept on the ctx like every terminal code. Until 6.7.21 it was `TLS_ERR_HANDSHAKE_FAILED` from a `*_complete` and `TLS_ERR_WOULD_BLOCK` from a read or write (measured, x86_64 Linux, OpenSSL 3: `tls_connect_complete` 0 after 202 ms under `SO_RCVTIMEO` 200 ms, recorded `TLS_ERR_HANDSHAKE_FAILED`; `tls_read` / `tls_write` `TLS_ERR_WOULD_BLOCK` on a blocking socket, the connection left open for a retry). Pinned by `tests/tcyr/crypto/tls_libssl_socket_timeout_reports_timeout.tcyr`. | both |
+| `TLS_ERR_TIMEOUT` | -22 | The deadline set with `tls_set_deadline` passed, or no byte moved for the idle timeout set with `tls_set_idle_timeout` (6.7.22; see "Deadline"). Native also: the socket's own timeout expired — `SO_RCVTIMEO` / `SO_SNDTIMEO` (`sock_set_recv_timeout` / `_send_timeout`) on a blocking socket, the syscall peer's per-socket deadline on agnos — in a handshake, a read or a write (6.7.21's a10; it was `TLS_ERR_IO`, so an armed socket timeout could not be told from a dead connection). On Windows the expiry is `WSAETIMEDOUT`, which Winsock also gives a dropped connection: it counts as the timeout only on a socket whose timeout for that direction is armed, and is `TLS_ERR_IO` on one with none. libssl too (6.7.21's a22): OpenSSL reports that expiry as a would-block (`WANT_READ` / `WANT_WRITE` — the blocking `recv` / `send` answered `EAGAIN`, which its socket BIO retries), and with no deadline or idle timeout set the backend asks the socket (`_tls_ssl_sock_timed_out`): a BLOCKING socket whose timeout for the direction libssl waited in is armed (`WANT_READ`: `SO_RCVTIMEO`, `WANT_WRITE`: `SO_SNDTIMEO`) and errno `EAGAIN` straight after the call is the timeout, kept on the ctx like every terminal code. Until 6.7.21 it was `TLS_ERR_HANDSHAKE_FAILED` from a `*_complete` and `TLS_ERR_WOULD_BLOCK` from a read or write (measured, x86_64 Linux, OpenSSL 3: `tls_connect_complete` 0 after 202 ms under `SO_RCVTIMEO` 200 ms, recorded `TLS_ERR_HANDSHAKE_FAILED`; `tls_read` / `tls_write` `TLS_ERR_WOULD_BLOCK` on a blocking socket, the connection left open for a retry). Pinned by `tests/tcyr/crypto/tls_libssl_socket_timeout_reports_timeout.tcyr`. | both |
 | `TLS_ERR_ALERT` | -17 | The peer sent an alert: every alert that is not warning-level (a fatal close_notify included) and every description other than close_notify and user_canceled. A warning-level user_canceled is dropped and the read goes on (RFC 8446 §6.1). Native, from a write too (6.7.22): one the socket refuses first reads the records the peer had already sent, without waiting, and an alert among them is the answer, there and from every later read; it was `TLS_ERR_IO` (a stack whose reset discards the receive queue loses the alert, and an agnos socket is not asked). | both (libssl: a received alert, reason 1000 + description) |
 | `TLS_ERR_PROTOCOL` | -19 | Native: a ChangeCipherSpec after the handshake (see "ChangeCipherSpec"); 32 records with no application data in one read; a KeyUpdate that does not end its record (RFC 8446 §5.1), or a 33rd KeyUpdate with no application data since the last (6.7.18); a read or write on a ctx that was never connected or is closed, and a write on a failed one. libssl: any libssl failure not above — a bad record MAC and a protocol violation included — and a write after the peer shut down. | both |
 | `TLS_ERR_DECRYPT` | -15 | A record failed authentication (bad_record_mac: tampered or misdirected). libssl reports it as `TLS_ERR_PROTOCOL`. | native |
@@ -419,8 +419,8 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_BAD_HANDSHAKE` | -4 | A post-handshake KeyUpdate whose body is not exactly one byte, 0 or 1 (RFC 8446 §4.6.3; 6.7.18 — it took any body and rotated the keys). | native |
 | `TLS_ERR_WRONG_THREAD` | -23 | The call came from a thread other than the main thread (6.6.14). It was refused without touching libssl and the connection is unchanged: make it on the main thread (see "Thread safety"). Not a connection failure. | libssl |
 | `TLS_ERR_CLOCK` | -24 | The handshake verifies its peer and the wall clock cannot be read (it answers 0 or less: agnos's dead RTC, a transport's `now_fn`, a failed `clock_gettime`), so no certificate date can be judged (6.7.22; until then the dates were skipped without a word). `*_complete` returns 0 and the ctx keeps the code; a server sends `internal_error`. `tls_native_set_time_unchecked(ctx, 1)` accepts certificates with their dates unchecked, by name; `TLS_VERIFY_NONE` reads no clock. | native |
-| `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket had nothing ready (`WANT_READ` / `WANT_WRITE`) and no deadline is set: call again. A blocking socket answers it only for a would-block that is not its own timeout expiring — a signal (`EINTR`) interrupting the wait; the expiry is `TLS_ERR_TIMEOUT` (6.7.21). Read and write only — a `*_complete` that would block FAILS, finally (`TLS_ERR_HANDSHAKE_FAILED` below). The native backend needs a BLOCKING socket — there `EAGAIN` reads as `TLS_ERR_IO` and fails the connection; bound a native read with `tls_set_deadline` instead. `sock_accept` satisfies the blocking requirement on every target, whatever the listener's mode (6.6.16: before it, Windows and macOS handed the accepted socket the listener's non-blocking mode — `FIONBIO` / `O_NONBLOCK` — so a server with a non-blocking listener and no deadline failed every native handshake `TLS_ERR_IO` there, and only there). | libssl |
-| `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
+| `TLS_ERR_WOULD_BLOCK` | -9 | A non-blocking socket had nothing ready (`WANT_READ` / `WANT_WRITE`) and no deadline or idle timeout is set: call again. A blocking socket answers it only for a would-block that is not its own timeout expiring — a signal (`EINTR`) interrupting the wait; the expiry is `TLS_ERR_TIMEOUT` (6.7.21). Read and write only — a `*_complete` that would block FAILS, finally (`TLS_ERR_HANDSHAKE_FAILED` below). The native backend needs a BLOCKING socket — there `EAGAIN` reads as `TLS_ERR_IO` and fails the connection; bound a native read with `tls_set_deadline` or `tls_set_idle_timeout` instead. `sock_accept` satisfies the blocking requirement on every target, whatever the listener's mode (6.6.16: before it, Windows and macOS handed the accepted socket the listener's non-blocking mode — `FIONBIO` / `O_NONBLOCK` — so a server with a non-blocking listener and no deadline failed every native handshake `TLS_ERR_IO` there, and only there). | libssl |
+| `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline or idle timeout) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
 | `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). | native |
 | `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0` (does not fail the ctx). | native |
 | `TLS_ERR_RECORD_OVERFLOW` | -20 | An authenticated record whose plaintext exceeds 2^14 bytes (RFC 8446 §5.4; `lib/tls_native_lowlevel.cyr`). | native |
@@ -471,13 +471,14 @@ hold a reader indefinitely. The libssl backend applies OpenSSL's own rules.
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
-| `tls_set_deadline(ctx, abs_ns)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An absolute deadline for the connection: the handshake and every later `tls_read` / `tls_write` (native: the close_notify `tls_close` sends, too). `abs_ns` is on lib/chrono's monotonic `clock_now_ns()` scale (`clock_now_ns() + 5000000000` is five seconds from now); 0 clears it; it may be changed between reads. Set it between `tls_connect_alloc(_in)` and `tls_connect_complete` (or `tls_accept_alloc(_in)` and `tls_accept_complete`) so it bounds the handshake. Once it passes, reads and writes return `TLS_ERR_TIMEOUT`, `*_complete` returns 0, and the native ctx is failed (a record may be half read: the stream cannot resume). Returns 0, `TLS_ERR_INVALID_PARAM` (ctx 0, `abs_ns` < 0), or on a libssl without `SSL_get_error` `TLS_ERR_NOT_IMPLEMENTED`: a deadline that cannot be honoured is refused, never ignored. With no deadline set, nothing changes and no clock is read. |
-
+| `tls_set_deadline(ctx, abs_ns)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An absolute deadline for the connection: the handshake and every later `tls_read` / `tls_write` (native: the close_notify `tls_close` sends, too). `abs_ns` is on lib/chrono's monotonic `clock_now_ns()` scale (`clock_now_ns() + 5000000000` is five seconds from now); 0 clears it; it may be changed between reads. Set it between `tls_connect_alloc(_in)` and `tls_connect_complete` (or `tls_accept_alloc(_in)` and `tls_accept_complete`) so it bounds the handshake. Once it passes, reads and writes return `TLS_ERR_TIMEOUT`, `*_complete` returns 0, and the native ctx is failed (a record may be half read: the stream cannot resume). Returns 0, `TLS_ERR_INVALID_PARAM` (ctx 0, `abs_ns` < 0), or on a libssl without `SSL_get_error` `TLS_ERR_NOT_IMPLEMENTED`: a deadline that cannot be honoured is refused, never ignored. With neither it nor an idle timeout set, nothing changes and no clock is read. |
 | `tls_set_idle_timeout(ctx, ms)` | (i64, i64) → i64 | 0 / `TLS_ERR_*` | An inactivity timeout (6.7.22), beside the deadline or alone: the handshake or a read / write that waits `ms` milliseconds with no byte moving ends exactly as at the deadline. It starts at each call and again whenever bytes move (libssl: whenever the socket becomes ready), so a slow live transfer is not cut. 0 clears it. While it or a deadline is set, the socket's own `SO_RCVTIMEO` / `SO_SNDTIMEO` do not apply. Returns as `tls_set_deadline` does (`ms` < 0: `TLS_ERR_INVALID_PARAM`). |
 | `tls_pending(ctx)` | (i64) → i64 | bytes / `TLS_ERR_*` | The plaintext already held, which the next `tls_read` returns without touching the socket (6.7.22). 0 when none is, and on a failed or closed connection; bytes in the socket's receive queue are not counted. `TLS_ERR_INVALID_PARAM` (ctx 0); on libssl `TLS_ERR_NOT_IMPLEMENTED` without `SSL_pending`. |
 
 On a bare native ctx (no shim) the same verbs are `tls_native_set_deadline(ctx, abs_ns)`,
-`tls_native_set_idle_timeout(ctx, ms)` (`TLS_OK` / `TLS_ERR_INVALID_PARAM`) and `tls_native_pending(ctx)`. How the deadline bounds a call depends on the transport:
+`tls_native_set_idle_timeout(ctx, ms)` (`TLS_OK` / `TLS_ERR_INVALID_PARAM`) and
+`tls_native_pending(ctx)`. How the deadline and the idle timeout bound a call depends on the transport
+(the time left is the shorter of the two):
 
 | Transport | Bound |
 |---|---|
@@ -505,7 +506,7 @@ writer makes: on Linux a socket is written with `sendto(2)` (44 on x86_64, 206 o
 `write(2)` only for an fd that is not a socket), and on macOS each connection adds one
 `setsockopt(2)`. A seccomp allowlist around a native TLS writer must permit them — one that
 permits `write` but not `sendto` kills the process on its first record write. (A deadline adds
-`fcntl` and `poll`, as it has since 6.6.13.)
+`fcntl` and `poll`, as it has since 6.6.13; so does an idle timeout, 6.7.22.)
 
 #### SIGPIPE on the libssl backend (6.6.14)
 
@@ -571,8 +572,8 @@ builds), so a native ctx refuses here even while libssl is the active backend, a
 native ctx's `tls_get_session` after a switch to libssl handed libssl a NULL `SSL` (SIGSEGV), and a
 libssl ctx's `tls_close` after a switch to native ran `tls_native_close` on its `SSL_CTX`. The same
 holds for every other verb that takes a ctx (`tls_read`, `tls_write`, `tls_close`, the `*_complete`
-pair, `tls_set_deadline`, the introspection verbs) or a hook handle (`tls_set_alpn`,
-`tls_set_verify`, the `tls_ctx_*` verbs). And every verb here answers a NULL ctx / handle with that
+pair, `tls_set_deadline`, `tls_set_idle_timeout`, `tls_pending`, the introspection verbs) or a hook
+handle (`tls_set_alpn`, `tls_set_verify`, the `tls_ctx_*` verbs). And every verb here answers a NULL ctx / handle with that
 same "unsupported" value (6.6.17: the three session-callback setters and
 `tls_ctx_set_max_early_data` SIGSEGVed inside libssl on one).
 
@@ -637,7 +638,7 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
   global heap, as every PEM key was until 6.6.16 (120 B per accept for a 119-byte Ed25519
   key). A DER key never takes the decoder.
 - **libssl** — OpenSSL's own heap: `tls_close` frees the `SSL` and the `SSL_CTX`; `a` does not
-  apply; the 40-byte shim is on the global heap.
+  apply; the 48-byte shim is on the global heap.
 
 ```
 var a = arena_allocator(262144);              # once
@@ -667,8 +668,9 @@ defined no-op behaviour (return 0 or -1 per table), but consumer logic SHOULD re
                   0 --> nothing to close (see "Failure")
                                |
                       [pre-handshake ctx]
-                      tls_set_deadline?   (bounds the handshake and all later I/O)
-                      tls_set_session?    (libssl resumption only)
+                      tls_set_deadline?      (bounds the handshake and all later I/O)
+                      tls_set_idle_timeout?  (ends a wait in which no byte moves)
+                      tls_set_session?       (libssl resumption only)
                                |
           tls_connect_complete / tls_accept_complete --> 0 --+
                                | 1                          |
@@ -683,8 +685,8 @@ defined no-op behaviour (return 0 or -1 per table), but consumer logic SHOULD re
 ```
 
 `tls_connect` / `tls_connect_with_ctx_hook` / `tls_accept` collapse alloc + complete into one
-call. Consumers that need neither resumption, a deadline over the handshake nor an allocator use
-those.
+call. Consumers that need neither resumption, a deadline or idle timeout over the handshake, nor an
+allocator use those.
 
 ## Failure / partial-state contract
 
@@ -696,11 +698,13 @@ those.
   handshake. The reason: native — `tls_native_get_last_error(handle)` on the native handle the
   hook received (a `TLS_ERR_*`: `TLS_ERR_TIMEOUT`, `TLS_ERR_ALERT`,
   `TLS_ERR_CERT_HOSTNAME_MISMATCH`, …); libssl (6.6.16) — the next `tls_read` returns it: the
-  failure is recorded on the ctx as a `TLS_ERR_*` (`TLS_ERR_TIMEOUT` for a deadline, or — since
+  failure is recorded on the ctx as a `TLS_ERR_*` (`TLS_ERR_TIMEOUT` for a deadline or idle
+  timeout, or — since
   6.7.21 (a22) — the socket's own SO_RCVTIMEO / SO_SNDTIMEO expiring on a blocking socket,
   `TLS_ERR_ALERT` / `TLS_ERR_PROTOCOL` / `TLS_ERR_IO` from libssl's error, and
   `TLS_ERR_HANDSHAKE_FAILED` (-2) when libssl named no terminal error — a non-blocking socket
-  with nothing ready and no deadline among them: use `tls_set_deadline`, not retries). After it,
+  with nothing ready and no deadline or idle timeout set among them: use `tls_set_deadline` or
+  `tls_set_idle_timeout`, not retries). After it,
   as after a failed read: every `tls_read` returns that code, `tls_write` returns
   `TLS_ERR_PROTOCOL`, a second `*_complete` returns 0, none of them calls libssl, and `tls_close`
   sends no close_notify. ⛔ Through 6.6.15 a libssl `*_complete` recorded nothing: `tls_read` then
@@ -765,7 +769,8 @@ ONLY, and it FAILS CLOSED off it (6.6.14).**
   ctx must not migrate to a worker. The glibc that `fdlopen` bootstraps needs a glibc TCB; a cyrius
   `thread_create` worker's thread pointer holds cyrius's own thread-local block instead.
 - **Off the main thread every libssl verb refuses, without touching libssl**, with its own failure
-  value: `tls_read` / `tls_write` / `tls_set_deadline` / `tls_set_idle_timeout` / `tls_pending` return `TLS_ERR_WRONG_THREAD` (-23);
+  value: `tls_read` / `tls_write` / `tls_set_deadline` / `tls_set_idle_timeout` / `tls_pending`
+  return `TLS_ERR_WRONG_THREAD` (-23);
   `tls_available` / `tls_init_main` / `tls_connect_alloc(_in)` / `tls_connect` /
   `tls_accept_alloc(_in)` / `tls_accept` / the `*_complete` verbs / `tls_dlsym` /
   `tls_get_alpn_selected` / `tls_get_peer_spki_der` / the session and cache verbs return 0;
@@ -795,7 +800,8 @@ ONLY, and it FAILS CLOSED off it (6.6.14).**
 - It is libssl-only: it loads libssl through `_tls_init` whatever the active backend (main thread
   only — see "Thread safety"), and nothing it returns can be applied to a native handle. The typed
   verbs (`tls_set_alpn` / `tls_set_verify` / `tls_ctx_*` / `tls_get_alpn_selected` /
-  `tls_get_peer_spki_der` / `tls_set_deadline`) work on **both** backends.
+  `tls_get_peer_spki_der` / `tls_set_deadline` / `tls_set_idle_timeout` / `tls_pending`) work on
+  **both** backends.
 - The ALPN-read + SPKI-pin uses that previously needed `tls_dlsym` (`SSL_get0_alpn_selected`,
   `SSL_get1_peer_certificate` + `X509_get_pubkey` + `i2d_PUBKEY`) have typed verbs
   (`tls_get_alpn_selected` and `tls_get_peer_spki_der`, v6.0.82); sandhi 1.4.2 migrated onto them
