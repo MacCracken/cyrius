@@ -16,6 +16,7 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
 include "lib/simd.cyr"
+include "benches/bench_check.cyr"
 
 var M = 64; var K = 64; var N = 64;
 var _A = 0; var _Bt = 0; var _C = 0;
@@ -57,6 +58,20 @@ fn work_gemm_scalar() {
     return 0;
 }
 
+# Run kernel `fp` into a cleared C and check EVERY cell. C was not cleared between the two kernels and one
+# cell was read, so a second kernel that stored nothing passed on the first one's answer. 1 (said) when
+# a cell is wrong: the bench exits 1. CHANGELOG [6.7.22]
+fn _gemm_check(name, fp, want): i64 {
+    memset(_C, 0, M * N * 4);
+    fncall0(fp);
+    var i = 0;
+    while (i < M * N) {
+        if (load32(_C + i * 4) != want) { return bc_fail(name, "wrong cell"); }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn main() {
     alloc_init();
     _A  = alloc(M * K);
@@ -69,10 +84,8 @@ fn main() {
     while (p < N * K) { store8(_Bt + p, 1); p = p + 1; }
 
     # Correctness self-check (exit non-zero if the GEMM is wrong).
-    work_gemm_simd();
-    if (load32(_C) != 64) { syscall(60, 7); }
-    work_gemm_scalar();
-    if (load32(_C) != 64) { syscall(60, 8); }
+    if (_gemm_check("simd/i8_gemm_64_simd", &work_gemm_simd, 64) != 0) { return 1; }
+    if (_gemm_check("simd/i8_gemm_64_scalar", &work_gemm_scalar, 64) != 0) { return 1; }
 
     var all = vec_new();
     var b1 = bench_new("simd/i8_gemm_64_simd");

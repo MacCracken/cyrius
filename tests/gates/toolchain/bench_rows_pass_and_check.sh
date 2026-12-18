@@ -13,7 +13,8 @@
 # work still sets to 0. The benches 6.7.21 wrote or repaired check every row's answer and exit 1 on a
 # wrong one; this gate is what makes that a verdict. 6.7.22: ten more dropped their answers (alloc, float,
 # interning, memmove, mulmod, regalloc, shortcircuit, switch, tagged, vec) and check them now through
-# benches/bench_check.cyr, outside the timed loop.
+# benches/bench_check.cyr, outside the timed loop; and the three gemm benches read ONE cell of a result
+# buffer the previous kernel had already filled, so a second kernel that stored nothing passed.
 #
 # WHAT IS PINNED
 #   row 1  every benches/**/*.bcyr compiles STANDALONE (cat | cycc, as scripts/bench-history.sh
@@ -32,7 +33,7 @@
 #          hashmap row on stderr. The edit must apply (the line it targets is checked first).
 #   row 7  one mutant per bench 6.7.22 gave a check, through the same runner: the timed fn made to do the
 #          wrong work (a memcpy over an overlap, a loop one short, a wrong case, a right operand that
-#          runs) must exit NON-ZERO naming ITS row, and must apply
+#          runs, a kernel that stores nothing) must exit NON-ZERO naming ITS row, and must apply
 #   row 8  CENSUS: every bench has a failure path in its code — the text `FAIL` it prints, or a call into
 #          benches/bench_check.cyr; one without is RED unless UNCHECKED names it
 #
@@ -49,6 +50,7 @@
 # 6.7.22, re-runnable (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/bench_rows_pass_and_check.sh`):
 # mutant: row_blind benches/bench_check.cyr bc_row "if (fncall0(fp) != want) { return bc_fail(name, \"wrong result\"); }\n" => "" -> "row 7: the bench_float mutant exited 1 without naming float/f64_mul"
 # mutant: says_ok benches/bench_check.cyr bc_fail "return 1;" => "return 0;" -> "row 7: bench_vec exits 0 with its vec/push_100 row"
+# mutant: stale_cell benches/bench_f32_gemm.bcyr _gemm_check "memset(_C, 0, M * N * 4);" => "" -> "row 7: bench_f32_gemm exits 0 with its simd/f32_gemm_48_scalar row"
 # mutant: census tests/gates/toolchain/bench_rows_pass_and_check.sh - "_checks() { grep -vE '^[[:space:]]*#' \"$1\" |" => "_checks() { cat \"$1\" |" -> "row 8 self-test: a comment was read as a failure path"
 set -eu
 
@@ -172,6 +174,9 @@ mut shortcircuit shortcircuit/and_skip 's/if (p != 0 && expensive(p) > 0)/if (ex
 mut switch dispatch/switch_8 's/case 5: { return 6; }/case 5: { return 7; }/'
 mut tagged tagged/chain 's/var r_tag, r = Ok(10);/var r_tag, r = Err(10);/'
 mut vec vec/push_100 's/while (i < 100) { vec_push(v, i)/while (i < 99) { vec_push(v, i)/'
+mut f32_gemm simd/f32_gemm_48_scalar '/store32(_C.*, acc);/d'
+mut f32v8_gemm simd/f32v8_gemm_64_sse_128 '/store32(_C.*, f32v_dot(/d'
+mut i8_gemm simd/i8_gemm_64_scalar '/store32(_C.*, acc);/d'
 [ "$fail" -ne 0 ] || echo "  ok: row 7: $nmut benches exit non-zero, naming the row, when its timed fn does the wrong work"
 
 # row 8 — the census. UNCHECKED: the benches still without a check (none is to be added).
