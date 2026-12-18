@@ -83,6 +83,11 @@
 # MUTATION LEDGER (6.7.21, P2a's normalize step buffers, in the tree, each RED naming its site):
 #   unicode/normalize.cyr the compat step buffer written out as `var step_buf[144];`            -> axis 1
 #   unicode/normalize.cyr `var _UC_CANON_MAX_CPS = 3;`                                          -> axis 2
+#   (6.7.22: one walk covers both decompositions, so the canonical step buffer and its const are gone)
+# MUTATION LEDGER (6.7.22, P4's segment buffer, in the tree, each RED naming its site):
+#   unicode/normalize.cyr `var seg: i64[32];`                                                  -> axis 1
+#   unicode/normalize.cyr the cap back to `store64(&st + _UC_ST_CAP, 32);`                      -> axis 1
+#   unicode/normalize.cyr `var _UC_SEG_CPS = 32;`                                               -> axis 2
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -166,13 +171,14 @@ need lib/pam.cyr 1 'if \(plen > _PAM_MAX_PASSWORD\) \{ return PAM_AUTH_FAIL; \}'
 # beside its own `kb_len > 96` guard — two copies of one bound.
 need lib/tls_native_hs12.cyr 1 'secret var kb_b\[_TLS12_KEY_BLOCK_MAX\];' "the TLS 1.2 key_block (every key and IV of the epoch)"
 need lib/tls_native_hs12.cyr 1 'if \(kb_len > _TLS12_KEY_BLOCK_MAX\) \{ return TLS_ERR_INTERNAL; \}' "...refused past the size it holds"
-# 6.7.21 (P2a): str_normalize's decomposition walk takes its step buffers on the stack (it took a
-# heap step buffer per code point and per nested step), each sized by the decomposition bound it
-# passes as the cap.
-need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_CANON_MAX_CPS \* 8\];' "the canonical walk's step buffer"
-need lib/unicode/normalize.cyr 1 'unicode_canonical_decomp\(cp, &step_buf, _UC_CANON_MAX_CPS\);' "...filled at most to the cap it sized"
-need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_COMPAT_MAX_CPS \* 8\];' "the compat walk's step buffer"
-need lib/unicode/normalize.cyr 1 'unicode_compat_decomp\(cp, &step_buf, _UC_COMPAT_MAX_CPS\);' "...filled at most to the cap it sized"
+# 6.7.21 (P2a): str_normalize's decomposition walk takes its step buffer on the stack (it took a
+# heap step buffer per code point and per nested step), sized by the decomposition bound it passes
+# as the cap. 6.7.22 (P4): one walk for both decompositions, and a segment's slots on the stack.
+need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_COMPAT_MAX_CPS \* 8\];' "the decomposition walk's step buffer"
+need lib/unicode/normalize.cyr 2 'unicode_(compat|canonical)_decomp\(cp, &step_buf, _UC_COMPAT_MAX_CPS\);' "...filled at most to the cap it sized"
+need lib/unicode/normalize.cyr 1 'var seg: i64\[_UC_SEG_CPS\];' "the segment's slots"
+need lib/unicode/normalize.cyr 1 'store64\(&st \+ _UC_ST_CAP, _UC_SEG_CPS\);' "...filled at most to the cap it sized"
+need lib/unicode/normalize.cyr 1 'var st\[_UC_ST_SIZE\];' "the walk's state"
 
 echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
@@ -181,7 +187,7 @@ for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
            "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
-           "lib/unicode/normalize.cyr:_UC_CANON_MAX_CPS" "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
+           "lib/unicode/normalize.cyr:_UC_SEG_CPS" "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi

@@ -31,12 +31,20 @@ fn _uc_hex2(s, off) {
     return (hi << 4) | lo;
 }
 
-# Decode 6 hex chars (BE u24) at offset → int (0..0xFFFFFF).
+# Decode 6 hex chars (BE u24) at offset → int (0..0xFFFFFF). Every step of every table's binary
+# search is one of these, so the digits are decoded in place (it made nine calls): a hex digit's
+# value is its low four bits, plus 9 for a letter, whose bit 6 is set. CHANGELOG [6.7.22]
 fn _uc_u24(s, off) {
-    var b0 = _uc_hex2(s, off);
-    var b1 = _uc_hex2(s, off + 2);
-    var b2 = _uc_hex2(s, off + 4);
-    return (b0 << 16) | (b1 << 8) | b2;
+    var p = s + off;
+    var a = load8(p);
+    var b = load8(p + 1);
+    var c = load8(p + 2);
+    var d = load8(p + 3);
+    var e = load8(p + 4);
+    var f = load8(p + 5);
+    return (((a & 15) + (a >> 6) * 9) << 20) | (((b & 15) + (b >> 6) * 9) << 16)
+    | (((c & 15) + (c >> 6) * 9) << 12) | (((d & 15) + (d >> 6) * 9) << 8)
+    | (((e & 15) + (e >> 6) * 9) << 4) | ((f & 15) + (f >> 6) * 9);
 }
 
 # ── UTF-8 codec (v5.8.55: lifted here from per-module duplicates) ─────
@@ -59,6 +67,18 @@ fn _uc_u24(s, off) {
 # test files just need to drop their `_ncf_*` / `_eq_*` codec wrappers
 # and call `_uc_emit_utf8` / `_uc_decode_utf8` directly (after adding
 # the include).
+
+# The offset of the first byte of src[i .. n) that is not ASCII, or n. Eight bytes a step over
+# aligned words, which every target loads. CHANGELOG [6.7.22]
+fn _uc_ascii_end(src, i, n) {
+    while (i < n && ((src + i) & 7) != 0) {
+        if (load8(src + i) >= 128) { return i; }
+        i = i + 1;
+    }
+    while (i + 8 <= n && (load64(src + i) & 0x8080808080808080) == 0) { i = i + 8; }
+    while (i < n && load8(src + i) < 128) { i = i + 1; }
+    return i;
+}
 
 # Encode codepoint cp as UTF-8 into dst; return bytes written (1..4).
 fn _uc_emit_utf8(dst, cp) {

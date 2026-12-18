@@ -30,6 +30,9 @@
 #     k=2 refusal lands on it and is written through); the 6.7.20 file (both on alloc(), checked)
 #     -> rc 1, "allocated MORE than its stated count" at the first served row (k=4). (6.6.10 pinned
 #     each step buffer's refusal — a SHORTER string returned as success; the buffers are gone.)
+#   * normalize (6.7.22: the text and the header, and a block for a segment past 32 code points): the
+#     segment block's check removed -> rc 139 at "str_normalize long segment" k=1; the 6.7.21 file
+#     (a decomposition buffer first) -> rc 1, "allocated MORE" at its first served row
 #   * each of lib/ws.cyr's three checks (ws_new, the handshake buffer, CYRIUS-2026-0011's ws_recv_frame
 #     payload) and lib/ws_server.cyr's five (ws_server_new, concat, digest, ws_server_send_close,
 #     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
@@ -283,26 +286,34 @@ fn main(): i64 {
     _fi_arm(1); _refused("str_upper_unicode buf", 1, str_upper_unicode(u), 0);
     _fi_arm(2); _refused("str_upper_unicode str_new", 2, str_upper_unicode(u), 0);
     _fi_arm(3); _served("str_upper_unicode allocates no code-point slot", 3, _norm_len(str_upper_unicode(u)) == 5);
-    # str_normalize allocates exactly three blocks — the decomposition buffer, the UTF-8 output and
-    # the Str header — for every form, however deep a decomposition nests: since 6.7.21 the walk's
-    # step buffers and the decoded code point are stack buffers (it took a heap step buffer per code
-    # point and per nested step, and an 8-byte slot per call; 6.6.10 had pinned each step's refusal
-    # here). 'H' does not decompose; U+00E9 nests (e, U+0301) in both walkers.
-    _fi_arm(1); _refused("str_normalize dec_buf", 1, str_normalize(u, NFC), 0);
-    _fi_arm(2); _refused("str_normalize out_buf", 2, str_normalize(u, NFC), 0);
-    _fi_arm(3); _refused("str_normalize str_new", 3, str_normalize(u, NFC), 0);
-    _fi_arm(4); _served("str_normalize NFC allocates no step buffer", 4, _norm_len(str_normalize(u, NFC)) == 5);
-    _fi_arm(4); _served("str_normalize NFKD (compat) allocates no step buffer", 4, _norm_len(str_normalize(u, NFKD)) == 5);
+    # str_normalize allocates exactly two blocks — the text and the Str header — for every form,
+    # however deep a decomposition nests: the walk's step buffer, the decoded code point and a
+    # segment of up to 32 code points are on the stack (6.7.21 / 6.7.22; it took a decomposition
+    # buffer, and before 6.7.21 a heap step buffer per code point and per nested step). 'H' does
+    # not decompose; U+00E9 nests (e, U+0301) in both forms.
+    _fi_arm(1); _refused("str_normalize text", 1, str_normalize(u, NFC), 0);
+    _fi_arm(2); _refused("str_normalize str_new", 2, str_normalize(u, NFC), 0);
+    _fi_arm(3); _served("str_normalize NFC allocates no buffer for the walk", 3, _norm_len(str_normalize(u, NFC)) == 5);
+    _fi_arm(3); _served("str_normalize NFKD allocates no buffer for the walk", 3, _norm_len(str_normalize(u, NFKD)) == 5);
     var eb[8];
     store8(&eb, 0xC3);
     store8(&eb + 1, 0xA9);
     var ea = str_new(&eb, 2);
-    _fi_arm(1); _refused("str_normalize U+00E9 dec_buf", 1, str_normalize(ea, NFD), 0);
-    _fi_arm(2); _refused("str_normalize U+00E9 out_buf", 2, str_normalize(ea, NFD), 0);
-    _fi_arm(3); _refused("str_normalize U+00E9 str_new", 3, str_normalize(ea, NFD), 0);
-    _fi_arm(4); _served("str_normalize U+00E9 NFD: no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFD)) == 3);
-    _fi_arm(4); _served("str_normalize U+00E9 NFKD (compat): no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFKD)) == 3);
-    _fi_arm(4); _served("str_normalize U+00E9 NFC", 4, _norm_len(str_normalize(ea, NFC)) == 2);
+    _fi_arm(1); _refused("str_normalize U+00E9 text", 1, str_normalize(ea, NFD), 0);
+    _fi_arm(2); _refused("str_normalize U+00E9 str_new", 2, str_normalize(ea, NFD), 0);
+    _fi_arm(3); _served("str_normalize U+00E9 NFD: no buffer at any depth", 3, _norm_len(str_normalize(ea, NFD)) == 3);
+    _fi_arm(3); _served("str_normalize U+00E9 NFKD: no buffer at any depth", 3, _norm_len(str_normalize(ea, NFKD)) == 3);
+    _fi_arm(3); _served("str_normalize U+00E9 NFC", 3, _norm_len(str_normalize(ea, NFC)) == 2);
+    # A segment of more than 32 code points (x and 40 marks) takes a block of its own, first.
+    var mb[96];
+    store8(&mb, 120);
+    var mi = 0;
+    while (mi < 40) { store8(&mb + 1 + mi * 2, 0xCC); store8(&mb + 2 + mi * 2, 0x81); mi = mi + 1; }
+    var ms = str_new(&mb, 81);
+    _fi_arm(1); _refused("str_normalize long segment", 1, str_normalize(ms, NFC), 0);
+    _fi_arm(2); _refused("str_normalize long segment text", 2, str_normalize(ms, NFC), 0);
+    _fi_arm(3); _refused("str_normalize long segment str_new", 3, str_normalize(ms, NFC), 0);
+    _fi_arm(4); _served("str_normalize long segment", 4, _norm_len(str_normalize(ms, NFC)) == 81);
 
     _fi_arm(1); _refused("_http_parse_url result", 1, _http_parse_url("http://h/p"), 0);
     _fi_arm(2); _refused("_http_parse_url host", 2, _http_parse_url("http://h/p"), 0);

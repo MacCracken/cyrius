@@ -202,21 +202,34 @@ fn unicode_fold(cp, out_buf, cap) {
 
 # Map each code point of the src_len UTF-8 bytes at src to its simple uppercase (`upper` 1) or
 # lowercase (0), write the result as UTF-8 at dst and return its length. dst 0 writes nothing and
-# only answers the length. ASCII maps without the table, as the table maps it.
+# only answers the length. ASCII maps without the decoder or the table, as they would map it.
 fn _uc_case_map(src, src_len, dst, upper) {
+    var first = 65;      # the ASCII letters that change: A-Z in lowercase, a-z in uppercase
+    if (upper == 1) { first = 97; }
     var oi = 0;
     var i = 0;
     var cp_out[8];       # the decoded code point: a stack word (an alloc(8) per call). CHANGELOG [6.7.21]
     while (i < src_len) {
+        if (dst == 0) {
+            var run = _uc_ascii_end(src, i, src_len);
+            oi = oi + run - i;
+            i = run;
+        } else {
+            var b = load8(src + i);
+            while (b < 128) {
+                if (b >= first && b < first + 26) { b = b ^ 32; }
+                store8(dst + oi, b);
+                oi = oi + 1;
+                i = i + 1;
+                if (i >= src_len) { return oi; }
+                b = load8(src + i);
+            }
+        }
+        if (i >= src_len) { return oi; }
         i = i + _uc_decode_utf8(src, i, src_len, &cp_out);
         var cp = load64(&cp_out);
-        if (cp < 128) {
-            if (upper == 1) { if (cp >= 97 && cp <= 122) { cp = cp - 32; } }
-            else { if (cp >= 65 && cp <= 90) { cp = cp + 32; } }
-        } else {
-            if (upper == 1) { cp = unicode_to_upper(cp); }
-            else { cp = unicode_to_lower(cp); }
-        }
+        if (upper == 1) { cp = unicode_to_upper(cp); }
+        else { cp = unicode_to_lower(cp); }
         if (dst == 0) { oi = oi + _uc_utf8_len(cp); }
         else { oi = oi + _uc_emit_utf8(dst + oi, cp); }
     }

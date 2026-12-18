@@ -1,19 +1,20 @@
-# normalize_no_step_alloc.tcyr — 6.7.21: str_normalize's decomposition walk allocates nothing.
+# normalize_no_step_alloc.tcyr — str_normalize allocates its result, and nothing for the walk.
 #
 # WHY. _uc_decompose_cp_recursive took a 32-byte heap step buffer for every code point and every
 # nested step (_uc_decompose_cp_recursive_compat: 144 bytes), and str_normalize an 8-byte slot for
-# the decoded code point; none was freed, so the NFC of 1,000 ASCII bytes kept 60,064 bytes where
-# its result needs 28,056, and the NFKC 292,064 where it needs 148,056. The step buffers and the
-# slot are stack buffers now, so a call allocates exactly its three blocks: the decomposition
-# buffer ((bytes x 3, or x 18 for a K-form, + 4) words), the UTF-8 output (4 bytes a code point
-# + 4) and the Str header (16). The stdlib pass, phase P2a; CHANGELOG [6.7.21].
+# the decoded code point; none was freed, so the NFC of 1,000 ASCII bytes kept 60,064 bytes. They
+# are stack buffers since 6.7.21 (CHANGELOG [6.7.21]), which left the decomposition buffer: 3 words
+# an input byte, 18 for a K-form, so that NFC still kept 28,056 and the NFKC 148,056. A counting
+# pass sizes the result since 6.7.22 and a segment is normalized on the stack, so a call takes the
+# text, a NUL and the 16-byte Str header: 1,024. The stdlib pass, phase P4; CHANGELOG [6.7.22].
 #
-# Rows: alloc_used for NFC / NFD / NFKC / NFKD of 1,000 ASCII bytes equals those three blocks
-# (RED on the 6.7.20 lib: 60,064 / 60,064 / 292,064 / 292,064); the same for inputs whose
-# decompositions nest (U+1E69 -> s + U+0323 + U+0307), are algorithmic (Hangul LVT), and are the
-# longest there is (U+FDFA, 18 code points), each repeated 200 times; and the outputs are the
-# normalizer's (the forms unicode_normalize.tcyr and unicode_normconf.tcyr pin), so moving the
-# buffers changed no answer.
+# Rows: alloc_used for NFC / NFD / NFKC / NFKD of 1,000 ASCII bytes is exactly that (RED on the
+# 6.7.21 lib: 28,056 / 28,056 / 148,056 / 148,056); the same for inputs whose decompositions nest
+# (U+1E69 -> s + U+0323 + U+0307), are algorithmic (Hangul LVT), and are the longest there is
+# (U+FDFA, 18 code points), each repeated 200 times; a segment past the 32 code points the stack
+# holds takes one block of 8 bytes a code point, for the longest of them once; 64 KB of ASCII and
+# of Latin-1 stay at their own size; and the outputs are the normalizer's (the forms
+# unicode_normalize.tcyr and unicode_normconf.tcyr pin).
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -38,22 +39,19 @@ fn _nn_cps(s): i64 {
     return c;
 }
 
-# What str_normalize(s, form) must allocate for a result `out`: the decomposition buffer, the
-# UTF-8 output and the Str header — nothing else.
-fn _nn_want(s, form, out): i64 {
-    var factor = 3;
-    if (form == NFKC || form == NFKD) { factor = 18; }
-    return (str_len(s) * factor + 4) * 8 + _nn_r8(_nn_cps(out) * 4 + 4) + 16;
+# What str_normalize must allocate for a result `out`: the text with its NUL and the Str header.
+fn _nn_want(out): i64 {
+    return _nn_r8(str_len(out) + 1) + 16;
 }
 
-# Normalize `s` to `form`; assert the heap grew by exactly the three blocks. Returns the result.
+# Normalize `s` to `form`; assert the heap grew by exactly that. Returns the result.
 fn _nn_norm(s, form, what): i64 {
     var g0 = alloc_used();
     var out = str_normalize(s, form);
     var grew = alloc_used() - g0;
     assert(out != 0, what);
     if (out == 0) { return 0; }
-    assert_eq(grew, _nn_want(s, form, out), what);
+    assert_eq(grew, _nn_want(out), what);
     return out;
 }
 
@@ -83,48 +81,73 @@ fn _nn_rep(piece, n): i64 {
     return str_new(b, pl * n);
 }
 
-test_group("1,000 ASCII bytes: the three blocks, no step buffer");
+test_group("1,000 ASCII bytes: the text and its header");
 var ab = alloc(1000);
 var i = 0;
 while (i < 1000) { store8(ab + i, 97 + i % 26); i = i + 1; }
 var ascii = str_new(ab, 1000);
-var o1 = _nn_norm(ascii, NFC, "NFC keeps 28,056 B (60,064 before 6.7.21)");
-var o2 = _nn_norm(ascii, NFD, "NFD keeps 28,056 B (60,064 before 6.7.21)");
-var o3 = _nn_norm(ascii, NFKC, "NFKC keeps 148,056 B (292,064 before 6.7.21)");
-var o4 = _nn_norm(ascii, NFKD, "NFKD keeps 148,056 B (292,064 before 6.7.21)");
-assert_eq(_nn_want(ascii, NFC, o1), 28056, "the NFC figure is 28,056 (anti-vacuous)");
-assert_eq(_nn_want(ascii, NFKC, o3), 148056, "the NFKC figure is 148,056 (anti-vacuous)");
+var o1 = _nn_norm(ascii, NFC, "NFC keeps 1,024 B (28,056 in 6.7.21)");
+var o2 = _nn_norm(ascii, NFD, "NFD keeps 1,024 B (28,056 in 6.7.21)");
+var o3 = _nn_norm(ascii, NFKC, "NFKC keeps 1,024 B (148,056 in 6.7.21)");
+var o4 = _nn_norm(ascii, NFKD, "NFKD keeps 1,024 B (148,056 in 6.7.21)");
+assert_eq(_nn_want(o1), 1024, "the figure is 1,024 (anti-vacuous)");
 assert_eq(str_eq(o1, ascii), 1, "ASCII is its own NFC");
 assert_eq(str_eq(o2, ascii), 1, "ASCII is its own NFD");
 assert_eq(str_eq(o3, ascii), 1, "ASCII is its own NFKC");
 assert_eq(str_eq(o4, ascii), 1, "ASCII is its own NFKD");
 
-test_group("nested, algorithmic and the longest decompositions: no step buffer either");
+test_group("nested, algorithmic and the longest decompositions: the same");
 # U+1E69 (s, dot below, dot above) nests: 1E69 -> 1E63 + 0307 -> s + 0323 + 0307.
 var sd = _nn_rep("ṩ", 200);
-var sd_nfd = _nn_norm(sd, NFD, "200 x U+1E69 NFD: the three blocks");
+var sd_nfd = _nn_norm(sd, NFD, "200 x U+1E69 NFD: the text and its header");
 assert_eq(str_eq(sd_nfd, _nn_rep(_nn_hex("73cca3cc87"), 200)), 1, "U+1E69 NFD = s + U+0323 + U+0307");
-var sd_nfc = _nn_norm(sd_nfd, NFC, "its NFC: the three blocks");
+var sd_nfc = _nn_norm(sd_nfd, NFC, "its NFC: the text and its header");
 assert_eq(str_eq(sd_nfc, sd), 1, "and NFC composes it back to U+1E69");
 var sd_k = _nn_norm(sd, NFKD, "200 x U+1E69 NFKD (the compat walker nests too)");
 assert_eq(str_eq(sd_k, sd_nfd), 1, "U+1E69 NFKD = its NFD");
 # Hangul U+D55C (LVT) decomposes algorithmically to three jamo.
 var hg = _nn_rep("한", 200);
-var hg_nfd = _nn_norm(hg, NFD, "200 x U+D55C NFD: the three blocks");
+var hg_nfd = _nn_norm(hg, NFD, "200 x U+D55C NFD: the text and its header");
 assert_eq(_nn_cps(hg_nfd), 600, "U+D55C NFD = 3 jamo each");
 assert_eq(str_eq(hg_nfd, _nn_rep(_nn_hex("e18492e185a1e186ab"), 200)), 1, "U+1112 U+1161 U+11AB");
-assert_eq(str_eq(_nn_norm(hg_nfd, NFC, "its NFC: the three blocks"), hg), 1, "NFC composes the jamo back");
+assert_eq(str_eq(_nn_norm(hg_nfd, NFC, "its NFC: the text and its header"), hg), 1, "NFC composes the jamo back");
 # U+FDFA has the longest compatibility decomposition: 18 code points (the 144-byte step).
 var fd = _nn_rep("ﷺ", 200);
-var fd_k = _nn_norm(fd, NFKD, "200 x U+FDFA NFKD: the three blocks");
+var fd_k = _nn_norm(fd, NFKD, "200 x U+FDFA NFKD: the text and its header");
 assert_eq(_nn_cps(fd_k), 3600, "U+FDFA NFKD = 18 code points each");
 assert_eq(str_eq(fd_k, _nn_rep("صلى الله عليه وسلم", 200)), 1, "the 18 are the ligature's words");
-var fd_kc = _nn_norm(fd, NFKC, "200 x U+FDFA NFKC: the three blocks");
+var fd_kc = _nn_norm(fd, NFKC, "200 x U+FDFA NFKC: the text and its header");
 assert_eq(str_eq(fd_kc, fd_k), 1, "NFKC composes nothing back (Arabic letters are starters)");
-assert_eq(str_eq(_nn_norm(fd, NFC, "U+FDFA NFC: the three blocks"), fd), 1, "U+FDFA has no canonical decomposition");
+assert_eq(str_eq(_nn_norm(fd, NFC, "U+FDFA NFC: the text and its header"), fd), 1,
+    "U+FDFA has no canonical decomposition");
 # U+FB01 (fi ligature): compat only.
 var li = str_from("ﬁ");
 assert_eq(str_eq(_nn_norm(li, NFKC, "U+FB01 NFKC"), str_from("fi")), 1, "U+FB01 NFKC = fi");
 assert_eq(str_eq(_nn_norm(li, NFC, "U+FB01 NFC"), li), 1, "U+FB01 NFC = itself");
+
+test_group("a segment longer than the stack holds takes one block of its size");
+# x and n marks (none composes with x): n + 1 code points in one segment.
+var m31 = str_cat(str_from("x"), _nn_rep("\u0301", 31));
+assert_eq(str_eq(_nn_norm(m31, NFC, "32 code points: on the stack"), m31), 1, "x and 31 marks");
+var m1k = str_cat(str_from("x"), _nn_rep("\u0301", 1000));
+var g1 = alloc_used();
+var m1r = str_normalize(m1k, NFC);
+assert_eq(alloc_used() - g1, _nn_want(m1r) + 1001 * 8, "1,001 code points: 8,008 B more");
+assert_eq(str_eq(m1r, m1k), 1, "x and 1,000 marks, unchanged");
+var m3 = str_cat(str_cat(m1k, m1k), m31);
+g1 = alloc_used();
+var m3r = str_normalize(m3, NFKD);
+assert_eq(alloc_used() - g1, _nn_want(m3r) + 1001 * 8, "three segments share the longest one's block");
+assert_eq(str_eq(m3r, m3), 1, "... unchanged");
+
+test_group("64 KB already in form: its own size, not 28 or 148 times it");
+var big = _nn_rep("The Quick Brown Fox Jumps Over 1", 2048);
+var lat = _nn_rep("\u00C0\u00C9\u00D4\u00DE", 8192);
+assert_eq(str_len(big), 65536, "64 KB of ASCII");
+assert_eq(str_len(lat), 65536, "64 KB of Latin-1");
+assert_eq(str_eq(_nn_norm(big, NFC, "NFC of 64 KB of ASCII"), big), 1, "... the same text");
+assert_eq(str_eq(_nn_norm(big, NFKC, "NFKC of 64 KB of ASCII"), big), 1, "... the same text");
+assert_eq(str_eq(_nn_norm(lat, NFC, "NFC of 64 KB of Latin-1"), lat), 1, "... the same text");
+assert_eq(str_eq(_nn_norm(lat, NFKC, "NFKC of 64 KB of Latin-1"), lat), 1, "... the same text");
 
 var r = assert_summary();
