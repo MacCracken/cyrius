@@ -2992,10 +2992,15 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_run_programs.sh"
 
 # 6.7.10 (P5-B) — `cyrius coverage --exec[=<glob>]` / `[coverage] exec`: every .tcyr (as `cyrius test`
 # runs it) and every exec program built with CYRIUS_COVERAGE=1 and run; a public fn counts once a
-# run's dump records entering it (by name: a path component, a `<source>` fn and a `$` suffix never
-# count another fn). A failed run is named and fails the run after the report; the text mode is
+# run's dump records entering it (a path component, a `<source>` fn and a `$` suffix never count
+# another fn). A failed run is named and fails the run after the report; the text mode is
 # 6.7.9's stdout byte for byte; the Windows arm under wine deletes the mode before the program runs.
 _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
+# 6.7.22 (test-suite pass E) — the executed count is by DECLARATION, file and line: a platform's file and
+# an `#ifdef` arm this host did not compile stay unexecuted (by name they read as run: 450 of this
+# repo's 6,602 lib/ fns), counted as twins with the host named; every spelling of a path is one file;
+# the project's own dist/ bundle counts for its modules, a vendored one for nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_by_declaration.sh"
 
 # 6.6.10 (bite 12) — the check driver runs only tools it BUILT from this tree in this run:
 # all nine executables it runs come from its private run dir, planted build/ stubs and a

@@ -3,8 +3,8 @@
 # EXECUTION coverage. Every tests/**/*.tcyr (as `cyrius test` builds, runs and grades it) and every
 # RUN program the globs name (as `cyrius run` builds it) is compiled with CYRIUS_COVERAGE=1 and a
 # CYRIUS_COVERAGE_FILE of its own, run, and its dump read: a public fn of the measured tree counts
-# as executed once a run records entering it — by NAME, the identifier-set model the reference count
-# uses. `[coverage] programs` stays TEXT coverage in both modes (the user's decision, 2026-10-12).
+# as executed once a run records entering it — that declaration, by file and line (6.7.22; by name
+# through 6.7.21: coverage_exec_by_declaration.sh). `[coverage] programs` stays TEXT coverage in both modes (the user's decision, 2026-10-12).
 #
 # WHY: reference coverage counts a fn a test merely NAMES (ok_test.cyr below names sh_d in a branch
 # it never takes, and its own `shapes` — reference coverage reads 7/7); execution coverage counts
@@ -47,7 +47,7 @@
 #   X8  --min gates the EXECUTED %: 60 passes (`71% executed >= --min 60%`), 80 fails naming the
 #       unexecuted fns
 #   X9  programs/sub/deep_test.cyr spells its include `./src/shapes.cyr` (premise: its record's
-#       path is that spelling): its sh_d counts (6/7, `shapes` the one miss)
+#       path is that spelling): its sh_d counts for src/shapes.cyr (6/7, `shapes` the one miss)
 #   X10 `[coverage] exec = 3` refused by name, nothing built
 #   X11 a TMPDIR long enough that the dump path is over 255 bytes: refused by name, nothing built
 #       or resolved
@@ -63,6 +63,7 @@
 #   W1  (wine) the Windows arm: cyrius.exe hands cycc.exe both variables (the program is
 #       instrumented and its dump read: 1/2 executed), and the program run next sees neither
 #       (it exits 1 / 2 / 3 when GetEnvironmentVariableA finds one)
+#   W2  (wine) `include "src\W.cyr"` opens src/w.cyr there: its fn counts for src/w.cyr (6.7.22)
 #   XH  (static) every host scripts/release-gate.sh's step 4 walks has a leg in
 #       scripts/cross-os-selfhost.sh that runs X1 and X2 on the hardware (_co_cov_stage, its X1 run,
 #       `_co_cov_check <host>`) and fails as `SELFHOST_FAIL: <host> — coverage --exec`; the checker
@@ -81,6 +82,7 @@
 #   N8  no `$` cut                                                  X1 (sh_gen) (+ X2 X4 X8 X9)
 #   N9  `<source>` records not skipped                             X1 X5 (+ X2 X4 X8 X9)
 #   N10 no Windows delete after the compile                        W1 (the program exits 3)
+#   N18 `_covx_path`'s Windows folds dropped, `\` then case (2026-12-18)  W2 (0/2, each)
 #   N11 the AUTO_DEPS conditional removed                          X1 (undefined stdlib fns) X2 X4 X6
 #       X8 X9; auto_deps_verb_gate.sh axis 2
 #   N12 `_cli_preflight`'s coverage arm removed (the 6.7.10 review's shape: every refusal after the
@@ -331,7 +333,7 @@ cov --exec=programs/ok_test.cyr --min 80
 sed -n '/^-- Unexecuted (/,$p' "$W/out" | grep -q 'src/shapes.cyr: sh_d$' || fail "X8: a failed --min did not name the unexecuted fns"
 [ "$FAIL" = "$x" ] && echo "  ok X8: --min gates the executed % (71: 60 passes; 80 fails naming the misses)"
 
-# ── X9: a different include spelling still counts by name ─────────────────────────────────────
+# ── X9: a different include spelling still counts for the file it names ────────────────────────
 x=$FAIL
 fx
 dump programs/sub/deep_test.cyr
@@ -339,7 +341,7 @@ grep -qE '^1 \./src/shapes\.cyr:[0-9]+ sh_d$' "$W/dump" || { fail "X9 premise: d
 cov --exec=programs/ok_test.cyr --exec=programs/sub/deep_test.cyr -v
 [ "$RC" = 0 ] && grep -q '^  Functions executed: 6/7' "$W/out" && [ "$(sed -n '/^-- Unexecuted (/,$p' "$W/out" | grep -c '^  src/')" = 1 ] \
     || { fail "X9: deep_test.cyr's sh_d did not count (want 6/7, shapes the one miss)"; show; }
-[ "$FAIL" = "$x" ] && echo "  ok X9: programs/sub/deep_test.cyr's './src/shapes.cyr' record counts by name (6/7)"
+[ "$FAIL" = "$x" ] && echo "  ok X9: programs/sub/deep_test.cyr's './src/shapes.cyr' record counts for src/shapes.cyr (6/7)"
 
 # ── X10 + X11 + X14: refusals before anything is built ───────────────────────────────────────
 x=$FAIL
@@ -435,10 +437,21 @@ CYR
         tr -d '\r' < "$W/err" > "$W/err.u" && mv "$W/err.u" "$W/err"
         [ "$wrc" = 0 ] && grep -q '^  Functions executed: 1/2 (50%)' "$W/out" \
             || { fail "W1: cyrius.exe coverage --exec under wine: rc $wrc, want 0 and 1/2 executed (exit 1/2/3 = the program saw CYRIUS_COVERAGE / _FILE; no record = the compiler was not handed the mode)"; show; }
+        # W2 — the same file by Windows' separator and another letter case
+        mkdir -p "$W/wp2/src" "$W/wp2/programs"
+        cp "$W/wp/cyrius.cyml" "$W/wp2/cyrius.cyml" && cp "$W/wp/src/w.cyr" "$W/wp2/src/w.cyr"
+        printf 'include "src\\W.cyr"\nvar r = w_a();\nsyscall(60, r);\n' > "$W/wp2/programs/case_test.cyr"
+        grep -qF 'include "src\W.cyr"' "$W/wp2/programs/case_test.cyr" || fail "W2 premise: the program does not spell its include src\W.cyr"
+        wrc=0
+        ( cd "$W/wp2" && env -u CYRIUS_COVERAGE -u CYRIUS_COVERAGE_FILE -u CYRIUS_TEST_TIMEOUT CYRIUS_HOME="$W/wh" CYRIUS_RESOLVED=1 timeout 600 wine "$W/wh/bin/cyrius.exe" coverage --exec=programs/case_test.cyr ) > "$W/out" 2> "$W/err" || wrc=$?
+        tr -d '\r' < "$W/out" > "$W/out.u" && mv "$W/out.u" "$W/out"
+        tr -d '\r' < "$W/err" > "$W/err.u" && mv "$W/err.u" "$W/err"
+        [ "$wrc" = 0 ] && grep -q '^  Functions executed: 1/2 (50%)' "$W/out" \
+            || { fail "W2: a fn entered through 'src\W.cyr' does not count for src/w.cyr (rc $wrc, want 0 and 1/2)"; show; }
     else
         fail "W1: could not build the PE cross compiler, cyrius.exe or cycc.exe"
     fi
-    [ "$FAIL" = "$x" ] && echo "  ok W1: (wine) cyrius.exe hands cycc.exe the coverage mode (1/2 executed) and the program run next sees neither variable"
+    [ "$FAIL" = "$x" ] && echo "  ok W1: (wine) cyrius.exe hands cycc.exe the coverage mode (1/2 executed) and the program run next sees neither variable; W2: 'src\W.cyr' counts for src/w.cyr"
 fi
 
 # ── XH: every hardware leg runs X1 and X2 (static: this reads scripts/cross-os-selfhost.sh) ──────
@@ -481,4 +494,4 @@ cofn _co_cass_defender | grep -q 'ssh \$SSHO cass "Get-MpThreat ' || fail "XH: _
 
 [ "$FAIL" = 0 ] || { echo "FAIL: coverage_exec_cli — $FAIL row(s)"; exit 1; }
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: coverage_exec_cli — every row that ran passed; W1 could not run (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: coverage_exec_cli (cyrius coverage --exec / [coverage] exec: .tcyr and RUN programs built instrumented and run, by name; text mode byte-identical; the Windows arm under wine)"
+echo "PASS: coverage_exec_cli (cyrius coverage --exec / [coverage] exec: .tcyr and RUN programs built instrumented and run; text mode byte-identical; the Windows arm under wine)"
