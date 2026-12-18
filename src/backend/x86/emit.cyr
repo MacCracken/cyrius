@@ -1656,6 +1656,10 @@ fn EMACHO_SYSXLAT(S): i64 {
     _msx(S, 264, 0x20001D1);  # renameat   264 → 465
     _msx(S, 265, 0x20001D7);  # linkat     265 → 471
     _msx(S, 268, 0x20001D3);  # fchmodat   268 → 467
+    # 6.7.22: the last two of the family the arm64 chain routes (36 → 474, 78 → 473); the numbers
+    # are that chain's, and (target, dirfd, linkpath) / (dirfd, path, buf, size) match Linux's.
+    _msx(S, 266, 0x20001DA);  # symlinkat  266 → 474
+    _msx(S, 267, 0x20001D9);  # readlinkat 267 → 473
     # v6.5.16: lstat. This peer's SYS_LSTAT is 6; Darwin's lstat is **190** (legacy
     # struct), not the stat64 spelling 340 — same layout argument as newfstatat above,
     # live-probed on ach (190 → mode@8=0100644, size@72=400).

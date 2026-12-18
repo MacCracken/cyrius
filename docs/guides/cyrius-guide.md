@@ -11964,6 +11964,12 @@ The rules, in order:
    issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
    now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
    peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
+   ⭐ 6.7.22 added `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` to the shared
+   Linux / macOS peer, with the names x86_64 lacked (`SYS_SYMLINKAT` 266, `SYS_READLINKAT` 267) and
+   `SYS_FCHMODAT2` (452 on every arch). Both Macs reach Darwin's symlinkat 474 / readlinkat 473;
+   Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor (`F_GETPATH`) and keeps
+   Linux's answer, the length with its NUL; `sys_fchmodat2` is -78. A raw 266 or 267 on
+   ELF-aarch64 (clock_adjtime, syncfs there) now warns with the name to spell.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

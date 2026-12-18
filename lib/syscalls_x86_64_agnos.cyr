@@ -781,6 +781,15 @@ fn sys_chdir(path): i64 { return 0 - 38; }
 # naming it compiles for agnos. CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
+# symlinkat / readlinkat / fchmodat2 — agnos has no at-family and no flag-taking chmod: explicit
+# -ENOSYS (-38) stubs so portable source naming them compiles for agnos (sys_symlink#63 and
+# sys_readlink#70 are the by-path calls). readlinkat writes nothing. CHANGELOG [6.7.22]
+fn sys_symlinkat(target, dirfd, linkpath): i64 { return 0 - 38; }
+# Read a symlink relative to a directory fd. Declines, as sys_symlinkat. CHANGELOG [6.7.22]
+fn sys_readlinkat(dirfd, path, buf, bufsize): i64 { return 0 - 38; }
+# Change a mode with flags. Declines, as sys_symlinkat. CHANGELOG [6.7.22]
+fn sys_fchmodat2(dirfd, path, mode, flags): i64 { return 0 - 38; }
+
 # fchownat — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).
 #
 # agnos has no chown family at all. An EXPLICIT stub, not a missing symbol, and

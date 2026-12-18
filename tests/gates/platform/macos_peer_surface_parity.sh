@@ -53,6 +53,9 @@
 #      "fn epoll_event_set" AND axis B (the probe calls it). The writer for a caller-owned buffer
 #      (issues/archived/2026-10-15-epoll-event-writer-for-caller-buffers.md) sits beside the readers in both
 #      peers; axis B's probe calls it.
+#  12. (6.7.22) delete the `_msx(S, 266, …)` symlinkat row from EMACHO_SYSXLAT -> FAIL axis B: the
+#      probe's sys_symlinkat prints "syscall 266 not routed" on the x86-macOS build
+#  13. (6.7.22) delete `SYS_READLINKAT = 267;` from the x86-macOS peer -> FAIL axis A naming it
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -71,8 +74,8 @@ bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 # a nameless allow-list is indistinguishable from the drift this gate exists to catch.
 allow_reason() {
     case "$1" in
-    "const SYS_EPOLL_PWAIT"|"const SYS_PIPE2"|"const SYS_READLINKAT"|"const SYS_SYMLINKAT")
-        echo "an aarch64-Linux-only SPELLING: aarch64 dropped epoll_wait/pipe/readlink/symlink for these, and the x86_64 Linux peer does not declare them either, so no portable source names them (the x86 peers spell the same capability SYS_EPOLL_WAIT/SYS_PIPE/…)" ;;
+    "const SYS_EPOLL_PWAIT"|"const SYS_PIPE2")
+        echo "an aarch64-Linux-only SPELLING: aarch64 dropped epoll_wait/pipe for these, and the x86_64 Linux peer does not declare them either, so no portable source names them (the x86 peers spell the same capability SYS_EPOLL_WAIT/SYS_PIPE/…)" ;;
     "enum ErrnoOs")
         echo "the arm peer splits its one Darwin-valued errno (EAGAIN = 35 on macOS, 11 on Linux) into a per-target enum; the x86-macOS peer declares the same EAGAIN = 35 inside its Errno enum, so the MEMBER is on both surfaces and only the enum's name differs" ;;
     *) echo "" ;;
@@ -124,7 +127,7 @@ if [ "$missing" -eq 0 ]; then ok "no arm64-macOS name is missing from x86-macOS 
 else fail=$((fail + missing)); fi
 # An allow-list entry that no longer matches anything is stale: it would silently excuse a
 # FUTURE drift under the same name. Report it.
-for n in "const SYS_EPOLL_PWAIT" "const SYS_PIPE2" "const SYS_READLINKAT" "const SYS_SYMLINKAT" "enum ErrnoOs"; do
+for n in "const SYS_EPOLL_PWAIT" "const SYS_PIPE2" "enum ErrnoOs"; do
     grep -qxF "$n" "$TMP/only_arm" || bad "allow-list entry '$n' matches no arm-only name — remove it"
 done
 
@@ -146,6 +149,8 @@ fn main(): i64 {
     t = t + sys_fchown(0 - 1, 0 - 1, 0 - 1) + sys_getrlimit(3, &evs) + sys_statx(0 - 100, ".", 0, 0x7FF, &evs);
     t = t + sys_getxattr(".", "user.a", &evs, 8) + sys_flistxattr(0 - 1, &evs, 8) + sys_lremovexattr(".", "user.a");
     t = t + SYS_FCHOWN + SYS_GETRLIMIT + SYS_STATX + SYS_SETXATTR + SYS_FREMOVEXATTR;
+    t = t + sys_symlinkat("a", 0 - 1, "b") + sys_readlinkat(0 - 1, "b", &evs, 8) + sys_getcwd(&evs, 8);
+    t = t + sys_fchmodat2(0 - 1, "b", 0, 0) + SYS_SYMLINKAT + SYS_READLINKAT + SYS_FCHMODAT2;
     return t & 0;
 }
 var r = main();

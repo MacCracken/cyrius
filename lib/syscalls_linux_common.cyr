@@ -121,6 +121,59 @@ fn sys_renameat(olddirfd, oldpath, newdirfd, newpath): i64 {
 fn sys_fchmodat(dirfd, path, mode, flags): i64 {
     return syscall(SYS_FCHMODAT, dirfd, path, mode, flags);
 }
+# fchmodat2(dirfd, path, mode, flags) — fchmodat whose `flags` the kernel itself reads (Linux 6.6):
+# AT_SYMLINK_NOFOLLOW, and AT_EMPTY_PATH, the only way to chmod the file an O_PATH descriptor names.
+# (Linux's fchmodat takes no flags: sys_fchmodat's are dropped there.) Returns 0 or -errno:
+# -EOPNOTSUPP (-95) for AT_SYMLINK_NOFOLLOW on a symlink, whose mode Linux does not change, and
+# -ENOSYS (-38) on a kernel before 6.6 — fall back to sys_fchmod / sys_fchmodat. Darwin has no
+# fchmodat2 (its fchmodat reads the flags): -78 there. CHANGELOG [6.7.22]
+fn sys_fchmodat2(dirfd, path, mode, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_FCHMODAT2, dirfd, path, mode, flags);
+    #endif
+}
+# symlinkat(target, dirfd, linkpath) — make `linkpath`, relative to the directory `dirfd` holds (or
+# to the cwd for AT_FDCWD), a symlink whose text is `target`. Returns 0 or -errno. The text is stored
+# as given, never resolved against `dirfd`. CHANGELOG [6.7.22]
+fn sys_symlinkat(target, dirfd, linkpath): i64 {
+    return syscall(SYS_SYMLINKAT, target, dirfd, linkpath);
+}
+# readlinkat(dirfd, path, buf, bufsize) — the text of the symlink `path`, relative to `dirfd`, into
+# `buf`: the bytes written, at most `bufsize` (a longer text is CUT there, with no error) and with NO
+# NUL after them, or -errno (-EINVAL for a name that is not a symlink). CHANGELOG [6.7.22]
+fn sys_readlinkat(dirfd, path, buf, bufsize): i64 {
+    return syscall(SYS_READLINKAT, dirfd, path, buf, bufsize);
+}
+# getcwd(buf, size) — the working directory's absolute path into `buf`, NUL-terminated. Returns its
+# length WITH the NUL (Linux's syscall contract, not libc's pointer), or -errno: -ERANGE (-34) when
+# the path and its NUL do not fit in `size` bytes, -ENOENT (-2) when the directory was removed.
+# Darwin has no getcwd syscall: there it is open(".") and fcntl(F_GETPATH = 50), which fills a
+# MAXPATHLEN (1024) buffer, so the path is checked against `size` before any of it reaches `buf`.
+# CHANGELOG [6.7.22]
+fn sys_getcwd(buf, size): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var path[1024];
+    var fd = sys_open(".", 0, 0);
+    if (fd < 0) { return fd; }
+    var r = sys_fcntl(fd, 50, &path);               # F_GETPATH
+    sys_close(fd);
+    if (r < 0) { return r; }
+    var n = 0;
+    while (load8(&path + n) != 0) { n = n + 1; }
+    n = n + 1;
+    if (size < n) { return 0 - 34; }                # ERANGE
+    if (buf == 0) { return 0 - 14; }                # EFAULT
+    var i = 0;
+    while (i < n) { store8(buf + i, load8(&path + i)); i = i + 1; }
+    return n;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_GETCWD, buf, size);
+    #endif
+}
 # utimensat(dirfd, path, times, flags) — set atime/mtime (NULL times = now; UTIME_OMIT to skip one).
 # Darwin has NO utimensat syscall (absent from MacOSX.sdk sys/syscall.h — only
 # setattrlist/setattrlistat exist). No in-tree consumer sets file times on macOS,

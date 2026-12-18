@@ -878,13 +878,15 @@ The single public include point for syscalls; it delegates to a per-target peer
 (`syscalls_x86_64_linux` / `syscalls_aarch64_linux` / `syscalls_macos` /
 `syscalls_windows` / `syscalls_x86_64_agnos`, the last two **standalone**) plus
 the shared `syscalls_linux_common` (which the macOS peer also includes). Never include a peer
-directly. On x86_64 Linux at 6.7.20 that resolves to **142 `SYS_*` number constants + 127 `sys_*`
-wrappers** (23 wrappers in the x86_64 peer, 104 in linux_common) — re-derive with
+directly. On x86_64 Linux at 6.7.22 that resolves to **146 `SYS_*` number constants + 132 `sys_*`
+wrappers** (23 wrappers in the x86_64 peer, 109 in linux_common) — re-derive with
 `grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr` and
 `grep -cE '^\s*SYS_[A-Z0-9_]+\s*=' lib/syscalls_x86_64_linux.cyr`. The peer files
 are the signature reference for the wrappers not listed here (`cyrdoc <peer>` renders them).
 
-Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22).
+Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22), `sys_symlinkat` / `sys_readlinkat` / `sys_getcwd` / `sys_fchmodat2` (6.7.22).
+
+Links by directory fd, the working directory, and chmod with flags (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
 
 Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22).
 

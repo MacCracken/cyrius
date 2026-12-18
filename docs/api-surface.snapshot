@@ -5410,6 +5410,7 @@ syscalls_linux_common::sys_exit_group/1
 syscalls_linux_common::sys_fchdir/1
 syscalls_linux_common::sys_fchmod/2
 syscalls_linux_common::sys_fchmodat/4
+syscalls_linux_common::sys_fchmodat2/4
 syscalls_linux_common::sys_fchown/3
 syscalls_linux_common::sys_fcntl/3
 syscalls_linux_common::sys_fgetxattr/4
@@ -5423,6 +5424,7 @@ syscalls_linux_common::sys_fstat/2
 syscalls_linux_common::sys_fstatat/4
 syscalls_linux_common::sys_fstatfs/2
 syscalls_linux_common::sys_ftruncate/2
+syscalls_linux_common::sys_getcwd/2
 syscalls_linux_common::sys_getdents64/3
 syscalls_linux_common::sys_getegid/0
 syscalls_linux_common::sys_geteuid/0
@@ -5463,6 +5465,7 @@ syscalls_linux_common::sys_prctl/5
 syscalls_linux_common::sys_process_vm_readv/6
 syscalls_linux_common::sys_process_vm_writev/6
 syscalls_linux_common::sys_read/3
+syscalls_linux_common::sys_readlinkat/4
 syscalls_linux_common::sys_reboot/1
 syscalls_linux_common::sys_recvfrom/6
 syscalls_linux_common::sys_recvmsg/3
@@ -5486,6 +5489,7 @@ syscalls_linux_common::sys_socket/3
 syscalls_linux_common::sys_socketpair/4
 syscalls_linux_common::sys_statfs/2
 syscalls_linux_common::sys_statx/5
+syscalls_linux_common::sys_symlinkat/3
 syscalls_linux_common::sys_sync/0
 syscalls_linux_common::sys_timerfd_create/2
 syscalls_linux_common::sys_timerfd_settime/4
@@ -5562,6 +5566,7 @@ syscalls_windows::sys_execve/3
 syscalls_windows::sys_exit/1
 syscalls_windows::sys_exit_group/1
 syscalls_windows::sys_fchdir/1
+syscalls_windows::sys_fchmodat2/4
 syscalls_windows::sys_fchown/3
 syscalls_windows::sys_fchownat/5
 syscalls_windows::sys_fcntl/3
@@ -5578,6 +5583,7 @@ syscalls_windows::sys_fstatat/4
 syscalls_windows::sys_fstatfs/2
 syscalls_windows::sys_fsync/1
 syscalls_windows::sys_ftruncate/2
+syscalls_windows::sys_getcwd/2
 syscalls_windows::sys_getpeername/3
 syscalls_windows::sys_getpid/0
 syscalls_windows::sys_getppid/0
@@ -5613,6 +5619,7 @@ syscalls_windows::sys_qpc/1
 syscalls_windows::sys_qpc_ns/0
 syscalls_windows::sys_qpf/1
 syscalls_windows::sys_read/3
+syscalls_windows::sys_readlinkat/4
 syscalls_windows::sys_recvfrom/6
 syscalls_windows::sys_removexattr/2
 syscalls_windows::sys_rename/2
@@ -5628,6 +5635,7 @@ syscalls_windows::sys_socketpair/4
 syscalls_windows::sys_statfs/2
 syscalls_windows::sys_statx/5
 syscalls_windows::sys_symlink/2
+syscalls_windows::sys_symlinkat/3
 syscalls_windows::sys_truncate/2
 syscalls_windows::sys_umount2/2
 syscalls_windows::sys_unlink/1
@@ -5688,6 +5696,7 @@ syscalls_x86_64_agnos::sys_exit_group/1
 syscalls_x86_64_agnos::sys_fbinfo/2
 syscalls_x86_64_agnos::sys_fchdir/1
 syscalls_x86_64_agnos::sys_fchmod/2
+syscalls_x86_64_agnos::sys_fchmodat2/4
 syscalls_x86_64_agnos::sys_fchown/3
 syscalls_x86_64_agnos::sys_fchownat/5
 syscalls_x86_64_agnos::sys_fcntl/3
@@ -5783,6 +5792,7 @@ syscalls_x86_64_agnos::sys_read_nb/3
 syscalls_x86_64_agnos::sys_readdir/3
 syscalls_x86_64_agnos::sys_readdir_at/4
 syscalls_x86_64_agnos::sys_readlink/4
+syscalls_x86_64_agnos::sys_readlinkat/4
 syscalls_x86_64_agnos::sys_reboot/4
 syscalls_x86_64_agnos::sys_recvfrom/6
 syscalls_x86_64_agnos::sys_recvmsg/3
@@ -5829,6 +5839,7 @@ syscalls_x86_64_agnos::sys_stat/3
 syscalls_x86_64_agnos::sys_statfs/3
 syscalls_x86_64_agnos::sys_statx/5
 syscalls_x86_64_agnos::sys_symlink/4
+syscalls_x86_64_agnos::sys_symlinkat/3
 syscalls_x86_64_agnos::sys_sync/0
 syscalls_x86_64_agnos::sys_time_unix/0
 syscalls_x86_64_agnos::sys_timerfd_create/0
