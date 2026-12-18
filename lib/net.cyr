@@ -15,8 +15,8 @@
 # there is a Winsock SOCKET and must be closed with sock_close, never sys_close.
 # Usage: include "lib/net.cyr"
 # Includes its own definers (6.6.9): syscalls.cyr, alloc.cyr, string.cyr, result.cyr, and io.cyr
-# for the resolver, slice.cyr for the DNS reply parser (6.7.18), and chrono.cyr for the connect
-# wait's clock (6.7.19).
+# for the resolver, slice.cyr for the DNS reply parser (6.7.18), chrono.cyr for the connect
+# wait's clock (6.7.19), and tls_hostid.cyr for net_parse_ipv6's parser (6.7.22).
 
 # 6.6.9: the line above used to be a Requires list for the caller (naming a retired agnosys
 # path), and a bare include compiled with ~11 undefined functions — sys_read/sys_write, alloc,
@@ -34,6 +34,9 @@ include "lib/io.cyr"
 include "lib/slice.cyr"
 # 6.7.19: _net_wait_ms (net_connect_sa_nb's wait) measures what is left on clock_now_ns.
 include "lib/chrono.cyr"
+# 6.7.22: net_parse_ipv6 is the TLS host check's own IPv6 parser (_tn_parse_ipv6; that file has no
+# includes), so the address a caller dials is the address the certificate is checked against.
+include "lib/tls_hostid.cyr"
 
 # Syscall numbers
 var NSYS_SOCKET = 41;
@@ -179,11 +182,11 @@ fn sockaddr_in(addr, port): i64 {
 # network byte order) + host-order `port`, written at `sa`; returns `sa`. Parallels sockaddr_in's
 # Darwin length-byte split: Linux has u16 sin6_family@0; Darwin (BSD) has sin6_len(u8=28)@0 +
 # sin6_family(u8=30)@1. Layout: family@0/1, port@2 (NBO), flowinfo@4 (0), addr@8 (16 B),
-# scope_id@24 (0). The one copy of the layout: sockaddr_in6 and the allocator-free
-# net_connect_nb6 both fill through it (net_connect_nb6 used to inline a copy kept "in lock-step"
-# by hand). See docs/development/issues/archived/2026-06-15-cyrius-net-v6-darwin.md.
-# CHANGELOG [6.7.18]
-fn _net_sa6_fill(sa, addr16, port): i64 {
+# scope_id@24 (a host-order u32: the interface a link-local address is on; 0 = none). The one copy
+# of the layout: the sockaddr_in6 builders, net_connect_nb6 and sock_sendto6, scoped or not, all
+# fill through it. See docs/development/issues/archived/2026-06-15-cyrius-net-v6-darwin.md.
+# CHANGELOG [6.7.18], [6.7.22]
+fn _net_sa6_fill_scoped(sa, addr16, port, scope): i64 {
     memset(sa, 0, 28);
     #ifdef CYRIUS_TARGET_MACOS
     store8(sa, 28);                  # sin6_len (BSD)
@@ -196,16 +199,38 @@ fn _net_sa6_fill(sa, addr16, port): i64 {
     # flowinfo @4 stays 0 (memset). 16-byte address @8.
     store64(sa + 8,  load64(addr16));
     store64(sa + 16, load64(addr16 + 8));
-    # scope_id @24 stays 0 (memset).
+    store32(sa + 24, scope);
     return sa;
+}
+
+# _net_sa6_fill_scoped with no scope.
+fn _net_sa6_fill(sa, addr16, port): i64 {
+    return _net_sa6_fill_scoped(sa, addr16, port, 0);
+}
+
+# Whether `scope` fits sin6_scope_id, an unsigned 32-bit field. net_if_index's -1 ("no such
+# interface") does not, so a caller that passes it on unchecked is refused instead of dialling
+# interface 4294967295.
+fn _net_scope_ok(scope): bool {
+    return scope >= 0 && scope <= 0xFFFFFFFF;
 }
 
 # Build a sockaddr_in6 (28 bytes) from a 16-byte IPv6 address and a host-order port.
 # Returns the 28-byte struct, or 0 when the allocation is refused. CHANGELOG [6.6.10]
 fn sockaddr_in6(addr16, port): i64 {
+    return sockaddr_in6_scoped(addr16, port, 0);
+}
+
+# sockaddr_in6 with a scope: the index of the interface the address is on (net_if_index, or
+# net_nameserver_ipv6's out_scope). A link-local address (fe80::/10) means nothing without one —
+# every interface has its own fe80:: network — and Linux refuses to dial it. 0 is "no scope".
+# Returns the 28-byte struct, or 0 when the allocation is refused or `scope` is not a 32-bit
+# unsigned value. CHANGELOG [6.7.22]
+fn sockaddr_in6_scoped(addr16, port, scope): i64 {
+    if (!_net_scope_ok(scope)) { return 0; }
     var sa = alloc(28);
     if (sa == 0) { return 0; }
-    return _net_sa6_fill(sa, addr16, port);
+    return _net_sa6_fill_scoped(sa, addr16, port, scope);
 }
 
 # Common addresses
@@ -1023,8 +1048,16 @@ fn sock_sendto(fd, buf, len, addr, port): i64 {
 # sock_sendto's IPv6 twin, on an AF_INET6 socket: `addr16` points to the 16-byte address (network
 # byte order), `port` is host-order. The same answers. CHANGELOG [6.7.21]
 fn sock_sendto6(fd, buf, len, addr16, port): i64 {
+    return sock_sendto6_scoped(fd, buf, len, addr16, port, 0);
+}
+
+# sock_sendto6 to an address on the interface with index `scope` (see sockaddr_in6_scoped): a
+# link-local peer, or a link-local multicast group (ff02::fb). The same answers, and -EINVAL (22)
+# with nothing sent for a `scope` that is not a 32-bit unsigned value. CHANGELOG [6.7.22]
+fn sock_sendto6_scoped(fd, buf, len, addr16, port, scope): i64 {
+    if (!_net_scope_ok(scope)) { return 0 - 22; }
     var sa[28];   # 28-byte sockaddr_in6
-    return _net_os_sendto(fd, buf, len, _net_sa6_fill(&sa, addr16, port), 28);
+    return _net_os_sendto(fd, buf, len, _net_sa6_fill_scoped(&sa, addr16, port, scope), 28);
 }
 
 # Receive data from socket. Returns Result(bytes_read).
@@ -1396,12 +1429,20 @@ fn _net_win_connect_nb(fd, sa, salen, timeout_ms): i64 {
 # and delegates to net_connect_sa_nb. AGNOS is IPv4-only → fail closed. Returns the
 # same _NET_CONN_NB_* sentinels.
 fn net_connect_nb6(fd, addr16, port, timeout_ms): i64 {
+    return net_connect_nb6_scoped(fd, addr16, port, 0, timeout_ms);
+}
+
+# net_connect_nb6 to an address on the interface with index `scope` (see sockaddr_in6_scoped).
+# The same answers; a `scope` that is not a 32-bit unsigned value is _NET_CONN_NB_ERR.
+# CHANGELOG [6.7.22]
+fn net_connect_nb6_scoped(fd, addr16, port, scope, timeout_ms): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return _NET_CONN_NB_ERR;
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
+    if (!_net_scope_ok(scope)) { return _NET_CONN_NB_ERR; }
     var sa[28];   # 28-byte sockaddr_in6
-    return net_connect_sa_nb(fd, _net_sa6_fill(&sa, addr16, port), 28, timeout_ms);
+    return net_connect_sa_nb(fd, _net_sa6_fill_scoped(&sa, addr16, port, scope), 28, timeout_ms);
     #endif
 }
 
@@ -1490,6 +1531,97 @@ fn net_parse_ipv4(s): i64 {
     return addr | (cur << 24);
 }
 
+# Parse an IPv6 literal in RFC 4291 §2.2 text form ("2001:db8::1", "::1", "::ffff:1.2.3.4") into
+# the 16 network-order bytes at `out16`. Returns 0, or -1 for anything else, with `out16` left as
+# it was: a group of no or over four hex digits, a second "::", a trailing ':', a dotted quad
+# net_parse_ipv4 would refuse, brackets ("[::1]"), or a zone ("fe80::1%eth0" — split at the '%' and
+# give the rest to net_if_index, as net_nameserver_ipv6 does). One parser with the TLS host check
+# (_tn_parse_ipv6). CHANGELOG [6.7.22]
+fn net_parse_ipv6(text, out16): i64 {
+    if (text == 0) { return 0 - 1; }
+    return _net_parse_ipv6_n(text, strlen(text), out16);
+}
+
+# net_parse_ipv6 of text[0..n).
+fn _net_parse_ipv6_n(text, n, out16): i64 {
+    var b[16];                                  # _tn_parse_ipv6 clears its output before it reads
+    if (_tn_parse_ipv6(text, n, &b) != 16) { return 0 - 1; }
+    memcpy(out16, &b, 16);
+    return 0;
+}
+
+# The index of the interface a zone names, for the _scoped verbs: `name` is an interface name
+# ("eth0", "lo0") or, when no interface has that name, a decimal index ("2", no leading zero).
+# Returns 1 .. 4294967295, or -1. A decimal index is not looked up. Names are found on Linux and
+# macOS; Windows writes its zones as indexes and agnos has no IPv6, so a name is -1 there.
+# CHANGELOG [6.7.22]
+fn net_if_index(name): i64 {
+    if (name == 0) { return 0 - 1; }
+    var n = strlen(name);
+    if (n == 0) { return 0 - 1; }
+    if (n < 16) {                               # IFNAMSIZ, the NUL included, on both systems
+        var ix = _net_if_index_os(name, n);
+        if (ix > 0) { return ix; }
+    }
+    if (n > 10 || load8(name) == 48) { return 0 - 1; }
+    var v = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(name + i);
+        if (c < 48 || c > 57) { return 0 - 1; }
+        v = v * 10 + (c - 48);
+        i += 1;
+    }
+    if (v > 0xFFFFFFFF) { return 0 - 1; }
+    return v;
+}
+
+# The index of the interface named name[0..n) (1 <= n <= 15), or 0 when there is none.
+fn _net_if_index_os(name, n): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    # struct ifreq: the name in 16 bytes, then a union whose ifr_ifindex is an int @16; 40 bytes.
+    var ifr[40];
+    memset(&ifr, 0, 40);
+    memcpy(&ifr, name, n);
+    var fd = _net_os_socket(SOCK_DGRAM);
+    if (fd < 0) { return 0; }
+    var r = sys_ioctl(fd, 0x8933, &ifr);        # SIOCGIFINDEX
+    sys_close(fd);
+    if (r < 0) { return 0; }
+    return load32(&ifr + 16) & 0xFFFFFFFF;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    # Darwin has no SIOCGIFINDEX. net/if_mib.h's per-interface table is the by-index read without a
+    # heap buffer: {CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, index, IFDATA_GENERAL} gives a
+    # struct ifmibdata (180 bytes) that starts with the 16-byte name, -ENOENT for an index whose
+    # interface is gone, and {.., IFMIB_SYSTEM, IFMIB_IFCOUNT} the highest index.
+    var mib[24];                                # six 32-bit ints
+    store32(&mib, 4);
+    store32(&mib + 4, 18);
+    store32(&mib + 8, 0);
+    store32(&mib + 12, 1);
+    store32(&mib + 16, 1);
+    var count[8];
+    var len[8];
+    store64(&count, 0);
+    store64(&len, 4);
+    if (syscall(SYS_SYSCTL, &mib, 5, &count, &len, 0, 0) < 0) { return 0; }
+    store32(&mib + 12, 2);
+    store32(&mib + 20, 1);
+    var row[512];
+    var ix = 1;
+    while (ix <= load64(&count)) {
+        store32(&mib + 16, ix);
+        store64(&len, 512);
+        if (syscall(SYS_SYSCTL, &mib, 6, &row, &len, 0, 0) == 0) {
+            if (load64(&len) > 16 && load8(&row + n) == 0 && memeq(&row, name, n) == 1) { return ix; }
+        }
+        ix += 1;
+    }
+    #endif
+    return 0;
+}
+
 # Length of a host name without its one optional trailing dot ("a.b." is "a.b").
 fn _net_name_len(s): i64 {
     var n = strlen(s);
@@ -1513,10 +1645,17 @@ fn _net_name_ieq(a, alen, b, blen): bool {
 }
 
 # True for `localhost` and every `*.localhost` name, any case, trailing dot or not. RFC 6761 §6.3:
-# these always mean the loopback address and are never sent to a DNS server.
-fn _net_is_localhost(host): bool {
+# these always mean the loopback address and are never sent to a DNS server. Public since 6.7.22
+# (sandhi called the private name). CHANGELOG [6.7.22]
+fn net_is_localhost(host): bool {
+    if (host == 0) { return false; }
     var n = _net_name_len(host);
     return _net_name_ieq(host, n, "localhost", 9) || (n > 10 && _net_name_ieq(host + n - 10, 10, ".localhost", 10));
+}
+
+# net_is_localhost's private name until 6.7.22, kept while a vendored sandhi calls it.
+fn _net_is_localhost(host): bool {
+    return net_is_localhost(host);
 }
 
 # Index of the first byte at or after `i` in line[0..n) that is not a space or tab.
@@ -1542,10 +1681,55 @@ fn _net_field_ipv4(line, i, e): i64 {
     return net_parse_ipv4(&tok);
 }
 
-# One configuration line. `want` == 0: a resolv.conf `nameserver A.B.C.D` line gives its
-# address. Otherwise: a hosts(5) line `A.B.C.D name alias...` gives A.B.C.D when `want` is one
-# of its names. Everything from `#` on is a comment. Returns the address or -1.
-fn _net_conf_line(line, n, want): i64 {
+# Parse line[i..e) as an IPv6 literal with an optional zone ("fe80::1%eth0") into the 16 bytes at
+# `out16` and the zone's interface index (0: no zone) into the 8-byte slot at `out_scope`. 0, or -1
+# with both left as they were. A zone no interface answers to is -1: without it the address cannot
+# be dialled. With `out_scope` 0 the caller has nowhere to carry a zone, so one is -1 too.
+fn _net_field_ipv6(line, i, e, out16, out_scope): i64 {
+    var z = i;
+    while (z < e && load8(line + z) != 37) { z += 1; }      # '%'
+    var scope = 0;
+    if (z < e) {
+        var zn = e - z - 1;
+        if (out_scope == 0 || zn > 15) { return 0 - 1; }
+        var tok[16];
+        memcpy(&tok, line + z + 1, zn);
+        store8(&tok + zn, 0);
+        scope = net_if_index(&tok);
+        if (scope < 0) { return 0 - 1; }
+    }
+    if (_net_parse_ipv6_n(line + i, z - i, out16) != 0) { return 0 - 1; }
+    if (out_scope != 0) { store64(out_scope, scope); }
+    return 0;
+}
+
+# The address field line[i..e) in the family the scan wants. `out16` == 0: IPv4, the packed
+# address. Otherwise IPv6: 0, with the address and its scope written (_net_field_ipv6). -1 when the
+# field is not that family's literal.
+fn _net_field_addr(line, i, e, out16, out_scope): i64 {
+    if (out16 == 0) { return _net_field_ipv4(line, i, e); }
+    return _net_field_ipv6(line, i, e, out16, out_scope);
+}
+
+# Whether the hosts(5) line line[0..n) lists `want` among the names that start at or after `i`.
+fn _net_line_names(line, n, i, want): bool {
+    var wlen = _net_name_len(want);
+    i = _net_skip_ws(line, n, i);
+    while (i < n && load8(line + i) != 35) {
+        var e = _net_field_end(line, n, i);
+        var flen = e - i;
+        if (flen > 0 && load8(line + e - 1) == 46) { flen -= 1; }
+        if (_net_name_ieq(line + i, flen, want, wlen)) { return true; }
+        i = _net_skip_ws(line, n, e);
+    }
+    return false;
+}
+
+# One configuration line. `want` == 0: a resolv.conf `nameserver ADDRESS` line gives its address.
+# Otherwise: a hosts(5) line `ADDRESS name alias...` gives its address when `want` is one of its
+# names. Everything from `#` on is a comment. An address of the other family is no match. Returns
+# _net_field_addr's answer (`out16` picks the family), or -1.
+fn _net_conf_line_fam(line, n, want, out16, out_scope): i64 {
     var i = _net_skip_ws(line, n, 0);
     var e = _net_field_end(line, n, i);
     if (e == i) { return 0 - 1; }
@@ -1553,26 +1737,24 @@ fn _net_conf_line(line, n, want): i64 {
         if (e - i != 10) { return 0 - 1; }
         if (memeq(line + i, "nameserver", 10) != 1) { return 0 - 1; }
         i = _net_skip_ws(line, n, e);
-        return _net_field_ipv4(line, i, _net_field_end(line, n, i));
-    }
-    var addr = _net_field_ipv4(line, i, e);
-    if (addr == 0 - 1) { return 0 - 1; }
-    var wlen = _net_name_len(want);
-    i = _net_skip_ws(line, n, e);
-    while (i < n && load8(line + i) != 35) {
         e = _net_field_end(line, n, i);
-        var flen = e - i;
-        if (flen > 0 && load8(line + e - 1) == 46) { flen -= 1; }
-        if (_net_name_ieq(line + i, flen, want, wlen)) { return addr; }
-        i = _net_skip_ws(line, n, e);
+    } elif (!_net_line_names(line, n, e, want)) {
+        return 0 - 1;
     }
-    return 0 - 1;
+    return _net_field_addr(line, i, e, out16, out_scope);
 }
 
-# Scan a configuration file line by line (see _net_conf_line for `want`) and return the first
-# address it yields, or -1. Streams in 1 KiB reads, so a large blocklist-style hosts file costs
-# no heap; a line longer than 1 KiB is skipped whole rather than read truncated.
-fn _net_conf_scan(path, want): i64 {
+# _net_conf_line_fam for IPv4: the packed address, or -1.
+fn _net_conf_line(line, n, want): i64 {
+    return _net_conf_line_fam(line, n, want, 0, 0);
+}
+
+# Scan a configuration file line by line (see _net_conf_line_fam for `want`, `out16` and
+# `out_scope`) and return the first answer that is not -1, or -1. Streams in 1 KiB reads, so a
+# large blocklist-style hosts file costs no heap; a line longer than 1 KiB is skipped whole rather
+# than read truncated. One loop for both families since 6.7.22. CHANGELOG [6.7.22]
+fn _net_conf_scan_fam(path, want, out16, out_scope): i64 {
+    if (path == 0) { return 0 - 1; }
     var fd = file_open(path, 0, 0);
     if (fd < 0) { return 0 - 1; }
     var chunk[1024];
@@ -1585,13 +1767,13 @@ fn _net_conf_scan(path, want): i64 {
         var n = file_read(fd, &chunk, 1024);
         if (n <= 0) {
             go = 0;
-            if (ll > 0 && over == 0) { found = _net_conf_line(&line, ll, want); }
+            if (ll > 0 && over == 0) { found = _net_conf_line_fam(&line, ll, want, out16, out_scope); }
         } else {
             var i = 0;
             while (i < n && found == 0 - 1) {
                 var c = load8(&chunk + i);
                 if (c == 10) {
-                    if (over == 0) { found = _net_conf_line(&line, ll, want); }
+                    if (over == 0) { found = _net_conf_line_fam(&line, ll, want, out16, out_scope); }
                     ll = 0;
                     over = 0;
                 } elif (ll < 1024) {
@@ -1607,6 +1789,50 @@ fn _net_conf_scan(path, want): i64 {
     }
     file_close(fd);
     return found;
+}
+
+# net_hosts_ipv4 / net_nameserver_ipv4 as one private fn until 6.7.22 (`want` == 0: the nameserver
+# scan), kept while a vendored sandhi calls it.
+fn _net_conf_scan(path, want): i64 {
+    return _net_conf_scan_fam(path, want, 0, 0);
+}
+
+# ── The resolver's files, by path (public since 6.7.22) ──
+#
+# Each takes the file's path from the caller and has no default.
+# ⛔ On Windows a rooted path is DRIVE-RELATIVE and any local user may create C:\etc: never pass
+# "/etc/hosts" or "/etc/resolv.conf" there (CYRIUS-2026-0012) — net_resolve_ipv4 asks the system
+# resolver instead. CHANGELOG [6.7.22]
+
+# The address of the first hosts(5) line at `path` that is an IPv4 one and lists `host` (any case,
+# one trailing dot ignored): packed, network byte order, as net_parse_ipv4. -1 when none does.
+fn net_hosts_ipv4(path, host): i64 {
+    if (host == 0) { return 0 - 1; }
+    if (_net_name_len(host) == 0) { return 0 - 1; }
+    return _net_conf_scan_fam(path, host, 0, 0);
+}
+
+# net_hosts_ipv4's IPv6 twin: the address into the 16 bytes at `out16` and, in the 8-byte slot at
+# `out_scope`, the index of the interface its zone names ("fe80::1%lo0"; 0: no zone). Returns 0, or
+# -1 with both left as they were. `out_scope` may be 0: a line with a zone is then passed over.
+fn net_hosts_ipv6(path, host, out16, out_scope): i64 {
+    if (host == 0 || out16 == 0) { return 0 - 1; }
+    if (_net_name_len(host) == 0) { return 0 - 1; }
+    return _net_conf_scan_fam(path, host, out16, out_scope);
+}
+
+# The first IPv4 `nameserver` of the resolv.conf(5) file at `path`, packed, or -1 when it lists
+# none (an IPv6 one is passed over).
+fn net_nameserver_ipv4(path): i64 {
+    return _net_conf_scan_fam(path, 0, 0, 0);
+}
+
+# The first IPv6 `nameserver` of the resolv.conf(5) file at `path`, as net_hosts_ipv6 answers: 0
+# with the address and its scope written, or -1. A nameserver whose zone names no interface of this
+# machine is passed over, as is any zone when `out_scope` is 0.
+fn net_nameserver_ipv6(path, out16, out_scope): i64 {
+    if (out16 == 0) { return 0 - 1; }
+    return _net_conf_scan_fam(path, 0, out16, out_scope);
 }
 
 # A 16-bit DNS transaction id from the kernel CSPRNG — a guessable id is what lets an off-path
@@ -1781,15 +2007,15 @@ fn net_resolve_ipv4(host): i64 {
     if (load8(host) == 0) { return 0 - 1; }
     var lit = net_parse_ipv4(host);
     if (lit != 0 - 1) { return lit; }
-    if (_net_is_localhost(host)) { return INADDR_LOOPBACK(); }
+    if (net_is_localhost(host)) { return INADDR_LOOPBACK(); }
     #ifdef CYRIUS_TARGET_WIN
     var w = _net_resolve_win(host);
     return w;
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    var h = _net_conf_scan("/etc/hosts", host);
+    var h = net_hosts_ipv4("/etc/hosts", host);
     if (h != 0 - 1) { return h; }
-    var ns = _net_conf_scan("/etc/resolv.conf", 0);
+    var ns = net_nameserver_ipv4("/etc/resolv.conf");
     if (ns == 0 - 1) { ns = INADDR_LOOPBACK(); }
     return net_dns_query_ipv4(host, ns, 53);
     #endif

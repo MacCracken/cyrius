@@ -104,6 +104,10 @@ fn main(): i64 {
     sock_clear_nonblocking(fd, s);
     net_connect_nb(fd, INADDR_LOOPBACK(), 9, 10);
     net_connect_nb6(fd, &bv, 9, 10);
+    net_connect_nb6_scoped(fd, &bv, 9, 1, 10);
+    sock_sendto(ud, "x", 1, INADDR_LOOPBACK(), 9);
+    sock_sendto6_scoped(ud, "x", 1, &bv, 9, 1);
+    net_if_index("eth0");
     net_resolve_ipv4("example.invalid");
     net_dns_query_ipv4("example.invalid", INADDR_LOOPBACK(), 53);
     http_get("http://127.0.0.1:9/");

@@ -2781,11 +2781,19 @@ net::INADDR_ANY/0
 net::INADDR_LOOPBACK/0
 net::net_connect_nb/4
 net::net_connect_nb6/4
+net::net_connect_nb6_scoped/5
 net::net_connect_sa_nb/4
 net::net_dns_query_ipv4/3
 net::net_drop_multicast/3
+net::net_hosts_ipv4/2
+net::net_hosts_ipv6/4
+net::net_if_index/1
+net::net_is_localhost/1
 net::net_join_multicast/3
+net::net_nameserver_ipv4/1
+net::net_nameserver_ipv6/3
 net::net_parse_ipv4/1
+net::net_parse_ipv6/2
 net::net_resolve_ipv4/1
 net::net_set_multicast_if/2
 net::net_set_multicast_loop/2
@@ -2807,6 +2815,7 @@ net::sock_send_a/4
 net::sock_send_all/3
 net::sock_sendto/5
 net::sock_sendto6/5
+net::sock_sendto6_scoped/6
 net::sock_set_nodelay/2
 net::sock_set_nonblocking/1
 net::sock_set_recv_timeout/3
@@ -2814,6 +2823,7 @@ net::sock_set_send_timeout/3
 net::sock_shutdown/2
 net::sockaddr_in/2
 net::sockaddr_in6/2
+net::sockaddr_in6_scoped/3
 net::tcp_socket/0
 net::udp_socket/0
 niyama::niyama_bre_compile/1

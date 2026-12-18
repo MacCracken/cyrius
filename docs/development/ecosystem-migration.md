@@ -785,6 +785,15 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
   so does every later read. A retry on `TLS_ERR_IO` no longer retries such a refusal. Windows drops the alert with the
   reset, so it stays `TLS_ERR_IO` there.
 
+**TLS-5 — new public names in lib/net.cyr: the localhost test, the resolver-file readers, an IPv6 parser, scopes**
+- New: `net_is_localhost`, `net_hosts_ipv4`, `net_hosts_ipv6`, `net_nameserver_ipv4`, `net_nameserver_ipv6`,
+  `net_parse_ipv6`, `net_if_index`, `sockaddr_in6_scoped`, `net_connect_nb6_scoped`, `sock_sendto6_scoped`. A program
+  with its own function of one of those names renames it or drops it for the stdlib's (6.7.19's D6).
+- lib/net.cyr now includes lib/tls_hostid.cyr (its `_tn_parse_*` names; no includes of its own): a `lib/` populated by
+  hand needs that file beside net.cyr. `cyrius deps` follows the include.
+- A caller of the private `_net_is_localhost` / `_net_conf_scan` moves to the public names. Both still answer as before
+  until a sandhi release has moved.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

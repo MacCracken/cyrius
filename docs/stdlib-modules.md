@@ -65,8 +65,8 @@ the category table is the *initial* fold, not the current pin (see
 - **v6.6.x** — `lib/boxed.cyr` (v6.6.2: the runtime-tagged BOX primitives — `tagged_new()` restored under
   names that cannot be confused with the value form); `lib/alloc_cx.cyr` (v6.6.6: the cx bytecode target's
   allocator peer, a platform sub-module); `lib/tls_hostid.cyr` (6.6.13/6.6.14: one host-identity classifier —
-  IP literal vs DNS name, RFC 9525 §6.3 — shared by the native and libssl TLS backends, internal to the TLS
-  stack); `lib/poison.cyr` (6.6.18: the shared poison core behind `cyrius fuzz --poison` — fill byte,
+  IP literal vs DNS name, RFC 9525 §6.3 — shared by the native and libssl TLS backends, and since 6.7.22 the
+  IPv6 parser under `lib/net.cyr`'s `net_parse_ipv6`); `lib/poison.cyr` (6.6.18: the shared poison core behind `cyrius fuzz --poison` — fill byte,
   redzones, report, exit 86 — and `poison_allocator()`).
 - **6.7.0 – 6.7.18 — no new module files; new surface inside existing ones** (6.7.9): `sys_ppoll` in every
   syscall peer (and `sys_ioctl` / `sys_fstatat` on agnos, as -38 declines), `sock_set_nodelay` in

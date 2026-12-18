@@ -1,0 +1,540 @@
+# net_resolver_helpers.tcyr — 6.7.22: lib/net.cyr's localhost test, its hosts / resolv.conf scan, an
+# IPv6 text parser and a scope-carrying sockaddr_in6 are public, for both address families
+# (issues/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md, filed by sandhi).
+#
+# ⛔ WHY. sandhi called the private _net_is_localhost and _net_conf_scan, and carried its own IPv6
+# parser and its own second pass over resolv.conf, because the stdlib's scan answered IPv4 only. A
+# link-local nameserver ("fe80::1%eth0", what an IPv6-only network's router advertises) could not be
+# used at all: no builder wrote sin6_scope_id, and Linux refuses to dial fe80:: without it.
+#
+# THE ROWS
+#   L   net_is_localhost: the names RFC 6761 gives the loopback, and near misses
+#   P   net_parse_ipv6: the RFC 4291 forms byte by byte; every refusal leaves the 16 bytes alone
+#   D   the same answers as sandhi's own parser, over P's texts and 4,000 generated ones, so
+#       sandhi can adopt this one. ⚠ _sandhi_net_parse_ipv6 is private to the fold: when a sandhi
+#       release drops it for net_parse_ipv6, this group has done its work and goes with it.
+#   Z   net_if_index: a decimal index; the loopback interface by name; on Linux every interface
+#       against /sys/class/net/<name>/ifindex, the kernel's other answer
+#   F   the four file readers over fixtures: one family, both, CRLF, a line over 1 KiB, no final
+#       newline, comments, zones that name an interface and zones that name none
+#   S   the scope is the u32 at +24 (each target's own family bytes before it); -1 is refused
+#   W   a link-local address on this host: a datagram, a connected datagram socket and a TCP connect
+#       reach it WITH its scope; on Linux both connects fail without it (a sendto of one's own
+#       address is routed locally either way). Named not-run where the host has no such address.
+#   N   the old private names sandhi calls give the same answers
+#
+# MEASURED BEFORE (the 6.7.21 lib): the file does not compile on any target, none of the public
+# names exists. CHANGELOG [6.7.22]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/result.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
+include "lib/fnptr.cyr"
+include "lib/tagged.cyr"
+include "lib/mmap.cyr"
+include "lib/net.cyr"
+include "lib/ws.cyr"
+include "lib/math.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/thread.cyr"
+include "lib/thread_local.cyr"
+include "lib/process.cyr"
+include "lib/dynlib.cyr"
+include "lib/fdlopen.cyr"
+include "lib/tls.cyr"
+include "lib/sakshi.cyr"
+include "lib/sigil.cyr"
+include "lib/bayan.cyr"
+include "lib/sandhi.cyr"
+include "lib/async.cyr"
+include "lib/assert.cyr"
+
+# Pack a.b.c.d the way sock_connect wants it (network byte order in memory).
+fn _rh_ip(a, b, c, d): i64 { return a | (b << 8) | (c << 16) | (d << 24); }
+
+# 1 when the 16 bytes at `p` are the big-endian halves hi, lo.
+fn _rh_is(p, hi, lo): i64 {
+    var i = 0;
+    while (i < 8) {
+        if (load8(p + i) != ((hi >> (56 - i * 8)) & 0xFF)) { return 0; }
+        if (load8(p + 8 + i) != ((lo >> (56 - i * 8)) & 0xFF)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# 1 when the 16 bytes at `p` are all 0xA5: nothing was written.
+fn _rh_untouched(p): i64 {
+    var i = 0;
+    while (i < 16) {
+        if (load8(p + i) != 0xA5) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn _rh_localhost_rows(): i64 {
+    test_group("6.7.22 — L: net_is_localhost");
+    assert(net_is_localhost("localhost"), "localhost");
+    assert(net_is_localhost("LocalHost."), "any case, one trailing dot");
+    assert(net_is_localhost("api.localhost"), "*.localhost");
+    assert(net_is_localhost("a.b.LOCALHOST."), "*.localhost, deeper, any case, trailing dot");
+    assert(!net_is_localhost("notlocalhost"), "a name that only ends in the letters is not one");
+    assert(!net_is_localhost(".localhost"), "an empty first label is not one");
+    assert(!net_is_localhost("localhost.example"), "localhost as a first label is not one");
+    assert(!net_is_localhost("127.0.0.1"), "an address is not a name");
+    assert(!net_is_localhost(""), "the empty name");
+    assert(!net_is_localhost(0), "no name at all");
+    return 0;
+}
+
+# One text both parsers take, as hi, lo.
+fn _rh_ok(text, hi, lo): i64 {
+    var b[16];
+    memset(&b, 0xA5, 16);
+    assert_eq(net_parse_ipv6(text, &b), 0, text);
+    assert_eq(_rh_is(&b, hi, lo), 1, "…its 16 bytes");
+    memset(&b, 0xA5, 16);
+    assert_eq(_sandhi_net_parse_ipv6(text, &b), 0, "…D sandhi's parser takes it too");
+    assert_eq(_rh_is(&b, hi, lo), 1, "…D to the same bytes");
+    return 0;
+}
+
+# One text both parsers refuse.
+fn _rh_no(text): i64 {
+    var b[16];
+    memset(&b, 0xA5, 16);
+    assert_eq(net_parse_ipv6(text, &b), 0 - 1, text);
+    assert_eq(_rh_untouched(&b), 1, "…and nothing was written");
+    assert_eq(_sandhi_net_parse_ipv6(text, &b), 0 - 1, "…D sandhi's parser refuses it too");
+    return 0;
+}
+
+fn _rh_parse_rows(): i64 {
+    test_group("6.7.22 — P: net_parse_ipv6 takes the RFC 4291 text forms");
+    _rh_ok("::", 0, 0);
+    _rh_ok("::1", 0, 1);
+    _rh_ok("1::", 0x0001000000000000, 0);
+    _rh_ok("2001:db8::1", 0x20010db800000000, 1);
+    _rh_ok("2001:DB8::aBcD", 0x20010db800000000, 0xabcd);
+    _rh_ok("1:2:3:4:5:6:7:8", 0x0001000200030004, 0x0005000600070008);
+    _rh_ok("1:2:3:4:5:6:7::", 0x0001000200030004, 0x0005000600070000);
+    _rh_ok("::2:3:4:5:6:7:8", 0x0000000200030004, 0x0005000600070008);
+    _rh_ok("fe80::b241:6fff:fe0c:e425", 0xfe80000000000000, 0xb2416ffffe0ce425);
+    _rh_ok("::ffff:1.2.3.4", 0, 0x0000ffff01020304);
+    _rh_ok("::1.2.3.4", 0, 0x01020304);
+    _rh_ok("1:2:3:4:5:6:1.2.3.4", 0x0001000200030004, 0x0005000601020304);
+    test_group("6.7.22 — P: net_parse_ipv6 refuses the rest");
+    _rh_no("");
+    _rh_no(":");
+    _rh_no(":::");
+    _rh_no("1::2::3");
+    _rh_no("00001::");
+    _rh_no("1:2:3:4:5:6:7:8:");
+    _rh_no(":1:2:3:4:5:6:7:8");
+    _rh_no("1:2:3:4:5:6:7");
+    _rh_no("1:2:3:4:5:6:7:8:9");
+    _rh_no("1::2:3:4:5:6:7:8");
+    _rh_no("1:2:3:4:5:6:7:1.2.3.4");
+    _rh_no("::1.2.3");
+    _rh_no("::1.2.3.256");
+    _rh_no("::1.2.3.04");
+    _rh_no("::1.2.3.4:5");
+    _rh_no("1.2.3.4::");
+    _rh_no("1.2.3.4");
+    _rh_no("g::");
+    _rh_no("fe80::1%eth0");
+    _rh_no("fe80::1%1");
+    _rh_no("[::1]");
+    _rh_no(" ::1");
+    _rh_no("::1 ");
+    _rh_no("localhost");
+    var b[16];
+    memset(&b, 0xA5, 16);
+    assert_eq(net_parse_ipv6(0, &b), 0 - 1, "no text at all");
+    assert_eq(_rh_untouched(&b), 1, "…and nothing was written");
+    return 0;
+}
+
+# 4,000 texts of 0 to 23 characters drawn from an address's own alphabet (a fixed seed), through both
+# parsers: the same verdict, and the same bytes when they take it.
+fn _rh_differential(): i64 {
+    test_group("6.7.22 — D: net_parse_ipv6 and sandhi's parser agree on 4,000 generated texts");
+    var abc = "::::::::1122f0.%";
+    var x = 0x2545F491;
+    var text[32];
+    var a[16];
+    var b[16];
+    var taken = 0;
+    var differ = 0;
+    var k = 0;
+    while (k < 4000) {
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+        var n = (x >> 12) % 24;
+        var i = 0;
+        while (i < n) {
+            x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+            # Every other text spaces its ':' out, or almost none of them would be an address.
+            var c = load8(abc + ((x >> 12) & 15));
+            if ((k & 1) == 1) {
+                if (i % 2 == 1) { c = 58; }
+                elif (c == 58 && (x >> 20) % 8 != 0) { c = 49; }
+            }
+            store8(&text + i, c);
+            i = i + 1;
+        }
+        store8(&text + n, 0);
+        memset(&a, 0xA5, 16);
+        memset(&b, 0xA5, 16);
+        var ra = net_parse_ipv6(&text, &a);
+        var rb = _sandhi_net_parse_ipv6(&text, &b);
+        if (ra != rb || memeq(&a, &b, 16) != 1) {
+            differ = differ + 1;
+            if (differ < 4) { println(&text); }
+        }
+        if (ra == 0) { taken = taken + 1; }
+        k = k + 1;
+    }
+    assert_eq(differ, 0, "no text gets two answers");
+    assert(taken >= 100, "…and at least 100 of them were addresses (else the row says little)");
+    return 0;
+}
+
+# The loopback interface's name, or 0 where no interface is found by name.
+fn _rh_loopback_name(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return "lo";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return "lo0";
+    #endif
+    return 0;
+}
+
+fn _rh_index_rows(): i64 {
+    test_group("6.7.22 — Z: net_if_index");
+    assert_eq(net_if_index("7"), 7, "a decimal index");
+    assert_eq(net_if_index("4294967295"), 4294967295, "…up to 32 bits");
+    assert_eq(net_if_index("4294967296"), 0 - 1, "…and no further");
+    assert_eq(net_if_index("99999999999999999999"), 0 - 1, "…however long");
+    assert_eq(net_if_index("0"), 0 - 1, "0 is no interface");
+    assert_eq(net_if_index("07"), 0 - 1, "a leading zero");
+    assert_eq(net_if_index("-1"), 0 - 1, "a sign");
+    assert_eq(net_if_index(""), 0 - 1, "the empty name");
+    assert_eq(net_if_index(0), 0 - 1, "no name at all");
+    assert_eq(net_if_index("cyr-no-such0"), 0 - 1, "a name no interface has");
+    assert_eq(net_if_index("cyr-a-name-of-more-than-15-bytes"), 0 - 1, "a name too long for one");
+    var lo = _rh_loopback_name();
+    if (lo == 0) {
+        println("  skip: Z — no lookup by name on this target (net_if_index answers -1 for one)");
+        assert_eq(net_if_index("lo"), 0 - 1, "a name is -1 here");
+        return 0;
+    }
+    assert_eq(net_if_index(lo), 1, "the loopback interface, by name");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(net_if_index("lo"), 0 - 1, "a prefix of a name is not the name");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    var names = dir_list(str_from("/sys/class/net"));
+    var checked = 0;
+    var i = 0;
+    while (i < vec_len(names)) {
+        var nm = str_cstr(vec_get(names, i));
+        var path[128];
+        var w = strlen("/sys/class/net/");
+        memcpy(&path, "/sys/class/net/", w);
+        memcpy(&path + w, nm, strlen(nm));
+        memcpy(&path + w + strlen(nm), "/ifindex", 9);
+        var txt[32];
+        memset(&txt, 0, 32);
+        if (file_read_all(&path, &txt, 31) > 0) {
+            var want = 0;
+            var j = 0;
+            while (load8(&txt + j) >= 48) { want = want * 10 + load8(&txt + j) - 48; j = j + 1; }
+            assert_eq(net_if_index(nm), want, nm);
+            checked = checked + 1;
+        }
+        i = i + 1;
+    }
+    if (checked == 0) { println("  skip: Z — /sys/class/net cannot be read on this host"); }
+    #endif
+    return 0;
+}
+
+# Append the NUL-terminated `s` at buf + w; returns the new length.
+fn _rh_add(buf, w, s): i64 {
+    memcpy(buf + w, s, strlen(s));
+    return w + strlen(s);
+}
+
+fn _rh_hosts_rows(): i64 {
+    test_group("6.7.22 — F: net_hosts_ipv4 / net_hosts_ipv6 over a hosts file");
+    var path = test_scratch("cy6722_hosts");
+    var buf = alloc(8192);
+    var w = _rh_add(buf, 0, "# 10.0.0.1 commented.example\n\n127.0.0.1 localhost\n::1 localhost ip6-localhost\n");
+    w = _rh_add(buf, w, "2001:db8::5  six.example  both.example # tail.example\r\n");
+    w = _rh_add(buf, w, "10.2.2.2 both.example Crlf.Example.\r\n");
+    w = _rh_add(buf, w, "fe80::9%4 zoned.example\nfe80::9%cyr-no-such0 lost.example\n2001:db8::9 zoned.example\n");
+    # What a missing or empty name must not match: a nameserver line, and a field that is one dot.
+    w = _rh_add(buf, w, "nameserver 10.9.9.9\nnameserver 2001:db8::99\n10.8.8.8 .\n2001:db8::88 .\n");
+    w = _rh_add(buf, w, "10.3.3.3 long.example ");
+    var z = 0;
+    while (z < 1200) { store8(buf + w, 121); w = w + 1; z = z + 1; }
+    w = _rh_add(buf, w, "\n2001:db8::ffff last.example");
+    assert_eq(file_write_all(path, buf, w), w, "wrote the hosts fixture");
+    var a[16];
+    var sc[8];
+    assert_eq(net_hosts_ipv4(path, "both.example"), _rh_ip(10, 2, 2, 2), "IPv4: the IPv6 line before it is passed over");
+    assert_eq(net_hosts_ipv4(path, "CRLF.example"), _rh_ip(10, 2, 2, 2), "IPv4: any case, trailing dot, CRLF");
+    assert_eq(net_hosts_ipv4(path, "six.example"), 0 - 1, "IPv4: a name with only an IPv6 line");
+    assert_eq(net_hosts_ipv4(path, "long.example"), 0 - 1, "IPv4: a line over 1 KiB is skipped whole");
+    assert_eq(net_hosts_ipv4(path, "commented.example"), 0 - 1, "IPv4: a commented line");
+    assert_eq(net_hosts_ipv4(path, ""), 0 - 1, "IPv4: the empty name is on no line");
+    assert_eq(net_hosts_ipv4(path, "."), 0 - 1, "IPv4: nor is the root");
+    assert_eq(net_hosts_ipv4(path, 0), 0 - 1, "IPv4: no name is not the nameserver scan");
+    store64(&sc, 77);
+    assert_eq(net_hosts_ipv6(path, "both.example", &a, &sc), 0, "IPv6: the first line that lists the name");
+    assert_eq(_rh_is(&a, 0x20010db800000000, 5), 1, "…its address");
+    assert_eq(load64(&sc), 0, "…with no zone, scope 0");
+    assert_eq(net_hosts_ipv6(path, "localhost", &a, &sc), 0, "IPv6: localhost's ::1 line");
+    assert_eq(_rh_is(&a, 0, 1), 1, "…::1");
+    assert_eq(net_hosts_ipv6(path, "zoned.example", &a, &sc), 0, "IPv6: an address with a zone");
+    assert_eq(_rh_is(&a, 0xfe80000000000000, 9), 1, "…the address without it");
+    assert_eq(load64(&sc), 4, "…and the zone's index");
+    assert_eq(net_hosts_ipv6(path, "zoned.example", &a, 0), 0, "IPv6: the same name with nowhere to carry a zone");
+    assert_eq(_rh_is(&a, 0x20010db800000000, 9), 1, "…is its next line, the one without");
+    assert_eq(net_hosts_ipv6(path, "last.example", &a, &sc), 0, "IPv6: the last line, no newline");
+    memset(&a, 0xA5, 16);
+    store64(&sc, 77);
+    assert_eq(net_hosts_ipv6(path, "lost.example", &a, &sc), 0 - 1, "IPv6: a zone that names no interface");
+    assert_eq(net_hosts_ipv6(path, "tail.example", &a, &sc), 0 - 1, "IPv6: a name in a comment");
+    assert_eq(net_hosts_ipv6(path, "", &a, &sc), 0 - 1, "IPv6: the empty name");
+    assert_eq(net_hosts_ipv6(path, 0, &a, &sc), 0 - 1, "IPv6: no name is not the nameserver scan");
+    assert_eq(net_hosts_ipv6(path, "six.example", 0, &sc), 0 - 1, "IPv6: nowhere to put the address");
+    assert_eq(_rh_untouched(&a), 1, "…and no refusal wrote the address");
+    assert_eq(load64(&sc), 77, "…nor the scope");
+    xunlink(path);
+    assert_eq(net_hosts_ipv4(path, "both.example"), 0 - 1, "IPv4: a file that is not there");
+    assert_eq(net_hosts_ipv6(path, "both.example", &a, &sc), 0 - 1, "IPv6: a file that is not there");
+    assert_eq(net_hosts_ipv4(0, "both.example"), 0 - 1, "no path at all");
+    return 0;
+}
+
+# Write `text` as the resolv.conf fixture; its path.
+fn _rh_conf(text): i64 {
+    var path = test_scratch("cy6722_resolv");
+    if (file_write_all(path, text, strlen(text)) != strlen(text)) { assert(false, "wrote the resolv.conf fixture"); }
+    return path;
+}
+
+fn _rh_conf_rows(): i64 {
+    test_group("6.7.22 — F: net_nameserver_ipv4 / net_nameserver_ipv6 over a resolv.conf");
+    var a[16];
+    var sc[8];
+    var p = _rh_conf("# made by hand\nsearch example\nnameserver 2001:db8::53\nnameserver 2001:db8::54\n");
+    assert_eq(net_nameserver_ipv4(p), 0 - 1, "IPv6 only: no IPv4 nameserver");
+    store64(&sc, 77);
+    assert_eq(net_nameserver_ipv6(p, &a, &sc), 0, "IPv6 only: the first IPv6 one");
+    assert_eq(_rh_is(&a, 0x20010db800000000, 0x53), 1, "…its address");
+    assert_eq(load64(&sc), 0, "…scope 0");
+    assert_eq(net_nameserver_ipv6(p, &a, 0), 0, "…the scope slot may be left out");
+    p = _rh_conf("nameserver 2001:db8::53\r\nnameserver 10.0.0.53\r\n");
+    assert_eq(net_nameserver_ipv4(p), _rh_ip(10, 0, 0, 53), "mixed, CRLF: the IPv4 one, second in the file");
+    assert_eq(net_nameserver_ipv6(p, &a, &sc), 0, "mixed, CRLF: the IPv6 one");
+    assert_eq(_rh_is(&a, 0x20010db800000000, 0x53), 1, "…its address");
+    p = _rh_conf("nameserver 10.0.0.53\n# nameserver 2001:db8::1\n;nameserver 2001:db8::2\nnameservers 2001:db8::3\nnameserver\n");
+    memset(&a, 0xA5, 16);
+    store64(&sc, 77);
+    assert_eq(net_nameserver_ipv6(p, &a, &sc), 0 - 1, "IPv4 only, and lines that only look like one");
+    assert_eq(_rh_untouched(&a), 1, "…the address is left alone");
+    assert_eq(load64(&sc), 77, "…the scope too");
+    assert_eq(net_nameserver_ipv6(p, 0, &sc), 0 - 1, "nowhere to put the address");
+    p = _rh_conf("nameserver fe80::1%cyr-no-such0\nnameserver fe80::2%\nnameserver %3\nnameserver fe80::3%12\n");
+    assert_eq(net_nameserver_ipv6(p, &a, &sc), 0, "zones: the first whose zone is an interface");
+    assert_eq(_rh_is(&a, 0xfe80000000000000, 3), 1, "…its address");
+    assert_eq(load64(&sc), 12, "…and its index, a number on every target");
+    assert_eq(net_nameserver_ipv6(p, &a, 0), 0 - 1, "zones: none, with nowhere to carry one");
+    var lo = _rh_loopback_name();
+    if (lo != 0) {
+        var buf[64];
+        memset(&buf, 0, 64);
+        var w = _rh_add(&buf, 0, "nameserver fe80::1%");
+        w = _rh_add(&buf, w, lo);
+        p = _rh_conf(&buf);
+        store64(&sc, 77);
+        assert_eq(net_nameserver_ipv6(p, &a, &sc), 0, "zones: the loopback interface by name, no final newline");
+        assert_eq(load64(&sc), net_if_index(lo), "…its index");
+    }
+    xunlink(p);
+    return 0;
+}
+
+fn _rh_scope_rows(): i64 {
+    test_group("6.7.22 — S: sockaddr_in6_scoped");
+    var ll[16];
+    memset(&ll, 0, 16);
+    store8(&ll, 0xFE);
+    store8(&ll + 1, 0x80);
+    store8(&ll + 15, 1);
+    var sa = sockaddr_in6_scoped(&ll, 0x1234, 0x89ABCDEF);
+    assert_neq(sa, 0, "a scope of 32 bits");
+    assert_eq(load32(sa + 24) & 0xFFFFFFFF, 0x89ABCDEF, "sin6_scope_id is the host-order u32 at +24");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(load8(sa), 28, "sin6_len @0 (Darwin)");
+    assert_eq(load8(sa + 1), 30, "sin6_family @1 (Darwin)");
+    #else
+    assert_eq(load16(sa), AF_INET6, "sin6_family @0, a u16");
+    #endif
+    assert_eq((load8(sa + 2) << 8) | load8(sa + 3), 0x1234, "sin6_port @2, network byte order");
+    assert_eq(load32(sa + 4), 0, "sin6_flowinfo @4 is 0");
+    assert_eq(memeq(sa + 8, &ll, 16), 1, "sin6_addr @8");
+    var plain = sockaddr_in6(&ll, 0x1234);
+    assert_eq(load32(plain + 24), 0, "sockaddr_in6: scope 0, as before");
+    assert_eq(memeq(plain, sa, 24), 1, "…and the same bytes otherwise");
+    assert_eq(sockaddr_in6_scoped(&ll, 1, 0 - 1), 0, "net_if_index's -1 is no scope");
+    assert_eq(sockaddr_in6_scoped(&ll, 1, 0x100000000), 0, "nor is a 33-bit value");
+    assert_eq(net_connect_nb6_scoped(0 - 1, &ll, 9, 0 - 1, 10), _NET_CONN_NB_ERR, "net_connect_nb6_scoped refuses -1");
+    assert_eq(sock_sendto6_scoped(0 - 1, "x", 1, &ll, 9, 0 - 1), 0 - 22, "sock_sendto6_scoped refuses -1 as -EINVAL");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+# The value of the `n` hex digits at `p`.
+fn _rh_hex(p, n): i64 {
+    var v = 0;
+    var i = 0;
+    while (i < n) { v = (v << 4) | _tn_hexval(load8(p + i)); i = i + 1; }
+    return v;
+}
+
+# A link-local address of this host, usable now: the 16 bytes at `out16`; its interface's index, or 0.
+fn _rh_link_local(out16): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    if (net_parse_ipv6("fe80::1", out16) != 0) { return 0; }   # lo0 carries it on every Mac
+    return net_if_index("lo0");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    # /proc/net/if_inet6, a line each: address (32 hex), index, prefix, scope (20 = link), flags
+    # (40 = tentative, 08 = a failed duplicate check), name.
+    var b[8192];
+    var n = file_read_all("/proc/net/if_inet6", &b, 8191);
+    var i = 0;
+    while (i + 45 < n) {
+        if (_rh_hex(&b + i + 39, 2) == 0x20 && (_rh_hex(&b + i + 42, 2) & 0x48) == 0) {
+            var k = 0;
+            while (k < 16) { store8(out16 + k, _rh_hex(&b + i + k * 2, 2)); k = k + 1; }
+            return _rh_hex(&b + i + 33, 2);
+        }
+        while (i < n && load8(&b + i) != 10) { i = i + 1; }
+        i = i + 1;
+    }
+    #endif
+    return 0;
+}
+
+# An AF_INET6 socket of `type` bound to [ll%scope] on a port the kernel picks: the fd, or -1. Its
+# port goes to _rh_port.
+var _rh_port = 0;
+fn _rh_bind6(type, ll, scope): i64 {
+    var fd = sys_socket(AF_INET6, type, 0);
+    if (fd < 0) { return 0 - 1; }
+    var sa[28];
+    var sl[8];
+    store64(&sl, 28);
+    if (sys_bind(fd, _net_sa6_fill_scoped(&sa, ll, 0, scope), 28) != 0) { sock_close(fd); return 0 - 1; }
+    if (sys_getsockname(fd, &sa, &sl) != 0) { sock_close(fd); return 0 - 1; }
+    _rh_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    return fd;
+}
+
+fn _rh_wire_rows(): i64 {
+    test_group("6.7.22 — W: a link-local address needs its scope");
+    var ll[16];
+    var ix = _rh_link_local(&ll);
+    var ufd = 0 - 1;
+    if (ix > 0) { ufd = _rh_bind6(SOCK_DGRAM, &ll, ix); }
+    if (ufd < 0) {
+        println("  skip: W — this host has no link-local IPv6 address to bind");
+        return 0;
+    }
+    sock_set_recv_timeout(ufd, 5, 0);
+    var tx = sys_socket(AF_INET6, SOCK_DGRAM, 0);
+    assert_eq(sock_sendto6_scoped(tx, "scoped", 6, &ll, _rh_port, ix), 6, "sock_sendto6_scoped sends to it");
+    var got[16];
+    var rt, rn = sock_recv(ufd, &got, 16);
+    assert_eq(is_err_result(rt), 0, "…and the datagram arrives");
+    assert_eq(rn, 6, "…whole");
+    # A datagram socket CONNECTED to the address, as a resolver asks its nameserver.
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(net_connect_nb6(tx, &ll, _rh_port, 1000), _NET_CONN_NB_ERR, "a datagram connect without the scope fails");
+    #endif
+    assert_eq(net_connect_nb6_scoped(tx, &ll, _rh_port, ix, 1000), _NET_CONN_NB_OK, "…and with it does not");
+    assert_eq(sock_send_all(tx, "ask", 3), 3, "…a send on it");
+    var qt, qn = sock_recv(ufd, &got, 16);
+    assert_eq(is_err_result(qt), 0, "…arrives");
+    assert_eq(qn, 3, "…whole");
+    sock_close(tx);
+    sock_close(ufd);
+    var lfd = _rh_bind6(SOCK_STREAM, &ll, ix);
+    assert(lfd >= 0, "a listener on the same address");
+    if (lfd < 0) { return 0; }
+    assert_eq(sys_listen(lfd, 4), 0, "…listening");
+    var c = sys_socket(AF_INET6, SOCK_STREAM, 0);
+    assert_eq(net_connect_nb6_scoped(c, &ll, _rh_port, ix, 5000), _NET_CONN_NB_OK, "net_connect_nb6_scoped connects to it");
+    sock_close(c);
+    #ifdef CYRIUS_TARGET_LINUX
+    c = sys_socket(AF_INET6, SOCK_STREAM, 0);
+    assert_eq(net_connect_nb6(c, &ll, _rh_port, 5000), _NET_CONN_NB_ERR, "net_connect_nb6 without the scope does not");
+    sock_close(c);
+    #endif
+    sock_close(lfd);
+    return 0;
+}
+#endif
+#endif
+
+fn _rh_old_name_rows(): i64 {
+    test_group("6.7.22 — N: the private names sandhi calls still answer");
+    assert(_net_is_localhost("API.localhost."), "_net_is_localhost takes what net_is_localhost takes");
+    assert(!_net_is_localhost("notlocalhost"), "…and refuses what it refuses");
+    var p = _rh_conf("nameserver 2001:db8::53\n10.1.1.1 host.example\nnameserver 10.0.0.53\n");
+    assert_eq(_net_conf_scan(p, 0), _rh_ip(10, 0, 0, 53), "_net_conf_scan(path, 0) is net_nameserver_ipv4");
+    assert_eq(_net_conf_scan(p, "HOST.example"), _rh_ip(10, 1, 1, 1), "_net_conf_scan(path, name) is net_hosts_ipv4");
+    assert_eq(_net_conf_scan(p, "none.example"), 0 - 1, "…-1 for a name it does not list");
+    var a[16];
+    assert_eq(_sandhi_resolve_nameserver6_in(p, &a), 0, "sandhi's own IPv6 pass, over _net_skip_ws and _net_field_end");
+    assert_eq(_rh_is(&a, 0x20010db800000000, 0x53), 1, "…finds what net_nameserver_ipv6 finds");
+    xunlink(p);
+    var line = "  ab\tc#d";
+    assert_eq(_net_skip_ws(line, 8, 0), 2, "_net_skip_ws: the first byte that is no space or tab");
+    assert_eq(_net_field_end(line, 8, 2), 4, "_net_field_end: a field ends at a tab");
+    assert_eq(_net_field_end(line, 8, 5), 6, "…and at a '#'");
+    return 0;
+}
+
+alloc_init();
+_rh_localhost_rows();
+_rh_parse_rows();
+_rh_differential();
+_rh_index_rows();
+_rh_hosts_rows();
+_rh_conf_rows();
+_rh_scope_rows();
+#ifdef CYRIUS_TARGET_WIN
+println("  skip: W — Windows: the scoped send and connect rows need a POSIX socket surface");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+_rh_wire_rows();
+#endif
+#endif
+_rh_old_name_rows();
+var r = assert_summary();
