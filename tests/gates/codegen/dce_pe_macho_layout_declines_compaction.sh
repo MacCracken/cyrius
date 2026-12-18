@@ -99,6 +99,16 @@ for m in "$WORK"/lib/*.cyr; do
     echo "include \"lib/$(basename "$m")\"" >> "$SRC_ELF"
 done
 cat "$WORK/src/main.cyr" >> "$SRC_ELF"
+# The x86 Mach-O axis (2) gets it WITHOUT the Windows peers: no Mach-O build reaches them, and
+# lib/thread_win.cyr names _TLOCAL_WIN_NB, which lib/thread_local.cyr defines only in a PE build
+# ("undefined variable '_TLOCAL_WIN_NB'"). CHANGELOG [6.7.22]
+SRC_MO="$WORK/all_mo.cyr"
+: > "$SRC_MO"
+for m in "$WORK"/lib/*.cyr; do
+    case "$(basename "$m")" in *_win.cyr|*_windows.cyr) continue ;; esac
+    echo "include \"lib/$(basename "$m")\"" >> "$SRC_MO"
+done
+cat "$WORK/src/main.cyr" >> "$SRC_MO"
 
 build() {  # build <outfile> <env-assignments...>   (compiles $SRC)
     out="$1"; shift
@@ -130,6 +140,7 @@ fi
 # rewrites from the moved offsets). 6.7.21: this read the image's size, but CYRIUS_DCE=1 now drops the globals and
 # the string bytes only dead code uses, so the data after the code shrinks while the code stays — the image may only
 # get smaller.
+SRC="$SRC_MO"
 build "$WORK/mo_off" CYRIUS_MACHO=1 CYRIUS_SYMS="$WORK/mo_off.syms"
 build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/mo_dce.syms"
 MA=$(wc -c < "$WORK/mo_off" | tr -d ' ')
