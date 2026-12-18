@@ -20,7 +20,8 @@
 # 6.7.11: axis 9 a negative fd is not socket slot 7 (on the 6.7.10 peer sys_write(-1) loops on
 # #48 until the tracer's call limit and every later row reads empty: 7 FAIL); axis 10
 # console_mode#110 + SIGWINCH (mutants measured RED: the wrapper's set / clear swapped -> 3 FAIL;
-# its answer dropped -> 1 FAIL); axis 11 fd_kind#111 (the filing's raw one-liner, which asks the
+# its answer dropped -> 1 FAIL; 6.7.22's CM_NOSERIAL rows: the swap -> 7 FAIL, the bit as 8 -> 4
+# FAIL); axis 11 fd_kind#111 (the filing's raw one-liner, which asks the
 # kernel about a tagged socket fd -> 5 FAIL; _agnos_is_sock_fd back to a bit test -> sys_fd_kind(-1)
 # and AGNOS_SOCK_TAG + 8 never reach #111: 2 FAIL in this axis); axis 12 sock_send_dl#109's raw
 # wrapper (its a4 dropped -> both ceilings read 0, the zero a short call's r10 gets — i.e. "no
@@ -633,6 +634,30 @@ check "sys_console_mode(0, CM_NOECHO) is #110(0, 1) — echo back on" "0 1" "$(a
 check "sys_console_mode(0, 0) is #110(0, 0) — the query / probe" "0 0" "$(after 162 110 | cut -d' ' -f1-2)"
 check "  and the kernel's answer (the flags before the call) is returned as is: the fake's 1" "1" "$(mark 163)"
 check "CM_NOECHO = 1, CM_FLUSH = 2, SIGWINCH = 28" "1228" "$(mark 164)"
+# CM_NOSERIAL (agnos 1.57.18; 6.7.22, issues/archived/2026-11-08-agnos-sys-console-mode-110-peer.md):
+# the bit travels in set / clear like the other two. N2 is the filed repro on a kernel that keeps
+# the flags. What reaches COM1 only a live agnos kernel can show: not run (no agnos host).
+cat > "$T/a10n.cyr" <<'EOF'
+syscall(999, 165, sys_console_mode(CM_NOSERIAL, 0));
+syscall(999, 166, sys_console_mode(0, CM_NOSERIAL));
+var p = sys_console_mode(CM_NOSERIAL, 0);     # >= 0 on agnos 1.57.18+
+sys_write(1, "hidden from COM1\n", 17);       # drawn on the console, absent from the serial log
+var q = sys_console_mode(0, 0);               # q & CM_NOSERIAL == CM_NOSERIAL
+sys_console_mode(0, CM_NOSERIAL);
+sys_write(1, "back on COM1\n", 13);           # in the serial log again
+syscall(999, 167, p * 100 + (q & CM_NOSERIAL) * 10 + sys_console_mode(0, 0));
+sys_console_mode(CM_NOECHO, 0);
+sys_console_mode(CM_NOSERIAL, 0);
+syscall(999, 168, sys_console_mode(0, 0) * 10 + CM_NOSERIAL);
+sys_exit(0);
+EOF
+run "$T/a10n.cyr" plain
+check "N1 sys_console_mode(CM_NOSERIAL, 0) is #110(4, 0)" "4 0" \
+    "$(awk '$1 == "sc" && $2 == 110 { print $3, $4; exit }' "$T/run.log")"
+check "N1 sys_console_mode(0, CM_NOSERIAL) is #110(0, 4)" "0 4" "$(after 165 110 | cut -d' ' -f1-2)"
+run "$T/a10n.cyr" k1718
+check "N2 the filed repro on a 1.57.18 kernel: set >= 0, read back as CM_NOSERIAL, cleared" "40" "$(mark 167)"
+check "N2 beside CM_NOECHO the answer is 5, and CM_NOSERIAL = 4" "54" "$(mark 168)"
 
 # ── axis 11 — fd_kind#111 (agnos 1.57.13; 6.7.11) ─────────────────────────────────────────────
 # The kernel answers -1 for this adapter's tagged socket fds (a userland handle, not a kernel fd),

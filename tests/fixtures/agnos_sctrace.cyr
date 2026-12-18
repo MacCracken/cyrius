@@ -122,13 +122,15 @@
 #   clicl — cli, but every 2097152-byte mmap#27 answers 0: the agnos cycc's copy of its command line
 #           (its first mmap, given an argument), else the heap's first chunk. CHANGELOG [6.7.20]
 # The k* modes (6.7.22) are a kernel by its version:
-#   k1718 — agnos 1.57.18: power_source#114 answers 0x1101 (mains, inferred, the DSDT read).
+#   k1718 — agnos 1.57.18: power_source#114 answers 0x1101 (mains, inferred, the DSDT read);
+#           console_mode#110 keeps its flags — it answers those before the call, then sets
+#           (old & ~clear) | set (CM_FLUSH is never kept), and -1 to an unknown bit.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
 # ((0x7F000001 << 16) | 8080) and net_config#61 field 0 (net_ip) answers 10.0.2.15.
-# Outside the rg* / as* modes (whose table answers them 0): console_mode#110 answers 1 (the flags
+# Outside the rg* / as* modes (whose table answers them 0) and k1718: console_mode#110 answers 1 (the flags
 # before the call: CM_NOECHO set), so a wrapper that drops the kernel's answer reads 0, not 1; and
 # fd_kind#111 answers as agnos 1.57.13 does — -1 for fd < 0 or fd >= 32, FDK_CONSOLE (1) for fds
 # 0..2, FDK_FILE (2) for any other fd. (6.7.11)
@@ -592,9 +594,20 @@ fn _st_is_k(mode): i64 {
     return _st_mode_is(mode, "k1718");
 }
 
+var _k_cm = 0;               # console_mode#110's flags
+
 fn _st_k_answer(pid, mode, nr, k, regs): i64 {
+    var a1 = load64(regs + 112);
+    var a2 = load64(regs + 104);
+    var a3 = load64(regs + 96);
     if (nr == 114) { return 0x1101; }
-    return _st_answer(mode, nr, k, load64(regs + 112), load64(regs + 96));
+    if (nr == 110) {
+        if ((a1 & 7) != a1 || (a2 & 5) != a2) { return 0 - 1; }
+        var old = _k_cm;
+        _k_cm = ((old & (7 - a2)) | a1) & 5;
+        return old;
+    }
+    return _st_answer(mode, nr, k, a1, a3);
 }
 
 # ── cli (6.7.16): a command-line program run to its end (see the mode list at the top) ──
