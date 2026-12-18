@@ -36,9 +36,9 @@
 # Mutation (measured): the two closure arms removed (the list-only match of 6.7.11) → D1 D3 D4
 # RED; the closure built without following includes (the listed leaves alone) → D1 D3 D4 RED;
 # 6.7.11's CLI → D1 D3 D4 RED (D2 and D5 hold on it: the rule they anchor is unchanged).
-# 6.7.13: no `_dep_note_nd_leaf` in the module loop's kept-fold branch → K1 K3 K4 RED (ct / boxed
-# recorded; K4's ct recorded for nd's ct_eq_bytes_lens, not the bundle's ct_eq_bytes); none in
-# `_dep_pull_submodule`'s → K2 RED; the CLI before the fix → K1-K4 RED.
+# 6.7.13, re-measured 6.7.22: no `_dep_note_nd_leaf` in `_dep_keep_fold_over_profile` (cbt/deps/stdlib.cyr,
+# the one call since 6.7.22) → K1-K4 RED (ct / boxed recorded; K4's ct recorded for nd's
+# ct_eq_bytes_lens, not the bundle's ct_eq_bytes); the CLI before the fix → K1-K4 RED (and 6.7.22's rows).
 #   K5-K9 (6.7.22) the thin profile is the BUNDLE's own `[deps.ct]`: its call into the kept fold records
 #      ct (K5), a pure module nothing (K6); with no leaf ct the dep's module is vendored and ct stays the
 #      dep's (K7); bayan's two files, the stdlib's lib/bayan-pdf.cyr standing in (K8); `--modular`'s index
