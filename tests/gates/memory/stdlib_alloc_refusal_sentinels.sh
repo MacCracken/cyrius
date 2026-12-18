@@ -33,6 +33,7 @@
 #   * normalize (6.7.22: the text and the header, and a block for a segment past 32 code points): the
 #     segment block's check removed -> rc 139 at "str_normalize long segment" k=1; the 6.7.21 file
 #     (a decomposition buffer first) -> rc 1, "allocated MORE" at its first served row
+#   * 6.7.22: str_eq_normalized without its two checks (6.7.21's) -> rc 139 (str_eq read the refused Str)
 #   * each of lib/ws.cyr's three checks (ws_new, the handshake buffer, CYRIUS-2026-0011's ws_recv_frame
 #     payload) and lib/ws_server.cyr's five (ws_server_new, concat, digest, ws_server_send_close,
 #     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
@@ -314,6 +315,12 @@ fn main(): i64 {
     _fi_arm(2); _refused("str_normalize long segment text", 2, str_normalize(ms, NFC), 0);
     _fi_arm(3); _refused("str_normalize long segment str_new", 3, str_normalize(ms, NFC), 0);
     _fi_arm(4); _served("str_normalize long segment", 4, _norm_len(str_normalize(ms, NFC)) == 81);
+    # str_eq_normalized: two blocks for each side; a refused one is "not equal".
+    _fi_arm(1); _refused("str_eq_normalized a text", 1, str_eq_normalized(u, u, NFC), 0);
+    _fi_arm(2); _refused("str_eq_normalized a str_new", 2, str_eq_normalized(u, u, NFC), 0);
+    _fi_arm(3); _refused("str_eq_normalized b text", 3, str_eq_normalized(u, u, NFC), 0);
+    _fi_arm(4); _refused("str_eq_normalized b str_new", 4, str_eq_normalized(u, u, NFC), 0);
+    _fi_arm(5); _served("str_eq_normalized", 5, str_eq_normalized(u, u, NFC));
 
     _fi_arm(1); _refused("_http_parse_url result", 1, _http_parse_url("http://h/p"), 0);
     _fi_arm(2); _refused("_http_parse_url host", 2, _http_parse_url("http://h/p"), 0);

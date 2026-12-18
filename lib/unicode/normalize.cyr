@@ -671,9 +671,12 @@ fn str_normalize(s, form) {
 }
 
 # 1 when `a` and `b` are byte-for-byte equal in normal form `form`, else 0 (macOS filenames: NFD on
-# disk, NFC in source).
+# disk, NFC in source). 0 too when an allocation is refused: it read the refused Str (SIGSEGV).
+# CHANGELOG [6.7.22]
 fn str_eq_normalized(a, b, form) {
     var na = str_normalize(a, form);
+    if (na == 0) { return 0; }
     var nb = str_normalize(b, form);
+    if (nb == 0) { return 0; }
     return str_eq(na, nb);
 }
