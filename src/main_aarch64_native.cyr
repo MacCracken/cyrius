@@ -257,6 +257,7 @@ _tl_pass2(S, 0);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
 # Patch jmp to land here (start of main code)
 EPATCH(S, jmp_patch);
 EPARK_ARGS_SP0(S);   # 6.7.21: Linux argv / envp — the entry sp into the stdlib anchor (aarch64/emit.cyr)
+ESECURE_STD_FDS(S);  # 6.7.22: a set-id start's closed fd 0 / 1 / 2 -> /dev/null (aarch64/emit.cyr)
 
 # Emit enum initializations FIRST (before gvar inits)
 var gvar_save_ti = GTI(S);

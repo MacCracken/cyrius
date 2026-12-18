@@ -10614,7 +10614,7 @@ another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RW
 data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
 the code and it are zeros outside both segments' file sizes. On x86_64 (`p_align` 4 KB) that is
 under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
-executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 592 B with `CYRIUS_WX=0`) and its size
+executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 752 B with `CYRIUS_WX=0`) and its size
 moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
 That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
 and only a 64 KB-aligned data offset keeps the code's last page and the data's first apart on all
@@ -11581,6 +11581,17 @@ setuid / setgid exec, file capabilities or an LSM transition, the value glibc's
 secure exec is no longer taken for one (it was, because its `/proc/self/auxv` read failed), and a
 process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed and takes
 the trusted helper.
+
+**A set-id start reopens a closed fd 0, 1 or 2 (Linux, 6.7.22).** When the kernel marks the start
+secure (AT_SECURE: a setuid / setgid exec, file capabilities, an LSM transition), the same start-up
+code runs `fcntl(F_GETFD)` on fds 0, 1 and 2 and opens `/dev/null` on each one that is closed, before
+any global initializer: write-only for 0 and read-only for 1 and 2, as glibc does, so a stray read or
+write still fails with -9 and only the number is taken. If that open fails the program exits 127
+without running. Until 6.7.22 a set-id program run with `2>&-` got fd 2 from its first open, and its
+diagnostics went into that file with its privileges. An ordinary start is unchanged: no syscall, and a
+closed std fd stays closed, as under libc. It needs no stdlib, on x86_64 and aarch64, static, `--pie`
+and cyrld-linked; a `shared;` or `object;` image in a foreign host, and a `kernel;` image, carry none of
+it (the host process owns its fds). The check is Linux's: a set-id program on macOS gets none from cyrius.
 
 `args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
 bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),

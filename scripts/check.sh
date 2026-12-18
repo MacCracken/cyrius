@@ -2270,6 +2270,10 @@ _chk_gate "$ROOT/tests/gates/platform/linux_argv_without_proc.sh"
 # closed); fdlopen loads non-dumpable and in a chroot without /proc (both were -9), and with every
 # fd held answers -1, its helper unopenable (it was -9); qemu-aarch64; cx keeps its answer.
 _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
+# 6.7.22 — a SET-ID start with fd 0, 1 or 2 closed opens /dev/null on it before the program runs: the filed
+# repro in a real set-id exec (cycc, --pie, cyrld-linked), no syscall added to an ordinary start, aarch64
+# under qemu through a forged entry stack, and the three mutants that reopen the hole.
+_chk_gate "$ROOT/tests/gates/platform/secure_exec_reopens_std_fds.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_decls` (the reader coverage and distlib use): pub/public, attributes, indentation,
