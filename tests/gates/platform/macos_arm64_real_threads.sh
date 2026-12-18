@@ -26,6 +26,8 @@ PC="$ROOT/src/frontend/parse/expr/callee.cyr"   # 6.7.20: the Mach-O reroute tab
 AE="$ROOT/src/backend/aarch64/emit.cyr"
 ME="$ROOT/src/backend/macho/emit_arm64.cyr"
 fail() { echo "FAIL macos_arm64_real_threads: $1" >&2; exit 1; }
+# A line / slot number read with grep ends in `|| true`: under bash -eo pipefail a search that finds
+# nothing ended the gate there, before the check below it could name what is missing.
 
 # ── axis 1: the reroute exists, is arm64-Mach-O-guarded, and matches the right arity ──
 # 6.7.20: the 1700 row of `_macho_route_lit` (one table for every Mach-O parse-time reroute), in its `tgt == 2` block,
@@ -34,7 +36,7 @@ MRL=$(awk 'index($0, "fn _macho_route_lit(") == 1 {s = 1} s {print} s && /^}/ {e
 [ -n "$MRL" ] || fail "_macho_route_lit (the Mach-O reroute table) is missing from callee.cyr"
 [ "$(printf '%s\n' "$MRL" | grep -c 'n == 1700')" = 1 ] || fail "the 1700 (pthread_create) reroute is missing from _macho_route_lit, or there are two"
 [ "$(cat "$PE" "$PC" | grep -c '== 1700)')" = 1 ] || fail "a 1700 reroute outside _macho_route_lit"
-L=$(printf '%s\n' "$MRL" | grep -n 'n == 1700' | cut -d: -f1)
+L=$(printf '%s\n' "$MRL" | grep -n 'n == 1700' | cut -d: -f1 || true)
 OPEN=$(printf '%s\n' "$MRL" | awk -v L="$L" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
 [ -n "$OPEN" ] && printf '%s\n' "$MRL" | sed -n "${OPEN}p" | grep -q 'tgt == 2' \
     || fail "the 1700 reroute is not inside the tgt == 2 (arm64 Mach-O) block — on any other target it would emit a GOT call into a binary with no GOT"
@@ -47,12 +49,12 @@ grep -q '_macho_routed(S, sc_num, argc)' "$PE" || fail "_pf_syscall does not rou
 
 # ── axis 2: the emitter calls through the GOT, not a syscall ──────────────────────────
 grep -q 'fn EMACHO_PTHREAD_CREATE_ARM' "$AE" || fail "EMACHO_PTHREAD_CREATE_ARM missing from the aarch64 backend"
-SLOT=$(sed -n '/fn EMACHO_PTHREAD_CREATE_ARM/,/^}/p' "$AE" | grep -oE '_EMACHO_BLR_GOT\(S, [0-9]+\)' | grep -oE '[0-9]+')
+SLOT=$(sed -n '/fn EMACHO_PTHREAD_CREATE_ARM/,/^}/p' "$AE" | grep -oE '_EMACHO_BLR_GOT\(S, [0-9]+\)' | grep -oE '[0-9]+' || true)
 [ -n "$SLOT" ] || fail "EMACHO_PTHREAD_CREATE_ARM does not call _EMACHO_BLR_GOT — a raw svc here would be bsdthread_create, which EINVALs in a libSystem process"
 
 # ── axis 3: that GOT slot really is _pthread_create ───────────────────────────────────
 # The bind order in EMITMACHO_ARM64 is the source of truth; count the binds before this one.
-IDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '_pthread_create' | cut -d: -f1)
+IDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '_pthread_create' | cut -d: -f1 || true)
 [ -n "$IDX" ] || fail "no _pthread_create bind found in the Mach-O writer — the symbol was renamed or removed"
 ACTUAL=$((IDX - 1))
 [ "$SLOT" = "$ACTUAL" ] \
@@ -94,9 +96,9 @@ fi
 _tc_body lib/thread_win.cyr | grep -q '&_thr_win_entry);' \
     || fail "lib/thread_win.cyr's thread_create does not start the thread on _thr_win_entry — nothing else gives its slot block back (1 KB a thread)"
 WE=$(awk '/^fn _thr_win_entry\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/lib/thread_win.cyr" | sed 's/#.*//')
-WB=$(printf '%s\n' "$WE" | grep -n 'fncall1(' | cut -d: -f1)
-WC=$(printf '%s\n' "$WE" | grep -n 'syscall(61454, idx, 0);' | cut -d: -f1)
-WG=$(printf '%s\n' "$WE" | grep -n '_tlocal_pool_give(rec);' | cut -d: -f1)
+WB=$(printf '%s\n' "$WE" | grep -n 'fncall1(' | cut -d: -f1 || true)
+WC=$(printf '%s\n' "$WE" | grep -n 'syscall(61454, idx, 0);' | cut -d: -f1 || true)
+WG=$(printf '%s\n' "$WE" | grep -n '_tlocal_pool_give(rec);' | cut -d: -f1 || true)
 [ -n "$WB" ] && [ -n "$WC" ] && [ -n "$WG" ] && [ "$WB" -lt "$WC" ] && [ "$WC" -lt "$WG" ] \
     || fail "_thr_win_entry must run the body, clear the TLS index, then give the slot block back, in that order — a block given back while the index still names it is two threads' slots"
 grep -qE '^var THREADS_CONCURRENT = 1;' "$ROOT/lib/thread_win.cyr" \
@@ -131,7 +133,7 @@ if printf '%s' "$XTC" | grep -q 'fncall1('; then
 fi
 # The trampoline never returns (there is no return address above it): it ends the thread with
 # bsdthread_terminate, which also frees the thread's own stack — join does not.
-LAST=$(printf '%s\n' "$X86" | _tm_fn _thr_start | grep -oE 'sys_[a-z_]+\(' | tail -1)
+LAST=$(printf '%s\n' "$X86" | _tm_fn _thr_start | grep -oE 'sys_[a-z_]+\(' | tail -1 || true)
 [ "$LAST" = "sys_bsdthread_terminate(" ] \
     || fail "the x86 trampoline _thr_start does not end in sys_bsdthread_terminate (last call: '$LAST') — it would return off the top of a stack with no return address"
 # bsdthread_register succeeds with POSITIVE feature bits (ach: 0x400001DF) and answers -EINVAL
@@ -189,7 +191,7 @@ NPAIR=$(awk 'p == "d63f0200" && $0 == "93407c00" {n++} {p = $0} END {print n + 0
 # the row at argc 3; the row moved past the block; the x86 stub, the _macho_arm_routes line or the
 # lib/ call removed.
 [ "$(printf '%s\n' "$MRL" | grep -c 'n == 1702')" = 1 ] || fail "the 1702 (pthread_detach) reroute is missing from _macho_route_lit, or there are two"
-L2=$(printf '%s\n' "$MRL" | grep -n 'n == 1702' | cut -d: -f1)
+L2=$(printf '%s\n' "$MRL" | grep -n 'n == 1702' | cut -d: -f1 || true)
 OPEN2=$(printf '%s\n' "$MRL" | awk -v L="$L2" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
 [ "$OPEN2" = "$OPEN" ] || fail "the 1702 reroute is not in the tgt == 2 (arm64 Mach-O) block that holds 1700"
 DEPTH2=$(printf '%s\n' "$MRL" | sed -n "${OPEN2},$((L2 - 1))p" | sed 's/#.*//' \
@@ -199,8 +201,8 @@ DEPTH2=$(printf '%s\n' "$MRL" | sed -n "${OPEN2},$((L2 - 1))p" | sed 's/#.*//' \
     || fail "the 1702 reroute does not require argc == 2 — pthread_detach takes the pthread_t plus the number, and a wrong arity would mis-pop the stack"
 DB=$(awk -v n="fn EMACHO_PTHREAD_DETACH_ARM(" 'index($0, n) == 1 {s = 1} s {print} s && /^}/ {exit}' "$AE")
 [ -n "$DB" ] || fail "EMACHO_PTHREAD_DETACH_ARM missing from the aarch64 backend"
-DSLOT=$(printf '%s\n' "$DB" | grep -oE '_EMACHO_BLR_GOT\(S, [0-9]+\)' | grep -oE '[0-9]+')
-DIDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '"_pthread_detach"' | cut -d: -f1)
+DSLOT=$(printf '%s\n' "$DB" | grep -oE '_EMACHO_BLR_GOT\(S, [0-9]+\)' | grep -oE '[0-9]+' || true)
+DIDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '"_pthread_detach"' | cut -d: -f1 || true)
 [ -n "$DIDX" ] || fail "no _pthread_detach bind found in the Mach-O writer"
 [ "$DSLOT" = "$((DIDX - 1))" ] \
     || fail "EMACHO_PTHREAD_DETACH_ARM calls __got[$DSLOT] but _pthread_detach is bound at __got[$((DIDX - 1))]"
