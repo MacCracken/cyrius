@@ -31,7 +31,7 @@
 # catch (`cyrius run programs/dev/mutate.cyr tests/gates/memory/fuzz_corpus_plain_and_poison.sh`):
 # mutant: hashmap lib/hashmap.cyr map_delete "store64(ep + 16, 2);" => "store64(ep + 16, 0);" -> "hashmap fuzz: FAIL case"
 # mutant: vec lib/vec.cyr vec_remove "ri < len - 1" => "ri < len - 2" -> "vec fuzz: FAIL case"
-# mutant: str_coerce lib/str.cyr str_cat_a "    if (newlen == 0) { return str_from_a(alloc, \"\"); }\n" => "" -> "str coerce fuzz: FAIL case"
+# mutant: str_coerce lib/str.cyr str_cat_a "    if (newlen == 0) { return str_clone_a(alloc, x); }\n" => "" -> "str coerce fuzz: FAIL case"
 # mutant: freelist lib/freelist.cyr _fl_class "if (size <= 256) { return 4; }" => "if (size <= 257) { return 4; }" -> "freelist fuzz: FAIL case"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
