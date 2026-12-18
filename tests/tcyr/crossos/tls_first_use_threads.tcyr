@@ -211,6 +211,16 @@ fn test_bundle_loaded_once(recs): i64 {
     return 0;
 }
 
+#ifdef CYRIUS_TARGET_WIN
+# 1 under wine: its ntdll exports wine_get_version, which no Windows ntdll has.
+fn _ft_is_wine(): i64 {
+    var nt = syscall(0xF013, "ntdll.dll");
+    if (nt == 0) { return 0; }
+    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
+    return 0;
+}
+#endif
+
 fn test_init_main(recs): i64 {
     test_group("tls_init_main: harmless on a worker, idempotent, allocation-free once warm");
     _ft_ca_forget();
@@ -237,7 +247,14 @@ fn test_init_main(recs): i64 {
     assert_eq(atomic_load(&_tn_ca_cl_state), 2, "Windows: the warm loaded the client-purpose set as well");
     var sv = _tn_ctx_new(TLS_ROLE_SERVER);
     var a1 = alloc_used();
-    assert_eq(tls_native_set_ca_system(sv), TLS_OK, "  a server ctx installs it");
+    var sr = tls_native_set_ca_system(sv);
+    # A fresh wine prefix's ROOT store is empty, so nothing loads there (tls_system_trust_store.tcyr's D75
+    # rule); real Windows has no wine_get_version, so a -12 still fails the row. CHANGELOG [6.7.22]
+    if (sr == TLS_ERR_IO && _ft_is_wine() == 1) {
+        println("  not run: this wine prefix has no system roots: a server ctx installs the client-purpose set");
+    } else {
+        assert_eq(sr, TLS_OK, "  a server ctx installs it");
+    }
     assert_eq(alloc_used() - a1, 0, "  and allocates nothing doing so");
     #endif
     return 0;
