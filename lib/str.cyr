@@ -351,11 +351,14 @@ fn str_eq(a: Str, b: Str): i64 {
 # both the concatenated data buffer AND the Str header via `alloc`.
 # Returns 0 on OOM (either allocation; a refused header gives the
 # buffer back). The header points into the fresh buffer — caller
-# owns both.
+# owns both. Two empty Strs give an empty Str, as str_clone and
+# str_join do: the zero-byte buffer they asked for is always refused,
+# so the answer was 0 and the next str_len faulted. CHANGELOG [6.7.22]
 fn str_cat_a(alloc, x: Str, y: Str): Str {
     var la = load64(x + 8);
     var lb = load64(y + 8);
     var newlen = la + lb;
+    if (newlen == 0) { return str_from_a(alloc, ""); }
     var buf = alloc_via(alloc, newlen);
     if (buf == 0) { return 0; }
     memcpy(buf, load64(x), la);

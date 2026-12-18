@@ -29,7 +29,7 @@
 #       S11 a git tree: the copy is the WORKING tree (a staged and an unstaged edit, an untracked
 #           file, a deletion), not HEAD
 #       S12 the fixture tree is byte-identical afterwards, and no scratch directory is left
-#   L   the real lists: tests/data/mutants/*.txt (the 13 sample mutants of slice / overflow / str, the
+#   L   the real lists: tests/data/mutants/*.txt (the 14 sample mutants of slice / overflow / str, the
 #       9 network-parser bounds) and the `# mutant:` line of net_parsers_read_through_slices.sh, every
 #       one killed, at least FLOOR of them read
 #
@@ -51,7 +51,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=23   # mutants declared at 6.7.22: 13 sample, 9 network-parser, 1 in a gate's header
+FLOOR=24   # mutants declared at 6.7.22: 14 sample, 9 network-parser, 1 in a gate's header
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0

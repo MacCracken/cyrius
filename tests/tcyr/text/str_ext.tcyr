@@ -103,6 +103,17 @@ vec_push(jv, str_from("z"));
 var joined = str_join(jv, str_from(","));
 assert_eq(str_eq(joined, str_from("x,y,z")), 1, "join");
 
+# 6.7.22 — two empty Strs: an empty Str (their zero-byte buffer read as a refused allocation, so the
+# answer was 0 and the next str_len faulted). The pointers are judged before anything reads through them.
+test_group("str_cat of empties");
+var ce = str_cat(str_from(""), str_from(""));
+assert(ce != 0, "str_cat(\"\", \"\") is a Str, not 0");
+var ca = str_cat_a(default_alloc(), str_from(""), str_from(""));
+assert(ca != 0, "str_cat_a(a, \"\", \"\") is a Str, not 0");
+if (ce != 0) { assert_eq(str_len(ce), 0, "str_cat(\"\", \"\"): length 0"); }
+if (ce != 0) { assert_eq(str_eq(str_cat(ce, str_from("ab")), str_from("ab")), 1, "\"\" + \"ab\" is \"ab\""); }
+if (ce != 0) { assert_eq(str_eq(str_cat(str_from("ab"), ce), str_from("ab")), 1, "\"ab\" + \"\" is \"ab\""); }
+
 test_group("str_clone");
 var orig = str_from("clone me");
 var cl = str_clone(orig);
