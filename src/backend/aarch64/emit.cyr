@@ -1934,11 +1934,12 @@ fn _macho_arm_routes(n): i64 {
     # side after it drifted to 9 entries against ~40 real routes; this removes the second, larger
     # one rather than re-deriving it by hand a third time.
     if (n < 0) { return 1; }
-    # The three __got reroutes, handled in parse_expr BEFORE the number reaches ESYSXLAT, so they
+    # The four __got reroutes, handled in parse_expr BEFORE the number reaches ESYSXLAT, so they
     # are routed despite having no row. Same exemption the x86 twin lists for 35 / 228.
     if (n == 228) { return 1; }   # → EMACHO_CLOCK_ARM (__got[6] _clock_gettime_nsec_np)
     if (n == 1700) { return 1; }  # → EMACHO_PTHREAD_CREATE_ARM (__got[5] _pthread_create)
     if (n == 1701) { return 1; }  # → EMACHO_FORK_ARM (__got[7] _fork, __got[8] ___error)
+    if (n == 1702) { return 1; }  # → EMACHO_PTHREAD_DETACH_ARM (__got[9] _pthread_detach)
     _esx_qon = 1; _esx_q = n; _esx_hit = 0;
     ESYSXLAT(0);
     _esx_qon = 0;
@@ -2755,6 +2756,19 @@ fn EMACHO_PTHREAD_CREATE_ARM(S): i64 {
     # leak a running thread. ecb measures zero upper bits today, so this is conformance, not an
     # observed fault; it is the one __got int-result site that lacked it (all nine slots
     # audited — EMACHO_FORK_ARM below has the same word). CHANGELOG [6.6.18]
+    EW(S, 0x93407C00);             # sxtw x0, w0
+    return 0;
+}
+
+# arm64-macOS `syscall(1702, pthread)` → libSystem `pthread_detach` through __got[9]: 0, or an errno as an
+# int in w0, sign-extended for the reason above. pthread_create (1700) makes a JOINABLE pthread, and
+# lib/thread_macos.cyr joins on its own done word, never through pthread_join, so libpthread kept every
+# exited thread's pthread and stack until the process ended (33 KB a thread on ecb). CHANGELOG [6.7.22]
+# Stack on entry (argc==2): [pthread][sc_num].
+fn EMACHO_PTHREAD_DETACH_ARM(S): i64 {
+    EPOPARG(S, 0);                 # ldr x0, [sp], #16 — the pthread_t
+    EW(S, 0x910043FF);             # add sp, sp, #16 — discard sc_num
+    _EMACHO_BLR_GOT(S, 9);         # __got[9] = _pthread_detach
     EW(S, 0x93407C00);             # sxtw x0, w0
     return 0;
 }

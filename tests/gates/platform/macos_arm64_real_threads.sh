@@ -2,7 +2,8 @@
 # macos_arm64_real_threads.sh — v6.5.44 (band J phase 2)
 #
 # Pins the arm64-macOS thread primitive: `syscall(1700, &tid, attr, &start, arg)` lowered to
-# libSystem `pthread_create` through __got[5].
+# libSystem `pthread_create` through __got[5], and (6.7.22, axis 8) `syscall(1702, tid)` lowered to
+# `pthread_detach` through __got[9].
 #
 # ⛔ WHY NOT bsdthread_create, WHICH IS WHAT THE ROADMAP PINNED FOR THIS SLOT. Measured on real
 # ecb, from a real cyrius-compiled binary: `bsdthread_register` returns EINVAL (exit 22).
@@ -167,4 +168,41 @@ NPAIR=$(awk 'p == "d63f0200" && $0 == "93407c00" {n++} {p = $0} END {print n + 0
 [ "$NBLR" -ge 2 ] || fail "the probe holds $NBLR blr x16 words — expected at least the two pthread_create calls (the reader is blind)"
 [ "$NPAIR" = 2 ] || fail "$NPAIR of the probe's 2 pthread_create calls are followed by sxtw x0, w0 — the int result's upper half reaches \`rc != 0\` unextended"
 
-echo "PASS macos_arm64_real_threads (1700 -> __got[$SLOT] = _pthread_create, arm64-Mach-O-guarded, stubbed in every fork, THREADS_CONCURRENT honest on every backend: 1 on Linux, both macOS arches (pthread_create / bsdthread_create) and Windows, 0 on agnos; the int result sign-extended at $NPAIR/2 emitted sites)"
+# ── axis 8 (6.7.22): 1702 -> libSystem pthread_detach, held exactly as 1700 is ──────────────
+# lib/thread_macos.cyr joins on its own done word, so without this call libpthread kept every
+# exited pthread and its stack for the life of the process (33 KB a thread on ecb, joined or
+# detached). Axes 1-5 and 7 for the second number: one argc-2 row in the tgt == 2 block, the slot
+# the writer binds, the stubs, the route query and the sign extension in the emitted words. The import tables themselves are macos_arm64_libsystem_fork.sh axis 3's.
+# Mutations (6.7.22, each in a scratch copy, each RED): the emitter at __got[8]; the sxtw dropped;
+# the row at argc 3; the row moved past the block; the x86 stub or the _macho_arm_routes line
+# removed.
+[ "$(printf '%s\n' "$MRL" | grep -c 'n == 1702')" = 1 ] || fail "the 1702 (pthread_detach) reroute is missing from _macho_route_lit, or there are two"
+L2=$(printf '%s\n' "$MRL" | grep -n 'n == 1702' | cut -d: -f1)
+OPEN2=$(printf '%s\n' "$MRL" | awk -v L="$L2" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
+[ "$OPEN2" = "$OPEN" ] || fail "the 1702 reroute is not in the tgt == 2 (arm64 Mach-O) block that holds 1700"
+DEPTH2=$(printf '%s\n' "$MRL" | sed -n "${OPEN2},$((L2 - 1))p" | sed 's/#.*//' \
+    | awk '{n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); d += n - m} END {print d}')
+[ "$DEPTH2" -ge 1 ] || fail "the 1702 row sits AFTER the tgt == 2 block closes (brace depth $DEPTH2), so it is unguarded"
+[ "$(printf '%s\n' "$MRL" | sed -n "${L2}p" | grep -c 'if (a == 2) { EMACHO_PTHREAD_DETACH_ARM(S); } return 2; }')" = 1 ] \
+    || fail "the 1702 reroute does not require argc == 2 — pthread_detach takes the pthread_t plus the number, and a wrong arity would mis-pop the stack"
+DB=$(awk -v n="fn EMACHO_PTHREAD_DETACH_ARM(" 'index($0, n) == 1 {s = 1} s {print} s && /^}/ {exit}' "$AE")
+[ -n "$DB" ] || fail "EMACHO_PTHREAD_DETACH_ARM missing from the aarch64 backend"
+DSLOT=$(printf '%s\n' "$DB" | grep -oE '_EMACHO_BLR_GOT\(S, [0-9]+\)' | grep -oE '[0-9]+')
+DIDX=$(grep -n '_macho_wbindsym(O, o, "' "$ME" | grep -n '"_pthread_detach"' | cut -d: -f1)
+[ -n "$DIDX" ] || fail "no _pthread_detach bind found in the Mach-O writer"
+[ "$DSLOT" = "$((DIDX - 1))" ] \
+    || fail "EMACHO_PTHREAD_DETACH_ARM calls __got[$DSLOT] but _pthread_detach is bound at __got[$((DIDX - 1))]"
+for f in src/backend/x86/emit.cyr src/backend/cx/emit.cyr; do
+    [ "$(grep -cE '^fn EMACHO_PTHREAD_DETACH_ARM\(S\): i64 \{ return 0; \}' "$ROOT/$f")" = 1 ] \
+        || fail "$f has no return-0 EMACHO_PTHREAD_DETACH_ARM stub — the non-aarch64 forks will not link"
+done
+grep -q 'if (n == 1702) { return 1; }' "$AE" || fail "_macho_arm_routes does not claim 1702 — every thread_create would warn 'syscall not routed'"
+cat > "$T/d.cyr" <<'PROBE'
+var _p_r1 = syscall(1702, 0);
+var _p_r2 = syscall(1702, 1);
+PROBE
+rc=0; CYRIUS_MACHO_ARM=1 "$T/cca" < "$T/d.cyr" > "$T/d.bin" 2> "$T/d.err" || rc=$?
+[ "$rc" = 0 ] && [ -s "$T/d.bin" ] || fail "the arm64 Mach-O pthread_detach probe did not compile (rc $rc): $(head -3 "$T/d.err")"
+NDPAIR=$(od -An -v -tx4 "$T/d.bin" | tr -s ' ' '\n' | awk 'p == "d63f0200" && $0 == "93407c00" {n++} {p = $0} END {print n + 0}')
+[ "$NDPAIR" = 2 ] || fail "$NDPAIR of the probe's 2 pthread_detach calls are a blr x16 followed by sxtw x0, w0"
+echo "PASS macos_arm64_real_threads (1700 -> __got[$SLOT] = _pthread_create, 1702 -> __got[$DSLOT] = _pthread_detach, arm64-Mach-O-guarded, stubbed in every fork, THREADS_CONCURRENT honest on every backend: 1 on Linux, both macOS arches (pthread_create / bsdthread_create) and Windows, 0 on agnos; the int result sign-extended at $NPAIR/2 emitted sites)"

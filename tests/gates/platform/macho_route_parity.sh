@@ -292,10 +292,10 @@ printf '%s' "$DERIV" | grep -q 'ESYSXLAT(' \
 printf '%s' "$DERIV" | grep -q '_esx_qon' \
   || bad "_macho_arm_routes does not use the query mode, so its replay would EMIT into the code stream"
 # The only literals permitted are the __got reroutes parse_expr handles before ESYSXLAT sees them
-# (6.6.13: + 1701, libSystem fork through __got[7]).
+# (6.6.13: + 1701, libSystem fork through __got[7]; 6.7.22: + 1702, pthread_detach through __got[9]).
 ALITS=$(printf '%s' "$DERIV" | grep -oE 'n == [0-9]+' | grep -oE '[0-9]+' | sort -n -u | tr '\n' ' ')
-if [ "$ALITS" = "228 1700 1701 " ]; then ok "_macho_arm_routes derives from ESYSXLAT; only the three __got reroutes are literal"
-else bad "unexpected literal route list in _macho_arm_routes: '$ALITS' (expected exactly the three __got reroutes '228 1700 1701 ')"; fi
+if [ "$ALITS" = "228 1700 1701 1702 " ]; then ok "_macho_arm_routes derives from ESYSXLAT; only the four __got reroutes are literal"
+else bad "unexpected literal route list in _macho_arm_routes: '$ALITS' (expected exactly the four __got reroutes '228 1700 1701 1702 ')"; fi
 
 # ---------------------------------------------------------------- axis 4: unrouted declarations
 # Axes 1-2 judge only the names something ISSUES. The x86-macOS peer also DECLARES names no
