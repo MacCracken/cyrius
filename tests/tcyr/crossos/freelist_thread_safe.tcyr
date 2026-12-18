@@ -33,28 +33,23 @@
 # straight back, free) — 57,467 and 62,937 mismatches out of 200,000 against the
 # pre-fix code, 0 after.
 #
-# ⭐ THE BARRIER IS THE PART THAT IS NOT PORTABLE, NOT THE TEST. `thread_create` on
-# macOS (lib/thread_macos.cyr:62) and on agnos runs the thread body INLINE via fncall1
-# and returns only once it has finished, so a worker that waits on a flag main sets
-# AFTER thread_create returns can never terminate — a barrier there does not fail, it
-# HANGS, and a hang inside scripts/cross-os-libtest-runner.sh wedges the whole leg.
+# ⭐ THE BARRIER IS THE PART THAT IS NOT PORTABLE, NOT THE TEST. `thread_create` on agnos
+# (lib/thread_agnos.cyr) runs the thread body INLINE via fncall1 and returns only once it
+# has finished, so a worker that waits on a flag main sets AFTER thread_create returns can
+# never terminate — a barrier there does not fail, it HANGS. `_flr_spawn_join` therefore
+# opens the gate BEFORE the first spawn where THREADS_CONCURRENT is 0. The bodies still run
+# through thread_create/thread_join, so `_threads_active` is armed and `_fl_lock` is genuinely
+# taken and released on every allocation — an asymmetric gate or a lost release still
+# deadlocks there, which is what a serial backend can still prove.
 #
-# The first cut of this file drew the wrong conclusion from that and excluded itself
-# from tests/tcyr/crossos/ entirely, which meant the release gate never ran the stdlib's
-# only thread-safety test on any of the four hosts — the "Mach-O ARM64 Native ✓ that
-# only ran hello-world" shape, rebuilt from scratch, in the release that fixed a
-# threading bug. v6.5.19 moved it here and made the ONE non-portable line adapt:
-# `_flr_spawn_join` opens the gate BEFORE the first spawn on an inline backend. The
-# bodies still run through thread_create/thread_join, so `_threads_active` is armed and
-# `_fl_lock` is genuinely taken and released on every allocation — an asymmetric gate
-# or a lost release still deadlocks HERE, on the host, which is exactly what a
-# single-threaded target can still prove. Verified by execution on real ecb (macOS
-# arm64) and real ach (Intel Mac), not by reading lib/thread_macos.cyr: 3/3 runs each,
-# exit 0, no hang.
+# macOS was such a target when this file was written. Its threads are real since v6.5.44 on
+# arm64 (pthread_create) and 6.6.19 on x86_64 (bsdthread_create), but this file kept opening
+# the gate first there, so until 6.7.22 the two interleavings were not pinned on either Mac.
+# The choice reads the backend's own THREADS_CONCURRENT now, never a target name.
 #
-# What is NOT claimed off-Linux: the two pinned INTERLEAVINGS cannot occur where the
-# bodies run one after another, so ecb/ach/agnos prove correctness-and-liveness, and
-# cass (real CreateThread) + Linux + pi prove the races are actually closed.
+# What is NOT claimed on agnos: the two pinned INTERLEAVINGS cannot occur where the bodies
+# run one after another, so there the file proves correctness and liveness only. Linux, pi,
+# ecb, ach and cass (CreateThread) prove the races are actually closed.
 #
 # ⚠ Do not assert on a crash. Consecutive anonymous mmaps land adjacent (measured 64
 # KB apart), so the R5 off-the-end block lands in a neighbouring MAPPED chunk: 0
@@ -83,17 +78,9 @@ var _flr_armed = 0;      # anti-vacuous: rounds that actually executed
 var _flr_mism = 0;
 var _flr_work = 0;       # anti-vacuous: alloc/stamp/read/free iterations really performed
 
-# 0 where thread_create runs the body INLINE (macOS, agnos) — see the header. This
-# selects the BARRIER STRATEGY only; every axis runs on every target.
-fn _flr_real_threads(): i64 {
-    #ifdef CYRIUS_TARGET_MACOS
-    return 0;
-    #endif
-    #ifdef CYRIUS_TARGET_AGNOS
-    return 0;
-    #endif
-    return 1;
-}
+# 0 where thread_create runs the body INLINE (agnos) — see the header. This selects the
+# BARRIER STRATEGY only; every axis runs on every target.
+fn _flr_real_threads(): i64 { return THREADS_CONCURRENT; }
 
 fn _flr_mode_note(): i64 {
     if (_flr_real_threads() == 0) {

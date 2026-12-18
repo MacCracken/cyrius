@@ -274,17 +274,9 @@ var _got: i64[4];
 var _mism = 0;
 var _work = 0;
 
-# 0 where thread_create runs the body INLINE (macOS, agnos): the barrier opens first there, and
-# the rows prove liveness and correctness, not the interleaving (freelist_thread_safe.tcyr's rule).
-fn _real_threads(): i64 {
-    #ifdef CYRIUS_TARGET_MACOS
-    return 0;
-    #endif
-    #ifdef CYRIUS_TARGET_AGNOS
-    return 0;
-    #endif
-    return 1;
-}
+# 0 where thread_create runs the body INLINE (agnos): the barrier opens first there, and the rows
+# prove liveness and correctness, not the interleaving (freelist_thread_safe.tcyr's rule).
+fn _real_threads(): i64 { return THREADS_CONCURRENT; }
 
 fn _w_take(arg): i64 {
     while (atomic_load(&_bar) == 0) { }
