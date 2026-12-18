@@ -783,7 +783,7 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 - Changes what it computes: `tls_write` / `tls_native_write` answer `TLS_ERR_ALERT` (-17), not `TLS_ERR_IO` (-12), when
   the connection is gone but the peer's alert had arrived — a server refusing the client's certificate in TLS 1.3 — and
   so does every later read. A retry on `TLS_ERR_IO` no longer retries such a refusal. Windows drops the alert with the
-  reset, so it stays `TLS_ERR_IO` there.
+  reset, and an agnos socket is not asked what it holds, so it stays `TLS_ERR_IO` on both.
 
 **TLS-5 — new public names in lib/net.cyr: the localhost test, the resolver-file readers, an IPv6 parser, scopes**
 - New: `net_is_localhost`, `net_hosts_ipv4`, `net_hosts_ipv6`, `net_nameserver_ipv4`, `net_nameserver_ipv6`,
