@@ -1,0 +1,126 @@
+# sys_clock_monotonic.tcyr — 6.7.22: a program that includes only lib/syscalls.cyr has a monotonic
+# clock, `sys_clock_monotonic_ns`, on every target, and lib/chrono.cyr's clock_now_ns is that read.
+#
+# ⛔ WHY. Every Linux and macOS peer named CLOCK_MONOTONIC and no syscalls*.cyr file read it, so a
+# library that needed one clock read for a timeout carried the whole date-and-time module or spelled
+# `syscall(228, …)` itself, which gets none of the macOS, Windows or agnos handling (filed by taar:
+# issues/2026-11-09-syscalls-has-no-monotonic-clock.md). Before the fix this file does not compile.
+#
+# Each target reads a different source, so only running it on each host proves it: clock_gettime on
+# Linux and cx, the 228 reroutes on both Macs (which RETURN ns), QueryPerformanceCounter on Windows,
+# uptime_us with its uptime_ms fallback on agnos. `sys_clock_gettime` is the Linux-shaped call in the
+# peers Linux, macOS and cx share; its macOS arm maps Linux's clock ids to Darwin's (Darwin's
+# CLOCK_MONOTONIC is 6, and its 1 is no clock) and fills the timespec itself.
+#
+# Mutations, each RED here: sys_clock_gettime's macOS arm returning the raw 228 (ecb: the timespec
+# stays poisoned); the same arm passing `clk` through (ecb: id 1 answers 0 ns); clock_now_ns back on
+# a clock of its own with another zero (the interleaving rows). CHANGELOG [6.7.22]
+include "lib/syscalls.cyr"
+include "lib/chrono.cyr"
+include "lib/assert.cyr"
+
+var ts[24];         # struct timespec { tv_sec; tv_nsec; } and a guard word
+
+# ~`ms` milliseconds, through the leaf's own sleep where there is one (cx has no nanosleep: -38).
+fn pause_ms(ms): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return sleep_ms(ms);
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sleep_ms(ms);
+    #endif
+    var req[16];
+    store64(&req, 0);
+    store64(&req + 8, ms * 1000000);
+    return sys_nanosleep(&req, 0);
+}
+
+fn test_advances(): i64 {
+    test_group("6.7.22 — sys_clock_monotonic_ns advances across a sleep, in nanoseconds");
+    var t0 = sys_clock_monotonic_ns();
+    pause_ms(10);
+    var d = sys_clock_monotonic_ns() - t0;
+    #ifndef CYRIUS_TARGET_WIN
+    assert(d >= 10000000, "a 10 ms sleep reads as at least 10,000,000 ns");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    # Sleep(10) may end on the next 15.6 ms tick, however near that is: only "it moved" is owed.
+    assert(d > 0, "the clock moved across a 10 ms sleep");
+    #endif
+    t0 = sys_clock_monotonic_ns();
+    pause_ms(60);
+    d = sys_clock_monotonic_ns() - t0;
+    assert(d >= 40000000, "a 60 ms sleep reads as at least 40 ms");
+    assert(d < 20000000000, "…and under 20 s: the unit is nanoseconds");
+    return 0;
+}
+
+fn test_never_goes_back(): i64 {
+    test_group("6.7.22 — it never goes backwards, and clock_now_ns is the same clock");
+    var prev = sys_clock_monotonic_ns();
+    assert(prev > 0, "the first read is positive");
+    var back = 0;
+    var moved = 0;
+    var i = 0;
+    while (i < 1000) {
+        var a = sys_clock_monotonic_ns();
+        var b = clock_now_ns();
+        if (a < prev) { back += 1; }
+        if (b < a) { back += 1; }
+        if (b > prev) { moved = 1; }
+        prev = b;
+        i += 1;
+    }
+    assert_eq(back, 0, "2000 reads alternating with clock_now_ns: none before the one it follows");
+    assert_eq(moved, 1, "…and the clock advanced over them");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+# sys_clock_gettime(clk) as ns, or -1 when it did not answer 0 with a timespec in range.
+fn gettime_ns(clk): i64 {
+    store64(&ts, 0 - 7);
+    store64(&ts + 8, 0 - 7);
+    store64(&ts + 16, 0x5A5A);
+    if (sys_clock_gettime(clk, &ts) != 0) { return 0 - 1; }
+    var ns = load64(&ts + 8);
+    if (ns < 0 || ns > 999999999) { return 0 - 1; }
+    if (load64(&ts) < 0) { return 0 - 1; }
+    return load64(&ts) * 1000000000 + ns;
+}
+
+fn test_gettime(): i64 {
+    test_group("6.7.22 — sys_clock_gettime fills a timespec, with Linux's clock ids on every target");
+    var a = sys_clock_monotonic_ns();
+    var m = gettime_ns(1);
+    var b = sys_clock_monotonic_ns();
+    assert(m >= a, "CLOCK_MONOTONIC (1): not before the monotonic read in front of it");
+    assert(m <= b, "…nor after the one behind it: the same clock");
+    assert_eq(load64(&ts + 16), 0x5A5A, "…and 16 bytes were written, no more");
+    var e0 = clock_epoch_ns();
+    var w = gettime_ns(0);
+    var e1 = clock_epoch_ns();
+    assert(w >= e0 - 1000000000, "CLOCK_REALTIME (0): the wall clock");
+    assert(w <= e1 + 1000000000, "…within a second of clock_epoch_ns");
+    assert_eq(sys_clock_gettime(1, 0), 0 - 14, "a null timespec: -EFAULT");
+    #ifndef CYRIUS_TARGET_CX
+    var c = gettime_ns(5);
+    assert(c >= e0 - 1000000000, "CLOCK_REALTIME_COARSE (5): the wall clock too");
+    assert(c <= clock_epoch_ns() + 1000000000, "…within a second of clock_epoch_ns");
+    assert_eq(sys_clock_gettime(99, &ts), 0 - 22, "an unknown clock id: -EINVAL");
+    #endif
+    return 0;
+}
+#endif
+#endif
+
+test_advances();
+test_never_goes_back();
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+test_gettime();
+#endif
+#endif
+
+var r = assert_summary();

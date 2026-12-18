@@ -222,6 +222,10 @@ enum SysNr {
     # 232 inside lib/syscalls.cyr's aarch64 region is warned as a native number (D61).
     SYS_EPOLL_WAIT = 232;   # x86 epoll_wait → ESYSXLAT 232→22 (epoll_pwait, NULL sigmask)
 
+    # 6.7.22 — the x86 clock_gettime NUMBER, not the native 113: arm64-macOS resolves this peer, and
+    # only the literal 228 is rerouted there (parse/expr/callee.cyr → _clock_gettime_nsec_np).
+    SYS_CLOCK_GETTIME = 228;    # x86 clock_gettime → ESYSXLAT 228→113
+
     # Timers + waitid
     SYS_TIMERFD_CREATE = 85;
     SYS_TIMERFD_SETTIME = 86;

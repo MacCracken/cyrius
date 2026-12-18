@@ -119,6 +119,7 @@ enum SysNr {
     SYS_CLONE = 56;
     SYS_MUNMAP = 11;
     SYS_FUTEX = 202;
+    SYS_CLOCK_GETTIME = 228;      # rerouted at parse time to EMACHO_CLOCK_X86; returns ns (6.7.22)
     SYS_GETTID = 186;
     SYS_SET_TID_ADDRESS = 218;    # NO route: Darwin has no set_tid_address (see the header)
     SYS_EXIT_GROUP = 231;

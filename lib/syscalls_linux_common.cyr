@@ -1284,6 +1284,35 @@ fn sys_nanosleep(req, rem): i64 {
     #endif
 }
 
+# clock_gettime(clk, ts) — the time on clock `clk` into the struct timespec at `ts` ({ i64 tv_sec;
+# i64 tv_nsec }, 16 bytes). Returns 0, or -errno. `clk` is LINUX's id on every target: 0
+# CLOCK_REALTIME, 1 CLOCK_MONOTONIC, 5 CLOCK_REALTIME_COARSE, ... For elapsed time call
+# sys_clock_monotonic_ns (lib/syscalls.cyr), which every target has, Windows and agnos included.
+#
+# ⚠ macOS: 228 is no syscall there. Both Mach-O backends reroute it, and both RETURN nanoseconds and
+# leave no Linux timespec at `ts` (arm64 writes nothing, x86 a struct timeval), so this arm fills
+# `ts` from the returned value. Darwin numbers its clocks differently (its CLOCK_MONOTONIC is 6; 1
+# is no clock: arm64 answers 0), so the id is mapped too: the wall clocks (0, 5) read Darwin's 0, the
+# monotonic ones (1, 4 RAW, 6 COARSE, 7 BOOTTIME) its 4 (mach continuous time), and an id with no
+# Darwin clock here (the CPU-time clocks 2 and 3, ...) is -EINVAL (-22), as Linux answers an unknown
+# one. CHANGELOG [6.7.22]
+fn sys_clock_gettime(clk, ts): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var id = 0 - 1;
+    if (clk == 0 || clk == 5) { id = 0; }
+    if (clk == 1 || clk == 4 || clk == 6 || clk == 7) { id = 4; }
+    if (id < 0) { return 0 - 22; }                  # EINVAL
+    if (ts == 0) { return 0 - 14; }                 # EFAULT
+    var ns = syscall(SYS_CLOCK_GETTIME, id, ts);
+    store64(ts, ns / 1000000000);
+    store64(ts + 8, ns % 1000000000);
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_CLOCK_GETTIME, clk, ts);
+    #endif
+}
+
 # Yield the remainder of this thread's timeslice to the scheduler.
 # ⚠ Darwin has no sched_yield syscall (it is a libsystem call over swtch_pri), so the
 # macOS arm uses a zero-timeout poll — a real trip through the kernel, which is what a

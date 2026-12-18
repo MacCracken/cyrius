@@ -12016,7 +12016,10 @@ The rules, in order:
    `fork()`, arm64-macOS, v6.6.13 — the child runs the atfork handlers, so it can create
    threads) the number alone. Any other arity is reported by name (`syscall 228 not routed
    at this arity`). Portable code calls `clock_now_ns()` / `sleep_ms()` /
-   `thread_create()` / `sys_fork()` instead.
+   `thread_create()` / `sys_fork()` instead — or, for the clock alone, `sys_clock_monotonic_ns()`,
+   which `lib/syscalls.cyr` has on every target since 6.7.22 and which `clock_now_ns` is.
+   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx) keeps Linux's contract on both Macs: Linux's
+   clock ids (Darwin's `CLOCK_MONOTONIC` is 6, and its 1 is no clock) and a filled timespec.
    ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
    that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
    Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's

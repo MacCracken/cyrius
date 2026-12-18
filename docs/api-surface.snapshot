@@ -5340,6 +5340,7 @@ sys::uname_release/1
 syscalls::auxv_get/1
 syscalls::signal_default/1
 syscalls::signal_ignore/1
+syscalls::sys_clock_monotonic_ns/0
 syscalls_aarch64_linux::epoll_event_data/1
 syscalls_aarch64_linux::epoll_event_events/1
 syscalls_aarch64_linux::epoll_event_new/2
@@ -5396,6 +5397,7 @@ syscalls_linux_common::sys_capget/2
 syscalls_linux_common::sys_capset/2
 syscalls_linux_common::sys_chdir/1
 syscalls_linux_common::sys_chroot/1
+syscalls_linux_common::sys_clock_gettime/2
 syscalls_linux_common::sys_close/1
 syscalls_linux_common::sys_connect/3
 syscalls_linux_common::sys_dup/1
