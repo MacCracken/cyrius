@@ -867,7 +867,7 @@ Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
 
 A search is one pass over the text, so its time is the text's length times the pattern's size, and
 a match takes no memory (6.7.22; through 6.7.21 a search restarted at every offset, 4 KB of `a`
-searched for `a*b` took 10.6 s, and each start kept 320 bytes of heap). The program
+searched for `a*b` took 3 s, and each start kept 320 bytes of heap). The program
 `regex_compile` returns is one heap block sized by the pattern, with the buffers its matches work
 in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it like any other
 allocation. Two threads may compile at once, and match at once with a program each. To share one

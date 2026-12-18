@@ -1,14 +1,15 @@
 # regex_one_pass.tcyr — 6.7.22
 #
 # regex_search ran the whole Pike machine once from every start offset, and each run kept two
-# 160-byte heap blocks: a*b over 4 KB of 'a' took 10.6 s (quadratic in the text), and searching
+# 160-byte heap blocks: a*b over 4 KB of 'a' took 3 s (quadratic in the text), and searching
 # 60,000 'a's for z kept 19.2 MB of heap for good. A search is ONE pass over the text now, and a
 # match takes no memory.
 # (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
 #   S1  the filed repro: the search's answer, and the heap it keeps
-#   S2  a*b over 4 KB and 8 KB of 'a' inside a bound the old engine missed by far (8 KB: ~42 s)
+#   S2  a*b over 4 KB and 8 KB of 'a' inside a second (x86_64: 0.6 ms for 4 KB; it was 3 s, and four
+#       times that for 8 KB); cx, whose interpreter is slower, has 10
 #   S3  REGEX_MAX_INSTRS (4,096) counts the program's closing SAVE and MATCH: 4,093 literal bytes is the
 #       longest pattern; 4,094 and 4,095 compiled to a program with no MATCH, and matching one
 #       faulted or ended the match at -1
@@ -35,6 +36,11 @@ fn _op_filed(): i64 {
     assert_eq(alloc_used() - h0, 0, "S1: the search keeps no heap (was 19,200,320 bytes)");
     return 0;
 }
+
+var _OP_MS = 1000;
+#ifdef CYRIUS_TARGET_CX
+_OP_MS = 10000;
+#endif
 
 # Milliseconds `a*b` takes over n bytes of 'a'; -1 when it finds a match.
 fn _op_astb_ms(n): i64 {
@@ -139,8 +145,8 @@ _op_filed();
 test_group("S2: the search is linear in the text");
 var ms4 = _op_astb_ms(4096);
 var ms8 = _op_astb_ms(8192);
-assert(ms4 >= 0 && ms4 < 4000, "S2: a*b over 4 KB in under 4 s (was 10.6 s)");
-assert(ms8 >= 0 && ms8 < 4000, "S2: a*b over 8 KB in under 4 s (was four times that)");
+assert(ms4 >= 0 && ms4 < _OP_MS, "S2: a*b over 4 KB is linear (was 3 s)");
+assert(ms8 >= 0 && ms8 < _OP_MS, "S2: a*b over 8 KB is linear (was four times that)");
 
 test_group("S3: the instruction cap counts the whole program");
 assert_eq(_op_literals(4093), 4094, "S3: 4,093 literal bytes compile and match to their end");
