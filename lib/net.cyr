@@ -2079,10 +2079,11 @@ fn net_resolve_ipv4(host): i64 {
 
 # net_resolve_ipv4 that is over within `ms` milliseconds: -1 when the time passes first, as for a
 # name that does not resolve (the caller holds the clock). < 0: no bound of its own, as
-# net_resolve_ipv4. The steps that ask no server — a literal, `localhost`, the hosts file — answer
-# whatever `ms` is, 0 included. On Windows the lookup is the system resolver's, cancelled when the
-# time passes (_net_resolve_win_ms); a Windows before 8 has no lookup that can be cancelled, and
-# answers -1 rather than run past `ms`. CHANGELOG [6.7.22]
+# net_resolve_ipv4. The steps that ask no server — a literal, `localhost` and, on Linux and macOS, a
+# hosts-file name — answer whatever `ms` is, 0 included. On Windows the hosts file is part of the
+# system resolver's lookup, which is cancelled when the time passes (_net_resolve_win_ms); a Windows
+# before 8 has no lookup that can be cancelled, and answers -1 rather than run past `ms`.
+# CHANGELOG [6.7.22]
 fn net_resolve_ipv4_ms(host, ms): i64 {
     if (host == 0) { return 0 - 1; }
     if (load8(host) == 0) { return 0 - 1; }
