@@ -361,11 +361,22 @@ fn _fl_big_take(total): i64 {
 # Unlink kept mappings until `pg` more pages fit the budget, the longest first, and return them
 # chained through blk+0 (0 = none). Without it the first 2 MB a program freed would hold the cache
 # for good and every later size would map and unmap as before. Never from bucket `pg` itself: that
-# would unmap one block to keep its twin. ⚠ CALLER MUST HOLD `_fl_lock`.
+# would unmap one block to keep its twin. Nothing at all when bucket `pg` alone fills the budget: the
+# block will not be kept then, and the other sizes would be dropped for nothing.
+# ⚠ CALLER MUST HOLD `_fl_lock`.
 fn _fl_big_evict(pg): i64 {
+    var len = pg * 4096;
+    if (_fl_big_bytes + len <= _FL_BIG_BUDGET) { return 0; }
+    var own = len;
+    var b = load64(&_fl_big + pg * 8);
+    while (b != 0) {
+        own = own + len;
+        b = load64(b);
+    }
+    if (own > _FL_BIG_BUDGET) { return 0; }
     var out = 0;
     var i = _FL_BIG_PAGES;
-    while (i > 0 && _fl_big_bytes + pg * 4096 > _FL_BIG_BUDGET) {
+    while (i > 0 && _fl_big_bytes + len > _FL_BIG_BUDGET) {
         var v = load64(&_fl_big + i * 8);
         if (v == 0 || i == pg) {
             i = i - 1;

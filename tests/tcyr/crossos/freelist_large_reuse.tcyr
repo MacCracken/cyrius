@@ -12,9 +12,10 @@
 #
 # Rows: the filed sizes cycled 1,000 times each; the size steps (two requests of one mapping length
 # share a block, each with its own capacity); fl_calloc of a reused block reads zero, of a fresh one
-# too; the 256 KB edge; the 2 MB budget, and that a full cache still takes a new size; a block freed
-# twice is refused; poison mode takes nothing from the cache and puts nothing in it; four threads
-# race one kept block; alloc / stamp / read / free from four threads.
+# too; the 256 KB edge; the 2 MB budget, that a full cache still takes a new size, and that a block it
+# cannot keep drops no other; a block freed twice is refused; poison mode takes nothing from the cache
+# and puts nothing in it; four threads race one kept block; alloc / stamp / read / free from four
+# threads.
 #
 # cx: a named SKIP (cxvm cannot map guest memory, so a large fl_alloc answers 0).
 # agnos: no host in the release gate runs it; the file compiles there.
@@ -205,6 +206,22 @@ fn rows_budget(): i64 {
     assert_eq(reused_of(300, 5000), 256, "300 blocks of 5000 bytes: 2 MB of two-page mappings");
     leave_tag(262144, TAG);
     assert_eq(finds_tag(262144, TAG), 1, "with the budget full of small ones, a 256 KB block is kept");
+    # 26 blocks of 64 KB are one more than the budget holds, so each round frees one that cannot be
+    # kept. Making room for it dropped the 8 KB block, and kept nothing in its place.
+    drain();
+    var hits = 0;
+    var r = 0;
+    while (r < 100) {
+        var i = 0;
+        while (i < 26) { store64(&_held + i * 8, fl_alloc(65536)); i = i + 1; }
+        var small = fl_alloc(8008);
+        hits = hits + load64(small - 16);
+        fl_free(small);
+        i = 0;
+        while (i < 26) { fl_free(load64(&_held + i * 8)); i = i + 1; }
+        r = r + 1;
+    }
+    assert_eq(hits, 99, "a block that cannot be kept drops none of another size (100 rounds, the first fresh)");
     return 0;
 }
 
