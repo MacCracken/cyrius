@@ -80,6 +80,10 @@
 # CYRIUS_TARGET_AGNOS=1 that built it is the host cycc's): exit 1, the one line, before its arena. Mutant
 # measured: main_cx.cyr's `_cx_output_knob_refused` call deleted (the 6.7.20 shape) -> each run exit 0,
 # seven mmap#27, a 104 B .cyx (C11 FAIL). fork_flag_parity.sh's cxfmt rows hold the Linux and PE builds.
+# 6.7.22: axis 17 power_source#114 and the once-per-process kernel probe on its sign
+# (issues/archived/2026-11-08-agnos-sys-power-source-114-peer.md). Mutants measured: the peer's
+# answer not cached -> 2 FAIL (four #114 for two asks); the probe's `>= 0` as `< 0` -> 2 FAIL, as
+# `> 0x1101` -> 1 FAIL; sys_power_source masked to its state byte -> 2 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1105,6 +1109,37 @@ s38=$(awk '$2 == 38 { c++ } END { print c + 0 }' "$T/stubs.txt")
 sbad=$(awk '$2 != 38 { printf "%s%s=-%s", s, $1, $2; s = " " }' "$T/stubs.txt")
 check "S3 every constant-negative agnos stub answers -38 (floor 40; $s38 found)" \
     "ok" "$([ "$s38" -ge 40 ] && [ -z "$sbad" ] && echo ok || echo "${sbad:-only $s38 stubs at -38}")"
+
+# ── axis 17 — power_source#114 and the once-per-process kernel probe (agnos 1.57.18; 6.7.22) ─────
+# The word comes back whole (the state is its low byte, the flags ride above it), and the peer's
+# question "is this 1.57.18 or later?" is one #114 however often it is asked. Only a live agnos
+# kernel answers a real machine's word: not run (no agnos host).
+echo "axis 17 — sys_power_source is #114 and its word comes back whole; its sign is the kernel probe, asked once (6.7.22):"
+cat > "$T/a17.cyr" <<'EOF'
+fn f7(a, b, c, d, e, f, g): i64 { return a + g; }
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 200, 0);
+syscall(999, 201, sys_power_source());
+syscall(999, 202, syscall(114));
+syscall(999, 203, 0);
+var k1 = _agnos_has_1718();
+var k2 = _agnos_has_1718();
+syscall(999, 204, k1 * 10 + k2);
+syscall(999, 205, PSRC_MAINS * 10 + PSRC_BATTERY + PSRC_UNKNOWN);
+syscall(999, 206, PSRC_F_TABLES | PSRC_F_BATTERY | PSRC_F_PRESENT | PSRC_F_AC | PSRC_F_INFERRED | PSRC_F_MALFORMED);
+syscall(999, 207, PSRC_F_TABLES | PSRC_F_INFERRED | PSRC_MAINS);
+sys_exit(0);
+EOF
+run "$T/a17.cyr" k1718
+check "sys_power_source() is one #114 with a4 = 0 and returns the kernel's word whole (0x1101)" "1 0 4353" \
+    "$(between 200 114) $(after 200 114 | awk '{ print $4 }') $(mark 201)"
+check "  a raw syscall(114) answers the same word (the filed repro)" "4353" "$(mark 202)"
+check "a 1.57.18 kernel is one, and two asks issue ONE #114" "11 1" "$(mark 204) $(between 203 114)"
+check "PSRC_MAINS = 1, PSRC_BATTERY = 2, PSRC_UNKNOWN = 0" "12" "$(mark 205)"
+check "the six PSRC_F_* bits are 0x100 - 0x2000; TABLES | INFERRED | MAINS is 0x1101" "16128 4353" "$(mark 206) $(mark 207)"
+run "$T/a17.cyr" plain
+check "a kernel before 1.57.18: sys_power_source() is -1, and the probe says no, also asked once" "-1 0 1" \
+    "$(mark 201) $(mark 204) $(between 203 114)"
 
 echo ""
 if [ "$fails" = "0" ]; then

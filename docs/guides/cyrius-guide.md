@@ -10232,15 +10232,16 @@ half-fixes that stopped at the first symptom. If you add a wrapper, add a test f
 that DIRECTORY (the old `vr01_` filename prefix was retired at v6.5.11; a file named that way
 anywhere else is not run on the other hosts).
 
-**The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). Three
-wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`, 6.7.11): `sys_console_mode`
-(#110), `sys_fd_kind` (#111) and `sys_sock_send_dl` (#109). No cross-OS host runs agnos, so a
-`tests/tcyr/crossos/` file could only compile them under `CYRIUS_TARGET_AGNOS` and skip on all four
-hosts, a pass that covers nothing. They have no crossos file. Their companion is
-`tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, which run each wrapper against the fake
-kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the answer it
-returns. #109's real-kernel leg (`sys_sock_send_dl`'s deadline on a live agnos kernel) **cannot run: no
-agnos host**. That leg is named as not run; it is not counted as coverage.
+**The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
+wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
+`sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), and `sys_power_source` (#114) (6.7.22).
+No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
+`CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos
+file. Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12 and 17, which
+run each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it
+hands the kernel and the answer it returns. Their real-kernel legs (`sys_sock_send_dl`'s deadline, a
+real machine's power word) **cannot run: no agnos host**. Those legs are named as not run; they are not
+counted as coverage.
 
 ## Allocators & Arenas
 
@@ -11724,13 +11725,14 @@ silently whatever the two pin knobs said. It runs whole under the fake kernel of
 
 ### AGNOS Syscall ABI
 
-agnos defines an append-only syscall surface: **#0–#104 and #106–#111**
+agnos defines an append-only syscall surface: **#0–#104, #106–#111 and #114**
 (`lib/syscalls_x86_64_agnos.cyr`; #105 was withdrawn and is never re-added). Beyond the
 GPU-compute band #82–#91 it carries `gpu_shader_op` (#92), `gpu_modeset_op` (#93),
 `gpu_recover_op` (#94), `uptime_us` (#95), **`fork` (#96, minted at v6.5.37 / agnos 1.56.55 —
 its arm is in the ring-3 entry stub)**, the local-IPC **channel band** `chan_op` (#97, v6.5.8),
 and on up to `sched_yield_to` (#108, agnos 1.57.9), then `sock_send_dl` (#109), `console_mode` (#110) and
-`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11); the next free number is #112. ⚠ A number
+`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11), and `power_source` (#114) (agnos 1.57.18; peer
+since v6.7.22). ⚠ A number
 is minted only once its kernel arm exists — on agnos an unknown number falls *through* the
 dispatch chain and the caller reads the fall-through value as data, so a
 minted-but-unimplemented constant is strictly worse than an absent one. The register
@@ -11738,7 +11740,7 @@ convention is x86_64 SysV (rax=number, rdi/rsi/rdx/r10=args 1–4, rax returns
 result ≥0 on success, -1 on error). Key differences from Linux:
 
 ```
-# agnos syscall numbers — append-only, #0–#104 + #106–#111 (lib/syscalls_x86_64_agnos.cyr)
+# agnos syscall numbers — append-only, #0–#104 + #106–#111 + #114 (lib/syscalls_x86_64_agnos.cyr)
 SYS_EXIT = 0       (not Linux 60)
 SYS_WRITE = 1
 SYS_READ = 5
@@ -11787,7 +11789,7 @@ lib/process.cyr           → lib/process_agnos.cyr
 lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
 ```
 
-**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#111),
+**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#111 + #114),
 with wrappers (`sys_write`, `sys_read`, `sys_open`, `sys_spawn`, `sys_waitpid`,
 `sys_mmap`, `sys_stat`, the socket/UDP/ICMP networking band, framebuffer/blit/keyboard,
 the GPU-compute band `sys_gpu_dispatch`..`sys_gpu_blit_bb` (#82–#91), the
@@ -12051,7 +12053,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 ### Capabilities and Limitations
 
 **Works on agnos**:
-- Syscall wrappers (all of #0–#104 and #106–#111; #105 was withdrawn)
+- Syscall wrappers (all of #0–#104, #106–#111 and #114; #105 was withdrawn)
 - Heap allocation (bump, 2 MB chunks)
 - File I/O (read, write, open, close, stat, getdents/readdir)
 - Process spawn, wait and capture from disk (`sys_spawn_argv` / #43, WAIT_BLOCK, #62 redirects),
@@ -12110,7 +12112,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#111 (#109–#111 since agnos 1.57.13; #105 withdrawn)**. The
+The agnos syscall surface is **append-only, currently #0–#104 + #106–#111 + #114 (#109–#111 since agnos 1.57.13, #114 since 1.57.18; #105 withdrawn)**. The
 re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
 as canonical: any number / signature / struct-layout change there must land in this guide and
 `lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`

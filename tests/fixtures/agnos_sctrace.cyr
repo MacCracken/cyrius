@@ -121,6 +121,10 @@
 #   cliar — cli, but a 257949696-byte mmap#27 (the agnos cycc's 246 MiB compiler arena) answers 0.
 #   clicl — cli, but every 2097152-byte mmap#27 answers 0: the agnos cycc's copy of its command line
 #           (its first mmap, given an argument), else the heap's first chunk. CHANGELOG [6.7.20]
+# The k* modes (6.7.22) are a kernel by its version:
+#   k1718 — agnos 1.57.18: power_source#114 answers 0x1101 (mains, inferred, the DSDT read).
+# In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
+# numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
 # ((0x7F000001 << 16) | 8080) and net_config#61 field 0 (net_ip) answers 10.0.2.15.
@@ -168,6 +172,7 @@ fn _st_mode_is(mode, want): i64 {
 
 # The answer table. `k` counts calls of this number so far (0-based); `a1`/`a3` are its args.
 fn _st_answer(mode, nr, k, a1, a3): i64 {
+    if (nr >= 112 && nr <= 115) { return 0 - 1; }         # a kernel before 1.57.18
     if (nr == 106) { return (0x7F000001 << 16) | 8080; }
     if (nr == 110) { return 1; }
     if (nr == 111) {
@@ -498,6 +503,7 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
     }
     if (nr == 46) { return 0; }
     if (nr == 109) { return 0 - 1; }       # no sock_send_dl#109 (a kernel before 1.57.13)
+    if (nr >= 112 && nr <= 115) { return 0 - 1; }   # nor #112 - #115 (before 1.57.18)
     if (nr == 2) {
         if (_st_mode_is(mode, "rgtree") == 1) { return 1; }
         return 0;
@@ -580,6 +586,16 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
     return 0;
 }
 #endif
+
+# ── k* (6.7.22): a kernel by its version (see the mode list at the top) ──
+fn _st_is_k(mode): i64 {
+    return _st_mode_is(mode, "k1718");
+}
+
+fn _st_k_answer(pid, mode, nr, k, regs): i64 {
+    if (nr == 114) { return 0x1101; }
+    return _st_answer(mode, nr, k, load64(regs + 112), load64(regs + 96));
+}
 
 # ── cli (6.7.16): a command-line program run to its end (see the mode list at the top) ──
 fn _st_is_cli(mode): i64 {
@@ -876,6 +892,7 @@ fn main(): i64 {
         if (_st_is_rg(mode) == 1) { ans = _st_rg_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_sk(mode) == 1) { ans = _st_sk_answer(pid, mode, nr, k, &regs); }
         elif (_st_is_cli(mode) == 1) { ans = _st_cli_answer(pid, mode, nr, k, &regs); }
+        elif (_st_is_k(mode) == 1) { ans = _st_k_answer(pid, mode, nr, k, &regs); }
         else { ans = _st_answer(mode, nr, k, load64(&regs + 112), load64(&regs + 96)); }
         store64(&regs + 80, ans);
         syscall(101, 13, pid, 0, &regs);    # PTRACE_SETREGS

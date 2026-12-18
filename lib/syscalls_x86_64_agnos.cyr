@@ -32,9 +32,9 @@
 # doc is the bug. Return convention: rax >= 0 on success, -1 on error (NOT
 # Linux -errno).
 #
-# ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED; the kernel's
-# highest arm is #111 (fd_kind, agnos 1.57.13; #109 sock_send_dl and #110 console_mode came
-# with it), so the next free number is #112.
+# ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED. The highest number
+# here is #114 (power_source, agnos 1.57.18; #111 fd_kind came with 1.57.13). #116 (boot_kernel) is
+# agnos 1.57.20's: its peer waits on that tag, so a new number is agnos's to assign past it.
 #   #97 = chan_op — MINTED at cyrius 6.5.8. The kernel arm shipped in agnos 1.56.40
 #                   (`kernel/core/syscall.cyr`, `if (num == 97)`), with all five
 #                   ops CAPS/MINT/SEND/RECV/CLOSE dispatching and `CH_OP_SUPPORTED`
@@ -99,6 +99,8 @@ enum SysNrAgnos {
     SYS_FD_KIND = 111;             # fd_kind(fd) → FdKind (≥ 1) / -1 (agnos 1.57.13): fstat's S_IFMT and
     #   isatty(3) in one register — see sys_fd_kind, which answers a tagged socket fd itself.
     #   CHANGELOG [6.7.11]
+    SYS_POWER_SOURCE = 114;        # power_source() → answer word (≥ 0) / -1 (a kernel before agnos 1.57.18);
+    #   no arguments — see PowerSrc and sys_power_source. CHANGELOG [6.7.22]
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
     SYS_MOUNTLIST = 104;           # mountlist(buf, max) → record count / -1; 80-byte records (1.56.59)
     # ⛔ SYS_BLKSTATS = 105 WAS HERE AND IS WITHDRAWN (v6.5.45). agnos minted it in the
@@ -205,6 +207,21 @@ enum FdKind {
     FDK_EPOLL = 8;
     FDK_TIMERFD = 9;
     FDK_DEVICE = 10;    # another character device (none is registered today)
+}
+
+# power_source#114's answer word (SYS_POWER_SOURCE above; agnos 1.57.18). The low byte is the STATE,
+# the bits above it FLAGS that ride on every answer: read the state as `w & 0xFF`, never
+# `w == PSRC_MAINS` (a machine on mains answers 0x1101). CHANGELOG [6.7.22]
+enum PowerSrc {
+    PSRC_UNKNOWN = 0;            # cannot say: a battery may be present, or the ACPI tables did not answer
+    PSRC_MAINS = 1;              # no battery declared, or every declared one declared absent
+    PSRC_BATTERY = 2;            # reserved: agnos 1.57.18 never answers it
+    PSRC_F_TABLES = 0x100;       # the DSDT was found and passed its checks
+    PSRC_F_BATTERY = 0x200;      # a battery (PNP0C0A / ACPI0002) is declared
+    PSRC_F_PRESENT = 0x400;      # a declared battery is not ruled absent (why the state is 0)
+    PSRC_F_AC = 0x800;           # an AC adapter (ACPI0003) is declared
+    PSRC_F_INFERRED = 0x1000;    # inferred from declarations, not evaluated (every state 1 in 1.57.18)
+    PSRC_F_MALFORMED = 0x2000;   # a table failed a bound check (the state is then 0)
 }
 
 # ── Pointer band (agnos 1.56.42, `#98 ptrscan`) ─────────────────────
@@ -1314,6 +1331,29 @@ var PWR_REBOOT = 3;
 # PWR_REBOOT. CHANGELOG [6.4.68].
 fn sys_reboot(magic1, magic2, cmd, arg): i64 {
     return syscall(SYS_REBOOT, magic1, magic2, cmd, arg);
+}
+
+# What the machine runs on: one word the kernel computed at boot (#114, agnos 1.57.18) — no argument,
+# no pointer, no lock, so polling it costs nothing. `w & 0xFF` is the state (PSRC_UNKNOWN /
+# PSRC_MAINS / PSRC_BATTERY) and the PSRC_F_* bits say why; a negative answer is a kernel before
+# 1.57.18. Typical words: 0x1101 a desktop or QEMU, 0x700 a laptop (0xF00 with its AC adapter),
+# 0 no ACPI. CHANGELOG [6.7.22]
+fn sys_power_source(): i64 { return syscall(SYS_POWER_SOURCE); }
+
+# 1 iff this kernel has what agnos 1.57.18 added (chdir#112, getcwd#113, fsync#115), else 0. Asked of
+# #114 ONCE per process, and only when a wrapper needs it: #114 reads no argument and writes
+# nothing, and its filing (2026-11-08) says its word is never negative and that a kernel before
+# 1.57.18 answers -1, its answer to an unknown number — so the sign is the version, where #112,
+# #113 and #115 each answer -1 for a refusal too. CHANGELOG [6.7.22]
+var _agnos_k1718 = 0;   # 0 = not asked yet, 1 = agnos 1.57.18 or later, 2 = an older kernel
+fn _agnos_has_1718(): i64 {
+    if (_agnos_k1718 == 0) {
+        var v = 2;
+        if (sys_power_source() >= 0) { v = 1; }
+        _agnos_k1718 = v;   # one store: a second thread reads 0 and asks again, or the answer
+    }
+    if (_agnos_k1718 == 1) { return 1; }
+    return 0;
 }
 
 # Create directory `path` (length `pathlen`). Returns 0.

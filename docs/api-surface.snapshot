@@ -5771,6 +5771,7 @@ syscalls_x86_64_agnos::sys_open_tree/3
 syscalls_x86_64_agnos::sys_pause/0
 syscalls_x86_64_agnos::sys_pipe/1
 syscalls_x86_64_agnos::sys_pivot_root/2
+syscalls_x86_64_agnos::sys_power_source/0
 syscalls_x86_64_agnos::sys_ppoll/5
 syscalls_x86_64_agnos::sys_process_vm_readv/6
 syscalls_x86_64_agnos::sys_process_vm_writev/6

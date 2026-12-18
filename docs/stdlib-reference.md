@@ -942,6 +942,7 @@ peer is standalone, so these exist on no other target:
 | `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | v6.6.7 (1.57.7 `WAIT_BLOCK`) — block in the kernel until the child exits. pid < 0 and > 15 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (ABI §4.9; SIGKILL = 265) |
 | `sys_kill_tree` · `sys_spawn_limits` · `sys_sock_peer` · `sys_sched_yield_to` | | v6.6.7 — `kill`#16 with `KILL_TREE`; #107 one-shot caps for the next child (`(0, 0)` probes AND disarms); #106 the packed remote address of a conn; #108 the directed yield |
 | `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | v6.6.7 — the O_NONBLOCK forms (a4 = 1): read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` pass a4 = 0 and BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9) |
+| `sys_power_source` | `sys_power_source() → word/-1` | 6.7.22 (agnos 1.57.18, #114) — what the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
 | `sys_getpeername` / `sys_getsockname` | `(fd, addr, addrlen) → 0/-1/-38` | v6.6.7 — the portable pair on agnos, via #106 (peer) and the bind stash (local; a client conn has no local port on agnos → -38) |
 
 The reverse direction (6.7.9): the agnos peer declares `sys_ioctl(fd, request, argp)` and
