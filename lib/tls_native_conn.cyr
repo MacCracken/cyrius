@@ -1034,8 +1034,12 @@ fn _tn_nb_on(fd): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }  # never a descriptor (6.7.16)
     var v[8];
     store64(&v, 1);
-    if (syscall(0xF049, fd, 0x8004667E, &v) != 0) { return _tn_win_sockerr(); }   # FIONBIO
-    return 0;
+    if (syscall(0xF049, fd, 0x8004667E, &v) == 0) { return 0; }   # FIONBIO
+    var e = _tn_win_sockerr();
+    # wine answers WSAEOPNOTSUPP (10045) for a HANDLE that is no socket, Windows WSAENOTSOCK; no socket
+    # refuses FIONBIO with it. So a file under a deadline was TLS_ERR_IO there. CHANGELOG [6.7.22]
+    if (((0 - e) & 0xFFFFFFFF) == 10045) { return 0 - 10038; }
+    return e;
     #endif
     #ifndef CYRIUS_TARGET_WIN
     return fd_set_nonblocking(fd);
