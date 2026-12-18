@@ -2155,12 +2155,13 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 
 ### tls_hostid.cyr (6.6.13)
 
-Internal to the TLS stack: the one classifier of a client's `host` as a reference identity
-(RFC 9525 §6.3), included by both `tls.cyr` and `tls_native.cyr` so the native SAN walk and the
-libssl binder agree — an IPv4 / IPv6 literal is matched against iPAddress SANs only and never
-sent as SNI, a DNS name against dNSName SANs only; leading-zero IPv4 is refused, as
-`net_parse_ipv4` refuses it. No public fn and no includes; callers use `tls_connect`'s `host`.
-`net.cyr` includes it too (6.7.22): `net_parse_ipv6` is its IPv6 parser.
+Shared by the TLS stack and `net.cyr`, with no public fn of its own: the one classifier of a client's
+`host` as a reference identity (RFC 9525 §6.3), included by both `tls.cyr` and `tls_native.cyr` so the
+native SAN walk and the libssl binder agree — an IPv4 / IPv6 literal is matched against iPAddress SANs
+only and never sent as SNI, a DNS name against dNSName SANs only; leading-zero IPv4 is refused, as
+`net_parse_ipv4` refuses it. It has no includes; callers use `tls_connect`'s `host`.
+`net.cyr` includes it since 6.7.22: the public `net_parse_ipv6` is its IPv6 parser, so a change to that
+parser changes a public verb.
 
 ### ws.cyr
 

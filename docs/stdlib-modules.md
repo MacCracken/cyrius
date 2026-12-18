@@ -93,7 +93,7 @@ the category table is the *initial* fold, not the current pin (see
 | Unicode | unicode/categories, unicode/casefold, unicode/normalize (NFC/NFD/NFKC/NFKD) — Unicode 17.0.0; data sidecars unicode/_categories_data, unicode/_casefold_data, unicode/_normalize_data and the shared decoder unicode/_decode |
 | Crypto | sha1, keccak, ct (constant-time primitives), **random** (kernel entropy via getrandom) |
 | Sandboxing | **security** (Landlock policy enums; v5.7.35) |
-| Network | net, http, ws, ws_server, tls, **tls_hostid** (the host-identity classifier both TLS backends share; internal), **tls_native** (sovereign TLS 1.2 + 1.3 client+server, sigil X.509 — default backend since v6.1.21; split since v6.2.5 into tls_native_lowlevel, tls_native_keysched, tls_native_ctx, tls_native_hs13, tls_native_hs12, tls_native_conn), **sandhi** (HTTP/2 + RPC; folded v5.7.0) |
+| Network | net, http, ws, ws_server, tls, **tls_hostid** (the host-identity classifier both TLS backends share, and since 6.7.22 `net`'s IPv6 parser; no public fn of its own), **tls_native** (sovereign TLS 1.2 + 1.3 client+server, sigil X.509 — default backend since v6.1.21; split since v6.2.5 into tls_native_lowlevel, tls_native_keysched, tls_native_ctx, tls_native_hs13, tls_native_hs12, tls_native_conn), **sandhi** (HTTP/2 + RPC; folded v5.7.0) |
 | Regex | **niyama** (5 engines: bre / re2 / pcre / fuzzy / vim; folded v5.9.0) |
 | Filesystem | fs |
 | Audio | **vani** (ALSA PCM + ring buffer + mixer; folded v5.8.0, refolded v5.8.65) |
