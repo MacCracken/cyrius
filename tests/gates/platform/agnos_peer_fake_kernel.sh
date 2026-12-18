@@ -121,7 +121,8 @@
 # its slot left bound -> 2 FAIL; http arming the socket's timeout on -38 alone -> 1 FAIL. The connect
 # on a connected fd (it took a second conn and lost the first, a leak): either arm's check removed
 # -> 2 FAIL. net_connect_nb with no epoll instance: its #47 fallback gone -> 3 FAIL (the connect is
-# refused); its clock test gone -> 1 FAIL; its 0 not made 1 ms -> 1 FAIL.
+# refused); its clock test gone -> 1 FAIL; its 0 not made 1 ms -> 1 FAIL. The stash asked for a write
+# wait too -> 1 FAIL; sys_sock_connect_dl not clearing the peeked byte -> 1 FAIL, nor the accept mark -> 1 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1598,6 +1599,28 @@ check "  and 1 with no kernel call when the probe holds a conn" "1 0" \
 check "a conn is EP_TCP | its conn id; a timeout above INT_MAX is INT_MAX; want_write asks for EPOLLOUT" \
     "20 3 65539 1 / 21 4294967297 2147483647 / 20 3 65539 0; 1; 20 3 65539 4 / 21 4294967297 0 / 20 3 65539 0; 1" \
     "$(watch 321); $(mark 322); $(watch 322); $(mark 323)"
+# The readiness stash answers a READ wait alone, and a conn id #47 hands out again comes without the
+# byte the probe stashed for it. Conn 3 has its byte 400 ms after the connect.
+cat > "$T/a23s.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+var c_t, c = tcp_socket();
+sock_connect(c, INADDR_LOOPBACK(), 8080);
+sys_sleep_ms(500);
+syscall(999, 324, _agnos_fd_ready(c) * 1000 + load64(&_agnos_peek + 24));
+syscall(999, 325, fd_wait_ready(c, 1, 0));
+syscall(999, 326, fd_wait_ready(c, 0, 0));
+store64(&_agnos_accept_from + 24, 2);
+syscall(999, 327, sys_sock_connect_dl(0x7F000001, 8080, 0, 700));
+syscall(999, 328, load64(&_agnos_peek + 24) * 10 + load64(&_agnos_accept_from + 24));
+sys_exit(0);
+EOF
+run "$T/a23s.cyr" epsim
+check "a write wait on a conn with a byte stashed asks the kernel for EPOLLOUT; its read wait is 1 with no call" \
+    "1336 / 20 3 65539 4 / 21 4294967297 0 / 20 3 65539 0 / 1 / 1 0" \
+    "$(mark 324) / $(watch 324) / $(mark 325) / $(mark 326) $(watch 325 | wc -c | tr -d ' ')"
+check "sys_sock_connect_dl answering conn 3 again drops that byte and the accept mark" "3 0" "$(mark 327) $(mark 328)"
 printf 'include "lib/alloc.cyr"\ninclude "lib/tagged.cyr"\ninclude "lib/net.cyr"\nsyscall(999, 311, fd_wait_ready(6, 0, 300));\nsyscall(999, 312, fd_wait_ready(3, 0, 300) * 100 + fd_wait_ready(0 - 1, 0, 300));\nsys_exit(0);\n' > "$T/a23o.cyr"
 run "$T/a23o.cyr" epintr
 check "a signal during the wait is -4 (the caller looks at its clock and waits again)" "-4" "$(mark 311)"
