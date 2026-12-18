@@ -1,0 +1,88 @@
+# regex_shared_program.tcyr — 6.7.22
+#
+# lib/regex.cyr kept a compile's state and a match's buffers in module globals, so two threads
+# compiling or matching at once wrote each other's program, whatever their patterns.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+#
+# THE ROWS
+#   T1  two threads at once, each compiling its own two patterns over and over and searching with
+#       the program it got: every compile succeeds, every offset and group is right
+#       (6.7.21: hundreds of wrong answers, or a fault)
+# cx has no threads: there each worker runs to its end in turn.
+# CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/thread.cyr"
+#endif
+include "lib/regex.cyr"
+
+# Each worker's wrong answers, and the rounds it finished.
+var _sp_bad: i64[2];
+var _sp_done: i64[2];
+var _SP_ROUNDS = 1500;
+#ifdef CYRIUS_TARGET_CX
+_SP_ROUNDS = 20;
+#endif
+
+# Run worker(0) and worker(1) at once; 1 when both threads started and ended.
+fn _sp_pair(worker): i64 {
+    store64(&_sp_bad, 0);
+    store64(&_sp_bad + 8, 0);
+    store64(&_sp_done, 0);
+    store64(&_sp_done + 8, 0);
+    #ifdef CYRIUS_TARGET_CX
+    fncall1(worker, 0);
+    fncall1(worker, 1);
+    return 1;
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    var t0 = thread_create(worker, 0);
+    var t1 = thread_create(worker, 1);
+    if (t0 == 0 || t1 == 0) { return 0; }
+    thread_join(t0);
+    thread_join(t1);
+    return 1;
+    #endif
+}
+
+fn _sp_count(id, wrong): i64 {
+    store64(&_sp_bad + id * 8, load64(&_sp_bad + id * 8) + wrong);
+    return 0;
+}
+
+# 1 when `pat` compiles and finds, in s, its match at `at` with group 1 ending at g1.
+fn _sp_one(pat, s, at, g1): i64 {
+    var re = regex_compile(pat);
+    if (re == 0) { return 0; }
+    if (regex_search(re, s) != at) { return 0; }
+    if (regex_group_end(re, 1) != g1) { return 0; }
+    return 1;
+}
+
+fn _sp_compiler(id): i64 {
+    var i = 0;
+    while (i < _SP_ROUNDS) {
+        if (id == 0) {
+            _sp_count(0, 1 - _sp_one("([a-c]+)x{2,4}[^z]", "zzabcxxxy", 2, 5));
+            _sp_count(0, 1 - _sp_one("(k|ke|key)=\\d+", "a key=42", 2, 5));
+        } else {
+            _sp_count(1, 1 - _sp_one("\\b(\\w+)@(\\w+)\\.(com|org)", "to ann@ex.org", 3, 6));
+            _sp_count(1, 1 - _sp_one("((a|b)*c)+d", "xxabcacd", 2, 7));
+        }
+        i = i + 1;
+    }
+    store64(&_sp_done + id * 8, i);
+    return 0;
+}
+
+alloc_init();
+
+test_group("T1: two threads compile and search at once");
+assert_eq(_sp_pair(&_sp_compiler), 1, "T1: both threads ran");
+assert_eq(load64(&_sp_done) + load64(&_sp_done + 8), 2 * _SP_ROUNDS, "T1: every round");
+assert_eq(load64(&_sp_bad), 0, "T1: the first thread's wrong answers");
+assert_eq(load64(&_sp_bad + 8), 0, "T1: the second thread's wrong answers");
+
+var r = assert_summary();

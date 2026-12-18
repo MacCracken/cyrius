@@ -34,7 +34,7 @@ fail() { echo "FAIL: lazy_init_release_fence: $1"; exit 1; }
 
 # ── axis 1: every lazy-init publish site is preceded by the fence ───────────────────
 # Structural, and it is what catches a removal. The three sites are the ones a live-code
-# sweep found; `lib/regex.cyr` is deliberately NOT among them (see axis 3's note).
+# sweep found (`lib/regex.cyr` publishes nothing lazily: its matcher has no memo since 6.7.22).
 check_site() {  # check_site <file> <publish-line-text> <label>
     awk -v pub="$2" -v lbl="$3" -v f="$1" '
         index($0, pub) && !seen {

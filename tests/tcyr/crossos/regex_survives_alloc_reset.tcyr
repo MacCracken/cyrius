@@ -1,29 +1,25 @@
-# regex_survives_alloc_reset.tcyr — 6.7.19
+# regex_survives_alloc_reset.tcyr — 6.7.19, restated in 6.7.22
 #
-# lib/regex.cyr's matcher keeps a memo for the life of the process: two thread lists and a
-# last-generation table (`_re_m_cur`, `_re_m_next`, `_re_m_lastgen`, about 1.4 MB), set up by the
-# first match. They came from alloc(), so alloc_reset() zeroed them and issued their memory again
-# while the matcher still wrote there: a search after a reset wrote its thread lists into the
-# program's next allocation. Measured (x86_64): regex_search after alloc_reset() and a 4 MiB block
-# planted with 0x55 changed 736 of the planted bytes, and its answer was still right — silent
-# corruption. The same class as getenv's block
-# (issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, "the same shape elsewhere").
-# Each buffer is a private mapping now, still bounded by ALLOC_MAX as each alloc() was; cx and agnos
-# have no mapping, so there the buffers stay heap and are taken again after a reset.
+# lib/regex.cyr's matcher kept a memo for the life of the process: two thread lists and a
+# last-generation table, about 1.4 MB, set up by the first match. On the heap (through 6.7.18)
+# alloc_reset() issued its memory again while the matcher still wrote there: a search after a reset
+# and a 4 MiB block planted with 0x55 changed 736 of the planted bytes, its answer still right.
+# 6.7.19 moved it to private mappings. 6.7.22 has no memo at all: the matcher's buffers are part of
+# the compiled program, which is the caller's heap, so a match takes no memory and a reset ends
+# both together.
+# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
-#   R0  with ALLOC_MAX below a thread list's size (688,136 B), the first match is refused
-#       (regex_search -1, regex_match 0: the mapping keeps the heap's bound), and with the bound
-#       back the next search sets the memo up
+#   R0  with ALLOC_MAX below a program's size a compile is refused, and a match and a search of a
+#       program compiled before still answer: they take nothing     (6.7.21: -1 and 0, refused)
 #   R1  a search before any reset: the offset
-#   R2  alloc_reset(), PLANT bytes of 0x55 allocated where the heap restarts (over wherever an
-#       alloc()'d memo sat), a fresh compile: the search's offset, a non-match is -1, regex_match
-#       agrees, and no planted word changed       (was: 92 of the 8-byte words changed, x86_64)
+#   R2  alloc_reset(), PLANT bytes of 0x55 allocated where the heap restarts, a fresh compile: the
+#       search's offset, a non-match is -1, regex_match agrees, and no planted word changed
+#       (6.7.18: 92 of the 8-byte words changed, x86_64)
 #   R3  a second reset and plant: the same
-# PLANT is 4 MiB; 2 MiB on cx, whose guest memory is 8 MiB (the memo sits in its first 1.5 MB);
-# 1.75 MiB on agnos, whose reset reissues only the first 2 MB chunk (a larger plant maps a fresh
-# chunk and never covers the memo).
-# CHANGELOG [6.7.19]
+# PLANT is 4 MiB; 2 MiB on cx, whose guest memory is 8 MiB; 1.75 MiB on agnos, whose reset
+# reissues only the first 2 MB chunk.
+# CHANGELOG [6.7.22]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -60,13 +56,14 @@ alloc_init();
 var re = regex_compile("a+b");
 assert(re != 0, "R0: the NFA compiles");
 
-test_group("R0: the memo keeps the heap's single-allocation bound");
+test_group("R0: a match takes no memory");
 var keep = ALLOC_MAX;
-ALLOC_MAX = 600000;
-assert_eq(regex_search(re, "xxaaab"), 0 - 1, "R0: a thread list over ALLOC_MAX is refused: no match");
-assert_eq(regex_match(re, "aab"), 0, "R0: regex_match refused too");
+ALLOC_MAX = 64;
+assert_eq(regex_compile("a+b"), 0, "R0: a program over ALLOC_MAX is refused");
+assert_eq(regex_search(re, "xxaaab"), 2, "R0: a search takes nothing: its answer");
+assert_eq(regex_match(re, "aab"), 1, "R0: a match takes nothing: its answer");
 ALLOC_MAX = keep;
-assert_eq(regex_search(re, "xxaaab"), 2, "R0: with the bound back the next search sets it up");
+assert(regex_compile("a+b") != 0, "R0: with the bound back a compile is served");
 
 test_group("R1: before any reset");
 assert_eq(regex_search(re, "xxaaab"), 2, "R1: the offset");

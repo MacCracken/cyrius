@@ -1015,20 +1015,19 @@ else
     echo "  FAIL: src/main.cyr did not build for agnos"; grep -E '^error' "$T/mag.err" | head -3; fails=$((fails + 1))
 fi
 
-# ── axis 15 — lib/regex.cyr's matcher memo outlives alloc_reset() on agnos (6.7.19) ─────────────
-# The memo (two thread lists and a generation table, taken once per process) came from alloc(), so
-# a reset reissued it and every later search wrote its thread lists into the program's memory.
-# agnos has no private mapping (cyr_mmap refuses there), so the memo stays heap and is taken again
-# after a reset: lib/alloc_agnos.cyr's `_agnos_heap_resets`, which nothing else runs on agnos. R1:
+# ── axis 15 — a regex search after alloc_reset() writes only its own program on agnos (6.7.19) ──
+# The matcher's memo came from alloc(), so a reset reissued it and every later search wrote its
+# thread lists into the program's memory. 6.7.19 took it again after a reset
+# (lib/alloc_agnos.cyr's `_agnos_heap_resets`); since 6.7.22 there is no memo: the buffers are in
+# the compiled program, and a match takes no memory. R1:
 # the agnos build of tests/tcyr/crossos/regex_survives_alloc_reset.tcyr, run whole under the cli
 # mode (its mmap#27 done for real), passes every row and exits 0. Mutants measured: lib/regex.cyr at
-# 9bbe2b32f; the reset check alone removed; alloc_reset's count not bumped -> each 14 passed,
-# 2 failed (R2 / R3: planted words changed), exit 2 (R1 FAIL).
-echo "axis 15 — lib/regex.cyr's matcher memo outlives alloc_reset() on agnos (6.7.19):"
+# 9bbe2b32f -> 14 passed, 2 failed (R2 / R3: planted words changed), exit 2 (R1 FAIL).
+echo "axis 15 — a regex search after alloc_reset() writes only its own program on agnos (6.7.19, 6.7.22):"
 rsrc=tests/tcyr/crossos/regex_survives_alloc_reset.tcyr
 rn=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$rsrc")
-if [ "$rn" -lt 16 ]; then
-    echo "  FAIL: only $rn assertions in $rsrc (floor 16)"; fails=$((fails + 1))
+if [ "$rn" -lt 17 ]; then
+    echo "  FAIL: only $rn assertions in $rsrc (floor 17)"; fails=$((fails + 1))
 elif CYRIUS_TARGET_AGNOS=1 "$CC" < "$rsrc" > "$T/rsr" 2> "$T/rsr.err"; then
     chmod +x "$T/rsr"
     env -i "$T/sct" "$T/rsr" cli > "$T/rsr.log" 3> "$T/rsr.out" 2>&1

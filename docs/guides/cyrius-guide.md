@@ -10285,11 +10285,9 @@ each live thread's own memory (6.7.19): a `thread_create` worker's slot block, i
 Linux, its control block on macOS and the arm64-macOS thread registry. On the heap, a reset with
 workers running handed them to the program: a worker's slots read the program's bytes, its exit
 wrote into the program's memory, and a join after the reset could unmap a range the program's
-bytes named. A handle taken before a reset can be joined after it. So does the matcher state
-`lib/regex.cyr` keeps for the process (6.7.19): it was heap, so every search after a reset wrote
-its thread lists into the program's next allocation. It is three private mappings now; on cx and
-agnos it stays heap and is taken again after a reset. A compiled NFA is the caller's heap and
-dies with the reset like any other allocation.
+bytes named. A handle taken before a reset can be joined after it. A program `regex_compile`
+returned is the caller's heap and dies with the reset like any other allocation, with the
+buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22).
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
