@@ -393,6 +393,9 @@ enum ChanOp {
     # (The kernel's own enum comment at syscall.cyr:4588 still says "-> 0"; the ARM at :7898
     # does `return tfd` and the design note at :4615 says the fd. Code wins — reported back.)
     CH_ENDOW  = 0x05;   # (fd) → the fd index the CHILD will hold, or negative CH_E_*
+    # 6.7.22 (agnos 1.57.17): a terminal channel's window size — see sys_chan_winsz_set / sys_chan_winsz.
+    CH_WINSZ_SET = 0x06;   # (fd, (xpix<<48)|(ypix<<32)|(cols<<16)|rows) → 0 / negative CH_E_*
+    CH_WINSZ_GET = 0x07;   # (fd, 0) → (cols<<16)|rows · (fd, 1) → (xpix<<16)|ypix · -1 no size / no terminal
 }
 
 # ⚠ WOULDBLOCK and PEERGONE are per-RECORD RESULTS, not failures — a poll batch that
@@ -409,8 +412,9 @@ enum ChanErr {
 }
 
 # ⚠ `CH_OP_SUPPORTED` is 0x3F on a 1.56.40 kernel (bits 0-5, ENDOW included) — it was 0x1F
-# when 6.5.8 minted this band. A client that negotiates on the mask sees bit 5; the peer
-# having no name for it was the gap this release closes.
+# when 6.5.8 minted this band, and is 0xFF from agnos 1.57.17 (bits 6 and 7, the WINSZ pair). A
+# client that negotiates on the mask sees bit 5; the peer having no name for it was the gap 6.5.9
+# closed.
 # ⛔ NEGOTIATE ON THE CAPS MASK, DO NOT ASSUME. One bit per IMPLEMENTED op; a merely
 # reserved op reads 0. Advertising an op the kernel cannot run is exactly how a client
 # "works" against a kernel that cannot serve it, so a client that skips CAPS and calls
@@ -482,6 +486,33 @@ fn sys_chan_endow_stdio(fd): i64 {
 fn sys_chan_endow_disarm(): i64 {
     return syscall(SYS_CHAN_OP, CH_ENDOW, 0 - 1, 0, 0);
 }
+
+# ── A terminal channel's window size (agnos 1.57.17; sys_chan_caps bits 6 and 7 say it is there) ──
+# The size belongs to the TERMINAL end — the endpoint sys_chan_endow_stdio made a child's 0/1/2 — and
+# dies with it. Every argument is passed: CH_WINSZ_GET's selector is a3, where anything but 0 or 1 is
+# refused, so a short raw call with a stale rdx can fail. CHANGELOG [6.7.22]
+
+# Size the terminal at the other end of `fd`, the end the caller kept: `cols` x `rows` cells (1..65535
+# each) and `xpix` x `ypix` pixels (0 = unknown). Set before sys_chan_endow_stdio + spawn, the size is
+# there when the child is born. Returns 0 or a negative CH_E_*: -5 fd is no such end, -6 a bad size,
+# -9 the terminal end is closed. A size that differs from the stored one, pixels included, raises
+# SIGWINCH to the terminal's holders that watch it; the same size again is silent.
+# ⛔ A field outside 0..65535 is refused here (-CH_E_ARG, the op's own answer to a size it cannot
+# take): the four share one word, and a larger value would run into its neighbour — cols 65536 as
+# one ypix more and 0 cols. The kernel itself refuses cols or rows 0.
+fn sys_chan_winsz_set(fd, cols, rows, xpix, ypix): i64 {
+    if (cols < 0 || cols > 0xFFFF || rows < 0 || rows > 0xFFFF) { return 0 - CH_E_ARG; }
+    if (xpix < 0 || xpix > 0xFFFF || ypix < 0 || ypix > 0xFFFF) { return 0 - CH_E_ARG; }
+    return syscall(SYS_CHAN_OP, CH_WINSZ_SET, fd, (xpix << 48) | (ypix << 32) | (cols << 16) | rows, 0);
+}
+
+# The grid of the terminal `fd` is: (cols << 16) | rows, winsize#60's packing — or -1 when `fd` is no
+# terminal channel end the caller may use, or was never sized. That -1 is also the answer to "is this
+# FDK_CHAN fd a terminal?": sys_fd_kind answers 5 for a display channel too. Re-read it on SIGWINCH.
+fn sys_chan_winsz(fd): i64 { return syscall(SYS_CHAN_OP, CH_WINSZ_GET, fd, 0, 0); }
+
+# Its size in pixels: (xpix << 16) | ypix, 0 when the emulator gave none, or -1 as sys_chan_winsz.
+fn sys_chan_winsz_px(fd): i64 { return syscall(SYS_CHAN_OP, CH_WINSZ_GET, fd, 1, 0); }
 
 # ── GPU recovery arms (agnos 3D arc RUNG 5) ────────────────────
 # Exported so consumers stop hand-rolling the arm numbers, per the same rule that

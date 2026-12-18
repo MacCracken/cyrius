@@ -10234,14 +10234,15 @@ anywhere else is not run on the other hosts).
 
 **The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
 wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
-`sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), and `sys_power_source` (#114) (6.7.22).
-No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
-`CYRIUS_TARGET_AGNOS` and skip on all four hosts, a pass that covers nothing. They have no crossos
-file. Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12 and 17, which
-run each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it
-hands the kernel and the answer it returns. Their real-kernel legs (`sys_sock_send_dl`'s deadline, a
-real machine's power word) **cannot run: no agnos host**. Those legs are named as not run; they are not
-counted as coverage.
+`sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
+`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97) (6.7.22). No cross-OS host runs
+agnos, so a `tests/tcyr/crossos/` file could only compile them under `CYRIUS_TARGET_AGNOS` and skip on
+all four hosts, a pass that covers nothing. They have no crossos file. Their companion is
+`tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17 and 18, which run each wrapper against
+the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
+answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
+a real machine's power word, a terminal's stored size and its SIGWINCH. Those legs are named as not
+run; they are not counted as coverage.
 
 ## Allocators & Arenas
 

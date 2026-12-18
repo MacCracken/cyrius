@@ -85,6 +85,11 @@
 # (issues/archived/2026-11-08-agnos-sys-power-source-114-peer.md). Mutants measured: the peer's
 # answer not cached -> 2 FAIL (four #114 for two asks); the probe's `>= 0` as `< 0` -> 2 FAIL, as
 # `> 0x1101` -> 1 FAIL; sys_power_source masked to its state byte -> 2 FAIL.
+# 6.7.22: axis 18 chan_op#97's CH_WINSZ_SET / CH_WINSZ_GET wrappers
+# (issues/archived/2026-11-04-agnos-chan-winsz-ops-peer.md). Mutants measured: the two
+# range checks removed -> 1 FAIL (eight #97, each a size run into its neighbour); cols and rows
+# swapped in the word -> 2 FAIL; sys_chan_winsz as the 3-argument raw call -> 1 FAIL (selector 3);
+# sys_chan_winsz_px asking for the grid -> 1 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1168,6 +1173,50 @@ check "the six PSRC_F_* bits are 0x100 - 0x2000; TABLES | INFERRED | MAINS is 0x
 run "$T/a17.cyr" plain
 check "a kernel before 1.57.18: sys_power_source() is -1, and the probe says no, also asked once" "-1 0 1" \
     "$(mark 201) $(mark 204) $(between 203 114)"
+
+# ── axis 18 — a terminal channel's window size, #97's WINSZ ops (agnos 1.57.17; 6.7.22) ─────────
+# Each call runs straight after a 7-argument call, which leaves rdx = 3 and r10 = 5: the selector (a3)
+# and a4 must be the wrapper's own. A field that does not fit its 16 bits is refused before the kernel. The stored size, the SIGWINCH and the
+# -1 for an end that is no terminal only a live agnos kernel can show: not run (no agnos host).
+echo "axis 18 — sys_chan_winsz_set packs (xpix, ypix, cols, rows); sys_chan_winsz / _px select with a3 (6.7.22):"
+cat > "$T/a18.cyr" <<'EOF'
+fn f7(a, b, c, d, e, f, g): i64 { return a + g; }
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 210, 0);
+sys_chan_winsz_set(3, 80, 24, 0, 0);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 211, 0);
+sys_chan_winsz_set(3, 80, 24, 640, 480);
+syscall(999, 212, (640 << 48) | (480 << 32) | (80 << 16) | 24);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 213, 0);
+sys_chan_winsz(7);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 214, 0);
+sys_chan_winsz_px(7);
+syscall(999, 215, 0);
+sys_chan_winsz_set(3, 65535, 65535, 65535, 65535);
+syscall(999, 216, 0);
+var bad = 0;
+if (sys_chan_winsz_set(3, 65536, 24, 0, 0) != 0 - 6) { bad = bad + 1; }
+if (sys_chan_winsz_set(3, 80, 65536, 0, 0) != 0 - 6) { bad = bad + 10; }
+if (sys_chan_winsz_set(3, 80, 24, 65536, 0) != 0 - 6) { bad = bad + 100; }
+if (sys_chan_winsz_set(3, 80, 24, 0, 65536) != 0 - 6) { bad = bad + 1000; }
+if (sys_chan_winsz_set(3, 0 - 1, 24, 0, 0) != 0 - 6) { bad = bad + 10000; }
+if (sys_chan_winsz_set(3, 80, 0 - 1, 0, 0) != 0 - 6) { bad = bad + 100000; }
+if (sys_chan_winsz_set(3, 80, 24, 0 - 1, 0) != 0 - 6) { bad = bad + 1000000; }
+if (sys_chan_winsz_set(3, 80, 24, 0, 0 - 1) != 0 - 6) { bad = bad + 10000000; }
+syscall(999, 217, bad);
+sys_exit(0);
+EOF
+run "$T/a18.cyr" plain
+check "sys_chan_winsz_set(3, 80, 24, 0, 0) is #97(6, 3, 5242904, 0)" "6 3 5242904 0" "$(after 210 97)"
+check "with pixels the word is (xpix << 48) | (ypix << 32) | (cols << 16) | rows" "6 3 $(mark 212) 0" "$(after 211 97)"
+check "  which is 180146046684364824 for 640x480 and 80x24" "180146046684364824" "$(mark 212)"
+check "sys_chan_winsz(7) is #97(7, 7, 0, 0): the grid" "7 7 0 0" "$(after 213 97)"
+check "sys_chan_winsz_px(7) is #97(7, 7, 1, 0): the pixels" "7 7 1 0" "$(after 214 97)"
+check "the largest size, 65535 in all four fields, reaches the kernel whole" "6 3 -1 0" "$(after 215 97)"
+check "any of the four fields at 65536 or -1 answers -6 (-CH_E_ARG), with no #97" "0 0" "$(mark 217) $(between 216 97)"
 
 echo ""
 if [ "$fails" = "0" ]; then

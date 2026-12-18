@@ -322,6 +322,10 @@ check "sys_chan_endow documents the fd return, not 0" 1 \
     "$(grep -c 'The return is an FD, not a' lib/syscalls_x86_64_agnos.cyr || true)"
 check "the enum row says fd, not 0" 1 \
     "$(grep -c 'CH_ENDOW  = 0x05;   # (fd) → the fd index the CHILD will hold' lib/syscalls_x86_64_agnos.cyr || true)"
+# 6.7.22: the window-size pair (agnos 1.57.17). A typo in either op number is another op of the
+# same call, so the values are pinned here and the registers in agnos_peer_fake_kernel.sh axis 18.
+check "CH_WINSZ_SET = 0x06 and CH_WINSZ_GET = 0x07 minted" 2 \
+    "$(grep -cE '^    CH_WINSZ_(SET = 0x06|GET = 0x07);' lib/syscalls_x86_64_agnos.cyr || true)"
 # #43 has accepted an env blob in a3/a4 since agnos 1.44.19; the 2-arg wrapper reached two of
 # four. ⛔ The kernel treats a garbage a3/a4 as fallback-to-default-env, NEVER an error, so a
 # mis-shaped call degrades silently — which is the argument for a named wrapper.

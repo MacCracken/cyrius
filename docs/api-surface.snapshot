@@ -5667,6 +5667,9 @@ syscalls_x86_64_agnos::sys_chan_endow_stdio/1
 syscalls_x86_64_agnos::sys_chan_mint/1
 syscalls_x86_64_agnos::sys_chan_recv/3
 syscalls_x86_64_agnos::sys_chan_send/3
+syscalls_x86_64_agnos::sys_chan_winsz/1
+syscalls_x86_64_agnos::sys_chan_winsz_px/1
+syscalls_x86_64_agnos::sys_chan_winsz_set/5
 syscalls_x86_64_agnos::sys_chdir/1
 syscalls_x86_64_agnos::sys_chmod/2
 syscalls_x86_64_agnos::sys_chroot/1
