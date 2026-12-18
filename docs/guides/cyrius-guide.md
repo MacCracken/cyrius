@@ -11726,14 +11726,14 @@ silently whatever the two pin knobs said. It runs whole under the fake kernel of
 
 ### AGNOS Syscall ABI
 
-agnos defines an append-only syscall surface: **#0–#104, #106–#111 and #114**
+agnos defines an append-only syscall surface: **#0–#104 and #106–#114**
 (`lib/syscalls_x86_64_agnos.cyr`; #105 was withdrawn and is never re-added). Beyond the
 GPU-compute band #82–#91 it carries `gpu_shader_op` (#92), `gpu_modeset_op` (#93),
 `gpu_recover_op` (#94), `uptime_us` (#95), **`fork` (#96, minted at v6.5.37 / agnos 1.56.55 —
 its arm is in the ring-3 entry stub)**, the local-IPC **channel band** `chan_op` (#97, v6.5.8),
 and on up to `sched_yield_to` (#108, agnos 1.57.9), then `sock_send_dl` (#109), `console_mode` (#110) and
-`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11), and `power_source` (#114) (agnos 1.57.18; peer
-since v6.7.22). ⚠ A number
+`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11), and `chdir` (#112), `getcwd` (#113) and
+`power_source` (#114) (agnos 1.57.18; peers since v6.7.22). ⚠ A number
 is minted only once its kernel arm exists — on agnos an unknown number falls *through* the
 dispatch chain and the caller reads the fall-through value as data, so a
 minted-but-unimplemented constant is strictly worse than an absent one. The register
@@ -11741,7 +11741,7 @@ convention is x86_64 SysV (rax=number, rdi/rsi/rdx/r10=args 1–4, rax returns
 result ≥0 on success, -1 on error). Key differences from Linux:
 
 ```
-# agnos syscall numbers — append-only, #0–#104 + #106–#111 + #114 (lib/syscalls_x86_64_agnos.cyr)
+# agnos syscall numbers — append-only, #0–#104 + #106–#114 (lib/syscalls_x86_64_agnos.cyr)
 SYS_EXIT = 0       (not Linux 60)
 SYS_WRITE = 1
 SYS_READ = 5
@@ -11755,6 +11755,12 @@ SYS_FORK = 96      (fork: the child's pid / 0 in the child / -1; NO execve — s
 
 **Explicit lengths, no NUL assumption**: every path argument carries its length.
 `sys_open(name, namelen, flags)` — length is required, not derived from NUL.
+
+**The working directory** (agnos 1.57.18; peers since v6.7.22): `sys_chdir(path)` takes the
+NUL-terminated path every target's does (the wrapper counts its length), answering 0, the kernel's -1
+for a name that is no directory, or -14 for a NULL path. `sys_getcwd(buf, size)` answers the path's
+length **without** its NUL, where Linux's getcwd(2) counts it, or -1 when it does not fit. On a kernel
+before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_fchdir` still does.
 
 **agnos-native open flags** (`AO_*`, NOT Linux `O_*`):
 ```
@@ -11790,7 +11796,7 @@ lib/process.cyr           → lib/process_agnos.cyr
 lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
 ```
 
-**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#111 + #114),
+**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#114),
 with wrappers (`sys_write`, `sys_read`, `sys_open`, `sys_spawn`, `sys_waitpid`,
 `sys_mmap`, `sys_stat`, the socket/UDP/ICMP networking band, framebuffer/blit/keyboard,
 the GPU-compute band `sys_gpu_dispatch`..`sys_gpu_blit_bb` (#82–#91), the
@@ -12054,7 +12060,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 ### Capabilities and Limitations
 
 **Works on agnos**:
-- Syscall wrappers (all of #0–#104, #106–#111 and #114; #105 was withdrawn)
+- Syscall wrappers (all of #0–#104 and #106–#114; #105 was withdrawn)
 - Heap allocation (bump, 2 MB chunks)
 - File I/O (read, write, open, close, stat, getdents/readdir)
 - Process spawn, wait and capture from disk (`sys_spawn_argv` / #43, WAIT_BLOCK, #62 redirects),
@@ -12113,7 +12119,7 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#111 + #114 (#109–#111 since agnos 1.57.13, #114 since 1.57.18; #105 withdrawn)**. The
+The agnos syscall surface is **append-only, currently #0–#104 + #106–#114 (#109–#111 since agnos 1.57.13, #112–#114 since 1.57.18; #105 withdrawn)**. The
 re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
 as canonical: any number / signature / struct-layout change there must land in this guide and
 `lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`

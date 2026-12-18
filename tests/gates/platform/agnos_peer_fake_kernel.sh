@@ -90,6 +90,11 @@
 # range checks removed -> 1 FAIL (eight #97, each a size run into its neighbour); cols and rows
 # swapped in the word -> 2 FAIL; sys_chan_winsz as the 3-argument raw call -> 1 FAIL (selector 3);
 # sys_chan_winsz_px asking for the grid -> 1 FAIL.
+# 6.7.22: axis 19 chdir#112 / getcwd#113
+# (issues/archived/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md). Mutants measured: the
+# -38 stub back -> 3 FAIL; the raw 1-argument call -> 3 FAIL (length = the path's address); no kernel
+# probe -> 2 FAIL (an old kernel's -1 for -38); the length counting the NUL -> 3 FAIL; the NULL guard
+# gone -> 1 FAIL (a fault), and N13 of agnos_null_path_efault.sh.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1217,6 +1222,56 @@ check "sys_chan_winsz(7) is #97(7, 7, 0, 0): the grid" "7 7 0 0" "$(after 213 97
 check "sys_chan_winsz_px(7) is #97(7, 7, 1, 0): the pixels" "7 7 1 0" "$(after 214 97)"
 check "the largest size, 65535 in all four fields, reaches the kernel whole" "6 3 -1 0" "$(after 215 97)"
 check "any of the four fields at 65536 or -1 answers -6 (-CH_E_ARG), with no #97" "0 0" "$(mark 217) $(between 216 97)"
+
+# ── axis 19 — chdir#112 and getcwd#113 (agnos 1.57.18; 6.7.22) ───────────────────────────────────
+# D1 is the filed repro: its body as filed, with the one line it needs and the stdlib does not have
+# (`exit`). Its exit 0 here is the fake kernel's answers; on the live kernel it is not run (no agnos
+# host), nor is what the working directory does to a later relative path.
+echo "axis 19 — sys_chdir passes the path and its length, sys_getcwd (buf, size); -38 on a kernel without them (6.7.22):"
+cat > "$T/a19.cyr" <<'EOF'
+fn f7(a, b, c, d, e, f, g): i64 { return a + g; }
+var b[512];
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 220, "/etc");
+syscall(999, 221, sys_chdir("/etc"));
+syscall(999, 222, &b);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 223, sys_getcwd(&b, 4096));
+syscall(999, 224, load64(&b));
+syscall(999, 225, sys_getcwd(&b, 4));
+syscall(999, 226, sys_chdir(""));
+syscall(999, 227, SYS_CHDIR * 1000 + SYS_GETCWD);
+syscall(999, 228, sys_chdir(0));
+syscall(999, 229, sys_fchdir(3));
+sys_exit(0);
+EOF
+run "$T/a19.cyr" k1718
+check "sys_chdir(\"/etc\") is #112(path, 4, 0, 0) after a 7-argument call, and answers 0" "$(mark 220) 4 0 0 / 0" "$(after 220 112) / $(mark 221)"
+check "sys_getcwd(b, 4096) is #113(b, 4096, 0, 0): 4, and \"/etc\" with its NUL in b" "$(mark 222) 4096 0 0 / 4 1668572463" \
+    "$(after 222 113) / $(mark 223) $(mark 224)"
+check "a size below the length and its NUL is the kernel's -1" "-1" "$(mark 225)"
+check "an empty path goes to the kernel with length 0, whose -1 comes back" "0 -1" "$(after 225 112 | awk '{ print $2 }') $(mark 226)"
+check "SYS_CHDIR = 112, SYS_GETCWD = 113" "112113" "$(mark 227)"
+check "sys_chdir(0) is -14 (EFAULT) with no #112; sys_fchdir still declines -38" "-14 0 -38" "$(mark 228) $(between 227 112) $(mark 229)"
+check "the kernel probe is asked once for all of them" "1" "$(awk '$1 == "sc" && $2 == 114 { c++ } END { print c + 0 }' "$T/run.log")"
+run "$T/a19.cyr" plain
+check "a kernel before 1.57.18: both answer -38, with no #112 and no #113" "-38 -38 0" \
+    "$(mark 221) $(mark 223) $(awk '$1 == "sc" && ($2 == 112 || $2 == 113) { c++ } END { print c + 0 }' "$T/run.log")"
+cat > "$T/a19r.cyr" <<'EOF'
+fn exit(code): i64 { return sys_exit(code); }
+var b[512];
+if (sys_chdir("/etc") != 0) { exit(1); }               # 0 on 1.57.18 (-38 today)
+var n = sys_getcwd(&b, 4096);
+if (n != 4) { exit(2); }                                # "/etc", NUL at b[4]
+if (sys_getcwd(&b, 4) != 0 - 1) { exit(3); }            # cap < L + 1: -1, nothing written
+var fd = syscall(7, "hostname", 8, 0, 0);              # open#7, relative: /etc/hostname, not /hostname
+if (sys_chdir("/etc/hostname") != 0 - 1) { exit(4); }   # a file: refused, cwd unchanged
+exit(0);
+EOF
+run "$T/a19r.cyr" k1718
+check "D1 the filed repro exits 0 on a 1.57.18 kernel" "exit 0" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
+run "$T/a19r.cyr" plain
+check "D1   and 1 (its own \"no chdir\") on an older one" "exit 1" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
 
 echo ""
 if [ "$fails" = "0" ]; then

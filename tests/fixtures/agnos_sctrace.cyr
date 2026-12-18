@@ -124,7 +124,9 @@
 # The k* modes (6.7.22) are a kernel by its version:
 #   k1718 — agnos 1.57.18: power_source#114 answers 0x1101 (mains, inferred, the DSDT read);
 #           console_mode#110 keeps its flags — it answers those before the call, then sets
-#           (old & ~clear) | set (CM_FLUSH is never kept), and -1 to an unknown bit.
+#           (old & ~clear) | set (CM_FLUSH is never kept), and -1 to an unknown bit;
+#           chdir#112 answers 0 to "/etc" alone and -1 to any other name; getcwd#113 writes "/etc"
+#           and its NUL and answers 4, or -1 with nothing written when its size is below 5.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
@@ -596,6 +598,20 @@ fn _st_is_k(mode): i64 {
 
 var _k_cm = 0;               # console_mode#110's flags
 
+# 1 iff the `n` bytes of the child's memory at `addr` are the NUL-terminated `want`.
+fn _st_name_is(pid, addr, n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    var w[8];
+    var i = 0;
+    while (i < n) {
+        store64(&w, 0);
+        syscall(101, 2, pid, addr + i, &w);  # PTRACE_PEEKDATA (raw: the word lands at &w)
+        if (load8(&w) != load8(want + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
 fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     var a1 = load64(regs + 112);
     var a2 = load64(regs + 104);
@@ -606,6 +622,19 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
         var old = _k_cm;
         _k_cm = ((old & (7 - a2)) | a1) & 5;
         return old;
+    }
+    if (nr == 112) {
+        if (_st_name_is(pid, a1, a2, "/etc") == 1) { return 0; }
+        return 0 - 1;
+    }
+    if (nr == 113) {
+        if (a2 < 5) { return 0 - 1; }
+        _st_poke_bytes(pid, a1, 47, 1);      # "/etc" and its NUL
+        _st_poke_bytes(pid, a1 + 1, 101, 1);
+        _st_poke_bytes(pid, a1 + 2, 116, 1);
+        _st_poke_bytes(pid, a1 + 3, 99, 1);
+        _st_poke_bytes(pid, a1 + 4, 0, 1);
+        return 4;
     }
     return _st_answer(mode, nr, k, a1, a3);
 }

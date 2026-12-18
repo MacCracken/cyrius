@@ -755,6 +755,22 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+#### agnos — the 1.57.17 / 1.57.18 peers (lane agnos)
+
+Nothing here changes a program for another target. No decision: each is what the source already says.
+
+**AG-1 — agnos: `sys_chdir` changes the directory on an agnos 1.57.18+ kernel**
+- It answered -38 on every kernel. On 1.57.18 and later it is `chdir`#112: 0, or -1 for a name that is no directory,
+  and -14 for a NULL path. On an older kernel it is still -38, with no kernel call but the one `#114` probe.
+- Every later relative path the program hands a syscall then resolves from that directory. A program that read -38 as
+  "agnos has no working directory" and kept its own from `$PWD` goes on working; one that calls `sys_chdir` and ignores
+  the answer now moves.
+- `sys_getcwd(buf, size)` is new there, and its length leaves the NUL out: 4 for "/etc", where Linux's getcwd(2) says 5.
+- `SYS_CHDIR` and `SYS_GETCWD` are now names on agnos. A raw `syscall(SYS_CHDIR, path)` used to stop the agnos build; it
+  compiles now and passes a stale length. Call `sys_chdir`.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

@@ -99,6 +99,9 @@ enum SysNrAgnos {
     SYS_FD_KIND = 111;             # fd_kind(fd) → FdKind (≥ 1) / -1 (agnos 1.57.13): fstat's S_IFMT and
     #   isatty(3) in one register — see sys_fd_kind, which answers a tagged socket fd itself.
     #   CHANGELOG [6.7.11]
+    SYS_CHDIR = 112;               # chdir(path, pathlen) → 0 / -1: the caller's working directory (agnos 1.57.18)
+    SYS_GETCWD = 113;              # getcwd(buf, size) → length, the NUL NOT counted / -1 (agnos 1.57.18).
+    #   Linux's numbers are 80 / 79, over a NUL-terminated path: see sys_chdir. CHANGELOG [6.7.22]
     SYS_POWER_SOURCE = 114;        # power_source() → answer word (≥ 0) / -1 (a kernel before agnos 1.57.18);
     #   no arguments — see PowerSrc and sys_power_source. CHANGELOG [6.7.22]
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
@@ -815,19 +818,36 @@ fn sys_exit(code): i64 { return syscall(SYS_EXIT, code); }
 # CHANGELOG [6.5.6]
 fn sys_exit_group(code): i64 { return syscall(SYS_EXIT, code); }
 
-# Change the working directory — NOT IMPLEMENTED on agnos.
-#
-# This peer names no chdir number, so this returns -ENOSYS (-38) rather than
-# mis-dispatching to whatever occupies the Linux number. (agnos 1.57.18 gives
-# ring-3 a working directory with chdir #112 / getcwd #113; minting them here
-# waits on that tag: issues/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md.)
-# An EXPLICIT stub is the point: without it a consumer calling sys_chdir gets
-# a link error on agnos only, which surfaces as "the stdlib does not build for
-# agnos" rather than "this call is unavailable here". CHANGELOG [6.5.7]
-fn sys_chdir(path): i64 { return 0 - 38; }
+# Change the working directory to the directory `path` names (a NUL-terminated string, as on every
+# target; agnos takes its length, which this counts). Returns 0, or -1 with the directory unchanged:
+# a missing path, a name that is no directory, an empty path, a result over 4095 bytes. Every
+# relative path a syscall takes resolves from it, and a child inherits it. The kernel keeps the path
+# CLEANED lexically, as a shell's logical `cd` does: `..` drops the component before it, and a final
+# link to a directory keeps the link's name.
+# A NULL path is -14 (-EFAULT), as Linux answers it, and a kernel before agnos 1.57.18, which has no
+# working directory, is -38 (-ENOSYS), this wrapper's only answer through 6.7.21.
+# ⚠ Never a raw `syscall(SYS_CHDIR, path)`: on agnos it hands the kernel a stale length.
+# CHANGELOG [6.5.7] [6.7.22]
+fn sys_chdir(path): i64 {
+    if (path == 0) { return 0 - 14; }
+    if (_agnos_has_1718() == 0) { return 0 - 38; }
+    var n = 0;
+    while (load8(path + n) != 0) { n = n + 1; }
+    return syscall(SYS_CHDIR, path, n, 0, 0);
+}
 
-# fchdir — agnos mints no fd-based fchdir number (its cwd calls are chdir #112 / getcwd #113 from
-# agnos 1.57.18, by path), so this declines with -ENOSYS (-38): an explicit stub so portable source
+# Write the working directory and a NUL into `buf` (`size` bytes; 4096 always holds it). Returns the
+# path's length, or -1 with nothing written when it does not fit or `buf` is no address of the
+# caller's. A kernel before agnos 1.57.18 is -38. ⚠ The length does NOT count the NUL, where Linux's
+# getcwd(2) counts it: "/etc" is 4 here and 5 there. Read the string at its NUL, or test `> 0`.
+# CHANGELOG [6.7.22]
+fn sys_getcwd(buf, size): i64 {
+    if (_agnos_has_1718() == 0) { return 0 - 38; }
+    return syscall(SYS_GETCWD, buf, size, 0, 0);
+}
+
+# fchdir — agnos mints no fd-based fchdir number (its cwd calls are sys_chdir / sys_getcwd above, by
+# path), so this declines with -ENOSYS (-38): an explicit stub so portable source
 # naming it compiles for agnos. CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
