@@ -25,6 +25,8 @@ include "lib/assert.cyr"
 
 fn main(): i64 {
     var huge = 1 << 62;
+    var top = 0x7FFFFFFFFFFFFFF0;
+    assert_eq(fl_alloc(top), 0, "fl_alloc(2^63 - 16): refused, the header's 16 bytes do not wrap it");
     assert_eq(fl_alloc(huge), 0, "fl_alloc(1<<62): refused mapping returns 0");
     assert_eq(fl_calloc(huge), 0, "fl_calloc(1<<62): refused mapping returns 0");
     # One byte past the 4096 class is the large path — the route sigil's fl_alloc(4097)
@@ -47,6 +49,11 @@ fn main(): i64 {
     fl_poison_enable();
     assert_eq(fl_alloc(huge), 0, "poison mode: a refused mapping is still 0, not a fault");
     assert_eq(fl_alloc(0), 0, "poison mode: size 0 is still refused");
+    # 6.7.22: a request within the poison overhead of 2^63 wrapped negative when the overhead was
+    # added, read as class 0, and its trailing redzone was written 2^63 bytes past a 16-byte block.
+    assert_eq(fl_alloc(top), 0, "poison mode: a request the overhead carries past 2^63 is refused");
+    assert_eq(fl_calloc(top), 0, "...and so is fl_calloc's");
+    assert_eq(fl_class_free_count(top), 0 - 1, "...and it has no class list");
     fl_poison_disable();
     var rc = assert_summary();
     return rc;

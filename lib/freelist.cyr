@@ -697,7 +697,10 @@ fn fl_alloc(size): i64 {
     # links, the meta word and both redzones. The class table has zero slack, so without this
     # bump a request that exactly fills its class has nowhere to put a guard band. Fuzz-only.
     var csize = size;
-    if (_fl_poison == 1) { csize = size + _FL_POVH; }
+    if (_fl_poison == 1) {
+        csize = size + _FL_POVH;
+        if (csize < 0) { return 0; }       # past 2^63: it read as class 0. CHANGELOG [6.7.22]
+    }
     var cls = _fl_class(csize);
     if (cls < 0) {
         # Large allocation: a kept mapping of its length, else a fresh one. Only the cache's
@@ -888,6 +891,7 @@ fn fl_class_free_count(size): i64 {
     if (size <= 0) { return 0 - 1; }
     var csize = size;
     if (_fl_poison == 1) { csize = size + _FL_POVH; }
+    if (csize < 0) { return 0 - 1; }       # the overhead carried it past 2^63: no class
     var cls = _fl_class(csize);
     if (cls < 0) { return 0 - 1; }
     if (_threads_active != 0) { _fl_lock_acquire(); }
