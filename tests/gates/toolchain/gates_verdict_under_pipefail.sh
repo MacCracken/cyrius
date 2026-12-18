@@ -184,6 +184,7 @@
 #           between the gate's `kill -0` and the ps; ps then exits 1, and under pipefail the
 #           assignment ends the gate with no verdict. `|| true` / `|| :` (or `{ ps … || true; } |`)
 #           is safe. Fixtures: 2 failing, 3 safe (a whole-table `ps -eo` is not this shape).
+# Mutation (6.7.22): _why printing the last lines only -> axis 1 RED (the fixture's far row is lost).
 # Mutation (6.7.15): any gate's fix reverted (axis 2's `|| true` dropped, the census's
 # `for-each-ref` back to `git tag … | head -1`, axis 5's `prc=0; ( … ) || prc=$?` back to
 # `( … ); prc=$?`) -> RED here naming the gate, its rc and its last lines; 6.7.16: the
@@ -350,6 +351,15 @@ _verdict() {
     esac
 }
 
+# _why <out>: what a gate that did not pass said — its FAIL rows wherever they are (the first 8, with their
+# line numbers), then its last lines. ⛔ The last lines alone lost the row: agnos_peer_fake_kernel.sh went
+# red once in this pool and green in every rerun, and the log held only its closing count. CHANGELOG [6.7.22]
+_why() {
+    grep -n '^[[:space:]]*FAIL' "$1" > "$D/why.rows" || true
+    sed -n '1,8s/^/        /p' "$D/why.rows"
+    tail -6 "$1" | sed 's/^/        /' || true
+}
+
 # ── axis 1: the checker tells a stop from a verdict ─────────────────────────────────────
 printf '#!/bin/sh\nn=$(grep -c zzz /dev/null)\necho "PASS: fx_grep $n"\n' > "$D/fx_grep.sh"
 printf '#!/bin/sh\nt=$(yes | head -1)\necho "PASS: fx_pipe $t"\n' > "$D/fx_pipe.sh"
@@ -360,7 +370,11 @@ for fx in fx_grep:STOPPED fx_pipe:STOPPED fx_ok:PASS; do
     got=$(_verdict "$frc" "$D/$f.out")
     [ "$got" = "$want" ] || _fail "axis 1: fixture $f read as $got (rc $frc), want $want — the checker cannot see a stop"
 done
-[ "$FAILS" = 0 ] && echo "  ok: axis 1: a zero-count grep -c and a SIGPIPE'd pipe read as STOPPED, the || true spelling as PASS"
+{ echo "  FAIL: the row that failed"; for i in 1 2 3 4 5 6 7 8; do echo "  ok: row $i"; done; echo "FAIL: fx_far — 1 failed"; } > "$D/fx_far.out"
+_why "$D/fx_far.out" > "$D/fx_far.why"
+grep -q 'FAIL: the row that failed' "$D/fx_far.why" || _fail "axis 1: a FAIL row ten lines above a gate's end is not in the report"
+grep -q 'ok: row 8' "$D/fx_far.why" || _fail "axis 1: a red gate's last lines are not in the report"
+[ "$FAILS" = 0 ] && echo "  ok: axis 1: a zero-count grep -c and a SIGPIPE'd pipe read as STOPPED, the || true spelling as PASS; a red gate's FAIL rows are reported"
 
 # ── axis 2: each listed gate reaches its verdict under bash -eo pipefail ────────────────
 # The gates run side by side in a BOUNDED pool — check.sh's own worker rule (CYRIUS_CHECK_JOBS, else
@@ -412,8 +426,8 @@ for g in $GATES; do
         PASS) echo "  ok: axis 2: $g — PASS under bash -eo pipefail" ;;
         SKIP) echo "  ok: axis 2: $g — SKIP under bash -eo pipefail (said so by name: $(tail -1 "$o"))" ;;
         *)
-            _fail "axis 2: under bash -eo pipefail $g exited $grc with $got (want PASS); its last lines:"
-            tail -6 "$o" | sed 's/^/        /' || true
+            _fail "axis 2: under bash -eo pipefail $g exited $grc with $got (want PASS); its FAIL rows and last lines:"
+            _why "$o"
             [ -s "$o" ] || echo "        (no output at all)"
             ;;
     esac
