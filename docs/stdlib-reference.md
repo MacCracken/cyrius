@@ -69,7 +69,7 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 
 **Arenas** — independent bump pools. Freeing or resetting one arena doesn't
 touch other arenas or the global allocator. The backing chunks come from the
-global bump.
+global bump, and since 6.7.22 a freed arena's chunks go to later arenas.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -82,7 +82,7 @@ global bump.
 | `arena_capacity_total` | `arena_capacity_total(a) → bytes` | v6.5.9 — bytes across **every** chunk (what `arena_used`/`arena_remaining`, which see only the current chunk, cannot show once grown) |
 | `arena_used` | `arena_used(a) → bytes` | Bytes used in the current chunk |
 | `arena_remaining` | `arena_remaining(a) → bytes` | Bytes left in the current chunk |
-| `arena_free` | `arena_free(a) → 0` | Invalidate the handle — zeroes bounds, policy **and** the chunk chain so later `arena_alloc` fails. Backing memory stays in the global bump until `alloc_reset` / exit |
+| `arena_free` | `arena_free(a) → 0` | Invalidate the handle — zeroes bounds, policy **and** the chunk chain so later `arena_alloc` fails. Its chunks go to the next arenas that need one of exactly the same capacity, zeroed (6.7.22; until then they stayed on the heap until `alloc_reset` / exit), so a make / free loop keeps 56 bytes a cycle (96 through `arena_allocator`). ⚠ A pointer into the freed arena may then reach another arena's bytes. An arena holding a chunk an `alloc_push` scope served gives nothing back |
 
 Exhaustion policy constants (v6.5.9). Default is `ARENA_FULL_NULL`, so every
 pre-existing arena behaves exactly as before:
@@ -1157,7 +1157,7 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 |----------|-----------|-------------|
 | `thread_create` | `thread_create(fp, arg) → ptr` | Create and spawn a thread running `fn(arg)`; returns thread struct pointer or 0 on failure |
 | `thread_create_detached` | `thread_create_detached(fp, arg) → 1/0` | v6.5.8 — spawn a thread nobody joins; the child releases its own stack + TLS on exit. **Returns a boolean, not a handle, deliberately** — a handle would invite `thread_join`, whose `munmap_stack` would double-unmap a range the child already released. Fixes the leak that degraded a thread-per-request server to `thread_create` returning 0 after ~65 K spawns (`vm.max_map_count`) |
-| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. On Linux the handle and the thread's TLS block live in that mapping too (6.7.19), so join frees them and the handle is gone after it |
+| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. On Linux the handle and the thread's TLS block live in that mapping too (6.7.19), so join frees them; on macOS the next `thread_create` uses them again (6.7.22). The handle is gone after it on every target |
 | `thread_is_done` | `thread_is_done(t) → 1/0/-1` | v6.5.8 — non-blocking "has it finished?" on a `thread_create` handle (-1 if null). Enables the reaper shape — poll while running, join once it returns 1. ⛔ **Valid only BEFORE `thread_join`**: join consumes the handle (on Windows it `CloseHandle`s it), so a post-join query inspects a closed handle and reports "not done". A detached thread has no handle by design |
 | `gettid` | `gettid() → i64` | Get current thread ID |
 | `mmap_stack` | `mmap_stack(size) → ptr` | Allocate thread stack via mmap (returns base or MAP_FAILED) |
@@ -1167,12 +1167,13 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 | `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 taken, 0 held (see sync.cyr below) |
 | `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by an absolute `clock_now_ns` deadline: 1 taken, 0 the deadline passed first (see sync.cyr below) |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release mutex; wakes one waiter (release barrier) |
-| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap |
+| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap; 0 when refused or `cap` is negative. One `freelist.cyr` block since 6.7.22 (the heap on cx): release it with `chan_free`; `alloc_reset()` and `alloc_pop()` do not |
 | `chan_send` | `chan_send(ch, val) → 0/-1` | Send value to channel (blocks if full where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns -1 if closed) |
 | `chan_recv` | `chan_recv(ch) → val` | Receive from channel (blocks if empty where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns 0 once closed and empty) |
 | `chan_try_send` | `chan_try_send(ch, val) → 0/-1/-2` | Non-blocking send: 0 enqueued, -1 closed, -2 full (nothing enqueued — the caller drops, retries or sheds). Same contract on every target |
 | `chan_try_recv` | `chan_try_recv(ch) → val/0` | Non-blocking receive (returns 0 if empty or closed) |
 | `chan_close` | `chan_close(ch) → 0` | Close channel; wakes every blocked receiver (0) and sender (-1) |
+| `chan_free` | `chan_free(ch) → 0` | 6.7.22 — release a channel **no thread is using** (join its threads first); 0 for a null channel. Queued values are dropped, not freed. On cx it keeps the memory |
 
 Two capabilities, exported by every thread peer, say what a target can do — ask them, never
 test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = the
@@ -1283,22 +1284,22 @@ Cooperative async runtime with epoll event loop. Tasks are function pointers sch
 
 ### freelist.cyr (v6.0.75)
 
-Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr include). Allocations rounded to size classes (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes); each class has a singly-linked free list. Large allocations (>4096) go directly to mmap/munmap. 16-byte header per block (next_free, size_class); returned pointer skips header.
+Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr include). Allocations rounded to size classes (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes); each class has a singly-linked free list. A large allocation (>4096) is a mapping of its own; since 6.7.22 a freed one of up to 256 KB is kept, at most 2 MB of mappings in all, and the next allocation of its size takes it instead of mapping (older kept blocks of other sizes are unmapped to make room). 16-byte header per block (next_free, size_class); returned pointer skips header.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fl_init` | `fl_init() → 0` | Initialize freelist allocator (idempotent) |
-| `fl_alloc` | `fl_alloc(size) → ptr` | Allocate size bytes (rounded to class or mmap'd if >4096) |
-| `fl_free` | `fl_free(ptr) → 0/-errno` | Free pointer returned by fl_alloc (chains onto class free list). A large (>4096) block is munmap'd; a refused munmap is returned as its -errno — the mapping is still there — never a silent 0 (6.6.20) |
-| `fl_calloc` | `fl_calloc(size) → ptr` | Allocate and zero-fill size bytes |
-| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). A block the class list hands back while it is still live (a plain block freed twice) is reported as a double free and skipped — `fl_alloc` takes the next block — and a second `fl_free` of a poisoned block is refused as `poison: double free — fl block <addr> (0 bytes)` (it read as a smashed `[header]`; 6.7.19). With only the run-time switch a detection is counted, not fatal |
+| `fl_alloc` | `fl_alloc(size) → ptr` | Allocate size bytes (rounded to its class, or a mapping if >4096). 0 when size <= 0 or the mapping is refused. The bytes are whatever the block's last owner left — since 6.7.22 past 4096 too, where a block was always a fresh, zeroed mapping; use `fl_calloc` for zeroes |
+| `fl_free` | `fl_free(ptr) → 0/-errno` | Free pointer returned by fl_alloc (chains onto class free list). A large (>4096) block of up to 256 KB is kept for a later `fl_alloc` (6.7.22, above); a larger one, any one in poison mode, and one a full cache drops are munmap'd, and a refused munmap is returned as its -errno — the mapping is still there — never a silent 0 (6.6.20). A second `fl_free` of a large block still kept is refused and reported, `poison: double free — fl block <addr> (<size> bytes)`, in either mode (6.7.22) |
+| `fl_calloc` | `fl_calloc(size) → ptr` | Allocate size bytes that read zero (a fresh mapping already does, and is not written again) |
+| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). A write to a freed block is reported when `fl_alloc` hands it out again, `[after-free]` (6.7.22; until then it was refilled unchecked), so one in a block never handed out again is not seen. A block the class list hands back while it is still live (a plain block freed twice) is reported as a double free and skipped — `fl_alloc` takes the next block — and a second `fl_free` of a poisoned block is refused as `poison: double free — fl block <addr> (0 bytes)` (it read as a smashed `[header]`; 6.7.19). With only the run-time switch a detection is counted, not fatal |
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
 | `fork_safe` | `fork_safe() → pid/0/-errno` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-38 on Windows since 6.7.20, -1 before; the locks released). Without threads it is a plain `sys_fork` |
 | `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
 | `fl_fail_after` | `fl_fail_after(n) → 0` | 6.7.21 — failure injection for tests, with `test_allocator_fail_after`'s semantics: the next `n` `fl_alloc` calls are served, every call after them returns 0 (the class path, the large path and `fl_calloc` alike, a free block waiting on its list included) until `fl_fail_after(-1)`. Each call restarts the count; a size <= 0 is refused before it and is not counted. ⚠ A plain global counter: single-threaded tests only. Off, it costs `fl_alloc` one load and a branch |
 | `fl_allocator` | `fl_allocator() → Allocator` | 6.7.21 — this allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` API or `alloc_push` scope: `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Static storage (every call returns the same one; `alloc_reset()` cannot scrub it); never 0 |
 | `fl_capacity` | `fl_capacity(ptr) → bytes` | 6.7.21 — the bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 |
-| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block is unmapped, never listed); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
+| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block has no class; the large-block cache is not counted); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
 | `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode |
 
 
@@ -2324,7 +2325,8 @@ Table-driven test framework helpers. Include once to pull in lib/assert.cyr + li
 
 The shared poison core behind `cyrius fuzz --poison` (which compiles with `CYRIUS_POISON`) and
 the freelist's `fl_poison_*`: a settable nonzero fill byte (default `0xA5`), a redzone on both
-sides of every poisoned block, freed blocks quarantined as fill and never reused, and one report
+sides of every poisoned block, freed blocks quarantined as fill (a bump or arena block is never
+reused; an `fl_alloc` block is checked against that fill when it is handed out again), and one report
 line per detection — fatal (exit **86**, reserved for poison) under the compile flag, counted
 otherwise. Under `CYRIUS_POISON`, `alloc()` and arenas are poisoned too; without the flag the
 explicit `poison_*` entry points still work. Includes: atomic, syscalls, alloc.

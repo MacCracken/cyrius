@@ -34,7 +34,7 @@ args from the Darwin ABI entry registers, and call out to
 ### libSystem import layer (v5.5.11–14)
 
 `EMITMACHO_ARM64` embeds a `__DATA_CONST` segment with a `__got`
-section holding nine slots — bound by dyld at load time to:
+section holding ten slots — bound by dyld at load time to:
 
 | slot | libSystem symbol          | use                                          |
 |------|---------------------------|----------------------------------------------|
@@ -47,6 +47,7 @@ section holding nine slots — bound by dyld at load time to:
 | 6    | `_clock_gettime_nsec_np`  | `syscall(228, id, buf)` reroute              |
 | 7    | `_fork`                   | `syscall(1701)` — `sys_fork` (6.6.13)        |
 | 8    | `___error`                | errno for a failed `_fork` (6.6.13)          |
+| 9    | `_pthread_detach`         | `syscall(1702, t)` — `thread_create` (6.7.22) |
 
 Reroutes compile to `adrp x16, __got@PAGE; ldr x16, [x16, #slot*8]; br/blr x16`.
 `FIXUP_ADRP_LDR` (v5.5.14) scales the LDR imm12 field by /8 for

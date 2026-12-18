@@ -1,0 +1,259 @@
+# thread_churn_flat.tcyr — 6.7.22: ten thousand threads, joined or detached, keep nothing.
+#
+# THE DEFECT. Off Linux a thread kept memory after it was gone, joined or not (issues/2026-11-13-
+# thread-handle-tls-and-channels-never-freed.md, 2026-12-08-macos-detached-thread-keeps-its-control-
+# block-and-stack.md):
+#   Windows       the 1 KB slot block of every thread that touched a thread-local slot
+#   macOS arm64   the control block and the slot block, 1 KB, and libpthread's own pthread and stack
+#                 pages: 33 KB of address space a thread, because the pthread was created joinable and
+#                 nothing ever joined or detached it (thread_join waits on this library's done word)
+#   macOS x86_64  the 48-byte control block
+# alloc_used() cannot see any of it: since 6.7.19 those blocks come from lib/thread_local.cyr's
+# `_tlocal_slab`, private 64 KB mappings. So the rows count the slab's mappings, and the process's
+# address space where the target can tell it (/proc/self/maps; `ps -o vsz=` on macOS).
+#
+# THE ROWS (after a warm-up, so that the blocks the widest batch needs exist)
+#   J  TCF_N threads created and joined, TCF_BATCH live at a time: alloc_used() +0, no new slab
+#      mapping, no address space
+#   D  TCF_N detached threads, the same: at most one new slab mapping (a batch can start while the last
+#      one's threads are still on their way out), and the address space comes back
+#   F  every one of those threads read 0 from all 128 slots before it wrote them all: a block that is
+#      used again is zeroed, and no two live threads ever held one block
+# Linux keeps a thread's blocks in its own stack mapping and has always passed J and D.
+#
+# MEASURED on the parent's lib/, new slab mappings and address space for 10,000 joined / 10,000
+# detached; every figure is 0 now (2026-12-18):
+#   cass, wine  159 / 159 mappings      ecb  164 / 163 mappings, 330,496 / 330,432 KB
+#   ach         7 / 8 mappings, 448 / 512 KB
+# MUTATIONS (6.7.22, each RED on the target named): the Windows entry keeping the block -> J, D (wine);
+# a block used again without the zeroing -> F (wine, ecb); no pthread_detach -> J, D's address space
+# (ecb); thread_join not releasing -> J (ecb, ach); an exited thread's registry key left until its
+# join -> F (ecb), and thread_local_churn_keeps_slots.tcyr
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/atomic.cyr"
+include "lib/chrono.cyr"
+include "lib/thread.cyr"
+include "lib/thread_local.cyr"
+#ifdef CYRIUS_TARGET_MACOS
+include "lib/vec.cyr"
+include "lib/process.cyr"
+#endif
+
+enum ThreadChurn {
+    TCF_N = 10000;         # threads a row starts
+    TCF_WARM = 400;        # threads before the first measurement
+    TCF_BATCH = 40;        # live at a time: under one slab mapping's worth of blocks
+    TCF_WAIT = 60000;      # ms before a wait is a FAIL, never a hang
+}
+
+var _tcf_ran = 0;          # bodies that finished
+var _tcf_dirty = 0;        # threads that found a slot that was not 0
+var _tcf_refused = 0;
+var _tcf_late = 0;
+var _tcf_maps = 0;         # slab mappings installed, sampled after every batch
+var _tcf_cur = 0;
+var _tcf_hs: i64[TCF_BATCH];
+
+fn _tcf_body(k): i64 {
+    var seen = 0;
+    var i = 0;
+    while (i < _TLOCAL_MAX_SLOTS) { seen = seen | thread_local_get(i); i += 1; }
+    if (seen != 0) { atomic_fetch_add(&_tcf_dirty, 1); }
+    i = 0;
+    while (i < _TLOCAL_MAX_SLOTS) { thread_local_set(i, 0x7000000 + k * 256 + i); i += 1; }
+    i = 0;
+    while (i < _TLOCAL_MAX_SLOTS) {
+        if (thread_local_get(i) != 0x7000000 + k * 256 + i) { atomic_fetch_add(&_tcf_dirty, 1); }
+        i += 1;
+    }
+    atomic_fetch_add(&_tcf_ran, 1);
+    return 0;
+}
+
+# A batch takes less than one mapping's worth of blocks, so a sample after each batch sees every one.
+fn _tcf_sample(): i64 {
+    var c = atomic_load(&_tlocal_slab_cur);
+    if (c != _tcf_cur) { _tcf_cur = c; _tcf_maps += 1; }
+    return 0;
+}
+
+fn _tcf_await_ran(want): i64 {
+    var t0 = clock_now_ms();
+    while (atomic_load(&_tcf_ran) < want) {
+        if (clock_now_ms() - t0 > TCF_WAIT) { _tcf_late += 1; return 0; }
+        sleep_ms(1);
+    }
+    return 1;
+}
+
+fn _tcf_joined(n): i64 {
+    var k = 0;
+    while (k < n) {
+        var b = 0;
+        while (b < TCF_BATCH) {
+            var h = thread_create(&_tcf_body, k + b);
+            if (h == 0) { _tcf_refused += 1; }
+            store64(&_tcf_hs + b * 8, h);
+            b += 1;
+        }
+        b = 0;
+        while (b < TCF_BATCH) {
+            if (load64(&_tcf_hs + b * 8) != 0) { thread_join(load64(&_tcf_hs + b * 8)); }
+            b += 1;
+        }
+        _tcf_sample();
+        k += TCF_BATCH;
+    }
+    return 0;
+}
+
+fn _tcf_detached(n): i64 {
+    var k = 0;
+    while (k < n) {
+        var want = atomic_load(&_tcf_ran) + TCF_BATCH;
+        var b = 0;
+        while (b < TCF_BATCH) {
+            if (thread_create_detached(&_tcf_body, k + b) == 0) { _tcf_refused += 1; want -= 1; }
+            b += 1;
+        }
+        _tcf_await_ran(want);
+        _tcf_sample();
+        k += TCF_BATCH;
+    }
+    return 0;
+}
+
+# The process's address space in KB, or -1 where this target has no way to ask.
+#ifdef CYRIUS_TARGET_LINUX
+# The sum of /proc/self/maps' ranges. Not /proc/self/statm: under qemu-user that counts the emulator's
+# own mappings for each thread, and maps is the guest's under qemu too.
+fn _tcf_space(): i64 {
+    var fd = sys_open("/proc/self/maps", O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var buf[4096];
+    var total = 0;
+    var lo = 0;
+    var v = 0;
+    var st = 0;                # 0 reading the start, 1 the end, 2 the rest of the line
+    var n = sys_read(fd, &buf, 4096);
+    while (n > 0) {
+        var i = 0;
+        while (i < n) {
+            var c = load8(&buf + i);
+            if (c == 10) { st = 0; v = 0; }
+            elif (st == 2) { }
+            elif (c == 45) { lo = v; v = 0; st = 1; }
+            elif (c == 32) { total += v - lo; st = 2; }
+            elif (c >= 97) { v = v * 16 + c - 87; }
+            else { v = v * 16 + c - 48; }
+            i += 1;
+        }
+        n = sys_read(fd, &buf, 4096);
+    }
+    sys_close(fd);
+    return total / 1024;
+}
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+fn _tcf_space(): i64 {
+    var pid[24];
+    var n = fmt_int_buf(getpid(), &pid);
+    store8(&pid + n, 0);
+    var args = vec_new();
+    vec_push(args, "/bin/ps");
+    vec_push(args, "-o");
+    vec_push(args, "vsz=");
+    vec_push(args, "-p");
+    vec_push(args, &pid);
+    var out[64];
+    var got = exec_capture(args, &out, 63);
+    var v = 0 - 1;
+    var i = 0;
+    while (i < got) {
+        var c = load8(&out + i);
+        if (c >= 48 && c <= 57) {
+            if (v < 0) { v = 0; }
+            v = v * 10 + c - 48;
+        }
+        i += 1;
+    }
+    return v;
+}
+#endif
+#ifndef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_MACOS
+fn _tcf_space(): i64 { return 0 - 1; }
+#endif
+#endif
+
+# Growth allowed, KB: none on Linux. On macOS 8 MB, for libpthread's own cache of stacks and ps's noise;
+# 10,000 threads cost 330 MB there before.
+var _tcf_room = 0;
+#ifdef CYRIUS_TARGET_MACOS
+_tcf_room = 8192;
+#endif
+
+# The growth since `before`, polled until it is inside the room: a detached thread's last act, its own
+# munmap, comes after the count this file waits on.
+fn _tcf_growth(before): i64 {
+    var tries = 0;
+    var g = _tcf_space() - before;
+    while (g > _tcf_room && tries < 100) {
+        sleep_ms(20);
+        g = _tcf_space() - before;
+        tries += 1;
+    }
+    return g;
+}
+
+fn _tcf_put(s): i64 { return sys_write(1, s, strlen(s)); }
+
+fn _tcf_say(what, used, maps, kb): i64 {
+    _tcf_put(what);
+    print_num(used); _tcf_put(" heap bytes, ");
+    print_num(maps); _tcf_put(" slab mappings, ");
+    print_num(kb); println(" KB of address space");
+    return 0;
+}
+
+# One row: `detached` 0 or 1, at most `slack` new slab mappings.
+fn _tcf_row(detached, slack): i64 {
+    if (detached == 1) { _tcf_detached(TCF_WARM); } else { _tcf_joined(TCF_WARM); }
+    var space0 = _tcf_space();
+    var used0 = alloc_used();
+    var maps0 = _tcf_maps;
+    if (detached == 1) { _tcf_detached(TCF_N); } else { _tcf_joined(TCF_N); }
+    var used = alloc_used() - used0;
+    var maps = _tcf_maps - maps0;
+    var kb = 0;
+    if (space0 >= 0) { kb = _tcf_growth(space0); }
+    if (detached == 1) { _tcf_say("  detached: ", used, maps, kb); } else { _tcf_say("  joined: ", used, maps, kb); }
+    assert_eq(used, 0, "the threads took no heap");
+    assert_lte(maps, slack, "the threads' blocks are used again, not carved from new slab mappings");
+    assert_lte(kb, _tcf_room, "the process's address space is back where it was");
+    return 0;
+}
+
+alloc_init();
+thread_local_init();
+#ifdef CYRIUS_TARGET_CX
+println("thread_churn_flat: SKIPPED on cx: thread_create answers 0 there (one guest thread)");
+assert_eq(thread_create(&_tcf_body, 0), 0, "cx: no thread starts");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("J: 10,000 threads created and joined");
+_tcf_row(0, 0);
+test_group("D: 10,000 detached threads");
+_tcf_row(1, 1);
+test_group("F: every thread had fresh slots of its own");
+assert_eq(_tcf_dirty, 0, "each thread read 0 from all 128 slots and read back what it wrote");
+assert_eq(_tcf_refused, 0, "no thread was refused");
+assert_eq(_tcf_late, 0, "no wait ran out");
+assert_eq(atomic_load(&_tcf_ran), 2 * (TCF_N + TCF_WARM), "every body ran");
+#endif
+var r = assert_summary();
+syscall(60, r);

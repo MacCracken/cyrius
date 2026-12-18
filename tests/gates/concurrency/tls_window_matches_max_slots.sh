@@ -82,10 +82,19 @@ for NAME in _tlocal_macos _tlocal_agnos _tlocal_fallback; do
         || fail "lib/thread_local.cyr: '$NAME' is not 'var $NAME[_TLOCAL_MAX_SLOTS];' — a literal size is a second copy of the slot count, and a smaller one lets slot stores run off the end"
 done
 # 6.7.19: the Windows block is carved from private mappings (_tlocal_slab), no longer alloc(NB):
-# the size is still the one const.
+# the size is still the one const. 6.7.22: it comes from a pool of them, the slots and thread_create's
+# two words, and both takers (the first slot access, thread_create) ask for that one size.
 grep -qE '^const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS \* 8;' "$ROOT/lib/thread_local.cyr" \
-    && grep -qE 'blk = _tlocal_slab\(_TLOCAL_WIN_NB\);' "$ROOT/lib/thread_local.cyr" \
-    || fail "lib/thread_local.cyr: the Windows per-thread block is not _tlocal_slab(_TLOCAL_WIN_NB) with _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8"
+    && grep -qE '^const _TLOCAL_WIN_REC = _TLOCAL_WIN_NB \+ 16;' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE 'blk = _tlocal_pool_take\(&_tlocal_win_pool, _TLOCAL_WIN_REC\);' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE 'var rec = _tlocal_pool_take\(&_tlocal_win_pool, _TLOCAL_WIN_REC\);' "$ROOT/lib/thread_win.cyr" \
+    || fail "the Windows per-thread block is not _tlocal_pool_take(&_tlocal_win_pool, _TLOCAL_WIN_REC) at both takers, with _TLOCAL_WIN_REC = _TLOCAL_WIN_NB + 16 and _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8"
+# 6.7.22: an arm64-macOS registry entry keeps its block (the slots, then the control block) and a
+# later claim zeroes the slots it sized.
+grep -qE '^const _TLS_CTL_OFF = _TLOCAL_MAX_SLOTS \* 8;' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE 'blk = _tlocal_slab\(_TLS_CTL_OFF \+ _TLS_CTL_NB\);' "$ROOT/lib/thread_local.cyr" \
+    && grep -qE '_tlocal_zero\(blk, _TLS_CTL_OFF\);' "$ROOT/lib/thread_local.cyr" \
+    || fail "lib/thread_local.cyr: an arm64-macOS registry entry's block is not _TLOCAL_MAX_SLOTS slots then the control block, with every slot zeroed when the entry is claimed again"
 grep -qE 'alloc\(1024\)' "$ROOT/lib/thread_local.cyr" \
     && fail "lib/thread_local.cyr: a literal alloc(1024) is back — the Windows slot block is _TLOCAL_MAX_SLOTS * 8 bytes"
 grep -qE '^const _THR_HDR = \(\(_TLOCAL_MAX_SLOTS \+ 1\) \* 8 \+ 15\) / 16 \* 16;' "$ROOT/lib/thread_macos.cyr" \
@@ -98,8 +107,8 @@ grep -qE '^const _THR_HDR = \(\(_TLOCAL_MAX_SLOTS \+ 1\) \* 8 \+ 15\) / 16 \* 16
 # branch must contain no `var save:` and the accessors must route through `_tlocal_base()`
 # rather than addressing the process-global array directly.
 ARM=$(awk '/^#ifdef CYRIUS_ARCH_AARCH64$/{a=1} /^#endif$/{a=0} a' "$ROOT/lib/thread_macos.cyr")
-printf '%s' "$ARM" | grep -q 'fn thread_create' \
-    || fail "lib/thread_macos.cyr: could not find thread_create inside the CYRIUS_ARCH_AARCH64 branch — the gate is reading nothing"
+printf '%s' "$ARM" | grep -q 'fn _thr_spawn' \
+    || fail "lib/thread_macos.cyr: could not find _thr_spawn inside the CYRIUS_ARCH_AARCH64 branch — the gate is reading nothing"
 printf '%s' "$ARM" | grep -q 'var save:' \
     && fail "lib/thread_macos.cyr: the arm64 real-thread path still snapshots TLS — with a real thread that is a race on the CALLER's slots, not isolation"
 for fn in thread_local_get thread_local_set; do

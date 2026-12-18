@@ -7434,12 +7434,17 @@ allocators into poisoning ones (6.6.18, P6):
   Linux, macOS and Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
   `poison_allocator_over(inner)`. Each block gets a 32-byte LEADING and a trailing redzone filled
   with the poison byte (0xA5 by default; `poison_fill_set(b)` takes 1..255), sits on a live list,
-  and is filled and quarantined when freed — never reused. agnos and cx `alloc()` are not
+  and is filled and quarantined when freed. A bump or arena block is never reused; an `fl_alloc`
+  block goes back on its class list and is handed out again. agnos and cx `alloc()` are not
   instrumented (the seam still compiles there).
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
-  it returns how many blocks are bad, plus one for each list that does not end (below).
+  it returns how many blocks are bad, plus one for each list that does not end (below). A write to
+  a freed `fl_alloc` block is reported, `[after-free]`, when the block is handed out again (6.7.22;
+  before that it was refilled unchecked) — `[header]` when it changed the word the free left its
+  record in, the eight bytes below a plain block's pointer. No sweep visits a class list, so a write to a block that
+  is never handed out again is not seen; one past 4096 bytes is unmapped at its free and faults.
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
   changed [leading|trailing|after-free|header]` — and the harness exits **86**, a code reserved for
@@ -7450,7 +7455,8 @@ allocators into poisoning ones (6.6.18, P6):
   on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
   `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A poisoned block
   freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
-  filled its record of the request) and is never on its class list twice (6.7.19). A walk of a
+  filled its record of the request) and is never on its class list twice (6.7.19); so is a plain
+  block freed twice once poison mode is on (6.7.22). A walk of a
   live list stops at the list's count, so a list that does not end — a poisoned block
   `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
   under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
@@ -10331,6 +10337,12 @@ arena_reset(a);                        # rewind; the chunk chain is RETAINED
 arena_free(a);
 ```
 
+`arena_free` ends the arena: the handle refuses every later `arena_alloc`, and its chunks go to the
+next arenas that need one of the same capacity, zeroed (6.7.22). So an arena per request, made and
+freed, holds one chunk rather than one a request; only the 56-byte handle (96 bytes with an
+`arena_allocator`) stays until `alloc_reset()`. Never keep a pointer into a freed arena: another
+arena may own those bytes.
+
 A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
 (before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
 the next block on the heap). `0` is a valid capacity.
@@ -10898,6 +10910,8 @@ its words as elements none of which holds a `"`.
   same contract on every target
 - `chan_new(cap)`, `chan_send(ch, val)`, `chan_recv(ch)`, `chan_try_recv(ch)`,
   `chan_try_send(ch, val)`, `chan_close(ch)` — thread-safe FIFO ring
+- `chan_free(ch)` — release a channel no thread is using any more: join its threads first
+  (6.7.22, every target). `alloc_reset()` and `alloc_pop()` do not release one
 
 Mutexes are preemptive-safe (block contending threads). Since 6.6.16 the channel
 blocks exactly as on Linux (`CHAN_BLOCKING = 1`): `chan_recv` waits for a value and
@@ -12071,15 +12085,16 @@ The rules, in order:
    the PREVIOUS syscall with the new arguments and returned a plausible answer. cycc reports
    every such number at compile time — `warning: syscall N not routed by the Mach-O …
    translation` — and in this repo `tests/gates/platform/darwin_syscall_literals_routed.sh`
-   fails on one. Four numbers are rerouted at PARSE time rather than by a table row, and
+   fails on one. Five numbers are rerouted at PARSE time rather than by a table row, and
    only at one arity: **228** (the clock; ns in the return register, the buffer argument
    unspecified — x86-macOS happens to fill a timeval, arm64-macOS never touches it; PE
    returns ms) and **35** (nanosleep, x86-macOS) need the number plus exactly 2 arguments,
-   **1700** (pthread_create, arm64-macOS) the number plus 4, and **1701** (libSystem
+   **1700** (pthread_create, arm64-macOS) the number plus 4, **1701** (libSystem
    `fork()`, arm64-macOS, v6.6.13 — the child runs the atfork handlers, so it can create
-   threads) the number alone. Any other arity is reported by name (`syscall 228 not routed
-   at this arity`). Portable code calls `clock_now_ns()` / `sleep_ms()` /
-   `thread_create()` / `sys_fork()` instead.
+   threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number
+   plus 1. Any other arity is reported by name (`syscall 228 not routed at this arity`).
+   Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
+   instead.
    ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
    that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
    Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's

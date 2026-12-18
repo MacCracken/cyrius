@@ -920,6 +920,58 @@ rest is what the source already says.
   `HTTP_TIMEOUT_MS` passes during the host's lookup; the clock used to start after it. At the default, 30 s, no lookup
   is cut on Linux or macOS (4 s at most). A caller that set it under a second for a host whose DNS is slow raises it.
 
+#### The stdlib pass P2b — allocator lifetimes (lane alloc, wave 1)
+
+**AL-1 — a freed `fl_alloc` block over 4 KB is kept and reused (a4, agent default 2026-12-18)**
+- **Changes what it computes: a large `fl_alloc` block may hold old bytes.** Past 4096 bytes a block was always a fresh
+  mapping, so it read zero; from 6.7.22 it may be one the program freed, with what it left there, as a block of 4096
+  bytes or less always could. `fl_calloc` still reads zero at every size. Code that relied on it: use `fl_calloc`, or
+  clear the block. `cyrius fuzz --poison` finds it (poison mode fills every new block).
+- **A use after free of a large block no longer faults** outside poison mode while the block is kept. Under
+  `CYRIUS_POISON` / `fl_poison_enable()` every large free still unmaps, so it still does.
+- A second `fl_free` of a large block prints `poison: double free — fl block <addr> (<size> bytes)` and answers 0 while
+  the block is kept; it was a SIGSEGV.
+- Up to 2 MB of freed mappings stay with the process. A block over 256 KB is unmapped at its free, as before.
+- **What can go:** a spare chunk, a size-class list or an arena of your own kept only to avoid the map / unmap cycle.
+
+**AL-2 — poison mode reports a write to a freed `fl_alloc` block (no decision: the detection the reference promised)**
+- **A `cyrius fuzz --poison` run, or `CYRIUS_POISON=1 cyrius test`, can now fail** where it passed: a write through a
+  pointer after its `fl_free` ends the program with exit 86 and `poison: redzone overwrite — fl block <addr> (<size>
+  bytes): <n> byte(s) changed [after-free]` when `fl_alloc` next hands that block out. It is a real use after free; the
+  address and the size are the freed block's. A write to the eight bytes below a plain block's pointer, where the free
+  leaves its record, is `[header]`, `(0 bytes)`. Without the compile flag it is counted.
+- A plain block freed twice with poison mode on is reported as a double free at the second `fl_free`.
+- A soak that counted unfilled blocks itself through `_fl_heads` / `_fl_capacity` can assert `fl_poison_violations()`.
+  ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
+  block no longer answers its class.
+
+**AL-3 — `arena_free` gives the arena's chunks to later arenas (a5, agent default 2026-12-18)**
+- **Changes what it computes: a pointer into a freed arena may read, or write, another arena's bytes.** The chunks
+  stayed on the heap untouched, so such a read happened to work; a later `arena_new` (or a growable arena's next chunk)
+  of the same capacity now takes the chunk, zeroed. Copy out what outlives the arena before `arena_free`. `cyrius fuzz
+  --poison` finds it: a freed arena's blocks are filled there.
+- A loop of `arena_new` / `arena_free` keeps one chunk where it kept one a cycle: ten 64 KB arenas hold 66,512 bytes
+  (with `arena_allocator`) where they held 656,480. `alloc_used()` reads that.
+- **Unchanged:** a new arena reads zero, refuses at the same byte, and a freed handle still refuses. An arena that an
+  `alloc_push` scope served any chunk of gives nothing back.
+- **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
+
+**AL-4 — a channel is one freelist block, and `chan_free(ch)` releases it (a5, agent default 2026-12-18)**
+- **A channel made inside an `alloc_push` scope, or before an `alloc_reset()`, is no longer released with it.** Call
+  `chan_free(ch)` once no thread can touch it: after `chan_close`, when every thread that used it is joined. A send, a
+  receive or a close on a freed channel is a use after free, and `cyrius fuzz --poison` reports a write to one.
+- **`alloc_used()` no longer counts a channel**, and `chan_new` answers 0 for a negative capacity (it wrote outside its
+  ring). On cx the channel stays on the heap and `chan_free` keeps it.
+- A program that includes `lib/thread.cyr` now takes in `lib/freelist.cyr` and `lib/poison.cyr`: a larger binary
+  without `CYRIUS_DCE=1`.
+- **Unchanged:** the 56-byte header (`closed` at +48), and what every other `chan_*` fn answers.
+- **What can go:** a list of idle channels kept for reuse because nothing released one.
+
+**AL-5 — a macOS or Windows thread's blocks are used again**
+- **A macOS thread handle is gone after `thread_join`,** as it always was on Linux: a second `thread_join`, or a
+  `thread_is_done`, on it may now name another thread. Neither was ever valid.
+- Windows `thread_create` answers 0 when the thread's slot block is refused; the first slot access faulted.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

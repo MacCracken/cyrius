@@ -22,7 +22,9 @@
 #   * sha1's `w` check (k=2)                    -> rc 139 (6.7.19: sha1 allocates nothing; its rows
 #     pin that — restoring a heap buffer there fails them "allocated MORE")
 #   * sigset_new's check (syscalls_x86_64_linux) -> rc 139
-#   * chan_new's `buf` check (k=2)              -> rc 1   (returned a channel over a 0 buffer)
+#   * chan_new's check (6.7.22: one lib/freelist.cyr block, refused through fl_fail_after; it was
+#     three alloc()s, the `buf` one's check removed -> rc 1)   -> rc 139; its block back on alloc()
+#     -> rc 1, "allocated MORE"
 #   * casefold (6.7.21): str_lower_unicode's code-point slot back on an unchecked alloc() -> rc 139 (the
 #     k=2 refusal lands on it); the 6.7.20 file (checked) -> rc 1, "allocated MORE" at its k=3 row
 #   * normalize (6.7.21: the walk allocates nothing — no step buffer, no code-point slot): the
@@ -261,8 +263,17 @@ fn main(): i64 {
 
     _fi_arm(1); _refused("mutex_new", 1, mutex_new(), 0);
     _fi_arm(2); _served("mutex_new", 2, mutex_new() != 0);
-    _fi_arm(1); _refused("chan_new ch", 1, chan_new(4), 0);
-    _fi_arm(2); _refused("chan_new buf", 2, chan_new(4), 0);
+    # chan_new takes nothing from the heap since 6.7.22: its one block is the freelist's, which
+    # fl_fail_after refuses.
+    _fi_arm(1);
+    var ch1 = chan_new(4);
+    _served("chan_new allocates nothing", 1, ch1 != 0);
+    chan_free(ch1);
+    fl_fail_after(0);
+    var ch0 = chan_new(4);
+    fl_fail_after(0 - 1);
+    if (ch0 != 0) { return _bad("chan_new", 1, "did not return its sentinel for a refused block"); }
+    _rows = _rows + 1;
     # thread_create allocates NOTHING (6.7.19): its handle and slot block are in the thread's own
     # stack mapping, out of alloc_reset()'s way. It had one alloc (the handle, k=1) and a second
     # (the slot block); restoring either fails this row "allocated MORE".

@@ -1,0 +1,326 @@
+# fl_quarantine_write_seen.tcyr — 6.7.22: in poison mode a write to a freed fl_alloc class block is
+# reported when fl_alloc hands the block out again.
+#
+# THE DEFECT (bhava's memory soak, 2026-12-09). fl_free filled the block and fl_alloc filled it
+# again without looking, so a write through a pointer after its free reached no counter and no
+# sweep, though the reference promised "freed blocks quarantined as fill". (issues/2026-12-09-fl-
+# alloc-refills-a-quarantined-block-without-checking-it.md; CHANGELOG [6.7.22])
+#
+# The free now records, in the block's class word, the fill it left. Rows: the filed shape; every
+# byte position that can be written, in every class; fl_calloc's and realloc_via's pops; what must
+# stay silent — a clean cycle, a block freed with poison off, a fill byte changed in between, mode
+# off at the pop; a smashed class word, also one left as 0 or negative, and any one byte of it; a
+# plain block whose byte below the pointer was smashed, at the start of a chunk; a block freed
+# twice, plain or poisoned, the first block of an arena chunk included (its header is page-aligned,
+# so a marked word read as a large block's total would unmap the chunk) and under a fill whose low
+# digit is 3 (the fill then decodes as an fl block's meta word). The exit-86 half is
+# tests/gates/memory/poison_mode_observable.sh, with the mutants.
+#
+# cx: a named SKIP (cxvm cannot map guest memory, so fl_alloc answers 0).
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+
+# Detections since the last call, by the freelist's counter; the core's must agree.
+fn seen(): i64 {
+    var n = fl_poison_violations();
+    if (poison_violations() != n) { n = 0 - 1; }
+    fl_poison_reset();
+    poison_reset();
+    return n;
+}
+
+fn rows_filed(): i64 {
+    test_group("the filed shape: a word written after fl_free");
+    var p = fl_alloc(100);
+    fl_free(p);
+    store64(p, 7);
+    assert_eq(seen(), 0, "nothing has looked at the block yet");
+    var q = fl_alloc(100);
+    assert_eq(q, p, "the class hands the same block out");
+    assert_eq(seen(), 1, "and reports the write, once");
+    assert_eq(load8(q), fl_poison_byte(), "the block is filled again");
+    fl_free(q);
+    var r = fl_alloc(100);
+    assert_eq(r, p, "the next cycle of it");
+    fl_free(r);
+    assert_eq(seen(), 0, "...is clean");
+    return 0;
+}
+
+# Every class a poisoned request can land in (3 and up), one byte at a time: the first and the last
+# of the capacity, the user's first and last, and the byte below the user pointer.
+fn rows_positions(): i64 {
+    test_group("one byte, anywhere in the block, in every class");
+    var cls = 3;
+    var missed = 0;
+    var extra = 0;
+    while (cls <= 8) {
+        var req = (16 << cls) - 88;                # the largest request of the class
+        var k = 0;
+        while (k < 5) {
+            var p = fl_alloc(req);
+            var at = p;
+            if (k == 1) { at = p + req - 1; }
+            if (k == 2) { at = p - 1; }
+            if (k == 3) { at = p - 56; }           # the capacity's first byte: blk + 16
+            if (k == 4) { at = p - 72 + 16 + (16 << cls) - 1; }
+            fl_free(p);
+            store8(at, 0x11);
+            var q = fl_alloc(req);
+            if (seen() != 1) { missed = missed + 1; }
+            fl_free(q);
+            if (seen() != 0) { extra = extra + 1; }
+            k = k + 1;
+        }
+        cls = cls + 1;
+    }
+    assert_eq(missed, 0, "30 writes, 30 reports");
+    assert_eq(extra, 0, "and none after the refill");
+    return 0;
+}
+
+fn rows_other_pops(): i64 {
+    test_group("fl_calloc and realloc_via pop through the same check");
+    var p = fl_alloc(300);
+    fl_free(p);
+    store8(p + 10, 1);
+    var q = fl_calloc(300);
+    assert_eq(seen(), 1, "fl_calloc reports it");
+    assert_eq(load8(q + 10), 0, "...and its block still reads zero");
+    fl_free(q);
+    var al = fl_allocator();
+    var a = alloc_via(al, 20);
+    var b = fl_alloc(1500);
+    fl_free(b);
+    store8(b + 1400, 1);
+    var c = realloc_via(al, a, 20, 1500);
+    assert_eq(c, b, "a realloc_via lands on the written block");
+    assert_eq(seen(), 1, "...and reports it");
+    free_via(al, c);
+    assert_eq(seen(), 0, "no other detection");
+    return 0;
+}
+
+fn rows_silent(): i64 {
+    test_group("what is not a write after free stays silent");
+    var i = 0;
+    while (i < 500) {
+        var p = fl_alloc(1 + (i * 37) % 4000);
+        store8(p, i & 0xFF);
+        fl_free(p);
+        i = i + 1;
+    }
+    assert_eq(seen(), 0, "500 clean cycles");
+
+    fl_poison_disable();
+    var a = fl_alloc(1000);
+    i = 0;
+    while (i < 1000) { store8(a + i, 0x42); i = i + 1; }
+    fl_free(a);                                    # freed with poison off: its old bytes stay
+    fl_poison_enable();
+    var b = fl_alloc(900);                         # 900 + 88: the same class
+    assert_eq(b - 72, a - 16, "poison on: the block freed with poison off comes back");
+    assert_eq(seen(), 0, "...and its old bytes are not a report");
+    fl_poison_disable();
+    fl_free(b);                                    # a poisoned block, freed with poison off
+    fl_poison_enable();
+    var c = fl_alloc(900);
+    assert_eq(c, b, "a poisoned block freed with poison off comes back");
+    assert_eq(seen(), 0, "...silent too: that free filled nothing");
+    fl_free(c);
+
+    var prev = poison_fill_set(0x5A);
+    var d = fl_alloc(900);
+    assert_eq(d, b, "a block filled with the old byte comes back under a new one");
+    assert_eq(seen(), 0, "...and is checked against the byte it was filled with");
+    fl_free(d);
+    poison_fill_set(prev);
+    store8(d + 5, prev);                           # the current fill, not the recorded one
+    var e = fl_alloc(900);
+    assert_eq(seen(), 1, "a byte written with the CURRENT fill is still a write");
+    fl_free(e);
+
+    store8(e + 5, 1);
+    fl_poison_disable();
+    var f = fl_alloc(1000);                        # popped plain: not checked, and usable
+    assert_eq(f - 16, e - 72, "mode off at the pop: the same block");
+    assert_eq(fl_capacity(f), 1024, "...a plain block of its class again");
+    assert_eq(fl_free(f), 0, "...which frees as one");
+    fl_poison_enable();
+    assert_eq(seen(), 0, "nothing is reported with the mode off");
+    return 0;
+}
+
+fn rows_header(): i64 {
+    test_group("a class word written after the free is reported, and the class is restored");
+    var p = fl_alloc(400);
+    fl_free(p);
+    store8(p - 72 + 14, 0x77);                     # in the mark itself
+    var q = fl_alloc(400);
+    assert_eq(q, p, "the block still comes back");
+    assert_eq(seen(), 1, "the smashed word is one report");
+    assert_eq(fl_capacity(q), 400, "and the block is whole");
+    fl_free(q);
+    assert_eq(seen(), 0, "it frees cleanly");
+
+    # A word that no longer reads as a mark: negative, or a bare class. The pop looked at a word past
+    # 8 only, so neither was reported, nor any other write to the block, and the class stayed wrong.
+    store8(p - 72 + 15, 0x80);
+    store64(p, 7);
+    q = fl_alloc(400);
+    assert_eq(seen(), 1, "its top bit set: one report");
+    assert_eq(load64(q - 72 + 8), 5, "...and the class is back");
+    fl_free(q);
+    store64(p - 72 + 8, 0);
+    store64(p, 7);
+    q = fl_alloc(400);
+    assert_eq(seen(), 1, "zeroed: one report");
+    assert_eq(load64(q - 72 + 8), 5, "...and the class is back");
+    fl_free(q);
+    # The word under a PLAIN block's pointer is this one: the commonest underwrite, p[-1] as an i64.
+    fl_poison_disable();
+    var a = fl_alloc(1000);
+    fl_poison_enable();
+    fl_free(a);
+    store64(a - 8, 0);
+    var b = fl_alloc(900);                         # 900 + 88: the same class
+    assert_eq(b - 72, a - 16, "a plain block freed in poison mode comes back");
+    assert_eq(seen(), 1, "its word zeroed after the free: one report");
+    assert_eq(load64(b - 72 + 8), 6, "...and the class is back");
+    fl_free(b);
+    assert_eq(seen(), 0, "it frees cleanly too");
+
+    # One byte of the word at a time, set to 0 and to its complement, the block freed as a plain one
+    # and as a poisoned one. Each was silent in the low five bytes.
+    var missed = 0;
+    var wrong = 0;
+    var writes = 0;
+    var k = 0;
+    while (k < 32) {
+        if (k >= 16) { fl_poison_disable(); }
+        var c = fl_alloc(900 + (k / 16) * 100);
+        fl_poison_enable();
+        fl_free(c);
+        var at = b - 72 + 8 + k % 8;
+        var was = load8(at);
+        var v = 0;
+        if ((k / 8) % 2 == 1) { v = was ^ 0xFF; }
+        store8(at, v);
+        var d = fl_alloc(900);
+        if (d != b) { wrong = wrong + 1; }
+        if (load64(d - 72 + 8) != 6) { wrong = wrong + 1; }
+        var want = 1;
+        if (v == was) { want = 0; }
+        writes = writes + want;
+        if (seen() != want) { missed = missed + 1; }
+        fl_free(d);
+        k = k + 1;
+    }
+    assert_eq(writes, 29, "29 of the 32 stores change the byte (both top bytes and 1024's low one are 0)");
+    assert_eq(missed, 0, "every changed byte is one report, an unchanged one none");
+    assert_eq(wrong, 0, "and each time the block comes back with its class");
+    assert_eq(seen(), 0, "no other detection");
+    return 0;
+}
+
+# A plain block whose header is page-aligned: the first one of an arena chunk. A 64 KB chunk holds
+# 15 blocks of 4112 bytes, so one turns up within 16 allocations. The others stay allocated.
+fn first_of_chunk(): i64 {
+    var i = 0;
+    while (i < 40) {
+        var p = fl_alloc(4096);
+        if (((p - 16) & 4095) == 0) { return p; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The byte below a plain block's pointer smashed while it is live, at the start of a chunk: fl_free
+# took the block for a poisoned one and read 64 bytes below the pointer, off the mapping (a SIGSEGV
+# when nothing is mapped there).
+fn rows_smashed_below_first(): i64 {
+    test_group("the first block of a chunk with the byte below its pointer smashed");
+    fl_poison_disable();
+    var first = first_of_chunk();
+    assert(first != 0, "a block at the start of an arena chunk");
+    store8(first - 1, 7);
+    assert_eq(fl_free(first), 0, "fl_free answers 0");
+    assert_eq(seen(), 1, "...with one report, plain mode");
+    fl_poison_enable();
+    assert_eq(fl_free(first), 0, "the same in poison mode");
+    assert_eq(seen(), 1, "...one report");
+    store8(first - 1, 0);                          # the header whole again
+    assert_eq(fl_free(first), 0, "and the block, its header put back, frees");
+    assert_eq(seen(), 0, "...cleanly");
+    return 0;
+}
+
+fn rows_double_free(): i64 {
+    test_group("a block freed twice is a double free, not a large block or a smashed header");
+    fl_poison_disable();
+    var p = fl_alloc(1000);
+    var first = first_of_chunk();
+    assert(first != 0, "a block at the start of an arena chunk");
+    store8(first + 4111, 9);
+    fl_poison_enable();
+    fl_free(p);
+    assert_eq(seen(), 0, "a plain block's first free in poison mode");
+    assert_eq(fl_free(p), 0, "its second answers 0");
+    assert_eq(seen(), 1, "...and is reported");
+    fl_free(first);
+    assert_eq(seen(), 0, "the first block of a chunk, freed once");
+    assert_eq(fl_free(first), 0, "freed twice: 0");
+    assert_eq(seen(), 1, "...reported");
+    assert_eq(load8(first), fl_poison_byte(), "...and the chunk is still mapped");
+    var n = fl_class_free_count(4000);
+    assert_eq(n, 1, "it is on its list once");
+    store64(first + 8, 7);                         # a plain block's write after free
+    var r = fl_alloc(4000);
+    assert_eq(r - 72, first - 16, "the next block of its class is it");
+    assert_eq(seen(), 1, "and the write is reported");
+
+    # Poisoned now, its header still page-aligned: freed twice under fills whose low digit is 3.
+    var prev = poison_fill_set(0x33);
+    fl_free(r);
+    assert_eq(fl_free(r), 0, "a poisoned block freed twice under fill 0x33: 0");
+    assert_eq(seen(), 1, "...one double free");
+    store64(r, 5);
+    assert_eq(fl_free(r), 0, "written after the free, then freed again: 0");
+    assert_eq(seen(), 1, "...still a double free");
+    var s = fl_alloc(4000);
+    assert_eq(seen(), 1, "...and the write is reported at the pop");
+    poison_fill_set(prev);
+    fl_poison_disable();
+    fl_free(s);                                    # first free with the mode off
+    assert_eq(fl_free(s), 0, "a poisoned block freed twice with the mode off: 0");
+    assert_eq(seen(), 1, "...one double free");
+    fl_poison_enable();
+    assert_eq(poison_sweep(), 0, "the live list is whole");
+    return 0;
+}
+
+fn run(): i64 {
+    alloc_init();
+    poison_trap_set(0);
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cx: the freelist quarantine (cxvm cannot map guest memory, so fl_alloc answers 0)");
+    return 0;
+    #endif
+    fl_poison_enable();
+    seen();
+    rows_filed();
+    rows_positions();
+    rows_other_pops();
+    rows_silent();
+    rows_header();
+    rows_smashed_below_first();
+    rows_double_free();
+    # The reports above are this file's own: leave nothing for assert_summary's poison sweep.
+    poison_reset();
+    fl_poison_reset();
+    return 0;
+}
+run();
+var r = assert_summary();

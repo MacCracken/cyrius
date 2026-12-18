@@ -137,6 +137,7 @@ fn alloc_reset(): i64 {
     _heap_ptr = _heap_first_base;
     _heap_end = _heap_first_end;
     _heap_used = 0;
+    _arena_spare_drop();     # lib/alloc.cyr: the spare chunks sit in what this re-issues
     _agnos_heap_resets = _agnos_heap_resets + 1;
     _alloc_lock_release();
     return 0;

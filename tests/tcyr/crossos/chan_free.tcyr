@@ -1,0 +1,205 @@
+# chan_free.tcyr — 6.7.22: a channel can be given back.
+#
+# THE GAP (issues/2026-11-13-thread-handle-tls-and-channels-never-freed.md, item 2). chan_new took its
+# header, its ring and its mutex from alloc(), which frees nothing, and there was no chan_free: a
+# solver's pool (pravash) kept its four channels each time it stopped, a pooled server (sandhi) 1,120
+# bytes a start. Ten chan_new(128) kept 11,200 bytes on Linux and 11,120 on Windows. A channel is one
+# lib/freelist.cyr block now and chan_free(ch) releases it.
+#
+# THE ROWS
+#   C1  1,000 channels of 128, closed and freed: alloc_used() +0, and the blocks really came back. The
+#       heap figure alone proves nothing (a freelist block is not on that heap), so the row counts the
+#       distinct addresses chan_new answered: one, against 1,000 when nothing is freed.
+#   C2  a channel made in the block another channel filled, closed and freed is empty, open, and has no
+#       waiter registered: chan_new writes every word of it but the ring's slots.
+#   C3  chan_free(0) answers 0; a capacity that is negative, or so large that the block's size wrapped,
+#       is refused (chan_new(-1) wrote its wait block 8 bytes below its ring), and so is one ALLOC_MAX
+#       refuses.
+#   C4  a channel outlives alloc_reset(), with what was queued in it
+#   C5  (real threads) a pool of workers fed over one channel and answering over another, drained,
+#       closed, joined, then both channels freed, 50 times: every sum right, the addresses flat
+# cx keeps the memory: its freelist has none to give, so chan_free answers 0 and C1 / C2 are skipped
+# there by name.
+# MUTATIONS (6.7.22, each RED): chan_free returning 0 without the fl_free -> C1, C5; chan_new without
+# its closed / count stores, or without its wait-block stores -> C2; without the cap test -> C3; its
+# block back on alloc() -> C1, C4.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+
+enum ChanFree {
+    CFR_N = 1000;
+    CFR_CAP = 128;
+    CFR_POOLS = 50;
+    CFR_WORKERS = 4;
+    CFR_JOBS = 100;
+}
+
+# The distinct addresses seen, up to 16 of them.
+var _cfr_seen: i64[16];
+var _cfr_nseen = 0;
+
+fn _cfr_note(ch): i64 {
+    var i = 0;
+    while (i < _cfr_nseen) {
+        if (load64(&_cfr_seen + i * 8) == ch) { return 0; }
+        i += 1;
+    }
+    if (_cfr_nseen < 16) { store64(&_cfr_seen + _cfr_nseen * 8, ch); _cfr_nseen += 1; }
+    return 0;
+}
+
+fn _cfr_flat(): i64 {
+    test_group("C1: 1,000 channels of 128, closed and freed");
+    _cfr_nseen = 0;
+    var bad = 0;
+    var used0 = alloc_used();
+    var i = 0;
+    while (i < CFR_N) {
+        var ch = chan_new(CFR_CAP);
+        if (ch == 0) { bad += 1; }
+        _cfr_note(ch);
+        if (chan_try_send(ch, i + 1) != 0) { bad += 1; }
+        chan_close(ch);
+        if (chan_free(ch) != 0) { bad += 1; }
+        i += 1;
+    }
+    assert_eq(bad, 0, "C1 every chan_new, send and chan_free answered as it should");
+    assert_eq(alloc_used() - used0, 0, "C1 alloc_used() is where it was");
+    assert_eq(_cfr_nseen, 1, "C1 one block served all 1,000 channels");
+    return 0;
+}
+
+fn _cfr_reuse(): i64 {
+    test_group("C2: a channel in a block another channel used");
+    # Both capacities are in one freelist size class, poison mode's 88 bytes included, so the second
+    # channel gets the first one's block, and its wait block lies where the first one's ring was.
+    var a = chan_new(100);
+    var i = 0;
+    while (i < 100) { chan_try_send(a, 0 - 1); i += 1; }
+    assert_eq(chan_try_send(a, 1), 0 - 2, "C2 the first channel is full (the premise)");
+    chan_close(a);
+    chan_free(a);
+    var b = chan_new(60);
+    assert_eq(b, a, "C2 the second channel is in the first one's block (the premise)");
+    assert_eq(chan_try_recv(b), 0, "C2 it is empty");
+    assert_eq(load64(b + 48), 0, "C2 it is open");
+    if (CHAN_BLOCKING == 1) {
+        var wb = load64(b) + 60 * 8;
+        assert_eq(load64(wb) | load64(wb + 8) | load64(wb + 16) | load64(wb + 24), 0,
+          "C2 no waiter is registered in it");
+    }
+    var sent = 0;
+    while (chan_try_send(b, sent + 1) == 0) { sent += 1; }
+    assert_eq(sent, 60, "C2 it holds its own capacity");
+    assert_eq(chan_recv(b), 1, "C2 and gives back the oldest value");
+    chan_free(b);
+    return 0;
+}
+
+fn _cfr_edges(): i64 {
+    test_group("C3: null, and capacities no block can hold");
+    assert_eq(chan_free(0), 0, "C3 chan_free(0) answers 0");
+    assert_eq(chan_new(0 - 1), 0, "C3 chan_new(-1) is refused");
+    assert_eq(chan_new(0 - 12), 0, "C3 chan_new(-12) is refused");
+    assert_eq(chan_new(1 << 61), 0, "C3 chan_new(2^61), whose ring is 2^64 bytes, is refused");
+    var max0 = ALLOC_MAX;
+    ALLOC_MAX = 64;
+    var ch = chan_new(CFR_CAP);
+    ALLOC_MAX = max0;
+    assert_eq(ch, 0, "C3 chan_new answers 0 for a block past ALLOC_MAX");
+    return 0;
+}
+
+fn _cfr_reset(): i64 {
+    test_group("C4: a channel outlives alloc_reset()");
+    var ch = chan_new(8);
+    chan_try_send(ch, 11);
+    chan_try_send(ch, 22);
+    alloc_reset();
+    var p = alloc(4096);
+    var i = 0;
+    while (i < 512) { store64(p + i * 8, 7777); i += 1; }
+    assert_eq(chan_try_recv(ch), 11, "C4 the first value is still there");
+    assert_eq(chan_try_send(ch, 33), 0, "C4 it still takes one");
+    assert_eq(chan_try_recv(ch) * 100 + chan_try_recv(ch), 2233, "C4 and gives the rest in order");
+    var hit = 0;
+    i = 0;
+    while (i < 512) { if (load64(p + i * 8) != 7777) { hit += 1; } i += 1; }
+    assert_eq(hit, 0, "C4 no word of the request after the reset changed");
+    chan_free(ch);
+    return 0;
+}
+
+var _cfr_job = 0;
+var _cfr_ans = 0;
+
+fn _cfr_worker(a): i64 {
+    var v = chan_recv(_cfr_job);
+    while (v != 0) {
+        chan_send(_cfr_ans, v * 3);
+        v = chan_recv(_cfr_job);
+    }
+    return 0;
+}
+
+fn _cfr_pools(): i64 {
+    test_group("C5: pools of workers, joined and their channels freed");
+    _cfr_nseen = 0;
+    var bad = 0;
+    var used0 = alloc_used();
+    var round = 0;
+    while (round < CFR_POOLS) {
+        _cfr_job = chan_new(8);
+        _cfr_ans = chan_new(CFR_JOBS);
+        _cfr_note(_cfr_job);
+        _cfr_note(_cfr_ans);
+        var hs: i64[CFR_WORKERS];
+        var w = 0;
+        while (w < CFR_WORKERS) {
+            var h = thread_create(&_cfr_worker, 0);
+            if (h == 0) { bad += 1; }
+            store64(&hs + w * 8, h);
+            w += 1;
+        }
+        var j = 1;
+        while (j <= CFR_JOBS) { chan_send(_cfr_job, j); j += 1; }
+        chan_close(_cfr_job);
+        w = 0;
+        while (w < CFR_WORKERS) { if (load64(&hs + w * 8) != 0) { thread_join(load64(&hs + w * 8)); } w += 1; }
+        var sum = 0;
+        var v = chan_try_recv(_cfr_ans);
+        while (v != 0) { sum += v; v = chan_try_recv(_cfr_ans); }
+        if (sum != 3 * CFR_JOBS * (CFR_JOBS + 1) / 2) { bad += 1; }
+        chan_free(_cfr_job);
+        chan_free(_cfr_ans);
+        round += 1;
+    }
+    assert_eq(bad, 0, "C5 every pool started, and answered every job once");
+    assert_eq(alloc_used() - used0, 0, "C5 alloc_used() is where it was");
+    assert_eq(_cfr_nseen, 2, "C5 two blocks served all 100 channels");
+    return 0;
+}
+
+alloc_init();
+#ifdef CYRIUS_TARGET_CX
+println("chan_free: C1 and C2 SKIPPED on cx: its channels stay on the heap (no freelist memory)");
+var kept = chan_new(4);
+assert_eq(chan_free(kept), 0, "cx: chan_free answers 0");
+#endif
+#ifndef CYRIUS_TARGET_CX
+_cfr_flat();
+_cfr_reuse();
+#endif
+_cfr_edges();
+#ifndef CYRIUS_TARGET_CX
+_cfr_reset();
+#endif
+if (THREADS_CONCURRENT == 1) { _cfr_pools(); }
+else { println("chan_free: C5 SKIPPED: no second thread on this target"); }
+var r = assert_summary();
+syscall(60, r);

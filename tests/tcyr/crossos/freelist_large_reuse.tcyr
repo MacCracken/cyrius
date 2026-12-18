@@ -1,0 +1,377 @@
+# freelist_large_reuse.tcyr — 6.7.22: a freed large (> 4096) fl_alloc block is kept and handed out
+# again, up to 256 KB a block and 2 MB of mappings in all.
+#
+# THE DEFECT (pravash, 2026-11-11; selah and pramana after it). Every large block was mapped at
+# fl_alloc and unmapped at fl_free, so a buffer a program cycles paid two syscalls and one page
+# fault per page each time. (issues/2026-11-11-freelist-maps-every-block-over-4k.md; CHANGELOG [6.7.22])
+#
+# ⚠ REUSE IS PROVED BY A TAG, NEVER BY THE ADDRESS. The kernel usually hands the same address back
+# after a munmap, so `q == p` holds on the allocator that never reused anything. A fresh mapping
+# reads zero: a tag its last owner wrote can only still be there if the mapping was never released.
+# The syscall counts are pinned by tests/gates/memory/freelist_large_block_maps_once.sh.
+#
+# Rows: the filed sizes cycled 1,000 times each; the size steps (two requests of one mapping length
+# share a block, each with its own capacity); fl_calloc of a reused block reads zero, of a fresh one
+# too; the 256 KB edge; the 2 MB budget, that a full cache still takes a new size, and that a block it
+# cannot keep drops no other; a block freed twice is refused; poison mode takes nothing from the cache
+# and puts nothing in it; four threads race one kept block; alloc / stamp / read / free from four
+# threads.
+#
+# cx: a named SKIP (cxvm cannot map guest memory, so a large fl_alloc answers 0).
+# agnos: no host in the release gate runs it; the file compiles there.
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+include "lib/freelist.cyr"
+
+const TAG = 0x5AFE5AFE5AFE5AFE;
+const KB = 1024;
+
+# Empty the cache: hold every kept mapping at once, then give them all back in poison mode, which
+# unmaps. Returns how many there were.
+var _held: i64[600];
+fn drain(): i64 {
+    var n = 0;
+    var sz = 4097;
+    while (sz <= 262144) {
+        var more = 1;
+        while (more == 1 && n < 600) {
+            var p = fl_alloc(sz);
+            store64(&_held + n * 8, p);
+            n = n + 1;
+            more = load64(p - 16);                # 1 in a block from the cache, 0 in a fresh one
+        }
+        sz = sz + 4096;
+    }
+    fl_poison_enable();
+    var i = 0;
+    while (i < n) { fl_free(load64(&_held + i * 8)); i = i + 1; }
+    fl_poison_disable();
+    return n;
+}
+
+# Allocate n bytes, write `tag` in the last whole word, free. Returns fl_free's answer.
+fn leave_tag(n, tag): i64 {
+    var p = fl_alloc(n);
+    if (p == 0) { return 0 - 1; }
+    store64(p + n - 8, tag);
+    return fl_free(p);
+}
+
+# 1 when the next block of n bytes still holds `tag` in its last word. The block is freed again.
+fn finds_tag(n, tag): i64 {
+    var p = fl_alloc(n);
+    if (p == 0) { return 0; }
+    var hit = 0;
+    if (load64(p + n - 8) == tag) { hit = 1; }
+    fl_free(p);
+    return hit;
+}
+
+# How many of the n bytes at p are not zero.
+fn dirty(p, n): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < n) { if (load8(p + i) != 0) { bad = bad + 1; } i = i + 1; }
+    return bad;
+}
+
+fn fill(p, n, b): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, b); i = i + 1; }
+    return 0;
+}
+
+var _filed: i64[6];
+
+fn rows_filed_sizes(): i64 {
+    test_group("the filed sizes: 1,000 cycles each find what the last cycle left");
+    store64(&_filed, 144008);          # pravash: an arena of 1,000 records
+    store64(&_filed + 8, 8008);        # pravash: one SoA column
+    store64(&_filed + 16, 16384);      # pravash M7: an f32 buffer
+    store64(&_filed + 24, 65536);      # selah: a scratch arena's chunk
+    store64(&_filed + 32, 8448);       # pramana: an MVN of d = 32
+    store64(&_filed + 40, 160000);     # pramana: a Metropolis-Hastings result
+    var k = 0;
+    while (k < 6) {
+        var n = load64(&_filed + k * 8);
+        leave_tag(n, TAG);
+        var lost = 0;
+        var wrong = 0;
+        var i = 0;
+        while (i < 1000) {
+            var p = fl_alloc(n);
+            if (load64(p + n - 8) != TAG + i) { lost = lost + 1; }
+            if (fl_capacity(p) != n) { wrong = wrong + 1; }
+            store64(p + n - 8, TAG + i + 1);
+            if (fl_free(p) != 0) { wrong = wrong + 1; }
+            i = i + 1;
+        }
+        assert_eq(lost, 0, "every cycle got the mapping the last one freed");
+        assert_eq(wrong, 0, "...with fl_capacity the request, and fl_free answering 0");
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn rows_size_steps(): i64 {
+    test_group("two requests of one mapping length share a block; the capacity is the request's own");
+    drain();
+    # 65536 + 16 and 80000 + 16 bytes are both 20 pages.
+    var p = fl_alloc(65536);
+    store64(p + 1000, TAG);
+    fl_free(p);
+    var q = fl_alloc(80000);
+    assert_eq(load64(q + 1000), TAG, "an 80000-byte request takes the block a 65536-byte one left");
+    assert_eq(fl_capacity(q), 80000, "...and answers its own request");
+    store8(q + 79999, 7);
+    assert_eq(load8(q + 79999), 7, "...whose last byte is writable");
+    fl_free(q);
+    assert_eq(finds_tag(65536, TAG), 0, "the word a 65536-byte request would tag is the last owner's");
+    var r = fl_alloc(4097);
+    assert_eq(load64(r - 16), 0, "a length nothing left is a fresh mapping");
+    fl_free(r);
+    # 4,080 is a size class: never in the cache, whatever it held.
+    var s = fl_alloc(4096);
+    assert_eq(load64(s - 8), 8, "4096 bytes is still the last size class, not a mapping");
+    fl_free(s);
+    return 0;
+}
+
+fn rows_calloc(): i64 {
+    test_group("fl_calloc of a reused block reads zero");
+    drain();
+    var n = 65539;                                # an odd size: the byte tail too
+    var p = fl_calloc(n);
+    assert_eq(dirty(p, n), 0, "a fresh one reads zero");
+    assert_eq(load64(p - 16), 0, "...and was fresh");
+    fill(p, n, 0xAB);
+    fl_free(p);
+    var q = fl_calloc(n);
+    assert_eq(load64(q - 16), 1, "the second one is the block the first left");
+    assert_eq(dirty(q, n), 0, "...and every byte of the request reads zero");
+    fill(q, n, 0xCD);
+    fl_free(q);
+    var r = fl_alloc(n);
+    assert_eq(load8(r + n - 1), 0xCD, "fl_alloc of it holds the last owner's bytes, as a small block does");
+    fl_free(r);
+    return 0;
+}
+
+fn rows_edges(): i64 {
+    test_group("a block of 256 KB is kept, one byte more is not");
+    drain();
+    leave_tag(262144, TAG);
+    assert_eq(finds_tag(262144, TAG), 1, "262144 bytes: kept");
+    leave_tag(262145, TAG);
+    assert_eq(finds_tag(262145, TAG), 0, "262145 bytes: unmapped at its free");
+    leave_tag(1048576, TAG);
+    assert_eq(finds_tag(1048576, TAG), 0, "1 MB: unmapped at its free");
+    return 0;
+}
+
+# Free `count` blocks of n bytes at once, then count how many of the next `count` are reused.
+fn reused_of(count, n): i64 {
+    var i = 0;
+    while (i < count) { store64(&_held + i * 8, fl_alloc(n)); i = i + 1; }
+    i = 0;
+    while (i < count) { fl_free(load64(&_held + i * 8)); i = i + 1; }
+    var hits = 0;
+    i = 0;
+    while (i < count) {
+        var p = fl_alloc(n);
+        hits = hits + load64(p - 16);
+        store64(&_held + i * 8, p);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < count) { fl_free(load64(&_held + i * 8)); i = i + 1; }
+    return hits;
+}
+
+fn rows_budget(): i64 {
+    test_group("at most 2 MB is kept; a full cache still takes a new size");
+    drain();
+    assert_eq(reused_of(18, 8008), 18, "18 columns of 8 KB freed together all come back (pravash)");
+    drain();
+    # 65536 + 16 bytes is mapped as 20 pages, 81,920 bytes: 25 of them fit in 2 MB.
+    assert_eq(reused_of(40, 65536), 25, "of 40 blocks of 64 KB freed together, 2 MB worth come back");
+    leave_tag(8008, TAG);
+    assert_eq(finds_tag(8008, TAG), 1, "with the budget full of 64 KB blocks, an 8 KB one is kept");
+    leave_tag(262144, TAG);
+    assert_eq(finds_tag(262144, TAG), 1, "...and so is a 256 KB one");
+    drain();
+    assert_eq(reused_of(300, 5000), 256, "300 blocks of 5000 bytes: 2 MB of two-page mappings");
+    leave_tag(262144, TAG);
+    assert_eq(finds_tag(262144, TAG), 1, "with the budget full of small ones, a 256 KB block is kept");
+    # 26 blocks of 64 KB are one more than the budget holds, so each round frees one that cannot be
+    # kept. Making room for it dropped the 8 KB block, and kept nothing in its place.
+    drain();
+    var hits = 0;
+    var r = 0;
+    while (r < 100) {
+        var i = 0;
+        while (i < 26) { store64(&_held + i * 8, fl_alloc(65536)); i = i + 1; }
+        var small = fl_alloc(8008);
+        hits = hits + load64(small - 16);
+        fl_free(small);
+        i = 0;
+        while (i < 26) { fl_free(load64(&_held + i * 8)); i = i + 1; }
+        r = r + 1;
+    }
+    assert_eq(hits, 99, "a block that cannot be kept drops none of another size (100 rounds, the first fresh)");
+    return 0;
+}
+
+fn rows_double_free(): i64 {
+    test_group("a large block freed twice is refused, and has one owner");
+    drain();
+    fl_poison_reset();
+    var p = fl_alloc(20000);
+    fl_free(p);
+    assert_eq(fl_poison_violations(), 0, "the first free is clean");
+    assert_eq(fl_free(p), 0, "the second answers 0");
+    assert_eq(fl_poison_violations(), 1, "...reported as a double free");
+    var a = fl_alloc(20000);
+    var b = fl_alloc(20000);
+    assert(a != b, "the next two blocks are two blocks");
+    fl_free(a);
+    fl_free(b);
+    assert_eq(fl_poison_violations(), 1, "and their frees are clean");
+    fl_poison_reset();
+    return 0;
+}
+
+fn rows_poison(): i64 {
+    test_group("poison mode bypasses the cache both ways");
+    drain();
+    leave_tag(65536, TAG);                         # kept
+    fl_poison_enable();
+    var p = fl_alloc(65536);
+    assert_eq(load8(p), fl_poison_byte(), "a poisoned block is all fill");
+    store64(p + 65528, TAG + 1);
+    fl_free(p);                                    # unmapped
+    var plain_freed_poisoned = 0;
+    fl_poison_disable();
+    assert_eq(finds_tag(65536, TAG), 1, "the kept block is still there, and is the plain one");
+    var q = fl_alloc(65536);
+    fl_poison_enable();
+    fl_free(q);                                    # a plain block freed in poison mode: unmapped
+    fl_poison_disable();
+    var r = fl_alloc(65536);
+    plain_freed_poisoned = load64(r - 16);
+    assert_eq(plain_freed_poisoned, 0, "a plain block freed in poison mode was not kept");
+    fl_free(r);
+    assert_eq(fl_poison_violations(), 0, "no violation was counted");
+    return 0;
+}
+
+# ---- threads ----
+var _bar = 0;
+var _got: i64[4];
+var _mism = 0;
+var _work = 0;
+
+# 0 where thread_create runs the body INLINE (agnos): the barrier opens first there, and the rows
+# prove liveness and correctness, not the interleaving (freelist_thread_safe.tcyr's rule).
+fn _real_threads(): i64 { return THREADS_CONCURRENT; }
+
+fn _w_take(arg): i64 {
+    while (atomic_load(&_bar) == 0) { }
+    store64(&_got + arg * 8, fl_alloc(5000));
+    return 0;
+}
+
+# Allocate, stamp both ends, read back, free, over sizes that share buckets and fill the budget.
+fn _w_cycle(arg): i64 {
+    while (atomic_load(&_bar) == 0) { }
+    var i = 0;
+    var bad = 0;
+    while (i < 4000) {
+        var n = 5000 + ((i * 7 + arg * 13) % 40) * 6000;
+        var p = fl_alloc(n);
+        var st = (arg + 1) * 1000000 + i;
+        store64(p, st);
+        store64(p + n - 8, st);
+        if (load64(p) != st) { bad = bad + 1; }
+        if (load64(p + n - 8) != st) { bad = bad + 1; }
+        if (fl_capacity(p) != n) { bad = bad + 1; }
+        fl_free(p);
+        i = i + 1;
+    }
+    atomic_fetch_add(&_mism, bad);
+    atomic_fetch_add(&_work, i);
+    return 0;
+}
+
+fn _go(fp): i64 {
+    _bar = 0;
+    if (_real_threads() == 0) { atomic_store(&_bar, 1); }
+    var t0 = thread_create(fp, 0);
+    var t1 = thread_create(fp, 1);
+    var t2 = thread_create(fp, 2);
+    var t3 = thread_create(fp, 3);
+    atomic_store(&_bar, 1);
+    thread_join(t0);
+    thread_join(t1);
+    thread_join(t2);
+    thread_join(t3);
+    return 0;
+}
+
+fn rows_threads(): i64 {
+    test_group("four threads race one kept block, and cycle mixed sizes");
+    drain();
+    var twice = 0;
+    var r = 0;
+    while (r < 64) {
+        leave_tag(5000, TAG);                      # one kept block of that length
+        _go(&_w_take);
+        var i = 0;
+        while (i < 4) {
+            var j = i + 1;
+            while (j < 4) {
+                if (load64(&_got + i * 8) == load64(&_got + j * 8)) { twice = twice + 1; }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        fl_poison_enable();                        # unmap all four: the next round keeps one
+        i = 0;
+        while (i < 4) { fl_free(load64(&_got + i * 8)); i = i + 1; }
+        fl_poison_disable();
+        r = r + 1;
+    }
+    assert_eq(twice, 0, "64 rounds: no block was handed to two threads");
+    _go(&_w_cycle);
+    assert_eq(_work, 16000, "every cycle ran");
+    assert_eq(_mism, 0, "no thread read another's stamp or a wrong capacity");
+    assert_lte(_fl_big_bytes, 2097152, "the cache ends within its budget");
+    assert_eq(fl_poison_violations(), 0, "no free was taken for a second one");
+    return 0;
+}
+
+fn run(): i64 {
+    alloc_init();
+    # Under CYRIUS_POISON the mode is on from the start; the cache is plain mode's.
+    poison_trap_set(0);
+    fl_poison_disable();
+    fl_poison_reset();
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cx: the large-block cache (cxvm cannot map guest memory, so a large fl_alloc answers 0)");
+    return 0;
+    #endif
+    rows_filed_sizes();
+    rows_size_steps();
+    rows_calloc();
+    rows_edges();
+    rows_budget();
+    rows_double_free();
+    rows_poison();
+    rows_threads();
+    return 0;
+}
+run();
+var r = assert_summary();

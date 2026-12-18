@@ -716,9 +716,10 @@ fn _pe_route_lit(S, n, a): i64 {
 # emitter (the backend's translation fires at that argc only). `_macho_routed` (the syscall() parse) and
 # `_macho_reroute_argc` (the arity warning) both read it — the warning's table was a hand-kept mirror until 6.7.20.
 #   arm64: libSystem routines bound into __DATA_CONST.__got (slots in macho/emit_arm64.cyr's bind order):
-#     1700 pthread_create (6.5.44) and 1701 fork, errno via ___error (6.6.13), the "__got-bound libSystem routine"
-#     sub-band (not BSD 700 / 701: bsdthread_create EINVALs in a libSystem process, and a raw BSD fork skips
-#     libpthread's child setup); exit / write / read (5.5.13, 5.5.14); 228 _clock_gettime_nsec_np (5.6.6); 35
+#     1700 pthread_create (6.5.44), 1701 fork, errno via ___error (6.6.13), and 1702 pthread_detach (6.7.22), the
+#     "__got-bound libSystem routine" sub-band (not BSD 700 / 701: bsdthread_create EINVALs in a libSystem process,
+#     and a raw BSD fork skips libpthread's child setup); exit / write / read (5.5.13, 5.5.14); 228
+#     _clock_gettime_nsec_np (5.6.6); 35
 #     nanosleep is ESYSXLAT's EMACHO_NANOSLEEP_ARM, at argc 3 only since 6.6.10.
 #   x86_64: Darwin has neither clock_gettime nor nanosleep (6.5.16): 228 is ns from gettimeofday, 35 poll(NULL, 0, ms).
 # A wrong arity is neither rerouted nor run: it warns (`_macho_warn_unrouted`) and SIGSYSes. CHANGELOG [6.7.20]
@@ -730,6 +731,7 @@ fn _macho_route_lit(S, tgt, n, a): i64 {
     if (tgt == 2) {
         if (n == 1700) { if (a == 5) { EMACHO_PTHREAD_CREATE_ARM(S); } return 5; }
         if (n == 1701) { if (a == 1) { EMACHO_FORK_ARM(S); } return 1; }
+        if (n == 1702) { if (a == 2) { EMACHO_PTHREAD_DETACH_ARM(S); } return 2; }
         if (n == 60) { if (a == 2) { EMACHO_EXIT_ARM(S); } return 2 + 256; }
         if (n == 1) { if (a == 4) { EMACHO_WRITE_ARM(S); } return 4 + 256; }
         if (n == 0) { if (a == 4) { EMACHO_READ_ARM(S); } return 4 + 256; }
