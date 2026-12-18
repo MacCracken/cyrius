@@ -25,7 +25,7 @@
 # +1 (v6.2.8) CERT_REQUESTED; 6.6.13 added +512..+568 (see the block after READ_HOLD_OFF), 6.6.14
 # filled +560 and +568 and added +576 (NOSIGPIPE), 6.6.15 the key-exchange block from +584, 6.6.17
 # the backend tag at +616, 6.7.12 the trust policy at +624, 6.7.18 the KeyUpdate count at +632, 6.7.22
-# +640 and the unchecked-dates flag at +648 (at the end of the list).
+# the idle timeout at +640 and the unchecked-dates flag at +648 (at the end of the list).
 # Nothing outside _tn_ctx_new_in reads this; a new slot goes INSIDE it, never past it.
 var TLS_CTX_LEN          = 656;
 var TLS_CTX_OFF_ROLE       = 0;   # TlsRole (CLIENT/SERVER)
@@ -176,9 +176,11 @@ var TLS_CTX_OFF_CA_POLICY      = 624; # the root set's policy, or 0
 # counts, tls_native_read clears on delivering data); past _TN_KEY_UPDATE_MAX the connection fails.
 # CHANGELOG [6.7.18]
 var TLS_CTX_OFF_KEY_UPDATES    = 632; # consecutive peer KeyUpdates with no application data between them
-# 6.7.22 — TLS_CTX_LEN 640 -> 656. +648: accept the peer's certificates with their dates unchecked
+# 6.7.22 — TLS_CTX_LEN 640 -> 656. +640: the inactivity bound of every read and write, beside the
+# deadline (tls_native_set_idle_timeout). +648: accept the peer's certificates with their dates unchecked
 # (tls_native_set_time_unchecked); without it a verifying handshake whose clock cannot be read fails
 # TLS_ERR_CLOCK. CHANGELOG [6.7.22]
+var TLS_CTX_OFF_IDLE_MS        = 640; # the idle timeout in milliseconds; 0 = none
 var TLS_CTX_OFF_TIME_UNCHECKED = 648; # 1 = certificate dates are not checked; 0 (the default) = they are
 
 # Handshake state-machine events. The protocol-message build/parse

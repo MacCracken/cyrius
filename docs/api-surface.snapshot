@@ -5973,6 +5973,7 @@ tls::tls_get_early_data_status/1
 tls::tls_get_peer_spki_der/3
 tls::tls_get_session/1
 tls::tls_init_main/0
+tls::tls_pending/1
 tls::tls_read/3
 tls::tls_read_early_data/3
 tls::tls_session_free/1
@@ -5980,6 +5981,7 @@ tls::tls_session_get_max_early_data/1
 tls::tls_set_alpn/3
 tls::tls_set_backend/1
 tls::tls_set_deadline/2
+tls::tls_set_idle_timeout/2
 tls::tls_set_session/2
 tls::tls_set_verify/3
 tls::tls_supports_early_data/0
@@ -5997,9 +5999,11 @@ tls_native_conn::tls_native_get_peer_cert_der/3
 tls_native_conn::tls_native_get_peer_spki_der/3
 tls_native_conn::tls_native_get_state/1
 tls_native_conn::tls_native_get_version/1
+tls_native_conn::tls_native_pending/1
 tls_native_conn::tls_native_read/3
 tls_native_conn::tls_native_set_deadline/2
 tls_native_conn::tls_native_set_entropy/1
+tls_native_conn::tls_native_set_idle_timeout/2
 tls_native_conn::tls_native_set_time_unchecked/2
 tls_native_conn::tls_native_set_transport/3
 tls_native_conn::tls_native_set_version_range/3
