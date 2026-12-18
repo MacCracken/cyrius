@@ -869,6 +869,57 @@ rest is what the source already says.
   agnos kernel, as on Linux and as `sys_connect` there. Each opened a second connection and lost the first, which kept
   one of the kernel's 8 slots until exit. Close the fd and take a new one to connect again.
 
+#### Native TLS (lane tls)
+
+**TLS-1 — Windows: a copy of a distrusted certificate is distrusted too (a fix, no decision)**
+- A certificate in the `Disallowed` store is matched by what its issuer signed, not by its whole DER, so a copy with
+  another valid ECDSA signature is refused. Nothing else changes; there is nothing to migrate.
+
+**TLS-2 — a verifying handshake whose clock cannot be read fails TLS_ERR_CLOCK (a2, an agent default)**
+- Changes what it computes: `tls_native_connect` / `tls_native_accept` (and `tls_connect*` / `tls_accept*` over them)
+  that verify the peer fail with `TLS_ERR_CLOCK` (-24) when the wall clock answers 0 or less. They accepted the
+  certificate with its dates unchecked, an expired one included.
+- Who meets it: an agnos host whose RTC cannot be read, and a freestanding host whose transport has a `now_fn` that
+  returns 0. Nothing changes where the clock reads, or under `TLS_VERIFY_NONE`.
+- Migrate: give `now_fn` a real time, or ask for unchecked dates by name with `tls_native_set_time_unchecked(ctx, 1)`
+  before the handshake (in the pre-handshake hook, on the handle).
+
+**TLS-3 — new public names: an inactivity timeout and the held-plaintext count**
+- `tls_set_idle_timeout` / `tls_pending` (lib/tls.cyr), `tls_native_set_idle_timeout` / `tls_native_pending` /
+  `tls_native_set_time_unchecked` and the code `TLS_ERR_CLOCK` are new: a program with its own function of one of those
+  names renames it (6.7.19's D6). With neither a deadline nor an idle timeout set, reads and writes are as before.
+- A caller that re-armed `tls_set_deadline` before every read to bound a silent peer can use the idle timeout instead,
+  which does not cut a slow record that is still arriving.
+
+**TLS-4 — native TLS: a failed write reports the alert the peer had already sent (a fix, no decision)**
+- Changes what it computes: `tls_write` / `tls_native_write` answer `TLS_ERR_ALERT` (-17), not `TLS_ERR_IO` (-12), when
+  the connection is gone but the peer's alert had arrived — a server refusing the client's certificate in TLS 1.3 — and
+  so does every later read. A retry on `TLS_ERR_IO` no longer retries such a refusal. Windows drops the alert with the
+  reset, and an agnos socket is not asked what it holds, so it stays `TLS_ERR_IO` on both.
+
+**TLS-5 — new public names in lib/net.cyr: the localhost test, the resolver-file readers, an IPv6 parser, scopes**
+- New: `net_is_localhost`, `net_hosts_ipv4`, `net_hosts_ipv6`, `net_nameserver_ipv4`, `net_nameserver_ipv6`,
+  `net_parse_ipv6`, `net_if_index`, `sockaddr_in6_scoped`, `net_connect_nb6_scoped`, `sock_sendto6_scoped`. A program
+  with its own function of one of those names renames it or drops it for the stdlib's (6.7.19's D6).
+- lib/net.cyr now includes lib/tls_hostid.cyr (its `_tn_parse_*` names; no includes of its own): a `lib/` populated by
+  hand needs that file beside net.cyr. `cyrius deps` follows the include.
+- A caller of the private `_net_is_localhost` / `_net_conf_scan` moves to the public names. Both still answer as before
+  until a sandhi release has moved.
+
+**TLS-6 — a name lookup takes a deadline: net_resolve_ipv4_ms, net_dns_query_ipv4_ms**
+- Two new public names in lib/net.cyr, renamed as under TLS-5 when a program has its own. A caller that checked its
+  deadline before `net_resolve_ipv4` passes what is left of it instead; on Windows that bounds the system resolver too.
+- Changes what it computes: `net_dns_query_ipv4`, and `net_resolve_ipv4` over it on Linux and macOS, keeps listening for
+  its 2 s after an empty datagram or a signal handler, where either ended that send's wait, and gives up after the two
+  sends' 4 s when stray datagrams keep coming (each read waited 2 s of its own, so up to 30 s).
+- Changes what it computes: where resolv.conf lists IPv6 nameservers only, `net_resolve_ipv4` (Linux, macOS) asks the
+  first of them. It asked 127.0.0.1, so a name resolved only where something listened there.
+
+**TLS-7 — http_get's HTTP_TIMEOUT_MS covers the name lookup (a fix, no decision)**
+- Changes what it computes: `http_get` / `http_get_r` / `http_get_a` fail (`HTTP_ERROR` / `Err(HttpNetErr)`) when
+  `HTTP_TIMEOUT_MS` passes during the host's lookup; the clock used to start after it. At the default, 30 s, no lookup
+  is cut on Linux or macOS (4 s at most). A caller that set it under a second for a host whose DNS is slow raises it.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

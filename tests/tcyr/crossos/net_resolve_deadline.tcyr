@@ -1,0 +1,413 @@
+# net_resolve_deadline.tcyr — 6.7.22: a name lookup ends when the caller's time is up:
+# net_resolve_ipv4_ms(host, ms) on every target and net_dns_query_ipv4_ms under it
+# (issues/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md, filed by sandhi).
+#
+# ⛔ WHY. net_resolve_ipv4 took no time argument. On Windows it is getaddrinfo, which has none
+# either, so a request's own deadline could not cover its DNS; on Linux and macOS a silent
+# nameserver held it for 2 x 2 s, and stray datagrams for longer, because every read waited its
+# own 2 s afresh.
+#
+# THE ROWS (a nameserver of this file's own on 127.0.0.1; no DNS leaves the host but W's)
+#   Q1  a silent nameserver, 600 ms: -1 at about 600 ms, the query sent twice with one id
+#   Q2  0 ms: -1 at once, nothing sent
+#   Q3  a stray datagram every 200 ms, 600 ms: still over at about 600 ms
+#   Q4  three empty datagrams and three 600-byte strays ahead of the answer: the answer
+#   Q5  the first query lost, 1,000 ms: the second one's answer
+#   Q6  an answer after 150 ms, 5,000 ms: the answer, when it comes
+#   Q7  no bound: a stray every 900 ms ends with the two sends (about 4 s), not 8 reads a send
+#   Q8  two signal handlers run while the answer is on its way: the answer (Linux, macOS)
+#   F   the steps by file (Linux, macOS): the hosts file answers at 0 ms; a silent nameserver
+#       from resolv.conf is bounded; its answer is taken; a resolv.conf with only an IPv6
+#       nameserver (::1 here) has that one asked — 127.0.0.1 was asked before 6.7.22
+#   R   net_resolve_ipv4_ms at 0 ms: a literal and localhost answer without a lookup
+#   W   Windows, the SYSTEM resolver: 0 ms is -1 at once; a name that takes it longer ends at
+#       100 ms; this computer's address is net_resolve_ipv4's; cancelled
+#       lookups keep no handle
+#
+# MEASURED BEFORE (the 6.7.21 lib): no _ms verb exists. net_dns_query_ipv4 with a silent
+# nameserver took 4,086 ms on x86_64 and 4,017 ms on cass; a single-label name took cass's
+# getaddrinfo 1,282 ms.
+# ⚠ Wine is no evidence for W: its GetAddrInfoExW honours the timeout argument real Windows
+# refuses, and its resolver is the host's. The timed W rows are cass's.
+# CHANGELOG [6.7.22]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/thread.cyr"
+include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+# Pack a.b.c.d the way sock_connect wants it (network byte order in memory).
+fn _rd_ip(a, b, c, d): i64 { return a | (b << 8) | (c << 16) | (d << 24); }
+
+# Milliseconds since `t0` (clock_now_ns).
+fn _rd_ms(t0): i64 { return (clock_now_ns() - t0) / 1000000; }
+
+# Print `s` with no newline.
+fn _rd_say(s): i64 { return print(s, strlen(s)); }
+
+# The row that says when a bounded call ended: no earlier than `lo` ms, and before `hi`.
+fn _rd_took(took, lo, hi, what): i64 {
+    if (took < lo || took >= hi) { _rd_say("  took (ms): "); fmt_int(took); println(""); }
+    assert(took >= lo && took < hi, what);
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+var _rd_fd = 0 - 1;      # the fake nameserver's socket
+var _rd_port = 0;
+var _rd_stop = 0;        # set to end _rd_server
+var _rd_kind = 0;        # what _rd_server does with the first query it reads
+var _rd_gap = 0;         # kind 1: milliseconds between two strays
+
+# A udp_socket on 127.0.0.1, its port in _rd_port, its reads bounded by 5 s: the fd, or -1.
+fn _rd_bind(): i64 {
+    var ut, fd = udp_socket();
+    if (is_err_result(ut) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(fd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(fd); return 0 - 1; }
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { sock_close(fd); return 0 - 1; }
+    _rd_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    sock_set_recv_timeout(fd, 5, 0);
+    return fd;
+}
+
+# recvfrom: one datagram into buf[0, 512) and its 16-byte source address into `sa`; the length or a
+# negative number. sys_recvfrom declines on Windows, so ws2_32's is called there.
+fn _rd_recvfrom(fd, buf, sa): i64 {
+    var sl[8];
+    store64(&sl, 16);
+    #ifdef CYRIUS_TARGET_WIN
+    var f = syscall(0xF014, syscall(0xF013, "ws2_32.dll"), "recvfrom");
+    var n = callptr(f, fd, buf, 512, 0, sa, &sl) & 0xFFFFFFFF;
+    if (n == 0xFFFFFFFF) { return 0 - 1; }
+    return n;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return sys_recvfrom(fd, buf, 512, 0, sa, &sl);
+    #endif
+}
+
+# Send b[0, n) back to the address `sa` a query came from.
+fn _rd_reply(fd, b, n, sa): i64 {
+    return sock_sendto(fd, b, n, load32(sa + 4) & 0xFFFFFFFF, (load8(sa + 2) << 8) | load8(sa + 3));
+}
+
+# Turn the query q[0, n) into its answer, one A record 10.1.2.3, in place: the new length.
+fn _rd_answer(q, n): i64 {
+    store8(q + 2, 0x81);
+    store8(q + 3, 0x80);
+    store8(q + 7, 1);                        # ANCOUNT
+    memset(q + n, 0, 16);
+    store8(q + n, 0xC0);
+    store8(q + n + 1, 12);                   # the question's name
+    store8(q + n + 3, 1);                    # A
+    store8(q + n + 5, 1);                    # IN
+    store8(q + n + 11, 4);                   # RDLENGTH
+    store32(q + n + 12, _rd_ip(10, 1, 2, 3));
+    return n + 16;
+}
+
+# The fake nameserver's thread. Kinds: 1 a stray (a wrong id) every _rd_gap ms until _rd_stop;
+# 2 three empty datagrams, three 600-byte strays, then the answer; 3 the second query's answer only; 4 the
+# answer after 150 ms.
+fn _rd_server(arg): i64 {
+    var q[1024];
+    var sa[16];
+    memset(&q, 0, 1024);
+    var n = _rd_recvfrom(_rd_fd, &q, &sa);
+    if (n < 12) { return 0; }
+    if (_rd_kind == 1) {
+        store8(&q, load8(&q) ^ 0xFF);
+        var left = _rd_gap;
+        while (atomic_load(&_rd_stop) == 0) {
+            if (left >= _rd_gap) { _rd_reply(_rd_fd, &q, n, &sa); left = 0; }
+            sleep_ms(20);
+            left = left + 20;
+        }
+        return 0;
+    }
+    if (_rd_kind == 2) {
+        # Three of each, under the 8 a send may read: one that ended a try would end both tries.
+        var id = load8(&q);
+        store8(&q, id ^ 0xFF);
+        var k = 0;
+        while (k < 3) { _rd_reply(_rd_fd, &q, 0, &sa); k = k + 1; }
+        while (k < 6) { _rd_reply(_rd_fd, &q, 600, &sa); k = k + 1; }
+        store8(&q, id);
+    }
+    if (_rd_kind == 3) { n = _rd_recvfrom(_rd_fd, &q, &sa); }
+    if (_rd_kind == 4) { sleep_ms(150); }
+    if (n >= 12) { _rd_reply(_rd_fd, &q, _rd_answer(&q, n), &sa); }
+    return 0;
+}
+
+var _rd_addr = 0;        # what the last _rd_ask answered
+
+# Ask a fresh fake nameserver of `kind` for a.example within `ms`: the milliseconds it took, the
+# address in _rd_addr; -1 when the server could not be set up.
+fn _rd_ask(kind, gap, ms): i64 {
+    _rd_kind = kind;
+    _rd_gap = gap;
+    atomic_store(&_rd_stop, 0);
+    _rd_fd = _rd_bind();
+    if (_rd_fd < 0) { return 0 - 1; }
+    var th = thread_create(&_rd_server, 0);
+    if (th == 0) { sock_close(_rd_fd); return 0 - 1; }
+    var t0 = clock_now_ns();
+    _rd_addr = net_dns_query_ipv4_ms("a.example", INADDR_LOOPBACK(), _rd_port, ms);
+    var took = _rd_ms(t0);
+    atomic_store(&_rd_stop, 1);
+    thread_join(th);
+    sock_close(_rd_fd);
+    return took;
+}
+
+fn _rd_silent_rows(): i64 {
+    test_group("6.7.22 — Q1, Q2: a nameserver that never answers");
+    var fd = _rd_bind();
+    assert(fd >= 0, "a socket nothing reads, on 127.0.0.1");
+    if (fd < 0) { return 0; }
+    var t0 = clock_now_ns();
+    assert_eq(net_dns_query_ipv4_ms("a.example", INADDR_LOOPBACK(), _rd_port, 600), 0 - 1, "Q1 600 ms: no address");
+    _rd_took(_rd_ms(t0), 580, 2500, "Q1 …at about 600 ms (4 s with no bound)");
+    var a[512];
+    var b[512];
+    sock_set_recv_timeout(fd, 1, 0);
+    var t1, n1 = sock_recv(fd, &a, 512);
+    var t2, n2 = sock_recv(fd, &b, 512);
+    assert_eq(is_err_result(t1), 0, "Q1 …the query arrived");
+    assert_eq(is_err_result(t2), 0, "Q1 …and was sent again inside the bound");
+    assert(n1 == n2 && memeq(&a, &b, n1) == 1, "Q1 …the same query, the same id");
+    sock_set_recv_timeout(fd, 0, 200000);
+    var t3, n3 = sock_recv(fd, &a, 512);
+    assert_eq(is_err_result(t3), 1, "Q1 …and not a third time");
+    t0 = clock_now_ns();
+    assert_eq(net_dns_query_ipv4_ms("a.example", INADDR_LOOPBACK(), _rd_port, 0), 0 - 1, "Q2 0 ms: no address");
+    _rd_took(_rd_ms(t0), 0, 500, "Q2 …at once");
+    var t4, n4 = sock_recv(fd, &a, 512);
+    assert_eq(is_err_result(t4), 1, "Q2 …with nothing sent");
+    sock_close(fd);
+    return 0;
+}
+
+fn _rd_stray_rows(): i64 {
+    test_group("6.7.22 — Q3 - Q7: datagrams that are not the answer, a lost query, a late answer");
+    var took = _rd_ask(1, 200, 600);
+    assert_eq(_rd_addr, 0 - 1, "Q3 a stray every 200 ms, 600 ms: no address");
+    _rd_took(took, 580, 2500, "Q3 …and they do not stretch the bound (8 a send would take 3.2 s)");
+    took = _rd_ask(2, 0, 3000);
+    assert_eq(_rd_addr, _rd_ip(10, 1, 2, 3), "Q4 three empty datagrams and three 600-byte strays first: the answer");
+    _rd_took(took, 0, 1400, "Q4 …to the first query, not its repeat at 1,500 ms");
+    took = _rd_ask(3, 0, 1000);
+    assert_eq(_rd_addr, _rd_ip(10, 1, 2, 3), "Q5 the first query lost, 1,000 ms: the repeat's answer");
+    took = _rd_ask(4, 0, 5000);
+    assert_eq(_rd_addr, _rd_ip(10, 1, 2, 3), "Q6 an answer after 150 ms, 5,000 ms: the answer");
+    _rd_took(took, 140, 2400, "Q6 …when it comes, not when the time is up");
+    took = _rd_ask(1, 900, 0 - 1);
+    assert_eq(_rd_addr, 0 - 1, "Q7 a stray every 900 ms, no bound: no address");
+    _rd_took(took, 3900, 7000, "Q7 …after the two sends' 2 s each (14 s when each read had its own 2 s)");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+# The answer comes 300 ms after the query; a caught SIGALRM lands in the wait at 60 and at 120 ms.
+# The nameserver is a forked child here: a signal sent to the process must find the waiting thread.
+fn _rd_signal_rows(): i64 {
+    test_group("6.7.22 — Q8: a signal handler does not end the wait");
+    _rd_fd = _rd_bind();
+    assert(_rd_fd >= 0, "Q8 a socket on 127.0.0.1");
+    if (_rd_fd < 0) { return 0; }
+    assert_eq(_si_catch(14), 0, "Q8 SIGALRM is caught, without SA_RESTART");
+    var pid = sys_fork();
+    if (pid == 0) {
+        var q[1024];
+        var sa[16];
+        var n = _rd_recvfrom(_rd_fd, &q, &sa);
+        _si_nap(60);
+        sys_kill(sys_getppid(), 14);
+        _si_nap(60);
+        sys_kill(sys_getppid(), 14);
+        _si_nap(180);
+        if (n >= 12) { _rd_reply(_rd_fd, &q, _rd_answer(&q, n), &sa); }
+        sys_exit(0);
+    }
+    assert(pid > 0, "Q8 the nameserver's fork");
+    var t0 = clock_now_ns();
+    var a = net_dns_query_ipv4_ms("a.example", INADDR_LOOPBACK(), _rd_port, 3000);
+    _rd_took(_rd_ms(t0), 280, 1400, "Q8 the wait outlived both, and ended with the answer");
+    assert_eq(a, _rd_ip(10, 1, 2, 3), "Q8 …which is the address");
+    assert_eq(_si_reap(pid), 0, "Q8 the nameserver exited");
+    sock_close(_rd_fd);
+    return 0;
+}
+
+# A datagram socket on [::1], its port in _rd_port, its reads bounded by 5 s: the fd, or -1.
+fn _rd_bind6(): i64 {
+    var lo6[16];
+    memset(&lo6, 0, 16);
+    store8(&lo6 + 15, 1);
+    var fd = sys_socket(AF_INET6, SOCK_DGRAM, 0);
+    if (fd < 0) { return 0 - 1; }
+    var sa[28];
+    var sl[8];
+    store64(&sl, 28);
+    if (sys_bind(fd, _net_sa6_fill(&sa, &lo6, 0), 28) != 0) { sock_close(fd); return 0 - 1; }
+    if (sys_getsockname(fd, &sa, &sl) != 0) { sock_close(fd); return 0 - 1; }
+    _rd_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    sock_set_recv_timeout(fd, 5, 0);
+    return fd;
+}
+
+# The fake nameserver's thread on _rd_bind6's socket: one query, its answer.
+fn _rd_server6(arg): i64 {
+    var q[1024];
+    var sa[28];
+    var sl[8];
+    store64(&sl, 28);
+    var n = sys_recvfrom(_rd_fd, &q, 512, 0, &sa, &sl);
+    if (n >= 12) { sys_sendto(_rd_fd, &q, _rd_answer(&q, n), 0, &sa, 28); }
+    return 0;
+}
+
+# The resolver's steps over this file's own hosts and resolv.conf.
+fn _rd_file_rows(): i64 {
+    test_group("6.7.22 — F: the hosts file, then the nameserver resolv.conf names");
+    var hosts = test_scratch("cy6722_dl_hosts");
+    var conf = test_scratch("cy6722_dl_resolv");
+    var h = "10.4.4.4 listed.example\n";
+    var c = "nameserver 127.0.0.1\n";
+    assert_eq(file_write_all(hosts, h, strlen(h)), strlen(h), "F the hosts fixture");
+    assert_eq(file_write_all(conf, c, strlen(c)), strlen(c), "F the resolv.conf fixture");
+    _rd_fd = _rd_bind();
+    assert_eq(_net_resolve_files("listed.example", hosts, conf, _rd_port, 0), _rd_ip(10, 4, 4, 4),
+      "F 0 ms: a name in the hosts file needs no server");
+    assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 0), 0 - 1, "F 0 ms: any other name is -1");
+    var t0 = clock_now_ns();
+    assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 400), 0 - 1, "F a silent nameserver, 400 ms: -1");
+    _rd_took(_rd_ms(t0), 380, 2300, "F …at about 400 ms");
+    sock_close(_rd_fd);
+    _rd_kind = 4;
+    _rd_fd = _rd_bind();
+    var th = thread_create(&_rd_server, 0);
+    assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 5000), _rd_ip(10, 1, 2, 3), "F its answer is taken");
+    thread_join(th);
+    sock_close(_rd_fd);
+    var c6 = "nameserver ::1\n";
+    assert_eq(file_write_all(conf, c6, strlen(c6)), strlen(c6), "F a resolv.conf with only an IPv6 nameserver");
+    _rd_fd = _rd_bind6();
+    if (_rd_fd < 0) { println("  skip: F — this host has no IPv6 loopback"); }
+    else {
+        th = thread_create(&_rd_server6, 0);
+        assert_eq(_net_resolve_files("a.example", hosts, conf, _rd_port, 5000), _rd_ip(10, 1, 2, 3), "F …and it is asked");
+        thread_join(th);
+        sock_close(_rd_fd);
+    }
+    xunlink(hosts);
+    xunlink(conf);
+    return 0;
+}
+#endif
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# 1 under wine: its ntdll exports wine_get_version, which no Windows ntdll has.
+fn _rd_is_wine(): i64 {
+    if (syscall(0xF014, syscall(0xF013, "ntdll.dll"), "wine_get_version") != 0) { return 1; }
+    return 0;
+}
+
+# This process's open handles (kernel32!GetProcessHandleCount), or -1.
+fn _rd_handles(): i64 {
+    var f = syscall(0xF014, syscall(0xF013, "kernel32.dll"), "GetProcessHandleCount");
+    if (f == 0) { return 0 - 1; }
+    var n[8];
+    store64(&n, 0);
+    if ((callptr(f, 0 - 1, &n) & 0xFFFFFFFF) == 0) { return 0 - 1; }
+    return load64(&n);
+}
+
+fn _rd_windows_rows(): i64 {
+    test_group("6.7.22 — W: Windows' own resolver, with a bound");
+    var me = getenv("COMPUTERNAME");
+    assert(me != 0, "W COMPUTERNAME is set");
+    if (me != 0) {
+        var want = net_resolve_ipv4(me);
+        assert_neq(want, 0 - 1, "W this computer's name resolves with no bound");
+        assert_eq(net_resolve_ipv4_ms(me, 10000), want, "W …and within 10 s, to the same address");
+    }
+    assert_eq(net_resolve_ipv4_ms("127.1", 10000), 0 - 1, "W a legacy numeric form is refused with a bound too");
+    if (_rd_is_wine() == 1) {
+        println("  skip: W — wine: the timed rows and the handle count are real Windows' (cass)");
+        return 0;
+    }
+    var t0 = clock_now_ns();
+    assert_eq(net_resolve_ipv4_ms("cyrprobe-zero.invalid", 0), 0 - 1, "W 0 ms, a name that is not cached: -1");
+    _rd_took(_rd_ms(t0), 0, 500, "W …at once");
+    # A single-label name nothing answers to: past DNS, Windows asks the link for it, which takes
+    # about a second. A lookup that is really slow, with nothing on the host changed.
+    t0 = clock_now_ns();
+    assert_eq(net_resolve_ipv4_ms("cyrprobe-nohost-b", 100), 0 - 1, "W 100 ms, a name Windows asks the link for: -1");
+    var bounded = _rd_ms(t0);
+    t0 = clock_now_ns();
+    assert_eq(net_resolve_ipv4("cyrprobe-nohost-u"), 0 - 1, "W …the same kind of name with no bound: -1");
+    var whole = _rd_ms(t0);
+    _rd_say("  bounded / unbounded (ms): "); fmt_int(bounded); _rd_say(" / "); fmt_int(whole); println("");
+    _rd_took(bounded, 90, 600, "W …at about 100 ms");
+    if (whole < 600) { println("  skip: W — this host refuses such a name quickly, so the row above says less"); }
+    # Windows keeps handles of its own for the resolver's threads: a one-off rise of 16 to 168
+    # (measured on cass), then none over 600 more lookups. An event left open is one more for EVERY
+    # lookup, so the smallest rise of five rounds tells the two apart.
+    var least = 1000000;
+    var before = _rd_handles();
+    assert(before > 0, "W the process's handles can be counted");
+    _rd_say("  handles after each 60 cancelled lookups: "); fmt_int(before);
+    var round = 0;
+    while (round < 5) {
+        var k = 0;
+        while (k < 60) { net_resolve_ipv4_ms("cyrprobe-leak.invalid", 0); k = k + 1; }
+        var now = _rd_handles();
+        _rd_say(" "); fmt_int(now);
+        if (now - before < least) { least = now - before; }
+        before = now;
+        round = round + 1;
+    }
+    println("");
+    assert(least < 30, "W a cancelled lookup keeps no handle (an event each would be 60 a round)");
+    return 0;
+}
+#endif
+
+alloc_init();
+test_group("6.7.22 — R: no lookup, no clock");
+assert_eq(net_resolve_ipv4_ms("10.1.2.3", 0), _rd_ip(10, 1, 2, 3), "R a literal at 0 ms");
+assert_eq(net_resolve_ipv4_ms("LocalHost.", 0), INADDR_LOOPBACK(), "R localhost at 0 ms");
+assert_eq(net_resolve_ipv4_ms("", 1000), 0 - 1, "R the empty name");
+assert_eq(net_resolve_ipv4_ms(0, 1000), 0 - 1, "R no name at all");
+assert_eq(net_dns_query_ipv4_ms("a..b", INADDR_LOOPBACK(), 9, 1000), 0 - 1, "R a name DNS cannot carry");
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_WIN
+_rd_signal_rows();
+#endif
+_rd_silent_rows();
+_rd_stray_rows();
+#ifndef CYRIUS_TARGET_WIN
+_rd_file_rows();
+#endif
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_rd_windows_rows();
+#endif
+var r = assert_summary();

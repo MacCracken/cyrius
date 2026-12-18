@@ -59,6 +59,16 @@
 # lib fails the same 8 of the 297. The verdict table at every depth is
 # tests/tcyr/crypto/tls_native_ca_eku.tcyr.
 #
+# 6.7.22 (issues/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md): a clock
+# that cannot be read fails a handshake that verifies its peer, TLS_ERR_CLOCK — the server judging a
+# client's certificate and the client judging the server's, TLS 1.3 and 1.2. Until then a now_fn
+# answering 0 (agnos's dead RTC answers it too) went to the verifier as "do not check the dates", so the
+# EXPIRED leaf below was authenticated. tls_native_set_time_unchecked(ctx, 1) asks for that by name, and
+# TLS_VERIFY_NONE reads no clock. On Linux a seccomp filter makes clock_gettime itself fail: the failure
+# answered whatever the stack held.
+# MUTATIONS measured RED: _tn_verify_now handing the verifier _tn_now_unix() as it is; the Linux arm
+# ignoring clock_gettime's return (the seccomp rows).
+#
 # The fixtures (P-256 CA "mtls-ca", every leaf valid 2025-01-01 .. 2049-12-31 except the expired
 # one, notAfter 2027-01-01; the 6.6.16 CA pair and its leaf the same window) are read at a pinned
 # clock of 2030-01-01, so no row is a time bomb.
@@ -278,7 +288,10 @@ fn _mx_write(h, buf, n): i64 {
     return n;
 }
 
-fn _mx_now(): i64 { return 1893456000; }                 # 2030-01-01 00:00 UTC
+var _MX_2030 = 1893456000;                               # 2030-01-01 00:00 UTC
+var _mx_clock = 1893456000;                              # what the transport's clock answers
+var _mx_clock_reads = 0;
+fn _mx_now(): i64 { _mx_clock_reads = _mx_clock_reads + 1; return _mx_clock; }
 
 # Deterministic entropy (xorshift64), reseeded at the start of every run of a side.
 var _mx_rng = 1;
@@ -304,6 +317,9 @@ var _mx_sv_arena = 0;    # the server's
 var _mx_h_mode = 0;      # the OpenSSL SSL_VERIFY_* mode passed to tls_set_verify
 var _mx_h_root = 0;      # a DER trust root, or 0 for none
 var _mx_h_root_n = 0;
+var _mx_h_unchecked = 0; # 1: the server accepts certificates with their dates unchecked (6.7.22)
+var _mx_c_verify = 0;    # 1: the client verifies the server ("localhost", under _mx_ca)
+var _mx_c_unchecked = 0; # 1: so does the client
 # Observations: [0] client tls_native_connect, [1] client read after "ping" (-99 when not run),
 # [2] server accept (TLS_OK or its LAST_ERR), [3] server read (-99), [4] tls_native_get_peer_cert_der
 # on the server, [5] tls_get_peer_spki_der on the server's shim, [6] rounds to the fixed point (0 =
@@ -358,6 +374,9 @@ fn _mx_srv_hook(hctx, handle): i64 {
     if (_mx_h_root != 0) {
         if (tls_native_set_ca_bundle(handle, _mx_h_root, _mx_h_root_n, 1) != TLS_OK) { return 1; }
     }
+    if (_mx_h_unchecked == 1) {
+        if (tls_native_set_time_unchecked(handle, 1) != TLS_OK) { return 1; }
+    }
     return 0;
 }
 
@@ -371,9 +390,13 @@ fn _mx_client_run(v12, ccert, cclen, ckey, cklen): i64 {
     if (_mx_fault == 1) { ca = _mx_ca_fault; }
     _mx_fault_ctx = 0;
     _mx_fault_size = 0;
-    var c = tls_native_new_client_in(ca, 0, 0);
+    var host = 0;
+    if (_mx_c_verify == 1) { host = "localhost"; }
+    var c = tls_native_new_client_in(ca, host, 0);
     _mx_fault_ctx = c;
-    tls_native_set_verify(c, TLS_VERIFY_NONE);            # the server's own chain is not under test
+    if (_mx_c_verify == 1) { tls_native_set_ca_bundle(c, _mx_ca, _mx_ca_n, 1); }
+    else { tls_native_set_verify(c, TLS_VERIFY_NONE); }   # the server's own chain is not under test
+    if (_mx_c_unchecked == 1) { tls_native_set_time_unchecked(c, 1); }
     if (v12 == 1) { tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_2); }
     if (ccert != 0) {
         tls_native_set_client_cert(c, ccert, cclen, 1);
@@ -664,6 +687,120 @@ fn test_fail_after_premaster(): i64 {
     return 0;
 }
 
+# 6.7.22: the clock cannot be read (`t`, 0 or less). The server judging a client's leaf, then the client
+# judging the server's, fails TLS_ERR_CLOCK — the valid leaf as much as the expired one.
+fn _mx_clock_dead(v12, t): i64 {
+    _mx_clock = t;
+    _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_refused(v12, TLS_ERR_CLOCK, "the server, an EXPIRED client leaf: TLS_ERR_CLOCK (it was authenticated)");
+    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_refused(v12, TLS_ERR_CLOCK, "the server, a valid client leaf: TLS_ERR_CLOCK, not CERT_INVALID");
+    _mx_c_verify = 1;
+    _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
+    _mx_c_verify = 0;
+    assert_eq(_mx_obs[0], TLS_ERR_CLOCK, "the client, the server's valid leaf: TLS_ERR_CLOCK");
+    _mx_clock = _MX_2030;
+    return 0;
+}
+
+fn test_unreadable_clock(v12): i64 {
+    test_group("6.7.22 — a clock that cannot be read fails a verifying handshake: now_fn answers 0");
+    _mx_v(v12);
+    _mx_clock_dead(v12, 0);
+    test_group("6.7.22 — …and a negative one is no time either");
+    _mx_v(v12);
+    _mx_clock_dead(v12, 0 - 5);
+
+    test_group("6.7.22 — tls_native_set_time_unchecked: accepted by name, with the dates unchecked");
+    _mx_v(v12);
+    _mx_clock = 0;
+    _mx_h_unchecked = 1;
+    _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_ok("the server, no clock, a valid leaf: authenticated", _mx_cli_n);
+    _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_ok("the server, no clock, the expired leaf: authenticated", _mx_cliExp_n);
+    _mx_row(v12, _mx_cliOther, _mx_cliOther_n, _mx_cliOther_key, _mx_cliOther_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "the server, another CA's leaf: still CERT_INVALID (only the dates are skipped)");
+    _mx_clock = _MX_2030;
+    _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, 1, _mx_ca, _mx_ca_n);
+    _mx_ok("the server, a readable clock, the expired leaf: authenticated (the dates are not checked)", _mx_cliExp_n);
+    _mx_h_unchecked = 0;
+    _mx_c_verify = 1;
+    _mx_c_unchecked = 1;
+    _mx_clock = 0;
+    _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
+    assert_eq(_mx_obs[0], TLS_OK, "the client, no clock: connects");
+    assert_eq(_mx_obs[1], 4, "  …and reads the server's \"pong\"");
+    _mx_c_unchecked = 0;
+
+    test_group("6.7.22 — controls: a readable clock judges the dates, TLS_VERIFY_NONE reads none");
+    _mx_v(v12);
+    _mx_clock = _MX_2030;
+    _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
+    assert_eq(_mx_obs[0], TLS_OK, "the client, 2030: the server's leaf verifies");
+    _mx_clock = 2524694400;                              # 2050-01-02, past every notAfter
+    _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
+    assert_eq(_mx_obs[0], TLS_ERR_CERT_INVALID, "the client, 2050: expired, CERT_INVALID");
+    _mx_c_verify = 0;
+    _mx_clock = 0;
+    _mx_clock_reads = 0;
+    _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
+    _mx_ok("no side verifies, no clock: the handshake completes", 0);
+    assert_eq(_mx_clock_reads, 0, "  …and the clock was never read");
+    _mx_clock = _MX_2030;
+    return 0;
+}
+
+# Leave `t` all over the stack the next call uses: a failed clock_gettime must not read as it.
+fn _mx_dirty_stack(t): i64 {
+    var b[512];
+    var i = 0;
+    while (i < 512) { store64(&b + i, t); i = i + 8; }
+    return load64(&b + 256);
+}
+
+# Every host's own clock reads, and on Linux one that fails is unreadable. LAST: the seccomp filter that
+# makes clock_gettime fail stays on for the rest of the process.
+fn test_default_clock(): i64 {
+    test_group("6.7.22 — the default transport's clock");
+    assert(_tn_now_unix() > 1700000000, "this host's wall clock reads, after 2023-11-14");
+    assert_eq(tls_native_set_time_unchecked(0, 1), TLS_ERR_INVALID_PARAM, "tls_native_set_time_unchecked(0, 1)");
+    var c = tls_native_new_client("localhost", 9);
+    assert(_tn_verify_now(c) > 1700000000, "a fresh ctx judges dates at that time");
+    tls_native_set_time_unchecked(c, 7);
+    assert_eq(_tn_verify_now(c), 0, "  unchecked: the verifier is told to skip them");
+    tls_native_set_time_unchecked(c, 0);
+    assert(_tn_verify_now(c) > 1700000000, "  and back");
+    #ifdef CYRIUS_TARGET_LINUX
+    var nr = 228;                                        # clock_gettime, the kernel's own number
+    #ifdef CYRIUS_ARCH_AARCH64
+    nr = 113;
+    #endif
+    var f[32];                                           # four struct sock_filter {u16, u8, u8, u32}
+    store64(&f, 0x20);                                   # A = seccomp_data.nr
+    store64(&f + 8, 0x15 | (1 << 24) | (nr << 32));      # A == nr ? next : skip one
+    store64(&f + 16, 0x06 | (0x00050001 << 32));         # return ERRNO | EPERM
+    store64(&f + 24, 0x06 | (0x7FFF0000 << 32));         # return ALLOW
+    var prog[16];
+    store64(&prog, 4);
+    store64(&prog + 8, &f);
+    sys_prctl(38, 1, 0, 0, 0);                           # PR_SET_NO_NEW_PRIVS
+    if (sys_prctl(22, 2, &prog, 0, 0) != 0) {            # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+        println("  not run: this kernel (or qemu-user) takes no seccomp filter: a failing clock_gettime");
+        return 0;
+    }
+    var ts[16];
+    assert_eq(syscall(228, 0, &ts), 0 - 1, "a seccomp filter: clock_gettime fails, EPERM");
+    _mx_dirty_stack(_MX_2030);
+    assert_eq(_tn_now_unix(), 0, "  the clock is unreadable, not whatever the stack held");
+    _mx_dirty_stack(_MX_2030);
+    assert_eq(_tn_verify_now(c), TLS_ERR_CLOCK, "  a verifying ctx fails TLS_ERR_CLOCK");
+    assert_eq(tls_native_get_last_error(c), TLS_ERR_CLOCK, "  …and keeps the code");
+    #endif
+    return 0;
+}
+
 # A2 at the API: the OpenSSL bitmask -> native mode, never less strict than asked.
 fn test_set_verify_modes(): i64 {
     test_group("6.6.14 — tls_set_verify maps SSL_VERIFY_FAIL_IF_NO_PEER_CERT through");
@@ -702,8 +839,11 @@ fn _mx_all(): i64 {
     test_matrix(0);
     test_matrix(1);
     test_fail_after_premaster();
+    test_unreadable_clock(0);
+    test_unreadable_clock(1);
     tls_native_set_entropy(0);
     tls_native_set_transport(0, 0, 0);
+    test_default_clock();
     return 0;
 }
 

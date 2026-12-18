@@ -464,12 +464,90 @@ fn _tp_deny_sig(len, a): i64 {
     return _tn_pol_set_sighash(_tn_pol_new(0, 0, 0, 0, 0, 0), len, 1, _tp_tbs(load64(a), len));
 }
 
-# A policy that distrusts the certificate `c` (parsed) byte for byte.
+# A policy that distrusts the certificate `c` (parsed), by what its issuer signed (6.7.22).
 fn _tp_deny_cert(c): i64 {
     var l = alloc(16);
     store64(l, load64(c));
     store64(l + 8, load64(c + 8));
     return _tn_pol_new(0, 0, 1, l, 0, 0);
+}
+
+# Write the non-negative big-endian number v[0..n) as a minimal DER INTEGER at out; its length.
+fn _tp_der_int(v, n, out): i64 {
+    var i = 0;
+    while (i < n - 1 && (load8(v + i) & 0xFF) == 0) { i = i + 1; }
+    var pad = 0;
+    if ((load8(v + i) & 0xFF) >= 0x80) { pad = 1; }
+    store8(out, 2);
+    store8(out + 1, n - i + pad);
+    store8(out + 2, 0);
+    memcpy(out + 2 + pad, v + i, n - i);
+    return 2 + pad + n - i;
+}
+
+var _tp_twin_len = 0;
+
+# The other valid form of the ecdsa-with-SHA256 certificate der[0..len) (a P-256 issuer's): the same
+# tbsCertificate and signatureAlgorithm with the signature (r, n - s), as a fresh DER of _tp_twin_len
+# bytes. Anyone holding the certificate can make it. 0 when the DER is not that shape.
+fn _tp_twin(der, len): i64 {
+    _tp_twin_len = 0;
+    var cp = 0;
+    var cl = 0;
+    if (_tn_der_hdr(der, len, 0, &cp, &cl) != 0x30) { return 0; }
+    var tp = 0;
+    var tl = 0;
+    if (_tn_der_hdr(der, len, cp, &tp, &tl) != 0x30) { return 0; }       # tbsCertificate
+    var ap = 0;
+    var al = 0;
+    if (_tn_der_hdr(der, len, tp + tl, &ap, &al) != 0x30) { return 0; }  # signatureAlgorithm
+    var bp = 0;
+    var bl = 0;
+    if (_tn_der_hdr(der, len, ap + al, &bp, &bl) != 0x03) { return 0; }  # signature BIT STRING
+    var sp = 0;
+    var sl = 0;
+    if (_tn_der_hdr(der, len, bp + 1, &sp, &sl) != 0x30) { return 0; }   # Ecdsa-Sig-Value
+    var rp = 0;
+    var rl = 0;
+    if (_tn_der_hdr(der, len, sp, &rp, &rl) != 0x02) { return 0; }
+    var ip = 0;
+    var il = 0;
+    if (_tn_der_hdr(der, len, rp + rl, &ip, &il) != 0x02) { return 0; }
+    var n = hex_decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 64);
+    var d[32];
+    var borrow = 0;
+    var i = 31;
+    while (i >= 0) {
+        var sb = 0;
+        var k = il - 32 + i;                                             # s is 1 .. 33 bytes, big-endian
+        if (k >= 0) { sb = load8(der + ip + k) & 0xFF; }
+        var v = (load8(n + i) & 0xFF) - sb - borrow;
+        borrow = 0;
+        if (v < 0) { v = v + 256; borrow = 1; }
+        store8(&d + i, v);
+        i = i - 1;
+    }
+    var si[40];
+    var sn = _tp_der_int(&d, 32, &si);
+    var body = ap + al - cp;                                             # tbsCertificate + signatureAlgorithm
+    var seq = (rp + rl - sp) + sn;
+    var total = body + 2 + 1 + 2 + seq;
+    var out = alloc(total + 4);
+    store8(out, 0x30);
+    store8(out + 1, 0x82);
+    store8(out + 2, (total >> 8) & 0xFF);
+    store8(out + 3, total & 0xFF);
+    memcpy(out + 4, der + cp, body);
+    var o = 4 + body;
+    store8(out + o, 0x03);
+    store8(out + o + 1, 1 + 2 + seq);
+    store8(out + o + 2, 0);
+    store8(out + o + 3, 0x30);
+    store8(out + o + 4, seq);
+    memcpy(out + o + 5, der + sp, rp + rl - sp);
+    memcpy(out + o + 5 + rp + rl - sp, &si, sn);
+    _tp_twin_len = total + 4;
+    return out;
 }
 
 # A policy giving the root `r` (parsed) the issuance bound `b`.
@@ -580,6 +658,61 @@ fn test_policy_deny_rows(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     assert_eq(load64(d + TLS_CTX_OFF_CA_POLICY), _tn_ca_sys_pol, "  Windows: with the system store's policy");
     #endif
+    return 0;
+}
+
+# Every target: a distrusted certificate is refused whatever valid signature its copy carries. An ECDSA
+# signature (r, s) has a second valid form (r, n - s), so before 6.7.22 — the deny certs were compared
+# over the whole DER — anyone turned a distrusted ECDSA-signed certificate into a copy that verified and
+# matched nothing. The leaf and its root are the eku fixtures; no system store is read.
+# MUTATIONS measured RED: _tn_pol_der_denied's deny-cert loop back on the whole DER (4 assertions on
+# Linux, and the deny-cert memory-store row on Windows); _tn_w_in_store back on it (the Disallowed
+# memory-store row of test_policy_rows, on Windows).
+fn test_policy_deny_twin(): i64 {
+    test_group("a distrusted certificate's copy with another valid signature is distrusted too (6.7.22)");
+    var tw = _tp_twin(_ts_eku_leaf, 432);
+    var twn = _tp_twin_len;
+    assert_neq(tw, 0, "the leaf's (r, n - s) copy is built");
+    var leaf = _ts_cert(_ts_eku_leaf, 432);
+    var twin = _ts_cert(tw, twn);
+    assert_neq(twin, 0, "  and parses");
+    var same = 0;
+    if (twn == 432) { same = memeq(tw, _ts_eku_leaf, 432); }
+    assert_eq(same, 0, "  its DER is not the original's");
+    var c = tls_native_new_client("localhost", 9);
+    assert_eq(tls_native_set_ca_bundle(c, _ts_eku_root, 348, 1), TLS_OK, "a set of the eku root alone");
+    assert_eq(_tn_verify_chain(c, leaf, 0, _TS_EKU_NOW, _TN_PURPOSE_SERVER), TLS_OK,
+      "no policy: the original verifies");
+    assert_eq(_tn_verify_chain(c, twin, 0, _TS_EKU_NOW, _TN_PURPOSE_SERVER), TLS_OK,
+      "no policy: and so does the copy");
+    var pol = _tp_deny_cert(leaf);
+    store64(c + TLS_CTX_OFF_CA_POLICY, pol);
+    assert_eq(_tn_verify_chain(c, leaf, 0, _TS_EKU_NOW, _TN_PURPOSE_SERVER), TLS_ERR_CERT_INVALID,
+      "the original denied: the original is refused");
+    assert_eq(_tn_verify_chain(c, twin, 0, _TS_EKU_NOW, _TN_PURPOSE_SERVER), TLS_ERR_CERT_INVALID,
+      "the original denied: the copy is refused too");
+    assert_eq(_tn_pol_der_denied(pol, tw, twn), 1, "  (_tn_pol_der_denied names it)");
+    var rpol = _tp_deny_cert(twin);
+    store64(c + TLS_CTX_OFF_CA_POLICY, rpol);
+    assert_eq(_tn_verify_chain(c, leaf, 0, _TS_EKU_NOW, _TN_PURPOSE_SERVER), TLS_ERR_CERT_INVALID,
+      "the copy denied: the original is refused");
+    assert_eq(_tn_pol_der_denied(rpol, _ts_eku_leaf, 432), 1, "  (_tn_pol_der_denied names it)");
+    assert_eq(_tn_pol_der_denied(pol, _ts_p256, _ts_p256_len), 0, "an unrelated certificate is not denied");
+    assert_eq(_tn_pol_der_denied(pol, _ts_eku_root, 348), 0, "  nor the leaf's issuer");
+    # The signed part decides: one byte of it changed (the serial's last, 0b -> 0c) is another certificate.
+    var o = alloc(432);
+    memcpy(o, _ts_eku_leaf, 432);
+    assert_eq(load8(o + 16) & 0xFF, 0x0b, "the leaf's serial ends 0b");
+    store8(o + 16, 0x0c);
+    assert_eq(_tn_pol_der_denied(pol, o, 432), 0, "  a certificate differing in its serial alone is not denied");
+    # An entry that is no certificate still matches itself, byte for byte, and nothing else.
+    var bad = alloc(16);
+    store64(bad, "not a certificate");
+    store64(bad + 8, 17);
+    var bp = _tn_pol_new(0, 0, 1, bad, 0, 0);
+    assert_eq(_tn_pol_der_denied(bp, "not a certificate", 17), 1, "an entry whose DER cannot be read matches itself");
+    assert_eq(_tn_pol_der_denied(bp, "not a certificatf", 17), 0, "  and not another of its length");
+    assert_eq(_tn_pol_der_denied(bp, _ts_eku_leaf, 432), 0, "  nor a certificate");
     return 0;
 }
 
@@ -1481,7 +1614,8 @@ fn _tm_then(got, want, name): i64 {
 }
 
 # ROOT (memory) holds the fixture root with the properties given since _tm_reset; Disallowed
-# (memory) holds nothing (dis 0), the fixture too (1), or a different certificate (2); the trust
+# (memory) holds nothing (dis 0), the fixture too (1), a different certificate (2), or the fixture's copy
+# with its other valid signature (3, _tp_twin); the trust
 # policy holds the row's deny keys and certs (_tm_nkeys / _tm_ncerts). Run _tn_w_export into a
 # `cap`-byte buffer and classify the result: 1 exported (exactly the fixture's PEM, nothing refused,
 # no bound), 3 exported WITH an issuance bound (6.7.12: one bound, for exactly this certificate, its
@@ -1520,6 +1654,13 @@ fn _tm_run(fns, dis_holds, cap): i64 {
     }
     if (dis_holds == 2) {
         if ((callptr(_tm_add, dis, 1, _ts_mr, _ts_mr_len, 4, 0) & 0xFFFFFFFF) == 0) { ok = 0; }
+    }
+    if (dis_holds == 3) {
+        var tw = _tp_twin(_tm_cert, _tm_cert_len);
+        if (tw == 0) { ok = 0; }
+        if (tw != 0) {
+            if ((callptr(_tm_add, dis, 1, tw, _tp_twin_len, 4, 0) & 0xFFFFFFFF) == 0) { ok = 0; }
+        }
     }
     if (load64(&cc) != 0) { callptr(_tm_free, load64(&cc)); }
     var got = 0 - 9;
@@ -1672,6 +1813,7 @@ fn test_policy_rows(): i64 {
     _tm_eq(_tm_run(&fns, 0, cap), 1, "no property: exported");
     _tm_eq(_tm_run(&fns, 1, cap), 0, "also in Disallowed: excluded, not counted");
     _tm_eq(_tm_run(&fns, 2, cap), 1, "a DIFFERENT certificate in Disallowed: still exported");
+    _tm_eq(_tm_run(&fns, 3, cap), 0, "its copy with the other valid signature in Disallowed: excluded (6.7.22)");
     # 6.7.12: the trust policy's deny list (the disallowed CTL's keys, the Disallowed store's
     # certificates) keeps a root out the way the Disallowed store does.
     _tm_keys = alloc(32);
@@ -1686,6 +1828,10 @@ fn test_policy_rows(): i64 {
     store64(_tm_certs, _ts_p256);
     store64(_tm_certs + 8, _ts_p256_len);
     _tm_eq(_tm_run(&fns, 0, cap), 0, "it, byte for byte, in the policy's deny certs: excluded");
+    _tm_ncerts = 1;
+    store64(_tm_certs, _tp_twin(_ts_p256, _ts_p256_len));
+    store64(_tm_certs + 8, _tp_twin_len);
+    _tm_eq(_tm_run(&fns, 0, cap), 0, "its copy with the other valid signature in the deny certs: excluded (6.7.22)");
     _tm_nkeys = 1;
     _tn_spki_md5(_ts_p256, _ts_p256_len, _tm_keys);
     _tm_with(84, "3000");
@@ -2088,6 +2234,7 @@ fn main(): i64 {
     test_system_roots();
     test_real_chain();
     test_policy_deny_rows();
+    test_policy_deny_twin();
     test_ctl_identifier_row();
     test_ctl_tbs_row();
     test_ctl_sighash_row();

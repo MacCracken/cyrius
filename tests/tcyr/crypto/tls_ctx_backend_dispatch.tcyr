@@ -83,6 +83,7 @@ fn _bd_slots_init(): i64 {
     _bd_slot(&_fn_SSL_connect);
     _bd_slot(&_fn_SSL_accept);
     _bd_slot(&_fn_SSL_get_error);
+    _bd_slot(&_fn_SSL_pending);
     _bd_slot(&_fn_ERR_clear_error);
     _bd_slot(&_fn_ERR_peek_last_error);
     return 0;
@@ -151,6 +152,8 @@ fn test_null_handles(): i64 {
     _bd_mark(); _bd_row(tls_connect_complete(0), 0, 0, "tls_connect_complete(0) -> 0");
     _bd_mark(); _bd_row(tls_accept_complete(0), 0, 0, "tls_accept_complete(0) -> 0");
     _bd_mark(); _bd_row(tls_set_deadline(0, 1), TLS_ERR_INVALID_PARAM, 0, "tls_set_deadline(0) -> TLS_ERR_INVALID_PARAM");
+    _bd_mark(); _bd_row(tls_set_idle_timeout(0, 1), TLS_ERR_INVALID_PARAM, 0, "tls_set_idle_timeout(0) -> TLS_ERR_INVALID_PARAM");
+    _bd_mark(); _bd_row(tls_pending(0), TLS_ERR_INVALID_PARAM, 0, "tls_pending(0) -> TLS_ERR_INVALID_PARAM");
     _bd_mark(); _bd_row(tls_get_alpn_selected(0, &b, 16), 0, 0, "tls_get_alpn_selected(0) -> 0");
     _bd_mark(); _bd_row(tls_get_peer_spki_der(0, &b, 16), 0, 0, "tls_get_peer_spki_der(0) -> 0");
     _bd_mark(); _bd_row(tls_close(0), 0, 0, "tls_close(0) -> 0");
@@ -198,6 +201,9 @@ fn test_native_ctx_libssl_active(): i64 {
     _bd_mark(); _bd_row(tls_get_early_data_status(c), TLS_EARLY_DATA_NOT_SENT, 0, "tls_get_early_data_status(native ctx) -> NOT_SENT");
     _bd_mark(); _bd_row(tls_set_deadline(c, 77), 0, 0, "tls_set_deadline(native ctx, 77) -> 0");
     assert_eq(load64(n + TLS_CTX_OFF_DEADLINE), 77, "    the deadline is on the native ctx (6.6.16: on the shim's +24)");
+    _bd_mark(); _bd_row(tls_set_idle_timeout(c, 88), 0, 0, "tls_set_idle_timeout(native ctx, 88) -> 0");
+    assert_eq(load64(n + TLS_CTX_OFF_IDLE_MS), 88, "    the idle timeout is on the native ctx");
+    _bd_mark(); _bd_row(tls_pending(c), 0, 0, "tls_pending(native ctx, never connected) -> 0");
     _bd_mark();
     var rr = tls_read(c, &b, 16);
     _bd_row(rr < 0, 1, 0, "tls_read(native ctx, never connected) -> a native error");
@@ -232,12 +238,13 @@ fn test_libssl_ctx_native_active(): i64 {
     var ssl = alloc(_BD_FAKE);                  # the "SSL"
     memset(sctx, 0xA5, _BD_FAKE);
     memset(ssl, 0xA5, _BD_FAKE);
-    var c = alloc(40);                          # the libssl shim: [SSL_CTX, SSL, fd, deadline, error]
+    var c = alloc(_TLS_LIBSSL_SHIM_LEN);        # the libssl shim: [SSL_CTX, SSL, fd, deadline, error, idle]
     store64(c, sctx);
     store64(c + 8, ssl);
     store64(c + 16, 0 - 1);
     store64(c + 24, 0);
     store64(c + 32, 0);
+    store64(c + _TLS_SHIM_OFF_IDLE, 0);
     var b[32];
     _bd_spies_on();
     _bd_mark(); _bd_row(tls_ctx_set_session_new_cb(sctx, &_bd_cb), 0, 1, "tls_ctx_set_session_new_cb(SSL_CTX) reaches SSL_CTX_sess_set_new_cb (6.6.16: refused)");
@@ -255,6 +262,10 @@ fn test_libssl_ctx_native_active(): i64 {
     _bd_mark(); _bd_row(tls_set_deadline(c, 77), 0, 0, "tls_set_deadline(libssl ctx, 77) -> 0");
     assert_eq(load64(c + 24), 77, "    the deadline is on the shim's +24 (libssl's slot)");
     store64(c + 24, 0);
+    _bd_mark(); _bd_row(tls_set_idle_timeout(c, 88), 0, 0, "tls_set_idle_timeout(libssl ctx, 88) -> 0");
+    assert_eq(load64(c + _TLS_SHIM_OFF_IDLE), 88, "    the idle timeout is on the shim's +40");
+    store64(c + _TLS_SHIM_OFF_IDLE, 0);
+    _bd_mark(); _bd_row(tls_pending(c), 0, 1, "tls_pending(libssl ctx) reaches SSL_pending");
     _bd_mark(); _bd_row(tls_read(c, &b, 16), TLS_ERR_IO, 0 - 1, "tls_read(libssl ctx) reaches SSL_read (a spied 0 maps to TLS_ERR_IO)");
     store64(c + 32, 0);
     _bd_mark(); _bd_row(tls_write(c, "w", 1), TLS_ERR_IO, 0 - 1, "tls_write(libssl ctx) reaches SSL_write");

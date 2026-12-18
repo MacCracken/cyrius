@@ -73,7 +73,8 @@ assert_eq(TLS_ERR_RECORD_OVERFLOW, 0 - 20, "TLS_ERR_RECORD_OVERFLOW = -20");
 assert_eq(TLS_ERR_KEY_UNSUPPORTED, 0 - 21, "TLS_ERR_KEY_UNSUPPORTED = -21");
 assert_eq(TLS_ERR_TIMEOUT, 0 - 22, "TLS_ERR_TIMEOUT = -22");
 assert_eq(TLS_ERR_WRONG_THREAD, 0 - 23, "TLS_ERR_WRONG_THREAD = -23 (6.6.14, the libssl backend off main)");
-var _errs: i64[23];
+assert_eq(TLS_ERR_CLOCK, 0 - 24, "TLS_ERR_CLOCK = -24 (6.7.22, the wall clock cannot be read)");
+var _errs: i64[24];
 _errs[0] = TLS_ERR_NOT_IMPLEMENTED;  _errs[1] = TLS_ERR_HANDSHAKE_FAILED;
 _errs[2] = TLS_ERR_BAD_RECORD;       _errs[3] = TLS_ERR_BAD_HANDSHAKE;
 _errs[4] = TLS_ERR_CIPHER_NOT_SUPPORTED; _errs[5] = TLS_ERR_CERT_INVALID;
@@ -85,18 +86,18 @@ _errs[14] = TLS_ERR_DECRYPT;         _errs[15] = TLS_ERR_AUTHN;
 _errs[16] = TLS_ERR_ALERT;           _errs[17] = TLS_ERR_BUFFER_FULL;
 _errs[18] = TLS_ERR_PROTOCOL;        _errs[19] = TLS_ERR_TIMEOUT;
 _errs[20] = TLS_ERR_KEY_UNSUPPORTED; _errs[21] = TLS_ERR_RECORD_OVERFLOW;
-_errs[22] = TLS_ERR_WRONG_THREAD;
+_errs[22] = TLS_ERR_WRONG_THREAD;    _errs[23] = TLS_ERR_CLOCK;
 var _dup = 0;
 var _ei = 0;
-while (_ei < 23) {
+while (_ei < 24) {
     var _ej = _ei + 1;
-    while (_ej < 23) {
+    while (_ej < 24) {
         if (_errs[_ei] == _errs[_ej]) { _dup = _dup + 1; }
         _ej = _ej + 1;
     }
     _ei = _ei + 1;
 }
-assert_eq(_dup, 0, "the 23 TLS_ERR_* codes are pairwise distinct");
+assert_eq(_dup, 0, "the 24 TLS_ERR_* codes are pairwise distinct");
 
 # Record-layer wire values per RFC 8446 §5.1
 assert_eq(TLS_CT_CHANGE_CIPHER_SPEC, 20, "ContentType change_cipher_spec wire = 20");
@@ -177,11 +178,11 @@ assert_eq(load64(&_len_out), 42,                      "decoded length");
 # Short-buffer rejection (RFC requires the full 5-byte header).
 var _short[1];
 assert_eq(tls_native_record_read_header(&_short, 4, &_ct_out, &_ver_out, &_len_out),
-          TLS_ERR_BAD_RECORD, "read_header rejects buflen < 5");
+  TLS_ERR_BAD_RECORD, "read_header rejects buflen < 5");
 
 # Length-cap rejection
 assert_eq(tls_native_record_write_header(&_hdr, 23, 0x0303, 16641),
-          TLS_ERR_INVALID_PARAM, "write_header rejects length > 16640");
+  TLS_ERR_INVALID_PARAM, "write_header rejects length > 16640");
 
 # Fragmentation counts (RFC 8446 §5.1)
 assert_eq(tls_native_record_fragment_count(0),     0, "empty payload → 0 records");
@@ -209,7 +210,7 @@ assert_eq(_tn_be64_r(&_seq), 3, "seq_increment: 1 → 2 → 3");
 # value — increment-from-zero 2^64 times is not feasible.)
 _tn_be64_w(&_seq, 0 - 1);  # all 64 bits set
 assert_eq(tls_native_seq_increment(&_seq), TLS_ERR_PROTOCOL,
-          "seq_increment refuses to wrap from all-ones");
+  "seq_increment refuses to wrap from all-ones");
 
 # AEAD nonce derivation per RFC 8446 §5.3. Hand-crafted vector:
 #   static_iv = 0x404142434445464748494A4B  (12 bytes; arbitrary)
@@ -276,11 +277,11 @@ assert_eq(load64(&_hl_out), 512,                 "decoded length = 512");
 
 # Short-buffer rejection
 assert_eq(tls_native_handshake_read_header(&_hsh, 3, &_ht_out, &_hl_out),
-          TLS_ERR_BAD_HANDSHAKE, "read_handshake_header rejects buflen < 4");
+  TLS_ERR_BAD_HANDSHAKE, "read_handshake_header rejects buflen < 4");
 
 # uint24 overflow rejection
 assert_eq(tls_native_handshake_write_header(&_hsh, TLS_HS_CLIENT_HELLO, 16777216),
-          TLS_ERR_INVALID_PARAM, "write_handshake_header rejects body_len >= 2^24");
+  TLS_ERR_INVALID_PARAM, "write_handshake_header rejects body_len >= 2^24");
 
 # Max uint24 boundary (16777215 = 0xFFFFFF)
 var hmax = tls_native_handshake_write_header(&_hsh, TLS_HS_CERTIFICATE, 16777215);
@@ -462,26 +463,26 @@ assert_eq(tls_native_keysched_new(99), 0, "keysched_new rejects invalid algo");
 var fresh = tls_native_keysched_new(TLS_HASH_SHA256);
 var tmp[32];
 assert_eq(tls_native_keysched_get_secret(fresh, TLS_KS_HANDSHAKE, &tmp),
-          TLS_ERR_PROTOCOL, "get_secret HANDSHAKE before derivation = PROTOCOL err");
+  TLS_ERR_PROTOCOL, "get_secret HANDSHAKE before derivation = PROTOCOL err");
 assert_eq(tls_native_keysched_get_secret(fresh, TLS_KS_MASTER, &tmp),
-          TLS_ERR_PROTOCOL, "get_secret MASTER before derivation = PROTOCOL err");
+  TLS_ERR_PROTOCOL, "get_secret MASTER before derivation = PROTOCOL err");
 
 # derive_master before derive_handshake = state error
 var transcript = tls_native_transcript_init(TLS_HASH_SHA256);
 assert_eq(tls_native_keysched_derive_master(fresh, transcript), TLS_ERR_PROTOCOL,
-          "derive_master before derive_handshake = PROTOCOL err");
+  "derive_master before derive_handshake = PROTOCOL err");
 
 # HKDF-Expand-Label arg validation
 var bogus_secret[32];
 var out_short[8];
 assert_eq(tls_native_hkdf_expand_label(&bogus_secret, 32, "x", 1, 0, 0,
-                                       TLS_HASH_SHA256, &out_short, 0 - 1),
-          TLS_ERR_INVALID_PARAM, "hkdf_expand_label rejects negative out_len");
+    TLS_HASH_SHA256, &out_short, 0 - 1),
+  TLS_ERR_INVALID_PARAM, "hkdf_expand_label rejects negative out_len");
 # Label too long: 6 + 250 > 255
 var big_label[256];
 assert_eq(tls_native_hkdf_expand_label(&bogus_secret, 32, &big_label, 250, 0, 0,
-                                       TLS_HASH_SHA256, &out_short, 8),
-          TLS_ERR_INVALID_PARAM, "hkdf_expand_label rejects label_len + 6 > 255");
+    TLS_HASH_SHA256, &out_short, 8),
+  TLS_ERR_INVALID_PARAM, "hkdf_expand_label rejects label_len + 6 > 255");
 
 test_group("v6.0.14 ciphersuite registry");
 
@@ -523,7 +524,7 @@ _tn_be16_w(&server_prefs_aes_first,     TLS_AES_256_GCM_SHA384);
 _tn_be16_w(&server_prefs_aes_first + 2, TLS_CHACHA20_POLY1305_SHA256);
 _tn_be16_w(&server_prefs_aes_first + 4, TLS_AES_128_GCM_SHA256);
 assert_eq(tls_native_cipher_select(&client_offers, 3, &server_prefs_aes_first, 3),
-          TLS_AES_256_GCM_SHA384, "server-prefers-AES → picks AES-256");
+  TLS_AES_256_GCM_SHA384, "server-prefers-AES → picks AES-256");
 
 # Flip preferences: ChaCha20 first
 var server_prefs_chacha[6];
@@ -531,21 +532,21 @@ _tn_be16_w(&server_prefs_chacha,     TLS_CHACHA20_POLY1305_SHA256);
 _tn_be16_w(&server_prefs_chacha + 2, TLS_AES_256_GCM_SHA384);
 _tn_be16_w(&server_prefs_chacha + 4, TLS_AES_128_GCM_SHA256);
 assert_eq(tls_native_cipher_select(&client_offers, 3, &server_prefs_chacha, 3),
-          TLS_CHACHA20_POLY1305_SHA256, "server-prefers-ChaCha → picks ChaCha20");
+  TLS_CHACHA20_POLY1305_SHA256, "server-prefers-ChaCha → picks ChaCha20");
 
 # Server prefers ONLY AES-128; client offers all three. AES-128 is now
 # supported (.83), so it is selected.
 var server_only_aes128[2];
 _tn_be16_w(&server_only_aes128, TLS_AES_128_GCM_SHA256);
 assert_eq(tls_native_cipher_select(&client_offers, 3, &server_only_aes128, 1),
-          TLS_AES_128_GCM_SHA256, "server-prefers-only-AES-128 → picks AES-128 (.83)");
+  TLS_AES_128_GCM_SHA256, "server-prefers-only-AES-128 → picks AES-128 (.83)");
 
 # Client offers AES-128 only; server prefs include AES-128 (last entry).
 # Now supported (.83) → overlap lands on AES-128.
 var client_aes128_only[2];
 _tn_be16_w(&client_aes128_only, TLS_AES_128_GCM_SHA256);
 assert_eq(tls_native_cipher_select(&client_aes128_only, 1, &server_prefs_aes_first, 3),
-          TLS_AES_128_GCM_SHA256, "client offers AES-128 only → picks AES-128 (.83)");
+  TLS_AES_128_GCM_SHA256, "client offers AES-128 only → picks AES-128 (.83)");
 
 test_group("v6.0.14 AEAD encrypt/decrypt round-trip");
 
@@ -579,14 +580,14 @@ store8(&plaintext + 10, 33);   # '!'
 var ct_aes[11];
 var tag_aes[16];
 var rc_enc_aes = tls_native_aead_encrypt(TLS_AES_256_GCM_SHA384,
-                                         &key256, &iv, &aad, 5,
-                                         &plaintext, 11, &ct_aes, &tag_aes);
+  &key256, &iv, &aad, 5,
+  &plaintext, 11, &ct_aes, &tag_aes);
 assert_eq(rc_enc_aes, TLS_OK, "AES-256-GCM encrypt OK");
 
 var pt_dec_aes[11];
 var rc_dec_aes = tls_native_aead_decrypt(TLS_AES_256_GCM_SHA384,
-                                         &key256, &iv, &aad, 5,
-                                         &ct_aes, 11, &tag_aes, &pt_dec_aes);
+  &key256, &iv, &aad, 5,
+  &ct_aes, 11, &tag_aes, &pt_dec_aes);
 assert_eq(rc_dec_aes, TLS_OK, "AES-256-GCM decrypt OK");
 assert_eq(load8(&pt_dec_aes),      72,  "AES decrypted byte 0 = 'H'");
 assert_eq(load8(&pt_dec_aes + 7),  84,  "AES decrypted byte 7 = 'T'");
@@ -596,22 +597,22 @@ assert_eq(load8(&pt_dec_aes + 10), 33,  "AES decrypted byte 10 = '!'");
 store8(&tag_aes + 15, load8(&tag_aes + 15) ^ 1);
 var pt_dec_bad[11];
 assert_eq(tls_native_aead_decrypt(TLS_AES_256_GCM_SHA384,
-                                  &key256, &iv, &aad, 5,
-                                  &ct_aes, 11, &tag_aes, &pt_dec_bad),
-          TLS_ERR_DECRYPT, "AES-256-GCM tamper detected");
+    &key256, &iv, &aad, 5,
+    &ct_aes, 11, &tag_aes, &pt_dec_bad),
+  TLS_ERR_DECRYPT, "AES-256-GCM tamper detected");
 
 # ChaCha20-Poly1305 round-trip — same shape, same key+iv+aad.
 var ct_cc[11];
 var tag_cc[16];
 var rc_enc_cc = tls_native_aead_encrypt(TLS_CHACHA20_POLY1305_SHA256,
-                                        &key256, &iv, &aad, 5,
-                                        &plaintext, 11, &ct_cc, &tag_cc);
+  &key256, &iv, &aad, 5,
+  &plaintext, 11, &ct_cc, &tag_cc);
 assert_eq(rc_enc_cc, TLS_OK, "ChaCha20-Poly1305 encrypt OK");
 
 var pt_dec_cc[11];
 var rc_dec_cc = tls_native_aead_decrypt(TLS_CHACHA20_POLY1305_SHA256,
-                                        &key256, &iv, &aad, 5,
-                                        &ct_cc, 11, &tag_cc, &pt_dec_cc);
+  &key256, &iv, &aad, 5,
+  &ct_cc, 11, &tag_cc, &pt_dec_cc);
 assert_eq(rc_dec_cc, TLS_OK, "ChaCha20-Poly1305 decrypt OK");
 assert_eq(load8(&pt_dec_cc),      72, "ChaCha decrypted byte 0 = 'H'");
 assert_eq(load8(&pt_dec_cc + 10), 33, "ChaCha decrypted byte 10 = '!'");
@@ -621,14 +622,14 @@ assert_eq(load8(&pt_dec_cc + 10), 33, "ChaCha decrypted byte 10 = '!'");
 var ct_128[11];
 var tag_128[16];
 assert_eq(tls_native_aead_encrypt(TLS_AES_128_GCM_SHA256,
-                                  &key256, &iv, &aad, 5,
-                                  &plaintext, 11, &ct_128, &tag_128),
-          TLS_OK, "AES-128-GCM encrypt OK (.83)");
+    &key256, &iv, &aad, 5,
+    &plaintext, 11, &ct_128, &tag_128),
+  TLS_OK, "AES-128-GCM encrypt OK (.83)");
 var pt_dec_128[11];
 assert_eq(tls_native_aead_decrypt(TLS_AES_128_GCM_SHA256,
-                                  &key256, &iv, &aad, 5,
-                                  &ct_128, 11, &tag_128, &pt_dec_128),
-          TLS_OK, "AES-128-GCM decrypt OK");
+    &key256, &iv, &aad, 5,
+    &ct_128, 11, &tag_128, &pt_dec_128),
+  TLS_OK, "AES-128-GCM decrypt OK");
 assert_eq(load8(&pt_dec_128),      load8(&plaintext),      "AES-128 round-trip byte 0");
 assert_eq(load8(&pt_dec_128 + 10), load8(&plaintext + 10), "AES-128 round-trip byte 10");
 
@@ -1546,17 +1547,17 @@ assert_eq(tls_native_get_version(cl25), TLS_VERSION_1_3, "client negotiated TLS 
 # the server's once tls_native_server_derive_handshake has used it.
 var _zero32 = "0000000000000000000000000000000000000000000000000000000000000000";
 assert_streq(hex_encode(load64(cl25 + TLS_CTX_OFF_SHARED), 32), _zero32,
-             "client ECDHE shared secret zeroised after parse_server_hello");
+  "client ECDHE shared secret zeroised after parse_server_hello");
 assert_streq(hex_encode(load64(cl25 + TLS_CTX_OFF_EPH_PRIV), 32), _zero32,
-             "client ephemeral private key zeroised after parse_server_hello");
+  "client ephemeral private key zeroised after parse_server_hello");
 assert_streq(hex_encode(load64(srv25 + TLS_CTX_OFF_EPH_PRIV), 32), _zero32,
-             "server ephemeral private key zeroised after respond_hello");
+  "server ephemeral private key zeroised after respond_hello");
 
 # Handshake-secret agreement: derive the server side + compare the
 # server_handshake_traffic secret on both peers.
 tls_native_server_derive_handshake(srv25);
 assert_streq(hex_encode(load64(srv25 + TLS_CTX_OFF_SHARED), 32), _zero32,
-             "server ECDHE shared secret zeroised after derive_handshake");
+  "server ECDHE shared secret zeroised after derive_handshake");
 var c_shs25[48];
 tls_native_keysched_get_secret(load64(cl25 + TLS_CTX_OFF_KEYSCHED), TLS_KS_SERVER_HANDSHAKE, &c_shs25);
 var s_shs25[48];
