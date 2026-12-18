@@ -10,7 +10,9 @@
 #   A  static, over lib/: the direct `syscall(1, ` calls in each helper's body — the wrappers (println,
 #      println_int, print_num, println_str, str_println) have none of their own, _print_dec,
 #      fmt_hex0x and fmt_pad have one, _print_line three (the two of a line over 255 bytes, the one of
-#      a shorter line). It is the axis that speaks for Windows and cx, whose runs cannot count writes.
+#      a shorter line), fmt_float five (a field with no padding past 18 decimals, a padded one folded
+#      into the buffer, and the head, zeros and exponent of a field over 256 bytes). It is the axis
+#      that speaks for Windows and cx, whose runs cannot count writes.
 #   B  tests/tcyr/crossos/print_one_write.tcyr here (a datagram per write: count and bytes), and on
 #      cxvm (bytes; no runner executes a crossos file there). The four hosts run it in the cross-OS leg.
 #   M  ANTI-VACUOUS, built in: the same file against a copy of lib/ with one edit must FAIL, and each
@@ -56,6 +58,7 @@ row lib/str.cyr str_println 0
 row lib/str.cyr println_str 0
 row lib/fmt.cyr fmt_hex0x 1
 row lib/fmt.cyr fmt_pad 1
+row lib/fmt.cyr fmt_float 5
 
 # Build $T in directory $1 (whose lib/ it includes) with compiler $2 into $3.
 build() {
