@@ -196,6 +196,20 @@ else
     "$T/cc_win" < cbt/cyrius.cyr > "$T/w/home/bin/cyrius.exe" 2> "$T/wcli.err" && [ -s "$T/w/home/bin/cyrius.exe" ] \
         || { echo "FAIL: $G — cbt/cyrius.cyr does not build for PE: $(grep -m1 -i error "$T/wcli.err")"; exit 1; }
     wine cmd /c exit 0 > /dev/null 2>&1 || true   # create the prefix before winepath needs it
+    # ⚠ 6.7.22: A PREFIX WHOSE CREATION DID NOT FINISH HAS NO %TEMP% (its server died before it saved the registry, or
+    # the set-up was cut short on a loaded box), and cyrius.exe's self and soak refuse there, fail-closed: W4 - W8 went
+    # red with nothing wrong in the CLI. So it is asked for, and the set-up run again once, before a row needs it.
+    # SCRUB_CUT_PREFIX=1 makes such a prefix on purpose: the gate still passes, and without the repair W4 - W8 fail.
+    if [ "${SCRUB_CUT_PREFIX:-0}" = 1 ]; then wineserver -k9 > /dev/null 2>&1 || true; fi
+    wtemp() { timeout 120 wine cmd /c 'echo %TEMP%' 2> /dev/null | tr -d '\r'; }
+    if [ "$(wtemp)" = '%TEMP%' ]; then
+        echo "  note: the new wine prefix has no %TEMP% (its set-up did not finish) — running the set-up again"
+        timeout 300 wine wineboot -u > /dev/null 2>&1 || true
+        timeout 120 wineserver -w > /dev/null 2>&1 || true
+    fi
+    case $(wtemp) in
+        '' | '%TEMP%') echo "FAIL: $G — wine could not set up a prefix with a %TEMP%, which the W rows need"; _wine_down; exit 1 ;;
+    esac
     LOGW=$(winepath -w "$T/w/log" 2> /dev/null)
     SELFW=$(winepath -w "$T/w/home/bin/cycc.exe" 2> /dev/null)
     [ -n "$LOGW" ] && [ -n "$SELFW" ] || { echo "FAIL: $G — winepath could not map the stub's paths"; exit 1; }
