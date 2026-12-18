@@ -2695,17 +2695,16 @@ fn _tn_w_policy(fns, cc, scratch, scap, purpose, pbound): i64 {
     return 1;
 }
 
-# 1 when the store `st` holds a certificate whose DER is der[0..dlen). Walks the whole store, so
-# every context the walk returns is released by the walk itself.
+# 1 when the store `st` holds the certificate der[0..dlen), as _tn_same_cert tells one: whatever
+# signature the store's copy carries. Walks the whole store, so every context the walk returns is
+# released by the walk itself.
 fn _tn_w_in_store(fns, st, der, dlen): i64 {
     var found = 0;
     var en = load64(fns + 8);
     var c = callptr(en, st, 0);
     while (c != 0) {
         if (found == 0) {
-            if (load32(c + 16) == dlen) {
-                if (memeq(load64(c + 8), der, dlen) == 1) { found = 1; }
-            }
+            if (_tn_same_cert(load64(c + 8), load32(c + 16), der, dlen) == 1) { found = 1; }
         }
         c = callptr(en, st, c);
     }
@@ -3252,7 +3251,8 @@ fn _tn_leaf_purpose_ok(leaf, purpose): i64 {
 #     distrusts. A certificate is judged only by the list of its own digest's length — an MD2 / MD5-signed
 #     one by the deny keys (6.7.16); one signed otherwise (RSASSA-PSS, Ed25519, ...) is not judged by
 #     them.
-#   - DENY CERTS: certificates distrusted byte for byte (the Disallowed store's), [der ptr][der len].
+#   - DENY CERTS: certificates distrusted by what their issuer signed (the Disallowed store's), [der
+#     ptr][der len]: a copy of one with another valid signature is the same certificate (_tn_same_cert).
 #   - BOUNDS: a root whose root-program NotBefore distrust (CERT_NOT_BEFORE_FILETIME_PROP_ID 126) covers
 #     the purpose anchors only a leaf whose notBefore PRECEDES the date — [der ptr][der len][bound], the
 #     bound in Unix seconds rounded up, so `notBefore >= bound` is exactly "on or after the FILETIME".
@@ -3761,6 +3761,39 @@ fn _tn_pol_tbs_denied(pol, der, dlen): i64 {
     return 0;
 }
 
+# The tbsCertificate TLV of the DER certificate der[0..dlen): its offset at `ptp`, its length
+# returned — 0 when the DER does not have that shape.
+fn _tn_der_tbs(der, dlen, ptp): i64 {
+    var cp = 0;
+    var cl = 0;
+    if (_tn_der_hdr(der, dlen, 0, &cp, &cl) != 0x30) { return 0; }       # Certificate
+    var tp = 0;
+    var tl = 0;
+    if (_tn_der_hdr(der, cp + cl, cp, &tp, &tl) != 0x30) { return 0; }   # tbsCertificate
+    store64(ptp, cp);
+    return tp + tl - cp;
+}
+
+# 1 when the DER certificates a[0..alen) and b[0..blen) are the same certificate: the same bytes, or
+# the same tbsCertificate — what the issuer signed: the key, the names, the dates, the serial. A DER
+# whose shape cannot be read matches only itself, byte for byte.
+# ⛔ 6.7.22 — WHY. The two distrust compares (_tn_pol_der_denied, _tn_w_in_store) took the whole DER, the
+# signature included, and nothing covers the signature: an ECDSA one (r, s) always has a second valid
+# form (r, n - s), so a distrusted ECDSA-signed certificate had a copy that verified like the original
+# and matched no entry. Issue 2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate;
+# CHANGELOG [6.7.22]
+fn _tn_same_cert(a, alen, b, blen): i64 {
+    if (alen == blen) {
+        if (memeq(a, b, alen) == 1) { return 1; }
+    }
+    var ap = 0;
+    var bp = 0;
+    var an = _tn_der_tbs(a, alen, &ap);
+    if (an == 0) { return 0; }
+    if (_tn_der_tbs(b, blen, &bp) != an) { return 0; }
+    return memeq(a + ap, b + bp, an);
+}
+
 # Whether `pol` distrusts the DER certificate der[0..dlen): 1 when its key's MD5 is a deny key, its
 # signature hash a deny signature hash, or it is a deny cert; 2 when its key cannot be read while
 # there are deny keys, or its shape while there are deny signature hashes (it cannot be judged, so it
@@ -3783,9 +3816,7 @@ fn _tn_pol_der_denied(pol, der, dlen): i64 {
     var certs = load64(pol + 24);
     var j = 0;
     while (j < nc) {
-        if (load64(certs + j * 16 + 8) == dlen) {
-            if (memeq(load64(certs + j * 16), der, dlen) == 1) { return 1; }
-        }
+        if (_tn_same_cert(load64(certs + j * 16), load64(certs + j * 16 + 8), der, dlen) == 1) { return 1; }
         j = j + 1;
     }
     return 0;
