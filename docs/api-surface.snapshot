@@ -5931,7 +5931,6 @@ thread_macos::chan_try_send/2
 thread_macos::gettid/0
 thread_macos::gettid/0
 thread_macos::thread_create/2
-thread_macos::thread_create/2
 thread_macos::thread_create_detached/2
 thread_macos::thread_is_done/1
 thread_macos::thread_join/1

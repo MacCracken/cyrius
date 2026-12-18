@@ -96,8 +96,8 @@ grep -qE '^var THREADS_CONCURRENT = 1;' "$ROOT/lib/thread.cyr" \
     || fail "lib/thread.cyr uses real clone(2) threads but does not declare THREADS_CONCURRENT = 1"
 # macOS (6.6.19): BOTH Mach-O arches start real threads, so thread_macos.cyr declares each
 # capability ONCE, unconditionally, as 1 — and each arm's MECHANISM is read to justify it.
-# ⚠ `_tc_body` above reads the FIRST `fn thread_create(` in a file, which in thread_macos.cyr is
-# the arm64 arm; the x86 arm is read out of its own `#ifndef CYRIUS_ARCH_AARCH64` block.
+# ⚠ Each arm's thread start is its own `_thr_spawn`, read out of that arm's #ifdef block; the shared
+# thread_create and thread_create_detached call it (6.7.22: until then each arm had a thread_create).
 TM="$ROOT/lib/thread_macos.cyr"
 _tm_arm() { awk -v g="$1" '$0 == g {a = 1; next} a && /^#endif$/ {exit} a' "$TM"; }
 _tm_fn() { awk -v n="fn $1(" 'index($0, n) == 1 {p = 1} p {print} p && /^}/ {exit}'; }
@@ -110,13 +110,15 @@ NCB=$(grep -cE '^var CHAN_BLOCKING = ' "$TM" || true)
     || fail "lib/thread_macos.cyr declares THREADS_CONCURRENT $NTC times and CHAN_BLOCKING $NCB times — both arches are real, so each is declared once, unconditionally"
 grep -qE '^var THREADS_CONCURRENT = 1;' "$TM" && grep -qE '^var CHAN_BLOCKING = 1;' "$TM" \
     || fail "lib/thread_macos.cyr does not declare THREADS_CONCURRENT = 1 and CHAN_BLOCKING = 1"
-printf '%s\n' "$A64" | _tm_fn thread_create | grep -q 'syscall(1700, ' \
-    || fail "the arm64 arm's thread_create no longer calls pthread_create (1700), so THREADS_CONCURRENT = 1 is not justified there"
-XTC=$(printf '%s\n' "$X86" | _tm_fn thread_create)
+[ "$(grep -cE '^fn thread_create\(fp, arg\): i64 \{ return _thr_spawn\(fp, arg, 0\); \}' "$TM")" = 1 ] \
+    || fail "lib/thread_macos.cyr's thread_create is not _thr_spawn(fp, arg, 0), so the two arms' starts read below are not what it runs"
+printf '%s\n' "$A64" | _tm_fn _thr_spawn | grep -q 'syscall(1700, ' \
+    || fail "the arm64 arm's _thr_spawn no longer calls pthread_create (1700), so THREADS_CONCURRENT = 1 is not justified there"
+XTC=$(printf '%s\n' "$X86" | _tm_fn _thr_spawn)
 printf '%s' "$XTC" | grep -q 'sys_bsdthread_create(' \
-    || fail "the x86 arm's thread_create does not call sys_bsdthread_create — x86 macOS has no other way to start a thread (no libSystem, no __got)"
+    || fail "the x86 arm's _thr_spawn does not call sys_bsdthread_create — x86 macOS has no other way to start a thread (no libSystem, no __got)"
 if printf '%s' "$XTC" | grep -q 'fncall1('; then
-    fail "the x86 arm's thread_create runs a body inline (fncall1) — that is the pre-6.6.19 serial backend, and THREADS_CONCURRENT = 1 would be a lie"
+    fail "the x86 arm's _thr_spawn runs a body inline (fncall1) — that is the pre-6.6.19 serial backend, and THREADS_CONCURRENT = 1 would be a lie"
 fi
 # The trampoline never returns (there is no return address above it): it ends the thread with
 # bsdthread_terminate, which also frees the thread's own stack — join does not.
@@ -172,10 +174,11 @@ NPAIR=$(awk 'p == "d63f0200" && $0 == "93407c00" {n++} {p = $0} END {print n + 0
 # lib/thread_macos.cyr joins on its own done word, so without this call libpthread kept every
 # exited pthread and its stack for the life of the process (33 KB a thread on ecb, joined or
 # detached). Axes 1-5 and 7 for the second number: one argc-2 row in the tgt == 2 block, the slot
-# the writer binds, the stubs, the route query and the sign extension in the emitted words. The import tables themselves are macos_arm64_libsystem_fork.sh axis 3's.
+# the writer binds, the stubs, the route query, the sign extension in the emitted words, and the
+# one lib/ caller. The import tables themselves are macos_arm64_libsystem_fork.sh axis 3's.
 # Mutations (6.7.22, each in a scratch copy, each RED): the emitter at __got[8]; the sxtw dropped;
-# the row at argc 3; the row moved past the block; the x86 stub or the _macho_arm_routes line
-# removed.
+# the row at argc 3; the row moved past the block; the x86 stub, the _macho_arm_routes line or the
+# lib/ call removed.
 [ "$(printf '%s\n' "$MRL" | grep -c 'n == 1702')" = 1 ] || fail "the 1702 (pthread_detach) reroute is missing from _macho_route_lit, or there are two"
 L2=$(printf '%s\n' "$MRL" | grep -n 'n == 1702' | cut -d: -f1)
 OPEN2=$(printf '%s\n' "$MRL" | awk -v L="$L2" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
@@ -205,4 +208,7 @@ rc=0; CYRIUS_MACHO_ARM=1 "$T/cca" < "$T/d.cyr" > "$T/d.bin" 2> "$T/d.err" || rc=
 [ "$rc" = 0 ] && [ -s "$T/d.bin" ] || fail "the arm64 Mach-O pthread_detach probe did not compile (rc $rc): $(head -3 "$T/d.err")"
 NDPAIR=$(od -An -v -tx4 "$T/d.bin" | tr -s ' ' '\n' | awk 'p == "d63f0200" && $0 == "93407c00" {n++} {p = $0} END {print n + 0}')
 [ "$NDPAIR" = 2 ] || fail "$NDPAIR of the probe's 2 pthread_detach calls are a blr x16 followed by sxtw x0, w0"
+NCALL=$(printf '%s\n' "$A64" | sed 's/#.*//' | grep -c 'syscall(1702, ' || true)
+[ "$NCALL" = 1 ] || fail "lib/thread_macos.cyr's arm64 arm has $NCALL pthread_detach (1702) calls, expected the one after pthread_create — without it libpthread keeps every exited thread"
+
 echo "PASS macos_arm64_real_threads (1700 -> __got[$SLOT] = _pthread_create, 1702 -> __got[$DSLOT] = _pthread_detach, arm64-Mach-O-guarded, stubbed in every fork, THREADS_CONCURRENT honest on every backend: 1 on Linux, both macOS arches (pthread_create / bsdthread_create) and Windows, 0 on agnos; the int result sign-extended at $NPAIR/2 emitted sites)"
