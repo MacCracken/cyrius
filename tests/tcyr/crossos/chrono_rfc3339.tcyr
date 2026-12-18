@@ -1,0 +1,291 @@
+# chrono_rfc3339.tcyr — 6.7.22: rfc3339_fmt and rfc3339_parse, and iso8601_parse on the same parser
+# (issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md). Pure i64 and string work,
+# so it runs the same on every target.
+#
+# Until 6.7.22 chrono wrote and read whole seconds in UTC only, and iso8601_parse read the digit positions
+# of bytes 0-18 and nothing else: an offset was taken for Z, a wrong instant with no error, and a wrong
+# separator, a missing Z and trailing text were accepted.
+#
+# WHERE THE EXPECTED VALUES COME FROM. The epochs are Python's datetime arithmetic, not this library's. The
+# parser and the writer were also compared with Rust chrono 0.4.45 on 400,000 generated texts (2026-12-18):
+# no instant differed, and nothing chrono refuses was read. `relaxed` refuses two things chrono reads, a
+# field of one digit and an unsigned year of other than four: the filing asks for neither.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/chrono.cyr"
+
+# The text reads as (secs, nanos).
+fn reads(s, relaxed, secs, nanos): i64 {
+    var a = 77;
+    var b = 88;
+    var ok = rfc3339_parse(s, strlen(s), &a, &b, relaxed);
+    assert_eq(ok, 1, s);
+    assert_eq(a, secs, s);
+    assert_eq(b, nanos, s);
+    return 0;
+}
+
+# The text is refused, and the outputs are as they were.
+fn refuses(s, relaxed): i64 {
+    var a = 77;
+    var b = 88;
+    assert_eq(rfc3339_parse(s, strlen(s), &a, &b, relaxed), 0, s);
+    if (a != 77 || b != 88) { assert_eq(a + b, 165, "... and the outputs are unchanged"); }
+    return 0;
+}
+
+# Strict refuses it, relaxed reads it.
+fn only_relaxed(s, secs, nanos): i64 {
+    refuses(s, 0);
+    reads(s, 1, secs, nanos);
+    return 0;
+}
+
+fn writes(secs, nanos, digits, want): i64 {
+    var sb = str_builder_new();
+    assert_eq(rfc3339_fmt(sb, secs, nanos, digits), 0, want);
+    assert_streq(str_cstr(str_builder_build(sb)), want, "rfc3339_fmt's text");
+    return 0;
+}
+
+fn test_writer() {
+    test_group("rfc3339_fmt: the shortest exact fraction of 0, 3, 6 or 9 digits");
+    var auto = 0 - 1;
+    var t = 1794650400;
+    writes(t, 0, auto, "2026-11-14T10:00:00Z");
+    writes(t, 123000000, auto, "2026-11-14T10:00:00.123Z");
+    writes(t, 500000000, auto, "2026-11-14T10:00:00.500Z");
+    writes(t, 1000, auto, "2026-11-14T10:00:00.000001Z");
+    writes(t, 123456000, auto, "2026-11-14T10:00:00.123456Z");
+    writes(t, 1, auto, "2026-11-14T10:00:00.000000001Z");
+    writes(t, 123456789, auto, "2026-11-14T10:00:00.123456789Z");
+    writes(t, 999999999, auto, "2026-11-14T10:00:00.999999999Z");
+    writes(0 - 1, 500000000, auto, "1969-12-31T23:59:59.500Z");
+    writes(0 - 62167219200, 0, auto, "0000-01-01T00:00:00Z");
+    writes(253402300799, 999999999, auto, "9999-12-31T23:59:59.999999999Z");
+    writes(253402300800, 0, auto, "+10000-01-01T00:00:00Z");
+    writes(0 - 62167219201, 1000000, auto, "-0001-12-31T23:59:59.001Z");
+    writes(0 - 9223372036854775807 - 1, 1, auto, "-292277022657-01-27T08:29:52.000000001Z");
+
+    test_group("rfc3339_fmt: an explicit digit count cuts, never rounds");
+    writes(t, 987654321, 0, "2026-11-14T10:00:00Z");
+    writes(t, 987654321, 1, "2026-11-14T10:00:00.9Z");
+    writes(t, 987654321, 3, "2026-11-14T10:00:00.987Z");
+    writes(t, 999999999, 6, "2026-11-14T10:00:00.999999Z");
+    writes(t, 0, 9, "2026-11-14T10:00:00.000000000Z");
+
+    test_group("rfc3339_fmt: a leap second");
+    writes(1483228799, 1000000000, auto, "2016-12-31T23:59:60Z");
+    writes(1483228799, 1500000000, auto, "2016-12-31T23:59:60.500Z");
+
+    test_group("rfc3339_fmt appends, and a refusal appends nothing");
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "t=");
+    assert_eq(rfc3339_fmt(sb, t, 0), 0, "digits defaults to the shortest");
+    assert_eq(rfc3339_fmt(sb, t, 0 - 1), 0 - 1, "nanos -1");
+    assert_eq(rfc3339_fmt(sb, t, 2000000000), 0 - 1, "nanos 2000000000");
+    assert_eq(rfc3339_fmt(sb, t, 1000000000), 0 - 1, "a leap second on a second that is not 59");
+    assert_eq(rfc3339_fmt(sb, t, 0, 10), 0 - 1, "10 digits");
+    assert_eq(rfc3339_fmt(sb, t, 0, 0 - 2), 0 - 1, "-2 digits");
+    assert_streq(str_cstr(str_builder_build(sb)), "t=2026-11-14T10:00:00Z", "one timestamp after the text");
+    return 0;
+}
+
+fn test_strict() {
+    test_group("rfc3339_parse: strict");
+    var t = 1775046896;
+    reads("2026-04-01T12:34:56Z", 0, t, 0);
+    reads("2026-04-01t12:34:56z", 0, t, 0);
+    reads("2026-04-01T12:34:56.5Z", 0, t, 500000000);
+    reads("2026-04-01T12:34:56.000000001Z", 0, t, 1);
+    reads("2026-04-01T12:34:56.1234567899999Z", 0, t, 123456789);
+    reads("2026-11-14T10:00:00.123456789Z", 0, 1794650400, 123456789);
+    reads("2026-04-01T12:34:56+00:00", 0, t, 0);
+    reads("2026-04-01T12:34:56-00:00", 0, t, 0);
+    reads("2026-04-01T12:34:56+01:00", 0, 1775043296, 0);
+    reads("2026-04-01T12:34:56-05:00", 0, 1775064896, 0);
+    reads("2026-04-01T12:34:56.25+05:30", 0, 1775027096, 250000000);
+
+    test_group("rfc3339_parse: an offset across midnight, a month's end and a year's end");
+    reads("2026-01-01T00:30:00+01:00", 0, 1767223800, 0);      # 2025-12-31T23:30:00Z
+    reads("2025-12-31T23:30:00-01:00", 0, 1767227400, 0);      # 2026-01-01T00:30:00Z
+    reads("2024-02-29T23:59:59-00:01", 0, 1709251259, 0);      # 2024-03-01T00:00:59Z
+    reads("2023-03-01T00:00:00+23:59", 0, 1677542460, 0);      # 2023-02-28T00:01:00Z
+    reads("0000-01-01T00:00:00+01:00", 0, 0 - 62167222800, 0);
+    reads("9999-12-31T23:59:59-23:59", 0, 253402387139, 0);
+
+    test_group("rfc3339_parse: before 1970 nanos count forward");
+    reads("1969-12-31T23:59:59.5Z", 0, 0 - 1, 500000000);
+    reads("1970-01-01T00:00:00+00:01", 0, 0 - 60, 0);
+    reads("1958-01-01T00:00:00Z", 0, 0 - 378691200, 0);
+    reads("1600-02-29T12:00:00Z", 0, 0 - 11670955200, 0);
+
+    test_group("rfc3339_parse: a leap second is second 59 with 1000000000 more nanos");
+    reads("2016-12-31T23:59:60Z", 0, 1483228799, 1000000000);
+    reads("2016-12-31T23:59:60.5Z", 0, 1483228799, 1500000000);
+    reads("2016-12-31T15:59:60-08:00", 0, 1483228799, 1000000000);
+    return 0;
+}
+
+fn test_refused() {
+    test_group("rfc3339_parse refuses, strict and relaxed (the filing's table and its kin)");
+    var bad: i64[34];
+    bad[0] = "2026-02-31T00:00:00Z";
+    bad[1] = "2026-04-99T00:00:00Z";
+    bad[2] = "2026x04-01T12:34:56Z";
+    bad[3] = "2026-04-01x12:34:56Z";
+    bad[4] = "2026-04-01T12:34:56";
+    bad[5] = "2026-04-01T0/:34:56Z";
+    bad[6] = "2026-04-01T12:3/:56Z";
+    bad[7] = "2026-04-01T12:34:5/Z";
+    bad[8] = "2026-04-01T12:34:56Zjunk";
+    bad[9] = "2026-04x01T12:34:56Z";
+    bad[10] = "2026-04-01T12x34:56Z";
+    bad[11] = "2026-04-01T12:34x56Z";
+    bad[12] = "2026-00-01T12:34:56Z";
+    bad[13] = "2026-13-01T12:34:56Z";
+    bad[14] = "2026-04-00T12:34:56Z";
+    bad[15] = "2023-02-29T12:34:56Z";
+    bad[16] = "1900-02-29T12:34:56Z";
+    bad[17] = "2026-04-01T24:00:00Z";
+    bad[18] = "2026-04-01T12:60:00Z";
+    bad[19] = "2026-04-01T12:34:61Z";
+    bad[20] = "2026-04-01T12:34:56.Z";
+    bad[21] = "2026-04-01T12:34:56,5Z";
+    bad[22] = "2026-04-01T12:34:56.5";
+    bad[23] = "2026-04-01T12:34:56+24:00";
+    bad[24] = "2026-04-01T12:34:56+01:60";
+    bad[25] = "2026-04-01T12:34:56+01";
+    bad[26] = "2026-04-01T12:34:56+01:0";
+    bad[27] = "2026-04-01T12:34:56+1:00";
+    bad[28] = "2026-04-01T12:34:56+01:00Z";
+    bad[29] = "2026-04-01T12:34:56UT";
+    bad[30] = "2026-04-01";
+    bad[31] = "226-04-01T12:34:56Z";
+    bad[32] = "02026-04-01T12:34:56Z";
+    bad[33] = "";
+    var i = 0;
+    while (i < 34) {
+        refuses(bad[i], 0);
+        refuses(bad[i], 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn test_relaxed() {
+    test_group("rfc3339_parse: what only `relaxed` reads");
+    var t = 1775046896;
+    only_relaxed("2026-04-01 12:34:56Z", t, 0);
+    only_relaxed("2026-04-01T12:34:56+0100", 1775043296, 0);
+    only_relaxed("2026-04-01T12:34:56-0530", 1775066696, 0);
+    only_relaxed("2026-04-01T12:34:56+01 00", 1775043296, 0);
+    only_relaxed("2026-04-01T12:34:56UTC", t, 0);
+    only_relaxed("2026-04-01 12:34:56.5 UTC", t, 500000000);
+    only_relaxed("2026-04-01T12:34:56utc", t, 0);
+    only_relaxed("  2026-04-01T12:34:56Z\t\n", t, 0);
+    only_relaxed("2026 - 04 - 01T 12 : 34 : 56 +01:00", 1775043296, 0);
+    only_relaxed("2016-12-31 23:59:60 UTC", 1483228799, 1000000000);
+    reads("2026-04-01T12:34:56-05:00", 1, 1775064896, 0);      # and everything strict reads
+
+    test_group("rfc3339_parse: the expanded year, to the two ends of an i64 epoch");
+    only_relaxed("+10000-01-01T00:00:00Z", 253402300800, 0);
+    only_relaxed("-0001-12-31T23:59:59Z", 0 - 62167219201, 0);
+    only_relaxed("+292277026596-12-04T15:30:07Z", 9223372036854775807, 0);
+    only_relaxed("-292277022657-01-27T08:29:52Z", 0 - 9223372036854775807 - 1, 0);
+    only_relaxed("+292277026596-12-04T16:30:07+01:00", 9223372036854775807, 0);
+    refuses("+292277026596-12-04T15:30:08Z", 1);
+    refuses("+292277026596-12-04T15:30:07-00:01", 1);
+    refuses("-292277022657-01-27T08:29:51Z", 1);
+    refuses("+999999999999-01-01T00:00:00Z", 1);
+    refuses("-999999999999-01-01T00:00:00Z", 1);
+    refuses("+1000000000000-01-01T00:00:00Z", 1);
+    refuses("+999-01-01T00:00:00Z", 1);
+    return 0;
+}
+
+fn test_length() {
+    test_group("rfc3339_parse reads n bytes, no NUL needed");
+    var a = 77;
+    var b = 88;
+    var s = "2026-04-01T12:34:56Z2026";
+    assert_eq(rfc3339_parse(s, 20, &a, &b), 1, "20 bytes of a longer text (and relaxed defaults to strict)");
+    assert_eq(a, 1775046896, "... the instant");
+    assert_eq(b, 0, "... the nanoseconds");
+    var f = "2026-04-01 12 : 34:56.123 +01:30";
+    var n = strlen(f);
+    assert_eq(rfc3339_parse(f, n, &a, &b, 1), 1, "control: the whole relaxed text parses");
+    var bad = 0;
+    var i = 0;
+    while (i < n) {
+        if (rfc3339_parse(f, i, &a, &b, 1) != 0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "every shorter prefix of it is refused");
+    return 0;
+}
+
+# One instant in each year 0000-9999, written and read back.
+fn test_round_trip() {
+    test_group("rfc3339_parse(rfc3339_fmt(s, n)) is (s, n) in each year 0000-9999");
+    var bad = 0;
+    var y = 0;
+    var a = 0;
+    var b = 0;
+    while (y < 10000) {
+        # 0000-01-01 + y * 365.2425 days, at a second and a fraction that vary
+        var secs = 0 - 62167219200 + y * 31556952 + (y * 7919) % 86400;
+        var ns = 0;
+        if (y % 4 == 1) { ns = (y % 1000) * 1000000; }
+        if (y % 4 == 2) { ns = ((y * 37) % 1000000) * 1000; }
+        if (y % 4 == 3) { ns = (y * 99991) % 1000000000; }
+        var sb = str_builder_new();
+        rfc3339_fmt(sb, secs, ns);
+        var t = str_builder_build(sb);
+        if (rfc3339_parse(str_data(t), str_len(t), &a, &b) != 1) { bad = bad + 1; }
+        elif (a != secs || b != ns) { bad = bad + 1; }
+        y = y + 1;
+    }
+    assert_eq(bad, 0, "10000 instants");
+    return 0;
+}
+
+fn test_iso8601() {
+    test_group("iso8601_parse: the strict reading, whole seconds");
+    assert_eq(iso8601_parse("2026-04-01T12:34:56Z"), 1775046896, "the form iso8601 writes");
+    assert_eq(iso8601_parse("2026-04-01T12:34:56+01:00"), 1775043296, "+01:00 is applied (it read as Z)");
+    assert_eq(iso8601_parse("2026-04-01T12:34:56-05:00"), 1775064896, "-05:00 is applied (it read as Z)");
+    assert_eq(iso8601_parse("2026-11-14T10:00:00.999999999Z"), 1794650400, "a fraction gives the whole second");
+    assert_eq(iso8601_parse("1969-12-31T23:59:58.5Z"), 0 - 2, "... the one before it, before 1970 too");
+    assert_eq(iso8601_parse("2026x04-01T12:34:56Z"), 0 - 1, "a wrong separator");
+    assert_eq(iso8601_parse("2026-04-01x12:34:56Z"), 0 - 1, "a wrong T");
+    assert_eq(iso8601_parse("2026-04-01 12:34:56Z"), 0 - 1, "a space for the T (rfc3339_parse's relaxed reads it)");
+    assert_eq(iso8601_parse("2026-04-01T12:34:56"), 0 - 1, "no Z");
+    assert_eq(iso8601_parse("2026-04-01T12:34:56Zjunk"), 0 - 1, "text after it");
+    assert_eq(iso8601_parse("2016-12-31T23:59:60Z"), 0 - 1, "a leap second: no whole epoch second is it");
+    var out = 7;
+    assert_eq(iso8601_parse_ok("2026-04-01T12:34:56+0100", &out), 0, "iso8601_parse_ok: a refusal");
+    assert_eq(out, 7, "... leaves out unchanged");
+    assert_eq(iso8601_parse_ok("1970-01-01T00:59:59+01:00", &out), 1, "iso8601_parse_ok: second -1 parses");
+    assert_eq(out, 0 - 1, "... to -1");
+    return 0;
+}
+
+fn run_all(): i64 {
+    alloc_init();
+    test_writer();
+    test_strict();
+    test_refused();
+    test_relaxed();
+    test_length();
+    test_round_trip();
+    test_iso8601();
+    return 0;
+}
+run_all();
+var r = assert_summary();
+syscall(60, r);

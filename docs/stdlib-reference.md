@@ -1664,7 +1664,7 @@ RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr
 
 ### chrono.cyr
 
-Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic.
+Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`).
 
 The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
 date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
@@ -1694,8 +1694,10 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
 | `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
-| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse `YYYY-MM-DDTHH:MM:SS` (any 4-digit year; bytes past the 19th unread) to epoch seconds, returns -1 on error. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A non-digit in a digit field, and so the expanded form, is an error, and so is a day the month does not have (2023-02-29, 2023-04-31; 6.7.21) |
+| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. Until 6.7.22 an offset was read as `Z`, and a wrong separator, a missing `Z` and trailing text were accepted. A leap second (`:60`), the expanded year form and a day the month does not have (6.7.21) are errors |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
+| `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
+| `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds, chrono's form |
 
 ### flags.cyr
 

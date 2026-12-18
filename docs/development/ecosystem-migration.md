@@ -755,6 +755,30 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.22
+
+#### The set-id start and RFC 3339 (lane sys, wave 1)
+
+**`iso8601_parse` / `iso8601_parse_ok` read RFC 3339, all of it (an agent default, a1)**
+- **An offset is applied, where it was read as `Z`.** `iso8601_parse("2026-04-01T12:34:56+01:00")` is 1775043296; it was
+  1775046896, an hour late. If you corrected for the offset yourself, remove the correction.
+- **Text that is not a date-time is refused** (-1, or 0 from `iso8601_parse_ok` with `out` untouched), where it read as
+  one: a separator other than `-` `-` `T` `:` `:` (`t` is read too), no `Z` or offset, and anything after it
+  (`"2026-04-01T12:34:56Zjunk"`). Only the digits of the first 19 bytes were read.
+- A fraction is still dropped, and the form `iso8601` writes for the years 0000–9999 parses to the same value as before.
+- Migrate:
+  - A text with a space for the `T` (`"2026-04-01 12:34:56Z"`): `rfc3339_parse(s, strlen(s), &secs, &nanos, 1)`.
+  - A text with no zone, if you know it is UTC: add the `Z`, or `dt_strptime(s, "%Y-%m-%dT%H:%M:%S")` (nanoseconds).
+  - A timestamp at the start of a longer text: `rfc3339_parse(p, 20, &secs, &nanos)` reads exactly the bytes given.
+- **New public fns `rfc3339_fmt` and `rfc3339_parse`.** A program or library that defines either has a duplicate: drop
+  yours. `lib/chrono.cyr` now includes `lib/str.cyr` (with `fmt` and `vec`), so their names come into scope for a program
+  that includes `chrono` alone.
+
+**A set-id Linux program started with fd 0, 1 or 2 closed finds `/dev/null` there (an agent default, a6)**
+- Only a start the kernel marks secure (`AT_SECURE`) changes. A read or write on that fd still answers -9. The program
+  exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
+- A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
