@@ -69,7 +69,7 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 
 **Arenas** — independent bump pools. Freeing or resetting one arena doesn't
 touch other arenas or the global allocator. The backing chunks come from the
-global bump.
+global bump, and since 6.7.22 a freed arena's chunks go to later arenas.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -82,7 +82,7 @@ global bump.
 | `arena_capacity_total` | `arena_capacity_total(a) → bytes` | v6.5.9 — bytes across **every** chunk (what `arena_used`/`arena_remaining`, which see only the current chunk, cannot show once grown) |
 | `arena_used` | `arena_used(a) → bytes` | Bytes used in the current chunk |
 | `arena_remaining` | `arena_remaining(a) → bytes` | Bytes left in the current chunk |
-| `arena_free` | `arena_free(a) → 0` | Invalidate the handle — zeroes bounds, policy **and** the chunk chain so later `arena_alloc` fails. Backing memory stays in the global bump until `alloc_reset` / exit |
+| `arena_free` | `arena_free(a) → 0` | Invalidate the handle — zeroes bounds, policy **and** the chunk chain so later `arena_alloc` fails. Its chunks go to the next arenas that need one of exactly the same capacity, zeroed (6.7.22; until then they stayed on the heap until `alloc_reset` / exit), so a make / free loop keeps 56 bytes a cycle (96 through `arena_allocator`). ⚠ A pointer into the freed arena may then reach another arena's bytes. An arena holding a chunk an `alloc_push` scope served gives nothing back |
 
 Exhaustion policy constants (v6.5.9). Default is `ARENA_FULL_NULL`, so every
 pre-existing arena behaves exactly as before:

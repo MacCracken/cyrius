@@ -1,0 +1,371 @@
+# arena_free_recycles.tcyr — 6.7.22: arena_free gives an arena's chunks to the next arenas of the
+# same capacity.
+#
+# THE DEFECT (sandhi 1.14.1's review, 2026-12-07). arena_free cleared the handle and left the chunks
+# on the heap, which has no free, so a library that made and freed an arena per use grew by the
+# arena's capacity each time and kept its own list of idle arenas instead.
+# (issues/2026-12-08-arena-free-never-returns-its-memory.md; CHANGELOG [6.7.22])
+#
+# Rows: the filed loop; a reused chunk reads zero; a fixed arena still refuses at the same byte, and
+# only an equal capacity is reused; a growable arena's whole chain comes back; an arena an
+# alloc_push scope served gives nothing back, and neither does one that grew inside a scope; no
+# scope is handed a spare; an arena built by hand on a buffer (first_chunk 0, as lib/sigil.cyr
+# builds one) frees as before; a second arena_free; a freed handle still refuses; alloc_reset()
+# drops the spares; four threads race one spare chunk, then make, stamp, read and free arenas.
+#
+# MUTATIONS (6.7.22, each in a copy of lib/, x86_64, each RED): nothing given back -> 9 rows, the
+# filed 656,480 the first; a reused chunk not zeroed -> 3; a larger chunk taken for a smaller
+# request -> 2; an arena that grew in a scope still given back -> 1; a scope's own arena given back
+# -> 1; a spare handed to a scope -> 3; alloc_reset keeping the spares -> SIGSEGV (the new owner's
+# bytes followed as a link); the take without its lock -> the race row.
+#
+# The byte counts hold under CYRIUS_POISON too where alloc() is instrumented (poison changes no
+# alloc_used() reading); on cx and agnos it is not, and arena blocks count there, so the counted
+# rows are a named SKIP under the flag on those two.
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/atomic.cyr"
+include "lib/alloc.cyr"
+include "lib/mmap.cyr"
+include "lib/thread.cyr"
+
+# 1 when alloc_used() counts an arena's chunks and headers only.
+fn counts(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+    #endif
+    return 1;
+}
+
+fn dirty(p, n): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < n) { if (load8(p + i) != 0) { bad = bad + 1; } i = i + 1; }
+    return bad;
+}
+
+fn fill(p, n, b): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, b); i = i + 1; }
+    return 0;
+}
+
+fn rows_filed(): i64 {
+    test_group("the filed loop: ten 64 KB arenas made and freed");
+    var g0 = alloc_used();
+    var i = 0;
+    while (i < 10) {
+        var a = arena_allocator(65536);
+        arena_free(allocator_state(a));
+        i = i + 1;
+    }
+    if (counts() == 1) {
+        # One chunk (65536 + 16), and per cycle the 56-byte handle and the 40-byte Allocator.
+        assert_eq(alloc_used() - g0, 65552 + 10 * 96, "one chunk and 96 bytes a cycle (was 656,480)");
+        g0 = alloc_used();
+        while (i < 1010) { arena_free(arena_new(65536)); i = i + 1; }
+        assert_eq(alloc_used() - g0, 1000 * 56, "a thousand more: the handles alone");
+    } else {
+        assert_skip("cx / agnos under CYRIUS_POISON: alloc_used() counts arena blocks there");
+    }
+    return 0;
+}
+
+fn rows_zero(): i64 {
+    test_group("a reused chunk reads zero");
+    var a = arena_new(5000);
+    var p = arena_alloc(a, 5000);
+    fill(p, 5000, 0xAB);
+    var base = load64(a);
+    arena_free(a);
+    var b = arena_new(5000);
+    assert_eq(load64(b), base, "the next arena of that capacity has the chunk");
+    var q = arena_alloc(b, 5000);
+    assert_eq(dirty(q, 5000), 0, "and every byte of it reads zero");
+    arena_free(b);
+    return 0;
+}
+
+fn rows_exact(): i64 {
+    test_group("only an equal capacity is reused; a fixed arena refuses at the byte it always did");
+    var a = arena_new(4000);
+    var base = load64(a);
+    arena_free(a);
+    var b = arena_new(3992);
+    assert_neq(load64(b), base, "a smaller arena does not take a larger chunk");
+    var c = arena_new(4000);
+    assert_eq(load64(c), base, "an equal one does");
+    assert_eq(arena_remaining(c), 4000, "with its whole capacity");
+    assert_neq(arena_alloc(c, 4000), 0, "which is served");
+    assert_eq(arena_alloc(c, 1), 0, "and not a byte more");
+    assert_eq(arena_capacity_total(c), 4000, "one chunk, whose next link is clear");
+    arena_free(b);
+    arena_free(c);
+    # 64 capacities, all spare at once: each comes back as itself, whatever list it shares.
+    var first: i64[64];
+    var i = 0;
+    while (i < 64) {
+        var x = arena_new(1024 + i * 8);
+        first[i] = load64(x);
+        arena_free(x);
+        i = i + 1;
+    }
+    var wrong = 0;
+    i = 63;
+    while (i >= 0) {
+        var y = arena_new(1024 + i * 8);
+        if (load64(y) != first[i]) { wrong = wrong + 1; }
+        if (arena_remaining(y) != 1024 + i * 8) { wrong = wrong + 1; }
+        arena_free(y);
+        i = i - 1;
+    }
+    assert_eq(wrong, 0, "64 capacities spare together: each new arena gets its own");
+    return 0;
+}
+
+fn grow_once(): i64 {
+    var a = arena_new_growable(512);
+    var bad = 0;
+    var i = 0;
+    while (i < 6) {
+        var p = arena_alloc(a, 500 << i);          # 500 ... 16000: a chunk per doubling
+        if (p == 0) { bad = bad + 1; } else { fill(p, 500 << i, 0x77); }
+        i = i + 1;
+    }
+    if (arena_capacity_total(a) != 512 * 63) { bad = bad + 1; }
+    arena_free(a);
+    return bad;
+}
+
+fn rows_grow(): i64 {
+    test_group("a growable arena gives back its whole chain");
+    assert_eq(grow_once(), 0, "512 bytes grown to a chain of six chunks");
+    var g0 = alloc_used();
+    var bad = 0;
+    var i = 0;
+    while (i < 20) { bad = bad + grow_once(); i = i + 1; }
+    assert_eq(bad, 0, "twenty more, each the same chain");
+    if (counts() == 1) { assert_eq(alloc_used() - g0, 20 * 56, "...on the same six chunks"); }
+    var a = arena_new(8192);                       # the fifth chunk's capacity
+    assert_eq(dirty(load64(a), 8192), 0, "a fixed arena on one of them reads zero");
+    arena_free(a);
+    return 0;
+}
+
+fn rows_scopes(): i64 {
+    test_group("a chunk an alloc_push scope served is not handed on");
+    var al = arena_allocator_growable(65536);
+    var step = allocator_state(al);
+    assert_eq(alloc_push(al), 0, "a scope opens");
+    var a = arena_new(2000);
+    var inner = load64(a);
+    arena_free(a);
+    assert_eq(alloc_pop(), 0, "and closes");
+    arena_reset(step);                             # the chunk's memory goes back to the scope
+    var b = arena_new(2000);
+    assert_neq(load64(b), inner, "a later arena does not get the scope's memory");
+    arena_free(b);
+
+    var c = arena_new_growable(3000);              # the first chunk: the global heap's
+    var c0 = load64(c);
+    alloc_push(al);
+    assert_neq(arena_alloc(c, 5000), 0, "it grows inside a scope: the new chunk is the scope's");
+    alloc_pop();
+    arena_free(c);
+    var d = arena_new(3000);
+    assert_neq(load64(d), c0, "an arena holding a scope's chunk gives nothing back");
+    var dbase = load64(d);
+    arena_free(d);                                 # spare now
+
+    var u0 = arena_used(step);
+    alloc_push(al);
+    var e = arena_new(3000);
+    alloc_pop();
+    assert_neq(load64(e), dbase, "an arena made inside a scope is not handed a spare");
+    assert_gt(arena_used(step) - u0, 3000, "...its chunk comes from the scope");
+    arena_reset(step);
+    var f = arena_new(3000);
+    assert_eq(load64(f), dbase, "outside it the spare is still there");
+    arena_free(f);
+    arena_free(step);
+    return 0;
+}
+
+# An arena on the caller's own memory, as lib/sigil.cyr's _ac_arena_on builds one: no chunk. The
+# header is 72 bytes, what arena_free reads under CYRIUS_POISON.
+var _hand_hdr: i64[9];
+var _hand_buf: i64[64];
+
+fn rows_by_hand(): i64 {
+    test_group("an arena built on a buffer, a second arena_free, a freed handle");
+    var h = &_hand_hdr;
+    store64(h, &_hand_buf);
+    store64(h + 8, &_hand_buf);
+    store64(h + 16, &_hand_buf + 512);
+    store64(h + 24, ARENA_FULL_NULL);
+    store64(h + 48, 512);
+    assert_neq(arena_alloc(h, 100), 0, "it serves");
+    arena_free(h);
+    assert_eq(arena_alloc(h, 8), 0, "and refuses once freed");
+    var a = arena_new(512);
+    assert_neq(load64(a), &_hand_buf, "its buffer is nobody's next chunk");
+
+    var base = load64(a);
+    arena_free(a);
+    arena_free(a);                                 # harmless: the chain is gone from the handle
+    assert_eq(arena_alloc(a, 8), 0, "a freed arena refuses");
+    arena_set_on_full(a, ARENA_FULL_NULL);
+    arena_reset(a);
+    assert_eq(arena_alloc(a, 8), 0, "after an arena_reset too");
+    var b = arena_new(512);
+    var c = arena_new(512);
+    assert_eq(load64(b), base, "its chunk was given back");
+    assert_neq(load64(c), base, "...once: two arenas, two chunks");
+    arena_free(b);
+    arena_free(c);
+    return 0;
+}
+
+fn rows_reset(): i64 {
+    test_group("alloc_reset() drops the spares");
+    var a = arena_new(6000);
+    var base = load64(a);
+    arena_free(a);
+    alloc_reset();
+    var held = alloc(200000);                      # covers whatever the freed chunk's address was
+    fill(held, 200000, 0x55);
+    var b = arena_new(6000);
+    assert_neq(load64(b), base, "a new arena does not get a chunk from before the reset");
+    assert_eq(dirty(load64(b), 6000), 0, "it reads zero");
+    var hurt = 0;
+    var i = 0;
+    while (i < 200000) { if (load8(held + i) != 0x55) { hurt = hurt + 1; } i = i + 1; }
+    assert_eq(hurt, 0, "and the block allocated since is untouched");
+    return 0;
+}
+
+# ---- threads ----
+var _bar = 0;
+var _mism = 0;
+var _work = 0;
+
+# 0 where thread_create runs the body INLINE (macOS, agnos): the barrier opens first there.
+fn _real_threads(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+    return 1;
+}
+
+var _got: i64[4];
+
+fn _w_take(arg): i64 {
+    while (atomic_load(&_bar) == 0) { }
+    store64(&_got + arg * 8, load64(arena_new(0)));
+    return 0;
+}
+
+fn _go(fp): i64 {
+    _bar = 0;
+    if (_real_threads() == 0) { atomic_store(&_bar, 1); }
+    var t0 = thread_create(fp, 0);
+    var t1 = thread_create(fp, 1);
+    var t2 = thread_create(fp, 2);
+    var t3 = thread_create(fp, 3);
+    atomic_store(&_bar, 1);
+    thread_join(t0);
+    thread_join(t1);
+    thread_join(t2);
+    thread_join(t3);
+    return 0;
+}
+
+# One spare chunk, four takers. The chunk is a page nothing has touched, which reads as the header
+# { next 0, capacity 0 }: the take's load of the capacity faults between its load of the list head
+# and its store to it, so an unlocked take hands the page out twice (the widening
+# freelist_thread_safe.tcyr uses). _arena_spare_list is private; nothing public can place a chunk.
+fn rows_race(): i64 {
+    test_group("four threads race one spare chunk");
+    var twice = 0;
+    var taken = 0;
+    var r = 0;
+    while (r < 256) {
+        var pg = mmap_anon(4096);
+        store64(_arena_spare_list(0), pg);
+        _go(&_w_take);
+        var n = 0;
+        var i = 0;
+        while (i < 4) { if (_got[i] == pg + 16) { n = n + 1; } i = i + 1; }
+        if (n > 1) { twice = twice + 1; }
+        if (n > 0) { taken = taken + 1; }
+        r = r + 1;
+    }
+    assert_eq(taken, 256, "every round's chunk was taken");
+    assert_eq(twice, 0, "...by one thread");
+    return 0;
+}
+
+fn _w_arena(arg): i64 {
+    while (atomic_load(&_bar) == 0) { }
+    var bad = 0;
+    var i = 0;
+    while (i < 1500) {
+        var cap = 256 << (i & 3);
+        var a = arena_new(cap);
+        var p = arena_alloc(a, cap);
+        if (load64(p) != 0) { bad = bad + 1; }     # a new arena reads zero
+        if (load64(p + cap - 8) != 0) { bad = bad + 1; }
+        var st = (arg + 1) * 1000000 + i;
+        store64(p, st);
+        store64(p + cap - 8, st);
+        if (load64(p) != st) { bad = bad + 1; }
+        if (load64(p + cap - 8) != st) { bad = bad + 1; }
+        arena_free(a);
+        i = i + 1;
+    }
+    atomic_fetch_add(&_mism, bad);
+    atomic_fetch_add(&_work, i);
+    return 0;
+}
+
+fn rows_threads(): i64 {
+    test_group("four threads make and free arenas of four capacities");
+    var g0 = alloc_used();
+    _go(&_w_arena);
+    assert_eq(_work, 6000, "every cycle ran");
+    assert_eq(_mism, 0, "no arena read another's stamp");
+    # 6,000 handles, at most four chunks of each capacity, and what the thread layer took.
+    if (counts() == 1) {
+        assert_lt(alloc_used() - g0, 6000 * 56 + 4 * (3840 + 64) + 65536, "the chunks were shared, not made anew");
+    }
+    return 0;
+}
+
+fn run(): i64 {
+    alloc_init();
+    rows_reset();                                  # first: nothing else of this file is on the heap
+    rows_filed();
+    rows_zero();
+    rows_exact();
+    rows_grow();
+    rows_scopes();
+    rows_by_hand();
+    #ifndef CYRIUS_TARGET_CX
+    rows_race();
+    rows_threads();
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cx: the thread rows (cxvm has no threads)");
+    #endif
+    return 0;
+}
+run();
+var r = assert_summary();

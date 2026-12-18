@@ -157,6 +157,7 @@ fn alloc_reset(): i64 {
     if (span > 0) { _alloc_zero(_heap_base, span); }
     _heap_ptr = _heap_base;
     _heap_used = 0;
+    _arena_spare_drop();     # lib/alloc.cyr: the spare chunks sit in what this re-issues
     _cx_heap_resets = _cx_heap_resets + 1;
     return 0;
 }

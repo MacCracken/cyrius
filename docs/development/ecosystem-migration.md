@@ -781,6 +781,17 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
   ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
   block no longer answers its class.
 
+**AL-3 — `arena_free` gives the arena's chunks to later arenas (a5, agent default 2026-12-18)**
+- **Changes what it computes: a pointer into a freed arena may read, or write, another arena's bytes.** The chunks
+  stayed on the heap untouched, so such a read happened to work; a later `arena_new` (or a growable arena's next chunk)
+  of the same capacity now takes the chunk, zeroed. Copy out what outlives the arena before `arena_free`. `cyrius fuzz
+  --poison` finds it: a freed arena's blocks are filled there.
+- A loop of `arena_new` / `arena_free` keeps one chunk where it kept one a cycle: ten 64 KB arenas hold 66,512 bytes
+  (with `arena_allocator`) where they held 656,480. `alloc_used()` reads that.
+- **Unchanged:** a new arena reads zero, refuses at the same byte, and a freed handle still refuses. An arena that an
+  `alloc_push` scope served any chunk of gives nothing back.
+- **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

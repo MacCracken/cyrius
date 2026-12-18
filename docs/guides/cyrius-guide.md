@@ -10308,6 +10308,12 @@ arena_reset(a);                        # rewind; the chunk chain is RETAINED
 arena_free(a);
 ```
 
+`arena_free` ends the arena: the handle refuses every later `arena_alloc`, and its chunks go to the
+next arenas that need one of the same capacity, zeroed (6.7.22). So an arena per request, made and
+freed, holds one chunk rather than one a request; only the 56-byte handle (96 bytes with an
+`arena_allocator`) stays until `alloc_reset()`. Never keep a pointer into a freed arena: another
+arena may own those bytes.
+
 A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
 (before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
 the next block on the heap). `0` is a valid capacity.
