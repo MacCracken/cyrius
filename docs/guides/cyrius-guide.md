@@ -6847,7 +6847,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > keeps every reference figure as text mode prints it and adds `E/T executed` per file and
 > `Functions executed: E/T (p%)`; `--min` gates the executed percentage, and `-v` (or a failed
 > `--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented). A fn counts for
-> the DECLARATION that ran, its file and line (6.7.22), however the include spells the path, and a fn
+> the DECLARATION that ran, its file and line (6.7.22), however the include spells the path, a symlink to
+> it too (not on Windows: there a symlinked source counts under the path the include opened), and a fn
 > entered in the project's own `dist/` bundle counts for the module that declares it, by the module's
 > path in the `modules` list the bundle is made from (a bundle older than its list counts for nothing,
 > and a warning names it). So a platform's

@@ -310,7 +310,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         var xpath = 0;                        # this file as a record's key, and as a bundle's module
         var xmod = 0;
         if (xids != 0) {
-            xpath = _covx_path(spath);
+            xpath = _covx_key_of(spath);
             xmod = _covx_owner(spath);
         }
         var depth = 0;                        # brace depth: only depth-0 fns are top-level
@@ -1101,7 +1101,7 @@ var _covx_names = 0;        # every name some run entered, in any file: tells a 
 var _covx_incdir = 0;       # the running entry's directory, where an include may resolve, or 0
 var _covx_dist = 0;         # this project's ./dist as a key path, with its closing `/`
 var _covx_raws = 0;         # the include paths read so far ...
-var _covx_paths = 0;        # ... the key path each one names ...
+var _covx_paths = 0;        # ... the key of the file each one names ...
 var _covx_buns = 0;         # ... and its bundle index (`_covx_bundle`), or 0
 var _covx_at = 0;           # the index the last `_covx_file` answered
 var _covx_kb = 0;           # `_covx_key`'s buffer, and its size
@@ -1154,6 +1154,40 @@ fn _covx_path(p): i64 {
     return out;
 }
 
+# The files keyed so far: vec of { st_dev, st_ino, key }.
+var _covx_files = 0;
+
+# The key of the file `p` opens: its `_covx_path`, or the key it was first given under another path, so a
+# symlinked source (or one under a symlinked directory) is the one file its record and the source walk
+# both name. A path a symlink makes untrue (`src/link/../a.cyr` is not src/a.cyr) is no key: the file's
+# device and inode are. Windows' stat has neither, so there the path alone decides. CHANGELOG [6.7.22]
+fn _covx_key_of(p): i64 {
+    var k = _covx_path(p);
+    var id[16];
+    if (_st_ident(p, &id) != 0) { return k; }
+    if (_covx_files == 0) { _covx_files = vec_new(); }
+    var i = 0;
+    while (i < vec_len(_covx_files)) {
+        var f = vec_get(_covx_files, i);
+        if (load64(f + 8) == load64(&id + 8) && load64(f) == load64(&id)) { return load64(f + 16); }
+        i = i + 1;
+    }
+    var kd[16];
+    if (_st_ident(k, &kd) != 0 || load64(&kd) != load64(&id) || load64(&kd + 8) != load64(&id + 8)) {
+        var sb = str_builder_new();
+        str_builder_add_int(sb, load64(&id));
+        str_builder_add_cstr(sb, ":");
+        str_builder_add_int(sb, load64(&id + 8));
+        k = str_data(str_builder_build(sb));
+    }
+    var n = alloc(24);
+    store64(n, load64(&id));
+    store64(n + 8, load64(&id + 8));
+    store64(n + 16, k);
+    vec_push(_covx_files, n);
+    return k;
+}
+
 # The path include spelling `f` opened in the running entry's compile, in the compiler's order
 # (src/frontend/lex/readfile.cyr READFILE): the working directory, the toolchain's copy of a
 # `lib/` path (on Linux, the one host with that fallback: `_cl_select`'s slot), then the entry's
@@ -1186,7 +1220,7 @@ fn _covx_file(f, n): i64 {
     }
     var raw = _cc_cut(f, n);
     var o = _covx_opened(raw);
-    var p = _covx_path(o);
+    var p = _covx_key_of(o);
     vec_push(_covx_raws, raw);
     vec_push(_covx_paths, p);
     vec_push(_covx_buns, _covx_bundle(p, o));
@@ -1220,12 +1254,12 @@ fn _covx_from(path): i64 {
 # manifest makes count (`cyrius distlib --modular`'s files, one per module, with them): a vendored one
 # under lib/ is another package, whose module may be named as one here is. CHANGELOG [6.7.22]
 #
-# `_covx_dists`: the bundle files that exist, 32 bytes each: { key path, path, modules (a vec of
+# `_covx_dists`: the bundle files that exist, 32 bytes each: { key, path, modules (a vec of
 # paths), index (`_covx_bundle_index`; -1 = not read yet) }.
 var _covx_dists = 0;
 
-# Whose declaration a module's is, in a bundle's key: `dist:` and the module's own key path.
-fn _covx_owner(p): i64 { return _cat2("dist:", _covx_path(p)); }
+# Whose declaration a module's is, in a bundle's key: `dist:` and the module's own key.
+fn _covx_owner(p): i64 { return _cat2("dist:", _covx_key_of(p)); }
 
 fn _covx_dists_read(): i64 {
     _covx_dists = vec_new();
@@ -1263,12 +1297,12 @@ fn _covx_dist_of(pkg, profile): i64 {
 # profiles make from different modules is nobody's: it keeps no module.
 fn _covx_dist_add(path, mods): i64 {
     if (file_exists(path) == 0) { return 0; }
-    var k = _covx_path(path);
+    var k = _covx_key_of(path);
     var d = _covx_dist_at(k);
     if (d != 0) {
         var was = load64(d + 16);
         if (vec_len(was) == 1 && vec_len(mods) == 1) {
-            if (streq(_covx_path(vec_get(was, 0)), _covx_path(vec_get(mods, 0))) == 1) { return d; }
+            if (streq(_covx_key_of(vec_get(was, 0)), _covx_key_of(vec_get(mods, 0))) == 1) { return d; }
         }
         store64(d + 16, vec_new());
         return d;
@@ -1291,14 +1325,15 @@ fn _covx_dist_at(k): i64 {
     return 0;
 }
 
-# The index of the bundle whose key path is `k`, opened as `path`, or 0 for any other file. A file in
+# The index of the bundle whose key is `k`, opened as `path`, or 0 for any other file. A file in
 # ./dist that no list makes (a renamed package's old bundle) is read as a bundle of no module, so its
 # module lines are named as a list's mismatch is.
 fn _covx_bundle(k, path): i64 {
     var d = _covx_dist_at(k);
     if (d == 0) {
+        var lp = _covx_path(path);
         var dl = strlen(_covx_dist);
-        if (strlen(k) <= dl || memeq(k, _covx_dist, dl) == 0) { return 0; }
+        if (strlen(lp) <= dl || memeq(lp, _covx_dist, dl) == 0) { return 0; }
         d = _covx_dist_add(path, vec_new());
         if (d == 0) { return 0; }
     }

@@ -16,7 +16,9 @@
 #       other is not, -v says a twin ran, and the report counts the twins and names the host
 #   D2  the two `#ifdef` arms of ONE file: the arm that ran counts, the other does not
 #   D3  one file, however it is spelled: `./src/a.cyr`, `src/./a.cyr`, `src//a.cyr`, a `..` path, an
-#       absolute path, a name beside the entry; and the tree measured as an absolute directory
+#       absolute path, a name beside the entry; and the tree measured as an absolute directory. A
+#       symlinked source, by either path; one under a symlinked directory; a bundle through a link; a
+#       `..` behind a link, which is another file; a source a later run put there anew
 #   D4  a `lib/` path the working directory lacks is the toolchain's copy, not a lib/ beside the entry
 #   D5  the project's own bundle: a fn entered in dist/<pkg>.cyr counts for the module that declares
 #       it, an arm for that arm. The module is its PATH: two with one basename, in either order, and a
@@ -43,11 +45,13 @@
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/coverage_exec_by_declaration.sh`):
 # mutant: by_name cbt/quality.cyr _covx_hit "    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));" => "    return _src_ids_has(_covx_names, str_data(sym), str_len(sym));" -> "D1 the other platform's file"
 # mutant: no_line cbt/quality.cyr _covx_key "    o = o + fmt_int_buf(num, _covx_kb + o);" => "    if (sep == 35) { o = o + fmt_int_buf(num, _covx_kb + o); }" -> "D2 the arm that did not run"
-# mutant: raw_path cbt/quality.cyr _covx_path "if (m == 1 && load8(a + s) == 46) { continue; }" => "" -> "D3 ./src"
+# mutant: raw_path cbt/quality.cyr _covx_path "if (m == 1 && load8(a + s) == 46) { continue; }" => "" -> "D3 ./src/a.cyr, a new file"
+# mutant: no_ident cbt/quality.cyr _covx_key_of "if (_st_ident(p, &id) != 0) { return k; }" => "if (k != 0) { return k; }" -> "D3 a symlinked source"
+# mutant: by_text cbt/quality.cyr _covx_key_of "        k = str_data(str_builder_build(sb));" => "" -> "D3 a .. behind a symlinked directory"
 # mutant: no_beside cbt/quality.cyr _covx_opened "if (file_exists(b) == 1) { return b; }" => "" -> "D3 beside the entry"
 # mutant: no_store cbt/quality.cyr _covx_opened "if (file_exists(make_path(slot, f)) == 1) { return f; }" => "" -> "D4 a lib/ beside the entry"
 # mutant: no_bundle cbt/quality.cyr _covx_record "if (ord > 0)" => "if (ord < 0)" -> "D5 the bundle's fns"
-# mutant: by_basename cbt/quality.cyr _covx_owner "_covx_path(p)" => "_path_base(p)" -> "D5 two modules of one basename"
+# mutant: by_basename cbt/quality.cyr _covx_owner "_covx_key_of(p)" => "_path_base(p)" -> "D5 two modules of one basename"
 # mutant: any_order cbt/quality.cyr _covx_bundle_index "if (fits == 0 || next != vec_len(modules)) {" => "if (fits == 2) {" -> "D5 a bundle older than its list"
 # mutant: quoted cbt/quality.cyr _covx_bundle_index "own = _covx_markers(m);" => "own = 0;" -> "D5 a module line quoted"
 # mutant: no_mod cbt/srcscan.cyr _src_mod_push "    vec_push(_src_mod_v, m);" => "" -> "M1 a mod file's references"
@@ -165,6 +169,50 @@ printf 'fn side(): i64 { return 6; }\n' > "$P/tools/side.cyr"
 printf 'include "side.cyr"\nvar r = side() - 6;\nsyscall(60, r);\n' > "$P/tools/b_test.cyr"
 cov --exec=tools/b_test.cyr -v
 if ran 1/1; then ok "D3 beside the entry: include \"side.cyr\" from tools/ is ./tools/side.cyr"; else bad "D3 beside the entry $(got)"; fi
+
+# links: one file under two paths
+proj link
+mkdir "$P/real"
+printf 'fn one(): i64 { return 1; }\n' > "$P/real/s.cyr"
+ln -s ../real/s.cyr "$P/src/s.cyr"
+printf 'include "real/s.cyr"\nvar r = one() - 1;\nsyscall(60, r);\n' > "$P/programs/a_test.cyr"
+cov --exec=programs/a_test.cyr -v
+if ran 1/1 && ! grep -q 'Platform twins' "$W/out"; then ok "D3 a symlinked source, the program including its target"; else bad "D3 a symlinked source $(got)"; fi
+sed -i 's|real/s.cyr|src/s.cyr|' "$P/programs/a_test.cyr"
+cov --exec=programs/a_test.cyr -v real
+if ran 1/1; then ok "D3 ... and the target measured, the program including the link"; else bad "D3 a symlinked source's target $(got)"; fi
+proj linkdir
+mv "$P/src" "$P/code"
+ln -s code "$P/src"
+printf 'fn one(): i64 { return 1; }\n' > "$P/code/s.cyr"
+printf '\n[lib]\nmodules = ["src/s.cyr"]\n' >> "$P/cyrius.cyml"
+printf 'include "code/s.cyr"\nvar r = one() - 1;\nsyscall(60, r);\n' > "$P/programs/a_test.cyr"
+cov --exec=programs/a_test.cyr -v
+if ran 1/1; then ok "D3 a source under a symlinked directory"; else bad "D3 a source under a symlinked directory $(got)"; fi
+( cd "$P" && TMPDIR="$W/tmp" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" distlib ) > /dev/null 2>&1 || true
+ln -s dist "$P/out"
+sed -i 's|code/s.cyr|out/linkdir.cyr|' "$P/programs/a_test.cyr"
+cov --exec=programs/a_test.cyr -v
+if [ -s "$P/dist/linkdir.cyr" ] && ran 1/1; then ok "D3 the project's bundle through a symlinked directory"; else bad "D3 the bundle through a symlinked directory $(got)"; fi
+proj linkup
+mkdir -p "$P/other/sub"
+ln -s ../other/sub "$P/src/in"
+printf 'fn a_one(): i64 { return 2; }\n' > "$P/other/a.cyr"
+printf 'fn a_one(): i64 { return 1; }\n' > "$P/src/a.cyr"
+printf 'include "src/in/../a.cyr"\nvar r = a_one() - 2;\nsyscall(60, r);\n' > "$P/programs/a_test.cyr"
+export CYRIUS_ALLOW_PARENT_INCLUDES=1
+cov --exec=programs/a_test.cyr -v
+unset CYRIUS_ALLOW_PARENT_INCLUDES
+# the run exits 0 only when other/a.cyr's a_one (2) ran
+if ran 0/1; then ok "D3 a .. behind a symlinked directory is the file it opens, not src/a.cyr"; else bad "D3 a .. behind a symlinked directory $(got)"; fi
+# the second program puts src/a.cyr there anew (an editor's save): the first one's record still names it
+proj anew
+printf 'fn a_one(): i64 { return 1; }\n' > "$P/src/a.cyr"
+cp "$P/src/a.cyr" "$P/a.new"
+printf 'include "./src/a.cyr"\nvar r = a_one() - 1;\nsyscall(60, r);\n' > "$P/programs/a_test.cyr"
+printf 'include "lib/syscalls.cyr"\nvar r = sys_rename("a.new", "src/a.cyr");\nsyscall(60, r);\n' > "$P/programs/b_test.cyr"
+cov '--exec=programs/*_test.cyr' -v
+if [ ! -e "$P/a.new" ] && ran 1/1; then ok "D3 ./src/a.cyr, a new file by the end of the corpus"; else bad "D3 ./src/a.cyr, a new file by the end of the corpus $(got)"; fi
 
 # ── D4: a lib/ path the working directory lacks is the toolchain's ────────────────────────────────
 proj store
@@ -359,6 +407,6 @@ grep -qxF '  lib/alloc_macos.cyr: alloc  (a twin: another declaration of this na
 if [ -z "$bad11" ]; then ok "D11 a fn run only in lib/alloc.cyr leaves its macos, windows, agnos and cx twins unexecuted"
 else bad "D11 this repo's alloc twins:$bad11"; fi
 
-[ "$GATE_ROWS" -ge 32 ] || bad "only $GATE_ROWS rows ran"
+[ "$GATE_ROWS" -ge 38 ] || bad "only $GATE_ROWS rows ran"
 [ "$GATE_FAILS" = 0 ] || { echo "FAIL: $G — $GATE_FAILS row(s)"; exit 1; }
 echo "PASS: $G ($GATE_ROWS rows: executed coverage is counted by file and line; platform files and #ifdef arms no longer count for each other)"
