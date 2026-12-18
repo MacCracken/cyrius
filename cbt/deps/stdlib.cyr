@@ -279,10 +279,43 @@ fn _dep_is_leaf_profile(stem, leaf): i64 {
     return 0;
 }
 
-# 1 when `dst` (lib/<stem>.cyr) is a thin profile module of the named dep `dep`, and `dep` is a
-# stdlib leaf already copied — the caller then skips it (see above). Removes a stale vendored
+# 6.7.22 (D5) — A PACKAGE MAY FOLD AS TWO FILES, and then "the fold is the package" is false for
+# the second one: lib/bayan.cyr carries no PDF, lib/bayan-pdf.cyr does. A dep's bayan-pdf module was
+# dropped beside the leaf `bayan` and its functions were undefined; with both leaves declared the
+# stdlib's own lib/bayan-pdf.cyr was then unlinked as a stale copy. The stdlib file that stands in
+# for module `stem` of the dep `leaf`: `<leaf>-<profile>` when `stdlib_dir` ships it, `stem` being
+# `<leaf>-<profile>` (dist/), `<leaf>_<profile>` (src/, a modular sub-module) or a piece of one
+# (`bayan_pdf_flow`); 0 when the snapshot has none (sigil-mldsa). CHANGELOG [6.7.22]
+fn _dep_snapshot_profile(stdlib_dir, stem, leaf): i64 {
+    if (stdlib_dir == 0) { return 0; }
+    var at = strlen(leaf) + 1;
+    var e = strlen(stem);
+    while (e > at) {
+        var c = load8(stem + e);
+        if (c == 0 || c == 45 || c == 95) {          # the end, '-' or '_'
+            var sb = str_builder_new();
+            str_builder_add_cstr(sb, leaf);
+            str_builder_putc(sb, 45);
+            var i = at;
+            while (i < e) {
+                str_builder_putc(sb, load8(stem + i));
+                i = i + 1;
+            }
+            var prof = str_data(str_builder_build(sb));
+            if (file_exists(_cyr_path(stdlib_dir, prof)) == 1) { return prof; }
+        }
+        e = e - 1;
+    }
+    return 0;
+}
+
+# 1 when a stdlib file stands in for `dst` (lib/<stem>.cyr), a module of the named dep `dep` — the
+# caller then skips it (see above). That is the snapshot's own `<dep>-<profile>.cyr` when it ships
+# one and `dep` or that profile is a leaf already copied: it is brought in and included, the one
+# copy. Else the fold lib/<dep>.cyr, when `dep` is. Either is noted as the dep's leaf (6.7.13:
+# distlib's verify splices it as the dep's, not as the bundle's own need). Removes a stale vendored
 # copy at `wdst` (where this run writes `dst`: `_dep_wpath`), through the symlink guard; -1 when
-# that guard refuses.
+# that guard refuses or the snapshot's file could not be brought in.
 # 6.7.13 (D41) — during the pin-move dry pass (`_deps_pin_move_dry`) a vec of the lib/ paths of
 # stale thin-profile copies Phase 2 removes (in scope: they are not held after the real pass); else 0.
 var _dep_dry_drop = 0;
@@ -293,20 +326,41 @@ var _dep_dry_fetched = 0;
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
-    if (_dep_stdlib_seen_has(dep) == 0) { return 0; }
+    if (_dep_stdlib_seen == 0) { return 0; }
+    if (vec_len(_dep_stdlib_seen) == 0) { return 0; }      # no leaf copied: the snapshot is not asked for
     if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
-    if (_dep_dry_drop != 0) { vec_push(_dep_dry_drop, dst); }   # 6.7.13 (D41): the real pass drops it
-    if (file_exists(wdst) == 1) {
-        if (_dep_vendor_mode == 1) {
-            var lk = _dep_dest_is_linked(wdst);
-            if (lk != 0) { _dep_refuse_symlinked_dest(lk); return 0 - 1; }
-        }
-        sys_unlink(wdst);
+    var root = _dep_find_stdlib_dir();
+    var prof = _dep_snapshot_profile(root, stem, dep);
+    if (_dep_stdlib_seen_has(dep) == 0) {
+        if (prof == 0) { return 0; }
+        if (_dep_stdlib_seen_has(prof) == 0) { return 0; }
     }
+    var owner = dep;
+    if (prof != 0) { owner = prof; }
+    if (streq(stem, owner) == 0) {
+        if (_dep_dry_drop != 0) { vec_push(_dep_dry_drop, dst); }   # 6.7.13 (D41): the real pass drops it
+        if (file_exists(wdst) == 1) {
+            if (_dep_vendor_mode == 1) {
+                var lk = _dep_dest_is_linked(wdst);
+                if (lk != 0) { _dep_refuse_symlinked_dest(lk); return 0 - 1; }
+            }
+            sys_unlink(wdst);
+        }
+    }
+    if (prof != 0) {
+        if (_dep_copy_stdlib_recursive(root, prof, 1) == 1) { return 0 - 1; }
+    }
+    _dep_note_nd_leaf(owner);
     _ew("note: [deps.");
     _ew_shown(dep);
     _ew("] ");
     _ew_shown(mod_path);
+    if (prof != 0) {
+        _ew(" not vendored — the stdlib ships it as lib/");
+        _ew_shown(prof);
+        _ew(".cyr, which is included instead\n");
+        return 1;
+    }
     _ew(" not vendored — '");
     _ew_shown(dep);
     _ew("' is a stdlib leaf here, and its fold lib/");

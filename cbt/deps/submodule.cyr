@@ -96,10 +96,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     # 6.6.11 (S2): a modular sub-module of a package that is a stdlib leaf here.
     var _kf = _dep_keep_fold_over_profile(pkg, dst_full, wdst, submod);
     if (_kf < 0) { return errs + 1; }
-    if (_kf == 1) {
-        _dep_note_nd_leaf(pkg);   # 6.7.13: the fold stands in for the dep's sub-module: its leaf (CHANGELOG [6.7.13])
-        return errs;
-    }
+    if (_kf == 1) { return errs; }
     # v6.5.37 (A0) — refuse BEFORE the unlink. A symlinked destination must not be
     # deleted either: unlink on a link removes the link, but the guard exists so a
     # vendoring run cannot touch a shared target at all, and a delete-then-refuse
