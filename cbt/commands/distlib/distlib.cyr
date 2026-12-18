@@ -104,6 +104,23 @@ fn _distlib_bad_pkg_name(name): i64 {
     return 1;
 }
 
+# The modules a bundle is made from, in order: `[lib.<profile>] modules`, or with no profile `[build]
+# modules`, else `[lib] modules`. 0 when absent, or (with _toml_bad set) when mistyped. The bundle
+# opens each with a `# --- <basename> ---` line, and `cyrius coverage --exec` reads the list back to
+# say whose line of a bundle ran (`_covx_bundle_index`, cbt/quality.cyr). CHANGELOG [6.7.22]
+fn _distlib_modules(profile): i64 {
+    if (profile != 0) { return _mf_strs(_cat2("lib.", profile), "modules"); }
+    var modules = _mf_strs("build", "modules");
+    if (modules == 0 && _toml_bad == 0) { modules = _mf_strs("lib", "modules"); }
+    return modules;
+}
+
+# `dist/<pkg_name>.cyr`, or `dist/<pkg_name>-<profile>.cyr`.
+fn _distlib_bundle_path(pkg_name, profile): i64 {
+    if (profile == 0) { return _cyr_path("dist", pkg_name); }
+    return _cyr_path("dist", _cat2(_cat2(pkg_name, "-"), profile));
+}
+
 fn cmd_distlib(profile): i64 {
     if (_distlib_valid_profile(profile) == 0) {
         _err("invalid profile name (allowed: [a-zA-Z0-9_-]{1,32})");
@@ -132,18 +149,9 @@ fn cmd_distlib(profile): i64 {
     # Find modules list. With a profile, [lib.PROFILE] only; otherwise [build], then [lib].
     # 6.6.17: through the one reader (cbt/manifest.cyr), which steps over multi-line values, so a
     # line inside an array that begins with `[` is never read as a section header.
-    var modules = 0;
     var lsec = "lib";
-    if (profile != 0) {
-        var psb = str_builder_new();
-        str_builder_add_cstr(psb, "lib.");
-        str_builder_add_cstr(psb, profile);
-        lsec = str_data(str_builder_build(psb));
-        modules = _mf_strs(lsec, "modules");
-    } else {
-        modules = _mf_strs("build", "modules");
-        if (modules == 0 && _toml_bad == 0) { modules = _mf_strs("lib", "modules"); }
-    }
+    if (profile != 0) { lsec = _cat2("lib.", profile); }
+    var modules = _distlib_modules(profile);
     if (_toml_bad == 1) {
         _err("distlib: `modules` must be a string or an array of strings");
         return 1;
@@ -177,15 +185,7 @@ fn cmd_distlib(profile): i64 {
     sys_mkdir("dist", 0x1ED);
 
     # Build output path: dist/{name}.cyr or dist/{name}-{profile}.cyr
-    var out_sb = str_builder_new();
-    str_builder_add_cstr(out_sb, "dist/");
-    str_builder_add_cstr(out_sb, pkg_name);
-    if (profile != 0) {
-        str_builder_add_cstr(out_sb, "-");
-        str_builder_add_cstr(out_sb, profile);
-    }
-    str_builder_add_cstr(out_sb, ".cyr");
-    var out_path = str_data(str_builder_build(out_sb));
+    var out_path = _distlib_bundle_path(pkg_name, profile);
 
     # v6.5.8 `--check`: regenerate into a SIBLING temp and byte-compare, so a CI job can
     # ask "is every committed bundle current?" without dirtying the tree.

@@ -10,11 +10,14 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 # Expensive right operand — not inlined by the compiler because it takes
 # a parameter that varies at runtime. If short-circuit works, this never
 # runs in the "short-circuit" cases.
+var _ran = 0;       # expensive() sets it: a row that must skip its right operand leaves it 0
 fn expensive(x) {
+    _ran = 1;
     var acc = 0;
     var i = 0;
     while (i < 64) {
@@ -27,42 +30,54 @@ fn expensive(x) {
 # && short-circuit fast path: left is 0, right skipped entirely.
 fn work_and_shortcut() {
     var p = 0;
-    if (p != 0 && expensive(p) > 0) { }
+    if (p != 0 && expensive(p) > 0) { return 1; }
     return 0;
 }
 
 # && slow path: left is truthy, right must run.
 fn work_and_both() {
     var p = 1;
-    if (p != 0 && expensive(p) > 0) { }
+    if (p != 0 && expensive(p) > 0) { return 1; }
     return 0;
 }
 
 # || short-circuit fast path: left is truthy, right skipped entirely.
 fn work_or_shortcut() {
     var p = 1;
-    if (p != 0 || expensive(p) > 0) { }
+    if (p != 0 || expensive(p) > 0) { return 1; }
     return 0;
 }
 
 # || slow path: left is 0, right must run.
 fn work_or_both() {
     var p = 0;
-    if (p != 0 || expensive(p) > 0) { }
+    if (p != 0 || expensive(p) > 0) { return 1; }
     return 0;
 }
 
 # Three-term && chain, all true — full evaluation.
 fn work_and_chain_all_true() {
     var a = 1; var b = 2; var c = 3;
-    if (a > 0 && b > 0 && c > 0) { }
+    if (a > 0 && b > 0 && c > 0) { return 1; }
     return 0;
 }
 
 # Three-term && chain, first false — rest skipped.
 fn work_and_chain_first_false() {
     var a = 0; var b = 2; var c = 3;
-    if (a > 0 && b > 0 && c > 0) { }
+    if (a > 0 && b > 0 && c > 0) { return 1; }
+    return 0;
+}
+
+# One row: the answer, and whether the right operand ran (`ran`), read once before the timed loop and
+# over the whole of it.
+fn _row(all, name, fp, n, want, ran): i64 {
+    _ran = 0;
+    if (fncall0(fp) != want) { return bc_fail(name, "wrong result"); }
+    if (_ran != ran) { return bc_fail(name, "the right operand ran when it must not, or did not when it must"); }
+    _ran = 0;
+    bc_time(all, name, fp, n);
+    if (_ran != ran) { return bc_fail(name, "the timed runs evaluated the wrong operands"); }
     return 0;
 }
 
@@ -71,29 +86,12 @@ fn main() {
     var N = 10000;
     var all = vec_new();
 
-    var b1 = bench_new("shortcircuit/and_skip");
-    bench_run(b1, &work_and_shortcut, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("shortcircuit/and_both");
-    bench_run(b2, &work_and_both, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("shortcircuit/or_skip");
-    bench_run(b3, &work_or_shortcut, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("shortcircuit/or_both");
-    bench_run(b4, &work_or_both, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("shortcircuit/and_chain_all");
-    bench_run(b5, &work_and_chain_all_true, N);
-    vec_push(all, b5);
-
-    var b6 = bench_new("shortcircuit/and_chain_skip");
-    bench_run(b6, &work_and_chain_first_false, N);
-    vec_push(all, b6);
+    if (_row(all, "shortcircuit/and_skip", &work_and_shortcut, N, 0, 0) != 0) { return 1; }
+    if (_row(all, "shortcircuit/and_both", &work_and_both, N, 1, 1) != 0) { return 1; }
+    if (_row(all, "shortcircuit/or_skip", &work_or_shortcut, N, 1, 0) != 0) { return 1; }
+    if (_row(all, "shortcircuit/or_both", &work_or_both, N, 0, 1) != 0) { return 1; }
+    if (_row(all, "shortcircuit/and_chain_all", &work_and_chain_all_true, N, 1, 0) != 0) { return 1; }
+    if (_row(all, "shortcircuit/and_chain_skip", &work_and_chain_first_false, N, 0, 0) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

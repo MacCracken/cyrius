@@ -12,9 +12,12 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 var _mb_buf = 0;
 var _mb_dst = 0;
+var _mb_want = 0;       # what _mb_buf, then _mb_dst, must hold after one call
+var _MB_CAP = 4160;
 
 # The consumers' gap-opening loop: one byte per iteration, from the end.
 fn _mb_byteloop(dst, src, n) {
@@ -37,27 +40,53 @@ fn work_memmove_left8_4k() { memmove(_mb_buf, _mb_buf + 8, 4096); return 0; }
 fn work_memcpy_4k() { memcpy(_mb_dst, _mb_buf, 4096); return 0; }
 fn work_memcpy_mis1_4k() { memcpy(_mb_dst, _mb_buf + 1, 4096); return 0; }
 
-fn _mb_row(all, name, fp, n) {
-    var b = bench_new(name);
-    bench_run(b, fp, n);
-    vec_push(all, b);
-    return 0;
+# Run `fp` once over a patterned buffer and compare every byte of both buffers with what moving `n`
+# bytes from _mb_buf + `so` to `dst` + `do_` must leave (the source copied out first, so an overlap
+# cannot smear); then time it. The timed loop runs over the uniform fill, where a wrong overlap shows
+# nothing: the check is this call. A wrong row ends the bench, exit 1.
+fn _mb_row(all, name, fp, n, dst, do_, so, len) {
+    var i = 0;
+    while (i < _MB_CAP) {
+        store8(_mb_buf + i, (i * 7 + (i >> 8) * 13 + 3) & 0xFF);
+        store8(_mb_dst + i, 0x11);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < _MB_CAP) {
+        store8(_mb_want + i, load8(_mb_buf + i));
+        store8(_mb_want + _MB_CAP + i, load8(_mb_dst + i));
+        i = i + 1;
+    }
+    var w = _mb_want;
+    if (dst == _mb_dst) { w = _mb_want + _MB_CAP; }
+    i = 0;
+    while (i < len) { store8(w + do_ + i, load8(_mb_buf + so + i)); i = i + 1; }
+    fncall0(fp);
+    i = 0;
+    while (i < _MB_CAP) {
+        if (load8(_mb_buf + i) != load8(_mb_want + i) || load8(_mb_dst + i) != load8(_mb_want + _MB_CAP + i)) {
+            sys_exit(bc_fail(name, "wrong bytes"));
+        }
+        i = i + 1;
+    }
+    memset(_mb_buf, 0x5a, _MB_CAP);
+    return bc_time(all, name, fp, n);
 }
 
 alloc_init();
-_mb_buf = alloc(4160);
-_mb_dst = alloc(4160);
-memset(_mb_buf, 0x5a, 4160);
+_mb_buf = alloc(_MB_CAP);
+_mb_dst = alloc(_MB_CAP);
+_mb_want = alloc(2 * _MB_CAP);
 var all = vec_new();
-_mb_row(all, "memmove/byteloop_64", &work_byteloop_64, 10000);
-_mb_row(all, "memmove/memmove_64", &work_memmove_64, 10000);
-_mb_row(all, "memmove/memmove_left_64", &work_memmove_left_64, 10000);
-_mb_row(all, "memmove/byteloop_4k", &work_byteloop_4k, 2000);
-_mb_row(all, "memmove/memmove_4k", &work_memmove_4k, 2000);
-_mb_row(all, "memmove/memmove_left_4k", &work_memmove_left_4k, 2000);
-_mb_row(all, "memmove/memmove_8_4k", &work_memmove_8_4k, 2000);
-_mb_row(all, "memmove/memmove_left8_4k", &work_memmove_left8_4k, 2000);
-_mb_row(all, "memmove/memcpy_4k", &work_memcpy_4k, 2000);
-_mb_row(all, "memmove/memcpy_mis1_4k", &work_memcpy_mis1_4k, 2000);
+_mb_row(all, "memmove/byteloop_64", &work_byteloop_64, 10000, _mb_buf, 1, 0, 64);
+_mb_row(all, "memmove/memmove_64", &work_memmove_64, 10000, _mb_buf, 1, 0, 64);
+_mb_row(all, "memmove/memmove_left_64", &work_memmove_left_64, 10000, _mb_buf, 0, 1, 64);
+_mb_row(all, "memmove/byteloop_4k", &work_byteloop_4k, 2000, _mb_buf, 1, 0, 4096);
+_mb_row(all, "memmove/memmove_4k", &work_memmove_4k, 2000, _mb_buf, 1, 0, 4096);
+_mb_row(all, "memmove/memmove_left_4k", &work_memmove_left_4k, 2000, _mb_buf, 0, 1, 4096);
+_mb_row(all, "memmove/memmove_8_4k", &work_memmove_8_4k, 2000, _mb_buf, 8, 0, 4096);
+_mb_row(all, "memmove/memmove_left8_4k", &work_memmove_left8_4k, 2000, _mb_buf, 0, 8, 4096);
+_mb_row(all, "memmove/memcpy_4k", &work_memcpy_4k, 2000, _mb_dst, 0, 0, 4096);
+_mb_row(all, "memmove/memcpy_mis1_4k", &work_memcpy_mis1_4k, 2000, _mb_dst, 0, 1, 4096);
 bench_report_all(all);
 sys_exit(0);

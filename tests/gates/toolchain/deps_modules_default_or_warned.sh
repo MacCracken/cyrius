@@ -308,8 +308,8 @@ else bad "D8 (root rc=$rca transitive rc=$rct H/x=$([ -e "$H/x" ] && echo EXISTS
 # mkdir $W/esc before it rejected the ref, and `../../..` (an EXISTING dir, $W) skipped the
 # clone and printed `rm -rf <home>/deps/foo/../../..` — the parent of CYRIUS_HOME. git runs
 # through `/usr/bin/env git`, so a PATH shim logs every invocation: "git never invoked" is
-# measured, not inferred. The anti-over-reach rows (D9d, D9e) must stay green under every
-# mutant: plain and slash tags, and the tagless path / git deps that are most of the ecosystem.
+# measured, not inferred. The anti-over-reach rows (D9d, D9e) must stay green under every mutant:
+# plain and slash tags, and the tagless path / git deps that are most of the ecosystem.
 REALGIT=$(command -v git)
 mkdir -p "$W/shim"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git.log"\nexec "%s" "$@"\n' "$W" "$REALGIT" > "$W/shim/git"

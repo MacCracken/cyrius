@@ -1,7 +1,7 @@
 # programs/dev — developer helpers
 
 Helpers for working on cyrius itself, kept in the repo so every dev machine has them. They are cyrius
-programs (6.7.17: they replaced the Python and shell helpers of `scripts/dev`, each with the same
+programs (6.7.17: all but `mutate.cyr` and `cccov.cyr` replaced the Python and shell helpers of `scripts/dev`, each with the same
 output on the same input — [`tests/gates/toolchain/dev_helpers_match_golden.sh`](../../tests/gates/toolchain/dev_helpers_match_golden.sh)).
 None ships (the tarball builders copy named files, never this folder). Run them from the checkout root
 with `cyrius run programs/dev/<name>.cyr` (their includes resolve from there); in this checkout `cyrius run`
@@ -22,7 +22,13 @@ reads and writes.
 | `ab.cyr` | `cyrius run programs/dev/ab.cyr <old_ref> <new_ref> [--runs N]` — A/B self-compile timing of two refs' committed compilers (own sources and same input) |
 | `envprobe.cyr` | `cyrius run programs/dev/envprobe.cyr` — a dev machine's inventory (sysctls, limits, locale, binfmt, network); diff two boxes' outputs |
 | `keepboth.cyr` | `cyrius run programs/dev/keepboth.cyr [--sep] <file>` — resolve every conflict block by keeping both sides; exits 1 when there was none |
+| `mutate.cyr` | `cyrius run programs/dev/mutate.cyr [--jobs N] <list.txt \| gate.sh>...` — apply each declared mutant alone in a scratch copy of the tree and require its killer's NAMED row red; `--list` prints what a source declares |
+| `cccov.cyr` | `cyrius run programs/dev/cccov.cyr [--jobs N] [--corpus DIR]` — compiler coverage: this tree's compiler, built in the execution-coverage mode, compiles the `.tcyr` corpus and itself; prints the `src/` fns no compile entered (not a dead-code list) and the figure per directory |
 | `fixpoint.cyr` | `cyrius run programs/dev/fixpoint.cyr --install <scratch-dir>` — rebuild `build/cycc` from the source at a fixpoint (c1 = build/cycc(src), c2 = c1(src), c3 = c2(src); c2 == c3 required; build/cycc replaced by an atomic rename); `--fixpoint <scratch-dir>` runs the same stages and check and installs nothing |
+
+`mutate.cyr` and `cccov.cyr` (6.7.22) replaced no script. A mutant is declared in a list under
+[`tests/data/mutants/`](../../tests/data/mutants/) or on a `# mutant:` line of a gate's header; its header
+comment holds the syntax and the verdicts. `tests/gates/toolchain/lib_mutants_killed.sh` runs the lists.
 
 `fixpoint.cyr` was `scripts/build-cycc-verify.sh`'s `--install` / `--fixpoint` (the script keeps its verify
 mode, CI's trust-root job). It is compiled by a cyrius compiler and checks one: `cyrius run` builds it with

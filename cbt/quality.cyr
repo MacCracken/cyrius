@@ -41,10 +41,11 @@
 # 6.7.10 (P5-B): EXECUTION coverage beside it — `xprogs` (0 = text mode, untouched) is the vec of
 # `--exec=<glob>` / `[coverage] exec` globs (possibly empty). Every tests/**/*.tcyr and every
 # program those globs name is built instrumented and run (`_covx_run`); a public fn counts as
-# executed once a run's dump records entering it (`_covx_read`, the NAME model the reference count
-# uses). The reference figures print exactly as in text mode; the executed ones are added, and
-# `--min` gates the executed %. A failed run (a nonzero exit, a signal, a timeout, no coverage
-# record) is named as it happens and fails the run after the report. CHANGELOG [6.7.10]
+# executed once a run's dump records entering it (`_covx_read`: that declaration, by file and line
+# — 6.7.22; the reference count below is by NAME). The reference figures print exactly as in text
+# mode; the executed ones are added, and `--min` gates the executed %. A failed run (a nonzero exit, a
+# signal, a timeout, no coverage record) is named as it happens and fails the run after the report.
+# CHANGELOG [6.7.10]
 fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
 
     # Scan root: an explicit callout wins, then lib/ for --full, else the project's own
@@ -234,17 +235,15 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         return 1;
     }
     # 6.7.10 (P5-B): the exec run — every .tcyr, then every exec program, built instrumented and run.
-    # `xids` holds the fns some run entered (names), `kids` the #naked ones it reported as not
-    # instrumented; `xfailed` the runs that failed, each already named.
+    # `xids` holds the fns some run entered (their declarations), `_covx_kids` the #naked ones it
+    # reported as not instrumented; `xfailed` the runs that failed, each already named.
     var xids = 0;
-    var kids = 0;
     var xfailed = 0;
     if (xprogs != 0) {
         xfailed = _covx_run(xtests, xprog_files);
         if (xfailed < 0) { return 1; }
-        xids = _covx_ids(_covx_xsb);
-        kids = _covx_ids(_covx_ksb);
-        if (xids == 0 || kids == 0) {
+        xids = _covx_xids;
+        if (_covx_oom == 1) {
             _err("coverage: out of memory indexing the executed fns");
             return 1;
         }
@@ -262,6 +261,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (vec_len(xprog_files) > 0) { srcs = _cov_drop_corpus(srcs, xprog_files); }
     var all_path = vec_new();                 # every public fn, for --per-entry
     var all_name = vec_new();
+    var all_bare = vec_new();                 # ... and its name without its `mod` (6.7.22)
 
     var total_files = 0;
     var covered_files = 0;
@@ -272,6 +272,10 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     var xcovered_fns = 0;                     # 6.7.10: executed public fns, and the rest
     var xmiss_path = vec_new();
     var xmiss_name = vec_new();
+    var xmiss_why = vec_new();                # 6.7.22: 1 = #naked, 2 = a twin ran (`_covx_print_misses`)
+    var xtwins = 0;
+    var xseen = 0;                            # the fns of this tree met so far (`_covx_nth`)
+    if (xids != 0) { xseen = _src_ids_new(0); if (xseen == 0) { _covx_oom = 1; } }
     # ⛔ 6.6.8: WHOLE-FILE READS. Each source went into a fixed 256 KiB buffer with no
     # truncation check, so every fn past the cut was never counted — bayan's pdf.cyr
     # (399,907 B) showed 114 of its 152 fns. `file_read_whole_into` grows the buffer (it
@@ -302,12 +306,21 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         var called = 0;
         var xcalled = 0;
         var pos = 0;
+        _src_mods(lbuf, ln);
+        var lno = 0;                          # this line's number, as a coverage record counts it
+        var xpath = 0;                        # this file as a record's key, and as a bundle's module
+        var xmod = 0;
+        if (xids != 0) {
+            xpath = _covx_key_of(spath);
+            xmod = _covx_owner(spath);
+        }
         var depth = 0;                        # brace depth: only depth-0 fns are top-level
         while (pos < ln) {
+            lno = lno + 1;
             var le = pos;
             while (le < ln) { if (load8(lbuf + le) == 10) { break; } le = le + 1; }
             var ns = 0 - 1;
-            if (depth == 0) { ns = _src_public_fn_at(lbuf, pos, le, fpriv); }
+            if (depth == 0) { ns = _src_public_fn_at(lbuf, _src_past_mods(lbuf, pos, le), le, fpriv); }
             depth = depth + _src_brace_delta(lbuf, pos, le);
             if (depth < 0) { depth = 0; }
             var fname_len = 0;
@@ -319,29 +332,42 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
             if (ns >= 0) {
                 pub_fns = pub_fns + 1;
                 total_fns = total_fns + 1;
+                # 6.7.22: the name a test writes — `net_dial` for `dial` below `mod net;`, where a
+                # `use net.dial;` lets it write `dial` too
+                var sym = _src_symbol(lbuf, ns, fname_len);
+                var bare = str_from_buf(lbuf + ns, fname_len);
                 if (per_entry == 1) {
                     vec_push(all_path, spath);
-                    vec_push(all_name, str_from_buf(lbuf + ns, fname_len));
+                    vec_push(all_name, sym);
+                    vec_push(all_bare, bare);
                 }
                 # ⛔ 6.6.8: a WHOLE-IDENTIFIER match over a corpus whose comments, strings and
                 # char literals are blanked. A raw substring match counted `check_due` as
                 # referenced by every `check_due_at(` and `str_lt` by a comment naming it, so
                 # samay's `--min 100` passed with functions no test referenced. (6.6.10: a
                 # token ending at the corpus's last byte is a token — axis 2's v6.5.8 case.)
-                if (_src_ids_has(refs, lbuf + ns, fname_len) == 1) {
+                if (_cov_named(refs, sym, bare) == 1) {
                     called = called + 1;
                     covered_fns = covered_fns + 1;
                 } else {
                     vec_push(miss_path, spath);
-                    vec_push(miss_name, str_from_buf(lbuf + ns, fname_len));
+                    vec_push(miss_name, sym);
                 }
                 if (xids != 0) {
-                    if (_src_ids_has(xids, lbuf + ns, fname_len) == 1) {
+                    var nth = _covx_nth(xseen, xpath, lbuf + ns, fname_len);
+                    if (_covx_hit(xids, xpath, lno, xmod, nth, sym, bare) == 1) {
                         xcalled = xcalled + 1;
                         xcovered_fns = xcovered_fns + 1;
                     } else {
+                        var why = 0;
+                        if (_covx_hit(_covx_kids, xpath, lno, xmod, nth, sym, bare) == 1) { why = 1; }
+                        elif (_src_ids_has(_covx_names, str_data(sym), str_len(sym)) == 1) {
+                            why = 2;
+                            xtwins = xtwins + 1;
+                        }
                         vec_push(xmiss_path, spath);
-                        vec_push(xmiss_name, str_from_buf(lbuf + ns, fname_len));
+                        vec_push(xmiss_name, sym);
+                        vec_push(xmiss_why, why);
                     }
                 }
             }
@@ -403,6 +429,18 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         _ow(" (");
         fmt_int(xpct);
         println("%)  [execution coverage — entered at least once by a corpus run]");
+        if (_covx_oom == 1) {
+            _err("coverage: out of memory indexing the executed fns");
+            return 1;
+        }
+        # 6.7.22: the part of the rest this host cannot reach by running more of it
+        if (xtwins > 0) {
+            _ow("  Platform twins not run on this host (");
+            _ow(_covx_host());
+            _ow("): ");
+            fmt_int(xtwins);
+            println("  [unexecuted, while another declaration of the same name ran]");
+        }
         _ow("  Corpus runs: ");
         fmt_int(vec_len(xtests) + vec_len(xprog_files));
         _ow(" (");
@@ -431,9 +469,9 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     # Name the misses under -v and whenever the gate fails: a failed gate with only a
     # percentage tells a project nothing about WHAT to cover. CHANGELOG [6.6.8]
     if (_verbose == 1 || (gate_fail == 1 && xids == 0)) { _cov_print_misses(miss_path, miss_name); }
-    if (xids != 0 && (_verbose == 1 || gate_fail == 1)) { _covx_print_misses(xmiss_path, xmiss_name, kids); }
+    if (xids != 0 && (_verbose == 1 || gate_fail == 1)) { _covx_print_misses(xmiss_path, xmiss_name, xmiss_why); }
     if (per_entry == 1) {
-        if (_cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name) != 0) { return 1; }
+        if (_cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name, all_bare) != 0) { return 1; }
     }
     var rc = 0;
     if (min_pct >= 0) {
@@ -545,10 +583,17 @@ fn _cov_print_misses(miss_path, miss_name): i64 {
     return 0;
 }
 
+# 1 when the identifiers `set` hold a fn's registered name or, for one below a `mod`, the name a
+# `use` gives it (its own). CHANGELOG [6.7.22]
+fn _cov_named(set, sym, bare): i64 {
+    if (_src_ids_has(set, str_data(sym), str_len(sym)) == 1) { return 1; }
+    return _src_ids_has(set, str_data(bare), str_len(bare));
+}
+
 # 6.6.17 (P5-A) — `--per-entry`: for each corpus entry (a .tcyr or a RUN program), the public fns
 # it references — whole identifiers in its CODE, the rule the totals use, read from the entry's
 # own slice of the blanked corpus.
-fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name): i64 {
+fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name, all_bare): i64 {
     println("");
     println("-- References by corpus entry --");
     var ei = 0;
@@ -563,8 +608,7 @@ fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name):
         var hit = vec_new();
         var fi = 0;
         while (fi < vec_len(all_name)) {
-            var nm = vec_get(all_name, fi);
-            if (_src_ids_has(set, str_data(nm), str_len(nm)) == 1) { vec_push(hit, fi); }
+            if (_cov_named(set, vec_get(all_name, fi), vec_get(all_bare, fi)) == 1) { vec_push(hit, fi); }
             fi = fi + 1;
         }
         var ep = vec_get(ent_path, ei);
@@ -770,8 +814,14 @@ fn _cov_expand_programs(pats, key): i64 {
 # an open the program's own sandbox denies — and one that exits 0 with no record FAILS by name: a
 # silent zero would read as unexecuted code (the fail-open class 6.6.10 closed). The dump records
 # counts; only hit-ness is read (a forked child's block repeats its parent's counts).
-var _covx_xsb = 0;    # the executed fns' names, one per line (a str_builder)
-var _covx_ksb = 0;    # the #naked fns' names: reported "not instrumented", never counted
+#
+# ⛔ 6.7.22: A RECORD COUNTS FOR THE DECLARATION IT NAMES — its file, its line and its name — never
+# for every fn of that name. By name alone, a run of lib/alloc.cyr marked the alloc_macos /
+# alloc_windows / alloc_agnos / alloc_cx fns executed, and one `#ifdef` arm of lib/sync.cyr the
+# other: 450 of this repo's 6,602 public lib/ fns read as executed on a host that compiled none of
+# them, and a `--min` gate passed on them. CHANGELOG [6.7.22]
+var _covx_xids = 0;    # the executed fns' keys (`_covx_record`; an identifier set, cbt/srcscan.cyr)
+var _covx_kids = 0;    # the #naked fns' keys: reported "not instrumented", never counted
 
 # 1 when this `cyrius coverage` runs in the exec mode: `--exec` (with or without a glob), or a
 # non-empty `[coverage] exec`. Asked by the AUTO_DEPS chain (cbt/cyrius.cyr) so an exec run gets
@@ -957,8 +1007,12 @@ fn _covx_preflight(): i64 {
 # the fns their dumps record. Every entry runs whatever the others did. Answers the number of
 # failed runs (each named as it happened), or -1 after naming why nothing could run.
 fn _covx_run(tests, progs): i64 {
-    _covx_xsb = str_builder_new();
-    _covx_ksb = str_builder_new();
+    _covx_xids = _src_ids_new(0);
+    _covx_kids = _src_ids_new(0);
+    _covx_names = _src_ids_new(0);
+    _covx_dist = _cat2(_covx_path("dist"), "/");
+    _covx_dists_read();
+    if (_covx_xids == 0 || _covx_kids == 0 || _covx_names == 0) { _covx_oom = 1; return 0; }
     if (_covx_total_ok(vec_len(tests) + vec_len(progs)) != 0) { return 0 - 1; }
     var failed = 0;
     var n = 0;
@@ -995,6 +1049,7 @@ fn _covx_entry(path, is_test, n): i64 {
     if (is_test == 1) { rc = cmd_test(path); }
     else { rc = _covx_prog(path); }
     _covx_dump = 0;
+    _covx_from(path);
     var hdr = _covx_read(dp);
     sys_unlink(dp);
     if (rc != 0) { return 1; }
@@ -1042,7 +1097,417 @@ fn _covx_prog_run(path): i64 {
     return 1;
 }
 
-# Read one dump: every record after a `# cyrius-coverage 1` header joins the name sets
+# ── what a record names (6.7.22) ──────────────────────────────────────────────────────────────
+var _covx_names = 0;        # every name some run entered, in any file: tells a twin from a plain miss
+var _covx_incdir = 0;       # the running entry's directory, where an include may resolve, or 0
+var _covx_dist = 0;         # this project's ./dist as a key path, with its closing `/`
+var _covx_raws = 0;         # the include paths read so far ...
+var _covx_paths = 0;        # ... the key of the file each one names ...
+var _covx_buns = 0;         # ... and its bundle index (`_covx_bundle`), or 0
+var _covx_at = 0;           # the index the last `_covx_file` answered
+var _covx_kb = 0;           # `_covx_key`'s buffer, and its size
+var _covx_kcap = 0;
+var _covx_oom = 0;          # 1 once a key could not be kept: the figures would be short
+
+# `p` as a key: absolute, `.`, `..` and doubled `/` folded, so the include path a dump spells
+# (`./src/a.cyr`, `src/x/../a.cyr`) and the path the source walk built (`src/a.cyr`, an absolute
+# callout's) are one string. Windows' `\` reads as `/`, and letter case is folded on Windows and
+# macOS, whose file systems open `src/Shapes.cyr` for `src/shapes.cyr`. A fresh cstr.
+fn _covx_path(p): i64 {
+    var a = _abs_path(p);
+    #ifdef CYRIUS_TARGET_WIN
+    a = _tc_fwd_slashes(a);
+    #endif
+    var n = strlen(a);
+    var out = alloc(n + 2);
+    var o = 0;
+    var i = 0;
+    while (i < n) {
+        while (i < n && load8(a + i) == 47) { i = i + 1; }
+        var s = i;
+        while (i < n && load8(a + i) != 47) { i = i + 1; }
+        var m = i - s;
+        if (m == 0) { continue; }
+        if (m == 1 && load8(a + s) == 46) { continue; }
+        if (m == 2 && memeq(a + s, "..", 2) == 1) {
+            while (o > 0 && load8(out + o - 1) != 47) { o = o - 1; }
+            if (o > 0) { o = o - 1; }
+            continue;
+        }
+        store8(out + o, 47);
+        memcpy(out + o + 1, a + s, m);
+        o = o + 1 + m;
+    }
+    store8(out + o, 0);
+    var fold = 0;
+    #ifdef CYRIUS_TARGET_WIN
+    fold = 1;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    fold = 1;
+    #endif
+    i = 0;
+    while (fold == 1 && i < o) {
+        var c = load8(out + i);
+        if (c >= 65 && c <= 90) { store8(out + i, c + 32); }
+        i = i + 1;
+    }
+    return out;
+}
+
+# The files keyed so far: vec of { st_dev, st_ino, key }.
+var _covx_files = 0;
+
+# The key of the file `p` opens: its `_covx_path`, or the key it was first given under another path, so a
+# symlinked source (or one under a symlinked directory) is the one file its record and the source walk
+# both name. A path a symlink makes untrue (`src/link/../a.cyr` is not src/a.cyr) is no key: the file's
+# device and inode are. Windows' stat has neither, so there the path alone decides. CHANGELOG [6.7.22]
+fn _covx_key_of(p): i64 {
+    var k = _covx_path(p);
+    var id[16];
+    if (_st_ident(p, &id) != 0) { return k; }
+    if (_covx_files == 0) { _covx_files = vec_new(); }
+    var i = 0;
+    while (i < vec_len(_covx_files)) {
+        var f = vec_get(_covx_files, i);
+        if (load64(f + 8) == load64(&id + 8) && load64(f) == load64(&id)) { return load64(f + 16); }
+        i = i + 1;
+    }
+    var kd[16];
+    if (_st_ident(k, &kd) != 0 || load64(&kd) != load64(&id) || load64(&kd + 8) != load64(&id + 8)) {
+        var sb = str_builder_new();
+        str_builder_add_int(sb, load64(&id));
+        str_builder_add_cstr(sb, ":");
+        str_builder_add_int(sb, load64(&id + 8));
+        k = str_data(str_builder_build(sb));
+    }
+    var n = alloc(24);
+    store64(n, load64(&id));
+    store64(n + 8, load64(&id + 8));
+    store64(n + 16, k);
+    vec_push(_covx_files, n);
+    return k;
+}
+
+# The path include spelling `f` opened in the running entry's compile, in the compiler's order
+# (src/frontend/lex/readfile.cyr READFILE): the working directory, the toolchain's copy of a
+# `lib/` path (on Linux, the one host with that fallback: `_cl_select`'s slot), then the entry's
+# own directory. Only the last names another file of the project; the toolchain's copy is none,
+# and keeps the spelling, which no file here has.
+fn _covx_opened(f): i64 {
+    if (_covx_incdir == 0 || file_exists(f) == 1) { return f; }
+    #ifdef CYRIUS_TARGET_LINUX
+    if (strlen(f) > 4 && memeq(f, "lib/", 4) == 1) {
+        var slot = _cat2(make_path(_home, "versions/"), _VERSION_TOOLCHAIN);
+        if (file_exists(make_path(slot, f)) == 1) { return f; }
+    }
+    #endif
+    var b = make_path(_covx_incdir, f);
+    if (file_exists(b) == 1) { return b; }
+    return f;
+}
+
+# The index (in `_covx_paths` / `_covx_buns`) of the file a record's path f[0, n) names. Records
+# come in runs of one file, so the last answer is asked first.
+fn _covx_file(f, n): i64 {
+    var i = _covx_at;
+    var k = 0;
+    while (k < vec_len(_covx_raws)) {
+        var r = vec_get(_covx_raws, i);
+        if (strlen(r) == n && memeq(r, f, n) == 1) { _covx_at = i; return i; }
+        i = i + 1;
+        if (i == vec_len(_covx_raws)) { i = 0; }
+        k = k + 1;
+    }
+    var raw = _cc_cut(f, n);
+    var o = _covx_opened(raw);
+    var p = _covx_key_of(o);
+    vec_push(_covx_raws, raw);
+    vec_push(_covx_paths, p);
+    vec_push(_covx_buns, _covx_bundle(p, o));
+    _covx_at = vec_len(_covx_raws) - 1;
+    return _covx_at;
+}
+
+# An entry is about to be read. What a spelling opens depends on the entry's directory, so the
+# files are looked up again when that moves.
+fn _covx_from(path): i64 {
+    var d = _source_incdir(path);
+    if (_covx_raws != 0) {
+        if (d == 0 && _covx_incdir == 0) { return 0; }
+        if (d != 0 && _covx_incdir != 0) { if (streq(d, _covx_incdir) == 1) { return 0; } }
+    }
+    _covx_incdir = d;
+    _covx_raws = vec_new();
+    _covx_paths = vec_new();
+    _covx_buns = vec_new();
+    _covx_at = 0;
+    return 0;
+}
+
+# ⭐ A test may include the project's own BUNDLE (`include "dist/<pkg>.cyr"`), and what it enters
+# there is a source module's fn at a line of the bundle. `cyrius distlib` opens each module with
+# `# --- <basename> ---`, in the order of the `modules` list the bundle is made from, so the j-th such
+# line opens the j-th module, and a bundle line answers which module declares it and which of that
+# module's declarations of the name it is (the k-th: distlib drops lines, so a source's own line
+# numbers do not carry over). The module is its PATH: two modules may share a basename, one platform's
+# file and the other's, and a file outside the list may have a listed one's. Only the bundles this
+# manifest makes count (`cyrius distlib --modular`'s files, one per module, with them): a vendored one
+# under lib/ is another package, whose module may be named as one here is. CHANGELOG [6.7.22]
+#
+# `_covx_dists`: the bundle files that exist, 32 bytes each: { key, path, modules (a vec of
+# paths), index (`_covx_bundle_index`; -1 = not read yet) }.
+var _covx_dists = 0;
+
+# Whose declaration a module's is, in a bundle's key: `dist:` and the module's own key.
+fn _covx_owner(p): i64 { return _cat2("dist:", _covx_key_of(p)); }
+
+fn _covx_dists_read(): i64 {
+    _covx_dists = vec_new();
+    if (_mf_load() != 1) { return 0; }
+    var pkg = _mf_str("package", "name");
+    if (pkg == 0) { pkg = "lib"; }
+    _covx_dist_of(pkg, 0);
+    var names = alloc(4096);
+    var n = _distlib_enum_profiles(_mf_buf, _mf_len, names, 4096);
+    while (n > 0) {
+        _covx_dist_of(pkg, names);
+        names = names + strlen(names) + 1;
+        n = n - 1;
+    }
+    _toml_bad = 0;
+    return 0;
+}
+
+# The bundle of one `modules` list, and the list's `--modular` files.
+fn _covx_dist_of(pkg, profile): i64 {
+    var mods = _distlib_modules(profile);
+    if (mods == 0) { mods = vec_new(); }
+    _covx_dist_add(_distlib_bundle_path(pkg, profile), mods);
+    var i = 0;
+    while (i < vec_len(mods)) {
+        var one = vec_new();
+        vec_push(one, vec_get(mods, i));
+        _covx_dist_add(make_path(make_path("dist", pkg), _path_base(vec_get(mods, i))), one);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The entry of the bundle file `path`, or 0 when there is no such file. A `--modular` file that two
+# profiles make from different modules is nobody's: it keeps no module.
+fn _covx_dist_add(path, mods): i64 {
+    if (file_exists(path) == 0) { return 0; }
+    var k = _covx_key_of(path);
+    var d = _covx_dist_at(k);
+    if (d != 0) {
+        var was = load64(d + 16);
+        if (vec_len(was) == 1 && vec_len(mods) == 1) {
+            if (streq(_covx_key_of(vec_get(was, 0)), _covx_key_of(vec_get(mods, 0))) == 1) { return d; }
+        }
+        store64(d + 16, vec_new());
+        return d;
+    }
+    d = alloc(32);
+    store64(d, k);
+    store64(d + 8, path);
+    store64(d + 16, mods);
+    store64(d + 24, 0 - 1);
+    vec_push(_covx_dists, d);
+    return d;
+}
+
+fn _covx_dist_at(k): i64 {
+    var i = 0;
+    while (i < vec_len(_covx_dists)) {
+        if (streq(load64(vec_get(_covx_dists, i)), k) == 1) { return vec_get(_covx_dists, i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The index of the bundle whose key is `k`, opened as `path`, or 0 for any other file. A file in
+# ./dist that no list makes (a renamed package's old bundle) is read as a bundle of no module, so its
+# module lines are named as a list's mismatch is.
+fn _covx_bundle(k, path): i64 {
+    var d = _covx_dist_at(k);
+    if (d == 0) {
+        var lp = _covx_path(path);
+        var dl = strlen(_covx_dist);
+        if (strlen(lp) <= dl || memeq(lp, _covx_dist, dl) == 0) { return 0; }
+        d = _covx_dist_add(path, vec_new());
+        if (d == 0) { return 0; }
+    }
+    if (load64(d + 24) == 0 - 1) { store64(d + 24, _covx_bundle_index(load64(d + 8), load64(d + 16))); }
+    return load64(d + 24);
+}
+
+# 1 when the line b[s, e) is `# --- <m's basename> ---`, the line that opens the module `m`.
+fn _covx_opens(b, s, e, m): i64 {
+    var bn = _path_base(m);
+    var l = strlen(bn);
+    if (e - s != l + 10 || memeq(b + s, "# --- ", 6) == 0) { return 0; }
+    if (memeq(b + s + 6, bn, l) == 0) { return 0; }
+    return memeq(b + e - 4, " ---", 4);
+}
+
+# 1 when the line b[s, e) has that shape for some `.cyr` file.
+fn _covx_marker(b, s, e): i64 {
+    if (e - s < 15 || memeq(b + s, "# --- ", 6) == 0) { return 0; }
+    if (memeq(b + e - 8, ".cyr ---", 8) == 0) { return 0; }
+    var i = s + 6;
+    while (i < e - 4) {
+        if (load8(b + i) == 32) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# How many lines of the module `m`'s own text have it (a comment, carried into the bundle).
+fn _covx_markers(m): i64 {
+    var n = 0;
+    var b = file_read_whole(m, &n);
+    if (b == 0) { return 0; }
+    var c = 0;
+    var s = 0;
+    while (s < n) {
+        var e = s;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        c = c + _covx_marker(b, s, e);
+        s = e + 1;
+    }
+    return c;
+}
+
+# The index of the bundle `path` made from `modules`: { owners, ordinals, names }, three vecs by line
+# (`_covx_owner` of the module, or 0 before the first; 0 on a line that declares no fn; the name
+# declared, a Str, as the source spells it: a record's may carry a `mod`). 0, after a warning, when the
+# module lines are not the list's, one for one: a bundle older than its list would credit another file.
+fn _covx_bundle_index(path, modules): i64 {
+    var n = 0;
+    var b = file_read_whole(path, &n);
+    if (b == 0) { return 0; }
+    var t = _cc_cut(b, n);             # the text: the module lines are comments, blanked in `b`
+    _src_blank_noncode(b, n);
+    _src_mods(b, n);
+    var mods = vec_new();
+    var ords = vec_new();
+    var nams = vec_new();
+    var seen = _src_ids_new(0);
+    if (seen == 0) { _covx_oom = 1; return 0; }
+    var owner = 0;
+    var next = 0;                      # the modules opened so far ...
+    var own = 0;                       # ... and such lines still to come in the last one's own text
+    var fits = 1;
+    var depth = 0;
+    var s = 0;
+    while (s < n) {
+        var e = s;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        var op = 0;
+        if (own == 0 && next < vec_len(modules)) {
+            op = _covx_opens(t, s, e, vec_get(modules, next));
+            if (s == 0 && op == 0) { op = _covx_modular(t, e); }
+        }
+        if (op == 1) {
+            var m = vec_get(modules, next);
+            owner = _covx_owner(m);
+            own = _covx_markers(m);
+            next = next + 1;
+            depth = 0;
+        }
+        elif (_covx_marker(t, s, e) == 1) {
+            if (own == 0) { fits = 0; }
+            own = own - 1;
+        }
+        var k = 0;
+        var nm = 0;
+        if (owner != 0 && depth == 0) {
+            var ns = _src_decl_at(b, _src_past_mods(b, s, e), e);
+            if (ns >= 0) {
+                nm = str_new(b + ns, _src_ident_end(b, ns, e) - ns);
+                k = _covx_nth(seen, owner, str_data(nm), str_len(nm));
+            }
+        }
+        depth = depth + _src_brace_delta(b, s, e);
+        if (depth < 0) { depth = 0; }
+        vec_push(mods, owner);
+        vec_push(ords, k);
+        vec_push(nams, nm);
+        s = e + 1;
+    }
+    if (fits == 0 || next != vec_len(modules)) {
+        var w = _cat2("coverage --exec: the modules in ", path);
+        w = _cat2(w, " are not the manifest's `modules` list, so the fns entered there count for no source file");
+        _warn(_cat2(w, " (`cyrius distlib` makes it again)"));
+        return 0;
+    }
+    var idx = alloc(24);
+    store64(idx, mods);
+    store64(idx + 8, ords);
+    store64(idx + 16, nams);
+    return idx;
+}
+
+# 1 when t[0, e), a file's first line, is a `cyrius distlib --modular` file's: the rest is its one module.
+fn _covx_modular(t, e): i64 {
+    var h = "(cyrius distlib --modular)";
+    var l = strlen(h);
+    if (e < l) { return 0; }
+    return memeq(t + e - l, h, l);
+}
+
+# Which declaration of nm[0, nl) in `p` this is, counting from 1 and remembering it in `seen`.
+fn _covx_nth(seen, p, nm, nl): i64 {
+    var k = 1;
+    while (_covx_has(seen, p, 35, k, nm, nl) == 1) { k = k + 1; }
+    _covx_add(seen, p, 35, k, nm, nl);
+    return k;
+}
+
+# `<p><sep><num> <name>` in `_covx_kb`: its length. `sep` is `:` before a line and `#` before an
+# ordinal.
+fn _covx_key(p, sep, num, nm, nl): i64 {
+    var pl = strlen(p);
+    if (pl + nl + 32 > _covx_kcap) {
+        _covx_kcap = pl + nl + 256;
+        _covx_kb = alloc(_covx_kcap);
+    }
+    memcpy(_covx_kb, p, pl);
+    store8(_covx_kb + pl, sep);
+    var o = pl + 1;
+    o = o + fmt_int_buf(num, _covx_kb + o);
+    store8(_covx_kb + o, 32);
+    memcpy(_covx_kb + o + 1, nm, nl);
+    return o + 1 + nl;
+}
+
+fn _covx_has(set, p, sep, num, nm, nl): i64 {
+    var n = _covx_key(p, sep, num, nm, nl);
+    return _src_ids_has(set, _covx_kb, n);
+}
+
+fn _covx_add(set, p, sep, num, nm, nl): i64 {
+    var n = _covx_key(p, sep, num, nm, nl);
+    return _covx_keep(set, _covx_kb, n);
+}
+
+# b[0, n) into `set` (its own copy: `b` is a buffer reused), once.
+fn _covx_keep(set, b, n): i64 {
+    if (_src_ids_has(set, b, n) == 1) { return 0; }
+    if (_src_ids_add(set, _cc_cut(b, n), n) != 0) { _covx_oom = 1; }
+    return 0;
+}
+
+# 1 when `set` holds the fn registered as `sym` and declared as `bare` at line `ln` of the source
+# whose key path is `p`, its `k`-th of that name — entered there, or in this project's bundle of
+# module `owner`.
+fn _covx_hit(set, p, ln, owner, k, sym, bare): i64 {
+    if (_covx_has(set, p, 58, ln, str_data(sym), str_len(sym)) == 1) { return 1; }
+    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));
+}
+
+# Read one dump: every record after a `# cyrius-coverage 1` header joins the sets
 # (`_covx_record`). 1 when a header was there, else 0 (no file, an empty one, or no header).
 fn _covx_read(path): i64 {
     var n = 0;
@@ -1061,16 +1526,15 @@ fn _covx_read(path): i64 {
 }
 
 # One record r[0, n): `<count> <file>:<line> <name>` (a count >= 1) or `- <file>:<line> <name>`.
-# ONLY the NAME field (the last one) joins a set: the whole line would add `src`, `shapes` and
-# `cyr` from the path, and a fn named like a path component would read as executed. The entry's
-# own fns (`<source>`) and the compiler's (`__cyrius_*`, closures `__cl*`) are not measured
+# The FILE, the LINE and the NAME make the key: the name alone joins only `_covx_names`. The
+# entry's own fns (`<source>`) and the compiler's (`__cyrius_*`, closures `__cl*`) are not measured
 # surface; a generic instance or an async body counts for its fn — the name is cut at its first
-# `$` (`gen$f64` -> gen, `f$impl` -> f). 1 when a name was added, else 0.
+# `$` (`gen$f64` -> gen, `f$impl` -> f), and its line is the fn's. 1 when a key was added, else 0.
 fn _covx_record(r, n): i64 {
-    var naked = 0;
+    var set = _covx_xids;
     var f = 0;
     if (n > 0 && load8(r) == 45) {
-        naked = 1;
+        set = _covx_kids;
         f = 1;
     } else {
         if (n == 0 || load8(r) < 49 || load8(r) > 57) { return 0; }
@@ -1089,44 +1553,62 @@ fn _covx_record(r, n): i64 {
     var k = 0;
     while (k < nl && load8(nm + k) != 36) { k = k + 1; }
     if (k == 0) { return 0; }
-    var sb = _covx_xsb;
-    if (naked == 1) { sb = _covx_ksb; }
-    str_builder_add(sb, str_new(nm, k));
-    str_builder_add_cstr(sb, "\n");
+    # `<file>:<line>` is r[fs, ls - 1): the line is the digits after its last `:`
+    var fe = ls - 1;
+    var ln = 0;
+    var ten = 1;
+    while (fe > fs && load8(r + fe - 1) >= 48 && load8(r + fe - 1) <= 57) {
+        fe = fe - 1;
+        ln = ln + (load8(r + fe) - 48) * ten;
+        ten = ten * 10;
+    }
+    if (ten == 1 || fe - 1 <= fs || load8(r + fe - 1) != 58) { return 0; }
+    var i = _covx_file(r + fs, fe - 1 - fs);
+    _covx_add(set, vec_get(_covx_paths, i), 58, ln, nm, k);
+    if (set == _covx_xids) { _covx_keep(_covx_names, nm, k); }
+    var bun = vec_get(_covx_buns, i);
+    if (bun != 0 && ln >= 1 && ln <= vec_len(load64(bun))) {
+        var ord = vec_get(load64(bun + 8), ln - 1);
+        if (ord > 0) {
+            var dn = vec_get(load64(bun + 16), ln - 1);
+            _covx_add(set, vec_get(load64(bun), ln - 1), 35, ord, str_data(dn), str_len(dn));
+        }
+    }
     return 1;
 }
 
-# The name set of one builder's lines (the identifier set text coverage asks, `_src_ids_*`); each
-# line is ONE name, added whole — never re-tokenised, so a name holding a byte outside an
-# identifier cannot lend its parts to another fn. 0 when out of memory.
-fn _covx_ids(sb): i64 {
-    var s = str_builder_build(sb);
-    if (s == 0) { return 0; }
-    var b = str_data(s);
-    var n = str_len(s);
-    var set = _src_ids_new(n);
-    if (set == 0) { return 0; }
-    var p = 0;
-    while (p < n) {
-        var e = p;
-        while (e < n && load8(b + e) != 10) { e = e + 1; }
-        if (e > p) {
-            if (_src_ids_add(set, b + p, e - p) != 0) { return 0; }
-        }
-        p = e + 1;
-    }
-    return set;
+# This CLI's host, as the report names it.
+fn _covx_host(): i64 {
+    var h = "x86_64 Linux";
+    #ifdef CYRIUS_ARCH_AARCH64
+    h = "aarch64 Linux";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    h = "x86_64 macOS";
+    #ifdef CYRIUS_ARCH_AARCH64
+    h = "arm64 macOS";
+    #endif
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    h = "x86_64 Windows";
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    h = "x86_64 agnos";
+    #endif
+    return h;
 }
 
 # The public fns no corpus run entered, one `  <source path>: <name>` per line; a #naked one (its
-# body is not instrumented, so it can never read as entered) says so.
-fn _covx_print_misses(miss_path, miss_name, kids): i64 {
+# body is not instrumented, so it can never read as entered) says so, and so does a twin (another
+# file's, or #ifdef arm's, fn of the name ran). `why`: 0, 1 = #naked, 2 = a twin.
+fn _covx_print_misses(miss_path, miss_name, miss_why): i64 {
     var nm = vec_len(miss_name);
     println("");
     _ow("-- Unexecuted (");
     fmt_int(nm);
     println(") --");
     var nk = "  (#naked: not instrumented)";
+    var tw = "  (a twin: another declaration of this name ran)";
     var mi = 0;
     while (mi < nm) {
         var mp = vec_get(miss_path, mi);
@@ -1135,7 +1617,8 @@ fn _covx_print_misses(miss_path, miss_name, kids): i64 {
         sys_write(STDOUT_FD, mp, strlen(mp));
         _ow(": ");
         sys_write(STDOUT_FD, str_data(mn), str_len(mn));
-        if (_src_ids_has(kids, str_data(mn), str_len(mn)) == 1) { sys_write(STDOUT_FD, nk, strlen(nk)); }
+        if (vec_get(miss_why, mi) == 1) { sys_write(STDOUT_FD, nk, strlen(nk)); }
+        if (vec_get(miss_why, mi) == 2) { sys_write(STDOUT_FD, tw, strlen(tw)); }
         println("");
         mi = mi + 1;
     }
@@ -1655,7 +2138,9 @@ fn _hdr_type_size(b, len, p, depth): i64 {
         var rv = _hdr_decl_find(b, p, n);
         if (rv == 0) { return 8; }
         if (load64(rv + 16) == 3) { return 8; }   # an enum `Vec`: cycc's field is the handle
-        if (load64(rv) > p) { return _hdr_fail("the file's own struct Vec declared below its use, which cycc refuses", p, ie); }
+        if (load64(rv) > p) {
+            return _hdr_fail("the file's own struct Vec declared below its use, which cycc refuses", p, ie);
+        }
     }
     if (_hdr_is(b, p, n, "Str", 3) == 1) { return 8; }   # a Str FIELD is its handle
     if (targs == 1) { return _hdr_fail("a generic struct instance, which this scanner cannot size", p, _hdr_tend); }
@@ -1968,9 +2453,10 @@ fn _hdr_guard_else(b, ns, nl, rk): i64 {
 var _hdr_pairs = 0;     # _src_ids set: the names whose call returns a stack enum's pair
 # _hdr_fns: the file's depth-0 fns, _HDR_FN bytes each — +0 name off, +8 len, +16 body `{` (-1
 # none), +24 its `}`, +32 return class, +40 / +48 the pair call that makes it pair-returning
-# (len 0: none), +56 1 when that call is propagated by `?` (6.7.13).
+# (len 0: none), +56 1 when that call is propagated by `?` (6.7.13), +64 its registered name
+# (`_src_symbol`, a Str; 6.7.22).
 var _hdr_fns = 0;
-var _HDR_FN = 64;
+var _HDR_FN = 72;
 
 # The offset of the matching `}` of the `{` at b[p] in the blanked buffer, or len.
 fn _hdr_block_end(b, len, p): i64 {
@@ -2166,6 +2652,14 @@ fn _hdr_enum_members(b, len, r, own): i64 {
     return 0;
 }
 
+# The fn record `f` returns a pair: a call of it by either name it goes by, its own (a `use`) and
+# its `mod`'s, is one. CHANGELOG [6.7.22]
+fn _hdr_pair_add(b, f): i64 {
+    var sym = load64(f + 64);
+    _src_ids_add(_hdr_pairs, b + load64(f), load64(f + 8));
+    return _src_ids_add(_hdr_pairs, str_data(sym), str_len(sym));
+}
+
 # The pre-pass: every depth-0 fn of the (blanked) file, its body and return class; the pair
 # names; then the propagation to a fixpoint (each fn it reaches records the call it returns).
 fn _hdr_pair_scan(b, len): i64 {
@@ -2173,12 +2667,13 @@ fn _hdr_pair_scan(b, len): i64 {
     _hdr_pairs = _src_ids_new(len);
     var own = _src_ids_new(len);
     var pos = 0;
+    _src_mods(b, len);
     var depth = 0;
     while (pos < len) {
         var le = pos;
         while (le < len) { if (load8(b + le) == 10) { break; } le = le + 1; }
         if (depth == 0) {
-            var ns = _src_decl_at(b, pos, le);
+            var ns = _src_decl_at(b, _src_past_mods(b, pos, le), le);
             if (ns >= 0) {
                 var nl = _src_ident_end(b, ns, le) - ns;
                 var op = _src_skip_ws(b, ns + nl, le);
@@ -2196,6 +2691,7 @@ fn _hdr_pair_scan(b, len): i64 {
                     store64(f + 40, 0);
                     store64(f + 48, 0);
                     store64(f + 56, 0);
+                    store64(f + 64, _src_symbol(b, ns, nl));
                     vec_push(_hdr_fns, f);
                     _src_ids_add(own, b + ns, nl);
                 }
@@ -2222,7 +2718,7 @@ fn _hdr_pair_scan(b, len): i64 {
     i = 0;
     while (i < vec_len(_hdr_fns)) {
         var f4 = vec_get(_hdr_fns, i);
-        if (load64(f4 + 32) == 4) { _src_ids_add(_hdr_pairs, b + load64(f4), load64(f4 + 8)); }
+        if (load64(f4 + 32) == 4) { _hdr_pair_add(b, f4); }
         i = i + 1;
     }
     var changed = 1;
@@ -2237,7 +2733,7 @@ fn _hdr_pair_scan(b, len): i64 {
                     store64(g + 40, via);
                     store64(g + 48, _hdr_via_n);
                     store64(g + 56, _hdr_via_q);
-                    _src_ids_add(_hdr_pairs, b + load64(g), load64(g + 8));
+                    _hdr_pair_add(b, g);
                     changed = 1;
                 }
             }
@@ -2361,6 +2857,7 @@ fn cmd_header(arg): i64 {
     println("");
 
     var pos = 0;
+    _src_mods(hbuf, hn);                      # 6.7.22: `mod net;` makes a fn below it `net_<fn>`
     var depth = 0;                            # brace depth: an `impl` method is not FFI surface
     while (pos < hn) {
         var ls = pos;
@@ -2375,7 +2872,7 @@ fn cmd_header(arg): i64 {
         depth = depth + _src_brace_delta(hbuf, ls, le);
         if (depth < 0) { depth = 0; }
         if (d0 != 0) { continue; }
-        var fname_start = _src_public_fn_at(hbuf, ls, le, fpriv);
+        var fname_start = _src_public_fn_at(hbuf, _src_past_mods(hbuf, ls, le), le, fpriv);
         if (fname_start < 0) { continue; }
 
         # Extract function name; its `(` must follow on the same line
@@ -2428,7 +2925,8 @@ fn cmd_header(arg): i64 {
         } else {
             _ow("cyr_val ");
         }
-        sys_write(STDOUT_FD, hbuf + fname_start, fname_len);
+        var sym = _src_symbol(hbuf, fname_start, fname_len);
+        sys_write(STDOUT_FD, str_data(sym), str_len(sym));
         _ow("(");
         # 6.7.11 — a fully variadic `fn f(...)` is `(void)` in C: pre-C23 C refuses a bare
         # `(...)`, and the callee reads no argument (a cyrius variadic tail is never read:

@@ -3006,10 +3006,15 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_run_programs.sh"
 
 # 6.7.10 (P5-B) — `cyrius coverage --exec[=<glob>]` / `[coverage] exec`: every .tcyr (as `cyrius test`
 # runs it) and every exec program built with CYRIUS_COVERAGE=1 and run; a public fn counts once a
-# run's dump records entering it (by name: a path component, a `<source>` fn and a `$` suffix never
-# count another fn). A failed run is named and fails the run after the report; the text mode is
+# run's dump records entering it (a path component, a `<source>` fn and a `$` suffix never count
+# another fn). A failed run is named and fails the run after the report; the text mode is
 # 6.7.9's stdout byte for byte; the Windows arm under wine deletes the mode before the program runs.
 _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
+# 6.7.22 (test-suite pass E) — the executed count is by DECLARATION, file and line: a platform's file and
+# an `#ifdef` arm this host did not compile stay unexecuted (by name they read as run: 450 of this
+# repo's 6,602 lib/ fns), counted as twins with the host named; every spelling of a path is one file;
+# the project's own dist/ bundle counts for its modules, a vendored one for nothing.
+_chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_by_declaration.sh"
 
 # 6.6.10 (bite 12) — the check driver runs only tools it BUILT from this tree in this run:
 # all nine executables it runs come from its private run dir, planted build/ stubs and a
@@ -3688,6 +3693,22 @@ _chk_gate "$ROOT/tests/gates/diagnostics/dce_note_not_after_error.sh"
 # interrupted, and five mutants of it (no call log; no /proc attribution; the overlay read from the index; no
 # skip-after-a-call arm; a finished gate's pid kept) are caught. `# check: serial`.
 _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
+# 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
+# mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
+# First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
+# line ... each RED by name), then the real lists at 100 %: 14 slice / overflow / str mutants, 9 network-
+# parser bounds, one raw read. A change that moves an anchored line re-derives the anchor with it.
+_chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
+# 6.7.22 (test-suite pass F) — tests/gates/gate.inc holds the helpers a gate sources (`ok`, `bad`, `_wine_down
+# <prefix>`: one copy for the 138 the wine gates carry). Run here: the line formats and counters, the
+# wineserver calls on the prefix it is handed, that prefix's server dir gone and no other's, a no-op without
+# a prefix, an EXIT trap under `bash -eo pipefail`, and a real wineserver stopped (H6: SKIP by name without wine).
+_chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
+# 6.7.22 (test-suite pass E) — programs/dev/cccov.cyr, compiler coverage: the tree's compiler built in the
+# execution-coverage mode compiles a corpus and itself, and the src/ fns it never entered are listed. Over
+# one- and two-file corpora here: its src/main.cyr is $CYCC byte for byte, every listed fn is declared at the
+# line named, a corpus file that does not compile or another compiler is RED, --jobs 2 equals --jobs 1.
+_chk_gate "$ROOT/tests/gates/toolchain/compiler_coverage_helper.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

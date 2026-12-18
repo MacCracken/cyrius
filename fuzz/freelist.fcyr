@@ -1,61 +1,127 @@
-# Fuzz: freelist allocator stress
+# Fuzz: lib/freelist.cyr — a random run of fl_alloc, fl_calloc and fl_free over up to 64 live blocks,
+# sizes from 1 byte to 300,000 (every size class, both sides of each class edge, and the blocks past
+# 4,096). Each block is filled with a pattern of its own and read back whole before it is freed and at
+# the end of the case, so a block handed out twice, a header written over, or a neighbour's write shows
+# as a wrong byte; a calloc'd block is read before it is written (a recycled block holds old bytes:
+# calloc owes zeros). fl_capacity covers the request, a size <= 0 is refused, fl_free(0) is 0. A mismatch
+# exits 1 in the case, and fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k> reruns it alone; the
+# free lists carry over from case to case, so a failure that needs them reproduces only in a full
+# run). Seeded since 6.7.22: until then one fixed run of 100 sizes. CHANGELOG [6.7.22]
+
+include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
-include "lib/syscalls.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
 include "lib/freelist.cyr"
+include "fuzz/fz_driver.cyr"
+
+var _ff_p: i64[64];     # the live blocks: pointer (0: an empty slot), size, pattern
+var _ff_n: i64[64];
+var _ff_s: i64[64];
+
+fn _ff_fail(what) {
+    print("freelist fuzz: ", 15);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# A size: small ones mostly, one near a class edge (a power of two, 16 .. 4096) a third of the time, a
+# large one now and then.
+fn _ff_size() {
+    var k = fz_below(24);
+    if (k == 0) { return 4097 + fz_below(295904); }
+    if (k < 9) {
+        var edge = 16 << fz_below(9);
+        return edge - 1 + fz_below(3);
+    }
+    if (k < 12) { return 1 + fz_below(4096); }
+    return 1 + fz_below(300);
+}
+
+# The word a block of pattern `s` holds at byte offset `i`.
+fn _ff_word(s, i) { return (s + i) * 0x9E3779B97F4A7C15; }
+
+fn _ff_fill(p, n, s) {
+    var i = 0;
+    while (i + 8 <= n) { store64(p + i, _ff_word(s, i)); i = i + 8; }
+    while (i < n) { store8(p + i, (s + i) & 0xFF); i = i + 1; }
+    return 0;
+}
+
+fn _ff_check(p, n, s) {
+    var i = 0;
+    while (i + 8 <= n) {
+        if (load64(p + i) != _ff_word(s, i)) { _ff_fail("a live block's bytes changed"); }
+        i = i + 8;
+    }
+    while (i < n) {
+        if (load8(p + i) != ((s + i) & 0xFF)) { _ff_fail("a live block's tail bytes changed"); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _ff_free(i) {
+    _ff_check(_ff_p[i], _ff_n[i], _ff_s[i]);
+    if (fl_free(_ff_p[i]) != 0) { _ff_fail("fl_free refused a live block"); }
+    _ff_p[i] = 0;
+    return 0;
+}
+
+fn _ff_case(k) {
+    var ops = 1 + fz_below(250);
+    var o = 0;
+    while (o < ops) {
+        var i = fz_below(64);
+        if (_ff_p[i] != 0) {
+            _ff_free(i);
+        } else {
+            var n = _ff_size();
+            var p = 0;
+            if (fz_one_in(3) == 1) {
+                p = fl_calloc(n);
+                if (p == 0) { _ff_fail("fl_calloc answered 0"); }
+                var z = 0;
+                while (z + 8 <= n) {
+                    if (load64(p + z) != 0) { _ff_fail("fl_calloc left old bytes"); }
+                    z = z + 8;
+                }
+                while (z < n) {
+                    if (load8(p + z) != 0) { _ff_fail("fl_calloc left old tail bytes"); }
+                    z = z + 1;
+                }
+            } else {
+                p = fl_alloc(n);
+                if (p == 0) { _ff_fail("fl_alloc answered 0"); }
+            }
+            if ((p & 7) != 0) { _ff_fail("a block is not 8-aligned"); }
+            if (fl_capacity(p) < n) { _ff_fail("the capacity is under the request"); }
+            _ff_p[i] = p;
+            _ff_n[i] = n;
+            _ff_s[i] = fz_rand();
+            _ff_fill(p, n, _ff_s[i]);
+            fz_mix(n);
+        }
+        o = o + 1;
+    }
+    if (fl_alloc(0 - fz_below(3)) != 0) { _ff_fail("a size <= 0 was given a block"); }
+    if (fl_free(0) != 0) { _ff_fail("fl_free(0) is not 0"); }
+    var left = 0;
+    var j = 0;
+    while (j < 64) {
+        if (_ff_p[j] != 0) { left = left + 1; _ff_free(j); }
+        j = j + 1;
+    }
+    fz_mix(left);
+    return 0;
+}
 
 alloc_init();
 fl_init();
-
-# Allocate 100 blocks, free in random order, reallocate
-var ptrs[800];
-var i = 0;
-while (i < 100) {
-    var p = fl_alloc(8 + i * 4);
-    if (p == 0) { syscall(60, 1); }
-    store64(p, i * 7);
-    store64(&ptrs + i * 8, p);
-    i = i + 1;
-}
-
-# Verify all written values
-i = 0;
-while (i < 100) {
-    var p = load64(&ptrs + i * 8);
-    if (load64(p) != i * 7) { syscall(60, 2); }
-    i = i + 1;
-}
-
-# Free odd indices
-i = 1;
-while (i < 100) {
-    fl_free(load64(&ptrs + i * 8));
-    i = i + 2;
-}
-
-# Reallocate into freed slots
-i = 1;
-while (i < 100) {
-    var p = fl_alloc(8 + i * 4);
-    if (p == 0) { syscall(60, 3); }
-    store64(p, 999 + i);
-    store64(&ptrs + i * 8, p);
-    i = i + 2;
-}
-
-# Verify even indices still intact
-i = 0;
-while (i < 100) {
-    var p = load64(&ptrs + i * 8);
-    if (load64(p) != i * 7) { syscall(60, 4); }
-    i = i + 2;
-}
-
-# Free everything
-i = 0;
-while (i < 100) {
-    fl_free(load64(&ptrs + i * 8));
-    i = i + 1;
-}
-
-syscall(60, 0);
+var _ec = fz_run("freelist fuzz", 1500, &_ff_case);
+sys_exit(_ec);

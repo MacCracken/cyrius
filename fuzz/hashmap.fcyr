@@ -1,105 +1,203 @@
-# Fuzz: hashmap operations
-# Exercises map_new/set/get/delete/has with edge cases
+# Fuzz: lib/hashmap.cyr — a random run of set, get, get_or, has, delete and clear on one of the three
+# maps (cstr keys, Str keys, u64 keys), against a shadow table of 160 keys: few enough that a key comes
+# back after a delete, many enough to grow the table and fill it with tombstones. Each op names its key
+# through a COPY of it, so an answer rests on the key's bytes, never on its pointer; the u64 keys
+# include the two the encoding reserves (0 and -1, never stored). The hash seed is drawn per case, so a
+# case's probe runs are its own and the same on every run. At the end the size, every key, and the keys,
+# values and iterators' walks (each live entry once) must match. A mismatch exits 1 in the case, and
+# fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k> reruns it alone). Seeded since 6.7.22:
+# until then one fixed run over "k0" .. "k99". CHANGELOG [6.7.22]
+
+include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
 include "lib/vec.cyr"
 include "lib/hashmap.cyr"
+include "fuzz/fz_driver.cyr"
+
+var _FM_KEYS = 160;
+var _fm_has: i64[160];      # the shadow: present, value
+var _fm_val: i64[160];
+var _fm_key: i64[160];      # key i: a cstr, or the u64 itself
+var _fm_kind = 0;           # 0 cstr, 1 Str, 2 u64
+var _fm_seen = 0;           # what an iterator's walk saw: entries, and the sum of their values
+var _fm_sum = 0;
+
+fn _fm_fail(what) {
+    print("hashmap fuzz: ", 14);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# Key i as a fresh argument: a copy of its bytes (a Str over the copy), or the u64.
+fn _fm_arg(a, i) {
+    if (_fm_kind == 2) { return _fm_key[i]; }
+    var n = strlen(_fm_key[i]);
+    var c = alloc_via(a, n + 1);
+    if (c == 0) { _fm_fail("a key copy was refused"); }
+    memcpy(c, _fm_key[i], n + 1);
+    if (_fm_kind == 1) { return str_new_a(a, c, n); }
+    return c;
+}
+
+# The case's keys: distinct strings of 0 .. 12 bytes (the number i in a random base-ish alphabet after
+# a random-length prefix), or distinct u64s, the reserved two among them.
+fn _fm_keys(a) {
+    var pre = fz_below(9);
+    var i = 0;
+    while (i < _FM_KEYS) {
+        if (_fm_kind == 2) {
+            # distinct: i in the low bits of a random word
+            _fm_key[i] = (((fz_rand() << 45) ^ (fz_rand() << 20)) & ~0xFF) | i;
+            if (i == 0) { _fm_key[i] = 0; }
+            if (i == 1) { _fm_key[i] = 0 - 1; }
+        } else {
+            var c = alloc_via(a, 16);
+            if (c == 0) { _fm_fail("a key was refused"); }
+            var n = 0;
+            while (n < pre) { store8(c + n, 97); n = n + 1; }
+            var x = i;                  # i == 0 is the prefix alone: the empty key when it is empty
+            while (x > 0) { store8(c + n, 98 + x % 4); x = x / 4; n = n + 1; }
+            store8(c + n, 0);
+            _fm_key[i] = c;
+        }
+        _fm_has[i] = 0;
+        _fm_val[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 for a key the u64 encoding cannot store.
+fn _fm_reserved(i) {
+    if (_fm_kind == 2 && i < 2) { return 1; }
+    return 0;
+}
+
+fn _fm_one(a, m, i, op) {
+    var key = _fm_arg(a, i);
+    var r = 0;
+    if (op == 0) {
+        var x = fz_rand() + 1;
+        if (_fm_kind == 2) { r = map_u64_set_a(a, m, key, x); } else { r = map_set_a(a, m, key, x); }
+        if (_fm_reserved(i) == 1) {
+            if (r != 0 - 2) { _fm_fail("a reserved u64 key was not refused"); }
+            return 0;
+        }
+        if (r != 0) { _fm_fail("a set was refused"); }
+        _fm_has[i] = 1;
+        _fm_val[i] = x;
+        return 0;
+    }
+    if (op == 1) {
+        if (_fm_kind == 2) { r = map_u64_delete(m, key); } else { r = map_delete(m, key); }
+        if (r != _fm_has[i]) { _fm_fail("a delete's answer is wrong"); }
+        _fm_has[i] = 0;
+        _fm_val[i] = 0;
+        return 0;
+    }
+    var g = 0;
+    var d = 0;
+    if (_fm_kind == 2) {
+        r = map_u64_has(m, key);
+        g = map_u64_get(m, key);
+        d = map_u64_get_or(m, key, 0 - 5);
+    } else {
+        r = map_has(m, key);
+        g = map_get(m, key);
+        d = map_get_or(m, key, 0 - 5);
+    }
+    if (r != _fm_has[i]) { _fm_fail("has is wrong"); }
+    if (g != _fm_val[i]) { _fm_fail("get's value is wrong"); }
+    var want = 0 - 5;
+    if (_fm_has[i] == 1) { want = _fm_val[i]; }
+    if (d != want) { _fm_fail("get_or's value is wrong"); }
+    return 0;
+}
+
+fn _fm_walk(ctx, key, value) {
+    if (ctx != 41) { _fm_fail("map_iter_ctx's context did not arrive"); }
+    _fm_seen = _fm_seen + 1;
+    _fm_sum = _fm_sum + value;
+    return 0;
+}
+fn _fm_walk2(key, value) { return _fm_walk(41, key, value); }
+
+fn _fm_total(v, n, sum, what) {
+    if (vec_len(v) != n) { _fm_fail(what); }
+    if (sum < 0) { return 0; }
+    var s = 0;
+    var i = 0;
+    while (i < n) { s = s + vec_get(v, i); i = i + 1; }
+    if (s != sum) { _fm_fail(what); }
+    return 0;
+}
+
+# The map against the whole shadow, by lookup and by every walk.
+fn _fm_match(a, m) {
+    var n = 0;
+    var sum = 0;
+    var i = 0;
+    while (i < _FM_KEYS) {
+        _fm_one(a, m, i, 2);
+        n = n + _fm_has[i];
+        sum = sum + _fm_val[i];
+        i = i + 1;
+    }
+    if (map_size(m) != n || map_count(m) != n) { _fm_fail("the size is wrong"); }
+    if (_fm_kind < 2) {
+        _fm_total(map_keys(m), n, 0 - 1, "map_keys missed or repeated an entry");
+        _fm_total(map_values(m), n, sum, "map_values is not the live values");
+        _fm_seen = 0;
+        _fm_sum = 0;
+        map_iter(m, &_fm_walk2);
+        if (_fm_seen != n || _fm_sum != sum) { _fm_fail("map_iter's walk is not the live entries"); }
+        _fm_seen = 0;
+        _fm_sum = 0;
+        map_iter_ctx(m, &_fm_walk, 41);
+        if (_fm_seen != n || _fm_sum != sum) { _fm_fail("map_iter_ctx's walk is not the live entries"); }
+    } elif (map_u64_size(m) != n) { _fm_fail("map_u64_size is wrong"); }
+    fz_mix(n);
+    fz_mix(sum);
+    return 0;
+}
+
+fn _fm_case(k) {
+    _hm_seed = fz_rand() * 65536 + fz_rand() * 2 + 1;   # never 0: 0 asks the OS for one
+    _fm_kind = fz_below(3);
+    var a = fz_arena();
+    _fm_keys(a);
+    var m = 0;
+    if (_fm_kind == 0) { m = map_new_a(a); }
+    if (_fm_kind == 1) { m = map_new_str_a(a); }
+    if (_fm_kind == 2) { m = map_u64_new_a(a); }
+    if (m == 0) { _fm_fail("the map was refused"); }
+    var ops = 1 + fz_below(1200);
+    var span = 1 + fz_below(_FM_KEYS);      # a small span churns few keys: tombstones
+    var dels = 1 + fz_below(4);
+    var o = 0;
+    while (o < ops) {
+        var op = fz_below(10);
+        if (op < 5) { op = 0; } elif (op < 5 + dels) { op = 1; } else { op = 2; }
+        _fm_one(a, m, fz_below(span), op);
+        if (fz_one_in(600) == 1) {
+            if (_fm_kind == 2) { map_u64_clear(m); } else { map_clear(m); }
+            var i = 0;
+            while (i < _FM_KEYS) { _fm_has[i] = 0; _fm_val[i] = 0; i = i + 1; }
+        }
+        o = o + 1;
+    }
+    _fm_match(a, m);
+    return 0;
+}
 
 alloc_init();
-
-# Build key strings: "k0" through "k99"
-var keys = vec_new();
-var ki = 0;
-while (ki < 100) {
-    var buf = alloc(16);
-    store8(buf, 107);  # 'k'
-    var off = 1;
-    if (ki >= 10) {
-        store8(buf + off, 48 + ki / 10);
-        off = off + 1;
-    }
-    store8(buf + off, 48 + ki % 10);
-    store8(buf + off + 1, 0);
-    vec_push(keys, buf);
-    ki = ki + 1;
-}
-
-var m = map_new();
-
-# Insert all keys
-var j = 0;
-while (j < 100) {
-    map_set(m, vec_get(keys, j), j * 7);
-    j = j + 1;
-}
-
-# Verify all keys present
-j = 0;
-while (j < 100) {
-    var v = map_get(m, vec_get(keys, j));
-    if (v != j * 7) { syscall(60, 1); }
-    j = j + 1;
-}
-
-# Delete even keys
-j = 0;
-while (j < 100) {
-    map_delete(m, vec_get(keys, j));
-    j = j + 2;
-}
-
-# Verify odd keys still present, even keys gone
-j = 0;
-while (j < 100) {
-    if (j % 2 == 0) {
-        if (map_has(m, vec_get(keys, j)) != 0) { syscall(60, 2); }
-    } else {
-        if (map_has(m, vec_get(keys, j)) != 1) { syscall(60, 3); }
-    }
-    j = j + 1;
-}
-
-# Overwrite remaining keys with negative values
-j = 1;
-while (j < 100) {
-    map_set(m, vec_get(keys, j), 0 - j);
-    j = j + 2;
-}
-j = 1;
-while (j < 100) {
-    if (map_get(m, vec_get(keys, j)) != 0 - j) { syscall(60, 4); }
-    j = j + 2;
-}
-
-# Re-insert deleted keys
-j = 0;
-while (j < 100) {
-    map_set(m, vec_get(keys, j), j + 1000);
-    j = j + 2;
-}
-j = 0;
-while (j < 100) {
-    if (map_has(m, vec_get(keys, j)) != 1) { syscall(60, 5); }
-    j = j + 1;
-}
-
-# Stress: many sets on same keys (hash collision / tombstone churn)
-var si = 0;
-while (si < 50) {
-    j = 0;
-    while (j < 100) {
-        map_set(m, vec_get(keys, j), si * 100 + j);
-        j = j + 1;
-    }
-    si = si + 1;
-}
-# Final verify
-j = 0;
-while (j < 100) {
-    if (map_get(m, vec_get(keys, j)) != 49 * 100 + j) { syscall(60, 6); }
-    j = j + 1;
-}
-
-syscall(60, 0);
+var _ec = fz_run("hashmap fuzz", 1500, &_fm_case);
+sys_exit(_ec);

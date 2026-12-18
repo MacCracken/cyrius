@@ -664,8 +664,8 @@ WANT_V=$(grep -c 'trips("' "$WV")
 if [ "$WANT_I" -lt 35 ]; then bad "W: only $WANT_I assertions derived from bounds_mode_in_range.tcyr (floor 35)"; fi
 if [ "$WANT_V" -lt 20 ]; then bad "W: only $WANT_V violation children derived from bounds_mode_violation.tcyr (floor 20)"; fi
 w_ok() {   # <label> <exit> <output file> <spawn: 1 = the violation group ran>
-    if [ "$2" -eq 0 ] && tr -d '\r' < "$3" | grep -q ' passed, 0 failed'; then
-        if [ "$4" -eq 1 ] && ! tr -d '\r' < "$3" | grep -q 'a violation prints its line and exits 134'; then bad "$1: the violation group did not run"
+    if [ "$2" -eq 0 ] && tr -d '\r' < "$3" | grep ' passed, 0 failed' > /dev/null; then
+        if [ "$4" -eq 1 ] && ! tr -d '\r' < "$3" | grep 'a violation prints its line and exits 134' > /dev/null; then bad "$1: the violation group did not run"
         else ok "$1: $(tr -d '\r' < "$3" | grep ' passed, 0 failed' | tail -1)"; fi
     else bad "$1: exit $2 $(tr -d '\r' < "$3" | grep -m3 'FAIL\|bounds:' | tr '\n' '|')"; fi
 }
@@ -860,12 +860,14 @@ for t in cyrfmt cyrlint cyrius_api_surface; do
     "$CC" < "programs/$t.cyr" > "$T/$t" 2> /dev/null && [ -s "$T/$t" ] && chmod +x "$T/$t" || { rm -f "$T/$t"; bad "TL: programs/$t.cyr does not build"; }
 done
 # TL0: the checkers can fail — a mis-indented copy is rejected by cyrfmt --check and a 121-column
-# line is flagged by cyrlint (a broken checker would call every file clean).
+# line is flagged by cyrlint (a broken checker would call every file clean). No program below is piped into
+# `grep -q`: it exits at its first match, the program dies of SIGPIPE, and under pipefail a hit reads as a
+# miss (TL0b was red on 1 run in 5 there, and TL3's bench row would have passed on a real hit). 6.7.22
 printf 'fn f(): i64 {\nreturn 1;\n}\n' > "$T/tl_bad_fmt.cyr"
 printf 'fn f(): i64 {\n    return 1;   # %s\n}\n' "$(printf '%0110d' 0)" > "$T/tl_bad_lint.cyr"
 if [ -x "$T/cyrfmt" ] && ! "$T/cyrfmt" --check "$T/tl_bad_fmt.cyr" > /dev/null 2>&1; then ok "TL0a cyrfmt --check rejects a mis-indented file"
 else bad "TL0a cyrfmt --check accepted a mis-indented file (the format rows would prove nothing)"; fi
-if [ -x "$T/cyrlint" ] && "$T/cyrlint" "$T/tl_bad_lint.cyr" 2>&1 | grep -q 'exceeds 120'; then ok "TL0b cyrlint flags a line over 120 columns"
+if [ -x "$T/cyrlint" ] && "$T/cyrlint" "$T/tl_bad_lint.cyr" 2>&1 | grep 'exceeds 120' > /dev/null; then ok "TL0b cyrlint flags a line over 120 columns"
 else bad "TL0b cyrlint did not flag a 121-column line (the lint rows would prove nothing)"; fi
 ntl=0
 for f in $TLF; do
@@ -894,10 +896,10 @@ fi
 cy() { (cd "$T/tlcwd" && env -u CYRIUS_BOUNDS HOME="$T/h" CYRIUS_HOME="$T/home" CYRIUS_RESOLVED=1 "$T/cyrius" "$@") < /dev/null 2>&1; }
 mkdir -p "$T/h" "$T/tlcwd"
 for v in build run test fuzz; do
-    if cy "$v" --help | grep -v '^Usage:' | grep -q -- '--bounds.*bounds-checked mode'; then ok "TL3 cyrius $v --help describes --bounds"
+    if cy "$v" --help | grep -v '^Usage:' | grep -- '--bounds.*bounds-checked mode' > /dev/null; then ok "TL3 cyrius $v --help describes --bounds"
     else bad "TL3 cyrius $v --help has no --bounds row"; fi
 done
-if cy bench --help | grep -q -- '--bounds'; then bad "TL3 cyrius bench --help mentions --bounds (bench does not take it)"
+if cy bench --help | grep -- '--bounds' > /dev/null; then bad "TL3 cyrius bench --help mentions --bounds (bench does not take it)"
 else ok "TL3 cyrius bench --help: no --bounds"; fi
 cy --help > "$T/tl.help"
 for v in build run test fuzz; do

@@ -1,53 +1,173 @@
-# Fuzz: vec operations
-# Exercises vec_new/push/get/set/len with stress patterns
+# Fuzz: lib/vec.cyr — a random run of push, pop, set, remove, truncate, reserve, find, the checked
+# reads and writes (in and out of range) and sort_by on one vec, against a shadow array kept beside it.
+# The vec starts empty, with a capacity, or over a caller's buffer, through the case's arena or
+# default_alloc() alternately (copy on growth, or in place), so `cyrius fuzz --poison` puts a redzone
+# past every buffer. After every op the length, the capacity and every element must match. A mismatch
+# exits 1 in the case, and fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k> reruns it
+# alone). Seeded since 6.7.22: until then one fixed run of 1,024 pushes. CHANGELOG [6.7.22]
+
+include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
 include "lib/vec.cyr"
+include "fuzz/fz_driver.cyr"
+
+var _fv_sh: i64[1200];   # the shadow
+var _fv_n = 0;
+
+fn _fv_fail(what) {
+    print("vec fuzz: ", 10);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+fn _fv_cmp(a, b) {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+fn _fv_match(v) {
+    if (vec_len(v) != _fv_n) { _fv_fail("the length differs from the shadow"); }
+    if (vec_cap(v) < _fv_n) { _fv_fail("the capacity is under the length"); }
+    var i = 0;
+    while (i < _fv_n) {
+        if (vec_get(v, i) != _fv_sh[i]) { _fv_fail("an element differs from the shadow"); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The checked forms at a random index, in range or just outside either end.
+fn _fv_checked(v) {
+    var i = fz_below(_fv_n + 4) - 2;
+    var in_range = 1;
+    if (i < 0 || i >= _fv_n) { in_range = 0; }
+    var got = 77;
+    if (vec_try_get(v, i, &got) != in_range) { _fv_fail("vec_try_get's answer is wrong"); }
+    var want = 77;
+    if (in_range == 1) { want = _fv_sh[i]; }
+    if (got != want) { _fv_fail("vec_try_get's element is wrong"); }
+    var x = fz_below(50);
+    if (vec_try_set(v, i, x) != in_range) { _fv_fail("vec_try_set's answer is wrong"); }
+    if (in_range == 1) { _fv_sh[i] = x; }
+    return 0;
+}
+
+fn _fv_remove(v) {
+    var i = fz_below(_fv_n + 4) - 2;
+    var want = 0 - 1;
+    if (i >= 0 && i < _fv_n) {
+        want = 0;
+        _fv_n = _fv_n - 1;
+        var j = i;
+        while (j < _fv_n) { _fv_sh[j] = _fv_sh[j + 1]; j = j + 1; }
+    }
+    if (vec_remove(v, i) != want) { _fv_fail("vec_remove's answer is wrong"); }
+    return 0;
+}
+
+fn _fv_find(v) {
+    var x = fz_below(50);
+    var want = 0 - 1;
+    var i = 0;
+    while (i < _fv_n) { if (_fv_sh[i] == x) { want = i; break; } i = i + 1; }
+    if (vec_find(v, x) != want) { _fv_fail("vec_find's index is wrong"); }
+    fz_mix(want);
+    return 0;
+}
+
+# Sort both: the shadow by insertion.
+fn _fv_sort(v) {
+    var i = 1;
+    while (i < _fv_n) {
+        var x = _fv_sh[i];
+        var j = i;
+        while (j > 0) {
+            if (_fv_sh[j - 1] <= x) { break; }
+            _fv_sh[j] = _fv_sh[j - 1];
+            j = j - 1;
+        }
+        _fv_sh[j] = x;
+        i = i + 1;
+    }
+    vec_sort_by(v, &_fv_cmp);
+    return 0;
+}
+
+fn _fv_case(k) {
+    var a = fz_arena();
+    if (fz_one_in(2) == 1) { a = default_alloc(); }
+    _fv_n = 0;
+    var v = 0;
+    var how = fz_below(3);
+    if (how == 0) { v = vec_new_a(a); }
+    if (how == 1) { v = vec_with_capacity_a(a, fz_below(20)); }
+    if (how == 2) {
+        var cap = 1 + fz_below(20);
+        _fv_n = fz_below(cap + 1);
+        var buf = alloc_via(a, cap * 8);
+        if (buf == 0) { _fv_fail("the case's buffer was refused"); }
+        var b = 0;
+        while (b < _fv_n) {
+            _fv_sh[b] = fz_below(50);
+            store64(buf + b * 8, _fv_sh[b]);
+            b = b + 1;
+        }
+        v = vec_from_buf_a(a, buf, _fv_n, cap);
+    }
+    if (v == 0) { _fv_fail("the vec was refused"); }
+    _fv_match(v);
+    var ops = 1 + fz_below(400);
+    var o = 0;
+    while (o < ops) {
+        var op = fz_below(20);
+        if (op < 10) {
+            _fv_sh[_fv_n] = fz_below(50);
+            if (vec_push_a(a, v, _fv_sh[_fv_n]) < 0) { _fv_fail("a push was refused"); }
+            _fv_n = _fv_n + 1;
+        }
+        if (op == 10 || op == 11) {
+            var want = 0;
+            if (_fv_n > 0) { _fv_n = _fv_n - 1; want = _fv_sh[_fv_n]; }
+            if (vec_pop(v) != want) { _fv_fail("vec_pop's element is wrong"); }
+        }
+        if (op == 12 && _fv_n > 0) {
+            var at = fz_below(_fv_n);
+            _fv_sh[at] = fz_below(50);
+            vec_set(v, at, _fv_sh[at]);
+        }
+        if (op == 13 || op == 14) { _fv_checked(v); }
+        if (op == 15) { _fv_remove(v); }
+        if (op == 16) { _fv_find(v); }
+        if (op == 17 && fz_one_in(4) == 1) {
+            var to = fz_below(_fv_n + 4) - 2;
+            vec_truncate(v, to);
+            if (to >= 0 && to < _fv_n) { _fv_n = to; }
+        }
+        if (op == 18) {
+            var more = fz_below(40);
+            if (vec_reserve_a(a, v, more) != 0) { _fv_fail("a reserve was refused"); }
+            if (vec_cap(v) < _fv_n + more) { _fv_fail("a reserve left too little room"); }
+            if (vec_reserve_a(a, v, 0 - 1) != 0 - 1) { _fv_fail("a negative reserve was taken"); }
+        }
+        if (op == 19 && fz_one_in(4) == 1) { _fv_sort(v); }
+        _fv_match(v);
+        o = o + 1;
+    }
+    var i = 0;
+    while (i < _fv_n) { fz_mix(vec_get(v, i)); i = i + 1; }
+    fz_mix(_fv_n);
+    vec_free_a(a, v);
+    return 0;
+}
 
 alloc_init();
-
-# Push 1024 items
-var v = vec_new();
-var j = 0;
-while (j < 1024) {
-    vec_push(v, j * 3);
-    j = j + 1;
-}
-if (vec_len(v) != 1024) { syscall(60, 1); }
-
-# Verify all items
-j = 0;
-while (j < 1024) {
-    if (vec_get(v, j) != j * 3) { syscall(60, 2); }
-    j = j + 1;
-}
-
-# Overwrite with set
-j = 0;
-while (j < 1024) {
-    vec_set(v, j, 999 - j);
-    j = j + 1;
-}
-j = 0;
-while (j < 1024) {
-    if (vec_get(v, j) != 999 - j) { syscall(60, 3); }
-    j = j + 1;
-}
-
-# Many small vecs (stress alloc growth)
-var vi = 0;
-while (vi < 100) {
-    var sv = vec_new();
-    var si = 0;
-    while (si < 64) {
-        vec_push(sv, vi * 64 + si);
-        si = si + 1;
-    }
-    if (vec_len(sv) != 64) { syscall(60, 4); }
-    if (vec_get(sv, 0) != vi * 64) { syscall(60, 5); }
-    if (vec_get(sv, 63) != vi * 64 + 63) { syscall(60, 6); }
-    vi = vi + 1;
-}
-
-syscall(60, 0);
+var _ec = fz_run("vec fuzz", 3000, &_fv_case);
+sys_exit(_ec);

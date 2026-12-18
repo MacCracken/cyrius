@@ -81,6 +81,10 @@
 #      shared ~/.wine — a private WINEPREFIX under the gate's own mktemp dir (exported first,
 #      inline on the call, or baked into a generated runner) — and no `wineserver` call is
 #      unscoped, inside a trap least of all. Self-tested on 9 shapes and 5 clean spellings.
+#      6.7.22: a gate may source its teardown from tests/gates/gate.inc; a call of it is read as
+#      that file's body with the call's argument for $1, so the same rules judge it.
+#  10. STATIC (6.7.22), every gate: `_wine_down` is defined in gate.inc and nowhere else — a ratchet
+#      on the copies still to convert (WINE_COPIES_CEIL), so a new wine gate sources it.
 #
 # MUTATION LEDGER (measured 6.6.6, each in a scratch copy of the tree):
 #   a. 6.6.5 syscall_xlat_generated.sh + 6.6.5 generator  -> axis 2 FAIL (normal: table
@@ -202,6 +206,11 @@
 #      skip off / the XV line filter off / `|` not a     / exe_forms 3 + 8 and c_exe_inline +
 #      command start / assignments not skipped           c_exe_lookalike) — 13 mutants
 # Real tree -> PASS.
+# Re-runnable (6.7.22: `cyrius run programs/dev/mutate.cyr tests/gates/toolchain/gates_never_write_tree.sh`):
+# mutant: helper_rm tests/gates/gate.inc _wine_down "rm -rf \"$_ws\" || true" => ":" -> "axis 9 self-test: an isolated spelling ('c_sourced') was flagged"
+# mutant: not_read tests/gates/toolchain/gates_never_write_tree.sh - "HUSE[f] = 1; tk = 0; tr = 0\n" => "tk = 0; tr = 0\n" -> "axis 9 self-test: an isolated spelling ('c_sourced') was flagged"
+# mutant: any_prefix tests/gates/toolchain/gates_never_write_tree.sh - "if (HARG[k] != \"\" && !(HARG[k] in PFX)" => "if (HARG[k] != HARG[k] && !(HARG[k] in PFX)" -> "axis 9 self-test: the 'sourced_other_dir' shape was not flagged"
+# mutant: new_copy tests/gates/toolchain/gate_inc_helpers.sh - "SRV=\"\"\n" => "SRV=\"\"\n_wine_down() { :; }\n" -> "gates define their own _wine_down (ceiling"
 #
 # ⚠ Runs ONLY against a scratch copy. It never runs a gate against the real tree it lives in.
 # ⚠ This file is excluded from its own static scan: its fixtures spell the forbidden shapes.
@@ -335,7 +344,7 @@ done
 [ "$st_ok" = 1 ] || FAIL=1
 
 nscan=0; nbad=0
-for g in $(find tests/gates -name '*.sh' | LC_ALL=C sort) scripts/check.sh; do
+for g in $(find tests/gates \( -name '*.sh' -o -name '*.inc' \) | LC_ALL=C sort) scripts/check.sh; do
     [ "$g" = "$SELF" ] && continue
     nscan=$((nscan + 1))
     hits=$(_detect "$g")
@@ -372,9 +381,11 @@ cp -R tests/data/syscalls "$T/tests/data/syscalls" \
   || { echo "FAIL: cannot stage the scratch tree"; exit 1; }
 [ -f cyrius.lock ] && cp cyrius.lock "$T/"
 for b in cycc cyrius cyrfmt; do
-    [ -x "build/$b" ] || { echo "FAIL: build/$b missing — check.sh stages it; run from check.sh or build it"; exit 1; }
-    cp "build/$b" "$T/build/$b" || { echo "FAIL: cannot stage build/$b"; exit 1; }
+    f="build/$b"; [ "$b" = cycc ] && f=${CYCC:-build/cycc}   # the scratch tree's build/cycc IS the compiler under test
+    [ -x "$f" ] || { echo "FAIL: $f missing — check.sh stages it; run from check.sh or build it"; exit 1; }
+    cp "$f" "$T/build/$b" || { echo "FAIL: cannot stage $f"; exit 1; }
 done
+unset CYCC   # the gates run below take the staged one
 find "$T" -exec touch -t 200001010000 {} + || { echo "FAIL: cannot stamp the scratch tree"; exit 1; }
 touch -t 200101010000 "$W/stamp"
 _manifest() { ( cd "$T" && find . -type f | LC_ALL=C sort | xargs cksum ); }
@@ -655,7 +666,7 @@ done
 [ "$st5" = 0 ] || FAIL=1
 n5=0; nmk=0; bad5=0
 # + every scripts/*-gate.sh that check.sh runs (derived from check.sh itself)
-for g in $(find tests/gates -name '*.sh' | LC_ALL=C sort) scripts/check.sh \
+for g in $(find tests/gates \( -name '*.sh' -o -name '*.inc' \) | LC_ALL=C sort) scripts/check.sh \
          $(grep -oE 'scripts/[A-Za-z0-9_-]+-gate\.sh' scripts/check.sh | LC_ALL=C sort -u); do
     [ "$g" = "$SELF" ] && continue
     n5=$((n5 + 1))
@@ -1225,12 +1236,44 @@ function teardown(L, depth,    s, n, w, k, f) {   # add trap line L and the fns 
     s = LL[L]; TD[++ntd] = s
     if (depth >= 2) return
     n = split(s, w, /[^A-Za-z0-9_]+/)
-    for (k = 1; k <= n; k++) if ((w[k] in FS0) && !(w[k] in SEEN)) {
+    for (k = 1; k <= n; k++) if (((w[k] in FS0) || (w[k] in HUSE)) && !(w[k] in SEEN)) {
         SEEN[w[k]] = 1
-        for (f = FS0[w[k]]; f <= FE0[w[k]]; f++) if (f in LL) teardown(f, depth + 1)
+        if (w[k] in HUSE) helper_calls(s, w[k])
+        else for (f = FS0[w[k]]; f <= FE0[w[k]]; f++) if (f in LL) teardown(f, depth + 1)
     }
 }
-BEGIN { VN[1] = "WINEPREFIX"; VN[2] = "HOME"; VN[3] = "XDG_CACHE_HOME" }
+function repl1(s, a,    k) {   # s with every "$1" and "${1:-}" replaced by a
+    while ((k = index(s, "${1:-}")) > 0) s = substr(s, 1, k - 1) a substr(s, k + 6)
+    while ((k = index(s, "$1")) > 0) s = substr(s, 1, k - 1) a substr(s, k + 2)
+    return s
+}
+function helper_calls(s, f,    t, a, j, h) {   # each call of gate.inc's f on line s: its body, as called, onto TD
+    t = s " "
+    while (match(t, "(^|[^A-Za-z0-9_$])" f "[ \t;&|)'\"]")) {
+        t = substr(t, RSTART + RLENGTH - 1); a = t
+        if (a ~ /^[ \t]/) { sub(/^[ \t]+/, "", a); a = val(a) } else a = ""
+        HARG[++nharg] = a
+        for (j = 1; j <= HN[f]; j++) {
+            h = repl1(HB[f, j], a); TD[++ntd] = h
+            if (match(h, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*="?\/tmp\/\.wine-/)) {
+                sub(/^[ \t]+/, "", h); SV[substr(h, 1, index(h, "=") - 1)] = 1; SVV[substr(h, 1, index(h, "=") - 1)] = h
+            }
+        }
+    }
+}
+BEGIN {
+    VN[1] = "WINEPREFIX"; VN[2] = "HOME"; VN[3] = "XDG_CACHE_HOME"
+    # the functions of the helper a gate may source (tests/gates/gate.inc): HB[f, 1..HN[f]], the body
+    hf = ""
+    while (HELPER != "" && (getline hl < HELPER) > 0) {
+        if (hl ~ /^[ \t]*#/) continue
+        if (hf != "") { if (hl ~ /^\}/) hf = ""; else HB[hf, ++HN[hf]] = hl; continue }
+        if (match(hl, /^[A-Za-z_][A-Za-z0-9_]*\(\)[ \t]*\{/)) {
+            h = substr(hl, RSTART + RLENGTH); sub(/\(.*$/, "", hl)
+            if (h ~ /\}[ \t]*$/) { HN[hl] = 1; HB[hl, 1] = h } else { hf = hl; HN[hl] = 0 }
+        }
+    }
+}
 {
     raw = $0
     if (raw ~ /^[ \t]*#/) raw = ""
@@ -1286,6 +1329,7 @@ END {
         while ((k = index(t, "WINEPREFIX=")) > 0) {
             v = val(substr(s, off + k + 11)); off = off + k + 10; t = substr(s, off + 1)
             if (v != "" && !index(v, "%s")) PFX[v] = 1
+            if (index(v, "%s")) PFXW = PFXW " " t   # a generated runner: the prefix is among its arguments
         }
     }
     for (nm in AS) { n = split(AS[nm], vs, SUBSEP); for (j = 1; j <= n; j++) if (vs[j] in PFX) { PFX["$" nm] = 1; PFX["${" nm "}"] = 1 } }
@@ -1296,6 +1340,17 @@ END {
     for (sp in PFX2) PFX[sp] = 1
     # teardown functions: a body with a scoped kill AND a server-dir rm
     for (f in FS0) { tk = 0; tr = 0; for (j = FS0[f]; j <= FE0[f]; j++) if (j in LL) { if (scoped_kill(LL[j])) tk = 1; if (rms_server_dir(LL[j])) tr = 1 }; if (tk && tr) TDF[f] = 1 }
+    # 6.7.22: a gate that sources tests/gates/gate.inc has its functions too (its own definition of one
+    # wins). A call is read as the helper's body with the call's argument for $1, so every teardown
+    # rule below judges what would run. CHANGELOG [6.7.22]
+    for (i = 1; i <= nl; i++) if (LL[ORD[i]] ~ /^[ \t]*(\.|source)[ \t]+["$A-Za-z0-9_{}.\/-]*\/gates\/gate\.inc"?[ \t]*([;&|].*)?$/) {
+        for (f in HN) if (!(f in FS0)) {
+            HUSE[f] = 1; tk = 0; tr = 0
+            for (j = 1; j <= HN[f]; j++) { if (HB[f, j] ~ /wineserver[ \t]+-k/) tk = 1; if (HB[f, j] ~ /(^|[^A-Za-z0-9_.-])rm[ \t]/) tr = 1 }
+            if (tk && tr) TDF[f] = 1
+        }
+        break
+    }
     for (vi = 1; vi <= 3; vi++) { EXP[VN[vi]] = 0; pend[VN[vi]] = "" }
     runs = 0
     for (i = 1; i <= nl; i++) {
@@ -1349,11 +1404,14 @@ END {
         # 6.6.17 (review): the dir removed must be THIS prefix's — `stat "$T"` for `stat "$WP"`
         # passes every other rule and removes a dir no server ever made
         if (ok_k && ok_r && !from_prefix(rmvs, kvs)) print lasttrap ": the EXIT teardown removes a server dir NOT derived from the prefix it kills (`stat -c %D` / `%i` of " kvs "): " rmvs
+        # 6.7.22: the helper stops the prefix it is HANDED: one no wine call here was given is not this gate's
+        for (k = 1; k <= nharg; k++) if (HARG[k] != "" && !(HARG[k] in PFX) && !names(PFXW, HARG[k])) print lasttrap ": the EXIT teardown is handed " HARG[k] ", which no WINEPREFIX= here names - the prefix this gate uses keeps its server: " LL[lasttrap]
         if (!ok_k || !ok_r) print (lasttrap ? lasttrap : 0) ": runs wine but no EXIT trap " (ok_k ? "" : "stops this prefix's wineserver (an inline-scoped `wineserver -k`)") (!ok_k && !ok_r ? " and " : "") (ok_r ? "" : "removes its server dir (/tmp/.wine-<uid>/server-<dev>-<ino>, which -k leaves behind)") (lasttrap ? ": " LL[lasttrap] : "")
     }
 }
 AWK
-_wine_shared() { awk -f "$W/wine9.awk" "$1"; }
+HELPER="$ROOT/tests/gates/gate.inc"
+_wine_shared() { awk -v HELPER="${2:-$HELPER}" -f "$W/wine9.awk" "$1"; }   # $2: another helper text (the self-test's)
 mkdir -p "$W/fx9"
 # A teardown the clean fixtures share — the shape every wine gate carries as `_wine_down`.
 _fx9_down() {   # $1 = the mktemp var name, $2 = the prefix var name
@@ -1508,7 +1566,36 @@ case "$f" in
 esac
 for f in "$T"/*.exe; do cmp "$f" x; done
 FX
+# 6.7.22: the teardown sourced from tests/gates/gate.inc (the real one): called from the EXIT trap with
+# the gate's prefix, under each spelling of it, it is a teardown — and one that never calls it, calls it
+# with no prefix or with another directory, or calls it without sourcing it, is not.
+_fx9_src() {   # $1 = fixture, $2 = the source line, $3 = the trap body, $4.. = the wine lines
+    _f=$1
+    { printf 'ROOT=$(cd "$(dirname "$0")/../../.." && pwd)\nT=$(mktemp -d) && [ -d "$T" ] || { echo no; exit 1; }\nWP="$T/wine"\n'
+      printf '%s\n' "$2" "trap '$3' EXIT"; shift 3; printf '%s\n' "$@"; } > "$W/fx9/$_f.sh"
+}
+INC='. "$ROOT/tests/gates/gate.inc"'
+EXPWP='export WINEPREFIX="$WP" HOME="$T/h" XDG_CACHE_HOME="$T/h/.cache" WINEDEBUG=-all'
+RUNW='wine "$T/a.exe"'
+_fx9_src c_sourced "$INC" '_wine_down "$WP"; rm -rf "$T"' "$EXPWP" "$RUNW"
+_fx9_src c_sourced_path "$INC" '_wine_down "$T/wine"; rm -rf "$T"' "$EXPWP" "$RUNW" '_wine_down "$WP"; rm -rf "$WP"'
+_fx9_src c_sourced_wrapper "$INC" '_wine_down "$WP"; rm -rf "$T"' \
+    "printf '#!/bin/sh\\nWINEPREFIX=\"%s\" HOME=\"%s\" XDG_CACHE_HOME=\"%s/.cache\" exec wine \"\$1\"\\n' \"\$WP\" \"\$T/wh\" \"\$T/wh\" > \"\$T/wrun\""
+_fx9_src sourced_not_called "$INC" 'rm -rf "$T"' "$EXPWP" "$RUNW"
+_fx9_src sourced_no_prefix "$INC" '_wine_down; rm -rf "$T"' "$EXPWP" "$RUNW"
+_fx9_src sourced_other_dir "$INC" '_wine_down "$T"; rm -rf "$T"' "$EXPWP" "$RUNW"
+_fx9_src sourced_in_a_comment "# $INC" '_wine_down "$WP"; rm -rf "$T"' "$EXPWP" "$RUNW"
+_fx9_src sourced_prefix_rm "$INC" '_wine_down "$WP"; rm -rf "$T"' "$EXPWP" "$RUNW" 'rm -rf "$WP"'
+# ... and the helper itself is what is judged: c_sourced over a gate.inc that lost one of its steps
+sed '/wineserver -k/d' "$HELPER" > "$W/fx9/h_nokill.inc"
+sed '/rm -rf "$_ws"/d' "$HELPER" > "$W/fx9/h_norm.inc"
+sed "/_ws=/s/stat -c '%D' \"\$1\"/stat -c '%D' \"\$PWD\"/" "$HELPER" > "$W/fx9/h_stat.inc"
 st9=0; nbad9=0
+for hr in "h_nokill|no EXIT trap stops this prefix" "h_norm|no EXIT trap removes its server dir" "h_stat|NOT derived from the prefix"; do
+    f=${hr%%|*}; why=${hr#*|}; nbad9=$((nbad9 + 1))
+    cmp -s "$HELPER" "$W/fx9/$f.inc" && { echo "FAIL: axis 9 self-test: the '$f' edit of gate.inc changed nothing"; st9=1; }
+    _wine_shared "$W/fx9/c_sourced.sh" "$W/fx9/$f.inc" | grep -qF -- "$why" || { echo "FAIL: axis 9 self-test: a gate.inc without its step ('$f') was not flagged for '$why': $(_wine_shared "$W/fx9/c_sourced.sh" "$W/fx9/$f.inc" | head -2)"; st9=1; }
+done
 # <fixture> <the reason it must be flagged FOR> — a shape flagged only for some OTHER rule would
 # let the rule it exists for be switched off unnoticed
 for fr in "bare|no private WINEPREFIX" "winepath_first|no private WINEPREFIX" "fn_arg|no private WINEPREFIX" \
@@ -1522,7 +1609,9 @@ for fr in "bare|no private WINEPREFIX" "winepath_first|no private WINEPREFIX" "f
           "no_teardown|no EXIT trap stops this prefix" "kill_no_rmdir|no EXIT trap removes its server dir" \
           "straight_teardown|no EXIT trap stops this prefix" "retrap_cmd|no EXIT trap stops this prefix" \
           "exe_direct|runs a .exe directly, which binfmt_misc hands to wine, with no private WINEPREFIX" \
-          "exe_no_teardown|no EXIT trap stops this prefix"; do
+          "exe_no_teardown|no EXIT trap stops this prefix" "sourced_not_called|no EXIT trap stops this prefix" \
+          "sourced_no_prefix|no EXIT trap stops this prefix" "sourced_in_a_comment|no EXIT trap stops this prefix" \
+          "sourced_other_dir|is handed \$T, which no WINEPREFIX= here names" "sourced_prefix_rm|removes the wine prefix while"; do
     f=${fr%%|*}; why=${fr#*|}; nbad9=$((nbad9 + 1))
     _wine_shared "$W/fx9/$f.sh" | grep -qF -- "$why" || { echo "FAIL: axis 9 self-test: the '$f' shape was not flagged for '$why': $(_wine_shared "$W/fx9/$f.sh" | head -2)"; st9=1; }
 done
@@ -1533,7 +1622,7 @@ nbad9=$((nbad9 + 1)); h9=$(_wine_shared "$W/fx9/exe_forms.sh" | grep -F 'runs a 
 [ "$h9" = "2 4 5 6 7 8 9 10 11 12 " ] || { echo "FAIL: axis 9 self-test: exe_forms flagged lines '$h9' (want '2 4 5 6 7 8 9 10 11 12 ')"; st9=1; }
 ngood9=0
 for f in c_export c_inline c_wrapper c_scoped c_prose c_probe c_prefix_rm_after_down c_trap_prose \
-         c_exe_export c_exe_inline c_exe_lookalike; do
+         c_exe_export c_exe_inline c_exe_lookalike c_sourced c_sourced_path c_sourced_wrapper; do
     ngood9=$((ngood9 + 1))
     [ -z "$(_wine_shared "$W/fx9/$f.sh")" ] || { echo "FAIL: axis 9 self-test: an isolated spelling ('$f') was flagged: $(_wine_shared "$W/fx9/$f.sh")"; st9=1; }
 done
@@ -1553,6 +1642,30 @@ elif [ "$bad9" != 0 ]; then
     FAIL=1
 elif [ "$st9" = 0 ]; then
     echo "  ok: axis 9: all $nwine9 gates that run wine give it a private WINEPREFIX, HOME and XDG_CACHE_HOME under their own mktemp dir, kill no unscoped wineserver, and stop their server and remove its server dir on EXIT, never deleting the prefix under a live server ($n9 scripts scanned; self-tested on $nbad9 shapes + $ngood9 clean spellings)"
+fi
+
+# ── axis 10: STATIC — the wine teardown is written once ──────────────────────────────────────
+# 6.7.22. `_wine_down` was text of its own in every wine gate: 138 copies in five spellings, and a fix to
+# it (6.6.17's server dir, its review's wrong `stat` operand) had to reach each. tests/gates/gate.inc holds
+# it now; a gate sources that. WINE_COPIES_CEIL is a ratchet on the copies still to convert: it only goes
+# down, to 0 (test-suite pass D's bucket batches), and a NEW gate with a copy of its own is RED.
+WINE_COPIES_CEIL=138
+_wine_copies() { grep -lE '^[[:space:]]*(function[[:space:]]+)?_wine_down[[:space:]]*\(\)' "$@" 2>/dev/null; }
+st10=0; ncop=0
+[ -n "$(_wine_copies "$W/fx9/c_export.sh")" ] || { echo "FAIL: axis 10 self-test: a gate defining _wine_down was not counted"; st10=1; }
+[ -z "$(_wine_copies "$W/fx9/c_sourced.sh")" ] || { echo "FAIL: axis 10 self-test: a gate sourcing gate.inc was counted as a copy"; st10=1; }
+[ -n "$(_wine_copies tests/gates/gate.inc)" ] || { echo "FAIL: axis 10: tests/gates/gate.inc does not define _wine_down"; st10=1; }
+for g in $(find tests/gates -name '*.sh' | LC_ALL=C sort); do
+    [ "$g" = "$SELF" ] && continue
+    [ -n "$(_wine_copies "$g")" ] && { ncop=$((ncop + 1)); echo "$g" >> "$W/copies"; }
+done
+if [ "$st10" != 0 ]; then
+    FAIL=1
+elif [ "$ncop" -gt "$WINE_COPIES_CEIL" ]; then
+    echo "FAIL: axis 10: $ncop gates define their own _wine_down (ceiling $WINE_COPIES_CEIL) — a new wine gate sources tests/gates/gate.inc and calls \`_wine_down \"\$WP\"\` from its EXIT trap"; FAIL=1
+else
+    [ "$ncop" -lt "$WINE_COPIES_CEIL" ] && echo "  note: $ncop < ceiling $WINE_COPIES_CEIL — lower WINE_COPIES_CEIL in this gate to $ncop"
+    echo "  ok: axis 10: $ncop gates still carry a _wine_down of their own (ceiling $WINE_COPIES_CEIL); the rest source tests/gates/gate.inc"
 fi
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: gates_never_write_tree"; exit 1; fi

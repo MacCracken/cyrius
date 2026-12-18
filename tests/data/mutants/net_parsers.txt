@@ -1,0 +1,22 @@
+# net_parsers.txt — THE NETWORK PARSERS' BOUNDS, AS DECLARED MUTANTS (6.7.22, test-suite pass C's
+# driver): one mutant per bounds check a cyrius network parser makes on the peer's bytes. The syntax
+# and what the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# Each takes a parser's own check away (or loosens it by one word) in the TREE. Their killer feeds the
+# message that check stopped to the tree's parser, whose answer must stay the graceful one: with the
+# check gone the read stops at the slice (exit 134), so the row `control — the real parser …` goes red.
+# The gate applies the same nine edits itself, in copies of lib/, for the other half: that the slice is
+# what stops them.
+# ⚠ An anchor names the module's text as it stands at 6.7.22. A change to the fn that moves the text
+# re-derives the anchor in the same change — the driver reads a stale anchor as RED.
+
+N1 lib/async.cyr _async_dns_parse_a "if (off + 10 > blen) { return 0 - 1; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M dns answer: control"
+N2 lib/async.cyr _async_dns_skip_name "if (p < 0 || p >= blen) { return 0 - 1; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M dns name: control"
+N3 lib/net.cyr _net_dns_answer "if (off + 10 > n) { return 0 - 1; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M net dns answer: control"
+N4 lib/net.cyr _net_dns_skip "while (off < n) {" => "while (off < n + 64) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M net dns name: control"
+N5 lib/http.cyr _http_parse_into "while (pi < len - 3) {" => "while (pi < len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http blank-line scan: control"
+N6 lib/http.cyr _http_parse_into "if (len < 12) { return result; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M http status line: control"
+N7 lib/ws.cyr ws_recv_frame "while (i < plen) {" => "while (i <= plen) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws client unmask: control"
+N8 lib/ws_server.cyr _wss_recv_payload "while (pi < len) {" => "while (pi <= len) {" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws server unmask: control"
+N9 lib/ws_server.cyr ws_server_handshake_a "if (klen != 24) { return 0; }" => "" -> tests/gates/memory/net_parsers_read_through_slices.sh "M ws handshake key: control"

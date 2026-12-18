@@ -7,6 +7,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 fn work_alloc_8() { alloc(8); return 0; }
 fn work_alloc_64() { alloc(64); return 0; }
@@ -18,27 +19,32 @@ fn work_alloc_burst() {
     return 0;
 }
 
+# Time one row and check its answer: n calls handed out at least n * `bytes` (a refused alloc() is 0
+# and moves nothing; the row would time the refusal), and the next block is there to write.
+fn _row(all, name, fp, n, bytes): i64 {
+    var used = alloc_used();
+    bc_time(all, name, fp, n);
+    if (alloc_used() - used < n * bytes) { return bc_fail(name, "the timed calls allocated less than they asked"); }
+    var p = alloc(bytes);
+    var q = alloc(bytes);
+    if (p == 0 || q == 0) { return bc_fail(name, "alloc answered 0"); }
+    store64(p, 1);
+    store64(q, 2);
+    store8(p + bytes - 1, 3);
+    if (load64(q) != 2) { return bc_fail(name, "two live blocks overlap"); }
+    return 0;
+}
+
 var N = 10000;
 
 fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("alloc/8B");
-    bench_run(b1, &work_alloc_8, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("alloc/64B");
-    bench_run(b2, &work_alloc_64, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("alloc/1KB");
-    bench_run(b3, &work_alloc_1024, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("alloc/burst_100x64");
-    bench_run(b4, &work_alloc_burst, 1000);
-    vec_push(all, b4);
+    if (_row(all, "alloc/8B", &work_alloc_8, N, 8) != 0) { return 1; }
+    if (_row(all, "alloc/64B", &work_alloc_64, N, 64) != 0) { return 1; }
+    if (_row(all, "alloc/1KB", &work_alloc_1024, N, 1024) != 0) { return 1; }
+    if (_row(all, "alloc/burst_100x64", &work_alloc_burst, 1000, 6400) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

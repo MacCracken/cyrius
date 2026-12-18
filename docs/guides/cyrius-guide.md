@@ -3836,6 +3836,10 @@ on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (its k
 `AO_APPEND` yet). cx takes no `#naked`, so such a fn is an ordinary counted one there.
 `cyrius coverage --exec` runs host binaries only, so it never runs cx bytecode.
 
+**The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler.
+In the cyrius checkout, `cyrius run programs/dev/cccov.cyr --jobs 4` (6.7.22) builds the compiler in this
+mode, has it compile the `.tcyr` corpus and itself, and lists the `src/` fns no compile entered.
+
 **Reserved names.** The dump is four fns the compiler appends to the program —
 `__cyrius_cov_cp`, `__cyrius_cov_num`, `__cyrius_cov_w` and `__cyrius_cov_dump`; the `__cyrius_`
 prefix is the compiler's, as for the bounds checker. Under the mode a program's own fn whose name
@@ -6813,6 +6817,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > "no public functions found … not a pass" error. Pinned by
 > `tests/gates/toolchain/coverage_corpus_and_failopen.sh` axis 20.
 >
+> ⚠ **A fn below `mod net;` is `net_<fn>` to `coverage` and `cyrius header`** (6.7.22), the name the
+> compiler registers, wherever on its line the `mod` stands. `coverage` counts `fn dial` there when a test writes `net_dial(..)`, or `dial`
+> after `use net.dial;`, and lists a miss as `net_dial`; `cyrius header` declares `net_dial`. Through
+> 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
+> did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
+> `header_spellings_and_size.sh` H14.
+>
 > ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with
 > self-checking programs (`programs/*_test.cyr`, no `tests/`) read ~0 %: the corpus was
 > `tests/**/*.tcyr` only. `[coverage] programs = ["programs/*_test.cyr"]` in cyrius.cyml, or
@@ -6835,14 +6846,23 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > records entering it. The report
 > keeps every reference figure as text mode prints it and adds `E/T executed` per file and
 > `Functions executed: E/T (p%)`; `--min` gates the executed percentage, and `-v` (or a failed
-> `--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented). The count is
-> by NAME, as the reference count is: a record's path, the entry file's own fns (`<source>`) and
-> a generic instance's `$` suffix never mark a different fn executed. A run that fails — a
+> `--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented). A fn counts for
+> the DECLARATION that ran, its file and line (6.7.22), however the include spells the path, a symlink to
+> it too (not on Windows: there a symlinked source counts under the path the include opened), and a fn
+> entered in the project's own `dist/` bundle counts for the module that declares it, by the module's
+> path in the `modules` list the bundle is made from (a bundle older than its list counts for nothing,
+> and a warning names it). So a platform's
+> file, or the `#ifdef` arm, this host did not compile stays unexecuted: when another declaration of
+> its name ran, `-v` marks it `(a twin: another declaration of this name ran)` and the report adds
+> `Platform twins not run on this host (x86_64 Linux): N`. ⚠ Through 6.7.21 the count was by NAME, as
+> the reference count still is, and one run marked every fn of that name executed, in every file: a
+> `--min` floor set on such a figure can need lowering, with no coverage lost. The entry file's own
+> fns (`<source>`) never count. A run that fails — a
 > nonzero exit, a signal, a timeout, or an exit 0 that left no coverage record (an `asm` exit,
 > a runtime-variable exit number, an exec) — is named (`FAIL: <path> (exit N)`); every entry
 > still runs, the report is still printed, and the run exits 1. A dump path over 255 bytes (a
 > very long `TMPDIR`) is refused by name before anything is built. Pinned by
-> `tests/gates/toolchain/coverage_exec_cli.sh`.
+> `tests/gates/toolchain/coverage_exec_cli.sh` and `coverage_exec_by_declaration.sh`.
 >
 > ⚠ **`distlib` regenerates and `--check`s sidecars on an x86-64 Linux host only** (v6.6.11).
 > The `.deps` sidecar is compile-verified against EVERY target — x86-64 Linux, Windows, macOS

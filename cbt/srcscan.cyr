@@ -275,14 +275,124 @@ fn _src_public_fn_at(buf, ls, le, fpriv): i64 {
     return ns;
 }
 
+# ⛔ 6.7.22 — A FN BELOW `mod NAME;` IS `NAME_fn` TO EVERYONE BUT ITS OWN LINE: the compiler registers
+# that name (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a caller, a C host and a coverage
+# record use it. `cyrius coverage` asked for the bare name and read every such file as 0 % referenced
+# and 0 % executed; `cyrius header` wrote prototypes for symbols that do not exist. A walker of a file
+# reads its `mod`s once (`_src_mods`), starts each depth-0 line past the ones that open it
+# (`_src_past_mods`) and names a fn by `_src_symbol`. CHANGELOG [6.7.22]
+var _src_mod_v = 0;     # the `mod`s of the file last read, in order: vec of { start, end, name, length }
+
+# Read every `mod NAME;` of the _src_blank_noncode'd buffer buf[0, len) into `_src_mod_v`. The compiler
+# takes one wherever an item may start, not only where a line does: after `var x = 1;`, after the `}`
+# that closes a fn or an enum, after another `mod`, its name or its `;` on a later line. `mod` is a
+# reserved word, so the word itself, outside every brace, is the item. The `;` is optional. The brace
+# depth is the walkers' own: `_src_brace_delta` per line, clamped at 0 where a line ends.
+fn _src_mods(buf, len): i64 {
+    _src_mod_v = vec_new();
+    var d = 0;
+    var p = 0;
+    while (p < len) {
+        var c = load8(buf + p);
+        if (c == 10 && d < 0) { d = 0; }
+        if (c == 123) { d = d + 1; }
+        elif (c == 125) { d = d - 1; }
+        if (_src_ident_char(c) == 0) { p = p + 1; continue; }
+        var e = _src_ident_end(buf, p, len);
+        if (d <= 0 && e - p == 3 && memeq(buf + p, "mod", 3) == 1) { e = _src_mod_push(buf, len, p, e); }
+        while (p < e) {                       # an item over two lines passes a line end
+            if (load8(buf + p) == 10 && d < 0) { d = 0; }
+            p = p + 1;
+        }
+    }
+    return 0;
+}
+
+# The `mod` at buf[p, e): pushed with its name. The offset past the item.
+fn _src_mod_push(buf, len, p, e): i64 {
+    var s = _src_skip_ws_nl(buf, e, len);
+    var n = _src_ident_end(buf, s, len) - s;
+    if (n == 0) { return e; }
+    e = s + n;
+    var q = _src_skip_ws_nl(buf, e, len);
+    if (q < len && load8(buf + q) == 59) { e = q + 1; }
+    var m = alloc(32);
+    store64(m, p);
+    store64(m + 8, e);
+    store64(m + 16, s);
+    store64(m + 24, n);
+    vec_push(_src_mod_v, m);
+    return e;
+}
+
+# First offset in [p, lim) that is not a blank or a line end.
+fn _src_skip_ws_nl(buf, p, lim): i64 {
+    while (p < lim) {
+        var c = load8(buf + p);
+        if (c != 32 && c != 9 && c != 10 && c != 13) { break; }
+        p = p + 1;
+    }
+    return p;
+}
+
+# Where the declaration on the line buf[ls, le) starts: past the `mod`s the line opens with (the end of
+# one begun above it, then each after `private;` / `pub` / `public`), else ls.
+fn _src_past_mods(buf, ls, le): i64 {
+    var i = 0;
+    while (i < vec_len(_src_mod_v)) {
+        var m = vec_get(_src_mod_v, i);
+        i = i + 1;
+        if (load64(m + 8) <= ls) { continue; }
+        if (load64(m) >= ls && _src_vis_end(buf, ls, le) != load64(m)) { break; }
+        ls = load64(m + 8);
+        if (ls >= le) { return le; }
+    }
+    return ls;
+}
+
+# The offset past the `private;` and the `pub` / `public` that open buf[p, le).
+fn _src_vis_end(buf, p, le): i64 {
+    p = _src_skip_ws(buf, p, le);
+    if (_src_word_at(buf, p, le, "private", 7) == 1) {
+        var q = _src_skip_ws(buf, p + 7, le);
+        if (q < le && load8(buf + q) == 59) { p = _src_skip_ws(buf, q + 1, le); }
+    }
+    if (_src_word_at(buf, p, le, "pub", 3) == 1) { return _src_skip_ws(buf, p + 3, le); }
+    if (_src_word_at(buf, p, le, "public", 6) == 1) { return _src_skip_ws(buf, p + 6, le); }
+    return p;
+}
+
+# The `mod` in force at offset `p` (an entry of `_src_mod_v`), or 0.
+fn _src_mod_in_force(p): i64 {
+    var i = vec_len(_src_mod_v);
+    while (i > 0) {
+        i = i - 1;
+        if (load64(vec_get(_src_mod_v, i)) < p) { return vec_get(_src_mod_v, i); }
+    }
+    return 0;
+}
+
+# The name the compiler registers for the fn buf[ns, ns+len) under the `mod` in force: a fresh Str.
+fn _src_symbol(buf, ns, len): i64 {
+    var m = _src_mod_in_force(ns);
+    if (m == 0) { return str_from_buf(buf + ns, len); }
+    var sb = str_builder_new();
+    str_builder_add(sb, str_new(buf + load64(m + 16), load64(m + 24)));
+    str_builder_add_cstr(sb, "_");
+    str_builder_add(sb, str_new(buf + ns, len));
+    return str_builder_build(sb);
+}
+
 # 1 when the identifier buf[ns, ns+len) is a program's ENTRY POINT, `main` — invoked by its
 # own file's top-level `syscall(60, main())` (or the epilogue's auto-call), never named by an
 # API caller or a test. `cyrius header` skips it (its prototype collides with the C host's
 # `int main`, 6.6.8) and `cyrius coverage` skips it (a test can never reference it, so it
-# capped every project with an entry point below 100 % — 6.6.11). One rule, both tools.
+# capped every project with an entry point below 100 % — 6.6.11). One rule, both tools. A `main`
+# below a `mod` is `NAME_main`, an ordinary fn (6.7.22).
 fn _src_is_entry_fn(buf, ns, len): i64 {
-    if (len != 4) { return 0; }
-    return memeq(buf + ns, "main", 4);
+    if (len != 4 || memeq(buf + ns, "main", 4) == 0) { return 0; }
+    if (_src_mod_in_force(ns) != 0) { return 0; }
+    return 1;
 }
 
 # End of the identifier starting at p (first non-identifier byte, or lim).

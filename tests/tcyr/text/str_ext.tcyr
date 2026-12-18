@@ -4,6 +4,7 @@ include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/vec.cyr"
 include "lib/str.cyr"
+include "lib/freelist.cyr"
 include "lib/assert.cyr"
 
 alloc_init();
@@ -102,6 +103,36 @@ vec_push(jv, str_from("y"));
 vec_push(jv, str_from("z"));
 var joined = str_join(jv, str_from(","));
 assert_eq(str_eq(joined, str_from("x,y,z")), 1, "join");
+
+# 6.7.22 — two empty Strs: an empty Str (their zero-byte buffer read as a refused allocation, so the
+# answer was 0 and the next str_len faulted). The pointers are judged before anything reads through them.
+test_group("str_cat of empties");
+var ce = str_cat(str_from(""), str_from(""));
+assert(ce != 0, "str_cat(\"\", \"\") is a Str, not 0");
+var ca = str_cat_a(default_alloc(), str_from(""), str_from(""));
+assert(ca != 0, "str_cat_a(a, \"\", \"\") is a Str, not 0");
+if (ce != 0) { assert_eq(str_len(ce), 0, "str_cat(\"\", \"\"): length 0"); }
+if (ce != 0) { assert_eq(str_eq(str_cat(ce, str_from("ab")), str_from("ab")), 1, "\"\" + \"ab\" is \"ab\""); }
+if (ce != 0) { assert_eq(str_eq(str_cat(str_from("ab"), ce), str_from("ab")), 1, "\"ab\" + \"\" is \"ab\""); }
+
+# ... whose data is a block of the caller's Allocator, as every other result's is: it was the literal "",
+# one address for every call, and freeing it wrote through the literal. (cx: fl_alloc answers 0.)
+#ifndef CYRIUS_TARGET_CX
+fl_init();
+var fa = fl_allocator();
+var e1 = str_cat_a(fa, str_from(""), str_from(""));
+var e2 = str_cat_a(fa, str_from(""), str_from(""));
+var own = 0;
+if (e1 != 0 && e2 != 0) { if (str_data(e1) != str_data(e2)) { own = 1; } }
+assert_eq(own, 1, "str_cat_a(a, \"\", \"\"): each call's data is a block of its own");
+if (own == 1) {
+    var ed = str_data(e1);
+    assert_eq(load8(ed), 0, "that data is NUL-terminated");
+    free_via(fa, ed);
+    assert_eq(fl_alloc(1), ed, "freeing it gives the block back: the next fl_alloc answers it");
+    assert_eq(str_len(e2), 0, "the other result is untouched");
+}
+#endif
 
 test_group("str_clone");
 var orig = str_from("clone me");

@@ -24,6 +24,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
 
 # --- 1. Simple accumulator sum ---
 fn sum_plain(n) {
@@ -102,41 +103,25 @@ fn nested_regalloc(n) {
 }
 
 var N = 1000;
+var _FNV_1000 = 0x988CC5AFD8CB65DD;     # the fold of 0..999, computed outside cyrius
 
-fn work_sum_plain()        { sum_plain(N);        return 0; }
-fn work_sum_regalloc()     { sum_regalloc(N);     return 0; }
-fn work_fnv_plain()        { fnv_plain(N);        return 0; }
-fn work_fnv_regalloc()     { fnv_regalloc(N);     return 0; }
-fn work_nested_plain()     { nested_plain(N);     return 0; }
-fn work_nested_regalloc()  { nested_regalloc(N);  return 0; }
+fn work_sum_plain()        { return sum_plain(N); }
+fn work_sum_regalloc()     { return sum_regalloc(N); }
+fn work_fnv_plain()        { return fnv_plain(N); }
+fn work_fnv_regalloc()     { return fnv_regalloc(N); }
+fn work_nested_plain()     { return nested_plain(N); }
+fn work_nested_regalloc()  { return nested_regalloc(N); }
 
 fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("regalloc/sum_plain");
-    bench_run(b1, &work_sum_plain, 10000);
-    vec_push(all, b1);
-
-    var b2 = bench_new("regalloc/sum_regalloc");
-    bench_run(b2, &work_sum_regalloc, 10000);
-    vec_push(all, b2);
-
-    var b3 = bench_new("regalloc/fnv_plain");
-    bench_run(b3, &work_fnv_plain, 10000);
-    vec_push(all, b3);
-
-    var b4 = bench_new("regalloc/fnv_regalloc");
-    bench_run(b4, &work_fnv_regalloc, 10000);
-    vec_push(all, b4);
-
-    var b5 = bench_new("regalloc/nested_plain");
-    bench_run(b5, &work_nested_plain, 10000);
-    vec_push(all, b5);
-
-    var b6 = bench_new("regalloc/nested_regalloc");
-    bench_run(b6, &work_nested_regalloc, 10000);
-    vec_push(all, b6);
+    if (bc_row(all, "regalloc/sum_plain", &work_sum_plain, 10000, 499500) != 0) { return 1; }
+    if (bc_row(all, "regalloc/sum_regalloc", &work_sum_regalloc, 10000, 499500) != 0) { return 1; }
+    if (bc_row(all, "regalloc/fnv_plain", &work_fnv_plain, 10000, _FNV_1000) != 0) { return 1; }
+    if (bc_row(all, "regalloc/fnv_regalloc", &work_fnv_regalloc, 10000, _FNV_1000) != 0) { return 1; }
+    if (bc_row(all, "regalloc/nested_plain", &work_nested_plain, 10000, 6000) != 0) { return 1; }
+    if (bc_row(all, "regalloc/nested_regalloc", &work_nested_regalloc, 10000, 6000) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

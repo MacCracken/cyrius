@@ -1,41 +1,151 @@
-# str_coerce.fcyr — fuzz harness for Str/cstr auto-coercion (v3.6.0)
-# Exercises the auto-coercion path with various string patterns to catch
-# corruption, off-by-one, or null-termination issues.
+# Fuzz: a string LITERAL passed to a `: Str` parameter (v3.6.0's auto-coercion: the call wraps it in a
+# Str) — two random literals of a palette of nine, or a literal and a Str built at run time from random
+# bytes, through str_eq, str_contains, str_starts_with, str_ends_with, str_cat and str_index_of. Each
+# answer is checked against byte loops over the bytes themselves, and the literal's Str must have the
+# literal's length and bytes whichever argument it is. A mismatch exits 1 in the case, and
+# fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k> reruns it alone). Seeded since 6.7.22:
+# until then one fixed list of calls, 1,000 times over; its first random pair of empties found str_cat
+# answering 0. CHANGELOG [6.7.22]
 
-include "lib/string.cyr"
+include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
 include "lib/str.cyr"
+include "fuzz/fz_driver.cyr"
 
-# Functions with : Str annotations (triggers auto-coercion)
-fn check_eq(a: Str, b: Str) { return str_eq(a, b); }
-fn check_contains(s: Str, needle: Str) { return str_contains(s, needle); }
-fn check_starts(s: Str, pfx: Str) { return str_starts_with(s, pfx); }
-fn check_cat(a: Str, b: Str) { return str_cat(a, b); }
+var _FC_N = 9;
+var _fc_p: i64[9];      # the palette's bytes and lengths, told apart from the coerced Strs
+var _fc_l: i64[9];
+var _fc_buf = 0;
 
-fn main() {
-    alloc_init();
-    var ok = 1;
-    var iter = 0;
-    while (iter < 1000) {
-        # Basic equality with auto-coerced literals
-        if (check_eq("hello", "hello") != 1) { ok = 0; }
-        if (check_eq("hello", "world") != 0) { ok = 0; }
-        # Contains
-        if (check_contains(str_from("abcdef"), "cde") != 1) { ok = 0; }
-        if (check_contains(str_from("abcdef"), "xyz") != 0) { ok = 0; }
-        # Starts with
-        if (check_starts(str_from("hello world"), "hello") != 1) { ok = 0; }
-        if (check_starts(str_from("hello world"), "world") != 0) { ok = 0; }
-        # Cat
-        var r = check_cat("abc", "def");
-        if (str_len(r) != 6) { ok = 0; }
-        # Empty strings
-        if (check_eq("", "") != 1) { ok = 0; }
-        if (check_contains(str_from("abc"), "") != 1) { ok = 0; }
-        iter = iter + 1;
-    }
-    if (ok == 1) { return 0; }
+fn _fc_fail(what) {
+    print("str coerce fuzz: ", 17);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+fn _fc_same(p, q, n) {
+    var i = 0;
+    while (i < n) { if (load8(p + i) != load8(q + i)) { return 0; } i = i + 1; }
     return 1;
 }
-var r = main();
-syscall(60, r);
+
+# Every operation on (a, b), whose bytes are (ap, an) and (bp, bn). The calls below pass literals.
+fn _fc_ops(a: Str, b: Str, ap, an, bp, bn) {
+    if (str_len(a) != an) { _fc_fail("the first argument's Str has another length"); }
+    if (_fc_same(str_data(a), ap, an) == 0) { _fc_fail("the first argument's Str is not its bytes"); }
+    if (str_len(b) != bn) { _fc_fail("the second argument's Str has another length"); }
+    if (_fc_same(str_data(b), bp, bn) == 0) { _fc_fail("the second argument's Str is not its bytes"); }
+    var eq = 0;
+    if (an == bn) { eq = _fc_same(ap, bp, an); }
+    if (str_eq(a, b) != eq) { _fc_fail("str_eq is wrong"); }
+    var pre = 0;
+    var suf = 0;
+    var has = 0;
+    if (bn <= an) {
+        pre = _fc_same(ap, bp, bn);
+        suf = _fc_same(ap + an - bn, bp, bn);
+        var i = 0;
+        while (i + bn <= an) { if (_fc_same(ap + i, bp, bn) == 1) { has = 1; } i = i + 1; }
+    }
+    if (str_starts_with(a, b) != pre) { _fc_fail("str_starts_with is wrong"); }
+    if (str_ends_with(a, b) != suf) { _fc_fail("str_ends_with is wrong"); }
+    if (str_contains(a, b) != has) { _fc_fail("str_contains is wrong"); }
+    var c = str_cat(a, b);
+    if (str_len(c) != an + bn) { _fc_fail("str_cat's length is wrong"); }
+    if (_fc_same(str_data(c), ap, an) == 0) { _fc_fail("str_cat lost the first argument's bytes"); }
+    if (_fc_same(str_data(c) + an, bp, bn) == 0) { _fc_fail("str_cat lost the second argument's bytes"); }
+    var ch = 97 + fz_below(4);
+    var at = 0 - 1;
+    var j = an - 1;
+    while (j >= 0) { if (load8(ap + j) == ch) { at = j; } j = j - 1; }
+    if (str_index_of(a, ch) != at) { _fc_fail("str_index_of is wrong"); }
+    fz_mix(eq + pre * 2 + suf * 4 + has * 8);
+    fz_mix(at);
+    return 0;
+}
+
+# Palette entry i, as a literal, in the first argument (b a Str) ...
+fn _fc_first(i, b, bp, bn) {
+    var p = _fc_p[i];
+    var l = _fc_l[i];
+    if (i == 0) { return _fc_ops("", b, p, l, bp, bn); }
+    if (i == 1) { return _fc_ops("a", b, p, l, bp, bn); }
+    if (i == 2) { return _fc_ops("ab", b, p, l, bp, bn); }
+    if (i == 3) { return _fc_ops("abab", b, p, l, bp, bn); }
+    if (i == 4) { return _fc_ops("b", b, p, l, bp, bn); }
+    if (i == 5) { return _fc_ops("abcabcabcabcabcab", b, p, l, bp, bn); }
+    if (i == 6) { return _fc_ops("cab", b, p, l, bp, bn); }
+    if (i == 7) { return _fc_ops("a\tb\"c\\", b, p, l, bp, bn); }
+    return _fc_ops("é→ab", b, p, l, bp, bn);
+}
+
+# ... in the second (a a Str) ...
+fn _fc_second(i, a, ap, an) {
+    var p = _fc_p[i];
+    var l = _fc_l[i];
+    if (i == 0) { return _fc_ops(a, "", ap, an, p, l); }
+    if (i == 1) { return _fc_ops(a, "a", ap, an, p, l); }
+    if (i == 2) { return _fc_ops(a, "ab", ap, an, p, l); }
+    if (i == 3) { return _fc_ops(a, "abab", ap, an, p, l); }
+    if (i == 4) { return _fc_ops(a, "b", ap, an, p, l); }
+    if (i == 5) { return _fc_ops(a, "abcabcabcabcabcab", ap, an, p, l); }
+    if (i == 6) { return _fc_ops(a, "cab", ap, an, p, l); }
+    if (i == 7) { return _fc_ops(a, "a\tb\"c\\", ap, an, p, l); }
+    return _fc_ops(a, "é→ab", ap, an, p, l);
+}
+
+# ... and in both, in one call.
+fn _fc_both(i) {
+    if (i == 0) { return _fc_ops("ab", "abab", _fc_p[2], _fc_l[2], _fc_p[3], _fc_l[3]); }
+    if (i == 1) { return _fc_ops("abab", "ab", _fc_p[3], _fc_l[3], _fc_p[2], _fc_l[2]); }
+    if (i == 2) { return _fc_ops("", "", _fc_p[0], _fc_l[0], _fc_p[0], _fc_l[0]); }
+    return _fc_ops("abcabcabcabcabcab", "cab", _fc_p[5], _fc_l[5], _fc_p[6], _fc_l[6]);
+}
+
+fn _fc_case(k) {
+    var a = fz_arena();
+    var r = 0;
+    while (r < 8) {
+        # a Str of random bytes over the palette's own alphabet, at its exact size
+        var n = fz_below(24);
+        var i = 0;
+        while (i < n) { store8(_fc_buf + i, 97 + fz_below(3)); i = i + 1; }
+        var p = fz_exact(a, _fc_buf, n);
+        if (p == 0) { _fc_fail("the case's bytes were refused"); }
+        var s = str_new_a(a, p, n);
+        _fc_first(fz_below(_FC_N), s, p, n);
+        _fc_second(fz_below(_FC_N), s, p, n);
+        _fc_both(fz_below(4));
+        r = r + 1;
+    }
+    return 0;
+}
+
+fn _fc_entry(i, p) {
+    _fc_p[i] = p;
+    var n = 0;
+    while (load8(p + n) != 0) { n = n + 1; }
+    _fc_l[i] = n;
+    return 0;
+}
+
+alloc_init();
+_fc_buf = alloc(64);
+_fc_entry(0, "");
+_fc_entry(1, "a");
+_fc_entry(2, "ab");
+_fc_entry(3, "abab");
+_fc_entry(4, "b");
+_fc_entry(5, "abcabcabcabcabcab");
+_fc_entry(6, "cab");
+_fc_entry(7, "a\tb\"c\\");
+_fc_entry(8, "é→ab");
+var _ec = fz_run("str coerce fuzz", 3000, &_fc_case);
+sys_exit(_ec);

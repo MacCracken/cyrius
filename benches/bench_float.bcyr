@@ -7,6 +7,7 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
 include "lib/math.cyr"
+include "benches/bench_check.cyr"
 
 var _fa = 0;
 var _fb = 0;
@@ -58,6 +59,21 @@ fn _fm_init(): i64 {
 
 var N = 10000;
 
+# The wrapping sum of the 1,024 answers of one lap (any starting pair gives the same sum). Both wanted
+# sums come from Python's math.fmod over the same pairs (exact, as f64_fmod is), rem_euclid's adding |y|
+# to a negative one.
+fn _walk_sum(fp): i64 {
+    var sum = 0;
+    var i = 0;
+    while (i < 1024) { sum = sum + fncall0(fp); i = i + 1; }
+    return sum;
+}
+fn _walk_row(all, name, fp, want): i64 {
+    if (_walk_sum(fp) != want) { return bc_fail(name, "wrong result"); }
+    bc_time(all, name, fp, N);
+    return 0;
+}
+
 fn main() {
     alloc_init();
     _fa = f64_from(3);
@@ -65,54 +81,19 @@ fn main() {
 
     var all = vec_new();
 
-    var b1 = bench_new("float/f64_add");
-    bench_run(b1, &work_f64_add, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("float/f64_mul");
-    bench_run(b2, &work_f64_mul, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("float/f64_div");
-    bench_run(b3, &work_f64_div, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("float/f64_from");
-    bench_run(b4, &work_f64_from, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("float/f64_to");
-    bench_run(b5, &work_f64_to, N);
-    vec_push(all, b5);
-
-    var b6 = bench_new("float/f64_eq");
-    bench_run(b6, &work_f64_eq, N);
-    vec_push(all, b6);
-
-    var b7 = bench_new("float/f64_lt");
-    bench_run(b7, &work_f64_lt, N);
-    vec_push(all, b7);
-
+    if (bc_row(all, "float/f64_add", &work_f64_add, N, 10.0) != 0) { return 1; }
+    if (bc_row(all, "float/f64_mul", &work_f64_mul, N, 21.0) != 0) { return 1; }
+    if (bc_row(all, "float/f64_div", &work_f64_div, N, 0x3FDB6DB6DB6DB6DB) != 0) { return 1; }
+    if (bc_row(all, "float/f64_from", &work_f64_from, N, 42.0) != 0) { return 1; }
+    if (bc_row(all, "float/f64_to", &work_f64_to, N, 3) != 0) { return 1; }
+    if (bc_row(all, "float/f64_eq", &work_f64_eq, N, 0) != 0) { return 1; }
+    if (bc_row(all, "float/f64_lt", &work_f64_lt, N, 1) != 0) { return 1; }
     _fm_init();
-    var b8 = bench_new("float/f64_fmod_gap0");
-    bench_run(b8, &work_f64_fmod_gap0, N);
-    vec_push(all, b8);
-
-    var b9 = bench_new("float/f64_fmod_gap15");
-    bench_run(b9, &work_f64_fmod_gap15, N);
-    vec_push(all, b9);
-
-    var b10 = bench_new("float/f64_fmod_gap2097");
-    bench_run(b10, &work_f64_fmod_gap2097, N);
-    vec_push(all, b10);
-
-    var b11 = bench_new("float/f64_fmod_mixed");
-    bench_run(b11, &work_f64_fmod_mixed, N);
-    vec_push(all, b11);
-
-    var b12 = bench_new("float/f64_rem_euclid_mixed");
-    bench_run(b12, &work_f64_rem_euclid_mixed, N);
-    vec_push(all, b12);
+    if (bc_row(all, "float/f64_fmod_gap0", &work_f64_fmod_gap0, N, 1.5) != 0) { return 1; }
+    if (bc_row(all, "float/f64_fmod_gap15", &work_f64_fmod_gap15, N, 0x40305EB851EB8000) != 0) { return 1; }
+    if (bc_row(all, "float/f64_fmod_gap2097", &work_f64_fmod_gap2097, N, 0) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_fmod_mixed", &work_f64_fmod_mixed, 0x8F42710624DD2632) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_rem_euclid_mixed", &work_f64_rem_euclid_mixed, 0x8DCECDF3B645B410) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

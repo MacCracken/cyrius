@@ -1,5 +1,6 @@
-# lib_sample.txt — the test-suite pass's 13 SAMPLE LIB MUTANTS (6.7.21, phase C): the declared list
-# 6.7.22's mutation driver runs. Acceptance: 13 / 13 killed, each by the row named here.
+# lib_sample.txt — the test-suite pass's SAMPLE LIB MUTANTS (13 of them 6.7.21's, phase C): a declared list
+# programs/dev/mutate.cyr runs (tests/gates/toolchain/lib_mutants_killed.sh, 6.7.22). Acceptance: every
+# one killed, each by the row named here.
 #
 # One mutant per line (a line starting with `#`, or blank, is a comment):
 #
@@ -10,7 +11,8 @@
 #   <old>   text that occurs EXACTLY ONCE in that body (the reachability premise: an anchor that
 #           occurs 0 or 2+ times is RED, never skipped), replaced by <new>. Inside the quotes `\n` is
 #           a newline, `\"` a quote, `\\` a backslash.
-#   <test>  the .tcyr (under tests/tcyr/) that kills it.
+#   <test>  the .tcyr (under tests/tcyr/) that kills it; a gate (a .sh path from the root) may stand here
+#           too, its row the text after FAIL on an output line (net_parsers.txt).
 #   <row>   the assertion label that goes red in that test (`  FAIL: <row> (got …)`), its exit non-zero.
 #
 # M1 – M7 SURVIVED the 6.7.20 inventory (the corpus and the related gates passed with each applied);
@@ -18,6 +20,8 @@
 # killed by 6.7.21's new rows, M11 – M12 by rows that were already there, and M13 by the strcore
 # lane's 6.7.21 row (its anchor re-derived at the integration: strcore's `_mem_find` rewrite moved
 # str_contains's text, and the old `while (ci <= slen - nlen)` anchor no longer occurs).
+# M14 - M16 are 6.7.22's: str_cat of two empty Strs answered 0 (fuzz/str_coerce.fcyr's random pairs met
+# it), and an empty result's data was the literal "", no block for the caller to free.
 # Measured (6.7.21, x86_64 Linux): the pristine tests pass; each mutant, applied alone in a scratch
 # copy, turns its row red.
 # ⚠ An anchor names the module's text as it stands at 6.7.21. A change to the fn that moves the text
@@ -36,3 +40,6 @@ M10 lib/overflow.cyr _chk_mul_i64 "if (b == 0 - 1) { _overflow_die(); }" => "if 
 M11 lib/slice.cyr _slice_idx_addr "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_subscript_write.tcyr "s[4] = 1 on a 4-element slice exits 134"
 M12 lib/slice.cyr slice_copy_bytes "if (sn < n)" => "if (sn > n)" -> lang/slice_byte_helpers.tcyr "shorter src caps the byte count"
 M13 lib/str.cyr str_contains ") < 0) { return 0; }" => ") <= 0) { return 0; }" -> crossos/string_scan_words.tcyr "str_contains(s, \"\") -> 1"
+M14 lib/str.cyr str_cat_a "    if (newlen == 0) { return str_clone_a(alloc, x); }\n" => "" -> text/str_ext.tcyr "str_cat(\"\", \"\") is a Str, not 0"
+M15 lib/str.cyr str_cat_a "return str_clone_a(alloc, x);" => "return str_from_a(alloc, \"\");" -> text/str_ext.tcyr "str_cat_a(a, \"\", \"\"): each call's data is a block of its own"
+M16 lib/str.cyr str_builder_build_a "    var out = alloc_via(a, total + 1);" => "    if (total == 0) { return str_from_a(a, \"\"); }\n    var out = alloc_via(a, total + 1);" -> memory/two_block_constructors_refused.tcyr "str_builder_build_a (empty)"

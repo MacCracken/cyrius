@@ -118,8 +118,7 @@ fn name(k): i64 {
 # The blocks each keeps when nothing is refused (= its requests: none is given back on success,
 # except the parts vec's outgrown buffer in k == 10).
 fn kept(k): i64 {
-    if (k <= 7) { return 2; }
-    if (k == 8) { return 1; }
+    if (k <= 8) { return 2; }      # k == 8 was 1 until 6.7.22: its data was the literal ""
     if (k == 9) { return 5; }
     if (k == 10) { return 22; }
     if (k == 11) { return 5; }
@@ -158,6 +157,26 @@ var parts = make(10);
 assert_eq(vec_len(parts), 20, "the 20-part split has its 20 parts");
 assert_eq(str_eq(vec_get(parts, 19), str_from("19")), 1, "the last is \"19\"");
 assert_eq(g_n, 22, "and keeps header + the grown buffer + 20 part headers (the 16-slot buffer freed)");
+
+# 6.7.22 — what a Str constructor answers is the caller's to free, both blocks, an empty one too: the
+# data of str_cat_a("", "") and of an empty builder's Str was the literal "", a block `a` never gave.
+test_group("the caller frees a Str's data and header, and the allocator gave both");
+k = 4;
+while (k < 10) {
+    arm(0);
+    var os = make(k);
+    if (k == 9) { arm(0); os = str_cat_a(A, str_from(""), str_from("")); }
+    var on = name(k);
+    if (k == 9) { on = "str_cat_a of two empties"; }
+    assert_neq(os, 0, on);
+    if (os != 0) {
+        free_via(A, str_data(os));
+        free_via(A, os);
+        assert_eq(g_bad, 0, on);
+        assert_eq(g_n, 0, on);
+    }
+    k = k + 1;
+}
 
 test_group("refusing each request in turn: answers 0, nothing kept (the repro's sweep)");
 var fails = 0;
