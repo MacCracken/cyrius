@@ -309,6 +309,10 @@ _wine_down() {
 trap '_wine_down; rm -rf "$T"' EXIT
 fail=0; rows=0
 bad() { echo "  FAIL: fork_flag_parity $1"; fail=$((fail + 1)); }
+# _ln <grep args>: the first matching line's number, or nothing. No reader below a pipe in this gate
+# stops before its input ends: the writer would die of SIGPIPE, which under pipefail ended the gate with
+# no verdict or read a present line as missing (gates_verdict_under_pipefail.sh). CHANGELOG [6.7.22]
+_ln() { grep -n -m1 "$@" | cut -d: -f1 || true; }
 
 # ── static: every fork's argv walk sets the one strict flag (6.7.19) ───────────────────────
 # main_win.cyr has two walks (/proc, GetCommandLineW), main_cx.cyr three (/proc, the entry stack,
@@ -317,9 +321,10 @@ for f in src/main*.cyr; do
     rows=$((rows + 1))
     want=1
     case $f in */main_win.cyr) want=2 ;; */main_cx.cyr) want=3 ;; esac
-    n=$(sed 's/#.*//' "$f" | grep -cE '_strict_mode = 1;')
+    sed 's/#.*//' "$f" > "$T/st.code"
+    n=$(grep -cE '_strict_mode = 1;' "$T/st.code" || true)
     [ "$n" = "$want" ] || bad "strict: $f sets _strict_mode in $n argv arm(s), want $want"
-    if sed 's/#.*//' "$f" | grep -qE '^var _strict_mode'; then
+    if grep -qE '^var _strict_mode' "$T/st.code"; then
         bad "strict: $f declares its own _strict_mode (the flag is src/common/util.cyr's)"
     fi
 done
@@ -331,7 +336,8 @@ done
 # `_ARGV_FLAG_ONE` on the Darwin scan), and put their initial jump in the compaction registry
 # unconditionally (`_wpjs_add_raw(S, jmp_patch)` — CYRIUS_IR arms after pass 1, so an EJMP0 there
 # went unrepaired). The x86 Mach-O compiler cannot run here: its rows are the ach measurement below.
-if ! sed 's/#.*//' src/common/util.cyr | grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}'; then
+sed 's/#.*//' src/common/util.cyr > "$T/util.code"
+if ! grep -qE 'if \(c == 112\) \{ if \(d == 105\) \{ if \(load8\(p \+ 4\) == 101\) \{ return 32; \}' "$T/util.code"; then
     rows=$((rows + 1)); bad "x86knobs: src/common/util.cyr's _ARGV_FLAG_ONE answers no bit 32 for --pie"
 fi
 for f in src/main.cyr src/main_win.cyr src/main_x86_macho.cyr; do
@@ -398,9 +404,9 @@ done
 # The fork runs only on a Mac: HARDWARE, the formats section's note below.
 rows=$((rows + 1))
 sed 's/#.*//' src/main_x86_macho.cyr > "$T/mf.code"
-lp=$(grep -n '^PREPROCESS(S);' "$T/mf.code" | head -1 | cut -d: -f1)
-la=$(grep -nF 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/mf.code" | head -1 | cut -d: -f1)
-lf=$(grep -nF 'if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }' "$T/mf.code" | head -1 | cut -d: -f1)
+lp=$(_ln '^PREPROCESS(S);' "$T/mf.code")
+la=$(_ln -F 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/mf.code")
+lf=$(_ln -F 'if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }' "$T/mf.code")
 miss=""
 [ -n "$lp" ] || miss="$miss PREPROCESS(S)"
 [ -n "$la" ] || miss="$miss CYRIUS_MACHO_ARM(read)"
@@ -411,15 +417,15 @@ if [ -n "$la" ]; then
     blen=$(printf '%s' "$lit" | sed 's/\\n/N/g' | wc -c | tr -d ' ')
     case $wl in *'syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc'*) ;; *) miss="$miss CYRIUS_MACHO_ARM(its line)" ;; esac
     [ "$blen" = "$num" ] || miss="$miss CYRIUS_MACHO_ARM(writes $num of the line's $blen bytes)"
-    sed -n "$((la + 2))p" "$T/mf.code" | grep -qF 'syscall(SYS_EXIT, 1);' || miss="$miss CYRIUS_MACHO_ARM(exit 1)"
+    case $(sed -n "$((la + 2))p" "$T/mf.code") in *'syscall(SYS_EXIT, 1);'*) ;; *) miss="$miss CYRIUS_MACHO_ARM(exit 1)" ;; esac
 fi
 if [ -n "$lp" ] && [ -n "$la" ] && [ -n "$lf" ]; then
     { [ "$la" -lt "$lf" ] && [ "$lf" -lt "$lp" ]; } || miss="$miss order(MACHO_ARM $la < formats $lf < PREPROCESS $lp)"
 fi
 sed 's/#.*//' src/backend/x86/fixup.cyr | awk '/^fn _x86_formats_exclusive\(/,/^}/' > "$T/mf.fn"
 grep -qF 'if (macho != 0) { n = n + 1; }' "$T/mf.fn" || miss="$miss fixup(counts macho 2)"
-l2=$(grep -nF 'if (macho == 2) { k = _x86_fmt_name(k, n, "the x86_64 Mach-O output", 24); }' "$T/mf.fn" | head -1 | cut -d: -f1)
-le=$(grep -nF 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn" | head -1 | cut -d: -f1)
+l2=$(_ln -F 'if (macho == 2) { k = _x86_fmt_name(k, n, "the x86_64 Mach-O output", 24); }' "$T/mf.fn")
+le=$(_ln -F 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn")
 { [ -n "$l2" ] && [ -n "$le" ] && [ "$l2" -lt "$le" ]; } || miss="$miss fixup(names the x86_64 Mach-O output first)"
 [ -z "$miss" ] || bad "machofmt: src/main_x86_macho.cyr does not refuse the format knobs CYRIUS_MACHO=1 cycc refuses:$miss"
 
@@ -441,9 +447,9 @@ for pair in "src/main_aarch64.cyr|0" "src/main_aarch64_native.cyr|1" "src/main_a
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/af.code"
     miss=""
-    lp=$(grep -n '^PREPROCESS(S);' "$T/af.code" | head -1 | cut -d: -f1)
-    lr=$(grep -nF "if (_a64_x86_format_refused(_env_var_is_1(\"CYRIUS_TARGET_WIN\"), _env_var_is_1(\"CYRIUS_TARGET_EFI\"), _env_var_is_1(\"CYRIUS_MACHO\"), _env_var_is_1(\"CYRIUS_TARGET_AGNOS\"), $who) == 1) { syscall(SYS_EXIT, 1); }" "$T/af.code" | head -1 | cut -d: -f1)
-    lt=$(grep -n '^include "src/frontend/ts/driver.cyr"' "$T/af.code" | head -1 | cut -d: -f1)
+    lp=$(_ln '^PREPROCESS(S);' "$T/af.code")
+    lr=$(_ln -F "if (_a64_x86_format_refused(_env_var_is_1(\"CYRIUS_TARGET_WIN\"), _env_var_is_1(\"CYRIUS_TARGET_EFI\"), _env_var_is_1(\"CYRIUS_MACHO\"), _env_var_is_1(\"CYRIUS_TARGET_AGNOS\"), $who) == 1) { syscall(SYS_EXIT, 1); }" "$T/af.code")
+    lt=$(_ln '^include "src/frontend/ts/driver.cyr"' "$T/af.code")
     [ -n "$lp" ] || miss="$miss PREPROCESS(S)"
     [ -n "$lr" ] || miss="$miss _a64_x86_format_refused(WIN,EFI,MACHO,AGNOS,$who)"
     if [ -n "$lp" ] && [ -n "$lr" ]; then [ "$lr" -lt "$lp" ] || miss="$miss order(refusal $lr < PREPROCESS $lp)"; fi
@@ -452,7 +458,7 @@ for pair in "src/main_aarch64.cyr|0" "src/main_aarch64_native.cyr|1" "src/main_a
         { [ -n "$lt" ] && [ "$lt" -lt "$lr" ]; } || miss="$miss order(TS driver ${lt:-none} < refusal $lr)"
     fi
     if [ "$who" = 1 ] && [ -n "$lr" ]; then
-        lm=$(grep -nF 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/af.code" | head -1 | cut -d: -f1)
+        lm=$(_ln -F 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/af.code")
         { [ -n "$lm" ] && [ "$lm" -lt "$lr" ]; } || miss="$miss order(CYRIUS_MACHO_ARM refusal ${lm:-none} < formats $lr)"
     fi
     [ -z "$miss" ] || bad "a64fmt: $f does not refuse the x86-only format knobs before the compile:$miss"
@@ -460,10 +466,10 @@ done
 rows=$((rows + 1))
 sed 's/#.*//' src/backend/aarch64/fixup.cyr | awk '/^fn _a64_x86_format_refused\(/,/^}/' > "$T/af.fn"
 miss=""
-le=$(grep -nF 'if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }' "$T/af.fn" | head -1 | cut -d: -f1)
-lw=$(grep -nF 'elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }' "$T/af.fn" | head -1 | cut -d: -f1)
-lo=$(grep -nF 'elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }' "$T/af.fn" | head -1 | cut -d: -f1)
-lg=$(grep -nF 'elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }' "$T/af.fn" | head -1 | cut -d: -f1)
+le=$(_ln -F 'if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }' "$T/af.fn")
+lw=$(_ln -F 'elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }' "$T/af.fn")
+lo=$(_ln -F 'elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }' "$T/af.fn")
+lg=$(_ln -F 'elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }' "$T/af.fn")
 { [ -n "$le" ] && [ -n "$lw" ] && [ -n "$lo" ] && [ -n "$lg" ] && [ "$le" -lt "$lw" ] && [ "$lw" -lt "$lo" ] && [ "$lo" -lt "$lg" ]; } \
     || miss="$miss order(EFI ${le:-none} < WIN ${lw:-none} < MACHO ${lo:-none} < AGNOS ${lg:-none})"
 grep -qF 'else { syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.\n", 74); }' "$T/af.fn" \
@@ -487,9 +493,10 @@ done < "$T/af.lits"
 # after a `var _init_km` read of kmode. src/main_x86_macho.cyr ran the gvar inits first in kernel mode too: a
 # Mach-O kernel is refused at FIXUP either way, but its refusal came without the late-initializer warnings
 # `CYRIUS_MACHO=1 cycc` prints before it. The fork runs only on a Mac: HARDWARE, the kernel section's note.
-_kmo() {
-    sed 's/#.*//' "$1" | awk '/^_tl_enum_inits\(S\);/ { on = 1 } on { print } /^_eb_end\(\);/ { if (on) exit }' \
-        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -v '_prof_'
+_kmo() {  # (the fork's code, comments out, stays in kmo.code)
+    sed 's/#.*//' "$1" > "$T/kmo.code"
+    awk '/^_tl_enum_inits\(S\);/ { on = 1 } on { print } /^_eb_end\(\);/ { if (on) exit }' "$T/kmo.code" \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -v '_prof_' || true
 }
 _kmo src/main.cyr > "$T/kmo.ref"
 grep -q '^_gvk_arm(S);' "$T/kmo.ref" && grep -q '^_gv_zone_top = GVCNT(S);' "$T/kmo.ref" \
@@ -498,8 +505,9 @@ for f in src/main_win.cyr src/main_x86_macho.cyr; do
     rows=$((rows + 1))
     miss=""
     _kmo "$f" > "$T/kmo.got"
-    cmp -s "$T/kmo.ref" "$T/kmo.got" || miss="$miss the block (diff: $(diff "$T/kmo.ref" "$T/kmo.got" | grep '^[<>]' | head -2 | tr '\n' ' '))"
-    sed 's/#.*//' "$f" | awk '/^_tl_enum_inits\(S\);/ { exit } { print }' | grep -qF 'var _init_km = L64(S + 0x18FCA0);' || miss="$miss _init_km(read before the block)"
+    cmp -s "$T/kmo.ref" "$T/kmo.got" || miss="$miss the block (diff: $(diff "$T/kmo.ref" "$T/kmo.got" | awk '/^[<>]/ && n++ < 2' | tr '\n' ' ' || true))"
+    awk '/^_tl_enum_inits\(S\);/ { exit } { print }' "$T/kmo.code" > "$T/kmo.pre"
+    grep -qF 'var _init_km = L64(S + 0x18FCA0);' "$T/kmo.pre" || miss="$miss _init_km(read before the block)"
     [ -z "$miss" ] || bad "kmorder: $f does not run a kernel-mode program in src/main.cyr's order:$miss"
 done
 
@@ -589,11 +597,11 @@ done < "$T/cs.exempt"
 rows=$((rows + 1))
 sed 's/#.*//' src/main_cx.cyr > "$T/cf.code"
 miss=""
-lr=$(grep -nF 'if (_cx_output_knob_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), _pie_mode, _env_var_is_1("CYRIUS_PIE"), _env_var_is_1("CYRIUS_KERNEL")) == 1) { syscall(SYS_EXIT, 1); }' "$T/cf.code" | head -1 | cut -d: -f1)
-lpe=$(grep -nF 'if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }' "$T/cf.code" | head -1 | cut -d: -f1)
-lw=$(grep -nE '_strict_mode = 1;|_pie_mode = 1' "$T/cf.code" | grep -v 'CYRIUS_PIE' | tail -1 | cut -d: -f1)
-la=$(grep -n '^var S = ' "$T/cf.code" | head -1 | cut -d: -f1)
-lp=$(grep -n '^PREPROCESS(S);' "$T/cf.code" | head -1 | cut -d: -f1)
+lr=$(_ln -F 'if (_cx_output_knob_refused(_env_var_is_1("CYRIUS_MACHO_ARM"), _env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), _pie_mode, _env_var_is_1("CYRIUS_PIE"), _env_var_is_1("CYRIUS_KERNEL")) == 1) { syscall(SYS_EXIT, 1); }' "$T/cf.code")
+lpe=$(_ln -F 'if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }' "$T/cf.code")
+lw=$(grep -nE '_strict_mode = 1;|_pie_mode = 1' "$T/cf.code" | grep -v 'CYRIUS_PIE' | tail -1 | cut -d: -f1 || true)
+la=$(_ln '^var S = ' "$T/cf.code")
+lp=$(_ln '^PREPROCESS(S);' "$T/cf.code")
 [ -n "$lr" ] || miss="$miss _cx_output_knob_refused(MACHO_ARM,WIN,EFI,MACHO,AGNOS,_pie_mode,PIE,KERNEL)"
 [ -n "$lpe" ] || miss="$miss CYRIUS_PIE(read into _pie_mode)"
 if [ -n "$lr" ]; then
@@ -607,20 +615,21 @@ rows=$((rows + 1))
 sed 's/#.*//' src/backend/cx/emit.cyr > "$T/cf.emit"
 awk '/^fn _cx_output_knob_refused\(/,/^}/' "$T/cf.emit" > "$T/cf.fn"
 miss=""
-l1=$(grep -nF 'if (macho_arm == 1) {' "$T/cf.fn" | head -1 | cut -d: -f1)
-l2=$(grep -nF 'if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }' "$T/cf.fn" | head -1 | cut -d: -f1)
-l3=$(grep -nF 'elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }' "$T/cf.fn" | head -1 | cut -d: -f1)
-l4=$(grep -nF 'elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }' "$T/cf.fn" | head -1 | cut -d: -f1)
-l5=$(grep -nF 'elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }' "$T/cf.fn" | head -1 | cut -d: -f1)
-l6=$(grep -nF 'if (pie == 1) {' "$T/cf.fn" | head -1 | cut -d: -f1)
-l7=$(grep -nF 'if (kernel == 1) { return _cx_mode_line(1); }' "$T/cf.fn" | head -1 | cut -d: -f1)
+l1=$(_ln -F 'if (macho_arm == 1) {' "$T/cf.fn")
+l2=$(_ln -F 'if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }' "$T/cf.fn")
+l3=$(_ln -F 'elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }' "$T/cf.fn")
+l4=$(_ln -F 'elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }' "$T/cf.fn")
+l5=$(_ln -F 'elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }' "$T/cf.fn")
+l6=$(_ln -F 'if (pie == 1) {' "$T/cf.fn")
+l7=$(_ln -F 'if (kernel == 1) { return _cx_mode_line(1); }' "$T/cf.fn")
 { [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ -n "$l5" ] && [ -n "$l6" ] && [ -n "$l7" ] \
   && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] && [ "$l4" -lt "$l5" ] && [ "$l5" -lt "$l6" ] && [ "$l6" -lt "$l7" ]; } \
     || miss="$miss order(MACHO_ARM ${l1:-none} < EFI ${l2:-none} < WIN ${l3:-none} < MACHO ${l4:-none} < AGNOS ${l5:-none} < PIE ${l6:-none} < KERNEL ${l7:-none})"
 grep -qF '_ew("error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);' "$T/cf.fn" || miss="$miss line(CYRIUS_MACHO_ARM)"
 grep -qF '_ew(" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);' "$T/cf.fn" || miss="$miss tail(the x86_64 backend)"
 grep -qF '_ew(" select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);' "$T/cf.fn" || miss="$miss tail(PIE)"
-awk '/^fn _cx_mode_refused\(/,/^}/' "$T/cf.emit" | grep -qF 'return _cx_mode_line(km);' || miss="$miss _cx_mode_refused(writes its own line, not _cx_mode_line's)"
+awk '/^fn _cx_mode_refused\(/,/^}/' "$T/cf.emit" > "$T/cf.mode"
+grep -qF 'return _cx_mode_line(km);' "$T/cf.mode" || miss="$miss _cx_mode_refused(writes its own line, not _cx_mode_line's)"
 sed -n 's/.*_ew("\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p; s/.*k = "\([^"]*\)"; kl = \([0-9][0-9]*\);.*/\1|\2/p' "$T/cf.fn" > "$T/cf.lits"
 awk '/^fn _cx_mode_line\(/,/^}/' "$T/cf.emit" | sed -n 's/.*_ew("\([^"]*\)", \([0-9][0-9]*\)).*/\1|\2/p' >> "$T/cf.lits"
 [ "$(wc -l < "$T/cf.lits" | tr -d ' ')" -ge 14 ] || miss="$miss literals($(wc -l < "$T/cf.lits" | tr -d ' ') found, floor 14)"
@@ -1256,7 +1265,7 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
         echo x >> "$T/nrows"
         case $how in
             unset|line_env0) [ "$rc" = 0 ] || { echo "  FAIL: fork_flag_parity bounds $l $how: rc $rc (want 0: the mode off): $(grep -m1 error "$T/bm.err")"; echo x >> "$T/red"; } ;;
-            env1|line) { [ "$rc" != 0 ] && grep -q bounds_mode_marker_xq "$T/bm.err"; } \
+            line|env1) { [ "$rc" != 0 ] && grep -q bounds_mode_marker_xq "$T/bm.err"; } \
                 || { echo "  FAIL: fork_flag_parity bounds $l $how: rc $rc (want 1 naming the marker: the CYRIUS_BOUNDS predefine visible)"; echo x >> "$T/red"; } ;;
             env2) { [ "$rc" != 0 ] && grep -q 'CYRIUS_BOUNDS must be 0 or 1 (or unset): 2' "$T/bm.err"; } \
                 || { echo "  FAIL: fork_flag_parity bounds $l env2: rc $rc (want CYRIUS_BOUNDS=2 refused by name)"; echo x >> "$T/red"; } ;;

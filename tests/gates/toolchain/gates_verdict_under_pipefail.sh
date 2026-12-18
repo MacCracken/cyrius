@@ -152,6 +152,11 @@
 #     (ESWITCH_DISPATCH_PRE has no raw emit since its sub / cmp became ESUBR / ECMPR): grep -c prints 0
 #     and exits 1, so `-e` ended each gate with rc 1 and no verdict. Each count is `|| true` now, and
 #     ir3_switch_dce's probe run and corpus builds read their status (`rc=0; … || rc=$?`, `|| true`).
+#   * fork_flag_parity.sh (6.7.22, met in the walk lane gate) — `_kmo` was `sed … "$1" | awk '… { if (on) exit }'`:
+#     awk exits at the block's end, and on a busy box sed still had src/main.cyr's tail to write, died of
+#     SIGPIPE and ended the gate at 1 s (rc 141, NO output; 1 run in 5). The same early readers under `if` /
+#     `||` read a present line as missing: a FALSE `kmorder` row. Every one reads a file now (`_ln`, `_kmo`);
+#     in GATES and NOPIPE, since axis 2 alone meets the race by chance.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -256,6 +261,10 @@
 # (SIGPIPE, rc 141). Each greps a file now (`has`); listed in GATES and NOPIPE, so axis 3 names any
 # early reader that comes back. Mutation: the gate at its pre-fix text -> axis 3 RED naming its five lines and
 # axis 4 its cmdline assignment (axis 2 alone is a race there: it read PASS on that run).
+# 6.7.22 (walk lane gate, met): fork_flag_parity.sh at its pre-fix text -> axis 3 RED naming its 32 early readers and
+# axis 4 its 26 grep assignments. Run as `bash -eo pipefail <gate>` with a `sed` first on PATH that writes 4 KiB
+# at a time, it stops every time (rc 141, no output; 5 of 5); with one that pauses after its first 4 KiB it ends RED on
+# the false kmorder row (5 of 5). The fixed text reaches PASS, 361 rows, under both.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -334,7 +343,8 @@ tests/gates/frontend/loop_do_checked.sh
 tests/gates/ir-opt/ir3_switch_dce.sh
 tests/gates/codegen/inline_replay_indirect_call_spill.sh
 tests/gates/platform/kmode_array_initializer_baked.sh
-tests/gates/toolchain/fork_shared_blocks_single_copy.sh"
+tests/gates/toolchain/fork_shared_blocks_single_copy.sh
+tests/gates/toolchain/fork_flag_parity.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
@@ -426,7 +436,8 @@ tests/gates/platform/pe_lockfileex_reroute.sh
 tests/gates/platform/pe_reroute_failure_errno.sh
 tests/gates/platform/ws_close_socket_route.sh
 tests/gates/toolchain/fmt_continuation_contract.sh
-tests/gates/toolchain/fork_shared_blocks_single_copy.sh"
+tests/gates/toolchain/fork_shared_blocks_single_copy.sh
+tests/gates/toolchain/fork_flag_parity.sh"
 # _early FILE: "LINE: text" for each command line with a reader below a single `|` that can stop
 # before its input ends.
 _early() {
