@@ -240,8 +240,8 @@ fn _fs_list(path: Str, names, types, join): i64 {
     # ⛔ v6.5.11: STACK scratch, not alloc(). Both buffers are dead the moment this fn
     # returns, but the default allocator is a BUMP allocator — it has no free — so each
     # call permanently burned 4104 B. Measured before the fix: dir_list 176 B/entry,
-    # is_dir 4104 B PER CALL, and because dir_walk calls is_dir once per entry,
-    # dir_walk cost 4443 B/entry — ~25x the dir_list it wraps.
+    # is_dir 4104 B PER CALL, and because dir_walk called is_dir once per entry (until
+    # 6.7.22), dir_walk cost 4443 B/entry — ~25x the dir_list it wraps.
     #
     # A stack local is the right answer rather than a file-scope scratch buffer: it is
     # inherently per-call and therefore per-THREAD, so it costs no thread-safety (today
