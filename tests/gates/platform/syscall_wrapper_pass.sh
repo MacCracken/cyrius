@@ -450,9 +450,9 @@ check "SYS_SOCK_PEER = 106 present (agnos 1.57.7)" 1 \
     "$(grep -cE 'SYS_SOCK_PEER[[:space:]]*=[[:space:]]*106;' lib/syscalls_x86_64_agnos.cyr || true)"
 check "SYS_SPAWN_LIMITS = 107 present (agnos 1.57.7)" 1 \
     "$(grep -cE 'SYS_SPAWN_LIMITS[[:space:]]*=[[:space:]]*107;' lib/syscalls_x86_64_agnos.cyr || true)"
-# #112 chdir / #113 getcwd / #114 power_source — agnos 1.57.18 (6.7.22). Behaviour is pinned by
-# tests/gates/platform/agnos_peer_fake_kernel.sh axes 17 and 19.
-for nn in CHDIR:112 GETCWD:113 POWER_SOURCE:114; do
+# #112 chdir / #113 getcwd / #114 power_source / #115 fsync — agnos 1.57.18 (6.7.22). Behaviour is
+# pinned by tests/gates/platform/agnos_peer_fake_kernel.sh axes 17, 19 and 21.
+for nn in CHDIR:112 GETCWD:113 POWER_SOURCE:114 FSYNC:115; do
     check "SYS_${nn%:*} = ${nn#*:} present (agnos 1.57.18)" 1 \
         "$(grep -cE "^    SYS_${nn%:*} = ${nn#*:};" lib/syscalls_x86_64_agnos.cyr || true)"
 done

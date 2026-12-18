@@ -134,7 +134,11 @@
 # k1652), `d` a directory, `f` a file (0644), `s` a file at 0600; any other name is missing. stat#33
 # (a link followed: a 0644 file) and lstat#102 write the 48-byte record and answer 0, or -1;
 # readlink#70 answers a link's byte count, cut to the buffer in k1718, and -1 to the rest; and
-# mmap#27 maps for real, as in cli, so a probe has a heap.
+# mmap#27 maps for real, as in cli, so a probe has a heap. open#7 answers fd 5 — or -1 when AO_EXCL
+# meets a name that exists, and in k1718 when AO_MODE carries a mode above 07777 — and stat#33 and
+# lstat#102 then answer the LAST name a create (AO_CREAT) made with its mode, 0644 where the kernel
+# takes none. write#1 accepts the whole count. fsync#115 (k1718) answers 0 for a file's fd, 3..31,
+# and -1 for any other and for fd 9, a file whose flush fails.
 # In every other mode #112, #113, #114 and #115 answer -1 — a kernel before 1.57.18, where the four
 # numbers are unknown — so the rows written before them keep pinning the old-kernel paths.
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
@@ -622,9 +626,14 @@ fn _st_name_is(pid, addr, n, want): i64 {
     return 1;
 }
 
-# The st_mode the child's `n`-byte name at `addr` has by its last byte, 0 when it is missing.
+var _k_new[256];             # the last name a create made, NUL-terminated
+var _k_new_mode = 0;         # its st_mode, 0 = none made yet
+
+# The st_mode the child's `n`-byte name at `addr` has: the last created file's, else by its last
+# byte; 0 when it is missing.
 fn _st_k_mode_of(pid, addr, n): i64 {
     if (n < 1) { return 0; }
+    if (_k_new_mode != 0) { if (_st_name_is(pid, addr, n, &_k_new) == 1) { return _k_new_mode; } }
     var w[8];
     store64(&w, 0);
     syscall(101, 2, pid, addr + n - 1, &w);  # PTRACE_PEEKDATA (raw: the word lands at &w)
@@ -648,11 +657,39 @@ fn _st_k_stat(pid, buf, m): i64 {
     return 0;
 }
 
+# open#7(name, n, flags): fd 5, or -1 (see the mode list at the top); a create is remembered.
+fn _st_k_open(pid, mode, addr, n, flags): i64 {
+    var cm = 0x1A4;
+    if ((flags & 0x4000) != 0 && _st_mode_is(mode, "k1718") == 1) {
+        cm = (flags >> 32) & 0xFFFFFFFF;
+        if (cm > 0xFFF) { return 0 - 1; }
+    }
+    if ((flags & 0x100) == 0) { return 5; }
+    if (_st_k_mode_of(pid, addr, n) != 0) {
+        if ((flags & 0x2000) != 0) { return 0 - 1; }
+        return 5;
+    }
+    if (n > 255) { return 0 - 1; }
+    var w[8];
+    var i = 0;
+    while (i < n) {
+        store64(&w, 0);
+        syscall(101, 2, pid, addr + i, &w);  # PTRACE_PEEKDATA (raw: the word lands at &w)
+        store8(&_k_new + i, load8(&w));
+        i = i + 1;
+    }
+    store8(&_k_new + n, 0);
+    _k_new_mode = 0x8000 | cm;
+    return 5;
+}
+
 fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     var a1 = load64(regs + 112);
     var a2 = load64(regs + 104);
     var a3 = load64(regs + 96);
     if (nr == 27) { return _st_cli_mmap(pid, regs, a1); }
+    if (nr == 7) { return _st_k_open(pid, mode, a1, a2, a3); }
+    if (nr == 1) { return a3; }
     if (nr == 33 || nr == 102 || nr == 70) {
         var m = _st_k_mode_of(pid, a1, a2);
         if (nr == 33) {
@@ -673,6 +710,10 @@ fn _st_k_answer(pid, mode, nr, k, regs): i64 {
     }
     if (_st_mode_is(mode, "k1718") == 0) { return _st_answer(mode, nr, k, a1, a3); }
     if (nr == 114) { return 0x1101; }
+    if (nr == 115) {
+        if (a1 < 3 || a1 > 31 || a1 == 9) { return 0 - 1; }
+        return 0;
+    }
     if (nr == 110) {
         if ((a1 & 7) != a1 || (a2 & 5) != a2) { return 0 - 1; }
         var old = _k_cm;

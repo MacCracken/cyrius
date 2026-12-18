@@ -99,6 +99,11 @@
 # (issues/archived/2026-11-08-agnos-readlink-readdir-lseek-wrapper-docs.md). Mutants measured:
 # is_symlink's 8-byte readlink back -> 3 FAIL (0 for the link on k1717); _io_is_link_under's -> 1 FAIL
 # (k1717); no readlink fallback -> 2 FAIL (k1652); stat#33, which follows the link, for lstat -> 6 FAIL.
+# 6.7.22: axis 21 fsync#115 and the create mode (AO_MODE)
+# (issues/archived/2026-11-08-agnos-sys-fsync-115-peer.md). Mutants measured: #115 retried
+# through sync#12 on its -1 -> 4 FAIL (a failed flush reads as done); every fsync as sync#12 -> 6 FAIL;
+# file_open dropping the mode -> 5 FAIL, not cutting it to 07777 -> 1 FAIL; _io_tmp_mode at the constant
+# 0644 -> 1 FAIL (a 0600 file replaced at 0644); sys_open_mode's range check gone -> 2 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1310,6 +1315,79 @@ done
 run "$T/a20.cyr" k1717
 check "a 1.57.17 kernel refuses the 8-byte readlink of that link (what the link test asked before)" "-1" "$(mark 234)"
 check "RD_NAME_MAX = 62, RD_REC_SZ = 64, RD_CUT = 2, RD_DIR = 1" "62064021" "$(mark 235)"
+
+# ── axis 21 — fsync#115, and a create's mode in open#7's a3 (agnos 1.57.18; 6.7.22) ─────────────
+# Through 6.7.21 every fsync was sync#12, the whole system, and file_open dropped its mode: a 0600
+# create made a 0644 file. F1 is the filed repro as filed, with the one-line `assert` it names. A
+# real file's st_mode and what survives a crash only a live agnos kernel can show: not run (no agnos
+# host).
+echo "axis 21 — sys_fsync / sys_fdatasync / xfsync are #115 of one fd; file_open's create mode reaches the kernel (6.7.22):"
+cat > "$T/a21.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+syscall(999, 240, 0);
+syscall(999, 241, sys_fsync(5));
+syscall(999, 242, sys_fdatasync(6));
+syscall(999, 243, xfsync(7));
+syscall(999, 244, xfsync(9) * 10 + sys_fsync(1));
+syscall(999, 245, 0);
+file_open("/t/n", O_WRONLY | O_CREAT | O_EXCL, 0x180);
+syscall(999, 246, 0);
+file_open("/t/f", O_RDWR, 0x180);
+syscall(999, 247, 0);
+file_open("/t/f", O_WRONLY | O_CREAT, 0x81A4);
+syscall(999, 248, 0);
+syscall(999, 249, sys_open_mode("/t/o", 4, AO_WRONLY | AO_CREAT, 0x1000) * 10 + sys_open_mode("/t/o", 4, AO_WRONLY | AO_CREAT, 0 - 1));
+syscall(999, 250, 0);
+syscall(999, 251, file_write_atomic("/t/s", "abc", 3));
+syscall(999, 252, 0);
+syscall(999, 253, file_write_atomic("/t/q", "abc", 3));
+syscall(999, 254, 0);
+xopen("/t/p", O_WRONLY | O_CREAT);
+syscall(999, 255, AO_MODE * 100 + AO_MODE_SHIFT);
+sys_exit(0);
+EOF
+# mode3 <tag>: the create mode and the low flag bits of the first open#7 after <tag>
+mode3() { after "$1" 7 | awk '{ m = int($3 / 4294967296); print m, $3 - m * 4294967296 }'; }
+run "$T/a21.cyr" k1718
+check "sys_fsync(5), sys_fdatasync(6) and xfsync(7) are #115 of that fd, and answer 0" "5 6 7 / 0 0 0" \
+    "$(awk '$1 == "sc" && $2 == 115 && n < 3 { printf "%s%s", s, $3; s = " "; n++ }' "$T/run.log") / $(mark 241) $(mark 242) $(mark 243)"
+check "a failed flush (fd 9) and an fd that is no file come back as -1: never retried, never 0" "-11" "$(mark 244)"
+check "  with no sync#12 at all, and one #114 for the five" "0 1" \
+    "$(awk '$1 == "sc" && $2 == 12 { c++ } END { print c + 0 }' "$T/run.log") $(awk '$1 == "sc" && $2 == 114 { c++ } END { print c + 0 }' "$T/run.log")"
+check "file_open(O_WRONLY|O_CREAT|O_EXCL, 0600) is #7 with a3 = AO_WRONLY|AO_CREAT|AO_EXCL|AO_MODE | 0600 << 32" "1649267466497" \
+    "$(after 245 7 | awk '{ print $3 }')"
+check "without O_CREAT the mode stays out of a3" "2" "$(after 246 7 | awk '{ print $3 }')"
+check "a mode with file-type bits (0x81A4) reaches the kernel as 0644, as Linux's open(2) reads it" "420 16641" "$(mode3 247)"
+check "sys_open_mode refuses 010000 and -1 itself: -1, with no #7" "-11 0" "$(mark 249) $(between 248 7)"
+check "file_write_atomic over a 0600 file creates its temp at 0600 (CYRIUS-2026-0047's shape)" "0 384" "$(mark 251) $(mode3 250 | cut -d' ' -f1)"
+check "  and over a missing name at 0644" "0 420" "$(mark 253) $(mode3 252 | cut -d' ' -f1)"
+check "  and flushes that one file: one #115, no #12" "1 0" "$(between 250 115) $(between 250 12)"
+check "xopen's create is 0644" "420" "$(mode3 254 | cut -d' ' -f1)"
+check "AO_MODE = 0x4000, AO_MODE_SHIFT = 32" "1638432" "$(mark 255)"
+run "$T/a21.cyr" k1717
+check "a kernel before 1.57.18: each fsync is sync#12, answering 0, with no #115 and one #114" "0 0 0 / 5 0 1" \
+    "$(mark 241) $(mark 242) $(mark 243) / $(awk '$1 == "sc" && $2 == 999 && $3 == 245 { exit } $1 == "sc" && $2 == 12 { c++ } END { print c + 0 }' "$T/run.log") $(awk '$1 == "sc" && $2 == 115 { c++ } END { print c + 0 }' "$T/run.log") $(awk '$1 == "sc" && $2 == 114 { c++ } END { print c + 0 }' "$T/run.log")"
+cat > "$T/a21r.cyr" <<'EOF'
+var bad = 0;
+var nth = 0;
+fn assert(c): i64 { if (c == 0) { bad = bad | (1 << nth); } nth = nth + 1; return 0; }
+var fd = sys_open_mode("/t.txt", 6, 0x2101, 0x180);      # AO_WRONLY|AO_CREAT|AO_EXCL, 0600
+var st[6];
+sys_stat("/t.txt", 6, &st);
+assert((load64(&st) & 0xFFF) == 0x180);                   # 0600 — 0644 (0x1A4) on agnos < 1.57.18 or on today's peer
+sys_write(fd, "x", 1);
+assert(sys_fsync(fd) == 0);                               # #115 — today's peer issues sync#12 (the whole system)
+assert(sys_fsync(1) == 0 - 1);                            # the console: -1 — today's sync#12 answers 0
+assert(sys_open_mode("/u.txt", 6, 0x2101, 0x1000) == 0 - 1);   # 010000: refused, and /u.txt not created
+assert(sys_stat("/u.txt", 6, &st) == 0 - 1);
+syscall(999, 260, nth * 100 + bad);
+sys_exit(0);
+EOF
+run "$T/a21r.cyr" k1718
+check "F1 the filed repro: all five asserts hold on a 1.57.18 kernel" "500" "$(mark 260)"
+run "$T/a21r.cyr" k1717
+check "F1   on an older one the first and third do not, as it says (0644; the console's sync answers 0)" "505" "$(mark 260)"
 
 echo ""
 if [ "$fails" = "0" ]; then

@@ -18,7 +18,8 @@
 #
 # AXES (the probe marks the call with syscall(999, 1) … syscall(999, 2, result)):
 #   1 plain    — every call answers 0: the ONLY syscall between the marks is open#7, with
-#                a3 = AO_WRONLY|AO_CREAT|AO_EXCL (8449), and the fd comes back.
+#                a3 = AO_WRONLY|AO_CREAT|AO_EXCL|AO_MODE | 0644 << 32 (1803886289153; 8449, with the
+#                mode dropped, through 6.7.21), and the fd comes back.
 #   2 exclref  — open#7 answers -1, lstat#102 answers 0: exactly open#7 then lstat#102, → -17.
 #   3 exclnone — both answer -1 (a missing parent): same two calls, → -1 (NOT -17).
 # MUTATION (measured 2026-09-28): the 6.6.8 arm (file_exists pre-check + plain AO_CREAT) makes a
@@ -60,9 +61,9 @@ between() {
          on && $1 == "sc" { printf "%s%s", s, ($2 == 7 ? "7/" $5 : $2); s = " " }
          END { printf " => %s\n", r }' "$T/$1.log"
 }
-check "plain: one open#7 with AO_WRONLY|AO_CREAT|AO_EXCL, and the fd comes back" "7/8449 => 0" "$(between plain)"
-check "exclref: refused create, lstat#102 finds the name, -EEXIST" "7/8449 102 => -17" "$(between exclref)"
-check "exclnone: refused create, the name does not exist, the bare -1 stands" "7/8449 102 => -1" "$(between exclnone)"
+check "plain: one open#7 with AO_WRONLY|AO_CREAT|AO_EXCL at 0644, and the fd comes back" "7/1803886289153 => 0" "$(between plain)"
+check "exclref: refused create, lstat#102 finds the name, -EEXIST" "7/1803886289153 102 => -17" "$(between exclref)"
+check "exclnone: refused create, the name does not exist, the bare -1 stands" "7/1803886289153 102 => -1" "$(between exclnone)"
 if [ "$fails" = "0" ]; then
     echo "PASS: agnos file_create_exclusive is one atomic AO_EXCL create, classified by lstat"
     exit 0

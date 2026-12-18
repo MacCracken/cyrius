@@ -96,6 +96,9 @@ var STDERR = 2;
 # miscompile (no ud2) that breaks every file op. The agnos branch computes
 # namelen = strlen(path) and maps O_* → AO_*. All io.cyr open sites funnel
 # through here so the bridge applies once. See CHANGELOG [6.0.55].
+# ⛔ 6.7.22: the create mode reaches the agnos kernel (sys_open_mode, 1.57.18+). It was dropped, so
+# an O_CREAT at 0600 — a key, a token store — made a 0644 file. Its bits above 07777 are cut first,
+# as Linux's open(2) does. CHANGELOG [6.7.22]
 fn file_open(path: cstring, flags, mode): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
@@ -108,6 +111,7 @@ fn file_open(path: cstring, flags, mode): i64 {
     if ((flags & 65536) != 0) { ao = ao | 0x800; } # O_DIRECTORY -> AO_DIRECTORY (v6.6.4)
     if ((flags & 131072) != 0) { ao = ao | 0x1000; } # O_NOFOLLOW -> AO_NOFOLLOW (v6.6.4; 1.56.53)
     if ((flags & 128) != 0) { ao = ao | 0x2000; }  # O_EXCL -> AO_EXCL (v6.6.4; 1.56.56; dropped since 6.2.23)
+    if ((flags & 64) != 0) { return sys_open_mode(path, namelen, ao, mode & 0xFFF); }   # O_CREAT
     return sys_open(path, namelen, ao);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
@@ -125,8 +129,8 @@ fn file_open(path: cstring, flags, mode): i64 {
 # must wrap the platform-specific BLOCK — an early `return` does NOT stop the
 # compiler type-checking code that follows it; see the v6.2.25 audit_walk note.)
 
-# Open a regular file (namelen-bridged via file_open). 0644 default create mode
-# (ignored on agnos). Directory opens (AO_DIRECTORY) stay in fs.cyr's dir_list.
+# Open a regular file (namelen-bridged via file_open). 0644 default create mode.
+# Directory opens (AO_DIRECTORY) stay in fs.cyr's dir_list.
 fn xopen(path, flags): i64 {
     return file_open(path, flags, 0x1A4);
 }
@@ -380,17 +384,17 @@ fn file_rename(oldpath, newpath): i64 {
 
 # Flush a file descriptor's data + metadata to stable storage. Portable:
 # Linux x86/aarch64 + macOS use sys_fsync (x86 #74; the backend renumbers to
-# aarch64 82 / Darwin BSD 95). AGNOS has no per-fd fsync in its AO_* syscall set,
-# so a whole-system sys_sync() is the best available approximation (documented
-# residual — coarser than fsync but honestly durable). Windows flushes through
+# aarch64 82 / Darwin BSD 95). AGNOS syncs the one file too since its kernel 1.57.18 (fsync#115,
+# -1 for an fd that is no file); an older kernel has only the whole-system sync, which sys_fsync
+# issues there. Windows flushes through
 # kernel32!FlushFileBuffers: the backend reroutes the literal Linux fsync number (74)
 # there, and a failure is its negative errno through the Win32 table (6.7.16's D94; -1 before):
 # a bad handle -9, one opened without write access -13 (Linux fsyncs an O_RDONLY fd, Windows
 # refuses it). Until 6.6.7 this arm returned 0 without flushing anything — even for a handle
-# that did not exist. Returns 0 / negative errno. CHANGELOG [6.6.7] [6.7.16]
+# that did not exist. Returns 0 / negative errno. CHANGELOG [6.6.7] [6.7.16] [6.7.22]
 fn xfsync(fd): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    return sys_sync();          # no per-fd fsync on agnos — whole-fs sync (residual)
+    return sys_fsync(fd);
     #endif
     #ifdef CYRIUS_TARGET_WIN
     return syscall(74, fd);     # → FlushFileBuffers (literal: the reroute is literal-only)
@@ -1105,13 +1109,12 @@ fn _io_tmp_open(path): (i64, i64) {
 
 # The mode an atomic replace of `path` creates its temp at: the rwx bits `path` has now, else
 # (no file yet, or a target with no POSIX mode) 0644 — a new file ends up 0644 & ~umask anyway, so
-# its temp is never wider than the result. CHANGELOG [6.7.18]
+# its temp is never wider than the result. agnos asks too since 6.7.22: its creates take a mode, so
+# a 0600 file exists there, and a replace at the constant 0644 would widen it. CHANGELOG [6.7.18] [6.7.22]
 fn _io_tmp_mode(path): i64 {
     #ifndef CYRIUS_TARGET_WIN
-    #ifndef CYRIUS_TARGET_AGNOS
     var st[144];
     if (xstat(path, &st) == 0) { return load32(&st + STAT_MODE) & 0x1FF; }
-    #endif
     #endif
     return 0x1A4;
 }
@@ -1138,8 +1141,9 @@ fn _io_tmp_taken(tmp, rc): i64 {
 # at `path`, and the temp was created at that mode & ~umask (`_io_tmp_mode`; 0644 & ~umask before
 # 6.7.18) — without this every replace lost what the umask took, which the open(O_TRUNC) writes
 # it replaced never did. rwx bits only: setuid/setgid are not
-# carried (a write clears them too). No existing file, or a target with no POSIX mode (Windows)
-# or no fchmod (agnos): nothing to keep, the default stands. CHANGELOG [6.6.6]
+# carried (a write clears them too). No existing file, or a target with no POSIX mode (Windows):
+# nothing to keep, the default stands. agnos has no umask, so the create already gave the temp the
+# whole mode, and no fchmod to give it again. CHANGELOG [6.6.6] [6.7.22]
 fn _io_keep_mode(fd, path): i64 {
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS

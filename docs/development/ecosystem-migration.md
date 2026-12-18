@@ -779,6 +779,21 @@ Nothing here changes a program for another target. No decision: each is what the
   directory whose name was cut reads 3 (`RD_DIR | RD_CUT`).
 - A `sys_readlink` answer equal to the buffer's size may be a cut target from 1.57.18; it was -1.
 
+**AG-3 — agnos: a file is created with the mode the caller gives**
+- `file_open(path, O_CREAT | …, mode)`, `file_create_exclusive(path, mode)` and what is built on them dropped the mode
+  on agnos, so a key or a store created at 0600 was 0644, readable by every user. On a 1.57.18+ kernel the mode now
+  reaches the create (its bits above 07777 cut, as on Linux). agnos has no umask: the file gets the mode as given.
+- `file_write_atomic` / `file_replace_atomic` keep an existing file's rwx bits there, as on Linux and macOS.
+- A file that is already there keeps the mode it has. One created at 0600 by an earlier release is 0644 until it is
+  created again; agnos has no call that changes a mode (`sys_chmod` answers 0 and does nothing).
+- A syscall trace of an agnos create reads `a3` with `AO_MODE` (0x4000) and the mode in bits 32 and up.
+
+**AG-4 — agnos: `xfsync` / `sys_fsync` / `sys_fdatasync` sync one file**
+- On a 1.57.18+ kernel they are `fsync`#115 of that fd, where they were `sync`#12, the whole system. They answer -1 for
+  a failed flush and for an fd that is no file (the console, a pipe, a socket), as Linux refuses it; they answered 0
+  for anything. A caller that checks the answer on stdout or a pipe now sees the -1.
+- A program that relied on one `xfsync` to flush its other files calls `sys_sync()`. An older kernel is unchanged.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

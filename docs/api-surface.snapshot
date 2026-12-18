@@ -5771,6 +5771,7 @@ syscalls_x86_64_agnos::sys_net_rx_packets/0
 syscalls_x86_64_agnos::sys_net_tx_bytes/0
 syscalls_x86_64_agnos::sys_net_tx_packets/0
 syscalls_x86_64_agnos::sys_open/3
+syscalls_x86_64_agnos::sys_open_mode/4
 syscalls_x86_64_agnos::sys_open_tree/3
 syscalls_x86_64_agnos::sys_pause/0
 syscalls_x86_64_agnos::sys_pipe/1

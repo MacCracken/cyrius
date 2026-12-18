@@ -33,7 +33,7 @@
 # Linux -errno).
 #
 # ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED. The highest number
-# here is #114 (power_source, agnos 1.57.18; #111 fd_kind came with 1.57.13). #116 (boot_kernel) is
+# here is #115 (fsync, agnos 1.57.18; #111 fd_kind came with 1.57.13). #116 (boot_kernel) is
 # agnos 1.57.20's: its peer waits on that tag, so a new number is agnos's to assign past it.
 #   #97 = chan_op — MINTED at cyrius 6.5.8. The kernel arm shipped in agnos 1.56.40
 #                   (`kernel/core/syscall.cyr`, `if (num == 97)`), with all five
@@ -104,6 +104,8 @@ enum SysNrAgnos {
     #   Linux's numbers are 80 / 79, over a NUL-terminated path: see sys_chdir. CHANGELOG [6.7.22]
     SYS_POWER_SOURCE = 114;        # power_source() → answer word (≥ 0) / -1 (a kernel before agnos 1.57.18);
     #   no arguments — see PowerSrc and sys_power_source. CHANGELOG [6.7.22]
+    SYS_FSYNC = 115;               # fsync(fd) → 0 / -1: ONE file made durable (agnos 1.57.18) — see
+    #   sys_fsync; SYS_SYNC = 12 is the whole system. CHANGELOG [6.7.22]
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
     SYS_MOUNTLIST = 104;           # mountlist(buf, max) → record count / -1; 80-byte records (1.56.59)
     # ⛔ SYS_BLKSTATS = 105 WAS HERE AND IS WITHDRAWN (v6.5.45). agnos minted it in the
@@ -556,6 +558,8 @@ enum AgnosOpenFlag {
     # listed as "the cyrius peer is still owed". Both return -1 (never -errno) on refusal.
     AO_NOFOLLOW = 0x1000; # refuse if the FINAL component is a symlink (1.56.53)
     AO_EXCL = 0x2000;     # with AO_CREAT, refuse a final component that already resolves (1.56.56)
+    AO_MODE = 0x4000;     # bits 32..63 of the flags are a CREATE's mode, 0..07777 (1.57.18) — see
+    AO_MODE_SHIFT = 32;   # sys_open_mode, which builds the word. CHANGELOG [6.7.22]
 }
 
 # Standard fds.
@@ -910,18 +914,26 @@ fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 38; }
 fn sys_recvfrom(fd, buf, len, flags, srcaddr, srcaddrlen): i64 { return 0 - 38; }
 # Receive a message (a msghdr). agnos has no msghdr surface — sys_sendmsg's twin. -ENOSYS.
 fn sys_recvmsg(fd, msghdr, flags): i64 { return 0 - 38; }
-# Change a file's mode by descriptor: a no-op success, exactly as sys_chmod — agnos has no
-# permission model, so there is no mode to change.
+# Change a file's mode by descriptor: a no-op success, exactly as sys_chmod — agnos has no call that
+# changes a mode. A file gets its mode when it is created (sys_open_mode).
 fn sys_fchmod(fd, mode): i64 { return 0; }
 # The real group id: 0. agnos has no groups (and every process is uid 0 — sys_getuid).
 fn sys_getgid(): i64 { return 0; }
 # The effective group id: 0, as sys_getgid.
 fn sys_getegid(): i64 { return 0; }
-# Flush `fd`'s data and metadata to disk. agnos has no per-file flush; sync#12 flushes every
-# mounted filesystem, a superset, so this is sync's answer (0).
-fn sys_fsync(fd): i64 { return syscall(SYS_SYNC); }
-# Flush `fd`'s data to disk: sync#12, as sys_fsync.
-fn sys_fdatasync(fd): i64 { return syscall(SYS_SYNC); }
+# Make what `fd`'s file holds durable, and nothing else: fsync#115 (agnos 1.57.18), as fsync(2).
+# Returns 0, or -1 for a failed flush, a closed fd, and an fd that is no file (the console, a pipe, a
+# socket). A read-only fd syncs its file too, and a directory fd is 0. A kernel before 1.57.18 has no
+# per-file flush: there it is sync#12, every mounted filesystem, a superset, whose answer is 0.
+# ⛔ The kernel is picked by its version, never by falling back on a -1: #115 answers -1 for a flush
+# that FAILED too (a ZFS commit's deferred EIO), and a retry through sync#12 would report it as done.
+# CHANGELOG [6.7.22]
+fn sys_fsync(fd): i64 {
+    if (_agnos_has_1718() == 1) { return syscall(SYS_FSYNC, fd); }
+    return syscall(SYS_SYNC);
+}
+# Make `fd`'s data durable: as sys_fsync (agnos has no data-only flush).
+fn sys_fdatasync(fd): i64 { return sys_fsync(fd); }
 
 # ── v6.6.8: agnos peers for the namespace / root / capability / cross-process-memory /
 # mknodat wrappers. ⛔ Same rule as the block above — NO `SYS_*` Linux constant is minted
@@ -1135,8 +1147,8 @@ fn sys_close(fd): i64 {
     return syscall(SYS_CLOSE, fd);
 }
 
-# v6.0.55: chmod no-op. agnos has no chmod in the frozen 0-33 syscall
-# surface (permissions aren't modeled the POSIX way); returning 0 (success)
+# v6.0.55: chmod no-op. agnos has no chmod call (a file's mode is the one it was
+# created with — sys_open_mode); returning 0 (success)
 # is the pre-authorized stub so consumers that chmod (agnsh history.cyr)
 # build + run without a ud2. See the agnos args+io gap issue / CHANGELOG.
 fn sys_chmod(path, mode): i64 { return 0; }
@@ -1146,6 +1158,18 @@ fn sys_chmod(path, mode): i64 { return 0; }
 # (a3) lands with 1.41.2 mount-routing — passing it now is forward-
 # compatible (kernel ignores a3 until then). Explicit length, no NUL.
 fn sys_open(name, namelen, flags): i64 { return syscall(SYS_OPEN, name, namelen, flags); }
+
+# sys_open with the mode a CREATE gives the file: `mode` 0..07777 (rwx bits, set-id, sticky), stored
+# as given — agnos has no umask, so a caller that wants one applies it. An existing file keeps its
+# mode. Returns a fd, or -1; a mode outside 0..07777 is -1 with nothing created, the kernel's own
+# answer, never cut to a mode the caller did not ask for. Without this a create is 0644.
+# ⚠ ext2 and ZFS keep the mode; FAT and exFAT have none to keep, and a kernel before agnos 1.57.18
+# ignores it and creates 0644 (sys_power_source() < 0 is that kernel). A caller that must not claim
+# a mode it did not get reads it back with sys_stat. CHANGELOG [6.7.22]
+fn sys_open_mode(name, namelen, flags, mode): i64 {
+    if (mode < 0 || mode > 0xFFF) { return 0 - 1; }
+    return syscall(SYS_OPEN, name, namelen, flags | AO_MODE | (mode << AO_MODE_SHIFT));
+}
 
 # lseek(fd, offset, whence) — reposition an open file (agnos 1.46.x).
 # whence 0=SEEK_SET / 1=SEEK_CUR / 2=SEEK_END. Returns the new absolute pos / -1.
