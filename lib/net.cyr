@@ -1291,6 +1291,9 @@ fn net_connect_nb(fd, addr, port, timeout_ms): i64 {
     # the wait for EPOLLOUT is bounded by timeout_ms, EPOLLERR / EPOLLHUP is a refusal, and a conn that
     # did not connect is closed (#50) with the fd left as tcp_socket made it. ⛔ Not #47 with
     # timeout_ms as its own deadline: that answers -1 both for a refusal and for the time running out.
+    # That form serves only a process with no fd left for the wait's epoll instance (a tagged socket takes
+    # none, so a connect works there): asked BEFORE the SYN goes out, and the clock then tells the two
+    # apart. 0 would not wait at all, so one look is 1 ms.
     # An older kernel's #47 blocks ~8 s, whatever timeout_ms says: 0, or _NET_CONN_NB_ERR for every
     # failure (timeout_ms was advisory on every kernel until 6.7.22). An fd that is not a tagged socket
     # fd is refused BEFORE #47 (its conn would leak). CHANGELOG [6.7.12] [6.7.22]
@@ -1298,6 +1301,15 @@ fn net_connect_nb(fd, addr, port, timeout_ms): i64 {
     if (_agnos_sock_in_use(fd) == 1) { return _NET_CONN_NB_ERR; }   # EISCONN: connected or listening
     var nb = _agnos_has_1718();
     var aconn = 0 - 1;
+    if (nb == 1 && _agnos_ep_inst() < 0) {
+        var own = timeout_ms;
+        if (own == 0) { own = 1; }
+        var at0 = clock_now_ms();
+        aconn = sys_sock_connect_dl(_agnos_bswap32(addr), port, 0, own);
+        if (aconn >= 0) { _agnos_sock_bind(fd, aconn); return _NET_CONN_NB_OK; }
+        if (timeout_ms >= 0 && clock_now_ms() - at0 >= timeout_ms) { return _NET_CONN_NB_TIMEOUT; }
+        return _NET_CONN_NB_ERR;
+    }
     if (nb == 1) { aconn = sys_sock_connect_dl(_agnos_bswap32(addr), port, 0, 0); }
     else { aconn = sys_sock_connect(_agnos_bswap32(addr), port, 0); }
     if (aconn < 0) { return _NET_CONN_NB_ERR; }

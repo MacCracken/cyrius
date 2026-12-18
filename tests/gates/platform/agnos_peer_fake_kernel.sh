@@ -120,7 +120,8 @@
 # EPOLLHUP not read -> 1 FAIL (a refusal is "connected"); a failed connect's conn not closed -> 4 FAIL,
 # its slot left bound -> 2 FAIL; http arming the socket's timeout on -38 alone -> 1 FAIL. The connect
 # on a connected fd (it took a second conn and lost the first, a leak): either arm's check removed
-# -> 2 FAIL.
+# -> 2 FAIL. net_connect_nb with no epoll instance: its #47 fallback gone -> 3 FAIL (the connect is
+# refused); its clock test gone -> 1 FAIL; its 0 not made 1 ms -> 1 FAIL.
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1642,8 +1643,41 @@ check "a refusal: _NET_CONN_NB_ERR (-1) when it comes, 200 ms in, its conn close
 run "$T/a23c.cyr" epintr
 check "a signal does not end a connect: the wait goes on for the 1400 ms left" "1500 1400 / 0 none" \
     "$(awk '$1 == "sc" && $2 == 999 && $3 == 331 { exit } $1 == "sc" && $2 == 21 { printf "%s%s", s, $6; s = " " }' "$T/run.log") / $(mark 331) $(closes 330)"
-run "$T/a23c.cyr" epnone
-check "a connect whose wait cannot be made is _NET_CONN_NB_ERR, its conn closed" "-1 3" "$(mark 331) $(closes 330)"
+# No fd left for the epoll instance: a tagged socket takes none of the 32, so the connect must work.
+cat > "$T/a23n.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+var f_t, f = tcp_socket();
+fn go(tag, ms): i64 {
+    var t = sys_uptime_us();
+    syscall(999, tag, 0);
+    var r = net_connect_nb(f, INADDR_LOOPBACK(), 8080, ms);
+    syscall(999, tag + 1, r);
+    syscall(999, tag + 2, sys_uptime_us() - t);
+    syscall(999, tag + 3, _agnos_fd_conn(f));
+    sys_close(f);
+    var n_t, n = tcp_socket();
+    f = n;
+    return 0;
+}
+go(360, 1500);
+go(370, 0);
+go(380, 100);
+go(390, 0 - 1);
+sys_exit(0);
+EOF
+nb() { echo "$(after "$1" 47) / $(mark $(($1 + 1))) $(mark $(($1 + 2))) $(mark $(($1 + 3))) $(closes "$1") $(between "$1" 21)"; }
+run "$T/a23n.cyr" epnone
+check "no epoll instance to be had: #47 takes timeout_ms as its own deadline and connects, with no #21 and no #50" \
+    "2130706433 8080 4294967296 1500 / 0 200000 3 none 0" "$(nb 360)"
+check "  a timeout_ms of 0 is one look of 1 ms and 100 ends at 100: -2, the fd left unconnected; -1 is the kernel's own limit" \
+    "2130706433 8080 4294967296 1 / -2 1000 -1 none 0 | 2130706433 8080 4294967296 100 / -2 100000 -1 none 0 | 2130706433 8080 4294967296 -1 / 0 200000 3 none 0" \
+    "$(nb 370) | $(nb 380) | $(nb 390)"
+run "$T/a23n.cyr" epnoref
+check "  a refusal there is _NET_CONN_NB_ERR (-1) when it comes, with a timeout and without" \
+    "2130706433 8080 4294967296 1500 / -1 200000 -1 none 0 | 2130706433 8080 4294967296 -1 / -1 200000 -1 none 0" \
+    "$(nb 360) | $(nb 390)"
 run "$T/a23c.cyr" epold
 check "a kernel before 1.57.18 keeps the blocking #47 with a3 = 0: 0 connected, no epoll" "2130706433 8080 0 0 / 0 34 0" \
     "$(after 330 47) / $(mark 331) $(mark 333) $(awk '$1 == "sc" && ($2 == 19 || $2 == 20 || $2 == 21) { c++ } END { print c + 0 }' "$T/run.log")"
