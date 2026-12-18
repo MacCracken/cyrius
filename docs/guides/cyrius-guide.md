@@ -6848,7 +6848,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `Functions executed: E/T (p%)`; `--min` gates the executed percentage, and `-v` (or a failed
 > `--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented). A fn counts for
 > the DECLARATION that ran, its file and line (6.7.22), however the include spells the path, and a fn
-> entered in the project's own `dist/` bundle counts for the module that declares it. So a platform's
+> entered in the project's own `dist/` bundle counts for the module that declares it, by the module's
+> path in the `modules` list the bundle is made from (a bundle older than its list counts for nothing,
+> and a warning names it). So a platform's
 > file, or the `#ifdef` arm, this host did not compile stays unexecuted: when another declaration of
 > its name ran, `-v` marks it `(a twin: another declaration of this name ran)` and the report adds
 > `Platform twins not run on this host (x86_64 Linux): N`. ⚠ Through 6.7.21 the count was by NAME, as

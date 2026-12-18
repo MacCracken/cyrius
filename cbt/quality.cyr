@@ -311,7 +311,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         var xmod = 0;
         if (xids != 0) {
             xpath = _covx_path(spath);
-            xmod = _cat2("dist:", str_data(path_basename(str_from(spath))));
+            xmod = _covx_owner(spath);
         }
         var depth = 0;                        # brace depth: only depth-0 fns are top-level
         while (pos < ln) {
@@ -1009,9 +1009,8 @@ fn _covx_run(tests, progs): i64 {
     _covx_xids = _src_ids_new(0);
     _covx_kids = _src_ids_new(0);
     _covx_names = _src_ids_new(0);
-    _covx_bun_path = vec_new();
-    _covx_bun_idx = vec_new();
     _covx_dist = _cat2(_covx_path("dist"), "/");
+    _covx_dists_read();
     if (_covx_xids == 0 || _covx_kids == 0 || _covx_names == 0) { _covx_oom = 1; return 0; }
     if (_covx_total_ok(vec_len(tests) + vec_len(progs)) != 0) { return 0 - 1; }
     var failed = 0;
@@ -1186,10 +1185,11 @@ fn _covx_file(f, n): i64 {
         k = k + 1;
     }
     var raw = _cc_cut(f, n);
-    var p = _covx_path(_covx_opened(raw));
+    var o = _covx_opened(raw);
+    var p = _covx_path(o);
     vec_push(_covx_raws, raw);
     vec_push(_covx_paths, p);
-    vec_push(_covx_buns, _covx_bundle(p));
+    vec_push(_covx_buns, _covx_bundle(p, o));
     _covx_at = vec_len(_covx_raws) - 1;
     return _covx_at;
 }
@@ -1212,30 +1212,110 @@ fn _covx_from(path): i64 {
 
 # ⭐ A test may include the project's own BUNDLE (`include "dist/<pkg>.cyr"`), and what it enters
 # there is a source module's fn at a line of the bundle. `cyrius distlib` opens each module with
-# `# --- <module>.cyr ---`, so a bundle line answers which module declares it and which of that
+# `# --- <basename> ---`, in the order of the `modules` list the bundle is made from, so the j-th such
+# line opens the j-th module, and a bundle line answers which module declares it and which of that
 # module's declarations of the name it is (the k-th: distlib drops lines, so a source's own line
-# numbers do not carry over). Only a bundle in this project's ./dist counts: a vendored one under
-# lib/ is another package, whose module may be named as one here is.
-# Answers 0 for any other file, else { modules, ordinals, names }: three vecs by line
-# (`dist:<module>`, or 0 before the first; 0 on a line that declares no fn; the name declared, a
-# Str, as the source spells it: a record's may carry a `mod`). CHANGELOG [6.7.22]
-var _covx_bun_path = 0;     # the bundles indexed this run, and their indexes
-var _covx_bun_idx = 0;
-fn _covx_bundle(p): i64 {
-    var dl = strlen(_covx_dist);
-    if (strlen(p) <= dl || memeq(p, _covx_dist, dl) == 0) { return 0; }
-    var i = 0;
-    while (i < vec_len(_covx_bun_path)) {
-        if (streq(vec_get(_covx_bun_path, i), p) == 1) { return vec_get(_covx_bun_idx, i); }
-        i = i + 1;
+# numbers do not carry over). The module is its PATH: two modules may share a basename, one platform's
+# file and the other's, and a file outside the list may have a listed one's. Only the bundles this
+# manifest makes count (`cyrius distlib --modular`'s files, one per module, with them): a vendored one
+# under lib/ is another package, whose module may be named as one here is. CHANGELOG [6.7.22]
+#
+# `_covx_dists`: the bundle files that exist, 32 bytes each: { key path, path, modules (a vec of
+# paths), index (`_covx_bundle_index`; -1 = not read yet) }.
+var _covx_dists = 0;
+
+# Whose declaration a module's is, in a bundle's key: `dist:` and the module's own key path.
+fn _covx_owner(p): i64 { return _cat2("dist:", _covx_path(p)); }
+
+fn _covx_dists_read(): i64 {
+    _covx_dists = vec_new();
+    if (_mf_load() != 1) { return 0; }
+    var pkg = _mf_str("package", "name");
+    if (pkg == 0) { pkg = "lib"; }
+    _covx_dist_of(pkg, 0);
+    var names = alloc(4096);
+    var n = _distlib_enum_profiles(_mf_buf, _mf_len, names, 4096);
+    while (n > 0) {
+        _covx_dist_of(pkg, names);
+        names = names + strlen(names) + 1;
+        n = n - 1;
     }
-    var idx = _covx_bundle_index(p);
-    vec_push(_covx_bun_path, p);
-    vec_push(_covx_bun_idx, idx);
-    return idx;
+    _toml_bad = 0;
+    return 0;
 }
 
-# The module a marker line b[s, e) opens, as `dist:<module>`, or 0.
+# The bundle of one `modules` list, and the list's `--modular` files.
+fn _covx_dist_of(pkg, profile): i64 {
+    var mods = _distlib_modules(profile);
+    if (mods == 0) { mods = vec_new(); }
+    _covx_dist_add(_distlib_bundle_path(pkg, profile), mods);
+    var i = 0;
+    while (i < vec_len(mods)) {
+        var one = vec_new();
+        vec_push(one, vec_get(mods, i));
+        _covx_dist_add(make_path(make_path("dist", pkg), _path_base(vec_get(mods, i))), one);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The entry of the bundle file `path`, or 0 when there is no such file. A `--modular` file that two
+# profiles make from different modules is nobody's: it keeps no module.
+fn _covx_dist_add(path, mods): i64 {
+    if (file_exists(path) == 0) { return 0; }
+    var k = _covx_path(path);
+    var d = _covx_dist_at(k);
+    if (d != 0) {
+        var was = load64(d + 16);
+        if (vec_len(was) == 1 && vec_len(mods) == 1) {
+            if (streq(_covx_path(vec_get(was, 0)), _covx_path(vec_get(mods, 0))) == 1) { return d; }
+        }
+        store64(d + 16, vec_new());
+        return d;
+    }
+    d = alloc(32);
+    store64(d, k);
+    store64(d + 8, path);
+    store64(d + 16, mods);
+    store64(d + 24, 0 - 1);
+    vec_push(_covx_dists, d);
+    return d;
+}
+
+fn _covx_dist_at(k): i64 {
+    var i = 0;
+    while (i < vec_len(_covx_dists)) {
+        if (streq(load64(vec_get(_covx_dists, i)), k) == 1) { return vec_get(_covx_dists, i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The index of the bundle whose key path is `k`, opened as `path`, or 0 for any other file. A file in
+# ./dist that no list makes (a renamed package's old bundle) is read as a bundle of no module, so its
+# module lines are named as a list's mismatch is.
+fn _covx_bundle(k, path): i64 {
+    var d = _covx_dist_at(k);
+    if (d == 0) {
+        var dl = strlen(_covx_dist);
+        if (strlen(k) <= dl || memeq(k, _covx_dist, dl) == 0) { return 0; }
+        d = _covx_dist_add(path, vec_new());
+        if (d == 0) { return 0; }
+    }
+    if (load64(d + 24) == 0 - 1) { store64(d + 24, _covx_bundle_index(load64(d + 8), load64(d + 16))); }
+    return load64(d + 24);
+}
+
+# 1 when the line b[s, e) is `# --- <m's basename> ---`, the line that opens the module `m`.
+fn _covx_opens(b, s, e, m): i64 {
+    var bn = _path_base(m);
+    var l = strlen(bn);
+    if (e - s != l + 10 || memeq(b + s, "# --- ", 6) == 0) { return 0; }
+    if (memeq(b + s + 6, bn, l) == 0) { return 0; }
+    return memeq(b + e - 4, " ---", 4);
+}
+
+# 1 when the line b[s, e) has that shape for some `.cyr` file.
 fn _covx_marker(b, s, e): i64 {
     if (e - s < 15 || memeq(b + s, "# --- ", 6) == 0) { return 0; }
     if (memeq(b + e - 8, ".cyr ---", 8) == 0) { return 0; }
@@ -1244,34 +1324,66 @@ fn _covx_marker(b, s, e): i64 {
         if (load8(b + i) == 32) { return 0; }
         i = i + 1;
     }
-    return _cat2("dist:", _cc_cut(b + s + 6, e - s - 10));
+    return 1;
 }
 
-fn _covx_bundle_index(p): i64 {
+# How many lines of the module `m`'s own text have it (a comment, carried into the bundle).
+fn _covx_markers(m): i64 {
     var n = 0;
-    var b = file_read_whole(p, &n);
+    var b = file_read_whole(m, &n);
     if (b == 0) { return 0; }
-    var h = 0;
-    var head = n;
-    if (head > 2048) { head = 2048; }
-    while (h + 28 <= head && memeq(b + h, "Generated by: cyrius distlib", 28) == 0) { h = h + 1; }
-    if (h + 28 > head) { return 0; }
-    var t = _cc_cut(b, n);             # the text: the markers are comments, blanked in `b`
+    var c = 0;
+    var s = 0;
+    while (s < n) {
+        var e = s;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        c = c + _covx_marker(b, s, e);
+        s = e + 1;
+    }
+    return c;
+}
+
+# The index of the bundle `path` made from `modules`: { owners, ordinals, names }, three vecs by line
+# (`_covx_owner` of the module, or 0 before the first; 0 on a line that declares no fn; the name
+# declared, a Str, as the source spells it: a record's may carry a `mod`). 0, after a warning, when the
+# module lines are not the list's, one for one: a bundle older than its list would credit another file.
+fn _covx_bundle_index(path, modules): i64 {
+    var n = 0;
+    var b = file_read_whole(path, &n);
+    if (b == 0) { return 0; }
+    var t = _cc_cut(b, n);             # the text: the module lines are comments, blanked in `b`
     _src_blank_noncode(b, n);
+    _src_mods(b, n);
     var mods = vec_new();
     var ords = vec_new();
     var nams = vec_new();
     var seen = _src_ids_new(0);
     if (seen == 0) { _covx_oom = 1; return 0; }
     var owner = 0;
+    var next = 0;                      # the modules opened so far ...
+    var own = 0;                       # ... and such lines still to come in the last one's own text
+    var fits = 1;
     var depth = 0;
-    _src_mods(b, n);
     var s = 0;
     while (s < n) {
         var e = s;
         while (e < n && load8(b + e) != 10) { e = e + 1; }
-        var mk = _covx_marker(t, s, e);
-        if (mk != 0) { owner = mk; depth = 0; }
+        var op = 0;
+        if (own == 0 && next < vec_len(modules)) {
+            op = _covx_opens(t, s, e, vec_get(modules, next));
+            if (s == 0 && op == 0) { op = _covx_modular(t, e); }
+        }
+        if (op == 1) {
+            var m = vec_get(modules, next);
+            owner = _covx_owner(m);
+            own = _covx_markers(m);
+            next = next + 1;
+            depth = 0;
+        }
+        elif (_covx_marker(t, s, e) == 1) {
+            if (own == 0) { fits = 0; }
+            own = own - 1;
+        }
         var k = 0;
         var nm = 0;
         if (owner != 0 && depth == 0) {
@@ -1288,11 +1400,25 @@ fn _covx_bundle_index(p): i64 {
         vec_push(nams, nm);
         s = e + 1;
     }
+    if (fits == 0 || next != vec_len(modules)) {
+        var w = _cat2("coverage --exec: the modules in ", path);
+        w = _cat2(w, " are not the manifest's `modules` list, so the fns entered there count for no source file");
+        _warn(_cat2(w, " (`cyrius distlib` makes it again)"));
+        return 0;
+    }
     var idx = alloc(24);
     store64(idx, mods);
     store64(idx + 8, ords);
     store64(idx + 16, nams);
     return idx;
+}
+
+# 1 when t[0, e), a file's first line, is a `cyrius distlib --modular` file's: the rest is its one module.
+fn _covx_modular(t, e): i64 {
+    var h = "(cyrius distlib --modular)";
+    var l = strlen(h);
+    if (e < l) { return 0; }
+    return memeq(t + e - l, h, l);
 }
 
 # Which declaration of nm[0, nl) in `p` this is, counting from 1 and remembering it in `seen`.
