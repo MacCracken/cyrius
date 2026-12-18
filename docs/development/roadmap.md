@@ -52,7 +52,7 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 |---|---|
 | 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
 | 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) — 6.7.20 and 6.7.21 ✅ shipped; 6.7.22 next |
-| 6.7.23 | repair release 5: the 14 issues no release held (the user, 2026-12-18), after 6.7.22 |
+| 6.7.23 | repair release 5: the data-carrying enum variants proposal and the 14 issues no release held (the user, 2026-12-18), after 6.7.22 |
 | closeout | **after 6.7.23** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
@@ -119,8 +119,12 @@ sandhi and sankoch on their 6.7.18 pin, bayan and sigil after this release; 6.7.
 further wave.
 
 **6.7.23** — repair release 5 (the user, 2026-12-18: "lets add 6.7.23 as repair release 5 for the remaining unplaced
-issues, before the closeout"). It takes the 14 issues no release held, and whatever 6.7.22 files (at most five):
+issues, before the closeout"). It takes one proposal, the 14 issues no release held, and whatever 6.7.22 files (at most
+five):
 
+- **The proposal:** [data-carrying enum variants](proposals/2026-12-02-data-carrying-enum-variants.md), stages 1 and 2
+  (the user, 2026-12-18: "Yes, include it"). Stage 2, its derives, is the tagged-variant half of the JSON-shapes issue
+  below, so the two are built once, together. Stage 3's items stay later.
 - **Floats:** [the f32 decimal parse](issues/2026-11-12-no-f32-decimal-parse.md) ·
   [f32 returns, f32 constants and f16](issues/2026-11-15-f32-returns-consts-and-f16.md) (its constants need that parse) ·
   [the undiagnosed f32 mixes](issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) ·
@@ -137,10 +141,8 @@ issues, before the closeout"). It takes the 14 issues no release held, and whate
   [Unicode lowercase, properties and the UTF-8 decoder](issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md).
 - **sigil, in its own repo:** [runtime logging](issues/2026-10-12-sigil-has-no-runtime-logging.md), released and refolded.
 
-Its open has the one decision round: every new spelling (the f32 forms, the fma, the derive attributes), the new float
-warnings, the Unicode data version and sigil's log levels. The one proposal left,
-[data-carrying enum variants](proposals/2026-12-02-data-carrying-enum-variants.md), is not placed in it; its stage 2 is
-the tagged-variant half of the JSON-shapes issue, so that open decides the two together.
+Its open has the one decision round: every new spelling (the enum form, the f32 forms, the fma, the derive attributes),
+the proposal's other open questions, the new float warnings, the Unicode data version and sigil's log levels.
 
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two

@@ -2,8 +2,11 @@
 
 **Filed:** 2026-12-02 from mastishk (Rust 1.3.0 → Cyrius 2.0.0 port), cyrius 6.7.18.
 **Status:** 🟡 **PROPOSED**. A language expansion with measured consumer workarounds. Nothing is blocked.
-**Placement:** the maintainer's call. Stage 1 is frontend-only and stands alone; it could sit with the 6.7.x proposals
-(`roadmap.md:106`, "later in the 6.7.x line"). Stage 2 is ask 2 of the open derive issue and lands with that work.
+**Placement:** 6.7.23 — stages 1 and 2 (repair release 5) — never 7.x. Stage 1 is frontend-only; stage 2 is ask 2 of the
+open derive issue, in the same release. Stage 3's items stay later, each on its own, unless an open question below
+brings one in.
+**Decision (user, 2026-12-18):** included in 6.7.23 ("Yes, include it"). The open questions below are asked in 6.7.23's
+one decision round.
 **Severity:** Quality of life and representation, with one latent-correctness edge. Fourteen repos hand-roll the
 shape. Separately, a payload pattern in a `match` today compiles as a constructor call. That call never matches a
 boxed enum, and on a `: stack` enum it matches but binds nothing (below).
