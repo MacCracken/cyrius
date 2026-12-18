@@ -1,6 +1,6 @@
 # exec_child_signal_state.tcyr — CROSS-HOST: every child lib/process.cyr's exec family starts
 # (run, run_capture, spawn, exec_vec, exec_capture_status, exec_capture, exec_env, exec_vec_str,
-# exec_capture_str, exec_env_str, exec_cmd) begins with a fresh program's signal state, NOT its
+# exec_capture_str, exec_env_str, exec_cmd, exec_feed) begins with a fresh program's signal state, NOT its
 # parent's: SIGPIPE and SIGXFSZ at SIG_DFL and an empty signal mask (on macOS since 6.7.12). Every other
 # ignore is KEPT — a SIGHUP that `nohup` ignored is the operator's choice. Runs on ecb (macOS
 # arm64), ach (Intel Mac) and pi (aarch64) through the release gate's cross-OS leg; Windows has no
@@ -174,6 +174,8 @@ fn _parent(): i64 {
     assert_eq(exec_env(_av("sig"), env), 64, "exec_env");
     assert_eq(exec_vec_str(_avs("sig")), 64, "exec_vec_str");
     assert_eq(_cap_bits(buf, exec_capture_str(_avs("sigc"), buf, 64)), 0, "exec_capture_str");
+    exec_feed(_av("sig"), "x", 1, 0, 0, 0, st);
+    assert_eq(load64(st), 64, "exec_feed");
     var envs = vec_new();
     vec_push(envs, str_from("CYRIUS_SIGNAL_STATE_TEST=1"));
     assert_eq(exec_env_str(_avs("sig"), envs), 64, "exec_env_str");

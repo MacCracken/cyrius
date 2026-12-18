@@ -2448,6 +2448,10 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_accept_timeout_inherit.sh"
 # same arity (derived from the #ifndef CYRIUS_TARGET_AGNOS regions, not a hand list).
 _chk_gate "$ROOT/tests/gates/platform/agnos_process_peer_parity.sh"
 
+# 6.7.22 — exec_feed (bytes into a child's stdin while its stderr is read): agnos's syscalls against the
+# fake kernel, the .tcyr natively and on cxvm, and five mutants (SIGPIPE, the exit, the deadlock, PATH).
+_chk_gate "$ROOT/tests/gates/platform/exec_feed_contract.sh"
+
 # 6.6.10 bite 13 — lib/regression_agnos.cyr's spawn / capture / deadline verbs run real children
 # (they were constant stubs): pipes on fds 0/1/2 armed through #62, outputs DRAINED by one
 # interleaved non-blocking pump (a write-all-then-read pump deadlocks: mode rgin), the source

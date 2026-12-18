@@ -123,11 +123,11 @@ need lib/tls_native_hs12.cyr 1 'var expected\[_TLS12_VERIFY_DATA_LEN\];' "the ex
 need lib/tls_native_hs12.cyr 2 'var seed\[_TLS12_SEED_LEN\];' "the PRF seeds"
 need lib/tls_native_hs12.cyr 2 '&seed, _TLS12_SEED_LEN, ' "the PRF reads the seed length it sized"
 need lib/tls_native_hs13.cyr 1 'var hrr\[_TLS_RANDOM_LEN\];' "the HRR sentinel random"
-need lib/process_agnos.cyr 10 'var b\[_SPAWN_ARGV_MAX\];' "agnos argv blobs"
+need lib/process_agnos.cyr 11 'var b\[_SPAWN_ARGV_MAX\];' "agnos argv blobs"
 need lib/async_agnos.cyr 1 'var b\[_SPAWN_ARGV_MAX\];' "agnos async argv blob"
 need lib/regression_agnos.cyr 3 'var b\[_SPAWN_ARGV_MAX\];' "agnos regression argv blobs"
 # 6.7.9
-need lib/process_agnos.cyr 2 'var e\[_SPAWN_ENV_MAX\];' "agnos env blobs"
+need lib/process_agnos.cyr 3 'var e\[_SPAWN_ENV_MAX\];' "agnos env blobs"
 need lib/regression_agnos.cyr 3 'var e\[_SPAWN_ENV_MAX\];' "agnos regression env blobs"
 need lib/async_agnos.cyr 1 'var e\[_SPAWN_ENV_MAX\];' "agnos async env blob"
 need lib/process_agnos.cyr 1 '_agp_put_elem\(b, off, _SPAWN_ENV_MAX, ' "the env vec is capped at the blob it fills"

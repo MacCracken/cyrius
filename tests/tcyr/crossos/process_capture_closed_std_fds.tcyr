@@ -1,7 +1,7 @@
 # process_capture_closed_std_fds.tcyr — CROSS-HOST: a process started with std fd 0, 1 or 2
 # CLOSED still gets a child's real output from every capture verb, and the child still starts
 # with stdout and stderr open. lib/process.cyr (run_capture, exec_capture_status / exec_capture,
-# exec_env, exec_capture_str, exec_env_str) and lib/regression.cyr (every verb that redirects a
+# exec_env, exec_capture_str, exec_env_str, exec_feed) and lib/regression.cyr (every verb that redirects a
 # std fd; the ssh / scp ones take the same helper). lib/pam.cyr's stdin redirect has the same
 # guard and no row here: its one observable difference needs a real password. Runs on ecb
 # (macOS arm64), ach (Intel Mac) and pi (aarch64) through the release gate's cross-OS leg;
@@ -143,6 +143,7 @@ fn _row(row): i64 {
     if (row == 12) { return _cap_bits(buf, exec_capture_str(_avs(me, "fds"), buf, 64)); }
     if (row == 13) { return exec_env(_av(me, "fdq"), vec_new()); }
     if (row == 14) { return exec_env_str(_avs(me, "fdq"), vec_new()); }
+    if (row == 15) { exec_feed(_av(me, "fdq"), "x", 1, 0, 0, 0, st); return load64(st); }
     if (row == 20) {
         var n20 = regression_exec_with_arg_capture_status(me, "fds", buf, 64, 0, st);
         return _cap_status(buf, n20, st);
@@ -200,6 +201,11 @@ assert_eq(_closed(0, 13), 64, "exec_env, control");
 assert_eq(_closed(4, 13), 64, "exec_env, fd 2 closed: stderr open (/dev/null)");
 assert_eq(_closed(0, 14), 64, "exec_env_str, control");
 assert_eq(_closed(4, 14), 64, "exec_env_str, fd 2 closed: stderr open");
+# exec_feed gives the child all three, so every mask must leave all three open: its pipes and its
+# /dev/null then take the freed numbers in every order. CHANGELOG [6.7.22]
+for (var m = 0; m < 8; m += 1) {
+    assert_eq(_closed(m, 15), 64, "exec_feed, every mask of closed std fds (0..7): all three open");
+}
 
 test_group("lib/regression.cyr: every std fd open in the child, whichever the caller closed");
 # The capturing verbs answer the child's bits (0: all open), the others its exit (64 + bits).

@@ -1,0 +1,422 @@
+# exec_feed.tcyr — CROSS-HOST: lib/process.cyr's exec_feed hands a child its stdin while it reads the
+# child's stderr, and ends when the child does. Three implementations (POSIX fork and a poll loop,
+# Windows CreateProcessW and two threads, agnos #43 and an O_NONBLOCK pump), so it runs on ecb (macOS
+# arm64), ach (Intel Mac), cass (Windows PE) and pi (aarch64) through the cross-OS leg; agnos's
+# syscalls are tests/gates/platform/exec_feed_contract.sh's.
+#
+# ⛔ WHY (6.7.22). No verb gave a child a stdin to read, so every consumer that piped data into a
+# tool wrote its own fork and met the same four traps
+# (issues/2026-11-14-process-has-no-spawn-that-feeds-stdin.md): a deadlock when the child fills its
+# stderr first, a SIGPIPE that ends the PARENT when the child exits without reading, a wait for a
+# stderr that a background process holds open, and the PATH lookup with the environment. The four
+# cases the filing lists are groups 1-4, sizes as filed.
+#
+# THE MECHANISM (exec_capture_status.tcyr's): the test spawns ITSELF. With no arguments it is the
+# PARENT; with one it is a CHILD whose mode is that argument. Exit codes are deliberately not
+# 0 / 1 / 2 / 127, so "the child ran and said so" cannot be confused with "nothing ran".
+# CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/result.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+
+const MIB = 1048576;
+const FLOOD = 307200;                    # 300 KB, as filed
+const ERRCAP = 4096;
+
+# ── the children ──
+
+# Read stdin to its end: the bytes read, or -1 when one is not the parent's pattern at its offset.
+fn _read_all(): i64 {
+    var b[8192];
+    var total = 0;
+    var n = sys_read(0, &b, 8192);
+    while (n > 0) {
+        for (var i = 0; i < n; i += 1) {
+            if (load8(&b + i) != ((total + i) * 7 + 3) % 251) { return 0 - 1; }
+        }
+        total += n;
+        n = sys_read(0, &b, 8192);
+    }
+    if (n < 0) { return 0 - 1; }
+    return total;
+}
+
+# Write `n` bytes of 'e' to fd `fd`; 1 when every one was taken.
+fn _write_n(fd, n): i64 {
+    var b[1024];
+    for (var i = 0; i < 1024; i += 1) { store8(&b + i, 101); }
+    var off = 0;
+    while (off < n) {
+        var c = n - off;
+        if (c > 1024) { c = 1024; }
+        var w = sys_write(fd, &b, c);
+        if (w <= 0) { return 0; }
+        off += w;
+    }
+    return 1;
+}
+
+# Start "hold" — a process that keeps this one's stdin and stderr open and outlives it — and say
+# its pid on stderr. Windows: spawn answers a handle, so the process is made the way spawn makes it
+# and its id read from PROCESS_INFORMATION (+16).
+fn _leave_one(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var pi[24];
+    var w = _win_wcmdline3(argv(0), "hold", 0);
+    if (_win_create_process_job(w, 0, 0, &pi, 0) == 0) { return 0; }
+    fmt_int_fd(2, load32(&pi + 16));
+    return 1;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var t, pid = spawn(argv(0), "hold", 0);
+    if (t == Err) { return 0; }
+    fmt_int_fd(2, pid);
+    return 1;
+    #endif
+}
+
+#ifndef CYRIUS_TARGET_AGNOS
+# End process `pid`: 1 when it was running, else 0. (taskkill's own answer is its exit code.)
+fn _end(pid): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var line[64];
+    memcpy(&line, "taskkill /F /PID ", 17);
+    var n = 17 + fmt_int_buf(pid, &line + 17);
+    memcpy(&line + n, " >nul 2>nul", 12);
+    if (exec_cmd(&line) == 0) { return 1; }
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    if (sys_kill(pid, 0) != 0 || _proc_zombie(pid) == 1) { return 0; }
+    sys_kill(pid, 9);
+    return 1;
+    #endif
+}
+
+# 1 once process `pid` has gone, asked for about 2 s: on POSIX the last descendants of an ended tree
+# are reaped by whoever adopted them.
+fn _gone(pid): i64 {
+    #ifndef CYRIUS_TARGET_WIN
+    for (var k = 0; k < 100; k += 1) {
+        if (sys_kill(pid, 0) != 0 || _proc_zombie(pid) == 1) { return 1; }
+        sleep_ms(20);
+    }
+    #endif
+    return 1 - _end(pid);
+}
+#endif
+
+fn _child(mode): i64 {
+    if (streq(mode, "sum") == 1) {           # what arrived, whole and in order, on stderr
+        fmt_int_fd(2, _read_all());
+        return 73;
+    }
+    if (streq(mode, "noread") == 1) { return 29; }
+    if (streq(mode, "flood") == 1) {         # stderr first: the parent must be reading by then
+        if (_write_n(2, FLOOD) == 0) { return 30; }
+        if (_read_all() != MIB) { return 31; }
+        return 32;
+    }
+    if (streq(mode, "out") == 1) {           # a stdout nobody reads takes everything
+        if (_write_n(1, MIB) == 0) { return 33; }
+        return 34;
+    }
+    if (streq(mode, "kill") == 1) {
+        #ifndef CYRIUS_TARGET_WIN
+        sys_kill(sys_getpid(), 9);
+        #endif
+        return 35;
+    }
+    if (streq(mode, "bg") == 1) {
+        if (_leave_one() == 0) { return 36; }
+        return 37;
+    }
+    if (streq(mode, "hold") == 1) { sleep_ms(8000); return 38; }
+    if (streq(mode, "hang") == 1) { _leave_one(); sleep_ms(30000); return 39; }
+    if (streq(mode, "forever") == 1) {       # stderr that never stops, so only the deadline ends it
+        var t0 = clock_now_ms();
+        while (clock_now_ms() - t0 < 30000) { if (_write_n(2, 65536) == 0) { return 40; } }
+        return 41;
+    }
+    if (streq(mode, "slow") == 1) {          # 8 x 128 KiB, 300 ms apart: longer than the deadline
+        var b = alloc(131072);
+        for (var i = 0; i < 8; i += 1) {
+            var got = 0;
+            while (got < 131072) {
+                var n = sys_read(0, b + got, 131072 - got);
+                if (n <= 0) { return 42; }
+                got += n;
+            }
+            sleep_ms(300);
+        }
+        return 43;
+    }
+    if (streq(mode, "env") == 1) {
+        if (getenv("PATH") == 0) { return 44; }
+        return 45;
+    }
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (streq(mode, "sig") == 1) { return _sig_child(); }
+    if (streq(mode, "pend") == 1) { return _pend_child(1); }
+    if (streq(mode, "nopend") == 1) { return _pend_child(0); }
+    #endif
+    #endif
+    return 11;
+}
+
+# This program as a PATH, never a bare name: exec_feed looks a bare one up on PATH and nowhere else,
+# and cmd.exe hands a program it found in the current directory its bare name as argv[0].
+fn _self(): i64 {
+    var a0 = argv(0);
+    #ifdef CYRIUS_TARGET_WIN
+    if (_pwh_name_len(a0) >= 0) {
+        var n = strlen(a0);
+        var p = alloc(n + 3);
+        memcpy(p, ".\\", 2);
+        memcpy(p + 2, a0, n + 1);
+        return p;
+    }
+    #endif
+    return a0;
+}
+
+fn _av(mode): i64 {
+    var av = vec_new();
+    vec_push(av, _self());
+    vec_push(av, mode);
+    return av;
+}
+
+# `n` bytes of the pattern _read_all checks.
+fn _data(n): i64 {
+    var d = alloc(n + 1);
+    for (var i = 0; i < n; i += 1) { store8(d + i, (i * 7 + 3) % 251); }
+    return d;
+}
+
+# The decimal number in buf[0..n), or -1.
+fn _num(buf, n): i64 {
+    if (n <= 0) { return 0 - 1; }
+    var v = 0;
+    for (var i = 0; i < n; i += 1) {
+        var c = load8(buf + i);
+        if (c < 48 || c > 57) { return 0 - 1; }
+        v = v * 10 + c - 48;
+    }
+    return v;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+fn _mask(): i64 {
+    var cur[8];
+    store64(&cur, 0);
+    if (sys_sigprocmask(SIG_BLOCK, 0, &cur) < 0) { return 0 - 1; }
+    return load64(&cur);
+}
+
+# exec_feed under SIGPIPE at SIG_DFL and NOT blocked, to a child that never reads: the filed way to
+# lose the parent. Answers 50 when it lives and its mask is untouched.
+fn _sig_child(): i64 {
+    signal_default(SIGPIPE);
+    var none[8];
+    store64(&none, 0);
+    sys_sigprocmask(SIG_SETMASK, &none, 0);
+    var st[16];
+    exec_feed(_av("noread"), _data(MIB), MIB, 0, 0, 0, &st);
+    if (load64(&st) != 29) { return 51; }
+    if (_mask() != 0) { return 52; }
+    return 50;
+}
+
+# The caller blocks SIGPIPE — and with `pending` 1 has one waiting — around an exec_feed whose child
+# never reads. The mask must be the caller's after it; then SIGPIPE is unblocked, and the one the
+# caller had pending must still be there to end this process (128 + 13), or, with none, nothing may
+# arrive (50).
+fn _pend_child(pending): i64 {
+    signal_default(SIGPIPE);
+    var set[8];
+    store64(&set, 0x1002);                   # bit 12 SIGPIPE, bit 1 SIGINT (Linux and Darwin)
+    sys_sigprocmask(SIG_SETMASK, &set, 0);
+    if (pending == 1) { sys_kill(sys_getpid(), SIGPIPE); }
+    var st[16];
+    exec_feed(_av("noread"), _data(MIB), MIB, 0, 0, 0, &st);
+    if (load64(&st) != 29) { return 51; }
+    if (_mask() != 0x1002) { return 52; }
+    store64(&set, 0);
+    sys_sigprocmask(SIG_SETMASK, &set, 0);   # a pending SIGPIPE is delivered here
+    return 50;
+}
+
+# The lowest fd a new pipe gets: the same before and after a call that left nothing open.
+fn _next_fd(): i64 {
+    var p[16];
+    if (sys_pipe(&p) < 0) { return 0 - 1; }
+    sys_close(load32(&p));
+    sys_close(load32(&p + 4));
+    return load32(&p);
+}
+#endif
+#endif
+
+fn _parent(): i64 {
+    var err = alloc(FLOOD);
+    var st = alloc(16);
+    var el = 0;
+    var d4 = _data(4 * MIB);
+
+    test_group("1. a 1 MiB input is read whole");
+    var r = exec_feed(_av("sum"), d4, MIB, err, ERRCAP, &el, st);
+    assert_eq(r, MIB, "every byte was handed over");
+    assert_eq(_num(err, el), MIB, "the child read 1 MiB, each byte the one sent, and saw its end");
+    assert_eq(load64(st), 73, "its exit code came back");
+    assert_eq(load64(st + 8), 0, "a normal exit is not reported as a signal");
+
+    test_group("2. a 4 MiB input to a child that exits without reading: the parent survives");
+    r = exec_feed(_av("noread"), d4, 4 * MIB, err, ERRCAP, &el, st);
+    assert_eq(load64(st), 29, "the child's own exit, not its parent's SIGPIPE");
+    assert_eq(r >= 0, 1, "the call answers what the pipe took");
+    assert_lt(r, 4 * MIB, "...which is less than it was given");
+    assert_eq(el, 0, "and no stderr");
+
+    test_group("3. 300 KB of stderr before 1 MiB of input is read: no deadlock");
+    r = exec_feed(_av("flood"), d4, MIB, err, FLOOD, &el, st);
+    assert_eq(load64(st), 32, "the child wrote it all, then read it all");
+    assert_eq(r, MIB, "the input went in whole");
+    assert_eq(el, FLOOD, "stderr was kept whole when there is room");
+    store8(err + 100, 88);
+    r = exec_feed(_av("flood"), d4, MIB, err, 100, &el, st);
+    assert_eq(load64(st), 32, "with room for 100 bytes the rest is read and dropped");
+    assert_eq(el, 100, "100 bytes kept");
+    assert_eq(load8(err + 99), 101, "...the first ones");
+    assert_eq(load8(err + 100), 88, "...and nothing past them touched");
+    r = exec_feed(_av("flood"), d4, MIB, 0, 0, 0, st);
+    assert_eq(load64(st), 32, "no buffer and no length wanted: drained all the same");
+
+    test_group("4. a death by signal");
+    exec_feed(_av("kill"), d4, 10, err, ERRCAP, &el, st);
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(load64(st), 35, "Windows has no signals: the child's exit");
+    assert_eq(load64(st + 8), 0, "...and never the signal bit");
+    #else
+    assert_eq(load64(st), 128 + 9, "128 + SIGKILL");
+    assert_eq(load64(st + 8), 1, "with the signal bit");
+    #endif
+
+    test_group("the child's exit ends the call, whoever still holds its pipes");
+    var t0 = clock_now_ms();
+    r = exec_feed(_av("bg"), d4, 4 * MIB, err, ERRCAP, &el, st);
+    var ms = clock_now_ms() - t0;
+    assert_eq(load64(st), 37, "the child's exit");
+    assert_lt(ms, 6000, "long before the 8 s its background process lives");
+    var pid = _num(err, el);
+    assert_gt(pid, 0, "what the child wrote just before it exited was kept");
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(_end(pid), 1, "that process still runs: it is left alone");
+    #endif
+
+    test_group("stdout goes nowhere, an empty input is an end of file");
+    exec_feed(_av("out"), d4, 1, err, ERRCAP, &el, st);
+    assert_eq(load64(st), 34, "1 MiB of stdout was taken and dropped");
+    r = exec_feed(_av("sum"), 0, 0, err, ERRCAP, &el, st);
+    assert_eq(r, 0, "nothing was handed over");
+    assert_eq(_num(err, el), 0, "the child read end of file at once");
+    assert_eq(load64(st), 73, "and ran to its end");
+
+    test_group("argv[0] is looked up on PATH; the child gets this process's environment");
+    exec_feed(_av("env"), d4, 1, err, ERRCAP, &el, st);
+    assert_eq(load64(st), 45, "PATH reached the child");
+    var sh = vec_new();
+    #ifdef CYRIUS_TARGET_WIN
+    vec_push(sh, "cmd");
+    vec_push(sh, "/c");
+    vec_push(sh, "exit 23");
+    #else
+    vec_push(sh, "sh");
+    vec_push(sh, "-c");
+    vec_push(sh, "cat >/dev/null; exit 23");
+    #endif
+    r = exec_feed(sh, d4, 1000, err, ERRCAP, &el, st);
+    assert_eq(load64(st), 23, "a bare name ran");
+    assert_eq(r, 1000, "and was fed");
+    var no = vec_new();
+    vec_push(no, "cyrius-no-such-tool");
+    store64(&el, 7);
+    assert_eq(exec_feed(no, d4, 1000, err, ERRCAP, &el, st), 0 - 1, "a name PATH does not have: nothing ran");
+    assert_eq(load64(st), 0 - 1, "...and the status says so");
+    assert_eq(el, 0, "...with no stderr");
+    assert_eq(exec_feed(vec_new(), d4, 1, err, ERRCAP, &el, st), 0 - 1, "an empty argv: nothing ran");
+    assert_eq(exec_feed(_av("sum"), d4, 0 - 2, err, ERRCAP, &el, st), 0 - 1,
+      "a negative length (a failed read's -errno) is refused, not fed as an empty input");
+    assert_eq(load64(st), 0 - 1, "...and nothing ran");
+
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("a deadline ends the tree and reports -2");
+    var kills = proc_deadline_kills();
+    var prev = proc_set_timeout_ms(1000);
+    t0 = clock_now_ms();
+    r = exec_feed(_av("hang"), d4, 4 * MIB, err, ERRCAP, &el, st);
+    ms = clock_now_ms() - t0;
+    assert_eq(load64(st), 0 - 2, "a child that neither reads nor exits");
+    assert_lt(ms, 20000, "ended long before its own 30 s");
+    assert_eq(proc_deadline_kills(), kills + 1, "counted once");
+    assert_lt(r, 4 * MIB, "what it had taken is still reported");
+    pid = _num(err, el);
+    assert_gt(pid, 0, "the stderr it had written is kept");
+    assert_eq(_gone(pid), 1, "its own child was ended with it");
+    t0 = clock_now_ms();
+    exec_feed(_av("forever"), d4, 1, err, 100, &el, st);
+    ms = clock_now_ms() - t0;
+    assert_eq(load64(st), 0 - 2, "stderr nobody keeps is not progress: an endless one is cut");
+    assert_lt(ms, 20000, "...in time");
+    r = exec_feed(_av("slow"), d4, MIB, err, ERRCAP, &el, st);
+    assert_eq(load64(st), 43, "a child that keeps taking input for 2.4 s is working, not hung");
+    assert_eq(r, MIB, "...and gets all of it");
+    proc_set_timeout_ms(prev);
+    #endif
+
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("no SIGPIPE, and the caller's signal state is its own");
+    var t1, v1 = run(argv(0), "sig", 0);
+    assert_eq(result_unwrap_or(t1, v1, 0 - 1), 50, "SIGPIPE at SIG_DFL, unblocked: the caller lives");
+    var t2, v2 = run(argv(0), "nopend", 0);
+    assert_eq(result_unwrap_or(t2, v2, 0 - 1), 50, "SIGPIPE blocked: none is left pending behind it");
+    var t3, v3 = run(argv(0), "pend", 0);
+    assert_eq(result_unwrap_or(t3, v3, 0 - 1), 128 + 13, "one the caller had pending is still pending");
+
+    test_group("nothing is left open");
+    var fd0 = _next_fd();
+    exec_feed(_av("sum"), d4, 100, err, ERRCAP, &el, st);
+    exec_feed(_av("noread"), d4, MIB, err, ERRCAP, &el, st);
+    exec_feed(no, d4, 1, err, ERRCAP, &el, st);
+    assert_eq(_next_fd(), fd0, "the next pipe gets the fd it would have had");
+    #endif
+    #endif
+    return 0;
+}
+
+alloc_init();
+args_init();
+if (argc() > 1) { sys_exit(_child(argv(1))); }
+#ifdef CYRIUS_TARGET_CX
+var st[16];
+var one = vec_new();
+vec_push(one, "/bin/cat");
+test_group("cx: cxvm starts no process (sys_pipe answers -38)");
+assert_eq(exec_feed(one, "x", 1, 0, 0, 0, &st), 0 - 1, "exec_feed runs nothing");
+assert_eq(load64(&st), 0 - 1, "...and its status says so");
+#else
+_parent();
+#endif
+var r = assert_summary();

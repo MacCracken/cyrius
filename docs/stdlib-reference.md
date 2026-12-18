@@ -682,8 +682,24 @@ Process management with Result returns.
 | `wait_pid` | `wait_pid(pid) → Result(exit)` | Wait for pid |
 | `exec_capture` | `exec_capture(args, buf, len) → n` | Capture stdout (cstr argv vec); the exit status is discarded |
 | `exec_capture_status` | `exec_capture_status(args, buf, len, st) → n` | Capture stdout AND report the end: `st[0]` = exit code / 128+sig / -2 deadline kill / -1 nothing ran or the end was never observed (e.g. an inherited SIGCHLD = SIG_IGN), `st[1]` = 1 on a signal death (6.6.7). Use it whenever a failed run must not read as short output |
+| `exec_feed` | `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st) → fed/-1` | Run `args` with `data[0..n)` on its stdin, stdout dropped, stderr kept up to `err_cap` bytes (6.7.22). `args[0]` with no `/` is looked up on `PATH`; `st` is filled as `exec_capture_status` fills it |
 | `path_which` | `path_which(name) → cstr/0` | The first runnable file named `name` on `$PATH`, as a fresh absolute path, or 0 (6.7.20). The answer feeds `exec_vec` / `exec_capture` / `exec_env`, which do no PATH lookup themselves |
 | `path_which_in` | `path_which_in(path_env, name) → cstr/0` | The same search over a PATH-shaped string (`:`-separated; `;` on Windows) the caller holds; 0 for a 0 list (6.7.20) |
+
+**`exec_feed` — bytes into a child's stdin (6.7.22).** For a tool that reads its input on stdin (`wl-copy`, `gpg`,
+`zstd`, a formatter). On every target:
+- **It cannot deadlock**: input and stderr move together, and stderr past `err_cap` is read and dropped. `err_len_out`
+  gets the bytes kept (0 for either when not wanted).
+- **A child that exits without reading does not end the caller**: no SIGPIPE is raised, and the caller's signal mask
+  and pending signals are never touched. The answer is the bytes the child's stdin took, fewer than `n` then.
+- **The child's exit ends it**, not the end of its stderr: a process it leaves behind holding the pipes (`wl-copy`
+  serving the selection) is neither waited for nor ended.
+- **-1 when nothing ran**: an empty argv, a name `PATH` does not have, a negative `n`. `n` = 0 is an empty stdin. A
+  path `execve` cannot run is the child's exit 127, as for the other verbs; on Windows and agnos it is -1.
+- The child gets this process's environment. On Windows and agnos it sees the path found as its own name.
+- **The deadline** (`proc_set_timeout_ms`) is an idle one, as the captures': a child that for that long neither takes
+  input, nor writes stderr that is kept, nor exits, is ended with its tree: `st[0]` = -2. agnos has no deadline, and
+  needs kernel 1.57.9.
 
 **`path_which` — a bare name looked up on `$PATH` (6.7.20).** `execve(2)` does no PATH lookup, so a program that runs
 a tool by name without a shell asks `path_which` for its path first. Its rules, on every target:

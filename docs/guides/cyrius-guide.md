@@ -10820,6 +10820,8 @@ platform variant at compile time, so sources stay target-agnostic.
 - `wait_pid(handle)` → `Result(exit_code)` — join spawned process
 - `exec_vec(args)`, `exec_capture(args, buf, buflen)`, `exec_env(args, env)` — vec-based forms
 - `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
+- `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st)` — `data[0..n)` on the child's stdin, its stderr kept
+  (6.7.22; every target)
 - `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
 - `path_which(name)` / `path_which_in(path_env, name)` — the program a bare name runs, looked up on `PATH` (6.7.20;
   every target): `<dir>\<name>.exe` in each absolute `;` entry, or `<name>` as given when it ends in `.exe`; never a
@@ -11816,8 +11818,8 @@ agnos has fork (#96) but no execve, so a program is started from disk by the par
 `spawn_path` #43 with a real argv (`SPAWN_F_ARGV`, arguments may hold spaces) and a clean fd
 table (`SPAWN_F_CLEANFD`), waited for with WAIT_BLOCK (1.57.7), and captured through a pipe
 armed on the child's fd 1 by `exec_redirect` #62. The wrappers are `run`, `spawn`, `wait_pid`,
-`exec_vec`, `exec_capture` / `exec_capture_status`, `exec_env` and `exec_cmd`. argv[0] is an
-absolute path — there is no PATH search and no shell; `path_which(name)` (6.7.20) looks a bare name up on the
+`exec_vec`, `exec_capture` / `exec_capture_status`, `exec_env`, `exec_cmd` and `exec_feed` (6.7.22; agnos ≥ 1.57.9).
+argv[0] is an absolute path — there is no PATH search (but `exec_feed`'s) and no shell; `path_which(name)` (6.7.20) looks a bare name up on the
 staged `PATH`, a regular file being a hit (agnos has no `access(2)`). `lib/regression.cyr`'s spawn and capture
 verbs and `lib/async.cyr`'s `async_timeout` / `async_run_process` run real processes on agnos
 too (6.6.10).
