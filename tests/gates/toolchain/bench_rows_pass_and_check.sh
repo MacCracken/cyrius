@@ -48,7 +48,7 @@
 # Every answer check in the benches was mutated one at a time (28 checks): each bench exits 1 naming
 # the row.
 # 6.7.22, re-runnable (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/bench_rows_pass_and_check.sh`):
-# mutant: row_blind benches/bench_check.cyr bc_row "if (fncall0(fp) != want) { return bc_fail(name, \"wrong result\"); }\n" => "" -> "row 7: the bench_float mutant exited 1 without naming float/f64_mul"
+# mutant: row_blind benches/bench_check.cyr bc_row "    if (fncall0(fp) != want) { return bc_fail(name, \"wrong result\"); }\n    bc_time(all, name, fp, n);\n    if (fncall0(fp) != want) {" => "    bc_time(all, name, fp, n);\n    if (fp == 0) {" -> "row 7: bench_float exits 0 with its float/f64_mul row"
 # mutant: says_ok benches/bench_check.cyr bc_fail "return 1;" => "return 0;" -> "row 7: bench_vec exits 0 with its vec/push_100 row"
 # mutant: stale_cell benches/bench_f32_gemm.bcyr _gemm_check "memset(_C, 0, M * N * 4);" => "" -> "row 7: bench_f32_gemm exits 0 with its simd/f32_gemm_48_scalar row"
 # mutant: census tests/gates/toolchain/bench_rows_pass_and_check.sh - "_checks() { grep -vE '^[[:space:]]*#' \"$1\" |" => "_checks() { cat \"$1\" |" -> "row 8 self-test: a comment was read as a failure path"
