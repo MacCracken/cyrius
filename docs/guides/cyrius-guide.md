@@ -6792,8 +6792,9 @@ instruction.
 - `NAME` is an identifier (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters) and not a reserved
   word (`match`, `syscall`, `sizeof`, `load8`, …): it becomes `fn NAME()`. `X` and `X_len` cannot
   both be declared, and a name may appear once. A `NAME` or `NAME_len` that is already declared —
-  by any leaf of the pinned stdlib snapshot, by `[build] entry` or `[build] modules`, or by a `.cyr`
-  under `src/` or `lib/` — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
+  by `[build] entry` or `[build] modules`, by a `.cyr` under `src/` or `lib/`, or by any leaf of the
+  pinned stdlib snapshot (its functions, variables and enum members; in the project's own files a
+  `const` and a type count too) — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
   definition wins", the stdlib would silently win in your build, and the embed would silently
   replace the stdlib function in every consumer of a bundle that carries it. The names compared
   are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
