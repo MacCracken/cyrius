@@ -202,13 +202,14 @@ _rg_gate_mutants() {
     _rg_mj=$((_rg_mj / 4)); [ "$_rg_mj" -gt 4 ] && _rg_mj=4; [ "$_rg_mj" -lt 1 ] && _rg_mj=1
     case "${RG_MUTATE_JOBS:-}" in ''|*[!0-9]*|0) ;; *) _rg_mj=$RG_MUTATE_JOBS ;; esac
     mkdir -p "$3/tmp"
-    if ! ./build/cycc < programs/dev/mutate.cyr > "$3/mutate" 2> "$3/mutate.err" || [ ! -s "$3/mutate" ]; then
+    # the tree's own compiler throughout, never a caller's $CYCC: it is the one the steps above proved
+    if ! "$1/build/cycc" < programs/dev/mutate.cyr > "$3/mutate" 2> "$3/mutate.err" || [ ! -s "$3/mutate" ]; then
         _RG_WHY="programs/dev/mutate.cyr does not build: $(grep -m1 '^error' "$3/mutate.err")"; echo "$_RG_WHY" > "$2"; return 1
     fi
     chmod +x "$3/mutate"
     _rg_mrc=0
     # shellcheck disable=SC2086  # gate paths hold no blank (check_gate_census reads them as words too)
-    TMPDIR="$3/tmp" "$3/mutate" --tree "$1" --jobs "$_rg_mj" --timeout 900 --floor "$_rg_mn" $_rg_ml > "$2" 2>&1 || _rg_mrc=$?
+    TMPDIR="$3/tmp" "$3/mutate" --tree "$1" --cc "$1/build/cycc" --jobs "$_rg_mj" --timeout 900 --floor "$_rg_mn" $_rg_ml > "$2" 2>&1 || _rg_mrc=$?
     if [ "$_rg_mrc" != 0 ]; then
         _RG_WHY="the gate mutants exited $_rg_mrc — a gate no longer catches a defect it declares (SURVIVED / WRONG ROW), or one could not be applied or measured (its RED / NOT MEASURED lines)"
         return 1

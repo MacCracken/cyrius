@@ -16,6 +16,7 @@
 #   G4  a tree whose gates declare none: RED (a blind reader)
 #   G5  a `# mutant:` line below a gate's header, which the driver does not read: RED
 #   G6  a tree that does not exist: a usage error, exit 2
+#   G8  a caller's $CYCC is not used: the tree's own build/cycc is the compiler
 #   G7  the tree is not written: every file is the same afterwards
 #   S1  `_rg_stop` ends a process, what it started and what runs under a `timeout` of its own, and no other
 #   W1  the step is wired: run once in each arm, the background one waited for and judged, both by the verdict
@@ -24,6 +25,7 @@
 # mutant: rc_lost scripts/release-gate.sh _rg_gate_mutants "|| _rg_mrc=$?" => "|| :" -> "G2 a gate that misses its mutant"
 # mutant: skip_passes scripts/release-gate.sh _rg_gate_mutants "if [ \"$_rg_mrc\" != 0 ]; then" => "if [ \"$_rg_mrc\" != 0 ] && [ \"$_rg_mrc\" != 77 ]; then" -> "G3 a gate that could not run"
 # mutant: blind_ok scripts/release-gate.sh _rg_gate_mutants "echo \"$_RG_WHY\" > \"$2\"; return 1\n    fi\n    _rg_mj" => "echo \"$_RG_WHY\" > \"$2\"; return 0\n    fi\n    _rg_mj" -> "G4 no gate declares a mutant"
+# mutant: callers_cc scripts/release-gate.sh _rg_gate_mutants " --cc \"$1/build/cycc\"" => "" -> "G8 a caller's compiler is not used"
 # mutant: parent_only scripts/release-gate.sh _rg_stop "kill -TERM $_rg_sl" => "kill -TERM $1" -> "S1 what it started is gone"
 # mutant: not_judged scripts/release-gate.sh - "_RG_MUT_PID=\"\"\n    _rg_mut_verdict \"$_rg_mv\"" => "_RG_MUT_PID=\"\"" -> "W1 the background run is judged"
 # CHANGELOG [6.7.22]
@@ -69,6 +71,13 @@ if [ "$RC" = 1 ] && said misses 'SURVIVED' && said misses '^STEP 3c: RED '; then
 tree skips "$M" 'echo "SKIP: no tool here"; exit 77'
 step skips
 if [ "$RC" = 1 ] && said skips 'NOT MEASURED' && said skips '^STEP 3c: RED '; then ok "G3 a gate that could not run"; else bad "G3 a gate that could not run $(got skips)"; fi
+# a caller's $CYCC that refuses everything, and a killer that compiles with the one it is handed
+tree owncc "$M" 'printf "syscall(60, 7);\n" | "$CYCC" > "$TMPDIR/p" 2> /dev/null; chmod +x "$TMPDIR/p"
+"$TMPDIR/p"; [ $? = 7 ] || { echo "  FAIL: the compiler"; exit 1; }
+'"$SEES"
+printf '#!/bin/sh\necho "error: refused" >&2\nexit 1\n' > "$W/refuse"; chmod +x "$W/refuse"
+RC=0; ( cd "$ROOT" && CYCC="$W/refuse" TMPDIR="$W" RG_MUTATE_JOBS=1 sh "$RG" --gate-mutants "$W/owncc" ) > "$W/owncc.out" 2>&1 || RC=$?
+if [ "$RC" = 0 ] && said owncc '^STEP 3c: GREEN$'; then ok "G8 a caller's compiler is not used"; else bad "G8 a caller's compiler is not used $(got owncc)"; fi
 tree silent '# its proof is prose' "$SEES"
 step silent
 if [ "$RC" = 1 ] && said silent 'no gate under .* declares a mutant'; then ok "G4 no gate declares a mutant"; else bad "G4 no gate declares a mutant $(got silent)"; fi
