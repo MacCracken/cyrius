@@ -15,6 +15,12 @@
 #   D  the diagnostics still print the messages: the deprecation warning and a failing #assert.
 #   L  ANTI-VACUOUS: a real literal whose text equals a message — one lexed BEFORE the message
 #      (the message shares its bytes) and one AFTER it — is still emitted and prints at run time.
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a directive's message kept in the string pool (I), the
+# side table's text not read back (D), and a message that shares an earlier literal's bytes wound back with them (L).
+# mutant: kept_in_pool src/frontend/lex/string.cyr _lex_dir_msg_fix "if (_lex_is_dir_msg(S, tc) == 0) { return 0; }" => "return 0;" -> "I cycc: the #assert messages are in the binary"
+# mutant: side_text_lost src/frontend/lex/string.cyr _lex_side_put "store8(_lex_side + o + k, load8(src + k));" => "store8(_lex_side + o + k, 63);" -> "D: the deprecation warning lost its message"
+# mutant: interned_wound_back src/frontend/lex/string.cyr _lex_dir_msg_fix "if (interned >= 0) { return 0; }" => "" -> "L: printed"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: compile_time_strings_not_emitted: cannot cd to $ROOT"; exit 1; }

@@ -221,17 +221,11 @@ G=cx_host_dispatch
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix and wine's own HOME under $T — never the user's ~/.wine. The EXIT teardown
-# stops THIS prefix's wineserver and removes its server dir (the pe_last_error_reroute.sh shape).
+# stops THIS prefix's wineserver and removes its server dir (gate.inc's _wine_down).
 WP="$T/wp"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT INT TERM
 cd "$ROOT" || exit 1
 ulimit -c 0 2>/dev/null || true
 FX=tests/fixtures/cx_host_dispatch.cyr

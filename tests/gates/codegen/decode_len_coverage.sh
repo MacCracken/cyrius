@@ -37,8 +37,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: decode_len_coverage: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL decode_len_coverage: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL decode_len_coverage: no compiler at $CC"; exit 1; }
 
 # Builds stage1 FROM SOURCE: the decoder under test lives in the compiler being built, so a
 # source revert must flip this gate RED rather than being masked by a stale build/cycc.
@@ -122,9 +122,12 @@ audit "$T/probe.cyr" axis3
 # Each probe's exit IS the answer: `got=0; … || got=$?`, or bash -eo pipefail ends the gate there
 # (rc 184, no verdict). CHANGELOG [6.7.19]
 chmod +x "$T/probe"; got=0; "$T/probe" || got=$?
-"$CC" < "$T/probe.cyr" > "$T/probe_ref" 2>/dev/null || { echo "FAIL decode_len_coverage axis4: probe did not compile with build/cycc"; exit 1; }
+"$CC" < "$T/probe.cyr" > "$T/probe_ref" 2>/dev/null || { echo "FAIL decode_len_coverage axis4: probe did not compile with $CC"; exit 1; }
 chmod +x "$T/probe_ref"; want=0; "$T/probe_ref" || want=$?
-[ "$got" -eq "$want" ] || { echo "FAIL decode_len_coverage axis4: the source-built compiler gives $got where build/cycc gives $want."; echo "  Decoder coverage feeds RA_SCAN_LOOPS, so this is a register-allocation divergence."; exit 1; }
+# $CC may be the compiler stage1 reproduces, so the answer is also pinned by hand: divmod_loop(12) 52 +
+# float_tag_loop(10) 90 + switch_loop(12) 42. CHANGELOG [6.7.22]
+[ "$want" -eq 184 ] || { echo "FAIL decode_len_coverage axis4: $CC's own probe gives $want, want 184"; exit 1; }
+[ "$got" -eq "$want" ] || { echo "FAIL decode_len_coverage axis4: the source-built compiler gives $got where $CC gives $want."; echo "  Decoder coverage feeds RA_SCAN_LOOPS, so this is a register-allocation divergence."; exit 1; }
 
 # ── axis 5 — a switch jump table is DATA: every walk steps over it (6.7.20) ──────────────
 # A dense `switch` puts its table of 4-byte `case body - table` deltas right after its `jmp rax`,
@@ -231,5 +234,5 @@ audit "$T/sib.cyr" axis6
 chmod +x "$T/sib"; got=0; "$T/sib" || got=$?
 [ "$got" -eq 68 ] || { echo "FAIL decode_len_coverage axis6: the SIB probe exits $got, not 68 (8 * 3 + 0x27 + 5)"; exit 1; }
 
-echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc · 24 switch-table probes walk clean and compute right · SIB-without-base operands walk clean"
+echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · the probe computes 184, as the compiler that built it does · 24 switch-table probes walk clean and compute right · SIB-without-base operands walk clean"
 exit 0

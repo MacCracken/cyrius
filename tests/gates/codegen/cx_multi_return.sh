@@ -24,13 +24,16 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: cx_multi_return: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
 
-cat src/main_cx.cyr | ./build/cycc > "$D/cc" 2>/dev/null; chmod +x "$D/cc"
-cat programs/cxvm.cyr | ./build/cycc > "$D/vm" 2>/dev/null; chmod +x "$D/vm"
+CC=${CYCC:-"$ROOT/build/cycc"}
+"$CC" < src/main_cx.cyr > "$D/cc" 2>/dev/null && [ -s "$D/cc" ] || { echo "FAIL: cx_multi_return: $CC built no cx compiler from src/main_cx.cyr"; exit 1; }
+"$CC" < programs/cxvm.cyr > "$D/vm" 2>/dev/null && [ -s "$D/vm" ] || { echo "FAIL: cx_multi_return: $CC built no cxvm from programs/cxvm.cyr"; exit 1; }
+chmod +x "$D/cc" "$D/vm"
 
 pass=0; fail=0
 run_case() {  # $1 label  $2 source  $3 expected exit code
     printf '%s' "$2" > "$D/c.cyr"
-    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null
+    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null || true
+    [ -s "$D/c.cyx" ] || { echo "  FAIL: $1 (empty .cyx)"; fail=$((fail+1)); return; }
     RC=0
     timeout 30 "$D/vm" < "$D/c.cyx" >/dev/null 2>&1 || RC=$?
     if [ "$RC" = "$3" ]; then

@@ -39,7 +39,7 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CYCC=${CYCC_BIN:-"$ROOT/build/cycc"}
+CYCC=${CYCC:-"$ROOT/build/cycc"}
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: object_hides_libc_names: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: object_hides_libc_names: $1"; exit 1; }

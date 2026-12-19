@@ -20,14 +20,17 @@
 # and as identical exits — the defect frametrim.sh carried too. Mutations (2026-12-12): a missing sample and an
 # unparsable sample -> the previous gate GREEN, this one RED by name. CHANGELOG [6.7.20]
 set -u
-cd "$(dirname "$0")/../../.." || exit 2
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: reloadelim: no compiler at $CC"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: reloadelim: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
 # (1) default (reload-elim) cycc self-hosts byte-identical.
-cat src/main.cyr | build/cycc > "$TMP/on"  2>/dev/null || { echo "FAIL: build reload-elim cycc"; exit 1; }
+"$CC" < src/main.cyr > "$TMP/on" 2>/dev/null && [ -s "$TMP/on" ] || { echo "FAIL: build reload-elim cycc"; exit 1; }
 chmod +x "$TMP/on"
-cat src/main.cyr | "$TMP/on" > "$TMP/on2" 2>/dev/null || { echo "FAIL: reload-elim cycc self-host"; exit 1; }
+"$TMP/on" < src/main.cyr > "$TMP/on2" 2>/dev/null || { echo "FAIL: reload-elim cycc self-host"; exit 1; }
 cmp -s "$TMP/on" "$TMP/on2" || { echo "FAIL: reload-elim cycc not a self-host fixpoint"; exit 1; }
 
 # (2) the pass fires. ⚠ 6.7.20 — NOT MEASURABLE ON cycc ANY MORE: a reload this pass skips is one LASE (`_fn_lase`)

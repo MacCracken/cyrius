@@ -61,8 +61,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: simd_valueform_no_avx_transition: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: simd_valueform_no_avx_transition: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL simd_valueform_no_avx_transition: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL simd_valueform_no_avx_transition: no compiler at $CC"; exit 1; }
 
 # Every fixture is compiled behind this head: `_cpu_report()` prints the process's CPU time
 # (clock_gettime(CLOCK_PROCESS_CPUTIME_ID = 2), x86_64 228) in µs and a newline. Builtins only, so it

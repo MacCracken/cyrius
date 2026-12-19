@@ -22,12 +22,19 @@
 #   6. ftype-3 fixups — absolute function ADDRESSES behind indirect calls — never repaired,
 #      which no body-level check can see because every body still decodes.
 # A byte count proves the pass ran. Only compiling WITH the result proves it was repaired.
+#
+# Mutants (programs/dev/mutate.cyr): the compaction declined everywhere, the dead code padded as before v6.5.72; cause 6
+# above put back, a fn address left unrepaired; and the float probe refused.
+# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis1: no elimination line"
+# mutant: fn_address_stale src/common/ir.cyr wp_compact "if (pft == 3) {" => "if (pft == 99) {" -> "axis2: the eliminated cycc"
+# mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
+#   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: dce_eliminates: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: dce_eliminates: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL dce_eliminates: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL dce_eliminates: no compiler at $CC"; exit 1; }
 
 "$CC" < "$R/src/main.cyr" > "$T/stage1" 2>"$T/e1" || {
   echo "FAIL dce_eliminates: stage1 build failed"; sed -n 1,3p "$T/e1"; exit 1; }
@@ -100,7 +107,7 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-"$T/stage1" < "$T/a3.cyr" > "$T/a3p" 2>/dev/null || { echo "SKIP dce_eliminates axis3: float probe needs fmt_float"; exit 77; }
+"$T/stage1" < "$T/a3.cyr" > "$T/a3p" 2> "$T/a3p.err" || { echo "FAIL dce_eliminates axis3: the float probe did not compile: $(grep -m1 '^error' "$T/a3p.err")"; exit 1; }
 # The probe exits 7 by design, so the rc is captured with `|| want=$?` (see axis 2).
 chmod +x "$T/a3p"; want=0; "$T/a3p" >/dev/null 2>&1 || want=$?
 CYRIUS_DCE=1 "$T/stage1" < "$T/a3.cyr" > "$T/a3d" 2>"$T/a3.err" || {
@@ -113,7 +120,7 @@ chmod +x "$T/a3d"; got=0; "$T/a3d" >/dev/null 2>&1 || got=$?
 
 # ── axis 4 — ANTI-VACUOUS: the DEFAULT path is untouched ─────────────────────────────────
 "$T/stage1" < "$R/tests/tcyr/lang/regression.tcyr" > "$T/r_new" 2>/dev/null || { echo "FAIL dce_eliminates axis4: probe did not compile"; exit 1; }
-"$CC"       < "$R/tests/tcyr/lang/regression.tcyr" > "$T/r_ref" 2>/dev/null || { echo "FAIL dce_eliminates axis4: probe did not compile with build/cycc"; exit 1; }
+"$CC"       < "$R/tests/tcyr/lang/regression.tcyr" > "$T/r_ref" 2>/dev/null || { echo "FAIL dce_eliminates axis4: probe did not compile with $CC"; exit 1; }
 cmp -s "$T/r_new" "$T/r_ref" || { echo "FAIL dce_eliminates axis4: a DEFAULT-path build changed. Elimination must be inert without CYRIUS_DCE=1."; exit 1; }
 
 # ── axis 5 — 6.7.14: nothing stale in .text's 8-byte pad after the compacted code ─────────

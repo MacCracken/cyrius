@@ -20,12 +20,19 @@
 #
 # ⭐ AXIS 3 IS THE ANTI-VACUOUS ONE: the ordinary range must be untouched. A "fix" that returned
 # early too often, or clobbered the argument, would pass axes 1-2 and silently break exp itself.
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): the x87 sequences' +/-inf guard always falling through to
+# the reduction (axis 1), each polyfill's -inf answer dropped (axis 2), the polyfill's underflow dropped (axis 3).
+# mutant: x87_guard_skipped src/backend/x86/emit.cyr _EF64_EXPINF_GUARD "var g_native = EJCC(S, 0x85);" => "var g_native = EJMP0(S);" -> "native f64_exp/f64_exp2 at +/-inf"
+# mutant: exp_poly_neg_inf lib/math.cyr _f64_exp_polyfill "if (x == 0xFFF0000000000000) { return 0; }" => "" -> "polyfill _f64_exp/_f64_exp2 at +/-inf -> 2"
+# mutant: exp2_poly_neg_inf lib/math.cyr _f64_exp2_polyfill "if (x == 0xFFF0000000000000) { return 0; }" => "" -> "polyfill _f64_exp/_f64_exp2 at +/-inf -> 4"
+# mutant: exp_poly_underflow lib/math.cyr _f64_exp_polyfill "if (((x >> 63) & 1) == 1) { return 0; }" => "" -> "finite range, extremes and NaN unchanged -> 9"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: f64_exp_infinite_argument: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: f64_exp_infinite_argument: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL f64_exp_infinite_argument: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL f64_exp_infinite_argument: no compiler at $CC"; exit 1; }
 
 run() {   # run <label> <expected-exit>; source on stdin
   cat > "$T/p.cyr"

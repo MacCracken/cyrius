@@ -49,7 +49,8 @@
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: emitelf_obj_scratch_derived: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: emitelf_obj_scratch_derived: no compiler at $CC"; exit 1; }
 FAIL=0
 
 # Axis 1 — COUNT. 5,600 short-named fns: 72 past the measured pre-fix corruption threshold.

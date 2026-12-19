@@ -35,14 +35,20 @@
 # `--write` regenerates the floor from the tree (review the diff — it is the whole point).
 # The fork commands mirror scripts/version-bump.sh; the two aarch64-hosted forks are built by
 # the cross compiler this gate builds first (cycc_aarch64 is an x86 binary).
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a fn nothing calls added to src/ and a floor entry for a
+# fn that is live (axis 1, both directions), and a global nothing reads added to src/ (axis 2).
+# mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S, a64): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S, a64): i64 {" -> "src/ fn(s) newly unreachable"
+# mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
+# mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S, a64): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S, a64): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL dead_code_floor: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL dead_code_floor: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
+CC=${CYCC:-"$R/build/cycc"}
 FLOOR="$R/tests/fixtures/dead_code_floor.txt"
-[ -x "$CC" ] || { echo "FAIL dead_code_floor: no build/cycc"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL dead_code_floor: no compiler at $CC"; exit 1; }
 fails=0
 
 # ── axis 1 — per-fork floor of src/-defined unreachable fns ───────────────────────────────────

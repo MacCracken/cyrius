@@ -32,7 +32,7 @@
 # pass). A leg whose compiler or program fails to build is a FAIL, never a skip.
 #
 # MUTATION LEDGER — each mutant a cycc BUILT from mutated source (the per-target compilers
-# rebuilt from the same mutated tree), gate run with CC=it. Numbers are bad rows (of 66 for M*):
+# rebuilt from the same mutated tree), gate run with CYCC=it. Numbers are bad rows (of 66 for M*):
 #   M0 the pre-6.6.6 PARSE_FN_DEF (6.6.5 as tagged)       -> RED  x86 53 · aarch64 49 · cx 45 · wine 49
 #   M1 `_stkp_flush(S, int_pc)` — retptr dropped from the
 #      int-class total                                     -> RED  x86 4 (the 6..9-arg struct returns);
@@ -87,22 +87,17 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # absolute: captured BEFORE the cd below
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: stack_param_homing_matrix: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: stack_param_homing_matrix: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $T — never the user's
 # ~/.wine or ~/.cache (a fresh prefix writes $HOME/.cache: mesa shader caches). The EXIT
 # teardown stops THIS prefix's wineserver and removes its server dir
-# (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
+# (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind (gate.inc's _wine_down). CHANGELOG [6.6.17]
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT INT TERM
 ulimit -c 0 2>/dev/null || true
 ROWS_FLOOR=212      # every leg, cx included since 6.7.8
 fail=0

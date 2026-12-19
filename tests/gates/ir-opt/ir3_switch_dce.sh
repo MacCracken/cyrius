@@ -30,7 +30,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: ir3_switch_dce: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ir3_switch_dce: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -72,7 +73,9 @@ check "CYRIUS_IR=3"  1 "$(run CYRIUS_IR=3)"
 echo "axis 2 — tests/tcyr/codegen/switch_dispatch.tcyr under CYRIUS_IR=3 (want 0, was 18):"
 CYRIUS_IR=3 "$CC" < tests/tcyr/codegen/switch_dispatch.tcyr > "$D/sd" 2>/dev/null || true
 chmod +x "$D/sd" 2>/dev/null
-rc=0; timeout 60 "$D/sd" >/dev/null 2>&1 || rc=$?
+# 6.7.22: an empty output runs as an empty shell script and exits 0, the answer wanted here.
+rc=0
+if [ -s "$D/sd" ]; then timeout 60 "$D/sd" >/dev/null 2>&1 || rc=$?; else rc="no program (the compile was refused)"; fi
 check "switch_dispatch" 0 "$rc"
 
 # ── AXIS 3: structural. Every raw byte emit inside ESWITCH_DISPATCH_PRE must be immediately
@@ -99,23 +102,22 @@ else
     check "ESWITCH_DISPATCH_PRE found in src/backend/x86/emit.cyr" "yes" "no"
 fi
 
-# ── AXIS 4: default codegen must be untouched. Markers emit no bytes, so a program built by
-# this compiler must be byte-identical to one built before the fix. Uses the tree's own
-# sources as the corpus rather than a synthetic case.
-echo "axis 4 — default (non-IR) codegen is byte-identical for a sample of the corpus:"
+# ── AXIS 4: default builds are deterministic: the same source twice, the same bytes. Until 6.7.22 the
+# row was titled "default codegen must be untouched" (byte-identical to a build from before the fix),
+# which two builds by one compiler cannot show, and two compiles that emitted nothing compared equal:
+# an empty output is a red row now. CHANGELOG [6.7.22]
+echo "axis 4 — two default (non-IR) builds of one source are byte-identical:"
 n_ok=0; n_bad=0
 for f in tests/tcyr/codegen/switch_dispatch.tcyr tests/tcyr/stdlib/vec_sort.tcyr programs/cyrfmt.cyr; do
     "$CC" < "$f" > "$D/o1" 2>/dev/null || true
     "$CC" < "$f" > "$D/o2" 2>/dev/null || true
-    if cmp -s "$D/o1" "$D/o2"; then n_ok=$((n_ok + 1)); else n_bad=$((n_bad + 1)); fi
+    if [ -s "$D/o1" ] && cmp -s "$D/o1" "$D/o2"; then n_ok=$((n_ok + 1)); else n_bad=$((n_bad + 1)); fi
 done
-check "deterministic default builds" 0 "$n_bad"
+check "deterministic default builds (empty or different outputs)" 0 "$n_bad"
 
-# ── RESIDUAL, stated rather than hidden. This closed `switch_dispatch`; SEVEN of the
-# v6.5.2 eight remain and are NOT this bug. Ceiling assertion so the count can only go down.
-echo "residual (not this bug, tracked in the ir3 issue): 7 of 254 default-vs-IR=3 exit mismatches"
-echo "  const_chained_multiply_fold, field_name_shadows_global, float, math_inverse_trig,"
-echo "  math_pack_integration, subword_signed_load, types"
+# ── RESIDUAL: NONE. This block printed seven default-vs-IR=3 mismatches until 6.7.22; all closed by
+# v6.5.34 (ir3_fold_jump_span.sh's note; the seven re-run at 6.7.22: same exit, same output). The whole
+# corpus is compared by ir3_substrate_correctness.sh axis 5, on request only (CYRIUS_IR3_FULL=1).
 
 echo ""
 if [ "$fails" = "0" ]; then

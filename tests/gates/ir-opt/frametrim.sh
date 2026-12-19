@@ -26,15 +26,24 @@
 # saves half of the fix reverted (src/ and build/cycc at the previous fixpoint) -> RED at (2) "keeps 27225 callee-saved
 # saves, the untrimmed 27225", and with (2)'s save test disabled -> RED at (4) "one_local reads 'saves: rbx r12 r13 r14
 # r15 restores: (none)'"; the 6.7.19 gate on that tree -> GREEN.
+#
+# Mutants (programs/dev/mutate.cyr): the pass off, the saves left in place (the 6.7.19 trim), and a save of a register
+# the fn does use deleted.
+# mutant: off src/common/util.cyr - "var _FRAMETRIM_OK = 1;" => "var _FRAMETRIM_OK = 0;" -> "pass not firing"
+# mutant: saves_kept src/frontend/parse/fn/body_pass.cyr _ra_frame_trim "if (ns == 1) {" => "if (ns == 2) {" -> "callee-saved saves, the untrimmed"
+# mutant: live_save src/frontend/parse/fn/body_pass.cyr _ra_frame_trim "save_cp + _ra_used_n * 4);" => "save_cp + (_ra_used_n - 1) * 4);" -> "trimmed cycc self-host"
 set -u
-cd "$(dirname "$0")/../../.." || exit 2
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: frametrim: no compiler at $CC"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: frametrim: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
 # (1) default (trimmed) cycc self-hosts byte-identical.
-cat src/main.cyr | build/cycc > "$TMP/on"  2>/dev/null || { echo "FAIL: build trimmed cycc"; exit 1; }
+"$CC" < src/main.cyr > "$TMP/on" 2>/dev/null && [ -s "$TMP/on" ] || { echo "FAIL: build trimmed cycc"; exit 1; }
 chmod +x "$TMP/on"
-cat src/main.cyr | "$TMP/on" > "$TMP/on2" 2>/dev/null || { echo "FAIL: trimmed cycc self-host"; exit 1; }
+"$TMP/on" < src/main.cyr > "$TMP/on2" 2>/dev/null || { echo "FAIL: trimmed cycc self-host"; exit 1; }
 cmp -s "$TMP/on" "$TMP/on2" || { echo "FAIL: trimmed cycc not a self-host fixpoint"; exit 1; }
 
 # (2) trimmed < untrimmed (CYRIUS_FRAMETRIM=0), both by the compiler built from src/: in bytes and in saves.

@@ -69,18 +69,12 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: zero_globals_memory_only: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: zero_globals_memory_only: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-# A PRIVATE wine prefix and HOME under $T (never ~/.wine, ~/.cache), torn down with its server dir on exit — the
-# by_value_arg_copy.sh helper.
+# A PRIVATE wine prefix and HOME under $T (never ~/.wine, ~/.cache), torn down with its server dir on exit by
+# gate.inc's _wine_down.
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$R/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: zero_globals_memory_only: no compiler at $CC"; exit 1; }
 ulimit -c 0

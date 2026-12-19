@@ -24,6 +24,13 @@
 # it was two copies — so its bound is read there, and each FIXUP must call it with its own live[].
 # 6.7.21: an `&f` inside a fn is an edge from it, not a root; the bound is the one every address-of entry
 # passes (_dce_t3_idx), roots and edges alike.
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): each bound put back where v6.5.40 left it (the clear
+# loop per backend, the address-taken bound), and the next raise — the enforced ceiling doubled, nothing else swept.
+# mutant: clear_loop_x86 src/backend/x86/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/x86/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
+# mutant: clear_loop_a64 src/backend/aarch64/fixup.cyr - "while (ci < 16384) { store8(&live + ci, 0);" => "while (ci < 4096) { store8(&live + ci, 0);" -> "src/backend/aarch64/fixup.cyr: the clear loop zeroes 4096 of 16384 bytes"
+# mutant: address_taken_bound src/backend/common/runtime.cyr _dce_t3_idx "if (t3idx < 131072) {" => "if (t3idx < 32768) {" -> "the address-taken root bound is 32768"
+# mutant: ceiling_raised_alone src/common/util.cyr - "if (GFNC(S) * 100 / 131072 >= 85) {" => "if (GFNC(S) * 100 / 262144 >= 85) {" -> "live[] is 16384 bytes but the ceiling is 262144 fns"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL dce_bounds_match_fn_ceiling: $1" >&2; exit 1; }

@@ -33,7 +33,7 @@
 #   op 21 (lte) alone reverted                          -> RED, 3 of 12
 #   op 22 (gte) alone reverted                          -> RED, 4 of 12
 #   controls (lt/gt/eq/ne) stay GREEN under every mutant, as they must.
-# ⚠ Swapping build/cycc does NOT mutate this gate — it builds the cx compiler
+# ⚠ Pointing $CYCC at an old compiler does NOT mutate this gate — it builds the cx compiler
 # from src/backend/cx/emit.cyr in the WORKING TREE, so an old host compiler still
 # picks up the current emitter and the gate passes vacuously (the cx_multi_return
 # caveat, which is why the mutants above edit the emitter, not the binary).
@@ -42,13 +42,12 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-[ -x ./build/cycc ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: cx_relational_or_equal: no compiler at $CC"; exit 1; }
 
-cat src/main_cx.cyr | ./build/cycc > "$D/cc" 2>/dev/null
-[ -s "$D/cc" ] || { echo "FAIL: cx compiler build produced nothing"; exit 1; }
+"$CC" < src/main_cx.cyr > "$D/cc" 2>/dev/null && [ -s "$D/cc" ] || { echo "FAIL: cx_relational_or_equal: $CC built no cx compiler from src/main_cx.cyr"; exit 1; }
 chmod +x "$D/cc"
-cat programs/cxvm.cyr | ./build/cycc > "$D/vm" 2>/dev/null
-[ -s "$D/vm" ] || { echo "FAIL: cxvm build produced nothing"; exit 1; }
+"$CC" < programs/cxvm.cyr > "$D/vm" 2>/dev/null && [ -s "$D/vm" ] || { echo "FAIL: cx_relational_or_equal: $CC built no cxvm from programs/cxvm.cyr"; exit 1; }
 chmod +x "$D/vm"
 
 pass=0; fail=0
@@ -56,13 +55,13 @@ run_case() {  # $1 label  $2 source  $3 expected exit code
     printf '%s' "$2" > "$D/c.cyr"
 
     # oracle: the same source through the x86 backend
-    cat "$D/c.cyr" | ./build/cycc > "$D/c.bin" 2>/dev/null
+    "$CC" < "$D/c.cyr" > "$D/c.bin" 2>/dev/null || true
     [ -s "$D/c.bin" ] || { echo "  FAIL: $1 (empty native binary)"; fail=$((fail+1)); return; }
     chmod +x "$D/c.bin"
     NAT=0
     ( ulimit -c 0; "$D/c.bin" ) >/dev/null 2>&1 || NAT=$?
 
-    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null
+    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null || true
     [ -s "$D/c.cyx" ] || { echo "  FAIL: $1 (empty .cyx)"; fail=$((fail+1)); return; }
     CX=0
     ( ulimit -c 0; timeout 30 "$D/vm" < "$D/c.cyx" ) >/dev/null 2>&1 || CX=$?

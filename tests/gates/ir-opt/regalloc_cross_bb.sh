@@ -36,7 +36,8 @@ set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: regalloc_cross_bb: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: regalloc_cross_bb: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -49,11 +50,17 @@ check() {
 # Count `mov r64,[rbp+disp32]` / `mov [rbp+disp32],r64` — the frame accesses the picker
 # rewrites into register moves. Fewer = more locals resident.
 frame_movs() {
-    od -An -v -tx1 "$1" 2>/dev/null | tr -s ' ' '\n' | grep -v '^$' | awk '
+    od -An -v -tx1 "$1" 2>/dev/null | tr -s ' ' '\n' | { grep -v '^$' || true; } | awk '
         { b[NR]=$1 }
         END { n=0; for (i=1; i<=NR-2; i++)
                 if (b[i]=="48" && (b[i+1]=="8b" || b[i+1]=="89") && b[i+2]=="85") n++
               print n }'
+}
+
+# A probe's exit code. 6.7.22: an empty output runs as an empty shell script and exits 0, the answer
+# axes 1 and 3 want, and holds no frame access, so a refused default build passed both.
+ran() {
+    if [ -s "$1" ]; then r=0; "$1" >/dev/null 2>&1 || r=$?; echo "$r"; else echo "no program (the compile was refused)"; fi
 }
 
 # ── AXIS 1: time-sharing is LIVE, and the old behaviour is exactly reproducible.
@@ -75,17 +82,17 @@ var r = t();
 syscall(60, r - 400);
 EOF
 echo "axis 1 — disjoint intervals time-share a register file too small to hold them:"
-"$CC" < "$D/ts.cyr" > "$D/ts_def" 2>/dev/null; chmod +x "$D/ts_def" 2>/dev/null
-CYRIUS_REGALLOC_PICKER_CAP=5 "$CC" < "$D/ts.cyr" > "$D/ts_cap" 2>/dev/null; chmod +x "$D/ts_cap" 2>/dev/null
-"$D/ts_def" >/dev/null 2>&1; check "default build is CORRECT" 0 "$?"
-"$D/ts_cap" >/dev/null 2>&1; check "capped build is correct too" 0 "$?"
+"$CC" < "$D/ts.cyr" > "$D/ts_def" 2>/dev/null || true; chmod +x "$D/ts_def" 2>/dev/null
+CYRIUS_REGALLOC_PICKER_CAP=5 "$CC" < "$D/ts.cyr" > "$D/ts_cap" 2>/dev/null || true; chmod +x "$D/ts_cap" 2>/dev/null
+check "default build is CORRECT" 0 "$(ran "$D/ts_def")"
+check "capped build is correct too" 0 "$(ran "$D/ts_cap")"
 fm_def=$(frame_movs "$D/ts_def")
 fm_cap=$(frame_movs "$D/ts_cap")
 echo "    frame accesses: default=$fm_def  PICKER_CAP=5=$fm_cap"
 # ANTI-VACUOUS: the capped build must actually have some, or "fewer" is meaningless.
 if [ "$fm_cap" -gt 0 ]; then check "premise: the capped build spills to the frame" "yes" "yes"
 else check "premise: the capped build spills to the frame" "yes" "no"; fi
-if [ "$fm_def" -lt "$fm_cap" ]; then check "time-sharing reduces frame accesses" "yes" "yes"
+if [ -s "$D/ts_def" ] && [ "$fm_def" -lt "$fm_cap" ]; then check "time-sharing reduces frame accesses" "yes" "yes"
 else check "time-sharing reduces frame accesses" "yes" "no"; fi
 
 # ── AXIS 2: the loop shapes naive expire miscompiles. These are ORDINARY corpus tests that
@@ -151,30 +158,37 @@ EOF
 # so it is a reference implementation for the same source: compare the two AND pin the value,
 # so a wrong constant can never masquerade as a codegen bug again.
 echo "axis 3 — a value live across a loop body is not handed to a later interval:"
-"$CC" < "$D/loop.cyr" > "$D/loop.bin" 2>/dev/null; chmod +x "$D/loop.bin" 2>/dev/null
-"$D/loop.bin" >/dev/null 2>&1; rc_on=$?
-CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$D/loop.cyr" > "$D/loop_off.bin" 2>/dev/null
+"$CC" < "$D/loop.cyr" > "$D/loop.bin" 2>/dev/null || true; chmod +x "$D/loop.bin" 2>/dev/null
+rc_on=$(ran "$D/loop.bin")
+CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$D/loop.cyr" > "$D/loop_off.bin" 2>/dev/null || true
 chmod +x "$D/loop_off.bin" 2>/dev/null
-"$D/loop_off.bin" >/dev/null 2>&1; rc_off=$?
+rc_off=$(ran "$D/loop_off.bin")
 check "regalloc ON agrees with regalloc OFF (the oracle)" "$rc_off" "$rc_on"
 check "and the shared answer is the correct one" 0 "$rc_off"
 # The fixture is only meaningful if the picker actually engaged on it.
 fm_on=$(frame_movs "$D/loop.bin")
 fm_off=$(frame_movs "$D/loop_off.bin")
 echo "    frame accesses: regalloc ON=$fm_on  OFF=$fm_off"
-if [ "$fm_on" -lt "$fm_off" ]; then check "premise: the picker engaged on this loop" "yes" "yes"
+if [ -s "$D/loop.bin" ] && [ "$fm_on" -lt "$fm_off" ]; then check "premise: the picker engaged on this loop" "yes" "yes"
 else check "premise: the picker engaged on this loop" "yes" "no"; fi
 
 # ── AXIS 4: the capstone. A compiler this pass rewrote must still reproduce itself
 # byte-identically — the strongest statement available, on the largest program in the tree.
 echo "axis 4 — cycc still self-hosts byte-identically:"
-"$CC" < src/main.cyr > "$D/gen" 2>/dev/null
+"$CC" < src/main.cyr > "$D/gen" 2>/dev/null || true
 if [ ! -s "$D/gen" ]; then
     check "self-host produced a compiler" "yes" "no"
 else
     chmod +x "$D/gen"
-    if cmp -s "$D/gen" "$CC"; then check "cycc(src) == build/cycc" "yes" "yes"
-    else check "cycc(src) == build/cycc" "yes" "no"; fi
+    # 6.7.22: a $CYCC that is not src/'s fixpoint yet (one step from a changed source) is judged on its
+    # second generation; build/cycc itself gets no such second chance, however $CYCC spells it
+    # (./build/cycc, a symlink, a copy): the bytes are compared, not the path.
+    same=no
+    if cmp -s "$D/gen" "$CC"; then same=yes
+    elif ! cmp -s "$CC" "$ROOT/build/cycc" && "$D/gen" < src/main.cyr > "$D/gen2" 2>/dev/null; then
+        if cmp -s "$D/gen" "$D/gen2"; then same=yes; fi
+    fi
+    check "cycc(src) is the compiler under test, or its own fixpoint" "yes" "$same"
 fi
 
 echo ""
