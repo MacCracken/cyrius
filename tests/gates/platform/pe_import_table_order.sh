@@ -49,7 +49,7 @@
 #   `0-Sleep` -> `4-Sleep` (ws2_32.dll)                               G
 #   `_pe_dll_name`'s id 2 / id 3 arms swapped                         G
 #   `_pe_dll_name`'s last return `ws2_32.dll`                         G
-# Exit 77 = could not run (the SKIP protocol); axis F alone SKIPs without a compiler.
+# Exit 77 = the gate, or axis F for want of a compiler (6.7.22: that exited 0), could not run (the SKIP protocol).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: pe_import_table_order: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: pe_import_table_order: cannot cd to $ROOT"; exit 1; }
 command -v awk > /dev/null 2>&1 || { echo "SKIP: pe_import_table_order: no awk"; exit 77; }
@@ -63,7 +63,7 @@ CYBS_CONSTS=256
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_import_table_order: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
-FAIL=0
+FAIL=0; skips=0
 bad() { echo "FAIL: pe_import_table_order: $1"; FAIL=1; }
 ok()  { echo "  ok: $1"; }
 
@@ -163,7 +163,7 @@ fi
 # name must be there exactly once, at a rising offset. A reroute that stopped asking for its import
 # (or asked for the wrong id) drops a name or moves one.
 if [ ! -x "$CC" ]; then
-    echo "  SKIP: F: no compiler at $CC"
+    echo "  SKIP: F: no compiler at $CC"; skips=$((skips + 1))
 else
     fbad=""
     for row in 'syscall(1, 1, "hi\n", 3);|ExitProcess GetStdHandle WriteFile' \
@@ -229,4 +229,5 @@ else
 fi
 
 [ "$FAIL" = 0 ] || exit 1
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_import_table_order — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_import_table_order"

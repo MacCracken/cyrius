@@ -137,6 +137,7 @@ cd "$R" || exit 2
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL agnos_peer_fake_kernel: no build/cycc"; exit 1; }
 fails=0
+skips=0   # a row this host cannot run: 77 at the end, not a pass (6.7.22)
 check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
@@ -1043,7 +1044,7 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
             "exit 0 / error: the command line is longer than 2097151 bytes (agnos's argv is copied whole off its init stack; a cut copy is never scanned)| / exit 1" \
             "$(x7 "$T/c7g1.log") / $(e7 "$T/c7g2.log") / $(x7 "$T/c7g2.log")"
     else
-        echo "  SKIP (named): C7g — this shell cannot raise its stack rlimit to 64 MiB (hard limit $(ulimit -Hs)), so no 2 MiB command line can be passed"
+        echo "  SKIP (named): C7g — this shell cannot raise its stack rlimit to 64 MiB (hard limit $(ulimit -Hs)), so no 2 MiB command line can be passed"; skips=$((skips + 1))
     fi
     # C7h / C7i: a refused mapping is named, never a fault — the arena (the mode's 246 MiB mmap#27
     # answers 0) and the command-line copy (its 2 MiB mmap#27, the first call, answers 0).
@@ -1801,6 +1802,7 @@ check "  and on a kernel before 1.57.18 (-38) too; the frame wait is WS_RECV_ERR
 
 echo ""
 if [ "$fails" = "0" ]; then
+    if [ "$skips" -gt 0 ]; then echo "SKIP: agnos_peer_fake_kernel — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: agnos_peer_fake_kernel — the agnos peer hands the kernel exactly the registers it decodes"
     exit 0
 fi

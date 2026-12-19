@@ -30,6 +30,7 @@ trap 'rm -rf "$T"' EXIT
 CC="${CYCC:-$R/build/cycc}"
 [ -x "$CC" ] || { echo "FAIL aarch64_wx_layout_64k: no compiler at $CC"; exit 1; }
 fail() { echo "FAIL aarch64_wx_layout_64k $1"; exit 1; }
+skips=0   # runs without qemu-aarch64: 77 at the end, not a pass (6.7.22)
 
 "$CC" < "$R/src/main_aarch64.cyr" > "$T/cc_a64" 2> "$T/cc.err" && [ -s "$T/cc_a64" ] \
   || fail "setup: cannot cross-build src/main_aarch64.cyr: $(grep -m1 error "$T/cc.err")"
@@ -52,7 +53,7 @@ _zero_span() {   # <elf> <from> <to> -> exit 0 when every byte in [from, to) is 
   [ -z "$(od -An -tx1 -v -j "$2" -N $(($3 - $2)) "$1" | tr -s ' ' '\n' | grep -v '^$' | grep -v '^00$' | head -1)" ]
 }
 _run() {   # <elf> <want exit> <row>
-  command -v qemu-aarch64 > /dev/null 2>&1 || { echo "  SKIP aarch64_wx_layout_64k $3: qemu-aarch64 not installed (the layout rows ran)"; return 0; }
+  command -v qemu-aarch64 > /dev/null 2>&1 || { echo "  SKIP aarch64_wx_layout_64k $3: qemu-aarch64 not installed (the layout rows ran)"; skips=$((skips + 1)); return 0; }
   chmod +x "$1"; got=0; timeout 20 qemu-aarch64 "$1" || got=$?
   [ "$got" = "$2" ] || fail "$3: qemu-aarch64 exits $got, want $2"
 }
@@ -105,5 +106,6 @@ WANT3=$(( (${2} + ${4} + 65535) / 65536 * 65536 ))
 CODE3=$(_wx_layout "$T/big" axis3 "$WANT3") || { echo "$CODE3"; exit 1; }
 _run "$T/big" 7 axis3
 
+if [ "$skips" -gt 0 ]; then echo "SKIP: aarch64_wx_layout_64k — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS aarch64_wx_layout_64k: W^X 'syscall(60, 7);' is $SZ1 B (code LOAD $CODE1 B, data at 0x10000, zero pad, p_align 0x10000) vs $SZ0 B with CYRIUS_WX=0 (one RWE LOAD); $CODE3 B of code puts the data at $(printf '0x%x' "$WANT3") (the 64 KB step) — D45's layout"
 exit 0

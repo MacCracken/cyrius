@@ -79,6 +79,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 fail() { echo "FAIL esysxlat_fold: $1" >&2; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL esysxlat_fold: mktemp -d"; exit 1; }
 trap 'rm -rf "$T"' EXIT
+skips=0   # axes without their qemu-aarch64 run: 77 at the end, not a pass (6.7.22)
 
 rc=0; (cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$T/cca" 2> "$T/cca.err") || rc=$?
 [ "$rc" = 0 ] && [ -s "$T/cca" ] || fail "cross-building cycc_aarch64 from src failed (rc $rc): $(head -3 "$T/cca.err")"
@@ -184,7 +185,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     grep -q '^ppoll(' "$T/sl" || fail "poll 7 did not become ppoll"
     echo "  axis 2: $NL strace lines, each identical to its runtime-chain twin"
 else
-    echo "  axis 2: SKIP (qemu-aarch64 absent) — the semantic twin check did not run"
+    echo "  axis 2: SKIP (qemu-aarch64 absent) — the semantic twin check did not run"; skips=$((skips + 1))
 fi
 
 # ── axis 5: a #naked fn keeps its own inline chain (x30 is its live return address) ──────────
@@ -201,7 +202,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     [ "$rc" = 42 ] || fail "the #naked probe exited $rc (want 42; 124 = hung) — its variable-number syscall lost x30 or its result"
     echo "  axis 5: #naked keeps its inline chain (2 chains) and returns under qemu"
 else
-    echo "  axis 5: 2 chains (the qemu run of the #naked probe SKIPPED: qemu-aarch64 absent)"
+    echo "  axis 5: 2 chains (the qemu run of the #naked probe SKIPPED: qemu-aarch64 absent)"; skips=$((skips + 1))
 fi
 
 # ── axis 3: Mach-O keeps the chain head only where no row routes ─────────────────────────────
@@ -293,7 +294,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     printf '%s\n' "$L7" | grep -qw 4002 || fail "the literal 4000 reached the kernel as '$L7', not syscall 4002"
     echo "  axis 7: synthetic rows 4000 -> 4001 -> 4002: the literal folds to movz x8,#4002, the stub carries $N7T rows, and qemu sees '$L7' from both"
 else
-    echo "  axis 7: synthetic rows 4000 -> 4001 -> 4002: the literal folds to movz x8,#4002 (the qemu twin SKIPPED: qemu-aarch64 absent)"
+    echo "  axis 7: synthetic rows 4000 -> 4001 -> 4002: the literal folds to movz x8,#4002 (the qemu twin SKIPPED: qemu-aarch64 absent)"; skips=$((skips + 1))
 fi
 
 # ── axis 8: XLAT-3 — a literal Mach-O site carries only the fixups its folded x16 can need ──
@@ -326,4 +327,5 @@ rc=0; CYRIUS_MACHO_ARM=1 "$T/cca" < "$T/mn.cyr" > "$T/mn.bin" 2> "$T/mn.err" || 
 [ "$(_n42 "$T/mn.bin")" = 4 ] && [ "$(_n2 "$T/mn.bin")" = 2 ] || fail "axis 8: a variable site and a #naked inline-chain site after a literal site carry $(_n42 "$T/mn.bin") cmp x16,#42 and $(_n2 "$T/mn.bin") cmp x16,#2 — want 4 and 2 (both fixups at each; the literal's x16 must not leak into them)"
 echo "  axis 8: Mach-O literal sites keep only the fixups their folded x16 needs (0 in axis 3's probe; fork half at 220, pipe halves at 59/argc 2); variable and #naked sites keep both"
 
+if [ "$skips" -gt 0 ]; then echo "SKIP: esysxlat_fold — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS esysxlat_fold (literal syscall numbers carry no ESYSXLAT chain on ELF-aarch64 or arm64 Mach-O and match their runtime twins; a chained row folds through both renumbers; variable numbers share one stub per class; #naked keeps its inline chain; a literal Mach-O site carries only the pipe / fork fixups its x16 can need)"

@@ -504,4 +504,6 @@ else
     echo "  axis 13: the 6.7.15 filed repro warns once and emits what its region-free twin does; under lib/, vendor/lib/ and the store slot it stays silent — its qemu runs SKIPPED: qemu-aarch64 absent"
 fi
 
+# 6.7.22: without qemu-aarch64 it named the runs it skipped and exited 0.
+if [ "$QEMU" = 0 ]; then echo "SKIP: native_region_literal_warns — the qemu runs of axes 1, 2, 3b and 11 - 13 could not run; everything else passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS native_region_literal_warns (a raw region literal a compat row renumbers is warned — a region carrying through include — and so is a constant declared in one, with its 1000+N spelling or none; still translated; constants declared outside, peer-shaped constants and the whole stdlib stay silent; a fn-local const is judged by its declaration)"
