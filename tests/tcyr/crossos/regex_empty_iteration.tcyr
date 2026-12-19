@@ -2,7 +2,8 @@
 #
 # An iteration of *, + or {n,} that matches nothing ends the repeat there and keeps its groups, as PCRE2 (the
 # user's decision D8, 2026-12-19): (a??)* over "a" is 0-0 (it was 0-1), and (a*)* over "" has group 1 at 0-0 (it
-# was unset). (issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
+# was unset).
+# (issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
 #
 # A row is a pattern, a text, an offset, then the ten groups (`start,end`, `-` unset, the unset ones at the end left
 # off) of the first match, of the first at or after the offset, and of the match anchored at 0. Each goes through
