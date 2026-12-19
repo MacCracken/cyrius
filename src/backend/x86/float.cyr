@@ -196,6 +196,14 @@ fn _fx_opnds(S, tk, k): i64 {
     _fx_s = 1;
     _flags_reflect_rax = 0;
     var t = _fx_scan(S, tk >> 6, GCP(S));
+    # What was noted between the left operand's `movaps` (3 bytes), its `movq` (5), its push and here names a position
+    # that moves or goes: the operation may end at any of them.
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    _cg_stamps_void((tk >> 6) - 9, GCP(S));
     var r = _fx_at(S, k);
     if (r != 0) {
         _fx_s = _fx_made(S, r);

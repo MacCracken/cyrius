@@ -22,7 +22,9 @@
 #   (4) aarch64, cross-built from src/: the same fns' instruction counts (each fn's size by CYRIUS_SYMS / 4).
 #   (5) aarch64: float_expression_shapes passes whole under qemu-aarch64 (the hardware runs it on pi and ecb).
 #   (6) the frontend's result stamps: a float operation that took its left operand's push back can end where its right
-#       operand did, so `var b: bool = a * c * ok;` must still be refused, on both backends.
+#       operand did, so `var b: bool = a * c * ok;` must still be refused, and the 0 / 1 of a comparison whose right
+#       operand ends in f64_sqrt must not pass for the root's f64 (a false warning; the wrong value is row 3's), on both
+#       backends.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -30,7 +32,7 @@
 # refusing everything, the value always moved through rax (1); the record consulted only with IR off (2). aarch64: the
 # d0 record kept across a landing, a load before a landing made a float load, the operands swapped, the waiting
 # register taken from under a nested operand, a push inside the right operand left unbalanced (5); the scan refusing
-# everything (4); the stamps kept (6).
+# everything (4); the stamps kept (6). x86: the stamps kept (3).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -48,7 +50,8 @@
 # mutant: a64_nested_register_reused src/backend/aarch64/emit.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(5)"
 # mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(5)"
 # mutant: a64_scan_refuses src/backend/aarch64/emit.cyr _fx_scan "if (hi <= p || hi - p > 1024)" => "if (hi > 0)" -> "(4)"
-# mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _a64_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
+# mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _cg_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
+# mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 6) - 9, GCP(S));\n" => "" -> "(3)"
 # CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -192,11 +195,19 @@ fi
 # ── row 6: the result stamps ───────────────────────────────────────────────────────────────────
 echo 'fn f(a: f64, c: f64, ok: bool): i64 { var b: bool = a * c * ok; return 1; }
 syscall(60, f(1.0, 2.0, true));' > "$T/stamp.cyr"
+echo 'fn t(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = (a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) + 1;
+    return n;
+}
+syscall(60, t(3.0, 2.0, 5.0, 1.0, 2.0, 4.0));' > "$T/stamp1.cyr"
 for c in cc cca; do
     [ -x "$T/$c" ] || continue
     if "$T/$c" < "$T/stamp.cyr" > /dev/null 2> "$T/stamp.err"; then bad "(6) $c compiles \`var b: bool = a * c * ok;\` (the product read as \`ok\`)"
     elif grep -q "cannot initialize bool 'b' with a value that is not a bool" "$T/stamp.err"; then ok "(6) $c refuses a float product as a bool"
     else bad "(6) $c: $(grep -m1 '^error' "$T/stamp.err")"; fi
+    if ! "$T/$c" < "$T/stamp1.cyr" > "$T/stamp1" 2> "$T/stamp.err" || [ ! -s "$T/stamp1" ]; then bad "(6) $c: \`(a * b > ..) + 1\` does not compile: $(grep -m1 '^error' "$T/stamp.err")"
+    elif grep -q '^warning' "$T/stamp.err"; then bad "(6) $c takes a comparison's 0 / 1 for a float: $(grep -m1 '^warning' "$T/stamp.err")"
+    else ok "(6) $c: a comparison that ends in f64_sqrt is an integer"; fi
 done
 
 if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi

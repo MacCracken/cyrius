@@ -25,8 +25,9 @@
 #   A4  the frontend's result stamps: the operator after a fold ends at the code pointer the operand's
 #       stamp holds, so `x + ok` read as `ok`'s boolean — `var b: bool = x + ok;` compiled. Five
 #       shapes are refused on aarch64 exactly as the x86 compiler (the reference) refuses them.
-#   A5  `_a64_stamps_void` (src/backend/aarch64/emit.cyr) names every frontend global that is
-#       assigned `= GCP(S)` — a stamp added later and missed there is the A4 bug again. Not a stamp:
+#   A5  `_cg_stamps_void` (src/backend/common/runtime.cyr; x86's float operands call it too) names
+#       every frontend global that is assigned `= GCP(S)` — a stamp added later and missed there is the
+#       A4 bug again — and both backends call it. Not a stamp:
 #       `_coro_entry_cp` (a jump target at a coroutine's entry, never compared to GCP).
 #   B1  static: `if (a OP b)` for each comparison operator is `cmp x0, x1; cset x0, c; b.<!c>`, the
 #       cset word and the branch's condition derived here from the encodings (cset x0, c is csinc
@@ -43,8 +44,8 @@
 #
 # MUTATIONS (6.7.20, each in a scratch copy of src/, cycc_aarch64 built from it by build/cycc):
 #   M1 EPOPR's `_a64_opnd_fold` call removed               -> A1 RED (no `movz x1`), A2 RED
-#   M2 the fold's `_a64_stamps_void(c - 8, c)` removed       -> A4 RED (all five shapes compile)
-#   M3 the `_bxr_cp` line of `_a64_stamps_void` removed      -> A5 RED, A4 RED
+#   M2 the fold's `_cg_stamps_void(c - 8, c)` removed        -> A4 RED (all five shapes compile)
+#   M3 the `_bxr_cp` line of `_cg_stamps_void` removed       -> A5 RED, A4 RED
 #   M4 the fold emits the word unchanged (Rd x0, not x1)     -> A1 RED, A3 RED
 #   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (30 tests left)
 #   M6 EPATCH no longer clears `_flags_cp`                   -> B2 RED (0 tests kept), B3 RED (the join)
@@ -309,8 +310,11 @@ done
 [ "$NA4" = 5 ] || fail=1
 
 # ---- A5: the stamp list is whole ----
-SV=src/backend/aarch64/emit.cyr
-grep -q '^fn _a64_stamps_void(lo, hi)' "$SV" || { echo "FAIL: $G: _a64_stamps_void not found in $SV"; exit 1; }
+SV=src/backend/common/runtime.cyr
+grep -q '^fn _cg_stamps_void(lo, hi)' "$SV" || { echo "FAIL: $G: _cg_stamps_void not found in $SV"; exit 1; }
+for b in aarch64/emit.cyr x86/float.cyr; do
+    grep -qE '^ +_cg_stamps_void\(' "src/backend/$b" || bad "A5: src/backend/$b takes code back and never calls _cg_stamps_void"
+done
 # a global's assignment, never a `var` (a local capture of the position)
 grep -rhE '_[A-Za-z0-9_]+ = GCP\(S\)' src/frontend | sed -E 's/var _[A-Za-z0-9_]+ = GCP\(S\)//g' \
     | grep -oE '(^|[ {;])_[A-Za-z0-9_]+ = GCP\(S\)' | sed -E 's/^[ {;]//; s/ = GCP\(S\)//' | sort -u > "$T/stamps"
@@ -320,7 +324,7 @@ NA5=0; NA5W=0
 while read -r s; do
     [ "$s" = _coro_entry_cp ] && continue
     NA5W=$((NA5W + 1))
-    if grep -q "_a64_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _a64_stamps_void"; fi
+    if grep -q "_cg_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
 done < "$T/stamps"
 
 echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, the two-word control)"

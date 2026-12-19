@@ -352,6 +352,44 @@ fn compares(): i64 {
     assert_eq(six(nan, 1.0, nan), 2 + 2 * 64, "a NaN on both sides");
     return 0;
 }
+# A comparison whose right operand ends in a float builtin, then an integer operator: the comparison can end at the code
+# position the builtin ended at once its left operand's push is gone, and its 0 / 1 was then multiplied as an f64
+# (x86_64). Each in a fn of its own: where the code ends is the shape.
+fn gt_sqrt(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = (a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) * 2;
+    return n;
+}
+fn gt_sqrt1(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = (a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) + 1;
+    return n;
+}
+fn gt_floor(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = ((a - b * c) > (a - b * c) - (a - (b - c * d)) * f64_floor(f)) * 2;
+    return n;
+}
+fn lt_floor(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = ((a - (b - c * d)) < (a - (b - c * d)) - a * b * f64_floor(f)) * 2;
+    return n;
+}
+# The same in an f64 expression: a nest under a square root, divided (it read a stale position and crashed).
+fn deep(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 { return a / ((c - (f - (a - (b - (b * d))))) / (f64_sqrt((d - (a - (f - (e * h)))) - ((h - (a - (g * g))) + ((c - (c * f)) + (h * d * g)))))); }
+fn deep_steps(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+    var n: f64 = S(c, S(f, S(a, S(b, M(b, d)))));
+    var x: f64 = S(d, S(a, S(f, M(e, h))));
+    var y: f64 = A(S(h, S(a, M(g, g))), A(S(c, M(c, f)), M(M(h, d), g)));
+    var q: f64 = f64_sqrt(S(x, y));
+    return D(a, D(n, q));
+}
+fn ends(): i64 {
+    assert_eq(gt_sqrt(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_sqrt(f)) * 2");
+    assert_eq(gt_sqrt(-3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 0, "the same, false");
+    assert_eq(gt_sqrt1(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_sqrt(f)) + 1");
+    assert_eq(gt_floor(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_floor(f)) * 2");
+    assert_eq(lt_floor(3.0, -2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a < .. * f64_floor(f)) * 2");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), "a nest under a square root, divided");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), "the same nest, the root of a positive number");
+    return 0;
+}
 fn payloads(p: f64, q: f64, one: f64): i64 {   # two quiet NaNs with different payloads
     var r: f64 = p + q;
     assert_eq(r, p, "NaN + NaN keeps the first one's payload");
@@ -420,6 +458,7 @@ test_group("loops");
 pair_loop();
 test_group("comparisons, NaN, zeros, top level");
 compares();
+ends();
 payloads(bits(0x7FF8000000000123), bits(0xFFF8000000000456), 1.0);
 zeros(2.5, 0.0);
 assert_eq(TX, S(M(1.7, -2.9), S(-2.9, M(1.7, twice(-2.9)))), "a top-level statement");
