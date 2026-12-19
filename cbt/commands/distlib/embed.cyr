@@ -74,7 +74,7 @@ fn _embed_owner_file(path): i64 {
     o.set = _src_ids_new(0);
     o.made = _src_ids_new(0);
     if (o.set == 0 || o.made == 0) { return 0; }
-    _distlib_reg_index(fb, got, o.set, o.made, _emb_traits, _emb_impls, 1);
+    _distlib_reg_index(fb, got, o.set, o.made, _emb_traits, _emb_impls, o.set);
     vec_push(_emb_files, o);
     return 0;
 }

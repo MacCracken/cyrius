@@ -1105,8 +1105,8 @@ fn _src_ids_add_text(set, buf, n): i64 {
     return 0;
 }
 
-# Add every name that follows a `fn` or `var` TOKEN anywhere in buf[0, n) (a blanked buffer),
-# at any depth and on any line position — the loose superset of the walk's fns and vars, for
+# Add every name that follows a `fn`, `var` or `const` TOKEN anywhere in buf[0, n) (a blanked buffer),
+# at any depth and on any line position — the loose superset of the walk's fns, vars and consts, for
 # a caller that must tell "not declared" from "declared where the walk could not see it". 0, or -1 (see _src_ids_add).
 fn _src_ids_add_decl_tokens(set, buf, n): i64 {
     var p = 0;
@@ -1116,6 +1116,7 @@ fn _src_ids_add_decl_tokens(set, buf, n): i64 {
             var kw = 0;
             if (e - p == 2) { if (memeq(buf + p, "fn", 2) == 1) { kw = 1; } }
             if (e - p == 3) { if (memeq(buf + p, "var", 3) == 1) { kw = 1; } }
+            if (e - p == 5) { if (memeq(buf + p, "const", 5) == 1) { kw = 1; } }
             if (kw == 1) {
                 var q = _src_skip_ws(buf, e, n);
                 if (q < n && q > e) {

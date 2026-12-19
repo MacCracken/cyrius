@@ -18,7 +18,7 @@
 #   the key, the registered name and the file, and leaves no binary.
 #
 # mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_reg_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "A1 "
-# mutant: types_unread cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, 1);" => "_emb_traits, _emb_impls, 0);" -> "A18 "
+# mutant: types_unread cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, o.set);" => "_emb_traits, _emb_impls, _src_ids_new(0));" -> "A18 "
 # mutant: made_unread cbt/commands/distlib/snapshot.cyr _distlib_reg_has "return _src_ids_has(made, nm, n);" => "return 0;" -> "B1 "
 # mutant: len_unread cbt/commands/distlib/embed.cyr _embed_owner_check "if (_distlib_reg_has(set, made, ln, nl + 4) == 1) {" => "if (0 == 1) {" -> "B3 "
 # mutant: qualified_unread cbt/commands/distlib/snapshot.cyr _distlib_made_method "if (str_len(tr) > 0) {" => "if (0 == 1) {" -> "B5 "
