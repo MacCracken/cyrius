@@ -104,6 +104,25 @@ fn main(): i64 {
     assert_eq(rc2, 0 - 2, "it still reports -2");
     assert_eq(el2 >= 4000, 1, "it was given the grace period before SIGKILL");
     assert_eq(el2 < 20000, 1, "…and then SIGKILLed, not waited for");
+
+    # 6.7.23 — a refused fork answers -errno, and proc_kill_tree(-1) signalled every process of the
+    # user. Asked here with 0 (the caller's own process GROUP) by a child that leads a group of its
+    # own, so that a missing guard ends that child and nothing else. ⛔ Never ask it with -1.
+    test_group("a pid that is no child's is refused, and nothing is signalled");
+    var gp = sys_fork();
+    if (gp == 0) {
+        if (sys_setsid() < 0) { sys_exit(40); }
+        var gst[8];
+        store64(&gst, 77);
+        if (proc_kill_tree(0, &gst) != 0 - 1) { sys_exit(41); }
+        if (load64(&gst) != 77) { sys_exit(42); }
+        sys_exit(43);
+    }
+    assert_gt(gp, 1, "fork");
+    var gw[8];
+    store64(&gw, 0);
+    if (gp > 1) { sys_waitpid(gp, &gw, 0); }
+    assert_eq(load32(&gw), 43 << 8, "proc_kill_tree(0, ..) is -1, its status buffer untouched, its caller alive");
     #endif
     #endif
     var r = assert_summary();
