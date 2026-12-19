@@ -19,7 +19,9 @@
 #   G8  a caller's $CYCC is not used: the tree's own build/cycc is the compiler
 #   G7  the tree is not written: every file is the same afterwards
 #   S1  `_rg_stop` ends a process, what it started and what runs under a `timeout` of its own, and no other
-#   W1  the step is wired: run once in each arm, the background one waited for and judged, both by the verdict
+#   W1  the step is wired: run once in each arm and not under --quick; the background run waited for and
+#       judged, the foreground one judged, both by the verdict, which fails the release gate; a red release
+#       gate stops the background run
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/release_gate_gate_mutants.sh`):
 # mutant: rc_lost scripts/release-gate.sh _rg_gate_mutants "|| _rg_mrc=$?" => "|| :" -> "G2 a gate that misses its mutant"
@@ -28,6 +30,9 @@
 # mutant: callers_cc scripts/release-gate.sh _rg_gate_mutants " --cc \"$1/build/cycc\"" => "" -> "G8 a caller's compiler is not used"
 # mutant: parent_only scripts/release-gate.sh _rg_stop "kill -TERM $_rg_sl" => "kill -TERM $1" -> "S1 what it started is gone"
 # mutant: not_judged scripts/release-gate.sh - "_RG_MUT_PID=\"\"\n    _rg_mut_verdict \"$_rg_mv\"" => "_RG_MUT_PID=\"\"" -> "W1 the background run is judged"
+# mutant: serial_unjudged scripts/release-gate.sh - "|| _rg_mv=$?\n        _rg_mut_verdict \"$_rg_mv\"" => "|| _rg_mv=$?" -> "W1 the foreground run is judged"
+# mutant: in_quick scripts/release-gate.sh - "if [ \"$QUICK\" != \"1\" ]; then\n    step \"3c/5\"" => "if true; then\n    step \"3c/5\"" -> "W1 --quick does not run it"
+# mutant: left_running scripts/release-gate.sh fail "if [ -n \"${_RG_MUT_PID:-}\" ]; then _rg_stop \"$_RG_MUT_PID\"; fi" => ":" -> "W1 a red release gate stops the run"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -124,6 +129,12 @@ ns=$(grep -c '_rg_gate_mutants "$PWD" "$T/mut.out" "$T/mut" || _rg_mv=$?$' "$W/r
 if [ "$nb" = 1 ] && [ "$ns" = 1 ]; then ok "W1 the step runs once in each arm"; else bad "W1 the step runs once in each arm ($nb in the background, $ns in the foreground)"; fi
 w=$(awk '/wait "\$_RG_MUT_PID" \|\| _rg_mv=\$\?/ { w = 1; next } w && /_rg_mut_verdict "\$_rg_mv"/ { print "judged"; exit } w && /^fi$/ { exit }' "$W/rg.code")
 if [ "$w" = judged ]; then ok "W1 the background run is judged"; else bad "W1 the background run is judged"; fi
+w=$(awk '/_rg_gate_mutants "\$PWD".*\|\| _rg_mv=\$\?$/ { w = 1; next } w { if ($0 ~ /_rg_mut_verdict "\$_rg_mv"/) print "judged"; exit }' "$W/rg.code")
+if [ "$w" = judged ]; then ok "W1 the foreground run is judged"; else bad "W1 the foreground run is judged"; fi
+w=$(awk '/^if \[ "\$QUICK" != "1" \]; then$/ { q = 1; next } q && /^fi$/ { q = 0 } q && /step "3c\/5"/ { print "full"; exit }' "$W/rg.code")
+if [ "$w" = full ]; then ok "W1 --quick does not run it"; else bad "W1 --quick does not run it"; fi
+w=$(awk '/^fail\(\) \{/ { f = 1 } f && /_rg_stop "\$_RG_MUT_PID"/ { print "stops"; exit } f && /^}/ { exit }' "$W/rg.code")
+if [ "$w" = stops ]; then ok "W1 a red release gate stops the run"; else bad "W1 a red release gate stops the run"; fi
 if awk '/^_rg_mut_verdict\(\)/ { f = 1 } f && /fail "gate mutants/ { print; exit } f && /^}/ { exit }' "$W/rg.code" | grep -q .; then ok "W1 the verdict fails the release gate"; else bad "W1 the verdict fails the release gate"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red"; exit 1; fi
