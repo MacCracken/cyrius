@@ -104,8 +104,8 @@ verified on real Windows 11 (`cass`) by every release gate.
 
 ## Cyrius self-host context
 
-For perspective, the Cyrius compiler itself (cycc) is **2,227,056 B**
-(~2.23 MB) on Linux ELF at 6.7.21. It compiles itself byte-identically, and every
+For perspective, the Cyrius compiler itself (cycc) is **2,281,552 B**
+(~2.28 MB) on Linux ELF at 6.7.22. It compiles itself byte-identically, and every
 release gate re-checks that fixpoint on real macOS (arm64 and Intel), Windows and
 aarch64 Linux hardware as well.
 That's the whole self-hosting compiler — TLS / atomics / dynlib /
@@ -116,30 +116,30 @@ TLS / env / file-I-O / directory enumeration / the full packed-SIMD
 emitter set — x86 SSE+AVX2, aarch64 NEON, Win64 PE value-form, and cx
 bytecode per-lane loops / TS/TSX → JS emit (`cycc --emit-js`) / traits,
 checked `dyn` trait objects, tuples, `const fn` and the bounds-checked
-mode — in less than half the bytes of an unstripped Rust exit42
+mode — in a little over half the bytes of an unstripped Rust exit42
 (4,347,296 B).
 
-- Cyrius cycc (Linux ELF): **2,227,056 B** (6.7.21; `.text` 2,118,528 B)
-- cycc_aarch64 (Linux aarch64 cross): **2,087,416 B** (6.7.21)
-- cycc_win (the PE32+ compiler): **2,772,992 B** (6.7.21)
-- cycc_cx (cyrius-x bytecode cross): **1,847,728 B** (6.7.21)
-- cycc-native-aarch64 (aarch64-hosted, verified on pi): **2,529,624 B** (6.7.21)
-- cycc compiles itself in ~0.44 s (no cache, no incremental build —
-  just `cat src/main.cyr | cycc > cycc_new`; 442 ms in the `bench-history.csv`
-  row the 6.7.21 release gate recorded). Read one run with suspicion: see
+- Cyrius cycc (Linux ELF): **2,281,552 B** (6.7.22; `.text` 2,167,952 B)
+- cycc_aarch64 (Linux aarch64 cross): **2,141,984 B** (6.7.22)
+- cycc_win (the PE32+ compiler): **2,840,576 B** (6.7.22)
+- cycc_cx (cyrius-x bytecode cross): **1,902,232 B** (6.7.22)
+- cycc-native-aarch64 (aarch64-hosted, verified on pi): **2,600,560 B** (6.7.22)
+- cycc compiles itself in ~0.48 s (no cache, no incremental build —
+  just `cat src/main.cyr | cycc > cycc_new`; 484 ms in the `bench-history.csv`
+  row the 6.7.22 release gate recorded). Read one run with suspicion: see
   [benchmarks.md](benchmarks.md).
-- Core toolchain: **12,809,472 B (~12.8 MB)** across compiler
+- Core toolchain: **13,209,712 B (~13.2 MB)** across compiler
   + 4 cross-compilers + linker (cyrld) + LSP (cyrius-lsp) + formatter
   (cyrfmt) + linter (cyrlint) + doc tool (cyrdoc) + CLI (cyrius)
-  + init/port (cyrius-init), from the tagged 6.7.21 install slot. The installed
-  `bin/` directory measures 16,307,358 B in total, ~2.8 MB of which is the two
-  `cyrsign*` Authenticode helpers (1,384,704 B and 1,380,368 B).
+  + init/port (cyrius-init), from the tagged 6.7.22 install slot. The installed
+  `bin/` directory measures 16,337,214 B in total, ~2.3 MB of which is the two
+  `cyrsign*` Authenticode helpers (1,165,856 B and 1,157,424 B).
 
-Whole-history growth to 6.7.21 (2026-04-25 → 2026-12-15):
-531,888 → 2,227,056 B, +1,695,168 B / +319%. Across the v6.4.x SIMD
+Whole-history growth to 6.7.22 (2026-04-25 → 2026-12-19):
+531,888 → 2,281,552 B, +1,749,664 B / +329%. Across the v6.4.x SIMD
 arc, the v6.5.x visibility + perf work, the v6.7.x language features
 (traits, `dyn`, tuples, `const fn`, the bounds-checked mode) and
-everything between, that is ~6.6× a stripped Rust exit42 (338,120 B) —
+everything between, that is ~6.7× a stripped Rust exit42 (338,120 B) —
 for a compiler, linker driver, five backends and a TypeScript frontend.
 The per-release sizes are in each `CHANGELOG.md` entry.
 
@@ -157,7 +157,7 @@ compiler emits a syscall and an exit, the kernel obliges. At the very
 bottom of the range this stops being the interesting axis: since
 v6.3.12 the default Cyrius ELF and a `-OReleaseSmall` Zig binary are
 within 400 B of each other, and both are mostly page-alignment
-padding. The 76×–978× rows are where runtime overhead actually shows.
+padding. The 75×–962× rows are where runtime overhead actually shows.
 
 ## Methodology / reproduction
 
@@ -241,7 +241,11 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
   toolchain 11,534,408 B, installed `bin/` 15,371,434 B.
 - **6.7.22** (2026-12-18): the Cyrius Linux ELF exit42 rows re-measured and run — 4,520 B
   default, 704 B `CYRIUS_WX=0` (+128 B: the set-id start's std-fd check in every Linux
-  executable's entry code); aarch64 65,960 / 752 B. PE unchanged at 1,536 B.
+  executable's entry code); aarch64 65,960 / 752 B. PE unchanged at 1,536 B. The self-host figures re-measured
+  2026-12-19 from the tagged 6.7.22 install slot — compiler 2,281,552 B (`.text` 2,167,952),
+  cross-compilers 2,141,984 (aarch64) / 2,840,576 (win, PE32+) / 1,902,232 (cx) / 2,600,560
+  (native aarch64); core toolchain 13,209,712 B, installed `bin/` 16,337,214 B; self-compile
+  484 ms in the release gate's run.
 - **6.7.20** (2026-12-13): the Cyrius exit42 rows re-measured and run — 4,520 B
   default, 576 B `CYRIUS_WX=0` (both +72 B: the `.data` section header 6.7.20 added
   when the zero globals moved past the file), PE 1,536 B unchanged (the PE32+
