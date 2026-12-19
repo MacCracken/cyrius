@@ -4,7 +4,7 @@
 # tests/tcyr/crossos/derive_debug.tcyr; rustc's own text: derive_debug_rustc_oracle.sh.
 #
 #   F  a float with no lib/float_text.cyr: refused where the type stands, the include in the message; built with the include, or
-#      with the program's own printer of that name
+#      with the program's own printer of that name, an f32's and an f64's each for itself
 #   N  a type with no Debug text: a struct or an enum that derives none, or another derive alone; a variant's payload; a
 #      dyn; a tuple beside a derive that takes none
 #   P  the parser's refusals, each alone, the program calling the Debug of the refused type and of one that holds it
@@ -14,6 +14,7 @@
 #   S  cyrius lint of one file (--syntax-only) takes a type and a printer that other files have
 #
 # mutant: float_unchecked src/frontend/lex/pp/debug.cyr PP_DBG_NEEDS "if ((k & 3072) != 0) {" => "if ((k & 3072) == 1) {" -> "F1"
+# mutant: float_one_printer src/frontend/lex/pp/debug.cyr PP_DBG_FLT "if (b == 2048) {" => "if (b == 1) {" -> "F3"
 # mutant: nested_unchecked src/frontend/lex/pp/debug.cyr PP_DBG_NEED "if ((n & 1) != 0) {" => "if ((n & 1) == 2) {" -> "N1"
 # mutant: no_stub src/frontend/lex/pp/debug.cyr PP_DERIVE_DEBUG_BODY "if (_pp_dfull == 0) { return PP_DBG_STUB(out, op); }" => "if (_pp_dfull == 0) { return op; }" -> "P1"
 # mutant: unstepped src/frontend/parse/fn/def.cyr _dl_dname "if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; }" => "" -> "P5"
@@ -81,7 +82,14 @@ refused F1 "... an array" 1 "1: #derive(Debug): field 'x' of T $FT" "${D}struct 
 refused F1 "... a tuple" 1 "1: #derive(Debug): field 'x' of T $FT" "${D}struct T { x: (bool, i64, f64); }\n$END"
 refused F1 "... a variant" 1 "1: #derive(Debug): variant 'V' of T $FT" "${D}enum T: union { W(); V(f64); }\n$END"
 runs F2 "with the include, below the type" 'T { x: 0.5 }' "${D}struct T { x: f64; }\ninclude \"lib/float_text.cyr\"\n${SHOW}fn m(): i64 { var t: T; t.x = 0.5; var sb = str_builder_new(); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
-runs F3 "the program's own printer of that name" 'T { x: f }' "fn fmt_float_debug_a(a, sb, x): i64 { return str_builder_add_cstr_a(a, sb, \"f\"); }\n${D}struct T { x: f64; }\n${SHOW}fn m(): i64 { var t: T; t.x = 0.5; var sb = str_builder_new(); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
+OWN64='fn fmt_float_debug_a(a, sb, x): i64 { return str_builder_add_cstr_a(a, sb, "f"); }\n'
+OWN32='fn fmt_f32_debug_a(a, sb, x): i64 { return str_builder_add_cstr_a(a, sb, "g"); }\n'
+FM='fn m(): i64 { var t: T; memset(&t, 0, sizeof(T)); var sb = str_builder_new(); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n'
+runs F3 "the program's own printer of that name" 'T { x: f }' "$OWN64${D}struct T { x: f64; }\n${SHOW}$FM"
+runs F3 "... an f32's is another" 'T { x: g }' "$OWN32${D}struct T { x: f32; }\n${SHOW}$FM"
+runs F3 "... and both" 'T { x: f, y: g }' "$OWN64$OWN32${D}struct T { x: f64; y: f32; }\n${SHOW}$FM"
+refused F3 "an f32 with an f64's printer alone" 2 "1: #derive(Debug): field 'x' of T $FT" "$OWN64${D}struct T { x: f32; }\n$END"
+refused F3 "... and the other way round" 2 "1: #derive(Debug): field 'y' of T $FT" "$OWN32${D}struct T { x: f32; y: f64; }\n$END"
 
 echo "N — a type with no Debug text"
 NT="which has no Debug text -- it writes an integer, f64, f32, bool, Str, cstring, a pointer, a tuple, a Vec<T>, a T[N], and a struct or an enum with a #derive(Debug) of its own"
@@ -132,8 +140,9 @@ g=$(CYRIUS_DCE_VERBOSE=1 "$CC" < "$T/r.cyr" 2>&1 > /dev/null | sed -n 's/^  dead
 w='E_debug K_debug T_debug _E_debug_at _K_debug_at _T_debug_at _cy_dbg_at _cy_dbg_end _cy_dbg_esc _cy_dbg_i64 _cy_dbg_i8 _cy_dbg_nl _cy_dbg_ptr _cy_dbg_quote _cy_dbg_str _cy_dbg_top _cy_dbg_vec'
 if [ "$g" = "$w" ]; then ok "L2: the fns written, and no other"; else bad "L2: the fns written are '$g', want '$w'"; fi
 
+FZ='fn m(): i64 { var t: T; memset(&t, 0, sizeof(T)); var sb = str_builder_new(); T_debug(&t, sb, 0); return show(sb); }\nsyscall(60, m());\n'
 runs L3 "a *fn( .. ) that returns a dyn: one field, and the next" 'T { a: 0, f: 0, z: 0 }' \
-    "trait Tr { fn m(self): i64; }\n${D}struct T { a; f: *fn(i64, Vec<i64>): dyn Tr; z; }\n${SHOW}fn m(): i64 { var t: T; memset(&t, 0, sizeof(T)); var sb = str_builder_new(); T_debug(&t, sb, 0); return show(sb); }\nsyscall(60, m());\n"
+    "trait Tr { fn m(self): i64; }\n${D}struct T { a; f: *fn(i64, Vec<i64>): dyn Tr; z; }\n${SHOW}$FZ"
 
 echo "J — an enum that derives Debug alone, in a struct that derives Serialize"
 runs J1 "its JSON fns are the program's" '{"k":"own"}T { k: KA }' \
@@ -146,7 +155,7 @@ if ! grep -q 'derive' "$T/r.err"; then ok "S1: a type and a printer other files 
 comp "${D}struct T { q: u128; }\n" --syntax-only
 if [ "$rc" -ne 0 ]; then ok "S2: a u128 is in no file"; else bad "S2: a u128 passes lint"; fi
 
-if [ "$rows" -lt 45 ]; then bad "only $rows rows ran (floor 45)"; fi
+if [ "$rows" -lt 49 ]; then bad "only $rows rows ran (floor 49)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"

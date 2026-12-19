@@ -191,17 +191,19 @@ fn PP_DBG_NEEDS(S, fc): i64 {
     while (i < fc) {
         if (PP_DBG_SHOWN(S, i) == 1) {
             var k = PP_DBG_NEED(S, i);
-            if ((k & 3072) != 0) { if (_pp_dcarry + _syntax_only + _allow_undef == 0) { PP_DBG_FLT(S, i); } }
+            if ((k & 3072) != 0) { if (_pp_dcarry + _syntax_only + _allow_undef == 0) { PP_DBG_FLT(S, i, k & 3072); } }
             n = n | k;
         }
         i = i + 1;
     }
     return n;
 }
-var _pp_dbg_ft = 0;   # 1 = the unit defines the float printers
-fn PP_DBG_FLT(S, fi): i64 {
-    if (_pp_dbg_ft == 0) { _pp_dbg_ft = PP_DBG_DEFINED(_pp_dline_base, _pp_dbl, "fn fmt_float_debug_a("); }
-    if (_pp_dbg_ft == 1) { return 0; }
+var _pp_dbg_ft = 0;   # the float printers found defined, as PP_DBG_HELP's bits: 1024 an f64's, 2048 an f32's
+fn PP_DBG_FLT(S, fi, b): i64 {
+    if ((_pp_dbg_ft & b) != 0) { return 0; }
+    var w = "fn fmt_float_debug_a(";
+    if (b == 2048) { w = "fn fmt_f32_debug_a("; }
+    if (PP_DBG_DEFINED(_pp_dline_base, _pp_dbl, w) == 1) { _pp_dbg_ft = _pp_dbg_ft | b; return 0; }
     PP_DBG_AT(S, fi);
     PRSTR(" holds a float, whose text is lib/float_text.cyr's -- add: include \"lib/float_text.cyr\"\n");
     _die(1);
