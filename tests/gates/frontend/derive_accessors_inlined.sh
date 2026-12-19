@@ -34,6 +34,7 @@
 # mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
 # mutant: array_setter_called src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "_pp_inl_add(_pp_inl_hash3(S + 0x197020, \"set_\", S + 0x1FC000 + fi * 32));" => "" -> "axis4 x86_64 set_element"
 # mutant: store_ignored src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_ef + k * 8) == 1) { return 0; }" => "" -> "f(&x, x): the body stores first"
+# mutant: callers_types_seen src/frontend/parse/fn/inline.cyr _inl_body "_tp_clear(S);" => "" -> "axis5 inline_body_names"
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"

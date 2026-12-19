@@ -4,7 +4,7 @@
 # 5;` at top level, `#inline fn rd(x) { return x + g; }` called where a local `g` was in scope read the local (101 for
 # 6), wrote it, subscripted it, or called through it (a fault). No `#inline` is needed: a small generic fn and a fn
 # with a vector parameter are replayed unasked. Each row calls from a fn whose own name hides the one the body means,
-# and checks the caller's variable too. In crossos/: the replay runs on every target. CHANGELOG [6.7.23]
+# and checks the caller's variable too. A type named in the body is no type parameter of the caller's either. In crossos/: the replay runs on every target. CHANGELOG [6.7.23]
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -53,6 +53,57 @@ fn gbig<T>(x: T): i64 {
     return k + g;
 }
 fn vlane(v: f64v2) { return load64(&v) + g; }
+
+# `Wa` and `Wb` are structs, and the type parameters of the fns that call these.
+struct Wa { a: i64; b: i64; c: i64; }
+struct Wb { a: i64; b: i64; }
+#inline
+fn size_wa(x): i64 { return x + sizeof(Wa); }
+#inline
+fn size_both(x): i64 { return x + sizeof(Wa) * 100 + sizeof(Wb); }
+#inline
+fn third_of(p): i64 { var q: *Wa = p; return q.c; }
+#inline
+fn size_nested(x): i64 { return size_wa(x) + sizeof(Wb); }
+fn vsize(v: f64v2): i64 { return load64(&v) + sizeof(Wa); }
+fn size_own<Wa>(x: Wa): i64 { return sizeof(Wa); }
+fn size_passed<Wa>(x: Wa): i64 { return size_own<Wa>(x) * 10 + size_wa(0); }
+fn in_generic<Wa>(x: Wa, p, n): i64 {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    if (n == 0) { return size_wa(0); }
+    var r = 0;
+    if (n == 1) { r = size_wa(0); }
+    if (n == 2) { r = third_of(p); }
+    if (n == 3) { r = size_wa(sizeof(Wa)); }
+    if (n == 4) { r = size_own<Wa>(x) * 100 + size_wa(0); }
+    if (n == 5) { var v: f64v2; store64(&v, 1); r = vsize(v); }
+    if (n == 6) { r = size_nested(0); }
+    return r;
+}
+fn in_generic2<Wa, Wb>(x: Wa, y: Wb, n): i64 {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    var r = 0;
+    if (n == 0) { r = size_both(0); }
+    if (n == 1) { r = size_own<Wa>(x) * 10000 + size_both(0); }
+    return r + sizeof(Wa) * 100000 + sizeof(Wb) * 1000000;
+}
+fn type_parameters() {
+    var w: Wa = Wa { 1, 2, 3 };
+    var b: i8 = 1;
+    var h: i16 = 1;
+    assert_eq(in_generic<i8>(b, &w, 0), 24, "a struct named as the caller's type parameter is: its size, in tail position");
+    assert_eq(in_generic<i8>(b, &w, 1), 24, "its size, as a value");
+    assert_eq(in_generic<i8>(b, &w, 2), 3, "a field through a pointer to it");
+    assert_eq(in_generic<i8>(b, &w, 3), 25, "an argument names the caller's type parameter");
+    assert_eq(in_generic<i8>(b, &w, 4), 124, "a small generic's own type parameter of the name");
+    assert_eq(in_generic<i8>(b, &w, 5), 25, "in a fn with a vector parameter, replayed unasked");
+    assert_eq(in_generic<i8>(b, &w, 6), 40, "a replay inside a replay");
+    assert_eq(size_passed<i16>(h), 44, "a generic that passes its type parameter on");
+    assert_eq(in_generic2<i8, i16>(b, h, 0), 2102416, "two type parameters");
+    assert_eq(in_generic2<i8, i16>(b, h, 1), 2112416, "a callee with one of its own, in a caller with two");
+}
 
 fn locals() {
     var g = 100;
@@ -120,6 +171,7 @@ fn run_all() {
     captures();
     statics();
     arguments();
+    type_parameters();
     writes();
     assert_eq(g, 9, "the global took the write");
 }
