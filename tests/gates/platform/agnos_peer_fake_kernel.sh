@@ -1801,6 +1801,46 @@ check "  where the wait cannot be made (-12), http bounds the read by the socket
 run "$T/a23w.cyr" epold
 check "  and on a kernel before 1.57.18 (-38) too; the frame wait is WS_RECV_ERROR there" "1 150000 31" "$(mark 340) $(mark 341) $(mark 342)"
 
+# ── axis 24 (6.7.23) — lib/chrono_tz.cyr: agnos has no zone database, so a POSIX string in TZ or UTC ──
+# The envp is the child's own (cli mode). stat#33 answers 0 and fills nothing, so no path is a regular
+# file: it is asked with its length and never opened. Mutants measured: _ctz_stat_ok answering 1 -> the
+# two open rows RED; tz_load not reading TZ -> the string and zone-name rows RED.
+echo "axis 24 — local time: a POSIX string in TZ, else UTC:"
+cat > "$T/a24.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/chrono_tz.cyr"
+alloc_init();
+var tz = tz_load();
+var o: i64[3];
+var e = 7;
+tz_offset_at(tz, 1751328000, &o);
+syscall(999, 350, o[0]);
+syscall(999, 351, o[1]);
+syscall(999, 352, load8(o[2]) * 65536 + load8(o[2] + 1) * 256 + load8(o[2] + 2));
+syscall(999, 353, tz_epoch_from_local(tz, 2025, 3, 9, 2, 30, 0, &e));
+syscall(999, 354, e);
+sys_exit(0);
+EOF
+if CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/a24.cyr" > "$T/a24.bin" 2> "$T/a24.err"; then
+    chmod +x "$T/a24.bin"
+    tzrun() { env -i "$1" "$T/sct" "$T/a24.bin" cli < /dev/null > "$T/run.log" 2> /dev/null 3> /dev/null || true; }
+    tzsays() { echo "$(mark 350) $(mark 351) $(mark 352) $(mark 353) $(mark 354)"; }
+    tzopens() { awk '$1 == "sc" && $2 == 7 { c++ } END { print c + 0 }' "$T/run.log"; }
+    tzrun "TZ=EST5EDT,M3.2.0,M11.1.0"
+    check "TZ a string: EDT (4539476) at -14400, and 02:30 on 2025-03-09 is the gap (-2, the out word kept)" \
+        "-14400 1 4539476 -2 7" "$(tzsays)"
+    tzrun "TZ=America/New_York"
+    check "TZ a zone name: stat#33 is handed the path's length (36)" "36" \
+        "$(awk '$1 == "sc" && $2 == 33 { print $4; exit }' "$T/run.log")"
+    check "  nothing is opened, and it is UTC (5592131)" "0 0 0 5592131 0 1741487400" "$(tzopens) $(tzsays)"
+    tzrun "PAD=1"
+    check "TZ unset: /etc/localtime asked by its length (14), not opened, UTC" "14 0 0 0 5592131 0 1741487400" \
+        "$(awk '$1 == "sc" && $2 == 33 { print $4; exit }' "$T/run.log") $(tzopens) $(tzsays)"
+else
+    echo "  FAIL: the agnos local-time probe did not build"; head -3 "$T/a24.err"; fails=$((fails + 1))
+fi
+
 echo ""
 if [ "$fails" = "0" ]; then
     if [ "$skips" -gt 0 ]; then echo "SKIP: agnos_peer_fake_kernel — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -10470,6 +10470,8 @@ include "lib/heap.cyr"    # Binary heap / priority queue, min-first, Rust Binary
                           # heap_replace_top; struct elements: heap_new_sized, heap_push_at, heap_pop_into
 include "lib/sort.cyr"    # Stable sorts, one fixed bottom-up merge order (6.7.21): vec_sort_stable_by(v, cmp),
                           # sort_stable_words(ptr, n, tmp, cmp, ctx), sort_stable_sized (records), f64_sort_stable
+include "lib/chrono_tz.cyr" # Local time (6.7.23; lib/chrono.cyr is UTC): tz_load() reads TZ or /etc/localtime (0 = UTC),
+                          # tz_offset_at (offset, isdst, abbreviation), tz_date_at, tz_epoch_from_local
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
                           # + the portable x* wrapper set (see below)
 include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
