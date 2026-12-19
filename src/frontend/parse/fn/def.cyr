@@ -488,16 +488,13 @@ fn _mod_name_intern(S, mmod, noff): i64 {
 # makes `_findfn_scoped` pick per caller-file).
 #
 # ⚠ An entry with raw fid 0 is one a CALL SITE registered — it has no owner, so it is
-# adopted, never split. An unattributable definition (vis_fid < 0, past the 1024-file map
-# cap) is adopted too: splitting on an unknown owner creates a symbol `_findfn_scoped` can
-# never select, which turns a working call into a silent rebind. Same carve-outs the
-# v6.5.38 pass-2 split had; they are now in one place instead of inline in PARSE_FN_DEF.
+# adopted, never split. The carve-out the v6.5.38 pass-2 split had, in one place instead of
+# inline in PARSE_FN_DEF (its other one, a file past the map's cap, went with the cap: 6.7.22).
 fn _fn_def_slot(S, noff, vis_fid, this_priv): i64 {
     var fi = FINDFN(S, noff);
     if (fi < 0) { return REGFN(S, noff); }
     var raw = GFFI(S, fi);
     if (raw == 0) { return fi; }              # registered by a call site: adopt
-    if (vis_fid < 0) { return fi; }           # unattributable: adopt (see above)
     var prev_priv = 0;
     if ((GFLG(S, fi) & 64) != 0) { prev_priv = 1; }
     if (this_priv == 0) { if (prev_priv == 0) { return fi; } }   # public over public
@@ -1359,8 +1356,8 @@ fn _dl_incl(S, l1, f0, n0, rep): i64 {
     var cnt = load64(S + 0x71A000);
     var i = 0;
     while (i < cnt) {
-        if (load64(S + 0x71A040 + i * 24) > l1) {
-            if (load64(S + 0x71A040 + i * 24 + 16) == f0) { return _dl_incl_at(S, l1, i, f0, n0, rep); }
+        if (load64(_fm_tab + i * 24) > l1) {
+            if (load64(_fm_tab + i * 24 + 16) == f0) { return _dl_incl_at(S, l1, i, f0, n0, rep); }
         }
         i = i + 1;
     }
@@ -1372,7 +1369,7 @@ fn _dl_incl_at(S, l1, e, f0, n0, rep): i64 {
             PRSTR("error:");
             PRSTR(S + 0x721000 + f0);
             PRSTR(":");
-            PRNUM((load64(S + 0x71A040 + e * 24 + 8) >> 32) - 1);
+            PRNUM((load64(_fm_tab + e * 24 + 8) >> 32) - 1);
             PRSTR(":1: an include of a file that declares ");
             _dl_art_kw(S, ti);
             PRSTR(" (");
@@ -1382,7 +1379,7 @@ fn _dl_incl_at(S, l1, e, f0, n0, rep): i64 {
             PRSTR(")\n");
             _had_error = 1;
         } }
-    var st = load64(S + 0x71A040 + e * 24);
+    var st = load64(_fm_tab + e * 24);
     while (PEEKT(S) != 12) {
         if (GTLINE(S, GTI(S)) >= st) { break; }
         STI(S, GTI(S) + 1);
@@ -4452,9 +4449,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # include order, and the "omitted from the exported symbol table" promise applied to
     # the wrong fn. CHANGELOG [6.6.5]
     else { SFLG(S, fi, GFLG(S, fi) & (0 - 65)); }
-    # An unattributable fn (FM_FILEID -1) can never be marked private, so enforcement
-    # would quietly stop applying. Say so once rather than degrade in silence.
-    if (_vis_fid < 0) { _vis_degraded_note(); }
     _pub_pending = 0;
     if (_fileid_dump_arm() != 0) { _fileid_dump_note(S, fi, noff); }
     # v5.11.62: track the current fn for per-fn array-byte attribution.

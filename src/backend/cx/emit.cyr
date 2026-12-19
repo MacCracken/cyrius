@@ -1523,8 +1523,7 @@ fn _cx_out_of_scope(p, n): i64 {
     if (_cx_path_is(p, n, "lib/sigil.cyr", 13) == 1) { return 1; }
     return 0;
 }
-# Walks FM_BUILD's name table (one entry per distinct file). A map that overflowed its
-# 1024 entries drops later names; such a build still stops at the code region's cap (EB).
+# Walks FM_BUILD's name table (one entry per distinct file).
 fn _cx_scope_refused(S): i64 {
     var nm = S + 0x721000;
     var pos = 0;
@@ -1538,7 +1537,7 @@ fn _cx_scope_refused(S): i64 {
             _ew(" is outside the cx target's scope (the TLS stack and the sigil bundle are refused by name: several MB of bytecode for a single-threaded test VM) — build it for a native target\n", 178);
             bad = 1;
         }
-        pos = pos + n + 1;
+        pos = _fm_name_next(pos, n);
     }
     return bad;
 }

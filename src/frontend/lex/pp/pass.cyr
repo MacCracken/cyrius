@@ -491,7 +491,7 @@ fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
 # `expanded - start + base` cannot describe a span that stretches in the middle, so a diagnostic in the struct stayed
 # +1 and a SYNTHESIZED fn landed in the generated block past the struct). The handlers emit the whole generated block
 # on the struct's closing-`}` line and pad the consumed directive lines, so the construct occupies exactly the source
-# lines it replaced — no marker, and one less entry per derive against the 1024-entry file-map cap. See
+# lines it replaced — no marker, and one less span per derive in the file map. See
 # PP_PARSE_STRUCT_DEF and `_pp_flatten`. Derives inside INCLUDED files expand in PP_IFDEF_PASS, which is where all 93
 # of agnosai's live (kavach alone turned 3 source lines into 112). The caller runs this only while the line is emitted.
 #

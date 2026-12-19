@@ -391,23 +391,6 @@ fn _vis_report_late(S, fi, caller, ti): i64 {
     return 1;
 }
 
-# v6.5.0 Phase 3 — one-shot notice that visibility enforcement is DEGRADED.
-#
-# `private` is keyed on the file map, which caps at 1024 entries. Past that cap
-# FM_FILEID cannot identify a file, the stamp records "unrecorded", and the private
-# bit is therefore never set — so enforcement silently becomes a no-op for every file
-# beyond the cap. Silently is the problem: a consumer who adopts `private` and grows
-# past 1024 files would believe they still had a boundary. Fail-open is the right
-# CODE behaviour (we cannot prove a violation we cannot attribute) but it must be
-# announced, which is what this does.
-var _vis_degraded_said = 0;
-fn _vis_degraded_note(): i64 {
-    if (_vis_degraded_said != 0) { return 0; }
-    _vis_degraded_said = 1;
-    _ew("warning: file map full -- `private` enforcement is DISABLED past the 1024-file cap\n", 83);
-    return 0;
-}
-
 # v6.5.1 — count the arguments of the call whose `(` was just consumed, WITHOUT
 # moving the cursor. Needed by the overload-suffix dispatch in PARSE_FNCALL: a
 # redirect `base(...)` → `base_str`/`base_int` is only correct when the TARGET's

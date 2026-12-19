@@ -474,9 +474,7 @@ fn PP_FMARK(S, out, op, name, base): i64 {
 #
 # The `#ifdef` half is fixed by PADDING (one newline per consumed/skipped source line)
 # at the call sites — no marker, no cost against the 1024-entry cap. `#derive` cannot be
-# padded (it ADDS lines), so it re-anchors here. Emitting a marker per `#ifdef` block
-# too would need ~1139 entries on agnosai's build against a 1024 cap, and overflow makes
-# FM_FILEID return -1, which `private` visibility is load-bearing on. CHANGELOG [6.5.19].
+# padded (it ADDS lines), so it re-anchors here; a padded `#ifdef` costs the map no span. CHANGELOG [6.5.19].
 fn PP_REANCHOR(S, out, op, name, srcline): i64 {
     # Derive bodies end in `\n`, but an INCLUDED file that does not end in a newline would glue the marker onto its
     # last line of code — where `#` comments the marker out and the span start lands one line early. PP_FMARK ends

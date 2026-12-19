@@ -776,6 +776,9 @@ Repair release 4.
   `version`. That file was read as part of the entry, so its `private` did not hold: `'hid' is private to its file` is
   the error now, as it was for every later include. Mark the item `pub` in that file, or stop calling it.
 - The same file's own errors and warnings name it and its line; they named `<source>` and a line of the entry.
+- It holds in a very large unit too: past 1,024 include spans, or 32 KB of file names, the compiler warned `file map
+  full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
+  gone, and such a call is refused.
 
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
