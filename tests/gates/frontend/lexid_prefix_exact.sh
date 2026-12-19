@@ -27,8 +27,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: lexid_prefix_exact: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: lexid_prefix_exact: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL lexid_prefix_exact: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL lexid_prefix_exact: no compiler at $CC"; exit 1; }
 "$CC" < "$R/src/main.cyr" > "$T/cc" 2>/dev/null || { echo "FAIL lexid_prefix_exact: stage1 build failed"; exit 1; }
 chmod +x "$T/cc"
 

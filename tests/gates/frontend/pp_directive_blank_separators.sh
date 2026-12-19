@@ -59,7 +59,7 @@
 # read the uncapped buffer it is handed. An ecosystem survey found no included `#ifplat`.
 #
 # MUTATION LEDGER (2026-10-06, cycc 1,582,456 B; each applied to a scratch copy of src/ + lib/,
-# a compiler built from it with the good cycc, the gate run against it via CYRIUS_CC):
+# a compiler built from it with the good cycc, the gate run against it via CYCC):
 #   N1 PP_SEP skips nothing (`return pos;`) → q7, q5, s1, s2 (their TWINS misread: the
 #      twin-exit anchor is what catches these), s4, g
 #   N2 PP_HASH's TAB terminator deleted → p1, p2, p3, p4, q7, q10, s3
@@ -83,7 +83,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: pp_directive_blank_separators: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pp_directive_blank_separators: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
