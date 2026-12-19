@@ -43,6 +43,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 fail() { echo "FAIL: $1"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || fail "freelist_thread_safe: no compiler at $CC"
 
 # ⛔ EVERY PROBE RUN IS TIME-BOUNDED. This gate executes freelist code built from a

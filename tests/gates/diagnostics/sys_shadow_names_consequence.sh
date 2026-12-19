@@ -26,31 +26,27 @@
 #
 # ⚠ NO `set -e`: compiles here exit non-zero as DATA.
 #
-# ⚠ MUTATING THIS GATE TAKES TWO DIFFERENT MOVES, and neither alone reddens every axis.
-# Measured 2026-09-04:
-#   * swap `build/cycc` for a pre-fix compiler  -> axis 1 RED, axis 3 still GREEN
-#   * revert src/frontend/parse/types/lookup.cyr       -> axis 3 RED, axis 1 still GREEN
-# Axis 3 BUILDS the aarch64 emitter from the WORKING-TREE source, so an old host compiler
-# still picks up the current parse/types/lookup.cyr and the axis passes vacuously — the same trap
-# CLAUDE.md records for tests/gates/codegen/cx_multi_return.sh. Axis 1 runs the INSTALLED
-# build/cycc, so it survives a source revert. If you are proving this gate still bites,
-# do BOTH; concluding from one that an axis is broken is the mistake to avoid.
+# THE MUTANTS (programs/dev/mutate.cyr): the note gone (axes 1 and 3), and given for any name (axis 2). Axis 1 runs the
+# compiler under test ($CYCC), axis 3 an aarch64 emitter BUILT from the working tree's source: by hand, a pre-fix
+# $CYCC alone leaves axis 3 green and a source revert alone leaves axis 1 green; the driver does both. CHANGELOG [6.7.22]
+# mutant: note_gone src/frontend/parse/types/lookup.cyr - "_ew(\"note: 'SYS_*' names a syscall number, and the stdlib's is ARCH-AWARE\\n\", 69);" => "" -> "a conflicting SYS_* redefinition did not explain"
+# mutant: note_for_any_name src/frontend/parse/types/lookup.cyr - "    if (load8(S + 0xEC00000 + noff) == 83) {\n        if (load8(S + 0xEC00000 + noff + 1) == 89) {\n            if (load8(S + 0xEC00000 + noff + 2) == 83) {\n                if (load8(S + 0xEC00000 + noff + 3) == 95) {\n" => "    if (1 == 1) {\n        if (1 == 1) {\n            if (1 == 1) {\n                if (1 == 1) {\n" -> "a non-SYS_ redefinition got the syscall note"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: sys_shadow_names_consequence: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 FAIL=0
 
 # Axis 1 — a conflicting SYS_* redefinition explains the consequence.
 printf 'include "lib/syscalls.cyr"\nvar SYS_IOCTL = 999;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/a.cyr"
-"$CC" < "$D/a.cyr" > /dev/null 2>"$D/a.err"
+"$CC" < "$D/a.cyr" > /dev/null 2>"$D/a.err" || true
 if [ "$(grep -c "names a syscall number" "$D/a.err")" != 1 ]; then
     echo "FAIL: a conflicting SYS_* redefinition did not explain the syscall consequence"; FAIL=1
 else echo "  ok: conflicting SYS_* redefinition names the consequence"; fi
 
 # Axis 2 — a NON-SYS conflicting redefinition must NOT get the note (no blanket noise).
 printf 'var FOO = 1;\nvar FOO = 2;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/b.cyr"
-"$CC" < "$D/b.cyr" > /dev/null 2>"$D/b.err"
+"$CC" < "$D/b.cyr" > /dev/null 2>"$D/b.err" || true
 if [ "$(grep -c 'duplicate symbol' "$D/b.err")" -lt 1 ]; then
     echo "FAIL: premise — the plain duplicate-symbol warning no longer fires at all"; FAIL=1
 elif [ "$(grep -c 'names a syscall number' "$D/b.err")" != 0 ]; then
@@ -60,13 +56,13 @@ else echo "  ok: non-SYS_ redefinition keeps the plain warning, no syscall note"
 # Axis 3 — ⭐ THE REPORTED DEFECT: the x86 number on the aarch64 fork.
 # SYS_UMOUNT2 is 166 on x86_64 and a different native number on aarch64, so a consumer
 # writing 166 conflicts THERE and only there.
-"$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null
+"$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null || true
 chmod +x "$D/cc_a64"
 if [ ! -s "$D/cc_a64" ]; then
     echo "FAIL: premise — could not build the aarch64 emitter"; FAIL=1
 else
     printf 'include "lib/syscalls.cyr"\nvar SYS_UMOUNT2 = 166;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/c.cyr"
-    "$D/cc_a64" < "$D/c.cyr" > /dev/null 2>"$D/c.err"
+    "$D/cc_a64" < "$D/c.cyr" > /dev/null 2>"$D/c.err" || true
     if [ "$(grep -c "duplicate symbol 'SYS_UMOUNT2'" "$D/c.err")" != 1 ]; then
         echo "FAIL: premise — the x86 number for SYS_UMOUNT2 did not conflict on the aarch64 fork"; FAIL=1
     elif [ "$(grep -c 'names a syscall number' "$D/c.err")" != 1 ]; then

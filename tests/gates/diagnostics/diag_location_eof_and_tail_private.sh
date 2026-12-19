@@ -29,10 +29,22 @@
 #      the name: `return pg + 1;` at the `+` (3:15), `var q: P = gs;` at the `=`, `gs.b` at the `.`. It names the
 #      global's own token now (`_gref_ti`, the `#deprecated` warning's `_gdep_near`). RED on the lane's 73aa67da6:
 #      P4-P6 (the x86 legs; the aarch64 cross is built from the tree).
+#
+# The mutants (6.7.22): each location read from the cursor again, each excerpt dropped, a forward call let through,
+# the EOF token back at the buffer's end or on a marker line, and the clamp gone.
+# mutant: tail_at_cursor src/frontend/parse/fn/call.cyr _vis_check "_err_head_at(S, ti);" => "_err_head(S);" -> "P1 cycc"
+# mutant: forward_open src/frontend/parse/fn/call.cyr _vis_check "if (GFFI(S, fi) == 0) {" => "if (L64(_fnt_offsets + fi * 8) < 0) { return 0; } if (GFFI(S, fi) == 0) {" -> "P3 cycc: rc 0"
+# mutant: call_no_excerpt src/frontend/parse/fn/call.cyr _vis_check "_err_excerpt_at(S, ti);" => "" -> "P2 cycc: the excerpt does not show"
+# mutant: global_at_cursor src/frontend/parse/types/lookup.cyr _vis_check_var "var ti = _gref_ti(S, noff);" => "var ti = GTI(S);" -> "P4 cycc"
+# mutant: global_no_excerpt src/frontend/parse/types/lookup.cyr _vis_check_var "_err_excerpt_at(S, ti);" => "" -> "P6 cycc: the excerpt does not show"
+# mutant: eof_line_past_end src/frontend/lex/string.cyr _lex_eof_tok "SCLINE(S, sv - nl);" => "" -> "E1 cycc"
+# mutant: eof_on_a_marker src/frontend/lex/string.cyr _lex_eof_last "q = ls - 1;" => "return q;" -> "E3 cycc"
+# mutant: eof_not_clamped src/common/util.cyr _err_ti "if (ti >= n) { return n - 1; }" => "" -> "E6 cycc"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: diag_location_eof_and_tail_private: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: diag_location_eof_and_tail_private: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: diag_location_eof_and_tail_private: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
@@ -45,7 +57,8 @@ bad() { echo "  FAIL: diag_location_eof_and_tail_private $1"; fail=$((fail + 1))
 printf 'private\nfn pv(x): i64 { return x + 1; }\n' > pv.cyr
 # P1 tail + P2 non-tail, callee stamped before the caller
 printf 'include "pv.cyr"\nfn f(x): i64 {\n    return pv(x);\n}\nfn g(x): i64 {\n    var r = pv(x);\n    return r;\n}\nvar a = f(1) + g(1);\n' > p1.cyr
-# P3 the deferred path: the caller is parsed before the private file is included
+# P3 a forward call: the caller is parsed before the private file is included. Pass 1 stamps the callee, so the call
+# is judged where it stands; the sweep that re-judges one at the end of the parse (`_vis_report_late`) is not reached by it.
 printf 'fn f(x): i64 {\n    return pv(x);\n}\ninclude "pv.cyr"\nvar a = f(1);\n' > p3.cyr
 # P4-P6 a private GLOBAL's reads: an operand, a whole-struct copy, a field's base
 printf 'private\npublic struct P { a; b; }\nvar pg = 5;\nvar gs = P { 1, 2 };\n' > pg.cyr
@@ -103,5 +116,5 @@ grep -q '#@file' all.err && bad "F: a preprocessor marker was shown as a source 
 [ "$rows" -ge 24 ] || bad "only $rows rows ran"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL diag_location_eof_and_tail_private: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS diag_location_eof_and_tail_private: $rows rows — a tail call's private error names its own line (stamped and deferred) and every private error shows its source line and caret, a private global's at its own name (6.7.21), and end of file is reported at <file>:line:col just past the last source byte (with or without a final newline, inside an include; every block a missing \`}\` leaves open, 6.7.14), x86 + aarch64 cross"
+echo "PASS diag_location_eof_and_tail_private: $rows rows — a tail call's private error names its own line (backward and forward) and every private error shows its source line and caret, a private global's at its own name (6.7.21), and end of file is reported at <file>:line:col just past the last source byte (with or without a final newline, inside an include; every block a missing \`}\` leaves open, 6.7.14), x86 + aarch64 cross"
 exit 0

@@ -9,14 +9,24 @@
 # audit chain, sigil's crypto; found via mirshi-fanout running descent).
 #
 # Asserts: (1) the DEFAULT (Linux) freelist runs correct — a small (arena) + large
-# (direct) alloc round-trip exits 42; (2) an agnos-target build compiles clean (the
-# `#ifdef` doesn't break the agnos build); (3) source integrity — the `_fl_mmap`
-# dispatcher carries the agnos single-arg branch and BOTH mmap sites route through
-# it (no raw 6-arg `syscall(SYS_MMAP, 0, …)` remains). (The single-arg emit on real
-# agnos is consumer-verified end-to-end — descent runs; a disasm arg-count check is
-# unreliable here because `syscall()` routes through a shared arity helper.)
+# (direct) alloc round-trip exits 42; (2) the same program built for agnos RUNS against the
+# in-tree fake kernel (tests/fixtures/agnos_sctrace.cyr, mode `cli`: it logs each syscall and
+# maps mmap#27's a1 bytes): it exits 42, and both its mappings hand the length in a1;
+# (3) source integrity — every raw mmap is in `_fl_mmap`'s two branches.
+#
+# 6.7.22 (test-suite pass D) — (2) only compiled, and (3) read comments as code: an agnos branch
+# commented out passed the gate. The comments are dropped, and the agnos calls are read off the
+# kernel's side. The mutants: the agnos branch commented out, its length in the second argument, a
+# site that maps on its own, and a large block mapped with a length of 0. CHANGELOG [6.7.22]
+# mutant: agnos_branch_gone lib/freelist.cyr _fl_mmap "return syscall(SYS_MMAP, length);" => "# return syscall(SYS_MMAP, length);" -> "(2) the agnos build"
+# mutant: agnos_length_second lib/freelist.cyr _fl_mmap "return syscall(SYS_MMAP, length);" => "return syscall(SYS_MMAP, 0, length);" -> "(2) the agnos build"
+# mutant: site_maps_itself lib/freelist.cyr - "        var na = _fl_mmap(FL_ARENA_SIZE);\n" => "#ifdef CYRIUS_TARGET_AGNOS\n        var na = syscall(SYS_MMAP, FL_ARENA_SIZE);\n#endif\n#ifndef CYRIUS_TARGET_AGNOS\n        var na = _fl_mmap(FL_ARENA_SIZE);\n#endif\n" -> "(3) expected exactly 2 raw mmap"
+# mutant: large_not_mapped lib/freelist.cyr fl_alloc "var blk = _fl_mmap(mlen);" => "var blk = _fl_mmap(0);" -> "(1) Linux fl_alloc round-trip"
 set -u
-cd "$(dirname "$0")/../../.." || exit 2
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: freelist_agnos_mmap: no compiler at $CC"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: freelist_agnos_mmap: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,32 +46,37 @@ fn main(): i64 {
 EOF
 
 # (1) default Linux path runs correct (small arena + large direct alloc round-trip).
-cat "$TMP/fl.cyr" | build/cycc > "$TMP/fl_lin" 2>/dev/null || { echo "FAIL: Linux freelist build"; exit 1; }
+"$CC" < "$TMP/fl.cyr" > "$TMP/fl_lin" 2>/dev/null && [ -s "$TMP/fl_lin" ] || { echo "FAIL: (1) Linux freelist build"; exit 1; }
 # `el=0; … || el=$?`: the probe exits 42 when it passes, so under bash -eo pipefail a bare
 # `…; el=$?` ended the gate there (rc 42, no verdict). CHANGELOG [6.7.19]
 chmod +x "$TMP/fl_lin"; el=0; "$TMP/fl_lin" >/dev/null 2>&1 || el=$?
-[ "$el" = "42" ] || { echo "FAIL: Linux fl_alloc round-trip exit=$el (expect 42)"; exit 1; }
+[ "$el" = "42" ] || { echo "FAIL: (1) Linux fl_alloc round-trip exit=$el (expect 42)"; exit 1; }
 
-# (2) agnos-target build compiles clean.
-CYRIUS_TARGET_AGNOS=1 sh -c "cat \"$TMP/fl.cyr\" | build/cycc > \"$TMP/fl_ag\"" 2>/dev/null || { echo "FAIL: agnos freelist build"; exit 1; }
-[ -s "$TMP/fl_ag" ] || { echo "FAIL: agnos freelist build produced no output"; exit 1; }
+# (2) the agnos build, run on the fake kernel: its two mmap#27 calls carry the length in a1 (the arena's
+# 65536, then at least the large block's 200000).
+CYRIUS_TARGET_AGNOS=1 "$CC" < "$TMP/fl.cyr" > "$TMP/fl_ag" 2>/dev/null && [ -s "$TMP/fl_ag" ] || { echo "FAIL: (2) the agnos build does not compile"; exit 1; }
+"$CC" < tests/fixtures/agnos_sctrace.cyr > "$TMP/sct" 2>/dev/null && [ -s "$TMP/sct" ] || { echo "FAIL: (2) the fake-kernel tracer did not build"; exit 1; }
+chmod +x "$TMP/fl_ag" "$TMP/sct"
+timeout 60 "$TMP/sct" "$TMP/fl_ag" cli < /dev/null > "$TMP/ag.log" 2>&1 || true
+grep -q '^sc ' "$TMP/ag.log" || { echo "FAIL: (2) the fake kernel traced nothing — ptrace refused here? Its output: $(sed -n 1,2p "$TMP/ag.log" | tr '\n' ' ')"; exit 1; }
+sed -n 's/^sc 27 \([0-9-]*\) .*/\1/p' "$TMP/ag.log" > "$TMP/ag.len"
+a1=$(sed -n 1p "$TMP/ag.len"); a2=$(sed -n 2p "$TMP/ag.len"); nm=$(grep -c . "$TMP/ag.len" || true)
+if [ "$nm" != 2 ] || [ "$a1" != 65536 ] || [ "${a2:-0}" -lt 200000 ] || ! grep -q '^exit 42' "$TMP/ag.log"; then
+    echo "FAIL: (2) the agnos build: want two mmap#27 with the length in a1 (65536, then 200000 or more) and exit 42, got:"
+    sed -n 1,6p "$TMP/ag.log" | sed 's/^/    /'; exit 1
+fi
 
-# (3) source integrity: the dispatcher + both sites route through it.
-F=lib/freelist.cyr
-grep -q "fn _fl_mmap(" "$F" || { echo "FAIL: _fl_mmap dispatcher missing from $F"; exit 1; }
-# the agnos single-arg branch must be present inside _fl_mmap
-awk '/fn _fl_mmap\(/{f=1} f&&/#ifdef CYRIUS_TARGET_AGNOS/{a=1} f&&/syscall\(SYS_MMAP, length\)/{s=1} /^}/{if(f)exit} END{exit !(a&&s)}' "$F" \
-  || { echo "FAIL: _fl_mmap lacks the '#ifdef CYRIUS_TARGET_AGNOS → syscall(SYS_MMAP, length)' single-arg branch"; exit 1; }
-# ALL raw mmap syscalls must live in _fl_mmap's two branches (agnos 1-arg + else 6-arg)
-# = exactly 2 `syscall(SYS_MMAP` occurrences; a 3rd means an alloc site still calls
+# (3) source integrity, comments dropped: ALL raw mmap syscalls live in _fl_mmap's two branches (agnos
+# 1-arg + else 6-arg) = exactly 2 `syscall(SYS_MMAP` occurrences; a 3rd means an alloc site still calls
 # mmap directly instead of routing through _fl_mmap.
-nraw=$(grep -c "syscall(SYS_MMAP" "$F" || true)
+sed 's/#.*$//' lib/freelist.cyr > "$TMP/code"
+nraw=$(grep -c "syscall(SYS_MMAP" "$TMP/code" || true)
 if [ "$nraw" != "2" ]; then
-    echo "FAIL: expected exactly 2 raw mmap syscalls (the _fl_mmap agnos+else branches), found $nraw — an alloc site isn't routed through _fl_mmap"; exit 1
+    echo "FAIL: (3) expected exactly 2 raw mmap syscalls (the _fl_mmap agnos+else branches), found $nraw — an alloc site isn't routed through _fl_mmap"; exit 1
 fi
 # both alloc sites must call the dispatcher.
-grep -q "_fl_mmap(FL_ARENA_SIZE)" "$F" || { echo "FAIL: _fl_arena_alloc doesn't route through _fl_mmap"; exit 1; }
-grep -q "var blk = _fl_mmap(mlen);" "$F" || { echo "FAIL: fl_alloc large path doesn't route through _fl_mmap"; exit 1; }
+grep -q "_fl_mmap(FL_ARENA_SIZE)" "$TMP/code" || { echo "FAIL: (3) _fl_arena_alloc doesn't route through _fl_mmap"; exit 1; }
+grep -q "var blk = _fl_mmap(mlen);" "$TMP/code" || { echo "FAIL: (3) fl_alloc large path doesn't route through _fl_mmap"; exit 1; }
 
-echo "PASS: freelist_agnos_mmap — Linux round-trip=42; agnos build clean; _fl_mmap dispatches the agnos single-arg mmap ABI"
+echo "PASS: freelist_agnos_mmap — Linux round-trip=42; the agnos build maps $a1 and $a2 bytes, each length in a1, and exits 42"
 exit 0

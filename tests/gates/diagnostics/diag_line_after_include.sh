@@ -24,7 +24,8 @@
 # mutant: entry_named_module src/frontend/lex/pp/include.cyr _pp_mod_scan "if (pos < p) { _pms_mod = hit; _pms_l0 = hl0; }" => "_pms_mod = hit; _pms_l0 = hl0;" -> "a stray #else in the entry"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: diag_line_after_include: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 mkdir -p "$D/lib"

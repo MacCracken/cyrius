@@ -10,15 +10,26 @@
 # a test that must not build, and a diagnostic that must name the reason. A .tcyr can only
 # assert on a program that runs, so the value semantics live in
 # `tests/tcyr/crossos/enum_negative_values.tcyr` and the rejection lives here.
+#
+# The mutants (6.7.22): the sign dropped, each negative size accepted, a positive one refused, the tag and the mask
+# back, a read without its presence test, and the top two bits lost.
+# mutant: sign_dropped src/frontend/parse/fn/const_eval.cyr _enum_val "return 0 - TOKVAL(S, ti + 1);" => "return TOKVAL(S, ti + 1);" -> "axis 1: compiled but -1 did not compare less than 0"
+# mutant: local_size_open src/frontend/parse/decl/array.cyr - "if (asz < 0) { ERR_MSG(S, \"array size must not be negative\", 31); }" => "" -> "axis 2:"
+# mutant: global_size_open src/frontend/parse/decl/tuple_lit.cyr - "if (sz_raw < 0) { ERR_MSG(S, \"array size must not be negative\", 31); }" => "" -> "axis 3:"
+# mutant: positive_size_refused src/frontend/parse/decl/array.cyr - "if (asz < 0) { ERR_MSG(S, \"array size must not be negative\", 31); }" => "ERR_MSG(S, \"array size must not be negative\", 31);" -> "axis 4 (anti-vacuous)"
+# mutant: tag_in_band src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "S64(_vecv_base + vcnt * 8, val);" => "S64(_vecv_base + vcnt * 8, (1 << 63) | val);" -> "axis 5a:"
+# mutant: mask_on_read src/frontend/parse/types/lookup.cyr - "pval = L64(_vecv_base + pi * 8);" => "pval = L64(_vecv_base + pi * 8) & 0x7FFFFFFFFFFFFFFF;" -> "axis 5b:"
+# mutant: presence_untested src/frontend/parse/decl/static_init.cyr - "    if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }\n" => "" -> "axis 5c:"
+# mutant: top_bits_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "S64(_vecv_base + vcnt * 8, val);" => "S64(_vecv_base + vcnt * 8, (val << 2) >> 2);" -> "axis 6: member #2"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "SKIP: enum_negative_value: no compiler at $CC"; exit 77; }
 cd "$ROOT"
-T=$(mktemp --suffix=.cyr) && [ -f "$T" ] || { echo "FAIL: enum_negative_value: mktemp --suffix=.cyr failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-O=$(mktemp) && [ -f "$O" ] || { echo "FAIL: enum_negative_value: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: enum_negative_value: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$T" "$O" "$E"' EXIT
+W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: enum_negative_value: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$W"' EXIT
+T="$W/t.cyr"; O="$W/t"; E="$W/err"
 fail=0
 build() { rc=0; "$CC" < "$T" > "$O" 2>"$E" || rc=$?; }
 
@@ -127,44 +138,48 @@ fi
 # v6.5.36 moved presence out of band: `_vecv_base` holds the RAW i64 and `_vecp_base` (via
 # GVECP/SVECP) holds the flag. So the invariant to defend is no longer "one decoder" — it is
 # that NOTHING derives presence or value from bits inside the value again.
-# 6.7.18: parse/types.cyr, parse/decl.cyr and parse/expr.cyr are split by seam into parse/types/, parse/decl/ and
-# parse/expr/ — the globs expand where $ENUM_SRC is used.
-ENUM_SRC="src/frontend/parse/types/*.cyr src/frontend/parse/decl/*.cyr src/frontend/parse/expr/*.cyr"
-GD=$(mktemp -d) && [ -d "$GD" ] || { echo "FAIL: enum_negative_value: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # ⚠ CODE ONLY. A first draft of this axis grepped the raw files and went red on its OWN
 # explanatory comments (which necessarily quote the old `(1 << 63) | val` tag) and on
 # `GETFCOUNT`'s unrelated `& 0x7FFF…` over a DIFFERENT table. A structural gate that cannot
 # tell code from prose reports the documentation as the defect.
-for f in $ENUM_SRC src/common/util.cyr; do
+# 6.7.22: every file under src/frontend/ is read (parse/fn/const_eval.cyr reads the table too and
+# was outside the list), and 5c asks it of EACH read: it counted the GVECP tests against a floor of
+# 5 with 9 in the tree, so a read that lost its test passed.
+GD="$W/enum"; mkdir -p "$GD"
+find src/frontend src/common/util.cyr -name '*.cyr' | LC_ALL=C sort | while read -r f; do
     sed 's/#.*$//' "$f" > "$GD/$(echo "$f" | tr / _)"
 done
-raw=$(grep -c '_vecv_base' $ENUM_SRC | awk -F: '{s+=$2} END{print s}')
-if [ "$raw" -lt 5 ]; then
-    echo "  FAIL axis 5 (premise): only $raw _vecv_base sites found — the search is wrong, not the tree"
+reads=$(cat "$GD"/* | grep -c 'L64(_vecv_base' || true)
+if [ "$reads" -lt 8 ]; then
+    echo "  FAIL axis 5 (premise): only $reads reads of _vecv_base found (floor 8) — the search is wrong, not the tree"
     fail=1
 else
     a5=0
     # (a) the in-band tag must not come back.
-    if grep -nE '\(1 *<< *63\) *\|' "$GD"/* >/dev/null 2>&1; then
+    if grep -nE '\(1 *<< *63\) *\|' "$GD"/* > "$W/5a"; then
         echo "  FAIL axis 5a: an in-band presence tag has been reintroduced into the value slot"
-        grep -nE '\(1 *<< *63\) *\|' "$GD"/* | head -3 | sed 's/^/      /'
+        head -3 "$W/5a" | sed 's/^/      /'
         a5=1
     fi
     # (b) no mask reconstructing a value from a tagged slot. Scoped to lines that actually
     #     touch the enum table, so unrelated masks elsewhere are not false positives.
-    if grep -n '_vecv_base' "$GD"/* | grep -E '0x7FFFFFFFFFFFFFFF|0x4000000000000000' >/dev/null 2>&1; then
+    grep -n '_vecv_base' "$GD"/* | grep -E '0x7FFFFFFFFFFFFFFF|0x4000000000000000' > "$W/5b" || true
+    if [ -s "$W/5b" ]; then
         echo "  FAIL axis 5b: a hand-rolled tag mask is back on an enum-table access"
-        grep -n '_vecv_base' "$GD"/* | grep -E '0x7FFFFFFFFFFFFFFF|0x4000000000000000' | head -3 | sed 's/^/      /'
+        head -3 "$W/5b" | sed 's/^/      /'
         a5=1
     fi
-    # (c) presence must be asked for explicitly, never inferred from the value's sign.
-    pres=$(grep -c 'GVECP(' $ENUM_SRC | awk -F: '{s+=$2} END{print s}')
-    if [ "$pres" -lt 5 ]; then
-        echo "  FAIL axis 5c: only $pres of $raw _vecv_base sites test GVECP — presence is being inferred from the value"
+    # (c) presence must be asked for explicitly, never inferred from the value's sign: a GVECP on
+    #     the read's line or within the three above it.
+    awk 'FNR == 1 { at = -9 } /GVECP\(/ { at = FNR }
+         /L64\(_vecv_base/ { if (FNR - at > 3) { n = split(FILENAME, p, "/"); print p[n] ":" FNR ":" $0 } }' "$GD"/* > "$W/5c"
+    if [ -s "$W/5c" ]; then
+        echo "  FAIL axis 5c: a read of _vecv_base with no GVECP test above it — presence is being inferred from the value"
+        head -3 "$W/5c" | sed 's/^/      /'
         a5=1
     fi
     if [ "$a5" -eq 0 ]; then
-        echo "  ok axis 5: presence is out of band ($pres GVECP tests, no in-band tag, no hand-rolled mask)"
+        echo "  ok axis 5: presence is out of band ($reads reads, each behind its GVECP test; no in-band tag, no hand-rolled mask)"
     else
         fail=1
     fi
@@ -191,8 +206,7 @@ if ! "$CC" < "$GD/range.cyr" > "$GD/range.bin" 2>"$GD/range.err"; then
     fail=1
 else
     chmod +x "$GD/range.bin"
-    "$GD/range.bin" >/dev/null 2>&1
-    rc6=$?
+    rc6=0; "$GD/range.bin" >/dev/null 2>&1 || rc6=$?   # its exit names the member: a bare run ended the gate under -e
     if [ "$rc6" -eq 0 ]; then
         echo "  ok axis 6: enum constants hold the full i64 range (2^62-1, 2^62, i64 max, -1)"
     else
@@ -200,7 +214,6 @@ else
         fail=1
     fi
 fi
-rm -rf "$GD"
 
 [ "$fail" -eq 0 ] || { echo "FAIL: enum-negative-value"; exit 1; }
-echo "PASS: enum-negative-value — negative enum values work, negative array sizes are rejected, one shared decoder"
+echo "PASS: enum-negative-value — negative enum values work, negative array sizes are rejected, presence is out of band"

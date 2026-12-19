@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/gates/concurrency/mutex_single_owner.sh — v6.3.44 single-owner mutex gate.
 #
-# mutex_new/lock/unlock + MUTEX_SIZE live in exactly ONE module — lib/sync.cyr,
+# mutex_new/lock/trylock/timedlock/unlock + MUTEX_SIZE live in exactly ONE module — lib/sync.cyr,
 # the purpose-built "lock alone" backend-routing module. Before v6.3.44,
 # lib/thread.cyr (Linux/macOS futex), lib/thread_win.cyr (SRWLOCK) and
 # lib/thread_agnos.cyr (no-op) EACH carried their own copy, so any consumer
@@ -15,13 +15,28 @@
 # Asserts:
 #   (1) a unit including BOTH lib/thread.cyr and lib/sync.cyr emits ZERO
 #       `duplicate fn 'mutex_*'` warnings (the reported bug);
-#   (2) mutex is still functional — 4 threads x 1000 locked increments give a
-#       consistent count (4000 & 0xFF = 160), proving the delegated Linux futex
+#   (2) mutex is still functional — 4 threads x 20000 locked increments, all released at
+#       once, count exactly 80000 (exit 42), proving the delegated Linux futex
 #       lock still guards the critical section (no lost updates);
 #   (3) thread.cyr ALONE (no explicit sync include) still resolves mutex_*
 #       transitively via sync;
-#   (4) source integrity — thread.cyr / thread_win.cyr / thread_agnos.cyr no
-#       longer DEFINE `fn mutex_new`, and thread.cyr includes lib/sync.cyr.
+#   (4) source integrity — no lib/*.cyr but sync.cyr and its arms (sync_macos, sync_windows)
+#       DEFINES one of the mutex_* fns lib/sync.cyr defines (mutex_new, _lock, _trylock, _timedlock,
+#       _unlock: the names are read from it), and thread.cyr includes lib/sync.cyr.
+#
+# 6.7.22 (test-suite pass D) — a mutex_lock that does nothing passed axis (2) in 6 of 40 runs: 1000
+# increments end before the next thread starts, and the count was read mod 256. The workers wait for
+# one start flag, run 20000 each, and the total is compared whole: red in 1000 of 1000 runs. Axis (4)
+# read `mutex_new` in three files; a copy in thread_macos.cyr, or of the lock alone, passed.
+# The mutants: a second definition beside the include, a lock that does nothing, the include gone,
+# and a copy of the lock, of the trylock and of the timed lock in an arm no Linux build compiles.
+# CHANGELOG [6.7.22]
+# mutant: second_owner lib/thread.cyr - "include \"lib/sync.cyr\"\n" => "include \"lib/sync.cyr\"\nfn mutex_new(): i64 { var m = alloc(MUTEX_SIZE); store64(m, 0); return m; }\n" -> "(1) duplicate-fn warnings still present"
+# mutant: lock_does_nothing lib/sync.cyr mutex_lock "    # Fast path — free → held-without-waiters.\n" => "    return 0;\n" -> "(2) contended counter"
+# mutant: sync_not_included lib/thread.cyr - "include \"lib/sync.cyr\"\n" => "" -> "(3) thread-alone compile failed"
+# mutant: macos_arm_copy lib/thread_macos.cyr - "include \"lib/mmap.cyr\"\n" => "include \"lib/mmap.cyr\"\nfn mutex_lock(m): i64 { return 0; }\n" -> "(4) lib/thread_macos.cyr defines a mutex fn"
+# mutant: macos_arm_trylock lib/thread_macos.cyr - "include \"lib/mmap.cyr\"\n" => "include \"lib/mmap.cyr\"\nfn mutex_trylock(m): i64 { return 1; }\n" -> "(4) lib/thread_macos.cyr defines a mutex fn"
+# mutant: windows_arm_timedlock lib/thread_win.cyr - "include \"lib/freelist.cyr\"\n" => "include \"lib/freelist.cyr\"\nfn mutex_timedlock(m, d): i64 { return 1; }\n" -> "(4) lib/thread_win.cyr defines a mutex fn"
 set -u
 cd "$(dirname "$0")/../../.." || exit 2
 CYCC="${CYCC:-build/cycc}"
@@ -56,9 +71,11 @@ include "lib/mmap.cyr"
 include "lib/thread.cyr"
 var g_m = 0;
 var g_ctr = 0;
+var g_go = 0;
 fn worker(a): i64 {
+    while (atomic_load(&g_go) == 0) { }
     var i = 0;
-    while (i < 1000) { mutex_lock(g_m); g_ctr = g_ctr + 1; mutex_unlock(g_m); i = i + 1; }
+    while (i < 20000) { mutex_lock(g_m); g_ctr = g_ctr + 1; mutex_unlock(g_m); i = i + 1; }
     return 0;
 }
 fn main(): i64 {
@@ -67,17 +84,19 @@ fn main(): i64 {
     var t1 = thread_create(&worker, 0);
     var t2 = thread_create(&worker, 0);
     var t3 = thread_create(&worker, 0);
+    atomic_store(&g_go, 1);
     thread_join(t0); thread_join(t1); thread_join(t2); thread_join(t3);
-    return g_ctr;
+    if (g_ctr == 80000) { return 42; }
+    return 1;
 }
 EOF
 if "$CYCC" < "$TMP/ctr.cyr" > "$TMP/ctr.bin" 2> "$TMP/ctr.err"; then
     chmod +x "$TMP/ctr.bin"
-    # The probe's exit IS the answer (160): `got=0; … || got=$?`, or bash -eo pipefail ends the
+    # The probe's exit IS the answer (42): `got=0; … || got=$?`, or bash -eo pipefail ends the
     # gate there with no verdict. CHANGELOG [6.7.19]
-    got=0; "$TMP/ctr.bin" || got=$?
-    if [ "$got" -ne 160 ]; then
-        printf 'mutex_single_owner: FAIL (2) contended counter = %s, want 160 (4000 mod 256)\n' "$got" >&2
+    got=0; timeout 60 "$TMP/ctr.bin" || got=$?
+    if [ "$got" -ne 42 ]; then
+        printf 'mutex_single_owner: FAIL (2) contended counter: exit %s, want 42 (1 = updates lost, 124 = a stranded thread)\n' "$got" >&2
         rc=1
     fi
 else
@@ -101,13 +120,21 @@ else
     printf 'mutex_single_owner: FAIL (3) thread-alone compile failed\n' >&2; cat "$TMP/alone.err" >&2; rc=1
 fi
 
-# (4) source integrity: thread*.cyr no longer DEFINE mutex_new; thread.cyr includes sync
-for f in lib/thread.cyr lib/thread_win.cyr lib/thread_agnos.cyr; do
-    if grep -qE '^fn mutex_new' "$f"; then
-        printf 'mutex_single_owner: FAIL (4) %s still defines fn mutex_new (should delegate to sync)\n' "$f" >&2
+# (4) source integrity: the sync modules alone define the mutex; thread.cyr includes sync
+owned=$(sed -nE 's/^[[:space:]]*(public |pub )?fn (mutex_[a-z0-9_]+)\(.*/\2/p' lib/sync.cyr | LC_ALL=C sort -u | tr '\n' '|')
+for m in new lock trylock timedlock unlock; do
+    case "|$owned" in *"|mutex_$m|"*) ;; *) printf 'mutex_single_owner: FAIL (4) read no mutex_%s in lib/sync.cyr\n' "$m" >&2; rc=1 ;; esac
+done
+nlib=0
+for f in lib/*.cyr; do
+    nlib=$((nlib + 1))
+    case "$f" in lib/sync.cyr|lib/sync_macos.cyr|lib/sync_windows.cyr) continue ;; esac
+    if grep -qE '^[[:space:]]*(public |pub |private )?fn ('"${owned%|}"')\(' "$f"; then
+        printf 'mutex_single_owner: FAIL (4) %s defines a mutex fn (lib/sync.cyr owns it)\n' "$f" >&2
         rc=1
     fi
 done
+[ "$nlib" -ge 50 ] || { printf 'mutex_single_owner: FAIL (4) only %s lib/*.cyr read (floor 50)\n' "$nlib" >&2; rc=1; }
 grep -q 'include "lib/sync.cyr"' lib/thread.cyr || { printf 'mutex_single_owner: FAIL (4) lib/thread.cyr does not include lib/sync.cyr\n' >&2; rc=1; }
 
 if [ "$rc" -eq 0 ]; then

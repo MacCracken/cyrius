@@ -100,6 +100,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: type_name_refused: $CC not built"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: type_name_refused: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -488,14 +489,7 @@ runs gp_P_late        'struct P { a; b; }\nvar q = P { 7, 9 };\nvar y = 1;\ny = 
 # compiler's SIGSEGV), sg7 / sg11 "unknown field 'a' on struct 'Q'" / "... 'd' on struct 'P'"; the sgc rows green.
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 SGL="x86 pe macho"
 if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ]; then

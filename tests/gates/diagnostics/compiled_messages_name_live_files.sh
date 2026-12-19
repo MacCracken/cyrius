@@ -17,6 +17,9 @@
 # MEASURED (6.7.18): on the parent (the string unfixed) N is RED naming lex_pp.cyr and D is RED.
 # MEASURED again at the lex/pp.cyr split (the string still naming lex/pp.cyr): N RED naming lex/pp.cyr, D RED.
 #
+# The mutants: a message naming a file that is not there (N), and the filed one, its old name back (D). [6.7.22]
+# mutant: message_names_no_file src/frontend/lex/number.cyr - "(raise _FLIT_CAP in src/common/util.cyr)" => "(raise _FLIT_CAP in src/common/unil.cyr)" -> "N: the compiler names src/common/unil.cyr"
+# mutant: filed_message_old_name src/frontend/lex/pp/derive.cyr - "raise in lex/pp/derive.cyr / S+" => "raise in lex_pp.cyr / S+" -> "D: a 257-field #derive struct"
 # Exit 77 (named) when there is no compiler. CHANGELOG [6.7.18]
 set -u
 NAME=compiled_messages_name_live_files
@@ -34,7 +37,7 @@ env -u CYRIUS_BOUNDS -u CYRIUS_COVERAGE -u CYRIUS_POISON "$CC" < src/main.cyr > 
 chmod +x "$T/cycc"
 
 # N / F — the names, each a `.cyr` token not followed by a word character (`/.cyrius` is no name).
-LC_ALL=C tr -c 'A-Za-z0-9_./\n-' '\n' < "$T/cycc" | grep -E '^[A-Za-z0-9_][A-Za-z0-9_./-]*\.cyr$' | LC_ALL=C sort -u > "$T/names"
+LC_ALL=C tr -c 'A-Za-z0-9_./\n-' '\n' < "$T/cycc" | { grep -E '^[A-Za-z0-9_][A-Za-z0-9_./-]*\.cyr$' || true; } | LC_ALL=C sort -u > "$T/names"
 n=$(grep -c . "$T/names" || true)
 [ "$n" -ge 8 ] || bad "F: only $n .cyr names found in the compiler's strings (floor 8) — the extraction is broken"
 find src lib -name '*.cyr' | sed 's|.*/||' | LC_ALL=C sort -u > "$T/bases"

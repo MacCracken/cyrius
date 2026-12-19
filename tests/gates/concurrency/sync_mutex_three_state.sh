@@ -36,7 +36,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # axis 6 compiles in a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: sync_mutex_three_state: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A failed mktemp prints nothing, and with D="" every "$D/..." path below becomes ROOT-ABSOLUTE
 # (/m.bin, /mt, /mt/lib) — the AGNOS CI container runs as root, so axis 6 would create /mt and
@@ -102,8 +103,8 @@ check "MUTEX_SIZE stays 8 (no ABI/layout change)" 1 \
     "$(grep -c 'MUTEX_SIZE = 8' lib/sync.cyr || true)"
 
 echo "axis 5 — runtime: contended correctness + the perf tripwire:"
-"$CC" < tests/tcyr/crossos/sync_mutex_contended.tcyr > "$D/m.bin" 2>/dev/null
-chmod +x "$D/m.bin" 2>/dev/null
+"$CC" < tests/tcyr/crossos/sync_mutex_contended.tcyr > "$D/m.bin" 2>/dev/null || true
+chmod +x "$D/m.bin" 2>/dev/null || true
 rc=0
 timeout 180 "$D/m.bin" > "$D/m.out" 2>&1 || rc=$?
 check "crossos/sync_mutex_contended.tcyr exits 0 (124 = a stranded waiter)" 0 "$rc"

@@ -61,11 +61,11 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 fails=0
 
 if [ ! -x "$CC" ]; then
-    echo "FAIL: truncated-input-terminates — build/cycc not built"
+    echo "FAIL: truncated-input-terminates — no compiler at $CC"
     exit 1
 fi
 

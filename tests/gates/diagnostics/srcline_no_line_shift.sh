@@ -20,11 +20,29 @@
 # error; the filing's contribution was that it SCALES. Axis 3 uses three times the modules
 # of axis 2 and demands the SAME reported line, so a fix that merely shifted the constant
 # by one cannot pass.
+#
+# 6.7.22 (test-suite pass D) — the CLI is cbt/cyrius.cyr of THIS tree, built by the compiler under test and staged
+# beside it. It was whatever `cyrius` stood on PATH: run by hand, the gate tested the installed release (and was a
+# SKIP without one). The mutants, one per half of the fix: cbt's marker not written, and not honoured by cycc.
+# CHANGELOG [6.7.22]
+# mutant: marker_not_written cbt/build.cyr - "_mat_write(tfd, \"#@srcline\\n\", 10);" => "" -> "axis 2 (6 stdlib modules)"
+# mutant: marker_not_honoured src/frontend/lex/pp/pass.cyr - "if (_pp_srcline_ok(S, dip) == 1) {" => "if (_pp_srcline_ok(S, dip) == 9) {" -> "axis 3 (18 stdlib modules"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-command -v cyrius >/dev/null 2>&1 || { echo "SKIP: cyrius CLI not on PATH"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
+[ -x "$CC" ] || { echo "FAIL: srcline_no_line_shift: no compiler at $CC"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: srcline_no_line_shift: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT
+# The CLI takes the cycc beside ITSELF first: one directory holds both, and the home's lib is the tree's.
+CYRIUS_HOME="$W/home"; export CYRIUS_HOME
+mkdir -p "$CYRIUS_HOME/bin"
+ln -s "$ROOT/lib" "$CYRIUS_HOME/lib"
+cp "$CC" "$CYRIUS_HOME/bin/cycc"
+CLI="$CYRIUS_HOME/bin/cyrius"
+( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$CLI" 2> "$W/cli.err" ) && [ -s "$CLI" ] \
+    || { echo "FAIL: srcline_no_line_shift: $CC did not build cbt/cyrius.cyr"; grep -m2 '^error' "$W/cli.err" || true; exit 1; }
+chmod +x "$CLI"
 
 # The probe's error is on ITS OWN line 3, in every variant below.
 mkprobe() {
@@ -41,8 +59,8 @@ fail=0
 
 # Report the line cycc attributed the error to, or "none".
 reported() {
-    ln=$(cd "$1" && cyrius build "$2" out 2>&1 \
-         | grep -o "<source>:[0-9]*" | head -1 | cut -d: -f2)
+    ln=$(cd "$1" && { "$CLI" build "$2" out 2>&1 || true; } \
+         | { grep -o "<source>:[0-9]*" || true; } | head -1 | cut -d: -f2)
     [ -n "$ln" ] || ln="none"
     echo "$ln"
 }

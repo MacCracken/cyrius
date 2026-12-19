@@ -66,6 +66,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: stdlib_alloc_refusal_sentinels: $CC missing"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: stdlib_alloc_refusal_sentinels: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT INT TERM
@@ -667,7 +668,7 @@ _run_probe() {
     _p=$1
     rc=0
     ( cd "$W/fi" && "$CC" < "$_p.cyr" > "$W/$_p" 2> "$W/$_p.err" ) || rc=$?
-    [ "$rc" = 0 ] && [ -s "$W/$_p" ] || { grep -m5 'error' "$W/$_p.err" | sed 's/^/      /'; fail "the fault-injection $_p did not compile (rc $rc)"; }
+    [ "$rc" = 0 ] && [ -s "$W/$_p" ] || { { grep -m5 'error' "$W/$_p.err" || true; } | sed 's/^/      /'; fail "the fault-injection $_p did not compile (rc $rc)"; }
     chmod +x "$W/$_p"
     rc=0
     _out=$(cd "$W" && "./$_p" 2> "$W/$_p.run.err") || rc=$?

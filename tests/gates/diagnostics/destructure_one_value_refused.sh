@@ -168,6 +168,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: destructure_one_value_refused: cannot cd to $ROOT"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: destructure_one_value_refused: $CC not built"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: destructure_one_value_refused: mktemp -d failed"; exit 1; }
@@ -365,14 +366,7 @@ refused cp_arith "${TWO}fn main(): i64 {\n    var fp = &two;\n    var c, d = cal
 echo "axis 7 - \`ret2(a, b)\` is two values to pass 1's count (D42), on every target:"
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 skips=0
 LG7="x86_64 pe"
 if command -v qemu-aarch64 > /dev/null 2>&1; then

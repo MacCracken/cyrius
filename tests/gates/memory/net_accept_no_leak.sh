@@ -8,8 +8,13 @@
 # 6.7.21 (test-suite pass B): only the probe's own setup exits (1 socket, 2 bind, 3 listen) are a
 # SKIP. Any other exit was one too — so a compiler that emitted NOTHING (the empty probe ran as an
 # empty shell script and exited 0) read as "socket unavailable". The probe must be a non-empty ELF,
-# and an exit outside 1-4 / 42 is a FAIL. The compiler is $CYCC (the tree's build/cycc by default).
+# and an exit outside 1-5 / 42 is a FAIL. The compiler is $CYCC (the tree's build/cycc by default).
 # CHANGELOG [6.7.21]
+# 6.7.22 (test-suite pass D): the polls must BE would-block ones. Any refusal that allocates nothing
+# passed (a sock_accept that answers EINVAL to everything). Exit 5 = the first poll was not
+# Err(11). The mutants: 16 bytes on the path, and that EINVAL. CHANGELOG [6.7.22]
+# mutant: boxed_again lib/net.cyr _net_eagain "return Err(_NET_EAGAIN);" => "alloc(16); return Err(_NET_EAGAIN);" -> "sock_accept LEAKS on the would-block path"
+# mutant: never_polls lib/net.cyr sock_accept "var cfd = _net_os_accept(fd);" => "var cfd = 0 - 22;" -> "the first poll was not Err(11)"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -39,6 +44,8 @@ fn main(): i64 {
     if (is_ok(lr_t) == 0) { return 3; }
     sock_set_nonblocking(lfd);
     var w_t, w = sock_accept(lfd);         # warm-up
+    if (is_ok(w_t) == 1) { return 5; }     # the path under test is Err(EAGAIN)
+    if (w != 11) { return 5; }
     var before = alloc_used();
     var i = 0;
     while (i < 100000) { var r_t, r = sock_accept(lfd); i = i + 1; }
@@ -61,8 +68,10 @@ if [ "$rc" -eq 42 ]; then
     exit 0
 elif [ "$rc" -eq 4 ]; then
     echo "FAIL: sock_accept LEAKS on the would-block path (bump heap grew over 100k polls)"; exit 1
+elif [ "$rc" -eq 5 ]; then
+    echo "FAIL: net_accept_no_leak: the first poll was not Err(11), would-block: the loop measured another path"; exit 1
 elif [ "$rc" -ge 1 ] && [ "$rc" -le 3 ]; then
     echo "SKIP: probe setup returned $rc (socket/bind/listen unavailable in this env)"; exit 77
 else
-    echo "FAIL: net_accept_no_leak: the probe exited $rc (42 = no growth, 4 = a leak, 1-3 = no socket)"; exit 1
+    echo "FAIL: net_accept_no_leak: the probe exited $rc (42 = no growth, 4 = a leak, 5 = not would-block, 1-3 = no socket)"; exit 1
 fi

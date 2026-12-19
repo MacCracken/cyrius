@@ -26,6 +26,17 @@
 # instead of being masked by a stale build/ binary. The two Mach-O forks cannot run on Linux;
 # they share aarch64/fixup.cyr (arm64) and x86/fixup.cyr (x86) with forks measured here, and
 # carry the prepass call checked structurally below. Real-hardware coverage is ecb/ach.
+#
+# The mutants (6.7.22): each of the three holes reopened alone (the aarch64 tail fixup unread, a dead reference
+# marked reported, the pre-pass gone from a fork that runs here and from one that does not), --allow-undef ignored, a
+# dead caller counted reachable, and cx's refusal gone.
+# mutant: a64_tail_unread src/backend/common/runtime.cyr _dce_undef_check "if (a64 == 1 && ft == 4) { kind = 1; }" => "" -> "aarch64 tail: rc 0"
+# mutant: dead_marks_reported src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { S64(_fnt_offsets + idx * 8, 0 - 2); return 0; }" -> "x86 deadfirst: rc 0"
+# mutant: a64_no_prepass src/main_aarch64.cyr - "\n_warn_undefined_prepass(S);" => "" -> "aarch64 deadtail: no pre-pass"
+# mutant: macho_no_prepass src/main_aarch64_macho.cyr - "\n_warn_undefined_prepass(S);" => "" -> "src/main_aarch64_macho.cyr never calls"
+# mutant: allow_undef_ignored src/backend/common/runtime.cyr _dce_undef_check "if (_allow_undef == 0 && n > 0) {" => "if (n > 0) {" -> "x86 --allow-undef tail: rc 1"
+# mutant: dead_counts src/backend/common/runtime.cyr _dce_undef_site "if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }" => "" -> "x86 deadtail: rc 1"
+# mutant: cx_accepts src/main_cx.cyr - "if (cx_undef > 0) {" => "if (cx_undef < 0) {" -> "cx tail: rc 0"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: undefined_tail_call_refused: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT

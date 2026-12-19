@@ -19,16 +19,29 @@
 # TOOLCHAIN delivers it: that the compile-time predefine reaches a harness the CLI compiles,
 # which is the part that was missing — consumers' existing harnesses do not call
 # `fl_poison_enable()` themselves, and a mode nobody switches on is not a mode.
+#
+# 6.7.22 (test-suite pass D) — axes 1 to 9 ran the installed CLI, or build/cyrius, with the tree's build/cycc: they
+# never saw `$CYCC`, nor an edit to cbt/. The mutants, beside those axes 11 and 12 build themselves: the CLI not
+# injecting the mode, injecting it into every run, and a summary that does not sweep. CHANGELOG [6.7.22]
+# mutant: mode_not_injected cbt/build.cyr - "if (_poison_mode == 1) { vec_push(inj, \"CYRIUS_POISON=1\"); }" => "" -> "axis 2: --poison did not reach the harness"
+# mutant: mode_always_injected cbt/build.cyr - "if (_poison_mode == 1) { vec_push(inj, \"CYRIUS_POISON=1\"); }" => "vec_push(inj, \"CYRIUS_POISON=1\");" -> "axis 1: poison is ON without --poison"
+# mutant: summary_does_not_sweep lib/assert.cyr - "var pz = poison_sweep();" => "var pz = 0;" -> "axis 9: assert_summary()"
 set -eu
 # 6.7.22: every row says itself whether the mode is on under `CYRIUS_POISON=1 sh scripts/check.sh` too
 unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CLI="$ROOT/build/cyrius"
-[ -x "$CLI" ] || CLI="$HOME/.cyrius/bin/cyrius"
-[ -x "$CLI" ] || { echo "SKIP: cyrius CLI missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
+[ -x "$CC" ] || { echo "FAIL: poison_mode_observable: no compiler at $CC"; exit 1; }
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: poison_mode_observable: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
 fail=0
+# The CLI is this tree's, built by the compiler under test, and takes the cycc beside itself; the harnesses run from a
+# project outside the tree, where ./build/cycc does not win. It was the installed CLI with the tree's build/cycc.
+"$CC" < cbt/cyrius.cyr > "$D/cyrius" 2> "$D/cli.err" && [ -s "$D/cyrius" ] \
+    || { echo "FAIL: poison_mode_observable: $CC did not build cbt/cyrius.cyr"; exit 1; }
+chmod +x "$D/cyrius"; cp "$CC" "$D/cycc"; CLI="$D/cyrius"
+mkdir -p "$D/p"; ln -s "$ROOT/lib" "$D/p/lib"
 
 # A harness that reports the MODE through its exit code: 0 = poison on, 9 = off.
 cat > "$D/mode.fcyr" <<'EOF'
@@ -93,6 +106,7 @@ cat > "$D/summary_sweep.fcyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
+include "lib/poison.cyr"
 alloc_init();
 poison_trap_set(0);
 var p = alloc(16);
@@ -100,7 +114,7 @@ store8(p + 16, 1);
 syscall(60, assert_summary());
 EOF
 
-run() { "$CLI" fuzz "$1" ${2-} > "$D/out.txt" 2>&1 || true; }
+run() { ( cd "$D/p" && CYRIUS_RESOLVED=1 "$CLI" fuzz "$@" ) > "$D/out.txt" 2>&1 || true; }
 verdict() { grep -cE "^  .*(PASS)$|PASS$" "$D/out.txt" >/dev/null 2>&1 && grep -q "1 passed, 0 failed" "$D/out.txt" && echo pass || echo fail; }
 
 # --- axis 1: the mode is OFF by default ---
@@ -153,7 +167,6 @@ else echo "  FAIL axis 9: assert_summary() under --poison=$r9a (want fail), with
 # --- axis 10 (6.7.22): a write after fl_free is seen when the block is handed out again ---
 # The filed repro, built as `cyrius fuzz --poison` builds a harness. Verbatim it counts (exit 0 =
 # seen); with its poison_trap_set(0) line removed the default trap ends it at the refill, exit 86.
-CC=${CYCC:-"$ROOT/build/cycc"}
 Q=2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.cyr
 QR=$(find "$ROOT/docs/development/issues" -name "$Q" | head -1)
 [ -n "$QR" ] || { echo "  FAIL axis 10: the filed repro $Q is not under docs/development/issues"; fail=1; QR=/dev/null; }
@@ -227,7 +240,7 @@ if [ "$a" = 1 ] && [ "$h" = 1 ] && [ "$b" = 139 ]; then echo "  ok axis 12: a sm
 else echo "  FAIL axis 12: the smashed first block exited $a with $h [header] line(s) (want 1 and 1), its mutant $b (want 139)"; fail=1; fi
 
 # --- axis 6: the flag is positional-independent and not eaten as the path argument ---
-"$CLI" fuzz --poison "$D/mode.fcyr" > "$D/out.txt" 2>&1 || true
+run --poison "$D/mode.fcyr"
 if grep -q "1 passed, 0 failed" "$D/out.txt"; then echo "  ok axis 6: --poison before the path works too"
 else echo "  FAIL axis 6: --poison before the path broke the run (flag consumed as the path)"; fail=1; fi
 
