@@ -11,24 +11,29 @@
 # What is still a comment: `# derive(..)`, `#derive` with no `(` right behind it, and a line whose `)` is followed by
 # anything but a blank or its end (`#derive(Serialize)x note`, the word boundary every `#` name has).
 #
-# The record at `d`, 8 bytes each (80 bytes):
+# The record at `d`, 8 bytes each (136 bytes):
 #   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
 #   +8   its options, one bit each, Serialize's: 1 `writer` (`T_to_json` alone, no reader; D28), 2 `array` (a struct as the
 #        JSON array of its fields; D23), 4 `names = ".."` (an enum's variant names; D24), 16 `serde_floats` (serde_json's
-#        float text; D27); and Serialize's and Deserialize's: 8 `validate = T_check` (the fn that may refuse a decoded
+#        float text; D27), 32 `matrix = cov(rows, cols)` (a flat block as an array of rows; D26), the one option a line may
+#        give more than once; and Serialize's and Deserialize's: 8 `validate = T_check` (the fn that may refuse a decoded
 #        struct; D25)
 #   +16  why the line is refused, 0 when it is read: 1 no such word, 2 no such option of this word, 3 text where a `,`
 #        or the `)` belongs, 4 no `)` on the line, 5 an option given twice, 6 `names` with no `= ".."`, 7 `validate` with
-#        no `= <a fn's name>`
+#        no `= <a fn's name>`, 8 `matrix` with no `= <field>(<field>, <field>)`
 #   +24  the offset of the text that is refused, +32 its length (0: nothing stands where a word belongs)
 #   +40  a refused option that is itself a derive's word: that word's bit (`#derive(Serialize, accessors)`)
 #   +48  the offset of the text between the quotes of `names = ".."`, +56 its length
 #   +64  the offset of the fn's name of `validate = ..`, +72 its length
+#   +80  how many `matrix` options the line has; +88 the offset and +96 the length of the first one's block, +104 / +112 of
+#        its rows, +120 / +128 of its columns (DERIVE_MATRIX answers the others')
 #
 # 0 the `#` at b[p] opens no `#derive(..)` line (`n` bounds the buffer), 1 one that is read, 2 one that is refused.
-fn DERIVE_LINE(b, p, n, d): i64 {
+fn DERIVE_LINE(b, p, n, d): i64 { return DERIVE_MATRIX(b, p, n, d, 0); }
+# The same, the three names of the line's `matrix` option number `mi` (0 the first) at +88 (D26). CHANGELOG [6.7.23]
+fn DERIVE_MATRIX(b, p, n, d, mi): i64 {
     var i = 0;
-    while (i < 80) { store64(d + i, 0); i = i + 8; }
+    while (i < 136) { store64(d + i, 0); i = i + 8; }
     if (p + 8 > n) { return 0; }
     if (load64(b + p) != 0x2865766972656423) { return 0; }   # "#derive("
     var e = _drv_close(b, p + 8, n);
@@ -40,11 +45,11 @@ fn DERIVE_LINE(b, p, n, d): i64 {
     var k = _drv_word(b, q, t - q);
     if (k == 0) { return _drv_bad(d, 1, q, t - q); }
     store64(d, k);
-    return _drv_opts(b, _drv_ws(b, t, e), e, d);
+    return _drv_opts(b, _drv_ws(b, t, e), e, d, mi);
 }
 
 # What follows the word in b[q, e): `, <option>`, as often as there is one.
-fn _drv_opts(b, q, e, d): i64 {
+fn _drv_opts(b, q, e, d, mi): i64 {
     while (q < e) {
         if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }
         q = _drv_ws(b, q + 1, e);
@@ -54,10 +59,11 @@ fn _drv_opts(b, q, e, d): i64 {
             store64(d + 40, _drv_word(b, q, t - q));
             return _drv_bad(d, 2, q, t - q);
         }
-        if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }
+        if (o != 32) { if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); } }
         store64(d + 8, load64(d + 8) | o);
         if (o == 4) { t = _drv_text(b, t, e, d); }
         if (o == 8) { t = _drv_fname(b, t, e, d); }
+        if (o == 32) { t = _drv_matrix(b, t, e, d, mi); }
         if (t < 0) { return 2; }
         q = _drv_ws(b, t, e);
     }
@@ -101,6 +107,43 @@ fn _drv_fname(b, t, e, d): i64 {
     store64(d + 72, t - q);
     return t;
 }
+# The `= <block>(<rows>, <cols>)` behind `matrix`: the byte past its `)`, -1 when there is none. The names are recorded
+# when this is the line's number `mi`.
+fn _drv_matrix(b, t, e, d, mi): i64 {
+    var r[48];
+    t = _drv_value(b, t, e, d, 8);
+    t = _drv_mname(b, t, e, d, &r);
+    t = _drv_mark(b, t, e, d, 40);
+    t = _drv_mname(b, t, e, d, &r + 16);
+    t = _drv_mark(b, t, e, d, 44);
+    t = _drv_mname(b, t, e, d, &r + 32);
+    t = _drv_mark(b, t, e, d, 41);
+    if (t < 0) { return t; }
+    if (load64(d + 80) == mi) {
+        var i = 0;
+        while (i < 48) { store64(d + 88 + i, load64(&r + i)); i = i + 8; }
+    }
+    store64(d + 80, load64(d + 80) + 1);
+    return t;
+}
+# The field's name at b[q], past blanks: its offset and length at `r`, and the byte past it; -1 for `q` -1 or no name there.
+fn _drv_mname(b, q, e, d, r): i64 {
+    if (q < 0) { return q; }
+    q = _drv_ws(b, q, e);
+    var t = _drv_tok(b, q, e);
+    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 8); }
+    store64(r, q);
+    store64(r + 8, t - q);
+    return t;
+}
+# The byte past the `c` at b[q], past blanks; -1 for `q` -1 or another byte there.
+fn _drv_mark(b, q, e, d, c): i64 {
+    if (q < 0) { return q; }
+    q = _drv_ws(b, q, e);
+    if (q >= e) { return _drv_vbad(b, q, e, d, 8); }
+    if (load8(b + q) != c) { return _drv_vbad(b, q, e, d, 8); }
+    return q + 1;
+}
 # 1 iff b[q, t) is an identifier.
 fn _drv_name(b, q, t): i64 {
     var i = q;
@@ -125,6 +168,7 @@ fn _drv_opt(b, q, m, k): i64 {
     if (_drv_is(b, q, m, "writer") == 1) { return 1; }
     if (_drv_is(b, q, m, "array") == 1) { return 2; }
     if (_drv_is(b, q, m, "serde_floats") == 1) { return 16; }
+    if (_drv_is(b, q, m, "matrix") == 1) { return 32; }
     if (_drv_is(b, q, m, "names") == 1) { return 4; }
     return 0;
 }

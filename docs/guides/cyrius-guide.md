@@ -5332,6 +5332,26 @@ struct Sample { big: f64; tenth: f32; }
 It covers the type's own `f64` and `f32` fields, its `Vec<f64>` and its arrays of either; a nested type writes its floats as
 its own derive says. NaN and the infinities are `null` either way. The readers are the same. On an enum the build stops.
 
+**A matrix (6.7.23).** A struct that holds a matrix flat, as a pointer to its elements row by row and two counts, writes the
+document serde writes for a `Vec<Vec<f64>>` with `matrix = block(rows, cols)`:
+
+```cyrius
+#derive(Serialize, matrix = cov(rows, cols))
+struct Normal2 { mean: f64; cov: *f64; rows; cols; }
+# {"mean":0.5,"cov":[[1.0,0.0],[0.0,1.0]]}
+
+#derive(Serialize, matrix = trans(n, n), matrix = emit(n, m))   # two, sharing a count
+struct Model { n: i32; m: i32; trans: *f64; emit: *f64; }
+```
+
+The block's key holds the rows, and the counts have none of their own. Both decoders allocate the block, fill it and set the
+counts; rows of unequal length, or a row that is no array, refuse the document. The block is a `*T`, T one of `i8`..`i64`,
+`u8`..`u64`, `f64`, `f32`, `bool` or a struct derived above, or an untyped, `i64` or `u64` field holding the address, then of
+`f64`. A count is an integer or untyped field; a document with more rows or columns than it holds is refused. Matrices that
+share a count must agree on it. `[]` is no rows; a missing key, or a value that is no array, leaves the block and the counts 0,
+and a 0 block is written `[]`. An element of another shape is 0, as in an array field. The option is Serialize's, repeats once
+a block, and on an enum the build stops.
+
 **The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
 library can define its own under the natural names:
 

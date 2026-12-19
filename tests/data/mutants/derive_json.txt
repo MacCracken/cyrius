@@ -1,4 +1,4 @@
-# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25) and serde's floats (D27), each defect killed by a row of the .tcyr named
+# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25), serde's floats (D27) and a matrix (D26), each defect killed by a row of the .tcyr named
 # (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
 # runner: lib_sample.txt's header.
 u64_signed src/frontend/lex/pp/serialize.cyr PP_DSER_FIELD "if (PP_DFIELD_U64(S, fi) == 1) {" => "if (PP_DFIELD_U64(S, fi) == 2) {" -> crossos/derive_options.tcyr "U: 2^63"
@@ -24,3 +24,13 @@ serde_vec_plain src/frontend/lex/pp/serialize.cyr PP_DVEC_SER "if (_pp_dserde() 
 serde_array_plain src/frontend/lex/pp/serialize.cyr PP_DARR_FAM "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
 serde_array_f32 src/frontend/lex/pp/serialize.cyr PP_DARR_ENC_FLT "v = bayan_f32_to_json_serde(load32(p), &_dfb);" => "v = bayan_f64_to_json_serde(f32_to(load32(p)), &_dfb);" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
 serde_everywhere src/frontend/lex/pp/accessor.cyr PP_DFLT_SER "var sf = _pp_dserde();" => "var sf = 1;" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+matrix_unequal src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (n != c) { return 0 - 1; }" => "if (n < 0) { return 0 - 1; }" -> crossos/derive_matrix.tcyr "U: ... after one of none"
+matrix_row_unchecked src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (load8(bp + p) != 91) { return 0 - 1; }" => "if (load8(bp + p) == 0) { return 0 - 1; }" -> crossos/derive_matrix.tcyr "U: ... one of them"
+matrix_shared_unchecked src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "return load64(s) == v + 1;" => "return 1;" -> crossos/derive_matrix.tcyr "S: rows that disagree"
+matrix_count_wraps src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (v > m) { return 0; }" => "" -> crossos/derive_matrix.tcyr "W: ... 256 refuses"
+matrix_i8_is_u8 src/frontend/lex/pp/matrix.cyr PP_DMAT_CNT "if (w == 8) { if (zx == 1) {" => "if (w == 8) { if (zx < 2) {" -> crossos/derive_matrix.tcyr "W: ... 128 refuses"
+matrix_zero_block src/frontend/lex/pp/matrix.cyr PP_DMAT_ENC "if (p == 0) { if (c > 0) { r = 0; } }" => "if (p == 0) { if (c > 0) { c = 0; } }" -> crossos/derive_matrix.tcyr "E: a 0 block is written empty, whatever the counts"
+matrix_dirty_block src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "memset(e, 0, r * c * w);" => "memset(e, 1, r * c * w);" -> crossos/derive_matrix.tcyr "K: a struct's element of another shape is zeros"
+matrix_alloc_lost src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (e == 0) { return 0 - 1; }" => "if (e == 0) { return 0; }" -> crossos/derive_matrix.tcyr "A: each refused alone answers 0"
+matrix_counts_keyed src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "store8(&_pp_dshadow + i, 1);" => "store8(&_pp_dshadow + i, 0);" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"
+matrix_first_key src/frontend/lex/pp/serialize.cyr PP_DFIRST "if (PP_DFIELD_SHADOW(S, i) == 0) { return 0; }" => "return 0;" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"

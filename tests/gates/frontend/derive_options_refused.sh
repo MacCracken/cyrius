@@ -13,6 +13,8 @@
 #      struct, on two lines
 #   V  `validate = T_check` (D25): no name, text that is no fn's name, given twice, on an enum, beside `writer`
 #   F  `serde_floats` (D27): on an enum, as an option of Deserialize, with a value
+#   M  `matrix = cov(rows, cols)` (D26): not that shape; a name that is no field; a block that holds none; a count that is
+#      no integer field; a field with two parts; on an enum, as an option of Deserialize
 #   O  an option no derive has, after each word; two derives in one line; a `,` with nothing behind it
 #   P  a line that is not `#derive(<word>[, <option>]*)`: no word, two words with no `,`, no `)`
 #   I  a KNOWN derive inside a derived declaration: in the entry file and in an included one (6.7.22 dropped the
@@ -34,6 +36,14 @@
 # mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
 # mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
 # mutant: serde_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> "F1"
+# mutant: matrix_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_dmats_n > 0) {" => "if (is_enum == 2) { if (_pp_dmats_n > 0) {" -> "M9"
+# mutant: matrix_shape src/frontend/lex/derive_line.cyr _drv_mark "if (load8(b + q) != c) { return _drv_vbad(b, q, e, d, 8); }" => "" -> "M2"
+# mutant: matrix_block_twice src/frontend/lex/pp/matrix.cyr PP_DMATS "if (load64(_pp_dmat_of + i * 8) != 0) {" => "if (mi < 0) {" -> "M6"
+# mutant: matrix_count_is_block src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "if (load64(_pp_dmat_of + fi * 8) > 0) {" => "if (fi < 0) {" -> "M7"
+# mutant: matrix_count_any src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "if (ok == 0) {" => "if (ok == 2) {" -> "M5"
+# mutant: matrix_count_pointer src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "ok = load64(_pp_dptee + fi * 8) == 0;" => "ok = 1;" -> "M5"
+# mutant: matrix_block_any src/frontend/lex/pp/matrix.cyr PP_DMAT_ELEM "if (PP_DFIELD_INT(S, fi) == 64) {" => "if (fi >= 0) {" -> "M4"
+# mutant: matrix_elem_any src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "if (PP_DARR_FAM(S, i) == 0) {" => "if (PP_DARR_FAM(S, i) == 1) {" -> "M4"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -108,7 +118,7 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
-    case $w in Serialize) takes="writer, array, names, validate and serde_floats" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
+    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -153,6 +163,32 @@ refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate con
 refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct; E is an enum" "#derive(Serialize, serde_floats)\n$E3"
 refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
 refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
+MQ="matrix takes a block's field and its two counts': matrix = cov(rows, cols)"
+MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; }\nsyscall(60, 7);\n"
+refused M1 "matrix with no value" "error:<source>:1:26: #derive(Serialize): $MQ" "#derive(Serialize, matrix)\n$MS"
+refused M1 "... a block alone" "error:<source>:1:32: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov)\n$MS"
+refused M2 "one count" "error:<source>:1:37: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov(rows))\n$MS"
+refused M2 "... three" "error:<source>:1:43: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov(rows, cols, n))\n$MS"
+refused M2 "... a number" "error:<source>:1:39: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov(rows, 3))\n$MS"
+refused M3 "a block that is no field" "error:<source>:1:29: #derive(Serialize, matrix): 'cv' of Mx is no field of it" "#derive(Serialize, matrix = cv(rows, cols))\n$MS"
+refused M3 "... a count, on a second line" "error:<source>:2:39: #derive(Serialize, matrix): 'col' of Mx is no field of it" \
+    "#derive(Serialize, writer)\n#derive(Serialize, matrix = cov(rows, col))\n$MS"
+for w in s n f a d w g; do
+    refused M4 "a block that holds none ($w)" "error:<source>:1:29: #derive(Serialize, matrix): '$w' of Mx holds no block -- it is a *T, T one of i8..i64, u8..u64, f64, f32, bool or a struct #derive'd above, or an untyped field (of f64)" \
+        "#derive(Serialize, matrix = $w(rows, cols))\n$MS"
+done
+for w in s f a p d; do
+    refused M5 "a count that holds none ($w)" "error:<source>:1:33: #derive(Serialize, matrix): '$w' of Mx is no integer field, and holds no count" \
+        "#derive(Serialize, matrix = cov($w, cols))\n$MS"
+done
+refused M6 "a block of two matrices" "error:<source>:1:55: #derive(Serialize, matrix): 'cov' of Mx is a matrix's block already" \
+    "#derive(Serialize, matrix = cov(rows, cols), matrix = cov(cols, rows))\n$MS"
+refused M7 "a block for a count" "error:<source>:1:33: #derive(Serialize, matrix): 'cov' of Mx is a matrix's block, and no count" \
+    "#derive(Serialize, matrix = cov(cov, cols))\n$MS"
+refused M7 "... another matrix's" "error:<source>:1:39: #derive(Serialize, matrix): 'p' of Mx is a matrix's block, and no count" \
+    "#derive(Serialize, matrix = cov(rows, p), matrix = p(rows, cols))\n$MS"
+refused M8 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'matrix' (it takes validate)" "#derive(Deserialize, matrix = cov(rows, cols))\n$MS"
+refused M9 "on an enum" "error:<source>:1:1: #derive(Serialize, matrix) applies to a struct; E is an enum" "#derive(Serialize, matrix = a(b, c))\n$E3"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
     "#derive(Serialize, accessors)\n$S"
@@ -266,6 +302,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 72 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 72)"; exit 1; fi
+if [ "$rows" -lt 96 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 96)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"

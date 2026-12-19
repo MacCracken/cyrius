@@ -6,7 +6,7 @@
 # ⛔ 6.7.23 — A `#derive(..)` LINE IS READ BY ONE READER, DERIVE_LINE (lex/derive_line.cyr), which the tools share; three
 # byte-by-byte copies of `#derive(Serialize)`, `(Deserialize)` and `(accessors)` stood here and in accessor.cyr, and any
 # other line was a comment. D15 (the user's decision, 2026-12-19): the build stops and names the word. CHANGELOG [6.7.23]
-var _pp_dl[80];   # DERIVE_LINE's record of the line read last (80 bytes; 640 under cycc)
+var _pp_dl[136];   # DERIVE_LINE's record of the line read last (136 bytes; 1088 under cycc)
 
 # What the construct being expanded asks for: the options of its `#derive` lines, merged (DERIVE_LINE's bits; set by
 # PP_PARSE_STRUCT_DEF), and where its first line is, for a refusal found once the type is known.
@@ -57,6 +57,7 @@ fn _pp_dline_bad(S, base): i64 {
     if (why == 5) { _pp_dline_say(": option '", base + at, n); PRSTR(" is given twice\n"); }
     if (why == 6) { PRSTR(": names takes the variants' names in quotes: names = \"Solid, Liquid\"\n"); }
     if (why == 7) { PRSTR(": validate takes the name of the fn that checks a decoded struct: validate = T_check\n"); }
+    if (why == 8) { PRSTR(": matrix takes a block's field and its two counts': matrix = cov(rows, cols)\n"); }
     if (why == 4) { _pp_dline_say(": no ')' closes it on its line: '", base + at, n); PRSTR("\n"); }
     _die(1);
     return 0;
@@ -87,7 +88,7 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate and serde_floats)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate, serde_floats and matrix)\n"); }
     elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate)\n"); }
     else { PRSTR(" (it takes none)\n"); }
     return 0;
@@ -434,6 +435,46 @@ fn _pp_dopt_kind(S, k, what, is): i64 {
     return 0;
 }
 
+# 6.7.23 (D26) — THE CONSTRUCT'S `matrix = block(rows, cols)` OPTIONS, in order, 80 bytes each: +0 / +8 / +16 the three
+# names, copies; +24 / +32 / +40 where each stands (from `_pp_dline_base`), for a refusal; +48 / +56 / +64 their fields
+# (PP_DMATS); +72 the block's element type, exchanged with its type cell while the codecs are written (PP_DMAT_SWAP).
+# lex/pp/matrix.cyr has the rest. CHANGELOG [6.7.23]
+var _pp_dmats = 0;
+var _pp_dmats_n = 0;
+var _pp_dmats_cap = 0;
+# Per field (256 i64s each, allocated with the run's first matrix): the T of a `*T` one ("" for a `**T` or a `*T<..>`, 0 for
+# any other field), and the matrix it is the block of, 1-based, -1 for a count, else 0 (PP_DMATS).
+var _pp_dptee = 0;
+var _pp_dmat_of = 0;
+fn _pp_dptee_at(base, fc): i64 {
+    if (_pp_dpt_p >= 0) { store64(_pp_dptee + fc * 8, _pp_dcopy(base + _pp_dpt_p, _pp_dpt_n)); }
+    return 0;
+}
+fn _pp_dmat_add(base, at, bl): i64 {
+    var n = load64(&_pp_dl + 80);
+    var i = 0;
+    if (_pp_dptee == 0) { _pp_dptee = _pp_dgrow(0, 0, 2048); _pp_dmat_of = _pp_dgrow(0, 0, 2048); }
+    while (i < n) {
+        DERIVE_MATRIX(base, at, bl, &_pp_dl, i);
+        if (_pp_dmats_n >= _pp_dmats_cap) {
+            var nc = _pp_dmats_cap * 2 + 8;
+            _pp_dmats = _pp_dgrow(_pp_dmats, _pp_dmats_cap * 80, nc * 80);
+            _pp_dmats_cap = nc;
+        }
+        var m = _pp_dmats + _pp_dmats_n * 80;
+        var j = 0;
+        while (j < 3) {
+            var q = load64(&_pp_dl + 88 + j * 16);
+            store64(m + j * 8, _pp_dcopy(base + q, load64(&_pp_dl + 96 + j * 16)));
+            store64(m + 24 + j * 8, q);
+            j = j + 1;
+        }
+        _pp_dmats_n = _pp_dmats_n + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Refuse a byte the declaration grammar has no place for, naming it and the declaration.
 fn PP_DERIVE_BAD(S, c, msg, mlen): i64 {
     _ew("error: #derive: unexpected ", 27);
@@ -459,12 +500,12 @@ fn PP_DERIVE_FLAG(S, base, q, bl): i64 {
     var k = _pp_dkind(base, q, bl);
     if (k < 0) { _pp_dline_bad(S, base); }
     S64(S + 0x197F08, L64(S + 0x197F08) | k);
-    if (k > 0) { _pp_dopts_add(S, base, q); }
+    if (k > 0) { _pp_dopts_add(S, base, q, bl); }
     return 0;
 }
 # Merge the options of the `#derive` line at `at`, just read into `_pp_dl`, into the construct's. `names` or `validate` on
 # a second line is refused: the two contradict each other or say one thing twice (D15's rule for an option given twice).
-fn _pp_dopts_add(S, base, at): i64 {
+fn _pp_dopts_add(S, base, at, bl): i64 {
     var o = load64(&_pp_dl + 8);
     if ((o & 4) != 0) {
         if ((_pp_dopt & 4) != 0) { _pp_dopt_twice(S, base, at, "names"); }
@@ -476,6 +517,7 @@ fn _pp_dopts_add(S, base, at): i64 {
         _pp_dvalid = _pp_dcopy(base + load64(&_pp_dl + 64), load64(&_pp_dl + 72));
         _pp_dvalid_w = load64(&_pp_dl);
     }
+    if ((o & 32) != 0) { _pp_dmat_add(base, at, bl); }
     _pp_dopt = _pp_dopt | o;
     return 0;
 }
@@ -820,20 +862,30 @@ fn PP_DTARGS(base, p, end): i64 {
 # pointer is an untyped 8-byte word — an accessor is load64 / store64, a codec writes the number —
 # so no type name is recorded: step over the `*`s, T and any `<..>` after it. Before, the `*`
 # stopped the walk and every field after it lost its accessors. CHANGELOG [6.6.17]
+#
+# 6.7.23 (D26): T's place and length are left in `_pp_dpt_p` / `_pp_dpt_n`, the length 0 for a `**T` or a `*T<..>`.
+var _pp_dpt_p = 0 - 1;
+var _pp_dpt_n = 0;
 fn PP_DPTR(base, p, end): i64 {
+    var stars = 0;
     while (p < end) {
         if (load8(base + p) != 42) { break; }
+        stars = stars + 1;
         p = PP_DTRIV(base, p + 1, end);
     }
     if (p >= end) { _pp_dstop = 1; return end; }
     if (CCLASS(load8(base + p)) < 3) { _pp_dstop = 1; return end; }
+    _pp_dpt_p = p;
+    _pp_dpt_n = 0;
     while (p < end) {
         if (CCLASS(load8(base + p)) < 2) { break; }
         p = p + 1;
     }
+    if (stars == 1) { _pp_dpt_n = p - _pp_dpt_p; }
     var q = PP_DTRIV(base, p, end);
     if (q >= end) { return p; }
     if (load8(base + q) != 60) { return p; }
+    _pp_dpt_n = 0;
     var d = 0;
     while (q < end) {
         var c = load8(base + q);
@@ -960,6 +1012,7 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
             PP_DTUP(S, base, PP_DTRIV(base, p + 1, end), end, fc);   # 6.7.7 (B4): a tuple field type
             p = PP_DTYPE(base, p + 1, end);
             store64(S + 0x1FE000 + fc * 8, PP_DTAKE());
+            if (_pp_dmats_n > 0) { _pp_dptee_at(base, fc); }   # 6.7.23 (D26)
             p = PP_DTRIV(base, p, end);
             # 6.7.22: an array's `[N]`
             if (p < end) { if (load8(base + p) == 91) { p = PP_DTRIV(base, PP_DARR(S, base, p, end, fc), end); } }
@@ -1124,6 +1177,8 @@ fn PP_DERIVE_FIELDS(S, base, p, end): i64 {
         store64(S + 0x1FC000 + fc * 8, PP_DTAKE());
         store64(S + 0x1FE000 + fc * 8, &_pp_dnone);
         store64(&_pp_darr + fc * 8, 0 - 1);   # 6.7.22
+        _pp_dpt_p = 0 - 1;
+        if (_pp_dmats_n > 0) { store64(_pp_dptee + fc * 8, 0); }
         p = PP_DFIELD_TAIL(S, base, p, end, fc);
         fc = fc + 1;
         p = PP_DTRIV(base, p, end);
@@ -1166,7 +1221,8 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     _pp_dline_at = ip;
     var kinds = _pp_dkind(src_base, ip, bl);
     _pp_dopt = 0;
-    _pp_dopts_add(S, src_base, ip);
+    _pp_dmats_n = 0;
+    _pp_dopts_add(S, src_base, ip, bl);
     ip = PP_SKIPLINE(src_base, ip, bl);
     # v5.10.14 — collect stacked `#derive(...)` flags so the
     # entry-point handler can run additional codegen passes.
@@ -1305,6 +1361,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     if (_pp_dwriter() == 1) { if ((kinds & 2) != 0) { _pp_dwriter_both(S); } }
     if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, 1, "array) applies to a struct; ", " is an enum\n"); } }
     if (is_enum == 1) { if (_pp_dserde() == 1) { _pp_dopt_kind(S, 1, "serde_floats) applies to a struct; ", " is an enum\n"); } }
+    if (is_enum == 1) { if (_pp_dmats_n > 0) { _pp_dopt_kind(S, 1, "matrix) applies to a struct; ", " is an enum\n"); } }
     if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, 1, "names) applies to an enum; ", " is a struct\n"); } }
     if ((_pp_dopt & 8) != 0) {   # 6.7.23 (D25)
         if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w, "validate) applies to a struct; ", " is an enum\n"); }
@@ -1343,6 +1400,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     if (body_open >= 0) {
         if (body_close > body_open) { fc = PP_DERIVE_FIELDS(S, src_base, body_open + 1, body_close); }
         if ((_pp_dopt & 4) != 0) { if (_pp_dfull == 1) { PP_DNAMES(S, src_base, fc); } }
+        if (_pp_dmats_n > 0) { PP_DMATS(S, fc); }   # 6.7.23 (D26)
     }
     _pp_dS = 0;
     ip = cp;

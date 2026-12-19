@@ -483,7 +483,7 @@ fn PP_DERIVE_ACCESSORS(S, src_base, ip, bl, out, op): i64 {
     # CHANGELOG [6.6.10]
     var _stacked = L64(S + 0x197F08);
     if ((_stacked & 3) != 0) {
-        op = PP_DERIVE_SERIALIZE_BODY(S, out, op);
+        op = PP_DERIVE_CODECS(S, out, op);
     }
     _pp_flatten = 0;
     _xm_add(xo, op - xo, _pp_tail_ip, 0, 0);   # 6.7.17: an in-line expansion that replaced no source text

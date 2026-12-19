@@ -116,7 +116,7 @@ fn _doc_dir_at(line, si, len): i64 {
     if (_lex_attr_is(line, si, len, "ref", 0) > 0) { return 1; }
     if (_doc_bounds_at(line, si, len) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "derive", 0) > 0) { return 1; }
-    var dl[80];
+    var dl[136];
     if (DERIVE_LINE(line, si, len, &dl) != 0) { return 1; }
     if (_lex_attr_is(line, si, len, "host_only", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "@file", 0) > 0) { return 1; }

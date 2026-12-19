@@ -36,6 +36,7 @@
 #   u64, u64[2], Vec<u64>  128 each (6.7.23: no u64 field built before)
 #   pr, Vec<pr>, pr[2], and (`rb`) the structs themselves in the array form, their fields `pr`  128 each (6.7.23, D23:
 #               `#derive(Serialize, array) struct pr { x; y; }`)
+#   a matrix (6.7.23, D26: `#derive(Serialize, matrix = v0(n, n), ..)`, `*f64` blocks on one count): 255 and 128
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -93,6 +94,11 @@ gen() {
     W=''
     isv=0
     case $k in vi|vf|vp|ve|vu|vr) isv=1 ;; esac
+    big=256; CNT=''; OB=''; OM=''
+    if [ "$k" = mx ]; then   # 255 blocks and the count they share, the first field
+        big=255; CNT='    n;\n'
+        i=0; while [ "$i" -lt "$big" ]; do OB="$OB, matrix = v$i(n, n)"; [ "$i" -lt "$mid" ] && OM="$OM, matrix = v$i(n, n)"; i=$((i + 1)); done
+    fi
     arr=0; FORM=Serialize; PB="&Big_from_json"; PM="&Mid_from_json"
     [ "$k" = rb ] && { arr=1; FORM="Serialize, array"; PB=0; PM=0; }
     case $k in
@@ -131,6 +137,8 @@ gen() {
               V='if (i % 2 == 0) { str_builder_add_cstr(sb, "\"EA\""); } else { str_builder_add_cstr(sb, "\"EB\""); }' ;;
         ve)   ty=': Vec<ev>';     z='[]'
               V='str_builder_add_cstr(sb, "[\"EB\",\"EA\"]");' ;;
+        mx)   ty=': *f64';        z='[]'
+              V='str_builder_add_cstr(sb, "[[0.5,"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5],[1.0,2.0]]");' ;;
         ai)   ty=': i16[2]';      z='[0,0]'
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "]");' ;;
         af)   ty=': f32[2]';      z='[0.0,0.0]'
@@ -147,9 +155,9 @@ gen() {
     printf '#derive(Serialize)\nstruct pt { x; y; }\n'
     case $k in nr|rb|vr|ar) printf '#derive(Serialize, array)\nstruct pr { x; y; }\n' ;; esac
     [ "$k" = as ] || [ "$k" = ar ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
-    printf '#derive(%s)\nstruct Big {\n' "$FORM"
-    i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
-    printf '}\n#derive(%s)\nstruct Mid {\n' "$FORM"
+    printf '#derive(%s)\nstruct Big {\n' "$FORM$OB"; printf "$CNT"
+    i=0; while [ "$i" -lt "$big" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
+    printf '}\n#derive(%s)\nstruct Mid {\n' "$FORM$OM"; printf "$CNT"
     i=0; while [ "$i" -lt "$mid" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
     printf '}\n'
     cat <<EOF
@@ -226,7 +234,7 @@ fn run(n, ds, dp, enc, r, rv): i64 {
 }
 fn main(): i64 {
     alloc_init();
-    var r = run(256, &Big_from_json_str, $PB, &Big_to_json, 0, 8);
+    var r = run($big, &Big_from_json_str, $PB, &Big_to_json, 0, 8);
     if (r != 0) { return r; }
     r = run($mid, &Mid_from_json_str, $PM, &Mid_to_json, 4, 10);
     if (r != 0) { return r; }
@@ -303,10 +311,11 @@ row ai 128 'i16[2]'
 row af 128 'f32[2]'
 row ab 128 'bool[2]'
 row as 128 'pt[2]'
+row mx 128 'a matrix of *f64'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 104 ]; then bad "the rows reached $total verdicts (want 104: 26 rows x 4 legs)"; fi
+if [ "$total" -ne 108 ]; then bad "the rows reached $total verdicts (want 108: 27 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
