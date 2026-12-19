@@ -161,6 +161,7 @@ fn _st_drip(lfd): i64 {
 }
 
 fn _st_reap(pid): i64 {
+    if (pid <= 1) { return 0; }                      # a refused fork's -1 is every process
     sys_kill(pid, 9);
     var st[8];
     sys_waitpid(pid, &st, 0);

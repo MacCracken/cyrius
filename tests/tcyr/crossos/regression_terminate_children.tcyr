@@ -173,8 +173,7 @@ fn main(): i64 {
     assert_eq(regression_reap_orphans(), 1, "it reaped the one child that had ended");
     assert_eq(clock_now_ms() - t1 < 5000, 1, "…without waiting for the live one (it naps 30 s)");
     assert_eq(sys_waitpid(r1, &st, 1) < 0, 1, "…and the ended one is gone");
-    sys_kill(r2, 9);
-    sys_waitpid(r2, &st, 0);
+    if (r2 > 1) { sys_kill(r2, 9); sys_waitpid(r2, &st, 0); }   # a refused fork's -1 is every process
 
     # 6.6.11 — a regression_* deadline ends the child's whole tree on every POSIX host. On macOS
     # `_regression_kill_tree` had no /proc to walk and signalled the child alone, so a script's
