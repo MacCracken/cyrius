@@ -1994,6 +1994,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_concurrent_selectors_one_tree.sh"
 # that recurred at 6.6.19. Runs each gate's own serve against a fake openssl; no network.
 _chk_gate "$ROOT/tests/gates/concurrency/tls_serve_fresh_log.sh"
 
+# 6.7.22 — a thread's stack is mapped MAP_STACK: where huge pages are `always`, its first push made the
+# kernel zero a 2 MiB page. Read from VmFlags in /proc/self/smaps, not from a clock.
+_chk_gate "$ROOT/tests/gates/concurrency/thread_stack_no_huge_page.sh"
+
 # v6.6.4: a RELEASED version's install slot is written from its TAG, never from a drifted
 # tree. `install.sh --refresh-only` (and through it `cyrius pulsar`), `cyrius lsp` and the
 # retired CLAUDE.md hand-copy recipe all keyed a store write on the working-tree VERSION —
