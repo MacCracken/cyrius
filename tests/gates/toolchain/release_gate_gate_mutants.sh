@@ -72,8 +72,10 @@ tree skips "$M" 'echo "SKIP: no tool here"; exit 77'
 step skips
 if [ "$RC" = 1 ] && said skips 'NOT MEASURED' && said skips '^STEP 3c: RED '; then ok "G3 a gate that could not run"; else bad "G3 a gate that could not run $(got skips)"; fi
 # a caller's $CYCC that refuses everything, and a killer that compiles with the one it is handed
-tree owncc "$M" 'printf "syscall(60, 7);\n" | "$CYCC" > "$TMPDIR/p" 2> /dev/null; chmod +x "$TMPDIR/p"
-"$TMPDIR/p"; [ $? = 7 ] || { echo "  FAIL: the compiler"; exit 1; }
+tree owncc "$M" '# what it compiles is its own
+P=$(mktemp -d) && [ -d "$P" ] || { echo "  FAIL: mktemp -d"; exit 1; }
+printf "syscall(60, 7);\n" | "$CYCC" > "$P/p" 2> /dev/null; chmod +x "$P/p"
+"$P/p"; [ $? = 7 ] || { echo "  FAIL: the compiler"; exit 1; }
 '"$SEES"
 printf '#!/bin/sh\necho "error: refused" >&2\nexit 1\n' > "$W/refuse"; chmod +x "$W/refuse"
 RC=0; ( cd "$ROOT" && CYCC="$W/refuse" TMPDIR="$W" RG_MUTATE_JOBS=1 sh "$RG" --gate-mutants "$W/owncc" ) > "$W/owncc.out" 2>&1 || RC=$?
