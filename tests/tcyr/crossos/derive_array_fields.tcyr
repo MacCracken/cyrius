@@ -1,0 +1,180 @@
+# derive_array_fields.tcyr — 6.7.22: every `#derive` takes an inline array field `w: T[N]`
+# (proposals/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18; agent default a9: N a written
+# number). The accessors take an index; the codecs write and read a JSON array of exactly N elements, serde's `[T; N]`.
+#
+#   A  accessors of every element type: width, stride, sign, the neighbours untouched; an index evaluated once
+#   W  `T_to_json` and `T_to_json_a` write the same text
+#   R  the scanner and the pairs form read it back, byte for byte
+#   K  a missing key, and a value that is no array, leave the elements 0 and the next field read
+#   X  an array that does not hold exactly N elements is refused by both (0): short, long, an element or a comma
+#      missing, a trailing comma, not closed; `[]` is right for N = 0 alone
+#   S  an element of another shape is 0 and counts once (its own commas and brackets are not the array's)
+#   N  nested: an array in a nested struct, in a `Vec<struct>` element; a refused one refuses the whole document
+#   D  a field name declared twice: the first field's array alone
+# In crossos/: the helpers the derive writes run on every target's loads, stores and float conversions.
+# Mutations, each red on the row named (src/frontend/lex/pp/): PP_DARR_DECH's `_cy_arr_end` answer made 1 - "one long";
+# PP_DARR_WALK's `,` test made optional - "no commas"; PP_DARR_SER writing every integer unsigned - "T_to_json";
+# PP_DACC_ARR's i16 stride made 1 - "i16[1]".
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(accessors)
+#derive(Serialize)
+struct All {
+    u: u8; a: i8[3]; b: u8[2]; c: i16[2]; d: u16[2]; e: i32[2]; f: u32[0x2]; g: i64[2];
+    h: f32[3]; i: f64 [ 2 ] ; j: bool[2]; z: i32[0]; k;
+}
+#derive(accessors)
+struct Us { p: u8; w: u64[2]; q: u8; }
+#derive(Serialize)
+struct In { m: i32[2]; t; }
+#derive(Serialize)
+struct Out { a; inn: In; es: Vec<In>; b; }
+#derive(Serialize)
+struct Dup { w: i64[2]; k; w: i64[2]; }
+
+var _n = 0;
+fn nx(): i64 { _n = _n + 1; return _n; }
+
+fn text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    All_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+fn otext(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Out_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+# 1 when the texts are equal; else both are printed.
+fn same(a, b): i64 {
+    if (streq(a, b) == 1) { return 1; }
+    println(a);
+    println(b);
+    return 0;
+}
+# 1 when both decoders read document `j` as the struct written `want` ("refused": both answer 0)
+fn both(j, want): i64 {
+    return same(text(All_from_json_str(j)), want) & same(text(All_from_json(bayan_json_parse(str_from(j)))), want);
+}
+fn refused(j): i64 { return both(j, "refused"); }
+fn oboth(j, want): i64 {
+    return same(otext(Out_from_json_str(j)), want) & same(otext(Out_from_json(bayan_json_parse(str_from(j)))), want);
+}
+
+fn rows(): i64 {
+    # A
+    assert_eq(sizeof(All), 1 + 3 + 2 + 4 + 4 + 8 + 8 + 16 + 12 + 16 + 16 + 0 + 8, "the layout the parser gives it");
+    var p: *All = alloc(sizeof(All));
+    memset(p, 0, sizeof(All));
+    # every element set from the last to the first, so a store too wide lands on one already set
+    All_set_k(p, 99);
+    All_set_j(p, 1, false); All_set_j(p, 0, true);
+    All_set_i(p, 1, 123456789.5); All_set_i(p, 0, 0.25);
+    All_set_h(p, 2, f32_from(-2.0)); All_set_h(p, 1, f32_from(1.5)); All_set_h(p, 0, f32_from(0.1));
+    All_set_g(p, 1, 0x1122334455667788); All_set_g(p, 0, 0 - 5);
+    All_set_f(p, 1, 1); All_set_f(p, 0, 4000000000);
+    All_set_e(p, 1, 2000000000); All_set_e(p, 0, 0 - 7);
+    All_set_d(p, 1, 65535); All_set_d(p, 0, 258);
+    All_set_c(p, 1, 9); All_set_c(p, 0, 0 - 300);
+    All_set_b(p, 1, 3); All_set_b(p, 0, 511);
+    All_set_a(p, 2, 0 - 128); All_set_a(p, 1, 127); All_set_a(p, 0, 0 - 1);
+    All_set_u(p, 200);
+    assert_eq(All_u(p), 200, "the field before the arrays");
+    assert_eq(All_a(p, 0), 0 - 1, "i8[0] sign-extends");
+    assert_eq(All_a(p, 1), 127, "i8[1]");
+    assert_eq(All_a(p, 2), 0 - 128, "i8[2] the minimum");
+    assert_eq(All_b(p, 0), 255, "u8[0] zero-extends, wrapped");
+    assert_eq(All_b(p, 1), 3, "u8[1]");
+    assert_eq(All_c(p, 0), 0 - 300, "i16[0]");
+    assert_eq(All_c(p, 1), 9, "i16[1]");
+    assert_eq(All_d(p, 0), 258, "u16[0]");
+    assert_eq(All_d(p, 1), 65535, "u16[1]");
+    assert_eq(All_e(p, 0), 0 - 7, "i32[0]");
+    assert_eq(All_e(p, 1), 2000000000, "i32[1]");
+    assert_eq(All_f(p, 0), 4000000000, "u32[0] zero-extends");
+    assert_eq(All_f(p, 1), 1, "u32[1]");
+    assert_eq(All_g(p, 0), 0 - 5, "i64[0]");
+    assert_eq(All_g(p, 1), 0x1122334455667788, "i64[1]");
+    assert_eq(All_h(p, 1), f32_from(1.5), "an f32 element's bits");
+    assert_eq(All_i(p, 0), 0x3FD0000000000000, "an f64 element's bits");
+    var bs = 0;
+    if (All_j(p, 0)) { bs = 10; }
+    if (All_j(p, 1)) { bs = bs + 1; }
+    assert_eq(bs, 10, "bool elements are bools: true, false");
+    assert_eq(All_k(p), 99, "the field after the arrays");
+    assert_eq(p.a[2], All_a(p, 2), "the accessor reads what p.a[2] reads");
+    assert_eq(p.f[0], All_f(p, 0), "... and p.f[0]");
+    var us = alloc(sizeof(Us));
+    Us_set_p(us, 1); Us_set_w(us, 1, 0 - 1); Us_set_w(us, 0, 77); Us_set_q(us, 2);
+    assert_eq(Us_w(us, 1), 0 - 1, "u64[1], unaligned");
+    assert_eq(Us_w(us, nx() - 1), 77, "u64 at a called index");
+    assert_eq(_n, 1, "the index is evaluated once");
+    assert_eq(Us_p(us) * 10 + Us_q(us), 12, "its neighbours");
+
+    # W, R
+    var full = "{\"u\":200,\"a\":[-1,127,-128],\"b\":[255,3],\"c\":[-300,9],\"d\":[258,65535],\"e\":[-7,2000000000],\"f\":[4000000000,1],\"g\":[-5,1234605616436508552],\"h\":[0.10000000149011612,1.5,-2.0],\"i\":[0.25,123456789.5],\"j\":[true,false],\"z\":[],\"k\":99}";
+    assert_eq(same(text(p), full), 1, "T_to_json");
+    var sb = str_builder_new();
+    assert_eq(All_to_json_a(default_alloc(), p, sb), 0, "T_to_json_a answers 0");
+    assert_eq(same(str_data(str_builder_build(sb)), full), 1, "T_to_json_a writes the same text");
+    assert_eq(both(full, full), 1, "both decoders read it back");
+
+    # K
+    var z1 = "{\"u\":0,\"a\":[0,0,0],\"b\":[0,0],\"c\":[0,0],\"d\":[0,0],\"e\":[0,0],\"f\":[0,0],\"g\":[0,0],\"h\":[0.0,0.0,0.0],\"i\":[0.0,0.0],\"j\":[false,false],\"z\":[],\"k\":";
+    var z5 = str_data(str_cat(str_from(z1), str_from("5}")));
+    assert_eq(both("{\"k\":5}", z5), 1, "a missing key: zeros");
+    assert_eq(both("{\"a\":null,\"g\":7,\"h\":{\"x\":[1,2,3]},\"j\":true,\"k\":5}", z5), 1, "no array: zeros, the next key read");
+    assert_eq(both("{\"a\":\"[1,2,3]\",\"k\":5}", z5), 1, "a quoted array is a string");
+
+    # X
+    assert_eq(refused("{\"a\":[1,2],\"k\":5}"), 1, "one short");
+    assert_eq(refused("{\"a\":[1,2,3,4],\"k\":5}"), 1, "one long");
+    assert_eq(refused("{\"a\":[],\"k\":5}"), 1, "empty for N = 3");
+    assert_eq(refused("{\"a\":[1,,3],\"k\":5}"), 1, "an element missing");
+    assert_eq(refused("{\"a\":[,1,2],\"k\":5}"), 1, "the first missing");
+    assert_eq(refused("{\"a\":[1,2,3,],\"k\":5}"), 1, "a trailing comma");
+    assert_eq(refused("{\"a\":[1 2 3],\"k\":5}"), 1, "no commas");
+    assert_eq(refused("{\"a\":[1,2,3 4],\"k\":5}"), 1, "a fourth behind the third, no comma");
+    assert_eq(refused("{\"a\":[1,2,\"3\" 4],\"k\":5}"), 1, "... behind a string");
+    assert_eq(refused("{\"a\":[1,2,3"), 1, "not closed");
+    assert_eq(refused("{\"z\":[1],\"k\":5}"), 1, "N = 0 takes no element");
+    assert_eq(refused("{\"h\":[1.5,2.5],\"k\":5}"), 1, "an f32 array one short");
+    assert_eq(refused("{\"j\":[true,true,true],\"k\":5}"), 1, "a bool array one long");
+    assert_eq(both("{\"z\":[ ],\"k\":5}", z5), 1, "N = 0 takes []");
+
+    # S
+    assert_eq(both("{\"a\":[ \"x,]\" ,\t{\"q\":[1,2]}\n, 3 ],\"j\":[1,true],\"h\":[\"1.5\",[9],2.5],\"k\":5}",
+        "{\"u\":0,\"a\":[0,0,3],\"b\":[0,0],\"c\":[0,0],\"d\":[0,0],\"e\":[0,0],\"f\":[0,0],\"g\":[0,0],\"h\":[0.0,0.0,2.5],\"i\":[0.0,0.0],\"j\":[false,true],\"z\":[],\"k\":5}"), 1, "an element of another shape is 0 and counts once");
+
+    # N
+    var o = "{\"a\":1,\"inn\":{\"m\":[2,3],\"t\":4},\"es\":[{\"m\":[5,6],\"t\":7},{\"m\":[8,9],\"t\":10}],\"b\":11}";
+    assert_eq(oboth(o, o), 1, "nested, and in a Vec element");
+    assert_eq(oboth("{\"a\":1,\"inn\":{\"m\":[2],\"t\":4},\"b\":11}", "refused"), 1, "a short array in a nested struct");
+    assert_eq(oboth("{\"a\":1,\"es\":[{\"m\":[5,6],\"t\":7},{\"m\":[8,9,1]}],\"b\":11}", "refused"), 1, "a long one in a Vec element");
+
+    # D
+    var d = Dup_from_json_str("{\"w\":[1,2],\"k\":3}");
+    assert_eq(load64(d) * 100 + load64(d + 8) * 10 + load64(d + 16), 123, "the first field of the name is filled");
+    assert_eq(load64(d + 24) + load64(d + 32), 0, "the later one is 0");
+    sb = str_builder_new();
+    Dup_to_json(d, sb);
+    assert_eq(same(str_data(str_builder_build(sb)), "{\"w\":[1,2],\"k\":3}"), 1, "and written once");
+    return 0;
+}
+alloc_init();
+rows();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

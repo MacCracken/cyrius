@@ -1,0 +1,92 @@
+# derive_array_struct_fields.tcyr — 6.7.22: `#derive(Serialize)` on an inline array of structs, `ls: Ln[2]`
+# (proposals/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18): a JSON array of exactly N
+# objects, each written and read by the element struct's own codecs.
+#
+# The rows: the text of both writers, read back by both decoders, through an element that holds an array of structs, an
+# array of integers and a `Str`, and through a `Vec` of it; an element that is no object is left 0 whole; a short, long or
+# unseparated array, an element its own decoder refuses (a short array, a key twice) and an element for N = 0 refuse the
+# document in both; 128 levels decode and 129 do not, an element one level below its array.
+# Mutation: PP_DARR_DECH's `_cy_nestcp` refusal dropped (src/frontend/lex/pp/serialize.cyr) - "an element refused".
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize)
+struct Pt { x: i32; y: f64; }
+#derive(Serialize)
+struct Ln { id; a: Pt[2]; s: Str; m: i16[2]; }
+#derive(Serialize)
+struct Sh { n: u8; ls: Ln[2]; z: Pt[0]; v: Vec<Ln>; k: i32; }
+
+fn text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Sh_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+# 1 when the texts are equal; else both are printed.
+fn same(a, b): i64 {
+    if (streq(a, b) == 1) { return 1; }
+    println(a);
+    println(b);
+    return 0;
+}
+# 1 when both decoders read document `j` as the struct written `want` ("refused": both answer 0)
+fn both(j, want): i64 {
+    return same(text(Sh_from_json_str(j)), want) & same(text(Sh_from_json(bayan_json_parse(str_from(j)))), want);
+}
+fn refused(j): i64 { return both(j, "refused"); }
+# a document whose ls[1] holds an unknown key nesting `n` arrays, the whole `n` + 3 levels deep
+fn deep(n): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"ls\":[null,{\"u\":");
+    for (var i = 0; i < n; i += 1) { str_builder_add_cstr(sb, "["); }
+    for (var i = 0; i < n; i += 1) { str_builder_add_cstr(sb, "]"); }
+    str_builder_add_cstr(sb, ",\"id\":6}]}");
+    return str_data(str_builder_build(sb));
+}
+
+alloc_init();
+var l1 = "{\"id\":2,\"a\":[{\"x\":3,\"y\":0.5},{\"x\":-4,\"y\":1.5}],\"s\":\"q,]\",\"m\":[5,6]}";
+var l2 = "{\"id\":7,\"a\":[{\"x\":8,\"y\":2.5},{\"x\":9,\"y\":3.5}],\"s\":null,\"m\":[-1,-2]}";
+var l0 = "{\"id\":0,\"a\":[{\"x\":0,\"y\":0.0},{\"x\":0,\"y\":0.0}],\"s\":null,\"m\":[0,0]}";
+fn sh(n, a, b, v, k): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"n\":"); str_builder_add_int(sb, n);
+    str_builder_add_cstr(sb, ",\"ls\":["); str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, ","); str_builder_add_cstr(sb, b);
+    str_builder_add_cstr(sb, "],\"z\":[],\"v\":["); str_builder_add_cstr(sb, v);
+    str_builder_add_cstr(sb, "],\"k\":"); str_builder_add_int(sb, k);
+    str_builder_add_cstr(sb, "}");
+    return str_data(str_builder_build(sb));
+}
+var full = sh(200, l1, l2, l1, 13);
+assert_eq(both(full, full), 1, "both decoders read every element back");
+var p = Sh_from_json_str(full);
+var e1 = p + offsetof(Sh, ls) + sizeof(Ln);
+assert_eq(load64(e1) * 10 + load8(e1 + offsetof(Ln, m)), 70 + 255, "element 1 sits at its stride");
+var sb = str_builder_new();
+assert_eq(Sh_to_json_a(default_alloc(), p, sb), 0, "Sh_to_json_a answers 0");
+assert_eq(same(str_data(str_builder_build(sb)), full), 1, "... and writes the same text");
+assert_eq(both("{\"k\":5}", sh(0, l0, l0, "", 5)), 1, "a missing key: zeros");
+assert_eq(both("{\"ls\":{\"id\":1},\"k\":5}", sh(0, l0, l0, "", 5)), 1, "no array: zeros");
+assert_eq(both("{\"ls\":[ [{\"id\":1}] ,\t7\n],\"k\":5}", sh(0, l0, l0, "", 5)), 1, "an element that is no object is 0 whole");
+assert_eq(refused("{\"ls\":[{\"id\":2}],\"k\":1}"), 1, "one short");
+assert_eq(refused("{\"ls\":[{\"id\":2},{},{}],\"k\":1}"), 1, "one long");
+assert_eq(refused("{\"ls\":[{\"id\":2}{\"id\":4}],\"k\":1}"), 1, "no comma");
+assert_eq(refused("{\"ls\":[{},{\"a\":[{\"x\":1}]}],\"k\":1}"), 1, "an element refused: its own array is short");
+assert_eq(refused("{\"ls\":[{\"id\":2,\"id\":3},{}],\"k\":1}"), 1, "... a key twice in it");
+assert_eq(refused("{\"z\":[{}],\"k\":1}"), 1, "N = 0 takes no element");
+var d6 = "{\"id\":6,\"a\":[{\"x\":0,\"y\":0.0},{\"x\":0,\"y\":0.0}],\"s\":null,\"m\":[0,0]}";
+assert_eq(both(deep(125), sh(0, l0, d6, "", 0)), 1, "128 levels decode");
+assert_eq(refused(deep(126)), 1, "129 do not");
+var r = assert_summary();

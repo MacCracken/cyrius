@@ -1170,9 +1170,25 @@ fn _for_step_at(S, sst, fsm): i64 {
 # whole struct) and `*p` (`_deref_store`); both were "expected '=', got '.'" / "got '*'". A call
 # (`x.m()`, `f()`) is not an assignment and keeps "expected '='". Out of PARSE_FOR.
 # CHANGELOG [6.7.5]
+# ⛔ 6.7.22 — THE STEP'S FIRST TOKEN IS READ AS A NAME, so a step that starts with no name is refused first: a number's
+# value was taken for an offset into the name pool (`170000000 += 1` died of SIGSEGV; `5 += 1` was "undefined variable
+# 'in'", the pool's bytes there). A builtin's call (`store64(p, 1)`) is no assignment and keeps "expected '='". 1 =
+# refused. CHANGELOG [6.7.22]
+fn _for_step_noname(S): i64 {
+    var t = PEEKT(S);
+    if (t == 2 || t == 10) { return 0; }   # a `(`, which holds no name, is "expected '='" past it
+    if (IS_KEYWORD_TOK(t) == 1) { if (TOKTYP(S, GTI(S) + 1) == 10) {
+            STI(S, GTI(S) + 1);
+            _for_step_not_asg(S);
+            return 1;
+        } }
+    ERR_EXPECT(S, 2);
+    return 1;
+}
 fn _for_step_replay(S): i64 {
     if (PEEKT(S) == 8) { return _deref_store(S, 11); }
     if (PEEKT(S) == 10) { if (_step_paren(S) == 1) { return 0; } }   # 6.7.16: `(n) = 7`, `(s).a = 3`, the statements' words
+    if (_for_step_noname(S) == 1) { return 0; }
     var noff = PEEKV(S);
     STI(S, GTI(S) + 1);
     if (PEEKT(S) == 31) { return _masg_stmt(S, 11); }   # 6.7.7 (T5): `a, b = f()` is an assignment too

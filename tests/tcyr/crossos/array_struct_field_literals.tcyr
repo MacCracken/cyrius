@@ -1,0 +1,112 @@
+# array_struct_field_literals.tcyr — an inline array field in a positional struct literal (6.7.22, the user's D1,
+# 2026-12-18): its N elements are listed where the field stands, as a nested struct's leaves are.
+#
+# Every element is written at its own width and stride and checked as a field of T is. The rows: every element type; an
+# array first, between fields and last; inside a nested struct (a scalar carried to element 0 is rounded / typed); a
+# whole struct value for a field that holds an array; run-time elements, calls, a closure; a trailing comma; N = 0 and
+# N = 1; a generic's argument; the fields after an N = 0 array. A local, a global of constants (its bytes in the program
+# image, baked), a global with a run-time element (stored at startup), a redeclared one, and one after the first
+# statement read alike; a u8 declared right after each narrow one is kept.
+# The refusals (a short literal, one too many, the named form, a wrong element) are tests/gates/frontend/
+# array_field_refused.sh. Mutation: `_spc_arr`'s stride (src/frontend/parse/decl/gvar_init.cyr) at 8 - the baked rows
+# are red; `_spi_arr`'s `_sfw_fk` dropped - the f32 rows are red.
+include "lib/assert.cyr"
+
+struct L32 { a: u8; w: f32[3]; z: u8; }
+struct L64 { w: f64[2]; n; }
+struct L16 { n: i8; w: i16[3]; }
+struct L8 { w: u8[5]; }
+struct LB { w: bool[3]; n; }
+struct LI { k; s: L16; w: i64[2]; }
+struct LN { l: L32; k; }
+struct LZ { z: f64[0]; f: f32; }
+struct LZH { o: LZ; k; }
+struct L1 { w: f32[1]; }
+struct Lm { m: u32[4]; }
+
+fn three(): i64 { return 3; }
+fn x10(v: f32): i64 { return f64_to(f32_to(v) * 10.0); }
+fn c32(p: *L32): i64 { return p.a * 100000 + x10(p.w[0]) * 10000 + x10(p.w[1]) * 100 + x10(p.w[2]) * 10 + p.z; }
+fn c64(p: *L64): i64 { return f64_to(p.w[0] * 10.0) * 1000 + f64_to(p.w[1] * 10.0) * 10 + p.n; }
+fn c16(p: *L16): i64 { return p.n * 1000000 + p.w[0] * 10000 + p.w[1] * 100 + p.w[2]; }
+fn c8(p: *L8): i64 { var t = 0; for (var i = 0; i < 5; i += 1) { t = t * 1000 + p.w[i]; } return t; }
+
+# In the program image: every element a constant.
+var g32 = L32 { 1, 0.1, 0.5, -0.5, 7 };
+var g32g: u8 = 0x5A;
+var g64 = L64 { 1.5, 2.5, 9 };
+var g16 = L16 { -1, -2, 3, 4 };
+var g16g: u8 = 0x5A;
+var g8 = L8 { 200, 1 + 1, three_c, sizeof(i32), 255 };
+var g8g: u8 = 0x5A;
+const three_c = 3;
+var gi = LI { 1, 2, 3, 4, 5, 6, 7 };
+var gn = LN { 2, 0.1, 0.5, -0.5, 8, 6 };
+var gb = LB { true, false, true, 5 };
+var gz = LZ { 1.5 };
+var gzh = LZH { 2.5, 4 };
+var gm = Lm { 0xFFFFFFFF, 1, 2, 3 };
+# Stored at startup: one element is computed.
+var r8 = L8 { 200, 2, three(), 4, 255 };
+var r8g: u8 = 0x5A;
+var r32 = L32 { 1, 0.1, f32_from(0.5), -0.5, 7 };
+# Declared twice: the later one's bytes.
+var rd = L8 { 9, 9, 9, 9, 9 };
+var rd = L8 { 1, 2, 3, 4, 5 };
+
+fn l_f32(): i64 { var s = L32 { 1, 0.1, 0.5, -0.5, 7 }; if (load32(&s + 1) != 0x3DCCCCCD) { return 0 - 1; } return c32(&s); }
+fn l_f64(): i64 { var s = L64 { 1.5, 2.5, 9 }; return c64(&s); }
+fn l_i16(): i64 { var s = L16 { -1, -2, 3, 4 }; return c16(&s); }
+fn l_u8(): i64 { var s = L8 { 200, 2, three(), 4, 255, }; return c8(&s); }
+fn li(p: *LI): i64 { return p.k * 1000000 + p.s.n * 100000 + p.s.w[0] * 10000 + p.s.w[1] * 1000 + p.s.w[2] * 100 + p.w[0] * 10 + p.w[1]; }
+fn l_nest(): i64 { var s = LI { 1, 2, 3, 4, 5, 6, 7 }; return li(&s); }
+fn l_whole(): i64 { var q = L16 { 2, 3, 4, 5 }; var s = LI { 1, q, 6, 7 }; q.w[0] = 0; return li(&s); }
+fn ln(p: *LN): i64 { if (load32(p + 0) == 0) { return 0 - 1; } return p.l.a * 10000 + x10(p.l.w[1]) * 100 + p.l.z * 10 + p.k; }
+fn l_nest_f32(): i64 { var s = LN { 2, 0.1, 0.5, -0.5, 8, 6 }; if (load32(&s + 1) != 0x3DCCCCCD) { return 0 - 1; } return ln(&s); }
+struct LF { o: L1; k; }
+fn l_carry(): i64 { var s = LF { 1.5, 6 }; return x10(s.o.w[0]) * 10 + s.k; }
+fn l_carry_call(): i64 { var s = LF { f64_from(three()), 6 }; return x10(s.o.w[0]) * 10 + s.k; }
+fn l_bool(): i64 { var s = LB { true, 3 < 2, true, 5 }; var n = s.n; if (s.w[0]) { n += 10; } if (s.w[1]) { n += 100; } if (s.w[2]) { n += 1000; } return n; }
+fn l_zero(): i64 { var s = LZ { 1.5 }; var h = LZH { 2.5, 4 }; return x10(s.f) * 1000 + x10(h.o.f) * 10 + h.k; }
+fn l_one(): i64 { var s = L1 { 0.5 }; return x10(s.w[0]); }
+fn l_run(n): i64 { var s = L8 { n, n + 1, n * 2, fncall1(|x| { return x - 1; }, n), 0 }; return c8(&s); }
+fn l_rec(n): i64 { if (n == 0) { return 0; } var s = L64 { 1.5, f64_from(n), n }; var r = l_rec(n - 1); return r + f64_to(s.w[1]) * 10 + s.n; }
+fn l_arg(s: L16): i64 { return c16(&s); }
+fn idg<T>(v: T): T { return v; }
+fn l_gen(): i64 { var s = L16 { 1, 2, 3, 4 }; var t = idg(s); s.w[0] = 0; return l_arg(t); }
+fn bgb(): i64 { var n = gb.n; if (gb.w[0]) { n += 10; } if (gb.w[1]) { n += 100; } if (gb.w[2]) { n += 1000; } return n; }
+
+assert_eq(l_f32(), 110457, "f32 elements round, after a u8");
+assert_eq(l_f64(), 15259, "f64 elements first, a field after");
+assert_eq(l_i16(), 0 - 1019696, "i16 elements last, signed");
+assert_eq(l_u8(), 200002003004255, "u8 elements, a call among them, a trailing comma");
+assert_eq(l_nest(), 1234567, "an array inside a nested struct, then one after it");
+assert_eq(l_whole(), 1234567, "a whole struct value that holds an array");
+assert_eq(l_nest_f32(), 20586, "a nested struct's f32 elements");
+assert_eq(l_carry(), 156, "a scalar carried to element 0 rounds");
+assert_eq(l_carry_call(), 306, "a computed one too");
+assert_eq(l_bool(), 1015, "bool elements");
+assert_eq(l_zero(), 15254, "an N = 0 array takes no element");
+assert_eq(l_one(), 5, "N = 1");
+assert_eq(l_run(7), 7008014006000, "run-time elements, a closure's result");
+assert_eq(l_rec(3), 66, "each call's literal is its own");
+assert_eq(l_gen(), 1020304, "a literal through a generic and a by-value argument");
+assert_eq(c32(&g32), 110457, "a global of constants: f32");
+assert_eq(load32(&g32 + 1), 0x3DCCCCCD, "its image holds binary32");
+assert_eq(c64(&g64), 15259, "f64");
+assert_eq(c16(&g16), 0 - 1019696, "i16");
+assert_eq(c8(&g8), 200002003004255, "u8, constant expressions");
+assert_eq(li(&gi), 1234567, "nested");
+assert_eq(ln(&gn), 20586, "nested f32");
+assert_eq(bgb(), 1015, "bool");
+assert_eq(x10(gz.f) * 1000 + x10(gzh.o.f) * 10 + gzh.k, 15254, "N = 0");
+assert_eq(gm.m[0] + gm.m[3], 0x100000002, "u32");
+assert_eq(g32g + g16g + g8g + r8g, 0x5A * 4, "the globals declared after them are kept");
+assert_eq(c8(&r8), 200002003004255, "a global with a computed element");
+assert_eq(c32(&r32), 110457, "the same, f32");
+assert_eq(c8(&rd), 1002003004005, "the later of two declarations");
+var tl = L32 { 1, 0.1, 0.5, -0.5, 7 };
+var tn = LI { 1, 2, 3, 4, 5, three() + 3, 7 };
+assert_eq(c32(&tl), 110457, "after the first statement");
+assert_eq(li(&tn), 1234567, "after the first statement, nested");
+var r = assert_summary();

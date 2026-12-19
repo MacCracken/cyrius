@@ -255,7 +255,7 @@
 #       R9n, R9s, R9t, R14n give two errors; MRT its tuple-local arm dropped -> A1-A4, A7 (tuple_values.tcyr's
 #       `return t;` refused)
 #   (the cascades, CS; each mutant built from a scratch copy of src/, this gate run with CYCC= it)
-#   MCS1 `_tup_rv_chain` answering 0 -> CS1, CS1b, CS1c (a report per operand)
+#   MCS1 `_tup_rv_chain` answering 0 -> CS1, CS1b, CS1c (a report per operand); its `_grp_open` test gone -> CS1i
 #   MCS2 `_asg_capture_refused` answering 0 -> CS2 (`u` "used as a value" too, the caret on the `;`), CS2b (the caret)
 #   MCS3a `_tup_asg_chk` not marking its refusal -> CS3 (the typed-pointer warning on `t = 5;`); MCS3b `_ptr_annot` not
 #       marking a refused `*( .. )` -> CS3, CS3b (the warning on `= 0`)
@@ -1256,6 +1256,23 @@ cascade cs1 1 "CS1: \`t == u\` (the filed repro): one error, the left operand" '
 cascade cs1b 1 "CS1b: \`t + u + v\`: one error" 'fn main(): i64 {\n    var t = (1, 2);\n    var u = (3, 4);\n    var v = (5, 6);\n    var k = t + u + v;\n    return k;\n}\nsyscall(60, main());\n' "5:13: $TUV"
 cascade cs1c 2 "CS1c: \`(t == u) && (u == t)\`: one per comparison" 'fn main(): i64 {\n    var t = (1, 2);\n    var u = (3, 4);\n    if ((t == u) && (u == t)) { return 1; }\n    return 0;\n}\nsyscall(60, main());\n' "4:10: $TUV" "4:22: tuple 'u' used as a value"
 cascade cs1d 2 "CS1d: \`g(t, u)\`: two arguments, two errors (unchanged)" 'fn g(a, b): i64 { return a; }\nfn main(): i64 {\n    var t = (1, 2);\n    var u = (3, 4);\n    return g(t, u);\n}\nsyscall(60, main());\n' "5:14: $TUV" "5:17: tuple 'u' used as a value"
+# 6.7.22: a tuple FIELD was one error per operand (CS1e, CS1f), and so was either form in parentheses of its own (CS1g,
+# CS1h); a call's argument and the call's other operand are two mistakes (CS1i), as two statements are (CS1j).
+T2F='struct T2 { a; t: (i64, i64); }\nfn g(x): i64 { return x; }\nfn main(): i64 {\n    var r: T2;\n    var q: T2;\n    var t = (1, 2);\n    var u = (3, 4);\n'
+T2E='    return 0;\n}\nsyscall(60, main());\n'
+TFV="tuple field 't' used as a value"
+cascade cs1e 1 "CS1e: \`r.t == q.t\`, tuple fields" "${T2F}    if (r.t == q.t) { return 1; }\n${T2E}" "8:11: $TFV"
+cascade cs1f 1 "CS1f: \`r.t + t + q.t\`, a field, a name, a field" "${T2F}    return r.t + t + q.t;\n${T2E}" "8:14: $TFV"
+cascade cs1g 1 "CS1g: \`(t) == (u)\`" "${T2F}    if ((t) == (u)) { return 1; }\n${T2E}" "8:10: $TUV"
+cascade cs1h 1 "CS1h: \`((r.t)) == (q.t)\`" "${T2F}    if (((r.t)) == (q.t)) { return 1; }\n${T2E}" "8:13: $TFV"
+cascade cs1i 2 "CS1i: \`g(t) + u\`: an argument and an operand" "${T2F}    return g(t) + u;\n${T2E}" "8:14: $TUV" "8:19: tuple 'u' used as a value"
+cascade cs1j 2 "CS1j: two statements" "${T2F}    var a = r.t;\n    var b = r.t;\n${T2E}" "8:15: $TFV" "9:15: $TFV"
+# 6.7.22: a whole tuple refused as a literal's element was also "missing struct field in initializer" at the `}` (it stood
+# for the elements missing), and a tuple field's copy with no `;` before the next name was refused as a value besides.
+cascade cs10a 1 "CS10a: \`P4 { 1, t }\`, t a tuple: no short literal besides" 'struct P4 { a; b; c; }\nfn main(): i64 {\n    var t = (1, 2);\n    var q = P4 { 1, t };\n    return 0;\n}\nsyscall(60, main());\n' "4:21: $TUV"
+cascade cs10b 1 "CS10b: ... a tuple field" 'struct T2 { a; t: (i64, i64); }\nstruct P4 { a; b; c; }\nfn main(): i64 {\n    var r: T2;\n    r.a = 1;\n    var q = P4 { 1, r.t };\n    return 0;\n}\nsyscall(60, main());\n' "6:23: tuple field 't' used as a value"
+cascade cs10c 2 "CS10c: a literal short for another reason still says so" 'struct P4 { a; b; c; }\nfn f(): i64 {\n    var t = (1, 2);\n    var q = P4 { 1, t };\n    return 0;\n}\nfn main(): i64 {\n    var q = P4 { 1, 2 };\n    return f();\n}\nsyscall(60, main());\n' "4:21: $TUV" "8:23: missing struct field in initializer"
+cascade cs10d 1 "CS10d: \`r.t = q.t q.a;\`: the missing \`;\` alone" 'struct T2 { a; t: (i64, i64); }\nfn main(): i64 {\n    var r: T2;\n    var q: T2;\n    r.t = q.t q.a;\n    return 0;\n}\nsyscall(60, main());\n' "5:15: expected ';', got identifier 'q'"
 cascade cs2 1 "CS2: \`t = u;\` in a closure, both captured tuples (the filed repro): the captured-assignment error at \`t\`" 'include "lib/alloc.cyr"\nfn main(): i64 {\n    alloc_init();\n    var t = (1, 2);\n    var u = (3, 4);\n    var f = || { t = u; return 0; };\n    return 0;\n}\nsyscall(60, main());\n' "6:18: 't' is captured by value; a captured name is not assignable in a closure"
 cascade cs2b 1 "CS2b: the struct form \`s = q;\`: the same error, at \`s\`" 'include "lib/alloc.cyr"\nstruct P2 { a; b; }\nfn main(): i64 {\n    alloc_init();\n    var s = P2 { 1, 2 };\n    var q = P2 { 3, 4 };\n    var f = || { s = q; return 0; };\n    return 0;\n}\nsyscall(60, main());\n' "7:18: 's' is captured by value; a captured name is not assignable in a closure"
 cascade cs3 2 "CS3: \`t = 5;\` then \`var p: *(i64, i64) = 0;\` (the filed repro): the two refusals, no warning" 'fn main(): i64 {\n    var t = (1, 2);\n    t = 5;\n    var p: *(i64, i64) = 0;\n    return 0;\n}\nsyscall(60, main());\n' "3:9: cannot assign a value that is not a tuple to tuple 't'" "4:13: a tuple type cannot be a pointer target"

@@ -4170,7 +4170,23 @@ fn _find_gvar_by_name(S, name_cstr, name_len): i64 {
     return 0 - 1;
 }
 
+# ⛔ 6.7.22 — THE TOKEN MET WHERE A NAME IS DUE IS READ AS ONE. After "expected identifier, got number 170000000" a
+# declaration's head reads its value as a name — an offset into the name pool — so a number past the pool's end was a
+# read outside the heap: the compiler died of SIGSEGV at a struct, a field, a field's type, a fn, a `var` and a literal's
+# `f:`. Such a value is now the offset of an empty name; a small number was one already. CHANGELOG [6.7.22]
+fn _err_unname(S): i64 {
+    var ti = GTI(S);
+    if (TOKTYP(S, ti) == 2) { return 0; }
+    var v = TOKVAL(S, ti);
+    if (v >= 0) { if (v < GNPOS(S)) { return 0; } }
+    var z = 0;
+    while (load8(S + 0xEC00000 + z) != 0) { z = z + 1; }
+    store64(S + 0xAC00000 + ti * 8, z);
+    return 0;
+}
 fn ERR_EXPECT(S, expected_type): i64 {
+    var gv = PEEKV(S);   # the number the message names
+    if (expected_type == 2) { _err_unname(S); }
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)
     if (expected_type == 10) { if (_ngt_callee_lt(S) == 1) { return 0; } }
     if (_err_once(S, expected_type * 8 + 2) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat
@@ -4208,7 +4224,7 @@ fn ERR_EXPECT(S, expected_type): i64 {
     }
     if (got == 1) {
         _ew(" ", 1);
-        PRNUM(PEEKV(S));
+        PRNUM(gv);
     }
     _ew("\n", 1);
     # v5.11.28: when fn-arg parsing surfaces "expected ')' / ',', got string"

@@ -70,6 +70,8 @@
 # the 6.7.19 compiler emits them twice (the duplicate-fn warning, last definition wins: axes 1 and 8).
 # 6.7.21's a8: every struct and enum derive also emits `<T>_to_json_a` (arity 3); the tool lists it (axis 5's table).
 # The tool without it: axis 2 RED (16 public `_to_json_a` omitted) and the private count 6 -> 22 (measured 2026-12-14).
+# 6.7.22: an inline array field's accessors take an index (dv_arr: `w/2`, `set_w/3`; the fields after it still listed).
+# The tool before it stopped its walk at the `[`: axes 2, 3 and 5 RED.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -115,6 +117,9 @@ enum dv_en { EA = 0; EB = 1; }
 #derive(accessors)
 #derive(Serialize)
 struct dv_dup { x; y; x: i32; }
+
+#derive(accessors)
+struct dv_arr { j; w: i16[3]; k: u8; v : u8 [ 0x2 ]; l; }
 
 #derive(Deserialize)
 enum dv_en2: stack { FA, FB, FC }
@@ -209,7 +214,7 @@ crc=0
 ( cd "$P" && CYRIUS_DCE_VERBOSE=1 "$CC" < prog.cyr > "$T/prog" 2> "$T/dce.txt" ) || crc=$?
 check "the fixture project compiles (rc 0)" 0 "$crc"
 sed -n 's/^  dead: \(dv_[A-Za-z0-9_]*\)$/\1/p' "$T/dce.txt" | sort > "$T/E.txt"
-check "  (floor: the compiler emitted >= 78 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 78 ] && echo yes || echo no)"
+check "  (floor: the compiler emitted >= 88 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 88 ] && echo yes || echo no)"
 
 echo "axis 1 — every listed fn is one the compiler emitted"
 check "listed but not emitted" "" "$(comm -23 "$T/A.txt" "$T/E.txt" | paste -sd' ' -)"
@@ -258,6 +263,16 @@ dv_plain::dv_ad_set_g/2
 dv_plain::dv_ad_set_h/2
 dv_plain::dv_ad_to_json/2
 dv_plain::dv_ad_to_json_a/3
+dv_plain::dv_arr_j/1
+dv_plain::dv_arr_k/1
+dv_plain::dv_arr_l/1
+dv_plain::dv_arr_set_j/2
+dv_plain::dv_arr_set_k/2
+dv_plain::dv_arr_set_l/2
+dv_plain::dv_arr_set_v/3
+dv_plain::dv_arr_set_w/3
+dv_plain::dv_arr_v/2
+dv_plain::dv_arr_w/2
 dv_plain::dv_da_d/1
 dv_plain::dv_da_e/1
 dv_plain::dv_da_from_json/1

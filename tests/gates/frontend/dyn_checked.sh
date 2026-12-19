@@ -593,6 +593,10 @@ refused v04d "a dyn Show result $RV" "V4d: an un-annotated \`var x = (pass(o));\
 refused v04e "a dyn Show result $RV" "V4e: a method result, \`p.mk(o) + 1\`" "${HP}struct Q { a; b; }\nimpl Q { fn mk(self, o: dyn Show): dyn Show { return o; } }\n${FO}var q = Q { 1, 2 }; return q.mk(o) + 1;${FE}"
 refused v04f "a dyn Show result $RV" "V4f: \`1 + p.mk(o)\`" "${HP}struct Q { a; b; }\nimpl Q { fn mk(self, o: dyn Show): dyn Show { return o; } }\n${FO}var q = Q { 1, 2 }; return 1 + q.mk(o);${FE}"
 refused v04g "a dyn Show result $RV" "V4g: \`return pass(o);\` from an i64 fn" "${HP}fn f(o: dyn Show, k): i64 { if (k > 0) { return 1; } return (pass(o)); }\nsyscall(60, 0);\n"
+# 6.7.22: one error per expression, the left operand's, as a tuple's (`_rv_said`): each was an error per operand.
+refused v04g2 "dyn Show 'o' $RV" "V1n: \`o == o\`, both operands a dyn" "${HP}${FO}if (o == o) { return 1; } return 0;${FE}"
+refused v04g3 "dyn Show 'o' (a field) $RV" "V3d: \`w.o == w.o\`" "${HP}${FO}var w: W = W { o }; if (w.o == w.o) { return 1; } return 0;${FE}"
+refused v04g4 "a dyn Show result $RV" "V4g2: \`(pass(o)) == pass(o)\`" "${HP}${FO}if ((pass(o)) == pass(o)) { return 1; } return 0;${FE}"
 # (review, 2026-10-10) V4 lets a whole dyn result through for a DESTINATION — which must then be that
 # dyn. Every row below compiled and handed the program the dyn's DATA word: an assignment arms for any
 # target, a declaration whose annotation is no struct took the call's struct (or its first word), a

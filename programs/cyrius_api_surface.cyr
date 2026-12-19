@@ -381,6 +381,28 @@ fn _asf_fld_seen(b, p, q, end, is_enum): i64 {
     return 0;
 }
 
+# 1 when the field whose name ends at `p` is an array, `: T[N]` (6.7.22): its accessors take an index (PP_DACC_ARR).
+fn _asf_fld_arr(b, p, end): i64 {
+    p = _asf_triv(b, p, end);
+    if (p >= end) { return 0; }
+    if (load8(b + p) != 58) { return 0; }
+    p = _asf_triv(b, _asf_type(b, p + 1, end), end);
+    if (p >= end) { return 0; }
+    if (load8(b + p) == 91) { return 1; }
+    return 0;
+}
+
+# Past the `[N]` at p (PP_DARR): N is one written number, any other shape stops the walk (the compiler refuses it).
+fn _asf_arr(b, p, end): i64 {
+    p = _asf_triv(b, p + 1, end);
+    if (p >= end) { _asf_stop = 1; return end; }
+    if (load8(b + p) < 48 || load8(b + p) > 57) { _asf_stop = 1; return end; }
+    p = _asf_triv(b, _asf_ident(b, p, end), end);
+    if (p >= end) { _asf_stop = 1; return end; }
+    if (load8(b + p) != 93) { _asf_stop = 1; return end; }
+    return p + 1;
+}
+
 # A field type after `:` — ident, optionally `<` ident `>` (PP_DTYPE).
 fn _asf_type(b, p, end): i64 {
     p = _asf_triv(b, p, end);
@@ -422,7 +444,11 @@ fn _asf_value(b, p, end): i64 {
 # `;` or `,` (PP_DFIELD_TAIL). An enum payload `(` is refused by the compiler: stop.
 fn _asf_tail(b, p, end, is_enum): i64 {
     p = _asf_triv(b, p, end);
-    if (p < end) { if (load8(b + p) == 58) { p = _asf_triv(b, _asf_type(b, p + 1, end), end); } }
+    if (p < end) { if (load8(b + p) == 58) {
+            p = _asf_triv(b, _asf_type(b, p + 1, end), end);
+            # 6.7.22: `w: T[N]`
+            if (p < end) { if (load8(b + p) == 91) { p = _asf_triv(b, _asf_arr(b, p, end), end); } }
+        } }
     if (is_enum == 1 && p < end) {
         if (load8(b + p) == 40) { _asf_stop = 1; return end; }
         if (load8(b + p) == 61) { p = _asf_triv(b, _asf_value(b, p + 1, end), end); }
@@ -553,8 +579,9 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
             var fe = _asf_ident(b, q, close);
             # 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (PP_DFIELD_SHADOW)
             if (_asf_fld_seen(b, p + 1, q, close, is_enum) == 0) {
-                _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1);
-                _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2);
+                var ax = _asf_fld_arr(b, fe, close);   # 6.7.22: + an index
+                _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1 + ax);
+                _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2 + ax);
             }
             q = _asf_triv(b, _asf_tail(b, fe, close, is_enum), close);
         }

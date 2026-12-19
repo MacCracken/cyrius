@@ -11,7 +11,7 @@
 #   F   refused once, by name, no binary: the filed repro verbatim (a narrow field `load8(&o.g)` of a local), a
 #       local's 8 B field, a global's (a top-level initialiser in the declaration zone and after the first
 #       statement), a `*E` parameter's, a nested field, a top-level argument, a tuple element `&t.0`, a method
-#       `&o.m()`, a field then an index `&o.a[1]` (the field's refusal only)
+#       `&o.m()`, a field then an index `&o.a[1]` (the field's refusal only), 6.7.22 an array field and its element
 #   K   kept: `&E.V` keeps its own refusal; `&o`, `&o + 8` and `p.g` through a `*E` (the spellings the message
 #       names) compile and read the field; a later error in the file is still reported (the parse in step)
 #
@@ -84,6 +84,9 @@ refused f07 "$AF" "F7: set(&GO.g), a top-level argument" "${G}fn set(p): i64 { r
 refused f08 "$AF" "F8: load64(&t.0), a tuple element" "fn f(): i64 { var t = (1, 2); return load64(&t.0); }\nsyscall(60, f());\n"
 refused f09 "$AF" "F9: load64(&o.m()), a method's result" "${G}impl E { fn m(self): i64 { return 1; } }\nfn f(): i64 { var o = E { 1, 2 }; return load64(&o.m()) + 1; }\nsyscall(60, f());\n"
 refused f10 "$AF" "F10: load64(&o.g[1]), a field then an index: the field's refusal only" "${G}fn f(): i64 { var o = E { 1, 2 }; return load64(&o.g[1]); }\nsyscall(60, f());\n"
+# 6.7.22: an inline array field is no exception (agent default a9: D3 (b) stands, offsetof covers it).
+refused f11 "${AF}write \`&o + offsetof(AE, w)\`" "F11: var q: *f64 = &o.w, an array field" "struct AE { a; w: f64[4]; }\nfn f(): i64 { var o: AE; var q: *f64 = &o.w; return 0; }\nsyscall(60, f());\n"
+refused f12 "${AF}write \`&o + offsetof(AE, w) + i * sizeof(f64)\`" "F12: &o.w[1], its element" "struct AE { a; w: f64[4]; }\nfn f(): i64 { var o: AE; return load64(&o.w[1]); }\nsyscall(60, f());\n"
 
 echo "K. what stays"
 refused k01 "cannot take the address of enum constant 'RED'" "K1: &Color.RED keeps its own refusal" "enum Color { RED, GREEN }\nfn f(): i64 { var p = &Color.RED; return 0; }\nsyscall(60, f());\n"
@@ -126,4 +129,4 @@ elif ! grep -qF "$EI" "$T/n9.err" || ! grep -q "undefined variable 'undefined_na
 else ok "N9: the parse stays in step — a later error is still reported, nothing between"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: address_of_field_refused — $fails row(s) red"; exit 1; fi
-echo "PASS: address_of_field_refused — \`&x.f\` is refused by name once (a local, a global in both zones, a *E parameter, a nested field, a narrow field, a top-level argument, a tuple element, a method, a field then an index: F1-F10); &E.V, &o, &o + 8 and p.g through a *E stay, and the parse stays in step (K1-K4); \`&\` of a non-name is \"expected identifier\" once (N1 N2 the filed repros on the x86_64 / aarch64 / cx / PE compilers, N3-N8), the parse in step (N9)"
+echo "PASS: address_of_field_refused — \`&x.f\` is refused by name once (a local, a global in both zones, a *E parameter, a nested field, a narrow field, a top-level argument, a tuple element, a method, a field then an index, an array field and its element: F1-F12); &E.V, &o, &o + 8 and p.g through a *E stay, and the parse stays in step (K1-K4); \`&\` of a non-name is \"expected identifier\" once (N1 N2 the filed repros on the x86_64 / aarch64 / cx / PE compilers, N3-N8), the parse in step (N9)"

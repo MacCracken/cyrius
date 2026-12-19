@@ -466,9 +466,9 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
     STI(S, GTI(S) + 1);  # consume ]
     # ⛔ 6.6.16 (C1): `= { .. }` after the first top-level statement means what it means before it
-    # (it was `expected ';'`); refused by name inside a top-level block. A local's stays unsupported.
+    # (it was `expected ';'`); refused by name inside a top-level block, and (6.7.22) in a fn.
     var _pa_init = 0;
-    if (PEEKT(S) == 4) { if (GINFN(S) != 1) { _pa_init = _gai_stmt(S, ann_ti, asz); } }
+    if (PEEKT(S) == 4) { if (GINFN(S) != 1) { _pa_init = _gai_stmt(S, ann_ti, asz); } else { _gai_local(S); } }
     _expect_step(S, 5);  # consume ;
     # Arrays inside functions are globals. To avoid name collisions between
     # functions (e.g. two functions both with `var buf[N]`), always register

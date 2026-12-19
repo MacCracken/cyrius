@@ -234,13 +234,43 @@ fn _w128_rchk(S, ti0): i64 {
 }
 # One report per binary expression: a whole tuple right after a binary operator whose left operand
 # was a whole tuple refused here (it ended at that operator) is the same mistake — `t == u`,
-# `t + u + v` report `t` alone. `_tup_rv_e` is the token after the last one. 1 = say nothing.
-# CHANGELOG [6.7.11]
+# `t + u + v` report `t` alone. `_tup_rv_b` / `_tup_rv_e` are the last one's first token and the token after it.
+# 1 = say nothing. CHANGELOG [6.7.11]
+# 6.7.22: a whole array, tuple or dyn FIELD and a dyn name or result too (`s.w == u.w` was an error per operand), and
+# through the parentheses around either operand (`(t) == (u)`). CHANGELOG [6.7.22]
+var _tup_rv_b = 0 - 1;
 var _tup_rv_e = 0 - 1;
 fn _tup_rv_chain(S, ti0): i64 {
     if (ti0 < 1) { return 0; }
-    if (_tup_rv_e != ti0 - 1) { return 0; }
-    return _cex_binop(TOKTYP(S, ti0 - 1));
+    var p = ti0 - 1;
+    while (p > 0 && TOKTYP(S, p) == 10) { p = p - 1; }
+    var b = _tup_rv_b;
+    var e = _tup_rv_e;
+    while (b > 0 && e < p && TOKTYP(S, e) == 11) {
+        b = b - 1;
+        if (_grp_open(S, b) == 0) { return 0; }
+        e = e + 1;
+    }
+    if (e != p) { return 0; }
+    return _cex_binop(TOKTYP(S, p));
+}
+# 1 = token `o` is a `(` that groups, none of a call's (a name, a builtin, a subscript, a `)` or a `>` before it).
+fn _grp_open(S, o): i64 {
+    if (TOKTYP(S, o) != 10) { return 0; }
+    if (o == 0) { return 1; }
+    if (_tok_ends_operand(S, o - 1) == 1) { return 0; }
+    var t = TOKTYP(S, o - 1);
+    if (t == 20 || t == 39 || t == 152 || t == 136 || t == 137) { return 0; }
+    if (TOKNAME_BUILTIN(t) != 0) { return 0; }
+    return 1;
+}
+# The whole tuple, array or dyn from token `ti0` to the cursor is refused as a value, and is the last one from here on.
+# 1 = an operand before it in the expression said so.
+fn _rv_said(S, ti0): i64 {
+    var c = _tup_rv_chain(S, ti0);
+    _tup_rv_b = ti0;
+    _tup_rv_e = GTI(S);
+    return c;
 }
 # ⛔ 6.7.7 (B4) — A TUPLE IS NOT A NUMBER (R11). A factor that is exactly one name (`GTI == ti0 + 1`)
 # whose load stamped a tuple's sid — every inline-aggregate load stamps it: a local, an
@@ -256,10 +286,10 @@ fn _tup_rchk(S, ti0): i64 {
     if (GTI(S) != ti0 + 1) { return 0; }
     if (TOKTYP(S, ti0) != 2) { return 0; }
     if (_tup_is(S, GESTYPE(S)) == 0) { return 0; }
-    if (_tup_rv_chain(S, ti0) == 0) {
+    if (_rv_said(S, ti0) == 0) {
+        _fwv_ti = ti0;
         _tup_err(S, ti0, "tuple ", TOKVAL(S, ti0), " used as a value - take an element (`t.0`) or copy it whole into a tuple");
     }
-    _tup_rv_e = GTI(S);
     SESTYPE(S, 0);
     return 0;
 }
@@ -288,7 +318,9 @@ fn _dyn_rchk(S, ti0): i64 {
     var t0 = TOKTYP(S, ti0);
     var sid = GESTYPE(S);
     if (e == ti0 + 1) { if (t0 == 2) { if (_dyn_is(S, sid) == 1) {
-                _dyn_err(S, ti0, "", sid, TOKVAL(S, ti0), " used as a value - call one of its methods, or copy it whole into a dyn");
+                if (_rv_said(S, ti0) == 0) {
+                    _dyn_err(S, ti0, "", sid, TOKVAL(S, ti0), " used as a value - call one of its methods, or copy it whole into a dyn");
+                }
                 SESTYPE(S, 0);
                 return 1;
             } } }
@@ -309,7 +341,9 @@ fn _dyn_rchk(S, ti0): i64 {
         _dyn_xs = _lsc_sid;
         return 0;
     }
-    _dyn_err(S, ti0, "a ", _lsc_sid, 0 - 1, " result used as a value - call one of its methods, or copy it whole into a dyn");
+    if (_rv_said(S, ti0) == 0) {
+        _dyn_err(S, ti0, "a ", _lsc_sid, 0 - 1, " result used as a value - call one of its methods, or copy it whole into a dyn");
+    }
     SESTYPE(S, 0);
     _lsc_cp = 0 - 1;   # nor is it the left operand of an operator (`_op_lst`)
     return 1;

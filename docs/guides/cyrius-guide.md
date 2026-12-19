@@ -531,6 +531,7 @@ DECLARED one (6.7.8): `h.p[i]` for a field `p: *T` (of a local, a global, a `*H`
 callee declared `: *T` — through a fn pointer too when the callee is written `&f` (6.7.15, the user's
 decision D31, 2026-10-18: `fncall0(&bp)[1]`, `callptr(&bp)[1]`). The base is evaluated first — the field read, the call made once — and
 then the index; `f()[i] = v`, `h.p[i] += 1` and both in a `for` step store through the pointer.
+A field declared as an array takes one as well, `s.w[i]` (6.7.22, [Array fields](#array-fields-name-tn-6722)).
 A pointer laundered through an untyped name (`var q = p;`) is a plain word and takes no
 subscript. Through a narrow `*T` (`*u8`..`*u32`, `*i8`..`*i32`, `*f32`) `*p` is `p[0]` (6.7.8,
 [Pointers](#pointers)).
@@ -549,13 +550,14 @@ Refused, by name (`cannot subscript 'a': ...`):
 - an **untyped name or a scalar** — it is not a typed array, a `*T` or a slice local;
 - a `u128` element, which does not fit one register (use `load64`/`store64`
   on its two halves) — and `*pu` through a `*u128` is refused alike (6.7.15, *Pointers*);
-- a **field that is no `*T`** (`cannot subscript field 'n': it is not a *T field`) and a **call
+- a **field that is no `*T` and no array** (`cannot subscript field 'n': it is not a *T field or a T[N] field`)
+  and a **call
   whose callee is not declared `: *T`** (`cannot subscript the result of 'f': ...`) — a builtin
   (`load64(..)`), and `callptr` / `fncallN` whose callee is not written `&f` (`fncall0(fp)[1]`)
   included; a parenthesised expression or a literal
   (`(p + 1)[i]`): name the pointer first, `var q: *T = p + 1; q[i]`;
-- `a[i][j]` — a subscript's result is an element, not an array — and `&a[i]`: write
-  `&a + i * sizeof(T)` (or `p + i`).
+- `a[i][j]` and `a[i].x` — a subscript's result is an element, not an array or a struct — and `&a[i]`:
+  write `&a + i * sizeof(T)` (or `p + i`).
 
 ⚠ Before 6.7.8 a pointer (`var p: *i64`) and an `f64` / `f32` / `bool` element array were
 refused here; `p[i]` was spelled `load16(p + i * 2)` and an `f32[N]` element
@@ -1680,7 +1682,9 @@ tuple literal's missing comma is the same one error, named for the tuple: `var t
 `expected ',' between tuple literal elements` (6.7.16; 6.7.15 said "struct literal"). A positional
 literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) is
 `missing struct field in initializer` at its `}`, as the named form short of one is (6.7.16; through
-6.7.15 `unexpected '}'`).
+6.7.15 `unexpected '}'`). A field of no size (an empty struct `e: E`, `e: E[3]`, `e: i64[0]`) has no leaf,
+so it takes no element, first, last or between two others: `struct S { k; e: E; }` is `S { 5 }`. Only a
+value of its own struct is its element (`S { 5, e0 }`) (6.7.22).
 
 **A struct literal is an initializer.** It is the whole initializer of a declaration (`var p = P { .. };`,
 `var p: P = P { .. };`), and nothing else: as an assignment's right side (`G = P { 5 };`, a local, at top
@@ -1828,6 +1832,7 @@ A field is untyped (`x;`, 8 bytes, i64) or annotated `x: T`, where `T` is one of
 | `Vec` / `Vec<T>` | 8 | A handle. A bare `Vec` is the file's own `struct Vec` / `union Vec` when one is declared above the field; declared below it, the field is refused by name (6.7.13, below). |
 | `*T` (any type name `T`) | 8 | A pointer: `p.f + n` steps `sizeof(T)` (see [Pointers](#pointers)). Since 6.6.17. |
 | a tuple `(T1, T2, ..)` | 8 × elements | Stored **inline**, an anonymous struct of 8-byte slots: `h.p.0`, `h.p = (1, 2);`. Since 6.7.7 — see [Tuples](#tuples). |
+| an array `T[N]` | N × `sizeof(T)` | Stored **inline**: `w: f32[12];`, its elements `s.w[i]`. Since 6.7.22 — see [Array fields](#array-fields-name-tn-6722). |
 | `dyn Tr` | 16 | Two opaque words, stored inline; formed or copied whole (`h.o = &p;`) and called through (`h.o.m()`). A struct local holding one is declared with its value. Not in a generic struct, a union or a `#derive`d struct. Since 6.7.8 — see [Trait objects](#trait-objects-dyn-678). |
 | a type parameter of the struct being declared (`struct Box<T> { v: T; }`) | per instance | |
 
@@ -1898,6 +1903,88 @@ would turn those into float compares with different NaN and ±0 answers. When yo
 arithmetic on a getter's result, hold it in an `f64` variable (`var x: f64 = P_x(&p);`) or use
 the field directly. Since 6.6.11 a plain copy of the field is typed as well: `var t = p.y;`
 makes `t` an `f64`, where it used to be an untyped `i64` holding the bits.
+
+### Array fields: `name: T[N]` (6.7.22)
+
+A struct or union field can be a fixed array, stored inside the struct and subscripted like a local one (the user's
+decision D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md):
+
+```cyrius
+struct Ledger { active: bool; offset: f32[12]; mult: f32[12]; }    # 8 + 48 + 48 = 104 bytes
+
+fn scale(p: *Ledger, k: f32): i64 {
+    for (var i = 0; i < 12; i += 1) { p.mult[i] *= k; }            # through a pointer
+    return 0;
+}
+fn main(): i64 {
+    var l: Ledger;
+    l.active = true;
+    for (var i = 0; i < 12; i += 1) { l.offset[i] = 0.5; l.mult[i] = 2.0; }
+    scale(&l, f32_from(1.5));
+    var m: Ledger = l;             # the elements are copied with the struct
+    l.mult[0] = 9.0;               # m.mult[0] is still 3.0
+    l.offset = m.mult;             # a whole array field from a field of the same T[N]
+    return f64_to(f32_to(l.offset[0]));                            # 3
+}
+```
+
+- **The element `T`** is an integer (`i8`..`i64`, `u8`..`u64`), `f64`, `f32`, `bool`, or a struct or union declared
+  above (`pts: Pt[4]`, a generic instance `Box<i32>[4]`: [below](#array-fields-of-structs-s-sn-6722)). Any other is
+  refused by name (`array field 'w' takes an integer, f64, f32, bool or struct element, not 'Str'`): a pointer, `Str`,
+  `cstring`, an enum, a vector, `u128`, a tuple, a `dyn`, `Vec`. An array field in a generic struct is refused too.
+- **`N`** is an integer const expression, as the size of `var a: T[N]` is (a literal, a `const`, an enum constant,
+  `sizeof`, arithmetic). `N * sizeof(T)` stays under 2 GiB, and so does the whole struct. `N` may be 0: the field takes
+  no byte. One dimension only: `m: f32[4][4]` is refused, declare `m: f32[16]`.
+- **Storage** is N × `sizeof(T)` bytes, packed like every field: an `f32[4]` after a `u8` starts at offset 1, and the
+  next field follows the last element. `sizeof(S)`, `offsetof(S, f)`, a `*S`'s step and the by-value class all count
+  it. In a union it is one member (`union U { b: u8[8]; f: f64; }`).
+- **`s.w[i]`** is read, assigned and compound-assigned as a local `T[N]`'s element is ([Subscripts](#subscripts-ai-6612-pi-678)):
+  through a struct variable, a `*S`, `self`, a chain (`a.b.w[i]`, `n.next.w[i]`), a closure's capture and a call's
+  result (`mk().w[i]` is read; assigning into that temporary is refused, `gp().w[i] = v` through a `: *S` call stores).
+  An f64 stored into an `f32` element rounds; its arithmetic takes an f32 operand, as any f32's does
+  (`l.mult[i] *= f32_from(0.5)`: a bare `0.5` there is an f64, and is warned).
+  Under the [bounds-checked mode](#the-bounds-checked-mode-678) it is checked against the exact N, through a pointer
+  as well.
+- **The whole field** `s.w` is not a value (`array field 'w' used as a value - ...`). One thing is done with it: it is
+  assigned from another field of the identical `T[N]`, which copies every byte. No function takes or returns a `T[N]`;
+  pass `&s + offsetof(S, w)` and N. Nor is its address taken: `&s.w` is refused as every `&x.f` is, with the spelling
+  to use (`var q: *f32 = &s + offsetof(Ledger, mult);`).
+- **A positional literal** lists the elements where the field stands, as a nested struct's fields are listed:
+  `struct Ring { head; slot: i64[3]; }`, `Ring { 0, 7, 8, 9 }`. One value short is `missing struct field in
+  initializer`. The named form (`Ring { head: 0, ... }`) takes no array field, as it takes no nested struct. A global's
+  literal of constants is in the program image.
+- **A `#derive`** takes an array field whose `N` is a written number: [its accessors](#derive-accessors) take an index,
+  and [its JSON codecs](#derive-serialize-on-a-struct) write and read a JSON array of exactly N elements.
+
+### Array fields of structs: `s: S[N]` (6.7.22)
+
+An array field's element may be a struct or a union. Its N records are stored in the struct at stride `sizeof(S)`,
+copied with it, counted by `sizeof`, and copied whole between two fields of the same `S[N]`, by the rules above:
+
+```cyrius
+struct Pt { x: i32; y: i32; }
+struct Path { n; pts: Pt[3]; closed: bool; }       # 8 + 3 * 8 + 8 = 40 bytes
+
+fn main(): i64 {
+    var p = Path { 3, 1, 2, 3, 4, 5, 6, false };   # every element's fields, in order
+    var a: Pt = Pt { 7, 8 };
+    var q = Path { 3, a, a, 5, 6, true };          # or a whole Pt for an element
+    var e: *Pt = &p + offsetof(Path, pts);         # element 0; e + i is element i
+    e = e + 2;
+    e.x = 50;                                      # p.pts[2].x
+    q.pts = p.pts;
+    return load32(&q + offsetof(Path, pts) + 2 * sizeof(Pt));      # 50
+}
+```
+
+- **`s.pts[i]` is refused by name**, as `a[i]` on a local `Pt[N]` is: a subscript loads an integer, `f64`, `f32` or
+  `bool`. So is `s.pts[i].x`. An element is reached through a `*Pt`, as above, and its index is not checked there: the
+  [bounds-checked mode](#the-bounds-checked-mode-678) checks a subscript.
+- **In a positional literal** an element takes what a nested struct field takes: its fields' values in order, or one
+  whole value of its type (a variable, a field, a call).
+- **`#derive(Serialize)` / `#derive(Deserialize)`** write and read it as a JSON array of exactly N objects, through the
+  codecs of `Pt`, which is `#derive`d above ([Derive Serialize](#derive-serialize-on-a-struct)).
+  **`#derive(accessors)`** refuses it by name: an accessor reads `s.pts[i]`, which has no value.
 
 ### Field offsets: `offsetof(T, f)` (6.7.21)
 
@@ -3683,6 +3770,7 @@ be defined in every object). Every hosted target carries it: x86-64 and aarch64 
 | Subscript | Checked against |
 |---|---|
 | `a[i]` on `var a: T[N]` — local, global, static-storage local, capture, a generic `T[N]` instance | the declared `N`: `0 <= i < N` (a `u8[5]` is 5 elements, not its 8-byte slot) |
+| `s.w[i]` on a field `w: T[N]` (6.7.22) — of a struct value, through a `*S`, a chain, a capture | the declared `N`, as above |
 | `s[i]` on a slice — read, `=`, `OP=`, the `for` step | its length: `0 <= i < s.len` |
 | `p[i]` on a `*T` — a name, `h.p[i]`, `f()[i]`, `o.m()[i]` | a NEGATIVE index only — a pointer has no extent; `slice<T>` is the checked spelling |
 
@@ -4854,6 +4942,18 @@ that second definition built with only warnings: a larger one's setters wrote pa
 same field names at the same offsets still build — an identical copy (one struct vendored by two
 libraries), or one whose field TYPES differ at the same width (`f64` in one, `i64` in the other).
 
+**An array field's accessors take an index (6.7.22).** `w: i16[4]` in `struct P` gives `P_w(p, i)` and
+`P_set_w(p, i, v)`, which read and write element `i` at the element's width by the rules above: an `i16` element
+sign-extended, an `f32` one its untyped bits, a `bool` one typed. An array of structs has no accessor, and the derive
+refuses it by name. The index is not checked, under the
+[bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
+checked spelling.
+
+Every `#derive` takes an array whose `N` is a **written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
+field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
+number as an array's size; 'w' states a name or an expression (in the declaration of P)`). The struct itself may use
+either; only the derive needs the number.
+
 A preprocessor directive (`#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`,
 `#endplat`, `#define`) **inside** a `#derive`d declaration, or between the `#derive(...)` line
 and the declaration, is a compile error naming the directive (v6.6.8). The derived code is
@@ -4943,8 +5043,8 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended), `u8`
 / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
-or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object). A field typed with a
-`#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
+or a `#derive`d struct (a JSON array), a fixed array `T[N]` (a JSON array of exactly N elements, 6.7.22:
+below), or a nested `#derive`d struct (an object). A field typed with a `#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
 of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
 the field's address was passed, and every value was written `null`), and both decoders read it back by
 name (6.7.21's a29): a JSON string naming a variant gives that variant's value, compared as the enum's
@@ -5053,6 +5153,16 @@ in an integer field, `"1.5"` in an `f64` and `"true"` in a `bool` read 0, 0.0 an
 and an integer field takes a number's integer prefix (`1.5` and `1e3` read 1). Through 6.7.18 the pairs form
 read a quoted value as the bare one, and read an integer by skipping every byte that is not a digit (`1.5`
 gave 15, `1e3` 13, `{"a":1}` 1).
+
+**An array field `w: T[N]` is a JSON array of exactly N elements** (6.7.22), in order, as serde writes a `[T; N]`:
+`struct Ledger { id; w: f32[3]; }` is `{"id":7,"w":[1.5,0.0,-2.0]}`. An element is written and read as a field of
+its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
+`#derive(Deserialize)` above registered (each element an object, as a nested struct's is; one that is no object is left 0
+whole); a `u64` element has no codec, as a `u64` field has none, and is refused by name, as any other type is. Both decoders refuse the document (they return 0) when the array holds fewer or more
+than N elements, or when an element or a comma is missing (`[1,,3]`, `[1,2,]`): a fixed array has no other length to
+take. An element of another shape reads 0 by the scalar rule below and still counts (`["x",2]` into an `i64[2]` gives
+0 and 2). A missing key, or a value that is no array (`null`, a number, an object), leaves every element 0, as it
+leaves any other field. `N` is a written number ([Derive Accessors](#derive-accessors)).
 
 A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
 allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or

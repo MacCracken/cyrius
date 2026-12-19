@@ -801,6 +801,8 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
             PP_DTUP(S, base, PP_DTRIV(base, p + 1, end), end, fc);   # 6.7.7 (B4): a tuple field type
             p = PP_DTYPE(base, p + 1, end, S + 0x1FE000 + fc * 32);
             p = PP_DTRIV(base, p, end);
+            # 6.7.22: an array's `[N]`
+            if (p < end) { if (load8(base + p) == 91) { p = PP_DTRIV(base, PP_DARR(S, base, p, end, fc), end); } }
         }
     }
     # `= value` is enum-member syntax only; in a struct it stops the walk.
@@ -848,7 +850,11 @@ fn PP_DDYN(S, base, q, end, fc): i64 {
 }
 # "error: #derive reads named field types; '<field>'<what><struct>)" and exit 1.
 fn PP_DREFUSE(S, fc, what, wn): i64 {
-    _ew("error: #derive reads named field types; '", 41);
+    return PP_DREFUSE_AS(S, "error: #derive reads named field types; '", 41, fc, what, wn);
+}
+# "<head><field><what><struct>)" and exit 1, field `fc`'s name and the declaration's.
+fn PP_DREFUSE_AS(S, head, hn, fc, what, wn): i64 {
+    _ew(head, hn);
     var f = S + 0x1FC000 + fc * 32;
     var n = 0;
     while (load8(f + n) != 0) { n = n + 1; }
@@ -860,6 +866,74 @@ fn PP_DREFUSE(S, fc, what, wn): i64 {
     _ew(")\n", 2);
     _die(1);
     return 0;
+}
+
+# ⛔ 6.7.22 — AN INLINE ARRAY FIELD `w: T[N]` (the user's D1, 2026-12-18). Field `fi`'s N is `_pp_darr`'s entry, -1
+# for every other field; its type cell holds T alone, so a reader of the cell that takes the field for one T must ask
+# PP_DFIELD_ARR first (the parser's IS_ARR_FIELD rule). `[` stopped the walk, and every field after it silently lost its
+# derived code. N is a WRITTEN NUMBER (agent default a9): this runs before any const has a value, so a name or an
+# expression is refused by name; any other shape (`[]`, an unclosed `[`, `[2][3]`, a float, an array of pointers) stops
+# the walk and is the parser's error, at its file and line. CHANGELOG [6.7.22]
+var _pp_darr[2048];   # one i64 per field: 256 * 8 bytes under cybs, whose top-level array is N bytes (cycc's is N * 8)
+fn PP_DFIELD_ARR(fi): i64 {
+    if (fi >= 256) { return 0 - 1; }
+    return load64(&_pp_darr + fi * 8);
+}
+# The `[N]` at `p`, after field `fc`'s type: the byte past its `]`.
+fn PP_DARR(S, base, p, end, fc): i64 {
+    if (load8(S + 0x1FE000 + fc * 32) == 0) { _pp_dstop = 1; return end; }   # `*T[4]`
+    p = PP_DTRIV(base, p + 1, end);
+    if (p >= end) { _pp_dstop = 1; return end; }
+    var c = load8(base + p);
+    if (CCLASS(c) != 2) {
+        if (CCLASS(c) >= 3) { return PP_DARR_EXPR(S, fc); }
+        if (c == 40 || c == 45 || c == 126 || c == 33 || c == 39) { return PP_DARR_EXPR(S, fc); }
+        _pp_dstop = 1;
+        return end;
+    }
+    p = PP_DARR_NUM(base, p, end);
+    var n = _pp_dnum;
+    p = PP_DTRIV(base, p, end);
+    if (p >= end) { _pp_dstop = 1; return end; }
+    c = load8(base + p);
+    if (PP_DVOPC(c) == 1) { return PP_DARR_EXPR(S, fc); }
+    if (c != 93) { _pp_dstop = 1; return end; }
+    store64(&_pp_darr + fc * 8, n);
+    p = PP_DTRIV(base, p + 1, end);
+    if (p < end) { if (load8(base + p) == 91) { _pp_dstop = 1; return end; } }
+    return p;
+}
+fn PP_DARR_EXPR(S, fc): i64 {
+    var h = "error: #derive needs a written number as an array's size; '";
+    return PP_DREFUSE_AS(S, h, 59, fc, "' states a name or an expression (in the declaration of ", 56);
+}
+# The integer literal at `p` as the lexer reads one (decimal, 0x, 0o, `_` between digits) into `_pp_dnum`, held at 2^40:
+# the parser refuses an array that large. Returns the byte past it.
+var _pp_dnum = 0;
+fn PP_DARR_NUM(base, p, end): i64 {
+    var v = 0;
+    var b = 10;
+    if (load8(base + p) == 48) { if (p + 1 < end) {
+            var x = load8(base + p + 1);
+            if (x == 120 || x == 88) { b = 16; }
+            if (x == 111 || x == 79) { b = 8; }
+            if (b != 10) { p = p + 2; }
+        } }
+    while (p < end) {
+        var c = load8(base + p);
+        var d = 99;
+        if (c >= 48 && c <= 57) { d = c - 48; }
+        if (c >= 97 && c <= 102) { d = c - 87; }
+        if (c >= 65 && c <= 70) { d = c - 55; }
+        if (c != 95) {
+            if (d >= b) { break; }
+            v = v * b + d;
+            if (v > 0x10000000000) { v = 0x10000000000; }
+        }
+        p = p + 1;
+    }
+    _pp_dnum = v;
+    return p;
 }
 
 # Walk the body [p, end) — `end` is the closing `}` — and fill the field table. Returns
@@ -891,6 +965,7 @@ fn PP_DERIVE_FIELDS(S, base, p, end): i64 {
         var nm = "error: #derive field name too long (max 31 bytes)\n";
         p = PP_DAPPEND_ID(base, p, end, S + 0x1FC000 + fc * 32, nm, 50);
         store8(S + 0x1FE000 + fc * 32, 0);
+        store64(&_pp_darr + fc * 8, 0 - 1);   # 6.7.22
         p = PP_DFIELD_TAIL(S, base, p, end, fc);
         fc = fc + 1;
         p = PP_DTRIV(base, p, end);
@@ -1143,6 +1218,11 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
                 while (eq == 1) { var a = load8(S + 0x1FE000 + fi * 32 + ci); var b = load8(_pp_derive_names + di * 32 + ci); if (a != b) { eq = 0; } if (a == 0) { break; } ci = ci + 1; }
                 if (eq == 1) { fsz = PP_DERIVE_FSZ(di); }   # 6.7.21's a29: an enum's value is 8 bytes
                 di = di + 1;
+            }
+            # 6.7.22: `w: T[N]`; one over 2 GiB is the parser's error, which the layout backstop must not follow
+            if (PP_DFIELD_ARR(fi) >= 0) {
+                fsz = fsz * PP_DFIELD_ARR(fi);
+                if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }
             }
             cumul = cumul + fsz;
         } else { cumul = cumul + 8; }

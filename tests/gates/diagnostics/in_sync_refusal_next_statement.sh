@@ -185,7 +185,7 @@ fn main(): i64 {
     return 0;
 }
 syscall(60, main());
-' "error:<source>:5:12: cannot subscript field 'f': it is not a *T field
+' "error:<source>:5:12: cannot subscript field 'f': it is not a *T field or a T[N] field
 error:<source>:6:9: $Z"
 
 row B5 "&a[0]" 'fn main(): i64 {

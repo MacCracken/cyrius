@@ -662,25 +662,54 @@ fn _fsc_src_in_frame(S): i64 {
 # (PARSE_FIELD_STORE's encoding).
 fn _fsc_copy(S, idx, sid, off, nb): i64 {
     var o = 0;
+    if (_fsc_up(sid, off, nb) == 1) {
+        o = nb;
+        while (o > 0) {
+            var t = 8;
+            if ((o & 1) != 0) { t = 1; }
+            elif ((o & 2) != 0) { t = 2; }
+            elif ((o & 4) != 0) { t = 4; }
+            o = o - t;
+            _fsc_word(S, idx, sid, off, o, t);
+        }
+        return 0;
+    }
     while (o < nb) {
         var w = 8;
         var rem = nb - o;
         if (rem < 8) { w = 4; }
         if (rem < 4) { w = 2; }
         if (rem < 2) { w = 1; }
-        _fsc_src_x1(S, o);
-        EFIELD_LOAD_W(S, w);
-        EPUSHR(S);
-        _resolve_field_base_addr(S, idx, sid);
-        if (off + o > 0) { EADDIMM_X1(S, off + o); }
-        EPOPR(S);
-        if (w == 1) { ESTORE8(S); }
-        elif (w == 2) { ESTORE16(S); }
-        elif (w == 4) { ESTORE32(S); }
-        else { ESTOC(S); }
+        _fsc_word(S, idx, sid, off, o, w);
         o = o + w;
     }
     return 0;
+}
+# Its `w` bytes at `o`.
+fn _fsc_word(S, idx, sid, off, o, w): i64 {
+    _fsc_src_x1(S, o);
+    EFIELD_LOAD_W(S, w);
+    EPUSHR(S);
+    _resolve_field_base_addr(S, idx, sid);
+    if (off + o > 0) { EADDIMM_X1(S, off + o); }
+    EPOPR(S);
+    if (w == 1) { ESTORE8(S); }
+    elif (w == 2) { ESTORE16(S); }
+    elif (w == 4) { ESTORE32(S); }
+    else { ESTOC(S); }
+    return 0;
+}
+# ⛔ 6.7.22 — A FIELD COPIED ONTO THE BYTES IT STARTS BEFORE GOES FROM ITS LAST WORD DOWN. `v.s.b = v.a`, two members of
+# one union that share bytes (a at 0, s.b at 8), copied its first word up: each word overwrote the next one's source, and
+# every word of b read a's first (1, 1, 1 for 1, 2, 3), silently. 1 = the recorded source is a field of the same struct
+# type, below `off` and reaching past it. Not only of the same variable: `p.s.b = q.a` through two `*V` is one union when
+# p and q are equal, and either order copies two. CHANGELOG [6.7.22]
+fn _fsc_up(sid, off, nb): i64 {
+    if (_fsc_foff < 0) { return 0; }
+    if (_fsc_fsid != sid) { return 0; }
+    if (off <= _fsc_foff) { return 0; }
+    if (off >= _fsc_foff + nb) { return 0; }
+    return 1;
 }
 
 fn _fsc_type_err(S, snoff, fnoff): i64 { return _fsc_type_errf(S, snoff, 0 - 1, fnoff); }
@@ -1130,10 +1159,22 @@ fn _fla_inparen(S): i64 {
     if (_call_close(S, w - 1) != GTI(S)) { return 0; }
     return 1;
 }
+# 6.7.22: 1 = the cursor's token starts an operand of its own (a name, a number, a string), so the value before it has
+# ended: `h.t = g.t g.k;` lacks its `;` and that is its one error. A whole tuple or array field there was refused as a
+# value as well. CHANGELOG [6.7.22]
+fn _opd_here(S): i64 {
+    var t = PEEKT(S);
+    if (t == 1 || t == 2 || t == 30 || t == 61) { return 1; }
+    return 0;
+}
+fn _fla_junk(S, ft): i64 {
+    if (_tup_is(S, ft) == 0) { return 0; }
+    return _opd_here(S);
+}
 fn _fla_take(S, idx, sid, off, ft): i64 {
     if (ft <= 0) { return 0; }
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
-    if (PEEKT(S) != 5) { if (_fla_lit_end(S) == 0) { if (_fla_inparen(S) == 0) { return 0; } } }
+    if (PEEKT(S) != 5) { if (_fla_lit_end(S) == 0) { if (_fla_inparen(S) == 0) { if (_fla_junk(S, ft) == 0) { return 0; } } } }
     _fla_want = 0 - 1;
     _fla_hit = 1;
     _fla_ft = ft;
@@ -1231,15 +1272,20 @@ fn _tup_meth_chk(S, sid, fnoff): i64 {
 # to be loaded as a VALUE (no aggregate receiver took it: `_fla_take` copies, `_fpk_note` records a
 # by-value argument the call checks by type): `h.p == h.q`, `print(h.p)`. Under the struct rule that
 # loaded its first word, silently. Refused by name, at the field. CHANGELOG [6.7.7]
+var _fwv_ti = 0 - 1;   # 6.7.22: the last token a whole tuple or array was refused at as a value (`_spi_short`)
 fn _tup_fld_rchk(S, ft, beg): i64 {
     if (_dyn_is(S, ft) == 1) {   # 6.7.8 (V3): a whole dyn field is not a value either
         if (_fpk_want == beg) { return 0; }
-        _dyn_err(S, GTI(S) - 1, "", ft, TOKVAL(S, GTI(S) - 1), " (a field) used as a value - call one of its methods, or copy it whole into a dyn");
+        if (_rv_said(S, beg) == 0) {
+            _dyn_err(S, GTI(S) - 1, "", ft, TOKVAL(S, GTI(S) - 1), " (a field) used as a value - call one of its methods, or copy it whole into a dyn");
+        }
         SESTYPE(S, 0);
         return 0;
     }
     if (_tup_is(S, ft) == 0) { return 0; }
     if (_fpk_want == beg) { return 0; }
+    _fwv_ti = GTI(S) - 1;
+    if (_rv_said(S, beg) == 1) { return 0; }   # 6.7.22: `s.t == u.t`, one error
     _tup_err(S, GTI(S) - 1, "tuple field ", TOKVAL(S, GTI(S) - 1), " used as a value - take an element (`.0`) or copy it whole into a tuple");
     return 0;
 }
@@ -2105,10 +2151,12 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
     # 6.7.14: --syntax-only, a `.name` / `.m(..)` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_chain_call(S); } }
     if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b`, n no struct
+    if (IS_ARR_FIELD(ft) == 1) { return _afd_read(S, pfl_beg, idx, sid); }   # 6.7.22: `s.w[i]`; a whole `s.w`
     if (hop < 0) { if (_fpk_want == pfl_beg) { _fpk_note(S, ft); } }   # 6.7.3: passive, emits nothing
     if (hop < 0) { _fls_note(S, pfl_beg, ft); }   # 6.7.6: passive, emits nothing
     if (hop < 0) { if (_fla_want == pfl_beg) { if (_fla_take(S, idx, sid, off, ft) == 1) { return 0; } } }   # 6.6.10
-    if (hop < 0) { _tup_fld_rchk(S, ft, pfl_beg); }   # 6.7.7 (R11): a whole tuple field is not a value
+    # 6.7.7 (R11): a whole tuple field is not a value (6.7.22: `mk().t = e` is the assignment's one error)
+    if (hop < 0) { if (_fld_tmp_asg(S, pfl_beg, idx, sid) == 0) { _tup_fld_rchk(S, ft, pfl_beg); } }
     # Load variable address + field offset, then load value (width-correct).
     # Pointer-vs-inline struct-base resolution: v5.5.36 local-encoded idx
     # (lea rcx,[rbp-disp] via EFLADDR_X1 vs global EVADDR_X1), v5.8.17 -1-sentinel
@@ -2234,15 +2282,19 @@ fn _ifs_bx_el(S, k, ti, nm): i64 {
 # 6.7.8 (C2-4b) — `h.p[i] = v` / `h.p[i] OP= v` (the statement and the classic-for step): the leaf
 # field (`_rlf_si` / `_rlf_fi`) a `*T`, its VALUE loaded from the field's address (`_fld_addr_ra`),
 # then the element addressed and stored as a named `*T`'s (parse/expr/subscript.cyr `_psub_addr`,
-# `_esub_assign`). A field that is no `*T` is refused by name, the statement parsed on.
+# `_esub_assign`). A field that is no `*T` is refused by name, the statement parsed on. 6.7.22: an array field
+# (`s.w[i] = v`) is its own base — its address, with its N for the bounds check.
 fn _fld_sub_store(S, idx, sid, off, hop, term): i64 {
     var fnm = GETFNAME(S, _rlf_si, _rlf_fi);
-    var ed = _psub_ed(S, _fld_ps_get(S, _rlf_si, _rlf_fi), 1, GTI(S) - 1);
+    var n = _afd_n(S);
+    var w = 0;
+    if (n >= 0) { w = _afd_word(GETFTYPE(S, _rlf_si, _rlf_fi)); } else { w = _fld_ps_get(S, _rlf_si, _rlf_fi); }
+    var ed = _psub_ed(S, w, 1, GTI(S) - 1);
     if (ed != 0) {
         _fld_addr_ra(S, idx, sid, off, hop);
-        ELOAD64(S);           # the field's value: the pointer
+        if (n < 0) { ELOAD64(S); }   # the field's value: the pointer
     }
-    _psub_addr(S, ed);
+    _psub_addr(S, ed, n);
     EPUSHR(S);                # the element's address
     _esub_assign(S, ed, fnm);
     return _fst_end(S, term);
@@ -2271,7 +2323,7 @@ fn _fst_end(S, term): i64 {
 # leftover token is reported as a syntax error the file does not have. See `_synonly_skip_chain`.
 fn _synonly_fld_tail(S, term): i64 {
     _synonly_skip_chain(S);
-    if (PEEKT(S) == 28) { _psub_addr(S, 0); }   # 6.7.8 (C2-4b): `e.p[i] = v`, the index parsed
+    if (PEEKT(S) == 28) { _psub_addr(S, 0, 0 - 1); }   # 6.7.8 (C2-4b): `e.p[i] = v`, the index parsed
     if (_asg_compound_tok(S) == 0) {
         if (_masg_not_plain(S, " - a field is not one") == 1) { return _fst_end(S, term); }   # 6.7.7 (T5)
         if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
@@ -2427,6 +2479,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b = v`, n no struct
     var hop = _rlf_hop;   # 6.6.17: saved before the RHS can re-resolve a field
     if (PEEKT(S) == 28) { return _fld_sub_store(S, idx, sid, off, hop, term); }   # 6.7.8: `h.p[i] = v`
+    if (IS_ARR_FIELD(ft) == 1) { return _afd_store(S, idx, sid, off, term); }   # 6.7.22: `s.w = t.w`
     var lfn = GETFNAME(S, _rlf_si, _rlf_fi);
     var lfk = _fk_bx(S, _rlf_si, _rlf_fi);   # 6.6.10: read before the RHS can re-resolve a field (6.7.3: + bool)
     var lps = _istr_pfs(S, _rlf_si, _rlf_fi);   # 6.7.16 (D19): a `*Str` field, read before the RHS too

@@ -75,6 +75,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     if (_pp_decl_is_enum == 1) { return PP_DERIVE_ENUM_BODY(S, out, op); }
     if (field_count == 0) { return PP_DERIVE_NOFIELDS(S); }
     PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
+    PP_DARR_CHECK(S, field_count);     # 6.7.22
     # Aliases: sname=S+0x197020, names=S+0x1FC000, types=S+0x1FE000, offsets=S+0x200000
     # v6.4.x R2 — emit the shared Vec<primitive> JSON-array decode helper(s) ONCE per
     # compilation, only for the element kinds actually present. Each takes a byte-ptr at
@@ -166,6 +167,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     }
     op = PP_DVEC_SHARED(S, out, op, field_count);
     op = PP_DKIND_SHARED(S, out, op, field_count);
+    op = PP_DARR_SHARED(S, out, op, field_count);   # 6.7.22
     # === Emit Name_to_json (2-arg composable form) ===
     # fn Name_to_json(ptr, sb) { ... writes to caller's sb ... }
     # v5.9.31 (agnosys 1.1.12 follow-up): renamed from
@@ -327,9 +329,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
 #
 # Field `fi`'s kind, in the order every codec tests it: 1 untyped, 2 a `Vec` the derive takes (PP_DERIVE_SERIALIZE_BODY
 # refused `Vec<Str>`), 3 f64 / f32, 4 `Str`, 5 a builtin integer, 6 bool, 7 cstring, 9 a `#derive`d enum (6.7.21's
-# a29: PP_DENUM_FIELD), 8 any other type (a nested struct).
+# a29: PP_DENUM_FIELD), 8 any other type (a nested struct), 11 an array (6.7.22: `w: T[N]`, its cell T's).
 fn PP_DFKIND(S, fi): i64 {
     var t = S + 0x1FE000 + fi * 32;
+    if (PP_DFIELD_ARR(fi) >= 0) { return 11; }
     if (load8(t) == 0) { return 1; }
     if (_pp_vec_ok(_pp_vec_elem(S, t)) == 1) { return 2; }
     if (PP_DFIELD_FLT(S, fi) > 0) { return 3; }
@@ -382,7 +385,7 @@ fn PP_DSER_HASFLT(S, field_count): i64 {
     var i = 0;
     while (i < field_count) {
         if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
-            if (PP_DFIELD_FLT(S, i) > 0) { return 1; }
+            if (PP_DFKIND(S, i) == 3) { return 1; }   # 6.7.22: no array of floats, its helper has its own scratch
             if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 200) { return 1; }
         }
         i = i + 1;
@@ -431,6 +434,7 @@ fn PP_DSER_FIELD(S, out, op, fi, wa): i64 {
     if (k == 3) { return PP_DFLT_SER(out, op, PP_DFIELD_FLT(S, fi), off, wa); }
     if (k == 6) { return PP_DBOOL_SER(out, op, off, wa); }
     if (k == 7) { return PP_DCSTR_SER(out, op, off, wa); }
+    if (k == 11) { return PP_DARR_SER(S, out, op, fi, wa); }   # 6.7.22
     if (k >= 8) { return PP_DSER_NEST(S, out, op, fi, wa); }   # 9: a derived enum's value (PP_DSER_NEST)
     if (k == 4) {
         op = PP_DSER_ADD(out, op, "str_builder_add_json_str", wa);
@@ -593,6 +597,7 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
     if (k == 6) { return PP_DBOOL_PAIRS(out, op, off); }
     if (k == 7) { return PP_DCSTR_PAIRS(out, op, off); }
     if (k == 9) { return PP_DENUM_FIELD(S, out, op, fi, 1); }   # 6.7.21's a29
+    if (k == 11) { return PP_DARR_DEC(S, out, op, fi, "_cy_arr_src(v)"); }   # 6.7.22
     return PP_DNEST_PAIRS(S, out, op, fi);
 }
 # A nested struct decodes only from an object, as the scanner's arm (PP_DNEST_SCAN): bayan_json_parse starts at the
@@ -682,6 +687,7 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
     if (k == 6) { return PP_DBOOL_SCAN(out, op, off); }
     if (k == 7) { return PP_DCSTR_SCAN(out, op, off); }
     if (k == 9) { return PP_DENUM_FIELD(S, out, op, fi, 0); }   # 6.7.21's a29
+    if (k == 11) { return PP_DARR_DEC(S, out, op, fi, "json + _p"); }   # 6.7.22
     return PP_DNEST_SCAN(S, out, op, fi);
 }
 # ⛔ 6.7.11 — THE SCANNER'S NESTED-STRUCT FIELD. `T_from_json_str` skipped the value of a field typed with a `#derive`d
@@ -863,6 +869,7 @@ fn PP_DNEED_VOK(S, field_count): i64 {
     if (PP_DHAS_VEC(S, field_count) == 1) { return 1; }
     if (PP_DHAS_KIND(S, field_count, 4) == 1) { return 1; }
     if (PP_DHAS_KIND(S, field_count, 7) == 1) { return 1; }
+    if (PP_DHAS_KIND(S, field_count, 11) == 1) { return 1; }   # 6.7.22: an array of another length
     return PP_DHAS_KIND(S, field_count, 8);
 }
 # A decoder's `_vok` (PP_DVEC_DEC, PP_DVECS_SCAN, the nested and text arms), declared when PP_DNEED_VOK.
@@ -913,10 +920,7 @@ fn PP_DVEC_END(S, out, op, field_count, fill): i64 {
 fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     if (_pp_vecfill_done == 1) { return op; }
     if (PP_DHAS_VEC(S, field_count) == 0) { return op; }
-    op = op + PP_EMIT_STR(out, op, "public fn _cy_json_arr(v) {\nif (v == 0) { return \"\"; }\n");
-    op = op + PP_EMIT_STR(out, op, "if (str_len(v) == 0) { return \"\"; }\nvar d = str_data(v);\n");
-    op = op + PP_EMIT_STR(out, op, "if (load8(d) != 91) { return \"\"; }\nif (load8(d - 1) == 34) { return \"\"; }\n");
-    op = op + PP_EMIT_STR(out, op, "return d;\n}\n");
+    op = PP_DARRV_HELPER(out, op, "_cy_json_arr");
     op = op + PP_EMIT_STR(out, op, "public fn _cy_vecfill(a) {\nif (load64(a) != 0) { return 1; }\nvar v = vec_new();\n");
     op = op + PP_EMIT_STR(out, op, "if (v == 0) { return 0; }\nstore64(a, v);\nreturn 1;\n}\n");
     op = op + PP_EMIT_STR(out, op, "public fn _cy_vecpush(v, e) {\nif (e == 0) { return 0; }\nif (v == 0) { return 0; }\n");
@@ -932,6 +936,15 @@ fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     _pp_vecfill_done = 1;
     PP_DERIVE_FAM_ADD(32);
     return op;
+}
+# `<name>(v)`: the pairs form's value `v` (bayan's Str) as the array to decode, "" when it is no bare array.
+fn PP_DARRV_HELPER(out, op, name): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn ");
+    op = op + PP_EMIT_STR(out, op, name);
+    op = op + PP_EMIT_STR(out, op, "(v) {\nif (v == 0) { return \"\"; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (str_len(v) == 0) { return \"\"; }\nvar d = str_data(v);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(d) != 91) { return \"\"; }\nif (load8(d - 1) == 34) { return \"\"; }\n");
+    return op + PP_EMIT_STR(out, op, "return d;\n}\n");
 }
 # `_cy_vecs_next`, `_cy_vecs_open`, `_cy_vecs_step` (PP_DVEC_SHARED's note); 6.7.21's a32: `_cy_vecs_at(json, p)`, 1
 # when `p` is an element's `{` (-1 is no position), and `_cy_vecs_ok(json, p, ok)`, past the element at `p`
@@ -1264,6 +1277,221 @@ fn PP_DKIND_ONE(out, op, k): i64 {
     op = op + PP_EMIT_STR(out, op, "public fn _cy_nestcp(a, q, n) {\nif (q == 0) { return 0; }\nmemcpy(a, q, n);\nreturn 1;\n}\n");
     return op;
 }
+# ⛔ 6.7.22 — AN INLINE ARRAY FIELD `w: T[N]` IS A JSON ARRAY OF EXACTLY N ELEMENTS (the user's D1, 2026-12-18:
+# serde's `[T; N]`). Each element is written and read as a scalar field of T is (PP_DSER_FIELD, the scanner's
+# `_cy_jdec_*`); `[`, `,` and `]` stand where JSON puts them, and an array of another length, an element left out or a
+# missing comma is the decoder's refusal (0, through `_vok`), in both decoders. A value that is no array leaves the
+# elements 0, as a missing key does. One call a field in every codec, no branch (PP_DFKIND's note: the x86 jump-target
+# cap): the loops are `_cy_arr_*` helpers, emitted `public` once per compilation, each kind's with the first struct that
+# has one (PP_DERIVE_FAM bits 8192 the walk, 16384 integers, 32768 f64 / f32, 65536 bool, 131072 structs). An element
+# that is a struct (`pts: Pt[4]`) goes through the codecs Pt's own derive wrote, by address. CHANGELOG [6.7.22]
+#
+# A field's element kind: its family bit, 0 for a type that has no codec.
+fn PP_DARR_FAM(S, fi): i64 {
+    if (_pp_is_bool_ty(S + 0x1FE000 + fi * 32) == 1) { return 65536; }
+    if (PP_DFIELD_FLT(S, fi) > 0) { return 32768; }
+    if (PP_DFIELD_INT(S, fi) > 0) { return 16384; }
+    if (PP_DERIVE_STRUCT(S + 0x1FE000 + fi * 32) == 1) { return 131072; }
+    return 0;
+}
+# An array whose element has no codec is refused by name: `u64`, as a `u64` field is (PP_DFIELD_INT), a struct no derive
+# above wrote codecs for, and any other type.
+fn PP_DARR_CHECK(S, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (PP_DFIELD_ARR(i) >= 0) { if (PP_DARR_FAM(S, i) == 0) {
+                var h = "error: #derive writes and reads an array of i8..i64, u8..u32, f64, f32, bool or a struct #derive'd above; '";
+                PP_DREFUSE_AS(S, h, 107, i, "' is an array of another type (in the declaration of ", 53);
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+# Field `fi`'s helper `_cy_arr_<e|d><kind>` opened (`e` the writer's, `d` the decoders'), its arguments left to write.
+fn PP_DARR_HNAME(S, out, op, fi, enc): i64 {
+    var b = PP_DARR_FAM(S, fi);
+    if (enc == 1) { op = op + PP_EMIT_STR(out, op, "_cy_arr_e"); } else { op = op + PP_EMIT_STR(out, op, "_cy_arr_d"); }
+    if (b == 16384) { return op + PP_EMIT_STR(out, op, "int"); }
+    if (b == 32768) { return op + PP_EMIT_STR(out, op, "flt"); }
+    if (b == 131072) { return op + PP_EMIT_STR(out, op, "st"); }
+    return op + PP_EMIT_STR(out, op, "bool");
+}
+# `ptr + <off>, <N>, <element bytes>`, a helper's last arguments; the integer writer's also `, <1 = signed>`.
+fn PP_DARR_ARGS(S, out, op, fi): i64 {
+    op = op + PP_EMIT_STR(out, op, "ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, PP_DFIELD_ARR(fi));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    if (PP_DARR_FAM(S, fi) == 131072) { return op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(S + 0x1FE000 + fi * 32)); }
+    return op + PP_EMIT_INT(out, op, PP_DFIELD_BITS(S, fi) / 8);
+}
+# A struct element's codec by address, `, &<pre><T><sfx>`.
+fn PP_DARR_FP(S, out, op, fi, pre, sfx): i64 {
+    op = op + PP_EMIT_STR(out, op, pre);
+    op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
+    return op + PP_EMIT_STR(out, op, sfx);
+}
+# The writer's field: `_cy_arr_eint(sb, ptr + off, N, w, s);`, or the `_a` writer's
+# `_rc = _rc | _cy_arr_eint_a(a, sb, ..);`.
+fn PP_DARR_SER(S, out, op, fi, wa): i64 {
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
+    op = PP_DARR_HNAME(S, out, op, fi, 1);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, "); } else { op = op + PP_EMIT_STR(out, op, "(sb, "); }
+    op = PP_DARR_ARGS(S, out, op, fi);
+    if (PP_DARR_FAM(S, fi) == 16384) {
+        if (PP_DFIELD_ZX(S, fi) == 1) { op = op + PP_EMIT_STR(out, op, ", 0"); }
+        else { op = op + PP_EMIT_STR(out, op, ", 1"); }
+    }
+    if (PP_DARR_FAM(S, fi) == 131072) {
+        if (wa == 1) { op = PP_DARR_FP(S, out, op, fi, ", &", "_to_json_a"); }
+        else { op = PP_DARR_FP(S, out, op, fi, ", &", "_to_json"); }
+    }
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# Both decoders' field, `src` the value's first byte: `_vok = _vok & _cy_arr_dint(<src>, ptr + off, N, w);`.
+fn PP_DARR_DEC(S, out, op, fi, src): i64 {
+    op = op + PP_EMIT_STR(out, op, "_vok = _vok & ");
+    op = PP_DARR_HNAME(S, out, op, fi, 0);
+    op = op + PP_EMIT_STR(out, op, "(");
+    op = op + PP_EMIT_STR(out, op, src);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = PP_DARR_ARGS(S, out, op, fi);
+    if (PP_DARR_FAM(S, fi) == 131072) {
+        # the scanner's key set and level, an element two below this object's (PP_DVECS_SCAN); the pairs form has none
+        if (load8(src) == 106) { op = PP_DARR_FP(S, out, op, fi, ", &_", "_from_json_ks, _kset, _dd + 2"); }
+        else { op = PP_DARR_FP(S, out, op, fi, ", &", "_from_json_str, 0, 0"); }
+    }
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# The helpers of the struct's array fields, each family once.
+fn PP_DARR_SHARED(S, out, op, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (PP_DFKIND(S, i) == 11) { if (PP_DFIELD_SHADOW(S, i) == 0) {
+                op = PP_DARR_ONE(out, op, 8192);
+                op = PP_DARR_ONE(out, op, PP_DARR_FAM(S, i));
+            } }
+        i = i + 1;
+    }
+    return op;
+}
+fn PP_DARR_ONE(out, op, b): i64 {
+    if ((_pp_dkind_done & b) != 0) { return op; }
+    if (b == 16384) { op = PP_DKIND_ONE(out, op, 5); }   # `_cy_jdec_int`
+    if (b == 65536) { op = PP_DKIND_ONE(out, op, 6); }   # `_cy_jdec_bool`
+    if (b == 131072) { op = PP_DKIND_ONE(out, op, 8); }   # `_cy_nestcp`
+    _pp_dkind_done = _pp_dkind_done | b;
+    PP_DERIVE_FAM_ADD(b);
+    if (b == 8192) { return PP_DARR_WALK(out, op); }
+    op = PP_DARR_ENC(out, op, b, 0);
+    op = PP_DARR_ENC(out, op, b, 1);
+    return PP_DARR_DECH(out, op, b);
+}
+# The walk. `_cy_arr_src(v)`, the pairs form's value as the array. `_cy_arr_at(bp, p, i)`: element i's first byte, `p`
+# past element i - 1 (past the `[` for the first), -1 when no element stands there. `_cy_arr_past(bp, p)`: past the ONE
+# value at p, -1 for a string or a bracket that never closes; `_cy_json_skipval` runs to the next `,`, so `3 4` was one
+# element. `_cy_arr_end(bp, p)`: 1 when the array closes after the last element.
+fn PP_DARR_WALK(out, op): i64 {
+    op = PP_DARRV_HELPER(out, op, "_cy_arr_src");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_ws(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 9 || c == 10 || c == 13) { p = p + 1; c = load8(bp + ");
+    op = op + PP_EMIT_STR(out, op, "p); }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_at(bp, p, i) {\np = _cy_arr_ws(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (i > 0) { if (load8(bp + p) != 44) { return 0 - 1; } p = _cy_arr_ws(bp, p + ");
+    op = op + PP_EMIT_STR(out, op, "1); }\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load8(bp + p);\nif (c == 0 || c == 44 || c == 93 || c == 125) { return ");
+    op = op + PP_EMIT_STR(out, op, "0 - 1; }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_past(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 34) { p = _cy_jvstr(bp, p + 1); if (p < 0) { return 0 - 1; } return p ");
+    op = op + PP_EMIT_STR(out, op, "+ 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 123 || c == 91) { return _cy_jvspan(bp, p, 0); }\n");
+    op = op + PP_EMIT_STR(out, op, "while (c > 32 && c != 34 && c != 44 && c != 91 && c != 93 && c != 123 && c != ");
+    op = op + PP_EMIT_STR(out, op, "125) { p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "return p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_end(bp, p) {\nif (load8(bp + _cy_arr_ws(bp, p)) == 93) { ");
+    op = op + PP_EMIT_STR(out, op, "return 1; }\nreturn 0;\n}\n");
+    return op;
+}
+# `_cy_arr_e<kind>(sb, p, n, w[, s | f])` writes the n elements of w bytes at p (`s` 1 = signed) as a JSON array; `wa` 1
+# its twin `_cy_arr_e<kind>_a(a, sb, ..)`, each append through its `_a` verb, -1 when one was refused, else 0.
+fn PP_DARR_ENC(out, op, b, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_e");
+    if (b == 16384) { op = op + PP_EMIT_STR(out, op, "int"); }
+    elif (b == 32768) { op = op + PP_EMIT_STR(out, op, "flt"); }
+    elif (b == 131072) { op = op + PP_EMIT_STR(out, op, "st"); }
+    else { op = op + PP_EMIT_STR(out, op, "bool"); }
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, p, n, w"); }
+    else { op = op + PP_EMIT_STR(out, op, "(sb, p, n, w"); }
+    if (b == 16384) { op = op + PP_EMIT_STR(out, op, ", s"); }
+    if (b == 131072) { op = op + PP_EMIT_STR(out, op, ", f"); }
+    op = op + PP_EMIT_STR(out, op, ") {\nvar _rc = 0;\nvar i = 0;\nvar v = 0;\n");
+    if (b == 32768) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"[\");\nwhile (i < n) {\nif (i > 0) { ");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\",\"); }\n");
+    if (b == 16384) { op = PP_DARR_ENC_INT(out, op, wa); }
+    elif (b == 32768) { op = PP_DARR_ENC_FLT(out, op, wa); }
+    elif (b == 131072) {   # the element through its own writer at `f`
+        if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | fncall3(f, a, p, sb);\n"); }
+        else { op = op + PP_EMIT_STR(out, op, "fncall2(f, p, sb);\n"); }
+    } else { op = PP_DARR_ENC_BOOL(out, op, wa); }
+    op = op + PP_EMIT_STR(out, op, "p = p + w;\ni = i + 1;\n}\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    return op + PP_EMIT_STR(out, op, "\"]\");\nreturn _rc;\n}\n");
+}
+# One integer element at `p`: zero-extended, or sign-extended by the shift pair PP_DLOAD_EXPR writes for a field.
+fn PP_DARR_ENC_INT(out, op, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, "if (w == 8) { v = load64(p); } elif (w == 4) { v = load32(p); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (w == 2) { v = load16(p); } else { v = load8(p); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (s == 1) { v = (v << (64 - w * 8)) >>> (64 - w * 8); }\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_int", wa);
+    return op + PP_EMIT_STR(out, op, "v);\n");
+}
+# One f64 / f32 element, as PP_DFLT_SER writes a field: an f32 widened.
+fn PP_DARR_ENC_FLT(out, op, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, "if (w == 4) { v = f32_to(load32(p)); } else { v = load64(p); }\n");
+    op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json(v, &_dfb), 0);\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    return op + PP_EMIT_STR(out, op, "&_dfb);\n");
+}
+fn PP_DARR_ENC_BOOL(out, op, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, "v = load64(p);\nif (v != 0) { ");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"true\"); } else { ");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    return op + PP_EMIT_STR(out, op, "\"false\"); }\n");
+}
+# `_cy_arr_d<kind>(bp, a, n, w)`: the value at bp into the n elements of w bytes at `a`; 1, or 0 for an array that does
+# not hold exactly n. Any other value is 1, the elements left as they are. Each element is then walked whole
+# (`_cy_arr_past`), so one of another shape counts once. A struct's takes also its decoder `f`, the scanner's key set
+# `ks` (0 in the pairs form, whose `f` takes the text alone) and the element's level `d`: an object is decoded and
+# copied in, its refusal the array's; any other element is left as it is, a nested struct field's rule (PP_DNEST_SCAN).
+fn PP_DARR_DECH(out, op, b): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_arr_d");
+    if (b == 16384) { op = op + PP_EMIT_STR(out, op, "int"); }
+    elif (b == 32768) { op = op + PP_EMIT_STR(out, op, "flt"); }
+    elif (b == 131072) { op = op + PP_EMIT_STR(out, op, "st"); }
+    else { op = op + PP_EMIT_STR(out, op, "bool"); }
+    if (b == 131072) { op = op + PP_EMIT_STR(out, op, "(bp, a, n, w, f, ks, d) {\nvar e = 0;\n"); }
+    else { op = op + PP_EMIT_STR(out, op, "(bp, a, n, w) {\n"); }
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp) != 91) { return 1; }\nvar p = 1;\nvar i = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < n) {\np = _cy_arr_at(bp, p, i);\nif (p < 0) { return 0; }\n");
+    if (b == 16384) { op = op + PP_EMIT_STR(out, op, "_cy_jdec_int(bp, p, a, w * 8);\n"); }
+    elif (b == 32768) {
+        op = op + PP_EMIT_STR(out, op, "if (w == 4) { store32(a, f32_from(bayan_f64_from_json(bp + p))); }\n");
+        op = op + PP_EMIT_STR(out, op, "else { store64(a, bayan_f64_from_json(bp + p)); }\n");
+    } elif (b == 131072) {
+        op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 123) {\n");
+        op = op + PP_EMIT_STR(out, op, "if (ks == 0) { e = fncall1(f, bp + p); } ");
+        op = op + PP_EMIT_STR(out, op, "else { e = fncall3(f, bp + p, ks, d); }\n");
+        op = op + PP_EMIT_STR(out, op, "if (_cy_nestcp(a, e, w) == 0) { return 0; }\n}\n");
+    } else { op = op + PP_EMIT_STR(out, op, "_cy_jdec_bool(bp, p, a);\n"); }
+    op = op + PP_EMIT_STR(out, op, "p = _cy_arr_past(bp, p);\nif (p < 0) { return 0; }\na = a + w;\ni = i + 1;\n}\n");
+    return op + PP_EMIT_STR(out, op, "return _cy_arr_end(bp, p);\n}\n");
+}
+
 # The pairs form's scratch, each declared only when a field needs it: `json` / `_p` for PP_DVECS_PAIRS (a
 # `Vec<#derive struct>` field), `_q` for PP_DPAIRS_Q and PP_DNEST_PAIRS (a field PP_DPAIRS_NEEDQ names), `_vok`
 # (PP_DVOK_DECL).

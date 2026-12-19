@@ -136,6 +136,7 @@ include "src/frontend/parse/expr/pexpr.cyr"
 # same. One parent, no nesting. CHANGELOG [6.7.18]
 include "src/frontend/parse/decl/array.cyr"
 include "src/frontend/parse/decl/field.cyr"
+include "src/frontend/parse/decl/array_field.cyr"
 include "src/frontend/parse/decl/struct_lit.cyr"
 include "src/frontend/parse/decl/tuple_lit.cyr"
 include "src/frontend/parse/decl/static_init.cyr"

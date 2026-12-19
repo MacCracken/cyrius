@@ -4,6 +4,7 @@
 # crashes/hangs on malformed input. Guards the _panic/_sync_skip mechanism, the
 # _had_error output gate (EMITELF x2 + cx) + per-fork exit, and the PEEKT anti-hang
 # watchdog. (Robustness vs byte-mutated input is the VR-02 parser-fuzz gate's job.)
+# mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: dx_multi_error: cannot cd to $ROOT"; exit 1; }
@@ -456,7 +457,40 @@ cascade_legs RI15 2 'struct Q { a; b; }\nfn f(): i64 { var y = QQ; var z = y + 0
 printf 'fn f(): i64 { var y = QQ; return y.a; }\nvar y2 = QQ2;\nfn g(): i64 { return y2.a; }\nvar r = f() + g();\n' > "$T"
 rc=0; "$CC" --syntax-only < "$T" > "$O" 2>"$E" || rc=$?
 if [ "$rc" -ne 0 ] || grep -q '^error' "$E"; then echo "FAIL: RI16: --syntax-only refused a sibling file's names:"; cat "$E"; kfail=$((kfail + 1)); fi
-[ "$kfail" -eq 0 ] || { echo "FAIL: dx_multi_error: $kfail cascade row(s) red (K1-K16, KT1-KT4, Z1-Z13, ZO1-ZO13, KH1-KH6, G1-G2, L1-L13, F1-F14, D1-D11, RI1-RI16)"; exit 1; }
+# BN1-BN10 (6.7.22) — A NUMBER WHERE A NAME IS DUE IS ITS ERROR, NEVER A CRASH. After "expected identifier, got number
+#     170000000" the declaration's head read the token's value as a name, an offset into the name pool: past the pool's end
+#     the compiler died of SIGSEGV (rc 139) with the error printed, on every target's compiler. BN1 a field with no `;`
+#     before the next token; BN2 in a field's place; BN3 a field's type; BN4 a union's; BN5 a struct's name (the struct it
+#     would have named is unknown after it); BN6 a fn's; BN7 a local's; BN8 a global's; BN9 a literal's field; BN10 the
+#     control, a number inside the pool. RED with CYCC= the compiler before the fix (bfb1aedc9): BN1-BN9's x86 leg, rc 139
+#     (the other legs' compilers are built from this tree; that commit's own died of BN1, BN5 and BN9 alike).
+BU='fn f(): i64 { var b: B; b.z = 1; return b.z; }\n'
+cascade_legs BN1 1 'struct B { a: i64 170000000; z: i64; }\n'"$BU" "1:19: expected identifier, got number 170000000"
+cascade_legs BN2 1 'struct B { 170000000; z: i64; }\n'"$BU" "1:12: expected identifier, got number 170000000"
+cascade_legs BN3 1 'struct B { a: 170000000; z; }\n'"$BU" "1:15: expected identifier, got number 170000000"
+cascade_legs BN4 1 'union B { a: i64 170000000; z: i64; }\n'"$BU" "1:18: expected identifier, got number 170000000"
+cascade_legs BN5 2 'struct 170000000 { a; }\nfn f(): i64 { var b: B; return 0; }\n' "1:8: expected identifier, got number 170000000" "2:22: unknown type 'B' for variable 'b'"
+cascade_legs BN6 1 'fn 170000000(): i64 { return 1; }\nfn f(): i64 { return f(); }\n' "1:4: expected identifier, got number 170000000"
+cascade_legs BN7 1 'fn f(): i64 { var 170000000 = 5; var z = 1; return z; }\n' "1:19: expected identifier, got number 170000000"
+cascade_legs BN8 1 'var 170000000 = 5;\nvar z = 1;\nfn f(): i64 { return z; }\n' "1:5: expected identifier, got number 170000000"
+cascade_legs BN9 1 'struct B { a; z; }\nfn f(): i64 { var b = B { a: 1, 170000000: 2 }; return b.z; }\n' "2:33: expected identifier, got number 170000000"
+cascade_legs BN10 1 'struct B { a: i64 5; z: i64; }\n'"$BU" "1:19: expected identifier, got number 5"
+# BN11-BN18 (6.7.22) — a classic-for step reads its first token as a name with no "expected" before it. BN11-BN14 a number
+#     past the pool's end, rc 139 on every leg through this lane's c7354e17a; BN15 one inside it (it was "undefined variable
+#     'in'"); BN16 a float, BN17 a string; BN18 the control, a builtin's call keeps "expected '='".
+bnf() {   # <row> <step> <message>
+    cascade_legs "$1" 1 'fn f(): i64 { var p: i64[2]; for (var i = 0; i < 3; '"$2"') { i += 1; } return 0; }\n' "1:$3"
+}
+bnf BN11 '170000000 += 1' '53: expected identifier, got number 170000000'
+bnf BN12 '170000000 = 1' '53: expected identifier, got number 170000000'
+bnf BN13 '170000000.x = 1' '53: expected identifier, got number 170000000'
+bnf BN14 '170000000[0] = 1' '53: expected identifier, got number 170000000'
+bnf BN15 '5 += 1' '53: expected identifier, got number 5'
+bnf BN16 '1.5 += 1' '53: expected identifier, got float literal'
+bnf BN17 '"abc" = 1' '53: expected identifier, got string'
+bnf BN18 'store64(&p, 1)' "60: expected '=', got '('"
+grep -q 'note: a for step is an assignment' "$E" || { echo "FAIL: BN18: the note about a call is gone"; kfail=$((kfail + 1)); }
+[ "$kfail" -eq 0 ] || { echo "FAIL: dx_multi_error: $kfail cascade row(s) red (K1-K16, KT1-KT4, Z1-Z13, ZO1-ZO13, KH1-KH6, G1-G2, L1-L13, F1-F14, D1-D11, RI1-RI16, BN1-BN18)"; exit 1; }
 
 # 3) VALID input still compiles + emits (no false positive).
 printf 'fn main(): i64 { return 42; }\n' > "$T"

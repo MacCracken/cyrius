@@ -1034,6 +1034,7 @@ fn _dsr_ftn(S, si, fi): i64 {
     if (k == 2) { PRSTR("f32"); return 0; }
     var ft = GETFTYPE(S, si, fi);
     if (ft >= 0) { PRSTR("i64"); return 0; }
+    if (IS_ARR_FIELD(ft) == 1) { return _afd_pr(S, ft); }   # 6.7.22: a literal's element
     var ed = 0 - ft;
     if (GFUNS(S, si, fi) == 0) { ed = ed | 0x40; }
     PRSTR(_dsr_kname(ed, 0));

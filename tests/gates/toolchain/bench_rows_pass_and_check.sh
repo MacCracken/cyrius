@@ -65,7 +65,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: bench_rows_pass_and_check: mktemp
 trap 'rm -rf "$D"' EXIT INT TERM
 mkdir "$D/run" "$D/tmp"
 
-FLOOR=26    # benches/**/*.bcyr at 6.7.21; raise it with the corpus, lower it only for a retired bench
+FLOOR=27    # benches/**/*.bcyr at 6.7.22; raise it with the corpus, lower it only for a retired bench
 fail=0
 
 # run_one SRC LABEL -> sets RC (the bench's exit status, or 125 when it did not compile) and leaves its
@@ -179,6 +179,7 @@ mut tagged tagged/Ok 's/var t, v = Ok(42);/var t, v = Err(42);/'
 mut tagged tagged/Err 's/var t, v = Err(1);/var t, v = Ok(1);/'
 mut tagged tagged/Some 's/var t, v = Some(42);/var t, v = None();/'
 mut tagged tagged/chain 's/var r_tag, r = Ok(10);/var r_tag, r = Err(10);/'
+mut array_field array_field/inline_array '/^fn upd_inline/s/s.w\[i\] = .*; } return/} return/'
 mut vec vec/push_100 's/while (i < 100) { vec_push(v, i)/while (i < 99) { vec_push(v, i)/'
 mut f32_gemm simd/f32_gemm_48_scalar '/store32(_C.*, acc);/d'
 mut f32v8_gemm simd/f32v8_gemm_64_sse_128 '/store32(_C.*, f32v_dot(/d'

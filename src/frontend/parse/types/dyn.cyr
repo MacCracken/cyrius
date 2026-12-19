@@ -169,7 +169,7 @@ fn _dyn_held(S, sid): i64 {
     var fc = GETFCOUNT(S, sid - 1);
     var i = 0;
     while (i < fc) {
-        var ft = GETFTYPE(S, sid - 1, i);
+        var ft = _spi_down(S, GETFTYPE(S, sid - 1, i));   # 6.7.22: or a `S[N]` field's S
         if (_spi_is_nested(S, ft) == 1) { if (_dyn_held(S, ft) == 1) { r = 1; } }
         i = i + 1;
     }

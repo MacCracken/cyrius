@@ -342,6 +342,7 @@ fn _sub_how(S, ti): i64 {
 fn _sub_word(S, h): i64 {
     if (h == 1) {
         if (_flt_ti != GTI(S)) { return 0; }
+        if (_afd_n(S) >= 0) { return _afd_word(GETFTYPE(S, _rlf_si, _rlf_fi)); }   # 6.7.22: `s.w[i]`
         return _fld_ps_get(S, _rlf_si, _rlf_fi);
     }
     if (h != 2) { return 0; }
@@ -352,6 +353,13 @@ fn _sub_word(S, h): i64 {
     if (fi < 0) { return 0; }
     if (_fn_rps == 0) { return 0; }
     return L64(_fn_rps + fi * 8);
+}
+# 6.7.22: the N of a base that is an array field (`s.w[i]`, the field just loaded), -1 for a `*T`. Read before the
+# index, which may load a field of its own.
+fn _sub_arr_n(S, h): i64 {
+    if (h != 1) { return 0 - 1; }
+    if (_flt_ti != GTI(S)) { return 0 - 1; }
+    return _afd_n(S);
 }
 # The token naming the base: a call's callee (the name before its `(`; a generic call's name), else
 # the token before the `[`.
@@ -416,7 +424,7 @@ fn _psub_ed(S, w, h, nt): i64 {
     var hd = ": cannot subscript the result of '";
     if (h == 1) { hd = ": cannot subscript field '"; }
     if (_ps_step(w) <= 0) {
-        if (h == 1) { return _psub_err(S, hd, nt, ": it is not a *T field", "", 0); }
+        if (h == 1) { return _psub_err(S, hd, nt, ": it is not a *T field or a T[N] field", "", 0); }
         return _psub_err(S, hd, nt, ": it does not return a *T", "", 0);
     }
     if (ew > 8) {
@@ -424,30 +432,32 @@ fn _psub_ed(S, w, h, nt): i64 {
           " - use load64/store64 on its two halves", 0);
     }
     var sid = 0;
-    if (h == 1) { sid = _fld_ptr_sid(S, _rlf_si, _rlf_fi); }
-    else { sid = _sub_ret_sid(S); }
+    if (h == 1) {
+        sid = ARR_SID(GETFTYPE(S, _rlf_si, _rlf_fi));   # 6.7.22: an array of structs
+        if (sid == 0) { sid = _fld_ptr_sid(S, _rlf_si, _rlf_fi); }
+    } else { sid = _sub_ret_sid(S); }
     var el = ": a subscript takes an integer, f64, f32 or bool element";
     if (sid > 0) {
         return _psub_err(S, hd, nt, el, " - its element is struct ", _ei_sid(sid));
     }
     return _psub_err(S, hd, nt, el, " - its element is a pointer, string, enum or vector", 0);
 }
-# rax = the base's value (a `*T`), cursor on `[`: consumes `[ idx ]` and leaves rax = base + idx *
-# sizeof(T), the base pushed while the index is evaluated. `ed` 0 (a refused base): the index is
-# only parsed. Returns ed.
-fn _psub_addr(S, ed): i64 {
+# rax = the base's value (a `*T`; an array field's address), cursor on `[`: consumes `[ idx ]` and leaves rax = base +
+# idx * sizeof(T), the base pushed while the index is evaluated. `ed` 0 (a refused base): the index is
+# only parsed. `n` an array field's N, -1 for a `*T` (6.7.22). Returns ed.
+fn _psub_addr(S, ed, n): i64 {
     var tb = GTI(S);
     var bk = 0;
     if (ed != 0) {
         EPUSHR(S);
-        bk = _bck_open(S, 0 - 1);   # 6.7.8 (C2-8): a `*T` — a negative index only
+        bk = _bck_open(S, n);   # 6.7.8 (C2-8): a `*T` — a negative index only; 6.7.22: an array field, its N
     }
     STI(S, GTI(S) + 1);   # consume [
     PCMPE(S);
     if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
     STI(S, GTI(S) + 1);   # consume ]
     if (ed == 0) { return 0; }
-    if (bk == 1) { _bck_site(S, tb, 0 - 1, 0 - 1); }
+    if (bk == 1) { _bck_site(S, tb, n, 0 - 1); }
     EPTR_SCALE(S, _ek_w(ed));
     EPOPC(S);
     EADDR(S);
@@ -458,9 +468,21 @@ fn _sub_more(S): i64 {
     while (PEEKT(S) == 28) {
         _psub_err(S, ": a subscript's result is an element, not an array", 0 - 1,
           " - a second [..] is not supported", "", 0);
-        _psub_addr(S, 0);
+        _psub_addr(S, 0, 0 - 1);
     }
-    return 0;
+    return _sub_dot(S);
+}
+# ⛔ 6.7.22 — `a[i].x`: AN ELEMENT IS NO STRUCT, refused by name at the `.` as `a[i][j]` is (agent default a9:
+# `s.f[i].x` is refused by name) — on an array, a `*T`, a field, a call and a slice alike it was "expected ';', got '.'".
+# The steps past it are consumed, so it is the one error. `a[i]..n` is a range. 1 = refused. CHANGELOG [6.7.22]
+fn _sub_dot(S): i64 {
+    if (_mchain_at(S, GTI(S)) == 0) { return 0; }
+    _psub_err(S, ": a subscript's result is an element, not a struct", 0 - 1, " - it has no field or method", "", 0);
+    while (_mchain_at(S, GTI(S)) == 1) {
+        _mchain_skip(S);
+        while (PEEKT(S) == 28) { _psub_addr(S, 0, 0 - 1); }
+    }
+    return 1;
 }
 # The PARSE_FACTOR wrapper's postfix `[` (the factor began at token ti0): a `*T` field's or call's
 # element read; every other factor refused by name — `&a[i]` (an address is no base), `a[i][j]`,
@@ -472,7 +494,10 @@ fn _sub_more(S): i64 {
 # consumed so the parse stays in step; rax 0. `&E.A` keeps its own refusal (the `&` arm consumed `.A`).
 fn _addr_field_post(S, ti0): i64 {
     if (PEEKT(S) != 41) { return 0; }
-    if (TOKTYP(S, ti0) != 27) { return 0; }
+    if (TOKTYP(S, ti0) != 27) {
+        if (TOKTYP(S, GTI(S) - 1) == 29) { if (_sub_dot(S) == 1) { return _addr_field_val(S); } }   # 6.7.22: `a[i].x`
+        return 0;
+    }
     _aff_say(S, ti0);   # 6.7.21: the advice for the base it names
     while (PEEKT(S) == 41) {
         var t = TOKTYP(S, GTI(S) + 1);
@@ -504,11 +529,21 @@ fn _aff_say(S, ti0): i64 {
     var sid = 0;
     if (TOKTYP(S, nt) == 2) { sid = _hl_name_ty(S, TOKVAL(S, nt)); }
     var k = 0;
-    if (sid > 0) { if (_aff_path_ok(S, sid, ti0 + 2) == 1) { k = _aff_kind(S, TOKVAL(S, nt), sid, _hl_cp); } }
+    _aff_ed = 0;
+    if (sid > 0) {
+        var po = _aff_path_ok(S, sid, ti0 + 2);
+        if (po == 1) { k = _aff_kind(S, TOKVAL(S, nt), sid, _hl_cp); }
+        if (po == 2) { k = 4; }   # 6.7.22: `&h.p[i]`, p a `*T`
+    }
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": the address of a field is not taken - ");
-    if (k == 0) { PRSTR("write `&x + offsetof(T, f)` for a struct value x, or add `offsetof(T, f)` to an untyped copy of a pointer (`var a = p; a + offsetof(T, f)`)"); }
+    if (k == 4) {
+        _aff_tx(S, "write `", nt, "");
+        _aff_steps(S, ti0 + 2, 1);
+        PRSTR(" + i`, the pointer's own step");
+    }
+    elif (k == 0) { PRSTR("write `&x + offsetof(T, f)` for a struct value x, or add `offsetof(T, f)` to an untyped copy of a pointer (`var a = p; a + offsetof(T, f)`)"); }
     elif (k == 1) {
         _aff_tx(S, "write `&", nt, " + ");
         _aff_ofs(S, sid, ti0, "`");
@@ -551,35 +586,58 @@ fn _aff_ofs(S, sid, ti0, tail): i64 {
     PRSTR("offsetof(");
     _sn_pr(S, sid);
     PRSTR(", ");
-    var i = ti0 + 2;
-    while (TOKTYP(S, i) == 41) {
-        if (i > ti0 + 2) { PRSTR("."); }
-        PRSTR(S + 0xEC00000 + TOKVAL(S, i + 1));
-        i = i + 2;
-    }
+    _aff_steps(S, ti0 + 2, 0);
     PRSTR(")");
+    if (_aff_ed != 0) {
+        PRSTR(" + i * sizeof(");
+        _ed_pr(S, _aff_ed);
+        PRSTR(")");
+    }
     PRSTR(tail);
     return 0;
 }
+# The path's names from its first `.` at token i, joined by dots; `lead` 1 prints the first dot too.
+fn _aff_steps(S, i, lead): i64 {
+    while (TOKTYP(S, i) == 41) {
+        if (lead == 1) { PRSTR("."); }
+        lead = 1;
+        PRSTR(S + 0xEC00000 + TOKVAL(S, i + 1));
+        i = i + 2;
+    }
+    return 0;
+}
+# 6.7.22: the element descriptor of the array field an `&s.w[i]` path ends at, for `_aff_ofs`'s ` + i * sizeof(T)`; 0
+# with no index.
+var _aff_ed = 0;
 # 1 = the steps from the `.` at token i are `.f.g..` of struct `sid` that offsetof takes: each a field (no method, no
-# tuple index, no index after it), all but the last an inline struct (`_ofs_inl`).
+# tuple index), all but the last an inline struct (`_ofs_inl`). 6.7.22: an index after the last is `_aff_ed`'s element of
+# an array field (1), or 2 for a `*T` field's. 0 anything else.
 fn _aff_path_ok(S, sid, i): i64 {
+    var ls = sid;   # the last step's struct and field
+    var lf = 0 - 1;
     while (TOKTYP(S, i) == 41) {
         if (TOKTYP(S, i + 1) != 2) { return 0; }
         if (TOKTYP(S, i + 2) == 10) { return 0; }
         var fi = FINDFIELD(S, sid - 1, TOKVAL(S, i + 1));
         if (fi < 0) { return 0; }
+        ls = sid;
+        lf = fi;
         i = i + 2;
         if (TOKTYP(S, i) == 41) {
             sid = _ofs_inl(S, sid, fi);
             if (sid <= 0) { return 0; }
         }
     }
-    if (TOKTYP(S, i) == 28) { return 0; }
-    return 1;
+    if (TOKTYP(S, i) != 28) { return 1; }
+    if (lf < 0) { return 0; }
+    var ft = GETFTYPE(S, ls - 1, lf);
+    if (IS_ARR_FIELD(ft) == 1) { _aff_ed = ARR_ED(ft); return 1; }
+    if (_fld_ps_raw(S, ls - 1, lf) != 0) { return 2; }
+    return 0;
 }
 fn _sub_post(S, ti0): i64 {
     var ed = 0;
+    var n = 0 - 1;
     if (TOKTYP(S, ti0) == 27) {
         _psub_err(S, ": &a[i] is not supported", 0 - 1, " - write &a + i * sizeof(T) (or p + i)", "", 0);
         _tp_refd_at = GTI(S);   # 6.7.14: its `*T` destination says nothing more (`_tp_warn`)
@@ -588,8 +646,9 @@ fn _sub_post(S, ti0): i64 {
     } else {
         var h = _sub_how(S, ti0);
         ed = _psub_ed(S, _sub_word(S, h), h, _sub_name_tok(S, h));
+        n = _sub_arr_n(S, h);
     }
-    if (PEEKT(S) == 28) { _psub_addr(S, ed); }
+    if (PEEKT(S) == 28) { _psub_addr(S, ed, n); }
     if (ed != 0) { _esub_load(S, ed); }
     else {
         EMOVI(S, 0);
@@ -608,7 +667,15 @@ fn _stmt_call_sub(S): i64 {
     var h = _sub_how(S, 0 - 1);
     var nt = _sub_name_tok(S, h);
     var ed = _psub_ed(S, _sub_word(S, h), h, nt);
-    _psub_addr(S, ed);
+    var n = _sub_arr_n(S, h);
+    var tmp = 0;
+    if (n >= 0) { tmp = _afd_tmp; }
+    _psub_addr(S, ed, n);
+    # 6.7.22: an element of a by-value result's array field is a temporary's, as its field is (`_asg_temp_refused`).
+    if (tmp == 1) { if (_asg_pair_at(S) == 1) { if (_panic == 0) {
+                _refuse_in_sync(S);
+                ERR_MSG(S, "cannot assign to a field of a call result: the result is a temporary", 68);
+            } } }
     EPUSHR(S);            # the element's address
     _esub_assign(S, ed, TOKVAL(S, nt));
     return 0;
