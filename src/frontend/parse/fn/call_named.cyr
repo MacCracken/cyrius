@@ -329,6 +329,7 @@ fn _pd_refuse_row(row, shape): i64 {
 # `_pd_ec` closes it (the excerpt; no binary). The latch is left as it was.
 fn _pd_eo(S, ti): i64 {
     if (_panic == 1) { return 0; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 0; }
     _ew("error:", 6);
     _err_head_at(S, ti);

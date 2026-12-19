@@ -490,11 +490,12 @@ fn _ie_branch(S, st): i64 {
     _fpk_ft = 0;
     _sc_beg = 0 - 1;   # only this branch's own struct-call record may match
     var ln = vec_len(_iel_v);
+    var en = _err_n + _tsc_n;
     PCMPE(S);
     _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
-    _ie_kind(S, st, bti);
+    if (_err_n + _tsc_n == en) { _ie_kind(S, st, bti); }   # 6.7.23: after its own error a branch has no kind
     if (PEEKT(S) == 5) {
         ERR_MSG(S, "an if expression branch holds one expression, without ';' - an if statement runs statements", 91);
         _ie_skip_block(S);
@@ -685,11 +686,13 @@ fn _ie_ufv_note(): i64 {
 }
 # A refusal pointed at token `ti`, reported once per token (a generic base and its instances parse the
 # same tokens), skipped under --syntax-only and in an #inline replay (the definition checked itself).
+# 6.7.23: counted, its repeat too (`_err_n`), so no refusal of the value around it follows: `take(if (c) { d } else
+# { 5 })` was also "cannot pass an f64 to struct parameter".
 fn _ie_once(S, ti): i64 {
     if (_bx_live(S) == 0) { return 0; }
     if (_panic == 1) { return 0; }
-    if (_tn_once(S, ti) == 0) { return 0; }
-    return 1;
+    _err_n = _err_n + 1;
+    return _tn_once(S, ti);
 }
 fn _ie_kname(S, cl, sid): i64 {
     if (cl == 1) { PRSTR("an integer"); return 0; }

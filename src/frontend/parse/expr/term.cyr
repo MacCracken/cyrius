@@ -684,11 +684,19 @@ fn _op_is_sval(S, b, e): i64 {
     var st = GESTYPE(S);
     if (st > 0) { if (st < 2048) { return 1; } }
     if (_sc_tmp != 0 - 3) { return 0; }
-    if (_sc_beg == b) { if (_sc_end == e) { return 1; } }
-    if (TOKTYP(S, b) != 10) { return 0; }
-    if (_sc_beg != b + 1) { return 0; }
-    if (_sc_end != e - 1) { return 0; }
+    var k = _op_in(S, b, e);
+    if (_sc_beg != b + k) { return 0; }
+    if (_sc_end != e - k) { return 0; }
     return 1;
+}
+# How many parentheses wrap the whole of the parsed operand [b, e). 6.7.23: the readers of a parsed operand looked
+# behind ONE pair, so `q + ((p))` and `q + (mkp())` of another struct than the parameter's compiled and read past it,
+# and `s * ((t))` into a `*S` of 8 B or less wrote a copy of t. CHANGELOG [6.7.23]
+fn _op_in(S, b, e): i64 {
+    var k = _pwrap_k(S, b);
+    if (k == 0) { return 0; }
+    if (_pw_end != e) { return 0; }
+    return k;
 }
 # 1 = operand `k` of operator fn `fi` is a `*S` parameter of a struct of 8 B or less.
 fn _op_small_ptr(S, fi, k): i64 {
@@ -699,14 +707,12 @@ fn _op_small_ptr(S, fi, k): i64 {
     if (STRUCTSZ(S, ps - 1) > 8) { return 0; }
     return 1;
 }
-# 1 = the operand is a bare name, `s` or `(s)` — `_esv_name` describes it; any longer operand
-# (`(s - t)`, `f(t)`, `s.dup()`) last parsed some INNER name, which is not the operand.
+# 1 = the operand is a bare name, `s` or `(s)` (6.7.23: in any parentheses) — `_esv_name` describes it; any longer
+# operand (`(s - t)`, `f(t)`, `s.dup()`) last parsed some INNER name, which is not the operand.
 fn _op_bare(S, b, e): i64 {
     if (e == b + 1) { return 1; }
-    if (e != b + 3) { return 0; }
-    if (TOKTYP(S, b) != 10) { return 0; }
-    if (TOKTYP(S, b + 2) != 11) { return 0; }
-    return 1;
+    if (e == b + 1 + 2 * _op_in(S, b, e)) { return 1; }
+    return 0;
 }
 # 1 = operand `k` of operator fn `fi` is a `*S` parameter: a struct parameter its prologue does not
 # copy (a by-value one over 8 B is copied, `_pm_copies`; an untyped one is no struct parameter).
@@ -718,6 +724,7 @@ fn _op_star_param(fi, k): i64 {
 }
 fn _refuse_toplevel_op_operand(S, fi, k): i64 {
     if (_panic == 1) { return 0 - 1; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     _ew("error:", 6);
     _err_head(S);
     if (k == 0) { PRSTR(": the left operand of "); } else { PRSTR(": the right operand of "); }

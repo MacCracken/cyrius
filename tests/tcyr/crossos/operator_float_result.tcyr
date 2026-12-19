@@ -35,10 +35,15 @@ fn d16(q: R): i64 {
     assert_eq(-(q * q) < -2.0, 1, "D11: compared, both negative");
     assert_eq(take((q * q) * 2.0), 0x4012000000000000, "D12: an argument");
     r = if (q * q > 2.0) { q * q } else { 0.5 }; assert_eq(w(&r), 0x4002000000000000, "D13: a branch of an if-expression");
+    r = q * q * 2.0; assert_eq(w(&r), 0x4012000000000000, "D14: D2 with no parentheses: the chain groups left to right");
+    r = q * q / 2.0; assert_eq(w(&r), 0x3FF2000000000000, "D15: ... D3");
+    r = q / 2.0 * 4.0; assert_eq(w(&r), 0x4008000000000000, "D16: ... D8");
+    assert_eq(take(q * q * 2.0), 0x4012000000000000, "D17: ... D12");
     return 0;
 }
 fn d8(q: Q): i64 {
     var r: f64 = (q * q) * 2.0; assert_eq(w(&r), 0x4012000000000000, "E1: an 8-byte struct's");
+    r = q * q * 2.0; assert_eq(w(&r), 0x4012000000000000, "E1b: ... with no parentheses");
     r = q * q + q * q; assert_eq(w(&r), 0x4012000000000000, "E2: the sum of two");
     r = -(q * q); assert_eq(w(&r), 0xC002000000000000, "E3: negated");
     assert_eq(q * q < 3.0, 1, "E4: compared");
@@ -55,10 +60,13 @@ fn f16(q: S): i64 {
     r = -(q * q); assert_eq(s(&r), 0xC0100000, "F8: negated");
     assert_eq(q * q < 3.0, 1, "F9: compared");
     var d: f64 = q * q; assert_eq(w(&d), 0x4002000000000000, "F10: into an f64, widened");
+    r = q * q * 2.0; assert_eq(s(&r), 0x40900000, "F11: F2 with no parentheses");
+    r = q / 2.0 * 4.0; assert_eq(s(&r), 0x40400000, "F12: ... F7");
     return 0;
 }
 fn f4(q: T): i64 {
     var r: f32 = (q * q) * 2.0; assert_eq(s(&r), 0x40900000, "G1: a 4-byte struct's");
+    r = q * q * 2.0; assert_eq(s(&r), 0x40900000, "G1b: ... with no parentheses");
     r = q * q + q * q; assert_eq(s(&r), 0x40900000, "G2: the sum of two");
     r = -(q * q); assert_eq(s(&r), 0xC0100000, "G3: negated");
     return 0;
@@ -71,6 +79,8 @@ var zt = T { 1.5 };
 syscall(39);
 var zd: f64 = (zr * zr) * 2.0;
 assert_eq(w(&zd), 0x4012000000000000, "Z1: at top level");
+var ze: f64 = zr * zr * 2.0;
+assert_eq(w(&ze), 0x4012000000000000, "Z2: ... with no parentheses");
 d16(zr);
 d8(zq);
 f16(zs);

@@ -2214,6 +2214,13 @@ S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct va
 (see *Parentheses, struct operands and `Str` fields*). Through 6.7.9 the first words were added,
 and in 6.7.10 before the fix `q` was a handle holding that sum.
 
+**Operators on structs group as they do on numbers (6.7.23):** `*` and `/` before `+` and `-`, and a chain left to
+right. `a / b / c` is `(a / b) / c`, `a / b * c` is `(a / b) * c`, `a + b * c` is `a + (b * c)`. Each result picks the next
+operator: a struct dispatches on its own struct's operator fn, and a scalar goes on as that scalar, so `q * q * 2.0`
+with `fn mul(self, o: R): f64` is the dot product times 2.0. Through 6.7.22 the right operand of `*` and `/` took the
+rest of the chain: `a / b / c` was `a / (b / c)`, silently, and `q * q * 2.0` crashed. Parentheses give any other
+grouping.
+
 **A global declared from a `*T` GLOBAL's name copies (6.7.16).** `var G: S8 = P;` / `var G: P3 = (P);` with `P`
 a `*S8` / `*P3` global copies the struct `P` points at, at every size, in the declaration zone and after the first
 statement, as the same line in a fn does (the user's D18 (a), 2026-10-19): `G` is its own copy, and a write to either
@@ -3036,11 +3043,19 @@ is read the same way: `((p), 1)` is refused as `(p, 1)` is, and since 6.7.13 so 
 struct type stays accepted: `&p` (an address, as
 `var q: *Q = &p;` is — into a `*S` parameter since 6.7.16, and into a by-value struct since 6.7.17, a pointer to
 another struct: below), an
-untyped variable (`var u = &p; bq(u)`), a literal, a call returning an
-integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`). Before v6.7.3 only a FIELD into an
+untyped variable (`var u = &p; bq(u)`), a string, a call returning an
+integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`); a number into a struct of 8 bytes or less, whose word it is. Before v6.7.3 only a FIELD into an
 address-passed parameter was checked: every other mismatch compiled clean and the callee read the
 argument with its own layout — `bq(p)` read past the 16-byte `Pt` (0), `bs(mk1(p))` returned `b.v.y`
 where `b.n` was 8, and `q + mkp()` or `sl(p)` for `sl(s: Str)` SIGSEGV'd.
+
+⚠ **A float or a constant into a by-value struct over 8 bytes is refused (6.7.23).** Such a parameter takes the
+struct's address, and a number is none: `take(2.0)`, `take(d)` with `d: f64` or `f32`, `take(5)`, `take(K)` of a
+number's or a bool's `const` or an enum constant, `take(0)`, `take(true)`, `take(K > 1.0)`, operators on them and an
+`if` expression whose every branch is one, through a call, a method, a named, tail or generic call and an operator's
+right operand (`q * 2.0`), into an inline enum and a variant's payload too: *cannot pass an f64 to struct
+parameter 'o' of 'take' - it takes the struct 'R'*. Through 6.7.22 each compiled and crashed when the call ran. `&q`, a
+`*R`, a handle, an untyped variable and a string are addresses and pass.
 
 ⚠ **A pointer to ANOTHER struct into a `*S` / `**S` parameter is refused too (6.7.16; the user's decision D97,
 2026-10-20).** The pointee is compared as the value is above: `nc1(&y)` with `y: Box<Pt>` and `fn nc1(p: *Box<i64>)`

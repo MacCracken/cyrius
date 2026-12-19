@@ -756,6 +756,7 @@ fn _bx_pcmpe_arg(S, fi, ord, noff): i64 {
     # 6.7.17 (D111): a struct value or call over 8 B too; 6.7.21 (D6): a variant's payload at any size. Not after the
     # argument's own refusal (a top-level call over 16 B: "needs storage in a fn's frame"), one error. CHANGELOG [6.7.21]
     if (_err_n + _tsc_n == en) { _ssc_arg(S, fi, ord, t); }
+    _sfs_arg(S, fi, ord, t, en);   # 6.7.23 (a17): a float or a constant into a by-value struct over 8 B
     _arr_parg(S, fi, ord, t);   # 6.7.17 (D109): an array's name into a pointer parameter
     var pk = _pbool_get(fi, ord);
     if (pk == 4) { _IFS_CHECK(S, 1, t); return _flt_slot(S, F64_TYID); }   # 6.7.23 (D2): an f32 widens
@@ -1010,7 +1011,7 @@ fn _bx_falloff_fi(S, fi): i64 {
 # `fn P_add(self, b: bool)`), as `p.add(5)` passes it — checked the same way. ⛔ 6.7.6 (FE): and
 # into an `f32` parameter it ROUNDS, as `_bx_pcmpe_arg` does for `p.add(1.5)` (the decision: every
 # write into an f32) — `r + 1.5` passed 1.5's f64 pattern and the callee read its low 32 bits (0).
-# The operand is still in rax: `_op_rhs` calls this right after PARSE_TERM.
+# The operand is still in rax: `_op_rhs` calls this right after its parse.
 fn _bx_op_rhs(S, fi, rb): i64 {
     var pk = _pbool_get(fi, 1);
     if (pk == 4) { _IFS_CHECK(S, 1, rb); return _flt_slot(S, F64_TYID); }   # 6.7.11: `p + 3` warns; 6.7.23: widens

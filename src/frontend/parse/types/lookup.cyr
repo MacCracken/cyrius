@@ -332,7 +332,7 @@ fn _vis_check_var(S, vi, noff): i64 {
     # One report per (var, line): the gate's "exactly once" contract, and a reader
     # gets one line per offending line of code.
     var _vcv_line = GTLINE(S, ti);
-    if (vi == _vcv_last_vi) { if (_vcv_line == _vcv_last_line) { return 1; } }
+    if (vi == _vcv_last_vi) { if (_vcv_line == _vcv_last_line) { _err_n = _err_n + 1; return 1; } }   # 6.7.23: a repeat
     _vcv_last_vi = vi;
     _vcv_last_line = _vcv_line;
     if (_derr_seen(ti, "_vis_check_var", vi, 0) == 1) { return 1; }   # 6.7.15: once per site (an instance)

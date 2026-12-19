@@ -665,7 +665,8 @@ fn _gs_mcall_sid(S, fi, a, r): i64 {
 # operands: the one applied last — the last `+` / `-`, else the last `*` / `/` (both loops are left-associative).
 # Anything else: -1. 6.7.16: a chain `a + b + c` was -1 (no struct read), so `var y: T = a + b + c;` with `Q_add`
 # returning a 16-byte Q left `g(5)` compiling and keeping the first word (D1's rule; met beside the user's D99).
-# CHANGELOG [6.7.16]
+# CHANGELOG [6.7.16] 6.7.23: `+% -% *%` are `+ - *` to the dispatch and were -1 here, so no reader knew their struct:
+# `(a +% b).h(d)?` with a `: stack` pair dereferenced the tag (139). CHANGELOG [6.7.23]
 fn _gs_top_op(S, lo, hi): i64 {
     var j = lo;
     var op = 0;
@@ -686,9 +687,9 @@ fn _gs_top_op(S, lo, hi): i64 {
             if (TOKTYP(S, e + 1) != 10) { return 0 - 1; }
             j = e;
         }
-        elif (t >= 6 && t <= 9) {
+        elif (_is_op_dispatch_tok(t) == 1) {   # 6.7.23: `+% -% *%` too
             if (prev == 0) { return 0 - 1; }
-            if (t <= 7) { op = j; } else { opm = j; }
+            if (t == 8 || t == 9 || t == 119) { opm = j; } else { op = j; }
             prev = 0;
         }
         else { return 0 - 1; }
@@ -712,9 +713,9 @@ fn _gs_op_sid(S, fi, a, lo, op, hi): i64 {
 # The operator fn of struct `ls` for the `+ - * /` at token op, or -1.
 fn _gs_op_fn(S, ls, op): i64 {
     var t = TOKTYP(S, op);
-    if (t == 6) { return _op_fn_peek(S, ls, "add", 3); }
-    if (t == 7) { return _op_fn_peek(S, ls, "sub", 3); }
-    if (t == 8) { return _op_fn_peek(S, ls, "mul", 3); }
+    if (t == 6 || t == 113) { return _op_fn_peek(S, ls, "add", 3); }
+    if (t == 7 || t == 116) { return _op_fn_peek(S, ls, "sub", 3); }
+    if (t == 8 || t == 119) { return _op_fn_peek(S, ls, "mul", 3); }
     if (t == 9) { return _op_fn_peek(S, ls, "div", 3); }
     return 0 - 1;
 }
@@ -1608,7 +1609,7 @@ fn _gen_call_head(S, fi, noff): i64 {
 # ⛔ 6.7.16 — A GENERIC OPERATOR fn IS CALLED AT THE INSTANCE ITS OPERANDS BIND, as its free call is (the user's
 # decision D85 (a), 2026-10-20): `b + p` with `fn P1_add<T>(l: P1, r: T): G1<T>` and p a `Pt` called the i64 base (y.v
 # held p's address) where `P1_add(b, p)` calls `P1_add$Pt`. The left operand [beg, opti) is argument 0 and the right
-# one (from the cursor to where PARSE_TERM ends it, `_opr_end`) argument 1, each read by the call's own readers
+# one (from the cursor to where `_op_rhs` ends it, `_opr_end`) argument 1, each read by the call's own readers
 # (`_gen_infer_tp`, through `_call_arg_pk`'s operator arm) with its end read as the call's `)` (`_opp_on`); then the
 # instance, or a scalar call of a stub or a base whose bound fails refused, as `_gen_call_head` decides — named at the
 # operator. Before the dispatch decides how the result returns and the operands pass: the instance's. `fi` the
@@ -2330,6 +2331,7 @@ fn _ta_xrefuse(S, at, np, n, gk, gi): i64 {
     if (_syntax_only == 1) { return 0; }   # as D6's `_ngt_refuse`
     if (_panic == 1) { return 0; }
     if (np == 2) { if (_ta_x3(S, gk, gi) == 1) { return 0; } }   # 6.7.16 (D8): refused at its declaration
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, at) == 0) { return 0; }
     var nm = gi;
     if (gk == 2) { nm = _fn_src_name(S, gi, L64(_fnt_names + gi * 8)); }   # `g`, a method's `P.m`
