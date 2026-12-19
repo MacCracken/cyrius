@@ -1,0 +1,128 @@
+# inline_body_names.tcyr — 6.7.23: a body parsed inside another fn sees none of that fn's names. An inline replay parses
+# the callee's tokens in the caller's frame, and a generic instance is emitted in the middle of the fn that asked for
+# it; a free name in either body was looked up among that fn's locals, captures and static arrays first. With `var g =
+# 5;` at top level, `#inline fn rd(x) { return x + g; }` called where a local `g` was in scope read the local (101 for
+# 6), wrote it, subscripted it, or called through it (a fault). No `#inline` is needed: a small generic fn and a fn
+# with a vector parameter are replayed unasked. Each row calls from a fn whose own name hides the one the body means,
+# and checks the caller's variable too. In crossos/: the replay runs on every target. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+struct Pair { a; b; }
+enum Cnt { KN = 5; }
+const KC = 7;
+var g = 5;
+var arr: i64[4] = { 11, 12, 13, 14 };
+var pr: Pair = Pair { 21, 22 };
+var cb = 0;
+
+#inline
+fn rd(x) { return x + g; }
+#inline
+fn rd_enum(x) { return x * KN; }
+#inline
+fn rd_const(x) { return x * KC; }
+#inline
+fn rd_addr(x) { return load64(&g) + x; }
+#inline
+fn rd_elem(x) { return arr[x]; }
+#inline
+fn rd_field(x) { return x + pr.b; }
+#inline
+fn wr(x) { g = x; return 0; }
+#inline
+fn rd2(g2) { return rd(g2 + 1) + g; }
+#inline
+fn rd_closure(x) { return fncall1(|y| y + g + x, 1); }
+#inline
+fn rd_cb(x) { return fncall1(cb, x); }
+#inline
+fn rd_fn(x) { return fncall1(&inc, x); }
+fn inc(x) { return x + 1; }
+
+fn gsmall<T>(x: T): T { return x + g; }
+fn gbig<T>(x: T): i64 {
+    var k = 0;
+    if (x == 1) { k = 1; }
+    while (k > 5) { k = k - 1; }
+    return k + g;
+}
+fn vlane(v: f64v2) { return load64(&v) + g; }
+
+fn locals() {
+    var g = 100;
+    var KN = 100;
+    var KC = 100;
+    var inc = 100;
+    assert_eq(rd(1), 6, "a global read, the caller's local of its name unread");
+    assert_eq(rd_enum(2), 10, "an enum constant");
+    assert_eq(rd_const(2), 14, "a const");
+    assert_eq(rd_addr(1), 6, "the address of a global");
+    assert_eq(rd_fn(1), 2, "the address of a fn");
+    assert_eq(rd2(1), 12, "a replay inside a replay");
+    assert_eq(rd_closure(1), 7, "a closure written in the body");
+    assert_eq(gsmall(1), 6, "a small generic fn, replayed unasked");
+    var v: f64v2;
+    store64(&v, 4);
+    assert_eq(vlane(v), 9, "a fn with a vector parameter, replayed unasked");
+    assert_eq(g + KN + KC + inc, 400, "the caller's locals are untouched");
+}
+fn aggregates() {
+    var arr: i64[4];
+    arr[1] = 60;
+    var pr: Pair = Pair { 50, 60 };
+    assert_eq(rd_elem(1), 12, "a global array's element");
+    assert_eq(rd_field(1), 23, "a global struct's field");
+    assert_eq(arr[1] + pr.b, 120, "the caller's array and struct are untouched");
+}
+fn calls_through() {
+    var cb = 5;
+    assert_eq(rd_cb(1), 2, "a call through a global fn pointer");
+    assert_eq(cb, 5, "the caller's local is untouched");
+}
+fn writes() {
+    var g = 100;
+    wr(9);
+    assert_eq(g, 100, "a write to the global leaves the caller's local");
+}
+fn captures() {
+    var g = 100;
+    var f = |y| rd(y) + g;
+    assert_eq(fncall1(f, 1), 106, "in a closure that captures the name");
+    var h = |y| { var z: i32 = y; return gbig<i32>(z) + g; };
+    assert_eq(fncall1(h, 1), 106, "a generic instance made in a closure that captures the name");
+}
+fn statics() {
+    var g[300000];
+    store64(&g, 100);
+    var y: i16 = 1;
+    assert_eq(rd(1), 6, "a static array of the name in the caller: the replay");
+    assert_eq(gbig<i16>(y), 6, "... and a generic instance emitted in that fn");
+    assert_eq(load64(&g), 100, "... which the caller still names");
+}
+fn arguments() {
+    var a = 1;
+    var x = 2;
+    assert_eq(rd(x) * 10 + rd(a), 76, "an argument named like the parameter is the caller's");
+}
+
+fn run_all() {
+    alloc_init();
+    cb = &inc;
+    locals();
+    aggregates();
+    calls_through();
+    captures();
+    statics();
+    arguments();
+    writes();
+    assert_eq(g, 9, "the global took the write");
+}
+run_all();
+var r = assert_summary();
+syscall(60, r);

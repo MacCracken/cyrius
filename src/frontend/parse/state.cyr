@@ -273,6 +273,38 @@ fn _fs_popto(S, mark): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — A BODY PARSED INSIDE ANOTHER FN SEES NONE OF THAT FN'S NAMES. The inline replay parses the callee's tokens
+# in the caller's frame and a generic instance is emitted in the middle of the fn that asked for it, and a free name
+# in either was looked up among that fn's names first: with `var g = 5;` at top level and `fn f(x) { return x + g; }`
+# replayed into a fn whose own `var g = 100;` was in scope, `f(1)` read 101 where the call reads 6 — and stored
+# through a local, called through one, or faulted. Not only under `#inline`: a small generic fn and a fn with a
+# vector parameter are replayed unasked. Three kinds of name are hidden while such a body is parsed: the caller's
+# slots (`_inl_lo`: FINDLOCAL answers none below it), its closure's captures (`_cl_snap_find`), and its static
+# arrays (`_fs_hide`), which are global names; a generic instance has its own slots, so only the last two reach it.
+# CHANGELOG [6.7.23]
+var _inl_lo = 0;   # the first slot of the replay being parsed; 0 = no replay
+var _fs_hid = 0;   # the static arrays [0, _fs_hid) are hidden
+# Hide every open fn-static from the body about to be parsed; the mark `_fs_unhide` puts them back by.
+fn _fs_hide(S): i64 {
+    var m = _fs_hid;
+    var i = m;
+    while (i < _fs_n) {
+        SVDEAD(S, L64(&_fs_vi + i * 8), 1);
+        i = i + 1;
+    }
+    _fs_hid = _fs_n;
+    return m;
+}
+fn _fs_unhide(S, m): i64 {
+    var i = m;
+    while (i < _fs_hid) {
+        SVDEAD(S, L64(&_fs_vi + i * 8), 0);
+        i = i + 1;
+    }
+    _fs_hid = m;
+    return 0;
+}
+
 var _cl_cap_slots[64];
 # 6.6.5 — the WORD COUNT of each capture. A closure captured every free variable as ONE
 # word, which is right for a scalar and wrong for an aggregate: an enclosing struct local or
@@ -573,7 +605,7 @@ fn _fnst_get_coro(b): i64 {
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
-# Words 232..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
+# Words 240..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
 fn _fnst_save(S): i64 {
     var b = alloc(328);
     store64(b, GLVAR(S));
@@ -587,6 +619,7 @@ fn _fnst_save(S): i64 {
     store64(b + 64, L64(S + 0x18F838));
     store64(b + 72, L64(S + 0x18F840));
     store64(b + 80, _in_defer);
+    store64(b + 232, _inl_lo);          # 6.7.23: the nested body has its own slots
     store64(b + 304, _cur_fn_has_defer);
     store64(b + 312, _cur_iself_sid);   # 6.7.0 (A4): kept, not cleared — a closure inherits it
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
@@ -601,6 +634,7 @@ fn _fnst_save(S): i64 {
     _loop_depth = 0;
     _brk_depth = 0;
     _in_defer = 0;
+    _inl_lo = 0;
     _cur_fn_has_defer = 0;
     S64(S + 0x18F840, 0);
     return b;
@@ -609,6 +643,8 @@ fn _fnst_save(S): i64 {
 fn _fnst_was_infn(b): i64 { return load64(b + 8); }
 # The enclosing fn's `_cur_fn_ix` snapshot `b` saved (`_fnst_put_cg`). 6.7.16
 fn _fnst_fn_ix(b): i64 { return load64(b + 152); }
+# Its replay floor (`_inl_lo`): a closure written in a replayed body captures from that slot up. 6.7.23
+fn _fnst_inl_lo(b): i64 { return load64(b + 232); }
 # Leave the nested fn: drop its return patches and defer entries (both already emitted and
 # patched by it), then put every enclosing global back.
 fn _fnst_restore(S, b): i64 {
@@ -626,6 +662,7 @@ fn _fnst_restore(S, b): i64 {
     S64(S + 0x18F838, load64(b + 64));
     S64(S + 0x18F840, load64(b + 72));
     _in_defer = load64(b + 80);
+    _inl_lo = load64(b + 232);
     _cur_fn_has_defer = load64(b + 304);
     _cur_iself_sid = load64(b + 312);
     _tcp_base = load64(b + 320);

@@ -689,9 +689,15 @@ fn _lnx_out(li): i64 {
     if (nx != 0) { store64(_lnx_pv + (nx - 1) * 8, pv); }
     return 0;
 }
-# Find fn local variable by name: the highest slot below GFLC holding it (inner scopes shadow outer), else -1. Its
-# chain, or the walk (`_fl_walk`) for a value that is no name-pool offset or while a name not hashed is in the table.
+# Find fn local variable by name: the highest slot below GFLC holding it (inner scopes shadow outer), else -1. In an
+# inline replay's body none of the caller's: a slot below `_inl_lo` (parse/state.cyr) answers -1. CHANGELOG [6.7.23]
 fn FINDLOCAL(S, noff): i64 {
+    var r = _fl_find(S, noff);
+    if (r < _inl_lo) { return 0 - 1; }
+    return r;
+}
+# Its chain, or the walk (`_fl_walk`) for a value that is no name-pool offset or while a name not hashed is in the table.
+fn _fl_find(S, noff): i64 {
     if (_lnx_odd > 0 || _lnx_hd == 0) { return _fl_walk(S, noff); }
     if (noff < 0 || noff >= GNPOS(S)) { return _fl_walk(S, noff); }
     var g = load64(S + 0x18DA10);   # GFLC

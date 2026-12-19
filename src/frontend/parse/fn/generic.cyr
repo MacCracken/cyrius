@@ -2129,7 +2129,12 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     var sv_rd = _rd_inst_enter();     # 6.7.16: the instance's levels count from 0 (`_rd_enter`)
     var sv_opp = _opp_park(S);        # 6.7.16: the body parsed with no operand's end read as `)` (`_op_gen_head`)
     var sv_pn = _panic;               # 6.7.16: the enclosing statement's panic latch (`_inst_relatch`)
+    var sv_cap = _cl_capturing;       # 6.7.23: nor does its body see the enclosing fn's captures and static arrays
+    _cl_capturing = 0;
+    var sv_fsh = _fs_hide(S);
     PARSE_FN_DEF(S);
+    _fs_unhide(S, sv_fsh);
+    _cl_capturing = sv_cap;
     _inst_relatch(sv_pn);
     _opp_unpark(S, sv_opp);
     _rd_inst_exit(sv_rd);

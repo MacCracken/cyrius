@@ -565,8 +565,12 @@ fn _fnc_pe_vec(S, fi, noff): i64 {
 # caller's 0 too, restored after. CHANGELOG [6.7.16]
 # 6.7.21: the replayed fn is recorded (`_inl_rfi`) for the multi-value return that rounds an f32 instance's element
 # (`_mret_f32_round`); its single `return` rounds by `_cur_fn_ret_scalar`, carried in below as a vector class is.
+# 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr).
 var _inl_rfi = 0 - 1;
-fn _inl_replay_body(S, fi): i64 {
+fn _inl_replay_body(S, fi, lo): i64 {
+    var slo = _inl_lo;
+    var fsh = _fs_hide(S);
+    _inl_lo = lo;
     var sid = _cur_fn_ret_sid;
     var pair = _cur_fn_ret_pair;
     var rs = _cur_fn_ret_scalar;
@@ -578,6 +582,8 @@ fn _inl_replay_body(S, fi): i64 {
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
     if (GFRS(S, fi) != 0 - 10) { if (rs == 0 - 10) { _cur_fn_ret_scalar = 0; } }   # 6.7.21: nor an f32 caller's rounding
     _cov_body(S, fi, 0 - 1);
+    _inl_lo = slo;
+    _fs_unhide(S, fsh);
     _inl_rfi = rfi;
     _cur_fn_ret_sid = sid;
     _cur_fn_ret_pair = pair;
@@ -888,7 +894,7 @@ fn PARSE_FNCALL(S, noff): i64 {
                     if (_is_simd_any(S, _cfrs) == 1) { _cur_fn_ret_scalar = _cfrs; }
                     if (_cfrs == 0 - 10) { _cur_fn_ret_scalar = _cfrs; }   # 6.7.21 (D8): its `return` rounds
                     STI(S, GFBS(S, fi));
-                    _inl_replay_body(S, fi);   # 6.7.10 (P5-B) the coverage hit, then PARSE_PROG; 6.7.14 the caller's struct class masked
+                    _inl_replay_body(S, fi, saved_flc);   # 6.7.10 (P5-B) the coverage hit, then PARSE_PROG; 6.7.14 the caller's struct class masked
                     _cur_fn_ret_scalar = _rs_saved;
                     _inl_scope_end(S, _sdep_saved);   # 6.7.14: + the replay's local consts
                     _bx_falloff_fi(S, fi);   # 6.7.3: an inlined bool callee off its end is `false` too
