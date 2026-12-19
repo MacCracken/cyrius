@@ -9415,8 +9415,8 @@ An `f64` value the instance returns as its `T` rounds once too, in every spellin
 literal stays `f64`, and a scalar `f32` field infers `i64` as an `f64` one does. Through
 6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
 the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
-instance** — float math where it was integer math on the bit pattern. A `: f32` return
-type stays refused (6.7.16's D9): only a `: T` at an `f32` instance returns one.
+instance** — float math where it was integer math on the bit pattern. Since 6.7.23 a fn
+may be declared `: f32` itself (the user's D20), and returns it the same way.
 There is no per-type specialization syntax (the agent default a7, 6.7.21): a body that
 needs a different formula at each precision branches on `sizeof(T)`, which is a constant
 in each instance, each arm typed by `T` —
@@ -9578,7 +9578,7 @@ parameter may be **forwarded** — `fn outer<T>(p: T) { return inner<T>(p); }` c
 `inner`'s instance for whatever `T` is bound to (v6.6.8; before that `T` read as
 "no type" and the call silently hit the i64 base, returning 0 for a struct `T`). A
 type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f32`/`f64`, or a type parameter in
-scope (`f32` since 6.7.21, D8 — a type argument, but still no return type); anything else (an
+scope (`f32` since 6.7.21, D8); anything else (an
 undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
 `g<Nonexist<u8>>(0)` is *unknown type 'Nonexist' as a type argument*, and a type parameter
 written with arguments (`h<T<u8>>`) is *a type parameter takes no type arguments* (6.7.14;

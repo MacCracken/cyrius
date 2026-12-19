@@ -2035,7 +2035,7 @@ No block for TA-3 (tests only), TA-5 (a gate over this repo's own tests; a consu
   - A library that generates its f64 tier from an f32 one by a source transform (the issue's filers do) can write one
     generic body and instantiate it at both precisions. A formula that differs per precision branches on
     `sizeof(T) == 4` (the agent default a7; there is no specialization syntax).
-  - A `: f32` return type stays refused (6.7.16's D9). Only a `: T` at an f32 instance returns an f32: binary32 in the
+  - A `: f32` return type stays refused (6.7.16's D9; until 6.7.23). Only a `: T` at an f32 instance returns an f32: binary32 in the
     register an f64 return uses (xmm0 on the x86 family, x0 on aarch64, r0 on cx). ⚠ On aarch64 that is not AAPCS64's
     s0, so it is not a C-`float`-compatible return (beyond D8's text, "the float return register").
 
