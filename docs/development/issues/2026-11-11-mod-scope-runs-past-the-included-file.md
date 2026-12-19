@@ -1,7 +1,10 @@
 # `mod NAME;` in an included file stays in force to the end of the compilation unit, so it mangles the includer's own functions — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-11. The repro exits 1.
-**Placement:** 6.7.22 — frontend and CLI (picked at the open, 2026-12-18; wave 2, lane lang, unit F1) — never 7.x.
+**Placement:** 6.7.23 — its decision round: what else a `mod` covers (globals, constants, enum members, a module's own short calls) — never 7.x.
+**Half shipped in 6.7.22:** the scope is fixed (D3, lane lang; `tests/gates/frontend/mod_scope_is_its_file.sh`). The repro, run with
+`CYRIUS_RESOLVED=1`, prints `main returned 7`, rc 0. Its manifest pins 6.7.18: where the store holds 6.7.18 it is built by that toolchain
+and still fails, rc 1.
 **Decision (user, 2026-12-18, at the 6.7.22 open):** D3 — `mod NAME;` prefixes the functions of the file that says it and no other, neither the including program nor the files it includes. How much a namespace covers (globals, consts, short calls) was not asked: this issue stays open for that part.
 **Discovered:** 2026-11-11, by ushma's Rust → Cyrius port (M0 probe 6, `ushma/docs/development/port-parity.md` §3).
 **Reporter:** ushma 2.0.0 port (`ushma/docs/development/ushma-port-plan.md` §8; ushma ADR 0001 amendment)
