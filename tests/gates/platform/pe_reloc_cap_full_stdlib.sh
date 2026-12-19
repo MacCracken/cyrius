@@ -24,10 +24,21 @@
 # ⭐ THIS GATE IS ALSO THE `cycc_win` AXIS `folds_agnos_parity.sh` NEVER HAD. That gate has
 # an agnos axis ONLY, which is precisely why a PE-only ceiling could sit here unnoticed
 # while a green suite reported the folds fine.
+#
+# 6.7.22 — axis 3 looked for `S64(S + 0x1DC000` / `L64(S + 0x1DC000` only, so the table pointed back at the window
+# (`_pe_reloc_base = S + 0x1DC000`) read as "only in prose". The address may stand in no code of the PE backend now.
+# And a fold absent from lib/ was a note, with the axis green. CHANGELOG [6.7.22]
+#
+# MUTATION (programs/dev/mutate.cyr runs these), one per axis: the old 8,192 cap; the table back in the
+# fixed window; the heap map calling the window live; a function-table ceiling the Linux build needs more than.
+# mutant: cap_8192 src/backend/pe/emit.cyr - "var _PE_RELOC_CAP        = 65536;" => "var _PE_RELOC_CAP        = 8192;" -> "axis 1 [mabda]: PE build hit the base-relocation ceiling"
+# mutant: window_back src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 0x1DC000;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
+# mutant: map_live src/main.cyr - "#   0x1DC000  (FREED v6.5.26" => "#   0x1DC000  (v6.5.26" -> "axis 4: heap map still describes 0x1DC000"
+# mutant: linux_table_small src/frontend/parse/fn/table.cyr _fnt_grow "    if (nc > 131072) {" => "    if (nc > 2048) {" -> "axis 2: the Linux build of the same full-stdlib source regressed"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_reloc_cap_full_stdlib: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
@@ -82,7 +93,7 @@ echo "  ok axis 0: a $npre-module full-stdlib preamble"
 # mabda is the biggest reloc consumer; yukti is the one SYS_IOCTL used to block; sigil is a
 # third independent large fold.
 for d in mabda yukti sigil; do
-    [ -f "lib/$d.cyr" ] || { echo "  note: lib/$d.cyr absent — skipped"; continue; }
+    [ -f "lib/$d.cyr" ] || { echo "  FAIL axis 1 [$d]: lib/$d.cyr is missing"; fail=1; continue; }
     grep -v "lib/$d\.cyr" "$D/pre.txt" > "$D/p.cyr"
     printf 'include "lib/%s.cyr"\nfn main(): i64 { return 0; }\n' "$d" >> "$D/p.cyr"
     CYRIUS_TARGET_WIN=1 "$CC" < "$D/p.cyr" > "$D/o.bin" 2>"$D/e.err" || true
@@ -113,15 +124,13 @@ fi
 
 # --- axis 3: the fixed 0x1DC000 window must be GONE from the emitter ---
 # A future edit that reintroduces the hardcoded base silently reinstates the ceiling.
-if grep -q "0x1DC000" src/backend/pe/emit.cyr; then
-    if grep -E "(S64|L64)\(\s*S \+ 0x1DC000" src/backend/pe/emit.cyr >/dev/null 2>&1; then
-        echo "  FAIL axis 3: src/backend/pe/emit.cyr ACCESSES the fixed 0x1DC000 window again — the ceiling is back"
-        fail=1
-    else
-        echo "  ok axis 3: 0x1DC000 appears only in prose, not as a live access"
-    fi
+# Code, not prose: the address on a line before any `#`.
+if grep -inE '^[^#]*0x1DC000' src/backend/pe/*.cyr > "$D/w.txt"; then
+    echo "  FAIL axis 3: the PE backend uses the fixed 0x1DC000 window again — the ceiling is back:"
+    sed 's/^/      /' "$D/w.txt"
+    fail=1
 else
-    echo "  ok axis 3: no reference to the fixed 0x1DC000 window"
+    echo "  ok axis 3: no code of the PE backend names the fixed 0x1DC000 window"
 fi
 
 # --- axis 4: the heap map must record 0x1DC000 as freed ---
