@@ -764,6 +764,7 @@ fn _fla_addr(S, fi, argc, tail): i64 {
     _fla_hit = 0;
     var ps = GFPSID(S, fi, argc);
     if (ps > 0) { if (ps != _fla_ft) {
+            _refuse_in_sync(S);   # 6.7.23: the call parses on to its `;`: `s(h.b); t(7);` lost the second call's error
             ERR_IDENT(S, "cannot pass ", _fla_name, " to a parameter of a different struct type in a call to ", _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
             return 0;
         } }
