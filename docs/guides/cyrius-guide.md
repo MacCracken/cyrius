@@ -9213,7 +9213,8 @@ fn f(v): i64 {
   builtin, a generic const fn.
 - **The same answer as run time.** Typing is the runtime's: an operator takes its f64 form when
   its LEFT operand is f64 (its f32 form when it is f32, a literal beside an f32 being one, 6.7.23), and an integer
-  right operand contributes its bits. f64 is computed
+  right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 0
+  in silence). f64 is computed
   by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
   with x86-64 and AArch64 — round to nearest even, subnormals, infinities, signed zeros. A NaN
   is refused (its bits differ between targets), as are division by zero, an f64 out of the

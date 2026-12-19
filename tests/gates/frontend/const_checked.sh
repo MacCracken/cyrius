@@ -347,6 +347,61 @@ refused f15 "parameter 'x' of 'g' is untyped: a float default needs it declared"
 exits f16 1 "F16: an integer keeps its bits" 'const K: f32 = 1;\nvar x: f32 = K;\nsyscall(60, load32(&x));\n'
 n=$(grep -c "^warning:<source>:1:16: an integer stored into an f64/f32 slot keeps its integer bits" "$T/f16.err")
 [ "$n" -eq 1 ] && ok "F16: ... with a var's warning, once, at the value" || bad "F16: $n such warnings at 1:16: $(grep '^warning' "$T/f16.err" | head -2 | tr '\n' '|')"
+# X (6.7.23) — a float mix in a const context warns as the same line in run-time code does; it was computed on the bits in
+# silence (`const A = 1.5 * 2;` is 0). Each line of the program: its warning, or none. MUTATION: the compiler before it
+# -> RED X1 (17 lines silent), X2 green.
+cat > "$T/x.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+const fn sq(x: f64): f64 { return x * x; }
+const fn hf(x: f32): f32 { return x * 0.5; }
+const N = 2;
+const D = 0.5 + 0.25;
+const K: f32 = 0.5;
+const A1 = 1.5 * 2;                          # W1
+const A2 = 2 * 1.5;                          # W2
+const A3 = 1.5 < 2;                          # W0
+const A4 = 7.5 % 2.0;                        # W11
+const A5 = sq(3);                            # W4
+const A6 = sq(x: 3);                         # W4
+const A7 = 1.5 * N;                          # W1
+const A8 = K * 2;                            # W5
+const A9 = K * (0.5 + 0.25);                 # W5
+const B1 = (0.5 + 0.25) * K;                 # W10
+const B2 = K < 1;                            # W8
+const B3 = K % K;                            # W12
+const B4 = hf(3);                            # W4
+const B5 = 2 * K;                            # W9
+const B6 = 1 < K;                            # W8
+const B7 = K < (0.5 + 0.25);                 # W7
+const B8 = if (1 == 1) { 1.5 } else { 1.5 * 2 };   # W1
+const C1 = 1.5 * 2.0 + K;                    # W10
+const C2 = K * 2.0 + D * K - 0.5;            # -
+const C3 = K < 0 || 1.5 < 0 || 0.25 < K;     # -
+const C4 = sq(0) + sq(0x3FF0000000000000);   # -
+const C5 = 1 + 2 * 3 % 4;                    # -
+var L: f64[2] = { 1.5, 1.5 * 2 };            # W1
+fn f(): i64 { const M = 1.5 * 2; return 5; }   # W1
+syscall(60, f());
+CYR
+build x
+xw() { case $1 in
+    0) echo "comparison mixes f64 and integer operands";; 1) echo "f64 arithmetic with a non-f64 right operand";;
+    2) echo "integer arithmetic with an f64 right operand";; 4) echo "an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)";;
+    5) echo "f32 arithmetic with a non-f32 right operand";; 7) echo "comparison mixes f64 and f32 operands";;
+    8) echo "comparison mixes f32 and integer operands";; 9) echo "integer arithmetic with an f32 right operand";;
+    10) echo "f64 arithmetic with an f32 right operand";; 11) echo "\`%\` on an f64 is the integer remainder of its bits (call f64_fmod)";;
+    12) echo "\`%\` on an f32 is the integer remainder of its bits (call f32_fmod)";; esac; }
+xbad=0; xn=0; ln=0
+while IFS= read -r l; do
+    ln=$((ln + 1))
+    case "$l" in *"# W"*) want=$(xw "${l##*# W}");; *"# -") want="";; *) continue;; esac
+    xn=$((xn + 1))
+    got=$(sed -n "s/^warning:<source>:$ln:[0-9]*: //p" "$T/x.err" | tr '\n' ';' | sed 's/;$//')
+    [ "$got" = "$want" ] || { bad "X1: line $ln: \"$got\", want \"$want\": $l"; xbad=1; }
+done < "$T/x.cyr"
+[ "$rc" -eq 0 ] && [ "$xbad" -eq 0 ] && [ "$xn" -eq 24 ] && ok "X1: 24 forms, each with run-time code's warning or none" || bad "X1: rc $rc, $xn forms read (want 24)"
+CYRIUS_TYPE_CHECK=0 "$CC" < "$T/x.cyr" > "$T/x0.bin" 2> "$T/x0.err" || true
+if cmp -s "$T/x.bin" "$T/x0.bin" && ! grep -q '^warning' "$T/x0.err"; then ok "X2: CYRIUS_TYPE_CHECK=0 silences them, the binary the same"; else bad "X2: CYRIUS_TYPE_CHECK=0: $(grep -c '^warning' "$T/x0.err") warnings, or another binary"; fi
 # S (6.7.14) — a refused const does not hold the cascade latch: each evaluation prints its own error,
 # and pass 2 starts unlatched (issues/archived/2026-10-09-const-sweep-swallows-later-const-errors.md's table)
 cp "$ROOT/docs/development/issues/repros/2026-10-09-const-sweep-swallows-later-const-errors.cyr" "$T/s0.cyr"

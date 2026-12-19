@@ -207,10 +207,11 @@ fn _ce_atom(S): i64 {
     var bk = _ce_k;
     _ce_k = 3;   # 6.7.3: a comparison is a bool
     if (_ce_err == 1) { return 0; }
+    var fk = _ce_fjoin(ak, ab, bk);
+    _ce_mix(S, _ce_mixk(ak, bk, b, _ce_b32, fk, 1), _ce_ti);
     if (_ce_skip > 0) { return 0; }
     if (ak == 2 || bk == 2) { _ce_bad(S, "a string in a comparison: a const string is a value to pass, not to compare", 75); return 0; }
     var c = 0;
-    var fk = _ce_fjoin(ak, ab, bk);
     if (fk == 5) { a = _ce_f32op(a, ak, ab); b = _ce_f32op(b, bk, _ce_b32); fk = 1; }   # 6.7.23
     if (fk == 1) {
         _sf_err = 0;
@@ -276,6 +277,44 @@ fn _ce_term(S): i64 {
     }
     return v;
 }
+# ⛔ 6.7.23 — A FLOAT MIX IN A CONST CONTEXT WARNS, AS THE SAME LINE IN RUN-TIME CODE DOES (6.6.8, 6.7.23's rules: `_flt_join`,
+# `_INT_F64_MIX`, `_flt_mod_warn`). The evaluator computes what the run-time arithmetic computes, an integer operand's raw
+# bits included, and said nothing: `const A = 1.5 * 2;` was 0 in silence, `const C = 1.5 < 2;` 0. The value is unchanged.
+# An untaken branch or operand is judged too, as its calls are (6.7.14). Not a const fn's body, which the parser compiles
+# and judges once, nor the quiet probe's line, which is compiled too. `kind` as `_FLT_TYPE_WARN`'s, 0 - 1 none; at the token after the right operand,
+# where the run-time warning stands. CHANGELOG [6.7.23]
+fn _ce_mix(S, kind, ti): i64 {
+    if (kind < 0) { return 0; }
+    if (_ce_infn == 1) { return 0; }
+    if (_ce_quiet == 1 || _ce_err == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _FLT_TYPE_WARN(S, kind);
+    STI(S, sv);
+    return 0;
+}
+# The kind of the mix `left OP right`: arithmetic (`cmp` 0) or a comparison (1), where the integer 0's bits are 0.0's.
+# `fk` is the kind the operation works in (`_ce_fjoin`), `bb` the right operand's `_ce_b32`.
+fn _ce_mixk(ak, bk, b, bb, fk, cmp): i64 {
+    if (ak == 2 || bk == 2 || ak == 4 || bk == 4) { return 0 - 1; }
+    if (fk == 5) {
+        if (bk == 5) { return 0 - 1; }
+        if (bk == 1) { if (bb >= 0) { return 0 - 1; } if (cmp == 1) { return 7; } return 5; }
+        if (cmp == 0) { return 5; }
+        if (b == 0) { return 0 - 1; }
+        return 8;
+    }
+    if (fk == 1) {
+        if (bk == 1) { return 0 - 1; }
+        if (bk == 5) { if (cmp == 1) { return 7; } return 10; }
+        if (cmp == 0) { return 1; }
+        if (b == 0) { return 0 - 1; }
+        return 0;
+    }
+    if (bk == 1) { if (cmp == 1) { return 0; } return 2; }
+    if (bk == 5) { if (cmp == 1) { return 8; } return 9; }
+    return 0 - 1;
+}
 # One binary operator, the left operand's static kind choosing int or float (as PEXPR / PARSE_TERM); `ab` the left
 # operand's `_ce_b32`, the right one's still in it.
 fn _ce_binop(S, t, a, ak, ab, b, bk): i64 {
@@ -285,6 +324,11 @@ fn _ce_binop(S, t, a, ak, ab, b, bk): i64 {
     if (_ce_err == 1) { return 0; }
     var fk = 0;
     if (t == 6 || t == 7 || t == 8 || t == 9) { fk = _ce_fjoin(ak, ab, bk); }
+    if (t == 34) {
+        if (ak == 5 || bk == 5) { _ce_mix(S, 12, _ce_ti); }
+        elif (ak == 1 || bk == 1) { _ce_mix(S, 11, _ce_ti); }
+    }
+    if (t == 6 || t == 7 || t == 8 || t == 9) { _ce_mix(S, _ce_mixk(ak, bk, b, bb, fk, 0), _ce_ti); }
     if (_ce_skip > 0) { _ce_k = fk; return 0; }   # 6.7.4: 4 is still unknown
     if (ak == 2 || bk == 2) { _ce_bad(S, "a string in arithmetic: a const string is a value to pass, not to compute with", 78); return 0; }
     if (fk == 5) { return _ce_f32bin(S, t, _ce_f32op(a, ak, ab), _ce_f32op(b, bk, bb)); }
@@ -780,9 +824,11 @@ fn _ce_call(S, noff): i64 {
     if (TOKTYP(S, _ce_ti) != 11) {
         var go = 1;
         while (go == 1) {
+            var at = _ce_ti;
             var av = _ce_expr(S);
             var ak = _ce_k;
             if (_ce_err == 1) { _ce_sp = base; return 0; }
+            _ce_arg_mix(S, fi, n, av, ak, at);
             var ae = _ce_fr_push(S, 0 - 1, av, ak, 8);
             if (ae >= 0) { store64(_ce_st + ae * 48 + 40, _ce_b32); }
             n = n + 1;
@@ -803,6 +849,13 @@ fn _ce_call(S, noff): i64 {
 # callee then runs on all of them. The refusals are the parser's texts (C2-C6), said only in a
 # const context of its own (`_ce_infn == 0`) — a const fn's body is compiled by the parser too,
 # which reports the same call once.
+fn _ce_arg_mix(S, fi, k, v, ak, ti): i64 {
+    if (ak != 0) { return 0; }
+    var pk = _pbool_get(fi, k);
+    if (pk != 3) { if (pk != 4) { return 0; } }
+    if (_ic_val_k(v, 5 - pk) == 1) { _ce_mix(S, 4, ti); }
+    return 0;
+}
 fn _ce_call_named(S, fi): i64 {
     var max = L64(_fnt_params + fi * 8);
     var noff = _bx_fname(S, fi);
@@ -838,8 +891,10 @@ fn _ce_call_named(S, fi): i64 {
             _ce_sp = base;
             return 0;
         }
+        var vt = _ce_ti;
         var av = _ce_expr(S);
         if (_ce_err == 1) { _ce_sp = base; return 0; }
+        _ce_arg_mix(S, fi, pi, av, _ce_k, vt);
         store64(e + 8, av);
         store64(e + 16, _ce_k);
         store64(e + 40, _ce_b32);

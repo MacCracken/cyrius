@@ -119,6 +119,8 @@ does or builds; never a per-repo worklist.*
   Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
 - An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
 - `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
+- The same mixes in a const's value, an array list, `#assert` and a const fn's argument (`const A = 1.5 * 2;`, `sq(3)` with
+  `x: f64`), which were silent there.
 - `d < 0 - 1` with `d: f64`: only the literal 0 itself is exempt. It compared d with the integer -1's bits; write `-1.0`.
 - `d < x` with an `f32` x says "f64 and f32", not "f64 and integer", and `-c` on an untyped variable holding an `f32` says
   "declare it f32": a script that matches those texts changes. `d < f64_sqrt(u)` with an untyped u no longer warns.
