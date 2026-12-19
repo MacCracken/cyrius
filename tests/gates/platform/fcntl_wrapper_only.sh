@@ -32,8 +32,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=build/cycc
-[ -x "$CC" ] || { echo "FAIL: fcntl_wrapper_only: $CC missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: fcntl_wrapper_only: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: fcntl_wrapper_only: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAIL=0
@@ -123,9 +123,9 @@ $(echo "$out" | grep -E 'FAIL|passed' | head -6)"
     fi
     ok "axis D ($leg): $(echo "$out" | tail -1)"
 }
-run_leg host "$ROOT/$CC"
+run_leg host "$CC"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
-    ( ulimit -c 0; "$ROOT/$CC" < src/main_aarch64.cyr > "$D/cc_a64" ) 2>/dev/null || true
+    ( ulimit -c 0; "$CC" < src/main_aarch64.cyr > "$D/cc_a64" ) 2>/dev/null || true
     if [ -s "$D/cc_a64" ]; then chmod +x "$D/cc_a64"; run_leg aarch64 "$D/cc_a64" qemu-aarch64
     else bad "axis D: src/main_aarch64.cyr did not build a cross compiler"; fi
 else

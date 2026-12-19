@@ -42,7 +42,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: folds-agnos-parity: no compiler at $CC"; exit 1; }
 # v6.6.6: CHECK THE TEMP DIR. Unchecked, a failed mktemp left D empty, every probe path became
 # root-absolute (/lin.cyr, /ag.err), each Linux build "failed", all 12 folds were classed SKIP —
 # and the gate PASSED "0/12 … (12 skipped)". CHANGELOG [6.6.6]

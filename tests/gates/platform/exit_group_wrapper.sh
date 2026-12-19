@@ -32,7 +32,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: exit_group_wrapper: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: exit_group_wrapper: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -104,15 +105,15 @@ check "code templates using sys_exit_group" 7 "$n_eg"
 # The prose templates taught the old epilogue as THE idiom, which is how a consumer
 # learned it in the first place. They must now teach the portable one.
 for gs in getting-started-bin getting-started-port; do
-    n=$(grep -c 'sys_exit_group' "programs/cyrius-init-templates/$gs" 2>/dev/null || echo 0)
-    check "$gs documents sys_exit_group" "yes" "$([ "$n" -ge 1 ] && echo yes || echo no)"
+    n=$(grep -c 'sys_exit_group' "programs/cyrius-init-templates/$gs" 2>/dev/null || true)
+    check "$gs documents sys_exit_group" "yes" "$([ "${n:-0}" -ge 1 ] && echo yes || echo no)"
 done
 
 # ── AXIS 4: the portable name exists on every syscall peer. Windows and agnos do NOT
 # include syscalls_linux_common.cyr, so a single definition there is not enough.
 echo "axis 4 — sys_exit_group defined on all three syscall peer families:"
 for peer in syscalls_linux_common syscalls_windows syscalls_x86_64_agnos; do
-    n=$(grep -cE '^fn sys_exit_group\(' "lib/$peer.cyr" 2>/dev/null || echo 0)
+    n=$(grep -cE '^fn sys_exit_group\(' "lib/$peer.cyr" 2>/dev/null || true)
     check "lib/$peer.cyr" 1 "$n"
 done
 # Windows must route through SYS_EXIT, never 231 (no PE reroute for 231).
