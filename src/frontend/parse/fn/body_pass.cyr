@@ -113,6 +113,21 @@ fn _nopf_ok(S, cp, ln, fn_start, j0, j1): i64 {
     return 1;
 }
 
+# ⛔ 6.7.23 — A SLOT THAT WAS PART OF AN AGGREGATE IS NO REGISTER CANDIDATE, WHOEVER HAS IT LAST. `_fn_ra_pick` reads a
+# slot's type at the fn's end, and a replay clears its slots' when it is done: the second word of a vector its body
+# copied (`fn cp(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return r; }`, replayed unasked) was promoted, its stores
+# went to the register, and the vector load read the frame — lane 1 was stale. Every slot that ever was part of one is
+# barred (`uns`) in a fn that replayed anything. CHANGELOG [6.7.23]
+fn _agg_ever_bar(uns): i64 {
+    if (_inl_any == 0) { return 0; }
+    var i = 0;
+    while (i < 256) {
+        if (load8(&_agg_ever + i) != 0) { store8(uns + i, 1); }
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Check if a codebuf offset is a jump target (recorded by EPATCH)
 fn IS_JUMP_TARGET(S, off): i64 {
     if (_jir_n > _jir_lo) { if (_jir_in(off) == 1) { return 1; } }   # 6.7.16: inside an instance (`_jt_merge`)

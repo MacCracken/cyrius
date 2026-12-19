@@ -68,6 +68,7 @@ fn _inl_bind_param(S, rec, k, lo): i64 {
     SLNAME(S, li, _inl_pw(rec, k, 0));
     SLDEP(S, li, GSDEP(S) | _inl_pw(rec, k, 3));
     SLTYPE(S, li, t);
+    if (_inl_pw(rec, k, 1) > 1) { _agg_ever_note(li, _inl_pw(rec, k, 1)); }   # its span came with the marks, not SLAGG
     if (GLPTRP(S, li) == 1 || (t > 0 && t < 8)) { SSLICE_W(S, li, _inl_pw(rec, k, 4)); }
     if (GLDSC(S, li) == 1) { S64(_dsc_tn + li * 8, _inl_pw(rec, k, 5)); }
     return 0;
@@ -825,7 +826,16 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
 # value-form SIMD wrapper is `var r: <vec>; ..; return r;` (v6.5.52: "duplicate variable" at lib/simd.cyr).
 # ⚠ GFLC is deliberately NOT restored: the body's EMITTED CODE addresses these slots, and a later local in one of them
 # aliased it — measured: simd_ints SIGSEGV'd at run time while compiling clean. The slots stay spent.
+var _inl_any = 0;   # 1 = a replay ended in this fn, its slots' types cleared (`_agg_ever_bar`)
+# A fn starts: no replay in it yet. 6.7.23
+fn _inl_fn_start(): i64 {
+    _inl_any = 0;
+    _inl_tk = 0;
+    _agg_ever_reset();
+    return 0;
+}
 fn _inl_win_end(S, lo): i64 {
+    _inl_any = 1;
     var top = GFLC(S);
     if (top > _flc_hwm) { _flc_hwm = top; }
     var i = lo;

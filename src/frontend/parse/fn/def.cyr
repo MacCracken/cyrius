@@ -3518,6 +3518,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                     ag_li = ag_li + 1;
                 }
 
+                _agg_ever_bar(&ra_unsafe);   # 6.7.23: and every slot that was part of one in a replay
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -4666,7 +4667,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     SINFN(S, 1);
     SFLC(S, 0);
     _flc_hwm = 0;   # v6.3.37 (A3) — reset the inline param-slot high-water per fn
-    _inl_tk = 0;   # 6.7.23
+    _inl_fn_start();   # 6.7.23
     _fn_local_addr = 0;   # v6.5.14 — reset the escaped-frame-address flag per fn
     # v6.0.7 — return-patch storage migrated from fixed array
     # (S + 0x18DA20, cap 256) to rp_vec. Per-fn reset is now

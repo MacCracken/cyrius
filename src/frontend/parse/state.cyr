@@ -107,10 +107,15 @@ fn _prov_refs(win_s, win_e, cp_s, cp_e, disp): i64 {
     }
     return 0;
 }
+# ⛔ 6.7.23 — EVERY WORD OF THE SLOT IS ASKED, not each 16 bytes' first. `r = b;` copies a vector a word at a time, and
+# `b`'s first word went through the redirect: the second was the only reference to the copy, the scan looked for the
+# first's displacement, and the copy was deleted under it — `fn cp(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return
+# r; }` gave lane 1 a stale word. CHANGELOG [6.7.23]
 fn _prov_dead(win_s, win_e, cps, cpe, disp, nsl): i64 {
-    if (_prov_refs(win_s, win_e, cps, cpe, disp & 0xFFFFFFFF) == 1) { return 0; }
-    if (nsl == 4) {
-        if (_prov_refs(win_s, win_e, cps, cpe, (disp + 16) & 0xFFFFFFFF) == 1) { return 0; }
+    var k = 0;
+    while (k < nsl) {
+        if (_prov_refs(win_s, win_e, cps, cpe, (disp + k * 8) & 0xFFFFFFFF) == 1) { return 0; }
+        k = k + 1;
     }
     return 1;
 }
