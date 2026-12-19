@@ -29,6 +29,15 @@
 # CHKDUPVAL wording. 6.7.12 (the user's decision D30, 2026-10-15): a CONSTANT zero prior (`var A = 0;`,
 # ev_zero) is a recorded constant now, so it takes the literal's CHKDUPVAL wording too (it took this
 # gate's enum-over-var wording, which keeps the computed priors: ev_call, ev_str). The compilers are built FROM SOURCE, so reverting either fix turns this RED.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): (1) the redefinition unreported, an identical one reported, the
+# f64 kind, the bool mark and the pointee left out of the comparison; (2) the enum constant over a computed global unreported.
+# mutant: layout_unsaid src/frontend/parse/types/struct_def.cyr _chk_struct_redef "if (prev == 0) { return 0; }" => "return 0;" -> "x86 sp_derive: 0 line(s)"
+# mutant: same_reported src/frontend/parse/types/struct_def.cyr _chk_struct_redef "if (_struct_same_layout(S, prev - 1, sid - 1) == 1) { return 0; }" => "" -> "x86 sp_same: 1 line(s)"
+# mutant: f64_alike src/frontend/parse/types/struct_def.cyr _struct_same_layout "if (GFFK(S, a, i) != GFFK(S, b, i)) { return 0; }" => "" -> "x86 sp_f64: 0 line(s)"
+# mutant: bool_alike src/frontend/parse/types/struct_def.cyr _struct_same_layout "if (GFBOOL(S, a, i) != GFBOOL(S, b, i)) { return 0; }" => "" -> "x86 sp_bool: 0 line(s)"
+# mutant: pointee_alike src/frontend/parse/types/struct_def.cyr _struct_same_layout "if (_fld_ptr_same(S, a, b, i) == 0) { return 0; }" => "" -> "x86 sp_ptr: 0 line(s)"
+# mutant: enum_unsaid src/frontend/parse/types/lookup.cyr CHK_ENUM_OVER_VAR "if (newval == 0) { return 0; }" => "return 0;" -> "x86 ev_call: 0 line(s)"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: redefinition_layout_and_enum_over_var: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT

@@ -30,6 +30,15 @@
 #
 # ⚠ lib/*.cyr IS EXCLUDED: those are VENDORED copies of sibling repos, so a fix applied here
 # evaporates at the next re-vendor. `lib/sigil.cyr` carries one mismatch; it belongs upstream.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]), one per write shape below: a length one over, one under, and an
+# em-dash counted by eye (144 bytes are 142 characters).
+# mutant: syscall_under programs/ark.cyr cmd_info "\"package not found: \", 19)" => "\"package not found: \", 18)" -> "1 declared write length(s) disagree"
+# mutant: sys_write_over programs/cyaudit.cyr _au_unreadable "\"cyaudit: cannot read file: \", 27)" => "\"cyaudit: cannot read file: \", 28)" -> "1 declared write length(s) disagree"
+# mutant: ew_by_eye src/frontend/parse/types/lookup.cyr CHK_ENUM_OVER_VAR "144);" => "142);" -> "1 declared write length(s) disagree"
+# mutant: aw_write_over cbt/deps/lock.cyr _deps_lock_row "\"  \", 2)" => "\"  \", 3)" -> "1 declared write length(s) disagree"
+# mutant: err_msg_over src/frontend/parse/ctrl.cyr _ie_no_else "every path\", 68)" => "every path\", 69)" -> "1 declared write length(s) disagree"
+# mutant: warn_over src/frontend/parse/fn/def.cyr _fn_inline_decide "2 parameters\", 48)" => "2 parameters\", 52)" -> "1 declared write length(s) disagree"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 
