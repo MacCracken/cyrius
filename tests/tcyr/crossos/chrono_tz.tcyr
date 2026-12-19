@@ -1,0 +1,779 @@
+# chrono_tz.tcyr — CROSS-HOST, 6.7.23: lib/chrono_tz.cyr, local time
+# (issues/archived/2026-11-03-chrono-has-no-local-time.md).
+#
+# lib/chrono.cyr is UTC only, so kriya's `date`, `ls -l`, `stat` and `touch -t` printed and read UTC.
+# The expected values are GNU date's / glibc's (coreutils 9.12), and on Windows the system's own
+# conversion call, asked by the W rows for the same instants.
+#
+# ROWS
+#   V1  a version-1 TZif file, built here byte by byte: offset, isdst, abbreviation at each edge
+#   V2  a version-2 file: its 64-bit block, its footer rule, a footer that is no rule, every truncation
+#   R   what the TZif reader refuses: counts past the file, a type or an abbreviation it does not have
+#   P   POSIX strings: Mm.w.d, Jn, n, quoted names, southern and negative daylight time, refusals
+#   I   the issue's figures: 1751328000 in New York is 2025-06-30 20:00:00 -0400 EDT
+#   D   tz_date_at: before 1970, across a new year, the ends of i64
+#   L   tz_epoch_from_local: both directions of both changes, north and south, fields out of range
+#   F   tz_load_spec's files: absent, a directory, a device, a FIFO, empty, over the size cap, a path
+#   E   tz_load in a child with its own TZ and TZDIR: unset, empty, :name, Area/City absent, a string
+#   S   a privileged process (the test seam; chrono_tz_set_id.tcyr runs a real one)
+#   A   one block from the Allocator given, given back; a refused one is UTC and keeps nothing
+#   W   (Windows) the system zone and named zones against SystemTimeToTzSpecificLocalTimeEx
+#
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/chrono.cyr"
+include "lib/chrono_tz.cyr"
+include "lib/process.cyr"
+#ifdef CYRIUS_TARGET_LINUX
+include "lib/mmap.cyr"
+#endif
+
+alloc_init();
+args_init();
+
+const CT_OK = 77;
+
+# ---- a TZif writer -------------------------------------------------------------------------
+
+var TW = alloc(70000);
+var TWN = 0;
+
+fn tw_u8(v): i64 {
+    store8(TW + TWN, v & 255);
+    TWN = TWN + 1;
+    return 0;
+}
+fn tw_be32(v): i64 {
+    tw_u8(v >> 24);
+    tw_u8(v >> 16);
+    tw_u8(v >> 8);
+    return tw_u8(v);
+}
+fn tw_be64(v): i64 {
+    tw_be32(v >> 32);
+    return tw_be32(v);
+}
+fn tw_bytes(s, n): i64 {
+    memcpy(TW + TWN, s, n);
+    TWN = TWN + n;
+    return 0;
+}
+# A 44-byte header: magic, version byte, 15 zeros, the six counts.
+fn tw_hdr(ver, isut, isstd, leap, timecnt, typecnt, charcnt): i64 {
+    tw_bytes("TZif", 4);
+    tw_u8(ver);
+    var i = 0;
+    while (i < 15) { tw_u8(0); i = i + 1; }
+    tw_be32(isut);
+    tw_be32(isstd);
+    tw_be32(leap);
+    tw_be32(timecnt);
+    tw_be32(typecnt);
+    return tw_be32(charcnt);
+}
+fn tw_type(utoff, isdst, idx): i64 {
+    tw_be32(utoff);
+    tw_u8(isdst);
+    return tw_u8(idx);
+}
+# Version 1: EST, EDT from 1000000000 (2001-09-09), EST again from 1100000000 (2004-11-09).
+fn tw_v1(): i64 {
+    TWN = 0;
+    tw_hdr(0, 0, 0, 0, 2, 2, 8);
+    tw_be32(1000000000);
+    tw_be32(1100000000);
+    tw_u8(1);
+    tw_u8(0);
+    tw_type(0 - 18000, 0, 0);
+    tw_type(0 - 14400, 1, 4);
+    tw_bytes("EST\0EDT\0", 8);
+    return TWN;
+}
+# Version 2: a v1 block, a 64-bit block (one transition, at 0, LMT to EST), then "\n<footer>\n"
+# (none with footer 0).
+fn tw_v2(footer): i64 {
+    TWN = 0;
+    tw_hdr(50, 0, 0, 0, 0, 1, 4);
+    tw_type(0, 0, 0);
+    tw_bytes("OLD\0", 4);
+    tw_hdr(50, 2, 2, 0, 1, 2, 8);
+    tw_be64(0);
+    tw_u8(1);
+    tw_type(0 - 17762, 0, 0);
+    tw_type(0 - 18000, 0, 4);
+    tw_bytes("LMT\0EST\0", 8);
+    tw_bytes("\0\x01\0\x01", 4);
+    if (footer != 0) {
+        tw_u8(10);
+        tw_bytes(footer, strlen(footer));
+        tw_u8(10);
+    }
+    return TWN;
+}
+
+# ---- helpers -------------------------------------------------------------------------------
+
+# 1 when zone tz says {off, dst, abbr} at t; what it said is printed when it does not.
+fn ct_is(tz, t, off, dst, abbr): i64 {
+    var o: i64[3];
+    tz_offset_at(tz, t, &o);
+    if (o[0] == off && o[1] == dst && streq(o[2], abbr) == 1) { return 1; }
+    print("    got ", 8);
+    fmt_int(o[0]);
+    print(" ", 1);
+    fmt_int(o[1]);
+    print(" ", 1);
+    print(o[2], strlen(o[2]));
+    print("\n", 1);
+    return 0;
+}
+fn ct_at(tz, t, off, dst, abbr, name): i64 { return assert_eq(ct_is(tz, t, off, dst, abbr), 1, name); }
+
+# 1 when the local date in tz at t is y-mo-d h:mi:s.
+fn ct_date(tz, t, y, mo, d, h, mi, s): i64 {
+    var r: i64[6];
+    if (tz_date_at(tz, t, &r) != &r) { return 0; }
+    return r[0] == y && r[1] == mo && r[2] == d && r[3] == h && r[4] == mi && r[5] == s;
+}
+
+# tz_epoch_from_local's answer: the epoch, or the code (with the out word untouched) as 10^18 + code.
+fn ct_local(tz, y, mo, d, h, mi, s): i64 {
+    var e = 12345;
+    var rc = tz_epoch_from_local(tz, y, mo, d, h, mi, s, &e);
+    if (rc == 0) { return e; }
+    if (e != 12345) { return 7; }
+    return 1000000000000000000 + rc;
+}
+const CT_INVALID = 999999999999999999;
+const CT_GAP = 999999999999999998;
+
+fn ct_posix(s): i64 { return tz_parse_posix(s, strlen(s)); }
+
+# `a` + `b` as one cstr.
+fn ct_cat(a, b): i64 {
+    var n = strlen(a);
+    var m = strlen(b);
+    var p = alloc(n + m + 1);
+    memcpy(p, a, n);
+    memcpy(p + n, b, m + 1);
+    return p;
+}
+
+# ---- the child of the E rows: argv[1] names the case, its TZ and TZDIR are its environment's --
+
+fn ct_child(k): i64 {
+    var tz = tz_load();
+    if (k == 48) {                                   # 0: TZ unset is the system's zone
+        var sys = tz_load_spec(0);
+        var i = 0;
+        while (i < 60) {
+            var a: i64[3];
+            var b: i64[3];
+            var t = 0 - 4000000000 + i * 150000000;
+            tz_offset_at(tz, t, &a);
+            tz_offset_at(sys, t, &b);
+            if (a[0] != b[0] || a[1] != b[1] || streq(a[2], b[2]) == 0) { return 1; }
+            i = i + 1;
+        }
+        return CT_OK;
+    }
+    if (k == 49) {                                   # 1: UTC
+        if (tz != 0) { return 2; }
+        return CT_OK;
+    }
+    if (k == 50) {                                   # 2: the fixture file
+        if (ct_is(tz, 0 - 1, 0 - 17762, 0, "LMT") == 0) { return 3; }
+        if (ct_is(tz, 1751328000, 0 - 14400, 1, "EDT") == 0) { return 4; }
+        return CT_OK;
+    }
+    if (ct_is(tz, 1751328000, 19800, 0, "+0530") == 0) { return 5; }     # 3: the string
+    return CT_OK;
+}
+
+if (argc() == 2) {
+    if (memeq(argv(1), "--tz=", 5) == 1) { sys_exit(ct_child(load8(argv(1) + 5))); }
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# Run the child case `k` with TZ=`tzv` and TZDIR=`dir` (0: not set).
+fn ct_run(k, tzv, dir): i64 {
+    var a = vec_new();
+    vec_push(a, argv(0));
+    vec_push(a, ct_cat("--tz=", k));
+    var e = vec_new();
+    vec_push(e, "CT_PAD=1");
+    if (tzv != 0) { vec_push(e, ct_cat("TZ=", tzv)); }
+    if (dir != 0) { vec_push(e, ct_cat("TZDIR=", dir)); }
+    return exec_env(a, e);
+}
+#endif
+#endif
+
+# ---- V1 ------------------------------------------------------------------------------------
+
+var z = 0;
+var n = 0;
+
+test_group("V1: a version-1 TZif file");
+n = tw_v1();
+z = tz_parse_tzif(TW, n);
+assert(z != 0, "V1 parses");
+ct_at(z, 999999999, 0 - 18000, 0, "EST", "V1 before the first transition: the first type that is not daylight time");
+ct_at(z, 1000000000, 0 - 14400, 1, "EDT", "V1 at the first transition");
+ct_at(z, 1099999999, 0 - 14400, 1, "EDT", "V1 a second before the next");
+ct_at(z, 1100000000, 0 - 18000, 0, "EST", "V1 at the last transition");
+ct_at(z, 4000000000, 0 - 18000, 0, "EST", "V1 past it, with no footer, the last type");
+store8(TW + 44 + 8 + 2 + 4, 1);                      # type 0 daylight, type 1 not
+store8(TW + 44 + 8 + 2 + 10, 0);
+ct_at(tz_parse_tzif(TW, n), 0, 0 - 14400, 0, "EDT", "V1 type 0 is daylight time, so type 1 answers before the first");
+store8(TW + 44 + 8 + 2 + 10, 1);
+ct_at(tz_parse_tzif(TW, n), 0, 0 - 18000, 1, "EST", "V1 no type that is not: type 0");
+n = tw_v1();
+store8(TW + 44, 128);
+memset(TW + 45, 0, 3);
+z = tz_parse_tzif(TW, n);
+ct_at(z, 0 - 2147483648, 0 - 14400, 1, "EDT", "V1 a 32-bit time is signed: 0x80000000 is -2^31");
+ct_at(z, 0 - 2147483649, 0 - 18000, 0, "EST", "V1 a second before it");
+n = tw_v1();
+memcpy(TW + n - 4, "EDTX", 4);
+ct_at(tz_parse_tzif(TW, n), 1000000000, 0 - 14400, 1, "EDTX", "V1 a table with no last NUL still ends");
+
+test_group("V2: a version-2 TZif file and its footer");
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+z = tz_parse_tzif(TW, n);
+assert(z != 0, "V2 parses");
+ct_at(z, 0 - 1, 0 - 17762, 0, "LMT", "V2 the 64-bit block, not the v1 one (OLD)");
+ct_at(z, 1710053999, 0 - 18000, 0, "EST", "V2 past the last transition the footer answers");
+ct_at(z, 1710054000, 0 - 14400, 1, "EDT", "V2 its daylight start, 2024-03-10 07:00 UTC, its name from the string");
+ct_at(z, 1730613600, 0 - 18000, 0, "EST", "V2 its end");
+ct_at(z, 32519318400, 0 - 14400, 1, "EDT", "V2 the year 3000's summer");
+memset(TW, 0xAA, n);
+ct_at(z, 1710054000, 0 - 14400, 1, "EDT", "V2 the zone holds no pointer into the bytes parsed");
+n = tw_v2("garbage");
+ct_at(tz_parse_tzif(TW, n), 1720000000, 0 - 18000, 0, "EST", "V2 a footer that is no rule: the last type");
+n = tw_v2("");
+ct_at(tz_parse_tzif(TW, n), 1720000000, 0 - 18000, 0, "EST", "V2 an empty footer");
+n = tw_v2(0);
+ct_at(tz_parse_tzif(TW, n), 1720000000, 0 - 18000, 0, "EST", "V2 no footer");
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+ct_at(tz_parse_tzif(TW, n - 1), 1720000000, 0 - 14400, 1, "EDT", "V2 a footer missing its last newline");
+var cut = 0;
+var cutbad = 0;
+while (cut <= n) {
+    var exact = alloc(cut + 1);                      # the cut alone, so nothing after it helps
+    memcpy(exact, TW, cut);
+    store8(exact + cut, 0xFF);
+    var got = tz_parse_tzif(exact, cut) != 0;
+    if (got != (cut >= n - 24)) { cutbad = cutbad + 1; }
+    cut = cut + 1;
+}
+assert_eq(cutbad, 0, "V2 each truncation is refused exactly while it cuts the data");
+
+# ---- R -------------------------------------------------------------------------------------
+
+test_group("R: what the TZif reader refuses");
+# The v1 file with byte `at` set to `v`: 1 when it still parses.
+fn ct_poke(at, v): i64 {
+    var len = tw_v1();
+    store8(TW + at, v);
+    return tz_parse_tzif(TW, len) != 0;
+}
+assert_eq(tz_parse_tzif(0, 100), 0, "R a null buffer");
+assert_eq(ct_poke(0, 116), 0, "R not TZif");
+assert_eq(ct_poke(39, 0), 0, "R no types");
+assert_eq(ct_poke(32, 127), 0, "R a transition count past the bytes");
+assert_eq(ct_poke(36, 255), 0, "R a type count of 4 G");
+assert_eq(ct_poke(40, 255), 0, "R an abbreviation count past the bytes");
+assert_eq(ct_poke(28, 255), 0, "R a leap-second count past the bytes");
+assert_eq(ct_poke(44 + 8, 2), 0, "R a transition naming type 2 of 2");
+assert_eq(ct_poke(44 + 8 + 2 + 4, 2), 0, "R an isdst that is neither 0 nor 1");
+assert_eq(ct_poke(44 + 8 + 2 + 5, 8), 0, "R an abbreviation index past the table");
+assert_eq(ct_poke(44 + 8 + 2 + 5, 7), 1, "R (the last byte of it is in it)");
+n = tw_v2(0);
+store8(TW + 44 + 6 + 4, 116);
+assert_eq(tz_parse_tzif(TW, n), 0, "R a v2 file whose second header is not TZif");
+n = tw_v2(0);
+store8(TW + 43, 200);
+assert_eq(tz_parse_tzif(TW, n), 0, "R a v1 block longer than the file");
+#ifdef CYRIUS_TARGET_LINUX
+# The same file, and every cut of a whole one, flush against a page no one may read: a read past the
+# bytes is a fault.
+var FENCE = mmap_anon(8192) + 4096;
+assert_eq(cyr_mprotect(FENCE, 4096, 0), 0, "R (the fence page)");
+memcpy(FENCE - n, TW, n);
+assert_eq(tz_parse_tzif(FENCE - n, n), 0, "R a v1 block longer than the file reads nothing past it");
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+cut = 0;
+cutbad = 0;
+while (cut <= n) {
+    memcpy(FENCE - cut, TW, cut);
+    if ((tz_parse_tzif(FENCE - cut, cut) != 0) != (cut >= n - 24)) { cutbad = cutbad + 1; }
+    cut = cut + 1;
+}
+assert_eq(cutbad, 0, "R no truncation reads past its bytes");
+#endif
+
+# ---- P -------------------------------------------------------------------------------------
+
+test_group("P: POSIX TZ strings");
+z = ct_posix("EST5EDT,M3.2.0,M11.1.0");
+ct_at(z, 1710053999, 0 - 18000, 0, "EST", "P Mm.w.d: a second before the start");
+ct_at(z, 1710054000, 0 - 14400, 1, "EDT", "P Mm.w.d: the start");
+ct_at(z, 1730613599, 0 - 14400, 1, "EDT", "P Mm.w.d: a second before the end");
+ct_at(z, 1730613600, 0 - 18000, 0, "EST", "P Mm.w.d: the end");
+ct_at(z, 0 - 15897600, 0 - 18000, 0, "EST", "P a northern rule before 1970 is standard time (glibc)");
+z = ct_posix("AEST-10AEDT,M10.1.0,M4.1.0/3");
+ct_at(z, 1704067200, 39600, 1, "AEDT", "P southern: daylight time in January");
+ct_at(z, 1719792000, 36000, 0, "AEST", "P southern: standard in July");
+ct_at(z, 0 - 15897600, 39600, 1, "AEDT", "P southern: daylight before 1970 (glibc)");
+z = ct_posix("IST-1GMT0,M10.5.0,M3.5.0/1");
+ct_at(z, 1704067200, 0, 1, "GMT", "P negative daylight time: Dublin's winter is the daylight half");
+ct_at(z, 1719792000, 3600, 0, "IST", "P negative daylight time: its summer");
+z = ct_posix("CET-1CEST,M3.5.0,M10.5.0/3");
+ct_at(z, 1743296399, 3600, 0, "CET", "P week 5 is the fifth Sunday of a month with five: 2025-03-30");
+ct_at(z, 1743296400, 7200, 1, "CEST", "P ... from 02:00");
+ct_at(z, 1761440399, 7200, 1, "CEST", "P and the last of a month with four: 2025-10-26");
+ct_at(z, 1761440400, 3600, 0, "CET", "P ... from 03:00");
+z = ct_posix("AAA3BBB,J60/2,300/3");
+ct_at(z, 1709269199, 0 - 10800, 0, "AAA", "P Jn: J60 is March 1 in a leap year too");
+ct_at(z, 1709269200, 0 - 7200, 1, "BBB", "P Jn: at 02:00 local");
+ct_at(z, 1735603200, 0 - 10800, 0, "AAA", "P n: day 300, February 29 counted");
+ct_at(ct_posix("<+0530>-5:30"), 0, 19800, 0, "+0530", "P a quoted name, without its brackets");
+z = ct_posix("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1");
+ct_at(z, 1711846799, 0 - 10800, 0, "-03", "P a negative rule time: 2024-03-30 22:00 local");
+ct_at(z, 1711846800, 0 - 7200, 1, "-02", "P a negative rule time: from there");
+ct_at(ct_posix("AAA5:30:15"), 0, 0 - 19815, 0, "AAA", "P an offset with seconds");
+ct_at(ct_posix("AAA99:99"), 0, 0 - 89940, 0, "AAA", "P an offset's hours stop at 24, its minutes at 59 (glibc)");
+ct_at(ct_posix("XST8XDT"), 1719792000, 0 - 25200, 1, "XDT", "P daylight time with no dates takes the US rules");
+ct_at(ct_posix("EST5EDT4,M3.2.0,M11.1.0"), 1719792000, 0 - 14400, 1, "EDT", "P an explicit daylight offset");
+ct_at(tz_parse_posix("EST5EDTmore", 7), 1719792000, 0 - 14400, 1, "EDT", "P the length given is the string");
+var bad_s: i64[24];
+bad_s[0] = "";
+bad_s[1] = "ES5";
+bad_s[2] = "<A>5";
+bad_s[3] = "<+0530";
+bad_s[4] = "EST";
+bad_s[5] = "EST5:";
+bad_s[6] = "EST5,";
+bad_s[7] = "EST5EDT,M3.2.0";
+bad_s[8] = "EST5EDT,M3.2.0,";
+bad_s[9] = "EST5EDT,M3.2.0,M11.1.0x";
+bad_s[10] = "EST5EDT,J0,J10";
+bad_s[11] = "EST5EDT,J366,J10";
+bad_s[12] = "EST5EDT,366,10";
+bad_s[13] = "EST5EDT,J18446744073709551676,J10";
+bad_s[14] = "EST5EDT,M13.1.0,M11.1.0";
+bad_s[15] = "EST5EDT,M3.0.0,M11.1.0";
+bad_s[16] = "EST5EDT,M3.6.0,M11.1.0";
+bad_s[17] = "EST5EDT,M3.2.7,M11.1.0";
+bad_s[18] = "EST5EDT,M3.2,M11.1.0";
+bad_s[19] = "EST5EDT,M3.2.0/,M11.1.0";
+bad_s[20] = "EST5EDT,M3.2.0/2:,M11.1.0";
+bad_s[21] = "<A B>5";
+bad_s[22] = "EST5EDT;M3.2.0,M11.1.0";
+bad_s[23] = "America/New_York";
+var bi = 0;
+while (bi < 24) {
+    assert_eq(ct_posix(bad_s[bi]), 0, ct_cat("P refused: ", bad_s[bi]));
+    bi = bi + 1;
+}
+assert_eq(tz_parse_posix(0, 5), 0, "P refused: a null string");
+assert(ct_posix("EST5EDT,0,J365") != 0, "P (n of 0 and J365 are in range)");
+
+# ---- I / D ---------------------------------------------------------------------------------
+
+test_group("I: the issue's figures");
+var ny = ct_posix("EST5EDT,M3.2.0,M11.1.0");
+ct_at(ny, 1751328000, 0 - 14400, 1, "EDT", "I 1751328000 in New York is -0400 EDT");
+assert_eq(ct_date(ny, 1751328000, 2025, 6, 30, 20, 0, 0), 1, "I ... 2025-06-30 20:00:00");
+ct_at(0, 1751328000, 0, 0, "UTC", "I a zone of 0 is UTC");
+assert_eq(ct_date(0, 1751328000, 2025, 7, 1, 0, 0, 0), 1, "I ... 2025-07-01 00:00:00");
+var nyf = tz_load_spec("America/New_York");
+if (nyf != 0) {
+    ct_at(nyf, 1751328000, 0 - 14400, 1, "EDT", "I the host's America/New_York says so too");
+    ct_at(nyf, 1767225600, 0 - 18000, 0, "EST", "I ... EST at 2026-01-01");
+    ct_at(nyf, 0 - 2000000000, 0 - 18000, 0, "EST", "I ... EST in 1906");
+    assert_eq(ct_local(nyf, 2025, 3, 9, 2, 30, 0), CT_GAP, "I ... and has the 2025 gap");
+} else {
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(file_exists("/usr/share/zoneinfo/America/New_York"), 0, "I no zone file loads only where there is none");
+    #endif
+    assert_skip("I the host has no /usr/share/zoneinfo/America/New_York");
+}
+
+test_group("D: tz_date_at");
+assert_eq(ct_date(ny, 0 - 1, 1969, 12, 31, 18, 59, 59), 1, "D a second before 1970");
+assert_eq(ct_date(ny, 1767225599, 2025, 12, 31, 18, 59, 59), 1, "D the old year, west of UTC");
+assert_eq(ct_date(ct_posix("<+14>-14"), 1767175200, 2026, 1, 1, 0, 0, 0), 1, "D the new year, 14 hours early");
+var IMAX = 0x7FFFFFFFFFFFFFFF;
+assert_eq(ct_date(ct_posix("<+14>-14"), IMAX, 292277026596, 12, 5, 5, 30, 7), 1, "D the last i64 second, east");
+assert_eq(ct_date(ny, 0 - IMAX - 1, 0 - 292277022657, 1, 27, 3, 29, 52), 1, "D the first i64 second, west");
+ct_at(ct_posix("AEST-10AEDT,M10.1.0,M4.1.0/3"), IMAX, 39600, 1, "AEDT", "D a rule at the last i64 second (December)");
+
+# ---- L -------------------------------------------------------------------------------------
+
+test_group("L: local to epoch");
+assert_eq(ct_local(ny, 2025, 6, 30, 20, 0, 0), 1751328000, "L the issue's instant back");
+assert_eq(ct_local(ny, 2025, 3, 9, 1, 59, 59), 1741503599, "L the last second before the gap");
+assert_eq(ct_local(ny, 2025, 3, 9, 2, 0, 0), CT_GAP, "L the gap's first second");
+assert_eq(ct_local(ny, 2025, 3, 9, 2, 30, 0), CT_GAP, "L inside the gap (GNU touch -t refuses it)");
+assert_eq(ct_local(ny, 2025, 3, 9, 2, 59, 59), CT_GAP, "L its last second");
+assert_eq(ct_local(ny, 2025, 3, 9, 3, 0, 0), 1741503600, "L the first after it");
+assert_eq(ct_local(ny, 2025, 11, 2, 0, 59, 59), 1762059599, "L the last second before the overlap");
+assert_eq(ct_local(ny, 2025, 11, 2, 1, 0, 0), 1762059600, "L the overlap's first second: the earlier offset, EDT");
+assert_eq(ct_local(ny, 2025, 11, 2, 1, 30, 0), 1762061400, "L inside it: -0400, as GNU touch -t reads it");
+assert_eq(ct_local(ny, 2025, 11, 2, 2, 0, 0), 1762066800, "L after it, EST");
+var syd = ct_posix("AEST-10AEDT,M10.1.0,M4.1.0/3");
+assert_eq(ct_local(syd, 2025, 4, 6, 2, 30, 0), 1743867000, "L a southern overlap: AEDT first");
+assert_eq(ct_local(syd, 2025, 10, 5, 2, 30, 0), CT_GAP, "L a southern gap");
+n = tw_v1();
+z = tz_parse_tzif(TW, n);
+assert_eq(ct_local(z, 2001, 9, 8, 21, 0, 0), CT_GAP, "L a gap between two types of a file");
+assert_eq(ct_local(z, 2004, 11, 9, 7, 0, 0), 1099998000, "L an overlap between them (06:33:20 to 07:33:20): the first");
+assert_eq(ct_local(0, 1969, 12, 31, 23, 59, 59), 0 - 1, "L UTC: -1 is a time, not an error");
+assert_eq(ct_local(0, 2024, 2, 29, 0, 0, 0), 1709164800, "L February 29 of a leap year");
+assert_eq(ct_local(ny, 2023, 2, 29, 0, 0, 0), CT_INVALID, "L February 29 of another");
+assert_eq(ct_local(ny, 2025, 4, 31, 0, 0, 0), CT_INVALID, "L April 31");
+assert_eq(ct_local(ny, 2025, 0, 1, 0, 0, 0), CT_INVALID, "L month 0");
+assert_eq(ct_local(ny, 2025, 13, 1, 0, 0, 0), CT_INVALID, "L month 13");
+assert_eq(ct_local(ny, 2025, 1, 0, 0, 0, 0), CT_INVALID, "L day 0");
+assert_eq(ct_local(ny, 2025, 1, 1, 24, 0, 0), CT_INVALID, "L hour 24");
+assert_eq(ct_local(ny, 2025, 1, 1, 0, 60, 0), CT_INVALID, "L minute 60");
+assert_eq(ct_local(ny, 2025, 1, 1, 0, 0, 60), CT_INVALID, "L second 60");
+assert_eq(ct_local(ny, 2025, 1, 1, 0 - 1, 0, 0), CT_INVALID, "L hour -1");
+assert_eq(ct_local(0, 292277026596, 12, 4, 15, 30, 7), IMAX, "L the last i64 second");
+assert_eq(ct_local(0, 292277026596, 12, 4, 15, 30, 8), CT_INVALID, "L one past it");
+assert_eq(ct_local(0, 0 - 292277022657, 1, 27, 8, 29, 52), 0 - IMAX - 1, "L the first");
+assert_eq(ct_local(0, 0 - 292277022657, 1, 27, 8, 29, 51), CT_INVALID, "L one before it");
+assert_eq(ct_local(ny, IMAX, 1, 1, 0, 0, 0), CT_INVALID, "L a year past any epoch");
+# At the ends of i64 the zone's other offset can still give an instant: the one in force decides.
+var est = ct_posix("EST5");
+assert_eq(ct_local(est, 292277026596, 12, 4, 10, 30, 7), IMAX, "L the last i64 second, west");
+assert_eq(ct_local(est, 292277026596, 12, 4, 10, 30, 8), CT_INVALID, "L one past it, west: no epoch, not a gap");
+assert_eq(ct_local(ny, 292277026596, 12, 4, 10, 30, 8), CT_INVALID, "L one past it in a zone with daylight time");
+var kol = ct_posix("<+0530>-5:30");
+assert_eq(ct_local(kol, 0 - 292277022657, 1, 27, 13, 59, 52), 0 - IMAX - 1, "L the first i64 second, east");
+assert_eq(ct_local(kol, 0 - 292277022657, 1, 27, 13, 59, 51), CT_INVALID, "L one before it, east");
+# A clock that goes forward at 15:00 of that last day, half an hour before i64 ends.
+var last = ct_posix("XST0XDT,J338/15,J1/0");
+assert_eq(ct_local(last, 292277026596, 12, 4, 15, 45, 0), CT_GAP, "L a gap whose standard reading is past i64");
+assert_eq(ct_local(last, 292277026596, 12, 4, 16, 30, 7), IMAX, "L the last i64 second after that gap");
+assert_eq(ct_local(last, 292277026596, 12, 4, 16, 30, 8), CT_INVALID, "L one past it");
+# Every half hour of 2024 and 2025 in three zones: the epoch found reads back as the local time asked.
+fn ct_round(tz): i64 {
+    var t = 1704067200;
+    var wrong = 0;
+    var d: i64[6];
+    var o: i64[3];
+    while (t < 1767225600) {
+        tz_date_at(tz, t, &d);
+        var e = ct_local(tz, d[0], d[1], d[2], d[3], d[4], d[5]);
+        if (e != t) {                                # only the second half of an overlap moves
+            tz_offset_at(tz, e, &o);
+            if (t - e != 3600 || o[1] != 1) { wrong = wrong + 1; }
+        }
+        t = t + 1800;
+    }
+    return wrong;
+}
+assert_eq(ct_round(ny) + ct_round(syd) + ct_round(0), 0, "L local and back, every half hour of two years");
+
+# ---- F -------------------------------------------------------------------------------------
+
+test_group("F: the files");
+assert_eq(tz_load_spec(""), 0, "F empty is UTC");
+assert_eq(tz_load_spec(":"), 0, "F ':' is UTC");
+assert_eq(tz_load_spec("Nope/City"), 0, "F a zone the host does not have is UTC");
+assert_eq(tz_load_spec("/no/such/zone"), 0, "F an absent path");
+assert_eq(tz_load_spec("/"), 0, "F a directory");
+assert_eq(tz_load_spec("::EST5"), 0, "F only one ':' is dropped");
+ct_at(tz_load_spec(":EST5EDT,M3.2.0,M11.1.0"), 1751328000, 0 - 14400, 1, "EDT", "F a string after one ':'");
+#ifndef CYRIUS_TARGET_WIN
+assert_eq(tz_load_spec("/dev/zero"), 0, "F a device with no end");
+#endif
+var fix = test_scratch("chrono_tz_fix");
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+assert_eq(file_write_all(fix, TW, n), n, "F (the fixture is written)");
+var cwd[4096];
+store8(&cwd, 0);
+sys_getcwd(&cwd, 4096);
+#ifdef CYRIUS_TARGET_WIN
+var wcwd[2048];
+var wcn = callptr(_ctz_win_fn("kernel32.dll", "GetCurrentDirectoryW"), 1000, &wcwd) & 0xFFFFFFFF;
+var ucwd = _win_u8_from_wide(&wcwd, wcn);
+memcpy(&cwd, ucwd, strlen(ucwd) + 1);
+#endif
+var fixpath = ct_cat(ct_cat(&cwd, "/"), fix);
+var have_abs = _ctz_absolute(&cwd);
+if (have_abs == 1) {
+    ct_at(tz_load_spec(fixpath), 0 - 1, 0 - 17762, 0, "LMT", "F an absolute path");
+    ct_at(tz_load_spec(ct_cat(":", fixpath)), 1751328000, 0 - 14400, 1, "EDT", "F ':' and an absolute path");
+} else {
+    assert_skip("F an absolute path: this target has no current directory to ask");
+}
+# The reader itself, by the fixture's relative name, so that every target runs it.
+fn ct_file(): i64 { return _ctz_file_a(default_alloc(), fix); }
+ct_at(ct_file(), 1751328000, 0 - 14400, 1, "EDT", "F the file reads");
+n = tw_v1();
+memset(TW + n, 0, 65537 - n);
+assert_eq(file_write_all(fix, TW, 65536), 65536, "F (64 KiB)");
+assert(ct_file() != 0, "F a file of 65,536 bytes loads");
+assert_eq(file_write_all(fix, TW, 65537), 65537, "F (64 KiB + 1)");
+assert_eq(ct_file(), 0, "F a larger one is refused, not cut");
+assert_eq(file_write_all(fix, TW, 0), 0, "F (an empty file)");
+assert_eq(ct_file(), 0, "F an empty one is refused");
+xunlink(fix);
+# A FIFO at the fixture's name: 0 = made.
+fn ct_mkfifo(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var a = vec_new();
+    vec_push(a, "/usr/bin/mkfifo");
+    vec_push(a, fix);
+    return exec_vec(a);
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return sys_mknodat(AT_FDCWD, fix, 4096 | 384, 0);
+    #endif
+}
+if (ct_mkfifo() == 0) {
+    assert_eq(ct_file(), 0, "F a FIFO with no writer is refused at once");
+    assert_eq(_ctz_fd_size(_ctz_open(fix)), 0 - 1, "F one opened all the same has no size, and does not block");
+    xunlink(fix);
+} else {
+    assert_skip("F a FIFO: this target makes none");
+}
+
+# ---- E -------------------------------------------------------------------------------------
+
+test_group("E: tz_load reads TZ and TZDIR");
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+file_write_all(fix, TW, n);
+var ran = 0;
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+ran = 1;
+var probe = ct_run("3", "<+0530>-5:30", 0);
+if (probe < 0 || probe == 127) { ran = 0; }          # qemu-user without binfmt runs no child
+if (ran == 1) {
+    assert_eq(ct_run("0", 0, 0), CT_OK, "E TZ unset is the system's zone");
+    assert_eq(ct_run("1", "", 0), CT_OK, "E TZ empty is UTC");
+    assert_eq(ct_run("1", "Nope/City", 0), CT_OK, "E a zone that is not there is UTC");
+    assert_eq(ct_run("3", "<+0530>-5:30", 0), CT_OK, "E a POSIX string");
+    assert_eq(ct_run("2", fix, "."), CT_OK, "E a name under TZDIR");
+    assert_eq(ct_run("2", ct_cat(":", fix), "."), CT_OK, "E ':' and a name under TZDIR");
+    assert_eq(ct_run("1", fix, 0), CT_OK, "E which is nothing without it");
+}
+#endif
+#endif
+if (ran == 0) { assert_skip("E this target or runner starts no child process"); }
+
+# ---- S -------------------------------------------------------------------------------------
+
+test_group("S: a privileged process");
+assert_eq(_ctz_privileged(), 0, "S this process is not one");
+_ctz_secure_test = 1;
+assert(streq(_CTZ_DIR, "/usr/share/zoneinfo") == 1, "S (the default directory)");
+assert_eq(_ctz_trusted("Europe/Paris"), 1, "S a zone name");
+assert_eq(_ctz_trusted("/etc/localtime"), 1, "S the default file");
+assert_eq(_ctz_trusted("/usr/share/zoneinfo/UTC"), 1, "S a file under the default directory");
+assert_eq(_ctz_trusted("/usr/share/zoneinfo.evil/UTC"), 0, "S a directory that starts as it does");
+assert_eq(_ctz_trusted("/etc/shadow"), 0, "S any other path");
+assert_eq(_ctz_trusted("../../../etc/shadow"), 0, "S a way out of the directory");
+assert_eq(_ctz_trusted("/usr/share/zoneinfo/../../../etc/shadow"), 0, "S or of the absolute one");
+assert_eq(tz_load_spec(fixpath), 0, "S a spec naming another file is not opened");
+ct_at(tz_load_spec("<+0530>-5:30"), 0, 19800, 0, "+0530", "S a string opens nothing, so it is read");
+_ctz_secure_test = 0;
+
+# ---- A -------------------------------------------------------------------------------------
+
+test_group("A: allocation");
+var al = test_allocator();
+n = tw_v2("EST5EDT,M3.2.0,M11.1.0");
+z = tz_parse_tzif_a(al, TW, n);
+assert(z != 0, "A a parse through the allocator");
+assert_eq(test_allocator_alloc_count(al), 1, "A takes one block");
+assert_eq(tz_free_a(al, z), 0, "A and gives it back");
+assert_eq(tz_free_a(al, 0), 0, "A a zone of 0 is a no-op");
+assert_eq(tz_parse_tzif_a(fail_after_n_allocs(0), TW, n), 0, "A refused: a TZif parse is 0");
+assert_eq(tz_parse_posix_a(fail_after_n_allocs(0), "EST5", 4), 0, "A refused: a string is 0");
+# Live blocks of a load, each allocation refused in turn.
+var a_live = 0;
+var a_calls = 0;
+var a_nth = 0;
+fn ct_alloc(state, size): i64 {
+    a_calls = a_calls + 1;
+    if (a_calls == a_nth) { return 0; }
+    a_live = a_live + 1;
+    return alloc(size);
+}
+fn ct_free(state, ptr): i64 {
+    if (ptr != 0) { a_live = a_live - 1; }
+    return 0;
+}
+var CA = allocator_new(&ct_alloc, &_bump_realloc, &ct_free, &_bump_reset, 0);
+# Load `spec` whole, then with each allocation refused: 0 when each refusal is UTC and keeps nothing.
+fn ct_refuse(spec): i64 {
+    a_nth = 0;
+    a_calls = 0;
+    a_live = 0;
+    var w = tz_load_spec_a(CA, spec);
+    var points = a_calls;
+    if (w == 0 || a_live != 1) { return 1; }
+    tz_free_a(CA, w);
+    if (a_live != 0) { return 2; }
+    var k = 1;
+    while (k <= points) {
+        a_nth = k;
+        a_calls = 0;
+        if (tz_load_spec_a(CA, spec) != 0) { return 100 + k; }
+        if (a_live != 0) { return 200 + k; }
+        k = k + 1;
+    }
+    return 0;
+}
+assert_eq(ct_refuse("EST5EDT,M3.2.0,M11.1.0"), 0, "A each block of a string's load refused is UTC, nothing kept");
+assert_eq(ct_refuse("XST8XDT"), 0, "A and of one that reads posixrules where there is one");
+if (have_abs == 1) { assert_eq(ct_refuse(fixpath), 0, "A and of a file's"); }
+a_nth = 0;
+a_live = 0;
+z = tz_load_a(CA);
+assert_eq(a_live, z != 0, "A tz_load_a keeps the zone's block there, and none for UTC");
+var ao: i64[3];
+var bo: i64[3];
+tz_offset_at(z, 1751328000, &ao);
+tz_offset_at(tz_load(), 1751328000, &bo);
+assert_eq(ao[0], bo[0], "A and answers as tz_load does");
+xunlink(fix);
+
+# ---- W -------------------------------------------------------------------------------------
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("W: Windows' own zones, against its own conversion");
+var W_EX = _ctz_win_fn("kernel32.dll", "SystemTimeToTzSpecificLocalTimeEx");
+# Windows' offset at t in the zone at dt.
+fn ct_win_off(dt, t): i64 {
+    var c: i64[6];
+    tz_date_at(0, t, &c);
+    var u[16];
+    var l[16];
+    memset(&u, 0, 16);
+    store16(&u, c[0]);
+    store16(&u + 2, c[1]);
+    store16(&u + 6, c[2]);
+    store16(&u + 8, c[3]);
+    store16(&u + 10, c[4]);
+    store16(&u + 12, c[5]);
+    if ((callptr(W_EX, dt, &u, &l) & 0xFFFFFFFF) == 0) { return 999999; }
+    return _chrono_ymd_to_epoch_secs(load16(&l), load16(&l + 2), load16(&l + 6), load16(&l + 8), load16(&l + 10),
+      load16(&l + 12)) - t;
+}
+# The instants, 2004 to 2030, where zone tz and Windows differ: each hour of the 30 about every new
+# year, and every sixth hour of the year.
+fn ct_win_diff(tz, dt): i64 {
+    var o: i64[3];
+    var diff = 0;
+    var y = 2004;
+    while (y <= 2030) {
+        var b = _chrono_days_from_civil(y, 1, 1) * 86400;
+        var h = 0 - 15;
+        while (h < 8760) {
+            tz_offset_at(tz, b + h * 3600, &o);
+            if (o[0] != ct_win_off(dt, b + h * 3600)) { diff = diff + 1; }
+            h = h + 1;
+            if (h > 15) { h = h + 5; }
+        }
+        y = y + 1;
+    }
+    return diff;
+}
+# 1 when the WCHAR name at w is the ASCII cstr s.
+fn ct_wname(w, s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (_win_wget(w, i) != load8(s + i)) { return 0; }
+        i = i + 1;
+    }
+    return _win_wget(w, i) == 0;
+}
+assert(W_EX != 0, "W kernel32 has the conversion call");
+var wdt[440];
+memset(&wdt, 0, 440);
+callptr(_ctz_win_fn("kernel32.dll", "GetDynamicTimeZoneInformation"), &wdt);
+z = tz_load_spec(0);
+assert(z != 0, "W TZ unset is the system zone");
+assert_eq(ct_win_diff(z, &wdt), 0, "W which converts as Windows does");
+var wo: i64[3];
+tz_offset_at(z, 1767225600, &wo);
+assert_gt(strlen(wo[2]), 2, "W its abbreviation is the zone's name");
+# Named zones: a plain one, a southern one, the date line crossed, years that start or end a rule
+# (Windows writes those as the first week of January at 00:00), two changes in a winter.
+var wn: i64[8];
+wn[0] = "Eastern Standard Time";
+wn[1] = "AUS Eastern Standard Time";
+wn[2] = "Samoa Standard Time";
+wn[3] = "Altai Standard Time";
+wn[4] = "Cuba Standard Time";
+wn[5] = "Central Brazilian Standard Time";
+wn[6] = "Morocco Standard Time";
+wn[7] = "Venezuela Standard Time";
+var w_enum = _ctz_win_fn("kernelbase.dll", "EnumDynamicTimeZoneInformation");
+var w_wine = _ctz_win_fn("ntdll.dll", "wine_get_version");
+var wk = 0;
+while (wk < 8) {
+    var wi = 0;
+    var found = 0;
+    while (found == 0 && w_enum != 0) {
+        memset(&wdt, 0, 440);
+        if ((callptr(w_enum, wi, &wdt) & 0xFFFFFFFF) != 0) { break; }
+        found = ct_wname(&wdt + 172, wn[wk]);
+        wi = wi + 1;
+    }
+    if (found == 0) { assert_skip(ct_cat("W this Windows has no ", wn[wk])); }
+    elif (wk > 1 && w_wine != 0) { assert_skip(ct_cat("W wine's conversion is not Windows' at a new year: ", wn[wk])); }
+    else { assert_eq(ct_win_diff(_ctz_win_zone_a(default_alloc(), &wdt), &wdt), 0, ct_cat("W ", wn[wk])); }
+    if (found == 1 && wk == 0) {
+        # Automatic daylight time off, as Windows hands it over: the flag, and no dates. The registry
+        # still has New York's, which must not be asked.
+        store8(&wdt + 428, 1);
+        memset(&wdt + 68, 0, 16);
+        memset(&wdt + 152, 0, 16);
+        tz_offset_at(_ctz_win_zone_a(default_alloc(), &wdt), 1751328000, &wo);
+        assert_eq(wo[0], 0 - 18000, "W automatic daylight time off: New York is standard in July");
+    }
+    wk = wk + 1;
+}
+# A zone of fixed fields whose changes are days of a year, the end at 23:59:59.999 (the next second).
+memset(&wdt, 0, 440);
+store32(&wdt, 300);
+store32(&wdt + 168, 0xFFFFFFC4);                     # DaylightBias -60
+store16(&wdt + 4, 69);                               # StandardName "E"
+store8(&wdt + 428, 1);
+store16(&wdt + 68, 2025);
+store16(&wdt + 70, 10);
+store16(&wdt + 74, 15);
+store16(&wdt + 76, 23);
+store16(&wdt + 78, 59);
+store16(&wdt + 80, 59);
+store16(&wdt + 82, 999);
+store16(&wdt + 152, 2025);
+store16(&wdt + 154, 4);
+store16(&wdt + 158, 20);
+store16(&wdt + 160, 2);
+z = _ctz_win_zone_a(default_alloc(), &wdt);
+ct_at(z, 1745132399, 0 - 18000, 0, "E", "W a change on a day: 2025-04-20 01:59:59");
+ct_at(z, 1745132400, 0 - 14400, 1, "", "W from 02:00, the name it was given (none)");
+ct_at(z, 1760587199, 0 - 14400, 1, "", "W until 23:59:59.999");
+ct_at(z, 1760587200, 0 - 18000, 0, "E", "W which is the next second");
+#endif
+
+var r = assert_summary();
+sys_exit(r);

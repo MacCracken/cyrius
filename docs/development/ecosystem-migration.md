@@ -32,6 +32,27 @@ does or builds; never a per-repo worklist.*
 
 ## 6.7.x — the language minor
 
+### 6.7.23
+
+#### agnos — the 1.57.20 peer (lane tz)
+
+**New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**
+- A raw `syscall(116, op, fd, 0, 0)` under `#ifdef CYRIUS_TARGET_AGNOS` can become `sys_boot_kernel(op, fd)`. There is no
+  equivalent on another target. Nothing that compiled changes, unless a program for agnos has a name of its own among
+  these: a `sys_boot_kernel` with another parameter count stops compiling, and with two it warns `duplicate fn` and wins
+  (`--strict` refuses it). Rename yours.
+
+#### `lib/chrono_tz.cyr` — local time (lane tz)
+
+**New and opt-in: the `tz_*` names (12 fns), `TzError`, `TZ_ERR_INVALID`, `TZ_ERR_GAP`**
+- `include "lib/chrono_tz.cyr"` brings them; it is not in `[deps].stdlib` or auto-prepended, `lib/chrono.cyr` stays UTC, and
+  nothing that compiled changes. A program that includes it and has a `tz_load` or the like of its own renames its own.
+- A program that prints or parses UTC because chrono had no zones can move: `tz_load()` once, then `tz_offset_at` (`%z`,
+  `%Z`), `tz_date_at`, and `tz_epoch_from_local` for a local time typed in (`touch -t`). 0 is UTC, so a host with no zone
+  data needs no `#ifdef`.
+- `%Z` on Windows is the system zone's long, localized name ("Pacific Standard Time"), not `PST`.
+- The bayan fold's `bayan_tz_*` is unchanged and can be in the same program; the two share no name.
+
 ### 6.7.13
 
 Break 2, repair 3 — struct values. Each block names its CHANGELOG [6.7.13] bite; the decisions are the user's (2026-10-15,

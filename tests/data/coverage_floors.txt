@@ -23,6 +23,7 @@ lib/boxed.cyr 5/5
 lib/callback.cyr 8/8
 lib/cffi.cyr 14/18
 lib/chrono.cyr 48/50
+lib/chrono_tz.cyr 12/12
 lib/ct.cyr 3/3
 lib/dxgi.cyr 0/2  Windows only (DXGI): the module is empty off PE, and no test enters it on cass
 lib/dynlib.cyr 12/13

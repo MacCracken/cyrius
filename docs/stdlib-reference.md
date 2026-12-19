@@ -1001,6 +1001,7 @@ peer is standalone, so these exist on no other target:
 | `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | 6.7.22 — Linux's four arguments (it took three and only polled): at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ agnos never frees an instance's watch list: keep one per process |
 | `sys_sock_connect_dl` | `sys_sock_connect_dl(dst_ip, dst_port, src_port, ms) → conn_id/-1` | 6.7.22 (agnos 1.57.18, #47 with `SC_TIMED`) — `sys_sock_connect` bounded by `ms`: > 0 at most that long (and ~8 s), < 0 the ~8 s alone, 0 no wait at all — the id at once, then `EPOLLOUT` on `EP_TCP \| id` is connected and `EPOLLERR` / `EPOLLHUP` refused. -1 is a refusal and a deadline alike; `net_connect_nb` tells them apart. An older kernel ignores `ms` |
 | `sys_power_source` | `sys_power_source() → word/-1` | 6.7.22 (agnos 1.57.18, #114) — what the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
+| `sys_boot_kernel` | `sys_boot_kernel(op, fd) → word / 0 / -1..-8` | 6.7.23 (agnos 1.57.20, #116) — the boot partition's kernel. `BKO_STATE`: a word of `BKS_*` bits (test a bit, never the whole word), negative only on a kernel before 1.57.20; `fd` is ignored. `BKO_INSTALL`: the kernel in the open regular file `fd` is written, read back and compared, and tried once at the next boot → 0, or the negative of a `BKE_*` (`BKE_ARG` 1, `BKE_IMAGE` 2, `BKE_ESP` 3, `BKE_TRIAL` 4, `BKE_SPACE` 5, `BKE_IO` 6, `BKE_BUSY` 7, `BKE_LOADER` 8). It becomes the default only if it comes up; nothing confirms it from user space |
 | `sys_getpeername` / `sys_getsockname` | `(fd, addr, addrlen) → 0/-1/-38` | v6.6.7 — the portable pair on agnos, via #106 (peer) and the bind stash (local; a client conn has no local port on agnos → -38) |
 
 The reverse direction (6.7.9): the agnos peer declares `sys_ioctl(fd, request, argp)` and
@@ -1755,6 +1756,47 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
 | `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds, chrono's form |
 
+### chrono_tz.cyr (6.7.23)
+
+Local time: the zone `TZ` or `/etc/localtime` names, an instant's offset / daylight flag / abbreviation, and the
+conversion both ways. Opt-in (`include "lib/chrono_tz.cyr"`; not in the `[deps].stdlib` auto-prepend): `chrono.cyr`
+stays UTC. Includes: syscalls, alloc, string, io, chrono.
+
+A zone is a handle, and **0 is UTC**, which every call takes: a host with no zone data needs no `#ifdef`. `TZ` is read
+in POSIX's order and as glibc reads it: unset is `/etc/localtime`; empty is UTC; else, one leading `:` dropped, a TZif
+file (RFC 9636, versions 1 to 4; an absolute path, or a name under `$TZDIR` or `/usr/share/zoneinfo`) and, when none
+loads, a POSIX TZ string (`EST5EDT,M3.2.0,M11.1.0`, `<+0530>-5:30`); anything else is UTC. A zone is one block, read
+once and never written again, so threads may share it.
+
+| Target | `TZ` unset | `Area/City` | Abbreviation |
+|--------|------------|-------------|--------------|
+| Linux, macOS | `/etc/localtime` | the system's zone files | the zone's (`EDT`) |
+| Windows | the system zone, every year's rule as Windows itself applies it | UTC, unless `TZDIR` names a directory of zone files | the system zone's long, localized name (`Pacific Standard Time`): Windows has no short one |
+| agnos | UTC | UTC | a POSIX string's, else `UTC` |
+| cx | the host's, read through cxvm (UTC on a Windows host) | the same | the zone's |
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `tz_load` / `tz_load_a` | `tz_load() → tz` / `tz_load_a(a) → tz` | The zone this process's `TZ` names, on the default allocator / through `a`. Call it once, at start. 0 is UTC, and the answer when nothing usable is named or an allocation is refused |
+| `tz_load_spec` / `tz_load_spec_a` | `tz_load_spec(spec) → tz` / `tz_load_spec_a(a, spec) → tz` | The zone a `TZ` value names (0: as `TZ` unset), for a zone the program chose: `"Europe/Paris"`, a path, a POSIX string |
+| `tz_parse_tzif` / `tz_parse_tzif_a` | `tz_parse_tzif(buf, len) → tz/0` | A TZif file's bytes as a zone; 0 when they are not a usable one. Touches no file; `buf` may be freed after |
+| `tz_parse_posix` / `tz_parse_posix_a` | `tz_parse_posix(s, len) → tz/0` | A POSIX TZ string as a zone, or 0. One naming daylight time with no dates takes the US rules |
+| `tz_free_a` | `tz_free_a(a, tz) → 0` | The zone back to the Allocator that made it; its abbreviations go with it |
+| `tz_offset_at` | `tz_offset_at(tz, epoch, out) → 0` | `{offset, isdst, abbr}` at a UTC instant, in the 24 bytes at `out`: seconds east of UTC, 1 in daylight time, a C string that lives as long as the zone. That is `%z` and `%Z` |
+| `tz_date_at` | `tz_date_at(tz, epoch, out) → out` | The local `{year, month, day, hour, min, sec}`, `epoch_to_date`'s shape, in the caller's 48 bytes. Allocates nothing |
+| `tz_epoch_from_local` | `tz_epoch_from_local(tz, year, month, day, hour, min, sec, out) → 0/err` | The epoch of a local date and time (`touch -t`). A time that happens twice is the **first**, the earlier offset's; one the clock skipped is `TZ_ERR_GAP` (-2), as GNU `touch -t` refuses it; a field out of range (a second of 60, February 30) or an epoch past i64 is `TZ_ERR_INVALID` (-1). On an error `out` is unchanged |
+
+**Privilege and untrusted files.** In a set-id process (`AT_SECURE` on Linux, or a real id that is not the effective one)
+`tz_load` ignores `TZ` and `TZDIR`, which are the invoker's, and reads `/etc/localtime`; a spec the program passes to
+`tz_load_spec` there may name only `/etc/localtime` or a file under `/usr/share/zoneinfo`. Everywhere a file must be a
+regular one of 1 to 65,536 bytes and is opened non-blocking, so a FIFO, a device or a huge file in `TZ` is UTC at once.
+
+Differences from glibc: text after a complete TZ string, or a rule with no end date, is refused (UTC) where glibc keeps
+the part before it; the leap seconds of a `right/` file are skipped; a string naming daylight time with no dates
+(`XST8XDT`) keeps its own offsets and names past the last transition of `posixrules`, where glibc answers that file's
+zone (`EDT`). The bayan fold's `bayan_tz_*` is an older reader of the same formats without the abbreviation, the
+local-to-epoch direction or a Windows zone; the two share no name.
+
 ### flags.cyr
 
 getopt-long-shaped CLI flag parser with bool/int/string/list flag types. Includes: alloc, string, syscalls.
@@ -2463,15 +2505,15 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.7.9): **63 of the 106 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.7.23): **66 of the 111 `lib/*.cyr` modules** have their
 > own section here, plus the three public `lib/unicode/` modules (whose four data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 43 modules without a section are so by design:
-> - **Folded sibling distfiles** — all **12** (listed above); the canonical API for each lives in
->   its own repo.
-> - **Platform sub-modules** — 25 per-OS / per-target peers plus the six `tls_native_*` splits
+> not `lib/*.cyr` files. The 45 modules without a section are so by design:
+> - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
+>   canonical API for each lives in its own repo.
+> - **Platform sub-modules** — 26 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
 >
 > Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.

@@ -76,6 +76,7 @@ the category table is the *initial* fold, not the current pin (see
   (`alloc_push` / `alloc_pop` / `alloc_scope_used`, in `lib/alloc.cyr`) that every `alloc()` backend reads.
 - **6.7.21** — two new opt-in modules: `heap` (binary heap / priority queue, Rust `BinaryHeap`'s sift
   order) and `sort` (stable sorts with a fixed bottom-up merge order).
+- **6.7.23** — `chrono_tz`, opt-in: local time (`TZ`, TZif files, POSIX TZ strings, the Windows system zone).
 
 ## Categories
 
@@ -99,7 +100,7 @@ the category table is the *initial* fold, not the current pin (see
 | Filesystem | fs |
 | Audio | **vani** (ALSA PCM + ring buffer + mixer; folded v5.8.0, refolded v5.8.65) |
 | Logging | log (structured, over sakshi) |
-| Time | chrono |
+| Time | chrono (clocks, durations, the UTC calendar, RFC 3339), **chrono_tz** (local time: `TZ`, TZif files, POSIX TZ strings, the Windows system zone; opt-in, 6.7.23) |
 | Interop | mmap, dynlib, fdlopen (foreign-dlopen), cffi |
 | Identity | pwd, grp, shadow, pam |
 | Tracing | **sakshi** (folded v5.8.65) |

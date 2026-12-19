@@ -1,0 +1,296 @@
+# chrono_tz fuzz harness — hostile TZif files and POSIX TZ strings through lib/chrono_tz.cyr (6.7.23).
+#
+# TZ names a file, so a program that reads local time parses whatever its environment chose, and a TZ
+# string is as untrusted. The harness is bayan's tests/tz.fcyr, whose reader the module came from.
+#
+#   SEEDS    TZif files built here: version 1, and version 2 to 4 with footers in every POSIX date form
+#            (and none, and one that is no rule), isstd / isut indicators, a leap-second record; POSIX
+#            strings in every form.
+#   MUTANTS  each seed after 1 to 4 seeded mutations: a truncation; a byte replaced, inserted or
+#            deleted; a count set to a boundary (0, 1, 2, 255, 2^31, 2^32 - 1); a span repeated.
+#
+# Properties. A failure prints the iteration and exits non-zero:
+#   (a) no fault and no hang.
+#   (b) no read past the input: each is parsed flush against a PROT_NONE page, and again inside a larger
+#       buffer whose next bytes would change the answer if read; offset, isdst and abbreviation at 26
+#       instants, the ends of i64 among them, must agree.
+#   (c) the local time at each instant comes back through tz_epoch_from_local as the first instant that
+#       has it, whatever transitions the file claims.
+#
+# xorshift64, each iteration seeded from its index, so `<binary> N` replays iteration N alone.
+# CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/mmap.cyr"
+include "lib/args.cyr"
+include "lib/chrono_tz.cyr"
+
+var ITERS = 120000;
+var FZ_CAP = 4096;
+var g_x = 0;
+var g_bad = 0;
+var g_iter = 0;
+var g_back = 0;         # local times that did not come back
+
+fn xs64(): i64 {
+    g_x = g_x ^ (g_x << 13);
+    g_x = g_x ^ (g_x >> 7);
+    g_x = g_x ^ (g_x << 17);
+    return g_x;
+}
+fn fz_rand(n): i64 { return ((xs64() >> 1) % n); }
+fn fz_say(s): i64 { print(s, strlen(s)); return 0; }
+fn fz_num(n): i64 { var b[24]; var l = fmt_int_buf(n, &b); print(&b, l); return 0; }
+
+var g_doc = 0;          # FZ_CAP: the input
+var g_emb = 0;          # FZ_CAP + 256: the input inside a larger buffer
+var g_span = 0;         # FZ_CAP: a span a mutation copies
+var g_fence = 0;        # the end of a mapping whose next page is PROT_NONE
+var g_n = 0;            # the input's length while it is built
+
+fn w8(v): i64 { store8(g_doc + g_n, v & 255); g_n = g_n + 1; return 0; }
+fn w32(v): i64 { w8(v >> 24); w8(v >> 16); w8(v >> 8); w8(v); return 0; }
+fn w64(v): i64 { w32(v >> 32); w32(v); return 0; }
+fn wb(s, n): i64 { memcpy(g_doc + g_n, s, n); g_n = g_n + n; return 0; }
+fn whdr(ver, isut, isstd, leap, timecnt, typecnt, charcnt): i64 {
+    wb("TZif", 4);
+    w8(ver);
+    var i = 0;
+    while (i < 15) { w8(0); i = i + 1; }
+    w32(isut); w32(isstd); w32(leap); w32(timecnt); w32(typecnt); w32(charcnt);
+    return 0;
+}
+fn wtype(utoff, isdst, idx): i64 { w32(utoff); w8(isdst); w8(idx); return 0; }
+
+var FOOTERS = 0;
+var STRINGS = 0;
+
+fn fz_tables(): i64 {
+    FOOTERS = vec_new();
+    vec_push(FOOTERS, "EST5EDT,M3.2.0,M11.1.0");
+    vec_push(FOOTERS, "AEST-10AEDT,M10.1.0,M4.1.0/3");
+    vec_push(FOOTERS, "IST-1GMT0,M10.5.0,M3.5.0/1");
+    vec_push(FOOTERS, "AAA3BBB,J60/2,300/3");
+    vec_push(FOOTERS, "EST5EDT4,0/0,J365/25");
+    vec_push(FOOTERS, "<+0330>-3:30");
+    vec_push(FOOTERS, "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1");
+    vec_push(FOOTERS, "XST8XDT");
+    vec_push(FOOTERS, "garbage");
+    vec_push(FOOTERS, "");
+    STRINGS = vec_new();
+    var i = 0;
+    while (i < vec_len(FOOTERS)) { vec_push(STRINGS, vec_get(FOOTERS, i)); i = i + 1; }
+    vec_push(STRINGS, "EST99");
+    vec_push(STRINGS, "AAA5:30:15");
+    vec_push(STRINGS, "AAA3BBB,M3.2.0/-167,M11.1.0/167:59:59");
+    vec_push(STRINGS, "<A>5");
+    return 0;
+}
+
+# Seed k: a TZif file into g_doc, its length returned.
+fn fz_seed_tzif(k): i64 {
+    g_n = 0;
+    if (k == 0) {
+        whdr(0, 2, 2, 1, 3, 2, 8);
+        w32(0 - 2147483648); w32(1000000000); w32(1100000000);
+        w8(0); w8(1); w8(0);
+        wtype(0 - 18000, 0, 0); wtype(0 - 14400, 1, 4);
+        wb("EST\0EDT\0", 8);
+        w32(78796800); w32(1);           # a leap record
+        w8(0); w8(1); w8(0); w8(1);
+        return g_n;
+    }
+    var f = vec_get(FOOTERS, (k - 1) % vec_len(FOOTERS));
+    whdr(50, 0, 0, 0, 1, 1, 4);
+    w32(0);
+    w8(0);
+    wtype(0, 0, 0);
+    wb("LMT\0", 4);
+    whdr(50 + (k % 3), 3, 3, 1, 4, 3, 12);
+    w64(0 - 2208988800); w64(0); w64(1710054000); w64(1730613600);
+    w8(1); w8(2); w8(1); w8(2);
+    wtype(0 - 17762, 0, 0); wtype(0 - 18000, 0, 4); wtype(0 - 14400, 1, 8);
+    wb("LMT\0EST\0EDT\0", 12);
+    w64(78796800); w32(1);
+    w8(0); w8(1); w8(1);
+    w8(0); w8(0); w8(1);
+    if (k < 2 * vec_len(FOOTERS)) {
+        w8(10);
+        wb(f, strlen(f));
+        w8(10);
+    }
+    return g_n;
+}
+
+fn fz_splice(len, at, n, src, m): i64 {
+    if (len - n + m > FZ_CAP) { return len; }
+    memcpy(g_span, g_doc + at + n, len - at - n);
+    memcpy(g_doc + at, src, m);
+    memcpy(g_doc + at + m, g_span, len - at - n);
+    return len - n + m;
+}
+
+fn fz_mutate(len, is_str): i64 {
+    var kind = fz_rand(6);
+    if (len == 0) { kind = 2; }
+    if (kind == 0) { return fz_rand(len + 1); }                         # truncation
+    if (kind == 1) {                                                     # a byte replaced
+        var at = fz_rand(len);
+        if (is_str == 1) { store8(g_doc + at, load8("ESTDA<>+-:,.MJ/0123456789" + fz_rand(25))); }
+        else { store8(g_doc + at, fz_rand(256)); }
+        return len;
+    }
+    if (kind == 2) {                                                     # a byte inserted
+        var b[1];
+        if (is_str == 1) { store8(&b, load8("ESTDA<>+-:,.MJ/0123456789" + fz_rand(25))); }
+        else { store8(&b, fz_rand(256)); }
+        return fz_splice(len, fz_rand(len + 1), 0, &b, 1);
+    }
+    if (kind == 3) { return fz_splice(len, fz_rand(len), 1, 0, 0); }   # a byte deleted
+    if (kind == 4 && is_str == 0 && len >= 44) {                         # a count at a boundary
+        var vals: i64[6];
+        store64(&vals, 0); store64(&vals + 8, 1); store64(&vals + 16, 2);
+        store64(&vals + 24, 255); store64(&vals + 32, 2147483648); store64(&vals + 40, 4294967295);
+        var hdr = 0;
+        if (fz_rand(2) == 1 && len > 103) { hdr = 59; }
+        if (hdr + 44 > len) { hdr = 0; }
+        var field = hdr + 20 + fz_rand(6) * 4;
+        var v = load64(&vals + fz_rand(6) * 8);
+        store8(g_doc + field, v >> 24); store8(g_doc + field + 1, v >> 16);
+        store8(g_doc + field + 2, v >> 8); store8(g_doc + field + 3, v);
+        return len;
+    }
+    var from = fz_rand(len);                                             # a span repeated
+    var n = 1 + fz_rand(16);
+    if (from + n > len) { n = len - from; }
+    var tmp[16];
+    memcpy(&tmp, g_doc + from, n);
+    return fz_splice(len, fz_rand(len + 1), 0, &tmp, n);
+}
+
+# What zone z says at t, folded into h: the offset, isdst and each byte of the abbreviation. The local
+# time there must come back as the first instant that has it, which is t or an earlier one.
+fn fz_at(z, t, h): i64 {
+    var o: i64[3];
+    var d: i64[6];
+    var b: i64[6];
+    tz_offset_at(z, t, &o);
+    h = (h ^ o[0]) * 0x100000001B3;
+    h = (h ^ o[1]) * 0x100000001B3;
+    var i = 0;
+    while (load8(o[2] + i) != 0) { h = (h ^ load8(o[2] + i)) * 0x100000001B3; i = i + 1; }
+    tz_date_at(z, t, &d);
+    var e = 0;
+    if (tz_epoch_from_local(z, d[0], d[1], d[2], d[3], d[4], d[5], &e) != 0) { g_back = g_back + 1; return h; }
+    tz_date_at(z, e, &b);
+    if (e > t || memeq(&b, &d, 48) == 0) { g_back = g_back + 1; }
+    return h;
+}
+
+# The answers a zone gives at 24 instants and at the ends of i64, folded into one word; 0 for no zone.
+fn fz_answers(z): i64 {
+    if (z == 0) { return 0; }
+    var h = 0x9E3779B97F4A7C15;
+    var k = 0;
+    while (k < 24) {
+        var t = (k - 12) * 384307168202282325;       # -2^62 .. 2^62 in 24 steps
+        if (k == 12) { t = 1710054000; }
+        if (k == 11) { t = 1730611800; }             # inside the seeds' 2024 overlap
+        h = fz_at(z, t, h);
+        k = k + 1;
+    }
+    h = fz_at(z, 0x7FFFFFFFFFFFFFFF, h);
+    return fz_at(z, 0 - 0x7FFFFFFFFFFFFFFF - 1, h) | 1;
+}
+
+fn fz_fail(what): i64 {
+    fz_say("chrono_tz fuzz: iteration "); fz_num(g_iter); fz_say(": "); fz_say(what); fz_say("\n");
+    g_bad = g_bad + 1;
+    return 0;
+}
+
+# Parse the input of `len` bytes at the fence and inside g_emb; the two must agree.
+fn fz_check(len, is_str): i64 {
+    var at = g_fence - len;
+    memcpy(at, g_doc, len);
+    memcpy(g_emb, g_doc, len);
+    # Bytes that would change the answer if read: another transition block, a footer, a rule tail.
+    memcpy(g_emb + len, "\nEST5EDT,M3.2.0,M11.1.0\n,M3.2.0,M11.1.0TZif2\0\0\0\0\0\0\0\0\0\0\0", 56);
+    var x = 0;
+    var y = 0;
+    if (is_str == 1) {
+        x = fz_answers(tz_parse_posix(at, len));
+        y = fz_answers(tz_parse_posix(g_emb, len));
+    } else {
+        x = fz_answers(tz_parse_tzif(at, len));
+        y = fz_answers(tz_parse_tzif(g_emb, len));
+    }
+    if (x != y) { fz_fail("the answer at a PROT_NONE page differs from the one inside a larger buffer"); }
+    if (g_back != 0) { fz_fail("a local time did not come back as its first instant"); g_back = 0; }
+    if (x != 0) { return 1; }
+    return 0;
+}
+
+fn fz_build(i): i64 {
+    g_x = 0x9E3779B97F4A7C15 ^ ((i + 1) * 0xBF58476D1CE4E5B9);
+    xs64(); xs64();
+    var is_str = 0;
+    var len = 0;
+    if (i % 3 == 2) {
+        is_str = 1;
+        var s = vec_get(STRINGS, fz_rand(vec_len(STRINGS)));
+        len = strlen(s);
+        memcpy(g_doc, s, len);
+    } else {
+        len = fz_seed_tzif(fz_rand(2 * vec_len(FOOTERS) + 1));
+    }
+    if (fz_rand(16) != 0) {
+        var m = 1 + fz_rand(4);
+        while (m > 0) { len = fz_mutate(len, is_str); m = m - 1; }
+    }
+    return len + is_str * 1000000;
+}
+
+fn main(): i64 {
+    alloc_init();
+    args_init();
+    var fm = mmap_anon(FZ_CAP + 4096);
+    var m = mmap_anon((FZ_CAP + 4096) * 3);
+    if (fm == 0 || m == 0) { fz_say("chrono_tz fuzz: mmap failed\n"); return 1; }
+    if (cyr_mprotect(fm + FZ_CAP, 4096, 0) != 0) { fz_say("chrono_tz fuzz: mprotect failed\n"); return 1; }
+    g_fence = fm + FZ_CAP;
+    g_doc = m;
+    g_emb = m + FZ_CAP + 4096;
+    g_span = m + (FZ_CAP + 4096) * 2;
+    var from = 0;
+    var to = ITERS;
+    if (argc() > 1) {
+        from = str_to_int(str_from(argv(1)));
+        to = from + 1;
+    }
+    var accepted = 0;
+    var strings = 0;
+    g_iter = from;
+    while (g_iter < to) {
+        alloc_reset();
+        fz_tables();
+        var lz = fz_build(g_iter);
+        var is_str = 0;
+        if (lz >= 1000000) { is_str = 1; lz = lz - 1000000; strings = strings + 1; }
+        accepted = accepted + fz_check(lz, is_str);
+        g_iter = g_iter + 1;
+    }
+    fz_say("chrono_tz fuzz: "); fz_num(to - from); fz_say(" inputs ("); fz_num(strings);
+    fz_say(" TZ strings, "); fz_num(accepted); fz_say(" accepted), each at a PROT_NONE page and inside");
+    fz_say(" a larger buffer; "); fz_num(g_bad); fz_say(" wrong\n");
+    if (g_bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit(r);

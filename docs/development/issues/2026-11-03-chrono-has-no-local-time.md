@@ -10,6 +10,10 @@ Cyrius stdlib `chrono_tz.cyr` … we prefer the upstream contribution." It was r
 ⚠ The one chrono proposal upstream, `proposals/archived/2026-07-18-chrono-datetime-duration-format.md`
 (samay), lists "Local time / timezone offset … explicitly out of scope". So nobody upstream had a consumer
 asking for it until now.
+**Correction (2026-12-19, 6.7.23):** true when filed, stale since. The bayan fold's `src/tz.cyr` (`bayan_tz_*`, in
+`lib/bayan.cyr`) has read `TZ`, TZif v1 to v4 and POSIX TZ strings since bayan 1.11.2 (2026-12-07). What was still missing
+is the abbreviation, the local to epoch direction, a Windows zone, zone files on cx, and a reader that does not bring
+bayan's 375 KB with it: `lib/chrono_tz.cyr`.
 **Severity:** Medium. POSIX `date` defaults to local time, and kriya `date` cannot. This is kriya's one
 documented POSIX-default deviation. It also leaves every time kriya prints or parses in UTC.
 **Affects:** every cyrius; the gap is a missing API, not a defect in an existing one.
