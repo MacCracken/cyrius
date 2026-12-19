@@ -921,7 +921,11 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                     if (_is_simd128(S, _f2_lt) == 1) {
                         STI(S, GTI(S) + 1);  # consume IDENT
                         STI(S, GTI(S) + 1);  # consume ';'
-                        if (_cur_fn_ret_stash > 0) {
+                        # ⛔ 6.7.23 — THE RESULT POINTER IS THE CALLER'S, NOT A REPLAYED BODY'S (`_ret_stash`). A vector
+                        # wrapper replayed in a fn that returns a struct over 16 bytes met that fn's own pointer here: its
+                        # result went into the struct being returned, 32 bytes into a 24-byte one, and the registers the
+                        # call's value is taken from were never loaded. CHANGELOG [6.7.23]
+                        if (_ret_stash() > 0) {
                             # Win64 PE retptr-style return — byte-copy
                             # from &v (size 16) into the retptr stash
                             # at [rbp - regalloc*8 - 8]. ESTRUCT_BYVAL_COPY
@@ -965,7 +969,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                     if (_is_simd256(S, _f4_lt) == 1) {
                         STI(S, GTI(S) + 1);  # consume IDENT
                         STI(S, GTI(S) + 1);  # consume ';'
-                        if (_cur_fn_ret_stash > 0) {
+                        if (_ret_stash() > 0) {   # 6.7.23: as above
                             # Win64 PE retptr-style — byte-copy size 32.
                             var _f4w_src_disp = 0 - ((_f4_lli + 1) * 8);
                             if (_cur_fn_regalloc > 0) { _f4w_src_disp = _f4w_src_disp - _cur_fn_regalloc * 8; }
