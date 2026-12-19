@@ -34,6 +34,12 @@
 # 6.7.14 — THE CLIFF IS GONE (axes 5 and 9). The run registry grows (util.cyr _wpnr_grow), so 4,097
 # dead fns compact like 4,096 and the unset hint keeps its promise there; a run registry that
 # declines now means an alloc failed. issues/archived/2026-10-15-kybernet-dce-compaction-cap-agnos-init.md
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): the PE and the x86 Mach-O decline each dropped, so the
+# compaction runs there (axes 1 and 2), and every target declined, the feature deleted (axis 3).
+# mutant: pe_compacts src/backend/common/runtime.cyr _dce_compact_why "if (fmt == 3) {" => "if (fmt == 99) {" -> "axis 1: PE import payload MOVED"
+# mutant: macho_compacts src/backend/common/runtime.cyr _dce_compact_why "if (fmt == 1) {" => "if (fmt == 99) {" -> "axis 2: x86 Mach-O code MOVED"
+# mutant: blanket_disable src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis 3: no ELF fn moved"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -155,13 +161,19 @@ fi
 
 # ---- axis 3: ANTI-VACUOUS — ELF must still really eliminate --------------------------------
 SRC="$SRC_ELF"
-build "$WORK/elf_off" CYRIUS_DCE_UNSET=1
-build "$WORK/elf_dce" CYRIUS_DCE=1
+build "$WORK/elf_off" CYRIUS_DCE_UNSET=1 CYRIUS_SYMS="$WORK/elf_off.syms"
+build "$WORK/elf_dce" CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/elf_dce.syms"
 EA=$(wc -c < "$WORK/elf_off" | tr -d ' ')
 EB=$(wc -c < "$WORK/elf_dce" | tr -d ' ')
 if [ "$EB" -ge "$EA" ]; then
     fail "axis 3: ELF did NOT shrink under CYRIUS_DCE=1 ($EA -> $EB). The PE/Mach-O decline has
       become a blanket disable — axes 1-2 would then pass with the feature deleted."
+fi
+# The image alone stopped proving it in 6.7.21: CYRIUS_DCE=1 also drops dead globals and string bytes, so it
+# shrinks with no code removed. The fn addresses must move (axis 2's dump, the other way). CHANGELOG [6.7.22]
+[ -s "$WORK/elf_off.syms" ] || fail "axis 3: CYRIUS_SYMS wrote no symbol dump for the ELF build"
+if cmp -s "$WORK/elf_off.syms" "$WORK/elf_dce.syms"; then
+    fail "axis 3: no ELF fn moved under CYRIUS_DCE=1 ($EA -> $EB B is dropped data alone): the code elimination is gone"
 fi
 
 # ---- axes 4-7: a decline is REPORTED, inside the unreachable-fns note, with its reason -------
