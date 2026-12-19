@@ -6099,7 +6099,10 @@ is one). Until 6.6.20 several of these were silent.
   FIRST value was read forever.) Known gap: a file's `#if` / `#ifdef` is evaluated
   before the `#define`s of a file it includes are registered, so a conditional
   after an `include` sees neither a name nor a new value that the included file
-  defines.
+  defines. The other direction holds too: every `#define` of a file is in force inside the files
+  it includes, one written BELOW the `include` line included, because a file's own directives are
+  all read before the files it includes are. With `#ifdef X` inside `inc.cyr`, `include "inc.cyr"`
+  followed by `#define X` takes the X arm; the same lines in one single file take the `#else` arm.
 - **A function-like macro's parameter list, and one invocation's arguments: 511
   bytes each**, counting the separators. Past either the compile is refused,
   naming the macro. (Before 6.6.20 a 516-byte argument silently expanded to
