@@ -150,7 +150,7 @@ fn _rp_jmp(S): i64 {
 #
 # A record is one open replay reading at least one argument in place (8 deep; `_ila_dep`). Its words: 0 the fn, 1 the
 # call's name, 2 the parameter count, 3 parameter 0's slot, 4 an argument left the panic latch, 5 the errors before,
-# 6..17 and 19..24 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 32: the argument's
+# 6..17 and 19..25 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 32: the argument's
 # first token (-1 = copied), the token after it, the reads the body holds, the reads done.
 var _ila_tab = 0;
 var _ila_dep = 0;
@@ -469,6 +469,7 @@ fn _ila_x(S, r): i64 {
     t = GMOD(S);        SMOD(S, load64(r + 176));            store64(r + 176, t);
     t = _cur_ii;        _cur_ii = load64(r + 184);           store64(r + 184, t);
     t = _fn_local_addr; _fn_local_addr = load64(r + 192);    store64(r + 192, t);
+    t = _inl_tk;        _inl_tk = load64(r + 200);           store64(r + 200, t);
     return 0;
 }
 # The parameters' names off (`on` 0) while an argument is parsed, where they would hide the caller's own, or back on.
@@ -499,7 +500,10 @@ fn _ila_read(S, li): i64 {
     _fs_unhide(S, load64(r + 144));
     _ila_names(S, r, 0);
     STI(S, b);
+    var fla = _inl_args_open();
+    var lc = GFLC(S);
     _inl_arg_ra(S, load64(r), k, load64(r + 8));
+    _inl_args_close(S, fla, lc);
     if (GTI(S) != load64(_ila_p(r, k, 1))) { if (_panic == 0) { ERR_EXPECT(S, 11); } }
     if (_panic == 1) { store64(r + 32, 1); }
     _panic = pn;
@@ -588,8 +592,10 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     var rfi = _inl_rfi;
     _inl_rfi = fi;
     var fla = _fn_local_addr;
-    if (ilr != 0) { store64(ilr + 192, fla); }
+    var tk = _inl_tk;
+    if (ilr != 0) { store64(ilr + 192, fla); store64(ilr + 200, tk); }
     _fn_local_addr = 0;
+    _inl_tk = 0;
     _cur_fn_ret_sid = _inl_ret_sid(S, fi);
     _cur_fn_ret_pair = 0;
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
@@ -603,8 +609,9 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     _inl_lo = slo;
     _fs_unhide(S, fsh);
     _inl_rfi = rfi;
-    if (ilr != 0) { fla = load64(ilr + 192); }
+    if (ilr != 0) { fla = load64(ilr + 192); tk = load64(ilr + 200); }
     _fn_local_addr = fla;
+    _inl_tk = tk;
     _inl_ctx_end(S, &cx);
     _cur_fn_ret_sid = sid;
     _cur_fn_ret_pair = pair;
@@ -671,6 +678,25 @@ fn _inl_arg_ra(S, fi, k, noff): i64 {
     _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
     return 0;
 }
+# ⛔ 6.7.23 — A TEMP WHOSE ADDRESS AN ARGUMENT PASSED IS THE CALLER'S, NOT THE REPLAY'S. `idp(mk3(5))` hands idp, a `p: *S3`,
+# the address of the struct result's temp in this frame, and what idp returns or stores may be that address. The slots
+# the arguments took went back before the body ran, so its locals, or the caller's next ones, were written over the
+# struct: `var x = gid<i64>(idp(mk3(5)));` (gid a small generic, replayed unasked) read x's fields as the locals declared
+# after it. Between these two, `_fn_local_addr` says whether an argument passed such an address; if one did, `_inl_tk`
+# is the slot past the temps, and nothing up to it is used again in this fn, as after a call. Each body has its own
+# (`_ila_x` exchanges it: a body that reads an argument in place makes no call, so no window is open inside it).
+# CHANGELOG [6.7.23]
+var _inl_tk = 0;
+fn _inl_args_open(): i64 {
+    var f = _fn_local_addr;
+    _fn_local_addr = 0;
+    return f;
+}
+fn _inl_args_close(S, f, lc): i64 {
+    if (_fn_local_addr == 1) { if (GFLC(S) > lc) { if (GFLC(S) > _inl_tk) { _inl_tk = GFLC(S); } } }
+    if (f == 1) { _fn_local_addr = 1; }
+    return 0;
+}
 # Argument `k`, the cursor on it, stored in its parameter's slot in the window from `lo`. A vector takes the local-copy
 # path (v6.5.52): PCMPE cannot materialise a value-form one (`_inl_simd_arg`).
 fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
@@ -716,6 +742,7 @@ fn _inl_call(S, fi, noff, self): i64 {
     var line = GTLINE(S, GTI(S));   # v6.2.41: the arity message's line
     var ilr = _ila_plan(S, fi, noff, rec, lo, self);   # 6.7.23: the arguments read in place
     var n = self;
+    var fla = _inl_args_open();
     if (PEEKT(S) != 11) {
         var go = 1;
         while (go == 1) {
@@ -728,7 +755,9 @@ fn _inl_call(S, fi, noff, self): i64 {
     # v6.2.41 — the arity check here too: the call path's alone never sees a replayed call.
     # 6.7.14: an unclosed list leaves its `;` (`_expect_step`) and has no count.
     if (_expect_step(S, 11) == 1) { _check_arity_p0(S, line, noff, fi, n, 0, self); }
-    _inl_flc_release(S, top);   # the local count past the parameters, the argument temps' peak kept
+    _inl_args_close(S, fla, top);
+    # The local count back past the parameters, the argument temps' peak kept, unless one is still pointed at.
+    if (_inl_tk <= top) { _inl_flc_release(S, top); }
     i = 0;
     while (i < _inl_w(rec, 1)) {
         _inl_bind_param(S, rec, i, lo);

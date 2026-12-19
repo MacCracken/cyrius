@@ -4666,6 +4666,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     SINFN(S, 1);
     SFLC(S, 0);
     _flc_hwm = 0;   # v6.3.37 (A3) — reset the inline param-slot high-water per fn
+    _inl_tk = 0;   # 6.7.23
     _fn_local_addr = 0;   # v6.5.14 — reset the escaped-frame-address flag per fn
     # v6.0.7 — return-patch storage migrated from fixed array
     # (S + 0x18DA20, cap 256) to rp_vec. Per-fn reset is now

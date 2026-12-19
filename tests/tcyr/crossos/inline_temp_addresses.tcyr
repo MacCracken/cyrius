@@ -1,0 +1,140 @@
+# inline_temp_addresses.tcyr — the temp an argument made outlives a replayed call, as it outlives an ordinary one.
+#
+# THE BUG (fixed 6.7.23). `idp(mk3(5))`, idp taking a `p: *S3`, passes the address of the struct result's temp in the
+# caller's frame, and what idp returns may be that address. When the call around it is replayed (a small generic and a fn
+# with a vector parameter are, unasked), the frame slots its arguments took were given back before the body ran: the
+# body's locals, and the caller's next ones, were written over the struct. Each row reads the struct after both have been
+# written. With `#inline` taking a `*T` parameter (6.7.23), idp itself may be the replayed one, its argument copied or
+# read where the body reads it. CHANGELOG [6.7.23]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+struct S1 { a; }
+struct S3 { a; b; c; }
+fn mk1(v): S1 {
+    var s = S1 { v };
+    return s;
+}
+fn mk3(v): S3 {
+    var s = S3 { v, v + 1, v + 2 };
+    return s;
+}
+fn idp(p: *S3): *S3 { return p; }
+#inline
+fn iread(p: *S3): *S3 { return p; }
+#inline
+fn iread1(p: *S1): *S1 { return p; }
+#inline
+fn icopy(p: *S3): *S3 {
+    var q = p;
+    if (load64(q) < 0) { return 0; }
+    return q;
+}
+#inline
+fn both(p: *S3, q: *S3) {
+    var x = 900;
+    var y = 901;
+    var z = 902;
+    return p.a * 100 + q.b * 10 + p.c + x + y + z - 2703;
+}
+#inline
+fn outer(p: *S3) {
+    var a = 700;
+    var q: *S3 = icopy(p);
+    var b = 701;
+    var c = 702;
+    return q.a * 100 + q.b * 10 + q.c + a + b + c - 2103;
+}
+fn gid<T>(p: T) { return p; }
+fn vsum(p, v: f64v2) {
+    var r = load64(p);
+    var q: f64v2 = v;
+    return r + load64(p + 8) + load64(&q);
+}
+fn val(p) { return load64(p) * 100 + load64(p + 8) * 10 + load64(p + 16); }
+# Locals declared after the call: each takes the next slot.
+fn u_gen(k) {
+    var x = gid<i64>(idp(mk3(k)));
+    var a = k + 100;
+    var b = a * 2;
+    var c = b + a;
+    var d = c - b;
+    return val(x) + a + b + c + d - a * 7;
+}
+fn u_vec(k) {
+    var v: f64v2 = f64v2_splat(0);
+    return vsum(idp(mk3(k)), v);
+}
+fn u_read(k) {
+    var x: *S3 = iread(mk3(k));
+    var a = k + 100;
+    var b = a * 2;
+    var c = b + a;
+    var d = c - b;
+    return val(x) + a + b + c + d - a * 7;
+}
+fn u_copy(k) {
+    var x: *S3 = icopy(mk3(k));
+    var a = k + 100;
+    var b = a * 2;
+    var c = b + a;
+    var d = c - b;
+    return val(x) + a + b + c + d - a * 7;
+}
+fn u_one(k) {
+    var x: *S1 = iread1(mk1(k));
+    var y: *S1 = iread1(mk1(k + 1));
+    var a = k + 100;
+    return x.a * 10 + y.a + a - k - 100;
+}
+fn u_two(k) {
+    var x = iread(mk3(k));
+    var y = icopy(mk3(k + 2));
+    return val(x) * 1000 + val(y);
+}
+fn u_nest(k) {
+    var x = iread(icopy(iread(mk3(k))));
+    var a = k + 100;
+    var b = a * 2;
+    var c = b + a;
+    var d = c - b;
+    return val(x) + a + b + c + d - a * 7;
+}
+fn u_gnest(k) {
+    var x = gid<i64>(icopy(mk3(k)));
+    var a = k + 100;
+    var b = a * 2;
+    var c = b + a;
+    return val(x) + a + b + c - a * 6;
+}
+fn u_loop(k) {
+    var s = 0;
+    for (var i = 0; i < 3; i += 1) {
+        var x = iread(mk3(k + i));
+        var a = i + 50;
+        var b = a * 2;
+        s = s + val(x) + b - a * 2;
+    }
+    return s;
+}
+fn u_outer(k) { return outer(mk3(k)) + outer(iread(mk3(k))); }
+fn many(k) {
+    var s = 0;
+    s = s + val(iread(mk3(k))) + val(icopy(mk3(k))) + val(iread(mk3(k))) + val(icopy(mk3(k)));
+    s = s + both(mk3(k), mk3(k)) + both(iread(mk3(k)), icopy(mk3(k)));
+    return s;
+}
+test_group("a replay nobody asked for");
+assert_eq(u_gen(5), 567, "a small generic given a pointer to an argument's temp");
+assert_eq(u_vec(5), 11, "a fn with a vector parameter and locals, given one");
+test_group("#inline");
+assert_eq(u_read(5), 567, "the argument read where the body reads it");
+assert_eq(u_copy(5), 567, "the argument copied");
+assert_eq(u_one(5), 56, "a struct of one word, twice");
+assert_eq(u_two(5), 567789, "two temps held at once");
+assert_eq(u_nest(5), 567, "#inline in #inline in #inline");
+assert_eq(u_gnest(5), 567, "#inline in a small generic");
+assert_eq(u_outer(5), 1134, "through an #inline body with locals of its own");
+assert_eq(u_loop(5), 567 + 678 + 789, "in a loop");
+assert_eq(many(5), 567 * 6, "several in one expression, two in one call");
+var r = assert_summary();
