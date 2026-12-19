@@ -1656,7 +1656,9 @@ tuple literal's missing comma is the same one error, named for the tuple: `var t
 `expected ',' between tuple literal elements` (6.7.16; 6.7.15 said "struct literal"). A positional
 literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) is
 `missing struct field in initializer` at its `}`, as the named form short of one is (6.7.16; through
-6.7.15 `unexpected '}'`).
+6.7.15 `unexpected '}'`). A field of no size (an empty struct `e: E`, `e: E[3]`, `e: i64[0]`) has no leaf,
+so it takes no element, first, last or between two others: `struct S { k; e: E; }` is `S { 5 }`. Only a
+value of its own struct is its element (`S { 5, e0 }`) (6.7.22).
 
 **A struct literal is an initializer.** It is the whole initializer of a declaration (`var p = P { .. };`,
 `var p: P = P { .. };`), and nothing else: as an assignment's right side (`G = P { 5 };`, a local, at top
