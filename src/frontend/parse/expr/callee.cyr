@@ -486,11 +486,15 @@ fn _icall_slot(S): i64 {
 # (`_pa_bv`; a `dyn`): evaluated, checked, copied where a later argument may write it, and pushed by the direct call's
 # own arm (`_arg_push_snap`) — 1. Any other parameter — a word, a float, a vector, a `*T` — is the caller's: 0.
 # CHANGELOG [6.7.23]
+var _icall_sa = 0 - 1;   # the first token of the argument being passed: `_vop_whole` leaves a vector there to its judge
 fn _icall_sarg(S, cfi, ord): i64 {
     if (cfi < 0) { return 0; }
     if (_try_push_str_literal_arg(S, cfi, ord) == 1) { return 1; }   # `"abc"` into a `Str` parameter: its header
     if (_pa_bv(S, cfi, ord) <= 0) { if (_icall_dynp(S, cfi, ord) == 0) { return 0; } }
+    var sa = _icall_sa;
+    _icall_sa = GTI(S);
     _arg_push_snap(S, cfi, ord, _bx_fname(S, cfi), 0);
+    _icall_sa = sa;
     return 1;
 }
 # 1 = parameter `ord` of fn `fi` is a `dyn S` (a two-word struct by value; `_pa_bv` leaves it out: `&x` forms one).
