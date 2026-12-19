@@ -44,6 +44,7 @@ assert_eq(vec_find_by(v, &is_big), 3, "vec_find_by answers the first item that p
 assert_eq(vec_find_by(v, &is_huge), 0, "vec_find_by: none passes, 0");
 
 test_group("fork and checked-access aborts");
+#ifndef CYRIUS_TARGET_AGNOS
 # The exit code of child `pid`, or -1 when none could be read.
 fn child_code(pid): i64 {
     var st[8];
@@ -74,17 +75,22 @@ forks = 1;
 if (forks == 1) {
     var noargs[8];
     store64(&noargs, 0);
-    var pid = fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, &leave_with, 7);
+    var gone = "/nonexistent/prog";
+    var pid = fork_with_pre_exec(gone, &noargs, &noargs, &leave_with, 7);
     assert_eq(child_code(pid), 7, "fork_with_pre_exec runs the callback in the child, with its data");
-    pid = fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, 0, 0);
+    pid = fork_with_pre_exec(gone, &noargs, &noargs, 0, 0);
     assert_eq(child_code(pid), 127, "fork_with_pre_exec: a program that cannot start exits 127");
-    assert_eq(child_code(fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, &trip, 0)), 1, "checked_load8 past the end aborts");
-    assert_eq(child_code(fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, &trip, 1)), 1, "checked_store8 below 0 aborts");
-    assert_eq(child_code(fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, &trip, 2)), 1, "checked_memcpy past dst aborts");
-    assert_eq(child_code(fork_with_pre_exec("/nonexistent/prog", &noargs, &noargs, &trip, 3)), 1, "checked_memcpy past src aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 0)), 1, "checked_load8 past the end aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 1)), 1, "checked_store8 below 0 aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 2)), 1, "checked_memcpy past dst aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 3)), 1, "checked_memcpy past src aborts");
 } else {
     assert_skip("no fork on this target: fork_with_pre_exec and the aborts");
 }
+#else
+# agnos has no execve, so lib/callback.cyr does not define fork_with_pre_exec there, and its waitpid takes one argument.
+assert_skip("no execve on agnos: fork_with_pre_exec and the aborts");
+#endif
 
 test_group("bounds");
 fn test_bounds() {
