@@ -44,6 +44,7 @@
 # mutant: inline_blind tests/gates/toolchain/check_gate_census.sh _pinned "grep -cE \"$INLINE_RE\"" => "grep -cE \"^$\"" -> "the ratchet's reader reads `cat src/main.cyr"
 # mutant: default_blind tests/gates/toolchain/check_gate_census.sh _pinned "grep -cE \"$DEFAULT_RE\"" => "grep -cE \"^$\"" -> "the ratchet's reader reads `CC=\"${CC:-"
 # mutant: prose_is_proof tests/gates/toolchain/check_gate_census.sh _proofs "else if (com) k = \"prose\"" => "else if (com) k = \"code\"" -> "the proof reader reads case `prose`"
+# mutant: letters_only tests/gates/toolchain/check_gate_census.sh _proofs "/(^|[^a-z])muta(nt|t)/" => "/mutant|mutat/" -> "the proof reader reads case `none`"
 # mutant: below_header tests/gates/toolchain/check_gate_census.sh _proofs "hdr && " => "" -> "the proof reader reads case `below`"
 # mutant: over_ceiling tests/gates/toolchain/check_gate_census.sh _ratchet "-gt \"$2\"" => "-gt 99999" -> "the ceiling check is green"
 #
@@ -349,13 +350,15 @@ echo "axis 8: a gate's proof re-runs (ratchets on no proof and on prose only)"
 _proofs() {
     find "$1" -name '*.sh' | LC_ALL=C sort | while read -r _pf; do
         awk -v f="$_pf" '
+            # the word, not one that holds its letters (commutative, permutation)
+            function says(s) { return tolower(s) ~ /(^|[^a-z])muta(nt|t)/ }
             BEGIN { hdr = 1 }
             /^[ \t]*$/ { next }
             !/^#/ { hdr = 0 }
-            { w = (tolower($0) ~ /mutant|mutat/) }
+            { w = says($0) }
             w { com = 1 }
             hdr && /^# mutant:/ { decl = 1 }
-            w && !/^[ \t]*#/ { c = $0; sub(/[ \t]#.*$/, "", c); if (tolower(c) ~ /mutant|mutat/) code = 1 }
+            w && !/^[ \t]*#/ { c = $0; sub(/[ \t]#.*$/, "", c); if (says(c)) code = 1 }
             END {
                 if (decl) k = "declared"
                 else if (code) k = "code"
@@ -371,7 +374,7 @@ printf '#!/bin/sh\nset -u\n# mutant: m1 lib/a.cyr f "1" => "2" -> "row"\n' > "$P
 printf '#!/bin/sh\n# what it pins\nsed s/1/2/ "$G" > "$T/mutant.sh"\n' > "$PX/code.sh"
 printf '#!/bin/sh\n# MUTATION PROOF: the fix reverted -> RED\necho ok\n' > "$PX/prose.sh"
 printf '#!/bin/sh\necho ok   # each mutant was RED once\n' > "$PX/tail.sh"
-printf '#!/bin/sh\n# the fix reverted is RED; MUTEX and immutable are other words\necho ok\n' > "$PX/none.sh"
+printf '#!/bin/sh\n# the fix reverted is RED; MUTEX, immutable, commutative and commutant are other words\necho "every permutation"\n' > "$PX/none.sh"
 _proofs "$PX" > "$D/proof.fx"
 for _pc in declared:declared below:prose code:code prose:prose tail:prose none:none; do
     _got=$(sed -n "s|^\([a-z]*\) $PX/${_pc%%:*}\\.sh\$|\1|p" "$D/proof.fx")
