@@ -9,7 +9,7 @@
 # runner executes a crossos .tcyr on cxvm, so the cx half of those fixes would otherwise ship as a
 # false green — a row in tests/tcyr/crossos/ proves nothing about cx until something runs it there.
 #
-# ROWS (131, all required — the count is checked, so a row that silently stops running is RED)
+# ROWS (all required — their count is checked against WANT, below, so a row that silently stops running is RED)
 #   R1  B01 inline rows (V1: plain / compound for steps and compound-op loads on packed u8 / i8 /
 #       u16 globals and narrow locals): exit 0 AND the `cx-rows B01 ok` marker — native, then cxvm.
 #       On cx this needs B06's width-correct EVSTORE_W / EFLSTORE_W as well as B01's frontend fix.
@@ -235,9 +235,10 @@
 #   R55 (6.7.22) tests/tcyr/crossos/regex_group_numbers.tcyr — a repeated group keeps its number: 268 on each leg.
 #   R56 (6.7.22) tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr — a named literal may leave out a
 #       field of no size. Floors 20 native, 20 cx.
+#   R57 (6.7.23) tests/tcyr/crossos/f64_fma.tcyr — a·b + c rounded once, by the integer path on cx: 116 on each leg.
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
-#   everywhere is impossible), each .tcyr must match a count derived from its source (R55's is written: its
-#   assertions come from a table), and each
+#   everywhere is impossible), each .tcyr must match a count derived from its source (R55's and R57's are
+#   written: their assertions come from a table), and each
 #   inline success needs a stdout marker printed only when every row in it is right.
 #
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs, and — unless CYCC_CX is set — the cx
