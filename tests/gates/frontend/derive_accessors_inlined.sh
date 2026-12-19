@@ -31,6 +31,7 @@
 # mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
 # mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
 # mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
+# mutant: array_setter_called src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "_pp_inl_add(_pp_inl_hash3(S + 0x197020, \"set_\", S + 0x1FC000 + fi * 32));" => "" -> "axis4 x86_64 set_element"
 # mutant: store_ignored src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_ef + k * 8) == 1) { return 0; }" => "" -> "f(&x, x): the body stores first"
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
@@ -179,6 +180,8 @@ get_nested|s = s + Rec_b(Rec_c(r));|s = s + load64(load64(r + 16) + 8);
 get_i16|s = s + Rec_n(r);|s = s + ((load16(r + 24) << 48) >>> 48);
 get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 32) != 0) { s = s + 1; }
 get_element|s = s + Rec_w(r, i);|s = s + ((load16(r + i * 2 + 40) << 48) >>> 48);
+set_element|Rec_set_w(r, i, s);|store16(r + i * 2 + 40, s);
+set_element_expr|Rec_set_w(r, i + 1, hh(s));|store16(r + (i + 1) * 2 + 40, hh(s));
 read_modify_write|Rec_set_b(r, Rec_b(r) + 1);|store64(r + 8, load64(r + 8) + 1);
 return_get|if (i == 3) { return Rec_b(r); }|if (i == 3) { return load64(r + 8); }
 return_set|if (i == 3) { return Rec_set_b(r, i); }|if (i == 3) { return store64(r + 8, i); }
@@ -239,7 +242,7 @@ if ! cmp -s "$T/att" "$T/noatt" || [ "$na" != 0 ]; then
   bad4=$((bad4 + 1))
 fi
 [ "$bad4" = 0 ] || exit 1
-[ "$shapes" -ge 38 ] || { echo "FAIL derive_accessors_inlined axis4: only $shapes shapes were compared, want 38"; exit 1; }
+[ "$shapes" -ge 42 ] || { echo "FAIL derive_accessors_inlined axis4: only $shapes shapes were compared, want 42"; exit 1; }
 
 # ── axis 5 — the values, the order of evaluation, the names and the types, in each mode ──────
 rows=0

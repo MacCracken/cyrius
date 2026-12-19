@@ -428,7 +428,8 @@ fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
     op = op + PP_EMIT_STR(out, op, el);
     op = op + PP_EMIT_STR(out, op, " + ");
     op = op + PP_EMIT_INT(out, op, off);
-    return op + PP_EMIT_STR(out, op, ", v); }\n");   # three parameters: past #inline's two
+    _pp_inl_add(_pp_inl_hash3(S + 0x197020, "set_", S + 0x1FC000 + fi * 32));   # 6.7.23: #inline takes three parameters
+    return op + PP_EMIT_STR(out, op, ", v); }\n");
 }
 # `<vis>fn <struct><mid><field>`.
 fn PP_DACC_NAME(S, out, op, fi, vis, mid): i64 {
