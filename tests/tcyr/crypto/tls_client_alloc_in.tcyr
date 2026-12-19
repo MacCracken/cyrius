@@ -342,6 +342,8 @@ fn test_libssl_arm(): i64 {
     var cfd = (fdp >> 32) & 0xFFFFFFFF;
     var pid = sys_fork();
     if (pid == 0) { sys_exit(_ca_libssl_child(cfd)); }
+    assert_gt(pid, 1, "fork");
+    if (pid <= 1) { return 0; }                      # a refused fork's -1 is every process
     var st[4];
     store64(&st, 0);
     var done = 0;

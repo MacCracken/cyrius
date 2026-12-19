@@ -553,10 +553,8 @@ var late = sys_fork();
 if (late == 0) { _exec3("/bin/sleep", "32", 0); }
 _proc_subreap_end();
 if (sys_kill(late, 0) != 0) { rc = rc + 4; }
-sys_kill(late, 9);
-sys_waitpid(late, &st, 0);
-sys_kill(pp, 9);
-sys_waitpid(pp, &st, 0);
+if (late > 1) { sys_kill(late, 9); sys_waitpid(late, &st, 0); }   # a refused fork's -1 is every process
+if (pp > 1) { sys_kill(pp, 9); sys_waitpid(pp, &st, 0); }
 sys_exit(rc);
 WIN
 rc=0
