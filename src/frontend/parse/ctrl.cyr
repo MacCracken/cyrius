@@ -1360,7 +1360,7 @@ fn _for_in_bad(S, b, xoff): i64 {
     if (e <= a) { return 0; }
     _fi_k = 0;
     _fi_slice(S, a, e);
-    if (_fi_k == 0) { _fi_scal(S, b); }
+    if (_fi_k == 0) { _fi_scal(S); }
     if (_fi_k == 0) { _fi_struct(S, b, a, e); }
     if (_fi_k == 0) { _fi_prim(S, b, a, e); }
     if (_fi_k == 0) { _fi_const(S, a, e); }
@@ -1428,20 +1428,11 @@ fn _fi_ann_w(S, i): i64 {
     if (TOKTYP(S, i) != 2) { return 8; }     # `*T`
     return _tn_bytes(S, _tn_resolve_at(S, i));
 }
-# A float, a bool or a u128, as the parse left it stamped. A whole call by name is typed by its callee: the expression
-# type may be its last argument's.
-fn _fi_scal(S, b): i64 {
+# A float, a bool or a u128, as the parse left it stamped.
+fn _fi_scal(S): i64 {
     if (_BX_IS(S) == 1) { _fi_k = 4; _fi_x = 0x68; return 0; }
     if (_W128_IS(S) == 1) { _fi_k = 5; return 0; }
-    var t = _FBR_ST(S);
-    var c = _ie_call_fk(S, b);
-    if (c >= 0) {
-        t = 0;
-        if (c == 1 || c == 5) { t = F64_TYID; }
-        if (c == 2 || c == 6) { t = F32_TYID; }
-    }
-    if (_icall_open_at(S, _ie_unparen(S, b, GTI(S))) >= 0) { if (c < 0) { t = 0; } }
-    var k = _amp_fkl(t);
+    var k = _amp_fkl(_FBR_ST(S));
     if (k == 0) { return 0; }
     _fi_k = 4;
     _fi_x = k;

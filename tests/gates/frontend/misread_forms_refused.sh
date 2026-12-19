@@ -71,9 +71,8 @@
 # mutant: slice_parameter_twice src/frontend/parse/ctrl.cyr _fi_sl_param "if (t == 10 || t == 31) { return 1; }" => "" -> "G61 "
 # mutant: captured_slice_walked src/frontend/parse/ctrl.cyr _fi_slw "if (_sub_cslice(S, noff) == 0) { return 0 - 1; }" => "return 0 - 1;" -> "G4 "
 # mutant: top_level_slice_walked src/frontend/parse/ctrl.cyr _fi_slw "if (_sl_ann_at(S, an) == 0) { return 0 - 1; }" => "return 0 - 1;" -> "G5 "
-# mutant: scalar_walked src/frontend/parse/ctrl.cyr _for_in_bad "if (_fi_k == 0) { _fi_scal(S, b); }" => "" -> "G29 "
+# mutant: scalar_walked src/frontend/parse/ctrl.cyr _for_in_bad "if (_fi_k == 0) { _fi_scal(S); }" => "" -> "G32 "
 # mutant: u128_walked src/frontend/parse/ctrl.cyr _fi_scal "if (_W128_IS(S) == 1) { _fi_k = 5; return 0; }" => "" -> "G35 "
-# mutant: last_argument_types_call src/frontend/parse/ctrl.cyr _fi_scal "if (c >= 0) {" => "if (0 == 1) {" -> "GV26 "
 # mutant: struct_walked src/frontend/parse/ctrl.cyr _for_in_bad "if (_fi_k == 0) { _fi_struct(S, b, a, e); }" => "" -> "G10 "
 # mutant: small_struct_call_walked src/frontend/parse/ctrl.cyr _fi_struct "_ssc_pay = 1;" => "" -> "G21 "
 # mutant: one_word_struct_refused src/frontend/parse/ctrl.cyr _fi_struct "if (_fi_word(S, sid) == 1) { return 0; }" => "" -> "GV12 "
@@ -282,6 +281,8 @@ refused G28 6:10 "$(nov 's.cat(s)' 'a Str')" "a method's" "${X}fn main(): i64 { 
 refused G29 4:10 "$(nov t 'an f64')" "an f64" "${V}fn main(): i64 { var n = 0; var t: f64 = 1.5;${N} t $E"
 refused G30 4:10 "$(nov t 'an f32')" "an f32 parameter" "${V}fn f(t: f32): i64 { var n = 0;${N} t ${E}fn main(): i64 { var z: f32 = 1.0; return f(z); }\n"
 refused G31 4:10 "$(nov 'g()' 'an f64')" "an f64 call" "${V}fn g(): f64 { return 7.0; } fn main(): i64 { var n = 0;${N} g() $E"
+refused G31b 4:10 "$(nov 'callptr(&g)' 'an f64')" "... through &g" "${V}fn g(): f64 { return 7.0; } fn main(): i64 { var n = 0;${N} callptr(&g) $E"
+refused G31c 4:10 "$(nov 'callptr(&g) + 1.5' 'an f64')" "... in arithmetic" "${V}fn g(): f64 { return 7.0; } fn main(): i64 { var n = 0;${N} callptr(&g) + 1.5 $E"
 refused G32 4:10 "$(nov 't + 1.0' 'an f64')" "f64 arithmetic" "${V}fn main(): i64 { var n = 0; var t: f64 = 1.5;${N} t + 1.0 $E"
 refused G33 4:10 "$(nov t 'a bool')" "a bool" "${V}fn main(): i64 { var n = 0; var t: bool = true;${N} t $E"
 refused G34 4:10 "$(nov 'n < 4' 'a bool')" "a comparison" "${V}fn main(): i64 { var n = 0;${N} n < 4 $E"
@@ -494,6 +495,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((731 - SKIPS))
+FLOOR=$((739 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
