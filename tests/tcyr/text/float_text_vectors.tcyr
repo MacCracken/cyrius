@@ -1,0 +1,128 @@
+# float_text_vectors.tcyr — lib/float_text.cyr's shortest texts over 5,774 recorded floats
+# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md).
+#
+# ⭐ EVERY EXPECTED TEXT COMES FROM OUTSIDE THE CODE UNDER TEST: tests/data/floattext/{f64,f32}.vec hold
+# `<hexbits> <serde_json> <{:?}> <{}>`, printed by serde_json 1.0.154 and rustc 1.100.1 (`=`: `{:?}` is serde_json's
+# text; `-`: a `{}` longer than 40 bytes, not recorded). The values are bayan's tests/fixtures/numeric/fmtf64.vec and
+# fmtf32.vec: every row where the two tie rules differ, 1,026 and 1,032 of them, and one in 8 / one in 5 of the rest
+# (powers of two and ten with their neighbours, thresholds, subnormals, integers, random bits, short decimals); the
+# serde_json column is bayan's own, checked equal when the file was made.
+#
+# lib/bayan.cyr is in the same program: its printers share this method (bayan's src/dtoa.cyr), so a fix to one is owed
+# to the other, and every row holds them to the same text. A count guards the read: an unreadable or truncated file
+# fails here, it does not pass with nothing checked.
+#
+# CWD = repo root; the files are opened at the relative path tests/data/floattext/. CHANGELOG [6.7.23]
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/bayan.cyr"
+include "lib/float_text.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+const CAP = 262144;
+var _f = alloc(CAP);
+var _len = 0;
+var _pos = 0;
+var _col: i64[2];                          # the column just read: where, how long
+var _got = alloc(512);
+var _bay = alloc(512);
+
+# The next column, up to a space or the line's end.
+fn _next(): i64 {
+    var s = _pos;
+    while (_pos < _len && load8(_f + _pos) > 32) { _pos = _pos + 1; }
+    _col[0] = _f + s;
+    _col[1] = _pos - s;
+    _pos = _pos + 1;
+    return _col[1];
+}
+fn _hex(): i64 {
+    _next();
+    var v = 0;
+    var i = 0;
+    while (i < _col[1]) {
+        var c = load8(_col[0] + i);
+        if (c >= 97) { c = c - 39; }
+        v = (v << 4) | (c - 48);
+        i = i + 1;
+    }
+    return v;
+}
+# 1 when the n bytes at `got` are not the column; the first three are printed.
+var _shown = 0;
+fn _differs(got, n, bits): i64 {
+    if (n == _col[1] && memeq(got, _col[0], n) == 1) { return 0; }
+    if (_shown < 3) {
+        _shown = _shown + 1;
+        syscall(SYS_WRITE, 1, "  WRONG ", 8);
+        fmt_hex0x(bits);
+        syscall(SYS_WRITE, 1, " got ", 5);
+        syscall(SYS_WRITE, 1, got, n);
+        syscall(SYS_WRITE, 1, " want ", 6);
+        syscall(SYS_WRITE, 1, _col[0], _col[1]);
+        syscall(SYS_WRITE, 1, "\n", 1);
+    }
+    return 1;
+}
+fn _same(n, m): i64 {
+    if (n != m) { return 0; }
+    return memeq(_got, _bay, n);
+}
+fn _file(path, w, rows) {
+    _len = file_read_all(path, _f, CAP);
+    _pos = 0;
+    assert_gt(_len, 0, path);
+    assert_lt(_len, CAP, "... fits the read buffer");
+    var cnt = 0;
+    var serde = 0;
+    var debug = 0;
+    var disp = 0;
+    var bayan = 0;
+    while (_pos < _len) {
+        var x = _hex();
+        var n = 0;
+        var m = 0;
+        _next();
+        if (w == 64) { n = fmt_float_serde_buf(x, _got); m = bayan_f64_to_json_serde(x, _bay); }
+        else { n = fmt_f32_serde_buf(x, _got); m = bayan_f32_to_json_serde(x, _bay); }
+        serde = serde + _differs(_got, n, x);
+        bayan = bayan + 1 - _same(n, m);
+        var sp = _col[0];
+        var sn = _col[1];
+        _next();
+        if (_col[1] == 1 && load8(_col[0]) == 61) { _col[0] = sp; _col[1] = sn; }
+        if (w == 64) { n = fmt_float_debug_buf(x, _got); } else { n = fmt_f32_debug_buf(x, _got); }
+        debug = debug + _differs(_got, n, x);
+        _next();
+        if (w == 64) { n = fmt_float_display_buf(x, _got); m = bayan_f64_to_display(x, _bay); }
+        else { n = fmt_f32_display_buf(x, _got); m = bayan_f32_to_display(x, _bay); }
+        if (_col[1] == 1 && load8(_col[0]) == 45) { disp = disp + (n <= 40); }
+        else { disp = disp + _differs(_got, n, x); }
+        bayan = bayan + 1 - _same(n, m);
+        cnt = cnt + 1;
+    }
+    assert_eq(cnt, rows, "... every row read");
+    assert_eq(serde, 0, "... serde_json's text");
+    assert_eq(debug, 0, "... Rust's {:?}");
+    assert_eq(disp, 0, "... Rust's {}");
+    return assert_eq(bayan, 0, "... bayan's two printers write the same");
+}
+
+test_group("the f64 rows");
+_file("tests/data/floattext/f64.vec", 64, 2784);
+test_group("the f32 rows");
+_file("tests/data/floattext/f32.vec", 32, 2990);
+
+var r = assert_summary();

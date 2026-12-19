@@ -1,9 +1,11 @@
-# float_text.cyr — the exact decimal text of an f64 / f32, as Rust writes it (6.7.23)
+# float_text.cyr — the decimal text of an f64 / f32, as Rust and serde_json write it (6.7.23)
 # Usage: include "lib/float_text.cyr"
 #
 # fmt_float_buf (lib/fmt.cyr) scales the fraction in binary64, computes 18 digits at most and
-# switches to an exponent form at 1e20. These print the EXACT value of the float rounded once, half
-# to even, at any number of decimals — Rust's core::fmt with a precision, Python's `%.Nf` / `%.Ne`:
+# switches to an exponent form at 1e20. Two exact families here.
+#
+# AT A PRECISION: the EXACT value of the float rounded once, half to even, at any number of
+# decimals — Rust's core::fmt with a precision, Python's `%.Nf` / `%.Ne`:
 #   - fmt_float_fixed: Rust's `{:.N}` — 2.5 at 0 is `2`, 0.1 at 20 is `0.10000000000000000555`,
 #     1e20 at 1 is `100000000000000000000.0`;
 #   - fmt_float_exp: Rust's `{:.Ne}` — N + 1 significant digits, `e`, the exponent with no `+` and
@@ -11,15 +13,32 @@
 # Both: `-` before every negative value, -0.0 and one that rounds to zero included (`-0.00`); `NaN`,
 # never signed; `inf`, `-inf`; no point at 0 decimals; decimals < 0 reads as 0.
 #
+# THE SHORTEST: the fewest digits that read back to the same float, the closest to its exact value
+# among them (0.1 is `0.1`, an f32's 0.1 too, from its own neighbours). E is the exponent of the
+# first digit:
+#   - fmt_float_debug: Rust's `{:?}` — positional for E in -4..15, at least one fraction digit
+#     (`1.0`, `0.0001`, `9999999999999998.0`), else `1e16`, `9.999999999999999e-5`, `5e-324`;
+#   - fmt_float_display: Rust's `{}` — always positional, no `.0`: `1`, `0.1`, `-0`;
+#   - fmt_float_serde: serde_json's — positional for E in -5..15 (an f32's -6..12) with the `.0`, else
+#     `1e+16`, `1.5e-6`; a NaN or an infinity is `null`, so a reader cannot tell which it was;
+#   - fmt_float_digits_buf: the digits and E alone, for another layout.
+# The first two write `NaN`, `inf` and `-inf` as above. An exact tie between the two closest
+# candidates (2^-25 is 2.98023223876953125e-8) goes up in Rust's texts (`...313e-8`) and to the even
+# digit in serde_json's (`...312e-8`); fmt_float_digits_buf takes the rule as an argument.
+#
 # Each comes in three forms, and each form again for an f32 (fmt_f32_*: x is the binary32 pattern in
 # the low 32 bits, what f32_from gives, printed from its own exact value):
-#   - (sb, x, decimals) appends to a str_builder; a refused grow ends the process, as
+#   - (sb, x) or (sb, x, decimals) appends to a str_builder; a refused grow ends the process, as
 #     str_builder_add's does. Returns 0.
-#   - _a(a, sb, x, decimals) grows through Allocator `a`: 0, or -1 with the builder unchanged.
-#   - _buf(x, buf, decimals) writes at buf, no NUL, and returns the byte count. It touches exactly
+#   - _a(a, sb, x, ..) grows through Allocator `a`: 0, or -1 with the builder unchanged.
+#   - _buf(x, buf, ..) writes at buf, no NUL, and returns the byte count. It touches exactly
 #     the bytes it returns, at most (decimals < 0 as 0):
-#       fixed  311 + decimals for an f64 (-DBL_MAX), 41 + decimals for an f32;
-#       exp    8 + decimals for an f64 (`-d.<N>e-324`), 7 + decimals for an f32.
+#       fixed    311 + decimals for an f64 (-DBL_MAX), 41 + decimals for an f32;
+#       exp      8 + decimals for an f64 (`-d.<N>e-324`), 7 + decimals for an f32;
+#       debug    24 for an f64, 19 for an f32;
+#       display  327 for an f64 (-5e-324), 48 for an f32;
+#       serde    24 for an f64, 16 for an f32;
+#       digits   17 for an f64, 9 for an f32.
 # The scratch is on the stack (about 2 KB): nothing is allocated but the builder's own growth, and
 # nothing global is written. The same text on every target: integer arithmetic only.
 #
@@ -27,7 +46,8 @@
 # >>> var b[64];
 # >>> var r = fmt_float_fixed_buf(2.5, &b, 0);
 # === 1
-# (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md) CHANGELOG [6.7.23]
+# (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md,
+# issues/2026-11-13-derive-debug-and-shortest-float-digits.md) CHANGELOG [6.7.23]
 include "lib/str.cyr"
 
 # The digit scratch: an f64 has at most 309 integer digits and 1074 fraction digits, and rounding
@@ -215,6 +235,228 @@ fn _ftx_log10(f, e): i64 {
     return (((e + top) * 78913 + 104857600) >> 18) - 400;
 }
 
+# --- The shortest digits. Burger & Dybvig's free-format search on exact integers: the value is r / s
+# and the gaps to its rounding bounds mp / s and mm / s; each step takes one digit out of 10r / s, and
+# the first prefix (or prefix + 1) inside the bounds ends it. The method of bayan's _dsf_shortest
+# (bayan's src/dtoa.cyr): a fix to one is owed to the other.
+#
+# A number here is 40 words: word 0 the limb count, then 32-bit limbs, low first, no zero limb on top.
+# The largest built stays below 2^1081 (10r, for the s of 2^1076 at the bottom of the f64s): 34 limbs;
+# _ftx_bn_set writes up to word 36.
+
+# a := v * 2^k, for 0 < v < 2^53.
+fn _ftx_bn_set(a, v, k): i64 {
+    var q = k / 32;
+    var b = k % 32;
+    memset(a + 8, 0, q * 8);
+    var lo = (v & 0xFFFFFFFF) << b;
+    var hi = ((v >> 32) << b) + (lo >> 32);
+    var n = q + 3;
+    store64(a + q * 8 + 8, lo & 0xFFFFFFFF);
+    store64(a + q * 8 + 16, hi & 0xFFFFFFFF);
+    store64(a + q * 8 + 24, hi >> 32);
+    while (load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return 0;
+}
+
+# a := a * m, for 0 < m < 2^31.
+fn _ftx_bn_mul(a, m): i64 {
+    var n = load64(a);
+    var carry = 0;
+    var i = 1;
+    while (i <= n) {
+        var t = load64(a + i * 8) * m + carry;
+        store64(a + i * 8, t & 0xFFFFFFFF);
+        carry = t >> 32;
+        i = i + 1;
+    }
+    if (carry != 0) { n = n + 1; store64(a + n * 8, carry); }
+    store64(a, n);
+    return 0;
+}
+
+# a := a * 10^k.
+fn _ftx_bn_pow10(a, k): i64 {
+    while (k >= 9) { _ftx_bn_mul(a, 1000000000); k = k - 9; }
+    var m = 1;
+    while (k > 0) { m = m * 10; k = k - 1; }
+    return _ftx_bn_mul(a, m);
+}
+
+# dst := a + b, for a dst that is neither.
+fn _ftx_bn_sum(dst, a, b): i64 {
+    var na = load64(a);
+    var nb = load64(b);
+    var n = na;
+    if (nb > n) { n = nb; }
+    var carry = 0;
+    var i = 1;
+    while (i <= n) {
+        if (i <= na) { carry = carry + load64(a + i * 8); }
+        if (i <= nb) { carry = carry + load64(b + i * 8); }
+        store64(dst + i * 8, carry & 0xFFFFFFFF);
+        carry = carry >> 32;
+        i = i + 1;
+    }
+    if (carry != 0) { n = n + 1; store64(dst + n * 8, carry); }
+    store64(dst, n);
+    return 0;
+}
+
+# -1, 0 or 1 as a < b, a == b, a > b: the limb counts differ, or the first limb down that does decides.
+fn _ftx_bn_cmp(a, b): i64 {
+    var i = load64(a);
+    var x = i;
+    var y = load64(b);
+    while (x == y && i > 0) {
+        x = load64(a + i * 8);
+        y = load64(b + i * 8);
+        i = i - 1;
+    }
+    if (x < y) { return 0 - 1; }
+    return x > y;
+}
+
+# a := a - d * b, for 0 <= d <= 9 and a >= d * b.
+fn _ftx_bn_submul(a, b, d): i64 {
+    var n = load64(a);
+    var nb = load64(b);
+    var borrow = 0;
+    var i = 1;
+    while (i <= n) {
+        var y = borrow;
+        if (i <= nb) { y = y + load64(b + i * 8) * d; }
+        var t = load64(a + i * 8) - y;
+        borrow = 0;
+        if (t < 0) {
+            borrow = (0xFFFFFFFF - t) >> 32;
+            t = t + (borrow << 32);
+        }
+        store64(a + i * 8, t);
+        i = i + 1;
+    }
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return 0;
+}
+
+# floor(a / 2^sh), for a value the caller knows is below 2^62.
+fn _ftx_bn_top(a, sh): i64 {
+    var n = load64(a);
+    var i = sh / 32 + 1;
+    var b = sh % 32;
+    var v = 0;
+    if (i <= n) { v = load64(a + i * 8) >> b; }
+    if (i + 1 <= n) { v = v | (load64(a + i * 8 + 8) << (32 - b)); }
+    if (i + 2 <= n && b > 0) { v = v | (load64(a + i * 8 + 16) << (64 - b)); }
+    return v;
+}
+
+# The shortest digits (the header's THE SHORTEST) of f * 2^e > 0 at out, at most 17: an f64's f and e
+# as _ftx_split gives them, or with b32 1 an f32's, 24 bits and e >= -149. Returns their count, the
+# last never a 0; exp[0] gets the first one's decimal exponent. An exact tie between the two closest
+# candidates goes to the even digit with tie_even 1, up with 0.
+fn _ftx_shortest(f, e, b32, tie_even, out, exp): i64 {
+    var hidden = 0x10000000000000;         # the least f of a full binade,
+    var emin = 0 - 1074;                   # and the exponent under which there is none
+    if (b32 == 1) { hidden = 0x800000; emin = 0 - 149; }
+    var n = 0;
+    # An integer whose neighbours are at most 1 away: its own digits, less the zeros that end them. A
+    # shorter decimal inside the bounds would be a multiple of ten within 1/2 of it, which is itself.
+    if (e <= 0 && e > 0 - 53 && (f & ((1 << (0 - e)) - 1)) == 0) {
+        var dt[24];
+        n = fmt_int_buf(f >> (0 - e), &dt);
+        store64(exp, n - 1);
+        while (load8(&dt + n - 1) == 48) { n = n - 1; }
+        memcpy(out, &dt, n);
+        return n;
+    }
+    var r: i64[40];
+    var s: i64[40];
+    var mp: i64[40];
+    var ml: i64[40];
+    var t: i64[40];
+    var up = 0;
+    var dn = 0;
+    if (e > 0) { up = e; } else { dn = 0 - e; }
+    # Half the gap above is mp / s. Half the gap below is the same, except at the bottom of a binade
+    # with another one under it, where it is half that: mm is a number of its own only there.
+    var mm = &mp;
+    if (f == hidden && e > emin) {
+        _ftx_bn_set(&ml, 1, up);
+        mm = &ml;
+        up = up + 1;
+        dn = dn + 1;
+    }
+    _ftx_bn_set(&r, f, up + 1);
+    _ftx_bn_set(&s, 1, dn + 1);
+    _ftx_bn_set(&mp, 1, up);
+    # Reading rounds half to even: a bound itself reads back when f is even.
+    var even = 1 - (f & 1);
+    # _ftx_log10 is the first digit's exponent or one less; one more again when the upper bound reaches
+    # the next power of ten (9.5 <= 10: the digit is a 1, one place up).
+    var k = _ftx_log10(f, e);
+    if (k >= 0) { _ftx_bn_pow10(&s, k + 1); }
+    if (k < 0 - 1) {
+        _ftx_bn_pow10(&r, 0 - 1 - k);
+        _ftx_bn_pow10(&mp, 0 - 1 - k);
+        if (mm != &mp) { _ftx_bn_pow10(&ml, 0 - 1 - k); }
+    }
+    _ftx_bn_sum(&t, &r, &mp);
+    if (_ftx_bn_cmp(&t, &s) > 0 - even) { _ftx_bn_mul(&s, 10); k = k + 1; }
+    store64(exp, k);
+    # A digit is floor(10r / s), at most 9: estimated from the top 58 bits of s, rounded up, and the
+    # same window of r, so never too large, and corrected by the compares after it.
+    var sh = load64(&s) * 32 - 58;
+    var top = load64(&s + load64(&s) * 8);
+    while (top < 0x80000000) { top = top << 1; sh = sh - 1; }
+    if (sh < 0) { sh = 0; }
+    var div = _ftx_bn_top(&s, sh) + 1;
+    while (1 == 1) {
+        _ftx_bn_mul(&r, 10);
+        _ftx_bn_mul(&mp, 10);
+        if (mm != &mp) { _ftx_bn_mul(&ml, 10); }
+        var d = _ftx_bn_top(&r, sh) / div;
+        if (d > 0) { _ftx_bn_submul(&r, &s, d); }
+        while (_ftx_bn_cmp(&r, &s) >= 0) { _ftx_bn_submul(&r, &s, 1); d = d + 1; }
+        # Does the number that stops at d read back? At d + 1?
+        var here = _ftx_bn_cmp(&r, mm) < even;
+        _ftx_bn_sum(&t, &r, &mp);
+        var next = _ftx_bn_cmp(&t, &s) > 0 - even;
+        if (here == 1 && next == 1) {
+            # both: the closer one, 2r against s
+            _ftx_bn_sum(&t, &r, &r);
+            var half = _ftx_bn_cmp(&t, &s);
+            if (half < 0) { next = 0; }
+            if (half == 0 && tie_even == 1) { next = d & 1; }
+        }
+        store8(out + n, 48 + d + next);
+        n = n + 1;
+        if (here == 1 || next == 1) { return n; }
+    }
+    return n;
+}
+
+# The shortest digits of the finite f64 magnitude `mag`, as _ftx_shortest writes them; with b32 1 `mag`
+# is an f32 widened, read back as the f32 it is. Zero is the digit `0`, exponent 0.
+fn _ftx_digits(mag, b32, tie_even, out, exp): i64 {
+    if (mag == 0) {
+        store8(out, 48);
+        store64(exp, 0);
+        return 1;
+    }
+    var f = 0;
+    var e = _ftx_split(mag, &f);
+    if (b32 == 1) {
+        var cut = 29;                      # 53 bits to 24, fewer for a subnormal f32
+        if (e + cut < 0 - 149) { cut = 0 - 149 - e; }
+        f = f >> cut;
+        e = e + cut;
+    }
+    return _ftx_shortest(f, e, b32, tie_even, out, exp);
+}
+
 # `decimals` as the printers read it: below 0 is 0; past 2^62 is 2^62, which no builder can hold (the
 # grow refuses it) and which no length here wraps on.
 fn _ftx_decimals(d): i64 {
@@ -333,6 +575,83 @@ fn _ftx_exp(a, sb, buf, x, decimals): i64 {
     return _ftx_took(sb, need);
 }
 
+# The shortest texts' layouts.
+const _FTX_DEBUG = 0;
+const _FTX_DISPLAY = 1;
+const _FTX_SERDE = 2;
+
+# The shortest text of the f64 x in the layout `kind` (with b32 1, of an f32 widened), as _ftx_fixed.
+fn _ftx_short(a, sb, buf, x, b32, kind): i64 {
+    var dg[24];
+    var et[24];
+    var d = 0;
+    var neg = x >> 63;
+    var mag = x & 0x7FFFFFFFFFFFFFFF;
+    if (mag >= 0x7FF0000000000000) {
+        if (kind != _FTX_SERDE) { return _ftx_nonfinite(a, sb, buf, mag, neg); }
+        d = _ftx_room(a, sb, buf, 4);
+        if (d == 0) { return 0 - 1; }
+        memcpy(d, "null", 4);
+        return _ftx_took(sb, 4);
+    }
+    var ex = 0;
+    var n = _ftx_digits(mag, b32, kind == _FTX_SERDE, &dg, &ex);
+    var lo = 0 - 4;                        # positional from this exponent
+    var hi = 15;                           # to this one
+    var tail = 2;                          # an integer's `.0`
+    if (kind == _FTX_DISPLAY) { lo = ex; hi = ex; tail = 0; }
+    if (kind == _FTX_SERDE) {
+        lo = 0 - 5;
+        if (b32 == 1) { lo = 0 - 6; hi = 12; }
+    }
+    if (ex < lo || ex > hi) {              # d[.ddd]e[+]x
+        var el = fmt_int_buf(ex, &et);
+        var plus = kind == _FTX_SERDE && ex > 0;
+        var pt = n > 1;
+        var len = neg + n + pt + 1 + plus + el;
+        d = _ftx_room(a, sb, buf, len);
+        if (d == 0) { return 0 - 1; }
+        if (neg == 1) { store8(d, 45); d = d + 1; }
+        store8(d, load8(&dg));
+        if (pt == 1) { store8(d + 1, 46); memcpy(d + 2, &dg + 1, n - 1); }
+        d = d + n + pt;
+        store8(d, 101);
+        if (plus == 1) { store8(d + 1, 43); }
+        memcpy(d + 1 + plus, &et, el);
+        return _ftx_took(sb, len);
+    }
+    var need = 0;
+    if (ex < 0) {                          # 0.000ddd
+        need = neg + 1 - ex + n;
+        d = _ftx_room(a, sb, buf, need);
+        if (d == 0) { return 0 - 1; }
+        if (neg == 1) { store8(d, 45); d = d + 1; }
+        memset(d, 48, 1 - ex);
+        store8(d + 1, 46);
+        memcpy(d + 1 - ex, &dg, n);
+        return _ftx_took(sb, need);
+    }
+    var ints = ex + 1;
+    if (n > ints) {                        # dd.ddd
+        need = neg + n + 1;
+        d = _ftx_room(a, sb, buf, need);
+        if (d == 0) { return 0 - 1; }
+        if (neg == 1) { store8(d, 45); d = d + 1; }
+        memcpy(d, &dg, ints);
+        store8(d + ints, 46);
+        memcpy(d + ints + 1, &dg + ints, n - ints);
+        return _ftx_took(sb, need);
+    }
+    need = neg + ints + tail;              # ddd000[.0]
+    d = _ftx_room(a, sb, buf, need);
+    if (d == 0) { return 0 - 1; }
+    if (neg == 1) { store8(d, 45); d = d + 1; }
+    memcpy(d, &dg, n);
+    memset(d + n, 48, ints - n);
+    memcpy(d + ints, ".0", tail);
+    return _ftx_took(sb, need);
+}
+
 # Append the f64 `x` with `decimals` fraction digits to a string builder: Rust's `{:.N}`, the exact
 # value rounded half to even (the header's rules). Returns 0.
 fn fmt_float_fixed(sb, x, decimals): i64 {
@@ -394,3 +713,113 @@ fn fmt_f32_exp_a(a, sb, x, decimals): i64 {
 
 # fmt_f32_exp's text at buf, no NUL; returns the byte count, at most 7 + decimals.
 fn fmt_f32_exp_buf(x, buf, decimals): i64 { return _ftx_exp(0, 0, buf, f32_to(x), decimals); }
+
+# Append the f64 `x` to a string builder as Rust's `{:?}`: the shortest digits that read back, `1.0`,
+# `1e16`, `5e-324` (the header's rules). Returns 0.
+fn fmt_float_debug(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, x, 0, _FTX_DEBUG) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_float_debug through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_float_debug_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, x, 0, _FTX_DEBUG) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_float_debug's text at buf, no NUL; returns the byte count, at most 24.
+fn fmt_float_debug_buf(x, buf): i64 { return _ftx_short(0, 0, buf, x, 0, _FTX_DEBUG); }
+
+# Append the f64 `x` to a string builder as Rust's `{}`: the shortest digits that read back, always
+# positional, `1`, `0.1` (the header's rules). Returns 0.
+fn fmt_float_display(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, x, 0, _FTX_DISPLAY) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_float_display through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_float_display_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, x, 0, _FTX_DISPLAY) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_float_display's text at buf, no NUL; returns the byte count, at most 327.
+fn fmt_float_display_buf(x, buf): i64 { return _ftx_short(0, 0, buf, x, 0, _FTX_DISPLAY); }
+
+# Append the f64 `x` to a string builder as serde_json writes it: the shortest digits that read back,
+# `1.0`, `1e+16`, `null` for a NaN or an infinity (the header's rules). Returns 0.
+fn fmt_float_serde(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, x, 0, _FTX_SERDE) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_float_serde through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_float_serde_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, x, 0, _FTX_SERDE) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_float_serde's text at buf, no NUL; returns the byte count, at most 24.
+fn fmt_float_serde_buf(x, buf): i64 { return _ftx_short(0, 0, buf, x, 0, _FTX_SERDE); }
+
+# fmt_float_debug for an f32: `x` is the binary32 pattern, printed with its own shortest digits.
+fn fmt_f32_debug(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, f32_to(x), 1, _FTX_DEBUG) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_f32_debug through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_f32_debug_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, f32_to(x), 1, _FTX_DEBUG) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_f32_debug's text at buf, no NUL; returns the byte count, at most 19.
+fn fmt_f32_debug_buf(x, buf): i64 { return _ftx_short(0, 0, buf, f32_to(x), 1, _FTX_DEBUG); }
+
+# fmt_float_display for an f32: `x` is the binary32 pattern, printed with its own shortest digits.
+fn fmt_f32_display(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, f32_to(x), 1, _FTX_DISPLAY) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_f32_display through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_f32_display_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, f32_to(x), 1, _FTX_DISPLAY) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_f32_display's text at buf, no NUL; returns the byte count, at most 48.
+fn fmt_f32_display_buf(x, buf): i64 { return _ftx_short(0, 0, buf, f32_to(x), 1, _FTX_DISPLAY); }
+
+# fmt_float_serde for an f32: `x` is the binary32 pattern, printed with its own shortest digits.
+fn fmt_f32_serde(sb, x): i64 {
+    if (_ftx_short(_sb_owner(sb), sb, 0, f32_to(x), 1, _FTX_SERDE) < 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# fmt_f32_serde through Allocator `a`: 0, or -1 with the builder unchanged when it cannot grow.
+fn fmt_f32_serde_a(a, sb, x): i64 {
+    if (_ftx_short(a, sb, 0, f32_to(x), 1, _FTX_SERDE) < 0) { return 0 - 1; }
+    return 0;
+}
+
+# fmt_f32_serde's text at buf, no NUL; returns the byte count, at most 16.
+fn fmt_f32_serde_buf(x, buf): i64 { return _ftx_short(0, 0, buf, f32_to(x), 1, _FTX_SERDE); }
+
+# The shortest digits of the f64 |x| that read back to it, at buf, no NUL: returns their count, at most
+# 17, and exp[0] gets the decimal exponent of the first one (12.5 is `125`, 1; zero is `0`, 0). An exact
+# tie between the two closest candidates goes to the even digit with tie_even 1 (serde_json), up with 0
+# (Rust). A NaN or an infinity has no digits: 0, nothing written.
+fn fmt_float_digits_buf(x, buf, tie_even, exp): i64 {
+    var mag = x & 0x7FFFFFFFFFFFFFFF;
+    if (mag >= 0x7FF0000000000000) { return 0; }
+    return _ftx_digits(mag, 0, tie_even, buf, exp);
+}
+
+# fmt_float_digits_buf for an f32: `x` is the binary32 pattern, read back as one; at most 9 digits.
+fn fmt_f32_digits_buf(x, buf, tie_even, exp): i64 {
+    var mag = f32_to(x) & 0x7FFFFFFFFFFFFFFF;
+    if (mag >= 0x7FF0000000000000) { return 0; }
+    return _ftx_digits(mag, 1, tie_even, buf, exp);
+}

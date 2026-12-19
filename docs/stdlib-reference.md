@@ -333,11 +333,11 @@ Formatting and printing utilities. Includes: string, vec.
 
 ### float_text.cyr (6.7.23)
 
-The exact decimal text of an f64 / f32, as Rust writes it: the value rounded ONCE, half to even, at any number of
-decimals. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which brings alloc, string, fmt, vec). `fmt_float_buf`
-(lib/fmt.cyr) stays the short printer: it scales the fraction in binary64 (`0.15` at 1 decimal prints `0.2`; the exact
-value rounds to `0.1`), computes 18 decimals and zero-pads the rest, writes `N.0` at 0 decimals, signs a NaN, and turns to
-an exponent form at 1e20.
+The decimal text of an f64 / f32, as Rust and serde_json write it: the value rounded ONCE, half to even, at any number
+of decimals, or the shortest digits that read back to it. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which
+brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer: it scales the fraction in
+binary64 (`0.15` at 1 decimal prints `0.2`; the exact value rounds to `0.1`), computes 18 decimals and zero-pads the
+rest, writes `N.0` at 0 decimals, signs a NaN, and turns to an exponent form at 1e20.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -346,6 +346,12 @@ an exponent form at 1e20.
 | `fmt_float_fixed_buf` | `fmt_float_fixed_buf(x, buf, decimals) → len` | The same text at `buf`, no NUL. Touches exactly the bytes it returns, at most 311 + `decimals` |
 | `fmt_float_exp` / `_a` / `_buf` | as the fixed forms | Rust's `{:.Ne}`: `decimals` + 1 significant digits, `e`, the exponent with no `+` and no padding — `1.234e-5`, `1.000e3`, `0.00e0`; the same signs and specials. At most 8 + `decimals` bytes |
 | `fmt_f32_fixed` / `fmt_f32_exp`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern (the low 32 bits, what `f32_from` gives), printed from its own exact value: `0.1f32` at 10 is `0.1000000015`. At most 41 + `decimals` / 7 + `decimals` bytes |
+| `fmt_float_debug` | `fmt_float_debug(sb, x) → 0` | The shortest digits that read back to `x`, the closest to its value among them, as Rust's `{:?}`: positional from 1e-4 to below 1e16 with at least one fraction digit (`1.0`, `0.0001`), else `1e16`, `9.999999999999999e-5`, `5e-324`; `NaN`, never signed; `inf` / `-inf`; `-0.0`. An exact tie between the two closest goes up, as in Rust |
+| `fmt_float_display` | `fmt_float_display(sb, x) → 0` | The same digits as Rust's `{}`: always positional, no `.0` — `1`, `0.1`, `-0`, 327 bytes for `-5e-324` |
+| `fmt_float_serde` | `fmt_float_serde(sb, x) → 0` | serde_json's text: positional from 1e-5 to below 1e16 (an f32: 1e-6, 1e13) with the `.0`, else `1e+16`, `1.5e-6`; `null` for a NaN or an infinity. An exact tie goes to the even digit, so 2^-25 is `2.9802322387695312e-8` here and `...313e-8` above |
+| `_a` / `_buf` of the three | `(a, sb, x) → 0/-1` / `(x, buf) → len` | As the fixed forms. `_buf` writes at most 24 / 327 / 24 bytes |
+| `fmt_f32_debug` / `fmt_f32_display` / `fmt_f32_serde`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern, printed with its OWN shortest digits: 0.1f32 is `0.1`. At most 19 / 48 / 16 bytes |
+| `fmt_float_digits_buf` / `fmt_f32_digits_buf` | `(x, buf, tie_even, exp) → count` | The shortest digits of `x` without its sign, for another layout: at most 17 / 9, and `exp[0]` gets the first one's decimal exponent (12.5: `125`, 1; zero: `0`, 0). `tie_even`: 1 as serde_json, 0 as Rust. A NaN or an infinity: 0, nothing written |
 
 ### args.cyr
 

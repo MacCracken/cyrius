@@ -5513,6 +5513,14 @@ bound. `lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf` are the short printer, not 
 binary64 first, so the last digit can differ (`0.15` at 1 decimal prints `0.2`, where the exact value rounds to `0.1`),
 and they print `2.0` at 0 decimals, `-nan`, and an exponent form from 1e20.
 
+The same file has the SHORTEST text, the fewest digits that read back to the same float (the closest to its value among
+them): `fmt_float_debug(sb, x)` is Rust's `{:?}` (`1.0`, `0.0001`, `1e16`, `5e-324`), `fmt_float_display(sb, x)` its
+`{}` (`1`, never an exponent), and `fmt_float_serde(sb, x)` what serde_json writes (`1.0`, `1e+16`, `null` for a NaN or
+an infinity). `fmt_f32_debug` / `_display` / `_serde` print a binary32 with its own digits: 0.1f32 is `0.1`, not
+`0.10000000149011612`. Where two shortest candidates are exactly as close, Rust takes the upper digit and serde_json the
+even one, so `{:?}` of 2^-25 ends `...313e-8` and its JSON `...312e-8`. `fmt_float_digits_buf(x, buf, tie_even, &exp)`
+gives the digits and their exponent for a layout of your own. The `_a` and `_buf` forms are as above.
+
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /
@@ -10489,7 +10497,8 @@ include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_clo
                           # + the portable x* wrapper set (see below)
 include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
 include "lib/float_text.cyr" # A float's exact text, Rust's `{:.N}` and `{:.Ne}` (6.7.23): fmt_float_fixed(sb, x, 2),
-                          # fmt_float_exp(sb, x, 3), fmt_f32_* for a binary32; each with an _a and a _buf form
+                          # fmt_float_exp(sb, x, 3), and its shortest, `{:?}`, `{}` and serde_json's: fmt_float_debug(sb, x),
+                          # _display, _serde; fmt_f32_* for a binary32; each with an _a and a _buf form
 include "lib/args.cyr"    # CLI args: args_init, argc, argv
 include "lib/fnptr.cyr"   # Function pointers: fncall0 .. fncall8
 include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / thread_is_done,

@@ -21,13 +21,28 @@ fn _print(k, x, buf, d) {
     if (k == 0) { return fmt_float_fixed_buf(x, buf, d); }
     if (k == 1) { return fmt_float_exp_buf(x, buf, d); }
     if (k == 2) { return fmt_f32_fixed_buf(x, buf, d); }
-    return fmt_f32_exp_buf(x, buf, d);
+    if (k == 3) { return fmt_f32_exp_buf(x, buf, d); }
+    if (k == 4) { return fmt_float_debug_buf(x, buf); }
+    if (k == 5) { return fmt_float_display_buf(x, buf); }
+    if (k == 6) { return fmt_float_serde_buf(x, buf); }
+    if (k == 7) { return fmt_f32_debug_buf(x, buf); }
+    if (k == 8) { return fmt_f32_display_buf(x, buf); }
+    if (k == 9) { return fmt_f32_serde_buf(x, buf); }
+    var ex = 0;
+    if (k == 10) { return fmt_float_digits_buf(x, buf, d, &ex); }
+    return fmt_f32_digits_buf(x, buf, d, &ex);
 }
 fn _print_a(k, a, sb, x, d) {
     if (k == 0) { return fmt_float_fixed_a(a, sb, x, d); }
     if (k == 1) { return fmt_float_exp_a(a, sb, x, d); }
     if (k == 2) { return fmt_f32_fixed_a(a, sb, x, d); }
-    return fmt_f32_exp_a(a, sb, x, d);
+    if (k == 3) { return fmt_f32_exp_a(a, sb, x, d); }
+    if (k == 4) { return fmt_float_debug_a(a, sb, x); }
+    if (k == 5) { return fmt_float_display_a(a, sb, x); }
+    if (k == 6) { return fmt_float_serde_a(a, sb, x); }
+    if (k == 7) { return fmt_f32_debug_a(a, sb, x); }
+    if (k == 8) { return fmt_f32_display_a(a, sb, x); }
+    return fmt_f32_serde_a(a, sb, x);
 }
 # The count is `want`, and no byte outside the count is touched (two fills, so a write of the fill byte
 # itself shows).
@@ -42,7 +57,7 @@ fn _span(k, x, d, want, label) {
         while (i < 8192) {
             if (i < PAD || i >= PAD + n) { if (load8(_ar + i) != f) { bad = bad + 1; } }
             elif (load8(_ar + i) < 43) { bad = bad + 1; }
-            elif (load8(_ar + i) > 110) { bad = bad + 1; }
+            elif (load8(_ar + i) > 117) { bad = bad + 1; }
             i = i + 1;
         }
         assert_eq(bad, 0, "... and only those bytes, all text");
@@ -67,7 +82,33 @@ _span(2, 0xFF7FFFFF, 200, 241, "-f32::MAX at 200 = 41 + 200");
 _span(3, 0x80000001, 1, 8, "-2^-149 as {:.1e} = 7 + 1");
 _span(3, 0x80000001, 200, 207, "-2^-149 as {:.200e} = 7 + 200");
 
+test_group("the shortest texts' bounds, each reached: 24, 327, 24, an f32's 19, 48, 16, and the digits' 17 and 9");
+const NMINP = 0x8010000000000000;          # -2.2250738585072014e-308
+_span(4, NMINP, 0, 24, "{:?} of -2.2250738585072014e-308 = 24");
+_span(5, NTINY, 0, 327, "{} of -5e-324 = 327");
+_span(5, NMINP, 0, 327, "{} of -2.2250738585072014e-308 = 327");
+_span(6, NMINP, 0, 24, "serde_json's -2.2250738585072014e-308 = 24");
+_span(7, 0xD88C5944, 0, 19, "{:?} of an f32 -1234567900000000.0 = 19");
+_span(8, 0x80000001, 0, 48, "{} of an f32 -1e-45 = 48");
+_span(9, 0xB727C5AF, 0, 16, "serde_json's f32 -0.0000100000025 = 16");
+_span(9, 0xD38FB8FE, 0, 16, "serde_json's f32 -1234568000000.0 = 16");
+_span(10, NMINP, 0, 17, "17 digits");
+_span(11, 0x4B7FFFFF, 0, 8, "an f32's 16777215: 8 digits");
+_span(11, 0x3F800001, 0, 8, "an f32's 10000001: 8 digits");
+_span(11, 0x3727C5AF, 0, 9, "an f32's 100000025: 9 digits");
+
 test_group("the short ones touch no more than they return");
+_span(4, 0, 0, 3, "0.0");
+_span(4, 0x3FF8000000000000, 0, 3, "1.5");
+_span(4, 0x4341C37937E08000, 0, 4, "1e16");
+_span(5, 0x4059000000000000, 0, 3, "100");
+_span(5, 0xFFEFFFFFFFFFFFFF, 0, 310, "{} of -DBL_MAX");
+_span(6, 0x7FF8000000000000, 0, 4, "null");
+_span(6, 0x4341C37937E08000, 0, 5, "1e+16");
+_span(7, 0xFFC00000, 0, 3, "an f32's NaN");
+_span(8, 0xFF800000, 0, 4, "an f32's -inf");
+_span(10, 0x7FF8000000000000, 0, 0, "a NaN has no digits");
+_span(11, 0xFF800000, 0, 0, "an infinity has none");
 _span(0, 0x3FF0000000000000, 0, 1, "1 at 0");
 _span(0, 0x3FF8000000000000, 0, 1, "1.5 at 0: the carry stays in place");
 _span(0, 0x4023F5C28F5C28F6, 1, 4, "9.98 at 1 is 10.0: the carry's digit");
@@ -124,6 +165,17 @@ _refused(0, 0x7FF8000000000000, 2, 62, "NaN into 2 free bytes");
 _refused(1, 0xFFF0000000000000, 2, 61, "-inf into 3 free bytes");
 _refused(0, 0x7FEFFFFFFFFFFFFF, 2, 0, "DBL_MAX into an empty builder");
 _refused(0, 0x3FF0000000000000, 100, 0, "100 decimals into an empty builder");
+_refused(4, 0x3FF8000000000000, 0, 62, "{:?}: 1.5 into 2 free bytes");
+_refused(4, 0x4341C37937E08000, 0, 61, "{:?}: 1e16 into 3 free bytes");
+_refused(4, 0x3FF0000000000000, 0, 62, "{:?}: 1.0 into 2 free bytes");
+_refused(5, 0x3FB999999999999A, 0, 62, "{}: 0.1 into 2 free bytes");
+_refused(5, 1, 0, 0, "{}: 5e-324 into an empty builder");
+_refused(6, 0x7FF8000000000000, 0, 61, "serde_json's null into 3 free bytes");
+_refused(6, 0x4341C37937E08000, 0, 60, "serde_json's 1e+16 into 4 free bytes");
+_refused(7, 0x3FC00000, 0, 62, "{:?} of an f32: 1.5 into 2 free bytes");
+_refused(7, 0xFFC00000, 0, 62, "{:?} of an f32: NaN into 2 free bytes");
+_refused(8, 0x3DCCCCCD, 0, 62, "{} of an f32: 0.1 into 2 free bytes");
+_refused(9, 0x3DCCCCCD, 0, 62, "serde_json's f32 0.1 into 2 free bytes");
 
 test_group("the same print with the grow served, and one that needs none");
 _served(0, 0x3FF8000000000000, 2, 61, "1.50");
@@ -133,6 +185,13 @@ _served(2, 0x3FC00000, 2, 61, "1.50");
 _served(3, 0x3FC00000, 2, 58, "1.50e0");
 _served(0, 0x7FF8000000000000, 2, 62, "NaN");
 _served(1, 0xFFF0000000000000, 2, 61, "-inf");
+_served(4, 0x3FF8000000000000, 0, 62, "1.5");
+_served(4, 0x4341C37937E08000, 0, 60, "1e16");
+_served(5, 0x3FB999999999999A, 0, 61, "0.1");
+_served(6, 0x7FF8000000000000, 0, 61, "null");
+_served(7, 0x3FC00000, 0, 62, "1.5");
+_served(8, 0x3DCCCCCD, 0, 63, "0.1");
+_served(9, 0x55800000, 0, 60, "1.7592186e+13");
 
 test_group("the room is exact: a text that fits asks the allocator for nothing");
 var _xs = _filled(60);
@@ -153,5 +212,6 @@ assert_eq(_dr, 0 - 1, "default_alloc() refuses 2^61 bytes");
 assert_eq(load64(_ds + 8), 0, "... nothing written");
 _dr = fmt_float_fixed_a(default_alloc(), 0, 0x3FF8000000000000, 1);
 assert_eq(_dr, 0 - 1, "no builder (a refused str_builder_new_a): -1");
+assert_eq(fmt_float_debug_a(default_alloc(), 0, 0x3FF8000000000000), 0 - 1, "... the shortest texts too");
 
 var r = assert_summary();
