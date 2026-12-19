@@ -225,6 +225,7 @@ fn _PEXPR_IMPL(S): i64 {
     var go = 1;
     while (go == 1) {
         var typ = PEEKT(S);
+        _sop_lchk(S, _xbeg, typ, 0);   # 6.7.23: `a + b & 3`, `a * b == c` on structs over 8 B
         if (_w128_pexpr(S, typ) == 1) { continue; }   # 6.7.6 (D2): a u128 `+` / `-` carries
         # v5.6.2: `+%` / `-%` are semantically identical to bare `+` /
         # `-` (wrapping is the default on 2's-complement); collapse

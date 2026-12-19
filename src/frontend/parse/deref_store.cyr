@@ -675,7 +675,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         if (kind == 0) {
             PRSTR(": a struct value cannot be returned as ");
             _vsc_rtype(S);
-        } elif (kind == 3) {
+        } elif (kind == 3 || kind == 5) {
             PRSTR(": a struct value cannot be used as an integer");
         } elif (kind == 4) {
             PRSTR(": a struct value cannot be a variant's payload");
@@ -697,6 +697,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         if (kind == 1) { _vsc_pof(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
         if (kind == 4) { _ssc_ptail(S, x); }
+        if (kind == 5) { _ssc_gtail(x); }
         PRSTR("\n");
         _err_excerpt(S);
         _had_error = 1;
@@ -711,6 +712,15 @@ fn _ssc_ptail(S, fi): i64 {
     PRSTR(", passed to '");
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
     PRSTR("' - carry a pointer to a record that outlives the call, or pack its bytes into an integer");
+    return 0;
+}
+# Kind 5's tail: ", the left operand of '%' - operators on structs group left to right, as on numbers: parenthesise the
+# right operand to compute it first" (`typ` the operator). CHANGELOG [6.7.23]
+fn _ssc_gtail(typ): i64 {
+    PRSTR(", the left operand of ");
+    if (typ == 152) { PRSTR("'>>>'"); } else { PRSTR(TOKNAME(typ)); }
+    PRSTR(" - operators on structs group left to right, as on numbers: ");
+    PRSTR("parenthesise the right operand to compute it first");
     return 0;
 }
 # PARSE_FACTOR, the factor [ti0, cursor) just parsed: refused when it is a struct value or call over 8 B in a word
@@ -730,6 +740,28 @@ fn _sop_rchk(S, ti0): i64 {
     if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }
     return _ssc_err(S, 3, 0, 0);
 }
+# ⛔ 6.7.23 — A STRUCT OPERATOR'S RESULT IS THE LEFT OPERAND OF THE NEXT OPERATOR. `_sop_rchk` judges a factor, so `(v *
+# n) % 4` and `(a + b) & 3` were refused over 8 B and the same without the parentheses was not: the first word went on
+# alone (`var r: W = a + b & 3;` 139, silent). Nor was it only an old hole: since a `*` / `/` chain on structs groups
+# left to right (a17), `v * n % 4` is `(v * n) % 4`, where 6.7.22 gave `v * (n % 4)`. The value [beg, cursor) before the
+# operator `typ`, one that does not dispatch: a struct over 8 B is refused in `_sop_rchk`'s words; with `opr` 1 (an
+# operator's own result in the `* /` tier, whose grouping moved) one of any size, so that no program changes its value
+# silently - at 8 B `(v * n) % 4` in parentheses is the word it was. Called between operators only: the stamp test
+# (`_lsc_cp`, the call or operator that just ended) comes first. CHANGELOG [6.7.23]
+fn _sop_lchk(S, beg, typ, opr): i64 {
+    if (_lsc_cp != GCP(S)) { return 0; }
+    if (_tal_binop(typ) == 0) { return 0; }
+    if (_is_op_dispatch_tok(typ) == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_syntax_only == 1) { return 0; }
+    if (_op_term_cont(typ) == 0) { opr = 0; }   # `v * n & 3` groups as it did: over 8 B alone
+    var pay = _ssc_pay;
+    _ssc_pay = opr;
+    var hit = _dsr_rec(S, beg);
+    _ssc_pay = pay;
+    if (hit == 0) { return 0; }
+    return _ssc_err(S, 3 + opr * 2, typ, 0);
+}
 # 1 = the factor at `ti0` is in a `return`'s value (`_vop_ctx` 3) of a fn whose return judges it in its own words: a
 # struct fn (the 9-16 B pair's "takes a local of that struct or a call returning it - got `mk2`", 6.7.11's R16-R22),
 # a vector, multi-value or refused return (`_vsc_rskip`).
@@ -743,8 +775,9 @@ fn _ssc_rown(S, ti0): i64 {
 # but `+ - * /`), a condition, an index, a range bound, a `match` subject, a `for` condition; 2 a builtin's whole
 # argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's parameter takes it); else 0.
 fn _sop_ctx(S, ti0, e): i64 {
-    if (ti0 == _sop_rti) { return 0; }
     var n = TOKTYP(S, e);
+    # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
+    if (ti0 == _sop_rti) { if (_tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; } }
     if (_tal_binop(n) == 1) {
         if (n >= 6) { if (n <= 9) { return 0; } }
         return 3;

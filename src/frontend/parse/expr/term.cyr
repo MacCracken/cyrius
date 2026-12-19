@@ -134,8 +134,11 @@ fn _PARSE_TERM_IMPL(S): i64 {
     else { PARSE_FACTOR(S); }
     _term_q(S, _tbeg);   # the postfix `?` (v5.8.29)
     var go = 1;
+    var opr = 0;   # 6.7.23: 1 = the left operand is a struct operator's result (`_sop_lchk`)
     while (go == 1) {
         var typ = PEEKT(S);
+        _sop_lchk(S, _tbeg, typ, opr);
+        opr = 0;
         _w128_lchk(S, typ);   # 6.7.6 (D2): `* / % << >> >>>` on a u128 left operand is refused
         # v5.6.2: `*%` is identical to bare `*` (wrapping default on
         # 2's-complement). Collapse the token ID.
@@ -144,7 +147,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
             var mulst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
             if (mulst == F64_TYID || mulst == F32_TYID) { _flt_arith(S, mulst, 2); }
-            elif (mulst > 0) { EMIT_OP_DISPATCH(S, mulst, "mul", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
+            elif (mulst > 0) { EMIT_OP_DISPATCH(S, mulst, "mul", 3, _tbeg); _cfo = 0; opr = 1; continue; }   # 6.7.9
             else {
                 # Constant fold: NUM * NUM where both and result are small positive
                 if (_cfo == 1) {
@@ -204,7 +207,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                 var divst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
                 STI(S, GTI(S) + 1);
                 if (divst == F64_TYID || divst == F32_TYID) { _flt_arith(S, divst, 3); }
-                elif (divst > 0) { EMIT_OP_DISPATCH(S, divst, "div", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
+                elif (divst > 0) { EMIT_OP_DISPATCH(S, divst, "div", 3, _tbeg); _cfo = 0; opr = 1; continue; }   # 6.7.9
                 else {
                     if (_cfo == 1) { if (_cf_fac(S) == 1) {   # 6.7.14: a literal or a constant name
                             var crv = _cf_v;

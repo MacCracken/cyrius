@@ -2219,7 +2219,17 @@ right. `a / b / c` is `(a / b) / c`, `a / b * c` is `(a / b) * c`, `a + b * c` i
 operator: a struct dispatches on its own struct's operator fn, and a scalar goes on as that scalar, so `q * q * 2.0`
 with `fn mul(self, o: R): f64` is the dot product times 2.0. Through 6.7.22 the right operand of `*` and `/` took the
 rest of the chain: `a / b / c` was `a / (b / c)`, silently, and `q * q * 2.0` crashed. Parentheses give any other
-grouping.
+grouping. A number on the right groups the same way: with `fn W_mul(l: W, k: i64): W`, `v * n / 4` is `(v * n) / 4` and
+needs a `W_div`; through 6.7.22 it was `v * (n / 4)`.
+
+**A struct an operator returns is no integer (6.7.23).** `%`, `<<`, `>>`, `>>>`, `*|` and `*?` have no struct form, so
+`v * n % 4` is refused where `v * n` is a struct of any size: *a struct value cannot be used as an integer - 'W_mul'
+returns the struct 'W', the left operand of '%' - operators on structs group left to right, as on numbers: parenthesise
+the right operand to compute it first*. Write `v * (n % 4)`, which is what it meant through 6.7.22. Over 8 bytes a
+struct result is refused before `&`, `|`, `^`, a comparison, `&&`, `||` and the saturating and checked forms too (`a + b
+& 3`, `a + b == c`), and so is a struct inside the right operand (`a + b % 4`), as `(a + b) & 3` and `s % 4` are; each
+went on with the first word alone, or crashed. A number an operator returns goes on as that number: `q * q % 4` with an
+integer dot product.
 
 **A global declared from a `*T` GLOBAL's name copies (6.7.16).** `var G: S8 = P;` / `var G: P3 = (P);` with `P`
 a `*S8` / `*P3` global copies the struct `P` points at, at every size, in the declaration zone and after the first

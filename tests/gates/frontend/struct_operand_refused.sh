@@ -22,6 +22,11 @@
 #       has that one alone (S16, S20-S27): each refusal made inside one is counted (`_err_n`), a repeat too
 #   K   what stands beside them runs: an address, a pointer, a handle, an untyped word, a string, a local that hides a
 #       constant's name, and a number into a struct of 8 bytes or less, whose word it is
+#   R   an operator's struct result is the left operand of the next operator. `v * n % 4` is `(v * n) % 4`, where 6.7.22
+#       gave `v * (n % 4)`: it, the shifts and `*| *?` are refused at any size, so that no value changes silently (R1,
+#       R2). Over 8 bytes a result is no integer before any operator that does not dispatch, as it is none in parentheses
+#       (R3), nor is a struct inside the operand (`v + w % 4`, R4): each compiled, and an address was read from the word
+#       (139). R5, R6: the word of an 8-byte result, and a number an operator returns, go on as they did
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
@@ -69,6 +74,11 @@
 # mutant: capture_judged src/frontend/parse/fn/call_args.cyr _sfs_name "if (cc == 1) { if (_cl_snap_find(S, TOKVAL(S, i)) >= 0) { return 0; } }" => "" -> "K7 "
 # mutant: hiding_local_judged src/frontend/parse/fn/call_args.cyr _sfs_nkind "if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }" => "" -> "K7 "
 # mutant: type_unwrapped src/frontend/parse/expr/term.cyr _op_in "if (_pw_end != e) { return 0; }" => "return 0;" -> "T1 "
+# mutant: result_unjudged src/frontend/parse/expr/term.cyr _PARSE_TERM_IMPL "        _sop_lchk(S, _tbeg, typ, opr);" => "" -> "R1 "
+# mutant: small_result_unjudged src/frontend/parse/deref_store.cyr _sop_lchk "    _ssc_pay = opr;" => "    _ssc_pay = 0;" -> "R2 "
+# mutant: sum_unjudged src/frontend/parse/expr/pexpr.cyr _PEXPR_IMPL "        _sop_lchk(S, _xbeg, typ, 0);" => "" -> "R3 "
+# mutant: operand_head_exempt src/frontend/parse/deref_store.cyr _sop_ctx "if (_tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; }" => "return 0;" -> "R4 "
+# mutant: small_result_never_a_word src/frontend/parse/deref_store.cyr _sop_lchk "    if (_op_term_cont(typ) == 0) { opr = 0; }" => "" -> "R5 "
 set -u
 G=struct_operand_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -221,6 +231,17 @@ export CYRIUS_BOUNDS=1
 refused S27 "... an index out of range, under the bounds-checked mode" "error:<source>:22:26: index 5 is out of range [0, 2) for 'a' (the bounds-checked mode; inside @unsafe { } it is a warning)" "${V}${Y}var a: f64[2]; r = take(a[5]);\nreturn 0; $X"
 unset CYRIUS_BOUNDS
 refused S13 "an if expression of bare tags is refused as tags alone" "$(tag 22:22 Z 'Z()')\n$(tag 22:33 Z 'Z()')" "${V}${Y}i = te(if (n == 5) { Z } else { Z });\nreturn 0; $X"
+echo "R. an operator's struct result before the next operator"
+W='include "lib/overflow.cyr"\nstruct W { a: i64; b: i64; }\nstruct E { a: i64; }\nfn W_mul(l: W, k: i64): W { var r: W; r.a = l.a * k; r.b = 0; return r; }\nfn W_div(l: W, k: i64): W { var r: W; r.a = l.a / k; r.b = 0; return r; }\nfn W_add(l: W, r: W): W { var q: W; q.a = l.a + r.a; q.b = 0; return q; }\nfn E_mul(l: E, k: i64): E { var r: E; r.a = l.a * k; return r; }\nfn E_add(l: E, r: E): E { var q: E; q.a = l.a + r.a; return q; }\nstruct I { a: i64; b: i64; }\nfn I_mul(l: I, r: I): i64 { return l.a * r.a + l.b * r.b; }\nfn I_add(l: I, r: I): i64 { return l.a + r.a; }\nfn tw(w: W): i64 { return w.a; }\nfn te(w: E): i64 { return w.a; }\n'
+U='fn main(): i64 { var v = W { 8, 0 }; var e = E { 8 }; var n = 6; var r: W = v; var i = 0;\n'
+# ng <line:col> <fn> <struct> [<operator>, at a grouping that moved]
+ng() { printf '%s' "error:<source>:$1: a struct value cannot be used as an integer - '$2' returns the struct '$3'"; [ $# -lt 4 ] || printf '%s' ", the left operand of '$4' - operators on structs group left to right, as on numbers: parenthesise the right operand to compute it first"; }
+refused R1 "v * n % 4, <<, >>, >>>, *|, *?, v / n % 4, and an argument" "$(ng 16:5 W_mul W '%')\n$(ng 17:5 W_mul W '<<')\n$(ng 18:5 W_mul W '>>')\n$(ng 19:5 W_mul W '>>>')\n$(ng 20:5 W_mul W '*|')\n$(ng 21:5 W_mul W '*?')\n$(ng 22:5 W_div W '%')\n$(ng 23:8 W_mul W '%')" "${W}${U}\nr = v * n % 4;\nr = v * n << 4;\nr = v * n >> 4;\nr = v * n >>> 4;\nr = v * n *| 4;\nr = v * n *? 4;\nr = v / n % 4;\ni = tw(v * n % 4);\nreturn i; $X"
+refused R2 "... and of 8 bytes" "$(ng 16:5 E_mul E '%')\n$(ng 17:5 E_mul E '>>')\n$(ng 18:8 E_mul E '<<')" "${W}${U}\ni = e * n % 4;\ne = e * n >> 4;\ni = te(e * n << 4);\nreturn i; $X"
+refused R3 "over 8 bytes: v + v & 3, |, ^, ==, <, +|, v * n & 3, if (v + v && n)" "$(ng 16:5 W_add W)\n$(ng 17:5 W_add W)\n$(ng 18:5 W_add W)\n$(ng 19:5 W_add W)\n$(ng 20:5 W_add W)\n$(ng 21:5 W_add W)\n$(ng 22:5 W_mul W)\n$(ng 23:5 W_add W)" "${W}${U}\nr = v + v & 3;\nr = v + v | 3;\nr = v + v ^ 3;\ni = v + v == v;\ni = v + v < 9;\ni = v + v +| 9;\ni = v * n & 3;\nif (v + v && n) { i = 1; }\nreturn i; $X"
+refused R4 "a struct inside the operand: v + r % 4, v + r << 1" "error:<source>:16:9: a struct value cannot be used as an integer - 'r' is the struct 'W'\nerror:<source>:17:9: a struct value cannot be used as an integer - 'r' is the struct 'W'" "${W}${U}\nr = v + r % 4;\nr = v + r << 1;\nreturn i; $X"
+runs R5 "v * (n % 4) is 16; of 8 bytes (e * n) % 5 is 3, e * n & 7 is 0, e + e % 5 is 11" "${W}${U}r = v * (n % 4); i = (e * n) % 5 + (e * n & 7) + te(e + e % 5) + r.a; return i - 21; $X"
+runs R6 "a number an operator returns: q * q % 4, q * q >> 1, q + q & 6, q + q == 6" "${W}${U}var q = I { 3, 4 }; i = q * q % 4 + (q * q >> 1) + (q + q & 6); if (q + q == 6) { i = i + 1; } return i - 11; $X"
 echo "K. what stands beside them"
 runs K1 "an address, a pointer, a handle, an untyped word" "${V}${Y}var p: *R = &q; var h: R = &q; var u = &q; var K = &q; var EA = &q;\ni = f64_to(take(&q) + take(p) + take(h) + take(u) + take(K) + take((EA)) + q * &q + q * p + q * (&q) + q * u + q * K);\nif (i != 128) { return 1; } return 9; $X"
 runs K2 "an if expression with an address in a branch" "${V}${Y}var u = &w; i = tw(0, if (n == 5) { u } else { 0 });\nreturn i; $X"
@@ -231,6 +252,6 @@ runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((228 - SKIPS))
+FLOOR=$((252 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"
