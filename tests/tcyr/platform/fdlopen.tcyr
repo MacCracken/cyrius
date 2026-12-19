@@ -115,6 +115,32 @@ assert_eq(FDL_SETENV, 200, "FDL_SETENV offset");
 assert_eq(FDL_UNSETENV, 208, "FDL_UNSETENV offset");
 assert_eq(FDL_STATUS, 216, "FDL_STATUS offset");
 
+# 6.7.22 (test-suite pass E): every accessor reads its own slot, and only once the state is ready.
+fn slot_of(i, s): i64 {
+    if (i == 0) { return fdlopen_dlopen(s); }
+    if (i == 1) { return fdlopen_dlsym(s); }
+    if (i == 2) { return fdlopen_dlclose(s); }
+    if (i == 3) { return fdlopen_dlerror(s); }
+    if (i == 4) { return fdlopen_getaddrinfo(s); }
+    if (i == 5) { return fdlopen_freeaddrinfo(s); }
+    if (i == 6) { return fdlopen_gai_strerror(s); }
+    if (i == 7) { return fdlopen_strerror(s); }
+    if (i == 8) { return fdlopen_setlocale(s); }
+    if (i == 9) { return fdlopen_setenv(s); }
+    return fdlopen_unsetenv(s);
+}
+var own = 0;
+var early = 0;
+var si = 0;
+while (si < 11) { store64(st + FDL_DLOPEN + si * 8, 1000 + si); si = si + 1; }
+si = 0;
+while (si < 11) { early = early + slot_of(si, st); si = si + 1; }
+store64(st + FDL_STATUS, 1);
+si = 0;
+while (si < 11) { if (slot_of(si, st) == 1000 + si) { own = own + 1; } si = si + 1; }
+assert_eq(early, 0, "the 11 accessors answer 0 while the status is not 1");
+assert_eq(own, 11, "at status 1 each of the 11 accessors answers its own slot");
+
 test_group("helper-path resolution");
 
 var pbuf = alloc(512);

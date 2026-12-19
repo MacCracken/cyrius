@@ -12,6 +12,7 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/assert.cyr"
+include "lib/fnptr.cyr"
 
 var _sink_len = 0 - 1;
 var _sink_calls = 0;
@@ -28,7 +29,16 @@ fn _sink(msg, len): i64 {
 include "lib/log.cyr"
 
 # sakshi's SK_OUT_HOOK subscriber: (ts, level, category, msg, msg_len, kv).
-fn _sink_hook(ts, level, cat, msg, len, kv): i64 { return _sink(msg, len); }
+var _sink_level = 0 - 1;
+fn _sink_hook(ts, level, cat, msg, len, kv): i64 { _sink_level = level; return _sink(msg, len); }
+
+# Log `msg` through the level verb `fp`: 1 when the sink got exactly it, at sakshi's level `sk`.
+fn _verb(fp, msg, sk): i64 {
+    _sink_len = 0 - 1;
+    if (fncall1(fp, msg) != 0) { return 0; }
+    if (_sink_len != strlen(msg) || _sink_level != sk) { return 0; }
+    return streq(&_sink_buf, msg);
+}
 
 # A fresh NUL-terminated run of n copies of byte c.
 fn _run(n, c): i64 {
@@ -98,6 +108,23 @@ fn main(): i64 {
     assert_eq(memeq(&_sink_buf + _sink_len - 3, "=42", 3), 1, "int, 4 KB key: the value survives");
     assert_eq(log_info_int("n", "count", 7), 0, "short int: rc 0");
     assert_eq(streq(&_sink_buf, "n count=7"), 1, "short int: the line is exact");
+
+    # 6.7.22 (test-suite pass E): the level fns and the level verbs, which no test entered
+    log_set_level(LOG_WARN);
+    assert_eq(log_level(), LOG_WARN, "log_set_level(LOG_WARN): log_level answers it");
+    assert_eq(sakshi_get_level(), SK_WARN, "log_set_level(LOG_WARN): sakshi's threshold follows");
+    assert_eq(log_enabled(LOG_INFO), 0, "at LOG_WARN, LOG_INFO is not logged");
+    assert_eq(log_enabled(LOG_WARN), 1, "at LOG_WARN, LOG_WARN is");
+    var calls = _sink_calls;
+    assert_eq(log_info("dropped"), 0, "log_info below the threshold: rc 0");
+    assert_eq(_sink_calls, calls, "log_info below the threshold reaches no sink");
+    log_set_level(LOG_TRACE);
+    assert_eq(_verb(&log_trace, "t1", SK_TRACE), 1, "log_trace: the message, at SK_TRACE");
+    assert_eq(_verb(&log_debug, "d22", SK_DEBUG), 1, "log_debug: the message, at SK_DEBUG");
+    assert_eq(_verb(&log_info, "i333", SK_INFO), 1, "log_info: the message, at SK_INFO");
+    assert_eq(_verb(&log_warn, "w4444", SK_WARN), 1, "log_warn: the message, at SK_WARN");
+    assert_eq(_verb(&log_error, "e55555", SK_ERROR), 1, "log_error: the message, at SK_ERROR");
+    assert_eq(_verb(&log_fatal, "f666666", SK_ERROR), 1, "log_fatal: the message, at SK_ERROR, and it returns");
     var rc = assert_summary();
     return rc;
 }

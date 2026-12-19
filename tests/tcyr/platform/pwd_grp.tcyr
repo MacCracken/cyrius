@@ -44,9 +44,27 @@ assert_eq(load8(rn + 2), 111, "root name[2] == 'o'");
 assert_eq(load8(rn + 3), 116, "root name[3] == 't'");
 assert_eq(load8(rn + 4), 0,   "root name is null-terminated");
 
+# 6.7.22 (test-suite pass E): the other fields. The record's five strings are stored one after
+# another (name, passwd, gecos, dir, shell), each with its NUL, so each accessor's answer is where
+# the one before it ends. Root's home is /root; on Darwin it is /var/root.
+var home0 = "/root";
+#ifdef CYRIUS_TARGET_MACOS
+home0 = "/var/root";
+#endif
+assert_eq(pwd_passwd(&pwrec), rn + strlen(rn) + 1, "pwd_passwd: the field after the name");
+assert_eq(pwd_gecos(&pwrec), pwd_passwd(&pwrec) + strlen(pwd_passwd(&pwrec)) + 1, "pwd_gecos: the field after passwd");
+assert_eq(pwd_dir(&pwrec), pwd_gecos(&pwrec) + strlen(pwd_gecos(&pwrec)) + 1, "pwd_dir: the field after gecos");
+assert_eq(pwd_shell(&pwrec), pwd_dir(&pwrec) + strlen(pwd_dir(&pwrec)) + 1, "pwd_shell: the field after dir");
+assert_eq(streq(pwd_dir(&pwrec), home0), 1, "pwd_dir: root's home");
+assert_eq(load8(pwd_shell(&pwrec)), 47, "pwd_shell: root's shell is an absolute path");
+
 # Cached — second call should hit the cache, not re-read the file
 var rc_root2 = pwd_getpwuid(0, &pwrec, &strbuf, 1024);
 assert_eq(rc_root2, 1, "getpwuid(0) still finds root (cached path)");
+assert_eq(pwd_invalidate_cache(), 0, "pwd_invalidate_cache answers 0");
+assert_eq(_pwd_buf_len, 0, "pwd_invalidate_cache empties the cache");
+assert_eq(pwd_getpwuid(0, &pwrec, &strbuf, 1024), 1, "the next lookup reads the file again");
+assert(_pwd_buf_len > 0, "... and caches it");
 
 # Miss
 var rc_miss = pwd_getpwuid(999999, &pwrec, &strbuf, 1024);
