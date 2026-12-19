@@ -331,6 +331,27 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
 | `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
 
+### float_text.cyr (6.7.23)
+
+The decimal text of an f64 / f32, as Rust and serde_json write it: the value rounded ONCE, half to even, at any number
+of decimals, or the shortest digits that read back to it. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which
+brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer, with a layout of its own: at
+most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with its sign, and an exponent form from 1e20.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `fmt_float_fixed` | `fmt_float_fixed(sb, x, decimals) → 0` | Append `x` to a string builder as Rust's `{:.N}`: `2.5` at 0 is `2`, `0.1` at 20 is `0.10000000000000000555`, `1e20` at 1 is `100000000000000000000.0`. `-` before every negative value, `-0.0` and one that rounds to zero included; `NaN`, never signed; `inf` / `-inf`; no point at 0 decimals; `decimals < 0` reads as 0. A refused grow ends the process, as `str_builder_add`'s does |
+| `fmt_float_fixed_a` | `fmt_float_fixed_a(a, sb, x, decimals) → 0/-1` | The same through Allocator `a`: -1, the builder unchanged, when the grow is refused |
+| `fmt_float_fixed_buf` | `fmt_float_fixed_buf(x, buf, decimals) → len` | The same text at `buf`, no NUL. Touches exactly the bytes it returns, at most 311 + `decimals` |
+| `fmt_float_exp` / `_a` / `_buf` | as the fixed forms | Rust's `{:.Ne}`: `decimals` + 1 significant digits, `e`, the exponent with no `+` and no padding — `1.234e-5`, `1.000e3`, `0.00e0`; the same signs and specials. At most 8 + `decimals` bytes |
+| `fmt_f32_fixed` / `fmt_f32_exp`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern (the low 32 bits, what `f32_from` gives), printed from its own exact value: `0.1f32` at 10 is `0.1000000015`. At most 41 + `decimals` / 7 + `decimals` bytes |
+| `fmt_float_debug` | `fmt_float_debug(sb, x) → 0` | The shortest digits that read back to `x`, the closest to its value among them, as Rust's `{:?}`: positional from 1e-4 to below 1e16 with at least one fraction digit (`1.0`, `0.0001`), else `1e16`, `9.999999999999999e-5`, `5e-324`; `NaN`, never signed; `inf` / `-inf`; `-0.0`. An exact tie between the two closest goes up, as in Rust |
+| `fmt_float_display` | `fmt_float_display(sb, x) → 0` | The same digits as Rust's `{}`: always positional, no `.0` — `1`, `0.1`, `-0`, 327 bytes for `-5e-324` |
+| `fmt_float_serde` | `fmt_float_serde(sb, x) → 0` | serde_json's text: positional from 1e-5 to below 1e16 (an f32: 1e-6, 1e13) with the `.0`, else `1e+16`, `1.5e-6`; `null` for a NaN or an infinity. An exact tie goes to the even digit, so 2^-25 is `2.9802322387695312e-8` here and `...313e-8` above |
+| `_a` / `_buf` of the three | `(a, sb, x) → 0/-1` / `(x, buf) → len` | As the fixed forms. `_buf` writes at most 24 / 327 / 24 bytes |
+| `fmt_f32_debug` / `fmt_f32_display` / `fmt_f32_serde`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern, printed with its OWN shortest digits: 0.1f32 is `0.1`. At most 19 / 48 / 16 bytes |
+| `fmt_float_digits_buf` / `fmt_f32_digits_buf` | `(x, buf, tie_even, exp) → count` | The shortest digits of `x` without its sign, for another layout: at most 17 / 9, and `exp[0]` gets the first one's decimal exponent (12.5: `125`, 1; zero: `0`, 0). `tie_even`: 1 as serde_json, 0 as Rust. A NaN or an infinity: 0, nothing written |
+
 ### args.cyr
 
 CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd — a cyrld-linked `object;` program too, whose `_start` stores the anchor; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image loaded by a foreign host, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
@@ -1342,7 +1363,7 @@ ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
 binary32 forms, 6.7.21), Rust's f64 / f32 surface (the class tests, `copysign`,
 `sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
 `u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
-gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values are f64 **bit
+gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f64 **bit
 patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
@@ -1407,7 +1428,9 @@ the `_f64_trig_*` fns — remain private.)
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
-| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag; on success `*out` is exactly `f64_parse(s)` |
+| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag: 1 and `*out` (8 bytes) is exactly `f64_parse(s)`, or 0 with `*out` unchanged when `s` does not start with a number — a digit, a `.` with a digit after it, or the strict `nan` / `inf`, after spaces / tabs and one sign (6.7.23: `"null"`, `"north"` and `"."` answered 1 with 0.0) |
+| `f32_parse` / `f32_parse_n` / `f32_parse_ok` | `(s)` / `(s, n)` / `(s, out) → i64` | 6.7.23 — the decimal rounded ONCE to the nearest binary32 (ties to even), as its pattern in the low 32 bits: serde_json's `float_roundtrip`, C's `strtof`, Rust's `parse::<f32>`. The grammar, the bounds and the `_ok` flag are `f64_parse*`'s; `nan` → `0x7FC00000`, `inf` → `0x7F800000` / `0xFF800000`; `f32_parse_ok` stores 8 bytes. `f32_from(f64_parse_n(s, n))` rounds twice: it reads `1.0000000596046448` as 1.0 (`0x3F800001` is nearer), `3.4028235677973366e38` as +inf (f32::MAX) and `7.038531e-26` one ulp high |
+| `f32_from_i64` / `f32_from_u64` | `(n) → i64` | 6.7.23 — Rust's `n as f32` from an i64 / a u64: rounded once, ties to even, the pattern. `f32_from(f64_from(n))` rounds twice past 2^53: 1152921573326323713 is `0x5D800001`, not `0x5D800000` |
 | `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
 | `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
 | `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |

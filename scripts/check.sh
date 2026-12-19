@@ -1811,6 +1811,17 @@ _chk_gate "$ROOT/tests/gates/stdlib/f64_fmod_glibc_oracle.sh"
 # min / max / copysign / total_cmp / clamp, u64 as f64, u64 saturating add) is rustc's bit for bit: the crossos
 # row's 1,379-row table re-derived from rustc, 10^6 random rows recomputed by it (SKIP without rustc).
 _chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
+# 6.7.23 — lib/math.cyr's f32_parse_n is rustc's parse::<f32> and f32_from_i64 / f32_from_u64 its `as f32` (one
+# rounding), and f64_parse_n, which shares their tiers, still its parse::<f64>: 280,000 rows recomputed by rustc,
+# the midpoints where two roundings differ among them (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/f32_parse_rustc_oracle.sh"
+# 6.7.23 — lib/float_text.cyr's fmt_float_fixed / fmt_float_exp and their f32 forms are rustc's `{:.N}` / `{:.Ne}`
+# byte for byte: 200,000 rows reformatted by rustc, exact ties and decade carries among them (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/float_text_rustc_oracle.sh"
+# 6.7.23 — the shortest digits of an f64 / f32 that read back: fmt_float_debug / _display are rustc's `{:?}` / `{}`,
+# fmt_float_serde serde_json's text, 320,000 rows reprinted by rustc, exact ties among them; and lib/float_text.cyr
+# shares no name with lib/bayan.cyr, whose printers use the same method (SKIP without rustc, after that axis).
+_chk_gate "$ROOT/tests/gates/stdlib/float_shortest_rustc_oracle.sh"
 # 6.7.21 — lib/math.cyr's exp / exp2 polyfills (aarch64's f64_exp / f64_exp2) are Arm's table-driven design bit for
 # bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
 # (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).

@@ -1,0 +1,217 @@
+# float_text_bounds.tcyr — what lib/float_text.cyr's printers write, and what a refused grow leaves.
+#
+# The _buf forms touch exactly the bytes they return, within the bound their header states, at each form's
+# longest text: a canary on both sides of the span stays. A builder form takes the room in one grow, so
+# when the Allocator refuses it the _a form answers -1 with the builder's length, buffer and bytes as they
+# were — for a field wider than any buffer too, whose size must not wrap. CHANGELOG [6.7.23]
+
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/float_text.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+const PAD = 64;
+var _ar = alloc(8192);
+
+fn _print(k, x, buf, d) {
+    if (k == 0) { return fmt_float_fixed_buf(x, buf, d); }
+    if (k == 1) { return fmt_float_exp_buf(x, buf, d); }
+    if (k == 2) { return fmt_f32_fixed_buf(x, buf, d); }
+    if (k == 3) { return fmt_f32_exp_buf(x, buf, d); }
+    if (k == 4) { return fmt_float_debug_buf(x, buf); }
+    if (k == 5) { return fmt_float_display_buf(x, buf); }
+    if (k == 6) { return fmt_float_serde_buf(x, buf); }
+    if (k == 7) { return fmt_f32_debug_buf(x, buf); }
+    if (k == 8) { return fmt_f32_display_buf(x, buf); }
+    if (k == 9) { return fmt_f32_serde_buf(x, buf); }
+    var ex = 0;
+    if (k == 10) { return fmt_float_digits_buf(x, buf, d, &ex); }
+    return fmt_f32_digits_buf(x, buf, d, &ex);
+}
+fn _print_a(k, a, sb, x, d) {
+    if (k == 0) { return fmt_float_fixed_a(a, sb, x, d); }
+    if (k == 1) { return fmt_float_exp_a(a, sb, x, d); }
+    if (k == 2) { return fmt_f32_fixed_a(a, sb, x, d); }
+    if (k == 3) { return fmt_f32_exp_a(a, sb, x, d); }
+    if (k == 4) { return fmt_float_debug_a(a, sb, x); }
+    if (k == 5) { return fmt_float_display_a(a, sb, x); }
+    if (k == 6) { return fmt_float_serde_a(a, sb, x); }
+    if (k == 7) { return fmt_f32_debug_a(a, sb, x); }
+    if (k == 8) { return fmt_f32_display_a(a, sb, x); }
+    return fmt_f32_serde_a(a, sb, x);
+}
+# The count is `want`, and no byte outside the count is touched (two fills, so a write of the fill byte
+# itself shows).
+fn _span(k, x, d, want, label) {
+    var f = 0xA5;
+    while (f != 0) {
+        memset(_ar, f, 8192);
+        var n = _print(k, x, _ar + PAD, d);
+        assert_eq(n, want, label);
+        var i = 0;
+        var bad = 0;
+        while (i < 8192) {
+            if (i < PAD || i >= PAD + n) { if (load8(_ar + i) != f) { bad = bad + 1; } }
+            elif (load8(_ar + i) < 43) { bad = bad + 1; }
+            elif (load8(_ar + i) > 117) { bad = bad + 1; }
+            i = i + 1;
+        }
+        assert_eq(bad, 0, "... and only those bytes, all text");
+        if (f == 0xA5) { f = 0x5A; } else { f = 0; }
+    }
+    return 0;
+}
+
+const NDMAX = 0xFFEFFFFFFFFFFFFF;          # -DBL_MAX
+const NTINY = 0x8000000000000001;          # -5e-324
+
+test_group("the _buf bounds, each reached: 311 + N, 8 + N, 41 + N, 7 + N");
+_span(0, NDMAX, 0, 310, "-DBL_MAX at 0: no point");
+_span(0, NDMAX, 1, 312, "-DBL_MAX at 1 = 311 + 1");
+_span(0, NDMAX, 40, 351, "-DBL_MAX at 40 = 311 + 40");
+_span(0, NDMAX, 2000, 2311, "-DBL_MAX at 2000 = 311 + 2000");
+_span(1, NTINY, 1, 9, "-5e-324 as {:.1e} = 8 + 1");
+_span(1, NTINY, 40, 48, "-5e-324 as {:.40e} = 8 + 40");
+_span(1, NTINY, 2000, 2008, "-5e-324 as {:.2000e} = 8 + 2000");
+_span(2, 0xFF7FFFFF, 1, 42, "-f32::MAX at 1 = 41 + 1");
+_span(2, 0xFF7FFFFF, 200, 241, "-f32::MAX at 200 = 41 + 200");
+_span(3, 0x80000001, 1, 8, "-2^-149 as {:.1e} = 7 + 1");
+_span(3, 0x80000001, 200, 207, "-2^-149 as {:.200e} = 7 + 200");
+
+test_group("the shortest texts' bounds, each reached: 24, 327, 24, an f32's 19, 48, 16, and the digits' 17 and 9");
+const NMINP = 0x8010000000000000;          # -2.2250738585072014e-308
+_span(4, NMINP, 0, 24, "{:?} of -2.2250738585072014e-308 = 24");
+_span(5, NTINY, 0, 327, "{} of -5e-324 = 327");
+_span(5, NMINP, 0, 327, "{} of -2.2250738585072014e-308 = 327");
+_span(6, NMINP, 0, 24, "serde_json's -2.2250738585072014e-308 = 24");
+_span(7, 0xD88C5944, 0, 19, "{:?} of an f32 -1234567900000000.0 = 19");
+_span(8, 0x80000001, 0, 48, "{} of an f32 -1e-45 = 48");
+_span(9, 0xB727C5AF, 0, 16, "serde_json's f32 -0.0000100000025 = 16");
+_span(9, 0xD38FB8FE, 0, 16, "serde_json's f32 -1234568000000.0 = 16");
+_span(10, NMINP, 0, 17, "17 digits");
+_span(11, 0x4B7FFFFF, 0, 8, "an f32's 16777215: 8 digits");
+_span(11, 0x3F800001, 0, 8, "an f32's 10000001: 8 digits");
+_span(11, 0x3727C5AF, 0, 9, "an f32's 100000025: 9 digits");
+
+test_group("the short ones touch no more than they return");
+_span(4, 0, 0, 3, "0.0");
+_span(4, 0x3FF8000000000000, 0, 3, "1.5");
+_span(4, 0x4341C37937E08000, 0, 4, "1e16");
+_span(5, 0x4059000000000000, 0, 3, "100");
+_span(5, 0xFFEFFFFFFFFFFFFF, 0, 310, "{} of -DBL_MAX");
+_span(6, 0x7FF8000000000000, 0, 4, "null");
+_span(6, 0x4341C37937E08000, 0, 5, "1e+16");
+_span(7, 0xFFC00000, 0, 3, "an f32's NaN");
+_span(8, 0xFF800000, 0, 4, "an f32's -inf");
+_span(10, 0x7FF8000000000000, 0, 0, "a NaN has no digits");
+_span(11, 0xFF800000, 0, 0, "an infinity has none");
+_span(0, 0x3FF0000000000000, 0, 1, "1 at 0");
+_span(0, 0x3FF8000000000000, 0, 1, "1.5 at 0: the carry stays in place");
+_span(0, 0x4023F5C28F5C28F6, 1, 4, "9.98 at 1 is 10.0: the carry's digit");
+_span(0, 0, 3, 5, "0.000");
+_span(0, NTINY, 1074, 1077, "-5e-324 whole");
+_span(0, NTINY, 0, 2, "-0");
+_span(1, 0x4023F5C28F5C28F6, 1, 5, "9.98 as 1.0e1");
+_span(1, NDMAX, 0, 6, "-2e308");
+_span(1, 0x7FEFFFFFFFFFFFFF, 3, 9, "1.798e308: the other 305 digits go nowhere");
+_span(0, 0xFFF8000000000000, 9, 3, "NaN");
+_span(1, 0xFFF0000000000000, 9, 4, "-inf");
+
+# A builder through a test allocator, filled to `fill` bytes; the grow is the allocation that is refused.
+var _al = 0;
+fn _filled(fill) {
+    _al = test_allocator();
+    var sb = str_builder_new_a(_al);
+    while (load64(sb + 8) < fill) { str_builder_putc_a(_al, sb, 35); }
+    return sb;
+}
+fn _refused(k, x, d, fill, label) {
+    var sb = _filled(fill);
+    var b = load64(sb);
+    var cap = load64(sb + 16);
+    test_allocator_fail_after(_al, test_allocator_alloc_count(_al));
+    assert_eq(_print_a(k, _al, sb, x, d), 0 - 1, label);
+    assert_eq(load64(sb + 8), fill, "... the length is unchanged");
+    assert_eq(load64(sb), b, "... and the buffer");
+    assert_eq(load64(sb + 16), cap, "... and its size");
+    var i = 0;
+    var bad = 0;
+    while (i < fill) { if (load8(b + i) != 35) { bad = bad + 1; } i = i + 1; }
+    assert_eq(bad, 0, "... and its bytes");
+    return 0;
+}
+# The same print into a builder whose grow is served: 0, and the text after the old bytes.
+fn _served(k, x, d, fill, want) {
+    var sb = _filled(fill);
+    assert_eq(_print_a(k, _al, sb, x, d), 0, want);
+    assert_eq(load64(sb + 8), fill + strlen(want), "... the length grows by the text");
+    assert_eq(memeq(load64(sb) + fill, want, strlen(want)), 1, "... which follows the old bytes");
+    var i = 0;
+    var bad = 0;
+    while (i < fill) { if (load8(load64(sb) + i) != 35) { bad = bad + 1; } i = i + 1; }
+    return assert_eq(bad, 0, "... kept");
+}
+
+test_group("a refused grow answers -1 and leaves the builder as it was");
+_refused(0, 0x3FF8000000000000, 2, 61, "fixed: 1.50 into 3 free bytes");
+_refused(1, 0x3FF8000000000000, 2, 59, "exp: 1.50e0 into 5 free bytes");
+_refused(2, 0x3FC00000, 2, 61, "f32 fixed");
+_refused(3, 0x3FC00000, 2, 59, "f32 exp");
+_refused(0, 0x7FF8000000000000, 2, 62, "NaN into 2 free bytes");
+_refused(1, 0xFFF0000000000000, 2, 61, "-inf into 3 free bytes");
+_refused(0, 0x7FEFFFFFFFFFFFFF, 2, 0, "DBL_MAX into an empty builder");
+_refused(0, 0x3FF0000000000000, 100, 0, "100 decimals into an empty builder");
+_refused(4, 0x3FF8000000000000, 0, 62, "{:?}: 1.5 into 2 free bytes");
+_refused(4, 0x4341C37937E08000, 0, 61, "{:?}: 1e16 into 3 free bytes");
+_refused(4, 0x3FF0000000000000, 0, 62, "{:?}: 1.0 into 2 free bytes");
+_refused(5, 0x3FB999999999999A, 0, 62, "{}: 0.1 into 2 free bytes");
+_refused(5, 1, 0, 0, "{}: 5e-324 into an empty builder");
+_refused(6, 0x7FF8000000000000, 0, 61, "serde_json's null into 3 free bytes");
+_refused(6, 0x4341C37937E08000, 0, 60, "serde_json's 1e+16 into 4 free bytes");
+_refused(7, 0x3FC00000, 0, 62, "{:?} of an f32: 1.5 into 2 free bytes");
+_refused(7, 0xFFC00000, 0, 62, "{:?} of an f32: NaN into 2 free bytes");
+_refused(8, 0x3DCCCCCD, 0, 62, "{} of an f32: 0.1 into 2 free bytes");
+_refused(9, 0x3DCCCCCD, 0, 62, "serde_json's f32 0.1 into 2 free bytes");
+
+test_group("the same print with the grow served, and one that needs none");
+_served(0, 0x3FF8000000000000, 2, 61, "1.50");
+_served(0, 0x3FF8000000000000, 2, 60, "1.50");
+_served(1, 0x3FF8000000000000, 2, 59, "1.50e0");
+_served(2, 0x3FC00000, 2, 61, "1.50");
+_served(3, 0x3FC00000, 2, 58, "1.50e0");
+_served(0, 0x7FF8000000000000, 2, 62, "NaN");
+_served(1, 0xFFF0000000000000, 2, 61, "-inf");
+_served(4, 0x3FF8000000000000, 0, 62, "1.5");
+_served(4, 0x4341C37937E08000, 0, 60, "1e16");
+_served(5, 0x3FB999999999999A, 0, 61, "0.1");
+_served(6, 0x7FF8000000000000, 0, 61, "null");
+_served(7, 0x3FC00000, 0, 62, "1.5");
+_served(8, 0x3DCCCCCD, 0, 63, "0.1");
+_served(9, 0x55800000, 0, 60, "1.7592186e+13");
+
+test_group("the room is exact: a text that fits asks the allocator for nothing");
+var _xs = _filled(60);
+var _xc = test_allocator_alloc_count(_al);
+assert_eq(fmt_float_fixed_a(_al, _xs, 0x3FF8000000000000, 2), 0, "1.50 into 4 free bytes");
+assert_eq(test_allocator_alloc_count(_al), _xc, "... no allocation");
+assert_eq(load64(_xs + 8), 64, "... and the builder is full");
+
+test_group("a field no buffer can hold is refused, its size never wrapping");
+_refused(0, 0x3FF8000000000000, 0x7FFFFFFFFFFFFFFF, 3, "fixed at i64::MAX decimals");
+_refused(1, 0x3FF8000000000000, 0x7FFFFFFFFFFFFFFF, 3, "exp at i64::MAX decimals");
+_refused(1, 1, 0x7FFFFFFFFFFFFFFF, 3, "exp of 5e-324 at i64::MAX decimals");
+_refused(1, 0x7FEFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, 3, "exp of DBL_MAX at i64::MAX decimals");
+_refused(0, 0x7FEFFFFFFFFFFFFF, 1 << 62, 3, "fixed at 2^62 decimals");
+var _ds = str_builder_new();
+var _dr = fmt_float_fixed_a(default_alloc(), _ds, 0x3FF8000000000000, 1 << 61);
+assert_eq(_dr, 0 - 1, "default_alloc() refuses 2^61 bytes");
+assert_eq(load64(_ds + 8), 0, "... nothing written");
+_dr = fmt_float_fixed_a(default_alloc(), 0, 0x3FF8000000000000, 1);
+assert_eq(_dr, 0 - 1, "no builder (a refused str_builder_new_a): -1");
+assert_eq(fmt_float_debug_a(default_alloc(), 0, 0x3FF8000000000000), 0 - 1, "... the shortest texts too");
+
+var r = assert_summary();

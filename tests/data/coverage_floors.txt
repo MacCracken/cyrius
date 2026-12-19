@@ -29,6 +29,7 @@ lib/dxgi.cyr 0/2  Windows only (DXGI): the module is empty off PE, and no test e
 lib/dynlib.cyr 12/13
 lib/fdlopen.cyr 19/21
 lib/flags.cyr 18/18
+lib/float_text.cyr 32/32
 lib/fmt.cyr 9/14
 lib/fnptr.cyr 9/9
 lib/freelist.cyr 18/18
@@ -41,7 +42,7 @@ lib/http.cyr 6/6
 lib/io.cyr 39/43
 lib/keccak.cyr 2/2
 lib/log.cyr 12/12
-lib/math.cyr 53/53
+lib/math.cyr 58/58
 lib/mmap.cyr 4/6
 lib/net.cyr 47/51
 lib/pam.cyr 3/3

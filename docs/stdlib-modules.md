@@ -78,16 +78,21 @@ the category table is the *initial* fold, not the current pin (see
   order) and `sort` (stable sorts with a fixed bottom-up merge order).
 - **6.7.23** — `chrono_tz`, opt-in: local time (`TZ`, TZif files, POSIX TZ strings, the Windows system zone).
 
+- **6.7.23** — a new opt-in module, `float_text`: the exact fixed and exponent text of a float, Rust's `{:.N}`
+  and `{:.Ne}`, and its shortest round-trip text, Rust's `{:?}` and `{}` and serde_json's, for a string builder or a
+  buffer. New surface in `lib/math.cyr`: `f32_parse` / `f32_parse_n` /
+  `f32_parse_ok` and `f32_from_i64` / `f32_from_u64`, a decimal or an integer rounded once to binary32.
+
 ## Categories
 
 | Category | Modules |
 |----------|---------|
-| Core | string, fmt, **alloc** (global bump + arenas + the `Allocator` vtable; growable arenas + `ARENA_FULL_*` exhaustion policy since v6.5.9), io, vec, **heap** (binary heap / priority queue, word or sized elements, min-first; opt-in, 6.7.21), **sort** (stable sorts — vec, word array, stride records, f64 total order — in one fixed bottom-up merge order; opt-in, 6.7.21), slice, str, args, fnptr, flags |
+| Core | string, fmt, **float_text** (an f64 / f32 as Rust's `{:.N}` / `{:.Ne}`, exact at any precision, and as its `{:?}` / `{}` or serde_json's text, the shortest digits that read back; opt-in, 6.7.23), **alloc** (global bump + arenas + the `Allocator` vtable; growable arenas + `ARENA_FULL_*` exhaustion policy since v6.5.9), io, vec, **heap** (binary heap / priority queue, word or sized elements, min-first; opt-in, 6.7.21), **sort** (stable sorts — vec, word array, stride records, f64 total order — in one fixed bottom-up merge order; opt-in, 6.7.21), slice, str, args, fnptr, flags |
 | Types | **boxed** (runtime-tagged BOX primitives; v6.6.2), tagged (Option / Either), result (Result + `?` operator; v5.8.28-.32 — **all three are the value form since v6.6.0**: a payload variant returns `(tag, payload)` in a register pair, so construction allocates zero bytes), hashmap, hashmap_fast, **hashseed** (per-process hash seed + finalizer shared by both hashmap variants — closes a HashDoS where an attacker precomputes a colliding key set offline from published constants; measured 934× degradation on 8192 keys before it landed), trait, assert, bounds |
 | System | syscalls, callback, process, bench, **sys** (uname / sysinfo / is_root introspection; v6.1.28) |
 | Concurrency | thread (OS threads on Linux, macOS and Windows + a bounded MPMC channel), thread_local (128 per-thread slots + a slot allocator), atomic, async, sync (portable mutex with trylock / timedlock: futex / `__ulock` / WaitOnAddress), freelist (size-class allocator with individual free) |
 | Testing & bench tooling | **test** (assertion/test-runner primitives), **regression** (the check-driver primitives carved from `programs/checks/`: process runs with deadlines, buffer scans, SSH / cross-host helpers), **audit_walk** (source-tree audit walker), **poison** (the `--poison` core: fill byte, redzones, `poison_allocator()`; 6.6.18) |
-| Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` + f64-builtin polyfills), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |
+| Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` and their binary32 twins `f32_parse` / `f32_parse_n` (6.7.23) + f64-builtin polyfills), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |
 | **SIMD** | **simd** — typed vectors (f32v4/f64v2/f64v4/f32v8 + integer vectors i8v16/i16v8/i32v4/i64v2 + unsigned) + packed flat-array verbs (`f32v_`/`f64v_`/`iv_` add/sub/mul/div/sqrt/abs/fmadd/dot/scale/axpy, `iv_dp8`); **Phase 5 complete (v6.4.32)** on all four backends — x86 SSE+AVX2, aarch64 NEON, Win64 PE (value-form params + returns), cx bytecode (per-lane scalar). See `lib/simd.cyr`. |
 | **Data (protobuf)** | **protobuf** — protobuf proto3 wire encode/decode (`lib/protobuf.cyr`). |
 | **Data formats + big-int (bayan)** | **bayan** — json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint (`u256`) / u128; folded v6.1.25, opt-in `include "lib/bayan.cyr"`; **bayan-pdf** — PDF (`bayan_pdf_*`), bayan's second file since 6.7.22, opt-in `include "lib/bayan-pdf.cyr"`, alone or beside bayan in either order; canonical `bayan_*` API + legacy aliases (`json_parse`, `u256_add`, …). The modules that call carved fns — `ws`, `ws_server`, the sigil and yantra folds — include it themselves (6.6.19); `tls_native` gets it through sigil. |
