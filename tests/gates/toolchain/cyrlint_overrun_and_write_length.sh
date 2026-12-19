@@ -57,7 +57,7 @@
 #   m6  no block scoping (an inner block's array outlives its `}`)                   1+0
 #   m7  `# lint: offset-ok` silences a write-length warning too                      1+0
 #   m8  the argument walk stops at a newline (a wrapped call is never read)          2+0
-#   m9  shadow_pam.tcyr:55 back to LEN 56                                            3+0
+#   m9  shadow_pam.tcyr's SKIP line at 56                                            3+0
 # 6.7.12 (GREEN 37/37 on the real source; each RED):
 #   m10 the 6.7.11 cyrlint                                          C, K x4, sizes, tops: 7+0
 #   m11 `const` not recorded                                           C, K x3, sizes, tops: 6+0
@@ -473,9 +473,11 @@ echo "axis P — shadow_pam.tcyr: 58 is clean, the 6.7.10 56 warns"
 PAM="$ROOT/tests/tcyr/platform/shadow_pam.tcyr"
 check "  (premise: the SKIP line is 58 bytes)" 58 "$(printf '  SKIP: unix_chkpwd not installed \342\200\224 skipping auth tests\n' | wc -c | tr -d ' ')"
 check "the real file draws neither warning" "|" "$(warned "$PAM" "$OV")|$(warned "$PAM" "$WL")"
-sed '55s/skipping auth tests\\n", 58);/skipping auth tests\\n", 56);/' "$PAM" > "$T/pam56.tcyr"
-check "  (premise: the copy differs on line 55 only)" "55c55" "$(diff "$PAM" "$T/pam56.tcyr" | head -1)"
-check "its 6.7.10 line 55 (LEN 56) warns" 55 "$(warned "$T/pam56.tcyr" "$WL")"
+# The line is found by its text: a row added above it moves it. CHANGELOG [6.7.22]
+PL=$(grep -n 'skipping auth tests\\n", 58);' "$PAM" | cut -d: -f1 || true)
+sed "${PL}"'s/skipping auth tests\\n", 58);/skipping auth tests\\n", 56);/' "$PAM" > "$T/pam56.tcyr"
+check "  (premise: the copy differs on that line only)" "${PL:-the line}c${PL}" "$(diff "$PAM" "$T/pam56.tcyr" | grep '^[0-9]' || true)"
+check "its 6.7.10 spelling (LEN 56) warns there" "${PL:-the line}" "$(warned "$T/pam56.tcyr" "$WL")"
 
 echo "axis T — tree census: neither rule fires over src cbt programs lib tests"
 find src cbt programs lib tests -type f \( -name '*.cyr' -o -name '*.tcyr' -o -name '*.bcyr' -o -name '*.fcyr' \) \
