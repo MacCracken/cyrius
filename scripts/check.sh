@@ -1719,6 +1719,11 @@ _chk_gate "$ROOT/tests/gates/diagnostics/diag_line_after_include.sh"
 # optimistically at the top and BLANKED TO SPACES if unused, so the binary of a program that
 # never asked for the feature is unchanged (auto_deps_verb_gate axis 5) and no line moves.
 _chk_gate "$ROOT/tests/gates/frontend/pkgver_visible_in_includes.sh"
+
+# 6.7.22 — `kernel;` / `shared;` / `object;` are the build's entry file's lines: in an included file or a `[build]
+# modules` file each is refused by name on six targets (a dependency's `shared;` silently turned the program that
+# included it into a shared object). 37 rows, 4 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/mode_line_entry_only.sh"
 # 6.7.15 — include-once keys on the whole spelling: the table's 128 B entries kept 127 bytes and the lookup
 # compared all of them, so a 128+ character spelling was never "already included" and a second `include` of it
 # ran its top-level statements again (no message, since v4.8.4-alpha2). The table now holds a pointer per

@@ -780,6 +780,14 @@ Repair release 4.
   full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
   gone, and such a call is refused.
 
+#### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
+
+- **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
+  `` `shared;` must sit in the build's entry file - it switches the whole program's output ``, at that file and line.
+  Move the line to the entry file, above its first statement.
+- Until now the included line switched the whole program's output, at exit 0: if your program became a kernel image, a
+  shared object or a relocatable without its own line saying so, a dependency's did it.
+
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through

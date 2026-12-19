@@ -263,6 +263,21 @@ fn FM_FILEID(S, expanded_line): i64 {
     return 0;   # not in any mapped file: the main source
 }
 
+# The file a line belongs to, with ONE answer for the build's entry: 0, whether a `<source>` span holds the line or none
+# does (FM_FILEID answers the span's own id for the first). Any other file answers its FM_FILEID. CHANGELOG [6.7.22]
+fn _fm_file(S, expanded_line): i64 {
+    var fid = FM_FILEID(S, expanded_line);
+    if (fid == 0) { return 0; }
+    var p = S + 0x721000 + fid - 1;
+    var q = "<source>";
+    var i = 0;
+    while (load8(p + i) == load8(q + i)) {
+        if (load8(q + i) == 0) { return 0; }
+        i = i + 1;
+    }
+    return fid;
+}
+
 # 6.7.8 (C2-8) — FM_LOOKUP's arithmetic without the printing: the file-name offset (into the
 # filename scratch at S + 0x721000) of the span holding `expanded_line`, or -1 when no span does
 # (an empty map, or a line above its first span); `_fm_site_line` receives the line within that

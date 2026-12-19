@@ -7931,6 +7931,17 @@ kernel;                          # Emit bare-metal ELF (multiboot1)
 # Boot: qemu-system-x86_64 -kernel build/kernel -serial stdio
 ```
 
+`kernel;`, `shared;` and `object;` belong to the build's **entry file**, above its first statement. In a file it
+includes, or a `[build] modules` file, the line is refused by name, as a `#bounds` there is: it switches the whole
+program's output, so a library must not be able to (6.7.22; until then a dependency holding one turned the program into
+a kernel image, a shared object or a relocatable, and the build said `OK`):
+
+```text
+error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches the whole program's output
+    shared;
+    ^
+```
+
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
 NOP-filled them); a `--pie` kernel still declines (its data is reached through rip-relative

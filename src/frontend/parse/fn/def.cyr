@@ -2124,16 +2124,33 @@ fn _tl_decl_synced(S, ti): i64 {
 fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
-    if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
+    if (t == 79) { if (_tl_objk(S, objok) == 1) { _tl_kmode(S, 3); return 1; } }
     if (t == 77) { _pre_attr_drop(); _prescan_impl(S); return 1; }   # 6.7.20 (D11): not its first method's
     if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
 
 # `kernel;` / `shared;` / `object;` — set kernel_mode (pass 1). Pass 2 only skips them.
+# ⛔ 6.7.22 — THE ENTRY FILE'S ALONE (agent default a11; the rule `#bounds` has, and its words). The mode was taken from
+# whichever file said it, so a dependency's `shared;` turned the program that included it into a shared object, and the
+# build said OK. A line in an included file or a `[build]` module is one error there, and sets nothing. CHANGELOG [6.7.22]
 fn _tl_kmode(S, m): i64 {
-    S64(S + 0x18FCA0, m);
+    if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {
+        var p0 = _panic;
+        if (m == 1) { ERR_MSG(S, "`kernel;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (m == 2) { ERR_MSG(S, "`shared;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (m == 3) { ERR_MSG(S, "`object;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (p0 == 0) { _panic = 0; }   # stepped in sync: the next declaration reports its own
+    }
+    else { S64(S + 0x18FCA0, m); }
     _tl_skip_mode(S);
+    return 0;
+}
+# 1 = the `object;` at the cursor is a mode line: on a fork with an object writer (`objok`), and on every fork in an
+# included file, where it is refused whatever the target. The entry's own is "unexpected object" elsewhere.
+fn _tl_objk(S, objok): i64 {
+    if (objok == 1) { return 1; }
+    if (_fm_file(S, GTLINE(S, GTI(S))) != 0) { return 1; }
     return 0;
 }
 
@@ -2305,7 +2322,7 @@ fn _tl_scan2_def(S, t, objok): i64 {
     if (t == 77) { _attr_decl2(S, 1); return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
-    if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }
+    if (t == 79) { if (_tl_objk(S, objok) == 1) { _tl_skip_mode(S); return 1; } }
     return 0;
 }
 
