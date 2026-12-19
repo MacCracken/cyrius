@@ -25,7 +25,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: build_reads_manifest_paths: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL build_reads_manifest_paths: $1" >&2; exit 1; }
 
-# Build the wrapper from source against build/cycc directly — never the installed `cyrius`,
+# Build the wrapper from source with the compiler under test — never the installed `cyrius`,
 # which in a scratch dir is the LAST RELEASE and would test the wrong binary.
 ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" ) 2>/dev/null || fail "could not build cbt/cyrius.cyr"
 chmod +x "$W/cyrius"
