@@ -1,8 +1,8 @@
 # float_text.cyr — the decimal text of an f64 / f32, as Rust and serde_json write it (6.7.23)
 # Usage: include "lib/float_text.cyr"
 #
-# fmt_float_buf (lib/fmt.cyr) scales the fraction in binary64, computes 18 digits at most and
-# switches to an exponent form at 1e20. Two exact families here.
+# fmt_float_buf (lib/fmt.cyr) has a layout of its own: at most 18 decimals computed and zeros past
+# them, `N.0` at 0 decimals, `nan` with its sign, an exponent form from 1e20. Two exact families here.
 #
 # AT A PRECISION: the EXACT value of the float rounded once, half to even, at any number of
 # decimals — Rust's core::fmt with a precision, Python's `%.Nf` / `%.Ne`:

@@ -335,9 +335,8 @@ Formatting and printing utilities. Includes: string, vec.
 
 The decimal text of an f64 / f32, as Rust and serde_json write it: the value rounded ONCE, half to even, at any number
 of decimals, or the shortest digits that read back to it. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which
-brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer: it scales the fraction in
-binary64 (`0.15` at 1 decimal prints `0.2`; the exact value rounds to `0.1`), computes 18 decimals and zero-pads the
-rest, writes `N.0` at 0 decimals, signs a NaN, and turns to an exponent form at 1e20.
+brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer, with a layout of its own: at
+most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with its sign, and an exponent form from 1e20.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

@@ -1,7 +1,7 @@
 # float_text_fixed.tcyr — lib/float_text.cyr's fixed and exponent printers write Rust's `{:.N}` and
 # `{:.Ne}` byte for byte (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
 #
-# fmt_float_buf scales the fraction in binary64, computes 18 digits, prints `N.0` at 0 decimals, signs a
+# fmt_float_buf computes at most 18 decimals and writes zeros past them, prints `N.0` at 0 decimals, signs a
 # NaN and turns to an exponent form at 1e20, so a port could not write Rust's text with it. The rows: the
 # filed repro's eight values with its Rust column as the text, sharira's and bhava's ties, falak's
 # `{:.3e}` and tara's `{:.2e}` / `{:.4e}`, f32s, DBL_MAX, 5e-324, signed zeros, and 1080 decimals. Every
@@ -316,7 +316,7 @@ assert_eq(fmt_float_exp_buf(0x3FB999999999999A, _lg, 1080), 1085, "0.1 as {:.108
 assert_eq(memeq(_lg, "1.000000000000000055511151231257827021181583404541015625000", 57), 1, "... its digits");
 assert_eq(memeq(_lg + 1079, "000e-1", 6), 1, "... zeros, then e-1");
 
-test_group("the filed repro: fmt_float_buf itself is unchanged");
+test_group("fmt_float_buf keeps the layout the docs give it, where the fixed form has Rust's");
 fn _fb(x, d, want) {
     store8(&_bf + fmt_float_buf(x, &_bf, d), 0);
     return assert_streq(&_bf, want, want);
@@ -325,5 +325,9 @@ _fb(0x4004000000000000, 0, "2.0");
 _fb(0x4415AF1D78B58C40, 1, "1.0e+20");
 _fb(0x3FC0000000000000, 2, "0.12");
 _fb(0x4051800000000000, 1, "70.0");
+_fb(0x7FF8000000000000, 2, "nan");
+_fb(0xFFF8000000000000, 2, "-nan");
+_fb(0x3EC8000000000000, 20, "0.00000286102294921900");  # 3 * 2^-20: 18 decimals, then zeros
+_fx(0x3EC8000000000000, 20, "0.00000286102294921875");  # its exact text
 
 var r = assert_summary();

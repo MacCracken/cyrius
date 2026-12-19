@@ -5509,9 +5509,9 @@ one ulp low.
 `fmt_float_exp(sb, x, n)` its `{:.Ne}` to a string builder: the float's exact value rounded once, half to even, at any
 precision (`0.1` at 20 decimals is `0.10000000000000000555`, `2.5` at 0 is `2`). `fmt_f32_fixed` / `fmt_f32_exp` take a
 binary32 pattern; each has an `_a` form that answers -1 when the builder cannot grow and a `_buf` form with a stated
-bound. `lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf` are the short printer, not that text: they scale the fraction in
-binary64 first, so the last digit can differ (`0.15` at 1 decimal prints `0.2`, where the exact value rounds to `0.1`),
-and they print `2.0` at 0 decimals, `-nan`, and an exponent form from 1e20.
+bound. `lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf` are the short printer, with a layout of their own: at most 18
+decimals are computed and zeros written past them, 0 decimals print `2.0`, a NaN keeps its sign (`-nan`), and from 1e20
+the text is an exponent form (`1.0e+20`).
 
 The same file has the SHORTEST text, the fewest digits that read back to the same float (the closest to its value among
 them): `fmt_float_debug(sb, x)` is Rust's `{:?}` (`1.0`, `0.0001`, `1e16`, `5e-324`), `fmt_float_display(sb, x)` its
