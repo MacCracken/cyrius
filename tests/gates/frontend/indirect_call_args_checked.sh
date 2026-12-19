@@ -6,8 +6,9 @@
 #   R   the callee written `&f`, an argument its by-value struct parameter does not take: refused as `f(..)` refuses it, in
 #       its words, by ONE error at the argument, no warning, no binary, the next error still reported. Another struct of
 #       each size, a field, a call's result, `&p`; an inline enum's bare tag, also named through it and in parentheses; a
-#       literal; a tuple; at top level a call's result, which has no frame. Through 6.7.22 each compiled and the callee
-#       read the argument's first word as the struct's address. A vector, a tuple into one of 8 bytes (the direct call
+#       literal; a tuple; at top level a call's result, which has no frame. Through 6.7.22 a struct's value compiled and
+#       the callee read its first word as the struct's address (a literal, a tuple's value, a vector and a top-level
+#       result over 8 bytes were refused already, some in other words). A vector, a tuple into one of 8 bytes (the direct call
 #       too) and a pointer of another depth: one error each, not two, and the next statement's. A callee refused itself:
 #       its own error alone, no warning at the argument
 #   K   runs: what stands beside them, exit 9

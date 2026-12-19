@@ -238,8 +238,8 @@
 #   R60 (6.7.23) tests/tcyr/crossos/f64_fma.tcyr — a·b + c rounded once, by the integer path on cx: 116 on each leg.
 #   R61 (6.7.23) tests/tcyr/crossos/fmt_float_exact_digits.tcyr — fmt_float_buf prints the exact value's digits,
 #       half to even: 126 on each leg. Its mutants are tests/data/mutants/fmt_float.txt.
-#   R62 (6.7.23) tests/tcyr/crossos/derive_tagged_variants.tcyr — an inline enum's tagged JSON. Floors 93, 93.
-#   R63 (6.7.23) tests/tcyr/crossos/derive_debug.tcyr — #derive(Debug)'s text.
+#   R62 (6.7.23) tests/tcyr/crossos/derive_tagged_variants.tcyr — an inline enum's tagged JSON. Floors 95, 95.
+#   R63 (6.7.23) tests/tcyr/crossos/derive_debug.tcyr — #derive(Debug)'s text. Floors 47, 47.
 #   R64 - R66 (6.7.23) unicode_decode_strict (37 each), unicode_lower_full (37), unicode_properties (29); R67
 #       regex_empty_iteration.tcyr (3,411 native, 2,084 cx).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
@@ -1146,9 +1146,9 @@ if "$CX" < tests/tcyr/crossos/fmt_float_exact_digits.tcyr > "$T/ffd.cyx" 2> "$T/
 else bad "R61 fmt_float_exact_digits cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/ffde")"; fi
 
 echo "R62 — derive_tagged_variants.tcyr (an \`enum E: union\`'s externally tagged JSON, \`#derive(Serialize)\`; 6.7.23):"
-tgt_pair R62 tests/tcyr/crossos/derive_tagged_variants.tcyr 93 93
+tgt_pair R62 tests/tcyr/crossos/derive_tagged_variants.tcyr 95 95
 echo "R63 — derive_debug.tcyr (Rust's \`{:?}\` and \`{:#?}\`, \`#derive(Debug)\`; 6.7.23):"
-tgt_pair R63 tests/tcyr/crossos/derive_debug.tcyr 43 43
+tgt_pair R63 tests/tcyr/crossos/derive_debug.tcyr 47 47
 
 # ── R64 - R67 — lib/unicode's decoder, case, properties, and lib/regex.cyr's empty iterations (6.7.23) ──
 echo "R64 — unicode_decode_strict.tcyr (the strict UTF-8 decoder; 6.7.23):"

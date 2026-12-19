@@ -323,7 +323,7 @@ WFLOOR=96
 WWANT=""
 # V (6.7.23): an inline enum's decode and writer, each allocation refused alone, on a leg.
 TV=tests/tcyr/crossos/derive_tagged_variants.tcyr
-VFLOOR=93
+VFLOOR=95
 v_leg() {
     vb="$D/v.$(echo "$1" | tr ':=' '__')"
     if ! build "$1" "$TV" "$vb"; then bad "V $1: $TV did not build: $(grep '^error' "$vb.err" | head -1)"; return 0; fi
