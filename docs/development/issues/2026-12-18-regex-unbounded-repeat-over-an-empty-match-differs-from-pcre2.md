@@ -15,7 +15,8 @@ with PCRE2 10.50 and Python 3.14.10. The 20,683 in which no repeated body can ma
 | `(a*)*` | `""` | matches 0-0, group 1 unset | matches 0-0, group 1 is 0-0 |
 | `(a??)*` | `"a"` | matches 0-1 | matches 0-0 |
 
-`*`, `+` and `{n,}` agree with each other, and a golden row of `tests/tcyr/crossos/regex_one_pass.tcyr` pins `(a*)*`.
+`*`, `+` and `{n,}` did not agree with each other either: `(a??)+` over `"a"` gave 0-0, `(a??)*` and `(a??){2,}` 0-1.
+Golden rows of `tests/tcyr/crossos/regex_one_pass.tcyr` pin `(a*)*`, `(\b|a)+` and `(a*)+b`.
 
 ## Acceptance
 
