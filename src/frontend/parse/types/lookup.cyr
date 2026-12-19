@@ -319,7 +319,6 @@ fn _vis_check_var(S, vi, noff): i64 {
     if (owner == 0) { return 0; }          # public, a local, or unrecorded
     var ti = _gref_ti(S, noff);
     var here = FM_FILEID(S, GTLINE(S, ti)) + 1;
-    if (here == 0) { return 0; }
     if (here == owner) { return 0; }       # same file — allowed
     # v6.6.4: a struct-field access (`_gs.a`) resolves its base TWICE — once on the
     # lookahead, once on the resolve — and reported the same violation at two columns.

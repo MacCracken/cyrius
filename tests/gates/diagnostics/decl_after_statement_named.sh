@@ -1017,6 +1017,22 @@ syscall(60, a + f() + zz);
 error:<source>:13:1: a \`struct\` declaration $IR a fn body
 error:<source>:14:12: $ZZ
 error:<source>:16:23: $ZZ"
+# DV4d - 6.7.22: an inline array field's helpers (`_cy_arr_*`, PP_DERIVE_FAM bits 8192 .. 131072). `_dl_dname_kind`
+# without `_dl_dname_arr` -> RED DV4d (the helpers parsed as the user's `public fn`s, one error each).
+row5 DV4d "6.7.22: every inline array helper stepped on a refused derive's line" "${DH}var a = 1;
+a = 2;
+#derive(Serialize)
+struct pa { x: i8[2]; }
+fn f(): i64 {
+#derive(Serialize)
+struct Q { y: f32[2]; b: bool[2]; n: pa[2]; }
+return 7 + zz;
+}
+syscall(60, a + f() + zz);
+" "error:<source>:10:1: a \`struct\` declaration must come before the first top-level statement (line 8)
+error:<source>:13:1: a \`struct\` declaration $IR a fn body
+error:<source>:14:12: $ZZ
+error:<source>:16:23: $ZZ"
 row5 DV5 "an enum derive: its codecs stepped, the user's fn after them is not" "${DH}fn f(): i64 {
 #derive(Serialize)
 enum E { A; B; } fn h(): i64 { return 1; }
