@@ -27,6 +27,7 @@
 # `_win_redirect_to_pinned` call FAILS 2 and 3 ("execve to pinned version failed").
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=cli_pe_pinned_redirect
 
@@ -43,14 +44,7 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=$
 # _wine_down removes it. CHANGELOG [6.6.17]
 WP="$W/wine"
 WHM="$W/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
 wp() { winepath -w "$1" 2>/dev/null; }
 

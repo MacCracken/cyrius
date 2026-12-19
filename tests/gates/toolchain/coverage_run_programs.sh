@@ -20,6 +20,19 @@
 #   7. the '.' fallback (no src/): a corpus program is a test, not measured surface.
 #   8. .tcyr files still count alongside programs.
 #   9. an unknown [coverage] key is warned by name.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): [coverage] programs not read; --programs not winning; a
+# glob matching on its prefix; an empty glob accepted; a program measured as surface; an unknown key not
+# warned; --per-entry listing every fn; a comment counted as a reference.
+# mutant: manifest_unread cbt/quality.cyr _cov_args_read "_cov_a_progs = _mf_strs(\"coverage\", \"programs\");" => "" -> "1: rc"
+# mutant: flag_unread cbt/quality.cyr _cov_args_read "if (vec_len(_cov_a_progs) == 0) {" => "if (vec_len(_cov_a_progs) >= 0) {" -> "4: --programs did not win"
+# mutant: star_is_any cbt/quality.cyr _cov_glob "    if (load8(pat + pi) == 0) { return 1; }\n    return 0;\n" => "    return 1;\n" -> "3: the glob matched the wrong set"
+# mutant: empty_glob_ok cbt/quality.cyr _cov_expand_programs "        if (vec_len(m) == 0) {\n" => "        if (vec_len(m) < 0) {\n" -> "5: an empty glob was not a named failure"
+# mutant: corpus_measured cbt/quality.cyr _cov_drop_corpus "{ keep = 0; }" => "{ keep = 1; }" -> "7: a corpus program was counted as surface"
+# mutant: key_unwarned cbt/quality.cyr _cov_args_read "_cfg_warn_section(\"coverage\");" => "" -> "9: no warning for [coverage] exclude"
+# mutant: per_entry_all cbt/quality.cyr _cov_print_per_entry "if (_cov_named(set, vec_get(all_name, fi), vec_get(all_bare, fi)) == 1) { vec_push(hit, fi); }" => "vec_push(hit, fi);" -> "6: no face_test.cyr entry line"
+# mutant: comment_counts cbt/quality.cyr cmd_coverage "_src_blank_noncode(corpus + corpus_len, pn);" => "" -> "2: a comment / string reference counted"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}

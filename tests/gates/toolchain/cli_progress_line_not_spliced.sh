@@ -118,8 +118,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: cli_progress_line_not_spliced: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL cli_progress_line_not_spliced: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL cli_progress_line_not_spliced: no compiler at $CC"; exit 1; }
 fail=0
 
 cat cbt/cyrius.cyr | "$CC" > "$D/cli" 2>"$D/cli.err" || true
@@ -128,6 +128,11 @@ if [ ! -s "$D/cli" ]; then
   echo "FAIL cli_progress_line_not_spliced"; exit 1
 fi
 chmod +x "$D/cli"
+# The CLI has no cycc beside it, so it takes the home's (find_tools, cbt/core.cyr): a throwaway home
+# holding the compiler under test, never the caller's.
+mkdir -p "$D/home/bin"
+cp "$CC" "$D/home/bin/cycc" && chmod +x "$D/home/bin/cycc"
+CYRIUS_HOME="$D/home"; export CYRIUS_HOME
 
 W="$D/w"; mkdir -p "$W" "$D/emptyhome"
 printf 'fn main(): i64 { return 0; }\n' > "$W/a.cyr"
@@ -310,11 +315,12 @@ fi
 # The run is fully isolated — a private mount namespace with a fresh tmpfs over /tmp and
 # a private PID namespace, so the candidate names are ours, the real /tmp is untouched
 # (another lane's `cyrius-*` dirs are neither read nor created), and nothing survives the
-# namespace. The CLI is handed in on fd 3 because $D lives under the /tmp we mask.
+# namespace. The CLI and the compiler are handed in on fds 3 and 4 because $D, and a $CYCC, may
+# live under the /tmp we mask.
 # ⚠ The source must be in a SUBDIRECTORY: `_materialize_source` only needs a temp file
 # when it has something to prepend, and `src/` earns the `#@incdir` marker (v6.5.7).
 if unshare -rm true >/dev/null 2>&1 && unshare -rpf --mount-proc true >/dev/null 2>&1; then
-  exec 3<"$D/cli"
+  exec 3<"$D/cli" 4<"$CC"
   unshare -rmpf --mount-proc sh -c '
     mount -t tmpfs none /tmp || exit 9
     # This axis squeezes the candidates under /tmp, so the CLI must use /tmp: an absolute
@@ -327,7 +333,7 @@ if unshare -rm true >/dev/null 2>&1 && unshare -rpf --mount-proc true >/dev/null
     NSW=$(mktemp -d) && [ -d "$NSW" ] || { echo "FAIL: axis10: mktemp -d inside the namespace"; exit 9; }
     mkdir -p "$NSW/src" "$NSW/build" || exit 9
     cat <&3 > "$NSW/cyrius" && chmod +x "$NSW/cyrius" || exit 9
-    cp "$1"/build/cycc "$NSW/build/cycc" && chmod +x "$NSW/build/cycc" || exit 9
+    cat <&4 > "$NSW/build/cycc" && chmod +x "$NSW/build/cycc" || exit 9
     printf "fn main(): i64 { return 0; }\n" > "$NSW/src/a.cyr"
     # Occupy every one of the 16 candidates for every plausible in-namespace PID, in ONE
     # mkdir so the fork count stays small and the CLI lands well inside the window.
@@ -341,8 +347,8 @@ if unshare -rm true >/dev/null 2>&1 && unshare -rpf --mount-proc true >/dev/null
     cd "$NSW" || exit 9
     ulimit -c 0
     CYRIUS_RESOLVED=1 ./cyrius build src/a.cyr out.bin 2>&1
-  ' _ "$R" >"$D/a10.out" 2>&1 || true
-  exec 3<&-
+  ' >"$D/a10.out" 2>&1 || true
+  exec 3<&- 4<&-
   if ! grep -q 'cannot create a private temp directory' "$D/a10.out"; then
     echo "FAIL axis10: the fail-closed temp-directory path was never reached — the axis is"
     echo "            vacuous, not passing. Either the PID window (2-250) missed the CLI or"

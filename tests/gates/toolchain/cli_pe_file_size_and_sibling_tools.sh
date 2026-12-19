@@ -42,6 +42,7 @@
 # Windows arm FAILS 3 only. `_wrapper_w2u8` back to a fixed 4096-byte buffer FAILS 0b (rc 2).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 fail=0
 
@@ -117,14 +118,7 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: cli_pe_file_size_and_sibling_tool
 # _wine_down removes it. CHANGELOG [6.6.17]
 WP="$W/wine"
 WHM="$W/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
 wp() { winepath -w "$1" 2>/dev/null; }
 
