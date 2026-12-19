@@ -6,7 +6,7 @@
 # ⛔ 6.7.23 — A `#derive(..)` LINE IS READ BY ONE READER, DERIVE_LINE (lex/derive_line.cyr), which the tools share; three
 # byte-by-byte copies of `#derive(Serialize)`, `(Deserialize)` and `(accessors)` stood here and in accessor.cyr, and any
 # other line was a comment. D15 (the user's decision, 2026-12-19): the build stops and names the word. CHANGELOG [6.7.23]
-var _pp_dl[64];   # DERIVE_LINE's record of the line read last (64 bytes; 512 under cycc)
+var _pp_dl[80];   # DERIVE_LINE's record of the line read last (80 bytes; 640 under cycc)
 
 # What the construct being expanded asks for: the options of its `#derive` lines, merged (DERIVE_LINE's bits; set by
 # PP_PARSE_STRUCT_DEF), and where its first line is, for a refusal found once the type is known.
@@ -15,6 +15,8 @@ var _pp_dline_base = 0;
 var _pp_dline_at = 0;
 var _pp_dnames_at = 0;   # `names = ".."`: where its text is (from `_pp_dline_base`), its length
 var _pp_dnames_n = 0;
+var _pp_dvalid = 0;      # `validate = T_check`: the fn's name, a copy; the bit of the word its line has
+var _pp_dvalid_w = 0;
 
 # 1 when it asks for the JSON writer alone (D28, `#derive(Serialize, writer)`).
 fn _pp_dwriter(): i64 {
@@ -41,7 +43,7 @@ fn _pp_dline_bad(S, base): i64 {
     var n = load64(&_pp_dl + 32);
     _pp_err_head(S, base, at);
     PRSTR("#derive");
-    if (why == 2 || why == 3 || why == 5 || why == 6) { _pp_dword(load64(&_pp_dl)); }
+    if (why == 2 || why == 3 || why >= 5) { _pp_dword(load64(&_pp_dl)); }
     if (why == 1) {
         if (n == 0) { PRSTR(": no word in the parentheses"); } else { _pp_dline_say(": unknown word '", base + at, n); }
         PRSTR(" -- the derives are Serialize, Deserialize and accessors\n");
@@ -50,6 +52,7 @@ fn _pp_dline_bad(S, base): i64 {
     if (why == 3) { _pp_dline_say(": expected ',' or ')' before '", base + at, n); PRSTR("\n"); }
     if (why == 5) { _pp_dline_say(": option '", base + at, n); PRSTR(" is given twice\n"); }
     if (why == 6) { PRSTR(": names takes the variants' names in quotes: names = \"Solid, Liquid\"\n"); }
+    if (why == 7) { PRSTR(": validate takes the name of the fn that checks a decoded struct: validate = T_check\n"); }
     if (why == 4) { _pp_dline_say(": no ')' closes it on its line: '", base + at, n); PRSTR("\n"); }
     _die(1);
     return 0;
@@ -80,7 +83,9 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array and names)\n"); } else { PRSTR(" (it takes none)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names and validate)\n"); }
+    elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate)\n"); }
+    else { PRSTR(" (it takes none)\n"); }
     return 0;
 }
 
@@ -404,10 +409,20 @@ fn _pp_dwriter_both(S): i64 {
     return 0;
 }
 
-# An option on a declaration of the other kind: `#derive(Serialize, <what><the name><is>`.
-fn _pp_dopt_kind(S, what, is): i64 {
+# `writer` beside `validate = ..` (D25): there is no reader for the check to run in. Refused by name (agent default).
+fn _pp_dvalid_none(S): i64 {
     _pp_err_head(S, _pp_dline_base, _pp_dline_at);
-    PRSTR("#derive(Serialize, ");
+    PRSTR("#derive: writer and validate contradict each other on ");
+    _pp_dsname(S);
+    PRSTR(" -- the first asks for no reader, the second checks what one decoded\n");
+    _die(1);
+    return 0;
+}
+
+# An option on a declaration of the other kind: `#derive(<word>, <what><the name><is>`, the word of bit `k`.
+fn _pp_dopt_kind(S, k, what, is): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    if (k == 2) { PRSTR("#derive(Deserialize, "); } else { PRSTR("#derive(Serialize, "); }
     PRSTR(what);
     _pp_dsname(S);
     PRSTR(is);
@@ -443,20 +458,31 @@ fn PP_DERIVE_FLAG(S, base, q, bl): i64 {
     if (k > 0) { _pp_dopts_add(S, base, q); }
     return 0;
 }
-# Merge the options of the `#derive` line at `at`, just read into `_pp_dl`, into the construct's. `names` on a second line
-# is refused: the two lists contradict each other or say one thing twice (D15's rule for an option given twice).
+# Merge the options of the `#derive` line at `at`, just read into `_pp_dl`, into the construct's. `names` or `validate` on
+# a second line is refused: the two contradict each other or say one thing twice (D15's rule for an option given twice).
 fn _pp_dopts_add(S, base, at): i64 {
     var o = load64(&_pp_dl + 8);
     if ((o & 4) != 0) {
-        if ((_pp_dopt & 4) != 0) {
-            _pp_err_head(S, base, at);
-            PRSTR("#derive(Serialize): option 'names' is given twice, on this line and on one above it\n");
-            _die(1);
-        }
+        if ((_pp_dopt & 4) != 0) { _pp_dopt_twice(S, base, at, "names"); }
         _pp_dnames_at = load64(&_pp_dl + 48);
         _pp_dnames_n = load64(&_pp_dl + 56);
     }
+    if ((o & 8) != 0) {
+        if ((_pp_dopt & 8) != 0) { _pp_dopt_twice(S, base, at, "validate"); }
+        _pp_dvalid = _pp_dcopy(base + load64(&_pp_dl + 64), load64(&_pp_dl + 72));
+        _pp_dvalid_w = load64(&_pp_dl);
+    }
     _pp_dopt = _pp_dopt | o;
+    return 0;
+}
+fn _pp_dopt_twice(S, base, at, o): i64 {
+    _pp_err_head(S, base, at);
+    PRSTR("#derive");
+    _pp_dword(load64(&_pp_dl));
+    PRSTR(": option '");
+    PRSTR(o);
+    PRSTR("' is given twice, on this line and on one above it\n");
+    _die(1);
     return 0;
 }
 
@@ -714,6 +740,14 @@ fn PP_DTAKE(): i64 {
     var i = 0;
     while (i < _pp_dlen) { store8(d + i, load8(_pp_dtx + i)); i = i + 1; }
     return d;
+}
+
+# The `n` bytes at `p` as a copy of their own, through the capture.
+fn _pp_dcopy(p, n): i64 {
+    _pp_dlen = 0;
+    var i = 0;
+    while (i < n) { PP_DPUT(load8(p + i)); i = i + 1; }
+    return PP_DTAKE();
 }
 
 # Append the identifier at `p` to the capture (see PP_DPUT). Returns the position after it.
@@ -1265,8 +1299,12 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     _pp_dsn = PP_DTAKE();
     PP_DERIVE_HEADER(S, src_base, ip, bl, is_enum);
     if (_pp_dwriter() == 1) { if ((kinds & 2) != 0) { _pp_dwriter_both(S); } }
-    if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, "array) applies to a struct; ", " is an enum\n"); } }
-    if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, "names) applies to an enum; ", " is a struct\n"); } }
+    if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, 1, "array) applies to a struct; ", " is an enum\n"); } }
+    if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, 1, "names) applies to an enum; ", " is a struct\n"); } }
+    if ((_pp_dopt & 8) != 0) {   # 6.7.23 (D25)
+        if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w, "validate) applies to a struct; ", " is an enum\n"); }
+        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }
+    }
     var struct_start = decl_at;
     while (struct_start > 0) { if (load8(src_base + struct_start - 1) == 10) { break; } struct_start = struct_start - 1; }
     # 6.6.7 — the copy runs PP_LEXST alongside, so a `{` / `}` inside a `#` comment or a char
@@ -1445,10 +1483,7 @@ fn _pp_dfwd_add(p, n, opt): i64 {
         _pp_dfwd_cap = nc;
     }
     var d = _pp_dfwd + _pp_dfwd_n * 16;
-    _pp_dlen = 0;
-    var i = 0;
-    while (i < n) { PP_DPUT(load8(p + i)); i = i + 1; }
-    store64(d, PP_DTAKE());
+    store64(d, _pp_dcopy(p, n));
     store64(d + 8, opt);
     _pp_dfwd_n = _pp_dfwd_n + 1;
     return 0;

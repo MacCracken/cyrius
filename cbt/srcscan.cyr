@@ -273,12 +273,13 @@ var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
 # DERIVE_LINE's option bits, from bit 8 (6.7.23)
 var SRC_DERIVE_WRITER = 256;    # `#derive(Serialize, writer)`: the writers alone (D28)
 var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D23)
+var SRC_DERIVE_VALIDATE = 2048; # `#derive(.., validate = T_check)`: also `T_try_from_json_str` (D25)
 
 # Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, read by the preprocessor's own
 # reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.
 # CHANGELOG [6.7.23]
 fn _src_derive_note(t: *SrcText, p): i64 {
-    var d[64];
+    var d[80];
     if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }
     if (t.dv == 0) { t.dv = vec_new(); }
     vec_push(t.dv, p * 0x1000000 + load64(&d) + load64(&d + 8) * 256);

@@ -13,6 +13,7 @@
 #   H  a struct that derives a reader and holds a writer-only type is refused by name: a field, a Vec, an S[N], an enum,
 #      a Vec of it, an enum derived below; the writer alone for both builds
 #   C  contradictions and repeats: with `#derive(Deserialize)` in either order, on that line itself, `writer` twice
+#   T  `validate = T_check` (D25) adds `T_try_from_json_str`, public with its type, and nothing else does
 #   D  a refused derived declaration (in a fn body) steps the writers' helpers: one error, as a plain derive's
 # tests/tcyr/crossos/derive_options.tcyr compares the written bytes with a full derive's, on every host.
 #
@@ -31,6 +32,8 @@
 # mutant: encoders_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "return _dl_dname_enc(p, fam);" => "return 0;" -> "D1"
 # mutant: row_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "(fam & 33554432) != 0" => "(fam & 33554432) == 1" -> "D4"
 # mutant: pairs_stepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) {" => "if (_dl_dv_r > 0) {" -> "D5"
+# mutant: try_unstepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_CHECKED(_dl_dv_r) == 1) {" => "if (PP_DERIVE_CHECKED(_dl_dv_r) == 2) {" -> "D6"
+# mutant: try_everywhere src/frontend/lex/pp/serialize.cyr PP_DVALID_TRY "    if ((_pp_dopt & 8) == 0) { return op; }" => "    if (_pp_dvalid == 0) { return op; }" -> "T1"
 # mutant: u64_unstepped src/frontend/parse/fn/def.cyr _dl_dname_enc "(fam & 8388608) != 0" => "(fam & 8388608) == 1" -> "D3"
 # mutant: u64_array_unstepped src/frontend/parse/fn/def.cyr _dl_dname_enc "(fam & 536870912) != 0" => "(fam & 536870912) == 1" -> "D3"
 # mutant: reader_stepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2" => "if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {   # 2" -> "D2"
@@ -106,10 +109,19 @@ lists W5 "anti-vacuous: a plain derive has its readers" \
     "_cy_enum_name_eq _dwE_from_json_val dwE_from_json_str dwE_to_json dwE_to_json_a" \
     '#derive(Serialize)\nenum dwE { dA; dB; }\n'
 
+echo "T — the reader that answers the check's code"
+SCAN=$(for h in json_key json_skipval jvcolon jvspan jvstr jvval; do printf '_cy_%s ' $h; done)
+JK=$(for h in jdec_int jkadd jkcmp jkcp jkdone jkhex jkinit jksort jkstrict jku8; do printf '_cy_%s ' $h; done)
+lists T1 "a checked type's, and not its neighbour's" \
+    "${JK}${SCAN}_dwT_from_json_ks _dwU_from_json_ks dwT_from_json dwT_from_json_str dwT_to_json dwT_to_json_a dwT_try_from_json_str dwU_from_json dwU_from_json_str dwU_to_json dwU_to_json_a" \
+    'fn chk(p): i64 { return 0; }\n#derive(Deserialize, validate = chk)\nstruct dwT { a; }\n#derive(Deserialize)\nstruct dwU { a; }\n'
 echo "L — a library's own readers"
 mkdir -p "$T/src"
 printf 'private\n#derive(Serialize, writer)\npublic struct dwL { a: i64; s: Str; }\npublic fn dwL_from_json_str(t): i64 { if (t == 0) { return 0; } return 77; }\n' > "$T/src/l.cyr"
 USE='fn m(): i64 { alloc_init(); var p: dwL; p.a = 4; p.s = str_from("x"); var sb = str_builder_new(); dwL_to_json(&p, sb); str_println(str_builder_build(sb)); return dwL_from_json_str("{}"); }\nsyscall(60, m());\n'
+printf 'private\n#derive(Serialize, validate = chk)\npublic struct dwC { a; }\nfn chk(p: *dwC): i64 { return p.a; }\n' > "$T/src/c.cyr"
+runs T2 "a private file's public struct: the reader is public, its check is the file's own" "" 41 \
+    'include "src/c.cyr"\nfn m(): i64 { alloc_init(); var g, v = dwC_try_from_json_str("{\\"a\\":41}"); if (is_ok(g) == 1) { return 0; } return v; }\nsyscall(60, m());\n'
 runs L1 "a private file's public struct: its writer is public, its reader the library's, no warning" '{"a":4,"s":"x"}' 77 "include \"src/l.cyr\"\n$USE"
 refused L2 "a reader the library does not define is undefined" "warning: undefined function 'dwL_from_json'" \
     'include "src/l.cyr"\nfn m(): i64 { return dwL_from_json(0); }\nvar x = m();\n'
@@ -145,9 +157,9 @@ echo "C — contradictions and repeats"
 BOTH="$(at 1)(Serialize, writer) and #derive(Deserialize) contradict each other on dwT -- the first asks for no reader, the second for one"
 refused C1 "with #derive(Deserialize) below it" "$BOTH" '#derive(Serialize, writer)\n#derive(Deserialize)\nstruct dwT { a; }\n'
 refused C1 "... and above it, on an enum" "$BOTH" '#derive(Deserialize)\n#derive(Serialize, writer)\nenum dwT { dA; }\n'
-refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes none)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
+refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes validate)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
 refused C3 "written twice" "error:<source>:$((NH + 1)):28: #derive(Serialize): option 'writer' is given twice" '#derive(Serialize, writer, writer)\nstruct dwT { a; }\n'
-refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer, array and names)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
+refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer, array, names and validate)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
 
 echo "D — a refused derived declaration"
 NB="a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body"
@@ -157,6 +169,8 @@ refused D3 "... a full derive's with every u64 kind" "error:<source>:$((NH + 3))
     "fn f(): i64 {\n#derive(Serialize)\nstruct dwT { a: u64; v: Vec<u64>; r: u64[2]; }\nreturn 7;\n}\n"
 refused D4 "... an array-form one's" "error:<source>:$((NH + 3)):1: $NB" \
     "fn f(): i64 {\n#derive(Serialize, array)\nstruct dwT { $F }\nreturn 7;\n}\n"
+refused D6 "... one with a check" "error:<source>:$((NH + 3)):1: $NB" \
+    "fn f(): i64 {\n#derive(Serialize, validate = chk)\nstruct dwT { a; }\nreturn 7;\n}\nfn chk(p): i64 { return 0; }\n"
 src d5 "fn f(): i64 {\n#derive(Serialize, array)\nstruct dwT { a; } fn dwT_from_json(t) { return 1; }\nreturn 7;\n}\n$END"; build d5
 if [ "$rc" -ne 0 ] && grep -q "fn 'dwT_from_json' is defined inside fn 'f'" "$T/d5.err"; then ok "D5: an array-form struct derives no pairs form: one on its line is the user's"
 else bad "D5: the user's pairs form on the line was stepped: $(grep '^error' "$T/d5.err" | paste -sd'|' -)"; fi
@@ -164,6 +178,6 @@ src d2 "fn f(): i64 {\n#derive(Serialize, writer)\nstruct dwT { a; } fn dwT_from
 if [ "$rc" -ne 0 ] && grep -q "fn 'dwT_from_json_str' is defined inside fn 'f'" "$T/d2.err"; then ok "D2: a reader on its line is the user's, and is reported as any fn there"
 else bad "D2: the user's reader on the line was stepped: $(grep '^error' "$T/d2.err" | paste -sd'|' -)"; fi
 
-if [ "$rows" -lt 30 ]; then echo "FAIL: derive_writer_only — only $rows rows ran (floor 30)"; exit 1; fi
+if [ "$rows" -lt 33 ]; then echo "FAIL: derive_writer_only — only $rows rows ran (floor 33)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_writer_only — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_writer_only — $rows rows: #derive(Serialize, writer) emits the two writers alone, builds beside full derives in either order, and is refused by name where a reader is needed"

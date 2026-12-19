@@ -10,6 +10,8 @@
 #      u8 / u16 / u32
 #   N  `names = ".."` (the user's D24, 2026-12-19): an enum's codecs write and read the names given, one a variant in
 #      order, and no longer the constants'
+#   C  `validate = T_check` (the user's D25, 2026-12-19): the check runs on the decoded struct; a nonzero answer is both
+#      readers' 0 and `T_try_from_json_str`'s `Err(answer)`, wherever the type stands; `Err(-1)` for any other refusal
 # In crossos/: the derived writers load, store and print floats on every target.
 # The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
 include "lib/syscalls.cyr"
@@ -77,6 +79,30 @@ enum Nm { A; B; C; D; E; }
 enum Nw { NW_RED; NW_BLUE; }
 #derive(Serialize)
 struct State { phase: UsPhase; all: Vec<UsPhase>; n: Nm; w: Vec<Nm>; k; }
+
+# the filed shape: pramana's Normal, refused when sigma is not positive
+#derive(Deserialize, validate = Normal_check)
+struct Normal { mu: f64; sigma: f64; }
+#derive(Serialize)
+struct Mix { w; n: Normal; k; }
+#derive(Serialize, array, validate = Span_check)
+struct Span { lo; hi; }
+#derive(Serialize, validate = Box_check)
+struct Box { v: Vec<Normal>; a: Normal[2]; r: Span; k; }
+#derive(accessors)
+#derive(Serialize)
+#derive(Deserialize, validate = Seen_check)
+struct Seen { at; }
+var checks = 0;
+fn Normal_check(p: *Normal): i64 {
+    checks = checks + 1;
+    if (p.sigma > 0.0) { return 0; }
+    return 7;
+}
+fn Box_check(p: *Box): i64 { if (p.k == 5) { return 0 - 9; } return 0; }
+fn Span_check(p: *Span): i64 { if (p.lo > p.hi) { return p.lo - p.hi; } return 0; }
+# a check may read and change the struct: the reader answers what it left
+fn Seen_check(p: *Seen): i64 { p.at = p.at + 1; return p.at == 1; }
 
 var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
     "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
@@ -162,6 +188,52 @@ fn names_rows(): i64 {
     assert_eq(vec_len(load64(p + 8)) * 10 + vec_len(load64(q + 8)), 11, "N: a Vec skips it");
     return 0;
 }
+# The scanner's answer: 1 a struct, 0 refused; tens the pairs form's.
+fn mix_both(t): i64 {
+    return (Mix_from_json_str(t) != 0) + (Mix_from_json(bayan_json_parse(str_from(t))) != 0) * 10;
+}
+# A `try` reader's answer: 1000 for an Ok, else the code.
+fn code(g, v): i64 { if (is_ok(g) == 1) { return 1000; } return v; }
+fn normal_code(t): i64 { var g, v = Normal_try_from_json_str(t); return code(g, v); }
+fn box_code(t): i64 { var g, v = Box_try_from_json_str(t); return code(g, v); }
+fn span_code(t): i64 { var g, v = Span_try_from_json_str(t); return code(g, v); }
+fn normal_sigma(t) { var p = Normal_try_from_json_str(t)?; return Ok(load64(p + 8)); }
+fn validate_rows(): i64 {
+    test_group("validate");
+    var good = "{\"mu\":1.5,\"sigma\":2.0}";
+    var bad = "{\"mu\":1.5,\"sigma\":-2.0}";
+    assert_eq((Normal_from_json_str(good) != 0) + (Normal_from_json(bayan_json_parse(str_from(good))) != 0), 2, "C: a document the check takes is read by both readers");
+    assert_eq(Normal_from_json_str(bad), 0, "C: one it refuses: the scanner's 0");
+    assert_eq(Normal_from_json(bayan_json_parse(str_from(bad))), 0, "C: ... the pairs form's");
+    assert_eq(normal_code(good), 1000, "C: the try reader's Ok");
+    assert_eq(normal_code(bad), 7, "C: its Err holds the check's answer");
+    var g, v = normal_sigma(good);
+    assert_eq(v, 0x4000000000000000, "C: the Ok is the struct's pointer, and `?` takes it");
+    checks = 0;
+    assert_eq(normal_code("{\"mu\":1.5,\"mu\":1.5}"), 0 - 1, "C: a duplicate key is no answer of the check's: Err(-1)");
+    assert_eq(normal_code("{\"mu\":1.5,\"sigma\":2.0"), 0 - 1, "C: ... a truncated document");
+    assert_eq(normal_code("[1]") + normal_code(0), 0 - 2, "C: ... no object, no text");
+    assert_eq(checks, 0, "C: the check never saw them");
+
+    assert_eq(mix_both("{\"w\":1,\"n\":{\"mu\":0,\"sigma\":1},\"k\":3}"), 11, "C: a struct holding one");
+    assert_eq(mix_both("{\"w\":1,\"n\":{\"mu\":0,\"sigma\":0},\"k\":3}"), 0, "C: ... is refused with it, by both readers");
+    assert_eq(mix_both("{\"w\":1,\"k\":3}"), 11, "C: a field the document lacks is not decoded, and not checked");
+    assert_eq(mix_both("{\"w\":1,\"n\":null}"), 11, "C: ... nor one of another shape");
+    assert_eq(box_code("{\"v\":[{\"sigma\":1}],\"a\":[{\"sigma\":1},{\"sigma\":2}],\"r\":[1,2],\"k\":4}"), 1000, "C: a Vec, an array and an array-form struct of checked types");
+    assert_eq(box_code("{\"v\":[{\"sigma\":1},{\"sigma\":0}],\"k\":5}"), 7, "C: a Vec's element refuses with its own code, before the holder's check");
+    assert_eq(box_code("{\"a\":[{\"sigma\":1},{\"sigma\":0}]}"), 7, "C: an array's");
+    assert_eq(box_code("{\"r\":[9,4]}"), 5, "C: an array-form struct's");
+    assert_eq(box_code("{\"v\":[{\"sigma\":0}],\"r\":[9,4]}"), 7, "C: of two, the first");
+    assert_eq(box_code("{\"k\":4,\"k\":4,\"r\":[9,4]}"), 0 - 1, "C: ... a duplicate key before it too");
+    assert_eq(box_code("{\"k\":5}"), 0 - 9, "C: the holder's own, a negative code");
+    assert_eq(span_code("[3,9]") * 10 + span_code("[9,3]"), 10006, "C: the array form's reader");
+    assert_eq(span_code("[3,9,1]"), 0 - 1, "C: ... an array of another length");
+    var p = Seen_from_json_str("{\"at\":41}");
+    var q = Seen_from_json(bayan_json_parse(str_from("{\"at\":6}")));
+    assert_eq(Seen_at(p) * 10 + Seen_at(q), 427, "C: the check's change to the struct is what the reader answers");
+    assert_eq(Seen_from_json_str("{\"at\":0}"), 0, "C: a true condition refuses");
+    return 0;
+}
 fn u64_rows(): i64 {
     test_group("u64");
     assert_eq(u64_is(0, "0"), 1, "U: 0");
@@ -231,5 +303,6 @@ alloc_init();
 rows();
 u64_rows();
 names_rows();
+validate_rows();
 var r = assert_summary();
 syscall(SYS_EXIT, r);

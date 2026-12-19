@@ -246,6 +246,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # 6.7.21's a21: an object holding a key twice is refused, as bayan_json_parse refuses it (PP_DJK_HELPERS).
     op = op + PP_EMIT_STR(out, op, "if (_cy_jkdone(_kset, _k0) == 0) { return 0; }\n");
     op = PP_DVEC_END(S, out, op, field_count, 1);
+    op = PP_DVALID(out, op, 1);
     op = op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
     return op;
 }
@@ -287,8 +288,37 @@ fn PP_DPAIRS_BODY(S, out, op, field_count, cumul_off, vis): i64 {
         fi = fi + 1;
     }
     op = PP_DVEC_END(S, out, op, field_count, 0);
+    op = PP_DVALID(out, op, 0);
     op = op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
     return op;
+}
+# ⛔ 6.7.23 — A READER RUNS THE TYPE'S OWN CHECK (D25, the user's decision, 2026-12-19): `#derive(Deserialize, validate =
+# T_check)`, or Serialize's, calls `fn T_check(p: *T): i64` on the struct it decoded, and a nonzero answer refuses the
+# document: both readers return 0, and the type's third one, `T_try_from_json_str(text)`, `Err(that answer)` beside
+# `Ok(pointer)` (serde's `try_from`; a Result, as a derived enum's reader answers). The check runs last in the two bodies
+# every other reader of the type goes through, so a nested field, a `Vec<T>` element and a `T[N]` are checked and refuse
+# the document they stand in; a field the document lacks, or holds in another shape, is not decoded and not checked.
+# The answer travels in the decode's key set, marked refused (+24, 2 where a duplicate key is 1) with the answer at +16,
+# the capacity a refused set is never asked for again (`_cy_jkadd`): the first refusal is kept. `Err(-1)` for a document
+# refused for any other reason (an enum's answer). `ks` 1: the scanner's body, 0 the pairs form's. CHANGELOG [6.7.23]
+fn PP_DVALID(out, op, ks): i64 {
+    if ((_pp_dopt & 8) == 0) { return op; }
+    op = op + PP_EMIT_STR(out, op, "var _ck = ");
+    op = op + PP_EMIT_STR(out, op, _pp_dvalid);
+    if (ks == 0) { return op + PP_EMIT_STR(out, op, "(ptr);\nif (_ck != 0) { return 0; }\n"); }
+    op = op + PP_EMIT_STR(out, op, "(ptr);\nif (_ck != 0) {\nif (load64(_kset + 24) == 0) { ");
+    return op + PP_EMIT_STR(out, op, "store64(_kset + 16, _ck); store64(_kset + 24, 2); }\nreturn 0;\n}\n");
+}
+fn PP_DVALID_TRY(out, op, vis): i64 {
+    if ((_pp_dopt & 8) == 0) { return op; }
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "_try_from_json_str(json) {\nvar _kb[1056];\n_cy_jkinit(&_kb);\nvar _q = _");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb, 1);\nif (_q != 0) { return Ok(_q); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(&_kb + 24) == 2) { return Err(load64(&_kb + 16)); }\n");
+    return op + PP_EMIT_STR(out, op, "return Err(0 - 1);\n}\n");
 }
 # `Name_from_json_str(json)`, and the scanner `_Name_from_json_ks` up to its zeroed struct.
 fn PP_DSCAN_OPEN(S, out, op, cumul_off, vis): i64 {
@@ -304,6 +334,7 @@ fn PP_DSCAN_OPEN(S, out, op, cumul_off, vis): i64 {
     op = op + PP_EMIT_STR(out, op, "_from_json_str(json) {\nvar _kb[1056];\n_cy_jkinit(&_kb);\nreturn _");
     op = op + PP_EMIT_STR(out, op, _pp_dsn);
     op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb, 1);\n}\n");
+    op = PP_DVALID_TRY(out, op, vis);
     op = op + PP_EMIT_STR(out, op, vis);
     op = op + PP_EMIT_STR(out, op, "fn _");
     op = op + PP_EMIT_STR(out, op, _pp_dsn);
@@ -370,6 +401,7 @@ fn PP_DROW_BODY(S, out, op, field_count): i64 {
     }
     op = op + PP_EMIT_STR(out, op, "if (_vs < 0) { return 0; }\nif (_cy_arr_end(json, _vs) == 0) { return 0; }\n");
     op = PP_DVEC_END(S, out, op, field_count, 0);
+    op = PP_DVALID(out, op, 1);
     return op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
 }
 # Its walk, once a compilation (PP_DERIVE_FAM bit 33554432), over an inline array's (PP_DARR_WALK): `_cy_row_open(bp)`
@@ -400,6 +432,10 @@ fn PP_DERIVE_OPEN(tn): i64 {
 # 1 when registration `r` (1-based) is no array-form struct: its codecs have a pairs form (an enum's have none either).
 fn PP_DERIVE_PAIRS(r): i64 {
     return (load64(_pp_derive_opt + (r - 1) * 8) & 2) == 0;
+}
+# 1 when its readers run a check, so it has a `T_try_from_json_str` (D25).
+fn PP_DERIVE_CHECKED(r): i64 {
+    return (load64(_pp_derive_opt + (r - 1) * 8) >> 3) & 1;
 }
 
 # ⛔ 6.7.19 — ONE CALL PER FIELD, NOT A BRANCH LADDER. Each codec the derive writes for a struct (`T_to_json`, the pairs
@@ -1153,8 +1189,8 @@ fn PP_DVECS_HELPERS(out, op): i64 {
 # every scanner's frame, so a `Vec<Self>` document paid it once a nesting level, and the first cut faulted far
 # shallower than 6.7.20 had (the 6.7.21 derive review; the depths measured are in CHANGELOG [6.7.21]); a decode is now
 # at most 128 levels deep (6.7.21's a32, PP_DJV_CAP).
-# Header: +0 the count, +8 the heap table (0: the entries in place, from +32), +16 its capacity, +24 refused (a
-# duplicate, a refused table). The set is bayan's (lib/bayan.cyr `_jk_add`, `_json_flat_key_dec`) re-derived without
+# Header: +0 the count, +8 the heap table (0: the entries in place, from +32), +16 its capacity, +24 refused (1 a
+# duplicate, a refused table; 2 the type's own check, its answer at +16: PP_DVALID). The set is bayan's (lib/bayan.cyr `_jk_add`, `_json_flat_key_dec`) re-derived without
 # its allocations: the chain's first 32 keys are held in place (a document whose open objects hold 32 keys or fewer
 # allocates nothing more, as bayan's object does), then a heap table, and a key's decoded form is never built:
 # `_cy_jkcp` walks a key's characters as bayan decodes them — a key with a backslash whose escapes bayan's string

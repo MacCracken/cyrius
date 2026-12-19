@@ -1262,8 +1262,8 @@ fn _dl_dname_pair(p, a, b): i64 {
 # ⛔ 6.7.16 — 1 = fn name `noff` is EXACTLY one the derive of type `tnoff` (`_dl_derived`'s declaration) wrote: a shared
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
-# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str` and a struct's
-# `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
+# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
+# `<T>_try_from_json_str`, and a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
 # field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
@@ -1298,6 +1298,7 @@ fn _dl_dname(S, noff, tnoff): i64 {
     }
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2, the writer alone (6.7.23): a reader on the line is the user's
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
+        if (PP_DERIVE_CHECKED(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "try_from_json_str") == 1) { return 1; } }   # 6.7.23 (D25)
         if (_dl_dv_en == 0) { if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } } }
     }
     if ((fam & 1) == 0) { return 0; }

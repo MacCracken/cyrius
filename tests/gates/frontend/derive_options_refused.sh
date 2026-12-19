@@ -11,6 +11,7 @@
 #      inside a derived declaration's body — refused at its own file, line and column, naming the word
 #   N  `names = ".."` (D24): a wrong count, a name given twice, an empty one, one JSON would escape, no quoted list, on a
 #      struct, on two lines
+#   V  `validate = T_check` (D25): no name, text that is no fn's name, given twice, on an enum, beside `writer`
 #   O  an option no derive has, after each word; two derives in one line; a `,` with nothing behind it
 #   P  a line that is not `#derive(<word>[, <option>]*)`: no word, two words with no `,`, no `)`
 #   I  a KNOWN derive inside a derived declaration: in the entry file and in an included one (6.7.22 dropped the
@@ -27,6 +28,10 @@
 # mutant: names_repeat src/frontend/lex/pp/derive.cyr PP_DNAME_SET "i * 8), nm) == 1) {" => "i * 8), nm) == 2) {" -> "N2"
 # mutant: names_on_struct src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 0) { if ((_pp_dopt & 4) != 0) {" => "if (is_enum == 2) { if ((_pp_dopt & 4) != 0) {" -> "N6"
 # mutant: names_last_wins src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 4) != 0) {" => "if (_pp_dopt < 0) {" -> "N7"
+# mutant: validate_unnamed src/frontend/lex/derive_line.cyr _drv_fname "    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 7); }" => "" -> "V2"
+# mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
+# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
+# mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -101,7 +106,7 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
-    takes=none; [ "$w" = Serialize ] && takes="writer, array and names"
+    case $w in Serialize) takes="writer, array, names and validate" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -130,6 +135,19 @@ refused N7 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'names
     "#derive(Serialize, names = \"a, b, c\")\n#derive(Serialize, names = \"a, b, c\")\n$E3"
 refused N8 "in an included file, at its line" "error:inc/n.cyr:2:29: #derive(Serialize, names): 1 name for 2 variants of F -- one each, in order" \
     "include \"inc/n.cyr\"\nsyscall(60, 7);\n"
+VQ="validate takes the name of the fn that checks a decoded struct: validate = T_check"
+refused V1 "validate with no name" "error:<source>:1:30: #derive(Deserialize): $VQ" "#derive(Deserialize, validate)\n$S"
+refused V1 "... with nothing behind the =" "error:<source>:1:30: #derive(Serialize): $VQ" "#derive(Serialize, validate =)\n$S"
+refused V2 "a string" "error:<source>:1:33: #derive(Deserialize): $VQ" "#derive(Deserialize, validate = \"P_check\")\n$S"
+refused V2 "a number" "error:<source>:1:33: #derive(Deserialize): $VQ" "#derive(Deserialize, validate = 3)\n$S"
+refused V2 "a module's path (a call writes net_check)" "error:<source>:1:33: #derive(Deserialize): $VQ" "#derive(Deserialize, validate = net.check)\n$S"
+refused V3 "a call" "error:<source>:1:40: #derive(Deserialize): expected ',' or ')' before '('" "#derive(Deserialize, validate = P_check(p))\n$S"
+refused V4 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'validate' is given twice, on this line and on one above it" \
+    "#derive(Deserialize, validate = f)\n#derive(Serialize, validate = f)\n$S"
+refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) applies to a struct; E is an enum" "#derive(Deserialize, validate = f)\n$E3"
+refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct; E is an enum" "#derive(Serialize, validate = f)\n$E3"
+refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate contradict each other on P -- the first asks for no reader, the second checks what one decoded" \
+    "#derive(Serialize, validate = f)\n#derive(Serialize, writer)\n$S"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
     "#derive(Serialize, accessors)\n$S"
@@ -243,6 +261,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 41 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 41)"; exit 1; fi
+if [ "$rows" -lt 69 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 69)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"

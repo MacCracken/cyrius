@@ -450,10 +450,12 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # CHANGELOG [6.6.10]
 # 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
 # `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). D23: `array` has no
-# pairs form, and on an enum the build is refused (_pp_dopt_kind). CHANGELOG [6.7.23]
+# pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on an enum, or
+# with `writer`, the build is refused. CHANGELOG [6.7.23]
 fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     var wo = opts & 1;
     if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
+    if (wo == 1 && (opts & 8) != 0) { return 0 - 1; }
     var is_public = 0;
     if (_asf_kw(b, p, n, "public", 6) == 1) { is_public = 1; p = _asf_triv(b, p + 7, n); }
     elif (_asf_kw(b, p, n, "pub", 3) == 1) { is_public = 1; p = _asf_triv(b, p + 4, n); }
@@ -479,7 +481,7 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     if (first == 4 || (stacked & 4) != 0) { acc = 1; }
     # PP_DERIVE_ACC_ENUM: accessors on an enum refuse the build, whatever the visibility.
     if (is_enum == 1 && acc == 1) { return 0 - 1; }
-    if (is_enum == 1 && (opts & 2) != 0) { return 0 - 1; }
+    if (is_enum == 1 && (opts & 10) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
     if (_asf_file_private == 1 && is_public == 0) { return close + 1; }
@@ -498,6 +500,9 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
             _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1);
         }
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
+        if ((opts & 8) != 0) {
+            _push_synthesized(module_off, module_len, name, b + name, nlen, "_try_from_json_str", 0, 0, 1);
+        }
     }
     if (acc == 1) {
         # PP_DERIVE_FIELDS: identifiers and trivia, token by token; a shape it does not know
@@ -638,7 +643,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     var d_stacked = 0;   # the directives stacked below it
     var d_opts = 0;      # ... and the options of them all
     var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
-    var dl[64];          # DERIVE_LINE's record
+    var dl[80];          # DERIVE_LINE's record
     while (pos < filelen) {
         var line_start = pos;
         var eol = pos;

@@ -5299,6 +5299,26 @@ array belongs a nested field holding any other value is left 0, and a `Vec` skip
 There is no `T_from_json`, since `bayan_json_parse` has no pairs for an array. A struct without `array` still refuses its
 fields by position. The option is a struct's: on an enum the build stops.
 
+**A check of your own (6.7.23).** `#derive(Deserialize, validate = T_check)`, or the same option of `Serialize`, has the
+readers call `fn T_check(p: *T): i64` on the struct they decoded. 0 accepts it; any other answer refuses the document, and
+both readers return 0. A checked type has a third reader that gives the answer back, as serde's `try_from` does:
+`T_try_from_json_str(text)` is `Ok(pointer)` or `Err(answer)`, a Result (it needs `lib/result.cyr`).
+
+```cyrius
+#derive(Deserialize, validate = Normal_check)
+struct Normal { mu: f64; sigma: f64; }
+fn Normal_check(p: *Normal): i64 { if (p.sigma > 0.0) { return 0; } return 7; }
+# Normal_from_json_str("{\"mu\":1.0,\"sigma\":-2.0}")     -> 0
+# Normal_try_from_json_str("{\"mu\":1.0,\"sigma\":-2.0}") -> Err(7)
+```
+
+The check runs once every field is read, wherever the type stands: a nested field, a `Vec<T>` element or a `T[N]` element it
+refuses refuses the whole document, and the outer type's `try` reader answers the first refusal's code. A document refused
+for another reason (no object, a duplicate key, a truncated text) is `Err(-1)`, so a check that answers -1 cannot be told from
+one. A nested field the document lacks, or holds in another shape, is not decoded and so not checked: it is left 0 as
+without the option, and the outer struct's check sees it. The check may change the struct; the reader returns what it left. The
+option is refused on an enum, beside `writer`, and when given twice; only a checked type has the third reader.
+
 **The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
 library can define its own under the natural names:
 

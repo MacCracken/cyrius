@@ -75,6 +75,8 @@
 # 6.7.23 (D28): `#derive(Serialize, writer)` lists the two writers (dv_wo, dv_wa, dv_we; dv_wp public in the private file,
 # dv_wh not).
 # 6.7.23 (D23): `#derive(Serialize, array)` has no pairs form (dv_rw).
+# 6.7.23 (D25): `validate = ..` adds `_try_from_json_str` (dv_ck).
+# mutant: try_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "        if ((opts & 8) != 0) {" => "        if ((opts & 8) == 1) {" -> "NOT private"
 # mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 2) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
 # mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
 set -u
@@ -184,6 +186,10 @@ enum dv_we { WA; WB; }
 #derive(accessors)
 #derive(Serialize, array)
 struct dv_rw { a; b: i8; }
+
+#derive(Deserialize, validate = dv_chk)
+struct dv_ck { a; }
+fn dv_chk(p) { return 0; }
 
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
@@ -297,6 +303,12 @@ dv_plain::dv_arr_set_v/3
 dv_plain::dv_arr_set_w/3
 dv_plain::dv_arr_v/2
 dv_plain::dv_arr_w/2
+dv_plain::dv_chk/1
+dv_plain::dv_ck_from_json/1
+dv_plain::dv_ck_from_json_str/1
+dv_plain::dv_ck_to_json/2
+dv_plain::dv_ck_to_json_a/3
+dv_plain::dv_ck_try_from_json_str/1
 dv_plain::dv_da_d/1
 dv_plain::dv_da_e/1
 dv_plain::dv_da_from_json/1
