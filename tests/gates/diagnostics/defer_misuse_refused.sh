@@ -25,11 +25,26 @@
 # ⚠ A SHELL gate, not a .tcyr: refusals are compile-time (a .tcyr can only run what compiled),
 # and `async`/`await` are gated behind CYRIUS_ASYNC=1, which the tcyr runner cannot set. The
 # runtime nested-fn rows live in tests/tcyr/crossos/defer_every_return_path.tcyr.
+#
+# The mutants (6.7.22): each refusal taken out alone, the break target not given back after a switch, the
+# enclosing loop left visible to a closure, and the coroutine mode dropped before its defers run.
+# mutant: top_level_defer src/frontend/parse/stmt.cyr _PARSE_DEFER "ERR_MSG(S, \"defer only allowed inside a function\", 36);" => "" -> "top-level defer COMPILED"
+# mutant: return_leaves_body src/frontend/parse/stmt.cyr _PARSE_DEFER "ERR_MSG(S, \"return inside a defer body (a defer block cannot leave its function)\", 68);" => "" -> "return inside a defer body COMPILED"
+# mutant: break_leaves_body src/frontend/parse/stmt.cyr _PARSE_DEFER "    _brk_depth = 0;\n" => "" -> "break out of a defer body into its loop COMPILED"
+# mutant: continue_leaves_body src/frontend/parse/stmt.cyr _PARSE_DEFER "    _loop_depth = 0;\n" => "" -> "continue out of a defer body into its loop COMPILED"
+# mutant: naked_defer src/frontend/parse/stmt.cyr _PARSE_DEFER "if (_cur_fn_naked == 1) {" => "if (_cur_fn_naked == 9) {" -> "defer in a #naked fn COMPILED"
+# mutant: naked_secret src/frontend/parse/stmt.cyr _stmt_secret_var "if (_cur_fn_naked == 1) {" => "if (_cur_fn_naked == 9) {" -> "secret var in a #naked fn COMPILED"
+# mutant: switch_keeps_target src/frontend/parse/switch.cyr _brk_chain_end "_brk_depth = _brk_depth - 1;" => "" -> "break after a completed switch, no loop COMPILED"
+# mutant: closure_sees_loop src/frontend/parse/state.cyr _fnst_save "    _loop_depth = 0;\n" => "" -> "continue inside a closure targeting the enclosing loop COMPILED"
+# mutant: closure_is_coroutine src/frontend/parse/state.cyr _fnst_put_coro "_cur_fn_coro = 0;" => "" -> "a closure inside a coroutine body keeps the coroutine's locals"
+# mutant: coroutine_defer_lost src/frontend/parse/fn/def.cyr - "    _defer_emit_walk(S);\n" => "    var mu_c = _cur_fn_coro; _cur_fn_coro = 0; _defer_emit_walk(S); _cur_fn_coro = mu_c;\n" -> "coroutine defer registered after the first await runs once, at completion exited 0"
+# mutant: await_in_body src/frontend/parse/state.cyr _coro_suspend_jmp "if (_in_defer == 1) {" => "if (_in_defer == 9) {" -> "await (a suspend) inside a coroutine's defer body COMPILED"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: defer_misuse_refused: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL defer_misuse_refused: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+case $CC in /*) ;; *) CC="$R/$CC" ;; esac
+[ -x "$CC" ] || { echo "FAIL defer_misuse_refused: no compiler at $CC"; exit 1; }
 # Build stage1 FROM SOURCE so a source revert turns this gate RED instead of being masked by a
 # stale build/cycc. cd FIRST: src/main.cyr's includes resolve from the CWD, so built from
 # anywhere else stage1 would be compiled from THAT directory's src/.
@@ -205,14 +220,16 @@ EOF
 runs "control: defer in a flat (no mid-body await) async fn" 51 CYRIUS_ASYNC=1
 # A closure literal inside a coroutine body is NOT a coroutine: with the mode leaked, its
 # body was addressed through the enclosing coroutine's heap frame (106 read as 206).
+# 6.7.22: the closure has locals and is CALLED. It was built and never run, so a compiler that
+# leaks the mode passed this row (139 now).
 cat > "$T/r.cyr" <<EOF
-${PRE}
+${PRE}include "lib/fnptr.cyr"
 fn nopark(): i64 { return 0; }
 async fn steps(C): i64 {
     var x = 1;
     var s1 = await nopark();
-    var f = |y| y * 3 + 1;
-    x = x + 5;
+    var f = |y| { var z = y + 1; var w = z * 2; return w + y; };
+    x = x + fncall1(f, 1);
     var s2 = await nopark();
     x = x + 100;
     return x;
