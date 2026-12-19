@@ -422,6 +422,9 @@ fn _fmt_float_big(bits, buf, decimals, neg): i64 {
 # sign + 20 integer chars + '.' + the fraction field (at most 18 computed digits and the
 # NUL; past 18 decimals, '0' padding). |val| >= 1e20 prints in the shorter exponent form
 # `d.ddd…e+N` instead (see _fmt_float_big).
+# This is not Rust's `{:.N}`: the fraction is scaled in binary64, so the last digit can differ from
+# the exact value's (0.15 at 1 decimal is `0.2`, exactly 0.1), 0 decimals print `N.0`, and a NaN
+# keeps its sign. lib/float_text.cyr's fmt_float_fixed_buf writes that text. CHANGELOG [6.7.23]
 fn fmt_float_buf(val, buf, decimals): i64 {
     var neg = 0;
     # Check sign bit

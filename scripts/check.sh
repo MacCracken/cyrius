@@ -1812,6 +1812,9 @@ _chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
 # rounding), and f64_parse_n, which shares their tiers, still its parse::<f64>: 280,000 rows recomputed by rustc,
 # the midpoints where two roundings differ among them (SKIP without rustc).
 _chk_gate "$ROOT/tests/gates/stdlib/f32_parse_rustc_oracle.sh"
+# 6.7.23 — lib/float_text.cyr's fmt_float_fixed / fmt_float_exp and their f32 forms are rustc's `{:.N}` / `{:.Ne}`
+# byte for byte: 200,000 rows reformatted by rustc, exact ties and decade carries among them (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/float_text_rustc_oracle.sh"
 # 6.7.21 — lib/math.cyr's exp / exp2 polyfills (aarch64's f64_exp / f64_exp2) are Arm's table-driven design bit for
 # bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
 # (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).

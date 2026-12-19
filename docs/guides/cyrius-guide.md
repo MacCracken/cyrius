@@ -5505,6 +5505,14 @@ the two roundings differ wherever the f64 lands exactly halfway between two f32s
 `1.0000000596046448` as 1.0 and `3.4028235677973366e38` as +inf, and `f32_from(f64_from(1152921573326323713))` is
 one ulp low.
 
+**A float's exact text is `lib/float_text.cyr` (6.7.23).** `fmt_float_fixed(sb, x, n)` appends Rust's `{:.N}` and
+`fmt_float_exp(sb, x, n)` its `{:.Ne}` to a string builder: the float's exact value rounded once, half to even, at any
+precision (`0.1` at 20 decimals is `0.10000000000000000555`, `2.5` at 0 is `2`). `fmt_f32_fixed` / `fmt_f32_exp` take a
+binary32 pattern; each has an `_a` form that answers -1 when the builder cannot grow and a `_buf` form with a stated
+bound. `lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf` are the short printer, not that text: they scale the fraction in
+binary64 first, so the last digit can differ (`0.15` at 1 decimal prints `0.2`, where the exact value rounds to `0.1`),
+and they print `2.0` at 0 decimals, `-nan`, and an exponent form from 1e20.
+
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /
@@ -10480,6 +10488,8 @@ include "lib/sort.cyr"    # Stable sorts, one fixed bottom-up merge order (6.7.2
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
                           # + the portable x* wrapper set (see below)
 include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
+include "lib/float_text.cyr" # A float's exact text, Rust's `{:.N}` and `{:.Ne}` (6.7.23): fmt_float_fixed(sb, x, 2),
+                          # fmt_float_exp(sb, x, 3), fmt_f32_* for a binary32; each with an _a and a _buf form
 include "lib/args.cyr"    # CLI args: args_init, argc, argv
 include "lib/fnptr.cyr"   # Function pointers: fncall0 .. fncall8
 include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / thread_is_done,

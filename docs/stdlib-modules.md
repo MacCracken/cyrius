@@ -77,14 +77,15 @@ the category table is the *initial* fold, not the current pin (see
 - **6.7.21** — two new opt-in modules: `heap` (binary heap / priority queue, Rust `BinaryHeap`'s sift
   order) and `sort` (stable sorts with a fixed bottom-up merge order).
 
-- **6.7.23** — new surface in `lib/math.cyr`: `f32_parse` / `f32_parse_n` / `f32_parse_ok` and `f32_from_i64` /
-  `f32_from_u64`, a decimal or an integer rounded once to binary32.
+- **6.7.23** — a new opt-in module, `float_text`: the exact fixed and exponent text of a float, Rust's `{:.N}`
+  and `{:.Ne}`, for a string builder or a buffer. New surface in `lib/math.cyr`: `f32_parse` / `f32_parse_n` /
+  `f32_parse_ok` and `f32_from_i64` / `f32_from_u64`, a decimal or an integer rounded once to binary32.
 
 ## Categories
 
 | Category | Modules |
 |----------|---------|
-| Core | string, fmt, **alloc** (global bump + arenas + the `Allocator` vtable; growable arenas + `ARENA_FULL_*` exhaustion policy since v6.5.9), io, vec, **heap** (binary heap / priority queue, word or sized elements, min-first; opt-in, 6.7.21), **sort** (stable sorts — vec, word array, stride records, f64 total order — in one fixed bottom-up merge order; opt-in, 6.7.21), slice, str, args, fnptr, flags |
+| Core | string, fmt, **float_text** (an f64 / f32 as Rust's `{:.N}` / `{:.Ne}`, exact at any precision; opt-in, 6.7.23), **alloc** (global bump + arenas + the `Allocator` vtable; growable arenas + `ARENA_FULL_*` exhaustion policy since v6.5.9), io, vec, **heap** (binary heap / priority queue, word or sized elements, min-first; opt-in, 6.7.21), **sort** (stable sorts — vec, word array, stride records, f64 total order — in one fixed bottom-up merge order; opt-in, 6.7.21), slice, str, args, fnptr, flags |
 | Types | **boxed** (runtime-tagged BOX primitives; v6.6.2), tagged (Option / Either), result (Result + `?` operator; v5.8.28-.32 — **all three are the value form since v6.6.0**: a payload variant returns `(tag, payload)` in a register pair, so construction allocates zero bytes), hashmap, hashmap_fast, **hashseed** (per-process hash seed + finalizer shared by both hashmap variants — closes a HashDoS where an attacker precomputes a colliding key set offline from published constants; measured 934× degradation on 8192 keys before it landed), trait, assert, bounds |
 | System | syscalls, callback, process, bench, **sys** (uname / sysinfo / is_root introspection; v6.1.28) |
 | Concurrency | thread (OS threads on Linux, macOS and Windows + a bounded MPMC channel), thread_local (128 per-thread slots + a slot allocator), atomic, async, sync (portable mutex with trylock / timedlock: futex / `__ulock` / WaitOnAddress), freelist (size-class allocator with individual free) |

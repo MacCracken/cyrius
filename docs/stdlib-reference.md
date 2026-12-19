@@ -331,6 +331,22 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
 | `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
 
+### float_text.cyr (6.7.23)
+
+The exact decimal text of an f64 / f32, as Rust writes it: the value rounded ONCE, half to even, at any number of
+decimals. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which brings alloc, string, fmt, vec). `fmt_float_buf`
+(lib/fmt.cyr) stays the short printer: it scales the fraction in binary64 (`0.15` at 1 decimal prints `0.2`; the exact
+value rounds to `0.1`), computes 18 decimals and zero-pads the rest, writes `N.0` at 0 decimals, signs a NaN, and turns to
+an exponent form at 1e20.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `fmt_float_fixed` | `fmt_float_fixed(sb, x, decimals) → 0` | Append `x` to a string builder as Rust's `{:.N}`: `2.5` at 0 is `2`, `0.1` at 20 is `0.10000000000000000555`, `1e20` at 1 is `100000000000000000000.0`. `-` before every negative value, `-0.0` and one that rounds to zero included; `NaN`, never signed; `inf` / `-inf`; no point at 0 decimals; `decimals < 0` reads as 0. A refused grow ends the process, as `str_builder_add`'s does |
+| `fmt_float_fixed_a` | `fmt_float_fixed_a(a, sb, x, decimals) → 0/-1` | The same through Allocator `a`: -1, the builder unchanged, when the grow is refused |
+| `fmt_float_fixed_buf` | `fmt_float_fixed_buf(x, buf, decimals) → len` | The same text at `buf`, no NUL. Touches exactly the bytes it returns, at most 311 + `decimals` |
+| `fmt_float_exp` / `_a` / `_buf` | as the fixed forms | Rust's `{:.Ne}`: `decimals` + 1 significant digits, `e`, the exponent with no `+` and no padding — `1.234e-5`, `1.000e3`, `0.00e0`; the same signs and specials. At most 8 + `decimals` bytes |
+| `fmt_f32_fixed` / `fmt_f32_exp`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern (the low 32 bits, what `f32_from` gives), printed from its own exact value: `0.1f32` at 10 is `0.1000000015`. At most 41 + `decimals` / 7 + `decimals` bytes |
+
 ### args.cyr
 
 CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd — a cyrld-linked `object;` program too, whose `_start` stores the anchor; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image loaded by a foreign host, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
