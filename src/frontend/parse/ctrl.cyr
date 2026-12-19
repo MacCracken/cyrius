@@ -1332,16 +1332,18 @@ fn _for_in_arr_err(S, ti, noff): i64 {
     STI(S, sv);
     return 0;
 }
-# ⛔ 6.7.23 — ... AND OVER ANY OTHER VALUE THAT CAN BE NO VEC (the user's D12 and D13, 2026-12-19). The loop read a vec's
-# header at whatever address the collection's word held, so a slice (its data pointer), a struct of more than one word
-# (its first word), a float, a bool, a u128 or an integer narrower than 64 bits compiled with no message and died at run
-# time, and a `Str` (a { data, len } record, as a vec begins) ran `len` times over eight bytes each. One error, at the
-# collection, saying what it is; a slice's gives the counted loop. `&s` over 8-byte elements walks them, as before, and is
-# refused over any other width (each step loaded 8 bytes). What may hold a vec's address is walked: an untyped, i64, u64,
-# cstring or `*T` value, a handle, a struct of one such word (`_fi_word`). CHANGELOG [6.7.23]
+# ⛔ 6.7.23 — ... AND OVER ANY OTHER VALUE THAT CAN BE NO VEC (the user's D12 and D13, 2026-12-19). The loop read a
+# vec's header at whatever address the collection's word held, so a slice (its data pointer), a struct of more than
+# one word (its first word), a float, a bool, a u128 or an integer narrower than 64 bits compiled with no message
+# and died at run time, and a `Str` (a { data, len } record, as a vec begins) ran `len` times over eight bytes
+# each. One error, at the collection, saying what it is; a slice's gives the counted loop. `&s` over 8-byte
+# elements walks them, as before, and is refused over any other width (each step loaded 8 bytes). What may hold a
+# vec's address is walked: an untyped, i64, u64, cstring or `*T` value, a handle, a struct of one such word
+# (`_fi_word`). CHANGELOG [6.7.23]
 var _fi_own = 0;   # 1 = the collection just parsed reported an error of its own
-var _fi_k = 0;     # what it is: 1 a slice, 2 a struct or union, 3 a `Str`, 4 a kind `_ek_*` names, 5 a u128, 6 an integer
-                   # constant, 7 a string literal, 8 a vector, 9 refused already where it was declared
+# What the collection is: 1 a slice, 2 a struct or union, 3 a `Str`, 4 a kind `_ek_*` names, 5 a u128, 6 an integer
+# constant, 7 a string literal, 8 a vector, 9 refused already where it was declared.
+var _fi_k = 0;
 var _fi_x = 0;     # 1: how to loop (`_fi_sl_tail`); 2: the struct; 4: the kind; 6: 1 when it is a count
 fn _for_in_col(S): i64 {
     var en = _err_n;
@@ -1390,9 +1392,9 @@ fn _fi_sl_param(S, noff, at): i64 {
     if (t == 10 || t == 31) { return 1; }
     return 0;
 }
-# The element width of the slice `noff` names here, -1 for no slice: a local, a capture (the snapshot's slice mark and
-# width), a global (declared after the first statement: its annotation). `_fi_x` 1 a local `s[i]` reads, 2 a local whose
-# element no subscript loads whole, 0 one with no `.len` and no subscript.
+# The element width of the slice `noff` names here, -1 for no slice: a local, a capture (the snapshot's slice mark
+# and width), a global (declared after the first statement: its annotation). `_fi_x` 1 a local `s[i]` reads, 2 a
+# local whose element no subscript loads whole, 0 one with no `.len` and no subscript.
 fn _fi_slw(S, noff, at): i64 {
     _fi_x = 0;
     if (_lc_find(S, noff) >= 0) { return 0 - 1; }
@@ -1438,8 +1440,8 @@ fn _fi_scal(S): i64 {
     _fi_x = k;
     return 0;
 }
-# A struct or union value that is not one word that may be a vec's address: a name, or a call, method or operator result,
-# a struct-typed field, a dereference (`_dsr_rec`, of any size).
+# A struct or union value that is not one word that may be a vec's address: a name, or a call, method or operator
+# result, a struct-typed field, a dereference (`_dsr_rec`, of any size).
 fn _fi_struct(S, b, a, e): i64 {
     var sid = 0;
     if (e == a + 1) {
@@ -1458,8 +1460,8 @@ fn _fi_struct(S, b, a, e): i64 {
     _fi_x = sid;
     return 0;
 }
-# 1 = struct or union `sid` is one word that may be a vec's address: 8 bytes, with a member of 8 bytes that is no float,
-# bool or `Str` (a nested struct judged the same way).
+# 1 = struct or union `sid` is one word that may be a vec's address: 8 bytes, with a member of 8 bytes that is no
+# float, bool or `Str` (a nested struct judged the same way).
 fn _fi_word(S, sid): i64 {
     if (STRUCTSZ(S, sid - 1) != 8) { return 0; }
     var n = GETFCOUNT(S, sid - 1);
@@ -1479,9 +1481,9 @@ fn _fi_fword(S, si, fi): i64 {
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
     return _fi_word(S, ft);
 }
-# A `Str`, or an integer narrower than 64 bits, as ONE primary - a name, a call, `(..)`, then `.f`, `.m(..)` and `[..]`
-# steps, no operator beside them - by its last step: a name's slot, a call's declared return, a field's type, the element
-# just loaded (`_esl_at`). A vector's name or dereference too.
+# A `Str`, or an integer narrower than 64 bits, as ONE primary - a name, a call, `(..)`, then `.f`, `.m(..)` and
+# `[..]` steps, no operator beside them - by its last step: a name's slot, a call's declared return, a field's
+# type, the element just loaded (`_esl_at`). A vector's name or dereference too.
 fn _fi_prim(S, b, a, e): i64 {
     if (_vval_at(S, a, e) != 0) { _fi_k = 8; return 0; }
     var d = _esl_at(S);
@@ -1507,8 +1509,8 @@ fn _fi_kind(d): i64 {
     _fi_x = d;
     return 0;
 }
-# [a, e)'s last step: 1 = a bare name, 2 a field, 3 a method call (`_fi_dot` the step's `.`, `_fi_po` its `(`), 4 a whole
-# call; 0 = none of them.
+# [a, e)'s last step: 1 = a bare name, 2 a field, 3 a method call (`_fi_dot` the step's `.`, `_fi_po` its `(`), 4 a
+# whole call; 0 = none of them.
 var _fi_dot = 0;
 var _fi_po = 0;
 fn _fi_steps(S, a, e): i64 {
@@ -1609,9 +1611,9 @@ fn _fi_callee(S, a): i64 {
     if (_icall_open_at(S, a) >= 0) { return _hl_ic_fi(S, a); }
     return _pair_gen_inst(S, a);
 }
-# A value the source fixes: integer literals with operators, the name of an integer const or of an enum constant (`E.A`
-# too), `sizeof(..)`, `offsetof(..)`, a string literal. No vec exists before the program runs. A const fn's call is judged
-# by its return type alone: one may hand back the address it was given.
+# A value the source fixes: integer literals with operators, the name of an integer const or of an enum constant
+# (`E.A` too), `sizeof(..)`, `offsetof(..)`, a string literal. No vec exists before the program runs. A const fn's
+# call is judged by its return type alone: one may hand back the address it was given.
 fn _fi_const(S, a, e): i64 {
     var t = TOKTYP(S, a);
     if (e == a + 1) {
@@ -1759,7 +1761,7 @@ fn PARSE_FOR(S): i64 {
                 # COLLECTION for-in: for item in expr { body }
                 # rax has the collection (vec pointer)
                 # Store collection in hidden var
-                var fibad = _for_in_bad(S, fiti + 2, finoff);   # 6.7.22, 6.7.23: a value that is no vec, refused by name
+                var fibad = _for_in_bad(S, fiti + 2, finoff);   # 6.7.22, 6.7.23: no vec, refused by name
                 var ficol = _HTEMP(S);
                 _HTSTORE(S, ficol);
                 # Get length: call vec_len(collection)

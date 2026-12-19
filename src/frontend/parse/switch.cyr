@@ -195,13 +195,13 @@ fn _match_arm_test(S, midx, mh): i64 {
     return EJCC(S, 0x85);
 }
 
-# ⛔ 6.7.23 — A `match` ARM NAMES ITS VARIANT, IT DOES NOT CALL IT (the user's D14, 2026-12-19). `Rect(w, h) =>` is written as
-# a pattern and was an expression: it called the constructor, so over a boxed enum each test made a new box and compared
-# its address with the tag - the arm never matched - and over a `: stack` one it compared the tag and left x as it was.
-# Refused at the arm, with the arm to write, in any parentheses and as `E.V(..)`; the names it would have bound are
-# declared in the arm's scope and stand down (`_mva_bind`), so the body adds nothing. A `: stack` enum's payload-less
-# `None() =>` returns its tag alone, which is the comparison it spells: kept. A plain fn's call is an arm value as ever.
-# CHANGELOG [6.7.23]
+# ⛔ 6.7.23 — A `match` ARM NAMES ITS VARIANT, IT DOES NOT CALL IT (the user's D14, 2026-12-19). `Rect(w, h) =>` is
+# written as a pattern and was an expression: it called the constructor, so over a boxed enum each test made a new
+# box and compared its address with the tag - the arm never matched - and over a `: stack` one it compared the tag
+# and left x as it was. Refused at the arm, with the arm to write, in any parentheses and as `E.V(..)`; the names
+# it would have bound are declared in the arm's scope and stand down (`_mva_bind`), so the body adds nothing. A `:
+# stack` enum's payload-less `None() =>` returns its tag alone, which is the comparison it spells: kept. A plain
+# fn's call is an arm value as ever. CHANGELOG [6.7.23]
 var _mva_q = 0;   # the arm's first name token (the enum's, in `E.V`)
 var _mva_v = 0;   # the variant's name token
 var _mva_o = 0;   # its `(`; 0 = none
@@ -251,10 +251,10 @@ fn _mva_vi(S): i64 {
     return vi;
 }
 # The constant of the variant the arm at the cursor names, for the coverage and duplicate checks, else -1.
-# ⛔ 6.7.23 — AN ARM IS COUNTED BY WHAT IT NAMES, however it is written. The check looked the arm's FIRST token up as a
-# variant: `(B) =>` and `E.B =>` named none, so a match beside one was "covers 2 of 3 variants" with every variant there,
-# one written `E.A`, `E.B` alone was never checked, and a second `E.A =>` was no duplicate; while `A + 1 =>` counted as A,
-# and an arm naming a local that hides the variant as the variant. CHANGELOG [6.7.23]
+# ⛔ 6.7.23 — AN ARM IS COUNTED BY WHAT IT NAMES, however it is written. The check looked the arm's FIRST token up
+# as a variant: `(B) =>` and `E.B =>` named none, so a match beside one was "covers 2 of 3 variants" with every
+# variant there, one written `E.A`, `E.B` alone was never checked, and a second `E.A =>` was no duplicate; while `A
+# + 1 =>` counted as A, and an arm naming a local that hides the variant as the variant. CHANGELOG [6.7.23]
 fn _mva_arm(S): i64 {
     if (_mva_shape(S) == 0) { return 0 - 1; }
     if (_mva_o == 0) { if (_mva_q == _mva_v) {

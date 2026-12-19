@@ -73,9 +73,10 @@ fn _enum_ctor_noff(S, vnoff): i64 {
     return w;
 }
 
-# 6.7.23 — a variant's constructor, by its constant's index: 0 none (a plain member), 1 one that takes nothing, 2 one with a
-# payload; + 4 in a `: stack` enum. Set in pass 1, so a `match` above the declaration reads it (the constructor's own fn
-# flags are complete in pass 2). alloc()'d at the first, as large as the var table. CHANGELOG [6.7.23]
+# 6.7.23 — a variant's constructor, by its constant's index: 0 none (a plain member), 1 one that takes nothing, 2
+# one with a payload; + 4 in a `: stack` enum. Set in pass 1, so a `match` above the declaration reads it (the
+# constructor's own fn flags are complete in pass 2). alloc()'d at the first, as large as the var table. CHANGELOG
+# [6.7.23]
 var _var_ctor = 0;
 fn _var_ctor_set(vi, k): i64 {
     if (_var_ctor == 0) { _var_ctor = alloc(1048576); }

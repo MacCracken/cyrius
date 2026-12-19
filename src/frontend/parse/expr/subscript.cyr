@@ -229,9 +229,9 @@ fn _esub_load(S, ed): i64 {
     _esl_mark(S, ed);
     return 0;
 }
-# 6.7.23 — the element kind of the value just loaded, stamped as `_BX_MARK` stamps a boolean: it stands while nothing has
-# been emitted since, inside any parentheses that close it. `_esl_at`: that kind, else 0. Read by `for .. in`'s refusal
-# (parse/ctrl.cyr). CHANGELOG [6.7.23]
+# 6.7.23 — the element kind of the value just loaded, stamped as `_BX_MARK` stamps a boolean: it stands while
+# nothing has been emitted since, inside any parentheses that close it. `_esl_at`: that kind, else 0. Read by `for
+# .. in`'s refusal (parse/ctrl.cyr). CHANGELOG [6.7.23]
 var _esl_ed = 0;
 var _esl_cp = 0;
 var _esl_ti = 0;
