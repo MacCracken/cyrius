@@ -580,7 +580,7 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     var pn = _panic;
     var rfi = _inl_rfi;
     _inl_rfi = fi;
-    _cur_fn_ret_sid = 0;
+    _cur_fn_ret_sid = _inl_ret_sid(S, fi);
     _cur_fn_ret_pair = 0;
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
     if (GFRS(S, fi) != 0 - 10) { if (rs == 0 - 10) { _cur_fn_ret_scalar = 0; } }   # 6.7.21: nor an f32 caller's rounding
@@ -600,6 +600,28 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     if (pn == 1) { _panic = 1; }
     _ila_close(S, ilr);
     return tail;
+}
+
+# ⛔ 6.7.23 — A REPLAYED `return` IS ITS OWN FN'S, WHERE THAT FN RETURNS A STRUCT OF ONE WORD. The caller's class was
+# masked and none put in its place, so `return gp();` (a `*S8`) in a fn returning S8 handed back the POINTER, not the
+# struct it points at, and `return gt;` (an inline `Str` global) from a fn returning `Str` its data word, not its
+# header's address: wrong values with `#inline`, and from any small generic, replayed unasked. A struct of 8 B or less
+# and a `Str` come back in the accumulator as a word does, so the replay takes their class; a larger one is no word.
+# `_ret_stash`: the result pointer the CALLER keeps is not the replayed fn's; `_ret_fi`: the fn whose `return` it is (a
+# closure written in the body is its own: `_inl_end` is -1 there). CHANGELOG [6.7.23]
+fn _inl_ret_sid(S, fi): i64 {
+    var rs = GFRS(S, fi);
+    if (rs <= 0 || rs >= 2048) { return 0; }
+    if (_ret_agg_class(S, fi) != 0) { return 0; }
+    return rs;
+}
+fn _ret_stash(): i64 {
+    if (_inl_end >= 0) { return 0; }
+    return _cur_fn_ret_stash;
+}
+fn _ret_fi(): i64 {
+    if (_inl_end >= 0) { return _inl_rfi; }
+    return _cur_fn_ix;
 }
 
 # ⛔ 6.7.23 — A REPLAYED CALL'S VALUE HAS THE TYPE ITS FN DECLARES, NOT ITS BODY'S. The call path drops the expression
@@ -627,6 +649,16 @@ fn _inl_flc_release(S, top): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — A REPLAYED CALL'S ARGUMENT MEETS THE CALL'S CHECKS. `fc(65)` into a `: cstring` parameter is refused and a
+# Str into one warned (`_call_arg_one`), but with `#inline` on fc — or with fc a small generic, replayed unasked — the
+# argument was evaluated with neither: the number was read as an address (SIGSEGV). The value is left in the
+# accumulator. CHANGELOG [6.7.23]
+fn _inl_arg_ra(S, fi, k, noff): i64 {
+    _check_int_lit_cstring_arg(S, fi, k, noff);
+    _check_str_cstring_arg(S, fi, k, noff);
+    _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
+    return 0;
+}
 # Argument `k`, the cursor on it, stored in its parameter's slot in the window from `lo`. A vector takes the local-copy
 # path (v6.5.52): PCMPE cannot materialise a value-form one (`_inl_simd_arg`).
 fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
@@ -649,16 +681,6 @@ fn _inl_call(S, fi, noff, self): i64 {
     # frame SIZE only, via `_flc_hwm`, which still feeds the frame patch.)
     var top = lo + _inl_w(rec, 2);
     SFLC(S, top);
-# ⛔ 6.7.23 — A REPLAYED CALL'S ARGUMENT MEETS THE CALL'S CHECKS. `fc(65)` into a `: cstring` parameter is refused and a
-# Str into one warned (`_call_arg_one`), but with `#inline` on fc — or with fc a small generic, replayed unasked — the
-# argument was evaluated with neither: the number was read as an address (SIGSEGV). The value is left in the
-# accumulator. CHANGELOG [6.7.23]
-fn _inl_arg_ra(S, fi, k, noff): i64 {
-    _check_int_lit_cstring_arg(S, fi, k, noff);
-    _check_str_cstring_arg(S, fi, k, noff);
-    _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
-    return 0;
-}
     if (top > _flc_hwm) { _flc_hwm = top; }
     # v6.5.65 — a fresh replay owns a fresh set of parameter slots: an enclosing one's provenance is dropped, so a stale
     # slot index cannot be matched again.
