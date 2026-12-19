@@ -29,6 +29,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 . "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: pp_operand_not_a_name_warns: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pp_operand_not_a_name_warns: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT

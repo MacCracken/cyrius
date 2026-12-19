@@ -27,6 +27,7 @@ set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 CC="${CYCC:-${CC:-$ROOT/build/cycc}}"
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 
 if [ ! -x "$CC" ]; then
     printf "  SKIP: fileid-substrate — %s not built\n" "$CC"

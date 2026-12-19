@@ -40,6 +40,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: array_subscript_forms — $CC not built"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: array_subscript_forms: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT

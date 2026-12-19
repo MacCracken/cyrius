@@ -57,6 +57,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: intrinsic_names_reserved — $CC not built"; exit 77; }
 [ -f "$ROOT/lib/fnptr.cyr" ] || { echo "SKIP: intrinsic_names_reserved — lib/fnptr.cyr missing"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "SKIP: intrinsic_names_reserved: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 77; }
