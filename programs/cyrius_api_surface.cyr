@@ -451,7 +451,8 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
 # `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). D23: `array` has no
 # pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on an enum, or
-# with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on an enum the build is refused. CHANGELOG [6.7.23]
+# with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on an enum the build is refused.
+# D24: `names` adds none; on a struct the build is refused. CHANGELOG [6.7.23]
 fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     var wo = opts & 1;
     if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
@@ -482,6 +483,7 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     # PP_DERIVE_ACC_ENUM: accessors on an enum refuse the build, whatever the visibility.
     if (is_enum == 1 && acc == 1) { return 0 - 1; }
     if (is_enum == 1 && (opts & 58) != 0) { return 0 - 1; }
+    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
     if (_asf_file_private == 1 && is_public == 0) { return close + 1; }
@@ -673,6 +675,8 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }
             if (dr == 1) {
                 var dflag = load64(&dl);
+                # `names` or `validate` on two of its lines: refused (the compiler's _pp_dopts_add)
+                if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }
                 d_opts = d_opts | load64(&dl + 8);
                 if (d_first == 0) { d_first = dflag; } else { d_stacked = d_stacked | dflag; }
             }
