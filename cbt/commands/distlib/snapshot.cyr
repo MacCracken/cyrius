@@ -433,15 +433,18 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     var p = w.at + w.n;
     while (p < w.len && load8(b + p) != 123) { p = p + 1; }
     var prev = 59;                       # the last byte that is no blank: a type follows a `:`
+    var d = 0;                           # how many `(` and `<` are open: a name in one is a type's (`*fn(i64, i64)`, `Pair<A, B>`)
     while (p < w.len && load8(b + p) != 125) {
         var c = load8(b + p);
         if (_src_ident_char(c) == 0) {
             if (c != 32 && c != 9 && c != 10 && c != 13) { prev = c; }
+            if (c == 40 || c == 60) { d = d + 1; }
+            if (c == 41 || c == 62) { d = d - 1; }
             p = p + 1;
             continue;
         }
         var e = _src_ident_end(b, p, w.len);
-        if (prev == 59 || prev == 44 || prev == 123) {
+        if (d == 0 && (prev == 59 || prev == 44 || prev == 123)) {
             if (_distlib_made(made, ty, "_", b + p, e - p) != 0) { return 0 - 1; }
             if (_distlib_made(made, ty, "_set_", b + p, e - p) != 0) { return 0 - 1; }
         }

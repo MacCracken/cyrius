@@ -323,22 +323,51 @@ fn _asf_arr(b, p, end): i64 {
     return p + 1;
 }
 
-# A field type after `:` — ident, optionally `<` ident `>` (PP_DTYPE).
+# A field type after `:` (PP_DTYPE, PP_DPTR): any `*`s, then an ident with an optional `<..>`, or behind a `*` a `fn( .. ): R`.
+# ⛔ 6.7.23 — it read one ident and at most one more in `<..>`, so a `*T`, a `Vec<Vec<T>>` or a `Pair<A, B>` stopped the walk and
+# the accessors of every field after it were in no snapshot. CHANGELOG [6.7.23]
 fn _asf_type(b, p, end): i64 {
     p = _asf_triv(b, p, end);
+    var stars = 0;
+    while (p < end && load8(b + p) == 42) { stars = stars + 1; p = _asf_triv(b, p + 1, end); }
     if (p >= end) { _asf_stop = 1; return end; }
     if (_is_idstart(load8(b + p)) == 0) { _asf_stop = 1; return end; }
-    p = _asf_ident(b, p, end);
+    var e = _asf_ident(b, p, end);
+    if (stars > 0 && _drv_is(b, p, e - p, "fn") == 1) { return _asf_fnptr(b, e, end); }
+    var q = _asf_triv(b, e, end);
+    if (q >= end) { return e; }
+    if (load8(b + q) != 60) { return e; }
+    return _asf_group(b, q, end, 60, 62);
+}
+
+# Past the group whose opening byte `o` is at p, `c` its closing one (a `#` comment inside is no bracket).
+fn _asf_group(b, p, end, o, c): i64 {
+    var d = 0;
+    while (p < end) {
+        p = _asf_triv(b, p, end);
+        if (p >= end) { break; }
+        if (load8(b + p) == o) { d = d + 1; }
+        if (load8(b + p) == c) { d = d - 1; if (d == 0) { return p + 1; } }
+        p = p + 1;
+    }
+    _asf_stop = 1;
+    return end;
+}
+
+# Past a `*fn`'s list and its `: R`, from just past the `fn` (PP_DFNPTR).
+fn _asf_fnptr(b, p, end): i64 {
     var q = _asf_triv(b, p, end);
     if (q >= end) { return p; }
-    if (load8(b + q) != 60) { return p; }
+    if (load8(b + q) != 40) { return p; }
+    p = _asf_group(b, q, end, 40, 41);
+    q = _asf_triv(b, p, end);
+    if (q >= end) { return p; }
+    if (load8(b + q) != 58) { return p; }
     q = _asf_triv(b, q + 1, end);
-    if (q >= end) { _asf_stop = 1; return end; }
-    if (_is_idstart(load8(b + q)) == 0) { _asf_stop = 1; return end; }
-    q = _asf_triv(b, _asf_ident(b, q, end), end);
-    if (q >= end) { _asf_stop = 1; return end; }
-    if (load8(b + q) != 62) { _asf_stop = 1; return end; }
-    return q + 1;
+    if (q < end && load8(b + q) == 40) { return _asf_group(b, q, end, 40, 41); }
+    p = _asf_type(b, q, end);
+    if (p - q == 3 && _drv_is(b, q, 3, "dyn") == 1) { return _asf_type(b, p, end); }
+    return p;
 }
 
 # An enum member's value after `=` — optional `-`, then a number / identifier or a char

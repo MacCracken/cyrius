@@ -50,7 +50,8 @@
 # axes 19-25: a leaf needed for a fn the compiler MAKES of what it declares, the same short sidecar at rc 0:
 # a method (`Mq_m1` of `impl Mq`), a `#derive(accessors)` getter, setter and one below a `mod`, a codec, a
 # trait's default body through an `impl` in another leaf; and a var below two `#ifdef` arms that share a
-# brace. Axis 26: a name of that form no leaf defines (`Dq_nope`, a consumer's hook) adds no leaf.
+# brace. Axis 26: a name of that form no leaf defines (`Dq_nope`, a consumer's hook; `Dq_i64`, a type in a field's
+# `*fn(i64, i64)`, 6.7.23) adds no leaf.
 # mutant: no_method cbt/commands/distlib/snapshot.cyr _distlib_made_method "return _distlib_made(made, ty, \"_\", nm, n);" => "return 0;" -> "axis 19"
 # mutant: no_derived cbt/commands/distlib/snapshot.cyr _distlib_reg_index "if (kd == SRC_DECL_STRUCT || kd == SRC_DECL_ENUM) {" => "if (kd < 0) {" -> "axis 20"
 # mutant: no_setter cbt/commands/distlib/snapshot.cyr _distlib_snap_derived "            if (_distlib_made(made, ty, \"_set_\", b + p, e - p) != 0) { return 0 - 1; }" => "" -> "axis 21"
@@ -70,6 +71,7 @@
 # mutant: no_type_words cbt/commands/distlib/all.cyr _distlib_collect_undefined "        elif (p + 14 < elen && memeq(errbuf + p, \"unknown type '\", 14) == 1) { m = 14; }\n" => "" -> "axis 31"
 # mutant: no_lost_const cbt/srcscan.cyr _src_ids_add_decl_tokens "            if (e - p == 5) { if (memeq(buf + p, \"const\", 5) == 1) { kw = 1; } }\n" => "" -> "axis 34"
 # mutant: no_pair cbt/srcscan.cyr _src_cond_note "    if (o == 0 || c.net == 0 || c.alt == 1) { return dep; }" => "    return dep;" -> "axis 25"
+# mutant: type_is_field cbt/commands/distlib/snapshot.cyr _distlib_snap_derived "if (d == 0 && (" => "if (d < 99 && (" -> "axis 26"
 # mutant: any_field cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (_distlib_snap_has(si, nm, nlen) == 0) { continue; }" => "if (_distlib_snap_has(si, nm, nlen) == 0 && (nlen != 7 || streq(raw, \"derleaf\") == 0)) { continue; }" -> "axis 26"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -198,7 +200,7 @@ fn armleaf_head(x): i64 {
 var armleaf_v = 25;
 EOF
 printf 'struct Mq { x; }\nimpl Mq { fn m1(self) { return 19; } }\n' > lib/metleaf.cyr
-printf '# the fields, why\n#derive(accessors)\n# a comment between\n\npub struct Dq { x: i64; y; }\n' > lib/derleaf.cyr
+printf '# the fields, why\n#derive(accessors)\n# a comment between\n\npub struct Dq { x: i64; y; cb: *fn(i64, i64): i64; }\n' > lib/derleaf.cyr
 printf 'mod dm;\n#derive(accessors)\nstruct Wq { x; }\n' > lib/dmleaf.cyr
 printf 'include "lib/string.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\ninclude "lib/vec.cyr"\ninclude "lib/fmt.cyr"\n#derive(Serialize)\nenum Cq { CQ_A; CQ_B; }\n' > lib/codleaf.cyr
 printf 'trait Tq { fn t1(self): i64 { return 24; } }\n' > lib/trtleaf.cyr
@@ -222,7 +224,7 @@ printf 'fn g_dmod(p): i64 { return dm_Wq_x(p); }\n' > src/g_dmod.cyr
 printf 'fn g_cod(v, sb): i64 { return Cq_to_json(v, sb); }\n' > src/g_cod.cyr
 printf 'fn g_def(p): i64 { return Iq_t1(p); }\n' > src/g_def.cyr
 printf 'fn g_arm(): i64 { return armleaf_v; }\n' > src/g_arm.cyr
-printf 'fn g_hook(p): i64 { return Dq_nope(p) + Mq_nope(p); }\n' > src/g_hook.cyr
+printf 'fn g_hook(p): i64 { return Dq_nope(p) + Mq_nope(p) + Dq_i64(p); }\n' > src/g_hook.cyr
 printf 'mod ml;\nfn scoped(x): i64 { return x + 18; }\n' > lib/modleaf.cyr
 printf 'fn g_mod(): i64 { return ml_scoped(1); }\n' > src/g_mod.cyr
 printf 'mod ul;\nfn aliased(x): i64 { return x + 19; }\nuse ul.aliased;\n' > lib/useleaf.cyr

@@ -80,6 +80,8 @@
 # `validate` and `serde_floats`; `array` and `matrix` refuse it (axis 9).
 # 6.7.23 (D29): `#derive(Debug)` lists `_debug`, arity 3, alone (dv_dg, dv_dt), stacked in both orders (dv_ds, dv_dz), on both
 # enums (dv_dk, dv_du), and public in the private file (dv_dp, dv_dh not).
+# mutant: pointer_stops programs/cyrius_api_surface.cyr _asf_type "while (p < end && load8(b + p) == 42) {" => "while (p < end && load8(b + p) == 7) {" -> "NOT private"
+# mutant: fnptr_stops programs/cyrius_api_surface.cyr _asf_type "if (stars > 0 && _drv_is(b, p, e - p, \"fn\") == 1) {" => "if (stars > 9) {" -> "NOT private"
 # mutant: debug_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "if (((first | stacked) & 8) != 0) {" => "if (first == 8) {" -> "NOT private"
 # mutant: debug_name_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 64) != 0) { return 0 - 1; }" => "" -> "name on an enum: the tool"
 # 6.7.23 (D24, D25): `names` on a struct, and `names` or `validate` on two lines, refuse the build: axis 9, with every other
@@ -231,6 +233,9 @@ enum dv_dk { KA; KB; }
 #derive(Serialize, writer)
 #derive(Debug)
 enum dv_du: union { UX(i64); UY(); }
+
+#derive(accessors)
+struct dv_ty { p: *i64; f: *fn(i64, *fn(i64): i64): (i64, i64); g: **fn(): *i64; h: *fn; n: Vec<Vec<i64>>; m: **Vec<i64>; z; }
 
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
@@ -461,6 +466,20 @@ dv_plain::dv_trail_from_json/1
 dv_plain::dv_trail_from_json_str/1
 dv_plain::dv_trail_to_json/2
 dv_plain::dv_trail_to_json_a/3
+dv_plain::dv_ty_f/1
+dv_plain::dv_ty_g/1
+dv_plain::dv_ty_h/1
+dv_plain::dv_ty_m/1
+dv_plain::dv_ty_n/1
+dv_plain::dv_ty_p/1
+dv_plain::dv_ty_set_f/2
+dv_plain::dv_ty_set_g/2
+dv_plain::dv_ty_set_h/2
+dv_plain::dv_ty_set_m/2
+dv_plain::dv_ty_set_n/2
+dv_plain::dv_ty_set_p/2
+dv_plain::dv_ty_set_z/2
+dv_plain::dv_ty_z/1
 dv_plain::dv_un_from_json_str/1
 dv_plain::dv_un_to_json/2
 dv_plain::dv_un_to_json_a/3
