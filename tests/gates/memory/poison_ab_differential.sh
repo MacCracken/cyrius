@@ -18,7 +18,9 @@
 #   4  a harness that exits non-zero in ONE leg only FAILs and names both exit codes.
 #   5  CYRIUS_POISON_B is popped after each B leg and -D defines survive: a run over TWO
 #      overread harnesses fails BOTH (a leaked B define makes the second one's legs identical),
-#      and -D ABPROBE still reaches every leg.
+#      and -D ABPROBE still reaches every leg: a CLEAN harness behind the same #ifdef passes (6.7.22:
+#      a B leg without the define prints nothing, which the two overreads score as a divergence). The
+#      define cannot leak by the pop alone: `_tc_for` rebuilds the list before every harness.
 #   6  (poison-9) the `--poison` banner names alloc() and arenas as COVERED, mentions exit 86,
 #      and no longer says "NOT covered: alloc()"; the ab run adds its two-fill line.
 #   7  (poison-11) the guide's "Fuzzing with --poison" idioms hold: `vec_new_a(poison_allocator())`
@@ -32,9 +34,23 @@
 # the banner says alloc() is not covered — axes 1, 3, 4, 5, 6 fail.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# 6.7.22 (test-suite pass D) — the legs are compiled by the compiler under test: the CLI takes the cycc beside
+# ITSELF, and none was there, so every harness was built by the installed toolchain's. The mutants: the B fill the
+# same as A's, a clean harness counted a failure, the mode refusal open, one leg's exit ignored, the B leg without the
+# project's defines, the banner's coverage line and the report's seam name changed, and a lost echo passed. CHANGELOG [6.7.22]
+# mutant: b_fill_is_a lib/poison.cyr - "poison_fill_set(90);" => "poison_fill_set(165);" -> "axis 1: --poison=ab passed a harness"
+# mutant: clean_not_counted cbt/commands/fuzz.cyr _fuzz_ab_finish "        println(\"PASS\");\n        ok = 1;" => "        println(\"PASS\");" -> "axis 2: a deterministic clean harness did not PASS"
+# mutant: any_mode cbt/cyrius.cyr - "if (streq(pval, \"ab\") == 1) { _poison_ab = 1; }" => "if (pval != 0) { _poison_ab = 1; }" -> "axis 3: --poison=xyz exited 0"
+# mutant: one_leg_ignored cbt/commands/fuzz.cyr _fuzz_ab_finish "(ea != 0 || eb != 0)" => "(ea != 0 && eb != 0)" -> "axis 4: "
+# mutant: b_leg_loses_defines cbt/commands/fuzz.cyr _fuzz_ab_finish "if (_defines == 0) { _defines = vec_new(); made = 1; }" => "_defines = vec_new(); made = 1;" -> "axis 5: the clean harness behind -D ABPROBE"
+# mutant: banner_coverage cbt/cyrius.cyr - "poison mode: alloc(), arenas, fl_alloc" => "poison mode: fl_alloc" -> "axis 6: the --poison banner does not name"
+# mutant: seam_unnamed lib/poison.cyr - "_poison_cat(&line, pos, \"seam\")" => "_poison_cat(&line, pos, \"fl\")" -> "axis 7: the documented report line is missing"
+# mutant: lost_echo_passes cbt/commands/fuzz.cyr _fuzz_ab_finish "if (echoed == 0 && ok == 1) {" => "if (echoed == 9) {" -> "axis 8: stdout = /dev/full"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 [ -x "$CC" ] || { echo "SKIP: poison_ab_differential: no compiler at $CC"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: poison_ab_differential: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
@@ -44,6 +60,7 @@ if [ -z "$CLI" ]; then
     ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$D/cyrius" 2>/dev/null ) && chmod +x "$D/cyrius" \
         || { echo "FAIL: poison_ab_differential: cbt/cyrius.cyr did not build — the compiler under test did not build it"; exit 1; }
     CLI="$D/cyrius"
+    cp "$CC" "$D/cycc"   # beside the CLI, which takes it before CYRIUS_HOME's
 fi
 # The harnesses include lib/... — a project whose lib/ is the tree's.
 P="$D/p"; mkdir -p "$P/two"; ln -s "$ROOT/lib" "$P/lib"
@@ -111,7 +128,10 @@ echo "$O4" | grep -q 'oneleg\.fcyr.*FAIL (A exit 0, B exit 3)' || fail "axis 4: 
 for h in o1 o2; do
     { printf '#ifdef ABPROBE\n'; cat "$P/over.fcyr"; printf '#endif\n'; } > "$P/two/$h.fcyr"
 done
+{ printf '#ifdef ABPROBE\n'; cat "$P/clean.fcyr"; printf '#endif\n'; } > "$P/two/o3clean.fcyr"
 rc=0; O5=$(fz two -D ABPROBE --poison=ab) || rc=$?
+echo "$O5" | grep -qE 'two/o3clean\.fcyr +PASS$' \
+    || fail "axis 5: the clean harness behind -D ABPROBE did not PASS: a leg was compiled without the define: $(echo "$O5" | grep 'o3clean')"
 n5=$(echo "$O5" | grep -c 'FAIL (A/B diverged' || true)
 [ "$n5" -eq 2 ] || fail "axis 5: $n5 of 2 overread harnesses diverged in one run — CYRIUS_POISON_B leaked into the next harness or -D ABPROBE was lost: $(echo "$O5" | grep 'two/')"
 
