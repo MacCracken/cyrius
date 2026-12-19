@@ -772,12 +772,15 @@ fn PARSE_STMT(S): i64 {
     _agc_ovr = 0;
     var fe = _flt_en;   # 6.7.16: this statement's errors are counted from here (`_FLT_TYPE_WARN`)
     _flt_en = _err_n;
+    var fu = _unseen;   # 6.7.22: and no value of another file's read yet (`_synonly_unseen`)
+    _unseen = 0;
     # 6.7.17: a statement nested in an assignment's value (a closure body) keeps the assignment's name token: `zq =
     # |a| { var t = 1; t = t + 1; return a; };` reported 'zq' under the inner `t`. CHANGELOG [6.7.17]
     var an = _asg_nti;
     _PARSE_STMT_IMPL(S);
     _asg_nti = an;
     _flt_en = fe;
+    _unseen = fu;
     _agc_ovr = ov;
     _rd_exit();
     _xd_check(S, _xd0, "statement");

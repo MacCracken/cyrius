@@ -241,6 +241,7 @@ fn _arr_sub_read(S, noff): i64 {
         _esub_load(S, ed);
         return 1;
     }
+    _synonly_unseen();   # 6.7.22: another file's array (any other base here was refused)
     EMOVI(S, 0);
     SPSC(S, 0);
     SESTYPE(S, 0);

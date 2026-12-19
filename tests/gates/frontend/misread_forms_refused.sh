@@ -30,14 +30,27 @@
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 # L rows are the same refusals under --syntax-only (`cyrius lint`); LS1 is silent there: an unknown call's result took the
-# type of its last argument, so `o.m(1.5) + 1` with `o` a sibling's struct was warned of as f64 arithmetic.
+# type of its last argument, so `o.m(1.5) + 1` with `o` a sibling's struct was warned of as f64 arithmetic. LS4 - LS6 the
+# other way: a value of another file's has no type there, which is not an integer, so it is no float mix and no non-pointer;
+# LW1 and LW2 what this file shows is still warned of, in the arguments of an unseen call and beside an unseen value too.
+# (The compiler's own --syntax-only output: `cyrius lint` forwards its errors alone.)
 #
 # mutant: array_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (_fixed_arr(S, TOKVAL(S, nt)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "F1 "
 # mutant: address_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (TOKTYP(S, nt) == 27) {" => "if (0 == 1) {" -> "F6 "
 # mutant: capture_walked src/frontend/parse/ctrl.cyr _fixed_arr "return _fixed_arr_n(S, 2, ix, noff);" => "return 0;" -> "F10 "
 # mutant: loop_variable_said src/frontend/parse/ctrl.cyr _for_in_arr "_ann_refd_mark(S, xoff);" => "" -> "F9 "
 # mutant: vec_calls_kept src/frontend/parse/ctrl.cyr _for_in_vcall "if (bad == 1) { EMOVI(S, 0); return 0; }" => "" -> "F12 "
-# mutant: unknown_call_is_float src/frontend/parse/decl/array.cyr _synonly_args "SESTYPE(S, 0);" => "" -> "LS1 "
+# mutant: unknown_call_is_float src/frontend/parse/decl/array.cyr _synonly_args "SESTYPE(S, 0);" => "" -> "LS3 "
+# mutant: unseen_method_is_integer src/frontend/parse/decl/array.cyr _synonly_chain_call "    _synonly_unseen();\n" => "" -> "LS4 "
+# mutant: unseen_fn_is_integer src/frontend/parse/fn/call.cyr PARSE_FNCALL "_synonly_fn_end(S, fi);" => "" -> "LS5 "
+# mutant: unseen_name_is_integer src/frontend/parse/expr/undef.cyr _undef_read "_synonly_unseen();" => "" -> "LS5 "
+# mutant: unseen_array_is_integer src/frontend/parse/expr/subscript.cyr _arr_sub_read "_synonly_unseen();" => "" -> "LS5 "
+# mutant: unseen_is_no_pointer src/frontend/parse/decl/gvar_init.cyr _tp_warn "if (_unseen == 1) { return 0; }" => "" -> "LS6 "
+# mutant: unseen_amp_warned src/frontend/parse/expr/pexpr.cyr _asw_post "if (_unseen == 1) { return 0; }" => "" -> "LS6 "
+# mutant: unseen_leaks_on src/frontend/parse/stmt.cyr PARSE_STMT "_unseen = 0;" => "" -> "LW1 "
+# mutant: unseen_leaks_in_zone src/frontend/parse/decl/gvar_init.cyr EMIT_GVAR_INITS "_unseen = 0;" => "" -> "LW2 "
+# mutant: seen_is_unseen src/frontend/parse/decl/array.cyr _synonly_fn_end "if (_fn_nodef(S, fi) == 1) {" => "if (0 == 0) {" -> "LW1 "
+# mutant: truth_test_muted src/frontend/parse/expr/pexpr.cyr _FLT_TYPE_WARN "if (kind < 3 || kind == 5) { return 0; }" => "return 0;" -> "LW1 "
 # mutant: one_word_refused src/frontend/parse/ctrl.cyr _for_in_arr "if (_fa_n <= 1) { return 0; }" => "" -> "FV7 "
 # mutant: float_index src/frontend/parse/expr/subscript.cyr _sub_index "if (t == F64_TYID) {" => "if (0 == 1) {" -> "S1 "
 # mutant: f32_index src/frontend/parse/expr/subscript.cyr _sub_index "if (t == F32_TYID) {" => "if (0 == 1) {" -> "S4 "
@@ -112,6 +125,14 @@ silent() {
     printf '%b' "$3" > "$T/$1.cyr"
     build x86_64 "$T/$1" --syntax-only
     if [ "$rc" -eq 0 ] && [ -z "$got" ]; then ok "$1 (--syntax-only): $2"; else bad "$1 (--syntax-only): $2: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; fi
+}
+# warned <row> <what> <every warning line, \n between; none: ''> <source>: what the compiler says of types with the flags
+# `cyrius lint` passes. (It names each unseen fn too, with no place: not read here.)
+warned() {
+    printf '%b' "$4" > "$T/$1.cyr"
+    build x86_64 "$T/$1" "--syntax-only --allow-undef"
+    got=$(echo "$got" | grep -av '^warning: undefined function' || true)
+    if [ "$rc" -eq 0 ] && [ "$got" = "$(printf '%b' "$3")" ]; then ok "$1 (--syntax-only): $2"; else bad "$1 (--syntax-only): $2: rc $rc $(echo "$got" | head -4 | tr '\n' '|')"; fi
 }
 # lines <row> <what> <every error and warning line, \n between> <source>
 lines() {
@@ -216,7 +237,20 @@ runs SV1 55 "f64_to of an f64 and of an f32" "${SV}${SW}return a[f64_to(x)] * 10
 runs SV2 15 "calls that take a float and return an integer" "${SV}${SW}return a[hi(x)] + a[hs(1.5)] + a[hg<f64>(x)] + a[q.i(x)] - a[callptr(&hi, x)]; }\n"
 runs SV3 19 "a comparison, & and >>, f64_lt, &&" "${SV}${SW}return a[x > 1.0] + a[x & 0] + a[f64_lt(x, 2.0)] + a[x >> 62] + a[x > 1.0 && y > 2.0] - 4; }\n"
 runs SV4 6 "the difference of two *f64" "${SV}${SW}var d: f64[4]; var p: *f64 = &d; var r: *f64 = p + 2; return a[r - p]; }\n"
-silent LS1 "a sibling's method called with a float gives no float: lint warned of f64 arithmetic" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
+silent LS1 "a sibling's method called with a float gives no float" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
+
+# A value of another file's: no float mix (LS4 a receiver this file cannot see, LS5 a fn, a name), no non-pointer (LS6).
+U4='fn f(o: T9, x: f64, y: f32): i64 {\nx = x + o.m(1.5);\nx += o.m(x);\nx = o.m(x) * 2.0;\nx = x + o.k.m(1.5);\nif (o.m(x) > 2.0) { x = x - o.m(1); }\nx = x / o.m();\nx = x + o.d;\nx = o.d * x;\nx += o.a.b;\nx = x + o.a[1];\ny = y * o.m(1) + o.d;\nvar z: f64 = x + (o.d);\nwhile (x < o.d) { x = x + o.d; }\nreturn 0;\n}\n'
+U5='var gx: f64 = 1.5;\nvar gy: f64 = gx + sib(1);\nvar gz: f64 = gx * SIBV;\nfn f(x: f64, y: f32): f64 {\nx = x + sib(1.5);\nx = sib(x) * 2.0;\nx = x + g9<i64>(1);\nx = x + sib(1).d;\nx = x - sib(1)[2];\nif (sib(x) < x) { x += sib(1); }\nx = x + SIBV;\nx = SIBV * 2.0;\nx = x + SIBA[1];\nx = x + SIBS.d;\nx = x + SIBS.m(1);\ny = y - sib(1);\nreturn x * sib(x);\n}\n'
+U6='var gp: *i64 = SIBV;\nfn f(o: T9, p: *i64): i64 {\nvar a: *i64 = sib(1);\nvar b: *i64 = o.m(1);\nvar c: *i64 = o.d;\np = SIBV;\np = sib(1);\np = o.m(1);\np = g9<i64>(1);\nreturn &p - o.d;\n}\n'
+warned LS4 "a sibling's method and field beside an f64 and an f32" '' "$U4"
+warned LS5 "a sibling's fn, generic, global, array and struct" '' "$U5"
+warned LS6 "... in a *T, and off the address of one" '' "$U6"
+WA=": f64 arithmetic with a non-f64 right operand"
+WT=": a truth test of a float tests its bits (-0.0 is true) - compare with 0.0"
+WP=": assigning non-pointer to typed pointer"
+warned LW1 "what the file shows: a fn below, an unseen call's argument, the statement after one, one nested in it, a truth test beside one" "warning:<source>:2:16$WA\nwarning:<source>:3:14$WA\nwarning:<source>:5:10$WA\nwarning:<source>:6:16$WT\nwarning:<source>:8:6$WP\nwarning:<source>:9:24$WA" 'fn f(o: T9, x: f64, p: *i64): i64 {\nx = x + lati(1);\nx = sib(x + 1);\nx = x + latf(1);\nx = x + 1;\nif (sib(1) && x) { return 1; }\np = sib(1);\np = 5;\nif (sib(1)) { x = x + 1; }\nreturn 0;\n}\nfn lati(y): i64 { return y; }\nfn latf(y): f64 { return 1.0; }\n'
+warned LW2 "... and a zone global after one set from an unseen value" "warning:<source>:3:21$WA" 'var gx: f64 = 1.5;\nvar gy: f64 = gx + sib(1);\nvar gz: f64 = gx + 1;\n'
 
 echo "M. a mod with no name"
 MN="\`mod\` needs a name: \`mod NAME;\` prefixes the functions of its file, to the file's end or to its next \`mod NAME;\`"
@@ -299,6 +333,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((329 - SKIPS))
+FLOOR=$((334 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
