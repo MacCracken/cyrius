@@ -5444,7 +5444,9 @@ no comma, backslash or control byte. The build stops at a wrong count (`2 names 
 an empty one, and `names` on a struct.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
-renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
+renumbering a variant cannot desynchronise the codec. Values need not be contiguous. A variant may have any name: through
+6.7.22 one called `v`, `sb`, `a` or `json`, as the codecs' own parameters are, was written and read as another. Only an enum
+that has such a name itself, with such a variant, is refused: rename one.
 
 ⚠ **Why a name and not a number.** `{"fmt":"RGBA8"}` is self-describing; `{"fmt":3}` is
 indistinguishable from any other integer field. A tagged object (`{"PixelFormat":"RGBA8"}`)

@@ -1796,6 +1796,45 @@ fn PP_DNAME_BAD(S, base, at, what, nm): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — A VARIANT'S CONSTANT IN ITS ENUM'S CODECS. They compare with the constant, by its name, and one called as the
+# codec's own parameter is (`enum Key { a; sb; }`) named that instead: `E_to_json` wrote `"a"` for any value, and
+# `E_from_json_str("\"json\"")` answered the text's address. Such a variant is written `E.V`, which no local hides. An
+# enum that has such a name itself cannot be written so, and is refused. CHANGELOG [6.7.23]
+fn PP_DVCONST(S, out, op, mi): i64 {
+    var n = PP_DFN(S, mi);
+    if (_pp_dlocal(n) == 1) {
+        if (_pp_dlocal(_pp_dsn) == 1) { PP_DVCONST_BAD(S, n); }
+        op = op + PP_EMIT_STR(out, op, _pp_dsn);
+        op = op + PP_EMIT_STR(out, op, ".");
+    }
+    return op + PP_EMIT_STR(out, op, n);
+}
+# 1 = `n` is a parameter of the codecs PP_DVCONST writes into.
+fn _pp_dlocal(n): i64 {
+    return _pp_dword_in(n, "v sb a json _ep _ea ");
+}
+# 1 = the NUL-terminated `n` is one of `w`'s words, each followed by a blank.
+fn _pp_dword_in(n, w): i64 {
+    while (load8(w) != 0) {
+        var i = 0;
+        while (load8(w + i) == load8(n + i)) { i = i + 1; }
+        if (load8(w + i) == 32) { if (load8(n + i) == 0) { return 1; } }
+        while (load8(w) != 32) { w = w + 1; }
+        w = w + 1;
+    }
+    return 0;
+}
+fn PP_DVCONST_BAD(S, n): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    PRSTR("#derive: the enum '");
+    PRSTR(_pp_dsn);
+    PRSTR("' and its variant '");
+    PRSTR(n);
+    PRSTR("' both have a name the derived codecs use themselves -- rename one of them\n");
+    _die(1);
+    return 0;
+}
+
 # Emit #derive(Serialize) — generates Name_to_json function after struct def
 # ip points to '#' of #derive. out+op is the output position.
 # Returns new ip (past the struct). Updates op via S+0x197008.
@@ -1856,7 +1895,7 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
     var mi = 0;
     while (mi < mcount) {
         op = op + PP_EMIT_STR(out, op, "if (v == ");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = PP_DVCONST(S, out, op, mi);
         op = op + PP_EMIT_STR(out, op, ") { str_builder_add_cstr(sb, \"\\\"");
         op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\\\"\"); return 0; }\n");
@@ -1877,7 +1916,7 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
         op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(json, \"");
         op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\") == 1) { return Ok(");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = PP_DVCONST(S, out, op, mi);
         op = op + PP_EMIT_STR(out, op, "); }\n");
         mi = mi + 1;
     }
@@ -1906,7 +1945,7 @@ fn PP_DENUM_VAL_FN(S, out, op, mcount, vis): i64 {
         op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(_ep, \"");
         op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\") == 1) { store64(_ea, ");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = PP_DVCONST(S, out, op, mi);
         op = op + PP_EMIT_STR(out, op, "); return 1; }\n");
         mi = mi + 1;
     }
@@ -1923,7 +1962,7 @@ fn PP_DENUM_WRITER_A(S, out, op, mcount, vis): i64 {
     var mi = 0;
     while (mi < mcount) {
         op = op + PP_EMIT_STR(out, op, "if (v == ");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = PP_DVCONST(S, out, op, mi);
         op = op + PP_EMIT_STR(out, op, ") { return str_builder_add_cstr_a(a, sb, \"\\\"");
         op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\\\"\"); }\n");

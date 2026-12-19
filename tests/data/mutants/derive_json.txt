@@ -36,3 +36,4 @@ matrix_dirty_block src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "memset(e, 0, r *
 matrix_alloc_lost src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (e == 0) { return 0 - 1; }" => "if (e == 0) { return 0; }" -> crossos/derive_matrix.tcyr "A: each refused alone answers 0"
 matrix_counts_keyed src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "store8(&_pp_dshadow + i, 1);" => "store8(&_pp_dshadow + i, 0);" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"
 matrix_first_key src/frontend/lex/pp/serialize.cyr PP_DFIRST "if (PP_DFIELD_SHADOW(S, i) == 0) { return 0; }" => "return 0;" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"
+enum_name_hidden src/frontend/lex/pp/derive.cyr _pp_dlocal "return _pp_dword_in(n, \"v sb a json _ep _ea \");" => "return 0;" -> derive/derive_enum_codec.tcyr "E_to_json_a"

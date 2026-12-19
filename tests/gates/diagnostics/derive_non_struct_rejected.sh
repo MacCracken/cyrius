@@ -26,6 +26,7 @@
 # lands". Enum support is a separate feature (a name<->value codec plus the parse direction)
 # whose JSON shape is a maintainer design call; this gate covers the end of the silence.
 #
+# mutant: both_named src/frontend/lex/pp/derive.cyr PP_DVCONST "if (_pp_dlocal(_pp_dsn) == 1) {" => "if (_pp_dlocal(_pp_dsn) == 2) {" -> "axis 9"
 # mutant: unread_is_empty src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (field_count + _pp_dfull == 0) { return op; }" => "" -> "axis 8"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -280,6 +281,22 @@ if [ "$rc" -ne 0 ]; then
 else
     echo "  ok axis 8: #derive(accessors) alone on an empty struct still builds"
 fi
+
+# axis 9 - 6.7.23: an enum named as a codec's own parameter is (`sb`, `v`, `a`, `json`) with a variant named so too has no
+# spelling of that variant the codec could write, and is refused by name; either one alone builds
+# (tests/tcyr/derive/derive_enum_codec.tcyr has the variants). Through 6.7.22 it was written as another variant. CHANGELOG [6.7.23]
+printf 'include "lib/syscalls.cyr"\n#derive(Serialize)\nenum sb { a; B; }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$E")" -eq 1 ] && grep -qx "error:<source>:2:1: #derive: the enum 'sb' and its variant 'a' both have a name the derived codecs use themselves -- rename one of them" "$E"; then
+    echo "  ok axis 9: an enum 'sb' with a variant 'a' is refused by name"
+else
+    echo "  FAIL axis 9: an enum 'sb' with a variant 'a': rc=$rc, $(head -c 200 "$E")"
+    fail=1
+fi
+printf 'include "lib/syscalls.cyr"\n#derive(Serialize)\nenum sb { A; B; }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -ne 0 ]; then echo "  FAIL axis 9: an enum 'sb' with no such variant was refused: $(head -c 200 "$E")"; fail=1
+else echo "  ok axis 9: an enum 'sb' with no such variant builds"; fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: derive-declaration-kinds"; exit 1; }
 echo "PASS: derive-declaration-kinds — struct and enum derives generate codecs; a payload enum and anything else is rejected loudly"
