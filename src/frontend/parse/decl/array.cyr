@@ -44,6 +44,7 @@ fn _synonly_skip_chain(S): i64 {
 # receiver of no known struct too (`_field_load_on`'s `sid == 0` and unknown-field arms), where `x.m<i64>(1)` was
 # "expected ';', got '>'" and `x.f.m(1)` "expected ';', got '('" — a bounded T bound to a scalar among them (6.7.16's D4).
 fn _synonly_chain_call(S): i64 {
+    _synonly_unseen();
     var go = 1;
     while (go == 1) {
         _synonly_skip_chain(S);
@@ -71,6 +72,8 @@ fn _synonly_mlist(S): i64 {
 }
 # `(args)` at the cursor: each argument through PCMPE, the `)` consumed. A named argument's `name:` label is stepped
 # first (`_pd_label_at`): `a.h.m(k: 2)` is valid once the struct is in scope, and was "expected ')', got ':'". CHANGELOG [6.7.16]
+# The result is a word of no known type: it kept the last argument's, so `o.m(1.5) + 1` was warned of as "f64 arithmetic"
+# with `o` a sibling's (`_synonly_unseen` below). CHANGELOG [6.7.22]
 fn _synonly_args(S): i64 {
     STI(S, GTI(S) + 1);   # consume (
     if (PEEKT(S) != 11) {
@@ -83,6 +86,27 @@ fn _synonly_args(S): i64 {
         }
     }
     _expect_step(S, 11);
+    SPSC(S, 0);
+    SESTYPE(S, 0);
+    return 0;
+}
+# ⛔ 6.7.22 — --syntax-only, A VALUE OF ANOTHER FILE'S HAS NO KNOWN TYPE, AND NO TYPE IS NOT AN INTEGER. `x + o.m(1)`, `x *
+# sib(1)`, `x + o.d` and `x + SIBV` beside an f64 x were warned of as a float and integer mix, and `p = sib(1)` with `p:
+# *i64` as no pointer, where the method, the fn, the field and the global may be an f64 or a pointer. (`cyrius lint`, whose
+# pre-pass this is, forwards errors alone: the warnings are a direct `cycc --syntax-only`'s.) A
+# statement that read one gives no warning that rests on an operand's having no type: a mix (`_FLT_TYPE_WARN`, kinds 0, 1,
+# 2 and 5), an assignment to a `*T` (`_tp_warn`), `&p + n` (`_asw_post`). The build sees the type, and warns. Marked by a
+# chain past an unseen receiver or field (`_synonly_chain_call`), a name that is nothing here (`_undef_read`; subscripted,
+# `_arr_sub_read`) and a call of a fn no text of this file defines (`_synonly_fn_end`, after its arguments: a mix in one is
+# warned of). CHANGELOG [6.7.22]
+fn _synonly_unseen(): i64 {
+    if (_syntax_only == 1) { _unseen = 1; }
+    return 0;
+}
+# The call of fn `fi` just parsed (PARSE_FNCALL).
+fn _synonly_fn_end(S, fi): i64 {
+    if (_syntax_only == 0) { return 0; }
+    if (_fn_nodef(S, fi) == 1) { _unseen = 1; }
     return 0;
 }
 

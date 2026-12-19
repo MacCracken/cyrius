@@ -1,0 +1,99 @@
+# struct_literal_named_zero_size_field.tcyr — a named struct literal may leave out a field of no size (6.7.22).
+#
+# THE DEFECT (the user's f5, 2026-12-18; every target: the frontend's literal reader). `S { k: 5 }` with `struct S { k; e:
+# E; }` and `struct E { }` was "missing struct field in initializer", and `e:` cannot be named (a nested struct field), so
+# no named literal of S compiled, where the positional `S { 5 }` did. A field left out is the error only when it has
+# bytes. The refusals are tests/gates/frontend/misread_forms_refused.sh's Z rows. Mutation: `_sl_named_left`
+# (src/frontend/parse/decl/struct_lit.cyr) without its `_fld_zsz` test - this file stops compiling.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+
+struct NE { }
+struct NF { e: NE; w: i64[0]; }            # no bytes, two fields
+union NU { }
+struct NL { k; e: NE; }                    # last
+struct NA { k; e: NE[3]; }                 # an array of them
+struct NZ { k; w: i64[0]; }                # T[0]
+struct NN { k; f: NF; u: NU; }             # a struct whose fields have none, a union
+struct NM { e: NE; a: i8; z: NE[2]; b: f32; w: i64[0]; c: i16; f: NF; }   # first, between, last
+struct NB<T> { v: T; e: NE; }
+# More than 64 fields, the one of no size the 64th: `z0` is field 64, whose bit was field 0's, so a complete literal was
+# "struct field initialized twice", and one short of it compiled and read 0.
+struct NW {
+    a0; a1; a2; a3; a4; a5; a6; a7; a8; a9; a10; a11; a12; a13; a14; a15; a16; a17; a18; a19; a20; a21; a22; a23;
+    a24; a25; a26; a27; a28; a29; a30; a31; a32; a33; a34; a35; a36; a37; a38; a39; a40; a41; a42; a43; a44; a45;
+    a46; a47; a48; a49; a50; a51; a52; a53; a54; a55; a56; a57; a58; a59; a60; a61; a62; e: NE; z0; z1; z2;
+}
+
+var nz_l = NL { k: 5 };                    # the declaration zone: in the image
+var nz_m = NM { c: 0 - 300, b: 2.5, a: 0 - 7 };
+fn nz_two(): i64 { return 2; }
+var nz_w = NW {
+    a0: 0, a1: 1, a2: 2, a3: 3, a4: 4, a5: 5, a6: 6, a7: 7, a8: 8, a9: 9, a10: 10, a11: 11, a12: 12, a13: 13,
+    a14: 14, a15: 15, a16: 16, a17: 17, a18: 18, a19: 19, a20: 20, a21: 21, a22: 22, a23: 23, a24: 24, a25: 25,
+    a26: 26, a27: 27, a28: 28, a29: 29, a30: 30, a31: 31, a32: 32, a33: 33, a34: 34, a35: 35, a36: 36, a37: 37,
+    a38: 38, a39: 39, a40: 40, a41: 41, a42: 42, a43: 43, a44: 44, a45: 45, a46: 46, a47: 47, a48: 48, a49: 49,
+    a50: 50, a51: 51, a52: 52, a53: 53, a54: 54, a55: 55, a56: 56, a57: 57, a58: 58, a59: 59, a60: 60, a61: 61,
+    a62: 62, z0: 100, z1: 101, z2: 102
+};
+var nz_r = NL { k: nz_two() };             # ... and at startup
+
+fn local_last(): i64 { var s = NL { k: 5 }; return s.k; }
+fn local_annotated(): i64 { var s: NL = NL { k: 6 }; return s.k; }
+fn local_wrapped(): i64 { var s = (NL { k: 7, }); return s.k; }
+fn local_array(): i64 { var s = NA { k: 8 }; return s.k; }
+fn local_empty_array(): i64 { var s = NZ { k: 9 }; return s.k; }
+fn local_holder(): i64 { var s = NN { k: 10 }; return s.k; }
+fn local_mixed(): i64 {
+    var s = NM { b: 1.5, a: 0 - 3, c: 4 };
+    return s.a * 1000 + f64_to(f32_to(s.b) * 10.0) * 10 + s.c;
+}
+# The bytes after the literal are another local's: nothing is stored for the field left out.
+fn local_neighbours(): i64 {
+    var a: i64[2];
+    a[0] = 11; a[1] = 22;
+    var s = NM { a: 1, b: 0.5, c: 2 };
+    var b: i64[2];
+    b[0] = 33; b[1] = 44;
+    var t = NM { a: 3, b: 0.5, c: 4 };
+    return a[0] + a[1] + b[0] + b[1] + s.a + s.c + t.a + t.c;
+}
+fn local_generic(): i64 { var s = NB<i32> { v: 12 }; var t = NB<f64> { v: 1.5 }; return s.v * 10 + f64_to(t.v * 2.0); }
+fn local_closure(): i64 { var n = 3; var f = |x| { var s = NL { k: x + n }; return s.k; }; return callptr(f, 4); }
+fn local_wide(): i64 {
+    var s = NW {
+        a0: 1, a1: 2, a2: 3, a3: 4, a4: 5, a5: 6, a6: 7, a7: 8, a8: 9, a9: 10, a10: 11, a11: 12, a12: 13, a13: 14,
+        a14: 15, a15: 16, a16: 17, a17: 18, a18: 19, a19: 20, a20: 21, a21: 22, a22: 23, a23: 24, a24: 25, a25: 26,
+        a26: 27, a27: 28, a28: 29, a29: 30, a30: 31, a31: 32, a32: 33, a33: 34, a34: 35, a35: 36, a36: 37, a37: 38,
+        a38: 39, a39: 40, a40: 41, a41: 42, a42: 43, a43: 44, a44: 45, a45: 46, a46: 47, a47: 48, a48: 49, a49: 50,
+        a50: 51, a51: 52, a52: 53, a53: 54, a54: 55, a55: 56, a56: 57, a57: 58, a58: 59, a59: 60, a60: 61, a61: 62,
+        a62: 63, z0: 101, z1: 102, z2: 103
+    };
+    return s.a0 + s.a1 * 10 + s.a62 * 1000 + s.z0 * 100000 + s.z2;
+}
+fn local_returned(): NM { var s = NM { a: 1, b: 2.0, c: 3 }; return s; }
+
+alloc_init();
+var nz_t = NL { k: 13 };                   # after the first statement
+assert_eq(nz_l.k, 5, "a zone global: NL { k: 5 }");
+assert_eq(nz_r.k, 2, "a zone global set at startup");
+assert_eq(nz_m.a * 1000 + nz_m.c, 0 - 7300, "a zone global: the fields round the ones left out");
+assert_eq(f64_to(f32_to(nz_m.b) * 10.0), 25, "a zone global: its f32 field");
+assert_eq(nz_t.k, 13, "a global after the first statement");
+assert_eq(local_last(), 5, "a local: the filed program");
+assert_eq(local_annotated(), 6, "with its annotation");
+assert_eq(local_wrapped(), 7, "in parentheses, a trailing comma");
+assert_eq(local_array(), 8, "an array of zero-size elements left out");
+assert_eq(local_empty_array(), 9, "an i64[0] left out");
+assert_eq(local_holder(), 10, "a struct and a union of no size left out");
+assert_eq(local_mixed(), 0 - 2846, "first, between and last, the fields out of order");
+assert_eq(local_neighbours(), 120, "the neighbours are untouched");
+assert_eq(local_generic(), 123, "a generic struct at two types");
+assert_eq(local_closure(), 7, "in a closure");
+assert_eq(nz_w.a0 + nz_w.a1 * 10 + nz_w.a62 * 1000 + nz_w.z0 * 100000 + nz_w.z2, 10062112, "66 fields with bytes: a zone global");
+assert_eq(local_wide(), 10163124, "66 fields with bytes: a local");
+assert_eq(sizeof(NW), 528, "its size");
+var nz_q = local_returned();
+assert_eq(nz_q.a * 10 + nz_q.c, 13, "returned and bound");
+assert_eq(sizeof(NL) + sizeof(NM), 15, "the sizes: 8 and 7");
+var r = assert_summary();

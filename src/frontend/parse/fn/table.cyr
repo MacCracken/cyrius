@@ -506,6 +506,11 @@ fn FINDFN(S, noff): i64 {
         }
         i = i + 1;
     }
+    # 6.7.22: a fn below a refused bare `mod;`, by the name it is written with (parse/fn/def.cyr).
+    if (_mod_bare_on == 1) {
+        i = _mod_bare_fn(S, noff);
+        if (i >= 0) { return i; }
+    }
     # 6.7.0 (A2): `T_Trait_m`, and an ambiguous `T_m` (reported; -1). See `_tr_fallback`.
     if (_ti_n > 0) {
         var _tq = _tr_fallback(S, noff);

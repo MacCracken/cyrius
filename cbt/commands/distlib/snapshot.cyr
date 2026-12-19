@@ -151,7 +151,8 @@ fn _distlib_resolve_dispatcher(root, leaf): i64 {
 }
 
 # Which stdlib leaves DEFINE a name — a fn, a var or an enum member, in any spelling the compiler
-# accepts, or (6.7.22) a fn it makes of one, a method's `S_m` or a `#derive`'s? The index the owner rule (_distlib_symbol_owner) walks.
+# accepts, or (6.7.22) a const, a type or a fn it makes of one, a method's `S_m` or a `#derive`'s? The index the
+# owner rule (_distlib_symbol_owner) walks.
 # v6.6.3 — SNAPSHOT CACHE. The owner lookup used to `dir_list` the whole stdlib
 # snapshot and `alloc` + read EVERY `.cyr` file on EVERY call, and the verify loop calls it
 # ONCE PER UNDEFINED SYMBOL. cyrius's allocator is an arena that never frees, so the cost
@@ -190,6 +191,7 @@ var _dl_snap_root = 0;
 var _dl_snap_names = 0;   # vec of cstr: the LEAF each entry answers for (`alloc`, `unicode`), byte order
 var _dl_snap_sets = 0;    # vec of i64: each leaf's _src_ids set of declared names
 var _dl_snap_made = 0;    # vec of i64: each leaf's _src_ids set of the fns the compiler makes of what it declares
+var _dl_snap_type = 0;    # vec of i64: each leaf's _src_ids set of its consts and types (the verify's alone)
 var _dl_snap_trait = 0;   # vec of { trait Str, fn Str }: each fn of a `trait` block of the snapshot
 var _dl_snap_impl = 0;    # vec of { trait Str, type Str, its leaf's set }: each `impl Tr for S`
 var _dl_snap_own = 0;     # vec of cstr: each leaf's dispatcher, 0 until asked (_distlib_snap_owner)
@@ -212,6 +214,7 @@ fn _distlib_snap_cache(root): i64 {
     _dl_snap_names = vec_new();
     _dl_snap_sets = vec_new();
     _dl_snap_made = vec_new();
+    _dl_snap_type = vec_new();
     _dl_snap_trait = vec_new();
     _dl_snap_impl = vec_new();
     _dl_snap_own = vec_new();
@@ -239,13 +242,15 @@ fn _distlib_snap_cache(root): i64 {
             # their `_*_data` siblings, so a per-file owner would not compile. CHANGELOG [6.6.18]
             if (is_dir(str_from(fp)) == 1) {
                 var fmade = _src_ids_new(0);
-                if (fmade == 0) { _err("distlib: out of memory"); return 0 - 1; }
-                var fset = _distlib_snap_family(fp, fmade);
+                var ftype = _src_ids_new(0);
+                if (fmade == 0 || ftype == 0) { _err("distlib: out of memory"); return 0 - 1; }
+                var fset = _distlib_snap_family(fp, fmade, ftype);
                 if (fset < 0) { return 0 - 1; }
                 if (fset > 0) {
                     vec_push(_dl_snap_names, ed);
                     vec_push(_dl_snap_sets, fset);
                     vec_push(_dl_snap_made, fmade);
+                    vec_push(_dl_snap_type, ftype);
                     vec_push(_dl_snap_own, 0);
                     vec_push(_dl_snap_fold, 0 - 1);
                 }
@@ -260,8 +265,9 @@ fn _distlib_snap_cache(root): i64 {
         if (fb == 0) { _err_ctx("distlib: cannot read stdlib file", fp); return 0 - 1; }
         if (got <= 0) { continue; }
         var made = _src_ids_new(0);
-        if (made == 0) { _err("distlib: out of memory"); return 0 - 1; }
-        var set = _distlib_snap_index(fb, got, fp, 0, made);
+        var types = _src_ids_new(0);
+        if (made == 0 || types == 0) { _err("distlib: out of memory"); return 0 - 1; }
+        var set = _distlib_snap_index(fb, got, fp, 0, made, types);
         if (set == 0) { _err("distlib: out of memory"); return 0 - 1; }
         var lname = alloc(el - 3);
         memcpy(lname, ed, el - 4);
@@ -269,10 +275,11 @@ fn _distlib_snap_cache(root): i64 {
         vec_push(_dl_snap_names, lname);
         vec_push(_dl_snap_sets, set);
         vec_push(_dl_snap_made, made);
+        vec_push(_dl_snap_type, types);
         vec_push(_dl_snap_own, 0);
         vec_push(_dl_snap_fold, 0 - 1);
     }
-    if (_distlib_snap_defaults() != 0) { _err("distlib: out of memory"); return 0 - 1; }
+    if (_distlib_reg_defaults(_dl_snap_impl, _dl_snap_trait) != 0) { _err("distlib: out of memory"); return 0 - 1; }
     _dl_snap_root = root;
     return 0;
 }
@@ -280,8 +287,8 @@ fn _distlib_snap_cache(root): i64 {
 # One declared-name set for every `.cyr` of family directory `dir` (6.6.18, D1): the union, in
 # `_dep_name_cmp` order — the order `cyrius deps` and the verify unit expand it in. Answers the
 # set, 0 for a directory with no `.cyr` (not a leaf), or -1 after naming why it was unreadable. The
-# fns the compiler makes go to `made`.
-fn _distlib_snap_family(dir, made): i64 {
+# fns the compiler makes go to `made`, the consts and types to `types`.
+fn _distlib_snap_family(dir, made, types): i64 {
     var fents = _cbt_list_dir(dir, "the sidecar verify cannot attribute that family's symbols");
     if (fents == 0) { return 0 - 1; }
     vec_sort_by(fents, &_dep_name_cmp);
@@ -301,7 +308,7 @@ fn _distlib_snap_family(dir, made): i64 {
             if (set == 0) { _err("distlib: out of memory"); return 0 - 1; }
         }
         if (got <= 0) { continue; }
-        if (_distlib_snap_index(fb, got, mp, set, made) == 0) { _err("distlib: out of memory"); return 0 - 1; }
+        if (_distlib_snap_index(fb, got, mp, set, made, types) == 0) { _err("distlib: out of memory"); return 0 - 1; }
     }
     return set;
 }
@@ -309,37 +316,12 @@ fn _distlib_snap_family(dir, made): i64 {
 # The declared-name set of one snapshot file (buffer fb[0, n), blanked here in place — the
 # cache owns it), added to `into` (a family's shared set) or to a fresh set when `into` is 0.
 # Adds the file to the "lost" index when its braces do not balance. 0 on OOM.
-# ⛔ 6.7.22 — AND THE FNS THE COMPILER MAKES OF THEM, to `made`: `fn m1` of `impl S` is registered as
-# `S_m1`, a `#derive(accessors)` writes `S_x` and `S_set_x`. A bundle that needed a leaf for one of those
-# alone got its sidecar without the leaf, rc 0. A set of its own: an [embed] NAME is held against what
-# the leaves declare (_embed_owner_check). CHANGELOG [6.7.22]
-fn _distlib_snap_index(fb, n, fp, into, made): i64 {
-    _src_blank_noncode(fb, n);
+fn _distlib_snap_index(fb, n, fp, into, made, types): i64 {
     var set = into;
     if (set == 0) { set = _src_ids_new(0); }
     if (set == 0) { return 0; }
-    var w: *SrcWalk = _src_walk(fb, n);
-    while (_src_next(w) == 1) {
-        var kd = w.kind;
-        if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
-            # the name the compiler says is undefined: `net_dial` below `mod net;`. CHANGELOG [6.7.22]
-            var sym = _src_sym(w);
-            if (_src_ids_add(set, str_data(sym), str_len(sym)) != 0) { return 0; }
-        }
-        elif (kd == SRC_DECL_METHOD) {
-            if (w.tyn == 0) { vec_push(_dl_snap_trait, _distlib_pair(fb + w.tr, w.trn, fb + w.at, w.n, 0)); }
-            elif (_distlib_made(made, str_new(fb + w.ty, w.tyn), "_", fb + w.at, w.n) != 0) { return 0; }
-        }
-        if (kd == SRC_DECL_STRUCT || kd == SRC_DECL_ENUM) {
-            if (_distlib_snap_derived(w, made) != 0) { return 0; }
-        }
-    }
-    var i = 0;
-    while (i < vec_len(w.impls)) {
-        var m = vec_get(w.impls, i);
-        vec_push(_dl_snap_impl, _distlib_pair(fb + load64(m), load64(m + 8), fb + load64(m + 16), load64(m + 24), made));
-        i = i + 1;
-    }
+    var w: *SrcWalk = _distlib_reg_index(fb, n, set, made, _dl_snap_trait, _dl_snap_impl, types);
+    if (w == 0) { return 0; }
     if (w.raw != 0) {
         if (_src_ids_add_decl_tokens(_dl_snap_lost, fb, n) != 0) { return 0; }
         vec_push(_dl_snap_lostf, fp);
@@ -347,6 +329,49 @@ fn _distlib_snap_index(fb, n, fp, into, made): i64 {
         vec_push(_dl_snap_lostn, n);
     }
     return set;
+}
+
+# The names the compiler registers for the file fb[0, n), blanked here in place: the snapshot's (above)
+# and the project's own ([embed]'s collision check). `set` gets each fn, var and enum member, `types` each
+# const and type; `traits` and `impls` what _distlib_reg_defaults needs. The walk, read to its end, or 0 on
+# OOM.
+# ⛔ 6.7.22 — AND THE FNS THE COMPILER MAKES OF THEM, to `made`: `fn m1` of `impl S` is registered as
+# `S_m1`, of `impl Tr for S` as `S_Tr_m1` too, a `#derive(accessors)` writes `S_x` and `S_set_x`. A bundle
+# that needed a leaf for one of those alone got its sidecar without the leaf, rc 0. CHANGELOG [6.7.22]
+fn _distlib_reg_index(fb, n, set, made, traits, impls, types): *SrcWalk {
+    _src_blank_noncode(fb, n);
+    var w: *SrcWalk = _src_walk(fb, n);
+    while (_src_next(w) == 1) {
+        var kd = w.kind;
+        if (kd == SRC_DECL_METHOD) {
+            if (w.tyn == 0) { vec_push(traits, _distlib_pair(fb + w.tr, w.trn, fb + w.at, w.n, 0)); }
+            elif (_distlib_made_method(made, str_new(fb + w.ty, w.tyn), str_new(fb + w.tr, w.trn), fb + w.at, w.n) != 0) { return 0; }
+            continue;
+        }
+        # the name the compiler says is undefined: `net_dial` below `mod net;`. CHANGELOG [6.7.22]
+        var sym = _src_sym(w);
+        var to = types;
+        if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) { to = set; }
+        if (_src_ids_add(to, str_data(sym), str_len(sym)) != 0) { return 0; }
+        if (kd == SRC_DECL_STRUCT || kd == SRC_DECL_ENUM) {
+            if (_distlib_snap_derived(w, made) != 0) { return 0; }
+        }
+    }
+    var i = 0;
+    while (i < vec_len(w.impls)) {
+        var m = vec_get(w.impls, i);
+        vec_push(impls, _distlib_pair(fb + load64(m), load64(m + 8), fb + load64(m + 16), load64(m + 24), made));
+        i = i + 1;
+    }
+    # 6.7.22: and the bare name a `use m.f` binds. A fn of that name takes it from the alias (FINDFN asks for a fn first),
+    # so an [embed] key `f` built and f() was the embed's; a bundle that calls one needs the leaf that binds it.
+    i = 0;
+    while (i < vec_len(w.uses)) {
+        var u = vec_get(w.uses, i);
+        if (_src_ids_add(made, fb + load64(u), load64(u + 8)) != 0) { return 0; }
+        i = i + 1;
+    }
+    return w;
 }
 
 # { the Str a[0, an), the Str b[0, bn), x }
@@ -366,6 +391,19 @@ fn _distlib_made(made, ty: Str, mid, nm, n): i64 {
     str_builder_add(sb, str_new(nm, n));
     var s = str_builder_build(sb);
     return _src_ids_add(made, str_data(s), str_len(s));
+}
+
+# Add the names of the method nm[0, n) of `ty` to the set `made`: `S_m`, and `S_Tr_m` when it is trait `tr`'s
+# (an inherent one's is empty). 0, or -1 on OOM.
+fn _distlib_made_method(made, ty: Str, tr: Str, nm, n): i64 {
+    if (str_len(tr) > 0) {
+        var sb = str_builder_new();
+        str_builder_add(sb, ty);
+        str_builder_add_cstr(sb, "_");
+        str_builder_add(sb, tr);
+        if (_distlib_made(made, str_builder_build(sb), "_", nm, n) != 0) { return 0 - 1; }
+    }
+    return _distlib_made(made, ty, "_", nm, n);
 }
 
 # Add what the `#derive` lines above the struct or enum `w` stands on generate to `made`, the names of
@@ -406,31 +444,39 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     return 0;
 }
 
-# A trait's default body is a fn of every type that implements it, `S_t` for `fn t` of `trait Tr` and
-# `impl Tr for S`, the trait in any leaf. (One with no body the impl defines itself: the same name.) The
-# snapshot is read whole first. 0, or -1 on OOM.
-fn _distlib_snap_defaults(): i64 {
+# A trait's default body is a fn of every type that implements it, `S_t` and `S_Tr_t` for `fn t` of `trait Tr`
+# and `impl Tr for S`, the trait in any file of `traits`. (One with no body the impl defines itself: the same
+# names.) Every file is read first. 0, or -1 on OOM.
+fn _distlib_reg_defaults(impls, traits): i64 {
     var i = 0;
-    while (i < vec_len(_dl_snap_impl)) {
-        var m = vec_get(_dl_snap_impl, i);
+    while (i < vec_len(impls)) {
+        var m = vec_get(impls, i);
         i = i + 1;
         var k = 0;
-        while (k < vec_len(_dl_snap_trait)) {
-            var t = vec_get(_dl_snap_trait, k);
+        while (k < vec_len(traits)) {
+            var t = vec_get(traits, k);
             k = k + 1;
             if (str_eq(load64(t), load64(m)) == 0) { continue; }
             var f = load64(t + 8);
-            if (_distlib_made(load64(m + 16), load64(m + 8), "_", str_data(f), str_len(f)) != 0) { return 0 - 1; }
+            var r = _distlib_made_method(load64(m + 16), load64(m + 8), load64(m), str_data(f), str_len(f));
+            if (r != 0) { return 0 - 1; }
         }
     }
     return 0;
 }
 
-# 1 when snapshot leaf `i` defines the name nm[0, n): it declares it, or the compiler makes it of what
-# the leaf declares.
+# 1 when a file defines the name nm[0, n): it declares it (`set`), or the compiler makes it of what the file
+# declares (`made`).
+fn _distlib_reg_has(set, made, nm, n): i64 {
+    if (_src_ids_has(set, nm, n) == 1) { return 1; }
+    return _src_ids_has(made, nm, n);
+}
+
+# The same of snapshot leaf `i`, its consts and types counted: a bundle that needed a leaf for `LEAF_MAX`, for a
+# struct, or for an enum by its own name (`Color.RED`) was told no leaf defines it. CHANGELOG [6.7.22]
 fn _distlib_snap_has(i, nm, n): i64 {
-    if (_src_ids_has(vec_get(_dl_snap_sets, i), nm, n) == 1) { return 1; }
-    return _src_ids_has(vec_get(_dl_snap_made, i), nm, n);
+    if (_src_ids_has(vec_get(_dl_snap_type, i), nm, n) == 1) { return 1; }
+    return _distlib_reg_has(vec_get(_dl_snap_sets, i), vec_get(_dl_snap_made, i), nm, n);
 }
 
 # The unbalanced snapshot file that spells `fn <name>` / `var <name>` somewhere, or 0.

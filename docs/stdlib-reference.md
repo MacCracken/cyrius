@@ -900,6 +900,15 @@ program between threads, search it with `regex_search_a` / `regex_match_a`, whic
 answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
 
+A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
+is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
+copies `{n}`, `{n,}` and `{n,m}` make of a group are one group, which holds the last copy that matched,
+as under `*` and `+`. A group keeps the last value it was given: `(a|(b)){2}` over `"ba"` leaves group
+2 at the `b`, though the second copy took the `a` (PCRE's and Python's rule). A group that took no part
+answers -1 (`(a){0,2}(b)` over `"b"`, and any group under `{0}`), and the groups after it keep their
+numbers. A tenth `(` is refused. Through 6.7.21 each copy was a group of its own, so `b` was group 3
+there and `(a){10}` was refused.
+
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
 class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.

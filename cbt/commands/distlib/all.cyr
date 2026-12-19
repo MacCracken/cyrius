@@ -2,13 +2,16 @@
 # ================================================================
 # Split from cbt/commands.cyr at 6.7.18, unchanged; cbt/cyrius.cyr includes the pieces in order. CHANGELOG [6.7.18]
 
-# Pull every undefined symbol name out of a captured cycc diagnostic stream.
+# Pull every undefined symbol name out of a captured cycc diagnostic stream. A missing type, and a missing
+# const where a const is needed (`var w: i64[KN]`), have words of their own. CHANGELOG [6.7.22]
 fn _distlib_collect_undefined(errbuf, elen, names): i64 {
     var p = 0;
     while (p < elen) {
         var m = 0;
         if (p + 20 < elen && memeq(errbuf + p, "undefined function '", 20) == 1) { m = 20; }
         elif (p + 20 < elen && memeq(errbuf + p, "undefined variable '", 20) == 1) { m = 20; }
+        elif (p + 14 < elen && memeq(errbuf + p, "unknown type '", 14) == 1) { m = 14; }
+        elif (p + 14 < elen && memeq(errbuf + p, "unknown name '", 14) == 1) { m = 14; }
         if (m > 0) {
             var ns = p + m;
             var ne = ns;

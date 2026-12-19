@@ -559,6 +559,21 @@ Refused, by name (`cannot subscript 'a': ...`):
 - `a[i][j]` and `a[i].x` — a subscript's result is an element, not an array or a struct — and `&a[i]`:
   write `&a + i * sizeof(T)` (or `p + i`).
 
+**The index is an integer** (6.7.22, the user's decision f2, 2026-12-18). One the compiler knows to be an `f64` or an
+`f32` — a float literal, a name, field or element declared one, a call that returns one, arithmetic on them — is one
+error at the index, on every base (an array, a `*T`, a slice, a `*T` or array field, a call's result) and in every
+position (a read, a store, `OP=`, a `for` step, inside another subscript). Through 6.7.21 the float's bits were the
+index, so `a[1.5]` read or wrote far outside the array, with no message:
+
+```text
+error:<source>:1:52: a subscript's index is an integer, and this one is an f64 - convert it, `f64_to(x)`
+    fn main(): i64 { var a: i64[3]; a[1] = 7; return a[1.5]; }
+                                                       ^
+```
+
+A comparison, `&`, `%` or a shift of floats gives an integer and is an index like any other. An untyped variable that
+holds a float (`var x = 1.5; a[x]`) has no type to judge: its bits are the index, as before.
+
 ⚠ Before 6.7.8 a pointer (`var p: *i64`) and an `f64` / `f32` / `bool` element array were
 refused here; `p[i]` was spelled `load16(p + i * 2)` and an `f32[N]` element
 `load32(&a + i * 4)`. `h.p[i]` and `f()[i]` were syntax errors (`expected ';', got '['`):
@@ -674,6 +689,14 @@ var r = add(20, 22);   # r = 42
   statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
   modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
   `include` took it, `main` included.
+
+  **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
+  does but the file's next `mod NAME;` or its end, so put the functions that take no prefix above the line, or in another
+  file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
+
+  ```text
+  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`
+  ```
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
   `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,
@@ -1039,6 +1062,7 @@ for (var i = 0; i < 10; i = i + 1) { ... }
 # for-in crashed or failed to compile). The loop variable belongs to the loop.
 for i in 0..10 { ... }          # i = 0, 1, ..., 9
 for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
+# A fixed array is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
 
 # Break / Continue
 # `break` leaves the NEAREST ENCLOSING while, loop, do, for, switch or match (v6.5.20 —
@@ -1059,6 +1083,22 @@ loop {
     if (skip == 1) { continue; }
 }
 ```
+
+**`for x in a` over a fixed array is refused by name** (6.7.22, the user's decision f1, 2026-12-18). A collection is a vec,
+and a fixed array (`var a: T[N]`, `var b[N]`, `stack var b[N]`; a local, a global or a capture, of any element type) is
+not one: through 6.7.21 its first bytes were read as a vec's header, so the loop compiled with no message and crashed.
+It is one error, at the collection, for `a`, `&a` and either in parentheses, and it gives the loop to write:
+
+```text
+error:<source>:4:14: `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }`
+        for x in a { n += x; }
+                 ^
+```
+
+An array of structs, pointers or any other element no subscript loads is reached at `&a + i * sizeof(T)` in the same loop,
+and the message says so. An array field keeps its own message (`for x in s.w`: *array field 'w' used as a value*). A bare
+buffer of one word (`var v[8]` in a fn, `var v[1]` at top level) is a variable that may hold a vec's address, and
+`for x in v` walks that vec, as before. A `*T` is an address like any untyped one: `for x in p` walks the vec it points at.
 
 An error in a header — the condition of an `if` / `elif` / `while` / `for`, a `for .. in` range or collection, a
 `switch` or `match` subject — is that header's: the block is parsed as usual and each of its statements reports its
@@ -1685,6 +1725,9 @@ literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) 
 6.7.15 `unexpected '}'`). A field of no size (an empty struct `e: E`, `e: E[3]`, `e: i64[0]`) has no leaf,
 so it takes no element, first, last or between two others: `struct S { k; e: E; }` is `S { 5 }`. Only a
 value of its own struct is its element (`S { 5, e0 }`) (6.7.22).
+The named form leaves it out too (6.7.22, the user's decision f5, 2026-12-18): `S { k: 5 }` is the whole literal, where
+through 6.7.21 it was *missing struct field in initializer*, with no way to name `e`. A field with bytes left out is still
+that error.
 
 **A struct literal is an initializer.** It is the whole initializer of a declaration (`var p = P { .. };`,
 `var p: P = P { .. };`), and nothing else: as an assignment's right side (`G = P { 5 };`, a local, at top
@@ -6749,12 +6792,18 @@ instruction.
 - `NAME` is an identifier (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters) and not a reserved
   word (`match`, `syscall`, `sizeof`, `load8`, …): it becomes `fn NAME()`. `X` and `X_len` cannot
   both be declared, and a name may appear once. A `NAME` or `NAME_len` that is already declared —
-  by any leaf of the pinned stdlib snapshot, by `[build] entry` or `[build] modules`, or by a `.cyr`
-  under `src/` or `lib/` — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
+  by `[build] entry` or `[build] modules`, by a `.cyr` under `src/` or `lib/`, or by any leaf of the
+  pinned stdlib snapshot (its functions, variables and enum members; in the project's own files a
+  `const` and a type count too) — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
   definition wins", the stdlib would silently win in your build, and the embed would silently
-  replace the stdlib function in every consumer of a bundle that carries it. The one leaf not
-  counted is the project's own fold — the snapshot leaf named for its `[package] name`, which
-  declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
+  replace the stdlib function in every consumer of a bundle that carries it. The names compared
+  are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
+  `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
+  `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
+  `S_x`, `S_set_x`, `S_to_json` and its other functions. The bare name a `use net.blob;` binds is
+  compared too, so `blob` is refused beside it: a function of that name takes it from the alias.
+  The one leaf not counted is the project's own fold — the snapshot leaf named for its `[package]
+  name`, which declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
 - The path is relative to the project and stays inside it: no leading `/`, no `\`, no `:` (a
   drive, or an NTFS stream such as `.git::$INDEX_ALLOCATION`), no `..`, no control character, no
   8.3 short-name component (`~` and a digit, as in `GIT~1`), no code point HFS+ ignores (U+200C–200F,

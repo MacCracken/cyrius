@@ -1210,6 +1210,128 @@ fn _for_step_replay(S): i64 {
     _for_step_assign(S, noff);
     return 0;
 }
+# `vec_len(v)`, or `vec_get(v, i)` with `i` the index's hidden variable (-1: the length): lib/vec.cyr's, v the collection's
+# hidden variable; a program that never included it gets the undefined-function report. A refused collection (`bad` 1)
+# calls neither: the loop runs no time, and its refusal stays the one error.
+fn _for_in_vcall(S, col, i, bad): i64 {
+    if (bad == 1) { EMOVI(S, 0); return 0; }
+    _HTLOAD(S, col);
+    EPUSHR(S);
+    var nm = "vec_len";
+    var argc = 1;
+    if (i != 0 - 1) {
+        _HTLOAD(S, i);
+        EPUSHR(S);
+        nm = "vec_get";
+        argc = 2;
+    }
+    ECALLPOPS(S, argc);
+    NPOS_GUARD(S, 16);
+    var np = GNPOS(S);
+    S64(S + 0xEC00000 + np, load64(nm));   # seven letters and the NUL
+    SNPOS(S, np + 8);
+    var fi = FINDFN(S, np);
+    if (fi < 0) { fi = REGFN(S, np); }
+    var off = L64(_fnt_offsets + fi * 8);
+    if (off >= 0) { ECALLTO(S, off); } else { ECALLFIX(S, fi); }
+    ECALLCLEAN(S, argc);
+    return 0;
+}
+# ⛔ 6.7.22 — `for x in a` OVER A FIXED ARRAY IS REFUSED BY NAME (the user's f1, 2026-12-18). `for .. in` walks a range or a
+# vec, and any collection that is no range was taken for a vec's address: a fixed array gave its first word (`a`) or its
+# own address (`&a`), so `var a: i64[3]; .. for x in a { .. }` compiled with no message and died on the vec's header at run
+# time. One error, at the collection, with the counted loop to write instead. A collection that IS the array: its name or
+# `&name`, inside any parentheses - a local, a capture, a static or a global, of any element type. An array field says its
+# own ("array field 'w' used as a value"). A bare one-word buffer read by its name (`var v[8]`, a top-level `var v[1]`)
+# holds one value, a vec's address as well as any, and is walked as the variable it is. CHANGELOG [6.7.22]
+#
+# 1 = the collection at tokens [b, cursor) is a fixed array, refused; the loop variable `xoff` is marked as one a refused
+# declaration declared, so its uses in the body add nothing (`for p in pts { p.x }`).
+fn _for_in_arr(S, b, xoff): i64 {
+    var nt = _ie_unparen(S, b, GTI(S));
+    var at = nt;
+    var amp = 0;
+    if (TOKTYP(S, nt) == 27) {
+        amp = 1;
+        nt = _ie_unparen(S, nt + 1, _ie_pe);
+    }
+    if (_ie_pe != nt + 1) { return 0; }
+    if (TOKTYP(S, nt) != 2) { return 0; }
+    if (_fixed_arr(S, TOKVAL(S, nt)) == 0) { return 0; }
+    if (_fa_d == 0) { if (amp == 0) { if (_fa_n <= 1) { return 0; } } }
+    _for_in_arr_err(S, at, TOKVAL(S, nt));
+    _ann_refd_mark(S, xoff);
+    return 1;
+}
+fn _for_in_bind(S, h): i64 {
+    if (h >= 0) { return _ann_refd_bind_l(S, h); }
+    return _ann_refd_bind_g(S, 0 - 2 - h);
+}
+# 1 = `noff` names a fixed array here, resolved as a read of it is (a local, a capture, a global or a static): `_fa_d` its
+# element descriptor (`_ek_*`; 0 a bare `var b[N]`) and `_fa_n` its N (a bare one's words).
+var _fa_d = 0;
+var _fa_n = 0;
+fn _fixed_arr(S, noff): i64 {
+    if (_lc_find(S, noff) >= 0) { return 0; }
+    var ix = 0 - 1;
+    if (GINFN(S) == 1) { ix = FINDLOCAL(S, noff); }
+    if (ix >= 0) {
+        _fa_d = GLAEW(S, ix);
+        _fa_n = GLSPAN(S, ix);
+        return _fixed_arr_n(S, 1, ix, noff);
+    }
+    if (_cl_capturing == 1) { if (_cl_env_lidx >= 0) {
+            ix = _cl_snap_find(S, noff);
+            if (ix >= 0) {
+                _fa_d = _cl_snap_aew(ix);
+                _fa_n = _cl_snap_span(ix);
+                return _fixed_arr_n(S, 2, ix, noff);
+            }
+        } }
+    ix = _findvar_core(S, noff);
+    if (ix < 0) { return 0; }
+    _fa_d = _arr_gdesc(S, ix);
+    _fa_n = L64(_vars_base + ix * 8) / 8;
+    return _fixed_arr_n(S, 3, ix, noff);
+}
+fn _fixed_arr_n(S, k, ix, noff): i64 {
+    if (_fa_d == 0) { return _sub_bare(S, noff, k, ix); }
+    _fa_n = _bck_alen(S, k, ix, noff);
+    return 1;
+}
+# The refusal at token `ti`, `_fixed_arr`'s answer naming the form: the subscript an integer, float or bool element takes,
+# the address of any other, a declaration with an element type for a bare array. Once per token (a generic's instances
+# read the same tokens), under --syntax-only too: the array is declared in this file.
+fn _for_in_arr_err(S, ti, noff): i64 {
+    if (_panic == 1) { return 0; }
+    if (_derr_seen(ti, "_for_in_arr_err", noff, 0) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": `for .. in` walks a range or a vec, and '");
+    PRSTR(S + 0xEC00000 + noff);
+    PRSTR("' is a fixed array - ");
+    if (_fa_d == 0) {
+        PRSTR("declare it `var ");
+        PRSTR(S + 0xEC00000 + noff);
+        PRSTR(": T[N]` and ");
+        _fa_n = 0 - 1;
+    }
+    PRSTR("write `for i in 0..");
+    if (_fa_n >= 0) { PRNUM(_fa_n); } else { PRSTR("N"); }   # a typed array's N is known, 0 too
+    PRSTR(" { .. ");
+    var w = _ek_w(_fa_d);
+    if (_fa_d == 0) { w = 8; }
+    if (w == 0 || w > 8) { PRSTR("&"); }
+    PRSTR(S + 0xEC00000 + noff);
+    if (w == 0 || w > 8) { PRSTR(" + i * sizeof(T)"); } else { PRSTR("[i]"); }
+    PRSTR(" .. }`\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    STI(S, sv);
+    return 0;
+}
 
 fn PARSE_FOR(S): i64 {
     var p0 = _panic;   # 6.7.16: see _blk_open
@@ -1241,26 +1363,11 @@ fn PARSE_FOR(S): i64 {
                 # COLLECTION for-in: for item in expr { body }
                 # rax has the collection (vec pointer)
                 # Store collection in hidden var
+                var fibad = _for_in_arr(S, fiti + 2, finoff);   # 6.7.22: a fixed array, refused by name
                 var ficol = _HTEMP(S);
                 _HTSTORE(S, ficol);
                 # Get length: call vec_len(collection)
-                _HTLOAD(S, ficol);
-                EPUSHR(S);
-                ECALLPOPS(S, 1);
-                var vlfi = FINDFN(S, 0);
-                # Find vec_len — search by building name
-                NPOS_GUARD(S, 16);
-                var vlnp = GNPOS(S);
-                store8(S + 0xEC00000 + vlnp, 118); store8(S + 0xEC00000 + vlnp + 1, 101);
-                store8(S + 0xEC00000 + vlnp + 2, 99); store8(S + 0xEC00000 + vlnp + 3, 95);
-                store8(S + 0xEC00000 + vlnp + 4, 108); store8(S + 0xEC00000 + vlnp + 5, 101);
-                store8(S + 0xEC00000 + vlnp + 6, 110); store8(S + 0xEC00000 + vlnp + 7, 0);
-                SNPOS(S, vlnp + 8);
-                vlfi = FINDFN(S, vlnp);
-                if (vlfi < 0) { vlfi = REGFN(S, vlnp); }
-                var vloff = L64(_fnt_offsets + vlfi * 8);
-                if (vloff >= 0) { ECALLTO(S, vloff); } else { ECALLFIX(S, vlfi); }
-                ECALLCLEAN(S, 1);
+                _for_in_vcall(S, ficol, 0 - 1, fibad);
                 # Store length in hidden var
                 var filen = _HTEMP(S);
                 _HTSTORE(S, filen);
@@ -1287,6 +1394,7 @@ fn PARSE_FOR(S): i64 {
                 }
                 # Item var
                 fiitem = _HTNAMED(S, finoff);
+                if (fibad == 1) { _for_in_bind(S, fiitem); }
                 EMOVI(S, 0);
                 _HTSTORE(S, fiitem);
                 # Loop: while (idx < len)
@@ -1309,24 +1417,7 @@ fn PARSE_FOR(S): i64 {
                 ECMPR(S);
                 var ficond = EJCC(S, 0x8D);
                 # item = vec_get(collection, idx)
-                _HTLOAD(S, ficol);
-                EPUSHR(S);
-                _HTLOAD(S, fili);
-                EPUSHR(S);
-                ECALLPOPS(S, 2);
-                var vgfi = FINDFN(S, 0);
-                NPOS_GUARD(S, 16);
-                var vgnp = GNPOS(S);
-                store8(S + 0xEC00000 + vgnp, 118); store8(S + 0xEC00000 + vgnp + 1, 101);
-                store8(S + 0xEC00000 + vgnp + 2, 99); store8(S + 0xEC00000 + vgnp + 3, 95);
-                store8(S + 0xEC00000 + vgnp + 4, 103); store8(S + 0xEC00000 + vgnp + 5, 101);
-                store8(S + 0xEC00000 + vgnp + 6, 116); store8(S + 0xEC00000 + vgnp + 7, 0);
-                SNPOS(S, vgnp + 8);
-                vgfi = FINDFN(S, vgnp);
-                if (vgfi < 0) { vgfi = REGFN(S, vgnp); }
-                var vgoff = L64(_fnt_offsets + vgfi * 8);
-                if (vgoff >= 0) { ECALLTO(S, vgoff); } else { ECALLFIX(S, vgfi); }
-                ECALLCLEAN(S, 2);
+                _for_in_vcall(S, ficol, fili, fibad);
                 _HTSTORE(S, fiitem);
                 # Body
                 var fibb = _blk_open(S, p0, _hdr_brace(S, fiti + 2));

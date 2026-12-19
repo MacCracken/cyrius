@@ -792,6 +792,56 @@ Repair release 4.
   module's line still holds for the rest; with a line in each module the source build and the bundle agree.
 - A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
 
+#### `for x in a` over a fixed array is refused (the user's decision f1, 2026-12-18; lane finds)
+
+- **Stops compiling:** a `for .. in` whose collection is a fixed array, `a` or `&a` with `var a: T[N]` or `var a[N]`:
+  `` `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }` ``. The loop took
+  the array's first bytes for a vec's header and crashed. Write the counted loop the message gives.
+- **The one use that worked:** a vec kept by hand in an array, its three words filled as lib/vec.cyr lays them out
+  (`for x in &hdr`), or its handle in element 0 of an array (`for x in h` with `var h: i64[2]`). Copy it out first: `var v
+  = &hdr; for x in v { .. }`, `var v = h[0]; for x in v { .. }`. A handle in a one-word buffer (`var v[8]` in a fn, `var
+  v[1]` at top level) is walked as before.
+
+#### A float subscript is refused (the user's decision f2, 2026-12-18; lane finds)
+
+- **Stops compiling:** `a[i]` whose index is an `f64` or an `f32` by its type, read, stored or compound, on an array, a
+  `*T`, a slice, a field or a call's result: `a subscript's index is an integer, and this one is an f64 - convert it,
+  `f64_to(x)``. The float's bits were the index, so the access landed far outside the object. Write `a[f64_to(x)]`
+  (truncating toward zero), and `a[f64_to(f32_to(y))]` for an `f32`.
+- **One such index did work:** 0.0, whose bits are 0. It is refused too.
+
+#### A bare `mod;` is refused (the user's decision f3, 2026-12-18; lane finds)
+
+- **Stops compiling:** `mod;`, and a `mod` whose name is missing in any other way: `` `mod` needs a name: .. ``, at the
+  `mod`. It did nothing: below `mod us; .. mod;` a function was still `us_f`. Delete the line and every name stays what it
+  is. To end the prefix, move the functions below it above `mod us;`, or to a file of their own.
+
+#### A struct literal and a field of no size (the user's decision f5, 2026-12-18; lane finds)
+
+- **Compiles now:** a named literal that leaves out an empty struct's field or a `T[0]`, `S { k: 5 }`.
+- **`kernel;` builds, changes what it computes:** a constant positional global literal of a struct with an empty struct's
+  field (`var g = S { 5, 6 };`) is in the image, so the program reads its values. It read 0, with the warning that the
+  initializer runs after the program.
+
+#### An `[embed]` NAME is compared with the names the compiler registers (the user's decision f4, 2026-12-18; lane finds)
+
+- **Builds now:** a NAME that is the short name of a function below a `mod`: with `mod net; fn blob()`, the key `blob`.
+- **Stops building, by name:** a NAME (or its `NAME_len`) that is the registered one, `net_blob`: the source's function
+  silently replaced the embedded bytes' accessor. The same for a function the compiler makes: a method's `S_m` and
+  `S_Tr_m`, a trait's default body, a `#derive`'s `S_x`, `S_set_x` or `S_to_json`. Choose another key.
+- **Stops building, by name:** a NAME that a stdlib leaf's `use m.NAME;` binds (the project's own was refused already, as
+  the function's short name).
+- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, or a leaf's
+  function by the bare name the leaf's `use` binds, gets that leaf in its sidecar.
+
+#### lib/regex.cyr: a repeated group keeps its number (the user's decision f6, 2026-12-18; lane finds)
+
+- **Answers differently:** `regex_group_start` / `regex_group_end` and the `caps` of `regex_search_a` / `regex_match_a`, for a
+  pattern that repeats a capture group with `{..}`. The copies were groups of their own: a program that read `b` of
+  `(a){2}(b)` as group 3 reads group 2 now, and group 1 is the last `a`, not the first. Number the groups by their `(` in
+  the pattern. `(?:..)`, `*`, `+` and `?` are as they were, and so is what a pattern matches.
+- **Compiles now:** a pattern refused because its copies passed nine groups, such as `(a){10}` or `(\d+)(\.(\d+)){4}`.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:

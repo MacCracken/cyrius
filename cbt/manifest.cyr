@@ -926,29 +926,16 @@ fn _embed_e_path(e): i64 { return load64(e + 8); }
 fn _embed_e_bytes(e): i64 { return load64(e + 16); }
 fn _embed_e_len(e): i64 { return load64(e + 24); }
 
-# The names a module `fn NAME()` cannot take. DERIVED (tests/gates/toolchain/
-# embed_manifest_refusals.sh checks this list against the compiler): every TOKNAME_BUILTIN name
-# and every IS_KEYWORD_TOK statement keyword (src/common/util.cyr), plus the identifier-spelled
-# intrinsics PARSE_FACTOR lowers inline — `sizeof` / `mulh64` (_is_ident_intrinsic,
-# src/frontend/parse/builtin.cyr) and `fncall0`..`fncall8` (_IS_FNCALL_NAME) — which sit in neither
-# table. Since 6.6.20 the compiler refuses declaring them (`_RSV_INTRINSIC_DECL`, parse/builtin.cyr) —
-# before, `fn sizeof()` declared and its call was a parse error.
-fn _embed_reserved_list(): i64 {
-    return " syscall load8 store8 load16 load32 load64 store16 store32 store64 f64_add f64_sub f64_mul f64_div f64_from f64_to f64_eq f64_lt f64_gt f64_neg f64_abs f64_floor f64_ceil f64_sin f64_cos f64_exp f64_ln f64_log2 f64_exp2 f64v_add f64v_sub f64v_mul f64_round f64v_div f64v_sqrt f64v_abs f64v_fmadd ret2 rethi f64_atan union bitget bitset bitclr u128 defer secret f64v_dot f64v_scale f64v_axpy f32_from f32_to async await f32v_add f32v_sub f32v_mul f32v_fmadd f32v_dot iv_add iv_sub iv_mul iv_dp8 iv_and iv_or iv_xor iv_shr iv_shl iv_tbl8 f32v8_add f32v8_sub f32v8_mul f32v8_fma f32v8_dot f64v256_add f64v256_sub f64v256_mul f64v256_div f64v256_fmadd f64v256_dot f64v256_scale f64v256_abs f64v256_sqrt f64_le f64_ge f64_trunc private var if while else fn return struct asm elif break continue for switch case default enum mod pub public use match in impl trait const true false do dyn shared object stack f64_sqrt callptr sizeof mulh64 fncall0 fncall1 fncall2 fncall3 fncall4 fncall5 fncall6 fncall7 fncall8 ";
-}
-
+# 1 when a module `fn NAME()` cannot be declared: a word the compiler lexes as a keyword or a builtin (cbt/srcscan.cyr
+# `_src_reserved`), or an identifier-spelled intrinsic PARSE_FACTOR lowers inline — `sizeof` / `mulh64`
+# (_is_ident_intrinsic, src/frontend/parse/builtin.cyr) and `fncall0`..`fncall8` (_IS_FNCALL_NAME) — which are names
+# everywhere else (`mod sizeof;`). Since 6.6.20 the compiler refuses declaring them (`_RSV_INTRINSIC_DECL`,
+# parse/builtin.cyr) — before, `fn sizeof()` declared and its call was a parse error. The two lists together are checked
+# against the compiler by tests/gates/toolchain/embed_manifest_refusals.sh (axis 5).
 fn _embed_reserved(name): i64 {
-    var l = _embed_reserved_list();
-    var ll = strlen(l);
-    var nl = strlen(name);
-    var i = 0;
-    while (i + nl + 1 < ll) {
-        if (load8(l + i) == 32 && load8(l + i + nl + 1) == 32) {
-            if (memeq(l + i + 1, name, nl) == 1) { return 1; }
-        }
-        i = i + 1;
-    }
-    return 0;
+    var n = strlen(name);
+    if (_src_reserved(name, n) == 1) { return 1; }
+    return _src_in_list(" sizeof mulh64 fncall0 fncall1 fncall2 fncall3 fncall4 fncall5 fncall6 fncall7 fncall8 ", name, n);
 }
 
 # 0 when `name` can be an [embed] NAME, else why not.

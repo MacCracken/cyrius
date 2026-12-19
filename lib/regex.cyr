@@ -201,6 +201,10 @@ public fn str_replace_all(s, old, new_str): i64 {
 # A pattern matches BYTES: . and a negated class take one byte, and [é] is the class of é's two
 # bytes. With REGEX_UNICODE it matches code points: see regex_compile_a.
 #
+# A capture group's number is its `(`'s position in the pattern. The copies a {n,m} makes of a group
+# write that group's slots, so it holds the last copy that matched, as under * and +; a slot keeps the
+# last value it was given. (The user's f6, 2026-12-18.) CHANGELOG [6.7.22]
+#
 # Not supported (a regular-language matcher): backreferences, lookaround,
 # Unicode property classes (\p{L}), the multiline flag. The folded regex
 # library lib/niyama.cyr (docs/ecosystem.md) has five engines; its bre
@@ -253,12 +257,12 @@ const _RP_RANGES  = 32;
 const _RP_SAVES   = 40;
 const _RP_HDR     = _RP_SAVES + REGEX_MAX_SAVES * 8;
 
-# An atom or a group as its quantifier needs it: where its code starts, and how many classes and
-# capture groups came before it. For a group that is still open (the pattern itself is the
+# An atom or a group as its quantifier needs it: where its code starts, and how many classes came
+# before it. For a group that is still open (the pattern itself is the
 # outermost) also its capture number (0 for (?:...)), where its current alternative starts, and the
 # JMPs that end its earlier alternatives: each holds the index + 1 of the one before it until the
 # group closes.
-struct _ReG { start; classes; groups; cap; alt; ends; }
+struct _ReG { start; classes; cap; alt; ends; }
 
 # One compile's state. It was ten module globals, so two threads compiling at once wrote each
 # other's program. The parser runs twice over the pattern: first with `base` 0, when nothing is
@@ -509,7 +513,6 @@ fn _re_frames_for(pat, n): i64 {
 fn _re_mark_atom(st: *_ReC, g: *_ReG): i64 {
     g.start = st.n;
     g.classes = st.class_n;
-    g.groups = st.cap_n;
     return 0;
 }
 
@@ -583,8 +586,8 @@ fn _re_parse_atom(st: *_ReC): i64 {
 }
 
 # Copy the k instructions at `from` to `to` (past `from`; the two may overlap). Their branches stay
-# inside the copy, and their capture slots go up by `up`.
-fn _re_copy(st: *_ReC, from, to, k, up): i64 {
+# inside the copy, and a group in them keeps its slots.
+fn _re_copy(st: *_ReC, from, to, k): i64 {
     if (st.base == 0) { return 0; }
     var i = k - 1;
     while (i >= 0) {
@@ -593,7 +596,6 @@ fn _re_copy(st: *_ReC, from, to, k, up): i64 {
         var op = w0 & 0xFF;
         if (op == REOP_JMP || op == REOP_SPLIT) { w0 = w0 + ((to - from) << 32); }
         if (op == REOP_SPLIT) { w1 = w1 + to - from; }
-        if (op == REOP_SAVE) { w0 = w0 + (up << 8); }
         _re_put(st, to + i, w0, w1);
         i = i - 1;
     }
@@ -651,7 +653,7 @@ fn _re_quantify(st: *_ReC, g: *_ReG): i64 {
     if (c == 42) { tail = 1; }
     _re_grow(st, 1 + tail);
     if (st.err == 1) { return 0; }
-    _re_copy(st, at, at + 1, k, 0);
+    _re_copy(st, at, at + 1, k);
     _re_put_split(st, at, at + 1, at + 1 + k + tail, lazy);
     if (tail == 1) { _re_put(st, at + 1 + k, REOP_JMP | (at << 32), 0); }
     return 0;
@@ -661,9 +663,10 @@ fn _re_quantify(st: *_ReC, g: *_ReG): i64 {
 const _RE_MAX_SPLITS = 64;
 
 # {n} {n,} {n,m} over the atom g: n copies of its code, then the optional ones, each behind a branch
-# to the end; {n,} ends in a starred copy. Copy i's capture groups are numbered after copy i - 1's,
-# and the classes of each copy count against REGEX_MAX_CLASSES. A {0,..} drops its first copy, whose
-# groups keep their numbers.
+# to the end; {n,} ends in a starred copy. Each copy writes the atom's own capture groups: they were
+# numbered after the copy before, so the `b` of `(a){2}(b)` was group 3 and `(a){10}` had too many
+# (the user's f6, 2026-12-18; CHANGELOG [6.7.22]). The classes of each copy count against
+# REGEX_MAX_CLASSES. A {0,..} drops its first copy, whose groups keep their numbers.
 #
 # The copies are made from the first one's code. Each was the atom's SOURCE parsed again, so a
 # {0,1} inside a {0,1} doubled the work at every level: 22 of them took 341 ms, 30 over a minute.
@@ -684,30 +687,25 @@ fn _re_quantify_braces(st: *_ReC, g: *_ReG): i64 {
     var opt = hi - lo;
     if (opened == 1) { opt = 1; }
     if (k == 0 || opt < 0 || opt > _RE_MAX_SPLITS || hi > 1000) { st.err = 1; return 0; }
-    # copies made after the first, and the first optional one's number
-    var first = lo;
-    if (lo == 0) { first = 1; }
-    var more = first + opt - 1;
-    var groups = st.cap_n - g.groups;
+    var more = lo + opt - 1;                  # copies made after the first
+    if (lo == 0) { more = opt; }
     st.class_n = st.class_n + more * (st.class_n - g.classes);
-    st.cap_n = st.cap_n + more * groups;
-    if (st.class_n > REGEX_MAX_CLASSES || st.cap_n > 9) { st.err = 1; return 0; }
+    if (st.class_n > REGEX_MAX_CLASSES) { st.err = 1; return 0; }
     var p = at + lo * k;
     _re_grow(st, p + opt * (k + 1) + opened - st.n);
     if (st.err == 1) { return 0; }
-    var up = 2 * groups;
     # Last copy first: a {0,..}'s first optional copy overwrites the code they are all made from.
     var j = opt - 1;
     while (j >= 0) {
         var q = p + j * (k + 1);
-        _re_copy(st, at, q + 1, k, up * (first + j));
+        _re_copy(st, at, q + 1, k);
         _re_put_split(st, q, q + 1, st.n, lazy);
         j = j - 1;
     }
     if (opened == 1) { _re_put(st, st.n - 1, REOP_JMP | (p << 32), 0); }
     j = lo - 1;
     while (j > 0) {
-        _re_copy(st, at, at + j * k, k, up * j);
+        _re_copy(st, at, at + j * k, k);
         j = j - 1;
     }
     return 0;
@@ -719,7 +717,7 @@ fn _re_next_alt(st: *_ReC, g: *_ReG): i64 {
     var k = st.n - g.alt;
     _re_grow(st, 2);
     if (st.err == 1) { return 0; }
-    _re_copy(st, g.alt, g.alt + 1, k, 0);
+    _re_copy(st, g.alt, g.alt + 1, k);
     _re_put_split(st, g.alt, g.alt + 1, st.n, 0);
     _re_put(st, st.n - 1, REOP_JMP | (g.ends << 32), 0);
     g.ends = st.n;

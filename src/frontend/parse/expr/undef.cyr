@@ -326,6 +326,7 @@ fn _undef_var_report(S, ti, noff, tail): i64 {
 fn _undef_read(S, noff): i64 {
     if (_ugc_call(S, noff) == 1) { return 0; }
     if (_syntax_only == 0 || _unp_names == 1) { _undef_var_report(S, _nm_ti(S, GTI(S) - 1, noff), noff, " (missing include or enum?)"); _undef_tlist(S); }
+    _synonly_unseen();   # 6.7.22
     EMOVI(S, 0);
     return 0;
 }

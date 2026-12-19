@@ -13,7 +13,20 @@
 # and the project's own sources —
 # `[build] entry`, `[build] modules`, every .cyr under src/ and lib/ (dist/ is the output, never
 # an owner). Called once from _embed_load; returns the number refused (each named).
+#
+# ⛔ 6.7.22 (the user's f4, 2026-12-18) — THE NAMES THE COMPILER REGISTERS ARE COMPARED. The project's own files
+# were read by the name each line spells, so below `mod net;` `fn blob` refused the key `blob`, which collides
+# with nothing, and let `net_blob` build: the source's fn replaced the accessor. One index answers both halves
+# now, snapshot.cyr's _distlib_reg_index: the prefix, and the fns the compiler makes (a method's `S_m` and
+# `S_Tr_m`, a trait's default body, a `#derive`'s). CHANGELOG [6.7.22]
 var _emb_hit = 0;
+
+# The project's own files, read whole before any is compared: a trait's default body is a fn of each `impl`, in
+# whatever file.
+struct EmbOwner { path; set; made; }
+var _emb_files = 0;      # vec of *EmbOwner, in the order they are asked
+var _emb_traits = 0;     # _distlib_reg_index's `traits` and `impls` over them
+var _emb_impls = 0;
 
 fn _embed_owner_refuse(e, nm, where): i64 {
     var sb = str_builder_new();
@@ -28,8 +41,8 @@ fn _embed_owner_refuse(e, nm, where): i64 {
     return 1;
 }
 
-# Refuse every entry not yet refused whose NAME / NAME_len is in `set` (a _src_ids set).
-fn _embed_owner_check(set, ents, where): i64 {
+# Refuse every entry not yet refused whose NAME / NAME_len is in `set` or `made` (_src_ids sets).
+fn _embed_owner_check(set, made, ents, where): i64 {
     var n = 0;
     var i = 0;
     while (i < vec_len(ents)) {
@@ -41,36 +54,36 @@ fn _embed_owner_check(set, ents, where): i64 {
         if (seen == 1) { continue; }
         var nm = _embed_e_name(e);
         var nl = strlen(nm);
-        if (_src_ids_has(set, nm, nl) == 1) { n = n + _embed_owner_refuse(e, nm, where); continue; }
+        if (_distlib_reg_has(set, made, nm, nl) == 1) { n = n + _embed_owner_refuse(e, nm, where); continue; }
         var sb = str_builder_new();
         str_builder_add_cstr(sb, nm);
         str_builder_add_cstr(sb, "_len");
         var ln = str_data(str_builder_build(sb));
-        if (_src_ids_has(set, ln, nl + 4) == 1) { n = n + _embed_owner_refuse(e, ln, where); }
+        if (_distlib_reg_has(set, made, ln, nl + 4) == 1) { n = n + _embed_owner_refuse(e, ln, where); }
     }
     return n;
 }
 
-fn _embed_owner_file(path, ents): i64 {
+# Read the file at `path` as an owner.
+fn _embed_owner_file(path): i64 {
     var got = 0;
     var fb = file_read_whole(path, &got);
     if (fb == 0 || got <= 0) { return 0; }   # unreadable: the compile that includes it names it
-    _src_blank_noncode(fb, got);
-    var set = _src_ids_new(0);
-    if (set == 0) { return 0; }
-    var w: *SrcWalk = _src_walk(fb, got);
-    while (_src_next(w) == 1) {
-        if (w.kind != SRC_DECL_METHOD) { _src_ids_add(set, fb + w.at, w.n); }
-    }
-    return _embed_owner_check(set, ents, path);
+    var o: EmbOwner = alloc(sizeof(EmbOwner));
+    o.path = path;
+    o.set = _src_ids_new(0);
+    o.made = _src_ids_new(0);
+    if (o.set == 0 || o.made == 0) { return 0; }
+    _distlib_reg_index(fb, got, o.set, o.made, _emb_traits, _emb_impls, o.set);
+    vec_push(_emb_files, o);
+    return 0;
 }
 
 # Every .cyr under `dir` (links are not followed; depth-capped like dir_walk).
-fn _embed_owner_dir(dir, ents, depth): i64 {
+fn _embed_owner_dir(dir, depth): i64 {
     if (depth > 16 || is_dir(str_from(dir)) != 1) { return 0; }
     var v = vec_new();
     if (dir_list_checked(str_from(dir), v) < 0) { return 0; }
-    var n = 0;
     var i = 0;
     while (i < vec_len(v)) {
         var ed = str_data(vec_get(v, i));
@@ -79,14 +92,17 @@ fn _embed_owner_dir(dir, ents, depth): i64 {
         if (el == 0 || load8(ed) == 46) { continue; }
         var fp = make_path(dir, ed);
         if (is_symlink(str_from(fp)) == 1) { continue; }
-        if (is_dir(str_from(fp)) == 1) { n = n + _embed_owner_dir(fp, ents, depth + 1); continue; }
-        if (el > 4 && memeq(ed + el - 4, ".cyr", 4) == 1) { n = n + _embed_owner_file(fp, ents); }
+        if (is_dir(str_from(fp)) == 1) { _embed_owner_dir(fp, depth + 1); continue; }
+        if (el > 4 && memeq(ed + el - 4, ".cyr", 4) == 1) { _embed_owner_file(fp); }
     }
-    return n;
+    return 0;
 }
 
 fn _embed_collisions(ents): i64 {
     _emb_hit = vec_new();
+    _emb_files = vec_new();
+    _emb_traits = vec_new();
+    _emb_impls = vec_new();
     var n = 0;
     var root = _distlib_stdlib_root();
     if (root != 0) {
@@ -101,6 +117,7 @@ fn _embed_collisions(ents): i64 {
         while (i < vec_len(_dl_snap_names)) {
             var lname = vec_get(_dl_snap_names, i);
             var lset = vec_get(_dl_snap_sets, i);
+            var lmade = vec_get(_dl_snap_made, i);
             i = i + 1;
             if (own != 0 && streq(lname, own) == 1) { continue; }
             var sb = str_builder_new();
@@ -109,20 +126,28 @@ fn _embed_collisions(ents): i64 {
             str_builder_add_cstr(sb, " (");
             str_builder_add_cstr(sb, root);
             str_builder_add_cstr(sb, ")");
-            n = n + _embed_owner_check(lset, ents, str_data(str_builder_build(sb)));
+            n = n + _embed_owner_check(lset, lmade, ents, str_data(str_builder_build(sb)));
         }
     }
     var ent = _mf_key_str("build", "entry");
-    if (ent != 0) { n = n + _embed_owner_file(ent, ents); }
+    if (ent != 0) { _embed_owner_file(ent); }
     var bm = _mf_strs("build", "modules");
     if (bm != 0) {
         var j = 0;
-        while (j < vec_len(bm)) { n = n + _embed_owner_file(vec_get(bm, j), ents); j = j + 1; }
+        while (j < vec_len(bm)) { _embed_owner_file(vec_get(bm, j)); j = j + 1; }
     }
-    n = n + _embed_owner_dir("src", ents, 0);
-    n = n + _embed_owner_dir("lib", ents, 0);
+    _embed_owner_dir("src", 0);
+    _embed_owner_dir("lib", 0);
     # 6.7.6: a local-mode resolve vendored into build/local-deps/lib (a --locked one with no vendored
     # lib/, build/locked-deps/lib), which the compile reads first — the overlay this run set
-    if (_dep_overlay != 0) { n = n + _embed_owner_dir(_dep_overlay, ents, 0); }
+    if (_dep_overlay != 0) { _embed_owner_dir(_dep_overlay, 0); }
+    _distlib_reg_defaults(_emb_impls, _emb_traits);
+    if (root != 0) { _distlib_reg_defaults(_emb_impls, _dl_snap_trait); }
+    var f = 0;
+    while (f < vec_len(_emb_files)) {
+        var o: EmbOwner = vec_get(_emb_files, f);
+        n = n + _embed_owner_check(o.set, o.made, ents, o.path);
+        f = f + 1;
+    }
     return n;
 }

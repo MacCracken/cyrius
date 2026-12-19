@@ -4446,6 +4446,9 @@ var _err_n = 0;
 # 6.7.16 — `_err_n` where the statement being parsed began (PARSE_STMT; each declaration-zone replay entry): a float-type
 # warning stands down once the statement has reported an error (`_FLT_TYPE_WARN`). CHANGELOG [6.7.16]
 var _flt_en = 0;
+# 6.7.22 — 1 once the statement being parsed has read a value whose type this file cannot see (`_synonly_unseen`, under
+# --syntax-only alone); kept per statement as `_flt_en` is. CHANGELOG [6.7.22]
+var _unseen = 0;
 # The emitters' head: 0 = print nothing (the panic latch holds, or this report at the cursor's token was
 # printed already: `_had_error` and the latch are set as the print would have), 1 = print it.
 fn _err_once(S, id): i64 {

@@ -686,7 +686,9 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     var vc0 = GVCNT(S);
     S64(_varn_base + vc0 * 8, noff);
     S64(_vars_base + vc0 * 8, sz);
-    SVSGN(S, vc0, _arr_gsgn(S, ew, sgn, eb, _gai_ann(S, sti), sz_raw));   # 6.6.12: before the fold, so a redeclaration compares it; 6.7.6: + the typed mark; 6.7.8: + the kind, N
+    # 6.7.22: typed by its annotation, not by `eb`: an element of no size (`struct E { }`, `var a: E[3]`) read as a bare array,
+    # so `for x in a` and `a[i]` said to declare it with a type.
+    SVSGN(S, vc0, _arr_gsgn(S, ew, sgn, _gai_ann(S, sti), _gai_ann(S, sti), sz_raw));   # 6.6.12: before the fold, so a redeclaration compares it; 6.7.6: + the typed mark; 6.7.8: + the kind, N
     var vc = _gv_fold(S, vc0, sti);   # 6.6.6: a redeclaration reuses the global's slot
     _gav_set(S, vc, _gai_ann(S, sti));   # 6.7.17 (D103): an array of vectors
     SLVAR(S, vc);

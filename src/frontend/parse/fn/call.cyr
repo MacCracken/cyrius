@@ -954,5 +954,6 @@ fn PARSE_FNCALL(S, noff): i64 {
     # doesn't mis-see it as f64. (Also the D1 seam: a scalar-f64-returning callee
     # is re-tagged F64_TYID at the call site in parse_expr after this returns.)
     SESTYPE(S, 0);
+    _synonly_fn_end(S, fi);   # 6.7.22
     return 0;
 }

@@ -463,6 +463,7 @@ struct SrcWalk {
     tr;         # ... and the trait (an `impl S {`: length 0)
     trn;
     impls;      # each `impl Tr for S` read: { tr, trn, ty, tyn }
+    uses;       # each `use m.f` read: the bare name it binds, { offset, length }
     mods;       # each `mod` read: { offset, name offset, name length }, length 0 where one ends
     txt;        # what the blanker noted of the text (SrcText), or 0 ...
     ev;         # ... its conditional lines ...
@@ -520,6 +521,29 @@ fn _src_kw(w, n): i64 {
     return SRC_W_NONE;
 }
 
+# Every word the compiler lexes as a keyword or a builtin (src/common/util.cyr: TOKNAME_BUILTIN's names and
+# IS_KEYWORD_TOK's statement keywords), which is a name nowhere; `kernel` and `loop` are contextual, so names. It was
+# cbt/manifest.cyr's, for [embed] alone; checked against the compiler through it. CHANGELOG [6.7.22]
+fn _src_reserved_list(): i64 {
+    return " syscall load8 store8 load16 load32 load64 store16 store32 store64 f64_add f64_sub f64_mul f64_div f64_from f64_to f64_eq f64_lt f64_gt f64_neg f64_abs f64_floor f64_ceil f64_sin f64_cos f64_exp f64_ln f64_log2 f64_exp2 f64v_add f64v_sub f64v_mul f64_round f64v_div f64v_sqrt f64v_abs f64v_fmadd ret2 rethi f64_atan union bitget bitset bitclr u128 defer secret f64v_dot f64v_scale f64v_axpy f32_from f32_to async await f32v_add f32v_sub f32v_mul f32v_fmadd f32v_dot iv_add iv_sub iv_mul iv_dp8 iv_and iv_or iv_xor iv_shr iv_shl iv_tbl8 f32v8_add f32v8_sub f32v8_mul f32v8_fma f32v8_dot f64v256_add f64v256_sub f64v256_mul f64v256_div f64v256_fmadd f64v256_dot f64v256_scale f64v256_abs f64v256_sqrt f64_le f64_ge f64_trunc private var if while else fn return struct asm elif break continue for switch case default enum mod pub public use match in impl trait const true false do dyn shared object stack f64_sqrt callptr ";
+}
+
+# 1 iff the word w[0, n) is in `list`, its words each between two blanks.
+fn _src_in_list(list, w, n): i64 {
+    var ll = strlen(list);
+    var i = 0;
+    while (i + n + 1 < ll) {
+        if (load8(list + i) == 32 && load8(list + i + n + 1) == 32) {
+            if (memeq(list + i + 1, w, n) == 1) { return 1; }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 iff w[0, n) is one of them.
+fn _src_reserved(w, n): i64 { return _src_in_list(_src_reserved_list(), w, n); }
+
 # A walk of the _src_blank_noncode'd buffer buf[0, len), before its first declaration.
 fn _src_walk(buf, len): *SrcWalk {
     var w: SrcWalk = alloc(sizeof(SrcWalk));   # the record itself; every reader takes its address
@@ -531,6 +555,7 @@ fn _src_walk(buf, len): *SrcWalk {
     w.from = 0 - 1;
     w.mods = vec_new();
     w.impls = vec_new();
+    w.uses = vec_new();
     w.arms = vec_new();
     var t: *SrcText = _src_text_of(buf, len);
     if (t != 0) { w.txt = t; w.ev = t.ev; w.base = buf - t.buf; }
@@ -784,7 +809,7 @@ fn _src_item(w: *SrcWalk, k, s, e): i64 {
     }
     w.vr = 0;
     if (k == SRC_W_MODE) { _src_unmark(w); w.p = e; return 0; }
-    if (k == SRC_W_USE) { _src_unmark(w); w.p = e; return _src_line_item(w); }
+    if (k == SRC_W_USE) { _src_unmark(w); _src_use_note(w, e); w.p = e; return _src_line_item(w); }
     if (k == SRC_W_MOD) { _src_unmark(w); return _src_mod_item(w, s, e); }
     if (k == SRC_W_KERNEL) {
         var q = _src_skip_ws_nl(b, e, w.len);
@@ -812,6 +837,25 @@ fn _src_item(w: *SrcWalk, k, s, e): i64 {
     return _src_found(w, SRC_DECL_VAR, s, at);
 }
 
+# The `use` whose word ends at `e`: `use m.f` binds `f` for the whole compile, to `m_f`
+# (src/frontend/parse/fn/def.cyr `_tl_use`). It is one line, as the compiler reads it; any other form binds
+# nothing, and is refused there. CHANGELOG [6.7.22]
+fn _src_use_note(w: *SrcWalk, e): i64 {
+    var b = w.buf;
+    var m = _src_skip_ws(b, e, w.len);
+    var d = _src_skip_ws(b, _src_ident_end(b, m, w.len), w.len);
+    if (d == m || d >= w.len) { return 0; }
+    if (load8(b + d) != 46) { return 0; }
+    var f = _src_skip_ws(b, d + 1, w.len);
+    var fe = _src_ident_end(b, f, w.len);
+    if (fe == f) { return 0; }
+    var u = alloc(16);
+    store64(u, f);
+    store64(u + 8, fe - f);
+    vec_push(w.uses, u);
+    return 0;
+}
+
 # 1 iff only blanks stand before buf[s] on its line.
 fn _src_opens_line(buf, s): i64 {
     while (s > 0) {
@@ -823,15 +867,28 @@ fn _src_opens_line(buf, s): i64 {
     return 1;
 }
 
-# The `mod` at buf[s, e): its name and an optional `;`, on this line or below.
+# The `mod` at buf[s, e): its name and an optional `;`, on this line or below. The forms the compiler refuses
+# keep the prefix it keeps (src/frontend/parse/fn/def.cyr `_mod_step`): one with no name changes nothing, and
+# a keyword in its place is stepped with the `;` right after it (`mod if;`), else the next declaration's;
+# after a name a `.x` is stepped. `mod if;` was a module `if`, and `mod us.x;` ended `us`. CHANGELOG [6.7.22]
 fn _src_mod_item(w: *SrcWalk, s, e): i64 {
     var b = w.buf;
     w.start = 1;
     var at = _src_name_from(b, e, w.len);
     if (at < 0) { w.p = e; return 0; }
-    e = _src_ident_end(b, at, w.len);
+    var ne = _src_ident_end(b, at, w.len);
+    var q = _src_skip_ws_nl(b, ne, w.len);
+    if (_src_reserved(b + at, ne - at) == 1) {
+        w.p = e;
+        if (q < w.len && load8(b + q) == 59 && at < _src_line_end(b, e, w.len)) { _src_go(w, q + 1); }
+        return 0;
+    }
+    e = ne;
     _src_mod_push(w, s, at, e - at);
-    var q = _src_skip_ws_nl(b, e, w.len);
+    while (q < w.len && load8(b + q) == 46) {
+        e = _src_ident_end(b, _src_skip_ws_nl(b, q + 1, w.len), w.len);
+        q = _src_skip_ws_nl(b, e, w.len);
+    }
     if (q < w.len && load8(b + q) == 59) { e = q + 1; }
     _src_go(w, e);
     return 0;
@@ -1101,8 +1158,8 @@ fn _src_ids_add_text(set, buf, n): i64 {
     return 0;
 }
 
-# Add every name that follows a `fn` or `var` TOKEN anywhere in buf[0, n) (a blanked buffer),
-# at any depth and on any line position — the loose superset of the walk's fns and vars, for
+# Add every name that follows a `fn`, `var` or `const` TOKEN anywhere in buf[0, n) (a blanked buffer),
+# at any depth and on any line position — the loose superset of the walk's fns, vars and consts, for
 # a caller that must tell "not declared" from "declared where the walk could not see it". 0, or -1 (see _src_ids_add).
 fn _src_ids_add_decl_tokens(set, buf, n): i64 {
     var p = 0;
@@ -1112,6 +1169,7 @@ fn _src_ids_add_decl_tokens(set, buf, n): i64 {
             var kw = 0;
             if (e - p == 2) { if (memeq(buf + p, "fn", 2) == 1) { kw = 1; } }
             if (e - p == 3) { if (memeq(buf + p, "var", 3) == 1) { kw = 1; } }
+            if (e - p == 5) { if (memeq(buf + p, "const", 5) == 1) { kw = 1; } }
             if (kw == 1) {
                 var q = _src_skip_ws(buf, e, n);
                 if (q < n && q > e) {
