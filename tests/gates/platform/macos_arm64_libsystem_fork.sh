@@ -35,11 +35,12 @@
 #           "parent" with a bogus pid — then returns -errno via ldrsw/neg, and its b.ne skips
 #           exactly the errno path
 #
-# 6.7.22 - it read comments as code: green with the sxtw, or a bind, commented out. CHANGELOG [6.7.22]
+# 6.7.22 - it read comments as code: green with the sxtw, a bind, or one of sys_fork's two returns commented
+# out. CHANGELOG [6.7.22]
 #
 # MUTATION (programs/dev/mutate.cyr runs these), one per axis: the reroute at another arity; the fork call through
 # the slot below; a bind commented out, an nlist name one byte off; the cx stub gone; 1701 unclaimed; sys_fork
-# back on clone; the sxtw commented out.
+# back on clone, either of its returns commented out; the sxtw commented out.
 # mutant: arity src/frontend/parse/expr/callee.cyr _macho_route_lit "if (n == 1701) { if (a == 1)" => "if (n == 1701) { if (a == 2)" -> "the 1701 row does not fire EMACHO_FORK_ARM at argc 1"
 # mutant: slot src/backend/aarch64/emit.cyr EMACHO_FORK_ARM "_EMACHO_BLR_GOT(S, 7);" => "_EMACHO_BLR_GOT(S, 6);" -> "calls __got[6] for fork but _fork is bound at __got[7]"
 # mutant: bind_off src/backend/macho/emit_arm64.cyr EMITMACHO_ARM64 "    o = _macho_wbindsym(O, o, \"_pthread_detach\");" => "    # o = _macho_wbindsym(O, o, \"_pthread_detach\");" -> "GOT_SIZE 80 is not 9 slots"
@@ -47,6 +48,8 @@
 # mutant: cx_stub_gone src/backend/cx/emit.cyr - "fn EMACHO_FORK_ARM(S): i64 { return 0; }" => "" -> "has no return-0 EMACHO_FORK_ARM stub"
 # mutant: unclaimed src/backend/aarch64/emit.cyr _macho_arm_routes "    if (n == 1701) { return 1; }" => "" -> "_macho_arm_routes does not claim 1701"
 # mutant: raw_fork lib/syscalls_aarch64_linux.cyr sys_fork "return syscall(1701);" => "return syscall(SYS_CLONE, SIGCHLD, 0, 0, 0, 0);" -> "sys_fork must be"
+# mutant: fork_return_off lib/syscalls_aarch64_linux.cyr sys_fork "return syscall(1701);" => "# return syscall(1701);" -> "sys_fork must be"
+# mutant: clone_return_off lib/syscalls_aarch64_linux.cyr sys_fork "return syscall(SYS_CLONE, SIGCHLD" => "# return syscall(SYS_CLONE, SIGCHLD" -> "sys_fork must be"
 # mutant: sxtw_off src/backend/aarch64/emit.cyr EMACHO_FORK_ARM "EW(S, 0x93407C00);" => "# EW(S, 0x93407C00);" -> "EMACHO_FORK_ARM has no sxtw"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -161,9 +164,10 @@ _code "$AE" _macho_arm_routes | grep -c 'if (n == 1701) { return 1; }' >/dev/nul
     || fail "_macho_arm_routes does not claim 1701 — every sys_fork would warn 'syscall not routed'"
 
 # ── axis 6: the stdlib spells it on arm64 macOS only ──────────────────────────────────────────
+# _body, not _code: awk reads the #ifdef lines, and drops a comment only after them.
 SF=$(_body "$SA" sys_fork)
 [ -n "$SF" ] || fail "sys_fork missing from lib/syscalls_aarch64_linux.cyr"
-printf '%s\n' "$SF" | awk '/#ifdef CYRIUS_TARGET_MACOS/ {m = 1; next} /#else/ {m = 2; next} /#endif/ {m = 0}
+printf '%s\n' "$SF" | awk '/#ifdef CYRIUS_TARGET_MACOS/ {m = 1; next} /#else/ {m = 2; next} /#endif/ {m = 0} {sub(/#.*/, "")}
     m == 1 && /return syscall\(1701\);/ {a = 1} m == 2 && /return syscall\(SYS_CLONE, SIGCHLD/ {b = 1}
     END {exit !(a && b)}' \
     || fail "sys_fork must be '#ifdef CYRIUS_TARGET_MACOS / return syscall(1701); / #else / return syscall(SYS_CLONE, SIGCHLD, ...)'"
