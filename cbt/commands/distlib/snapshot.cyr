@@ -304,7 +304,9 @@ fn _distlib_snap_index(fb, n, fp, into): i64 {
     while (_src_next(w) == 1) {
         var kd = w.kind;
         if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
-            if (_src_ids_add(set, fb + w.at, w.n) != 0) { return 0; }
+            # the name the compiler says is undefined: `net_dial` below `mod net;`. CHANGELOG [6.7.22]
+            var sym = _src_sym(w);
+            if (_src_ids_add(set, str_data(sym), str_len(sym)) != 0) { return 0; }
         }
     }
     if (w.raw != 0) {

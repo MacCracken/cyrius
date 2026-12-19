@@ -1046,6 +1046,8 @@ what a project has checked in, or gates on, can move:
   by its own name, as before. `cyrius header` and `cyrius coverage` have said `net_dial` since this release too.
 - **The LSP:** `net_dial(..)`, and `dial(..)` after `use net.dial;`, have a definition and a hover; the outline and the
   workspace search list `net_dial`.
+- **`cyrius distlib`:** a bundle that calls such a fn of a stdlib leaf gets the leaf in its sidecar (it was left out).
+  No stdlib leaf has a `mod` today.
 
 ### 6.7.21
 

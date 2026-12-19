@@ -43,6 +43,10 @@
 # package's own auto-prepend).
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# 6.7.22 — axis 18: a leaf whose fn stands below `mod ml;`. The compiler names `ml_do` as undefined, the
+# declared-name set held `do`, so the sidecar was written without the leaf at rc 0.
+# mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_snap_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "axis 18"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # 6.6.11 (K8): a candidate CLI / compiler can be tested — CYRIUS_BIN / CYCC, as every gate takes.
@@ -156,6 +160,8 @@ fn skewleaf_head(x): i64 {
 fn skewleaf_do(x): i64 { return x + 16; }
 var skewleaf_v = 17;
 EOF
+printf 'mod ml;\nfn scoped(x): i64 { return x + 18; }\n' > lib/modleaf.cyr
+printf 'fn g_mod(): i64 { return ml_scoped(1); }\n' > src/g_mod.cyr
 printf 'fn g_attr(): i64 { return attrleaf_do(1); }\n' > src/g_attr.cyr
 printf 'fn g_ind(): i64 { return indleaf_do(1); }\n' > src/g_ind.cyr
 printf 'fn g_pub(): i64 { return publeaf_do(1); }\n' > src/g_pub.cyr
@@ -214,12 +220,15 @@ modules = ["src/g_skew.cyr"]
 
 [lib.skewfn]
 modules = ["src/g_skewfn.cyr"]
+
+[lib.mod]
+modules = ["src/g_mod.cyr"]
 EOF
 
 # The fake leaves must live where [deps].stdlib resolves them (CYRIUS_HOME/lib) AND where
 # the prune's own scan looks first (the package's ./lib).
 cp lib/dispatch.cyr lib/dispatch_impl.cyr lib/plainleaf.cyr lib/heavy.cyr "$W/home/lib/"
-cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf.cyr lib/skewleaf.cyr "$W/home/lib/"
+cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf.cyr lib/skewleaf.cyr lib/modleaf.cyr "$W/home/lib/"
 
 "$CLI" distlib      > "$W/base.log"  2>&1 || true
 "$CLI" distlib small > "$W/prof.log" 2>&1 || true
@@ -227,7 +236,7 @@ cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf
 "$CLI" distlib words > "$W/words.log" 2>&1 || true
 "$CLI" distlib chr   > "$W/chr.log" 2>&1 || true
 "$CLI" distlib inc   > "$W/inc.log" 2>&1 || true
-for pr in attr ind pubp tab enm skewfn; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
+for pr in attr ind pubp tab enm skewfn mod; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
 SKEW_RC=0; "$CLI" distlib skew > "$W/skew.log" 2>&1 || SKEW_RC=$?
 
 # PREMISE ROW — if the bundles did not build, every axis below is vacuous.
@@ -347,6 +356,7 @@ spelled pubp publeaf  13 "pub fn"
 spelled tab  tableaf  14 "fn<TAB>"
 spelled enm  enumleaf 15 "enum member"
 spelled skewfn skewleaf 17 "fn below two arms that share a brace"
+spelled mod  modleaf  18 "fn below a mod"
 
 # --- axis 16 (6.6.10): a declaration the reader cannot see is a HARD ERROR, not a short file ---
 # skewleaf.cyr opens a brace in each of two #ifdef arms and closes one, so the reader is still at
