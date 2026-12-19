@@ -372,7 +372,10 @@ fn lt_floor(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
     return n;
 }
 # The same in an f64 expression: a nest under a square root, divided (it read a stale position and crashed).
-fn deep(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 { return a / ((c - (f - (a - (b - (b * d))))) / (f64_sqrt((d - (a - (f - (e * h)))) - ((h - (a - (g * g))) + ((c - (c * f)) + (h * d * g)))))); }
+fn deep(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+    return a / ((c - (f - (a - (b - (b * d))))) /
+      (f64_sqrt((d - (a - (f - (e * h)))) - ((h - (a - (g * g))) + ((c - (c * f)) + (h * d * g))))));
+}
 fn deep_steps(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
     var n: f64 = S(c, S(f, S(a, S(b, M(b, d)))));
     var x: f64 = S(d, S(a, S(f, M(e, h))));
@@ -386,8 +389,10 @@ fn ends(): i64 {
     assert_eq(gt_sqrt1(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_sqrt(f)) + 1");
     assert_eq(gt_floor(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_floor(f)) * 2");
     assert_eq(lt_floor(3.0, -2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a < .. * f64_floor(f)) * 2");
-    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), "a nest under a square root, divided");
-    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), "the same nest, the root of a positive number");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125),
+      "a nest under a square root, divided");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125),
+      "the same nest, the root of a positive number");
     return 0;
 }
 fn payloads(p: f64, q: f64, one: f64): i64 {   # two quiet NaNs with different payloads
