@@ -1944,6 +1944,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/release_gate_check_verdict.sh"
 # <N>` lines) on at least one of linux, ecb, ach, cass and pi — a file whose every row is an
 # assert_skip on every leg asserted nothing anywhere, and each leg alone grades it SKIP.
 _chk_gate "$ROOT/tests/gates/toolchain/release_gate_union_verdict.sh"
+# 6.7.22 (test-suite pass D) — release-gate.sh step 3c, the gates' declared mutants, over small trees through
+# `release-gate.sh --gate-mutants <dir>`: a survivor, a mutant NOT MEASURED, a tree that declares none and a
+# `# mutant:` line the driver does not read are each RED; a stopped run leaves no process; the step is wired.
+_chk_gate "$ROOT/tests/gates/toolchain/release_gate_gate_mutants.sh"
 
 # 6.7.21 — a ratchet at 0 tautological assertion sites: a counted assertion that passes whatever the code
 # does (`assert(1, ..)`, `assert(1 == 1, ..)`, `assert_eq(1, 1, ..)`, any value compared with itself, a
@@ -3220,6 +3224,10 @@ _chk_gate "$ROOT/tests/gates/memory/bounds_mode_corpus.sh"
 # an instrumented cycc reproduces cycc; planted no-record / exit / compile deltas and a malformed
 # dump are caught. `# check: serial` (its own workers, alone after the pool). Ledger in the header.
 _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
+# 6.7.22 (test-suite pass E) — the coverage floors' reader (tests/gates/memory/coverage_floors.inc, axis E of the
+# corpus gate above) over a small lib/: what counts as a core module's public fn (no fold, no peer of another
+# target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
+_chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
 # 6.7.15 — the corpus runs clean under CYRIUS_IR=3 + CYRIUS_DCE=1 together (the IR=3 seam compacts
 # code before FIXUP's dead-code pass reads parse-time positions; only the pair acts on a stale one):
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list

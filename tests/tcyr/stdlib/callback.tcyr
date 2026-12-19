@@ -4,6 +4,7 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/callback.cyr"
 include "lib/bounds.cyr"
+include "lib/syscalls.cyr"
 include "lib/assert.cyr"
 
 alloc_init();
@@ -19,11 +20,89 @@ var mapped = vec_map(v, &double);
 assert_eq(vec_get(mapped, 0), 2, "map 0");
 assert_eq(vec_get(mapped, 2), 6, "map 2");
 
+# 6.7.22 (test-suite pass E): the other callback fns and checked accesses, which no test entered.
+test_group("callback walks");
+var seen = 0;
+fn note_item(x): i64 { seen = seen * 10 + x; return 0; }
+fn is_odd(x): i64 { return x & 1; }
+fn is_big(x): i64 { if (x > 2) { return 1; } return 0; }
+fn is_huge(x): i64 { if (x > 9) { return 1; } return 0; }
+fn is_small(x): i64 { if (x < 9) { return 1; } return 0; }
+fn shift_in(acc, x): i64 { return acc * 10 + x; }
+assert_eq(for_each(v, &note_item), 0, "for_each answers 0");
+assert_eq(seen, 123, "for_each calls the fn once per item, in order");
+var odds = vec_filter(v, &is_odd);
+assert_eq(vec_len(odds), 2, "vec_filter keeps the two odd items");
+assert_eq(vec_get(odds, 0) * 10 + vec_get(odds, 1), 13, "vec_filter keeps them in order");
+assert_eq(vec_len(v), 3, "vec_filter leaves its source alone");
+assert_eq(vec_fold(v, 9, &shift_in), 9123, "vec_fold folds from init, left to right");
+assert_eq(vec_any(v, &is_big), 1, "vec_any: one item passes");
+assert_eq(vec_any(v, &is_huge), 0, "vec_any: none passes");
+assert_eq(vec_all(v, &is_small), 1, "vec_all: every item passes");
+assert_eq(vec_all(v, &is_odd), 0, "vec_all: one item fails");
+assert_eq(vec_find_by(v, &is_big), 3, "vec_find_by answers the first item that passes");
+assert_eq(vec_find_by(v, &is_huge), 0, "vec_find_by: none passes, 0");
+
+test_group("fork and checked-access aborts");
+#ifndef CYRIUS_TARGET_AGNOS
+# The exit code of child `pid`, or -1 when none could be read.
+fn child_code(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    if (sys_waitpid(pid, &st, 0) != pid) { return 0 - 1; }
+    if (WIFEXITED(load32(&st)) == 0) { return 0 - 1; }
+    return WEXITSTATUS(load32(&st));
+}
+fn leave_with(code): i64 { sys_exit(code); return 0; }
+# The child's abort message is dropped: the verdict is its exit code.
+fn trip(which): i64 {
+    var buf[8];
+    sys_close(2);
+    if (which == 0) { checked_load8(&buf, 8, 8); }
+    if (which == 1) { checked_store8(&buf, 8, 0 - 1, 1); }
+    if (which == 2) { checked_memcpy(&buf, 8, &buf, 9, 9); }
+    if (which == 3) { checked_memcpy(&buf, 8, &buf, 4, 5); }
+    sys_exit(0);
+    return 0;
+}
+var forks = 0;
+#ifdef CYRIUS_TARGET_LINUX
+forks = 1;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+forks = 1;
+#endif
+if (forks == 1) {
+    var noargs[8];
+    store64(&noargs, 0);
+    var gone = "/nonexistent/prog";
+    var pid = fork_with_pre_exec(gone, &noargs, &noargs, &leave_with, 7);
+    assert_eq(child_code(pid), 7, "fork_with_pre_exec runs the callback in the child, with its data");
+    pid = fork_with_pre_exec(gone, &noargs, &noargs, 0, 0);
+    assert_eq(child_code(pid), 127, "fork_with_pre_exec: a program that cannot start exits 127");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 0)), 1, "checked_load8 past the end aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 1)), 1, "checked_store8 below 0 aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 2)), 1, "checked_memcpy past dst aborts");
+    assert_eq(child_code(fork_with_pre_exec(gone, &noargs, &noargs, &trip, 3)), 1, "checked_memcpy past src aborts");
+} else {
+    assert_skip("no fork on this target: fork_with_pre_exec and the aborts");
+}
+#else
+# agnos has no execve, so lib/callback.cyr does not define fork_with_pre_exec there, and its waitpid takes one argument.
+assert_skip("no execve on agnos: fork_with_pre_exec and the aborts");
+#endif
+
 test_group("bounds");
 fn test_bounds() {
     var buf[64];
     checked_store64(&buf, 64, 0, 42);
     assert_eq(checked_load64(&buf, 64, 0), 42, "bounds load");
+    assert_eq(checked_store8(&buf, 64, 63, 0x1FF), 0, "checked_store8 at the last byte");
+    assert_eq(checked_load8(&buf, 64, 63), 0xFF, "checked_load8 reads that one byte back");
+    var dst[8];
+    store64(&dst, 0);
+    assert_eq(checked_memcpy(&dst, 8, "abcdefgh", 8, 3), 0, "checked_memcpy inside both buffers");
+    assert_eq(load64(&dst), 0x636261, "checked_memcpy copies count bytes, no more");
     return 0;
 }
 test_bounds();

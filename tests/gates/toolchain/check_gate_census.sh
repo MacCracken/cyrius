@@ -33,10 +33,20 @@
 #           cannot be pointed at a candidate compiler through it) do not grow past their ceiling —
 #           an assignment, an inline run or staging, or a default through another variable, each
 #           reader checked on a fixture per spelling (6.7.17)
+#   axis 8  6.7.22 (test-suite pass D): a ratchet on how a gate's own proof is kept — a gate with none
+#           (NOPROOF_CEIL), and one whose proof is prose only (PROSE_CEIL), which no run repeats
 #   axis 6  ANTI-VACUOUS: the census is run against four mutants of the registry and must go
 #           red on each — one `_chk_gate` turned back into a bare `sh` (axes 1 + 4), a gate
 #           registered twice (axis 1), a registration of a missing file (axis 2), and a driver
 #           `_gate(` whose path is a variable (axis 3).
+#
+# mutant: assign_blind tests/gates/toolchain/check_gate_census.sh _pinned "if grep -qE \"$HARD_RE\" \"$_pf\"; then" => "if false; then" -> "the ratchet's reader reads `CC="
+# mutant: inline_blind tests/gates/toolchain/check_gate_census.sh _pinned "grep -cE \"$INLINE_RE\"" => "grep -cE \"^$\"" -> "the ratchet's reader reads `cat src/main.cyr"
+# mutant: default_blind tests/gates/toolchain/check_gate_census.sh _pinned "grep -cE \"$DEFAULT_RE\"" => "grep -cE \"^$\"" -> "the ratchet's reader reads `CC=\"${CC:-"
+# mutant: prose_is_proof tests/gates/toolchain/check_gate_census.sh _proofs "else if (com) k = \"prose\"" => "else if (com) k = \"code\"" -> "the proof reader reads case `prose`"
+# mutant: letters_only tests/gates/toolchain/check_gate_census.sh _proofs "/(^|[^a-z])muta(nt|t)/" => "/mutant|mutat/" -> "the proof reader reads case `none`"
+# mutant: below_header tests/gates/toolchain/check_gate_census.sh _proofs "hdr && " => "" -> "the proof reader reads case `below`"
+# mutant: over_ceiling tests/gates/toolchain/check_gate_census.sh _ratchet "-gt \"$2\"" => "-gt 99999" -> "the ceiling check is green"
 #
 # MUTATION PROOF (6.7.17, axis 7, in a scratch copy of the tree): f1b6f335d's assignment-only reader
 # restored -> RED (19 fixture spellings read as 'none'; "95 assign / 0 inline / 0 default — a
@@ -51,6 +61,12 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
+
+# ── THE THREE CEILINGS (axes 7 and 8). Each is what the tree measured; the gate prints the figure, and a
+# note when it is lower. Lower them, never raise one: a new gate honours $CYCC and declares its mutant.
+CYCC_CEIL=136     # gates that run build/cycc without honouring $CYCC (axis 7)
+NOPROOF_CEIL=96   # gates that say nothing of what turns them red (axis 8)
+PROSE_CEIL=522    # gates whose proof is prose only (axis 8)
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp -d"; exit 1; }
 trap 'rm -rf "$D"' EXIT
@@ -165,7 +181,7 @@ grep -qx 'gate differential-smoke' "$D/dres" || _fail "the driver's scripts/diff
 echo "axis 6: the census goes RED on each mutant (anti-vacuous)"
 # 6a: one registered gate turned back into a bare `sh` line — the 6.6.6 shape.
 M="$D/m1"; _mkroot "$M"
-_victim=$(grep -m1 -E '^_chk_gate "\$ROOT/tests/gates/' "$M/scripts/check.sh")
+_victim=$(grep -m1 -E '^_chk_gate "\$ROOT/tests/gates/' "$M/scripts/check.sh" || true)
 [ -n "$_victim" ] || _fail "no _chk_gate registration to mutate"
 _vpath=$(printf '%s\n' "$_victim" | sed 's|^_chk_gate "\$ROOT/||; s|".*||')
 awk -v v="$_victim" '$0 == v && !done { sub(/^_chk_gate /, "sh "); done = 1 } { print }' \
@@ -216,7 +232,8 @@ echo "axis 7: gates that ignore \$CYCC do not grow (ratchet)"
 # ceiling moved from 63 to what the corrected reader measures — a reader fix, not growth. Each
 # spelling is checked below on a fixture of its own, so a narrowed reader goes RED.
 # CHANGELOG [6.7.17]
-CYCC_CEIL=139  # 6.7.21: 87 assign + 31 inline + 21 default (test-suite pass B converted ten: six of the gates a do-nothing compiler passed — aggregate_copy_all_words, inline_simd256_return_lanes, lase_simd_pairs, bench_fuzz_sources_compile, agnos_process_peer_parity, cycc_parser_fuzz — and lib_freshness, f64v4_ymm_disasm, simd_f32v8_disasm, net_accept_no_leak); 6.7.20: 94 assign + 33 inline + 22 default (ir3_substrate_correctness honours $CYCC); 6.7.17: the corrected reader's count, 95 assign + 33 inline + 22 default (63 under the old one; 6.7.7: lowered to what the tree measured; 6.6.16: srca-3 converted diagnostics/recursion_depth_bounded.sh; 6.6.11: B06, B10, B11 converted four more)
+# What moved the ceiling: 6.7.21 139 = 87 assign + 31 inline + 21 default (pass B converted ten); 6.7.20 149;
+# 6.7.17 150, the corrected reader's count (63 under the old one). CHANGELOG [6.7.21]
 # The tree's compiler as a gate spells it: `build/cycc`, `./build/cycc`, `$ROOT/build/cycc`,
 # `$R/build/cycc` (R is the root there), `${ROOT}/…`, `"$ROOT"/…`, quoted or not.
 TREE_CC='"?(\$\{?(ROOT|R)\}?"?/|\./)?build/cycc"?'
@@ -291,6 +308,24 @@ while IFS='|' read -r _kind _line; do
     [ "$_got" = "$_kind" ] || _fail "the ratchet's reader reads \`$_line\` as '$_got' (want '$_kind')"
 done < "$D/pin.cases"
 grep -q "soft_inline.sh\$" "$D/pin.fx" && _fail "the ratchet's reader counts a gate with the \${CYCC:-…} form for an inline run beside it"
+# The readers' floors are on the fixtures, not on the tree (6.7.22): at a ceiling of 0 the tree has
+# nothing for them to find. Every case above was read as its own kind; these say the cases were there.
+for _kf in assign:8 inline:13 default:3; do
+    _kn=$(grep -c "^${_kf%%:*} $FX/case" "$D/pin.fx" || true)
+    [ "$_kn" -ge "${_kf#*:}" ] || _fail "the ratchet's ${_kf%%:*} reader found $_kn fixture(s) (want ${_kf#*:}) — it is blind, or its cases are gone"
+done
+# _ratchet <count> <ceiling> <what> <the fix> <name of the ceiling>: RED over it, a note under it
+_ratchet() {
+    if [ "$1" -gt "$2" ]; then _fail "$1 $3 (ceiling $2) — $4"; return 1; fi
+    [ "$1" -lt "$2" ] && echo "  note: $1 $3 < ceiling $2 — lower $5 in this gate to $1"
+    return 0
+}
+# ... itself checked at 0, where every ceiling is going: one gate over it is RED, none is not
+_rf=$FAILS
+_ratchet 1 0 "x" "y" z > /dev/null && { FAILS=$_rf; _fail "the ceiling check is green with 1 over a ceiling of 0"; _rf=$FAILS; }
+FAILS=$_rf
+_ratchet 0 0 "x" "y" z > "$D/ratchet0" || _fail "the ceiling check is red with 0 at a ceiling of 0"
+[ ! -s "$D/ratchet0" ] || _fail "the ceiling check says something with 0 at a ceiling of 0: $(cat "$D/ratchet0")"
 _pinned tests/gates > "$D/pin.tree"
 NHARD=$(grep -c '^assign ' "$D/pin.tree" || true)
 NINL=$(grep -c '^inline ' "$D/pin.tree" || true)
@@ -298,14 +333,64 @@ NDEF=$(grep -c '^default ' "$D/pin.tree" || true)
 NPIN=$((NHARD + NINL + NDEF))
 NSOFT=$(find tests/gates -name '*.sh' -exec grep -lE "$SOFT_RE" {} + | grep -c . || true)
 [ "$NSOFT" -ge 10 ] || _fail "only $NSOFT gate(s) honour \$CYCC — the ratchet's reader is blind"
-[ "$NHARD" -ge 10 ] && [ "$NINL" -ge 10 ] && [ "$NDEF" -ge 5 ] \
-    || _fail "the ratchet's readers see $NHARD assign / $NINL inline / $NDEF default gate(s) — a reader is blind"
-if [ "$NPIN" -gt "$CYCC_CEIL" ]; then
-    _fail "$NPIN gates run build/cycc without honouring \$CYCC (ceiling $CYCC_CEIL) — write CC=\${CYCC:-\"\$ROOT/build/cycc\"}"
-    sed 's/^/      /' "$D/pin.tree" | tail -5
-fi
-[ "$NPIN" -lt "$CYCC_CEIL" ] && echo "  note: $NPIN < ceiling $CYCC_CEIL — lower CYCC_CEIL in this gate to $NPIN"
+_ratchet "$NPIN" "$CYCC_CEIL" "gates run build/cycc without honouring \$CYCC" "write CC=\${CYCC:-\"\$ROOT/build/cycc\"}" CYCC_CEIL \
+    || sed 's/^/      /' "$D/pin.tree" | tail -5
 echo "  $NPIN ignore \$CYCC ($NHARD assign, $NINL inline, $NDEF default; ceiling $CYCC_CEIL), $NSOFT honour \$CYCC"
+
+echo "axis 8: a gate's proof re-runs (ratchets on no proof and on prose only)"
+# A gate is worth what it catches, and the proof of that is a defect that turns it red. Four ways a gate
+# keeps it, read from its text, the first that holds:
+#   declared  a `# mutant:` line in the header, its leading comment block — where programs/dev/mutate.cyr
+#             reads it; scripts/release-gate.sh step 3c applies every one of them
+#   code      the gate plants a mutant itself on every run: the word stands in its code (a `# …` tail aside)
+#   prose     the word stands in comments only: a ledger of what was measured once, which nothing repeats
+#   none      the word is nowhere
+# By text, so `code` is a claim this census does not check: it counts where a proof is kept, not its worth.
+# CHANGELOG [6.7.22]
+_proofs() {
+    find "$1" -name '*.sh' | LC_ALL=C sort | while read -r _pf; do
+        awk -v f="$_pf" '
+            # the word, not one that holds its letters (commutative, permutation)
+            function says(s) { return tolower(s) ~ /(^|[^a-z])muta(nt|t)/ }
+            BEGIN { hdr = 1 }
+            /^[ \t]*$/ { next }
+            !/^#/ { hdr = 0 }
+            { w = says($0) }
+            w { com = 1 }
+            hdr && /^# mutant:/ { decl = 1 }
+            w && !/^[ \t]*#/ { c = $0; sub(/[ \t]#.*$/, "", c); if (says(c)) code = 1 }
+            END {
+                if (decl) k = "declared"
+                else if (code) k = "code"
+                else if (com) k = "prose"
+                else k = "none"
+                print k, f
+            }' "$_pf"
+    done
+}
+PX="$D/prooffx"; mkdir -p "$PX"
+printf '#!/bin/sh\n# what it pins\n# mutant: m1 lib/a.cyr f "1" => "2" -> "row"\nset -u\n' > "$PX/declared.sh"
+printf '#!/bin/sh\nset -u\n# mutant: m1 lib/a.cyr f "1" => "2" -> "row"\n' > "$PX/below.sh"
+printf '#!/bin/sh\n# what it pins\nsed s/1/2/ "$G" > "$T/mutant.sh"\n' > "$PX/code.sh"
+printf '#!/bin/sh\n# MUTATION PROOF: the fix reverted -> RED\necho ok\n' > "$PX/prose.sh"
+printf '#!/bin/sh\necho ok   # each mutant was RED once\n' > "$PX/tail.sh"
+printf '#!/bin/sh\n# the fix reverted is RED; MUTEX, immutable, commutative and commutant are other words\necho "every permutation"\n' > "$PX/none.sh"
+_proofs "$PX" > "$D/proof.fx"
+for _pc in declared:declared below:prose code:code prose:prose tail:prose none:none; do
+    _got=$(sed -n "s|^\([a-z]*\) $PX/${_pc%%:*}\\.sh\$|\1|p" "$D/proof.fx")
+    [ "$_got" = "${_pc#*:}" ] || _fail "the proof reader reads case \`${_pc%%:*}\` as '${_got:-nothing}' (want '${_pc#*:}')"
+done
+_proofs tests/gates > "$D/proof.tree"
+NDECL=$(grep -c '^declared ' "$D/proof.tree" || true)
+NCODE=$(grep -c '^code ' "$D/proof.tree" || true)
+NPROSE=$(grep -c '^prose ' "$D/proof.tree" || true)
+NNONE=$(grep -c '^none ' "$D/proof.tree" || true)
+[ $((NDECL + NCODE + NPROSE + NNONE)) = "$NDISK" ] || _fail "the proof reader classed $((NDECL + NCODE + NPROSE + NNONE)) of $NDISK gates"
+[ "$NDECL" -ge 30 ] || _fail "only $NDECL gate(s) declare a mutant — the proof reader is blind"
+_ratchet "$NNONE" "$NOPROOF_CEIL" "gates say nothing of what turns them red" "declare a \`# mutant:\` line (programs/dev/mutate.cyr)" NOPROOF_CEIL \
+    || sed -n 's/^none /      /p' "$D/proof.tree" | tail -5
+_ratchet "$NPROSE" "$PROSE_CEIL" "gates keep their proof in prose only" "declare a \`# mutant:\` line (programs/dev/mutate.cyr)" PROSE_CEIL || :
+echo "  $NDECL declare a mutant, $NCODE plant their own, $NPROSE in prose only (ceiling $PROSE_CEIL), $NNONE with none (ceiling $NOPROOF_CEIL)"
 
 if [ "$FAILS" -ne 0 ]; then
     echo "check_gate_census: $FAILS FAILURE(S)"

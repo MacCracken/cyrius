@@ -250,6 +250,26 @@ fn test_filed_shape(): i64 {
     return 0;
 }
 
+# 6.7.22 (test-suite pass E): the two server entries that take no Allocator, which no test entered.
+fn test_global_entries(): i64 {
+    test_group("6.7.22 — tls_accept_alloc and tls_accept, on the global heap");
+    var creds: i64[4];
+    store64(&creds, _pk_ed_crt);
+    store64(&creds + 8, 322);
+    store64(&creds + 16, _pk_ed_der);
+    store64(&creds + 24, 48);
+    var sh = tls_accept_alloc(PK_SERVER, &creds, 0, 0);
+    assert(sh != 0, "tls_accept_alloc accepts the credentials");
+    assert_eq(_pk_holds(load64(sh), SIG_PRIVKEY_ED25519, _pk_ed_seed, 32), 1, "its ctx holds the key");
+    assert_eq(load64(sh + 16), PK_SERVER, "its shim holds the socket");
+    store64(&creds + 16, _pk_rsa_der);
+    store64(&creds + 24, 634);
+    assert_eq(tls_accept_alloc(PK_SERVER, &creds, 0, 0), 0, "tls_accept_alloc refuses a key it cannot sign with");
+    assert_eq(tls_accept(PK_SERVER, _pk_ed_crt, 322, _pk_rsa_der, 634), 0, "tls_accept refuses it too");
+    assert_eq(tls_session_free(0), 0, "tls_session_free: no session, nothing to release");
+    return 0;
+}
+
 # One key form: it loads `algo` and the `n` bytes at `want`, twice, and costs 0 B per accept after
 # the first.
 fn _pk_form(label, cert, cert_n, key, key_n, algo, want, n): i64 {
@@ -729,6 +749,7 @@ fn _pk_all(): i64 {
     tls_native_set_transport(&_pk_read, &_pk_write, &_pk_now);
     tls_native_set_entropy(&_pk_rand);
     test_filed_shape();
+    test_global_entries();
     test_key_forms();
     test_refusals();
     test_keyed_on_text();

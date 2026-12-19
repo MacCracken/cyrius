@@ -37,6 +37,15 @@
 #   CC an instrumented cycc compiles src/main.cyr byte-identical to cycc(src), with the same
 #      stderr; its dump (through src/main.cyr's own `syscall(SYS_EXIT, _had_error);`) is ONE block
 #      of more than 500 records (coverage_exec_hits.sh CC1, again here beside the corpus)
+#   E  6.7.22 (test-suite pass E): THE FLOORS. The x86 leg's records, joined, say which public fns of the
+#      core lib/ the corpus entered; tests/data/coverage_floors.txt holds each module's measured figure
+#      and the core total (coverage_floors.inc: what is counted, and the rule). E1 no module, nor the
+#      total, is under its floor; E2 the peers and arms this host cannot run are named with their
+#      target, the ones no host here runs (agnos, cx) apart; E3 the records without
+#      formats/protobuf.tcyr, the one caller of most of lib/protobuf.cyr, put that module under its
+#      floor: deleting the only test that enters a fn is RED here, not a lower number (any deleted test:
+#      tests/tcyr/CORPUS_FLOOR). The reader's own rows, over fixtures, and its mutants:
+#      coverage_floors_reader.sh
 #   S  6.7.16: a .tcyr carrying `# corpus: serial` (a line of its own, spelled as check.sh's
 #      `# check: serial`; the set derived by grep, never listed) runs one job at a time AFTER the
 #      pool, on both legs. Its verdict is a live timing comparison, and this gate's own workers were
@@ -76,6 +85,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SELF="$ROOT/tests/gates/memory/$(basename "$0")"
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=coverage_mode_corpus
+. "$ROOT/tests/gates/memory/coverage_floors.inc"
 HDR='# cyrius-coverage 1'
 P="${PATH:-/usr/bin:/bin}"
 
@@ -114,6 +124,8 @@ _pair() {
     if [ "$c1" = 0 ]; then _run "$b.i"; r1=$RRC; fi
     _dread "$b.cov"
     printf '%s %s %s %s %s %s %s %s\n%s\n' "$c0" "$c1" "$r0" "$r1" "$NB" "$NR" "$NN" "$NBAD" "$BADL"
+    # axis E reads the x86 leg's records (a corpus file's id is its number, a planted input's is not)
+    case "$leg.$id" in x86.[0-9]*) [ ! -f "$b.cov" ] || mv -f "$b.cov" "$T/u/$id" ;; esac
     rm -f "$b.p" "$b.pe" "$b.i" "$b.ie" "$b.cov" "$b.p.out" "$b.i.out"
 }
 # _judge <leg> <label> <result file> -> WHY (empty: clean), REC (1: a well-formed record with a fn
@@ -156,7 +168,7 @@ trap 'rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT" || exit 1
 unset CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_IR
-mkdir -p "$T/b" "$T/r" "$T/p" "$T/w"
+mkdir -p "$T/b" "$T/r" "$T/p" "$T/w" "$T/u"
 fails=0
 rows=0
 ok()  { rows=$((rows + 1)); echo "  ok   $1"; }
@@ -173,6 +185,7 @@ done
 J=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
 case "$J" in ''|*[!0-9]*) J=2 ;; esac
 J=$((J / 2)); [ "$J" -gt 8 ] && J=8; [ "$J" -lt 1 ] && J=1
+case "${COV_CORPUS_JOBS:-}" in ''|*[!0-9]*|0) ;; *) J=$COV_CORPUS_JOBS ;; esac   # a shared box
 FL=$(sed -n 1p tests/tcyr/CORPUS_FLOOR 2>/dev/null || true)
 case "$FL" in ''|*[!0-9]*) echo "FAIL: $G: tests/tcyr/CORPUS_FLOOR line 1 is '$FL', not a number"; exit 1 ;; esac
 
@@ -254,6 +267,36 @@ for leg in x86 ir3; do
     elif [ "$nrec" -lt "$FL" ]; then bad "F $leg: $nrec of $n runs left a record (floor $FL) — is the mode still counting?"
     else ok "F $leg: $n walked, $nrec with a record (floor $FL)"; fi
 done
+
+# ── E: the floors (coverage_floors.inc) ─────────────────────────────────────────────────────────────
+FLOORS=tests/data/coverage_floors.txt
+if [ ! -f "$FLOORS" ]; then bad "E no $FLOORS"
+elif ! env -i PATH="$P" "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> "$T/cyrius.err" || [ ! -s "$T/cyrius" ]; then
+    bad "E the CLI whose reader judges the records does not build: $(grep -m1 '^error' "$T/cyrius.err")"
+else
+    chmod +x "$T/cyrius"
+    find "$T/u" -type f | LC_ALL=C sort > "$T/ulist"
+    _cf_union $(cat "$T/ulist") > "$T/union"
+    _cf_measure "$T/cyrius" "$ROOT" "$T/union" "$T/cf"; _cf_judge "$T/cf" "$FLOORS"
+    if [ -s "$T/cf/red" ]; then while IFS= read -r l; do bad "E1 $l"; done < "$T/cf/red"
+    else ok "E1 $(cat "$T/cf/sum"), none under its floor"; fi
+    sed 's/^/         note: /' "$T/cf/notes"
+    _names() { awk "$1" "$T/cf/table" | LC_ALL=C sort | uniq | tr '\n' ' '; }
+    np=$(grep -c '^peer ' "$T/cf/table" || true); na=$(grep -c '^arm ' "$T/cf/table" || true)
+    if [ "$np" -ge 20 ] && [ "$na" -ge 10 ]; then
+        ok "E2 not counted: $np peers of another target and $na fns of an agnos / cx arm"
+        echo "         run by no host here (agnos, cx): $(_names '$1 == "peer" && ($4 == "agnos" || $4 == "cx") { print $2 }')and the arms of $(_names '$1 == "arm" { print $2 "(" $3 ")" }')"
+        echo "         run by the cross-OS legs: $(_names '$1 == "peer" && $4 != "agnos" && $4 != "cx" { print $2 "(" $4 ")" }')"
+    else bad "E2 $np peer(s) (want >= 20) and $na arm fn(s) (want >= 10): the reader of platform files went blind"; fi
+    k=$(grep -n '^tests/tcyr/formats/protobuf\.tcyr$' "$T/list" | cut -d: -f1 || true)
+    if [ -z "$k" ] || [ ! -s "$T/u/$k" ]; then bad "E3 formats/protobuf.tcyr left no record: re-derive the row"
+    else
+        _cf_union $(grep -v "/u/$k\$" "$T/ulist") > "$T/union3"
+        _cf_measure "$T/cyrius" "$ROOT" "$T/union3" "$T/cf3"; _cf_judge "$T/cf3" "$FLOORS"
+        if grep -q '^lib/protobuf\.cyr: .* under its floor ' "$T/cf3/red"; then ok "E3 without formats/protobuf.tcyr: $(grep -m1 '^lib/protobuf\.cyr: ' "$T/cf3/red" | sed 's/\. Never entered:.*//')"
+        else bad "E3 the records without formats/protobuf.tcyr leave lib/protobuf.cyr at its floor: $(head -1 "$T/cf3/red")"; fi
+    fi
+fi
 
 # ── S: the `# corpus: serial` files ran alone, after the pool ───────────────────────────────────
 # Each run's pass and wall interval (the worker's `$T/w/<leg>.<id>`): S2 every marked file ran in
