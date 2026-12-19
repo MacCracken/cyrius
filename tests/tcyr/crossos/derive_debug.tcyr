@@ -223,6 +223,8 @@ fn texts(): i64 {
     assert_eq(one(&Txt_debug, &t, "Txt { s: \"a\\\"b\\\\c\\n\\r\\t'/\", c: \"it's \\u{1}\\u{1f}\\u{7f}\\u{b}\" }"), 1, "Q: the escapes");
     t.s = str_new("\x00x\xc2\x80\xc2\x9f\xc2", 7); t.c = "é ü 日本 ~";
     assert_eq(one(&Txt_debug, &t, "Txt { s: \"\\0x\\u{80}\\u{9f}\xc2\", c: \"é ü 日本 ~\" }"), 1, "Q: a NUL, U+0080 .. U+009F, a cut character, what stands");
+    t.s = str_new("\xc2A\xc2\"z\xc2\n\xc2\xc2\x9f\xc2\x7f\xc2\xa0", 14); t.c = "x\xc2\ny\xc2\\";
+    assert_eq(one(&Txt_debug, &t, "Txt { s: \"\xc2A\xc2\\\"z\xc2\\n\xc2\\u{9f}\xc2\\u{7f}\xc2\xa0\", c: \"x\xc2\\ny\xc2\\\\\" }"), 1, "Q: a byte that opens a character, with another behind it");
     return 0;
 }
 

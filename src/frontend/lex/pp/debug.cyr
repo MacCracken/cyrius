@@ -571,7 +571,7 @@ fn PP_DBG_QUOTE(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (c >= 32 && c < 127) { if (c == 34 || c == 92) { return c; } return 0; }\n");
     op = op + PP_EMIT_STR(out, op, "if (c == 10) { return 110; }\nif (c == 13) { return 114; }\nif (c == 9) { return 116; }\n");
     op = op + PP_EMIT_STR(out, op, "if (c == 0) { return 48; }\nif (c < 128) { return 256 + c; }\n");
-    op = op + PP_EMIT_STR(out, op, "if (c == 194 && i + 1 < n) { c = load8(d + i + 1); if (c < 160) { return 256 + c; } }\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 194 && i + 1 < n) { c = load8(d + i + 1); if (c >= 128 && c < 160) { return 256 + c; } }\nreturn 0;\n}\n");
     op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_quote(a, sb, d, n) {\nvar r = str_builder_putc_a(a, sb, 34);\n");
     op = op + PP_EMIT_STR(out, op, "var i = 0;\nvar s = 0;\nvar e = 0;\nvar t[16];\nwhile (i < n) {\n");
     op = op + PP_EMIT_STR(out, op, "e = _cy_dbg_esc(d, i, n);\nif (e != 0) {\n");
