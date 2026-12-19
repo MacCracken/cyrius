@@ -3910,7 +3910,7 @@ fn EFIELD_LOAD_W(S, width): i64 {
 # fires from the same call site. Encoding plan (8 instructions):
 #   x9  = fp + src_disp                  (via _EFP_ADDR_X9)
 #   x10 = ldur [fp + stash_disp]         (retptr)
-#   x11 = movz aligned_byte_count
+#   x11 = movz aligned_byte_count        (+ movk for 64 KB or more, 6.7.23)
 #   loop:
 #     ldrb w12, [x9], #1                 (post-incr src)
 #     strb w12, [x10], #1                (post-incr dst)
@@ -3923,6 +3923,7 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     var off9 = stash_disp & 0x1FF;
     EW(S, 0xF84003AA | (off9 << 12));               # ldur x10, [x29, #stash_disp]
     EW(S, 0xD280000B | ((aligned & 0xFFFF) << 5));  # movz x11, #aligned
+    if (aligned > 0xFFFF) { EW(S, 0xF2A0000B | (((aligned >> 16) & 0xFFFF) << 5)); }   # movk x11, #(aligned>>16), LSL #16
     EW(S, 0x3840152C);                              # ldrb w12, [x9], #1
     EW(S, 0x3800154C);                              # strb w12, [x10], #1
     EW(S, 0xF100056B);                              # subs x11, x11, #1

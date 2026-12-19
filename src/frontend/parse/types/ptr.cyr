@@ -179,7 +179,9 @@ fn _ptr_tok_sid(S, ti): i64 {
 var _gv_psid = 0;
 fn _gv_ptr_type(S, vi, ps, ann): i64 {
     SVTYPE(S, vi, 0 - ps);
-    var sid = _ptr_ann_sid(S, ann);
+    return _gv_psid_set(vi, _ptr_ann_sid(S, ann));
+}
+fn _gv_psid_set(vi, sid): i64 {
     if (sid <= 0) { return 0; }
     if (_gv_psid == 0) { _gv_psid = alloc(1048576 * 8); }
     if (vi < 1048576) { S64(_gv_psid + vi * 8, sid); }

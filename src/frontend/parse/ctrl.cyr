@@ -261,11 +261,13 @@ fn _hdr_end(S, op): i64 {
 }
 # A brace-less header from token `ti` (a `for .. in` range or collection, a `match` subject): its first `{`
 # outside `(..)` / `[..]`, -1 at a `;`, `}` or EOF first, or at an `=` outside them (a match arm's `=>`: its `{`
-# was left out).
+# was left out). 6.7.23: a block inside the parentheses (an if-expression's, a closure's) is stepped: its `}` ended the
+# walk, and `match (if (c) { a } else { b }) {` had no header end. CHANGELOG [6.7.23]
 fn _hdr_brace(S, ti): i64 {
     var d = 0;
     while (ti < GTCNT(S)) {
         var t = TOKTYP(S, ti);
+        if (t == 13) { if (d > 0) { ti = _tok_skip_block(S, ti, GTCNT(S)); t = 0; } }
         if (t == 10 || t == 28) { d = d + 1; }
         if (t == 11 || t == 29) { d = d - 1; }
         if (d == 0) {
@@ -610,6 +612,7 @@ fn _ie_call_fk(S, bti): i64 {
 }
 # Classify the branch just parsed (from token `bti`) and merge it into `st`.
 fn _ie_kind(S, st, bti): i64 {
+    if (_eu_mk != 0) { if (_eu_tagd(S, bti) == 1) { return 0; } }   # 6.7.23: a tag refused for an E, said already
     var isb = _BX_IS(S);
     var fbk = _FBR_KIND(S);
     var et = GESTYPE(S);
@@ -1012,7 +1015,7 @@ fn _for_step_tpw(S, idx, g, st, aps): i64 {
     } else {
         var lt = GLTYPE(S, idx);
         if (lt < 0 || GLPTRP(S, idx) == 1) {
-            if (_asg_ret_sid <= 0) { if (lt > 0 - 2048) { _tp_warn(S, st); } }
+            if (_asg_ret_sid <= 0) { if (lt > 0 - 2048) { _tp_warn_asg(S, idx, st, 0); } }
         }
     }
     _tp_term = 5;
@@ -1332,6 +1335,409 @@ fn _for_in_arr_err(S, ti, noff): i64 {
     STI(S, sv);
     return 0;
 }
+# ⛔ 6.7.23 — ... AND OVER ANY OTHER VALUE THAT CAN BE NO VEC (the user's D12 and D13, 2026-12-19). The loop read a
+# vec's header at whatever address the collection's word held, so a slice (its data pointer), a struct of more than
+# one word (its first word), a float, a bool, a u128 or an integer narrower than 64 bits compiled with no message
+# and died at run time, and a `Str` (a { data, len } record, as a vec begins) ran `len` times over eight bytes
+# each. One error, at the collection, saying what it is; a slice's gives the counted loop. `&s` over 8-byte
+# elements walks them, as before, and is refused over any other width (each step loaded 8 bytes). What may hold a
+# vec's address is walked: an untyped, i64, u64, cstring or `*T` value, a handle, a struct of one such word
+# (`_fi_word`). CHANGELOG [6.7.23]
+var _fi_own = 0;   # 1 = the collection just parsed reported an error of its own
+# What the collection is: 1 a slice, 2 a struct or union, 3 a `Str`, 4 a kind `_ek_*` names, 5 a u128, 6 an integer
+# constant, 7 a string literal, 8 a vector, 9 refused already where it was declared, 10 an inline enum's `tag` (6.7.23).
+var _fi_k = 0;
+var _fi_x = 0;     # 1: how to loop (`_fi_sl_tail`); 2, 10: the struct; 4: the kind; 6: 1 when it is a count
+fn _for_in_col(S): i64 {
+    var en = _err_n;
+    var he = _had_error;
+    PCMPE(S);
+    _fi_own = _own_err(en, he);
+    return 0;
+}
+# 1 = the collection at tokens [b, cursor) is refused; the loop variable `xoff` is marked as `_for_in_arr` marks it.
+fn _for_in_bad(S, b, xoff): i64 {
+    if (_for_in_arr(S, b, xoff) == 1) { return 1; }
+    if (_panic == 1) { return 0; }
+    if (_fi_own == 1) { return 0; }
+    var a = _ie_unparen(S, b, GTI(S));
+    var e = _ie_pe;
+    if (e <= a) { return 0; }
+    _fi_k = 0;
+    _fi_slice(S, a, e);
+    if (_fi_k == 0) { _fi_scal(S); }
+    if (_fi_k == 0) { _fi_struct(S, b, a, e); }
+    if (_fi_k == 0) { _fi_prim(S, b, a, e); }
+    if (_fi_k == 0) { _fi_const(S, a, e); }
+    if (_fi_k == 0) { return 0; }
+    if (_fi_k != 9) { _fi_err(S, a, e); }
+    _ann_refd_mark(S, xoff);
+    return 1;
+}
+# A slice's name, or `&name` of one whose element is not 8 bytes.
+fn _fi_slice(S, a, e): i64 {
+    var nt = a;
+    if (TOKTYP(S, a) == 27) { nt = a + 1; }
+    if (e != nt + 1) { return 0; }
+    if (TOKTYP(S, nt) != 2) { return 0; }
+    var w = _fi_slw(S, TOKVAL(S, nt), nt);
+    if (w < 0) { return 0; }
+    if (nt != a) { if (w == 8) { return 0; } }
+    _fi_k = 1;
+    if (_fi_x != 0) { if (_fi_sl_param(S, TOKVAL(S, nt), nt) == 1) { _fi_k = 9; } }
+    return 0;
+}
+# 1 = the slice local `noff` is a parameter: its declaration was refused, and its uses say nothing more.
+fn _fi_sl_param(S, noff, at): i64 {
+    var an = _asa_ann(S, noff, at);
+    if (an < 3) { return 0; }
+    var t = TOKTYP(S, an - 3);
+    if (t == 10 || t == 31) { return 1; }
+    return 0;
+}
+# The element width of the slice `noff` names here, -1 for no slice: a local, a capture (the snapshot's slice mark
+# and width), a global (declared after the first statement: its annotation). `_fi_x` 1 a local `s[i]` reads, 2 a
+# local whose element no subscript loads whole, 0 one with no `.len` and no subscript.
+fn _fi_slw(S, noff, at): i64 {
+    _fi_x = 0;
+    if (_lc_find(S, noff) >= 0) { return 0 - 1; }
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (GLSLICE(S, li) == 0) { return 0 - 1; }
+            var w = _slice_lw(S, li);
+            _fi_x = 2;
+            if (w == 1 || w == 2 || w == 4 || w == 8) { _fi_x = 1; }
+            return w;
+        }
+        if (_hl_capn(S, noff) == 1) {
+            if (_sub_cslice(S, noff) == 0) { return 0 - 1; }
+            return L64(_cl_snap + _cl_snap_n * 24 + _cl_snap_find(S, noff) * 8) & 0xFFFFFFFF;
+        }
+    }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0 - 1; }
+    if (L64(_vars_base + vi * 8) != 16) { return 0 - 1; }
+    if (GVW128(S, vi) == 1) { return 0 - 1; }
+    if (GVSGN(S, vi) >= 0x100) { return 0 - 1; }
+    if (GVPM(S, vi) != 0) { return 0 - 1; }
+    var an = _asa_ann(S, noff, at);
+    if (an <= 0) { return 0 - 1; }
+    if (_sl_ann_at(S, an) == 0) { return 0 - 1; }
+    return _fi_ann_w(S, an + 1);
+}
+# The element width of the slice annotation whose `[` / `slice` is token `i` - 1.
+fn _fi_ann_w(S, i): i64 {
+    if (TOKTYP(S, i) == 19) { i = i + 1; }   # `slice<T>`
+    if (TOKTYP(S, i) == 105) { return 16; }
+    if (TOKTYP(S, i) != 2) { return 8; }     # `*T`
+    return _tn_bytes(S, _tn_resolve_at(S, i));
+}
+# A float, a bool or a u128, as the parse left it stamped.
+fn _fi_scal(S): i64 {
+    if (_BX_IS(S) == 1) { _fi_k = 4; _fi_x = 0x68; return 0; }
+    if (_W128_IS(S) == 1) { _fi_k = 5; return 0; }
+    var k = _amp_fkl(_FBR_ST(S));
+    if (k == 0) { return 0; }
+    _fi_k = 4;
+    _fi_x = k;
+    return 0;
+}
+# A struct or union value that is not one word that may be a vec's address: a name, or a call, method or operator
+# result, a struct-typed field, a dereference (`_dsr_rec`, of any size).
+fn _fi_struct(S, b, a, e): i64 {
+    var sid = 0;
+    if (e == a + 1) {
+        if (TOKTYP(S, a) != 2) { return 0; }
+        sid = _hl_amp_sid(S, TOKVAL(S, a));
+        if (sid > 0) { if (_ssv_scal(S, a) == 1) { return 0; } }
+    } else {
+        _ssc_pay = 1;
+        if (_dsr_rec(S, b) == 1) { sid = _dsr_sid; }
+        _ssc_pay = 0;
+    }
+    if (sid <= 0) { return 0; }
+    if (sid >= 2048) { return 0; }
+    if (_fi_word(S, sid) == 1) { return 0; }
+    _fi_k = 2;
+    _fi_x = sid;
+    return 0;
+}
+# 1 = struct or union `sid` is one word that may be a vec's address: 8 bytes, with a member of 8 bytes that is no
+# float, bool or `Str` (a nested struct judged the same way).
+fn _fi_word(S, sid): i64 {
+    if (STRUCTSZ(S, sid - 1) != 8) { return 0; }
+    if (_eu_is(S, sid) == 1) { return 0; }   # 6.7.23: an inline enum's one word is its tag
+    var n = GETFCOUNT(S, sid - 1);
+    var i = 0;
+    while (i < n) {
+        if (_fi_fword(S, sid - 1, i) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _fi_fword(S, si, fi): i64 {
+    var ft = GETFTYPE(S, si, fi);
+    if (FIELDSZ(S, ft) != 8) { return 0; }
+    if (GFFK(S, si, fi) != 0) { return 0; }
+    if (GFBOOL(S, si, fi) != 0) { return 0; }
+    if (ft <= 0) { return 1; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    return _fi_word(S, ft);
+}
+# A `Str`, or an integer narrower than 64 bits, as ONE primary - a name, a call, `(..)`, then `.f`, `.m(..)` and
+# `[..]` steps, no operator beside them - by its last step: a name's slot, a call's declared return, a field's
+# type, the element just loaded (`_esl_at`). A vector's name or dereference too.
+fn _fi_prim(S, b, a, e): i64 {
+    if (_vval_at(S, a, e) != 0) { _fi_k = 8; return 0; }
+    var d = _esl_at(S);
+    if (d != 0) { return _fi_kind(d); }
+    if (_fls_whole(S, b) == 1) { _fi_k = 3; return 0; }
+    var s = _fi_steps(S, a, e);
+    if (s == 1) { return _fi_name(S, TOKVAL(S, a)); }
+    if (s == 2) { return _fi_field(S, _pf_ty(S, a, _fi_dot), _fi_dot + 1); }
+    var fi = 0 - 1;
+    if (s == 3) { fi = _fi_meth(S, _pf_ty(S, a, _fi_dot)); }
+    if (s == 4) { fi = _fi_callee(S, a); }
+    if (fi < 0) { return 0; }
+    var r = GFRS(S, fi);
+    if (r <= 0 - 2048) { _fi_k = 8; return 0; }
+    if (r > 0) { if (r == _STR_SID(S)) { _fi_k = 3; } return 0; }
+    if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _fi_kind((0 - r) | 0x40); }
+    return 0;
+}
+# An element or slot kind (`_ek_*`): a float, a bool, or an integer of 1, 2 or 4 bytes is refused.
+fn _fi_kind(d): i64 {
+    if (_ek_fk(d) == 0) { if (_ek_w(d) >= 8) { return 0; } }
+    _fi_k = 4;
+    _fi_x = d;
+    return 0;
+}
+# [a, e)'s last step: 1 = a bare name, 2 a field, 3 a method call (`_fi_dot` the step's `.`, `_fi_po` its `(`), 4 a
+# whole call; 0 = none of them.
+var _fi_dot = 0;
+var _fi_po = 0;
+fn _fi_steps(S, a, e): i64 {
+    var t = TOKTYP(S, a);
+    var r = 0;
+    var i = a + 1;
+    var o = 0 - 1;
+    if (t == 10) { o = a; }
+    elif (_icall_open_at(S, a) >= 0) { o = _icall_open_at(S, a); r = 4; }
+    elif (t != 2) { return 0; }
+    else {
+        o = _gcall_open(S, a);
+        r = 1;
+        if (o >= 0) { r = 4; }
+    }
+    if (o >= 0) { i = _call_close(S, o) + 1; }
+    if (i <= a) { return 0; }
+    while (i < e) {
+        t = TOKTYP(S, i);
+        o = i;
+        if (t == 28) {
+            i = _brk_close(S, i) + 1;
+            r = 0;
+        } elif (t == 41) {
+            if (TOKTYP(S, i + 1) != 2) { return 0; }   # a tuple's element is an i64, or stamped
+            _fi_dot = i;
+            r = 2;
+            i = _mchain_targs(S, i + 2);
+            if (TOKTYP(S, i) == 10) {
+                _fi_po = i;
+                r = 3;
+                i = _call_close(S, i) + 1;
+            }
+        } else { return 0; }
+        if (i <= o) { return 0; }
+    }
+    if (i != e) { return 0; }
+    return r;
+}
+# The `]` of the `[` at token `i`, else -1.
+fn _brk_close(S, i): i64 {
+    var d = 0;
+    var n = GTCNT(S);
+    while (i < n) {
+        var t = TOKTYP(S, i);
+        if (t == 28) { d = d + 1; }
+        if (t == 29) {
+            d = d - 1;
+            if (d == 0) { return i; }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# A bare name: a `Str` (not a `*Str`), or a narrow integer local, parameter, capture or global.
+fn _fi_name(S, noff): i64 {
+    if (_lc_find(S, noff) >= 0) { return 0; }
+    var t = _hl_name_ty(S, noff);
+    if (_hl_cp == 1) { return 0; }
+    if (t == 0) { t = _arg_name_sid(S, noff); }   # an untyped global a `: Str` call initialises
+    if (t > 0) {
+        if (t == _STR_SID(S)) { _fi_k = 3; }
+        return 0;
+    }
+    var d = 0;
+    var li = 0 - 1;
+    if (GINFN(S) == 1) { li = FINDLOCAL(S, noff); }
+    if (li >= 0) { d = _amp_lew(S, li); }
+    elif (_hl_capn(S, noff) == 1) { d = _amp_cew(_cl_snap_find(S, noff)); }
+    else { d = _amp_gew(S, _findvar_core(S, noff)); }
+    if (d == 0) { return 0; }
+    return _fi_kind(d);
+}
+# A field named at token `nt` of struct `t`: one of 1, 2 or 4 bytes that is no array.
+fn _fi_field(S, t, nt): i64 {
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    var fi = FINDFIELD(S, t - 1, TOKVAL(S, nt));
+    if (fi < 0) { return 0; }
+    if (_eu_is(S, t) == 1) { _fi_k = 10; _fi_x = t; return 0; }   # 6.7.23: an i64 the program never sets: no address
+    var ft = GETFTYPE(S, t - 1, fi);
+    if (ft >= 0) { return 0; }
+    if (IS_ARR_FIELD(ft) == 1) { return 0; }
+    if (IS_VEC_FIELD(S, ft) == 1) { return 0; }
+    if (GFUNS(S, t - 1, fi) == 0) { return _fi_kind((0 - ft) | 0x40); }
+    return _fi_kind(0 - ft);
+}
+# The method the last step calls on struct `t`, else -1.
+fn _fi_meth(S, t): i64 {
+    if (t <= 0) { return 0 - 1; }
+    if (t >= 2048) { return 0 - 1; }
+    var mt = _fi_dot + 1;
+    var mf = _meth_fn_at(S, t, TOKVAL(S, mt), mt);
+    if (mf < 0) { return 0 - 1; }
+    return _mco_inst(S, mf, mt, _fi_po);
+}
+# The fn the whole call at token `a` calls: a name's (a generic's instance), or the known `&f` of an indirect call.
+fn _fi_callee(S, a): i64 {
+    if (_icall_open_at(S, a) >= 0) { return _hl_ic_fi(S, a); }
+    return _pair_gen_inst(S, a);
+}
+# A value the source fixes: integer literals with operators, the name of an integer const or of an enum constant
+# (`E.A` too), `sizeof(..)`, `offsetof(..)`, a string literal. No vec exists before the program runs. A const fn's
+# call is judged by its return type alone: one may hand back the address it was given.
+fn _fi_const(S, a, e): i64 {
+    var t = TOKTYP(S, a);
+    if (e == a + 1) {
+        if (t == 30) { _fi_k = 7; return 0; }
+        if (t == 2) {
+            _fi_x = 1;
+            if (_fi_cname(S, TOKVAL(S, a)) == 1) { _fi_k = 6; }
+            return 0;
+        }
+    }
+    if (t == 2) { if (TOKTYP(S, a + 1) == 10) {
+            if (_call_close(S, a + 1) + 1 != e) { return 0; }
+            _fi_x = 1;
+            if (_is_sizeof_word(S, TOKVAL(S, a)) == 1) { _fi_k = 6; }
+            if (_ofs_at(S, a) == 1) { _fi_k = 6; }
+            return 0;
+        } }
+    if (e == a + 3) { if (t == 2) { if (TOKTYP(S, a + 1) == 41) { if (TOKTYP(S, a + 2) == 2) {
+                    if (_findvar_core(S, TOKVAL(S, a)) >= 0) { return 0; }
+                    _fi_x = 1;
+                    if (_enum_variant_in(S, TOKVAL(S, a), TOKVAL(S, a + 2)) >= 0) { _fi_k = 6; }
+                    return 0;
+                } } } }
+    var ce = _cf_enum;
+    _cf_enum = 0;
+    _cf_ok = 1;
+    _cf_ti = a;
+    _fi_x = 0;
+    if (_CF_EXPR(S) > 0) { _fi_x = 1; }
+    if (_cf_ok == 1) { if (_cf_ti == e) { _fi_k = 6; } }
+    _cf_enum = ce;
+    return 0;
+}
+fn _fi_cname(S, noff): i64 {
+    var lc = _lc_find(S, noff);
+    if (lc >= 0) {
+        if (L64(_lc_tab + lc * 48 + 24) == 0) { return 1; }
+        return 0;
+    }
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_hl_capn(S, noff) == 1) { return 0; }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    if (GVECP(S, vi) == 1) { return 1; }
+    return 0;
+}
+# The refusal at token `a`, the collection [a, e) named as the source spells it. Once per token (a generic's instances
+# read the same tokens).
+fn _fi_err(S, a, e): i64 {
+    if (_derr_seen(a, "_fi_err", 0, 0) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": `for .. in` walks a range or a vec, and ");
+    var b = a;
+    if (_fi_k == 1) { b = e - 1; }   # `&s`: the slice's name
+    var nm = _src_span_nm(S, b, e, 0 - 1);
+    if (nm < 0) { PRSTR("this"); } else { PRSTR("'"); PRSTR(S + 0xEC00000 + nm); PRSTR("'"); }
+    PRSTR(" is ");
+    if (_fi_k == 1) { PRSTR("a slice"); _fi_sl_tail(S, nm); }
+    elif (_fi_k == 2) {
+        if (ISUNION(S, _fi_x - 1) != 0) { PRSTR("the union '"); }
+        elif (_eu_is(S, _fi_x) == 1) { PRSTR("the enum '"); }
+        else { PRSTR("the struct '"); }
+        _sn_pr(S, _fi_x);
+        PRSTR("'");
+    }
+    elif (_fi_k == 3) { PRSTR("a Str"); _fi_str_tail(S, nm, e); }
+    elif (_fi_k == 4) { _fi_kname(_fi_x); if (_ek_fk(_fi_x) == 0) { _fi_int_tail(S, nm); } }
+    elif (_fi_k == 5) { PRSTR("a u128"); }
+    elif (_fi_k == 6) { PRSTR("an integer constant"); if (_fi_x == 1) { _fi_int_tail(S, nm); } }
+    elif (_fi_k == 7) { PRSTR("a string literal"); }
+    elif (_fi_k == 10) { PRSTR("the tag of the enum '"); _sn_pr(S, _fi_x); PRSTR("'"); }
+    else { PRSTR("a vector"); }
+    PRSTR("\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    STI(S, sv);
+    return 0;
+}
+fn _fi_kname(d): i64 {
+    var fk = _ek_fk(d);
+    if (fk == 1) { PRSTR("an f64"); return 0; }
+    if (fk == 2) { PRSTR("an f32"); return 0; }
+    if (fk == 16) { PRSTR("a bool"); return 0; }
+    if (_ek_lw(d) < 0) { PRSTR("an i"); } else { PRSTR("a u"); }
+    PRNUM(_ek_w(d) * 8);
+    return 0;
+}
+# The loop to write: over a slice, a `Str`, or up to an integer.
+fn _fi_sl_tail(S, nm): i64 {
+    if (nm < 0) { return 0; }
+    PRSTR(" - write `for i in 0..");
+    if (_fi_x == 0) { PRSTR("slice_len(&"); }
+    PRSTR(S + 0xEC00000 + nm);
+    if (_fi_x == 0) { PRSTR(") { .. "); } else { PRSTR(".len { .. "); }
+    if (_fi_x != 1) { PRSTR("slice_ptr(&"); }
+    PRSTR(S + 0xEC00000 + nm);
+    if (_fi_x == 1) { PRSTR("[i] .. }`"); } else { PRSTR(") + i * sizeof(T) .. }`"); }
+    return 0;
+}
+fn _fi_str_tail(S, nm, e): i64 {
+    if (nm < 0) { return 0; }
+    if (TOKTYP(S, e - 1) == 11) { return 0; }   # a call: it would run again at each step
+    PRSTR(" - write `for i in 0..str_len(");
+    PRSTR(S + 0xEC00000 + nm);
+    PRSTR(") { .. load8(str_data(");
+    PRSTR(S + 0xEC00000 + nm);
+    PRSTR(") + i) .. }`");
+    return 0;
+}
+fn _fi_int_tail(S, nm): i64 {
+    if (nm < 0) { return 0; }
+    PRSTR(" - write `for i in 0..");
+    PRSTR(S + 0xEC00000 + nm);
+    PRSTR(" { .. }` to count to it");
+    return 0;
+}
 
 fn PARSE_FOR(S): i64 {
     var p0 = _panic;   # 6.7.16: see _blk_open
@@ -1346,7 +1752,7 @@ fn PARSE_FOR(S): i64 {
             var finoff = TOKVAL(S, fiti);
             _RSV_INTRINSIC_DECL(S, finoff, fiti, 0);   # 6.6.20: `for sizeof in ..`
             STI(S, GTI(S) + 1);
-            PCMPE(S);
+            _for_in_col(S);
             # Check: range (..) or collection?
             var is_range = 0;
             if (PEEKT(S) == 41) {
@@ -1363,7 +1769,7 @@ fn PARSE_FOR(S): i64 {
                 # COLLECTION for-in: for item in expr { body }
                 # rax has the collection (vec pointer)
                 # Store collection in hidden var
-                var fibad = _for_in_arr(S, fiti + 2, finoff);   # 6.7.22: a fixed array, refused by name
+                var fibad = _for_in_bad(S, fiti + 2, finoff);   # 6.7.22, 6.7.23: no vec, refused by name
                 var ficol = _HTEMP(S);
                 _HTSTORE(S, ficol);
                 # Get length: call vec_len(collection)

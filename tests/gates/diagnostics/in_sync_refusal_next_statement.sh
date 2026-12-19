@@ -1026,9 +1026,31 @@ fn main(): i64 { var p = P { 1 }; return h() + p.k() + g(1); }
 syscall(60, main());
 ' 3
 
+# 6.7.23 — a struct-typed FIELD given for a parameter of another struct: the call parses on to its `;`, so the panic latch it
+# left took the whole next statement with it when that statement was a call (`s(h.b); t(7);` reported `s` alone).
+FA='struct A { x: i64; y: i64; }
+struct B { x: i64; y: i64; }
+struct H { b: B; }
+'
+FB='fn t(p: bool): i64 { return 0; }
+fn main(): i64 {
+    var h: H;
+    s(h.b);
+    t(7);
+    return 0;
+}
+syscall(60, main());
+'
+FW="error:<source>:8:10: cannot pass 'b' to a parameter of a different struct type in a call to 's'
+error:<source>:9:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
+row FA1 "a field into a by-value parameter of another struct, then a call" "${FA}fn s(p: A): i64 { return 0; }
+$FB" "$FW"
+row FA2 "... into a *T parameter" "${FA}fn s(p: *A): i64 { return 0; }
+$FB" "$FW"
+
 # The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
-# so a row lost from the list, or a leg that stopped running, read green.
-FLOOR=480
+# so a row lost from the list, or a leg that stopped running, read green. 98 with 6.7.23's FA rows.
+FLOOR=490
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

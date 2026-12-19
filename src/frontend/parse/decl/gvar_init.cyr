@@ -527,6 +527,7 @@ fn _spc_fields(S, si, base, d): i64 {
         if (_spi_is_nested(S, ft) == 1) {
             if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }   # 6.7.22: no bytes and no element (below)
             if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
+            if (_eu_is(S, ft) == 1) { _spc_ok = 0; return 0; }    # 6.7.23: an inline enum's fields, the same
             _spc_fields(S, ft - 1, off, d);
         } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
         else { _spc_leaf(S, si, fi, off, d); }
@@ -1551,6 +1552,7 @@ fn EMIT_GVAR_INITS(S): i64 {
         }
         if (did_struct == 0) {
             var pf0 = _gvp_open(S);   # 6.7.21: a lone string literal's fixups, for CYRIUS_DCE=1 (_gvp_close)
+            if (gps < 0) { _eu_tagv(S, GTI(S), 0 - gps); }   # 6.7.23: `var g: E = W;`
             if (_gvi_baked(S, gi, idx, gps) == 0) {   # 6.7.14: else the image holds it (_gvk_quiet)
                 if (_gci_init(S, idx, gps, noff) == 0) {   # 6.6.12: a whole struct source is copied
                     _bx_gvi_expr(S, gps, gi, noff);   # 6.7.3: _gvi_expr, and a bool global's value judged

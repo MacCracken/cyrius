@@ -206,6 +206,7 @@ fn _mu_qmark(S): i64 {
 fn _stmt_qmark(S, pair): i64 {
     if (PEEKT(S) == 28) { return _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `f(..)[i] = v;` (parse/expr/subscript.cyr)
     if (PEEKT(S) == 124) {
+        if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }   # 6.7.23
         STI(S, GTI(S) + 1);
         if (GINFN(S) == 0) {
             ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
@@ -1357,6 +1358,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         _expect_step(S, 5);
         return 0;
     }
+    if (typ == 199) { _eu_init(S); return 0; }   # 6.7.23: an inline enum's constructor opens (`_eu_init_tok`)
     if (_refuse_nested_fn(S) == 1) { return 0; }   # 6.6.16: a `fn` / `async fn` in a fn body
     if (_stmt_paren_field(S) == 1) { return 0; }   # 6.7.14 (D24 (a)): `(s).m();`, `(s).a = v;` refused
     ERR(S);

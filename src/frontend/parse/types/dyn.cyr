@@ -349,6 +349,7 @@ fn _dyn_opener(S, ti): i64 {
 # Inside the `(` at token `o`: `sizeof(`, a `*fn(..)` parameter, a tuple / multi-value element (`: (`).
 fn _dyn_pos_paren(S, ti, o, sid): i64 {
     if (o >= 1) {
+        if (_eu_n > 0) { if (_eu_find(o - 1) != 0) { return 0; } }   # 6.7.23: a variant's payload, refused there (`_eu_named`)
         if (_dyn_tok_is(S, o - 1, "sizeof", 6) == 1) { return _dyn_err(S, ti, "sizeof(", sid, 0 - 1, ") is refused - a dyn is two words, and no layout of them is promised"); }
         if (TOKTYP(S, o - 1) == 32) { return _dyn_err(S, ti, "", sid, 0 - 1, " cannot be a `*fn(..)` parameter - pass a record that holds one"); }
         if (TOKTYP(S, o - 1) == 49) { return _dyn_err(S, ti, "", sid, 0 - 1, " cannot be a tuple or multi-value element - return or hold it alone"); }

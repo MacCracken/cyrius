@@ -1,0 +1,1156 @@
+# PARSER — types: the inline enum, `enum E: union { V(T); W(); }` (`_eu_*`): its constructors' tokens, its layout, the
+# payload reader and what is refused.
+# ================================================================
+
+# ⛔ 6.7.23 — `enum E: union { V(T); W(); }` IS A STRUCT OF ITS TAG AND ITS PAYLOAD, STORED INLINE (the proposal the user
+# included, 2026-12-18; D19, 2026-12-19: one payload type per variant). THE LAYOUT, which the derives and foreign code
+# read: the tag an i64 at +0, the payload at +8, sizeof(E) = 8 + the largest payload, packed as a struct is. E is
+# registered as the struct `{ tag; <payload> }` whose second field is a union with one member per payload variant, so a
+# local, a field, an element, a `*E`, a parameter, a copy and a return are a struct's on every target. Neither the
+# union's name nor the field's can be spelled (each holds a space, as a dyn's two words do): `tag` is the one field.
+#
+# EACH VARIANT'S CONSTRUCTOR IS A REAL fn. `V(T)` is `fn V(p: T): E` and `W()` is `fn W(): E`, written as TOKENS after
+# the enum's `}` before anything records a token index (`_eu_fold`), and defined by the path every fn takes: three
+# return classes (rax; rax:rdx; a hidden result pointer) times a by-value parameter on SysV, Win64, AAPCS64 and cx is
+# nothing of its own here. Its `fn` token's value is its record's index + 1 (a source's `fn` has 0), which is how a scan knows
+# one (`_eu_ctor`, `_eu_step`), and a diagnostic at any of its tokens is reported at its variant (`_eu_src`, common/
+# util.cyr). A unit with no `union` word folds nothing. CHANGELOG [6.7.23]
+var _eu_ev = 0;       # the fold's enums: (its `}`, the tokens its constructors take) pairs
+var _eu_vt = 0;       # `_eu_next`'s member: its name token
+var _eu_vc = 0;       # its `)`
+var _eu_w = 0;        # `_eu_put`'s next token
+var _eu_lw = 0;       # and the line word it gives
+var _eu_ne = 0;       # the names no source spells, name offset + 1: the value,
+var _eu_np = 0;       # the payload parameter,
+var _eu_ni = 0;       # the clearing loop's offset,
+var _eu_nu = 0;       # the payload field
+var _eu_nt = 0;       # `tag`
+var _eu_sid = 0;      # the enum being declared: its struct (0: refused),
+var _eu_usi = 0;      # its payload union (0-based; -1: none),
+var _eu_has = 0;      # 1 = a variant with a payload was written
+var _eu_rd = 0;       # 1 = a payload type is being read (`_refuse_fty_say`, `_fty_self`)
+var _eu_seen = 0;     # its variants so far: (name, tag) pairs
+var _eu_mk = 0;       # a byte per struct id: 1 = a `: union` enum's
+fn _eu_init_tok(): i64 { return 199; }   # the constructor's first statement, a token no source lexes to
+
+# The `union` of `enum NAME [<..>] : union` when token k is that `enum`, else 0. Reads tokens only.
+fn _eu_at(S, k): i64 {
+    if (TOKTYP(S, k) != 60) { return 0; }
+    if (TOKTYP(S, k + 1) != 2) { return 0; }
+    var j = k + 2;
+    if (TOKTYP(S, j) == 19) {
+        j = _tok_targs_close(S, j + 1);
+        if (j < 0) { return 0; }
+        j = j + 1;
+    }
+    if (TOKTYP(S, j) != 49) { return 0; }
+    if (TOKTYP(S, j + 1) != 101) { return 0; }
+    return j + 1;
+}
+# 1 = the `union` at token i is an enum's `: union`.
+fn _eu_hdr(S, i): i64 {
+    if (TOKTYP(S, i) != 101) { return 0; }
+    var k = i - 1;
+    while (k > 0) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 13 || t == 14) { return 0; }
+        if (t == 60) { if (_eu_at(S, k) == i) { return 1; } return 0; }
+        k = k - 1;
+    }
+    return 0;
+}
+# The declaration keyword at token k as a type's reader takes it: a `: union` enum declares a struct.
+fn _eu_kw(S, k): i64 {
+    var t = TOKTYP(S, k);
+    if (t != 60) { return t; }
+    if (_lex_union_n == 0) { return t; }
+    if (_eu_at(S, k) > 0) { return 40; }
+    return t;
+}
+# The `)` closing the `(` at token o, or -1 when the member's list is not closed.
+fn _eu_close(S, o): i64 {
+    var d = 0;
+    while (1 == 1) {
+        var t = TOKTYP(S, o);
+        if (t == 12 || t == 13 || t == 14 || t == 5) { return 0 - 1; }
+        if (t == 10) { d = d + 1; }
+        if (t == 11) { d = d - 1; if (d == 0) { return o; } }
+        o = o + 1;
+    }
+    return 0 - 1;
+}
+# From token i of an enum's body: the next member written `V(..)` (`_eu_vt`, `_eu_vc`), 1; or 0 at the body's end,
+# `_eu_vt` the token that ends it.
+fn _eu_next(S, i): i64 {
+    while (1 == 1) {
+        var t = TOKTYP(S, i);
+        _eu_vt = i;
+        if (t == 12 || t == 13 || t == 14) { return 0; }
+        if (t == 10) {
+            var c = _eu_close(S, i);
+            if (c < 0) { c = i; }
+            i = c;
+        } elif (t == 2) { if (TOKTYP(S, i + 1) == 10) {
+                var b = TOKTYP(S, i - 1);
+                if (b == 13 || b == 5 || b == 31) {
+                    _eu_vc = _eu_close(S, i + 1);
+                    if (_eu_vc > 0) { return 1; }
+                }
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+# The tokens the constructor of the member `_eu_vt` / `_eu_vc` takes: 41, and for a payload of L tokens 10 + L more, and
+# 8 + L for what declares an arm's variable (`_eu_arm`).
+fn _eu_len(): i64 {
+    var l = _eu_vc - _eu_vt - 2;
+    if (l == 0) { return 41; }
+    return 59 + l + l;
+}
+
+fn _eu_fold(S): i64 {
+    if (_lex_union_n == 0) { return 0; }
+    var n = GTCNT(S);
+    var x = 0;
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        var u = _eu_at(S, i);
+        if (u > 0) { if (TOKTYP(S, u + 1) == 13) {
+                var m = 0;
+                var l = 0;
+                i = u + 2;
+                while (_eu_next(S, i) == 1) { m = m + 1; l = l + _eu_len(); i = _eu_vc + 1; }
+                i = _eu_vt;
+                if (TOKTYP(S, i) == 14) { if (m > 0) {
+                        if (_eu_ev == 0) { _eu_ev = vec_new(); }
+                        vec_push(_eu_ev, i);
+                        vec_push(_eu_ev, l);
+                        vec_push(_eu_ev, u + 2);
+                        c = c + m;
+                        x = x + l;
+                    } }
+            } }
+        i = i + 1;
+    }
+    if (c == 0) { return 0; }
+    _eu_room(n + x);
+    _eu_ne = _dyn_word(S, "the value", 9);
+    _eu_np = _dyn_word(S, "the payload", 11);
+    _eu_ni = _dyn_word(S, "the offset", 10);
+    _eu_nu = _dyn_word(S, " payload", 8);
+    _eu_nt = _dyn_word(S, "tag", 3);
+    _eu_rec = alloc(c * 64);
+    _eu_n = c;
+    _eu_dyn(S);
+    var r = n;
+    var w = n + x;
+    var j = vec_len(_eu_ev);
+    while (j > 0) {
+        j = j - 3;
+        var e = vec_get(_eu_ev, j);
+        while (r > e + 1) {
+            r = r - 1;
+            w = w - 1;
+            _dyn_tok_mv(S, w, r);
+        }
+        w = w - vec_get(_eu_ev, j + 1);
+        _eu_w = w;
+        c = _eu_gens(S, vec_get(_eu_ev, j + 2), w - r, c);
+    }
+    STCNT(S, n + x);
+    return 0;
+}
+# As the lexer's own cap (ADDTOK), with its words.
+fn _eu_room(n): i64 {
+    if (n <= 4194304) { return 0; }
+    _ew("error: token limit exceeded: needed ", 36);
+    PRNUM(n);
+    _ew(", cap is 4194304\n", 17);
+    _die(1);
+    return 0;
+}
+# The token indices `_dyn_fold` recorded, moved as the fold moves their tokens.
+fn _eu_dyn(S): i64 {
+    var i = 0;
+    while (i < _dyn_nx) {
+        var v = L64(_dyn_ix + i * 8);
+        var o = v >> 2;
+        var d = 0;
+        var j = 0;
+        while (j < vec_len(_eu_ev)) {
+            if (vec_get(_eu_ev, j) < o) { d = d + vec_get(_eu_ev, j + 1); }
+            j = j + 3;
+        }
+        S64(_dyn_ix + i * 8, v + (d << 2));
+        i = i + 1;
+    }
+    return 0;
+}
+# The constructors of the enum whose body starts at token b, its tokens to stand `sh` further on; the records fill down
+# from `c`. Their line is the enum's `}`'s, so the token stream's lines never go back.
+fn _eu_gens(S, b, sh, c): i64 {
+    var m = 0;
+    var i = b;
+    while (_eu_next(S, i) == 1) { m = m + 1; i = _eu_vc + 1; }
+    _eu_lw = L64(S + 0xCC00000 + _eu_vt * 8);
+    c = c - m;
+    var k = c;
+    i = b;
+    while (_eu_next(S, i) == 1) {
+        _eu_gen(S, sh, k);
+        k = k + 1;
+        i = _eu_vc + 1;
+    }
+    return c;
+}
+fn _eu_put(S, t, v): i64 {
+    S64(S + 0x8C00000 + _eu_w * 8, t);
+    S64(S + 0xAC00000 + _eu_w * 8, v);
+    STLINE(S, _eu_w, _eu_lw);
+    _eu_w = _eu_w + 1;
+    return 0;
+}
+fn _eu_id(S, nm): i64 { return _eu_put(S, 2, nm - 1); }
+# One constructor, record k: `fn V(p: T): E { <init> <clear> e.payload.V = p; return e; }`.
+fn _eu_gen(S, sh, k): i64 {
+    var r = _eu_rec + k * 64;
+    var vn = TOKVAL(S, _eu_vt);
+    var pl = _eu_vc - _eu_vt - 2;
+    S64(r, _eu_vt + sh);
+    S64(r + 8, _eu_w);
+    S64(r + 40, 0);
+    _eu_put(S, 32, k + 1);
+    _eu_put(S, 2, vn);
+    _eu_put(S, 10, 0);
+    if (pl > 0) {
+        _eu_id(S, _eu_np);
+        _eu_put(S, 49, 0);
+        var i = _eu_vt + 2;
+        while (i < _eu_vc) { _eu_put(S, TOKTYP(S, i), TOKVAL(S, i)); i = i + 1; }
+    }
+    _eu_put(S, 11, 0);
+    _eu_put(S, 49, 0);
+    _eu_put(S, 2, _eu_ename(S));
+    _eu_put(S, 13, 0);
+    _eu_put(S, _eu_init_tok(), k);
+    _eu_clear(S);
+    if (pl > 0) {
+        _eu_id(S, _eu_ne);
+        _eu_put(S, 41, 0);
+        _eu_id(S, _eu_nu);
+        _eu_put(S, 41, 0);
+        _eu_put(S, 2, vn);
+        _eu_put(S, 4, 0);
+        _eu_id(S, _eu_np);
+        _eu_put(S, 5, 0);
+    }
+    _eu_put(S, 33, 0);
+    _eu_id(S, _eu_ne);
+    _eu_put(S, 5, 0);
+    _eu_put(S, 14, 0);
+    S64(r + 56, _eu_w);
+    if (pl > 0) { _eu_arm(S, vn); }
+    S64(r + 16, _eu_w);
+    return 0;
+}
+# What an arm `V(x) =>` declares (`_em_decl`, parse/match_enum.cyr): `var <x>: T = <payload>.V;`, the payload's address a
+# hidden variable of the match. `_eu_ptr` makes it `var <x>: *T = <payload>;` for a struct or a union.
+fn _eu_arm(S, vn): i64 {
+    _eu_put(S, 3, 0);
+    _eu_put(S, 2, _em_nm(S));
+    _eu_put(S, 49, 0);
+    var i = _eu_vt + 2;
+    while (i < _eu_vc) { _eu_put(S, TOKTYP(S, i), TOKVAL(S, i)); i = i + 1; }
+    _eu_put(S, 4, 0);
+    _eu_put(S, 2, _em_nm(S));
+    _eu_put(S, 41, 0);
+    _eu_put(S, 2, vn);
+    return _eu_put(S, 5, 0);
+}
+fn _eu_ptr(S, r): i64 {
+    var i = L64(r + 16) - 5;   # its `=`
+    var a = L64(r + 56) + 3;
+    S64(S + 0x8C00000 + (i + 2) * 8, 2);
+    S64(S + 0xAC00000 + (i + 2) * 8, _em_nm(S));
+    S64(S + 0x8C00000 + (i + 3) * 8, 5);
+    S64(S + 0x8C00000 + (i + 1) * 8, 4);
+    while (i > a) {
+        S64(S + 0x8C00000 + i * 8, TOKTYP(S, i - 1));
+        S64(S + 0xAC00000 + i * 8, TOKVAL(S, i - 1));
+        i = i - 1;
+    }
+    S64(S + 0x8C00000 + a * 8, 8);
+    S64(S + 0xAC00000 + a * 8, 0);
+    return 0;
+}
+# 1 = variant `vn`'s payload, a member of the payload union `usi` (0-based), is a struct or a union (a `Str` is a word).
+fn _eu_agg(S, usi, vn): i64 {
+    var fi = FINDFIELD(S, usi, vn);
+    if (fi < 0) { return 0; }
+    var ft = GETFTYPE(S, usi, fi);
+    if (ft <= 0) { return 0; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    return 1;
+}
+# The name of the enum that holds the member `_eu_vt`.
+fn _eu_ename(S): i64 {
+    var i = _eu_vt;
+    while (TOKTYP(S, i) != 13) { i = i - 1; }
+    while (TOKTYP(S, i) != 60) { i = i - 1; }
+    return TOKVAL(S, i + 1);
+}
+# `var i = A; while (i < B) { store64(&e + i, 0); i = i + 8; }`, 29 tokens: A and B are `_eu_init`'s, which steps the
+# whole of it when the words to clear are few.
+fn _eu_clear(S): i64 {
+    _eu_put(S, 3, 0);
+    _eu_id(S, _eu_ni);
+    _eu_put(S, 4, 0);
+    _eu_put(S, 1, 0);
+    _eu_put(S, 5, 0);
+    _eu_put(S, 16, 0);
+    _eu_put(S, 10, 0);
+    _eu_id(S, _eu_ni);
+    _eu_put(S, 19, 0);
+    _eu_put(S, 1, 0);
+    _eu_put(S, 11, 0);
+    _eu_put(S, 13, 0);
+    _eu_put(S, 47, 0);
+    _eu_put(S, 10, 0);
+    _eu_put(S, 27, 0);
+    _eu_id(S, _eu_ne);
+    _eu_put(S, 6, 0);
+    _eu_id(S, _eu_ni);
+    _eu_put(S, 31, 0);
+    _eu_put(S, 1, 0);
+    _eu_put(S, 11, 0);
+    _eu_put(S, 5, 0);
+    _eu_id(S, _eu_ni);
+    _eu_put(S, 4, 0);
+    _eu_id(S, _eu_ni);
+    _eu_put(S, 6, 0);
+    _eu_put(S, 1, 8);
+    _eu_put(S, 5, 0);
+    _eu_put(S, 14, 0);
+    return 0;
+}
+
+# 1 = the cursor is on a constructor's `fn`.
+fn _eu_here(S): i64 {
+    if (_eu_n == 0) { return 0; }
+    if (PEEKT(S) != 32) { return 0; }
+    if (PEEKV(S) == 0) { return 0; }
+    return 1;
+}
+# The constructors at the cursor, stepped (their enum was refused where it stands).
+fn _eu_step(S): i64 {
+    while (_eu_here(S) == 1) { STI(S, L64(_eu_rec + (PEEKV(S) - 1) * 64 + 16)); }
+    return 0;
+}
+# The constructor at the cursor, in pass `p`: registered, or defined. One whose variant was refused is stepped. Its name
+# is the variant's: no `mod` prefix and no `private` mark, as no enum member has (6.7.23's a14). 1 = one was here.
+fn _eu_ctor(S, p): i64 {
+    if (_eu_here(S) == 0) { return 0; }
+    var r = _eu_rec + (PEEKV(S) - 1) * 64;
+    if (L64(r + 40) == 1) {
+        var m = GMOD(S);
+        SMOD(S, 0);
+        _pub_pending = 1;
+        if (p == 1) { _prescan_fn_sig(S); } else { PARSE_FN_DEF(S); }
+        SMOD(S, m);
+    }
+    STI(S, L64(r + 16));
+    return 1;
+}
+# The constructor's first statement: its value `e` declared, the tag stored, and the words past the payload cleared, so
+# that every byte of the value is defined (6.7.23's a8). The word the payload ends in is cleared whole: the payload is
+# stored after it. Each store is addressed, as a struct literal's is (`_sl_zero_slots`).
+fn _eu_init(S): i64 {
+    var ti = GTI(S);
+    var r = _eu_rec + TOKVAL(S, ti) * 64;
+    var sid = L64(r + 48);
+    var ns = (STRUCTSZ(S, sid - 1) + 7) / 8;
+    STI(S, ti + 30);
+    if (GFLC(S) + ns + 2 >= 15360) { return _eu_big(S, ti, sid); }
+    var ev = _tup_lres(S, _eu_ne - 1, ns);
+    EMOVI(S, L64(r + 24));
+    EFLADDR_X1(S, ev);
+    ESTOC(S);
+    SLNAME(S, ev, _eu_ne - 1);
+    SLDEP(S, ev, GSDEP(S));
+    SLAGG(S, ev, ns);
+    SLTYPE(S, ev, 0 - sid);
+    var k = (8 + L64(r + 32)) / 8;
+    if (ns - k > 16) {
+        S64(S + 0xAC00000 + (ti + 4) * 8, k * 8);
+        S64(S + 0xAC00000 + (ti + 10) * 8, ns * 8);
+        STI(S, ti + 1);
+        return 0;
+    }
+    if (k >= ns) { return 0; }
+    EMOVI(S, 0);
+    EFLADDR_X1(S, ev);
+    EADDIMM_X1(S, k * 8);
+    ESTOC(S);
+    k = k + 1;
+    while (k < ns) {
+        EADDIMM_X1(S, 8);
+        ESTOC(S);
+        k = k + 1;
+    }
+    return 0;
+}
+# An enum too large for a constructor's frame, said once, the rest of the body stepped.
+fn _eu_big(S, ti, sid): i64 {
+    _slots_said = 1;
+    if (_eu_eb(S, L64(_eu_rec + TOKVAL(S, ti) * 64)) == 1) {
+        PRSTR("a value of ");
+        _dyn_pq(S, _ei_sid(sid));
+        PRSTR(" is ");
+        PRNUM(STRUCTSZ(S, sid - 1));
+        PRSTR(" bytes, too large for a fn's frame - let the variant carry a pointer to its payload, `*T`");
+        _eu_ee(S);
+    }
+    STI(S, L64(_eu_rec + TOKVAL(S, ti) * 64 + 56) - 1);   # its `}`: an arm's declaration follows it (`_eu_arm`)
+    return 0;
+}
+
+# 1 = struct `sid` is a `: union` enum's.
+fn _eu_is(S, sid): i64 {
+    if (_eu_mk == 0) { return 0; }
+    if (sid <= 0) { return 0; }
+    if (sid > GSTC(S)) { return 0; }
+    return load8(_eu_mk + sid);
+}
+
+# One error at token ti, once, the cursor put back and the latch as it was (`--syntax-only` too: none of these is valid
+# whatever another file declares): `_eu_eb` opens it (0 = said already), `_eu_ee` ends it.
+fn _eu_eb(S, ti): i64 {
+    _had_error = 1;
+    if (_panic == 1) { return 0; }
+    _err_n = _err_n + 1;
+    if (_tn_once(S, ti) == 0) { return 0; }
+    _eu_esv = GTI(S);
+    STI(S, ti);
+    _ew("error:", 6);
+    _err_head(S);
+    _ew(": ", 2);
+    return 1;
+}
+var _eu_esv = 0;
+fn _eu_ee(S): i64 {
+    _ew("\n", 1);
+    _err_excerpt(S);
+    STI(S, _eu_esv);
+    return 1;
+}
+# ... "<a>'<n>'<b>". Always 1.
+fn _eu_err(S, ti, a, n, b): i64 {
+    if (_eu_eb(S, ti) == 0) { return 1; }
+    PRSTR(a);
+    _dyn_pq(S, n);
+    PRSTR(b);
+    return _eu_ee(S);
+}
+
+# Pass 1, past the header of `enum E: union {` (`enoff` E, `eti` its token, the cursor on the body's first token): E's
+# struct registered, so a payload may be a `*E`; the generic payloads instantiated (an instance minted while the union's
+# fields are read would land inside them); then the union.
+fn _eu_open(S, enoff, eti): i64 {
+    _eu_usi = 0 - 1;
+    _eu_has = 0;
+    _eu_bad = 0;
+    if (TOKTYP(S, eti + 1) == 19) { _eu_bad = 1; }
+    if (_eu_seen == 0) { _eu_seen = vec_new(); }
+    vec_truncate(_eu_seen, 0);
+    _eu_prev = FINDSTRUCT(S, enoff);
+    _eu_sid = REGSTRUCT(S, enoff);
+    if (_eu_sid == 0) { return 0; }
+    if (_eu_mk == 0) { _eu_mk = alloc(1032); _wzero(_eu_mk, 1032); }
+    store8(_eu_mk + _eu_sid, 1);
+    _eu_tp_sv = _sdef_tp_ti;
+    _sdef_tp_ti = eti + 1;
+    _eu_gen_prescan(S, enoff);
+    var u = REGSTRUCT(S, _eu_uname(S, enoff));
+    if (u == 0) { return 0; }
+    _eu_usi = u - 1;
+    S64(S + 0x1A8018 + _eu_usi * 8, 1 << 63);
+    return 0;
+}
+var _eu_prev = 0;     # the struct of this name declared before it, 0 for none
+var _eu_tp_sv = 0;
+var _eu_bad = 0;      # 1 = the whole enum is refused (`enum E<T>: union`): it has no constructors
+# `E payload`, the union's name.
+fn _eu_uname(S, enoff): i64 {
+    var n = 0;
+    while (load8(S + 0xEC00000 + enoff + n) != 0) { n = n + 1; }
+    var sfx = _eu_nu_of(S) - 1;
+    var np = _dyn_mint(S, S + 0xEC00000 + enoff, n, 9);
+    var i = 0;
+    while (i <= 8) {
+        store8(S + 0xEC00000 + np + n + i, load8(S + 0xEC00000 + sfx + i));
+        i = i + 1;
+    }
+    SNPOS(S, np + n + 9);
+    return np;
+}
+# `_sdef_gen_prescan` for `V(G<..>)`.
+fn _eu_gen_prescan(S, own): i64 {
+    if (_MONOMORPH_OK != 1) { return 0; }
+    var sv = GTI(S);
+    var sv_in = _inst_name;
+    var i = sv;
+    while (_eu_next(S, i) == 1) {
+        var o = _eu_vt + 1;
+        i = _eu_vc + 1;
+        if (TOKTYP(S, o + 1) == 2) { if (TOKTYP(S, o + 2) == 19) {
+                var tn = TOKVAL(S, o + 1);
+                var fs = FINDSTRUCT(S, tn);
+                if (fs > 0) { if (GSTP(S, fs - 1) != 0) { if (STREQ(S, tn, own) == 0) { if (_targs_name(S, o + 3, own) == 0) {
+                                var h = _had_error;
+                                _had_error = 0;
+                                STI(S, o + 2);
+                                _sfield_gen(S, fs, 0);
+                                _inst_name = sv_in;
+                                if (_had_error == 1) { _eu_no(S, o - 1); }
+                                _had_error = h | _had_error;
+                            } } } }
+            } }
+    }
+    _ta_pending_gt = 0;
+    STI(S, sv);
+    return 0;
+}
+# The enum's `}` met (`eti` its name's token, `uti` its `union`): the struct's two fields, after every other struct's in
+# the field pool, and the enum's own checks.
+fn _eu_end(S, enoff, eti, uti): i64 {
+    if (_eu_sid == 0) { return 0; }
+    _sdef_tp_ti = _eu_tp_sv;
+    if (_eu_usi < 0) { return 0; }
+    _fld_pp_end(S, _eu_usi);
+    var si = _eu_sid - 1;
+    S64(S + 0x1AA018 + si * 8, L64(S + 0x1AC018));
+    ADDFIELD(S, si, _eu_nt_of(S) - 1);
+    ADDFIELDTYPED(S, si, _eu_nu_of(S) - 1, _eu_usi + 1);
+    _sdef_over(S, _eu_sid, eti);
+    if (_eu_has == 0) { if (TOKTYP(S, GTI(S)) == 14) {
+            _eu_err(S, uti, "enum ", enoff, " has no variant with a payload - declare it without `: union`");
+        } }
+    if (_eu_prev != 0) { _eu_redef(S, enoff, eti); }
+    return 0;
+}
+# The two field names: `_eu_fold` minted them, unless the enum has no variant it wrote a constructor for.
+fn _eu_nt_of(S): i64 {
+    if (_eu_nt == 0) { _eu_nt = _dyn_word(S, "tag", 3); }
+    return _eu_nt;
+}
+fn _eu_nu_of(S): i64 {
+    if (_eu_nu == 0) { _eu_nu = _dyn_word(S, " payload", 8); }
+    return _eu_nu;
+}
+
+# 6.7.17's D5, for the enum: it lays its payloads out as a union's fields, and a union takes no type parameters.
+fn _eu_tp_refuse(S, lt): i64 {
+    if (_eu_eb(S, lt) == 0) { return 0; }
+    PRSTR("a `: union` enum takes no type parameters");
+    _eu_ee(S);
+    return 0;
+}
+# A member with no `( )`: it would read as a plain enum's, and `W()` would build nothing.
+fn _eu_bare(S, vti, vnoff): i64 {
+    if (_eu_eb(S, vti) == 0) { return 0; }
+    PRSTR("a variant of a `: union` enum that carries nothing is declared `");
+    _dyn_pn(S, vnoff);
+    PRSTR("()`");
+    _eu_ee(S);
+    return 0;
+}
+# The record of the variant whose name is token vti, or 0.
+fn _eu_find(vti): i64 {
+    var lo = 0;
+    var hi = _eu_n;
+    while (lo < hi) {
+        var m = (lo + hi) / 2;
+        if (L64(_eu_rec + m * 64) < vti) { lo = m + 1; } else { hi = m; }
+    }
+    if (lo >= _eu_n) { return 0; }
+    if (L64(_eu_rec + lo * 64) != vti) { return 0; }
+    return _eu_rec + lo * 64;
+}
+# The variant at vti is refused already: `_eu_ok` leaves it so.
+fn _eu_no(S, vti): i64 {
+    var r = _eu_find(vti);
+    if (r != 0) { S64(r + 40, 2); }
+    return 0;
+}
+# The variant at vti has a payload of sz bytes (0: none) and may be built.
+fn _eu_ok(S, vti, sz): i64 {
+    var r = _eu_find(vti);
+    if (r == 0) { return 0; }
+    if (L64(r + 40) == 2) { return 0; }
+    if (_eu_sid == 0) { return 0; }
+    if (_eu_bad == 1) { return 0; }
+    S64(r + 32, sz);
+    S64(r + 48, _eu_sid);
+    S64(r + 40, 1);
+    if (_eu_agg(S, _eu_usi, TOKVAL(S, vti)) == 1) { _eu_ptr(S, r); }
+    return 0;
+}
+# The cursor on the `(` of variant `vnoff` (its name's token `vti`, `own` the enum), past its `)` after: pass 1 reads
+# the one type between them into the union, as a union's field is read (the `(` standing where its `:` does). 1 = a
+# payload was written. A refused one is a word of the union, so that the layout goes on.
+fn _eu_payload(S, emit_code, vnoff, vti, own): i64 {
+    var o = GTI(S);
+    var c = _eu_close(S, o);
+    if (c < 0) {
+        while (_eu_stop(PEEKT(S)) == 0) { STI(S, GTI(S) + 1); }
+        _eu_has = 1;
+        if (emit_code == 0) { ERR_EXPECT(S, 11); }
+        return 1;
+    }
+    STI(S, c + 1);
+    if (c == o + 1) {
+        if (emit_code == 0) { _eu_ok(S, vti, 0); }
+        return 0;
+    }
+    if (emit_code != 0) { return 1; }
+    _eu_has = 1;
+    if (vnoff < 0) { return 1; }
+    if (_eu_usi < 0) { return 1; }
+    if (_eu_shape(S, o, c, vnoff) == 1) { ADDFIELD(S, _eu_usi, vnoff); return 1; }
+    var p0 = _panic;
+    var h = _had_error;
+    _had_error = 0;
+    STI(S, o);
+    _eu_read(S, o, vnoff, vti, own);
+    if (GTI(S) != c) { if (_had_error == 0) { ERR_EXPECT(S, 11); } }
+    if (p0 == 0) { _panic = 0; }
+    STI(S, c + 1);
+    if (_had_error == 0) { _eu_ok(S, vti, FIELDSZ(S, GETFTYPE(S, _eu_usi, GETFCOUNT(S, _eu_usi) - 1))); }
+    _had_error = h | _had_error;
+    return 1;
+}
+fn _eu_stop(t): i64 {
+    if (t == 5 || t == 12 || t == 13 || t == 14) { return 1; }
+    return 0;
+}
+fn _eu_read(S, o, vnoff, vti, own): i64 {
+    var fc0 = GETFCOUNT(S, _eu_usi);
+    _eu_rd = 1;
+    if (TOKTYP(S, o + 1) == 8) { _add_ptr_field(S, _eu_usi, vnoff); }
+    else { _sfield_ty(S, _eu_usi, vnoff, 1, 0, own); }
+    _eu_rd = 0;
+    _fld_nti_note(S, _eu_usi, fc0, vti);
+    return 0;
+}
+# What between the `(` at o and the `)` at c is no payload: more than one type or named fields (the user's D19), a
+# type no union holds, an inline array (a constructor is a fn, and `T[N]` is never passed by value, 6.7.22's a9), the
+# enum itself by value. 1 = refused, once, at its token.
+fn _eu_shape(S, o, c, vnoff): i64 {
+    var a = o + 1;
+    var t = TOKTYP(S, a);
+    var n = TOKTYP(S, a + 1);
+    if (t == 2) { if (n == 49) { return _eu_err(S, a, "variant ", vnoff, " takes one payload type, not named fields - name a struct that holds them"); } }
+    var k = _eu_comma(S, a, c);
+    if (k > 0) { return _eu_err(S, k, "variant ", vnoff, " takes one payload type - name a struct that holds them all"); }
+    if (t == 10) { return _eu_err(S, a, "variant ", vnoff, " cannot carry a tuple - name a struct that holds its elements"); }
+    if (t == 105) { return _eu_err(S, a, "variant ", vnoff, " cannot carry a u128 yet"); }
+    if (_sl_ann_at(S, a) == 1) { return _eu_err(S, a, "variant ", vnoff, " cannot carry a slice (a slice is a fn's local) - carry a struct of its pointer and its length"); }
+    if (t == 2) {
+        if (n == 28) { return _eu_err(S, a, "variant ", vnoff, " cannot carry an inline array by itself - put it in a struct (`struct K { b: u8[16]; }`) and carry that"); }
+        return _eu_named(S, a, vnoff);
+    }
+    if (t == 8) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    var p0 = _panic;
+    ERR_EXPECT(S, 2);
+    if (p0 == 0) { _panic = 0; }
+    STI(S, sv);
+    return 1;
+}
+# The first `,` between tokens a and c that separates two types, or 0.
+fn _eu_comma(S, a, c): i64 {
+    var d = 0;
+    while (a < c) {
+        var t = TOKTYP(S, a);
+        if (t == 10 || t == 28 || t == 19) { d = d + 1; }
+        if (t == 11 || t == 29) { d = d - 1; }
+        d = d - _targ_gt_n(t);
+        if (t == 31) { if (d <= 0) { return a; } }
+        a = a + 1;
+    }
+    return 0;
+}
+# ... a named type at token a: the enum itself, a dyn or a struct that holds one, a vector.
+fn _eu_named(S, a, vnoff): i64 {
+    var tn = TOKVAL(S, a);
+    var fs = FINDSTRUCT(S, tn);
+    var own = L64(S + 0x1A6018 + (_eu_sid - 1) * 8);
+    var self = STREQ(S, tn, own);
+    if (fs > 0) {
+        if (self == 0) { if (GSTP(S, fs - 1) != 0) { if (TOKTYP(S, a + 1) == 19) { self = _targs_name(S, a + 2, own); } } }
+        if (self == 1) { return _eu_err(S, a, "variant ", vnoff, " cannot carry its own enum by value - carry a pointer to one, `*E`"); }
+        if (_dyn_held(S, fs) == 1) { return _eu_err(S, a, "variant ", vnoff, " cannot carry a dyn - another variant's payload would write its words"); }
+        return 0;
+    }
+    if (_classify_return_type(S, tn) <= 0 - 2048) {
+        return _eu_err(S, a, "variant ", vnoff, " cannot carry a vector - carry a struct of its lanes");
+    }
+    return 0;
+}
+# The refusal of payload type `tnoff` of variant `vnoff` (`_refuse_fty_say`'s words for a field).
+fn _eu_fty_say(S, tnoff, vnoff): i64 {
+    if (_declared_later(S, tnoff, 40, 101) == 1) {
+        ERR_IDENT(S, "payload type ", tnoff, " is declared after its use; declare it above the enum of variant ", vnoff);
+        return 0;
+    }
+    ERR_IDENT(S, "unknown type ", tnoff, " for the payload of variant ", vnoff);
+    if (_err_quiet == 0) {
+        _tn_prefix_note(S, tnoff);
+        PRSTR("  note: a payload is one type: a struct or union declared above the enum, i8/i16/i32/i64, u8/u16/u32/u64, f32, f64, bool, cstring, an enum, Vec / Vec<T>, or a pointer *T (missing include?)\n");
+    }
+    return 0;
+}
+# The variant's tag is known: its constructor stores it. Two variants of one name, or of one tag (the second could
+# never match), are refused at the second. The variant's name, or -1 for one that is not registered.
+fn _eu_tag(S, vnoff, vti, val): i64 {
+    if (vnoff < 0) { return vnoff; }
+    var r = _eu_find(vti);
+    if (r != 0) { S64(r + 24, val); }
+    var n = vec_len(_eu_seen);
+    var i = 0;
+    while (i < n) {
+        if (STREQ(S, vec_get(_eu_seen, i), vnoff) == 1) {
+            _eu_err(S, vti, "variant ", vnoff, " is declared twice in this enum");
+            if (r != 0) { S64(r + 40, 0); }
+            return 0 - 1;
+        }
+        if (vec_get(_eu_seen, i + 1) == val) { _eu_dup(S, vti, vec_get(_eu_seen, i), vnoff, val); i = n; }
+        i = i + 2;
+    }
+    vec_push(_eu_seen, vnoff);
+    vec_push(_eu_seen, val);
+    return vnoff;
+}
+fn _eu_dup(S, vti, a, b, val): i64 {
+    if (_eu_eb(S, vti) == 0) { return 0; }
+    PRSTR("variants ");
+    _dyn_pq(S, a);
+    PRSTR(" and ");
+    _dyn_pq(S, b);
+    PRSTR(" have one tag, ");
+    PRNUM(val);
+    PRSTR(" - each variant of a `: union` enum needs its own");
+    _eu_ee(S);
+    return 0;
+}
+# The variant registered as constant `vi`: what its constructor is (`_var_ctor_get`: 9 takes nothing, 10 a payload), and
+# for a refused one its name entered as a fn's, so that a call of it says nothing more.
+fn _eu_reg(S, vnoff, vti, vi, pl): i64 {
+    _var_ctor_set(vi, 9 + pl);
+    var r = _eu_find(vti);
+    if (r != 0) { if (L64(r + 40) == 1) { return 0; } }
+    _dl_fn_quiet(S, vnoff, vti, 0);
+    if (_eu_sid > 0) { SFRS(S, FINDFN(S, vnoff), _eu_sid); }   # its value is an E: `f(&e)` says nothing more
+    return 0;
+}
+# `enum E: union` where a struct E stands already. The same enum again (a file included by two paths) is silent, its
+# constructors the first one's; any other is refused: every use reads the first.
+fn _eu_redef(S, enoff, eti): i64 {
+    var bad = 1;
+    if (_eu_is(S, _eu_prev) == 0) {
+        _eu_err(S, eti, "", enoff, " is already declared as a struct or a union");
+    } elif (_eu_same(S) == 0) {
+        _eu_err(S, eti, "enum ", enoff, " is declared again with other variants");
+    } else { bad = 0; }
+    var k = 0;
+    while (k < _eu_n) {
+        var r = _eu_rec + k * 64;
+        if (L64(r + 48) == _eu_sid) {
+            S64(r + 40, 0);
+            if (bad == 1) { _eu_redef_fn(S, L64(r)); }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+# The refused second enum's variant named at token `vti`, unless the first has one of its name: a call of it is the E that
+# stands, and says nothing more.
+fn _eu_redef_fn(S, vti): i64 {
+    var k = _eu_of(0, _eu_prev);
+    while (k < _eu_n) {
+        if (STREQ(S, TOKVAL(S, L64(_eu_rec + k * 64)), TOKVAL(S, vti)) == 1) { return 0; }
+        k = _eu_of(k + 1, _eu_prev);
+    }
+    _dl_fn_quiet(S, TOKVAL(S, vti), vti, 0);
+    SFRS(S, FINDFN(S, TOKVAL(S, vti)), _eu_prev);
+    return 0;
+}
+# 1 = the enum just read and the one its name had before have the same variants, tags and payloads.
+fn _eu_same(S): i64 {
+    if (_struct_same_layout(S, GETFTYPE(S, _eu_prev - 1, 1) - 1, _eu_usi) == 0) { return 0; }
+    var a = _eu_of(0, _eu_prev);
+    var b = _eu_of(0, _eu_sid);
+    while (a < _eu_n && b < _eu_n) {
+        var ra = _eu_rec + a * 64;
+        var rb = _eu_rec + b * 64;
+        if (STREQ(S, TOKVAL(S, L64(ra)), TOKVAL(S, L64(rb))) == 0) { return 0; }
+        if (L64(ra + 24) != L64(rb + 24)) { return 0; }
+        if (L64(ra + 32) != L64(rb + 32)) { return 0; }
+        a = _eu_of(a + 1, _eu_prev);
+        b = _eu_of(b + 1, _eu_sid);
+    }
+    if (a < _eu_n) { return 0; }
+    if (b < _eu_n) { return 0; }
+    return 1;
+}
+# The first record from k of the enum whose struct is `sid`, or their count.
+fn _eu_of(k, sid): i64 {
+    while (k < _eu_n) {
+        if (L64(_eu_rec + k * 64 + 48) == sid) { return k; }
+        k = k + 1;
+    }
+    return k;
+}
+
+# `E { .. }`: the cursor past the `{`, stepped to its `}`. 1 = refused, once, at E.
+fn _eu_lit(S, sid): i64 {
+    if (_eu_is(S, sid) == 0) { return 0; }
+    var o = GTI(S) - 1;
+    _eu_lit_err(S, o - 1, sid);
+    STI(S, _slit_close(S, o));
+    return 1;
+}
+# An element of a struct literal that is not a whole value of the enum `ft` its field `fnm` holds (`est` its first token, -1
+# when it was begun for an outer field): refused, its leaves never taken. 0.
+fn _eu_lit_fld(S, est, ft, fnm): i64 {
+    if (est < 0) { est = GTI(S) - 1; }
+    _refuse_in_sync(S);
+    if (_eu_eb(S, est) == 1) {
+        PRSTR("field ");
+        _dyn_pq(S, fnm);
+        PRSTR(" is set from a whole value of the enum ");
+        _dyn_pq(S, _ei_sid(ft));
+        PRSTR(", `");
+        _dyn_pn(S, GETFNAME(S, GETFTYPE(S, ft - 1, 1) - 1, 0));
+        PRSTR("(..)`");
+        _eu_ee(S);
+    }
+    _panic = 1;
+    if (_spi_pk == 0) { var e = _slit_eend(S, est); if (e > est) { STI(S, e); } }
+    return _spi_took(S);
+}
+fn _eu_lit_err(S, ti, sid): i64 {
+    if (_eu_eb(S, ti) == 0) { return 0; }
+    _dyn_pq(S, _ei_sid(sid));
+    PRSTR(" is an enum: build its value with a variant, `");
+    _dyn_pn(S, GETFNAME(S, GETFTYPE(S, sid - 1, 1) - 1, 0));
+    PRSTR("(..)`, not with a literal");
+    _eu_ee(S);
+    return 0;
+}
+# A store whose leaf field is (`si`, `fi`), its name just stepped: an enum's tag changes only with its payload. 1 =
+# refused, at `tag`, the latch set (the statement resyncs).
+fn _eu_tag_store(S, si, fi): i64 {
+    if (_eu_is(S, si + 1) == 0) { return 0; }
+    if (fi != 0) { return 0; }
+    if (_eu_eb(S, GTI(S) - 1) == 1) {
+        PRSTR("`tag` is read only: assign ");
+        _dyn_pq(S, _ei_sid(si + 1));
+        PRSTR(" a whole value, `");
+        _dyn_pn(S, GETFNAME(S, GETFTYPE(S, si, 1) - 1, 0));
+        PRSTR("(..)`");
+        _eu_ee(S);
+    }
+    _panic = 1;
+    return 1;
+}
+
+# ⛔ 6.7.23 — A VARIANT'S NAME WITH NO `( )` IS ITS TAG, AN INTEGER. `var e: E = W;` read the 1 as the address of an E,
+# as `var p: P = 1;` is a handle's (a struct's rule), and the first `e.tag` faulted. Where the whole value [st, ..) is an
+# inline enum's constant and its destination is that enum `sid` by value, it is refused, with the call to write: a
+# declaration and an assignment in a fn and at top level, an argument, an operator's right operand, a `return`, a field,
+# `*p = W`, a for step, and each branch of an if expression that is the whole value. 1 = refused; the value parses on.
+# CHANGELOG [6.7.23]
+fn _eu_tagv(S, st, sid): i64 {
+    if (_eu_is(S, sid) == 0) { return 0; }
+    var i = st;
+    var k = 0;
+    while (TOKTYP(S, i) == 10) { i = i + 1; k = k + 1; }
+    if (TOKTYP(S, i) == 15) {
+        if (_eu_whole(S, _eu_ifx(S, i, 0), k) == 0) { return 0; }
+        return _eu_ifx(S, i, sid);
+    }
+    if (TOKTYP(S, i) != 2) { return 0; }
+    var q = i;
+    if (TOKTYP(S, i + 1) == 41) { if (TOKTYP(S, i + 2) == 2) { i = i + 2; } }
+    var v = i;
+    if (_eu_whole(S, i + 1, k) == 0) { return 0; }
+    var vi = _eu_const(S, q, v);
+    if (vi < 0) { return 0; }
+    if (_eu_eb(S, q) == 0) { return 1; }
+    _dyn_pq(S, TOKVAL(S, v));
+    PRSTR(" alone is a tag, not a value of ");
+    _dyn_pq(S, _ei_sid(sid));
+    PRSTR(" - write `");
+    _dyn_pn(S, TOKVAL(S, v));
+    if (_var_ctor_get(vi) == 9) { PRSTR("()`"); } else { PRSTR("(..)`"); }
+    if (_eu_br == 1) {
+        if (STRUCTSZ(S, sid - 1) > 8) { PRSTR(" in an if statement: an if expression gives no struct over 8 bytes"); }
+    }
+    _eu_ee(S);
+    return 1;
+}
+var _eu_br = 0;       # 1 = the value judged is a branch of an if expression
+# 1 = the branch value at token i is a variant's name `_eu_tagv` refused: its integer type is no second error
+# (`_ie_kind`).
+fn _eu_tagd(S, i): i64 {
+    while (TOKTYP(S, i) == 10) { i = i + 1; }
+    if (TOKTYP(S, i) == 15) {   # a nested one, by its first branch
+        i = _hdr_brace(S, i + 1);
+        if (i < 0) { return 0; }
+        return _eu_tagd(S, i + 1);
+    }
+    if (TOKTYP(S, i) != 2) { return 0; }
+    if (_tn_seen_at(S, i) == 0) { return 0; }
+    var v = i;
+    if (TOKTYP(S, i + 1) == 41) { v = i + 2; }
+    if (_eu_const(S, i, v) < 0) { return 0; }
+    return 1;
+}
+# 1 = the value that ends before token i, inside k `(`, is a whole one: their `)`s, then what ends a value.
+fn _eu_whole(S, i, k): i64 {
+    while (k > 0) {
+        if (TOKTYP(S, i) != 11) { return 0; }
+        i = i + 1;
+        k = k - 1;
+    }
+    var t = TOKTYP(S, i);
+    if (_eu_opd == 1) { if (_op_term_cont(t) == 0) { return 1; } }
+    if (t == 5 || t == 11 || t == 31 || t == 14) { return 1; }
+    return 0;
+}
+# ... the value at the cursor, assigned to the variable named `noff` (a statement or a for step, before the value is
+# parsed): a local or a global of the enum, by value or a handle to one (`var g: E = 0;`); no `*E`.
+fn _eu_taga(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (GLPTRP(S, li) != 0) { return 0; }
+            return _eu_tagv(S, GTI(S), 0 - GLTYPE(S, li));
+        }
+    }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    if (_gv_ptr_sid(S, vi) > 0) { return 0; }
+    return _eu_tagv(S, GTI(S), _gv_recv_sid(S, vi));
+}
+# ... the value at the cursor, for parameter `ord` of fn `fi`.
+fn _eu_tagp(S, fi, ord): i64 {
+    if (fi < 0) { return 0; }
+    if (_pptr_param(S, fi, ord) != 0) { return 0; }
+    return _eu_tagv(S, GTI(S), GFPSID(S, fi, ord));
+}
+var _eu_opd = 0;      # 1 = the value judged is an operator's right operand, which an operator may follow
+# ... the right operand of operator fn `fi`, its argument 1.
+fn _eu_tago(S, fi): i64 {
+    _eu_opd = 1;
+    _eu_tagp(S, fi, 1);
+    _eu_opd = 0;
+    return 0;
+}
+# The if expression whose `if` is token i, each branch's value judged by `_eu_tagv` for the enum `sid`: 1 = one was
+# refused. With sid 0, the token after its last branch.
+fn _eu_ifx(S, i, sid): i64 {
+    var r = 0;
+    var t = 15;
+    while (t == 15 || t == 50 || t == 23) {
+        i = i + 1;
+        if (t != 23) { i = _hdr_brace(S, i); }
+        if (i < 0) { return r; }
+        if (TOKTYP(S, i) != 13) { return r; }
+        if (sid != 0) {
+            _eu_br = 1;
+            if (_eu_tagv(S, i + 1, sid) == 1) { r = 1; }
+            _eu_br = 0;
+        }
+        i = _tok_skip_block(S, i, GTCNT(S) - 1) + 1;
+        if (t == 23) { t = 0; } else { t = TOKTYP(S, i); if (t == 15) { t = 0; } }
+    }
+    if (sid != 0) { return r; }
+    return i;
+}
+# ... a `return`'s value at st, in a fn (not a closure, not an #inline replay) that returns the enum.
+fn _eu_ret(S, st): i64 {
+    if (GINFN(S) != 1) { return 0; }
+    if (_cur_fn_ix < 0) { return 0; }
+    if (GIDEP(S) != 0) { return 0; }
+    if (_vsc_rt_at(S) < 0) { return 0; }
+    if (_eu_tagv(S, st, GFRS(S, _cur_fn_ix)) == 0) { return 0; }
+    _refuse_in_sync(S);   # the return class's own words about the name would be a second error
+    _panic = 1;
+    return 1;
+}
+# The constant the name at token v (`E.V`: E at q) is, when it is an inline enum's variant and no variable hides it.
+fn _eu_const(S, q, v): i64 {
+    var n = TOKVAL(S, v);
+    var vi = 0 - 1;
+    if (q != v) {
+        if (_findvar_core(S, TOKVAL(S, q)) >= 0) { return 0 - 1; }
+        vi = _enum_variant_in(S, TOKVAL(S, q), n);
+    } else {
+        if (GINFN(S) == 1) { if (FINDLOCAL(S, n) >= 0) { return 0 - 1; } }
+        if (_hl_capn(S, n) == 1) { return 0 - 1; }
+        vi = _findvar_core(S, n);
+    }
+    if (vi < 0) { return 0 - 1; }
+    if (_var_ctor_get(vi) < 9) { return 0 - 1; }
+    return vi;
+}
+# `x?` with x an inline enum's value or a pointer to one: `?` propagates a Result's or an Option's Err, and it read the
+# value's first word as a box's address. The cursor on the `?`. 1 = refused, at it; the `?` is the caller's to step.
+fn _eu_qmark(S): i64 {
+    if (_eu_mk == 0) { return 0; }
+    var e = GTI(S);
+    var sid = _pf_ty(S, _eu_opnd(S, e), e);
+    if (_eu_is(S, sid) == 0) { return 0; }
+    if (_eu_eb(S, e) == 0) { return 1; }
+    PRSTR("`?` propagates a Result or an Option, not the enum ");
+    _dyn_pq(S, _ei_sid(sid));
+    PRSTR(" - `match` it");
+    _eu_ee(S);
+    _refuse_in_sync(S);
+    _panic = 1;
+    EMOVI(S, 0);
+    SESTYPE(S, 0);
+    return 1;
+}
+# The first token of the postfix operand that ends before token e: `a.b(..).c`, `f(..)`, `(..)`.
+fn _eu_opnd(S, e): i64 {
+    var i = e - 1;
+    while (i > 0) {
+        var t = TOKTYP(S, i);
+        if (t == 11 || t == 29) {
+            var d = 0;
+            while (i > 0) {
+                t = TOKTYP(S, i);
+                if (t == 11 || t == 29) { d = d + 1; }
+                if (t == 10 || t == 28) { d = d - 1; if (d == 0) { break; } }
+                i = i - 1;
+            }
+            if (TOKTYP(S, i - 1) != 2) { return i; }
+            i = i - 1;
+        }
+        if (TOKTYP(S, i - 1) != 41) { return i; }
+        i = i - 2;
+    }
+    return i;
+}
+
+# ⛔ 6.7.23 — A VARIANT'S CONSTRUCTOR INITIALISES A GLOBAL, in the declaration zone and after the first statement, typed or
+# not (`var g: E = V(5);`, `var g = V(5);`), and a top-level `g = V(5);` assigns one (6.7.23's a10). A struct result needs
+# a frame to land in and top level has none: every other call's is refused by name there, and so was a constructor's. The
+# whole initialiser one constructor's call, in any parentheses, it runs in a frame opened for that call alone, as a
+# top-level indirect call does (`PINDIRECT_CALL`), and its value is copied into the global before the frame closes. Its
+# arguments are top level's own. CHANGELOG [6.7.23]
+var _eu_gc = 0;       # the constructor's name token,
+var _eu_ge = 0;       # the token after the whole of it
+fn _eu_is_ctor(S, fi): i64 {
+    if (_eu_n == 0) { return 0; }
+    if (fi < 0) { return 0; }
+    var d = GFDS(S, fi) - 1;
+    if (_eu_src(d) != d) { return 1; }
+    return 0;
+}
+# The constructor whose call the tokens from ti up to `term` are, else -1. A `;` left out is its own error.
+fn _eu_gsrc(S, ti, term): i64 {
+    if (_eu_mk == 0) { return 0 - 1; }
+    var k = 0;
+    while (TOKTYP(S, ti + k) == 10) { k = k + 1; }
+    var c = ti + k;
+    if (TOKTYP(S, c) != 2) { return 0 - 1; }
+    if (TOKTYP(S, c + 1) != 10) { return 0 - 1; }
+    var fi = FINDFN(S, TOKVAL(S, c));
+    if (_eu_is_ctor(S, fi) == 0) { return 0 - 1; }
+    var e = _call_close(S, c + 1) + 1;
+    while (k > 0) {
+        if (TOKTYP(S, e) != 11) { return 0 - 1; }
+        e = e + 1;
+        k = k - 1;
+    }
+    if (TOKTYP(S, e) != term) {
+        if (term != 5) { return 0 - 1; }
+        if (_dt_rhs_end(S, e) == 0) { return 0 - 1; }
+    }
+    _eu_gc = c;
+    _eu_ge = e;
+    return fi;
+}
+# The call `_eu_gsrc` read, of constructor fi, into global `dgv` (`_agc_addr_x1`'s: a handle's is <= -1000); with -2,
+# `noff` is registered as that global once the call is made. The cursor after it.
+fn _eu_gset(S, fi, dgv, noff): i64 {
+    var sid = GFRS(S, fi);
+    var e = _eu_ge;
+    var fl = GFLC(S);
+    var fh = _flc_hwm;
+    SFLC(S, 0);
+    _flc_hwm = 0;
+    var fp = ETLFRAME_OPEN(S);
+    STI(S, _eu_gc);
+    _struct_call_into(S, 0);
+    var t = _sci_t;
+    STI(S, e);
+    if (dgv == 0 - 2) { dgv = _gci_reg(S, noff, sid); }
+    _agc_copy_bytes(S, 0 - 1, dgv, t, 0 - 1, STRUCTSZ(S, sid - 1));
+    var n = GFLC(S);
+    if (_flc_hwm > n) { n = _flc_hwm; }
+    ETLFRAME_CLOSE(S, fp, n);
+    SFLC(S, fl);
+    _flc_hwm = fh;
+    return 0;
+}
+# Pass 1, the cursor on an initialiser: the enum, over 8 bytes, its global is registered as (`sid` the annotation's struct,
+# `ann` its token, 0 for none); else 0.
+fn _eu_greg(S, sid, ann): i64 {
+    var fi = _eu_gsrc(S, GTI(S), 5);
+    if (fi < 0) { return 0; }
+    var t = GFRS(S, fi);
+    if (STRUCTSZ(S, t - 1) <= 8) { return 0; }
+    if (ann != 0) { if (sid != t) { return 0; } }
+    return t;
+}
+# ... its replay into global `dgv` (`gps` 0 - the annotation's struct, else 0). 1 = done, the cursor on the `;`.
+fn _eu_ginit(S, dgv, gps): i64 {
+    var fi = _eu_gsrc(S, GTI(S), 5);
+    if (fi < 0) { return 0; }
+    if (dgv < 0) { return 0; }
+    if (gps != 0) { if (gps != 0 - GFRS(S, fi)) { return 0; } }
+    if (GVPM(S, dgv) != 2) { return 0; }
+    if (GVTYPE(S, dgv) != GFRS(S, fi)) { return 0; }
+    _eu_gset(S, fi, dgv, 0);
+    _gv_slvar(S, dgv);
+    return 1;
+}
+# ... a `var` after the first statement, the cursor on its `=`. 1 = declared, the `;` consumed.
+fn _eu_gvar(S, noff, pscale, ann): i64 {
+    if (GINFN(S) == 1) { return 0; }
+    if (PEEKT(S) != 4) { return 0; }
+    var fi = _eu_gsrc(S, GTI(S) + 1, 5);
+    if (fi < 0) { return 0; }
+    if (ann != 0) { if (pscale != 0 - GFRS(S, fi)) { return 0; } }
+    _eu_gset(S, fi, 0 - 2, noff);
+    _expect_step(S, 5);
+    return 1;
+}
+# ... `g = V(..)` ending at `term`, its destination `_agc_gvi`, of fi's enum. 1 = done, `term` consumed.
+fn _eu_gasg(S, fi, term): i64 {
+    if (_agc_gvi == 0 - 1) { return 0; }
+    if (_eu_gsrc(S, GTI(S), term) != fi) { return 0; }
+    if (fi < 0) { return 0; }
+    _eu_gset(S, fi, _agc_gvi, 0);
+    if (_agc_gvi >= 0) { SLVAR(S, _agc_gvi); }
+    _expect_step(S, term);
+    return 1;
+}

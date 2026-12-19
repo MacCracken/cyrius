@@ -225,6 +225,7 @@ fn _spi_nested(S, tidx, li, ft, fnm, off): i64 {
         if (_dyn_lit_form(S, est, ft) == 1) { return _spi_took(S); }   # 6.7.8 (D5): F5, the element taken whole
         _dyn_err(S, GTI(S), "", ft, fnm, " (a field) is set from a whole dyn - a struct literal cannot write its words");
     }
+    if (_eu_is(S, ft) == 1) { return _eu_lit_fld(S, est, ft, fnm); }   # 6.7.23
     _spi_fields(S, tidx, li, ft - 1, off);
     return 0;
 }
@@ -801,6 +802,7 @@ fn _fset_add(b, k): i64 {
 # new fn-local form share one parser. Writes through `target_idx` (a global slot) or, when
 # `_sl_base_li >= 0`, through that frame slot. CHANGELOG [6.6.5]
 fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
+    if (_eu_lit(S, sid) == 1) { return 0; }   # 6.7.23: an inline enum's value is built by a variant
     var si = sid - 1;
     var fc = GETFCOUNT(S, si);
     # Detect named-field syntax: next token is IDENT (2) followed by ':' (49).

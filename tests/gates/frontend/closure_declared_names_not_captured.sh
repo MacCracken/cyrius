@@ -121,7 +121,7 @@ cat > "$WORK/rows" <<'ROWS'
 I1|n|10|fn f(): i64 { var i = 3; var cl = |n| { var s = 0; for i in 0..4 { s = s + i + n; } return s; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 I2|n|1|fn f(): i64 { var i = 3; var cl = |n| { var s = 0; for i in 0..i { s = s + 1; } return s + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 I3|n|5|fn f(): i64 { var i = 3; var j = 4; var cl = |n| { var s = 0; for i in 0..2 { for j in 0..2 { s = s + i + j; } } return s + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
-IC1|n|34|fn f(): i64 { var x = 5; var cl = |n| { var s = 0; for x in 10 { s = s + x; } return s + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+IC1|n|34|var ic = 10;\nfn f(): i64 { var x = 5; var cl = |n| { var s = 0; for x in ic { s = s + x; } return s + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 C1|n|4|fn f(): i64 { var k = 5; var cl = |n| { const k = 3; return k + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 C2|n|9|fn f(): i64 { var k = 5; var cl = |n| { var s = 0; if (n > 0) { const k = 4; s = k * 2; } return s + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 M1|n|8|fn f(): i64 { var b = 5; var cl = |n| { var a, b = two(); return a + b + n; }; return fncall1(cl, 1); }\nsyscall(60, f());\n

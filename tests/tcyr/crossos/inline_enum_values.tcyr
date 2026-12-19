@@ -1,0 +1,184 @@
+# inline_enum_values.tcyr — a value of `enum E: union { V(T); W(); }` goes wherever a struct's does (6.7.23).
+#
+# A CONSTRUCTOR IS AN ORDINARY fn: each of the three return classes (8 B in one register, 9-16 B in two, over 16 B
+# through a hidden pointer) with each way its payload arrives (a register, 8 B by value, over 8 B by address) is built here,
+# called direct, above its declaration, forwarded by a fn and as an argument between two scalars. Then the value: a
+# local, a field after a u8, an array's element through a `*E`, a heap block, a by-value parameter, a return, copies.
+#
+# AT TOP LEVEL THERE IS NO FRAME for a struct result to land in: a constructor that initialises or assigns a global runs in
+# one opened for that call alone, in the declaration zone (`iv_g*`) and after the first statement (`iv_l*`).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+struct IvNone { }
+struct IvPair { a: i32; b: i32; }
+struct IvTen { a: i64; b: u16; }
+struct IvThree { a: i64; b: i64; c: i64; }
+
+fn above(x): i64 { var e: Iv24 = C3(iv_three(x)); return e.tag * 1000 + load64(&e + 24); }
+
+enum Iv8: union { A0(IvNone); A1(); }
+enum Iv16: union { B1(i64) = 1; B2(IvPair); B3(f64); B0(); }
+enum Iv12: union { F1(f32) = 5; F2(i8); }
+enum Iv24: union { C1(u8); C2(IvTen); C3(IvThree) = 7; C0(); }
+
+var iv_three_g = IvThree { 5, 6, 7 };
+var iv_g8: Iv8 = A1();
+var iv_g16: Iv16 = B1(5);
+var iv_g24: Iv24 = C3(iv_three_g);
+var iv_gu = B1(40 + 2);
+var iv_gw: Iv16 = (B3(2.5));
+var iv_gc: Iv24 = iv_g24;
+fn iv_seen(): i64 { return iv_g8.tag * 10000 + iv_g16.tag * 1000 + iv_g24.tag * 100 + iv_gu.tag * 10 + iv_gw.tag; }
+
+struct IvHold { c: u8; e: Iv24; d: i64; }
+struct IvHold8 { c: u8; e: Iv8; d: u8; }
+
+fn iv_three(x): IvThree { var t = IvThree { x, x + 1, x + 2 }; return t; }
+
+fn mid8(a: i64, e: Iv8, b: i64): i64 { if (a != 31) { return 0 - 1; } if (b != 32) { return 0 - 2; } return e.tag; }
+fn mid16(a: i64, e: Iv16, b: i64): i64 { if (a != 31) { return 0 - 1; } if (b != 32) { return 0 - 2; } return e.tag * 100 + load64(&e + 8); }
+fn mid24(a: i64, e: Iv24, b: i64): i64 { if (a != 31) { return 0 - 1; } if (b != 32) { return 0 - 2; } return e.tag * 100 + load64(&e + 8) + load64(&e + 24); }
+fn give(n): Iv24 {
+    if (n == 0) { return C0(); }
+    if (n == 1) { return C1(9); }
+    return C3(iv_three(n));
+}
+fn give16(n): Iv16 { if (n == 0) { return B0(); } return B1(n); }
+fn spoil(e: Iv24): i64 { store64(&e + 8, 0 - 99); return load64(&e + 8); }
+fn tag_of(e: *Iv24): i64 { return e.tag; }
+impl Iv24 { fn kind(self): i64 { return self.tag + 1; } }
+
+fn t_classes(): i64 {
+    var z: IvNone;
+    assert_eq(mid8(31, A0(z), 32), 0, "8 B: an empty struct's constructor as an argument");
+    assert_eq(mid8(31, A1(), 32), 1, "8 B: one that takes nothing");
+    assert_eq(mid16(31, B1(5), 32), 105, "16 B: a word");
+    var p: IvPair = IvPair { 6, 7 };
+    assert_eq(mid16(31, B2(p), 32), 200 + (7 << 32) + 6, "16 B: an 8-byte struct");
+    assert_eq(mid16(31, B3(2.0), 32), 300 + 0x4000000000000000, "16 B: an f64");
+    assert_eq(mid16(31, B0(), 32), 400, "16 B: nothing");
+    var f: f32 = 1.5;
+    var g: Iv12 = F1(f);
+    assert_eq(load64(&g) * 0x100000000 + load32(&g + 8), 5 * 0x100000000 + 0x3FC00000, "12 B: an f32");
+    var h: Iv12 = F2(0 - 1);
+    assert_eq(load32(&h + 8), 255, "12 B: an i8, its neighbours 0");
+    assert_eq(mid24(31, C1(8), 32), 8, "32 B: a u8");
+    var t: IvTen = IvTen { 40, 3 };
+    assert_eq(mid24(31, C2(t), 32), 140, "32 B: a 10-byte struct");
+    assert_eq(mid24(31, C3(iv_three(5)), 32), 712, "32 B: a 24-byte struct from a call");
+    assert_eq(mid24(31, C0(), 32), 800, "32 B: nothing");
+    assert_eq(above(50), 7052, "a constructor called above its enum");
+    return 0;
+}
+fn iv_b1(x: i64): Iv16 { return B1(x); }
+fn t_indirect(): i64 {
+    var e: Iv16 = callptr(&iv_b1, 77);
+    assert_eq(e.tag * 1000 + load64(&e + 8), 1077, "a fn forwarding a constructor, called through its address");
+    return 0;
+}
+fn t_values(): i64 {
+    var a: Iv24 = give(4);
+    assert_eq(a.tag * 100 + load64(&a + 24), 706, "returned through a fn");
+    var b = a;
+    store64(&b + 8, 1);
+    assert_eq(load64(&a + 8), 4, "a copy is independent");
+    assert_eq(spoil(a), 0 - 99, "a by-value parameter");
+    assert_eq(load64(&a + 8), 4, "is the callee's own");
+    a = give(1);
+    assert_eq(a.tag * 100 + load64(&a + 8) + load64(&a + 16) + load64(&a + 24), 9, "assigned a smaller variant, the tail 0");
+    a = C3(iv_three(2));
+    assert_eq(tag_of(&a) * 10 + load64(&a + 8), 72, "assigned from a constructor, read through a *E");
+    assert_eq(a.kind(), 8, "a method of the enum");
+    assert_eq(give(0).tag, 8, "a call result's tag");
+    var s: Iv16 = give16(3);
+    assert_eq(s.tag * 10 + load64(&s + 8), 13, "16 B returned through a fn");
+    return 0;
+}
+fn t_places(): i64 {
+    var h: IvHold;
+    h.c = 200; h.d = 0 - 1;
+    h.e = C3(iv_three(60));
+    assert_eq(h.c, 200, "the u8 before it");
+    assert_eq(h.d, 0 - 1, "the field after it");
+    assert_eq(h.e.tag * 1000 + load64(&h + 1 + 24), 7062, "a field at an odd offset");
+    assert_eq(mid24(31, h.e, 32), 700 + 60 + 62, "a field as an argument");
+    var h2 = h;
+    h2.e = C0();
+    assert_eq(h.e.tag * 10 + h2.e.tag, 78, "a holder's copy is independent");
+    var k: IvHold8;
+    k.c = 1; k.d = 2; k.e = A1();
+    assert_eq(k.c * 100 + k.e.tag * 10 + k.d, 112, "an 8-byte one between two u8s");
+    var l = IvHold { 3, h.e, 4 };
+    assert_eq(l.c * 100000 + l.e.tag * 1000 + l.d, 307004, "a whole value in a struct literal");
+    var arr: Iv24[4];
+    var q: *Iv24 = &arr;
+    for (var i = 0; i < 4; i += 1) { *q = give(i); q = q + 1; }
+    q = &arr;
+    q = q + 3;
+    assert_eq(q.tag * 100 + load64(&arr + 3 * 32 + 8), 703, "an array's element through a *E");
+    assert_eq(load64(&arr + 32) * 10 + load64(&arr + 40), 9, "and the one before it");
+    var mp = alloc(sizeof(Iv24));
+    var m: *Iv24 = iv_at(mp);
+    *m = C2(iv_ten_of(5));
+    assert_eq(m.tag * 100 + load64(mp + 8) * 10 + load16(mp + 16), 156, "a heap block");
+    var w: Iv24 = *m;
+    assert_eq(w.tag, 1, "read back whole");
+    return 0;
+}
+fn iv_at(p): *Iv24 { return p; }
+fn iv_ten_of(x): IvTen { var t = IvTen { x, x + 1 }; return t; }
+fn t_loop(): i64 {
+    var s = 0;
+    for (var i = 0; i < 200; i += 1) {
+        var e: Iv24 = give(i % 3);
+        s = s + e.tag + load64(&e + 8);
+    }
+    assert_eq(s, 67 * 8 + 67 * 9 + 66 * 9, "200 values in a loop");
+    return 0;
+}
+fn t_closure(): i64 {
+    var e: Iv16 = B1(30);
+    var f = |x| e.tag * 100 + x;
+    assert_eq(callptr(f, 4), 104, "captured by a closure");
+    return 0;
+}
+
+alloc_init();
+test_group("inline enum: values");
+t_classes();
+t_indirect();
+t_values();
+t_places();
+t_loop();
+t_closure();
+
+test_group("inline enum: globals");
+assert_eq(iv_seen(), 11713, "the declaration zone, read by a fn: 8, 16 and 32 bytes, untyped, in parentheses");
+assert_eq(load64(&iv_g16 + 8) * 100 + load64(&iv_gu + 8), 542, "their payloads");
+assert_eq(load64(&iv_g24 + 8) * 100 + load64(&iv_g24 + 24) * 10 + load64(&iv_gc + 16), 576, "a struct's, and a copy");
+iv_three_g.a = 50;
+assert_eq(load64(&iv_g24 + 8), 5, "the global's own bytes");
+var iv_l8: Iv8 = A1();
+var iv_l16: Iv16 = B0();
+var iv_l24: Iv24 = C1(9);
+var iv_lu = B1(iv_l24.tag + 3);
+var iv_ls = C3(iv_three_g);
+assert_eq(iv_l8.tag * 100 + iv_l16.tag * 10 + iv_l24.tag, 140, "after the first statement");
+assert_eq(load64(&iv_l24 + 8) + load64(&iv_l24 + 16) + load64(&iv_l24 + 24), 9, "... what the payload does not fill is 0");
+assert_eq(iv_lu.tag * 1000 + load64(&iv_lu + 8) * 100 + load64(&iv_ls + 8), 1350, "... untyped");
+iv_l16 = B1(iv_l16.tag + 10);
+iv_l24 = C3(iv_three_g);
+assert_eq(iv_l16.tag * 100 + load64(&iv_l16 + 8), 114, "assigned, the old value read by its argument");
+assert_eq(iv_l24.tag * 100 + load64(&iv_l24 + 24), 707, "assigned, 32 bytes");
+iv_l24 = (C0());
+assert_eq(iv_l24.tag * 100 + load64(&iv_l24 + 24), 800, "assigned a variant that carries nothing");
+var iv_s = 0;
+for (iv_g16 = B1(0); load64(&iv_g16 + 8) < 4; iv_g16 = B1(load64(&iv_g16 + 8) + 1)) { iv_s = iv_s * 10 + load64(&iv_g16 + 8); }
+assert_eq(iv_s, 123, "in a for header");
+if (iv_s > 0) { var iv_b = B1(iv_s); iv_s = load64(&iv_b + 8) + 1; }
+assert_eq(iv_s, 124, "a block's");
+var r = assert_summary();
+syscall(SYS_EXIT, r);

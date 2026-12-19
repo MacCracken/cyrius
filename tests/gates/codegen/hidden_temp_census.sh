@@ -274,6 +274,8 @@ fi
 # 6.6.12: `_gci_toplevel` (parse/decl/struct_copy.cyr) is a top-level struct copy-init after the first
 # statement (`var G: Pt = A;` / `= X.f;`), registered INLINE. Reached only from
 # `_try_struct_copy_init` under GINFN != 1 — top level, never inside a fn.
+# 6.7.23: the registration is `_gci_reg`'s, which an inline enum's constructor shares (`var g: E = V(5);` after the
+# first statement, `_eu_gvar`, types/enum_union.cyr: under GINFN != 1 too).
 #
 # The ONE arm that legitimately runs inside a fn is PARSE_ARRAY's static-array fallback (an
 # array over the per-fn frame budget, or any array under CYRIUS_STACK_ARRAYS=0). It is safe
@@ -301,7 +303,7 @@ fi
 # globals — the counter band and the fn map — from `_cov_pass1` at the end of pass 1, mode on only:
 # top level, never inside a fn. Named nothing and SVDEAD (axis 1 exempts it by its `_cvi`), and
 # program-wide by design: one counter per fn for the whole process.
-VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_toplevel:1 _cst_record:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1"
+VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_reg:1 _cst_record:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1"
 vn_attr=$(for f in $(find src/frontend src/common src/backend -name '*.cyr'); do
     awk '/^fn /{fn=$2; sub(/\(.*/,"",fn)} /S64\(_varn_base/{print fn}' "$f"
 done | sort | uniq -c | awk '{print $2":"$1}')

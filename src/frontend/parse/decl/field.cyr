@@ -622,6 +622,7 @@ var _fla_lit = 0 - 1;   # `_fla_want` when a struct literal armed it (6.6.12): `
 var _fla_arg = 0 - 1;   # `_fla_want` when a by-value struct ARGUMENT armed it (6.6.12): `,` / `)`
 var _fla_stp = 0 - 1;   # `_fla_want` when a classic-for STEP armed it (6.6.20): `)`
 var _fla_opd = 0 - 1;   # `_fla_want` when an operator's address-passed right OPERAND armed it (6.6.20, `_op_rhs`)
+var _fla_mt = 0 - 1;    # `_fla_want` when a `match` subject armed it (6.7.23, `_em_val`): it ends at the body's `{`
 var _fla_opdp = 0 - 1;  # ... and when that operand is parenthesised, `(h.p)`: it ends at its `)`
 
 fn _fsc_reset(): i64 {
@@ -1093,6 +1094,7 @@ fn _fla_lit_end(S): i64 {
     if (_fla_opdp == _fla_want) { if (PEEKT(S) == 11) {
             if (_op_term_cont(TOKTYP(S, GTI(S) + 1)) == 0) { return 1; }
         } }
+    if (_fla_mt == _fla_want) { if (PEEKT(S) == 13) { return 1; } }
     if (_fla_lit != _fla_want) { return 0; }
     if (PEEKT(S) == 31) { return 1; }
     if (PEEKT(S) == 14) { return 1; }
@@ -2477,6 +2479,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     # 6.7.14: --syntax-only, a `.name` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_fld_tail(S, term); } }
     if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b = v`, n no struct
+    if (_eu_tag_store(S, _rlf_si, _rlf_fi) == 1) { return 0; }   # 6.7.23: `e.tag = v`, e an inline enum
     var hop = _rlf_hop;   # 6.6.17: saved before the RHS can re-resolve a field
     if (PEEKT(S) == 28) { return _fld_sub_store(S, idx, sid, off, hop, term); }   # 6.7.8: `h.p[i] = v`
     if (IS_ARR_FIELD(ft) == 1) { return _afd_store(S, idx, sid, off, term); }   # 6.7.22: `s.w = t.w`
@@ -2493,6 +2496,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
     var fsrc = GTI(S);   # 6.7.7: the source's first token (where a tuple field's refusal points)
+    _eu_tagv(S, fsrc, ft);   # 6.7.23: `h.e = W;`, before `_fsc_src` takes an if expression
     var fen = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
     var fsc = _fsc_src(S, ft, lfn, term);   # 6.7.5: `term` — a for step's source ends at `)`
     if (fsc == 1) {

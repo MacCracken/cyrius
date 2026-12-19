@@ -140,6 +140,7 @@ include "src/frontend/lex/attr.cyr"
 # Number literals: LEXNUM / LEXHEX / LEXOCT / LEXDEC and the compile-time float conversion.
 include "src/frontend/lex/number.cyr"
 
+var _lex_union_n = 0;   # 6.7.23: the `union` words read; a unit with none folds no enum (`_eu_fold`)
 # Extended keyword check (klen >= 4). Returns token or 0.
 fn LEXKW_EXT(kw, klen, S, ws): i64 {
     # ret2/rethi/sizeof
@@ -148,7 +149,7 @@ fn LEXKW_EXT(kw, klen, S, ws): i64 {
         if (kw & 0xFFFFFFFF == 0x38323175) { return 105; }
     }
     if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6968746572) { return 98; } }
-    if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6E6F696E75) { return 101; } }
+    if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6E6F696E75) { _lex_union_n = _lex_union_n + 1; return 101; } }
     if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x7265666564) { return 106; } }
     # "stack" = 0x6B63617473 — v5.5.36 stack-local array qualifier:
     # `stack var buf[N];` inside a fn body reserves N bytes on the

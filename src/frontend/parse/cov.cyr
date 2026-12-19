@@ -139,6 +139,7 @@ fn _cov_greg(S): i64 {
 
 # 1 when fn `fi` is the compiler's own (the `__cyrius_` prefix: the bounds checker, the dump).
 fn _cov_own(S, fi): i64 {
+    if (_eu_n > 0) { if (_eu_src(GFDS(S, fi) - 1) != GFDS(S, fi) - 1) { return 1; } }   # 6.7.23: an enum's constructor
     var p = S + 0xEC00000 + L64(_fnt_names + fi * 8);
     var w = "__cyrius_";
     var i = 0;

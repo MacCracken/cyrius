@@ -1,0 +1,414 @@
+# PARSER — `match` over an inline enum (`_em_*`): the subject's address, an arm's pattern `V(x)` and its variable, the
+# refusals.
+# ================================================================
+
+# ⛔ 6.7.23 — A `match` OVER A VALUE OF `enum E: union { V(T); W(); }` READS ITS TAG AND BINDS ITS PAYLOAD (the proposal
+# the user included, 2026-12-18; D17 and D18, 2026-12-19). The subject is a value of E (a local, a parameter, a global, a
+# capture, a field, `*p`, a call's result) or a `*E`. Its address is taken ONCE: the tag goes to the match's hidden
+# integer, which each arm compares as any match does, and the payload's address to a hidden variable typed as a pointer
+# to the payload union (`_em_nm`).
+#
+# `V(x) =>` DECLARES x BY THE DECLARATION PATH. `_eu_fold` wrote, after V's constructor, the tokens of
+# `var x: T = <payload>.V;`, and the arm parses them under its own name (`_em_decl`), so a payload of one word (a number,
+# a bool, a `Str`, a cstring, a Vec, a pointer) is the typed local the same declaration makes anywhere, a copy (D17); for
+# a struct or a union they are `var x: *T = <payload>;`, a pointer into the subject, and a write through x updates it. So
+# is the binding's annotation, for the readers that walk the tokens back to a name's declaration (`_em_ann`). A pointer
+# into this frame is an escaped frame address: a later tail call keeps the frame, as after `&e` (`_fn_local_addr`).
+# CHANGELOG [6.7.23]
+var _em_nw = 0;       # the hidden variable's name, name offset + 1
+var _em_fr = 0;       # 1 = the subject last read is in this frame
+var _em_x = 0;        # the arm's variable token, 0 = none
+var _em_r = 0;        # ... its variant's record (`_eu_rec`)
+var _em_pe = 0;       # `_em_pat`'s body: its `{`
+fn _em_nm(S): i64 {
+    if (_em_nw == 0) { _em_nw = _dyn_word(S, "the subject", 11); }
+    return _em_nw - 1;
+}
+
+# The subject at the cursor, its header ending at token `he`: the inline enum it is a value of or a pointer to, its
+# address in rax; 0 = none, nothing parsed; -1 = none, parsed, its value in rax.
+fn _em_subj(S, he): i64 {
+    if (_eu_mk == 0) { return 0; }
+    if (he < 0) { return 0; }
+    var st = GTI(S);
+    var a = _ie_unparen(S, st, he);
+    var pe = _ie_pe;
+    if (pe <= a) { return 0; }
+    _em_fr = 0;
+    var sid = 0;
+    if (pe == a + 1) {
+        if (TOKTYP(S, a) != 2) { return 0; }
+        sid = _hl_name_ty(S, TOKVAL(S, a));
+        if (_eu_is(S, sid) == 0) { return 0; }
+        _em_at_h(S, _em_name(S, TOKVAL(S, a)), sid);
+        STI(S, he);
+        return sid;
+    }
+    sid = _em_ptr(S, a, pe);
+    if (_eu_is(S, sid) == 0) {
+        sid = _em_val(S, a, pe);
+        if (sid == 0) { return 0; }
+    }
+    if (GTI(S) == pe) { STI(S, he); }   # the parentheses around the whole of it
+    return sid;
+}
+# The receiver `noff` in PARSE_FIELD_LOAD's encoding: a local's slot, a capture, a global.
+fn _em_name(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) { return 0 - 2 - li; }
+        var ci = _CL_CAP_FIELD_IDX(S, noff);
+        if (ci < 0 - 1) { return ci; }
+    }
+    return _findvar_core(S, noff);
+}
+# rax = the address of the struct `sid` receiver h reaches.
+fn _em_at_h(S, h, sid): i64 {
+    if (h < 0 - 1) { if (h > 0 - 1000000) { if (_local_struct_is_ptr(S, 0 - 2 - h, 0 - sid) == 0) { _em_fr = 1; } } }
+    return _fld_addr_ra(S, h, sid, 0, 0 - 1);
+}
+# [a, pe) a `*E`, `&e`, or `*p` of a `*E`: the pointer parsed, its struct; else 0, nothing parsed.
+fn _em_ptr(S, a, pe): i64 {
+    var sid = 0;
+    if (TOKTYP(S, a) == 8) { if (_gz_split(S, a, pe) == 0 - 1) {
+            sid = _hl_dpsid(S, a + 1, pe);
+            if (_eu_is(S, sid) == 1) {
+                if (_hl_damp == 1) { _em_fr = GINFN(S); }
+                STI(S, a + 1);
+                PARSE_FACTOR(S);
+                return sid;
+            }
+        } }
+    if (TOKTYP(S, a) == 27) { sid = _hl_dpsid(S, a, pe); if (sid > 0) { _em_fr = GINFN(S); } }
+    else {
+        sid = _pf_ty(S, a, pe);
+        if (_hl_cp != 1) { return 0; }
+    }
+    if (_eu_is(S, sid) == 0) { return 0; }
+    STI(S, a);
+    PCMPE(S);
+    return sid;
+}
+# [a, pe) a value of E that is no name: a field, or the result of a call, a method, an operator or an if-expression (of 8
+# bytes), kept in a hidden temporary of the frame (6.7.23's a9). Its struct; 0, nothing parsed; -1 parsed and no value of
+# an E.
+fn _em_val(S, a, pe): i64 {
+    var sid = _pf_ty(S, a, pe);
+    var typed = _eu_is(S, sid);
+    if (typed == 0) {
+        if (sid > 0) { return 0; }
+        if (TOKTYP(S, a) != 15) { if (_gz_split(S, a, pe) == 0 - 1) { return 0; } }
+    }
+    if (typed == 1) { if (_pf_iscall(S, a, pe) == 1) { return _em_call(S, a, pe, sid); } }
+    var rt = _sop_rti;
+    var fw = _fla_want;
+    var fm = _fla_mt;
+    STI(S, a);
+    var w = _sc_arm(S);
+    _sop_rti = a;   # no word is read from it here (`_sop_rchk`)
+    if (typed == 1) { _fla_want = a; _fla_mt = a; }
+    _fla_hit = 0;
+    PCMPE(S);
+    _sc_want = w;
+    _sop_rti = rt;
+    _fla_want = fw;
+    _fla_mt = fm;
+    if (_fla_hit == 1) {
+        _fla_hit = 0;
+        _em_fr = _fsc_src_in_frame(S);
+        _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);
+        return _fla_ft;
+    }
+    return _em_res(S, a, sid, typed);
+}
+# The struct result the parse from token a left (`_lsc_*`; an if-expression's, one word, `_sc_*`): its temporary's address,
+# its struct.
+fn _em_res(S, a, sid, typed): i64 {
+    var r = 0;
+    var t = 0 - 1;
+    if (_pf_lsc(S, a) == 1) { r = _lsc_sid; t = _lsc_tmp; }
+    elif (_sc_whole(S, a) == 0 - 3) { r = _sc_sid; }
+    if (_eu_is(S, r) == 0) {
+        if (typed == 1) { EMOVI(S, 0); return sid; }   # it refused itself
+        _sop_rchk(S, a);
+        return 0 - 1;
+    }
+    if (GINFN(S) != 1) {
+        if (_syntax_only == 0) { _refuse_toplevel_struct_call(S, _hl_lastnm(S, a, GTI(S), TOKVAL(S, a))); }
+        return r;
+    }
+    if (t < 0) {
+        if (STRUCTSZ(S, r - 1) <= 8) { t = _mchain_temp(S, r); }
+        else {
+            t = _agg_temp(S, r);
+            EFLSTORE_STRUCT_INT_PAIR(S, t);
+        }
+    }
+    _em_at_h(S, 0 - 2 - t, r);
+    return r;
+}
+# ... a free call's result. At top level there is no frame for it: refused, and the match parses on.
+fn _em_call(S, a, pe, sid): i64 {
+    if (GINFN(S) != 1) {
+        if (_syntax_only == 0) { STI(S, a + 1); _refuse_toplevel_struct_call(S, TOKVAL(S, a)); }
+        STI(S, pe);
+        return sid;
+    }
+    STI(S, a);
+    _struct_call_into(S, 0);
+    _em_at_h(S, 0 - 2 - _sci_t, sid);
+    return sid;
+}
+
+# How the match's arms take an inline enum's variant that would bind (`_mva_sil`), its subject [st, he) no value of one:
+# 1 = in silence, the program refused already - the subject reported an error (`en`, `hd`: the counts before it) or calls
+# a fn nothing defines; 2 = in silence, the subject's type not known here - lint on a name another file declares, a
+# generic's T before its instances; 0 = each is refused (`_mva_err`).
+fn _em_quiet(S, st, he, en, hd): i64 {
+    if (_eu_mk == 0) { return 0; }
+    if (_syntax_only == 1) { return 2; }
+    if (_own_err(en, hd) == 1) { return 1; }
+    if (he < 0) { return 0; }
+    var a = _ie_unparen(S, st, he);
+    if (TOKTYP(S, a) == 2) { if (_gcall_open(S, a) >= 0) { if (_em_nofn(S, FINDFN(S, TOKVAL(S, a))) == 1) { return 1; } } }
+    if (_MONOMORPH_OK == 1) { if (_dsr_tdep(S, st, he, st) == 1) { return 2; } }
+    return 0;
+}
+# 1 = fn `fi` is called and defined nowhere (no source definition, no enum's constructor).
+fn _em_nofn(S, fi): i64 {
+    if (fi < 0) { return 1; }
+    if (GFDS(S, fi) != 0) { return 0; }
+    if ((GFLG(S, fi) & 4194304) != 0) { return 0; }
+    if (L64(_fnt_offsets + fi * 8) >= 0) { return 0; }
+    return 1;
+}
+
+# The match over a value of enum `sid` opens, its address in rax: the tag into the match's hidden integer `midx`, the
+# payload's address into the hidden variable, in the match's own scope.
+fn _em_open(S, sid, midx): i64 {
+    SCOPE_PUSH(S);
+    var u = GETFTYPE(S, sid - 1, 1);
+    var h = _HTNAMED(S, _em_nm(S));
+    if (h >= 0) {
+        SLTYPE(S, h, 0 - u);
+        SLPTRP(S, h);
+        SSLICE_W(S, h, 0);
+    } else {
+        SVTYPE(S, 0 - 2 - h, 0 - 8);   # a `*T` global's, as `_gv_ptr_type` marks one
+        _gv_psid_set(0 - 2 - h, u);
+    }
+    _HTSTORE(S, h);
+    ELOAD64(S);
+    _HTSTORE(S, midx);
+    _HTLOAD(S, h);
+    EADDRA_IMM(S, 8);
+    _HTSTORE(S, h);
+    return 0;
+}
+# The enum id of inline enum `sid` (the last of its name, as `_enum_variant_in` reads it), 1-based.
+fn _em_eid(S, sid): i64 {
+    var i = GENUMC(S);
+    var n = L64(S + 0x1A6018 + (sid - 1) * 8);
+    while (i > 0) {
+        if (STREQ(S, GENUMNM(S, i - 1), n) == 1) { break; }
+        i = i - 1;
+    }
+    return i;
+}
+# 1 = enum id `eid` is an inline enum's.
+fn _em_is_eid(S, eid): i64 {
+    if (_eu_mk == 0) { return 0; }
+    return _eu_is(S, FINDSTRUCT(S, GENUMNM(S, eid - 1)));
+}
+# The variant of E the arm at the cursor names, `V`, `E.V`, `V(..)` or `E.V(..)`, in any parentheses: its constant, else
+# -1. E is known, so the name is looked up in it alone, whatever else has the name.
+fn _em_vi(S, sid): i64 {
+    if (_mva_shape(S) == 0) { return 0 - 1; }
+    var n = L64(S + 0x1A6018 + (sid - 1) * 8);
+    if (_mva_q != _mva_v) { if (STREQ(S, TOKVAL(S, _mva_q), n) == 0) { return 0 - 1; } }
+    return _enum_variant_in(S, n, TOKVAL(S, _mva_v));
+}
+# One arm of a match over E, the cursor on its pattern, `vi` its variant (`_em_vi`): the test, as `_match_arm_test`'s; the
+# cursor on the `=>`, `_em_x` the variable to declare. A refused arm's names stand down (`_mva_bind`).
+fn _em_arm(S, sid, midx, vi): i64 {
+    _em_x = 0;
+    if (vi < 0) { _em_noarm(S, sid); return EJMP0(S); }
+    var pl = _var_ctor_get(vi) - 9;
+    var n = _mva_c - _mva_o - 1;
+    var ok = 1;
+    if (_mva_o > 0) {
+        if (pl == 0) { if (n != 0) { ok = 0; } }
+        elif (n != 1) { ok = 0; }
+        elif (TOKTYP(S, _mva_o + 1) != 2) { ok = 0; }
+    }
+    if (ok == 0) { _em_args(S, pl); STI(S, _mva_e); return EJMP0(S); }
+    if (pl == 1) { if (_mva_o > 0) { if (_em_take(S, sid) == 1) { _mva_o = 0; } } else { _mva_o = 0; } }
+    else { _mva_o = 0; }
+    STI(S, _mva_e);
+    if (GVECP(S, vi) != 1) { return EJMP0(S); }   # a variant is always a constant: asked, never read from the value
+    return _sw_case_test(S, midx, L64(_vecv_base + vi * 8), 0 - 1);
+}
+# `V(x)`: x is this arm's variable. 0 = no declaration is made (V's payload type or the name x was refused): x stands down.
+fn _em_take(S, sid): i64 {
+    var x = _mva_o + 1;
+    var nm = TOKVAL(S, x);
+    if (L64(S + 0xEC00000 + nm) & 0xFFFF == 95) { return 1; }   # `V(_)`: no variable
+    if (_RSV_INTRINSIC_DECL(S, nm, x, 0) == 1) { return 0; }
+    var r = _em_rec(S, sid, TOKVAL(S, _mva_v));
+    if (r == 0) { return 0; }
+    _em_x = x;
+    _em_r = r;
+    return 1;
+}
+# The record of variant `vn` of enum `sid` (its own, or the same enum's read before it), 0 when it is refused.
+fn _em_rec(S, sid, vn): i64 {
+    var k = 0;
+    var f = 0;
+    while (k < _eu_n) {
+        var r = _eu_rec + k * 64;
+        if (L64(r + 40) == 1) { if (STREQ(S, TOKVAL(S, L64(r)), vn) == 1) { if (STREQ(S, L64(S + 0x1A6018 + (L64(r + 48) - 1) * 8), L64(S + 0x1A6018 + (sid - 1) * 8)) == 1) { f = r; } } }
+        k = k + 1;
+    }
+    return f;
+}
+# The arm's scope just opened: its variable declared.
+fn _em_bind(S): i64 {
+    if (_em_x == 0) { return _mva_bind(S); }
+    var x = _em_x;
+    var r = _em_r;
+    _em_x = 0;
+    if (_em_fr == 1) { if (_eu_agg(S, GETFTYPE(S, L64(r + 48) - 1, 1) - 1, TOKVAL(S, L64(r))) == 1) { _fn_local_addr = 1; } }
+    return _em_decl(S, r, x);
+}
+# ... by the declaration written after V's constructor (`_eu_arm`), standing for the moment at token x: its name, its
+# line and column.
+fn _em_decl(S, r, x): i64 {
+    var t = L64(r + 56);
+    var e = L64(r + 16);
+    var lw = L64(S + 0xCC00000 + t * 8);
+    var sv = GTI(S);
+    _em_lines(S, t, e, L64(S + 0xCC00000 + x * 8));
+    S64(S + 0xAC00000 + (t + 1) * 8, TOKVAL(S, x));
+    _eu_hold = t + 1;
+    STI(S, t);
+    PARSE_VAR(S);
+    _eu_hold = 0;
+    S64(S + 0xAC00000 + (t + 1) * 8, _em_nm(S));
+    _em_lines(S, t, e, lw);
+    STI(S, sv);
+    return 0;
+}
+fn _em_lines(S, a, e, w): i64 {
+    while (a < e) { STLINE(S, a, w); a = a + 1; }
+    return 0;
+}
+
+# The pattern `V(x)` of an arm, V a payload variant of an inline enum, at token i: x's token, `_em_pe` its body's `{`; else
+# 0. Reads tokens, for the walks that look for what declares a name.
+fn _em_pat(S, i): i64 {
+    if (_eu_mk == 0) { return 0; }
+    if (TOKTYP(S, i) != 2) { return 0; }
+    if (TOKTYP(S, i + 1) != 10) { return 0; }
+    if (TOKTYP(S, i + 2) != 2) { return 0; }
+    if (TOKTYP(S, i + 3) != 11) { return 0; }
+    var j = i + 4;
+    while (TOKTYP(S, j) == 11) { j = j + 1; }
+    if (TOKTYP(S, j) != 4) { return 0; }
+    if (TOKTYP(S, j + 1) != 20) { return 0; }
+    if (TOKTYP(S, j + 2) != 13) { return 0; }
+    var e = _fvh_head(S, TOKVAL(S, i));
+    while (e != 0) {
+        if (_var_ctor_get(e - 1) == 10) { _em_pe = j + 2; return i + 2; }
+        e = _fvh_next(e - 1);
+    }
+    return 0;
+}
+# ... whose body opens at the `{` k and which declares `noff`: the annotation's first token; -2 for any other `{`.
+fn _em_ann(S, noff, k): i64 {
+    if (_eu_mk == 0) { return 0 - 2; }
+    if (TOKTYP(S, k - 1) != 20) { return 0 - 2; }
+    if (TOKTYP(S, k - 2) != 4) { return 0 - 2; }
+    var i = k - 3;
+    while (TOKTYP(S, i) == 11) { i = i - 1; }
+    i = i - 2;
+    if (i < 1) { return 0 - 2; }
+    if (_em_pat(S, i) == 0) { return 0 - 2; }
+    if (STREQ(S, TOKVAL(S, i + 2), noff) == 0) { return 0 - 2; }
+    var n = _eu_n;
+    while (n > 0) {
+        n = n - 1;
+        var r = _eu_rec + n * 64;
+        if (L64(r + 40) == 1) { if (STREQ(S, TOKVAL(S, L64(r)), TOKVAL(S, i)) == 1) { var t = L64(r + 56); return t + 3; } }
+    }
+    return 0;
+}
+
+# `V(x) {`, the arm's `=>` left out: the cursor past the pattern, where PARSE_MATCH misses it; x stands down.
+fn _em_half(S): i64 {
+    var i = GTI(S);
+    if (TOKTYP(S, i) != 2) { return 0; }
+    if (TOKTYP(S, i + 1) == 41) { i = i + 2; }
+    if (TOKTYP(S, i + 1) != 10) { return 0; }
+    var c = _tok_close_paren(S, i + 1);
+    if (c < 0) { return 0; }
+    if (TOKTYP(S, c + 1) != 13) { return 0; }
+    _mva_o = i + 1;
+    _mva_c = c;
+    STI(S, c + 1);
+    return 1;
+}
+# The tail of `_mva_err` for an inline enum's payload variant `vi`: the match that does bind.
+fn _em_hint(S, vi): i64 {
+    PRSTR("; a match over a value of ");
+    _dyn_pq(S, GENUMNM(S, GVENUMID(S, vi) - 1));
+    PRSTR(", not its tag, binds the payload");
+    return 0;
+}
+# Arm `(..)` of variant `_mva_v` that does not name one payload (`pl` 1) or names something where there is none (0).
+fn _em_args(S, pl): i64 {
+    if (_eu_eb(S, _mva_q) == 0) { return 0; }
+    if (pl == 0) {
+        PRSTR("variant ");
+        _dyn_pq(S, TOKVAL(S, _mva_v));
+        PRSTR(" carries nothing - write `");
+        _dyn_pn(S, TOKVAL(S, _mva_v));
+        PRSTR("() =>`");
+        return _eu_ee(S);
+    }
+    PRSTR("a match arm names the payload of ");
+    _dyn_pq(S, TOKVAL(S, _mva_v));
+    PRSTR(" with one name - write `");
+    _dyn_pn(S, TOKVAL(S, _mva_v));
+    PRSTR("(x) =>`, or `");
+    _dyn_pn(S, TOKVAL(S, _mva_v));
+    PRSTR(" =>` for the tag alone");
+    return _eu_ee(S);
+}
+# An arm that names no variant of E: one error at it, the cursor on its `=>`. An expression that reports its own error
+# says nothing more.
+fn _em_noarm(S, sid): i64 {
+    var st = GTI(S);
+    if (_mva_shape(S) == 1) {
+        if (_eu_eb(S, _mva_q) == 1) {
+            _dyn_pq(S, TOKVAL(S, _mva_v));
+            PRSTR(" is not a variant of ");
+            _dyn_pq(S, _ei_sid(sid));
+            PRSTR(", the enum this match is over");
+            _eu_ee(S);
+        }
+        STI(S, _mva_e);
+        return 0;
+    }
+    _mva_o = 0;
+    if (_em_half(S) == 1) { return 0; }
+    var en = _err_n;
+    var he = _had_error;
+    PCMPE(S);
+    if (_own_err(en, he) == 1) { return 0; }
+    if (_eu_eb(S, st) == 0) { return 0; }
+    PRSTR("an arm of a match over the enum ");
+    _dyn_pq(S, _ei_sid(sid));
+    PRSTR(" is one of its variants, or `_` - match the value's `tag` to compare integers");
+    _eu_ee(S);
+    return 0;
+}

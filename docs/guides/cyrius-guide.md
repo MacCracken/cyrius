@@ -1062,7 +1062,7 @@ for (var i = 0; i < 10; i = i + 1) { ... }
 # for-in crashed or failed to compile). The loop variable belongs to the loop.
 for i in 0..10 { ... }          # i = 0, 1, ..., 9
 for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
-# A fixed array is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
+# A fixed array or a slice is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
 
 # Break / Continue
 # `break` leaves the NEAREST ENCLOSING while, loop, do, for, switch or match (v6.5.20 —
@@ -1099,6 +1099,26 @@ An array of structs, pointers or any other element no subscript loads is reached
 and the message says so. An array field keeps its own message (`for x in s.w`: *array field 'w' used as a value*). A bare
 buffer of one word (`var v[8]` in a fn, `var v[1]` at top level) is a variable that may hold a vec's address, and
 `for x in v` walks that vec, as before. A `*T` is an address like any untyped one: `for x in p` walks the vec it points at.
+
+**Any other value that can be no vec is refused the same way** (6.7.23, the user's decisions D12 and D13, 2026-12-19): one
+error at the collection, saying what it is. Through 6.7.22 each was read as a vec's address and crashed, and a `Str`, which
+begins as a vec does, ran `s.len` times over eight bytes each:
+
+```text
+error:<source>:9:14: `for .. in` walks a range or a vec, and 's' is a slice - write `for i in 0..s.len { .. s[i] .. }`
+error:<source>:12:14: `for .. in` walks a range or a vec, and 't' is an i32 - write `for i in 0..t { .. }` to count to it
+error:<source>:15:14: `for .. in` walks a range or a vec, and 'q' is the struct 'Q'
+```
+
+- **Refused:** a slice; a struct or union of more than one word, or of one that holds no address (an `f64`, a `Str`, two
+  `i32`s); an inline enum (`enum E: union`) of any size, and its `tag`; a `Str`, a float, a `bool`, a `u128`, a vector, an
+  integer narrower than 64 bits; an integer constant (`10`, `N`, `E.A`, `sizeof(T)`) and a string literal. It is the
+  value's type that counts, so a variable, a parameter, a field, an element, `*p`, a call and a method are all judged.
+- **Walked:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, and a one-word struct that may hold
+  a vec's address.
+- **A slice's address:** `for x in &s` walks a slice whose elements are 8 bytes. Over any other width each step would read
+  8 bytes, so it is refused with the slice's message. An element no subscript loads whole, a slice captured by a closure
+  and a top-level one get `slice_ptr(&s) + i * sizeof(T)` in the loop the message gives.
 
 An error in a header — the condition of an `if` / `elif` / `while` / `for`, a `for .. in` range or collection, a
 `switch` or `match` subject — is that header's: the block is parsed as usual and each of its statements reports its
@@ -8566,6 +8586,49 @@ helpers (`is_none` / `is_some` / `unwrap` / `unwrap_or` / `is_ok` /
 `is_err_result` / `result_unwrap` / `err_code_of` / `is_left` /
 `is_right`) wrap them.
 
+### The inline form — `enum Name: union` (6.7.23)
+
+A variant whose payload is a struct, or a value that must live in a field, an array or a file, has neither form above: a box
+allocates and holds untyped words, and a pair is two registers. `: union` stores the tag and the payload side by side:
+
+```
+struct Lif { v: f64; tau: f64; }
+struct Izh { v: f64; u: f64; a: f64; }
+
+enum Neuron: union {
+    Izhikevich(Izh) = 0;
+    LeakyFire(Lif)  = 1;
+    Silent();
+}
+
+var n: Neuron = LeakyFire(lif);      # no allocation: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
+n.tag;                               # 1
+n = Silent();                        # the whole value again: tag 2, 24 bytes of 0
+```
+
+- **The layout is a contract**, C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload is at +8,
+  `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a constructed value is defined: what the
+  payload does not fill is 0.
+- **A value of E is a struct value.** A local, a parameter, a return, a field (`e: E`), an array (`E[4]`, reached through a
+  `*E`), a copy, `alloc(sizeof(E))` and methods (`impl E { .. }`) all work as a struct's do. A copy copies every byte; a
+  `Str`, a `Vec` or a `*T` inside is a shared handle.
+- **One payload type per variant** (the user's decision D19, 2026-12-19): any type a union's field takes - an integer, `f64`,
+  `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct or union declared above, a generic's instance, another
+  inline enum. A variant with several fields names a struct that holds them, and so does one that carries an array
+  (`struct Key { b: u8[16]; }`). A variant that carries nothing is written `W()`.
+- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares, and
+  wherever a value of E belongs it is refused, with the call to write - `var e: E = W;`, `g = W;`, `f(W)`, `return W;`,
+  `h.e = W;`, `e + W`, in a fn and at top level, and as a branch of an if-expression there.
+- **`tag` is the one field, and it is read only.** Assign a whole value. A literal `E { .. }` and `?` on a value are refused.
+- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one.
+  Any other call that returns a struct is refused there, as ever, and so is a constructor's call as an argument or a field's
+  value: such a result needs a fn's frame.
+- **Refused in the declaration, each by name:** no variant with a payload (it is a plain enum), type parameters, E inside
+  itself by value (carry a `*E`), two variants with one tag, and a tuple, slice, u128, dyn, vector or inline array payload.
+
+Which form: `: stack` for a result that is returned and taken apart at once; a plain boxed `enum` for a recursive type;
+`: union` for a value that is stored, copied or laid out for other code.
+
 ## `?` Propagation Operator (v5.8.29+)
 
 Postfix `?` on a `Result`-shaped expression desugars at the call
@@ -8814,6 +8877,10 @@ match s {
 }
 ```
 
+An arm counts for the variant it names, written `B`, `(B)` or `E.B` (6.7.23; through 6.7.22 only a bare `B` did, so a match
+written with `E.B` arms was never checked, and one that mixed the two was reported incomplete with every variant there). An
+expression that begins with a variant (`B + 1 =>`) and a local variable that hides one name none.
+
 Duplicate arms (v5.8.25):
 
 ```
@@ -8824,6 +8891,20 @@ match s {
 ```
 
 The runtime `cmp/jcc-skip` cascade picks the FIRST matching arm — duplicate arms are dead at runtime (first wins). The check is metadata-only; codegen unchanged.
+
+**An arm names its variant, it does not call it** (6.7.23, the user's decision D14, 2026-12-19). `Rect(w, h) =>` is refused
+with the arm to write, and so is a boxed enum's `None() =>`:
+
+```text
+error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its constructor - write `Rect =>`; a box b has its tag at load64(b) and its payload from load64(b + 8)
+            Rect(w, h) => { return w * h; }
+            ^
+```
+
+Through 6.7.22 the arm was an expression: over a boxed enum it built a new box at each test and never matched, and over a
+`: stack` one it matched on the tag and left `w` unset. `E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A
+`: stack` enum's payload-less variant returns its tag alone, so `None() =>` there matches and stays valid, as `None =>` does.
+A call of a plain fn is an arm's value as any expression is.
 
 Match on a tagged value compares against the heap pointer (always unequal), not the tag. Extract the tag explicitly:
 
@@ -8849,6 +8930,46 @@ tag (0 or 1) as a pointer and faults — on the value form the tag is already a 
 `match t` is the form.
 
 Or use the helper API (`is_some` / `unwrap_or` / etc.) which encapsulates this.
+
+### Over an inline enum — `V(x) =>` binds the payload (6.7.23)
+
+A `match` over a value of an `enum E: union`, or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
+
+```
+fn tick(n: *Neuron, input: f64): i64 {
+    match n {
+        Izhikevich(z) => { z.u = z.u + input; return izh_tick(z); }    # z: *Izh, a pointer into *n
+        LeakyFire(l)  => { return lif_tick(l, input); }                # l: *Lif
+        Silent()      => { return 0; }
+    }
+    return 0;
+}
+
+enum JointError: union { Fixed(f64); InvalidJoint(Str); Other(); }
+fn describe(e: JointError): i64 {
+    match e {
+        Fixed(v)        => { v = v * 2.0; return f64_to(v); }          # v: f64, a copy
+        InvalidJoint(m) => { return str_len(m); }                      # m: Str
+        _               => { return 0; }
+    }
+    return 0;
+}
+```
+
+- **A payload of one word is the value itself** (the user's decision D17, 2026-12-19): a number, a `bool`, a `cstring`, a
+  `Str`, a `Vec`, an enum or a pointer. Assigning to `x` changes the copy. **A struct or union payload is a pointer into the
+  subject**: `z.u = ..` updates it. x has the type a declaration would give it, and lives until the arm ends.
+- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn) the
+  result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
+  bind a pointer first, `var p: *E = if (c) { &a } else { &b };`, and match `p`. The subject is read once: an arm that
+  assigns it leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
+- **The arms** are E's variants, and each may be written `E.V(x)` or `(V(x))`. `V =>` and `W() =>` test the tag alone, and
+  so does `V(_) =>`. Anything else is refused at the arm: another enum's variant, an integer, `V()`, `V(a, b)`, `W(x)`.
+  A variant's name is looked up in E, whatever local or enum shares it.
+- **Coverage** is judged as any match's, a missing variant a warning - and under `--strict` an error (the user's decision D18,
+  2026-12-19), over the value or over its tag. A plain, boxed or `: stack` enum's match stays a warning there.
+
+`match e.tag { V => { .. } }` compares the integer, and binds nothing.
 
 ## Function Pointers
 

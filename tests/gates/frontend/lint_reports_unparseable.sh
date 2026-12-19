@@ -857,6 +857,14 @@ for f in tg1 tg2 tg4; do
     rc=$(lint "$f.cyr")
     check "$f is LINTED, not refused (exit 0)" 0 "$rc"
 done
+# 6.7.23 — and a sibling's struct as the payload of an inline enum's variant, `enum E: union { V(Sq); }`
+printf 'enum TgE: union {\n    TgV(Sq);\n    TgP(*Sq);\n    TgN();\n}\n\nfn a(s: Sq): i64 {\n    var e: TgE = TgV(s);\n    return e.tag + sizeof(TgE);\n}\n' > "$T/w/tg5.cyr"
+cat "$T/w/tg_sib.cyr" "$T/w/tg5.cyr" > "$T/w/joined_tg5.cyr"
+j_rc=0
+( cd "$T/w" && "$CYCC" < "joined_tg5.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?
+check "premise: tg5 compiles once its sibling is in front" 0 "$j_rc"
+rc=$(lint tg5.cyr)
+check "tg5, a sibling's struct as a variant's payload, is LINTED, not refused (exit 0)" 0 "$rc"
 printf 'fn a(p: *Sq): i64 {\n    return f6<Sq>(p 2);\n}\n' > "$T/w/tg_bad.cyr"
 s_rc=0
 ( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "tg_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?

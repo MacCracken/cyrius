@@ -1874,6 +1874,30 @@ fn g(): i64 { return r0; }'"$FTE" one
 refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
 var r0 = take(mk24());
 fn g(): i64 { return r0; }'"$FTE" one
+# SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
+# refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
+# read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
+# first statement the unwrapped one was reported at its `=`. `mq() + 1` with no `Q_add` named "the left operand of
+# 'struct'", the program's first word. RED on 2ce25fe83: each of the four.
+SWT='struct R { a: i64; b: i64; c: i64; }
+struct Q { a: i64; b: i64; }
+fn mr(): R { var r = R { 1, 2, 3 }; return r; }
+fn mq(): Q { var q = Q { 1, 2 }; return q; }
+'
+refuse_at "SW21 syscall(60, mr()): the call's one refusal" "5:13: 'mr' $MT — call it inside a fn" "$SWT"'syscall(60, mr());
+'
+refuse_at "SW22 (mq()) into a global, both zones" "5:12: 'mq' $MT — call it inside a fn|8:13: 'mq' $MT — call it inside a fn" "$SWT"'var e: Q = (mq());
+var k = 0;
+k = 1;
+var h: Q = ((mq()));
+syscall(60, e.b + h.b);
+'
+refuse_at "SW23 ... unwrapped, at the call" "7:12: 'mq' $MT — call it inside a fn" "$SWT"'var k = 0;
+k = 1;
+var e: Q = mq();
+'
+refuse "SW24 mq() + 1, no fn defines the operator" "5:16: the left operand of the operator is passed by address (a struct over 8 bytes)" "$SWT"'var t = mq() + 1;
+'
 accept "SWK1 an untyped parameter and fncall1 take the word" "$WQ"'fn g(): i64 { var q = Q { 333, 444 }; return tu(q) - 333 + fncall1(&tu, q) - 333 + tu(mkp()) - 330; }'"$FTE" 3 'syscall(60, 3);'
 accept "SWK2 an operand after an integer one, a unary - / !" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; var s = 1 + q; var n = -q; var z = !q; return s * 10 + n + 3 + z; }'"$FTE" 40 'syscall(60, 40);'
 accept "SWK3 8 B, a handle, a field of the value keep their word" "$WQ"'fn g(): i64 { var s = S8 { 5 }; var h: Q = alloc(16); h.a = 1; var q = Q { 3, 4 }; var b: i64[8]; b[s] = 1; if (s) { if (h) { return take(s) + take(q.a) + b[5] + (h != 0); } } return 0; }'"$FTE" 10 'syscall(60, 10);'
@@ -2501,8 +2525,8 @@ echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals,
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 753 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 753"; exit 1
+if [ $((nrefuse + naccept)) -lt 757 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 757"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
