@@ -82,6 +82,14 @@ fn sub_square(a: f64v2, b: f64v2): f64v2 {
     return r;
 }
 
+# 6.7.23: a LATER argument that writes the variable an earlier one passed. The body read through to the caller's variable,
+# which nothing in the BODY had written: `dbl(v, bump(&v))` added the lanes bump stored. CHANGELOG [6.7.23]
+fn bump(p): i64 { store64(p, f64_from(100)); store64(p + 8, f64_from(200)); return 0; }
+fn bumpv(p): f64v2 { bump(p); return f64v2_make(f64_from(5), f64_from(6)); }
+fn dbl(a: f64v2, z): f64v2 { var r: f64v2; f64v_add(&r, &a, &a, 2); return r; }
+fn addv(a: f64v2, b: f64v2): f64v2 { var r: f64v2; f64v_add(&r, &a, &b, 2); return r; }
+fn lane1(a: f64v2, z): i64 { return load64(&a + 8); }
+
 fn main(): i64 {
     var x: f32v4 = f32v4_make(0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000);   # 1.0f x4
     var y: f32v4 = f32v4_make(0x40000000, 0x40000000, 0x40000000, 0x40000000);   # 2.0f x4
@@ -143,6 +151,19 @@ fn main(): i64 {
     assert_eq(f64v2_hi(t), f64_from(25), "a - b into b, then b * b, lane 1");
     assert_eq(f64v2_lo(p), f64_from(1), "the caller's p is untouched");
     assert_eq(f64v2_hi(sx), f64_from(25), "the caller's sx is untouched");
+
+    test_group("a later argument writes the variable an earlier one passed");
+    var lv: f64v2 = f64v2_make(f64_from(1), f64_from(2));
+    t = dbl(lv, bump(&lv));
+    assert_eq(f64v2_lo(t), f64_from(2), "dbl(v, bump(&v)), lane 0 as passed");
+    assert_eq(f64v2_hi(t), f64_from(4), "dbl(v, bump(&v)), lane 1 as passed");
+    lv = f64v2_make(f64_from(1), f64_from(2));
+    t = addv(lv, bumpv(&lv));
+    assert_eq(f64v2_lo(t), f64_from(6), "addv(v, bumpv(&v)), lane 0 as passed");
+    assert_eq(f64v2_hi(t), f64_from(8), "addv(v, bumpv(&v)), lane 1 as passed");
+    lv = f64v2_make(f64_from(1), f64_from(2));
+    assert_eq(lane1(lv, bump(&lv)), f64_from(2), "a lane read after it is as passed");
+    assert_eq(f64v2_hi(lv), f64_from(200), "and the variable itself was written");
 
     var r = assert_summary();
     return r;

@@ -714,6 +714,16 @@ fn _inl_args_close(S, f, lc): i64 {
     if (f == 1) { _fn_local_addr = 1; }
     return 0;
 }
+# ⛔ 6.7.23 — A VECTOR PARAMETER IS THE VALUE THAT WAS PASSED, WHATEVER A LATER ARGUMENT DOES. The body may read through
+# to the caller's variable while nothing has written it (`_prov_calm`), and that scan saw the body alone: in
+# `dbl(v, bump(&v))` the second argument writes v after the first was copied, and the body's `f64v_add(&r, &a, &a, 2)`
+# added the new lanes. The argument read since token `b` may have an effect: the copies made before it are read
+# themselves. CHANGELOG [6.7.23]
+fn _inl_prov_arg(S, b): i64 {
+    if (_prov_s0 < 0) { return 0; }
+    if (_ila_arg(S, b, GTI(S)) != 2) { _prov_reset(); }
+    return 0;
+}
 # Argument `k`, the cursor on it, stored in its parameter's slot in the window from `lo`. A vector takes the local-copy
 # path (v6.5.52): PCMPE cannot materialise a value-form one (`_inl_simd_arg`).
 fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
@@ -763,7 +773,11 @@ fn _inl_call(S, fi, noff, self): i64 {
     if (PEEKT(S) != 11) {
         var go = 1;
         while (go == 1) {
-            if (_ila_skip(S, ilr, n) == 0) { _inl_arg(S, fi, noff, rec, lo, n); }
+            if (_ila_skip(S, ilr, n) == 0) {
+                var b = GTI(S);
+                _inl_arg(S, fi, noff, rec, lo, n);
+                _inl_prov_arg(S, b);
+            }
             n = n + 1;
             if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); }
             else { go = 0; }
