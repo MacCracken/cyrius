@@ -566,21 +566,28 @@ var _asg_ufv = 0 - 1;
 var _flit_base = 0;
 var _flit_n = 0;
 var _FLIT_CAP = 16384;
+# 6.7.23 (D3, the user's decision, 2026-12-19) — the same literal's binary32 bits (u32 a slot), rounded ONCE from its
+# digits: an f32 slot given `1.0000000596046448` took its binary64, which is exactly halfway between two f32 values, and
+# rounded that (0x3F800000; the nearest f32 is 0x3F800001). CHANGELOG [6.7.23]
+var _flit_b32 = 0;
 
-# Intern a float literal (its binary64 `bits`), returning its index (the token value). Fails
+# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). Fails
 # CLOSED: past the cap it returns -1 and the caller emits a hard error rather than aliasing
 # slot 0, which is the v6.4.75 fn_table lesson (index N aliasing index 0 of the neighbour was a
 # SILENT miscompile, and silence is exactly what this whole fix is removing).
-fn FLIT_ADD(bits): i64 {
-    if (_flit_base == 0) { _flit_base = alloc(_FLIT_CAP * 8); }
+fn FLIT_ADD(bits, b32): i64 {
+    if (_flit_base == 0) { _flit_base = alloc(_FLIT_CAP * 8); _flit_b32 = alloc(_FLIT_CAP * 4); }
     if (_flit_n >= _FLIT_CAP) { return 0 - 1; }
     var i = _flit_n;
     store64(_flit_base + i * 8, bits);
+    store32(_flit_b32 + i * 4, b32);
     _flit_n = i + 1;
     return i;
 }
 # The binary64 bits of interned float literal `i`.
 fn FLIT_NUM(i): i64 { if (_flit_base == 0) { return 0; } return load64(_flit_base + i * 8); }
+# ... and its binary32 bits.
+fn FLIT_F32(i): i64 { if (_flit_base == 0) { return 0; } return load32(_flit_b32 + i * 4) & 0xFFFFFFFF; }
 # v6.3.5 AR-01 — monomorphization substrate (gated proof). Opt-in flag that
 # re-enables the inline body-token CAPTURE (SFBS/SFBE/SFINL in PARSE_FN_DEF) so
 # the still-intact emit-time replay path (PARSE_FNCALL, GFINL!=0 branch) fires.
@@ -1741,11 +1748,12 @@ var _fnt_cfn = 0;      # per fn: 1 = a `const fn`
 var _pending_cfn = 0;  # a `const` prefix consumed before PARSE_FN_DEF
 var _ce_ti = 0;        # the evaluator's cursor
 var _ce_k = 0;         # the kind of the last value (0 i64, 1 f64, 2 string, 3 bool — 6.7.3)
+var _ce_b32 = 0 - 1;   # 6.7.23: the last f64 value's binary32 bits when it is ONE literal (rounded once), else -1
 var _ce_err = 0;       # one evaluation's error latch (the first error is reported)
 var _ce_skip = 0;      # > 0: walk without executing (an untaken arm, a short-circuit, the definition check)
 var _ce_top = 0;       # 1 while a TOP-LEVEL const's initializer runs (no locals of any fn)
 var _ce_infn = 0;      # 1 while a const fn's body runs (its frame, then globals)
-var _ce_st = 0;        # frame stack (5 words per local)
+var _ce_st = 0;        # frame stack (6 words per local)
 var _ce_sp = 0;
 var _ce_fb = 0;        # the current frame's first entry
 var _ce_depth = 0;

@@ -388,8 +388,10 @@ fn PARSE_IF_EXPR(S): i64 {
     S64(st + 56, GTI(S));
     S64(st + 64, 1);
     S64(st + 72, 0);
+    var ls = _iel_open();   # 6.7.23: its literal branches
     _ie_arm(S, st);
     _ie_finish(S, st);
+    _iel_close(S, ls);
     return 1;
 }
 # One `if` / `elif` arm (cursor on the keyword); recurses for `elif` the way PARSE_ELIF does.
@@ -485,7 +487,9 @@ fn _ie_branch(S, st): i64 {
     _fpk_want = bti;
     _fpk_ft = 0;
     _sc_beg = 0 - 1;   # only this branch's own struct-call record may match
+    var ln = vec_len(_iel_v);
     PCMPE(S);
+    _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
     _ie_kind(S, st, bti);

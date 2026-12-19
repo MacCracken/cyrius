@@ -62,6 +62,14 @@ does or builds; never a per-repo worklist.*
   for a comparison of an `f32` with a literal other than 0.0.
 - `x * (0.5 + 0.25)` is still an f32 times an f64: it warns, and reads the sum's low 32 bits.
 
+**A decimal literal stored into an `f32` rounds once (the user's D3, 2026-12-19)**
+- `var x: f32 = 1.0000000596046448;` stores `0x3F800001`, the f32 nearest the decimal; it stored `0x3F800000`. It holds for
+  every f32 slot (a variable, a field, an element, an argument, a default, a return, an array list) and for a literal
+  beside an f32. Only a literal whose f64 lies exactly halfway between two f32s changes: rare, always by one unit in the
+  last place. `0.1`, `0.99` and the like keep their bits, and arithmetic on literals is still an f64 rounded once.
+- A bit pattern written in hex because `f32_from(literal)` rounds twice can be the decimal again. `f32_from` itself is
+  unchanged: it rounds the f64 it is given.
+
 **`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
 - `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
   `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.

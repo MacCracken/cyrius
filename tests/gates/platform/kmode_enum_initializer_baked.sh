@@ -484,11 +484,21 @@ row KL '' \
 # c0100000), once more than the control; the literals' binary64 bits (the replayed store's
 # immediates) are not baked. 6.7.15: the test's stores are dropped, so 1.5's binary64 bits (the
 # control's `movabs rax`) occur once less (-1; through 6.7.14 equally often), and since 6.7.23 so do
-# -2.25's (`-2.25` is one load; the control loaded 2.25 and negated it, so they never occurred).
+# -2.25's (`-2.25` is one load; the control loaded 2.25 and negated it, so they never occurred). 6.7.23 (D3): a literal
+# stored into an f32 is its binary32 from the start, so no binary64 occurs in either, and the control's store holds the
+# four bytes as `mov eax, imm32` where the image holds them as data: the same count, checked by form below.
 row KF '' \
     "kernel;\n$PRE""struct KG { g: f32; n; }\nvar KF1 = KG { 1.5, KE.KL };\nvar KF2 = KG { -2.25, KE.KJ };\n$ASM" \
     "kernel;\n$PRE""struct KG { g: f32; n; }\n$ASM""var KF1 = KG { 1.5, KE.KL };\nvar KF2 = KG { -2.25, KE.KJ };\n" \
-    1 ' 00 00 c0 3f ' 1 ' 00 00 10 c0 ' -1 ' 00 00 00 00 00 00 f8 3f ' -1 ' 00 00 00 00 00 00 02 c0 '
+    0 ' 00 00 c0 3f ' 0 ' 00 00 10 c0 ' 0 ' 00 00 00 00 00 00 f8 3f ' 0 ' 00 00 00 00 00 00 02 c0 '
+if [ -s "$T/KF.bin" ] && [ -s "$T/KF.ctl" ]; then
+    for p in ' 00 00 c0 3f ' ' 00 00 10 c0 '; do
+        ct=$(count "$T/KF.bin" " b8$p"); cc=$(count "$T/KF.ctl" " b8$p")
+        [ "$ct" = 0 ] && [ "$cc" = 1 ] || bad "KF: '$p' is loaded $ct times in the image's code, $cc in the control's; want 0 and 1 (baked, no replayed store)"
+        n=$(count "$T/KF.bin" "$p")
+        [ "$n" = 1 ] || bad "KF: '$p' occurs $n times in the image; want 1 (the baked field)"
+    done
+fi
 # KU (6.7.10, B7-2): a packed { f32; u8; u16 } bakes as its 7 contiguous bytes — 1.5's binary32 bits,
 # the u8, the u16 — once more than the control (through 6.7.9 each field took an 8-byte slot).
 row KU '' \

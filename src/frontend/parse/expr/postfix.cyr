@@ -51,9 +51,14 @@ fn _UFV_IS_FLOAT(S): i64 {
 # where it stands, round-to-nearest-even — what `f32_from` (and `_gai_f32` for a list) gives. An f32
 # value, an integer constant (kept bits, with its warning) and an untyped word (the i64-boxed idiom)
 # are untouched. `t` = the slot's float type; 1 = narrowed. CHANGELOG [6.7.6]
+# 6.7.23 (D3, the user's decision, 2026-12-19): ONE float literal becomes the f32 nearest its DECIMAL, where its load
+# stands (`_flk_f32`): through its binary64, `var x: f32 = 1.0000000596046448;` rounded twice and stored 0x3F800000.
+# Arithmetic on literals is an f64's, rounded here once. CHANGELOG [6.7.23]
 fn _f32_init_round(S, t): i64 {
     if (t != F32_TYID) { return 0; }
+    if (_flk_f32(S) == 1) { return 1; }
     if (GESTYPE(S) != F64_TYID) { if (_FBR_KIND(S) != 1) { return 0; } }
+    _iel_f32(S);
     EF32_FROM(S);
     return 1;
 }

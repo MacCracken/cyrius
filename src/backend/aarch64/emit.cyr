@@ -4430,12 +4430,15 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
 
 # The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`, as x86/float.cyr's: emitted anew at the
 # cursor; with code after it, in place, the words left over repeating the last one (a movz / movk again is the same
-# value). A binary32 never needs more words than the binary64 it came from. CHANGELOG [6.7.23]
+# value). A binary32 never needs more words than the same literal's binary64, the one rounded once from its digits too
+# (6.7.23, D3): it needs at most two, and the binary64 of a literal whose two roundings differ lies on a midpoint of two
+# f32s — two words for a normal one (bit 28), one only for a subnormal one whose f32 is below 2^5. Nor does that f32 widened
+# (`k` 3, always at the same length, as x86/float.cyr's): it is that midpoint with its last bit carried away. CHANGELOG [6.7.23]
 fn EFLIT_AT(S, b, e, v, k): i64 {
     var c = GCP(S);
     SCP(S, b);
     EMOVI(S, v);
-    if (e == c) { _cg_stamps_void(b + 4, e); return 0; }
+    if (e == c) { if (k != 3) { _cg_stamps_void(b + 4, e); return 0; } }
     while (GCP(S) < e) { EW(S, load32(_codebuf_base + GCP(S) - 4)); }
     SCP(S, c);
     return 0;

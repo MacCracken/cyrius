@@ -696,7 +696,7 @@ fn _pd_eval(S, fi, row, en): i64 {
     if (_pd_kind_ok(S, fi, en, load64(&o), v) == 0) { return 0; }
     S64(en + 24, load64(&o));
     S64(en + 32, v);
-    if (load64(&o) == 1) { S64(en + 40, FLIT_ADD(v)); }
+    if (load64(&o) == 1) { S64(en + 40, FLIT_ADD(v, _ce_f32b(v))); }
     return 1;
 }
 # D2: a name in the default (`eq` .. `end`) naming a parameter or a type parameter of its own fn —
@@ -1071,7 +1071,8 @@ fn _ce_fill(S, fi, n): i64 {
     while (n < L64(row)) {
         var en = _pd_value(S, fi, n);
         if (en == 0) { _ce_err = 1; return n; }   # refused, and reported at the default
-        _ce_fr_push(S, 0 - 1, L64(en + 32), L64(en + 24), 8);
+        var de = _ce_fr_push(S, 0 - 1, L64(en + 32), L64(en + 24), 8);
+        if (de >= 0) { if (L64(en + 24) == 1) { store64(_ce_st + de * 48 + 40, FLIT_F32(L64(en + 40))); } }
         n = n + 1;
     }
     return n;

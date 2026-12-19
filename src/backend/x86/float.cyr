@@ -435,7 +435,8 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
 
 # The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`: binary64 bits (`k` 1) or a binary32's (2).
 # One that ends at the cursor (a right operand) is emitted anew, an f32's as `mov eax, imm32`; one with code after it (a
-# left operand) keeps its length, so nothing moves. Its IR node stays. CHANGELOG [6.7.23]
+# left operand) keeps its length, so nothing moves. Its IR node stays. `k` 3 is binary64 bits at the same length wherever
+# it ends: jumps already land after it (an if-expression's branch, `_iel_f32`). CHANGELOG [6.7.23]
 fn EFLIT_AT(S, b, e, v, k): i64 {
     if (k == 2) { if (e == GCP(S)) {
             SCP(S, b);

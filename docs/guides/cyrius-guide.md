@@ -167,6 +167,14 @@ silently. **Every other write into an `f32` rounds the same way (6.7.6)**: an as
 method, a fn defined below the call, and the right operand of an operator overload: `r + 1.5` with
 `fn R_add(self, b: f32)`). Each stored the f64 bits as well.
 
+**A decimal literal stored into an `f32` is the `f32` nearest that decimal (6.7.23, the user's decision, 2026-12-19)**,
+rounded once, in every slot above, in an `f32[N]` list, a `return` and a parameter default: `var x: f32 =
+1.0000000596046448;` is `0x3F800001`. Through 6.7.22 the literal was first rounded to an f64, which here lies exactly
+halfway between two f32s, and the second rounding went to the even one, `0x3F800000`. Only such a literal changes; `0.1`
+and `0.99` keep their bits. It may be negated, in parentheses, the name of an f64 `const` that is one literal, or a
+branch of an if-expression. Arithmetic is an f64 (`0.1 * 0.1`), rounded once from its result, and `f32_from(v)` rounds
+the f64 it is given, whatever digits that came from.
+
 **An `f32` value stored into an `f64` is widened exactly (6.7.23, the user's decision, 2026-12-19)**, at every place
 the other direction rounds: `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x` through a `*f64`, a
 struct or tuple literal, an argument (a method's, an operator's right operand, a default beside it), `return x;` and
@@ -474,7 +482,7 @@ var utf16[1] = {0x67, 0x00, 0x6E, 0x00};           # the bare form: a BYTE list
   fn calls, arithmetic, comparisons, `&&` / `||`, `!` and the if-expression (`1 << 4`,
   `E.A * 2`, `-5`, `if (K == 2) { 5 } else { 7 }`). An `f64` / `f32` element takes an
   f64 value (a literal or f64 const arithmetic); an `f32` element is the value rounded
-  to the nearest `f32`, ties to even — what `f32_from` gives. An integer in a float
+  to the nearest `f32`, ties to even, a literal from its digits (6.7.23). An integer in a float
   element keeps its bits, with the warning `var g: f64 = 2;` gives; an f64 value in an
   integer element is refused. A `bool[N]` element must be a bool (`true`, a comparison,
   `!x`, a bool const).

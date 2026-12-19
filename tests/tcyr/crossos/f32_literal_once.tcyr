@@ -1,0 +1,222 @@
+# f32_literal_once.tcyr — 6.7.23 (D3, the user's decision, 2026-12-19): A DECIMAL LITERAL STORED INTO AN f32 IS THE f32
+# NEAREST THAT DECIMAL, rounded once, in every f32 slot.
+#
+# The lexer kept a literal's binary64 alone, so an f32 slot rounded a value that had already been rounded: the binary64
+# of 1.0000000596046448 is exactly halfway between two f32s, and the tie went to the even one, 0x3F800000, where the
+# decimal is above the halfway point and its f32 is 0x3F800001 (docs/development/issues/
+# 2026-11-15-f32-returns-consts-and-f16.md). Every expected pattern here was computed with exact rational arithmetic.
+#   A  1.0000000596046448     0x3F800001 (twice: 0x3F800000)
+#   B  1.0000001788139343     0x3F800001 (twice: 0x3F800002), the halfway point approached from below
+# In this directory so every cross-OS leg runs it. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+struct P { v: f32; n: i64; a: f32[2]; }
+struct IN { i: P; m: i64; }
+struct NF { n: i64; v: f32; }
+struct OP { k: i64; }
+impl P { fn set(self, x: f32): i64 { return load32(&x); } }
+impl OP { fn add(self, x: f32): i64 { return load32(&x); } }
+
+const KA = 1.0000000596046448;
+const KN = -1.0000000596046448;
+const KC = KA;                        # a const of a const is still that literal
+const KS = 1.0000000596046448 + 0.0;  # arithmetic: an f64, rounded once from its value
+const KI = 1;
+const KI2 = if (KI == 1) { 1.0000000596046448 } else { 2.0 };
+var ZA: f32 = 1.0000000596046448;
+var ZB: f32 = 1.0000001788139343;
+var ZN: f32 = -1.0000000596046448;
+var ZP: f32 = (1.0000000596046448);
+var ZK: f32 = KA;
+var ZM: f32 = -KA;
+var ZS: f32 = KS;
+var ZL: f32[4] = { 1.0000000596046448, -1.0000001788139343, KA, KS };
+var ZT = P { 1.0000000596046448, 7, 0.0, 0.0 };
+var ZD: f64 = 1.0000000596046448;     # an f64 slot: its own rounding
+
+fn w(a): i64 { return load32(a) & 0xFFFFFFFF; }
+fn take(x: f32): i64 { return load32(&x); }
+fn dflt(n, x: f32 = 1.0000000596046448): i64 { return load32(&x); }
+#inline
+fn itake(x: f32): i64 { return load32(&x); }
+fn gid<T>(x: T): T { return x; }
+fn glit<T>(x: T): T { return 1.0000000596046448; }
+fn gtwo<T>(x: T): (T, i64) { return (1.0000000596046448, 7); }
+const fn cw(x: f32): i64 { return 5; }
+
+fn slots(): i64 {
+    var A = 0x3F800001;
+    var x: f32 = 1.0000000596046448; assert_eq(w(&x), A, "S1: a declaration");
+    var b: f32 = 1.0000001788139343; assert_eq(w(&b), A, "S2: from below");
+    x = 0.0; x = 1.0000000596046448; assert_eq(w(&x), A, "S3: an assignment");
+    var n: f32 = -1.0000000596046448; assert_eq(w(&n), 0xBF800001, "S4: negated");
+    n = - - 1.0000000596046448; assert_eq(w(&n), A, "S5: twice");
+    n = ((1.0000000596046448)); assert_eq(w(&n), A, "S6: in parentheses");
+    n = -(1.0000000596046448); assert_eq(w(&n), 0xBF800001, "S7: negated parentheses");
+    var i = 0;
+    for (x = 0.0; i < 1; x = 1.0000000596046448) { i = 1; }
+    assert_eq(w(&x), A, "S8: a for step");
+    for (var y: f32 = 1.0000000596046448; i < 2; i = 2) { assert_eq(w(&y), A, "S9: a for init"); }
+    ZA = 0.0; ZA = 1.0000000596046448; assert_eq(w(&ZA), A, "S10: a global");
+    var p: P;
+    p.v = 1.0000000596046448; assert_eq(w(&p), A, "S11: a field");
+    var q: *P = &p;
+    q.v = 0.0; q.v = 1.0000000596046448; assert_eq(w(&p), A, "S12: through a pointer");
+    p.a[1] = 1.0000000596046448; assert_eq(w(&p + offsetof(P, a) + 4), A, "S13: an array field's element");
+    var o: IN; o.i.v = 1.0000000596046448; assert_eq(w(&o), A, "S14: a nested field");
+    var l = P { 1.0000000596046448, 1, 0.0, 0.0 }; assert_eq(w(&l), A, "S15: a struct literal");
+    var m = NF { v: 1.0000000596046448, n: 1 }; assert_eq(w(&m + 8), A, "S16: its named form");
+    var a: f32[2]; a[1] = 1.0000000596046448; assert_eq(w(&a + 4), A, "S17: an element");
+    ZL[1] = 1.0000000596046448; assert_eq(w(&ZL + 4), A, "S18: a global's element");
+    var r: *f32 = &a;
+    r[0] = 1.0000000596046448; assert_eq(w(&a), A, "S19: p[0] through a *f32");
+    *(r + 1) = 0.0; *(r + 1) = 1.0000000596046448; assert_eq(w(&a + 4), A, "S20: *(p + 1)");
+    x = 0.0; *(&x) = 1.0000000596046448; assert_eq(w(&x), A, "S21: *(&x)");
+    var c = |k| { var z: f32 = 1.0000000596046448; return load32(&z); };
+    assert_eq(callptr(c, 0), A, "S22: in a closure");
+    return 0;
+}
+fn consts(): i64 {
+    var A = 0x3F800001;
+    const L = 1.0000000596046448;
+    const M = -L;
+    var x: f32 = L; assert_eq(w(&x), A, "C1: a local const's name");
+    x = M; assert_eq(w(&x), 0xBF800001, "C2: a const of its negation");
+    x = -L; assert_eq(w(&x), 0xBF800001, "C3: negated at the use");
+    x = KA; assert_eq(w(&x), A, "C4: a top-level const's name");
+    x = KN; assert_eq(w(&x), 0xBF800001, "C5: a negated one");
+    x = KC; assert_eq(w(&x), A, "C6: a const of a const");
+    x = KS; assert_eq(w(&x), 0x3F800000, "C7: arithmetic is an f64, rounded from its value");
+    var d: f64 = L; assert_eq(load64(&d), 0x3FF0000010000000, "C8: into an f64, its f64");
+    return 0;
+}
+fn args(): i64 {
+    var A = 0x3F800001;
+    assert_eq(take(1.0000000596046448), A, "A1: an argument");
+    assert_eq(take(-1.0000000596046448), 0xBF800001, "A2: a negated one");
+    assert_eq(take(KA), A, "A3: a const's name");
+    assert_eq(dflt(1), A, "A4: a parameter default");
+    assert_eq(dflt(x: 1.0000000596046448, n: 1), A, "A5: a named argument");
+    assert_eq(later(1.0000000596046448), A, "A6: a fn defined below");
+    assert_eq(itake(1.0000000596046448), A, "A7: an #inline one");
+    var p: P; assert_eq(p.set(1.0000000596046448), A, "A8: a method's");
+    var o: OP; o.k = 1; assert_eq(o + 1.0000000596046448, A, "A9: an operator's right operand");
+    return 0;
+}
+fn rets(): i64 {
+    var A = 0x3F800001;
+    var r: f32 = glit<f32>(0.0); assert_eq(w(&r), A, "R1: return of a literal from an f32 instance");
+    r = gid<f32>(1.0000000596046448); assert_eq(w(&r), A, "R2: through one");
+    var t, n = gtwo<f32>(0.0); r = t; assert_eq(w(&r) + n - 7, A, "R3: a multi-value element");
+    return 0;
+}
+# Beside an f32 the literal is that same f32 (D1).
+fn beside(x: f32): i64 {
+    var one: f32 = 1.0;
+    var r: f32 = one * 1.0000000596046448; assert_eq(w(&r), 0x3F800001, "B1: on the right");
+    r = 1.0000000596046448 * one; assert_eq(w(&r), 0x3F800001, "B2: on the left");
+    r = one; r *= 1.0000000596046448; assert_eq(w(&r), 0x3F800001, "B3: in OP=");
+    var h: f32 = 1.0000000596046448;
+    assert_eq(h == 1.0000000596046448, 1, "B4: equal to the slot it was stored in");
+    assert_eq(1.0 < h, 1, "B5: above 1.0");
+    r = one * KA; assert_eq(w(&r), 0x3F800001, "B6: a const's name");
+    return 0;
+}
+# One slot kind, the other places a binary64 lies halfway between two f32s: the top, the bottom, a subnormal.
+fn edges(): i64 {
+    var x: f32 = 340282356779733660000000000000000000000.0;
+    assert_eq(w(&x), 0x7F7FFFFF, "E1: below the overflow threshold, the greatest f32 (twice: +inf)");
+    x = 340282356779733670000000000000000000000.0; assert_eq(w(&x), 0x7F800000, "E2: past it, +inf");
+    x = 0.00000000000000000000000007038531; assert_eq(w(&x), 0x15AE43FD, "E3: 7.038531e-26 (twice: ..FE)");
+    x = 0.0000000000000000000000000000000000000000000007006492321624086;
+    assert_eq(w(&x), 1, "E4: just above 2^-150, the least subnormal (twice: 0)");
+    x = 0.00000000000000000000000000000000000000000000070064923216240853;
+    assert_eq(w(&x), 0, "E5: just below it, 0");
+    x = 0.0000000000000000000000000000000000000000000021019476964872255;
+    assert_eq(w(&x), 1, "E6: just below 3 * 2^-150 (twice: 2)");
+    x = -0.0000000000000000000000000000000000000000000007006492321624086;
+    assert_eq(w(&x), 0x80000001, "E7: negated");
+    x = 0.000000000000000000000000000000000000011754943508222875;
+    assert_eq(w(&x), 0x800000, "E8: the least normal");
+    x = 0.000000000000000000000000000000000000000000000000000000000000000000000000000000001;
+    assert_eq(w(&x), 0, "E9: far below");
+    return 0;
+}
+# A branch of an if-expression that is one literal, whatever the other branches are.
+fn pick(c, d: f64): i64 {
+    var x: f32 = if (c == 1) { 1.0000000596046448 } elif (c == 2) { -1.0000001788139343 } elif (c == 3) { d } else { KA };
+    return w(&x);
+}
+fn pickn(c): i64 {
+    var x: f32 = 0.0;
+    x = (if (c == 1) { if (c == 1) { 1.0000000596046448 } else { 2.0 } } else { (1.0000001788139343) });
+    return w(&x);
+}
+fn pickr<T>(c, x: T): T { return if (c == 1) { 1.0000000596046448 } else { 2.0 }; }
+fn branches(): i64 {
+    assert_eq(pick(1, 2.5), 0x3F800001, "I1: the first branch");
+    assert_eq(pick(2, 2.5), 0xBF800001, "I2: an elif, negated");
+    assert_eq(pick(3, 2.5), 0x40200000, "I3: an f64 variable beside them");
+    assert_eq(pick(4, 2.5), 0x3F800001, "I4: the else, a const's name");
+    assert_eq(pickn(1), 0x3F800001, "I5: one inside another");
+    assert_eq(pickn(2), 0x3F800001, "I6: in parentheses");
+    assert_eq(take(if (KI == 1) { 1.0000000596046448 } else { 2.0 }), 0x3F800001, "I7: an argument");
+    var r: f32 = pickr<f32>(1, 0.0); assert_eq(w(&r), 0x3F800001, "I8: a return");
+    r = KI2; assert_eq(w(&r), 0x3F800001, "I9: a const's");
+    var d: f64 = if (KI == 1) { 1.0000000596046448 } else { 2.0 };
+    assert_eq(load64(&d), 0x3FF0000010000000, "I10: into an f64, the literal's f64");
+    return 0;
+}
+# Every other literal keeps its bits.
+fn ordinary(): i64 {
+    var x: f32 = 0.1; assert_eq(w(&x), 0x3DCCCCCD, "O1: 0.1");
+    x = 0.99; assert_eq(w(&x), 0x3F7D70A4, "O2: 0.99");
+    x = 1.5; assert_eq(w(&x), 0x3FC00000, "O3: 1.5");
+    x = 0.0; assert_eq(w(&x), 0, "O4: 0.0");
+    x = -0.0; assert_eq(w(&x), 0x80000000, "O5: -0.0");
+    x = 16777217.0; assert_eq(w(&x), 0x4B800000, "O6: a true tie goes to even");
+    x = 16777219.0; assert_eq(w(&x), 0x4B800002, "O7: ... the other way");
+    x = 1.000000059604644775390625; assert_eq(w(&x), 0x3F800000, "O8: the halfway point itself");
+    x = 0.1 * 0.1; assert_eq(w(&x), 0x3C23D70A, "O9: arithmetic is an f64, rounded once");
+    x = 3.14159265; assert_eq(w(&x), 0x40490FDB, "O10: pi");
+    var d: f64 = 1.0000000596046448; assert_eq(load64(&d), 0x3FF0000010000000, "O11: an f64 local");
+    return 0;
+}
+
+alloc_init();
+assert_eq(w(&ZB), 0x3F800001, "Z1: the declaration zone, from below");
+assert_eq(w(&ZN), 0xBF800001, "Z2: ... negated");
+assert_eq(w(&ZP), 0x3F800001, "Z3: ... in parentheses");
+assert_eq(w(&ZK), 0x3F800001, "Z4: ... a const's name");
+assert_eq(w(&ZM), 0xBF800001, "Z5: ... negated");
+assert_eq(w(&ZS), 0x3F800000, "Z6: ... arithmetic");
+assert_eq(w(&ZL), 0x3F800001, "Z7: ... an array list");
+assert_eq(w(&ZL + 4), 0xBF800001, "Z8: ... its negated element");
+assert_eq(w(&ZL + 8), 0x3F800001, "Z9: ... its const");
+assert_eq(w(&ZL + 12), 0x3F800000, "Z10: ... its arithmetic");
+assert_eq(w(&ZT), 0x3F800001, "Z11: ... a struct literal");
+assert_eq(load64(&ZD), 0x3FF0000010000000, "Z12: ... an f64");
+assert_eq(w(&ZA), 0x3F800001, "Z13: ... a plain one");
+var LT: f32 = 1.0000000596046448;
+assert_eq(w(&LT), 0x3F800001, "Z14: after the first statement");
+LT = 0.0;
+LT = 1.0000000596046448;
+assert_eq(w(&LT), 0x3F800001, "Z15: a top-level assignment");
+var LL: f32[2] = { 1.0000000596046448, -KA };
+assert_eq(w(&LL), 0x3F800001, "Z16: a late array list");
+assert_eq(w(&LL + 4), 0xBF800001, "Z17: ... its negated const");
+slots();
+consts();
+args();
+rets();
+beside(1.0);
+edges();
+branches();
+ordinary();
+fn later(x: f32): i64 { return load32(&x); }
+var r = assert_summary();
+syscall(60, r);

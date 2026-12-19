@@ -1568,7 +1568,7 @@ fn EFLIT_AT(S, b, e, v, k): i64 {
     if (c > _CX_CODE_CAP) { return 0; }   # past the cap nothing is stored (refused at the end)
     SCP(S, b);
     EMOVI(S, v);
-    if (e == c) { return 0; }
+    if (e == c) { if (k != 3) { return 0; } }
     while (GCP(S) < e) {
         var w = load32(_cx_code_base + GCP(S) - 4);
         CX_EMIT(S, w & 0xFF, (w >> 8) & 0xFF, (w >> 16) & 0xFF, (w >> 24) & 0xFF);

@@ -376,11 +376,11 @@ fn _flk_is(S): i64 {
     if (GTI(S) != _flk_ti) { return 0; }
     return 1;
 }
-# Its bits: binary64 (`k` 1) or binary32 (2), rounded to nearest even.
+# Its bits: binary64 (`k` 1) or binary32 (2), each rounded once from its digits (6.7.23, D3), to nearest even.
 fn _flk_bits(k): i64 {
     var v = FLIT_NUM(_flk_fx);
     var sh = 63;
-    if (k == 2) { v = _gai_f32(v); sh = 31; }
+    if (k == 2) { v = FLIT_F32(_flk_fx); sh = 31; }
     if (_flk_ng == 1) { v = v ^ (1 << sh); }
     return v;
 }
@@ -391,6 +391,59 @@ fn _flk_f32(S): i64 {
     _flk_cp = 0 - 1;
     SESTYPE(S, F32_TYID);
     return 1;
+}
+# 6.7.23 (D3) — AND A BRANCH OF AN IF-EXPRESSION THAT IS ONE LITERAL. `var x: f32 = if (c) { 1.0000000596046448 } else { d };`
+# stores the literal its branch gave, but past the join the value is an f64, narrowed by one instruction whichever branch
+# ran. The literal branches of the if-expression that ended here are kept (`_iel_v`: where the load begins and ends, its
+# table index << 1 | negated), and a narrowing reloads each as the binary64 of its once-rounded f32, which that
+# instruction narrows exactly. A branch that is itself an if-expression keeps its own. CHANGELOG [6.7.23]
+var _iel_v = 0;
+var _iel_d = 0;          # if-expressions open
+var _iel_s = 0;          # the first entry of the one that ended at (`_iel_cp`, `_iel_ti`)
+var _iel_cp = 0 - 1;
+var _iel_ti = 0;
+fn _iel_open(): i64 {
+    if (_iel_v == 0) { _iel_v = vec_new(); }
+    if (_iel_d == 0) { vec_truncate(_iel_v, 0); }
+    _iel_d = _iel_d + 1;
+    return vec_len(_iel_v);
+}
+fn _iel_is(S): i64 {
+    if (GCP(S) != _iel_cp) { return 0; }
+    if (GTI(S) != _iel_ti) { return 0; }
+    return 1;
+}
+# A branch just parsed, `n` the entries before it.
+fn _iel_branch(S, n): i64 {
+    if (_flk_is(S) == 1) {
+        vec_truncate(_iel_v, n);
+        vec_push(_iel_v, _flk_b);
+        vec_push(_iel_v, _flk_cp);
+        vec_push(_iel_v, (_flk_fx << 1) | _flk_ng);
+        return 0;
+    }
+    if (_iel_is(S) == 0) { vec_truncate(_iel_v, n); }
+    return 0;
+}
+# The if-expression whose first entry is `s` has ended at the cursor.
+fn _iel_close(S, s): i64 {
+    _iel_d = _iel_d - 1;
+    _iel_s = s;
+    _iel_cp = GCP(S);
+    _iel_ti = GTI(S);
+    return 0;
+}
+# The value just parsed is about to be narrowed to an f32.
+fn _iel_f32(S): i64 {
+    if (_iel_is(S) == 0) { return 0; }
+    var i = _iel_s;
+    while (i < vec_len(_iel_v)) {
+        var w = vec_get(_iel_v, i + 2);
+        EFLIT_AT(S, vec_get(_iel_v, i), vec_get(_iel_v, i + 1), _sf_from_f32(_flit_k(w >> 1, w & 1, 2)), 3);
+        i = i + 3;
+    }
+    _iel_cp = 0 - 1;
+    return 0;
 }
 # The literal just parsed is an operator's left operand (the cursor past the operator): what `_flk_lset` needs to make
 # it an f32 once the right operand is seen to be one, else 0.

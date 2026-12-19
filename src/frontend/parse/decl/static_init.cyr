@@ -599,7 +599,7 @@ fn _gai_val(S, ti, k, eb): i64 {
     if (_gai_isbool == 1) { if (kk != 3) { _gai_ok = 3; return 0; } }
     if (k >= 4) {
         if (kk != 1) { _gai_ifs(S, ti, e, k - 3); }
-        if (k == 5) { if (kk == 1) { return _gai_f32(v); } return v & 0xFFFFFFFF; }
+        if (k == 5) { if (kk == 1) { return _ce_f32b(v); } return v & 0xFFFFFFFF; }
         return v;
     }
     if (kk == 1) { _gai_ok = 4; return 0; }
@@ -621,9 +621,9 @@ fn _gai_bad_k(S, ti): i64 {
     }
     return _gai_bad(S, ti);
 }
-# `-`? FLOAT, then the element's end: the literal's binary64 bits, the sign bit flipped for `-`
-# (the struct-literal baker's float leaf, _spc_leaf).
-fn _gai_flit(S, ti): i64 {
+# `-`? FLOAT, then the element's end: the literal's bits for a leaf of float kind `k` (1 binary64, 2 binary32, rounded
+# once from its digits: 6.7.23, D3), the sign bit flipped for `-` (the struct-literal baker's float leaf, _spc_leaf).
+fn _gai_flit(S, ti, k): i64 {
     var neg = 0;
     if (TOKTYP(S, ti) == 7) { neg = 1; ti = ti + 1; }
     _gai_ok = 0;
@@ -631,9 +631,12 @@ fn _gai_flit(S, ti): i64 {
     var e = TOKTYP(S, ti + 1);
     if (e != 31) { if (e != 14) { if (e != _spc_cl) { return 0; } } }   # 6.7.7: a tuple's `)`
     _gai_ok = 1;
-    var bits = FLIT_NUM(TOKVAL(S, ti));
-    if (neg == 1) { bits = bits ^ (1 << 63); }
-    return bits;
+    return _flit_k(TOKVAL(S, ti), neg, k);
+}
+# The bits of float literal `fx` at float kind `k` (1 binary64, 2 binary32), negated when `neg` is 1. CHANGELOG [6.7.23]
+fn _flit_k(fx, neg, k): i64 {
+    if (k == 2) { return FLIT_F32(fx) ^ (neg << 31); }
+    return FLIT_NUM(fx) ^ (neg << 63);
 }
 # An integer in an f64 / f32 element: the warning `var G: f64 = 2;` gives (_IFS_SPAN's shapes);
 # `fk` the element's float kind (1 f64, 2 f32: _gai_val's k 4 / 5).
