@@ -118,6 +118,8 @@ does or builds; never a per-repo worklist.*
 - An `f32` beside an integer or an `f64` variable: `x < 1`, `x < n`, `x < d`, `n < x`, `0 - x`, `n * x`, `n += x`, `d + x`.
   Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
 - An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
+- An integer constant returned as a float: `return 1;` from a `: f64` / `: f32` fn, and a float element of
+  `return (1, 2);` / `ret2(1, 2)`. Write `1.0`. `return 0;`, a hex bit pattern and a run-time word stay silent.
 - `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
 - The same mixes in a const's value, an array list, `#assert` and a const fn's argument (`const A = 1.5 * 2;`, `sq(3)` with
   `x: f64`), which were silent there.

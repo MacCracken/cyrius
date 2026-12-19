@@ -461,6 +461,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     # ret2(a, b) — return two values in rax:rdx
     if (ptyp == 97) {
         var r2ti = GTI(S);
+        var r2v = 0;
         var r2en = _err_n;
         var r2out = _ret2_ctx(S, r2ti);      # 6.7.13: no landing outside a fn
         _refuse_async_mv_body(S, GTI(S), 2);   # 6.7.11: a Future carries one i64
@@ -468,12 +469,14 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 10);
         # 6.7.21 (D8): an f32 instance's `(T, ..)` element rounds an f64 value here as `return (a, b);`'s does — ret2
         # handed back the f64's binary64 bits as the f32 (`_mret_f32_round`). CHANGELOG [6.7.21]
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 0);
+        _mret_f32_round(S, 0, r2v);
         EPUSHR(S);
         _expect_step(S, 31);
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 1);
+        _mret_f32_round(S, 1, r2v);
         # rax = b, stack = a → mov rdx, rax; pop rax
         EMOVRDXRAX(S);
         EPOPR(S);

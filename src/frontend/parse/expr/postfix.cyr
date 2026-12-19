@@ -80,6 +80,13 @@ fn _flt_slot_r(S, rs): i64 {
     if (rs == 0 - 10) { return _flt_slot(S, F32_TYID); }
     return 0;
 }
+# ... a returned value, parsed from token `ti`: an integer constant warns first, as in every other f64 / f32 slot (kind 4,
+# 6.6.10). `return 1;` from a `: f64` / `: f32` fn and such an element of `return (a, b);` / `ret2(a, b)` handed back
+# the integer's bits in silence. CHANGELOG [6.7.23]
+fn _flt_ret(S, rs, ti): i64 {
+    _IFS_CHECK(S, _IFS_K(_rs_ftype(rs)), ti);
+    return _flt_slot_r(S, rs);
+}
 # A local or late-global declaration's float initializer, after PCMPE: the integer-constant warning
 # (_IFS_CHECK) and the conversion above, in one call from PARSE_VAR.
 fn _decl_float_init(S, t, ti): i64 {

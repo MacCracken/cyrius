@@ -794,7 +794,7 @@ fn _bx_pcmpe_ret(S): i64 {
 fn _bx_pcmpe_mret(S, k): i64 {
     var t = GTI(S);
     _mret_sval(S, t);   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
-    _mret_f32_round(S, k);   # 6.7.21 (D8)
+    _mret_f32_round(S, k, t);   # 6.7.21 (D8)
     if (_cur_fn_ix < 0) { return 0; }
     var fl = _bx_cur_bits(S);
     var el = 0;
@@ -807,12 +807,12 @@ fn _bx_pcmpe_mret(S, k): i64 {
 # 6.7.21 (D8) — element `k` of an f32 instance's `(.., T, ..)` (GFRT -10) carries binary32: an f64 value there rounds
 # once, as into any f32 slot (6.7.6's D2) — `return (1.5, 7);` at T = f32 handed back 1.5's binary64. The fn whose
 # return this is: the one being defined, or in an #inline replay the replayed callee (`_inl_rfi`). CHANGELOG [6.7.21]
-fn _mret_f32_round(S, k): i64 {
+fn _mret_f32_round(S, k, t): i64 {
     var fi = _cur_fn_ix;
     if (GIDEP(S) != 0) { fi = _inl_rfi; }
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
-    return _flt_slot_r(S, GFRT(S, fi, k));   # 6.7.23 (D2): and an f32 into an `f64` element widens
+    return _flt_ret(S, GFRT(S, fi, k), t);   # 6.7.23 (D2): and an f32 into an `f64` element widens
 }
 # 6.7.21 (D8) — ... and a FORWARDED multi-value call, `return h(..);` (parentheses round it transparent, a method or a
 # generic call too): `h`'s values are already in the return registers, so an element h returns as an f64 (GFRT -9) where

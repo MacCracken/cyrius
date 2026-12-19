@@ -17,6 +17,8 @@
 #   A  the filed program, verbatim: each form's value (right or not) and the texts on its line, on x86_64 (default,
 #      CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu) and cx (cxvm), the last two built from this tree by $CC.
 #   B  one form a line, compiled for x86_64: the exact text it draws, or none.
+#   R  a fn's returned value, one fn a line: an integer constant in a `: f64` / `: f32` return, or in a float element of
+#      `return (a, b);` / `ret2(a, b)`, warns as in every other float slot; 0, a hex pattern and a run-time word do not.
 #   C  CYRIUS_TYPE_CHECK=0 silences all of it, and the binary is the warned one, byte for byte.
 # The values on every target are tests/tcyr/crossos/f32_mixes.tcyr's and f32_compound_literal.tcyr's.
 #
@@ -30,6 +32,9 @@
 # mutant: builtin_argument_unjudged src/frontend/parse/expr/intrin.cyr _fb_arg "    _IFS_CHECK(S, 1, t);\n" => "" -> "A x86_64 F4a"
 # mutant: left_integer_unjudged src/frontend/parse/expr/pexpr.cyr _INT_F64_MIX "fr = 2;" => "" -> "A x86_64 F2b"
 # mutant: const_is_no_literal src/frontend/parse/fn/const_eval.cyr _cst_kfk "if (k == 1) { return 1; }" => "" -> "B negk"
+# mutant: returned_constant_unjudged src/frontend/parse/expr/postfix.cyr _flt_ret "    _IFS_CHECK(S, _IFS_K(_rs_ftype(rs)), ti);\n" => "" -> "R ret64"
+# mutant: returned_element_unjudged src/frontend/parse/expr/stamp.cyr _mret_f32_round "_flt_ret(S, GFRT(S, fi, k), t)" => "_flt_slot_r(S, GFRT(S, fi, k))" -> "R elem64"
+# mutant: ret2_element_unjudged src/frontend/parse/expr/intrin.cyr PARSE_INTRIN "_mret_f32_round(S, 1, r2v)" => "_mret_f32_round(S, 1, 0 - 1)" -> "R ret2b"
 # CHANGELOG [6.7.23]
 set -u
 NAME=f32_mix_warn
@@ -336,8 +341,53 @@ done < "$D/b.want"
 got=$(grep -c '^warning' "$D/b.err" || true)
 [ "$got" = "$nw" ] || bad "B: $got warnings in all, want $nw"
 
+# ---- R: a returned value ----
+# <id>|<a fn>|<the texts on its line>. It was silent in every fn below; `var p: f64 = 1;` and `d(1)` were not.
+cat > "$D/r.want" <<EOF
+ret64|fn r1(): f64 { return 1; }|$K4
+ret32|fn r2(): f32 { return 1; }|$K4
+retneg|fn r3(): f64 { return -3; }|$K4
+retk|fn r4(): f32 { return KI; }|$K4
+retarms|fn r5(n): f64 { if (n > 0) { return 1; } return 2; }|$K4;$K4
+hex32|fn r6(): f32 { return 0x3FF0000000000000; }|$K4
+method|impl P { fn one(self): f64 { return 1; } }|$K4
+generic|fn r7<T>(x: T): T { return 1; } fn r8(): f64 { return r7(1.5); }|$K4
+inline|#inline fn r9(): f64 { return 1; } fn r10(): f64 { return r9(); }|$K4
+constfn|const fn r11(): f64 { return 1; } const KR = r11();|$K4
+elem64|fn r12(): (f64, i64) { return (1, 2); }|$K4
+elem32|fn r13(): (i64, f32) { return (1, 2); }|$K4
+elem3|fn r14(): (f64, i64, f32) { return (1, 2, -3); }|$K4;$K4
+ret2a|fn r15(): (f64, i64) { ret2(1, 2); }|$K4
+ret2b|fn r16(): (i64, f32) { ret2(1, 2); }|$K4
+zero|fn r17(): f64 { return 0; } fn r18(): (f32, i64) { return (0, 1); }|
+bare|fn r19(): f64 { return; }|
+pat64|fn r20(): f64 { return 0x3FF0000000000000; }|
+pat32|fn r21(): f32 { return 0x7F800000; }|
+word|fn r22(p): f64 { return load64(p); } fn r23(p): (f64, i64) { return (load64(p), 1); }|
+lits|fn r24(): (f64, i64) { return (1.0, 2); } fn r25(): (i64, f32) { ret2(1, 2.0); }|
+int|fn r26(): i64 { return 1; } fn r27(): (i64, i64) { return (1, 2); }|
+inlint|#inline fn r28(): i64 { return 1; } fn r29(): f64 { return f64_from(r28()); }|
+closure|fn r30(): f64 { var q = \|x\| 1; var z = \|x\| { return 1; }; callptr(q, 1); callptr(z, 2); return 2.0; }|
+EOF
+{
+    echo 'const KI = 7; struct P { w: f64; s: f32; }'
+    sed 's/^[a-z0-9]*|//; s/|[^|]*$//; s/\\|/|/g' "$D/r.want"
+    echo 'syscall(60, 0);'
+} > "$D/r.cyr"
+"$CC" < "$D/r.cyr" > "$D/r_on" 2> "$D/r.err" || true
+[ -s "$D/r_on" ] || bad "R: the fns did not build: $(grep -m1 '^error' "$D/r.err")"
+ln=1
+while IFS= read -r row; do
+    ln=$((ln + 1))
+    rows=$((rows + 1))
+    id=${row%%|*}
+    want=${row##*|}
+    got=$(texts "$D/r.err" "$ln")
+    [ "$got" = "$want" ] || bad "R $id: \`$(sed -n "${ln}p" "$D/r.cyr")\` draws '$got', want '$want'"
+done < "$D/r.want"
+
 # ---- C: silenced, and diagnostic only ----
-for p in b m; do
+for p in b m r; do
     rows=$((rows + 1))
     "$CC" < "$D/$p.cyr" > "$D/c_on" 2> /dev/null || true
     CYRIUS_TYPE_CHECK=0 "$CC" < "$D/$p.cyr" > "$D/c_off" 2> "$D/c.err" || true
@@ -346,7 +396,7 @@ for p in b m; do
     [ -s "$D/c_on" ] && cmp -s "$D/c_on" "$D/c_off" || bad "C $p: the warned binary is not the CYRIUS_TYPE_CHECK=0 one"
 done
 
-[ "$rows" -ge 200 ] || bad "only $rows rows ran (200 at 6.7.23)"
+[ "$rows" -ge 220 ] || bad "only $rows rows ran (220 at 6.7.23)"
 [ -z "$NOTRUN" ] || echo "  NOT RUN: $NOTRUN"
 if [ "$fail" != 0 ]; then echo "FAIL: $NAME — $fail red"; exit 1; fi
 echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, IR=3, DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side, an f32 stored into an f64 widens, every other mix names its types; CYRIUS_TYPE_CHECK=0 silences and changes no byte"

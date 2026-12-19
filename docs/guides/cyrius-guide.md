@@ -143,6 +143,8 @@ f(3);`, a call to a fn defined below, an `#inline` fn and an operator fn's right
 into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 6.7.10 silently).
 And so is a float builtin's argument (6.7.23): `f64_sqrt(4)` takes the root of 4's bits, 2^-536, and warns the same way
 (not `f64_from(7)`, whose parameter is an integer, nor `f32_to`, which takes a binary32 pattern).
+So does a returned value (6.7.23): `return 1;` from a `: f64` or `: f32` fn, and such an element of `return (a, b);` or
+`ret2(a, b)` in a `(f64, i64)` fn, hand back the integer's bits, silently through 6.7.22.
 Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
 so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose), one with the sign bit set included
 (`0xFFF8000000000000`, a negative NaN, warned through 6.7.22); a runtime
