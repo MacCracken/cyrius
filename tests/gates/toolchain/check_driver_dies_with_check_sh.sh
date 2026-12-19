@@ -93,6 +93,13 @@
 #   * the `#ifdef CYRIUS_TARGET_LINUX` guard removed from the helper -> axis 2 RED alone
 #     ("got 'bare'"). An unguarded prctl is a SIGSYS on Darwin and unrouted on PE, and
 #     everything still works on Linux, so nothing else can see it.
+# 6.7.22: axis 3's driver ran from the checkout, so what it compiled went through build/cycc whatever $CYCC named.
+# And the first three proofs above leave axis 3 GREEN since 6.6.8, when the driver's supervisor began to arm a death
+# signal of its own. Two mutants, run by programs/dev/mutate.cyr: the call removed (axis 2), and the supervisor's
+# signal cleared, which takes the guard's with it (axes 3 and 5).
+# mutant: guard_uncalled programs/checks/main.cyr main "    _regression_die_with_parent();\n" => "" -> "programs/checks/main.cyr never calls _regression_die_with_parent()"
+# mutant: death_signal_cleared programs/checks/run_gate.cyr _rg_supervise "sys_prctl(1, 15, 0, 0, 0);                              # PR_SET_PDEATHSIG = SIGTERM" => "sys_prctl(1, 0, 0, 0, 0);" -> "the REAL driver SURVIVED the SIGKILLed parent"
+# CHANGELOG [6.7.22]
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -245,8 +252,14 @@ if ! "$CC" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err"; then
 else
     [ -s "$T/drv" ] || _fail "the real check driver compiled to an EMPTY binary"
     chmod +x "$T/drv"
+    # The driver compiles with <cwd>/build/cycc, so it runs in a root whose build/cycc is the compiler
+    # under test and whose other entries are links to the tree's. CHANGELOG [6.7.22]
+    DR="$T/droot"; mkdir -p "$DR/build"
+    for _e in "$ROOT"/*; do [ "$_e" = "$ROOT/build" ] || ln -s "$_e" "$DR/"; done
+    for _e in "$ROOT"/build/*; do ln -s "$_e" "$DR/build/"; done
+    rm -f "$DR/build/cycc"; cp "$CC" "$DR/build/cycc" && chmod +x "$DR/build/cycc"
     # Its own TMPDIR, so the suite work it starts and never finishes is swept with $T.
-    TMPDIR="$T" _orphan_test "$T/drv"
+    cd "$DR"; TMPDIR="$T" _orphan_test "$T/drv"; cd "$ROOT"
     DRV_CHILD=${ORPHAN_PID:-}
     case "$VERDICT" in
         died)    echo "  the real driver died with its parent" ;;
