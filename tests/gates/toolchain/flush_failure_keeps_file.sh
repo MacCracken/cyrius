@@ -23,7 +23,8 @@
 #   3  cyrius deps --lock (_aw_open_replace -> _aw_commit): failed, refused
 #   4  cyrius distlib (_aw_open -> _aw_commit): failed, refused
 #   5  STATIC: no flush in lib/, cbt/ or programs/ is a bare statement, its answer dropped. The one
-#      exception is sigil's shred (an unlink follows, not a rename). Self-tested
+#      exception is sigil's two shreds (an unlink follows, not a rename), and they are COUNTED: a third
+#      bare flush in that file is RED. Self-tested
 #   6  cyrius deps, the vendored copy of a named dep's module and of a modular sub-module: failed,
 #      refused. The old copy was DELETED before the new one was written, so a failure left none
 #   7  cyrius lib sync over an edited file whose lock row is the snapshot's: failed, refused. It dropped
@@ -41,6 +42,7 @@
 # mutant: enosys_fails lib/io.cyr _io_flush_refused "r == 0 - 95 || r == 0 - 38" => "r == 0 - 95" -> "axis 4: distlib, the flush is refused ENOSYS"
 # mutant: no_retry lib/io.cyr _io_flush "tries < 64" => "tries < 1" -> "axis 1: the flush is interrupted once"
 # mutant: temp_left lib/io.cyr file_write_atomic "if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }" => "if (fr < 0) { file_close(fd); return fr; }" -> "axis 1: the flush fails EIO"
+# mutant: sigil_bare lib/sigil.cyr agnosys_shred_unlink "xfsync(fd);" => "xfsync(fd);\n    xfsync(fd);" -> "axis 5: lib/sigil.cyr's only bare flushes"
 # mutant: dep_unlinks cbt/deps/named.cyr _process_named_deps "var cr2 = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n                    var cr2 = _dep_copy_file(src, wdst);" -> "axis 6: deps, a named dep, the flush fails EIO"
 # mutant: mod_unlinks cbt/deps/submodule.cyr _dep_pull_submodule "var cr = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n    var cr = _dep_copy_file(src, wdst);" -> "axis 6: deps, a modular sub-module, the flush fails EIO"
 # mutant: sync_drops cbt/commands/lib_sync.cyr cmd_lib_sync "if (werr > 0) {" => "if (werr > 9999) {" -> "axis 7: lib sync, the flush fails EIO"
@@ -248,14 +250,17 @@ find lib cbt programs -name '*.cyr' | LC_ALL=C sort > "$D/files"
 nf=$(wc -l < "$D/files" | tr -d ' ')
 : > "$D/bares"
 while read -r f; do
-    [ "$f" = lib/sigil.cyr ] && continue      # agnosys_shred_unlink / _tpm_shred_fd_unlink: best effort, then the file is unlinked
+    [ "$f" = lib/sigil.cyr ] && continue      # counted below
     bare "$f" "$f" >> "$D/bares"
 done < "$D/files"
 if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
 elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
 else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
+# best effort, then the file is unlinked. Counted, not located: a re-vendor moves the lines
+row "axis 5: lib/sigil.cyr's only bare flushes are its two shreds, agnosys_shred_unlink and _tpm_shred_fd_unlink" 2 \
+    "$(bare lib/sigil.cyr lib/sigil.cyr | wc -l | tr -d ' ')"
 
-WANT=29
+WANT=30
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
 echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"
