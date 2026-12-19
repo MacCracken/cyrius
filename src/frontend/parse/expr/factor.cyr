@@ -862,6 +862,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
             STI(S, GTI(S) + 1);
             return 0;
         }
+        if (_flk_minus(S) == 1) { _cfo = 0; return 0; }   # 6.7.23: `-1.5`, `-K` is a literal too
         # General: parse factor, emit 0-rax via push/sub.
         # ⛔ A FLOAT operand (a float literal, an f64/f32-typed value) is negated by flipping
         # its SIGN BIT, never by integer `0 - bits`: that computed `-1.0` as -4.0, `-0.0` as
@@ -886,7 +887,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         _fac_q(S);   # 6.7.20: `~f()?` is `~(f()?)` (`_term_q`)
         return _bnot_int(S);
     }
-    if (typ == 61) { var fval = PEEKV(S); STI(S, GTI(S) + 1); EMIT_FLOAT_LIT(S, fval); SESTYPE(S, F64_TYID); return 0; }
+    if (typ == 61) { var fval = PEEKV(S); STI(S, GTI(S) + 1); _flk_load(S, fval); return 0; }
     # sizeof(Type) — compile-time constant (detected as IDENT "sizeof")
     # 6.6.11: the WHOLE name (_is_sizeof_word); a 6-byte prefix took `sizeofzz(..)` too.
     if (typ == 2) { if (_is_sizeof_word(S, PEEKV(S)) == 1) {

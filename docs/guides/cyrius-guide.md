@@ -157,19 +157,26 @@ silently. **Every other write into an `f32` rounds the same way (6.7.6)**: an as
 (a local or a global, a statement or a classic-`for` step), a field store `p.x = 1.5` (through a
 `*T` too), a struct-literal field `P { 1.5 }` and an argument to an `f32` parameter (`f(1.5)`, a
 method, a fn defined below the call, and the right operand of an operator overload: `r + 1.5` with
-`fn R_add(self, b: f32)`). Each stored the f64 bits as well. An `f32` operator still
-reads its right operand as f32 bits (the next paragraph): `x = x + 1.5` adds 1.5's low 32 bits, then
-stores an `f32` — write `x + f32_from(1.5)`.
+`fn R_add(self, b: f32)`). Each stored the f64 bits as well.
+
+**A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
+`2.0 * x`, `x < 0.5` and `0.5 < x` are f32 operations on the literal rounded to the nearest `f32`, on either side of
+`+ - * /` and of a comparison, and so is `x *= 2.0` (`+= -= *= /=` on a variable, a field, an element or through a
+`*f32`, and a `for` step). The literal may be negated, in parentheses or the name of an `f64` `const`: `x - -0.5`,
+`(2.0) * x`, `x * K`. Through 6.7.22 each read the literal's low 32 bits, so `x * 2.0` was 0 under a warning and
+`x < 0.5` compared `x` with 0.0 in silence. Only ONE literal is converted: arithmetic on literals alone is an `f64`, so
+`x * (0.5 + 0.25)` still mixes the two and warns — name it (`const C = 0.5 + 0.25;`, then `x * C`). An `f64` variable
+beside an `f32` is not converted either (the next paragraph): write `x * f32_from(d)`.
 
 ⚠ Binary operators are typed by their LEFT operand. `0 - 1.5` is an INTEGER subtraction
 of 1.5's bit pattern (it is -3.0), and `2 * x` with `x: f64` multiplies x's bits. Write
 the left operand as a float — `0.0 - x`, `2.0 * x`, or just `-x`. Both directions warn:
 an f64 left with a non-f64 right (`f64 arithmetic with a non-f64 right operand`) and,
 since 6.6.8, an integer left with an f64 right (`integer arithmetic with an f64 right
-operand`). An **f32** left takes the LOW 32 BITS of its right operand, so an `f64` literal
-or an integer there is reinterpreted, not converted — with `x: f32`, `x * 2.0` is 0 and
-`x + 1.0` is `x`. Since 6.6.11 it warns too (`f32 arithmetic with a non-f32 right operand`);
-write `x * f32_from(2.0)`. They are warnings, not errors (ADR-002: the untyped `i64`-boxed
+operand`). An **f32** left takes the LOW 32 BITS of its right operand, so an `f64` variable
+or an integer there is reinterpreted, not converted — with `x: f32` and `d: f64` holding 2.0, `x * d` is 0.
+Since 6.6.11 it warns too (`f32 arithmetic with a non-f32 right operand`);
+write `x * f32_from(d)`. They are warnings, not errors (ADR-002: the untyped `i64`-boxed
 float idiom stays legal); `CYRIUS_TYPE_CHECK=0` silences them. One integer + f64 mix warns once,
 however far its result is carried (6.7.11): `x = x + (x + 1.5)`, `2 * (x + 1.5)` and `x += x + 1.5`
 warned twice, `x - (x * (x + 1.5))` three times — the mix's result keeps the f64 type, so each

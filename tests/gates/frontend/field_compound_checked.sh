@@ -153,7 +153,7 @@ if [ "$(grep -c '^error' "$T/r09.err")" -eq 2 ]; then ok "R9: a struct field the
 else bad "R9: want 2 error lines: $(grep '^error' "$T/r09.err" | tr '\n' '|')"; fi
 
 warns w01 "f64 arithmetic with a non-f64 right operand" "W1: an f64 field *= an integer (kind 1)" "struct P { x: f64; y: f64; }\nfn main(): i64 { var p = P { 1.5, 2.0 }; p.x *= 4; return 0; }$E"
-warns w02 "f32 arithmetic with a non-f32 right operand" "W2: an f32 field += an f64 (kind 5)" "struct Q { s: f32; t; }\nfn main(): i64 { var q = Q { f32_from(1.5), 1 }; q.s += 1.5; return 0; }$E"
+warns w02 "f32 arithmetic with a non-f32 right operand" "W2: an f32 field += an f64 (kind 5)" "struct Q { s: f32; t; }\nfn main(): i64 { var q = Q { f32_from(1.5), 1 }; var d: f64 = 1.5; q.s += d; return 0; }$E"
 quiet w03 "W3: an i8 field += 1, an f64 field += an f64" "struct W { c: i8; d; }\nstruct P { x: f64; }\nfn main(): i64 { var w = W { 1, 2 }; w.c += 1; var p = P { 1.5 }; p.x += 2.5; return w.c; }$E"
 
 synonly x01 "X1: a struct the file cannot see (e.size += 1)" "fn k(): i64 { e.size += 1; ee.size *= 2; return 0; }\n"

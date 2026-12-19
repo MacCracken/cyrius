@@ -1364,6 +1364,7 @@ fn _cg_stamps_void(lo, hi): i64 {
     if (_cg_in(_w128_cp, lo, hi) == 1) { _w128_cp = 0 - 1; }
     if (_cg_in(_fbr_cp, lo, hi) == 1) { _fbr_cp = 0 - 1; }
     if (_cg_in(_ifm_cp, lo, hi) == 1) { _ifm_cp = 0 - 1; }
+    if (_cg_in(_flk_cp, lo, hi) == 1) { _flk_cp = 0 - 1; }
     if (_cg_in(_iep_cp, lo, hi) == 1) { _iep_cp = 0 - 1; }
     if (_cg_in(_lsc_cp, lo, hi) == 1) { _lsc_cp = 0 - 1; }
     if (_cg_in(_flo_cp, lo, hi) == 1) { _flo_cp = 0 - 1; }

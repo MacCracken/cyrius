@@ -32,13 +32,13 @@
 #           assignment, field store, struct literal, global) warns once each; 0, an IEEE bit
 #           pattern in hex (>= 2^52), a float literal and a runtime value do not.
 #   axis 9  CYRIUS_TYPE_CHECK=0 silences kinds 3 and 4.
-#   axis 10 (6.6.11) kind 5: an f32 `+ - * /` whose right operand is not f32 (an f64 literal, an
-#           integer) warns once each — EMIT_F32_BINOP takes its LOW 32 BITS, so `x * 2.0` was 0,
+#   axis 10 (6.6.11) kind 5: an f32 `+ - * /` whose right operand is not f32 (an f64 variable, an
+#           integer; 6.7.23: no longer a float literal, which is an f32 there — c6..c10) warns once each — EMIT_F32_BINOP takes its LOW 32 BITS, so `x * 2.0` was 0,
 #           silently; f32/f32, an f32_from(..) right and a typed f32 field are clean, and
 #           CYRIUS_TYPE_CHECK=0 silences it. Red on 6.6.10 (0 of 9).
 #   axis 11 (6.6.11) compound assignment checks its right operand like `x = x op y`: `t += 1` on
 #           an f64 local, `G -= 2` on an f64 global and `x += 1` in a for step warn kind 1,
-#           `h *= 2.0` on an f32 kind 5; `+= 1.0`, `-= f64_sqrt(u)`, `+= f32_from(..)` and `%=`
+#           `h *= t` (an f64) on an f32 kind 5; `h *= 2.0` (6.7.23), `+= 1.0`, `-= f64_sqrt(u)`, `+= f32_from(..)` and `%=`
 #           do not. Red on 6.6.10 (0 of 3 kind 1, 0 of 1 kind 5).
 #   axis 12 (6.6.11) a plain assignment RE-JUDGES an untyped variable's kind-3 flag: `g = 0;
 #           g = 1.5; -g` warns and `h = 1.5; h = 7; -h` does not, for locals and globals; a
@@ -339,33 +339,38 @@ cat > "$W/a10.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 struct F { a: f32; }
 fn main(): i64 {
-    var u = 2.5;
+    var u = 2.5; var d: f64 = 2.0;
     var x: f32 = f32_from(2.5);
     var y: f32 = f32_from(0.5);
     var f: F;
     f.a = f32_from(1.0);
-    var w1 = f32_from(u) + 1.0;
-    var w2 = x + 1.0;
+    var w1 = f32_from(u) + d;
+    var w2 = x + d;
     var w3 = x - 1;
-    var w4 = x * 2.0;
+    var w4 = x * d;
     var w5 = x / 2;
     var w6 = x + 1;
-    var w7 = x - 0.5;
+    var w7 = x - (0.5 + 0.25);
     var w8 = x * 3;
-    var w9 = x / 4.0;
+    var w9 = x / d;
     var c1 = x + y;
     var c2 = x - f32_from(1.0);
     var c3 = x * f.a;
     var c4 = x / y + y * x - y;
     var c5 = f.a + x;
+    var c6 = x * 2.0;
+    var c7 = 2.0 * x;
+    var c8 = f32_from(u) + 1.0;
+    var c9 = x - -0.5;
+    var c10 = x / (4.0);
     return 0;
 }
 var r = main();
 syscall(60, r);
 EOF
 build "$W/a10.cyr"
-n=$(count "$K5"); [ "$n" = 9 ] || { bad "axis 10: kind-5 warning count $n, want 9 (w1..w9; not c1..c5)"; sed -n 1,12p "$W/e"; }
-if grep "$K5" "$W/e" | grep -q ">:1[89]:\|>:2[0-2]:"; then bad "axis 10: kind 5 fired on an f32/f32 row (c1..c5)"; fi
+n=$(count "$K5"); [ "$n" = 9 ] || { bad "axis 10: kind-5 warning count $n, want 9 (w1..w9; not c1..c10)"; sed -n 1,12p "$W/e"; }
+if grep "$K5" "$W/e" | grep -q ">:1[89]:\|>:2[0-7]:"; then bad "axis 10: kind 5 fired on an f32/f32 row (c1..c10)"; fi
 n=$(count "$K1"); [ "$n" = 0 ] || bad "axis 10: $n kind-1 warning(s) on f32 arithmetic (the f32 arms are kind 5)"
 CYRIUS_TYPE_CHECK=0 "$CC" < "$W/a10.cyr" > "$W/o" 2> "$W/e" || true
 n=$(count "$K5"); [ "$n" = 0 ] || bad "axis 10: CYRIUS_TYPE_CHECK=0 still printed $n kind-5 warning(s)"
@@ -380,6 +385,7 @@ fn main(): i64 {
     var u = 4.0;
     t += 1;
     G -= 2;
+    h *= t;
     h *= 2.0;
     for (var x: f64 = 0.0; x < 3.0; x += 1) { }
     t += 1.0;
@@ -397,7 +403,7 @@ syscall(60, r);
 EOF
 build "$W/a11.cyr"
 n=$(count "$K1"); [ "$n" = 3 ] || { bad "axis 11: kind-1 warning count $n, want 3 (t += 1, G -= 2, the step x += 1)"; sed -n 1,8p "$W/e"; }
-n=$(count "$K5"); [ "$n" = 1 ] || { bad "axis 11: kind-5 warning count $n, want 1 (h *= 2.0)"; sed -n 1,8p "$W/e"; }
+n=$(count "$K5"); [ "$n" = 1 ] || { bad "axis 11: kind-5 warning count $n, want 1 (h *= t, not h *= 2.0)"; sed -n 1,8p "$W/e"; }
 n=$(count "$K4"); [ "$n" = 0 ] || bad "axis 11: kind 4 fired on a compound assignment ($n); kind 1 is its warning"
 
 # --- axis 12 (6.6.11): a plain assignment re-judges the kind-3 flag ---

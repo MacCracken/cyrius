@@ -1561,6 +1561,21 @@ fn EMIT_FLOAT_LIT(S, v): i64 {
     CX_MOVI(S, 0, FLIT_NUM(v));     # r0 = f64 bit pattern
     return 0;
 }
+# The float literal whose load is [b, e) reloaded as `v`, as aarch64/emit.cyr's: the instructions left over repeat the
+# last one (a movi / movh* again is the same value). CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    if (c > _CX_CODE_CAP) { return 0; }   # past the cap nothing is stored (refused at the end)
+    SCP(S, b);
+    EMOVI(S, v);
+    if (e == c) { return 0; }
+    while (GCP(S) < e) {
+        var w = load32(_cx_code_base + GCP(S) - 4);
+        CX_EMIT(S, w & 0xFF, (w >> 8) & 0xFF, (w >> 16) & 0xFF, (w >> 24) & 0xFF);
+    }
+    SCP(S, c);
+    return 0;
+}
 # f64 a OP b: the frontend leaves a (left) on the stack, b (right) in r0
 # (mirrors x86 EMIT_F64_BINOP). fop 0=add 1=sub 2=mul 3=div → opcodes 0x54..0x57.
 fn EMIT_F64_BINOP(S, op, tk): i64 {

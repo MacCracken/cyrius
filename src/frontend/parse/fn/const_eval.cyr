@@ -1874,7 +1874,7 @@ fn _cstr_len(p): i64 {
 # Emit const value (kind k, value v, float-literal index fx) exactly as its literal would be.
 fn _cst_emit_val(S, k, v, fx): i64 {
     _cfo = 0;
-    if (k == 1) { EMIT_FLOAT_LIT(S, fx); SESTYPE(S, F64_TYID); return 0; }
+    if (k == 1) { _flk_load(S, fx); return 0; }
     if (k == 2) { ESADDR(S, v >> 32); return 0; }
     _cfp = GCP(S);
     EMOVI(S, v);
@@ -1900,6 +1900,24 @@ fn _cst_read_global(S, vi): i64 {
     var e = _cst_tab + ci * 64;
     _cst_emit_val(S, L64(e + 40), L64(e + 48), L64(e + 56));
     return 1;
+}
+# 1 iff `noff` here reads an f64 const, in the order a name's read resolves it (`_pf_ident`): a local const, a local, a
+# closure's capture, a top-level const. CHANGELOG [6.7.23]
+fn _cst_is_f64(S, noff): i64 {
+    if (_lc_n > 0) {
+        var lc = _lc_find(S, noff);
+        if (lc >= 0) {
+            if (L64(_lc_tab + lc * 48 + 24) == 1) { return 1; }
+            return 0;
+        }
+    }
+    if (_cst_n == 0) { return 0; }
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_cl_snap_find(S, noff) >= 0) { return 0; }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    if (_cst_vkind(S, vi) == 2) { return 1; }
+    return 0;
 }
 # 1 iff `noff` here names a const (a local one, or a top-level one no local var hides).
 fn _cst_named(S, noff): i64 {

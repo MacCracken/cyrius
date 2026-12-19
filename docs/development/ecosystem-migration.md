@@ -52,6 +52,20 @@ does or builds; never a per-repo worklist.*
 - Native TLS logs under the same switch: `tls_native server certificate: it does not name this host: example.com`. The
   `TLS_ERR_*` codes are unchanged. The libssl backend logs nothing.
 
+#### f32 values beside other types (lane flang)
+
+**A float literal beside an `f32` is an `f32` (the user's D1, 2026-12-19)**
+- With `x: f32`, `x * 2.0`, `2.0 * x`, `x < 0.5`, `0.5 < x` and the same with a negated literal, one in parentheses or an
+  `f64` const's name compute the f32 result. They read the literal's low 32 bits: `x * 2.0` was 0, `x + 1.0` was `x`,
+  `x < 0.5` was `x < 0.0`, `2.0 * x` a subnormal. The warnings on `x * 2.0` and its kin are gone.
+- `x * f32_from(2.0)` computes what it did; nothing needs rewriting. Code that compensated for the old value changes: look
+  for a comparison of an `f32` with a literal other than 0.0.
+- `x * (0.5 + 0.25)` is still an f32 times an f64: it warns, and reads the sum's low 32 bits.
+
+**`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
+- `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
+  `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
+
 #### `proc_kill_tree` refuses a pid that is no child's
 
 **`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**

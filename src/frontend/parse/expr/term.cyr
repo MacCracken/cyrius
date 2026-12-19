@@ -142,8 +142,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
         if (typ == 8) {
             var mulst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
-            if (mulst == F64_TYID) { var fa = EFSPILL(S, 1); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 2, fa); SESTYPE(S, F64_TYID); _cfo = 0; }
-            elif (mulst == F32_TYID) { var fa = EFSPILL(S, 2); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 2, fa); SESTYPE(S, F32_TYID); _cfo = 0; }
+            if (mulst == F64_TYID || mulst == F32_TYID) { _flt_arith(S, mulst, 2); }
             elif (mulst > 0) { EMIT_OP_DISPATCH(S, mulst, "mul", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
             else {
                 # Constant fold: NUM * NUM where both and result are small positive
@@ -203,8 +202,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
         else { if (typ == 9) {
                 var divst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
                 STI(S, GTI(S) + 1);
-                if (divst == F64_TYID) { var fa = EFSPILL(S, 1); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 3, fa); SESTYPE(S, F64_TYID); _cfo = 0; }
-                elif (divst == F32_TYID) { var fa = EFSPILL(S, 2); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 3, fa); SESTYPE(S, F32_TYID); _cfo = 0; }
+                if (divst == F64_TYID || divst == F32_TYID) { _flt_arith(S, divst, 3); }
                 elif (divst > 0) { EMIT_OP_DISPATCH(S, divst, "div", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
                 else {
                     if (_cfo == 1) { if (_cf_fac(S) == 1) {   # 6.7.14: a literal or a constant name

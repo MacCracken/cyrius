@@ -17,7 +17,7 @@
 #
 #   R1 the filed repro's two fns, verbatim, with a harness line: p0_generic() is 0x40400000 (3.0f) — exit 33 — on
 #      x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); it was refused at the type argument
-#   W  x86_64, compile only: the filed repro draws no warning; `gid(f) * 2.0` is an f32 times an f64 (kind 5 — it was
+#   W  x86_64, compile only: the filed repro draws no warning; `gid(f) * dv` is an f32 times an f64 (kind 5 — it was
 #      a kind 2, `integer arithmetic with an f64 right operand`, when f32 ran the i64 instance); `gid(f) * two` with
 #      `two: f32` is clean; an integer constant into `x: T` warns at T = f32 and (the sibling, same root) at T = f64,
 #      inlined and out of line, as into `x: f64` — `gid<f64>(3)` passed 3's bits silently; `gid<f32>(0.5)` is clean
@@ -164,13 +164,14 @@ fn gid3<T>(x: T, a, b): T { return x; }
 fn main(): i64 {
     var f: f32 = 1.5;
     var two: f32 = 2.0;
-    var a = gid(f) * 2.0;
+    var dv: f64 = 2.0; var a = gid(f) * dv;
     var b = gid(f) * two;
     var c = gid<f32>(3);
     var d = gid<f64>(3);
     var e = gid3<f64>(3, 1, 2);
     var g = gid3<f32>(3, 1, 2);
     var h = gid<f32>(0.5);
+    var k = gid(f) * 2.0;
     return 0;
 }
 var rc = main();
@@ -187,13 +188,14 @@ wrow() {
     elif [ "$got" = "$2" ]; then ok "W $3: '$2'"
     else bad "W $3: '$got', want '$2'"; fi
 }
-wrow 7 "$K5" "gid(f) * 2.0 (line 7) — an f32 times an f64 (was a kind 2: T = i64)"
+wrow 7 "$K5" "gid(f) * dv, dv: f64 (line 7) — an f32 times an f64 (was a kind 2: T = i64)"
 wrow 8 none "gid(f) * two, two: f32 (line 8)"
 wrow 9 "$K4" "gid<f32>(3) (line 9) — an integer constant into x: T at f32"
 wrow 10 "$K4" "gid<f64>(3) (line 10) — at f64 too (it passed 3's bits silently)"
 wrow 11 "$K4" "gid3<f64>(3, 1, 2) (line 11) — an ordinary call"
 wrow 12 "$K4" "gid3<f32>(3, 1, 2) (line 12) — an ordinary call"
 wrow 13 none "gid<f32>(0.5) (line 13) — an f64 literal rounds, silently"
+wrow 14 none "gid(f) * 2.0 (line 14) — a literal beside an f32 is an f32 (6.7.23, D1)"
 nw=$(grep -c '^warning' "$D/wmix.err" || true)
 if [ "$nw" -eq 5 ]; then ok "W the mix file: 5 warnings in all"
 else bad "W the mix file: $nw warnings, want 5: $(tr '\n' ' ' < "$D/wmix.err")"; fi

@@ -433,6 +433,20 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
     return 0;
 }
 
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`: binary64 bits (`k` 1) or a binary32's (2).
+# One that ends at the cursor (a right operand) is emitted anew, an f32's as `mov eax, imm32`; one with code after it (a
+# left operand) keeps its length, so nothing moves. Its IR node stays. CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    if (k == 2) { if (e == GCP(S)) {
+            SCP(S, b);
+            EB(S, 0xB8); _EBN(S, v, 4);   # mov eax, imm32
+            _cg_stamps_void(b + 1, e);
+            return 0;
+        } }
+    store64(_codebuf_base + b + 2, v);
+    return 0;
+}
+
 # f32_from(x): f64 (bit pattern in rax) → f32 (bit pattern in eax). v6.2.18.
 # movq xmm0, rax; cvtsd2ss xmm0, xmm0; movd eax, xmm0 (zero-extends rax).
 # ⛔ 6.7.6 — both conversions are IR-OPAQUE (IR_RAW_EMIT), as every other float builtin's raw bytes

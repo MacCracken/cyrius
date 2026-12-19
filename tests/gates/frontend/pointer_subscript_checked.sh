@@ -881,7 +881,7 @@ WI="an integer stored into an f64/f32 slot keeps its integer bits"
 warns w1 "$WI" "W1: p[0] = 1 on a \`*f64\`" 'var B: i64[2];\nfn f(): i64 { var p: *f64 = &B; p[0] = 1; return 0; }\nsyscall(60, f());\n'
 warns w2 "$WI" "W2: a[0] = 2 on an \`f32[2]\`" 'fn f(): i64 { var a: f32[2]; a[0] = 2; return 0; }\nsyscall(60, f());\n'
 warns w3 "narrowing assignment" "W3: p[0] = w (an i32) on a \`*u8\`" 'var B: i64[2];\nfn f(): i64 { var w: i32 = 300; var p: *u8 = &B; p[0] = w; return p[0]; }\nsyscall(60, f());\n'
-warns w4 "f32 arithmetic with a non-f32 right operand" "W4: p[0] *= 2.0 on a \`*f32\` (as \`x *= 2.0\` on an f32 local)" 'var B: i64[2];\nfn f(): i64 { var p: *f32 = &B; p[0] = 1.5; p[0] *= 2.0; return 0; }\nsyscall(60, f());\n'
+warns w4 "f32 arithmetic with a non-f32 right operand" "W4: p[0] *= d (an f64) on a \`*f32\` (as \`x *= d\` on an f32 local)" 'var B: i64[2];\nfn f(): i64 { var p: *f32 = &B; var d: f64 = 2.0; p[0] = 1.5; p[0] *= d; return 0; }\nsyscall(60, f());\n'
 # W5: a float element's store has no integer width to narrow to — an i64 element into an f32
 # element warns nothing, as `x = a[1]` into an f32 local and `h.f = a[1]` into an f32 field do.
 printf '%b' 'var B: i64[2];\nfn f(): i64 {\n    var a: i64[2];\n    a[1] = 3;\n    var p: *f32 = &B;\n    var c: f32[2];\n    var q: f32 = 0.5;\n    p[0] = a[1];\n    p[1] = q;\n    p[1] += q;\n    c[0] = a[1];\n    c[1] -= q;\n    return 0;\n}\nsyscall(60, f());\n' > "$T/w5.cyr"
@@ -1025,7 +1025,7 @@ CC=$CC_SV
 # `*f32` and an f32 compound warn nothing.
 warns dw1 "$WI" "DW1: *p = 1 through a \`*f32\`" 'var B: i64[2];\nfn f(): i64 { var p: *f32 = &B; *p = 1; return 0; }\nsyscall(60, f());\n'
 warns dw2 "narrowing assignment" "DW2: *p = w (an i32) through a \`*u8\`" 'var B: i64[2];\nfn f(): i64 { var w: i32 = 300; var p: *u8 = &B; *p = w; return *p; }\nsyscall(60, f());\n'
-warns dw3 "f32 arithmetic with a non-f32 right operand" "DW3: *p *= 2.0 through a \`*f32\` (as \`x *= 2.0\` on an f32 local)" 'var B: i64[2];\nfn f(): i64 { var p: *f32 = &B; *p = 1.5; *p *= 2.0; return 0; }\nsyscall(60, f());\n'
+warns dw3 "f32 arithmetic with a non-f32 right operand" "DW3: *p *= d (an f64) through a \`*f32\` (as \`x *= d\` on an f32 local)" 'var B: i64[2];\nfn f(): i64 { var p: *f32 = &B; var d: f64 = 2.0; *p = 1.5; *p *= d; return 0; }\nsyscall(60, f());\n'
 warns dw4 "integer arithmetic with an f64 right operand" "DW4: *p * 2.0 through a \`*f64\` stays the untyped word" 'var B: i64[2];\nfn f(): i64 { var p: *f64 = &B; var x = *p * 2.0; return x; }\nsyscall(60, f());\n'
 printf '%b' 'var B: i64[2];\nfn f(): i64 {\n    var a: i64[2];\n    a[1] = 3;\n    var p: *f32 = &B;\n    var q: f32 = 0.5;\n    *p = a[1];\n    *(p + 1) = q;\n    *(p + 1) += q;\n    return 0;\n}\nsyscall(60, f());\n' > "$T/dw5.cyr"
 rc=0; timeout 60 "$CC" < "$T/dw5.cyr" > "$T/dw5.bin" 2> "$T/dw5.err" || rc=$?

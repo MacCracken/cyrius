@@ -30,12 +30,14 @@ fn _PK_IS(S): i64 {
     return 1;
 }
 # A parenthesised factor carries its result flags across its `)`: the float-builtin kind (low
-# bits), the boolean stamp (16), (6.7.6) the u128 stamp (32) and (6.7.8) the pointer-kind stamp (64).
+# bits), the boolean stamp (16), (6.7.6) the u128 stamp (32), (6.7.8) the pointer-kind stamp (64) and (6.7.23) the
+# float literal's (128).
 fn _paren_pre(S): i64 {
     var k = _FBR_KIND(S);
     if (_BX_IS(S) == 1) { k = k + 16; }
     if (_W128_IS(S) == 1) { k = k + 32; }
     if (_PK_IS(S) == 1) { k = k + 64; }
+    if (_flk_is(S) == 1) { k = k + 128; }   # 6.7.23: one float literal
     return k;
 }
 fn _paren_post(S, k): i64 {
@@ -43,6 +45,7 @@ fn _paren_post(S, k): i64 {
     if ((k & 16) != 0) { _bxr_ti = GTI(S); }
     if ((k & 32) != 0) { _w128_ti = GTI(S); }
     if ((k & 64) != 0) { _pk_ti = GTI(S); }
+    if ((k & 128) != 0) { _flk_ti = GTI(S); }
     return 0;
 }
 

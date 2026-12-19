@@ -4428,6 +4428,19 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
     return 0;
 }
 
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`, as x86/float.cyr's: emitted anew at the
+# cursor; with code after it, in place, the words left over repeating the last one (a movz / movk again is the same
+# value). A binary32 never needs more words than the binary64 it came from. CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    SCP(S, b);
+    EMOVI(S, v);
+    if (e == c) { _cg_stamps_void(b + 4, e); return 0; }
+    while (GCP(S) < e) { EW(S, load32(_codebuf_base + GCP(S) - 4)); }
+    SCP(S, c);
+    return 0;
+}
+
 # f32_from(x): f64 (bit pattern in x0) → f32 (bit pattern in w0). v6.2.18.
 fn EF32_FROM(S): i64 {
     EFARG(S, 1);

@@ -744,18 +744,14 @@ fn _asg_float_fop(cop, lt): i64 {
     if (cop == 9) { return 3; }
     return 0 - 1;
 }
-# Stack = x, rax = the right operand — EMIT_F{64,32}_BINOP's convention. Warns when the right
-# operand is not the slot's kind (kind 1 for f64, kind 5 for f32), as `x = x + <rhs>` does.
+# Stack = x, rax = the right operand — EMIT_F{64,32}_BINOP's convention. The right operand is judged as in `x = x +
+# <rhs>` (`_flt_join`): one of another kind warns, and a float literal is an f32 beside an f32 (6.7.22's decision f8,
+# the user's, 2026-12-18: `a *= 2.0` on an f32 read 2.0's low 32 bits). CHANGELOG [6.7.23]
 # `q` 1: the right operand was refused (`_cop_sres`), so its kind is not warned about too. CHANGELOG [6.7.17]
 # `fa`: EFSPILL's answer for x.
 fn _asg_compound_float(S, fop, lt, q, fa): i64 {
-    if (lt == F64_TYID) {
-        if (q == 0) { if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } }
-        EMIT_F64_BINOP(S, fop, fa);
-        return 0;
-    }
-    if (q == 0) { if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } }
-    EMIT_F32_BINOP(S, fop, fa);
+    if (q == 0) { _flt_join(S, lt, 0, 0, 0); }
+    if (lt == F64_TYID) { EMIT_F64_BINOP(S, fop, fa); } else { EMIT_F32_BINOP(S, fop, fa); }
     return 0;
 }
 # `x OP= <expr>` with rax = x (from _asg_compound_load, whose slot type is `lt`): leaves the
