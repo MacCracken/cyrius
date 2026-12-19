@@ -29,7 +29,8 @@
 #   V   verbatim: the measured repros' exact lines
 #   N   a bare name as a statement (`p;`, `zq;`, `p 5;`, `p { 5 };`, `p` before the `}` or the next line's `return`): its
 #       one error, then the next statement's own (`zq2`) and g's
-#   W   a refused iv width (`iv_add(&d, &a, &b, 4, 0);`, 32, 17, a run-time count): its one error, then g's. 6.7.19's
+#   W   a refused iv width (`iv_add(&d, &a, &b, 4, 0);`, 32, 17, a run-time count) or written shift count (6.7.22:
+#       `iv_shr(&d, &a, 8, n, 1);`, -1, `((9))`): its one error, then g's. 6.7.19's
 #       exact-n tail made the aarch64 iv emitter compute `16 / w`, and the emitter still runs after the width's error, so
 #       w = 0 died SIGFPE (rc 136) and w >= 17 divided a literal count by 0 lanes — every aarch64 fork (CHANGELOG [6.7.19])
 # Every row on the x86_64, aarch64, cx and PE-cross compilers built from this tree: rc 1, no binary.
@@ -149,6 +150,19 @@ wrow w_mul32  'iv_mul(&d, &a, &b, 8, 32);'  "$WE"
 wrow w_sub0n  'iv_sub(&d, &a, &b, n, 0);'   "$WE"
 wrow w_add3   'iv_add(&d, &a, &b, 5, 3);'   "$WE"
 wrow w_ppp0   'iv_add(p, p, p, 4, 0);'      "error:<source>:4:24: iv width must be 1/2/4/8|$ZE"
+# 6.7.22: the new verbs' width is judged as iv_add's, and a shift count WRITTEN as a number (`N` or `-N`, in parentheses
+# or not) outside 0 .. 8w - 1 is refused once, at the count; a refused width is that one error, whatever the count. The
+# statement ends in sync, so the next one (`zq2`) reports its own.
+wrow w_and3   'iv_and(&d, &a, &b, 5, 3);'   "$WE"
+wrow w_xorn   'iv_xor(&d, &a, &b, 4, n);'   "error:<source>:4:27: iv width arg must be a literal 1/2/4/8|$ZE"
+wrow w_shr16  'iv_shr(&d, &a, 99, 4, 16);'  "$WE"
+wrow c_shr8   'iv_shr(&d, &a, 8, n, 1);'    "error:<source>:4:20: iv shift count must be 0..7 for width 1|$ZE"
+wrow c_shl16  'iv_shl(&d, &a, 16, n, 2);'   "error:<source>:4:20: iv shift count must be 0..15 for width 2|$ZE"
+wrow c_shr32  'iv_shr(&d, &a, 32, n, 4);'   "error:<source>:4:20: iv shift count must be 0..31 for width 4|$ZE"
+wrow c_shl64  'iv_shl(&d, &a, 64, n, 8);'   "error:<source>:4:20: iv shift count must be 0..63 for width 8|$ZE"
+wrow c_neg    'iv_shr(&d, &a, -1, n, 1);'   "error:<source>:4:20: iv shift count must be 0..7 for width 1|$ZE"
+wrow c_paren  'iv_shl(&d, &a, ((9)), n, 1);' "error:<source>:4:20: iv shift count must be 0..7 for width 1|$ZE"
+wrow c_next   'iv_shr(&d, &a, 8, n, 1); zq2 = 1;' "error:<source>:4:20: iv shift count must be 0..7 for width 1|error:<source>:4:30: undefined variable 'zq2'|$ZE"
 echo "N — a bare name as a statement is its one error; the next statement is its own, the block still closes ($LEGS):"
 # The assignment arm stepped the token after a missing `=`: `p;` took the `;`, the value then read the `}` and the next
 # fn was "defined inside fn 'main'" (`zq;` added "undefined variable" at the next line's first token). A missing `=` at
@@ -162,10 +176,10 @@ vrow n_kw     'p
 vrow n_for    'for (p; p < 3; p = p + 1) { }' "error:<source>:4:11: expected '=', got ';'|$ZE"
 vrow n_junk   'p 5; zq2 = 1;' "error:<source>:4:7: expected '=', got number 5|error:<source>:4:10: undefined variable 'zq2'|$ZE"
 vrow n_brk    'p { 5 }; zq2 = 1;' "error:<source>:4:7: expected '=', got '{'|error:<source>:4:14: undefined variable 'zq2'|$ZE"
-# The floor: 77 names x 4 shapes on four legs; 8 V + 8 N rows on four legs; 7 W rows on four legs.
-X_FLOOR=1232
+# The floor: 83 names x 4 shapes on four legs; 8 V + 8 N rows on four legs; 17 W rows on four legs.
+X_FLOOR=1328
 V_FLOOR=64
-W_FLOOR=28
+W_FLOOR=68
 [ "$nx" -ge "$X_FLOOR" ] || { echo "  FAIL: X ran $nx row-legs (floor $X_FLOOR) — names or legs were lost"; fails=$((fails + 1)); }
 [ "$nv" -ge "$V_FLOOR" ] || { echo "  FAIL: V ran $nv row-legs (floor $V_FLOOR)"; fails=$((fails + 1)); }
 [ "$nw" -ge "$W_FLOOR" ] || { echo "  FAIL: W ran $nw row-legs (floor $W_FLOOR)"; fails=$((fails + 1)); }

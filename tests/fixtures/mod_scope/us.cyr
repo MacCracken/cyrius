@@ -1,0 +1,7 @@
+# Included by tests/tcyr/crossos/mod_scope_is_its_file.tcyr: `mod us;` covers this file from its line down, and
+# neither plain.cyr, included in the middle, nor the test.
+fn msf_above(): i64 { return 1; }
+mod us;
+fn helper(): i64 { return 7; }
+include "tests/fixtures/mod_scope/plain.cyr"
+fn after(a, b): i64 { return us_helper() * 100 + a * 10 + b; }

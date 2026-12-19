@@ -42,6 +42,8 @@
 #           cycc_cx.exe, sees `--strict`, CYRIUS_STRICT_PIN=1 and CYRIUS_BOUNDS=1; a plain --target=cx build
 #           none of them. `_emit_cx`'s PE arm spawned it through `_win_compile_spawn` with no flag at all.
 #           Mutation: that arm restored -> axis 8 RED (no --strict, strict_pin / bounds unset).
+#   axis 9  (6.7.22) a -D value is checked on cyrius.exe: `-D AA=3` is warned and builds, `-D AA,BB` is
+#           refused by name and the stub never runs.
 #   axis 5  (6.6.20, CBTB-08) an environment rung longer than 512 bytes is READ on cyrius.exe: a
 #           719-byte CYRIUS_DEFINES beats `[build] defines = ["A"]` in `--print-config`, as on
 #           POSIX. _cfg_env's PE arm read through a fixed 512-byte buffer, and a longer value was
@@ -244,6 +246,18 @@ pc "$LONG"
 grep -qF '"D059_xxxxxx"]  (environment: CYRIUS_DEFINES)' "$W/pc" \
     || fail "axis 5: a ${#LONG}-byte CYRIUS_DEFINES was not read on cyrius.exe (the manifest's value won): $(head -c 200 "$W/pc")"
 [ "$FAIL" = "$x" ] && echo "  ok axis 5: a ${#LONG}-byte CYRIUS_DEFINES beats [build] defines on cyrius.exe (a short one is the control)"
+
+# axis 9 (6.7.22): a -D value is checked on cyrius.exe as on POSIX
+x=$FAIL
+if run '' build -D AA=3; then
+    grep -qF "warn: -D: 'AA=3' defines a name spelled that way, not AA; to give AA a value, write a space for the '=': 'AA 3'" "$W/out" \
+        || fail "axis 9: cyrius.exe build -D AA=3 was not warned: $(head -3 "$W/out" | tr '\n' ' ')"
+fi
+rm -f "$W/stub.log"
+d9rc=0; ( cd "$W/p" && CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 wine "$W/home/bin/cyrius.exe" build -D 'AA,BB' ) > "$W/out" 2>&1 || d9rc=$?
+[ "$d9rc" -eq 1 ] && grep -qF "error: a define is not a name: -D: 'AA,BB'" "$W/out" || fail "axis 9: cyrius.exe build -D AA,BB was not refused by name (rc $d9rc): $(head -3 "$W/out" | tr '\n' ' ')"
+[ -f "$W/stub.log" ] && fail "axis 9: the compiler ran for a refused -D"
+[ "$FAIL" = "$x" ] && echo "  ok axis 9: cyrius.exe warns -D AA=3 and refuses -D AA,BB by name before the compiler runs"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; under wine)"

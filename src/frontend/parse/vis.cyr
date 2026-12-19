@@ -31,12 +31,17 @@
 # Recording is IDEMPOTENT: both passes walk the same token stream, so pass 2 re-marks
 # the same file id pass 1 already marked. That is deliberate — it means one helper
 # serves both passes with no pass-awareness.
-var _priv_files[512];        # 512*8 = 4096 B = 32768 bits, one per possible file id
+var _priv_files[512];        # 512*8 = 4096 B = 32768 bits, one per file id of the first 32 KB of names
+var _priv_more = 0;          # the same for every later id (`_fm_name_room`'s second band): made at the first `private` there
 var _pub_pending = 0;        # `public` seen; consumed by the next fn / global-var definition; un-armed by _TL_VIS on struct/union/enum/impl/use (v6.6.4)
 
 fn _PRIV_MARK(fid): i64 {
     if (fid <= 0) { return 0; }
-    if (fid >= 32768) { return 0; }
+    if (fid >= 32768) {
+        if (_priv_more == 0) { _priv_more = alloc(114688); _wzero(_priv_more, 114688); }   # 917,504 ids: the bands' end
+        store8(_priv_more + fid / 8, load8(_priv_more + fid / 8) | (1 << (fid % 8)));
+        return 0;
+    }
     var w = fid / 64;
     var b = fid % 64;
     store64(&_priv_files + w * 8, load64(&_priv_files + w * 8) | (1 << b));
@@ -45,7 +50,10 @@ fn _PRIV_MARK(fid): i64 {
 
 fn _PRIV_FILE(fid): i64 {
     if (fid <= 0) { return 0; }
-    if (fid >= 32768) { return 0; }
+    if (fid >= 32768) {
+        if (_priv_more == 0) { return 0; }
+        return (load8(_priv_more + fid / 8) >> (fid % 8)) & 1;
+    }
     var w = fid / 64;
     var b = fid % 64;
     if ((load64(&_priv_files + w * 8) & (1 << b)) != 0) { return 1; }

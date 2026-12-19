@@ -155,7 +155,16 @@ fn LEXKW_EXT(kw, klen, S, ws): i64 {
     # call stack (vs the default of hoisting all `var x[N]` to .bss).
     # Triggers __chkstk on Win64 when fn frame ≥ 4 KB.
     if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6B63617473) { return 111; } }
+    # 6.7.22 — the integer vectors' bitwise ops, shifts and byte lookup: iv_and / iv_or / iv_xor (dst, a, b, n, w),
+    # iv_shr / iv_shl (dst, a, k, n, w), iv_tbl8 (dst, table, idx, n). Tokens 175-180, consecutive, so the parser
+    # derives the op from the token as it does for iv_add .. iv_mul (143-145). CHANGELOG [6.7.22]
+    if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x726F5F7669) { return 176; } }   # iv_or
+    if (klen == 7) { if (kw & 0xFFFFFFFFFFFFFF == 0x386C62745F7669) { return 180; } }   # iv_tbl8
     if (klen == 6) {
+        if (kw & 0xFFFFFFFFFFFF == 0x646E615F7669) { return 175; }   # iv_and
+        if (kw & 0xFFFFFFFFFFFF == 0x726F785F7669) { return 177; }   # iv_xor
+        if (kw & 0xFFFFFFFFFFFF == 0x7268735F7669) { return 178; }   # iv_shr
+        if (kw & 0xFFFFFFFFFFFF == 0x6C68735F7669) { return 179; }   # iv_shl
         if (kw & 0xFFFFFFFFFFFF == 0x746567746962) { return 102; }
         if (kw & 0xFFFFFFFFFFFF == 0x746573746962) { return 103; }
         if (kw & 0xFFFFFFFFFFFF == 0x726C63746962) { return 104; }

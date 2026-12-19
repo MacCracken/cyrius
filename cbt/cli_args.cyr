@@ -516,8 +516,10 @@ fn _cli_parse(verb, start): i64 {
         while (nlen < tl && load8(t + nlen) != 61) { nlen = nlen + 1; }
         if (nlen < tl) { val = t + nlen + 1; }
         var k = _cli_kind(verb, t, nlen);
-        if (k < 0 && val == 0 && tl > 2 && load8(t + 1) != 45) {
-            # "-DNAME" — accept only when "-D" is declared as value-taking.
+        if (k < 0 && tl > 2 && load8(t + 1) != 45) {
+            # "-DNAME" — accept only when "-D" is declared as value-taking. The value is the whole
+            # rest, its own '=' included: the split above cut `-DNAME=3` at the '=', so it was an
+            # unknown option while `-D NAME=3` was taken. CHANGELOG [6.7.22]
             if (_cli_kind(verb, t, 2) == 1) {
                 nlen = 2;
                 val = t + 2;
@@ -927,7 +929,9 @@ fn _cli_apply_target(verb): i64 {
         else { return _cli_fail(verb, "unknown --target", tgt); }
     }
     if (_cli_targets_exclusive() != 0) { return 1; }
+    # THE check of every -D value, for every verb: the later reads (cbt/manifest.cyr) take the same list
     var defs = _cli_values("-D");
+    if (_cfg_defines_ok(defs, "-D") != 0) { return 1; }
     if (vec_len(defs) > 0) { _defines = defs; }
     return 0;
 }

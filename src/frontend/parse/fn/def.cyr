@@ -488,16 +488,13 @@ fn _mod_name_intern(S, mmod, noff): i64 {
 # makes `_findfn_scoped` pick per caller-file).
 #
 # ⚠ An entry with raw fid 0 is one a CALL SITE registered — it has no owner, so it is
-# adopted, never split. An unattributable definition (vis_fid < 0, past the 1024-file map
-# cap) is adopted too: splitting on an unknown owner creates a symbol `_findfn_scoped` can
-# never select, which turns a working call into a silent rebind. Same carve-outs the
-# v6.5.38 pass-2 split had; they are now in one place instead of inline in PARSE_FN_DEF.
+# adopted, never split. The carve-out the v6.5.38 pass-2 split had, in one place instead of
+# inline in PARSE_FN_DEF (its other one, a file past the map's cap, went with the cap: 6.7.22).
 fn _fn_def_slot(S, noff, vis_fid, this_priv): i64 {
     var fi = FINDFN(S, noff);
     if (fi < 0) { return REGFN(S, noff); }
     var raw = GFFI(S, fi);
     if (raw == 0) { return fi; }              # registered by a call site: adopt
-    if (vis_fid < 0) { return fi; }           # unattributable: adopt (see above)
     var prev_priv = 0;
     if ((GFLG(S, fi) & 64) != 0) { prev_priv = 1; }
     if (this_priv == 0) { if (prev_priv == 0) { return fi; } }   # public over public
@@ -833,6 +830,7 @@ fn _tl_pass1(S, objok): i64 {
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
     _cst_prepass(S);  # 6.7.2 (B1): every top-level const, wherever it sits (a size-0 pending slot)
     STI(S, 0);
+    _mod_reset();   # 6.7.22: no file has a `mod` yet
     var go = 1;
     while (go == 1) { go = _tl_scan1(S, objok); }
     _tl_stmt1 = GTI(S);   # 6.7.14: the first top-level statement (`_decl_late` names its line)
@@ -1359,8 +1357,8 @@ fn _dl_incl(S, l1, f0, n0, rep): i64 {
     var cnt = load64(S + 0x71A000);
     var i = 0;
     while (i < cnt) {
-        if (load64(S + 0x71A040 + i * 24) > l1) {
-            if (load64(S + 0x71A040 + i * 24 + 16) == f0) { return _dl_incl_at(S, l1, i, f0, n0, rep); }
+        if (load64(_fm_tab + i * 24) > l1) {
+            if (load64(_fm_tab + i * 24 + 16) == f0) { return _dl_incl_at(S, l1, i, f0, n0, rep); }
         }
         i = i + 1;
     }
@@ -1372,7 +1370,7 @@ fn _dl_incl_at(S, l1, e, f0, n0, rep): i64 {
             PRSTR("error:");
             PRSTR(S + 0x721000 + f0);
             PRSTR(":");
-            PRNUM((load64(S + 0x71A040 + e * 24 + 8) >> 32) - 1);
+            PRNUM((load64(_fm_tab + e * 24 + 8) >> 32) - 1);
             PRSTR(":1: an include of a file that declares ");
             _dl_art_kw(S, ti);
             PRSTR(" (");
@@ -1382,7 +1380,7 @@ fn _dl_incl_at(S, l1, e, f0, n0, rep): i64 {
             PRSTR(")\n");
             _had_error = 1;
         } }
-    var st = load64(S + 0x71A040 + e * 24);
+    var st = load64(_fm_tab + e * 24);
     while (PEEKT(S) != 12) {
         if (GTLINE(S, GTI(S)) >= st) { break; }
         STI(S, GTI(S) + 1);
@@ -2034,6 +2032,7 @@ fn _dl_skip_mod(S): i64 {
 # One pass-1 step: consume one top-level declaration and return 1, or return 0 at the first
 # token that is not one (the first statement). The arms only peek until they match.
 fn _tl_scan1(S, objok): i64 {
+    _mod_sync(S);
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2127,16 +2126,33 @@ fn _tl_decl_synced(S, ti): i64 {
 fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
-    if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
+    if (t == 79) { if (_tl_objk(S, objok) == 1) { _tl_kmode(S, 3); return 1; } }
     if (t == 77) { _pre_attr_drop(); _prescan_impl(S); return 1; }   # 6.7.20 (D11): not its first method's
     if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
 
 # `kernel;` / `shared;` / `object;` — set kernel_mode (pass 1). Pass 2 only skips them.
+# ⛔ 6.7.22 — THE ENTRY FILE'S ALONE (agent default a11; the rule `#bounds` has, and its words). The mode was taken from
+# whichever file said it, so a dependency's `shared;` turned the program that included it into a shared object, and the
+# build said OK. A line in an included file or a `[build]` module is one error there, and sets nothing. CHANGELOG [6.7.22]
 fn _tl_kmode(S, m): i64 {
-    S64(S + 0x18FCA0, m);
+    if (_fm_file(S, GTLINE(S, GTI(S))) != 0) {
+        var p0 = _panic;
+        if (m == 1) { ERR_MSG(S, "`kernel;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (m == 2) { ERR_MSG(S, "`shared;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (m == 3) { ERR_MSG(S, "`object;` must sit in the build's entry file - it switches the whole program's output", 85); }
+        if (p0 == 0) { _panic = 0; }   # stepped in sync: the next declaration reports its own
+    }
+    else { S64(S + 0x18FCA0, m); }
     _tl_skip_mode(S);
+    return 0;
+}
+# 1 = the `object;` at the cursor is a mode line: on a fork with an object writer (`objok`), and on every fork in an
+# included file, where it is refused whatever the target. The entry's own is "unexpected object" elsewhere.
+fn _tl_objk(S, objok): i64 {
+    if (objok == 1) { return 1; }
+    if (_fm_file(S, GTLINE(S, GTI(S))) != 0) { return 1; }
     return 0;
 }
 
@@ -2146,10 +2162,48 @@ fn _tl_skip_mode(S): i64 {
     return 0;
 }
 
-# `mod name;` — set the module prefix (both passes).
+# ⛔ 6.7.22 — `mod NAME;` PREFIXES THE FNS OF THE FILE THAT SAYS IT AND NO OTHER (the user's D3, 2026-12-18; the rule
+# `private` follows). The prefix was one cell both scans set and nothing put back, so an included file's `mod us;` ran on
+# to the end of the program: the includer's own `fn main` was `us_main` and the build "undefined function 'main'", and a
+# second file with no `mod` was prefixed too. Each file's last `mod` is kept (`_mod_tab`: the file, `_fm_file`'s answer,
+# and the name's pool offset), and the cell is set from the file of each declaration as a scan reaches it. A program
+# with no `mod` holds no table and pays one test per declaration. CHANGELOG [6.7.22]
+var _mod_tab = 0;   # a vec of (file, name) pairs, made at the first `mod`
+fn _mod_reset(): i64 {
+    _mod_tab = 0;
+    return 0;
+}
+# The prefix of the file that holds the declaration at the cursor: its last `mod` above it, or none.
+fn _mod_sync(S): i64 {
+    if (_mod_tab == 0) { return 0; }
+    var i = _mod_find(_fm_file(S, GTLINE(S, GTI(S))));
+    if (i < 0) { SMOD(S, 0); } else { SMOD(S, vec_get(_mod_tab, i + 1)); }
+    return 0;
+}
+# Where file `f`'s pair stands, or -1.
+fn _mod_find(f): i64 {
+    var n = vec_len(_mod_tab);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_mod_tab, i) == f) { return i; }
+        i = i + 2;
+    }
+    return 0 - 1;
+}
+# The file of token `ti` (the `mod` itself) has the prefix `noff` from here.
+fn _mod_set(S, ti, noff): i64 {
+    var f = _fm_file(S, GTLINE(S, ti));
+    if (_mod_tab == 0) { _mod_tab = vec_new(); }
+    var i = _mod_find(f);
+    if (i >= 0) { vec_set(_mod_tab, i + 1, noff); return 0; }
+    vec_push(_mod_tab, f);
+    vec_push(_mod_tab, noff);
+    return 0;
+}
+# `mod name;` — the module prefix of its file from here (both passes).
 fn _tl_mod(S): i64 {
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) == 2) { SMOD(S, PEEKV(S)); STI(S, GTI(S) + 1); }
+    if (PEEKT(S) == 2) { _mod_set(S, GTI(S) - 1, PEEKV(S)); STI(S, GTI(S) + 1); }
     if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
     return 0;
 }
@@ -2255,6 +2309,7 @@ fn _tl_use_alias(S, umod, ufn): i64 {
 # Pass 2: define fns, impls and enum constructors; skip what pass 1 already registered.
 fn _tl_pass2(S, objok): i64 {
     STI(S, 0);
+    _mod_reset();
     var go = 1;
     while (go == 1) { go = _tl_scan2(S, objok); }
     SMOD(S, 0);
@@ -2262,6 +2317,7 @@ fn _tl_pass2(S, objok): i64 {
 }
 
 fn _tl_scan2(S, objok): i64 {
+    _mod_sync(S);
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2308,7 +2364,7 @@ fn _tl_scan2_def(S, t, objok): i64 {
     if (t == 77) { _attr_decl2(S, 1); return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
-    if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }
+    if (t == 79) { if (_tl_objk(S, objok) == 1) { _tl_skip_mode(S); return 1; } }
     return 0;
 }
 
@@ -2622,7 +2678,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
 # table ends up in that state, so Phase 1 ships its own reader and its own gate rather
 # than waiting for Phase 2 to justify it retroactively.
 #
-# `-1` prints for an unrecorded/overflowed fn; see FM_FILEID's fail-closed note.
+# Never negative: a definition is stamped (SFFI) before it prints, and FM_FILEID has a file for every line.
 # Split into its own fn (not inlined at the record site): PARSE_FN_DEF is already large.
 var _fileid_dump = 0;
 var _fileid_dump_init = 0;
@@ -3984,13 +4040,12 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
     _ew(")\n", 2);
     return 0;
 }
-# 1 when a redefinition's two definitions are in two files: both attributed (`prev` > 0 in GFFI form
-# — 0 is a definition no file was recorded for; `cur` >= 0 — -1 is a line past an overflowed file
-# map) and not one file (`_fm_same_fid`: the path each spelling opens, `./`, doubled `/` and `dir/..`
-# folded). An unattributable pair keeps its warning: the error must name both files. CHANGELOG [6.7.19]
+# 1 when a redefinition's two definitions are in two files: the earlier one attributed (`prev` > 0 in
+# GFFI form — 0 is a definition no file was recorded for; `cur` always names one) and the two not one
+# file (`_fm_same_fid`: the path each spelling opens, `./`, doubled `/` and `dir/..` folded). An
+# unattributed one keeps its warning: the error must name both files. CHANGELOG [6.7.19]
 fn _fn_dup_xfile(S, prev, cur): i64 {
     if (prev <= 0) { return 0; }
-    if (cur < 0) { return 0; }
     if (_fm_same_fid(S, prev, cur + 1) == 1) { return 0; }
     return 1;
 }
@@ -4417,9 +4472,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (_gtp != 0) { if (_inst_name == 0) { _bnd_fn_record(S, fi, _gtp, _gen_def_open(S, fi)); } }   # 6.7.1 (C3): once (pass 1 did)
     # v6.5.0 Phase 1 (public/private): stamp this fn's ORIGIN FILE, derived from the
     # line of its `fn` keyword via the file map the preprocessor already builds for
-    # diagnostics (`#@file` markers -> FM_BUILD -> FM_FILEID). RECORDED ONLY — nothing
-    # reads this for a decision yet, so program codegen is unchanged; Phase 2 is what
-    # turns it into a visibility boundary.
+    # diagnostics (`#@file` markers -> FM_BUILD -> FM_FILEID). `private` (`_vis_check`,
+    # `_findfn_scoped`) and the duplicate-fn reports read it.
     #
     # `_defstart_ti` is the `fn`-keyword token and is set unconditionally at the top of
     # PARSE_FN_DEF, so this is exact for every definition rather than approximated from
@@ -4452,9 +4506,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # include order, and the "omitted from the exported symbol table" promise applied to
     # the wrong fn. CHANGELOG [6.6.5]
     else { SFLG(S, fi, GFLG(S, fi) & (0 - 65)); }
-    # An unattributable fn (FM_FILEID -1) can never be marked private, so enforcement
-    # would quietly stop applying. Say so once rather than degrade in silence.
-    if (_vis_fid < 0) { _vis_degraded_note(); }
     _pub_pending = 0;
     if (_fileid_dump_arm() != 0) { _fileid_dump_note(S, fi, noff); }
     # v5.11.62: track the current fn for per-fn array-byte attribution.

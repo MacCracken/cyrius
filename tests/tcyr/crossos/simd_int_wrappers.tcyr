@@ -1,0 +1,347 @@
+# simd_int_wrappers.tcyr — lib/simd.cyr's bitwise, shift and byte-lookup wrappers: the value form and the
+# pointer form of each, on all eight 128-bit integer types, against a scalar reference (6.7.22;
+# proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md).
+#
+# A wrapper's count is a parameter, so it is a computed count: it wraps at the lane width, and the rows
+# pass one in range and one past the lane. `_shr` is logical on the signed types too. The last rows are
+# the proposal's own use, 64 two-bit weights unpacked from one 16-byte vector. CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+var A[2];                        # the two sources and the reference, 16 bytes each
+var B[2];
+var R[2];
+
+fn ld(p, i, w): i64 {
+    if (w == 1) { return load8(p + i); }
+    if (w == 2) { return load16(p + i * 2); }
+    if (w == 4) { return load32(p + i * 4); }
+    return load64(p + i * 8);
+}
+fn st(p, i, w, v): i64 {
+    if (w == 1) { store8(p + i, v); }
+    if (w == 2) { store16(p + i * 2, v); }
+    if (w == 4) { store32(p + i * 4, v); }
+    if (w == 8) { store64(p + i * 8, v); }
+    return 0;
+}
+fn fill(): i64 {                 # every byte's top bit set in A, so a signed or a byte-crossing shift shows
+    var i = 0;
+    while (i < 16) { store8(&A + i, 0x80 | (i * 29 + 5)); store8(&B + i, (i * 73 + 60) & 0xFF); i = i + 1; }
+    return 0;
+}
+# op: 0 and, 1 or, 2 xor, 3 shr, 4 shl, 5 tbl (table A, indices B) into R, then R against the 16 bytes at p
+fn same(p, op, k, w): i64 {
+    var i = 0;
+    var c = k & (8 * w - 1);
+    while (i < 16 / w) {
+        var x = ld(&A, i, w);
+        var y = ld(&B, i, w);
+        if (op == 0) { st(&R, i, w, x & y); }
+        if (op == 1) { st(&R, i, w, x | y); }
+        if (op == 2) { st(&R, i, w, x ^ y); }
+        if (op == 3) { st(&R, i, w, x >> c); }
+        if (op == 4) { st(&R, i, w, x << c); }
+        if (op == 5) { st(&R, i, w, load8(&A + (y & 15))); }
+        i = i + 1;
+    }
+    if (load64(p) != load64(&R)) { return 0; }
+    if (load64(p + 8) != load64(&R + 8)) { return 0; }
+    return 1;
+}
+
+# i8v16: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_i8v16(k): i64 {
+    fill();
+    var a: i8v16;
+    var b: i8v16;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: i8v16 = i8v16_and(a, b); if (same(&v0, 0, 0, 1) == 0) { return 1; }
+    var p0: i8v16 = i8v16_and(&a, &b); if (same(&p0, 0, 0, 1) == 0) { return 11; }
+    var v1: i8v16 = i8v16_or(a, b); if (same(&v1, 1, 0, 1) == 0) { return 2; }
+    var p1: i8v16 = i8v16_or(&a, &b); if (same(&p1, 1, 0, 1) == 0) { return 12; }
+    var v2: i8v16 = i8v16_xor(a, b); if (same(&v2, 2, 0, 1) == 0) { return 3; }
+    var p2: i8v16 = i8v16_xor(&a, &b); if (same(&p2, 2, 0, 1) == 0) { return 13; }
+    var v3: i8v16 = i8v16_shr(a, k); if (same(&v3, 3, k, 1) == 0) { return 4; }
+    var p3: i8v16 = i8v16_shr(&a, k); if (same(&p3, 3, k, 1) == 0) { return 14; }
+    var q3: i8v16 = i8v16_shr_ptr(&A, k); if (same(&q3, 3, k, 1) == 0) { return 24; }
+    var v4: i8v16 = i8v16_shl(a, k); if (same(&v4, 4, k, 1) == 0) { return 5; }
+    var p4: i8v16 = i8v16_shl(&a, k); if (same(&p4, 4, k, 1) == 0) { return 15; }
+    var q4: i8v16 = i8v16_shl_ptr(&A, k); if (same(&q4, 4, k, 1) == 0) { return 25; }
+    var v5: i8v16 = i8v16_tbl(a, b); if (same(&v5, 5, 0, 1) == 0) { return 6; }
+    var p5: i8v16 = i8v16_tbl(&a, &b); if (same(&p5, 5, 0, 1) == 0) { return 16; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_i8v16(3), 0, "i8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 3");
+assert_eq(t_i8v16(0), 0, "i8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 0");
+assert_eq(t_i8v16(9), 0, "i8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 9 wraps to 1");
+
+# i16v8: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_i16v8(k): i64 {
+    fill();
+    var a: i16v8;
+    var b: i16v8;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: i16v8 = i16v8_and(a, b); if (same(&v0, 0, 0, 2) == 0) { return 1; }
+    var p0: i16v8 = i16v8_and(&a, &b); if (same(&p0, 0, 0, 2) == 0) { return 11; }
+    var v1: i16v8 = i16v8_or(a, b); if (same(&v1, 1, 0, 2) == 0) { return 2; }
+    var p1: i16v8 = i16v8_or(&a, &b); if (same(&p1, 1, 0, 2) == 0) { return 12; }
+    var v2: i16v8 = i16v8_xor(a, b); if (same(&v2, 2, 0, 2) == 0) { return 3; }
+    var p2: i16v8 = i16v8_xor(&a, &b); if (same(&p2, 2, 0, 2) == 0) { return 13; }
+    var v3: i16v8 = i16v8_shr(a, k); if (same(&v3, 3, k, 2) == 0) { return 4; }
+    var p3: i16v8 = i16v8_shr(&a, k); if (same(&p3, 3, k, 2) == 0) { return 14; }
+    var q3: i16v8 = i16v8_shr_ptr(&A, k); if (same(&q3, 3, k, 2) == 0) { return 24; }
+    var v4: i16v8 = i16v8_shl(a, k); if (same(&v4, 4, k, 2) == 0) { return 5; }
+    var p4: i16v8 = i16v8_shl(&a, k); if (same(&p4, 4, k, 2) == 0) { return 15; }
+    var q4: i16v8 = i16v8_shl_ptr(&A, k); if (same(&q4, 4, k, 2) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_i16v8(3), 0, "i16v8: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_i16v8(0), 0, "i16v8: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_i16v8(17), 0, "i16v8: and / or / xor / shr / shl, value and pointer forms, a count of 17 wraps to 1");
+
+# i32v4: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_i32v4(k): i64 {
+    fill();
+    var a: i32v4;
+    var b: i32v4;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: i32v4 = i32v4_and(a, b); if (same(&v0, 0, 0, 4) == 0) { return 1; }
+    var p0: i32v4 = i32v4_and(&a, &b); if (same(&p0, 0, 0, 4) == 0) { return 11; }
+    var v1: i32v4 = i32v4_or(a, b); if (same(&v1, 1, 0, 4) == 0) { return 2; }
+    var p1: i32v4 = i32v4_or(&a, &b); if (same(&p1, 1, 0, 4) == 0) { return 12; }
+    var v2: i32v4 = i32v4_xor(a, b); if (same(&v2, 2, 0, 4) == 0) { return 3; }
+    var p2: i32v4 = i32v4_xor(&a, &b); if (same(&p2, 2, 0, 4) == 0) { return 13; }
+    var v3: i32v4 = i32v4_shr(a, k); if (same(&v3, 3, k, 4) == 0) { return 4; }
+    var p3: i32v4 = i32v4_shr(&a, k); if (same(&p3, 3, k, 4) == 0) { return 14; }
+    var q3: i32v4 = i32v4_shr_ptr(&A, k); if (same(&q3, 3, k, 4) == 0) { return 24; }
+    var v4: i32v4 = i32v4_shl(a, k); if (same(&v4, 4, k, 4) == 0) { return 5; }
+    var p4: i32v4 = i32v4_shl(&a, k); if (same(&p4, 4, k, 4) == 0) { return 15; }
+    var q4: i32v4 = i32v4_shl_ptr(&A, k); if (same(&q4, 4, k, 4) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_i32v4(3), 0, "i32v4: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_i32v4(0), 0, "i32v4: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_i32v4(33), 0, "i32v4: and / or / xor / shr / shl, value and pointer forms, a count of 33 wraps to 1");
+
+# i64v2: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_i64v2(k): i64 {
+    fill();
+    var a: i64v2;
+    var b: i64v2;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: i64v2 = i64v2_and(a, b); if (same(&v0, 0, 0, 8) == 0) { return 1; }
+    var p0: i64v2 = i64v2_and(&a, &b); if (same(&p0, 0, 0, 8) == 0) { return 11; }
+    var v1: i64v2 = i64v2_or(a, b); if (same(&v1, 1, 0, 8) == 0) { return 2; }
+    var p1: i64v2 = i64v2_or(&a, &b); if (same(&p1, 1, 0, 8) == 0) { return 12; }
+    var v2: i64v2 = i64v2_xor(a, b); if (same(&v2, 2, 0, 8) == 0) { return 3; }
+    var p2: i64v2 = i64v2_xor(&a, &b); if (same(&p2, 2, 0, 8) == 0) { return 13; }
+    var v3: i64v2 = i64v2_shr(a, k); if (same(&v3, 3, k, 8) == 0) { return 4; }
+    var p3: i64v2 = i64v2_shr(&a, k); if (same(&p3, 3, k, 8) == 0) { return 14; }
+    var q3: i64v2 = i64v2_shr_ptr(&A, k); if (same(&q3, 3, k, 8) == 0) { return 24; }
+    var v4: i64v2 = i64v2_shl(a, k); if (same(&v4, 4, k, 8) == 0) { return 5; }
+    var p4: i64v2 = i64v2_shl(&a, k); if (same(&p4, 4, k, 8) == 0) { return 15; }
+    var q4: i64v2 = i64v2_shl_ptr(&A, k); if (same(&q4, 4, k, 8) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_i64v2(3), 0, "i64v2: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_i64v2(0), 0, "i64v2: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_i64v2(65), 0, "i64v2: and / or / xor / shr / shl, value and pointer forms, a count of 65 wraps to 1");
+
+# u8v16: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_u8v16(k): i64 {
+    fill();
+    var a: u8v16;
+    var b: u8v16;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: u8v16 = u8v16_and(a, b); if (same(&v0, 0, 0, 1) == 0) { return 1; }
+    var p0: u8v16 = u8v16_and(&a, &b); if (same(&p0, 0, 0, 1) == 0) { return 11; }
+    var v1: u8v16 = u8v16_or(a, b); if (same(&v1, 1, 0, 1) == 0) { return 2; }
+    var p1: u8v16 = u8v16_or(&a, &b); if (same(&p1, 1, 0, 1) == 0) { return 12; }
+    var v2: u8v16 = u8v16_xor(a, b); if (same(&v2, 2, 0, 1) == 0) { return 3; }
+    var p2: u8v16 = u8v16_xor(&a, &b); if (same(&p2, 2, 0, 1) == 0) { return 13; }
+    var v3: u8v16 = u8v16_shr(a, k); if (same(&v3, 3, k, 1) == 0) { return 4; }
+    var p3: u8v16 = u8v16_shr(&a, k); if (same(&p3, 3, k, 1) == 0) { return 14; }
+    var q3: u8v16 = u8v16_shr_ptr(&A, k); if (same(&q3, 3, k, 1) == 0) { return 24; }
+    var v4: u8v16 = u8v16_shl(a, k); if (same(&v4, 4, k, 1) == 0) { return 5; }
+    var p4: u8v16 = u8v16_shl(&a, k); if (same(&p4, 4, k, 1) == 0) { return 15; }
+    var q4: u8v16 = u8v16_shl_ptr(&A, k); if (same(&q4, 4, k, 1) == 0) { return 25; }
+    var v5: u8v16 = u8v16_tbl(a, b); if (same(&v5, 5, 0, 1) == 0) { return 6; }
+    var p5: u8v16 = u8v16_tbl(&a, &b); if (same(&p5, 5, 0, 1) == 0) { return 16; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_u8v16(3), 0, "u8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 3");
+assert_eq(t_u8v16(0), 0, "u8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 0");
+assert_eq(t_u8v16(9), 0, "u8v16: and / or / xor / shr / shl / tbl, value and pointer forms, a count of 9 wraps to 1");
+
+# u16v8: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_u16v8(k): i64 {
+    fill();
+    var a: u16v8;
+    var b: u16v8;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: u16v8 = u16v8_and(a, b); if (same(&v0, 0, 0, 2) == 0) { return 1; }
+    var p0: u16v8 = u16v8_and(&a, &b); if (same(&p0, 0, 0, 2) == 0) { return 11; }
+    var v1: u16v8 = u16v8_or(a, b); if (same(&v1, 1, 0, 2) == 0) { return 2; }
+    var p1: u16v8 = u16v8_or(&a, &b); if (same(&p1, 1, 0, 2) == 0) { return 12; }
+    var v2: u16v8 = u16v8_xor(a, b); if (same(&v2, 2, 0, 2) == 0) { return 3; }
+    var p2: u16v8 = u16v8_xor(&a, &b); if (same(&p2, 2, 0, 2) == 0) { return 13; }
+    var v3: u16v8 = u16v8_shr(a, k); if (same(&v3, 3, k, 2) == 0) { return 4; }
+    var p3: u16v8 = u16v8_shr(&a, k); if (same(&p3, 3, k, 2) == 0) { return 14; }
+    var q3: u16v8 = u16v8_shr_ptr(&A, k); if (same(&q3, 3, k, 2) == 0) { return 24; }
+    var v4: u16v8 = u16v8_shl(a, k); if (same(&v4, 4, k, 2) == 0) { return 5; }
+    var p4: u16v8 = u16v8_shl(&a, k); if (same(&p4, 4, k, 2) == 0) { return 15; }
+    var q4: u16v8 = u16v8_shl_ptr(&A, k); if (same(&q4, 4, k, 2) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_u16v8(3), 0, "u16v8: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_u16v8(0), 0, "u16v8: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_u16v8(17), 0, "u16v8: and / or / xor / shr / shl, value and pointer forms, a count of 17 wraps to 1");
+
+# u32v4: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_u32v4(k): i64 {
+    fill();
+    var a: u32v4;
+    var b: u32v4;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: u32v4 = u32v4_and(a, b); if (same(&v0, 0, 0, 4) == 0) { return 1; }
+    var p0: u32v4 = u32v4_and(&a, &b); if (same(&p0, 0, 0, 4) == 0) { return 11; }
+    var v1: u32v4 = u32v4_or(a, b); if (same(&v1, 1, 0, 4) == 0) { return 2; }
+    var p1: u32v4 = u32v4_or(&a, &b); if (same(&p1, 1, 0, 4) == 0) { return 12; }
+    var v2: u32v4 = u32v4_xor(a, b); if (same(&v2, 2, 0, 4) == 0) { return 3; }
+    var p2: u32v4 = u32v4_xor(&a, &b); if (same(&p2, 2, 0, 4) == 0) { return 13; }
+    var v3: u32v4 = u32v4_shr(a, k); if (same(&v3, 3, k, 4) == 0) { return 4; }
+    var p3: u32v4 = u32v4_shr(&a, k); if (same(&p3, 3, k, 4) == 0) { return 14; }
+    var q3: u32v4 = u32v4_shr_ptr(&A, k); if (same(&q3, 3, k, 4) == 0) { return 24; }
+    var v4: u32v4 = u32v4_shl(a, k); if (same(&v4, 4, k, 4) == 0) { return 5; }
+    var p4: u32v4 = u32v4_shl(&a, k); if (same(&p4, 4, k, 4) == 0) { return 15; }
+    var q4: u32v4 = u32v4_shl_ptr(&A, k); if (same(&q4, 4, k, 4) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_u32v4(3), 0, "u32v4: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_u32v4(0), 0, "u32v4: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_u32v4(33), 0, "u32v4: and / or / xor / shr / shl, value and pointer forms, a count of 33 wraps to 1");
+
+# u64v2: the failing op as 1 + op (value form) or 11 + op (pointer form), 0 = all right
+fn t_u64v2(k): i64 {
+    fill();
+    var a: u64v2;
+    var b: u64v2;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    store64(&b, load64(&B)); store64(&b + 8, load64(&B + 8));
+    var v0: u64v2 = u64v2_and(a, b); if (same(&v0, 0, 0, 8) == 0) { return 1; }
+    var p0: u64v2 = u64v2_and(&a, &b); if (same(&p0, 0, 0, 8) == 0) { return 11; }
+    var v1: u64v2 = u64v2_or(a, b); if (same(&v1, 1, 0, 8) == 0) { return 2; }
+    var p1: u64v2 = u64v2_or(&a, &b); if (same(&p1, 1, 0, 8) == 0) { return 12; }
+    var v2: u64v2 = u64v2_xor(a, b); if (same(&v2, 2, 0, 8) == 0) { return 3; }
+    var p2: u64v2 = u64v2_xor(&a, &b); if (same(&p2, 2, 0, 8) == 0) { return 13; }
+    var v3: u64v2 = u64v2_shr(a, k); if (same(&v3, 3, k, 8) == 0) { return 4; }
+    var p3: u64v2 = u64v2_shr(&a, k); if (same(&p3, 3, k, 8) == 0) { return 14; }
+    var q3: u64v2 = u64v2_shr_ptr(&A, k); if (same(&q3, 3, k, 8) == 0) { return 24; }
+    var v4: u64v2 = u64v2_shl(a, k); if (same(&v4, 4, k, 8) == 0) { return 5; }
+    var p4: u64v2 = u64v2_shl(&a, k); if (same(&p4, 4, k, 8) == 0) { return 15; }
+    var q4: u64v2 = u64v2_shl_ptr(&A, k); if (same(&q4, 4, k, 8) == 0) { return 25; }
+    if (load64(&a) != load64(&A) || load64(&b + 8) != load64(&B + 8)) { return 99; }
+    return 0;
+}
+assert_eq(t_u64v2(3), 0, "u64v2: and / or / xor / shr / shl, value and pointer forms, a count of 3");
+assert_eq(t_u64v2(0), 0, "u64v2: and / or / xor / shr / shl, value and pointer forms, a count of 0");
+assert_eq(t_u64v2(65), 0, "u64v2: and / or / xor / shr / shl, value and pointer forms, a count of 65 wraps to 1");
+
+# A chain of value forms: each result is the next call's argument, the count from a variable
+fn chain(): i64 {
+    fill();
+    var a: u16v8;
+    store64(&a, load64(&A)); store64(&a + 8, load64(&A + 8));
+    var k = 5;
+    var hi: u16v8 = u16v8_shr(a, 16 - k);
+    var lo: u16v8 = u16v8_shl(a, k);
+    var rot: u16v8 = u16v8_or(hi, lo);            # every lane rotated left by k
+    var i = 0;
+    while (i < 8) {
+        var x = load16(&A + i * 2);
+        if (load16(&rot + i * 2) != (((x << k) | (x >> (16 - k))) & 0xFFFF)) { return i + 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+assert_eq(chain(), 0, "u16v8 rotate left by 5: shr, shl and or chained by value");
+
+# The proposal's unpack: one 16-byte vector holds 64 two-bit codes (0 = 0, 1 = +1, 2 = -1), byte i the codes of
+# weights i, i + 16, i + 32 and i + 48. Plane j: p = (B >> 2j) & 1, q = (B >> (2j + 1)) & 1, w = p - q.
+var CODES[2];
+var WV[8];                       # 64 i8 weights from the vector ops, and from scalar code
+var WS[8];
+fn weight_codes(): i64 {
+    var i = 0;
+    while (i < 16) {
+        var b = 0;
+        var j = 0;
+        while (j < 4) { b = b | (((i * 7 + j * 5 + (i >> 2)) % 3) << (2 * j)); j = j + 1; }
+        store8(&CODES + i, b);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 64) {
+        var c = (load8(&CODES + (i & 15)) >> (2 * (i >> 4))) & 3;
+        store8(&WS + i, if (c == 2) { 255 } else { c });
+        i = i + 1;
+    }
+    return 0;
+}
+fn diff64(): i64 {
+    var i = 0;
+    while (i < 64) { if (load8(&WV + i) != load8(&WS + i)) { return i + 1; } i = i + 1; }
+    return 0;
+}
+fn unpack_iv(): i64 {            # the flat verbs
+    var one[16];
+    var p[16];
+    var q[16];
+    weight_codes();
+    var i = 0;
+    while (i < 16) { store8(&one + i, 1); i = i + 1; }
+    var j = 0;
+    while (j < 4) {
+        iv_shr(&p, &CODES, 2 * j, 16, 1);
+        iv_and(&p, &p, &one, 16, 1);
+        iv_shr(&q, &CODES, 2 * j + 1, 16, 1);
+        iv_and(&q, &q, &one, 16, 1);
+        iv_sub(&WV + 16 * j, &p, &q, 16, 1);
+        j = j + 1;
+    }
+    return diff64();
+}
+fn unpack_val(): i64 {           # the value-form wrappers
+    weight_codes();
+    var b: i8v16;
+    store64(&b, load64(&CODES)); store64(&b + 8, load64(&CODES + 8));
+    var one: i8v16 = i8v16_splat(1);
+    var j = 0;
+    while (j < 4) {
+        var p: i8v16 = i8v16_and(i8v16_shr(b, 2 * j), one);
+        var q: i8v16 = i8v16_and(i8v16_shr(b, 2 * j + 1), one);
+        var w: i8v16 = i8v16_sub(p, q);
+        store64(&WV + 16 * j, load64(&w)); store64(&WV + 16 * j + 8, load64(&w + 8));
+        j = j + 1;
+    }
+    return diff64();
+}
+assert_eq(unpack_iv(), 0, "64 two-bit weights from one vector, the iv_* verbs, equal to a scalar unpack");
+assert_eq(unpack_val(), 0, "64 two-bit weights from one vector, i8v16_shr / _and / _sub by value");
+
+var r = assert_summary();

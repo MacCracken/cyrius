@@ -1720,6 +1720,19 @@ _chk_gate "$ROOT/tests/gates/diagnostics/diag_line_after_include.sh"
 # optimistically at the top and BLANKED TO SPACES if unused, so the binary of a program that
 # never asked for the feature is unchanged (auto_deps_verb_gate axis 5) and no line moves.
 _chk_gate "$ROOT/tests/gates/frontend/pkgver_visible_in_includes.sh"
+
+# 6.7.22 — `kernel;` / `shared;` / `object;` are the build's entry file's lines: in an included file or a `[build]
+# modules` file each is refused by name on six targets (a dependency's `shared;` silently turned the program that
+# included it into a shared object). 37 rows, 4 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/mode_line_entry_only.sh"
+
+# 6.7.22 (the user's D3) — `mod NAME;` prefixes the functions of the file that says it and no other: an included
+# library's `mod us;` ran on to the end of the program, so the includer's `fn main` was `us_main` and nothing linked.
+# 20 rows, 5 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/mod_scope_is_its_file.sh"
+
+# 6.7.22: a directive's operand that is not what the directive reads (`#ifdef AA;`, `#if L==2`, `== 0x10`, `&& B`) is warned
+_chk_gate "$ROOT/tests/gates/frontend/pp_operand_not_a_name_warns.sh"
 # 6.7.15 — include-once keys on the whole spelling: the table's 128 B entries kept 127 bytes and the lookup
 # compared all of them, so a 128+ character spelling was never "already included" and a second `include` of it
 # ran its top-level statements again (no message, since v4.8.4-alpha2). The table now holds a pointer per
@@ -1857,6 +1870,10 @@ _chk_gate "$ROOT/tests/gates/codegen/aggregate_copy_assign_slots.sh"
 # picker on, and a SILENT write into the argument object with it off.
 # ⚠ The fixpoint and seed-derive are blind — cycc has zero call sites of these intrinsics.
 _chk_gate "$ROOT/tests/gates/codegen/simd_intrinsic_operand_slots.sh"
+# 6.7.22 — iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 and their lib/simd.cyr wrappers: the three crossos
+# files on x86, aarch64 (qemu), cx (cxvm) and PE (wine), the written-count refusals, and the packed instructions
+# themselves on x86 and aarch64 (a per-lane loop would pass every value row). Ten `# mutant:` lines.
+_chk_gate "$ROOT/tests/gates/codegen/simd_iv_ops_every_target.sh"
 
 # ⛔ v6.6.2 — an `object;` build exported libc-reserved names as PREEMPTIBLE globals, so a linked
 # C library's own calls bound to cyrius's implementations. `memchr` returns an OFFSET or -1 where
@@ -3723,6 +3740,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
 # one- and two-file corpora here: its src/main.cyr is $CYCC byte for byte, every listed fn is declared at the
 # line named, a corpus file that does not compile or another compiler is RED, --jobs 2 equals --jobs 1.
 _chk_gate "$ROOT/tests/gates/toolchain/compiler_coverage_helper.sh"
+
+# 6.7.22 (the stdlib pass's P5): this repo's own [deps] stdlib prepend carries no module that no program takes from it
+_chk_gate "$ROOT/tests/gates/toolchain/deps_prepend_weight.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

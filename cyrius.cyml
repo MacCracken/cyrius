@@ -35,14 +35,14 @@ scripts = ["cyrius-repl.sh", "cyrius-watch.sh", "cyrius-prompt-info"]
 #   are deliberately ABSENT — they are opt-in via explicit `include "lib/<name>.cyr"`.
 #   Auto-prepending them would push tens of KLOC into every consumer's preprocess
 #   buffer. See docs/ecosystem.md for what is folded and at which version.
+# unicode/casefold and unicode/normalize (with their tables, over half the prepend's bytes) are absent too: what uses
+# them includes them. tests/gates/toolchain/deps_prepend_weight.sh holds the list to that.
 [deps]
 stdlib = [
     "syscalls", "string", "alloc", "str", "fmt", "vec",
     "hashmap", "io", "fs", "tagged", "process", "fnptr",
     "chrono", "args", "freelist", "assert", "bench",
     "unicode/_decode", "unicode/categories", "unicode/_categories_data",
-    "unicode/casefold", "unicode/_casefold_data",
-    "unicode/normalize", "unicode/_normalize_data",
 ]
 
 # cyrius-lsp never compiles these for diagnostics (docs/guides/editor-integration.md):

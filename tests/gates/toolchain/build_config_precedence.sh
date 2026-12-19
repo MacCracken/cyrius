@@ -29,6 +29,11 @@
 # other verbs that take --bounds — test (a file and a directory), tests, fuzz, run — and
 # `[build] bounds` reaching test / fuzz; `bench --bounds` is an unknown option. Mutation ledger:
 # tests/gates/frontend/bounds_mode_checked.sh (M14, M15, M29).
+#
+# 6.7.22 — a define is checked by one rule whatever gave it (`_cfg_define_ok`): NAME=VALUE warned, a non-name refused.
+# mutant: eq_silent cbt/manifest.cyr _cfg_define_ok "if (c == 61) { return _cfg_define_eq(d, s, e, where); }" => "if (c == 61) { return 0; }" -> "build -D LEVEL=3: 0 warnings"
+# mutant: eq_every_unit cbt/manifest.cyr _cfg_define_eq "vec_push(_cfg_eq_said, d);" => "" -> "CYRIUS_DEFINES=LEVEL=3 test"
+# mutant: name_unchecked cbt/manifest.cyr _cfg_define_ok "return _cfg_define_bad(\"a define is not a name\", d, where);" => "return 0;" -> "CYRIUS_DEFINES=ALPHA,9X"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -139,6 +144,48 @@ fz env CYRIUS_DEFINES=BETA "$W/cyrius" fuzz -D ALPHA
 grep -qE '^  fuzz/f\.fcyr +PASS$' "$W/fz.out" || fail "fuzz: -D ALPHA did not win over CYRIUS_DEFINES: $(grep 'f\.fcyr' "$W/fz.out")"
 rm -rf "$W/p/fuzz"
 [ "$FAIL" = "$x" ] && echo "  ok fuzz: [build] defines reach every harness; CYRIUS_DEFINES replaces them; -D wins"
+
+# ── NAME=VALUE is warned, from every source, on every compiling verb (6.7.22's a10, an agent default) ──
+# issues/2026-12-07-cli-define-name-equals-value-is-silent.md: it defines a name spelled `LEVEL=3`. The build is
+# unchanged (every row keeps the default arm, 5) and the warning says so once, however many units compile.
+x=$FAIL
+cp "$W/p/src/main.cyr" "$W/main.keep"
+mkdir -p "$W/p/fuzz" "$W/p/tests"
+printf '#ifndef LEVEL\n#define LEVEL 5\n#endif\nvar code = 1;\n#if LEVEL == 5\ncode = WANT5;\n#endif\n#if LEVEL == 3\ncode = WANT3;\n#endif\n#if LEVEL == 0\ncode = 8;\n#endif\nsyscall(60, code);\n' > "$W/lv.cyr"
+sed 's/WANT5/5/; s/WANT3/3/' "$W/lv.cyr" > "$W/p/src/main.cyr"
+for f in fuzz/a.fcyr fuzz/b.fcyr tests/a.tcyr tests/b.tcyr; do sed 's/WANT5/0/; s/WANT3/7/' "$W/lv.cyr" > "$W/p/$f"; done
+EQ="'LEVEL=3' defines a name spelled that way, not LEVEL; to give LEVEL a value, write a space for the '=': 'LEVEL 3'"
+eq_says() {   # eq_says <row> <where the warning names>
+    n=$(grep -cF "warn: $2: $EQ" "$W/out" || true)
+    [ "$n" = 1 ] || fail "$1: $n warnings naming $2, want 1: $(grep -m1 'warn' "$W/out")"
+}
+mk ''; bld -- -D LEVEL=3; want "build -D LEVEL=3 keeps the default arm" "$EXIT" 5; eq_says "build -D LEVEL=3" -D
+mk ''; bld -- -DLEVEL=3; want "build -DLEVEL=3 keeps the default arm" "$EXIT" 5; eq_says "build -DLEVEL=3" -D
+mk ''; bld CYRIUS_DEFINES=LEVEL=3 --; want "CYRIUS_DEFINES=LEVEL=3 keeps the default arm" "$EXIT" 5; eq_says "CYRIUS_DEFINES=LEVEL=3" CYRIUS_DEFINES
+mk 'defines = ["LEVEL=3"]\n'; bld --; want "[build] defines LEVEL=3 keeps the default arm" "$EXIT" 5; eq_says "[build] defines" 'cyrius.cyml [build] defines'
+mk ''; bld -- -D 'LEVEL 3'; want "-D 'LEVEL 3' gives the value" "$EXIT" 3
+mk ''; bld -- -D LEVEL; want "a bare -D LEVEL is 0 in #if" "$EXIT" 8
+mk 'defines = ["LEVEL 3"]\n'; bld --; want "defines = [\"LEVEL 3\"] gives the value" "$EXIT" 3
+grep -q 'warn: .*LEVEL' "$W/out" && fail "defines = [\"LEVEL 3\"] was warned: $(grep -m1 'warn: .*LEVEL' "$W/out")"
+eqv() {   # eqv <row> <where> <manifest> <command...>: two units, both the default arm (exit 0), one warning
+    row=$1; wh=$2; printf '[package]\nname = "p"\n%b' "$3" > "$W/p/cyrius.cyml"; shift 3
+    RC=0; ( cd "$W/p" && env -u CYRIUS_DEFINES CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$@" ) > "$W/out" 2>&1 || RC=$?
+    want "$row: both units take the default arm" "$RC" 0
+    eq_says "$row" "$wh"
+}
+for v in test fuzz; do
+    sub=tests; [ "$v" = fuzz ] && sub=fuzz
+    eqv "$v -D LEVEL=3" -D '' "$W/cyrius" "$v" -D LEVEL=3 $sub
+    eqv "$v -DLEVEL=3" -D '' "$W/cyrius" "$v" -DLEVEL=3 $sub
+    eqv "CYRIUS_DEFINES=LEVEL=3 $v" CYRIUS_DEFINES '' env CYRIUS_DEFINES=LEVEL=3 "$W/cyrius" "$v" $sub
+    eqv "[test] defines LEVEL=3 $v" 'cyrius.cyml [test] defines' '\n[test]\ndefines = ["LEVEL=3"]\n' "$W/cyrius" "$v" $sub
+done
+mk 'defines = ["AA;"]\n'; bld --
+[ "$RC/$EXIT" = 1/none ] && grep -qF "error: a define is not a name: cyrius.cyml [build] defines: 'AA;'" "$W/out" || fail "[build] defines = [\"AA;\"] was not refused by name (rc $RC, built: $EXIT)"
+mk ''; bld "CYRIUS_DEFINES=ALPHA,9X" --
+[ "$RC/$EXIT" = 1/none ] && grep -qF "error: a define is not a name: CYRIUS_DEFINES: '9X'" "$W/out" || fail "CYRIUS_DEFINES=ALPHA,9X was not refused by name (rc $RC, built: $EXIT)"
+cp "$W/main.keep" "$W/p/src/main.cyr"; rm -rf "$W/p/fuzz" "$W/p/tests"
+[ "$FAIL" = "$x" ] && echo "  ok NAME=VALUE: warned once by name from -D, -DNAME=, CYRIUS_DEFINES and the manifest on build / test / fuzz, the build unchanged; 'LEVEL 3' sets the value; AA; and 9X refused"
 
 # ── the CLI's own entries beat inherited ones, at any environment size (6.6.20) ──────────
 # compile() APPENDED what it injects after the inherited environment, and cycc takes the FIRST

@@ -387,10 +387,16 @@ fn _pp_write_ident(p): i64 {
     return n;
 }
 
-# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at. 6.7.19: a line of a `[build]` /
-# `[test]` module's text names the module and its own line (`_pp_mod_scan`), as every later diagnostic does.
+# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at.
 fn _pp_err_head(S, base, pos): i64 {
     _ew("error:", 6);
+    _pp_where(S, base, pos);
+    return 0;
+}
+
+# The `<file>:<line>:<col>: ` of a head, error or warning. 6.7.19: a line of a `[build]` / `[test]` module's text
+# names the module and its own line (`_pp_mod_scan`), as every later diagnostic does.
+fn _pp_where(S, base, pos): i64 {
     if (base == 0) { _ew(" ", 1); }
     else {
         var ln = 0;
@@ -426,7 +432,13 @@ fn _pp_err_head(S, base, pos): i64 {
 # Emitted as `#@file "NAME" BASE`. FM_BUILD parses it; FM_LOOKUP adds it instead of
 # assuming 1. Without it the parent's numbering RESTARTS at 1 after every include, so a
 # diagnostic in the main source reported `actual_line - includes_before_it`.
+# ⛔ 6.7.22 — A MARKER OWNS ITS LINE, AND EVERY WRITER OF ONE COMES THROUGH HERE. FM_BUILD reads a marker only at a line
+# start (FM_ATBOL); PP_REANCHOR ended the line above its marker, but an include's ENTER marker was written where the
+# stream stood. Under `cyrius build` of a project with a `version`, the `#@pkgver` declaration ends in no newline
+# (PP_EMIT_PKGVER), so the first `include` below it put its marker mid-line: that file had no span and read as the
+# entry's, its `private` fns callable from the entry and its errors reported as `<source>`. CHANGELOG [6.7.22]
 fn PP_FMARK(S, out, op, name, base): i64 {
+    if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }
     store8(out + op, 35); op = op + 1;    # '#'
     store8(out + op, 64); op = op + 1;    # '@'
     store8(out + op, 102); op = op + 1;   # 'f'
@@ -467,15 +479,12 @@ fn PP_FMARK(S, out, op, name, base): i64 {
 # so `lib/kavach.cyr:11588` named a line 267 past that file's EOF.
 #
 # The `#ifdef` half is fixed by PADDING (one newline per consumed/skipped source line)
-# at the call sites — no marker, no cost against the 1024-entry cap. `#derive` cannot be
-# padded (it ADDS lines), so it re-anchors here. Emitting a marker per `#ifdef` block
-# too would need ~1139 entries on agnosai's build against a 1024 cap, and overflow makes
-# FM_FILEID return -1, which `private` visibility is load-bearing on. CHANGELOG [6.5.19].
+# at the call sites — no marker, so no span in the file map. `#derive` cannot be
+# padded (it ADDS lines), so it re-anchors here; a padded `#ifdef` costs the map no span. CHANGELOG [6.5.19].
 fn PP_REANCHOR(S, out, op, name, srcline): i64 {
-    # A marker must own its line. Derive bodies end in `\n`, but an INCLUDED file that
-    # does not end in a newline would otherwise glue the marker onto its last line of
-    # code — where `#` comments the marker out and the span start lands one line early.
-    if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }
+    # Derive bodies end in `\n`, but an INCLUDED file that does not end in a newline would glue the marker onto its
+    # last line of code — where `#` comments the marker out and the span start lands one line early. PP_FMARK ends
+    # that line first (one rule for every marker, 6.7.22).
     return PP_FMARK(S, out, op, name, srcline);
 }
 
@@ -512,7 +521,9 @@ fn _pp_mod_scan(base, n, pos): i64 {
         if (st == 0) { if (ln > mend) {
                 var q = PP_SKIP_WS(base, p, n);
                 if (ISSRCLINE(base, q, n) == 1) {
-                    if (hit >= 0) { _pms_mod = hit; _pms_l0 = hl0; }
+                    # 6.7.22: `pos` past this line is the entry's own. `hit` still holds the module right above it, so
+                    # the entry's errors named that module, at a line it does not have. CHANGELOG [6.7.22]
+                    if (hit >= 0) { if (pos < p) { _pms_mod = hit; _pms_l0 = hl0; } }
                     return PP_SKIPLINE(base, q, n);
                 }
                 var c = _pp_modmark(base, p, n);

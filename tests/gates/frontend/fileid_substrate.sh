@@ -18,11 +18,15 @@
 # changes; pinning literal ids would make this a brittle test of an implementation
 # detail. What must hold is the PARTITION: same file => same id, different file =>
 # different id. That is the property visibility actually depends on.
+#
+# mutant: map_never_grows src/frontend/lex/filemap.cyr _fm_room "if (_fm_count < _fm_cap) { return 0; }" => "if (_fm_count >= 0) { return 0; }" -> "6c an error past 1024 spans"
+# mutant: names_one_band src/frontend/lex/filemap.cyr _fm_name_room "_fm_str_gap = _fm_str_pos; _fm_str_pos = b2;" => "" -> "6f an error past 32 KB of names"
+# mutant: private_one_band src/frontend/parse/vis.cyr _PRIV_FILE "return (load8(_priv_more + fid / 8) >> (fid % 8)) & 1;" => "return 0;" -> "6d a private fn past 32 KB of names"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC="${CYCC:-${CC:-$ROOT/build/cycc}}"
 
 if [ ! -x "$CC" ]; then
     printf "  SKIP: fileid-substrate — %s not built\n" "$CC"
@@ -95,10 +99,10 @@ fail=0
 # The leak direction: one.cyr's tail must NOT inherit the id of the file it included.
 [ "$B" != "$G" ]  || { echo "  FAIL: fileid-substrate — one.cyr's post-include tail LEAKED two.cyr's id ($B)"; fail=1; }
 
-# 3. Nothing may be unrecorded. -1 is the fail-closed value for an overflowed file map
-#    (see FM_FILEID); a plain definition must never produce it.
+# 3. Nothing may be unrecorded. The dump prints the recorded word less 1, so -1 is a definition nothing
+#    stamped; every line has a file (the map grows: rows 6a - 6g), so no definition may print it.
 for v in "$A" "$B" "$G" "$Z" "$Dl" "$E"; do
-    [ "$v" -ge 0 ] 2>/dev/null || { echo "  FAIL: fileid-substrate — unrecorded/overflowed id '$v' for a plain definition"; fail=1; }
+    [ "$v" -ge 0 ] 2>/dev/null || { echo "  FAIL: fileid-substrate — unrecorded id '$v' for a plain definition"; fail=1; }
 done
 
 # 4. Exactly three distinct files are involved, so exactly three distinct ids.
@@ -155,6 +159,54 @@ site5 5b lib/f37.cyr 'fn fa_37(): i64 { return 37; }\nfn fb_37(): i64 { return u
 site5 5c lib/n41.cyr '\nfn nn_41(): i64 { return undefined_41; }\n' "error:lib/n41.cyr:2:"
 printf 'fn late(): i64 { return undefined_late; }\n' >> "$T/ms/m.cyr"
 site5 5d lib/f0.cyr 'fn fa_0(): i64 { return 0; }\nfn fb_0(): i64 { return 0; }\n' "error:<source>:123:"
+
+# 6. (6.7.22) MORE SPANS AND NAMES THAN THE FIRST TABLES HOLD. 3,000 repeated includes (an include-once skip costs a
+#    span) put everything below them past the map's first 1,024 entries (and past the bytes spare after them), and 200
+#    files under a 203-byte directory put the last names past the first 32 KB, where 1,500 globals fill the table that
+#    follows those (the deferred initializers'). 6g: the cx target's scope check reads every name. Through 6.7.21 the rest of the stream then counted as the last mapped file's
+#    under one warning: 6a / 6d compiled and ran (a `private` fn of another file), 6c / 6f named `<source>` and a wrong
+#    line. Each row: the rc, and the first error line (or the exit status of a program that builds).
+# Its mutants are the header's: no growth, no second band of names, no `private` bit for a file named in it.
+mkdir -p "$T/mm/lib"
+LD=lib/$(printf 'd%.0s' $(seq 1 99))/$(printf 'e%.0s' $(seq 1 99))
+mkdir -p "$T/mm/$LD"
+printf 'fn f0(): i64 { return 0; }\n' > "$T/mm/lib/f0.cyr"
+for d in lib "$LD"; do
+    printf 'private\nfn hid(): i64 { return 9; }\nvar pg = 3;\npub fn seen(): i64 { return hid() + pg; }\n' > "$T/mm/$d/priv.cyr"
+    printf 'fn bad(): i64 {\n    return zzz;\n}\n' > "$T/mm/$d/bad.cyr"
+done
+awk 'BEGIN { for (i = 0; i < 3000; i++) print "include \"lib/f0.cyr\"" }' > "$T/mm/spans"
+: > "$T/mm/names"
+K=0
+while [ $K -lt 200 ]; do
+    printf 'fn n%d(): i64 { return %d; }\n' $K $K > "$T/mm/$LD/n$K.cyr"
+    printf 'include "%s/n%d.cyr"\n' "$LD" $K >> "$T/mm/names"
+    K=$((K + 1))
+done
+NB=$(awk '{ n += length($2) - 1 } END { print n }' "$T/mm/names")
+awk 'BEGIN { for (i = 0; i < 1500; i++) printf "var gg%d = 0;\n", i }' >> "$T/mm/names"
+[ "$NB" -gt 32768 ] || { echo "  FAIL: fileid-substrate — 6: the long names take $NB bytes, want more than 32768"; fail=1; }
+MCC=$CC
+many() {   # many <row> <prelude> <printf-fmt of the rest> <want: an error line's head, or an exit status>
+    { cat "$T/mm/$2"; printf "$3"; } > "$T/mm/m.cyr"
+    rc=0; ( cd "$T/mm" && "$MCC" < m.cyr > m.bin 2> err.txt ) || rc=$?
+    if [ "$rc" = 0 ]; then chmod +x "$T/mm/m.bin"; got=0; "$T/mm/m.bin" || got=$?
+    else got=$(grep -m1 '^error' "$T/mm/err.txt" || true); fi
+    case "$got" in "$4"*) ;; *) echo "  FAIL: fileid-substrate — $1: want '$4', got '$got'"; fail=1 ;; esac
+    if grep -q 'file map full' "$T/mm/err.txt"; then echo "  FAIL: fileid-substrate — $1: the map still reports itself full"; fail=1; fi
+}
+many "6a a private fn past 1024 spans" spans 'include "lib/priv.cyr"\nvar q = 1;\nsyscall(60, hid());\n' "error:<source>:3003:17: 'hid' is private to its file"
+many "6b its public fn past 1024 spans" spans 'include "lib/priv.cyr"\nsyscall(60, seen());\n' 12
+many "6c an error past 1024 spans" spans 'include "lib/bad.cyr"\nsyscall(60, bad());\n' "error:lib/bad.cyr:2:12: undefined variable 'zzz'"
+many "6d a private fn past 32 KB of names" names "include \"$LD/priv.cyr\"\nvar q = 1;\nsyscall(60, hid());\n" "error:<source>:1703:17: 'hid' is private to its file"
+many "6e its public fn past 32 KB of names" names "include \"$LD/priv.cyr\"\nsyscall(60, seen() + n199() - 199);\n" 12
+many "6f an error past 32 KB of names" names "include \"$LD/bad.cyr\"\nsyscall(60, bad());\n" "error:$LD/bad.cyr:2:12: undefined variable 'zzz'"
+mkdir -p "$T/mm/$LD/lib"
+printf 'fn t(): i64 { return 1; }\n' > "$T/mm/$LD/lib/tls.cyr"
+if "$CC" < src/main_cx.cyr > "$T/cycc_cx" 2> "$T/cx.err" && [ -s "$T/cycc_cx" ]; then
+    chmod +x "$T/cycc_cx"; MCC=$T/cycc_cx
+    many "6g the cx scope check past 32 KB of names" names "include \"$LD/lib/tls.cyr\"\nsyscall(60, t());\n" "error: $LD/lib/tls.cyr is outside the cx target's scope"
+else echo "  FAIL: fileid-substrate — 6g: src/main_cx.cyr does not build: $(grep -m1 error "$T/cx.err")"; fail=1; fi
 
 if [ "$fail" = "0" ]; then
     printf "  PASS: fileid-substrate — fns partition by origin file (one.cyr=%s two.cyr=%s main=%s; 60 files + 15 nested: 75 ids, diagnostics at 3 map positions)\n" "$A" "$G" "$Dl"

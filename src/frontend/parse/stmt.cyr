@@ -1151,6 +1151,8 @@ fn _PARSE_STMT_IMPL(S): i64 {
     if (typ == 141) { PCMPE(S); _expect_step(S, 5); return 0; }
     # v6.4.6 (Phase 3a): iv_add/iv_sub/iv_mul as statements (143-145).
     if (typ >= 143) { if (typ <= 145) { PCMPE(S); _expect_step(S, 5); return 0; } }
+    # 6.7.22: iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 as statements (175-180) — each writes `dst`.
+    if (typ >= 175) { if (typ <= 180) { PCMPE(S); _expect_step(S, 5); return 0; } }
     # v6.4.8 (SIMD Phase 4 R1): f32v8_add/sub/mul as statements (147-149).
     if (typ >= 147) { if (typ <= 149) { PCMPE(S); _expect_step(S, 5); return 0; } }
     # v6.4.9 (SIMD Phase 4 R2): f32v8_fma as a statement (150).

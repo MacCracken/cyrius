@@ -652,6 +652,26 @@ var r = add(20, 22);   # r = 42
   report is held until the late declarations are (6.7.16) and dropped for one of them. ⚠ So a zone array
   size naming an enum declared LATER IN THE ZONE (valid, but declared after its use) still says "unknown
   name 'E' in a const context", now after the other pass-1 reports above the first statement.
+- **`mod NAME;` prefixes the functions of its own file** (6.7.22, the user's D3, 2026-12-18). Below the line, `fn f`
+  is `NAME_f`, up to the file's next `mod`. No other file is touched: not the one that includes it, not the ones it
+  includes (the rule `private` follows). So a library can namespace its functions:
+
+  ```
+  # us.cyr
+  mod us;
+  fn helper(): i64 { return 7; }        # us_helper
+
+  # main.cyr
+  include "us.cyr"
+  use us.helper;                        # or call us_helper()
+  fn main(): i64 { return helper(); }   # main, not us_main
+  ```
+
+  Functions only: a global, a `const`, a type or an enum member keeps the name it is written with, and a function
+  calls another of its file by the full name or through a `use`. A function written below the file's first top-level
+  statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
+  modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
+  `include` took it, `main` included.
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
   `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,
@@ -818,7 +838,7 @@ scalar float ops (`f64_add` .. `f64_div`, `f64_from`, `f64_to`, `f64_eq` / `f64_
 `f64_atan`), `f32_from` / `f32_to`, `bitget` / `bitset` / `bitclr` (each RETURNS the changed word; nothing is stored),
 `rethi`, and the dot products `f64v_dot`, `f32v_dot`, `f32v8_dot`, `f64v256_dot`, `iv_dp8` (`IS_VALUE_BUILTIN` in
 `src/common/util.cyr`). A builtin with an effect stays a statement: the stores (`store8(p, v);` ..), every vector op
-that writes its `dst` (`f64v_add(dst, a, b, n);`, `f32v8_fma(..)`, `iv_add(..)`, `f64v256_scale(..)`, ..),
+that writes its `dst` (`f64v_add(dst, a, b, n);`, `f32v8_fma(..)`, `iv_add(..)`, `iv_shr(..)`, `f64v256_scale(..)`, ..),
 `syscall(..)`, `callptr(..)` and `ret2(a, b);`. As for `mulh64`, a `.` after the call (`load16(p).n = 5;`) is
 *expected ';', got '.'* and a type-argument list is the one error at the name. A value builtin or an intrinsic named
 with no `(` (`load16;`, `mulh64;`, `sizeof = 1;`, `load16.x = 1;`) is *expected '(', got ..* alone, the statement
@@ -1122,6 +1142,12 @@ Right shift comes in two forms (v6.4.46): `>>` is a **logical** shift
 (zero-fill) and `>>>` is an **arithmetic**, sign-preserving shift. Note
 this is the **reverse** of JS/Java, where `>>` is arithmetic and `>>>` is
 the zero-fill logical shift.
+
+A shift takes its count **modulo 64** on every target, for all three operators,
+written out or computed (a const and a folded literal too): `3 << 64` is 3,
+`5 >> 65` is 2, `1 << -1` sets bit 63. A narrow variable is shifted as the i64
+it loads as. The integer vectors' `iv_shl` / `iv_shr` wrap at the LANE width
+instead (see *Packed-op builtins*).
 
 `~x` is the bitwise complement (all 64 bits flipped) on every target. ⚠ **Before
 6.7.6, on the cx bytecode target `~x` was `x`** — the emitter XORed with a register
@@ -5499,6 +5525,9 @@ var s = f32v_dot(&a, &b, n);      # horizontal dot → f32 bit pattern
 
 # Integer 128-bit — v6.4.6/v6.4.7
 iv_add(&dst, &a, &b, n, w);       # packed add   (also iv_sub / iv_mul)
+iv_and(&dst, &a, &b, n, w);       # bitwise and  (also iv_or / iv_xor) — 6.7.22
+iv_shr(&dst, &a, k, n, w);        # each lane >> k, logical (also iv_shl, << k) — 6.7.22
+iv_tbl8(&dst, &table, &idx, n);   # dst[i] = table[idx[i] & 15], a 16-byte table — 6.7.22
 var acc = iv_dp8(&a, &b, n);      # u8·i8 → i32 widening dot (exact on every target)
 
 # 256-bit f32 (x86 AVX2) — v6.4.8/v6.4.9
@@ -5516,6 +5545,37 @@ is a multiple of the lanes (`f32v_add(.., 8)`) emits no tail. Until 6.7.19 x86
 and aarch64 rounded `n` up to the lane count: `f64v_add(dst, a, b, 1)` wrote two
 elements, `f64v256_add(.., 5)` eight, and `f64v_dot(a, b, 3)` summed a fourth
 product (cx was always exact).
+
+**Bitwise ops, shifts and the byte lookup (6.7.22).** Six names, reserved as
+every `iv_*` name is: `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`,
+`iv_tbl8`. Each is a statement that writes exactly `n` elements, on every
+target, and `dst` may be one of its sources.
+
+- `iv_and` / `iv_or` / `iv_xor` take all four widths. The width changes no bit
+  of the result; it says what `n` counts.
+- `iv_shr` / `iv_shl` shift every lane by the one count `k`, at all four
+  widths, 1-byte lanes included: no bit crosses into the next lane. `iv_shr` is
+  the **logical** shift, zeros coming in, whether the lanes are read as signed or
+  not — as scalar `>>` is; there is no arithmetic vector shift. `k` is any
+  integer expression. **Written as a number it must be a lane's**, 0 to `8 * w - 1`:
+  `iv_shr(&d, &a, 8, 16, 1)` and a written `-1` are refused, *iv shift count must be
+  0..7 for width 1*. **Computed, it wraps at the lane width** (`k & (8 * w - 1)`),
+  as scalar `<<` and `>>` wrap at 64: a run-time 9 shifts a 1-byte lane by 1. A
+  const or an expression is computed, not written.
+- `iv_tbl8` looks each byte of `idx` up in the 16 bytes at `table`, through its low
+  four bits: an index of 16 reads entry 0, 255 entry 15. The table is read once,
+  whole, before the first byte of `dst` is written, so `dst` may be the table
+  itself — and it is read even when `n` is 0.
+
+Unpacking 2-bit fields, sixteen bytes at a time (`B` holds the codes, field `j` of
+byte `i` in bits `2j` and `2j + 1`):
+
+```
+iv_shr(&p, &B, 2 * j, 16, 1);       # field j down to bit 0 of its byte
+iv_and(&p, &p, &three, 16, 1);      # three: sixteen 0x03 bytes
+```
+
+`iv_tbl8` needs SSSE3 on x86 (`pshufb`), as `iv_dp8` does; the others are SSE2.
 
 `iv_dp8` is exact on every target: each u8 × i8 product is widened before it
 is summed. Until 6.7.19 x86 added each adjacent pair of products in a
@@ -5568,10 +5628,20 @@ var z: f32v8 = f32v8_add_ptr(&x, &y);    # 2×SSE addps, no per-call dispatch
 var p: i32v4 = i32v4_make(1, 2, 3, 4);
 var q: i32v4 = i32v4_splat(10);
 var s: i32v4 = i32v4_add(p, q);          # {11, 12, 13, 14}
+var t: i32v4 = i32v4_shl(p, 4);          # {16, 32, 48, 64}
+var u: i32v4 = i32v4_and(&p, &q);        # {0, 2, 2, 0} — the pointer form, i32v4_and_ptr
 ```
 
+The bitwise and shift wrappers (6.7.22) are `_and`, `_or`, `_xor`, `_shr` and `_shl`
+on all eight 128-bit integer types, the unsigned ones included (`u8v16_shr(v, k)`,
+`u64v2_xor(a, b)`), and `i8v16_tbl(table, idx)` / `u8v16_tbl(table, idx)` are the byte
+lookup. A wrapper's shift count is a parameter, so it is a computed count: it wraps at
+the lane width, and `i8v16_shr(v, 9)` shifts by 1. `_shr` is logical on the signed
+types too.
+
 Constructors (`*_make`, `*_splat`), lane extractors (`*_lane0` … per lane),
-and the arithmetic wrappers exist for every vector type. Value-form
+and the arithmetic wrappers exist for every signed and float vector type; the
+unsigned types have the bitwise, shift and lookup ones. Value-form
 wrappers are gated on `CYRIUS_HAS_VAL_SIMD_PARAMS`, which every compiler
 fork predefines — the Win64 PE one included (value-form SIMD parameters
 and returns since v6.4.31) — and the overload dispatch routes
@@ -5625,7 +5695,7 @@ Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
 
 - **x86** — SSE + AVX2, CPUID runtime dispatch (v6.4.4–.9).
 - **aarch64 NEON** — the `EMIT_F32V_LOOP` / `EMIT_F32V_FMADD` / `EMIT_F32V_DOT`
-  and `EMIT_IVEC_BINOP` / `EMIT_IVEC_DP8` emitters in
+  and `EMIT_IVEC_BINOP` / `EMIT_IVEC_DP8` / `EMIT_IVEC_SHIFT` / `EMIT_IVEC_TBL8` emitters in
   `src/backend/aarch64/emit.cyr` (v6.4.28–.30). The f32 kernels use `fmul`+`fadd`
   (not `fmla`), rounding as the x86 SSE path does; the f64v fmadd / dot / axpy
   kernels use `fmla` (one rounding, x86 rounds twice) — see *Packed-op
@@ -5977,7 +6047,20 @@ suppressed, and nested blocks skip cleanly inside a parent's skip path.
 asks whether a name is DEFINED. The target builtins (`CYRIUS_ARCH_*`,
 `CYRIUS_TARGET_*`, ...) are defined with the value 0, so `#elif CYRIUS_TARGET_WIN`
 is never taken, on Windows or anywhere else. To test a second name for definition,
-nest an `#ifdef` under `#else`, as the first block above does.
+nest an `#ifdef` under `#else`, as the first block above does. A bare `#define NAME`, and a
+bare `-D NAME` on the command line, has the value 0 too (it is 1 in C): use `#ifdef NAME`, or
+give it a value with `#define NAME 1` / `-D 'NAME 1'`. A value is a decimal number; `#if` reads
+the digits a value begins with, and 0 when there are none (`0x10` is 0).
+
+**An operand that is not what the directive reads is a warning (6.7.22).** A name runs to the
+next blank or the end of the line, so `#ifdef AA;` looks for a name spelled `AA;`, `#if LEVEL==2`
+for one spelled `LEVEL==2`, and `#define AA=3` defines one spelled `AA=3`. Each compiled the wrong
+arm silently. They still compile as before, and the compiler now says what it read:
+``warning:<source>:3:8: #ifdef reads the name 'AA;': a name runs to the next blank, and this is no
+identifier``. The same holds for a number `#if` does not read (`== 0x10`, `== OTHER`), for a second
+test on the line (`&& B == 2`) and for arithmetic (`#if LEVEL % 2 == 1`, `+`, `-`, `*`, `/`, `^`), which
+no directive reads: ``#if reads one test, and not this: '% 2 == 1'``. A note after the operand stays
+silent (`# why`, `// why`, `- why`), and so does `#if 0`: it skips its block, as it looks.
 
 A directive's keyword, name and value are separated by any run of spaces and TABS
 (v6.6.20). Before that only a single space separated them, silently: `#ifdef X<TAB>`
@@ -6017,7 +6100,10 @@ is one). Until 6.6.20 several of these were silent.
   FIRST value was read forever.) Known gap: a file's `#if` / `#ifdef` is evaluated
   before the `#define`s of a file it includes are registered, so a conditional
   after an `include` sees neither a name nor a new value that the included file
-  defines.
+  defines. The other direction holds too: every `#define` of a file is in force inside the files
+  it includes, one written BELOW the `include` line included, because a file's own directives are
+  all read before the files it includes are. With `#ifdef X` inside `inc.cyr`, `include "inc.cyr"`
+  followed by `#define X` takes the X arm; the same lines in one single file take the `#else` arm.
 - **A function-like macro's parameter list, and one invocation's arguments: 511
   bytes each**, counting the separators. Past either the compile is refused,
   naming the macro. (Before 6.6.20 a 516-byte argument silently expanded to
@@ -6374,6 +6460,7 @@ unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` an
 entry = "programs/smoke.cyr"
 output = "build/sakshi-smoke"
 defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
+                             # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
 dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (CYRIUS_DCE=0 turns it off)
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
@@ -6397,8 +6484,14 @@ it directly: there, a test that defines a fn some prepended stdlib module also d
 repo's tests that define `fn run()`, against `lib/process.cyr`'s `fn run(cmd, arg1, arg2)`) is a
 duplicate-fn error under the prepend and compiles fine without it. Absent or `false` changes
 nothing; `[embed]`, `[build] modules` and defines still apply. A
-mistyped value (`dce = "yes"`) is refused by name, and so is a define holding a control
-character (it would start a new source line in the compiled unit). `[build] target` is **held**
+mistyped value (`dce = "yes"`) is refused by name. Every define, from `-D`, `CYRIUS_DEFINES`,
+`[build] defines` and `[test] defines` alike, is one `#define` line, so it must be a name
+(`[A-Za-z_][A-Za-z0-9_]*`), alone or followed by a space and a value, or a macro
+(`-D 'SQ(x) ((x)*(x))'`): an empty one, one holding a control character (a newline would start a new
+source line in the compiled unit) and one that is no name (`AA;`, `9X`, `-D AA,BB`) are refused by
+name. Through 6.7.21 `-D` checked nothing and no source checked the name. `-D NAME=VALUE` (and
+`-DNAME=VALUE`) is a **warning**: it defines a name spelled `NAME=VALUE`, not `NAME`, as it always
+has, and the warning gives the spelling that sets a value. `[build] target` is **held**
 (pass `--target` / `--aarch64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
 are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.
@@ -7879,6 +7972,17 @@ kernel;                          # Emit bare-metal ELF (multiboot1)
 # Rest of the file is kernel code
 # Entry point: 32-bit boot shim → 64-bit Cyrius code
 # Boot: qemu-system-x86_64 -kernel build/kernel -serial stdio
+```
+
+`kernel;`, `shared;` and `object;` belong to the build's **entry file**, above its first statement. In a file it
+includes, or a `[build] modules` file, the line is refused by name, as a `#bounds` there is: it switches the whole
+program's output, so a library must not be able to (6.7.22; until then a dependency holding one turned the program into
+a kernel image, a shared object or a relocatable, and the build said `OK`):
+
+```text
+error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches the whole program's output
+    shared;
+    ^
 ```
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and

@@ -287,7 +287,6 @@ fn _vis_check(S, fi, noff, ti): i64 {
     # 6.6.17: `ti`, not the cursor — a tail call fires this past `);`, so the cursor named
     # the NEXT token (`return pv(x);` was reported at the `}` below it). CHANGELOG [6.6.17]
     var caller = FM_FILEID(S, GTLINE(S, ti)) + 1;
-    if (caller == 0) { return 0; }
     if (caller == callee) { return 0; }          # same file — allowed
     # v6.5.0 Phase 3 — HARD ERROR by default, via the v6.3.2 undefined-fn playbook:
     # measure the blast radius in warn mode first, then flip default-on rather than
@@ -335,7 +334,6 @@ fn _vis_seen(ti, fi): i64 {
 # a compile with no unstamped reference allocates nothing.
 fn _vis_defer(S, fi, ti): i64 {
     var dcaller = FM_FILEID(S, GTLINE(S, ti)) + 1;
-    if (dcaller == 0) { return 0; }
     if (_visdef_vec == 0) { _visdef_vec = vec_new(); }
     vec_push(_visdef_vec, fi);
     vec_push(_visdef_vec, dcaller);
@@ -389,23 +387,6 @@ fn _vis_report_late(S, fi, caller, ti): i64 {
     _err_excerpt_at(S, ti);   # 6.7.21: the source line and caret, as every error has
     _had_error = 1;
     return 1;
-}
-
-# v6.5.0 Phase 3 — one-shot notice that visibility enforcement is DEGRADED.
-#
-# `private` is keyed on the file map, which caps at 1024 entries. Past that cap
-# FM_FILEID cannot identify a file, the stamp records "unrecorded", and the private
-# bit is therefore never set — so enforcement silently becomes a no-op for every file
-# beyond the cap. Silently is the problem: a consumer who adopts `private` and grows
-# past 1024 files would believe they still had a boundary. Fail-open is the right
-# CODE behaviour (we cannot prove a violation we cannot attribute) but it must be
-# announced, which is what this does.
-var _vis_degraded_said = 0;
-fn _vis_degraded_note(): i64 {
-    if (_vis_degraded_said != 0) { return 0; }
-    _vis_degraded_said = 1;
-    _ew("warning: file map full -- `private` enforcement is DISABLED past the 1024-file cap\n", 83);
-    return 0;
 }
 
 # v6.5.1 — count the arguments of the call whose `(` was just consumed, WITHOUT

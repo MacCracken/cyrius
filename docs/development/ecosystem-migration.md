@@ -759,6 +759,61 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 Repair release 4.
 
+#### Six new reserved words — `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`, `iv_tbl8` (lane lang; an agent default, a8)
+
+- **Stops compiling:** a variable, function, parameter, field or enum member with one of these names. The message names
+  the word: `expected identifier, got reserved keyword 'iv_and'`. Rename it.
+- They are the integer vectors' bitwise ops, shifts and byte table lookup (the guide's *Packed-op builtins*). Nothing
+  else changes: the other `iv_*` verbs emit the code they did.
+- **`lib/simd.cyr` gains 84 functions**, the `_and` / `_or` / `_xor` / `_shr` / `_shl` wrappers (and their `_ptr` forms)
+  on the eight 128-bit integer types, with `i8v16_tbl` / `u8v16_tbl`. A program that includes it and defines one of
+  those names itself has a duplicate definition: drop yours.
+
+#### `private` in the first included file holds under `cyrius build` (lane lang)
+
+- **Stops compiling:** a call from another file to a `private` function, or a read of a `private` global, of the FIRST
+  file a project includes (its first `[deps]` module, or the entry's first `include`) when the manifest has a
+  `version`. That file was read as part of the entry, so its `private` did not hold: `'hid' is private to its file` is
+  the error now, as it was for every later include. Mark the item `pub` in that file, or stop calling it.
+- The same file's own errors and warnings name it and its line; they named `<source>` and a line of the entry.
+- It holds in a very large unit too: past 1,024 include spans, or 32 KB of file names, the compiler warned `file map
+  full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
+  gone, and such a call is refused.
+
+#### `mod NAME;` prefixes the functions of its own file only (the user's decision D3, 2026-12-18; lane lang)
+
+- **Stops compiling:** code that relied on the prefix running past the file. After `include "lib_us.cyr"` (which says
+  `mod us;`), the including program's `fn main` was `us_main`, and so was every function below the include, in every
+  later file with no `mod` of its own. Each has its written name now: `undefined function 'us_main'` at a caller that
+  used the mangled one. Call it by its written name, or give that file its own `mod us;`.
+- The other way too: the files that `lib_us.cyr` includes are not prefixed, and an entry's own `mod app;` is in force
+  again below an include (the library's had replaced it).
+- A library of several modules: each needs its own `mod us;`. A `cyrius distlib` bundle is one file, so there the first
+  module's line still holds for the rest; with a line in each module the source build and the bundle agree.
+- A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
+
+#### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
+
+- **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
+  `` `shared;` must sit in the build's entry file - it switches the whole program's output ``, at that file and line.
+  Move the line to the entry file, above its first statement.
+- Until now the included line switched the whole program's output, at exit 0: if your program became a kernel image, a
+  shared object or a relocatable without its own line saying so, a dependency's did it.
+
+#### A define is checked, and `NAME=VALUE` is warned (lane lang; the warning is an agent default, a10)
+
+- **Stops building:** a define that is no name, from `-D`, `CYRIUS_DEFINES`, `[build] defines` or `[test] defines`:
+  `error: a define is not a name: -D: 'AA,BB'` (`AA;`, `9X`, `A.B` too). It defined a name nothing could test. `-D A,B` never
+  was a list, as `CYRIUS_DEFINES=A,B` is: write `-D A -D B`. An empty `-D` value, or one holding a control character, is refused
+  as the other sources always refused it.
+- **New warning, same build:** `-D LEVEL=3` defines a name spelled `LEVEL=3`, so `#if LEVEL == 3` never saw it. The warning gives
+  the spelling that works: `-D 'LEVEL 3'`. `-DLEVEL=3` is taken the same way; it was `unknown option`.
+- **New warnings from the compiler, same binary:** a directive's operand that is not what the directive reads: `#ifdef AA;`,
+  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`, arithmetic
+  (`#if LEVEL % 2 == 1` reads `LEVEL` alone). Each took the arm it still takes; read the line the warning names, because it may be
+  the wrong one.
+- With a `[build]` module, a preprocessor error in the entry file names the entry; it named the last module.
+
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through

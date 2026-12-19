@@ -41,6 +41,26 @@ assert_eq(len_of(0x01C00B3A0F66, 6), 6, "roundsd xmm0, xmm0, 1 (66 0F 3A 0B C0 0
 assert_eq(len_of(0x02F8450B3A0F66, 7), 7, "roundsd xmm0, [rbp-8], 2 (disp8 + imm8)");
 assert_eq(len_of(0x01C0163A0F66, 6), 6, "pextrd eax, xmm0, 1");
 assert_eq(len_of(0x01C8223A0F4866, 7), 7, "pinsrq xmm1, rax, 1 (REX.W)");
+# The integer vectors' shift, mask and lookup kernels (iv_shr / iv_shl / iv_tbl8, 6.7.22).
+assert_eq(len_of(0xC100380F66, 5), 5, "pshufb xmm0, xmm1 (66 0F 38 00 C1)");
+assert_eq(len_of(0x03D0710F66, 5), 5, "psrlw xmm0, 3 (66 0F 71 /2 ib)");
+assert_eq(len_of(0x03F0720F66, 5), 5, "pslld xmm0, 3 (66 0F 72 /6 ib)");
+assert_eq(len_of(0x03D0730F66, 5), 5, "psrlq xmm0, 3 (66 0F 73 /2 ib)");
+assert_eq(len_of(0xC3D10F66, 4), 4, "psrlw xmm0, xmm3");
+assert_eq(len_of(0xC3F30F66, 4), 4, "psllq xmm0, xmm3");
+assert_eq(len_of(0xC2DB0F66, 4), 4, "pand xmm0, xmm2");
+assert_eq(len_of(0xC36F0F66, 4), 4, "movdqa xmm0, xmm3");
+assert_eq(len_of(0x00D2700F66, 5), 5, "pshufd xmm2, xmm2, 0 (66 0F 70 ib)");
+assert_eq(len_of(0x1A100F, 3), 3, "movups xmm3, [rdx]");
+assert_eq(len_of(0xDA6E0F66, 4), 4, "movd xmm3, edx");
+assert_eq(len_of(0xC07E0F4866, 5), 5, "movq rax, xmm0 (REX.W)");
+assert_eq(len_of(0x0F0F0F0FBA, 5), 5, "mov edx, imm32");
+assert_eq(len_of(0x3FE283, 3), 3, "and edx, 63 (83 /4 ib)");
+assert_eq(len_of(0xEAD3, 2), 2, "shr edx, cl");
+assert_eq(len_of(0xD2B60F, 3), 3, "movzx edx, dl");
+assert_eq(len_of(0x01010101D269, 6), 6, "imul edx, edx, imm32");
+assert_eq(len_of(0x7204B70F, 4), 4, "movzx eax, word [rdx+rsi*2]");
+assert_eq(len_of(0x72048966, 4), 4, "mov [rdx+rsi*2], ax");
 # Controls: forms the decoder already counted right.
 assert_eq(len_of(0x3FF0BA0F48, 5), 5, "btr rax, 63 (0F BA + imm8)");
 assert_eq(len_of(0x9948, 2), 2, "cqo");

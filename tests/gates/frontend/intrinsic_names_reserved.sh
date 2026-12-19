@@ -361,7 +361,7 @@ done
 VBQ=" is discarded - a statement is an assignment or a call"
 VZE="undefined variable 'zz' (missing include or enum?)"
 VBN="load8:p load16:p load32:p load64:p f64_add:x,y f64_sub:x,y f64_mul:x,y f64_div:x,y f64_from:x f64_to:x f64_eq:x,y f64_lt:x,y f64_gt:x,y f64_neg:x f64_abs:x f64_floor:x f64_ceil:x f64_sin:x f64_cos:x f64_exp:x f64_ln:x f64_log2:x f64_exp2:x f64_round:x rethi: f64_atan:x bitget:x,0,4 bitset:x,0,4,1 bitclr:x,0,4 f64v_dot:p,p,n f32_from:x f32_to:x f64_sqrt:x f32v_dot:p,p,n iv_dp8:p,p,n f32v8_dot:p,p,n f64v256_dot:p,p,n f64_le:x,y f64_ge:x,y f64_trunc:x"
-VEF="syscall store8 store16 store32 store64 f64v_add f64v_sub f64v_mul f64v_div f64v_sqrt f64v_abs f64v_fmadd f64v_scale f64v_axpy f32v_add f32v_sub f32v_mul f32v_fmadd iv_add iv_sub iv_mul f32v8_add f32v8_sub f32v8_mul f32v8_fma f64v256_add f64v256_sub f64v256_mul f64v256_div f64v256_fmadd f64v256_scale f64v256_abs f64v256_sqrt callptr ret2"
+VEF="syscall store8 store16 store32 store64 f64v_add f64v_sub f64v_mul f64v_div f64v_sqrt f64v_abs f64v_fmadd f64v_scale f64v_axpy f32v_add f32v_sub f32v_mul f32v_fmadd iv_add iv_sub iv_mul iv_and iv_or iv_xor iv_shr iv_shl iv_tbl8 f32v8_add f32v8_sub f32v8_mul f32v8_fma f64v256_add f64v256_sub f64v256_mul f64v256_div f64v256_fmadd f64v256_scale f64v256_abs f64v256_sqrt callptr ret2"
 echo "axis 5 (D32) — a value builtin as a whole statement is refused in D11's words, on every leg ($LEGS):"
 stmt vb_filed 'var b: i64 = 7;\nfn main(): i64 { var p = &b; load8(p); return 3; }\nsyscall(60, main());\n' "error:<source>:2:30: the value of 'load8(..)'$VBQ|"
 stmt vb_undef 'var b: i64 = 7;\nfn main(): i64 { var p = &b; load8(p); return 3; }\nsyscall(60, main());\n' "error:<source>:2:30: the value of 'load8(..)'$VBQ|" --allow-undef
@@ -409,7 +409,8 @@ for e in $VEF; do
         f64v_sqrt|f64v_abs|f64v256_abs|f64v256_sqrt) VEP="$VEP    $e(&a, &b, n);\n" ;;
         f64v_fmadd|f32v_fmadd|f32v8_fma|f64v256_fmadd) VEP="$VEP    $e(&a, &b, &c, &d, n);\n" ;;
         f64v_scale|f64v_axpy|f64v256_scale) VEP="$VEP    $e(&a, &b, 0, n);\n" ;;
-        iv_add|iv_sub|iv_mul) VEP="$VEP    $e(&a, &b, &c, n, 8);\n" ;;
+        iv_add|iv_sub|iv_mul|iv_and|iv_or|iv_xor) VEP="$VEP    $e(&a, &b, &c, n, 8);\n" ;;
+        iv_shr|iv_shl) VEP="$VEP    $e(&a, &b, 3, n, 8);\n" ;;
         callptr) VEP="$VEP    callptr(&cb, 1);\n" ;;
         ret2) ;;
         *) VEP="$VEP    $e(&a, &b, &c, n);\n" ;;

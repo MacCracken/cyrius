@@ -7,11 +7,8 @@
 # v6.5.21 — turn a `#@pkgver <version>` marker into a real, source-visible
 # constant: `var CYRIUS_PKG_VERSION = "<version>";`.
 #
-# ONE line in, ONE line out. That is the whole reason this is a directive rather
-# than cbt simply prepending the `var` line: every other thing cbt prepends shifts
-# `<source>` diagnostics by one (measured at 6.5.20: `-D FOO=1` moves a line-5
-# error to :6, a one-include `[deps] stdlib` does the same), and only `#@incdir`
-# was ever compensated. Replacing the line in place costs the file map nothing.
+# A directive rather than a `var` line cbt prepends, so PP_PASS knows the line is not the source's and keeps it out of
+# the numbering (a plain prepend shifted every `<source>` diagnostic by one, measured at 6.5.20).
 #
 # ⚠ The value is STRICTLY validated — `[0-9A-Za-z._+-]`, max 64. It lands inside a
 # `"..."` literal and it comes from a manifest, which is consumer-controlled input:
@@ -81,13 +78,7 @@ fn PP_EMIT_PKGVER(S, out, op, ip, bl): i64 {
     store8(out + op, 34); op = op + 1;         # '"'
     store8(out + op, 59); op = op + 1;         # ';'
     _pp_pkgver_declen = op - _pp_pkgver_at;
-    # ⚠ NO trailing newline, deliberately. Emitting one would make this a 1-for-1
-    # line REPLACEMENT, which is NOT line-neutral: cbt ADDS this marker above the
-    # user's file, so any line the marker occupies pushes every user line down by
-    # one — exactly the +N shift `-D` and `[deps] stdlib` already cause today.
-    # Emitting zero newlines merges the declaration onto the front of the user's
-    # first line, so expanded line N is user line N. Same technique as the v6.5.20
-    # `#derive` fix. Statements are `;`-terminated, so sharing the line is legal.
+    # No newline here: PP_PASS ends the line with the marker that puts the source's line 1 below it (6.7.22).
     return op;
 }
 
@@ -440,6 +431,7 @@ fn _pp_cond_open(S, base, dip, k, out, op): i64 {
     var _s = 3;
     if (_ppl_skip == 0) {
         _s = 1;
+        _pp_operand(S, base, dip, at, k);
         if (k == 0) { if (PP_DEFINED(S, base, at) == 1) { _s = 0; } }
         if (k == 1) { if (PP_DEFINED(S, base, at) == 0) { _s = 0; } }
         if (k == 2) { if (PP_IFPLAT_MATCH(S, base, at) == 1) { _s = 0; } }
@@ -461,7 +453,7 @@ fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
         if (_s == 0) { store8(a, 2); _ppl_skip = _ppl_skip + 1; }
         elif (_s == 1) {
             var take = 1;
-            if (ev == 1) { take = PP_EVAL_IF(S, base, dip + 6); }
+            if (ev == 1) { _pp_operand(S, base, dip, dip + 6, 5); take = PP_EVAL_IF(S, base, dip + 6); }
             if (take == 1) { store8(a, 0); _ppl_skip = _ppl_skip - 1; }
         }
     } else { _pp_stray(S, base, dip, ev); }
@@ -500,7 +492,7 @@ fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
 # `expanded - start + base` cannot describe a span that stretches in the middle, so a diagnostic in the struct stayed
 # +1 and a SYNTHESIZED fn landed in the generated block past the struct). The handlers emit the whole generated block
 # on the struct's closing-`}` line and pad the consumed directive lines, so the construct occupies exactly the source
-# lines it replaced — no marker, and one less entry per derive against the 1024-entry file-map cap. See
+# lines it replaced — no marker, and one less span per derive in the file map. See
 # PP_PARSE_STRUCT_DEF and `_pp_flatten`. Derives inside INCLUDED files expand in PP_IFDEF_PASS, which is where all 93
 # of agnosai's live (kavach alone turned 3 source lines into 112). The caller runs this only while the line is emitted.
 #
@@ -645,12 +637,18 @@ fn PP_PASS(S): i64 {
     # v6.5.21 — `#@pkgver <version>`, accepted at byte 0 or on the line directly
     # after `#@incdir` (cbt emits both, incdir first — that one is byte-0-ONLY and
     # its writer is guarded by "Nothing may be emitted above this line").
-    # No `_pp_srcline_bias` bump here: PP_EMIT_PKGVER writes a replacement line,
-    # so the expanded stream keeps the same line count as the source.
+    # ⛔ 6.7.22 — THE DECLARATION HAS ITS OWN LINE, and the source goes on at its line 1 below it. It ended in no
+    # newline, so the source's first line stood behind it: a `#derive` there was no longer at a line start when
+    # PP_IFDEF_PASS expands the derives ("undefined function 'P_a'"), and a diagnostic's column and excerpt counted
+    # the declaration's bytes. The marker's line is dropped from the numbering as `#@incdir`'s is (the bias), so a line
+    # below an `include` keeps its own number too. CHANGELOG [6.7.22]
     if (bl - ip >= 10) {
         if (load8(S + _SRCB + ip) == 35 && load8(S + _SRCB + ip + 1) == 64 && load8(S + _SRCB + ip + 2) == 112 && load8(S + _SRCB + ip + 3) == 107 && load8(S + _SRCB + ip + 4) == 103 && load8(S + _SRCB + ip + 5) == 118 && load8(S + _SRCB + ip + 6) == 101 && load8(S + _SRCB + ip + 7) == 114 && load8(S + _SRCB + ip + 8) == 32) {
+            var pvo = op;
             op = PP_EMIT_PKGVER(S + _SRCB, out, op, ip, bl);
             ip = PP_SKIPLINE(S + _SRCB, ip, bl);
+            _pp_srcline_bias = _pp_srcline_bias + 1;
+            if (op > pvo) { op = PP_FMARK(S, out, op, "<source>", 1); }   # a refused version wrote nothing
         }
     }
     # v6.6.6 — `lst` is the PP_LEXST state; `in_string` is derived from it each
@@ -686,6 +684,7 @@ fn PP_PASS(S): i64 {
             if (_pp_dir_gate(S + _SRCB, ip, dip, bl) == 0) { handled = 3; }
             if (handled == 0 && ISDEFINE(S + _SRCB, dip, bl) == 1) {
                 if (skip_depth == 0) {
+                    _pp_operand(S, S + _SRCB, dip, dip + 8, 8);
                     # Check for macro with args: #define NAME(
                     # 6.6.20: the name follows a RUN of blanks and ends at a tab too — with
                     # `#define FOO<TAB>bar(1)` this walked past the tab, found the `(` and stored
@@ -787,8 +786,8 @@ fn PP_PASS(S): i64 {
                         # bias-only reported the RAW line (8) instead of the user's (3).
                         # Declaring the span outright — "what follows is <source> line 1" —
                         # is what actually moves the numbering. Costs ONE map entry per
-                        # compile, which the 1024-entry cap absorbs (that cap is why
-                        # v6.5.19 pads #ifdef blocks instead of marking them).
+                        # compile (an #ifdef block is padded instead: marking each would
+                        # cost an entry a block, v6.5.19).
                         op = PP_REANCHOR(S, out, op, "<source>", 1);
                     } else { store8(out + op, 10); op = op + 1; }
                     # ⛔ 6.7.19 — a `#@srcline` NOT honoured (a second one, or one inside a `[build]` module's lines)

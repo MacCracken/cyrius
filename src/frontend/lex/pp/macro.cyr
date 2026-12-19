@@ -542,6 +542,7 @@ fn PP_DEFINE_INCLUDED(S, src_base, dip): i64 {
         dp = dp + 1;
         dc = load8(src_base + dp);
     }
+    _pp_operand(S, src_base, dip, dip + 8, 8);
     PP_DEFINE(S, src_base, dip + 8);
     return 0;
 }
@@ -556,6 +557,196 @@ fn PP_GETVAL(S, src_base, pos): i64 {
         }
         di = di + 1;
     }
+    return 0;
+}
+
+# ⛔ 6.7.22 — A DIRECTIVE'S OPERAND THAT IS NOT WHAT THE DIRECTIVE READS IS A WARNING. A name runs to the next blank
+# (PP_HASH), so `#ifdef AA;` looked up `AA;`, `#if LEVEL==2` the name `LEVEL==2` and `#define AA=3` defined `AA=3`; a
+# number `#if` cannot read (`== 0x10`, `== OTHER`) was 0, and what follows (`&& B == 2`, `% 2 == 1`) was not read. Each
+# took the wrong arm with no word. What compiles is unchanged: an error here would stop a program that builds today.
+# Called where the operand is evaluated, so a skipped block's are not judged. CHANGELOG [6.7.22]
+#
+# `k` as `_pp_cond_kind`: 0 #ifdef, 1 #ifndef, 2 #ifplat, 3 #if, 5 #elif; 8 #define. `at` is just past the keyword.
+fn _pp_operand(S, base, dip, at, k): i64 {
+    at = PP_SEP(base, at);
+    var n = _pp_word(base, at);
+    if (_pp_operand_name(base, at, n, k) == 0) {
+        if (_pp_cbt_line(S, base, dip) == 1) { return 0; }
+        _pp_warn_head(S, base, at, k);
+        if (n == 0) { PRSTR(" has no name\n"); return 0; }
+        PRSTR(" reads the name '");
+        _ew_msg(base + at, n);
+        PRSTR("': a name runs to the next blank, and this is no identifier\n");
+        return 0;
+    }
+    if (k == 8) { return 0; }
+    at = PP_SEP(base, at + n);
+    if (k == 3) { at = _pp_operand_num(S, base, at, k); }
+    if (k == 5) { at = _pp_operand_num(S, base, at, k); }
+    if (_pp_testop(base, at) == 0) { return 0; }
+    _pp_warn_head(S, base, at, k);
+    PRSTR(" reads one test, and not this: '");
+    _ew_msg(base + at, _pp_line_len(base, at));
+    PRSTR("'\n");
+    return 0;
+}
+
+# 1 when the `n` bytes at `base + at` are a name directive `k` may read: an identifier; for #define also one with a
+# `(` right behind it (a function-like macro's parameters); for #if / #elif also `0`, which skips its block as meant.
+fn _pp_operand_name(base, at, n, k): i64 {
+    var p = base + at;
+    if (n == 0) { return 0; }
+    if (n == 1) { if (load8(p) == 48) { if (k == 3) { return 1; } if (k == 5) { return 1; } } }
+    if (CCLASS(load8(p)) < 3) { return 0; }
+    var i = 1;
+    while (i < n) {
+        if (CCLASS(load8(p + i)) < 2) {
+            if (k == 8) { if (load8(p + i) == 40) { return 1; } }
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# `#if NAME OP NUMBER` from the operator at `at`: the offset past the number, or `at` when no operator PP_EVAL_IF
+# knows stands there. A number that is not decimal digits up to a blank, a `#` or the line's end is warned.
+fn _pp_operand_num(S, base, at, k): i64 {
+    var a = load8(base + at);
+    var b = load8(base + at + 1);
+    var w = 0;
+    if (a == 60) { w = 1; }
+    if (a == 62) { w = 1; }
+    if (b == 61) { if (w == 1) { w = 2; } if (a == 61) { w = 2; } if (a == 33) { w = 2; } }
+    if (w == 0) { return at; }
+    at = PP_SEP(base, at + w);
+    var n = 0;
+    var v = 0;   # what PP_EVAL_IF reads there
+    while (CCLASS(load8(base + at + n)) == 2) { v = v * 10 + load8(base + at + n) - 48; n = n + 1; }
+    var c = load8(base + at + n);
+    var ok = 0;
+    if (n > 0) { if (c == 35) { ok = 1; } if (_pp_word(base, at + n) == 0) { ok = 1; } }
+    if (ok == 1) { return PP_SEP(base, at + n); }
+    _pp_warn_head(S, base, at, k);
+    n = _pp_word(base, at);
+    if (n == 0) { PRSTR(" has no number to compare with, and reads 0\n"); return at; }
+    PRSTR(" reads '");
+    _ew_msg(base + at, n);
+    PRSTR("' as the number ");
+    PRNUM(v);
+    PRSTR(": it compares with decimal digits only\n");
+    return PP_SEP(base, at + n);
+}
+
+# The length of the word at `pos`: up to the bytes that end a name (PP_HASH).
+fn _pp_word(base, pos): i64 {
+    var n = 0;
+    var c = load8(base + pos);
+    while (c != 0) {
+        if (CCLASS(c) == 1) { return n; }
+        n = n + 1;
+        c = load8(base + pos + n);
+    }
+    return n;
+}
+
+# The bytes left on the line at `pos`, its trailing blanks dropped.
+fn _pp_line_len(base, pos): i64 {
+    var n = 0;
+    var e = 0;
+    var c = load8(base + pos);
+    while (c != 0) {
+        if (c == 10) { return e; }
+        n = n + 1;
+        if (CCLASS(c) != 1) { e = n; }
+        c = load8(base + pos + n);
+    }
+    return e;
+}
+
+# 1 when the text at `at`, behind an operand, opens more of a condition: `&` `|` `=` `!` `<` `>`, and the arithmetic
+# `+` `*` `%` `^`. `-` and `/` open a note as often (`// why`, `- why`): `_pp_arith` reads on. Any other text there is
+# taken for a note, as it always was.
+fn _pp_testop(base, at): i64 {
+    var c = load8(base + at);
+    if (c == 37) { return 1; }
+    if (c == 42) { return 1; }
+    if (c == 43) { return 1; }
+    if (c == 94) { return 1; }
+    if (c == 45) { return _pp_arith(base, PP_SEP(base, at + 1)); }
+    if (c == 47) { return _pp_arith(base, PP_SEP(base, at + 1)); }
+    if (c == 38) { return 1; }
+    if (c == 124) { return 1; }
+    if (c == 33) { return 1; }
+    if (c >= 60) { if (c <= 62) { return 1; } }
+    return 0;
+}
+
+# 1 when the text at `at`, behind a `-` or `/`, is arithmetic and no note: words joined by `+ - * / % ^` up to a
+# comparison (`- M == 1`, `/ 2 % 2 == 0`), or numbers alone up to the line's end (`- 2`). `- 64-bit only` is a note.
+fn _pp_arith(base, at): i64 {
+    var num = 1;
+    while (CCLASS(load8(base + at)) >= 2) {
+        while (CCLASS(load8(base + at)) >= 2) {
+            if (CCLASS(load8(base + at)) > 2) { num = 0; }
+            at = at + 1;
+        }
+        at = PP_SEP(base, at);
+        if (_pp_iscmp(base, at) == 1) { return 1; }
+        var c = load8(base + at);
+        if (c == 35) { return num; }
+        if (_pp_line_len(base, at) == 0) { return num; }
+        if (_pp_isarith(c) == 0) { return 0; }
+        at = PP_SEP(base, at + 1);
+    }
+    return 0;
+}
+
+# 1 for `+ - * / % ^`.
+fn _pp_isarith(c): i64 {
+    if (c == 37) { return 1; }
+    if (c == 94) { return 1; }
+    if (c == 42) { return 1; }
+    if (c == 43) { return 1; }
+    if (c == 45) { return 1; }
+    if (c == 47) { return 1; }
+    return 0;
+}
+
+# 1 when a comparison or a joining `&&` / `||` stands at `at`. A lone `<` or `>` needs a blank or a digit behind it:
+# `- see <name>` is a note.
+fn _pp_iscmp(base, at): i64 {
+    var a = load8(base + at);
+    var b = load8(base + at + 1);
+    if (b == 61) { if (a == 33) { return 1; } if (a >= 60) { if (a <= 62) { return 1; } } }
+    if (a == b) { if (a == 38) { return 1; } if (a == 124) { return 1; } }
+    if (a != 60) { if (a != 62) { return 0; } }
+    if (CCLASS(b) == 1) { return 1; }
+    if (CCLASS(b) == 2) { return 1; }
+    return 0;
+}
+
+# 1 when the directive at `pos` is one cbt wrote (a `-D` or `defines` entry, above `#@srcline` and in no module's text):
+# the CLI has judged it under its own name, and a `<source>` line would point at nothing the user wrote.
+fn _pp_cbt_line(S, base, pos): i64 {
+    if (base != S + _SRCB) { return 0; }
+    if (_pp_raw_src == 0) { return 0; }
+    if (pos >= _bnd_entry_start(base, GBL(S))) { return 0; }
+    _pp_mod_scan(base, GBL(S), pos);
+    if (_pms_mod >= 0) { return 0; }
+    return 1;
+}
+
+# `warning:<file>:<line>:<col>: #<directive>`.
+fn _pp_warn_head(S, base, pos, k): i64 {
+    _ew("warning:", 8);
+    _pp_where(S, base, pos);
+    if (k == 0) { PRSTR("#ifdef"); }
+    if (k == 1) { PRSTR("#ifndef"); }
+    if (k == 2) { PRSTR("#ifplat"); }
+    if (k == 3) { PRSTR("#if"); }
+    if (k == 5) { PRSTR("#elif"); }
+    if (k == 8) { PRSTR("#define"); }
     return 0;
 }
 

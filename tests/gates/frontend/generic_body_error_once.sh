@@ -45,7 +45,7 @@
 #       `_sysx_raw_warn`). The Mach-O routing warnings (`_macho_warn_unrouted`, keyed in `_sc_args_done`) need a
 #       Mach-O compiler, which runs on macOS only: not a row here — measured by hand on ecb (arm64) and ach (x86_64),
 #       4 -> 1 each (2026-10-18, the 6.7.15 generics lane's handoff). The warnings that cannot repeat are left as
-#       they were: once per compile (CYRIUS_STACK_ARRAYS=0, the file-map cap, large static data, the undefined-fn
+#       they were: once per compile (CYRIUS_STACK_ARRAYS=0, large static data, the undefined-fn
 #       pass), a definition's (duplicate fn, #regalloc skipped, #inline ignored for an async fn — an instance does
 #       not re-run them), a declaration's (enum / global redefinitions, a struct redefinition, a kernel global's
 #       init), the mixed-pair-return prescan, `_DEPRECATED_WARN` (its own `_dep_seen`), the index check

@@ -168,17 +168,22 @@ fn _bnd_refuse_place(S, base, pos): i64 {
     return 0;
 }
 
+# How many marker lines head the raw source, which PP_PASS keeps out of its numbering: `#@incdir ` at byte 0 and a
+# `#@pkgver ` at byte 0 or right below it. CHANGELOG [6.7.22]
+fn _bnd_lead_marks(base, n): i64 {
+    var k = 0;
+    var p = 0;
+    if (n >= 9) { if (load64(base) == 0x726964636E694023) { if (load8(base + 8) == 32) { k = 1; p = PP_SKIPLINE(base, 0, n); } } }
+    if (p + 9 <= n) { if (load64(base + p) == 0x726576676B704023) { if (load8(base + p + 8) == 32) { k = k + 1; } } }
+    return k;
+}
 # A refusal at raw offset `pos`, numbered as PP_PASS will number it: below the `#@srcline`
-# marker the user's own lines, above it the `#@incdir` line dropped. PP_PASS has not run yet, so
+# marker the user's own lines, above it the leading marker lines dropped. PP_PASS has not run yet, so
 # `_pp_srcline_bias` is lent for the one message.
 fn _bnd_err(S, pos, start, msg): i64 {
     var base = S + _SRCB;
     var sv = _pp_srcline_bias;
-    _pp_srcline_bias = 0;
-    if (GBL(S) >= 9) {
-        # "#@incdir " at byte 0: PP_PASS drops that line (bias 1)
-        if (load64(base) == 0x726964636E694023) { if (load8(base + 8) == 32) { _pp_srcline_bias = 1; } }
-    }
+    _pp_srcline_bias = _bnd_lead_marks(base, GBL(S));
     if (start > 0) { if (pos >= start) { _pp_srcline_bias = _pp_lineno_at(S, base, start) - 1; } }
     if (msg == 0) { _bnd_refuse_place(S, base, pos); }
     else { _pp_err_at(S, base, pos, msg); }
