@@ -4348,6 +4348,10 @@ fn _fn_inline_decide(S, fi, pc, _is_async, rec, _fn_inline_req, _async_noff_f): 
                 # replay's end, where no frame unwinds what the expression had pushed — `3 + bx(x)?`, `3 * bx(x)?`,
                 # `-bx(x)?` left the operand on the stack and the caller's next pop read it. CHANGELOG [6.7.20]
                 if (st == 124) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
+                # 6.7.23: inline asm addresses its own fn's frame and registers (`[rbp - 8]` is the first parameter) or
+                # returns from it, and a replay has the caller's: `#inline fn rd(x) { asm { mov rax, [rbp-8] } }` read
+                # the caller's saved register, 0 for 5. CHANGELOG [6.7.23]
+                if (st == 48) { can_inline = 0; if (_inl_why == 0) { _inl_why = 10; } }
                 # 6.6.7 — a `defer` / `secret var` belongs to the fn that REGISTERS it, and the
                 # replay re-parses this body inside the CALLER, so the block would join the
                 # caller's defer table and run at the CALLER's return (measured: `g(5); seen =
@@ -4383,6 +4387,7 @@ fn _fn_inline_decide(S, fi, pc, _is_async, rec, _fn_inline_req, _async_noff_f): 
                 if (_inl_why == 6) { WARN(S, "#inline ignored: pointer (*T) parameter", 39); }
                 if (_inl_why == 7) { WARN(S, "#inline ignored: fn has parameter defaults", 42); }
                 if (_inl_why == 8) { _inl_async_warn(S, _async_noff_f); }
+                if (_inl_why == 10) { WARN(S, "#inline ignored: body has inline asm", 36); }
             }
         }
     }

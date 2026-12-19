@@ -132,6 +132,18 @@ var e = main();')
 [ "$W_OK" -eq 0 ]    || { echo "FAIL inline_directive axis2: an HONOURABLE #inline warned — the warning is firing indiscriminately"; exit 1; }
 
 # ── axis 5 — a replayed body is judged as its own fn's (6.7.23) ─────────────────────────────
+# 6.7.23: inline asm reads its own fn's frame (`[rbp - 8]`, the first parameter); replayed it read the caller's, and the
+# fn returned 0 for 5, silently. x86 bytes, so it is a gate row. `#inline` and the same shape as a small generic, which
+# is replayed unasked.
+W_ASM=$(mkw asm 'include "lib/syscalls.cyr"
+#inline
+fn rd(x) { asm { 0x48; 0x8B; 0x45; 0xF8; } }
+fn gd<T>(x: T) { asm { 0x48; 0x8B; 0x45; 0xF8; } }
+fn main(): i64 { var z = 9; var r = rd(5) * 10 + gd(6); syscall(60, r + 0 * z, 0,0,0,0); return 0; }
+var e = main();')
+"$CC" < "$T/w.cyr" > "$T/w" 2>/dev/null; chmod +x "$T/w"; R_ASM=0; "$T/w" || R_ASM=$?
+[ "$W_ASM" -ge 1 ]   || { echo "FAIL inline_directive axis2: a #inline whose body holds inline asm was replayed (no warning)"; exit 1; }
+[ "$R_ASM" -eq 56 ]  || { echo "FAIL inline_directive axis2: fns with an inline asm body gave $R_ASM, expected 56 — the asm read the caller's frame"; exit 1; }
 # A `#pure` fn calling an `#inline` fn that calls an `#io` one was warned at the callee's line, about a call it does not
 # make; the fn in between is not `#pure` and out of line says nothing. The call it does make to an `#io` fn still is.
 # Values on every target: tests/tcyr/crossos/inline_body_context.tcyr.
