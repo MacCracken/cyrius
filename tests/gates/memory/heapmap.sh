@@ -3,6 +3,16 @@
 # Parses the authoritative heap map from src/main.cyr comments.
 # Run: sh tests/gates/memory/heapmap.sh
 # Exit 0 = clean, exit 1 = overlaps found.
+#
+# The mutants (6.7.22), one per check: a region grown over the next, a map line in a fork, the cx fixup cap set, a
+# region no code names, a live slot's line deleted, a region past the arena's end, and a slot only ever zeroed.
+# mutant: region_overlaps src/main.cyr - "#   0x18F838  loop_top      [8]" => "#   0x18F838  loop_top      [16]" -> "OVERLAP (shared layout): loop_top"
+# mutant: fork_has_a_map src/main_win.cyr - "include \"src/version_str.cyr\"" => "#   0x18F838  loop_top      [8]\ninclude \"src/version_str.cyr\"" -> "a fork driver carries heap-map lines"
+# mutant: cx_sets_fixup_cap src/main_cx.cyr - "_vecv_base = S + 0x1D8000;" => "_vecv_base = S + 0x1D8000;\n_fixup_cap = 1048576;" -> "cx code sets _fixup_cap"
+# mutant: phantom_region src/main.cyr - "#   0x18F838  loop_top      [8]" => "#   0x18EE30  phantom       [8]\n#   0x18F838  loop_top      [8]" -> "UNREFERENCED: phantom"
+# mutant: live_slot_unmapped src/main.cyr - "#   0x18F840  break_patch   [8]\n" => "" -> "UNMAPPED: S + 0x18F840"
+# mutant: past_the_arena src/main.cyr - "#   0xF600000 brk-final" => "#   0xF500000 brk-final" -> "past the arena end 0xF500000"
+# mutant: only_zeroed src/main.cyr - "#   0x18F838  loop_top      [8]" => "#   0x18EE30  zeroed        [8]\n#   0x18F838  loop_top      [8]\nfn _mu_z(S): i64 { S64(S + 0x18EE30, 0); return 0; }" -> "ZERO-ONLY: zeroed"
 
 set -e
 
@@ -128,7 +138,7 @@ function check_layout(lay, listing,    idx, m, i, j, k, t, e, gap, errs) {
             j = idx[k+1]
             gap = offsets[j] - e
             if (gap < 0) {
-                printf "  ** OVERLAP (%s layout): %s (ends 0x%05X) overlaps %s (starts 0x%05X) by %d bytes **\n", \
+                printf "  ** FAIL: OVERLAP (%s layout): %s (ends 0x%05X) overlaps %s (starts 0x%05X) by %d bytes **\n", \
                     lay, names[i], e, names[j], offsets[j], -gap
                 errs++
             } else if (listing && gap > 0 && gap < 16) {
@@ -204,7 +214,7 @@ FILENAME == mainf && /^#   0x[0-9A-Fa-f]+ +[a-zA-Z_]/ {
         cxo[n] = ($0 ~ /\(cx only\)/) ? 1 : 0
         notcx[n] = ($0 ~ /\(not cx\)/) ? 1 : 0
         if (cxo[n] && notcx[n]) {
-            printf "  ** %s is tagged both (cx only) and (not cx) **\n", name
+            printf "  ** FAIL: %s is tagged both (cx only) and (not cx) **\n", name
             errors++
         }
         n++
@@ -258,19 +268,19 @@ END {
         if (cxo[i]) {
             if (!(offsets[i] in refcx)) {
                 if (offsets[i] in zerocx) {
-                    printf "  ** ZERO-ONLY: %s at 0x%X — cx code only ever stores 0 there (dead state: free it) **\n", names[i], offsets[i]
+                    printf "  ** FAIL: ZERO-ONLY: %s at 0x%X — cx code only ever stores 0 there (dead state: free it) **\n", names[i], offsets[i]
                 } else {
-                    printf "  ** UNREFERENCED: %s at 0x%X is (cx only), but no cx code (src/main_cx.cyr, src/backend/cx/) names that offset **\n", names[i], offsets[i]
+                    printf "  ** FAIL: UNREFERENCED: %s at 0x%X is (cx only), but no cx code (src/main_cx.cyr, src/backend/cx/) names that offset **\n", names[i], offsets[i]
                 }
                 unref++
             }
         } else if (!(offsets[i] in refshared)) {
             if (offsets[i] in zeroshared) {
-                printf "  ** ZERO-ONLY: %s at 0x%X — code only ever stores 0 there, nothing reads it (dead state: free it) **\n", names[i], offsets[i]
+                printf "  ** FAIL: ZERO-ONLY: %s at 0x%X — code only ever stores 0 there, nothing reads it (dead state: free it) **\n", names[i], offsets[i]
             } else if (offsets[i] in refcx) {
-                printf "  ** UNREFERENCED: %s at 0x%X is named only by cx code — tag it (cx only), or free it **\n", names[i], offsets[i]
+                printf "  ** FAIL: UNREFERENCED: %s at 0x%X is named only by cx code — tag it (cx only), or free it **\n", names[i], offsets[i]
             } else {
-                printf "  ** UNREFERENCED: %s at 0x%X — no code names that offset (a phantom region: free it) **\n", names[i], offsets[i]
+                printf "  ** FAIL: UNREFERENCED: %s at 0x%X — no code names that offset (a phantom region: free it) **\n", names[i], offsets[i]
             }
             unref++
         }
@@ -279,17 +289,17 @@ END {
 
     # The arena end, and every `S + 0x…` literal inside a region of its layout.
     if (arena_end == 0) {
-        printf "  ** no `brk-final` line: the map must record the arena end **\n"
+        printf "  ** FAIL: no `brk-final` line: the map must record the arena end **\n"
         errors++
     }
     for (i = 0; i < n; i++) {
         if (arena_end > 0 && offsets[i] + sizes[i] > arena_end) {
-            printf "  ** %s ends 0x%X, past the arena end 0x%X (brk-final) **\n", names[i], offsets[i] + sizes[i], arena_end
+            printf "  ** FAIL: %s ends 0x%X, past the arena end 0x%X (brk-final) **\n", names[i], offsets[i] + sizes[i], arena_end
             errors++
         }
     }
     if (nlit < 100) {
-        printf "  ** only %d distinct S + 0x... literals found under src/ — the scan is broken **\n", nlit
+        printf "  ** FAIL: only %d distinct S + 0x... literals found under src/ — the scan is broken **\n", nlit
         errors++
     }
     unmapped = 0
@@ -306,7 +316,7 @@ END {
             if (v >= offsets[i] && v < offsets[i] + sizes[i]) { hit = 1; break }
         }
         if (!hit) {
-            printf "  ** UNMAPPED: S + 0x%X (%s) lies in no %s-layout region of the map **\n", v, litwhere[key], lay
+            printf "  ** FAIL: UNMAPPED: S + 0x%X (%s) lies in no %s-layout region of the map **\n", v, litwhere[key], lay
             unmapped++
         }
     }

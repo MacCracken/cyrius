@@ -6,13 +6,31 @@
 #             ^
 # Regression guard for the packed-tok_lines offset (lex.cyr ADDTOK / util.cyr
 # GTLINE mask + GTOFF) and the _err_head / _err_col / _err_excerpt emitter path.
+#
+# The mutants (6.7.22): the column, its value, the caret and the source line taken out alone; a struct by its table
+# name; an undefined name at the cursor, and once per instance; a refusal without its excerpt, and one at the cursor;
+# the expansion map unread by the column, then by the excerpt.
+# mutant: no_column src/common/util.cyr _err_head_at "    _ew(\":\", 1);\n    PRNUM(_err_col(S, GTOFF(S, ti)));\n" => "" -> "no :LINE:COL: column"
+# mutant: column_off_by_one src/common/util.cyr _err_col "return off - ls + 1;" => "return off - ls;" -> "wrong line:column"
+# mutant: no_caret src/common/util.cyr _err_excerpt_ln "_ew(\"^\\n\", 2);" => "_ew(\"\\n\", 1);" -> "no caret excerpt line"
+# mutant: no_source_line src/common/util.cyr _err_excerpt_ln "_ew(lp + ws, we - ws);" => "" -> "source excerpt missing the offending line"
+# mutant: table_name src/common/util.cyr _sn_pr "PRSTR(S + 0xEC00000 + b);" => "PRSTR(S + 0xEC00000 + L64(S + 0x1A6018 + (sid - 1) * 8));" -> "MN1: want one line naming"
+# mutant: undefined_at_cursor src/common/util.cyr ERR_UNDEF "_err_head_at(S, ti);" => "_err_head(S);" -> "CR1: no head line"
+# mutant: undefined_per_instance src/common/util.cyr ERR_UNDEF "{ _err_quiet = 1; return 0; }" => "{ _err_quiet = 1; }" -> "CR12: the instance's report is not once"
+# mutant: refusal_per_instance src/common/util.cyr _err_once "if (_ce_err_dup(S, id) == 1) {" => "if (_ce_err_dup(S, id) == 9) {" -> "MN20: want one line"
+# mutant: pair_no_excerpt src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "_err_excerpt(S);" => "" -> "EX1: no excerpt line"
+# mutant: toplevel_at_cursor src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "var ti = _rtsc_ti(S);" => "var ti = GTI(S);" -> "EX5: no head line"
+# mutant: map_unread_column src/common/util.cyr _err_col "if (_xm_n > 0) { return _xm_back(S, off, 0, 0) + 1; }" => "" -> "XM1: no head line"
+# mutant: map_unread_excerpt src/common/util.cyr _err_excerpt_at "if (_xm_n > 0) { return _xm_excerpt(S, off); }" => "" -> "XM1: no excerpt line"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "SKIP: dx_diag_format: no compiler at $CC"; exit 77; }
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: dx_diag_format: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: dx_diag_format: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$T" "$E"' EXIT
+D=
+trap 'rm -f "$T" "$E"; [ -z "$D" ] || rm -rf "$D"' EXIT   # a red XM9 / XM10 left $D behind
 
 # A missing-semicolon error → "expected ';', got return"; the offending token is
 # `return` at column 5 of line 3.
@@ -200,12 +218,12 @@ xm XM7 "error:<source>:2:29: $UZ" 'var x = ADD(ADD(1, 2), 3) + zz;' 29 "${ADD}"'
 xm XM8 "error:<source>:3:48: $UZ" 'struct Q { y; } var w = ADD(1, 2) + 1; var v = zz;' 48 \
     "${ADD}"'#derive(accessors)\nstruct Q { y; } var w = ADD(1, 2) + 1; var v = zz;\nsyscall(60, 0);\n'
 # An included file's line: the macro (defined in the entry) expanded there, and a derive the include pass expands.
-D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: dx_diag_format: mktemp -d failed"; exit 1; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: dx_diag_format: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 printf 'var y = ADD(1, 2) + zz;\n' > "$D/inc_m.cyr"
 xm XM9 "error:inc_m.cyr:1:21: $UZ" 'var y = ADD(1, 2) + zz;' 21 "${ADD}"'include "inc_m.cyr"\nsyscall(60, 0);\n' "$D"
 printf '#derive(accessors)\nstruct Q { y; } var w = zz;\n' > "$D/inc_d.cyr"
 xm XM10 "error:inc_d.cyr:2:25: $UZ" 'struct Q { y; } var w = zz;' 25 'include "inc_d.cyr"\nsyscall(60, 0);\n' "$D"
-rm -rf "$D"
+rm -rf "$D"; D=
 # The lexer's head reads the same map: a stray byte past a macro call is at its source column.
 printf '#define ADD(a, b) ((a) + (b) + (a) + (b))\nvar x = ADD(1, 2) + 1; var y = 5 $ 1;\nsyscall(60, 0);\n' > "$T"
 if "$CC" < "$T" > /dev/null 2>"$E"; then echo "FAIL: XM11 compiled clean"; exit 1; fi

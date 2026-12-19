@@ -29,10 +29,16 @@
 # gen1 then writes the vtable over whatever follows it — and that variant STILL PASSES
 # `gen2 == gen3`, because the corruption is confined to gen1. It is a GREEN seed-derive
 # over a silently broken intermediate. Measured directly, below.
+#
+# The mutants (6.7.22): the vtable back in the arena, its storage declared bare, and a cybs that reserves one slot
+# for a typed array (axis 3's failure, with the declaration untouched).
+# mutant: vtable_in_arena lib/alloc.cyr default_alloc "var s = &_default_allocator_storage;" => "var s = alloc(40);" -> "reset-then-allocate"
+# mutant: storage_untyped lib/alloc.cyr - "var _default_allocator_storage: i64[5];" => "var _default_allocator_storage[5];" -> "typed i64[5] declaration present"
+# mutant: cybs_one_slot bootstrap/cybs.cyr - "    shl rax, 3           # *8 (i64)\n" => "" -> "cybs: sentinel intact"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: alloc_reset_default_allocator: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0

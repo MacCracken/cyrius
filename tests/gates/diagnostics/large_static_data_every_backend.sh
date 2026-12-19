@@ -18,6 +18,17 @@
 #
 # Compilers are built FROM SOURCE, so a revert turns this RED rather than being masked by a
 # stale build/ binary. Mach-O output is produced on Linux (it is not run here).
+#
+# The mutants (6.7.22): each backend's call taken out alone (x86 ELF, the two formats of the shared x86 emitter,
+# aarch64, cx), an advisory that always prints, a static cx heap, and a byte count of aarch64's own.
+# mutant: x86_elf_silent src/backend/x86/fixup.cyr EMITELF_USER "_warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));" => "" -> "x86-elf big: no 'large static data' warning"
+# mutant: x86_macho_silent src/backend/x86/fixup.cyr - "if (fmt == 1 || fmt == 3) { _warn_large_static" => "if (fmt == 3) { _warn_large_static" -> "x86-macho big: no 'large static data' warning"
+# mutant: pe_silent src/backend/x86/fixup.cyr - "if (fmt == 1 || fmt == 3) { _warn_large_static" => "if (fmt == 1) { _warn_large_static" -> "pe local: no 'large static data' warning"
+# mutant: aarch64_silent src/backend/aarch64/fixup.cyr - "if (L64(S + 0x18FCA0) != 1) { _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0)); }" => "" -> "arm64-macho big: no 'large static data' warning"
+# mutant: cx_silent src/main_cx.cyr - "# out. CHANGELOG [6.6.9] [6.7.14]\n_warn_large_static(totvar, 0, 0);" => "" -> "cx big: no 'large static data' warning"
+# mutant: always_printed src/frontend/parse/fn/def.cyr _warn_large_static "if (totvar <= 131072) { return 0; }" => "" -> "x86-elf small: 'large static data' printed"
+# mutant: cx_static_heap lib/alloc.cyr - "var _default_allocator_storage: i64[5];" => "var _default_allocator_storage: i64[5];\nvar _mu_heap[20000];" -> "cx cxheap: 'large static data' printed"
+# mutant: aarch64_other_count src/backend/aarch64/fixup.cyr - "_warn_large_static(L64(S + 0x18FCD0), " => "_warn_large_static(L64(S + 0x18FCD0) + 8, " -> "bytes, aarch64 '"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: large_static_data_every_backend: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
