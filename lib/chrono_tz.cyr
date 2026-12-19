@@ -1018,22 +1018,30 @@ fn tz_epoch_from_local(tz, year, month, day, hour, min, sec, out): i64 {
     var o: i64[3];
     var types = load64(tz + 8);
     var n = types + load64(tz + 16) * 2;
-    var found = TZ_ERR_INVALID;
+    var found = TZ_ERR_GAP;
+    var past = 0;                                    # 1: the local time is past an end of i64
     var best = 0;
     var i = 0;
     while (i < n) {
         var p = load64(tz + 48) + i * 8;
         if (i >= types) { p = load64(tz + 64) + (i - types) / 2 * _CTZ_RULE + (i - types) % 2 * 16; }
         if (_ctz_join(days, tod - load64(p), &t) == 1) {
-            if (found == TZ_ERR_INVALID) { found = TZ_ERR_GAP; }
             tz_offset_at(tz, t, &o);
             if (o[0] == load64(p)) {
                 if (found != 0 || t < best) { best = t; }
                 found = 0;
             }
+        } else {
+            # Past i64 by this offset: there is no epoch when it is the one in force at that end.
+            # By another (a rule's unused one, or the one before a gap) it says nothing.
+            t = 0x7FFFFFFFFFFFFFFF;
+            if (days < 0) { t = 0 - t - 1; }
+            tz_offset_at(tz, t, &o);
+            if (o[0] == load64(p)) { past = 1; }
         }
         i = i + 1;
     }
     if (found == 0) { store64(out, best); }
+    elif (past == 1) { return TZ_ERR_INVALID; }
     return found;
 }

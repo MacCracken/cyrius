@@ -455,6 +455,19 @@ assert_eq(ct_local(0, 292277026596, 12, 4, 15, 30, 8), CT_INVALID, "L one past i
 assert_eq(ct_local(0, 0 - 292277022657, 1, 27, 8, 29, 52), 0 - IMAX - 1, "L the first");
 assert_eq(ct_local(0, 0 - 292277022657, 1, 27, 8, 29, 51), CT_INVALID, "L one before it");
 assert_eq(ct_local(ny, IMAX, 1, 1, 0, 0, 0), CT_INVALID, "L a year past any epoch");
+# At the ends of i64 the zone's other offset can still give an instant: the one in force decides.
+var est = ct_posix("EST5");
+assert_eq(ct_local(est, 292277026596, 12, 4, 10, 30, 7), IMAX, "L the last i64 second, west");
+assert_eq(ct_local(est, 292277026596, 12, 4, 10, 30, 8), CT_INVALID, "L one past it, west: no epoch, not a gap");
+assert_eq(ct_local(ny, 292277026596, 12, 4, 10, 30, 8), CT_INVALID, "L one past it in a zone with daylight time");
+var kol = ct_posix("<+0530>-5:30");
+assert_eq(ct_local(kol, 0 - 292277022657, 1, 27, 13, 59, 52), 0 - IMAX - 1, "L the first i64 second, east");
+assert_eq(ct_local(kol, 0 - 292277022657, 1, 27, 13, 59, 51), CT_INVALID, "L one before it, east");
+# A clock that goes forward at 15:00 of that last day, half an hour before i64 ends.
+var last = ct_posix("XST0XDT,J338/15,J1/0");
+assert_eq(ct_local(last, 292277026596, 12, 4, 15, 45, 0), CT_GAP, "L a gap whose standard reading is past i64");
+assert_eq(ct_local(last, 292277026596, 12, 4, 16, 30, 7), IMAX, "L the last i64 second after that gap");
+assert_eq(ct_local(last, 292277026596, 12, 4, 16, 30, 8), CT_INVALID, "L one past it");
 # Every half hour of 2024 and 2025 in three zones: the epoch found reads back as the local time asked.
 fn ct_round(tz): i64 {
     var t = 1704067200;
