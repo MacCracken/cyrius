@@ -14,6 +14,7 @@
 #       vector, an unknown name, a struct declared below; `a[4];` with no type; a union's; every bad field reported (E14)
 #   G   an array in a generic struct, once however many instances
 #   V   the whole field as a value: bound, returned, an argument, a generic's argument, an operand, a method's receiver
+#       (V9-V15: one error per expression, as a tuple name's)
 #   W   the whole field stored: a number, a local array, another T[N], a struct call, `OP=`
 #   A   `&s.w`, `&s.w[i]`, through a `*S`; `&h.p[i]` of a `*T` field names the pointer's own step
 #   S   `s.w[i].x`, `s.w[i][j]`; `a[i].x` on an array, a `*T` field and a call (one rule); a range `a[0]..n` still compiles
@@ -40,6 +41,7 @@
 # mutant: derive_oversize src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }" => "" -> "D6"
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"
+# mutant: each_operand_said src/frontend/parse/expr/wide.cyr _rv_said "var c = _tup_rv_chain(S, ti0);" => "var c = 0;" -> "V9"
 # mutant: zero_size_walked src/frontend/parse/decl/array_field.cyr _spi_arr_s "if (_spi_zskip(S, es) == 1) { return 0; }" => "" -> "L13"
 # mutant: zero_size_baked src/frontend/parse/decl/gvar_init.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
@@ -137,6 +139,14 @@ refused V5 3:33 "$VAL" "a generic's *T argument" "${D}fn pp<T>(x: *T): i64 { ret
 refused V6 2:37 "$VAL" "an operand" "${D}fn main(): i64 { var s: S; return s.w + 1; }\n"
 refused V7 2:37 "$VAL" "a method's receiver" "${D}fn main(): i64 { var s: S; return s.w.len(); }\n"
 refused V8 2:53 "field 'w' is not a struct: it has no field 'x'" "a field of it" "${D}fn main(): i64 { var s: S; s.w[0] = 1.0; return s.w.x; }\n"
+DT2='struct S { n; w: i64[3]; t: (i64, i64); }\nfn mk(): S { var s: S; return s; }\n'
+refused V9 3:44 "$VAL" "both operands: one error" "${DT2}fn main(): i64 { var s: S; var u: S; if (s.w == u.w) { return 1; } return 0; }\n"
+refused V10 3:47 "$VAL" "three of them" "${DT2}fn main(): i64 { var s: S; var u: S; return s.w + u.w + s.w; }\n"
+refused V11 3:45 "$VAL" "each in its own parentheses" "${DT2}fn main(): i64 { var s: S; var u: S; if ((s.w) == (u.w)) { return 1; } return 0; }\n"
+refused V12 3:37 "$VAL" "an array, then a tuple field" "${DT2}fn main(): i64 { var s: S; return s.w + s.t; }\n"
+refused V13 3:30 "$VAL" "two call results'" "${DT2}fn main(): i64 { return mk().w + mk().w; }\n"
+refused V14 3:37 "$VAL" "two method receivers" "${DT2}fn main(): i64 { var s: S; return s.w.len() + s.w.len(); }\n"
+lines V15 "two statements are two errors" "error:<source>:3:38: $VAL\nerror:<source>:3:51: $VAL" "${DT2}fn main(): i64 { var s: S; var a = s.w; var b = s.w; return 0; }\n"
 echo "W. the whole field stored"
 refused W1 2:34 "$STO" "a number" "${D}fn main(): i64 { var s: S; s.w = 5; return 0; }\n"
 refused W2 2:49 "$STO" "a local array" "${D}fn main(): i64 { var s: S; var a: f64[4]; s.w = a; return 0; }\n"
@@ -237,5 +247,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 106 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 106)"; exit 1; }
+[ "$GATE_ROWS" -ge 113 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 113)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

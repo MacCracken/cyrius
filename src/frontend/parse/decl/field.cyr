@@ -1276,13 +1276,16 @@ var _fwv_ti = 0 - 1;   # 6.7.22: the last token a whole tuple or array was refus
 fn _tup_fld_rchk(S, ft, beg): i64 {
     if (_dyn_is(S, ft) == 1) {   # 6.7.8 (V3): a whole dyn field is not a value either
         if (_fpk_want == beg) { return 0; }
-        _dyn_err(S, GTI(S) - 1, "", ft, TOKVAL(S, GTI(S) - 1), " (a field) used as a value - call one of its methods, or copy it whole into a dyn");
+        if (_rv_said(S, beg) == 0) {
+            _dyn_err(S, GTI(S) - 1, "", ft, TOKVAL(S, GTI(S) - 1), " (a field) used as a value - call one of its methods, or copy it whole into a dyn");
+        }
         SESTYPE(S, 0);
         return 0;
     }
     if (_tup_is(S, ft) == 0) { return 0; }
     if (_fpk_want == beg) { return 0; }
     _fwv_ti = GTI(S) - 1;
+    if (_rv_said(S, beg) == 1) { return 0; }   # 6.7.22: `s.t == u.t`, one error
     _tup_err(S, GTI(S) - 1, "tuple field ", TOKVAL(S, GTI(S) - 1), " used as a value - take an element (`.0`) or copy it whole into a tuple");
     return 0;
 }

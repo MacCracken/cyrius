@@ -191,18 +191,23 @@ fn _afd_read(S, beg, idx, sid): i64 {
         return _field_load_type(S, _rlf_si, _rlf_fi);
     }
     if (_afd_take(S, beg, idx, sid) == 1) { return 0; }
-    _fwv_ti = GTI(S) - 1;
-    var how = " used as a value - subscript an element, or copy it whole into a field of the same T[N]";
-    if (ARR_SID(GETFTYPE(S, _rlf_si, _rlf_fi)) > 0) {
-        how = " used as a value - reach an element through a pointer, or copy it whole into a field of the same T[N]";
-    }
-    _tup_err(S, GTI(S) - 1, "array field ", TOKVAL(S, GTI(S) - 1), how);
+    var ni = GTI(S) - 1;
+    _fwv_ti = ni;
     _mchain_skip(S);   # `s.w.len()`: the one error
+    if (_rv_said(S, beg) == 0) { _afd_whole(S, ni); }
     EMOVI(S, 0);
     SPSC(S, 0);
     SESTYPE(S, 0);
     _cfo = 0;
     return 0;
+}
+# ... the refusal, at the field's name, token `ni`.
+fn _afd_whole(S, ni): i64 {
+    var how = " used as a value - subscript an element, or copy it whole into a field of the same T[N]";
+    if (ARR_SID(GETFTYPE(S, _rlf_si, _rlf_fi)) > 0) {
+        how = " used as a value - reach an element through a pointer, or copy it whole into a field of the same T[N]";
+    }
+    return _tup_err(S, ni, "array field ", TOKVAL(S, ni), how);
 }
 # 1 = base `idx` / `sid` is an anonymous inline local: the frame temp a call's struct result was put in.
 fn _afd_is_tmp(S, idx, sid): i64 {
