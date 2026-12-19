@@ -406,7 +406,7 @@ fn _PLOGIC_ATOM(S): i64 {
             var fa = _flt_spill(S, cmpst);
             PEXPR(S);
             if (cmpst == F64_TYID) {
-                if (GESTYPE(S) != F64_TYID) { if (_rhs_lit0 == 0) { _FLT_TYPE_WARN(S, 0); } }
+                if (_FBR_ST(S) != F64_TYID) { if (_rhs_lit0 == 0) { _FLT_TYPE_WARN(S, 0); } }   # 6.7.23: `d < f64_sqrt(u)`
                 EF64_CMP(S, op, fa);
                 SESTYPE(S, 0);
             } elif (cmpst == F32_TYID) {

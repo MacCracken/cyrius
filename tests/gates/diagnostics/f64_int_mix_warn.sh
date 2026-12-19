@@ -111,6 +111,10 @@
 #           spells one) is exempt in the same slots, and is stored as written (the run checks each). A finite f32
 #           pattern in hex (0x3F800000) still warns; f64 slots are unchanged. Mutation (2026-12-14): the fix
 #           reverted (the compiler before it, as CYCC) -> RED (warnings at lines 10 11 11 21 .. 31).
+#   axis 24 (6.7.23) a float builtin's result right of an f64 comparison is an f64 (`d < f64_sqrt(u)` with an untyped
+#           u): the value was right and it warned kind 0, "f64 and integer". Each row is silent and right; `d < u` (an
+#           untyped u) and `d < 5` still warn. Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED, the
+#           four builtin rows (kind 0: 1 each).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -842,5 +846,17 @@ got=$(grep "$K4" "$W/e" | sed -n 's/^warning:<source>:\([0-9]*\):.*/\1/p' | tr '
 rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
 [ "$rc" = 0 ] || bad "axis 23: exit $rc, want 0 (an exempt f32 slot does not hold the pattern written)"
 
+# --- axis 24 (6.7.23): a float builtin's result on the right of an f64 comparison is an f64 ---
+# <id>@<condition>@<exit>@<kind-0>; d = 1.0, the untyped u holds 4.0's bits.
+for spec in 'lt@d < f64_sqrt(u)@1@0' 'neg@d > -f64_sqrt(u)@1@0' 'wrap@d == (f64_floor(f64_div(u, u)))@1@0' \
+            'add@d >= f64_add(u, u)@0@0' 'word@d < u@1@1' 'int@d < 5@0@1'; do
+    id=${spec%%@*}; rest=${spec#*@}; cond=${rest%%@*}; rest=${rest#*@}; want=${rest%%@*}; w0=${rest#*@}
+    printf 'fn main(): i64 {\n    var u = 4.0;\n    var d: f64 = 1.0;\n    if (%s) { return 1; }\n    return 0;\n}\nsyscall(60, main());\n' "$cond" > "$W/a24_$id.cyr"
+    build "$W/a24_$id.cyr"; chmod +x "$W/o" 2>/dev/null || true
+    rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
+    [ "$rc" = "$want" ] || bad "axis 24 ($id: '$cond'): exit $rc, want $want"
+    n=$(count "$K0"); [ "$n" = "$w0" ] || { bad "axis 24 ($id: '$cond'): kind-0 warning count $n, want $w0"; sed -n 1,3p "$W/e"; }
+done
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits; a float builtin's result right of an f64 comparison silent)"
