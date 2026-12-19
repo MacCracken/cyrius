@@ -75,6 +75,16 @@ does or builds; never a per-repo worklist.*
   comparison (a NaN equals nothing, -0.0 equals 0.0) and `x + 1` adds to a float (it warns). Write `var x: i64 = a[i];`,
   which keeps the word. Shifts, `&`, `|` and `load64(&x)` read the same bits as before.
 
+**An `f32` value stored into an `f64` is widened exactly (the user's D2, 2026-12-19)**
+- `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x`, a literal's field, an argument and a `return`
+  from a `: f64` fn give x's value. They stored its binary32 bits in the low word (0.5 was about 5.2e-315). A float
+  builtin's argument too: `f64_sqrt(x)`, `f64_to(x)`, `f64_add(x, d)`. No warning, then or now.
+- An explicit `f32_to(x)` computes what it did; nothing needs rewriting.
+- Code that kept an f32's BITS in an `f64` variable changes: `var b: f64 = f32_from(v);` holds v rounded to f32, not the
+  32-bit pattern. `f32_to(b)` reads the same number back; `load32(&b)`, `store32(p, b)` and `b & 0xFFFFFFFF` do not. Declare
+  the variable `: f32`, or leave it untyped, to keep the pattern.
+- `f32_to(d)` of a typed `f64` rounds d to f32. It read d's low 32 bits.
+
 #### `proc_kill_tree` refuses a pid that is no child's
 
 **`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**

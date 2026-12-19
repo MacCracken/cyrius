@@ -1,0 +1,189 @@
+# f32_into_f64_widens.tcyr — 6.7.23 (D2, the user's decision, 2026-12-19): AN f32 VALUE STORED INTO AN `f64` IS WIDENED
+# EXACTLY, at every place an f64 value stored into an `f32` rounds (6.7.6, 6.7.21).
+#
+# `var e: f64 = x;` with `x: f32` holding 0.5 stored x's binary32 bits in the low word: 0x000000003F000000, about
+# 5.2e-315, silently (docs/development/issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md,
+# item 3). x is 2.5 here, so every place must hold 0x4004000000000000. A tail call is a row because a jump skips the
+# conversion, and an #inline body because it is replayed inside its caller, whose own return class must not apply to it.
+# In this directory so every cross-OS leg runs it. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+struct P { v: f64; n: i64; a: f64[2]; s: f32; }
+struct IN { i: P; m: i64; }
+struct OP { k: i64; }
+impl P { fn set(self, x: f64): i64 { return load64(&x); } fn get(self, x: f32): f64 { return x; } }
+impl OP { fn add(self, x: f64): i64 { return load64(&x); } }
+trait Tk { fn tk(self, x: f64): i64; }
+impl Tk for OP { fn tk(self, x: f64): i64 { return load64(&x); } }
+var ZS: f32 = 2.5;
+var ZD: f64 = ZS;
+var ZE: f64 = ZS * ZS;
+var ZA: f64[2];
+
+fn w(a): i64 { return load64(a); }
+fn take(x: f64): i64 { return load64(&x); }
+fn take2(n, x: f64, m = 3): i64 { return load64(&x); }
+#inline
+fn itake(x: f64): i64 { return load64(&x); }
+fn gid<T>(x: T): T { return x; }
+fn gtwo<T>(x: T): (T, i64) { return (x, 7); }
+fn gthree<T>(x: T): (i64, T, i64) { return (1, x, 7); }
+# Tight returns: no local of their own.
+fn rd(x: f32): f64 { return x; }
+fn rexpr(x: f32): f64 { return x + x; }
+fn rlit(x: f32): f64 { return x * 2.0; }
+fn rfrom(d: f64): f64 { return f32_from(d); }
+#inline
+fn ird(x: f32): f64 { return x; }
+fn rfwd(x: f32): f64 { return gid<f32>(x); }
+fn rself(x: f32, n): f64 { if (n == 0) { return x; } return rself(x, n - 1); }
+fn rtup(x: f32): (f64, i64) { return (x, 7); }
+fn rtup3(x: f32): (i64, f64, i64) { return (1, x, 7); }
+fn rret2(x: f32): (f64, i64) { ret2(x, 7); }
+fn rmfwd(x: f32): (f64, i64) { return gtwo(x); }
+fn rmfwd3(x: f32): (i64, f64, i64) { return gthree(x); }
+# An integer fn inlined in a `: f64` one: the caller's class is not its own, and the other way round.
+#inline
+fn word(x: f32): i64 { return load32(&x); }
+fn mixin(x: f32): f64 { var n = word(x); if (n == 0x40200000) { return x; } return 0.0; }
+fn mixout(x: f32): i64 { var d: f64 = ird(x); return load64(&d); }
+
+fn slots(x: f32): i64 {
+    var W = 0x4004000000000000;
+    var e: f64 = x; assert_eq(w(&e), W, "S1: a declaration");
+    e = 0.0; e = x; assert_eq(w(&e), W, "S2: an assignment");
+    var i = 0;
+    for (e = 0.0; i < 1; e = x) { i = 1; }
+    assert_eq(w(&e), W, "S3: a for step");
+    ZD = 0.0; ZD = x; assert_eq(w(&ZD), W, "S4: a global");
+    var h: f32 = 1.25;
+    var f: f64 = h + h; assert_eq(w(&f), W, "S5: an f32 expression");
+    var g: f64 = f32_from(2.5); assert_eq(w(&g), W, "S6: f32_from's result");
+    var m: f64 = -x; assert_eq(w(&m), 0xC004000000000000, "S7: a negated one");
+    var p: P;
+    p.v = x; assert_eq(w(&p), W, "S8: a field");
+    var q: *P = &p;
+    q.v = 0.0; q.v = x; assert_eq(w(&p), W, "S9: through a pointer");
+    p.a[1] = x; assert_eq(w(&p + offsetof(P, a) + 8), W, "S10: an array field's element");
+    var o: IN; o.i.v = x; assert_eq(w(&o), W, "S11: a nested field");
+    var l = P { x, 1, 0.0, 0.0, 0.0 }; assert_eq(w(&l), W, "S12: a struct literal");
+    var t: (f64, i64) = (x, 1); assert_eq(w(&t), W, "S13: a tuple literal");
+    t.0 = 0.0; t.0 = x; assert_eq(w(&t), W, "S14: a tuple's field");
+    var a: f64[2]; a[1] = x; assert_eq(w(&a + 8), W, "S15: an element");
+    ZA[1] = x; assert_eq(w(&ZA + 8), W, "S16: a global's element");
+    var b: *f64 = &a;
+    b[0] = x; assert_eq(w(&a), W, "S17: p[0] through a *f64");
+    *(b + 1) = 0.0; *(b + 1) = x; assert_eq(w(&a + 8), W, "S18: *(p + 1)");
+    e = 0.0; *(&e) = x; assert_eq(w(&e), W, "S19: *(&e)");
+    var y: f64 = if (x > 1.0) { x } else { h }; assert_eq(w(&y), W, "S20: an if-expression");
+    var c = |k| { var z: f64 = x; return load64(&z); };
+    assert_eq(callptr(c, 0), W, "S21: in a closure, a captured f32");
+    return 0;
+}
+fn args(x: f32): i64 {
+    var W = 0x4004000000000000;
+    var h: f32 = 1.25;
+    assert_eq(take(x), W, "A1: an argument");
+    assert_eq(take(h + h), W, "A2: an expression");
+    assert_eq(take2(1, x), W, "A3: beside a default");
+    assert_eq(take2(1, x: x), W, "A4: a named one");
+    assert_eq(later(x), W, "A5: a fn defined below");
+    assert_eq(itake(x), W, "A6: an #inline one");
+    var p: P;
+    assert_eq(p.set(x), W, "A7: a method's");
+    var o: OP; o.k = 1;
+    assert_eq(o + x, W, "A8: an operator's right operand");
+    assert_eq(o.tk(x), W, "A9: a trait method's");
+    var d: dyn Tk = &o;
+    assert_eq(d.tk(x), W, "A10: through a dyn");
+    return 0;
+}
+fn rets(x: f32): i64 {
+    var W = 0x4004000000000000;
+    var h: f32 = 1.25;
+    var e: f64 = rd(x); assert_eq(w(&e), W, "R1: return x");
+    e = rexpr(h); assert_eq(w(&e), W, "R2: an expression");
+    e = rlit(h); assert_eq(w(&e), W, "R3: with a literal beside it");
+    e = rfrom(2.5); assert_eq(w(&e), W, "R4: f32_from's result");
+    e = ird(x); assert_eq(w(&e), W, "R5: an #inline fn's");
+    e = rfwd(x); assert_eq(w(&e), W, "R6: return of an f32 call, no tail jump");
+    e = rself(x, 40); assert_eq(w(&e), W, "R7: at the end of an f64 tail recursion");
+    var p: P;
+    e = p.get(x); assert_eq(w(&e), W, "R8: a method's");
+    assert_eq(rd(x) * 2.0 == 5.0, 1, "R9: the call is an f64");
+    var t, n = rtup(x); assert_eq(w(&t) + n - 7, W, "R10: a multi-value element");
+    var i, u, j = rtup3(x); assert_eq(w(&u) + i + j - 8, W, "R11: the second of three");
+    t, n = rret2(x); assert_eq(w(&t) + n - 7, W, "R12: ret2");
+    t, n = rmfwd(x); assert_eq(w(&t) + n - 7, W, "R13: a forwarded multi-value call");
+    i, u, j = rmfwd3(x); assert_eq(w(&u) + i + j - 8, W, "R14: ... of three");
+    e, n = gtwo(x); assert_eq(w(&e) + n - 7, W, "R15: an f32 element assigned to an f64");
+    i, e, j = gthree(x); assert_eq(w(&e) + i + j - 8, W, "R16: ... the second of three");
+    e = mixin(x); assert_eq(w(&e), W, "R17: an integer #inline fn in a : f64 fn");
+    assert_eq(word(x), 0x40200000, "R18: ... returns its own word");
+    assert_eq(mixout(x), W, "R19: an f64 #inline fn in an integer one");
+    return 0;
+}
+# A float builtin's binary64 argument is an f64 slot too.
+fn builtins(x: f32): i64 {
+    assert_eq(f64_to(x), 2, "B1: f64_to of an f32");
+    var e: f64 = f64_sqrt(x * 2.5); assert_eq(w(&e), 0x4004000000000000, "B2: f64_sqrt");
+    e = f64_floor(x); assert_eq(w(&e), 0x4000000000000000, "B3: f64_floor");
+    e = f64_neg(x); assert_eq(w(&e), 0xC004000000000000, "B4: f64_neg");
+    e = f64_add(x, x); assert_eq(w(&e), 0x4014000000000000, "B5: both operands");
+    e = f64_mul(2.0, x); assert_eq(w(&e), 0x4014000000000000, "B6: the second");
+    assert_eq(f64_lt(x, 3.0), 1, "B7: a comparison");
+    assert_eq(f64_gt(-x, -3.0), 1, "B8: ... of negatives");
+    assert_eq(f64_sqrt(x * 2.5) * 2.0 == 5.0, 1, "B9: the result is an f64");
+    assert_eq(f64_floor(x) < 2.5, 1, "B10: ... in a comparison");
+    var r: f32 = f32_from(x); assert_eq(load64(&r), 0x40200000, "B11: f32_from of an f32 is it");
+    var v: f64[2]; v[0] = 2.0; v[1] = 4.0;
+    var o: f64[2];
+    f64v_scale(&o, &v, x, 2); assert_eq(w(&o + 8), 0x4024000000000000, "B12: f64v_scale's factor");
+    f64v_axpy(&o, &v, x, 2); assert_eq(w(&o), 0x4024000000000000, "B13: f64v_axpy's");
+    # An f64 variable that held f32_from's bits holds the value, and f32_to reads the same number back.
+    var k: f64 = f32_from(2.5); var b: f64 = f32_to(k); assert_eq(w(&b), 0x4004000000000000, "B14: f32_to of an f64");
+    e = f32_to(x); assert_eq(w(&e), 0x4004000000000000, "B15: f32_to of an f32, once");
+    return 0;
+}
+# Exact for every class of value.
+fn classes(): i64 {
+    var x: f32 = 0.0;
+    var e: f64 = 0.0;
+    x = -0.0; e = x; assert_eq(w(&e), 0x8000000000000000, "V1: -0.0");
+    store32(&x, 0x7F800000); e = x; assert_eq(w(&e), 0x7FF0000000000000, "V2: infinity");
+    store32(&x, 1); e = x; assert_eq(w(&e), 0x36A0000000000000, "V3: the least subnormal");
+    store32(&x, 0x7F7FFFFF); e = x; assert_eq(w(&e), 0x47EFFFFFE0000000, "V4: the greatest");
+    x = 0.1; e = x; assert_eq(w(&e), 0x3FB99999A0000000, "V5: 0.1's f32, not 0.1");
+    store32(&x, 0x7FC00000); e = x; assert_eq(e != e, 1, "V6: a NaN");
+    return 0;
+}
+# An integer or untyped place keeps the bits: nothing says f64 there.
+fn words(x: f32): i64 {
+    var n: i64 = x; assert_eq(n, 0x40200000, "U1: into an i64");
+    var b: i64[2]; store64(&b, x); assert_eq(load64(&b), 0x40200000, "U2: store64");
+    var d: f64 = load32(&x); assert_eq(w(&d), 0x40200000, "U3: a word into an f64 is the boxed idiom");
+    var y: f32 = x; assert_eq(load64(&y), 0x40200000, "U4: an f32 into an f32");
+    return 0;
+}
+
+alloc_init();
+assert_eq(w(&ZD), 0x4004000000000000, "Z1: the declaration zone");
+assert_eq(w(&ZE), 0x4019000000000000, "Z2: ... an f32 expression, 6.25");
+var LD: f64 = ZS;
+assert_eq(w(&LD), 0x4004000000000000, "Z3: after the first statement");
+LD = 0.0;
+LD = ZS;
+assert_eq(w(&LD), 0x4004000000000000, "Z4: a top-level assignment");
+slots(2.5);
+args(2.5);
+rets(2.5);
+builtins(2.5);
+classes();
+words(2.5);
+fn later(x: f64): i64 { return load64(&x); }
+var r = assert_summary();
+syscall(60, r);

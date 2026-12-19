@@ -50,11 +50,29 @@ fn _f32_init_round(S, t): i64 {
     EF32_FROM(S);
     return 1;
 }
+# ⛔ 6.7.23 (D2, the user's decision, 2026-12-19) — AND AN f32 VALUE STORED INTO AN `f64` IS WIDENED EXACTLY, the
+# mirror of the rounding above, at every place that rounds: `var e: f64 = x;` with `x: f32` holding 0.5 stored x's
+# binary32 bits in the low word, about 5.2e-315, silently. An f32 value is one typed so or a float builtin marked kind 2
+# (`f32_from(..)`). Nothing is lost, so nothing warns. `t` = the slot's float type (0 = none). CHANGELOG [6.7.23]
+fn _flt_slot(S, t): i64 {
+    if (t != F64_TYID) { return _f32_init_round(S, t); }
+    if (GESTYPE(S) != F32_TYID) { if (_FBR_KIND(S) != 2) { return 0; } }
+    EF32_TO(S);
+    return 1;
+}
+# ... by a field's, an element's or a parameter's float kind (1 f64, 2 f32, else none).
+fn _flt_slot_k(S, k): i64 { return _flt_slot(S, _flt_kty(k)); }
+# ... by a return code (-9 f64, -10 f32, else none).
+fn _flt_slot_r(S, rs): i64 {
+    if (rs == 0 - 9) { return _flt_slot(S, F64_TYID); }
+    if (rs == 0 - 10) { return _flt_slot(S, F32_TYID); }
+    return 0;
+}
 # A local or late-global declaration's float initializer, after PCMPE: the integer-constant warning
-# (_IFS_CHECK) and the f32 rounding above, in one call from PARSE_VAR.
+# (_IFS_CHECK) and the conversion above, in one call from PARSE_VAR.
 fn _decl_float_init(S, t, ti): i64 {
     _IFS_CHECK(S, _IFS_K(t), ti);
-    _f32_init_round(S, t);
+    _flt_slot(S, t);
     return 0;
 }
 

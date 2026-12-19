@@ -335,7 +335,7 @@ fn _gv_store(S, vi): i64 {
 # constant prestore runs with no expression parsed. CHANGELOG [6.7.6]
 fn _gvi_store(S, vi): i64 {
     if (GVW128(S, vi) == 1) { _w128_init_place(S, 2, vi); _gv_slvar(S, vi); return 0; }   # 6.7.6 (D2)
-    _f32_init_round(S, GVTYPE(S, vi));
+    _flt_slot(S, GVTYPE(S, vi));   # 6.7.23 (D2): an f32 into an `f64` global widens
     _gv_store(S, vi);
     _gv_slvar(S, vi);
     return 0;

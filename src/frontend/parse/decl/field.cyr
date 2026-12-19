@@ -2265,7 +2265,7 @@ fn _field_load_type(S, si, fi): i64 {
 fn _fk_bx(S, si, fi): i64 { return GFFK(S, si, fi) + 16 * GFBOOL(S, si, fi); }
 fn _ifs_bx(S, k, ti, fnoff): i64 {
     _IFS_CHECK(S, k & 15, ti);
-    if ((k & 15) == 2) { _f32_init_round(S, F32_TYID); }   # 6.7.6 (D2): an f64 into an f32 field rounds
+    _flt_slot_k(S, k & 15);   # 6.7.6 (D2): an f64 into an f32 field rounds; 6.7.23 (D2): an f32 into an f64 one widens
     if (k < 16) { return 0; }
     if (_BX_IS(S) == 1) { return 0; }
     return _bx_refuse(S, ti, "cannot store a value that is not a bool into bool field ", fnoff, 0, 0 - 1);

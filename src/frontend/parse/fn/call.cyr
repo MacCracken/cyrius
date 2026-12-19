@@ -576,7 +576,10 @@ fn _inl_replay_body(S, fi): i64 {
     _cur_fn_ret_sid = 0;
     _cur_fn_ret_pair = 0;
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
-    if (GFRS(S, fi) != 0 - 10) { if (rs == 0 - 10) { _cur_fn_ret_scalar = 0; } }   # 6.7.21: nor an f32 caller's rounding
+    # 6.7.21: nor an f32 caller's rounding; 6.7.23: nor an f64 caller's widening
+    if (rs == 0 - 10 || rs == 0 - 9) {
+        if (GFRS(S, fi) != rs) { if (_cur_fn_ret_scalar == rs) { _cur_fn_ret_scalar = 0; } }
+    }
     _cov_body(S, fi, 0 - 1);
     _inl_rfi = rfi;
     _cur_fn_ret_sid = sid;
@@ -886,7 +889,8 @@ fn PARSE_FNCALL(S, noff): i64 {
                     var _rs_saved = _cur_fn_ret_scalar;
                     var _cfrs = GFRS(S, fi);
                     if (_is_simd_any(S, _cfrs) == 1) { _cur_fn_ret_scalar = _cfrs; }
-                    if (_cfrs == 0 - 10) { _cur_fn_ret_scalar = _cfrs; }   # 6.7.21 (D8): its `return` rounds
+                    # 6.7.21 (D8): its `return` rounds; 6.7.23 (D2): a `: f64` one's widens
+                    if (_cfrs == 0 - 10 || _cfrs == 0 - 9) { _cur_fn_ret_scalar = _cfrs; }
                     STI(S, GFBS(S, fi));
                     _inl_replay_body(S, fi);   # 6.7.10 (P5-B) the coverage hit, then PARSE_PROG; 6.7.14 the caller's struct class masked
                     _cur_fn_ret_scalar = _rs_saved;

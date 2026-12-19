@@ -636,11 +636,11 @@ fn _asg_plain_chk(S, idx, g, ti): i64 {
     var nm = 0;
     var arr = 0;
     if (g == 1) {
-        _f32_init_round(S, GVTYPE(S, idx));
+        _flt_slot(S, GVTYPE(S, idx));   # 6.7.23 (D2): an f32 into an `f64` widens
         nm = L64(_varn_base + idx * 8);
         if (_arr_gdesc(S, idx) != 0) { arr = 1; }
     } else {
-        _f32_init_round(S, _load_lt(S, idx));   # a `p: *f32` parameter's slot is typed f32; its value is an address
+        _flt_slot(S, _load_lt(S, idx));   # a `p: *f32` parameter's slot is typed f32; its value is an address
         nm = L64(S + 0x5D9D000 + idx * 8);
         if (GLAEW(S, idx) != 0) { arr = 1; }
     }

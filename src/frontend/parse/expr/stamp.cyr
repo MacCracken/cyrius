@@ -717,7 +717,7 @@ fn _bx_pcmpe_arg(S, fi, ord, noff): i64 {
     if (_err_n + _tsc_n == en) { _ssc_arg(S, fi, ord, t); }
     _arr_parg(S, fi, ord, t);   # 6.7.17 (D109): an array's name into a pointer parameter
     var pk = _pbool_get(fi, ord);
-    if (pk == 4) { _IFS_CHECK(S, 1, t); return 0; }
+    if (pk == 4) { _IFS_CHECK(S, 1, t); return _flt_slot(S, F64_TYID); }   # 6.7.23 (D2): an f32 widens
     if (pk == 3) { _IFS_CHECK(S, 2, t); _f32_init_round(S, F32_TYID); return 0; }
     if (pk != 1) { return 0; }   # 6.7.6: 2 is an integer parameter (_bx_param)
     if (_BX_IS(S) == 1) { return 0; }
@@ -758,14 +758,14 @@ fn _mret_f32_round(S, k): i64 {
     if (GIDEP(S) != 0) { fi = _inl_rfi; }
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
-    if (GFRT(S, fi, k) != 0 - 10) { return 0; }
-    return _f32_init_round(S, F32_TYID);
+    return _flt_slot_r(S, GFRT(S, fi, k));   # 6.7.23 (D2): and an f32 into an `f64` element widens
 }
 # 6.7.21 (D8) — ... and a FORWARDED multi-value call, `return h(..);` (parentheses round it transparent, a method or a
 # generic call too): `h`'s values are already in the return registers, so an element h returns as an f64 (GFRT -9) where
 # this f32 instance returns its T (-10) is rounded there, in its register — `return pairf(2.5, a, b);` with `pairf`
 # returning `(f64, i64)` handed back 2.5's binary64 bits as the f32 on every target. The mask (bit k = element k) of
-# the elements to round, for the whole call at token `st` (cursor kept); fn `fi` returns, `cfi` is the callee (-1
+# the elements to round, bit k + 4 = element k to widen (6.7.23, D2: an f32 one where this fn returns an f64), for the
+# whole call at token `st` (cursor kept); fn `fi` returns, `cfi` is the callee (-1
 # unknown: its values are left as they are). The tail-call arm diverts the same mask (`_tc_f64_ret_divert`), so
 # PARSE_RETURN's value path rounds it (`_bx_pcmpe_ret_fwd`). CHANGELOG [6.7.21]
 fn _mret_f32_mask(S, fi, cfi): i64 {
@@ -777,19 +777,26 @@ fn _mret_f32_mask(S, fi, cfi): i64 {
     var k = 0;
     while (k < GFRN(S, fi)) {
         if (GFRT(S, fi, k) == 0 - 10) { if (GFRT(S, cfi, k) == 0 - 9) { m = m | (1 << k); } }
+        if (GFRT(S, fi, k) == 0 - 9) { if (GFRT(S, cfi, k) == 0 - 10) { m = m | (16 << k); } }   # 6.7.23 (D2)
         k = k + 1;
     }
     return m;
 }
-# 1 when fn fi is a multi-value fn with an f32 instance's T element (the cheap test before a call is resolved).
-fn _mret_has_f32(S, fi): i64 {
+# 1 when fn fi is a multi-value fn with an f64 or f32 element (the cheap test before a call is resolved).
+fn _mret_has_flt(S, fi): i64 {
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
     var k = 0;
     while (k < GFRN(S, fi)) {
-        if (GFRT(S, fi, k) == 0 - 10) { return 1; }
+        if (GFRT(S, fi, k) == 0 - 10 || GFRT(S, fi, k) == 0 - 9) { return 1; }
         k = k + 1;
     }
+    return 0;
+}
+# Element `k`, in rax, by the mask `m` of `_mret_f32_mask`.
+fn _mret_cvt(S, m, k): i64 {
+    if (((m >> k) & 1) == 1) { EF32_FROM(S); }
+    if (((m >> (k + 4)) & 1) == 1) { EF32_TO(S); }
     return 0;
 }
 # `return e;`'s value (PARSE_RETURN's last arm): `_bx_pcmpe_ret`, then the forwarded call's f32 elements rounded. The
@@ -799,15 +806,15 @@ fn _bx_pcmpe_ret_fwd(S): i64 {
     if (GIDEP(S) != 0) { fi = _inl_rfi; }
     var m = 0;
     if (_syntax_only == 0) {
-        if (_mret_has_f32(S, fi) == 1) {
+        if (_mret_has_flt(S, fi) == 1) {
             var st = GTI(S);
             m = _mret_f32_mask(S, fi, _ret_whole_call(S, st, _pw_lead(S, st)));
         }
     }
     _bx_pcmpe_ret(S);
-    if ((m & 4) != 0) { EPUSHR(S); EMOVRA_R3(S); EF32_FROM(S); EMOVR3RAX(S); EPOPR(S); }
-    if ((m & 2) != 0) { EPUSHR(S); EMOVRA_RDX(S); EF32_FROM(S); EMOVRDXRAX(S); EPOPR(S); }
-    if ((m & 1) != 0) { EF32_FROM(S); }
+    if ((m & 0x44) != 0) { EPUSHR(S); EMOVRA_R3(S); _mret_cvt(S, m, 2); EMOVR3RAX(S); EPOPR(S); }
+    if ((m & 0x22) != 0) { EPUSHR(S); EMOVRA_RDX(S); _mret_cvt(S, m, 1); EMOVRDXRAX(S); EPOPR(S); }
+    if ((m & 0x11) != 0) { _mret_cvt(S, m, 0); }
     return 0;
 }
 # ⛔ 6.7.16 (the user's D90, 2026-10-20) — A STRUCT VALUE OVER 8 B IS NO MULTI-VALUE ELEMENT. `return (b, 5);` with a
@@ -965,7 +972,7 @@ fn _bx_falloff_fi(S, fi): i64 {
 # The operand is still in rax: `_op_rhs` calls this right after PARSE_TERM.
 fn _bx_op_rhs(S, fi, rb): i64 {
     var pk = _pbool_get(fi, 1);
-    if (pk == 4) { _IFS_CHECK(S, 1, rb); return 0; }   # 6.7.11: `p + 3` into `b: f64` warns, as `p.add(3)`
+    if (pk == 4) { _IFS_CHECK(S, 1, rb); return _flt_slot(S, F64_TYID); }   # 6.7.11: `p + 3` warns; 6.7.23: widens
     if (pk == 3) { _IFS_CHECK(S, 2, rb); _f32_init_round(S, F32_TYID); return 0; }
     if (pk != 1) { return 0; }
     if (_BX_IS(S) == 1) { return 0; }

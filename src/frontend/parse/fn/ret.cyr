@@ -96,6 +96,7 @@ fn _tc_f64_ret_divert(S, cfi): i64 {
     if (rs == 0 - 10) { return _tc_f32_ret_divert(S, cfi); }
     if (rs == MULTIRET_SID) { return _tc_mret_f32_divert(S, cfi); }
     if (rs != 0 - 9) { return 0; }
+    if (cfi >= 0) { if (GFRS(S, cfi) == 0 - 10) { return 1; } }   # 6.7.23 (D2): an f32 one widens
     if (_AARCH64_BACKEND != 0) { return 0; }
     if (_TARGET_CX != 0) { return 0; }
     if (cfi < 0) { return 1; }
@@ -1083,7 +1084,8 @@ fn _PARSE_RETURN_ARMS(S): i64 {
     # once at the return landing since 6.6.20 (`_ret_box_f64`), so it covers every arm.
     # 6.7.21 (D8): an f32 instance's `: T` (-10) carries binary32, so an f64 value returned there rounds once, as one
     # written into any f32 slot does (6.7.6's D2): `return 1.5;` at T = f32 handed back 1.5's binary64. CHANGELOG [6.7.21]
-    if (_cur_fn_ret_scalar == 0 - 10) { _f32_init_round(S, F32_TYID); }
+    # 6.7.23 (D2): and an f32 returned from a `: f64` fn widens.
+    _flt_slot_r(S, _cur_fn_ret_scalar);
     _expect_step(S, 5);
     # Emit jmp to epilogue (record as return patch)
     var rp = EJMP0(S);

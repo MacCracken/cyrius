@@ -163,6 +163,15 @@ silently. **Every other write into an `f32` rounds the same way (6.7.6)**: an as
 method, a fn defined below the call, and the right operand of an operator overload: `r + 1.5` with
 `fn R_add(self, b: f32)`). Each stored the f64 bits as well.
 
+**An `f32` value stored into an `f64` is widened exactly (6.7.23, the user's decision, 2026-12-19)**, at every place
+the other direction rounds: `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x` through a `*f64`, a
+struct or tuple literal, an argument (a method's, an operator's right operand, a default beside it), `return x;` and
+`return (x, 7);` from a fn that returns an `f64` there. A float builtin's binary64 argument is one as well: `f64_sqrt(x)`
+is the root of x. Nothing is lost, so nothing warns. Through 6.7.22 each stored x's 32 bits in the low word: 0.5 became
+about 5.2e-315, in silence. `var n: i64 = x;` and an untyped word still take the bits. `f32_to` rounds a typed `f64`
+into its `f32` parameter, so a value kept in an `f64` variable reads back unchanged. An operator does not widen:
+`d + x` with `d: f64` mixes the two and warns — write `d + f32_to(x)`.
+
 **A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
 `2.0 * x`, `x < 0.5` and `0.5 < x` are f32 operations on the literal rounded to the nearest `f32`, on either side of
 `+ - * /` and of a comparison, and so is `x *= 2.0` (`+= -= *= /=` on a variable, a field, an element or through a

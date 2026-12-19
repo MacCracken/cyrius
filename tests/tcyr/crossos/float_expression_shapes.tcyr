@@ -221,11 +221,15 @@ fn singles(x: f64, y: f64, z: f64): i64 {
     eq(d, S(M(f32_to(Ss(Ms(a, b), c)), x), D(f32_to(c), y)), "f32 expressions widened into an f64 one");
     r = f32_from(x * y - z) * a - f32_from(z / x);
     eqs(r, Ss(Ms(f32_from(S(M(x, y), z)), a), f32_from(D(z, x))), "f64 expressions rounded into an f32 one");
-    # An f32's bits handed to an f64 operation are those 32 bits, whatever the register held above them.
+    # An f32 result handed to an f64 builtin widens (6.7.23's D2), on either side; beside an f64 variable the two mix
+    # (the one warning here), and the f64 operation takes its 32 bits, whatever the register held above them.
     var pat = f32_from(x);
     d = f64_add(f32_from(x), 0.0);
-    assert_eq(d, pat & 0xFFFFFFFF, "an f32's bits as an f64's left operand");
+    eq(d, f32_to(pat), "an f32 result widened into an f64's left operand");
     d = f64_add(0.0, f32_from(x));
+    eq(d, f32_to(pat), "an f32 result widened into an f64's right operand");
+    var zero: f64 = 0.0;
+    d = zero + f32_from(x);
     assert_eq(d, pat & 0xFFFFFFFF, "an f32's bits as an f64's right operand");
     var n = 0;
     if (a * b < c + a) { n = n + 1; }

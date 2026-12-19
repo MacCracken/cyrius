@@ -677,7 +677,7 @@ fn _spi_epk(S, st): i64 {
 # bool leaf's check — `bx` the stamp taken right after the value was parsed.
 fn _spi_leaf_check(S, k, st, bx): i64 {
     _IFS_CHECK(S, k & 15, st);
-    if ((k & 15) == 2) { _f32_init_round(S, F32_TYID); }   # 6.7.6 (D2): as _ifs_bx
+    _flt_slot_k(S, k & 15);   # 6.7.6 (D2), 6.7.23 (D2): as _ifs_bx
     if (k < 16) { return 0; }
     if (bx == 1) { return 0; }
     return _bx_refuse(S, st, "cannot store a value that is not a bool into bool field ", _spi_first_fn, 0, 0 - 1);
