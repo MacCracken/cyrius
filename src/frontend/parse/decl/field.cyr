@@ -662,7 +662,7 @@ fn _fsc_src_in_frame(S): i64 {
 # (PARSE_FIELD_STORE's encoding).
 fn _fsc_copy(S, idx, sid, off, nb): i64 {
     var o = 0;
-    if (_fsc_up(idx, sid, off, nb) == 1) {
+    if (_fsc_up(sid, off, nb) == 1) {
         o = nb;
         while (o > 0) {
             var t = 8;
@@ -701,11 +701,11 @@ fn _fsc_word(S, idx, sid, off, o, w): i64 {
 }
 # ⛔ 6.7.22 — A FIELD COPIED ONTO THE BYTES IT STARTS BEFORE GOES FROM ITS LAST WORD DOWN. `v.s.b = v.a`, two members of
 # one union that share bytes (a at 0, s.b at 8), copied its first word up: each word overwrote the next one's source, and
-# every word of b read a's first (1, 1, 1 for 1, 2, 3), silently. 1 = the recorded source is a field of the same base,
-# below `off` and reaching past it. CHANGELOG [6.7.22]
-fn _fsc_up(idx, sid, off, nb): i64 {
+# every word of b read a's first (1, 1, 1 for 1, 2, 3), silently. 1 = the recorded source is a field of the same struct
+# type, below `off` and reaching past it. Not only of the same variable: `p.s.b = q.a` through two `*V` is one union when
+# p and q are equal, and either order copies two. CHANGELOG [6.7.22]
+fn _fsc_up(sid, off, nb): i64 {
     if (_fsc_foff < 0) { return 0; }
-    if (_fsc_fidx != idx) { return 0; }
     if (_fsc_fsid != sid) { return 0; }
     if (off <= _fsc_foff) { return 0; }
     if (off >= _fsc_foff + nb) { return 0; }

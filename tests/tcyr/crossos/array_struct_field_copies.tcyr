@@ -8,7 +8,7 @@
 # size, the neighbours kept; and between two members of one union that share bytes, up and down, array and struct.
 # WHY A CROSS-HOST TEST: the copies and the by-value classes are emitted per backend. Mutation: `FIELDSZ`
 # (src/frontend/parse/types/struct.cyr) answering one element for an array - every class row is red; `_fsc_up`
-# (parse/decl/field.cyr) answering 0 - the three "up" rows and the 15 byte one are red (1, 1, 1 for 1, 2, 3).
+# (parse/decl/field.cyr) answering 0 - the three "up" rows, the two-pointer and the 15 byte one are red (1, 1, 1 for 1, 2, 3).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 
@@ -184,6 +184,12 @@ fn u_up(): i64 { var v: OV; v.a[0] = 1; v.a[1] = 2; v.a[2] = 3; v.s.b = v.a; ret
 fn u_down(): i64 { var v: OV; v.s.b[0] = 1; v.s.b[1] = 2; v.s.b[2] = 3; v.a = v.s.b; return v.a[0] * 100 + v.a[1] * 10 + v.a[2]; }
 fn u_ptr(v: *OV): i64 { v.a[0] = 4; v.a[1] = 5; v.a[2] = 6; v.s.b = v.a; return v.s.b[0] * 100 + v.s.b[1] * 10 + v.s.b[2]; }
 fn u_ptrs(): i64 { var v: OV; return u_ptr(&v); }
+fn u_cp2(p: *OV, q: *OV): i64 { p.s.b = q.a; return 0; }
+fn u_two(): i64 {   # one union through both pointers, then two
+    var v: OV; v.a[0] = 1; v.a[1] = 2; v.a[2] = 3; u_cp2(&v, &v);
+    var w: OV; w.a[0] = 0; u_cp2(&w, &v);          # v.a is 1, 1, 2 now
+    return (v.s.b[0] * 100 + v.s.b[1] * 10 + v.s.b[2]) * 1000 + w.s.b[0] * 100 + w.s.b[1] * 10 + w.s.b[2];
+}
 fn u_sup(): i64 { var v: OT; v.a.a = 1; v.a.b = 2; v.a.c = 3; v.s.b = v.a; return v.s.b.a * 100 + v.s.b.b * 10 + v.s.b.c; }
 fn u_sdown(): i64 { var v: OT; v.s.b.a = 1; v.s.b.b = 2; v.s.b.c = 3; v.a = v.s.b; return v.a.a * 100 + v.a.b * 10 + v.a.c; }
 fn u_odd(): i64 {
@@ -197,6 +203,7 @@ fn u_odd(): i64 {
 assert_eq(u_up(), 123, "overlapping union members, up");
 assert_eq(u_down(), 123, "overlapping union members, down");
 assert_eq(u_ptrs(), 456, "the same through a *U, up");
+assert_eq(u_two(), 123112, "the same through two *U, one union and two");
 assert_eq(u_sup(), 123, "two struct members, up");
 assert_eq(u_sdown(), 123, "two struct members, down");
 assert_eq(u_odd(), 0, "15 bytes, 3 apart, both ways");
