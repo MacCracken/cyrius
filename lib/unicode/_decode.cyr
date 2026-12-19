@@ -1,10 +1,9 @@
-# lib/unicode/_decode.cyr — shared hex-pair decoders for the Unicode
-# stdlib data tables. Both lib/unicode/categories.cyr (v5.8.49) and
-# lib/unicode/casefold.cyr (v5.8.50) bake their UCD data as hex-pair
-# encoded string literals (3 bytes u24 BE start + 3 bytes u24 BE end +
-# 1 byte payload, expanded as 14 ASCII hex chars per record). These
-# helpers decode that encoding; lifting them to a private shared
-# module avoids duplicating the logic across each unicode/*.cyr file.
+# lib/unicode/_decode.cyr — what the unicode modules share: the digit decoders of the generated
+# tables, the search over a table with a page index or a short one (_uc_at, _uc_in; the normalizer
+# searches its own) and the UTF-8 codec. A table in a _*_data.cyr is a string literal of hex digits,
+# in records that each start with a code point, 6 digits (u24, big-endian), and are sorted by it. How
+# wide a record is, and what follows the code point, is in that file's header. (The normalizer's
+# _UNICODE_COMPAT_DATA is not sorted: a record of its index gives the offset.)
 #
 # Naming: leading-underscore + `_uc_` prefix marks these as
 # unicode-internal. Consumers should call the public APIs in
