@@ -570,6 +570,97 @@ fn i64v2_sub_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_sub(&r, a_ptr, b_ptr, 2
 # has no pmullq). CHANGELOG [6.4.53]: closes the integer-SIMD arc's last unbuilt op.
 fn i64v2_mul_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_mul(&r, a_ptr, b_ptr, 2, 8); return r; }
 
+# --- Integer vector bitwise ops, shifts and byte lookup (6.7.22), pointer form ---
+# iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 on all eight 128-bit integer types. `_shr` is LOGICAL on the
+# signed types too (zeros come in), as scalar `>>` is; there is no arithmetic vector shift. The count k is one for
+# every lane and wraps at the lane width (k & 7 for bytes .. k & 63 for i64), as scalar `<<` / `>>` wrap at 64.
+# Every target: SSE2 (`_tbl`: SSSE3 pshufb), NEON, a per-lane loop on cx. CHANGELOG [6.7.22]
+
+# Packed and (pointer form): r[i] = a[i] & b[i] over 16 i8 lanes.
+fn i8v16_and_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_and(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 16 i8 lanes.
+fn i8v16_or_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_or(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 16 i8 lanes.
+fn i8v16_xor_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_xor(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 7), zeros coming in.
+fn i8v16_shr_ptr(a_ptr, k): i8v16 { var r: i8v16; iv_shr(&r, a_ptr, k, 16, 1); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 7), cut to the lane.
+fn i8v16_shl_ptr(a_ptr, k): i8v16 { var r: i8v16; iv_shl(&r, a_ptr, k, 16, 1); return r; }
+# Byte table lookup (pointer form): r[i] = table[idx[i] & 15].
+fn i8v16_tbl_ptr(table_ptr, idx_ptr): i8v16 { var r: i8v16; iv_tbl8(&r, table_ptr, idx_ptr, 16); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 8 i16 lanes.
+fn i16v8_and_ptr(a_ptr, b_ptr): i16v8 { var r: i16v8; iv_and(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 8 i16 lanes.
+fn i16v8_or_ptr(a_ptr, b_ptr): i16v8 { var r: i16v8; iv_or(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 8 i16 lanes.
+fn i16v8_xor_ptr(a_ptr, b_ptr): i16v8 { var r: i16v8; iv_xor(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 15), zeros coming in.
+fn i16v8_shr_ptr(a_ptr, k): i16v8 { var r: i16v8; iv_shr(&r, a_ptr, k, 8, 2); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 15), cut to the lane.
+fn i16v8_shl_ptr(a_ptr, k): i16v8 { var r: i16v8; iv_shl(&r, a_ptr, k, 8, 2); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 4 i32 lanes.
+fn i32v4_and_ptr(a_ptr, b_ptr): i32v4 { var r: i32v4; iv_and(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 4 i32 lanes.
+fn i32v4_or_ptr(a_ptr, b_ptr): i32v4 { var r: i32v4; iv_or(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 4 i32 lanes.
+fn i32v4_xor_ptr(a_ptr, b_ptr): i32v4 { var r: i32v4; iv_xor(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 31), zeros coming in.
+fn i32v4_shr_ptr(a_ptr, k): i32v4 { var r: i32v4; iv_shr(&r, a_ptr, k, 4, 4); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 31), cut to the lane.
+fn i32v4_shl_ptr(a_ptr, k): i32v4 { var r: i32v4; iv_shl(&r, a_ptr, k, 4, 4); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 2 i64 lanes.
+fn i64v2_and_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_and(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 2 i64 lanes.
+fn i64v2_or_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_or(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 2 i64 lanes.
+fn i64v2_xor_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_xor(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 63), zeros coming in.
+fn i64v2_shr_ptr(a_ptr, k): i64v2 { var r: i64v2; iv_shr(&r, a_ptr, k, 2, 8); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 63), cut to the lane.
+fn i64v2_shl_ptr(a_ptr, k): i64v2 { var r: i64v2; iv_shl(&r, a_ptr, k, 2, 8); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 16 u8 lanes.
+fn u8v16_and_ptr(a_ptr, b_ptr): u8v16 { var r: u8v16; iv_and(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 16 u8 lanes.
+fn u8v16_or_ptr(a_ptr, b_ptr): u8v16 { var r: u8v16; iv_or(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 16 u8 lanes.
+fn u8v16_xor_ptr(a_ptr, b_ptr): u8v16 { var r: u8v16; iv_xor(&r, a_ptr, b_ptr, 16, 1); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 7), zeros coming in.
+fn u8v16_shr_ptr(a_ptr, k): u8v16 { var r: u8v16; iv_shr(&r, a_ptr, k, 16, 1); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 7), cut to the lane.
+fn u8v16_shl_ptr(a_ptr, k): u8v16 { var r: u8v16; iv_shl(&r, a_ptr, k, 16, 1); return r; }
+# Byte table lookup (pointer form): r[i] = table[idx[i] & 15].
+fn u8v16_tbl_ptr(table_ptr, idx_ptr): u8v16 { var r: u8v16; iv_tbl8(&r, table_ptr, idx_ptr, 16); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 8 u16 lanes.
+fn u16v8_and_ptr(a_ptr, b_ptr): u16v8 { var r: u16v8; iv_and(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 8 u16 lanes.
+fn u16v8_or_ptr(a_ptr, b_ptr): u16v8 { var r: u16v8; iv_or(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 8 u16 lanes.
+fn u16v8_xor_ptr(a_ptr, b_ptr): u16v8 { var r: u16v8; iv_xor(&r, a_ptr, b_ptr, 8, 2); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 15), zeros coming in.
+fn u16v8_shr_ptr(a_ptr, k): u16v8 { var r: u16v8; iv_shr(&r, a_ptr, k, 8, 2); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 15), cut to the lane.
+fn u16v8_shl_ptr(a_ptr, k): u16v8 { var r: u16v8; iv_shl(&r, a_ptr, k, 8, 2); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 4 u32 lanes.
+fn u32v4_and_ptr(a_ptr, b_ptr): u32v4 { var r: u32v4; iv_and(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 4 u32 lanes.
+fn u32v4_or_ptr(a_ptr, b_ptr): u32v4 { var r: u32v4; iv_or(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 4 u32 lanes.
+fn u32v4_xor_ptr(a_ptr, b_ptr): u32v4 { var r: u32v4; iv_xor(&r, a_ptr, b_ptr, 4, 4); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 31), zeros coming in.
+fn u32v4_shr_ptr(a_ptr, k): u32v4 { var r: u32v4; iv_shr(&r, a_ptr, k, 4, 4); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 31), cut to the lane.
+fn u32v4_shl_ptr(a_ptr, k): u32v4 { var r: u32v4; iv_shl(&r, a_ptr, k, 4, 4); return r; }
+# Packed and (pointer form): r[i] = a[i] & b[i] over 2 u64 lanes.
+fn u64v2_and_ptr(a_ptr, b_ptr): u64v2 { var r: u64v2; iv_and(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed or (pointer form): r[i] = a[i] | b[i] over 2 u64 lanes.
+fn u64v2_or_ptr(a_ptr, b_ptr): u64v2 { var r: u64v2; iv_or(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed xor (pointer form): r[i] = a[i] ^ b[i] over 2 u64 lanes.
+fn u64v2_xor_ptr(a_ptr, b_ptr): u64v2 { var r: u64v2; iv_xor(&r, a_ptr, b_ptr, 2, 8); return r; }
+# Packed logical shift right (pointer form): r[i] = a[i] >> (k & 63), zeros coming in.
+fn u64v2_shr_ptr(a_ptr, k): u64v2 { var r: u64v2; iv_shr(&r, a_ptr, k, 2, 8); return r; }
+# Packed shift left (pointer form): r[i] = a[i] << (k & 63), cut to the lane.
+fn u64v2_shl_ptr(a_ptr, k): u64v2 { var r: u64v2; iv_shl(&r, a_ptr, k, 2, 8); return r; }
+
 # --- Value-form typed wrappers (ALL targets since v6.4.31/.32) ---
 # Gated on CYRIUS_HAS_VAL_SIMD_PARAMS, predefined by every emit path:
 # Win64 PE gained it at v6.4.31 and cx at v6.4.32, and v6.4.81 added it to
@@ -841,4 +932,91 @@ fn i64v2_add(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_add(&r, &a, &b, 2, 8)
 fn i64v2_sub(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_sub(&r, &a, &b, 2, 8); return r; }
 # Packed i64 multiply (value form) — low 64 bits/lane via pmuludq sequencing.
 fn i64v2_mul(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_mul(&r, &a, &b, 2, 8); return r; }
+
+# --- Integer vector bitwise ops, shifts and byte lookup (6.7.22), value form ---
+# The pointer forms' rules hold: `_shr` is logical on every type, a shift count wraps at the lane width.
+# Packed i8 and (value form): r[i] = a[i] & b[i].
+fn i8v16_and(a: i8v16, b: i8v16): i8v16 { var r: i8v16; iv_and(&r, &a, &b, 16, 1); return r; }
+# Packed i8 or (value form): r[i] = a[i] | b[i].
+fn i8v16_or(a: i8v16, b: i8v16): i8v16 { var r: i8v16; iv_or(&r, &a, &b, 16, 1); return r; }
+# Packed i8 xor (value form): r[i] = a[i] ^ b[i].
+fn i8v16_xor(a: i8v16, b: i8v16): i8v16 { var r: i8v16; iv_xor(&r, &a, &b, 16, 1); return r; }
+# Packed i8 logical shift right (value form): r[i] = a[i] >> (k & 7), zeros coming in.
+fn i8v16_shr(a: i8v16, k): i8v16 { var r: i8v16; iv_shr(&r, &a, k, 16, 1); return r; }
+# Packed i8 shift left (value form): r[i] = a[i] << (k & 7), cut to the lane.
+fn i8v16_shl(a: i8v16, k): i8v16 { var r: i8v16; iv_shl(&r, &a, k, 16, 1); return r; }
+# Byte table lookup (value form): r[i] = table[idx[i] & 15].
+fn i8v16_tbl(table: i8v16, idx: i8v16): i8v16 { var r: i8v16; iv_tbl8(&r, &table, &idx, 16); return r; }
+# Packed i16 and (value form): r[i] = a[i] & b[i].
+fn i16v8_and(a: i16v8, b: i16v8): i16v8 { var r: i16v8; iv_and(&r, &a, &b, 8, 2); return r; }
+# Packed i16 or (value form): r[i] = a[i] | b[i].
+fn i16v8_or(a: i16v8, b: i16v8): i16v8 { var r: i16v8; iv_or(&r, &a, &b, 8, 2); return r; }
+# Packed i16 xor (value form): r[i] = a[i] ^ b[i].
+fn i16v8_xor(a: i16v8, b: i16v8): i16v8 { var r: i16v8; iv_xor(&r, &a, &b, 8, 2); return r; }
+# Packed i16 logical shift right (value form): r[i] = a[i] >> (k & 15), zeros coming in.
+fn i16v8_shr(a: i16v8, k): i16v8 { var r: i16v8; iv_shr(&r, &a, k, 8, 2); return r; }
+# Packed i16 shift left (value form): r[i] = a[i] << (k & 15), cut to the lane.
+fn i16v8_shl(a: i16v8, k): i16v8 { var r: i16v8; iv_shl(&r, &a, k, 8, 2); return r; }
+# Packed i32 and (value form): r[i] = a[i] & b[i].
+fn i32v4_and(a: i32v4, b: i32v4): i32v4 { var r: i32v4; iv_and(&r, &a, &b, 4, 4); return r; }
+# Packed i32 or (value form): r[i] = a[i] | b[i].
+fn i32v4_or(a: i32v4, b: i32v4): i32v4 { var r: i32v4; iv_or(&r, &a, &b, 4, 4); return r; }
+# Packed i32 xor (value form): r[i] = a[i] ^ b[i].
+fn i32v4_xor(a: i32v4, b: i32v4): i32v4 { var r: i32v4; iv_xor(&r, &a, &b, 4, 4); return r; }
+# Packed i32 logical shift right (value form): r[i] = a[i] >> (k & 31), zeros coming in.
+fn i32v4_shr(a: i32v4, k): i32v4 { var r: i32v4; iv_shr(&r, &a, k, 4, 4); return r; }
+# Packed i32 shift left (value form): r[i] = a[i] << (k & 31), cut to the lane.
+fn i32v4_shl(a: i32v4, k): i32v4 { var r: i32v4; iv_shl(&r, &a, k, 4, 4); return r; }
+# Packed i64 and (value form): r[i] = a[i] & b[i].
+fn i64v2_and(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_and(&r, &a, &b, 2, 8); return r; }
+# Packed i64 or (value form): r[i] = a[i] | b[i].
+fn i64v2_or(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_or(&r, &a, &b, 2, 8); return r; }
+# Packed i64 xor (value form): r[i] = a[i] ^ b[i].
+fn i64v2_xor(a: i64v2, b: i64v2): i64v2 { var r: i64v2; iv_xor(&r, &a, &b, 2, 8); return r; }
+# Packed i64 logical shift right (value form): r[i] = a[i] >> (k & 63), zeros coming in.
+fn i64v2_shr(a: i64v2, k): i64v2 { var r: i64v2; iv_shr(&r, &a, k, 2, 8); return r; }
+# Packed i64 shift left (value form): r[i] = a[i] << (k & 63), cut to the lane.
+fn i64v2_shl(a: i64v2, k): i64v2 { var r: i64v2; iv_shl(&r, &a, k, 2, 8); return r; }
+# Packed u8 and (value form): r[i] = a[i] & b[i].
+fn u8v16_and(a: u8v16, b: u8v16): u8v16 { var r: u8v16; iv_and(&r, &a, &b, 16, 1); return r; }
+# Packed u8 or (value form): r[i] = a[i] | b[i].
+fn u8v16_or(a: u8v16, b: u8v16): u8v16 { var r: u8v16; iv_or(&r, &a, &b, 16, 1); return r; }
+# Packed u8 xor (value form): r[i] = a[i] ^ b[i].
+fn u8v16_xor(a: u8v16, b: u8v16): u8v16 { var r: u8v16; iv_xor(&r, &a, &b, 16, 1); return r; }
+# Packed u8 logical shift right (value form): r[i] = a[i] >> (k & 7), zeros coming in.
+fn u8v16_shr(a: u8v16, k): u8v16 { var r: u8v16; iv_shr(&r, &a, k, 16, 1); return r; }
+# Packed u8 shift left (value form): r[i] = a[i] << (k & 7), cut to the lane.
+fn u8v16_shl(a: u8v16, k): u8v16 { var r: u8v16; iv_shl(&r, &a, k, 16, 1); return r; }
+# Byte table lookup (value form): r[i] = table[idx[i] & 15].
+fn u8v16_tbl(table: u8v16, idx: u8v16): u8v16 { var r: u8v16; iv_tbl8(&r, &table, &idx, 16); return r; }
+# Packed u16 and (value form): r[i] = a[i] & b[i].
+fn u16v8_and(a: u16v8, b: u16v8): u16v8 { var r: u16v8; iv_and(&r, &a, &b, 8, 2); return r; }
+# Packed u16 or (value form): r[i] = a[i] | b[i].
+fn u16v8_or(a: u16v8, b: u16v8): u16v8 { var r: u16v8; iv_or(&r, &a, &b, 8, 2); return r; }
+# Packed u16 xor (value form): r[i] = a[i] ^ b[i].
+fn u16v8_xor(a: u16v8, b: u16v8): u16v8 { var r: u16v8; iv_xor(&r, &a, &b, 8, 2); return r; }
+# Packed u16 logical shift right (value form): r[i] = a[i] >> (k & 15), zeros coming in.
+fn u16v8_shr(a: u16v8, k): u16v8 { var r: u16v8; iv_shr(&r, &a, k, 8, 2); return r; }
+# Packed u16 shift left (value form): r[i] = a[i] << (k & 15), cut to the lane.
+fn u16v8_shl(a: u16v8, k): u16v8 { var r: u16v8; iv_shl(&r, &a, k, 8, 2); return r; }
+# Packed u32 and (value form): r[i] = a[i] & b[i].
+fn u32v4_and(a: u32v4, b: u32v4): u32v4 { var r: u32v4; iv_and(&r, &a, &b, 4, 4); return r; }
+# Packed u32 or (value form): r[i] = a[i] | b[i].
+fn u32v4_or(a: u32v4, b: u32v4): u32v4 { var r: u32v4; iv_or(&r, &a, &b, 4, 4); return r; }
+# Packed u32 xor (value form): r[i] = a[i] ^ b[i].
+fn u32v4_xor(a: u32v4, b: u32v4): u32v4 { var r: u32v4; iv_xor(&r, &a, &b, 4, 4); return r; }
+# Packed u32 logical shift right (value form): r[i] = a[i] >> (k & 31), zeros coming in.
+fn u32v4_shr(a: u32v4, k): u32v4 { var r: u32v4; iv_shr(&r, &a, k, 4, 4); return r; }
+# Packed u32 shift left (value form): r[i] = a[i] << (k & 31), cut to the lane.
+fn u32v4_shl(a: u32v4, k): u32v4 { var r: u32v4; iv_shl(&r, &a, k, 4, 4); return r; }
+# Packed u64 and (value form): r[i] = a[i] & b[i].
+fn u64v2_and(a: u64v2, b: u64v2): u64v2 { var r: u64v2; iv_and(&r, &a, &b, 2, 8); return r; }
+# Packed u64 or (value form): r[i] = a[i] | b[i].
+fn u64v2_or(a: u64v2, b: u64v2): u64v2 { var r: u64v2; iv_or(&r, &a, &b, 2, 8); return r; }
+# Packed u64 xor (value form): r[i] = a[i] ^ b[i].
+fn u64v2_xor(a: u64v2, b: u64v2): u64v2 { var r: u64v2; iv_xor(&r, &a, &b, 2, 8); return r; }
+# Packed u64 logical shift right (value form): r[i] = a[i] >> (k & 63), zeros coming in.
+fn u64v2_shr(a: u64v2, k): u64v2 { var r: u64v2; iv_shr(&r, &a, k, 2, 8); return r; }
+# Packed u64 shift left (value form): r[i] = a[i] << (k & 63), cut to the lane.
+fn u64v2_shl(a: u64v2, k): u64v2 { var r: u64v2; iv_shl(&r, &a, k, 2, 8); return r; }
 #endif

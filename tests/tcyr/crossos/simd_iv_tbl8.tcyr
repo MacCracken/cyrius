@@ -1,0 +1,139 @@
+# simd_iv_tbl8.tcyr — iv_tbl8(dst, table, idx, n): dst[i] = table[idx[i] & 15] on every target
+# (6.7.22; proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md, part B).
+#
+# The two native instructions disagree past the low four bits — pshufb answers 0 for an index with
+# bit 7 set, tbl for any index past 15 — so the kernel masks the index first and every index 0 .. 255
+# is a row. The table is read whole before the first store: with dst == table, a kernel that read it
+# again for the second lane (or the second register) would look up in its own output, and each target
+# would give different bytes. CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+
+var TB[4];                       # 32 bytes: the table and 16 past it, which no lookup may reach
+var IX[40];                      # 320 bytes each
+var D[40];
+const GUARD = 0xA5;
+const CAP = 320;
+
+# entry(i) is non-zero and distinct, so a 0 from an unmasked index cannot pass; past the table, 0xEE
+fn entry(i): i64 { return (i * 13 + 7) & 0xFF; }
+fn setup(): i64 {
+    var i = 0;
+    while (i < 32) { store8(&TB + i, if (i < 16) { entry(i) } else { 0xEE }); i = i + 1; }
+    i = 0;
+    while (i < CAP) { store8(&IX + i, i & 0xFF); store8(&D + i, GUARD); i = i + 1; }
+    return 0;
+}
+fn guard_from(p, at): i64 {
+    while (at < CAP) { if (load8(p + at) != GUARD) { return 1000 + at; } at = at + 1; }
+    return 0;
+}
+
+# every index 0 .. 255, and 64 again: 20 whole registers
+fn every(): i64 {
+    setup();
+    iv_tbl8(&D, &TB, &IX, 320);
+    var i = 0;
+    while (i < 320) { if (load8(&D + i) != entry(i & 15)) { return i + 1; } i = i + 1; }
+    return 0;
+}
+assert_eq(every(), 0, "every index 0..255 reads entry idx & 15");
+
+fn one(ix): i64 {                # one index, through the tail and through a register
+    setup();
+    store8(&IX, ix);
+    iv_tbl8(&D, &TB, &IX, 1);
+    if (guard_from(&D, 1) != 0) { return -1; }
+    var t = load8(&D);
+    store8(&IX + 15, ix);
+    iv_tbl8(&D, &TB, &IX, 16);
+    if (load8(&D + 15) != t) { return -2; }
+    return t;
+}
+assert_eq(one(0), 7, "index 0 reads entry 0");
+assert_eq(one(15), 202, "index 15 reads entry 15");
+assert_eq(one(16), 7, "index 16 reads entry 0 (tbl alone gives 0)");
+assert_eq(one(128), 7, "index 128 reads entry 0 (pshufb alone gives 0)");
+assert_eq(one(255), 202, "index 255 reads entry 15");
+
+fn lens(): i64 {                 # a run-time n, exact
+    var n = 0;
+    while (n <= 50) {
+        setup();
+        iv_tbl8(&D, &TB, &IX + 200, n);
+        var i = 0;
+        while (i < n) { if (load8(&D + i) != entry((200 + i) & 15)) { return n * 1000 + i + 1; } i = i + 1; }
+        if (guard_from(&D, n) != 0) { return n * 1000 + 999; }
+        n = n + 1;
+    }
+    return 0;
+}
+assert_eq(lens(), 0, "n 0..50 writes exactly n bytes");
+fn litlens(): i64 {              # a literal n: 1, 5, 15, 16 (no tail), 17, 33
+    setup(); iv_tbl8(&D, &TB, &IX, 5); if (guard_from(&D, 5) != 0 || load8(&D + 4) != entry(4)) { return 5; }
+    setup(); iv_tbl8(&D, &TB, &IX, 15); if (guard_from(&D, 15) != 0 || load8(&D + 14) != entry(14)) { return 15; }
+    setup(); iv_tbl8(&D, &TB, &IX, 16); if (guard_from(&D, 16) != 0 || load8(&D + 15) != entry(15)) { return 16; }
+    setup(); iv_tbl8(&D, &TB, &IX, 17); if (guard_from(&D, 17) != 0 || load8(&D + 16) != entry(0)) { return 17; }
+    setup(); iv_tbl8(&D, &TB, &IX, 33); if (guard_from(&D, 33) != 0 || load8(&D + 32) != entry(0)) { return 33; }
+    return 0;
+}
+assert_eq(litlens(), 0, "a literal n of 5, 15, 16, 17 and 33 is exact");
+
+fn over_idx(n): i64 {            # dst == idx
+    setup();
+    iv_tbl8(&IX, &TB, &IX, n);
+    var i = 0;
+    while (i < CAP) {
+        var w = i & 0xFF;
+        if (i < n) { w = entry(i & 15); }
+        if (load8(&IX + i) != w) { return i + 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+assert_eq(over_idx(5), 0, "dst == idx, n = 5");
+assert_eq(over_idx(16), 0, "dst == idx, n = 16");
+assert_eq(over_idx(33), 0, "dst == idx, n = 33");
+
+# dst == table: every lane reads the table as it was. The indices run backwards (15, 14, ..), so a lane
+# past the first that read the table again would find an entry already written over.
+fn over_table(n): i64 {
+    setup();
+    var i = 0;
+    while (i < 32) { store8(&IX + i, 15 - (i & 15)); i = i + 1; }
+    store8(&IX, 3);
+    store8(&IX + 1, 0);          # lane 1 reads entry 0, which lane 0 has just written
+    iv_tbl8(&TB, &TB, &IX, n);
+    i = 0;
+    while (i < 32) {
+        var w = 0xEE;
+        if (i < 16) { w = entry(i); }
+        if (i < n) { w = entry(load8(&IX + i)); }
+        if (load8(&TB + i) != w) { return i + 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+assert_eq(over_table(5), 0, "dst == table, n = 5: the table is read once, before the first store");
+assert_eq(over_table(16), 0, "dst == table, n = 16");
+assert_eq(over_table(20), 0, "dst == table, n = 20: a register, then a tail from the same table");
+
+# hex digits, the byte lookup's usual use: the low nibble, then the high one brought down by a shift
+fn hex(): i64 {
+    var digits = "0123456789abcdef";
+    var lo[16];
+    var hi[16];
+    setup();
+    iv_tbl8(&lo, digits, &IX + 0xA0, 16);
+    iv_shr(&hi, &IX + 0xA0, 4, 16, 1);
+    iv_tbl8(&hi, digits, &hi, 16);
+    var i = 0;
+    while (i < 16) {
+        if (load8(&hi + i) != 97) { return 100 + i; }                   # 'a', of 0xA0 .. 0xAF
+        if (load8(&lo + i) != load8(digits + i)) { return 200 + i; }
+        i = i + 1;
+    }
+    return 0;
+}
+assert_eq(hex(), 0, "hex digits of 0xA0..0xAF through iv_shr and iv_tbl8");
+
+var r = assert_summary();

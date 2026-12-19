@@ -1856,6 +1856,10 @@ _chk_gate "$ROOT/tests/gates/codegen/aggregate_copy_assign_slots.sh"
 # picker on, and a SILENT write into the argument object with it off.
 # ⚠ The fixpoint and seed-derive are blind — cycc has zero call sites of these intrinsics.
 _chk_gate "$ROOT/tests/gates/codegen/simd_intrinsic_operand_slots.sh"
+# 6.7.22 — iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 and their lib/simd.cyr wrappers: the three crossos
+# files on x86, aarch64 (qemu), cx (cxvm) and PE (wine), the written-count refusals, and the packed instructions
+# themselves on x86 and aarch64 (a per-lane loop would pass every value row). Ten `# mutant:` lines.
+_chk_gate "$ROOT/tests/gates/codegen/simd_iv_ops_every_target.sh"
 
 # ⛔ v6.6.2 — an `object;` build exported libc-reserved names as PREEMPTIBLE globals, so a linked
 # C library's own calls bound to cyrius's implementations. `memchr` returns an OFFSET or -1 where

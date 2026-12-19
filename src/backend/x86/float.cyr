@@ -613,8 +613,23 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
     return 0;
 }
 
+# The `[rdx+rsi*w]` SIB byte and the lanes of one xmm for a lane byte-width. Tables, not 16 / w: a refused width (0,
+# 32, ..) still reaches the emitters after its error, and is read as 1.
+fn _VK_IV_SIB(w): i64 {
+    if (w == 2) { return 0x72; }
+    if (w == 4) { return 0xB2; }
+    if (w == 8) { return 0xF2; }
+    return 0x32;
+}
+fn _VK_IV_LANES(w): i64 {
+    if (w == 2) { return 8; }
+    if (w == 4) { return 4; }
+    if (w == 8) { return 2; }
+    return 16;
+}
+
 # v6.4.6 (Phase 3a) — EMIT_IVEC_BINOP(S, op, w, vbase) — packed INTEGER
-# dst[i] = a[i] OP b[i]. op: 0=add 1=sub 2=mul. w = lane byte-width (1/2/4/8).
+# dst[i] = a[i] OP b[i]. op: 0=add 1=sub 2=mul 3=and 4=or 5=xor (6.7.22). w = lane byte-width (1/2/4/8).
 # Descriptor-driven (the "one integer op-table" the Phase-0 encoding was designed
 # for): one 128-bit movups load/store per iter (reusing the f32v4 pattern), the
 # op is padd{b,w,d,q} / psub{b,w,d,q} / pmullw|pmulld selected by w, and rsi
@@ -624,10 +639,8 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
 # pmulb). All integer ops carry the 66 prefix (packed-integer SSE2). The scalar tail
 # is _VK_IV_BODY: one lane through rax at width w.
 fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
-    var sib = 0x32; var step = 16;                       # w == 1: [rdx+rsi*1], +16 lanes
-    if (w == 2) { sib = 0x72; step = 8; }
-    if (w == 4) { sib = 0xB2; step = 4; }
-    if (w == 8) { sib = 0xF2; step = 2; }
+    var sib = _VK_IV_SIB(w);
+    var step = _VK_IV_LANES(w);
     var tail = _simd_tail(step);
     var top = _VK_OPEN(S, step, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # a base
@@ -667,6 +680,9 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
         }
         else { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); }
     }
+    if (op == 3) { _VK_OP(S, 0x66, 0xDB, 0xC1); }         # pand xmm0, xmm1 — every width alike
+    if (op == 4) { _VK_OP(S, 0x66, 0xEB, 0xC1); }         # por
+    if (op == 5) { _VK_OP(S, 0x66, 0xEF, 0xC1); }         # pxor
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # dst base
     EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, sib);   # movups [rdx+rsi*w], xmm0
     _VK_CLOSE(S, top, step);                              # add rsi, step (16/w lanes)
@@ -698,9 +714,144 @@ fn _VK_IV_BODY(S, op, w, vbase, sib): i64 {
     if (op == 0) { EB(S, 0x02 | wide); }                             # add al.., b[i]
     if (op == 1) { EB(S, 0x2A | wide); }                             # sub al.., b[i]
     if (op == 2) { EB(S, 0x0F); EB(S, 0xAF); }                       # imul ax.., b[i]
+    if (op == 3) { EB(S, 0x22 | wide); }                             # and al.., b[i]
+    if (op == 4) { EB(S, 0x0A | wide); }                             # or  al.., b[i]
+    if (op == 5) { EB(S, 0x32 | wide); }                             # xor al.., b[i]
     EB(S, 0x04); EB(S, sib);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     _VK_IV_PFX(S, w); EB(S, 0x88 | wide); EB(S, 0x04); EB(S, sib);   # mov dst[i], al..
+    return 0;
+}
+
+# mov edx, v; movd xmm2, edx; pshufd xmm2, xmm2, 0 — the dword v in every dword of xmm2.
+fn _VK_SPLAT_XMM2(S, v): i64 {
+    EB(S, 0xBA);
+    EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF); EB(S, (v >> 16) & 0xFF); EB(S, (v >> 24) & 0xFF);
+    _VK_SPLAT_EDX(S);
+    return 0;
+}
+fn _VK_SPLAT_EDX(S): i64 {
+    _VK_OP(S, 0x66, 0x6E, 0xD2);                                     # movd xmm2, edx
+    _VK_OP(S, 0x66, 0x70, 0xD2); EB(S, 0);                           # pshufd xmm2, xmm2, 0
+    return 0;
+}
+
+# ---- iv_shr (op 0) / iv_shl (op 1): dst[i] = a[i] shifted by one count, zeros coming in. Slots dst, a, k. ----
+# k >= 0 is a count written as a number, 0 .. 8*w - 1 (the parser refused any other) and the shift an immediate; -1 a
+# computed one, taken from its slot into xmm3 wrapped at the lane width — SSE's own shift by a count past the lane
+# gives 0, not the wrap. SSE has no byte shift, so w == 1 shifts words and xmm2 masks off what came in from the
+# neighbouring byte: 0xFF >> k, or the low byte of 0xFF << k, in every byte. Both are set up before _VK_OPEN, while rcx
+# and rdx are free (rax holds n). CHANGELOG [6.7.22]
+fn _VK_IV_SHIFT_SETUP(S, op, w, vbase, k): i64 {
+    if (k >= 0) {
+        if (w != 1) { return 0; }
+        var m = 0xFF >> k;
+        if (op == 1) { m = (0xFF << k) & 0xFF; }
+        _VK_SPLAT_XMM2(S, m * 0x01010101);
+        return 0;
+    }
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+    EB(S, 0x83); EB(S, 0xE2); EB(S, (w * 8 - 1) & 0x3F);             # and edx, 8*w - 1
+    _VK_OP(S, 0x66, 0x6E, 0xDA);                                     # movd xmm3, edx
+    if (w != 1) { return 0; }
+    EB(S, 0x89); EB(S, 0xD1);                                        # mov ecx, edx
+    EB(S, 0xBA); EB(S, 0xFF); EB(S, 0); EB(S, 0); EB(S, 0);          # mov edx, 0xFF
+    EB(S, 0xD3);
+    if (op == 1) { EB(S, 0xE2); } else { EB(S, 0xEA); }              # shl / shr edx, cl
+    EB(S, 0x0F); EB(S, 0xB6); EB(S, 0xD2);                           # movzx edx, dl
+    EB(S, 0x69); EB(S, 0xD2); EB(S, 1); EB(S, 1); EB(S, 1); EB(S, 1);   # imul edx, edx, 0x01010101
+    _VK_SPLAT_EDX(S);
+    return 0;
+}
+# xmm0's lanes shifted: ps{r,l}l{w,d,q} by k (66 0F 71/72/73 /2 or /6 ib) or by xmm3 (66 0F D1-D3 / F1-F3), then the
+# byte mask. The tail runs it on one zero-extended lane.
+fn _VK_IV_SHIFT_OP(S, op, w, k): i64 {
+    var z = 0;                                                       # the word form, w = 1 too
+    if (w == 4) { z = 1; }
+    if (w == 8) { z = 2; }
+    if (k >= 0) {
+        if (op == 1) { _VK_OP(S, 0x66, 0x71 + z, 0xF0); } else { _VK_OP(S, 0x66, 0x71 + z, 0xD0); }
+        EB(S, k);
+    } else {
+        if (op == 1) { _VK_OP(S, 0x66, 0xF1 + z, 0xC3); } else { _VK_OP(S, 0x66, 0xD1 + z, 0xC3); }
+    }
+    if (w == 1) { _VK_OP(S, 0x66, 0xDB, 0xC2); }                     # pand xmm0, xmm2
+    return 0;
+}
+# One lane at [rdx+rsi*w], zero-extended, through eax / rax into xmm(reg); and back out of xmm0.
+fn _VK_IV_LANE_LD(S, w, sib, reg): i64 {
+    if (w == 8) { EB(S, 0x48); }
+    if (w == 1) { EB(S, 0x0F); EB(S, 0xB6); }                        # movzx eax, byte
+    elif (w == 2) { EB(S, 0x0F); EB(S, 0xB7); }                      # movzx eax, word
+    else { EB(S, 0x8B); }                                            # mov eax / rax
+    EB(S, 0x04); EB(S, sib);
+    EB(S, 0x66);
+    if (w == 8) { EB(S, 0x48); }
+    EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0 | (reg << 3));              # movd / movq xmm(reg), eax / rax
+    return 0;
+}
+fn _VK_IV_LANE_ST(S, w, vbase, sib): i64 {
+    EB(S, 0x66);
+    if (w == 8) { EB(S, 0x48); }
+    EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xC0);                           # movd / movq eax / rax, xmm0
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_IV_PFX(S, w);
+    if (w == 1) { EB(S, 0x88); } else { EB(S, 0x89); }               # mov dst[i], al..
+    EB(S, 0x04); EB(S, sib);
+    return 0;
+}
+fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 {
+    var sib = _VK_IV_SIB(w);
+    var step = _VK_IV_LANES(w);
+    _VK_IV_SHIFT_SETUP(S, op, w, vbase, k);
+    var tail = _simd_tail(step);
+    var top = _VK_OPEN(S, step, tail);
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_MOV(S, 0, 0x10, 0x04, sib);                                  # movups xmm0, a[i..]
+    _VK_IV_SHIFT_OP(S, op, w, k);
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, 0, 0x11, 0x04, sib);                                  # movups dst[i..], xmm0
+    _VK_CLOSE(S, top, step);
+    if (tail == 1) {
+        var t = _VK_TAIL(S, step);
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+        _VK_IV_LANE_LD(S, w, sib, 0);
+        _VK_IV_SHIFT_OP(S, op, w, k);
+        _VK_IV_LANE_ST(S, w, vbase, sib);
+        _VK_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+
+# iv_tbl8(dst, table, idx, n): dst[i] = table[idx[i] & 15]. The 16 table bytes are read once, into xmm3, before any
+# store, so dst may be the table itself (on every target alike); xmm2 holds the 0x0F mask — pshufb alone answers 0 for
+# an index with bit 7 set, aarch64's tbl for one past 15. SSSE3, as iv_dp8's phaddd. CHANGELOG [6.7.22]
+fn _VK_TBL8_OP(S): i64 {
+    _VK_OP(S, 0x66, 0xDB, 0xCA);                                     # pand xmm1, xmm2
+    _VK_OP(S, 0x66, 0x6F, 0xC3);                                     # movdqa xmm0, xmm3
+    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x00); EB(S, 0xC1);   # pshufb xmm0, xmm1
+    return 0;
+}
+fn EMIT_IVEC_TBL8(S, vbase): i64 {
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x1A);                           # movups xmm3, [rdx]
+    _VK_SPLAT_XMM2(S, 0x0F0F0F0F);
+    var tail = _simd_tail(16);
+    var top = _VK_OPEN(S, 16, tail);
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+    _VK_MOV(S, 0, 0x10, 0x0C, 0x32);                                 # movups xmm1, idx[i..]
+    _VK_TBL8_OP(S);
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, 0, 0x11, 0x04, 0x32);                                 # movups dst[i..], xmm0
+    _VK_CLOSE(S, top, 16);
+    if (tail == 1) {
+        var t = _VK_TAIL(S, 16);
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+        _VK_IV_LANE_LD(S, 1, 0x32, 1);
+        _VK_TBL8_OP(S);
+        _VK_IV_LANE_ST(S, 1, vbase, 0x32);
+        _VK_CLOSE(S, t, 1);
+    }
     return 0;
 }
 

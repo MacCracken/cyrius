@@ -4452,15 +4452,19 @@ fn _VKA_AT(S, idx, shw, word): i64 {
     EW(S, word);
     return 0;
 }
-# ldr / str of register `reg` at [x12]: kind 0 = q (the packed loop), 1 = d, 2 = s.
+# ldr / str of register `reg` at [x12]: kind 0 = q (the packed loop), 1 = d, 2 = s, 3 = b, 4 = h.
 fn _VKA_LD(kind, reg): i64 {
     if (kind == 1) { return 0xFD400180 | reg; }
     if (kind == 2) { return 0xBD400180 | reg; }
+    if (kind == 3) { return 0x3D400180 | reg; }
+    if (kind == 4) { return 0x7D400180 | reg; }
     return 0x3DC00180 | reg;
 }
 fn _VKA_ST(kind, reg): i64 {
     if (kind == 1) { return 0xFD000180 | reg; }
     if (kind == 2) { return 0xBD000180 | reg; }
+    if (kind == 3) { return 0x3D000180 | reg; }
+    if (kind == 4) { return 0x7D000180 | reg; }
     return 0x3D800180 | reg;
 }
 # dst[i] = a[i] <opw> b[i] — slots dst, a, b; v0 / v1 (or d|s 0 / 1).
@@ -4545,18 +4549,35 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
     EW(S, 0x1E260040);                # fmov w0, s2   — f32 bits → x0
     return 0;
 }
+# `add x12, x12, x11, lsl #k` for a lane byte-width, k = log2 w.
+fn _VKA_IV_SH(w): i64 {
+    if (w == 2) { return 0x8B0B058C; }
+    if (w == 4) { return 0x8B0B098C; }
+    if (w == 8) { return 0x8B0B0D8C; }
+    return 0x8B0B018C;
+}
+# The lanes of one q register. A table, not 16 / w: a refused or unparsed width (0, 32, ..) still reaches the emitters
+# after its error, and 16 / 0 (or a literal count % 0 in _simd_tail) killed cycc with SIGFPE. CHANGELOG [6.7.19]
+fn _VKA_IV_LANES(w): i64 {
+    if (w == 2) { return 8; }
+    if (w == 4) { return 4; }
+    if (w == 8) { return 2; }
+    return 16;
+}
+
 # SIMD Phase 5 (v6.4.30) — packed integer add/sub/mul on aarch64 NEON, width-dispatched.
 # w = element bytes (1/2/4/8 → i8/i16/i32/i64); 16/w lanes per 128-bit iter. op 0=add, 1=sub,
 # 2=mul. add/sub via ADD/SUB `.16b/.8h/.4s/.2d`; MUL uses `.8h/.4s` for i16/i32, and i64 (w==8)
 # is synthesized from 2 scalar GPR products (NEON has no .2d integer mul); i8 (w==1) hard-errors
 # (SSE/NEON have no 8-bit vector mul — matched to x86, v6.4.53). Slots:
 # vbase=dst, +1=a, +2=b; n in x0. Mirrors EMIT_F32V_LOOP with a per-width stride/op. llvm-mc.
+# op 3 = and, 4 = orr, 5 = eor (6.7.22): `.16b` at every width.
 fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
-    var shcode = 0x8B0B018C;                  # w==1: add x12, x12, x11, lsl #0
-    if (w == 2) { shcode = 0x8B0B058C; }      # lsl #1
-    if (w == 4) { shcode = 0x8B0B098C; }      # lsl #2
-    if (w == 8) { shcode = 0x8B0B0D8C; }      # lsl #3
+    var shcode = _VKA_IV_SH(w);
     var opword = 0;
+    if (op == 3) { opword = 0x4E211C00; }   # and v0.16b, v0.16b, v1.16b
+    if (op == 4) { opword = 0x4EA11C00; }   # orr
+    if (op == 5) { opword = 0x6E211C00; }   # eor
     if (op == 0) {   # add v0.T, v0.T, v1.T
         if (w == 1) { opword = 0x4E218400; }
         if (w == 2) { opword = 0x4E618400; }
@@ -4576,12 +4597,7 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
         if (w == 1) { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); }
         if (w == 8) { i64mul = 1; }   # NEON has no .2d integer mul — see the inline synthesis
     }
-    # A table, not 16 / w: a refused or unparsed width (0, 32, ..) still reaches here after its
-    # error, and 16 / 0 (or a literal count % 0 in _simd_tail) killed cycc with SIGFPE. CHANGELOG [6.7.19]
-    var lanes = 16;
-    if (w == 2) { lanes = 8; }
-    if (w == 4) { lanes = 4; }
-    if (w == 8) { lanes = 2; }
+    var lanes = _VKA_IV_LANES(w);
     var tail = _simd_tail(lanes);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
     var top = _VKA_OPEN(S, lanes, tail);
@@ -4627,11 +4643,90 @@ fn _VKA_IV_BODY(S, op, w, vbase, shcode): i64 {
     var opw = 0x0B0E01AD;                                 # add w13, w13, w14
     if (op == 1) { opw = 0x4B0E01AD; }                    # sub w13, w13, w14
     if (op == 2) { opw = 0x1B0E7DAD; }                    # mul w13, w13, w14
+    if (op == 3) { opw = 0x0A0E01AD; }                    # and w13, w13, w14
+    if (op == 4) { opw = 0x2A0E01AD; }                    # orr w13, w13, w14
+    if (op == 5) { opw = 0x4A0E01AD; }                    # eor w13, w13, w14
     if (w == 8) { opw = opw | 0x80000000; }               # the x forms (sf = 1)
     _VKA_AT(S, vbase + 1, shcode, ldw);                   # w13 = a[i]
     _VKA_AT(S, vbase + 2, shcode, ldw + 1);               # w14 = b[i]
     EW(S, opw);
     _VKA_AT(S, vbase, shcode, stw);                       # dst[i] = w13
+    return 0;
+}
+
+# ---- iv_shr (op 0) / iv_shl (op 1): dst[i] = a[i] shifted by one count, zeros coming in. Slots dst, a, k. ----
+# k >= 0 is a count written as a number, 0 .. 8*w - 1 (the parser refused any other): ushr / shl by an immediate.
+# -1 is a computed one: wrapped at the lane width, negated for the right shift, in every lane of v3 for ushl, which
+# shifts right by a negative count. ⛔ `ushr #0` HAS NO ENCODING: the formula at k = 0 is the next wider lane's ushr by
+# its whole width, which zeroes every lane without a word — so a written 0 is no instruction. Returns the lane-loop's
+# vector word, 0 for none. Call with n already in x10: EFLLOAD writes x0. CHANGELOG [6.7.22]
+fn _VKA_IV_SHIFT_SETUP(S, op, w, vbase, k): i64 {
+    var b = 8; var dupw = 0x4E010C03; var ushl = 0x6E234400; var andw = 0x92400800;        # .16b, and x0, x0, #7
+    if (w == 2) { b = 16; dupw = 0x4E020C03; ushl = 0x6E634400; andw = 0x92400C00; }       # .8h, #15
+    if (w == 4) { b = 32; dupw = 0x4E040C03; ushl = 0x6EA34400; andw = 0x92401000; }       # .4s, #31
+    if (w == 8) { b = 64; dupw = 0x4E080C03; ushl = 0x6EE34400; andw = 0x92401400; }       # .2d, #63
+    if (k >= 0) {
+        if (op == 1) { return 0x4F005400 | ((b + k) << 16); }                              # shl v0.T, v0.T, #k
+        if (k == 0) { return 0; }
+        return 0x6F000400 | ((2 * b - k) << 16);                                           # ushr v0.T, v0.T, #k
+    }
+    EFLLOAD(S, vbase + 2);
+    EW(S, andw);
+    if (op == 0) { EW(S, 0xCB0003E0); }                                                    # neg x0, x0
+    EW(S, dupw);                                                                           # dup v3.T, w0 / x0
+    return ushl;                                                                           # ushl v0.T, v0.T, v3.T
+}
+# One step: ldr (q, or the lane's b / h / s / d, which zeroes the rest of the register), the vector word, str.
+fn _VKA_IV_SHIFT_BODY(S, vbase, shcode, kind, word): i64 {
+    _VKA_AT(S, vbase + 1, shcode, _VKA_LD(kind, 0));
+    if (word != 0) { EW(S, word); }
+    _VKA_AT(S, vbase, shcode, _VKA_ST(kind, 0));
+    return 0;
+}
+fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 {
+    var shcode = _VKA_IV_SH(w);
+    var lanes = _VKA_IV_LANES(w);
+    var kind = 3;
+    if (w == 2) { kind = 4; }
+    if (w == 4) { kind = 2; }
+    if (w == 8) { kind = 1; }
+    EW(S, 0xAA0003EA);                # mov x10, x0   — n
+    var word = _VKA_IV_SHIFT_SETUP(S, op, w, vbase, k);
+    var tail = _simd_tail(lanes);
+    var top = _VKA_OPEN(S, lanes, tail);
+    _VKA_IV_SHIFT_BODY(S, vbase, shcode, 0, word);
+    _VKA_CLOSE(S, top, lanes);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, lanes);
+        _VKA_IV_SHIFT_BODY(S, vbase, shcode, kind, word);
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+
+# iv_tbl8(dst, table, idx, n): dst[i] = table[idx[i] & 15]. The 16 table bytes are read once, into v3, before any store,
+# so dst may be the table itself; v2 holds the 0x0F mask (tbl alone answers 0 for an index past 15). CHANGELOG [6.7.22]
+fn _VKA_TBL8_BODY(S, vbase, kind): i64 {
+    _VKA_AT(S, vbase + 2, 0x8B0B018C, _VKA_LD(kind, 1));
+    EW(S, 0x4E221C21);                # and v1.16b, v1.16b, v2.16b
+    EW(S, 0x4E010060);                # tbl v0.16b, {v3.16b}, v1.16b
+    _VKA_AT(S, vbase, 0x8B0B018C, _VKA_ST(kind, 0));
+    return 0;
+}
+fn EMIT_IVEC_TBL8(S, vbase): i64 {
+    EW(S, 0xAA0003EA);                # mov x10, x0   — n
+    EFLLOAD(S, vbase + 1);
+    EW(S, 0x3DC00003);                # ldr q3, [x0]
+    EW(S, 0x4F00E5E2);                # movi v2.16b, #15
+    var tail = _simd_tail(16);
+    var top = _VKA_OPEN(S, 16, tail);
+    _VKA_TBL8_BODY(S, vbase, 0);
+    _VKA_CLOSE(S, top, 16);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 16);
+        _VKA_TBL8_BODY(S, vbase, 3);
+        _VKA_CLOSE(S, t, 1);
+    }
     return 0;
 }
 

@@ -140,19 +140,100 @@ fn _simd_tail(lanes): i64 {
 # A vector intrinsic's first k + 1 arguments, the cursor past its `(`: k stash slots reserved from the frame's top
 # (before any argument is parsed, and again as a max after), each of the first k arguments stashed in its slot in
 # order, the (k+1)-th — the count — left in rax and marked (`_simd_n_mark`). Returns the first slot. CHANGELOG [6.7.20]
+# The k-th argument's tokens are [_simd_kts, _simd_kte), set once the count is parsed: an argument may hold another
+# vector intrinsic, which comes through here too. CHANGELOG [6.7.22]
+var _simd_kts = 0;
+var _simd_kte = 0;
 fn _simd_args(S, k): i64 {
     var vb = GFLC(S);
     _SIMD_RESERVE(S, vb, k);
     var i = 0;
+    var ts = 0;
+    var te = 0;
     while (i < k) {
-        PCMPE(S); _SIMD_STASH(S, vb + i);
+        ts = GTI(S);
+        PCMPE(S);
+        te = GTI(S);
+        _SIMD_STASH(S, vb + i);
         _expect_step(S, 31);
         i = i + 1;
     }
     PCMPE(S);
     _SIMD_RESERVE(S, vb, k);   # max, never a lowering assignment
     _simd_n_mark(S);
+    _simd_kts = ts;
+    _simd_kte = te;
     return vb;
+}
+
+# ---- iv_*'s last argument, the lane byte-width, and the shifts' count ----
+fn _iv_width_ok(w): i64 {
+    if (w == 1 || w == 2 || w == 4 || w == 8) { return 1; }
+    return 0;
+}
+# `, w`: a number literal, 1 / 2 / 4 / 8. The width as written — a refused one too, which the emitters read through
+# tables (never `16 / w`). A missing width keeps the `;` (6.7.17).
+fn _iv_width(S): i64 {
+    _expect_step(S, 31);
+    if (PEEKT(S) != 1) { ERR_MSG(S, "iv width arg must be a literal 1/2/4/8", 38); }
+    var w = PEEKV(S);
+    if (_iv_width_ok(w) == 0) { ERR_MSG(S, "iv width must be 1/2/4/8", 24); }
+    if (_sync_stop_at(S) == 0) { STI(S, GTI(S) + 1); }
+    return w;
+}
+# 1 = the argument at tokens [ts, te) is a number as written — `N` or `-N`, parentheses around it or not — and its
+# value is in _iv_klit. A const or an expression is a computed count, which wraps at the lane width.
+var _iv_klit = 0;
+fn _iv_count_lit(S, ts, te): i64 {
+    while (te - ts > 2) {
+        if (TOKTYP(S, ts) != 10) { return 0; }
+        if (TOKTYP(S, te - 1) != 11) { return 0; }
+        ts = ts + 1;
+        te = te - 1;
+    }
+    if (te - ts < 1) { return 0; }
+    if (te - ts == 1) {
+        _iv_klit = TOKVAL(S, ts);
+        if (TOKTYP(S, ts) == 1) { return 1; }
+        return 0;
+    }
+    if (TOKTYP(S, ts) != 7) { return 0; }
+    if (TOKTYP(S, ts + 1) != 1) { return 0; }
+    _iv_klit = 0 - TOKVAL(S, ts + 1);
+    return 1;
+}
+# A written count no lane of width w has, refused at the count (token ts). The width is parsed by then, so the cursor
+# goes back for the report, made in sync: the statement ends at its own `;` and the next one is parsed.
+fn _iv_count_refuse(S, ts, w): i64 {
+    var at = GTI(S);
+    STI(S, ts);
+    _refuse_in_sync(S);
+    if (w == 1) { ERR_MSG(S, "iv shift count must be 0..7 for width 1", 39); }
+    if (w == 2) { ERR_MSG(S, "iv shift count must be 0..15 for width 2", 40); }
+    if (w == 4) { ERR_MSG(S, "iv shift count must be 0..31 for width 4", 40); }
+    if (w == 8) { ERR_MSG(S, "iv shift count must be 0..63 for width 8", 40); }
+    STI(S, at);
+    return 0;
+}
+# iv_shr (op 0) / iv_shl (op 1) (dst, a, k, n, w), the cursor past the `(`: every lane of a shifted by k, zeros coming
+# in. A written k outside 0 .. 8*w - 1 is refused; a computed one wraps at the lane width (the backend masks it), as
+# scalar `<<` / `>>` wrap at 64. 6.7.22's agent default a8. CHANGELOG [6.7.22]
+fn _iv_shift(S, op): i64 {
+    var vb = _simd_args(S, 3);
+    var ts = _simd_kts;
+    var lit = _iv_count_lit(S, ts, _simd_kte);
+    var w = _iv_width(S);
+    var k = 0 - 1;   # -1: computed, in slot vb + 2
+    if (lit == 1) {
+        k = _iv_klit;
+        if (k < 0 || k >= w * 8) {
+            if (_iv_width_ok(w) == 1) { _iv_count_refuse(S, ts, w); }
+            k = 0;
+        }
+    }
+    EMIT_IVEC_SHIFT(S, op, w, vb, k);
+    _expect_step(S, 11);
+    return 0;
 }
 
 # v6.5.64 — DIRECT FORM for a fixed-lane vector binary op on three `&local` operands.
@@ -300,15 +381,25 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
             var ivbase = _simd_args(S, 3);
-            _expect_step(S, 31);
-            if (PEEKT(S) != 1) { ERR_MSG(S, "iv width arg must be a literal 1/2/4/8", 38); }
-            var ivw = PEEKV(S);
-            if (ivw != 1) { if (ivw != 2) { if (ivw != 4) { if (ivw != 8) { ERR_MSG(S, "iv width must be 1/2/4/8", 24); } } } }
-            if (_sync_stop_at(S) == 0) { STI(S, GTI(S) + 1); }   # 6.7.17: a missing width keeps the `;`
+            var ivw = _iv_width(S);
             EMIT_IVEC_BINOP(S, ivop, ivw, ivbase);
             _expect_step(S, 11);
             return 0;
         } }
+    # 6.7.22: iv_and / iv_or / iv_xor (175-177, ops 3-5 of the same loop), iv_shr / iv_shl (178-179), iv_tbl8 (180).
+    if (ptyp >= 175) {
+        STI(S, GTI(S) + 1);
+        _expect_step(S, 10);
+        if (ptyp == 178 || ptyp == 179) { return _iv_shift(S, ptyp - 178); }
+        var bbase = _simd_args(S, 3);
+        if (ptyp == 180) { EMIT_IVEC_TBL8(S, bbase); }
+        else {
+            var bw = _iv_width(S);
+            EMIT_IVEC_BINOP(S, ptyp - 172, bw, bbase);
+        }
+        _expect_step(S, 11);
+        return 0;
+    }
     # v6.4.7 (Phase 3b): iv_dp8(a, b, n) → i32 widening int8 dot in rax (a=u8, b=i8).
     # 3-arg scalar-return, mirrors the f32v_dot(142) handler → EMIT_IVEC_DP8.
     if (ptyp == 146) {
@@ -747,6 +838,8 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp >= 141) { if (ptyp <= 142) { PARSE_SIMD_EXT(S, ptyp); return 1; } }
     # v6.4.6 (Phase 3a): iv_add/iv_sub/iv_mul (143-145) → PARSE_SIMD_EXT.
     if (ptyp >= 143) { if (ptyp <= 146) { PARSE_SIMD_EXT(S, ptyp); return 1; } }
+    # 6.7.22: iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 (175-180) → PARSE_SIMD_EXT.
+    if (ptyp >= 175) { if (ptyp <= 180) { PARSE_SIMD_EXT(S, ptyp); return 1; } }
     # v6.4.9 (Phase 4 R2): f32v8_fma (150) + f32v8_dot (151) → PARSE_SIMD_EXT.
     if (ptyp >= 150) { if (ptyp <= 151) { PARSE_SIMD_EXT(S, ptyp); return 1; } }
     # f64 builtins — check before PARSE_FACTOR dispatches.

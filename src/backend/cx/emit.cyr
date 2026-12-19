@@ -1666,16 +1666,92 @@ fn EMIT_F64V4_UNARY(S, op, vbase): i64 { EMIT_F64V_UNARY(S, op, vbase); return 0
 fn EMIT_F64V4_SCALE(S, vbase): i64 { EMIT_F64V_SCALE(S, vbase); return 0; }
 fn EMIT_F64V4_DOT(S, vbase): i64 { EMIT_F64V_DOT(S, vbase); return 0; }
 
+# The load opcode of a lane byte-width (load8 / 16 / 32 / 64, zero-extending); its store is the opcode + 2, which keeps
+# the low w bytes.
+fn _cx_iv_ld(w): i64 {
+    if (w == 2) { return 68; }
+    if (w == 4) { return 69; }
+    if (w == 8) { return 65; }
+    return 64;
+}
 fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
-    var ldop = 64; var stop = 66;         # w==1: load8/store8 (store truncates → low-w)
-    if (w == 2) { ldop = 68; stop = 70; }
-    if (w == 4) { ldop = 69; stop = 71; }
-    if (w == 8) { ldop = 65; stop = 67; }
+    var ldop = _cx_iv_ld(w);
+    var arop = 16 + op;                   # add / sub / mul
+    if (op >= 3) { arop = 29 + op; }      # 6.7.22: and / or / xor (32 / 33 / 34)
     # v6.4.53: i64 mul (w==8) works natively here — the scalar per-lane loop does a 64-bit
     # MUL (opcode 18) on load64'd lanes, giving the low-64 product with no pmuludq synthesis
     # (that's only needed on the packed SIMD backends). i8 (w==1) still has no vector mul.
     if (op == 2) { if (w == 1) { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); } }
-    _CX_VLOOP_BIN(S, vbase, vbase + 1, vbase + 2, w, ldop, stop, 16 + op, 0);
+    _CX_VLOOP_BIN(S, vbase, vbase + 1, vbase + 2, w, ldop, ldop + 2, arop, 0);
+    return 0;
+}
+
+# iv_shr (op 0) / iv_shl (op 1): dst[i] = a[i] shifted by one count (slots dst, a, k; n in r0), zeros coming in. The
+# count, written or computed, is taken from its slot and wrapped at the lane width once; a narrow lane loads
+# zero-extended and its store keeps the lane. CHANGELOG [6.7.22]
+fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 {
+    var ldop = _cx_iv_ld(w);
+    CX_EMIT(S, 2, 8, 0, 0);               # r8 = n
+    _cx_ld_local(S, 10, vbase);
+    _cx_ld_local(S, 11, vbase + 1);
+    _cx_ld_local(S, 12, vbase + 2);
+    CX_MOVI(S, 15, w * 8 - 1);
+    CX_EMIT(S, 32, 12, 12, 15);           # r12 = k & (8*w - 1)
+    CX_MOVI(S, 9, 0);
+    var top = GCP(S);
+    CX_EMIT(S, 50, 0, 9, 8);
+    var dp = GCP(S);
+    CX_EMIT(S, 81, 0, 0, 0);
+    CX_MOVI(S, 15, w);
+    CX_EMIT(S, 18, 2, 9, 15);             # r2 = i*w
+    CX_EMIT(S, 16, 14, 11, 2);
+    CX_EMIT(S, ldop, 1, 14, 0);           # r1 = a[i]
+    CX_EMIT(S, 36 - op, 1, 1, 12);        # shr (36) / shl (35)
+    CX_EMIT(S, 16, 14, 10, 2);
+    CX_EMIT(S, ldop + 2, 14, 1, 0);       # dst[i] = r1
+    CX_MOVI(S, 15, 1);
+    CX_EMIT(S, 16, 9, 9, 15);
+    EJMP(S, top);
+    EPATCH(S, dp);
+    return 0;
+}
+
+# iv_tbl8(dst, table, idx, n): dst[i] = table[idx[i] & 15] (slots dst, table, idx; n in r0). The table is read whole
+# before any store, as the native kernels read it — r11 = bytes 0..7, r13 = bytes 8..15 less r11 — so dst may be the
+# table itself. With s = idx & 15, the half is r11 + r13 * (s >> 3) and the byte its (s & 7)-th. CHANGELOG [6.7.22]
+fn EMIT_IVEC_TBL8(S, vbase): i64 {
+    CX_EMIT(S, 2, 8, 0, 0);               # r8 = n
+    _cx_ld_local(S, 10, vbase);
+    _cx_ld_local(S, 12, vbase + 1);
+    CX_EMIT(S, 65, 11, 12, 0);            # r11 = table[0..7]
+    CX_MOVI(S, 15, 8);
+    CX_EMIT(S, 16, 14, 12, 15);
+    CX_EMIT(S, 65, 13, 14, 0);
+    CX_EMIT(S, 17, 13, 13, 11);           # r13 = table[8..15] - r11
+    _cx_ld_local(S, 12, vbase + 2);
+    CX_MOVI(S, 9, 0);
+    var top = GCP(S);
+    CX_EMIT(S, 50, 0, 9, 8);
+    var dp = GCP(S);
+    CX_EMIT(S, 81, 0, 0, 0);
+    CX_EMIT(S, 16, 14, 12, 9);
+    CX_EMIT(S, 64, 0, 14, 0);             # r0 = idx[i]
+    CX_MOVI(S, 15, 3);
+    CX_EMIT(S, 36, 1, 0, 15);
+    CX_MOVI(S, 14, 1);
+    CX_EMIT(S, 32, 1, 1, 14);             # r1 = (idx >> 3) & 1
+    CX_EMIT(S, 18, 1, 1, 13);
+    CX_EMIT(S, 16, 1, 1, 11);             # r1 = the half that holds the byte
+    CX_MOVI(S, 14, 7);
+    CX_EMIT(S, 32, 0, 0, 14);
+    CX_EMIT(S, 35, 0, 0, 15);             # r0 = (idx & 7) * 8
+    CX_EMIT(S, 36, 1, 1, 0);
+    CX_EMIT(S, 16, 14, 10, 9);
+    CX_EMIT(S, 66, 14, 1, 0);             # dst[i] = the low byte of r1
+    CX_MOVI(S, 15, 1);
+    CX_EMIT(S, 16, 9, 9, 15);
+    EJMP(S, top);
+    EPATCH(S, dp);
     return 0;
 }
 

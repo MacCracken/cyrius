@@ -759,6 +759,16 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 Repair release 4.
 
+#### Six new reserved words — `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`, `iv_tbl8` (lane lang; an agent default, a8)
+
+- **Stops compiling:** a variable, function, parameter, field or enum member with one of these names. The message names
+  the word: `expected identifier, got reserved keyword 'iv_and'`. Rename it.
+- They are the integer vectors' bitwise ops, shifts and byte table lookup (the guide's *Packed-op builtins*). Nothing
+  else changes: the other `iv_*` verbs emit the code they did.
+- **`lib/simd.cyr` gains 84 functions**, the `_and` / `_or` / `_xor` / `_shr` / `_shl` wrappers (and their `_ptr` forms)
+  on the eight 128-bit integer types, with `i8v16_tbl` / `u8v16_tbl`. A program that includes it and defines one of
+  those names itself has a duplicate definition: drop yours.
+
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through

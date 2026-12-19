@@ -55,7 +55,7 @@
 #   3  values, #inline fn as the scalar argument, picker ON and OFF         (6.6.2)
 #   4  inline replay in argument position 2                                 (6.6.2)
 #   5  anti-vacuous: V4_x really is inlined                                 (6.6.2)
-#   A  22 intrinsic spellings (all 19 batch kernels), a nested inline replay in an EARLIER
+#   A  25 intrinsic spellings (all 21 batch kernels), a nested inline replay in an EARLIER
 #      statement, then the intrinsic: exact lane values, picker ON and OFF (compile-time knob),
 #      plus 2 rows for the other two admission routes the issue documents — a replay that is NOT
 #      a setter (`q = add2(gz(t), 1)`) and one whose getter and setter are on DIFFERENT objects.
@@ -404,7 +404,7 @@ NCALL=$(grep -c 'call.*<V4_x>' "$WORK/dis.txt" || true)
 # name | cpu flags needed to EXECUTE | the call | the fill | result kind | expected lanes | shape.
 # Expected values are integers worked by hand from the fill, not computed by any compiled code;
 # the picker-off build is the second, independent oracle. The 7th field is the replay SHAPE and
-# defaults to `setter` when absent (the 22 kernel rows); the last two rows pin the other two
+# defaults to `setter` when absent (the 25 kernel rows); the last two rows pin the other two
 # admission routes the issue documents.
 _rows() {
 cat <<'ROWS'
@@ -429,6 +429,9 @@ f32v8_add|avx2|f32v8_add(d, a, b, 8)|F32|d32|3 4 5 6 7 8 9 10
 f32v8_fma|avx2 fma|f32v8_fma(d, a, b, c, 8)|F32|d32|3 5 7 9 11 13 15 17
 f32v8_dot|avx2|res = f32v8_dot(a, b, 8)|F32|r32|72
 iv_add|-|iv_add(d, a, b, 2, 8)|store64(a, 1); store64(a + 8, 2); store64(b, 2); store64(b + 8, 2);|di|3 4
+iv_and|-|iv_and(d, a, b, 2, 8)|store64(a, 7); store64(a + 8, 12); store64(b, 3); store64(b + 8, 6);|di|3 4
+iv_shr|-|iv_shr(d, a, load64(b), 2, 8)|store64(a, 12); store64(a + 8, 19); store64(b, 66);|di|3 4
+iv_tbl8|ssse3|iv_tbl8(d, a, b, 16)|k = 0; while (k < 16) { store8(a + k, 0); store8(b + k, 1); k = k + 1; } store8(a + 2, 3); store8(a + 5, 4); store8(b, 18); store8(b + 8, 5);|di|3 4
 iv_dp8|ssse3 sse4_1|res = iv_dp8(a, b, 16)|k = 0; while (k < 16) { store8(a + k, k + 1); store8(b + k, 2); k = k + 1; }|ri|272
 f64v_add_nonsetter|-|f64v_add(d, a, b, 2)|F64|d64|3 4|nonsetter
 f64v_add_diffobj|-|f64v_add(d, a, b, 2)|F64|d64|3 4|diffobj
@@ -551,8 +554,8 @@ while IFS='|' read -r n cpu call fill kind exp shape; do
     _build on "$WORK/A_$n.cyr" "$WORK/A_$n.f0" CYRIUS_FRAMETRIM=0 || fail "axis F $n: probe did not compile (CYRIUS_FRAMETRIM=0)"
     _axis_f "$WORK/A_$n.f0" "A/$n"
 done < "$WORK/rows.txt"
-# 22 kernel rows (all 19 batch emitters) + the nonsetter and different-object replay shapes.
-[ "$NROW" -eq 24 ] || fail "axis A: the row table has $NROW rows, expected 24 — a row was dropped"
+# 25 kernel rows (all 21 batch emitters) + the nonsetter and different-object replay shapes.
+[ "$NROW" -eq 27 ] || fail "axis A: the row table has $NROW rows, expected 27 — a row was dropped"
 NSHAPE=$(cut -d'|' -f7 "$WORK/rows.txt" | grep -c . || true)
 [ "$NSHAPE" -eq 2 ] || fail "axis A: $NSHAPE rows carry an explicit replay shape, expected 2 (nonsetter + diffobj) — the non-setter/different-object admission routes the issue documents are unpinned again"
 
