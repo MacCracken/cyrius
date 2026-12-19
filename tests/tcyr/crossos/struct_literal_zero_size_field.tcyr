@@ -21,8 +21,20 @@ struct ZSH { o: ZS; k; }
 struct ZN { e: ZE; n; }
 struct ZM { a; e: ZE; b; }
 
+struct ZL { k; e: ZE; }
+struct ZLA { k; e: ZE[3]; }
+struct ZZ { z: i64[0]; }
+struct ZLZ { k; e: ZZ; }
+struct ZLO { n; s: ZL; }
+struct ZLT { s: ZL[2]; }
+struct ZO { e: ZE; }
+
 var zg = ZF { 1.5 };
 var zgh = ZFH { 2.5, 6 };
+var zgl = ZL { 5 };
+var zgla = ZLA { 6 };
+var zglz = ZLZ { 7 };
+var zglo = ZLO { 8, 9 };
 
 fn zmk(): ZE { var r: ZE; return r; }
 fn zpt(x, y): ZPt { var r = ZPt { x, y }; return r; }
@@ -40,6 +52,22 @@ fn z_own_name(): i64 { var e0: ZE; var o = ZN { e0, 6 }; return o.n; }
 fn z_own_call(): i64 { var o = ZN { zmk(), 7 }; return o.n; }
 fn z_own_wrap(): i64 { var e0: ZE; var o = ZN { (e0), 8 }; return o.n; }
 fn z_middle(): i64 { var o = ZM { 1, 2 }; return o.a * 10 + o.b; }
+# A zero-size field that stands last: the literal ends before it (it was "missing struct field in initializer").
+fn z_last(): i64 { var o = ZL { 5 }; return o.k; }
+fn z_last_comma(): i64 { var o = ZL { 5, }; return o.k; }
+fn z_last_own(): i64 { var e0: ZE; var o = ZL { 6, e0 }; return o.k; }
+fn z_last_array(): i64 { var o = ZLA { 5 }; return o.k; }
+fn z_last_array_own(): i64 { var e0: ZE; var o = ZLA { 7, e0, e0 }; return o.k; }
+fn z_last_holder(): i64 { var o = ZLZ { 5 }; return o.k; }
+fn z_last_nested(): i64 { var o = ZLO { 3, 4 }; return o.n * 10 + o.s.k; }
+fn z_last_elements(): i64 {
+    var o = ZLT { 3, 4 };
+    var p: *ZL = &o + offsetof(ZLT, s);
+    var a = p.k;
+    p = p + 1;
+    return a * 10 + p.k;
+}
+fn z_last_only(): i64 { var o = ZO { }; return sizeof(ZO); }
 
 assert_eq(z_local_f32(), 15, "an f32 after a zero-size field is rounded: 1.5");
 assert_eq(z_nested_f32(), 152, "the same inside a nested struct field");
@@ -54,4 +82,15 @@ assert_eq(z_own_name(), 6, "a value of the zero-size struct itself is its elemen
 assert_eq(z_own_call(), 7, "a call returning it is too");
 assert_eq(z_own_wrap(), 8, "in parentheses too");
 assert_eq(z_middle(), 12, "a zero-size field between two fields takes nothing");
+assert_eq(z_last(), 5, "a zero-size field last: the literal may end before it");
+assert_eq(z_last_comma(), 5, "... after a trailing comma too");
+assert_eq(z_last_own(), 6, "... and its own value is still taken");
+assert_eq(z_last_array(), 5, "an array of zero-size elements last");
+assert_eq(z_last_array_own(), 7, "... with its own values, fewer than N");
+assert_eq(z_last_holder(), 5, "a struct whose only field is i64[0]");
+assert_eq(z_last_nested(), 34, "... in a nested struct that is itself last");
+assert_eq(z_last_elements(), 34, "... in each element of an array of structs");
+assert_eq(z_last_only(), 0, "a struct of one zero-size field takes an empty literal");
+assert_eq(zgl.k * 100 + zgla.k * 10 + zglz.k, 567, "globals: the same three");
+assert_eq(zglo.n * 10 + zglo.s.k, 89, "a global's nested struct last");
 var r = assert_summary();

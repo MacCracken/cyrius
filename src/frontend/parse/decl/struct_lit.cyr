@@ -277,7 +277,7 @@ fn _spi_zskip(S, ft): i64 {
         return 1;
     }
     if (_spi_pk != 0) { return 1; }
-    if (PEEKT(S) == 14) { return 0; }
+    if (PEEKT(S) == 14) { return 1; }   # last in the literal: `S { 5 }` for `struct S { k; e: E; }` is whole
     var st = GTI(S);
     var e = _slit_eend(S, st);
     if (e < 0) { return 1; }
