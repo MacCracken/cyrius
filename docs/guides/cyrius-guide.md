@@ -2479,7 +2479,7 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
 first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
-and an indirect call's argument take the word
+and an indirect call's argument take the word (not into a known `&f`'s by-value struct parameter, 6.7.23)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
 operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
@@ -9140,6 +9140,11 @@ arguments belong to direct calls (6.7.7, see *Default and named arguments*). So
 name when `f` declares defaults, and so is a `name:` argument. A struct result comes back only
 when the callee is written `&f` (6.7.11): a callee held in a variable returns one word (see
 *Returning a struct by value*).
+
+**A struct argument (6.7.23).** Where the callee is written `&f`, an argument for a parameter that takes a struct by value
+is the one `f(..)` passes: `callptr(&f, 2, e)` and `fncall2(&f, 2, e)` give f its own copy of `e`, of any size and from
+any source — a variable, a field, `*p`, a call's result, an inline enum's value — and refuse what `f(2, e)` refuses
+(another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed.
 
 A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
 bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the
