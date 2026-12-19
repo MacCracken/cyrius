@@ -1017,6 +1017,25 @@ rest is what the source already says.
   exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
 - A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
 
+#### The reference tools read every declaration of a file (the user's decision D-a14, 2026-12-18; lane tools)
+
+`cyrius header`, `cyrius coverage` (`--exec` too), `cyrius api-surface`, `cyrius doc` / cyrdoc, `cyrius type-audit` and
+the LSP read the one declaration a LINE opens with. They read each one now, wherever it stands. No source changes, but
+what a project has checked in, or gates on, can move:
+- **`docs/api-surface.snapshot` can gain lines:** the second fn of a line, one after `object;`, a var, an enum or the `}`
+  of a longer fn, one whose `pub` or `fn` is on a line of its own, and one in a top-level block or below two `#ifdef`
+  arms that share a brace. `cyrius api-surface` calls them added, rc 0: run `cyrius api-surface --update` once.
+- **... and can lose some:** in a file where `private` stands below a fn, or on a line with something else
+  (`private; # why`), the snapshot listed fns the file does not export. Those read as removed, rc 1, until `--update`.
+- **`cyrius coverage --min`** measures against more fns, so a floor can fail: `-v` names the new misses.
+- **`cyrius doc --check`** asks for a doc on them. The `#` block above a line documents each fn that starts on it; a
+  comment in a body that a `} fn next(..) {` line closes documents neither. A fn in a multi-line string is asked for none.
+- **cyrdoc's markdown** has a signature that wraps in full, on one line (it was cut at the first), and
+  **`cyrius type-audit`** counts a fn whose parameter list wraps, so its totals rise.
+- **`cyrius distlib`:** a profile that needs a stdlib leaf for such a fn alone gets that leaf.
+- **A checked-in header** from `cyrius header` gains the prototypes; regenerate it. A fn that returns the second struct
+  of a line is sized, where the header was refused.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

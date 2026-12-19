@@ -1,0 +1,195 @@
+#!/bin/sh
+# tests/gates/toolchain/declarations_read_by_every_tool.sh — 6.7.22 (D-a14, the user 2026-12-18)
+#
+# EVERY REFERENCE TOOL READS EVERY DECLARATION OF A FILE, WHEREVER IT STANDS ON ITS LINE.
+#
+# WHY. The compiler reads tokens. `cyrius header`, `cyrius coverage`, `cyrius api-surface`, cyrdoc, the
+# type audit and the LSP each asked a LINE for the one declaration it opens with, so the second fn of
+# `fn z(a) { .. } fn two(a) { .. }`, the fn after `object;` and the one after the `}` of a longer body
+# had no C prototype, were in no coverage total, in no API snapshot and in no documentation, rc 0. They
+# loop over one walk now (cbt/srcscan.cyr `_src_next`).
+#
+# ⭐ THE ORACLE IS THE COMPILER: each shape is compiled as an `object;` and the fns the tools name are the
+# fns its symbol table holds (nm; off x86_64 Linux, or with no nm, the rows keep the written list alone,
+# and the gate says so and exits 77).
+#
+# ROWS
+#   W1  the two filed files, verbatim
+#   W2  a fn after each other item of its line: a var, a const, an enum, a struct, a union, an impl, a
+#       trait, a `use`, an `#assert`, a longer fn's `}`, three fns, a file that is one line
+#   W3  a declaration whose words stand on lines of their own: `pub`, `fn`, the name, the `(`, an
+#       attribute, comments between
+#   W4  what declares nothing: a fn in a string, in a comment, in a `#define`'s body; a method and a
+#       trait's fn are no fn of the file
+#   W5  a fn in a top-level block, and the ones below two `#ifdef` arms that each open a brace and share
+#       the `}`, which hid the rest of the file
+#   W6  `private` anywhere an item may start makes the file private: only its `pub` fns are surface
+#   W7  the LSP's other kinds: each var, struct, enum and member of a line; a `for`'s var is none
+#   W8  cyrdoc: the doc above the line is each of its fns', a body's comment is not the next fn's, a
+#       wrapped signature is printed whole; `--check` counts them
+#   W9  the type audit counts a public fn whose parameter list wraps
+#   W10 `cyrius header` sizes the second struct of a line
+#
+# MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/declarations_read_by_every_tool.sh`):
+# mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "W2 after a var, cyrius header"
+# mutant: depth_0 cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || w.depth > 0) {" -> "W5 two arms that share a brace, cyrius api-surface"
+# mutant: no_method cbt/srcscan.cyr _src_fn_item "    if (w.blk > 0) { return _src_found(w, SRC_DECL_METHOD, s, at); }" => "" -> "W4 an impl's methods, cyrius coverage"
+# mutant: blk_stays cbt/srcscan.cyr _src_punct "        if (w.depth < w.blk) { w.blk = 0; }" => "" -> "W4 an impl's methods, the LSP"
+# mutant: define cbt/srcscan.cyr _src_hash "if (al == 0) { return _src_go(w, _src_line_end(b, w.p, w.len)); }" => "if (al == 0) { w.p = w.p + 1; return 0; }" -> "W4 a string, a comment, a #define, cyrius header"
+# mutant: same_line cbt/srcscan.cyr _src_name_from "_src_skip_ws_nl(buf, p, lim)" => "_src_skip_ws(buf, p, lim)" -> "W3 pub, fn and the name apart, cyrdoc"
+# mutant: private_opens cbt/srcscan.cyr _src_file_private "if (e - p == 7 && " => "if (_src_opens_line(buf, p) == 1 && e - p == 7 && " -> "W6 object; private;, cyrius api-surface"
+# mutant: no_pub cbt/srcscan.cyr _src_word "        if (k == SRC_W_PUB) { w.vis = 1; }" => "" -> "W6 private below the fns, cyrius header"
+# mutant: for_var cbt/srcscan.cyr _src_item "    if (k == SRC_W_VAR && w.start == 0 && _src_opens_line(b, s) == 0) { k = SRC_W_NONE; }" => "" -> "W7 vars"
+# mutant: one_value cbt/srcscan.cyr _src_item "if (w.vr == 2 && " => "if (w.vr == 3 && " -> "W7 vars"
+# mutant: one_member cbt/srcscan.cyr _src_punct "    if (c == 59) {\n        if (w.par == 0) { w.want = 1; }" => "    if (c == 59) {" -> "W7 enums and members"
+# mutant: body_doc programs/cyrdoc.cyr process_file "        if (pi < ff && w.nest == 1) { pi = 0 - 1; }" => "" -> "W8 a body's own comment documents no fn"
+# mutant: own_lines programs/cyrdoc.cyr process_file "if (pi < ff || is_comment_line(buf + qs, qn) == 1) { break; }" => "break;" -> "W8 a doc above a pub on its own line"
+# mutant: sig_line programs/cyrdoc.cyr _doc_sig_end "        if (c == 123) { return p; }" => "        if (c == 123 || c == 10) { return p; }" -> "W8 a wrapped signature"
+# mutant: audit_line programs/cyrius_type_audit.cyr _ta_annotated "_src_skip_ws_nl(buf, _src_skip_parens(buf, p, len), len)" => "_src_skip_ws(buf, _src_skip_parens(buf, p, len), len)" -> "W9 a list that wraps"
+# mutant: struct_opens cbt/quality.cyr _hdr_scan_decls "if (w.kind == SRC_DECL_STRUCT) {" => "if (w.kind == SRC_DECL_STRUCT && _src_opens_line(b, w.from) == 1) {" -> "W10 the structs of one line"
+# CHANGELOG [6.7.22]
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+G=declarations_read_by_every_tool
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$W"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+export LC_ALL=C
+
+# built here, from the tree under test
+tool() {
+    "$CC" < "$1" > "$W/$2" 2> "$W/build.err" && [ -s "$W/$2" ] \
+        || { echo "FAIL: $G: $1 does not build: $(grep -m1 '^error' "$W/build.err")"; exit 1; }
+    chmod +x "$W/$2"
+}
+tool cbt/cyrius.cyr cyrius
+tool programs/cyrdoc.cyr cyrdoc
+tool programs/cyrius_api_surface.cyr api
+tool programs/cyrius_type_audit.cyr audit
+tool programs/cyrius-lsp.cyr lsp
+
+P="$W/proj"
+mkdir -p "$P/src" "$P/tests/tcyr" "$P/docs" "$W/home/bin" "$W/tmp"
+cp "$CC" "$W/home/bin/cycc"
+ln -s "$ROOT/lib" "$P/lib"
+printf '[package]\nname = "proj"\nversion = "0.1.0"\n' > "$P/cyrius.cyml"
+printf 'syscall(60, 0);\n' > "$P/tests/tcyr/t.tcyr"
+F="$P/src/m.cyr"
+nm_ok=0
+case "$(uname -s)-$(uname -m)" in Linux-x86_64) if command -v nm > /dev/null 2>&1; then nm_ok=1; fi ;; esac
+
+words() { sort | tr '\n' ' ' | sed 's/ $//'; }
+in_proj() { ( cd "$P" && env -u CYRIUS_DEFINES -u CYRIUS_COVERAGE TMPDIR="$W/tmp" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 60 "$@" ); }
+# the names each tool gives the fns of src/m.cyr
+by_object() { ( cd "$P" && "$CC" < src/m.cyr > "$W/m.o" 2> "$W/m.err" ) || { echo "NO BUILD: $(grep -m1 '^error' "$W/m.err")"; return 0; }
+    nm "$W/m.o" | sed -n 's/^[0-9a-f]* [Tt] //p' | grep -v '^_cyrius_init$' | words; }
+by_header() { in_proj "$W/cyrius" header src/m.cyr 2> /dev/null | sed -n 's/^cyr_val[0-9]* \([A-Za-z0-9_]*\)(.*/\1/p' | words; }
+by_coverage() { in_proj "$W/cyrius" coverage -v 2> /dev/null | sed -n '/^-- Unreferenced (/,/^$/s/^  src\/m\.cyr: //p' | words; }
+by_api() { rm -f "$P/docs/api-surface.snapshot"; in_proj "$W/api" --update --scope project > /dev/null 2>&1
+    sed -n 's/^m::\(.*\)\/.*/\1/p' "$P/docs/api-surface.snapshot" 2> /dev/null | words; }
+by_cyrdoc() { in_proj "$W/cyrdoc" src/m.cyr 2> /dev/null | sed -n 's/^### `fn \([A-Za-z0-9_]*\).*/\1/p' | words; }
+by_audit() { in_proj "$W/audit" --module=m 2> /dev/null | sed -n 's/^  m:://p' | words; }
+frame() { printf 'Content-Length: %d\r\n\r\n%s' "$(printf '%s' "$1" | wc -c | tr -d ' ')" "$1"; }
+# by_lsp <SymbolKind numbers, a sed alternation>
+by_lsp() {
+    u="file://$F"
+    { frame '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}'
+      frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"$u"'","languageId":"cyrius","version":1,"text":""}}}'
+      frame '{"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"'"$u"'"}}}'
+      frame '{"jsonrpc":"2.0","id":99,"method":"shutdown"}'; } > "$W/lsp.in"
+    ( cd "$W" && PATH=/usr/bin:/bin HOME="$W/nohome" TMPDIR="$W/tmp" timeout 30 "$W/lsp" < "$W/lsp.in" > "$W/lsp.out" 2> /dev/null ) || :
+    tr '{' '\n' < "$W/lsp.out" | sed -n -E 's/^"name":"([A-Za-z0-9_]*)","kind":('"$1"'),.*/\1/p' | words
+}
+
+# say <row> <want> <got>
+say() { if [ "$2" = "$3" ]; then ok "$1: ${2:-none}"; else bad "$1: want '$2', got '$3'"; fi; }
+# every <row> <the fns, sorted> <source (printf)> [<cyrdoc's> [<the object's> [<the audit's: the ones with
+# no return type>]]] (each the fns when empty)
+every() {
+    printf "$3" > "$F"
+    if [ "$nm_ok" = 1 ]; then say "$1, the object's own symbols" "${5:-$2}" "$(by_object)"; fi
+    say "$1, cyrius header" "$2" "$(by_header)"
+    say "$1, cyrius coverage" "$2" "$(by_coverage)"
+    say "$1, cyrius api-surface" "$2" "$(by_api)"
+    say "$1, cyrdoc" "${4:-$2}" "$(by_cyrdoc)"
+    say "$1, cyrius type-audit" "${6:-${4:-$2}}" "$(by_audit)"
+    say "$1, the LSP" "$2" "$(by_lsp 12)"
+}
+B='(a) { return a; }'
+
+# ── W1: the filed files. Their fns are annotated, so the audit, which lists the ones that are not, names none
+printf 'object;\nfn z(a): i64 { return a; } fn two(a): i64 { return a; }\n' > "$F"
+say "W1 a.cyr, cyrius header" "two z" "$(by_header)"
+say "W1 a.cyr, cyrius coverage" "two z" "$(by_coverage)"
+say "W1 a.cyr, cyrius api-surface" "m::two/1 m::z/1" "$(by_api > /dev/null; words < "$P/docs/api-surface.snapshot")"
+printf 'object; fn dial(a): i64 { return a; }\n' > "$F"
+say "W1 b.cyr, cyrius header" "dial" "$(by_header)"
+say "W1 b.cyr, cyrius coverage" "dial" "$(by_coverage)"
+say "W1 b.cyr, cyrius api-surface" "m::dial/1" "$(by_api > /dev/null; words < "$P/docs/api-surface.snapshot")"
+
+# ── W2: after another item
+every "W2 after a var" "f1" "object;\nvar x = 1; fn f1$B\n"
+every "W2 after a var of two values" "dm f1" "object;\nfn dm(a): (i64, i64) { return (a, a); }\nvar q, r = dm(3); fn f1$B\n" "" "" "f1"
+every "W2 after a const" "f1" "object;\nconst C = 3; fn f1$B\n"
+every "W2 after an enum, a struct, a union" "f1 f2 f3" "object;\nenum E { A; B = 4; } fn f1$B struct S { x; } fn f2$B union U { x; y; } fn f3$B\n"
+every "W2 after the brace of a longer body" "f1 f2" "object;\nfn f1(a) {\n    if (a == 1) { return 2; }\n    return a;\n} pub fn f2$B\n"
+every "W2 three fns, one const, one inline" "f1 f2 f3" "object; fn f1$B const fn f2$B #inline fn f3$B\n"
+every "W2 after an attribute with an argument" "f1 f2" "object; #deprecated(\"fn no(a)\") fn f1$B #must_use pub fn f2$B\n"
+every "W2 after an assert" "f1" "object;\n#assert 1 == 1; fn f1$B\n"
+every "W2 a file that is one line, no line end" "f1 f2" "object; fn f1$B fn f2$B"
+
+# ── W3: over several lines
+every "W3 pub, fn and the name apart" "f1 f2 f3" "object;\npub\nfn f1$B\nfn\n  f2$B\nfn # why\n  # more\n  f3\n  $B\n"
+every "W3 an attribute above a pub above the fn" "f1 f2" "object;\n#inline\npub\nfn f1$B public\n  fn f2$B\n"
+every "W3 a parameter list that wraps, a brace in a default" "f1 f2" "object;\nfn f1(a,\n  b = \"}{\",\n  c = 1) { return a; } fn f2$B\n"
+
+# ── W4: what declares nothing. cyrdoc and the audit list methods, as they did
+every "W4 a string, a comment, a #define" "f1 f2" "object;\n#define MK fn mk$B\nfn f1$B var s = \"; fn s1(a) {\"; # fn c1(a) {\nvar t = \"\nfn t1(a) {\n\"; fn f2$B\n"
+every "W4 an impl's methods" "f1" "object;\nstruct Sx { a; } impl Sx { fn m1(self) { return 1; } fn m2(self) { return 2; } } fn f1$B\n" "f1 m1 m2" "Sx_m1 Sx_m2 f1"
+every "W4 a trait's fns" "f1" "object;\ntrait Tr { fn t1(self): i64; } fn f1$B\n" "f1 t1" "f1" "f1"
+
+# ── W5: not at brace depth 0
+every "W5 a top-level block" "f1 f2" "object;\nif (1 == 1) { fn f1$B }\nfn f2$B\n"
+# (a file's two arms are both read, whichever the target compiles)
+every "W5 two arms that share a brace" "f0 f1 f2 f3" "object;\n#ifdef NO_SUCH\nfn f0(a) {\n#else\nfn f1(a) {\n#endif\n    return a;\n}\nfn f2$B fn f3$B\n" "" "f1 f2 f3"
+
+# ── W6: `private` (a file-private fn is in the object too, so nm is no oracle here)
+priv() { printf "$2" > "$F"
+    say "$1, cyrius header" "f2" "$(by_header)"; say "$1, cyrius coverage" "f2" "$(by_coverage)"; say "$1, cyrius api-surface" "f2" "$(by_api)"; }
+priv "W6 object; private;" "object; private; fn f1$B pub fn f2$B\n"
+priv "W6 private after a var" "object;\nvar x = 1; private\nfn f1$B pub fn f2$B\n"
+priv "W6 private below the fns" "object;\nfn f1$B pub fn f2$B\nprivate # why\n"
+
+# ── W7: the LSP's other kinds
+printf 'fn dm(a): (i64, i64) { return (a, a); }\nvar a1 = 1; var b1 = 2; var c1, d1 = dm(3); struct S1 { x; } struct S2 { y; }\nenum E1 { M1; M2 = 3; } enum E2 { M3; M4 = 7, M5 }\nvar g1 = 3; var g2 = g1 + 1;\nfor (var no = 0; no < 3; no = no + 1) { var no2 = 1; }\n' > "$F"
+if ( cd "$P" && "$CC" < src/m.cyr > "$W/m.bin" 2> "$W/m.err" ); then ok "W7 premise: the file compiles"; else bad "W7 premise: $(grep -m1 '^error' "$W/m.err")"; fi
+say "W7 vars" "a1 b1 c1 d1 g1 g2" "$(by_lsp 13)"
+say "W7 structs" "S1 S2" "$(by_lsp 23)"
+say "W7 enums and members" "E1 E2 M1 M2 M3 M4 M5" "$(by_lsp '10|22')"
+
+# ── W8: cyrdoc's page
+doc() { printf "$1" > "$F"; in_proj "$W/cyrdoc" src/m.cyr 2>&1 | sed '1,2d' | grep -v '^$' | tr '\n' '|'; }
+chk() { rc=0; o=$(in_proj "$W/cyrdoc" --check src/m.cyr 2>&1) || rc=$?; echo "$rc|$(echo "$o" | tr '\n' '|')"; }
+say "W8 the block above a line is each of its fns'" '### `fn f1(a)`|Both.|### `fn f2(a)`|Both.|' "$(doc "# Both.\nfn f1$B fn f2$B\n")"
+say "W8 ... --check" "0|2 documented, 0 undocumented (2 total)|" "$(chk)"
+say "W8 a body's own comment documents no fn" '### `fn f1(a)`|One.|### `fn f2(a)`|' "$(doc "# One.\nfn f1(a) {\n    return a;\n    # the end\n} fn f2$B\n")"
+say "W8 ... --check" "1|  undocumented: f2|1 documented, 1 undocumented (2 total)|" "$(chk)"
+say "W8 a doc above a pub on its own line, and one between an attribute and its fn" '### `fn f1(a)`|One.|### `fn f2(a)`|Two.|' "$(doc "# One.\npub\nfn f1$B\n#inline\n# Two.\nfn f2$B\n")"
+say "W8 a wrapped signature, its comments left out" '### `fn f1(a, b = "} # {", c: i64): i64`|' "$(doc "fn f1(a, # one\n      b = \"} # {\",\n      c: i64\n  ): i64\n{ return a; }\n")"
+say "W8 an fn in a multi-line string is not documented" '### `fn f1(a)`|' "$(doc "var s = \"\nfn no(a) {\n\"; fn f1$B\n")"
+
+# ── W9, W10
+printf 'fn f1(a,\n      b) { return a; }\nfn f2<T>(a: T,\n      b = (1)\n  )\n  : i64 { return 1; }\n' > "$F"
+say "W9 a list that wraps is audited" "f1|2|1" "$(by_audit)|$(in_proj "$W/audit" --module=m --summary 2>&1 | sed -n 's/^  total public fns: *//p')|$(in_proj "$W/audit" --module=m --summary 2>&1 | sed -n 's/^  with return annotation: *//p')"
+printf 'struct A1 { a; } struct B1 { a; b; } enum En { X; } struct C1 { a; b; c; }\nfn f1(): B1 { var r: B1 = B1 { a: 1, b: 2 }; return r; } fn f2(): C1 { var r: C1 = C1 { a: 1, b: 2, c: 3 }; return r; }\n' > "$F"
+say "W10 the structs of one line are sized" "0 cyr_val2 f1 cyr_val3 f2" "$(rc=0; o=$(in_proj "$W/cyrius" header src/m.cyr 2> /dev/null) || rc=$?; echo "$rc $(echo "$o" | sed -n 's/^\(cyr_val[23]\) \(f[12]\)(.*/\1 \2/p' | tr '\n' ' ' | sed 's/ $//')")"
+
+echo ""
+if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
+if [ "$nm_ok" = 0 ]; then echo "SKIP: $G — $GATE_ROWS rows passed; the object's own symbols were not read (no nm, or not x86_64 Linux)"; exit 77; fi
+[ "$GATE_ROWS" -ge 120 ] || { echo "FAIL: $G — $GATE_ROWS rows ran, fewer than the 120 written"; exit 1; }
+echo "PASS: $G — $GATE_ROWS rows: each tool names the fns the object holds"
+exit 0

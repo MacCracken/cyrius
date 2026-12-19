@@ -2,8 +2,9 @@
 #
 # Included by cbt/core.cyr (the CLI: `cyrius coverage`, `cyrius header`, `cyrius distlib`)
 # and by programs/cyrius-lsp.cyr (since 6.7.11 also programs/cyrdoc.cyr and
-# programs/cyrius_type_audit.cyr), so there is ONE answer to "which bytes of a cyrius source
-# are code, where does a top-level declaration start, and is this identifier referenced".
+# programs/cyrius_type_audit.cyr, since 6.7.22 programs/cyrius_api_surface.cyr), so there is ONE
+# answer to "which bytes of a cyrius source are code, what does it declare, and is this identifier
+# referenced".
 # ⛔ 6.6.10 — it was a section of cbt/core.cyr, and the tools outside the CLI could not reach
 # it: distlib's attribution and prune scans and the LSP's indexer each kept a column-0
 # `fn `/`var ` matcher, so an attribute-prefixed, indented, `pub` or `fn<TAB>` declaration
@@ -96,6 +97,9 @@ fn _src_pp_code_line(buf, p, lim): i64 {
 # and a line opening with `#define ` / `#if ` / `#elif ` (its body is code). Char literals
 # are taken before strings and comments, so `'"'` and `'#'` hide nothing after them.
 # CHANGELOG [6.6.8]
+# 6.7.22 — a column-0 `include "..."` line in code is blanked too: the preprocessor takes it whole
+# (ISINCLUDE, then PP_SKIPLINE), so a quote after its path opens no string, as the API snapshot has
+# read it since 6.7.9. CHANGELOG [6.7.22]
 fn _src_blank_noncode(buf, len): i64 {
     var p = 0;
     var bol = 1;                  # nothing but blanks since the last newline
@@ -120,12 +124,23 @@ fn _src_blank_noncode(buf, len): i64 {
                 p = e;
             }
             bol = 0;
+        } elif (c == 105 && _src_include_line(buf, p, len) == 1) {
+            var ie = _src_line_end(buf, p, len);
+            _src_blank(buf, p, ie);
+            p = ie;
         } else {
             if (c == 10) { bol = 1; }
             elif (c != 32 && c != 9 && c != 13) { bol = 0; }
             p = p + 1;
         }
     }
+    return 0;
+}
+
+# 1 iff an `include ` opens the line at buf[p].
+fn _src_include_line(buf, p, len): i64 {
+    if (p + 8 > len || memeq(buf + p, "include ", 8) == 0) { return 0; }
+    if (p == 0 || load8(buf + p - 1) == 10) { return 1; }
     return 0;
 }
 
@@ -148,181 +163,17 @@ fn _src_word_at(buf, p, lim, kw, klen): i64 {
     return 1;
 }
 
-# Set by _src_decl_at: 1 iff the declaration carried `pub` / `public`.
-var _src_decl_pub = 0;
-
-# Offset of the fn NAME declared by the line buf[ls, le), or -1. Accepts every spelling the
-# compiler does: indentation, `private;` closing the file marker on the same line, any number
-# of attribute tokens and `pub` / `public` in either order (an attribute's `(...)` argument
-# list skipped, with or without a space before it: `#deprecated ("x") fn`), an optional
-# `async` or `const`, and `fn` followed by any spaces or tabs. Run it on a _src_blank_noncode'd
-# buffer so a comment or a string cannot declare anything. It does NOT know brace depth — a
-# caller only asks it about lines at depth 0 (_src_brace_delta), so an `impl` method is not read
-# as a top-level fn. Sets _src_decl_pub. CHANGELOG [6.6.8]
-# 6.7.11 — `const fn` (6.7.2) was not stepped over, so a const fn was invisible to header,
-# coverage, the LSP index, distlib, [embed] — and to cyrdoc and type-audit, which now ask this
-# same reader instead of keeping their own prefix rules. CHANGELOG [6.7.11]
-fn _src_decl_at(buf, ls, le): i64 {
-    var si = _src_decl_prefix(buf, ls, le, 0);
-    _src_decl_pub = _src_pre_pub;
-    if (si < 0) { return 0 - 1; }
-    if (_src_word_at(buf, si, le, "async", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
-    elif (_src_word_at(buf, si, le, "const", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
-    if (si + 3 > le) { return 0 - 1; }
-    if (memeq(buf + si, "fn", 2) == 0) { return 0 - 1; }
-    var k = load8(buf + si + 2);
-    if (k != 32 && k != 9) { return 0 - 1; }
-    si = _src_skip_ws(buf, si + 2, le);
-    if (si >= le) { return 0 - 1; }
-    var c0 = load8(buf + si);
-    if (_src_ident_char(c0) == 0 || (c0 >= 48 && c0 <= 57)) { return 0 - 1; }
-    return si;
-}
-
-# Set by _src_decl_prefix: 1 iff the prefix carried `pub` / `public`. Its own global, so the
-# `var` / `enum` / `struct` reader (_src_kw_decl_at) leaves _src_decl_pub as it was.
-var _src_pre_pub = 0;
-
-# Offset of the first byte past the declaration PREFIX of line buf[ls, le), or -1 — the one walk
-# _src_decl_at and _src_kw_decl_at share (6.7.20: each carried a copy): indentation, `private;`
-# closing the file marker on the same line, then any number of attribute tokens (an attribute's
-# `(...)` argument list skipped, with or without a space before it) and `pub` / `public` — and,
-# with `with_secret` 1, `secret` — in any order. Sets _src_pre_pub. CHANGELOG [6.7.20]
-fn _src_decl_prefix(buf, ls, le, with_secret): i64 {
-    _src_pre_pub = 0;
-    var si = _src_skip_ws(buf, ls, le);
-    if (_src_word_at(buf, si, le, "private", 7) == 1) {
-        var ps = _src_skip_ws(buf, si + 7, le);
-        if (ps >= le) { return 0 - 1; }
-        if (load8(buf + ps) != 59) { return 0 - 1; }          # `private;` then an item
-        si = _src_skip_ws(buf, ps + 1, le);
-    }
-    var more = 1;
-    while (more == 1 && si < le) {
-        if (load8(buf + si) == 35) {
-            var al = _src_attr_len(buf, si, le);
-            if (al == 0) { return 0 - 1; }
-            si = _src_skip_ws(buf, si + al, le);
-            if (si < le && load8(buf + si) == 40) { si = _src_skip_parens(buf, si, le); }
-        } elif (_src_word_at(buf, si, le, "public", 6) == 1) { _src_pre_pub = 1; si = si + 6; }
-        elif (_src_word_at(buf, si, le, "pub", 3) == 1) { _src_pre_pub = 1; si = si + 3; }
-        elif (with_secret == 1 && _src_word_at(buf, si, le, "secret", 6) == 1) { si = si + 6; }
-        else { more = 0; }
-        si = _src_skip_ws(buf, si, le);
-    }
-    return si;
-}
-
 # Offset just past the balanced `(...)` group opening at buf[p] (an attribute's argument
-# list), or le when it does not close on the line.
-fn _src_skip_parens(buf, p, le): i64 {
+# list, which may wrap), or lim when it never closes.
+fn _src_skip_parens(buf, p, lim): i64 {
     var dep = 0;
-    while (p < le) {
+    while (p < lim) {
         var pc = load8(buf + p);
         if (pc == 40) { dep = dep + 1; }
         if (pc == 41) { dep = dep - 1; if (dep == 0) { return p + 1; } }
         p = p + 1;
     }
-    return le;
-}
-
-# Net `{` minus `}` on the line buf[ls, le) of a _src_blank_noncode'd buffer (so a brace in
-# a string, char literal or comment is already gone). The reference tools track brace depth
-# with it and ask _src_decl_at only about depth-0 lines, as cyrius_api_surface does: a fn
-# inside an `impl T for S { … }` block is a METHOD, emitted as `S_m`, and reading it by its
-# bare name gave `cyrius header` conflicting `cyr_val new(...)` prototypes and coverage a
-# false miss. Callers clamp the running depth at 0. CHANGELOG [6.6.8]
-fn _src_brace_delta(buf, ls, le): i64 {
-    var d = 0;
-    while (ls < le) {
-        var c = load8(buf + ls);
-        if (c == 123) { d = d + 1; }
-        elif (c == 125) { d = d - 1; }
-        ls = ls + 1;
-    }
-    return d;
-}
-
-# 1 iff the (blanked) file declares itself private-by-default: a line whose code opens with
-# the bare word `private` (alone, or `private;`). It applies to the WHOLE file wherever it
-# sits (cyrius-guide §Visibility), hence a pre-pass. CHANGELOG [6.6.8]
-fn _src_file_private(buf, len): i64 {
-    var p = 0;
-    while (p < len) {
-        var e = p;
-        while (e < len) { if (load8(buf + e) == 10) { break; } e = e + 1; }
-        var si = _src_skip_ws(buf, p, e);
-        if (_src_word_at(buf, si, e, "private", 7) == 1) {
-            var t = _src_skip_ws(buf, si + 7, e);
-            if (t >= e) { return 1; }
-            if (load8(buf + t) == 59 || load8(buf + t) == 13) { return 1; }
-        }
-        p = e + 1;
-    }
-    return 0;
-}
-
-# Offset of the fn name on line buf[ls, le) when that fn is PUBLIC SURFACE, else -1: a
-# declaration (_src_decl_at) whose name does not start with `_`, and — in a `private` file
-# (`fpriv` from _src_file_private) — only one marked `pub` / `public`. Callers ask it only
-# about lines at brace depth 0 (_src_brace_delta). The ONE rule coverage
-# and header share, as cyrius_api_surface applies it. CHANGELOG [6.6.8]
-fn _src_public_fn_at(buf, ls, le, fpriv): i64 {
-    var ns = _src_decl_at(buf, ls, le);
-    if (ns < 0) { return 0 - 1; }
-    if (load8(buf + ns) == 95) { return 0 - 1; }
-    if (fpriv == 1 && _src_decl_pub == 0) { return 0 - 1; }
-    return ns;
-}
-
-# ⛔ 6.7.22 — A FN BELOW `mod NAME;` IS `NAME_fn` TO EVERYONE BUT ITS OWN LINE: the compiler registers
-# that name (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a caller, a C host and a coverage
-# record use it. `cyrius coverage` asked for the bare name and read every such file as 0 % referenced
-# and 0 % executed; `cyrius header` wrote prototypes for symbols that do not exist. A walker of a file
-# reads its `mod`s once (`_src_mods`), starts each depth-0 line past the ones that open it
-# (`_src_past_mods`) and names a fn by `_src_symbol`. CHANGELOG [6.7.22]
-var _src_mod_v = 0;     # the `mod`s of the file last read, in order: vec of { start, end, name, length }
-
-# Read every `mod NAME;` of the _src_blank_noncode'd buffer buf[0, len) into `_src_mod_v`. The compiler
-# takes one wherever an item may start, not only where a line does: after `var x = 1;`, after the `}`
-# that closes a fn or an enum, after another `mod`, its name or its `;` on a later line. `mod` is a
-# reserved word, so the word itself, outside every brace, is the item. The `;` is optional. The brace
-# depth is the walkers' own: `_src_brace_delta` per line, clamped at 0 where a line ends.
-fn _src_mods(buf, len): i64 {
-    _src_mod_v = vec_new();
-    var d = 0;
-    var p = 0;
-    while (p < len) {
-        var c = load8(buf + p);
-        if (c == 10 && d < 0) { d = 0; }
-        if (c == 123) { d = d + 1; }
-        elif (c == 125) { d = d - 1; }
-        if (_src_ident_char(c) == 0) { p = p + 1; continue; }
-        var e = _src_ident_end(buf, p, len);
-        if (d <= 0 && e - p == 3 && memeq(buf + p, "mod", 3) == 1) { e = _src_mod_push(buf, len, p, e); }
-        while (p < e) {                       # an item over two lines passes a line end
-            if (load8(buf + p) == 10 && d < 0) { d = 0; }
-            p = p + 1;
-        }
-    }
-    return 0;
-}
-
-# The `mod` at buf[p, e): pushed with its name. The offset past the item.
-fn _src_mod_push(buf, len, p, e): i64 {
-    var s = _src_skip_ws_nl(buf, e, len);
-    var n = _src_ident_end(buf, s, len) - s;
-    if (n == 0) { return e; }
-    e = s + n;
-    var q = _src_skip_ws_nl(buf, e, len);
-    if (q < len && load8(buf + q) == 59) { e = q + 1; }
-    var m = alloc(32);
-    store64(m, p);
-    store64(m + 8, e);
-    store64(m + 16, s);
-    store64(m + 24, n);
-    vec_push(_src_mod_v, m);
-    return e;
+    return lim;
 }
 
 # First offset in [p, lim) that is not a blank or a line end.
@@ -335,66 +186,6 @@ fn _src_skip_ws_nl(buf, p, lim): i64 {
     return p;
 }
 
-# Where the declaration on the line buf[ls, le) starts: past the `mod`s the line opens with (the end of
-# one begun above it, then each after `private;` / `pub` / `public`), else ls.
-fn _src_past_mods(buf, ls, le): i64 {
-    var i = 0;
-    while (i < vec_len(_src_mod_v)) {
-        var m = vec_get(_src_mod_v, i);
-        i = i + 1;
-        if (load64(m + 8) <= ls) { continue; }
-        if (load64(m) >= ls && _src_vis_end(buf, ls, le) != load64(m)) { break; }
-        ls = load64(m + 8);
-        if (ls >= le) { return le; }
-    }
-    return ls;
-}
-
-# The offset past the `private;` and the `pub` / `public` that open buf[p, le).
-fn _src_vis_end(buf, p, le): i64 {
-    p = _src_skip_ws(buf, p, le);
-    if (_src_word_at(buf, p, le, "private", 7) == 1) {
-        var q = _src_skip_ws(buf, p + 7, le);
-        if (q < le && load8(buf + q) == 59) { p = _src_skip_ws(buf, q + 1, le); }
-    }
-    if (_src_word_at(buf, p, le, "pub", 3) == 1) { return _src_skip_ws(buf, p + 3, le); }
-    if (_src_word_at(buf, p, le, "public", 6) == 1) { return _src_skip_ws(buf, p + 6, le); }
-    return p;
-}
-
-# The `mod` in force at offset `p` (an entry of `_src_mod_v`), or 0.
-fn _src_mod_in_force(p): i64 {
-    var i = vec_len(_src_mod_v);
-    while (i > 0) {
-        i = i - 1;
-        if (load64(vec_get(_src_mod_v, i)) < p) { return vec_get(_src_mod_v, i); }
-    }
-    return 0;
-}
-
-# The name the compiler registers for the fn buf[ns, ns+len) under the `mod` in force: a fresh Str.
-fn _src_symbol(buf, ns, len): i64 {
-    var m = _src_mod_in_force(ns);
-    if (m == 0) { return str_from_buf(buf + ns, len); }
-    var sb = str_builder_new();
-    str_builder_add(sb, str_new(buf + load64(m + 16), load64(m + 24)));
-    str_builder_add_cstr(sb, "_");
-    str_builder_add(sb, str_new(buf + ns, len));
-    return str_builder_build(sb);
-}
-
-# 1 when the identifier buf[ns, ns+len) is a program's ENTRY POINT, `main` — invoked by its
-# own file's top-level `syscall(60, main())` (or the epilogue's auto-call), never named by an
-# API caller or a test. `cyrius header` skips it (its prototype collides with the C host's
-# `int main`, 6.6.8) and `cyrius coverage` skips it (a test can never reference it, so it
-# capped every project with an entry point below 100 % — 6.6.11). One rule, both tools. A `main`
-# below a `mod` is `NAME_main`, an ordinary fn (6.7.22).
-fn _src_is_entry_fn(buf, ns, len): i64 {
-    if (len != 4 || memeq(buf + ns, "main", 4) == 0) { return 0; }
-    if (_src_mod_in_force(ns) != 0) { return 0; }
-    return 1;
-}
-
 # End of the identifier starting at p (first non-identifier byte, or lim).
 fn _src_ident_end(buf, p, lim): i64 {
     while (p < lim) {
@@ -404,146 +195,479 @@ fn _src_ident_end(buf, p, lim): i64 {
     return p;
 }
 
+# Offset of the NAME that starts at or after p, blanks and line ends between, or -1: what is there is
+# not a letter or `_`.
+fn _src_name_from(buf, p, lim): i64 {
+    p = _src_skip_ws_nl(buf, p, lim);
+    if (p >= lim) { return 0 - 1; }
+    var c = load8(buf + p);
+    if (_src_ident_char(c) == 0 || (c >= 48 && c <= 57)) { return 0 - 1; }
+    return p;
+}
+
+# The end of the line buf[p] is on (its newline), or lim.
+fn _src_line_end(buf, p, lim): i64 {
+    while (p < lim) {
+        if (load8(buf + p) == 10) { return p; }
+        p = p + 1;
+    }
+    return lim;
+}
+
+# 1 iff the (blanked) file declares itself private-by-default: the bare word `private` with a `;` or
+# the end of its line after it, wherever an item may start (`object; private;`), which is the
+# compiler's test (src/frontend/parse/vis.cyr `_priv_is_item`). It applies to the WHOLE file wherever
+# it sits (cyrius-guide §Visibility), hence a pre-pass. CHANGELOG [6.6.8] [6.7.22]
+fn _src_file_private(buf, len): i64 {
+    var p = 0;
+    while (p < len) {
+        if (_src_ident_char(load8(buf + p)) == 0) { p = p + 1; continue; }
+        var e = _src_ident_end(buf, p, len);
+        if (e - p == 7 && memeq(buf + p, "private", 7) == 1) {
+            var t = _src_skip_ws(buf, e, len);
+            if (t >= len) { return 1; }
+            var c = load8(buf + t);
+            if (c == 59 || c == 10 || c == 13) { return 1; }
+        }
+        p = e;
+    }
+    return 0;
+}
+
 # ================================================================
-# Every top-level declaration of a file — the ONE depth-0 reader. CHANGELOG [6.6.10]
+# THE DECLARATION WALK — every item of a file, one at a time. CHANGELOG [6.7.22]
 # ================================================================
-# Kinds reported by _src_decls (the numbering cyrius-lsp's symbol table already used).
-var SRC_DECL_FN = 1;
+# ⛔ 6.7.22 (D-a14) — THE COMPILER READS TOKENS, SO A LINE IS NOT AN ITEM. Every reference tool asked
+# "what does this LINE declare?" and took the one answer, so `fn z(a) { .. } fn two(a) { .. }` was
+# `z`, `object; fn dial(a) { .. }` nothing, `} fn after(a) {` nothing, and a `pub` or a `fn` with the
+# rest on the next line nothing: a fn with no C prototype, in no coverage total and in no API snapshot,
+# rc 0. One walk now answers each declaration wherever it stands, and every tool loops over it:
+#
+#     var w: *SrcWalk = _src_walk(buf, len);        # buf: _src_blank_noncode'd
+#     while (_src_next(w) == 1) { .. w.kind, buf + w.at, w.n .. }
+#
+# It reads what the compiler's top-level scan reads (src/frontend/parse/fn/def.cyr `_tl_scan1`):
+#   * the words that start a declaration are reserved, so at brace depth 0 each of them is one; a `var`
+#     that starts no item (`for (var i = 0; ..)`) is a statement's
+#   * a `fn` is a declaration at ANY depth — a fn body holds none (`_refuse_nested_fn`) — a METHOD in an
+#     `impl` or `trait` block, else a fn like any other (`if (..) { fn f(..) { .. } }`, or one below an
+#     `#ifdef` pair whose arms each open a brace and share the `}`)
+#   * `mod NAME;` names every fn below it, and the first top-level STATEMENT ends it (pass 2 leaves the
+#     module there, `_tl_pass2`)
+#   * a `#define` / `#if` line is the preprocessor's: what it holds is declared where it is used
+# What each walk answers is in its own record, so two may run at once (coverage reads a bundle while it
+# walks a source).
+var SRC_DECL_FN = 1;          # the numbering cyrius-lsp's symbol table uses
 var SRC_DECL_VAR = 2;
 var SRC_DECL_ENUM = 3;
 var SRC_DECL_STRUCT = 4;
-var SRC_DECL_MEMBER = 5;
+var SRC_DECL_MEMBER = 5;      # an enum's
+var SRC_DECL_CONST = 6;
+var SRC_DECL_UNION = 7;
+var SRC_DECL_METHOD = 8;      # a fn in an `impl` or `trait` block
 
-# Offset of the NAME declared by the line buf[ls, le) with keyword `kw` (klen) — `var`, `enum`
-# or `struct` — or -1. The prefix walk is _src_decl_at's (_src_decl_prefix: indentation,
-# `private;` closing the file marker on the line, any attribute tokens, an attribute's `(...)`
-# skipped), with `secret` beside `pub` / `public`; then the keyword and at least one space or
-# tab. It leaves _src_decl_pub as it was.
-fn _src_kw_decl_at(buf, ls, le, kw, klen): i64 {
-    var si = _src_decl_prefix(buf, ls, le, 1);
-    if (si < 0) { return 0 - 1; }
-    if (si + klen >= le) { return 0 - 1; }
-    if (memeq(buf + si, kw, klen) == 0) { return 0 - 1; }
-    var k = load8(buf + si + klen);
-    if (k != 32 && k != 9) { return 0 - 1; }
-    si = _src_skip_ws(buf, si + klen, le);
-    if (si >= le) { return 0 - 1; }
-    var c0 = load8(buf + si);
-    if (_src_ident_char(c0) == 0 || (c0 >= 48 && c0 <= 57)) { return 0 - 1; }
-    return si;
+struct SrcWalk {
+    # ── the declaration `_src_next` answered ──
+    kind;       # SRC_DECL_*
+    at;         # its name: offset and length
+    n;
+    kw;         # its keyword's offset (`fn`, `var`, ..; an enum member's is its name's) ...
+    line;       # ... and the line that is on, from 1 (what a coverage record counts)
+    from;       # its first byte: an attribute's, a `pub`'s, a `const`'s, else the keyword's
+    nest;       # 1 when the line `from` is on starts deeper than the declaration: `} fn b(..) {`
+    vis;        # 1 when it carries `pub` / `public`
+    # ── where the walk stands ──
+    buf;
+    len;
+    p;          # the next byte to read ...
+    pln;        # ... its line ...
+    pld;        # ... and the brace depth that line starts at
+    depth;      # the brace depth at `p`: 0 again where a line ends below it
+    raw;        # ... never put back: 0 at the end of a balanced file
+    par;        # the `(` / `[` open since the last brace
+    start;      # 1 where an item may start
+    semi;       # 1 in an item only a `;` ends (a `var`, whose value may hold braces)
+    vr;         # a `var`'s names: 1 after one, 2 after the `,` that follows it
+    en;         # an enum: 1 before its `{`, 2 inside
+    want;       # 1 where an enum member may start
+    blk;        # in an `impl` / `trait`: its block's depth, else 0
+    mods;       # each `mod` read: { offset, name offset, name length }, length 0 where one ends
 }
 
-fn _src_decl_push(offs, lens, kinds, off, len, kind): i64 {
-    vec_push(offs, off);
-    vec_push(lens, len);
-    if (kinds != 0) { vec_push(kinds, kind); }
+# The words the walk reads (`_src_kw`).
+enum SrcWord {
+    SRC_W_NONE = 0;
+    SRC_W_FN = 1;
+    SRC_W_VAR = 2;
+    SRC_W_ENUM = 3;
+    SRC_W_STRUCT = 4;
+    SRC_W_UNION = 5;
+    SRC_W_CONST = 6;
+    SRC_W_IMPL = 7;       # `impl`, `trait`
+    SRC_W_PUB = 8;        # `pub`, `public`
+    SRC_W_PRE = 9;        # `async`, `secret`
+    SRC_W_MOD = 10;
+    SRC_W_USE = 11;
+    SRC_W_MODE = 12;      # `private`, `object`, `shared`
+    SRC_W_KERNEL = 13;    # a mode only as `kernel;`
+}
+
+fn _src_kw(w, n): i64 {
+    if (n == 2) { if (memeq(w, "fn", 2) == 1) { return SRC_W_FN; } }
+    elif (n == 3) {
+        if (memeq(w, "var", 3) == 1) { return SRC_W_VAR; }
+        if (memeq(w, "pub", 3) == 1) { return SRC_W_PUB; }
+        if (memeq(w, "mod", 3) == 1) { return SRC_W_MOD; }
+        if (memeq(w, "use", 3) == 1) { return SRC_W_USE; }
+    }
+    elif (n == 4) {
+        if (memeq(w, "enum", 4) == 1) { return SRC_W_ENUM; }
+        if (memeq(w, "impl", 4) == 1) { return SRC_W_IMPL; }
+    }
+    elif (n == 5) {
+        if (memeq(w, "const", 5) == 1) { return SRC_W_CONST; }
+        if (memeq(w, "async", 5) == 1) { return SRC_W_PRE; }
+        if (memeq(w, "union", 5) == 1) { return SRC_W_UNION; }
+        if (memeq(w, "trait", 5) == 1) { return SRC_W_IMPL; }
+    }
+    elif (n == 6) {
+        if (memeq(w, "struct", 6) == 1) { return SRC_W_STRUCT; }
+        if (memeq(w, "public", 6) == 1) { return SRC_W_PUB; }
+        if (memeq(w, "secret", 6) == 1) { return SRC_W_PRE; }
+        if (memeq(w, "object", 6) == 1) { return SRC_W_MODE; }
+        if (memeq(w, "shared", 6) == 1) { return SRC_W_MODE; }
+        if (memeq(w, "kernel", 6) == 1) { return SRC_W_KERNEL; }
+    }
+    elif (n == 7) { if (memeq(w, "private", 7) == 1) { return SRC_W_MODE; } }
+    return SRC_W_NONE;
+}
+
+# A walk of the _src_blank_noncode'd buffer buf[0, len), before its first declaration.
+fn _src_walk(buf, len): *SrcWalk {
+    var w: SrcWalk = alloc(sizeof(SrcWalk));   # the record itself; every reader takes its address
+    memset(w, 0, sizeof(SrcWalk));
+    w.buf = buf;
+    w.len = len;
+    w.pln = 1;
+    w.start = 1;
+    w.from = 0 - 1;
+    w.mods = vec_new();
+    return w;
+}
+
+# The next declaration of the file, in `w`'s first fields: 1, or 0 at its end.
+fn _src_next(w: *SrcWalk): i64 {
+    _src_unmark(w);
+    while (w.p < w.len) {
+        var c = load8(w.buf + w.p);
+        if (_src_ident_char(c) == 1) { if (_src_word(w) == 1) { return 1; } }
+        elif (c == 10) { _src_go(w, w.p + 1); }
+        elif (c == 32 || c == 9 || c == 13) { w.p = w.p + 1; }
+        elif (c == 35) { _src_hash(w); }
+        else { _src_punct(w, c); }
+    }
     return 0;
 }
 
-# Push every name a `var` line declares from `ns` on: the first, then each `, name` of a
-# destructuring bind (`var q, r = divmod(10, 3);` declares both — v6.6.0 allows it at top
-# level). Stops at the first byte that is neither.
-fn _src_var_names(buf, ns, le, offs, lens, kinds): i64 {
-    var p = ns;
-    var go = 1;
-    while (go == 1) {
-        var ne = _src_ident_end(buf, p, le);
-        _src_decl_push(offs, lens, kinds, p, ne - p, SRC_DECL_VAR);
-        var q = _src_skip_ws(buf, ne, le);
-        go = 0;
-        if (q < le && load8(buf + q) == 44) {
-            q = _src_skip_ws(buf, q + 1, le);
-            if (q < le) {
-                var c = load8(buf + q);
-                if (_src_ident_char(c) == 1 && (c < 48 || c > 57)) { p = q; go = 1; }
-            }
+# Move the walk to offset `q`, over the line ends between.
+fn _src_go(w: *SrcWalk, q): i64 {
+    while (w.p < q) {
+        if (load8(w.buf + w.p) == 10) {
+            if (w.depth < 0) { w.depth = 0; }
+            w.pln = w.pln + 1;
+            w.pld = w.depth;
+        }
+        w.p = w.p + 1;
+    }
+    return 0;
+}
+
+# The declaration being read starts at offset `s`, unless it has started; ... and it has not.
+fn _src_mark(w: *SrcWalk, s): i64 {
+    if (w.from >= 0) { return 0; }
+    w.from = s;
+    w.nest = 0;
+    if (w.pld > w.depth && w.pld > 0) { w.nest = 1; }
+    return 0;
+}
+fn _src_unmark(w: *SrcWalk): i64 {
+    w.from = 0 - 1;
+    w.vis = 0;
+    return 0;
+}
+
+# The byte `c` at `p`, no word's: the braces, what ends an item or a name of one, and any other.
+fn _src_punct(w: *SrcWalk, c): i64 {
+    var at = w.p;
+    w.p = at + 1;
+    _src_unmark(w);
+    if (c == 123) {
+        if (w.depth <= 0 && w.start == 1) { _src_stmt(w, at); }      # a block is a statement
+        w.depth = w.depth + 1;
+        w.raw = w.raw + 1;
+        w.par = 0;
+        w.want = 1;
+        w.start = 0;
+        if (w.en == 1) { w.en = 2; }
+        return 0;
+    }
+    if (c == 125) {
+        w.depth = w.depth - 1;
+        w.raw = w.raw - 1;
+        w.par = 0;
+        w.en = 0;
+        if (w.depth < w.blk) { w.blk = 0; }
+        if (w.depth <= 0 && w.semi == 0) { w.start = 1; }
+        return 0;
+    }
+    if (c == 59) {
+        if (w.par == 0) { w.want = 1; }
+        if (w.depth <= 0) { w.start = 1; w.semi = 0; w.vr = 0; w.en = 0; w.blk = 0; }
+        return 0;
+    }
+    if (c == 44) {
+        if (w.par == 0) { w.want = 1; }
+        if (w.vr == 1) { w.vr = 2; }
+        return 0;
+    }
+    if (c == 40 || c == 91) { w.par = w.par + 1; }
+    elif ((c == 41 || c == 93) && w.par > 0) { w.par = w.par - 1; }
+    if (w.depth <= 0 && w.start == 1) { _src_stmt(w, at); }          # `*p = 1;`
+    w.start = 0;
+    w.want = 0;
+    w.vr = 0;
+    return 0;
+}
+
+# The `#` at `p`: an attribute token, with its `(..)`, starts a declaration. `#assert` takes its line,
+# or up to a `;`. Any other `#` a blanked buffer holds opens a `#define` / `#if` line.
+fn _src_hash(w: *SrcWalk): i64 {
+    var b = w.buf;
+    var al = _src_attr_len(b, w.p, w.len);
+    if (al == 0) { return _src_go(w, _src_line_end(b, w.p, w.len)); }
+    if (LEXATTRWORD(b, w.p, w.len) / 16 == 107) {       # the lexer's token for `#assert`
+        _src_unmark(w);
+        return _src_line_item(w);
+    }
+    _src_mark(w, w.p);
+    var q = _src_skip_ws(b, w.p + al, w.len);
+    if (q < w.len && load8(b + q) == 40) {
+        q = _src_skip_parens(b, q, w.len);
+        if (q < w.len) { return _src_go(w, q); }
+    }
+    w.p = w.p + al;
+    return 0;
+}
+
+# Past an item that ends at a `;` or with its line: `use m.f`, `#assert ..`.
+fn _src_line_item(w: *SrcWalk): i64 {
+    var e = _src_line_end(w.buf, w.p, w.len);
+    while (w.p < e) {
+        var c = load8(w.buf + w.p);
+        w.p = w.p + 1;
+        if (c == 59) { break; }
+    }
+    if (w.depth <= 0) { w.start = 1; }
+    return 0;
+}
+
+# The word at `p`. 1 when it makes a declaration, answered in `w`.
+fn _src_word(w: *SrcWalk): i64 {
+    var b = w.buf;
+    var s = w.p;
+    var e = _src_ident_end(b, s, w.len);
+    var k = _src_kw(b + s, e - s);
+    if (k == SRC_W_FN) { return _src_fn_item(w, s, e); }
+    if (k == SRC_W_PUB || k == SRC_W_PRE) {
+        _src_mark(w, s);
+        if (k == SRC_W_PUB) { w.vis = 1; }
+        w.p = e;
+        return 0;
+    }
+    if (k == SRC_W_CONST) {
+        var q = _src_name_from(b, e, w.len);
+        if (q >= 0 && _src_word_at(b, q, w.len, "fn", 2) == 1) { _src_mark(w, s); w.p = e; return 0; }
+    }
+    if (k == SRC_W_IMPL) {
+        w.blk = 1;
+        if (w.depth > 0) { w.blk = w.depth + 1; }
+        w.semi = 0;
+        w.start = 0;
+        _src_unmark(w);
+        w.p = e;
+        return 0;
+    }
+    if (w.depth <= 0) { return _src_item(w, k, s, e); }
+    var c = load8(b + s);
+    var m = 0;
+    if (w.en == 2 && w.want == 1 && w.par == 0 && (c < 48 || c > 57)) { m = 1; }
+    w.want = 0;
+    _src_unmark(w);
+    if (m == 1) { return _src_found(w, SRC_DECL_MEMBER, s, s); }
+    w.p = e;
+    return 0;
+}
+
+# The declaration's keyword is at `s`, its name at `at`: the answer.
+fn _src_found(w: *SrcWalk, kind, s, at): i64 {
+    _src_mark(w, s);
+    _src_go(w, s);
+    w.kind = kind;
+    w.kw = s;
+    w.line = w.pln;
+    w.at = at;
+    var e = _src_ident_end(w.buf, at, w.len);
+    w.n = e - at;
+    _src_go(w, e);
+    return 1;
+}
+
+# The `fn` at buf[s, e): the declaration of the name after it. `fn(i64): i64` is a type.
+fn _src_fn_item(w: *SrcWalk, s, e): i64 {
+    var at = _src_name_from(w.buf, e, w.len);
+    if (at < 0) { _src_unmark(w); w.start = 0; w.p = e; return 0; }
+    w.vr = 0;
+    if (w.depth <= 0) { w.start = 0; w.semi = 0; }
+    if (w.blk > 0) { return _src_found(w, SRC_DECL_METHOD, s, at); }
+    return _src_found(w, SRC_DECL_FN, s, at);
+}
+
+# The word buf[s, e) of kind `k` at brace depth 0.
+fn _src_item(w: *SrcWalk, k, s, e): i64 {
+    var b = w.buf;
+    var c = load8(b + s);
+    if (w.vr == 2 && k == SRC_W_NONE && (c < 48 || c > 57)) {     # `var q, r = divmod(10, 3);`
+        w.vr = 1;
+        return _src_found(w, SRC_DECL_VAR, s, s);
+    }
+    w.vr = 0;
+    if (k == SRC_W_MODE) { _src_unmark(w); w.p = e; return 0; }
+    if (k == SRC_W_USE) { _src_unmark(w); w.p = e; return _src_line_item(w); }
+    if (k == SRC_W_MOD) { _src_unmark(w); return _src_mod_item(w, s, e); }
+    if (k == SRC_W_KERNEL) {
+        var q = _src_skip_ws_nl(b, e, w.len);
+        if (q < w.len && load8(b + q) == 59) { _src_unmark(w); w.p = e; return 0; }
+        k = SRC_W_NONE;
+    }
+    if (k == SRC_W_VAR && w.start == 0 && _src_opens_line(b, s) == 0) { k = SRC_W_NONE; }
+    if (k == SRC_W_NONE) {
+        if (w.start == 1 && (c < 48 || c > 57)) { _src_stmt(w, s); }
+        w.start = 0;
+        _src_unmark(w);
+        w.p = e;
+        return 0;
+    }
+    w.start = 0;
+    w.semi = 0;
+    var at = _src_name_from(b, e, w.len);
+    if (at < 0) { _src_unmark(w); w.p = e; return 0; }
+    if (k == SRC_W_STRUCT) { return _src_found(w, SRC_DECL_STRUCT, s, at); }
+    if (k == SRC_W_UNION) { return _src_found(w, SRC_DECL_UNION, s, at); }
+    if (k == SRC_W_ENUM) { w.en = 1; return _src_found(w, SRC_DECL_ENUM, s, at); }
+    w.semi = 1;
+    if (k == SRC_W_CONST) { return _src_found(w, SRC_DECL_CONST, s, at); }
+    w.vr = 1;
+    return _src_found(w, SRC_DECL_VAR, s, at);
+}
+
+# 1 iff only blanks stand before buf[s] on its line.
+fn _src_opens_line(buf, s): i64 {
+    while (s > 0) {
+        var c = load8(buf + s - 1);
+        if (c == 10) { return 1; }
+        if (c != 32 && c != 9) { return 0; }
+        s = s - 1;
+    }
+    return 1;
+}
+
+# The `mod` at buf[s, e): its name and an optional `;`, on this line or below.
+fn _src_mod_item(w: *SrcWalk, s, e): i64 {
+    var b = w.buf;
+    w.start = 1;
+    var at = _src_name_from(b, e, w.len);
+    if (at < 0) { w.p = e; return 0; }
+    e = _src_ident_end(b, at, w.len);
+    _src_mod_push(w, s, at, e - at);
+    var q = _src_skip_ws_nl(b, e, w.len);
+    if (q < w.len && load8(b + q) == 59) { e = q + 1; }
+    _src_go(w, e);
+    return 0;
+}
+
+# The top-level statement at `s` ends the `mod` in force.
+fn _src_stmt(w: *SrcWalk, s): i64 {
+    if (_src_mod_at(w, s) != 0) { _src_mod_push(w, s, 0, 0); }
+    return 0;
+}
+
+fn _src_mod_push(w: *SrcWalk, s, at, n): i64 {
+    var m = alloc(24);
+    store64(m, s);
+    store64(m + 8, at);
+    store64(m + 16, n);
+    vec_push(w.mods, m);
+    return 0;
+}
+
+# The `mod` in force at offset `p`, which the walk has passed: an entry of `w.mods`, or 0.
+fn _src_mod_at(w: *SrcWalk, p): i64 {
+    var i = vec_len(w.mods);
+    while (i > 0) {
+        i = i - 1;
+        var m = vec_get(w.mods, i);
+        if (load64(m) < p) {
+            if (load64(m + 16) == 0) { return 0; }
+            return m;
         }
     }
     return 0;
 }
 
-# The members of the enum whose name ends at `p`: from its `{` (on this line or a later one)
-# to the matching `}`, a member is the first identifier after the `{` or after a `;` / `,` at
-# parenthesis depth 0 — `RED;`, `NOT_FOUND = 44;`, `Ok(v);`, `Triple(a, b, c),`, `Bare`. The
-# buffer is _src_blank_noncode'd. Returns the offset just past the `}` (or len).
-fn _src_enum_members(buf, len, p, offs, lens, kinds): i64 {
-    while (p < len) {
-        var c0 = load8(buf + p);
-        if (c0 == 123) { break; }
-        if (c0 == 59) { return p; }             # `enum X;` — no body
-        p = p + 1;
-    }
-    if (p >= len) { return len; }
-    p = p + 1;
-    var want = 1;
-    var pd = 0;
-    while (p < len) {
-        var c = load8(buf + p);
-        if (c == 125 && pd == 0) { return p + 1; }
-        if (c == 40) { pd = pd + 1; }
-        if (c == 41 && pd > 0) { pd = pd - 1; }
-        if (pd == 0 && (c == 59 || c == 44)) { want = 1; p = p + 1; }
-        elif (want == 1 && _src_ident_char(c) == 1 && (c < 48 || c > 57)) {
-            var e = _src_ident_end(buf, p, len);
-            _src_decl_push(offs, lens, kinds, p, e - p, SRC_DECL_MEMBER);
-            want = 0;
-            p = e;
-        } else {
-            if (c != 32 && c != 9 && c != 10 && c != 13) { want = 0; }
-            p = p + 1;
-        }
-    }
-    return len;
+# The name everyone but its own line calls the declaration by, a fresh Str: below `mod net;` the
+# compiler registers `fn dial` as `net_dial` (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a
+# caller, a C host and a coverage record write that. A method goes by its own. CHANGELOG [6.7.22]
+fn _src_sym(w: *SrcWalk): i64 {
+    if (w.kind != SRC_DECL_FN) { return str_from_buf(w.buf + w.at, w.n); }
+    return _src_mod_name(w, w.at, w.buf + w.at, w.n);
 }
 
-# Every TOP-LEVEL declaration of the _src_blank_noncode'd buffer buf[0, len): fns
-# (_src_decl_at — attributes, indentation, pub/public, async, `fn` + any spaces or tabs), vars
-# (_src_kw_decl_at — pub/public/secret, destructuring binds), enums and their members, and
-# struct names. Pushes each name's offset and length onto `offs` / `lens`, and its SRC_DECL_*
-# kind onto `kinds` (0 = not wanted). Only lines at brace depth 0 declare anything, so an
-# `impl` method or a fn-local `var` is not read as top-level (_src_brace_delta).
-# Returns the brace depth at the end of the file: 0 for a balanced file. A non-zero result
-# means the depth tracking was thrown off (for example `#ifdef` arms that open a brace each
-# but share one close), so declarations after that point may have been missed — a caller
-# that must not miss one checks it. CHANGELOG [6.6.10]
-fn _src_decls(buf, len, offs, lens, kinds): i64 {
-    var pos = 0;
-    var depth = 0;
-    var raw = 0;
-    while (pos < len) {
-        var le = pos;
-        while (le < len) { if (load8(buf + le) == 10) { break; } le = le + 1; }
-        if (depth == 0) { _src_decls_line(buf, len, pos, le, offs, lens, kinds); }
-        var bd = _src_brace_delta(buf, pos, le);
-        raw = raw + bd;
-        depth = depth + bd;
-        if (depth < 0) { depth = 0; }
-        pos = le + 1;
-    }
-    return raw;
+# nm[0, n), a fn declared at offset `p`, by its registered name: a fresh Str.
+fn _src_mod_name(w: *SrcWalk, p, nm, n): i64 {
+    var m = _src_mod_at(w, p);
+    if (m == 0) { return str_from_buf(nm, n); }
+    var sb = str_builder_new();
+    str_builder_add(sb, str_new(w.buf + load64(m + 8), load64(m + 16)));
+    str_builder_add_cstr(sb, "_");
+    str_builder_add(sb, str_new(nm, n));
+    return str_builder_build(sb);
 }
 
-# The declarations the depth-0 line buf[ls, le) makes (see _src_decls).
-fn _src_decls_line(buf, len, ls, le, offs, lens, kinds): i64 {
-    var ns = _src_decl_at(buf, ls, le);
-    if (ns >= 0) {
-        _src_decl_push(offs, lens, kinds, ns, _src_ident_end(buf, ns, le) - ns, SRC_DECL_FN);
-        return 0;
-    }
-    ns = _src_kw_decl_at(buf, ls, le, "var", 3);
-    if (ns >= 0) { return _src_var_names(buf, ns, le, offs, lens, kinds); }
-    ns = _src_kw_decl_at(buf, ls, le, "enum", 4);
-    if (ns >= 0) {
-        var ee = _src_ident_end(buf, ns, le);
-        _src_decl_push(offs, lens, kinds, ns, ee - ns, SRC_DECL_ENUM);
-        _src_enum_members(buf, len, ee, offs, lens, kinds);
-        return 0;
-    }
-    ns = _src_kw_decl_at(buf, ls, le, "struct", 6);
-    if (ns >= 0) {
-        _src_decl_push(offs, lens, kinds, ns, _src_ident_end(buf, ns, le) - ns, SRC_DECL_STRUCT);
+# The next fn that is PUBLIC SURFACE: 1, or 0 at the file's end. A fn whose own name does not start
+# with `_`, and in a `private` file (`fpriv`, from _src_file_private) one marked `pub` / `public`. An
+# `impl` method is not one: it is emitted as `S_m`, and reading it by its bare name gave `cyrius
+# header` conflicting `cyr_val new(..)` prototypes and coverage a false miss (6.6.8). The ONE rule
+# coverage, header and the API snapshot share.
+fn _src_next_pub(w: *SrcWalk, fpriv): i64 {
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_FN) { continue; }
+        if (load8(w.buf + w.at) == 95) { continue; }
+        if (fpriv == 1 && w.vis == 0) { continue; }
+        return 1;
     }
     return 0;
+}
+
+# 1 when the fn just answered is a program's ENTRY POINT, `main` — invoked by its own file's
+# top-level `syscall(60, main())` (or the epilogue's auto-call), never named by an API caller or a
+# test. `cyrius header` skips it (its prototype collides with the C host's `int main`, 6.6.8) and
+# `cyrius coverage` skips it (a test can never reference it, so it capped every project with an
+# entry point below 100 % — 6.6.11). One rule, both tools. A `main` below a `mod` is `NAME_main`, an
+# ordinary fn (6.7.22).
+fn _src_is_entry_fn(w: *SrcWalk): i64 {
+    if (w.n != 4 || memeq(w.buf + w.at, "main", 4) == 0) { return 0; }
+    if (_src_mod_at(w, w.at) != 0) { return 0; }
+    return 1;
 }
 
 # ================================================================
@@ -668,9 +792,8 @@ fn _src_ids_add_text(set, buf, n): i64 {
 }
 
 # Add every name that follows a `fn` or `var` TOKEN anywhere in buf[0, n) (a blanked buffer),
-# at any depth and on any line position — the loose superset of _src_decls' fns and vars, for
-# a caller that must tell "not declared" from "declared where the depth-0 reader could not
-# see it". 0, or -1 (see _src_ids_add).
+# at any depth and on any line position — the loose superset of the walk's fns and vars, for
+# a caller that must tell "not declared" from "declared where the walk could not see it". 0, or -1 (see _src_ids_add).
 fn _src_ids_add_decl_tokens(set, buf, n): i64 {
     var p = 0;
     while (p < n) {

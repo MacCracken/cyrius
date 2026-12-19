@@ -26,7 +26,7 @@
 # profile sidecar came out with 0 leaves at rc 0 (measured), because the verify loop read the
 # still-undefined symbol as "not stdlib" and moved on. A `pub fn` leaf was dropped by the
 # prune and only rescued by the loop ("re-added 1 leaf(s)"). Both now use cbt/srcscan.cyr's
-# `_src_decls`. Axes 11-15: each leaf is kept BY THE PRUNE (no "re-added" line). Axis 16: a
+# reader (`_src_next` since 6.7.22). Axes 11-15: each leaf is kept BY THE PRUNE (no "re-added" line). Axis 16: a
 # stdlib file whose braces do not balance (so the depth-0 reader cannot see past the skew)
 # and that declares the missing symbol is a HARD ERROR naming the file, not a short sidecar.
 # MUTATIONS (6.6.10, run by hand): the prune back on column-0 `fn `/`var ` → 11, 12, 13, 14,
@@ -154,13 +154,15 @@ fn skewleaf_head(x): i64 {
     return x;
 }
 fn skewleaf_do(x): i64 { return x + 16; }
+var skewleaf_v = 17;
 EOF
 printf 'fn g_attr(): i64 { return attrleaf_do(1); }\n' > src/g_attr.cyr
 printf 'fn g_ind(): i64 { return indleaf_do(1); }\n' > src/g_ind.cyr
 printf 'fn g_pub(): i64 { return publeaf_do(1); }\n' > src/g_pub.cyr
 printf 'fn g_tab(): i64 { return tableaf_do(1); }\n' > src/g_tab.cyr
 printf 'fn g_enm(): i64 { return ENUMLEAF_A; }\n' > src/g_enm.cyr
-printf 'fn g_skew(): i64 { return skewleaf_do(1); }\n' > src/g_skew.cyr
+printf 'fn g_skew(): i64 { return skewleaf_v; }\n' > src/g_skew.cyr
+printf 'fn g_skewfn(): i64 { return skewleaf_do(1); }\n' > src/g_skewfn.cyr
 cat > src/lib.cyr <<'EOF'
 include "src/a.cyr"
 include "src/b.cyr"
@@ -209,6 +211,9 @@ modules = ["src/g_enm.cyr"]
 
 [lib.skew]
 modules = ["src/g_skew.cyr"]
+
+[lib.skewfn]
+modules = ["src/g_skewfn.cyr"]
 EOF
 
 # The fake leaves must live where [deps].stdlib resolves them (CYRIUS_HOME/lib) AND where
@@ -222,7 +227,7 @@ cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf
 "$CLI" distlib words > "$W/words.log" 2>&1 || true
 "$CLI" distlib chr   > "$W/chr.log" 2>&1 || true
 "$CLI" distlib inc   > "$W/inc.log" 2>&1 || true
-for pr in attr ind pubp tab enm; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
+for pr in attr ind pubp tab enm skewfn; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
 SKEW_RC=0; "$CLI" distlib skew > "$W/skew.log" 2>&1 || SKEW_RC=$?
 
 # PREMISE ROW — if the bundles did not build, every axis below is vacuous.
@@ -341,20 +346,22 @@ spelled ind  indleaf  12 "indented top-level fn"
 spelled pubp publeaf  13 "pub fn"
 spelled tab  tableaf  14 "fn<TAB>"
 spelled enm  enumleaf 15 "enum member"
+spelled skewfn skewleaf 17 "fn below two arms that share a brace"
 
 # --- axis 16 (6.6.10): a declaration the reader cannot see is a HARD ERROR, not a short file ---
-# skewleaf.cyr opens a brace in each of two #ifdef arms and closes one, so the depth-0 reader
-# is still at depth 1 when `skewleaf_do` is declared. The verify loop used to read the
+# skewleaf.cyr opens a brace in each of two #ifdef arms and closes one, so the reader is still at
+# depth 1 when `skewleaf_v` is declared, where a `var` is a local. (Until 6.7.22 the fn there was as
+# unseen: axis 17. A fn body holds no fn, so any fn is a declaration to it now.) The verify loop used to read the
 # still-undefined symbol as "not stdlib" (`raw == 0 → continue`) and write the sidecar
 # without the leaf, at rc 0.
 if [ "$SKEW_RC" -eq 0 ]; then
     echo "  FAIL axis 16: distlib skew exited 0 — the leaf it needs is declared where the reader cannot see it, and it wrote the sidecar anyway [$(leaves dist/pf-skew.deps 2>/dev/null)]"; fail=1
-elif ! grep -q "skewleaf_do" "$W/skew.log" || ! grep -q "skewleaf.cyr" "$W/skew.log"; then
+elif ! grep -q "skewleaf_v" "$W/skew.log" || ! grep -q "skewleaf.cyr" "$W/skew.log"; then
     echo "  FAIL axis 16: distlib skew failed (rc $SKEW_RC) without naming the symbol and the file"; sed -n '1,6p' "$W/skew.log" | sed 's/^/    /'; fail=1
 elif [ -f dist/pf-skew.deps ]; then
     echo "  FAIL axis 16: distlib skew failed but still left dist/pf-skew.deps behind"; fail=1
 else
-    echo "  ok axis 16: an unreadable declaration is a hard error naming skewleaf_do and skewleaf.cyr (rc $SKEW_RC)"
+    echo "  ok axis 16: an unreadable declaration is a hard error naming skewleaf_v and skewleaf.cyr (rc $SKEW_RC)"
 fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: distlib-profile-sidecar"; exit 1; }

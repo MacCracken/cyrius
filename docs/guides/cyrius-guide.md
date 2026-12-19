@@ -6824,6 +6824,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
 > `header_spellings_and_size.sh` H14.
 >
+> ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
+> is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius type-audit` and the
+> LSP, as it is to the compiler; so are a fn after `object;`, a var or the `}` of a longer fn, one whose
+> `pub` or `fn` is on a line of its own, and one in a top-level block. Through 6.7.21 each tool read the
+> declaration a line opens with and said nothing of the rest. An `impl` method or a trait's fn is no fn
+> of the file to the first three and the LSP. Pinned by `declarations_read_by_every_tool.sh`.
+>
 > ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with
 > self-checking programs (`programs/*_test.cyr`, no `tests/`) read ~0 %: the corpus was
 > `tests/**/*.tcyr` only. `[coverage] programs = ["programs/*_test.cyr"]` in cyrius.cyml, or
@@ -7760,6 +7767,8 @@ above the fn, so a multi-line doc came out as its last line, and a directive lin
 comment (`#endif` above a fn was its whole documentation). `cyrdoc --check` counts a fn documented
 when a doc line sits directly above it, past attribute and directive lines — so a directive alone
 documents nothing, and a banner right above the fn still counts (its markdown entry has no text).
+Since 6.7.22 the block above a line is the doc of every fn that starts on it, a comment inside a body that
+the same line closes (`} fn next(..) {`) is nobody's, and a signature that wraps is one line of markdown.
 
 ## Ref Directive
 

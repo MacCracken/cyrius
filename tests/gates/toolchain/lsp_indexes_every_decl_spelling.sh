@@ -10,7 +10,7 @@
 # strings as code. It also read each file through a fixed 1 MB buffer, so everything past
 # the first MiB of lib/mabda.cyr (1.37 MB) and lib/sigil.cyr (1.26 MB) was never indexed.
 #
-# THE FIX. The LSP includes cbt/srcscan.cyr and indexes through `_src_decls`, the reader
+# THE FIX. The LSP includes cbt/srcscan.cyr and indexes through `_src_next`, the reader
 # `cyrius coverage` and `cyrius distlib` use, over a blanked copy of the file, read whole.
 #
 # AXES

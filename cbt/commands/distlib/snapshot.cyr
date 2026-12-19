@@ -177,13 +177,13 @@ fn _distlib_resolve_dispatcher(root, leaf): i64 {
 # FILESYSTEM — tmpfs lists newest-first, ext4 by a per-filesystem name hash — so one producer's
 # sidecar differed by host and by TMPDIR. CHANGELOG [6.7.7]
 #
-# ⛔ 6.6.10 — THE DECLARATION READER IS cbt/srcscan.cyr's `_src_decls`. This matched
+# ⛔ 6.6.10 — THE DECLARATION READER IS cbt/srcscan.cyr's (`_src_next`). This matched
 # column-0 `fn ` / `var ` / `pub fn ` / … lines, so `#inline fn attrleaf_do`, an indented
 # top-level fn and `fn<TAB>name` were invisible: the verify loop classified the symbol as "not
 # stdlib" and wrote a profile sidecar WITHOUT its leaf at rc 0 (measured: "0 stdlib leaf
 # requirements" for a profile that needs one). Its `private fn` / `private var` arms were dead
 # — cycc refuses per-item `private`. Each file's declared names now go into a set once
-# (O(1) per symbol), and a file whose braces do not balance — the one way the depth-0 reader
+# (O(1) per symbol), and a file whose braces do not balance — the one way the reader
 # can lose declarations — contributes its loose `fn X` / `var X` names to
 # `_dl_snap_lost`, so such a symbol is a hard error instead of a silent miss.
 var _dl_snap_root = 0;
@@ -297,22 +297,17 @@ fn _distlib_snap_family(dir): i64 {
 # Adds the file to the "lost" index when its braces do not balance. 0 on OOM.
 fn _distlib_snap_index(fb, n, fp, into): i64 {
     _src_blank_noncode(fb, n);
-    var offs = vec_new();
-    var lens = vec_new();
-    var kinds = vec_new();
-    var bal = _src_decls(fb, n, offs, lens, kinds);
     var set = into;
-    if (set == 0) { set = _src_ids_new(vec_len(offs) * 8); }
+    if (set == 0) { set = _src_ids_new(0); }
     if (set == 0) { return 0; }
-    var k = 0;
-    while (k < vec_len(offs)) {
-        var kd = vec_get(kinds, k);
+    var w: *SrcWalk = _src_walk(fb, n);
+    while (_src_next(w) == 1) {
+        var kd = w.kind;
         if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
-            if (_src_ids_add(set, fb + vec_get(offs, k), vec_get(lens, k)) != 0) { return 0; }
+            if (_src_ids_add(set, fb + w.at, w.n) != 0) { return 0; }
         }
-        k = k + 1;
     }
-    if (bal != 0) {
+    if (w.raw != 0) {
         if (_src_ids_add_decl_tokens(_dl_snap_lost, fb, n) != 0) { return 0; }
         vec_push(_dl_snap_lostf, fp);
         vec_push(_dl_snap_lostb, fb);

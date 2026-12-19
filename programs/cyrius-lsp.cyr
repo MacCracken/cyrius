@@ -547,7 +547,7 @@ fn _lsp_index_resolve(inc, root, incdir, path_dir): i64 {
 
 # Record every top-level declaration of buf[0, total) under the file whose interned path is at
 # `path_off` in _lsp_indexed_buf, through cbt/srcscan.cyr's
-# `_src_decls` — the reader `cyrius coverage` and `cyrius distlib` use.
+# `_src_next` — the reader `cyrius coverage` and `cyrius distlib` use.
 # ⛔ 6.6.10: this was a SIXTH hand-rolled declaration reader, and it matched only `fn `, `var `,
 # `enum ` and `struct ` at COLUMN 0: no `pub`/`public`, no attribute (`#inline fn`), no
 # indentation, no `fn<TAB>`, and `fn NAME` only when `(` followed the name at once (so no
@@ -561,23 +561,18 @@ fn lsp_index_decls(buf, total, path_off): i64 {
     memcpy(cb, buf, total);
     store8(cb + total, 0);
     _src_blank_noncode(cb, total);
-    var offs = vec_new();
-    var lens = vec_new();
-    var kinds = vec_new();
-    _src_decls(cb, total, offs, lens, kinds);
+    var w: *SrcWalk = _src_walk(cb, total);
     # Offsets come out in file order, so the line/column of each is one forward walk.
     var line = 0;
     var ls = 0;
     var p = 0;
-    var k = 0;
-    while (k < vec_len(offs)) {
-        var off = vec_get(offs, k);
-        while (p < off) {
+    while (_src_next(w) == 1) {
+        if (w.kind > SRC_DECL_MEMBER) { continue; }
+        while (p < w.at) {
             if (load8(buf + p) == 10) { line = line + 1; ls = p + 1; }
             p = p + 1;
         }
-        _lsp_add_symbol(buf + off, vec_get(lens, k), path_off, line, off - ls, vec_get(kinds, k));
-        k = k + 1;
+        _lsp_add_symbol(buf + w.at, w.n, path_off, line, w.at - ls, w.kind);
     }
     return 0;
 }

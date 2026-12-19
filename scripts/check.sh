@@ -2290,7 +2290,7 @@ _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
 _chk_gate "$ROOT/tests/gates/platform/secure_exec_reopens_std_fds.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
-# `_src_decls` (the reader coverage and distlib use): pub/public, attributes, indentation,
+# `_src_next` (the reader coverage and distlib use): pub/public, attributes, indentation,
 # fn<TAB>, generics, pub/secret var, destructures, enums + members, structs — and nothing in a
 # comment, a string or a fn body; files read whole (past 1 MiB). The 6.6.9 LSP fails 15 of 25.
 # 6.6.12 (B11, S3), axis 5: the symbol index has no silent cap — the last of 6000 long-named fns
@@ -3028,6 +3028,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
 # repo's 6,602 lib/ fns), counted as twins with the host named; every spelling of a path is one file;
 # the project's own dist/ bundle counts for its modules, a vendored one for nothing.
 _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_by_declaration.sh"
+# 6.7.22 (D-a14) — header, coverage, api-surface, cyrdoc, the type audit and the LSP name every fn of a
+# file, wherever it stands on its line: each shape against the object's own symbol table. They read the
+# one declaration a line opens with, so the second fn of a line had no prototype and was in no total.
+_chk_gate "$ROOT/tests/gates/toolchain/declarations_read_by_every_tool.sh"
 
 # 6.6.10 (bite 12) — the check driver runs only tools it BUILT from this tree in this run:
 # all nine executables it runs come from its private run dir, planted build/ stubs and a

@@ -891,12 +891,13 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
     faxis F8 'an attribute line in a #derive body is code: the body closes where the compiler closes it' "$F8E" "$(fsnap F8 "$F8")"
     faxis F8b 'ANTI-VACUOUS: the compiler emits the accessors and after_two, and no ghost' "after_two gh_a gh_set_a" "$F8E"
     # F9 (6.7.11) — every word DERIVED from LEXATTRWORD's rows, in the three probe forms of
-    # C8..C12, through the brace scan: a code line's `{` hides the fn after it (depth 1), a
-    # comment line's does not. One module per probe, so a file's depth cannot leak into the next.
+    # C8..C12, through the brace scan: a code line's `{` hides the `#derive` after it (depth 1), a
+    # comment line's does not. (6.7.22: the fns a file declares are cbt/srcscan.cyr's to read, at any
+    # depth; this scan finds the derives.) One module per probe, so a file's depth cannot leak into the next.
     rm -rf "$D/apid"; mkdir -p "$D/apid/src" "$D/apid/lib"
     while read -r w ap; do
         for fm in s p x; do
-            printf 'fn f_before() { return 0; }\n%s {\nfn f_after() { return 2; }\n' "$(fhead "$w" "$fm")" \
+            printf 'fn f_before() { return 0; }\n%s {\n#derive(accessors)\nstruct f { after; }\n' "$(fhead "$w" "$fm")" \
                 > "$D/apid/src/p_${w}_${fm}.cyr"
         done
     done < "$D/wordap.txt"
@@ -904,7 +905,7 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
         < /dev/null > "$D/F9.out" 2>&1 || true
     dp_asf() {
         if ! grep -qx "p_$1_$2::f_before/0" "$D/F9.snap" 2>/dev/null; then echo "unscanned"
-        elif grep -qx "p_$1_$2::f_after/0" "$D/F9.snap"; then echo comment
+        elif grep -qx "p_$1_$2::f_after/1" "$D/F9.snap"; then echo comment
         else echo code; fi
     }
     dprobe F9 'api-surface brace scan (_asf_attr_len)' dp_asf
