@@ -68,6 +68,8 @@ include "src/frontend/parse/parse.cyr"
 # `--pie` is read on every walk, as every other fork reads it, only to be refused below: PIE names
 # an ELF output, and a .cyx is none (6.7.21's a44). CHANGELOG [6.7.21]
 var _pie_mode = 0;
+# cx has no --allow-undef: 0, for the front end, which reads the flag on every fork (lex/pp/debug.cyr). CHANGELOG [6.7.23]
+var _allow_undef = 0;
 #ifdef CYRIUS_TARGET_LINUX
 fn _cx_cmdline_flags(): i64 {
     var n = _cmdline_read();

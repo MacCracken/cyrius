@@ -27,7 +27,7 @@
 # mutant: below_unknown src/frontend/lex/pp/serialize.cyr PP_DERIVE_WONLY "return load64(r + 8) & 1;" => "return 0;" -> "H6"
 # mutant: stack_unread src/frontend/lex/pp/derive.cyr _pp_dspan "            _pp_dspan_opt(base, p, bl);" => "" -> "H7"
 # mutant: both_accepted src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if ((kinds & 2) != 0) { _pp_dwriter_both(S); }" => "" -> "C1"
-# mutant: twice_accepted src/frontend/lex/derive_line.cyr _drv_opts "        if (o != 32) { if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); } }" => "" -> "C3"
+# mutant: twice_accepted src/frontend/lex/derive_line.cyr _drv_opts "        if (o != 32) { if ((load64(d + 8) & o) != 0) { var r5 = _drv_bad(d, 5, q, t - q); return r5; } }" => "" -> "C3"
 # mutant: stacked_option_lost src/frontend/lex/pp/derive.cyr PP_DERIVE_FLAG "    if (k > 0) { _pp_dopts_add(S, base, q, bl); }" => "" -> "W3"
 # mutant: encoders_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "return _dl_dname_enc(p, fam);" => "return 0;" -> "D1"
 # mutant: row_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "(fam & 33554432) != 0" => "(fam & 33554432) == 1" -> "D4"

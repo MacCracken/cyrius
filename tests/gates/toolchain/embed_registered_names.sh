@@ -195,6 +195,12 @@ refused B22 E_to_json E_to_json src/main.cyr "a #derive(Serialize, writer)'s wri
 builds B23 E_from_json_str 5 "... the reader it does not write is free"
 file src/main.cyr '#derive(Serialize, validate = chk)\nstruct S { x; }\nfn chk(p): i64 { return 0; }\nsyscall(60, 0);\n'
 refused B24 S_try_from_json_str S_try_from_json_str src/main.cyr "a checked type's third reader"
+file src/main.cyr "${SBV}"'#derive(Serialize, writer)\nenum E: union { EA(i64); }\nfn str_builder_add_int(sb, n): i64 { return 0; }\nfn str_builder_add_int_a(a, sb, n): i64 { return 0; }\nsyscall(60, E_from_json_str_len());\n'
+refused B25 E_to_json_a E_to_json_a src/main.cyr "an inline enum's codec"
+refused B26 EA EA src/main.cyr "... and its constructor"
+builds B27 E_from_json_str 5 "... the reader it does not write is free"
+file src/main.cyr '#derive(Debug)\nstruct S { x; }\nsyscall(60, 0);\n'
+refused B28 S_debug S_debug src/main.cyr "a #derive(Debug) fn"
 file src/main.cyr 'syscall(60, 0);\n'
 refused B16 Lq_mk Lq_mk "the stdlib leaf leafmade" "a stdlib leaf's method"
 PKG=leafmade
@@ -247,5 +253,5 @@ manifest test.embed LEAFK; cli test tests/t.tcyr
 WHY=$TWICE; named C18 test.embed LEAFK LEAFK "$LK" "[test.embed], by cyrius test"; WHY=$REPLACED
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 78 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 78"; exit 1; }
+[ "$GATE_ROWS" -eq 82 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 82"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"

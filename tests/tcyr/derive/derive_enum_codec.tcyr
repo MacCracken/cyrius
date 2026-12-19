@@ -38,6 +38,9 @@ enum BlendMode { MULTIPLY = 0; SCREEN = 1; OVERLAY = 2; }
 #derive(Deserialize)
 enum Sparse { NONE = -1; LOW = 5; HIGH = 900; HIGHEST = 12345; }
 
+#derive(Serialize)
+enum Key { a = 1; v; sb; json; _ep; _ea; }
+
 fn json_of(v): i64 {
     var sb = str_builder_new();
     BlendMode_to_json(v, sb);
@@ -126,6 +129,27 @@ fn main(): i64 {
     assert_eq(is_ok(s3_tag), 1, "a negative variant parses");
     assert_eq(result_unwrap(s3_tag, s3), 0 - 1, "NONE round-trips as -1, not a masked huge positive");
     assert_eq(streq(sparse_json_of(0 - 1), "\"NONE\""), 1, "to_json maps -1 back to its name");
+
+    # 6.7.23: variants that have the names of the codecs' own parameters (`v`, `sb`, `a`, `json`, the field reader's `_ep`
+    # and `_ea`). The codecs compared with the parameter: every value but `a`'s was written "v", and "json" read an address.
+    test_group("a variant called as a codec's parameter is");
+    var names = "\"a\"\"v\"\"sb\"\"json\"\"_ep\"\"_ea\"";
+    var sb1 = str_builder_new();
+    var sb2 = str_builder_new();
+    var rt = 0;
+    for (var k = 1; k <= 6; k += 1) {
+        Key_to_json(k, sb1);
+        Key_to_json_a(default_alloc(), k, sb2);
+        var one = str_builder_new();
+        Key_to_json(k, one);
+        var kt, kv = Key_from_json_str(str_cstr(str_builder_build(one)));
+        rt = rt * 10 + kv;
+        var field = 0;
+        if (_Key_from_json_val(str_cstr(str_builder_build(one)), &field) == 1) { rt = rt * 10 + field; }
+    }
+    assert_eq(streq(str_cstr(str_builder_build(sb1)), names), 1, "E_to_json");
+    assert_eq(streq(str_cstr(str_builder_build(sb2)), names), 1, "E_to_json_a");
+    assert_eq(rt, 112233445566, "both readers");
 
     var r2 = assert_summary();
     return r2;

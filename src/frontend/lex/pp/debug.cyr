@@ -1,0 +1,608 @@
+# LEXER — pp: `#derive(Debug)`, the text Rust's derived Debug prints: `{:?}` and `{:#?}`.
+# ================================================================
+# ⛔ 6.7.23 — `T_debug(p, sb, alternate)` (D29, the user's decision, 2026-12-19): 0 writes `T { a: 1.0, b: 2 }`, 1 the form
+# that gives each field its line. Ports wrote one by hand for every type (pravash, 949 lines for 35 of them). It answers
+# 0, or -1 when the text cannot grow; it never ends the process. A name's text is the declared one, or the one given
+# (D30): `#derive(Debug, name = "DVec3")`. An enum's is its variant's own name; D24's `names` are the JSON's, as serde's
+# rename leaves Rust's Debug alone (agent default).
+#
+# THE FORMS are core's builders': a struct `T { a: 1, b: 2 }`, one of no fields `T`, one in the array form (D23) the tuple
+# struct it ports, `T(1, 2)`; a tuple `(1, 2.0)`; a `Vec` and a `T[N]` `[1, 2]`, `[]`; a variant `V(<payload>)` or `W`. With
+# `alternate` each element has a line, indented four spaces a level, and a `,` behind it.
+#
+# THE SHAPE (agent defaults). `_T_debug_at(a, sb, p, alt, lv)` is the type's printer: the value at address `p`, its own lines
+# at level `lv`. Every printer has that signature, the scalars' `_cy_dbg_*` too, so a list takes its elements' by
+# address and a nested type is one more of them. A field is two calls and no branch (PP_DFKIND's note: the x86
+# jump-target cap). Every append goes through its `_a` verb and the builder's own Allocator (`_sb_owner`), the answers
+# or-ed. A 0 `Str`, `cstring` or struct pointer is `null`, a 0 `Vec` `[]`, a value no variant has its number; a `matrix`
+# (D26) is the rows it ports, its counts unwritten. A type with no `#derive(Debug)` is refused by name. A float's text
+# is lib/float_text.cyr's, which the program includes; the refusal of one that does not names it. CHANGELOG [6.7.23]
+
+var _pp_ddbg = 0;       # 1 while a Debug body is written: the names its fns use are `_pp_dlocal`'s answer
+var _pp_dbl = 0;        # the end of the text the construct was read from (`_pp_dline_base`)
+var _pp_dbg_done = 0;   # the helpers written so far in the compilation, PP_DBG_HELP's bits
+var _pp_dbg_el = 0;     # PP_DBG_PEEL's: what a `Vec<..>` holds under all its levels, a type cell ...
+var _pp_dbg_deep = 0;   # ... and how many levels those are (0: the type is no `Vec<..>`)
+
+# Debug's `name = ".."`, read into `_pp_dl` from `base`: the blanks around it dropped, as `names` drops them.
+fn PP_DBG_NAME(S, base): i64 {
+    var p = load64(&_pp_dl + 48);
+    var e = p + load64(&_pp_dl + 56);
+    var a = _drv_ws(base, p, e);
+    var z = _drv_trim(base, a, e);
+    if (a == z) { PP_DBG_NAME_BAD(S, base, p, "the name is empty\n"); }
+    while (p < z) {
+        var c = load8(base + p);
+        if (c == 92 || c < 32) { if (p >= a) { PP_DBG_NAME_BAD(S, base, p, "the name holds no backslash and no control byte\n"); } }
+        p = p + 1;
+    }
+    _pp_dname_p = _pp_dcopy(base + a, z - a);
+    return 0;
+}
+fn PP_DBG_NAME_BAD(S, base, at, what): i64 {
+    _pp_err_head(S, base, at);
+    PRSTR("#derive(Debug, name): ");
+    PRSTR(what);
+    _die(1);
+    return 0;
+}
+
+# How many elements the tuple type at `t` has (`(i64,f64)`: PP_DTUPLE's capture).
+fn PP_DBG_TUPN(t): i64 {
+    var n = 1;
+    while (load8(t) != 0) { if (load8(t) == 44) { n = n + 1; } t = t + 1; }
+    return n;
+}
+
+# Strip the `Vec<` .. `>` levels of the type at `t`: `_pp_dbg_el` and `_pp_dbg_deep`.
+fn PP_DBG_PEEL(t): i64 {
+    _pp_dbg_deep = 0;
+    while (load32(t) == 0x3C636556) {   # "Vec<"
+        var n = 0;
+        while (load8(t + n) != 0) { n = n + 1; }
+        t = _pp_dcopy(t + 4, n - 5);
+        _pp_dbg_deep = _pp_dbg_deep + 1;
+    }
+    _pp_dbg_el = t;
+    return 0;
+}
+# The printer of the type at `t`, as PP_DBG_HELP's bit: 1 a type's own (`_T_debug_at`), else the `_cy_dbg_*` of a scalar.
+# An untyped word and a pointer are the number they hold, as their JSON is.
+fn PP_DBG_KIND(t): i64 {
+    if (load8(t) == 0) { return 32; }
+    var w = load64(t);
+    if ((w & 0xFFFFFFFF) == 0x00727453) { return 8192; }   # "Str\0"
+    if (w == 0x00676E6972747363) { return 16384; }         # "cstring\0"
+    if (_pp_is_bool_ty(t) == 1) { return 4096; }
+    var k = _ek_of_code(_tn_scalar(w));
+    var n = _ek_w(k);
+    if (n == 0) { return 1; }
+    if (_ek_fk(k) == 1) { return 1024; }
+    if (_ek_fk(k) == 2) { return 2048; }
+    if ((w & 0xFFFFFFFF) == 0x00343675) { return 512; }    # "u64\0"
+    var b = 4;
+    if (n == 2) { b = 8; }
+    if (n == 4) { b = 16; }
+    if (n == 8) { return 32; }
+    if (_ek_lw(k) > 0) { b = b * 16; }
+    return b;
+}
+# ... of one element of a `Vec`, whose slots are whole words: an integer but a u64 is the i64 the slot holds.
+fn PP_DBG_SLOT(t): i64 {
+    var b = PP_DBG_KIND(t);
+    if (b >= 4) { if (b <= 256) { return 32; } }
+    return b;
+}
+# The printer `b` of the type at `t`, its name written.
+fn PP_DBG_FN(out, op, b, t): i64 {
+    if (b == 1) {
+        op = op + PP_EMIT_STR(out, op, "_");
+        op = op + PP_EMIT_STR(out, op, t);
+        return op + PP_EMIT_STR(out, op, "_debug_at");
+    }
+    return op + PP_EMIT_STR(out, op, PP_DBG_HNAME(b, 0));
+}
+
+# 1 = the type named at `tn` has a `#derive(Debug)`, above this one or below it: an enum may stand below its use, and a struct
+# that does is refused by the parser ("declared after its use"), which a refusal here would hide.
+fn PP_DBG_HAS(tn): i64 {
+    var i = 0;
+    while (i < _pp_derive_count) {
+        if ((load64(_pp_derive_dbg + i * 8) & 1) != 0) { if (PP_CSEQ(tn, load64(_pp_derive_names + i * 8)) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return _pp_dfwd_of(tn, 8) != 0;
+}
+# 1 = it is a plain enum: a `Vec` holds its value, and a struct's or an `enum E: union`'s address.
+fn PP_DBG_ISEN(tn): i64 {
+    var r = PP_DERIVE_LAST(tn);
+    if (r > 0) { return load64(_pp_derive_isen + (r - 1) * 8) == 1; }
+    r = _pp_dfwd_of(tn, 8);
+    if (r == 0) { return 0; }
+    return load64(r + 16) == 0;
+}
+
+# 1 = field `fi` is written: not a later field of one name (PP_DFIELD_SHADOW), a matrix's count, a variant with no payload.
+fn PP_DBG_SHOWN(S, fi): i64 {
+    if (_pp_decl_un == 1) { return PP_DTAG_HAS(S, fi); }
+    if (PP_DFIELD_SHADOW(S, fi) == 1) { return 0; }
+    if (_pp_dmats_n > 0) { if (load64(_pp_dmat_of + fi * 8) < 0) { return 0; } }
+    return 1;
+}
+# The type cell field `fi` is written by: a matrix's block has its element's (PP_DMAT_SWAP exchanges them for the codecs).
+fn PP_DBG_CELL(S, fi): i64 {
+    var m = PP_DFIELD_MAT(fi);
+    if (m > 0) { return _pp_dmat_at(m - 1, 72); }
+    return PP_DFT(S, fi);
+}
+# The helpers field `fi`'s value needs; its type's refusal, by name, when it has no Debug text.
+fn PP_DBG_NEED(S, fi): i64 {
+    var t = PP_DBG_CELL(S, fi);
+    if (load8(t) == 40) { return PP_DBG_TUPNEED(t); }
+    PP_DBG_PEEL(t);
+    var n = 0;
+    if (_pp_dbg_deep > 0) { n = 65536 | PP_DBG_SLOT(_pp_dbg_el); } else { n = PP_DBG_KIND(_pp_dbg_el); }
+    if ((n & 1) != 0) { if (PP_DBG_HAS(_pp_dbg_el) + _pp_dunseen(_pp_dbg_el) == 0) { PP_DBG_BAD(S, fi, _pp_dbg_el); } }
+    if (PP_DFIELD_MAT(fi) > 0) { return n | 131072; }
+    if (PP_DFIELD_ARR(fi) >= 0) { return n | 32768; }
+    return n;
+}
+fn PP_DBG_TUPNEED(t): i64 {
+    var n = 0;
+    while (load8(t) != 0) { n = n | PP_DBG_TUPK(load8(t + 1)); t = PP_DBG_TUPNEXT(t); }
+    return n;
+}
+# The printer of a tuple's element by its first letter (an i64, an f64 or a bool), and the `,` or the end behind it.
+fn PP_DBG_TUPK(c): i64 {
+    if (c == 102) { return 1024; }
+    if (c == 98) { return 4096; }
+    return 32;
+}
+fn PP_DBG_TUPNEXT(t): i64 {
+    t = t + 1;
+    while (load8(t) != 44) { if (load8(t) == 41) { return t + 1; } t = t + 1; }
+    return t;
+}
+# `#derive(Debug): field 'f' of T` or `.. variant 'V' of E`, the head of a field's refusal.
+fn PP_DBG_AT(S, fi): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    if (_pp_decl_un == 1) { PRSTR("#derive(Debug): variant '"); } else { PRSTR("#derive(Debug): field '"); }
+    PRSTR(PP_DFN(S, fi));
+    PRSTR("' of ");
+    PRSTR(_pp_dsn);
+    return 0;
+}
+fn PP_DBG_BAD(S, fi, t): i64 {
+    PP_DBG_AT(S, fi);
+    PRSTR(" holds ");
+    PRSTR(t);
+    PRSTR(", which has no Debug text -- it writes an integer, f64, f32, bool, Str, cstring, a pointer, a tuple, a Vec<T>, a ");
+    PRSTR("T[N], and a struct or an enum with a #derive(Debug) of its own\n");
+    _die(1);
+    return 0;
+}
+
+# The helpers the declaration's `fc` fields need, or-ed; each refusal. A float's printer is the program's to include, and is
+# looked for where every file's text is read: in the walk that expands the derives, not in one that still carries them,
+# nor under lint, which reads a file alone, or --allow-undef, whose caller reads the missing names (distlib's verify).
+fn PP_DBG_NEEDS(S, fc): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < fc) {
+        if (PP_DBG_SHOWN(S, i) == 1) {
+            var k = PP_DBG_NEED(S, i);
+            if ((k & 3072) != 0) { if (_pp_dcarry + _syntax_only + _allow_undef == 0) { PP_DBG_FLT(S, i, k & 3072); } }
+            n = n | k;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+var _pp_dbg_ft = 0;   # the float printers found defined, as PP_DBG_HELP's bits: 1024 an f64's, 2048 an f32's
+fn PP_DBG_FLT(S, fi, b): i64 {
+    if ((_pp_dbg_ft & b) != 0) { return 0; }
+    var w = "fn fmt_float_debug_a(";
+    if (b == 2048) { w = "fn fmt_f32_debug_a("; }
+    if (PP_DBG_DEFINED(_pp_dline_base, _pp_dbl, w) == 1) { _pp_dbg_ft = _pp_dbg_ft | b; return 0; }
+    PP_DBG_AT(S, fi);
+    PRSTR(" holds a float, whose text is lib/float_text.cyr's -- add: include \"lib/float_text.cyr\"\n");
+    _die(1);
+    return 0;
+}
+# 1 = `w` stands in base[0, bl).
+fn PP_DBG_DEFINED(base, bl, w): i64 {
+    var n = 0;
+    while (load8(w + n) != 0) { n = n + 1; }
+    var c = load64(w);
+    var p = 0;
+    while (p + n <= bl) {
+        if (load8(base + p) == 102) { if (load64(base + p) == c) { if (_drv_is(base, p, n, w) == 1) { return 1; } } }
+        p = p + 1;
+    }
+    return 0;
+}
+
+# The fns of one declaration: the helpers it is the first to need, `T_debug`, `_T_debug_at`.
+fn PP_DERIVE_DEBUG_BODY(S, out, op): i64 {
+    var fc = load64(S + 0x197010);
+    if (fc + _pp_dfull == 0) { return op; }   # PP_DERIVE_SERIALIZE_BODY's rule: a body never closed, or with no first name
+    PP_DBG_ADD(1);
+    if (_pp_dfull == 0) { return PP_DBG_STUB(S, out, op); }
+    _pp_ddbg = 1;
+    if (_pp_decl_is_enum > _pp_decl_un) { op = PP_DBG_ENUM(S, out, op, fc); }
+    else {
+        PP_DSHADOW_SCAN(S, fc);
+        op = PP_DBG_HELP(out, op, 2 | PP_DBG_NEEDS(S, fc));
+        op = PP_DBG_HEAD(S, out, op);
+        if (_pp_decl_un == 1) { op = PP_DBG_VARIANTS(S, out, op, fc); }
+        else { op = PP_DBG_FIELDS(S, out, op, fc); }
+    }
+    _pp_ddbg = 0;
+    return op;
+}
+# The parser refuses the declaration at its place; a program that calls its Debug has that one error to read (PP_DTAG_STUB).
+fn PP_DBG_STUB(S, out, op): i64 {
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_debug(p, sb, alternate) {\n");
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = op + PP_EMIT_STR(out, op, "return 0;\n}\n");
+    return PP_DTAG_STUB1(out, op, "public fn _", "_debug_at(_a, _sb, _p, _alt, _lv) { return 0; }\n");
+}
+# `<public >fn <pre><T><rest>`.
+fn PP_DBG_OPEN(out, op, pre, rest): i64 {
+    if (_pp_decl_public == 1) { op = op + PP_EMIT_STR(out, op, "public "); }
+    return PP_DTAG_STUB1(out, op, pre, rest);
+}
+fn PP_DBG_HEAD(S, out, op): i64 {
+    op = PP_DBG_OPEN(out, op, "fn ", "_debug(p, sb, alternate) {\n");
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = PP_DTAG_STUB1(out, op, "return _cy_dbg_top(sb, p, alternate, &_", "_debug_at);\n}\n");
+    return PP_DBG_OPEN(out, op, "fn _", "_debug_at(_a, _sb, _p, _alt, _lv) {\n");
+}
+# A plain enum: `E_debug(v, sb, alternate)` takes the value, as `E_to_json` does.
+fn PP_DBG_ENUM(S, out, op, fc): i64 {
+    op = PP_DBG_OPEN(out, op, "fn ", "_debug(v, sb, alternate) {\n");
+    op = PP_DTAG_STUB1(out, op, "return _", "_debug_at(_sb_owner(sb), sb, &v, 0, 0);\n}\n");
+    op = PP_DBG_OPEN(out, op, "fn _", "_debug_at(_a, _sb, _p, _alt, _lv) {\nvar _t = load64(_p);\n");
+    var i = 0;
+    while (i < fc) {
+        op = PP_DBG_CASE(S, out, op, i);
+        op = op + PP_EMIT_STR(out, op, "return ");
+        op = PP_DBG_TEXT(out, op, PP_DFN(S, i));
+        op = op + PP_EMIT_STR(out, op, "}\n");
+        i = i + 1;
+    }
+    return op + PP_EMIT_STR(out, op, "return str_builder_add_int_a(_a, _sb, _t);\n}\n");
+}
+# `if (_t == <variant i's constant>) { `.
+fn PP_DBG_CASE(S, out, op, i): i64 {
+    op = op + PP_EMIT_STR(out, op, "if (_t == ");
+    op = PP_DVCONST(S, out, op, i);
+    return op + PP_EMIT_STR(out, op, ") { ");
+}
+# `str_builder_add_cstr_a(_a, _sb, "<t>");`.
+fn PP_DBG_TEXT(out, op, t): i64 {
+    op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr_a(_a, _sb, \"");
+    op = op + PP_EMIT_STR(out, op, t);
+    return op + PP_EMIT_STR(out, op, "\");\n");
+}
+# An `enum E: union`'s printer from its tag on.
+fn PP_DBG_VARIANTS(S, out, op, fc): i64 {
+    op = op + PP_EMIT_STR(out, op, "var _t = load64(_p);\nvar _rc = 0;\n");
+    var i = 0;
+    while (i < fc) {
+        op = PP_DBG_CASE(S, out, op, i);
+        op = op + PP_EMIT_STR(out, op, "_rc = ");
+        op = PP_DBG_TEXT(out, op, PP_DFN(S, i));
+        if (PP_DTAG_HAS(S, i) == 1) {
+            op = PP_DBG_ITEM(out, op, 40, 0, "_lv");
+            op = op + PP_EMIT_STR(out, op, "\"\");\n");
+            op = PP_DBG_VALUE(S, out, op, i);
+            op = PP_DBG_CLOSE(out, op, 40, 1, "_lv");
+        }
+        op = op + PP_EMIT_STR(out, op, "return _rc;\n}\n");
+        i = i + 1;
+    }
+    return op + PP_EMIT_STR(out, op, "return str_builder_add_int_a(_a, _sb, _t);\n}\n");
+}
+# A struct's, its name first.
+fn PP_DBG_FIELDS(S, out, op, fc): i64 {
+    var nm = _pp_dname_p;
+    if (nm == 0) { nm = _pp_dsn; }
+    var c = 123;
+    if (_pp_darray() == 1) { c = 40; }
+    op = op + PP_EMIT_STR(out, op, "var _rc = ");
+    op = PP_DBG_TEXT(out, op, nm);
+    var i = 0;
+    var k = 0;
+    while (i < fc) {
+        if (PP_DBG_SHOWN(S, i) == 1) {
+            op = PP_DBG_ITEM(out, op, c, k, "_lv");
+            op = op + PP_EMIT_STR(out, op, "\"");
+            if (c == 123) { op = op + PP_EMIT_STR(out, op, PP_DFN(S, i)); op = op + PP_EMIT_STR(out, op, ": "); }
+            op = op + PP_EMIT_STR(out, op, "\");\n");
+            op = PP_DBG_VALUE(S, out, op, i);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if (k > 0) { op = PP_DBG_CLOSE(out, op, c, k, "_lv"); }
+    return op + PP_EMIT_STR(out, op, "return _rc;\n}\n");
+}
+# `_rc = _rc | _cy_dbg_at(_a, _sb, c, i, _alt, <lv>, `: what stands before element `i` of a container that opens with `c`; the
+# text behind that (a field's name) is left to write.
+fn PP_DBG_ITEM(out, op, c, i, lv): i64 {
+    op = op + PP_EMIT_STR(out, op, "_rc = _rc | _cy_dbg_at(_a, _sb, ");
+    op = op + PP_EMIT_INT(out, op, c);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, i);
+    op = op + PP_EMIT_STR(out, op, ", _alt, ");
+    op = op + PP_EMIT_STR(out, op, lv);
+    return op + PP_EMIT_STR(out, op, ", ");
+}
+# `_rc = _rc | _cy_dbg_end(_a, _sb, c, n, _alt, <lv>);`: the close of one of `n` elements.
+fn PP_DBG_CLOSE(out, op, c, n, lv): i64 {
+    op = op + PP_EMIT_STR(out, op, "_rc = _rc | _cy_dbg_end(_a, _sb, ");
+    op = op + PP_EMIT_INT(out, op, c);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, n);
+    op = op + PP_EMIT_STR(out, op, ", _alt, ");
+    op = op + PP_EMIT_STR(out, op, lv);
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+
+# Field `fi`'s value, one level below its own type's: `_rc = _rc | <its printer>(_a, _sb, _p + off, _alt, _lv + 1);`.
+fn PP_DBG_VALUE(S, out, op, fi): i64 {
+    var t = PP_DBG_CELL(S, fi);
+    var off = load64(S + 0x200000 + fi * 8);
+    if (load8(t) == 40) { return PP_DBG_TUPLE(out, op, t, off); }
+    PP_DBG_PEEL(t);
+    t = _pp_dbg_el;
+    op = op + PP_EMIT_STR(out, op, "_rc = _rc | ");
+    var b = PP_DBG_KIND(t);
+    if (PP_DFIELD_MAT(fi) > 0) {
+        op = op + PP_EMIT_STR(out, op, "_cy_dbg_mat(_a, _sb, load64(_p + ");
+        op = op + PP_EMIT_INT(out, op, off);
+        op = op + PP_EMIT_STR(out, op, "), ");
+        op = PP_DBG_COUNT(S, out, op, _pp_dmat_at(PP_DFIELD_MAT(fi) - 1, 56));
+        op = PP_DBG_COUNT(S, out, op, _pp_dmat_at(PP_DFIELD_MAT(fi) - 1, 64));
+        op = op + PP_EMIT_INT(out, op, PP_DBG_STRIDE(b, t));
+        return PP_DBG_BYADDR(out, op, b, t);
+    }
+    if (_pp_dbg_deep > 0) {
+        b = PP_DBG_SLOT(t);
+        op = op + PP_EMIT_STR(out, op, "_cy_dbg_vec(_a, _sb, _p + ");
+        op = op + PP_EMIT_INT(out, op, off);
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = op + PP_EMIT_INT(out, op, _pp_dbg_deep - 1);
+        # 1: a slot is the element; 0: it holds the element's address
+        if (b == 1) { if (PP_DBG_ISEN(t) == 0) { op = op + PP_EMIT_STR(out, op, ", 0"); return PP_DBG_BYADDR(out, op, b, t); } }
+        op = op + PP_EMIT_STR(out, op, ", 1");
+        return PP_DBG_BYADDR(out, op, b, t);
+    }
+    if (PP_DFIELD_ARR(fi) >= 0) {
+        op = op + PP_EMIT_STR(out, op, "_cy_dbg_list(_a, _sb, _p + ");
+        op = op + PP_EMIT_INT(out, op, off);
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = op + PP_EMIT_INT(out, op, PP_DFIELD_ARR(fi));
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = op + PP_EMIT_INT(out, op, PP_DBG_STRIDE(b, t));
+        return PP_DBG_BYADDR(out, op, b, t);
+    }
+    op = PP_DBG_FN(out, op, b, t);
+    op = op + PP_EMIT_STR(out, op, "(_a, _sb, _p + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    return op + PP_EMIT_STR(out, op, ", _alt, _lv + 1);\n");
+}
+# A container helper's last arguments, the elements' printer by address: `, &<printer>, _alt, _lv + 1);`.
+fn PP_DBG_BYADDR(out, op, b, t): i64 {
+    op = op + PP_EMIT_STR(out, op, ", &");
+    op = PP_DBG_FN(out, op, b, t);
+    return op + PP_EMIT_STR(out, op, ", _alt, _lv + 1);\n");
+}
+# The bytes from one element of an inline array or a matrix to the next.
+fn PP_DBG_STRIDE(b, t): i64 {
+    if (b == 1) { return PP_DERIVE_TSZ(t); }
+    var w = _ek_w(_ek_of_code(_tn_scalar(load64(t))));
+    if (w > 0) { if (w < 8) { return w; } }
+    return 8;
+}
+# Count field `fi`'s value, at its width, and a `, `.
+fn PP_DBG_COUNT(S, out, op, fi): i64 {
+    op = PP_DLOAD_EXPR(out, op, "_p", PP_DFIELD_BITS(S, fi), load64(S + 0x200000 + fi * 8), PP_DFIELD_ZX(S, fi));
+    return op + PP_EMIT_STR(out, op, ", ");
+}
+# A tuple field, its elements written where they stand: 8 bytes each.
+fn PP_DBG_TUPLE(out, op, t, off): i64 {
+    var n = 0;
+    while (load8(t) != 0) {
+        op = PP_DBG_ITEM(out, op, 40, n, "_lv + 1");
+        op = op + PP_EMIT_STR(out, op, "\"\");\n_rc = _rc | ");
+        op = PP_DBG_FN(out, op, PP_DBG_TUPK(load8(t + 1)), t);
+        op = op + PP_EMIT_STR(out, op, "(_a, _sb, _p + ");
+        op = op + PP_EMIT_INT(out, op, off + n * 8);
+        op = op + PP_EMIT_STR(out, op, ", _alt, _lv + 2);\n");
+        t = PP_DBG_TUPNEXT(t);
+        n = n + 1;
+    }
+    return PP_DBG_CLOSE(out, op, 40, n, "_lv + 1");
+}
+
+# THE SHARED HELPERS, `public`, each once a compilation with the first type that needs it. The bits `n` of PP_DBG_HELP, which
+# `_pp_derive_dbg` keeps for a registration (bit 1: the type's own two fns): 2 the layout; 4 .. 256 i8, i16, i32, i64, u8,
+# u16, u32 (i64 is 32); 512 u64; 1024 f64; 2048 f32; 4096 bool; 8192 Str; 16384 cstring; 32768 a `T[N]`; 65536 a `Vec`;
+# 131072 a matrix; 262144 the quoted text. PP_DBG_HNAME(b, i) is name `i` of bit `b`'s, "" past the last: the one list, which
+# parse/fn/def.cyr (`_dl_dname`) reads too.
+fn PP_DBG_HNAME(b, i): i64 {
+    if (b == 2) {
+        if (i == 1) { return "_cy_dbg_nl"; }
+        if (i == 2) { return "_cy_dbg_at"; }
+        if (i == 3) { return "_cy_dbg_end"; }
+        if (i == 4) { return "_cy_dbg_ptr"; }
+    }
+    if (b == 262144) { if (i == 1) { return "_cy_dbg_quote"; } }
+    if (i > 0) { return ""; }
+    if (b == 2) { return "_cy_dbg_top"; }
+    if (b == 4) { return "_cy_dbg_i8"; }
+    if (b == 8) { return "_cy_dbg_i16"; }
+    if (b == 16) { return "_cy_dbg_i32"; }
+    if (b == 32) { return "_cy_dbg_i64"; }
+    if (b == 64) { return "_cy_dbg_u8"; }
+    if (b == 128) { return "_cy_dbg_u16"; }
+    if (b == 256) { return "_cy_dbg_u32"; }
+    if (b == 512) { return "_cy_dbg_u64"; }
+    if (b == 1024) { return "_cy_dbg_f64"; }
+    if (b == 2048) { return "_cy_dbg_f32"; }
+    if (b == 4096) { return "_cy_dbg_bool"; }
+    if (b == 8192) { return "_cy_dbg_str"; }
+    if (b == 16384) { return "_cy_dbg_cstr"; }
+    if (b == 32768) { return "_cy_dbg_list"; }
+    if (b == 65536) { return "_cy_dbg_vec"; }
+    if (b == 131072) { return "_cy_dbg_mat"; }
+    if (b == 262144) { return "_cy_dbg_esc"; }
+    return "";
+}
+# The current registration wrote `n`.
+fn PP_DBG_ADD(n): i64 {
+    var a = _pp_derive_dbg + (_pp_derive_count - 1) * 8;
+    store64(a, load64(a) | n);
+    return 0;
+}
+fn PP_DBG_HELP(out, op, n): i64 {
+    if ((n & 131072) != 0) { n = n | 32768; }
+    if ((n & 24576) != 0) { n = n | 262144; }
+    var b = 2;
+    while (b <= 262144) {
+        if ((n & b) != 0) { if ((_pp_dbg_done & b) == 0) {
+                _pp_dbg_done = _pp_dbg_done | b;
+                PP_DBG_ADD(b);
+                op = PP_DBG_HELPER(out, op, b);
+            } }
+        b = b * 2;
+    }
+    return op;
+}
+fn PP_DBG_HELPER(out, op, b): i64 {
+    if (b == 2) { return PP_DBG_LAYOUT(out, op); }
+    if (b == 32768) { return PP_DBG_LIST(out, op); }
+    if (b == 65536) { return PP_DBG_VEC(out, op); }
+    if (b == 131072) { return PP_DBG_MAT(out, op); }
+    if (b == 262144) { return PP_DBG_QUOTE(out, op); }
+    op = op + PP_EMIT_STR(out, op, "public fn ");
+    op = op + PP_EMIT_STR(out, op, PP_DBG_HNAME(b, 0));
+    op = op + PP_EMIT_STR(out, op, "(a, sb, p, alt, lv) {\n");
+    if (b >= 8192) { return PP_DBG_TEXTS(out, op, b); }
+    if (b == 512) {   # 2^63 and over: its last digit apart from the rest
+        op = op + PP_EMIT_STR(out, op, "var v = load64(p);\nvar r = 0;\n");
+        op = op + PP_EMIT_STR(out, op, "if (v < 0) { var q = (v >> 1) / 5; r = str_builder_add_int_a(a, sb, q); v = v - q * 10; }\n");
+        return op + PP_EMIT_STR(out, op, "return r | str_builder_add_int_a(a, sb, v);\n}\n");
+    }
+    if (b == 1024) { return op + PP_EMIT_STR(out, op, "return fmt_float_debug_a(a, sb, load64(p));\n}\n"); }
+    if (b == 2048) { return op + PP_EMIT_STR(out, op, "return fmt_f32_debug_a(a, sb, load32(p));\n}\n"); }
+    if (b == 4096) {
+        op = op + PP_EMIT_STR(out, op, "if (load64(p) != 0) { return str_builder_add_cstr_a(a, sb, \"true\"); }\n");
+        return op + PP_EMIT_STR(out, op, "return str_builder_add_cstr_a(a, sb, \"false\");\n}\n");
+    }
+    var w = 8;
+    if (b == 8 || b == 128) { w = 16; }
+    if (b == 16 || b == 256) { w = 32; }
+    if (b == 32) { w = 64; }
+    op = op + PP_EMIT_STR(out, op, "return str_builder_add_int_a(a, sb, ");
+    op = PP_DLOAD_EXPR(out, op, "p", w, 0, b > 32);
+    return op + PP_EMIT_STR(out, op, ");\n}\n");
+}
+# The layout, a container that opens with `c` (a `{`, `(` or `[`) at level `lv`. `_cy_dbg_nl`: a line at level lv. `_cy_dbg_at`:
+# what stands before element i, then `k`. `_cy_dbg_end`: its close behind n elements, both brackets of a list of none.
+# `_cy_dbg_ptr`: the value at p by its printer f, or `null` for a 0 p. `_cy_dbg_top`: a `T_debug`.
+fn PP_DBG_LAYOUT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_nl(a, sb, lv) {\nvar r = str_builder_putc_a(a, sb, 10);\n");
+    op = op + PP_EMIT_STR(out, op, "while (lv > 0) { r = r | str_builder_add_cstr_a(a, sb, \"    \"); lv = lv - 1; }\nreturn r;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_at(a, sb, c, i, alt, lv, k) {\nvar r = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (i > 0) { r = str_builder_putc_a(a, sb, 44); }\n");
+    op = op + PP_EMIT_STR(out, op, "else { if (c == 123) { r = str_builder_putc_a(a, sb, 32); } r = r | str_builder_putc_a(a, sb, c); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (alt != 0) { r = r | _cy_dbg_nl(a, sb, lv + 1); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (i > 0 || c == 123) { r = r | str_builder_putc_a(a, sb, 32); }\n");
+    op = op + PP_EMIT_STR(out, op, "return r | str_builder_add_cstr_a(a, sb, k);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_end(a, sb, c, n, alt, lv) {\nvar r = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (n == 0) { r = str_builder_putc_a(a, sb, c); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (alt != 0) { r = str_builder_putc_a(a, sb, 44); r = r | _cy_dbg_nl(a, sb, lv); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 123) { r = str_builder_putc_a(a, sb, 32); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 40) { return r | str_builder_putc_a(a, sb, 41); }\n");
+    op = op + PP_EMIT_STR(out, op, "return r | str_builder_putc_a(a, sb, c + 2);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_ptr(a, sb, p, f, alt, lv) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (p == 0) { return str_builder_add_cstr_a(a, sb, \"null\"); }\n");
+    op = op + PP_EMIT_STR(out, op, "return fncall5(f, a, sb, p, alt, lv);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_top(sb, p, alt, f) {\n");
+    return op + PP_EMIT_STR(out, op, "return _cy_dbg_ptr(_sb_owner(sb), sb, p, f, alt, 0);\n}\n");
+}
+# `_cy_dbg_list(a, sb, p, n, w, f, alt, lv)`: the n elements of w bytes at p, each by its printer f.
+fn PP_DBG_LIST(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_list(a, sb, p, n, w, f, alt, lv) {\nvar r = 0;\nvar i = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < n) {\nr = r | _cy_dbg_at(a, sb, 91, i, alt, lv, \"\");\n");
+    op = op + PP_EMIT_STR(out, op, "r = r | fncall5(f, a, sb, p + i * w, alt, lv + 1);\ni = i + 1;\n}\n");
+    return op + PP_EMIT_STR(out, op, "return r | _cy_dbg_end(a, sb, 91, i, alt, lv);\n}\n");
+}
+# `_cy_dbg_vec(a, sb, p, d, v, f, alt, lv)`: the Vec whose handle is at p. Its elements are Vecs while `d` is not 0; else `v` 1 =
+# a slot is the element, 0 = it holds the element's address.
+fn PP_DBG_VEC(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_vec(a, sb, p, d, v, f, alt, lv) {\nvar h = load64(p);\n");
+    op = op + PP_EMIT_STR(out, op, "var n = 0;\nif (h != 0) { n = vec_len(h); }\nvar r = 0;\nvar i = 0;\nvar e = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < n) {\ne = vec_get(h, i);\nr = r | _cy_dbg_at(a, sb, 91, i, alt, lv, \"\");\n");
+    op = op + PP_EMIT_STR(out, op, "if (d > 0) { r = r | _cy_dbg_vec(a, sb, &e, d - 1, v, f, alt, lv + 1); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (v == 1) { r = r | fncall5(f, a, sb, &e, alt, lv + 1); }\n");
+    op = op + PP_EMIT_STR(out, op, "else { r = r | _cy_dbg_ptr(a, sb, e, f, alt, lv + 1); }\ni = i + 1;\n}\n");
+    return op + PP_EMIT_STR(out, op, "return r | _cy_dbg_end(a, sb, 91, n, alt, lv);\n}\n");
+}
+# `_cy_dbg_mat(a, sb, p, n, c, w, f, alt, lv)`: the n rows of c elements at p; a 0 block has none (its JSON's rule).
+fn PP_DBG_MAT(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_mat(a, sb, p, n, c, w, f, alt, lv) {\nvar r = 0;\nvar i = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (p == 0) { if (c > 0) { n = 0; } }\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < n) {\nr = r | _cy_dbg_at(a, sb, 91, i, alt, lv, \"\");\n");
+    op = op + PP_EMIT_STR(out, op, "r = r | _cy_dbg_list(a, sb, p + i * c * w, c, w, f, alt, lv + 1);\ni = i + 1;\n}\n");
+    return op + PP_EMIT_STR(out, op, "return r | _cy_dbg_end(a, sb, 91, i, alt, lv);\n}\n");
+}
+# The body of a `Str`'s printer or a `cstring`'s, behind its head.
+fn PP_DBG_TEXTS(out, op, b): i64 {
+    op = op + PP_EMIT_STR(out, op, "var s = load64(p);\nif (s == 0) { return str_builder_add_cstr_a(a, sb, \"null\"); }\n");
+    if (b == 8192) { return op + PP_EMIT_STR(out, op, "return _cy_dbg_quote(a, sb, str_data(s), str_len(s));\n}\n"); }
+    return op + PP_EMIT_STR(out, op, "return _cy_dbg_quote(a, sb, s, strlen(s));\n}\n");
+}
+# `_cy_dbg_quote(a, sb, d, n)`: the n bytes at d in quotes, as Rust writes a str: `\"` `\\` `\n` `\r` `\t` `\0`, and every other
+# control character (U+0001 .. U+001F, U+007F .. U+009F) as `\u{1f}`. Rust escapes too what does not print for another reason
+# (an unassigned character, a zero-width one, a space but U+0020): its own table, and as they stand here. `_cy_dbg_esc`: 0
+# for a byte that stands as it is, the letter behind the `\`, or 256 + the character.
+fn PP_DBG_QUOTE(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_esc(d, i, n) {\nvar c = load8(d + i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c >= 32 && c < 127) { if (c == 34 || c == 92) { return c; } return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 10) { return 110; }\nif (c == 13) { return 114; }\nif (c == 9) { return 116; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 0) { return 48; }\nif (c < 128) { return 256 + c; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 194 && i + 1 < n) { c = load8(d + i + 1); if (c >= 128 && c < 160) { return 256 + c; } }\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_dbg_quote(a, sb, d, n) {\nvar r = str_builder_putc_a(a, sb, 34);\n");
+    op = op + PP_EMIT_STR(out, op, "var i = 0;\nvar s = 0;\nvar e = 0;\nvar t[16];\nwhile (i < n) {\n");
+    op = op + PP_EMIT_STR(out, op, "e = _cy_dbg_esc(d, i, n);\nif (e != 0) {\n");
+    op = op + PP_EMIT_STR(out, op, "store64(&t, d + s); store64(&t + 8, i - s); r = r | str_builder_add_a(a, sb, &t);\n");
+    op = op + PP_EMIT_STR(out, op, "r = r | str_builder_putc_a(a, sb, 92);\nif (e < 256) { r = r | str_builder_putc_a(a, sb, e); }\n");
+    op = op + PP_EMIT_STR(out, op, "else {\nif (e >= 384) { i = i + 1; }\ne = e & 255;\nr = r | str_builder_add_cstr_a(a, sb, \"u{\");\n");
+    op = op + PP_EMIT_STR(out, op, "if (e > 15) { r = r | str_builder_putc_a(a, sb, _sb_hex_digit(e >> 4)); }\n");
+    op = op + PP_EMIT_STR(out, op, "r = r | str_builder_putc_a(a, sb, _sb_hex_digit(e & 15)) | str_builder_putc_a(a, sb, 125);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "s = i + 1;\n}\ni = i + 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "store64(&t, d + s); store64(&t + 8, n - s); r = r | str_builder_add_a(a, sb, &t);\n");
+    return op + PP_EMIT_STR(out, op, "return r | str_builder_putc_a(a, sb, 34);\n}\n");
+}
+
+# `#derive(Debug)` entry point (PP_DERIVE_SERIALIZE's shape): its fns, then those of the derives stacked below it.
+fn PP_DERIVE_DEBUG(S, src_base, ip, bl, out, op): i64 {
+    ip = PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op);
+    op = load64(S + 0x197008);
+    var xo = op;
+    _pp_flatten = 1;
+    op = PP_DERIVE_DEBUG_BODY(S, out, op);
+    var st = L64(S + 0x197F08);
+    if ((st & 3) != 0) { op = PP_DERIVE_CODECS(S, out, op); }
+    if ((st & 4) != 0) { op = PP_DERIVE_ACCESSORS_BODY(S, out, op); }
+    _pp_flatten = 0;
+    _xm_add(xo, op - xo, _pp_tail_ip, 0, 0);
+    op = PP_COPY_TAIL(src_base, _pp_tail_ip, bl, out, op);
+    store8(out + op, 10); op = op + 1;
+    store64(S + 0x197008, op);
+    return ip;
+}

@@ -34,7 +34,7 @@
 # mutant: names_unfilled src/frontend/lex/pp/derive.cyr PP_DNAMES "{ _pp_dopt = _pp_dopt - 4; return 0; }" => "{ return 0; }" -> "N9"
 # mutant: validate_unnamed src/frontend/lex/derive_line.cyr _drv_fname "    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 7); }" => "" -> "V2"
 # mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
-# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
+# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum > _pp_decl_un) {" => "if (is_enum == 2) {" -> "V5"
 # mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
 # mutant: serde_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> "F1"
 # mutant: matrix_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_dmats_n > 0) {" => "if (is_enum == 2) { if (_pp_dmats_n > 0) {" -> "M9"
@@ -44,7 +44,7 @@
 # mutant: matrix_count_any src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "if (ok == 0) {" => "if (ok == 2) {" -> "M5"
 # mutant: matrix_count_pointer src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "ok = load64(_pp_dptee + fi * 8) == 0;" => "ok = 1;" -> "M5"
 # mutant: matrix_block_any src/frontend/lex/pp/matrix.cyr PP_DMAT_ELEM "if (PP_DFIELD_INT(S, fi) == 64) {" => "if (fi >= 0) {" -> "M4"
-# mutant: matrix_elem_any src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "if (PP_DARR_FAM(S, i) == 0) {" => "if (PP_DARR_FAM(S, i) == 1) {" -> "M4"
+# mutant: matrix_elem_any src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "if (PP_DARR_FAM(S, i) + _pp_dunseen(PP_DFT(S, i)) == 0) {" => "if (PP_DARR_FAM(S, i) == 1) {" -> "M4"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_MATRIX "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_MATRIX "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -54,7 +54,7 @@
 # mutant: inner_dropped src/frontend/lex/pp/derive.cyr PP_DDIRCHK "    _pp_dinner(_pp_dS, base, p, end);" => "" -> "I2"
 # mutant: value_dropped src/frontend/lex/pp/derive.cyr PP_DVGRP "if (_pp_dS != 0) { _pp_dinner(_pp_dS, base, p, end); }" => "" -> "I4"
 # mutant: head_unwatched src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "    _pp_dS = S;" => "" -> "I3"
-# mutant: api_lists_refused programs/cyrius_api_surface.cyr _scan_file "if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }" => "" -> "T2"
+# mutant: api_lists_refused programs/cyrius_api_surface.cyr _scan_file "if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 16; } }" => "" -> "T2"
 # mutant: doc_takes_comment programs/cyrdoc.cyr _doc_dir_at "\"derive\", 0)" => "\"derive\", 1)" -> "T4"
 # mutant: walk_notes_refused cbt/srcscan.cyr _src_derive_note "if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }" => "if (DERIVE_LINE(t.buf, p, t.len, &d) == 0) { return 0; }" -> "T6"
 set -u
@@ -93,7 +93,7 @@ runs() {
     chmod +x "$T/k.bin"; x=0; "$T/k.bin" > /dev/null 2>&1 || x=$?
     if [ "$x" -eq "$3" ]; then ok "$1: $2 (exit $x)"; else bad "$1: $2 — exit $x, want $3"; fi
 }
-KNOWN='the derives are Serialize, Deserialize and accessors'
+KNOWN='the derives are Serialize, Deserialize, accessors and Debug'
 S='struct P { a; b; }\nsyscall(60, 7);\n'
 USE='fn m(): i64 { var p: P; P_set_a(&p, 40); P_set_b(&p, 2); return P_a(&p) + P_b(&p); }\nsyscall(60, m());\n'
 
@@ -117,9 +117,9 @@ refused U7 "a path, named whole" \
     "error:<source>:1:9: #derive: unknown word 'serde::Serialize' -- $KNOWN" "#derive(serde::Serialize)\n$S"
 
 echo "O — an option no derive has"
-for w in Serialize Deserialize accessors; do
+for w in Serialize Deserialize accessors Debug; do
     col=$((10 + ${#w} + 1))
-    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
+    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; Debug) takes=name ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -165,15 +165,15 @@ refused V2 "a module's path (a call writes net_check)" "error:<source>:1:33: #de
 refused V3 "a call" "error:<source>:1:40: #derive(Deserialize): expected ',' or ')' before '('" "#derive(Deserialize, validate = P_check(p))\n$S"
 refused V4 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'validate' is given twice, on this line and on one above it" \
     "#derive(Deserialize, validate = f)\n#derive(Serialize, validate = f)\n$S"
-refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) applies to a struct; E is an enum" "#derive(Deserialize, validate = f)\n$E3"
-refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct; E is an enum" "#derive(Serialize, validate = f)\n$E3"
+refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Deserialize, validate = f)\n$E3"
+refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Serialize, validate = f)\n$E3"
 refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate contradict each other on P -- the first asks for no reader, the second checks what one decoded" \
     "#derive(Serialize, validate = f)\n#derive(Serialize, writer)\n$S"
-refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct; E is an enum" "#derive(Serialize, serde_floats)\n$E3"
+refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Serialize, serde_floats)\n$E3"
 refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
 refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
 MQ="matrix takes a block's field and its two counts': matrix = cov(rows, cols)"
-MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; }\nsyscall(60, 7);\n"
+MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; c: *fn(i64): *f64; b: *fn; }\nsyscall(60, 7);\n"
 refused M1 "matrix with no value" "error:<source>:1:26: #derive(Serialize): $MQ" "#derive(Serialize, matrix)\n$MS"
 refused M1 "... a block alone" "error:<source>:1:32: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov)\n$MS"
 refused M2 "one count" "error:<source>:1:37: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov(rows))\n$MS"
@@ -182,11 +182,11 @@ refused M2 "... a number" "error:<source>:1:39: #derive(Serialize): $MQ" "#deriv
 refused M3 "a block that is no field" "error:<source>:1:29: #derive(Serialize, matrix): 'cv' of Mx is no field of it" "#derive(Serialize, matrix = cv(rows, cols))\n$MS"
 refused M3 "... a count, on a second line" "error:<source>:2:39: #derive(Serialize, matrix): 'col' of Mx is no field of it" \
     "#derive(Serialize, writer)\n#derive(Serialize, matrix = cov(rows, col))\n$MS"
-for w in s n f a d w g; do
+for w in s n f a d w g c b; do
     refused M4 "a block that holds none ($w)" "error:<source>:1:29: #derive(Serialize, matrix): '$w' of Mx holds no block -- it is a *T, T one of i8..i64, u8..u64, f64, f32, bool or a struct #derive'd above, or an untyped field (of f64)" \
         "#derive(Serialize, matrix = $w(rows, cols))\n$MS"
 done
-for w in s f a p d; do
+for w in s f a p d c b; do
     refused M5 "a count that holds none ($w)" "error:<source>:1:33: #derive(Serialize, matrix): '$w' of Mx is no integer field, and holds no count" \
         "#derive(Serialize, matrix = cov($w, cols))\n$MS"
 done
@@ -311,6 +311,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 101 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 101)"; exit 1; fi
+if [ "$rows" -lt 106 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 106)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"

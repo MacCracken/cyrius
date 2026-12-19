@@ -1,4 +1,4 @@
-# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25), serde's floats (D27) and a matrix (D26), each defect killed by a row of the .tcyr named
+# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25), serde's floats (D27), a matrix (D26) and an inline enum's tagged form, each defect killed by a row of the .tcyr named
 # (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
 # runner: lib_sample.txt's header.
 u64_signed src/frontend/lex/pp/serialize.cyr PP_DSER_FIELD "if (PP_DFIELD_U64(S, fi) == 1) {" => "if (PP_DFIELD_U64(S, fi) == 2) {" -> crossos/derive_options.tcyr "U: 2^63"
@@ -8,7 +8,7 @@ array_any_length src/frontend/lex/pp/serialize.cyr PP_DROW_BODY "if (_cy_arr_end
 array_any_start src/frontend/lex/pp/serialize.cyr PP_DROW_SHARED "if (load8(bp + p) != 91) { return 0 - 1; }\\n" => "" -> crossos/derive_struct_as_array.tcyr "L: another first byte"
 array_level_lost src/frontend/lex/pp/serialize.cyr PP_DROW_BODY "_cy_row_past(json, _vs, _dd)" => "_cy_row_past(json, _vs, 0)" -> crossos/derive_struct_as_array.tcyr "D: ... 129"
 array_dup_counts src/frontend/lex/pp/serialize.cyr PP_DROW_BODY "if (PP_DFIELD_SHADOW(S, fi) == 0) {" => "if (fi >= 0) {" -> crossos/derive_struct_as_array.tcyr "K: a name declared twice is one element"
-array_nested_object src/frontend/lex/pp/serialize.cyr PP_DNEST_SCAN "PP_EMIT_INT(out, op, PP_DERIVE_OPEN(tn));" => "PP_EMIT_INT(out, op, 123);" -> crossos/derive_struct_as_array.tcyr "N: a field, a Vec and an S[N], read and written back"
+array_nested_object src/frontend/lex/pp/serialize.cyr PP_DNEST_SCAN "PP_EMIT_INT(out, op, o);" => "PP_EMIT_INT(out, op, 123);" -> crossos/derive_struct_as_array.tcyr "N: a field, a Vec and an S[N], read and written back"
 walk_bare_value src/frontend/lex/pp/serialize.cyr PP_DVECS_HELPERS "if (oc != 123 && oc != 91 && oc != 34) {" => "if (oc == 7) {" -> crossos/derive_struct_as_array.tcyr "V: a Vec's walk stops at each, whatever it opens with"
 walk_string_end src/frontend/lex/pp/serialize.cyr PP_DVECS_HELPERS "if (oc == 34) { ins = 0; if (dep == 0) { break; } }" => "if (oc == 34) { ins = 0; }" -> crossos/derive_struct_as_array.tcyr "V: a Vec's walk stops at each, whatever it opens with"
 names_unread src/frontend/lex/pp/derive.cyr PP_DENUM_VAL_FN "PP_DVNAME(S, mi)" => "PP_DFN(S, mi)" -> crossos/derive_options.tcyr "N: a struct's fields, A and B crossed"
@@ -36,3 +36,18 @@ matrix_dirty_block src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "memset(e, 0, r *
 matrix_alloc_lost src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (e == 0) { return 0 - 1; }" => "if (e == 0) { return 0; }" -> crossos/derive_matrix.tcyr "A: each refused alone answers 0"
 matrix_counts_keyed src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "store8(&_pp_dshadow + i, 1);" => "store8(&_pp_dshadow + i, 0);" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"
 matrix_first_key src/frontend/lex/pp/serialize.cyr PP_DFIRST "if (PP_DFIELD_SHADOW(S, i) == 0) { return 0; }" => "return 0;" -> crossos/derive_matrix.tcyr "R: read and written back, by both decoders"
+enum_name_hidden src/frontend/lex/pp/derive.cyr _pp_dlocal "return _pp_dword_in(n, \"v sb a json _ep _ea \");" => "return 0;" -> derive/derive_enum_codec.tcyr "E_to_json_a"
+tagged_bad_tag src/frontend/lex/pp/tagged.cyr PP_DTAG_WRITER "var _e = \\\"null\\\";" => "var _e = \\\"0\\\";" -> crossos/derive_tagged_variants.tcyr "L: a tag no variant has is written null"
+tagged_unit_constant src/frontend/lex/pp/tagged.cyr PP_DTAG_WRITER "PP_DVNAME(S, i));\n            op = op + PP_EMIT_STR(out, op, \"\\\\\\\"\\\"; }\\n\");" => "PP_DFN(S, i));\n            op = op + PP_EMIT_STR(out, op, \"\\\\\\\"\\\"; }\\n\");" -> crossos/derive_tagged_variants.tcyr "W: ... and \"Fluid\""
+tagged_payload_constant src/frontend/lex/pp/tagged.cyr PP_DTAG_WRITER "PP_DVNAME(S, i));\n            op = op + PP_EMIT_STR(out, op, \"\\\\\\\":\\\");\\n\");" => "PP_DFN(S, i));\n            op = op + PP_EMIT_STR(out, op, \"\\\\\\\":\\\");\\n\");" -> crossos/derive_tagged_variants.tcyr "W: serde's document, by `names`"
+tagged_table_constants src/frontend/lex/pp/tagged.cyr PP_DTAG_OPEN "op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, i));" => "op = op + PP_EMIT_STR(out, op, PP_DFN(S, i));" -> crossos/derive_tagged_variants.tcyr "R: the payload, bound by a match"
+tagged_bare_payload src/frontend/lex/pp/tagged.cyr PP_DTAG_SHARED "if (w == 1) { return 0 - 1; } return i;" => "return i;" -> crossos/derive_tagged_variants.tcyr "X: a payload missing"
+tagged_unit_payload src/frontend/lex/pp/tagged.cyr PP_DTAG_SHARED "if (w == 1) { store64(vs, p); return i; }" => "store64(vs, p); return i;" -> crossos/derive_tagged_variants.tcyr "X: a payload too many"
+tagged_null_any src/frontend/lex/pp/tagged.cyr PP_DTAG_SHARED "if (memeq(bp + p, \\\"null\\\", 4) == 0) { return 0 - 1; }" => "" -> crossos/derive_tagged_variants.tcyr "X: a payload too many"
+tagged_null_tail src/frontend/lex/pp/tagged.cyr PP_DTAG_SHARED "if (_cy_tag_ws(bp, p + 4) != e) { return 0 - 1; }" => "" -> crossos/derive_tagged_variants.tcyr "X: ... almost a null"
+tagged_two_keys src/frontend/lex/pp/tagged.cyr PP_DTAG_SHARED "if (load8(bp + e) != 125) { return 0 - 1; }" => "" -> crossos/derive_tagged_variants.tcyr "X: two keys"
+tagged_unchecked src/frontend/lex/pp/tagged.cyr PP_DTAG_BODY "    op = PP_DVALID(out, op, 1);\n" => "" -> crossos/derive_tagged_variants.tcyr "O: ... refused, its code"
+tagged_refusal_lost src/frontend/lex/pp/tagged.cyr PP_DTAG_BODY "    op = PP_DVEC_END(S, out, op, fc, 0);\n" => "" -> crossos/derive_tagged_variants.tcyr "K: one its own reader refuses refuses it"
+tagged_dirty src/frontend/lex/pp/serialize.cyr PP_DSCAN_ALLOC "memset(ptr, 0, " => "memset(ptr, 255, " -> crossos/derive_tagged_variants.tcyr "L: ... what a smaller payload leaves is 0"
+tagged_pairs_unquoted src/frontend/lex/pp/serialize.cyr PP_DNEST_PAIRS "_from_json_str(_q), " => "_from_json_str(str_data(v)), " -> crossos/derive_tagged_variants.tcyr "H: blanks, and both forms of one"
+tagged_name_hidden src/frontend/lex/pp/derive.cyr PP_DVCONST "if (_pp_dlocal(n) == 1) {" => "if (_pp_dlocal(n) == 2) {" -> crossos/derive_tagged_variants.tcyr "N: the parameters'"

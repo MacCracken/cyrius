@@ -481,6 +481,7 @@ fn _mod_mint(S, mmod, noff): i64 {
 # walk included) so there is one mangler, not two. CHANGELOG [6.6.5]
 fn _mod_name_intern(S, mmod, noff): i64 {
     if (mmod == 0) { return noff; }
+    if (_mod_shared(S, noff) == 1) { return noff; }
     var mnoff = GNPOS(S);
     var mwp = _mod_write(S, mmod, noff);
     var efi = _findfn_def(S, mnoff);
@@ -490,6 +491,22 @@ fn _mod_name_intern(S, mmod, noff): i64 {
     }
     SNPOS(S, mwp);
     return mnoff;
+}
+
+# ⛔ 6.7.23 — 1 = `noff` names one of the derives' shared helpers (`_cy_json_key`, `_cy_dbg_at` ..), which no `mod` prefixes. The
+# derive writes each once a compilation, into the file of the first derive that needs it, for every later one to call:
+# below a `mod us;` it was `us__cy_json_key`, and a derive in any other file called a fn nobody defined. CHANGELOG [6.7.23]
+fn _mod_shared(S, noff): i64 {
+    var p = S + 0xEC00000 + noff;
+    if (load8(p) != 95) { return 0; }
+    if (load8(p + 1) != 99) { return 0; }
+    if (_dl_dname_pair(p, "_cy_enum_name_eq", "_cy_vecdec_int") == 1) { return 1; }
+    if (_dl_dname_pair(p, "_cy_vecdec_f64", "_cy_json_skipval") == 1) { return 1; }
+    if (PP_CSEQ(p, "_cy_json_key") == 1) { return 1; }
+    if (_dl_dname_jk(p) == 1) { return 1; }
+    if (_dl_dname_vec(p) == 1) { return 1; }
+    if (_dl_dname_dbgh(p, 0 - 1) == 1) { return 1; }
+    return _dl_dname_kind(p, 0 - 1);
 }
 
 # 6.6.5 — the ONE identity rule both passes use to pick the fn-table entry a DEFINITION
@@ -1230,6 +1247,7 @@ fn _dl_dname_arr(p, fam): i64 {
         if (_dl_dname_pair(p, "_cy_row_open", "_cy_row_at") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_row_past") == 1) { return 1; }
     }
+    if ((fam & 268435456) != 0) { if (_dl_dname_pair(p, "_cy_tag_ws", "_cy_tag_at") == 1) { return 1; } }   # 6.7.23: tagged.cyr
     if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
     if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
     if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
@@ -1282,7 +1300,7 @@ fn _dl_dname_jk(p): i64 {
     if (_dl_dname_pair(p, "_cy_jvspan", "_cy_jvval") == 1) { return 1; }
     return PP_CSEQ(p, "_cy_jkdone");
 }
-# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's scanner body `_<T>_from_json_ks`
+# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's or inline enum's scanner body `_<T>_from_json_ks`
 # (lex/pp/serialize.cyr, 6.7.21's a21) or a derived enum's field reader `_<E>_from_json_val` (lex/pp/derive.cyr,
 # 6.7.21's a29). CHANGELOG [6.7.21]
 fn _dl_dname_ks(p, q, sfx): i64 {
@@ -1294,6 +1312,26 @@ fn _dl_dname_ks(p, q, sfx): i64 {
     }
     return PP_CSEQ(p + 1 + j, sfx);
 }
+# 1 = `p` names a fn a `#derive(Debug)` wrote (lex/pp/debug.cyr): the type's `<T>_debug` and `_<T>_debug_at`, `q` its name, or a
+# shared helper among PP_DBG_HELP's bits `n`. CHANGELOG [6.7.23]
+fn _dl_dname_dbg(p, q, n): i64 {
+    if (_dl_dname_ks(p, q, "_debug_at") == 1) { return 1; }
+    var j = 0;
+    while (load8(q + j) != 0) { if (load8(p + j) != load8(q + j)) { break; } j = j + 1; }
+    if (load8(q + j) == 0) { if (PP_CSEQ(p + j, "_debug") == 1) { return 1; } }
+    return _dl_dname_dbgh(p, n);
+}
+fn _dl_dname_dbgh(p, n): i64 {
+    var b = 2;
+    while (b <= 262144) {
+        if ((n & b) != 0) {
+            var j = 0;
+            while (load8(PP_DBG_HNAME(b, j)) != 0) { if (PP_CSEQ(p, PP_DBG_HNAME(b, j)) == 1) { return 1; } j = j + 1; }
+        }
+        b = b * 2;
+    }
+    return 0;
+}
 fn _dl_dname_pair(p, a, b): i64 {
     if (PP_CSEQ(p, a) == 1) { return 1; }
     return PP_CSEQ(p, b);
@@ -1302,8 +1340,8 @@ fn _dl_dname_pair(p, a, b): i64 {
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
 # when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
-# `<T>_try_from_json_str`, and a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
-# field's reader); when it emitted accessors, `<T>_<field>` /
+# `<T>_try_from_json_str`, a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body; an
+# `enum E: union`'s too, 6.7.23), a plain enum's `_<E>_from_json_val` (6.7.21's a29: a field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
 # CHANGELOG [6.7.16] [6.7.19] [6.7.21]
@@ -1320,9 +1358,12 @@ fn _dl_dname(S, noff, tnoff): i64 {
     if ((fam & 32) != 0) { if (_dl_dname_vec(p) == 1) { return 1; } }
     if (_dl_dname_kind(p, fam) == 1) { return 1; }
     var q = S + 0xEC00000 + tnoff;
+    var dbg = PP_DERIVE_DBG(_dl_dv_r);   # 6.7.23: `#derive(Debug)`'s
+    if (dbg != 0) { if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; } }
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
-        if (_dl_dv_en == 0) { if (_dl_dname_ks(p, q, "_from_json_ks") == 1) { return 1; } }
-        if (_dl_dv_en == 1) { if (_dl_dname_ks(p, q, "_from_json_val") == 1) { return 1; } }   # 6.7.21's a29
+        var ks = "_from_json_ks";   # a struct's, and an `enum E: union`'s (6.7.23)
+        if (_dl_dv_en == 1) { if (PP_DERIVE_UNION(_dl_dv_r) == 0) { ks = "_from_json_val"; } }   # 6.7.21's a29
+        if (_dl_dname_ks(p, q, ks) == 1) { return 1; }
     }
     var j = 0;
     while (load8(q + j) != 0) {
@@ -2361,6 +2402,7 @@ fn _mod_rec(S, m, k): i64 {
     var mn = GMOD(S);
     if (mn == 0) { return 0; }
     if (TOKTYP(S, k) != 2) { return 0; }
+    if (_mod_shared(S, TOKVAL(S, k)) == 1) { return 0; }
     var f = _fm_file(S, GTLINE(S, k));
     var head = _nm_get(S, m, TOKVAL(S, k));
     if (_mod_ent_of(S, head, f, mn) != 0) { return 0; }

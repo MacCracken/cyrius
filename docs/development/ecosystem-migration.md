@@ -133,6 +133,32 @@ does or builds; never a per-repo worklist.*
 - A refused fork answers -errno, and -1 (EPERM) handed to `proc_kill_tree` signalled every process of the user. Check the
   fork and nothing changes. The same holds for a plain `sys_kill(pid, 9)`, which passes -1 through: guard it with `pid > 1`.
 
+#### `#derive` — the JSON of an inline enum (lane codec)
+
+**New and opt-in: `#derive(Serialize)` on an `enum E: union { V(T); W(); }` (stage 2 of the inline enum, user 2026-12-18)**
+- A hand-written codec of serde's externally tagged form, `{"V":{..}}` and `"W"`, can go: declare the enum `: union`, derive its
+  payload structs and the enum, and give the document's names with `names = ".."`. `E_from_json_str` answers a pointer or 0,
+  and 0 for any document that is not one of the two shapes; a hand-written reader that let an unknown variant through as a
+  default must keep its own.
+- Nothing that compiled changes: the derive refused an enum with payloads before. A boxed or `: stack` one is still refused.
+
+**A derived enum's variant called `v`, `sb`, `a` or `json` is written and read by its name (no decision: a wrong value)**
+- `E_to_json` wrote one such variant's name for every value that followed it, and `E_from_json_str` could answer an address.
+  Data written by such a codec through 6.7.22 holds the wrong names. An enum itself called so, with such a variant, no longer
+  compiles under a `#derive`: rename one of them.
+
+#### `#derive(Debug)` (lane codec)
+
+**New and opt-in: `T_debug(p, sb, alternate)`, the text of Rust's derived `Debug` (the user's D29 and D30, 2026-12-19)**
+- A hand-written `debug(sb, alternate)` for each type can go: put `#derive(Debug)` above the declaration, with
+  `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float. A port of a
+  Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form.
+- ⚠ A `#derive(Debug)` line was a comment through 6.7.22. Left above a type whose `T_debug` the program writes by hand, it now
+  meets that fn. With three parameters the later of the two definitions wins, with a `duplicate fn` warning: the program's only
+  when it stands below the type, the derive's when it stands above. With another number the build stops. Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
+- What differs from rustc's text: the characters Rust escapes because they do not print, the control ones aside, stand as they
+  are; a 0 handle is `null`.
+
 #### agnos — the 1.57.20 peer (lane tz)
 
 **New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**

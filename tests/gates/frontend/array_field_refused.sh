@@ -40,7 +40,7 @@
 # mutant: no_dot_rule src/frontend/parse/expr/subscript.cyr _sub_dot "if (_mchain_at(S, GTI(S)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "S1"
 # mutant: derive_takes_names src/frontend/lex/pp/derive.cyr PP_DARR "if (CCLASS(c) >= 3) { return PP_DARR_EXPR(S, fc); }" => "" -> "D1"
 # mutant: derive_takes_exprs src/frontend/lex/pp/derive.cyr PP_DARR "if (PP_DVOPC(c) == 1) { return PP_DARR_EXPR(S, fc); }" => "" -> "D2"
-# mutant: derive_u64_codec src/frontend/lex/pp/serialize.cyr PP_DARR_CHECK "if (PP_DARR_FAM(S, i) == 0) {" => "if (0 == 1) {" -> "D4"
+# mutant: derive_u64_codec src/frontend/lex/pp/serialize.cyr PP_DARR_CHECK "if (PP_DARR_FAM(S, i) + _pp_dunseen(PP_DFT(S, i)) == 0) {" => "if (0 == 1) {" -> "D4"
 # mutant: derive_oversize src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }" => "" -> "D6"
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"

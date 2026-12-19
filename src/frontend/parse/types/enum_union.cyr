@@ -213,6 +213,14 @@ fn _eu_put(S, t, v): i64 {
     return 0;
 }
 fn _eu_id(S, nm): i64 { return _eu_put(S, 2, nm - 1); }
+# Token `i` of a payload's type, copied into the constructor and the arm. A `const` or an `enum` (`V(*const i64)`) is none, and
+# is refused where it stands; its copy is an identifier, since an arm is at the file's level, where the two open a
+# declaration: "'the subject' is not an enum" stood beside the refusal. CHANGELOG [6.7.23]
+fn _eu_pty(S, i): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 168 || t == 60) { return _eu_put(S, 2, _em_nm(S)); }
+    return _eu_put(S, t, TOKVAL(S, i));
+}
 # One constructor, record k: `fn V(p: T): E { <init> <clear> e.payload.V = p; return e; }`.
 fn _eu_gen(S, sh, k): i64 {
     var r = _eu_rec + k * 64;
@@ -228,7 +236,7 @@ fn _eu_gen(S, sh, k): i64 {
         _eu_id(S, _eu_np);
         _eu_put(S, 49, 0);
         var i = _eu_vt + 2;
-        while (i < _eu_vc) { _eu_put(S, TOKTYP(S, i), TOKVAL(S, i)); i = i + 1; }
+        while (i < _eu_vc) { _eu_pty(S, i); i = i + 1; }
     }
     _eu_put(S, 11, 0);
     _eu_put(S, 49, 0);
@@ -262,7 +270,7 @@ fn _eu_arm(S, vn): i64 {
     _eu_put(S, 2, _em_nm(S));
     _eu_put(S, 49, 0);
     var i = _eu_vt + 2;
-    while (i < _eu_vc) { _eu_put(S, TOKTYP(S, i), TOKVAL(S, i)); i = i + 1; }
+    while (i < _eu_vc) { _eu_pty(S, i); i = i + 1; }
     _eu_put(S, 4, 0);
     _eu_put(S, 2, _em_nm(S));
     _eu_put(S, 41, 0);
@@ -458,6 +466,8 @@ fn _eu_err(S, ti, a, n, b): i64 {
 # struct registered, so a payload may be a `*E`; the generic payloads instantiated (an instance minted while the union's
 # fields are read would land inside them); then the union.
 fn _eu_open(S, enoff, eti): i64 {
+    _eu_h = _had_error;
+    _had_error = 0;
     _eu_usi = 0 - 1;
     _eu_has = 0;
     _eu_bad = 0;
@@ -478,6 +488,7 @@ fn _eu_open(S, enoff, eti): i64 {
     S64(S + 0x1A8018 + _eu_usi * 8, 1 << 63);
     return 0;
 }
+var _eu_h = 0;        # `_had_error` from before the enum, put back by `_eu_end`
 var _eu_prev = 0;     # the struct of this name declared before it, 0 for none
 var _eu_tp_sv = 0;
 var _eu_bad = 0;      # 1 = the whole enum is refused (`enum E<T>: union`): it has no constructors
@@ -525,7 +536,9 @@ fn _eu_gen_prescan(S, own): i64 {
 # The enum's `}` met (`eti` its name's token, `uti` its `union`): the struct's two fields, after every other struct's in
 # the field pool, and the enum's own checks.
 fn _eu_end(S, enoff, eti, uti): i64 {
+    if (_eu_usi >= 0) { _sd_end(S, _eu_usi + 1, _eu_h, eti); } else { _had_error = _eu_h | _had_error; }   # 6.7.23
     if (_eu_sid == 0) { return 0; }
+    if (_eu_usi >= 0) { if (_sd_refused(_eu_usi + 1) == 1) { _sd_mark(_eu_sid); } }
     _sdef_tp_ti = _eu_tp_sv;
     if (_eu_usi < 0) { return 0; }
     _fld_pp_end(S, _eu_usi);
@@ -536,6 +549,7 @@ fn _eu_end(S, enoff, eti, uti): i64 {
     _sdef_over(S, _eu_sid, eti);
     if (_eu_has == 0) { if (TOKTYP(S, GTI(S)) == 14) {
             _eu_err(S, uti, "enum ", enoff, " has no variant with a payload - declare it without `: union`");
+            _sd_mark(_eu_sid);
         } }
     if (_eu_prev != 0) { _eu_redef(S, enoff, eti); }
     return 0;

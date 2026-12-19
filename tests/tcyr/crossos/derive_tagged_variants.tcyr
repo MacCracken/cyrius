@@ -1,0 +1,400 @@
+# derive_tagged_variants.tcyr — 6.7.23: `#derive(Serialize)` on an `enum E: union { V(T); W(); }`, serde's externally tagged
+# JSON (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 2; stage 2 of
+# proposals/2026-12-02-data-carrying-enum-variants.md).
+#
+#   W  the filed shapes: pravash's `{"NeoHookean":{..}}` and `"Fluid"`, through both writers, from a constructor's value
+#   R  read back: both shapes, `{"W":null}`, blanks anywhere JSON has them; `match` binds what was read
+#   X  everything else is refused: an unknown variant, two keys, none, a payload too many or missing, any other value
+#   K  every payload type, there and back; one of another shape reads as a struct's field of its type does; a `*fn( .. )`
+#      payload and field, and what stands after it
+#   L  the layout: every byte of a decoded value is a constructor's, the tags the enum states, a tag of no variant `null`
+#   H  held by a struct's field, a `Vec<E>`, an `E[N]`, a matrix, a struct that is itself a payload: both decoders, byte for
+#      byte; a missing key is 0 whole; a refused one refuses the document
+#   O  with `names`, `writer`, `validate`, `serde_floats` on the enum, and `array`, `validate`, `serde_floats` on a payload
+#   D  128 levels decode and 129 do not; a variant without a payload opens none
+#   A  every allocation a decode makes refused alone: 0; a refused append: -1
+#   N  variants that have the names of the codecs' own parameters and variables
+# In crossos/: the generated readers run on every target's loads, stores and struct copies.
+# The mutants: tests/data/mutants/derive_json.txt. What does not build: tests/gates/frontend/derive_tagged_refused.sh.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize)
+struct NeoHookean { youngs_modulus: f64; poisson_ratio: f64; }
+#derive(Serialize)
+enum ConstitutiveModel: union { CmFluid(); CmNeoHookean(NeoHookean); }
+#derive(Serialize, names = "Fluid, NeoHookean")
+enum Model: union { MFluid(); MNeo(NeoHookean); }
+
+#derive(Serialize, array)
+struct V3 { x: f64; y: f64; z: f64; }
+#derive(Serialize)
+enum Kd { KA = 3; KB; }
+#derive(Serialize)
+enum All: union {
+    Nil(); Un(i64) = 40; I8(i8); I16(i16); I32(i32); U8(u8); U16(u16); U32(u32); U64(u64); F64(f64); F32(f32); Bo(bool);
+    Tx(Str); Cs(cstring); Pt(*NeoHookean); En(Kd); St(NeoHookean); Ar(V3); Mo(Model); Vi(Vec<i32>); Vu(Vec<u64>);
+    Vf(Vec<f64>); Vs(Vec<NeoHookean>); Va(Vec<V3>); Ve(Vec<Kd>); Vm(Vec<All>); Last() = 7;
+}
+#derive(Serialize)
+enum FnE: union { Fv(*fn(i64): i64); Fw(**fn(i64, i64): (i64, i64)); Fb(*fn); Fn(i64); }
+#derive(Serialize)
+struct FnS { a; f: *fn(i64, i64): (i64, i64); g: **fn(i64): *i64; h: *fn; k: *fn(*fn(i64)): *fn(i64): i64; z: i8; }
+#derive(Serialize)
+struct Hold { id; m: Model; ms: Vec<Model>; two: Model[2]; k: i8; }
+#derive(Serialize)
+enum Outer: union { None_(); Held(Hold); Deep(Vec<Outer>); }
+#derive(Serialize, matrix = g(r, c))
+struct Grid { g: *Model; r; c; t; }
+#derive(Serialize, array)
+struct Row { m: Model; n; }
+
+fn check_iso(p: *IsoP): i64 { if (p.nu < 0.5) { return 0; } return 11; }
+#derive(Serialize, validate = check_iso)
+struct IsoP { nu: f64; }
+fn check_law(p: *Law): i64 {
+    match p { Iso(i) => { if (i.nu == 0.25) { return 22; } return 0; } Num(x) => { if (x < 0.0) { return 33; } return 0; } Nul() => { return 0; } }
+    return 0;
+}
+#derive(Deserialize, validate = check_law)
+enum Law: union { Nul(); Iso(IsoP); Num(f64); }
+#derive(Serialize)
+struct LawBox { l: Law; ls: Vec<Law>; }
+#derive(Serialize, validate = check_box)
+struct Box2 { l: Law; }
+fn check_box(p: *Box2): i64 { return 0; }
+
+#derive(Serialize, serde_floats)
+enum Sf: union { Sn(); Sd(f64); Ss(f32); Sv(Vec<f64>); Sp(NeoHookean); }
+#derive(Serialize, serde_floats)
+struct SfP { d: f64; }
+#derive(Serialize)
+enum Pf: union { Pn(); Pp(SfP); Pd(f64); }
+#derive(Serialize, writer)
+enum Wo: union { WoN(); WoV(V3); }
+fn Wo_from_json_str(t): i64 { return 77; }
+
+#derive(Serialize)
+enum Loc: union {
+    ptr(i64); sb(i64); a(); json(Vec<i64>); _rc(i64); _dfb(f64); _t(i64); _e(); _kset(i64); _dd(i64); _vs(Vec<Kd>); _p(i64);
+    _vok(Str); _ck(i64); _vi(i64); _vh3(Vec<i64>); _vi3(Vec<i64>);
+}
+
+fn text(wr, p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    fncall2(wr, p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# 1 when the texts are equal; else both are printed.
+fn same(x, y): i64 {
+    if (streq(x, y) == 1) { return 1; }
+    say(x);
+    say(y);
+    return 0;
+}
+fn say(s: cstring): i64 { println(s); return 0; }
+fn cat3(x, y, z): i64 { return str_cstr(str_cat(str_cat(str_from(x), str_from(y)), str_from(z))); }
+# p, or for a 0 a value of no variant
+fn at(p): *Model {
+    if (p == 0) { p = alloc(sizeof(Model)); store64(p, 99); }
+    return p;
+}
+fn model(j, want): i64 { return same(text(&Model_to_json, Model_from_json_str(j)), want); }
+fn refused(j): i64 { return Model_from_json_str(j) == 0; }
+fn all(j, want): i64 { return same(text(&All_to_json, All_from_json_str(j)), want); }
+# the same text back, through `_to_json_a` too
+fn each(j): i64 {
+    var p = All_from_json_str(j);
+    if (p == 0) { return same("refused", j); }
+    var sb = str_builder_new();
+    if (All_to_json_a(default_alloc(), p, sb) != 0) { return 0; }
+    return same(text(&All_to_json, p), j) & same(str_cstr(str_builder_build(sb)), j);
+}
+# 1 when both decoders read `j` as the struct written `want` ("refused": both answer 0)
+fn both(sc, pr, wr, j, want): i64 {
+    return same(text(wr, fncall1(sc, j)), want) & same(text(wr, fncall1(pr, bayan_json_parse(str_from(j)))), want);
+}
+fn hold(j, want): i64 { return both(&Hold_from_json_str, &Hold_from_json, &Hold_to_json, j, want); }
+fn fne(j): i64 { return same(text(&FnE_to_json, FnE_from_json_str(j)), j); }
+fn grid(j, want): i64 { return both(&Grid_from_json_str, &Grid_from_json, &Grid_to_json, j, want); }
+
+fn shapes(): i64 {
+    test_group("W: the filed shapes");
+    var n: NeoHookean;
+    n.youngs_modulus = 1000000.0; n.poisson_ratio = 0.3;
+    var e = CmNeoHookean(n);
+    var f = CmFluid();
+    assert_eq(same(text(&ConstitutiveModel_to_json, &e), "{\"CmNeoHookean\":{\"youngs_modulus\":1000000.0,\"poisson_ratio\":0.3}}"),
+      1, "W: a payload, by the variant's own name");
+    assert_eq(same(text(&ConstitutiveModel_to_json, &f), "\"CmFluid\""), 1, "W: none");
+    var doc = "{\"NeoHookean\":{\"youngs_modulus\":1000000.0,\"poisson_ratio\":0.3}}";
+    var m = MNeo(n);
+    var g = MFluid();
+    assert_eq(same(text(&Model_to_json, &m), doc), 1, "W: serde's document, by `names`");
+    assert_eq(same(text(&Model_to_json, &g), "\"Fluid\""), 1, "W: ... and \"Fluid\"");
+    var sb = str_builder_new();
+    assert_eq(Model_to_json_a(default_alloc(), &m, sb) | Model_to_json_a(default_alloc(), &g, sb), 0, "W: the _a writer answers 0");
+    assert_eq(same(str_cstr(str_builder_build(sb)), cat3(doc, "\"Fluid\"", "")), 1, "W: ... and writes the same text");
+
+    test_group("R: read back");
+    var p: *Model = at(Model_from_json_str(doc));
+    var got = 0;
+    match p { MNeo(x) => { if (x.poisson_ratio == 0.3) { got = 1; } } MFluid() => { got = 2; } }
+    assert_eq(got, 1, "R: the payload, bound by a match");
+    p = at(Model_from_json_str("\"Fluid\""));
+    assert_eq(p.tag, MFluid, "R: a variant that carries nothing");
+    assert_eq(model("{\"Fluid\":null}", "\"Fluid\""), 1, "R: ... as a key of null");
+    assert_eq(model(" \t{ \"Fluid\"\n:\r\n null } ", "\"Fluid\""), 1, "R: ... with blanks");
+    assert_eq(model("\r\n {\t\"NeoHookean\" : {\"youngs_modulus\":1000000.0, \"poisson_ratio\":0.3 }\n } x", doc), 1, "R: blanks around a payload");
+    assert_eq(model("\n \"Fluid\",", "\"Fluid\""), 1, "R: what follows the value is not its own");
+    return 0;
+}
+
+fn refusals(): i64 {
+    test_group("X: every other document");
+    assert_eq(refused(0), 1, "X: a NULL");
+    assert_eq(refused("") & refused("   "), 1, "X: no text");
+    assert_eq(refused("\"MFluid\""), 1, "X: the constant's name, where `names` gives another");
+    assert_eq(refused("\"fluid\"") & refused("\"Flui\"") & refused("\"Fluids\"") & refused("\"\""), 1, "X: an unknown variant");
+    assert_eq(refused("{\"Solid\":null}") & refused("{\"\":null}"), 1, "X: ... as a key");
+    assert_eq(refused("\"Fluid"), 1, "X: a name not closed");
+    assert_eq(refused("Fluid"), 1, "X: a name without quotes");
+    assert_eq(refused("{}") & refused("{ }"), 1, "X: no key");
+    assert_eq(refused("{\"Fluid\":null,\"NeoHookean\":{}}") & refused("{\"NeoHookean\":{},\"Fluid\":null}"), 1, "X: two keys");
+    assert_eq(refused("{\"Fluid\":null,\"Fluid\":null}"), 1, "X: one key twice");
+    assert_eq(refused("{\"NeoHookean\":{},\"x\":1}"), 1, "X: an unknown key beside it");
+    assert_eq(refused("{\"NeoHookean\":{},}") & refused("{,\"NeoHookean\":{}}"), 1, "X: a comma with nothing to part");
+    assert_eq(refused("\"NeoHookean\""), 1, "X: a payload missing");
+    assert_eq(refused("{\"NeoHookean\"}") & refused("{\"NeoHookean\":}"), 1, "X: ... in an object");
+    assert_eq(refused("{\"Fluid\":0}") & refused("{\"Fluid\":{}}") & refused("{\"Fluid\":\"null\"}") & refused("{\"Fluid\":true}"),
+      1, "X: a payload too many");
+    assert_eq(refused("{\"Fluid\":nul}") & refused("{\"Fluid\":nullx}") & refused("{\"Fluid\":n}"), 1, "X: ... almost a null");
+    assert_eq(refused("{\"Fluid\":null") & refused("{\"NeoHookean\":{}") & refused("{\"NeoHookean\":{]}"), 1, "X: not closed");
+    assert_eq(refused("null") & refused("0") & refused("true") & refused("[\"Fluid\"]"), 1, "X: a value that is no variant");
+    assert_eq(refused("x{\"Fluid\":null}"), 1, "X: bytes before it");
+    assert_eq(refused("{\"NeoHookean\":{\"a\":1,\"a\":2}}"), 1, "X: a payload refused for its own sake");
+    assert_eq(refused("{\"NeoHookean\":{\"a\":\"\t\"}}"), 1, "X: ... for a byte no string holds");
+    return 0;
+}
+
+fn kinds(): i64 {
+    test_group("K: every payload");
+    assert_eq(each("\"Nil\"") & each("{\"Un\":-5}") & each("{\"I8\":-128}") & each("{\"I16\":-32768}") & each("{\"I32\":-2147483648}"),
+      1, "K: signed integers");
+    assert_eq(each("{\"U8\":255}") & each("{\"U16\":65535}") & each("{\"U32\":4294967295}") & each("{\"U64\":18446744073709551615}"),
+      1, "K: unsigned ones");
+    assert_eq(each("{\"F64\":-2.5}") & each("{\"F32\":0.5}") & each("{\"Bo\":true}") & each("{\"Bo\":false}"), 1, "K: floats and a bool");
+    assert_eq(each("{\"Tx\":\"a\\\"},b\"}") & each("{\"Tx\":null}") & each("{\"Cs\":\"c\"}") & each("{\"Cs\":null}"), 1, "K: text");
+    assert_eq(each("{\"Pt\":4096}"), 1, "K: a pointer is its number, as a field's is");
+    assert_eq(each("{\"En\":\"KB\"}") & each("{\"St\":{\"youngs_modulus\":1.0,\"poisson_ratio\":2.0}}") & each("{\"Ar\":[1.0,2.0,3.0]}"),
+      1, "K: a plain enum, a struct, an array-form struct");
+    assert_eq(each("{\"Mo\":\"Fluid\"}") & each("{\"Mo\":{\"NeoHookean\":{\"youngs_modulus\":1.0,\"poisson_ratio\":2.0}}}"), 1, "K: an inline enum");
+    assert_eq(each("{\"Vi\":[1,-2]}") & each("{\"Vu\":[18446744073709551615]}") & each("{\"Vf\":[0.5,1.5]}") & each("{\"Vf\":[]}"), 1, "K: Vecs of numbers");
+    assert_eq(each("{\"Vs\":[{\"youngs_modulus\":1.0,\"poisson_ratio\":2.0}]}") & each("{\"Va\":[[1.0,2.0,3.0]]}") & each("{\"Ve\":[\"KB\",\"KA\"]}"),
+      1, "K: Vecs of derived types");
+    assert_eq(each("{\"Vm\":[\"Nil\",{\"Vm\":[{\"U8\":3},\"Last\"]},{\"F64\":1.0}]}"), 1, "K: a Vec of itself");
+    assert_eq(all("{\"F64\":\"x\"}", "{\"F64\":0.0}") & all("{\"St\":5}", "{\"St\":{\"youngs_modulus\":0.0,\"poisson_ratio\":0.0}}"),
+      1, "K: a payload of another shape is 0, as that type's field is");
+    assert_eq(all("{\"Vm\":null}", "{\"Vm\":[]}") & all("{\"En\":\"KC\"}", "{\"En\":null}"), 1, "K: ... a Vec empty, an enum of no variant");
+    assert_eq(all("{\"Ar\":[1.0,2.0]}", "refused") & all("{\"Mo\":\"Solid\"}", "refused"), 1, "K: one its own reader refuses refuses it");
+    assert_eq(fne("{\"Fv\":8}") & fne("{\"Fw\":9}") & fne("{\"Fb\":10}") & fne("{\"Fn\":-5}"), 1, "K: a *fn( .. ) payload and the variant after it");
+    var fd = "{\"a\":1,\"f\":2,\"g\":3,\"h\":4,\"k\":5,\"z\":-7}";
+    assert_eq(both(&FnS_from_json_str, &FnS_from_json, &FnS_to_json, fd, fd), 1, "K: ... a struct's, and the field after it");
+
+    test_group("L: the layout");
+    assert_eq(sizeof(All), 8 + sizeof(V3), "L: the tag and the largest payload");
+    var st: NeoHookean;
+    st.youngs_modulus = 1.0; st.poisson_ratio = 2.0;
+    var b = St(st);
+    var i = I8(0 - 1);
+    var l = Last();
+    alloc_push(dirty_allocator());
+    var pb = All_from_json_str("{\"St\":{\"youngs_modulus\":1.0,\"poisson_ratio\":2.0}}");
+    var pi = All_from_json_str("{\"I8\":-1}");
+    var pl = All_from_json_str("\"Last\"");
+    alloc_pop();
+    assert_eq(memeq(pb, &b, sizeof(All)), 1, "L: a decoded value is the constructor's, byte for byte");
+    assert_eq(memeq(pi, &i, sizeof(All)), 1, "L: ... what a smaller payload leaves is 0");
+    assert_eq(memeq(pl, &l, sizeof(All)), 1, "L: ... and all of it with no payload");
+    assert_eq(load64(All_from_json_str("{\"Un\":1}")) * 1000 + load64(All_from_json_str("{\"I8\":1}")) * 10 + load64(pl), 40417,
+      "L: the tags the enum states");
+    var raw: i64[8];
+    raw[0] = 6000; raw[1] = 5;
+    assert_eq(same(text(&All_to_json, &raw), "null"), 1, "L: a tag no variant has is written null");
+    assert_eq(all("null", "refused"), 1, "L: ... which is no value of it");
+    return 0;
+}
+# An allocator whose blocks come back full of 0xFF
+fn _dirty_alloc(st, size): i64 {
+    var p = alloc_via(heap0, size);
+    if (p != 0) { memset(p, 255, size); }
+    return p;
+}
+fn _dirty_realloc(st, old, osz, nsz): i64 {
+    var p = _dirty_alloc(st, nsz);
+    if (p != 0) { memcpy(p, old, osz); }
+    return p;
+}
+fn dirty_allocator(): i64 { return allocator_new(&_dirty_alloc, &_dirty_realloc, &_alloc_free_noop, &_once_reset, 0); }
+
+fn held(): i64 {
+    test_group("H: held");
+    var neo = "{\"NeoHookean\":{\"youngs_modulus\":1.0,\"poisson_ratio\":2.0}}";
+    var full = cat3("{\"id\":7,\"m\":", neo, cat3(",\"ms\":[\"Fluid\",", neo, cat3(",\"Fluid\"],\"two\":[", neo, ",\"Fluid\"],\"k\":-9}")));
+    assert_eq(hold(full, full), 1, "H: a field, a Vec and an E[N], read and written back");
+    var none = "{\"id\":0,\"m\":\"Fluid\",\"ms\":[],\"two\":[\"Fluid\",\"Fluid\"],\"k\":5}";
+    assert_eq(hold("{\"k\":5}", none), 1, "H: missing keys: 0, whose tag is the first variant's");
+    assert_eq(hold("{\"m\":\"Fluid\" , \"ms\" : [ \"Fluid\" , {\"Fluid\":null} ],\"two\":[{\"Fluid\":null},\"Fluid\"],\"k\":5}",
+        "{\"id\":0,\"m\":\"Fluid\",\"ms\":[\"Fluid\",\"Fluid\"],\"two\":[\"Fluid\",\"Fluid\"],\"k\":5}"), 1, "H: blanks, and both forms of one");
+    assert_eq(hold("{\"m\":null,\"k\":5}", "refused") & hold("{\"m\":7,\"k\":5}", "refused") & hold("{\"m\":[],\"k\":5}", "refused"),
+      1, "H: a field's other value refuses the document");
+    assert_eq(hold("{\"m\":\"Solid\",\"k\":5}", "refused") & hold("{\"m\":{\"Fluid\":1},\"k\":5}", "refused"), 1, "H: ... an unknown or a wrong variant");
+    assert_eq(hold("{\"ms\":[\"Fluid\",5],\"k\":5}", "refused") & hold("{\"ms\":[null],\"k\":5}", "refused") &
+      hold("{\"ms\":[{\"Fluid\":null},{}],\"k\":5}", "refused"), 1, "H: a Vec skips no element");
+    assert_eq(hold("{\"ms\":7,\"k\":5}", none), 1, "H: ... and is empty where no array stands");
+    assert_eq(hold("{\"two\":[\"Fluid\"],\"k\":5}", "refused") & hold("{\"two\":[\"Fluid\",\"Fluid\",\"Fluid\"],\"k\":5}", "refused") &
+      hold("{\"two\":[\"Fluid\",0],\"k\":5}", "refused"), 1, "H: an E[N] takes N of it");
+    var outer = cat3("{\"Deep\":[\"None_\",{\"Held\":", full, "},{\"Deep\":[]}]}");
+    assert_eq(same(text(&Outer_to_json, Outer_from_json_str(outer)), outer), 1, "H: inside a payload's struct, inside a Vec of the outer enum");
+    assert_eq(Outer_from_json_str("{\"Held\":{\"m\":\"Solid\"}}"), 0, "H: ... a refusal there reaches the top");
+    var g = cat3("{\"g\":[[\"Fluid\",", neo, "],[\"Fluid\",\"Fluid\"]],\"t\":3}");
+    assert_eq(grid(g, g), 1, "H: a matrix of it");
+    assert_eq(grid("{\"g\":[[\"Fluid\",0]],\"t\":3}", "refused"), 1, "H: ... refused by an element");
+    assert_eq(same(text(&Row_to_json, Row_from_json_str("[\"Fluid\",4]")), "[\"Fluid\",4]"), 1, "H: an array-form struct's element");
+    assert_eq(Row_from_json_str("[4,4]"), 0, "H: ... refused by its value");
+    return 0;
+}
+
+fn code(t, v): i64 { if (is_ok(t) == 1) { return 1000; } return v; }
+fn law(j): i64 { var t, v = Law_try_from_json_str(j); return code(t, v); }
+fn box2(j): i64 { var t, v = Box2_try_from_json_str(j); return code(t, v); }
+fn options(): i64 {
+    test_group("O: the options");
+    assert_eq(law("\"Nul\"") * 10000 + law("{\"Num\":1.0}"), 10001000, "O: validate on the enum: taken");
+    assert_eq(law("{\"Num\":-1.0}") * 100 + law("{\"Iso\":{\"nu\":0.25}}"), 3322, "O: ... refused, its code");
+    assert_eq(law("{\"Iso\":{\"nu\":0.75}}"), 11, "O: ... a payload's own check comes first");
+    assert_eq(law("7"), 0 - 1, "O: ... no variant at all is Err(-1)");
+    assert_eq(Law_from_json_str("{\"Num\":-1.0}"), 0, "O: ... the plain reader's 0");
+    assert_eq(box2("{\"l\":{\"Num\":-1.0}}") * 100 + box2("{\"l\":{\"Iso\":{\"nu\":0.5}}}"), 3311, "O: ... inside a struct, the outer reader's code");
+    assert_eq(both(&LawBox_from_json_str, &LawBox_from_json, &LawBox_to_json, "{\"l\":\"Nul\",\"ls\":[{\"Num\":-1.0}]}", "refused"),
+      1, "O: ... in a Vec, both decoders");
+    var d: SfP;
+    d.d = 9223372036854775808.0;
+    var s1 = Sd(9223372036854775808.0);
+    var s2 = Ss(f32_from(0.1));
+    var p1 = Pp(d);
+    var p2 = Pd(9223372036854775808.0);
+    assert_eq(same(text(&Sf_to_json, &s1), "{\"Sd\":9.223372036854776e+18}") & same(text(&Sf_to_json, &s2), "{\"Ss\":0.1}"), 1, "O: serde_floats on the enum");
+    assert_eq(same(text(&Sf_to_json, Sf_from_json_str("{\"Sv\":[1e20]}")), "{\"Sv\":[1e+20]}"), 1, "O: ... its Vec<f64>");
+    assert_eq(same(text(&Pf_to_json, &p1), "{\"Pp\":{\"d\":9.223372036854776e+18}}") & same(text(&Pf_to_json, &p2), "{\"Pd\":9223372036854776000.0}"),
+      1, "O: ... on a payload's struct, that struct alone");
+    var v: V3;
+    v.x = 1.0; v.y = 2.0; v.z = 3.0;
+    var w = WoV(v);
+    assert_eq(same(text(&Wo_to_json, &w), "{\"WoV\":[1.0,2.0,3.0]}"), 1, "O: the writer alone");
+    assert_eq(Wo_from_json_str(""), 77, "O: ... its reader is the file's own");
+    return 0;
+}
+
+# `d` All's, each in the Vm of the one around it: 2 * d levels, the innermost empty, or (`leaf` 1) holding a "Nil"
+fn nest(d, leaf): i64 {
+    var sb = str_builder_new();
+    for (var i = 0; i < d; i += 1) { str_builder_add_cstr(sb, "{\"Vm\":["); }
+    if (leaf == 1) { str_builder_add_cstr(sb, "\"Nil\""); }
+    for (var i = 0; i < d; i += 1) { str_builder_add_cstr(sb, "]}"); }
+    return str_cstr(str_builder_build(sb));
+}
+fn deep(): i64 {
+    test_group("D: depth");
+    assert_eq(all(nest(64, 0), nest(64, 0)) & all(nest(64, 1), nest(64, 1)), 1, "D: 128 levels, a variant without a payload in the last");
+    assert_eq(All_from_json_str(nest(65, 0)), 0, "D: 130");
+    assert_eq(All_from_json_str(cat3("{\"Vm\":[{\"Un\":[", nest(63, 0), "]}]}")), 0, "D: ... in a payload that is not read");
+    assert_eq(All_from_json_str(nest(30000, 0)), 0, "D: far past the cap");
+    assert_eq(All_from_json_str(nest(30000, 1)), 0, "D: ... with a leaf");
+
+    test_group("A: a refused allocation");
+    var doc = "{\"Deep\":[\"None_\",{\"Held\":{\"ms\":[\"Fluid\",{\"NeoHookean\":{}}]}},{\"Deep\":[\"None_\"]}]}";
+    var t = test_allocator();
+    alloc_push(t);
+    var p = Outer_from_json_str(doc);
+    alloc_pop();
+    assert_eq(p != 0, 1, "A: nothing refused");
+    var n = test_allocator_alloc_count(t);
+    assert(n >= 10, "A: each value and each vec");
+    var kept = 0;
+    for (var i = 1; i <= n; i += 1) {
+        alloc_push(once_allocator(i));
+        if (Outer_from_json_str(doc) != 0) { kept = kept + 1; }
+        alloc_pop();
+    }
+    assert_eq(kept, 0, "A: each refused alone answers 0");
+    var grows = 0;
+    kept = 0;
+    for (var i = 1; i <= 8; i += 1) {
+        var sb = str_builder_new();
+        var o = once_allocator(i);
+        var rc = Outer_to_json_a(o, p, sb);
+        if (load64(load64(o + 32)) < i) { if (rc != 0) { kept = kept + 100; } }
+        else { grows = grows + 1; if (rc != 0 - 1) { kept = kept + 1; } }
+    }
+    assert(grows > 0, "A: the text outgrows the builder");
+    assert_eq(kept, 0, "A: a refused append is -1, and no other is");
+    return 0;
+}
+# An allocator that refuses its k-th request only, as derive_writer_refused.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc_via(heap0, size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    memcpy(np, old, osz);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+var heap0 = 0;
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+
+fn loc(j): i64 { return same(text(&Loc_to_json, Loc_from_json_str(j)), j); }
+fn local_names(): i64 {
+    test_group("N: the codecs' own names");
+    assert_eq(loc("{\"ptr\":1}") & loc("{\"sb\":2}") & loc("\"a\"") & loc("{\"json\":[3]}") & loc("{\"_rc\":4}") & loc("{\"_dfb\":0.5}"), 1, "N: the parameters'");
+    assert_eq(loc("{\"_t\":5}") & loc("\"_e\"") & loc("{\"_kset\":6}") & loc("{\"_dd\":7}") & loc("{\"_vs\":[\"KB\"]}") & loc("{\"_p\":8}"), 1, "N: the variables'");
+    assert_eq(loc("{\"_vok\":\"s\"}") & loc("{\"_ck\":9}") & loc("{\"_vi\":10}") & loc("{\"_vh3\":[11]}") & loc("{\"_vi3\":[12,13]}"), 1, "N: ... and a Vec's");
+    var q = str_builder_new();
+    Loc_to_json_a(default_alloc(), Loc_from_json_str("{\"sb\":14}"), q);
+    Loc_to_json_a(default_alloc(), Loc_from_json_str("\"a\""), q);
+    assert_eq(same(str_cstr(str_builder_build(q)), "{\"sb\":14}\"a\""), 1, "N: the _a writer's");
+    return 0;
+}
+
+alloc_init();
+heap0 = default_alloc();
+shapes();
+refusals();
+kinds();
+held();
+options();
+deep();
+local_names();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

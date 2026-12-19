@@ -195,7 +195,15 @@ alike() {
 alike "I a derived accessor is inlined below a mod" '#derive(accessors)\nstruct Q { x: i64; y: i64; }\nvar q = Q { 3, 4 };\nfn g(p: *Q): i64 { Q_set_x(p, 5); return Q_x(p) + Q_y(p); }\nsyscall(60, g(&q));\n'
 alike "I a static array of a fn" 'var buf = 3;\nfn g(i): i64 { var buf: i64[20000]; buf[i] = 6; return buf[i]; }\nsyscall(60, g(2) + buf);\n'
 
-[ "$GATE_ROWS" -ge 68 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 68"
+# 6.7.23: the derives' shared helpers are written once, into the first deriving file: here one below a `mod`
+f dm.cyr 'mod dm;\n#derive(Serialize)\nstruct N { y: i8; }\n#derive(Serialize)\nstruct Q { x; n: N; }\nfn rd(): i64 { return load64(Q_from_json_str("{\\"x\\":4,\\"n\\":{\\"y\\":1}}")); }\n'
+LIBS='include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/vec.cyr"\ninclude "lib/result.cyr"\ninclude "lib/bayan.cyr"\n'
+runs "I a derive below a mod, then one in another file" 47 "${LIBS}"'include "dm.cyr"\n#derive(Serialize)\nstruct R { z; }\nsyscall(60, dm_rd() * 10 + load64(R_from_json_str("{\\"z\\":7}")));\n'
+f dd.cyr 'mod dd;\n#derive(Debug)\nstruct N { y: i8; }\n#derive(Debug)\nstruct Q { n: N; v: Vec<N>; }\nfn ln(): i64 { var q: Q; q.n.y = 1; q.v = 0; var sb = str_builder_new(); q.debug(sb, 0); return str_len(str_builder_build(sb)); }\n'
+# "Q { n: N { y: 1 }, v: [] }" is 26 bytes, "R { z: 7 }" 10
+runs "I ... the Debug derive's" 36 "${LIBS}"'include "dd.cyr"\n#derive(Debug)\nstruct R { z; }\nfn m(): i64 { var r: R; r.z = 7; var sb = str_builder_new(); r.debug(sb, 0); return dd_ln() + str_len(str_builder_build(sb)); }\nsyscall(60, m());\n'
+
+[ "$GATE_ROWS" -ge 70 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 70"
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mod_covers_its_names — $GATE_ROWS rows: a file reads its own fns, globals and constants short, every other file by the module's name"; exit 0; fi
 echo "FAIL: mod_covers_its_names — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

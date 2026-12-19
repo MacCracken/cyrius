@@ -238,8 +238,12 @@
 #   R60 (6.7.23) tests/tcyr/crossos/f64_fma.tcyr — a·b + c rounded once, by the integer path on cx: 116 on each leg.
 #   R61 (6.7.23) tests/tcyr/crossos/fmt_float_exact_digits.tcyr — fmt_float_buf prints the exact value's digits,
 #       half to even: 126 on each leg. Its mutants are tests/data/mutants/fmt_float.txt.
+#   R62 (6.7.23) tests/tcyr/crossos/derive_tagged_variants.tcyr — an inline enum's tagged JSON. Floors 93, 93.
+#   R63 (6.7.23) tests/tcyr/crossos/derive_debug.tcyr — #derive(Debug)'s text.
+#   R64 - R66 (6.7.23) unicode_decode_strict (37 each), unicode_lower_full (37), unicode_properties (29); R67
+#       regex_empty_iteration.tcyr (3,411 native, 2,084 cx).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
-#   everywhere is impossible), each .tcyr must match a count derived from its source (R55's, R60's and R61's are
+#   everywhere is impossible), each .tcyr must match a count derived from its source (R55's, R60's, R61's and R64's - R67's are
 #   written: their assertions come from a table), and each
 #   inline success needs a stdout marker printed only when every row in it is right.
 #
@@ -987,6 +991,16 @@ tgt_pair() {
     else bad "$1 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/tpce") $(grep -m1 '^  - ' "$T/tpce")"; fi
 }
 
+# wrote_pair ROW FILE NATIVE CX: the same for a file whose assertions come from a table: its counts as written here.
+wrote_pair() {
+    if "$CC" < "$2" > "$T/wpn" 2> "$T/wpne"; then
+        chmod +x "$T/wpn"; dirleg native "$T/wpn" "$T/wpno"; summary "$1 $2 native" "$T/wpno" "$RC" "$3"
+    else bad "$1 native: does not compile: $(grep -m1 '^error' "$T/wpne")"; fi
+    if "$CX" < "$2" > "$T/wp.cyx" 2> "$T/wpce"; then
+        dirleg cx "$T/wp.cyx" "$T/wpco"; summary "$1 $2 cxvm" "$T/wpco" "$RC" "$4"
+    else bad "$1 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/wpce")"; fi
+}
+
 # ── R32 / R33 — lib/args.cyr's cx arm (6.7.19's a8): a cx guest has no arguments ──
 echo "R32 — args_survive_alloc_reset.tcyr (a cx guest has no arguments: argc() 0, argv(n) 0; 6.7.19's a8):"
 tgt_pair R32 tests/tcyr/crossos/args_survive_alloc_reset.tcyr 8 8
@@ -1131,7 +1145,22 @@ if "$CX" < tests/tcyr/crossos/fmt_float_exact_digits.tcyr > "$T/ffd.cyx" 2> "$T/
     dirleg cx "$T/ffd.cyx" "$T/ffdo"; summary "R61 fmt_float_exact_digits cxvm" "$T/ffdo" "$RC" 126
 else bad "R61 fmt_float_exact_digits cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/ffde")"; fi
 
-WANT=145
+echo "R62 — derive_tagged_variants.tcyr (an \`enum E: union\`'s externally tagged JSON, \`#derive(Serialize)\`; 6.7.23):"
+tgt_pair R62 tests/tcyr/crossos/derive_tagged_variants.tcyr 93 93
+echo "R63 — derive_debug.tcyr (Rust's \`{:?}\` and \`{:#?}\`, \`#derive(Debug)\`; 6.7.23):"
+tgt_pair R63 tests/tcyr/crossos/derive_debug.tcyr 43 43
+
+# ── R64 - R67 — lib/unicode's decoder, case, properties, and lib/regex.cyr's empty iterations (6.7.23) ──
+echo "R64 — unicode_decode_strict.tcyr (the strict UTF-8 decoder; 6.7.23):"
+wrote_pair R64 tests/tcyr/crossos/unicode_decode_strict.tcyr 37 37
+echo "R65 — unicode_lower_full.tcyr (full lowercase, Final_Sigma; 6.7.23):"
+wrote_pair R65 tests/tcyr/crossos/unicode_lower_full.tcyr 37 37
+echo "R66 — unicode_properties.tcyr (Alphabetic, Cased, White_Space, N; 6.7.23):"
+wrote_pair R66 tests/tcyr/crossos/unicode_properties.tcyr 29 29
+echo "R67 — regex_empty_iteration.tcyr (a repeat over a body that can match empty, PCRE2's answers; 6.7.23):"
+wrote_pair R67 tests/tcyr/crossos/regex_empty_iteration.tcyr 3411 2084
+
+WANT=157
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
 echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51), and cxvm answers the CPU-time clocks with CPU time and refuses an id that names no clock, as natively (R52 / R53), and file_write_atomic keeps the old file when its flush fails and writes when it is refused, on cxvm as natively (R54), and a repeated group keeps its number and a named struct literal may leave out a field of no size on cxvm as natively (R55 / R56), and f64_fma's integer path gives glibc's bits on cxvm as natively (R57), and fmt_float_buf prints the exact value's digits on cxvm as natively (R58)"

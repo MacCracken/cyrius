@@ -5008,7 +5008,7 @@ tuple FIELD (`h.p == 5`). Compare elements, or copy the tuple into a tuple place
 | a tuple type in a generic fn, a tuple field in a generic struct | `a tuple type in a generic fn is refused …` / `a tuple field in a generic struct is refused …` |
 | `const C = (1, 2);`, a tuple in a `const fn` | `a tuple in a const context …` |
 | `*(i64, i64)`, `[(i64, i64)]`, `(i64, i64)[4]`, `sizeof((i64, i64))`, `Box<(i64, i64)>` | `a tuple type cannot be a pointer target` (… a slice / array element, a sizeof operand, a type argument) |
-| `#derive(..)` on a struct with a tuple field | `#derive reads named field types; 't' is a tuple …` |
+| `#derive(..)` on a struct with a tuple field, but `#derive(Debug)` alone | `#derive reads named field types; 't' is a tuple …` |
 
 ## Switch Case Blocks
 
@@ -5093,6 +5093,71 @@ comment in the body is fine. `#derive(Serialize)` writes a negative `i8` / `i16`
 field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in an `i8` wrote
 `255`).
 
+## Derive Debug (6.7.23)
+
+`#derive(Debug)` on a struct or an enum writes the text of Rust's derived `Debug`, `{:?}` and `{:#?}`, byte for byte. It
+generates one fn:
+
+```cyrius
+include "lib/float_text.cyr"    # a float's digits
+
+#derive(Debug, name = "DVec3")
+struct PvV3 { x: f64; y: f64; }
+
+#derive(Debug)
+enum Flow { FLOW_LAMINAR; FLOW_TURBULENT; }
+
+#derive(Debug)
+enum Shape: union { Nothing(); Moved(PvV3); }
+
+#derive(Debug)
+struct Particle { id: i32; pos: PvV3; flow: Flow; trail: Vec<PvV3>; tag: Str; }
+
+fn show(p: *Particle, sb): i64 {
+    Particle_debug(p, sb, 0);      # Particle { id: 7, pos: DVec3 { x: 1.0, y: -0.5 }, flow: FLOW_LAMINAR, trail: [], tag: "a\"b" }
+    return p.debug(sb, 1);         # the same over several lines, four spaces a level
+}
+```
+
+**`T_debug(p, sb, alternate)`** appends to a `str_builder`: `alternate` 0 is the form on one line, any other value the indented
+one. It returns 0, or -1 when the text cannot grow (the builder then holds an unfinished text: discard it). It never ends the
+process, and grows the builder through the builder's own Allocator. On a struct and an `enum E: union`, `p` is an address and
+`t.debug(sb, 1)` is the same call. On a plain enum it is `E_debug(v, sb, alternate)`, `v` the value, called by that name.
+
+| the type | `alternate` 0 | `alternate` 1 |
+|---|---|---|
+| a struct | `T { a: 1.0, b: 2 }` | `T {\n    a: 1.0,\n    b: 2,\n}` |
+| a struct with no fields | `T` | `T` |
+| a struct that also derives `Serialize, array` | `T(1.0, 2)` | `T(\n    1.0,\n    2,\n)` |
+| a tuple field | `(1, 2.0, true)` | one element a line |
+| a `Vec<T>`, a `T[N]` | `[1, 2]`, `[]` | one element a line, `[]` |
+| a plain enum | `FLOW_LAMINAR` | the same |
+| an `enum E: union` | `Moved(DVec3 { x: 1.0, y: -0.5 })`, `Nothing` | `Moved(\n    DVec3 {\n …` |
+
+- **The type's name** is the declared one, or the one given with `name = ".."`. The option is a struct's: an enum's text is its
+  variant's name alone, so the build stops there. A variant's name is the one declared; the `names` of a
+  `#derive(Serialize)` are the JSON's, as serde's rename leaves Rust's `Debug` alone.
+- **A field** is untyped, `i8`..`i64`, `u8`..`u64` (unsigned), `f64`, `f32`, `bool`, `Str`, `cstring`, a pointer (the number it holds), a
+  tuple, a `Vec` of any of these or of `Vec`s, a `T[N]`, or a struct or an enum with a `#derive(Debug)` of its own. A field
+  typed with a type that has none stops the build, which names the field and the type; so does a `dyn`. A tuple field is
+  Debug's alone: the JSON codecs and the accessors still refuse one, so a struct that holds one derives neither.
+- **A float** is written by `lib/float_text.cyr` (`fmt_float_debug`, `fmt_f32_debug`): the shortest digits that read back, `1.0`,
+  `1e16`, `9.999999999999999e-5`, `NaN`, `inf`, an `f32` with its own. A type that holds one needs that include, and the build
+  stops and says so without it. A type with no float needs no more than `lib/str.cyr`, and `lib/bayan.cyr` is never needed.
+- **A `Str` or a `cstring`** stands in quotes, with `\"` `\\` `\n` `\r` `\t` `\0` escaped and every other control character
+  (U+0001..U+001F, U+007F..U+009F) as `\u{1f}`. ⚠ Rust also escapes a character that does not print for another reason (an
+  unassigned or private one, a zero-width one, a space other than U+0020, a combining mark that opens the text); here it stands
+  as it is.
+- **What Rust has no value for:** a 0 `Str` or `cstring`, a 0 element of a `Vec<struct>` and `T_debug(0, ..)` are `null`, a 0 `Vec`
+  is `[]`, and a value no variant has is its number.
+- **Beside `#derive(Serialize, matrix = cov(rows, cols))`** the block is written as its rows, `cov: [[1.0, 0.0], [0.0, 1.0]]`, and the
+  two counts are left out, as in the JSON. The other options of `Serialize` change nothing here.
+- It stacks with the other derives in any order, and a `public` type's is public. A fn `T_debug` the program defines itself
+  meets the derive's: with three parameters the later of the two definitions wins (the duplicate-fn warning), so the program's
+  is the one called only when it stands below the type; with another number the build stops.
+- Beside `#derive(accessors)` no field may be called `debug`: its getter would be `T_debug` too. The build stops and names the
+  field. `to_json` and `to_json_a` beside a JSON derive, and a field `set_x` beside a field `x`, are refused the same way.
+
 ## Derive Serialize on a struct
 
 `#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions;
@@ -5147,9 +5212,9 @@ type no derive registers — an enum `#derive`d anywhere in the unit has its own
 written through that `<type>_to_json` in both writers, a negative answer from it counted as -1; it can
 still end the process itself. A program that already defines a fn named `T_to_json_a` for a derived
 struct `T` (or `E_to_json_a` for a derived enum `E`) now meets the derive's: one taking 3 parameters
-gets the duplicate-fn warning and replaces the derive's writer — the last definition wins, and a nested
-struct's `_to_json_a` then calls the user's fn — while one taking any other number of parameters stops
-the build (`duplicate fn 'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes
+gets the duplicate-fn warning, and the last definition wins: below the type the program's replaces the
+derive's writer, and a nested struct's `_to_json_a` then calls it; above the type the derive's replaces the
+program's. One taking any other number of parameters stops the build (`duplicate fn 'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes
 3`). Rename it.
 
 ```cyrius
@@ -5403,8 +5468,8 @@ The check runs once every field is read, wherever the type stands: a nested fiel
 refuses refuses the whole document, and the outer type's `try` reader answers the first refusal's code. A document refused
 for another reason (no object, a duplicate key, a truncated text) is `Err(-1)`, so a check that answers -1 cannot be told from
 one. A nested field the document lacks, or holds in another shape, is not decoded and so not checked: it is left 0 as
-without the option, and the outer struct's check sees it. The check may change the struct; the reader returns what it left. The
-option is refused on an enum, beside `writer`, and when given twice; only a checked type has the third reader.
+without the option, and the outer struct's check sees it. The check may change the struct; the reader returns what it left. An
+[inline enum](#derive-serialize-on-an-inline-enum-6723) takes the option too; it is refused on a plain enum, beside `writer`, and when given twice; only a checked type has the third reader.
 
 **serde_json's float text (6.7.23).** A derived writer prints an `f64` through `bayan_f64_to_json`, and an `f32` widened to an
 `f64`. `#derive(Serialize, serde_floats)` has the type write its floats byte for byte as serde_json does:
@@ -5417,7 +5482,8 @@ struct Sample { big: f64; tenth: f32; }
 ```
 
 It covers the type's own `f64` and `f32` fields, its `Vec<f64>` and its arrays of either; a nested type writes its floats as
-its own derive says. NaN and the infinities are `null` either way. The readers are the same. On an enum the build stops.
+its own derive says. NaN and the infinities are `null` either way. The readers are the same. An
+[inline enum](#derive-serialize-on-an-inline-enum-6723) takes it for its payloads; on a plain enum the build stops.
 
 **A matrix (6.7.23).** A struct that holds a matrix flat, as a pointer to its elements row by row and two counts, writes the
 document serde writes for a `Vec<Vec<f64>>` with `matrix = block(rows, cols)`:
@@ -5511,7 +5577,9 @@ no comma, backslash or control byte. The build stops at a wrong count (`2 names 
 an empty one, and `names` on a struct.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
-renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
+renumbering a variant cannot desynchronise the codec. Values need not be contiguous. A variant may have any name: through
+6.7.22 one called `v`, `sb`, `a` or `json`, as the codecs' own parameters are, was written and read as another. Only an enum
+that has such a name itself, with such a variant, is refused: rename one.
 
 ⚠ **Why a name and not a number.** `{"fmt":"RGBA8"}` is self-describing; `{"fmt":3}` is
 indistinguishable from any other integer field. A tagged object (`{"PixelFormat":"RGBA8"}`)
@@ -5521,6 +5589,46 @@ restates it. This matches serde's representation for unit-variant enums.
 ⚠ `Result` here differs from the **struct** deserializer, which returns a raw pointer. That is
 deliberate: an enum parse can genuinely fail on an unrecognised name, where a struct decode
 yields a zeroed struct.
+
+### Derive Serialize on an inline enum (6.7.23)
+
+`#derive(Serialize)` or `#derive(Deserialize)` on an [`enum E: union`](#the-inline-form--enum-name-union-6723) writes and reads
+serde's externally tagged form: a variant that carries a payload is an object of one key, `{"V":<payload>}`, and one that
+carries nothing is its name, `"W"`.
+
+```cyrius
+include "lib/bayan.cyr"
+
+#derive(Serialize)
+struct NeoHookean { youngs_modulus: f64; poisson_ratio: f64; }
+
+#derive(Serialize, names = "Fluid, NeoHookean")
+enum ConstitutiveModel: union { CmFluid(); CmNeoHookean(NeoHookean); }
+
+#derive(Serialize)
+struct Body { id; model: ConstitutiveModel; layers: Vec<ConstitutiveModel>; }
+# {"id":1,"model":{"NeoHookean":{"youngs_modulus":1000000.0,"poisson_ratio":0.3}},"layers":["Fluid"]}
+```
+
+- **The fns take and return a pointer, as a struct's do:** `E_to_json(p, sb)`, `E_to_json_a(a, p, sb)`, and
+  `E_from_json_str(text)`, a newly allocated E or 0. There is no `E_from_json(pairs)`, since `bayan_json_parse` has no pairs
+  for a string; a struct that holds an E has both of its decoders.
+- **A payload is what a struct's field of its type is** in JSON: an integer, `f64`, `f32`, `bool`, `Str`, `cstring`, a `Vec`, a
+  derived struct (in the array form too), a derived plain enum, another derived inline enum, a pointer (its number). One of
+  another shape reads as that field would: `{"NeoHookean":5}` is a NeoHookean of zeros. A payload type with no codec (a
+  struct or an enum no `#derive` above reads) stops the build.
+- **Every other document is refused**, 0: a name that is no variant's, two keys or none, `"V"` for a variant that carries a
+  payload, a value other than `null` for one that does not (`{"W":null}` is read as `"W"`), a comma with nothing to part, any
+  other JSON value. Held by a struct, a `Vec<E>` or an `E[N]`, such a value refuses the whole document: a tag of 0 would
+  read as the first variant. A key the document lacks leaves the field 0 whole, as any field's. A name is compared as
+  written, as a key is.
+- A decoded value is what the constructor builds: the payload's unused bytes are 0. A tag no variant has (`load64` of
+  memory nobody set) is written `null`, which no reader takes back.
+- **The options:** `names` gives the variants the names the document uses, `writer` leaves out the reader, `validate` runs a
+  check on the decoded E and adds `E_try_from_json_str`, and `serde_floats` covers the payloads that are an `f64`, an `f32` or a
+  `Vec<f64>`. `array` and `matrix` are a struct's, and `#derive(accessors)` too.
+
+A boxed or `: stack` enum with a payload has no codec: the build stops and names `enum E: union`.
 
 ### `#derive(...)` applies to a struct or an enum — nothing else
 
@@ -5533,12 +5641,12 @@ fn helper(): i64 { return 0; }
 ```
 
 **A `#derive(..)` line the compiler does not know stops the build and names the word (6.7.23).** The derives are
-`Serialize`, `Deserialize` and `accessors`, one to a line:
+`Serialize`, `Deserialize`, `accessors` and `Debug`, one to a line:
 
 ```
 #derive(Sreialize)
 struct P { x; }
-# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
+# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize, accessors and Debug
 ```
 
 `Serialize` takes six options: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
@@ -5546,7 +5654,8 @@ struct P { x; }
 ([an enum's names in the document](#derive-serialize-on-an-enum-v6531)), `validate = T_check`
 ([a check of your own](#derive-serialize-on-a-struct)), `serde_floats`
 ([serde_json's float text](#derive-serialize-on-a-struct)) and `matrix = block(rows, cols)`
-([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, and `accessors` takes none. Refused the same
+([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, `Debug` takes `name = ".."`
+([the type's name in its text](#derive-debug-6723)), and `accessors` takes none. Refused the same
 way: an option a derive does not have (`#derive(Serialize, arry)`) or one given twice (`matrix` alone may repeat, once a
 block), two derives in one line (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a
 `#derive(..)` line inside a declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
@@ -6421,7 +6530,7 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct, since 6.7.21 `T_to_json_a` and the scanner's body
   `_T_from_json_ks`, and since 6.7.23, with `validate`, `T_try_from_json_str`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
-  reader `_E_from_json_val` for an enum), exactly as its `#derive(accessors)` getters already did.
+  reader `_E_from_json_val` for an enum; for an inline enum, 6.7.23, the scanner's body instead), exactly as its `#derive(accessors)` getters already did.
   The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
   `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
   `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
@@ -6430,8 +6539,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
   `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
   `_cy_vecs_at` / `_ok`; since 6.7.22 the inline arrays' `_cy_arr_*`; since 6.7.23 `_cy_enc_u64` /
-  `_u64_a`, the arrays' `_cy_arr_eu64` / `_esflt` and their `_a` twins, the matrices' `_cy_mat_*`, and the array
-  form's `_cy_row_open` / `_at` / `_past`) are written ONCE per
+  `_u64_a`, the arrays' `_cy_arr_eu64` / `_esflt` and their `_a` twins, the matrices' `_cy_mat_*`, the array
+  form's `_cy_row_open` / `_at` / `_past`, and the inline enums' `_cy_tag_at` / `_ws`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
@@ -8902,7 +9011,8 @@ n = Silent();                        # the whole value again: tag 2, 24 bytes of
   `Str`, a `Vec` or a `*T` inside is a shared handle.
 - **One payload type per variant** (the user's decision D19, 2026-12-19): any type a union's field takes - an integer, `f64`,
   `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct or union declared above, a generic's instance, another
-  inline enum. A variant with several fields names a struct that holds them, and so does one that carries an array
+  inline enum. [`#derive(Serialize)`](#derive-serialize-on-an-inline-enum-6723) writes and reads it as JSON. A variant with
+  several fields names a struct that holds them, and so does one that carries an array
   (`struct Key { b: u8[16]; }`). A variant that carries nothing is written `W()`.
 - **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares, and
   wherever a value of E belongs it is refused, with the call to write - `var e: E = W;`, `g = W;`, `f(W)`, `return W;`,
