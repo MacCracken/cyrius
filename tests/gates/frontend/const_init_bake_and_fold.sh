@@ -220,7 +220,7 @@ same S6 8 'enum CfMax { CF_MAX = 0x7FFFFFFFFFFFFFFF; }\nvar Q = (0 - CF_MAX - 1)
 entry_code() {
   l=$(od -An -v -tx1 -j 181 -N 128 "$1" | tr -d ' \n')
   case $l in
-    488b0424*4883c41031c090) od -An -tx1 -j 176 -N 5 "$1" | tr -d ' \n'; od -An -tx1 -j 309 -N 5 "$1" | tr -d ' \n' ;;
+    488b0424*4883c4104831c0) od -An -tx1 -j 176 -N 5 "$1" | tr -d ' \n'; od -An -tx1 -j 309 -N 5 "$1" | tr -d ' \n' ;;
     *) echo "no-landing-check:$l" ;;
   esac
 }

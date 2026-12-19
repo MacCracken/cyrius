@@ -62,8 +62,7 @@
 #   74  83 FB 03              cmp  ebx, 3
 #   77  72 C3                 jb   fd
 #   79  48 83 C4 10           add  rsp, 16
-#   7D  31 C0           done: xor  eax, eax               ; the kernel's 0 (below)
-#   7F  90                    nop                         ; pads the 128
+#   7D  48 31 C0        done: xor  rax, rax               ; the kernel's 0 (below); 3 bytes fill the 128
 #
 # ⚠ rax LEAVES AS 0, as the kernel starts a process: a program that never sets an exit value exits with
 # what rax holds, so it exited 0, and would exit with an address of this walk.
@@ -104,5 +103,5 @@ fn x86_secure_start_word(w): i64 {
     if (w == 28) { return 0x01C38305; }
     if (w == 29) { return 0x7203FB83; }
     if (w == 30) { return 0xC48348C3; }
-    return 0x90C03110;
+    return 0xC0314810;
 }
