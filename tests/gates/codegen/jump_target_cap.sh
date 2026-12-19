@@ -94,6 +94,12 @@ geni 900 'if (k == @ + 9) { s = s + 1; } s = s + clamp(k + @, 2, 8);' "$CLAMP" >
 inl "900 branches of a fn's own among 900 #inline clamps" 151
 geni 5000 's = s + first(mk(k + @));' "$TEMPS" > "$T"
 inl "5,000 struct temps passed to an #inline fn" 86
+# A table switch is 5 targets, so the cap used to hold a fn to 204 of them, under the 256 the switch-table records have
+# room for. Inlined ones are not held by it: past 256 the compactor must leave the fn alone, and the values stay right.
+PICK='#inline
+fn pick(k) { switch (k) { case 0: return 3; case 1: return 5; case 2: return 7; case 3: return 11; case 4: return 13; case 5: return 17; default: return 1; } }'
+geni 300 's = s + pick((k + @) % 8);' "$PICK" > "$T"
+inl "300 #inline table switches in one fn" 167
 
 # 6.7.18 — H: cycc's OWN fns keep headroom under the three per-fn x86 tables: the jump targets (the cap above, a hard
 # error past it), the jump sources and the NOP runs (past either, the fn's NOP compaction is skipped — correct code,

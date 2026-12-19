@@ -3724,15 +3724,12 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                 # Dropping the pass is the ONLY safe response: compacting with an
                 # unrecorded table is the miscompile this stage exists to prevent.
                 #
-                # ⚠ IT IS UNREACHABLE TODAY — kept as a cap-coupling guard, not as a
-                # live limit, and it must not be quoted as one. A table switch costs 5
-                # jump targets, so the x86 LASE cap in backend/x86/jump.cyr bites first:
-                # measured on this build, 204 table switches in one fn compile and 205
-                # give `error: function exceeds 1023 jump targets`. 204 < 256, so `_swn`
-                # cannot reach 257. The test earns its place only because the two caps
-                # live in different modules — raise the LASE cap without resizing the
-                # 4096-byte sw_tbl region (main.cyr heap map) and this becomes the thing
-                # standing between that change and a silent miscompile.
+                # ⚠ A fn's OWN switches do not reach it: a table switch costs 5 jump targets, so the x86 LASE cap in
+                # backend/x86/jump.cyr bites first (204 in one fn compile, 205 give `error: function exceeds 1023
+                # jump targets`). Inlined ones do since 6.7.23, when a replay's targets stopped counting against that
+                # cap (`_jt_evict`): 300 `#inline` fns with one compile. In the shapes measured the NOP-run and
+                # jump-source tables are full by then and stop the pass as well, so this is the second guard; it is
+                # the only one that names the 4096-byte sw_tbl region (main.cyr heap map). CHANGELOG [6.7.23]
                 var _swn = L64(S + 0x1AC800);
                 if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
                     # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
