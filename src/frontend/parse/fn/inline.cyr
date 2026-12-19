@@ -150,7 +150,7 @@ fn _rp_jmp(S): i64 {
 #
 # A record is one open replay reading at least one argument in place (8 deep; `_ila_dep`). Its words: 0 the fn, 1 the
 # call's name, 2 the parameter count, 3 parameter 0's slot, 4 an argument left the panic latch, 5 the errors before,
-# 6..17 and 19..23 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 32: the argument's
+# 6..17 and 19..24 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 32: the argument's
 # first token (-1 = copied), the token after it, the reads the body holds, the reads done.
 var _ila_tab = 0;
 var _ila_dep = 0;
@@ -468,6 +468,7 @@ fn _ila_x(S, r): i64 {
     t = _impl_tnoff;        _impl_tnoff = load64(r + 168);       store64(r + 168, t);
     t = GMOD(S);        SMOD(S, load64(r + 176));            store64(r + 176, t);
     t = _cur_ii;        _cur_ii = load64(r + 184);           store64(r + 184, t);
+    t = _fn_local_addr; _fn_local_addr = load64(r + 192);    store64(r + 192, t);
     return 0;
 }
 # The parameters' names off (`on` 0) while an argument is parsed, where they would hide the caller's own, or back on.
@@ -559,6 +560,12 @@ fn _ila_close(S, r): i64 {
 # 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr) — nor its context
 # (`_inl_ctx`). `ilr` is the record of its arguments read in place, or 0; the result is 1 when its last statement
 # returned (`_rp_jmp`).
+# ⛔ 6.7.23 — AND ITS FRAME'S ADDRESSES ARE ITS OWN. `&r` of the body's local, `&x` of its parameter, or a struct temp it
+# passes on set `_fn_local_addr`, which says an address in THIS frame may have escaped: every later tail call of the
+# caller became an ordinary one, so `var y = pk(acc); return loop1(n - 1, y);` overflowed the stack a million levels deep
+# where `pk` (a small generic or a fn with a vector parameter, replayed unasked, or an `#inline` one) reads
+# `load64(&x)`. Such an address is dead at the body's `return`, as the call's is, so the caller keeps the flag it had;
+# what an ARGUMENT takes the address of is the caller's, wherever it is read (`_ila_x`). CHANGELOG [6.7.23]
 var _inl_rfi = 0 - 1;
 fn _inl_replay_body(S, fi, lo, ilr): i64 {
     var cx[40];
@@ -580,6 +587,9 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     var pn = _panic;
     var rfi = _inl_rfi;
     _inl_rfi = fi;
+    var fla = _fn_local_addr;
+    if (ilr != 0) { store64(ilr + 192, fla); }
+    _fn_local_addr = 0;
     _cur_fn_ret_sid = _inl_ret_sid(S, fi);
     _cur_fn_ret_pair = 0;
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
@@ -593,6 +603,8 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     _inl_lo = slo;
     _fs_unhide(S, fsh);
     _inl_rfi = rfi;
+    if (ilr != 0) { fla = load64(ilr + 192); }
+    _fn_local_addr = fla;
     _inl_ctx_end(S, &cx);
     _cur_fn_ret_sid = sid;
     _cur_fn_ret_pair = pair;
