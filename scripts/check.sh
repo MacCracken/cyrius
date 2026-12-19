@@ -1750,6 +1750,9 @@ _chk_gate "$ROOT/tests/gates/frontend/mod_scope_is_its_file.sh"
 # file's own first; other files write `us_NAME`. A short call was undefined or ran another file's plain fn, and two
 # libraries' `var cnt` were one variable. 66 rows, 27 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/mod_covers_its_names.sh"
+# 6.7.23 — a type parameter hides a struct, union or enum of its name in its whole declaration: every generic test
+# compiles to the same bytes below a `struct T` of the program's own. 4 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/type_param_hides_a_type.sh"
 
 # 6.7.23: a `: stack` pair forwarded through a generic (`return gen<Q>(q, d);`) or a receiver the token scan did not type (a
 # copied name, a generic struct's field, an operator's result) was no pair to a caller above it: its `?` dereferenced the

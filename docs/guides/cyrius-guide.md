@@ -9647,7 +9647,9 @@ fn run(): i64 {
 ```
 
 The type parameter `T` may appear in parameter types (`x: T`), the return type
-(`: T`), and inside the body (`var y: T`, `sizeof(T)`, `slice<T>`). At a call,
+(`: T`), and inside the body (`var y: T`, `sizeof(T)`, `slice<T>`). In the whole declaration it hides a
+struct, union or enum of its name, so a program's own `struct T` changes no library's `fn id<T>` (6.7.23;
+through 6.7.22 the signature read the struct, and a call crashed or was refused). At a call,
 the concrete type is **inferred** from the argument in the parameter `T` types —
 the first such parameter, wherever it sits (`fn g<T>(n, p: T)` infers `T` from
 `g(2, p)`'s `p`). A struct argument — a struct local or by-value struct

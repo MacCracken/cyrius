@@ -1,0 +1,64 @@
+# type_param_named_as_type.tcyr — CROSS-HOST, 6.7.23: a type parameter hides a struct, union or enum of its name in its
+# whole declaration (parse/types/type.cyr `_tpn_fold`), where its signature read the struct: `f(5)` below crashed.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+struct W { a: i64; b: i64; }
+union U { p: i64; q: i32; }
+enum E { EA = 1; EB = 2; }
+struct Q { a: i64; b: i64; c: i64; }
+
+fn seven<W>(x: W): i64 { return 7; }
+fn same<W>(x: W): W { var y: W = x; return y; }
+fn size<W>(x: W): i64 { return sizeof(W); }
+fn psize<W>(p: *W): i64 { return sizeof(W); }
+fn second<T, W>(x: T, y: W): W { return y; }
+fn usame<U>(x: U): U { return x; }
+fn esame<E>(x: E): E { return x; }
+# a field keeps its name: in a literal, and after a `.`
+struct F { W: i64; n: i64; }
+fn field<W>(x: W): i64 { var f = F { W: 40, n: 2 }; return f.W + f.n; }
+# a generic struct's own parameter, and its field of that name
+struct Bx<W> { v: W; W: i64; }
+impl W { fn plus<W>(self, x: W): i64 { return x + self.a; } }
+trait Tr { fn tw<W>(self, x: W): i64; }
+impl Tr for Q { fn tw<W>(self, x: W): i64 { return sizeof(W) + self.c; } }
+# declared above the type it names
+fn above<L>(x: L): L { var y: L = x; return y; }
+struct L { a: i64; b: i64; }
+
+fn rows(): i64 {
+    test_group("a type parameter named as a type is");
+    assert_eq(seven(5), 7, "a struct's name: the filed call");
+    assert_eq(same(5) + sizeof(W), 21, "... returned, and the struct beside it");
+    var q: Q;
+    q.a = 1; q.b = 2; q.c = 3;
+    assert_eq(size(q), 24, "... bound to another struct");
+    var w: W;
+    w.a = 30; w.b = 4;
+    var r: W = same(w);
+    assert_eq(r.a + r.b, 34, "... bound to the struct it is named as");
+    var n: i32 = 3;
+    assert_eq(psize<i32>(&n), 4, "... through a pointer");
+    assert_eq(second(q, 9), 9, "the second parameter");
+    assert_eq(usame(6), 6, "a union's name");
+    assert_eq(esame(8), 8, "an enum's name");
+    assert_eq(field(1), 42, "a field of that name, in a literal and read");
+    var b: Bx<i64>;
+    b.v = 4; b.W = 5;
+    assert_eq(b.v + b.W, 9, "a generic struct's parameter, and its field of that name");
+    assert_eq(sizeof(Bx<Q>), 32, "... sized by its argument");
+    assert_eq(w.plus(12), 42, "a generic method's");
+    assert_eq(q.tw(n), 11, "a trait member's (a scalar argument runs the i64 instance)");
+    var l: L;
+    l.a = 20; l.b = 1;
+    var m: L = above(l);
+    assert_eq(m.a + m.b + above(21), 42, "a type declared below the generic");
+    return 0;
+}
+alloc_init();
+rows();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

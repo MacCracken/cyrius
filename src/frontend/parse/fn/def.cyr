@@ -841,6 +841,7 @@ fn _tl_pass1(S, objok): i64 {
     _eb_begin();      # 6.7.17: the parse's diagnostics held until its end, then printed in source order (util.cyr)
     _dyn_fold(S);     # 6.7.8: `dyn X` -> one identifier token, BEFORE any prepass records an index
     _eu_fold(S);      # 6.7.23: an inline enum's constructors written after its `}`, likewise
+    _tpn_fold(S);     # 6.7.23: a type parameter named as a type is, given a name of its own
     _dl_inner_fill(S);   # 6.7.16: the names a declaration in a fn body or a block declares, before any use is read
     _tr_prepass(S);   # 6.7.0 (A1/A2): every trait and impl, before the first method is registered
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
