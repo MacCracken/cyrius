@@ -43,7 +43,7 @@
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,920 B, measured). Each mutation is
 # applied to the working tree, a compiler built from it with the good cycc, and
-# the gate run against that compiler (CYRIUS_CC); the tree is restored after:
+# the gate run against that compiler (CYCC); the tree is restored after:
 #   M1 PP_REF_PASS returned to the pre-6.6.6 order (`_rhandled = 1; ip = ip + 5;`
 #      on the predicate match) → 1 FAIL / 6 ok: axis 1, with the original
 #      diagnostic `<source>:2:10: expected '=', got identifier 'is'`
@@ -62,7 +62,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 

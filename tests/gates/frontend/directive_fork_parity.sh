@@ -58,6 +58,17 @@
 #   axis 2f  #naked stays INERT on cx in both positions (a bytecode VM has no return address to
 #            leave unframed; lib/fdlopen.cyr's cx arm is a framed `return 0`), and is ARMED on
 #            x86 (the same body is refused there, which proves the arm).
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]), one per axis: a fork with a branch of its own again, pass 1
+# stopping at a directive, #inline and #must_use consumed and not armed, a top-level #assert's operands left unread by
+# pass 1, a bare #deprecated let through, #naked armed on cx.
+# mutant: fork_dispatches src/main_aarch64.cyr - "_tl_pass2(S, 0);" => "if (PEEKT(S) == 163) { _inline_pending = 1; } _tl_pass2(S, 0);" -> "axis1: a directive is dispatched outside _tl_directive"
+# mutant: scan_stops src/frontend/parse/fn/def.cyr _tl_scan1 "if (_tl_directive(S, 0) == 1) { return 1; }" => "if (PEEKT(S) == 163) { return 0; } if (_tl_directive(S, 0) == 1) { return 1; }" -> "axis2a: src/main.cyr cannot compile #inline followed by #derive"
+# mutant: inline_unarmed src/frontend/parse/fn/def.cyr _tl_arm "if (t == 163) { _inline_pending = 1; }" => "" -> "axis2b: #inline is INERT in src/main.cyr"
+# mutant: must_use_unarmed src/frontend/parse/fn/def.cyr _tl_arm "if (t == 122) { _must_use_pending = 1; }" => "" -> "axis2c: src/main.cyr (pre first statement) does not print: #must_use result"
+# mutant: assert_unread src/frontend/parse/fn/def.cyr _tl_assert "STI(S, _ce_extent(S, GTI(S)));" => "" -> "axis2d: src/main.cyr cannot compile a WRAPPED top-level #assert"
+# mutant: bare_deprecated src/frontend/parse/fn/def.cyr _tl_deprecated "if (PEEKT(S) != 10) {\n" => "if (PEEKT(S) != 10) { return 0;\n" -> "axis2e: src/main.cyr: bare #deprecated (pre)"
+# mutant: cx_naked src/frontend/parse/fn/def.cyr _tl_arm "if (_TARGET_CX == 0) { _naked_pending = 1; }" => "_naked_pending = 1;" -> "axis2f: cx armed #naked (pre)"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: directive_fork_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
