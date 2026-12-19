@@ -22,16 +22,20 @@
 #
 # 6.7.22 - the x86 warning could lose the number, or never be called, and this gate was green: it counted
 # PRNUM(sc_num) over the whole file (other warnings print one) and never asked who calls the warning. Each
-# arm is read on its own now, comments off, and the x86 one is also COMPILED: a build warns on a number
-# nothing routes, by name, and on neither a routed one nor a Linux build. CHANGELOG [6.7.22]
+# arm is read on its own now, comments off, and both are COMPILED: a build for either target warns on a
+# number nothing routes, by name, and not on a routed one; a Linux build says nothing. CHANGELOG [6.7.22]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the x86 warning loses its number; the arm64 one does;
-# nothing calls the warning; the x86 arm answers for no target; a hand-kept number joins the x86 query.
+# nothing calls the warning; the x86 arm answers for no target; a hand-kept number joins the x86 query; one of
+# its two numbers commented out; the arm64 warning never reached, then asked for an answer no query gives.
 # mutant: x86_number_gone src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "PRNUM(sc_num);\n            _ew(\n              \" not routed by the Mach-O x86" => "_ew(\n              \" not routed by the Mach-O x86" -> "the x86 Mach-O warning does not print the syscall number"
 # mutant: arm_number_gone src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "PRNUM(sc_num);\n            _ew(\n              \" not routed by the Mach-O ARM" => "_ew(\n              \" not routed by the Mach-O ARM" -> "the arm64 Mach-O warning does not print the syscall number"
 # mutant: never_called src/frontend/parse/cov.cyr - "{ _macho_warn_unrouted(sc_num, argc); }" => "{ }" -> "nothing in the parser calls _macho_warn_unrouted"
 # mutant: x86_arm_gone src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "if (_TARGET_MACHO == 1) {\n        var sx_ok" => "if (_TARGET_MACHO == 3) {\n        var sx_ok" -> "_macho_warn_unrouted has no _TARGET_MACHO == 1 arm"
 # mutant: parallel_list src/backend/x86/emit.cyr _macho_x86_routes "if (n == 35) { return 1; }" => "if (n == 35) { return 1; } if (n == 999) { return 1; }" -> "unexpected literal route list"
+# mutant: literal_commented src/backend/x86/emit.cyr _macho_x86_routes "    if (n == 35) { return 1; }" => "    # if (n == 35) { return 1; }" -> "unexpected literal route list"
+# mutant: arm_never_raised src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "if (_TARGET_MACHO != 1) { if (_TARGET_MACHO != 2) { return 0; } }" => "if (_TARGET_MACHO != 1) { return 0; }" -> "an arm64 Mach-O build of syscall(999, 1) and syscall(39) warned"
+# mutant: arm_dead_test src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "if (sc_ok == 0) {" => "if (sc_ok == 2) {" -> "an arm64 Mach-O build of syscall(999, 1) and syscall(39) warned"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PE="$ROOT/src/frontend/parse/expr/callee.cyr"   # 6.7.18: parse/expr.cyr split by seam
@@ -63,10 +67,10 @@ sed -n '/^fn _macho_x86_routes/,/^}/p' "$XE" | sed 's/#.*//' | grep -c 'EMACHO_S
 
 # The only literals allowed in the query fn are the parse_expr reroutes (228/35), which have
 # no _msx row by design. Anything else means someone started a parallel list.
-LITS=$(sed -n '/fn _macho_x86_routes/,/^}/p' "$XE" | grep -oE 'n == [0-9]+' | grep -oE '[0-9]+' | sort -n -u | tr '\n' ' ')
+LITS=$(sed -n '/^fn _macho_x86_routes/,/^}/p' "$XE" | sed 's/#.*//' | grep -oE 'n == [0-9]+' | grep -oE '[0-9]+' | sort -n -u | tr '\n' ' ')
 [ "$LITS" = "35 228 " ] || fail "unexpected literal route list in _macho_x86_routes: '$LITS' (expected exactly the two parse_expr reroutes '35 228 ')"
 
-# 4. compiled: the x86 Mach-O build says it, about that number alone, and a Linux build does not.
+# 4. compiled: each Mach-O build says it, about that number alone, and a Linux build does not.
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || fail "no compiler at $CC"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: macho_diagnostic_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -78,5 +82,11 @@ CYRIUS_MACHO=0 "$CC" < "$T/p.cyr" > "$T/l" 2> "$T/l.err" || true
 SAID=$(grep -oE 'syscall [0-9]+ not routed by the Mach-O x86' "$T/m.err" | tr '\n' ';' || true)
 [ "$SAID" = "syscall 999 not routed by the Mach-O x86;" ] || fail "an x86 Mach-O build of syscall(999, 1) and syscall(39) warned '$SAID', not about 999 alone"
 if grep 'not routed' "$T/l.err" > /dev/null; then fail "a Linux build warns about a Mach-O route"; fi
+"$CC" < "$ROOT/src/main_aarch64.cyr" > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ] && chmod +x "$T/cc_a64" \
+    || fail "src/main_aarch64.cyr does not build"
+CYRIUS_MACHO_ARM=1 "$T/cc_a64" < "$T/p.cyr" > "$T/a" 2> "$T/a.err" || true
+[ -s "$T/a" ] || fail "the arm64 probe did not build: $(head -1 "$T/a.err")"
+SAID=$(grep -oE 'syscall [0-9]+ not routed by the Mach-O ARM' "$T/a.err" | tr '\n' ';' || true)
+[ "$SAID" = "syscall 999 not routed by the Mach-O ARM;" ] || fail "an arm64 Mach-O build of syscall(999, 1) and syscall(39) warned '$SAID', not about 999 alone"
 
 echo "PASS macho_diagnostic_parity: both Mach-O backends warn on unrouted syscalls, x86 answers from EMACHO_SYSXLAT's own rows, both name the number"
