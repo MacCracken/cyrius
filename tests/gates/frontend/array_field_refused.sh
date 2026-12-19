@@ -19,6 +19,7 @@
 #   S   `s.w[i].x`, `s.w[i][j]`; `a[i].x` on an array, a `*T` field and a call (one rule); a range `a[0]..n` still compiles
 #   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element; a whole
 #       array as one is its one error (L7-L9); short after the value a nested struct carries to element 0 (L10, L11)
+#       an array of zero-size elements is not walked N times (L13, L14: a 10 s limit, the builds took a minute)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
 #   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error; an
 #       array of structs under accessors, or of one no derive above wrote codecs for (D9-D11)
@@ -39,6 +40,8 @@
 # mutant: derive_oversize src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }" => "" -> "D6"
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"
+# mutant: zero_size_walked src/frontend/parse/decl/array_field.cyr _spi_arr_s "if (_spi_zskip(S, es) == 1) { return 0; }" => "" -> "L13"
+# mutant: zero_size_baked src/frontend/parse/decl/gvar_init.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
 # mutant: struct_elem_loads src/frontend/parse/decl/array_field.cyr _afd_word "if (ARR_SID(ft) > 0) { return _ps_word(8, 0); }" => "if (ARR_SID(ft) > 0) { return _ps_word(8, 8); }" -> "P1"
 # mutant: self_array src/frontend/parse/decl/array_field.cyr _sfa_sid "if (fsid == si + 1) {" => "if (0 == 1) {" -> "E2"
@@ -53,12 +56,13 @@ trap 'rm -rf "$T"' EXIT
 cd "$ROOT"
 . "$ROOT/tests/gates/gate.inc"
 LEG=x86_64
+BT=60   # the build's time limit, s
 build() {   # <name>
     rc=0
     case $LEG in
-        x86_64)  timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
-        pe)      CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
-        *)       timeout 60 "$T/cc_$LEG" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+        x86_64)  timeout $BT "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+        pe)      CYRIUS_TARGET_WIN=1 timeout $BT "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+        *)       timeout $BT "$T/cc_$LEG" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
     esac
 }
 # refused <row> <line:col> <message> <what> <source>: that one error line, at that place, and no warning or binary.
@@ -169,6 +173,11 @@ NS='struct In { w: i64[2]; }\nstruct O { i: In; }\n'
 refused L10 3:32 "missing struct field in initializer" "one value for a nested struct's i64[2]" "${NS}fn main(): i64 { var o = O { 5 }; return o.i.w[1]; }\n"
 refused L11 3:15 "missing struct field in initializer" "... a global's" "${NS}var g = O { 5 };\n$M"
 runs L12 12 "both values" "${NS}var g = O { 5, 1 };\nfn main(): i64 { var o = O { 5, 1 }; return o.i.w[0] + o.i.w[1] + g.i.w[0] + g.i.w[1]; }\n"
+ZH='struct S { es: E[2000000000]; k; }\nstruct O { s: S; }\n'
+BT=10
+runs L13 5 "a value carried past 2e9 elements of no size builds at once" "struct E { }\n${ZH}fn main(): i64 { var o = O { 5 }; return o.s.k; }\n"
+runs L14 5 "... a global's literal" "struct E { z: i64[0]; }\n${ZH}var g = S { 5 };\nfn main(): i64 { return g.k; }\n"
+BT=60
 echo "T. an element of a temporary"
 MK="${R}fn mk(): R { var r: R; return r; }\n"
 refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
@@ -228,5 +237,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 104 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 104)"; exit 1; }
+[ "$GATE_ROWS" -ge 106 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 106)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

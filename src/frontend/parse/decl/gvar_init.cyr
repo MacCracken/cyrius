@@ -559,6 +559,7 @@ fn _spc_arr_s(S, ft, off, d): i64 {
     var n = ARR_N(ft);
     var i = 0;
     if (GETFCOUNT(S, es - 1) == 0) { _spc_ok = 0; return 0; }
+    if (w == 0) { return 0; }   # no bytes and no element, whatever N is
     while (i < n) {
         _spc_fields(S, es - 1, off + i * w, d);
         if (_spc_ok == 0) { return 0; }
