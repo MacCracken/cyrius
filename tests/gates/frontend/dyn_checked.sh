@@ -136,7 +136,7 @@
 #   M-T5  the prev-`<` arm gone                                     -> T4a, T4b, T4c, T4e (T4d is the `,` arm)
 #   M-T6  `_dyn_rchk` gone from `_tup_rchk`                          -> V1a-l, V2a-b, V4a-g (BUILT)
 #   M-T7  `PP_DDYN` gone                                            -> S5 (BUILT, every field after `o` lost)
-#   M-T8  `_embed_reserved_list` without ` dyn` (cbt/manifest.cyr)   -> toolchain/embed_manifest_refusals.sh
+#   M-T8  `_src_reserved_list` without ` dyn` (cbt/srcscan.cyr)      -> toolchain/embed_manifest_refusals.sh
 #         axis 5 ("reserved names cbt accepts: dyn") and TT1
 #   M-T9  `_tup_var` without `_dyn_var` (U1 / U2)                   -> U1, U2a, U2b, U2d (BUILT)
 #   M-T10 V4's destination exemption gone (every dyn result refused) -> TY6, P1-P21, A x86 IR3 / DCE / aarch64 /
@@ -1045,8 +1045,8 @@ if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/x03.err"; then ok "X3: --syntax-onl
 else bad "X3: --syntax-only rc $rc: $(grep '^error' "$T/x03.err" | head -1)"; fi
 
 # ── TT: the tools ──────────────────────────────────────────────────────────────────────────────────
-if awk '/^fn _embed_reserved_list\(/,/^}/' cbt/manifest.cyr | grep -q ' dyn '; then ok "TT1: \`[embed]\`'s reserved list holds \`dyn\` (embed_manifest_refusals.sh axis 5 checks it against the compiler)"
-else bad "TT1: cbt/manifest.cyr _embed_reserved_list lacks dyn"; fi
+if awk '/^fn _src_reserved_list\(/,/^}/' cbt/srcscan.cyr | grep -q ' dyn '; then ok "TT1: \`[embed]\`'s reserved list holds \`dyn\` (embed_manifest_refusals.sh axis 5 checks it against the compiler)"
+else bad "TT1: cbt/srcscan.cyr _src_reserved_list lacks dyn"; fi
 if grep -q '|trait|const|dyn)' editors/vscode/syntaxes/cyrius.tmLanguage.json; then ok "TT2: the VS Code grammar lists \`dyn\` as a keyword"
 else bad "TT2: editors/vscode/syntaxes/cyrius.tmLanguage.json lacks dyn"; fi
 mkdir -p "$T/tl" "$T/tl/home"

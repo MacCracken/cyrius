@@ -66,7 +66,9 @@
 # mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5:"
 # mutant: dotted_name_ends src/frontend/parse/fn/def.cyr _mod_step "if (TOKTYP(S, k) == 41) {" => "if (0 == 1) {" -> "M12 "
 # mutant: second_semicolon_ends src/frontend/parse/fn/def.cyr _mod_step "    STI(S, k);\n    if (TOKTYP(S, k) == 5) {" => "    STI(S, k);\n    if (0 == 1) {" -> "M14 "
-# mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }" => "" -> "MH "
+# mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (_src_reserved(b + at, ne - at) == 1) {" => "if (0 == 1) {" -> "MH "
+# mutant: tool_keyword_is_a_statement cbt/srcscan.cyr _src_mod_item "{ _src_go(w, q + 1); }" => "{ }" -> "MH "
+# mutant: tool_dotted_name_ends cbt/srcscan.cyr _src_mod_item "while (q < w.len && load8(b + q) == 46) {" => "while (0 == 1) {" -> "MH "
 # mutant: zero_size_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "" -> "ZT "
 # mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
 # mutant: empty_field_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_fields "if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }" => "if (_fld_zsz(S, ft) == 1) { _spc_ok = 0; return 0; }" -> "ZK2"
@@ -275,12 +277,12 @@ linted LM1 3:1 "$MN" "after a mod with a name" "${US}mod;\nfn b(): i64 { return 
 runs MV1 21 "mod kernel;, a name on the next line, one with no ;" 'mod kernel;\nfn b(): i64 { return 20; }\nmod\nus;\nfn b(): i64 { return 2; }\nmod them\nfn b(): i64 { return 1; }\nsyscall(60, kernel_b() + us_b() - them_b());\n'
 # The reference tools' one reader of `mod` (cbt/srcscan.cyr) through `cyrius header`.
 mkdir -p "$T/h"
-printf 'mod us;\nfn a(): i64 { return 1; }\nmod\nfn b(): i64 { return 2; }\nmod;\nfn c(): i64 { return 3; }\nmod 5;\nfn d(): i64 { return 4; }\nmod kernel;\nfn e(): i64 { return 5; }\nmod\nvar g = 1;\nfn f(): i64 { return 5; }\nmod' > "$T/h/m.cyr"
+printf 'mod us;\nfn a(): i64 { return 1; }\nmod\nfn b(): i64 { return 2; }\nmod;\nfn c(): i64 { return 3; }\nmod 5;\nfn d(): i64 { return 4; }\nmod if;\nfn p(): i64 { return 4; }\nmod syscall ;\nfn q(): i64 { return 4; }\nmod us.x;\nfn r(): i64 { return 4; }\nmod us . x.y\nfn s(): i64 { return 4; }\nmod sizeof;\nfn t(): i64 { return 4; }\nmod kernel;\nfn e(): i64 { return 5; }\nmod\nvar g = 1;\nfn f(): i64 { return 5; }\nmod' > "$T/h/m.cyr"
 if timeout 120 "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> /dev/null && [ -s "$T/cyrius" ]; then
     chmod +x "$T/cyrius"
     x=0; got=$(cd "$T/h" && HOME="$T/h" CYRIUS_HOME="$T/h" timeout 30 "$T/cyrius" header m.cyr 2> /dev/null) || x=$?
     got=$(echo "$got" | sed -n 's/^cyr_val \([a-z_]*\)(void);$/\1/p' | tr '\n' ' ')
-    if [ "$x" -eq 0 ] && [ "$got" = "us_a us_b us_c us_d kernel_e kernel_f " ]; then ok "MH (cyrius header): a bare mod changes no name below it"
+    if [ "$x" -eq 0 ] && [ "$got" = "us_a us_b us_c us_d us_p us_q us_r us_s sizeof_t kernel_e kernel_f " ]; then ok "MH (cyrius header): a bare mod changes no name below it"
     else bad "MH (cyrius header): a bare mod changes no name below it: rc $x: $got"; fi
 else bad "MH (cyrius header): cbt/cyrius.cyr did not build"; fi
 
