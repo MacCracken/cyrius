@@ -8811,6 +8811,10 @@ match s {
 }
 ```
 
+An arm counts for the variant it names, written `B`, `(B)` or `E.B` (6.7.23; through 6.7.22 only a bare `B` did, so a match
+written with `E.B` arms was never checked, and one that mixed the two was reported incomplete with every variant there). An
+expression that begins with a variant (`B + 1 =>`) and a local variable that hides one name none.
+
 Duplicate arms (v5.8.25):
 
 ```

@@ -250,6 +250,21 @@ fn _mva_vi(S): i64 {
     if (GVENUMID(S, vi) <= 0) { return 0 - 1; }
     return vi;
 }
+# The constant of the variant the arm at the cursor names, for the coverage and duplicate checks, else -1.
+# ⛔ 6.7.23 — AN ARM IS COUNTED BY WHAT IT NAMES, however it is written. The check looked the arm's FIRST token up as a
+# variant: `(B) =>` and `E.B =>` named none, so a match beside one was "covers 2 of 3 variants" with every variant there,
+# one written `E.A`, `E.B` alone was never checked, and a second `E.A =>` was no duplicate; while `A + 1 =>` counted as A,
+# and an arm naming a local that hides the variant as the variant. CHANGELOG [6.7.23]
+fn _mva_arm(S): i64 {
+    if (_mva_shape(S) == 0) { return 0 - 1; }
+    if (_mva_o == 0) { if (_mva_q == _mva_v) {
+            var noff = TOKVAL(S, _mva_v);
+            if (_lc_find(S, noff) >= 0) { return 0 - 1; }
+            if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0 - 1; } }
+            if (_hl_capn(S, noff) == 1) { return 0 - 1; }
+        } }
+    return _mva_vi(S);
+}
 # 1 = the arm at the cursor calls a variant and is refused: the cursor on its `=>`, `_mva_o` / `_mva_c` left for
 # `_mva_bind`; else 0, nothing moved.
 fn _mva_refused(S): i64 {
@@ -635,42 +650,31 @@ fn PARSE_MATCH(S): i64 {
                 var _ep = EJMP0(S);
                 if (_eg == 0) { store64(&ends + ec * 8, _ep); ec = ec + 1; }
             } else {
-                # v5.8.22 bite #2 — pre-PCMPE peek: if the arm pattern's
-                # first token is a variant-of-enum ident, record its
-                # parent eid. Bare variants (`Ok`) and payload-bearing
-                # variants (`Ok(v)`) both have the variant name as the
-                # first ident. Non-variant arms (literals, regular
-                # const vars, complex exprs) skip the bookkeeping.
-                if (PEEKT(S) == 2) {
-                    var arm_noff = PEEKV(S);
-                    var arm_vi = FINDVAR(S, arm_noff);
-                    if (arm_vi >= 0) {
-                        var arm_eid = GVENUMID(S, arm_vi);
-                        if (arm_eid > 0) {
-                            # v5.8.25 — dedup: scan seen_vcnt for arm_vi.
-                            # If found, emit duplicate-arm warning + skip
-                            # coverage bump (accurate non-exhaustive math).
-                            # If new, record + bump as before.
-                            var dupe = 0;
-                            var di = 0;
-                            while (di < seen_count) {
-                                if (load64(&seen_vcnt + di * 8) == arm_vi) { dupe = 1; }
-                                di = di + 1;
-                            }
-                            if (dupe == 1) {
-                                _match_dup_warn(S, arm_noff);
-                            } else {
-                                if (seen_count < 256) {
-                                    store64(&seen_vcnt + seen_count * 8, arm_vi);
-                                    seen_count = seen_count + 1;
-                                }
-                                if (match_eid == 0) { match_eid = arm_eid; }
-                                if (arm_eid == match_eid) {
-                                    match_covered = match_covered + 1;
-                                } else {
-                                    match_mixed = 1;
-                                }
-                            }
+                # v5.8.22 bite #2 — the variant the arm names, before its value is parsed (`_mva_arm`): its
+                # parent enum's id. Any other arm (a literal, a variable, an expression) skips the bookkeeping.
+                var arm_vi = _mva_arm(S);
+                if (arm_vi >= 0) {
+                    var arm_eid = GVENUMID(S, arm_vi);
+                    # v5.8.25 — dedup: scan seen_vcnt for arm_vi. If found, warn and skip the coverage bump
+                    # (accurate non-exhaustive math).
+                    var dupe = 0;
+                    var di = 0;
+                    while (di < seen_count) {
+                        if (load64(&seen_vcnt + di * 8) == arm_vi) { dupe = 1; }
+                        di = di + 1;
+                    }
+                    if (dupe == 1) {
+                        _match_dup_warn(S, TOKVAL(S, _mva_v));
+                    } else {
+                        if (seen_count < 256) {
+                            store64(&seen_vcnt + seen_count * 8, arm_vi);
+                            seen_count = seen_count + 1;
+                        }
+                        if (match_eid == 0) { match_eid = arm_eid; }
+                        if (arm_eid == match_eid) {
+                            match_covered = match_covered + 1;
+                        } else {
+                            match_mixed = 1;
                         }
                     }
                 }

@@ -13,6 +13,11 @@
 #       member's name, a method's, one on a variable that shares an enum's name; a constructor inside a larger arm value;
 #       the arms to write
 #
+#   C   an arm is counted by what it names, however it is written: every variant there, in parentheses (C1), through its
+#       enum (C2), both (C3), is no "non-exhaustive match"; one missing is (C5, C6), a second arm for one is a duplicate
+#       (C7, C8), two enums are mixed (C9); an expression that opens with a variant (C4, C10) and a local that hides one
+#       (C11) name none
+#
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
 # mutant: arm_called src/frontend/parse/switch.cyr _mva_refused "if (_mva_shape(S) == 0) {" => "if (0 == 0) {" -> "A1 "
@@ -27,6 +32,9 @@
 # mutant: own_fn_refused src/frontend/parse/switch.cyr _mva_refused "if ((GFLG(S, fi) & 4194304) == 0) { vi = 0 - 1; }" => "" -> "K5 "
 # mutant: variable_taken_for_enum src/frontend/parse/switch.cyr _mva_vi "if (FINDLOCAL(S, en) >= 0) { return 0 - 1; }" => "" -> "K7 "
 # mutant: larger_value_refused src/frontend/parse/switch.cyr _mva_shape "if (TOKTYP(S, i) != 4) { return 0; }" => "" -> "K8 "
+# mutant: first_token_counted src/frontend/parse/switch.cyr _mva_arm "if (_mva_shape(S) == 0) { return 0 - 1; }" => "if (_mva_shape(S) == 0) { if (TOKTYP(S, GTI(S)) != 2) { return 0 - 1; } _mva_v = _mva_q; }" -> "C4 "
+# mutant: hiding_local_counted src/frontend/parse/switch.cyr _mva_arm "if (FINDLOCAL(S, noff) >= 0) { return 0 - 1; }" => "" -> "C11 "
+# mutant: enum_path_uncounted src/frontend/parse/switch.cyr _mva_vi "return _enum_variant_in(S, en, vn);" => "return 0 - 1;" -> "C3 "
 set -u
 G=variant_call_arm_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -136,7 +144,41 @@ runs K8 "a constructor in a larger value" "${B}${M}load64(Circ(4)) => { return 9
 runs K9 "the arms to write, over a box" "${B}${M}Rect => { return 1; }\nCirc => { return 6 + load64(b + 8); }\nNil => { return 2; }\nBig => { return 3; } } return 0; }\n"
 runs K10 "... and over a pair" "${O}${N}Pt => { return v + 2; } } return 0; }\n"
 
+echo "C. the variants an arm covers"
+# warns <row> <what> <the warning line; none: ''> <source>: builds with that warning alone, from each compiler, and exits 9.
+warns() {
+    printf '%b' "$4" > "$T/$1.cyr"
+    for leg in $LEGS; do
+        build "$leg" "$T/$1"
+        if [ "$rc" -ne 0 ] || [ ! -s "$T/$1.$leg" ] || [ "$got" != "$3" ]; then bad "$1 ($leg): $2: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; continue; fi
+        chmod +x "$T/$1.$leg"
+        x=0
+        case $leg in
+            x86_64)  timeout 20 "$T/$1.$leg" > /dev/null 2>&1 < /dev/null || x=$? ;;
+            aarch64) if [ "$QEMU" -eq 0 ]; then SKIPS=$((SKIPS + 1)); continue; fi
+                     timeout 60 qemu-aarch64 "$T/$1.$leg" > /dev/null 2>&1 < /dev/null || x=$? ;;
+            cx)      timeout 60 "$T/cxvm" < "$T/$1.$leg" > /dev/null 2>&1 || x=$? ;;
+            pe)      x=9 ;;
+        esac
+        if [ "$x" -eq 9 ]; then ok "$1 ($leg): $2"; else bad "$1 ($leg): $2: exit $x, want 9"; fi
+    done
+}
+miss() { printf '%s' "warning:<source>:3: non-exhaustive match over enum 'E' — covers $1 of 3 variants; add \`_ =>\` to opt out"; }
+E='enum E { A; B; C; }\nenum F { X; Y; }\nfn f(t): i64 { match t {\n'
+Z='} return 0; }\nfn main(): i64 { return f(1); }\n'
+warns C1 "every variant, two in parentheses" "" "${E}(A) => { return 1; } ((B)) => { return 9; } C => { return 3; } ${Z}"
+warns C2 "every variant through the enum" "" "${E}E.A => { return 1; } E.B => { return 9; } E.C => { return 3; } ${Z}"
+warns C3 "one through it, two bare" "" "${E}E.A => { return 1; } B => { return 9; } C => { return 3; } ${Z}"
+warns C4 "expressions name no variant" "" "${E}A + 0 => { return 1; } 1 => { return 9; } ${Z}"
+warns C5 "one missing, through the enum" "$(miss 2)" "${E}E.A => { return 1; } E.B => { return 9; } ${Z}"
+warns C6 "one missing, in parentheses" "$(miss 2)" "${E}(A) => { return 1; } (B) => { return 9; } ${Z}"
+warns C7 "a second arm through the enum" "warning:<source>:4:39: duplicate match arm 'A'" "${E}A => { return 1; } B => { return 9; } E.A => { return 3; } C => { return 4; } ${Z}"
+warns C8 "... in parentheses" "warning:<source>:4:39: duplicate match arm 'A'" "${E}A => { return 1; } B => { return 9; } (A) => { return 3; } C => { return 4; } ${Z}"
+warns C9 "two enums, through each" "warning:<source>:3: match arms span multiple enums (exhaustive-coverage check skipped)" "${E}E.A => { return 8; } F.Y => { return 9; } ${Z}"
+warns C10 "an expression is no cover for the variant it opens with" "$(miss 2)" "${E}A + 5 => { return 8; } B => { return 9; } C => { return 3; } ${Z}"
+warns C11 "a local that hides a variant" "" "enum E { A; B; C; }\nfn f(t): i64 { var A = 1; match t { A => { return 9; } } return 0; }\nfn main(): i64 { return f(1); }\n"
+
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((120 - SKIPS))
+FLOOR=$((164 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
-echo "PASS: $G — $GATE_ROWS rows: an arm that calls its variant is one error with the arm to write, and what stays an arm matches"
+echo "PASS: $G — $GATE_ROWS rows: an arm that calls its variant is one error with the arm to write, what stays an arm matches, and each is counted by what it names"
