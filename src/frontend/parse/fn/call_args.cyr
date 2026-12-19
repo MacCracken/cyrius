@@ -1300,14 +1300,14 @@ fn _tal_end(ints, bools, opnd): i64 {
     return 0;
 }
 # ⛔ 6.7.23 (a17, an agent default) — A FLOAT OR A CONSTANT IS NO STRUCT (issues/2026-12-19-struct-operators-star-and-
-# slash-group-to-the-right.md, repro 2). A by-value struct parameter over 8 B takes an address, and a value no struct arm
-# took was pushed as one: `q * 2.0`, `q * 5`, `q.mul(d)`, `take(2.0)`, `take(K)`, an inline enum's alike compiled, and
-# the callee copied from the number (139 / 139 / a guest fault / 5 on x86_64 / aarch64 / cx / PE). Refused by name at
-# the argument, as a literal into a tuple is (6.7.14's D44): an f64 or f32 value, and an integer or bool constant
-# (`_sfs_const`). An address stays one: `&q`, a handle, a `*T`, an untyped word, a string. A TUPLE parameter keeps its own
-# rule, `_tup_arg_lit`'s: a name there, a const's too, is an address (6.7.15's D36, the user's). Below, argument `ord`
-# of `fi`, the tokens [b, cursor) just parsed; `en` the errors before it, so its own is the only one. 1 = refused (pushed
-# all the same, the parse in step; no binary is written). CHANGELOG [6.7.23]
+# slash-group-to-the-right.md, repro 2). A by-value struct parameter over 8 B takes an address, and a value no struct
+# arm took was pushed as one: `q * 2.0`, `q * 5`, `q.mul(d)`, `take(2.0)`, `take(K)`, an inline enum's alike compiled,
+# and the callee copied from the number (139 / 139 / a guest fault / 5 on x86_64 / aarch64 / cx / PE). Refused by name
+# at the argument, as a literal into a tuple is (6.7.14's D44): an f64 or f32 value, and an integer or bool constant
+# (`_sfs_const`). An address stays one: `&q`, a handle, a `*T`, an untyped word, a string. A TUPLE parameter keeps its
+# own rule, `_tup_arg_lit`'s: a name there, a const's too, is an address (6.7.15's D36, the user's). Below, argument
+# `ord` of `fi`, the tokens [b, cursor) just parsed; `en` the errors before it, so its own is the only one. 1 = refused
+# (pushed all the same, the parse in step; no binary is written). CHANGELOG [6.7.23]
 fn _sfs_arg(S, fi, ord, b, en): i64 {
     if (_pm_struct(fi, ord) == 0) { return 0; }
     if (_err_n + _tsc_n != en) { return 0; }
@@ -1356,9 +1356,9 @@ fn _sfs_tail(S, fi, ord, ps): i64 {
     PRSTR("'");
     return 0;
 }
-# 1 = the value [b, e) is a constant: integer literals, `true` / `false`, integer const and enum constant names (no local
-# in the way: `_cf_fac_at`) and `sizeof` / `offsetof`, joined by operators and parentheses; or an if-expression whose
-# every branch is one. `*` and `&` only between two operands, as `_tal_scan` has them.
+# 1 = the value [b, e) is a constant: integer literals, `true` / `false`, integer const and enum constant names (no
+# local in the way: `_cf_fac_at`) and `sizeof` / `offsetof`, joined by operators and parentheses; or an if-expression
+# whose every branch is one. `*` and `&` only between two operands, as `_tal_scan` has them.
 fn _sfs_const(S, b, e): i64 {
     var k = _op_in(S, b, e);
     b = b + k;

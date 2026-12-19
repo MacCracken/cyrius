@@ -7367,8 +7367,8 @@ fn _op_gen_pick(S, fi, c0, c1): i64 {
 }
 # The token after the right operand `_op_rhs` reads from token i: after `+` / `-` factors joined by `* / % << >> >>> *%
 # *| *?`, after `*` / `/` one factor (`_op_opd_cont`, 6.7.23), each after its prefixes (`- * & ~ !`) with its `.name`,
-# call, subscript and `?` steps. Each shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain, a
-# float literal) ends where the parse ends it; any other operand binds nothing wherever its end is read.
+# call, subscript and `?` steps. Each shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain,
+# a float literal) ends where the parse ends it; any other operand binds nothing wherever its end is read.
 fn _opr_end(S, i): i64 {
     var n = GTCNT(S);
     var rb = i;
