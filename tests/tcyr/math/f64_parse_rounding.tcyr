@@ -207,7 +207,8 @@ assert_eq(f64_parse("1e100000000"), 0x7FF0000000000000, "1e100000000 -> +Inf (sa
 assert_eq(f64_parse("-1e100000000"), 0xFFF0000000000000, "-1e100000000 -> -Inf");
 assert_eq(f64_parse("1e-100000000"), 0, "1e-100000000 -> 0");
 
-test_group("f64_parse_ok gate is unchanged");
+# The words and the bare point that start no number: tests/tcyr/crossos/float_parse_ok_gate.tcyr.
+test_group("f64_parse_ok: refused starts and accepted ones");
 var _fpr_o = 7;
 assert_eq(f64_parse_ok("", &_fpr_o), 0, "ok: empty");
 assert_eq(f64_parse_ok("  \t", &_fpr_o), 0, "ok: whitespace only");
