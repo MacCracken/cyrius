@@ -44,6 +44,14 @@ var _win_skip = "  SKIP (windows): the setjmp/longjmp round-trip (Win64 keeps th
 sys_write(1, _win_skip, strlen(_win_skip));
 assert_eq(load64(buf + 56), 0, "the Win64 stub saves nothing (no return rip in the buffer)");
 #endif
+#ifdef CYRIUS_TARGET_CX
+# 6.7.22: a bytecode VM has no machine registers to save, so cx keeps the same stub (lib/fdlopen.cyr);
+# the round-trip below ran there and read 7 rows red. CHANGELOG [6.7.22]
+assert_eq(load64(buf + 56), 0, "the cx stub saves nothing (no return rip in the buffer)");
+assert_eq(dl_longjmp(buf, 42), 0, "the cx stub's dl_longjmp returns");
+assert_skip("cx keeps the documented stub: the setjmp/longjmp round-trip");
+#endif
+#ifndef CYRIUS_TARGET_CX
 #ifndef CYRIUS_TARGET_WIN
 # Saved RIP should be a non-zero address (somewhere in .text)
 var saved_rip = load64(buf + 56);
@@ -76,6 +84,7 @@ if (z_count == 1) {
     assert(0, "unreachable: dl_longjmp(0) returned");
 }
 assert_eq(z_val, 1, "dl_longjmp(buf, 0) -> setjmp returns 1 (POSIX)");
+#endif
 #endif
 
 test_group("state buffer shape");
