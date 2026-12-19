@@ -8822,6 +8822,20 @@ match s {
 
 The runtime `cmp/jcc-skip` cascade picks the FIRST matching arm — duplicate arms are dead at runtime (first wins). The check is metadata-only; codegen unchanged.
 
+**An arm names its variant, it does not call it** (6.7.23, the user's decision D14, 2026-12-19). `Rect(w, h) =>` is refused
+with the arm to write, and so is a boxed enum's `None() =>`:
+
+```text
+error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its constructor - write `Rect =>`; a box b has its tag at load64(b) and its payload from load64(b + 8)
+            Rect(w, h) => { return w * h; }
+            ^
+```
+
+Through 6.7.22 the arm was an expression: over a boxed enum it built a new box at each test and never matched, and over a
+`: stack` one it matched on the tag and left `w` unset. `E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A
+`: stack` enum's payload-less variant returns its tag alone, so `None() =>` there matches and stays valid, as `None =>` does.
+A call of a plain fn is an arm's value as any expression is.
+
 Match on a tagged value compares against the heap pointer (always unequal), not the tag. Extract the tag explicitly:
 
 ```

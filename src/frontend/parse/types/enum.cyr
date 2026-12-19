@@ -73,6 +73,21 @@ fn _enum_ctor_noff(S, vnoff): i64 {
     return w;
 }
 
+# 6.7.23 — a variant's constructor, by its constant's index: 0 none (a plain member), 1 one that takes nothing, 2 one with a
+# payload; + 4 in a `: stack` enum. Set in pass 1, so a `match` above the declaration reads it (the constructor's own fn
+# flags are complete in pass 2). alloc()'d at the first, as large as the var table. CHANGELOG [6.7.23]
+var _var_ctor = 0;
+fn _var_ctor_set(vi, k): i64 {
+    if (_var_ctor == 0) { _var_ctor = alloc(1048576); }
+    store8(_var_ctor + vi, k);
+    return 0;
+}
+fn _var_ctor_get(vi): i64 {
+    if (_var_ctor == 0) { return 0; }
+    if (vi < 0) { return 0; }
+    return load8(_var_ctor + vi);
+}
+
 # ⛔ 6.7.17 (the user's D101, 2026-10-22: "refuse it by name, as a fn's / struct's unknown bound") — AN ENUM'S
 # TYPE-PARAMETER BOUNDS ARE LOOKED UP: `enum E<T: Nope> { A }` compiled — the list was stepped (`_tpl_skip`) and no
 # bound read, where `struct B<T: Nope>` and `fn f<T: Nope>` are "unknown trait 'Nope' in the bound on type parameter
@@ -376,6 +391,9 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # parameters and no source definition: `_vsc_arg` lets it through, `_ssc_arg` judges each
                     # argument as a payload. CHANGELOG [6.7.21]
                     SFLG(S, rfi, GFLG(S, rfi) | 4194304);
+                    var ck = 2;
+                    if (ctor_arity == 0) { ck = 1; }
+                    _var_ctor_set(vcnt, ck + is_stack_enum * 4);
                 }
             } else {
                 # Pass 2 enum init (emit_code == 1): just set constant values

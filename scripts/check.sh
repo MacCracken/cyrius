@@ -3183,7 +3183,11 @@ _chk_gate "$ROOT/tests/gates/frontend/array_field_refused.sh"
 # it compiled as a walk of a vec and crashed. (f2) A float subscript, `a[1.5]`, whose bits were the index, is one error at
 # the index. (f3) A `mod` with no name, which did nothing, is one error, and the reference tools keep the names below it.
 # (f5) A named struct literal may leave out a field of no size. Four compilers; what stays valid still gives its value.
+# 6.7.23 (the user's D12, D13) — and over a slice, a struct, a Str, a float, a narrow integer or a constant.
 _chk_gate "$ROOT/tests/gates/frontend/misread_forms_refused.sh"
+# 6.7.23 (the user's D14) — a `match` arm `Rect(w, h) =>` called the constructor and never matched a box: one error at the
+# arm, with the arm to write; a `: stack` enum's `None() =>` and a plain fn's call stay arms. Four compilers.
+_chk_gate "$ROOT/tests/gates/frontend/variant_call_arm_refused.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
 # its step / type. x86 (plain, IR=1, IR=3, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.
