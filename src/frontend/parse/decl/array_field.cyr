@@ -250,7 +250,8 @@ fn _afd_pr(ft): i64 {
 
 # A positional literal's elements for array field `fi` of struct `si` at `off`: N leaves at the element's stride, each
 # stored and checked as a field of T is (EMIT_STRUCT_FIELD_W). A carried scalar (`_spi_pk` 2) is the first. A literal
-# that ends early is reported once, and an element that steps no token (a syntax error) ends the walk. With a refused N
+# that ends early is reported once, and an element that steps no token (a syntax error) ends the walk - not the carried
+# one, whose tokens are read already: `O { 5 }` with an `i64[2]` O's first leaf ended there, w[1] unset. With a refused N
 # the field's declaration is the one error: the literal is stepped quietly.
 fn _spi_arr(S, tidx, si, fi, off): i64 {
     var ft = GETFTYPE(S, si, fi);
@@ -263,8 +264,9 @@ fn _spi_arr(S, tidx, si, fi, off): i64 {
         _err_n = _err_n + 1;
     }
     while (k < n) {
+        var g = GTI(S);
         if (_spi_pk != 2) { if (PEEKT(S) == 14) { _spi_short(S); return 0; } }
-        if (_spi_pk == 2) { _sfw_have = 1; }
+        if (_spi_pk == 2) { _sfw_have = 1; g = 0 - 1; }
         _spi_pk = 0;
         _sfw_si = si;
         _sfw_fi = fi;
@@ -272,7 +274,6 @@ fn _spi_arr(S, tidx, si, fi, off): i64 {
         _sfw_fn = GETFNAME(S, si, fi);
         _sfw_ft = 0;
         _sfw_pf = 0;
-        var g = GTI(S);
         EMIT_STRUCT_FIELD_W(S, tidx, off + k * w, w);
         if (GTI(S) == g) { return 0; }
         k = k + 1;

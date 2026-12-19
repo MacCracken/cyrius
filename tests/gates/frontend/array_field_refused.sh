@@ -18,7 +18,7 @@
 #   A   `&s.w`, `&s.w[i]`, through a `*S`; `&h.p[i]` of a `*T` field names the pointer's own step
 #   S   `s.w[i].x`, `s.w[i][j]`; `a[i].x` on an array, a `*T` field and a call (one rule); a range `a[0]..n` still compiles
 #   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element; a whole
-#       array as one is its one error (L7-L9)
+#       array as one is its one error (L7-L9); short after the value a nested struct carries to element 0 (L10, L11)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
 #   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error
 #   R   a redefinition with another N or another T warns; the identical one is silent
@@ -35,6 +35,7 @@
 # mutant: derive_u64_codec src/frontend/lex/pp/serialize.cyr PP_DARR_CHECK "if (PP_DARR_FAM(S, i) == 0) {" => "if (0 == 1) {" -> "D4"
 # mutant: derive_oversize src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }" => "" -> "D6"
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
+# mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
 # mutant: no_size_cap src/frontend/parse/decl/array_field.cyr _sdef_over "if (STRUCTSZ(S, sid - 1) <= 0x7FFFFFFF) { return 0; }" => "if (0 == 0) { return 0; }" -> "N7"
 set -u
@@ -158,6 +159,10 @@ refused L6 2:18 "missing struct field in initializer" "a global's, one short" "$
 refused L7 2:45 "$VAL" "a whole array written for its elements: no short literal besides" "${R}fn main(): i64 { var r: R; var q = R { 1, r.w }; return 0; }\n"
 refused L8 3:57 "$VAL" "... in a nested struct's, and the next statement in step" "${R}struct O { a; r: R; z; }\nfn main(): i64 { var r: R; r.h = 1; var q = O { 1, 2, r.w }; return r.h; }\n"
 lines L9 "two of them, and a literal short for another reason still says so" "error:<source>:2:53: array field 'a' used as a value - subscript an element, or copy it whole into a field of the same T[N]\nerror:<source>:2:58: array field 'b' used as a value - subscript an element, or copy it whole into a field of the same T[N]\nerror:<source>:3:44: missing struct field in initializer" "struct RR { a: i64[2]; b: i64[2]; }\nfn f(): i64 { var r: RR; r.a[0] = 1; var q = RR { r.a, r.b }; return 0; }\nfn main(): i64 { f(); var q = RR { 1, 2, 3 }; return 0; }\n"
+NS='struct In { w: i64[2]; }\nstruct O { i: In; }\n'
+refused L10 3:32 "missing struct field in initializer" "one value for a nested struct's i64[2]" "${NS}fn main(): i64 { var o = O { 5 }; return o.i.w[1]; }\n"
+refused L11 3:15 "missing struct field in initializer" "... a global's" "${NS}var g = O { 5 };\n$M"
+runs L12 12 "both values" "${NS}var g = O { 5, 1 };\nfn main(): i64 { var o = O { 5, 1 }; return o.i.w[0] + o.i.w[1] + g.i.w[0] + g.i.w[1]; }\n"
 echo "T. an element of a temporary"
 MK="${R}fn mk(): R { var r: R; return r; }\n"
 refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
@@ -197,5 +202,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 86 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 86)"; exit 1; }
+[ "$GATE_ROWS" -ge 89 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 89)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"
