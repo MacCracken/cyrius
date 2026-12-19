@@ -81,7 +81,7 @@
 #   other 8.3 names — are pinned row by row in tests/tcyr/crossos/replace_in_tree_link_rules.tcyr,
 #   each one's mutation RED there)
 # Re-run by programs/dev/mutate.cyr (6.7.22): M6, a `..` popped out of a directory link.
-# mutant: dotdot_out_of_a_link lib/io.cyr _io_replace_target_in "if (lk == 1) {" => "if (lk == 9) {" -> "axis 4b"
+# mutant: dotdot_out_of_a_link lib/io.cyr _io_replace_target_in "if (lk == 1) {" => "if (lk == 9) {" -> "axis 4b: deps --lock exited 0 over"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: project_writes_stay_in_tree: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

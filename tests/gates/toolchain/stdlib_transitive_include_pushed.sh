@@ -19,7 +19,7 @@
 # Re-run by programs/dev/mutate.cyr (6.7.22): the seen path's push dropped (the filed defect), the copy path's
 # push no longer held to top-level entries, the directory family given a flat include. The first one left axes 1
 # and 2 green: axis 5 was written for it.
-# mutant: seen_no_push cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "_dep_push_include_once(mod_name);" => "" -> "axis 5: stdlib = ["
+# mutant: seen_no_push cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "_dep_push_include_once(mod_name);" => "" -> "axis 5: stdlib = [\"zz_pull\", \"zz_leaf\"] does not build"
 # mutant: transitive_pushed cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (is_top == 1) { vec_push(_dep_includes, dst_full); }" => "vec_push(_dep_includes, dst_full);" -> "axis 3: a push site lost its is_top gate"
 # mutant: family_flat_include cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (file_exists(_cyr_path(stdlib_dir, mod_name)) == 1) {" => "if (is_top == 1) {" -> "axis 4: a directory-family leaf declared in BOTH"
 set -eu
