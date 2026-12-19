@@ -19,6 +19,9 @@
 #   1. gen_unicode_data, unconstrained, regenerates the three committed tables byte-for-byte
 #      into an OUTDIR (anti-vacuous: the rows below would otherwise test a tool that writes
 #      nothing, and this is also the only place anything re-derives these tables).
+#   1c. (6.7.23) the tables do not depend on the order of the UCD's lines: UnicodeData.txt cut in two
+#      and put back second half first gives the same three. The generator's sorts copied a record
+#      through 8 slots and a compatibility record has 20, so there the normalizer's were wrong.
 #   2. Under a 4-block limit (every table is larger) it exits NON-ZERO, names the file, leaves
 #      all three seeded tables byte-for-byte, and leaves no temp behind.
 #   3. Under a 150-block limit (76,800 or 153,600 bytes — above the first table, below the
@@ -98,6 +101,7 @@
 #     `_self_host_step` -> `_pulsar_raw_compile`, whose own temp is the already-listed
 #     `cbt/pulsar.cyr|tmp`. Deleted, which is what the dead-entry arm exists to force.
 # Re-run by programs/dev/mutate.cyr (6.7.22): h, j, k, and cyrfmt's replace back on a truncating write.
+# mutant: sort_slots programs/gen_unicode_data.cyr _sort_records "var scratch: i64[_UC_REC_SLOTS];" => "var scratch[64];" -> "axis 1c: _normalize_data.cyr"
 # mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
 # mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
 # mutant: link_replaced programs/cyrfmt.cyr _cf_replace "rc = _io_replace_atomic_in(\".\", path, buf, len);" => "rc = file_write_atomic(path, buf, len);" -> "axis 8: cyrfmt --write REPLACED the symlink"
@@ -160,6 +164,19 @@ else
     fail "axis 1b: a flag or a second operand was not refused (rc $r1 / $r2; cwd now: $(paste -sd' ' - < "$D/a1b.after"))"
     sed 's/^/      /' "$D/a1b.out" | head -4
 fi
+
+# ── axis 1c (6.7.23): the UCD's lines in another order give the same tables ──
+mkdir -p "$D/rot/tests/data" "$D/rotout" && cp -R tests/data/ucd "$D/rot/tests/data/ucd" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/rot"; exit 1; }
+{ tail -n +20001 tests/data/ucd/UnicodeData.txt; head -n 20000 tests/data/ucd/UnicodeData.txt; } > "$D/rot/tests/data/ucd/UnicodeData.txt"
+rc=0; ( cd "$D/rot" && exec "$GEN" "$D/rotout" ) > "$D/a1c.out" 2>&1 || rc=$?
+a1c=0
+cmp -s "$D/rot/tests/data/ucd/UnicodeData.txt" tests/data/ucd/UnicodeData.txt && { fail "axis 1c: the reordered UnicodeData.txt is the committed one"; a1c=1; }
+[ "$rc" -eq 0 ] || { fail "axis 1c: the generator failed on a reordered UnicodeData.txt (rc=$rc):"; tail -3 "$D/a1c.out" | sed 's/^/      /'; a1c=1; }
+for t in $TABLES; do
+    cmp -s "$D/rotout/$t" "lib/unicode/$t" || { fail "axis 1c: $t depends on the order of UnicodeData.txt's lines"; a1c=1; }
+done
+[ "$a1c" = 0 ] && echo "  ok: axis 1c: UnicodeData.txt's lines in another order give the same 3 tables"
 
 # ── axis 2: every table larger than the limit -> non-zero, all three kept, no temp left ──
 _seed "$D/fsz" || { echo "FAIL: cannot seed $D/fsz"; exit 1; }

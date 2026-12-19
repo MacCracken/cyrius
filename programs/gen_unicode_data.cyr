@@ -240,15 +240,22 @@ fn _emit_table_block(out_buf, off, prefix, blob, blob_len, count, per_piece, cha
 
 # ── Sort: insertion sort on N-i64-wide records ────────────────────────
 # In-place stable sort. arr = base ptr; n = record count; stride = i64
-# slots per record (3 for triples, 2 for pairs, etc.). Sorts by load64
+# slots per record (3 for triples, 2 for pairs, etc.; _UC_REC_SLOTS at most). Sorts by load64
 # of slot 0 ascending. N ≤ 5000 in practice; insertion sort is fine.
+
+# The widest record there is: a compatibility decomposition, (cp, count, 18 cps). The sorts' record
+# buffer was 8 slots, so a compatibility record wrote 96 bytes past it: a UnicodeData.txt not
+# already in order gave wrong tables. CHANGELOG [6.7.23]
+const _UC_COMPAT_MAX_CPS = 18;
+const _UC_REC_SLOTS = 2 + _UC_COMPAT_MAX_CPS;
+
 fn _sort_records(arr, n, stride): i64 {
     var rec_bytes = stride * 8;
     var i = 1;
     while (i < n) {
         var key = load64(arr + i * rec_bytes);
         # Save the whole record in a scratch buffer
-        var scratch[64];   # 8 i64 slots = max stride 8
+        var scratch: i64[_UC_REC_SLOTS];
         var s = 0;
         while (s < stride) {
             store64(&scratch + s * 8, load64(arr + i * rec_bytes + s * 8));
@@ -767,7 +774,7 @@ fn _sort_records_by_slot(arr, n, stride, key_slot): i64 {
     var i = 1;
     while (i < n) {
         var key = load64(arr + i * rec_bytes + key_slot * 8);
-        var scratch[64];
+        var scratch: i64[_UC_REC_SLOTS];
         var s = 0;
         while (s < stride) {
             store64(&scratch + s * 8, load64(arr + i * rec_bytes + s * 8));
@@ -802,7 +809,6 @@ fn _sort_records_by_slot(arr, n, stride, key_slot): i64 {
 # Compat max cps observed at UCD 17.0.0: 18 (cp FDFA — Arabic ligature
 # "salaam alayhi wa-sallam"). Histogram: 1=2685, 2=648, 3=411, 4=67,
 # 5=16, 6=3, 7=1, 8=1, 18=1.
-var _UC_COMPAT_MAX_CPS = 18;
 
 fn _parse_normalize_ud(ud_buf, ud_len, ccc_recs, ccc_n_out, canon_recs, canon_n_out, compat_recs, compat_n_out): i64 {
     var ccc_n = 0;
