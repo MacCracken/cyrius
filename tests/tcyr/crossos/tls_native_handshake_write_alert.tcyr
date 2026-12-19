@@ -21,7 +21,7 @@
 # WSAESHUTDOWN, the receive queue kept on every OS) — the peer reads the end of the stream, which is its cue to send —
 # and goes on once the peer's bytes are queued. No timing decides a row.
 # MEASURED BEFORE: F, R, C and S answered -12 (Windows' F still does). The R case unstaged, 2000 handshakes over
-# loopback on x86_64: 193 answered -12 (1135 with both ends on one CPU), none after.
+# loopback on x86_64: 317 answered -12 (1022 with both ends on one CPU), none after.
 # MUTANTS: tests/data/mutants/tls_handshake_alert.txt, one per write site and one per rule.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
