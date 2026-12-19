@@ -211,7 +211,8 @@ fn _hw_here(c, n): i64 {
 # Fail the next write: our write side shut (the peer's cue), and the peer's record queued if it has one.
 fn _hw_break(): i64 {
     if (_hw_st == 'r') {
-        wait_pid(_hw_pid);                           # the server read our flight, refused it, closed and is gone
+        # the server read our flight, refused it, closed and is gone
+        assert_eq(_hw_code(_hw_pid), 0, "  the server refused the certificate, its half held");
     } else {
         sock_shutdown(_hw_fd, 1);
     }
