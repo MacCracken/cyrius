@@ -102,11 +102,11 @@ keeps its state in the compiler-state band:
 
 ```
 0x190400.. include filename scratch, pp_expand_outpos, #ifdef flag table, macro tables
-0x197000   derive struct count (8B), op, field_count, cumul_off, sname[64]
+0x197000   (freed) 8B, op, field_count, cumul_off   (6.7.23: sname[64] is a gvar)
 0x197F00   include count (8B)   — persistent; callers in main*.cyr / util.cyr
 0x197F10   pp_state nesting     (one byte per #ifdef nesting level)
-0x1FC000   PP #derive field-name scratch   (8KB, cap 256 fields)
-0x1FE000   PP #derive field-types          (8KB)
+0x1FC000   PP #derive field-name pointers  (2KB, cap 256 fields)
+0x1FE000   PP #derive field-type pointers  (2KB)
 0x200000   PP #derive field-offsets        (2KB; ends 0x200800)
 ```
 

@@ -9,7 +9,7 @@
 # `_tn_scalar` matches the WHOLE name (the NUL is in its masks) — the parser's vocabulary, so the
 # derive's offsets and widths cannot drift from FIELDSZ again. CHANGELOG [6.7.10]
 fn PP_DFIELD_EK(S, fi): i64 {
-    return _ek_of_code(_tn_scalar(load64(S + 0x1FE000 + fi * 32)));
+    return _ek_of_code(_tn_scalar(load64(PP_DFT(S, fi))));
 }
 # 6.6.7 — the access width of field `fi`: 8 / 16 / 32 for an `i8` / `i16` / `i32` field — and
 # (6.7.10, packed) a `u8` / `u16` / `u32` / `f32` one — else 64 (i64, u64, untyped, Str, Vec, f64,
@@ -35,7 +35,7 @@ fn PP_DFIELD_ZX(S, fi): i64 {
 # stays outside the codecs as through 6.7.9 (`u64_to_json` undefined) — `str_builder_add_int`
 # would write 2^63 and over as negative. CHANGELOG [6.7.10]
 fn PP_DFIELD_INT(S, fi): i64 {
-    var c = _tn_scalar(load64(S + 0x1FE000 + fi * 32));
+    var c = _tn_scalar(load64(PP_DFT(S, fi)));
     var ek = _ek_of_code(c);
     if ((ek & 0x20) != 0) { return 0; }
     var w = _ek_w(ek);
@@ -200,7 +200,7 @@ fn PP_DBOOL_HELPER(out, op): i64 {
 # text as written, str_cstr_from_buf, 6.7.19). A missing key leaves the field as every other field
 # type does. CHANGELOG [6.7.10] [6.7.19]
 fn PP_DFIELD_CSTR(S, fi): i64 {
-    if (load64(S + 0x1FE000 + fi * 32) == 0x00676E6972747363) { return 1; }
+    if (load64(PP_DFT(S, fi)) == 0x00676E6972747363) { return 1; }
     return 0;
 }
 fn PP_DCSTR_SER(out, op, off, wa): i64 {
@@ -325,8 +325,8 @@ fn PP_DLOAD_EXPR(out, op, pname, fbits, off, zx): i64 {
 fn PP_DERIVE_ACC_ENUM(S): i64 {
     _ew("error: #derive(accessors) applies to a struct; ", 47);
     var n = 0;
-    while (load8(S + 0x197020 + n) != 0) { n = n + 1; }
-    _ew(S + 0x197020, n);
+    while (load8(_pp_dsn + n) != 0) { n = n + 1; }
+    _ew(_pp_dsn, n);
     var m = " is an enum (its members are constants, not fields -- derive Serialize / Deserialize for an enum)\n";
     _ew(m, 98);
     _die(1);
@@ -344,8 +344,8 @@ fn PP_DERIVE_ACC_ENUM(S): i64 {
 # and the getters returned the neighbouring bytes as the value's high bits. Serialize and
 # Deserialize were already width-correct; accessors were the one family left behind.
 # v5.10.14 — accessors body emit, factored out for cross-call
-# from stacked-derive entry points. Reads metadata at S+0x197020
-# (struct name) / S+0x1FC000 (field names) / S+0x200000 (offsets)
+# from stacked-derive entry points. Reads metadata at `_pp_dsn`
+# (struct name) / PP_DFN (field names) / S+0x200000 (offsets)
 # / S+0x197010 (field count). Caller is responsible for having
 # called PP_PARSE_STRUCT_DEF first to populate that metadata.
 fn PP_DERIVE_ACCESSORS_BODY(S, out, op): i64 {
@@ -380,7 +380,7 @@ fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
     }
     var off = load64(S + 0x200000 + fi * 8);
     var fbits = PP_DFIELD_BITS(S, fi);
-    var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);
+    var fbool = _pp_is_bool_ty(PP_DFT(S, fi));
     var el = "p + i * 8";
     if (fbits == 32) { el = "p + i * 4"; }
     if (fbits == 16) { el = "p + i * 2"; }
@@ -393,7 +393,7 @@ fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
     op = PP_DLOAD_EXPR(out, op, el, fbits, off, PP_DFIELD_ZX(S, fi));
     if (fbool == 1) { op = op + PP_EMIT_STR(out, op, " != 0"); }
     op = op + PP_EMIT_STR(out, op, "; }\n");
-    _pp_inl_add(_pp_inl_hash3(S + 0x197020, 0, S + 0x1FC000 + fi * 32));
+    _pp_inl_add(_pp_inl_hash3(_pp_dsn, 0, PP_DFN(S, fi)));
     op = PP_DACC_NAME(S, out, op, fi, vis, "_set_");
     if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, i, v: bool) { store"); }
     else { op = op + PP_EMIT_STR(out, op, "(p, i, v) { store"); }
@@ -408,9 +408,9 @@ fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
 fn PP_DACC_NAME(S, out, op, fi, vis, mid): i64 {
     op = op + PP_EMIT_STR(out, op, vis);
     op = op + PP_EMIT_STR(out, op, "fn ");
-    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
     op = op + PP_EMIT_STR(out, op, mid);
-    return op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    return op + PP_EMIT_STR(out, op, PP_DFN(S, fi));
 }
 # Field `fi`'s getter and setter (`vis` "public " or "").
 fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
@@ -418,11 +418,11 @@ fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
     var off = load64(S + 0x200000 + fi * 8);
     op = op + PP_EMIT_STR(out, op, vis);
     op = op + PP_EMIT_STR(out, op, "fn ");
-    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
     store8(out + op, 95); op = op + 1;
-    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    op = op + PP_EMIT_STR(out, op, PP_DFN(S, fi));
     var fbits = PP_DFIELD_BITS(S, fi);
-    var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);   # 6.7.3: typed bool accessors
+    var fbool = _pp_is_bool_ty(PP_DFT(S, fi));   # 6.7.3: typed bool accessors
     if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p): bool { "); }
     else { op = op + PP_EMIT_STR(out, op, "(p) { "); }
     op = PP_DERIVE_EMIT_CHK(S, out, op);
@@ -431,19 +431,19 @@ fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
     op = op + PP_EMIT_STR(out, op, "; }\n");
     # v6.5.71: record the GETTER for auto-inlining. The name is emitted in pieces and
     # never exists as one string, so it is hashed the same way — see `_pp_inl_hash3`.
-    _pp_inl_add(_pp_inl_hash3(S + 0x197020, 0, S + 0x1FC000 + fi * 32));
+    _pp_inl_add(_pp_inl_hash3(_pp_dsn, 0, PP_DFN(S, fi)));
     op = op + PP_EMIT_STR(out, op, vis);
     op = op + PP_EMIT_STR(out, op, "fn ");
-    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
     op = op + PP_EMIT_STR(out, op, "_set_");
-    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    op = op + PP_EMIT_STR(out, op, PP_DFN(S, fi));
     if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, v: bool) { store"); }
     else { op = op + PP_EMIT_STR(out, op, "(p, v) { store"); }
     op = op + PP_EMIT_INT(out, op, fbits);
     op = op + PP_EMIT_STR(out, op, "(p + ");
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, ", v); return 0; }\n");
-    _pp_inl_add(_pp_inl_hash3(S + 0x197020, "set_", S + 0x1FC000 + fi * 32));
+    _pp_inl_add(_pp_inl_hash3(_pp_dsn, "set_", PP_DFN(S, fi)));
     return op;
 }
 
