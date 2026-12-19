@@ -483,12 +483,12 @@ row KL '' \
 # KF (6.7.10, B7-0): the ELF32 image holds an f32 field's binary32 bits (1.5 = 3fc00000, -2.25 =
 # c0100000), once more than the control; the literals' binary64 bits (the replayed store's
 # immediates) are not baked. 6.7.15: the test's stores are dropped, so 1.5's binary64 bits (the
-# control's `movabs rax`) occur once less (-1; through 6.7.14 equally often); -2.25's never occur
-# (the control loads 2.25 and negates it).
+# control's `movabs rax`) occur once less (-1; through 6.7.14 equally often), and since 6.7.23 so do
+# -2.25's (`-2.25` is one load; the control loaded 2.25 and negated it, so they never occurred).
 row KF '' \
     "kernel;\n$PRE""struct KG { g: f32; n; }\nvar KF1 = KG { 1.5, KE.KL };\nvar KF2 = KG { -2.25, KE.KJ };\n$ASM" \
     "kernel;\n$PRE""struct KG { g: f32; n; }\n$ASM""var KF1 = KG { 1.5, KE.KL };\nvar KF2 = KG { -2.25, KE.KJ };\n" \
-    1 ' 00 00 c0 3f ' 1 ' 00 00 10 c0 ' -1 ' 00 00 00 00 00 00 f8 3f ' 0 ' 00 00 00 00 00 00 02 c0 '
+    1 ' 00 00 c0 3f ' 1 ' 00 00 10 c0 ' -1 ' 00 00 00 00 00 00 f8 3f ' -1 ' 00 00 00 00 00 00 02 c0 '
 # KU (6.7.10, B7-2): a packed { f32; u8; u16 } bakes as its 7 contiguous bytes — 1.5's binary32 bits,
 # the u8, the u16 — once more than the control (through 6.7.9 each field took an 8-byte slot).
 row KU '' \
