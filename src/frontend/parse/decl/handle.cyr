@@ -1738,8 +1738,8 @@ fn _gzf_dt_reg(S, g1, g2, g3): i64 {
 }
 # One reading of the `m` note words; 1 = a global's type changed. A slot typed here loses its float-initialiser mark
 # (`_UFV_G`: an untyped global holding a float's bits), as a declared f64 has none; untyped again, it gets it back.
-# 6.7.21 (D8): a verdict is a float kind — 1 f64, 2 f32 (an f32 generic instance's `: T`, `var Z = gid(GF);`), 0
-# none (`_gzf_ty`). CHANGELOG [6.7.21]
+# 6.7.21 (D8): a verdict is a float kind — 1 f64, 2 f32 (a `: f32` fn, 6.7.23's D20, or an f32 generic instance's `: T`,
+# `var Z = gid(GF);`), 0 none (`_gzf_ty`). CHANGELOG [6.7.21], [6.7.23]
 fn _gzf_pass(S, m): i64 {
     var ch = 0;
     var i = 0;
@@ -1780,7 +1780,7 @@ fn _gzf_rk(r): i64 {
 }
 # The float kind (1 f64, 2 f32, 0 none) of the untyped zone initialiser [b, e) by PARSE_VAR's rule: a leading free call
 # (`_var_rhs_csid`), a call through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in
-# parentheses (`_var_rhs_wsid`) that returns f64 (or, at an f32 instance, f32), the whole initialiser still that float
+# parentheses (`_var_rhs_wsid`) that returns f64 or f32 (an f32 instance's `: T` too), the whole initialiser still that float
 # (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that ends in a method returning it (`_var_rhs_msid`,
 # `_var_rhs_mchain`); or (6.7.23) a copy of a declared float (`_gzf_copy`).
 fn _gzf_init(S, b, e): i64 {
@@ -1939,8 +1939,8 @@ fn _gzf_bind(S, c, fi, w): i64 {
     }
     return _gzf_rk(b);
 }
-# ... a whole chain [b, e) ending in a method call (`_gz_chain` records its last method step) that returns f64 (1) or,
-# at an f32 instance, f32 (2).
+# ... a whole chain [b, e) ending in a method call (`_gz_chain` records its last method step) that returns f64 (1) or
+# f32 (2; an f32 instance's `: T` too).
 fn _gzf_chain(S, b, e): i64 {
     var ft = _gz_mfi;
     _gz_mfi = 0 - 1;
