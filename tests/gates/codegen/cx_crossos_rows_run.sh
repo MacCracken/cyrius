@@ -357,7 +357,7 @@
 #      failed; cxvm 13 passed, 1 failed); its -22 line dropped -> R54 RED on both (native 26 passed, 3 failed;
 #      cxvm 12 passed, 2 failed).
 #   R55 / R56 (6.7.22), run by mutate.cyr as y. is:
-# mutant: copies_renumbered lib/regex.cyr _re_copy "if (op == REOP_SPLIT) { w1 = w1 + to - from; }" => "if (op == REOP_SPLIT) { w1 = w1 + to - from; }\n        if (op == REOP_SAVE) { w0 = w0 + (2 << 8); }" -> "R55 regex_group_numbers cxvm"
+# mutant: copies_renumbered lib/regex.cyr _re_copy "if (two) { w1 = w1 + to - from; }" => "if (two) { w1 = w1 + to - from; }\n        if (op == REOP_SAVE) { w0 = w0 + (2 << 8); }" -> "R55 regex_group_numbers cxvm"
 # mutant: empty_field_owed src/frontend/parse/decl/struct_lit.cyr _fld_zsz "if (FIELDSZ(S, ft) == 0) { return 1; }" => "" -> "R56 native: does not compile"
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
