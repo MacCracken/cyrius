@@ -75,6 +75,7 @@ fn _cve05_guard_gate(): i64 {
     _cve05_n = 0;
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/array.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/field.cyr"));
+    fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/array_field.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/struct_lit.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/tuple_lit.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/decl/static_init.cyr"));

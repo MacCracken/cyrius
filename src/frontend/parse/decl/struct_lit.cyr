@@ -321,7 +321,8 @@ fn _spi_first_fk(S, ft): i64 {
         var t2 = GETFTYPE(S, t - 1, i);
         if (_spi_is_nested(S, t2) == 0) {
             _spi_first_fn = GETFNAME(S, t - 1, i);
-            if (IS_ARR_FIELD(t2) == 1) { return _ek_fk(ARR_ED(t2)); }   # 6.7.22: its element 0
+            # 6.7.22: its element 0 (no `return f(..)` in a loop: it keeps a `jmp +0`, jmp_to_next.sh)
+            if (IS_ARR_FIELD(t2) == 1) { var k = _ek_fk(ARR_ED(t2)); return k; }
             return _fk_bx(S, t - 1, i);
         }
         t = t2;
