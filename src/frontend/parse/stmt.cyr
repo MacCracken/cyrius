@@ -365,12 +365,12 @@ fn _masg_stmt(S, term): i64 {
     _tup_drain_push(S, n);
     if (n == 3) {
         EPOPR(S);
-        _masg_store(S, x2);
+        _masg_store(S, x2, fi, 2);
     }
     EPOPR(S);
-    _masg_store(S, x1);
+    _masg_store(S, x1, fi, 1);
     EPOPR(S);
-    _masg_store(S, x0);
+    _masg_store(S, x0, fi, 0);
     return _masg_end(S, term);
 }
 # The callee `fi` (-1: unknown) of `a, b = f();`, cursor on it: a struct- or vector-returning one is
@@ -396,8 +396,17 @@ fn _masg_callee(S, fi, n): i64 {
     _dt_arity_check(S, fi, n);
     return 0;
 }
-# rax into target `x` (`_masg_ix`'s encoding), at its width; none for -1.
-fn _masg_store(S, x): i64 {
+# rax, value `k` of callee `fi` (-1: unknown), into target `x` (`_masg_ix`'s encoding), at its width; none for -1. An
+# f32 element (GFRT -10) widens into an `f64` target and an f64 one rounds into an `f32` target, as any such value does
+# (6.7.23: D2; D20, whose `: (f32, i64)` made an f32 target worth taking — it was refused by name).
+fn _masg_store(S, x, fi, k): i64 {
+    var t = 0;
+    if (x >= 0) { t = GLTYPE(S, x); }
+    elif (x < 0 - 1) { t = GVTYPE(S, 0 - 2 - x); }
+    if (fi >= 0) { if (GFRS(S, fi) == MULTIRET_SID) {
+            if (t == F64_TYID) { if (GFRT(S, fi, k) == 0 - 10) { EF32_TO(S); } }
+            if (t == F32_TYID) { if (GFRT(S, fi, k) == 0 - 9) { EF32_FROM(S); } }
+        } }
     if (x >= 0) { return _asg_store_slot(S, x, 0); }
     if (x < 0 - 1) { return _asg_store_slot(S, 0 - 2 - x, 1); }
     return 0;
@@ -514,8 +523,8 @@ fn _masg_resolve(S, nm, ti, t0, i): i64 {
     if (_masg_kind(S, nm, 0 - 1, ti) == 1) { return 0 - 1; }
     return 0 - 2 - gi;
 }
-# A target that holds no one value: an aggregate, a vector, a u128 / slice pair, an array or an
-# f32 (a local `li`, else the global `nm`) — refused by name. 1 = refused.
+# A target that holds no one value: an aggregate, a vector, a u128 / slice pair or an array
+# (a local `li`, else the global `nm`) — refused by name. 1 = refused.
 fn _masg_kind(S, nm, li, ti): i64 {
     var k = 0;
     var tup = 0;
@@ -524,7 +533,6 @@ fn _masg_kind(S, nm, li, ti): i64 {
         if (GLAEW(S, li) != 0 || GLBARR(S, li) == 1) { k = 5; }
         elif (_is_simd_any(S, lt) == 1) { k = 2; }
         elif (lt < 0) { if (GLAGG(S, li) == 1) { k = 1; tup = _tup_is(S, 0 - lt); } }
-        elif (lt == F32_TYID) { k = 3; }
         elif (GLSPAN(S, li) > 1) { k = 4; if (_slice_lw(S, li) > 0) { k = 6; } }
     } else {
         var gi = _findvar_core(S, nm);
@@ -533,16 +541,14 @@ fn _masg_kind(S, nm, li, ti): i64 {
         if (_arr_gdesc(S, gi) != 0 || _arr_gbare(S, gi) == 1) { k = 5; }
         elif (GVVEC(S, gi) != 0) { k = 2; }
         elif (GVPM(S, gi) == 2) { k = 1; tup = _tup_is(S, gt); }
-        elif (gt == F32_TYID) { k = 3; }
         elif (GVW128(S, gi) == 1) { k = 4; }
         elif (GVPM(S, gi) == 0) { if (L64(_vars_base + gi * 8) == 16) { k = 6; } }
     }
     if (k == 0) { return 0; }
-    var tl = " from a multi-value call - its targets are i64, f64 or bool variables";
+    var tl = " from a multi-value call - its targets are i64, f32, f64 or bool variables";
     if (tup == 1) { _tup_err(S, ti, "cannot re-assign tuple ", nm, " from a multi-value call - capture the call into it whole: `t = f();`"); }
     elif (k == 1) { _tup_err(S, ti, "cannot re-assign struct ", nm, tl); }
     elif (k == 2) { _tup_err(S, ti, "cannot re-assign vector ", nm, tl); }
-    elif (k == 3) { _tup_err(S, ti, "cannot re-assign f32 ", nm, tl); }
     elif (k == 4) { _tup_err(S, ti, "cannot re-assign u128 ", nm, tl); }
     elif (k == 5) { _tup_err(S, ti, "cannot re-assign array ", nm, tl); }
     else { _tup_err(S, ti, "cannot re-assign slice ", nm, tl); }

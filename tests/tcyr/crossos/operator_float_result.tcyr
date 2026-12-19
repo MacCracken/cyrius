@@ -1,0 +1,79 @@
+# operator_float_result.tcyr — 6.7.23: AN OPERATOR FN DECLARED `: f64` (OR `: f32`) GIVES THAT FLOAT.
+#
+# The dispatch of `+ - * /` on a struct left its result an untyped word, where the same fn called by name, or as a
+# method, gave a typed float. With `fn mul(self, o: R): f64` (a dot product), `q * q + q * q` added the two doubles' bits
+# as integers and `-(q * q)` negated one as an integer, both in silence, and `(q * q) * 2.0` was 0 under a warning; the
+# bare result and `2.0 * (q * q)` were right. Met while making `: f32` a return type. R is 16 bytes (its operands go by
+# address), Q 8 (by value); each form at both. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+
+struct R { a: f64; b: f64; }
+struct Q { a: f64; }
+struct S { a: f32; b: f32; c: f64; }
+struct T { a: f32; }
+impl R { fn mul(self, o: R): f64 { return self.a * o.a + self.b * o.b; } fn add(self, o: R): f64 { return self.a + o.a; } fn sub(self, o: R): f64 { return self.a - o.b; } fn div(self, k: f64): f64 { return self.a / k; } }
+impl Q { fn mul(self, o: Q): f64 { return self.a * o.a; } }
+impl S { fn mul(self, o: S): f32 { return self.a * o.a + self.b * o.b; } fn add(self, o: S): f32 { return self.a + o.a; } fn sub(self, o: S): f32 { return self.a - o.b; } fn div(self, k: f32): f32 { return self.a / k; } }
+impl T { fn mul(self, o: T): f32 { return self.a * o.a; } }
+
+fn w(a): i64 { return load64(a); }
+fn s(a): i64 { return load32(a) & 0xFFFFFFFF; }
+fn take(x: f64): i64 { return load64(&x); }
+
+fn d16(q: R): i64 {
+    var r: f64 = q * q; assert_eq(w(&r), 0x4002000000000000, "D1: the bare result, 2.25");
+    r = (q * q) * 2.0; assert_eq(w(&r), 0x4012000000000000, "D2: on the left of an operator");
+    r = (q * q) / 2.0; assert_eq(w(&r), 0x3FF2000000000000, "D3: ... of a /");
+    r = 2.0 * (q * q); assert_eq(w(&r), 0x4012000000000000, "D4: on the right");
+    r = q * q + q * q; assert_eq(w(&r), 0x4012000000000000, "D5: the sum of two");
+    r = q + q - 1.0; assert_eq(w(&r), 0x4000000000000000, "D6: after a +");
+    r = q - q + 1.0; assert_eq(w(&r), 0x4004000000000000, "D7: after a -");
+    r = (q / 2.0) * 4.0; assert_eq(w(&r), 0x4008000000000000, "D8: after a /");
+    r = -(q * q); assert_eq(w(&r), 0xC002000000000000, "D9: negated");
+    assert_eq(q * q < 3.0, 1, "D10: compared");
+    assert_eq(-(q * q) < -2.0, 1, "D11: compared, both negative");
+    assert_eq(take((q * q) * 2.0), 0x4012000000000000, "D12: an argument");
+    r = if (q * q > 2.0) { q * q } else { 0.5 }; assert_eq(w(&r), 0x4002000000000000, "D13: a branch of an if-expression");
+    return 0;
+}
+fn d8(q: Q): i64 {
+    var r: f64 = (q * q) * 2.0; assert_eq(w(&r), 0x4012000000000000, "E1: an 8-byte struct's");
+    r = q * q + q * q; assert_eq(w(&r), 0x4012000000000000, "E2: the sum of two");
+    r = -(q * q); assert_eq(w(&r), 0xC002000000000000, "E3: negated");
+    assert_eq(q * q < 3.0, 1, "E4: compared");
+    return 0;
+}
+fn f16(q: S): i64 {
+    var r: f32 = q * q; assert_eq(s(&r), 0x40100000, "F1: the bare result, 2.25");
+    r = (q * q) * 2.0; assert_eq(s(&r), 0x40900000, "F2: on the left of an operator");
+    r = 2.0 * (q * q); assert_eq(s(&r), 0x40900000, "F3: on the right");
+    r = q * q + q * q; assert_eq(s(&r), 0x40900000, "F4: the sum of two");
+    r = q + q - 1.0; assert_eq(s(&r), 0x40000000, "F5: after a +");
+    r = q - q + 1.0; assert_eq(s(&r), 0x40200000, "F6: after a -");
+    r = (q / 2.0) * 4.0; assert_eq(s(&r), 0x40400000, "F7: after a /");
+    r = -(q * q); assert_eq(s(&r), 0xC0100000, "F8: negated");
+    assert_eq(q * q < 3.0, 1, "F9: compared");
+    var d: f64 = q * q; assert_eq(w(&d), 0x4002000000000000, "F10: into an f64, widened");
+    return 0;
+}
+fn f4(q: T): i64 {
+    var r: f32 = (q * q) * 2.0; assert_eq(s(&r), 0x40900000, "G1: a 4-byte struct's");
+    r = q * q + q * q; assert_eq(s(&r), 0x40900000, "G2: the sum of two");
+    r = -(q * q); assert_eq(s(&r), 0xC0100000, "G3: negated");
+    return 0;
+}
+
+var zr = R { 1.5, 0.0 };
+var zq = Q { 1.5 };
+var zs = S { 1.5, 0.0, 0.0 };
+var zt = T { 1.5 };
+syscall(39);
+var zd: f64 = (zr * zr) * 2.0;
+assert_eq(w(&zd), 0x4012000000000000, "Z1: at top level");
+d16(zr);
+d8(zq);
+f16(zs);
+f4(zt);
+var r = assert_summary();
+syscall(60, r);

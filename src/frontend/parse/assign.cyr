@@ -637,11 +637,11 @@ fn _asg_plain_chk(S, idx, g, ti): i64 {
     var nm = 0;
     var arr = 0;
     if (g == 1) {
-        _f32_init_round(S, GVTYPE(S, idx));
+        _flt_slot(S, GVTYPE(S, idx));   # 6.7.23 (D2): an f32 into an `f64` widens
         nm = _mod_wname(S, L64(_varn_base + idx * 8));
         if (_arr_gdesc(S, idx) != 0) { arr = 1; }
     } else {
-        _f32_init_round(S, _load_lt(S, idx));   # a `p: *f32` parameter's slot is typed f32; its value is an address
+        _flt_slot(S, _load_lt(S, idx));   # a `p: *f32` parameter's slot is typed f32; its value is an address
         nm = L64(S + 0x5D9D000 + idx * 8);
         if (GLAEW(S, idx) != 0) { arr = 1; }
     }
@@ -745,18 +745,14 @@ fn _asg_float_fop(cop, lt): i64 {
     if (cop == 9) { return 3; }
     return 0 - 1;
 }
-# Stack = x, rax = the right operand — EMIT_F{64,32}_BINOP's convention. Warns when the right
-# operand is not the slot's kind (kind 1 for f64, kind 5 for f32), as `x = x + <rhs>` does.
+# Stack = x, rax = the right operand — EMIT_F{64,32}_BINOP's convention. The right operand is judged as in `x = x +
+# <rhs>` (`_flt_join`): one of another kind warns, and a float literal is an f32 beside an f32 (6.7.22's decision f8,
+# the user's, 2026-12-18: `a *= 2.0` on an f32 read 2.0's low 32 bits). CHANGELOG [6.7.23]
 # `q` 1: the right operand was refused (`_cop_sres`), so its kind is not warned about too. CHANGELOG [6.7.17]
 # `fa`: EFSPILL's answer for x.
 fn _asg_compound_float(S, fop, lt, q, fa): i64 {
-    if (lt == F64_TYID) {
-        if (q == 0) { if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } }
-        EMIT_F64_BINOP(S, fop, fa);
-        return 0;
-    }
-    if (q == 0) { if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } }
-    EMIT_F32_BINOP(S, fop, fa);
+    if (q == 0) { _flt_join(S, lt, 0, 0, 0); }
+    if (lt == F64_TYID) { EMIT_F64_BINOP(S, fop, fa); } else { EMIT_F32_BINOP(S, fop, fa); }
     return 0;
 }
 # `x OP= <expr>` with rax = x (from _asg_compound_load, whose slot type is `lt`): leaves the
@@ -782,7 +778,10 @@ fn _asg_compound_op(S, cop, lt): i64 {
     if (st > 1) { if (cop == 6 || cop == 7) { EPTR_SCALE(S, st); } }   # 6.6.17: `p += n` steps T
     var fop = _asg_float_fop(cop, lt);
     if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf, fa); }
-    if (rt == F64_TYID) { if (cop >= 6) { if (cop <= 9) { _FLT_TYPE_WARN(S, 2); } } }   # CHANGELOG [6.7.7]
+    if (cop >= 6 && cop <= 9) {
+        if (rt == F64_TYID) { _FLT_TYPE_WARN(S, 2); }   # CHANGELOG [6.7.7]
+        elif (rt == F32_TYID) { _FLT_TYPE_WARN(S, 9); }   # CHANGELOG [6.7.23]
+    } elif (cop == 34) { _flt_mod_warn(S, lt, rt); }
     EMOVCA(S);   # rcx = expr; pop rax = x; rax = x OP rcx
     EPOPR(S);
     if (cop == 6) { EADDR(S); }

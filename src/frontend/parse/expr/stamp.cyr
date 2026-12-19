@@ -215,6 +215,7 @@ fn _neg_int(S): i64 {
     _cfo = 0;
     if (_W128_IS(S) == 1) { return _w128_ilhs(S, 1); }
     if (_FBR_KIND(S) == 3) { _FLT_TYPE_WARN(S, 3); }
+    if (_FBR_KIND(S) == 4) { _FLT_TYPE_WARN(S, 13); }   # 6.7.23: one that holds an f32
     EMOVCA(S);
     EPOPR(S);
     ESUBR(S);
@@ -319,7 +320,7 @@ fn _NEG_INTRIN_KIND(t): i64 {
 # (CHANGELOG [6.7.20]). A leaked argument estype that is not the builtin's own float type is
 # dropped (a struct id there dispatched an operator overload; an f32 one an f32 op).
 # Kind 3 is the untyped-float-variable load marker (_UFV_*), which types nothing: it only
-# lets unary minus warn. CHANGELOG [6.6.10]
+# lets unary minus warn; 4 (6.7.23) is the same for a variable holding an f32. CHANGELOG [6.6.10]
 var _fbr_k = 0;
 var _fbr_cp = 0;
 var _fbr_ti = 0;
@@ -346,6 +347,143 @@ fn _FBR_ST(S): i64 {
     if (k == 1) { return F64_TYID; }
     if (k == 2) { return F32_TYID; }
     return 0;
+}
+# ⛔ 6.7.23 (D1, the user's decision, 2026-12-19) — A FLOAT LITERAL BESIDE AN f32 IS AN f32, on either side: with `x:
+# f32`, `x * 2.0` read the low 32 bits of 2.0's binary64 (0.0) and `2.0 * x` multiplied 2.0 by a subnormal, `x < 0.5`
+# compared x with +0.0. The stamp says that the value just parsed is ONE float literal (`_flk_fx` its index in the
+# literal table, `_flk_ng` 1 negated): `2.0`, `-2.0`, `(2.0)`, an f64 const's name — not arithmetic on literals, which
+# stays binary64. It is read while nothing has been emitted or consumed since (the _FBR / _BX pattern). `_flk_bits`
+# is the one place that turns a literal into an f32's bits. CHANGELOG [6.7.23]
+var _flk_cp = 0 - 1;
+var _flk_ti = 0;
+var _flk_b = 0;      # where its load begins; it ends at `_flk_cp`
+var _flk_fx = 0;
+var _flk_ng = 0;
+# The load of float literal `fx`, the cursor past its token.
+fn _flk_load(S, fx): i64 {
+    var b = GCP(S);
+    EMIT_FLOAT_LIT(S, fx);
+    SESTYPE(S, F64_TYID);
+    _flk_b = b;
+    _flk_fx = fx;
+    _flk_ng = 0;
+    _flk_cp = GCP(S);
+    _flk_ti = GTI(S);
+    return 0;
+}
+fn _flk_is(S): i64 {
+    if (GCP(S) != _flk_cp) { return 0; }
+    if (GTI(S) != _flk_ti) { return 0; }
+    return 1;
+}
+# Its bits: binary64 (`k` 1) or binary32 (2), each rounded once from its digits (6.7.23, D3), to nearest even.
+fn _flk_bits(k): i64 {
+    var v = FLIT_NUM(_flk_fx);
+    var sh = 63;
+    if (k == 2) { v = FLIT_F32(_flk_fx); sh = 31; }
+    if (_flk_ng == 1) { v = v ^ (1 << sh); }
+    return v;
+}
+# The literal just parsed becomes an f32: 1, or 0 when the value is no literal.
+fn _flk_f32(S): i64 {
+    if (_flk_is(S) == 0) { return 0; }
+    EFLIT_AT(S, _flk_b, _flk_cp, _flk_bits(2), 2);
+    _flk_cp = 0 - 1;
+    SESTYPE(S, F32_TYID);
+    return 1;
+}
+# 6.7.23 (D3) — AND A BRANCH OF AN IF-EXPRESSION THAT IS ONE LITERAL. `var x: f32 = if (c) { 1.0000000596046448 } else { d };`
+# stores the literal its branch gave, but past the join the value is an f64, narrowed by one instruction whichever branch
+# ran. The literal branches of the if-expression that ended here are kept (`_iel_v`: where the load begins and ends, its
+# table index << 1 | negated), and a narrowing reloads each as the binary64 of its once-rounded f32, which that
+# instruction narrows exactly. A branch that is itself an if-expression keeps its own. CHANGELOG [6.7.23]
+var _iel_v = 0;
+var _iel_d = 0;          # if-expressions open
+var _iel_s = 0;          # the first entry of the one that ended at (`_iel_cp`, `_iel_ti`)
+var _iel_cp = 0 - 1;
+var _iel_ti = 0;
+fn _iel_open(): i64 {
+    if (_iel_v == 0) { _iel_v = vec_new(); }
+    if (_iel_d == 0) { vec_truncate(_iel_v, 0); }
+    _iel_d = _iel_d + 1;
+    return vec_len(_iel_v);
+}
+fn _iel_is(S): i64 {
+    if (GCP(S) != _iel_cp) { return 0; }
+    if (GTI(S) != _iel_ti) { return 0; }
+    return 1;
+}
+# A branch just parsed, `n` the entries before it.
+fn _iel_branch(S, n): i64 {
+    if (_flk_is(S) == 1) {
+        vec_truncate(_iel_v, n);
+        vec_push(_iel_v, _flk_b);
+        vec_push(_iel_v, _flk_cp);
+        vec_push(_iel_v, (_flk_fx << 1) | _flk_ng);
+        return 0;
+    }
+    if (_iel_is(S) == 0) { vec_truncate(_iel_v, n); }
+    return 0;
+}
+# The if-expression whose first entry is `s` has ended at the cursor.
+fn _iel_close(S, s): i64 {
+    _iel_d = _iel_d - 1;
+    _iel_s = s;
+    _iel_cp = GCP(S);
+    _iel_ti = GTI(S);
+    return 0;
+}
+# The value just parsed is about to be narrowed to an f32.
+fn _iel_f32(S): i64 {
+    if (_iel_is(S) == 0) { return 0; }
+    var i = _iel_s;
+    while (i < vec_len(_iel_v)) {
+        var w = vec_get(_iel_v, i + 2);
+        EFLIT_AT(S, vec_get(_iel_v, i), vec_get(_iel_v, i + 1), _sf_from_f32(_flit_k(w >> 1, w & 1, 2)), 3);
+        i = i + 3;
+    }
+    _iel_cp = 0 - 1;
+    return 0;
+}
+# The literal just parsed is an operator's left operand (the cursor past the operator): what `_flk_lset` needs to make
+# it an f32 once the right operand is seen to be one, else 0.
+fn _flk_left(S): i64 {
+    if (GCP(S) != _flk_cp) { return 0; }
+    if (GTI(S) != _flk_ti + 1) { return 0; }
+    return ((_flk_b + 1) << 32) | _flk_bits(2);
+}
+# ... `l` its answer, `e` the code position where the literal's load ended.
+fn _flk_lset(S, l, e): i64 { return EFLIT_AT(S, (l >> 32) - 1, e, l & 0xFFFFFFFF, 2); }
+# The operand of the unary minus at the cursor is one float literal or an f64 const's name, under any parentheses and
+# more minuses: its load is that of the negated literal, where every other operand has a 0 pushed first (-1.5 was
+# `xor; push; movabs; pop; btc`). 0 = it is not, nothing consumed.
+fn _flk_minus(S): i64 {
+    var ti = GTI(S);
+    var t = TOKTYP(S, ti);
+    var j = 0;
+    while (t == 7 || t == 10) {
+        if (t == 10) { j = j + 1; }
+        ti = ti + 1;
+        t = TOKTYP(S, ti);
+    }
+    if (t != 61) {
+        if (t != 2) { return 0; }
+        if (_cst_is_f64(S, TOKVAL(S, ti)) == 0) { return 0; }
+    }
+    ti = ti + 1;
+    while (j > 0) {
+        if (TOKTYP(S, ti) != 11) { return 0; }
+        ti = ti + 1;
+        j = j - 1;
+    }
+    t = TOKTYP(S, ti);
+    if (t == 10 || t == 28 || t == 41 || t == 124) { return 0; }   # a call, a subscript, a field, `?`
+    PARSE_FACTOR(S);
+    if (_flk_is(S) == 0) { return 1; }   # refused
+    _flk_ng = 1 - _flk_ng;
+    EFLIT_AT(S, _flk_b, _flk_cp, _flk_bits(1), 1);
+    _flk_cp = GCP(S);
+    return 1;
 }
 # The integer arms' right operand: parse it, then capture the flag BEFORE the op is emitted.
 fn _RHS_F(S): i64 { _fac_q(S); _fbr_rhs = _FBR_KIND(S); _ifm_rhs = _ifm_at(S); return 0; }
@@ -620,7 +758,7 @@ fn _bx_pcmpe_arg(S, fi, ord, noff): i64 {
     if (_err_n + _tsc_n == en) { _ssc_arg(S, fi, ord, t); }
     _arr_parg(S, fi, ord, t);   # 6.7.17 (D109): an array's name into a pointer parameter
     var pk = _pbool_get(fi, ord);
-    if (pk == 4) { _IFS_CHECK(S, 1, t); return 0; }
+    if (pk == 4) { _IFS_CHECK(S, 1, t); return _flt_slot(S, F64_TYID); }   # 6.7.23 (D2): an f32 widens
     if (pk == 3) { _IFS_CHECK(S, 2, t); _f32_init_round(S, F32_TYID); return 0; }
     if (pk != 1) { return 0; }   # 6.7.6: 2 is an integer parameter (_bx_param)
     if (_BX_IS(S) == 1) { return 0; }
@@ -643,7 +781,7 @@ fn _bx_pcmpe_ret(S): i64 {
 fn _bx_pcmpe_mret(S, k): i64 {
     var t = GTI(S);
     _mret_sval(S, t);   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
-    _mret_f32_round(S, k);   # 6.7.21 (D8)
+    _mret_f32_round(S, k, t);   # 6.7.21 (D8)
     if (_cur_fn_ix < 0) { return 0; }
     var fl = _bx_cur_bits(S);
     var el = 0;
@@ -656,19 +794,19 @@ fn _bx_pcmpe_mret(S, k): i64 {
 # 6.7.21 (D8) — element `k` of an f32 instance's `(.., T, ..)` (GFRT -10) carries binary32: an f64 value there rounds
 # once, as into any f32 slot (6.7.6's D2) — `return (1.5, 7);` at T = f32 handed back 1.5's binary64. The fn whose
 # return this is: the one being defined, or in an #inline replay the replayed callee (`_inl_rfi`). CHANGELOG [6.7.21]
-fn _mret_f32_round(S, k): i64 {
+fn _mret_f32_round(S, k, t): i64 {
     var fi = _cur_fn_ix;
     if (GIDEP(S) != 0) { fi = _inl_rfi; }
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
-    if (GFRT(S, fi, k) != 0 - 10) { return 0; }
-    return _f32_init_round(S, F32_TYID);
+    return _flt_ret(S, GFRT(S, fi, k), t);   # 6.7.23 (D2): and an f32 into an `f64` element widens
 }
 # 6.7.21 (D8) — ... and a FORWARDED multi-value call, `return h(..);` (parentheses round it transparent, a method or a
 # generic call too): `h`'s values are already in the return registers, so an element h returns as an f64 (GFRT -9) where
 # this f32 instance returns its T (-10) is rounded there, in its register — `return pairf(2.5, a, b);` with `pairf`
 # returning `(f64, i64)` handed back 2.5's binary64 bits as the f32 on every target. The mask (bit k = element k) of
-# the elements to round, for the whole call at token `st` (cursor kept); fn `fi` returns, `cfi` is the callee (-1
+# the elements to round, bit k + 4 = element k to widen (6.7.23, D2: an f32 one where this fn returns an f64), for the
+# whole call at token `st` (cursor kept); fn `fi` returns, `cfi` is the callee (-1
 # unknown: its values are left as they are). The tail-call arm diverts the same mask (`_tc_f64_ret_divert`), so
 # PARSE_RETURN's value path rounds it (`_bx_pcmpe_ret_fwd`). CHANGELOG [6.7.21]
 fn _mret_f32_mask(S, fi, cfi): i64 {
@@ -680,19 +818,26 @@ fn _mret_f32_mask(S, fi, cfi): i64 {
     var k = 0;
     while (k < GFRN(S, fi)) {
         if (GFRT(S, fi, k) == 0 - 10) { if (GFRT(S, cfi, k) == 0 - 9) { m = m | (1 << k); } }
+        if (GFRT(S, fi, k) == 0 - 9) { if (GFRT(S, cfi, k) == 0 - 10) { m = m | (16 << k); } }   # 6.7.23 (D2)
         k = k + 1;
     }
     return m;
 }
-# 1 when fn fi is a multi-value fn with an f32 instance's T element (the cheap test before a call is resolved).
-fn _mret_has_f32(S, fi): i64 {
+# 1 when fn fi is a multi-value fn with an f64 or f32 element (the cheap test before a call is resolved).
+fn _mret_has_flt(S, fi): i64 {
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
     var k = 0;
     while (k < GFRN(S, fi)) {
-        if (GFRT(S, fi, k) == 0 - 10) { return 1; }
+        if (GFRT(S, fi, k) == 0 - 10 || GFRT(S, fi, k) == 0 - 9) { return 1; }
         k = k + 1;
     }
+    return 0;
+}
+# Element `k`, in rax, by the mask `m` of `_mret_f32_mask`.
+fn _mret_cvt(S, m, k): i64 {
+    if (((m >> k) & 1) == 1) { EF32_FROM(S); }
+    if (((m >> (k + 4)) & 1) == 1) { EF32_TO(S); }
     return 0;
 }
 # `return e;`'s value (PARSE_RETURN's last arm): `_bx_pcmpe_ret`, then the forwarded call's f32 elements rounded. The
@@ -702,15 +847,15 @@ fn _bx_pcmpe_ret_fwd(S): i64 {
     if (GIDEP(S) != 0) { fi = _inl_rfi; }
     var m = 0;
     if (_syntax_only == 0) {
-        if (_mret_has_f32(S, fi) == 1) {
+        if (_mret_has_flt(S, fi) == 1) {
             var st = GTI(S);
             m = _mret_f32_mask(S, fi, _ret_whole_call(S, st, _pw_lead(S, st)));
         }
     }
     _bx_pcmpe_ret(S);
-    if ((m & 4) != 0) { EPUSHR(S); EMOVRA_R3(S); EF32_FROM(S); EMOVR3RAX(S); EPOPR(S); }
-    if ((m & 2) != 0) { EPUSHR(S); EMOVRA_RDX(S); EF32_FROM(S); EMOVRDXRAX(S); EPOPR(S); }
-    if ((m & 1) != 0) { EF32_FROM(S); }
+    if ((m & 0x44) != 0) { EPUSHR(S); EMOVRA_R3(S); _mret_cvt(S, m, 2); EMOVR3RAX(S); EPOPR(S); }
+    if ((m & 0x22) != 0) { EPUSHR(S); EMOVRA_RDX(S); _mret_cvt(S, m, 1); EMOVRDXRAX(S); EPOPR(S); }
+    if ((m & 0x11) != 0) { _mret_cvt(S, m, 0); }
     return 0;
 }
 # ⛔ 6.7.16 (the user's D90, 2026-10-20) — A STRUCT VALUE OVER 8 B IS NO MULTI-VALUE ELEMENT. `return (b, 5);` with a
@@ -868,7 +1013,7 @@ fn _bx_falloff_fi(S, fi): i64 {
 # The operand is still in rax: `_op_rhs` calls this right after PARSE_TERM.
 fn _bx_op_rhs(S, fi, rb): i64 {
     var pk = _pbool_get(fi, 1);
-    if (pk == 4) { _IFS_CHECK(S, 1, rb); return 0; }   # 6.7.11: `p + 3` into `b: f64` warns, as `p.add(3)`
+    if (pk == 4) { _IFS_CHECK(S, 1, rb); return _flt_slot(S, F64_TYID); }   # 6.7.11: `p + 3` warns; 6.7.23: widens
     if (pk == 3) { _IFS_CHECK(S, 2, rb); _f32_init_round(S, F32_TYID); return 0; }
     if (pk != 1) { return 0; }
     if (_BX_IS(S) == 1) { return 0; }
@@ -904,6 +1049,6 @@ fn _cl_cap_nw(esl): i64 {
 fn _cl_cap_ufv(S, esl): i64 {
     if (_cl_snap_type(esl) != 0) { return 0; }
     if (_cl_snap_ptrp(esl) != 0) { return 0; }
-    if (load8(_cl_snap + _cl_snap_n * 32 + esl) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, load8(_cl_snap + _cl_snap_n * 32 + esl));
     return 0;
 }

@@ -17,23 +17,30 @@ fn _UFV_L(S, li): i64 {
     if (_lfi_base == 0) { return 0; }
     if (li < 0) { return 0; }
     if (li >= 16384) { return 0; }
-    if (load8(_lfi_base + li) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, load8(_lfi_base + li));
+    return 0;
+}
+# A load of a variable whose flag is `f`: 1 holds an f64's bits (mark 3), 2 an f32's (mark 4, 6.7.23), 0 neither.
+fn _ufv_mark(S, f): i64 {
+    if (f == 1) { _FBR_MARK(S, 3); }
+    elif (f == 2) { _FBR_MARK(S, 4); }
     return 0;
 }
 fn _UFV_G(S, vi): i64 {
     _vecg_refuse(S, vi);   # 6.6.17 (a3): the untyped-global read rung — a vector global's too
     if (GVBOOL(S, vi) == 1) { _BX_MARK(S); }   # 6.7.3: a bool global's read is a boolean value
     if (GVW128(S, vi) == 1) { _W128_MARK(S, 2, vi); }   # 6.7.6 (D2): a u128 global's read is the u128
-    if (GGFI(S, vi) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, GGFI(S, vi));
     return 0;
 }
-# 1 when the expression just parsed is a float (the local-declaration test).
+# The flag of a variable the expression just parsed is stored into: 1 an f64, 2 an f32, 0 no float.
 fn _UFV_IS_FLOAT(S): i64 {
     var t = GESTYPE(S);
     if (t == F64_TYID) { return 1; }
-    if (t == F32_TYID) { return 1; }
-    if (_FBR_KIND(S) != 0) { return 1; }
-    return 0;
+    if (t == F32_TYID) { return 2; }
+    var k = _FBR_KIND(S);
+    if (k > 2) { return k - 2; }   # a copy of such a variable
+    return k;
 }
 
 # ⛔ 6.7.6 (Break 1, lane D) — AN f64 VALUE INITIALIZING AN `f32` ROUNDS TO f32 (the user's decision,
@@ -44,17 +51,47 @@ fn _UFV_IS_FLOAT(S): i64 {
 # where it stands, round-to-nearest-even — what `f32_from` (and `_gai_f32` for a list) gives. An f32
 # value, an integer constant (kept bits, with its warning) and an untyped word (the i64-boxed idiom)
 # are untouched. `t` = the slot's float type; 1 = narrowed. CHANGELOG [6.7.6]
+# 6.7.23 (D3, the user's decision, 2026-12-19): ONE float literal becomes the f32 nearest its DECIMAL, where its load
+# stands (`_flk_f32`): through its binary64, `var x: f32 = 1.0000000596046448;` rounded twice and stored 0x3F800000.
+# Arithmetic on literals is an f64's, rounded here once. CHANGELOG [6.7.23]
 fn _f32_init_round(S, t): i64 {
     if (t != F32_TYID) { return 0; }
+    if (_flk_f32(S) == 1) { return 1; }
     if (GESTYPE(S) != F64_TYID) { if (_FBR_KIND(S) != 1) { return 0; } }
+    _iel_f32(S);
     EF32_FROM(S);
     return 1;
 }
+# ⛔ 6.7.23 (D2, the user's decision, 2026-12-19) — AND AN f32 VALUE STORED INTO AN `f64` IS WIDENED EXACTLY, the
+# mirror of the rounding above, at every place that rounds: `var e: f64 = x;` with `x: f32` holding 0.5 stored x's
+# binary32 bits in the low word, about 5.2e-315, silently. An f32 value is one typed so or a float builtin marked kind 2
+# (`f32_from(..)`). Nothing is lost, so nothing warns. `t` = the slot's float type (0 = none). CHANGELOG [6.7.23]
+fn _flt_slot(S, t): i64 {
+    if (t != F64_TYID) { return _f32_init_round(S, t); }
+    if (GESTYPE(S) != F32_TYID) { if (_FBR_KIND(S) != 2) { return 0; } }
+    EF32_TO(S);
+    return 1;
+}
+# ... by a field's, an element's or a parameter's float kind (1 f64, 2 f32, else none).
+fn _flt_slot_k(S, k): i64 { return _flt_slot(S, _flt_kty(k)); }
+# ... by a return code (-9 f64, -10 f32, else none).
+fn _flt_slot_r(S, rs): i64 {
+    if (rs == 0 - 9) { return _flt_slot(S, F64_TYID); }
+    if (rs == 0 - 10) { return _flt_slot(S, F32_TYID); }
+    return 0;
+}
+# ... a returned value, parsed from token `ti`: an integer constant warns first, as in every other f64 / f32 slot (kind
+# 4, 6.6.10). `return 1;` from a `: f64` / `: f32` fn and such an element of `return (a, b);` / `ret2(a, b)` handed back
+# the integer's bits in silence. CHANGELOG [6.7.23]
+fn _flt_ret(S, rs, ti): i64 {
+    _IFS_CHECK(S, _IFS_K(_rs_ftype(rs)), ti);
+    return _flt_slot_r(S, rs);
+}
 # A local or late-global declaration's float initializer, after PCMPE: the integer-constant warning
-# (_IFS_CHECK) and the f32 rounding above, in one call from PARSE_VAR.
+# (_IFS_CHECK) and the conversion above, in one call from PARSE_VAR.
 fn _decl_float_init(S, t, ti): i64 {
     _IFS_CHECK(S, _IFS_K(t), ti);
-    _f32_init_round(S, t);
+    _flt_slot(S, t);
     return 0;
 }
 
@@ -66,8 +103,12 @@ fn _decl_float_init(S, t, ti): i64 {
 # is everywhere). 0 is exempt (its bits ARE 0.0), and so is |v| >= 2^52: an IEEE bit pattern
 # written in hex (0x3FF0000000000000) is never below 2^52 unless it is a subnormal, while an
 # integer COUNT essentially always is. `k` is the slot's float type (0 = not a float slot).
+# 6.7.23: a pattern with the sign bit set was judged by its magnitude, so a negative NaN (0xFFF8000000000000 is -2^51)
+# read as a small negative count and warned. No count is as low as -2^51, and a NUMBER token is negative only when its
+# bits were written out (`_IFS_SPAN`; -3 is two tokens). CHANGELOG [6.7.23]
 fn _ic_val_ok(v): i64 {
     if (v == 0) { return 0; }
+    if (v <= 0 - 0x8000000000000) { return 0; }
     if (v < 0) { v = 0 - v; }
     if (v <= 0) { return 0; }
     if (v >= 0x10000000000000) { return 0; }
@@ -97,7 +138,10 @@ fn _IFS_SPAN(S, ti, end, k): i64 {
     }
     if (n != 1) { return 0; }
     var t = TOKTYP(S, ti);
-    if (t == 1) { return _ic_val_k(TOKVAL(S, ti), k); }
+    if (t == 1) {
+        if (k != 2) { if (TOKVAL(S, ti) < 0) { return 0; } }
+        return _ic_val_k(TOKVAL(S, ti), k);
+    }
     if (t != 2) { return 0; }
     if (GINFN(S) == 1) { if (FINDLOCAL(S, TOKVAL(S, ti)) >= 0) { return 0; } }
     # _findvar_core, not FINDVAR: a warning heuristic must not raise FINDVAR's `private`
@@ -989,16 +1033,16 @@ fn _call_ret_marks(S, fi): i64 {
     _call_ret_ps(S, fi);
     return 0;
 }
-# The float type of a return code `rs`: F64_TYID for an f64 (-9), F32_TYID for an f32 generic instance's `: T` (-10,
-# 6.7.21's D8), else 0. CHANGELOG [6.7.21]
+# The float type of a return code `rs`: F64_TYID for an f64 (-9), F32_TYID for a `: f32` fn (6.7.23, D20) or an f32
+# generic instance's `: T` (6.7.21's D8), both -10, else 0. CHANGELOG [6.7.21], [6.7.23]
 fn _rs_ftype(rs): i64 {
     if (rs == 0 - 9) { return F64_TYID; }
     if (rs == 0 - 10) { return F32_TYID; }
     return 0;
 }
-# A call's float result, by its callee's return code `rs`: an f64 (-9) and — 6.7.21 (D8) — an f32 generic instance's
-# `: T` (-10, binary32 in an f64's return register) are brought into rax and typed f64 / f32; anything else is left.
-# CHANGELOG [6.7.21]
+# A call's float result, by its callee's return code `rs`: an f64 (-9) and an f32 (-10, binary32 in an f64's return
+# register: a `: f32` fn, 6.7.23's D20, or an f32 generic instance's `: T`, 6.7.21's D8) are brought into rax and typed
+# f64 / f32; anything else is left. CHANGELOG [6.7.21], [6.7.23]
 fn _call_ret_flt(S, rs): i64 {
     if (rs == 0 - 9) { EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); }
     if (rs == 0 - 10) { EMOVQ_A_X0(S); SESTYPE(S, F32_TYID); }

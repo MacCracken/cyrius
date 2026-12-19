@@ -97,18 +97,19 @@ fn _tc_f64_ret_divert(S, cfi): i64 {
     if (rs == 0 - 10) { return _tc_f32_ret_divert(S, cfi); }
     if (rs == MULTIRET_SID) { return _tc_mret_f32_divert(S, cfi); }
     if (rs != 0 - 9) { return 0; }
+    if (cfi >= 0) { if (GFRS(S, cfi) == 0 - 10) { return 1; } }   # 6.7.23 (D2): an f32 one widens
     if (_AARCH64_BACKEND != 0) { return 0; }
     if (_TARGET_CX != 0) { return 0; }
     if (cfi < 0) { return 1; }
     if (GFRS(S, cfi) != rs) { return 1; }
     return 0;
 }
-# 6.7.21 (D8) — an f32 instance's `: T` (-10) is boxed as an f64 is AND its return ROUNDS an f64 value to binary32
-# (PARSE_RETURN's `_f32_init_round`), which a `jmp` skips on every target: `return fd(2.5);` into a `: f64` fd handed
-# the caller binary64 bits as an f32 on aarch64 / Mach-O arm64 / cx, where the box is a no-op. So a callee of its own
-# class keeps the `jmp`; on the x86 family every other callee diverts (the box), and on aarch64 / cx an f64 one does
-# (the round) — an integer or untyped callee's word is returned as it is either way, so it keeps its `jmp` there.
-# CHANGELOG [6.7.21]
+# 6.7.21 (D8) — an f32 return (-10: a `: f32` fn, 6.7.23's D20, or an f32 generic instance's `: T`) is boxed as an f64
+# is AND ROUNDS an f64 value to binary32 (PARSE_RETURN's `_f32_init_round`), which a `jmp` skips on every target:
+# `return fd(2.5);` into a `: f64` fd handed the caller binary64 bits as an f32 on aarch64 / Mach-O arm64 / cx, where
+# the box is a no-op. So a callee of its own class keeps the `jmp`; on the x86 family every other callee diverts (the
+# box), and on aarch64 / cx an f64 one does (the round) — an integer or untyped callee's word is returned as it is
+# either way, so it keeps its `jmp` there. CHANGELOG [6.7.21]
 fn _tc_f32_ret_divert(S, cfi): i64 {
     if (cfi >= 0) { if (GFRS(S, cfi) == 0 - 10) { return 0; } }
     if (_AARCH64_BACKEND == 0) { if (_TARGET_CX == 0) { return 1; } }
@@ -1080,12 +1081,15 @@ fn _PARSE_RETURN_ARMS(S): i64 {
         _rp_jmp(S);
         return 0;
     }
+    var rvt = GTI(S);
     _bx_pcmpe_ret_fwd(S);   # PCMPE, then (6.7.3) a bool fn's value is checked; 6.7.21: a forward's f32 elements rounded
     # v6.4.55: scalar f64 return (sentinel -9) — the rax→xmm0 move SysV/Win64 want is emitted
     # once at the return landing since 6.6.20 (`_ret_box_f64`), so it covers every arm.
-    # 6.7.21 (D8): an f32 instance's `: T` (-10) carries binary32, so an f64 value returned there rounds once, as one
-    # written into any f32 slot does (6.7.6's D2): `return 1.5;` at T = f32 handed back 1.5's binary64. CHANGELOG [6.7.21]
-    if (_cur_fn_ret_scalar == 0 - 10) { _f32_init_round(S, F32_TYID); }
+    # 6.7.21 (D8): a `: f32` fn's return (6.7.23, D20) or an f32 generic instance's `: T` (-10) carries binary32, so an
+    # f64 value returned there rounds once, as one written into any f32 slot does (6.7.6's D2): `return 1.5;` at T = f32
+    # handed back 1.5's binary64. CHANGELOG [6.7.21]
+    # 6.7.23 (D2): and an f32 returned from a `: f64` fn widens; an integer constant warns (`_flt_ret`).
+    _flt_ret(S, _cur_fn_ret_scalar, rvt);
     _expect_step(S, 5);
     # Emit jmp to epilogue (record as return patch); 6.7.23: not for a replayed body's last `return`
     _rp_jmp(S);

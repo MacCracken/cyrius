@@ -3,14 +3,25 @@
 # ================================================================
 # Split from parse/expr.cyr at 6.7.18, unchanged; parse.cyr includes parse/expr/ in source order. CHANGELOG [6.7.18]
 
+# A float builtin's binary64 argument, in rax: an f32 value widens (6.7.23, the user's D2), as into a user fn's `f64`
+# parameter — `f64_sqrt(x)` with `x: f32` took the root of x's 32 bits. An integer constant warns, as it does there
+# (kind 4, 6.7.11): `f64_sqrt(4)` is 2^-536. Not f64_from's integer, nor f32_to's binary32, where a hex pattern is the
+# idiom. CHANGELOG [6.7.23]
+fn _fb_arg(S): i64 {
+    var t = GTI(S);
+    PCMPE(S);
+    _IFS_CHECK(S, 1, t);
+    if (_flt_slot(S, F64_TYID) == 1) { SESTYPE(S, F64_TYID); }
+    return 0;
+}
 # f64 binary ops
 fn PF64BIN(S, tok): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
-    PCMPE(S);
+    _fb_arg(S);
     var fa = EFSPILL(S, 1);
     _expect_step(S, 31);
-    PCMPE(S);
+    _fb_arg(S);
     EMIT_F64_BINOP(S, tok - 62, fa);
     _expect_step(S, 11);
     return 0;
@@ -19,10 +30,10 @@ fn PF64BIN(S, tok): i64 {
 fn PF64CMP(S, tok): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
-    PCMPE(S);
+    _fb_arg(S);
     var fa = EFSPILL(S, 1);
     _expect_step(S, 31);
-    PCMPE(S);
+    _fb_arg(S);
     EF64_CMP(S, tok, fa);
     _expect_step(S, 11);
     # v6.4.56 D3 — the result is an i64 BOOLEAN, not a float. Without this the
@@ -141,7 +152,9 @@ fn _simd_tail(lanes): i64 {
 # vector intrinsic, which comes through here too. CHANGELOG [6.7.22]
 var _simd_kts = 0;
 var _simd_kte = 0;
-fn _simd_args(S, k): i64 {
+fn _simd_args(S, k): i64 { return _simd_args_f(S, k, 0 - 1); }
+# ... argument `fs` of them a scalar f64 (the factor of f64v_scale / f64v_axpy / f64v256_scale: `_fb_arg`), -1 none.
+fn _simd_args_f(S, k, fs): i64 {
     var vb = GFLC(S);
     _SIMD_RESERVE(S, vb, k);
     var i = 0;
@@ -149,7 +162,7 @@ fn _simd_args(S, k): i64 {
     var te = 0;
     while (i < k) {
         ts = GTI(S);
-        PCMPE(S);
+        if (i == fs) { _fb_arg(S); } else { PCMPE(S); }
         te = GTI(S);
         _SIMD_STASH(S, vb + i);
         _expect_step(S, 31);
@@ -493,7 +506,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 129) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = _simd_args(S, 3);
+        var vbase = _simd_args_f(S, 3, 2);
         EMIT_F64V_SCALE(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -502,7 +515,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 130) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = _simd_args(S, 3);
+        var vbase = _simd_args_f(S, 3, 2);
         EMIT_F64V_AXPY(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -510,6 +523,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     # ret2(a, b) — return two values in rax:rdx
     if (ptyp == 97) {
         var r2ti = GTI(S);
+        var r2v = 0;
         var r2en = _err_n;
         var r2out = _ret2_ctx(S, r2ti);      # 6.7.13: no landing outside a fn
         _refuse_async_mv_body(S, GTI(S), 2);   # 6.7.11: a Future carries one i64
@@ -517,12 +531,14 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 10);
         # 6.7.21 (D8): an f32 instance's `(T, ..)` element rounds an f64 value here as `return (a, b);`'s does — ret2
         # handed back the f64's binary64 bits as the f32 (`_mret_f32_round`). CHANGELOG [6.7.21]
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 0);
+        _mret_f32_round(S, 0, r2v);
         EPUSHR(S);
         _expect_step(S, 31);
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 1);
+        _mret_f32_round(S, 1, r2v);
         # rax = b, stack = a → mov rdx, rax; pop rax
         EMOVRDXRAX(S);
         EPOPR(S);
@@ -533,7 +549,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         return 0;
     }
     # f64_atan(x) — v5.11.37 path-A: dispatch lives in <backend>/emit.cyr.
-    if (ptyp == 99) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_ATAN(S); _expect_step(S, 11); return 0; }
+    if (ptyp == 99) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_ATAN(S); _expect_step(S, 11); return 0; }
     # rethi() — read rdx from last function call (mov rax, rdx)
     if (ptyp == 98) {
         STI(S, GTI(S) + 1);
@@ -908,41 +924,43 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     # arch-agnostic for these ops.
     if (ptyp >= 62) { if (ptyp <= 65) { PF64BIN(S, ptyp); return 1; } }
     if (ptyp == 66) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EI2F(S); EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
-    if (ptyp == 67) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF2I(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
+    if (ptyp == 67) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF2I(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
     if (ptyp >= 68) { if (ptyp <= 70) { PF64CMP(S, ptyp); return 1; } }
     # 6.6.13 — f64_le / f64_ge lower through the `<=` / `>=` operator compare (tok 21 / 22),
     # NaN-false on every backend; they were lib/math.cyr calls (lt, then eq). CHANGELOG [6.6.13]
     if (ptyp == 164) { PF64CMP(S, 21); return 1; }
     if (ptyp == 165) { PF64CMP(S, 22); return 1; }
-    if (ptyp == 71) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_NEG(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 71) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_NEG(S); _expect_step(S, 11); return 1; }
     # f64_sqrt(x) — sqrtsd xmm0, xmm0
     # v6.6.2: f64_sqrt 79 -> 136 (was double-assigned with `object`).
-    if (ptyp == 136) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF64SQRT(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 136) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64SQRT(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_abs(x) — v5.11.40 path-A peephole. Dispatch lives in
     # <backend>/emit.cyr::EF64_ABS: x86 movabs+and (saves 5 B vs
     # the prior 5-instr push/movabs/movca/pop/and = 18 B); aarch64
     # native fabs via fmov/fabs/fmov (saves 20 B vs the prior
     # MOVK-chain + shuttle); cx no-op stub. See CHANGELOG [5.11.40].
-    if (ptyp == 80) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_ABS(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 80) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_ABS(S); _expect_step(S, 11); return 1; }
     # f64_floor(x) — roundsd xmm0, xmm0, 1 (SSE4.1)
-    if (ptyp == 81) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF64FLOOR(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 81) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64FLOOR(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_ceil(x) — roundsd xmm0, xmm0, 2 (SSE4.1)
-    if (ptyp == 82) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF64CEIL(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 82) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64CEIL(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_trunc(x) — roundsd xmm0, xmm0, 3 / frintz (toward zero). 6.6.13, was a lib/math.cyr fn.
-    if (ptyp == 166) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF64TRUNC(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 166) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64TRUNC(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_round(x) — roundsd xmm0, xmm0, 0 (round to nearest)
-    if (ptyp == 92) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EFARG(S, 1); EF64ROUND(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 92) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64ROUND(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f32_from(x): f64 → f32 bit pattern (cvtsd2ss). f32_to(x): f32 → f64 (cvtss2sd).
     # v6.2.18 native-float math arc. Backend emit takes the value in rax, returns
     # the converted bits in rax (full move/cvt/move sequence lives per-arch).
-    if (ptyp == 131) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF32_FROM(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
-    if (ptyp == 132) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF32_TO(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
-    if (ptyp == 83) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_SIN(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 84) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_COS(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 85) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_EXP(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 86) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_LN(S);   _expect_step(S, 11); return 1; }
-    if (ptyp == 87) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_LOG2(S); _expect_step(S, 11); return 1; }
-    if (ptyp == 88) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_EXP2(S); _expect_step(S, 11); return 1; }
+    # 6.7.23: f32_to's parameter is a binary32, so a typed f64 rounds into it, as into any f32 (6.7.6's D2): an `f64`
+    # variable holding f32_from's bits holds the widened value now (D2), and reads back the same.
+    if (ptyp == 131) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF32_FROM(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
+    if (ptyp == 132) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _f32_init_round(S, F32_TYID); EF32_TO(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
+    if (ptyp == 83) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_SIN(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 84) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_COS(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 85) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_EXP(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 86) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_LN(S);   _expect_step(S, 11); return 1; }
+    if (ptyp == 87) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_LOG2(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 88) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_EXP2(S); _expect_step(S, 11); return 1; }
     # f64v_add/sub/mul(dst, a, b, n) — SSE2 packed f64 batch operations.
     # v5.10.39 — route through _SIMD_STASH (was bare EFLSTORE pre-fix).
     # The v5.10.35 locname-staleness fix covered f64v_div/sqrt/abs/
@@ -1026,7 +1044,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp == 160) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbs = _simd_args(S, 3);
+        var vbs = _simd_args_f(S, 3, 2);
         EMIT_F64V4_SCALE(S, vbs);
         _expect_step(S, 11);
         return 1;

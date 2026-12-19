@@ -353,10 +353,10 @@ fn _tup_ek(S, sid, k): i64 {
     if (GFFK(S, sid - 1, k) == 1) { return 1; }
     return 0;
 }
-# Element `k` of multi-value fn `fi`'s declared return, by class: 1 f64, 3 bool, 0 an integer-class
-# value (i8..i64, `*T`, cstring, a `Str` / Result / Option / Tagged handle), 9 a struct value or a
-# vector (no tuple element holds one). 6.7.21 (D8): 2 an f32 instance's `T` element — no tuple element holds one
-# either, so a capture of it into a tuple is refused naming `(f32, ..)`, as an f64 one into `(i64, ..)` is.
+# Element `k` of multi-value fn `fi`'s declared return, by class: 1 f64, 3 bool, 0 an integer-class value (i8..i64,
+# `*T`, cstring, a `Str` / Result / Option / Tagged handle), 9 a struct value or a vector (no tuple element holds one).
+# 2 an f32 element, a fn's declared one (6.7.23, D20) or an f32 generic instance's `T` (6.7.21, D8) — no tuple element
+# holds one either, so a capture of it into a tuple is refused naming `(f32, ..)`, as an f64 one into `(i64, ..)` is.
 fn _mret_ek(S, fi, k): i64 {
     if ((GFLG(S, fi) & (8192 << k)) != 0) { return 3; }
     var c = GFRT(S, fi, k);

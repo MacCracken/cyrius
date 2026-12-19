@@ -494,7 +494,8 @@ fn _var_rhs_post(S, sid0, pscale, sl, start, ann): i64 {
     if (sid0 == 0 - 10) { if (GESTYPE(S) != F32_TYID) { sid0 = 0; } }   # 6.7.21 (D8): an f32 instance's, alike
     var os = _sc_small_whole(S, start);
     if (os > 0) { return os; }
-    if (_var_rhs_if64(S, start) == 1) { return 0 - 9; }   # 6.7.14 (D25 (a)): `var a = fncall0(&f);` (not fncall0's `: i64`)
+    var ir = _var_rhs_if64(S, start);   # 6.7.14 (D25 (a)): `var a = fncall0(&f);` (not fncall0's `: i64`)
+    if (ir != 0) { return ir; }
     if (sid0 != 0) { return sid0; }
     return _var_rhs_mchain(S, start, GTI(S));
 }
@@ -502,16 +503,19 @@ fn _var_rhs_post(S, sid0, pscale, sl, start, ann): i64 {
 # is declared `: f64` — inside parentheses that wrap that call alone — and the whole initialiser is still an f64: the
 # f64 `var a = f();` / `var a = (f()) * 2.0;` take (`_var_rhs_csid` / `_var_rhs_wsid`'s -9). Judged after the parse,
 # as their -9 is: a comparison or D12's integer operators leave an integer. CHANGELOG [6.7.14]
+# The return code: -9, or (6.7.23, D20) -10 for `f` declared `: f32` and an initialiser that is still an f32; else 0.
 fn _var_rhs_if64(S, start): i64 {
-    if (GESTYPE(S) != F64_TYID) { return 0; }
+    var ft = _rs_ftype(0 - 10);
+    if (GESTYPE(S) != F64_TYID) { if (GESTYPE(S) != ft) { return 0; } }
     var pe = _pw_end;
     var k = _pwrap_k(S, start);
     _pw_end = pe;
     var c = start + k;
-    if (_icall_rs_at(S, c) != 0 - 9) { return 0; }
-    if (k == 0) { return 1; }
+    var rs = _icall_rs_at(S, c);
+    if (_rs_ftype(rs) != GESTYPE(S)) { return 0; }
+    if (k == 0) { return rs; }
     if (TOKTYP(S, _call_close(S, c + 1) + 1) != 11) { return 0; }
-    return 1;
+    return rs;
 }
 # ⛔ 6.7.10 — AN UNTYPED `var c = a + b;` WHOSE OPERATOR RETURNS A STRUCT TAKES ITS TYPE AT EVERY SIZE (the
 # user's decision 12, 2026-10-12), as over 8 B, where the result's temporary BECOMES `c` (`_sc_var_receive`).
@@ -2268,7 +2272,7 @@ fn _field_load_type(S, si, fi): i64 {
 fn _fk_bx(S, si, fi): i64 { return GFFK(S, si, fi) + 16 * GFBOOL(S, si, fi); }
 fn _ifs_bx(S, k, ti, fnoff): i64 {
     _IFS_CHECK(S, k & 15, ti);
-    if ((k & 15) == 2) { _f32_init_round(S, F32_TYID); }   # 6.7.6 (D2): an f64 into an f32 field rounds
+    _flt_slot_k(S, k & 15);   # 6.7.6 (D2): an f64 into an f32 field rounds; 6.7.23 (D2): an f32 into an f64 one widens
     if (k < 16) { return 0; }
     if (_BX_IS(S) == 1) { return 0; }
     return _bx_refuse(S, ti, "cannot store a value that is not a bool into bool field ", fnoff, 0, 0 - 1);

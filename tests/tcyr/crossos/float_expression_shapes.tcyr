@@ -196,10 +196,10 @@ fn unaries(a: f64, b: f64, c: f64): i64 {
 }
 
 # ── f32, and f32 with f64 ──────────────────────────────────────────────────────────────────────
-fn As(a: f32, b: f32): i64 { var r: f32 = a + b; return r; }
-fn Ss(a: f32, b: f32): i64 { var r: f32 = a - b; return r; }
-fn Ms(a: f32, b: f32): i64 { var r: f32 = a * b; return r; }
-fn Ds(a: f32, b: f32): i64 { var r: f32 = a / b; return r; }
+fn As(a: f32, b: f32): f32 { var r: f32 = a + b; return r; }
+fn Ss(a: f32, b: f32): f32 { var r: f32 = a - b; return r; }
+fn Ms(a: f32, b: f32): f32 { var r: f32 = a * b; return r; }
+fn Ds(a: f32, b: f32): f32 { var r: f32 = a / b; return r; }
 fn singles(x: f64, y: f64, z: f64): i64 {
     var a: f32 = f32_from(x);
     var b: f32 = f32_from(y);
@@ -221,11 +221,15 @@ fn singles(x: f64, y: f64, z: f64): i64 {
     eq(d, S(M(f32_to(Ss(Ms(a, b), c)), x), D(f32_to(c), y)), "f32 expressions widened into an f64 one");
     r = f32_from(x * y - z) * a - f32_from(z / x);
     eqs(r, Ss(Ms(f32_from(S(M(x, y), z)), a), f32_from(D(z, x))), "f64 expressions rounded into an f32 one");
-    # An f32's bits handed to an f64 operation are those 32 bits, whatever the register held above them.
+    # An f32 result handed to an f64 builtin widens (6.7.23's D2), on either side; beside an f64 variable the two mix
+    # (the one warning here), and the f64 operation takes its 32 bits, whatever the register held above them.
     var pat = f32_from(x);
     d = f64_add(f32_from(x), 0.0);
-    assert_eq(d, pat & 0xFFFFFFFF, "an f32's bits as an f64's left operand");
+    eq(d, f32_to(pat), "an f32 result widened into an f64's left operand");
     d = f64_add(0.0, f32_from(x));
+    eq(d, f32_to(pat), "an f32 result widened into an f64's right operand");
+    var zero: f64 = 0.0;
+    d = zero + f32_from(x);
     assert_eq(d, pat & 0xFFFFFFFF, "an f32's bits as an f64's right operand");
     var n = 0;
     if (a * b < c + a) { n = n + 1; }

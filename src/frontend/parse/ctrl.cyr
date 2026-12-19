@@ -390,8 +390,10 @@ fn PARSE_IF_EXPR(S): i64 {
     S64(st + 56, GTI(S));
     S64(st + 64, 1);
     S64(st + 72, 0);
+    var ls = _iel_open();   # 6.7.23: its literal branches
     _ie_arm(S, st);
     _ie_finish(S, st);
+    _iel_close(S, ls);
     return 1;
 }
 # One `if` / `elif` arm (cursor on the keyword); recurses for `elif` the way PARSE_ELIF does.
@@ -487,7 +489,9 @@ fn _ie_branch(S, st): i64 {
     _fpk_want = bti;
     _fpk_ft = 0;
     _sc_beg = 0 - 1;   # only this branch's own struct-call record may match
+    var ln = vec_len(_iel_v);
     PCMPE(S);
+    _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
     _ie_kind(S, st, bti);
@@ -588,9 +592,9 @@ fn _ie_wide_name(S, noff): i64 {
     if (L64(_vars_base + vi * 8) == 16) { return 1; }
     return 0;
 }
-# The float kind a WHOLE call branch [a, b) returns: 1 a `: f64` fn (typed), 2 an f32 generic instance's `: T`
-# (typed; 6.7.21's D8), 5 / 6 a float builtin (f64 / f32 flag only), 0 any other call (an integer — a name intrinsic
-# too: GESTYPE may have leaked from its last argument), -1 not a whole call.
+# The float kind a WHOLE call branch [a, b) returns: 1 a `: f64` fn (typed), 2 a `: f32` fn (6.7.23, D20) or an f32
+# generic instance's `: T` (typed; 6.7.21's D8), 5 / 6 a float builtin (f64 / f32 flag only), 0 any other call (an
+# integer — a name intrinsic too: GESTYPE may have leaked from its last argument), -1 not a whole call.
 fn _ie_call_fk(S, bti): i64 {
     var a = _ie_unparen(S, bti, GTI(S));
     var b = _ie_pe;
@@ -637,7 +641,7 @@ fn _ie_kind(S, st, bti): i64 {
             if (ck >= 0) {
                 fbk = 0;
                 if (ck == 1) { cl = 2; typed = 1; }
-                if (ck == 2) { cl = 3; typed = 1; }   # 6.7.21 (D8): `{ gid(f) }`, an f32 instance
+                if (ck == 2) { cl = 3; typed = 1; }   # 6.7.21 (D8): `{ gid(f) }`, an f32 instance; 6.7.23: a `: f32` fn
                 if (ck == 5) { cl = 2; fbk = 1; }
                 if (ck == 6) { cl = 3; fbk = 2; }
             } else {
@@ -787,7 +791,7 @@ fn _ie_finish(S, st): i64 {
     if (cl == 3) {
         if (L64(st + 24) == 1) { SESTYPE(S, F32_TYID); } elif (fbk == 2) { _FBR_MARK(S, 2); }
     }
-    if (cl == 1) { if (fbk == 3) { _FBR_MARK(S, 3); } }
+    if (cl == 1) { if (fbk == 3 || fbk == 4) { _FBR_MARK(S, fbk); } }   # 6.7.23: 4, an f32's bits
     if (cl == 4) { _ie_struct_result(S, st); }
     if (cl == 1) { if (L64(st + 16) == 1) { _BX_MARK(S); } }
     _iep_cp = 0 - 1;   # 6.7.11: every branch a pointer (`_hl_ie_ptr`, parse/decl.cyr)

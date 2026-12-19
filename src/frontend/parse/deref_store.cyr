@@ -1096,6 +1096,8 @@ fn _deref_store(S, term): i64 {
     if (ed == 0) { ed = _amp_ew(S, d + 1, GTI(S)); }   # 6.7.16 (D21): `*(&x)` of a narrow x, at x's width
     var iw = _pp_inner(S, _pk_word(S));   # 6.7.13 (D9 (a)): `*pp += n` steps a `**T`'s pointee
     if (iw == 0) { iw = _amp_pw(S, d + 1, GTI(S)); }   # `*(&pi)` is pi
+    var f8 = 0;   # 6.7.23 (D2): through a `*f64`, whose element `_deref_ed` leaves a word: `*p = x` is `p[0] = x`
+    if (ed == 0) { f8 = _flt_ek((_pk_word(S) >> 40) & 0xFF); }
     EPUSHR(S);            # the address
     var cop = _asg_compound_tok(S);
     if (cop == 0) {
@@ -1108,6 +1110,7 @@ fn _deref_store(S, term): i64 {
                 _sc_beg = 0 - 1;   # 6.7.16 (D99): only this value's own struct-call record may match
                 _istr_dsvc(S, d, ti, term);   # PCMPE; 6.7.17 (D18): a struct value of another type through a `*Str`
                 _dsr_sres(S, d, oe, ti);   # 6.7.16 (D99): a struct result over 8 B through a `*i64`
+                if (f8 == 1) { _ifs_bx(S, 1, ti, 0); }
                 _dst_fk_chk(S, ed, ti, d);   # an f32 element: the field's checks; 6.7.16 (D70): `*(&f)` / `*(&b)`
                 _istr_dsto(S, d, ti);   # 6.7.13 (D7 (1)): an inline `Str` through a `*Str`
             }

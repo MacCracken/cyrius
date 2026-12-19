@@ -413,7 +413,8 @@ SV='struct Q { v: f64; }\nimpl Q { fn i(self, z: f64): i64 { return 1; } }\nfn h
 SW='fn main(): i64 { var a: i64[3]; a[0] = 4; a[1] = 5; a[2] = 6; var x: f64 = 1.5; var y: f32 = 1.5; var q: Q; q.v = 1.5; '
 runs SV1 55 "f64_to of an f64 and of an f32" "${SV}${SW}return a[f64_to(x)] * 10 + a[f64_to(f32_to(y))]; }\n"
 runs SV2 15 "calls that take a float and return an integer" "${SV}${SW}return a[hi(x)] + a[hs(1.5)] + a[hg<f64>(x)] + a[q.i(x)] - a[callptr(&hi, x)]; }\n"
-runs SV3 19 "a comparison, & and >>, f64_lt, &&" "${SV}${SW}return a[x > 1.0] + a[x & 0] + a[f64_lt(x, 2.0)] + a[x >> 62] + a[x > 1.0 && y > 2.0] - 4; }\n"
+# 18, not 19: `y > 2.0` with y: f32 = 1.5 is false since the literal is an f32 (6.7.23's D1); it read 2.0 as 0.0.
+runs SV3 18 "a comparison, & and >>, f64_lt, &&" "${SV}${SW}return a[x > 1.0] + a[x & 0] + a[f64_lt(x, 2.0)] + a[x >> 62] + a[x > 1.0 && y > 2.0] - 4; }\n"
 runs SV4 6 "the difference of two *f64" "${SV}${SW}var d: f64[4]; var p: *f64 = &d; var r: *f64 = p + 2; return a[r - p]; }\n"
 silent LS1 "a sibling's method called with a float gives no float" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
 

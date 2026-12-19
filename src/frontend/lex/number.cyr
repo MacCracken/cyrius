@@ -199,16 +199,19 @@ fn _bn_bitlen(b): i64 {
 }
 
 # Bits of q (2^54 <= q < 2^56), the value being q * 2^-k plus a tail that is nonzero when
-# st != 0, rounded to binary64: nearest, ties to even; subnormal below 2^-1022; +inf at or
+# st != 0, rounded to a binary format of `mb` fraction bits and exponent bias `bias` (binary64 52 / 1023,
+# binary32 23 / 127): nearest, ties to even; subnormal below 2^(1 - bias); +inf at or
 # past the overflow threshold.
-fn _flit_round(q, k, st): i64 {
+fn _flit_round(q, k, st, mb, bias): i64 {
     var lq = 0;
     var t = q;
     while (t != 0) { lq = lq + 1; t = t >> 1; }
     var e = lq - 1 - k;
-    if (e > 1023) { return 0x7FF0000000000000; }
-    var s = lq - 53;
-    if (e < 0 - 1022) { s = s + (0 - 1022 - e); }
+    var inf = (2 * bias + 1) << mb;
+    var emin = 1 - bias;
+    if (e > bias) { return inf; }
+    var s = lq - 1 - mb;
+    if (e < emin) { s = s + (emin - e); }
     if (s > 57) { return 0; }
     var m = q >> s;
     var half = 1 << (s - 1);
@@ -218,11 +221,11 @@ fn _flit_round(q, k, st): i64 {
         if (sticky != 0) { m = m + 1; }
         elif ((m & 1) != 0) { m = m + 1; }
     }
-    # Subnormal: the bits ARE m (a carry to 2^52 is exactly the smallest normal).
-    if (e < 0 - 1022) { return m; }
-    # Normal: m in [2^52, 2^53]; a carry to 2^53 bumps the exponent, and past 1023 is +inf.
-    var bits = ((e + 1022) << 52) + m;
-    if (bits >= 0x7FF0000000000000) { return 0x7FF0000000000000; }
+    # Subnormal: the bits ARE m (a carry to 2^mb is exactly the smallest normal).
+    if (e < emin) { return m; }
+    # Normal: m in [2^mb, 2^(mb + 1)]; a carry to the upper end bumps the exponent, and past the bias is +inf.
+    var bits = ((e + bias - 1) << mb) + m;
+    if (bits >= inf) { return inf; }
     return bits;
 }
 
@@ -239,7 +242,8 @@ fn _flit_divq(a, d): i64 {
     return q;
 }
 
-# Bits of n * 10^e10, n a nonzero bignum in the first scratch slot.
+# Binary64 bits of n * 10^e10, n a nonzero bignum in the first scratch slot; its binary32 bits in `_flit_s`, rounded from
+# the same quotient and tail, not from the binary64 (6.7.23, D3).
 fn _flit_scale(e10): i64 {
     var a = _flb;
     var d = _flb + _FLB_W * 8;
@@ -252,7 +256,9 @@ fn _flit_scale(e10): i64 {
     if (k >= 0) { _bn_shl(a, k); } else { _bn_shl(d, 0 - k); }
     _bn_shl(d, 55);
     var q = _flit_divq(a, d);
-    return _flit_round(q, k, load64(a));
+    var st = load64(a);
+    _flit_s = _flit_round(q, k, st, 23, 127);
+    return _flit_round(q, k, st, 52, 1023);
 }
 
 # Index (0-based, `_` and `.` skipped) of the first nonzero digit of the literal at
@@ -288,8 +294,10 @@ fn _flit_last(S, p0, pe): i64 {
 }
 
 # Correctly rounded binary64 bits of the decimal literal at [p0, pe), which has `fd`
-# fraction digits and `nd` digits in all.
+# fraction digits and `nd` digits in all; its correctly rounded binary32 bits in `_flit_s`.
+var _flit_s = 0;
 fn _flit_bits(S, p0, pe, fd, nd): i64 {
+    _flit_s = 0;
     var i0 = _flit_scan(S, p0, pe);
     if (i0 < 0) { return 0; }
     var i1 = _flit_last(S, p0, pe);
@@ -317,7 +325,7 @@ fn _flit_bits(S, p0, pe, fd, nd): i64 {
     var e10 = (nd - 1 - iu) - fd;
     var top = iu - i0 + 1 + e10;
     if (top <= 0 - 324) { return 0; }
-    if (top > 309) { return 0x7FF0000000000000; }
+    if (top > 309) { _flit_s = 0x7F800000; return 0x7FF0000000000000; }
     return _flit_scale(e10);
 }
 
@@ -410,10 +418,10 @@ fn LEXDEC(S, p): i64 {
                         # BITS (FLIT_NUM); the backends load them as one 64-bit immediate. See
                         # the block above _bn_muladd for what the i64 numer/denom pair did.
                         var bits = _flit_bits(S, p0, p, fd, nd + fd);
-                        var fidx = FLIT_ADD(bits);
-                        if (fidx < 0) {
+                        if (_flit_full() == 1) {
                             _lex_die(S, p0, "too many distinct float literals (raise _FLIT_CAP in src/common/util.cyr)");
                         }
+                        var fidx = FLIT_ADD(bits, _flit_s);
                         ADDTOK(S, 61, fidx);
                         return p;
                     } } }

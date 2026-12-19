@@ -4485,7 +4485,7 @@ fn _fn_ret_stash_scan(S, fi): i64 {
                     }
                 } else {
                     # The register-shaped returns (rax / rax:rdx / xmm0 — not the retptr stash, which takes arg-reg 0
-                    # and shifts every parameter): i8 .. i64, f64 (xmm0 on Win64 too), Result / Option / Tagged /
+                    # and shifts every parameter): i8 .. i64, f64 / f32 (xmm0 on Win64 too), Result / Option / Tagged /
                     # cstring (pointers), and off PE every vector: Win64 returns a vector through the retptr (MS x64,
                     # a composite over 8 B). The vector test asks the classifier, FINDSTRUCT first, so a new vector
                     # type never defaults to the stash (v6.4.6); f64v2 / f64v4 / f32v4 count by name alone, as they

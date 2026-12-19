@@ -21,7 +21,7 @@
 #   W  x86_64, compile only: R1 draws no warning (3 before); and a generic's f64 result mixes like an
 #      f64 value — `gid(h) * 2` is a kind 1 as `h * 2` is, `2 * gid(h)` a kind 2, `p.id(h) * 2.0`
 #      clean (was a kind 2); the rule's edge keeps its kind 2: `gid(h * 2.0) * 2.0` (not the whole
-#      argument: T = i64); and (6.7.21, the user's D8) `gid(f) * 2.0` with `f: f32` binds T = f32, an f32
+#      argument: T = i64); and (6.7.21, the user's D8) `gid(f) * dv` with `f: f32` binds T = f32, an f32
 #      times an f64 — a kind 5 (it was a kind 2 while f32 was no type argument and ran the i64 instance)
 #   B  x86_64, compile only: a bound is met at the type the call binds - `gb(h)` and `p.bm(h)` with only
 #      `impl Show for i64` are refused, each note naming `impl Show for f64`, as `gb<f64>(h)` always was
@@ -191,7 +191,7 @@ fn main(): i64 {
     var p = P { 1 };
     var a = gid(h) * 2;
     var b = gid(h * 2.0) * 2.0;
-    var c = gid(f) * 2.0;
+    var dv: f64 = 2.0; var c = gid(f) * dv;
     var d = p.id(h) * 2.0;
     var e = 2 * gid(h);
     var g = h * 2;
@@ -214,7 +214,7 @@ wrow() {
 }
 wrow 9 "$K1" "gid(h) * 2 (line 9) — an f64 times an integer"
 wrow 10 "$K2" "gid(h * 2.0) * 2.0 (line 10) — not the whole argument: T = i64"
-wrow 11 "$K5" "gid(f) * 2.0, f: f32 (line 11) — T = f32 (6.7.21, D8): an f32 times an f64"
+wrow 11 "$K5" "gid(f) * dv, f: f32, dv: f64 (line 11) — T = f32 (6.7.21, D8): an f32 times an f64"
 wrow 12 none "p.id(h) * 2.0 (line 12)"
 wrow 13 "$K2" "2 * gid(h) (line 13)"
 wrow 14 "$K1" "h * 2, the f64 control (line 14)"

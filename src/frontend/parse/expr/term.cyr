@@ -143,8 +143,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
         if (typ == 8) {
             var mulst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
-            if (mulst == F64_TYID) { var fa = EFSPILL(S, 1); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 2, fa); SESTYPE(S, F64_TYID); _cfo = 0; }
-            elif (mulst == F32_TYID) { var fa = EFSPILL(S, 2); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 2, fa); SESTYPE(S, F32_TYID); _cfo = 0; }
+            if (mulst == F64_TYID || mulst == F32_TYID) { _flt_arith(S, mulst, 2); }
             elif (mulst > 0) { EMIT_OP_DISPATCH(S, mulst, "mul", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
             else {
                 # Constant fold: NUM * NUM where both and result are small positive
@@ -204,8 +203,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
         else { if (typ == 9) {
                 var divst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
                 STI(S, GTI(S) + 1);
-                if (divst == F64_TYID) { var fa = EFSPILL(S, 1); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 3, fa); SESTYPE(S, F64_TYID); _cfo = 0; }
-                elif (divst == F32_TYID) { var fa = EFSPILL(S, 2); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 3, fa); SESTYPE(S, F32_TYID); _cfo = 0; }
+                if (divst == F64_TYID || divst == F32_TYID) { _flt_arith(S, divst, 3); }
                 elif (divst > 0) { EMIT_OP_DISPATCH(S, divst, "div", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
                 else {
                     if (_cfo == 1) { if (_cf_fac(S) == 1) {   # 6.7.14: a literal or a constant name
@@ -224,7 +222,10 @@ fn _PARSE_TERM_IMPL(S): i64 {
                 if (divst <= 0) { _INT_F64_MIX(S); }
             }
             else { if (typ == 34) {
-                    STI(S, GTI(S) + 1); ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; EMOVDR(S); _cfo = 0;
+                    var mlt = _FBR_ST(S);
+                    STI(S, GTI(S) + 1); ESPILL(S); _fac_q(S);
+                    _flt_mod_warn(S, mlt, _FBR_ST(S));
+                    EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; EMOVDR(S); _cfo = 0;
                 }
                 else { if (typ == 38) {
                         STI(S, GTI(S) + 1);
@@ -773,6 +774,10 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     # found bite 5's flat 0 stepped a `: *i32` result by 1. The `+` / `-` loop takes it as its left
     # step (`v + q + 1`), and the `*` / `/` loop skips its own reset (`v * q + 1`). CHANGELOG [6.7.9]
     SPSC(S, _fn_ret_ps(ofi));
+    # ⛔ 6.7.23 — AND A `: f64` / `: f32` OPERATOR FN'S RESULT IS THAT FLOAT, as its free call's and its method call's are
+    # (6.5.21, 6.7.9). It was an untyped word: `q * q + q * q` added two doubles' bits in silence, `-(q * q)` negated them
+    # as an integer, `q * q < 3.0` compared them, and `(q * q) * 2.0` was 0. CHANGELOG [6.7.23]
+    _call_ret_flt(S, GFRS(S, ofi));
     _sc_post_small(S, ofi, opnoff, beg);   # 6.6.11: a <= 8 B struct result, for the destination's type check
     return 0;
 }

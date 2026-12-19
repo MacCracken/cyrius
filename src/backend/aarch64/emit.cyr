@@ -4429,6 +4429,24 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
     return 0;
 }
 
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`, as x86/float.cyr's: emitted anew at the
+# cursor; with code after it, in place, the words left over repeating the last one (a movz / movk again is the same
+# value). It fits because EMOVI ALWAYS emits the low movz, a zero halfword included: a nonzero binary64 has its exponent
+# in the top halfword, so its load is at least two words, and a binary32's is at most two. Counting nonzero halfwords it
+# would not (3 * 2^-134 has one as binary64, 0x37A8000000000000, and two as binary32, 0x00018000): an EMOVI that drops a
+# zero low movz must pad the load here, or a left literal overruns the next instruction. Nor does that f32 widened (`k`
+# 3, always at the same length, as x86/float.cyr's) need more: the binary64 of a literal whose two roundings differ lies
+# on a midpoint of two f32s, and it is that midpoint with its last bit carried away. CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    SCP(S, b);
+    EMOVI(S, v);
+    if (e == c) { if (k != 3) { _cg_stamps_void(b + 4, e); return 0; } }
+    while (GCP(S) < e) { EW(S, load32(_codebuf_base + GCP(S) - 4)); }
+    SCP(S, c);
+    return 0;
+}
+
 # f32_from(x): f64 (bit pattern in x0) → f32 (bit pattern in w0). v6.2.18.
 fn EF32_FROM(S): i64 {
     EFARG(S, 1);

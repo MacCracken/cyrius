@@ -81,7 +81,7 @@
 #      docs/development/issues/archived/2026-10-18-generic-trait-member-type-parameter-unknown-after-fn-pointer-type.md
 #      Mutant (2026-10-20): the lane's previous compiler (7a6df215c, no step-over) -> RED 3: TP1 TP2 TP3 (refused)
 #   TM (6.7.16, the user's D9, 2026-10-19) a member's return is held to a fn's WHOLE return set, as 6.7.15's D9 / D3 held
-#      it for `Vec` / `u128`: `: u8`..`: u64`, `: f32` and an enum are "type 'u8' cannot be a fn return type" with a fn's
+#      it for `Vec` / `u128`: `: u8`..`: u64` and an enum are "type 'u8' cannot be a fn return type" with a fn's
 #      note, and a `*fn( .. )` return is "a fn-pointer type `*fn( .. )` cannot be a fn return type" — each compiled,
 #      though no impl could define it. TM1 the filed repro verbatim: exactly five lines, one per member (it built: exit
 #      4), each with the note; TM2 the set a fn returns still compiles and runs (i64, f64, bool, a struct, `*u8`, Result,
@@ -126,7 +126,7 @@
 #      the lane's head aff3849ff -> RED 2: TRR3 TRR4 (two lines); `_ta_over`'s arm without its `_syntax_only` guard ->
 #      RED 1: TRR6 (no line)
 #      TRR9 (6.7.16, f16 FG1) `--syntax-only` keeps the impl's "returns .., trait declares .." line where the reader's own
-#      refusal is silent under lint, as TRR6 does for D5: a member's `: u8` / `: f32` / enum (D9) and either side's
+#      refusal is silent under lint, as TRR6 does for D5: a member's `: u8` / enum (D9) and either side's
 #      `Pt<i64>` / `i64<u8>` (D7 / 6.7.15's D6) were counted as refused, and lint passed the program (rc 0, no line;
 #      6.7.15 printed the line). TRR9-TRR9d the review's dd2 / dd1 / dd3 / dd4, each 6.7.15's text; TRR9e control: an
 #      impl's `: u8` against a member's `: i64` stays silent under lint (6.7.15's verdict: a method's `: u8` arm is
@@ -497,14 +497,14 @@ cat > "$T/tm1.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 struct P { x; }
 enum Color { Red, Green }
-trait Sh { fn a(self): u8; fn b(self): f32; fn c(self): Color; fn d(self): *fn(i64): i64; fn e(self): u64; }
+trait Sh { fn a(self): u8; fn b(self): u32; fn c(self): Color; fn d(self): *fn(i64): i64; fn e(self): u64; }
 fn main(): i64 { return 4; }
 syscall(60, main());
 EOF
 FR="cannot be a fn return type"
 FP='a fn-pointer type `*fn( .. )` cannot be a fn return type'
-lines_are tm1 "TM1: the filed repro verbatim (it built: exit 4) — one line per member" \
-    "4:24: type 'u8' $FR" "4:40: type 'f32' $FR" "4:57: type 'Color' $FR" "4:76: $FP" "4:103: type 'u64' $FR"
+lines_are tm1 "TM1: the filed repro (its : f32 member is a return type since 6.7.23, here : u32; it built: exit 4) — one line per member" \
+    "4:24: type 'u8' $FR" "4:40: type 'u32' $FR" "4:57: type 'Color' $FR" "4:76: $FP" "4:103: type 'u64' $FR"
 n=$(grep -c "^  note: a return type is a struct" "$T/tm1.err" || true)
 if [ "$n" -eq 5 ]; then ok "TM1b: ... each with a fn's return-type note"; else bad "TM1b: $n notes (want 5)"; fi
 cat > "$T/tm2.cyr" <<'EOF'
@@ -558,9 +558,9 @@ grep '^error' "$T/tm3.err" > "$T/tm3.got" || true
 printf 'error:<source>:4:76: %s\n' "$FP" > "$T/tm3.want"
 if [ "$rc" -ne 0 ] && cmp -s "$T/tm3.got" "$T/tm3.want"; then ok "TM3: --syntax-only reports the *fn( .. ) line alone (as it does a fn's : *fn( .. ))"
 else bad "TM3: --syntax-only rc $rc: $(tr '\n' '|' < "$T/tm3.got")"; fi
-printf 'include "lib/syscalls.cyr"\nstruct P { x; }\nenum Color { Red, Green }\ntrait Sh { fn a(self): u8; fn b(self): f32; fn c(self): Color; fn e(self): u64; }\nsyscall(60, 4);\n' > "$T/tm3b.cyr"
+printf 'include "lib/syscalls.cyr"\nstruct P { x; }\nenum Color { Red, Green }\ntrait Sh { fn a(self): u8; fn b(self): u32; fn c(self): Color; fn e(self): u64; }\nsyscall(60, 4);\n' > "$T/tm3b.cyr"
 rc=0; "$CC" --syntax-only < "$T/tm3b.cyr" > "$T/tm3b.bin" 2> "$T/tm3b.err" || rc=$?
-if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/tm3b.err"; then ok "TM3b: --syntax-only is silent on u8 / f32 / an enum / u64, as for a fn's"
+if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/tm3b.err"; then ok "TM3b: --syntax-only is silent on u8 / u32 / an enum / u64, as for a fn's"
 else bad "TM3b: --syntax-only rc $rc: $(grep '^error' "$T/tm3b.err" | head -1)"; fi
 printf "$R"'trait Sd { fn d(self): *fn(i64): i64; }\nsyscall(60, 4);\n' > "$T/tm4.cyr"
 refused_at tm4 "$FP" 3:24 "TM4: V4's Sd member (it built) — refused at its *"
@@ -624,11 +624,15 @@ lint_is trr9f "TRR9f: the method's side — an impl's : *Pt<i64> (6.7.15's D6, s
 printf "$PQ"'trait T2 { fn sh(self): i64; }\nimpl T2 for P { fn sh(self): i64<u8> { return 0; } }\nfn main(): i64 { return 0; }\n' > "$T/trr9g.cyr"
 lint_is trr9g "TRR9g: the method's side — an impl's scalar : i64<u8> against : i64" \
     "3:30: 'P.sh' returns i64<u8>, trait 'T2' declares i64"
-printf "$PQ"'trait T2 { fn sh(self): f32; fn t(self): i64<u8>; }\nimpl T2 for P { fn sh(self): i64 { return 0; } fn t(self): i64 { return 0; } }\nfn main(): i64 { return 0; }\n' > "$T/trr9h.cyr"
-lint_is trr9h "TRR9h: a member's : f32 and its scalar : i64<u8> — one impl line each" \
-    "3:30: 'P.sh' returns i64, trait 'T2' declares f32" "3:60: 'P.t' returns i64, trait 'T2' declares i64<u8>"
+printf "$PQ"'trait T2 { fn sh(self): u32; fn t(self): i64<u8>; }\nimpl T2 for P { fn sh(self): i64 { return 0; } fn t(self): i64 { return 0; } }\nfn main(): i64 { return 0; }\n' > "$T/trr9h.cyr"
+lint_is trr9h "TRR9h: a member's : u32 and its scalar : i64<u8> — one impl line each" \
+    "3:30: 'P.sh' returns i64, trait 'T2' declares u32" "3:60: 'P.t' returns i64, trait 'T2' declares i64<u8>"
 lines_are trr9h "TRR9i: TRR9h compiled — the members' refusals alone (no impl line beside them)" \
-    "2:25: type 'f32' $FR" "2:42: 'i64' takes no type arguments"
+    "2:25: type 'u32' $FR" "2:42: 'i64' takes no type arguments"
+# 6.7.23 (the user's D20): a member's `: f32` is a return type, so an impl that returns another is the impl's error.
+printf "$PQ"'trait T2 { fn sh(self): f32; }\nimpl T2 for P { fn sh(self): i64 { return 0; } }\nfn main(): i64 { return 0; }\n' > "$T/trr9j.cyr"
+lines_are trr9j "TRR9j: a member's : f32 against an impl's : i64, compiled" \
+    "3:30: 'P.sh' returns i64, trait 'T2' declares f32"
 # ── TRR7 / TRR8 / TRR10 / TRR11 (6.7.16, f16 FG3, the user's D88) — a list after Result / Option / an enum, by declaration ──
 printf "$PQ"'trait T2 { fn sh(self): i64; }\nimpl T2 for P { fn sh(self): Option<i64> { return 0; } }\nfn main(): i64 { return 0; }\n' > "$T/trr7.cyr"
 lines_are trr7 "TRR7: the residual — a method's : Option<i64> against : i64 is the reader's one line (it was the impl's + \"expected '{', got '<'\" + \"undefined variable 'i64'\")" \

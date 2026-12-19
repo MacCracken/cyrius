@@ -1,0 +1,170 @@
+# f32_const.tcyr — 6.7.23 (D21, the user's decision, 2026-12-19): `const K: f32 = 0.99;` IS AN f32 WHEREVER IT IS USED.
+#
+# A const took no annotation, so an f32 constant was a `var` holding a bit pattern computed elsewhere
+# (docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md). Its literal is rounded once from its digits; an f64
+# value rounds, an f32 one is kept. The refusals and warnings are tests/gates/frontend/const_checked.sh's F rows.
+# CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+struct P { v: f32; d: f64; n: i64; }
+fn w(a): i64 { return load32(a) & 0xFFFFFFFF; }
+fn w8(a): i64 { return load64(a); }
+
+# Read above its declaration, in the zone.
+var ZE: f32 = K;
+const K: f32 = 0.99;
+const M: f32 = 1.0000000596046448;    # the f32 nearest the decimal: 0x3F800001 (through an f64, 0x3F800000)
+const N: f32 = -0.5;
+const D = 0.1;
+const FD: f32 = D;                    # from an f64 const
+const FX: f32 = 0.1 * 0.1;            # f64 arithmetic, rounded once
+const FK: f32 = K;                    # from an f32 const
+const AA = K * K;                     # arithmetic on f32s is an f32's
+const AB = K * 2.0;                   # a literal beside one is an f32
+const AC = 2.0 - K;
+const AD = K / N + M;
+const CM = K < 1.0 && N < K;
+const CI = if (K > 0.5) { K } else { N };
+const Z0: f32 = 0;                    # 0's bits are 0.0's
+const INF: f32 = 0x7F800000;          # a binary32 pattern no literal spells
+const W = wide(K);
+const H = half(K);
+pub const PK: f32 = 0.25;
+const fn wide(x: f32): f64 { return x; }
+const fn half(x: f32): f32 { const S: f32 = 0.5; return x * S; }
+const fn many(n): f32 { const S: f32 = 0.1; var t: f32 = 0.0; for (var i = 0; i < n; i = i + 1) { t = t + S; } return t; }
+const MA = many(10);
+#assert K < 1.0, "an f32 const in an assertion";
+#assert half(0.5) == 0.25, "a const fn's f32";
+enum E { EA = if (K < 1.0) { 3 } else { 4 }; }
+
+var ZU = K;
+var ZD: f64 = K;
+var ZN: f32 = -K;
+var ZX: f32 = K * 2.0 + N;
+var ZL: f32[4] = { K, -K, M, K * 2.0 };
+var ZF: f64[2] = { K, D };
+var ZP = P { K, K, 1 };
+var ZG = gid(K);
+
+fn take(x: f32): i64 { return load32(&x); }
+fn taked(x: f64): i64 { return load64(&x); }
+fn dflt(n, x: f32 = K): i64 { return load32(&x); }
+fn dfltd(n, x: f64 = K): i64 { return load64(&x); }
+fn dflt2(n, d: f64 = D, x: f32 = 0x7FC00000): i64 { return load32(&x); }
+#inline
+fn itake(x: f32): i64 { return load32(&x); }
+fn gid<T>(x: T): T { return x; }
+fn gsz<T>(x: T): i64 { return sizeof(T); }
+fn ret(): f32 { return K; }
+fn retd(): f64 { return K; }
+fn two(): (f32, i64) { return (K, 7); }
+impl P { fn set(self, x: f32): i64 { return load32(&x); } }
+
+fn reads(x: f32): i64 {
+    var r: f32 = K; assert_eq(w(&r), 0x3F7D70A4, "R1: 0.99f");
+    r = M; assert_eq(w(&r), 0x3F800001, "R2: rounded once");
+    r = N; assert_eq(w(&r), 0xBF000000, "R3: negative");
+    r = FD; assert_eq(w(&r), 0x3DCCCCCD, "R4: from an f64 const");
+    r = FX; assert_eq(w(&r), 0x3C23D70A, "R5: from f64 arithmetic");
+    r = FK; assert_eq(w(&r), 0x3F7D70A4, "R6: from an f32 const");
+    r = x * K; assert_eq(w(&r), 0x3FFD70A4, "R7: x * K");
+    r = K * x; assert_eq(w(&r), 0x3FFD70A4, "R8: K * x");
+    r = K * 2.0; assert_eq(w(&r), 0x3FFD70A4, "R9: beside a literal");
+    r = 2.0 * K; assert_eq(w(&r), 0x3FFD70A4, "R10: a literal on the left");
+    r = x; r *= K; assert_eq(w(&r), 0x3FFD70A4, "R11: OP=");
+    r = -K; assert_eq(w(&r), 0xBF7D70A4, "R12: negated");
+    r = -(K); assert_eq(w(&r), 0xBF7D70A4, "R13: ... in parentheses");
+    assert_eq(K < x, 1, "R14: compared");
+    assert_eq(x > K, 1, "R15: ... on the right");
+    r = K; assert_eq(r == K, 1, "R16: equal to what it was stored in");
+    var u = K; r = u * 2.0; assert_eq(w(&r), 0x3FFD70A4, "R17: an untyped variable of it is an f32");
+    var d: f64 = K; assert_eq(w8(&d), 0x3FEFAE1480000000, "R18: into an f64, widened");
+    d = f64_sqrt(PK); assert_eq(w8(&d), 0x3FE0000000000000, "R19: into a float builtin");
+    d = f32_to(K); assert_eq(w8(&d), 0x3FEFAE1480000000, "R20: f32_to");
+    var p: P; p.v = K; assert_eq(w(&p), 0x3F7D70A4, "R21: a field");
+    var q = P { K, K, 1 }; assert_eq(w(&q), 0x3F7D70A4, "R22: a struct literal's f32");
+    assert_eq(w8(&q + 4), 0x3FEFAE1480000000, "R23: ... its f64");
+    var a: f32[2]; a[1] = K; assert_eq(w(&a + 4), 0x3F7D70A4, "R24: an element");
+    r = if (x > 1.0) { K } else { x }; assert_eq(w(&r), 0x3F7D70A4, "R25: a branch of an if-expression");
+    var f = |k| { var z: f32 = K; return load32(&z); }; assert_eq(callptr(f, 0), 0x3F7D70A4, "R26: in a closure");
+    r = INF; assert_eq(w(&r), 0x7F800000, "R27: a pattern");
+    r = Z0; assert_eq(w(&r), 0, "R28: 0");
+    return 0;
+}
+fn args(): i64 {
+    assert_eq(take(K), 0x3F7D70A4, "A1: an argument");
+    assert_eq(taked(K), 0x3FEFAE1480000000, "A2: an f64 one, widened");
+    assert_eq(dflt(1), 0x3F7D70A4, "A3: a parameter default");
+    assert_eq(dfltd(1), 0x3FEFAE1480000000, "A4: an f64 parameter's");
+    assert_eq(dflt2(1), 0x7FC00000, "A5: a pattern default after a float one keeps its bits");
+    assert_eq(itake(K), 0x3F7D70A4, "A6: an #inline fn's");
+    var p: P; assert_eq(p.set(K), 0x3F7D70A4, "A7: a method's");
+    var r: f32 = ret(); assert_eq(w(&r), 0x3F7D70A4, "A8: returned");
+    var d: f64 = retd(); assert_eq(w8(&d), 0x3FEFAE1480000000, "A9: from an f64 fn");
+    var t, n = two(); r = t; assert_eq(w(&r) + n - 7, 0x3F7D70A4, "A10: a multi-value element");
+    r = gid(K) * 2.0; assert_eq(w(&r), 0x3FFD70A4, "A11: binds a type parameter to f32");
+    assert_eq(gsz(K), 4, "A12: ... sizeof(T) is 4");
+    d = gid(D) * 2.0; assert_eq(w8(&d), 0x3FC999999999999A, "A13: an f64 const binds f64, as its literal does");
+    assert_eq(gsz(D), 8, "A14: ... 8");
+    return 0;
+}
+fn computed(): i64 {
+    var r: f32 = AA; assert_eq(w(&r), 0x3F7AE7D6, "C1: K * K, as at run time");
+    var k: f32 = K; var s: f32 = k * k; assert_eq(w(&s), w(&r), "C2: ... the same bits");
+    r = AB; assert_eq(w(&r), 0x3FFD70A4, "C3: K * 2.0");
+    r = AC; assert_eq(w(&r), 0x3F8147AE, "C4: 2.0 - K");
+    r = AD; s = k / N + M; assert_eq(w(&r), w(&s), "C5: K / N + M, as at run time");
+    assert_eq(CM, 1, "C6: comparisons");
+    r = CI; assert_eq(w(&r), 0x3F7D70A4, "C7: an if-expression");
+    var d: f64 = W; assert_eq(w8(&d), 0x3FEFAE1480000000, "C8: a const fn's f64 of an f32 argument");
+    r = H; assert_eq(w(&r), 0x3EFD70A4, "C9: a const fn's f32");
+    r = MA; s = many(10); assert_eq(w(&r), w(&s), "C10: a loop, compile time == run time");
+    assert_eq(EA, 3, "C11: in an enum value");
+    return 0;
+}
+fn locals(x: f32): i64 {
+    const L: f32 = 0.99;
+    const LM: f32 = 1.0000000596046448;
+    const LD: f32 = D;
+    const LA = L * 2.0;
+    var r: f32 = L; assert_eq(w(&r), 0x3F7D70A4, "L1: a local const");
+    r = LM; assert_eq(w(&r), 0x3F800001, "L2: rounded once");
+    r = LD; assert_eq(w(&r), 0x3DCCCCCD, "L3: from an f64 const");
+    r = x * L; assert_eq(w(&r), 0x3FFD70A4, "L4: in arithmetic");
+    r = LA; assert_eq(w(&r), 0x3FFD70A4, "L5: a const of it");
+    r = -L; assert_eq(w(&r), 0xBF7D70A4, "L6: negated");
+    var f = |k| { var z: f32 = L; return load32(&z); }; assert_eq(callptr(f, 0), 0x3F7D70A4, "L7: in a closure");
+    r = gid(L) * 2.0; assert_eq(w(&r), 0x3FFD70A4, "L8: binds a type parameter to f32");
+    { const L: f32 = 0.5; r = L; assert_eq(w(&r), 0x3F000000, "L9: in an inner scope"); }
+    r = L; assert_eq(w(&r), 0x3F7D70A4, "L10: the outer one after it");
+    return 0;
+}
+
+alloc_init();
+var zr: f32 = 0.0;
+assert_eq(w(&ZE), 0x3F7D70A4, "Z1: read above its declaration");
+zr = ZU * 2.0; assert_eq(w(&zr), 0x3FFD70A4, "Z2: an untyped zone global of it is an f32");
+assert_eq(w8(&ZD), 0x3FEFAE1480000000, "Z3: an f64 one, widened");
+assert_eq(w(&ZN), 0xBF7D70A4, "Z4: negated");
+assert_eq(w(&ZX), 0x3FBD70A4, "Z5: arithmetic on it");
+assert_eq(w(&ZL), 0x3F7D70A4, "Z6: in an f32 list");
+assert_eq(w(&ZL + 4), 0xBF7D70A4, "Z7: ... negated");
+assert_eq(w(&ZL + 8), 0x3F800001, "Z8: ... rounded once");
+assert_eq(w(&ZL + 12), 0x3FFD70A4, "Z9: ... arithmetic");
+assert_eq(w8(&ZF), 0x3FEFAE1480000000, "Z10: in an f64 list, widened");
+assert_eq(w(&ZP), 0x3F7D70A4, "Z11: in a struct literal");
+assert_eq(w8(&ZP + 4), 0x3FEFAE1480000000, "Z12: ... its f64 field");
+zr = ZG * 2.0; assert_eq(w(&zr), 0x3FFD70A4, "Z13: through a generic");
+var LT = K;
+zr = LT * 2.0; assert_eq(w(&zr), 0x3FFD70A4, "Z14: an untyped global after the first statement");
+reads(2.0);
+args();
+computed();
+locals(2.0);
+var r = assert_summary();
+syscall(60, r);
