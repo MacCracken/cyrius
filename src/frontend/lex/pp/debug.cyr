@@ -227,7 +227,7 @@ fn PP_DERIVE_DEBUG_BODY(S, out, op): i64 {
     var fc = load64(S + 0x197010);
     if (fc + _pp_dfull == 0) { return op; }   # PP_DERIVE_SERIALIZE_BODY's rule: a body never closed, or with no first name
     PP_DBG_ADD(1);
-    if (_pp_dfull == 0) { return PP_DBG_STUB(out, op); }
+    if (_pp_dfull == 0) { return PP_DBG_STUB(S, out, op); }
     _pp_ddbg = 1;
     if (_pp_decl_is_enum > _pp_decl_un) { op = PP_DBG_ENUM(S, out, op, fc); }
     else {
@@ -241,8 +241,10 @@ fn PP_DERIVE_DEBUG_BODY(S, out, op): i64 {
     return op;
 }
 # The parser refuses the declaration at its place; a program that calls its Debug has that one error to read (PP_DTAG_STUB).
-fn PP_DBG_STUB(out, op): i64 {
-    op = PP_DTAG_STUB1(out, op, "public fn ", "_debug(p, sb, alternate) { return 0; }\n");
+fn PP_DBG_STUB(S, out, op): i64 {
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_debug(p, sb, alternate) {\n");
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = op + PP_EMIT_STR(out, op, "return 0;\n}\n");
     return PP_DTAG_STUB1(out, op, "public fn _", "_debug_at(_a, _sb, _p, _alt, _lv) { return 0; }\n");
 }
 # `<public >fn <pre><T><rest>`.

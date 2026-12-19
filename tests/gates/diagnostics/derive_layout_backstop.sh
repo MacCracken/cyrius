@@ -27,6 +27,8 @@
 #      layout behind the parser's error (it did: the refused type has no size to hold one against)
 #   J  (6.7.23) an `enum E: union` with a payload of a plain struct: the derive cannot see its size, so the payload is refused
 #      by name, also beside a larger one, where the two sizes agree; with the struct derived the enum builds at its real size
+#   K  (6.7.23) a field the parser refuses and the walk reads on: one error for the struct, for each that holds it, an `E: union`
+#      too, under every derive; a program's own `#assert` of its size says nothing either, and one of another type still does
 #   F  a derived struct NAME declared twice with a different LAYOUT -> refused, by the
 #      redefinition's own message naming the struct (6.6.11; it was exempt, and built rc 0 with
 #      the second definition's accessors running against the first's layout). Four shapes: a
@@ -79,6 +81,12 @@
 # -> E RED. Skip it for a redefined name (6.6.7-6.6.10) -> F RED. Compare the size only (the
 # first 6.6.11 cut) -> the swapped-fields F row RED. Drop the size / name / offset comparison
 # -> the narrower-last-field / swapped / moved F row RED. Refuse any second definition -> G RED.
+# mutant: refused_has_size src/frontend/parse/types/slice_type.cyr _tn_sizeof "if (_sd_refused(_tn_val(c)) == 1) {" => "if (_sd_refused(_tn_val(c)) == 2) {" -> "K:"
+# mutant: holder_has_size src/frontend/parse/types/struct_def.cyr _sd_end "elif (_sd_holds(S, sid - 1) == 1) {" => "elif (_sd_holds(S, sid - 1) == 2) {" -> "K:"
+# mutant: early_refusal src/frontend/parse/types/struct_def.cyr _sd_end "if (_ann_said(S, b0, GTI(S)) == 1) {" => "if (_ann_said(S, b0, GTI(S)) == 2) {" -> "K:"
+# mutant: enum_has_size src/frontend/parse/types/enum_union.cyr _eu_end "if (_sd_refused(_eu_usi + 1) == 1) {" => "if (_sd_refused(_eu_usi + 1) == 2) {" -> "K:"
+# mutant: every_assert_dropped src/frontend/parse/types/slice_type.cyr _tn_sizeof "if (_sd_refused(_tn_val(c)) == 1) {" => "if (_sd_ref != 0) {" -> "K2"
+# mutant: enum_disarms src/frontend/lex/pp/derive.cyr PP_DFSZ "if (load64(_pp_derive_isen + (r - 1) * 8) != 1) {" => "if (r > 0) {" -> "K3"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -155,6 +163,43 @@ build e2
 if [ "$rc" -eq 0 ]; then bad "E2: a malformed body built (rc 0)"
 elif [ "$(grep -cE '^(error|warning)' "$T/e2.err")" -ne 1 ]; then bad "E2: the holder of a refused type has an error of its own: $(grep -E '^(error|warning)' "$T/e2.err" | tail -1)"
 else ok "E2: a struct that holds a type the parser refuses says nothing more"; fi
+
+# --- K: a field the parser refuses where the walk goes on (6.7.23) ---
+TR='trait Tr { fn m(self): i64; }'
+while IFS='|' read -r kb kerr; do
+    for kd in accessors Serialize Debug; do
+        printf '%s\n%s\n#derive(%s)\nstruct Q { %s }\n#derive(%s)\nstruct T { k; p: Q; m; }\n#derive(%s)\nstruct U { t: T; n; }\nvar r = 0;\n' "$HDR" "$TR" $kd "$kb" $kd $kd > "$T/k.cyr"
+        build k
+        if [ "$rc" -ne 0 ] && [ "$(grep -cE '^(error|warning)' "$T/k.err")" -eq 1 ] && grep -q "$kerr" "$T/k.err"; then ok "K: { $kb } under $kd, held by two"
+        else bad "K: { $kb } under $kd, held by two: rc $rc, $(grep -E '^(error|warning)' "$T/k.err" | cut -c1-110 | paste -sd'|' -)"; fi
+    done
+done <<'EOK'
+a: i64, b;|:12:18: expected identifier, got ','
+a; f: *dyn Tr; z;|:12:19: a pointer to dyn Tr is refused
+a; f: *const i64; z;|:12:19: expected identifier, got reserved keyword 'const'
+a; f: *if; z;|:12:19: expected identifier, got reserved keyword 'if'
+EOK
+for kt in 'Vec<i64>[2]' 'Vec<Vec<i64>>[2]'; do
+    printf '%s\n#derive(Debug)\nstruct Q { a; q: %s; z; }\n#derive(Debug)\nstruct T { k; p: Q; m; }\nvar r = 0;\n' "$HDR" "$kt" > "$T/k.cyr"
+    build k
+    if [ "$rc" -ne 0 ] && [ "$(grep -cE '^(error|warning)' "$T/k.err")" -eq 1 ] && grep -q ":11:18: array field 'q' takes an integer" "$T/k.err"; then ok "K: { q: $kt; } under Debug, held"
+    else bad "K: { q: $kt; } under Debug, held: rc $rc, $(grep -E '^(error|warning)' "$T/k.err" | cut -c1-110 | paste -sd'|' -)"; fi
+done
+printf '%s\n#derive(Serialize)\nstruct Q { a: i64, b; }\n#derive(Serialize)\nenum E: union { W(); V(Q); }\n#derive(Serialize)\nstruct H { e: E; v: Q[2]; k; }\nvar r = 0;\n' "$HDR" > "$T/k.cyr"
+build k
+if [ "$rc" -ne 0 ] && [ "$(grep -cE '^(error|warning)' "$T/k.err")" -eq 1 ]; then ok "K: a payload and an array of a refused struct, held"
+else bad "K: a payload and an array of a refused struct, held: rc $rc, $(grep -E '^(error|warning)' "$T/k.err" | cut -c1-110 | paste -sd'|' -)"; fi
+printf 'struct Q { a: i64, b; }\n#assert sizeof(Q) == 16, "of Q"\n#assert sizeof(i64) == 4, "of another"\nstruct P { a; }\n#assert sizeof(P) == 4, "of P"\nvar r = 0;\n' > "$T/k.cyr"
+build k
+kw=$(grep -E '^(error|warning)' "$T/k.err" | paste -sd'|' -)
+if [ "$kw" = "error:<source>:1:18: expected identifier, got ','|error:<source>:3:27: #assert failed: of another|error:<source>:5:25: #assert failed: of P" ]; then
+    ok "K2: a program's own #assert: none of the refused struct's size, the others said"
+else bad "K2: a program's own #assert: $kw"; fi
+# a refused plain enum has its 8 bytes: the struct that holds it, and a plain struct, is still checked
+printf '%s\nstruct Inner { a; b; }\n#derive(Serialize)\nenum C { A = ; B; }\n#derive(accessors)\nstruct T { c: C; i: Inner; z; }\nvar r = 0;\n' "$HDR" > "$T/k.cyr"
+build k
+if [ "$rc" -ne 0 ] && grep -q "^error:<source>:14:.*$MSG" "$T/k.err"; then ok "K3: a struct that holds a refused plain enum keeps its own check"
+else bad "K3: a struct that holds a refused plain enum: rc $rc, $(grep -E '^(error|warning)' "$T/k.err" | cut -c1-110 | paste -sd'|' -)"; fi
 
 # --- J: a payload of a struct the derive cannot see ---
 for jv in "V(Inner);" "V(Inner); X(Big);"; do
@@ -426,4 +471,4 @@ elif [ "$rb" -eq 0 ] || [ "$eb" != "$want_b" ]; then bad "I: i7 a refused derive
 else ok "I: i7 a refused plain derive is refused in the expansion walk: after a later line's #else error, and not past an include that cannot be opened"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, an enum derived below it by name, the include-nesting cap counts include walks only, and a refused derive is refused in the expansion walk (I)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), and is the one error of every struct that holds the refused one (K), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, an enum derived below it by name, the include-nesting cap counts include walks only, and a refused derive is refused in the expansion walk (I)"

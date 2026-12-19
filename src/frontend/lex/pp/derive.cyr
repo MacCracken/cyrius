@@ -1561,7 +1561,10 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # duplicates still live (agnosys + sigil, garjan + prani's DcBlocker) have the same names at the
     # same offsets (field TYPES may differ: DcBlocker is f64 in one, i64 in the other), so they pass.
     # 6.7.23: an `enum E: union`'s size is checked too; a second one is the parser's to judge ("declared again").
+    # 6.7.23: 3 = the walk stopped in a struct or an `enum E: union`: the stubs, or the fields up to there, hold the parser to its
+    # refusal of it (PP_DERIVE_EMIT_CHK).
     _pp_dchk_pending = 0;
+    if (_pp_decl_is_enum <= _pp_decl_un) { if (_pp_dfull == 0) { if (seen == 0) { _pp_dchk_pending = 3; } } }
     if (_pp_decl_un == 1) { if (_pp_dfull == 1) { if (seen == 0) { _pp_dchk_pending = 1; _pp_dchk_size = cumul; } } }
     if (_pp_decl_is_enum == 0) {
         if (fc > 0) {
@@ -1612,7 +1615,8 @@ fn PP_DFSZ(S, fi): i64 {
     if (r > 0) {
         # ⛔ 6.7.23 — a type the parser refuses (its walk stopped) has no size to hold a layout against: the backstop stands
         # down for its holder too, which said "field offsets disagree with the struct layout" behind the parser's error.
-        if ((load64(_pp_derive_opt + (r - 1) * 8) >> 40) != 0) { _pp_dfull = 0; }
+        # A plain enum is its 8 bytes whatever its body holds.
+        if (load64(_pp_derive_isen + (r - 1) * 8) != 1) { if ((load64(_pp_derive_opt + (r - 1) * 8) >> 40) != 0) { _pp_dfull = 0; } }
         return PP_DERIVE_FSZ(r - 1);
     }
     var w = _ek_w(PP_DFIELD_EK(S, fi));
@@ -1754,6 +1758,7 @@ fn PP_DERIVE_LAY_DIFFERS(S, di, fc, size): i64 {
 fn PP_DERIVE_EMIT_CHK(S, out, op): i64 {
     if (_pp_dchk_pending == 0) { return op; }
     if (_pp_dchk_pending == 2) { return op + PP_DERIVE_REDEF_MSG(S, out, op); }
+    if (_pp_dchk_pending == 3) { return PP_DERIVE_UNREAD(out, op); }
     op = op + PP_EMIT_STR(out, op, "#assert sizeof(");
     op = op + PP_EMIT_STR(out, op, _pp_dsn);
     op = op + PP_EMIT_STR(out, op, ") == ");
@@ -1762,6 +1767,20 @@ fn PP_DERIVE_EMIT_CHK(S, out, op): i64 {
     op = op + PP_EMIT_STR(out, op, ", \"#derive: field offsets disagree with the struct layout");
     op = op + PP_EMIT_STR(out, op, " (is a field typed with a struct that is not itself #derive'd?)\"; ");
     return op;
+}
+
+# ⛔ 6.7.23 — A BODY THE WALK COULD NOT READ IS REFUSED, BY THE PARSER OR HERE. The walk stops at what the grammar does not have
+# and leaves the message to the parser; when the parser took the type (a `*fn(i64)` field, 6.7.17 on) nobody spoke, and
+# the fields after it were gone or the stub ran. No type has a negative size, so this fails wherever the parser refused
+# nothing; behind a refusal it says nothing (`_sd_mark`, parse/types/struct_def.cyr). CHANGELOG [6.7.23]
+fn PP_DERIVE_UNREAD(out, op): i64 {
+    _pp_dchk_pending = 0;
+    if (_syntax_only == 1) { return op; }
+    op = op + PP_EMIT_STR(out, op, "#assert sizeof(");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    op = op + PP_EMIT_STR(out, op, ") < 0, \"#derive cannot read the declaration of ");
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    return op + PP_EMIT_STR(out, op, ": a field's type is one it does not know, and the fields from there on have no code\"; ");
 }
 
 # The redefinition's refusal (6.6.11, see the arming in PP_DERIVE_FIELDS): the preprocessor has

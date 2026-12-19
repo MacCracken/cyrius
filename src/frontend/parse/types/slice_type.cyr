@@ -293,6 +293,7 @@ fn _tn_sizeof(S, ti, asrt): i64 {
     var b = _tp_resolve(S, TOKVAL(S, ti));
     if (b != 0) { return _tn_bytes(S, _tn_from_rc(b)); }
     var c = _tn_resolve_at(S, ti);
+    if (asrt == 1) { if (_tn_class(c) == 6) { if (_sd_refused(_tn_val(c)) == 1) { _panic = 1; } } }   # 6.7.23: its size is no one's
     if (c != 0) { return _tn_bytes(S, c); }
     if (asrt == 0) {
         _tn_refuse(S, ti, " in sizeof", 0 - 1);

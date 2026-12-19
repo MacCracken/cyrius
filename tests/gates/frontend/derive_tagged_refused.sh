@@ -11,14 +11,15 @@
 #   B  a boxed and a `: stack` enum with a payload: the message names `enum E: union`
 #   T  a payload type with no JSON codec: a plain struct (also one whose size changes nothing), an accessors-only one, a
 #      plain enum no derive reads, a generic's instance, a type nobody declares; a `Vec<Str>`
-#   P  the parser's refusals, each alone, the program calling every codec and a derived struct holding the enum
+#   P  the parser's refusals, each alone, the program calling every codec and a derived struct holding the enum; a struct's too
 #   D  the enum declared below its use: in a field and in a `Vec`, as a struct is
 #   O  the options and derives that are a struct's; a payload that derives the writer alone; the reader `writer` leaves out
 #   K  a variant and its enum both called as the codecs' own variables are
 #
 # mutant: boxed_taken src/frontend/lex/pp/derive.cyr PP_DPAYLOAD "    if (_pp_decl_un == 0) {" => "    if (_pp_decl_un == 2) {" -> "B1"
 # mutant: payload_unread src/frontend/lex/pp/tagged.cyr PP_DTAG_CHECK "{ PP_DTAG_BAD(S, i); }" => "{ return 0; }" -> "T1"
-# mutant: stub_dropped src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "return PP_DTAG_STUB(out, op, wo);" => "return op;" -> "P1"
+# mutant: stub_dropped src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "return PP_DTAG_STUB(S, out, op, wo);" => "return op;" -> "P1"
+# mutant: struct_unstubbed src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (_pp_dfull == 0) { return PP_DTAG_STUB(S, out, op, wo); }" => "    if (_pp_decl_un == 1) { if (_pp_dfull == 0) { return PP_DTAG_STUB(S, out, op, wo); } }" -> "P11"
 # mutant: word_unread src/frontend/lex/pp/derive.cyr PP_DERIVE_HEADER "{ _pp_decl_un = 0 - 1; }" => "{ _pp_decl_un = 0; }" -> "P9"
 # mutant: below_is_enum src/frontend/lex/pp/serialize.cyr PP_DERIVE_ENUM "    return load64(r + 16) == 0;" => "    return 1;" -> "D1"
 # mutant: below_has_pairs src/frontend/lex/pp/serialize.cyr PP_DERIVE_OPEN "    if (r > 0) { if (load64(r + 16) == 1) { return 0; } }" => "" -> "D1"
@@ -81,7 +82,6 @@ nocodec T6 "a type nobody declares" 1 Nope '#derive(Serialize)\nenum E: union { 
 nocodec T7 "a u128" 1 u128 '#derive(Serialize)\nenum E: union { V(u128); }\nsyscall(60, 0);\n'
 refused T8 "a Vec<Str>" 0 '#derive Vec<Str> field is not supported (use Vec<int>/Vec<f64>/Vec<#derive-struct>)' \
     '#derive(Serialize)\nenum E: union { V(Vec<Str>); }\nsyscall(60, 0);\n'
-
 echo "P — the parser's refusal, alone"
 D='#derive(Serialize)\n'
 refused P1 "named fields" 2 "24: variant 'V' takes one payload type, not named fields - name a struct that holds them" "${D}enum E: union { X(); V(a: f64, b: f64); }\n$USE"
@@ -97,6 +97,12 @@ refused P8 "the enum in itself" 2 "19: variant 'V' cannot carry its own enum by 
 refused P9 "a word that is neither stack nor union" 2 "9: expected stack or union, got identifier 'onion'" "${D}enum E: onion { V(f64); W(); }\nfn u(): i64 { var sb = str_builder_new(); E_to_json(0, sb); var t, v = E_from_json_str(\"x\"); return v; }\nsyscall(60, u());\n"
 refused P10 "named fields, the type checked by a fn of the program's" 2 "19: variant 'V' takes one payload type, not named fields - name a struct that holds them" \
     "#derive(Serialize, validate = f)\nenum E: union { V(a: f64); }\nfn f(p): i64 { return 0; }\nfn u(): i64 { var t, v = E_try_from_json_str(\"x\"); return v; }\nsyscall(60, u());\n"
+
+# a struct's codecs, the program calling each: they were written for the fields before the refused one
+SU='fn u(): i64 { var sb = str_builder_new(); S_to_json(0, sb); S_to_json_a(0, 0, sb); return S_from_json_str("x") + S_from_json(0); }\nsyscall(60, u());\n'
+refused P11 "a struct's Vec of pointers" 2 "22: expected identifier, got '*'" "${D}struct S { a; f: Vec<*i64>; z; }\n$SU"
+refused P11 "... a Vec never closed" 2 "25: expected '>', got ';'" "${D}struct S { a; f: Vec<i64; z; }\n$SU"
+refused P11 "... a value for a field" 2 "14: expected identifier, got '='" "${D}struct S { a = 3; z; }\n$SU"
 
 echo "D — declared below its use"
 refused D1 "in a field" 2 "15: struct field type 'E' is declared after its use; declare it before 'S'" \
@@ -122,7 +128,7 @@ echo "K — names the codecs use themselves"
 refused K1 "an inline enum and its variant" 1 "1: #derive: the enum 'sb' and its variant '_t' both have a name the derived codecs use themselves -- rename one of them" \
     '#derive(Serialize)\nenum sb: union { _t(f64); }\nsyscall(60, 0);\n'
 
-if [ "$rows" -lt 31 ]; then bad "only $rows rows ran (floor 31)"; fi
+if [ "$rows" -lt 34 ]; then bad "only $rows rows ran (floor 34)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"

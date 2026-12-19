@@ -954,6 +954,46 @@ fn _sdef_fields(S, si, uni, stp, own): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — A STRUCT THE PARSER REFUSED A FIELD OF HAS NO SIZE TO HOLD AN `#assert` AGAINST. The field it could not read is
+# laid out as whatever the recovery made of it, so an `#assert sizeof(T) == N` behind that error failed for the same mistake.
+# Every derived type carries one, the derive's check of its own layout (lex/pp/derive.cyr PP_DERIVE_EMIT_CHK): `a: i64, z;`,
+# `f: *dyn X;`, `f: *const i64;`, `q: Vec<i64>[2];` each had a second error, and each struct that holds such a one a third. The
+# declaration's refusals are told from the earlier ones of the file by `_had_error`, put back after, and by the tokens a
+# walk before the parse refused (a `*dyn X`, `_ann_said`); a struct that holds a refused one by value is as good as
+# refused. `_tn_sizeof` reads the marks. CHANGELOG [6.7.23]
+var _sd_ref = 0;   # a byte a struct id (1-based, the table's 1,024): 1 = refused; 0 until the first
+fn _sd_refused(sid): i64 {
+    if (_sd_ref == 0) { return 0; }
+    if (sid < 1 || sid > 1024) { return 0; }
+    return load8(_sd_ref + sid);
+}
+fn _sd_mark(sid): i64 {
+    if (_sd_ref == 0) { _sd_ref = alloc(1032); _wzero(_sd_ref, 1032); }
+    if (sid >= 1) { if (sid <= 1024) { store8(_sd_ref + sid, 1); } }
+    return 0;
+}
+# 1 = struct or union `si` has a field that holds a refused one, itself or an array of it.
+fn _sd_holds(S, si): i64 {
+    if (_sd_ref == 0) { return 0; }
+    var n = GETFCOUNT(S, si);
+    var i = 0;
+    while (i < n) {
+        var ft = GETFTYPE(S, si, i);
+        if (IS_ARR_FIELD(ft) == 1) { ft = ARR_SID(ft); }
+        if (ft > 0) { if (IS_STR_FIELD(S, ft) == 0) { if (_sd_refused(ft) == 1) { return 1; } } }
+        i = i + 1;
+    }
+    return 0;
+}
+# Declaration `sid`'s body, from token `b0`, is read; `h` is the `_had_error` from before it, which was set to 0.
+fn _sd_end(S, sid, h, b0): i64 {
+    if (_had_error == 1) { _sd_mark(sid); }
+    elif (_sd_holds(S, sid - 1) == 1) { _sd_mark(sid); }
+    elif (h == 1) { if (_ann_said(S, b0, GTI(S)) == 1) { _sd_mark(sid); } }
+    _had_error = h | _had_error;
+    return 0;
+}
+
 fn PARSE_STRUCT_DEF(S): i64 {
     var _sdefstart = GTI(S);   # v6.3.10: the `struct` token, for generic instance re-emit
     STI(S, GTI(S) + 1);  # consume STRUCT
@@ -981,7 +1021,11 @@ fn PARSE_STRUCT_DEF(S): i64 {
     _sdef_tp_ti = _sname_ti + 1;   # 6.6.10: its `<T>`, for _is_own_tparam
     if (_stp != 0) { SSTP(S, si, _stp); SSDS(S, si, _sdefstart + 1); }   # record for instantiation
     if (_sbnd != 0) { SSBND(S, si, _sbnd); }
+    var h = _had_error;
+    var b0 = GTI(S);
+    _had_error = 0;
     _sdef_fields(S, si, 0, _stp, _sown);
+    _sd_end(S, sid, h, b0);   # 6.7.23
     _sdef_tp_ti = _sv_tp_ti;
     if (_sdef_bb > 0) { SSBB(S, si, _sdef_bb); }   # 6.7.1 (C3)
     _sdef_bb = _sv_sbb;
@@ -1008,7 +1052,11 @@ fn PARSE_UNION_DEF(S): i64 {
     _sdef_tp_ti = _uname_ti + 1;   # 6.6.10: its `<T>`, for _is_own_tparam
     # Set union flag (high bit of fcount)
     S64(S + 0x1A8018 + si * 8, 1 << 63);
+    var h = _had_error;
+    var b0 = GTI(S);
+    _had_error = 0;
     _sdef_fields(S, si, 1, 0, noff);
+    _sd_end(S, sid, h, b0);   # 6.7.23
     _sdef_tp_ti = _sv_tp_ti;
     _sdef_over(S, sid, _uname_ti);   # 6.7.22
     _chk_struct_redef(S, _uprev, sid, _uname_ti);

@@ -466,6 +466,8 @@ fn _eu_open(S, enoff, eti): i64 {
     vec_truncate(_eu_seen, 0);
     _eu_prev = FINDSTRUCT(S, enoff);
     _eu_sid = REGSTRUCT(S, enoff);
+    _eu_h = _had_error;
+    _had_error = 0;
     if (_eu_sid == 0) { return 0; }
     if (_eu_mk == 0) { _eu_mk = alloc(1032); _wzero(_eu_mk, 1032); }
     store8(_eu_mk + _eu_sid, 1);
@@ -486,6 +488,7 @@ fn _eu_uname(S, enoff): i64 {
     var n = 0;
     while (load8(S + 0xEC00000 + enoff + n) != 0) { n = n + 1; }
     var sfx = _eu_nu_of(S) - 1;
+var _eu_h = 0;        # `_had_error` from before the enum, put back by `_eu_end`
     var np = _dyn_mint(S, S + 0xEC00000 + enoff, n, 9);
     var i = 0;
     while (i <= 8) {
@@ -533,7 +536,9 @@ fn _eu_end(S, enoff, eti, uti): i64 {
     S64(S + 0x1AA018 + si * 8, L64(S + 0x1AC018));
     ADDFIELD(S, si, _eu_nt_of(S) - 1);
     ADDFIELDTYPED(S, si, _eu_nu_of(S) - 1, _eu_usi + 1);
+    if (_eu_usi >= 0) { _sd_end(S, _eu_usi + 1, _eu_h, eti); } else { _had_error = _eu_h | _had_error; }   # 6.7.23
     _sdef_over(S, _eu_sid, eti);
+    if (_eu_usi >= 0) { if (_sd_refused(_eu_usi + 1) == 1) { _sd_mark(_eu_sid); } }
     if (_eu_has == 0) { if (TOKTYP(S, GTI(S)) == 14) {
             _eu_err(S, uti, "enum ", enoff, " has no variant with a payload - declare it without `: union`");
         } }
@@ -544,6 +549,7 @@ fn _eu_end(S, enoff, eti, uti): i64 {
 fn _eu_nt_of(S): i64 {
     if (_eu_nt == 0) { _eu_nt = _dyn_word(S, "tag", 3); }
     return _eu_nt;
+            _sd_mark(_eu_sid);
 }
 fn _eu_nu_of(S): i64 {
     if (_eu_nu == 0) { _eu_nu = _dyn_word(S, " payload", 8); }

@@ -60,13 +60,17 @@ fn PP_DTAG_BAD(S, fi): i64 {
     return 0;
 }
 
-# The codecs of an inline enum whose body the walk could not read: the parser refuses it at its place (two types in a
-# variant, a named field, an array), and a program that calls them has that one error to read. CHANGELOG [6.7.23]
-fn PP_DTAG_STUB(out, op, wo): i64 {
-    op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json(p, sb) { return 0; }\n");
+# The codecs of an inline enum or a struct whose body the walk could not read: the parser refuses it at its place (two types
+# in a variant, a named field, an array, a `Vec<*T>`), and a program that calls them has that one error to read: a struct's
+# were written for the fields up to there, the last one's type cut short (`_to_json(load64(ptr + 8), sb)`). CHANGELOG [6.7.23]
+fn PP_DTAG_STUB(S, out, op, wo): i64 {
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json(p, sb) {\n");
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = op + PP_EMIT_STR(out, op, "return 0;\n}\n");
     op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json_a(a, p, sb) { return 0; }\n");
     if (wo == 1) { return op; }
     op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json_str(json) { return 0; }\n");
+    if (_pp_decl_un + _pp_darray() == 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json(pairs) { return 0; }\n"); }
     if ((_pp_dopt & 8) != 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_try_from_json_str(json) { return Err(0 - 1); }\n"); }
     return PP_DTAG_STUB1(out, op, "public fn _", "_from_json_ks(json, ks, d) { return 0; }\n");
 }

@@ -106,7 +106,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # behind the open body, read as its members. CHANGELOG [6.7.23]
     if (field_count + _pp_dfull == 0) { return op; }
     if (_pp_decl_is_enum > _pp_decl_un) { return PP_DERIVE_ENUM_BODY(S, out, op); }
-    if (_pp_decl_un == 1) { if (_pp_dfull == 0) { return PP_DTAG_STUB(out, op, wo); } }   # 6.7.23
+    if (_pp_dfull == 0) { return PP_DTAG_STUB(S, out, op, wo); }   # 6.7.23
     if (field_count == 0) { return PP_DERIVE_NOFIELDS(S); }
     PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
     PP_DARR_CHECK(S, field_count);     # 6.7.22

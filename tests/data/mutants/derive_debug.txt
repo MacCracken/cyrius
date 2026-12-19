@@ -9,5 +9,4 @@ debug_locals src/frontend/lex/pp/derive.cyr _pp_dlocal "if (_pp_ddbg == 1) {" =>
 debug_vec_width src/frontend/lex/pp/debug.cyr PP_DBG_SLOT "{ return 32; }" => "{ return 64; }" -> crossos/derive_debug.tcyr "K: a Vec of each"
 debug_other_heap src/frontend/lex/pp/debug.cyr PP_DBG_LAYOUT "_cy_dbg_ptr(_sb_owner(sb), sb" => "_cy_dbg_ptr(default_alloc(), sb" -> crossos/derive_debug.tcyr "A: the text outgrows the builder"
 debug_refusal_lost src/frontend/lex/pp/debug.cyr PP_DBG_LAYOUT "{ r = r | _cy_dbg_nl(a, sb, lv + 1); }" => "{ _cy_dbg_nl(a, sb, lv + 1); }" -> crossos/derive_debug.tcyr "A: -1 when one was refused, the whole text when none was"
-debug_fnptr_stops src/frontend/lex/pp/derive.cyr PP_DFNPTR "    p = PP_DVGRP(base, q, end);" => "    _pp_dstop = 1; return end;" -> crossos/derive_debug.tcyr "K: a *fn( .. ) and the field after it"
 debug_cut_char src/frontend/lex/pp/debug.cyr PP_DBG_QUOTE "if (c >= 128 && c < 160) {" => "if (c < 160) {" -> crossos/derive_debug.tcyr "Q: a byte that opens a character, with another behind it"

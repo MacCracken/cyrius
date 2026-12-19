@@ -11,17 +11,22 @@
 #   O  `name`: no quoted text, an empty one, a backslash, given twice, on an enum; an option of another derive
 #   L  what Debug alone brings: no JSON fn, no accessor, no bayan; a type with no float needs no lib/float_text.cyr
 #   J  an enum that derives Debug alone is to a Serialize what one with no derive is: its JSON fns are the program's
+#   X  a type the walk cannot read and the parser takes (none: a compiler that has lost `*fn( .. )` again) stops the build
 #   S  cyrius lint of one file (--syntax-only) takes a type and a printer that other files have
 #
 # mutant: float_unchecked src/frontend/lex/pp/debug.cyr PP_DBG_NEEDS "if ((k & 3072) != 0) {" => "if ((k & 3072) == 1) {" -> "F1"
 # mutant: float_one_printer src/frontend/lex/pp/debug.cyr PP_DBG_FLT "if (b == 2048) {" => "if (b == 1) {" -> "F3"
 # mutant: nested_unchecked src/frontend/lex/pp/debug.cyr PP_DBG_NEED "if ((n & 1) != 0) {" => "if ((n & 1) == 2) {" -> "N1"
-# mutant: no_stub src/frontend/lex/pp/debug.cyr PP_DERIVE_DEBUG_BODY "if (_pp_dfull == 0) { return PP_DBG_STUB(out, op); }" => "if (_pp_dfull == 0) { return op; }" -> "P1"
+# mutant: no_stub src/frontend/lex/pp/debug.cyr PP_DERIVE_DEBUG_BODY "if (_pp_dfull == 0) { return PP_DBG_STUB(S, out, op); }" => "if (_pp_dfull == 0) { return op; }" -> "P1"
 # mutant: unstepped src/frontend/parse/fn/def.cyr _dl_dname "if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; }" => "" -> "P5"
 # mutant: below_unknown src/frontend/lex/pp/debug.cyr PP_DBG_HAS "return _pp_dfwd_of(tn, 8) != 0;" => "return 0;" -> "P6"
 # mutant: name_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if ((_pp_dopt & 64) != 0) {" => "if (is_enum == 2) { if ((_pp_dopt & 64) != 0) {" -> "O6"
 # mutant: name_last_wins src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 64) != 0) {" => "if (_pp_dopt < 0) {" -> "O5"
 # mutant: fnptr_dyn_left src/frontend/lex/pp/derive.cyr PP_DFNPTR "{ p = PP_DTYPE(base, p, end); }" => "{ _pp_dlen = 0; }" -> "L3"
+# mutant: fnptr_return_left src/frontend/lex/pp/derive.cyr PP_DFNPTR "if (load8(base + q) != 58) { return p; }" => "if (q < end) { return p; }" -> "L3"
+# mutant: fnptr_stops src/frontend/lex/pp/derive.cyr PP_DPTR "{ return PP_DFNPTR(base, p, end); }" => "{ return p; }" -> "L4"
+# mutant: stop_unsaid src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "{ _pp_dchk_pending = 3; }" => "{ _pp_dchk_pending = 0; }" -> "X1"
+# mutant: stop_said_twice src/frontend/parse/types/struct_def.cyr _sd_end "if (_had_error == 1) { _sd_mark(sid); }" => "if (_had_error == 2) { _sd_mark(sid); }" -> "P3"
 # mutant: debug_is_codec src/frontend/lex/pp/serialize.cyr PP_DERIVE_ENUM "        if (PP_DERIVE_CODEC(r) == 0) { return 0; }" => "" -> "J1"
 # mutant: lint_refuses src/frontend/lex/pp/debug.cyr PP_DBG_NEEDS "_pp_dcarry + _syntax_only + _allow_undef == 0" => "_pp_dcarry + _allow_undef == 0" -> "S1"
 set -u
@@ -113,6 +118,10 @@ refused P1 "... with a trailing comma" 2 "24: a trailing comma in a tuple type" 
 refused P1 "... in an array" 2 "15: array field 'q' takes an integer, f64, f32, bool or struct element, not a tuple" "${D}struct T { q: (i64, i64)[2]; b; }\n$USE"
 refused P2 "a tuple as a payload" 2 "19: variant 'V' cannot carry a tuple - name a struct that holds its elements" "${D}enum T: union { V((i64, i64)); W(); }\n$USE"
 refused P3 "a value for a field" 2 "17: expected identifier, got '='" "${D}struct T { a; b = 4; }\n$USE"
+refused P7 "an array of Vecs" 2 "15: array field 'q' takes an integer, f64, f32, bool or struct element, not 'Vec'" "${D}struct T { q: Vec<i64>[2]; b; }\n$USE"
+refused P7 "a pointer to a dyn" 3 "16: a pointer to dyn Tr is refused - a dyn is a two-word value; point at a record that holds one (\`struct R { o: dyn ..; }\`, \`*R\`)" \
+    "trait Tr { fn m(self): i64; }\n${D}struct T { q: *dyn Tr; b; }\n$USE"
+refused P7 "fields parted by a comma" 2 "18: expected identifier, got ','" "${D}struct T { q: i64, b; }\n$USE"
 refused P4 "a body never closed" 3 "1: expected identifier, got reserved keyword 'fn' (cannot be used as an identifier; rename the variable/field/fn)" "${D}enum T { A; B;\nfn u(): i64 { return 0; }\n"
 refused P5 "a derived struct behind the first statement: its Debug is stepped" 4 "1: a \`struct\` declaration must come before the first top-level statement (line $((N + 2)))" \
     "var a = 1;\na = 2;\n${D}struct T { s: Str; u: u64; v: Vec<T>; w: i16[2]; }\nsyscall(60, a);\n"
@@ -143,10 +152,29 @@ if [ "$g" = "$w" ]; then ok "L2: the fns written, and no other"; else bad "L2: t
 FZ='fn m(): i64 { var t: T; memset(&t, 0, sizeof(T)); var sb = str_builder_new(); T_debug(&t, sb, 0); return show(sb); }\nsyscall(60, m());\n'
 runs L3 "a *fn( .. ) that returns a dyn: one field, and the next" 'T { a: 0, f: 0, z: 0 }' \
     "trait Tr { fn m(self): i64; }\n${D}struct T { a; f: *fn(i64, Vec<i64>): dyn Tr; z; }\n${SHOW}$FZ"
+runs L4 "a *fn( .. ) that returns nothing, and the next" 'T { a: 0, f: 0, z: 0 }' "${D}struct T { a; f: *fn(i64); z; }\n${SHOW}$FZ"
 
 echo "J — an enum that derives Debug alone, in a struct that derives Serialize"
 runs J1 "its JSON fns are the program's" '{"k":"own"}T { k: KA }' \
     "include \"lib/result.cyr\"\ninclude \"lib/hashmap.cyr\"\ninclude \"lib/io.cyr\"\ninclude \"lib/bayan.cyr\"\n${D}enum K { KA = 2; KB; }\nfn K_to_json(p, sb): i64 { str_builder_add_cstr(sb, \"\\\\\"own\\\\\"\"); return 0; }\nfn K_from_json(p): i64 { return 0; }\n#derive(Serialize)\n${D}struct T { k: K; }\n${SHOW}fn m(): i64 { var t: T; t.k = KA; var sb = str_builder_new(); T_to_json(&t, sb); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
+
+echo "X — a type the walk does not read"
+A='#derive(accessors)\n'
+JH='include "lib/result.cyr"\ninclude "lib/hashmap.cyr"\ninclude "lib/io.cyr"\ninclude "lib/bayan.cyr"\n'
+mkdir "$T/x" && cp -r "$ROOT/src" "$T/x/src" && ln -s "$ROOT/lib" "$T/x/lib"
+sed -i 's/{ return PP_DFNPTR(base, p, end); }/{ return p; }/' "$T/x/src/frontend/lex/pp/derive.cyr"
+if cmp -s "$ROOT/src/frontend/lex/pp/derive.cyr" "$T/x/src/frontend/lex/pp/derive.cyr"; then bad "X1: the edit changes nothing"
+elif ! (cd "$T/x" && "$CC" < src/main.cyr > "$T/xcc" 2> /dev/null) || [ ! -s "$T/xcc" ]; then bad "X1: the edited compiler does not build"
+else
+    chmod +x "$T/xcc"; KEEP=$CC; CC="$T/xcc"
+    UNREAD="#assert failed: #derive cannot read the declaration of T: a field's type is one it does not know, and the fields from there on have no code"
+    refused X1 "under Debug" 2 "32: $UNREAD" "${D}struct T { a; f: *fn(i64); z; }\n$END"
+    refused X1 "... Serialize" 6 "32: $UNREAD" "$JH#derive(Serialize)\nstruct T { a; f: *fn(i64); z; }\n$END"
+    refused X1 "... accessors" 2 "32: $UNREAD" "${A}struct T { a; f: *fn(i64); z; }\n$END"
+    refused X1 "... an inline enum" 2 "36: $UNREAD" "${D}enum T: union { W(); V(*fn(i64)); }\n$END"
+    refused X1 "a type the parser refuses has its error alone" 2 "21: a tuple element is i64, f64 or bool, not 'i32'" "${D}struct T { q: (i64, i32); b; }\n$USE"
+    CC=$KEEP
+fi
 
 echo "S — one file of a project"
 comp "${D}struct T { q: Q; two: Q[2]; v: Vec<Q>; x: f64; }\n${D}enum E: union { V(Q); W(); }\n" --syntax-only
@@ -155,7 +183,7 @@ if ! grep -q 'derive' "$T/r.err"; then ok "S1: a type and a printer other files 
 comp "${D}struct T { q: u128; }\n" --syntax-only
 if [ "$rc" -ne 0 ]; then ok "S2: a u128 is in no file"; else bad "S2: a u128 passes lint"; fi
 
-if [ "$rows" -lt 49 ]; then bad "only $rows rows ran (floor 49)"; fi
+if [ "$rows" -lt 58 ]; then bad "only $rows rows ran (floor 58)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"

@@ -51,5 +51,3 @@ tagged_refusal_lost src/frontend/lex/pp/tagged.cyr PP_DTAG_BODY "    op = PP_DVE
 tagged_dirty src/frontend/lex/pp/serialize.cyr PP_DSCAN_ALLOC "memset(ptr, 0, " => "memset(ptr, 255, " -> crossos/derive_tagged_variants.tcyr "L: ... what a smaller payload leaves is 0"
 tagged_pairs_unquoted src/frontend/lex/pp/serialize.cyr PP_DNEST_PAIRS "_from_json_str(_q), " => "_from_json_str(str_data(v)), " -> crossos/derive_tagged_variants.tcyr "H: blanks, and both forms of one"
 tagged_name_hidden src/frontend/lex/pp/derive.cyr PP_DVCONST "if (_pp_dlocal(n) == 1) {" => "if (_pp_dlocal(n) == 2) {" -> crossos/derive_tagged_variants.tcyr "N: the parameters'"
-fnptr_stops src/frontend/lex/pp/derive.cyr PP_DPTR "{ return PP_DFNPTR(base, p, end); }" => "{ return p; }" -> crossos/derive_tagged_variants.tcyr "K: ... a struct's, and the field after it"
-fnptr_return_left src/frontend/lex/pp/derive.cyr PP_DFNPTR "if (load8(base + q) != 58) { return p; }" => "if (q < end) { return p; }" -> crossos/derive_tagged_variants.tcyr "K: a *fn( .. ) payload and the variant after it"
