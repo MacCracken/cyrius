@@ -363,6 +363,14 @@ fn _distlib_reg_index(fb, n, set, made, traits, impls, types): *SrcWalk {
         vec_push(impls, _distlib_pair(fb + load64(m), load64(m + 8), fb + load64(m + 16), load64(m + 24), made));
         i = i + 1;
     }
+    # 6.7.22: and the bare name a `use m.f` binds. A fn of that name takes it from the alias (FINDFN asks for a fn first),
+    # so an [embed] key `f` built and f() was the embed's; a bundle that calls one needs the leaf that binds it.
+    i = 0;
+    while (i < vec_len(w.uses)) {
+        var u = vec_get(w.uses, i);
+        if (_src_ids_add(made, fb + load64(u), load64(u + 8)) != 0) { return 0; }
+        i = i + 1;
+    }
     return w;
 }
 

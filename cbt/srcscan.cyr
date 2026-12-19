@@ -463,6 +463,7 @@ struct SrcWalk {
     tr;         # ... and the trait (an `impl S {`: length 0)
     trn;
     impls;      # each `impl Tr for S` read: { tr, trn, ty, tyn }
+    uses;       # each `use m.f` read: the bare name it binds, { offset, length }
     mods;       # each `mod` read: { offset, name offset, name length }, length 0 where one ends
     txt;        # what the blanker noted of the text (SrcText), or 0 ...
     ev;         # ... its conditional lines ...
@@ -531,6 +532,7 @@ fn _src_walk(buf, len): *SrcWalk {
     w.from = 0 - 1;
     w.mods = vec_new();
     w.impls = vec_new();
+    w.uses = vec_new();
     w.arms = vec_new();
     var t: *SrcText = _src_text_of(buf, len);
     if (t != 0) { w.txt = t; w.ev = t.ev; w.base = buf - t.buf; }
@@ -784,7 +786,7 @@ fn _src_item(w: *SrcWalk, k, s, e): i64 {
     }
     w.vr = 0;
     if (k == SRC_W_MODE) { _src_unmark(w); w.p = e; return 0; }
-    if (k == SRC_W_USE) { _src_unmark(w); w.p = e; return _src_line_item(w); }
+    if (k == SRC_W_USE) { _src_unmark(w); _src_use_note(w, e); w.p = e; return _src_line_item(w); }
     if (k == SRC_W_MOD) { _src_unmark(w); return _src_mod_item(w, s, e); }
     if (k == SRC_W_KERNEL) {
         var q = _src_skip_ws_nl(b, e, w.len);
@@ -810,6 +812,24 @@ fn _src_item(w: *SrcWalk, k, s, e): i64 {
     if (k == SRC_W_CONST) { return _src_found(w, SRC_DECL_CONST, s, at); }
     w.vr = 1;
     return _src_found(w, SRC_DECL_VAR, s, at);
+}
+
+# The `use` whose word ends at `e`: `use m.f` binds `f` for the whole compile, to `m_f` (src/frontend/parse/fn/def.cyr
+# `_tl_use`). It is one line, as the compiler reads it; any other form binds nothing, and is refused there. CHANGELOG [6.7.22]
+fn _src_use_note(w: *SrcWalk, e): i64 {
+    var b = w.buf;
+    var m = _src_skip_ws(b, e, w.len);
+    var d = _src_skip_ws(b, _src_ident_end(b, m, w.len), w.len);
+    if (d == m || d >= w.len) { return 0; }
+    if (load8(b + d) != 46) { return 0; }
+    var f = _src_skip_ws(b, d + 1, w.len);
+    var fe = _src_ident_end(b, f, w.len);
+    if (fe == f) { return 0; }
+    var u = alloc(16);
+    store64(u, f);
+    store64(u + 8, fe - f);
+    vec_push(w.uses, u);
+    return 0;
 }
 
 # 1 iff only blanks stand before buf[s] on its line.

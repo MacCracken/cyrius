@@ -829,8 +829,10 @@ Repair release 4.
 - **Stops building, by name:** a NAME (or its `NAME_len`) that is the registered one, `net_blob`: the source's function
   silently replaced the embedded bytes' accessor. The same for a function the compiler makes: a method's `S_m` and
   `S_Tr_m`, a trait's default body, a `#derive`'s `S_x`, `S_set_x` or `S_to_json`. Choose another key.
-- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, gets that
-  leaf in its sidecar.
+- **Stops building, by name:** a NAME that a stdlib leaf's `use m.NAME;` binds (the project's own was refused already, as
+  the function's short name).
+- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, or a leaf's
+  function by the bare name the leaf's `use` binds, gets that leaf in its sidecar.
 
 #### lib/regex.cyr: a repeated group keeps its number (the user's decision f6, 2026-12-18; lane finds)
 

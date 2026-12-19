@@ -63,6 +63,8 @@
 # axes 29-33: a leaf needed for a const, a struct or an enum by its own name alone (`Eq2.EQ_A`): each was "no stdlib leaf
 # defines them", rc 1; a const in a size and a type say so in words of their own, "unknown name" and "unknown type".
 # Axis 34: a const the reader cannot see is the hard error of axis 16.
+# Axis 35: a leaf needed for the bare name its `use ul.aliased;` binds was "no stdlib leaf defines them", rc 1.
+# mutant: no_alias cbt/commands/distlib/snapshot.cyr _distlib_reg_index "if (_src_ids_add(made, fb + load64(u), load64(u + 8)) != 0) { return 0; }" => "" -> "axis 35"
 # mutant: no_types cbt/commands/distlib/snapshot.cyr _distlib_snap_has "if (_src_ids_has(vec_get(_dl_snap_type, i), nm, n) == 1) { return 1; }" => "" -> "axis 29"
 # mutant: no_const_words cbt/commands/distlib/all.cyr _distlib_collect_undefined "        elif (p + 14 < elen && memeq(errbuf + p, \"unknown name '\", 14) == 1) { m = 14; }\n" => "" -> "axis 30"
 # mutant: no_type_words cbt/commands/distlib/all.cyr _distlib_collect_undefined "        elif (p + 14 < elen && memeq(errbuf + p, \"unknown type '\", 14) == 1) { m = 14; }\n" => "" -> "axis 31"
@@ -223,6 +225,8 @@ printf 'fn g_arm(): i64 { return armleaf_v; }\n' > src/g_arm.cyr
 printf 'fn g_hook(p): i64 { return Dq_nope(p) + Mq_nope(p); }\n' > src/g_hook.cyr
 printf 'mod ml;\nfn scoped(x): i64 { return x + 18; }\n' > lib/modleaf.cyr
 printf 'fn g_mod(): i64 { return ml_scoped(1); }\n' > src/g_mod.cyr
+printf 'mod ul;\nfn aliased(x): i64 { return x + 19; }\nuse ul.aliased;\n' > lib/useleaf.cyr
+printf 'fn g_als(): i64 { return aliased(1); }\n' > src/g_als.cyr
 printf 'fn g_attr(): i64 { return attrleaf_do(1); }\n' > src/g_attr.cyr
 printf 'fn g_ind(): i64 { return indleaf_do(1); }\n' > src/g_ind.cyr
 printf 'fn g_pub(): i64 { return publeaf_do(1); }\n' > src/g_pub.cyr
@@ -285,14 +289,14 @@ modules = ["src/g_skewfn.cyr"]
 [lib.mod]
 modules = ["src/g_mod.cyr"]
 EOF
-for pr in met get set dmod cod def arm hook qdef qual con dim typ lit enn skewk; do printf '\n[lib.%s]\nmodules = ["src/g_%s.cyr"]\n' "$pr" "$pr" >> cyrius.cyml; done
+for pr in met get set dmod cod def arm hook qdef qual con dim typ lit enn skewk als; do printf '\n[lib.%s]\nmodules = ["src/g_%s.cyr"]\n' "$pr" "$pr" >> cyrius.cyml; done
 
 # The fake leaves must live where [deps].stdlib resolves them (CYRIUS_HOME/lib) AND where
 # the prune's own scan looks first (the package's ./lib).
 cp lib/dispatch.cyr lib/dispatch_impl.cyr lib/plainleaf.cyr lib/heavy.cyr "$W/home/lib/"
 cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf.cyr lib/skewleaf.cyr lib/modleaf.cyr "$W/home/lib/"
 cp lib/armleaf.cyr lib/metleaf.cyr lib/derleaf.cyr lib/dmleaf.cyr lib/codleaf.cyr lib/trtleaf.cyr lib/impleaf.cyr lib/qualleaf.cyr "$W/home/lib/"
-cp lib/constleaf.cyr lib/typeleaf.cyr lib/enumnameleaf.cyr "$W/home/lib/"
+cp lib/constleaf.cyr lib/typeleaf.cyr lib/enumnameleaf.cyr lib/useleaf.cyr "$W/home/lib/"
 
 "$CLI" distlib      > "$W/base.log"  2>&1 || true
 "$CLI" distlib small > "$W/prof.log" 2>&1 || true
@@ -300,7 +304,7 @@ cp lib/constleaf.cyr lib/typeleaf.cyr lib/enumnameleaf.cyr "$W/home/lib/"
 "$CLI" distlib words > "$W/words.log" 2>&1 || true
 "$CLI" distlib chr   > "$W/chr.log" 2>&1 || true
 "$CLI" distlib inc   > "$W/inc.log" 2>&1 || true
-for pr in attr ind pubp tab enm skewfn mod met get set dmod cod def arm hook qdef qual con dim typ lit enn; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
+for pr in attr ind pubp tab enm skewfn mod met get set dmod cod def arm hook qdef qual con dim typ lit enn als; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
 SKEW_RC=0; "$CLI" distlib skew > "$W/skew.log" 2>&1 || SKEW_RC=$?
 SKEWK_RC=0; "$CLI" distlib skewk > "$W/skewk.log" 2>&1 || SKEWK_RC=$?
 
@@ -436,6 +440,7 @@ spelled dim  constleaf 30 "const, used as a size"
 spelled typ  typeleaf 31 "struct, as a parameter's type"
 spelled lit  typeleaf 32 "struct, in a literal"
 spelled enn  enumnameleaf 33 "enum, by its own name"
+spelled als  useleaf  35 "fn below a mod, by the name a use binds"
 
 # --- axis 26: the form of a made name is not enough: no leaf defines Dq_nope or Mq_nope ---
 HK=$(leaves dist/pf-hook.deps)

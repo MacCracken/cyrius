@@ -6799,9 +6799,10 @@ instruction.
   are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
   `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
   `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
-  `S_x`, `S_set_x`, `S_to_json` and its other functions. The one leaf not
-  counted is the project's own fold — the snapshot leaf named for its `[package] name`, which
-  declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
+  `S_x`, `S_set_x`, `S_to_json` and its other functions. The bare name a `use net.blob;` binds is
+  compared too, so `blob` is refused beside it: a function of that name takes it from the alias.
+  The one leaf not counted is the project's own fold — the snapshot leaf named for its `[package]
+  name`, which declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
 - The path is relative to the project and stays inside it: no leading `/`, no `\`, no `:` (a
   drive, or an NTFS stream such as `.git::$INDEX_ALLOCATION`), no `..`, no control character, no
   8.3 short-name component (`~` and a digit, as in `GIT~1`), no code point HFS+ ignores (U+200C–200F,

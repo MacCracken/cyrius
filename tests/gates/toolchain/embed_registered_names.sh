@@ -9,7 +9,8 @@
 #   A   below a `mod`: the filed program with each key (A1, A2, verbatim); NAME_len (A3, A4); a fn above the `mod` and one
 #       below a second (A5 - A7); a variable, which takes no prefix (A8, A9); after the first statement, which ends the
 #       `mod` (A10, A11); in another file of src/, a [build] module, lib/ and a stdlib leaf (A12 - A17); a const and a type,
-#       refused as before (A18, A19); in a .tcyr's [test.embed] (A20, A21)
+#       refused as before (A18, A19); in a .tcyr's [test.embed] (A20, A21); the bare name a `use m.f;` binds, which the
+#       accessor took the place of with no message (A22 - A25), and a stdlib leaf's (A26)
 #   B   the names the compiler makes: a method's, with `self` and without (B1, B2), its NAME_len (B3); a trait's method by
 #       both names (B4, B5); a default body's, the trait in the same file, another one and a stdlib leaf (B6 - B10); a
 #       #derive's accessors and codec, below a `mod` too (B11 - B15); a stdlib leaf's (B16); the project's own fold's are
@@ -18,6 +19,7 @@
 #   the key, the registered name and the file, and leaves no binary.
 #
 # mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_reg_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "A1 "
+# mutant: alias_unread cbt/commands/distlib/snapshot.cyr _distlib_reg_index "if (_src_ids_add(made, fb + load64(u), load64(u + 8)) != 0) { return 0; }" => "" -> "A22 "
 # mutant: types_unread cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, o.set);" => "_emb_traits, _emb_impls, _src_ids_new(0));" -> "A18 "
 # mutant: made_unread cbt/commands/distlib/snapshot.cyr _distlib_reg_has "return _src_ids_has(made, nm, n);" => "return 0;" -> "B1 "
 # mutant: len_unread cbt/commands/distlib/embed.cyr _embed_owner_check "if (_distlib_reg_has(set, made, ln, nl + 4) == 1) {" => "if (0 == 1) {" -> "B3 "
@@ -41,9 +43,10 @@ if ! timeout 120 "$CC" < cbt/cyrius.cyr > "$H/bin/cyrius" 2> "$T/cli.err" || [ !
     echo "FAIL: $G: cbt/cyrius.cyr did not build"; grep -a error "$T/cli.err" | head -3; exit 1
 fi
 cp "$CC" "$H/bin/cycc"; chmod +x "$H/bin/cyrius" "$H/bin/cycc"
-# The pinned stdlib: three leaves.
+# The pinned stdlib: four leaves.
 printf 'mod lf;\nfn do_it(): i64 { return 1; }\n' > "$H/lib/leafmod.cyr"
 printf 'struct Lq { x; }\nimpl Lq { fn mk(): i64 { return 2; } }\n' > "$H/lib/leafmade.cyr"
+printf 'mod lu;\nfn lal(): i64 { return 4; }\nuse lu.lal;\n' > "$H/lib/leafuse.cyr"
 printf 'trait Lt { fn ld(self): i64 { return 3; } }\n' > "$H/lib/leaftrait.cyr"
 
 fresh() { rm -rf "$P"; mkdir -p "$P/src" "$P/lib" "$P/mods" "$P/tests"; printf 'hello' > "$P/b.txt"; PKG=emb; BM=""; }
@@ -114,6 +117,16 @@ named A20 test.embed net_blob net_blob src/two.cyr "[test.embed], by cyrius test
 manifest test.embed blob; cli test tests/t.tcyr
 if [ "$rc" -eq 0 ] && ! grep -qaE 'error|warning' "$T/o"; then ok "A21 [blob]: ... its bare name is free"; else bad "A21 [blob]: ... its bare name is free: rc $rc $(said)"; fi
 
+fresh
+file src/main.cyr 'mod net;\nfn blob(): i64 { return 7; }\nuse net.blob;\nsyscall(60, blob() * 10 + net_len());\n'
+refused A22 blob blob src/main.cyr "a use alias binds the bare name"
+builds A25 net 75 "... and not its module's"
+file src/main.cyr 'mod net;\nfn b_len(): i64 { return 7; }\nfn c(): i64 { return 2; }\nuse net.c; pub use net . b_len\nsyscall(60, b_len() + c());\n'
+refused A23 b b_len src/main.cyr "... the key's NAME_len, the second on its line, with no ;"
+refused A24 c c src/main.cyr "... the first on it"
+file src/main.cyr 'syscall(60, 0);\n'
+refused A26 lal lal "the stdlib leaf leafuse" "a stdlib leaf's use alias"
+
 echo "B. the fns the compiler makes"
 fresh
 file src/main.cyr 'struct S { x; }\nimpl S { fn mk(): i64 { return 5; } fn m(self): i64 { return self.x; } fn z_len(): i64 { return 6; } }\nsyscall(60, S_mk());\n'
@@ -153,5 +166,5 @@ builds B20 S_u 54 "a trait the type does not implement"
 builds B21 S_Un_u 54 "... by its qualified name"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 42 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 42"; exit 1; }
+[ "$GATE_ROWS" -eq 47 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 47"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"
