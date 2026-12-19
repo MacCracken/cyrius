@@ -1399,7 +1399,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     var fc = 0;
     if (body_open >= 0) {
         if (body_close > body_open) { fc = PP_DERIVE_FIELDS(S, src_base, body_open + 1, body_close); }
-        if ((_pp_dopt & 4) != 0) { if (_pp_dfull == 1) { PP_DNAMES(S, src_base, fc); } }
+        if ((_pp_dopt & 4) != 0) { PP_DNAMES(S, src_base, fc); }
         if (_pp_dmats_n > 0) { PP_DMATS(S, fc); }   # 6.7.23 (D26)
     }
     _pp_dS = 0;
@@ -1741,6 +1741,9 @@ fn PP_DVNAME(S, mi): i64 {
     return load64(S + 0x1FC800 + mi * 8);
 }
 fn PP_DNAMES(S, base, mcount): i64 {
+    # The parser reports what stopped the walk, so nothing is counted here and the constants' names stand in: the option
+    # left set had PP_DVNAME answer from a table nobody had filled, and the compiler read address 0.
+    if (_pp_dfull == 0) { _pp_dopt = _pp_dopt - 4; return 0; }
     var p = _pp_dnames_at;
     var end = p + _pp_dnames_n;
     var k = 0;

@@ -10,7 +10,7 @@
 #   U  an unknown word: in the entry, in an included file, stacked below a known derive, above a fn, on the last line,
 #      inside a derived declaration's body — refused at its own file, line and column, naming the word
 #   N  `names = ".."` (D24): a wrong count, a name given twice, an empty one, one JSON would escape, no quoted list, on a
-#      struct, on two lines
+#      struct, on two lines; above an enum whose body is a syntax error, the parser's error alone (it crashed)
 #   V  `validate = T_check` (D25): no name, text that is no fn's name, given twice, on an enum, beside `writer`
 #   F  `serde_floats` (D27): on an enum, as an option of Deserialize, with a value
 #   M  `matrix = cov(rows, cols)` (D26): not that shape; a name that is no field; a block that holds none; a count that is
@@ -31,6 +31,7 @@
 # mutant: names_repeat src/frontend/lex/pp/derive.cyr PP_DNAME_SET "i * 8), nm) == 1) {" => "i * 8), nm) == 2) {" -> "N2"
 # mutant: names_on_struct src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 0) { if ((_pp_dopt & 4) != 0) {" => "if (is_enum == 2) { if ((_pp_dopt & 4) != 0) {" -> "N6"
 # mutant: names_last_wins src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 4) != 0) {" => "if (_pp_dopt < 0) {" -> "N7"
+# mutant: names_unfilled src/frontend/lex/pp/derive.cyr PP_DNAMES "{ _pp_dopt = _pp_dopt - 4; return 0; }" => "{ return 0; }" -> "N9"
 # mutant: validate_unnamed src/frontend/lex/derive_line.cyr _drv_fname "    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 7); }" => "" -> "V2"
 # mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
 # mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
@@ -147,6 +148,14 @@ refused N7 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'names
     "#derive(Serialize, names = \"a, b, c\")\n#derive(Serialize, names = \"a, b, c\")\n$E3"
 refused N8 "in an included file, at its line" "error:inc/n.cyr:2:29: #derive(Serialize, names): 1 name for 2 variants of F -- one each, in order" \
     "include \"inc/n.cyr\"\nsyscall(60, 7);\n"
+# the parser's own error, at its place: no count of the names, and (6.7.23's first cut) no crash
+nb() { refused N9 "a body the parser refuses: $1" "error:<source>:$2" "#derive(Serialize, names = \"A, B\")\nenum E { $1 }\nvar r = 0;\n"; }
+nb "X; Y = 1 2;" "2:19: expected identifier, got number 2"
+nb "X; 5; Y;" "2:13: expected identifier, got number 5"
+nb "X; ; ] Y" "2:13: expected identifier, got ';'"
+CE="not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic"
+nb "X; Y = ;" "2:17: $CE"
+nb "X; Y = 1 + ;" "2:21: $CE"
 VQ="validate takes the name of the fn that checks a decoded struct: validate = T_check"
 refused V1 "validate with no name" "error:<source>:1:30: #derive(Deserialize): $VQ" "#derive(Deserialize, validate)\n$S"
 refused V1 "... with nothing behind the =" "error:<source>:1:30: #derive(Serialize): $VQ" "#derive(Serialize, validate =)\n$S"
@@ -302,6 +311,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 96 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 96)"; exit 1; fi
+if [ "$rows" -lt 101 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 101)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"
