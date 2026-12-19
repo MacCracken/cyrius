@@ -30,7 +30,8 @@
 # 1900); axis 2 keeps the consumer's names as met (two buckets today). Axis 6 is not tied to a key: 600 names,
 # each a prefix of every longer one, are 179,700 prefix pairs over 16384 buckets, about eleven on one chain
 # under a key that spreads them. (A key of the length alone puts none there, and needs no check.) Their letters
-# vary: one letter repeated is an orbit of FNV-1a's low 14 bits and never meets itself.
+# vary: one letter repeated walks a cycle of FNV-1a's low 14 bits, 16384 names long for 'q' (no pair in 600) and
+# 64 for 'b', so it says nothing about a spread of names.
 #
 # The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the stored entry's end never checked, caught by
 # the named pair and by the ladder.
