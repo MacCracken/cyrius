@@ -485,12 +485,12 @@ fn _spc_named(S): i64 {
 fn _spc_nfields(S, si, d): i64 {
     if (ISUNION(S, si) == 1) { _spc_ok = 0; return 0; }
     var fc = GETFCOUNT(S, si);
-    var seen = 0;
+    var seen[32];   # 6.7.22: a bit for each field (parse/decl/struct_lit.cyr `_fset_add`)
+    _fset_clear(&seen);
     while (_spc_named(S) == 1) {
         var fi = _spc_fidx(S, si, fc, TOKVAL(S, _spc_ti));
-        if (fi < 0 || fi > 62) { _spc_ok = 0; return 0; }
-        if ((seen & (1 << fi)) != 0) { _spc_ok = 0; return 0; }
-        seen = seen | (1 << fi);
+        if (fi < 0) { _spc_ok = 0; return 0; }
+        if (_fset_add(&seen, fi) == 1) { _spc_ok = 0; return 0; }
         if (_spi_is_nested(S, GETFTYPE(S, si, fi)) == 1) { _spc_ok = 0; return 0; }
         _spc_ti = _spc_ti + 2;
         _spc_leaf(S, si, fi, FIELDOFF(S, si, fi), d);
@@ -498,7 +498,7 @@ fn _spc_nfields(S, si, d): i64 {
     }
     var k = 0;
     while (k < fc) {   # 6.7.22: one of no size may be left out (`_sl_named_left`)
-        if ((seen & (1 << k)) == 0) { if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; } }
+        if (_fset_has(&seen, k) == 0) { if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; } }
         k = k + 1;
     }
     return 0;

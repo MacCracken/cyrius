@@ -22,7 +22,8 @@
 #       runs: `mod kernel;`, a name on the next line; MH the reference tools read the names the compiler keeps
 #   Z   f5: a named struct literal may leave out a field of no size, which it cannot name either; what is refused stays: a
 #       field with bytes left out, beside one of no size too, in a generic, in the zone and after a statement; naming one.
-#       A field whose `[N]` was refused adds nothing to that (Z6)
+#       A field whose `[N]` was refused adds nothing to that (Z6). A struct of more than 64 fields: each has its own bit, so
+#       one with bytes left out (Z7 - Z9) and one given twice (Z10) are refused; ZW a complete one runs; ZK4 is in the image
 #       ZK: a `kernel;` build's program reads the literal (it is in the image), with no late-initializer warning; ZK2 and
 #       ZK3 the positional form, which an empty struct's field kept out of the image: it read 0
 #       runs: tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr on x86_64, aarch64 and cx (ZT)
@@ -57,6 +58,8 @@
 # mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
 # mutant: empty_field_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_fields "if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }" => "if (_fld_zsz(S, ft) == 1) { _spc_ok = 0; return 0; }" -> "ZK2"
 # mutant: zero_size_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; }" => "_spc_ok = 0;" -> "ZK1"
+# mutant: field_bits_wrap src/frontend/parse/decl/struct_lit.cyr _fset_has "if ((load8(b + (k >> 3)) & (1 << (k & 7))) != 0) { return 1; }" => "if ((load64(b) & (1 << (k & 63))) != 0) { return 1; }" -> "Z7 "
+# mutant: wide_literal_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (fi < 0) { _spc_ok = 0; return 0; }" => "if (fi < 0 || fi > 62) { _spc_ok = 0; return 0; }" -> "ZK4"
 set -u
 G=misread_forms_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -256,6 +259,16 @@ refused Z3 4:21 "$MS" "... after the first statement" "${ZE}syscall(1, 1, \"\", 
 refused Z4 3:39 "$MS" "... of a generic struct" "struct E { }\nstruct G<T> { v: T; e: E; m; }\nfn main(): i64 { var s = G<i64> { v: 5}; return s.v; }\n"
 refused Z5 3:45 "named init not supported for nested struct fields — use positional" "naming one of no size" "${ZE}fn main(): i64 { var s = S { k: 5, m: 6, e: 1 }; return s.k; }\n"
 refused Z6 1:22 "array size must not be negative" "a refused [N] is the one error" "struct S { k; w: i64[0 - 1]; }\nfn main(): i64 { var s = S { k: 5 }; return s.k; }\n"
+# wide <from> <to> <head> <tail>: `<head>N<tail>`, one for each N of from .. to; the tail's `@` is N.
+wide() { awk -v a="$1" -v b="$2" -v h="$3" -v t="$4" 'BEGIN { for (i = a; i <= b; i++) { u = t; gsub(/@/, i, u); printf "%s%d%s", h, i, u } }'; }
+ZF="$(wide 0 62 a ';') "   # 63 fields: the one of no size is at 63, `z` at 64, the place of `a0` in a 64-bit word
+ZL=$(wide 0 62 a ': @, ')
+ZB="struct E { }\nstruct B { ${ZF}e: E; z; }\n"
+refused Z7 4:1 "$MS" "the 65th of 65 fields left out, the 64th of no size" "${ZB}fn main(): i64 { var b = B { ${ZL}\n}; return b.z; }\n"
+refused Z8 4:1 "$MS" "... in the zone" "${ZB}var b = B { ${ZL}\n};\nsyscall(60, b.z);\n"
+refused Z9 3:1 "$MS" "the last two of 66 left out" "struct B { $(wide 0 65 a ';') }\nfn main(): i64 { var b = B { $(wide 0 63 a ': @, ')\n}; return b.a65; }\n"
+refused Z10 3:6 "struct field initialized twice" "the 65th given twice" "struct B { $(wide 0 65 a ';') }\nfn main(): i64 { var b = B { $(wide 0 65 a ': @, ')\na64: 1 }; return b.a65; }\n"
+runs ZW 76 "complete literals of 66 and of 256 fields" "struct B { $(wide 0 65 a ';') }\nstruct C { $(wide 0 255 a ';') }\nvar g = B { $(wide 0 65 a ': @, ') };\nfn main(): i64 { var b = B { $(wide 0 65 a ': @, ') }; var c = C { $(wide 0 255 a ': @, ') }; return b.a0 + b.a1 + b.a64 + c.a0 + c.a255 - c.a192 - g.a65 + 13; }\n"
 kernel() {   # <row> <exit> <what> <source>: an ELF64 kernel build, no diagnostic, its program's exit status
     printf '%b' "$4" > "$T/$1.cyr"
     rc=0; CYRIUS_ELF64_KERNEL=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.k" 2> "$T/$1.err" || rc=$?
@@ -267,6 +280,7 @@ kernel() {   # <row> <exit> <what> <source>: an ELF64 kernel build, no diagnosti
 kernel ZK1 56 "the named literal in a kernel image" "kernel;\n${ZE}var g = S { m: 6, k: 5 };\nsyscall(60, g.k * 10 + g.m);\n"
 kernel ZK2 56 "the positional one, of an empty struct between two fields" "kernel;\\n${ZE}var g = S { 5, 6 };\\nsyscall(60, g.k * 10 + g.m);\\n"
 kernel ZK3 56 "... of an array of them, of a struct and a union that hold none" "kernel;\\nstruct E { }\\nunion U { }\\nstruct F { e: E; w: i64[0]; }\\nstruct S { a: E[3]; k; f: F; u: U; m; }\\nvar g = S { 5, 6 };\\nsyscall(60, g.k * 10 + g.m);\\n"
+kernel ZK4 66 "a named one of 66 fields" "kernel;\\nstruct B { $(wide 0 65 a ';') }\\nvar g = B { $(wide 0 65 a ': @, ') };\\nsyscall(60, g.a65 + g.a1 + g.a0);\\n"
 cat tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr > "$T/ZT.in"
 for leg in x86_64 aarch64 cx; do
     cp "$T/ZT.in" "$T/ZT.cyr"
@@ -280,11 +294,11 @@ for leg in x86_64 aarch64 cx; do
                  timeout 60 qemu-aarch64 "$T/ZT.$leg" > "$T/ZT.out" 2>&1 < /dev/null || x=$? ;;
         cx)      timeout 60 "$T/cxvm" < "$T/ZT.$leg" > "$T/ZT.out" 2>&1 || x=$? ;;
     esac
-    if [ "$x" -eq 0 ] && grep -qa "^17 passed, 0 failed" "$T/ZT.out"; then ok "ZT ($leg): the crossos file, 17 assertions"
+    if [ "$x" -eq 0 ] && grep -qa "^20 passed, 0 failed" "$T/ZT.out"; then ok "ZT ($leg): the crossos file, 20 assertions"
     else bad "ZT ($leg): the crossos file: exit $x $(grep -a 'FAIL\|passed' "$T/ZT.out" | head -3 | tr '\n' '|')"; fi
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((308 - SKIPS))
+FLOOR=$((329 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
