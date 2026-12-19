@@ -17,7 +17,8 @@
 #   W   the whole field stored: a number, a local array, another T[N], a struct call, `OP=`
 #   A   `&s.w`, `&s.w[i]`, through a `*S`; `&h.p[i]` of a `*T` field names the pointer's own step
 #   S   `s.w[i].x`, `s.w[i][j]`; `a[i].x` on an array, a `*T` field and a call (one rule); a range `a[0]..n` still compiles
-#   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element
+#   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element; a whole
+#       array as one is its one error (L7-L9)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
 #   D   #derive on a struct with an array field (until it has a codec), after the array and before it
 #   R   a redefinition with another N or another T warns; the identical one is silent
@@ -30,6 +31,8 @@
 # mutant: temp_assigned src/frontend/parse/expr/subscript.cyr _stmt_call_sub "if (n >= 0) { tmp = _afd_tmp; }" => "" -> "T1"
 # mutant: no_dot_rule src/frontend/parse/expr/subscript.cyr _sub_dot "if (_mchain_at(S, GTI(S)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "S1"
 # mutant: derive_walks_on src/frontend/lex/pp/derive.cyr PP_DFIELD_TAIL "if (load8(base + p) == 91) {" => "if (0 == 1) {" -> "D1"
+# mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
+# mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
 # mutant: no_size_cap src/frontend/parse/decl/array_field.cyr _sdef_over "if (STRUCTSZ(S, sid - 1) <= 0x7FFFFFFF) { return 0; }" => "if (0 == 0) { return 0; }" -> "N7"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -126,6 +129,8 @@ refused W2 2:49 "$STO" "a local array" "${D}fn main(): i64 { var s: S; var a: f6
 refused W3 2:34 "cannot copy array field 'g: f32[4]' into 'w: f64[4]' - a whole copy needs the same T[N]" "another T" "${D}fn main(): i64 { var s: S; s.w = s.g; return 0; }\n"
 refused W4 2:46 "cannot copy array field 'v: i64[4]' into 'w: i64[3]' - a whole copy needs the same T[N]" "another N" "struct R { w: i64[3]; v: i64[4]; }\nfn main(): i64 { var r: R; r.v[0] = 1; r.w = (r.v); return 0; }\n"
 refused W5 4:34 "$STO" "a struct call" "${D}struct Q { a; b; c; }\nfn mk(): Q { var q: Q; return q; }\nfn main(): i64 { var s: S; s.w = mk(); return 0; }\n"
+refused W7 2:48 "expected ';', got identifier 's'" "a copy with no \`;\` before the next name" "${D}fn main(): i64 { var s: S; var t: S; s.w = t.w s.n; return 0; }\n"
+refused W8 2:48 "expected ';', got number 5" "... before a number" "${D}fn main(): i64 { var s: S; var t: S; s.w = t.w 5; return 0; }\n"
 refused W6 2:32 "compound assignment to array field 'w' is refused - subscript an element" "OP=" "${D}fn main(): i64 { var s: S; s.w += 1; return 0; }\n"
 echo "A. its address"
 refused A1 2:44 "the address of a field is not taken - write \`&s + offsetof(S, w)\`" "&s.w" "${D}fn main(): i64 { var s: S; var q: *f64 = &s.w; return 0; }\n"
@@ -147,6 +152,9 @@ refused L3 2:39 "named init not supported for array fields — use positional" "
 refused L4 2:39 "cannot store a value that is not a bool into bool field 'w'" "a number into a bool element" "struct B { h; w: bool[3]; }\nfn main(): i64 { var r = B { 1, true, 5, false }; return 0; }\n"
 refused L5 4:33 "cannot assign 'w: i64[3]' from 'mk', which returns the struct 'Q' - store it through a '*Q' or bind a field" "a struct call as an element" "${R}struct Q { a; b; }\nfn mk(): Q { var q: Q; return q; }\nfn main(): i64 { var r = R { 1, mk(), 3, 4 }; return 0; }\n"
 refused L6 2:18 "missing struct field in initializer" "a global's, one short" "${R}var g = R { 1, 2 };\n$M"
+refused L7 2:45 "$VAL" "a whole array written for its elements: no short literal besides" "${R}fn main(): i64 { var r: R; var q = R { 1, r.w }; return 0; }\n"
+refused L8 3:57 "$VAL" "... in a nested struct's, and the next statement in step" "${R}struct O { a; r: R; z; }\nfn main(): i64 { var r: R; r.h = 1; var q = O { 1, 2, r.w }; return r.h; }\n"
+lines L9 "two of them, and a literal short for another reason still says so" "error:<source>:2:53: array field 'a' used as a value - subscript an element, or copy it whole into a field of the same T[N]\nerror:<source>:2:58: array field 'b' used as a value - subscript an element, or copy it whole into a field of the same T[N]\nerror:<source>:3:44: missing struct field in initializer" "struct RR { a: i64[2]; b: i64[2]; }\nfn f(): i64 { var r: RR; r.a[0] = 1; var q = RR { r.a, r.b }; return 0; }\nfn main(): i64 { f(); var q = RR { 1, 2, 3 }; return 0; }\n"
 echo "T. an element of a temporary"
 MK="${R}fn mk(): R { var r: R; return r; }\n"
 refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
@@ -179,5 +187,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 70 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 70)"; exit 1; }
+[ "$GATE_ROWS" -ge 80 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 80)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

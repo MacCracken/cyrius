@@ -257,6 +257,7 @@ fn _tup_rchk(S, ti0): i64 {
     if (TOKTYP(S, ti0) != 2) { return 0; }
     if (_tup_is(S, GESTYPE(S)) == 0) { return 0; }
     if (_tup_rv_chain(S, ti0) == 0) {
+        _fwv_ti = ti0;
         _tup_err(S, ti0, "tuple ", TOKVAL(S, ti0), " used as a value - take an element (`t.0`) or copy it whole into a tuple");
     }
     _tup_rv_e = GTI(S);

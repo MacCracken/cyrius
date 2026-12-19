@@ -236,8 +236,25 @@ fn _spi_nested(S, tidx, li, si, fi, off): i64 {
 # CHANGELOG [6.7.16]
 fn _spi_short(S): i64 {
     _refuse_in_sync(S);
+    if (_spi_whole(S) == 1) { _panic = 1; _err_n = _err_n + 1; return 0; }   # 6.7.22
     ERR_MSG(S, "missing struct field in initializer", 35);
     return 0;
+}
+# 6.7.22: 1 = an element of the literal the cursor's `}` closes was a whole tuple or array, refused as a value at its
+# own token (`_fwv_ti`): `R { 1, r.w }` wrote it for the leaves the literal is now short of, and one error says so.
+# CHANGELOG [6.7.22]
+fn _spi_whole(S): i64 {
+    var i = GTI(S);
+    if (_fwv_ti >= i) { return 0; }
+    var d = 0;
+    while (i > _fwv_ti) {
+        if (i <= 0) { return 0; }
+        var t = TOKTYP(S, i);
+        if (t == 14) { d = d + 1; }
+        if (t == 13) { d = d - 1; if (d == 0) { return 0; } }
+        i = i - 1;
+    }
+    return 1;
 }
 # The carried value was this whole field (stored, or refused by name): drop it, eat its `,`.
 fn _spi_took(S): i64 {

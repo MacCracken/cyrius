@@ -1159,10 +1159,22 @@ fn _fla_inparen(S): i64 {
     if (_call_close(S, w - 1) != GTI(S)) { return 0; }
     return 1;
 }
+# 6.7.22: 1 = the cursor's token starts an operand of its own (a name, a number, a string), so the value before it has
+# ended: `h.t = g.t g.k;` lacks its `;` and that is its one error. A whole tuple or array field there was refused as a
+# value as well. CHANGELOG [6.7.22]
+fn _opd_here(S): i64 {
+    var t = PEEKT(S);
+    if (t == 1 || t == 2 || t == 30 || t == 61) { return 1; }
+    return 0;
+}
+fn _fla_junk(S, ft): i64 {
+    if (_tup_is(S, ft) == 0) { return 0; }
+    return _opd_here(S);
+}
 fn _fla_take(S, idx, sid, off, ft): i64 {
     if (ft <= 0) { return 0; }
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
-    if (PEEKT(S) != 5) { if (_fla_lit_end(S) == 0) { if (_fla_inparen(S) == 0) { return 0; } } }
+    if (PEEKT(S) != 5) { if (_fla_lit_end(S) == 0) { if (_fla_inparen(S) == 0) { if (_fla_junk(S, ft) == 0) { return 0; } } } }
     _fla_want = 0 - 1;
     _fla_hit = 1;
     _fla_ft = ft;
@@ -1260,6 +1272,7 @@ fn _tup_meth_chk(S, sid, fnoff): i64 {
 # to be loaded as a VALUE (no aggregate receiver took it: `_fla_take` copies, `_fpk_note` records a
 # by-value argument the call checks by type): `h.p == h.q`, `print(h.p)`. Under the struct rule that
 # loaded its first word, silently. Refused by name, at the field. CHANGELOG [6.7.7]
+var _fwv_ti = 0 - 1;   # 6.7.22: the last token a whole tuple or array was refused at as a value (`_spi_short`)
 fn _tup_fld_rchk(S, ft, beg): i64 {
     if (_dyn_is(S, ft) == 1) {   # 6.7.8 (V3): a whole dyn field is not a value either
         if (_fpk_want == beg) { return 0; }
@@ -1269,6 +1282,7 @@ fn _tup_fld_rchk(S, ft, beg): i64 {
     }
     if (_tup_is(S, ft) == 0) { return 0; }
     if (_fpk_want == beg) { return 0; }
+    _fwv_ti = GTI(S) - 1;
     _tup_err(S, GTI(S) - 1, "tuple field ", TOKVAL(S, GTI(S) - 1), " used as a value - take an element (`.0`) or copy it whole into a tuple");
     return 0;
 }
