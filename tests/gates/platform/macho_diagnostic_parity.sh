@@ -69,7 +69,7 @@ LITS=$(sed -n '/fn _macho_x86_routes/,/^}/p' "$XE" | grep -oE 'n == [0-9]+' | gr
 # 4. compiled: the x86 Mach-O build says it, about that number alone, and a Linux build does not.
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || fail "no compiler at $CC"
-T=$(mktemp -d) && [ -d "$T" ] || fail "mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: macho_diagnostic_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 printf 'syscall(999, 1);\nsyscall(39);\nsyscall(60, 0);\n' > "$T/p.cyr"
 CYRIUS_MACHO=1 "$CC" < "$T/p.cyr" > "$T/m" 2> "$T/m.err" || true
