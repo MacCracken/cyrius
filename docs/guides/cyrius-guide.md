@@ -9144,7 +9144,8 @@ when the callee is written `&f` (6.7.11): a callee held in a variable returns on
 **A struct argument (6.7.23).** Where the callee is written `&f`, an argument for a parameter that takes a struct by value
 is the one `f(..)` passes: `callptr(&f, 2, e)` and `fncall2(&f, 2, e)` give f its own copy of `e`, of any size and from
 any source — a variable, a field, `*p`, a call's result, an inline enum's value — and refuse what `f(2, e)` refuses
-(another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed. A callee held in a
+(another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter, a string literal into a
+`Str` included. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed. A callee held in a
 variable is unknown: the struct is passed as its first word, with a warning at the argument. To pass a struct through one,
 have the callee take a pointer:
 

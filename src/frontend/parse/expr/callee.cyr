@@ -488,6 +488,7 @@ fn _icall_slot(S): i64 {
 # CHANGELOG [6.7.23]
 fn _icall_sarg(S, cfi, ord): i64 {
     if (cfi < 0) { return 0; }
+    if (_try_push_str_literal_arg(S, cfi, ord) == 1) { return 1; }   # `"abc"` into a `Str` parameter: its header
     if (_pa_bv(S, cfi, ord) <= 0) { if (_icall_dynp(S, cfi, ord) == 0) { return 0; } }
     _arg_push_snap(S, cfi, ord, _bx_fname(S, cfi), 0);
     return 1;

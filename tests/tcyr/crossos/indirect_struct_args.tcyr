@@ -179,6 +179,8 @@ fn c_sinl(p: *Str): i64 { var s: Str = *p; return callptr(&rstr, 2, s); }
 fn c_sdrf(p: *Str): i64 { return callptr(&rstr, 2, *p); }
 fn c_shnd(s: Str): i64 { return callptr(&rstr, 2, s); }
 fn c_sfld(): i64 { var h: HasStr; h.n = 1; h.s = str_from("abcd"); return callptr(&rstr, 2, h.s); }
+fn c_slit(): i64 { return callptr(&rstr, 2, "abcd"); }
+fn n_slit(): i64 { return fncall2(&rstr, 2, "abcdef"); }
 fn c_dyn(): i64 { var d: dyn Area = &g16; return callptr(&rdyn, 2, d); }
 fn c_dyna(): i64 { return callptr(&rdyn, 2, &g16); }
 fn t_kinds() {
@@ -195,6 +197,8 @@ fn t_kinds() {
     assert_eq(c_sdrf(s4), 42, "*p of a *Str");
     assert_eq(c_shnd(s4), 42, "a Str handle");
     assert_eq(c_sfld(), 42, "a Str field");
+    assert_eq(c_slit(), 42, "a string literal into a Str parameter is its header, as the direct call passes it");
+    assert_eq(n_slit(), 62, "fncall2: a string literal into a Str parameter");
     assert_eq(c_dyn(), 302, "a dyn's local");
     assert_eq(c_dyna(), 302, "&x into a dyn");
 }
@@ -311,6 +315,7 @@ assert_eq(callptr(&r8, 2, g8), 5002, "top level: 8 bytes");
 assert_eq(callptr(&r16, 2, g16), 5062, "top level: 16 bytes");
 assert_eq(fncall2(&r24, 2, g24), 56072, "top level: 24 bytes");
 assert_eq(callptr(&r24, 2, gh.l), 56072, "top level: a field");
+assert_eq(callptr(&rstr, 2, "abcd"), 42, "top level: a string literal into a Str parameter");
 assert_eq(callptr(&two, g24, bump(&g24)), 506, "top level: a later argument that writes the struct is not seen");
 
 var r = assert_summary();
