@@ -139,6 +139,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
         }
         _vqi = _vqi + 1;
     }
+    PP_DGEN_CHECK(S, field_count);   # 6.7.23
     if (_pp_decl_un == 1) { PP_DTAG_CHECK(S, field_count); }   # 6.7.23
     # The shared helpers below (and PP_DVEC_SHARED's) are emitted ONCE per compilation, into the file of the first
     # derive that needs each, but called by every later derive's decoders: emitted `public` (as 6.6.4 made
@@ -1583,6 +1584,38 @@ fn _pp_dunseen(t): i64 {
     var i = 0;
     while (load8(t + i) != 0) { if (load8(t + i) == 60) { return 0; } i = i + 1; }
     return _pp_dword_in(t, "Str cstring u128 ") == 0;
+}
+# ⛔ 6.7.23 — A FIELD TYPED WITH A GENERIC'S INSTANCE (`G<i64>`), OR A `Vec` OF ONE OR OF `Vec`s, IS REFUSED BY NAME. No derive writes
+# codecs for either, and the writer called one by the type's text, `G<i64>_to_json(ptr + 8, sb)`: five errors of generated
+# code and more, no word of the field. An inline enum's payload `G<i64>` was named (PP_DTAG_CHECK), its `Vec<G<i64>>` not.
+# CHANGELOG [6.7.23]
+fn PP_DGEN_CHECK(S, fc): i64 {
+    var i = 0;
+    while (i < fc) {
+        var t = PP_DFT(S, i);
+        var v = load32(t) == 0x3C636556;   # "Vec<"
+        if (v == 1) { t = t + 4; }
+        var j = 0;
+        while (load8(t + j) != 0) {
+            if (load8(t + j) == 60) { if (v > 0 || _pp_decl_un == 0) { PP_DGEN_BAD(S, i); } }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn PP_DGEN_BAD(S, fi): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    if (_pp_decl_un == 1) { PRSTR("#derive: variant '"); } else { PRSTR("#derive: field '"); }
+    PRSTR(PP_DFN(S, fi));
+    PRSTR("' of ");
+    PRSTR(_pp_dsn);
+    PRSTR(" holds ");
+    PRSTR(PP_DFT(S, fi));
+    PRSTR(", which has no JSON codec -- a Vec is one of integers, of f64 or of a type with a #derive(Serialize) of its own, and no ");
+    PRSTR("instance of a generic struct has one\n");
+    _die(1);
+    return 0;
 }
 # An array whose element has no codec is refused by name: a struct no derive above wrote codecs for, and any other type.
 fn PP_DARR_CHECK(S, field_count): i64 {
