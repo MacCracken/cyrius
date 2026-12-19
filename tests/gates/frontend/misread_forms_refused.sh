@@ -7,7 +7,8 @@
 #   F   f1: `for x in a` over a fixed array, whose first bytes were read as a vec's header (a crash): a local, a static, a
 #       global, a bare and a `stack` one, every element kind, `(a)`, `&a`, `(&a)`, a capture, a generic's array (once), one
 #       with no vec.cyr in the program, an `#inline` body; its loop variable adds nothing (F9) and the statement after it
-#       reports its own error (F15); an array field keeps its message (F16); a typed one of no elements gives its N (F17)
+#       reports its own error (F15); an array field keeps its message (F16); a typed one of no elements gives its N (F17);
+#       one of empty structs at top level is typed, not bare (F18; F19 its subscript)
 #       runs: a vec in a local, a global, a parameter, a field, a call's result, a `*T`, a one-word buffer (fn, top level,
 #       capture); a local that shadows a global array; a range from an array's first word
 #   S   f2: a float subscript, whose bits were scaled as the index (a wild read or write): a literal, 0.0 too, an f64 and
@@ -37,6 +38,7 @@
 #
 # mutant: array_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (_fixed_arr(S, TOKVAL(S, nt)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "F1 "
 # mutant: zero_n_unsaid src/frontend/parse/ctrl.cyr _for_in_arr_err "if (_fa_n >= 0) {" => "if (_fa_n > 0) {" -> "F17 "
+# mutant: zero_size_is_bare src/frontend/parse/decl/tuple_lit.cyr - "_arr_gsgn(S, ew, sgn, _gai_ann(S, sti), _gai_ann(S, sti), sz_raw)" => "_arr_gsgn(S, ew, sgn, eb, _gai_ann(S, sti), sz_raw)" -> "F18 "
 # mutant: address_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (TOKTYP(S, nt) == 27) {" => "if (0 == 1) {" -> "F6 "
 # mutant: capture_walked src/frontend/parse/ctrl.cyr _fixed_arr "return _fixed_arr_n(S, 2, ix, noff);" => "return 0;" -> "F10 "
 # mutant: loop_variable_said src/frontend/parse/ctrl.cyr _for_in_arr "_ann_refd_mark(S, xoff);" => "" -> "F9 "
@@ -186,6 +188,8 @@ refused F14 3:43 "$A3" "named as its loop variable" "${V}fn main(): i64 { var a:
 lines F15 "the next statement's own error, and the body's" "error:<source>:3:42: $A3\nerror:<source>:3:46: undefined variable 'y'\nerror:<source>:3:63: undefined variable 'zz' (missing include or enum?)" "${V}fn main(): i64 { var a: i64[3]; for x in a { y = 1; } var q = zz; return 0; }\n"
 refused F16 4:51 "array field 'w' used as a value - subscript an element, or copy it whole into a field of the same T[N]" "an array field keeps its message" "${V}struct S { w: i64[3]; }\nfn main(): i64 { var s: S; s.w[0] = 1; for x in s.w { } return 0; }\n"
 refused F17 2:42 "$(arr a 'write `for i in 0..0 { .. a[i] .. }`')" "one of no elements, its N given" "\nfn main(): i64 { var a: i64[0]; for x in a { } return 0; }\n"
+refused F18 3:10 "$AS" "a top-level one of empty structs is typed" "struct E { }\nvar a: E[3];\nfor x in a { }\n"
+refused F19 3:14 "cannot subscript 'a': a subscript takes an integer, f64, f32 or bool element - its element is a struct, pointer, enum, string or vector; use &a + i * sizeof(T)" "... and subscripted" "struct E { }\nvar a: E[3];\nsyscall(60, a[0]);\n"
 linted LF1 3:42 "$A3" "a local" "${V}fn main(): i64 { var a: i64[3]; for x in a { } return 0; }\n"
 linted LF2 4:28 "$AB" "a global's address" "${V}var a[3];\nfn main(): i64 { for x in  &a { } return 0; }\n"
 runs FV1 45 "a vec in a local, in order" "${V}${VH}fn main(): i64 { var v = mkv(); var n = 0; for x in v { n = n * 10 + x; } return n; }\n"
@@ -337,6 +341,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((338 - SKIPS))
+FLOOR=$((346 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
