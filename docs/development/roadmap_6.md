@@ -188,7 +188,9 @@ done once:
 
 **Confirmed for v6.8.x (the user, 2026-12-19):** "RISC is goal of 6.8.x arc", with "repairs and found issues later since being
 apart of the work after initial platform work". So after 6.8.0's two placed issues the minor is the platform
-bring-up, and its repair releases follow.
+bring-up, and its repair releases follow. A couple of repairs may ride along with the platform work where they do not
+conflict with it (the user, 2026-12-19: "a couple of repairs can be included, shouldn't conflict with primary platform
+work"): one that changes a backend the port is being written against waits for the repair releases.
 
 **Re-homed 2026-10-01 (user)** behind the v6.7.x language minor — the third deferral of the same shape (v6.2.x → v6.6.x
 → v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. **The hardware is in hand** (user, 2026-06-10), so the real-hardware self-host gate is live from the start —
