@@ -10,6 +10,9 @@
 # this file runs on pi, ecb, ach and cass at the release gate. The single bind's refusal ("bind both") is
 # tests/gates/frontend/stack_enum_lossy_context.sh axis QF, on x86_64 / qemu-aarch64 / cxvm / wine.
 #
+# 6.7.23: and one forwarded through a receiver or a generic that two structs answer differently, where the scan knew only
+# "the one `T_h` they all agree on" (tests/gates/frontend/pair_scan_types_receivers.sh has every spelling).
+#
 # Each callee's other exit is `return QSkip();`, a nullary variant — the whole value, and no pair route of its
 # own — so `?` is the only route and nothing warns.
 include "lib/syscalls.cyr"
@@ -27,6 +30,34 @@ fn _qb(x) { var v = _qparse(x)?; return QSkip(); }
 fn _qm_use(p: Pt) { var v = p.qm()?; return QOk(v + 100); }
 impl Pt { fn qm(self) { var v = _qparse(self.x)?; return QSkip(); } }
 
+struct Wt { x; }
+struct QBox<T> { v: T; }
+fn _qg(d) { var v = _qviag(d)?; return QOk(v + 1); }
+fn _qc(d) { var v = _qviac(d)?; return QOk(v + 2); }
+fn _qf(d) { var v = _qviaf(d)?; return QOk(v + 3); }
+fn _qo(d) { var p = Pt { 8, 0 }; var v = (p + p).qh(d)?; return QOk(v + 4); }
+fn _qviag(d) { var p = Pt { 8, 0 }; return _qgen<Pt>(p, d); }
+fn _qviac(d) { var p = Pt { 8, 0 }; var c = p; return c.qh(d); }
+fn _qviaf(d) { var p = Pt { 8, 0 }; var b = QBox<Pt> { p }; return b.v.qh(d); }
+fn _qgen<T>(x: T, d) { return x.qh(d); }
+impl Pt { fn qh(self, d) { if (d == 0) { return QErr(9); } return QOk(self.x / d); } }
+impl Wt { fn qh(self, d): i64 { return d; } }
+fn Pt_add(a: Pt, b: Pt): Pt { var r = Pt { a.x + b.x, 0 }; return r; }
+
+fn _g_typed(): i64 {
+    var t, v = _qg(2);
+    assert_eq(t * 100 + v, 5, "a pair forwarded by a generic at the struct its call binds");
+    var t1, v1 = _qg(0);
+    assert_eq(t1 * 100 + v1, 109, "... and its Err");
+    var t2, v2 = _qc(2);
+    assert_eq(t2 * 100 + v2, 6, "a pair forwarded through a copied name");
+    var t3, v3 = _qf(2);
+    assert_eq(t3 * 100 + v3, 7, "a pair forwarded through a generic struct's field");
+    var t4, v4 = _qo(2);
+    assert_eq(t4 * 100 + v4, 12, "`?` on a method of an operator's result");
+    return 0;
+}
+
 fn _g_forward(): i64 {
     var t, v = _qa(0 - 3);
     assert_eq(t, 1, "an Err through _qb(x)? above _qb keeps its tag");
@@ -41,4 +72,5 @@ fn _g_forward(): i64 {
 }
 
 var _a = _g_forward();
+var _b = _g_typed();
 var r = assert_summary();

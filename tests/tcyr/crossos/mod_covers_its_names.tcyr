@@ -1,0 +1,56 @@
+# mod_covers_its_names.tcyr — inside its file a module's fns, globals and constants go by their short names, the file's own
+# first; to every other file they are `us_NAME` (6.7.23, the user's D9, D10, D11;
+# issues/2026-11-11-mod-scope-runs-past-the-included-file.md).
+#   C  a short call runs the file's own fn, with a plain fn of that name in the program: direct, recursive, by `&`, in a
+#      closure
+#   G  two libraries' `var cnt` are two variables; a parameter of that name is the parameter; an array sized by a const
+#   K  two libraries and the program each have a `const K`
+#   P  a `?` on a short call of a fn declared below, on a method's, whose own short call returns the pair, and, from a file
+#      above, on a method's whose callptr reaches the library's short name
+#   U  a `use` binds a global and a const
+# WHY A CROSS-HOST TEST. The lookups are the shared front end's, but which slot a load and a store address, and which body
+# a call reaches, is each target's own fixup: through 6.7.22 the two libraries shared one slot, and go() did not link.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/tagged.cyr"
+# above the library: what its `thru` forwards is read in the library's file, not in this one
+fn above(n, d) { var q = Q { n }; var v = q.thru(d)?; return Ok(v + 3); }
+include "tests/fixtures/mod_names/us.cyr"
+include "tests/fixtures/mod_names/them.cyr"
+const K = 2;
+fn helper(): i64 { return 1; }
+use us.cnt;
+
+alloc_init();
+assert_eq(helper(), 1, "C: the program's own plain helper");
+assert_eq(us_go(), 7, "C: the library's short call runs its own");
+assert_eq(them_go(), 9, "C: the second library's runs its own");
+assert_eq(us_down(4), 1, "C: a recursive short call");
+assert_eq(us_addr(), 7, "C: &helper is the library's own");
+assert_eq(us_clo(), 8, "C: a short call in a closure");
+
+us_bump();
+us_bump();
+assert_eq(them_get(), 1, "G: the second library's cnt is its own");
+assert_eq(us_cnt, 3, "G: the first one's, from another file, by its full name");
+assert_eq(us_shadow(40), 40, "G: a parameter named as the global is the parameter");
+assert_eq(us_sum(), 12, "G: an array sized by the module's const");
+us_cnt = 20;
+assert_eq(us_down(1), 20, "G: a store by the full name is read by the short one");
+
+var pt, pv = us_fwd(8, 2);
+assert_eq(pt * 100 + pv, 5, "P: a short call's `?` takes the pair");
+var et, ev = us_fwd(8, 0);
+assert_eq(et * 100 + ev, 109, "P: ... and its Err");
+var mt, mv = us_meth(8, 2);
+assert_eq(mt * 100 + mv, 6, "P: a method whose body calls short");
+var at, av = above(8, 2);
+assert_eq(at * 100 + av, 7, "P: a method that forwards through callptr, called from a file above");
+
+assert_eq(us_K * 100 + them_K * 10 + K, 792, "K: three constants named K");
+assert_eq(cnt, 20, "U: use us.cnt reads the library's");
+cnt = 30;
+assert_eq(us_cnt, 30, "U: ... and writes it");
+
+var r = assert_summary();

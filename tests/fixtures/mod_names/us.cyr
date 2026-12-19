@@ -1,0 +1,23 @@
+# Included by tests/tcyr/crossos/mod_covers_its_names.tcyr: a library that keeps its state, a constant and a helper under
+# `mod us;`, and reads each by the short name it writes.
+mod us;
+const K = 7;
+var cnt = 1;
+var tab: i64[K] = { 3, 4, 5 };
+fn helper(): i64 { return K; }
+fn bump(): i64 { cnt = cnt + 1; return cnt; }
+fn go(): i64 { return helper(); }
+fn down(n): i64 { if (n == 0) { return cnt; } return down(n - 1); }
+fn addr(): i64 { var p = &helper; return fncall0(p); }
+fn clo(): i64 { var f = |x| helper() + x; return callptr(f, 1); }
+fn shadow(cnt): i64 { return cnt; }
+fn sum(): i64 { return tab[0] + tab[1] + tab[2]; }
+fn half(n, d) { if (d == 0) { return Err(9); } return Ok(n / d); }
+fn fwd(n, d) { var v = wrap(n, d)?; return Ok(v + 1); }
+fn wrap(n, d) { return half(n, d); }
+struct Q { a; }
+impl Q {
+    fn div(self, d) { return half(self.a, d); }
+    fn thru(self, d) { return callptr(&half, self.a, d); }
+}
+fn meth(n, d) { var q = Q { n }; var v = q.div(d)?; return Ok(v + 2); }

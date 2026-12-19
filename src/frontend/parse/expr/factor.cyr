@@ -303,7 +303,8 @@ fn _pf_amp(S): i64 {
             }
         } }
     # Global next.
-    var aidx = FINDVAR(S, anoff);
+    var aidx = 0 - 1;
+    if (_mod_fn_first(S, anoff) == 0) { aidx = FINDVAR(S, anoff); }   # 6.7.23 (D9): the file's own fn, before another's global
     if (aidx >= 0) {
         EVADDR(S, aidx);
         SPSC(S, 1);   # v6.5.29 — see the note above: `&global` is a pointer too.

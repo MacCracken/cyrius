@@ -93,6 +93,7 @@ fn _fn_src_name(S, fi, noff): i64 {
     if (fi < 0) { return noff; }
     var nm = L64(_fnt_names + fi * 8);
     if (noff != nm) { if (STREQ(S, noff, nm) == 0) { return noff; } }
+    if (_mod_on == 1) { if (GFMETH(S, fi) == 0) { nm = _mod_site_name(S, nm); } }   # 6.7.23: `f`, as a call inside `mod app;` writes it
     return _fsn_spell(S, nm, GFMETH(S, fi), GFIC(S, fi, 0), GFIC(S, fi, 1));
 }
 # The fn being parsed (`_cur_fn_ix`) as the source spells it — inside a generic instance's body, whose own records

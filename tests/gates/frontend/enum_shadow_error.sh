@@ -11,8 +11,8 @@
 # (chrono's `var CLOCK_MONOTONIC = 1` harmlessly aliasing the syscall enum).
 #
 # The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the check gone, and the check on an int-literal shadow too.
-# mutant: shadow_unchecked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "if (chk_has == 0) { CHK_ENUM_SHADOW(S, noff); }" => "" -> "a string var shadowing an enum constant COMPILED"
-# mutant: int_alias_refused src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "if (chk_has == 0) { CHK_ENUM_SHADOW(S, noff); }" => "CHK_ENUM_SHADOW(S, noff);" -> "a harmless int same-value enum shadow was rejected"
+# mutant: shadow_unchecked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "if (chk_has == 0) { CHK_ENUM_SHADOW(S, rn); }" => "" -> "a string var shadowing an enum constant COMPILED"
+# mutant: int_alias_refused src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "if (chk_has == 0) { CHK_ENUM_SHADOW(S, rn); }" => "CHK_ENUM_SHADOW(S, rn);" -> "a harmless int same-value enum shadow was rejected"
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CYCC="${CYCC:-$ROOT/build/cycc}"

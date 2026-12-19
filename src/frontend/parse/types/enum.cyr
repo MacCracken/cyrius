@@ -425,7 +425,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                 # line (`error: lib/a.cyr:2:24: 'X' is private to its file`, rc 1, no
                 # binary) even though neither file mentions the other's symbol. Fourth
                 # member of the same family as _findvar_core's three. CHANGELOG [6.6.6]
-                var idx = _findvar_core(S, vnoff);
+                var idx = _findvar_raw(S, vnoff);   # 6.7.23: the member's own name, never the file's `mod` global
                 if (idx >= 0) { if (GVENUMID(S, idx) != 0) { EMOVI(S, val); EVSTORE(S, idx); } }
             }
             val = val + 1;

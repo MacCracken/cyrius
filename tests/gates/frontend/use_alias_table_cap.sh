@@ -18,9 +18,10 @@
 #   cap at 63                             -> RED row A64
 #   the `return 0` dropped (ERR_MSG only) -> RED row R5100 (the stores still run: rc 139)
 #
-# Every fixture: a GLOBAL fn g64 (exit 99), then `mod m;` with g0..g(K-1) (g0 exits 7), then N
-# `use m.gI;` lines, then a call of the bare name g0 — which resolves ONLY through the alias table
-# (row C: with no `use`, g0 is undefined).
+# Every fixture: a GLOBAL fn g64 (exit 99), then m_g0..m_g(K-1) (m_g0 exits 7), then N `use m.gI;` lines, then a
+# call of the bare name g0 — which resolves ONLY through the alias table (row C: with no `use`, g0 is undefined).
+# 6.7.23 (D9): the fns are written `m_gI`, not `gI` below a `mod m;` — a file calls its own module's fns by their short
+# names, so a fixture with the `mod` measured no alias.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: use_alias_table_cap: cannot cd to $ROOT"; exit 1; }
@@ -40,9 +41,8 @@ bad() { echo "  FAIL: $1"; NFAIL=$((NFAIL + 1)); }
 fixture() {
     awk -v n="$1" -v k="$2" 'BEGIN {
         print "fn g64(): i64 { return 99; }"
-        print "mod m;"
-        print "fn g0(): i64 { return 7; }"
-        for (i = 1; i < k; i++) printf "fn g%d(): i64 { return %d; }\n", i, i + 100
+        print "fn m_g0(): i64 { return 7; }"
+        for (i = 1; i < k; i++) printf "fn m_g%d(): i64 { return %d; }\n", i, i + 100
         for (i = 0; i < n; i++) printf "use m.g%d;\n", i
         print "var r = g0();"
         print "syscall(60, r);"
@@ -227,25 +227,25 @@ ulrefuse UL11 "a refused ';'-less use: a call of the name it binds adds nothing"
 a = 2;
 use m.f
 syscall(60, f());' "error:<source>:3:1: a \`use\` declaration must come before the first top-level statement (line 2)"
-ulrefuse UL12 "use m.f g; with a call of f: the one error" 'mod m;
-fn f(): i64 { return 3; }
+ulrefuse UL12 "use m.f g; with a call of f: the one error" '# m_f, with no `mod`: f is the alias alone (6.7.23)
+fn m_f(): i64 { return 3; }
 use m.f g;
 syscall(60, f());' "error:<source>:3:9: $UM"
-ulrefuse UL13 "use m.f(1) with a call of f: the one error" 'mod m;
-fn f(): i64 { return 3; }
+ulrefuse UL13 "use m.f(1) with a call of f: the one error" '# m_f, with no `mod`: f is the alias alone (6.7.23)
+fn m_f(): i64 { return 3; }
 use m.f(1)
 syscall(60, f());' "error:<source>:3:8: $UM"
-ulrefuse UL14 "use m.f g; after the first statement, a call of f: the one error" 'mod m;
-fn f(): i64 { return 3; }
+ulrefuse UL14 "use m.f g; after the first statement, a call of f: the one error" '# m_f, with no `mod`: f is the alias alone (6.7.23)
+fn m_f(): i64 { return 3; }
 syscall(1, 1, "", 0);
 use m.f g;
 syscall(60, f());' "error:<source>:4:1: a \`use\` declaration must come before the first top-level statement (line 3)"
-ulrun UC1 "control: use m.f; binds" 'mod m;
-fn f(): i64 { return 4; }
+ulrun UC1 "control: use m.f; binds" '# m_f, with no `mod`: f is the alias alone (6.7.23)
+fn m_f(): i64 { return 4; }
 use m.f;
 syscall(60, f());' 4
-ulrun UC2 "control: pub use m.f with no ';' binds, the next line runs" 'mod m;
-fn f(): i64 { return 6; }
+ulrun UC2 "control: pub use m.f with no ';' binds, the next line runs" '# m_f, with no `mod`: f is the alias alone (6.7.23)
+fn m_f(): i64 { return 6; }
 pub use m.f
 var r = f();
 syscall(60, r);' 6

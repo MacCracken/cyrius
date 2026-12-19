@@ -8,6 +8,7 @@
 # CHANGELOG [6.7.20]
 include "src/frontend/lex/filemap.cyr"
 
+var _lx_mod = 0;   # 1 = the source says `mod` (parse/fn/def.cyr `_mod_prepass`). CHANGELOG [6.7.23]
 # Store a token. Its four cells are read and written directly (load64 / store64 at the offsets GTCNT, STCNT, GCLINE
 # and STLINE use, src/common/util.cyr — the token count S+0x18C118, the line S+0x18FCB8, the three arrays at
 # 0x8C00000 / 0xAC00000 / 0xCC00000), not through six accessor calls per token (STLINE and STCNT 748,436 calls each
@@ -493,7 +494,7 @@ fn LEXID(S, p, npos): i64 {
         if (kw & 0xFFFFFFFF == 0x006D7361) { ADDTOK(S, 48, 0); return p; }
         if (kw & 0xFFFFFFFF == 0x00726F66) { ADDTOK(S, 55, 0); return p; }
         # "mod" = 0x646F6D
-        if (kw & 0xFFFFFFFF == 0x00646F6D) { ADDTOK(S, 72, 0); return p; }
+        if (kw & 0xFFFFFFFF == 0x00646F6D) { _lx_mod = 1; ADDTOK(S, 72, 0); return p; }   # 6.7.23: `_mod_prepass` runs
         # "pub" = 0x627570
         if (kw & 0xFFFFFFFF == 0x00627570) { ADDTOK(S, 73, 0); return p; }
         # "use" = 0x657375

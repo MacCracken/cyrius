@@ -669,36 +669,49 @@ var r = add(20, 22);   # r = 42
   report is held until the late declarations are (6.7.16) and dropped for one of them. ⚠ So a zone array
   size naming an enum declared LATER IN THE ZONE (valid, but declared after its use) still says "unknown
   name 'E' in a const context", now after the other pass-1 reports above the first statement.
-- **`mod NAME;` prefixes the functions of its own file** (6.7.22, the user's D3, 2026-12-18). Below the line, `fn f`
-  is `NAME_f`, up to the file's next `mod`. No other file is touched: not the one that includes it, not the ones it
-  includes (the rule `private` follows). So a library can namespace its functions:
+- **`mod NAME;` prefixes what its own file declares** (functions since 6.7.22, the user's D3, 2026-12-18; global
+  variables and constants since 6.7.23, the user's D10 and D11, 2026-12-19). Below the line `fn f`, `var v` and `const K`
+  are `NAME_f`, `NAME_v` and `NAME_K` to every other file, up to the file's next `mod`. No other file is touched: not the
+  one that includes it, not the ones it includes (the rule `private` follows). So a library can namespace what it defines:
 
   ```
   # us.cyr
   mod us;
-  fn helper(): i64 { return 7; }        # us_helper
+  const STEP = 2;                                        # us_STEP
+  var cnt = 1;                                           # us_cnt
+  fn helper(): i64 { return 7; }                         # us_helper
+  fn bump(): i64 { cnt = cnt + STEP; return helper(); }  # its own cnt, STEP and helper
 
   # main.cyr
   include "us.cyr"
-  use us.helper;                        # or call us_helper()
-  fn main(): i64 { return helper(); }   # main, not us_main
+  var cnt = 9;                                           # this program's, not the library's
+  use us.helper;                                         # or call us_helper()
+  fn main(): i64 { us_bump(); return helper() + us_cnt + cnt; }   # main, not us_main
   ```
 
-  Functions only: a global, a `const`, a type or an enum member keeps the name it is written with, and a function
-  calls another of its file by the full name or through a `use`. A function written below the file's first top-level
-  statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
-  modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
-  `include` took it, `main` included.
+  **Inside its file a name is written short** (6.7.23, the user's D9, 2026-12-19), and it means, in this order: the one
+  the module declares; a plain one, of any file; what a `use` binds; one that another `mod` of the same file declares (so
+  code above the `mod` line reads the names below it). A parameter or a local hides any of them, as it hides a plain
+  global. `&helper`, a recursive call, a closure and an `impl` method follow the same order. Through 6.7.22 a short call
+  was an undefined function, or ran another file's plain `helper` with no message, and a global or a constant took no
+  prefix: two libraries that each said `var cnt = 1;` shared one variable.
+
+  A type and an enum member keep the name they are written with (`E.A` is the exact spelling of a member), and an `impl`
+  method goes by its type. A declaration below the first top-level statement is not prefixed, but for a `var` of a global
+  the module declares above it: that is `us_cnt` again, a redeclaration, as it is one with no `mod`. A `cyrius distlib`
+  bundle is one file: a `mod` in one of its modules holds for the modules bundled after it, so give each module its own
+  line.
 
   **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
-  does but the file's next `mod NAME;` or its end, so put the functions that take no prefix above the line, or in another
+  does but the file's next `mod NAME;` or its end, so put the names that take no prefix above the line, or in another
   file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
 
   ```text
-  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`
+  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions, globals and constants of its file, to the file's end or to its next `mod NAME;`
   ```
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
-  `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
+  function, global or constant `mod_NAME` (`use m.f;`: `f()` calls `m_f`; a global and a constant since
+  6.7.23). A plain `NAME` of the program comes first. The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,
   at its first wrong token (at the `use` when its line ends before the name):
 
@@ -6973,10 +6986,12 @@ instruction.
   word (`match`, `syscall`, `sizeof`, `load8`, …): it becomes `fn NAME()`. `X` and `X_len` cannot
   both be declared, and a name may appear once. A `NAME` or `NAME_len` that is already declared —
   by `[build] entry` or `[build] modules`, by a `.cyr` under `src/` or `lib/`, or by any leaf of the
-  pinned stdlib snapshot (its functions, variables and enum members; in the project's own files a
-  `const` and a type count too) — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
-  definition wins", the stdlib would silently win in your build, and the embed would silently
-  replace the stdlib function in every consumer of a bundle that carries it. The names compared
+  pinned stdlib snapshot, whether the program includes it or not — is refused (`[embed] vec` is,
+  because of `vec_len`): left to "the last definition wins", the stdlib would silently win in your
+  build, and the embed would silently replace the stdlib function in every consumer of a bundle that
+  carries it. A function, a variable and an enum member count, and so do a `const` and the name of a
+  `struct`, `union` or `enum`: the accessor would replace neither, but the name would mean two things
+  (a leaf's since 6.7.23, the user's decision D16, 2026-12-19). The names compared
   are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
   `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
   `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
@@ -7257,7 +7272,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
 > `#derive` below the `mod` generates), `cyrius doc` and `cyrius_type_audit` name it so too; a method goes by
 > its own name. Pinned by `declarations_read_by_every_tool.sh` W11. The LSP finds the definition of
-> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6).
+> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6). Inside the file that says
+> `mod net;` it takes a short name to the module's own function or global first, as the compiler does (6.7.23, axis 7).
 >
 > ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
 > is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the
@@ -9656,7 +9672,11 @@ as a free call `rg<i64>(`), so `var v = fwd(w);` there kept the tag in silence; 
 "bind both". And (6.7.16) wherever `x.m(..)` is a call, so is a method ending a chain on any receiver the method
 arm takes — `w.p.m(..)`, `w.p.m<..>(..)`, `w.gp().m(..)`, `mk().p.m(..)`, `(*pw).m(..)` — at
 every one of those lookaheads, each refusal worded as the single name's with the receiver as
-written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). The
+written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). A method of an
+operator's result is one too (6.7.23): `(a + b).m(d)?` propagates a pair, `var t, v = (a + b).m(d);` binds both and
+one name is refused. And the order of the definitions decides none of it: a fn that forwards a pair through a generic
+(`return gen<Q>(q, d);`), a copied name or a generic struct's field is a pair to the callers above it as to those
+below, where through 6.7.22 their `?` crashed when another struct's method of the name returns one value. The
 explicit spelling's shape is `.m<..>(` where `m` is a generic method of the receiver's struct and **no field** of
 it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a comparison. A bound is then met at `f64`: `gb(h)` with
 `fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as

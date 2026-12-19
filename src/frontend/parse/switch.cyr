@@ -144,7 +144,7 @@ fn _HTNAMED(S, noff): i64 {
         return li;
     }
     var vi = GVCNT(S);
-    S64(_varn_base + vi * 8, noff);
+    S64(_varn_base + vi * 8, _mod_dname(S, noff));
     S64(_vars_base + vi * 8, 8);
     SVCNT(S, vi + 1);
     return 0 - 2 - vi;

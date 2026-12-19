@@ -217,7 +217,7 @@ fn _tup_lname(S, named, noff, sid): i64 {
 # the next index, its count not yet bumped — so the name is not visible until the caller's SVCNT.
 fn _tup_greg(S, noff, sid): i64 {
     var vcnt = GVCNT(S);
-    S64(_varn_base + vcnt * 8, noff);
+    S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
     S64(_vars_base + vcnt * 8, STRUCTSZ(S, sid - 1));
     SVTYPE(S, vcnt, sid);
     SVPM(S, vcnt, 2);
@@ -684,7 +684,8 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
     STI(S, GTI(S) + 1);
     var vc0 = GVCNT(S);
-    S64(_varn_base + vc0 * 8, noff);
+    var rn = _mod_dname_at(S, noff, sti);   # 6.7.23 (D10)
+    S64(_varn_base + vc0 * 8, rn);
     S64(_vars_base + vc0 * 8, sz);
     # 6.7.22: typed by its annotation, not by `eb`: an element of no size (`struct E { }`, `var a: E[3]`) read as a bare array,
     # so `for x in a` and `a[i]` said to declare it with a type.
@@ -707,7 +708,7 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     if (PEEKT(S) == 4) {
         STI(S, GTI(S) + 1);
         _gai_decl(S, _gai_ann(S, sti), sz_raw, sz);
-        if (vc != vc0) { _gv_supersede(S, noff, 1); }   # 6.6.16: a list is the value from start
+        if (vc != vc0) { _gv_supersede(S, noff, rn, 1); }   # 6.6.16: a list is the value from start
         _gv_defer(S, sti, vc + 1);   # 6.6.6: vc + 1 = the slot this entry declared
     }
     _expect_step(S, 5);

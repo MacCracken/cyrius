@@ -431,7 +431,7 @@ warned LW1 "what the file shows: a fn below, an unseen call's argument, the stat
 warned LW2 "... and a zone global after one set from an unseen value" "warning:<source>:3:21$WA" 'var gx: f64 = 1.5;\nvar gy: f64 = gx + sib(1);\nvar gz: f64 = gx + 1;\n'
 
 echo "M. a mod with no name"
-MN="\`mod\` needs a name: \`mod NAME;\` prefixes the functions of its file, to the file's end or to its next \`mod NAME;\`"
+MN="\`mod\` needs a name: \`mod NAME;\` prefixes the functions, globals and constants of its file, to the file's end or to its next \`mod NAME;\`"
 US='mod us;\nfn a(): i64 { return 1; }\n'
 refused M1 1:35 "$MN" "the filed program" 'mod us; fn a(): i64 { return 1; } mod; fn b(): i64 { return 2; } syscall(60, us_a() * 10 + us_b());\n'
 refused M2 3:1 "$MN" "the fn below called by its own name" "${US}mod;\nfn b(): i64 { return 2; }\nsyscall(60, us_a() * 10 + b());\n"

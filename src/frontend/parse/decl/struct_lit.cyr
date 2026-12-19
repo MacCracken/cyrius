@@ -891,7 +891,7 @@ fn PARSE_STRUCT_INIT(S, noff, sid): i64 {
     STI(S, GTI(S) + 1);
     var sz = STRUCTSZ(S, si);
     var vcnt = GVCNT(S);
-    S64(_varn_base + vcnt * 8, noff);
+    S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
     S64(_vars_base + vcnt * 8, sz);
     SVTYPE(S, vcnt, sid);
     SVPM(S, vcnt, 2);   # 6.6.5: a top-level literal is INLINE — STRUCTSZ bytes of .bss

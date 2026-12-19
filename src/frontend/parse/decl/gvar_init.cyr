@@ -298,17 +298,17 @@ fn _gvk_fname(S, k): i64 {
     if (nt == 10) { return 0; }   # a call
     if (nt == 41) { return _gvk_fqual(S, k); }
     if (_gvk_name_ok(S, k) == 0) { return 0; }
-    var ci = _cst_find(S, TOKVAL(S, k));
+    var ci = _cst_find_at(S, TOKVAL(S, k), k);
     if (ci < 0) { return _gvk_fenum(S, k); }
     var ck = _cst_kind_peek(S, ci);
     if (ck != 0) { if (ck != 1) { return 0; } }
-    if (_findvar_core(S, TOKVAL(S, k)) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
+    if (_findvar_at(S, TOKVAL(S, k), k) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
     if (ck == 0) { _gvk_fmix = 1; }
     return 1;
 }
 # A bare enum constant: the global the name resolves to (as the replay's read) is one.
 fn _gvk_fenum(S, k): i64 {
-    var vi = _findvar_core(S, TOKVAL(S, k));
+    var vi = _findvar_at(S, TOKVAL(S, k), k);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) != 1) { return 0; }
     if (GVENUMID(S, vi) <= 0) { return 0; }
@@ -405,7 +405,7 @@ fn _gvk_names_ok(S, ti): i64 {
     return 1;
 }
 fn _gvk_name_ok(S, k): i64 {
-    var vi = _findvar_core(S, TOKVAL(S, k));
+    var vi = _findvar_at(S, TOKVAL(S, k), k);
     if (vi < 0) { return 1; }
     var owner = GVFI(S, vi);
     if (owner == 0) { return 1; }

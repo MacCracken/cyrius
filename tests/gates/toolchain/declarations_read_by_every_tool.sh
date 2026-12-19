@@ -67,7 +67,7 @@
 # mutant: arm_start cbt/srcscan.cyr _src_arm "    w.start = s.start;" => "" -> "W12 a value and a body with an arm for each, cyrdoc"
 # mutant: arm_vis cbt/srcscan.cyr _src_arm "    w.vis = s.vis;" => "" -> "W12 a pub above the pair, cyrius api-surface"
 # mutant: arm_blk cbt/srcscan.cyr _src_arm "    w.blk = s.blk;" => "" -> "W12 an impl closed in each arm, the LSP"
-# mutant: arm_mod cbt/srcscan.cyr _src_arm "    if (m == _src_mod_at(w, w.p)) { return 0; }" => "    return 0;" -> "W12 a mod one arm ends, cyrius coverage"
+# mutant: arm_mod cbt/srcscan.cyr _src_arm "    if (m == _src_mod_ent(w, w.p)) { return 0; }" => "    return 0;" -> "W12 a mod one arm ends, cyrius coverage"
 # mutant: arm_nested cbt/srcscan.cyr _src_cond_note "c.alt = 1; return c.dep;" => "c.alt = 1; return dep;" -> "W12 a pair in one of two conditionals, cyrius header"
 # mutant: no_pair cbt/srcscan.cyr _src_cond_note "    if (o == 0 || c.net == 0 || c.alt == 1) { return dep; }" => "    return dep;" -> "W12 two conditionals with no #else, cyrius api-surface"
 # mutant: no_elif cbt/srcscan.cyr _src_cond_kind "k = SRC_COND_ELSE; }" => "k = SRC_COND_IF; }" -> "W12 a statement below an #elif, cyrius header"
@@ -77,7 +77,7 @@
 # mutant: top_union cbt/srcscan.cyr _src_word " || k == SRC_W_UNION" => "" -> "W13 a union below them is sized"
 # mutant: top_enum cbt/srcscan.cyr _src_word " || k == SRC_W_ENUM" => "" -> "W13 an enum and its members below them"
 # mutant: top_impl cbt/srcscan.cyr _src_word "k == SRC_W_IMPL || k == SRC_W_MOD" => "k == SRC_W_MOD" -> "W13 a var below an impl below them"
-# mutant: mod_stays cbt/srcscan.cyr _src_mod_at "if (load64(m) < p) {" => "if (i == 0) {" -> "W11 the filed file, cyrdoc"
+# mutant: mod_stays cbt/srcscan.cyr _src_mod_ent "if (load64(m) < p) {" => "if (i == 0) {" -> "W11 the filed file, cyrdoc"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

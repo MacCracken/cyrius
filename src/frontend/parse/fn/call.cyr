@@ -695,6 +695,7 @@ fn _fnc_route(S, fi, noff): i64 {
 # The `<base>_ptr` sibling of the fn named `noff`, or -1 (v5.10.39, above). Out of `_fnc_route` so
 # C10 asks the same question (6.7.7).
 fn _fnc_ptr_sib(S, noff): i64 {
+    noff = _mod_rname(S, noff, GTI(S));   # 6.7.23 (D9): a module's short call `w(&k)` has `us_w_ptr` for its sibling
     var _po_base_p = S + 0xEC00000 + noff;
     var _po_base_len = 0;
     while (load8(_po_base_p + _po_base_len) != 0) { _po_base_len = _po_base_len + 1; }
