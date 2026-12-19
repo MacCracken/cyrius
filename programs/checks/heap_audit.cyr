@@ -121,6 +121,7 @@ fn _cve05_guard_gate(): i64 {
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/slice_type.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/struct.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/enum.cyr"));
+    fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/enum_union.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/struct_def.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/types/lookup.cyr"));
     fail = fail + _cve05_scan(_root_path("src/main.cyr"));
