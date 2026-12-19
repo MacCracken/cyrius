@@ -81,6 +81,21 @@ fn d_lop(n, acc) {
     }
     return 0 - 1;
 }
+# `return f(..);` of a fn whose own last call goes on: copied there, that call would be an ordinary one
+fn gnext<T>(n: T, acc) { return d_gnx(n - 1, acc + 1); }
+fn d_gnx(n, acc) {
+    if (n == 0) { return acc; }
+    return gnext(n, acc);
+}
+#inline
+fn anext(n, acc) {
+    if (n < 0) { return 0 - 1; }
+    return d_anx(n - 1, acc + 1);
+}
+fn d_anx(n, acc) {
+    if (n == 0) { return acc; }
+    return anext(n, acc);
+}
 fn deep() {
     test_group("a replayed body's own frame addresses cost no tail call");
     assert_eq(d_gen(1000000, 0), 1000000, "a small generic reading `&x`");
@@ -91,6 +106,8 @@ fn deep() {
     assert_eq(d_nst(1000000, 0), 1000000, "#inline in #inline");
     assert_eq(d_arg(1000000, 0), 1000000, "the replay is an argument of the tail call");
     assert_eq(d_lop(1000000, 0), 1000000, "the replay is in a loop, after the tail call");
+    assert_eq(d_gnx(1000000, 0), 1000000, "a recursion through a small generic in tail position");
+    assert_eq(d_anx(1000000, 0), 1000000, "a recursion through an #inline fn in tail position");
     return 0;
 }
 

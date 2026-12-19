@@ -27,7 +27,8 @@
 # than-load-store.md). Axis 4 compiles each use of an accessor and the same program with the load or store written out,
 # on x86_64 and aarch64, and wants the same mnemonics in the same order and no `jmp +0`. An argument is now evaluated
 # where the body reads its parameter, so axis 5 runs the rows that can tell (evaluation order, aliasing, the caller's
-# names, the result's type) as built by default and under CYRIUS_IR=1, CYRIUS_IR=3 and CYRIUS_DCE=1.
+# names, the result's type, its tail calls and its temps) as built by default and under CYRIUS_IR=1, CYRIUS_IR=3 and
+# CYRIUS_DCE=1.
 # mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
 # mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
 # mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
@@ -39,7 +40,12 @@
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
 # mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
 # mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
-# mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 derive_accessor_argument_values"
+# mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 inline_keeps_tail_calls"
+# mutant: asked_tail_through src/frontend/parse/fn/inline.cyr _tc_inl_divert "if ((_inl_w(rec, 0) & 2) != 0) { return 0; }" => "" -> "axis5 derive_accessor_argument_values"
+# mutant: body_address_escapes src/frontend/parse/fn/inline.cyr _inl_replay_body "    _fn_local_addr = fla;" => "    if (fla == 1) { _fn_local_addr = 1; }" -> "axis5 inline_keeps_tail_calls"
+# mutant: argument_address_lost src/frontend/parse/fn/inline.cyr _inl_replay_body "if (ilr != 0) { fla = load64(ilr + 192); tk = load64(ilr + 200); }" => "if (ilr != 0) { tk = load64(ilr + 200); }" -> "a derived setter stores `&b`, then a tail call"
+# mutant: temps_released src/frontend/parse/fn/inline.cyr _inl_call "if (_inl_tk <= top) { _inl_flc_release(S, top); }" => "_inl_flc_release(S, top);" -> "a fn with a vector parameter and locals, given one"
+# mutant: window_over_temps src/frontend/parse/fn/inline.cyr _inl_win_end "if (_inl_tk > lo) { _inl_xs = _inl_xs + _inl_tk - lo - tn; lo = _inl_tk; }" => "" -> "the argument read where the body reads it"
 # mutant: attribute_seen src/frontend/parse/fn/inline.cyr _ila_attrs "if (_tl_flag_tok(t) == 1)" => "if (0 == 1)" -> "axis4 x86_64 attribute_in_body"
 # mutant: caller_names_seen src/frontend/parse/fn/table.cyr FINDLOCAL "if (r < _inl_lo) { return 0 - 1; }" => "" -> "a global read, the caller's local of its name unread"
 # mutant: body_type_kept src/frontend/parse/fn/inline.cyr _inl_call "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
@@ -246,7 +252,7 @@ fi
 
 # ── axis 5 — the values, the order of evaluation, the names and the types, in each mode ──────
 rows=0
-for f in derive_accessor_argument_values inline_body_names inline_result_type; do
+for f in derive_accessor_argument_values inline_body_names inline_result_type inline_keeps_tail_calls inline_temp_addresses; do
   want=$(grep -cE '^[^#]*assert_eq\(' "$R/tests/tcyr/crossos/$f.tcyr" || true)
   for mode in CYRIUS_IR=0 CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1; do
     env "$mode" "$T/stage1" < "$R/tests/tcyr/crossos/$f.tcyr" > "$T/v" 2> "$T/v.err" && [ -s "$T/v" ] || {
@@ -260,7 +266,7 @@ for f in derive_accessor_argument_values inline_body_names inline_result_type; d
     rows=$((rows + 1))
   done
 done
-[ "$rows" = 12 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 12 runs"; exit 1; }
+[ "$rows" = 20 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 20 runs"; exit 1; }
 
 echo "PASS derive_accessors_inlined: generated accessors inlined ($((NC - NB)) callq over the baseline; out-of-line is 4) · stacked #derive still fires · a plain fn of the same shape stays out of line ($((PC - PB)) callq over its baseline) · $shapes accessor uses are their load / store, instruction for instruction (x86_64, aarch64) · values, order, names and types hold in 4 modes"
 exit 0
