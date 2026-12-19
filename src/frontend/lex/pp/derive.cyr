@@ -118,7 +118,8 @@ fn _pp_dopt_bad(p, n): i64 {
 # S+0x1FE000: field_types[256][8]   (2048 bytes; pointers, PP_DFT)
 # S+0x200000: field_offsets[256][8] (2048 bytes; ends 0x200800)
 #
-# v6.0.53: the derive registration tables (the 8-byte columns below; names pointers since 6.7.23) are ALLOC'd from the heap, NOT fixed S-offsets. They hold every `#derive`
+# v6.0.53: the derive registration tables (the 8-byte columns below; names pointers since 6.7.23)
+# are ALLOC'd from the heap, NOT fixed S-offsets. They hold every `#derive`
 # of the COMPILE UNIT — the entry file, the stdlib prepend and every dependency bundle — and
 # grow by doubling from 512 (PP_DERIVE_GROW); through 6.7.18 512 was a hard cap, refused as
 # "too many #derive structs in one file" once a dependency stack crossed it. CHANGELOG [6.7.19]
