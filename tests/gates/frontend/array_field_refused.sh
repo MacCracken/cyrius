@@ -20,7 +20,7 @@
 #   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element; a whole
 #       array as one is its one error (L7-L9)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
-#   D   #derive on a struct with an array field (until it has a codec), after the array and before it
+#   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error
 #   R   a redefinition with another N or another T warns; the identical one is silent
 #   X   the same refusals from the aarch64, cx and PE compilers
 #
@@ -30,7 +30,10 @@
 # mutant: dims_taken src/frontend/parse/decl/array_field.cyr _sfield_arr "if (PEEKT(S) == 28) {" => "if (0 == 1) {" -> "M1"
 # mutant: temp_assigned src/frontend/parse/expr/subscript.cyr _stmt_call_sub "if (n >= 0) { tmp = _afd_tmp; }" => "" -> "T1"
 # mutant: no_dot_rule src/frontend/parse/expr/subscript.cyr _sub_dot "if (_mchain_at(S, GTI(S)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "S1"
-# mutant: derive_walks_on src/frontend/lex/pp/derive.cyr PP_DFIELD_TAIL "if (load8(base + p) == 91) {" => "if (0 == 1) {" -> "D1"
+# mutant: derive_takes_names src/frontend/lex/pp/derive.cyr PP_DARR "if (CCLASS(c) >= 3) { return PP_DARR_EXPR(S, fc); }" => "" -> "D1"
+# mutant: derive_takes_exprs src/frontend/lex/pp/derive.cyr PP_DARR "if (PP_DVOPC(c) == 1) { return PP_DARR_EXPR(S, fc); }" => "" -> "D2"
+# mutant: derive_u64_codec src/frontend/lex/pp/serialize.cyr PP_DARR_CHECK "if (PP_DARR_FAM(S, i) == 0) {" => "if (0 == 1) {" -> "D4"
+# mutant: derive_oversize src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }" => "" -> "D6"
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
 # mutant: no_size_cap src/frontend/parse/decl/array_field.cyr _sdef_over "if (STRUCTSZ(S, sid - 1) <= 0x7FFFFFFF) { return 0; }" => "if (0 == 0) { return 0; }" -> "N7"
@@ -161,13 +164,20 @@ refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; ret
 refused T2 3:28 "$TMP" "mk().w[0] += 5" "${MK}fn main(): i64 { mk().w[0] += 5; return 0; }\n"
 refused T3 3:51 "$TMP" "a for step" "${MK}fn main(): i64 { for (var i = 0; i < 2; mk().w[i] = 1) { i += 1; } return 0; }\n"
 echo "D. #derive"
-derived() {   # <row> <what> <source>
-    printf '%b' "$3" > "$T/$1.cyr"; build "$1"
-    if [ "$rc" -ne 0 ] && [ "$(grep -a '^error' "$T/$1.err")" = "error: #derive reads named field types; 'w' is an array (in the declaration of R)" ]; then ok "$1: $2"
-    else bad "$1: $2: rc $rc $(grep -a '^error' "$T/$1.err" | head -2 | tr '\n' '|')"; fi
+derived() {   # <row> <message> <what> <source>: the derive's one error, which has no position, and no binary
+    printf '%b' "$4" > "$T/$1.cyr"; build "$1"
+    if [ "$rc" -ne 0 ] && [ ! -s "$T/$1.bin" ] && [ "$(grep -aE '^(error|warning)' "$T/$1.err")" = "error: $2 (in the declaration of R)" ]; then ok "$1: $3"
+    else bad "$1: $3: rc $rc $(grep -a '^error' "$T/$1.err" | head -2 | tr '\n' '|')"; fi
 }
-derived D1 "accessors, an array before another field" "#derive(accessors)\nstruct R { w: f64[3]; k; }\n$M"
-derived D2 "Serialize, an array last" "#derive(Serialize)\nstruct R { k; w : f64 [ 3 ] ; }\n$M"
+DN="#derive needs a written number as an array's size; 'w' states a name or an expression"
+derived D1 "$DN" "a const's name" "const N = 3;\n#derive(accessors)\nstruct R { w: f64[N]; k; }\n$M"
+derived D2 "$DN" "an expression" "#derive(Serialize)\nstruct R { k; w : f64 [ 2 * 3 ] ; }\n$M"
+derived D3 "$DN" "a negative number" "#derive(accessors)\nstruct R { w: f64[-1]; k; }\n$M"
+derived D4 "#derive writes and reads an array of i8..i64, u8..u32, f64, f32 or bool; 'w' is an array of another type" "a u64 element has no codec" "#derive(Deserialize)\nstruct R { w: u64[3]; k; }\n$M"
+refused D5 2:19 "not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic" "an empty [] under a derive is the parser's error" "#derive(accessors)\nstruct R { w: f64[]; k; }\n$M"
+refused D6 2:19 "array too large: N * sizeof(T) must stay under 2 GiB" "one over 2 GiB, with no layout error after it" "#derive(accessors)\nstruct R { w: f64[300000000]; k; }\n$M"
+refused D7 2:21 "array field 'w' takes one dimension - declare it T[N * M]" "two dimensions" "#derive(accessors)\nstruct R { w: f64[2][3]; k; }\n$M"
+refused D8 2:15 "array field 'w'${EL}a pointer" "an array of pointers" "#derive(accessors)\nstruct R { w: *i64[2]; k; }\n$M"
 echo "R. redefinition"
 RD="the FIRST definition is the one used (sizeof, field offsets, every access)"
 lines R1 "another N warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f64[4]; }\nstruct R { w: f64[5]; }\n$M"
@@ -187,5 +197,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 80 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 80)"; exit 1; }
+[ "$GATE_ROWS" -ge 86 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 86)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

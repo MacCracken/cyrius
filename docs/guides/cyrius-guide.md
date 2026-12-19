@@ -1924,7 +1924,8 @@ fn main(): i64 {
   `struct Ring { head; slot: i64[3]; }`, `Ring { 0, 7, 8, 9 }`. One value short is `missing struct field in
   initializer`. The named form (`Ring { head: 0, ... }`) takes no array field, as it takes no nested struct. A global's
   literal of constants is in the program image.
-- **A `#derive`** on a struct with an array field is refused by name.
+- **A `#derive`** takes an array field whose `N` is a written number: [its accessors](#derive-accessors) take an index,
+  and [its JSON codecs](#derive-serialize-on-a-struct) write and read a JSON array of exactly N elements.
 
 ### Field offsets: `offsetof(T, f)` (6.7.21)
 
@@ -4882,6 +4883,17 @@ that second definition built with only warnings: a larger one's setters wrote pa
 same field names at the same offsets still build — an identical copy (one struct vendored by two
 libraries), or one whose field TYPES differ at the same width (`f64` in one, `i64` in the other).
 
+**An array field's accessors take an index (6.7.22).** `w: i16[4]` in `struct P` gives `P_w(p, i)` and
+`P_set_w(p, i, v)`, which read and write element `i` at the element's width by the rules above: an `i16` element
+sign-extended, an `f32` one its untyped bits, a `bool` one typed. The index is not checked, under the
+[bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
+checked spelling.
+
+Every `#derive` takes an array whose `N` is a **written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
+field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
+number as an array's size; 'w' states a name or an expression (in the declaration of P)`). The struct itself may use
+either; only the derive needs the number.
+
 A preprocessor directive (`#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`,
 `#endplat`, `#define`) **inside** a `#derive`d declaration, or between the `#derive(...)` line
 and the declaration, is a compile error naming the directive (v6.6.8). The derived code is
@@ -4971,8 +4983,8 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended), `u8`
 / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
-or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object). A field typed with a
-`#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
+or a `#derive`d struct (a JSON array), a fixed array `T[N]` (a JSON array of exactly N elements, 6.7.22:
+below), or a nested `#derive`d struct (an object). A field typed with a `#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
 of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
 the field's address was passed, and every value was written `null`), and both decoders read it back by
 name (6.7.21's a29): a JSON string naming a variant gives that variant's value, compared as the enum's
@@ -5081,6 +5093,15 @@ in an integer field, `"1.5"` in an `f64` and `"true"` in a `bool` read 0, 0.0 an
 and an integer field takes a number's integer prefix (`1.5` and `1e3` read 1). Through 6.7.18 the pairs form
 read a quoted value as the bare one, and read an integer by skipping every byte that is not a digit (`1.5`
 gave 15, `1e3` 13, `{"a":1}` 1).
+
+**An array field `w: T[N]` is a JSON array of exactly N elements** (6.7.22), in order, as serde writes a `[T; N]`:
+`struct Ledger { id; w: f32[3]; }` is `{"id":7,"w":[1.5,0.0,-2.0]}`. An element is written and read as a field of
+its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32` or `bool`; a `u64` element has no codec, as a `u64` field
+has none, and is refused by name. Both decoders refuse the document (they return 0) when the array holds fewer or more
+than N elements, or when an element or a comma is missing (`[1,,3]`, `[1,2,]`): a fixed array has no other length to
+take. An element of another shape reads 0 by the scalar rule below and still counts (`["x",2]` into an `i64[2]` gives
+0 and 2). A missing key, or a value that is no array (`null`, a number, an object), leaves every element 0, as it
+leaves any other field. `N` is a written number ([Derive Accessors](#derive-accessors)).
 
 A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
 allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or

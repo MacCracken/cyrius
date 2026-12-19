@@ -33,6 +33,7 @@
 #   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
 #   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
 #   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
+#   i16[2], f32[2], bool[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
 # x86_64 Mach-O (CYRIUS_MACHO=1, built: its magic checked; it runs on ach, outside this gate).
@@ -120,6 +121,12 @@ gen() {
               V='if (i % 2 == 0) { str_builder_add_cstr(sb, "\"EA\""); } else { str_builder_add_cstr(sb, "\"EB\""); }' ;;
         ve)   ty=': Vec<ev>';     z='[]'
               V='str_builder_add_cstr(sb, "[\"EB\",\"EA\"]");' ;;
+        ai)   ty=': i16[2]';      z='[0,0]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "]");' ;;
+        af)   ty=': f32[2]';      z='[0.0,0.0]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5,-2.0]");' ;;
+        ab)   ty=': bool[2]';     z='[false,false]'
+              V='if (i % 2 == 0) { str_builder_add_cstr(sb, "[true,false]"); } else { str_builder_add_cstr(sb, "[false,true]"); }' ;;
     esac
     [ -n "$W" ] || W=$V
     zq=$(printf '%s' "$z" | sed 's/"/\\"/g')
@@ -260,10 +267,13 @@ row vf 109 'Vec<f64>'
 row vp 23 'Vec<pt>'
 row en 128 'enum ev'
 row ve 128 'Vec<ev>'
+row ai 128 'i16[2]'
+row af 128 'f32[2]'
+row ab 128 'bool[2]'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 60 ]; then bad "the rows reached $total verdicts (want 60: 15 rows x 4 legs)"; fi
+if [ "$total" -ne 72 ]; then bad "the rows reached $total verdicts (want 72: 18 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

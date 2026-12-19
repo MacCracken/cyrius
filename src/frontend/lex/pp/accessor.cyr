@@ -396,8 +396,47 @@ fn PP_DERIVE_ACCESSORS_BODY(S, out, op): i64 {
     }
     return op;
 }
+# ⛔ 6.7.22 — AN ARRAY FIELD'S ACCESSORS TAKE AN INDEX: `w: i16[4]` gives `P_w(p, i)` and `P_set_w(p, i, v)`, element i
+# at its width and stride, read and typed as a scalar field's are (PP_DACC_ONE: sign-extended, an f32's bits, a bool
+# typed). Raw loads and stores, so no bounds check. CHANGELOG [6.7.22]
+fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
+    var off = load64(S + 0x200000 + fi * 8);
+    var fbits = PP_DFIELD_BITS(S, fi);
+    var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);
+    var el = "p + i * 8";
+    if (fbits == 32) { el = "p + i * 4"; }
+    if (fbits == 16) { el = "p + i * 2"; }
+    if (fbits == 8) { el = "p + i"; }
+    op = PP_DACC_NAME(S, out, op, fi, vis, "_");
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, i): bool { "); }
+    else { op = op + PP_EMIT_STR(out, op, "(p, i) { "); }
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = op + PP_EMIT_STR(out, op, "return ");
+    op = PP_DLOAD_EXPR(out, op, el, fbits, off, PP_DFIELD_ZX(S, fi));
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, " != 0"); }
+    op = op + PP_EMIT_STR(out, op, "; }\n");
+    _pp_inl_add(_pp_inl_hash3(S + 0x197020, 0, S + 0x1FC000 + fi * 32));
+    op = PP_DACC_NAME(S, out, op, fi, vis, "_set_");
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, i, v: bool) { store"); }
+    else { op = op + PP_EMIT_STR(out, op, "(p, i, v) { store"); }
+    op = op + PP_EMIT_INT(out, op, fbits);
+    op = op + PP_EMIT_STR(out, op, "(");
+    op = op + PP_EMIT_STR(out, op, el);
+    op = op + PP_EMIT_STR(out, op, " + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    return op + PP_EMIT_STR(out, op, ", v); return 0; }\n");   # three parameters: past #inline's two
+}
+# `<vis>fn <struct><mid><field>`.
+fn PP_DACC_NAME(S, out, op, fi, vis, mid): i64 {
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, mid);
+    return op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+}
 # Field `fi`'s getter and setter (`vis` "public " or "").
 fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
+    if (PP_DFIELD_ARR(fi) >= 0) { return PP_DACC_ARR(S, out, op, fi, vis); }   # 6.7.22
     var off = load64(S + 0x200000 + fi * 8);
     op = op + PP_EMIT_STR(out, op, vis);
     op = op + PP_EMIT_STR(out, op, "fn ");
