@@ -24,7 +24,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: string_token_decoders: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
 pass=0; fail=0
 ok()   { echo "  ok: $1"; pass=$((pass+1)); }

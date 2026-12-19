@@ -18,10 +18,14 @@
 #
 # Reject-test convention (cannot use assert_summary — the program must fail to
 # compile): exit code + stderr grep, like tests/gates/codegen/simd_vec_reject.sh.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): no cap on a #define, and a cap of 4.
+# mutant: cap_gone src/frontend/lex/pp/macro.cyr PP_DEFINE "if (_pp_flag_count >= 16) {" => "if (0 == 1) {" -> "20 #defines compiled"
+# mutant: cap_too_low src/frontend/lex/pp/macro.cyr PP_DEFINE "if (_pp_flag_count >= 16) {" => "if (_pp_flag_count >= 4) {" -> "5 #defines failed to compile"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: pp_flag_cap: no compiler at $CC"; exit 77; }
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: pp_flag_cap: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: pp_flag_cap: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -f "$T" "$E"' EXIT
