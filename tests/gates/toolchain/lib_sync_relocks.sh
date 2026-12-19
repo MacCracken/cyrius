@@ -68,6 +68,30 @@
 # D41: no dry pass FAILS axis 2's string / lib/ / --verify rows and the build row; no mute FAILS 2g
 # (the note twice); the stale profile copy not recorded (`_dep_dry_drop`) FAILS 2g (rc 1); no pass
 # reset after the dry pass FAILS 2g (the note 0 times, a lock row that lies).
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the sync does not re-lock; no dry pass at a pin move; the bare
+# --lock, or the scoped sync, stamps a moved pin; --locked's remedy back to "run `cyrius deps`"; the sync does
+# not ask the 6.6.4 guard; a closure file held against a pin move; an unchanged pin held to D19; the summary
+# names only `--full --relock`; the dry pass heard; its deleted profile copy forgotten; every row re-hashed;
+# the commit pins not carried; --no-lock, or --dry-run, re-locks; a first lock written; --no-lock held to D19.
+# mutant: sync_no_relock cbt/commands/lib_sync.cyr cmd_lib_sync "return _libsync_relock(pd);" => "return 0;" -> "axis 1: deps --verify after lib sync --full"
+# mutant: no_dry_pass cbt/deps/resolve.cyr cmd_deps "if (_deps_pin_move_dry(buf, n, _consumer_dir) != 0) { return 1; }" => "" -> "axis 2: the refused deps re-vendored lib/string.cyr"
+# mutant: bare_lock_stamps cbt/deps/lock.cyr _dep_pin_move_refused "        bare = 1;\n" => "        return 0;\n" -> "axis 2: bare deps --lock"
+# mutant: scoped_sync_stamps cbt/commands/lib_sync.cyr cmd_lib_sync "if (_libsync_pin_move_refused(src_dir, pd, declared) != 0) { return 1; }" => "" -> "axis 2: the scoped lib sync after the pin move"
+# mutant: locked_says_deps cbt/deps/resolve.cyr _deps_finish "} elif (pstale != 0) {" => "} elif (pstale == 1) {" -> "axis 2 (at the pin bump): deps --locked"
+# mutant: sync_unguarded cbt/commands/lib_sync.cyr cmd_lib_sync "if (_libsync_guard(ps, pd) != 0) { return 1; }" => "" -> "axis 3: lib sync accepted a snapshot"
+# mutant: closure_held cbt/deps/resolve.cyr _deps_pin_move_dry "var stale = _dep_pin_move_stale(scope);" => "var stale = _dep_pin_move_stale(vec_new());" -> "axis 2d: a closure-only pin move"
+# mutant: same_pin_held cbt/deps/lock.cyr _dep_pin_move_refused "_dep_lock_has_trailer == 0 || _dep_lock_pin_same == 1" => "_dep_lock_has_trailer == 0" -> "axis 2e: deps --relock under the unchanged pin"
+# mutant: full_only cbt/commands/lib_sync.cyr _libsync_guard "`cyrius lib sync --relock` then" => "`cyrius lib sync --full --relock` then" -> "axis 2f: lib sync did not name the scoped"
+# mutant: dry_pass_heard cbt/deps/resolve.cyr _deps_pin_move_dry "_cbt_mute(1);" => "" -> "axis 2g: a closure-only pin move with a dry pass"
+# mutant: dropped_copy_held cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "if (_dep_dry_drop != 0) { vec_push(_dep_dry_drop, dst); }" => "" -> "axis 2g: the dry pass held the thin-profile copy"
+# mutant: every_row cbt/commands/lib_sync.cyr _libsync_relock "_dep_lock_only = written;" => "" -> "axis 4: a local edit to a file lib sync did not write was locked"
+# mutant: pins_dropped cbt/deps/lock.cyr cmd_deps_lock "while (_lp < _dep_lock_len) {" => "while (_lp < 0) {" -> "axis 6: the commit pin line was dropped"
+# mutant: no_lock_locks cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_dry_run == 1 || had_lock == 0)" -> "axis 7: lib sync --no-lock rewrote cyrius.lock"
+# mutant: dry_run_locks cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_no_lock == 1 || had_lock == 0)" -> "axis 7: lib sync --dry-run rewrote cyrius.lock"
+# mutant: first_lock cbt/commands/lib_sync.cyr cmd_lib_sync "if (_dry_run == 1 || _no_lock == 1 || had_lock == 0)" => "if (_dry_run == 1 || _no_lock == 1)" -> "axis 8: lib sync created a cyrius.lock"
+# mutant: no_lock_held cbt/commands/lib_sync.cyr _libsync_pin_move_refused "if (declared == 0 || _no_lock == 1) { return 0; }" => "if (declared == 0) { return 0; }" -> "axis 7: a scoped lib sync --no-lock at the moved pin"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=lib_sync_relocks
@@ -371,14 +395,17 @@ grep -qxF "$pin" "$P/cyrius.lock" || { fail "axis 6: the commit pin line was dro
 [ "$x" = 0 ] && echo "  ok: axis 6: a commit pin survives the re-lock"
 
 # ── axis 7: --no-lock and --dry-run write no lock ────────────────────────────────────────
+#    A re-lock over an unchanged lib/ writes the same bytes, so each lock here first gets a row for a
+#    file lib/ does not hold: a writer drops it. (6.7.22: without it neither row below could go red.)
 x=0
+_stale_row() { { printf '%064d  lib/gone.cyr\n' 0; cat "$P/cyrius.lock"; } > "$W/lock" && cp "$W/lock" "$P/cyrius.lock"; }
 _locked_at_666
 rm -f "$P/lib/chrono.cyr"
-cp "$P/cyrius.lock" "$W/before"
+_stale_row; cp "$P/cyrius.lock" "$W/before"
 rc=0; _cy lib sync --full --no-lock > "$W/a7.out" 2>&1 || rc=$?
 [ "$rc" -eq 0 ] || { fail "axis 7: lib sync --no-lock failed (rc=$rc):"; tail -2 "$W/a7.out" | sed 's/^/      /'; x=1; }
 cmp -s "$W/before" "$P/cyrius.lock" || { fail "axis 7: lib sync --no-lock rewrote cyrius.lock"; x=1; }
-rm -f "$P/lib/chrono.cyr"; _cy deps --lock > /dev/null 2>&1; cp "$P/cyrius.lock" "$W/before"
+rm -f "$P/lib/chrono.cyr"; _cy deps --lock > /dev/null 2>&1; _stale_row; cp "$P/cyrius.lock" "$W/before"
 _cy lib sync --full --dry-run > /dev/null 2>&1
 cmp -s "$W/before" "$P/cyrius.lock" || { fail "axis 7: lib sync --dry-run rewrote cyrius.lock"; x=1; }
 # 6.7.13 (D42): a scoped --no-lock sync at a moved pin stamps no pin, so D19's refusal is not its:
