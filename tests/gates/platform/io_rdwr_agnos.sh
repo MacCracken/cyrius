@@ -25,13 +25,16 @@
 # 6.7.22 (6) - since then nothing saw the flags the agnos kernel is HANDED: with every bit cut at the
 # call (`sys_open(path, namelen, ao & 3)`), the bridge lines above it intact, this gate was green. The agnos
 # build runs against the in-tree fake kernel (tests/fixtures/agnos_sctrace.cyr: nothing executes, each syscall
-# is logged), and each open's flags word is compared with the one worked out here from agnos's numbers.
+# is logged), and each open's flags word is compared with the one worked out here from agnos's numbers. Every
+# bit file_open bridges is in one of the eight opens.
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the v6.4.27 fold back; the bits cut at the call; O_NOFOLLOW's
-# bridge gone; the peer's AO_EXCL another bit. CHANGELOG [6.7.22]
+# bridge gone, then O_APPEND's, then O_DIRECTORY's; the peer's AO_EXCL another bit. CHANGELOG [6.7.22]
 # mutant: folded lib/io.cyr file_open "ao = ao | (flags & 3);" => "if ((flags & 3) != 0) { ao = ao | 0x1; }" -> "open 3 (O_RDWR) hands the agnos kernel"
 # mutant: cut_at_call lib/io.cyr file_open "return sys_open(path, namelen, ao);" => "return sys_open(path, namelen, ao & 3);" -> "open 4 (O_RDWR | O_NOFOLLOW) hands the agnos kernel"
 # mutant: nofollow_dropped lib/io.cyr file_open "    if ((flags & 131072) != 0) { ao = ao | 0x1000; }" => "" -> "open 4 (O_RDWR | O_NOFOLLOW) hands the agnos kernel"
+# mutant: append_dropped lib/io.cyr file_open "    if ((flags & 1024) != 0) { ao = ao | 0x400; }" => "" -> "open 7 (O_WRONLY | O_APPEND) hands the agnos kernel"
+# mutant: directory_dropped lib/io.cyr file_open "    if ((flags & 65536) != 0) { ao = ao | 0x800; }" => "" -> "open 8 (O_RDONLY | O_DIRECTORY) hands the agnos kernel"
 # mutant: excl_bit lib/syscalls_x86_64_agnos.cyr - "    AO_EXCL = 0x2000;" => "    AO_EXCL = 0x8000;" -> "AgnosOpenFlag lost AO_NOFOLLOW/AO_EXCL"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -138,6 +141,8 @@ file_open("/f", O_RDWR, 0);
 file_open("/f", O_RDWR | O_NOFOLLOW, 0);
 file_open("/f", O_WRONLY | O_CREAT | O_EXCL, 0x1A4);
 file_open("/f", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0x180);
+file_open("/f", O_WRONLY | O_APPEND, 0);
+file_open("/f", O_RDONLY | O_DIRECTORY, 0);
 sys_exit(0);
 EOF
 "$CC" < tests/fixtures/agnos_sctrace.cyr > "$TMP/sct" 2>/dev/null && [ -s "$TMP/sct" ] && chmod +x "$TMP/sct" \
@@ -149,8 +154,8 @@ CYRIUS_TARGET_AGNOS=1 "$CC" < "$TMP/fl.cyr" > "$TMP/fl" 2>/dev/null && [ -s "$TM
 sed -n 's/^sc 7 [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$TMP/fl.log" > "$TMP/fl.got"
 no=$(grep -c . "$TMP/fl.got" || true)
 [ "$no" != 0 ] || { echo "FAIL: the fake kernel traced no open — ptrace refused here? Its output: $(sed -n 1,2p "$TMP/fl.log" | tr '\n' ' ')"; exit 1; }
-# agnos's numbers: access mode 0 / 1 / 2, CREAT 0x100, TRUNC 0x200, NOFOLLOW 0x1000, EXCL 0x2000, and a create's
-# mode in bits 32.. with MODE 0x4000.
+# agnos's numbers: access mode 0 / 1 / 2, CREAT 0x100, TRUNC 0x200, APPEND 0x400, DIRECTORY 0x800, NOFOLLOW 0x1000,
+# EXCL 0x2000, and a create's mode in bits 32.. with MODE 0x4000.
 bad=0; k=0
 while read -r want what; do
     k=$((k + 1)); got=$(sed -n "${k}p" "$TMP/fl.got")
@@ -162,9 +167,11 @@ done <<'EOF'
 0x1002 O_RDWR | O_NOFOLLOW
 0x1A400006101 O_WRONLY | O_CREAT | O_EXCL, 0644
 0x18000005301 O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600
+0x401 O_WRONLY | O_APPEND
+0x800 O_RDONLY | O_DIRECTORY
 EOF
-[ "$bad" = 0 ] && [ "$k" = 6 ] && [ "$no" -eq 6 ] \
-  || { echo "FAIL: the agnos kernel does not get the open flags file_open was asked for ($no opens traced, want 6)"; exit 1; }
+[ "$bad" = 0 ] && [ "$k" = 8 ] && [ "$no" -eq 8 ] \
+  || { echo "FAIL: the agnos kernel does not get the open flags file_open was asked for ($no opens traced, want 8)"; exit 1; }
 
 grep -q 'if ((flags & 131072) != 0) { ao = ao | 0x1000; }' lib/io.cyr \
   || { echo "FAIL: lib/io.cyr agnos branch no longer bridges O_NOFOLLOW -> AO_NOFOLLOW (0x1000)"; exit 1; }
@@ -179,5 +186,5 @@ grep -q 'ao = ao | (flags & 3);' lib/io.cyr \
 grep -q 'if ((flags & 3) != 0) { ao = ao | 0x1; }' lib/io.cyr \
   && { echo "FAIL: lib/io.cyr still folds O_RDWR→AO_WRONLY (the bug)"; exit 1; }
 
-echo "PASS: io_rdwr_agnos — O_RDWR Linux round-trip=42; both agnos builds clean; io.cyr passes access mode through; O_NOFOLLOW/O_EXCL bridged (Linux probe=42), and six opens' flags reach the agnos kernel as asked"
+echo "PASS: io_rdwr_agnos — O_RDWR Linux round-trip=42; both agnos builds clean; io.cyr passes access mode through; O_NOFOLLOW/O_EXCL bridged (Linux probe=42), and eight opens' flags reach the agnos kernel as asked"
 exit 0
