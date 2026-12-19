@@ -136,7 +136,8 @@ check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1 ($3)"
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: cbt-fork-sites-have-pe-arm — build/cycc not built"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: cbt-fork-sites-have-pe-arm — no compiler at $CC"; exit 1; }
 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cbt_fork_sites_have_pe_arm: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # ⚠ THE KILL IS SCOPED TO *OUR* PREFIX, and only once axis 4 has created it. The first
@@ -152,14 +153,8 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cbt_fork_sites_have_pe_arm: mktem
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 
 # ── THE DETECTOR. For one source file, print one line per `sys_fork()` CALL (comments and
 # string literals masked first, because three files in cbt/ discuss `sys_fork` in prose
@@ -358,7 +353,7 @@ check "  …and a local merely NAMED *_win_* does not admit an empty arm" "caugh
 
 # ── AXIS 3 — the handlers are REACHABLE in the PE binary, not merely written.
 echo "axis 3 — every PE handler is reachable in the cross-built Windows CLI:"
-if ! "$ROOT/build/cycc" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/ccwin.err"; then
+if ! "$CC" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/ccwin.err"; then
     echo "  FAIL: could not cross-build the PE compiler from src/main_win.cyr"; sed -n '1,4p' "$T/ccwin.err"; fails=$((fails + 1))
 else
     chmod +x "$T/cc_win"
@@ -545,10 +540,7 @@ EOF
         check "  ⭐ PREMISE: xrmdir really removes a directory on PE (5 behaviours)" 0 "$RDP"
         check "  …and left nothing behind" 0 "$(ls -A "$T/rdp" | wc -l | tr -d ' ')"
     fi
-    SOCK="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WINEPREFIX" 2> /dev/null)-$(printf '%x' "$(stat -c '%i' "$WINEPREFIX" 2> /dev/null || echo 0)")"
-    wineserver -k > /dev/null 2>&1 || true
-    wineserver -w > /dev/null 2>&1 || true
-    [ -d "$SOCK" ] && rm -rf "$SOCK"
+    _wine_down "$WP"
 fi
 
 # ── AXIS 5 — ⭐ THE ARM'S OWN VERDICT FAILS CLOSED. An arm that spawns correctly and then
@@ -593,7 +585,7 @@ EOF
 expect_eq() { if [ -s "$1" ] && [ -s "$2" ] && cmp -s "$1" "$2"; then echo 1; else echo 0; fi; }
 run_fe() {   # $1 = helper source -> prints 5 lines, or "BUILD-FAILED"
     mk_fe_probe "$1" "$T/fe_p.cyr"
-    if ! "$ROOT/build/cycc" < "$T/fe_p.cyr" > "$T/fe_p" 2> "$T/fe_p.err"; then
+    if ! "$CC" < "$T/fe_p.cyr" > "$T/fe_p" 2> "$T/fe_p.err"; then
         grep -E '^error' "$T/fe_p.err" | head -2 | sed 's/^/    /'
         echo BUILD-FAILED; return
     fi

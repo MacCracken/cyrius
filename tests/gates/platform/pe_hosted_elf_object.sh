@@ -144,14 +144,8 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL pe_hosted_elf_object: mktemp -d fa
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$T/wp"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 cd "$ROOT" || exit 1
 ulimit -c 0
 fail=0
@@ -422,7 +416,7 @@ XQ
     elif [ "$rp" -ne 0 ] || ! cmp -s "$T/d2.lin.err" "$T/d2.pe.err" || ! cmp -s "$T/d2.lin" "$T/d2.pe"; then
       _bad "ir2-dump: cycc.exe rc $rp, $(wc -l < "$T/d2.pe.err" | tr -d ' ') stderr line(s) — not the Linux compiler's $nl-line dump and image"
     else pass=$((pass + 1)); fi
-    _wine_down; rm -rf "$T/wp"
+    _wine_down "$WP"; rm -rf "$T/wp"
   fi
 fi
 
