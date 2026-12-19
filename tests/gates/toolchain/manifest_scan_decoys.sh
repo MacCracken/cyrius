@@ -64,6 +64,11 @@ mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/t
     && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
     || { echo "FAIL: manifest_scan_decoys: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CYRIUS="$WORK/tools/cyrius"
+# 6.7.22: and a home of its own holding this tree's lib/ — run by hand, the fixtures vendored the installed
+# release's stdlib from ~/.cyrius, and with none installed every axis blamed a comment. CHANGELOG [6.7.22]
+CYRIUS_HOME="$WORK/home"; export CYRIUS_HOME
+mkdir -p "$CYRIUS_HOME/versions/$VER" && cp -R "$ROOT/lib" "$CYRIUS_HOME/versions/$VER/lib" \
+    || { echo "FAIL: manifest_scan_decoys: cannot stage the stdlib"; exit 1; }
 # CYRIUS_RESOLVED=1: a fixture pinning another version would re-exec a binary built before
 # these fixes and the gate would silently test OLD code.
 run() { ( cd "$1" && CYRIUS_RESOLVED=1 "$CYRIUS" distlib 2>&1 ); }
