@@ -99,6 +99,9 @@
 #     clone's partial directory left); the grace without its WNOHANG poll (always the whole 2 s) ->
 #     1 RED (the cooperating clone row: 2,025 ms).
 #
+# 6.7.22, axis 3's lsp row (programs/dev/mutate.cyr runs this one): the build removed only once the install is good.
+# mutant: lsp_left cbt/cyrius.cyr main "            sys_unlink(lsp_out);\n            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n" => "            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n            sys_unlink(lsp_out);\n" -> "a REFUSED lsp install leaves 0 temp dirs"
+#
 # AXIS 7 (6.7.11) — every compile FAILURE with the CLI alive leaves nothing (a compile error and
 # an undefined fn under `cyrius check`, a build renamed onto a directory, a distlib verify refused
 # mid-round, the compiler killed by a signal). Measured before writing it: every one of those
@@ -258,6 +261,16 @@ sweep_for "$T/p3b"
 ( cd "$T/proj" && run_cli "$T/p3c" build src/ok.cyr build/nope/deeper/out > "$T/o3c" 2>&1 ) || true
 check "an UNWRITABLE OUTPUT leaves 0 temp dirs" 0 "$(dirs_for "$T/p3c")"
 sweep_for "$T/p3c"
+# 6.7.22: `cyrius lsp` returned on a refused install before it removed its build. The home's
+# bin/cyrius-lsp is a directory here, so the copy onto it fails.
+mkdir -p "$T/lspsrc/programs" "$T/lsphome/bin/cyrius-lsp"
+printf '[package]\nname = "lspsrc"\nversion = "0.0.1"\n' > "$T/lspsrc/cyrius.cyml"
+printf 'fn main(): i64 { return 0; }\nvar r = main();\n' > "$T/lspsrc/programs/cyrius-lsp.cyr"
+rc3d=0
+( cd "$T/lspsrc" && CYRIUS_HOME="$T/lsphome" && run_cli "$T/p3d" lsp > "$T/o3d" 2>&1 ) || rc3d=$?
+check "a REFUSED lsp install fails, named (premise)" "1 yes" "$rc3d $(grep -q 'failed to install cyrius-lsp' "$T/o3d" && echo yes || echo no)"
+check "a REFUSED lsp install leaves 0 temp dirs" 0 "$(dirs_for "$T/p3d")"
+sweep_for "$T/p3d"
 
 # ── AXIS 4 — ⭐ CONTRACT: rmdir, never a recursive sweep. A file planted in the LIVE
 # temp directory must still be there afterwards, and the directory with it.
