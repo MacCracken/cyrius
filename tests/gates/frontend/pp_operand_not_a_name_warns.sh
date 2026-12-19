@@ -139,6 +139,6 @@ for fk in aarch64:src/main_aarch64.cyr cx:src/main_cx.cyr pe:src/main_win.cyr; d
     else bad "F $nm warns and compiles: rc $rc [$diag]"; fi
 done
 
-[ "$GATE_ROWS" -ge 60 ] || [ "$GATE_FAILS" -gt 0 ] || bad "floor: only $GATE_ROWS rows ran (want 60 or more)"
+[ "$GATE_ROWS" -ge 94 ] || [ "$GATE_FAILS" -gt 0 ] || bad "floor: only $GATE_ROWS rows ran (want 94)"
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: pp_operand_not_a_name_warns: $GATE_FAILS row(s) failed, $GATE_ROWS passed"; exit 1; fi
 echo "PASS: pp_operand_not_a_name_warns: $GATE_ROWS rows (an operand that is no name, a number #if does not read, a second test on the line: warned at its place, compiled as before)"

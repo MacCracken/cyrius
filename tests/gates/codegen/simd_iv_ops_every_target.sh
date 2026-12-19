@@ -197,7 +197,7 @@ ROWS
 esac
 
 [ -z "$SKIPS" ] || echo "  SKIP:$SKIPS"
-ROW_FLOOR=80
+ROW_FLOOR=96   # every row, when no leg is skipped
 if [ -z "$SKIPS" ] && [ $((GATE_ROWS + GATE_FAILS)) -lt "$ROW_FLOOR" ]; then bad "only $((GATE_ROWS + GATE_FAILS)) rows ran (floor $ROW_FLOOR)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: simd_iv_ops_every_target — $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 echo "PASS: simd_iv_ops_every_target — $GATE_ROWS rows on $LEGS: the bitwise, shift and lookup kernels give the scalar answer, from vector code"
