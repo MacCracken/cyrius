@@ -1562,7 +1562,9 @@ fn EMIT_FLOAT_LIT(S, v): i64 {
     return 0;
 }
 # The float literal whose load is [b, e) reloaded as `v`, as aarch64/emit.cyr's: the instructions left over repeat the
-# last one (a movi / movh* again is the same value). CHANGELOG [6.7.23]
+# last one (a movi / movh* again is the same value). It fits for the reason given there: CX_MOVI ALWAYS emits the low movi,
+# so a nonzero binary64's load is at least two instructions and a binary32's at most two; one that drops a zero low movi
+# must pad the load here. CHANGELOG [6.7.23]
 fn EFLIT_AT(S, b, e, v, k): i64 {
     var c = GCP(S);
     if (c > _CX_CODE_CAP) { return 0; }   # past the cap nothing is stored (refused at the end)

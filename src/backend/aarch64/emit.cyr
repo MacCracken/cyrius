@@ -4430,10 +4430,12 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
 
 # The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`, as x86/float.cyr's: emitted anew at the
 # cursor; with code after it, in place, the words left over repeating the last one (a movz / movk again is the same
-# value). A binary32 never needs more words than the same literal's binary64, the one rounded once from its digits too
-# (6.7.23, D3): it needs at most two, and the binary64 of a literal whose two roundings differ lies on a midpoint of two
-# f32s — two words for a normal one (bit 28), one only for a subnormal one whose f32 is below 2^5. Nor does that f32 widened
-# (`k` 3, always at the same length, as x86/float.cyr's): it is that midpoint with its last bit carried away. CHANGELOG [6.7.23]
+# value). It fits because EMOVI ALWAYS emits the low movz, a zero halfword included: a nonzero binary64 has its exponent in
+# the top halfword, so its load is at least two words, and a binary32's is at most two. Counting nonzero halfwords it would
+# not (3 * 2^-134 has one as binary64, 0x37A8000000000000, and two as binary32, 0x00018000): an EMOVI that drops a zero low
+# movz must pad the load here, or a left literal overruns the next instruction. Nor does that f32 widened (`k` 3, always at
+# the same length, as x86/float.cyr's) need more: the binary64 of a literal whose two roundings differ lies on a midpoint of
+# two f32s, and it is that midpoint with its last bit carried away. CHANGELOG [6.7.23]
 fn EFLIT_AT(S, b, e, v, k): i64 {
     var c = GCP(S);
     SCP(S, b);
