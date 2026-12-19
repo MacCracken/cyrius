@@ -7,6 +7,8 @@
 #
 #   G   the operand of `*` and `/` is one factor and the chain goes on with the result, for each reader that asks where it
 #       ends: the parse, the field's whole-operand record, a generic operator fn's binding, an inline enum's bare tag.
+#       A wrapping form is typed as the plain one (G8 - G14): a generic's `var y: T = a +% b;` of a 16-byte result has no
+#       scalar instance (G10 - G12; it compiled through 6.7.22), as `a + b` has none (G13).
 #       Through 6.7.22 `a / b / c` was `a / (b / c)`, and `q * q * 2.0` gave 2.0's bits to R_mul as its struct (139)
 #   B   parentheses: `a + (b) * c` wraps the term's first factor, not the operand; `a + ((h.f))` wraps all of it, twice.
 #       The first dropped `* c` or passed a word as an address, the second looked behind one pair only (139)
@@ -149,6 +151,14 @@ PR='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/result.cyr
 runs G8 "(a +% b).h(d)? is the pair (a + b).h(d)? is" "${N}${PR}fn g(a: N, b: N): Result { var v = (a +% b).h(1)?; return Ok(v); }\nfn main(): i64 { var a = N { 1 }; var b = N { 6 }; var t, v = g(a, b); return v; $X"
 runs G9 "... (a *% b).h(d)?" "${N}${PR}fn g(a: N, b: N): Result { var v = (a *% b).h(1)?; return Ok(v); }\nfn main(): i64 { var a = N { 1 }; var b = N { 5 }; var t, v = g(a, b); return v; $X"
 
+GB='struct B { v: i64; }\nstruct Q { a: i64; b: i64; }\nfn mkq(v): Q { var q: Q; q.a = v; q.b = 0; return q; }\nfn B_add(l: B, r: B): Q { return mkq(l.v + r.v); }\nfn B_sub(l: B, r: B): Q { return mkq(l.v - r.v); }\nfn B_mul(l: B, r: B): Q { return mkq(l.v * r.v); }\n'
+GM='fn main(): i64 { var a = B { 2 }; var b = B { 1 }; var q = mkq(1); return'
+GE="has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
+for p in "G10 +%" "G11 -%" "G12 *%" "G13 +"; do
+    refused "${p%% *}" "var y: T = a ${p#* } b at a scalar T: the result is a struct of 16 bytes" "error:<source>:8:77: generic 'g' $GE" "${GB}fn g<T>(x: T, a: B, b: B): i64 { var y: T = a ${p#* } b; return 3; }\n${GM} g(5, a, b); $X"
+done
+runs G14 "... and at that struct it is one" "${GB}fn g<T>(x: T, a: B, b: B): T { var y: T = a +% b; return y; }\nfn h<T>(x: T, a: B, b: B): T { var y: T = a *% b; return y; }\n${GM} g<Q>(q, a, b).a + h<Q>(q, a, b).a + 4; $X"
+
 echo "B. parentheses: the first factor's, and the whole operand's"
 D='struct D { v: i64; p: i64; }\nfn D_mul(l: D, r: D): D { var x: D; x.v = l.v * 3 + r.v; x.p = 0; return x; }\nfn D_add(l: D, r: D): D { var x: D; x.v = l.v * 2 + r.v; x.p = 0; return x; }\n'
 runs B1 "a + (b) * c of 16 bytes: the product is the operand" "${D}fn main(): i64 { var a = D { 1, 0 }; var b = D { 10, 0 }; var c = D { 100, 0 }; var r = a + (b) * c; return r.v - 123; $X"
@@ -222,6 +232,6 @@ runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((208 - SKIPS))
+FLOOR=$((228 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"
