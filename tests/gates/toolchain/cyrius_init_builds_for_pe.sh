@@ -55,6 +55,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cyrius_init_builds_for_pe: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $T — never the user's
 # ~/.wine or ~/.cache (a fresh prefix writes $HOME/.cache: mesa shader caches). The EXIT
@@ -62,14 +63,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cyrius_init_builds_for_pe: mktemp
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 fails=0
 
 check() {
@@ -77,12 +71,13 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: cyrius_init_builds_for_pe: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: cyrius_init_builds_for_pe: no compiler at $CC"; exit 1; }
 TARBALL=scripts/build-windows-tarball.sh
 [ -f "$TARBALL" ] || { echo "FAIL: $TARBALL missing"; exit 1; }
 
 # The PE cross-compiler, built the way the release builds it.
-if ! "$ROOT/build/cycc" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/ccwin.err"; then
+if ! "$CC" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/ccwin.err"; then
     echo "FAIL: cyrius_init_builds_for_pe: src/main_win.cyr did not compile"; sed -n '1,5p' "$T/ccwin.err"; exit 1
 fi
 chmod +x "$T/cc_win"
@@ -210,12 +205,6 @@ else
         "$([ -f "$S/elsewhere/rs/Cargo.toml" ] && echo yes || echo no)"
     check "the existing .gitignore got the port lines" 1 \
         "$(grep -c '^/rust-old/target/$' "$S/elsewhere/rs/.gitignore" || true)"
-
-    # Leave no wineserver or socket dir behind (same recipe as cli_args_never_dropped).
-    SOCK="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WINEPREFIX" 2> /dev/null)-$(printf '%x' "$(stat -c '%i' "$WINEPREFIX" 2> /dev/null || echo 0)")"
-    wineserver -k > /dev/null 2>&1 || true
-    wineserver -w > /dev/null 2>&1 || true
-    [ -d "$SOCK" ] && rm -rf "$SOCK"
 fi
 
 echo ""

@@ -18,8 +18,18 @@
 # no_compiler: `cyrius which` with no compiler anywhere names it and exits 1 (it SIGSEGV'd).
 # Old CLI: rows dup_chome, dup_home, empty_chome, empty_then_set, big_ahead, big_ahead_home,
 # no_compiler and pe_long_chome FAIL.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): an empty value taken as set; only the first 32 KB of the
+# environment read; the last duplicate winning; no check for a missing compiler; the PE 512-byte buffer.
+# mutant: empty_is_set cbt/core.cyr _cbt_env_get "if (load8(eb + ei + nl + 1) == 0) { return 0; }" => "" -> "empty_chome"
+# mutant: first_32k cbt/core.cyr _cbt_env_get "var en = _cbt_env_len;" => "var en = _cbt_env_len;\n    if (en > 32768) { en = 32768; }" -> "big_ahead "
+# mutant: last_wins cbt/core.cyr _cbt_env_get "    var ei = 0;\n    while (ei < en) {\n        if (en - ei > nl && memeq(eb + ei, name, nl) == 1 && load8(eb + ei + nl) == 61) {\n            if (load8(eb + ei + nl + 1) == 0) { return 0; }\n            return eb + ei + nl + 1;\n        }\n        while (ei < en && load8(eb + ei) != 0) { ei = ei + 1; }\n        ei = ei + 1;\n    }\n    return 0;" => "    var ei = 0;\n    var hit = 0;\n    while (ei < en) {\n        if (en - ei > nl && memeq(eb + ei, name, nl) == 1 && load8(eb + ei + nl) == 61) {\n            hit = eb + ei + nl + 1;\n            if (load8(hit) == 0) { hit = 0; }\n        }\n        while (ei < en && load8(eb + ei) != 0) { ei = ei + 1; }\n        ei = ei + 1;\n    }\n    return hit;" -> "dup_chome"
+# mutant: null_printed cbt/cyrius.cyr main "        if (_cc == 0) {\n            _ew(\"error: which: no cycc found" => "        if (_cc == 1) {\n            _ew(\"error: which: no cycc found" -> "no_compiler"
+# mutant: pe_home_512 cbt/core.cyr _win_getenv_alloc "return v;" => "if (strlen(v) >= 512) { return \"\"; }\n    return v;" -> "pe_long_chome"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 G=cli_home_matches_cycc
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
@@ -130,14 +140,7 @@ if command -v wine > /dev/null 2>&1; then
     # A PRIVATE prefix, and wine's own HOME / XDG_CACHE_HOME, under $W; the EXIT teardown stops
     # THIS prefix's wineserver and removes its server dir, which `wineserver -k` leaves behind.
     WP="$W/wine"; WHM="$W/whome"; mkdir -p "$WHM"
-    _wine_down() {
-        [ -d "$WP" ] || return 0
-        _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-        WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-        WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-        rm -rf "$_ws" || true
-    }
-    trap '_wine_down; rm -rf "$W"' EXIT
+    trap '_wine_down "$WP"; rm -rf "$W"' EXIT
     export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all
     D100=$(head -c 100 /dev/zero | tr '\0' d)
     LONG="$W/$D100/$D100/$D100/$D100/$D100/$D100"

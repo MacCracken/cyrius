@@ -9,18 +9,29 @@
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
 #   (7) 6.7.21: --pie / --bounds / --strict reach cycc_cx as they reach cycc (`_emit_cx`); mutation: its
 #       POSIX child back to `_envp` and [cc, NUL] -> RED at the --pie row (a 104 B .cyx, rc 0).
+# Re-run by programs/dev/mutate.cyr (6.7.22): (7)'s mutation.
+# mutant: cx_flags_lost cbt/build.cyr _emit_cx "sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0));" => "sys_execve(cc, _run_argv(cc, vec_new(), 0), _envp);" -> "build --target=cx --pie"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: cx_cli: no compiler at $CC"; exit 77; }
 [ -f src/main_cx.cyr ] || { echo "SKIP: src/main_cx.cyr missing"; exit 77; }
 
-CYR=$(mktemp) && [ -f "$CYR" ] || { echo "FAIL: cx_cli: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-cat cbt/cyrius.cyr | "$CC" > "$CYR" 2>/dev/null || { echo "FAIL: cyrius CLI build"; rm -f "$CYR"; exit 1; }
-chmod +x "$CYR"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cx_cli: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$CYR"; rm -rf "$T"' EXIT
+trap 'rm -rf "$T"' EXIT
+# An installed home: the CLI with the compiler under test, its cycc_cx and its cxvm beside it, all four
+# of this tree. The verbs run from $T: in the checkout the CLI takes ./build first (find_tools,
+# cbt/core.cyr), so there it ran whatever cycc_cx and cxvm build/ held, not the ones $CYCC builds.
+mkdir -p "$T/bin"
+cp "$CC" "$T/bin/cycc"
+"$CC" < cbt/cyrius.cyr > "$T/bin/cyrius" 2>/dev/null || { echo "FAIL: cyrius CLI build"; exit 1; }
+"$CC" < src/main_cx.cyr > "$T/bin/cycc_cx" 2>/dev/null || { echo "FAIL: cycc_cx build"; exit 1; }
+"$CC" < programs/cxvm.cyr > "$T/bin/cxvm" 2>/dev/null || { echo "FAIL: cxvm build"; exit 1; }
+chmod +x "$T/bin/cycc" "$T/bin/cyrius" "$T/bin/cycc_cx" "$T/bin/cxvm"
+CYR="$T/bin/cyrius"
+CYRIUS_HOME="$T"; export CYRIUS_HOME
+cd "$T"
 
 # (1) integer build --target=cx -> versioned .cyx -> run
 printf 'fn f(): i64 { return 33; }\nsyscall(60, f());\n' > "$T/i.cyr"

@@ -24,6 +24,16 @@
 # inside sankoch. Do not "confirm" this feature against a pinned repo.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): --all stopping at the base bundle; drift not fatal; --check writing
+# the real bundle; its temp left behind; --all with a profile named accepted; a comment read as a header.
+# mutant: base_only cbt/commands/distlib/all.cyr cmd_distlib_all "while (i < n) {" => "while (i < 0) {" -> "dist/dp-core.cyr written"
+# mutant: drift_passes cbt/commands/distlib/all.cyr cmd_distlib_all "if (_distlib_drift > 0) {" => "if (_distlib_drift > 99) {" -> "exit NON-zero on drift"
+# mutant: check_writes cbt/commands/distlib/distlib.cyr cmd_distlib "out_path = str_data(str_builder_build(chk_sb));" => "" -> "--check did not modify the bundle"
+# mutant: temp_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(out_path);\n        if (same == 0) {" => "        if (same == 0) {" -> "no .check- temp files left behind"
+# mutant: both_accepted cbt/cyrius.cyr - "            if (dprof != 0) {\n                _err(\"distlib: --all" => "            if (dprof == 0 - 1) {\n                _err(\"distlib: --all" -> "--all plus an explicit profile is rejected"
+# mutant: comment_is_header cbt/commands/distlib/all.cyr _distlib_enum_profiles "if (load8(mbuf + lp) == 35) { continue; }" => "while (lp < le && (load8(mbuf + lp) == 35 || load8(mbuf + lp) == 32)) { lp = lp + 1; }" -> "commented-out profile is NOT enumerated"
+# CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"

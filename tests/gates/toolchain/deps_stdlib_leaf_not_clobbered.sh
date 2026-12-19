@@ -28,6 +28,14 @@
 # ⚠ FULLY HERMETIC: path deps only, no git, no network, no dependence on which versions
 # happen to be in ~/.cyrius/deps. The only external requirement is an installed snapshot for
 # the current VERSION, which every other toolchain gate already assumes.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the dep wins; the refusal not said; the snapshot asked instead of
+# what Phase 1 copied; the thin profile vendored beside the fold.
+# mutant: dep_wins cbt/deps/named.cyr - "if (_dep_stdlib_seen_has(_cl_stem) == 1) {" => "if (_dep_stdlib_seen_has(_cl_stem) == 2) {" -> "axis 1: the dep's artifact CLOBBERED the stdlib leaf"
+# mutant: unsaid cbt/deps/named.cyr - "_dep_refuse_stdlib_clobber(_cl_stem, src, dst);" => "" -> "axis 2: the leaf was preserved but nothing was reported"
+# mutant: snapshot_asked cbt/deps/named.cyr - "if (_dep_stdlib_seen_has(_cl_stem) == 1) {" => "if (file_exists(_cyr_path(_dep_find_stdlib_dir(), _cl_stem)) == 1) {" -> "axis 4: "
+# mutant: profile_lands cbt/deps/stdlib.cyr _dep_is_leaf_profile "if (c == 45 || c == 95) { return 1; }" => "" -> "axis 2b: lib/sakshi-thin.cyr was vendored"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

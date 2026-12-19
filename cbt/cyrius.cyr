@@ -1343,15 +1343,16 @@ fn main(): i64 {
             # printed "Installed: <path>" unconditionally, so any failed write reported
             # success.
             var lcr = _dep_copy_file(lsp_out, dest);
+            # The build product was copied, never removed: every `cyrius lsp` left a ~100 KB
+            # `<tmpdir>/lsp` behind (found in 6.6.5 bite 8, round 3, among the private temp
+            # dirs the gates leave). Before the check, so a refused install leaves none either
+            # (CHANGELOG [6.7.22]).
+            sys_unlink(lsp_out);
             if (lcr == 1) {
                 _err("failed to install cyrius-lsp");
                 return 1;
             }
             sys_chmod(dest, 493);
-            # The build product was copied, never removed: every `cyrius lsp` left a ~100 KB
-            # `<tmpdir>/lsp` behind (found in 6.6.5 bite 8, round 3, among the private temp
-            # dirs the gates leave).
-            sys_unlink(lsp_out);
             _ow("Installed: ");
             println(dest);
         } else {

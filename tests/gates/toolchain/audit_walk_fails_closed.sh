@@ -90,7 +90,8 @@ check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: $NAME — build/cycc not built"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: $NAME — no compiler at $CC"; exit 1; }
 command -v timeout > /dev/null 2>&1 || { echo "FAIL: $NAME — needs timeout(1)"; exit 1; }
 ulimit -c 0 2>/dev/null || :   # the crash fakes must not leave core files behind
 
@@ -100,7 +101,7 @@ trap 'rm -rf "$T"' EXIT
 # A compile that fails or yields a tiny file stops the gate: cycc on empty stdin exits 0 and
 # emits a runnable binary, so an unbuilt tool would otherwise score a fake PASS.
 build_one() {   # $1 source, $2 dest
-    if ! "$ROOT/build/cycc" < "$1" > "$2" 2> "$T/build.err"; then
+    if ! "$CC" < "$1" > "$2" 2> "$T/build.err"; then
         echo "FAIL: $NAME — could not build $1"; sed -n '1,5p' "$T/build.err"; exit 1
     fi
     if [ ! -s "$2" ] || [ "$(wc -c < "$2")" -lt 20000 ]; then
@@ -348,7 +349,7 @@ check "   …all three rows PASS" "yes yes yes" "$(row PASS "$ROW1") $(row PASS 
 B="$T/bin"; mkdir -p "$B" "$T/hh"
 build_one "$ROOT/cbt/cyrius.cyr" "$B/cyrius"
 build_one "$ROOT/programs/cyrfmt.cyr" "$B/cyrfmt"
-cp "$T/cyrlint" "$B/cyrlint"; cp "$T/cyrdoc" "$B/cyrdoc"; cp "$ROOT/build/cycc" "$B/cycc"
+cp "$T/cyrlint" "$B/cyrlint"; cp "$T/cyrdoc" "$B/cyrdoc"; cp "$CC" "$B/cycc"
 audit() {   # $1 project dir → $T/a.out, ARC
     ARC=0
     ( cd "$1" && HOME="$T/hh" CYRIUS_HOME="$T/cyhome" timeout 120 "$B/cyrius" audit ) > "$T/a.out" 2>&1 || ARC=$?

@@ -23,6 +23,14 @@
 #      refuses — rc != 0, no sidecar.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): agnos not a target; a declarer in the unit that failed there taken as
+# the owner; an agnos-only failure refusing; any one-target failure only warning.
+# mutant: five_targets cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 6;" => "var _DL_TGT_N = 5;" -> "axis a: an agnos-only clock_now_ns()"
+# mutant: peer_settles cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (_distlib_vec_has_n(leaves, unit_n, owner) == 1 || _distlib_vec_has_n(leaves, unit_n, raw) == 1) { continue; }" => "if (_distlib_vec_has_n(leaves, unit_n, owner) == 1 || _distlib_vec_has_n(leaves, unit_n, raw) == 1) { return 1; }" -> "axis b: mabda's shape did not record 'io'"
+# mutant: agnos_refuses cbt/commands/distlib/targets.cyr _distlib_target_collect "t == _DL_TGT_AGNOS && quiet == 0" => "t == 99 && quiet == 0" -> "axis c: an agnos-ONLY non-symbol failure refused"
+# mutant: all_warn cbt/commands/distlib/targets.cyr _distlib_target_collect "t == _DL_TGT_AGNOS && quiet == 0" => "quiet == 0" -> "axis d: a Windows-only non-symbol failure exited 0"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -99,6 +99,9 @@
 #     clone's partial directory left); the grace without its WNOHANG poll (always the whole 2 s) ->
 #     1 RED (the cooperating clone row: 2,025 ms).
 #
+# 6.7.22, axis 3's lsp row (programs/dev/mutate.cyr runs this one): the build removed only once the install is good.
+# mutant: lsp_left cbt/cyrius.cyr main "            sys_unlink(lsp_out);\n            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n" => "            if (lcr == 1) {\n                _err(\"failed to install cyrius-lsp\");\n                return 1;\n            }\n            sys_unlink(lsp_out);\n" -> "a REFUSED lsp install leaves 0 temp dirs"
+#
 # AXIS 7 (6.7.11) — every compile FAILURE with the CLI alive leaves nothing (a compile error and
 # an undefined fn under `cyrius check`, a build renamed onto a directory, a distlib verify refused
 # mid-round, the compiler killed by a signal). Measured before writing it: every one of those
@@ -123,7 +126,7 @@ case "${TMPDIR:-}" in /*) CTB=$(printf '%s' "$TMPDIR" | sed 's:/*$::'); [ -n "$C
 export CTB
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CYRIUS="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 fails=0
 
 check() {
@@ -131,9 +134,9 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-for b in cyrius cycc; do
-    if [ ! -x "$ROOT/build/$b" ]; then
-        echo "FAIL: cli-temp-dir-no-leak — build/$b not built"
+for b in "$ROOT/build/cyrius" "$CC"; do
+    if [ ! -x "$b" ]; then
+        echo "FAIL: cli-temp-dir-no-leak — $b not built"
         exit 1
     fi
 done
@@ -141,10 +144,14 @@ done
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cli_temp_dir_no_leak: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
-# Hermetic toolchain — this tree's cycc, not whatever is installed.
+# Hermetic toolchain — the compiler under test, not whatever is installed. The CLI runs from
+# that home's bin/: it prefers the cycc BESIDE it (find_tools, cbt/core.cyr), so out of
+# build/ it would compile with build/cycc whatever $CYCC says.
 mkdir -p "$T/home/bin"
-cp "$ROOT/build/cycc" "$T/home/bin/cycc"
-chmod +x "$T/home/bin/cycc"
+cp "$CC" "$T/home/bin/cycc"
+cp "$ROOT/build/cyrius" "$T/home/bin/cyrius"
+chmod +x "$T/home/bin/cycc" "$T/home/bin/cyrius"
+CYRIUS="$T/home/bin/cyrius"
 CYRIUS_HOME="$T/home"
 export CYRIUS_HOME
 
@@ -254,6 +261,16 @@ sweep_for "$T/p3b"
 ( cd "$T/proj" && run_cli "$T/p3c" build src/ok.cyr build/nope/deeper/out > "$T/o3c" 2>&1 ) || true
 check "an UNWRITABLE OUTPUT leaves 0 temp dirs" 0 "$(dirs_for "$T/p3c")"
 sweep_for "$T/p3c"
+# 6.7.22: `cyrius lsp` returned on a refused install before it removed its build. The home's
+# bin/cyrius-lsp is a directory here, so the copy onto it fails.
+mkdir -p "$T/lspsrc/programs" "$T/lsphome/bin/cyrius-lsp"
+printf '[package]\nname = "lspsrc"\nversion = "0.0.1"\n' > "$T/lspsrc/cyrius.cyml"
+printf 'fn main(): i64 { return 0; }\nvar r = main();\n' > "$T/lspsrc/programs/cyrius-lsp.cyr"
+rc3d=0
+( cd "$T/lspsrc" && CYRIUS_HOME="$T/lsphome" && run_cli "$T/p3d" lsp > "$T/o3d" 2>&1 ) || rc3d=$?
+check "a REFUSED lsp install fails, named (premise)" "1 yes" "$rc3d $(grep -q 'failed to install cyrius-lsp' "$T/o3d" && echo yes || echo no)"
+check "a REFUSED lsp install leaves 0 temp dirs" 0 "$(dirs_for "$T/p3d")"
+sweep_for "$T/p3d"
 
 # ── AXIS 4 — ⭐ CONTRACT: rmdir, never a recursive sweep. A file planted in the LIVE
 # temp directory must still be there afterwards, and the directory with it.
@@ -402,7 +419,7 @@ else
     # a versioned throwaway home: `cyrius update` finds its stdlib only at versions/<v>/lib
     V6=$(tr -d '[:space:]' < "$ROOT/VERSION")
     H6="$G6/home"
-    mkdir -p "$H6/versions/$V6/bin" "$H6/deps" && cp "$ROOT/build/cycc" "$H6/versions/$V6/bin/cycc" \
+    mkdir -p "$H6/versions/$V6/bin" "$H6/deps" && cp "$CC" "$H6/versions/$V6/bin/cycc" \
         && cp -r "$ROOT/lib" "$H6/versions/$V6/lib" && printf '%s\n' "$V6" > "$H6/current"
     export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$G6/gitconfig" GIT_ALLOW_PROTOCOL=file
     printf '[user]\n\tname = gate\n\temail = gate@example.invalid\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' > "$G6/gitconfig"
@@ -461,8 +478,8 @@ sweep_for "$T/p7c"
 D7="$T/d7"
 mkdir -p "$D7/bin" "$D7/home/versions/$(tr -d '[:space:]' < "$ROOT/VERSION")" "$D7/p/src"
 V7=$(tr -d '[:space:]' < "$ROOT/VERSION")
-cp "$CYRIUS" "$D7/bin/cyrius" && cp "$ROOT/build/cycc" "$D7/bin/cycc" && chmod +x "$D7/bin/cyrius" "$D7/bin/cycc"
-if ( cd "$ROOT" && "$ROOT/build/cycc" < src/main_aarch64.cyr > "$D7/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$D7/bin/cycc_aarch64"; then
+cp "$CYRIUS" "$D7/bin/cyrius" && cp "$CC" "$D7/bin/cycc" && chmod +x "$D7/bin/cyrius" "$D7/bin/cycc"
+if ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D7/bin/cycc_aarch64" 2>/dev/null ) && chmod +x "$D7/bin/cycc_aarch64"; then
     cp -R "$ROOT/lib" "$D7/home/versions/$V7/lib"
     printf 'fn d7tie(): i64 { return 1; }\n' > "$D7/home/versions/$V7/lib/d7_one.cyr"
     printf 'fn d7tie(): i64 { return 2; }\n' > "$D7/home/versions/$V7/lib/d7_two.cyr"
@@ -581,7 +598,7 @@ var r = k7_launch();
 syscall(SYS_EXIT, r);
 K7HUP
 K7_HUPL=""
-if ( cd "$ROOT" && "$ROOT/build/cycc" < "$T/k7hup.cyr" > "$T/k7hup" 2> "$T/k7hup.err" ) && chmod +x "$T/k7hup"; then
+if ( cd "$ROOT" && "$CC" < "$T/k7hup.cyr" > "$T/k7hup" 2> "$T/k7hup.err" ) && chmod +x "$T/k7hup"; then
     # ⭐ PREMISE: an ignore set before an exec survives it (what nohup hands the gate's children) —
     # a shell that SIGHUPs itself lives on. ⭐ The launcher resets it: the same shell under k7hup dies.
     k7r=0; { ( trap '' HUP; /bin/sh -c 'kill -HUP $$; exit 0' ); } 2>/dev/null || k7r=$?
@@ -689,7 +706,7 @@ K7
         '    return 0;' '}' 'var r = main();' 'syscall(60, r);'
 } > "$T/sigpar.cyr"
 rm -f "$T/k2.cc" "$T/p7-par" "$T/k7-par.st"
-if ( cd "$ROOT" && "$ROOT/build/cycc" < "$T/sigpar.cyr" > "$T/sigpar" 2> "$T/sigpar.err" ) && chmod +x "$T/sigpar"; then
+if ( cd "$ROOT" && "$CC" < "$T/sigpar.cyr" > "$T/sigpar" 2> "$T/sigpar.err" ) && chmod +x "$T/sigpar"; then
     "$T/sigpar" > "$T/k7-par.st" 2> /dev/null &
     k7b=$!
     w=0

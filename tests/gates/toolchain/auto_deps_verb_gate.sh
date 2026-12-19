@@ -54,10 +54,13 @@
 # reaches cmd_test only through `&_tests_walk_one`), every other row unchanged (6.6.20). 6.7.12:
 # `tests` is removed (D21); the same mutant is RED for `audit` alone (its sweep reaches compile()
 # only through the walkers' `&_tests_walk_one` / `&_bench_walk_one`), re-measured.
+# Re-run by programs/dev/mutate.cyr (6.7.22): `lsp` gated again.
+# mutant: lsp_prepended cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"lsp\") == 1 || streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" -> "lsp: installed binary is byte-identical to the no-prepend build"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CLI="cbt/cyrius.cyr"
+CC=${CYCC:-"$ROOT/build/cycc"}
 fails=0
 
 check() {
@@ -300,18 +303,21 @@ done
 # `_skip_deps == 0` and a populated `_dep_includes`, and the first attempt at the
 # v6.5.17 fix set the flag alone and changed nothing. So: run the verbs.
 echo "axis 6 — ⭐ RUNTIME: the gated verbs really do get the manifest prepend:"
-if [ ! -x "$ROOT/build/cyrius" ] || [ ! -x "$ROOT/build/cycc" ]; then
-    echo "  SKIP: build/cyrius or build/cycc not built — static axes above still ran"
+if [ ! -x "$ROOT/build/cyrius" ] || [ ! -x "$CC" ]; then
+    echo "  SKIP: build/cyrius or the compiler ($CC) not built — static axes above still ran"
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: auto_deps_verb_gate: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-    # Hermetic home: this tree's compiler + this tree's lib/, so the axis cannot pass
-    # or fail on whatever happens to be installed.
+    # Hermetic home: the compiler under test + this tree's lib/, so the axis cannot pass
+    # or fail on whatever happens to be installed. The CLI runs from that home's bin/: it
+    # prefers the cycc BESIDE it (find_tools, cbt/core.cyr), so out of build/ it would
+    # compile with build/cycc whatever $CYCC says.
     mkdir -p "$T/home/bin"
-    cp "$ROOT/build/cycc" "$T/home/bin/cycc"
-    chmod +x "$T/home/bin/cycc"
+    cp "$CC" "$T/home/bin/cycc"
+    cp "$ROOT/build/cyrius" "$T/home/bin/cyrius"
+    chmod +x "$T/home/bin/cycc" "$T/home/bin/cyrius"
     cp -r "$ROOT/lib" "$T/home/lib"
-    CY="$ROOT/build/cyrius"
+    CY="$T/home/bin/cyrius"
     # `cyrius publish` shells out to `git tag`. mktemp -d lands under /tmp today, but
     # a TMPDIR inside a repo would let that tag land in a REAL repository — so fence
     # git in, and give the one case that reaches the tag step its own throwaway repo.
@@ -395,12 +401,21 @@ else
     # programs/cyrius-lsp.cyr self-declares every include it needs, therefore what
     # `cyrius lsp` installs must be EXACTLY what the compiler produces from that file
     # with no prepend at all. `cmp`, not a size band — same compiler, same bytes in.
-    "$ROOT/build/cycc" < "$ROOT/programs/cyrius-lsp.cyr" > "$T/lsp_raw" 2> /dev/null
+    # It runs in a scratch source root (the manifest, the server, and the lib/, cbt/ and src/ it
+    # includes from): in a root whose manifest is named `cyrius` the CLI takes ./build/cycc
+    # first, so that root's build/cycc is the compiler under test.
+    LR="$T/lroot"
+    mkdir -p "$LR/build" "$LR/programs"
+    cp "$ROOT/cyrius.cyml" "$ROOT/cyrius.lock" "$ROOT/VERSION" "$LR/"
+    cp "$ROOT/programs/cyrius-lsp.cyr" "$LR/programs/"
+    cp -r "$ROOT/lib" "$ROOT/cbt" "$ROOT/src" "$LR/"
+    cp "$CC" "$LR/build/cycc" && chmod +x "$LR/build/cycc"
+    "$CC" < "$ROOT/programs/cyrius-lsp.cyr" > "$T/lsp_raw" 2> /dev/null
     chmod +x "$T/lsp_raw" 2> /dev/null
     check "lsp: the no-prepend build is non-trivial (floor, so cmp cannot pass on two empties)" \
         "yes" "$([ "$(wc -c < "$T/lsp_raw")" -ge 50000 ] && echo yes || echo no)"
     rc=0
-    ( cd "$ROOT" && CYRIUS_HOME="$T/home" timeout 600 "$CY" lsp > "$T/lsp.out" 2> "$T/lsp.err" ) || rc=$?
+    ( cd "$LR" && CYRIUS_HOME="$T/home" timeout 600 "$CY" lsp > "$T/lsp.out" 2> "$T/lsp.err" ) || rc=$?
     check "lsp: the verb succeeds" 0 "$rc"
     check "lsp: it installs into CYRIUS_HOME/bin" "yes" \
         "$([ -f "$T/home/bin/cyrius-lsp" ] && echo yes || echo no)"

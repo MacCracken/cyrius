@@ -62,12 +62,13 @@ check() {
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
 
-if [ ! -x "$ROOT/build/cycc" ]; then echo "FAIL: cyaudit-include-directives — build/cycc not built"; exit 1; fi
+CC=${CYCC:-"$ROOT/build/cycc"}
+if [ ! -x "$CC" ]; then echo "FAIL: cyaudit-include-directives — no compiler at $CC"; exit 1; fi
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cyaudit-include-directives — mktemp -d failed"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
 AU="$T/cyaudit"
-if ! "$ROOT/build/cycc" < "${CYAUDIT_SRC:-$ROOT/programs/cyaudit.cyr}" > "$AU" 2> "$T/build.err"; then
+if ! "$CC" < "${CYAUDIT_SRC:-$ROOT/programs/cyaudit.cyr}" > "$AU" 2> "$T/build.err"; then
     echo "FAIL: cyaudit-include-directives — programs/cyaudit.cyr does not build"; sed -n '1,5p' "$T/build.err"; exit 1
 fi
 if [ "$(wc -c < "$AU")" -lt 20000 ]; then echo "FAIL: cyaudit-include-directives — built a $(wc -c < "$AU")-byte cyaudit"; exit 1; fi
@@ -95,11 +96,11 @@ printf 'var gone = 7;\nvar s = "doc\ninclude "; var t = gone; var u = "\ntail";\
 printf 'include "lib/gone.cyr"\nsyscall(60, 0);\n' > "$W/real.cyr"
 printf 'include "; var t = gone; var u = "\nsyscall(60, 0);\n' > "$W/real2.cyr"
 for f in hidden str; do
-    crc=0; ( cd "$W" && "$ROOT/build/cycc" < $f.cyr > "$T/p1" 2> /dev/null ) || crc=$?
+    crc=0; ( cd "$W" && "$CC" < $f.cyr > "$T/p1" 2> /dev/null ) || crc=$?
     check "cycc compiles $f.cyr (it does not see that line as an include)" 0 "$crc"
 done
 for f in real real2; do
-    crc=0; ( cd "$W" && "$ROOT/build/cycc" < $f.cyr > "$T/p2" 2> /dev/null ) || crc=$?
+    crc=0; ( cd "$W" && "$CC" < $f.cyr > "$T/p2" 2> /dev/null ) || crc=$?
     check "cycc refuses $f.cyr (the same text in column 0, outside a string, IS an include)" nonzero "$([ "$crc" -ne 0 ] && echo nonzero || echo zero)"
 done
 au vet hidden.cyr
@@ -117,7 +118,7 @@ printf 'include "lib/ok.cyr" trailing "quote\ninclude "lib/ok2.cyr"\nsyscall(60,
 # 6.7.17 (the user's D29): the compiler refuses the tail after the file name by name, and still reads the NEXT line's
 # include — the stray quote opens no string (a lost `lib/ok2.cyr` would add "undefined function 'ok_b'"). Through 6.7.16
 # the tail was swallowed and the program ran (exit 1+2).
-prc=0; ( cd "$W" && "$ROOT/build/cycc" < colp.cyr > "$T/colp" 2> "$T/colp.err" ) || prc=$?
+prc=0; ( cd "$W" && "$CC" < colp.cyr > "$T/colp" 2> "$T/colp.err" ) || prc=$?
 check "  (oracle: the compiler refuses the stray quote's tail and reads BOTH includes)" "1|error:<source>:1:22: expected the end of the line after an include's file name" "$prc|$(grep -E '^(error|warning)' "$T/colp.err" | tr '\n' '|' | sed 's/|$//')"
 au vet col.cyr
 check "an indented include is not a directive; a quote after the path does not hide the next line" "0|OK lib/ok.cyr|OK lib/ok2.cyr" "$ARC|$(rows)"
@@ -186,20 +187,20 @@ check "cyaudit includes the lexer's own list (src/frontend/lex/attr.cyr) and hol
     "1 0" "$AUINC $AUHAND"
 for w in $ATTRS; do
     printf 'fn f(): i64 { return 1; }\n#%s 1 == 1, "x\ny"\ninclude "lib/missing_mod.cyr"\nsyscall(60, f());\n' "$w" > "$W/at_$w.cyr"
-    crc=0; ( cd "$W" && "$ROOT/build/cycc" < "at_$w.cyr" > "$T/pa" 2> "$T/pa.err" ) || crc=$?
+    crc=0; ( cd "$W" && "$CC" < "at_$w.cyr" > "$T/pa" 2> "$T/pa.err" ) || crc=$?
     au vet "at_$w.cyr"
     check "#$w line: the compiler opens the include after it, and vet reports it MISSING (it said 'no dependencies', rc 0)" \
         "1 1|1|MISSING lib/missing_mod.cyr" "$crc $(grep -c 'cannot open include file: lib/missing_mod.cyr' "$T/pa.err")|$ARC|$(rows)"
 done
 printf 'fn f(): i64 { return 1; }\n#assert 1 == 1, "x\ny"\ninclude "../escape.cyr"\nsyscall(60, f());\n' > "$W/at_deny.cyr"
-crc=0; ( cd "$W" && "$ROOT/build/cycc" < at_deny.cyr > "$T/pd" 2> "$T/pd.err" ) || crc=$?
+crc=0; ( cd "$W" && "$CC" < at_deny.cyr > "$T/pd" 2> "$T/pd.err" ) || crc=$?
 au deny at_deny.cyr
 check "deny sees a traversal after an attribute line, as the compiler does (it said '0 violations', rc 0)" \
     "1 1|1|DENY: parent traversal: ../escape.cyr" "$crc $(grep -c 'path traversal rejected: ../escape.cyr' "$T/pd.err")|$ARC|$(rows)"
 # The other direction, on a program that COMPILES: the attribute's string holds a raw line that
 # begins `include "` — string data to the compiler, a false MISSING (rc 1) to the old copy.
 printf '#assert 1 == 1, "x\ninclude "; var t2 = 0; var u2 = "\ny";\nsyscall(60, 7);\n' > "$W/at_str.cyr"
-prc=0; ( cd "$W" && "$ROOT/build/cycc" < at_str.cyr > "$T/as" 2> /dev/null && chmod +x "$T/as" && timeout 10 "$T/as" ) || prc=$?
+prc=0; ( cd "$W" && "$CC" < at_str.cyr > "$T/as" 2> /dev/null && chmod +x "$T/as" && timeout 10 "$T/as" ) || prc=$?
 check "  (oracle: at_str.cyr compiles and runs — that line is string data; exit 7)" 7 "$prc"
 au vet at_str.cyr
 check "vet at_str.cyr: no dependencies, rc 0 (it reported MISSING '; var t2 = 0; var u2 = ', rc 1)" "0 1" "$ARC $(grep -c 'no dependencies' "$T/ao")"
@@ -213,7 +214,7 @@ printf '#deprecated("x\ny") fn f(): i64 { return 1; }\ninclude "lib/missing_mod.
 for row in 'at_cmt:`#ioctl "notes` is a comment' 'at_iop:`#io("notes` is a comment' \
            'at_depp:`#deprecated("x<LF>y")` is code'; do
     f=${row%%:*}
-    crc=0; ( cd "$W" && "$ROOT/build/cycc" < "$f.cyr" > "$T/pc" 2> "$T/pc.err" ) || crc=$?
+    crc=0; ( cd "$W" && "$CC" < "$f.cyr" > "$T/pc" 2> "$T/pc.err" ) || crc=$?
     au vet "$f.cyr"
     check "ANTI-VACUOUS: ${row#*:} to both — the compiler opens the include, vet reports it MISSING" \
         "1 1|1|MISSING lib/missing_mod.cyr" "$crc $(grep -c 'cannot open include file: lib/missing_mod.cyr' "$T/pc.err")|$ARC|$(rows)"

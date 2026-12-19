@@ -21,14 +21,19 @@
 # line — the opposite of what an argument is for, and a silent wrong-output-path at that.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: build_reads_manifest_paths: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL build_reads_manifest_paths: $1" >&2; exit 1; }
 
-# Build the wrapper from source against build/cycc directly — never the installed `cyrius`,
+# Build the wrapper from source with the compiler under test — never the installed `cyrius`,
 # which in a scratch dir is the LAST RELEASE and would test the wrong binary.
 ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" ) 2>/dev/null || fail "could not build cbt/cyrius.cyr"
 chmod +x "$W/cyrius"
+# The CLI has no cycc beside it, so it takes the home's (find_tools, cbt/core.cyr): a throwaway home
+# holding the compiler under test, never the caller's.
+mkdir -p "$W/home/bin"
+cp "$CC" "$W/home/bin/cycc" && chmod +x "$W/home/bin/cycc"
+CYRIUS_HOME="$W/home"; export CYRIUS_HOME
 
 mkdir -p "$W/p/src" "$W/p/build"
 printf '[package]\nname = "g"\nversion = "0.1.0"\n\n[build]\nsrc = "src/main.cyr"\noutput = "build/from_manifest"\n' > "$W/p/cyrius.cyml"

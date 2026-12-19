@@ -57,8 +57,9 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "FAIL: cx_runtime_foundations: build/cycc missing"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL: cx_runtime_foundations: no compiler at $CC"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: cx_runtime_foundations: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix under $W, never the user's ~/.wine: its one wineserver is shared by
 # every concurrent check.sh on the box. The EXIT kill is scoped to THIS prefix and also removes
@@ -68,14 +69,7 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: cx_runtime_foundations: mktemp -d
 # _wine_down removes it. CHANGELOG [6.6.17]
 WP="$W/wine"
 WHM="$W/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 FAIL=0
 fail() { echo "FAIL: cx_runtime_foundations: $*"; FAIL=1; }
 

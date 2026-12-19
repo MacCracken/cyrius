@@ -85,8 +85,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: emit_js_per_host_fork: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL emit_js_per_host_fork: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL emit_js_per_host_fork: no compiler at $CC"; exit 1; }
 BUILD_CYR="${EJR_BUILD_CYR:-$R/cbt/build.cyr}"
 [ -f "$BUILD_CYR" ] || { echo "FAIL emit_js_per_host_fork: missing $BUILD_CYR"; exit 1; }
 SRC_DIR="${EJR_SRC_DIR:-$R/src}"
@@ -241,13 +241,18 @@ done < "$D/a3"
 
 # ── axis 4 — the CLI emits the JS: x86-64 Linux, and the aarch64-Linux CLI under qemu ────
 printf 'export const x: number = 1;\nexport function f(a: number): number { return a + 1; }\n' > "$D/t.ts"
-cat cbt/cyrius.cyr | "$CC" > "$D/cli_x86" 2>"$D/cli_x86.err" || true
-if [ ! -s "$D/cli_x86" ]; then
+# An x86-64 install layout, run from its own directory: the CLI takes the cycc beside it, the compiler
+# under test. From the checkout it took ./build/cycc, whatever $CYCC says (find_tools, cbt/core.cyr).
+# CHANGELOG [6.7.22]
+mkdir -p "$D/x86/bin" "$D/x86/w"
+cp "$CC" "$D/x86/bin/cycc" && chmod +x "$D/x86/bin/cycc"
+cat cbt/cyrius.cyr | "$CC" > "$D/x86/bin/cyrius" 2>"$D/cli_x86.err" || true
+if [ ! -s "$D/x86/bin/cyrius" ]; then
   echo "FAIL axis4: could not build the x86-64 Linux CLI"; sed 's/^/    /' "$D/cli_x86.err"
   fail=1
 else
-  chmod +x "$D/cli_x86"
-  prc=0; ( ulimit -c 0; CYRIUS_RESOLVED=1 "$D/cli_x86" build --target=js "$D/t.ts" "$D/ok.js" >"$D/pos.out" 2>&1 ) || prc=$?
+  chmod +x "$D/x86/bin/cyrius"
+  prc=0; ( cd "$D/x86/w" && ulimit -c 0; CYRIUS_RESOLVED=1 CYRIUS_HOME="$D/x86/home" "$D/x86/bin/cyrius" build --target=js "$D/t.ts" "$D/ok.js" >"$D/pos.out" 2>&1 ) || prc=$?
   if [ "$prc" -ne 0 ] || [ ! -s "$D/ok.js" ]; then
     echo "FAIL axis4 (positive control): x86-64 Linux --target=js exited $prc / produced no JS"
     sed 's/^/    /' "$D/pos.out"

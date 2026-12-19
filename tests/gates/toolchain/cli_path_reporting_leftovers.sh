@@ -96,6 +96,7 @@
 # → W9a W9b RED.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 G=cli_path_reporting_leftovers
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
@@ -310,14 +311,7 @@ if command -v wine > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; th
     WP="$W/wine"; WHM="$W/whome"
     export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
     HW=$(winepath -w "$H" 2> /dev/null)
-    _wine_down() {
-        [ -d "$WP" ] || return 0
-        _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-        WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-        WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-        rm -rf "$_ws" || true
-    }
-    trap '_wine_down; rm -rf "$W"' EXIT
+    trap '_wine_down "$WP"; rm -rf "$W"' EXIT
     "$CC" < src/main_win.cyr > "$W/cc_win" 2> /dev/null && chmod +x "$W/cc_win" \
       && "$W/cc_win" < cbt/cyrius.cyr > "$W/cyrius.exe" 2> "$W/pe.err" && [ -s "$W/cyrius.exe" ] \
       || { bad "W setup: the PE CLI does not cross-build: $(grep -m1 -E 'error' "$W/pe.err")"; }

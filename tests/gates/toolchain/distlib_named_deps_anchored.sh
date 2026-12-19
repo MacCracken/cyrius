@@ -15,6 +15,14 @@
 # repro in the filing is gone. This gate therefore tests the PARSER RULE directly rather than
 # re-staging a consumer tree — a defect whose only witness has been edited away still needs a
 # regression test, and one that depends on a third-party file staying wrong is not a test.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): a comment read as a header; a multi-line value read line by line; no
+# header collected; a named dep written to the plain sidecar.
+# mutant: comment_is_header cbt/commands/distlib/modular.cyr _distlib_named_deps "p = _toml_line(mbuf, mlen, p, &info);" => "while (p < mlen && (load8(mbuf + p) == 35 || load8(mbuf + p) == 32)) { p = p + 1; }\n        p = _toml_line(mbuf, mlen, p, &info);" -> "axis 1: a commented [deps.X] excluded its leaf"
+# mutant: string_is_header cbt/commands/distlib/modular.cyr _distlib_named_deps "p = _toml_line(mbuf, mlen, p, &info);" => "var ls = p;\n        p = _toml_line(mbuf, mlen, p, &info);\n        if (load64(&info) == 3) { p = _toml_eol(mbuf, mlen, ls); }" -> "axis 2: a [deps.fmt] inside a multi-line string"
+# mutant: none_collected cbt/commands/distlib/modular.cyr _distlib_named_deps "{ vec_push(named_deps, nd); }" => "{ }" -> "axis 3 (anti-vacuous)"
+# mutant: sidecar_lists_dep cbt/commands/distlib/distlib.cyr cmd_distlib "if (is_nd == 0) {" => "if (is_nd >= 0) {" -> "axis 4: rc="
+# CHANGELOG [6.7.22]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -39,7 +47,11 @@ else
     cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr does not build"; exit 1; }
     [ -s "$W/cyrius" ] || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr built an EMPTY binary"; exit 1; }
 fi
-chmod +x "$W/cyrius"
+# The verify of axis 4 compiles for every target with the cycc and cycc_aarch64 beside the CLI: the compiler
+# under test and one it builds. With none there the CLI took the caller's home's. CHANGELOG [6.7.22]
+cp "$CC" "$W/cycc" && "$CC" < src/main_aarch64.cyr > "$W/cycc_aarch64" 2>/dev/null && [ -s "$W/cycc_aarch64" ] \
+    || { echo "FAIL: distlib-named-deps-anchored: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
+chmod +x "$W/cyrius" "$W/cycc" "$W/cycc_aarch64"
 P="$W/q"; mkdir -p "$P/src"
 cat > "$P/cyrius.cyml" <<'EOF'
 [package]

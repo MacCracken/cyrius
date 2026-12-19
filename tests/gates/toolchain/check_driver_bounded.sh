@@ -118,7 +118,8 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: check_driver_bounded — build/cycc not built"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: check_driver_bounded — no compiler at $CC"; exit 1; }
 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: check_driver_bounded: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
@@ -153,7 +154,7 @@ printf 'fn main(): i64 { var w = syscall(1, 1, "driver-fixture-ran\\n", 19); ret
 # deadline can ever run; this one is the same call that has to keep working.
 printf 'fn main(): i64 { var p[65536]; var go = 1; while (go == 1) { var n = syscall(0, 0, &p, 65536); if (n <= 0) { go = 0; } } return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$T/drain.cyr"
 for f in spin fine drain; do
-    if ! "$ROOT/build/cycc" < "$T/$f.cyr" > "$T/$f" 2> "$T/$f.err"; then
+    if ! "$CC" < "$T/$f.cyr" > "$T/$f" 2> "$T/$f.err"; then
         echo "FAIL: check_driver_bounded — the $f fixture did not compile:"; cat "$T/$f.err"; exit 1
     fi
     [ -s "$T/$f" ] || { echo "FAIL: check_driver_bounded — the $f fixture compiled to an EMPTY binary"; exit 1; }
@@ -244,7 +245,7 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 HARNESS
-if ! "$ROOT/build/cycc" < "$T/harness.cyr" > "$T/harness" 2> "$T/harness.err"; then
+if ! "$CC" < "$T/harness.cyr" > "$T/harness" 2> "$T/harness.err"; then
     echo "FAIL: check_driver_bounded — the harness did not compile:"; cat "$T/harness.err"; exit 1
 fi
 [ -s "$T/harness" ] || { echo "FAIL: check_driver_bounded — the harness compiled to an EMPTY binary"; exit 1; }
@@ -296,7 +297,7 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 PHARNESS
-if ! "$ROOT/build/cycc" < "$T/pharness.cyr" > "$T/pharness" 2> "$T/pharness.err"; then
+if ! "$CC" < "$T/pharness.cyr" > "$T/pharness" 2> "$T/pharness.err"; then
     echo "FAIL: check_driver_bounded — the process.cyr harness did not compile:"; cat "$T/pharness.err"; exit 1
 fi
 [ -s "$T/pharness" ] || { echo "FAIL: check_driver_bounded — the process.cyr harness compiled to an EMPTY binary"; exit 1; }
@@ -686,7 +687,7 @@ check "the check driver sets lib/process.cyr's deadline (proc_set_timeout_ms in 
 # with atoi (`2m` = 2 s; `abc`, '' and ` 120` = 0 = NO deadline). Every assertion below runs
 # the REAL driver (built from the tree) or the REAL lib parser.
 echo "axis 4 — deadline kills are REPORTED, and the deadline knobs cannot be typo'd off:"
-if ! "$ROOT/build/cycc" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err"; then
+if ! "$CC" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err"; then
     echo "  FAIL: the check driver did not compile"; sed 's/^/    /' "$T/drv.err"; fails=$((fails + 1))
 fi
 chmod +x "$T/drv"
@@ -699,7 +700,7 @@ DTMP="$T/drvtmp"; mkdir -p "$DTMP"
 # 4a: a spinning .tcyr under CYRIUS_CHECK_TIMEOUT=1 -> a TIMEOUT row naming the setting, the
 # row RED, and the final line counting it.
 R4="$T/r4"; mkdir -p "$R4/build" "$R4/tests/tcyr/zz"
-ln -s "$ROOT/build/cycc" "$R4/build/cycc"
+ln -s "$CC" "$R4/build/cycc"
 ln -s "$ROOT/lib" "$R4/lib"
 cp "$T/spin.cyr" "$R4/tests/tcyr/zz/spin.tcyr"
 # Each driver run here ends `|| true`: it FAILS by design (a RED row is the point), and under
@@ -717,7 +718,7 @@ check "   …and the final line counts it" "yes" "$(grep -q 'of the failures TIM
 # leaves at 0). The inner line must say what happened — that message comes only from the
 # site's own check, so it is proven independently of the row-level TIMEOUT counter.
 R4B="$T/r4b"; mkdir -p "$R4B/build" "$R4B/tests/fixtures"
-ln -s "$ROOT/build/cycc" "$R4B/build/cycc"
+ln -s "$CC" "$R4B/build/cycc"
 ln -s "$ROOT/lib" "$R4B/lib"
 printf 'fn main(): i64 { var w = syscall(1, 1, "exact-bytes\\n", 12); var i = 0; while (1 == 1) { i = i + 1; } return i; }\nvar r = main();\nsyscall(60, r);\n' > "$R4B/tests/fixtures/zz_hang.cyr"
 printf 'exact-bytes\n' > "$R4B/tests/fixtures/zz_hang.expected"
@@ -754,7 +755,7 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 KNOB
-"$ROOT/build/cycc" < "$T/knob.cyr" > "$T/knob" 2>/dev/null; chmod +x "$T/knob"
+"$CC" < "$T/knob.cyr" > "$T/knob" 2>/dev/null; chmod +x "$T/knob"
 for v in 2m abc '' ' 120' -3 1.5 1234567890; do
     OUT=$(CYRIUS_CHECK_TIMEOUT="$v" CYRIUS_CHECK_LONG_TIMEOUT="$v" "$T/knob" 2> "$T/knob.err" || true)
     check "4c CYRIUS_CHECK_*TIMEOUT='$v' keeps the defaults (never 0 = no deadline)" "120000 120000 900000" "$OUT"
@@ -780,7 +781,7 @@ check "4c 0 still means 'no deadline', as documented" "0 0 0" \
 # 4d: a lint child killed at the deadline is not scored clean. A scratch root with ONE lib file
 # and a cyrlint that never answers; the stdlib row must be RED with a TIMEOUT line.
 R4D="$T/r4d"; mkdir -p "$R4D/build" "$R4D/lib"
-ln -s "$ROOT/build/cycc" "$R4D/build/cycc"
+ln -s "$CC" "$R4D/build/cycc"
 ln -s "$ROOT/tests" "$R4D/tests"
 printf '# one\nfn one(): i64 { return 1; }\n' > "$R4D/lib/one.cyr"
 printf '#!/bin/sh\nexec sleep 30\n' > "$R4D/build/cyrlint"; chmod +x "$R4D/build/cyrlint"

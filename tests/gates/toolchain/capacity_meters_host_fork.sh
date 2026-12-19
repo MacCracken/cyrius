@@ -62,8 +62,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: capacity_meters_host_fork: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL capacity_meters_host_fork: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL capacity_meters_host_fork: no compiler at $CC"; exit 1; }
 fail=0
 
 # ── axis 1 — the resolver ASKS, and asks BEFORE the generic fallbacks ────────────────
@@ -156,6 +156,12 @@ else
   GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
   echo "       (install qemu-user; they are what prove the per-target default actually fires)"
 fi
+
+# The CLI has no cycc beside it, so it takes the home's (find_tools, cbt/core.cyr): a throwaway home
+# holding the compiler under test, never the caller's.
+mkdir -p "$D/home/bin"
+cp "$CC" "$D/home/bin/cycc" && chmod +x "$D/home/bin/cycc"
+CYRIUS_HOME="$D/home"; export CYRIUS_HOME
 
 # `capacity` forks the host's cycc, so every workspace carries a build/cycc. Under
 # qemu-user an execve is handed to the host kernel, so the x86-64 cycc runs natively in

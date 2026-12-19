@@ -13,8 +13,8 @@
 # comment in `cmd_check`, cbt/commands/check.cyr); distlib never got the same treatment.
 #
 # ⭐ TWO WRONGS THAT LOOKED LIKE ONE RIGHT. Fixing only the temp path exposes the second
-# half: piping the bundle down cycc's STDIN hits the 1 MB `input_buf` cap, and sigil's main
-# bundle passed 1 MB (1,079,068 B), so the largest and most load-bearing bundle in the
+# half: piping the bundle down cycc's STDIN hit the `input_buf` cap (1 MB then, 24 MB since), and sigil's
+# main bundle passed 1 MB (1,079,068 B), so the largest and most load-bearing bundle in the
 # ecosystem would have started failing for a reason no consumer ever meets — consumers
 # `include` the bundle, which cycc resolves from DISK with no such cap. The check therefore
 # compiles through a generated one-line entry that `include`s the bundle, which is exactly
@@ -25,6 +25,25 @@
 # is a green placebo again, just a slower one.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the self-check's verdict dropped; its entry left in the project; a
+# RETIRED name let through, or looked for in the first 256 KB alone; a live name read as retired; the
+# compiler's error line, or its whole capture, not relayed; an undefined fn fatal; the header's and the tag's version;
+# the self-check's entry over the stdin cap (the two 'input exceeds' rows grepped until 6.7.22 for words cycc no
+# longer prints).
+# mutant: verdict_dropped cbt/commands/distlib/distlib.cyr cmd_distlib "if (check_r != 0) {\n        _err_ctx(\"distlib: the generated" => "if (check_r == 99) {\n        _err_ctx(\"distlib: the generated" -> "it says the bundle does not compile"
+# mutant: entry_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        _distlib_mirror_drop();" -> "no distchk entry after the self-check itself failed"
+# mutant: retired_ok cbt/commands/distlib/distlib.cyr cmd_distlib "dl_retired = _distlib_scan_retired_file(dl_errf);" => "dl_retired = 0;" -> "a bundle calling the deleted 'payload' self-checked CLEAN"
+# mutant: scan_256k cbt/commands/publish.cyr _distlib_scan_retired_file "if (n <= 0) { return 0; }" => "if (n <= 0) { return 0; }\n    if (n > 262143) { n = 262143; }" -> "refused as a RETIRED stdlib name"
+# mutant: live_is_retired cbt/commands/publish.cyr _distlib_retired_name "    return 0;" => "    return 1;" -> "a bundle of LIVE names"
+# mutant: undef_fatal cbt/commands/distlib/distlib.cyr cmd_distlib "_cc_allow_undef = 1;" => "" -> "exit 0 despite the undefined fn"
+# mutant: error_unrelayed cbt/commands/distlib/distlib.cyr cmd_distlib "{ _distlib_relay_selfcheck(dl_errf); }" => "{ }" -> "and relays the compiler's own error line"
+# mutant: crash_unrelayed cbt/commands/publish.cyr _distlib_relay_selfcheck "_cbt_relay_file(path);" => "" -> "no error line: the whole capture is relayed"
+# mutant: entry_over_cap cbt/commands/distlib/distlib.cyr cmd_distlib "str_builder_add_cstr(dl_sb, \"include \\\"\");" => "var zpad = 0; while (zpad < 500000) { str_builder_add_cstr(dl_sb, \"# a comment line of some fifty-six bytes of padding ....\\n\"); zpad += 1; } str_builder_add_cstr(dl_sb, \"include \\\"\");" -> "no 'input exceeds' error (the stdin-cap tell)"
+# mutant: header_version cbt/commands/distlib/distlib.cyr cmd_distlib "var pkg_ver = _project_version();" => "var pkg_ver = _version;" -> "the header stamps [package] version"
+# mutant: versions_disagree cbt/commands/publish.cyr _publish_version "if (streq(mver, fver) == 0) {" => "if (streq(mver, fver) == 2) {" -> "refused by name"
+# mutant: version_runs cbt/commands/publish.cyr _publish_version "if (good == 0) { ok = 0; }" => "" -> "the shell never ran it"
+# CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"
@@ -64,7 +83,7 @@ check "exit 0" 0 "$rc1"
 check "bundle written" 1 "$([ -f dist/bp.cyr ] && echo 1 || echo 0)"
 check "no 'unresolved symbols' note on a clean bundle" 0 "$(grep -c 'unresolved symbols' "$D/o1" || true)"
 check "no 'cannot write output' (the /dev/null tell)" 0 "$(grep -c 'cannot write output' "$D/o1" || true)"
-check "no '1MB buffer' (the stdin-cap tell)" 0 "$(grep -c '1MB buffer' "$D/o1" || true)"
+check "no 'input exceeds' error (the stdin-cap tell)" 0 "$(grep -c 'input exceeds the' "$D/o1" || true)"
 # 6.6.20 (REFACTOR-11): the header's version is the manifest's [package] version — this project
 # has no VERSION file, and the header read `# Version: unknown`.
 check "the header stamps [package] version" 1 "$(grep -cx '# Version: 0.1.0' dist/bp.cyr || true)"
@@ -79,29 +98,35 @@ check "and it does NOT claim 'unresolved symbols'" 0 "$(grep -c 'unresolved symb
 printf 'fn a_one(): i64 { return 1; }\n' > src/a.cyr
 
 echo "axis 3 — undefined fns stay EXPECTED (a bundle ships no stdlib) and do not fail:"
-# Reference a stdlib symbol the bundle deliberately does not carry.
-printf 'fn a_one(): i64 { return strlen("x"); }\n' > src/a.cyr
+# A stdlib symbol the bundle does not carry, and a hook only a consumer defines. The hook is the one that stays
+# undefined: since 6.6.18 the bundle includes its own leaves, so strlen alone left nothing to downgrade. It is
+# called at the top level because an undefined fn only a never-called fn names is a warning without the flag too.
+printf 'fn a_one(): i64 { return strlen("x"); }\nvar a_hooked = bp_consumer_hook(1);\n' > src/a.cyr
 rc3=0; timeout 300 "$CY" distlib > "$D/o3" 2>&1 || rc3=$?
 check "exit 0 despite the undefined fn" 0 "$rc3"
+check "  (premise: the hook really is undefined, and named)" 1 "$(grep -c '^  bp_consumer_hook (every target)' "$D/o3" || true)"
 check "bundle still written" 1 "$([ -f dist/bp.cyr ] && echo 1 || echo 0)"
 printf 'fn a_one(): i64 { return 1; }\n' > src/a.cyr
 
+# The entry is `.distchk<pid>.cyr` in the PROJECT ROOT (6.5.17 moved it there from dist/, the only place
+# this axis went on looking until 6.7.22, so it could not go red). A bundle that does not parse stops at the
+# sidecar verify, before the self-check: axis 8, where the self-check itself fails, holds that half.
 echo "axis 4 — the check leaves no temp entry behind, on success OR failure:"
 timeout 300 "$CY" distlib > /dev/null 2>&1 || true
-check "no distchk entry after success" 0 "$(ls -a dist/ | grep -c 'distchk' || true)"
+check "no distchk entry after success" 0 "$(ls -a . dist/ | grep -c 'distchk' || true)"
 printf 'fn a_one(): i64 { return 1; }\nfn broken2( {\n' > src/a.cyr
 timeout 300 "$CY" distlib > /dev/null 2>&1 || true
-check "no distchk entry after failure" 0 "$(ls -a dist/ | grep -c 'distchk' || true)"
+check "no distchk entry after failure" 0 "$(ls -a . dist/ | grep -c 'distchk' || true)"
 printf 'fn a_one(): i64 { return 1; }\n' > src/a.cyr
 
-echo "axis 5 — a bundle over cycc's 1 MB stdin cap is still checked (the sigil case):"
-# Past input_buf (1,048,576) with headroom, split across TWO modules — which is both the
-# real sigil shape (many modules summing past 1 MB) and a necessity: distlib enforces its
-# own 1024 KB PER-MODULE read cap, so a single 1.2 MB module fails there (loudly, exit 1)
-# and never reaches the self-check this axis is about. ~87 B/line, 8000 lines/module
-# ~= 700 KB each ~= 1.4 MB bundled.
+echo "axis 5 — a bundle over 1 MB is still checked (the sigil case):"
+# Past 1,048,576 bytes, cycc's stdin cap when this axis was written (24 MB since), with headroom,
+# split across TWO modules — which is both the real sigil shape (many modules summing past 1 MB)
+# and a necessity: distlib enforces its own 1024 KB PER-MODULE read cap, so a single 1.2 MB module
+# fails there (loudly, exit 1) and never reaches the self-check this axis is about. ~87 B/line,
+# 8000 lines/module ~= 700 KB each ~= 1.4 MB bundled.
 # ⚠ A first attempt used 12000 lines in one module and came to 1,045,977 B — 2,599 B UNDER
-# the cap, so the axis proved nothing. The explicit >1 MB assertion below is what caught
+# 1 MB, so the axis proved nothing. The explicit >1 MB assertion below is what caught
 # that; do not drop it and trust the line count.
 i=0
 : > src/big1.cyr
@@ -115,7 +140,7 @@ printf '[package]\nname = "bp"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cy
 rc5=0; timeout 600 "$CY" distlib > "$D/o5" 2>&1 || rc5=$?
 check "exit 0 on a >1 MB bundle" 0 "$rc5"
 check "bundle really is over 1 MB" 1 "$([ "$(wc -c < dist/bp.cyr)" -gt 1048576 ] && echo 1 || echo 0)"
-check "no '1MB buffer' error" 0 "$(grep -c '1MB buffer' "$D/o5" || true)"
+check "no 'input exceeds' error (the stdin-cap tell) on a >1 MB bundle" 0 "$(grep -c 'input exceeds the' "$D/o5" || true)"
 # ...and it is genuinely CHECKED at that size, not skipped: break it and expect a failure.
 printf 'fn a_one(): i64 { return 1; }\nfn broken3( {\n' > src/a.cyr
 rc6=0; timeout 600 "$CY" distlib > "$D/o6" 2>&1 || rc6=$?
@@ -145,11 +170,12 @@ case "$ROUT" in
 esac
 
 # ANTI-VACUOUS: LIVE stdlib names must still be accepted, or every real publisher breaks.
-# `tagged_new` is deliberately included — it was RESTORED at v6.6.2 and must NOT read as retired.
-printf 'fn rc_live(n) { return alloc(n); }\nfn rc_boxed(t, v) { return tagged_new(t, v); }\n' > "$D/r/src/m.cyr"
+# `tagged_new` is deliberately included — it was RESTORED at v6.6.2 and must NOT read as retired. The
+# consumer's hook is what reaches the scan: the bundle includes the leaves of the other two (6.6.18).
+printf 'fn rc_live(n) { return alloc(n); }\nfn rc_boxed(t, v) { return tagged_new(t, v); }\nfn rc_hook(n) { return rc_consumer_hook(n); }\n' > "$D/r/src/m.cyr"
 LOUT=$( cd "$D/r" && "$CY" distlib 2>&1 || true )
 case "$LOUT" in
-  *"RETIRED stdlib name"*) echo "  FAIL: a bundle of LIVE names (alloc, tagged_new) was rejected — the check is too broad"; fails=$((fails + 1)) ;;
+  *"RETIRED stdlib name"*) echo "  FAIL: a bundle of LIVE names (alloc, tagged_new, a consumer's hook) was rejected — the check is too broad"; fails=$((fails + 1)) ;;
   *) echo "  ok: a bundle of live names still passes the self-check (1)" ;;
 esac
 
@@ -235,6 +261,7 @@ check "exit NON-zero" 1 "$([ "$SRC" -ne 0 ] && echo 1 || echo 0)"
 check "it says the bundle does not compile" 1 "$(printf '%s\n' "$SOUT" | grep -c 'the generated bundle does not compile' || true)"
 check "and relays the compiler's own error line" 1 "$(printf '%s\n' "$SOUT" | grep -c 'SYNTHETIC self-check failure only the compiler can name' || true)"
 check "without the flood of undefined-fn warnings ahead of it" 0 "$(printf '%s\n' "$SOUT" | grep -c 'zz_flood_' || true)"
+check "no distchk entry after the self-check itself failed" 0 "$(ls -a "$D/s" "$D/s/dist" | grep -c 'distchk' || true)"
 echo crash > "$D/shim/mode"
 SRC=0
 SOUT=$( cd "$D/s" && timeout 300 "$D/shim/cyrius" distlib 2>&1 ) || SRC=$?

@@ -30,6 +30,13 @@
 # module cannot produce a large bundle. That cap is not the defect under test.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the compare stopped at 1 MB; every bundle read as the same; every
+# bundle read as different.
+# mutant: first_megabyte cbt/commands/distlib/all.cyr _distlib_files_same "while (go == 1) {" => "var seen = 0;\n    while (go == 1 && seen < 16) {\n        seen = seen + 1;" -> "axis 2: a flip at 1,200,000"
+# mutant: always_same cbt/commands/distlib/all.cyr _distlib_files_same "return same;" => "return 1;" -> "axis 1: a flip at 500,000"
+# mutant: always_stale cbt/commands/distlib/all.cyr _distlib_files_same "return same;" => "return 0;" -> "axis 4: an UNMODIFIED bundle reported"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

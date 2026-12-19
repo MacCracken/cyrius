@@ -611,8 +611,10 @@ for g in $NOPIPE $GASSIGN; do
         sed 's/^/        /' "$D/gassign.out"
     fi
 done
-# _mutant <name> <gate path> <mutated row's text>: run the scratch root's copy of the gate.
+# _mutant <name> <gate path> <mutated row's text>: run the scratch root's copy of the gate. Its root holds
+# tests/gates/gate.inc too: a gate that sources it stopped at that line with no verdict. CHANGELOG [6.7.22]
 _mutant() {
+    mkdir -p "$D/m_$1/tests/gates" && cp tests/gates/gate.inc "$D/m_$1/tests/gates/"
     mrc=0
     CYCC="${CYCC:-$ROOT/build/cycc}" bash -eo pipefail "$D/m_$1/$2" > "$D/m_$1.out" 2>&1 < /dev/null || mrc=$?
     mlast=$(grep -v '^[[:space:]]*$' "$D/m_$1.out" | tail -1 || true)

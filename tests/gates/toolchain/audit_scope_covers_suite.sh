@@ -40,11 +40,18 @@
 # the copy drops every .tcyr and .bcyr. That leaves the probe the ONLY .tcyr in the tree and
 # axis 2 measuring exactly what it did (scope, descent, the .tcyr suffix); axis 1 reads the
 # banner off the BASE run instead of an audit of its own. CHANGELOG [6.6.17]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): tests/ dropped from the scope; the walker not
+# descending; the .tcyr suffix not recognised.
+# mutant: scope_drops_tests cbt/commands/audit.cyr - "if (is_dir(str_from(\"tests\")) == 1) { vec_push(dirs, str_from(\"tests\")); }" => "" -> "axis 1: audit scope does not include 'tests'"
+# mutant: no_descent lib/audit_walk.cyr audit_fmt_walk "if (_awdt == _AW_DT_DIR) {" => "if (0 == 1) {" -> "axis 2: adding a mis-formatted tests/tcyr/lang/*.tcyr moved the fmt count"
+# mutant: cyr_suffix_only lib/audit_walk.cyr audit_fmt_walk " || _aw_is_cyr_variant(name) == 1" => "" -> "axis 2: adding a mis-formatted tests/tcyr/lang/*.tcyr moved the fmt count"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: audit_scope_covers_suite: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: audit_scope_covers_suite: no compiler at $CC"; exit 1; }
 fail() { echo "FAIL: audit_scope_covers_suite: $1"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: audit_scope_covers_suite: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
@@ -63,7 +70,8 @@ for f in cyrius.cyml cyrius.lock VERSION; do
     [ -f "$ROOT/$f" ] || continue
     cp "$ROOT/$f" "$T/$f" || fail "could not copy $f into the scratch tree"
 done
-for b in cycc cyrfmt cyrlint cyrdoc; do
+cp "$CC" "$T/build/cycc" || fail "could not copy the compiler ($CC) into the scratch tree"
+for b in cyrfmt cyrlint cyrdoc; do
     [ -x "$ROOT/build/$b" ] || continue
     cp "$ROOT/build/$b" "$T/build/$b" || fail "could not copy build/$b into the scratch tree"
 done
@@ -80,7 +88,7 @@ PROBE="$T/tests/tcyr/lang/_audit_scope_probe.tcyr"
 [ -d "$T/tests/tcyr/lang" ] || fail "tests/tcyr/lang/ is missing from the scratch tree — the probe has nowhere to go"
 [ -d "$T/benches" ] || fail "benches/ is missing from the scratch tree — axis 1 could not see it"
 
-# Built from source against build/cycc — never the installed `cyrius`, which is the last
+# Built from source with the compiler under test — never the installed `cyrius`, which is the last
 # release and would test the wrong binary.
 ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$WORK/cyrius" ) 2>/dev/null \
     || fail "could not build cbt/cyrius.cyr"

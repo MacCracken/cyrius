@@ -103,8 +103,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: cyriusly_use_switch_integrity: mk
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: cyriusly_use_switch_integrity: no compiler at $CC"; exit 1; }
 
 CY="$D/cyriusly"
 "$CC" < programs/cyriusly.cyr > "$CY" 2> "$D/build.err"; brc=$?

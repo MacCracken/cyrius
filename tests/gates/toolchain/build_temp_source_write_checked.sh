@@ -91,8 +91,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: build_temp_source_write_checked: 
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: build_temp_source_write_checked: no compiler at $CC"; exit 1; }
 ulimit -c 0 2>/dev/null
 
 # ── build the CLI from the tree, with cycc as its SIBLING ────────────────────
