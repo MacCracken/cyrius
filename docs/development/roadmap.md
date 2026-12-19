@@ -140,6 +140,10 @@ five):
 - **Stdlib:** [local time](issues/2026-11-03-chrono-has-no-local-time.md) ·
   [Unicode lowercase, properties and the UTF-8 decoder](issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md).
 - **sigil, in its own repo:** [runtime logging](issues/2026-10-12-sigil-has-no-runtime-logging.md), released and refolded.
+- **Filed by 6.7.22 (three of its five), each waiting on a decision:**
+  [`for x in` over a struct, a slice or a scalar](issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md) ·
+  [an `[embed]` key equal to a leaf's `const` or type](issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md) ·
+  [a repeat over a group that can match empty](issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md).
 
 Its open has the one decision round: every new spelling (the enum form, the f32 forms, the fma, the derive attributes),
 the proposal's other open questions, the new float warnings, the Unicode data version and sigil's log levels.

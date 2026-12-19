@@ -1,6 +1,7 @@
 # A thread's stack lands on a huge page, and its first push zeroes 2 MiB: `mmap_stack` sets no `MAP_STACK` — open
 
-**Status:** open
+**Status:** open — fixed on 6.7.22's branch (`c529397c1`), archived when it ships
+**Placement:** 6.7.22 — the stdlib pass P2b, thread lifetimes
 **Filed by:** agnosai, 2026-12-19 (its 2.7.3, looking for why a benchmark of one crew read 505 µs or 773 µs)
 **Affects:** `lib/thread.cyr`'s `mmap_stack`, cyrius 6.7.18 as pinned; 6.7.21's reads the same. Linux 6.7 and later, where
 `/sys/kernel/mm/transparent_hugepage/enabled` is `always`.
