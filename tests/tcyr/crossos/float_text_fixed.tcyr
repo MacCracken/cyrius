@@ -7,7 +7,7 @@
 # `{:.3e}` and tara's `{:.2e}` / `{:.4e}`, f32s, DBL_MAX, 5e-324, signed zeros, and 1080 decimals. Every
 # expected text is Python's exact `%.Nf` / `%.Ne` (its exponent unpadded, as Rust writes it), which
 # tests/gates/stdlib/float_text_rustc_oracle.sh checks against rustc over random rows. Integer arithmetic
-# only, but the limb loops lean on each backend's 64-bit multiply, `/`, logical `>>` and 11 KB frames, so
+# only, but the limb loops lean on each backend's 64-bit multiply, `/`, logical `>>` and 1.6 KB frames, so
 # the file runs on every host. CHANGELOG [6.7.23]
 
 include "lib/alloc.cyr"
