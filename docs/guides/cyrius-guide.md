@@ -102,7 +102,8 @@ untyped vars, `var z = 0.0;`, `var t = p.y * 2.0;`) — those are `i64` as far a
 knows, and `-v` is integer negation of the bits. Negate them with `f64_neg(v)`, or declare
 the variable `: f64`. Since 6.6.10 an untyped variable initialised from a float (`var c = 1.5;`,
 `var z = 0.0;`, `var x = f64_sqrt(u);`, or a copy of such a variable) WARNS when negated:
-`unary minus on an untyped variable holding a float is integer negation (declare it f64)`.
+`unary minus on an untyped variable holding a float is integer negation (declare it f64)`
+(`.. (declare it f32)` for one that holds an `f32`, 6.7.23).
 `-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. A closure's capture of such a variable warns
 too (`var c = 1.5;` then `|z| -c`, in a nested closure as well; through 6.7.18 it was silent). Since 6.6.11 every plain
 assignment re-judges it: `var g = 0; g = 1.5; -g` warns and `var h = 1.5; h = 7; -h` does not
@@ -140,6 +141,8 @@ since 6.6.10 each WARNS: `an integer stored into an f64/f32 slot keeps its integ
 ARGUMENT for an `f64` / `f32` parameter is such a slot too (6.7.11): `f(3)`, `p.m(3)`, `return
 f(3);`, a call to a fn defined below, an `#inline` fn and an operator fn's right operand (`p + 3`
 into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 6.7.10 silently).
+And so is a float builtin's argument (6.7.23): `f64_sqrt(4)` takes the root of 4's bits, 2^-536, and warns the same way
+(not `f64_from(7)`, whose parameter is an integer, nor `f32_to`, which takes a binary32 pattern).
 Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
 so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose); a runtime
 untyped value (`var x: f64 = load64(p);`) is the legal boxed-float idiom and is not judged.
@@ -189,7 +192,12 @@ since 6.6.8, an integer left with an f64 right (`integer arithmetic with an f64 
 operand`). An **f32** left takes the LOW 32 BITS of its right operand, so an `f64` variable
 or an integer there is reinterpreted, not converted — with `x: f32` and `d: f64` holding 2.0, `x * d` is 0.
 Since 6.6.11 it warns too (`f32 arithmetic with a non-f32 right operand`);
-write `x * f32_from(d)`. They are warnings, not errors (ADR-002: the untyped `i64`-boxed
+write `x * f32_from(d)`. Since 6.7.23 every other mix with an `f32` warns as well, naming the two types: an f32 on the
+right of an integer (`0 - x`, `n * x`, `n += x`: `integer arithmetic with an f32 right operand`) or of an `f64` (`d + x`:
+`f64 arithmetic with an f32 right operand`), and a comparison either way round (`x < 1`, `n < x`: `comparison mixes f32
+and integer operands`; `x < d`, `d < x`: `comparison mixes f64 and f32 operands`, where `d < x` said "integer"). `x < 0`
+is exact and silent. `%` and `%=` have no float form: with a float operand they give the integer remainder of the bits
+(`7.5 % 2.0` is not 1.5) and since 6.7.23 they warn, naming `f64_fmod` / `f32_fmod` (`lib/math.cyr`). They are warnings, not errors (ADR-002: the untyped `i64`-boxed
 float idiom stays legal); `CYRIUS_TYPE_CHECK=0` silences them. One integer + f64 mix warns once,
 however far its result is carried (6.7.11): `x = x + (x + 1.5)`, `2 * (x + 1.5)` and `x += x + 1.5`
 warned twice, `x - (x * (x + 1.5))` three times — the mix's result keeps the f64 type, so each

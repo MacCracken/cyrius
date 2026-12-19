@@ -784,7 +784,7 @@ fn _ie_finish(S, st): i64 {
     if (cl == 3) {
         if (L64(st + 24) == 1) { SESTYPE(S, F32_TYID); } elif (fbk == 2) { _FBR_MARK(S, 2); }
     }
-    if (cl == 1) { if (fbk == 3) { _FBR_MARK(S, 3); } }
+    if (cl == 1) { if (fbk == 3 || fbk == 4) { _FBR_MARK(S, fbk); } }   # 6.7.23: 4, an f32's bits
     if (cl == 4) { _ie_struct_result(S, st); }
     if (cl == 1) { if (L64(st + 16) == 1) { _BX_MARK(S); } }
     _iep_cp = 0 - 1;   # 6.7.11: every branch a pointer (`_hl_ie_ptr`, parse/decl.cyr)

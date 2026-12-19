@@ -534,12 +534,13 @@ fn _gv_ufv(S, sti, typed): i64 {
     while (TOKTYP(S, ti) == 7 || TOKTYP(S, ti) == 10) { ti = ti + 1; }
     var t = TOKTYP(S, ti);
     if (t == 61) { return 1; }
-    if (_NEG_INTRIN_KIND(t) != 0) { return 1; }
+    if (_NEG_INTRIN_KIND(t) != 0) { return _NEG_INTRIN_KIND(t); }
     if (t != 2) { return 0; }
     if (TOKTYP(S, ti + 1) == 10) {
         var fi = FINDFN(S, TOKVAL(S, ti));
         if (fi < 0) { return 0; }
         if (GFRS(S, fi) == 0 - 9) { return 1; }
+        if (GFRS(S, fi) == 0 - 10) { return 2; }
         return 0;
     }
     if (TOKTYP(S, ti + 1) != 5) { if (TOKTYP(S, ti + 1) != 11) { return 0; } }
@@ -549,7 +550,7 @@ fn _gv_ufv(S, sti, typed): i64 {
     if (vi < 0) { return 0; }
     var gt = GVTYPE(S, vi);
     if (gt == F64_TYID) { return 1; }
-    if (gt == F32_TYID) { return 1; }
+    if (gt == F32_TYID) { return 2; }
     return GGFI(S, vi);
 }
 # ⛔ 6.6.11 — AN UNTYPED `var` COPIED FROM A DECLARED f64 / f32 VALUE STAYED i64. `var t = p.y;`

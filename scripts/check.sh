@@ -2459,8 +2459,9 @@ _chk_gate "$ROOT/tests/gates/platform/fcntl_wrapper_only.sh"
 # _FLT_TYPE_WARN): `0 - 1.5` was integer arithmetic on 1.5's bits (-3.0), silently. WARN only,
 # the ADR-002 posture of kind 1; no false positive on unary minus, f64/f64 or int/int.
 _chk_gate "$ROOT/tests/gates/diagnostics/f64_int_mix_warn.sh"
-# 6.7.23 — an f32 beside another type: a float literal there is an f32 on either side (the user's D1). The filed program
-# (bhava's f32 port) on x86_64, aarch64 and cx, one form a line with its exact text, CYRIUS_TYPE_CHECK=0; mutants in the header.
+# 6.7.23 — an f32 beside another type: a float literal there is an f32 on either side (the user's D1), an f32 stored into
+# an f64 widens (D2), and every other mix warns, naming the types. The filed program (bhava's f32 port) on x86_64, aarch64
+# and cx, one form a line with its exact text, CYRIUS_TYPE_CHECK=0; mutants in the header.
 _chk_gate "$ROOT/tests/gates/diagnostics/f32_mix_warn.sh"
 # 6.7.20 — a TRUTH TEST of a float (`if (x)`, `while`, `for`, an if-expression, `&&` / `||` operands, `!x`) WARNS (kind 6
 # of _FLT_TYPE_WARN): it tests the word, so -0.0 is true. WARN only — the value stays the documented raw-bits test;

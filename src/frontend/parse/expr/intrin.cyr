@@ -4,9 +4,13 @@
 # Split from parse/expr.cyr at 6.7.18, unchanged; parse.cyr includes parse/expr/ in source order. CHANGELOG [6.7.18]
 
 # A float builtin's binary64 argument, in rax: an f32 value widens (6.7.23, the user's D2), as into a user fn's `f64`
-# parameter — `f64_sqrt(x)` with `x: f32` took the root of x's 32 bits. CHANGELOG [6.7.23]
+# parameter — `f64_sqrt(x)` with `x: f32` took the root of x's 32 bits. An integer constant warns, as it does there
+# (kind 4, 6.7.11): `f64_sqrt(4)` is 2^-536. Not f64_from's integer, nor f32_to's binary32, where a hex pattern is the
+# idiom. CHANGELOG [6.7.23]
 fn _fb_arg(S): i64 {
+    var t = GTI(S);
     PCMPE(S);
+    _IFS_CHECK(S, 1, t);
     if (_flt_slot(S, F64_TYID) == 1) { SESTYPE(S, F64_TYID); }
     return 0;
 }

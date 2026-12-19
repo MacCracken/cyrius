@@ -777,7 +777,10 @@ fn _asg_compound_op(S, cop, lt): i64 {
     if (st > 1) { if (cop == 6 || cop == 7) { EPTR_SCALE(S, st); } }   # 6.6.17: `p += n` steps T
     var fop = _asg_float_fop(cop, lt);
     if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf, fa); }
-    if (rt == F64_TYID) { if (cop >= 6) { if (cop <= 9) { _FLT_TYPE_WARN(S, 2); } } }   # CHANGELOG [6.7.7]
+    if (cop >= 6 && cop <= 9) {
+        if (rt == F64_TYID) { _FLT_TYPE_WARN(S, 2); }   # CHANGELOG [6.7.7]
+        elif (rt == F32_TYID) { _FLT_TYPE_WARN(S, 9); }   # CHANGELOG [6.7.23]
+    } elif (cop == 34) { _flt_mod_warn(S, lt, rt); }
     EMOVCA(S);   # rcx = expr; pop rax = x; rax = x OP rcx
     EPOPR(S);
     if (cop == 6) { EADDR(S); }

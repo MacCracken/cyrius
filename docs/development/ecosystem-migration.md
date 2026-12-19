@@ -85,6 +85,15 @@ does or builds; never a per-repo worklist.*
   the variable `: f32`, or leave it untyped, to keep the pattern.
 - `f32_to(d)` of a typed `f64` rounds d to f32. It read d's low 32 bits.
 
+**New warnings on the float mixes that stay (no value changes; `CYRIUS_TYPE_CHECK=0` silences them)**
+- An `f32` beside an integer or an `f64` variable: `x < 1`, `x < n`, `x < d`, `n < x`, `0 - x`, `n * x`, `n += x`, `d + x`.
+  Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
+- An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
+- `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
+- `d < 0 - 1` with `d: f64`: only the literal 0 itself is exempt. It compared d with the integer -1's bits; write `-1.0`.
+- `d < x` with an `f32` x says "f64 and f32", not "f64 and integer", and `-c` on an untyped variable holding an `f32` says
+  "declare it f32": a script that matches those texts changes. `d < f64_sqrt(u)` with an untyped u no longer warns.
+
 #### `proc_kill_tree` refuses a pid that is no child's
 
 **`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**

@@ -17,23 +17,30 @@ fn _UFV_L(S, li): i64 {
     if (_lfi_base == 0) { return 0; }
     if (li < 0) { return 0; }
     if (li >= 16384) { return 0; }
-    if (load8(_lfi_base + li) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, load8(_lfi_base + li));
+    return 0;
+}
+# A load of a variable whose flag is `f`: 1 holds an f64's bits (mark 3), 2 an f32's (mark 4, 6.7.23), 0 neither.
+fn _ufv_mark(S, f): i64 {
+    if (f == 1) { _FBR_MARK(S, 3); }
+    elif (f == 2) { _FBR_MARK(S, 4); }
     return 0;
 }
 fn _UFV_G(S, vi): i64 {
     _vecg_refuse(S, vi);   # 6.6.17 (a3): the untyped-global read rung — a vector global's too
     if (GVBOOL(S, vi) == 1) { _BX_MARK(S); }   # 6.7.3: a bool global's read is a boolean value
     if (GVW128(S, vi) == 1) { _W128_MARK(S, 2, vi); }   # 6.7.6 (D2): a u128 global's read is the u128
-    if (GGFI(S, vi) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, GGFI(S, vi));
     return 0;
 }
-# 1 when the expression just parsed is a float (the local-declaration test).
+# The flag of a variable the expression just parsed is stored into: 1 an f64, 2 an f32, 0 no float.
 fn _UFV_IS_FLOAT(S): i64 {
     var t = GESTYPE(S);
     if (t == F64_TYID) { return 1; }
-    if (t == F32_TYID) { return 1; }
-    if (_FBR_KIND(S) != 0) { return 1; }
-    return 0;
+    if (t == F32_TYID) { return 2; }
+    var k = _FBR_KIND(S);
+    if (k > 2) { return k - 2; }   # a copy of such a variable
+    return k;
 }
 
 # ⛔ 6.7.6 (Break 1, lane D) — AN f64 VALUE INITIALIZING AN `f32` ROUNDS TO f32 (the user's decision,

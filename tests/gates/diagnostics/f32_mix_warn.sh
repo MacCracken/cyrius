@@ -8,6 +8,10 @@
 # THE RULE (the user's decisions, 2026-12-19, and 6.7.22's f8, 2026-12-18):
 #   D1  a float literal beside an f32 is an f32, on either side of `+ - * /`, `OP=` and a comparison — also negated, in
 #       parentheses or an f64 const's name. Arithmetic on literals alone is an f64's.
+#   D2  an f32 value stored into an f64 slot is widened exactly, and nothing warns.
+#   and what stays a mix warns, its value unchanged (ADR-002), the text naming the types in play: an f32 compared with
+#   an f64 or an integer, an integer or an f64 on the left of an f32, an integer constant into a float builtin's float
+#   parameter, `%` on a float, unary minus on an untyped variable that holds an f32.
 #
 # AXES
 #   A  the filed program, verbatim: each form's value (right or not) and the texts on its line, on x86_64 (default,
@@ -22,6 +26,9 @@
 # mutant: left_literal_kept src/frontend/parse/expr/pexpr.cyr _flt_join "if (l != 0) { _flk_lset(S, l, e); return rt; }" => "" -> "B lmul"
 # mutant: paren_drops_literal src/frontend/parse/expr/wide.cyr _paren_pre "k = k + 128;" => "" -> "B paren"
 # mutant: minus_drops_literal src/frontend/parse/expr/factor.cyr _PARSE_FACTOR_IMPL "if (_flk_minus(S) == 1) { _cfo = 0; return 0; }" => "" -> "B neg"
+# mutant: f32_stored_as_bits src/frontend/parse/expr/postfix.cyr _flt_slot "    EF32_TO(S);\n" => "" -> "A x86_64 F3a"
+# mutant: builtin_argument_unjudged src/frontend/parse/expr/intrin.cyr _fb_arg "    _IFS_CHECK(S, 1, t);\n" => "" -> "A x86_64 F4a"
+# mutant: left_integer_unjudged src/frontend/parse/expr/pexpr.cyr _INT_F64_MIX "fr = 2;" => "" -> "A x86_64 F2b"
 # mutant: const_is_no_literal src/frontend/parse/fn/const_eval.cyr _cst_is_f64 "if (_cst_vkind(S, vi) == 2) { return 1; }" => "" -> "B negk"
 # CHANGELOG [6.7.23]
 set -u
@@ -40,7 +47,16 @@ bad() { echo "  FAIL: $NAME $1"; fail=$((fail + 1)); }
 K0="comparison mixes f64 and integer operands"
 K1="f64 arithmetic with a non-f64 right operand"
 K2="integer arithmetic with an f64 right operand"
+K3="unary minus on an untyped variable holding a float is integer negation (declare it f64)"
+K4="an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)"
 K5="f32 arithmetic with a non-f32 right operand"
+K7="comparison mixes f64 and f32 operands"
+K8="comparison mixes f32 and integer operands"
+K9="integer arithmetic with an f32 right operand"
+K10="f64 arithmetic with an f32 right operand"
+K11="\`%\` on an f64 is the integer remainder of its bits (call f64_fmod)"
+K12="\`%\` on an f32 is the integer remainder of its bits (call f32_fmod)"
+K13="unary minus on an untyped variable holding a float is integer negation (declare it f32)"
 
 # The texts on line $2 of the diagnostics in $1, joined by `;`.
 texts() { sed -n "s/^warning:<source>:$2:[0-9]*: //p" "$1" | tr '\n' ';' | sed 's/;$//'; }
@@ -144,6 +160,26 @@ CYR
 cat > "$D/a.want" <<EOF
 F1a|1|
 F1b|1|
+F1c|0|$K8
+F1d|0|$K8
+F1e|0|$K7
+F1f|0|$K7
+F2a|0|$K8
+F2b|0|$K9
+F2c|0|$K9
+F2d|0|$K9
+F3a|1|
+F3b|1|
+F3c|1|
+F3d|1|
+F3e|1|
+F3f|1|
+F4a|0|$K4
+F4b|0|$K4
+F4c|0|$K4
+F5a|0|$K12
+F5b|0|$K11
+W6|0|$K7
 C0|0|$K0
 C5|1|
 N1a|1|
@@ -220,9 +256,62 @@ copv|x *= d;|$K5
 f64lit|var r = d * 2.0 < 0.5;|
 elcopy|var e: f64[2]; var v = e[1]; var r = v * 2.0; var w = a[1]; var t = w * 2.0;|
 f64neg|var r = -K * d;|
+cint|var r = x < 1;|$K8
+cintv|var r = x >= n;|$K8
+cint01|var r = x < 0 - 1;|$K8
+cf64|var r = x == d;|$K7
+cf64l|var r = d == x;|$K7
+clit2|var r = x < 0.5 + 0.25;|$K7
+cleft|var r = n < x;|$K8
+cleft0|var r = 0 < x;|$K8
+cconv|var r = x < f32_from(0.5);|
+cbool|var r = (n < x) * 3;|$K8
+iadd|var r = n + x;|$K9
+isub|var r = 0 - x;|$K9
+imul|var r = 2 * x;|$K9
+idiv|var r = n / x;|$K9
+iconv|var r = 2 * f32_from(d);|$K9
+ionce|var r = n + (2 * x);|$K9
+icop|n += x;|$K9
+icopf|n *= d;|$K2
+d32|var r = d + x;|$K10
+d32c|d *= x;|$K10
+d32b|var r = d / f32_from(d);|$K10
+dint|var r = d + 1;|$K1
+bsqrt|var r = f64_sqrt(4);|$K4
+badd|var r = f64_add(d, 2);|$K4
+baddl|var r = f64_add(2, d);|$K4
+blt|var r = f64_lt(d, 3);|$K4
+bto|var r = f64_to(5);|$K4
+bfrom32|var r = f32_from(7);|$K4
+bneg|var r = f64_neg(-3);|$K4
+batan|var r = f64_floor(KI);|$K4
+bzero|var r = f64_add(0, d);|
+bhex|var r = f64_neg(0x3FF0000000000000);|
+bfrom|var r = f64_from(7);|
+bto32|var r = f32_to(0x3F800000);|
+brun|var r = f64_floor(u);|
+bwide|var r = f64_floor(x);|
+star|var e: f64[2]; var t: *f64 = &e; *t = 3;|$K4
+starok|var e: f64[2]; var t: *f64 = &e; *t = 3.0; *t = x; *t = u;|
+modx|var r = x % y;|$K12
+modd|var r = d % 2.0;|$K11
+modr|var r = n % d;|$K11
+modrx|var r = n % x;|$K12
+modmix|var r = d % x;|$K12
+modcop|d %= 2.0;|$K11
+modcopx|x %= y;|$K12
+modcopi|n %= d;|$K11
+modint|var r = n % 3; n %= 3;|
+neg32|var c = x * 2.0; var r = -c;|$K13
+neg32b|var c = f32_from(d); var e = c; var r = -e;|$K13
+neg32a|var c = 0; c = x + y; var r = -c;|$K13
+neg32c|var c = x * 2.0; var e = if (n > 0) { c } else { c }; var r = -e;|$K13
+neg64|var c = d * 2.0; var r = -c;|$K3
+widen|d = x; var e: f64 = x * y;|
 EOF
 {
-    echo 'const K = 0.5;'
+    echo 'const K = 0.5; const KI = 7;'
     echo 'struct P { w: f64; s: f32; }'
     i=0
     while IFS='|' read -r id stmt want; do
@@ -255,7 +344,7 @@ for p in b m; do
     [ -s "$D/c_on" ] && cmp -s "$D/c_on" "$D/c_off" || bad "C $p: the warned binary is not the CYRIUS_TYPE_CHECK=0 one"
 done
 
-[ "$rows" -ge 60 ] || bad "only $rows rows ran (60 at 6.7.23)"
+[ "$rows" -ge 200 ] || bad "only $rows rows ran (200 at 6.7.23)"
 [ -z "$NOTRUN" ] || echo "  NOT RUN: $NOTRUN"
 if [ "$fail" != 0 ]; then echo "FAIL: $NAME — $fail red"; exit 1; fi
-echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, IR=3, DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side; CYRIUS_TYPE_CHECK=0 silences and changes no byte"
+echo "PASS: $NAME — $rows rows: the filed forms on x86_64 (default, IR=3, DCE=1), aarch64 and cx; a float literal beside an f32 is an f32 on either side, an f32 stored into an f64 widens, every other mix names its types; CYRIUS_TYPE_CHECK=0 silences and changes no byte"

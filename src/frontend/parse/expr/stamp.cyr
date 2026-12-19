@@ -215,6 +215,7 @@ fn _neg_int(S): i64 {
     _cfo = 0;
     if (_W128_IS(S) == 1) { return _w128_ilhs(S, 1); }
     if (_FBR_KIND(S) == 3) { _FLT_TYPE_WARN(S, 3); }
+    if (_FBR_KIND(S) == 4) { _FLT_TYPE_WARN(S, 13); }   # 6.7.23: one that holds an f32
     EMOVCA(S);
     EPOPR(S);
     ESUBR(S);
@@ -319,7 +320,7 @@ fn _NEG_INTRIN_KIND(t): i64 {
 # (CHANGELOG [6.7.20]). A leaked argument estype that is not the builtin's own float type is
 # dropped (a struct id there dispatched an operator overload; an f32 one an f32 op).
 # Kind 3 is the untyped-float-variable load marker (_UFV_*), which types nothing: it only
-# lets unary minus warn. CHANGELOG [6.6.10]
+# lets unary minus warn; 4 (6.7.23) is the same for a variable holding an f32. CHANGELOG [6.6.10]
 var _fbr_k = 0;
 var _fbr_cp = 0;
 var _fbr_ti = 0;
@@ -1008,6 +1009,6 @@ fn _cl_cap_nw(esl): i64 {
 fn _cl_cap_ufv(S, esl): i64 {
     if (_cl_snap_type(esl) != 0) { return 0; }
     if (_cl_snap_ptrp(esl) != 0) { return 0; }
-    if (load8(_cl_snap + _cl_snap_n * 32 + esl) == 1) { _FBR_MARK(S, 3); }
+    _ufv_mark(S, load8(_cl_snap + _cl_snap_n * 32 + esl));
     return 0;
 }
