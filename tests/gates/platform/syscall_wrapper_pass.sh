@@ -27,7 +27,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: syscall_wrapper_pass: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_wrapper_pass: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # v6.6.6: every probe path is under $D — they were FIXED names under /tmp (cyx_gate_probe,
 # cyx_gate_file), which two concurrent check.sh runs shared. Probes spell the dir @D@ and
@@ -37,14 +38,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_wrapper_pass: mktemp -d f
 # prefix's wineserver and removes its server dir, which `wineserver -k` leaves behind.
 WP="$D/wine"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 fails=0
 
 check() {

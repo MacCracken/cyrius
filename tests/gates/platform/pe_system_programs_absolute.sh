@@ -80,14 +80,8 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=$
 # Same shape as tests/gates/toolchain/cli_pe_file_size_and_sibling_tools.sh. CHANGELOG [6.6.17]
 WP="$W/wine"
 WHM="$W/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 # The switch exec_cmd sets must not arrive from OUTSIDE, or axis 4's row reads green with the fix
 # reverted (measured: the shell this gate was first run from exported NoDefaultCurrentDirectoryInExePath=1,
 # and wine hands the Unix environment to every Windows process).
