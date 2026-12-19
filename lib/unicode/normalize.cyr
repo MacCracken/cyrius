@@ -596,10 +596,11 @@ fn _uc_norm_walk(src, src_len, from, form, dst, st) {
 }
 
 # A new Str holding `s` in normal form `form` (NFC, NFD, NFKC or NFKD — UAX #15). A sequence that is
-# not UTF-8 becomes one U+FFFD (lib/unicode/utf8.cyr: strict, 6.7.23). Text already in the form is copied; the rest goes a segment at a time.
-# A counting pass sizes the result, so a call takes the text, a NUL after it and the 16-byte Str
-# header (it took 24 bytes, or 144 for a K-form, for every input byte), and for a segment past
-# _UC_SEG_CPS code points a block of 8 bytes each. 0 when an allocation is refused.
+# not UTF-8 becomes one U+FFFD (lib/unicode/utf8.cyr: strict, 6.7.23). Text already in the form is
+# copied; the rest goes a segment at a time. A counting pass sizes the result, so a call takes the
+# text, a NUL after it and the 16-byte Str header (it took 24 bytes, or 144 for a K-form, for every
+# input byte), and for a segment past _UC_SEG_CPS code points a block of 8 bytes each. 0 when an
+# allocation is refused.
 # CHANGELOG [6.7.22]
 fn str_normalize(s, form) {
     var src = str_data(s);

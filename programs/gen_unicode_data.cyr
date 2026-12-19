@@ -1407,7 +1407,8 @@ fn gen_normalize(): i64 {
     oo = oo + _emit_cstr(out_buf, oo, "\n");
     # COMPAT IDX: piece-based (sorted, binary-searchable). 800 records ×
     # 12 chars = 9600 chars/piece.
-    oo = oo + _emit_piece_block(out_buf, oo, "COMPAT_IDX", "_uc_compat_idx_piece", compat_idx_blob, compat_idx_blob_len, compat_n, 800, 12);
+    oo = oo + _emit_piece_block(out_buf, oo, "COMPAT_IDX", "_uc_compat_idx_piece",
+      compat_idx_blob, compat_idx_blob_len, compat_n, 800, 12);
     oo = oo + _emit_cstr(out_buf, oo, "\n");
     # COMPAT DATA: single string variable. ~41 KB; addressed by absolute
     # byte offset returned from IDX lookup. No piece splitting.

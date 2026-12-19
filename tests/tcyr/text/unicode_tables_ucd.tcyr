@@ -4,9 +4,10 @@
 # WHY. Moving the data to 18.0.0 gave the lowercase table a fourth piece, and the hand-written list
 # that answered a piece by number had three: unicode_to_lower read address 0. The normalizer's lists
 # are generated with the pieces now; categories and the case tables are one string each, with an index
-# by page of 256 code points, and an entry off by one would hide a page's last record. A lookup and its table can also agree with each other and not with the UCD,
-# so the answers here come from tests/data/ucd/UnicodeData.txt itself, read by this file's own
-# parser. (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+# by page of 256 code points, and an entry off by one would hide a page's last record. A lookup and
+# its table can also agree with each other and not with the UCD, so the answers here come from
+# tests/data/ucd/UnicodeData.txt itself, read by this file's own parser.
+# (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
 # CHANGELOG [6.7.23]
 #
 # Rows: the general category, combining class and simple upper / lower / title mapping of all
