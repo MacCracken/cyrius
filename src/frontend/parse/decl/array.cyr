@@ -71,6 +71,8 @@ fn _synonly_mlist(S): i64 {
 }
 # `(args)` at the cursor: each argument through PCMPE, the `)` consumed. A named argument's `name:` label is stepped
 # first (`_pd_label_at`): `a.h.m(k: 2)` is valid once the struct is in scope, and was "expected ')', got ':'". CHANGELOG [6.7.16]
+# The result is a word of no known type: it kept the last argument's, so lint warned of "f64 arithmetic" in `o.m(1.5) + 1`
+# with `o` a sibling's. CHANGELOG [6.7.22]
 fn _synonly_args(S): i64 {
     STI(S, GTI(S) + 1);   # consume (
     if (PEEKT(S) != 11) {
@@ -83,6 +85,8 @@ fn _synonly_args(S): i64 {
         }
     }
     _expect_step(S, 11);
+    SPSC(S, 0);
+    SESTYPE(S, 0);
     return 0;
 }
 

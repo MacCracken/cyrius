@@ -12,13 +12,15 @@
 #       capture); a local that shadows a global array; a range from an array's first word
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
-# L rows are the same refusals under --syntax-only (`cyrius lint`).
+# L rows are the same refusals under --syntax-only (`cyrius lint`); LS1 is silent there: an unknown call's result took the
+# type of its last argument, so `o.m(1.5) + 1` with `o` a sibling's struct was warned of as f64 arithmetic.
 #
 # mutant: array_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (_fixed_arr(S, TOKVAL(S, nt)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "F1 "
 # mutant: address_walked src/frontend/parse/ctrl.cyr _for_in_arr "if (TOKTYP(S, nt) == 27) {" => "if (0 == 1) {" -> "F6 "
 # mutant: capture_walked src/frontend/parse/ctrl.cyr _fixed_arr "return _fixed_arr_n(S, 2, ix, noff);" => "return 0;" -> "F10 "
 # mutant: loop_variable_said src/frontend/parse/ctrl.cyr _for_in_arr "_ann_refd_mark(S, xoff);" => "" -> "F9 "
 # mutant: vec_calls_kept src/frontend/parse/ctrl.cyr _for_in_vcall "if (bad == 1) { EMOVI(S, 0); return 0; }" => "" -> "F12 "
+# mutant: unknown_call_is_float src/frontend/parse/decl/array.cyr _synonly_args "SESTYPE(S, 0);" => "" -> "LS1 "
 # mutant: one_word_refused src/frontend/parse/ctrl.cyr _for_in_arr "if (_fa_n <= 1) { return 0; }" => "" -> "FV7 "
 set -u
 G=misread_forms_refused
@@ -66,6 +68,12 @@ linted() {
     build x86_64 "$T/$1" --syntax-only
     if [ "$rc" -ne 0 ] && [ "$got" = "error:<source>:$2: $3" ]; then ok "$1 (--syntax-only): $4"
     else bad "$1 (--syntax-only): $4: rc $rc $(echo "$got" | head -3 | tr '\n' '|')"; fi
+}
+# silent <row> <what> <source>: --syntax-only says nothing and exits 0.
+silent() {
+    printf '%b' "$3" > "$T/$1.cyr"
+    build x86_64 "$T/$1" --syntax-only
+    if [ "$rc" -eq 0 ] && [ -z "$got" ]; then ok "$1 (--syntax-only): $2"; else bad "$1 (--syntax-only): $2: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; fi
 }
 # lines <row> <what> <every error and warning line, \n between> <source>
 lines() {
@@ -127,7 +135,10 @@ runs FV7 9 "a one-word buffer that holds a vec's address" "${V}${VH}fn main(): i
 runs FV8 18 "... a top-level one, and a capture" "${V}${VH}var v[1];\nfn main(): i64 { store64(&v, mkv()); var w[8]; store64(&w, mkv()); var n = 0; for x in v { n += x; } var f = |k| { var m = k; for x in w { m += x; } return m; }; return callptr(f, n); }\n"
 runs FV9 7 "a range from an array's first word" "fn main(): i64 { var a: i64[3]; a[0] = 3; var n = 0; for x in a..5 { n += x; } return n; }\n"
 
+echo "S. a float subscript"
+silent LS1 "a sibling's method called with a float gives no float: lint warned of f64 arithmetic" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
+
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((99 - SKIPS))
+FLOOR=$((100 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a fixed array in for .. in is one error at its place on four compilers, and every vec still walks"
