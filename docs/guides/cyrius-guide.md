@@ -6822,7 +6822,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > after `use net.dial;`, and lists a miss as `net_dial`; `cyrius header` declares `net_dial`. Through
 > 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
 > did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
-> `header_spellings_and_size.sh` H14.
+> `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
+> `#derive` below the `mod` generates), `cyrius doc` and `cyrius type-audit` name it so too; a method goes by
+> its own name. Pinned by `declarations_read_by_every_tool.sh` W11.
 >
 > ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
 > is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius type-audit` and the

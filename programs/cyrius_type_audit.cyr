@@ -132,7 +132,8 @@ fn _audit_file(path, mod_name): i64 {
             sys_write(1, "  ", 2);
             sys_write(1, mod_name, strlen(mod_name));
             sys_write(1, "::", 2);
-            sys_write(1, buf + w.at, w.n);
+            var sym = _src_sym(w);          # below `mod net;`, `net_dial` (6.7.22, D-a13)
+            sys_write(1, str_data(sym), str_len(sym));
             sys_write(1, "\n", 1);
         }
     }

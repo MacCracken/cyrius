@@ -387,11 +387,12 @@ fn process_file(filepath, check_mode) {
 
         # Skip private functions (start with _)
         if (load8(buf + w.at) == 95) { continue; }
+        var sym = _src_sym(w);       # as a caller writes it: below `mod net;`, `net_dial` (6.7.22, D-a13)
         if (check_mode == 1) {
             if (has_doc == 0) {
                 _undocumented += 1;
                 syscall(1, 2, "  undocumented: ", 16);
-                syscall(1, 2, buf + w.at, w.n);
+                syscall(1, 2, str_data(sym), str_len(sym));
                 syscall(1, 2, "\n", 1);
             } else {
                 _documented += 1;
@@ -399,7 +400,7 @@ fn process_file(filepath, check_mode) {
         } else {
             # Generate markdown entry
             syscall(1, 1, "### `fn ", 8);
-            syscall(1, 1, buf + w.at, w.n);
+            syscall(1, 1, str_data(sym), str_len(sym));
             var ne = w.at + w.n;
             _doc_emit_sig(buf, cb, ne, _doc_sig_end(cb, ne, n));
             syscall(1, 1, "`\n", 2);

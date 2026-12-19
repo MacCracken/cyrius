@@ -223,18 +223,16 @@ fn _is_idcont(c): i64 {
 # `<struct>_to_json` and push it. `suffix_cstr` is the literal
 # infix between struct name and field name (e.g. "_", "_set_",
 # "_to_json") — for Serialize-style emits with no field
-# component, pass `field_len == 0`.
+# component, pass `field_len == 0`. 6.7.22 (D-a13): below `mod net;`
+# the compiler registers it as `net_<struct>_<field>`, as any fn there:
+# `struct_at` is the struct name's offset in the file.
 fn _push_synthesized(module_off, module_len,
-  struct_off, struct_len,
+  struct_at, struct_off, struct_len,
   suffix_cstr,
   field_off, field_len,
   arity) {
     var sb = str_builder_new();
-    var i = 0;
-    while (i < struct_len) {
-        str_builder_add_byte(sb, load8(struct_off + i));
-        i = i + 1;
-    }
+    str_builder_add(sb, _src_mod_name(_asf_walk, struct_at, struct_off, struct_len));
     str_builder_add_cstr(sb, suffix_cstr);
     var j = 0;
     while (j < field_len) {
@@ -261,6 +259,7 @@ fn _push_synthesized(module_off, module_len,
 # ---------------------------------------------------------------------------------------
 
 var _asf_file_private = 0;   # v6.5.0: this file declares itself `private` (_src_file_private)
+var _asf_walk = 0;           # the file's finished walk: which `mod` a derived fn is below (6.7.22)
 
 var _asf_stop = 0;   # the body walk stopped on a shape the grammar does not have
 
@@ -470,10 +469,10 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
         # PP_DERIVE_SERIALIZE_BODY: `_to_json(ptr, sb)`, `_to_json_a(a, ptr, sb)` (6.7.21's a8; an enum's
         # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY) has no
         # pairs form.
-        _push_synthesized(module_off, module_len, b + name, nlen, "_to_json", 0, 0, 2);
-        _push_synthesized(module_off, module_len, b + name, nlen, "_to_json_a", 0, 0, 3);
-        if (is_enum == 0) { _push_synthesized(module_off, module_len, b + name, nlen, "_from_json", 0, 0, 1); }
-        _push_synthesized(module_off, module_len, b + name, nlen, "_from_json_str", 0, 0, 1);
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
+        if (is_enum == 0) { _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1); }
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
     }
     if (acc == 1) {
         # PP_DERIVE_FIELDS: identifiers and trivia, token by token; a shape it does not know
@@ -485,8 +484,8 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
             var fe = _asf_ident(b, q, close);
             # 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (PP_DFIELD_SHADOW)
             if (_asf_fld_seen(b, p + 1, q, close, is_enum) == 0) {
-                _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1);
-                _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2);
+                _push_synthesized(module_off, module_len, name, b + name, nlen, "_", b + q, fe - q, 1);
+                _push_synthesized(module_off, module_len, name, b + name, nlen, "_set_", b + q, fe - q, 2);
             }
             q = _asf_triv(b, _asf_tail(b, fe, close, is_enum), close);
         }
@@ -564,7 +563,9 @@ fn _asf_arity(b, paren, n): i64 {
 # kept a reader of its own that asked each line for the one declaration it opens with, so `fn two` in
 # `fn z(a) { .. } fn two(a) { .. }` and `fn dial` in `object; fn dial(a) { .. }` were in no snapshot,
 # and it read `private` as the rest of the file rather than the whole of it. The walk reads a blanked
-# copy: a string that spans lines declares nothing (6.7.9). CHANGELOG [6.7.9] [6.7.22]
+# copy: a string that spans lines declares nothing (6.7.9). An entry is the name a caller writes: below
+# `mod net;`, `net_dial` (D-a13) — `dial` there, and another below `mod tel;`, were one name twice, so
+# removing one of them read as no change of that name. CHANGELOG [6.7.9] [6.7.22]
 fn _scan_fns(filebuf, filelen, module_off, module_len): i64 {
     var cb = alloc(filelen + 1);
     if (cb == 0) {
@@ -576,6 +577,7 @@ fn _scan_fns(filebuf, filelen, module_off, module_len): i64 {
     _src_blank_noncode(cb, filelen);
     _asf_file_private = _src_file_private(cb, filelen);
     var w: *SrcWalk = _src_walk(cb, filelen);
+    _asf_walk = w;
     while (_src_next_pub(w, _asf_file_private) == 1) {
         var paren = w.at + w.n;         # past a generic fn's `<..>`
         while (paren < filelen) {
@@ -586,7 +588,8 @@ fn _scan_fns(filebuf, filelen, module_off, module_len): i64 {
         if (paren >= filelen || load8(cb + paren) != 40) { continue; }
         var arity = _asf_arity(filebuf, paren, filelen);
         if (arity < 0) { continue; }
-        _push_entry(module_off, module_len, filebuf + w.at, w.n, _asf_amin, arity, _asf_vtail);
+        var sym = _src_sym(w);
+        _push_entry(module_off, module_len, str_data(sym), str_len(sym), _asf_amin, arity, _asf_vtail);
     }
     return 0;
 }

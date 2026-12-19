@@ -29,6 +29,10 @@
 #       wrapped signature is printed whole; `--check` counts them
 #   W9  the type audit counts a public fn whose parameter list wraps
 #   W10 `cyrius header` sizes the second struct of a line
+#   W11 (D-a13, the user 2026-12-18) each tool names a fn below `mod NAME;` as a caller writes it and as
+#       the object holds it: the filed file, a mod on the fn's line, the next mod, a `_` in the mod's name,
+#       a generic, `main`, a method (no mod in its name), and what a `#derive` below a mod generates.
+#       api-surface, cyrdoc and the audit said `dial`, so two mods' `dial` were one name twice
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/declarations_read_by_every_tool.sh`):
 # mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "W2 after a var, cyrius header"
@@ -47,6 +51,11 @@
 # mutant: sig_line programs/cyrdoc.cyr _doc_sig_end "        if (c == 123) { return p; }" => "        if (c == 123 || c == 10) { return p; }" -> "W8 a wrapped signature"
 # mutant: audit_line programs/cyrius_type_audit.cyr _ta_annotated "_src_skip_ws_nl(buf, _src_skip_parens(buf, p, len), len)" => "_src_skip_ws(buf, _src_skip_parens(buf, p, len), len)" -> "W9 a list that wraps"
 # mutant: struct_opens cbt/quality.cyr _hdr_scan_decls "if (w.kind == SRC_DECL_STRUCT) {" => "if (w.kind == SRC_DECL_STRUCT && _src_opens_line(b, w.from) == 1) {" -> "W10 the structs of one line"
+# mutant: api_bare programs/cyrius_api_surface.cyr _scan_fns "var sym = _src_sym(w);" => "var sym = str_new(filebuf + w.at, w.n);" -> "W11 the filed file's snapshot"
+# mutant: derive_bare programs/cyrius_api_surface.cyr _push_synthesized "_src_mod_name(_asf_walk, struct_at, struct_off, struct_len)" => "str_new(struct_off, struct_len)" -> "W11 what a #derive generates"
+# mutant: doc_bare programs/cyrdoc.cyr process_file "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "W11 the filed file, cyrdoc"
+# mutant: audit_bare programs/cyrius_type_audit.cyr _audit_file "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "W11 two mods on the fns' lines, cyrius type-audit"
+# mutant: mod_stays cbt/srcscan.cyr _src_mod_at "if (load64(m) < p) {" => "if (i == 0) {" -> "W11 the filed file, cyrdoc"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -187,9 +196,42 @@ say "W9 a list that wraps is audited" "f1|2|1" "$(by_audit)|$(in_proj "$W/audit"
 printf 'struct A1 { a; } struct B1 { a; b; } enum En { X; } struct C1 { a; b; c; }\nfn f1(): B1 { var r: B1 = B1 { a: 1, b: 2 }; return r; } fn f2(): C1 { var r: C1 = C1 { a: 1, b: 2, c: 3 }; return r; }\n' > "$F"
 say "W10 the structs of one line are sized" "0 cyr_val2 f1 cyr_val3 f2" "$(rc=0; o=$(in_proj "$W/cyrius" header src/m.cyr 2> /dev/null) || rc=$?; echo "$rc $(echo "$o" | sed -n 's/^\(cyr_val[23]\) \(f[12]\)(.*/\1 \2/p' | tr '\n' ' ' | sed 's/ $//')")"
 
+# ── W11 (D-a13): below `mod NAME;`
+named() {
+    printf "$3" > "$F"
+    if [ "$nm_ok" = 1 ]; then say "$1, the object's own symbols" "${4:-$2}" "$(by_object)"; fi
+    say "$1, cyrius header" "${5:-$2}" "$(by_header)"
+    say "$1, cyrius coverage" "$2" "$(by_coverage)"
+    say "$1, cyrius api-surface" "$2" "$(by_api)"
+    say "$1, cyrdoc" "${6:-$2}" "$(by_cyrdoc)"
+    say "$1, cyrius type-audit" "${6:-$2}" "$(by_audit)"
+}
+printf 'mod net;\nfn dial(a): i64 { return a; }\nmod tel;\nfn dial(a): i64 { return a; }\n' > "$F"
+say "W11 the filed file, cyrius header" "net_dial tel_dial" "$(by_header)"
+say "W11 the filed file, cyrdoc" "net_dial tel_dial" "$(by_cyrdoc)"
+say "W11 the filed file, cyrdoc --check" "2|  undocumented: net_dial|  undocumented: tel_dial|0 documented, 2 undocumented (2 total)|" "$(chk)"
+say "W11 the filed file's snapshot" "m::net_dial/1 m::tel_dial/1" "$(by_api > /dev/null; words < "$P/docs/api-surface.snapshot")"
+# a fn removed is named as removed, rc 1: its twin below the other mod hides nothing
+printf 'mod net;\nfn dial(a): i64 { return a; }\nmod tel;\nfn hang(a): i64 { return a; }\n' > "$F"
+say "W11 one of the two removed" "1 m::tel_dial/1" "$(rc=0; o=$(in_proj "$W/api" --scope project 2>&1) || rc=$?; echo "$rc $(echo "$o" | grep -o 'm::[a-z_]*dial/1' | sort -u | tr '\n' ' ' | sed 's/ $//')")"
+every11="object;\nfn f0$B mod net; fn f1$B fn f2$B mod\n  tel ; pub fn f1$B\n"
+named "W11 two mods on the fns' lines" "f0 net_f1 net_f2 tel_f1" "$every11"
+named "W11 a _ opens the mod's name, not the fn's" "_in_f1" "object;\nmod _in; fn f1$B fn _f2$B\n" "_in__f2 _in_f1"
+named "W11 a main below a mod" "net_f1 net_main" "object;\nmod net;\nfn f1$B fn main() { return 0; }\n"
+named "W11 a method has no mod in its name" "net_f1" "object;\nmod net;\nstruct Sx { a; } impl Sx { fn m1(self) { return 1; } }\nfn f1$B\n" "Sx_m1 net_f1" "" "m1 net_f1"
+printf 'mod net;\nfn g1<T>(a: T) { return a; }\nvar r = net_g1<i64>(3);\nsyscall(60, r);\n' > "$F"
+if ( cd "$P" && "$CC" < src/m.cyr > "$W/m.bin" 2> "$W/m.err" ); then ok "W11 premise: the generic is called by its mod's name"; else bad "W11 premise: $(grep -m1 '^error' "$W/m.err")"; fi
+say "W11 a generic" "net_g1 net_g1 net_g1" "$(by_api) $(by_cyrdoc) $(by_audit)"
+# what a #derive generates: above the mod, below it, and a `_` fn of the codecs', which is no surface
+D='struct P { x; }\nmod net;\n#derive(accessors)\nstruct Q { y; }\n#derive(Serialize)\nenum E { A; B; }\n'
+printf "object;\ninclude \"lib/string.cyr\"\ninclude \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/fmt.cyr\"\n#derive(accessors)\n${D}fn f1$B\n" > "$F"
+want="P_set_x P_x net_E_from_json_str net_E_to_json net_E_to_json_a net_Q_set_y net_Q_y net_f1"
+if [ "$nm_ok" = 1 ]; then say "W11 what a #derive generates, the object's own symbols" "$want" "$(by_object | tr ' ' '\n' | grep -E '^(P|net)_[^_]' | words)"; fi
+say "W11 what a #derive generates, cyrius api-surface" "$want" "$(by_api)"
+
 echo ""
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$nm_ok" = 0 ]; then echo "SKIP: $G — $GATE_ROWS rows passed; the object's own symbols were not read (no nm, or not x86_64 Linux)"; exit 77; fi
-[ "$GATE_ROWS" -ge 120 ] || { echo "FAIL: $G — $GATE_ROWS rows ran, fewer than the 120 written"; exit 1; }
+[ "$GATE_ROWS" -ge 178 ] || { echo "FAIL: $G — $GATE_ROWS rows ran, fewer than the 178 written"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each tool names the fns the object holds"
 exit 0
