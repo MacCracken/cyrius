@@ -1176,10 +1176,10 @@ fn _for_step_at(S, sst, fsm): i64 {
 # refused. CHANGELOG [6.7.22]
 fn _for_step_noname(S): i64 {
     var t = PEEKT(S);
-    if (t == 2) { return 0; }
+    if (t == 2 || t == 10) { return 0; }   # a `(`, which holds no name, is "expected '='" past it
     if (IS_KEYWORD_TOK(t) == 1) { if (TOKTYP(S, GTI(S) + 1) == 10) {
             STI(S, GTI(S) + 1);
-            ERR_EXPECT(S, 4);
+            _for_step_not_asg(S);
             return 1;
         } }
     ERR_EXPECT(S, 2);

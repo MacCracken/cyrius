@@ -489,6 +489,7 @@ bnf BN15 '5 += 1' '53: expected identifier, got number 5'
 bnf BN16 '1.5 += 1' '53: expected identifier, got float literal'
 bnf BN17 '"abc" = 1' '53: expected identifier, got string'
 bnf BN18 'store64(&p, 1)' "60: expected '=', got '('"
+grep -q 'note: a for step is an assignment' "$E" || { echo "FAIL: BN18: the note about a call is gone"; kfail=$((kfail + 1)); }
 [ "$kfail" -eq 0 ] || { echo "FAIL: dx_multi_error: $kfail cascade row(s) red (K1-K16, KT1-KT4, Z1-Z13, ZO1-ZO13, KH1-KH6, G1-G2, L1-L13, F1-F14, D1-D11, RI1-RI16, BN1-BN18)"; exit 1; }
 
 # 3) VALID input still compiles + emits (no false positive).
