@@ -343,7 +343,7 @@
 #                                                           its cxvm.exe 39 / 1 (the directory link
 #                                                           whose target became a file -20); the fix
 #                                                           42 / 0 and 40 / 0
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
+# Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
 # [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -380,7 +380,7 @@ WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 # "<passed> <failed>" from a run's summary line, or empty.
@@ -822,7 +822,7 @@ CYRIUS_TARGET_WIN=1 "$CC" < "$D/shape.cyr" > "$D/shape.exe" 2> "$D/shape.err" ||
 if [ ! -s "$D/shape.exe" ]; then
     bad "axis 2: the PE build of the shape probe produced no binary: $(grep -m2 'error' "$D/shape.err" | tr '\n' ' ')"
 elif ! objdump -p "$D/shape.exe" > "$D/imp" 2>/dev/null || ! grep -q 'DLL Name' "$D/imp"; then
-    echo "  SKIP: axes 2 and 3 (no objdump that reads PE)"
+    echo "  SKIP: axes 2 and 3 (no objdump that reads PE)"; skips=$((skips + 1))
 else
     objdump -dw "$D/shape.exe" > "$D/dis" 2>/dev/null
     va() { s=$(awk -v n="$1" '$NF == n {print $1; exit}' "$D/imp"); [ -n "$s" ] && printf '0x%x' $((0x140000000 + 0x$s)); }
@@ -1050,7 +1050,7 @@ else ok; fi
 
 # axis 4: behaviour under wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 4 (wine absent — the cass cross-OS leg runs the same .tcyr on real Windows)"
+    echo "  SKIP: axis 4 (wine absent — the cass cross-OS leg runs the same .tcyr on real Windows)"; skips=$((skips + 1))
 else
     mkdir -p "$D/w"
     _wine() {  # $1 = exe name inside $D/w, $2 = stdout capture
@@ -1267,4 +1267,5 @@ fi
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 10 ] || { echo "FAIL: pe_reroute_failure_errno: only $pass rows ran (floor 10: axes 1 and 5 always run)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_reroute_failure_errno"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_reroute_failure_errno — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_reroute_failure_errno — a failed ReadFile / WriteFile / SetFilePointerEx / CreateFileW / CloseHandle / CreateDirectoryW / DeleteFileW / RemoveDirectoryW / SetEndOfFile / MoveFileExW / CreateSymbolicLinkW / FlushFileBuffers answers -errno through one GetLastError table (a good close 0); a drained pipe still reads 0; a close / truncate of fd 0 / 1 / 2 reaches the std handle; a negative fd's close is -9; an fd with a low bit set (no descriptor: it would alias the handle below it) is -9 in every fd reroute; ftruncate of a pipe, the null device or a read-only descriptor -22; a rename to another volume -18; a symlink loop -40"

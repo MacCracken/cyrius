@@ -53,7 +53,8 @@
 #   async_wait_rw / async_wait_rw_ms and lib/async.   the task finished at its first return; (c) (d):
 #   cyr's async_wait_rw / async_wait_rw_ms as the     no wake, no async_timed_out (64 / 6 under wine
 #   no-op park (return 0; 6.7.21 review)              and on cass); RED G1 G2 — D12 (b) (c) (d) (66 / 5)
-# Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
+# Exit 77 = something could not run (no compiler at $CC, no timeout(1), a leg without its qemu-aarch64 or wine);
+# never a SKIP line with exit 0 (6.7.22: the legs' were).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 _abs() { case $1 in /*|'') printf '%s' "$1" ;; *) printf '%s/%s' "$(pwd)" "$1" ;; esac; }
@@ -70,7 +71,7 @@ cd "$ROOT" || exit 1
 ulimit -c 0 2>/dev/null || true
 [ -f "$TC" ] || { echo "FAIL: $G — $TC is missing"; exit 1; }
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -103,7 +104,7 @@ else bad "G1: $TC does not build: $(grep -m2 error "$T/g1/build" | tr '\n' ' ')"
 
 # G2 — aarch64 Linux under qemu-aarch64.
 if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-    echo "  SKIP: G2 (no qemu-aarch64 on PATH) — pi runs $TC"
+    echo "  SKIP: G2 (no qemu-aarch64 on PATH) — pi runs $TC"; skips=$((skips + 1))
 else
     mkdir -p "$T/g2"
     "$CC" < src/main_aarch64.cyr > "$T/cycc_a64" 2> "$T/g2/eb"; chmod +x "$T/cycc_a64"
@@ -119,7 +120,7 @@ fi
 
 # G3 — Windows under wine.
 if ! command -v wine >/dev/null 2>&1; then
-    echo "  SKIP: G3 (no wine on PATH) — cass runs $TC"
+    echo "  SKIP: G3 (no wine on PATH) — cass runs $TC"; skips=$((skips + 1))
 else
     mkdir -p "$T/g3" "$WP" "$T/whome"
     CYRIUS_TARGET_WIN=1 "$CC" < "$TC" > "$T/g3/t.exe" 2> "$T/g3/build" || true
@@ -169,4 +170,5 @@ else bad "G5 agnos: the _ms parks do not link: $(grep -m3 -E 'error|undefined' "
 
 [ $((pass + fail)) -ge 3 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"
 echo "$G: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+[ "$fail" = 0 ] || exit 1
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

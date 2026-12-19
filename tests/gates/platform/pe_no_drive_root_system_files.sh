@@ -69,7 +69,8 @@
 #       and /dev, a start of /usr/bin/udevadm), lib/mabda.cyr 4.5.3 (/dev/dri/renderD128, card0 ..).
 #       Re-runnable: YUKTI_LIB=<file> / MABDA_LIB=<file> grades another copy of the fold.
 #
-# CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
+# CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = something could not run:
+# the compiler, timeout(1), or a row (6.7.22: a skipped row exited 0).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=pe_no_drive_root_system_files
@@ -391,4 +392,5 @@ fi
 
 echo "$G: $pass passed, $fail failed, $skip skipped"
 [ "$fail" -eq 0 ] || exit 1
+if [ "$skip" -gt 0 ]; then echo "SKIP: $G — $skip row(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 exit 0

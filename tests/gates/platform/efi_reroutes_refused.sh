@@ -31,7 +31,7 @@
 #   `_pe_efi_refuse` heads at the cursor, not `_sc_site_ti`           R1-R6 N1-N7
 #   `_pe_efi_refuse` without its once-per-compile latch               N1 N5 (six, two reports)
 #   `_pe_efi_refuse` ends in `_die(1)` (the compile stops)            N6
-# Exit 77 = could not run (the SKIP protocol).
+# Exit 77 = the gate, or its wine legs (6.7.22: they exited 0), could not run (the SKIP protocol).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: efi_reroutes_refused: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: efi_reroutes_refused: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -44,7 +44,7 @@ WP="$D/wine"
 WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -174,7 +174,7 @@ one n7 "N7"
 # ── W: the same programs build, list the import under its DLL, and run on Windows ─────────
 WINE=0
 if command -v wine > /dev/null 2>&1; then WINE=1
-else echo "  SKIP: W wine legs (wine not installed) — the import tables are still read"; fi
+else echo "  SKIP: W wine legs (wine not installed) — the import tables are still read"; skips=$((skips + 1)); fi
 # win <stem> <axis> <dll!name the table must list> <stdout the run prints>
 win() {
     wrc=0
@@ -212,4 +212,5 @@ fi
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 20 ] || { echo "FAIL: efi_reroutes_refused: only $pass rows passed (floor 20)"; exit 1; }
 [ "$fail" = 0 ] || { echo "FAIL: efi_reroutes_refused"; exit 1; }
+if [ "$skips" -gt 0 ]; then echo "SKIP: efi_reroutes_refused — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: efi_reroutes_refused — under CYRIUS_TARGET_EFI=1 a DLL reroute is refused at the call, by name, whatever the DLL; the same programs build and run for Windows"

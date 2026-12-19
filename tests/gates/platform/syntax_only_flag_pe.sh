@@ -10,7 +10,8 @@
 # (its GetCommandLineW path). wine is emulation, not hardware: real cass runs at the gate.
 #
 # 6.7.22 — a cycc.exe that did not build was reported as "wine is not installed" and the gate PASSED on the two
-# other compilers; it is a red row. And without wine the gate is a SKIP (77), as every wine gate is, not a PASS.
+# other compilers; it is a red row. And without wine the gate is a SKIP (77), not a PASS, as the other wine gates of
+# this bucket are.
 # CHANGELOG [6.7.22]
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the flag unread by each of the three compilers, one by one; a

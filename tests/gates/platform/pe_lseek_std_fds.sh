@@ -67,7 +67,7 @@
 #                                                           -29`: every character device refused)
 #   the stub's `mov rcx, rbx` (the HANDLE kept) NOPped      axis 2 FAIL (11/13); axis 3 FAIL (every
 #                                                           seek -9: GetFileType clobbered rcx)
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.15] [6.7.16]
+# Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.7.15] [6.7.16]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: pe_lseek_std_fds: build/cycc missing"; exit 77; }
@@ -81,7 +81,7 @@ WHM="$D/whome"
 . "$ROOT/tests/gates/gate.inc"
 trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 # The five printed values on one line, CRs dropped.
@@ -155,7 +155,7 @@ CYRIUS_TARGET_WIN=1 "$CC" < "$D/shape.cyr" > "$D/shape.exe" 2> "$D/shape.err" ||
 if [ ! -s "$D/shape.exe" ]; then
     bad "axis 2: the PE build of the shape probe produced no binary: $(grep -m2 'error' "$D/shape.err" | tr '\n' ' ')"
 elif ! objdump -p "$D/shape.exe" > "$D/imp" 2>/dev/null || ! grep -q 'DLL Name' "$D/imp"; then
-    echo "  SKIP: axis 2 (no objdump that reads PE)"
+    echo "  SKIP: axis 2 (no objdump that reads PE)"; skips=$((skips + 1))
 else
     objdump -dw "$D/shape.exe" > "$D/dis" 2>/dev/null
     va() { s=$(awk -v n="$1" '$NF == n {print $1; exit}' "$D/imp"); [ -n "$s" ] && printf '0x%x' $((0x140000000 + 0x$s)); }
@@ -244,7 +244,7 @@ fi
 
 # axis 3: behaviour under wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 3 (wine absent — the real-cass run is recorded in the CHANGELOG)"
+    echo "  SKIP: axis 3 (wine absent — the real-cass run is recorded in the CHANGELOG)"; skips=$((skips + 1))
 else
     mkdir -p "$D/w"
     _wine() {  # $1 = exe name inside $D/w, $2 / $3 = stdout / stderr captures; stdin is the caller's
@@ -285,4 +285,5 @@ fi
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 3 ] || { echo "FAIL: pe_lseek_std_fds: only $pass rows ran (floor 3: axis 1 always runs)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_lseek_std_fds"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_lseek_std_fds — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_lseek_std_fds — a seek on fd 0 / 1 / 2 reaches the std stream on PE (GetStdHandle), and a pipe or console answers -29, as on Linux"
