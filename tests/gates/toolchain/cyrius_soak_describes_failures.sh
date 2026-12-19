@@ -17,6 +17,14 @@
 #   4. source: cmd_soak writes no raw fmt_int of a `_self_host_step` result, and its step-failure
 #      line goes through `_raw_fail_describe`.
 # Exit 77 when it could not run (no compiler or CLI).
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the raw status printed for a signal; the empty output not told
+# from an exit; a real status not quoted; cmd_soak printing the status itself.
+# mutant: raw_status cbt/commands/soak_smoke.cyr _soak_step_failed "_raw_fail_describe(sb, rc);" => "str_builder_add_cstr(sb, \"exited \");\n        str_builder_add_int(sb, rc);" -> "SIGSEGV in step 2 not described"
+# mutant: empty_untold cbt/pulsar.cyr _raw_fail_describe "if (_raw_last_how == 2) {" => "if (_raw_last_how == 99) {" -> "an empty step-2 output not described"
+# mutant: status_unquoted cbt/pulsar.cyr _raw_fail_describe "str_builder_add_int(sb, rc);" => "str_builder_add_int(sb, 1);" -> "step 2's real status (3) not quoted"
+# mutant: soak_prints_raw cbt/commands/soak_smoke.cyr cmd_soak "_soak_step_failed(2, s2);" => "_ow(\"FAIL: self-host step 2 exited \");\n                fmt_int(s2);" -> "source: cmd_soak prints a raw _self_host_step status"
+# CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

@@ -32,6 +32,24 @@
 #   3. `pub fn` is invisible to a bare `fn `/`var ` scan, and the snapshot has 322 of them.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the verify not run; the declared leaves published; a per-arch peer
+# kept as the owner; a named dep left out of the unit, its needs recorded as ours, or our own use of them not;
+# a recorded leaf's peers not ours; the scope not re-decided; a unit that cannot compile accepted; the mirror
+# left; the round cap read as convergence; an unowned name not said.
+# mutant: unverified cbt/commands/distlib/unit.cyr _distlib_verify_leaves "var r = _distlib_verify_rounds(leaves, out_path, named_deps, root, m);" => "var r = 0;" -> "axis 1: no sidecar written"
+# mutant: declared_union cbt/commands/distlib/distlib.cyr cmd_distlib "var named_deps = _distlib_named_deps(mbuf, mlen);" => "var named_deps = _distlib_named_deps(mbuf, mlen);\n    var _du = _mf_strs(\"deps\", \"stdlib\");\n    var _di = 0;\n    while (_du != 0 && _di < vec_len(_du)) { vec_push(req_leaves, vec_get(_du, _di)); _di = _di + 1; }" -> "axis 2: a bundle that references no stdlib symbol got a sidecar"
+# mutant: peer_owns cbt/commands/distlib/snapshot.cyr _distlib_resolve_dispatcher "if (memeq(db + q, w, wl) == 1) { return pre; }" => "" -> "axis 3: "
+# mutant: dep_not_in_unit cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_dep_nd_modules != 0) {" => "if (_dep_nd_modules == 0 - 1) {" -> "axis 5: "
+# mutant: loud_dropped cbt/commands/distlib/targets.cyr _distlib_target_collect "    if (vec_len(got) == 0 && crc != 0) {" => "    if (vec_len(got) == 0 && crc == 999) {" -> "axis 9: "
+# mutant: their_needs_ours cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (scoped == 1 || brought != 0) {" => "if (scoped == 99) {" -> "axis 10: ["
+# mutant: ours_left_to_them cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_src_ids_has(own, nm, strlen(nm)) == 0) {" => "if (_src_ids_has(own, nm, strlen(nm)) >= 0) {" -> "axis 10b: ["
+# mutant: peers_not_ours cbt/commands/distlib/unit.cyr _distlib_own_ids "_distlib_own_peers(paths, lib, lf, flat);" => "" -> "axis 10c: ["
+# mutant: scope_kept cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (recorded_here > 0) { scope = vec_new(); }" => "" -> "axis 10c: ["
+# mutant: mirror_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        xunlink(dl_entry);" -> "axis 12: "
+# mutant: cap_converges cbt/commands/distlib/verify.cyr _distlib_verify_rounds "return _distlib_verify_fail(\"distlib: sidecar verify did not converge in 6 rounds — sidecar NOT written\", out_path);" => "return added_total;" -> "axis 13: distlib exited 0"
+# mutant: unowned_unsaid cbt/commands/distlib/verify.cyr _distlib_verify_rounds "_distlib_report_unowned(out_path, names, masks);" => "" -> "axis 15: the unowned name"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -18,6 +18,12 @@
 #   3. The two cache entries are distinct dirs: `<name>/main` and `<name>/.untagged`.
 #   4. `tag = ".untagged"` is refused by name, so a tag cannot reach the untagged key.
 # Old code: axes 1, 2 and 3 FAIL.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the untagged clone back at <name>/main, the tagged dep's own dir;
+# a tag with a `.`-led component accepted, so a tag can name the untagged key.
+# mutant: key_is_main cbt/deps/names.cyr _dep_clone_dir "key = \".untagged\";" => "key = \"main\";" -> "axis 1: the untagged dep vendored the main BRANCH's bytes"
+# mutant: dot_tag_ok cbt/deps/names.cyr _dep_reject_unsafe_tag "if (c == 46 && (i == 0 || load8(tag + i - 1) == 47)) { return 1; }" => "" -> "axis 4: tag = \".untagged\" was not refused"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_untagged_cache_not_aliased

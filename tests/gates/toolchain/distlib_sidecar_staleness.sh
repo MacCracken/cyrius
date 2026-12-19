@@ -31,6 +31,13 @@
 # and "dropped every dependency" means the code that needed them is gone.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): an emptied sidecar left; --check silent when none is regenerated; a
+# fresh sidecar read as stale.
+# mutant: stale_kept cbt/commands/distlib/distlib.cyr cmd_distlib "xunlink(stale_deps);" => "" -> "axis 1: the sidecar survived"
+# mutant: absence_is_clean cbt/commands/distlib/distlib.cyr cmd_distlib "} elif (file_exists(committed_deps) == 1) {" => "} elif (file_exists(committed_deps) == 2) {" -> "axis 2: --check reported success"
+# mutant: fresh_is_stale cbt/commands/distlib/distlib.cyr cmd_distlib "if (_distlib_files_same(chk_deps, committed_deps) == 0) { same = 0; }" => "same = 0;" -> "axis 4: --check reported drift"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

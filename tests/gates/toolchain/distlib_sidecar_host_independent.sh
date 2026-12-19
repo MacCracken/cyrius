@@ -62,6 +62,20 @@
 # Exit 77 when it could not run (no compiler, no CLI).
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the host's target alone; the caller's target variable left in a
+# target's environment; a fold monolith kept as an owner; the first of two owners taken; a peer of a peer, or a
+# shared leaf, given to the wrong owner; the snapshot read in the filesystem's order. No mutant is declared for
+# axis 2's 8 KiB row: cycc reads its whole environment now (src/backend/common/env.cyr), so the selector's place
+# in it is a second layer and no one edit turns the row red.
+# mutant: host_only cbt/commands/distlib/targets.cyr - "var _DL_TGT_N = 6;" => "var _DL_TGT_N = 1;" -> "axis 1: 'tlaa64' missing"
+# mutant: target_kept cbt/build.cyr _cc_env_keep "if (strip_tgt == 1 && _cc_env_is_target(e) == 1) { return 0; }" => "" -> "axis 2: "
+# mutant: fold_owns cbt/commands/distlib/verify.cyr _distlib_symbol_owner "_distlib_drop_folds(solo, 0, solo_fold, nonfold);" => "" -> "axis 3: "
+# mutant: first_of_two cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (vec_len(solo) == 1) {" => "if (vec_len(solo) >= 1) {" -> "axis 5: distlib exited 0 though AMBZ has two possible owners"
+# mutant: helper_owns cbt/commands/distlib/snapshot.cyr _distlib_resolve_dispatcher "if (_distlib_peer_includes(root, pre, leaf) == 1) { return pre; }" => "" -> "axis 6: ["
+# mutant: shared_is_private cbt/commands/distlib/snapshot.cyr _distlib_peer_includes "return _distlib_only_peers_include(root, pre, leaf);" => "return 1;" -> "axis 7: ["
+# mutant: listing_order cbt/commands/distlib/snapshot.cyr _distlib_snap_cache "vec_sort_by(ents, &_dep_name_cmp);" => "" -> "axis 8: the refusal does not list TIEZ's declarers in byte order"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

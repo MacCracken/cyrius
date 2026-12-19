@@ -21,6 +21,14 @@
 # exact wrap that caused the bug. Axis 2 is the only axis that fails against the real defect.
 # Axis 4 is anti-vacuous: a CLEAN resolve must still exit 0, or a guard that simply returns 1
 # unconditionally would pass axes 1-3.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the count returned as the status (256 and 512 read 0); 256 alone
+# special-cased; one error let through; every resolve failed.
+# mutant: raw_count cbt/deps/resolve.cyr _deps_finish "which it already is.\n    if (errors > 0) { return 1; }" => "which it already is.\n    if (errors > 0) { return errors; }" -> "axis 2: 256 unresolvable leaves exited 0"
+# mutant: only_256 cbt/deps/resolve.cyr _deps_finish "which it already is.\n    if (errors > 0) { return 1; }" => "which it already is.\n    if (errors > 0) { if (errors == 256) { return 1; } return errors; }" -> "axis 3: 512 unresolvable leaves exited 0"
+# mutant: one_passes cbt/deps/resolve.cyr _deps_finish "which it already is.\n    if (errors > 0) { return 1; }" => "which it already is.\n    if (errors > 1) { return 1; }" -> "axis 1: 1 unresolvable leaf exited 0"
+# mutant: always_fails cbt/deps/resolve.cyr _deps_finish "which it already is.\n    if (errors > 0) { return 1; }" => "which it already is.\n    return 1;" -> "axis 4: a CLEAN resolve exited"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

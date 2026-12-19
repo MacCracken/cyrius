@@ -28,6 +28,14 @@
 # drop — the three bogus names in each of shabda and shabdakosh. Zero legitimate leaves lost.
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the project's own lib/ asked what is stdlib (the requires block then
+# refuses the leaf and no sidecar is written: the row under axis 1); a flat leaf dropped; a family directory
+# dropped by a flat-file test.
+# mutant: own_lib_asked cbt/commands/distlib/profile.cyr _distlib_leaf_is_stdlib "var pin = _dep_read_cyml_cyrius_field();" => "if (file_exists(_cyr_path(\"lib\", leaf)) == 1) { return 1; }\n    var pin = _dep_read_cyml_cyrius_field();" -> "no sidecar was written"
+# mutant: leaf_dropped cbt/commands/distlib/all.cyr _distlib_capture_lib_leaf "if (_distlib_leaf_is_stdlib(leaf) == 0) { return 0; }" => "if (is_dir(str_from(make_path(_distlib_stdlib_root(), leaf))) == 0) { return 0; }" -> "axis 2: 'alloc' is missing"
+# mutant: flat_only cbt/commands/distlib/all.cyr _distlib_capture_lib_leaf "if (_distlib_leaf_is_stdlib(leaf) == 0) { return 0; }" => "if (file_exists(_cyr_path(_distlib_stdlib_root(), leaf)) == 0) { return 0; }" -> "axis 3: directory-family leaf"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

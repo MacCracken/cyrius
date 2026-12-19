@@ -32,6 +32,15 @@
 #      only authority left; it used to publish unverified).
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the verify not run; a module's own include not captured; the
+# declared [deps] stdlib published; the umbrella scanned; a profile given the base modules.
+# mutant: unverified cbt/commands/distlib/unit.cyr _distlib_verify_leaves "var r = _distlib_verify_rounds(leaves, out_path, named_deps, root, m);" => "var r = 0;" -> "referenced-only 'string' (strlen) is present"
+# mutant: include_lost cbt/commands/distlib/distlib.cyr cmd_distlib "_distlib_capture_lib_leaf(req_leaves, fbuf + ls, ll);" => "" -> "module-kept include 'math' is present"
+# mutant: declared_union cbt/commands/distlib/distlib.cyr cmd_distlib "var named_deps = _distlib_named_deps(mbuf, mlen);" => "var named_deps = _distlib_named_deps(mbuf, mlen);\n    var _du = _mf_strs(\"deps\", \"stdlib\");\n    var _di = 0;\n    while (_du != 0 && _di < vec_len(_du)) { vec_push(req_leaves, vec_get(_du, _di)); _di = _di + 1; }" -> "declared-only 'assert' is absent"
+# mutant: umbrella_scanned cbt/commands/distlib/distlib.cyr cmd_distlib "var named_deps = _distlib_named_deps(mbuf, mlen);" => "var named_deps = _distlib_named_deps(mbuf, mlen);\n    var _un = 0;\n    var _ub = file_read_whole(\"src/lib.cyr\", &_un);\n    var _us = 0;\n    var _ue = 0;\n    while (_ub != 0 && _ue < _un) { if (load8(_ub + _ue) == 10) { _distlib_capture_lib_leaf(req_leaves, _ub + _us, _ue - _us); _us = _ue + 1; } _ue = _ue + 1; }" -> "umbrella-only 'vec' is absent"
+# mutant: profile_unscoped cbt/commands/distlib/distlib.cyr _distlib_modules "if (profile != 0) { return" => "if (profile == 0 - 1) { return" -> "profile sidecar does NOT carry the base module's 'chrono'"
+# CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
