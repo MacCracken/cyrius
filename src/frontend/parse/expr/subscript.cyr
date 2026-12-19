@@ -715,7 +715,7 @@ fn _step_call_field(S, noff): i64 {
     var st = GTI(S) - 1;
     var dot = 0;
     if (PEEKT(S) == 41) { dot = 1; }
-    elif (_call_dotted(S, st) == 0) { return 0; }
+    elif (TOKTYP(S, st) != 137) { if (_call_dotted(S, st) == 0) { return 0; } }   # a `callptr`: `_step_callptr_field`
     var sv = _cpf_st;
     var svs = _cpf_step;
     _cpf_st = st;

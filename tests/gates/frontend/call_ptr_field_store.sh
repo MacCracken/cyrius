@@ -59,6 +59,8 @@
 # (`_cpf_try`'s `beg != _cpf_st` is a guard no current path reaches: a closure's statements arm their own, and since
 # 6.7.14 a for step arms its own too, `_step_call_field`.)
 #
+# mutant: callptr_step src/frontend/parse/ctrl.cyr _for_step_replay "if (PEEKT(S) == 137) { if (_step_callptr_field(S) == 1) { return 0; } }" => "" -> "F7"
+#
 # 6.7.14 (the receives lane, unit R2; issues/archived/2026-10-16-callptr-statement-field-store-does-not-parse.md) — THE SAME STORE
 # THROUGH A KNOWN `&f` CALLEE SPELLED `callptr`. A statement starting with an IDENT `fncallN` reaches the call statement's
 # field arms (`_stmt_call_field` -> `_call_field` -> `_icall_stmt_chain`), so `fncall1(&gp, 5).b = 40;` stored through
@@ -254,7 +256,7 @@ runs R0 5 "the filed repro: gp().n = 5; through \`fn gp(): *H\`" "$XLEGS $OLEGS"
 TC=tests/tcyr/crossos/call_ptr_field_store.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TC")
-FLOOR=34
+FLOOR=36
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 cp "$TC" "$T/R1.cyr"
 # Every leg runs every row, CYRIUS_IR=3 included: its f64 row (`gp().f = 2.5;`) faulted there until the float literal's
@@ -363,6 +365,24 @@ fn go(): i64 { var i = 0; for (i = 0; i < 3; f()) { i = i + 1; } return i; }'
 refused F5 "expected '=', got '('" "for step \`f()\`, a call, keeps its refusal"
 row F6 'fn go(): i64 { var i = 0; for (i = 0; i < 3; gp().n) { i = i + 1; } return i; }'
 refused F6 "expected '=', got '('" "for step \`gp().n\`, no assignment, keeps its refusal"
+# F7-F10 (6.7.22): the step spelled `callptr(&gp).n` is the statement's (6.7.14) too: it stores, a by-value result and a
+# callee that is a value are the statement's refusals, once, and a step with no `=` keeps its own. All four were
+# "expected '=', got '('".
+cat > "$T/F7.cyr" <<'EOF2'
+include "lib/syscalls.cyr"
+struct H { n; m; }
+var buf[16];
+fn gp(): *H { return &buf; }
+fn go(): i64 { var i = 0; for (i = 0; i < 3; callptr(&gp).n += 1) { i = i + 1; } return load64(&buf); }
+syscall(60, go());
+EOF2
+runs F7 3 "for step callptr(&gp).n += 1 stores 3"
+row F8 'fn go(): i64 { var i = 0; for (i = 0; i < 3; callptr(&mk).n += 1) { i = i + 1; } return i; }'
+refused F8 "$MT" "for step \`callptr(&mk).n += 1\`, a by-value result, one error"
+row F9 'fn go(): i64 { var h = &gp; var i = 0; for (i = 0; i < 3; callptr(h).n += 1) { i = i + 1; } return i; }'
+refused F9 "its callee is a value, not" "for step \`callptr(h).n += 1\`, a callee held in a variable, one error"
+row F10 'fn go(): i64 { var i = 0; for (i = 0; i < 3; callptr(&gp).n) { i = i + 1; } return i; }'
+refused F10 "expected '=', got '('" "for step \`callptr(&gp).n\`, no assignment, keeps its refusal"
 
 # --- T6-T13 (6.7.15, issues/archived/2026-10-17-toplevel-by-value-method-result-field-subscript-two-errors.md): a top-level
 # METHOD returning a struct by value, its `*T` field subscripted — one error, the no-frame refusal. The chain's walk
@@ -917,7 +937,7 @@ syndup S24c 0 + "control: \`: Foo\` then \`: *Foo\` (the last a pointer), the ca
 printf '%s\n%s\n%s\n' 'fn gp() { return 0; }' 'fn go(): i64 { gp().n = 5; return 0; }' 'fn gp(): *Foo { return 0; }' > "$T/S24d.cyr"
 syndup S24d 0 + "control: no annotation then \`: *Foo\`, the call between (was the temporary)"
 
-FLOOR_ROWS=115  # 6.7.14: the base 11 + the structs lane's for-step / top-level rows (13) + the receives lane's CP rows (11);
+FLOOR_ROWS=119  # 6.7.22: + F7-F10; 6.7.14: the base 11 + the structs lane's for-step / top-level rows (13) + the receives lane's CP rows (11);
                 # 6.7.15: + U1-U15, S1-S9, T6-T18; 6.7.16: + SX, SA1, SA2 (tools), U16-U23, S10-S22 (structs), U24 (f16),
                 # S23-S24d (s16); 6.7.20: + SC1-SC5
 [ "$rows" -ge "$FLOOR_ROWS" ] || bad "only $rows rows ran (floor $FLOOR_ROWS) — rows were lost"

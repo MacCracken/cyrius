@@ -2570,7 +2570,7 @@ by name (*its callee is a value, not `&f`, so the result is a word*). Through 6.
 got '.'`. A statement storing into a field of the result — `fncall1(&gp, 5).b = 40;`, `+= 40` — stores through a
 `*T` callee's result and is refused by name for a by-value one (*cannot assign to a field of a call result: the
 result is a temporary*), whichever spelling: through 6.7.13 the `callptr(&gp, 5).b = 40;` statement was `expected
-';', got '='` (6.7.14).
+';', got '='` (6.7.14), and through 6.7.21 the classic-for step `callptr(&gp, 5).b += 1` was `expected '=', got '('`.
 A known callee declared `: *T` (or `: **T`) is that pointer wherever a source is typed before it is parsed, as the
 direct call is (6.7.16): with `gp: *P2`, `var t: P2 = *fncall0(&gp);`, `l = callptr(&gp);`, `o.s = fncall0(&gp);`,
 `m = *fncall0(&gp);`, `take(*fncall0(&gp))`, `return *callptr(&gp);` from a `: P2` fn, the wraps `(fncall0(&gp)).b`

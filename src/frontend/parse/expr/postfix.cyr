@@ -828,6 +828,20 @@ fn _stmt_callptr_field(S): i64 {
     STI(S, ti);
     return 0;
 }
+# ... and its twin as a classic-for step, `for (..; ..; callptr(&gp).n += 1)`: `_step_call_field`'s store or refusal,
+# ending at the step's `)` (it was "expected '=', got '('", where `gp().n += 1` and `fncall0(&gp).n += 1` are steps).
+# 1 = the step, 0 = not that shape (cursor untouched). CHANGELOG [6.7.22]
+fn _step_callptr_field(S): i64 {
+    var ti = GTI(S);
+    if (TOKTYP(S, ti + 1) != 10) { return 0; }
+    var c = _call_close(S, ti + 1);
+    if (TOKTYP(S, c + 1) != 41) { return 0; }
+    if (TOKTYP(S, c + 2) != 2) { return 0; }
+    STI(S, ti + 1);
+    if (_step_call_field(S, 0) == 1) { return 1; }
+    STI(S, ti);
+    return 0;
+}
 # `= e` / `OP= e` on a field of a call's result (`mk(3).n`, `b.mk(4).x`): refused by name, the rest
 # of the statement stepped over — the parse is then in sync, so the panic latch is left as it was
 # and the next statement is parsed (and reported) normally. 1.
