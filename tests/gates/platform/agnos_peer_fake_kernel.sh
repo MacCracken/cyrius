@@ -126,6 +126,10 @@
 # -> 2 FAIL. net_connect_nb with no epoll instance: its #47 fallback gone -> 3 FAIL (the connect is
 # refused); its clock test gone -> 1 FAIL; its 0 not made 1 ms -> 1 FAIL. The stash asked for a write
 # wait too -> 1 FAIL; sys_sock_connect_dl not clearing the peeked byte -> 1 FAIL, nor the accept mark -> 1 FAIL.
+# 6.7.23: axis 24 lib/chrono_tz.cyr (issues/archived/2026-11-03-chrono-has-no-local-time.md): agnos has no
+# zone database, so a POSIX string in TZ, else UTC. Re-runnable, as axis 25's below:
+# mutant: tz_open_any lib/chrono_tz.cyr _ctz_stat_ok "if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { return 0; }" => "" -> "nothing is opened, and it is UTC"
+# mutant: tz_env_unread lib/chrono_tz.cyr tz_load_a "getenv(\"TZ\")" => "0" -> "TZ a string: EDT"
 # 6.7.23: axis 25 boot_kernel#116 (issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md). Re-runnable
 # (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
 # mutant: bootk_zeros lib/syscalls_x86_64_agnos.cyr sys_boot_kernel "op, fd, 0, 0)" => "op, fd)" -> "is one #116(1, 9, 0, 0) after a 7-argument call"
@@ -1806,8 +1810,7 @@ check "  and on a kernel before 1.57.18 (-38) too; the frame wait is WS_RECV_ERR
 
 # ── axis 24 (6.7.23) — lib/chrono_tz.cyr: agnos has no zone database, so a POSIX string in TZ or UTC ──
 # The envp is the child's own (cli mode). stat#33 answers 0 and fills nothing, so no path is a regular
-# file: it is asked with its length and never opened. Mutants measured: _ctz_stat_ok answering 1 -> the
-# two open rows RED; tz_load not reading TZ -> the string and zone-name rows RED.
+# file: it is asked with its length and never opened.
 echo "axis 24 — local time: a POSIX string in TZ, else UTC:"
 cat > "$T/a24.cyr" <<'EOF'
 include "lib/syscalls.cyr"
