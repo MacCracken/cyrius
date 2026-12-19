@@ -62,6 +62,7 @@ check() {
 # dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
 # this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 mkdir -p "$D/tools" && cp "$CY" "$D/tools/cyrius" && cp "$CC" "$D/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/tools/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$D/tools/cyrius" "$D/tools/cycc" "$D/tools/cycc_aarch64" \

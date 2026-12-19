@@ -32,6 +32,7 @@ cd "$ROOT" || exit 2
 . "$ROOT/tests/gates/gate.inc"
 G=cli_home_matches_cycc
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
 [ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ — cycc's include fallback is Linux-only"; exit 77; }
 [ "$(uname -m)" = x86_64 ] || { echo "SKIP: $G: the probes exit through x86_64 syscall 60"; exit 77; }

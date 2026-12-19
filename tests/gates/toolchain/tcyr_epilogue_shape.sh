@@ -43,6 +43,7 @@ set -eu
 NAME=tcyr_epilogue_shape
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: $NAME — no compiler at $CC (axis 3 cannot run)"; exit 77; }
 [ -d "$ROOT/tests/tcyr" ] || { echo "FAIL: $NAME — no tests/tcyr"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $NAME — mktemp"; exit 1; }

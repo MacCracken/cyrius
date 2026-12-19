@@ -38,6 +38,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 G=exec_feed_contract
 [ -x "$CC" ] || { echo "SKIP: $G — $CC missing"; exit 77; }
 if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then echo "SKIP: $G — x86_64 Linux only (the hosts run the .tcyr itself)"; exit 77; fi

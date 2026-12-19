@@ -45,6 +45,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: ts_flags_every_driver: no compiler at $CC"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ts_flags_every_driver: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $D — never the user's

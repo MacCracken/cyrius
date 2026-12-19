@@ -11,6 +11,7 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}   # 6.7.16: CYCC= a mutant's cycc, as the other gates take it
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: jump_target_cap: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: jump_target_cap: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

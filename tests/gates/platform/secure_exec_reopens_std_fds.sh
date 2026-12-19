@@ -36,6 +36,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 G=secure_exec_reopens_std_fds
 if [ "$(uname -s)" != Linux ]; then echo "SKIP: $G — Linux only (the Linux landing)"; exit 77; fi
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }

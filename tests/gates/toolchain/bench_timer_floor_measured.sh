@@ -112,6 +112,7 @@ ROOT=$(pwd)
 # 6.6.11 (K8): the compiler under test, overridable like every gate's — the six build sites
 # below used to run "$ROOT/build/cycc" inline, so a candidate binary could not be tested.
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: bench_timer_floor_measured: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 

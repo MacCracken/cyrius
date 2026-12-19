@@ -135,6 +135,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_peer_fake_kernel: mktemp -d
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
 CC=${CYCC:-"$R/build/cycc"}
+case $CC in /*) ;; *) CC="$R/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL agnos_peer_fake_kernel: no build/cycc"; exit 1; }
 fails=0
 skips=0   # a row this host cannot run: 77 at the end, not a pass (6.7.22)

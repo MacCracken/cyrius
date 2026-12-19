@@ -60,6 +60,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
 G=tls_libssl_hostname_binding
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
 command -v openssl >/dev/null 2>&1 || {
     echo "SKIP: $G: openssl(1) not found — the peer under test is OpenSSL's s_server"; exit 77; }

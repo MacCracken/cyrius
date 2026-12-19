@@ -43,6 +43,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=unlisted_stdlib_include_named
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
 VER=$(cat "$ROOT/VERSION")
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

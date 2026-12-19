@@ -41,6 +41,7 @@ NAME=release_gate_union_verdict
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 RG="$ROOT/scripts/release-gate.sh"
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -f "$RG" ] || { echo "FAIL: $NAME — scripts/release-gate.sh missing"; exit 1; }
 [ -x "$CC" ] || { echo "SKIP: $NAME — no compiler at $CC (axis 8 runs the real producers)"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
