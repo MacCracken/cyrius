@@ -689,6 +689,14 @@ var r = add(20, 22);   # r = 42
   statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
   modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
   `include` took it, `main` included.
+
+  **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
+  does but the file's next `mod NAME;` or its end, so put the functions that take no prefix above the line, or in another
+  file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
+
+  ```text
+  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`
+  ```
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
   `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,

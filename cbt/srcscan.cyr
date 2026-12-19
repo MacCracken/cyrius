@@ -823,13 +823,17 @@ fn _src_opens_line(buf, s): i64 {
     return 1;
 }
 
-# The `mod` at buf[s, e): its name and an optional `;`, on this line or below.
+# The `mod` at buf[s, e): its name and an optional `;`, on this line or below. One with no name (the compiler refuses it)
+# changes nothing: a declaration's word below it is that declaration's, not its name.
 fn _src_mod_item(w: *SrcWalk, s, e): i64 {
     var b = w.buf;
     w.start = 1;
     var at = _src_name_from(b, e, w.len);
     if (at < 0) { w.p = e; return 0; }
-    e = _src_ident_end(b, at, w.len);
+    var ne = _src_ident_end(b, at, w.len);
+    var k = _src_kw(b + at, ne - at);
+    if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }
+    e = ne;
     _src_mod_push(w, s, at, e - at);
     var q = _src_skip_ws_nl(b, e, w.len);
     if (q < w.len && load8(b + q) == 59) { e = q + 1; }

@@ -2040,10 +2040,7 @@ fn _dl_skip_mod(S): i64 {
     var k = GTI(S);
     if (TOKTYP(S, k) == 73) { k = k + 1; }
     if (TOKTYP(S, k) != 72) { return 0; }
-    k = k + 1;
-    if (TOKTYP(S, k) == 2) { k = k + 1; }
-    if (TOKTYP(S, k) == 5) { k = k + 1; }
-    STI(S, k);
+    _mod_step(S, k, 0);
     return 1;
 }
 
@@ -2219,11 +2216,65 @@ fn _mod_set(S, ti, noff): i64 {
     return 0;
 }
 # `mod name;` — the module prefix of its file from here (both passes).
+# ⛔ 6.7.22 — A `mod` WITH NO NAME IS REFUSED (the user's f3, 2026-12-18). `mod;` compiled and did nothing, so after `mod
+# us;` it read as the end of the module while the functions below it were still `us_..`. One error, at the `mod`, in pass
+# 1; the prefix in force stays, and a call of a fn below by either name, `us_b()` or `b()`, adds nothing to it
+# (`_mod_bare_fn`). CHANGELOG [6.7.22]
 fn _tl_mod(S): i64 {
-    STI(S, GTI(S) + 1);
-    if (PEEKT(S) == 2) { _mod_set(S, GTI(S) - 1, PEEKV(S)); STI(S, GTI(S) + 1); }
-    if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
+    var ti = GTI(S);
+    var p0 = _panic;
+    var nt = _mod_step(S, ti, 1);
+    if (nt >= 0) { _mod_set(S, ti, TOKVAL(S, nt)); }
+    elif (_tn_once(S, ti) == 1) {
+        var e = GTI(S);
+        STI(S, ti);
+        ERR_MSG(S, "`mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`", 112);
+        STI(S, e);
+        if (_mod_bare == 0) { _mod_bare = vec_new(); }
+        if (GMOD(S) != 0) { vec_push(_mod_bare, GMOD(S)); }
+    }
+    if (p0 == 0) { _panic = 0; }   # stepped in sync: the next declaration reports its own
     return 0;
+}
+# The tokens of the `mod` at token `ti`, stepped: its name and one `;`. The name's token, -1 with none: what stands in its
+# place is stepped when the line's `;` follows it (`mod 5;`, `mod if;`), else it is the next declaration's. A `.x` after
+# the name is refused at the `.` (`rep` 1) and stepped, so the prefix holds: `mod us.x;` ended the declarations there.
+fn _mod_step(S, ti, rep): i64 {
+    var nt = 0 - 1;
+    var k = ti + 1;
+    var t = TOKTYP(S, k);
+    if (t == 2) {
+        nt = k;
+        k = k + 1;
+        if (TOKTYP(S, k) == 41) {
+            STI(S, k);
+            if (rep == 1) { ERR_EXPECT(S, 5); }
+            while (TOKTYP(S, k) == 41) { k = k + 1; if (TOKTYP(S, k) == 2) { k = k + 1; } }
+        }
+    } elif (t != 5 && t != 12 && t != 13 && t != 14) {
+        if (TOKTYP(S, k + 1) == 5) { if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; } }
+    }
+    if (TOKTYP(S, k) == 5) { k = k + 1; }
+    STI(S, k);
+    return nt;
+}
+# FINDFN's last look, from pass 2 on, in a build a bare `mod;` refused: `noff` below one that stood under `mod us;` is
+# `us_<noff>`. The fn, or -1.
+var _mod_bare = 0;      # a vec of the prefixes a bare `mod;` left in force, made at the first
+var _mod_bare_on = 0;
+fn _mod_bare_fn(S, noff): i64 {
+    _mod_bare_on = 0;
+    var np = GNPOS(S);
+    var r = 0 - 1;
+    var i = vec_len(_mod_bare);
+    while (i > 0) {
+        i = i - 1;
+        r = FINDFN(S, _mod_name_intern(S, vec_get(_mod_bare, i), noff));
+        SNPOS(S, np);
+        if (r >= 0) { i = 0; }
+    }
+    _mod_bare_on = 1;
+    return r;
 }
 
 # `use modname.funcname;` — register the alias funcname -> modname_funcname (pass 1).
@@ -2328,6 +2379,7 @@ fn _tl_use_alias(S, umod, ufn): i64 {
 fn _tl_pass2(S, objok): i64 {
     STI(S, 0);
     _mod_reset();
+    if (_mod_bare != 0) { _mod_bare_on = 1; }
     var go = 1;
     while (go == 1) { go = _tl_scan2(S, objok); }
     SMOD(S, 0);

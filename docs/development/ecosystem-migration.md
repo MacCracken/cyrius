@@ -810,6 +810,12 @@ Repair release 4.
   (truncating toward zero), and `a[f64_to(f32_to(y))]` for an `f32`.
 - **One such index did work:** 0.0, whose bits are 0. It is refused too.
 
+#### A bare `mod;` is refused (the user's decision f3, 2026-12-18; lane finds)
+
+- **Stops compiling:** `mod;`, and a `mod` whose name is missing in any other way: `` `mod` needs a name: .. ``, at the
+  `mod`. It did nothing: below `mod us; .. mod;` a function was still `us_f`. Delete the line and every name stays what it
+  is. To end the prefix, move the functions below it above `mod us;`, or to a file of their own.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:

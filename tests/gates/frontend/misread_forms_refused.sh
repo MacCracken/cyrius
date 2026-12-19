@@ -16,6 +16,10 @@
 #       `*T` field, an array field, a call's result, a capture; nested (one error, at the inner or the outer index); a
 #       generic's at f64 alone; under `#bounds`; two in a statement are two; a malformed index says its own (S26, S27)
 #       runs: f64_to, comparisons, `&`, `>>`, calls that take a float and return an integer, a `*f64` difference
+#   M   f3: a `mod` with no name, which compiled and did nothing: `mod;` after `mod us;` (the fn below called by either name,
+#       a struct its result), first in the file, with no `;`, at the file's end, under `pub`, with a number, a string or a
+#       keyword for a name; the next declaration's own error; in an included file; `mod us.x;` keeps its prefix (M12)
+#       runs: `mod kernel;`, a name on the next line; MH the reference tools read the names the compiler keeps
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 # L rows are the same refusals under --syntax-only (`cyrius lint`); LS1 is silent there: an unknown call's result took the
@@ -36,7 +40,12 @@
 # mutant: slice_store_unread src/frontend/parse/expr/subscript.cyr _slice_sub_addr "_sub_index(S);" => "PCMPE(S);" -> "S16 "
 # mutant: malformed_index_said src/frontend/parse/expr/subscript.cyr _sub_index "if (PEEKT(S) != 29) { return 0; }" => "" -> "S26 "
 # mutant: own_error_said src/frontend/parse/expr/subscript.cyr _sub_index "if (_own_err(en, he) == 1) { return 0; }" => "" -> "S27 "
-# mutant: instance_said_again src/frontend/parse/expr/subscript.cyr _sub_index_err "if (_tn_once(S, ti) == 0) { return 0; }" => "" -> "S24 "
+# mutant: bare_mod_taken src/frontend/parse/fn/def.cyr _tl_mod "elif (_tn_once(S, ti) == 1) {" => "elif (0 == 1) {" -> "M1 "
+# mutant: bare_name_lost src/frontend/parse/fn/table.cyr FINDFN "if (_mod_bare_on == 1) {" => "if (0 == 1) {" -> "M2 "
+# mutant: wrong_name_left src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "" -> "M8 "
+# mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5 "
+# mutant: dotted_name_ends src/frontend/parse/fn/def.cyr _mod_step "if (TOKTYP(S, k) == 41) {" => "if (0 == 1) {" -> "M12 "
+# mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }" => "" -> "MH "
 set -u
 G=misread_forms_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -195,7 +204,38 @@ runs SV3 19 "a comparison, & and >>, f64_lt, &&" "${SV}${SW}return a[x > 1.0] + 
 runs SV4 6 "the difference of two *f64" "${SV}${SW}var d: f64[4]; var p: *f64 = &d; var r: *f64 = p + 2; return a[r - p]; }\n"
 silent LS1 "a sibling's method called with a float gives no float: lint warned of f64 arithmetic" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
 
+echo "M. a mod with no name"
+MN="\`mod\` needs a name: \`mod NAME;\` prefixes the functions of its file, to the file's end or to its next \`mod NAME;\`"
+US='mod us;\nfn a(): i64 { return 1; }\n'
+refused M1 1:35 "$MN" "the filed program" 'mod us; fn a(): i64 { return 1; } mod; fn b(): i64 { return 2; } syscall(60, us_a() * 10 + us_b());\n'
+refused M2 3:1 "$MN" "the fn below called by its own name" "${US}mod;\nfn b(): i64 { return 2; }\nsyscall(60, us_a() * 10 + b());\n"
+refused M3 4:1 "$MN" "... its struct result bound and read, under both names" "struct P { x; y; z; }\n${US}mod;\nfn b(q): P { var p = P { 1, 2, q }; return p; }\nfn c(): i64 { var r = b(5); var s = us_b(6); return r.z + s.y; }\nsyscall(60, c());\n"
+refused M4 1:1 "$MN" "first in the file" 'mod;\nfn b(): i64 { return 2; }\nsyscall(60, b());\n'
+lines M5 "no ;: the next line is its own" "error:<source>:1:1: $MN\nerror:<source>:2:1: unexpected number 5" 'mod\n5;\nsyscall(60, 0);\n'
+refused M6 2:1 "$MN" "at the end of the file" 'fn b(): i64 { return 2; }\nmod'
+refused M7 3:5 "$MN" "under pub" "${US}pub mod;\nfn b(): i64 { return 2; }\nsyscall(60, b());\n"
+refused M8 3:1 "$MN" "a number for a name" "${US}mod 5;\nfn b(): i64 { return 2; }\nsyscall(60, b());\n"
+refused M9 3:1 "$MN" "a keyword for a name" "${US}mod if;\nfn b(): i64 { return 2; }\nsyscall(60, us_b());\n"
+lines M10 "the next declarations' own errors" "error:<source>:3:1: $MN\nerror:<source>:4:22: undefined variable 'zz' (missing include or enum?)\nerror:<source>:5:12: expected identifier, got number 5" "${US}mod\nfn b(): i64 { return zz; }\nenum E { A 5 }\nfn main(): i64 { return b() + us_b(); }\n"
+printf 'mod lb;\nfn h(): i64 { return 7; }\nmod;\nfn k(): i64 { return 8; }\n' > "$T/lb.cyr"
+export CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1   # the next row's, under $T
+lines M11 "in an included file: its line, and the entry's names unchanged" "error:$T/lb.cyr:3:1: $MN" "include \"$T/lb.cyr\"\nfn main(): i64 { return lb_h() + k(); }\nvar r = main();\nsyscall(60, r);\n"
+refused M12 1:7 "expected ';', got '.'" "a dotted name is one error, its prefix kept" 'mod us.x;\nfn b(): i64 { return 2; }\nsyscall(60, us_b());\n'
+refused M13 1:15 "a \`mod\` declaration belongs to the declaration section at top level, not inside a fn body" "in a fn body, its own message" 'fn b(): i64 { mod; return 2; }\nsyscall(60, b());\n'
+linted LM1 3:1 "$MN" "after a mod with a name" "${US}mod;\nfn b(): i64 { return 2; }\n"
+runs MV1 21 "mod kernel;, a name on the next line, one with no ;" 'mod kernel;\nfn b(): i64 { return 20; }\nmod\nus;\nfn b(): i64 { return 2; }\nmod them\nfn b(): i64 { return 1; }\nsyscall(60, kernel_b() + us_b() - them_b());\n'
+# The reference tools' one reader of `mod` (cbt/srcscan.cyr) through `cyrius header`.
+mkdir -p "$T/h"
+printf 'mod us;\nfn a(): i64 { return 1; }\nmod\nfn b(): i64 { return 2; }\nmod;\nfn c(): i64 { return 3; }\nmod 5;\nfn d(): i64 { return 4; }\nmod kernel;\nfn e(): i64 { return 5; }\nmod\nvar g = 1;\nfn f(): i64 { return 5; }\nmod' > "$T/h/m.cyr"
+if timeout 120 "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> /dev/null && [ -s "$T/cyrius" ]; then
+    chmod +x "$T/cyrius"
+    x=0; got=$(cd "$T/h" && HOME="$T/h" CYRIUS_HOME="$T/h" timeout 30 "$T/cyrius" header m.cyr 2> /dev/null) || x=$?
+    got=$(echo "$got" | sed -n 's/^cyr_val \([a-z_]*\)(void);$/\1/p' | tr '\n' ' ')
+    if [ "$x" -eq 0 ] && [ "$got" = "us_a us_b us_c us_d kernel_e kernel_f " ]; then ok "MH (cyrius header): a bare mod changes no name below it"
+    else bad "MH (cyrius header): a bare mod changes no name below it: rc $x: $got"; fi
+else bad "MH (cyrius header): cbt/cyrius.cyr did not build"; fi
+
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((225 - SKIPS))
+FLOOR=$((274 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
