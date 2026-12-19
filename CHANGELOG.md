@@ -4,6 +4,8 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.7.22] — 2026-12-19
+
 ## [6.7.21] — 2026-12-15
 
 **Repair release 3 — two proposals, 30 issues, the stdlib pass P0 – P2a and the test-suite pass A – C (the user,
