@@ -743,7 +743,7 @@ fn _gvs_mark(S): i64 {
     store64(m + 176, _kmv_v);
     store64(m + 184, _kfold_st);
     store64(m + 192, _kfold_v);
-    store64(m + 200, _fx_cp);      # 6.7.23 (x86 `_fx_at`)
+    store64(m + 200, _fx_cp);      # 6.7.23 (`_fx_at`, both backends)
     store64(m + 208, _fx_len);
     store64(m + 216, _fx_mr);
     store64(m + 224, _fx_lbl);     # the landings a float operand waits for: aarch64's last one,

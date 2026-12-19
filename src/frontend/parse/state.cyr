@@ -772,8 +772,8 @@ fn _rel32_at(p): i64 {
 # The code-emission trackers a jump landing clears (EPATCH), cleared where a fn's end no longer
 # has one: the entry jmp that is not emitted (`_defer_init_none`) and the return jmp taken back
 # (`_rp_retract`); and at every loop top (a back-edge target). The reload-elim tracker, the
-# compare-and-branch one (`_setcc_end`, ESETCC_FUSE) and the constant-operand ones (`_kfold_reset`).
-# CHANGELOG [6.7.20]
+# compare-and-branch one (`_setcc_end`, ESETCC_FUSE), the constant-operand ones and the float-result
+# one (`_fx_cp`): `_kfold_reset`. CHANGELOG [6.7.20], [6.7.23]
 fn _cg_landing_reset(): i64 {
     _efl_store_cp = 0 - 1;
     _setcc_end = 0 - 1;

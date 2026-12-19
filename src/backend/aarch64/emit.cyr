@@ -4184,11 +4184,11 @@ fn EMOVQ_A_X0(S): i64 { return 0; }
 
 # 6.7.23 — FLOAT TEMPORARIES STAY IN d REGISTERS WITHIN AN EXPRESSION, the aarch64 half of x86/float.cyr `_fx_opnds`
 # (which keeps the why). A float operation pushed its left operand, moved both through x0 and put the result back
-# there: 5 instructions and the push round one fadd. Now the right operand goes to d1, the left one waits in d0 — or in
-# d2-d7 when the right one's code uses the float registers — instead of on the stack, a result still in d0 is used from
-# there, and an operand that ends in a plain load is loaded into its d register directly. The order of every operation's
-# operands is kept and nothing is fused. d0-d7 are volatile under AAPCS64, and a vector argument is loaded after the
-# last argument is evaluated. CHANGELOG [6.7.23]
+# there: 5 instructions and the push round one fadd. Now the right operand goes to d1, the left one waits in d0 (in
+# d2-d7 when the right one's code uses the float registers) instead of on the stack, a result still in d0 is used
+# from there, and an operand that ends in a plain load is loaded into its d register directly. The order of every
+# operation's operands is kept and nothing is fused. d0-d7 are volatile under AAPCS64, and a vector argument is
+# loaded after the last argument is evaluated. CHANGELOG [6.7.23]
 #
 # `k` is the operand's kind throughout: 1 f64, 2 f32.
 #
@@ -4209,8 +4209,8 @@ fn _fx_out(S, k): i64 {
     return 0;
 }
 # The last word when it is a plain load into x0 / w0 (`ldr [xn, #imm]`, `ldur`) and no branch lands after it
-# (`_fx_lbl`, common/util.cyr), else 0.
-# The same load into d<n> / s<n> is that word with bit 26 set and n in its low bits; both zero what they do not load.
+# (`_fx_lbl`, common/util.cyr), else 0. The same load into d<n> / s<n> is that word with bit 26 set and n in its low
+# bits; both zero what they do not load.
 fn _fx_ld(S): i64 {
     var c = GCP(S);
     if (c == _fx_lbl || c < 4) { return 0; }

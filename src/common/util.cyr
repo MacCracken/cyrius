@@ -642,10 +642,11 @@ var _kmv_st = 0 - 1;
 var _kmv_v = 0;
 var _kfold_st = 0 - 1;
 var _kfold_v = 0;
-# 6.7.23 the float-result tracker (shared home for the same reason): the CP just past the last x86 `movq rax, xmm0` /
-# `movd eax, xmm0`, its length, and the xmm register the value was made in (0: xmm0). While nothing follows it, xmm0
-# holds rax's value, so a float operation reads it there (x86/float.cyr `_fx_at`). A landing clears it with the two
-# above: the code that jumps there has its own xmm0.
+# 6.7.23 the float-result tracker (shared home for the same reason): `_fx_cp`, the CP just past the last move of a float
+# result to the integer register (x86 `movq rax, xmm0` / `movd eax, xmm0`, aarch64 `fmov x0, d0` / `fmov w0, s0`). While
+# nothing follows it, xmm0 / d0 holds that value too, so a float operation reads it there (`_fx_at`, x86/float.cyr and
+# aarch64/emit.cyr). A landing clears it with the two above: the code that jumps there has its own xmm0 / d0. x86 only:
+# `_fx_len`, the move's length, and `_fx_mr`, the xmm register the value was made in (0: xmm0).
 var _fx_cp = 0 - 1;
 var _fx_len = 5;
 var _fx_mr = 0;

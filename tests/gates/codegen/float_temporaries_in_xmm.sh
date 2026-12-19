@@ -8,8 +8,8 @@
 # sharira's and pravash's loops). x86 now reads the operands straight into xmm0 / xmm1, keeps a left operand in xmm0
 # or xmm2-xmm5 while the right one is computed, and uses a value still in xmm0 from there (src/backend/x86/float.cyr
 # `_fx_opnds`); aarch64 does the same in d0-d7 (src/backend/aarch64/emit.cyr), where an operation was the push and
-# five instructions, and loads a plain operand into its d register. No operand changes place and nothing is fused, so every result keeps its bits: that half is
-# tests/tcyr/crossos/float_expression_shapes.tcyr's, on every host.
+# five instructions, and loads a plain operand into its d register. No operand changes place and nothing is fused, so
+# every result keeps its bits: that half is tests/tcyr/crossos/float_expression_shapes.tcyr's, on every host.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
 #   (1) the instruction count of whole fns, f64 and f32: `a * b + c`, a sum of three products, a nest five deep, a
@@ -26,7 +26,8 @@
 #       operand ends in f64_sqrt must not pass for the root's f64 (a false warning; the wrong value is row 3's), on both
 #       backends.
 #   (7) a global literal whose stores are dropped leaves no landing behind (`_gvs_undo`, parse/decl/gvar_init.cyr): the
-#       float code after it is the same bytes whether an element is spelled `1` or as an if-expression, on both backends.
+#       float code after it is the same bytes whether an element is spelled `1` or as an if-expression, on both
+#       backends.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
