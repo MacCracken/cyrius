@@ -2505,15 +2505,15 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.7.9): **63 of the 106 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.7.23): **66 of the 111 `lib/*.cyr` modules** have their
 > own section here, plus the three public `lib/unicode/` modules (whose four data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 43 modules without a section are so by design:
-> - **Folded sibling distfiles** — all **12** (listed above); the canonical API for each lives in
->   its own repo.
-> - **Platform sub-modules** — 25 per-OS / per-target peers plus the six `tls_native_*` splits
+> not `lib/*.cyr` files. The 45 modules without a section are so by design:
+> - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
+>   canonical API for each lives in its own repo.
+> - **Platform sub-modules** — 26 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
 >
 > Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.
