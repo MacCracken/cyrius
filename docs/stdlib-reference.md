@@ -1871,7 +1871,7 @@ itself, with no tables and no allocation.
 | `unicode_is_cased` / `unicode_is_case_ignorable` | `(cp) → 0/1` | The Cased and Case_Ignorable properties, which settle a final sigma; `ʰ` has both. In `unicode/properties.cyr` (6.7.23) |
 | `unicode_to_upper` / `unicode_to_lower` / `unicode_to_title` | `(cp) → cp` | Simple 1:1 case mapping; `cp` unchanged when none |
 | `unicode_fold` | `unicode_fold(cp, out_buf, cap) → n` | Full case folding (CaseFolding.txt C + F, no Turkish `T`): 1–3 code points into `out_buf` (i64 slots); 0 if `cap < 3` |
-| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; a bad sequence becomes one U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |
+| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string. `str_lower_unicode` is the full Unicode lowercase (6.7.23), as Rust's `str::to_lowercase`: `İ` becomes `i̇` (i, U+0307) and a `Σ` that ends a word `ς`; `unicode_to_lower` stays 1:1. `str_upper_unicode` maps each code point by `unicode_to_upper` (`ß` stays `ß` — use `unicode_fold` for full folding). The byte length may change; a bad sequence becomes one U+FFFD; 0 when an allocation is refused |
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |

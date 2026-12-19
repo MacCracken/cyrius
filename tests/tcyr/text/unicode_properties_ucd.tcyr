@@ -1,20 +1,24 @@
-# unicode_properties_ucd.tcyr — 6.7.23: lib/unicode/properties.cyr answers as the committed UCD does, at every
-# code point.
+# unicode_properties_ucd.tcyr — 6.7.23: lib/unicode/properties.cyr and the full lowercase are the committed
+# UCD's, at every code point and every row.
 #
 # WHY. The generated ranges and their lookup can agree with each other and not with the UCD, so the
 # answers here come from the files in tests/data/ucd/, read by this file's own parser into a map of one
-# byte a code point.
+# byte a code point. U+0130, the one letter whose lowercase is two characters, is written out in
+# lib/unicode/casefold.cyr: a later revision with another such row is RED here.
 # (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
 # CHANGELOG [6.7.23]
 #
 # Rows: each of the five properties at all 1,114,112 code points, how many have it, and outside the
-# range. Run from the repo root, as unicode_normconf.tcyr is.
+# range; each unconditional row of SpecialCasing.txt through str_lower_unicode; its conditions that
+# name no language are Final_Sigma alone. Run from the repo root, as unicode_normconf.tcyr is.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
+include "lib/str.cyr"
 include "lib/io.cyr"
 include "lib/assert.cyr"
 include "lib/unicode/properties.cyr"
+include "lib/unicode/casefold.cyr"
 
 alloc_init();
 
@@ -117,5 +121,62 @@ _up_property(&unicode_is_whitespace, 2, 25, "White_Space");
 _up_property(&unicode_is_numeric, 4, 2247, "numeric: Nd, Nl and No");
 _up_property(&unicode_is_cased, 8, 4797, "Cased");
 _up_property(&unicode_is_case_ignorable, 16, 2890, "Case_Ignorable");
+
+test_group("every row of SpecialCasing.txt");
+_up_read("tests/data/ucd/SpecialCasing.txt", 10000);
+var up_rows = 0;            # unconditional rows
+var up_rows_bad = 0;
+var up_two = 0;             # ... whose lowercase is more than one character
+var up_sigma = 0;           # rows with the condition Final_Sigma
+var up_other = 0;           # rows with a condition that names no language, and is another
+var up_text: i64[8];
+
+# Encode the code points of the field at p (spaces between) at out; the bytes.
+fn _up_field(p, out): i64 {
+    var n = 0;
+    while (load8(p) != 59) {
+        var q = _up_hex(p);
+        if (q != p) { n = n + _uc_emit_utf8(out + n, up_v); p = q; }
+        else { p = p + 1; }
+    }
+    return n;
+}
+
+var sp = up_buf;
+while (sp < up_buf + up_len) {
+    if (_up_hex(sp) != sp) {
+        # <code>; <lower>; <title>; <upper>; (<conditions>;)? # <name>
+        var sf: i64[5];
+        var sk = 1;
+        var sq = sp;
+        while (sk < 5) {
+            while (load8(sq) != 59) { sq = sq + 1; }
+            sq = sq + 1;
+            store64(&sf + sk * 8, sq);
+            sk = sk + 1;
+        }
+        var cond = load64(&sf + 32);
+        while (load8(cond) == 32) { cond = cond + 1; }
+        if (load8(cond) == 35) {
+            var sn = _up_field(sp, &up_text);
+            var got = str_lower_unicode(str_new(&up_text, sn));
+            var wn = _up_field(load64(&sf + 8), &up_text + 32);
+            if (str_eq(got, str_new(&up_text + 32, wn)) != 1) { up_rows_bad = up_rows_bad + 1; }
+            _up_hex(load64(&sf + 8) + 1);
+            if (wn > _uc_utf8_len(up_v)) { up_two = up_two + 1; }
+            up_rows = up_rows + 1;
+        } elif (load8(cond) < 97) {         # a language tag is lowercase, a condition is not
+            if (memeq(cond, "Final_Sigma;", 12) == 1) { up_sigma = up_sigma + 1; }
+            else { up_other = up_other + 1; }
+        }
+    }
+    while (load8(sp) != 10) { sp = sp + 1; }
+    sp = sp + 1;
+}
+assert_eq(up_rows, 104, "its unconditional rows");
+assert_eq(up_rows_bad, 0, "those whose lowercase str_lower_unicode does not give");
+assert_eq(up_two, 1, "those with a lowercase of two characters: U+0130 alone");
+assert_eq(up_sigma, 1, "the condition Final_Sigma");
+assert_eq(up_other, 0, "other conditions that hold in every language");
 
 var r = assert_summary();

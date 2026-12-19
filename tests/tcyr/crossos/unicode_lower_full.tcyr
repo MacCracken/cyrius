@@ -1,0 +1,184 @@
+# unicode_lower_full.tcyr — 6.7.23 (D5): str_lower_unicode gives Unicode's full lowercase.
+#
+# WHY. It mapped one character to one: İ (U+0130) became i, losing its dot, and a word-final Σ became σ
+# where Greek writes ς. SpecialCasing.txt has both: İ is i and U+0307, and Σ is ς when the nearest
+# character before it that is not case-ignorable is cased and the nearest after it is not (Final_Sigma;
+# a character that is both cased and case-ignorable is passed over, as Rust, ICU and Python do).
+# unicode_to_lower stays one to one.
+# (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+# CHANGELOG [6.7.23]
+#
+# Rows
+#   N   the filed shapes and each rule by name
+#   M   every text of one to five of eleven characters, one of each class and length (cased,
+#       case-ignorable, both, neither, a sigma, İ, bytes that are not UTF-8): the result against this
+#       file's own model, which sees characters and classes where the library walks bytes; both passes
+#       of the mapping agree, and nothing is written past what was counted
+#   L   a long run of case-ignorable characters between two sigmas
+# cxvm interprets: there M takes 1 text in 173.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/casefold.cyr"
+
+alloc_init();
+
+fn _lf(text, want, what): i64 {
+    assert_eq(str_eq(str_lower_unicode(str_from(text)), str_from(want)), 1, what);
+    return 0;
+}
+
+test_group("N: U+0130 and a final sigma");
+_lf("\u0130", "i\u0307", "İ is i and a combining dot above");
+_lf("\u0130STANBUL D\u0130YARBAKIR", "i\u0307stanbul di\u0307yarbakir", "... in a text that grows by it");
+assert_eq(unicode_to_lower(0x130), 0x69, "unicode_to_lower(U+0130) stays one to one");
+assert_eq(unicode_to_lower(0x3A3), 0x3C3, "... and U+03A3");
+_lf("\u0391\u03A3", "\u03B1\u03C2", "ΑΣ: final");
+_lf("\u0391\u03A3\u0391", "\u03B1\u03C3\u03B1", "ΑΣΑ: medial");
+_lf("\u03A3", "\u03C3", "Σ alone");
+_lf("\u03A3\u0391", "\u03C3\u03B1", "ΣΑ: initial");
+_lf("\u039F\u0394\u03A5\u03A3\u03A3\u0395\u03A5\u03A3 \u03A3\u03A4\u039F\u03A5\u03A3",
+    "\u03BF\u03B4\u03C5\u03C3\u03C3\u03B5\u03C5\u03C2 \u03C3\u03C4\u03BF\u03C5\u03C2", "ΟΔΥΣΣΕΥΣ ΣΤΟΥΣ");
+_lf("\u0391\u03A3\u03A3", "\u03B1\u03C3\u03C2", "the first of two is medial");
+_lf("\u0391\u03A3.", "\u03B1\u03C2.", "a full stop after it");
+_lf("\u0391\u03A3.\u0391", "\u03B1\u03C3.\u03B1", "... and a letter after that: medial");
+_lf("\u0391.\u03A3", "\u03B1.\u03C2", "a full stop between the letter and it");
+_lf("\u0391\u0301\u03A3", "\u03B1\u0301\u03C2", "a mark between them");
+_lf(".\u03A3", ".\u03C3", "only a full stop before it");
+_lf("1\u03A3", "1\u03C3", "a digit before it is not cased");
+_lf("\u0391 \u03A3", "\u03B1 \u03C3", "a space before it ends the word");
+_lf("\u0391\u03A31", "\u03B1\u03C21", "a digit after it");
+_lf("a\u03A3", "a\u03C2", "a Latin letter before it");
+_lf("\xF0\x90\x90\x80\u03A3\xF0\x90\x90\x80", "\xF0\x90\x90\xA8\u03C3\xF0\x90\x90\xA8", "letters of four bytes on both sides");
+_lf("\xF0\x90\x90\x80\u03A3\xF3\xA0\x84\x80", "\xF0\x90\x90\xA8\u03C2\xF3\xA0\x84\x80", "a variation selector after it is ignored");
+_lf("\u02B0\u03A3", "\u02B0\u03C3", "ʰ is cased and case-ignorable: passed over");
+_lf("\u0391\u03A3\u02B0", "\u03B1\u03C2\u02B0", "... after it too");
+_lf("\u0391\xFF\u03A3", "\u03B1\uFFFD\u03C3", "a bad byte before it ends the word");
+_lf("\u0391\u03A3\xFF\u0391", "\u03B1\u03C2\uFFFD\u03B1", "... and after it");
+_lf("\u0391\xE2\x82\u03A3", "\u03B1\uFFFD\u03C3", "a character cut short before it");
+_lf("\u0391\x80\u03A3", "\u03B1\uFFFD\u03C3", "a stray continuation byte before it");
+_lf("\xCC\u03A3", "\uFFFD\u03C3", "a lead byte before it");
+assert_eq(str_eq(str_upper_unicode(str_from("\u03C2\u03C3i\u0307")), str_from("\u03A3\u03A3I\u0307")), 1,
+    "uppercase stays one to one");
+
+# One character of each class: its bytes, what it becomes (a sigma's is settled by its context), and its
+# class: 1 cased, 2 case-ignorable (3 both), 0 neither, 4 a sigma, which is cased.
+const LF_KINDS = 11;
+fn _lf_in(k): i64 {
+    if (k == 0) { return "\u03A3"; }
+    if (k == 1) { return "A"; }
+    if (k == 2) { return " "; }
+    if (k == 3) { return "."; }
+    if (k == 4) { return "\u0301"; }
+    if (k == 5) { return "\u02B0"; }
+    if (k == 6) { return "\u0130"; }
+    if (k == 7) { return "\xE2\x82"; }
+    if (k == 8) { return "\x80"; }
+    if (k == 9) { return "\xF0\x90\x90\x80"; }
+    return "\xF3\xA0\x84\x80";
+}
+fn _lf_out(k): i64 {
+    if (k == 0) { return "\u03C3"; }
+    if (k == 1) { return "a"; }
+    if (k == 6) { return "i\u0307"; }
+    if (k == 7 || k == 8) { return "\uFFFD"; }
+    if (k == 9) { return "\xF0\x90\x90\xA8"; }
+    return _lf_in(k);
+}
+var lf_class: i64[11] = {4, 1, 0, 2, 2, 3, 1, 0, 0, 1, 2};
+var lf_k: i64[5];           # the text, as kinds
+var lf_text: i64[4];
+var lf_want: i64[8];
+var lf_got: i64[8];
+
+# Is the character next to the one at i, going by `dir` and passing over the case-ignorable, cased?
+fn _lf_side(i, dir, n): i64 {
+    i = i + dir;
+    while (i >= 0 && i < n) {
+        var c = lf_class[lf_k[i]];
+        if ((c & 2) == 0) { return c != 0; }
+        i = i + dir;
+    }
+    return 0;
+}
+
+var lf_bad = 0;
+var lf_first = 0 - 1;       # the first text with a wrong answer: its number and its length
+var lf_seen = 0;
+var lf_final = 0;           # sigmas the model calls final
+fn _lf_one(number, n): i64 {
+    var t = 0;
+    var w = 0;
+    var i = 0;
+    while (i < n) { lf_k[i] = number % LF_KINDS; number = number / LF_KINDS; i = i + 1; }
+    i = 1;
+    while (i < n) {
+        if (lf_k[i - 1] == 7 && lf_k[i] == 8) { return 1; }     # E2 82 80 is a character, U+2080
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        var a = _lf_in(lf_k[i]);
+        var b = _lf_out(lf_k[i]);
+        if (lf_k[i] == 0) {
+            if (_lf_side(i, 0 - 1, n) == 1 && _lf_side(i, 1, n) == 0) { b = "\u03C2"; lf_final = lf_final + 1; }
+        }
+        memcpy(&lf_text + t, a, strlen(a));
+        t = t + strlen(a);
+        memcpy(&lf_want + w, b, strlen(b));
+        w = w + strlen(b);
+        i = i + 1;
+    }
+    memset(&lf_got, 0xA5, 64);
+    var ok = 1;
+    if (_uc_case_map(&lf_text, t, 0, 0) != w) { ok = 0; }
+    if (_uc_case_map(&lf_text, t, &lf_got, 0) != w) { ok = 0; }
+    if (memeq(&lf_got, &lf_want, w) != 1) { ok = 0; }
+    if (load8(&lf_got + w) != 0xA5) { ok = 0; }
+    lf_seen = lf_seen + 1;
+    return ok;
+}
+
+fn _lf_stride(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 173;
+    #endif
+    return 1;
+}
+
+test_group("M: every text of one to five of eleven characters");
+var ln = 1;
+var lall = LF_KINDS;
+while (ln <= 5) {
+    var lt = 0;
+    while (lt < lall) {
+        if (_lf_one(lt, ln) == 0) {
+            lf_bad = lf_bad + 1;
+            if (lf_first < 0) { lf_first = lt * 8 + ln; }
+        }
+        lt = lt + _lf_stride();
+    }
+    lall = lall * LF_KINDS;
+    ln = ln + 1;
+}
+assert_eq(lf_bad, 0, "texts with a lowercase that is not the model's");
+assert_eq(lf_first, 0 - 1, "the first of them");
+assert_gt(lf_seen, 900, "texts were mapped");
+assert_gt(lf_final, 50, "... with final sigmas among them");
+
+test_group("L: 30,000 marks between two sigmas");
+var lb = alloc(60016);
+store8(lb, 0x41); store8(lb + 1, 0xCE); store8(lb + 2, 0xA3);
+var lp = 3;
+while (lp < 60003) { store8(lb + lp, 0xCC); store8(lb + lp + 1, 0x81); lp = lp + 2; }
+store8(lb + lp, 0xCE); store8(lb + lp + 1, 0xA3);
+var lr = str_lower_unicode(str_new(lb, lp + 2));
+assert_eq(str_len(lr), lp + 2, "the text's length");
+assert_eq(load16(str_data(lr) + 1), 0x83CF, "the first has the second after it: medial");
+assert_eq(load16(str_data(lr) + lp), 0x82CF, "the second is final");
+lr = str_lower_unicode(str_new(lb, lp));
+assert_eq(load16(str_data(lr) + 1), 0x82CF, "without the second the first is final");
+
+var r = assert_summary();

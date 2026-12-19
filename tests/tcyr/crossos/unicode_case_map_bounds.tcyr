@@ -142,7 +142,13 @@ fn _cm_batch(first, upper): i64 {
             w = w + _cm_put(&cm_want + w, 0xFFFD);
             w = w + _cm_put(&cm_want + w, 0xFFFD);
         } else {
-            var ml = _cm_put(&cm_want + w, m);
+            var ml = 0;
+            if (cp == 0x130 && upper == 0) {    # the full lowercase: i, U+0307 (6.7.23, D5)
+                store8(&cm_want + w, 0x69);
+                ml = 1;
+                m = 0x307;
+            }
+            ml = ml + _cm_put(&cm_want + w + ml, m);
             w = w + ml;
             var d = ml - _cm_len(cp);
             if (d == 1) { cm_grow1 = cm_grow1 + 1; }
@@ -183,8 +189,8 @@ fn _cm_every(upper): i64 {
 
 test_group("every code point through both mappings");
 _cm_every(0);
-assert_eq(cm_bad, 0, "lowercase: every Str is what unicode_to_lower gives each code point");
-assert_eq(cm_grow1, 2, "two code points grow by one byte in lowercase (U+023A, U+023E)");
+assert_eq(cm_bad, 0, "lowercase: every Str is what unicode_to_lower gives each code point, and U+0130 two");
+assert_eq(cm_grow1, 3, "three code points grow by one byte in lowercase (U+0130, U+023A, U+023E)");
 assert_eq(cm_grow_more, 0, "none grows by more");
 _cm_every(1);
 assert_eq(cm_bad, 0, "uppercase: every Str is what unicode_to_upper gives each code point");

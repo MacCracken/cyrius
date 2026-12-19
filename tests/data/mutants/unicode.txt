@@ -7,7 +7,9 @@
 # gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is a list of pieces one short, as
 # the lowercase table's was when 18.0.0 gave it a fourth. U13 and U14 are the page index: a page past its end, and
 # the two digits a search compares spelled with capitals. U15 and U16 are a property range without its end, and the
-# ASCII letters taken from one byte too far.
+# ASCII letters taken from one byte too far. U17 - U21 are the full lowercase (D5): U+0130 as one character, the context
+# of a sigma read on one side only, a case-ignorable character taken for the end of a word, and the character before a
+# sigma read without asking whether it ends there.
 # ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -27,3 +29,8 @@ U13 lib/unicode/_decode.cyr _uc_at "if (cp < 0x20000) {" => "if (cp < 0x20100) {
 U14 lib/unicode/_decode.cyr _uc_at "((h + 6) >> 4) * 39) << 8" => "((h + 6) >> 4) * 7) << 8" -> text/unicode_tables_ucd.tcyr "simple case mappings that are not the file's"
 U15 lib/unicode/_decode.cyr _uc_in "return (cp <= _uc_u24(tab, off + 6));" => "return 1;" -> text/unicode_properties_ucd.tcyr "code points with an answer that is not the file's"
 U16 lib/unicode/properties.cyr unicode_is_alphabetic "(cp | 32) <= 122" => "(cp | 32) <= 123" -> crossos/unicode_properties.tcyr "@, [, ` and { beside them"
+U17 lib/unicode/casefold.cyr _uc_case_map "elif (cp == 0x130) {" => "elif (cp == 0x110000) {" -> crossos/unicode_lower_full.tcyr "İ is i and a combining dot above"
+U18 lib/unicode/casefold.cyr _uc_lower_sigma "if (beside == 0) { return 0x3C3; }" => "" -> crossos/unicode_lower_full.tcyr "a space before it ends the word"
+U19 lib/unicode/casefold.cyr _uc_lower_sigma "if (beside == 1) { return 0x3C3; }" => "" -> crossos/unicode_lower_full.tcyr "ΑΣΑ: medial"
+U20 lib/unicode/casefold.cyr _uc_sigma_beside "return 0 - 1;" => "return 0;" -> crossos/unicode_lower_full.tcyr "a mark between them"
+U21 lib/unicode/casefold.cyr _uc_lower_sigma "if (_uc_utf8_step(src, at, end, &cp) != end - at) { return 0x3C3; }" => "_uc_utf8_step(src, at, end, &cp);" -> crossos/unicode_lower_full.tcyr "a stray continuation byte before it"
