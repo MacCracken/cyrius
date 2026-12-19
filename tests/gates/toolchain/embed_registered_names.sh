@@ -1,0 +1,157 @@
+#!/bin/sh
+# tests/gates/toolchain/embed_registered_names.sh — 6.7.22
+#
+# AN [embed] NAME COLLIDES WITH THE NAME THE COMPILER REGISTERS (the user's decision f4, 2026-12-18). The check read the
+# project's own files by the name each line spells. Below `mod net;` the compiler registers `fn blob` as `net_blob`, so the
+# key `blob` was refused, which collides with nothing, and `net_blob` built: rc 0, a duplicate-fn warning, and the source's fn
+# in place of the accessor. The fns the compiler makes of a declaration were not read at all.
+#
+#   A   below a `mod`: the filed program with each key (A1, A2, verbatim); NAME_len (A3, A4); a fn above the `mod` and one
+#       below a second (A5 - A7); a variable, which takes no prefix (A8, A9); after the first statement, which ends the
+#       `mod` (A10, A11); in another file of src/, a [build] module, lib/ and a stdlib leaf (A12 - A17); a const and a type,
+#       refused as before (A18, A19); in a .tcyr's [test.embed] (A20, A21)
+#   B   the names the compiler makes: a method's, with `self` and without (B1, B2), its NAME_len (B3); a trait's method by
+#       both names (B4, B5); a default body's, the trait in the same file, another one and a stdlib leaf (B6 - B10); a
+#       #derive's accessors and codec, below a `mod` too (B11 - B15); a stdlib leaf's (B16); the project's own fold's are
+#       free (B17); names of those forms that nothing makes are free (B18 - B21)
+#   A built row runs, and its program reads the embed (5 bytes) and the fn beside it. A refusal is one error line that names
+#   the key, the registered name and the file, and leaves no binary.
+#
+# mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_reg_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "A1 "
+# mutant: types_unread cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, 1);" => "_emb_traits, _emb_impls, 0);" -> "A18 "
+# mutant: made_unread cbt/commands/distlib/snapshot.cyr _distlib_reg_has "return _src_ids_has(made, nm, n);" => "return 0;" -> "B1 "
+# mutant: len_unread cbt/commands/distlib/embed.cyr _embed_owner_check "if (_distlib_reg_has(set, made, ln, nl + 4) == 1) {" => "if (0 == 1) {" -> "B3 "
+# mutant: qualified_unread cbt/commands/distlib/snapshot.cyr _distlib_made_method "if (str_len(tr) > 0) {" => "if (0 == 1) {" -> "B5 "
+# mutant: defaults_unread cbt/commands/distlib/embed.cyr _embed_collisions "    _distlib_reg_defaults(_emb_impls, _emb_traits);\n" => "" -> "B6 "
+# mutant: leaf_trait_unread cbt/commands/distlib/embed.cyr _embed_collisions "if (root != 0) { _distlib_reg_defaults(_emb_impls, _dl_snap_trait); }" => "" -> "B10 "
+# mutant: leaf_made_unread cbt/commands/distlib/embed.cyr _embed_collisions "var lmade = vec_get(_dl_snap_made, i);" => "var lmade = lset;" -> "B16 "
+# mutant: trait_unmatched cbt/commands/distlib/snapshot.cyr _distlib_reg_defaults "if (str_eq(load64(t), load64(m)) == 0) { continue; }" => "" -> "B20 "
+set -u
+G=embed_registered_names
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+H="$T/home"; P="$T/p"
+mkdir -p "$H/bin" "$H/lib"
+if ! timeout 120 "$CC" < cbt/cyrius.cyr > "$H/bin/cyrius" 2> "$T/cli.err" || [ ! -s "$H/bin/cyrius" ]; then
+    echo "FAIL: $G: cbt/cyrius.cyr did not build"; grep -a error "$T/cli.err" | head -3; exit 1
+fi
+cp "$CC" "$H/bin/cycc"; chmod +x "$H/bin/cyrius" "$H/bin/cycc"
+# The pinned stdlib: three leaves.
+printf 'mod lf;\nfn do_it(): i64 { return 1; }\n' > "$H/lib/leafmod.cyr"
+printf 'struct Lq { x; }\nimpl Lq { fn mk(): i64 { return 2; } }\n' > "$H/lib/leafmade.cyr"
+printf 'trait Lt { fn ld(self): i64 { return 3; } }\n' > "$H/lib/leaftrait.cyr"
+
+fresh() { rm -rf "$P"; mkdir -p "$P/src" "$P/lib" "$P/mods" "$P/tests"; printf 'hello' > "$P/b.txt"; PKG=emb; BM=""; }
+file() { printf '%b' "$2" > "$P/$1"; }      # <path> <source>
+manifest() {   # <table> <key>; nothing built is left
+    rm -rf "$P/build"
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\n[build]\nentry = "src/main.cyr"\noutput = "build/emb"\n%s[%s]\n%s = "b.txt"\n' "$PKG" "$BM" "$1" "$2" > "$P/cyrius.cyml"
+}
+cli() { rc=0; ( cd "$P" && env -u CYRIUS_DCE -u CYRIUS_DEFINES HOME="$H" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 timeout 60 "$H/bin/cyrius" "$@" ) > "$T/o" 2>&1 || rc=$?; }
+said() { grep -aE 'error|warning' "$T/o" | head -3 | cut -c1-200 | tr '\n' '|'; }
+# builds <row> <key> <exit> <what>: no diagnostic, and the program's exit status.
+builds() {
+    manifest embed "$2"; cli build
+    if [ "$rc" -ne 0 ] || [ ! -x "$P/build/emb" ] || grep -qaE 'error|warning' "$T/o"; then bad "$1 [$2]: $4: rc $rc $(said)"; return; fi
+    x=0; timeout 10 "$P/build/emb" > /dev/null 2>&1 < /dev/null || x=$?
+    if [ "$x" -eq "$3" ]; then ok "$1 [$2]: $4"; else bad "$1 [$2]: $4: exit $x, want $3"; fi
+}
+# named <row> <table> <key> <registered name> <owner> <what>: the last command's one error.
+named() {
+    n=$(grep -acE 'error:|warning:' "$T/o" || true)
+    if [ "$rc" -ne 0 ] && [ "$n" -eq 1 ] && grep -qaF "error: cyrius.cyml [$2] $3: $4 is already declared by $5" "$T/o" && [ ! -e "$P/build/emb" ]; then ok "$1 [$3]: $6"
+    else bad "$1 [$3]: $6: rc $rc, $n line(s): $(said)"; fi
+}
+refused() { manifest embed "$2"; cli build; named "$1" embed "$2" "$3" "$4" "$5"; }
+
+echo "A. below a mod, a fn's name carries the prefix"
+fresh
+file src/main.cyr 'mod net;\nfn blob(): i64 { return 7; }\nsyscall(60, net_blob());\n'
+builds A1 blob 7 "the fn is net_blob: the key is free"
+refused A2 net_blob net_blob src/main.cyr "its registered name is taken"
+file src/main.cyr 'mod net;\nfn b_len(): i64 { return 7; }\nsyscall(60, net_b_len() * 10 + b_len());\n'
+builds A3 b 75 "the key's NAME_len is free, and both answer"
+refused A4 net_b net_b_len src/main.cyr "... and by its registered name taken"
+file src/main.cyr 'fn pre(): i64 { return 1; }\nmod net;\nfn blob(): i64 { return 2; }\nmod us;\nfn blob(): i64 { return 4; }\nsyscall(60, pre() + net_blob() + us_blob());\n'
+refused A5 pre pre src/main.cyr "a fn above the mod has its own name"
+refused A6 us_blob us_blob src/main.cyr "a second mod's prefix"
+builds A7 net_pre 7 "a fn above the mod takes no prefix"
+file src/main.cyr 'mod net;\nvar q = 3;\nfn f(): i64 { return q; }\nsyscall(60, net_f() + net_q_len());\n'
+refused A8 q q src/main.cyr "a variable keeps its own name"
+builds A9 net_q 8 "... and registers no prefixed one"
+file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob());\n'
+refused A10 blob blob src/main.cyr "below the first statement the mod is over"
+file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob() + net_blob_len());\n'
+builds A11 net_blob 14 "... so the prefixed name is free"
+fresh
+MN='mod net;\nfn blob(): i64 { return 7; }\n'
+file src/two.cyr "$MN"; file src/main.cyr 'include "src/two.cyr"\nsyscall(60, net_blob() * 10 + blob_len());\n'
+refused A12 net_blob net_blob src/two.cyr "in another file of src/"
+builds A13 blob 75 "... its bare name is free"
+fresh
+BM='modules = ["mods/m.cyr"]\n'; BM=$(printf "$BM"); BM="$BM
+"
+file mods/m.cyr "$MN"; file src/main.cyr 'syscall(60, net_blob());\n'
+refused A14 net_blob net_blob mods/m.cyr "in a [build] module"
+fresh
+file lib/dep.cyr "$MN"; file src/main.cyr 'syscall(60, 0);\n'
+refused A15 net_blob net_blob lib/dep.cyr "in lib/"
+refused A16 lf_do_it lf_do_it "the stdlib leaf leafmod" "in a stdlib leaf"
+file src/main.cyr 'syscall(60, do_it_len());\n'
+builds A17 do_it 5 "... its bare name is free"
+file src/main.cyr 'const KN = 4;\nstruct Tn { x; }\nsyscall(60, KN);\n'
+refused A18 KN KN src/main.cyr "a const, as before"
+refused A19 Tn Tn src/main.cyr "a struct, as before"
+file src/main.cyr 'syscall(60, 0);\n'; file src/two.cyr "$MN"
+file tests/t.tcyr 'include "src/two.cyr"\nif (net_blob() * 10 + blob_len() == 75) { syscall(60, 0); }\nsyscall(60, 1);\n'
+manifest test.embed net_blob; cli test tests/t.tcyr
+named A20 test.embed net_blob net_blob src/two.cyr "[test.embed], by cyrius test"
+manifest test.embed blob; cli test tests/t.tcyr
+if [ "$rc" -eq 0 ] && ! grep -qaE 'error|warning' "$T/o"; then ok "A21 [blob]: ... its bare name is free"; else bad "A21 [blob]: ... its bare name is free: rc $rc $(said)"; fi
+
+echo "B. the fns the compiler makes"
+fresh
+file src/main.cyr 'struct S { x; }\nimpl S { fn mk(): i64 { return 5; } fn m(self): i64 { return self.x; } fn z_len(): i64 { return 6; } }\nsyscall(60, S_mk());\n'
+refused B1 S_mk S_mk src/main.cyr "a method with no self (it built, and replaced the accessor)"
+refused B2 S_m S_m src/main.cyr "a method"
+refused B3 S_z S_z_len src/main.cyr "a method the key's NAME_len is"
+TR='trait Tr { fn m(self): i64; fn d(self): i64 { return 4; } }\n'
+SI='struct S { x; }\nimpl Tr for S { fn m(self): i64 { return 5; } }\n'
+file src/main.cyr "${TR}${SI}syscall(60, 0);\n"
+refused B4 S_m S_m src/main.cyr "a trait's method"
+refused B5 S_Tr_m S_Tr_m src/main.cyr "... by its qualified name"
+refused B6 S_d S_d src/main.cyr "a default body"
+refused B7 S_Tr_d S_Tr_d src/main.cyr "... by its qualified name"
+file src/aaa.cyr "$SI"; file src/zzz.cyr "$TR"; file src/main.cyr 'include "src/zzz.cyr"\ninclude "src/aaa.cyr"\nsyscall(60, 0);\n'
+refused B8 S_d S_d src/aaa.cyr "a default body, the trait in another file"
+refused B9 S_Tr_d S_Tr_d src/aaa.cyr "... by its qualified name"
+fresh
+file src/main.cyr 'struct S { x; }\nimpl Lt for S { }\nsyscall(60, 0);\n'
+refused B10 S_ld S_ld src/main.cyr "a default body, the trait in a stdlib leaf"
+file src/main.cyr '#derive(accessors)\nstruct S { x; }\nmod net;\n#derive(accessors)\nstruct W { y; }\nvar w = W { 2 };\nsyscall(60, net_W_y(&w) * 10 + W_y_len());\n'
+refused B11 S_x S_x src/main.cyr "a #derive(accessors) getter"
+refused B12 S_set_x S_set_x src/main.cyr "... and setter"
+refused B13 net_W_y net_W_y src/main.cyr "... below a mod"
+builds B14 W_y 25 "... where the bare name is free"
+file src/main.cyr '#derive(Serialize)\nenum E { EA = 1; }\nsyscall(60, 0);\n'
+refused B15 E_to_json E_to_json src/main.cyr "a #derive(Serialize) codec"
+file src/main.cyr 'syscall(60, 0);\n'
+refused B16 Lq_mk Lq_mk "the stdlib leaf leafmade" "a stdlib leaf's method"
+PKG=leafmade
+file src/main.cyr 'syscall(60, Lq_mk_len());\n'
+builds B17 Lq_mk 5 "... free when the leaf is the project's own fold"
+PKG=emb
+file src/main.cyr "${TR}trait Un { fn u(self): i64 { return 1; } }\n${SI}var s = S { 1 };\nsyscall(60, s.m() * 10 + s.d());\n"
+builds B18 S_no 54 "a name of a method's form that nothing makes"
+builds B19 Tr_d 54 "a trait's own name makes no fn"
+builds B20 S_u 54 "a trait the type does not implement"
+builds B21 S_Un_u 54 "... by its qualified name"
+
+if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
+[ "$GATE_ROWS" -eq 42 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 42"; exit 1; }
+echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"

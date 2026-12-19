@@ -823,6 +823,15 @@ Repair release 4.
   field (`var g = S { 5, 6 };`) is in the image, so the program reads its values. It read 0, with the warning that the
   initializer runs after the program.
 
+#### An `[embed]` NAME is compared with the names the compiler registers (the user's decision f4, 2026-12-18; lane finds)
+
+- **Builds now:** a NAME that is the short name of a function below a `mod`: with `mod net; fn blob()`, the key `blob`.
+- **Stops building, by name:** a NAME (or its `NAME_len`) that is the registered one, `net_blob`: the source's function
+  silently replaced the embedded bytes' accessor. The same for a function the compiler makes: a method's `S_m` and
+  `S_Tr_m`, a trait's default body, a `#derive`'s `S_x`, `S_set_x` or `S_to_json`. Choose another key.
+- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, gets that
+  leaf in its sidecar.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:

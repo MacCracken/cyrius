@@ -2795,6 +2795,10 @@ _chk_gate "$ROOT/tests/gates/platform/win_cyriusly_posix_verbs_refused.sh"
 # --version / --print-config used it under CYRIUS_RESOLVED=1. The PE axis runs under wine (named
 # SKIP without it; cass runs it on hardware).
 _chk_gate "$ROOT/tests/gates/toolchain/manifest_pin_shape_refused.sh"
+# 6.7.22 (the user's f4) — an [embed] NAME is compared with the names the compiler registers: below `mod net;` the key
+# `blob` builds and `net_blob` is refused (it built, and the source's fn replaced the accessor), and so is a name the
+# compiler makes, a method's, a trait default's or a #derive's.
+_chk_gate "$ROOT/tests/gates/toolchain/embed_registered_names.sh"
 # 6.6.20 (SEC-04, the file-include manifest read bug) — `[package] version = "${file:PATH}"` is read by the [embed] rules
 # (_proj_path_bad + the link-free _proj_read): `../x`, an absolute path, a committed `VERSION ->
 # ../x` link, `.git/config`, a hard link, a FIFO (it HUNG the build) and a file past 511 bytes are

@@ -6795,7 +6795,11 @@ instruction.
   by any leaf of the pinned stdlib snapshot, by `[build] entry` or `[build] modules`, or by a `.cyr`
   under `src/` or `lib/` — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
   definition wins", the stdlib would silently win in your build, and the embed would silently
-  replace the stdlib function in every consumer of a bundle that carries it. The one leaf not
+  replace the stdlib function in every consumer of a bundle that carries it. The names compared
+  are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
+  `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
+  `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
+  `S_x`, `S_set_x`, `S_to_json` and its other functions. The one leaf not
   counted is the project's own fold — the snapshot leaf named for its `[package] name`, which
   declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
 - The path is relative to the project and stays inside it: no leading `/`, no `\`, no `:` (a

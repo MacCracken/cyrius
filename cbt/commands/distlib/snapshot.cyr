@@ -272,7 +272,7 @@ fn _distlib_snap_cache(root): i64 {
         vec_push(_dl_snap_own, 0);
         vec_push(_dl_snap_fold, 0 - 1);
     }
-    if (_distlib_snap_defaults() != 0) { _err("distlib: out of memory"); return 0 - 1; }
+    if (_distlib_reg_defaults(_dl_snap_impl, _dl_snap_trait) != 0) { _err("distlib: out of memory"); return 0 - 1; }
     _dl_snap_root = root;
     return 0;
 }
@@ -309,26 +309,42 @@ fn _distlib_snap_family(dir, made): i64 {
 # The declared-name set of one snapshot file (buffer fb[0, n), blanked here in place — the
 # cache owns it), added to `into` (a family's shared set) or to a fresh set when `into` is 0.
 # Adds the file to the "lost" index when its braces do not balance. 0 on OOM.
-# ⛔ 6.7.22 — AND THE FNS THE COMPILER MAKES OF THEM, to `made`: `fn m1` of `impl S` is registered as
-# `S_m1`, a `#derive(accessors)` writes `S_x` and `S_set_x`. A bundle that needed a leaf for one of those
-# alone got its sidecar without the leaf, rc 0. A set of its own: an [embed] NAME is held against what
-# the leaves declare (_embed_owner_check). CHANGELOG [6.7.22]
 fn _distlib_snap_index(fb, n, fp, into, made): i64 {
-    _src_blank_noncode(fb, n);
     var set = into;
     if (set == 0) { set = _src_ids_new(0); }
     if (set == 0) { return 0; }
+    var w: *SrcWalk = _distlib_reg_index(fb, n, set, made, _dl_snap_trait, _dl_snap_impl, 0);
+    if (w == 0) { return 0; }
+    if (w.raw != 0) {
+        if (_src_ids_add_decl_tokens(_dl_snap_lost, fb, n) != 0) { return 0; }
+        vec_push(_dl_snap_lostf, fp);
+        vec_push(_dl_snap_lostb, fb);
+        vec_push(_dl_snap_lostn, n);
+    }
+    return set;
+}
+
+# The names the compiler registers for the file fb[0, n), blanked here in place: the snapshot's (above)
+# and the project's own ([embed]'s collision check). `set` gets each fn, var and enum member, with
+# `types` 1 each const and type too; `traits` and `impls` what _distlib_reg_defaults needs. The walk, read
+# to its end, or 0 on OOM.
+# ⛔ 6.7.22 — AND THE FNS THE COMPILER MAKES OF THEM, to `made`: `fn m1` of `impl S` is registered as
+# `S_m1`, of `impl Tr for S` as `S_Tr_m1` too, a `#derive(accessors)` writes `S_x` and `S_set_x`. A bundle
+# that needed a leaf for one of those alone got its sidecar without the leaf, rc 0. CHANGELOG [6.7.22]
+fn _distlib_reg_index(fb, n, set, made, traits, impls, types): *SrcWalk {
+    _src_blank_noncode(fb, n);
     var w: *SrcWalk = _src_walk(fb, n);
     while (_src_next(w) == 1) {
         var kd = w.kind;
-        if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
+        if (kd == SRC_DECL_METHOD) {
+            if (w.tyn == 0) { vec_push(traits, _distlib_pair(fb + w.tr, w.trn, fb + w.at, w.n, 0)); }
+            elif (_distlib_made_method(made, str_new(fb + w.ty, w.tyn), str_new(fb + w.tr, w.trn), fb + w.at, w.n) != 0) { return 0; }
+            continue;
+        }
+        if (types == 1 || kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
             # the name the compiler says is undefined: `net_dial` below `mod net;`. CHANGELOG [6.7.22]
             var sym = _src_sym(w);
             if (_src_ids_add(set, str_data(sym), str_len(sym)) != 0) { return 0; }
-        }
-        elif (kd == SRC_DECL_METHOD) {
-            if (w.tyn == 0) { vec_push(_dl_snap_trait, _distlib_pair(fb + w.tr, w.trn, fb + w.at, w.n, 0)); }
-            elif (_distlib_made(made, str_new(fb + w.ty, w.tyn), "_", fb + w.at, w.n) != 0) { return 0; }
         }
         if (kd == SRC_DECL_STRUCT || kd == SRC_DECL_ENUM) {
             if (_distlib_snap_derived(w, made) != 0) { return 0; }
@@ -337,16 +353,10 @@ fn _distlib_snap_index(fb, n, fp, into, made): i64 {
     var i = 0;
     while (i < vec_len(w.impls)) {
         var m = vec_get(w.impls, i);
-        vec_push(_dl_snap_impl, _distlib_pair(fb + load64(m), load64(m + 8), fb + load64(m + 16), load64(m + 24), made));
+        vec_push(impls, _distlib_pair(fb + load64(m), load64(m + 8), fb + load64(m + 16), load64(m + 24), made));
         i = i + 1;
     }
-    if (w.raw != 0) {
-        if (_src_ids_add_decl_tokens(_dl_snap_lost, fb, n) != 0) { return 0; }
-        vec_push(_dl_snap_lostf, fp);
-        vec_push(_dl_snap_lostb, fb);
-        vec_push(_dl_snap_lostn, n);
-    }
-    return set;
+    return w;
 }
 
 # { the Str a[0, an), the Str b[0, bn), x }
@@ -366,6 +376,19 @@ fn _distlib_made(made, ty: Str, mid, nm, n): i64 {
     str_builder_add(sb, str_new(nm, n));
     var s = str_builder_build(sb);
     return _src_ids_add(made, str_data(s), str_len(s));
+}
+
+# Add the names of the method nm[0, n) of `ty` to the set `made`: `S_m`, and `S_Tr_m` when it is trait `tr`'s
+# (an inherent one's is empty). 0, or -1 on OOM.
+fn _distlib_made_method(made, ty: Str, tr: Str, nm, n): i64 {
+    if (str_len(tr) > 0) {
+        var sb = str_builder_new();
+        str_builder_add(sb, ty);
+        str_builder_add_cstr(sb, "_");
+        str_builder_add(sb, tr);
+        if (_distlib_made(made, str_builder_build(sb), "_", nm, n) != 0) { return 0 - 1; }
+    }
+    return _distlib_made(made, ty, "_", nm, n);
 }
 
 # Add what the `#derive` lines above the struct or enum `w` stands on generate to `made`, the names of
@@ -406,31 +429,36 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     return 0;
 }
 
-# A trait's default body is a fn of every type that implements it, `S_t` for `fn t` of `trait Tr` and
-# `impl Tr for S`, the trait in any leaf. (One with no body the impl defines itself: the same name.) The
-# snapshot is read whole first. 0, or -1 on OOM.
-fn _distlib_snap_defaults(): i64 {
+# A trait's default body is a fn of every type that implements it, `S_t` and `S_Tr_t` for `fn t` of `trait Tr`
+# and `impl Tr for S`, the trait in any file of `traits`. (One with no body the impl defines itself: the same
+# names.) Every file is read first. 0, or -1 on OOM.
+fn _distlib_reg_defaults(impls, traits): i64 {
     var i = 0;
-    while (i < vec_len(_dl_snap_impl)) {
-        var m = vec_get(_dl_snap_impl, i);
+    while (i < vec_len(impls)) {
+        var m = vec_get(impls, i);
         i = i + 1;
         var k = 0;
-        while (k < vec_len(_dl_snap_trait)) {
-            var t = vec_get(_dl_snap_trait, k);
+        while (k < vec_len(traits)) {
+            var t = vec_get(traits, k);
             k = k + 1;
             if (str_eq(load64(t), load64(m)) == 0) { continue; }
             var f = load64(t + 8);
-            if (_distlib_made(load64(m + 16), load64(m + 8), "_", str_data(f), str_len(f)) != 0) { return 0 - 1; }
+            var r = _distlib_made_method(load64(m + 16), load64(m + 8), load64(m), str_data(f), str_len(f));
+            if (r != 0) { return 0 - 1; }
         }
     }
     return 0;
 }
 
-# 1 when snapshot leaf `i` defines the name nm[0, n): it declares it, or the compiler makes it of what
-# the leaf declares.
+# 1 when a file defines the name nm[0, n): it declares it (`set`), or the compiler makes it of what the file
+# declares (`made`).
+fn _distlib_reg_has(set, made, nm, n): i64 {
+    if (_src_ids_has(set, nm, n) == 1) { return 1; }
+    return _src_ids_has(made, nm, n);
+}
+
 fn _distlib_snap_has(i, nm, n): i64 {
-    if (_src_ids_has(vec_get(_dl_snap_sets, i), nm, n) == 1) { return 1; }
-    return _src_ids_has(vec_get(_dl_snap_made, i), nm, n);
+    return _distlib_reg_has(vec_get(_dl_snap_sets, i), vec_get(_dl_snap_made, i), nm, n);
 }
 
 # The unbalanced snapshot file that spells `fn <name>` / `var <name>` somewhere, or 0.
