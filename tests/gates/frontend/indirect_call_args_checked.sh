@@ -7,7 +7,9 @@
 #       its words, by ONE error at the argument, no warning, no binary, the next error still reported. Another struct of
 #       each size, a field, a call's result, `&p`; an inline enum's bare tag, also named through it and in parentheses; a
 #       literal; a tuple; at top level a call's result, which has no frame. Through 6.7.22 each compiled and the callee
-#       read the argument's first word as the struct's address
+#       read the argument's first word as the struct's address. A vector, a tuple into one of 8 bytes (the direct call
+#       too) and a pointer of another depth: one error each, not two, and the next statement's. A callee refused itself:
+#       its own error alone, no warning at the argument
 #   K   runs: what stands beside them, exit 9
 #   N   the count `fncallN` names is judged of that call alone: with a `callptr` or another fncallN in its arguments or its
 #       callee a right one builds (it was refused at the inner `)`), and a short or a long one is refused (it built, its
@@ -34,6 +36,7 @@
 # mutant: instance_by_table_name src/frontend/parse/expr/callee.cyr _icall_word "\"' returns the struct '\"); }\n    _sn_pr(S, _dsr_sid);" => "\"' returns the struct '\"); }\n    PRSTR(S + 0xEC00000 + L64(S + 0x1A6018 + (_dsr_sid - 1) * 8));" -> "W22 "
 # mutant: star_kept src/frontend/parse/expr/callee.cyr _icall_word_fix "if (TOKTYP(S, _ssv_a) == 8) { _ssv_a = _ssv_a + 1; } else { PRSTR(\"&\"); }" => "PRSTR(\"&\");" -> "W4 "
 # mutant: every_parameter_by_value src/frontend/parse/expr/callee.cyr _icall_sarg "if (_icall_dynp(S, cfi, ord) == 0) { return 0; }" => "" -> "W20 "
+# mutant: refused_callee_warns src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }" => "" -> "R21 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
 # mutant: tuple_judged_twice src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }" => "_sarg_type_errf(S, fi, argc, asid, an, af);" -> "R19 "
 # mutant: depth_out_of_sync src/frontend/parse/types/ptr_ann.cyr _pa_derr "_refuse_in_sync(S);" => "" -> "R20 "
@@ -130,6 +133,7 @@ refused R18 "a vector, once" "error:<source>:14:38: cannot pass 'v' to a by-valu
 TV="tuple 'q' used as a value - take an element (\`t.0\`) or copy it whole into a tuple"
 refused R19 "a tuple into one of 8 bytes, once, as the direct call's" "error:<source>:14:51: $TV\nerror:<source>:15:14: $TV" "${D}${L}var q: (i64, i64) = (1, 2); a.a = callptr(&fa, 2, q);\nreturn fa(2, q); }\n"
 refused R20 "a pointer of another depth and the next error" "error:<source>:14:39: cannot pass '&q', a '**E', to a 'E' parameter in a call to 'fe' - a pointer of another depth\nerror:<source>:15:7: undefined variable 'zz' (missing include or enum?)" "${D}${L}var q: *E = &e; a.a = callptr(&fe, 2, &q);\na.a = zz;\nreturn 0; }\n"
+refused R21 "a callee with an error of its own: no warning at the argument" "error:<source>:5:28: cannot take the address of a generic instance: 'gn' - wrap the call in a fn that is not generic and take its address" "struct E { t: i64; p: i64; }\nfn gn<T>(k: T, e: E): i64 { return e.t; }\nfn main(): i64 {\nvar e: E; e.t = 7;\nreturn            callptr(&gn<i64>, 9, e); }\n"
 
 echo "K. what it takes"
 runs K1 "its struct, a constructor, a tuple literal" "${D}${L}return callptr(&fa, 2, a) + callptr(&fe, 2, e) + callptr(&fp, 2, p) + callptr(&fu, 2, N()) + callptr(&ft, 2, (3, 4)) - 26; }\n"
@@ -180,6 +184,6 @@ runs W20 "a known callee's word" "${V}${X}return callptr(&w, 3, e) + callptr(&iw
 runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((208 - SKIPS))
+FLOOR=$((212 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"

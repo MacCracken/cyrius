@@ -556,11 +556,13 @@ fn _icall_word_fix(S): i64 {
     return 0;
 }
 fn _PINDIRECT_CALL_IN(S): i64 {
+    var ce_en = _err_n + _tsc_n;            # 6.7.23: what the callee reports itself
     var _fe = _fncall_expect;               # this call's, taken before a call in its callee or arguments reads it
     _fncall_expect = 0 - 1;
     var cst = _icall_mark(S);
     PCMPE(S);                               # eval callee → rax
     var cfi = _icall_callee(S, cst);
+    if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }   # refused: "a value, not `&f`" would be a second message
     var cp_ce = GTI(S);                     # 6.7.17 (D109): the callee's end, for `_arr_iarg`
     var cp_v = _icall_slot(S);
     EFLSTORE(S, cp_v);                      # spill the callee VALUE
@@ -585,7 +587,8 @@ fn _PINDIRECT_CALL_IN(S): i64 {
             var cp_en = _err_n + _tsc_n;
             PCMPE(S);                       # eval arg → rax
             _arr_iarg(S, cfi, cp_argc, cp_at, cst, cp_ce);   # 6.7.17 (D109): an array's name into a pointer parameter
-            if (_err_n + _tsc_n == cp_en) { _icall_word(S, cfi, cp_argc, cp_at); }   # 6.7.23: a struct's first word
+            # 6.7.23: a struct's first word
+            if (ce_en >= 0) { if (_err_n + _tsc_n == cp_en) { _icall_word(S, cfi, cp_argc, cp_at); } }
             EPUSHR(S);                      # push arg
         }
         cp_argc = cp_argc + 1;
