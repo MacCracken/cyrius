@@ -66,7 +66,7 @@ cd "$ROOT"
 # note when it is lower. Lower them, never raise one: a new gate honours $CYCC and declares its mutant.
 CYCC_CEIL=0       # gates that run build/cycc without honouring $CYCC (axis 7)
 NOPROOF_CEIL=0    # gates that say nothing of what turns them red (axis 8)
-PROSE_CEIL=503    # gates whose proof is prose only (axis 8)
+PROSE_CEIL=496    # gates whose proof is prose only (axis 8)
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp -d"; exit 1; }
 trap 'rm -rf "$D"' EXIT

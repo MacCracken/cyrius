@@ -58,8 +58,8 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=128   # mutants declared at 6.7.23: 18 sample, 9 network-parser, 27 TLS handshake-write, 10 TLS refusal-log, 50 derive JSON,
-            # 9 derive Debug, 3 inline-enum match, 1 process kill, 1 in a gate's header
+FLOOR=166   # mutants declared at 6.7.23: 18 sample, 9 network-parser, 27 TLS handshake-write, 10 TLS refusal-log, 50 derive JSON,
+            # 9 derive Debug, 3 inline enum match, 21 unicode, 9 regex, 8 fmt_float, 1 process kill, 1 in a gate's header
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0
