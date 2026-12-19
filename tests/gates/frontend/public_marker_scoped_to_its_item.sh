@@ -35,6 +35,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { printf "  SKIP: public_marker_scoped_to_its_item — %s not built\n" "$CC"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: public_marker_scoped_to_its_item: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
 fail=0
