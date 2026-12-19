@@ -72,6 +72,9 @@
 # -> axis 10 RED (derive rows + u3), axes 1-9, 11 green.
 # MUTATION (6.6.11, B10 review): `_lint_syntax_prepass`'s no-error-line branch back to
 # "warn and lint anyway" (return 0) -> axis 12 RED (10 rows; its 2 ANTI-VACUOUS rows green), every other axis green.
+# 6.7.23 (axis 20): mutants programs/dev/mutate.cyr replays.
+# mutant: sibling_refused src/frontend/lex/pp/serialize.cyr _pp_dunseen "    if (_syntax_only == 0) { return 0; }" => "    if (_syntax_only < 2) { return 0; }" -> "d_union is LINTED, not refused"
+# mutant: never_passed src/frontend/lex/pp/serialize.cyr _pp_dunseen "return _pp_dword_in(t, \"Str cstring u128 \") == 0;" => "return 1;" -> "has no codec in any file: refused"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -915,6 +918,36 @@ check "ANTI-VACUOUS: an enum as a type argument is still refused, by name" "yes 
 rc=$(lint tg3_bad.cyr)
 check "ANTI-VACUOUS: tg3 with a real syntax error is still refused, naming it" "yes 1" \
     "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+
+# ── AXIS 20 (6.7.23) — a `#derive` whose type holds a SIBLING file's derived struct: an array of it, an inline enum's
+# payload, a matrix's block. The preprocessor refused a type it had not seen derived, before the parser read a line, so lint
+# said the file does not compile where the project builds. Premise: each compiles with the struct's file in front, and a
+# plain compile of it alone still refuses the type by name. A type that can have no codec in any file is refused here
+# too, and a real error behind the derive is found.
+echo "axis 20 — a derive over a SIBLING file's derived struct passes --syntax-only and lint:"
+printf '#derive(Serialize)\nstruct Pt { x: f64; }\n' > "$T/w/d_ctx.cyr"
+dlint() {   # <name> <the derive and its type> <what a plain compile of it alone says>
+    printf '%b\nvar r = 0;\n' "$2" > "$T/w/$1.cyr"
+    d_rc=0; ( cd "$T/w" && "$CYCC" --allow-undef < "$1.cyr" > /dev/null 2> "$T/cd" ) || d_rc=$?
+    check "premise: $1 alone is refused by a plain compile, by name" "1 1" "$d_rc $(grep -c "$3" "$T/cd" || true)"
+    cat "$T/w/d_ctx.cyr" "$T/w/$1.cyr" > "$T/w/joined_$1.cyr"
+    d_rc=0; ( cd "$T/w" && "$CYCC" --allow-undef < "joined_$1.cyr" > /dev/null 2> "$T/cd" ) || d_rc=$?
+    check "premise: $1 compiles with its struct's file in front" 0 "$d_rc"
+    rc=$(lint "$1.cyr")
+    check "$1 is LINTED, not refused (exit 0)" 0 "$rc"
+    check "$1 reports a warning count" 1 "$(grep -c 'warnings' "$T/o" || true)"
+}
+dlint d_arr '#derive(Serialize)\nstruct Sq { two: Pt[2]; }' "'two' is an array of another type"
+dlint d_union '#derive(Serialize)\nenum Sh: union { Ci(f64); Po(Pt); }' "variant 'Po' of Sh carries Pt"
+dlint d_matrix '#derive(Serialize, matrix = g(r, c))\nstruct Gr { g: *Pt; r; c; }' "'g' of Gr holds no block"
+for d_t in 'struct Sq { two: Str[2]; }' 'enum Sh: union { Ci(f64); Po(u128); }'; do
+    printf '#derive(Serialize)\n%s\nvar r = 0;\n' "$d_t" > "$T/w/d_never.cyr"
+    rc=$(lint d_never.cyr)
+    check "{ $d_t } has no codec in any file: refused" "yes" "$([ "$rc" != 0 ] && echo yes || echo no)"
+done
+printf '#derive(Serialize)\nenum Sh: union { Ci(f64); Po(Pt); }\nfn a() { var q = ; return q; }\nvar r = 0;\n' > "$T/w/d_broken.cyr"
+rc=$(lint d_broken.cyr)
+check "ANTI-VACUOUS: a syntax error behind such a derive is refused" "yes" "$([ "$rc" != 0 ] && echo yes || echo no)"
 
 echo ""
 if [ "$fails" = "0" ]; then

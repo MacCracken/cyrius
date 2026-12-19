@@ -1570,11 +1570,24 @@ fn PP_DARR_FAM(S, fi): i64 {
     if (PP_DERIVE_WRITER(PP_DFT(S, fi)) == 1) { return 131072; }
     return 0;
 }
+# ⛔ 6.7.23 — 1 = the type named at `t` may be a sibling file's: lint (`--syntax-only`) reads a file alone, where a struct
+# that another file declares and derives is no type at all. The derives' refusals of a type with no codec stand down for it,
+# as the parser's of an unknown type do ("unknown type 'T' for struct field", which lint passes over): `two: Pt[2];` and
+# `V(Pt)` with Pt in another module of the project were "refused by the compiler", in a project that builds. The build has
+# every file, and refuses a type that is in none. CHANGELOG [6.7.23]
+fn _pp_dunseen(t): i64 {
+    if (_syntax_only == 0) { return 0; }
+    if (PP_DERIVE_LAST(t) > 0) { return 0; }
+    if (load8(t) == 0) { return 0; }
+    var i = 0;
+    while (load8(t + i) != 0) { if (load8(t + i) == 60) { return 0; } i = i + 1; }
+    return _pp_dword_in(t, "Str cstring u128 ") == 0;
+}
 # An array whose element has no codec is refused by name: a struct no derive above wrote codecs for, and any other type.
 fn PP_DARR_CHECK(S, field_count): i64 {
     var i = 0;
     while (i < field_count) {
-        if (PP_DFIELD_ARR(i) >= 0) { if (PP_DARR_FAM(S, i) == 0) {
+        if (PP_DFIELD_ARR(i) >= 0) { if (PP_DARR_FAM(S, i) + _pp_dunseen(PP_DFT(S, i)) == 0) {
                 var h = "error: #derive writes and reads an array of i8..i64, u8..u64, f64, f32, bool or a struct #derive'd above; '";
                 PP_DREFUSE_AS(S, h, 107, i, "' is an array of another type (in the declaration of ", 53);
             } }

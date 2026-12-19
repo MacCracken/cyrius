@@ -41,7 +41,7 @@ fn PP_DTAG_SIZE(S, fc): i64 {
 fn PP_DTAG_CHECK(S, fc): i64 {
     var i = 0;
     while (i < fc) {
-        if (PP_DFKIND(S, i) == 8) { if (PP_DERIVE_WRITER(PP_DFT(S, i)) == 0) { PP_DTAG_BAD(S, i); } }
+        if (PP_DFKIND(S, i) == 8) { if (PP_DERIVE_WRITER(PP_DFT(S, i)) + _pp_dunseen(PP_DFT(S, i)) == 0) { PP_DTAG_BAD(S, i); } }
         i = i + 1;
     }
     return 0;
