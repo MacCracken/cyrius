@@ -772,6 +772,10 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     # found bite 5's flat 0 stepped a `: *i32` result by 1. The `+` / `-` loop takes it as its left
     # step (`v + q + 1`), and the `*` / `/` loop skips its own reset (`v * q + 1`). CHANGELOG [6.7.9]
     SPSC(S, _fn_ret_ps(ofi));
+    # ⛔ 6.7.23 — AND A `: f64` / `: f32` OPERATOR FN'S RESULT IS THAT FLOAT, as its free call's and its method call's are
+    # (6.5.21, 6.7.9). It was an untyped word: `q * q + q * q` added two doubles' bits in silence, `-(q * q)` negated them
+    # as an integer, `q * q < 3.0` compared them, and `(q * q) * 2.0` was 0. CHANGELOG [6.7.23]
+    _call_ret_flt(S, GFRS(S, ofi));
     _sc_post_small(S, ofi, opnoff, beg);   # 6.6.11: a <= 8 B struct result, for the destination's type check
     return 0;
 }

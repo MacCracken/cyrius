@@ -79,6 +79,11 @@ does or builds; never a per-repo worklist.*
   that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
 - An f64 value returned in such an element, or from a `: f32` fn, rounds. `a, b = f();` takes an f32 variable.
 
+**An operator fn's `: f64` / `: f32` result is that float**
+- With `fn mul(self, o: V): f64` (a dot product), `(v * w) * 2.0`, `v * w + v * w`, `-(v * w)` and `v * w < 3.0` compute on
+  the value. Each worked on the double's bits as an integer, the sum and the negation without a warning. The fn called by
+  name or as a method was right, and so was `var r: f64 = v * w;`; none of those change.
+
 **`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
 - `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
   `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
