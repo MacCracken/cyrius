@@ -44,20 +44,13 @@
 # cut) -> axis 4b RED alone.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: test_capture_tail: no compiler at $CC"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: test_capture_tail: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-# A PRIVATE wine prefix and wine's own HOME / XDG_CACHE_HOME under $W; the EXIT teardown stops
-# THIS prefix's wineserver and removes its server dir, which `wineserver -k` leaves behind.
+# A PRIVATE wine prefix and wine's own HOME / XDG_CACHE_HOME under $W, torn down by gate.inc's _wine_down.
 WP="$W/wp"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 FAIL=0
 ok()   { echo "  ok $1"; }
 fail() { echo "  FAIL $1"; FAIL=$((FAIL + 1)); }

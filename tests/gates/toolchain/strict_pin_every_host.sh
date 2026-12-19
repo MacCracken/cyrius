@@ -36,18 +36,12 @@ set -u
 G=strict_pin_every_host
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 pass=0; fail=0; skips=0
 ok()  { echo "  ok: $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL: $1"; fail=$((fail+1)); }
@@ -155,7 +149,7 @@ else
        && [ "$r2" = 0 ] && tr -d '\r' < "$T/w7b.raw" | grep -qF "$WARN" && [ "$(magic "$T/d/o2.exe")" = 4d5a ]; then
         ok "W7 cyrius.exe build --strict-pin on the drifted pin: rc 1, the error, no output; without it rc 0 + the warning"
     else bad "W7 cyrius.exe (strict rc $rc, plain rc $r2): $(tr -d '\r' < "$T/w7.raw" | tr '\n' ' ') || $(tr -d '\r' < "$T/w7b.raw" | tr '\n' ' ')"; fi
-    _wine_down
+    _wine_down "$WP"
 fi
 
 echo "$G: $pass passed, $fail failed"

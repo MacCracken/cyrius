@@ -83,8 +83,16 @@
 #   m13 same-version summary `(SKIPPED — …` reworded to `(updated — …`      F3
 #   m14 (6.6.8) the doc-stamp row back on `_stamp_near(…, "Current head:", …, 240, …)`  I2, I3
 #   m15 (6.6.8) the GNU-sed probe removed from version-bump.sh                 J1, J2
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22): m4, m8, m10, m14 (the row accepts the token anywhere) and m15.
+# mutant: failure_uncounted scripts/version-bump.sh _vb_result "_VB_FAIL=$((_VB_FAIL + 1))" => ":" -> "D: a nested-parenthesis stamp exited 0"
+# mutant: stamp_unanchored scripts/version-bump.sh _vb_step_roadmap "sed -E -i \"s/^\\*\\*Current head" => "sed -E -i \"s/\\*\\*Current head" -> "H1: a mid-line quote of the old stamp was rewritten"
+# mutant: two_headers_pass scripts/version-bump.sh _vb_step_changelog "if [ \"$_n\" = \"1\" ]; then" => "if [ \"$_n\" -ge 1 ]; then" -> "H2: a CHANGELOG with two"
+# mutant: quote_is_stamp programs/checks/heap_audit.cyr _stamp_head_exact "if (at == 0 || load8(buf + at - 1) == 10) {" => "if (1 == 1) {" -> "I3: a MID-LINE quote of the new token"
+# mutant: bsd_sed_taken scripts/version-bump.sh - "if sed --version 2>/dev/null | grep -q 'GNU sed'; then" => "if true; then" -> "J1: a non-GNU sed was not refused"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}   # axis I builds the check driver
 VB="$ROOT/scripts/version-bump.sh"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "  FAIL: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
@@ -300,7 +308,7 @@ _expect "H4: the CHANGELOG already at 6.6.7 was modified" '[ "$(cksum < "$T/h4/C
 # row (`cyrius_check --doc-stamp-row`, built from the tree) over scratch roots.
 DRV="$T/drv"
 # Compiled FROM the root: `include "lib/…"` resolves against the compiler's cwd.
-if ! ( cd "$ROOT" && "$ROOT/build/cycc" < programs/checks/main.cyr ) > "$DRV" 2> "$T/drv.err"; then
+if ! ( cd "$ROOT" && "$CC" < programs/checks/main.cyr ) > "$DRV" 2> "$T/drv.err"; then
     _bad "I: the check driver did not compile"
 else
     chmod +x "$DRV"
