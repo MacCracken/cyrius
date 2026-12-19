@@ -124,6 +124,7 @@ include "src/frontend/parse/expr/deref.cyr"
 include "src/frontend/parse/expr/undef.cyr"
 include "src/frontend/parse/expr/factor.cyr"
 include "src/frontend/parse/expr/intrin.cyr"
+include "src/frontend/parse/expr/lanes.cyr"
 include "src/frontend/parse/expr/term.cyr"
 include "src/frontend/parse/expr/pexpr.cyr"
 

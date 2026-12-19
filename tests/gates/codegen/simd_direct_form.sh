@@ -26,6 +26,20 @@
 # non-constant lane count, an operand that is not a 128-bit vector local — it would emit a
 # 16-byte op over the wrong extent. A real batch MUST keep its loop and MUST stay correct over
 # all n elements.
+#
+# AXES 9 AND 10 (6.7.23, issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). Four f64 or eight f32
+# lanes on 256-bit locals took three addresses, stored them, and ran the loop twice; a lane read took the vector's
+# address, and through an inlined reader a 32-byte copy of the vector for one word of it. Axis 9 counts what one
+# fn's operations and lane reads compile to; axis 10 holds the values where the destination is an operand and where
+# something writes the vector between its being passed and its being read. CHANGELOG [6.7.23]
+# mutant: four_lanes_loop src/frontend/parse/expr/intrin.cyr _try_vec_direct "if (n != lanes && n != lanes * 2) { return 0; }" => "if (n != lanes) { return 0; }" -> "axis9: quad"
+# mutant: pair_reload_kept src/frontend/parse/fn/def.cyr _slase_past "left = left - 1;" => "return p - 8;" -> "axis9: chain"
+# mutant: lane_by_address src/frontend/parse/expr/lanes.cyr _lane_ld "if (w == 0) { return 0; }" => "return 0;" -> "axis9: lanes"
+# mutant: lane_of_the_copy src/frontend/parse/expr/lanes.cyr _lane_ld "if (_prov_calm(S, GTI(S)) == 1) { li = src; }" => "" -> "axis9: lanes"
+# mutant: halves_crossed src/backend/x86/float.cyr EMIT_VEC_DIRECT2 "_vmov_bp(S, 0x10, 3, db + 16);" => "_vmov_bp(S, 0x10, 3, db);" -> "axis10"
+# mutant: overlap_ignored src/frontend/parse/fn/def.cyr _slase_past "if (d < 16 || d > 0xFFFFFFF0) { return p; }" => "" -> "axis10"
+# mutant: write_unseen src/frontend/parse/expr/intrin.cyr _prov_dst_ok "if (li == _prov_s0 || li == _prov_s1) { return 0; }" => "" -> "axis10"
+# mutant: later_argument_unseen src/frontend/parse/fn/inline.cyr _inl_prov_arg "if (_ila_arg(S, b, GTI(S)) != 2) { _prov_reset(); }" => "" -> "axis10"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: simd_direct_form: cannot cd to $R"; exit 1; }
@@ -299,5 +313,143 @@ build live
 "$T/live"; VRC=$?
 [ "$VRC" -eq 0 ] || { echo "FAIL simd_direct_form axis8: a LIVE inline-param copy was harvested (code ${VRC}; 1/2 = real call, 4/8 = flat inline)"; exit 1; }
 
-echo "PASS simd_direct_form: direct form + reload elided + no operand forward + residency across links + live copies kept · 16-lane batch keeps its loop and is correct · &global safe · all lanes correct both widths"
+# ── axis 9 — A 256-BIT OPERATION AND A LANE READ ARE THE INSTRUCTIONS THEY NAME (6.7.23) ─────
+# Each fn is called with the addresses of its operands, so its own frame and loads are the same few instructions in
+# each; the counts are of the whole fn. No `jmp`, no index register, no address of a vector.
+cat > "$T/wide.cyr" <<'EOF'
+include "lib/simd.cyr"
+include "lib/syscalls.cyr"
+var G: i64[16];
+fn quad(a: f64v4, b: f64v4): f64v4 { var r: f64v4; f64v_add(&r, &a, &b, 4); return r; }
+fn oct(a: f32v8, b: f32v8): f32v8 { var r: f32v8; f32v_mul(&r, &a, &b, 8); return r; }
+fn chain(n): i64 {
+    var a: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var i = 0;
+    while (i < n) { a = f64v4_mul(f64v4_add(a, a), a); i = i + 1; }
+    store64(&G, f64v4_lane3(a));
+    return 0;
+}
+fn lanes(n): i64 {
+    var a: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var t = 0;
+    while (n > 0) { t = t ^ f64v4_lane0(a) ^ f64v4_lane1(a) ^ f64v4_lane3(a); n = n - 1; }
+    return t;
+}
+fn main(): i64 {
+    chain(0);
+    var x: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var f: i64 = &quad;
+    var g: i64 = &oct;
+    syscall(60, (f == g) + (lanes(2) != 0), 0, 0, 0, 0);
+    return 0;
+}
+var e = main();
+EOF
+# Read from a CYRIUS_DCE=1 build, as axis 7's is: the library's own out-of-line kernels hold the same operations.
+CYRIUS_DCE=1 "$CC" < "$T/wide.cyr" > "$T/wide" 2>/dev/null || { echo "FAIL simd_direct_form: wide fixture did not compile under DCE"; exit 1; }
+chmod +x "$T/wide"
+"$T/wide"; WRC=$?
+[ "$WRC" -eq 0 ] || { echo "FAIL simd_direct_form axis9: the fixture exits ${WRC}, not 0"; exit 1; }
+python3 - "$T/wide" <<'PYEOF' || exit 1
+import re, subprocess, sys
+d = subprocess.run(['objdump', '-d', '--no-show-raw-insn', sys.argv[1]], capture_output=True, text=True).stdout
+ins = [(int(m.group(1), 16), re.sub(r'\s+', ' ', m.group(2)).strip()) for m in re.finditer(r'^\s*([0-9a-f]+):\t(.*)$', d, re.M)]
+at = {a: i for i, (a, _) in enumerate(ins)}
+fns = []
+for i in range(len(ins) - 1):
+    if ins[i][1] == 'push %rbp' and ins[i + 1][1] == 'mov %rsp,%rbp':
+        fns.append(i)
+fns.append(len(ins))
+bodies = [[t for _, t in ins[a:b]] for a, b in zip(fns, fns[1:])]
+bad = 0
+def red(name, why):
+    global bad
+    bad = 1
+    print('FAIL simd_direct_form axis9: %s: %s' % (name, why))
+def whole(b):   # up to the fn's last ret
+    k = max((i for i, t in enumerate(b) if t.startswith('ret')), default=-1)
+    return b[:k + 1]
+PTR = re.compile(r'\(%rdx,%rsi')
+for name, op in (('quad', 'addpd'), ('oct', 'mulps')):
+    hits = [whole(b) for b in bodies if sum(op in t for t in b) == 2 and not any(PTR.search(t) for t in b) and not any(t.startswith('j') for t in b)]
+    if not hits: red(name, 'no fn does it with two %s and no loop' % op); continue
+    n = min(len(b) for b in hits)
+    if n > 18: red(name, '%d instructions, at most 18' % n)
+def loops(need):
+    out = []
+    for i, (a, t) in enumerate(ins):
+        m = re.match(r'^jmp 0x([0-9a-f]+)', t)
+        j = at.get(int(m.group(1), 16)) if m else None
+        if j is not None and j < i and i - j < 200:
+            b = [x for _, x in ins[j:i + 1]]
+            if all(any(w in x for x in b) for w in need): out.append(b)
+    return out
+def first(b, w): return next(i for i, t in enumerate(b) if w in t)
+# the fixture's loop adds and then multiplies; the library's fmadd and dot kernels multiply first
+c = [b for b in loops(['addpd', 'mulpd']) if first(b, 'addpd') < first(b, 'mulpd')]
+if not c: red('chain', 'no loop holds addpd and mulpd')
+else:
+    b = min(c, key=len)
+    if any(PTR.search(t) for t in b): red('chain', 'an operation goes through pointers')
+    sb = None
+    for t in b:
+        m = re.match(r'^movupd %xmm([01]),(-0x[0-9a-f]+)\(%rbp\)$', t)
+        if m: sb = sb or {}; sb[m.group(1)] = m.group(2); continue
+        m = re.match(r'^movupd (-0x[0-9a-f]+)\(%rbp\),%xmm([01])$', t)
+        if m and sb and sb.get(m.group(2)) == m.group(1): red('chain', 'a half just stored is loaded back: ' + t); break
+        if not t.startswith('movupd'): sb = None
+x = [b for b in loops(['xor']) if sum(t.startswith('xor %rcx,%rax') for t in b) >= 3]
+if not x: red('lanes', 'no loop reads lanes')
+else:
+    b = min(x, key=len)
+    if any(t.startswith('lea') and '(%rbp)' in t for t in b): red('lanes', "a lane is read through the vector's address")
+    if any('movupd' in t for t in b): red('lanes', 'the vector is copied to read one word of it')
+if bad: sys.exit(1)
+print('  axis9 ok: 256-bit operations with no loop, no reload of a half, lanes read with no address and no copy')
+PYEOF
+
+# ── axis 10 — AND THE VALUES, WHERE THE SHORTER CODE COULD MISS ONE (6.7.23) ─────────────────
+cat > "$T/alias.cyr" <<'EOF'
+include "lib/simd.cyr"
+include "lib/syscalls.cyr"
+fn bits(n): i64 { return f64_from(n); }
+fn is4(p, a, b, c, d): i64 {
+    if (load64(p) != bits(a) || load64(p + 8) != bits(b)) { return 0; }
+    if (load64(p + 16) != bits(c) || load64(p + 24) != bits(d)) { return 0; }
+    return 1;
+}
+fn bump(p): i64 { store64(p, bits(100)); store64(p + 8, bits(200)); return 0; }
+fn twice(a: f64v4, b: f64v4): f64v4 { f64v_add(&a, &a, &b, 4); f64v_add(&a, &a, &b, 4); return a; }
+fn dbl(a: f64v4, z): f64v4 { var r: f64v4; f64v_add(&r, &a, &a, 4); return r; }
+fn second(a: f64v4, z): i64 { return load64(&a + 8); }
+fn main(): i64 {
+    var bad = 0;
+    var a: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var b: f64v4 = f64v4_make(f64_from(10), f64_from(20), f64_from(30), f64_from(40));
+    var r: f64v4 = twice(a, b);
+    if (is4(&r, 21, 42, 63, 84) == 0) { bad = bad | 1; }
+    f64v_add(&a, &a, &b, 4);
+    if (is4(&a, 11, 22, 33, 44) == 0) { bad = bad | 2; }
+    f64v_sub(&b, &a, &b, 4);
+    if (is4(&b, 1, 2, 3, 4) == 0) { bad = bad | 4; }
+    r = dbl(b, bump(&b));
+    if (is4(&r, 2, 4, 6, 8) == 0) { bad = bad | 8; }
+    b = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    if (second(b, bump(&b)) != bits(2)) { bad = bad | 16; }
+    # halves of two vectors that share sixteen bytes: a store of one is a change to the other
+    var m: f64v4 = f64v4_make(f64_from(5), f64_from(6), f64_from(7), f64_from(8));
+    f64v_add(&m, &m, &m, 2);
+    r = f64v4_add(m, m);
+    if (is4(&r, 20, 24, 14, 16) == 0) { bad = bad | 32; }
+    syscall(60, bad, 0, 0, 0, 0);
+    return 0;
+}
+var e = main();
+EOF
+build alias
+"$T/alias"; ARC=$?
+[ "$ARC" -eq 0 ] || { echo "FAIL simd_direct_form axis10: wrong lanes (code ${ARC}; 1 a parameter written twice, 2/4 the destination an operand, 8/16 a later argument writes the vector, 32 half of it written)"; exit 1; }
+echo "  axis10 ok: aliased destinations and vectors written after they were passed"
+
+echo "PASS simd_direct_form: direct form + reload elided + no operand forward + residency across links + live copies kept · 256-bit operations and lane reads direct · 16-lane batch keeps its loop and is correct · &global safe · all lanes correct both widths"
 exit 0

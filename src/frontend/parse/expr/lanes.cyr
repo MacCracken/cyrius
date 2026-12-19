@@ -1,0 +1,64 @@
+# PARSER — expr: a vector local's lanes read without its address (`_lane_ld`).
+# ================================================================
+
+# The bytes of the vector that is local `li` itself, or 0: no vector, a `*V` pointer, an array of vectors.
+fn _vec_local_bytes(S, li): i64 {
+    if (li < 0) { return 0; }
+    var t = GLTYPE(S, li);
+    if (_is_simd_any(S, t) == 0) { return 0; }
+    if (GLPTRP(S, li) == 1 || GLAEW(S, li) != 0 || GLBARR(S, li) == 1) { return 0; }
+    if (_addr_is_slot_content(S, li) == 1) { return 0; }
+    if (_is_simd128(S, t) == 1) { return 16; }
+    if (_is_simd256(S, t) == 1) { return 32; }
+    return 0;
+}
+# `( & v )` or `( & v + K )` from token `i`, K a number: `_ln_li` the local v, `_ln_k` the offset, and the token of the
+# `)` (or of the `,` where `z` is 31) that ends the address. 0 = another shape, or v no vector local.
+var _ln_li = 0;
+var _ln_k = 0;
+fn _lane_at(S, i, z): i64 {
+    if (TOKTYP(S, i) != 10) { return 0; }
+    if (TOKTYP(S, i + 1) != 27) { return 0; }
+    if (TOKTYP(S, i + 2) != 2) { return 0; }
+    _ln_k = 0;
+    var e = i + 3;
+    if (TOKTYP(S, e) == 6) {
+        if (TOKTYP(S, e + 1) != 1) { return 0; }
+        _ln_k = TOKVAL(S, e + 1);
+        e = e + 2;
+    }
+    if (TOKTYP(S, e) != z) { return 0; }
+    _ln_li = FINDLOCAL(S, TOKVAL(S, i + 2));
+    if (_vec_local_bytes(S, _ln_li) == 0) { return 0; }
+    return e;
+}
+# ⛔ 6.7.23 — A LANE IS READ FROM THE FRAME, NOT THROUGH THE VECTOR'S ADDRESS. `load64(&v + 8)`, what every lane reader in
+# lib/simd.cyr is, took v's address, added to it and loaded through it; and an inlined reader's `v` was a copy of the
+# caller's vector made for that one word, two 16-byte loads and two stores for an f64v4
+# (issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). The word is at a known place in the frame:
+# one load. A parameter the body has not written is read in the caller's variable, as a vector builtin reads it
+# (`_prov_calm`), so its copy is dead and goes. The address is not taken, so it costs the fn no tail call.
+# `typ` is the load's token, the cursor on it. 1 = done. x86; elsewhere, and for any other address, the ordinary load.
+# CHANGELOG [6.7.23]
+fn _lane_ld(S, typ): i64 {
+    if (_AARCH64_BACKEND != 0) { return 0; }
+    if (_TARGET_CX != 0) { return 0; }
+    var w = 0;
+    if (typ == 25) { w = 1; }
+    if (typ == 42) { w = 2; }
+    if (typ == 43) { w = 4; }
+    if (typ == 44) { w = 8; }
+    if (w == 0) { return 0; }
+    if (GINFN(S) != 1 || _cur_fn_coro == 1) { return 0; }
+    var e = _lane_at(S, GTI(S) + 1, 11);
+    if (e == 0) { return 0; }
+    var li = _ln_li;
+    if (_ln_k < 0 || _ln_k + w > _vec_local_bytes(S, li)) { return 0; }
+    var src = _prov_src(li);
+    if (src != li) { if (_prov_calm(S, GTI(S)) == 1) { li = src; } }
+    _prov_read(li);
+    EVLANE_LD(S, _F64V_DISP(li) + _ln_k, w);
+    SPSC(S, 1);
+    STI(S, e + 1);
+    return 1;
+}

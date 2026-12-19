@@ -326,9 +326,11 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
     if (TOKTYP(S, d_t + 8) != 31) { return 0; }
     if (TOKTYP(S, d_t + 9) != 1) { return 0; }
     if (TOKTYP(S, d_t + 10) != 11) { return 0; }
-    # The lane count must be exactly the 16 bytes one xmm holds. Anything else is a real batch
-    # and must keep the loop.
-    if (TOKVAL(S, d_t + 9) != lanes) { return 0; }
+    # The lane count must be exactly the 16 bytes one xmm holds, or (6.7.23) the 32 of two: four f64 lanes or eight
+    # f32 ones, on 256-bit locals, took the pointers and the loop for two iterations. Anything else is a real batch and
+    # must keep the loop.
+    var n = TOKVAL(S, d_t + 9);
+    if (n != lanes && n != lanes * 2) { return 0; }
     var d_r = FINDLOCAL(S, TOKVAL(S, d_t + 1));
     var d_a = FINDLOCAL(S, TOKVAL(S, d_t + 4));
     var d_b = FINDLOCAL(S, TOKVAL(S, d_t + 7));
@@ -348,13 +350,20 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
         d_a = _prov_src(d_a);
         d_b = _prov_src(d_b);
     }
-    # ⚠ ALL THREE must be 128-bit vector locals. The loop form is bounded by `n` and merely
-    # over-reads a too-small slot; the direct form writes 16 bytes UNCONDITIONALLY, so a 1-slot
+    # ⚠ ALL THREE must be vector locals of the width written. The loop form is bounded by `n` and merely
+    # over-reads a too-small slot; the direct form writes 16 (32) bytes UNCONDITIONALLY, so a 1-slot
     # i64 local would smash its neighbour.
-    if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
-    EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    if (n == lanes) {
+        if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    } else {
+        if (_is_simd256(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT2(S, op, d_r, d_a, d_b, dbl);
+    }
     STI(S, d_t + 11);   # consume `&r , &a , &b , N )`
     return 1;
 }
