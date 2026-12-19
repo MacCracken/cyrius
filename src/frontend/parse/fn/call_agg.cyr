@@ -236,17 +236,33 @@ fn _return_struct_call(S): i64 {
 # `var G: W1<Pt> = mkw(gp)` was never refused (rc 139) — and also run by the declaration-zone
 # replay (`_gvi_expr`), which never reached it at all: a `var G: Pt = mkp(2);` before the first
 # top-level statement compiled clean and SIGSEGV'd on `G.x`. CHANGELOG [6.6.11]
+# 6.7.23: in any parentheses - `var G: P = (mkp());` compiled after the first statement and read `G.b` through the first
+# word - and reported at the callee's name there too (it stood at the `=`). CHANGELOG [6.7.23]
 fn _refuse_toplevel_pair_init(S, pscale, ti): i64 {
     if (pscale >= 0) { return 0; }
+    var k = 0;
+    while (TOKTYP(S, ti) == 10) { ti = ti + 1; k = k + 1; }
     if (_gcall_open(S, ti) < 0) { return 0; }
     if (_call_dotted(S, ti) == 1) { return 0; }   # 6.6.12: `_call_field` refuses a field of it
-    if (_call_ends_at(S, ti, 5) == 0) { return 0; }   # 6.7.6: a left operand refuses itself
+    if (k == 0) { if (_call_ends_at(S, ti, 5) == 0) { return 0; } }   # 6.7.6: a left operand refuses itself
+    else {
+        var e = _call_close(S, _gcall_open(S, ti)) + 1;
+        while (k > 0) {
+            if (TOKTYP(S, e) != 11) { return 0; }
+            e = e + 1;
+            k = k - 1;
+        }
+        if (TOKTYP(S, e) != 5) { if (_dt_rhs_end(S, e) == 0) { return 0; } }
+    }
     var fi = _gen_resolve_call(S, ti);
     if (fi < 0) { return 0; }
     if (_grc_err < 0) { return 0; }   # a failed instantiation: the call refuses itself, once
     if (_ret_agg_class(S, fi) != 1) { return 0; }
     if (GFRS(S, fi) != 0 - pscale) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
     _refuse_toplevel_struct_call(S, TOKVAL(S, ti));
+    STI(S, sv);
     return 0;
 }
 
