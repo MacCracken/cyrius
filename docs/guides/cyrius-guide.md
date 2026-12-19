@@ -5086,8 +5086,10 @@ process, and grows the builder through the builder's own Allocator. On a struct 
 - **Beside `#derive(Serialize, matrix = cov(rows, cols))`** the block is written as its rows, `cov: [[1.0, 0.0], [0.0, 1.0]]`, and the
   two counts are left out, as in the JSON. The other options of `Serialize` change nothing here.
 - It stacks with the other derives in any order, and a `public` type's is public. A fn `T_debug` the program defines itself
-  replaces the derive's when it takes three parameters (the duplicate-fn warning), and stops the build when it takes another
-  number.
+  meets the derive's: with three parameters the later of the two definitions wins (the duplicate-fn warning), so the program's
+  is the one called only when it stands below the type; with another number the build stops.
+- Beside `#derive(accessors)` no field may be called `debug`: its getter would be `T_debug` too. The build stops and names the
+  field. `to_json` and `to_json_a` beside a JSON derive, and a field `set_x` beside a field `x`, are refused the same way.
 
 ## Derive Serialize on a struct
 
@@ -5143,9 +5145,9 @@ type no derive registers — an enum `#derive`d anywhere in the unit has its own
 written through that `<type>_to_json` in both writers, a negative answer from it counted as -1; it can
 still end the process itself. A program that already defines a fn named `T_to_json_a` for a derived
 struct `T` (or `E_to_json_a` for a derived enum `E`) now meets the derive's: one taking 3 parameters
-gets the duplicate-fn warning and replaces the derive's writer — the last definition wins, and a nested
-struct's `_to_json_a` then calls the user's fn — while one taking any other number of parameters stops
-the build (`duplicate fn 'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes
+gets the duplicate-fn warning, and the last definition wins: below the type the program's replaces the
+derive's writer, and a nested struct's `_to_json_a` then calls it; above the type the derive's replaces the
+program's. One taking any other number of parameters stops the build (`duplicate fn 'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes
 3`). Rename it.
 
 ```cyrius

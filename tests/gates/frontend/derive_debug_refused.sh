@@ -11,6 +11,7 @@
 #   O  `name`: no quoted text, an empty one, a backslash, given twice, on an enum; an option of another derive
 #   L  what Debug alone brings: no JSON fn, no accessor, no bayan; a type with no float needs no lib/float_text.cyr
 #   J  an enum that derives Debug alone is to a Serialize what one with no derive is: its JSON fns are the program's
+#   U  a `T_debug` of the program's: the later of the two definitions wins, with a warning; another parameter count stops the build
 #   G  beside accessors: a field whose getter is a fn another derive writes, or another field's setter
 #   X  a type the walk cannot read and the parser takes (none: a compiler that has lost `*fn( .. )` again) stops the build
 #   S  cyrius lint of one file (--syntax-only) takes a type and a printer that other files have
@@ -28,6 +29,7 @@
 # mutant: fnptr_stops src/frontend/lex/pp/derive.cyr PP_DPTR "{ return PP_DFNPTR(base, p, end); }" => "{ return p; }" -> "L4"
 # mutant: stop_unsaid src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "{ _pp_dchk_pending = 3; }" => "{ _pp_dchk_pending = 0; }" -> "X1"
 # mutant: stop_said_twice src/frontend/parse/types/struct_def.cyr _sd_end "if (_had_error == 1) { _sd_mark(sid); }" => "if (_had_error == 2) { _sd_mark(sid); }" -> "P3"
+# mutant: own_below_unseen src/frontend/lex/pp/debug.cyr PP_DBG_HEAD "\"_debug(p, sb, alternate) {\\n\"" => "\"_debug(p, sb, alternate, _x) {\\n\"" -> "U1"
 # mutant: clash_unseen src/frontend/lex/pp/accessor.cyr PP_DERIVE_ACCESSORS_BODY "{ PP_DACC_CLASH(S, field_count); }" => "{ op = op + 0; }" -> "G1"
 # mutant: clash_same_count src/frontend/lex/pp/accessor.cyr PP_DACC_CLASH "if (a > 0) { if (a != g) {" => "if (a > 0) { if (a > 0) {" -> "G4"
 # mutant: clash_setter src/frontend/lex/pp/accessor.cyr PP_DACC_CLASH "if (j >= 0) {" => "if (j > fc) {" -> "G3"
@@ -162,6 +164,27 @@ echo "J — an enum that derives Debug alone, in a struct that derives Serialize
 runs J1 "its JSON fns are the program's" '{"k":"own"}T { k: KA }' \
     "include \"lib/result.cyr\"\ninclude \"lib/hashmap.cyr\"\ninclude \"lib/io.cyr\"\ninclude \"lib/bayan.cyr\"\n${D}enum K { KA = 2; KB; }\nfn K_to_json(p, sb): i64 { str_builder_add_cstr(sb, \"\\\\\"own\\\\\"\"); return 0; }\nfn K_from_json(p): i64 { return 0; }\n#derive(Serialize)\n${D}struct T { k: K; }\n${SHOW}fn m(): i64 { var t: T; t.k = KA; var sb = str_builder_new(); T_to_json(&t, sb); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
 
+echo "U — a T_debug of the program's"
+OWN='fn T_debug(p, sb, alt): i64 { return str_builder_add_cstr(sb, "mine"); }\n'
+# <row> <what> <want on stdout> <line of the second definition below the header> <source>: builds with that one warning
+later() {
+    comp "$5"
+    want="warning:<source>:$((N + $4)):"
+    got=$(grep -E '^(error|warning)' "$T/r.err")
+    if [ "$rc" -ne 0 ]; then bad "$1: $2 — rc $rc: $got"; return; fi
+    case $got in "$want"*": duplicate fn 'T_debug' (last definition wins; first defined in <source>)") ;; *) bad "$1: $2 — said '$got'"; return ;; esac
+    chmod +x "$T/r.bin"; got=$("$T/r.bin" 2>&1) || true
+    if [ "$got" = "$3" ]; then ok "$1: $2"; else bad "$1: $2 — '$got', want '$3'"; fi
+}
+later U1 "above the type: the derive's wins" 'T { x: 0 }' 3 "$OWN${D}struct T { x; }\n${SHOW}$FZ"
+later U1 "below it: the program's" 'mine' 3 "${D}struct T { x; }\n$OWN${SHOW}$FZ"
+for w in above below; do
+    OWN2='fn T_debug(p, sb): i64 { return 0; }\n'
+    if [ $w = above ]; then comp "$OWN2${D}struct T { x; }\n$END"; else comp "${D}struct T { x; }\n$OWN2$END"; fi
+    if [ "$rc" -ne 0 ] && grep -q "^error:.*: duplicate fn 'T_debug' disagrees about arity" "$T/r.err"; then ok "U2: two parameters, $w it: the build stops"
+    else bad "U2: two parameters, $w it — rc $rc, '$(grep -m1 '^error' "$T/r.err")'"; fi
+done
+
 echo "G — beside accessors"
 A='#derive(accessors)\n'
 JH='include "lib/result.cyr"\ninclude "lib/hashmap.cyr"\ninclude "lib/io.cyr"\ninclude "lib/bayan.cyr"\n'
@@ -201,7 +224,7 @@ if ! grep -q 'derive' "$T/r.err"; then ok "S1: a type and a printer other files 
 comp "${D}struct T { q: u128; }\n" --syntax-only
 if [ "$rc" -ne 0 ]; then ok "S2: a u128 is in no file"; else bad "S2: a u128 passes lint"; fi
 
-if [ "$rows" -lt 66 ]; then bad "only $rows rows ran (floor 66)"; fi
+if [ "$rows" -lt 70 ]; then bad "only $rows rows ran (floor 70)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"

@@ -79,8 +79,8 @@ does or builds; never a per-repo worklist.*
   `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float. A port of a
   Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form.
 - ⚠ A `#derive(Debug)` line was a comment through 6.7.22. Left above a type whose `T_debug` the program writes by hand, it now
-  meets that fn: with three parameters the program's stays, with a `duplicate fn` warning; with another number the build stops.
-  Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
+  meets that fn. With three parameters the later of the two definitions wins, with a `duplicate fn` warning: the program's only
+  when it stands below the type, the derive's when it stands above. With another number the build stops. Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
 - What differs from rustc's text: the characters Rust escapes because they do not print, the control ones aside, stand as they
   are; a 0 handle is `null`.
 
