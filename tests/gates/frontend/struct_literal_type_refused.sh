@@ -231,6 +231,31 @@ syscall(60, f());
 refuse "R14b Box { q, 1, 2, 3 }: a refusal, then extras" "cannot copy 'q' into a struct field of a different struct type: 'v'" "$T"'fn f(): i64 { var q: Q; var b = Box { q, 1, 2, 3 }; return b.n; }
 syscall(60, f());
 ' only
+# ZS (6.7.22): a ZERO-SIZE field (`struct ZE { }`) takes no element. It parsed the next element as its own and carried it
+# on unchecked, so an element past the last field was dropped (ZS1), a non-bool went into a bool (ZS2, and nested ZS3),
+# and a struct of another type was named against the empty field (ZS4 names the field it reaches). The accepted shapes
+# are tests/tcyr/crossos/struct_literal_zero_size_field.tcyr. Measured (2026-12-18, CYCC= the compiler before the fix):
+# RED ZS1 ZS2 ZS3 (they built) ZS4 (the wrong field).
+ZT='struct ZE { }
+struct ZQ { a; b; c; }
+struct ZP { x; y; }
+struct ZB { e: ZE; b: bool; }
+'
+refuse "ZS1 an element past a zero-size field" "expected '}', got number 5" "$ZT"'struct ZH { e: ZE; }
+fn f(): i64 { var h = ZH { 5 }; return 0; }
+syscall(60, f());
+' only
+refuse "ZS2 a non-bool after a zero-size field" "cannot store a value that is not a bool into bool field 'b'" "$ZT"'fn f(): i64 { var h = ZB { 5 }; return 0; }
+syscall(60, f());
+' only
+refuse "ZS3 the same nested, carried" "cannot store a value that is not a bool into bool field 'b'" "$ZT"'struct ZH { o: ZB; k; }
+fn f(): i64 { var h = ZH { 5, 6 }; return 0; }
+syscall(60, f());
+' only
+refuse "ZS4 another struct after a zero-size field" "cannot copy 'q' into a struct field of a different struct type: 'p'" "$ZT"'struct ZH { e: ZE; p: ZP; }
+fn f(): i64 { var q: ZQ; var h = ZH { q }; return 0; }
+syscall(60, f());
+' only
 # The top-level refusal is the ONLY error: the refused value is taken as the whole nested field, not
 # descended into (which reported the values it was then short as "unexpected '}'").
 T5="$T"'fn mkbig(a): Big { var p: Big; p.a = a; p.b = a + 1; p.c = a + 2; return p; }

@@ -200,6 +200,7 @@ fn _spi_leaf(S, tidx, si, fi, off): i64 {
 fn _spi_nested(S, tidx, li, si, fi, off): i64 {
     var ft = GETFTYPE(S, si, fi);
     var est = 0 - 1;   # the element's first token, when it starts here
+    if (_spi_zskip(S, ft) == 1) { return 0; }   # 6.7.22: a zero-size field and an element that is not its own
     if (_spi_pk == 0) {
         if (PEEKT(S) == 14) { return _spi_short(S); }   # 6.7.16
         est = GTI(S);
@@ -244,13 +245,50 @@ fn _spi_took(S): i64 {
     return 0;
 }
 
+# ⛔ 6.7.22 — A ZERO-SIZE FIELD HOLDS NO LEAF, SO THE ELEMENT IS THE NEXT FIELD'S. With `struct E { }` as the first field
+# of `struct O { e: E; f: f32; }`, `O { 1.5 }` parsed the 1.5 as e's element and carried it on: f was never checked or
+# rounded (it read 0.0), a `5` went into a bool silently, a struct or `Str` value was refused as a struct of another
+# type than e ("cannot copy 'q' into a struct field of a different struct type: 'e'"), and `H { 5 }` with e H's only
+# field dropped the 5. A zero-size nested field now takes an element only when it is a value of the field's own struct
+# (`O { e0, 1.5 }`), and the walks to a nested struct's first leaf step over such a field (`_spi_ff`).
+# tests/tcyr/crossos/struct_literal_zero_size_field.tcyr. CHANGELOG [6.7.22]
+# 1 = nested field type `ft` takes zero bytes and neither the carried value nor the element at the cursor is its own.
+fn _spi_zskip(S, ft): i64 {
+    if (STRUCTSZ(S, ft - 1) != 0) { return 0; }
+    if (_spi_pk == 1 || _spi_pk == 3) {
+        if (_spi_ps == ft) { return 0; }
+        return 1;
+    }
+    if (_spi_pk != 0) { return 1; }
+    if (PEEKT(S) == 14) { return 0; }
+    var st = GTI(S);
+    var e = _slit_eend(S, st);
+    if (e < 0) { return 1; }
+    var cp = _hl_cp;
+    var t = _pf_ty(S, st, e);
+    _hl_cp = cp;
+    if (t == ft) { return 0; }
+    return 1;
+}
+# The first field of struct `t` that takes a byte, or -1.
+fn _spi_ff(S, t): i64 {
+    var n = GETFCOUNT(S, t - 1);
+    var i = 0;
+    while (i < n) {
+        if (FIELDSZ(S, GETFTYPE(S, t - 1, i)) != 0) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
 # Is struct `want` the type of a nested struct reached through `ft`'s FIRST fields?
 fn _spi_chain_has(S, ft, want): i64 {
     var t = ft;
     while (_spi_is_nested(S, t) == 1) {
         if (t == want) { return 1; }
-        if (GETFCOUNT(S, t - 1) == 0) { return 0; }
-        t = GETFTYPE(S, t - 1, 0);
+        var i = _spi_ff(S, t);
+        if (i < 0) { return 0; }
+        t = GETFTYPE(S, t - 1, i);
     }
     return 0;
 }
@@ -260,9 +298,10 @@ var _spi_first_fn = 0;   # 6.7.3: that leaf's field name
 fn _spi_first_fk(S, ft): i64 {
     var t = ft;
     while (_spi_is_nested(S, t) == 1) {
-        if (GETFCOUNT(S, t - 1) == 0) { return 0; }
-        var t2 = GETFTYPE(S, t - 1, 0);
-        if (_spi_is_nested(S, t2) == 0) { _spi_first_fn = GETFNAME(S, t - 1, 0); return _fk_bx(S, t - 1, 0); }
+        var i = _spi_ff(S, t);
+        if (i < 0) { return 0; }
+        var t2 = GETFTYPE(S, t - 1, i);
+        if (_spi_is_nested(S, t2) == 0) { _spi_first_fn = GETFNAME(S, t - 1, i); return _fk_bx(S, t - 1, i); }
         t = t2;
     }
     return 0;
@@ -417,8 +456,9 @@ fn _spi_dstr(S, ft, ti, e, fnm): i64 {
 fn _spi_first_str(S, ft): i64 {
     var t = ft;
     while (_spi_is_nested(S, t) == 1) {
-        if (GETFCOUNT(S, t - 1) == 0) { return 0; }
-        t = GETFTYPE(S, t - 1, 0);
+        var i = _spi_ff(S, t);   # 6.7.22: past a zero-size field
+        if (i < 0) { return 0; }
+        t = GETFTYPE(S, t - 1, i);
     }
     return IS_STR_FIELD(S, t);
 }

@@ -1,0 +1,57 @@
+# struct_literal_zero_size_field.tcyr — a zero-size field takes no element of a positional struct literal (6.7.22).
+#
+# THE DEFECT (measured on 6.7.21's compiler, every target: the frontend's literal walk). With `struct ZE { }` as the
+# first field of `struct ZF { e: ZE; f: f32; }`, the element was parsed as e's and carried on to f unchecked: `ZF { 1.5 }`
+# left the binary64 word's low half in f (it read 0.0), and a struct or `Str` element (`ZP { q }`) was refused as a
+# struct of another type than e. A zero-size field now takes an element only when it is a value of its own struct.
+# The refusals (an element past the last field, a non-bool into a bool) are tests/gates/frontend/
+# struct_literal_type_refused.sh's ZS rows. Mutation: `_spi_zskip` (src/frontend/parse/decl/struct_lit.cyr) answering 0 -
+# this file stops compiling.
+include "lib/assert.cyr"
+include "lib/str.cyr"
+
+struct ZE { }
+struct ZPt { x; y; }
+struct ZF { e: ZE; f: f32; }
+struct ZFH { o: ZF; k; }
+struct ZP { e: ZE; p: ZPt; }
+struct ZPH { o: ZP; k; }
+struct ZS { e: ZE; s: Str; }
+struct ZSH { o: ZS; k; }
+struct ZN { e: ZE; n; }
+struct ZM { a; e: ZE; b; }
+
+var zg = ZF { 1.5 };
+var zgh = ZFH { 2.5, 6 };
+
+fn zmk(): ZE { var r: ZE; return r; }
+fn zpt(x, y): ZPt { var r = ZPt { x, y }; return r; }
+
+fn f32_x10(v: f32): i64 { return f64_to(f32_to(v) * 10.0); }
+
+fn z_local_f32(): i64 { var o = ZF { 1.5 }; return f32_x10(o.f); }
+fn z_nested_f32(): i64 { var h = ZFH { 1.5, 2 }; return f32_x10(h.o.f) * 10 + h.k; }
+fn z_struct(): i64 { var q = ZPt { 3, 4 }; var o = ZP { q }; return o.p.x * 10 + o.p.y; }
+fn z_struct_call(): i64 { var o = ZP { zpt(5, 6) }; return o.p.x * 10 + o.p.y; }
+fn z_struct_nested(): i64 { var q = ZPt { 3, 4 }; var h = ZPH { q, 5 }; return h.o.p.x * 100 + h.o.p.y * 10 + h.k; }
+fn z_str(): i64 { var a: Str = str_from("abc"); var o = ZS { a }; return str_len(o.s); }
+fn z_str_nested(): i64 { var a: Str = str_from("abc"); var h = ZSH { a, 5 }; return str_len(h.o.s) * 10 + h.k; }
+fn z_own_name(): i64 { var e0: ZE; var o = ZN { e0, 6 }; return o.n; }
+fn z_own_call(): i64 { var o = ZN { zmk(), 7 }; return o.n; }
+fn z_own_wrap(): i64 { var e0: ZE; var o = ZN { (e0), 8 }; return o.n; }
+fn z_middle(): i64 { var o = ZM { 1, 2 }; return o.a * 10 + o.b; }
+
+assert_eq(z_local_f32(), 15, "an f32 after a zero-size field is rounded: 1.5");
+assert_eq(z_nested_f32(), 152, "the same inside a nested struct field");
+assert_eq(f32_x10(zg.f), 15, "a global's literal");
+assert_eq(f32_x10(zgh.o.f) * 10 + zgh.k, 256, "a global's nested literal");
+assert_eq(z_struct(), 34, "a whole struct value goes to the field after the zero-size one");
+assert_eq(z_struct_call(), 56, "a call's struct result too");
+assert_eq(z_struct_nested(), 345, "a struct value reaches the first field that holds bytes, nested");
+assert_eq(z_str(), 3, "a Str value goes to the Str field after the zero-size one");
+assert_eq(z_str_nested(), 35, "the same nested");
+assert_eq(z_own_name(), 6, "a value of the zero-size struct itself is its element");
+assert_eq(z_own_call(), 7, "a call returning it is too");
+assert_eq(z_own_wrap(), 8, "in parentheses too");
+assert_eq(z_middle(), 12, "a zero-size field between two fields takes nothing");
+var r = assert_summary();
