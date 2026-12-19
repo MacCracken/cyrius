@@ -474,7 +474,22 @@ cascade_legs BN7 1 'fn f(): i64 { var 170000000 = 5; var z = 1; return z; }\n' "
 cascade_legs BN8 1 'var 170000000 = 5;\nvar z = 1;\nfn f(): i64 { return z; }\n' "1:5: expected identifier, got number 170000000"
 cascade_legs BN9 1 'struct B { a; z; }\nfn f(): i64 { var b = B { a: 1, 170000000: 2 }; return b.z; }\n' "2:33: expected identifier, got number 170000000"
 cascade_legs BN10 1 'struct B { a: i64 5; z: i64; }\n'"$BU" "1:19: expected identifier, got number 5"
-[ "$kfail" -eq 0 ] || { echo "FAIL: dx_multi_error: $kfail cascade row(s) red (K1-K16, KT1-KT4, Z1-Z13, ZO1-ZO13, KH1-KH6, G1-G2, L1-L13, F1-F14, D1-D11, RI1-RI16, BN1-BN10)"; exit 1; }
+# BN11-BN18 (6.7.22) — a classic-for step reads its first token as a name with no "expected" before it. BN11-BN14 a number
+#     past the pool's end, rc 139 on every leg through this lane's c7354e17a; BN15 one inside it (it was "undefined variable
+#     'in'"); BN16 a float, BN17 a string; BN18 the control, a builtin's call keeps "expected '='".
+# mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
+bnf() {   # <row> <step> <message>
+    cascade_legs "$1" 1 'fn f(): i64 { var p: i64[2]; for (var i = 0; i < 3; '"$2"') { i += 1; } return 0; }\n' "1:$3"
+}
+bnf BN11 '170000000 += 1' '53: expected identifier, got number 170000000'
+bnf BN12 '170000000 = 1' '53: expected identifier, got number 170000000'
+bnf BN13 '170000000.x = 1' '53: expected identifier, got number 170000000'
+bnf BN14 '170000000[0] = 1' '53: expected identifier, got number 170000000'
+bnf BN15 '5 += 1' '53: expected identifier, got number 5'
+bnf BN16 '1.5 += 1' '53: expected identifier, got float literal'
+bnf BN17 '"abc" = 1' '53: expected identifier, got string'
+bnf BN18 'store64(&p, 1)' "60: expected '=', got '('"
+[ "$kfail" -eq 0 ] || { echo "FAIL: dx_multi_error: $kfail cascade row(s) red (K1-K16, KT1-KT4, Z1-Z13, ZO1-ZO13, KH1-KH6, G1-G2, L1-L13, F1-F14, D1-D11, RI1-RI16, BN1-BN18)"; exit 1; }
 
 # 3) VALID input still compiles + emits (no false positive).
 printf 'fn main(): i64 { return 42; }\n' > "$T"
