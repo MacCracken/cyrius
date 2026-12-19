@@ -1,0 +1,40 @@
+# tls_handshake_alert.txt — THE NATIVE TLS HANDSHAKE'S FAILED WRITES, AS DECLARED MUTANTS (6.7.22): a write of the
+# handshake that the socket refuses reports the alert the peer had already sent. One mutant per write site (W: the site
+# fails the ctx with the write's own code, as it did) and one per rule of the reader (R). The syntax and what the
+# driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+# ⚠ An anchor names the module's text as it stands at 6.7.22. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+W1 lib/tls_native_conn.cyr _tn_connect_hs "_tn_hs_write_fail(ctx, sock_fd, chw, _TN_WR_CLEAR)" => "_tn_ctx_fail(ctx, chw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 ClientHello, a plaintext alert: TLS_ERR_ALERT"
+W2 lib/tls_native_conn.cyr _tn_connect_hs "_tn_hs_write_fail(ctx, sock_fd, c2w, _TN_WR_CLEAR)" => "_tn_ctx_fail(ctx, c2w)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 second ClientHello, a plaintext alert: TLS_ERR_ALERT"
+W3 lib/tls_native_conn.cyr _tn_connect_hs "_tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_FIN)" => "_tn_ctx_fail(ctx, fw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, an alert under the application keys: TLS_ERR_ALERT"
+W4 lib/tls_native_conn.cyr _tn_accept_hs "_tn_hs_write_fail(ctx, sock_fd, hrw, _TN_WR_CLEAR)" => "_tn_ctx_fail(ctx, hrw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 HelloRetryRequest, a plaintext alert: TLS_ERR_ALERT"
+W5 lib/tls_native_conn.cyr _tn_accept_hs "_tn_hs_write_fail(ctx, sock_fd, shw, _TN_WR_CLEAR)" => "_tn_ctx_fail(ctx, shw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 ServerHello, a plaintext alert: TLS_ERR_ALERT"
+W6 lib/tls_native_conn.cyr _tn_accept_hs "_tn_hs_write_fail(ctx, sock_fd, flw, _TN_WR_HS)" => "_tn_ctx_fail(ctx, flw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 server flight, an alert under the handshake keys: TLS_ERR_ALERT"
+W7 lib/tls_native_hs12.cyr tls_native_connect_12 "_tn_hs_write_fail(ctx, sock_fd, chw, _TN_WR_12)" => "_tn_ctx_fail(ctx, chw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 ClientHello, a plaintext alert: TLS_ERR_ALERT"
+W8 lib/tls_native_hs12.cyr tls_native_connect_12 "_tn_hs_write_fail(ctx, sock_fd, ckw, _TN_WR_12)" => "_tn_ctx_fail(ctx, ckw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 ClientKeyExchange, a plaintext alert: TLS_ERR_ALERT"
+W9 lib/tls_native_hs12.cyr tls_native_connect_12 "_tn_hs_write_fail(ctx, sock_fd, ccw, _TN_WR_12)" => "_tn_ctx_fail(ctx, ccw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 client ChangeCipherSpec, a plaintext alert: TLS_ERR_ALERT"
+W10 lib/tls_native_hs12.cyr tls_native_connect_12 "_tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_12)" => "_tn_ctx_fail(ctx, fw)" -> crossos/tls_native_handshake_write_alert.tcyr "its Finished's write fails on the reset: TLS_ERR_ALERT (it was TLS_ERR_IO)"
+W11 lib/tls_native_hs12.cyr _tn_12_server_hs "_tn_hs_write_fail(ctx, sock_fd, flw, _TN_WR_12)" => "_tn_ctx_fail(ctx, flw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 server flight, a plaintext alert: TLS_ERR_ALERT"
+W12 lib/tls_native_hs12.cyr _tn_12_server_hs "_tn_hs_write_fail(ctx, sock_fd, ccw, _TN_WR_FIN)" => "_tn_ctx_fail(ctx, ccw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 server ChangeCipherSpec, a sealed alert: TLS_ERR_ALERT"
+W13 lib/tls_native_hs12.cyr _tn_12_server_hs "_tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_FIN)" => "_tn_ctx_fail(ctx, fw)" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 server Finished, a sealed alert: TLS_ERR_ALERT"
+
+# the reader's rules
+R1 lib/tls_native_conn.cyr _tn_hs_write_fail "if (w == TLS_ERR_IO)" => "if (w < 0)" -> crossos/tls_native_handshake_write_alert.tcyr "a deadline that passed, an alert queued: TLS_ERR_TIMEOUT"
+R2 lib/tls_native_conn.cyr _tn_queued_full "fd_wait_ready(fd, 0, 0)" => "fd_wait_ready(fd, 0, 3000)" -> crossos/tls_native_handshake_write_alert.tcyr "  …at once, the peer alive"
+R3 lib/tls_native_conn.cyr _tn_queued_buf "    if (_tn_tx_read != 0) { return 0; }\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "a custom read_fn, the default write fails, an alert queued: TLS_ERR_IO"
+R4 lib/tls_native_conn.cyr _tn_queued_buf "    if (_tn_tx_write != 0) { return 0; }\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "a custom write_fn fails, an alert queued: TLS_ERR_IO"
+# a plaintext alert believed once the peer writes under keys: from the ServerHello, then from a 1.2 ChangeCipherSpec
+R5 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (phase == _TN_WR_HS || phase == _TN_WR_FIN) { sealed = 1; }" => "if (phase == _TN_WR_HS) { sealed = 1; }" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, a FORGED plaintext alert: TLS_ERR_IO"
+R6 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (phase == _TN_WR_HS || phase == _TN_WR_FIN) { sealed = 1; }" => "if (phase == _TN_WR_FIN) { sealed = 1; }" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 server flight, a FORGED plaintext alert: TLS_ERR_IO"
+R7 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (phase == _TN_WR_12) { sealed = 1; }" => "" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 client Finished, a FORGED plaintext alert after the ChangeCipherSpec: TLS_ERR_IO"
+# the peer's one ChangeCipherSpec: passed over where the read takes one, never after its Finished
+R8 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (_tn_ccs_take(ctx, inbuf, rl) == 0) { return TLS_ERR_IO; }" => "return TLS_ERR_IO;" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 second ClientHello, a ChangeCipherSpec and the alert: TLS_ERR_ALERT"
+R9 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (phase == _TN_WR_FIN) { return TLS_ERR_IO; }" => "" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, a ChangeCipherSpec after the server's Finished: TLS_ERR_IO"
+# which keys: the peer's handshake keys by our role, the server's application keys after its Finished
+R10 lib/tls_native_conn.cyr _tn_hs_queued_alert "load64(ctx + TLS_CTX_OFF_ROLE) == TLS_ROLE_CLIENT" => "1 == 1" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 server flight, a ChangeCipherSpec and the alert: TLS_ERR_ALERT"
+R11 lib/tls_native_conn.cyr _tn_hs_queued_alert "    if (n >= 0 && ct == TLS_CT_ALERT) { return TLS_ERR_ALERT; }\n" => "" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, an alert under the handshake keys: TLS_ERR_ALERT"
+R12 lib/tls_native_conn.cyr _tn_hs_queued_alert "if (phase == _TN_WR_FIN && n == TLS_ERR_DECRYPT) {" => "if (1 == 0) {" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, a ticket and the alert: TLS_ERR_ALERT"
+R13 lib/tls_native_conn.cyr _tn_queued_app "if (hs == 1) { return TLS_ERR_ALERT; }" => "" -> crossos/tls_native_handshake_write_alert.tcyr "1.3 Finished, a close_notify: TLS_ERR_ALERT, as every handshake read has it"
+R14 lib/tls_native_conn.cyr _tn_queued_app "while (guard < TLS_POST_HANDSHAKE_DRAIN_MAX) {" => "while (guard < 1) {" -> crossos/tls_native_handshake_write_alert.tcyr "1.2 server ChangeCipherSpec, application data and the alert: TLS_ERR_ALERT"

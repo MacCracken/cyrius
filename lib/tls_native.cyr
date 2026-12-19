@@ -214,6 +214,16 @@ enum TlsCcsPolicy {
     _TN_CCS_MUST = 2;           # TLS 1.2: exactly one CCS, directly before the peer's Finished
 }
 
+# How the peer's NEXT record is protected when a handshake write of ours goes out, so how the alert it may have
+# queued behind a failed write is read (_tn_hs_write_fail, lib/tls_native_conn.cyr). Each write site names its
+# phase. Private. CHANGELOG [6.7.22]
+enum TlsHsWritePhase {
+    _TN_WR_CLEAR = 0;           # 1.3 up to the ServerHello: plaintext (one CCS may come first)
+    _TN_WR_HS = 1;              # 1.3, the server's flight: the client's handshake keys (one CCS may come first)
+    _TN_WR_12 = 2;              # 1.2 before the peer's CCS was read: plaintext, the 1.2 keys once it comes
+    _TN_WR_FIN = 3;             # the peer's Finished was read: its handshake or application keys; 1.2's keys
+}
+
 # ================================================================
 # Connection role + state-machine state
 # ================================================================

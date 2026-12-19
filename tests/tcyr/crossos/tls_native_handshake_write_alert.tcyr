@@ -1,0 +1,469 @@
+# tls_native_handshake_write_alert.tcyr — 6.7.22: a native TLS HANDSHAKE write that fails because the connection is
+# gone reports the alert the peer had already sent, not a dead socket, on every host target.
+#
+# ⛔ WHY. A peer that refuses a handshake we are still writing sends its alert and closes; its kernel resets the
+# connection, so our next write failed TLS_ERR_IO (-12) with the alert unread in the receive queue: a refusal read as
+# a dead socket, which a client may retry. tls_native_alert_after_failed_write.tcyr has the CONNECTED ctx's half. Now
+# the failing write reads the peer's queued record, without waiting, as the handshake's next read would open it, and
+# answers TLS_ERR_ALERT (-17) when it is an alert (_tn_hs_write_fail, lib/tls_native_conn.cyr).
+#
+# THE ROWS
+#   F   the filed case: an alert and a real reset before the first ClientHello. Windows discards the receive queue at
+#       a reset, the alert with it (measured on cass and wine): -12 there
+#   R   the realistic one: a TLS 1.2 server refuses the client's certificate while the client is still between the
+#       writes of its second flight, and closes
+#   C S one row per handshake write — the client's seven, the server's six. The peer is this program, spawned: it runs
+#       the other side for real, then sends its alert
+#   N   no alert to believe: nothing queued and half a record on a LIVE peer (the write must not wait), a plaintext
+#       alert once the peer writes under keys, a custom transport (never read), a deadline that passed (TIMEOUT)
+# HOW A WRITE IS FAILED AT ITS PHASE. Every handshake write follows an allocation from the ctx's allocator. The test's
+# allocator (_hw_alloc) sees the ctx reach the state just before the write under test, shuts our own write side (EPIPE /
+# WSAESHUTDOWN, the receive queue kept on every OS) — the peer reads the end of the stream, which is its cue to send —
+# and goes on once the peer's bytes are queued. No timing decides a row.
+# MEASURED BEFORE: F, R, C and S answered -12 (Windows' F still does). The R case unstaged, 2000 handshakes over
+# loopback on x86_64: 193 answered -12 (1135 with both ends on one CPU), none after.
+# MUTANTS: tests/data/mutants/tls_handshake_alert.txt, one per write site and one per rule.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+include "lib/tls_native.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+enum HsWriteTest { HW_WAIT_MS = 15000; HW_CHILD_MS = 60000; HW_LINGER_MS = 2000; HW_PROMPT_MS = 1000; }
+
+var _hw_cert = 0;              # DER, self-signed P-256, CN = SAN DNS = localhost (tls_native_socket_transport's)
+var _hw_key = 0;
+fn _hw_creds(): i64 {
+    _hw_cert = hex_decode(
+      "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+      "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+      "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+      "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+      "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+      "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+      "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+      "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+      "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+      812);
+    _hw_key = hex_decode(
+      "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+      "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+      "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+      276);
+    return 0;
+}
+# The port (host order) socket `fd` is bound to, or -1.
+fn _hw_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+fn _hw_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 4);
+    return lfd;
+}
+
+fn _hw_dial(port): i64 {
+    var ct, fd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0 - 1; }
+    var kt, kv = sock_connect(fd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(fd); return 0 - 1; }
+    return fd;
+}
+
+# ── the child: the peer ──
+# A scenario is two letters: the write of OURS that fails (its stage), and what the peer sends.
+#   the client's  a 1.3 ClientHello   b second ClientHello   c Finished flight   d 1.2 ClientHello
+#                 e 1.2 ClientKeyExchange   f ChangeCipherSpec   g Finished   r the 1.2 server that refuses
+#   the server's  h HelloRetryRequest   i ServerHello   j 1.3 flight   k 1.2 flight   l ChangeCipherSpec   m Finished
+#   sent          s an alert as that peer protects it   p a plaintext alert   h one under its 1.3 handshake keys
+#                 c a ChangeCipherSpec, then s   d a ChangeCipherSpec, then p   t a ticket / application data, then s
+#                 w a warning close_notify   u all but its last byte of p   n nothing
+var _hw_out = 0;               # what it sends, in ONE write: a first record alone would end the wait for the rest
+var _hw_outn = 0;
+fn _hw_put(h, buf, n): i64 {
+    memcpy(_hw_out + _hw_outn, buf, n);
+    _hw_outn = _hw_outn + n;
+    return n;
+}
+fn _hw_send(p, fd, how): i64 {
+    if (how == 'n') { return 0; }
+    _hw_out = alloc(1024);
+    var v12 = 0;
+    if (p != 0) { if (load64(p + TLS_CTX_OFF_VERSION) == TLS_VERSION_1_2) { v12 = 1; } }
+    if (how == 'c' || how == 'd') {
+        _hw_put(0, "\x14\x03\x03\x00\x01\x01", 6);
+        # as the 1.2 server marks its own: what _tn_send_fatal_alert seals under from here
+        if (v12 == 1) { store64(p + TLS_CTX_OFF_CCS_STATE, 2); }
+    }
+    if (how == 't') {
+        var n = 0;
+        if (v12 == 1) { n = _tn_seal_ct(p, TLS_CT_APPLICATION_DATA, "early", 5, _hw_out, 128); }
+        else { n = _tn_seal_ct(p, TLS_CT_HANDSHAKE, "\x04\x00\x00\x04\x00\x00\x00\x00", 8, _hw_out, 128); }
+        if (n <= 0) { return 7; }
+        _hw_outn = n;
+    }
+    if (how == 'p' || how == 'd') { _hw_put(0, "\x15\x03\x03\x00\x02\x02\x28", 7); }
+    elif (how == 'u') { _hw_put(0, "\x15\x03\x03\x00\x02\x02", 6); }
+    elif (how == 'h') {
+        _hw_outn = tls_native_record_seal(load64(p + TLS_CTX_OFF_CIPHER), load64(p + TLS_CTX_OFF_SRV_HS_KEY),
+          load64(p + TLS_CTX_OFF_SRV_HS_IV), p + TLS_CTX_OFF_SRV_SEQ, TLS_CT_ALERT, "\x02\x28", 2, _hw_out, 128);
+    } elif (how == 'w') { _hw_outn = _tn_seal_ct(p, TLS_CT_ALERT, "\x01\x00", 2, _hw_out, 128); }
+    else {
+        tls_native_set_transport(0, &_hw_put, 0);                # the library's own alert, into our buffer
+        _tn_send_fatal_alert(p, fd, TLS_AD_HANDSHAKE_FAILURE);
+        tls_native_set_transport(0, 0, 0);
+    }
+    if (_hw_outn <= 0) { return 7; }
+    if (sock_send_all(fd, _hw_out, _hw_outn) != _hw_outn) { return 8; }
+    return 0;
+}
+
+# The peer's half of scenario `st`, `how`. Its exit code: 0 done, else the step that failed.
+fn _hw_peer(fd, st, how): i64 {
+    var p = 0;
+    var rc = TLS_ERR_IO;
+    if (st == 'a' || st == 'd') { p = 0; }                       # refused before it says anything
+    elif (st >= 'h' && st <= 'm') {
+        p = tls_native_new_client("localhost", 9);
+        tls_native_set_verify(p, TLS_VERIFY_NONE);
+        if (st >= 'k') { tls_native_set_version_range(p, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+        rc = tls_native_connect(p, fd);
+    } else {
+        p = tls_native_new_server(_hw_cert, 406, _hw_key, 138);
+        if (tls_native_server_load_creds(p) != TLS_OK) { return 3; }
+        if (st == 'b') {
+            var g: i64[1];
+            g[0] = TLS_GROUP_SECP256R1;                          # the client's share is x25519
+            tls_native_set_groups(p, &g, 1);
+        }
+        if (st >= 'e') { tls_native_set_version_range(p, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+        if (st == 'r') { tls_native_set_verify(p, TLS_VERIFY_FAIL_IF_NO_PEER_CERT); }
+        rc = tls_native_accept(p, fd);
+        if (st == 'r') {                                         # its own alert went out; it closes at once
+            if (rc != TLS_ERR_CERT_INVALID) { return 4; }
+            return 0;
+        }
+    }
+    if (rc != TLS_ERR_IO) { return 5; }                          # it met the end of our stream, mid-handshake
+    var sr = _hw_send(p, fd, how);
+    if (sr != 0) { return sr; }
+    if (how == 'n' || how == 'u') { sleep_ms(HW_LINGER_MS); return 0; }     # alive past our write
+    var b[64];
+    var go = 1;
+    while (go == 1) {
+        var rt, rv = sock_recv(fd, &b, 64);
+        if (is_err_result(rt) == 1 || rv <= 0) { go = 0; }
+    }
+    return 0;
+}
+
+fn _hw_child(scn, port): i64 {
+    _hw_creds();
+    var fd = _hw_dial(port);
+    if (fd < 0) { return 30; }
+    sock_set_recv_timeout(fd, 20, 0);
+    var rc = _hw_peer(fd, load8(scn), load8(scn + 1));
+    sock_close(fd);
+    return rc;
+}
+
+# ── the parent: the side under test ──
+var _hw_ctx = 0;
+var _hw_fd = 0;
+var _hw_pid = 0;
+var _hw_st = 0;                # the stage whose write must fail, 0 once it was staged
+var _hw_want_rec = 0;          # 1: the peer has something to say, go on once it is queued
+var _hw_t0 = 0;
+
+# Has the ctx passed every write before the one under test, the next allocation (`n` bytes) included?
+fn _hw_here(c, n): i64 {
+    var st = _hw_st;
+    if (st == 'b' && load64(c + TLS_CTX_OFF_HRR) != 0) { return 1; }                   # the HelloRetryRequest is read
+    if (st == 'c' && load64(c + TLS_CTX_OFF_SRV_FIN_BUF) != 0) { return 1; }           # the server's Finished is read
+    if (st == 'e' && load64(c + TLS_CTX_OFF_SERVER_CERT) != 0) { return 1; }           # the server's flight is read
+    if (st == 'f' || st == 'r') {
+        if (n == 8 && load64(c + TLS_CTX_OFF_MASTER12) != 0) { return 1; }           # the CCS's 8 bytes: our CKE is out
+    }
+    if ((st == 'g' || st == 'm') && (load64(c + TLS_CTX_OFF_CCS_STATE) & 2) != 0) { return 1; }    # our CCS is out
+    if ((st == 'h' || st == 'i' || st == 'k') && load64(c + TLS_CTX_OFF_CIPHER) != 0) { return 1; }  # the CH is read
+    if (st == 'j' && load64(c + TLS_CTX_OFF_SRV_HS_KEY) != 0) { return 1; }            # the ServerHello is out
+    if (st == 'l' && (load64(c + TLS_CTX_OFF_CCS_STATE) & 1) != 0) { return 1; }       # the client's Finished is read
+    return 0;
+}
+
+# Fail the next write: our write side shut (the peer's cue), and the peer's record queued if it has one.
+fn _hw_break(): i64 {
+    if (_hw_st == 'r') {
+        wait_pid(_hw_pid);                           # the server read our flight, refused it, closed and is gone
+    } else {
+        sock_shutdown(_hw_fd, 1);
+    }
+    if (_hw_want_rec == 1) { assert_eq(fd_wait_ready(_hw_fd, 0, HW_WAIT_MS), 1, "  the peer's record is queued"); }
+    _hw_st = 0;
+    _hw_t0 = clock_now_ns();
+    return 0;
+}
+fn _hw_alloc(arena, n): i64 {
+    if (_hw_ctx != 0 && _hw_st != 0) {
+        if (_hw_here(_hw_ctx, n) == 1) { _hw_break(); }
+    }
+    return arena_alloc(arena, n);
+}
+
+# Spawn the peer for `scn` and accept its connection: the fd, or -1 (asserted).
+fn _hw_start(scn): i64 {
+    var lfd = _hw_listen();
+    if (lfd < 0) { assert(0 == 1, "a listener"); return 0 - 1; }
+    var pbuf[32];
+    fmt_int_buf(_hw_port(lfd), &pbuf);
+    var pt, pid = spawn(argv(0), scn, &pbuf);
+    if (is_err_result(pt) == 1) { assert(0 == 1, "spawn the peer"); sock_close(lfd); return 0 - 1; }
+    _hw_pid = pid;
+    if (fd_wait_ready(lfd, 0, HW_WAIT_MS) != 1) {
+        assert(0 == 1, "the peer connected within 15 s");
+        sock_close(lfd);
+        return 0 - 1;
+    }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { assert(0 == 1, "accept the peer"); return 0 - 1; }
+    sock_set_recv_timeout(afd, 10, 0);
+    return afd;
+}
+fn _hw_code(pid): i64 {
+    var wt, wv = wait_pid(pid);
+    if (is_err_result(wt) == 1) { return 0 - 1; }
+    return wv;
+}
+
+# A ctx for `st`'s side of the connection, its allocator ours.
+fn _hw_new(st): i64 {
+    var al = arena_allocator_growable(262144);
+    store64(al, &_hw_alloc);
+    var c = 0;
+    if (st >= 'h' && st <= 'm') {
+        c = tls_native_new_server_in(al, _hw_cert, 406, _hw_key, 138);
+        tls_native_server_load_creds(c);
+        if (st == 'h') {
+            var g: i64[1];
+            g[0] = TLS_GROUP_SECP256R1;                          # the client's share is x25519
+            tls_native_set_groups(c, &g, 1);
+        }
+        return c;
+    }
+    c = tls_native_new_client_in(al, "localhost", 9);
+    tls_native_set_ca_bundle(c, _hw_cert, 406, 1);
+    if (st == 'd' || st == 'e' || st == 'f' || st == 'g' || st == 'r') {
+        tls_native_set_version_range(c, TLS_VERSION_1_2, TLS_VERSION_1_2);
+    }
+    if (st == 'r') {
+        tls_native_set_client_cert(c, _hw_cert, 406, 1);          # a chain the server does not trust
+        tls_native_set_client_key(c, _hw_key, 138);
+    }
+    return c;
+}
+
+var _hw_late = 0;              # the pids of the peers that linger, reaped at the end
+
+# One scenario: the write it names fails, and the handshake answers `want` — at once for a peer left alive.
+fn _hw_row(scn, want, name): i64 {
+    var st = load8(scn);
+    var how = load8(scn + 1);
+    var live = 0;
+    if (how == 'n' || how == 'u') { live = 1; }
+    _hw_ctx = 0;
+    _hw_fd = _hw_start(scn);
+    if (_hw_fd < 0) { return 0; }
+    var pid = _hw_pid;
+    var c = _hw_new(st);
+    _hw_want_rec = 1;
+    if (how == 'n') { _hw_want_rec = 0; }
+    _hw_st = st;
+    if (st == 'a' || st == 'd') { _hw_break(); }
+    _hw_ctx = c;
+    var r = 0;
+    if (st >= 'h' && st <= 'm') { r = tls_native_accept(c, _hw_fd); }
+    else { r = tls_native_connect(c, _hw_fd); }
+    var ms = (clock_now_ns() - _hw_t0) / 1000000;
+    _hw_ctx = 0;
+    assert_eq(_hw_st, 0, "  the handshake came as far as that write");
+    assert_eq(r, want, name);
+    if (live == 1) { assert(ms < HW_PROMPT_MS, "  …at once, the peer alive"); }
+    var b[16];
+    assert_eq(tls_native_get_last_error(c), want, "  the ctx keeps it");
+    assert_eq(tls_native_read(c, &b, 16), want, "  and a later read answers it");
+    tls_native_close(c);
+    sock_close(_hw_fd);
+    if (live == 1) { vec_push(_hw_late, pid); }
+    elif (st != 'r') { assert_eq(_hw_code(pid), 0, "  the peer's half held"); }
+    return 0;
+}
+
+# A loopback pair in this process; the peer's end sends `n` bytes of `p`, then closes with 34 bytes of ours unread, so
+# its kernel resets the connection (`reset` 1), or stays open (its fd in _hw_peer_fd). Returns our end.
+var _hw_peer_fd = 0;
+fn _hw_pair(p, n, reset): i64 {
+    var lfd = _hw_listen();
+    var c = _hw_dial(_hw_port(lfd));
+    var at, s = sock_accept(lfd);
+    sock_close(lfd);
+    _hw_peer_fd = s;
+    sock_send_all(c, "early bytes the server never reads", 34);
+    if (n > 0) { sock_send_all(s, p, n); }
+    if (reset == 1) {
+        fd_wait_ready(s, 0, 2000);
+        sock_close(s);
+        fd_wait_ready(c, 0, 2000);
+        sleep_ms(50);
+    } elif (n > 0) { fd_wait_ready(c, 0, 2000); }
+    return c;
+}
+
+fn _hw_filed(): i64 {
+    test_group("6.7.22 — F: the filed case, an alert and a reset before the ClientHello");
+    var c = _hw_pair("\x15\x03\x03\x00\x02\x02\x28", 7, 1);
+    var x = tls_native_new_client("localhost", 9);
+    var r = tls_native_connect(x, c);
+    var b[16];
+    #ifdef CYRIUS_TARGET_WIN
+    if (r == TLS_ERR_IO) {
+        println("  not run: windows: this stack discarded the receive queue at the reset, the alert with it");
+        assert_eq(tls_native_read(x, &b, 16), TLS_ERR_IO, "  the handshake and a later read agree: TLS_ERR_IO");
+        sock_close(c);
+        return 0;
+    }
+    #endif
+    assert_eq(r, TLS_ERR_ALERT, "the ClientHello's write fails on the reset: TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    assert_eq(tls_native_read(x, &b, 16), TLS_ERR_ALERT, "  and a later read answers it");
+    sock_close(c);
+    c = _hw_pair("", 0, 1);
+    x = tls_native_new_client("localhost", 9);
+    assert_eq(tls_native_connect(x, c), TLS_ERR_IO, "the same reset with no alert sent: TLS_ERR_IO");
+    sock_close(c);
+    return 0;
+}
+
+# 1.2 server refusing the certificate. The client's ChangeCipherSpec is written to a peer that closed, so its
+# Finished meets the reset — or, where the reset is not back yet, the read after it finds the alert. Windows
+# discards the queue at the reset.
+fn _hw_refused(): i64 {
+    test_group("6.7.22 — R: a TLS 1.2 server refuses the client's certificate, the client still writing its flight");
+    #ifdef CYRIUS_TARGET_WIN
+    println("  not run: windows: the reset its ChangeCipherSpec meets discards the receive queue, the alert with it");
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    _hw_row("rs", TLS_ERR_ALERT, "its Finished's write fails on the reset: TLS_ERR_ALERT (it was TLS_ERR_IO)");
+    return 0;
+    #endif
+}
+
+var _hw_reads = 0;
+fn _hw_count_read(h, buf, n): i64 { _hw_reads = _hw_reads + 1; return 0 - 1; }
+fn _hw_fail_write(h, buf, n): i64 { return 0 - 1; }
+
+# A plaintext alert queued on an open connection: what the ClientHello's write answers under a custom transport and
+# a deadline.
+fn _hw_plain(): i64 {
+    var c = _hw_pair("\x15\x03\x03\x00\x02\x02\x28", 7, 0);
+    var x = tls_native_new_client("localhost", 9);
+    tls_native_set_transport(0, &_hw_fail_write, 0);
+    assert_eq(tls_native_connect(x, c), TLS_ERR_IO, "a custom write_fn fails, an alert queued: TLS_ERR_IO");
+    tls_native_set_transport(0, 0, 0);
+    x = tls_native_new_client("localhost", 9);
+    tls_native_set_deadline(x, clock_now_ns() - 1);
+    assert_eq(tls_native_connect(x, c), TLS_ERR_TIMEOUT, "a deadline that passed, an alert queued: TLS_ERR_TIMEOUT");
+    sock_shutdown(c, 1);
+    x = tls_native_new_client("localhost", 9);
+    tls_native_set_deadline(x, clock_now_ns() + 10000000000);
+    assert_eq(tls_native_connect(x, c), TLS_ERR_ALERT, "a deadline still ahead, the same alert: TLS_ERR_ALERT");
+    sock_close(c);
+    sock_close(_hw_peer_fd);
+    c = _hw_pair("\x15\x03\x03\x00\x02\x02\x28", 7, 0);
+    sock_shutdown(c, 1);
+    x = tls_native_new_client("localhost", 9);
+    tls_native_set_transport(&_hw_count_read, 0, 0);
+    var r = tls_native_connect(x, c);
+    assert_eq(r, TLS_ERR_IO, "a custom read_fn, the default write fails, an alert queued: TLS_ERR_IO");
+    assert_eq(_hw_reads, 0, "  the read_fn is never called for it");
+    tls_native_set_transport(0, 0, 0);
+    sock_close(c);
+    sock_close(_hw_peer_fd);
+    return 0;
+}
+
+fn _hw_run(): i64 {
+    _hw_creds();
+    _hw_late = vec_new();
+    proc_set_timeout_ms(HW_CHILD_MS);
+    _hw_filed();
+    _hw_refused();
+    test_group("6.7.22 — C: each write of the client's handshake");
+    _hw_row("ap", TLS_ERR_ALERT, "1.3 ClientHello, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("bs", TLS_ERR_ALERT, "1.3 second ClientHello, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("bc", TLS_ERR_ALERT, "1.3 second ClientHello, a ChangeCipherSpec and the alert: TLS_ERR_ALERT");
+    _hw_row("cs", TLS_ERR_ALERT, "1.3 Finished, an alert under the application keys: TLS_ERR_ALERT");
+    _hw_row("ch", TLS_ERR_ALERT, "1.3 Finished, an alert under the handshake keys: TLS_ERR_ALERT");
+    _hw_row("ct", TLS_ERR_ALERT, "1.3 Finished, a ticket and the alert: TLS_ERR_ALERT");
+    _hw_row("cw", TLS_ERR_ALERT, "1.3 Finished, a close_notify: TLS_ERR_ALERT, as every handshake read has it");
+    _hw_row("dp", TLS_ERR_ALERT, "1.2 ClientHello, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("es", TLS_ERR_ALERT, "1.2 ClientKeyExchange, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("fs", TLS_ERR_ALERT, "1.2 client ChangeCipherSpec, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("gs", TLS_ERR_ALERT, "1.2 client Finished, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("gc", TLS_ERR_ALERT, "1.2 client Finished, a ChangeCipherSpec and a sealed alert: TLS_ERR_ALERT");
+    test_group("6.7.22 — S: each write of the server's handshake");
+    _hw_row("hs", TLS_ERR_ALERT, "1.3 HelloRetryRequest, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("is", TLS_ERR_ALERT, "1.3 ServerHello, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("js", TLS_ERR_ALERT, "1.3 server flight, an alert under the handshake keys: TLS_ERR_ALERT");
+    _hw_row("jc", TLS_ERR_ALERT, "1.3 server flight, a ChangeCipherSpec and the alert: TLS_ERR_ALERT");
+    _hw_row("ks", TLS_ERR_ALERT, "1.2 server flight, a plaintext alert: TLS_ERR_ALERT");
+    _hw_row("ls", TLS_ERR_ALERT, "1.2 server ChangeCipherSpec, a sealed alert: TLS_ERR_ALERT");
+    _hw_row("lt", TLS_ERR_ALERT, "1.2 server ChangeCipherSpec, application data and the alert: TLS_ERR_ALERT");
+    _hw_row("ms", TLS_ERR_ALERT, "1.2 server Finished, a sealed alert: TLS_ERR_ALERT");
+    test_group("6.7.22 — N: no alert to believe: TLS_ERR_IO as before, and no waiting");
+    _hw_row("cp", TLS_ERR_IO, "1.3 Finished, a FORGED plaintext alert: TLS_ERR_IO");
+    _hw_row("jp", TLS_ERR_IO, "1.3 server flight, a FORGED plaintext alert: TLS_ERR_IO");
+    _hw_row("gd", TLS_ERR_IO, "1.2 client Finished, a FORGED plaintext alert after the ChangeCipherSpec: TLS_ERR_IO");
+    _hw_row("lp", TLS_ERR_IO, "1.2 server ChangeCipherSpec, a FORGED plaintext alert: TLS_ERR_IO");
+    _hw_row("cc", TLS_ERR_IO, "1.3 Finished, a ChangeCipherSpec after the server's Finished: TLS_ERR_IO");
+    _hw_row("dn", TLS_ERR_IO, "1.2 ClientHello, nothing queued: TLS_ERR_IO");
+    _hw_row("cn", TLS_ERR_IO, "1.3 Finished, nothing queued: TLS_ERR_IO");
+    _hw_row("ln", TLS_ERR_IO, "1.2 server ChangeCipherSpec, nothing queued: TLS_ERR_IO");
+    _hw_row("bu", TLS_ERR_IO, "1.3 second ClientHello, half an alert: TLS_ERR_IO");
+    _hw_plain();
+    var i = 0;
+    while (i < vec_len(_hw_late)) {
+        assert_eq(_hw_code(vec_get(_hw_late, i)), 0, "  a lingering peer's half held");
+        i = i + 1;
+    }
+    return 0;
+}
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_AGNOS
+assert_skip("agnos: no host to run on, and fd_wait_ready declines there: the write answers TLS_ERR_IO");
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+args_init();
+if (argc() > 2) { sys_exit(_hw_child(argv(1), atoi(argv(2)))); }
+_hw_run();
+#endif
+var r = assert_summary();

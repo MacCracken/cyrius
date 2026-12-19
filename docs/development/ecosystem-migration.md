@@ -1031,6 +1031,17 @@ rest is what the source already says.
   non-zero and leave the lock, the vendored copy, the bundle or the source as it was.
 - `xfsync` itself is unchanged. A cx guest on a Windows host reads a refused flush as -22, where it was -1.
 
+#### Native TLS — a failed handshake write reports the alert the peer had already sent (lane iotls, wave 2)
+
+**IO-2 — a handshake the peer refused fails TLS_ERR_ALERT where its write met the reset (a15, confirmed by the user 2026-12-18)**
+- Changes what it computes: `tls_native_connect` / `tls_native_accept` (their `_12` forms too, and
+  `tls_native_get_last_error` after `tls_connect*` / `tls_accept*`) answer `TLS_ERR_ALERT` (-17), not `TLS_ERR_IO` (-12),
+  when the socket refuses a handshake write and the peer's alert had already arrived. It depended on timing: a TLS 1.2
+  server refusing the client's certificate read as -12 in 10 - 16 % of 2000 handshakes over loopback, as -17 in the rest.
+- A retry on `TLS_ERR_IO` no longer retries such a refusal. A handshake that fails with no alert stays `TLS_ERR_IO`.
+- It stays `TLS_ERR_IO` on Windows (the reset drops the alert), on agnos and over a custom transport (neither can be
+  asked what is queued), and for a plaintext alert once the peer writes under keys: anyone on the path can write one.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the
