@@ -1215,6 +1215,7 @@ fn _dl_dname_arr(p, fam): i64 {
         if (_dl_dname_pair(p, "_cy_row_open", "_cy_row_at") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_row_past") == 1) { return 1; }
     }
+    if ((fam & 268435456) != 0) { if (_dl_dname_pair(p, "_cy_tag_ws", "_cy_tag_at") == 1) { return 1; } }   # 6.7.23: tagged.cyr
     if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
     if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
     if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
@@ -1267,7 +1268,7 @@ fn _dl_dname_jk(p): i64 {
     if (_dl_dname_pair(p, "_cy_jvspan", "_cy_jvval") == 1) { return 1; }
     return PP_CSEQ(p, "_cy_jkdone");
 }
-# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's scanner body `_<T>_from_json_ks`
+# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's or inline enum's scanner body `_<T>_from_json_ks`
 # (lex/pp/serialize.cyr, 6.7.21's a21) or a derived enum's field reader `_<E>_from_json_val` (lex/pp/derive.cyr,
 # 6.7.21's a29). CHANGELOG [6.7.21]
 fn _dl_dname_ks(p, q, sfx): i64 {
@@ -1287,8 +1288,8 @@ fn _dl_dname_pair(p, a, b): i64 {
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
 # when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
-# `<T>_try_from_json_str`, and a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
-# field's reader); when it emitted accessors, `<T>_<field>` /
+# `<T>_try_from_json_str`, a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body; an
+# `enum E: union`'s too, 6.7.23), a plain enum's `_<E>_from_json_val` (6.7.21's a29: a field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
 # CHANGELOG [6.7.16] [6.7.19] [6.7.21]
@@ -1306,8 +1307,9 @@ fn _dl_dname(S, noff, tnoff): i64 {
     if (_dl_dname_kind(p, fam) == 1) { return 1; }
     var q = S + 0xEC00000 + tnoff;
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
-        if (_dl_dv_en == 0) { if (_dl_dname_ks(p, q, "_from_json_ks") == 1) { return 1; } }
-        if (_dl_dv_en == 1) { if (_dl_dname_ks(p, q, "_from_json_val") == 1) { return 1; } }   # 6.7.21's a29
+        var ks = "_from_json_ks";   # a struct's, and an `enum E: union`'s (6.7.23)
+        if (_dl_dv_en == 1) { if (PP_DERIVE_UNION(_dl_dv_r) == 0) { ks = "_from_json_val"; } }   # 6.7.21's a29
+        if (_dl_dname_ks(p, q, ks) == 1) { return 1; }
     }
     var j = 0;
     while (load8(q + j) != 0) {

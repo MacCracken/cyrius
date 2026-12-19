@@ -37,6 +37,8 @@
 #   pr, Vec<pr>, pr[2], and (`rb`) the structs themselves in the array form, their fields `pr`  128 each (6.7.23, D23:
 #               `#derive(Serialize, array) struct pr { x; y; }`)
 #   a matrix (6.7.23, D26: `#derive(Serialize, matrix = v0(n, n), ..)`, `*f64` blocks on one count): 255 and 128
+#   `t_<kind>` (6.7.23): an `enum E: union` of 256 variants that each carry that kind, and one of 128, their codecs an `if`
+#               a variant; `t_no` has one payload and 255 variants of none. Each variant's document there and back.
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -91,6 +93,7 @@ else echo "  SKIP: the PE rows' runs (wine not installed; the PE builds are stil
 #   document holds it (V) and as `T_to_json` writes it back (W, V when unset); isv 1 on a `Vec` row.
 gen() {
     k=$1; mid=$2
+    case $k in t_*) gen_tag "${k#t_}" "$mid"; return ;; esac
     W=''
     isv=0
     case $k in vi|vf|vp|ve|vu|vr) isv=1 ;; esac
@@ -246,6 +249,67 @@ syscall(SYS_EXIT, rc);
 EOF
 }
 
+# gen_tag <kind> <mid>: `enum Big: union` of 256 variants of the kind, `Mid` of <mid>: every variant's document read and
+# written back (exit 1 / 2; Mid's 5 / 6), and its name alone refused where it has a payload (3 / 7).
+gen_tag() {
+    tmid=$2
+    for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    printf '#derive(Serialize)\nstruct pt { x; y; }\n'
+    case $1 in
+        no)   t=''; v='' ;;
+        f32)  t='f32'; v='0.5' ;;
+        bool) t='bool'; v='true' ;;
+        str)  t='Str'; v='\"s,}\"' ;;
+        nest) t='pt'; v='{\"x\":1,\"y\":-2}' ;;
+        vf)   t='Vec<f64>'; v='[0.5,1.5]' ;;
+        vp)   t='Vec<pt>'; v='[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]' ;;
+    esac
+    for e in "Big 256 b" "Mid $tmid m"; do
+        set -- $e
+        printf '#derive(Serialize)\nenum %s: union {\n' "$1"
+        i=0; while [ "$i" -lt "$2" ]; do
+            if [ "$i" -eq 0 ] && [ -z "$t" ]; then printf '    %s0(f64);\n' "$3"; else printf '    %s%d(%s);\n' "$3" "$i" "$t"; fi
+            i=$((i + 1))
+        done
+        printf '}\n'
+    done
+    n=1; [ -n "$t" ] && n=0
+    cat <<EOF
+fn add(sb, s: cstring): i64 { str_builder_add_cstr(sb, s); return 0; }
+# variant i's document: its payload, or (\`bare\` 1) its name alone
+fn doc(p: cstring, i, bare): i64 {
+    var sb = str_builder_new();
+    if (bare == 0) { add(sb, "{"); }
+    add(sb, "\""); add(sb, p); str_builder_add_int(sb, i); add(sb, "\"");
+    if (bare == 0) { add(sb, ":$v}"); }
+    return str_builder_build(sb);
+}
+fn run(p: cstring, n, ds, enc): i64 {
+    for (var i = $n; i < n; i += 1) {
+        var j = doc(p, i, $n);
+        var e = fncall1(ds, str_data(j));
+        if (e == 0) { return 1; }
+        var sb = str_builder_new();
+        fncall2(enc, e, sb);
+        if (str_eq(str_builder_build(sb), j) != 1) { return 2; }
+        if ($n == 0) { if (fncall1(ds, str_data(doc(p, i, 1))) != 0) { return 3; } }
+    }
+    return 0;
+}
+fn main(): i64 {
+    alloc_init();
+    var r = run("b", 256, &Big_from_json_str, &Big_to_json);
+    if (r != 0) { return r; }
+    r = run("m", $tmid, &Mid_from_json_str, &Mid_to_json);
+    if (r != 0) { return r + 4; }
+    println("ok");
+    return 0;
+}
+var rc = main();
+syscall(SYS_EXIT, rc);
+EOF
+}
+
 # row <kind> <mid> <what>: build and run the row on each leg
 row() {
     id=$1
@@ -312,10 +376,17 @@ row af 128 'f32[2]'
 row ab 128 'bool[2]'
 row as 128 'pt[2]'
 row mx 128 'a matrix of *f64'
+row t_no 128 'an inline enum, no payload'
+row t_f32 128 'an inline enum of f32'
+row t_bool 128 'an inline enum of bool'
+row t_str 128 'an inline enum of Str'
+row t_nest 128 'an inline enum of pt'
+row t_vf 128 'an inline enum of Vec<f64>'
+row t_vp 128 'an inline enum of Vec<pt>'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 108 ]; then bad "the rows reached $total verdicts (want 108: 27 rows x 4 legs)"; fi
+if [ "$total" -ne 136 ]; then bad "the rows reached $total verdicts (want 136: 34 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

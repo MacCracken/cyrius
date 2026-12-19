@@ -25,6 +25,8 @@
 #      NO backstop message stacked on top of it (the walk stopped, so it is not armed)
 #   E2 (6.7.23) the same for what HOLDS the refused type: a derived struct with a field of it says nothing of its own
 #      layout behind the parser's error (it did: the refused type has no size to hold one against)
+#   J  (6.7.23) an `enum E: union` with a payload of a plain struct: the derive cannot see its size, so the payload is refused
+#      by name, also beside a larger one, where the two sizes agree; with the struct derived the enum builds at its real size
 #   F  a derived struct NAME declared twice with a different LAYOUT -> refused, by the
 #      redefinition's own message naming the struct (6.6.11; it was exempt, and built rc 0 with
 #      the second definition's accessors running against the first's layout). Four shapes: a
@@ -153,6 +155,23 @@ build e2
 if [ "$rc" -eq 0 ]; then bad "E2: a malformed body built (rc 0)"
 elif [ "$(grep -cE '^(error|warning)' "$T/e2.err")" -ne 1 ]; then bad "E2: the holder of a refused type has an error of its own: $(grep -E '^(error|warning)' "$T/e2.err" | tail -1)"
 else ok "E2: a struct that holds a type the parser refuses says nothing more"; fi
+
+# --- J: a payload of a struct the derive cannot see ---
+for jv in "V(Inner);" "V(Inner); X(Big);"; do
+    printf '%s\nstruct Inner { a; b; }\n#derive(Serialize)\nstruct Big { a; b; c; }\n#derive(Serialize)\nenum E: union { %s }\nvar r = 0;\n' "$HDR" "$jv" > "$T/j.cyr"
+    build j
+    if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$T/j.err")" -eq 1 ] && grep -q "variant 'V' of E carries Inner, which has no JSON codec" "$T/j.err"; then
+        ok "J: a payload of a plain struct is refused by name ({ $jv })"
+    else bad "J: a payload of a plain struct ({ $jv }): rc $rc, $(grep -m1 '^error' "$T/j.err")"; fi
+done
+printf '%s\n#derive(Serialize)\nstruct Inner { a: i8; b: i32; }\n#derive(Serialize)\nenum E: union { V(Inner); X(i8); }\nfn f(): i64 { var sb = str_builder_new(); var e = X(3); E_to_json(&e, sb); return sizeof(E) + str_len(str_builder_build(sb)); }\nvar r = f(); syscall(SYS_EXIT, r);\n' "$HDR" > "$T/j2.cyr"
+build j2
+if [ "$rc" -ne 0 ]; then bad "J: a payload of a derived 5-byte struct was refused: $(grep -m1 '^error' "$T/j2.err")"
+else
+    chmod +x "$T/j2.bin"; jrc=0; "$T/j2.bin" || jrc=$?
+    if [ "$jrc" -eq 20 ]; then ok "J: with the struct derived the enum builds at its real size, 13 bytes"
+    else bad "J: ran with $jrc, want 20 (13 + the 7 bytes of {\"X\":3})"; fi
+fi
 
 # --- F: a REDEFINED derived struct name with a different layout is refused (6.6.11) ---
 # The parser keeps the FIRST layout, so the second definition's accessors run against it:

@@ -524,7 +524,7 @@ fn _pp_derive_line(S, base, ip, dip, bl, out, op): i64 {
     if (_pp_dcarry == 1) {
         var e = _pp_dspan(base, ip, bl);
         if (e > ip) {
-            if (_pp_dh_en == 1) { _pp_dfwd_add(base + _pp_dh_np, _pp_dh_nl, _pp_dh_opt); }
+            if (_pp_dh_en == 1) { _pp_dfwd_add(base + _pp_dh_np, _pp_dh_nl, _pp_dh_opt, _pp_dh_un); }
             _pp_dheld = 1;
             _pp_copy(out + op, base + ip, e - ip);
             store64(S + 0x197008, op + e - ip);

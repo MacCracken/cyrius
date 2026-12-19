@@ -1,0 +1,176 @@
+# LEXER — pp: `#derive(Serialize)` on an `enum E: union { V(T); W(); }`, serde's externally tagged JSON.
+# ================================================================
+# ⛔ 6.7.23 — THE JSON OF AN INLINE ENUM (stage 2 of the proposal the user included, 2026-12-18). `V(x)` is written
+# `{"V":<x>}` and a variant that carries nothing `"W"`, the form serde gives an enum by default; both are read back, and
+# `{"W":null}` too. A derive on a variant with a payload was refused: no codec of a plain enum, an integer, can hold one.
+#
+# THE SHAPE (the forks nobody named, agent defaults). `E_to_json(p, sb)`, `E_to_json_a(a, p, sb)` and
+# `E_from_json_str(text)` take and return a pointer, as a struct's do, and there is no `E_from_json`: bayan_json_parse has
+# no pairs for a string. A document that is neither of the two shapes is refused, wherever it stands: an unknown variant,
+# two keys, none, a payload where W takes none, none where V takes one, any other value. A tag of 0 would read as the
+# first variant, so the rule of every other field, a value of another shape leaves it 0, is not this one's. A key the
+# document lacks leaves the field 0 whole, as every field's. The payload itself is read as a struct's field of its type
+# is. A tag no variant has is written `null`.
+#
+# HOW. The layout is the parser's (parse/types/enum_union.cyr): the tag an i64 at +0, the payload at +8, 8 + the largest
+# payload in all. So a variant is a field at offset 8 (0: it carries nothing) of the type it names, in the derive's own
+# field table, and PP_DSER_FIELD and PP_DSCAN_FIELD write and read it as they stand. To a type that holds one, E is a
+# derived struct whose value may open with any byte (PP_DERIVE_OPEN's 0). One `if` a variant in each codec and no more
+# (PP_DFKIND's note: the x86 jump-target cap): `_cy_tag_at` judges the document whole and answers the variant. CHANGELOG
+# [6.7.23]
+
+# 1 = field `fi` of the declaration being expanded is a variant that carries a payload.
+fn PP_DTAG_HAS(S, fi): i64 {
+    return load64(S + 0x200000 + fi * 8) != 0;
+}
+# The bytes of an inline enum of `fc` variants.
+fn PP_DTAG_SIZE(S, fc): i64 {
+    var m = 0;
+    var i = 0;
+    while (i < fc) {
+        if (PP_DTAG_HAS(S, i) == 1) {
+            var n = PP_DFSZ(S, i);
+            if (n > m) { m = n; }
+        }
+        i = i + 1;
+    }
+    return 8 + m;
+}
+# A payload whose type has no codec is refused by name, as an array's element is (PP_DARR_CHECK): the scanner skips a
+# struct's field of such a type, and a variant read without its payload is another value. Its size is unknown here too.
+fn PP_DTAG_CHECK(S, fc): i64 {
+    var i = 0;
+    while (i < fc) {
+        if (PP_DFKIND(S, i) == 8) { if (PP_DERIVE_WRITER(PP_DFT(S, i)) == 0) { PP_DTAG_BAD(S, i); } }
+        i = i + 1;
+    }
+    return 0;
+}
+fn PP_DTAG_BAD(S, fi): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    PRSTR("#derive: variant '");
+    PRSTR(PP_DFN(S, fi));
+    PRSTR("' of ");
+    PRSTR(_pp_dsn);
+    PRSTR(" carries ");
+    PRSTR(PP_DFT(S, fi));
+    PRSTR(", which has no JSON codec -- a payload is an integer, f64, f32, bool, Str, cstring, a pointer, a Vec, or a ");
+    PRSTR("struct or an enum with a #derive(Serialize) of its own above this one\n");
+    _die(1);
+    return 0;
+}
+
+# The codecs of an inline enum whose body the walk could not read: the parser refuses it at its place (two types in a
+# variant, a named field, an array), and a program that calls them has that one error to read. CHANGELOG [6.7.23]
+fn PP_DTAG_STUB(out, op, wo): i64 {
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json(p, sb) { return 0; }\n");
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_to_json_a(a, p, sb) { return 0; }\n");
+    if (wo == 1) { return op; }
+    op = PP_DTAG_STUB1(out, op, "public fn ", "_from_json_str(json) { return 0; }\n");
+    if ((_pp_dopt & 8) != 0) { op = PP_DTAG_STUB1(out, op, "public fn ", "_try_from_json_str(json) { return Err(0 - 1); }\n"); }
+    return PP_DTAG_STUB1(out, op, "public fn _", "_from_json_ks(json, ks, d) { return 0; }\n");
+}
+fn PP_DTAG_STUB1(out, op, pre, rest): i64 {
+    op = op + PP_EMIT_STR(out, op, pre);
+    op = op + PP_EMIT_STR(out, op, _pp_dsn);
+    return op + PP_EMIT_STR(out, op, rest);
+}
+
+# The codecs of the inline enum the field table holds, `size` bytes; `wo` 1 (D28) the writers alone.
+fn PP_DTAG_BODY(S, out, op, fc, size, vis, wo): i64 {
+    op = PP_DTAG_WRITER(S, out, op, fc, vis, 0);
+    op = PP_DTAG_WRITER(S, out, op, fc, vis, 1);
+    if (wo == 1) { return op; }
+    op = PP_DTAG_SHARED(out, op);
+    op = PP_DSCAN_ENTRY(out, op, vis);
+    op = PP_DTAG_OPEN(S, out, op, fc, size);
+    op = PP_DVOK_DECL(S, out, op, fc);
+    var i = 0;
+    while (i < fc) {
+        op = op + PP_EMIT_STR(out, op, "if (_vi == ");
+        op = op + PP_EMIT_INT(out, op, i);
+        op = op + PP_EMIT_STR(out, op, ") { store64(ptr, ");
+        op = PP_DVCONST(S, out, op, i);
+        op = op + PP_EMIT_STR(out, op, ");\n");
+        if (PP_DTAG_HAS(S, i) == 1) { op = PP_DSCAN_FIELD(S, out, op, i); }
+        op = op + PP_EMIT_STR(out, op, "}\n");
+        i = i + 1;
+    }
+    op = PP_DVEC_END(S, out, op, fc, 0);
+    op = PP_DVALID(out, op, 1);
+    return op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
+}
+# `E_to_json(ptr, sb)`, or (`wa` 1) `E_to_json_a(a, ptr, sb)`. `_e` is the text after the payload: its `}`, the whole of a
+# variant that has none, or the `null` of a tag no variant has.
+fn PP_DTAG_WRITER(S, out, op, fc, vis, wa): i64 {
+    op = PP_DSER_HEAD(S, out, op, fc, vis, wa);
+    op = op + PP_EMIT_STR(out, op, "var _t = load64(ptr);\nvar _e = \"null\";\n");
+    var i = 0;
+    while (i < fc) {
+        op = op + PP_EMIT_STR(out, op, "if (_t == ");
+        op = PP_DVCONST(S, out, op, i);
+        if (PP_DTAG_HAS(S, i) == 1) {
+            op = op + PP_EMIT_STR(out, op, ") { _e = \"}\";\n");
+            op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+            op = op + PP_EMIT_STR(out, op, "\"{\\\"");
+            op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, i));
+            op = op + PP_EMIT_STR(out, op, "\\\":\");\n");
+            op = PP_DSER_FIELD(S, out, op, i, wa);
+            op = op + PP_EMIT_STR(out, op, "}\n");
+        } else {
+            op = op + PP_EMIT_STR(out, op, ") { _e = \"\\\"");
+            op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, i));
+            op = op + PP_EMIT_STR(out, op, "\\\"\"; }\n");
+        }
+        i = i + 1;
+    }
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    if (wa == 1) { return op + PP_EMIT_STR(out, op, "_e);\nreturn _rc;\n}\n"); }
+    return op + PP_EMIT_STR(out, op, "_e);\nreturn 0;\n}\n");
+}
+# The scanner `_E_from_json_ks(json, _kset, _dd)` from its `(` to the value it fills: the document judged by
+# `_cy_tag_at`, which takes the variants' names in `_cy_json_key`'s table and a `1` for each that carries a payload.
+fn PP_DTAG_OPEN(S, out, op, fc, size): i64 {
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset, _dd) {\nif (json == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var _vs = 0;\nvar _vi = _cy_tag_at(json, \"");
+    var i = 0;
+    while (i < fc) {
+        var nl = 0;
+        while (load8(PP_DVNAME(S, i) + nl) != 0) { nl = nl + 1; }
+        op = PP_DKLEN(out, op, nl);
+        op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, i));
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "\", \"");
+    i = 0;
+    while (i < fc) {
+        op = op + PP_EMIT_INT(out, op, PP_DTAG_HAS(S, i));
+        i = i + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "\", _dd, &_vs);\nif (_vi < 0) { return 0; }\nvar _p = _vs;\n");
+    return PP_DSCAN_ALLOC(out, op, size);
+}
+# `_cy_tag_at(bp, nm, pl, dd, vs)`, once a compilation (PP_DERIVE_FAM bit 268435456): the value at bp, blanks before it
+# aside, as an inline enum's. The answer is its variant's index in the names `nm` (`_cy_json_key`'s table), the payload's
+# first byte stored at `vs` when `pl` has a `1` for it; -1 for any other value. An object holds that one key and nothing
+# after its value, which is walked whole first (`_cy_jvval`, the object at level `dd`): a document nested past the cap
+# is refused before anything recurses into it (PP_DJV_CAP). The name is compared as written, as a key is. CHANGELOG [6.7.23]
+fn PP_DTAG_SHARED(out, op): i64 {
+    if ((_pp_dkind_done & 268435456) != 0) { return op; }
+    _pp_dkind_done = _pp_dkind_done | 268435456;
+    PP_DERIVE_FAM_ADD(268435456);
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_tag_ws(bp, p) {\nvar c = load8(bp + p);\n");
+    op = op + PP_EMIT_STR(out, op, "while (c == 32 || c == 9 || c == 10 || c == 13) { p = p + 1; c = load8(bp + p); }\n");
+    op = op + PP_EMIT_STR(out, op, "return p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_tag_at(bp, nm, pl, dd, vs) {\nvar p = _cy_tag_ws(bp, 0);\nvar o = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 123) { o = 1; p = _cy_tag_ws(bp, p + 1); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 34) { return 0 - 1; }\np = p + 1;\nvar e = _cy_jvstr(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "if (e < 0) { return 0 - 1; }\nvar i = _cy_json_key(bp + p, e - p, nm);\n");
+    op = op + PP_EMIT_STR(out, op, "if (i < 0) { return 0 - 1; }\nvar w = load8(pl + i) - 48;\n");
+    op = op + PP_EMIT_STR(out, op, "if (o == 0) { if (w == 1) { return 0 - 1; } return i; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_jvcolon(bp, e + 1);\nif (p < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "e = _cy_jvval(bp, p, dd);\nif (e < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + e) != 125) { return 0 - 1; }\nif (w == 1) { store64(vs, p); return i; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (e - p < 4) { return 0 - 1; }\nif (memeq(bp + p, \"null\", 4) == 0) { return 0 - 1; }\n");
+    return op + PP_EMIT_STR(out, op, "if (_cy_tag_ws(bp, p + 4) != e) { return 0 - 1; }\nreturn i;\n}\n");
+}

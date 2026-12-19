@@ -76,11 +76,15 @@
 # dv_wh not).
 # 6.7.23 (D23): `#derive(Serialize, array)` has no pairs form (dv_rw).
 # 6.7.23 (D25): `validate = ..` adds `_try_from_json_str` (dv_ck).
+# 6.7.23 (the `: union` codec): an `enum E: union` has a plain enum's names, no pairs form (dv_un, dv_uw), and takes
+# `validate` and `serde_floats`; `array` and `matrix` refuse it (axis 9).
 # 6.7.23 (D24, D25): `names` on a struct, and `names` or `validate` on two lines, refuse the build: axis 9, with every other
 # option the compiler refuses by the declaration's kind. The tool listed the first three's codecs.
 # mutant: names_on_struct programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }" => "" -> "names on a struct: the tool"
 # mutant: option_twice programs/cyrius_api_surface.cyr _scan_file "if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }" => "" -> "on two lines: the tool"
-# mutant: option_on_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 58) != 0) { return 0 - 1; }" => "" -> "on an enum: the tool"
+# mutant: option_on_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }" => "" -> "on an enum: the tool"
+# mutant: option_on_plain programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }" => "" -> "validate on an enum: the tool"
+# mutant: union_is_plain programs/cyrius_api_surface.cyr _scan_derive_decl "is_union = _drv_is(b, p, m - p, \"union\");" => "" -> "NOT private"
 # mutant: try_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "        if ((opts & 8) != 0) {" => "        if ((opts & 8) == 1) {" -> "NOT private"
 # mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 2) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
 # mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
@@ -195,6 +199,12 @@ struct dv_rw { a; b: i8; }
 #derive(Deserialize, validate = dv_chk)
 struct dv_ck { a; }
 fn dv_chk(p) { return 0; }
+
+#derive(Serialize, serde_floats, validate = dv_chk)
+enum dv_un: union { UA(f64); UB(dv_ck) = 4; UC(); }
+
+#derive(Serialize, writer)
+enum dv_uw : union { UD(i8); }
 
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
@@ -404,6 +414,12 @@ dv_plain::dv_trail_from_json/1
 dv_plain::dv_trail_from_json_str/1
 dv_plain::dv_trail_to_json/2
 dv_plain::dv_trail_to_json_a/3
+dv_plain::dv_un_from_json_str/1
+dv_plain::dv_un_to_json/2
+dv_plain::dv_un_to_json_a/3
+dv_plain::dv_un_try_from_json_str/1
+dv_plain::dv_uw_to_json/2
+dv_plain::dv_uw_to_json_a/3
 dv_plain::dv_wa_b/1
 dv_plain::dv_wa_set_b/2
 dv_plain::dv_wa_to_json/2
@@ -460,12 +476,13 @@ done
 echo "axis 9 — an option the compiler refuses on a declaration, by its kind or its lines, lists nothing for it"
 rs='struct dv_ro { a; b; c; }'
 re='enum dv_ro { RA; RB; }'
+ru='enum dv_ro: union { RA(i64); RB(); }'
 while IFS='|' read -r what dirs decl want; do
     R="$T/ro"
     rm -rf "$R"
     mkdir -p "$R/src"
     ln -s "$ROOT/lib" "$R/lib"
-    case $decl in s) decl=$rs ;; *) decl=$re ;; esac
+    case $decl in s) decl=$rs ;; u) decl=$ru ;; *) decl=$re ;; esac
     printf '%b\n%s\nfn dv_ro_beside(a) { return a; }\n' "$dirs" "$decl" > "$R/src/dv_ro.cyr"
     printf '%s\ninclude "src/dv_ro.cyr"\nsyscall(60, 0);\n' "$(printf '%s\n' "$HDR" | grep -v 'src/dv_')" > "$R/prog.cyr"
     rrc=0
@@ -478,9 +495,11 @@ names on a struct|#derive(Serialize, names = "a, b, c")|s|names) applies to an e
 names on two lines|#derive(Serialize, names = "a, b")\n#derive(Serialize, names = "a, b")|e|option 'names' is given twice
 validate on two lines|#derive(Deserialize, validate = f)\n#derive(Serialize, validate = f)|s|option 'validate' is given twice
 array on an enum|#derive(Serialize, array)|e|array) applies to a struct; dv_ro is an enum
-validate on an enum|#derive(Serialize, validate = f)|e|validate) applies to a struct; dv_ro is an enum
-serde_floats on an enum|#derive(Serialize, serde_floats)|e|serde_floats) applies to a struct; dv_ro is an enum
+validate on an enum|#derive(Serialize, validate = f)|e|validate) applies to a struct or an .enum E: union.; dv_ro is a plain enum
+serde_floats on an enum|#derive(Serialize, serde_floats)|e|serde_floats) applies to a struct or an .enum E: union.; dv_ro is a plain enum
 matrix on an enum|#derive(Serialize, matrix = a(b, c))|e|matrix) applies to a struct; dv_ro is an enum
+array on an inline enum|#derive(Serialize, array)|u|array) applies to a struct; dv_ro is an enum
+matrix on an inline enum|#derive(Serialize, matrix = a(b, c))|u|matrix) applies to a struct; dv_ro is an enum
 writer with Deserialize|#derive(Serialize, writer)\n#derive(Deserialize)|s|contradict each other on dv_ro
 writer with validate|#derive(Serialize, writer, validate = f)|s|writer and validate contradict each other on dv_ro
 EOF

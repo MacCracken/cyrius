@@ -450,9 +450,10 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # CHANGELOG [6.6.10]
 # 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
 # `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). D23: `array` has no
-# pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on an enum, or
-# with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on an enum the build is refused.
-# D24: `names` adds none; on a struct the build is refused. CHANGELOG [6.7.23]
+# pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on a plain
+# enum, or with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on a plain enum, and
+# `matrix` on any, the build is refused. D24: `names` adds none; on a struct the build is refused. An `enum E: union`
+# (PP_DTAG_BODY) has a plain enum's names: no pairs form. CHANGELOG [6.7.23]
 fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     var wo = opts & 1;
     if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
@@ -469,10 +470,16 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     p = _asf_ident(b, p, n);
     var nlen = p - name;
     if (nlen == 0) { return 0 - 1; }
-    # PP_DERIVE_HEADER: an enum's optional `: stack`, then the `{`.
+    # PP_DERIVE_HEADER: an enum's optional `: stack` or (6.7.23) `: union`, then the `{`.
+    var is_union = 0;
     p = _asf_triv(b, p, n);
     if (is_enum == 1 && p < n) {
-        if (load8(b + p) == 58) { p = _asf_triv(b, _asf_ident(b, _asf_triv(b, p + 1, n), n), n); }
+        if (load8(b + p) == 58) {
+            p = _asf_triv(b, p + 1, n);
+            var m = _asf_ident(b, p, n);
+            is_union = _drv_is(b, p, m - p, "union");
+            p = _asf_triv(b, m, n);
+        }
     }
     if (p >= n) { return 0 - 1; }
     if (load8(b + p) != 123) { return 0 - 1; }
@@ -482,7 +489,9 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     if (first == 4 || (stacked & 4) != 0) { acc = 1; }
     # PP_DERIVE_ACC_ENUM: accessors on an enum refuse the build, whatever the visibility.
     if (is_enum == 1 && acc == 1) { return 0 - 1; }
-    if (is_enum == 1 && (opts & 58) != 0) { return 0 - 1; }
+    # `array` and `matrix` are a struct's; `validate` and `serde_floats` an `enum E: union`'s too
+    if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }
+    if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }
     if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
@@ -492,8 +501,8 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     if (first == 4 && (stacked & 3) != 0) { codecs = 1; }
     if (codecs == 1) {
         # PP_DERIVE_SERIALIZE_BODY: `_to_json(ptr, sb)`, `_to_json_a(a, ptr, sb)` (6.7.21's a8; an enum's
-        # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY) has no
-        # pairs form.
+        # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY,
+        # PP_DTAG_BODY) has no pairs form.
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
     }

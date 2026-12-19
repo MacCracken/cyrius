@@ -34,7 +34,7 @@
 # mutant: names_unfilled src/frontend/lex/pp/derive.cyr PP_DNAMES "{ _pp_dopt = _pp_dopt - 4; return 0; }" => "{ return 0; }" -> "N9"
 # mutant: validate_unnamed src/frontend/lex/derive_line.cyr _drv_fname "    if (_drv_name(b, q, t) == 0) { return _drv_vbad(b, q, e, d, 7); }" => "" -> "V2"
 # mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
-# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
+# mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum > _pp_decl_un) {" => "if (is_enum == 2) {" -> "V5"
 # mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
 # mutant: serde_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> "F1"
 # mutant: matrix_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_dmats_n > 0) {" => "if (is_enum == 2) { if (_pp_dmats_n > 0) {" -> "M9"
@@ -165,11 +165,11 @@ refused V2 "a module's path (a call writes net_check)" "error:<source>:1:33: #de
 refused V3 "a call" "error:<source>:1:40: #derive(Deserialize): expected ',' or ')' before '('" "#derive(Deserialize, validate = P_check(p))\n$S"
 refused V4 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'validate' is given twice, on this line and on one above it" \
     "#derive(Deserialize, validate = f)\n#derive(Serialize, validate = f)\n$S"
-refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) applies to a struct; E is an enum" "#derive(Deserialize, validate = f)\n$E3"
-refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct; E is an enum" "#derive(Serialize, validate = f)\n$E3"
+refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Deserialize, validate = f)\n$E3"
+refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Serialize, validate = f)\n$E3"
 refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate contradict each other on P -- the first asks for no reader, the second checks what one decoded" \
     "#derive(Serialize, validate = f)\n#derive(Serialize, writer)\n$S"
-refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct; E is an enum" "#derive(Serialize, serde_floats)\n$E3"
+refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct or an \`enum E: union\`; E is a plain enum" "#derive(Serialize, serde_floats)\n$E3"
 refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
 refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
 MQ="matrix takes a block's field and its two counts': matrix = cov(rows, cols)"

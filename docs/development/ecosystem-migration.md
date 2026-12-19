@@ -60,6 +60,13 @@ does or builds; never a per-repo worklist.*
 
 #### `#derive` — the JSON of an inline enum (lane codec)
 
+**New and opt-in: `#derive(Serialize)` on an `enum E: union { V(T); W(); }` (stage 2 of the inline enum, user 2026-12-18)**
+- A hand-written codec of serde's externally tagged form, `{"V":{..}}` and `"W"`, can go: declare the enum `: union`, derive its
+  payload structs and the enum, and give the document's names with `names = ".."`. `E_from_json_str` answers a pointer or 0,
+  and 0 for any document that is not one of the two shapes; a hand-written reader that let an unknown variant through as a
+  default must keep its own.
+- Nothing that compiled changes: the derive refused an enum with payloads before. A boxed or `: stack` one is still refused.
+
 **A derived enum's variant called `v`, `sb`, `a` or `json` is written and read by its name (no decision: a wrong value)**
 - `E_to_json` wrote one such variant's name for every value that followed it, and `E_from_json_str` could answer an address.
   Data written by such a codec through 6.7.22 holds the wrong names. An enum itself called so, with such a variant, no longer
