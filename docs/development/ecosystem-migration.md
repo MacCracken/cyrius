@@ -1027,8 +1027,12 @@ rest is what the source already says.
 - Nothing changes on a filesystem that has no fsync and refuses it (-EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS; on
   Windows `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`): the write still succeeds. An
   fsync that a signal interrupts is asked again.
-- The CLI's own replaces follow the same rule: `cyrius deps` / `deps --lock`, `cyrius distlib` and `cyrius fmt` exit
-  non-zero and leave the lock, the vendored copy, the bundle or the source as it was.
+- The CLI's own replaces follow the same rule: `cyrius deps` / `deps --lock`, `cyrius lib sync`, `cyrius distlib` and
+  `cyrius fmt` exit non-zero and leave the lock, the vendored copy, the bundle or the source as it was.
+- That holds for any write that fails, a full disk too. Through 6.7.21 `cyrius deps` deleted a named dependency's
+  vendored copy before writing the new one, so a failure left none; and `cyrius lib sync`, like `cyrius deps` for a
+  stdlib leaf that another leaf includes or a directory family's member, printed the error, exited 0 and locked the
+  old file's hash.
 - `xfsync` itself is unchanged. A cx guest on a Windows host reads a refused flush as -22, where it was -1.
 
 #### Native TLS — a failed handshake write reports the alert the peer had already sent (lane iotls, wave 2)

@@ -7205,6 +7205,12 @@ then `` `rm <file> && cyrius deps --lock` drops one from lib/ and cyrius.lock ``
 written or deleted for it; a `lib/` that holds the whole pinned snapshot (`cyrius lib sync
 --full`) is not told, and neither is `-q`.
 
+A vendored file that cannot be written — a full disk, a flush that fails — is named, keeps its old
+copy, and fails `cyrius deps`, `cyrius build` and `cyrius lib sync` with `cyrius.lock` unchanged
+(6.7.22). Through 6.7.21 `deps` deleted a named dependency's old copy first, so none was left, and
+`lib sync` — and `deps` for a stdlib leaf reached through another one — exited 0 and locked the
+hash of the old file.
+
 **A resolve keeps the lock row of every file outside its footprint (6.7.20).** When a resolve
 writes `cyrius.lock` — `cyrius deps`, `cyrius build`, any resolving verb — it re-hashes only the
 files it vendored; every other `lib/` file keeps the row the lock already had, as `cyrius lib sync`

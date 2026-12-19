@@ -28,6 +28,8 @@
 #      refused. The old copy was DELETED before the new one was written, so a failure left none
 #   7  cyrius lib sync over an edited file whose lock row is the snapshot's: failed, refused. It dropped
 #      the copy's answer, said "copied 1", exited 0 and locked the edited file's hash
+#   8  cyrius deps, a stdlib leaf another one includes and a directory family's member: failed. Both
+#      answers were dropped, so deps exited 0 and locked the stale file
 #
 # Re-runnable: cyrius run programs/dev/mutate.cyr tests/gates/toolchain/flush_failure_keeps_file.sh
 # mutant: lib_drops lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "axis 1: the flush fails EIO"
@@ -40,6 +42,8 @@
 # mutant: dep_unlinks cbt/deps/named.cyr _process_named_deps "var cr2 = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n                    var cr2 = _dep_copy_file(src, wdst);" -> "axis 6: deps, a named dep, the flush fails EIO"
 # mutant: mod_unlinks cbt/deps/submodule.cyr _dep_pull_submodule "var cr = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n    var cr = _dep_copy_file(src, wdst);" -> "axis 6: deps, a modular sub-module, the flush fails EIO"
 # mutant: sync_drops cbt/commands/lib_sync.cyr cmd_lib_sync "if (werr > 0) {" => "if (werr > 9999) {" -> "axis 7: lib sync, the flush fails EIO"
+# mutant: inc_drops cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "    return ibad;" => "    return 0;" -> "axis 8: deps, a leaf another leaf includes, the flush fails EIO"
+# mutant: fam_drops cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "return ebad;" => "return 0;" -> "axis 8: deps, a family's member, the flush fails EIO"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -198,6 +202,17 @@ row "axis 7: lib sync, the flush fails EIO: an error that counts it, no success 
     "$V $(grep -c 'lib sync: 1 of 1 file(s) could not be written' "$D/out") $(grep -c 'copied' "$D/out")"
 v p3 lib/inner.cyr 22 lib sync; row "axis 7: lib sync, the flush is refused EINVAL: the snapshot's file, its row as it was" "0 1 0 same" "$V"
 
+# ── axis 8: cyrius deps, the stdlib leaves reached through another one ──
+printf 'include "lib/inner.cyr"\nfn outer(): i64 { return 1; }\n' > "$SNAP/outer.cyr"
+echo "fn fam_a(): i64 { return 1; }" > "$SNAP/fam/a.cyr"
+proj p4 "[package]"; printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps]\nstdlib = ["outer"]\n' "$V0" > "$D/p4/cyrius.cyml"
+proj p5 "[package]"; printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps]\nstdlib = ["fam"]\n' "$V0" > "$D/p5/cyrius.cyml"
+v p4 lib/inner.cyr 0 deps; W=$V; v p5 lib/fam/a.cyr 0 deps
+row "axis 8: deps, both leaves, the flushes answer 0: vendored and locked" "0 1 0 changed, 0 1 0 changed" "$W, $V"
+edited p4 inner.cyr; edited p5 fam/a.cyr
+v p4 lib/inner.cyr 5 deps;  row "axis 8: deps, a leaf another leaf includes, the flush fails EIO: an error, the old file and lock" "fail 9 0 same" "$V"
+v p5 lib/fam/a.cyr 5 deps;  row "axis 8: deps, a family's member, the flush fails EIO: an error, the old file and lock" "fail 9 0 same" "$V"
+
 # ── axis 5: no flush is a bare statement ──
 cat > "$D/bare.awk" <<'AWK'
 {
@@ -224,7 +239,7 @@ if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
 elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
 else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
 
-WANT=23
+WANT=26
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
 echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"
