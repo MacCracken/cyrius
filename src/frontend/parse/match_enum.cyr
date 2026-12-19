@@ -245,6 +245,7 @@ fn _em_arm(S, sid, midx, vi): i64 {
     if (pl == 1) { if (_mva_o > 0) { if (_em_take(S, sid) == 1) { _mva_o = 0; } } else { _mva_o = 0; } }
     else { _mva_o = 0; }
     STI(S, _mva_e);
+    if (GVECP(S, vi) != 1) { return EJMP0(S); }   # a variant is always a constant: asked, never read from the value
     return _sw_case_test(S, midx, L64(_vecv_base + vi * 8), 0 - 1);
 }
 # `V(x)`: x is this arm's variable. 0 = no declaration is made (V's payload type or the name x was refused): x stands down.
