@@ -1397,6 +1397,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # The field table is built by a separate walk over the body, token by token — see
     # PP_DERIVE_FIELDS. An unterminated body collects nothing; the parser reports it.
     var fc = 0;
+    _pp_dfull = 0;   # an unterminated body is not walked: no answer of an earlier declaration's walk
     if (body_open >= 0) {
         if (body_close > body_open) { fc = PP_DERIVE_FIELDS(S, src_base, body_open + 1, body_close); }
         if ((_pp_dopt & 4) != 0) { PP_DNAMES(S, src_base, fc); }

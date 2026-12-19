@@ -101,6 +101,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # deserializer, which returns a raw pointer: an enum parse can genuinely fail on an
     # unrecognised name, where a struct decode yields a zeroed struct. The generated code
     # therefore needs `lib/result.cyr` in scope.
+    # ⛔ 6.7.23: no codec where the walk read no field and did not reach the body's end (it is never closed, or opens with
+    # no name). The parser reports that at its place: a struct was told it has no fields, and an enum's codec text stood
+    # behind the open body, read as its members. CHANGELOG [6.7.23]
+    if (field_count + _pp_dfull == 0) { return op; }
     if (_pp_decl_is_enum == 1) { return PP_DERIVE_ENUM_BODY(S, out, op); }
     if (field_count == 0) { return PP_DERIVE_NOFIELDS(S); }
     PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
