@@ -490,11 +490,12 @@ fn _ie_branch(S, st): i64 {
     _fpk_ft = 0;
     _sc_beg = 0 - 1;   # only this branch's own struct-call record may match
     var ln = vec_len(_iel_v);
+    var en = _err_n + _tsc_n;
     PCMPE(S);
     _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
-    _ie_kind(S, st, bti);
+    if (_err_n + _tsc_n == en) { _ie_kind(S, st, bti); }   # 6.7.23: a branch that reported an error has no kind to differ
     if (PEEKT(S) == 5) {
         ERR_MSG(S, "an if expression branch holds one expression, without ';' - an if statement runs statements", 91);
         _ie_skip_block(S);
