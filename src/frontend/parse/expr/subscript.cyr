@@ -116,7 +116,6 @@ fn _sub_index(S): i64 {
     return 0;
 }
 fn _sub_index_err(S, ti, msg, len): i64 {
-    if (_tn_once(S, ti) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);
     ERR_MSG(S, msg, len);
