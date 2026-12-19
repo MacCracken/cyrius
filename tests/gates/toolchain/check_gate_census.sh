@@ -64,9 +64,9 @@ cd "$ROOT"
 
 # ── THE THREE CEILINGS (axes 7 and 8). Each is what the tree measured; the gate prints the figure, and a
 # note when it is lower. Lower them, never raise one: a new gate honours $CYCC and declares its mutant.
-CYCC_CEIL=136     # gates that run build/cycc without honouring $CYCC (axis 7)
-NOPROOF_CEIL=96   # gates that say nothing of what turns them red (axis 8)
-PROSE_CEIL=522    # gates whose proof is prose only (axis 8)
+CYCC_CEIL=0       # gates that run build/cycc without honouring $CYCC (axis 7)
+NOPROOF_CEIL=0    # gates that say nothing of what turns them red (axis 8)
+PROSE_CEIL=503    # gates whose proof is prose only (axis 8)
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp -d"; exit 1; }
 trap 'rm -rf "$D"' EXIT

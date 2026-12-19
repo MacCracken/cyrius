@@ -1649,7 +1649,7 @@ fi
 # it (6.6.17's server dir, its review's wrong `stat` operand) had to reach each. tests/gates/gate.inc holds
 # it now; a gate sources that. WINE_COPIES_CEIL is a ratchet on the copies still to convert: it only goes
 # down, to 0 (test-suite pass D's bucket batches), and a NEW gate with a copy of its own is RED.
-WINE_COPIES_CEIL=138
+WINE_COPIES_CEIL=0
 _wine_copies() { grep -lE '^[[:space:]]*(function[[:space:]]+)?_wine_down[[:space:]]*\(\)' "$@" 2>/dev/null; }
 st10=0; ncop=0
 [ -n "$(_wine_copies "$W/fx9/c_export.sh")" ] || { echo "FAIL: axis 10 self-test: a gate defining _wine_down was not counted"; st10=1; }

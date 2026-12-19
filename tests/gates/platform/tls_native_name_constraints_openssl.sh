@@ -44,6 +44,10 @@
 # 3.13.14 refolded and no walker check 3 fail — the anchor, upper-CA and trailing-dot refusals
 # connect (the direct issuer's constraints are already caught by sigil's link check). The 1.2 rows
 # that connect fail on the parent of the 1.2 fix (connect -6: no path without the intermediates).
+#
+# mutant: upper_ca_not_read lib/tls_native_hs12.cyr _tn_nc_below_ok "if (x509_name_constraints_check(ca, c) == 0) { return 0; }" => "" -> "an UPPER CA: victim-bank.test <- nc-lower <- int_nc <- root"
+# mutant: no_ca_read lib/tls_native_hs12.cyr _tn_nc_below_ok "if (x509_cert_has_name_constraints(ca) == 0) { return 1; }" => "return 1;" -> "the ANCHOR: victim-bank.test <- int_plain <- root_nc"
+# mutant: ca_name_is_a_host lib/tls_native_hs12.cyr _tn_nc_below_ok "x509_name_constraints_check_ca(ca, c)" => "x509_name_constraints_check(ca, c)" -> "a CA named like a host under the ANCHOR: www.good.test"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1

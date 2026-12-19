@@ -20,6 +20,14 @@
 #   PP_PREDEFINE the same cap (builtin-only callers: a source-premise row)
 # Each behavioural row FAILS on the pre-6.6.10 compiler. CHANGELOG [6.6.10]
 #
+# mutant: await_stores_on src/frontend/parse/expr/factor.cyr - "in one `async fn` (max 63)\", 58);\n            return 0;" => "in one `async fn` (max 63)\", 58);" -> "await x86: rc"
+# mutant: struct_stores_on src/frontend/parse/types/struct.cyr REGSTRUCT "ERR_MSG(S, \"too many struct definitions (max 1024)\", 38);\n        return 0;" => "ERR_MSG(S, \"too many struct definitions (max 1024)\", 38);" -> "structs: a refused"
+# mutant: field_stores_on src/frontend/parse/types/struct.cyr ADDFIELD "(max 256)\", 32); return 0; }" => "(max 256)\", 32); }" -> "fields: fields 257+ were stored"
+# mutant: pool_stores_on src/frontend/parse/types/struct.cyr ADDFIELD "(8192 max)\", 38); return 0; }" => "(8192 max)\", 38); }" -> "pool: entries past 8192 were stored"
+# mutant: union_flag_read_raw src/frontend/parse/types/struct.cyr ADDFIELD "var fc = raw & 0x7FFFFFFFFFFFFFFF;" => "var fc = raw;" -> "union fields: rc 0"
+# mutant: define_stores_on src/frontend/lex/pp/macro.cyr PP_DEFINE "(max 16)\"); return 0; }" => "(max 16)\"); }" -> "pp define: #define past the cap was stored"
+# mutant: predefine_stores_on src/frontend/lex/pp/macro.cyr PP_PREDEFINE "return 0; }" => "}" -> "pp predefine: the cap in PP_PREDEFINE"
+#
 # The aarch64 and cx await rows cannot reach the cap: both targets refuse a mid-body
 # `await` BY NAME ("x86-only so far") before the suspend table fills. Each row asserts
 # that refusal OR the cap — never a bare rc 1, which any unrelated error would satisfy.
