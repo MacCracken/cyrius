@@ -1792,8 +1792,10 @@ once and never written again, so threads may share it.
 regular one of 1 to 65,536 bytes and is opened non-blocking, so a FIFO, a device or a huge file in `TZ` is UTC at once.
 
 Differences from glibc: text after a complete TZ string, or a rule with no end date, is refused (UTC) where glibc keeps
-the part before it; the leap seconds of a `right/` file are skipped. The bayan fold's `bayan_tz_*` is an older reader of
-the same formats without the abbreviation, the local-to-epoch direction or a Windows zone; the two share no name.
+the part before it; the leap seconds of a `right/` file are skipped; a string naming daylight time with no dates
+(`XST8XDT`) keeps its own offsets and names past the last transition of `posixrules`, where glibc answers that file's
+zone (`EDT`). The bayan fold's `bayan_tz_*` is an older reader of the same formats without the abbreviation, the
+local-to-epoch direction or a Windows zone; the two share no name.
 
 ### flags.cyr
 
