@@ -311,6 +311,25 @@ fn places(): i64 {
     return 0;
 }
 
+# ---- Y: a method of an operator's result, returning a `(tag, payload)` pair ----
+# `(a +% b).h(d)?` is `(a + b).h(d)?`: the reader that types the receiver did not know `+% -% *%`, so the `?` took the
+# tag for an address (139). B's h and D's disagree, so the receiver's struct decides.
+impl B { fn h(self, d: i64): Result { if (d == 0) { return Err(7); } return Ok(self.v + d); } }
+impl D { fn h(self, d: i64): i64 { return d; } }
+fn yadd(i: B, j: B): Result { var v = (i +% j).h(1)?; return Ok(v); }
+fn ysub(i: B, j: B): Result { var v = (i -% j).h(1)?; return Ok(v); }
+fn ymul(i: B, j: B, k: B): Result { var v = (i *% j / k).h(1)?; return Ok(v); }
+fn ydiv(i: B, j: B, k: B, d: i64): Result { var v = (i / j / k).h(d)?; return Ok(v); }
+fn pairs_of(): i64 {
+    var i = B { 1 }; var j = B { 10 }; var k = B { 100 };
+    var t, v = yadd(i, j); assert_eq(v, 13, "Y1: (i +% j).h(1)?");
+    t, v = ysub(i, j); assert_eq(v, 0 - 12, "Y2: (i -% j).h(1)?");
+    t, v = ymul(i, j, k); assert_eq(v, 0 - 34, "Y3: (i *% j / k).h(1)?");
+    t, v = ydiv(i, j, k, 1); assert_eq(v, 0 - 124, "Y4: (i / j / k).h(1)?"); assert_eq(t, 0, "Y4: Ok");
+    t, v = ydiv(i, j, k, 0); assert_eq(t, 1, "Y5: its Err comes back"); assert_eq(v, 7, "Y5: with its payload");
+    return 0;
+}
+
 # ---- Z: the declaration zone, then top level ----
 var ZA = B { 1 }; var ZB = B { 10 }; var ZC = B { 100 };
 var ZR = R { 1.0, 1.0 };
@@ -339,6 +358,7 @@ mixed();
 generics();
 enums();
 places();
+pairs_of();
 zone();
 var TA: B = ZA / ZB / ZC; assert_eq(TA.v, 0 - 125, "Z6: a typed global after the first statement");
 var TB = ZA * ZB / ZC; assert_eq(TB.v, 0 - 35, "Z7: an untyped one");

@@ -665,7 +665,8 @@ fn _gs_mcall_sid(S, fi, a, r): i64 {
 # operands: the one applied last — the last `+` / `-`, else the last `*` / `/` (both loops are left-associative).
 # Anything else: -1. 6.7.16: a chain `a + b + c` was -1 (no struct read), so `var y: T = a + b + c;` with `Q_add`
 # returning a 16-byte Q left `g(5)` compiling and keeping the first word (D1's rule; met beside the user's D99).
-# CHANGELOG [6.7.16]
+# CHANGELOG [6.7.16] 6.7.23: `+% -% *%` are `+ - *` to the dispatch and were -1 here, so no reader knew their struct:
+# `(a +% b).h(d)?` with a `: stack` pair dereferenced the tag (139). CHANGELOG [6.7.23]
 fn _gs_top_op(S, lo, hi): i64 {
     var j = lo;
     var op = 0;
@@ -686,9 +687,9 @@ fn _gs_top_op(S, lo, hi): i64 {
             if (TOKTYP(S, e + 1) != 10) { return 0 - 1; }
             j = e;
         }
-        elif (t >= 6 && t <= 9) {
+        elif (_is_op_dispatch_tok(t) == 1) {   # 6.7.23: `+% -% *%` too
             if (prev == 0) { return 0 - 1; }
-            if (t <= 7) { op = j; } else { opm = j; }
+            if (t == 8 || t == 9 || t == 119) { opm = j; } else { op = j; }
             prev = 0;
         }
         else { return 0 - 1; }
@@ -712,9 +713,9 @@ fn _gs_op_sid(S, fi, a, lo, op, hi): i64 {
 # The operator fn of struct `ls` for the `+ - * /` at token op, or -1.
 fn _gs_op_fn(S, ls, op): i64 {
     var t = TOKTYP(S, op);
-    if (t == 6) { return _op_fn_peek(S, ls, "add", 3); }
-    if (t == 7) { return _op_fn_peek(S, ls, "sub", 3); }
-    if (t == 8) { return _op_fn_peek(S, ls, "mul", 3); }
+    if (t == 6 || t == 113) { return _op_fn_peek(S, ls, "add", 3); }
+    if (t == 7 || t == 116) { return _op_fn_peek(S, ls, "sub", 3); }
+    if (t == 8 || t == 119) { return _op_fn_peek(S, ls, "mul", 3); }
     if (t == 9) { return _op_fn_peek(S, ls, "div", 3); }
     return 0 - 1;
 }

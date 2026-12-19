@@ -1374,6 +1374,10 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_copy_source_type_refused.sh"
 # error), 9 acceptances against field-by-field controls. Mutation-proven (ledger in header). The
 # runtime half is tests/tcyr/crossos/struct_arg_type_accepted.tcyr (crossos).
 _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
+# 6.7.23 — the right operand of an operator on a struct: after `*` / `/` it is one factor (`a / b / c` was `a / (b / c)`),
+# parentheses count as its own only when they wrap the whole of it, another struct is refused inside any of them, and a
+# float or a constant given for a struct passed by value over 8 bytes is refused in any call.
+_chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
 
 # 6.7.11 (the struct lane, the user's decision 2026-10-13): the value a fn returning a struct of 8 B
 # or less returns is checked by its struct, as the 9-16 B and > 16 B classes check theirs: another
@@ -3242,9 +3246,6 @@ _chk_gate "$ROOT/tests/gates/frontend/variant_call_arm_refused.sh"
 # bare member, several types in a variant, itself by value, one tag twice; a literal, a store to `.tag`, a tag given for a
 # value, `?`. Each is one error at its token on four compilers; what stands beside it runs.
 _chk_gate "$ROOT/tests/gates/frontend/inline_enum_refused.sh"
-# 6.7.23 — the right operand of an operator on a struct: after `*` / `/` it is one factor (`a / b / c` was `a / (b / c)`),
-# parentheses count as its own only when they wrap the whole of it, and another struct is refused inside any of them.
-_chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
 # its step / type. x86 (plain, IR=1, IR=3, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.

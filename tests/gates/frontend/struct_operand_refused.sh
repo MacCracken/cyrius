@@ -28,6 +28,8 @@
 # mutant: field_ends_a_term src/frontend/parse/decl/field.cyr _fla_lit_end "_op_opd_cont(S, _fla_opd, PEEKT(S))" => "_op_term_cont(PEEKT(S))" -> "G4 "
 # mutant: generic_binds_a_term src/frontend/parse/fn/def.cyr _opr_end "_op_opd_cont(S, rb, t)" => "_op_term_cont(t)" -> "G5 "
 # mutant: tag_ends_a_term src/frontend/parse/types/enum_union.cyr _eu_whole "_op_opd_cont(S, _eu_opd, t)" => "_op_term_cont(t)" -> "G6 "
+# mutant: wrapping_forms_untyped src/frontend/parse/fn/generic.cyr _gs_top_op "elif (_is_op_dispatch_tok(t) == 1) {" => "elif (t >= 6 && t <= 9) {" -> "G8 "
+# mutant: wrapping_star_fn_unknown src/frontend/parse/fn/generic.cyr _gs_op_fn "if (t == 8 || t == 119)" => "if (t == 8)" -> "G9 "
 # mutant: wrap_of_the_first_factor src/frontend/parse/fn/call_agg.cyr _op_wrap "if (_op_opd_cont(S, rb, TOKTYP(S, _pw_end)) == 1) { return 0; }" => "" -> "B1 "
 # mutant: wrap_of_one_pair src/frontend/parse/fn/call_agg.cyr _op_wrap "    return k;" => "    return 1;" -> "B3 "
 # mutant: type_behind_one_pair src/frontend/parse/expr/term.cyr _op_in "    return k;" => "    return 1;" -> "T2 "
@@ -120,6 +122,9 @@ runs G5 "a generic operator fn binds the operand alone" "${F}struct V { v: i64; 
 G6S='enum E: union { V(i64); W(); }\nfn E_mul(a: E, b: E): E { return a; }\nfn main(): i64 { var e: E = V(1); var d: E = e * W * e; return d.tag; '
 refused G6 "an inline enum's bare tag before the next *" "error:<source>:3:50: 'W' alone is a tag, not a value of 'E' - write \`W()\`" "${G6S}$X"
 runs G7 "a + b * c keeps its precedence" "${F}${L}r = a + b * c; return r.v - 123; $X"
+PR='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/result.cyr"\nstruct O { v: i64; }\nfn N_add(l: N, r: N): N { var x: N; x.v = l.v * 2 + r.v; return x; }\nimpl N { fn h(self, d: i64): Result { return Ok(self.v + d); } }\nimpl O { fn h(self, d: i64): i64 { return d; } }\n'
+runs G8 "(a +% b).h(d)? is the pair (a + b).h(d)? is" "${N}${PR}fn g(a: N, b: N): Result { var v = (a +% b).h(1)?; return Ok(v); }\nfn main(): i64 { var a = N { 1 }; var b = N { 6 }; var t, v = g(a, b); return v; $X"
+runs G9 "... (a *% b).h(d)?" "${N}${PR}fn g(a: N, b: N): Result { var v = (a *% b).h(1)?; return Ok(v); }\nfn main(): i64 { var a = N { 1 }; var b = N { 5 }; var t, v = g(a, b); return v; $X"
 
 echo "B. parentheses: the first factor's, and the whole operand's"
 D='struct D { v: i64; p: i64; }\nfn D_mul(l: D, r: D): D { var x: D; x.v = l.v * 3 + r.v; x.p = 0; return x; }\nfn D_add(l: D, r: D): D { var x: D; x.v = l.v * 2 + r.v; x.p = 0; return x; }\n'
@@ -173,6 +178,6 @@ runs K5 "a string is an address" "${V}${Y}return tw(0, \"0123456701234567\\\\t\\
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((152 - SKIPS))
+FLOOR=$((160 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"
