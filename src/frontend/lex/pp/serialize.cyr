@@ -1095,14 +1095,14 @@ fn PP_DVEC_END(S, out, op, field_count, fill): i64 {
 # (PP_DVEC_SER) — 0 past the last (a 0 handle has none), else 1 after writing the `,` before every element but the
 # first. Each takes branches out of every `Vec` field's code in a codec. CHANGELOG [6.7.19]
 #
-# The element loop's walk keeps the stopping points the loop had inline: `_cy_vecs_next` skips whitespace and commas,
-# stops at a `{` (an element), the `]` or the NUL, and walks any other value whole — one byte when even that consumes
-# nothing: `_cy_json_skipval` stops AT a depth-0 `}`, so `[}]`, `[1}]` and an element that lost its `{` spun the loop
-# forever (issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md); a stray byte is
-# skipped, the array does not close early. `_cy_vecs_step` steps past the element at its `{` with a STRING-AWARE
-# bracket-depth walk to its matching `}` (a `}` / `{` inside a "..." string does not count), NOT `_cy_json_skipval`:
-# `[{"x":1}{"x":2}]` keeps its second element. `_cy_vecs_open` at a `[` is `_cy_vecs_next` past it, at any other value
-# `_cy_json_skipval` (which never stops at a `{`, so the loop runs no element: an empty vec). CHANGELOG [6.7.19]
+# The element loop's walk: an element is a value that opens with the byte `o` its type's does (PP_DERIVE_OPEN; 0: any
+# value). `_cy_vecs_next` skips whitespace and commas, stops at that byte, the `]` or the NUL, and walks any other value
+# whole — one byte when even that consumes nothing: `_cy_json_skipval` stops AT a depth-0 `}`, so `[}]`, `[1}]` and an
+# element that lost its `{` spun the loop forever (issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-
+# hangs-on-stray-brace.md); a stray byte is skipped, the array does not close early. `_cy_vecs_step` passes the ONE value
+# at its first byte, whatever its shape, an object or an array with a STRING-AWARE bracket-depth walk to its closer, NOT
+# `_cy_json_skipval`: `[{"x":1}{"x":2}]` keeps its second element. `_cy_vecs_open` is `_cy_vecs_next` past the `[`, -1 for
+# a value that is no array: the loop runs no element, an empty vec. PP_DVECS_HELPERS writes them. CHANGELOG [6.7.19]
 fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     if (_pp_vecfill_done == 1) { return op; }
     if (PP_DHAS_VEC(S, field_count) == 0) { return op; }
