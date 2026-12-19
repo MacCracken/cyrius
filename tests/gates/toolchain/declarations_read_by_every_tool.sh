@@ -33,10 +33,18 @@
 #       the object holds it: the filed file, a mod on the fn's line, the next mod, a `_` in the mod's name,
 #       a generic, `main`, a method (no mod in its name), and what a `#derive` below a mod generates.
 #       api-surface, cyrdoc and the audit said `dial`, so two mods' `dial` were one name twice
+#   W12 the arms of a conditional are one or the other: each starts where its conditional did. Read as one
+#       text, the two braces of W5's pair left what follows a brace deep: a `mod` there was not seen, a
+#       struct had no size, a statement did not end the `mod`, a `#derive` generated nothing. The same for
+#       arms inside a body, arms that close a brace, a value or a body with an arm for each target, a
+#       `mod` one arm ends, a `pub` above the conditional, `#elif`, one conditional in another, and two
+#       conditionals with no `#else` that share the `}`. What is in an uncompiled arm is listed (f0)
+#   W13 below two conditionals no rule pairs (a var between them), a `mod`, a struct, a union, an enum or
+#       an impl still reads as the top-level declaration it can only be
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/declarations_read_by_every_tool.sh`):
 # mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "W2 after a var, cyrius header"
-# mutant: depth_0 cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || w.depth > 0) {" -> "W5 two arms that share a brace, cyrius api-surface"
+# mutant: depth_0 cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || w.depth > 0) {" -> "W5 a top-level block, cyrius api-surface"
 # mutant: no_method cbt/srcscan.cyr _src_fn_item "    if (w.blk > 0) { return _src_found(w, SRC_DECL_METHOD, s, at); }" => "" -> "W4 an impl's methods, cyrius coverage"
 # mutant: blk_stays cbt/srcscan.cyr _src_punct "        if (w.depth < w.blk) { w.blk = 0; }" => "" -> "W4 an impl's methods, the LSP"
 # mutant: define cbt/srcscan.cyr _src_hash "if (al == 0) { return _src_go(w, _src_line_end(b, w.p, w.len)); }" => "if (al == 0) { w.p = w.p + 1; return 0; }" -> "W4 a string, a comment, a #define, cyrius header"
@@ -55,6 +63,20 @@
 # mutant: derive_bare programs/cyrius_api_surface.cyr _push_synthesized "_src_mod_name(_asf_walk, struct_at, struct_off, struct_len)" => "str_new(struct_off, struct_len)" -> "W11 what a #derive generates"
 # mutant: doc_bare programs/cyrdoc.cyr process_file "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "W11 the filed file, cyrdoc"
 # mutant: audit_bare programs/cyrius_type_audit.cyr _audit_file "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "W11 two mods on the fns' lines, cyrius type-audit"
+# mutant: arm_depth cbt/srcscan.cyr _src_arm "    w.depth = s.depth;" => "" -> "W12 a statement below the pair, cyrius header"
+# mutant: arm_start cbt/srcscan.cyr _src_arm "    w.start = s.start;" => "" -> "W12 a value and a body with an arm for each, cyrdoc"
+# mutant: arm_vis cbt/srcscan.cyr _src_arm "    w.vis = s.vis;" => "" -> "W12 a pub above the pair, cyrius api-surface"
+# mutant: arm_blk cbt/srcscan.cyr _src_arm "    w.blk = s.blk;" => "" -> "W12 an impl closed in each arm, the LSP"
+# mutant: arm_mod cbt/srcscan.cyr _src_arm "    if (m == _src_mod_at(w, w.p)) { return 0; }" => "    return 0;" -> "W12 a mod one arm ends, cyrius coverage"
+# mutant: arm_nested cbt/srcscan.cyr _src_cond_note "c.alt = 1; return c.dep;" => "c.alt = 1; return dep;" -> "W12 a pair in one of two conditionals, cyrius header"
+# mutant: no_pair cbt/srcscan.cyr _src_cond_note "    if (o == 0 || c.net == 0 || c.alt == 1) { return dep; }" => "    return dep;" -> "W12 two conditionals with no #else, cyrius api-surface"
+# mutant: no_elif cbt/srcscan.cyr _src_cond_kind "k = SRC_COND_ELSE; }" => "k = SRC_COND_IF; }" -> "W12 a statement below an #elif, cyrius header"
+# mutant: derive_deep programs/cyrius_api_surface.cyr _scan_file "if (st == 0) {\n            # A `#derive" => "if (st == 0 && pos == 0) {\n            # A `#derive" -> "W12 what a #derive generates below the pair"
+# mutant: no_top cbt/srcscan.cyr _src_word "    if (k == SRC_W_IMPL || k == SRC_W_MOD || k == SRC_W_STRUCT || k == SRC_W_UNION || k == SRC_W_ENUM) { _src_top(w); }" => "" -> "W13 a mod below them, cyrius header"
+# mutant: top_struct cbt/srcscan.cyr _src_word " || k == SRC_W_STRUCT" => "" -> "W13 a struct below them is sized"
+# mutant: top_union cbt/srcscan.cyr _src_word " || k == SRC_W_UNION" => "" -> "W13 a union below them is sized"
+# mutant: top_enum cbt/srcscan.cyr _src_word " || k == SRC_W_ENUM" => "" -> "W13 an enum and its members below them"
+# mutant: top_impl cbt/srcscan.cyr _src_word "k == SRC_W_IMPL || k == SRC_W_MOD" => "k == SRC_W_MOD" -> "W13 a var below an impl below them"
 # mutant: mod_stays cbt/srcscan.cyr _src_mod_at "if (load64(m) < p) {" => "if (i == 0) {" -> "W11 the filed file, cyrdoc"
 # CHANGELOG [6.7.22]
 set -u
@@ -229,9 +251,57 @@ want="P_set_x P_x net_E_from_json_str net_E_to_json net_E_to_json_a net_Q_set_y 
 if [ "$nm_ok" = 1 ]; then say "W11 what a #derive generates, the object's own symbols" "$want" "$(by_object | tr ' ' '\n' | grep -E '^(P|net)_[^_]' | words)"; fi
 say "W11 what a #derive generates, cyrius api-surface" "$want" "$(by_api)"
 
+# ── W12: the arms of a conditional
+A='#ifdef NO_SUCH\nfn f0(a) {\n#else\nfn f1(a) {\n#endif\n    return a;\n}\n'
+# arms <row> <the tools' names> <the object's> <source>
+arms() { named "$1" "$2" "$4" "$3"; say "$1, the LSP" "$2" "$(by_lsp 12)"; }
+arms "W12 a mod below the pair" "net_f0 net_f1 tel_dial" "net_f1 tel_dial" "object;\nmod net;\n${A}mod tel;\nfn dial$B\n"
+arms "W12 a statement below the pair" "dial net_f0 net_f1" "dial net_f1" "object;\nmod net;\nvar g = 0;\n${A}g = 1;\nfn dial$B\n"
+arms "W12 arms inside a body" "dial net_f1" "dial net_f1" "object;\nmod net;\nvar g = 0;\nfn f1(a) {\n#ifdef NO_SUCH\n    if (a == 1) {\n#else\n    if (a == 2) {\n#endif\n        return 3;\n    }\n    return a;\n}\ng = 1;\nfn dial$B\n"
+arms "W12 arms that close a brace" "net_dial net_f1" "net_dial net_f1" "object;\nmod net;\nfn f1(a) {\n#ifdef NO_SUCH\n    return 1;\n}\n#else\n    return 2;\n}\n#endif\nfn dial$B\n"
+arms "W12 a value and a body with an arm for each" "net_dial net_f1" "net_dial net_f1" "object;\nmod net;\nvar c2 = 4;\nvar x =\n#ifdef NO_SUCH\n    1;\n#else\n    c2;\n#endif\nfn f1(a)\n#ifdef NO_SUCH\n{ return 1; }\n#else\n{ return 2; }\n#endif\nfn dial$B\n"
+arms "W12 a mod one arm ends" "dial net_f1" "net_f1" "object;\nmod net;\nvar g = 0;\n#ifdef NO_SUCH\ng = 1;\nfn dial$B\n#else\nfn f1$B\n#endif\n"
+arms "W12 #elif" "net_f0 net_f1 net_f2 tel_dial" "net_f1 tel_dial" "object;\nmod net;\nvar g = 0;\n#define PV 2\n#if PV == 1\nfn f0(a) {\n#elif PV == 2\nfn f1(a) {\n#else\nfn f2(a) {\n#endif\n    return a;\n}\nmod tel;\nfn dial$B\n"
+arms "W12 a statement below an #elif" "dial net_f0 net_f1" "dial net_f1" "object;\nmod net;\nvar g = 0;\n#define PV 2\n#if PV == 1\nfn f0(a) {\n#elif PV == 2\nfn f1(a) {\n#endif\n    return a;\n}\ng = 1;\nfn dial$B\n"
+arms "W12 two conditionals with no #else" "dial net_f0 net_f1" "dial net_f1" "object;\nmod net;\nvar g = 0;\n#ifdef NO_SUCH\nfn f0(a) {\n#endif\n# the one compiled\n#ifndef NO_SUCH\nfn f1(a) {\n#endif\n    return a;\n}\ng = 1;\nfn dial$B\n"
+arms "W12 three conditionals with no #else" "dial net_f0 net_f1 net_f2" "dial net_f1" "object;\nmod net;\nvar g = 0;\n#ifdef NO_SUCH\nfn f0(a) {\n#endif\n#ifdef NO_SUCH_2\nfn f2(a) {\n#endif\n#ifndef NO_SUCH\nfn f1(a) {\n#endif\n    return a;\n}\ng = 1;\nfn dial$B\n"
+arms "W12 a pair in one of two conditionals" "dial net_f0 net_f1 net_f2" "dial net_f1" "object;\nmod net;\nvar g = 0;\n#ifdef NO_SUCH\n#ifdef NO_SUCH_2\nfn f0(a) {\n#else\nfn f2(a) {\n#endif\n#endif\n#ifndef NO_SUCH\nfn f1(a) {\n#endif\n    return a;\n}\ng = 1;\nfn dial$B\n"
+# (cyrdoc and the audit list methods, so m1 below)
+every "W12 an impl closed in each arm" "f1" "object;\nstruct Sx { a; }\nimpl Sx {\n    fn m1(self) { return 1; }\n#ifdef NO_SUCH\n}\n#else\n    fn m2(self) { return 2; }\n}\n#endif\nfn f1$B\n" "f1 m1 m2" "Sx_m1 Sx_m2 f1"
+W12P="object;\nprivate;\npub\n${A}fn f3$B pub fn f2$B\n"
+printf "$W12P" > "$F"
+say "W12 a pub above the pair, cyrius header" "f0 f1 f2" "$(by_header)"
+say "W12 a pub above the pair, cyrius coverage" "f0 f1 f2" "$(by_coverage)"
+say "W12 a pub above the pair, cyrius api-surface" "f0 f1 f2" "$(by_api)"
+printf "object;\nmod net;\n${A}#derive(accessors)\nstruct Q { y; }\nfn f2$B\n" > "$F"
+want="net_Q_set_y net_Q_y net_f1 net_f2"
+if [ "$nm_ok" = 1 ]; then say "W12 what a #derive generates below the pair, the object's own symbols" "$want" "$(by_object)"; fi
+say "W12 what a #derive generates below the pair, cyrius api-surface" "net_Q_set_y net_Q_y net_f0 net_f1 net_f2" "$(by_api)"
+Y='struct S3 { x; y; z; }\nenum E3 { M6; M7 = 2; }\nvar h1 = 1;\nconst H2 = 2;\nvar h3 = 3;\n'
+printf "$A$Y" > "$F"
+if ( cd "$P" && "$CC" < src/m.cyr > "$W/m.bin" 2> "$W/m.err" ); then ok "W12 premise: the file compiles"; else bad "W12 premise: $(grep -m1 '^error' "$W/m.err")"; fi
+say "W12 the vars below the pair" "h1 h3" "$(by_lsp 13)"
+say "W12 the struct, the enum and its members below the pair" "E3 M6 M7 S3" "$(by_lsp '10|22|23')"
+sized() { rc=0; o=$(in_proj "$W/cyrius" header src/m.cyr 2> /dev/null) || rc=$?; echo "$rc $(echo "$o" | sed -n 's/^\(cyr_val[23]\) \(f[2-9]\)(.*/\1 \2/p' | tr '\n' ' ' | sed 's/ $//')"; }
+printf "object;\n${A}struct S3 { x; y; z; }\nfn f2(): S3 { var r: S3 = S3 { x: 1, y: 2, z: 3 }; return r; }\n" > "$F"
+say "W12 a struct below the pair is sized" "0 cyr_val3 f2" "$(sized)"
+
+# ── W13: two conditionals with code between them, each opening a brace and one `}` below: f0's stays open
+O='#ifdef NO_SUCH\nfn f0(a) {\n#endif\nvar mid = 1;\n#ifndef NO_SUCH\nfn f1(a) {\n#endif\n    return a;\n}\n'
+arms "W13 a mod below them" "net_f0 net_f1 tel_dial" "net_f1 tel_dial" "object;\nmod net;\n${O}mod tel;\nfn dial$B\n"
+printf "object;\n${O}struct S3 { x; y; z; }\nfn f2(): S3 { var r: S3 = S3 { x: 1, y: 2, z: 3 }; return r; }\n" > "$F"
+say "W13 a struct below them is sized" "0 cyr_val3 f2" "$(sized)"
+printf "object;\n${O}union U2 { x; y: i32; }\nenum E4 { M8; }\nstruct S4 { u: U2; v: U2; w; }\nfn f2(): S4 { var r: S4; return r; }\n" > "$F"
+if ( cd "$P" && "$CC" < src/m.cyr > "$W/m.o" 2> "$W/m.err" ); then ok "W13 premise: the union's file compiles"; else bad "W13 premise: $(grep -m1 '^error' "$W/m.err")"; fi
+say "W13 a union below them is sized" "0 cyr_val3 f2" "$(sized)"
+printf "${O}enum E3 { M6; M7 = 2; }\n" > "$F"
+say "W13 an enum and its members below them" "E3 M6 M7" "$(by_lsp '10|22')"
+printf "struct Sx { a; }\n${O}impl Sx { fn m1(self) { return 1; } }\nvar h1 = 1;\n" > "$F"
+say "W13 a var below an impl below them" "h1" "$(by_lsp 13 | tr ' ' '\n' | grep '^h' | words)"
+
 echo ""
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$nm_ok" = 0 ]; then echo "SKIP: $G — $GATE_ROWS rows passed; the object's own symbols were not read (no nm, or not x86_64 Linux)"; exit 77; fi
-[ "$GATE_ROWS" -ge 178 ] || { echo "FAIL: $G — $GATE_ROWS rows ran, fewer than the 178 written"; exit 1; }
+[ "$GATE_ROWS" -ge 285 ] || { echo "FAIL: $G — $GATE_ROWS rows ran, fewer than the 285 written"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each tool names the fns the object holds"
 exit 0

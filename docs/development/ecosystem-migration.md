@@ -1042,7 +1042,11 @@ what a project has checked in, or gates on, can move:
 - **cyrdoc's markdown** has a signature that wraps in full, on one line (it was cut at the first), and
   **`cyrius_type_audit`** counts a fn whose parameter list wraps, so its totals rise. A file it cannot read is an error
   by name, rc 1, where it was skipped; on an Intel Mac it counted no fn at all.
-- **`cyrius distlib`:** a profile that needs a stdlib leaf for such a fn alone gets that leaf.
+- **The arms of an `#ifdef` .. `#else` .. `#endif` are one or the other**, each read from where the conditional starts, as
+  two conditionals in a row that share a `}` are. The tools list what every arm declares, as before. What stands below two
+  arms that each open (or close) a brace is read as the compiler reads it: its `mod`, its structs' sizes, the accessors of
+  a `#derive` (new snapshot lines), its vars in the LSP's outline.
+- **`cyrius distlib`:** a profile that needs a stdlib leaf for such a fn alone, or a var below such arms, gets that leaf.
 - **A checked-in header** from `cyrius header` gains the prototypes; regenerate it. A fn that returns the second struct
   of a line is sized, where the header was refused.
 

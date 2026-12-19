@@ -44,6 +44,9 @@
 #   M4  every fn of a line (D-a14): the filed files; three on a line, one after a `}`, one whose `fn` is a
 #       line above its name; two of one name below two `mod`s of the line; one whose name ends another's:
 #       each referenced, executed, and in the bundle, for its own declaration
+#   M5  two `#ifdef` arms that each close the body end no `mod` (read as one text, the second's `return`
+#       is a top-level statement), so the two `dial` of the line below are `net_dial` and `dial`; in the
+#       second module of a bundle too, whose arms are read where its text stands in the bundle's
 #
 # MUTATION (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/coverage_exec_by_declaration.sh`):
 # mutant: by_name cbt/quality.cyr _covx_hit "    return _covx_has(set, owner, 35, k, str_data(bare), str_len(bare));" => "    return _src_ids_has(_covx_names, str_data(sym), str_len(sym));" -> "D1 the other platform's file"
@@ -65,6 +68,7 @@
 # mutant: no_name cbt/quality.cyr _covx_bundle_at "{ return f; }" => "{ best = best; }" -> "M4 ... through the project's bundle"
 # mutant: any_tail cbt/quality.cyr _covx_bundle_at "if (l < nl && load8(nm + nl - l - 1) != 95) { continue; }" => "" -> "M4 ... through the project's bundle"
 # mutant: short_tail cbt/quality.cyr _covx_bundle_at "if (l > nl || l <= bl) { continue; }" => "if (l > nl) { continue; }" -> "M4 ... through the project's bundle"
+# mutant: arms_at cbt/srcscan.cyr _src_cond_at "(vec_get(w.ev, w.evi) >> 2) - w.base" => "vec_get(w.ev, w.evi) >> 2" -> "M5 ... through the project's bundle"
 # mutant: no_use cbt/quality.cyr _cov_named "    return _src_ids_has(set, str_data(bare), str_len(bare));" => "    return 0;" -> "M1 a mod file's references"
 # CHANGELOG [6.7.22]
 set -u
@@ -431,6 +435,20 @@ cov --exec -v
 if [ "$RC" != 0 ]; then sed -i 's/ q_z1(/ tel_q_z1(/; s/ z1(/ tel_z1(/' "$P/tests/tcyr/t.tcyr"; cov --exec -v; fi
 if grep -q '^# --- b.cyr ---$' "$P/dist/line.cyr" && m4; then ok "M4 ... through the project's bundle"; else bad "M4 ... through the project's bundle $(got), want '$want'"; fi
 
+# ── M5: two arms that each close a brace ───────────────────────────────────────────────────────────
+proj arms
+printf '\n[lib]\nmodules = ["src/a.cyr", "src/b.cyr"]\n' >> "$P/cyrius.cyml"
+printf '# the first module, with a conditional of its own\n#ifdef NO_SUCH\nvar av = 1;\n#endif\nfn af(a): i64 { return a; }\n' > "$P/src/a.cyr"
+printf 'mod net;\nvar g = 0;\nfn dn(a): i64 {\n#ifdef NO_SUCH\n    return 1;\n}\n#else\n    return a;\n}\n#endif\nfn dial(a): i64 { return a; } g = 1; fn dial(a): i64 { return a + 1; }\n' > "$P/src/b.cyr"
+printf 'include "src/a.cyr"\ninclude "src/b.cyr"\nvar r = af(1) + net_dn(1) + dial(1) - 4;\nsyscall(60, r);\n' > "$P/tests/tcyr/t.tcyr"
+cov --exec -v
+if ran 3/4 && miss 'src/b.cyr: net_dial' && ! miss 'src/b.cyr: dial'; then ok "M5 two arms that each close the body: dial ran, net_dial of the same line did not (3 of 4)"
+else bad "M5 two arms that each close the body $(got)"; fi
+dist
+sed -i '1s|.*|include "dist/arms.cyr"|; 2d' "$P/tests/tcyr/t.tcyr"
+cov --exec -v
+if grep -q '^# --- b.cyr ---$' "$P/dist/arms.cyr" && ran 3/4 && miss 'src/b.cyr: net_dial' && ! miss 'src/b.cyr: dial'; then ok "M5 ... through the project's bundle"; else bad "M5 ... through the project's bundle $(got)"; fi
+
 # ── D11: this repo's lib/ ─────────────────────────────────────────────────────────────────────────
 proj repo
 cp -R lib "$P/lib"
@@ -446,6 +464,6 @@ grep -qxF '  lib/alloc_macos.cyr: alloc  (a twin: another declaration of this na
 if [ -z "$bad11" ]; then ok "D11 a fn run only in lib/alloc.cyr leaves its macos, windows, agnos and cx twins unexecuted"
 else bad "D11 this repo's alloc twins:$bad11"; fi
 
-[ "$GATE_ROWS" -ge 41 ] || bad "only $GATE_ROWS rows ran"
+[ "$GATE_ROWS" -ge 43 ] || bad "only $GATE_ROWS rows ran"
 [ "$GATE_FAILS" = 0 ] || { echo "FAIL: $G — $GATE_FAILS row(s)"; exit 1; }
 echo "PASS: $G ($GATE_ROWS rows: executed coverage is counted by file and line; platform files and #ifdef arms no longer count for each other)"

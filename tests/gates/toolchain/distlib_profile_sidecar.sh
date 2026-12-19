@@ -47,6 +47,8 @@
 # 6.7.22 — axis 18: a leaf whose fn stands below `mod ml;`. The compiler names `ml_do` as undefined, the
 # declared-name set held `do`, so the sidecar was written without the leaf at rc 0.
 # mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_snap_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "axis 18"
+# axis 25: a var below two `#ifdef` arms that share a brace, the same short sidecar.
+# mutant: no_pair cbt/srcscan.cyr _src_cond_note "    if (o == 0 || c.net == 0 || c.alt == 1) { return dep; }" => "    return dep;" -> "axis 25"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # 6.6.11 (K8): a candidate CLI / compiler can be tested — CYRIUS_BIN / CYCC, as every gate takes.
@@ -152,6 +154,7 @@ cat > lib/skewleaf.cyr <<'EOF'
 #ifdef CYRIUS_TARGET_NO_SUCH_TARGET
 fn skewleaf_head(x): i64 {
 #endif
+var skewleaf_mid = 1;
 #ifndef CYRIUS_TARGET_NO_SUCH_TARGET
 fn skewleaf_head(x): i64 {
 #endif
@@ -160,6 +163,18 @@ fn skewleaf_head(x): i64 {
 fn skewleaf_do(x): i64 { return x + 16; }
 var skewleaf_v = 17;
 EOF
+cat > lib/armleaf.cyr <<'EOF'
+#ifdef CYRIUS_TARGET_NO_SUCH_TARGET
+fn armleaf_head(x): i64 {
+#endif
+#ifndef CYRIUS_TARGET_NO_SUCH_TARGET
+fn armleaf_head(x): i64 {
+#endif
+    return x;
+}
+var armleaf_v = 25;
+EOF
+printf 'fn g_arm(): i64 { return armleaf_v; }\n' > src/g_arm.cyr
 printf 'mod ml;\nfn scoped(x): i64 { return x + 18; }\n' > lib/modleaf.cyr
 printf 'fn g_mod(): i64 { return ml_scoped(1); }\n' > src/g_mod.cyr
 printf 'fn g_attr(): i64 { return attrleaf_do(1); }\n' > src/g_attr.cyr
@@ -224,11 +239,13 @@ modules = ["src/g_skewfn.cyr"]
 [lib.mod]
 modules = ["src/g_mod.cyr"]
 EOF
+for pr in arm; do printf '\n[lib.%s]\nmodules = ["src/g_%s.cyr"]\n' "$pr" "$pr" >> cyrius.cyml; done
 
 # The fake leaves must live where [deps].stdlib resolves them (CYRIUS_HOME/lib) AND where
 # the prune's own scan looks first (the package's ./lib).
 cp lib/dispatch.cyr lib/dispatch_impl.cyr lib/plainleaf.cyr lib/heavy.cyr "$W/home/lib/"
 cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf.cyr lib/skewleaf.cyr lib/modleaf.cyr "$W/home/lib/"
+cp lib/armleaf.cyr "$W/home/lib/"
 
 "$CLI" distlib      > "$W/base.log"  2>&1 || true
 "$CLI" distlib small > "$W/prof.log" 2>&1 || true
@@ -236,7 +253,7 @@ cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf
 "$CLI" distlib words > "$W/words.log" 2>&1 || true
 "$CLI" distlib chr   > "$W/chr.log" 2>&1 || true
 "$CLI" distlib inc   > "$W/inc.log" 2>&1 || true
-for pr in attr ind pubp tab enm skewfn mod; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
+for pr in attr ind pubp tab enm skewfn mod arm; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
 SKEW_RC=0; "$CLI" distlib skew > "$W/skew.log" 2>&1 || SKEW_RC=$?
 
 # PREMISE ROW — if the bundles did not build, every axis below is vacuous.
@@ -357,11 +374,13 @@ spelled tab  tableaf  14 "fn<TAB>"
 spelled enm  enumleaf 15 "enum member"
 spelled skewfn skewleaf 17 "fn below two arms that share a brace"
 spelled mod  modleaf  18 "fn below a mod"
+spelled arm  armleaf  25 "var below two arms that share a brace"
 
 # --- axis 16 (6.6.10): a declaration the reader cannot see is a HARD ERROR, not a short file ---
-# skewleaf.cyr opens a brace in each of two #ifdef arms and closes one, so the reader is still at
+# skewleaf.cyr opens a brace in each of two conditionals and closes one, so the reader is still at
 # depth 1 when `skewleaf_v` is declared, where a `var` is a local. (Until 6.7.22 the fn there was as
-# unseen: axis 17. A fn body holds no fn, so any fn is a declaration to it now.) The verify loop used to read the
+# unseen: axis 17. A fn body holds no fn, so any fn is a declaration to it now. Two arms, or two
+# conditionals with no code between, are read as the compiler reads them: axis 25.) The verify loop used to read the
 # still-undefined symbol as "not stdlib" (`raw == 0 → continue`) and write the sidecar
 # without the leaf, at rc 0.
 if [ "$SKEW_RC" -eq 0 ]; then

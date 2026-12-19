@@ -6832,7 +6832,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > LSP, as it is to the compiler; so are a fn after `object;`, a var or the `}` of a longer fn, one whose
 > `pub` or `fn` is on a line of its own, and one in a top-level block. Through 6.7.21 each tool read the
 > declaration a line opens with and said nothing of the rest. An `impl` method or a trait's fn is no fn
-> of the file to the first three and the LSP. Pinned by `declarations_read_by_every_tool.sh`.
+> of the file to the first three and the LSP. They read every arm of an `#ifdef` .. `#else` .. `#endif`, whichever
+> the target compiles, each from where the conditional starts, so two arms may open a brace and share its
+> `}`. Pinned by `declarations_read_by_every_tool.sh`.
 >
 > ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with
 > self-checking programs (`programs/*_test.cyr`, no `tests/`) read ~0 %: the corpus was
