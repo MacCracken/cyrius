@@ -15,6 +15,7 @@
 #   E  an enum member keeps its plain name (agent default a14): one file's enum and global of a name are warned about or
 #      refused as with no `mod`, the last one wins; another file's enum is no conflict
 #   U  `use us.NAME;` binds a global and a const, read and written; a plain one of the name comes first
+#   P  of two files' private `const fn f`, a const context takes the one of the file it is written in (met here)
 #   I  the image is the one the program has with no `mod`: a fn's static
 #   M  a message names what the programmer wrote: private, deprecated, undefined, arity, duplicates
 # The same shapes on every target: tests/tcyr/crossos/mod_covers_its_names.tcyr.
@@ -29,8 +30,10 @@
 # mutant: const_read_at_cursor src/frontend/parse/fn/const_eval.cyr _cst_find_at "_mod_rti = ti;" => "" -> "K a const of a const"
 # mutant: supersede_by_spelling src/frontend/parse/decl/gvar.cyr _gv_supersede "if (_mod_on == 1) {" => "if (0 == 1) {" -> "G a superseded initialiser"
 # mutant: late_var_unprefixed src/frontend/parse/decl/var.cyr PARSE_VAR "S64(_varn_base + vcnt * 8, _mod_dname(S, noff));" => "S64(_varn_base + vcnt * 8, noff);" -> "G a later var"
+# mutant: const_fn_at_cursor src/frontend/parse/fn/table.cyr _findfn_scoped "_mod_ref_ti(S)" => "GTI(S)" -> "P two files' private const fns"
 # mutant: use_takes_definition src/frontend/parse/fn/table.cyr FINDFN "if (_ffn_def == 1) { uc = 0; }" => "" -> "U a plain fn of the name"
 # mutant: enum_pair_unsaid src/frontend/parse/fn/def.cyr _mod_enum_chk "if (has == 0) { CHK_ENUM_SHADOW(S, noff); } else { CHKDUPVAL(S, noff, lit); }" => "" -> "E a global over an enum of its file"
+# mutant: pair_scan_at_cursor src/frontend/parse/fn/def.cyr _findfn_at "_mod_rti = ti;" => "" -> "P two files' private const fns"
 # mutant: enum_chk_repeats src/frontend/parse/fn/def.cyr _mod_enum_chk "if (_findvar_raw(S, rn) >= 0) { return 0; }" => "" -> "E two globals over an enum"
 # mutant: static_unprefixed src/frontend/parse/decl/array.cyr PARSE_ARRAY "S64(_varn_base + vcnt * 8, _mod_dname(S, noff));" => "S64(_varn_base + vcnt * 8, noff);" -> "I a static array"
 # mutant: late_fn_loses src/frontend/parse/fn/def.cyr _fn_def_slot "if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }" => "" -> "F a later fn of the name"
@@ -127,6 +130,9 @@ runs "U a plain one of the name comes first" 2 'include "ku.cyr"\nuse us.K;\ncon
 
 runs "U a plain fn of the name does not replace the module's" 71 'include "lone.cyr"\nuse us.helper;\nfn helper(): i64 { return 1; }\nsyscall(60, us_helper() * 10 + helper());\n'
 
+f pa.cyr 'private\nconst fn f(): i64 { return 3; }\npub const PA = f();\n'
+f pb.cyr 'private\nconst fn f(): i64 { return 5; }\npub const PB = f();\n'
+runs "P two files' private const fns of one name" 35 'include "pa.cyr"\ninclude "pb.cyr"\nsyscall(60, PA * 10 + PB);\n'
 
 f pv.cyr 'private\nmod us;\nvar pg = 1;\nfn pf(): i64 { return pg; }\npub fn ok(): i64 { return pf(); }\n'
 f dp.cyr 'mod us;\n#deprecated("new")\nvar old = 4;\nfn r(): i64 { return old; }\n'
@@ -145,7 +151,7 @@ alike() {
 }
 alike "I a static array of a fn" 'var buf = 3;\nfn g(i): i64 { var buf: i64[20000]; buf[i] = 6; return buf[i]; }\nsyscall(60, g(2) + buf);\n'
 
-[ "$GATE_ROWS" -ge 49 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 49"
+[ "$GATE_ROWS" -ge 50 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 50"
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mod_covers_its_names — $GATE_ROWS rows: a file reads its own fns, globals and constants short, every other file by the module's name"; exit 0; fi
 echo "FAIL: mod_covers_its_names — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

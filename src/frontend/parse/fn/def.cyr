@@ -2442,8 +2442,9 @@ fn _findvar_at(S, noff, ti): i64 {
     _mod_rti = sv;
     return vi;
 }
+# 6.7.23: in every program — of two files' private `const fn f` a const context took the one the parser's cursor stood in (at
+# the end of pass 1, neither's), and `pub const A = f();` was refused: "'f' is private to its file". CHANGELOG [6.7.23]
 fn _findfn_at(S, noff, ti): i64 {
-    if (_mod_on == 0) { return FINDFN(S, noff); }
     var sv = _mod_rti;
     _mod_rti = ti;
     var fi = FINDFN(S, noff);

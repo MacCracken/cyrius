@@ -448,7 +448,7 @@ fn REGFN(S, noff): i64 {
 #      and `_vis_check` produces the existing "is private to its file" error. Returning -1
 #      here instead would turn a precise diagnostic into "undefined function".
 fn _findfn_scoped(S, noff, slot, first): i64 {
-    var caller = FM_FILEID(S, GTLINE(S, GTI(S)));
+    var caller = FM_FILEID(S, GTLINE(S, _mod_ref_ti(S)));   # 6.7.23: the reference's token (`_findfn_at`), else the cursor
     var pub_pick = 0 - 1;
     var s2 = slot;
     var probes = 0;
