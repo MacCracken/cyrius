@@ -8,6 +8,8 @@
 #   S  stacked: below and above `#derive(accessors)`, and merged with a plain `#derive(Serialize)`
 #   U  a `u64`, a `u64[N]` and a `Vec<u64>` are written unsigned and read exactly, at 2^63 and 2^64 - 1 too; a `Vec` of
 #      u8 / u16 / u32
+#   N  `names = ".."` (the user's D24, 2026-12-19): an enum's codecs write and read the names given, one a variant in
+#      order, and no longer the constants'
 # In crossos/: the derived writers load, store and print floats on every target.
 # The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
 include "lib/syscalls.cyr"
@@ -65,6 +67,17 @@ struct Uu { a: u64; i: i64; v: Vec<u64>; r: u64[4]; s: i64[2]; v8: Vec<u8>; v16:
 #derive(Serialize, writer)
 struct Uw { a: u64; v: Vec<u64>; r: u64[2]; }
 
+# the filed shape: ushma's Phase, whose constants carry a prefix, and serde's document
+#derive(Serialize, names = "Solid, Liquid, Gas")
+enum UsPhase { US_PHASE_SOLID = 4; US_PHASE_LIQUID; US_PHASE_GAS = 9; }
+#derive(Serialize, names="B,A , In Progress,Ölig, p)q")
+enum Nm { A; B; C; D; E; }
+#derive(Serialize)
+#derive(Serialize, writer, names = "red, blue")
+enum Nw { NW_RED; NW_BLUE; }
+#derive(Serialize)
+struct State { phase: UsPhase; all: Vec<UsPhase>; n: Nm; w: Vec<Nm>; k; }
+
 var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
     "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
     "\"vi\":[1,-2],\"vf\":[0.25],\"vs\":[{\"x\":5,\"y\":6},{\"x\":7,\"y\":8}],\"ve\":[\"REDF\",\"BLUEF\"]," +
@@ -112,6 +125,42 @@ fn u64_is(v, digits): i64 {
         str_builder_add_cstr(sb, ",\"v\":[],\"r\":[0,0]}");
     }
     return str_eq(u64_text(v), str_builder_build(sb));
+}
+fn phase(t): i64 {
+    var g, v = UsPhase_from_json_str(t);
+    if (is_ok(g) == 0) { return 0 - 1; }
+    return result_unwrap(g, v);
+}
+fn names_rows(): i64 {
+    test_group("names");
+    var sb = str_builder_new();
+    UsPhase_to_json(US_PHASE_SOLID, sb);
+    UsPhase_to_json_a(default_alloc(), US_PHASE_GAS, sb);
+    UsPhase_to_json(7, sb);
+    Nw_to_json(NW_BLUE, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from("\"Solid\"\"Gas\"null\"blue\"")), 1, "N: written as given, by both writers");
+    assert_eq(phase("\"Solid\""), US_PHASE_SOLID, "N: read back, a variant's value");
+    assert_eq(phase("Gas"), US_PHASE_GAS, "N: ... a bare name");
+    assert_eq(phase("\"US_PHASE_SOLID\""), 0 - 1, "N: the constant's name is no name of it");
+    assert_eq(phase("\"solid\""), 0 - 1, "N: nor is another case");
+    assert_eq(phase("\"Soli\""), 0 - 1, "N: nor a part of one");
+    var d = "{\"phase\":\"Liquid\",\"all\":[\"Gas\",\"Solid\"],\"n\":\"A\",\"w\":[\"In Progress\",\"Ölig\",\"p)q\",\"B\"],\"k\":3}";
+    var p = State_from_json_str(d);
+    var q = State_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load64(p) * 10 + load64(p + 16), 51, "N: a struct's fields, A and B crossed");
+    assert_eq(vec_get(load64(q + 24), 0) * 100 + vec_get(load64(q + 24), 2) * 10 + vec_get(load64(q + 24), 3), 240, "N: a Vec's, through the pairs");
+    sb = str_builder_new();
+    State_to_json(p, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from(d)), 1, "N: written back");
+    sb = str_builder_new();
+    State_to_json(q, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from(d)), 1, "N: ... from the pairs form's struct");
+    d = "{\"phase\":\"US_PHASE_GAS\",\"all\":[\"US_PHASE_GAS\",\"Gas\"],\"k\":3}";
+    p = State_from_json_str(d);
+    q = State_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load64(p) + load64(q), 0, "N: a field holding the constant's name reads 0, in both decoders");
+    assert_eq(vec_len(load64(p + 8)) * 10 + vec_len(load64(q + 8)), 11, "N: a Vec skips it");
+    return 0;
 }
 fn u64_rows(): i64 {
     test_group("u64");
@@ -181,5 +230,6 @@ fn rows(): i64 {
 alloc_init();
 rows();
 u64_rows();
+names_rows();
 var r = assert_summary();
 syscall(SYS_EXIT, r);

@@ -106,6 +106,7 @@ keeps its state in the compiler-state band:
 0x197F00   include count (8B)   — persistent; callers in main*.cyr / util.cyr
 0x197F10   pp_state nesting     (one byte per #ifdef nesting level)
 0x1FC000   PP #derive field-name pointers  (2KB, cap 256 fields)
+0x1FC800   PP #derive variant-name pointers (2KB)
 0x1FE000   PP #derive field-type pointers  (2KB)
 0x200000   PP #derive field-offsets        (2KB; ends 0x200800)
 ```

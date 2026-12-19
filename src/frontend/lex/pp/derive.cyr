@@ -6,13 +6,15 @@
 # ⛔ 6.7.23 — A `#derive(..)` LINE IS READ BY ONE READER, DERIVE_LINE (lex/derive_line.cyr), which the tools share; three
 # byte-by-byte copies of `#derive(Serialize)`, `(Deserialize)` and `(accessors)` stood here and in accessor.cyr, and any
 # other line was a comment. D15 (the user's decision, 2026-12-19): the build stops and names the word. CHANGELOG [6.7.23]
-var _pp_dl[64];   # DERIVE_LINE's record of the line read last (48 bytes of it; 64 bytes under cybs, 512 under cycc)
+var _pp_dl[64];   # DERIVE_LINE's record of the line read last (64 bytes; 512 under cycc)
 
 # What the construct being expanded asks for: the options of its `#derive` lines, merged (DERIVE_LINE's bits; set by
 # PP_PARSE_STRUCT_DEF), and where its first line is, for a refusal found once the type is known.
 var _pp_dopt = 0;
 var _pp_dline_base = 0;
 var _pp_dline_at = 0;
+var _pp_dnames_at = 0;   # `names = ".."`: where its text is (from `_pp_dline_base`), its length
+var _pp_dnames_n = 0;
 
 # 1 when it asks for the JSON writer alone (D28, `#derive(Serialize, writer)`).
 fn _pp_dwriter(): i64 {
@@ -39,7 +41,7 @@ fn _pp_dline_bad(S, base): i64 {
     var n = load64(&_pp_dl + 32);
     _pp_err_head(S, base, at);
     PRSTR("#derive");
-    if (why == 2 || why == 3 || why == 5) { _pp_dword(load64(&_pp_dl)); }
+    if (why == 2 || why == 3 || why == 5 || why == 6) { _pp_dword(load64(&_pp_dl)); }
     if (why == 1) {
         if (n == 0) { PRSTR(": no word in the parentheses"); } else { _pp_dline_say(": unknown word '", base + at, n); }
         PRSTR(" -- the derives are Serialize, Deserialize and accessors\n");
@@ -47,6 +49,7 @@ fn _pp_dline_bad(S, base): i64 {
     if (why == 2) { _pp_dopt_bad(base + at, n); }
     if (why == 3) { _pp_dline_say(": expected ',' or ')' before '", base + at, n); PRSTR("\n"); }
     if (why == 5) { _pp_dline_say(": option '", base + at, n); PRSTR(" is given twice\n"); }
+    if (why == 6) { PRSTR(": names takes the variants' names in quotes: names = \"Solid, Liquid\"\n"); }
     if (why == 4) { _pp_dline_say(": no ')' closes it on its line: '", base + at, n); PRSTR("\n"); }
     _die(1);
     return 0;
@@ -77,7 +80,7 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer and array)\n"); } else { PRSTR(" (it takes none)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array and names)\n"); } else { PRSTR(" (it takes none)\n"); }
     return 0;
 }
 
@@ -111,6 +114,7 @@ fn _pp_dopt_bad(p, n): i64 {
 # band + cap raised 32 → 256 fields. The `fc >= 256` bounds check below guards
 # the silent clobber that bit agnos 1.28.3 pre-v5.11.24.
 # S+0x1FC000: field_names[256][8]   (2048 bytes; pointers, PP_DFN)
+# S+0x1FC800: variant_names[256][8] (2048 bytes; pointers, an enum's `names = ".."`, PP_DVNAME; 6.7.23)
 # S+0x1FE000: field_types[256][8]   (2048 bytes; pointers, PP_DFT)
 # S+0x200000: field_offsets[256][8] (2048 bytes; ends 0x200800)
 #
@@ -435,7 +439,23 @@ fn PP_DERIVE_FLAG(S, base, q, bl): i64 {
     var k = _pp_dkind(base, q, bl);
     if (k < 0) { _pp_dline_bad(S, base); }
     S64(S + 0x197F08, L64(S + 0x197F08) | k);
-    if (k > 0) { _pp_dopt = _pp_dopt | load64(&_pp_dl + 8); }
+    if (k > 0) { _pp_dopts_add(S, base, q); }
+    return 0;
+}
+# Merge the options of the `#derive` line at `at`, just read into `_pp_dl`, into the construct's. `names` on a second line
+# is refused: the two lists contradict each other or say one thing twice (D15's rule for an option given twice).
+fn _pp_dopts_add(S, base, at): i64 {
+    var o = load64(&_pp_dl + 8);
+    if ((o & 4) != 0) {
+        if ((_pp_dopt & 4) != 0) {
+            _pp_err_head(S, base, at);
+            PRSTR("#derive(Serialize): option 'names' is given twice, on this line and on one above it\n");
+            _die(1);
+        }
+        _pp_dnames_at = load64(&_pp_dl + 48);
+        _pp_dnames_n = load64(&_pp_dl + 56);
+    }
+    _pp_dopt = _pp_dopt | o;
     return 0;
 }
 
@@ -1106,7 +1126,8 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     _pp_dline_base = src_base;
     _pp_dline_at = ip;
     var kinds = _pp_dkind(src_base, ip, bl);
-    _pp_dopt = load64(&_pp_dl + 8);
+    _pp_dopt = 0;
+    _pp_dopts_add(S, src_base, ip);
     ip = PP_SKIPLINE(src_base, ip, bl);
     # v5.10.14 — collect stacked `#derive(...)` flags so the
     # entry-point handler can run additional codegen passes.
@@ -1244,6 +1265,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     PP_DERIVE_HEADER(S, src_base, ip, bl, is_enum);
     if (_pp_dwriter() == 1) { if ((kinds & 2) != 0) { _pp_dwriter_both(S); } }
     if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, "array) applies to a struct; ", " is an enum\n"); } }
+    if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, "names) applies to an enum; ", " is a struct\n"); } }
     var struct_start = decl_at;
     while (struct_start > 0) { if (load8(src_base + struct_start - 1) == 10) { break; } struct_start = struct_start - 1; }
     # 6.6.7 — the copy runs PP_LEXST alongside, so a `{` / `}` inside a `#` comment or a char
@@ -1276,6 +1298,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     var fc = 0;
     if (body_open >= 0) {
         if (body_close > body_open) { fc = PP_DERIVE_FIELDS(S, src_base, body_open + 1, body_close); }
+        if ((_pp_dopt & 4) != 0) { if (_pp_dfull == 1) { PP_DNAMES(S, src_base, fc); } }
     }
     _pp_dS = 0;
     ip = cp;
@@ -1607,6 +1630,73 @@ fn PP_EMIT_VEC_ELEM(out, op, t): i64 {
     return n;
 }
 
+# ⛔ 6.7.23 — A VARIANT'S JSON NAME (D24, the user's decision, 2026-12-19). Enum constants are global, so a library
+# prefixes them, and the codec wrote that name: `"US_PHASE_SOLID"` where serde's document says `"Solid"`.
+# `#derive(Serialize, names = "Solid, Liquid, Gas")` gives one name a variant, in order; the codecs write and read exactly
+# those, the constants' own names no longer. The names are what stands between the commas, the blanks around each dropped;
+# one of no text, a wrong count and a name given twice stop the build at their place, and so does one holding a `\` or a
+# control byte (agent default: it goes into the JSON as it stands). PP_DVNAME(S, mi) is variant `mi`'s name for every
+# reader. CHANGELOG [6.7.23]
+fn PP_DVNAME(S, mi): i64 {
+    if ((_pp_dopt & 4) == 0) { return PP_DFN(S, mi); }
+    return load64(S + 0x1FC800 + mi * 8);
+}
+fn PP_DNAMES(S, base, mcount): i64 {
+    var p = _pp_dnames_at;
+    var end = p + _pp_dnames_n;
+    var k = 0;
+    while (p <= end) {
+        var e = p;
+        while (e < end) { if (load8(base + e) == 44) { break; } e = e + 1; }
+        var a = _drv_ws(base, p, e);
+        var z = _drv_trim(base, a, e);
+        if (k < mcount) { PP_DNAME_SET(S, base, a, z, k); }
+        k = k + 1;
+        p = e + 1;
+    }
+    if (_drv_ws(base, _pp_dnames_at, end) == end) { k = 0; }
+    if (k == mcount) { return 0; }
+    _pp_err_head(S, base, _pp_dnames_at);
+    PRSTR("#derive(Serialize, names): ");
+    PRNUM(k);
+    if (k == 1) { PRSTR(" name for "); } else { PRSTR(" names for "); }
+    PRNUM(mcount);
+    PRSTR(" variants of ");
+    _pp_dsname(S);
+    PRSTR(" -- one each, in order\n");
+    _die(1);
+    return 0;
+}
+# Variant `k`'s name is base[a, z).
+fn PP_DNAME_SET(S, base, a, z, k): i64 {
+    _pp_dlen = 0;
+    var i = a;
+    while (i < z) {
+        var c = load8(base + i);
+        if (c == 92 || c < 32) { PP_DNAME_BAD(S, base, i, "a name holds no backslash and no control byte", 0); }
+        PP_DPUT(c);
+        i = i + 1;
+    }
+    var nm = PP_DTAKE();
+    if (a == z) { if (_pp_dnames_n > 0) { PP_DNAME_BAD(S, base, a, "a name is empty", 0); } }
+    i = 0;
+    while (i < k) {
+        if (PP_CSEQ(load64(S + 0x1FC800 + i * 8), nm) == 1) { PP_DNAME_BAD(S, base, a, "the name is given twice: ", nm); }
+        i = i + 1;
+    }
+    store64(S + 0x1FC800 + k * 8, nm);
+    return 0;
+}
+fn PP_DNAME_BAD(S, base, at, what, nm): i64 {
+    _pp_err_head(S, base, at);
+    PRSTR("#derive(Serialize, names): ");
+    PRSTR(what);
+    if (nm != 0) { PRSTR(nm); }
+    PRSTR("\n");
+    _die(1);
+    return 0;
+}
+
 # Emit #derive(Serialize) — generates Name_to_json function after struct def
 # ip points to '#' of #derive. out+op is the output position.
 # Returns new ip (past the struct). Updates op via S+0x197008.
@@ -1669,7 +1759,7 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
         op = op + PP_EMIT_STR(out, op, "if (v == ");
         op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
         op = op + PP_EMIT_STR(out, op, ") { str_builder_add_cstr(sb, \"\\\"");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\\\"\"); return 0; }\n");
         mi = mi + 1;
     }
@@ -1686,7 +1776,7 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
     mi = 0;
     while (mi < mcount) {
         op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(json, \"");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\") == 1) { return Ok(");
         op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
         op = op + PP_EMIT_STR(out, op, "); }\n");
@@ -1715,7 +1805,7 @@ fn PP_DENUM_VAL_FN(S, out, op, mcount, vis): i64 {
     var mi = 0;
     while (mi < mcount) {
         op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(_ep, \"");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\") == 1) { store64(_ea, ");
         op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
         op = op + PP_EMIT_STR(out, op, "); return 1; }\n");
@@ -1736,7 +1826,7 @@ fn PP_DENUM_WRITER_A(S, out, op, mcount, vis): i64 {
         op = op + PP_EMIT_STR(out, op, "if (v == ");
         op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
         op = op + PP_EMIT_STR(out, op, ") { return str_builder_add_cstr_a(a, sb, \"\\\"");
-        op = op + PP_EMIT_STR(out, op, PP_DFN(S, mi));
+        op = op + PP_EMIT_STR(out, op, PP_DVNAME(S, mi));
         op = op + PP_EMIT_STR(out, op, "\\\"\"); }\n");
         mi = mi + 1;
     }

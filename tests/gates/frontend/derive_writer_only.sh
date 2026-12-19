@@ -23,11 +23,11 @@
 # mutant: array_family_shared src/frontend/lex/pp/serialize.cyr PP_DARR_ENCS "    _pp_dkind_done = _pp_dkind_done | (b * 32);" => "    _pp_dkind_done = _pp_dkind_done | (b * 33);" -> "O1"
 # mutant: encoders_twice src/frontend/lex/pp/serialize.cyr PP_DARR_ENCS "    if ((_pp_dkind_done & (b * 32)) != 0) { return op; }" => "" -> "O1"
 # mutant: holds_unchecked src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (wo == 0) { PP_DRDR_CHECK(S, field_count); }" => "" -> "H1"
-# mutant: below_unknown src/frontend/lex/pp/serialize.cyr PP_DERIVE_WONLY "return load64(r + 32) & 1;" => "return 0;" -> "H6"
+# mutant: below_unknown src/frontend/lex/pp/serialize.cyr PP_DERIVE_WONLY "return load64(r + 8) & 1;" => "return 0;" -> "H6"
 # mutant: stack_unread src/frontend/lex/pp/derive.cyr _pp_dspan "            _pp_dspan_opt(base, p, bl);" => "" -> "H7"
 # mutant: both_accepted src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if ((kinds & 2) != 0) { _pp_dwriter_both(S); }" => "" -> "C1"
 # mutant: twice_accepted src/frontend/lex/derive_line.cyr _drv_opts "        if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }" => "" -> "C3"
-# mutant: stacked_option_lost src/frontend/lex/pp/derive.cyr PP_DERIVE_FLAG "    if (k > 0) { _pp_dopt = _pp_dopt | load64(&_pp_dl + 8); }" => "" -> "W3"
+# mutant: stacked_option_lost src/frontend/lex/pp/derive.cyr PP_DERIVE_FLAG "    if (k > 0) { _pp_dopts_add(S, base, q); }" => "" -> "W3"
 # mutant: encoders_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "return _dl_dname_enc(p, fam);" => "return 0;" -> "D1"
 # mutant: row_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "(fam & 33554432) != 0" => "(fam & 33554432) == 1" -> "D4"
 # mutant: pairs_stepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) {" => "if (_dl_dv_r > 0) {" -> "D5"
@@ -147,7 +147,7 @@ refused C1 "with #derive(Deserialize) below it" "$BOTH" '#derive(Serialize, writ
 refused C1 "... and above it, on an enum" "$BOTH" '#derive(Deserialize)\n#derive(Serialize, writer)\nenum dwT { dA; }\n'
 refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes none)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
 refused C3 "written twice" "error:<source>:$((NH + 1)):28: #derive(Serialize): option 'writer' is given twice" '#derive(Serialize, writer, writer)\nstruct dwT { a; }\n'
-refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer and array)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
+refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer, array and names)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
 
 echo "D — a refused derived declaration"
 NB="a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body"

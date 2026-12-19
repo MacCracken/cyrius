@@ -638,7 +638,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     var d_stacked = 0;   # the directives stacked below it
     var d_opts = 0;      # ... and the options of them all
     var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
-    var dl[48];          # DERIVE_LINE's record
+    var dl[64];          # DERIVE_LINE's record
     while (pos < filelen) {
         var line_start = pos;
         var eol = pos;

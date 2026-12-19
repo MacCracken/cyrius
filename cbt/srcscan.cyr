@@ -278,7 +278,7 @@ var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D2
 # reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.
 # CHANGELOG [6.7.23]
 fn _src_derive_note(t: *SrcText, p): i64 {
-    var d[48];
+    var d[64];
     if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }
     if (t.dv == 0) { t.dv = vec_new(); }
     vec_push(t.dv, p * 0x1000000 + load64(&d) + load64(&d + 8) * 256);

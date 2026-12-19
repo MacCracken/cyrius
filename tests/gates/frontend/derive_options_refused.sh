@@ -9,6 +9,8 @@
 #
 #   U  an unknown word: in the entry, in an included file, stacked below a known derive, above a fn, on the last line,
 #      inside a derived declaration's body — refused at its own file, line and column, naming the word
+#   N  `names = ".."` (D24): a wrong count, a name given twice, an empty one, one JSON would escape, no quoted list, on a
+#      struct, on two lines
 #   O  an option no derive has, after each word; two derives in one line; a `,` with nothing behind it
 #   P  a line that is not `#derive(<word>[, <option>]*)`: no word, two words with no `,`, no `)`
 #   I  a KNOWN derive inside a derived declaration: in the entry file and in an included one (6.7.22 dropped the
@@ -21,6 +23,10 @@
 # mutant: unknown_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (k == 0) { return _drv_bad(d, 1, q, t - q); }" => "if (k == 0) { return 0; }" -> "U1"
 # mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "            return _drv_bad(d, 2, q, t - q);" => "            return 1;" -> "O1"
 # mutant: array_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_darray() == 1) {" => "if (is_enum == 2) { if (_pp_darray() == 1) {" -> "O4"
+# mutant: names_uncounted src/frontend/lex/pp/derive.cyr PP_DNAMES "    if (k == mcount) { return 0; }" => "    return 0;" -> "N1"
+# mutant: names_repeat src/frontend/lex/pp/derive.cyr PP_DNAME_SET "i * 8), nm) == 1) {" => "i * 8), nm) == 2) {" -> "N2"
+# mutant: names_on_struct src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 0) { if ((_pp_dopt & 4) != 0) {" => "if (is_enum == 2) { if ((_pp_dopt & 4) != 0) {" -> "N6"
+# mutant: names_last_wins src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 4) != 0) {" => "if (_pp_dopt < 0) {" -> "N7"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -77,6 +83,7 @@ echo "U — an unknown word"
 refused U1 "a misspelt word above a struct" \
     "error:<source>:2:9: #derive: unknown word 'Sreialize' -- $KNOWN" "var z = 1;\n#derive(Sreialize)\n$S"
 mkdir -p "$T/inc"
+printf 'var n = 1;\n#derive(Serialize, names = "a")\nenum F { FA; FB; }\n' > "$T/inc/n.cyr"
 printf 'var i = 1;\n\n  #derive(Srialize)\nstruct Q { z; }\n' > "$T/inc/u.cyr"
 refused U2 "one in an included file, at that file's line" \
     "error:inc/u.cyr:3:11: #derive: unknown word 'Srialize' -- $KNOWN" 'include "inc/u.cyr"\nsyscall(60, 7);\n'
@@ -94,7 +101,7 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
-    takes=none; [ "$w" = Serialize ] && takes="writer and array"
+    takes=none; [ "$w" = Serialize ] && takes="writer, array and names"
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -104,6 +111,25 @@ refused O5 "... stacked on the line below" "error:<source>:1:1: #derive(Serializ
     "#derive(Serialize)\n#derive(Serialize, array)\nenum E { A; B; }\nsyscall(60, 7);\n"
 refused O6 "array given a value" "error:<source>:1:26: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, array = 3)\n$S"
 refused O7 "array given twice" "error:<source>:1:27: #derive(Serialize): option 'array' is given twice" "#derive(Serialize, array, array)\n$S"
+E3='enum E { EA; EB; EC; }\nsyscall(60, 7);\n'
+nm() { refused "$1" "$2" "error:<source>:$3: #derive(Serialize, names): $4" "#derive(Serialize, names = $5)\n$E3"; }
+nm N1 "a name short" 1:29 "2 names for 3 variants of E -- one each, in order" '"a, b"'
+nm N1 "one name" 1:29 "1 name for 3 variants of E -- one each, in order" '"a"'
+nm N1 "a name over" 1:29 "4 names for 3 variants of E -- one each, in order" '"a, b, c, d"'
+nm N1 "a trailing comma" 1:29 "4 names for 3 variants of E -- one each, in order" '"a, b, c,"'
+nm N1 "none" 1:29 "0 names for 3 variants of E -- one each, in order" '""'
+nm N2 "a name given twice" 1:35 "the name is given twice: a" '"a, b, a"'
+nm N3 "an empty name" 1:31 "a name is empty" '"a,,c"'
+nm N4 "a backslash" 1:33 "a name holds no backslash and no control byte" '"a, b\\\\tx, c"'
+NQ="#derive(Serialize): names takes the variants' names in quotes: names = \"Solid, Liquid\""
+refused N5 "no list" "error:<source>:1:25: $NQ" "#derive(Serialize, names)\n$E3"
+refused N5 "no quotes" "error:<source>:1:28: $NQ" "#derive(Serialize, names = Solid)\n$E3"
+refused N5 "no =" "error:<source>:1:26: $NQ" "#derive(Serialize, names \"a\")\n$E3"
+refused N6 "on a struct" "error:<source>:1:1: #derive(Serialize, names) applies to an enum; P is a struct" "#derive(Serialize, names = \"a\")\n$S"
+refused N7 "on two lines" "error:<source>:2:1: #derive(Serialize): option 'names' is given twice, on this line and on one above it" \
+    "#derive(Serialize, names = \"a, b, c\")\n#derive(Serialize, names = \"a, b, c\")\n$E3"
+refused N8 "in an included file, at its line" "error:inc/n.cyr:2:29: #derive(Serialize, names): 1 name for 2 variants of F -- one each, in order" \
+    "include \"inc/n.cyr\"\nsyscall(60, 7);\n"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
     "#derive(Serialize, accessors)\n$S"

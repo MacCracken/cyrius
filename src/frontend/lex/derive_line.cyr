@@ -11,19 +11,20 @@
 # What is still a comment: `# derive(..)`, `#derive` with no `(` right behind it, and a line whose `)` is followed by
 # anything but a blank or its end (`#derive(Serialize)x note`, the word boundary every `#` name has).
 #
-# The record at `d`, 8 bytes each (48 bytes):
+# The record at `d`, 8 bytes each (64 bytes):
 #   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
 #   +8   its options, one bit each, all Serialize's: 1 `writer` (`T_to_json` alone, no reader; D28), 2 `array` (a struct
-#        as the JSON array of its fields; D23)
+#        as the JSON array of its fields; D23), 4 `names = ".."` (an enum's variant names; D24)
 #   +16  why the line is refused, 0 when it is read: 1 no such word, 2 no such option of this word, 3 text where a `,`
-#        or the `)` belongs, 4 no `)` on the line, 5 an option given twice
+#        or the `)` belongs, 4 no `)` on the line, 5 an option given twice, 6 `names` with no `= ".."`
 #   +24  the offset of the text that is refused, +32 its length (0: nothing stands where a word belongs)
+#   +48  the offset of the text between the quotes of `names = ".."`, +56 its length
 #   +40  a refused option that is itself a derive's word: that word's bit (`#derive(Serialize, accessors)`)
 #
 # 0 the `#` at b[p] opens no `#derive(..)` line (`n` bounds the buffer), 1 one that is read, 2 one that is refused.
 fn DERIVE_LINE(b, p, n, d): i64 {
     var i = 0;
-    while (i < 48) { store64(d + i, 0); i = i + 8; }
+    while (i < 64) { store64(d + i, 0); i = i + 8; }
     if (p + 8 > n) { return 0; }
     if (load64(b + p) != 0x2865766972656423) { return 0; }   # "#derive("
     var e = _drv_close(b, p + 8, n);
@@ -51,9 +52,29 @@ fn _drv_opts(b, q, e, d): i64 {
         }
         if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }
         store64(d + 8, load64(d + 8) | o);
+        if (o == 4) {
+            t = _drv_text(b, t, e, d);
+            if (t < 0) { return 2; }
+        }
         q = _drv_ws(b, t, e);
     }
     return 1;
+}
+
+# The `= ".."` behind `names`, whose last byte is b[t - 1]: its text recorded, and the byte past the closing quote; -1
+# when there is none, the line refused at what stands there. `_drv_close` found the line's `)` outside the quotes, so the
+# string closes before `e`.
+fn _drv_text(b, t, e, d): i64 {
+    var q = _drv_ws(b, t, e);
+    if (q < e) { if (load8(b + q) == 61) { q = _drv_ws(b, q + 1, e); } else { _drv_bad(d, 6, q, _drv_tok(b, q, e) - q); return 0 - 1; } }
+    if (q >= e) { _drv_bad(d, 6, q, 0); return 0 - 1; }
+    if (load8(b + q) != 34) { _drv_bad(d, 6, q, _drv_tok(b, q, e) - q); return 0 - 1; }
+    var s = q + 1;
+    q = s;
+    while (load8(b + q) != 34) { if (load8(b + q) == 92) { q = q + 1; } q = q + 1; }
+    store64(d + 48, s);
+    store64(d + 56, q - s);
+    return q + 1;
 }
 
 # The bit of the option b[q, q + m) of word `k`, 0 when that word has no such option.
@@ -61,6 +82,7 @@ fn _drv_opt(b, q, m, k): i64 {
     if (k != 1) { return 0; }
     if (_drv_is(b, q, m, "writer") == 1) { return 1; }
     if (_drv_is(b, q, m, "array") == 1) { return 2; }
+    if (_drv_is(b, q, m, "names") == 1) { return 4; }
     return 0;
 }
 

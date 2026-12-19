@@ -1,4 +1,4 @@
-# derive_json.txt — 6.7.23: the derive's u64 fields and the array form (D23), each defect killed by a row of the .tcyr named
+# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23) and an enum's names (D24), each defect killed by a row of the .tcyr named
 # (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
 # runner: lib_sample.txt's header.
 u64_signed src/frontend/lex/pp/serialize.cyr PP_DSER_FIELD "if (PP_DFIELD_U64(S, fi) == 1) {" => "if (PP_DFIELD_U64(S, fi) == 2) {" -> crossos/derive_options.tcyr "U: 2^63"
@@ -11,3 +11,6 @@ array_dup_counts src/frontend/lex/pp/serialize.cyr PP_DROW_BODY "if (PP_DFIELD_S
 array_nested_object src/frontend/lex/pp/serialize.cyr PP_DNEST_SCAN "PP_EMIT_INT(out, op, PP_DERIVE_OPEN(tn));" => "PP_EMIT_INT(out, op, 123);" -> crossos/derive_struct_as_array.tcyr "N: a field, a Vec and an S[N], read and written back"
 walk_bare_value src/frontend/lex/pp/serialize.cyr PP_DVECS_HELPERS "if (oc != 123 && oc != 91 && oc != 34) {" => "if (oc == 7) {" -> crossos/derive_struct_as_array.tcyr "V: a Vec's walk stops at each, whatever it opens with"
 walk_string_end src/frontend/lex/pp/serialize.cyr PP_DVECS_HELPERS "if (oc == 34) { ins = 0; if (dep == 0) { break; } }" => "if (oc == 34) { ins = 0; }" -> crossos/derive_struct_as_array.tcyr "V: a Vec's walk stops at each, whatever it opens with"
+names_unread src/frontend/lex/pp/derive.cyr PP_DENUM_VAL_FN "PP_DVNAME(S, mi)" => "PP_DFN(S, mi)" -> crossos/derive_options.tcyr "N: a struct's fields, A and B crossed"
+names_unwritten src/frontend/lex/pp/derive.cyr PP_DENUM_WRITER_A "PP_DVNAME(S, mi)" => "PP_DFN(S, mi)" -> crossos/derive_options.tcyr "N: written as given, by both writers"
+names_untrimmed src/frontend/lex/pp/derive.cyr PP_DNAMES "var z = _drv_trim(base, a, e);" => "var z = e;" -> crossos/derive_options.tcyr "N: a struct's fields, A and B crossed"

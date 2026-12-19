@@ -5354,6 +5354,21 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   returns no Result, so a struct's decoders reading the enum make no `Ok` / `Err` call reachable.
   It is the decoders' helper, not API.
 
+**The names a document uses (6.7.23).** Enum constants are global, so a library prefixes them, and the codec writes the
+constant's name. `names` gives the ones the document uses, one a variant, in order:
+
+```cyrius
+#derive(Serialize, names = "Solid, Liquid, Gas")
+enum UsPhase { US_PHASE_SOLID; US_PHASE_LIQUID; US_PHASE_GAS; }
+# UsPhase_to_json(US_PHASE_SOLID, sb)     appends "Solid"
+# UsPhase_from_json_str("\"Solid\"")      is Ok(US_PHASE_SOLID); "US_PHASE_SOLID" is Err(-1)
+```
+
+Every codec of the enum writes and reads exactly those names, in a struct's field and a `Vec` too, and no longer the
+constants'. A name is the text between the commas without the blanks around it, so it may hold a blank or any UTF-8, and
+no comma, backslash or control byte. The build stops at a wrong count (`2 names for 3 variants of E`), a name given twice,
+an empty one, and `names` on a struct.
+
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
 
@@ -5385,8 +5400,9 @@ struct P { x; }
 # error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
 ```
 
-The options are `Serialize`'s: `writer` ([the writer alone](#derive-serialize-on-a-struct)) and `array`
-([a struct as a JSON array](#derive-serialize-on-a-struct)). Refused the same way: an
+The options are `Serialize`'s: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
+([a struct as a JSON array](#derive-serialize-on-a-struct)) and `names = ".."`
+([an enum's names in the document](#derive-serialize-on-an-enum-v6531)). Refused the same way: an
 option a derive does not have (`#derive(Serialize, arry)`) or one given twice, two derives in one line
 (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a `#derive(..)` line inside a
 declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
