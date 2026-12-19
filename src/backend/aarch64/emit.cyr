@@ -405,6 +405,7 @@ fn _a64_stamps_void(lo, hi): i64 {
     if (_a64_in(_dvd_cp, lo, hi) == 1) { _dvd_cp = 0 - 1; }
     if (_a64_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
     if (_a64_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
+    if (_a64_in(_lb_cp, lo, hi) == 1) { _lb_cp = 0 - 1; }
     if (_a64_in(_cfp, lo, hi) == 1) { _cfo = 0; }
     return 0;
 }
