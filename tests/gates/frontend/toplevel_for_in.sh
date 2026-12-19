@@ -47,18 +47,12 @@ CC="${CYCC:-$ROOT/build/cycc}"
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: mktemp"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $WORK — never the user's
 # ~/.wine or ~/.cache (a fresh prefix writes $HOME/.cache: mesa shader caches). The EXIT
-# teardown stops THIS prefix's wineserver and removes its server dir
+# teardown (gate.inc's `_wine_down`) stops THIS prefix's wineserver and removes its server dir
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$WORK/wp"
 WHM="$WORK/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$WORK"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$WORK"' EXIT
 ulimit -c 0 2>/dev/null || true
 cd "$ROOT"   # the collection rows include lib/alloc.cyr + lib/vec.cyr from the tree
 NFAIL=0
