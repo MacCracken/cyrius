@@ -33,7 +33,7 @@ this loses one when it fails. The three could be mended together.
 
 ## Reproduction
 
-[`repros/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.cyr`](repros/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.cyr),
+[`repros/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.cyr`](../repros/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.cyr),
 stdlib only: an Allocator that counts, refusing each request of each constructor in turn.
 
 ```sh

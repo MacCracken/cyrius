@@ -20,7 +20,7 @@ block simply never executes.
 
 ## Reproduction
 
-[`repros/2026-09-22-defer-skipped-on-result-return.cyr`](repros/2026-09-22-defer-skipped-on-result-return.cyr):
+[`repros/2026-09-22-defer-skipped-on-result-return.cyr`](../repros/2026-09-22-defer-skipped-on-result-return.cyr):
 
 ```cyr
 fn g_pair(p): i64 {                      # returns a Result pair

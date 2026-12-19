@@ -83,7 +83,7 @@ fn str_builder_putc(sb, ch): i64 {
 
 ## Reproduction
 
-Both programs are also in this folder: [`repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr`](repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr) is `repro.cyr` and [`repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr`](repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr) is `real.cyr`. Copy them into a scratch project next to the `cyrius.cyml` shown below.
+Both programs are also in this folder: [`repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr`](../repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr) is `repro.cyr` and [`repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr`](../repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr) is `real.cyr`. Copy them into a scratch project next to the `cyrius.cyml` shown below.
 
 ### 1. Refuse the Nth allocation (deterministic)
 

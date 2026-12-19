@@ -171,7 +171,8 @@ fn mmap_stack(size): i64 {
     var prot = PROT_READ | PROT_WRITE;
     # MAP_STACK: no huge page here. Linux (6.7 on) lines a mapping of 2 MiB or more up with one, and with huge
     # pages `always` the thread's first push had the kernel zero all 2 MiB of it. The flag marks the mapping
-    # VM_NOHUGEPAGE; before 6.7 it does nothing, and on Darwin it is 0. CHANGELOG [6.7.22]
+    # VM_NOHUGEPAGE; before 6.7 it does nothing. (macOS, Windows and agnos have thread files of their own.)
+    # CHANGELOG [6.7.22]
     var flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK;
     var base = syscall(SYS_MMAP, 0, size + THREAD_GUARD_SIZE, prot, flags, 0 - 1, 0);
     if (base < 0) { return base; }

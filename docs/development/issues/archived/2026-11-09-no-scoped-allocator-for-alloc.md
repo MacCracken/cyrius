@@ -42,7 +42,7 @@ this port.
 
 ## Reproduction
 
-[`repros/2026-11-09-no-scoped-allocator-for-alloc.cyr`](repros/2026-11-09-no-scoped-allocator-for-alloc.cyr):
+[`repros/2026-11-09-no-scoped-allocator-for-alloc.cyr`](../repros/2026-11-09-no-scoped-allocator-for-alloc.cyr):
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-09-no-scoped-allocator-for-alloc.cyr /tmp/nsa

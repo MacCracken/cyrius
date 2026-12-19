@@ -26,7 +26,7 @@ get sakshi from the project's vendored `lib/` and sandhi, tls, net and the rest 
 
 ## Reproduction
 
-[`repros/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.sh`](repros/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.sh)
+[`repros/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.sh`](../repros/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.sh)
 (it makes its own project under
 `build/`):
 

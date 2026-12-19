@@ -51,6 +51,7 @@ set -u
 NAME=check_driver_requires_summary
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: $NAME — no compiler at $CC"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $NAME — mktemp"; exit 1; }
 trap 'rm -rf "$T"' EXIT

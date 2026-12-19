@@ -2,7 +2,7 @@
 # thread_stack_no_huge_page.sh — 6.7.22 (issues/archived/2026-12-19-agnosai-a-threads-stack-lands-on-a-huge-page.md).
 # A thread's stack is mapped MAP_STACK, so Linux never backs it with a huge page.
 #
-# THE DEFECT. lib/thread.cyr's mmap_stack mapped 2 MiB and a page with MAP_PRIVATE | MAP_ANONYMOUS. Linux 6.7
+# THE DEFECT. lib/thread.cyr's mmap_stack mapped 2 MiB and a page or two with MAP_PRIVATE | MAP_ANONYMOUS. Linux 6.7
 # and later line such a mapping up with a huge page, and where /sys/kernel/mm/transparent_hugepage/enabled is
 # `always` the thread's first push faulted in a whole one, which the kernel zeroed (about 50 us a thread).
 # Whether the mapping could be lined up hung on what else was mapped, so a program paid it or not by accident.
@@ -13,7 +13,8 @@
 #   N2  thread_create_detached's stack is `nh`
 #   N3  control: an anonymous mapping of the same size without the flag is not (so N1 / N2 can be red)
 #
-# Exit 77, named: a kernel before 6.7 (the flag does nothing there), no /proc/self/smaps, no compiler.
+# Exit 77, named: a kernel before 6.7 (the flag does nothing there) or built without huge pages (it shows no
+# `nh`), no /proc/self/smaps, no compiler.
 #
 # mutant: no_map_stack lib/thread.cyr mmap_stack "MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK" => "MAP_PRIVATE | MAP_ANONYMOUS" -> "N1 thread_create"
 set -u
@@ -28,6 +29,7 @@ kv=$(uname -r); kmaj=${kv%%.*}; kr=${kv#*.}; kmin=${kr%%[!0-9]*}
 if [ "$kmaj" -lt 6 ] || { [ "$kmaj" -eq 6 ] && [ "${kmin:-0}" -lt 7 ]; }; then
     echo "SKIP: $G: Linux $kv ignores MAP_STACK (it means no huge page since 6.7)"; exit 77
 fi
+[ -d /sys/kernel/mm/transparent_hugepage ] || { echo "SKIP: $G: this kernel has no huge pages to refuse"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 
@@ -67,7 +69,7 @@ fn main(): i64 {
     if (thread_create_detached(&worker, "N2") <= 0) { return 4; }
     while (atomic_load(&_done) == 0) { sleep_ms(1); }
     # the control: thread_create's mapping, flag for flag, without MAP_STACK
-    var m = syscall(SYS_MMAP, 0, 0x200000 + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    var m = syscall(SYS_MMAP, 0, THREAD_STACK_SIZE + THREAD_TLS_SIZE + THREAD_GUARD_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
     if (m < 0) { return 5; }
     sys_write(1, "AT N3 ", 6); fmt_int(m + 4096); sys_write(1, "\n", 1);
     dump();

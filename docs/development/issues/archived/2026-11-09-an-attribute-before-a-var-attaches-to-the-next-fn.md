@@ -25,7 +25,7 @@ pending state when a top-level declaration that is not a fn (`var`, `const`, `st
 
 ## Repro
 
-[`repros/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.cyr`](repros/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.cyr)
+[`repros/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.cyr`](../repros/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.cyr)
 covers `#deprecated` and `#must_use` together. The shortest form:
 
 ```cyrius

@@ -30,7 +30,7 @@ The control, 1972-01-01, is right: 63,072,000.
 
 ## Reproduction
 
-[`repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr`](repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr):
+[`repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr`](../repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr):
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-09-chrono-dates-before-1970-silently-wrong.cyr /tmp/cpre

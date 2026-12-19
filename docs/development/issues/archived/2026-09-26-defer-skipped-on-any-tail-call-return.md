@@ -24,7 +24,7 @@ triggers it.
 
 ## Reproduction
 
-[`repros/2026-09-26-defer-skipped-on-tail-call-return.cyr`](repros/2026-09-26-defer-skipped-on-tail-call-return.cyr)
+[`repros/2026-09-26-defer-skipped-on-tail-call-return.cyr`](../repros/2026-09-26-defer-skipped-on-tail-call-return.cyr)
 
 ```cyr
 var ran = 0;

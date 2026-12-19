@@ -32,6 +32,7 @@ set -u
 NAME=cyrius_watch_builds_like_build
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 WATCH="$ROOT/scripts/cyrius-watch.sh"
 [ -x "$CC" ] || { echo "FAIL: $NAME: $CC missing"; exit 1; }
 [ -f "$WATCH" ] || { echo "FAIL: $NAME: $WATCH missing"; exit 1; }

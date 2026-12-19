@@ -94,6 +94,7 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 2
 CC=${CYCC:-"$R/build/cycc"}
+case $CC in /*) ;; *) CC="$R/$CC" ;; esac   # run from a scratch dir
 G=agnos_negative_fd_not_socket
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     echo "SKIP: $G — the agnos repro runs directly on an x86_64 Linux host only"; exit 77

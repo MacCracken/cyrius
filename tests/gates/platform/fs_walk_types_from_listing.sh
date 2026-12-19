@@ -4,8 +4,8 @@
 #
 # ⛔ WHY. The lister read getdents' d_type and dropped it, and the walker then asked the filesystem:
 # dir_walk("tests") was 4,126 stats and 143 readlinks over 1,920 files in 144 directories, and 279
-# bytes of heap per file. The CLI's quality verbs, the check driver and the audit walk with it
-# (`cyrius test` has a walker of its own, cbt/commands/tests.cyr).
+# bytes of heap per file. The CLI's quality verbs walk with it; the check driver and the audit have
+# walkers of their own over the same lister.
 #
 # AXES
 #   A1  dir_walk("tests") returns as many paths as find(1) counts non-directories (floor 1,500).

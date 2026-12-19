@@ -22,7 +22,7 @@ branch on −0.0 and nothing says so.
 
 ## Reproduction
 
-[`repros/2026-11-16-f64-truth-test-is-not-diagnosed.sh`](repros/2026-11-16-f64-truth-test-is-not-diagnosed.sh) (filed as
+[`repros/2026-11-16-f64-truth-test-is-not-diagnosed.sh`](../repros/2026-11-16-f64-truth-test-is-not-diagnosed.sh) (filed as
 `repros/2026-11-16-f64-truth-test-is-not-diagnosed.sh`), from the repo root:
 
 ```sh

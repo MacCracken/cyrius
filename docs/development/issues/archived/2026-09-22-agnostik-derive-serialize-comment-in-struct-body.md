@@ -46,7 +46,7 @@ build is clean: no warning, and the syntax is valid.
 ## Reproduction
 
 Self-proving:
-[`repros/2026-09-22-agnostik-derive-serialize-comment-in-struct-body.cyr`](repros/2026-09-22-agnostik-derive-serialize-comment-in-struct-body.cyr).
+[`repros/2026-09-22-agnostik-derive-serialize-comment-in-struct-body.cyr`](../repros/2026-09-22-agnostik-derive-serialize-comment-in-struct-body.cyr).
 It exits 0 when the derived output is correct, and 1 otherwise.
 
 ```

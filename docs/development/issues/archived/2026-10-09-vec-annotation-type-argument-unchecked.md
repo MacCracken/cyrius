@@ -4,7 +4,7 @@
 
 **Status:** ✅ **RESOLVED in v6.7.11** (see the banner). Was: 🟡 **OPEN** — decision only. Verified 2026-10-09 against the merged 6.7.7 tip (`cycc_merged`, 1,916,288 B;
 tree @ 06bd8981) and against 6.7.6's `build/cycc`, using
-[`repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr`](repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr).
+[`repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr`](../repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr).
 Both compile it with no diagnostic and it exits 1. Under the merged tip, `Box<(i64, i64)>`, `id<(i64, i64)>(..)` and a
 struct field `items: Vec<(i64, i64)>` are each refused by name.
 **Placement:** 6.7.11 — Break 2, repair 1 (roadmap.md § *The releases after 6.7.7*) — placed 2026-10-09 — never 7.x.
@@ -35,7 +35,7 @@ decision. Refusing it now would be that kind of change, so it waits on the user.
 
 ## Reproduction
 
-[`repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr`](repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr):
+[`repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr`](../repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr):
 
 ```sh
 build/cycc < docs/development/issues/repros/2026-10-09-vec-annotation-type-argument-unchecked.cyr > /tmp/vecann

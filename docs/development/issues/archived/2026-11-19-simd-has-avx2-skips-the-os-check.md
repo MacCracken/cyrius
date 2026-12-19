@@ -51,7 +51,7 @@ So does every consumer that follows the guide (`docs/guides/cyrius-guide.md`, th
 
 ## Reproduction
 
-[`repros/2026-11-19-simd-has-avx2-skips-the-os-check.cyr`](repros/2026-11-19-simd-has-avx2-skips-the-os-check.cyr)
+[`repros/2026-11-19-simd-has-avx2-skips-the-os-check.cyr`](../repros/2026-11-19-simd-has-avx2-skips-the-os-check.cyr)
 computes the SDM check beside `simd_has_avx2()`. Like a consumer, it runs `f64v256_add` whenever
 `simd_has_avx2()` says 1. From the repo root (`qemu-x86_64` is qemu's user-mode emulator):
 

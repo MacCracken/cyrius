@@ -63,6 +63,7 @@ check() {
 }
 
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 if [ ! -x "$CC" ]; then echo "FAIL: cyaudit-include-directives — no compiler at $CC"; exit 1; fi
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cyaudit-include-directives — mktemp -d failed"; exit 1; }
 trap 'rm -rf "$T"' EXIT

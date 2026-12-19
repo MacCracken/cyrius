@@ -319,7 +319,8 @@ fn dir_list(path: Str): i64 {
 # List `path` into `entries` (a vec of Str; `.` and `..` skipped). Returns 0 when the
 # whole directory was read, or a NEGATIVE error when it could not be opened or its entry
 # stream failed part-way (the open's / read's errno on Linux and macOS, -1 on agnos and
-# Windows; -12 on every target when an allocation is refused); `entries` then holds whatever was read before the failure.
+# Windows; -12 on every target when an allocation is refused); `entries` then holds whatever
+# was read before the failure.
 #
 # ⛔ 6.6.10 — THE ERROR CHANNEL. `dir_list` folded both failures into "an empty directory":
 # the open error returned the empty vec and `getdents` returning -EACCES/-EIO ended the

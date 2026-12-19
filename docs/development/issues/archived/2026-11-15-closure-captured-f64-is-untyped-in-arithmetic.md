@@ -23,7 +23,7 @@ warning-free.
 
 ## Reproduction
 
-[`repros/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.cyr`](repros/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.cyr),
+[`repros/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.cyr`](../repros/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.cyr),
 from the repo root:
 
 ```sh

@@ -51,7 +51,7 @@ subnormal grid: the second rounding alone explains them.
 
 ## Reproduction
 
-[`repros/2026-11-09-exp-polyfill-double-rounds-subnormal-results.cyr`](repros/2026-11-09-exp-polyfill-double-rounds-subnormal-results.cyr)
+[`repros/2026-11-09-exp-polyfill-double-rounds-subnormal-results.cyr`](../repros/2026-11-09-exp-polyfill-double-rounds-subnormal-results.cyr)
 is self-proving. It calls the polyfills directly, so it fails the same way on every target. Each line prints got / want /
 the target's builtin, and the exit status is the number of wrong lines.
 

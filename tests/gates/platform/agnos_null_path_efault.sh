@@ -22,6 +22,7 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 2
 CC=${CYCC:-"$R/build/cycc"}
+case $CC in /*) ;; *) CC="$R/$CC" ;; esac   # run from a scratch dir
 G=agnos_null_path_efault
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     echo "SKIP: $G — the agnos probes run directly on an x86_64 Linux host only"; exit 77

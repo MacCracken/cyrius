@@ -21,7 +21,7 @@ gained a bias param and three call sites went stale)
 result, **no diagnostic**. The worst failure mode in a no-bounds-checking language.
 **Component:** parser / call resolution — function-call argument-count validation.
 **Toolchain:** observed on cyrius 6.2.37 (host x86-64).
-**Repro:** [`repros/2026-06-23-call-arity-no-check.cyr`](repros/2026-06-23-call-arity-no-check.cyr)
+**Repro:** [`repros/2026-06-23-call-arity-no-check.cyr`](../repros/2026-06-23-call-arity-no-check.cyr)
 
 ## Observation
 

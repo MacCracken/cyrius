@@ -5,7 +5,7 @@
 **Discovered:** 2026-11-05, by agnostic's 0.2.2 audit. **Severity:** Medium for a server.
 **Affects:** `_arena_grow` in `lib/alloc.cyr`, at 6.7.18.
 **Status:** ✅ **RESOLVED in v6.7.19** (see the banner). Was: 🔴 OPEN.
-**Repro:** [`repros/arena-grow-rising-needs.cyr`](repros/arena-grow-rising-needs.cyr).
+**Repro:** [`repros/arena-grow-rising-needs.cyr`](../repros/arena-grow-rising-needs.cyr).
 
 `arena_reset`'s comment says of GROW: "a request loop converges on its high-water mark and then
 allocates nothing at all". That holds only while the needs do not keep rising.

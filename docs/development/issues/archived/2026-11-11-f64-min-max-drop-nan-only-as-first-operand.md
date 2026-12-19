@@ -20,7 +20,7 @@ through. pravash's Rust oracle calls `min` / `max` at 165 sites and `clamp` at 2
 
 ## Reproduction
 
-[`repros/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.cyr`](repros/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.cyr),
+[`repros/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.cyr`](../repros/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.cyr),
 from the repo root:
 
 ```sh
@@ -81,7 +81,7 @@ Two more pieces of the surface that are not asked above:
   Rust's `n as f64` rounds the unsigned value to nearest. pramana's golden corpus has 536 rows of the conversion
   (Binomial's `n` is a u64). Ask: `f64_from_u64`, rounding to nearest.
 
-[`repros/2026-11-15-f64-fract-floor-and-f64-from-signed.cyr`](repros/2026-11-15-f64-fract-floor-and-f64-from-signed.cyr):
+[`repros/2026-11-15-f64-fract-floor-and-f64-from-signed.cyr`](../repros/2026-11-15-f64-fract-floor-and-f64-from-signed.cyr):
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-15-f64-fract-floor-and-f64-from-signed.cyr /tmp/fractu64

@@ -29,7 +29,7 @@ address on the way out.
 
 ## Reproduction
 
-[`repros/2026-11-08-small-struct-result-payload-read-as-address.cyr`](repros/2026-11-08-small-struct-result-payload-read-as-address.cyr):
+[`repros/2026-11-08-small-struct-result-payload-read-as-address.cyr`](../repros/2026-11-08-small-struct-result-payload-read-as-address.cyr):
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-08-small-struct-result-payload-read-as-address.cyr /tmp/srp

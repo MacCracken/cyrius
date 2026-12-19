@@ -11,8 +11,8 @@
 # bench_fuzz_sources_compile.sh compiles them (deliberately not run), the release gate's bench step
 # is non-blocking, and `cyrius bench` reads only the exit code — which a bench timing the wrong
 # work still sets to 0. The benches 6.7.21 wrote or repaired check every row's answer and exit 1 on a
-# wrong one; this gate is what makes that a verdict. 6.7.22: ten more dropped their answers (alloc, float,
-# interning, memmove, mulmod, regalloc, shortcircuit, switch, tagged, vec) and check them now through
+# wrong one; this gate is what makes that a verdict. 6.7.22: eleven more dropped their answers (alloc, float,
+# fmt, interning, memmove, mulmod, regalloc, shortcircuit, switch, tagged, vec) and check them now through
 # benches/bench_check.cyr, outside the timed loop; and the three gemm benches read ONE cell of a result
 # buffer the previous kernel had already filled, so a second kernel that stored nothing passed.
 #

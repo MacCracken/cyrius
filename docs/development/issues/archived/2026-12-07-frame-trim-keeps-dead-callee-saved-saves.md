@@ -3,7 +3,7 @@
 > ✅ **RESOLVED in v6.7.20** (lane x86cg, wave 1; commits `359afb234`, `3540d1b14`, `beccbd51b`, `482c0fbf1`, `86b2846c3`: the filed repro gives the decided result and its regression rows pin it. CHANGELOG [6.7.20] § x86 codegen — frame trim, no `jmp +0`, compare-and-branch fusion, immediate operands)
 
 **Status:** ✅ **RESOLVED in v6.7.20** (see the banner). Was: 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07, with
-[`repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh`](repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh).
+[`repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh`](../repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh).
 **Placement:** 6.7.20 — repair release 2 (x86cg lane, wave 1, unit G1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong code; size, and dead stores on every call. In cycc 6.7.18 itself: 19,156 dead saves,

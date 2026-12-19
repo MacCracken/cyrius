@@ -42,7 +42,7 @@ separate warning
 **Severity:** Low-Medium — diagnostic only, but it points at a line that can be
 **past EOF**, which reads as a compiler bug rather than a source defect
 **Affects:** cycc 6.5.21 (and .20 per your own measurement)
-**Repro:** [`repros/2026-08-13-f64-typed-binding-reassign-warns.cyr`](repros/2026-08-13-f64-typed-binding-reassign-warns.cyr)
+**Repro:** [`repros/2026-08-13-f64-typed-binding-reassign-warns.cyr`](../repros/2026-08-13-f64-typed-binding-reassign-warns.cyr)
 (any file that emits a diagnostic works)
 
 ## Summary

@@ -9,7 +9,7 @@
 dumped)**. The same file exits 0 natively on x86_64, under qemu-aarch64 (the tree's `src/main_aarch64.cyr` cross
 compiler) and under wine (the `src/main_win.cyr` PE compiler; "13 passed, 0 failed"). The same cx compiler and VM
 built from the **6.7.6 tag's** `src/` and `programs/` also exit 136, so it predates 6.7.7. The minimal repro is
-[`repros/2026-10-09-cx-folded-global-reevaluated-int-min-div.cyr`](repros/2026-10-09-cx-folded-global-reevaluated-int-min-div.cyr):
+[`repros/2026-10-09-cx-folded-global-reevaluated-int-min-div.cyr`](../repros/2026-10-09-cx-folded-global-reevaluated-int-min-div.cyr):
 cx 136, x86 7, qemu-aarch64 7.
 **Placement:** 6.7.9 — the repair batch, the critical / high lane (user, 2026-10-11) — never 7.x.
 **Discovered:** a 6.7.7 lane's cxvm run of `tests/tcyr/crossos/` (out of scope; it predates 6.7.7); filed

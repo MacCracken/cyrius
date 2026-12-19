@@ -45,7 +45,7 @@ The fuzzer found the third shape: one byte of a valid contour changed, `{` to `\
 
 ## Reproduction
 
-[`repros/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.cyr`](repros/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.cyr)
+[`repros/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.cyr`](../repros/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.cyr)
 derives `Serialize` on `Curve { points: Vec<Pt>; scale: f64; }`. Each row decodes in a forked child under
 `alarm(2)`, so a hang becomes a wrong row and the repro still finishes. The exit code is the number of wrong rows.
 

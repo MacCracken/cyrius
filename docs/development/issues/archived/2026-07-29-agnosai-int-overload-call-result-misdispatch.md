@@ -28,7 +28,7 @@ Gate: `tests/overload_arity_dispatch.sh` axes 5-6 (mutation-proven). See CHANGEL
 # `X(f(), …)` silently dispatches to `X_int` — a bare call result routes differently from a variable holding the same value
 
 **Status:** 🟡 **OPEN** — verified against cyrius **6.4.86** on x86-64 Linux by A/B compiling
-[`repros/2026-07-29-int-overload-call-result-misdispatch.cyr`](repros/2026-07-29-int-overload-call-result-misdispatch.cyr):
+[`repros/2026-07-29-int-overload-call-result-misdispatch.cyr`](../repros/2026-07-29-int-overload-call-result-misdispatch.cyr):
 `take(make())` returns 2 where `var v = make(); take(v)` returns 1, with `take` and `take_int`
 both defined. No warning at any verbosity; `cyrius lint` and `cyrius vet` are both silent.
 **Placement:** unpinned — 6.x-line compiler backlog. The cheapest useful fix (a definition-site

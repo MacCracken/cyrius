@@ -78,7 +78,7 @@ So the offset half of this issue is also a wrong value that looks valid, like th
 A lowercase `t` or `z`, or a space before the time, is accepted as chrono accepts it, but only because those bytes are
 never read. A leap second (`2016-12-31T23:59:60Z`) is refused with −1, where chrono reads it.
 
-**Reproduction.** The [repro](repros/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.cyr) prints one line for
+**Reproduction.** The [repro](../repros/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.cyr) prints one line for
 each case of the two lists above, and one control:
 
 ```sh

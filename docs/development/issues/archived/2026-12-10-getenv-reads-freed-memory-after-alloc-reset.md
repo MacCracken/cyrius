@@ -30,7 +30,7 @@ Allocator, in another memo.
 
 ## Reproduction
 
-[`repros/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.cyr`](repros/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.cyr),
+[`repros/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.cyr`](../repros/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.cyr),
 stdlib only:
 
 ```sh

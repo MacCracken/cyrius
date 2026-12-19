@@ -31,7 +31,7 @@
 run binary, not inferred). It earns a filing because v6.5.21 is what makes it
 common, and because there is no way to decline it.
 **Affects:** cycc 6.5.21 (the warning predates tuples; see *Scope*)
-**Repro:** [`repros/2026-08-13-f64-typed-binding-reassign-warns.cyr`](repros/2026-08-13-f64-typed-binding-reassign-warns.cyr)
+**Repro:** [`repros/2026-08-13-f64-typed-binding-reassign-warns.cyr`](../repros/2026-08-13-f64-typed-binding-reassign-warns.cyr)
 
 ## Summary
 

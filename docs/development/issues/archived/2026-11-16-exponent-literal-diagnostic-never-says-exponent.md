@@ -22,7 +22,7 @@ tolerance Rust writes (`1e-14`, `1e-12`). cycc refuses it, but neither diagnosti
 
 ## Reproduction
 
-[`repros/2026-11-16-exponent-literal-diagnostic-never-says-exponent.sh`](repros/2026-11-16-exponent-literal-diagnostic-never-says-exponent.sh)
+[`repros/2026-11-16-exponent-literal-diagnostic-never-says-exponent.sh`](../repros/2026-11-16-exponent-literal-diagnostic-never-says-exponent.sh)
 from the repo root:
 
 ```sh

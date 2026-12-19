@@ -4,7 +4,7 @@
 
 **Status:** ✅ **RESOLVED in v6.7.11** (see the banner). Was: 🟡 **OPEN** — verified 2026-10-08 against 6.7.6 @ 2fb6ad8b: cyrlint built from `programs/cyrlint.cyr` by the
 tree's `build/cycc` reports `0 warnings` (rc 0) on
-[`repros/2026-10-08-cyrlint-array-overrun-and-write-length-checks.cyr`](repros/2026-10-08-cyrlint-array-overrun-and-write-length-checks.cyr);
+[`repros/2026-10-08-cyrlint-array-overrun-and-write-length-checks.cyr`](../repros/2026-10-08-cyrlint-array-overrun-and-write-length-checks.cyr);
 cycc builds it (rc 0) and the binary writes `hello` (no newline) and `abc\n\0\0\0`. A census of the tree found one LIVE
 write-length mismatch (below).
 **Placement:** 6.7.11 — Break 2, repair 1 (roadmap.md § *The releases after 6.7.7*) — placed 2026-10-09 — never 7.x.

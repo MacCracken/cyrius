@@ -22,7 +22,7 @@ it already (include-once makes the extra include a no-op there).
 
 ## Reproduction
 
-[`repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr`](repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr),
+[`repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr`](../repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr),
 from the repo root:
 
 ```sh

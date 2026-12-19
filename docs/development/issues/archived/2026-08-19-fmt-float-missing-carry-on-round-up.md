@@ -44,7 +44,7 @@ The tell is the digit count: seven fraction digits for `decimals = 6`.
 
 ## Reproduction
 
-[`repros/2026-08-19-fmt-float-carry.cyr`](repros/2026-08-19-fmt-float-carry.cyr)
+[`repros/2026-08-19-fmt-float-carry.cyr`](../repros/2026-08-19-fmt-float-carry.cyr)
 
 ```sh
 cyrius build docs/development/issues/repros/2026-08-19-fmt-float-carry.cyr /tmp/fmtcarry

@@ -11,7 +11,7 @@ believe for months that it pins a version it never pinned.
 **Affects:** cyrius 6.6.12 `cbt/deps.cyr` — `_process_named_deps` (the `need_clone` guard
 `if (dep_git != 0 && dep_modules != 0)` and the copy guard `if (dep_path != 0 && dep_modules != 0 &&
 dep_pin_ok == 1)`). Probably every version since `modules` became the copy list.
-**Repro:** [`repros/git-dep-without-modules.cyml`](repros/git-dep-without-modules.cyml).
+**Repro:** [`repros/git-dep-without-modules.cyml`](../repros/git-dep-without-modules.cyml).
 
 ## Summary
 

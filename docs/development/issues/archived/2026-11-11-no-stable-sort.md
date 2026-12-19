@@ -24,7 +24,7 @@ it.
 
 ## Reproduction
 
-[`repros/2026-11-11-no-stable-sort.cyr`](repros/2026-11-11-no-stable-sort.cyr), from the repo root:
+[`repros/2026-11-11-no-stable-sort.cyr`](../repros/2026-11-11-no-stable-sort.cyr), from the repo root:
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-11-no-stable-sort.cyr /tmp/stable

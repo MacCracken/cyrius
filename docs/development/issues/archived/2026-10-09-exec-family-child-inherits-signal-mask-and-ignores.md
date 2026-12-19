@@ -34,7 +34,7 @@ The parents that do this are ordinary, and one is the stdlib's own:
 
 ## Reproduction
 
-[`repros/2026-10-09-exec-family-child-inherits-signal-mask-and-ignores.cyr`](repros/2026-10-09-exec-family-child-inherits-signal-mask-and-ignores.cyr):
+[`repros/2026-10-09-exec-family-child-inherits-signal-mask-and-ignores.cyr`](../repros/2026-10-09-exec-family-child-inherits-signal-mask-and-ignores.cyr):
 
 ```
 include "lib/process.cyr"

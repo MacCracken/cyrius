@@ -3,7 +3,7 @@
 > ✅ **RESOLVED in v6.7.20** (lane zbss, wave 2; commits `e7edef683`, `908d78058`: the filed repro gives the decided result and its regression rows pin it — the full wave the user chose (D18); every native writer here, and the cx writer in wave 3 (lane w3cx, `e7edef683`, agent default a7: .cyx format version 2 carries the zero tail's size). CHANGELOG [6.7.20] § Zero-initialised globals out of the file; FIXUP split into its steps)
 
 **Status:** ✅ **RESOLVED in v6.7.20** (see the banner). Was: 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07, with
-[`repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh`](repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh).
+[`repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh`](../repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh).
 **Placement:** 6.7.20 — repair release 2 (zbss lane, wave 2, unit Z2: the user chose the full wave 2, D18, 2026-12-13; was: Unplaced — filed by sakshi for triage) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong value; a file-size cost. Every byte of every global is a byte in the file, zero or not.

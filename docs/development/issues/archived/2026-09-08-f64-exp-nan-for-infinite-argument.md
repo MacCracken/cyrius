@@ -56,7 +56,7 @@ consumer looking in their own code first.
 
 ## Reproduction
 
-[`repros/2026-09-08-f64-exp-nan-for-infinite-argument.cyr`](repros/2026-09-08-f64-exp-nan-for-infinite-argument.cyr)
+[`repros/2026-09-08-f64-exp-nan-for-infinite-argument.cyr`](../repros/2026-09-08-f64-exp-nan-for-infinite-argument.cyr)
 
 ```sh
 cyrius build docs/development/issues/repros/2026-09-08-f64-exp-nan-for-infinite-argument.cyr /tmp/expinf

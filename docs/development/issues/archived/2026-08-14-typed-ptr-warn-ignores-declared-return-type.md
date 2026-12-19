@@ -8,7 +8,7 @@ fixed at v6.5.27 ("the typed-pointer warning tested the wrong SIGN").
 **Severity:** Low — **diagnostic only, values correct** (verified against a run
 binary)
 **Affects:** cycc 6.5.27
-**Repro:** [`repros/2026-08-14-typed-ptr-warn-ignores-declared-return.cyr`](repros/2026-08-14-typed-ptr-warn-ignores-declared-return.cyr)
+**Repro:** [`repros/2026-08-14-typed-ptr-warn-ignores-declared-return.cyr`](../repros/2026-08-14-typed-ptr-warn-ignores-declared-return.cyr)
 — stdlib-only, no consumer code and no folded dep involved.
 
 ## Summary

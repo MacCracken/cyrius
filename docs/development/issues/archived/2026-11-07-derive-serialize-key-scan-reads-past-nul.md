@@ -37,7 +37,7 @@ unterminated-input half.
 
 ## Reproduction
 
-[`repros/2026-11-07-derive-serialize-key-scan-reads-past-nul.cyr`](repros/2026-11-07-derive-serialize-key-scan-reads-past-nul.cyr)
+[`repros/2026-11-07-derive-serialize-key-scan-reads-past-nul.cyr`](../repros/2026-11-07-derive-serialize-key-scan-reads-past-nul.cyr)
 derives `Serialize` on a two-field struct and runs two cases:
 
 1. `{"k` with its NUL, followed by an allocation holding `":0,"kind":3,"arg0":77}`.

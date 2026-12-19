@@ -3,7 +3,7 @@
 > ✅ **RESOLVED in v6.7.22** (lane lang, wave 2; commit `b7a0e16a9`, on `bd255b99c` and `98221be24`; beside them `bb0b82b66` and `1d5a32a8f`, the review fixes `daf7558c3` and `3648d8d7d`, and `14418d56a` for two of the gates. `kernel;`, `shared;` and `object;` in an included file or a `[build] modules` file are one error at their own file and line, on every target, and set nothing: `` error:dep.cyr:1:1: `shared;` must sit in the build's entry file - it switches the whole program's output ``. The entry's own line gives the image it gave. Refusing, where the filing also accepted a warning, is a11, an AGENT DEFAULT (2026-12-18), not the user's decision; the rule and its words are `#bounds`'s. **The filed repro**, run with `CYRIUS_RESOLVED=1`, reports `silent switches: 0`, rc 0. Its path-dep manifest pins 6.7.18: where the store holds 6.7.18 the CLI redirects that row to the released toolchain, and without the variable it still reports 1, rc 1. **Not changed:** below the entry's first top-level statement an included mode line is still the older parse error, `expected '=', got ';'`. **Found under it and fixed:** in a project with a `version`, `cyrius build` read the FIRST included file as part of the entry, so this refusal would have missed it, its `private` functions were callable from any file and its errors named `<source>`; and the map that says which file holds a line stopped at 1,024 include spans or 32 KB of names, and grows now. Rows: the new gate tests/gates/frontend/mode_line_entry_only.sh (37 rows on six targets and through `cyrius build`, four mutants), pkgver_visible_in_includes.sh axes 8 and 9, fileid_substrate.sh 6a - 6g. CHANGELOG [6.7.22] § The language: integer-vector operations, mod's file, modes and defines, LG-5, LG-2, LG-3, LG-4, LG-11, LG-12)
 
 **Status:** ✅ **RESOLVED in v6.7.22** (see the banner). Was: 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09: the
-[repro](repros/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.sh) exits 1.
+[repro](../repros/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.sh) exits 1.
 **Placement:** 6.7.22 — frontend and CLI (picked at the open, 2026-12-18; wave 2, lane lang, unit F1) — never 7.x.
 **Discovered:** 2026-12-09, bhava's Rust → Cyrius port (M0 part 3b; the dependency-bundle probe P12,
 `bhava/docs/development/port-parity.md` §14.6, rounds r6 km1 and r6v ob1): the three forms define no name, but in an
@@ -35,7 +35,7 @@ top-level `var` it still switches the build.
 
 ## Reproduction
 
-[The repro](repros/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.sh) writes under
+[The repro](../repros/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.sh) writes under
 `build/upstream-repros/`. `m.cyr` is `include "dep.cyr"` and `syscall(60, 7);`; each row changes only `dep.cyr`'s first
 line. The last row is a project whose `[deps.dd]` is a path dep with `dist/dd.cyr` declaring `shared;`, built with
 `cyrius build`.

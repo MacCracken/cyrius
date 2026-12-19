@@ -33,7 +33,7 @@ gets them right, and corrupts every positive ≥ 2^62.
 ## Reproduction
 
 Repro source is committed at
-[`repros/2026-08-26-enum-const-bit62-sign-extension.cyr`](repros/2026-08-26-enum-const-bit62-sign-extension.cyr):
+[`repros/2026-08-26-enum-const-bit62-sign-extension.cyr`](../repros/2026-08-26-enum-const-bit62-sign-extension.cyr):
 
 ```cyrius
 include "lib/string.cyr"

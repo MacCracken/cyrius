@@ -53,7 +53,7 @@ quaternions, matrices, and AABBs folded in place.
 
 ## Reproduction
 
-[`repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr`](repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr):
+[`repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr`](../repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr):
 
 ```sh
 cyrius build docs/development/issues/repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr /tmp/fsc

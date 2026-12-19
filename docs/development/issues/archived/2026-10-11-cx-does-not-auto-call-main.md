@@ -31,7 +31,7 @@ so on cx `main` never runs and the program exits with the last var.
 
 ## Reproduction
 
-[`repros/2026-10-11-cx-does-not-auto-call-main.cyr`](repros/2026-10-11-cx-does-not-auto-call-main.cyr): x86 7,
+[`repros/2026-10-11-cx-does-not-auto-call-main.cyr`](../repros/2026-10-11-cx-does-not-auto-call-main.cyr): x86 7,
 qemu-aarch64 7, cx 3. `fn main(): i64 { return 7; }` alone: x86 7, cx 0.
 
 In the tree, `tests/tcyr/crossos/{chan_try_send,mmap_anon_flag,multi_return,uid_identity}.tcyr` and

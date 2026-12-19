@@ -44,7 +44,7 @@ Reading a monotonic clock is the one time primitive a timeout needs, and the
 
 ## Repro
 
-[`repros/2026-11-09-syscalls-has-no-monotonic-clock.cyr`](repros/2026-11-09-syscalls-has-no-monotonic-clock.cyr)
+[`repros/2026-11-09-syscalls-has-no-monotonic-clock.cyr`](../repros/2026-11-09-syscalls-has-no-monotonic-clock.cyr)
 includes only `lib/syscalls.cyr` and reads the clock twice around a 10 ms
 sleep. Today the build is refused: `undefined function
 'sys_clock_monotonic_ns'`. Once the wrapper lands it exits 0.

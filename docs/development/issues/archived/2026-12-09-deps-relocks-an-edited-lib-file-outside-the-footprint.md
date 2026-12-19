@@ -3,7 +3,7 @@
 > ✅ **RESOLVED in v6.7.20** (lane cbt, wave 1; commits `a9822e8e8`: the filed repro gives the decided result and its regression rows pin it. CHANGELOG [6.7.20] § The cyrius CLI — lint, deps, features, port, the environment reader)
 
 **Status:** ✅ **RESOLVED in v6.7.20** (see the banner). Was: 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09: the
-[repro](repros/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.sh) exits 1.
+[repro](../repros/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.sh) exits 1.
 **Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-09, bhava's Rust → Cyrius port (M0 part 3b; the dependency-bundle probe P12,
 `bhava/docs/development/port-parity.md` §14.6, rounds r2 and r3v). A line appended to `lib/jantu.cyr` to test P12's
@@ -37,7 +37,7 @@ out-of-footprint file off the snapshot under an unchanged pin, but only through 
 
 ## Reproduction
 
-[The repro](repros/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.sh) builds a throwaway
+[The repro](../repros/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.sh) builds a throwaway
 `CYRIUS_HOME` (a copy of the installed 6.7.18 `lib/`, its `bin/` linked) and two `file://` git origins under
 `build/upstream-repros/`, and writes nothing under `~/.cyrius`:
 

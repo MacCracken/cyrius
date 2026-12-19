@@ -23,7 +23,7 @@ reader who trusts the note rewrites correct compares through `f64_eq` / `f64_lt`
 
 ## Reproduction
 
-[`repros/2026-11-16-guide-builtin-result-compare-note-is-stale.sh`](repros/2026-11-16-guide-builtin-result-compare-note-is-stale.sh)
+[`repros/2026-11-16-guide-builtin-result-compare-note-is-stale.sh`](../repros/2026-11-16-guide-builtin-result-compare-note-is-stale.sh)
 (it reads the guide from
 `docs/guides/cyrius-guide.md` there):
 

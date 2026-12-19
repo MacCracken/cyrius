@@ -232,8 +232,12 @@
 #   R54 (6.7.22's a12) tests/tcyr/crossos/atomic_write_flush_answer.tcyr — file_write_atomic keeps the
 #       old file when its flush fails and writes when it is refused; cx reads Linux's errnos on every
 #       host. Floors 29 native (its kernel-answered flushes included), 14 cx.
+#   R55 (6.7.22) tests/tcyr/crossos/regex_group_numbers.tcyr — a repeated group keeps its number: 268 on each leg.
+#   R56 (6.7.22) tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr — a named literal may leave out a
+#       field of no size. Floors 20 native, 20 cx.
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
-#   everywhere is impossible), each .tcyr must match a count derived from its source, and each
+#   everywhere is impossible), each .tcyr must match a count derived from its source (R55's is written: its
+#   assertions come from a table), and each
 #   inline success needs a stdout marker printed only when every row in it is right.
 #
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs, and — unless CYCC_CX is set — the cx

@@ -15,7 +15,7 @@ x86_64, which tolerates a misaligned `lock cmpxchg` (but a split lock can still 
 **Affects:** cyrius 6.6.12 global data layout (both backends lay globals out the same way; only
 aarch64 faults). Folded modules that trip it today: `lib/sankoch.cyr` (`_brd_tr: u8[363]`,
 `_brd_affix: u8[217]`, `_brd_affix_hex: u8[50]` — 630 bytes, ≡ 6 mod 8).
-**Repro:** [`repros/typed-array-global-misaligns-next.cyr`](repros/typed-array-global-misaligns-next.cyr).
+**Repro:** [`repros/typed-array-global-misaligns-next.cyr`](../repros/typed-array-global-misaligns-next.cyr).
 
 ## Summary
 

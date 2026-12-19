@@ -43,7 +43,7 @@ no reason to expect either to be a domain error, and nothing warns.
 
 ## Reproduction
 
-[`repros/2026-08-19-f64-pow-domain.cyr`](repros/2026-08-19-f64-pow-domain.cyr)
+[`repros/2026-08-19-f64-pow-domain.cyr`](../repros/2026-08-19-f64-pow-domain.cyr)
 
 ```sh
 cyrius build --no-deps docs/development/issues/repros/2026-08-19-f64-pow-domain.cyr /tmp/powdomain
