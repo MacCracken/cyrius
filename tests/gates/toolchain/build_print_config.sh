@@ -22,7 +22,17 @@
 #   4b. (6.7.8) build.bounds at each rung: `[build] bounds`, CYRIUS_BOUNDS, `--bounds`; its default
 #      row names the rung below them, the entry file's `#bounds` line (axis 3).
 #   5. it builds nothing and resolves nothing: a project with [deps] stdlib gets no lib/ and no
-#      build/, exit 0.
+#      build/, exit 0. Control: a plain `cyrius build` of a copy writes both (6.7.22; the home had no
+#      stdlib, so a --print-config that did resolve failed first and neither row could go red).
+#
+# MUTATION (programs/dev/mutate.cyr runs these): `[build] src` not read; the <source> operand ignored;
+# `${file:VERSION}` printed raw; the CYRIUS_BOUNDS rung dropped; --print-config going on to build.
+# mutant: synonym_unread cbt/manifest.cyr _mf_key_used "if (_mf_has(section, syn) == 1) { return syn; }" => "" -> "axis 1 (hisab)"
+# mutant: operand_unread cbt/manifest.cyr _cfg_resolve_build "if (src_arg != 0) { _cfg_put(_CK_ENTRY, src_arg, _CFG_ARG, \"<source>\"); }" => "" -> "axis 2"
+# mutant: raw_version cbt/manifest.cyr _cfg_resolve_build "store64(&_cfg_v + _CK_PKG_VERSION * 8, pe);" => "" -> "axis 3b (VERSION present)"
+# mutant: env_rung_dropped cbt/manifest.cyr _cfg_bounds_rungs "if (_cfg_env_bool(_CK_BOUNDS, \"CYRIUS_BOUNDS\") != 0) { return 1; }" => "" -> "axis 4b (environment)"
+# mutant: prints_then_builds cbt/cyrius.cyr main "return _cfg_print_config(_cli_pos_at(0), _cli_pos_at(1));" => "if (_cfg_print_config(_cli_pos_at(0), _cli_pos_at(1)) != 0) { return 1; }" -> "axis 5: --print-config resolved deps (lib/ was written)"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -33,7 +43,7 @@ FAIL=0
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 "$CC" < cbt/cyrius.cyr > "$W/cyrius" 2> "$W/build.err" || { echo "FAIL: build_print_config: cbt/cyrius.cyr does not build"; tail -3 "$W/build.err"; exit 1; }
 chmod +x "$W/cyrius"
-mkdir -p "$W/home/bin"; cp "$CC" "$W/home/bin/cycc"
+mkdir -p "$W/home/bin"; cp "$CC" "$W/home/bin/cycc"; cp -r lib "$W/home/lib"
 # CYRIUS_RESOLVED=1: the consumer fixtures pin older toolchains; without it the CLI re-execs one.
 pc() { d=$1; shift; ( cd "$d" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" build --print-config "$@" ); }
 has() { grep -qF -- "$2" "$1" || { fail "$3: no line '$2' in:"; sed 's/^/      /' "$1"; }; }
@@ -119,6 +129,9 @@ x=$FAIL
 mkdir -p "$W/d/src"
 printf '[package]\nname = "d"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/d"\n\n[deps]\nstdlib = ["string", "alloc"]\n' > "$W/d/cyrius.cyml"
 printf 'fn main(): i64 { return 0; }\nvar r = main();\n' > "$W/d/src/main.cyr"
+cp -r "$W/d" "$W/dc"
+( cd "$W/dc" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_DEFINES -u CYRIUS_BOUNDS CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" build ) > "$W/a5c.out" 2>&1 || true
+[ -f "$W/dc/lib/string.cyr" ] && [ -s "$W/dc/build/d" ] || { fail "axis 5 control: a plain cyrius build of this project did not write lib/ and build/d, so their absence proves nothing:"; sed 's/^/      /' "$W/a5c.out" | head -5; }
 rc=0; pc "$W/d" > "$W/a5.out" 2>&1 || rc=$?
 [ "$rc" = 0 ] || fail "axis 5: --print-config exited $rc"
 [ -e "$W/d/lib" ] && fail "axis 5: --print-config resolved deps (lib/ was written)"
