@@ -26,7 +26,8 @@
 #   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error; an
 #       array of structs under accessors, or of one no derive above wrote codecs for (D9-D11)
 #   P   an array of structs `pts: Pt[3]`: `s.pts[i]` read, stored, stepped into, its address; the whole field as a
-#       value, a literal's element, into another S[N]; a literal one value short; a second dimension; in a generic struct
+#       value, a literal's element, into another S[N]; a literal one value short; a second dimension; in a generic
+#       struct; `s.pts += 1`, which names no refused subscript (P13)
 #   R   a redefinition with another N or another T warns; the identical one is silent
 #   X   the same refusals from the aarch64, cx and PE compilers
 #
@@ -45,6 +46,7 @@
 # mutant: each_operand_said src/frontend/parse/expr/wide.cyr _rv_said "var c = _tup_rv_chain(S, ti0);" => "var c = 0;" -> "V9"
 # mutant: temp_said_twice src/frontend/parse/decl/array_field.cyr _fld_tmp_asg "return _afd_is_tmp(S, idx, sid);" => "return 0;" -> "T4"
 # mutant: arm_is_assignment src/frontend/parse/decl/array_field.cyr _fld_tmp_asg "if (_cpf_st != beg) { return 0; }" => "" -> "T12"
+# mutant: advises_subscript src/frontend/parse/decl/array_field.cyr _afd_store "if (ARR_SID(ft) > 0) { adv = " => "if (0 == 1) { adv = " -> "P13"
 # mutant: zero_size_walked src/frontend/parse/decl/array_field.cyr _spi_arr_s "if (_spi_zskip(S, es) == 1) { return 0; }" => "" -> "L13"
 # mutant: zero_size_baked src/frontend/parse/decl/gvar_init.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
@@ -240,6 +242,7 @@ refused P9 3:42 "array field 'a' used as a value - reach an element through a po
 refused P10 2:20 "array field 'w' takes one dimension - declare it T[N * M]" "two dimensions" "struct Pt { x; y; }\nstruct S { w: Pt[2][3]; }\n$M"
 refused P11 2:18 "array field 'x' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "in a generic struct" "struct Pt { x; y; }\nstruct G<T> { x: Pt[2]; v: T; }\nfn main(): i64 { var a: G<i32>; a.v = 1; return 0; }\n"
 refused P12 2:22 "array size must not be negative" "a bad N after a generic instance; its uses say nothing more" "struct B<T> { v: T; }\nstruct S { w: B<i32>[0 - 1]; k; }\nfn main(): i64 { var s = S { 1, 2 }; s.k = 1; return s.k; }\n"
+refused P13 3:35 "compound assignment to array field 'pts' is refused - reach an element through a pointer" "s.pts += 1" "${PH}fn main(): i64 { var s: Pa; s.pts += 1; return 0; }\n"
 echo "R. redefinition"
 RD="the FIRST definition is the one used (sizeof, field offsets, every access)"
 lines R1 "another N warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f64[4]; }\nstruct R { w: f64[5]; }\n$M"
@@ -259,5 +262,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 122 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 122)"; exit 1; }
+[ "$GATE_ROWS" -ge 123 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 123)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

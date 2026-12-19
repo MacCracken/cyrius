@@ -251,7 +251,9 @@ fn _afd_store(S, idx, sid, off, term): i64 {
     var nm = GETFNAME(S, _rlf_si, _rlf_fi);
     var en = _err_n;
     if (_asg_pair_at(S) == 1) { if (PEEKT(S) != 4) {
-            _tup_err(S, GTI(S), "compound assignment to array field ", nm, " is refused - subscript an element");
+            var adv = " is refused - subscript an element";
+            if (ARR_SID(ft) > 0) { adv = " is refused - reach an element through a pointer"; }
+            _tup_err(S, GTI(S), "compound assignment to array field ", nm, adv);
             STI(S, GTI(S) + 1);
         } }
     if (_masg_not_plain(S, " - a field is not one") == 1) { return _fst_end(S, term); }
