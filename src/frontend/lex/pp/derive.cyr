@@ -1680,7 +1680,7 @@ fn _pp_vec_elem(S, t): i64 {
         return 300;   # R3 (BUG-2): an iNN that isn't i8/16/32/64 is a struct name (e.g. Vec<info>)
     }
     if (e0 == 117) {                         # 'u'
-        var u = load64(t + 4);
+        var u = load32(t + 4);   # `Vec<u8>` is kept in 8 bytes (PP_DTAKE), none behind them its own
         if ((u & 0xFFFFFF) == 0x3E3875) { return 8; }        # u8>
         if ((u & 0xFFFFFFFF) == 0x3E363175) { return 16; }   # u16>
         if ((u & 0xFFFFFFFF) == 0x3E323375) { return 32; }   # u32>
