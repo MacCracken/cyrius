@@ -79,21 +79,25 @@ fn PP_DFLT_SERDE(out, op, fk): i64 {
     if (fk == 2) { return op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f32_to_json_serde("); }
     return op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json_serde(");
 }
-# `storeW(ptr + off, <src>);` — `src` an expression giving f64 bits: store64, or store32 of its f32.
+# `storeW(ptr + off, <the number read at src>);` — `src` an expression giving its text: store64 of
+# bayan_f64_from_json, or store32 of the binary32 nearest the decimal, rounded ONCE. An f32 was
+# `f32_from` of the f64, two roundings: 7.038531e-26, the text serde_json writes for 0x15AE43FD, read
+# back as 0x15AE43FE. `_f64_parse_n(s, n, 1)` (lib/math.cyr, which bayan includes) is bayan's lenient
+# reader at 24 bits, so `null` is still NaN. CHANGELOG [6.7.23]
 fn PP_DFLT_STORE(out, op, fk, off, src): i64 {
     if (fk == 2) { op = op + PP_EMIT_STR(out, op, "store32(ptr + "); }
     else { op = op + PP_EMIT_STR(out, op, "store64(ptr + "); }
     op = op + PP_EMIT_INT(out, op, off);
-    if (fk == 2) { op = op + PP_EMIT_STR(out, op, ", f32_from("); }
-    else { op = op + PP_EMIT_STR(out, op, ", "); }
+    if (fk == 2) { op = op + PP_EMIT_STR(out, op, ", _f64_parse_n("); }
+    else { op = op + PP_EMIT_STR(out, op, ", bayan_f64_from_json("); }
     op = op + PP_EMIT_STR(out, op, src);
-    if (fk == 2) { op = op + PP_EMIT_STR(out, op, ")"); }
-    op = op + PP_EMIT_STR(out, op, ");");
+    if (fk == 2) { op = op + PP_EMIT_STR(out, op, ", 2147483647, 1"); }
+    op = op + PP_EMIT_STR(out, op, "));");
     return op;
 }
 fn PP_DFLT_PAIRS(out, op, fk, off): i64 {
     op = PP_DPAIRS_Q(out, op);
-    op = PP_DFLT_STORE(out, op, fk, off, "bayan_f64_from_json(_q)");
+    op = PP_DFLT_STORE(out, op, fk, off, "_q");
     op = op + PP_EMIT_STR(out, op, " }\n");
     return op;
 }
@@ -125,7 +129,7 @@ fn PP_DPAIRS_INT(out, op, w, off): i64 {
 # `_cy_jdec_num` (PP_DKIND_SHARED): no branch per field in the decoder, the x86 jump-target cap. CHANGELOG [6.7.19]
 fn PP_DFLT_SCAN(out, op, fk, off): i64 {
     op = op + PP_EMIT_STR(out, op, "_vs = _p; _p = _cy_jdec_num(json, _p);\n");
-    op = PP_DFLT_STORE(out, op, fk, off, "bayan_f64_from_json(json + _vs)");
+    op = PP_DFLT_STORE(out, op, fk, off, "json + _vs");
     op = op + PP_EMIT_STR(out, op, "\n");
     return op;
 }

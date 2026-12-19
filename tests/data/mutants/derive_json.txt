@@ -24,6 +24,8 @@ serde_vec_plain src/frontend/lex/pp/serialize.cyr PP_DVEC_SER "if (_pp_dserde() 
 serde_array_plain src/frontend/lex/pp/serialize.cyr PP_DARR_FAM "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
 serde_array_f32 src/frontend/lex/pp/serialize.cyr PP_DARR_ENC_FLT "v = bayan_f32_to_json_serde(load32(p), &_dfb);" => "v = bayan_f64_to_json_serde(f32_to(load32(p)), &_dfb);" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
 serde_everywhere src/frontend/lex/pp/accessor.cyr PP_DFLT_SER "var sf = _pp_dserde();" => "var sf = 1;" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+f32_field_twice src/frontend/lex/pp/accessor.cyr PP_DFLT_STORE ", 2147483647, 1" => ", 2147483647, 0" -> crossos/derive_options.tcyr "F: an f32 field's own text, the scanner"
+f32_array_twice src/frontend/lex/pp/serialize.cyr PP_DARR_DECH "store32(a, _f64_parse_n(bp + p, 2147483647, 1));" => "store32(a, f32_from(bayan_f64_from_json(bp + p)));" -> crossos/derive_options.tcyr "F: ... an f32[N]'s element"
 matrix_unequal src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (n != c) { return 0 - 1; }" => "if (n < 0) { return 0 - 1; }" -> crossos/derive_matrix.tcyr "U: ... after one of none"
 matrix_row_unchecked src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "if (load8(bp + p) != 91) { return 0 - 1; }" => "if (load8(bp + p) == 0) { return 0 - 1; }" -> crossos/derive_matrix.tcyr "U: ... one of them"
 matrix_shared_unchecked src/frontend/lex/pp/matrix.cyr PP_DMAT_WALK "return load64(s) == v + 1;" => "return 1;" -> crossos/derive_matrix.tcyr "S: rows that disagree"

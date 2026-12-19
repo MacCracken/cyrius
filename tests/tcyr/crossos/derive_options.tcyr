@@ -329,6 +329,13 @@ fn floats_rows(): i64 {
     sb = str_builder_new();
     Fh_to_json(k, sb);
     assert_eq(streq(str_cstr(str_builder_build(sb)), d), 1, "F: ... through the pairs form");
+    # the shortest text of an f32 is read back to it: rounded once, not through an f64 (0x15AE43FE)
+    d = floats_doc("1e+16", "7.038531e-26");
+    var m = Fs_from_json_str(d);
+    var n = Fs_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load32(m + offsetof(Fs, g)), 0x15AE43FD, "F: an f32 field's own text, the scanner");
+    assert_eq(load32(n + offsetof(Fs, g)), 0x15AE43FD, "F: ... the pairs form");
+    assert_eq(load32(m + offsetof(Fs, b)), 0x15AE43FD, "F: ... an f32[N]'s element");
     return 0;
 }
 fn u64_rows(): i64 {

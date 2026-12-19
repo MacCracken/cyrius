@@ -1760,7 +1760,7 @@ fn PP_DARR_DECH(out, op, b): i64 {
     op = op + PP_EMIT_STR(out, op, "while (i < n) {\np = _cy_arr_at(bp, p, i);\nif (p < 0) { return 0; }\n");
     if (b == 16384) { op = op + PP_EMIT_STR(out, op, "_cy_jdec_int(bp, p, a, w * 8);\n"); }
     elif (b == 32768) {
-        op = op + PP_EMIT_STR(out, op, "if (w == 4) { store32(a, f32_from(bayan_f64_from_json(bp + p))); }\n");
+        op = op + PP_EMIT_STR(out, op, "if (w == 4) { store32(a, _f64_parse_n(bp + p, 2147483647, 1)); }\n");
         op = op + PP_EMIT_STR(out, op, "else { store64(a, bayan_f64_from_json(bp + p)); }\n");
     } elif (b == 131072) {
         op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == o || o == 0) {\n");
