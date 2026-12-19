@@ -31,7 +31,7 @@
 # mutant: payload_assumed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity == 0) { ck = 1; }" => "" -> "A5 "
 # mutant: own_fn_refused src/frontend/parse/switch.cyr _mva_refused "if ((GFLG(S, fi) & 4194304) == 0) { vi = 0 - 1; }" => "" -> "K5 "
 # mutant: variable_taken_for_enum src/frontend/parse/switch.cyr _mva_vi "if (FINDLOCAL(S, en) >= 0) { return 0 - 1; }" => "" -> "K7 "
-# mutant: larger_value_refused src/frontend/parse/switch.cyr _mva_shape "if (TOKTYP(S, i) != 4) { return 0; }" => "" -> "K8 "
+# mutant: larger_value_refused src/frontend/parse/switch.cyr _mva_shape "    if (TOKTYP(S, i) != 4) { return 0; }\n    if (TOKTYP(S, i + 1) != 20) { return 0; }\n" => "" -> "K11 "
 # mutant: first_token_counted src/frontend/parse/switch.cyr _mva_arm "if (_mva_shape(S) == 0) { return 0 - 1; }" => "if (_mva_shape(S) == 0) { if (TOKTYP(S, GTI(S)) != 2) { return 0 - 1; } _mva_v = _mva_q; }" -> "C4 "
 # mutant: hiding_local_counted src/frontend/parse/switch.cyr _mva_arm "if (FINDLOCAL(S, noff) >= 0) { return 0 - 1; }" => "" -> "C11 "
 # mutant: enum_path_uncounted src/frontend/parse/switch.cyr _mva_vi "return _enum_variant_in(S, en, vn);" => "return 0 - 1;" -> "C3 "
@@ -143,6 +143,7 @@ runs K7 "... on a variable that shares the enum's name" "${O}struct Q { x; y; }\
 runs K8 "a constructor in a larger value" "${B}${M}load64(Circ(4)) => { return 9; }\n_ => { return 1; } } return 0; }\n"
 runs K9 "the arms to write, over a box" "${B}${M}Rect => { return 1; }\nCirc => { return 6 + load64(b + 8); }\nNil => { return 2; }\nBig => { return 3; } } return 0; }\n"
 runs K10 "... and over a pair" "${O}${N}Pt => { return v + 2; } } return 0; }\n"
+runs K11 "a value that opens with a constructor and goes on" "${O}fn main(): i64 { var t, v = Pt(7); match t { Pt(7) + 0 => { return 9; } _ => { return 1; } } return 0; }\n"
 
 echo "C. the variants an arm covers"
 # warns <row> <what> <the warning line; none: ''> <source>: builds with that warning alone, from each compiler, and exits 9.
@@ -179,6 +180,6 @@ warns C10 "an expression is no cover for the variant it opens with" "$(miss 2)" 
 warns C11 "a local that hides a variant" "" "enum E { A; B; C; }\nfn f(t): i64 { var A = 1; match t { A => { return 9; } } return 0; }\nfn main(): i64 { return f(1); }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((164 - SKIPS))
+FLOOR=$((168 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an arm that calls its variant is one error with the arm to write, what stays an arm matches, and each is counted by what it names"
