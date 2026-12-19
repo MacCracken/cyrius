@@ -278,11 +278,23 @@ fn _prov_calm(S, e): i64 {
         if (t == 10) {
             var p = TOKTYP(S, i - 1);
             if (p == 2 || p == 20 || p == 39 || p == 152) { return 0; }   # `f(`, `f<T>(`
-            if (IS_VALUE_BUILTIN(p) == 0) { if (TOKNAME_BUILTIN(p) != 0) { if (TOKTYP(S, i + 1) != 27) { return 0; } } }
+            if (IS_VALUE_BUILTIN(p) == 0) { if (TOKNAME_BUILTIN(p) != 0) { if (_prov_dst_ok(S, i + 1) == 0) { return 0; } } }
         }
         if (t == 4) { if (_prov_named(S, i) == 0) { return 0; } }
         i = i + 1;
     }
+    return 1;
+}
+# ⛔ 6.7.23 — NOR A VECTOR BUILTIN WHOSE DESTINATION IS A REDIRECTED PARAMETER. `f64v_add(&a, &a, &b, 2);` written twice in a
+# body over its own `a` read the caller's variable both times, for `&a` was "a name of the body's own" and no store to
+# the slot went through `_prov_kill`: {11, 22} for {21, 42}, f64v2 and f32v4, and the same after `f64v_sqrt(&a, &a, 2)`.
+# 1 = the destination that starts at token `i` is `&name`, and the name no parameter read through. CHANGELOG [6.7.23]
+fn _prov_dst_ok(S, i): i64 {
+    if (TOKTYP(S, i) != 27) { return 0; }
+    if (TOKTYP(S, i + 1) != 2) { return 0; }
+    var li = FINDLOCAL(S, TOKVAL(S, i + 1));
+    if (li < 0) { return 1; }
+    if (li == _prov_s0 || li == _prov_s1) { return 0; }
     return 1;
 }
 # 1 = the `=` at token `i` stores to a plain name: `var x =`, `var x: T =`, `x =`, `x op=`.
