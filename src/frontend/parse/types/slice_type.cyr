@@ -482,7 +482,11 @@ fn _ofs_path(S, sid): i64 {
         if (PEEKT(S) == 41) {
             sid = _ofs_hop(S, sid, fi, fti);
             STI(S, GTI(S) + 1);
-        } else { return off; }
+        } else {
+            # 6.7.22: `offsetof(S, w[1])` was "expected ')', got '['". CHANGELOG [6.7.22]
+            if (PEEKT(S) == 28) { _ofs_say(S, GTI(S), "offsetof: a path ends at a field and takes no index - element i of an array field is at `offsetof(T, f) + i * sizeof(E)`", 0 - 1, 0, 0 - 1, 0); }
+            return off;
+        }
     }
     return 0;
 }
