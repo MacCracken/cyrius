@@ -28,12 +28,12 @@
 # the two verbs cannot disagree about what is public again.
 #
 # MUTATION LEDGER (6.6.8; build/cyrius rebuilt from each mutant, gate re-run):
-#   _src_decl_at back to column-0 `fn `/`pub fn ` only   → H1, H2 FAIL (8 assertions)
+#   _src_fn_item reads a column-0 `fn `/`pub fn ` only   → H1, H2 FAIL (8 assertions)
 #   _src_file_private forced to 0                        → H2 FAIL
 #   _src_blank_noncode made a no-op                      → H1 FAIL (comment/string decls)
 #   cmd_header truncated at 64 KiB again                 → H3 FAIL
 #   cmd_doctest truncated at 64 KiB again                → H5 FAIL
-#   _src_brace_delta counts nothing (impl methods top)   → H6 FAIL
+#   _src_fn_item's SRC_DECL_METHOD line gone             → H6 FAIL
 #   `main` no longer excluded                            → H1 FAIL
 #   no whitespace skipped between attribute and `(`     → H1 FAIL
 #   the optional `async` before `fn` not accepted        → H1 FAIL

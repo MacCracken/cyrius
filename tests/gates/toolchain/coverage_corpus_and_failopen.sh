@@ -75,13 +75,13 @@
 #      (6.6.10: that fn is gone; the rule is now the tokeniser's maximal identifier run)
 #   M2 _src_blank_noncode made a no-op                                  → axes 7, 8, 9, 13 FAIL
 #   M3 _src_blank_noncode's char-literal arm removed                    → axis 8 FAIL
-#   M4 _src_decl_at back to column-0 `fn `/`pub fn ` only                → axes 9, 10 FAIL
+#   M4 _src_fn_item (6.6.8's _src_decl_at) reads a column-0 `fn ` only   → axes 9, 10 FAIL
 #   M5 _src_file_private forced to 0                                    → axis 10 FAIL
 #   M6 per-source read truncated at 256 KiB again                       → axis 11 FAIL
 #   M7 the by-name lib/ + dist/ prune restored for a named root         → axis 12 FAIL
 #   M8 the miss list never printed                                      → axes 7-13 FAIL
 #   M9 the '.' fallback's top-level lib/ + dist/ skip removed           → axis 12 FAIL
-#   M10 _src_brace_delta made to count nothing (impl methods top-level) → axis 14 FAIL
+#   M10 _src_fn_item's SRC_DECL_METHOD line gone (6.6.8's _src_brace_delta: impl methods top-level) → axis 14 FAIL
 #   M11 no whitespace skipped between an attribute and its `(`           → axis 9 FAIL
 #   M12 the optional `async` before `fn` not accepted                   → axis 9 FAIL
 #   M13 `pub` / `public` must follow every attribute (no interleave)     → axis 9 FAIL

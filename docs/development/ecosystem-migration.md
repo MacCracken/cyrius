@@ -9333,7 +9333,7 @@ Each block names its CHANGELOG [6.7.12] bite (the tools lane, TL-*); the decisio
   `cyrius test <dir>`; a bare `cyrius tests` → `cyrius test tests` (the bare `cyrius test` also runs `[test] files`
   first, which `cyrius tests` never read).
 
-**TL-8 — `cyrius type-audit` counts generic fns**
+**TL-8 — `cyrius_type_audit` counts generic fns**
 - A public `fn f<T>(..)` is now counted (it was invisible), so type-audit's totals rise and its coverage percentage
   may drop where generic fns are unannotated; an unannotated one is listed by name. A CI floor on that figure may need
   annotations or a new floor.
@@ -10040,7 +10040,7 @@ changes); INF-5r / INF-5r2 (docs).
 **TL-2 — the source scanners see `const fn`, `Pair<i64, i64>` and a variadic tail**
 - `cyrdoc --check` now sees a public `const fn`, `async fn` and `#deprecated("…") fn`; an undocumented one fails the
   check. Add its doc comment (or make it private / `_`-named).
-- `cyrius type-audit` counts more public fns (every `pub` / `public` / `async` / `const` / `#inline fn` spelling, not
+- `cyrius_type_audit` counts more public fns (every `pub` / `public` / `async` / `const` / `#inline fn` spelling, not
   only a line starting `fn `), so its coverage percentage drops where those fns are unannotated (this repo: 97 % →
   93 %). A CI floor on that figure may need annotations or a new floor.
 - `cyrius api-surface`: a public `const fn` is now recorded, and a parameter with a generic type holding a comma

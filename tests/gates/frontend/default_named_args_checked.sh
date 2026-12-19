@@ -185,7 +185,7 @@
 #                                                          every leg (gc_cmp_infer: "generic 'gx2'
 #                                                          has no i64 ... instance")
 #   (6.7.11, the scanners issue — each a one-edit scratch copy of the tree, this gate run from it)
-#   MS1 `const` dropped from srcscan's _src_decl_at       -> S-ta (4/5), SC-hdr (no cf / pcf), SC-doc
+#   MS1 `const` dropped from srcscan's _src_word          -> S-ta (4/5), SC-hdr (no cf / pcf), SC-doc
 #                                                          (1 documented), SC-lsp (no cf symbol), SC-ta
 #                                                          (6 of 7)
 #   MS2 `const` dropped from api-surface's prefix         -> SC-asf (no cf/1, pcf/1)
