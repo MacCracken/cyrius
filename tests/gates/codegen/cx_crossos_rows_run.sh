@@ -193,7 +193,7 @@
 #       region, and a caller's buffer over everything sankoch held survives a zlib round-trip. native
 #       and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 35 native, 13
 #       cx).
-#   R38 (6.7.22; issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+#   R38 (6.7.22; issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #       tests/tcyr/crossos/regex_one_pass.tcyr — a search is one pass that keeps no heap, the instruction
 #       cap counts the whole program, and the golden patterns answer as 6.7.21's engine did: native and
 #       cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 145 native, 79 cx —
@@ -206,12 +206,12 @@
 #       points and byte mode is unchanged. Floors 50 native, 50 cx.
 #   R41 (6.7.22) tests/tcyr/crossos/fmt_i64_min.tcyr — fmt_int_buf's two digits a divide: i64::MIN, every
 #       length edge and every two-digit tail, in both signs. Floors 19 native, 19 cx.
-#   R42-R44 (6.7.22; proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md)
+#   R42-R44 (6.7.22; proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md)
 #       tests/tcyr/crossos/simd_iv_bitwise_shift.tcyr, simd_iv_tbl8.tcyr and simd_int_wrappers.tcyr —
 #       iv_and / iv_or / iv_xor / iv_shr / iv_shl / iv_tbl8 and their wrappers: a computed count wraps at
 #       the lane width and the byte table is read once, before the first store, on cx as natively.
 #       native and cxvm each print `<N> passed, 0 failed`, N derived from the source (floors 23, 15, 27).
-#   R45-R48 (6.7.22, the user's D1; proposals/2026-12-02-inline-fixed-array-struct-fields.md) inline array
+#   R45-R48 (6.7.22, the user's D1; proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) inline array
 #       fields `w: T[N]`: tests/tcyr/crossos/array_struct_fields.tcyr (layout, every element type, base and
 #       context; floor 41), array_struct_field_copies.tcyr (33), array_struct_field_literals.tcyr (31) and
 #       struct_literal_zero_size_field.tcyr (32) — the same floors on each leg. cx addresses and loads an

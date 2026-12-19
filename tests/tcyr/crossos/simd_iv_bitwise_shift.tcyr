@@ -1,6 +1,6 @@
 # simd_iv_bitwise_shift.tcyr — iv_and / iv_or / iv_xor and iv_shr / iv_shl on every lane width, per
 # lane against scalar code, on every target (6.7.22;
-# proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md, part A).
+# proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md, part A).
 #
 # Every op runs at w = 1 / 2 / 4 / 8 and every n from 0 to 40 (two whole registers of bytes and a
 # tail of 8), over three lane patterns: all ones, alternating bits (every lane's neighbour has its

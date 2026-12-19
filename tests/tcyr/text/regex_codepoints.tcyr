@@ -3,7 +3,7 @@
 # lib/regex.cyr matches bytes: `^.{3}$` refused the three characters of "été" (five bytes), and
 # `[é-ü]` was a class of bytes. regex_compile_a's REGEX_UNICODE matches code points; a program
 # compiled without it answers as before.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
 #   B   the filed cases, in byte mode (unchanged) and in code-point mode

@@ -1,7 +1,7 @@
 # bench_regex.bcyr — lib/regex.cyr: compile, a short search, and the no-match shape that was quadratic
 #
 # regex/a_star_b_1k and _4k are bote's filed shape
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md): `a*b` searched
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md): `a*b` searched
 # over a run of 'a' with no 'b'. Through 6.7.21 the machine restarted at every offset — 1 KB took
 # ~150 ms a search and 4 KB ~3 s, so there was no 4 KB row. It is one pass now: 4 KB costs about
 # four times 1 KB. A wrong answer exits 1. CHANGELOG [6.7.22]

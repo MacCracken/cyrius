@@ -1,7 +1,7 @@
 # tls_native_alert_after_failed_write.tcyr — 6.7.22: a native TLS write that fails because the connection is
 # gone reports the alert the peer had already sent, not a dead socket, on every host target.
 #
-# ⛔ WHY (issues/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md). A TLS 1.3 server that
+# ⛔ WHY (issues/archived/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md). A TLS 1.3 server that
 # refuses the client's certificate sends its alert after the client's handshake completed, and closes; with
 # the client's bytes unread its kernel resets the connection. The client's next write failed TLS_ERR_IO (-12)
 # and so did every read, with the alert still in the receive queue. Now the write reads what is queued,

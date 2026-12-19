@@ -3,7 +3,7 @@
 # stderr is read) keeps its contract on the two targets no host runs, its .tcyr can fail, and what the
 # child wrote just before it exited is kept on every target.
 #
-# ⛔ WHY. The verb exists for four traps (issues/2026-11-14-process-has-no-spawn-that-feeds-stdin.md):
+# ⛔ WHY. The verb exists for four traps (issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md):
 # a deadlock against a child that fills its stderr first, the SIGPIPE of a child that does not read,
 # a stderr a background process holds open, and the PATH lookup. Each is a hang or a dead caller, not
 # a wrong value, so a test that stopped exercising one would stay green.

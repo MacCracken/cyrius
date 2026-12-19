@@ -6,7 +6,7 @@
 #
 # ⛔ WHY (6.7.22). No verb gave a child a stdin to read, so every consumer that piped data into a
 # tool wrote its own fork and met the same four traps
-# (issues/2026-11-14-process-has-no-spawn-that-feeds-stdin.md): a deadlock when the child fills its
+# (issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md): a deadlock when the child fills its
 # stderr first, a SIGPIPE that ends the PARENT when the child exits without reading, a wait for a
 # stderr that a background process holds open, and the PATH lookup with the environment. The four
 # cases the filing lists are groups 1-4, sizes as filed.

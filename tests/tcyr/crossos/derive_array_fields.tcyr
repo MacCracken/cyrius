@@ -1,5 +1,5 @@
 # derive_array_fields.tcyr — 6.7.22: every `#derive` takes an inline array field `w: T[N]`
-# (proposals/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18; agent default a9: N a written
+# (proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18; agent default a9: N a written
 # number). The accessors take an index; the codecs write and read a JSON array of exactly N elements, serde's `[T; N]`.
 #
 #   A  accessors of every element type: width, stride, sign, the neighbours untouched; an index evaluated once

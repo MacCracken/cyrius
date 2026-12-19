@@ -1,6 +1,6 @@
 # net_resolve_deadline.tcyr — 6.7.22: a name lookup ends when the caller's time is up:
 # net_resolve_ipv4_ms(host, ms) on every target and net_dns_query_ipv4_ms under it
-# (issues/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md, filed by sandhi).
+# (issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md, filed by sandhi).
 #
 # ⛔ WHY. net_resolve_ipv4 took no time argument. On Windows it is getaddrinfo, which has none
 # either, so a request's own deadline could not cover its DNS; on Linux and macOS a silent

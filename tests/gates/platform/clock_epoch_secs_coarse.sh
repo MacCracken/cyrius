@@ -1,7 +1,7 @@
 #!/bin/sh
 # clock_epoch_secs_coarse.sh — 6.7.22. Which Linux clock each epoch read asks the kernel for:
 # clock_epoch_secs CLOCK_REALTIME_COARSE (5), clock_epoch_ns CLOCK_REALTIME (0)
-# (issues/2026-12-06-clock-epoch-secs-could-read-realtime-coarse.md). The two clocks agree to the
+# (issues/archived/2026-12-06-clock-epoch-secs-could-read-realtime-coarse.md). The two clocks agree to the
 # second, so no value a program computes can tell which one was read: only the syscall can, and it is
 # read here from `qemu-<arch> -strace`.
 #

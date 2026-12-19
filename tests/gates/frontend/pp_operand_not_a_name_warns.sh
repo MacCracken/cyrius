@@ -1,5 +1,5 @@
 #!/bin/sh
-# pp_operand_not_a_name_warns.sh — 6.7.22 (issues/2026-12-07-cli-define-name-equals-value-is-silent.md, its 2026-12-09 section).
+# pp_operand_not_a_name_warns.sh — 6.7.22 (issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md, its 2026-12-09 section).
 #
 # A DIRECTIVE'S OPERAND THAT IS NOT WHAT THE DIRECTIVE READS IS A WARNING, AND COMPILES AS IT DID. A name runs to the next
 # blank, so `#ifdef AA;` looked up `AA;`, `#if LEVEL==2` the name `LEVEL==2` and `#define AA=3` defined `AA=3`; `== 0x10` read 0;

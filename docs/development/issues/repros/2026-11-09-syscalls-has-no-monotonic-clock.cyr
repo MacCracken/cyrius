@@ -11,7 +11,7 @@
 # lands, the program reads the clock twice around a 10 ms sleep and exits 0 when the second
 # read is at least 10 ms later than the first (1 otherwise).
 #
-# Filed with docs/development/issues/2026-11-09-syscalls-has-no-monotonic-clock.md. Found by
+# Filed with docs/development/issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md. Found by
 # taar 0.9.1 (a per-resolve deadline), with yo's hand-rolled clock_gettime literal as the
 # second case.
 

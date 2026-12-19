@@ -4,7 +4,7 @@
 # ⛔ WHY. Every Linux and macOS peer named CLOCK_MONOTONIC and no syscalls*.cyr file read it, so a
 # library that needed one clock read for a timeout carried the whole date-and-time module or spelled
 # `syscall(228, …)` itself, which gets none of the macOS, Windows or agnos handling (filed by taar:
-# issues/2026-11-09-syscalls-has-no-monotonic-clock.md). Before the fix this file does not compile.
+# issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md). Before the fix this file does not compile.
 #
 # Each target reads a different source, so only running it on each host proves it: clock_gettime on
 # Linux and cx, the 228 reroutes on both Macs (which RETURN ns), QueryPerformanceCounter on Windows,

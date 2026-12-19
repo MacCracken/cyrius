@@ -4,7 +4,7 @@
 # 160-byte heap blocks: a*b over 4 KB of 'a' took 3 s (quadratic in the text), and searching
 # 60,000 'a's for z kept 19.2 MB of heap for good. A search is ONE pass over the text now, and a
 # match takes no memory.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
 #   S1  the filed repro: the search's answer, and the heap it keeps

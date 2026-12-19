@@ -1,7 +1,7 @@
 # tls_libssl_idle_timeout.tcyr — 6.7.22: tls_set_idle_timeout and tls_pending on the LIBSSL backend, the
 # twins of the native rows in tests/tcyr/crossos/tls_native_idle_timeout.tcyr.
 #
-# ⛔ WHY (issues/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md). The deadline was the
+# ⛔ WHY (issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md). The deadline was the
 # only bound, and nothing said whether plaintext was held. libssl's calls under an idle timeout run in the
 # deadline's loop (_tls_ssl_io): the socket non-blocking, each wait bounded by the earlier of the deadline
 # and the last readiness plus the idle timeout. tls_pending is SSL_pending.

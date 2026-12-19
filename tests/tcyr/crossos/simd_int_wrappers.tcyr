@@ -1,6 +1,6 @@
 # simd_int_wrappers.tcyr — lib/simd.cyr's bitwise, shift and byte-lookup wrappers: the value form and the
 # pointer form of each, on all eight 128-bit integer types, against a scalar reference (6.7.22;
-# proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md).
+# proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md).
 #
 # A wrapper's count is a parameter, so it is a computed count: it wraps at the lane width, and the rows
 # pass one in range and one past the lane. `_shr` is logical on the signed types too. The last rows are

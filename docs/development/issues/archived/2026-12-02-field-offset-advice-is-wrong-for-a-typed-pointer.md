@@ -14,7 +14,7 @@ which is how library code holds records, and neither wrong reading is diagnosed.
 **Related:**
 - `issues/archived/2026-10-14-address-of-field-does-not-parse-guide-cites-it.md`: D3 (b), 6.7.13, `&x.f` is not
   Cyrius, refused by name;
-- `proposals/2026-12-02-inline-fixed-array-struct-fields.md`, rule 7 and open question 1: `&s.f` for an array field,
+- `proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md`, rule 7 and open question 1: `&s.f` for an array field,
   "the one exception to D3 (b)", or another spelling;
 - `proposals/2026-12-02-data-carrying-enum-variants.md`: a payload's address, `&n.p.lif`, is the same refusal, so
   mastishk writes `lif_tick(&n + 8)` by hand;

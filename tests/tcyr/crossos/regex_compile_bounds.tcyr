@@ -2,7 +2,7 @@
 #
 # lib/regex.cyr's parser was recursion, and a {n,m} parsed its atom's SOURCE again for each copy.
 # Met while its state was moved into a struct
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md).
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md).
 #
 # THE ROWS
 #   N1  a {0,1} inside a {0,1}, 30 deep, compiles at once (each level parsed its atom twice, so

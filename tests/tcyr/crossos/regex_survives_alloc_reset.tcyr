@@ -7,7 +7,7 @@
 # 6.7.19 moved it to private mappings. 6.7.22 has no memo at all: the matcher's buffers are part of
 # the compiled program, which is the caller's heap, so a match takes no memory and a reset ends
 # both together.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
 #   R0  with ALLOC_MAX below a program's size a compile is refused, and a match and a search of a

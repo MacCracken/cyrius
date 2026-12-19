@@ -1,6 +1,6 @@
 # bench_array_field.bcyr — an inline array field `w: f64[12]` against what consumers wrote before it (6.7.22)
 #
-# Probe b1 of proposals/2026-12-02-inline-fixed-array-struct-fields.md as rows: one update is `x = x * 0.5 + 1.0` over 12
+# Probe b1 of proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md as rows: one update is `x = x * 0.5 + 1.0` over 12
 # f64 elements, and each row's timed fn does 20 of them from the same start. The six spellings the proposal measured,
 # then the field:
 #   named_unrolled  12 named fields, written out by hand

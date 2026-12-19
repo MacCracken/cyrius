@@ -1,7 +1,7 @@
 # PARSER — decl: inline array fields, `name: T[N]` in a struct or union body — the declaration (`_sfield_arr`), the
 # subscript's base (`_afd_read`), the whole-field copy (`_afd_store`) and a literal's elements (`_spi_arr`).
 # ================================================================
-# ⛔ 6.7.22 — AN INLINE ARRAY FIELD (the user's D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md).
+# ⛔ 6.7.22 — AN INLINE ARRAY FIELD (the user's D1, 2026-12-18; proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
 # `struct Ledger { active: bool; w: f32[12]; }` holds its 12 elements in the struct: packed, copied with it, counted by
 # sizeof. The field's whole type — N and the element's descriptor byte (`_ek_*`, parse/decl/array.cyr) — is its ftype
 # cell (`MKARR`, parse/types/struct.cyr). The float, bool and unsigned side tables (GFFK / GFBOOL / GFUNS) stay 0 for it:

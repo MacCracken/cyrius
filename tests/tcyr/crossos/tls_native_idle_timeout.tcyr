@@ -2,7 +2,7 @@
 # (tls_native_set_idle_timeout / tls_set_idle_timeout) and the held-plaintext count (tls_native_pending /
 # tls_pending), on every host target.
 #
-# ⛔ WHY (issues/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md). A ctx deadline was
+# ⛔ WHY (issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md). A ctx deadline was
 # the only bound a native connection took, and it switched the socket's own SO_RCVTIMEO off: measured on
 # 6.7.21, a 200 ms SO_RCVTIMEO under a 1500 ms deadline ended a read on a silent peer after 1502 ms. And
 # nothing said whether the TLS layer already held plaintext, so a caller could not wait for readiness

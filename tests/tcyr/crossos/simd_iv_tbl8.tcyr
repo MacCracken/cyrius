@@ -1,5 +1,5 @@
 # simd_iv_tbl8.tcyr — iv_tbl8(dst, table, idx, n): dst[i] = table[idx[i] & 15] on every target
-# (6.7.22; proposals/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md, part B).
+# (6.7.22; proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md, part B).
 #
 # The two native instructions disagree past the low four bits — pshufb answers 0 for an index with
 # bit 7 set, tbl for any index past 15 — so the kernel masks the index first and every index 0 .. 255

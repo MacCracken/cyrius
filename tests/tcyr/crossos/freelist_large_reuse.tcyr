@@ -3,7 +3,7 @@
 #
 # THE DEFECT (pravash, 2026-11-11; selah and pramana after it). Every large block was mapped at
 # fl_alloc and unmapped at fl_free, so a buffer a program cycles paid two syscalls and one page
-# fault per page each time. (issues/2026-11-11-freelist-maps-every-block-over-4k.md; CHANGELOG [6.7.22])
+# fault per page each time. (issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md; CHANGELOG [6.7.22])
 #
 # ⚠ REUSE IS PROVED BY A TAG, NEVER BY THE ADDRESS. The kernel usually hands the same address back
 # after a munmap, so `q == p` holds on the allocator that never reused anything. A fresh mapping

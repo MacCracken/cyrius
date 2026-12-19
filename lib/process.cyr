@@ -1507,7 +1507,7 @@ fn exec_cmd(cmdline): i64 {
 # ── exec_feed: bytes into a child's stdin while its stderr is read (6.7.22) ───────────────────
 # Every other verb here leaves the child the caller's stdin, so piping data into a tool (wl-copy,
 # gpg, zstd, a formatter) meant a fork, pipes and an execve of one's own — and these four, which
-# are what this verb is for (issues/2026-11-14-process-has-no-spawn-that-feeds-stdin.md):
+# are what this verb is for (issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md):
 #   1. NO DEADLOCK. A child filling its stderr pipe while its parent writes stdin blocks both. One
 #      poll loop moves both, and stderr is drained past `err_cap` (the rest is dropped).
 #   2. NO SIGPIPE. A write to a pipe with no reader raises it, and its default action ends the

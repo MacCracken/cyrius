@@ -630,7 +630,7 @@ run_in "$W" "$CY" test -D CLI_PROBE dprobe.tcyr
 check "test -D CLI_PROBE t.tcyr" 0 "$RC"
 run_in "$W" "$CY" test dprobe.tcyr
 ne_check "ANTI-VACUOUS: the same test without -D fails" "$RC"
-# 6.7.22 (issues/2026-12-07-cli-define-name-equals-value-is-silent.md, 2026-12-09): a -D value is checked as
+# 6.7.22 (issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md, 2026-12-09): a -D value is checked as
 # CYRIUS_DEFINES is, and is a name. dbits.cyr exits 1 * AA + 2 * BB + 4 * CC, the names #ifdef saw.
 printf 'var r = 0;\n#ifdef AA\nr = r + 1;\n#endif\n#ifdef BB\nr = r + 2;\n#endif\n#ifdef CC\nr = r + 4;\n#endif\nsyscall(60, r);\n' > "$W/dbits.cyr"
 printf 'syscall(60, SQ(3));\n' > "$W/dmac.cyr"

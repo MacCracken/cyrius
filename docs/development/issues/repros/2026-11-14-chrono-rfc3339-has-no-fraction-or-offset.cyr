@@ -10,7 +10,7 @@
 # passes on a refusal only. Expected once fixed: no line marked WRONG, exit 0. On 6.7.18 (x86_64
 # ELF, aarch64 under qemu-aarch64, x86_64 PE under wine) eleven lines are WRONG and the exit is 11.
 #
-# Filed with docs/development/issues/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md.
+# Filed with docs/development/issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md.
 #
 #   cyrius build docs/development/issues/repros/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.cyr build/crfc
 #   ./build/crfc; echo "exit=$?"      # -> eleven lines marked WRONG, exit=11 on 6.7.18

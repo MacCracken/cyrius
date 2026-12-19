@@ -1,5 +1,5 @@
 # array_struct_fields.tcyr — inline array fields, `name: T[N]` in a struct or union (6.7.22, the user's D1, 2026-12-18;
-# proposals/2026-12-02-inline-fixed-array-struct-fields.md): layout and element access.
+# proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md): layout and element access.
 #
 # The elements sit inside the struct at stride sizeof(T), packed like every field; `s.w[i]` reads, stores and
 # compound-assigns one as a local `T[N]`'s element. The rows:

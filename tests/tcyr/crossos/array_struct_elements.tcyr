@@ -1,5 +1,5 @@
 # array_struct_elements.tcyr — an inline array field of structs, `pts: Pt[N]` (6.7.22, the user's D1, 2026-12-18;
-# proposals/2026-12-02-inline-fixed-array-struct-fields.md): N records stored in the struct at stride sizeof(Pt).
+# proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md): N records stored in the struct at stride sizeof(Pt).
 #
 # The rows: sizeof and the next field's offset (after a u8: unaligned; N = 0; a union element; a generic instance's; an
 # element that holds an array); an element through a `*Pt`, which the field's other records do not see; a struct copy, a

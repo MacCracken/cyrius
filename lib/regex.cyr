@@ -268,7 +268,7 @@ struct _ReG { start; classes; cap; alt; ends; }
 # other's program. The parser runs twice over the pattern: first with `base` 0, when nothing is
 # stored and the peaks say how big the program is, then into a block of that size. A program took
 # 67,800 bytes whatever the pattern.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
 struct _ReC {
     pat;           # the pattern, its length, the parse position
     pat_len;
@@ -851,7 +851,7 @@ fn _re_build(a, st: *_ReC): i64 {
 # regex_search_a and regex_match_a only read a program, so threads may share one. regex_match,
 # regex_search and regex_search_at take it too, but work in buffers inside it and keep the last
 # match's groups there: one thread at a time.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
 public fn regex_compile_a(a, pat, flags): i64 {
     if (flags != 0 && flags != REGEX_UNICODE) { return 0; }
     var n = strlen(pat);
@@ -1011,7 +1011,7 @@ fn _re_takes(w0, c, classes, ranges): i64 {
 # after (so with a lower priority than) the threads of every earlier start, which is what running
 # the machine once from each start offset answered, in O(len x program) instead of O(len^2 x
 # program).
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
 fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
     var n = load64(prog + _RP_COUNT);
     var classes = prog + load64(prog + _RP_CLASSES);
@@ -1144,7 +1144,7 @@ fn _re_run_a(a, prog, s, len, from, anchored, best): i64 {
 # at caps + n * 16 + 8, -1 when unset; written on a match only. The program is only read, so
 # threads may search with one at once, each with its own caps. The scratch is one block, given back
 # with free_via before the return (a bump heap or an arena keeps it until its reset).
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md) CHANGELOG [6.7.22]
 public fn regex_search_a(a, prog, s, len, from, caps): i64 {
     if (prog == 0) { return 0 - 1; }
     if (from < 0) { from = 0; }

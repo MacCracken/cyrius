@@ -1,5 +1,5 @@
 # derive_array_struct_fields.tcyr — 6.7.22: `#derive(Serialize)` on an inline array of structs, `ls: Ln[2]`
-# (proposals/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18): a JSON array of exactly N
+# (proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md, the user's D1, 2026-12-18): a JSON array of exactly N
 # objects, each written and read by the element struct's own codecs.
 #
 # The rows: the text of both writers, read back by both decoders, through an element that holds an array of structs, an

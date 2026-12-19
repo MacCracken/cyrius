@@ -2,7 +2,7 @@
 #
 # lib/regex.cyr kept a compile's state and a match's buffers in module globals, so two threads
 # compiling or matching at once wrote each other's program, whatever their patterns.
-# (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+# (issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
 #
 # THE ROWS
 #   T1  two threads at once, each compiling its own two patterns over and over and searching with

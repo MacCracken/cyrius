@@ -1,6 +1,6 @@
 # chan_free.tcyr — 6.7.22: a channel can be given back.
 #
-# THE GAP (issues/2026-11-13-thread-handle-tls-and-channels-never-freed.md, item 2). chan_new took its
+# THE GAP (issues/archived/2026-11-13-thread-handle-tls-and-channels-never-freed.md, item 2). chan_new took its
 # header, its ring and its mutex from alloc(), which frees nothing, and there was no chan_free: a
 # solver's pool (pravash) kept its four channels each time it stopped, a pooled server (sandhi) 1,120
 # bytes a start. Ten chan_new(128) kept 11,200 bytes on Linux and 11,120 on Windows. A channel is one

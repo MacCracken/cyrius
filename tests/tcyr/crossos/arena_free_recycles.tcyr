@@ -4,7 +4,7 @@
 # THE DEFECT (sandhi 1.14.1's review, 2026-12-07). arena_free cleared the handle and left the chunks
 # on the heap, which has no free, so a library that made and freed an arena per use grew by the
 # arena's capacity each time and kept its own list of idle arenas instead.
-# (issues/2026-12-08-arena-free-never-returns-its-memory.md; CHANGELOG [6.7.22])
+# (issues/archived/2026-12-08-arena-free-never-returns-its-memory.md; CHANGELOG [6.7.22])
 #
 # Rows: the filed loop; a reused chunk reads zero; a fixed arena still refuses at the same byte, and
 # only an equal capacity is reused; a growable arena's whole chain comes back; an arena an

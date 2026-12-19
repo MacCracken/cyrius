@@ -1,6 +1,6 @@
 # net_resolver_helpers.tcyr — 6.7.22: lib/net.cyr's localhost test, its hosts / resolv.conf scan, an
 # IPv6 text parser and a scope-carrying sockaddr_in6 are public, for both address families
-# (issues/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md, filed by sandhi).
+# (issues/archived/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md, filed by sandhi).
 #
 # ⛔ WHY. sandhi called the private _net_is_localhost and _net_conf_scan, and carried its own IPv6
 # parser and its own second pass over resolv.conf, because the stdlib's scan answered IPv4 only. A

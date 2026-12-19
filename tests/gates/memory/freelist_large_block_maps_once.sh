@@ -1,6 +1,6 @@
 #!/bin/sh
 # freelist_large_block_maps_once.sh — 6.7.22. A large (> 4096) fl_alloc block that is freed and
-# allocated again is mapped ONCE (issues/2026-11-11-freelist-maps-every-block-over-4k.md).
+# allocated again is mapped ONCE (issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
 #
 # Every large block was mapped at fl_alloc and unmapped at fl_free: 1,000 cycles of a 64 KB buffer
 # were 1,000 mmap and 1,000 munmap, and a page fault per page each time. fl_free now keeps the

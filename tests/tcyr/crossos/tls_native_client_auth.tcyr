@@ -59,7 +59,7 @@
 # lib fails the same 8 of the 297. The verdict table at every depth is
 # tests/tcyr/crypto/tls_native_ca_eku.tcyr.
 #
-# 6.7.22 (issues/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md): a clock
+# 6.7.22 (issues/archived/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md): a clock
 # that cannot be read fails a handshake that verifies its peer, TLS_ERR_CLOCK — the server judging a
 # client's certificate and the client judging the server's, TLS 1.3 and 1.2. Until then a now_fn
 # answering 0 (agnos's dead RTC answers it too) went to the verifier as "do not check the dates", so the

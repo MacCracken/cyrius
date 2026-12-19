@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/gates/frontend/array_field_refused.sh — 6.7.22
 #
-# INLINE ARRAY FIELDS, `name: T[N]` (the user's D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md):
+# INLINE ARRAY FIELDS, `name: T[N]` (the user's D1, 2026-12-18; proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md):
 # what is refused, each by name, at its token, with ONE error line and no binary. What compiles is
 # tests/tcyr/crossos/array_struct_fields.tcyr, array_struct_field_copies.tcyr and array_struct_field_literals.tcyr.
 # Agent default a9 (6.7.22): `&s.w` stays refused (6.7.13's D3 (b)), N = 0 is accepted, `s.w[i].x` and `T[N][M]` are

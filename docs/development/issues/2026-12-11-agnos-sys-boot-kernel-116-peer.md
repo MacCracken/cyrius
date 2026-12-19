@@ -98,8 +98,8 @@ until this peer and the three filed on 2026-11-08 land and agnos re-pins.
 
 ## Related
 
-- `2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md`, `2026-11-08-agnos-sys-power-source-114-peer.md`,
-  `2026-11-08-agnos-sys-fsync-115-peer.md` — the other open numbers; one pass can carry all five.
+- `archived/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md`, `archived/2026-11-08-agnos-sys-power-source-114-peer.md`,
+  `archived/2026-11-08-agnos-sys-fsync-115-peer.md` — the other open numbers; one pass can carry all five.
 - agnos `docs/architecture/boot-partition-and-trial-kernels.md` (the design) and
   `docs/development/issues/archived/2026-12-10-the-boot-partition-is-read-only-so-ark-cannot-install-a-kernel.md`.
 - gnoboot `docs/standards/handoff-protocol.md` § 9 — the loader's half.

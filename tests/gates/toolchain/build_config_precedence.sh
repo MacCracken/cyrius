@@ -146,7 +146,7 @@ rm -rf "$W/p/fuzz"
 [ "$FAIL" = "$x" ] && echo "  ok fuzz: [build] defines reach every harness; CYRIUS_DEFINES replaces them; -D wins"
 
 # ── NAME=VALUE is warned, from every source, on every compiling verb (6.7.22's a10, an agent default) ──
-# issues/2026-12-07-cli-define-name-equals-value-is-silent.md: it defines a name spelled `LEVEL=3`. The build is
+# issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md: it defines a name spelled `LEVEL=3`. The build is
 # unchanged (every row keeps the default arm, 5) and the warning says so once, however many units compile.
 x=$FAIL
 cp "$W/p/src/main.cyr" "$W/main.keep"

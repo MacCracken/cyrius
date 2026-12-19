@@ -1,5 +1,5 @@
 #!/bin/sh
-# thread_stack_no_huge_page.sh — 6.7.22 (issues/2026-12-19-agnosai-a-threads-stack-lands-on-a-huge-page.md).
+# thread_stack_no_huge_page.sh — 6.7.22 (issues/archived/2026-12-19-agnosai-a-threads-stack-lands-on-a-huge-page.md).
 # A thread's stack is mapped MAP_STACK, so Linux never backs it with a huge page.
 #
 # THE DEFECT. lib/thread.cyr's mmap_stack mapped 2 MiB and a page with MAP_PRIVATE | MAP_ANONYMOUS. Linux 6.7

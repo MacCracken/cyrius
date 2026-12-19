@@ -1950,7 +1950,7 @@ makes `t` an `f64`, where it used to be an untyped `i64` holding the bits.
 ### Array fields: `name: T[N]` (6.7.22)
 
 A struct or union field can be a fixed array, stored inside the struct and subscripted like a local one (the user's
-decision D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md):
+decision D1, 2026-12-18; proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md):
 
 ```cyrius
 struct Ledger { active: bool; offset: f32[12]; mult: f32[12]; }    # 8 + 48 + 48 = 104 bytes
