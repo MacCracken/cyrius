@@ -114,7 +114,8 @@ done
 check "deterministic default builds (empty or different outputs)" 0 "$n_bad"
 
 # ── RESIDUAL: NONE. This block printed seven default-vs-IR=3 mismatches until 6.7.22; all closed by
-# v6.5.34 (ir3_fold_jump_span.sh's note), and ir3_substrate_correctness.sh axis 5 holds the corpus.
+# v6.5.34 (ir3_fold_jump_span.sh's note; the seven re-run at 6.7.22: same exit, same output). The whole
+# corpus is compared by ir3_substrate_correctness.sh axis 5, on request only (CYRIUS_IR3_FULL=1).
 
 echo ""
 if [ "$fails" = "0" ]; then
