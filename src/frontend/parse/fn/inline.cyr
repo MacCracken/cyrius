@@ -1029,7 +1029,8 @@ fn _inl_win_end(S, rec, lo, tn): i64 {
 #   - locals over 512 bytes: the caller keeps them in its frame, recursion and all; and an array with static storage (over
 #     the frame's budget, or CYRIUS_STACK_ARRAYS=0), one buffer for every call, which would be one for every copy.
 # A small generic fn, or one with a vector parameter, is replayed unasked by the old limits (`_inl_auto`), so a program
-# that asks for nothing compiles to the same code. CHANGELOG [6.7.23]
+# that asks for nothing compiles to the same code - but for a fn whose array has static storage, no longer replayed: each
+# copy had a buffer of its own, so two calls that each add 1 to its first word gave 1 and 1. CHANGELOG [6.7.23]
 fn _inl_ask_why(S, fi, pc, is_async, rec): i64 {
     if (is_async == 1) { return 8; }              # 6.7.14: first — never replayed
     if (_pd_row(fi) != 0) { return 7; }           # 6.7.7 (B6): a call may fill

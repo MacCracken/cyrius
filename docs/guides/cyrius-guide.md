@@ -6725,7 +6725,8 @@ static storage`, and an `async fn`'s own.
 A few calls of a fn it takes stay calls, with no warning: one at top level, one of a fn inside its own body, one
 written deeper than three copies inside each other, and, in a very large fn, those past 256 KB of copies. The address
 of an `#inline` fn (`&hmax`) is an ordinary fn's. Small generic fns and fns with a vector parameter are copied without
-being asked, within the limits of 6.7.22.
+being asked, within the limits of 6.7.22; one whose array has static storage is called since 6.7.23, for each copy had a
+buffer of its own.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression
@@ -9593,8 +9594,8 @@ fn f(v): i64 {
   builtin, a generic const fn.
 - **The same answer as run time.** Typing is the runtime's: an operator takes its f64 form when
   its LEFT operand is f64 (its f32 form when it is f32, a literal beside an f32 being one, 6.7.23), and an integer
-  right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 0
-  in silence). f64 is computed
+  right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 1.5e-323,
+  the bits 3, in silence). f64 is computed
   by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
   with x86-64 and AArch64 — round to nearest even, subnormals, infinities, signed zeros. A NaN
   is refused (its bits differ between targets), as are division by zero, an f64 out of the

@@ -348,8 +348,8 @@ exits f16 1 "F16: an integer keeps its bits" 'const K: f32 = 1;\nvar x: f32 = K;
 n=$(grep -c "^warning:<source>:1:16: an integer stored into an f64/f32 slot keeps its integer bits" "$T/f16.err")
 [ "$n" -eq 1 ] && ok "F16: ... with a var's warning, once, at the value" || bad "F16: $n such warnings at 1:16: $(grep '^warning' "$T/f16.err" | head -2 | tr '\n' '|')"
 # FM (6.7.23) — a float mix in a const context warns as the same line in run-time code does; it was computed on the bits in
-# silence (`const A = 1.5 * 2;` is 0). Each line of the program: its warning, or none. MUTATION: the compiler before it
-# -> RED FM1 (17 lines silent), FM2 green.
+# silence (`const A = 1.5 * 2;` is 1.5e-323, the bits 3). Each line of the program: its warning, or none. MUTATION: the
+# compiler before it -> RED FM1 (17 lines silent), FM2 green.
 cat > "$T/fm.cyr" <<'CYR'
 include "lib/syscalls.cyr"
 const fn sq(x: f64): f64 { return x * x; }

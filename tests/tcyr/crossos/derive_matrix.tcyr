@@ -224,6 +224,8 @@ fn rows(): i64 {
         1, "K: a struct's element of another shape is zeros");
     assert_eq(Kn_from_json_str("{\"s\":[[{\"x\":1,\"x\":1}]]}"), 0, "K: an element its own decoder refuses");
     assert_eq(Kn_from_json_str("{\"t\":[[[1,2],[3]]]}"), 0, "K: ... an array-form one of another length");
+    var kf = Kn_from_json_str("{\"f\":[[0.5,7.038531e-26]]}");
+    assert_eq(load32(load64(kf + offsetof(Kn, f)) + 4), 0x15AE43FD, "K: an f32 element is read off its decimal, rounded once");
     var nd = "{\"v\":1,\"kids\":[[{\"v\":2,\"kids\":[]},{\"v\":3,\"kids\":[[{\"v\":4,\"kids\":[]}]]}]]}";
     var np = Nd_from_json_str(nd);
     sb = str_builder_new();

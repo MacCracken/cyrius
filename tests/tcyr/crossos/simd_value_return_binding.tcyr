@@ -50,6 +50,20 @@ fn l_sqrt4(a: f64v4): L3 {
     r.z = load64(&c + 24);
     return r;
 }
+# The struct received by a declaration: the 8 bytes written past it were the first of the local declared before it.
+fn l_beside(a: f64v4): i64 {
+    var v: f64v4 = a;
+    var i = 0;
+    var b: i64[8];   # nothing between it and `x`
+    while (i < 8) { b[i] = 11; i = i + 1; }
+    var x: L3 = l_sqrt4(v);
+    var n = 0;
+    i = 0;
+    while (i < 8) { if (b[i] != 11) { n = n + 1; } i = i + 1; }
+    i = 0;
+    while (i < 4) { if (load64(&v + i * 8) != load64(&a + i * 8)) { n = n + 10; } i = i + 1; }
+    return n + (x.x & 0);
+}
 fn l_scale2(a: f64v2): L3 {
     var r: L3;
     r.z = 9;
@@ -514,6 +528,7 @@ fn main(): i64 {
     assert_eq(lg.v.y, f64_from(3), "f64v4_sqrt there, lane 2");
     assert_eq(lg.v.z, f64_from(4), "f64v4_sqrt there, lane 3");
     assert_eq(lg.guard, 0x5A5A5A5A, "nothing is written past the struct");
+    assert_eq(l_beside(la), 0, "... nor past one a declaration receives: the locals beside it");
     var lb: f64v2 = f64v2_make(f64_from(0 - 5), f64_from(0 - 6));
     var lc: L3 = l_scale2(lb);
     assert_eq(lc.x, f64_from(5), "f64v2_abs there, lane 0");

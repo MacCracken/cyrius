@@ -367,8 +367,8 @@ runs GV28 9 "a local that hides a const" "${V}${VH}const N = 5;\n${M0} var N = m
 runs GV29 9 "a capture that hides an enum constant" "${V}${VH}enum K { A = 5; B; }\n${M0} var A = mkv(); var f = |k| { var n = k;${N} A { n += x; } return n; }; return callptr(f, 0); }\n"
 runs GV30 9 "the Vec an inline enum carries, bound by an arm" "${V}${VH}enum E: union { V(Vec<i64>); W(); }\n${M0} var e: E = V(mkv()); match e { V(v) => {${N} v { n += x; } } W() => { } } return n; }\n"
 runs GV31 9 "a *E, and a union of one and an i64" "${V}${VH}${E8}union U { e: E; v: i64; }\nfn f(p: *E): i64 { var n = 0;${N} p ${E}${M0} var u: U; u.v = mkv();${N} u { n += x; } return (n + f(mkv())) / 2; }\n"
-runs GV30 9 "an if expression with a 0 branch" "${V}${VH}${M0}${N} if (n != 0) { 0 } else { mkv() } $E"
-runs GV31 9 "a generic's vec, and a Result's payload" "include \"lib/result.cyr\"\n${V}${VH}fn g(): i64 { return Ok(mkv()); }\nfn h<T>(t: T): i64 { var n = 0; for x in t { n += x; } for x in g()? { n += x; } return Ok(n); }\nfn main(): i64 { var t, v = h(mkv()); return v / 2; }\n"
+runs GV33 9 "an if expression with a 0 branch" "${V}${VH}${M0}${N} if (n != 0) { 0 } else { mkv() } $E"
+runs GV34 9 "a generic's vec, and a Result's payload" "include \"lib/result.cyr\"\n${V}${VH}fn g(): i64 { return Ok(mkv()); }\nfn h<T>(t: T): i64 { var n = 0; for x in t { n += x; } for x in g()? { n += x; } return Ok(n); }\nfn main(): i64 { var t, v = h(mkv()); return v / 2; }\n"
 
 runs GV32 9 "a const fn that hands back the address it is given" "${V}${VH}const fn id(x): i64 { return x; }\n${M0} var v = mkv();${N} id(v) $E"
 

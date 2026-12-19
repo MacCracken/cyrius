@@ -18,7 +18,8 @@ Two gaps, met together whenever a Rust type's `Debug` text is ported:
    guide's *Derive* section). pravash writes a `debug(sb, alternate)` by hand for each of 35 types: 949 lines in
    `pravash/src/debug.cyr`, every one of them the same few shapes.
 2. **The stdlib can't print a float as Rust, Python, JavaScript or serde_json do.** `fmt_float_buf` prints a fixed
-   number of decimals, and bayan's Grisu2 round-trips but isn't always shortest. The shortest digits that read back,
+   number of decimals, and bayan's Grisu2 round-tripped but wasn't always shortest (it was replaced by exact shortest digits in
+   bayan 1.11.2, in two layouts, neither of them `{:?}`'s). The shortest digits that read back,
    the closest of them, are what every `{:?}`, `{}` and JSON writer of those languages prints.
 
 ## What the derive would generate

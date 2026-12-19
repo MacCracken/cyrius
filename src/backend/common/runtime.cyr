@@ -1353,9 +1353,9 @@ fn _dce_in_any_fn(S, coff, fnc): i64 {
 # notes) say "the value in rax / x0 is X's" while GCP still equals the CP recorded after X: an operator emits after its
 # right operand, so its result never ends there. Taking code back breaks that, for the operator can then end exactly
 # where X did. aarch64's one-word operand fold (`_a64_opnd_fold`) read `x + ok` as `ok`'s boolean, so
-# `var b: bool = x + ok;` compiled; x86's float operands (`_fx_opnds`) read the 0 / 1 of `a > b * f64_sqrt(c)` as the
-# square root's f64, so `(a > b * f64_sqrt(c)) * 2` multiplied floats. Every stamp inside the rewritten code [lo, hi]
-# is dropped, and so is a constant fold armed there (`_cfp`). ONE list for both backends: row A5 of
+# `var b: bool = x + ok;` compiled; x86's float operands (`_fx_opnds`) read a comparison's 0 / 1 as the f64 of a square
+# root inside it, so `(a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) * 2` multiplied floats. Every stamp inside the
+# rewritten code [lo, hi] is dropped, and so is a constant fold armed there (`_cfp`). ONE list for both backends: row A5 of
 # tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh keeps it whole against the frontend's `= GCP(S)` stamps.
 # CHANGELOG [6.7.20], [6.7.23]
 fn _cg_stamps_void(lo, hi): i64 {

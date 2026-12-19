@@ -279,7 +279,8 @@ fn _ce_term(S): i64 {
 }
 # ⛔ 6.7.23 — A FLOAT MIX IN A CONST CONTEXT WARNS, AS THE SAME LINE IN RUN-TIME CODE DOES (6.6.8, 6.7.23's rules: `_flt_join`,
 # `_INT_F64_MIX`, `_flt_mod_warn`). The evaluator computes what the run-time arithmetic computes, an integer operand's raw
-# bits included, and said nothing: `const A = 1.5 * 2;` was 0 in silence, `const C = 1.5 < 2;` 0. The value is unchanged.
+# bits included, and said nothing: `const A = 1.5 * 2;` was 1.5e-323 (the bits 3) in silence, `const C = 1.5 < 2;` 0. The
+# value is unchanged.
 # An untaken branch or operand is judged too, as its calls are (6.7.14). Not a const fn's body, which the parser compiles
 # and judges once, nor the quiet probe's line, which is compiled too. `kind` as `_FLT_TYPE_WARN`'s, 0 - 1 none; at the token after the right operand,
 # where the run-time warning stands. CHANGELOG [6.7.23]

@@ -1109,7 +1109,7 @@ tgt_pair R57 tests/tcyr/crossos/derive_options.tcyr 77 77
 echo "R58 — derive_struct_as_array.tcyr (a struct as the JSON array of its fields, \`#derive(Serialize, array)\`; 6.7.23):"
 tgt_pair R58 tests/tcyr/crossos/derive_struct_as_array.tcyr 55 55
 echo "R59 — derive_matrix.tcyr (a flat block and its counts as a JSON array of rows, \`#derive(Serialize, matrix = ..)\`; 6.7.23):"
-tgt_pair R59 tests/tcyr/crossos/derive_matrix.tcyr 63 63
+tgt_pair R59 tests/tcyr/crossos/derive_matrix.tcyr 64 64
 
 # ── R60 — f64_fma (6.7.23): cx has no fused instruction, so the integer path answers there ──
 echo "R60 — f64_fma.tcyr (a·b + c rounded once, glibc's bits on both legs; 6.7.23):"

@@ -12,7 +12,8 @@ asks for the shortest round-trip printer (`{}`, `{:?}`, serde_json). This asks f
 the two would share a bignum. The archived carry fix
 ([`archived/2026-08-19-fmt-float-missing-carry-on-round-up.md`](archived/2026-08-19-fmt-float-missing-carry-on-round-up.md))
 is in and holds.
-**Severity:** Low. No value is wrong in the range most callers print, but a port that must write Rust's text byte for
+**Severity:** Medium (the filing said Low, and that no value was wrong in the range most callers print: 109 of the 1000 values x.xx5
+below 10 printed a wrong last digit at 2 decimals). A port that must write Rust's text byte for
 byte (a name, a log line, a report a test compares) cannot use `fmt_float_buf` for it.
 
 ## Summary
