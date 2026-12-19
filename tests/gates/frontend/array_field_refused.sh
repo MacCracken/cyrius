@@ -29,6 +29,7 @@
 #       value, a literal's element, into another S[N]; a literal one value short; a second dimension; in a generic
 #       struct; `s.pts += 1`, which names no refused subscript (P13)
 #   R   a redefinition with another N or another T warns; the identical one is silent
+#   K   the narrowing warning on an element's store, `=` and OP=, as a typed array's
 #   X   the same refusals from the aarch64, cx and PE compilers
 #
 # mutant: no_array_arm src/frontend/parse/decl/field.cyr _field_load_on "if (IS_ARR_FIELD(ft) == 1) { return _afd_read" => "if (0 == 1) { return _afd_read" -> "V1"
@@ -248,6 +249,12 @@ RD="the FIRST definition is the one used (sizeof, field offsets, every access)"
 lines R1 "another N warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f64[4]; }\nstruct R { w: f64[5]; }\n$M"
 lines R2 "another T of the same size warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f32[4]; }\nstruct R { w: i32[4]; }\n$M"
 lines R3 "the identical one is silent" "" "struct R { w: f64[4]; }\nstruct R { w: f64[2 + 2]; }\n$M"
+echo "K. a store narrower than its value warns"
+KB='struct B { k; z: u8[3]; w: i32[3]; }\n'
+NARROW="narrowing assignment (value may truncate)"
+lines K1 "an i32 into a u8 element" "warning:<source>:2:56: $NARROW" "${KB}fn main(): i64 { var b: B; var q: i32 = 300; b.z[0] = q; return 0; }\n"
+lines K2 "... by OP=" "warning:<source>:2:69: $NARROW" "${KB}fn main(): i64 { var b: B; var q: i32 = 300; b.z[0] = 1; b.z[0] += q; return 0; }\n"
+lines K3 "one that fits is silent" "" "${KB}fn main(): i64 { var b: B; var q: i32 = 300; var r: u8 = 4; b.w[0] = q; b.z[1] = r; b.z[2] = 7; return 0; }\n"
 echo "X. the other compilers"
 if timeout 120 "$CC" < src/main_aarch64.cyr > "$T/cc_aarch64" 2> /dev/null && [ -s "$T/cc_aarch64" ] \
     && timeout 120 "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ]; then
@@ -262,5 +269,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 123 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 123)"; exit 1; }
+[ "$GATE_ROWS" -ge 126 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 126)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

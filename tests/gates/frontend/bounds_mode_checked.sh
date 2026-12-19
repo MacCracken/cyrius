@@ -92,6 +92,7 @@
 #       the one line, on x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine)
 #   AF1-AF5 (6.7.22) an inline array field `w: f64[12]` — of a struct value, through a `*S`, a chain's `*S` field, a
 #       call's result, a closure's capture — against its exact N, on V1-V4's legs; K1h-K1j K2e its constant index
+#   AF6 (6.7.22) the same read past N inside @unsafe is not checked: the next field's value, exit 6, on the same legs
 #   AG  agnos: the checker writes with agnos's #1 and exits with agnos's #0 (run here: the line, then
 #       the program's own exit 5 — a Linux exit 60 would be 134)
 #   W   tests/tcyr/crossos/bounds_mode_in_range.tcyr (nothing trips: every checked shape at 0 and
@@ -585,9 +586,10 @@ if [ "$HAVE_QEMU" -eq 1 ]; then
 fi
 # ok_line <row> <exit> <stderr file> <want line>: exit 134 and the stderr's one line is exactly <want>
 # (wine's own `wine: created the configuration directory` notice on a fresh prefix set aside)
+VRC=134   # AF6 sets its own: the program's exit, and no line
 ok_line() {
-    if [ "$2" -eq 134 ] && [ "$(tr -d '\r' < "$3" | grep -v '^wine: ')" = "$4" ]; then ok "$1: exit 134, \"$4\""
-    else bad "$1: exit $2, stderr: $(tr -d '\r' < "$3" | head -2 | tr '\n' '|') (want 134 and \"$4\")"; fi
+    if [ "$2" -eq "$VRC" ] && [ "$(tr -d '\r' < "$3" | grep -v '^wine: ')" = "$4" ]; then ok "$1: exit $VRC, \"$4\""
+    else bad "$1: exit $2, stderr: $(tr -d '\r' < "$3" | head -2 | tr '\n' '|') (want $VRC and \"$4\")"; fi
 }
 
 # ── V: the violation on every leg — x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx
@@ -646,6 +648,11 @@ vleg AF2 af2 "bounds: index 12 out of [0, 12) at <source>:5" "$T"
 vleg AF3 af3 "bounds: index -1 out of [0, 12) at <source>:6" "$T"
 vleg AF4 af4 "bounds: index 13 out of [0, 12) at <source>:6" "$T"
 vleg AF5 af5 "bounds: index 12 out of [0, 12) at <source>:8" "$ROOT"
+# AF6: inside @unsafe the run-time check is off: index 2 of i64[2] reads the field after it, and no line is written.
+printf '#bounds\nstruct S { n; w: i64[2]; z; }\nfn f(i): i64 {\n    var s: S; s.n = 4; s.w[0] = 5; s.w[1] = 5; s.z = 6;\n    var x = 0;\n    @unsafe { x = s.w[i]; }\n    return x;\n}\nsyscall(60, f(2));\n' > "$T/af6.cyr"
+VRC=6
+vleg AF6 af6 "" "$T"
+VRC=134
 
 # ── AG: agnos (an x86 ELF with its own numbers): the checker writes with agnos's write #1 and
 # exits with agnos's exit #0. Run on THIS Linux host, #1 is write (the line appears) and #0 is

@@ -208,7 +208,7 @@
 #       length edge and every two-digit tail, in both signs. Floors 19 native, 19 cx.
 #   R42-R45 (6.7.22, the user's D1; proposals/2026-12-02-inline-fixed-array-struct-fields.md) inline array
 #       fields `w: T[N]`: tests/tcyr/crossos/array_struct_fields.tcyr (layout, every element type, base and
-#       context; floor 41), array_struct_field_copies.tcyr (30), array_struct_field_literals.tcyr (31) and
+#       context; floor 41), array_struct_field_copies.tcyr (33), array_struct_field_literals.tcyr (31) and
 #       struct_literal_zero_size_field.tcyr (32) — the same floors on each leg. cx addresses and loads an
 #       element with its own opcodes, and the first file's 17 MB record was more than a guest's heap: it
 #       exited 1 there with no row printed, which no other gate would have said.
@@ -993,7 +993,7 @@ tgt_pair R41 tests/tcyr/crossos/fmt_i64_min.tcyr 19 19
 echo "R42 — array_struct_fields.tcyr (an inline array field's layout and elements; 6.7.22):"
 tgt_pair R42 tests/tcyr/crossos/array_struct_fields.tcyr 41 41
 echo "R43 — array_struct_field_copies.tcyr (the elements are copied with the struct, and whole; 6.7.22):"
-tgt_pair R43 tests/tcyr/crossos/array_struct_field_copies.tcyr 30 30
+tgt_pair R43 tests/tcyr/crossos/array_struct_field_copies.tcyr 33 33
 echo "R44 — array_struct_field_literals.tcyr (a positional literal's elements; 6.7.22):"
 tgt_pair R44 tests/tcyr/crossos/array_struct_field_literals.tcyr 31 31
 echo "R45 — struct_literal_zero_size_field.tcyr (a zero-size field takes no literal element; 6.7.22):"
