@@ -418,10 +418,10 @@ fn LEXDEC(S, p): i64 {
                         # BITS (FLIT_NUM); the backends load them as one 64-bit immediate. See
                         # the block above _bn_muladd for what the i64 numer/denom pair did.
                         var bits = _flit_bits(S, p0, p, fd, nd + fd);
-                        var fidx = FLIT_ADD(bits, _flit_s);
-                        if (fidx < 0) {
+                        if (_flit_full() == 1) {
                             _lex_die(S, p0, "too many distinct float literals (raise _FLIT_CAP in src/common/util.cyr)");
                         }
+                        var fidx = FLIT_ADD(bits, _flit_s);
                         ADDTOK(S, 61, fidx);
                         return p;
                     } } }

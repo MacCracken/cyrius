@@ -696,7 +696,7 @@ fn _pd_eval(S, fi, row, en): i64 {
     if (_pd_kind_ok(S, fi, en, load64(&o), v) == 0) { return 0; }
     S64(en + 24, load64(&o));
     S64(en + 32, v);
-    S64(en + 40, _ce_flit(S, load64(&o), v));
+    S64(en + 40, _ce_flit(load64(&o), v));
     return 1;
 }
 # D2: a name in the default (`eq` .. `end`) naming a parameter or a type parameter of its own fn —

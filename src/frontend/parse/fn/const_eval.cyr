@@ -436,13 +436,10 @@ fn _ce_f32op(v, k, b): i64 {
     return _sf_from_f32(v & 0xFFFFFFFF);
 }
 # The float-literal index of a const value of kind `k` (an f64's or an f32's), -1 for any other.
-fn _ce_flit(S, k, v): i64 {
-    var fx = 0 - 1;
-    if (k == 1) { fx = FLIT_ADD(v, _ce_f32b(v)); }
-    elif (k == 5) { fx = FLIT_ADD(_sf_from_f32(v), v); }
-    else { return fx; }
-    if (fx < 0) { _ce_bad(S, "too many distinct float literals (raise _FLIT_CAP in src/common/util.cyr)", 73); }
-    return fx;
+fn _ce_flit(k, v): i64 {
+    if (k == 1) { return FLIT_ADD(v, _ce_f32b(v)); }
+    if (k == 5) { return FLIT_ADD(_sf_from_f32(v), v); }
+    return 0 - 1;
 }
 fn _ce_b32_neg(): i64 {
     if (_ce_b32 >= 0) { _ce_b32 = _ce_b32 ^ 0x80000000; }
@@ -1947,7 +1944,7 @@ fn _cst_eval(S, ci): i64 {
     if (k == 0 || k == 3) { S64(_vecv_base + vi * 8, v); SVECP(S, vi, 1); }   # 6.7.3: a bool folds as an int
     else {
         SVECP(S, vi, 0);
-        S64(e + 56, _ce_flit(S, k, v));
+        S64(e + 56, _ce_flit(k, v));
     }
     return 0;
 }
@@ -2333,7 +2330,7 @@ fn _lc_push(S, name, k, v, nti): i64 {
     S64(e + 16, GIDEP(S));
     S64(e + 24, k);
     S64(e + 32, v);
-    S64(e + 40, _ce_flit(S, k, v));
+    S64(e + 40, _ce_flit(k, v));
     _lc_n = _lc_n + 1;
     return 0;
 }

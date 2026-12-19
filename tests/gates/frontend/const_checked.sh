@@ -347,10 +347,10 @@ refused f15 "parameter 'x' of 'g' is untyped: a float default needs it declared"
 exits f16 1 "F16: an integer keeps its bits" 'const K: f32 = 1;\nvar x: f32 = K;\nsyscall(60, load32(&x));\n'
 n=$(grep -c "^warning:<source>:1:16: an integer stored into an f64/f32 slot keeps its integer bits" "$T/f16.err")
 [ "$n" -eq 1 ] && ok "F16: ... with a var's warning, once, at the value" || bad "F16: $n such warnings at 1:16: $(grep '^warning' "$T/f16.err" | head -2 | tr '\n' '|')"
-# X (6.7.23) — a float mix in a const context warns as the same line in run-time code does; it was computed on the bits in
+# FM (6.7.23) — a float mix in a const context warns as the same line in run-time code does; it was computed on the bits in
 # silence (`const A = 1.5 * 2;` is 0). Each line of the program: its warning, or none. MUTATION: the compiler before it
-# -> RED X1 (17 lines silent), X2 green.
-cat > "$T/x.cyr" <<'CYR'
+# -> RED FM1 (17 lines silent), FM2 green.
+cat > "$T/fm.cyr" <<'CYR'
 include "lib/syscalls.cyr"
 const fn sq(x: f64): f64 { return x * x; }
 const fn hf(x: f32): f32 { return x * 0.5; }
@@ -383,7 +383,7 @@ var L: f64[2] = { 1.5, 1.5 * 2 };            # W1
 fn f(): i64 { const M = 1.5 * 2; return 5; }   # W1
 syscall(60, f());
 CYR
-build x
+build fm
 xw() { case $1 in
     0) echo "comparison mixes f64 and integer operands";; 1) echo "f64 arithmetic with a non-f64 right operand";;
     2) echo "integer arithmetic with an f64 right operand";; 4) echo "an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)";;
@@ -396,12 +396,22 @@ while IFS= read -r l; do
     ln=$((ln + 1))
     case "$l" in *"# W"*) want=$(xw "${l##*# W}");; *"# -") want="";; *) continue;; esac
     xn=$((xn + 1))
-    got=$(sed -n "s/^warning:<source>:$ln:[0-9]*: //p" "$T/x.err" | tr '\n' ';' | sed 's/;$//')
-    [ "$got" = "$want" ] || { bad "X1: line $ln: \"$got\", want \"$want\": $l"; xbad=1; }
-done < "$T/x.cyr"
-[ "$rc" -eq 0 ] && [ "$xbad" -eq 0 ] && [ "$xn" -eq 24 ] && ok "X1: 24 forms, each with run-time code's warning or none" || bad "X1: rc $rc, $xn forms read (want 24)"
-CYRIUS_TYPE_CHECK=0 "$CC" < "$T/x.cyr" > "$T/x0.bin" 2> "$T/x0.err" || true
-if cmp -s "$T/x.bin" "$T/x0.bin" && ! grep -q '^warning' "$T/x0.err"; then ok "X2: CYRIUS_TYPE_CHECK=0 silences them, the binary the same"; else bad "X2: CYRIUS_TYPE_CHECK=0: $(grep -c '^warning' "$T/x0.err") warnings, or another binary"; fi
+    got=$(sed -n "s/^warning:<source>:$ln:[0-9]*: //p" "$T/fm.err" | tr '\n' ';' | sed 's/;$//')
+    [ "$got" = "$want" ] || { bad "FM1: line $ln: \"$got\", want \"$want\": $l"; xbad=1; }
+done < "$T/fm.cyr"
+[ "$rc" -eq 0 ] && [ "$xbad" -eq 0 ] && [ "$xn" -eq 24 ] && ok "FM1: 24 forms, each with run-time code's warning or none" || bad "FM1: rc $rc, $xn forms read (want 24)"
+CYRIUS_TYPE_CHECK=0 "$CC" < "$T/fm.cyr" > "$T/fm0.bin" 2> "$T/fm0.err" || true
+if cmp -s "$T/fm.bin" "$T/fm0.bin" && ! grep -q '^warning' "$T/fm0.err"; then ok "FM2: CYRIUS_TYPE_CHECK=0 silences them, the binary the same"; else bad "FM2: CYRIUS_TYPE_CHECK=0: $(grep -c '^warning' "$T/fm0.err") warnings, or another binary"; fi
+# FM3 / FM4 (6.7.23) — float consts past the literal table's 16,384 slots keep their values (the read loaded the 8 bytes before
+# the table, silently), and a 16,385th LITERAL is still the lexer's error. MUTATION: 6.7.22's compiler -> RED FM3 (exit 2).
+xlits() { awk -v n="$1" 'BEGIN { print "include \"lib/syscalls.cyr\""; print "const A = 0.5;"; for (i = 0; i < n; i++) printf "fn l%d(): f64 { return %d.5; }\n", i, i }'; }
+{ xlits 16382; printf 'const C0 = A + A;\nconst C1 = A + A;\nconst C2: f32 = A;\nconst C3 = C1 + C0;\nfn u(): f64 { return C3; }\nfn v(): f32 { return C2; }\nvar d: f64 = u();\nvar e: f32 = v();\nif (load64(&d) == 0x4000000000000000) { if (load32(&e) == 0x3F000000) { syscall(60, 1); } }\nsyscall(60, 2);\n'; } > "$T/fm3.cyr"
+build fm3
+if [ "$rc" -eq 0 ]; then chmod +x "$T/fm3.bin"; rc=0; timeout 20 "$T/fm3.bin" || rc=$?; [ "$rc" -eq 1 ] && ok "FM3: float consts past the literal table keep their values" || bad "FM3: exit $rc (want 1)"
+else bad "FM3: did not build: $(grep '^error' "$T/fm3.err" | head -1)"; fi
+{ xlits 16384; echo 'syscall(60, 1);'; } > "$T/fm4.cyr"
+build fm4
+[ "$rc" -ne 0 ] && [ "$(grep -c '^error.*too many distinct float literals' "$T/fm4.err")" -eq 1 ] && ok "FM4: a 16,385th literal is refused, once" || bad "FM4: rc $rc: $(grep '^error' "$T/fm4.err" | head -2 | tr '\n' '|')"
 # S (6.7.14) — a refused const does not hold the cascade latch: each evaluation prints its own error,
 # and pass 2 starts unlatched (issues/archived/2026-10-09-const-sweep-swallows-later-const-errors.md's table)
 cp "$ROOT/docs/development/issues/repros/2026-10-09-const-sweep-swallows-later-const-errors.cyr" "$T/s0.cyr"
