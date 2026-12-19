@@ -1078,10 +1078,22 @@ sa SA4 "a call's result" 's(mb())' mb 7
 sa SA5 "a method's" 's(b.tw())' B.tw 7
 sa SA6 "a dereference" 's(*q)' '*q' 7
 sa SA7 "an address" 's(&b)' b 7
+row SA8 "a pointer of another depth, then a call" "struct A { x: i64; y: i64; }
+fn s(p: A): i64 { return 0; }
+fn t(p: bool): i64 { return 0; }
+fn main(): i64 {
+    var a: A; a.x = 1; var q: *A = &a;
+    s(&q);
+    t(7);
+    return 0;
+}
+syscall(60, main());
+" "error:<source>:6:7: cannot pass '&q', a '**A', to a 'A' parameter in a call to 's' - a pointer of another depth
+error:<source>:7:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
 
 # The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
-# so a row lost from the list, or a leg that stopped running, read green. 105 with 6.7.23's FA and SA rows.
-FLOOR=525
+# so a row lost from the list, or a leg that stopped running, read green. 106 with 6.7.23's FA and SA rows.
+FLOOR=530
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

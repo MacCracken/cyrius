@@ -63,6 +63,7 @@ fn _pa_bv(S, fi, k): i64 {
 fn _pa_derr(S, fi, sa, sp, dp): i64 {
     var sv = GTI(S);
     STI(S, _pa_b);
+    _refuse_in_sync(S);   # 6.7.23: the argument is pushed: the next statement keeps its own error
     if (_err_once(S, ((sa * 31 + sp) * 31 + dp) * 8 + 6) == 0) { STI(S, sv); return 1; }
     _ew("error:", 6);
     _err_head(S);
