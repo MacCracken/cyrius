@@ -154,6 +154,7 @@ else echo "  FAIL axis 9: assert_summary() under --poison=$r9a (want fail), with
 # The filed repro, built as `cyrius fuzz --poison` builds a harness. Verbatim it counts (exit 0 =
 # seen); with its poison_trap_set(0) line removed the default trap ends it at the refill, exit 86.
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 Q=2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.cyr
 QR=$(find "$ROOT/docs/development/issues" -name "$Q" | head -1)
 [ -n "$QR" ] || { echo "  FAIL axis 10: the filed repro $Q is not under docs/development/issues"; fail=1; QR=/dev/null; }

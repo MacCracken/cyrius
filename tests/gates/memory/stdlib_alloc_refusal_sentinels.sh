@@ -66,6 +66,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: stdlib_alloc_refusal_sentinels: $CC missing"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: stdlib_alloc_refusal_sentinels: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT INT TERM
