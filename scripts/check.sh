@@ -3760,7 +3760,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 # 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
 # mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
 # First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
-# line ... each RED by name), then the real lists at 100 %: 16 slice / overflow / str mutants, 9 network-
+# line ... each RED by name), then the real lists at 100 %: 18 slice / overflow / str / regex mutants, 9 network-
 # parser bounds, 27 failed TLS handshake writes, one raw read. A change that moves an anchored line
 # re-derives the anchor with it.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"

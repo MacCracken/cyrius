@@ -33,7 +33,7 @@
 #       S13 a gate that takes a tool from build/ gets one built from the copy's source, in a tree that has
 #           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
 #           compiled into it
-#   L   the real lists: tests/data/mutants/*.txt (the 16 sample mutants of slice / overflow / str, the
+#   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #

@@ -1310,7 +1310,7 @@ Cooperative async runtime with epoll event loop. Tasks are function pointers sch
 
 ### freelist.cyr (v6.0.75)
 
-Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr include). Allocations rounded to size classes (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes); each class has a singly-linked free list. A large allocation (>4096) is a mapping of its own; since 6.7.22 a freed one of up to 256 KB is kept, at most 2 MB of mappings in all, and the next allocation of its size takes it instead of mapping (older kept blocks of other sizes are unmapped to make room). 16-byte header per block (next_free, size_class); returned pointer skips header.
+Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr include). Allocations rounded to size classes (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes); each class has a singly-linked free list. A large allocation (>4096) is a mapping of its own; since 6.7.22 a freed one of up to 256 KB is kept, at most 2 MB of mappings in all, and the next allocation of its size takes it instead of mapping (kept blocks of other sizes are unmapped to make room, the longest first). 16-byte header per block (next_free, size_class); returned pointer skips header.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

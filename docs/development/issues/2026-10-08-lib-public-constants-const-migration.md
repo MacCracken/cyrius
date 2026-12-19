@@ -19,7 +19,7 @@ fold release*); filed 2026-10-08 from roadmap.md.
 
 6.7.2 gave cyrius `const` (no storage; every use is the value; an integer folds like an enum constant). cyrius's own
 `lib/` has not adopted it: public constants such as the TLS context offsets (`lib/tls_native_ctx.cyr`, 84 of the
-291), `lib/regex.cyr` (24), the agnos syscall peer (18), `lib/tls_native.cyr` (18) are still writable globals. The
+291), `lib/regex.cyr` (24; done in 6.7.22: it has no top-level `var` left), the agnos syscall peer (18), `lib/tls_native.cyr` (18) are still writable globals. The
 folds cannot finish their sweeps around that: a fold that declares `const HTTP_OK = 200;` while `lib/http.cyr` has
 `var HTTP_OK = 200;` stops compiling ("'HTTP_OK' is already declared as a top-level const"), whichever is converted
 first — so the two sides need one sequenced plan and a per-name collision survey across the folds.

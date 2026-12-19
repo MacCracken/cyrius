@@ -90,9 +90,8 @@ documents it.
 
 ## bhava (2026-12-09)
 
-Measured on cyrius 6.7.18, x86_64 Linux, with
-[`repros/2026-12-09-cli-define-skips-the-define-check.sh`](repros/2026-12-09-cli-define-skips-the-define-check.sh).
-Its probe exits with 1·AA + 2·BB + 4·CC, the names `#ifdef` saw defined.
+Measured on cyrius 6.7.18, x86_64 Linux, with a script the filing names
+(`2026-12-09-cli-define-skips-the-define-check.sh`) that never reached this repo. Its probe exits with 1·AA + 2·BB + 4·CC, the names `#ifdef` saw defined.
 
 **`-D` never runs `_cfg_defines_ok`.** The four `-D` reads (`cbt/cli_args.cyr:945`, `cbt/manifest.cyr:1707`, `:2544`
 and `:2605`) keep the values as given. Every `CYRIUS_DEFINES` and `defines = [...]` read calls the check

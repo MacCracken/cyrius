@@ -460,7 +460,7 @@ fn _hw_run(): i64 {
 
 alloc_init();
 #ifdef CYRIUS_TARGET_AGNOS
-assert_skip("agnos: no host to run on, and fd_wait_ready declines there: the write answers TLS_ERR_IO");
+assert_skip("agnos: no host to run on");
 #endif
 #ifndef CYRIUS_TARGET_AGNOS
 args_init();
