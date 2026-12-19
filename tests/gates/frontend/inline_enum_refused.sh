@@ -42,6 +42,11 @@
 # mutant: one_tag_two_variants src/frontend/parse/types/enum_union.cyr _eu_tag "if (vec_get(_eu_seen, i + 1) == val) {" => "if (0 == 1) {" -> "D23 "
 # mutant: one_name_two_variants src/frontend/parse/types/enum_union.cyr _eu_tag "if (STREQ(S, vec_get(_eu_seen, i), vnoff) == 1) {" => "if (0 == 1) {" -> "D25 "
 # mutant: refused_call_undefined src/frontend/parse/types/enum_union.cyr _eu_reg "_dl_fn_quiet(S, vnoff, vti, 0);" => "" -> "D3 "
+# mutant: refused_value_untyped src/frontend/parse/types/enum_union.cyr _eu_reg "if (_eu_sid > 0) { SFRS(S, FINDFN(S, vnoff), _eu_sid); }" => "" -> "D33 "
+# mutant: refused_call_unframed src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "if (_dl_fn_said(FINDFN(S, noff)) == 1) { _had_error = 1; return 0; }" => "" -> "D36 "
+# mutant: frame_said_twice src/frontend/parse/types/enum_union.cyr _eu_big "_slots_said = 1;" => "" -> "D37 "
+# mutant: redeclared_variant_undefined src/frontend/parse/types/enum_union.cyr _eu_redef "if (bad == 1) { _eu_redef_fn(S, L64(r)); }" => "" -> "P11 "
+# mutant: redeclared_value_untyped src/frontend/parse/types/enum_union.cyr _eu_redef_fn "SFRS(S, FINDFN(S, TOKVAL(S, vti)), _eu_prev);" => "" -> "P12 "
 # mutant: late_constructors_left src/frontend/parse/fn/def.cyr _dl_skip_at "_eu_step(S);" => "" -> "P1 "
 # mutant: inner_union_said src/frontend/parse/fn/def.cyr _dl_inner_at "if (_eu_hdr(S, i) == 1) { return 0; }" => "" -> "P2 "
 # mutant: redeclared_silently src/frontend/parse/types/enum_union.cyr _eu_redef "if (_eu_same(S) == 0) {" => "if (0 == 1) {" -> "P4 "
@@ -207,6 +212,12 @@ ref D29 "an array after a pointer" "$(e 1:23 "expected ')', got '['")" 'enum E: 
 ref D30 "another word after the :" "$(e 1:9 "expected stack or union, got identifier 'foo'")" 'enum E: foo { V(i64); }'
 ref D31 "a payload too large for a frame, once" "$(e 2:17 "a value of 'E' is 120008 bytes, too large for a fn's frame - let the variant carry a pointer to its payload, \`*T\`")" 'struct K { b: u8[120000]; }\nenum E: union { V(K); W(); }'
 ref D32 "a variant that is an intrinsic" "$(e 1:17 "reserved intrinsic name 'mulh64' (cannot be used as an identifier: the compiler lowers every call to it; rename the fn/variable/param)")" 'enum E: union { mulh64(i64); W(); }'
+FE='fn f(e: *E): i64 { return 0; }'
+ref D33 "a refused variant, the uses of its value silent" "$(e 1:19 "$UK")" "enum E: union { V(Nope); T(i64); W(); }\n$FE\nfn g(): i64 { var e: E = V(1); e = V(2); e = W(); return f(&e); }"
+ref D34 "... under type parameters" "$(e 1:7 "$TP")" "enum E<T>: union { V(i64); W(); }\n$FE\nfn g(): i64 { var e: E = V(1); match e { V(x) => { return x; } W() => { } } return f(&e) + e.tag; }"
+ref D35 "... of two types, untyped" "$(e 1:22 "variant 'V' takes one payload type - name a struct that holds them all")" "enum E: union { V(i64, i64); T(i64); W(); }\n$FE\nfn g(): i64 { var e = V(1, 2); var d: E = V(1, 2); return f(&e) + f(&d); }"
+ref D36 "... returned, matched, stored, an operand, at top level" "$(e 1:19 "$UK")" "enum E: union { V(Nope); T(i64); W(); }\nstruct H { c: i64; e: E; }\n$FE\nfn E_add(a: E, b: E): E { return a; }\nfn r(): E { return V(1); }\nvar g: E = V(1);\nvar h = V(2);\nfn u(p: *E): i64 { var e: E = V(1) + W() + V(2); var h2 = H { 1, V(2) }; h2.e = V(3); *p = V(4); g = V(5); match V(6) { T(y) => { return y; } _ => { } } return f(&g) + f(&h); }\ng = V(7);"
+refused D37 "... too large for a frame, a local of it" "$(e 2:17 "a value of 'E' is 120008 bytes, too large for a fn's frame - let the variant carry a pointer to its payload, \`*T\`")" "struct K { b: u8[120000]; }\nenum E: union { V(K); W(); }\n$FE\nfn g(k: *K): i64 { var e: E = W(); e = V(*k); return f(&e); }\n"
 
 echo "P. where it stands"
 ref P1 "after the first statement" "$(e 3:1 "an \`enum\` declaration must come before the first top-level statement (line 2)")" "var k = 1;\nk = 2;\n$U\nfn f(): i64 { var e: E = V(1); return e.tag; }"
@@ -221,6 +232,8 @@ ref P7 "a field of it above it" "$(e 1:23 "$AB")" "struct H { c: i64; e: E; }\n$
 ref P8 "... a union's" "$(e 1:22 "$AB")" "union H { c: i64; e: E; }\n$U"
 ref P9 "... a Vec's" "$(e 1:19 "$AB")" "struct H { v: Vec<E>; }\n$U"
 ref P10 "an array of it above it" "$(e 1:8 "array element type 'E' is declared after the array; declare it above the array")" "var g: E[2];\n$U"
+ref P11 "declared again, the second's own variant and the first's used" "$(e 2:6 "$AG")" "$U\nenum E: union { V(f64); X(); }\n$FE\nfn g(): i64 { var e: E = V(1); e = X(); return f(&e); }"
+ref P12 "a struct of its name above, a variant used" "$(e 2:6 "'E' is already declared as a struct or a union")" "struct E { a: i64; }\n$U\n$FE\nfn g(): i64 { var e: E = V(1); return f(&e); }"
 
 echo "L. a literal"
 LT="'E' is an enum: build its value with a variant, \`V(..)\`, not with a literal"
@@ -406,6 +419,6 @@ runs K22 "... an operator's operand" "$U\nfn E_add(a: E, b: E): i64 { return loa
 warns K23 "a tag into a *E, as any integer: a warning" "warning:<source>:4:25: assigning non-pointer to typed pointer\nwarning:<source>:5:6: assigning non-pointer to typed pointer" "$U\nvar g: E = W();\nvar p: *E = &g;\nfn f(q: *E): i64 { q = W; return 9; }\np = W;\nsyscall(60, f(p));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((567 - SKIPS))
+FLOOR=$((595 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

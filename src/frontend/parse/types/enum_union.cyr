@@ -403,6 +403,7 @@ fn _eu_init(S): i64 {
 }
 # An enum too large for a constructor's frame, said once, the rest of the body stepped.
 fn _eu_big(S, ti, sid): i64 {
+    _slots_said = 1;
     if (_eu_eb(S, L64(_eu_rec + TOKVAL(S, ti) * 64)) == 1) {
         PRSTR("a value of ");
         _dyn_pq(S, _ei_sid(sid));
@@ -752,22 +753,39 @@ fn _eu_reg(S, vnoff, vti, vi, pl): i64 {
     var r = _eu_find(vti);
     if (r != 0) { if (L64(r + 40) == 1) { return 0; } }
     _dl_fn_quiet(S, vnoff, vti, 0);
+    if (_eu_sid > 0) { SFRS(S, FINDFN(S, vnoff), _eu_sid); }   # its value is an E: `f(&e)` says nothing more
     return 0;
 }
 # `enum E: union` where a struct E stands already. The same enum again (a file included by two paths) is silent, its
 # constructors the first one's; any other is refused: every use reads the first.
 fn _eu_redef(S, enoff, eti): i64 {
+    var bad = 1;
     if (_eu_is(S, _eu_prev) == 0) {
         _eu_err(S, eti, "", enoff, " is already declared as a struct or a union");
     } elif (_eu_same(S) == 0) {
         _eu_err(S, eti, "enum ", enoff, " is declared again with other variants");
-    }
+    } else { bad = 0; }
     var k = 0;
     while (k < _eu_n) {
         var r = _eu_rec + k * 64;
-        if (L64(r + 48) == _eu_sid) { S64(r + 40, 0); }
+        if (L64(r + 48) == _eu_sid) {
+            S64(r + 40, 0);
+            if (bad == 1) { _eu_redef_fn(S, L64(r)); }
+        }
         k = k + 1;
     }
+    return 0;
+}
+# The refused second enum's variant named at token `vti`, unless the first has one of its name: a call of it is the E that
+# stands, and says nothing more.
+fn _eu_redef_fn(S, vti): i64 {
+    var k = _eu_of(0, _eu_prev);
+    while (k < _eu_n) {
+        if (STREQ(S, TOKVAL(S, L64(_eu_rec + k * 64)), TOKVAL(S, vti)) == 1) { return 0; }
+        k = _eu_of(k + 1, _eu_prev);
+    }
+    _dl_fn_quiet(S, TOKVAL(S, vti), vti, 0);
+    SFRS(S, FINDFN(S, TOKVAL(S, vti)), _eu_prev);
     return 0;
 }
 # 1 = the enum just read and the one its name had before have the same variants, tags and payloads.

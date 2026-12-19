@@ -1473,6 +1473,12 @@ fn _dl_fn_quiet(S, noff, kw, meth): i64 {
     if (meth != 0) { if (GFMETH(S, fi) == 0) { SFMETH(S, fi, meth); } }   # named `T.m`, as a call would
     return 0;
 }
+# 1 = fn `fi` is one `_dl_fn_quiet` entered: its declaration was refused.
+fn _dl_fn_said(fi): i64 {
+    if (fi < 0) { return 0; }
+    if (L64(_fnt_offsets + fi * 8) == 0 - 2) { return 1; }
+    return 0;
+}
 # ⛔ 6.7.15 — AND WHAT IT NAMES: a refused declaration's struct, union and enum names and an enum's members are
 # entered as reported too (`_dl_names`, over the tokens the refusal stepped: a late declaration, a refused
 # inclusion, one in a fn body or a block), so a USE of one is not a second error after the declaration's —

@@ -1587,6 +1587,7 @@ fn _async_mv_say(S, noff, cut, n): i64 {
 var _tsc_n = 0;
 fn _refuse_toplevel_struct_call(S, noff): i64 {
     if (_panic == 1) { return 0; }
+    if (_dl_fn_said(FINDFN(S, noff)) == 1) { _had_error = 1; return 0; }   # 6.7.23: a refused variant's constructor
     var ti = _rtsc_ti(S);
     _ew("error:", 6);
     _err_head_at(S, ti);

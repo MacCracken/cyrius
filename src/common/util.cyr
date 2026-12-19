@@ -1142,9 +1142,10 @@ fn GVW128(S, vi): i64 { return _gbt_at(_gvw_base, vi); }
 # tables — fn_local_names/local_depths/local_types/local_slice_widths, relocated
 # to S+0x5D9D000.. (4×128 KB) — hold 16384 slots each. Fire before the
 # 16384th-slot write overflows the table.
+var _slots_said = 0;   # 6.7.23: 1 = a type too large for a frame was refused by name (`_eu_big`)
 fn SFLC(S, v): i64 {
     if (v >= 16384) {
-        _ew("error: too many stack slots in one function (max 16384)\n", 56);
+        if (_slots_said == 0) { _ew("error: too many stack slots in one function (max 16384)\n", 56); }
         _die(1);
     }
     if (_lfi_base != 0) { _lfi_clear(S, v); }
