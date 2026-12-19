@@ -30,6 +30,8 @@
 # contains the prefix being searched for, so a whole-buffer scan matches itself, keeps the
 # global on every build, and silently restores the unconditional behaviour while still
 # looking like it has a test.
+#
+# mutant: fmark_newline src/frontend/lex/pp/include.cyr PP_FMARK "if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }" => "" -> "private, as cbt writes it: refused"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -192,6 +194,35 @@ ref_row char_quote "fn pkg_v(): i64 { var q = '\"'; return CYRIUS_PKG_VERSION; }
 ref_row char_hash  "fn pkg_v(): i64 { var h = '#'; return CYRIUS_PKG_VERSION; }\n"
 ref_row str_hash   'fn pkg_v(): i64 { var h = "# x"; return CYRIUS_PKG_VERSION; }\n'
 ref_row str_ml     'var pre = "a\n# b";\nfn pkg_v(): i64 { return CYRIUS_PKG_VERSION; }\n'
+
+# ── AXIS 8 (6.7.22): THE FIRST INCLUDED FILE IS ITS OWN FILE. The declaration ends in no newline, so an `include` on the
+# next line wrote its `#@file` marker mid-line, where FM_BUILD does not read one: the file had no span and read as the
+# entry's. Its `private` fns were callable from the entry (exit 9 where the build must be refused), and its errors named
+# `<source>`. `cyrius build` of any project with a `version` writes exactly this prelude.
+# Its mutant (`fmark_newline`, the header): PP_FMARK's newline dropped -> the rows that read the first include red, the
+# row with no `#@pkgver` and the second include's green.
+echo "axis 8 — the file included right below the marker keeps its own name:"
+mkdir -p "$D/own"
+printf 'private\nfn hid(): i64 { return 9; }\npub fn seen(): i64 { return hid(); }\n' > "$D/own/lib.cyr"
+printf 'fn other(): i64 { return 1; }\n' > "$D/own/other.cyr"
+printf 'fn bad(): i64 {\n    return zzz;\n}\n' > "$D/own/bad.cyr"
+# own_err <row> <want: the first error line, its excerpt dropped> <printf-fmt of the source>
+own_err() {
+    printf "$3" > "$D/own/e.cyr"
+    ( cd "$D/own" && "$CC" < e.cyr > e.bin 2> e.err ); rc=$?
+    check "$1: refused" 1 "$rc"
+    check "$1: where" "$2" "$(grep '^error' "$D/own/e.err" | head -1 | cut -d"'" -f1-3)"
+}
+BODY='syscall(60, hid());\n'
+own_err "private, no marker"     "error:<source>:2:17: 'hid' is private to its file" "include \"lib.cyr\"\n$BODY"
+own_err "private, under pkgver"  "error:<source>:3:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"lib.cyr\"\n$BODY"
+own_err "private, as cbt writes it" "error:<source>:1:17: 'hid' is private to its file" "#@incdir src\n#@pkgver 0.1.0\ninclude \"lib.cyr\"\ninclude \"other.cyr\"\n#@srcline\n$BODY"
+own_err "private, second include" "error:<source>:4:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"other.cyr\"\ninclude \"lib.cyr\"\n$BODY"
+own_err "an error in the include" "error:bad.cyr:2:12: undefined variable 'zzz' (missing include or enum?)" "#@pkgver 0.1.0\ninclude \"bad.cyr\"\nsyscall(60, bad());\n"
+printf '#@pkgver 0.1.0\ninclude "lib.cyr"\nsyscall(60, seen());\n' > "$D/own/ok.cyr"
+( cd "$D/own" && "$CC" < ok.cyr > ok.bin 2> ok.err ); rc=$?
+check "its public fn: compiles" 0 "$rc"
+chmod +x "$D/own/ok.bin"; ( "$D/own/ok.bin" ); check "its public fn: runs" 9 "$?"
 
 echo ""
 if [ "$fails" = "0" ]; then

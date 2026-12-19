@@ -426,7 +426,13 @@ fn _pp_err_head(S, base, pos): i64 {
 # Emitted as `#@file "NAME" BASE`. FM_BUILD parses it; FM_LOOKUP adds it instead of
 # assuming 1. Without it the parent's numbering RESTARTS at 1 after every include, so a
 # diagnostic in the main source reported `actual_line - includes_before_it`.
+# ⛔ 6.7.22 — A MARKER OWNS ITS LINE, AND EVERY WRITER OF ONE COMES THROUGH HERE. FM_BUILD reads a marker only at a line
+# start (FM_ATBOL); PP_REANCHOR ended the line above its marker, but an include's ENTER marker was written where the
+# stream stood. Under `cyrius build` of a project with a `version`, the `#@pkgver` declaration ends in no newline
+# (PP_EMIT_PKGVER), so the first `include` below it put its marker mid-line: that file had no span and read as the
+# entry's, its `private` fns callable from the entry and its errors reported as `<source>`. CHANGELOG [6.7.22]
 fn PP_FMARK(S, out, op, name, base): i64 {
+    if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }
     store8(out + op, 35); op = op + 1;    # '#'
     store8(out + op, 64); op = op + 1;    # '@'
     store8(out + op, 102); op = op + 1;   # 'f'
@@ -472,10 +478,9 @@ fn PP_FMARK(S, out, op, name, base): i64 {
 # too would need ~1139 entries on agnosai's build against a 1024 cap, and overflow makes
 # FM_FILEID return -1, which `private` visibility is load-bearing on. CHANGELOG [6.5.19].
 fn PP_REANCHOR(S, out, op, name, srcline): i64 {
-    # A marker must own its line. Derive bodies end in `\n`, but an INCLUDED file that
-    # does not end in a newline would otherwise glue the marker onto its last line of
-    # code — where `#` comments the marker out and the span start lands one line early.
-    if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }
+    # Derive bodies end in `\n`, but an INCLUDED file that does not end in a newline would glue the marker onto its
+    # last line of code — where `#` comments the marker out and the span start lands one line early. PP_FMARK ends
+    # that line first (one rule for every marker, 6.7.22).
     return PP_FMARK(S, out, op, name, srcline);
 }
 

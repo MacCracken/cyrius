@@ -769,6 +769,14 @@ Repair release 4.
   on the eight 128-bit integer types, with `i8v16_tbl` / `u8v16_tbl`. A program that includes it and defines one of
   those names itself has a duplicate definition: drop yours.
 
+#### `private` in the first included file holds under `cyrius build` (lane lang)
+
+- **Stops compiling:** a call from another file to a `private` function, or a read of a `private` global, of the FIRST
+  file a project includes (its first `[deps]` module, or the entry's first `include`) when the manifest has a
+  `version`. That file was read as part of the entry, so its `private` did not hold: `'hid' is private to its file` is
+  the error now, as it was for every later include. Mark the item `pub` in that file, or stop calling it.
+- The same file's own errors and warnings name it and its line; they named `<source>` and a line of the entry.
+
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through
