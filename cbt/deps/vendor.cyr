@@ -471,7 +471,15 @@ fn _dep_copy_file(src, dst): i64 {
         else { _aw_write(dh, buf, n); total = total + n; }
     }
     sys_close(sfd);
-    if (total == 0 || rerr != 0) { _dep_aw_finish(dh, tslot, 1); return 1; }
+    if (total == 0 || rerr != 0) {
+        _dep_aw_finish(dh, tslot, 1);
+        # 6.7.22: named, as every other failure here is ("1 errors" said nothing of the file)
+        if (rerr != 0) { _ew("  error: read failed: "); }
+        else { _ew("  error: nothing to copy, the file is empty: "); }
+        _ew_shown(src);
+        _ew("\n");
+        return 1;
+    }
     if (_dep_aw_finish(dh, tslot, 0) != 0) {
         _ew("  error: write failed: ");
         _ew_shown(dst);

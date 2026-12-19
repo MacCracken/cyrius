@@ -30,6 +30,8 @@
 #      the copy's answer, said "copied 1", exited 0 and locked the edited file's hash
 #   8  cyrius deps, a stdlib leaf another one includes and a directory family's member: failed. Both
 #      answers were dropped, so deps exited 0 and locked the stale file
+#   9  the messages: a sub-module that could not be WRITTEN was reported "not found in dist/", and an
+#      empty module failed with no line of its own
 #
 # Re-runnable: cyrius run programs/dev/mutate.cyr tests/gates/toolchain/flush_failure_keeps_file.sh
 # mutant: lib_drops lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "axis 1: the flush fails EIO"
@@ -44,6 +46,8 @@
 # mutant: sync_drops cbt/commands/lib_sync.cyr cmd_lib_sync "if (werr > 0) {" => "if (werr > 9999) {" -> "axis 7: lib sync, the flush fails EIO"
 # mutant: inc_drops cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "    return ibad;" => "    return 0;" -> "axis 8: deps, a leaf another leaf includes, the flush fails EIO"
 # mutant: fam_drops cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "return ebad;" => "return 0;" -> "axis 8: deps, a family's member, the flush fails EIO"
+# mutant: mod_blames cbt/deps/submodule.cyr _dep_pull_submodule "if (file_exists(src) == 1)" => "if (file_exists(src) == 7)" -> "axis 9: a sub-module whose copy failed"
+# mutant: empty_mute cbt/deps/vendor.cyr _dep_copy_file "the file is empty" => "" -> "axis 9: an empty module is named"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -213,6 +217,18 @@ edited p4 inner.cyr; edited p5 fam/a.cyr
 v p4 lib/inner.cyr 5 deps;  row "axis 8: deps, a leaf another leaf includes, the flush fails EIO: an error, the old file and lock" "fail 9 0 same" "$V"
 v p5 lib/fam/a.cyr 5 deps;  row "axis 8: deps, a family's member, the flush fails EIO: an error, the old file and lock" "fail 9 0 same" "$V"
 
+# ── axis 9: what a failed copy says ──
+says() { grep -c "$1" "$D/out" || true; }
+ver 3
+v p2 lib/mod_core.cyr 5 deps
+row "axis 9: a sub-module whose copy failed is not reported missing" "fail 1 0" "$F $(says 'mod:core could not be vendored') $(says 'not found in dist')"
+rm -f "$D/d2/dist/mod/core.cyr"
+v p2 lib/mod_core.cyr 0 deps
+row "axis 9: a sub-module that is missing still is, the old copy kept" "fail 1 1" "$F $(says 'mod:core not found in dist') $_b"
+: > "$D/d1/dist/foo.cyr"
+v p1 lib/foo.cyr 0 deps
+row "axis 9: an empty module is named, the old copy kept" "fail 1 2" "$F $(says 'the file is empty: .*dist/foo.cyr') $_b"
+
 # ── axis 5: no flush is a bare statement ──
 cat > "$D/bare.awk" <<'AWK'
 {
@@ -239,7 +255,7 @@ if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
 elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
 else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
 
-WANT=26
+WANT=29
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
 echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"

@@ -117,7 +117,9 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
         _ew_shown(pkg);
         _ew(":");
         _ew_shown(submod);
-        _ew(" not found in dist/\n");
+        # 6.7.22: "not found" only when it is not there; a copy that failed said why above
+        if (file_exists(src) == 1) { _ew(" could not be vendored (the error above)\n"); }
+        else { _ew(" not found in dist/\n"); }
         errs = errs + 1;
     }
     return errs;
