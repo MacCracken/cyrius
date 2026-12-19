@@ -1724,6 +1724,11 @@ _chk_gate "$ROOT/tests/gates/frontend/pkgver_visible_in_includes.sh"
 # modules` file each is refused by name on six targets (a dependency's `shared;` silently turned the program that
 # included it into a shared object). 37 rows, 4 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/mode_line_entry_only.sh"
+
+# 6.7.22 (the user's D3) — `mod NAME;` prefixes the functions of the file that says it and no other: an included
+# library's `mod us;` ran on to the end of the program, so the includer's `fn main` was `us_main` and nothing linked.
+# 20 rows, 5 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/mod_scope_is_its_file.sh"
 # 6.7.15 — include-once keys on the whole spelling: the table's 128 B entries kept 127 bytes and the lookup
 # compared all of them, so a 128+ character spelling was never "already included" and a second `include` of it
 # ran its top-level statements again (no message, since v4.8.4-alpha2). The table now holds a pointer per

@@ -1,0 +1,29 @@
+# mod_scope_is_its_file.tcyr — `mod NAME;` prefixes the fns of the file that says it, no other (6.7.22, the user's D3,
+# issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md).
+#   L  a library's fns below its `mod us;` are `us_*`, the one above it is not, below a nested include they still are
+#   N  a file the library includes, with no `mod`, keeps its names
+#   T  a second library's `mod them;` is its own: the same fn name in both is two fns
+#   M  this file's `mod here;`, written above the includes, is in force again below them: the library's replaced it
+#   U  a `use` binds the library's fn by its short name
+# WHY A CROSS-HOST TEST. The scans are the shared front end's, but what went wrong was which body a call reaches, and
+# every target's fixups have to agree on it: through 6.7.21 this file did not link ("undefined function 'here_below'").
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+mod here;
+fn above(): i64 { return 40; }
+include "tests/fixtures/mod_scope/us.cyr"
+include "tests/fixtures/mod_scope/them.cyr"
+fn below(): i64 { return here_above() + 2; }
+use us.helper;
+
+assert_eq(us_helper(), 7, "L: a fn below the library's mod is us_helper");
+assert_eq(msf_above(), 1, "L: a fn above the mod in the same file keeps its name");
+assert_eq(us_after(4, 2), 742, "L: a fn below the library's nested include is still us_after");
+assert_eq(msf_plain(), 3, "N: the file the library includes keeps its names");
+assert_eq(them_helper(), 5, "T: the second library's helper is them_helper");
+assert_eq(here_below(), 42, "M: this file's mod is in force again below the includes");
+assert_eq(helper(), 7, "U: use us.helper binds the library's");
+var fp = &here_below;
+assert_eq(fncall0(fp), 42, "M: its address is the same fn");
+
+var r = assert_summary();

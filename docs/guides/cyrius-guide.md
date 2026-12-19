@@ -652,6 +652,26 @@ var r = add(20, 22);   # r = 42
   report is held until the late declarations are (6.7.16) and dropped for one of them. ⚠ So a zone array
   size naming an enum declared LATER IN THE ZONE (valid, but declared after its use) still says "unknown
   name 'E' in a const context", now after the other pass-1 reports above the first statement.
+- **`mod NAME;` prefixes the functions of its own file** (6.7.22, the user's D3, 2026-12-18). Below the line, `fn f`
+  is `NAME_f`, up to the file's next `mod`. No other file is touched: not the one that includes it, not the ones it
+  includes (the rule `private` follows). So a library can namespace its functions:
+
+  ```
+  # us.cyr
+  mod us;
+  fn helper(): i64 { return 7; }        # us_helper
+
+  # main.cyr
+  include "us.cyr"
+  use us.helper;                        # or call us_helper()
+  fn main(): i64 { return helper(); }   # main, not us_main
+  ```
+
+  Functions only: a global, a `const`, a type or an enum member keeps the name it is written with, and a function
+  calls another of its file by the full name or through a `use`. A function written below the file's first top-level
+  statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
+  modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
+  `include` took it, `main` included.
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
   `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,

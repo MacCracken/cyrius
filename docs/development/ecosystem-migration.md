@@ -780,6 +780,18 @@ Repair release 4.
   full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
   gone, and such a call is refused.
 
+#### `mod NAME;` prefixes the functions of its own file only (the user's decision D3, 2026-12-18; lane lang)
+
+- **Stops compiling:** code that relied on the prefix running past the file. After `include "lib_us.cyr"` (which says
+  `mod us;`), the including program's `fn main` was `us_main`, and so was every function below the include, in every
+  later file with no `mod` of its own. Each has its written name now: `undefined function 'us_main'` at a caller that
+  used the mangled one. Call it by its written name, or give that file its own `mod us;`.
+- The other way too: the files that `lib_us.cyr` includes are not prefixed, and an entry's own `mod app;` is in force
+  again below an include (the library's had replaced it).
+- A library of several modules: each needs its own `mod us;`. A `cyrius distlib` bundle is one file, so there the first
+  module's line still holds for the rest; with a line in each module the source build and the bundle agree.
+- A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:

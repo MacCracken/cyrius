@@ -830,6 +830,7 @@ fn _tl_pass1(S, objok): i64 {
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
     _cst_prepass(S);  # 6.7.2 (B1): every top-level const, wherever it sits (a size-0 pending slot)
     STI(S, 0);
+    _mod_reset();   # 6.7.22: no file has a `mod` yet
     var go = 1;
     while (go == 1) { go = _tl_scan1(S, objok); }
     _tl_stmt1 = GTI(S);   # 6.7.14: the first top-level statement (`_decl_late` names its line)
@@ -2031,6 +2032,7 @@ fn _dl_skip_mod(S): i64 {
 # One pass-1 step: consume one top-level declaration and return 1, or return 0 at the first
 # token that is not one (the first statement). The arms only peek until they match.
 fn _tl_scan1(S, objok): i64 {
+    _mod_sync(S);
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2160,10 +2162,48 @@ fn _tl_skip_mode(S): i64 {
     return 0;
 }
 
-# `mod name;` — set the module prefix (both passes).
+# ⛔ 6.7.22 — `mod NAME;` PREFIXES THE FNS OF THE FILE THAT SAYS IT AND NO OTHER (the user's D3, 2026-12-18; the rule
+# `private` follows). The prefix was one cell both scans set and nothing put back, so an included file's `mod us;` ran on
+# to the end of the program: the includer's own `fn main` was `us_main` and the build "undefined function 'main'", and a
+# second file with no `mod` was prefixed too. Each file's last `mod` is kept (`_mod_tab`: the file, `_fm_file`'s answer,
+# and the name's pool offset), and the cell is set from the file of each declaration as a scan reaches it. A program
+# with no `mod` holds no table and pays one test per declaration. CHANGELOG [6.7.22]
+var _mod_tab = 0;   # a vec of (file, name) pairs, made at the first `mod`
+fn _mod_reset(): i64 {
+    _mod_tab = 0;
+    return 0;
+}
+# The prefix of the file that holds the declaration at the cursor: its last `mod` above it, or none.
+fn _mod_sync(S): i64 {
+    if (_mod_tab == 0) { return 0; }
+    var i = _mod_find(_fm_file(S, GTLINE(S, GTI(S))));
+    if (i < 0) { SMOD(S, 0); } else { SMOD(S, vec_get(_mod_tab, i + 1)); }
+    return 0;
+}
+# Where file `f`'s pair stands, or -1.
+fn _mod_find(f): i64 {
+    var n = vec_len(_mod_tab);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_mod_tab, i) == f) { return i; }
+        i = i + 2;
+    }
+    return 0 - 1;
+}
+# The file of token `ti` (the `mod` itself) has the prefix `noff` from here.
+fn _mod_set(S, ti, noff): i64 {
+    var f = _fm_file(S, GTLINE(S, ti));
+    if (_mod_tab == 0) { _mod_tab = vec_new(); }
+    var i = _mod_find(f);
+    if (i >= 0) { vec_set(_mod_tab, i + 1, noff); return 0; }
+    vec_push(_mod_tab, f);
+    vec_push(_mod_tab, noff);
+    return 0;
+}
+# `mod name;` — the module prefix of its file from here (both passes).
 fn _tl_mod(S): i64 {
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) == 2) { SMOD(S, PEEKV(S)); STI(S, GTI(S) + 1); }
+    if (PEEKT(S) == 2) { _mod_set(S, GTI(S) - 1, PEEKV(S)); STI(S, GTI(S) + 1); }
     if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
     return 0;
 }
@@ -2269,6 +2309,7 @@ fn _tl_use_alias(S, umod, ufn): i64 {
 # Pass 2: define fns, impls and enum constructors; skip what pass 1 already registered.
 fn _tl_pass2(S, objok): i64 {
     STI(S, 0);
+    _mod_reset();
     var go = 1;
     while (go == 1) { go = _tl_scan2(S, objok); }
     SMOD(S, 0);
@@ -2276,6 +2317,7 @@ fn _tl_pass2(S, objok): i64 {
 }
 
 fn _tl_scan2(S, objok): i64 {
+    _mod_sync(S);
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }

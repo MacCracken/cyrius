@@ -1,0 +1,2 @@
+# Included by us.cyr, below its `mod us;`: no `mod` here, so its fn keeps its name.
+fn msf_plain(): i64 { return 3; }
