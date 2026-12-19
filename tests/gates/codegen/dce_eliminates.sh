@@ -23,6 +23,10 @@
 #      which no body-level check can see because every body still decodes.
 # A byte count proves the pass ran. Only compiling WITH the result proves it was repaired.
 #
+# Mutants (programs/dev/mutate.cyr): the compaction declined everywhere, the dead code padded as before v6.5.72; cause 6
+# above put back, a fn address left unrepaired; and the float probe refused.
+# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis1: no elimination line"
+# mutant: fn_address_stale src/common/ir.cyr wp_compact "if (pft == 3) {" => "if (pft == 99) {" -> "axis2: the eliminated cycc"
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 set -u
