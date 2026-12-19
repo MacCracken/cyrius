@@ -31,6 +31,7 @@
 # mutant: no_char_rule tests/gates/toolchain/tracked_paths_portable.sh scan "[<>:\"|?*]|[" => "[" -> "'c -l)|XX|' was not refused as"
 # mutant: space_only tests/gates/toolchain/tracked_paths_portable.sh scan "/[ .]$/" => "/[ ]$/" -> "'docs/old./a.md' was not refused as"
 # mutant: last_component tests/gates/toolchain/tracked_paths_portable.sh scan "{for(i=1;i<=NF;i++) {n=$i; sub" => "{for(i=NF;i<=NF;i++) {n=$i; sub" -> "'src/aux/x.cyr' was not refused as"
+# mutant: console_names tests/gates/toolchain/tracked_paths_portable.sh scan "CON|CONIN[$]|CONOUT[$]|PRN" => "CON|PRN" -> "'docs/CONOUT$.md' was not refused as"
 # mutant: case_kept tests/gates/toolchain/tracked_paths_portable.sh scan "tr 'A-Z' 'a-z' < \"$1\"" => "cat \"$1\"" -> "'docs/README.md' was not refused as"
 # mutant: long_ok tests/gates/toolchain/tracked_paths_portable.sh scan "length($0) > 240" => "length($0) > 2400" -> "was not refused as 'exceeds 240 characters'"
 # mutant: quoted_names tests/gates/toolchain/tracked_paths_portable.sh listing "-c core.quotePath=false" => "-c core.quotePath=true" -> "a portable name was refused"
@@ -61,7 +62,8 @@ scan() {
     [ ! -s "$T/r2" ] || report 'path component ends in a dot or a space (Windows strips it, then the path collides):' "$T/r2"
 
     # EVERY component (6.7.22: the last one only): git on Windows refuses `src/aux/x.cyr` as it does `aux.cyr`
-    awk -F/ '{for(i=1;i<=NF;i++) {n=$i; sub(/ *\..*$/,"",n); if (toupper(n) ~ /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/) {print; next}}}' "$1" > "$T/r3"
+    # The names are the ones it refuses (git 2.54 on Windows 11, 6.7.22): CONIN$ and CONOUT$ too, not COM0.
+    awk -F/ '{for(i=1;i<=NF;i++) {n=$i; sub(/ *\..*$/,"",n); if (toupper(n) ~ /^(CON|CONIN[$]|CONOUT[$]|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/) {print; next}}}' "$1" > "$T/r3"
     [ ! -s "$T/r3" ] || report 'path uses a reserved DOS device name:' "$T/r3"
 
     tr 'A-Z' 'a-z' < "$1" | sort | uniq -d > "$T/r4"
@@ -90,13 +92,15 @@ fixture() {
         echo "FAIL tracked_paths_portable: self-test: '$1' was not refused as '$_w'"; exit 1
     fi
 }
-fixture '' 'src/main.cyr' 'docs/café.md' 'lib/com0.cyr' 'docs/a.b.c/nul_.md' '.github/x'
+fixture '' 'src/main.cyr' 'docs/café.md' 'lib/com0.cyr' 'docs/a.b.c/nul_.md' 'docs/conin.md' 'docs/CONIN$x' '.github/x'
 fixture 'a character Windows forbids' 'c -l)|XX|'
 fixture 'a character Windows forbids' "$(printf 'docs/a\tb.md')"
 fixture 'ends in a dot or a space' 'docs/trail '
 fixture 'ends in a dot or a space' 'docs/old./a.md'
 fixture 'a reserved DOS device name' 'lib/nul.cyr'
 fixture 'a reserved DOS device name' 'src/aux/x.cyr'
+fixture 'a reserved DOS device name' 'docs/CONOUT$.md'
+fixture 'a reserved DOS device name' 'conin$ .txt'
 fixture 'differ only by case' 'docs/README.md' 'docs/readme.md'
 fixture 'exceeds 240 characters' "docs/$(printf '%0240d' 0)"
 
