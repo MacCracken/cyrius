@@ -40,7 +40,11 @@
 # mutant: enum_pair_unsaid src/frontend/parse/fn/def.cyr _mod_enum_chk "if (has == 0) { CHK_ENUM_SHADOW(S, noff); } else { CHKDUPVAL(S, noff, lit); }" => "" -> "E a global over an enum of its file"
 # mutant: pair_scan_at_cursor src/frontend/parse/fn/def.cyr _findfn_at "_mod_rti = ti;" => "" -> "P two files' private const fns"
 # mutant: enum_chk_repeats src/frontend/parse/fn/def.cyr _mod_enum_chk "if (_findvar_raw(S, rn) >= 0) { return 0; }" => "" -> "E two globals over an enum"
-# mutant: accessor_by_registered src/frontend/parse/fn/def.cyr _fn_attrs "_mod_def_wname(S, noff)" => "noff" -> "I a derived accessor"
+# mutant: accessor_by_registered src/frontend/parse/fn/def.cyr _fn_attrs "_pp_inl_has(S + 0xEC00000 + _mod_def_wname(S, noff))" => "_pp_inl_has(S + 0xEC00000 + noff)" -> "I a derived accessor"
+# mutant: dup_by_registered src/frontend/parse/fn/def.cyr _fn_dup_prname "noff = _mod_def_wname(S, noff);" => "" -> "M a duplicate fn is named as written"
+# mutant: method_stripped src/frontend/parse/fn/def.cyr _mod_def_wname " || _impl_tnoff != 0" => "" -> "M a duplicate method goes by its type"
+# mutant: regalloc_by_registered src/frontend/parse/fn/def.cyr _fn_attrs "_fn_def_prname(S, _mod_def_wname(S, noff));" => "_fn_def_prname(S, noff);" -> "M a skipped"
+# mutant: dup_files_short src/frontend/parse/fn/def.cyr _fn_dup_prname "if (_fm_same_fid(S, fid, FM_FILEID(S, GTLINE(S, ti)) + 1) == 1) {" => "if (1 == 1) {" -> "M two files' one fn"
 # mutant: static_unprefixed src/frontend/parse/decl/array.cyr PARSE_ARRAY "S64(_varn_base + vcnt * 8, _mod_dname(S, noff));" => "S64(_varn_base + vcnt * 8, noff);" -> "I a static array"
 # mutant: late_fn_loses src/frontend/parse/fn/def.cyr _fn_def_slot "if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }" => "" -> "F a later fn of the name"
 # mutant: enum_after_loses src/frontend/parse/fn/def.cyr _mod_enum_prior "if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }" => "" -> "E an enum over a global of its file"
@@ -168,6 +172,17 @@ says "M deprecated names the global as written" 0 4 "'old' is deprecated" 'inclu
 says "M an arity error names the call as written" 1 - "'f' expects 2 arguments, got 1" 'mod app;\nfn f(a, b): i64 { return a; }\nsyscall(60, f(1));\n'
 says "M a duplicate global is named as written" 0 2 "duplicate symbol 'a' redefined" 'mod app;\nvar a = 1;\nvar a = 2;\nsyscall(60, a);\n'
 
+says "M a duplicate fn is named as written" 0 2 "duplicate fn 'f' (last definition wins" 'mod app;\nfn f(): i64 { return 1; }\nfn f(): i64 { return 2; }\nsyscall(60, f());\n'
+says "M two definitions of two arities are" 1 - "duplicate fn 'f' (last definition wins" 'mod app;\nfn f(): i64 { return 1; }\nfn f(x): i64 { return 2; }\nsyscall(60, 0);\n' 2
+if grep -qF "duplicate fn 'f' disagrees about arity" "$T/m.err"; then ok "M ... in the error too"; else bad "M ... in the error too: $(said)"; fi
+says "M two definitions of two return types are" 1 - "duplicate fn 'f' (last definition wins" 'mod app;\nstruct P { x; y; z; }\nfn f(): i64 { return 1; }\nfn f(): P { var p = P { 1, 2, 3 }; return p; }\nsyscall(60, 0);\n' 2
+if grep -qF "duplicate fn 'f' disagrees about its return type" "$T/m.err"; then ok "M ... in that error too"; else bad "M ... in that error too: $(said)"; fi
+says "M a duplicate method goes by its type" 0 2 "duplicate fn 'P_g' (last definition wins" 'mod app;\nstruct P { x; }\nimpl P { fn g(self): i64 { return 1; } fn g(self): i64 { return 2; } }\nvar p = P { 1 };\nsyscall(60, p.g());\n'
+if [ "$(uname -m)" = x86_64 ]; then says "M a skipped #regalloc names the fn as written" 0 4 "'f': #regalloc skipped" 'mod app;\n#regalloc\nfn f(x): i64 { asm { nop; } return x; }\nsyscall(60, f(4));\n'; else ok "M a skipped #regalloc: x86_64's alone"; fi
+f d1.cyr 'mod us;\nfn f(): i64 { return 1; }\n'
+f d2.cyr 'mod us;\nfn f(): i64 { return 2; }\n'
+says "M two files' one fn goes by the name they share" 0 2 "duplicate fn 'us_f' (last definition wins; first defined in d1.cyr)" 'include "d1.cyr"\ninclude "d2.cyr"\nsyscall(60, us_f());\n'
+
 # alike <row> <printf-fmt of what follows the first line>: below `mod app;` the program is the image it is with none, so
 # nothing that is looked up by a name is lost there
 alike() {
@@ -178,7 +193,7 @@ alike() {
 alike "I a derived accessor is inlined below a mod" '#derive(accessors)\nstruct Q { x: i64; y: i64; }\nvar q = Q { 3, 4 };\nfn g(p: *Q): i64 { Q_set_x(p, 5); return Q_x(p) + Q_y(p); }\nsyscall(60, g(&q));\n'
 alike "I a static array of a fn" 'var buf = 3;\nfn g(i): i64 { var buf: i64[20000]; buf[i] = 6; return buf[i]; }\nsyscall(60, g(2) + buf);\n'
 
-[ "$GATE_ROWS" -ge 58 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 58"
+[ "$GATE_ROWS" -ge 66 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 66"
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mod_covers_its_names — $GATE_ROWS rows: a file reads its own fns, globals and constants short, every other file by the module's name"; exit 0; fi
 echo "FAIL: mod_covers_its_names — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

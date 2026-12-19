@@ -2515,10 +2515,11 @@ fn _mod_enum_chk(S, noff, rn, has, lit): i64 {
     }
     return 0;
 }
-# The fn being defined, registered as `noff`, as its `fn` line writes it: the same below no `mod`.
+# The fn being defined, registered as `noff`, as its `fn` line writes it: the same below no `mod`, and for a method (GMOD is
+# its type's name there), which goes by its type below one too.
 fn _mod_def_wname(S, noff): i64 {
     var mn = GMOD(S);
-    if (_mod_on == 0 || mn == 0) { return noff; }
+    if (_mod_on == 0 || mn == 0 || _impl_tnoff != 0) { return noff; }
     var i = 0;
     while (load8(S + 0xEC00000 + mn + i) != 0) {
         if (load8(S + 0xEC00000 + noff + i) != load8(S + 0xEC00000 + mn + i)) { return noff; }
@@ -2896,6 +2897,16 @@ fn _fn_def_prname(S, noff): i64 {
     }
     _ew(p, n);
     return 0;
+}
+
+# 6.7.23 — the same for the definition at token `ti` that repeats one of file `fid` (GFFI form): the name its `fn` line
+# writes when both are in that file (`f` twice below `mod app;` was reported as 'app_f', where a global is named 'a'),
+# else the registered one, which is all two files' definitions share. CHANGELOG [6.7.23]
+fn _fn_dup_prname(S, noff, ti, fid): i64 {
+    if (_mod_on == 1 && fid > 0) {
+        if (_fm_same_fid(S, fid, FM_FILEID(S, GTLINE(S, ti)) + 1) == 1) { noff = _mod_def_wname(S, noff); }
+    }
+    return _fn_def_prname(S, noff);
 }
 
 # 6.6.10 — THE ARGC WORD CARRIES TWO MARKERS, so `future_force` can tell the three Future
@@ -3418,7 +3429,7 @@ fn _dsg_report(S, noff, ti, what, fid): i64 {
     _ew("error:", 6);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    _fn_def_prname(S, noff);
+    _fn_dup_prname(S, noff, ti, fid);
     _ew("' disagrees about its ", 22);
     if (what == 1) { _ew("return type", 11); }
     if (what == 2) { _ew("parameter types", 15); }
@@ -4285,7 +4296,7 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
             _ew("warning:", 8);
             _err_head(S);
             _ew(": '", 3);
-            _fn_def_prname(S, noff);
+            _fn_def_prname(S, _mod_def_wname(S, noff));
             _ew("': #regalloc skipped — fn contains inline asm (hardcoded stack offsets)\n", 74);
         }
         _regalloc_pending = 0;
@@ -4449,7 +4460,7 @@ fn _fn_dup_arity(S, noff, pc, _defstart_ti): i64 {
             _ew("error:", 6);
             _err_head_at(S, _defstart_ti);
             _ew(": duplicate fn '", 16);
-            _fn_def_prname(S, noff);
+            _fn_dup_prname(S, noff, _defstart_ti, _dup_prev_fid);
             _ew("' disagrees about arity: this one takes ", 40);
             PRNUM(pc);
             _ew(", the one in ", 13);
@@ -4475,7 +4486,7 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
     _ew("warning:", 8);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    _fn_def_prname(S, noff);
+    _fn_dup_prname(S, noff, ti, _dup_prev_fid);
     _ew("' (last definition wins; first defined in ", 42);
     _fm_print_fid(S, _dup_prev_fid);
     _ew(")\n", 2);
