@@ -272,7 +272,7 @@ fn _spi_took(S): i64 {
 # 1 = nested field type `ft` takes zero bytes and neither the carried value nor the element at the cursor is its own (its
 # struct's, or one it holds).
 fn _spi_zskip(S, ft): i64 {
-    if (STRUCTSZ(S, ft - 1) != 0) { return 0; }
+    if (_fld_zsz(S, ft) == 0) { return 0; }
     if (_spi_pk == 1 || _spi_pk == 3) {
         if (_spi_chain_has(S, ft, _spi_ps) == 1) { return 0; }
         return 1;
@@ -299,7 +299,7 @@ fn _spi_ff(S, t): i64 {
     var n = GETFCOUNT(S, t - 1);
     var i = 0;
     while (i < n) {
-        if (FIELDSZ(S, GETFTYPE(S, t - 1, i)) != 0) { return i; }
+        if (_fld_zsz(S, GETFTYPE(S, t - 1, i)) == 0) { return i; }
         i = i + 1;
     }
     return 0 - 1;
@@ -315,7 +315,7 @@ fn _spi_chain_has(S, ft, want): i64 {
     while (i < n) {
         var t = GETFTYPE(S, ft - 1, i);
         if (_spi_chain_has(S, _spi_down(S, t), want) == 1) { return 1; }
-        if (FIELDSZ(S, t) != 0) { return 0; }
+        if (_fld_zsz(S, t) == 0) { return 0; }
         i = i + 1;
     }
     return 0;
@@ -761,6 +761,20 @@ fn _sl_named_nest(S, ft): i64 {
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
     return 1;
 }
+# ⛔ 6.7.22 — THE NAMED FORM MAY LEAVE OUT A FIELD OF NO SIZE (the user's f5, 2026-12-18). `S { k: 5 }` with `struct S { k; e:
+# E; }` and `struct E { }` was "missing struct field in initializer", and `e:` cannot be named either (a nested struct
+# field), so no named literal of S compiled, where the positional `S { 5 }` did. A field left out is the error only when
+# it has bytes: the positional walk's test (`_fld_zsz`). A constant one is baked as before (`_spc_nfields`). CHANGELOG [6.7.22]
+fn _sl_named_left(S, ft): i64 {
+    if (_fld_zsz(S, ft) == 1) { return 0; }
+    ERR_MSG(S, "missing struct field in initializer", 35);
+    return 0;
+}
+# 1 = a field of type `ft` takes no bytes: a struct of no size, a `T[0]`, an array of zero-size elements.
+fn _fld_zsz(S, ft): i64 {
+    if (FIELDSZ(S, ft) == 0) { return 1; }
+    return 0;
+}
 # 6.6.5 — the initialiser body of a struct literal, EXTRACTED so the top-level form and the
 # new fn-local form share one parser. Writes through `target_idx` (a global slot) or, when
 # `_sl_base_li >= 0`, through that frame slot. CHANGELOG [6.6.5]
@@ -809,10 +823,10 @@ fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
             if (found >= 0) { _sfw_set(S, si, found); }
             EMIT_STRUCT_FIELD_W(S, target_idx, boff, nf_w);
         }
-        # Require every field to be set — no implicit zero defaults (yet).
+        # Require every field to be set — no implicit zero defaults (yet). 6.7.22: but one that takes no bytes (`_fld_zsz`).
         var fi2 = 0;
         while (fi2 < fc) {
-            if ((initialized & (1 << fi2)) == 0) { ERR_MSG(S, "missing struct field in initializer", 35); }
+            if ((initialized & (1 << fi2)) == 0) { _sl_named_left(S, GETFTYPE(S, si, fi2)); }
             fi2 = fi2 + 1;
         }
     } else {

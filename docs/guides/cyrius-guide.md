@@ -1725,6 +1725,9 @@ literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) 
 6.7.15 `unexpected '}'`). A field of no size (an empty struct `e: E`, `e: E[3]`, `e: i64[0]`) has no leaf,
 so it takes no element, first, last or between two others: `struct S { k; e: E; }` is `S { 5 }`. Only a
 value of its own struct is its element (`S { 5, e0 }`) (6.7.22).
+The named form leaves it out too (6.7.22, the user's decision f5, 2026-12-18): `S { k: 5 }` is the whole literal, where
+through 6.7.21 it was *missing struct field in initializer*, with no way to name `e`. A field with bytes left out is still
+that error.
 
 **A struct literal is an initializer.** It is the whole initializer of a declaration (`var p = P { .. };`,
 `var p: P = P { .. };`), and nothing else: as an assignment's right side (`G = P { 5 };`, a local, at top

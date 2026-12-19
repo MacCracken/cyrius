@@ -20,6 +20,11 @@
 #       a struct its result), first in the file, with no `;`, at the file's end, under `pub`, with a number, a string or a
 #       keyword for a name; the next declaration's own error; in an included file; `mod us.x;` keeps its prefix (M12)
 #       runs: `mod kernel;`, a name on the next line; MH the reference tools read the names the compiler keeps
+#   Z   f5: a named struct literal may leave out a field of no size, which it cannot name either; what is refused stays: a
+#       field with bytes left out, beside one of no size too, in a generic, in the zone and after a statement; naming one.
+#       A field whose `[N]` was refused adds nothing to that (Z6)
+#       ZK: a `kernel;` build's program reads the literal (it is in the image), with no late-initializer warning
+#       runs: tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr on x86_64, aarch64 and cx (ZT)
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 # L rows are the same refusals under --syntax-only (`cyrius lint`); LS1 is silent there: an unknown call's result took the
@@ -43,9 +48,12 @@
 # mutant: bare_mod_taken src/frontend/parse/fn/def.cyr _tl_mod "elif (_tn_once(S, ti) == 1) {" => "elif (0 == 1) {" -> "M1 "
 # mutant: bare_name_lost src/frontend/parse/fn/table.cyr FINDFN "if (_mod_bare_on == 1) {" => "if (0 == 1) {" -> "M2 "
 # mutant: wrong_name_left src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "" -> "M8 "
-# mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5 "
+# mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5:"
 # mutant: dotted_name_ends src/frontend/parse/fn/def.cyr _mod_step "if (TOKTYP(S, k) == 41) {" => "if (0 == 1) {" -> "M12 "
 # mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }" => "" -> "MH "
+# mutant: zero_size_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "" -> "ZT "
+# mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
+# mutant: zero_size_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; }" => "_spc_ok = 0;" -> "ZK1"
 set -u
 G=misread_forms_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -235,7 +243,42 @@ if timeout 120 "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> /dev/null && [ -s "$T/cyr
     else bad "MH (cyrius header): a bare mod changes no name below it: rc $x: $got"; fi
 else bad "MH (cyrius header): cbt/cyrius.cyr did not build"; fi
 
+echo "Z. a named literal short of a field of no size"
+MS="missing struct field in initializer"
+ZE='struct E { }\nstruct S { k; e: E; m; }\n'
+refused Z1 3:39 "$MS" "a field with bytes left out" "${ZE}fn main(): i64 { var s = S { k: 5     }; return s.k; }\n"
+refused Z2 3:21 "$MS" "... the first one, in the zone" "${ZE}var s = S { m: 5    };\nfn main(): i64 { return s.m; }\n"
+refused Z3 4:21 "$MS" "... after the first statement" "${ZE}syscall(1, 1, \"\", 0);\nvar s = S { m: 5    };\nsyscall(60, s.m);\n"
+refused Z4 3:39 "$MS" "... of a generic struct" "struct E { }\nstruct G<T> { v: T; e: E; m; }\nfn main(): i64 { var s = G<i64> { v: 5}; return s.v; }\n"
+refused Z5 3:45 "named init not supported for nested struct fields — use positional" "naming one of no size" "${ZE}fn main(): i64 { var s = S { k: 5, m: 6, e: 1 }; return s.k; }\n"
+refused Z6 1:22 "array size must not be negative" "a refused [N] is the one error" "struct S { k; w: i64[0 - 1]; }\nfn main(): i64 { var s = S { k: 5 }; return s.k; }\n"
+kernel() {   # <row> <exit> <what> <source>: an ELF64 kernel build, no diagnostic, its program's exit status
+    printf '%b' "$4" > "$T/$1.cyr"
+    rc=0; CYRIUS_ELF64_KERNEL=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.k" 2> "$T/$1.err" || rc=$?
+    got=$(grep -aE '^(error|warning)' "$T/$1.err" || true)
+    if [ "$rc" -ne 0 ] || [ -n "$got" ] || [ ! -s "$T/$1.k" ]; then bad "$1: $3: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; return; fi
+    chmod +x "$T/$1.k"; x=0; timeout 10 "$T/$1.k" > /dev/null 2>&1 < /dev/null || x=$?
+    if [ "$x" -eq "$2" ]; then ok "$1: $3"; else bad "$1: $3: exit $x, want $2"; fi
+}
+kernel ZK1 56 "the named literal in a kernel image" "kernel;\n${ZE}var g = S { m: 6, k: 5 };\nsyscall(60, g.k * 10 + g.m);\n"
+cat tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr > "$T/ZT.in"
+for leg in x86_64 aarch64 cx; do
+    cp "$T/ZT.in" "$T/ZT.cyr"
+    build "$leg" "$T/ZT"
+    if [ "$rc" -ne 0 ] || [ ! -s "$T/ZT.$leg" ]; then bad "ZT ($leg): the crossos file: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; continue; fi
+    chmod +x "$T/ZT.$leg"
+    x=0
+    case $leg in
+        x86_64)  timeout 20 "$T/ZT.$leg" > "$T/ZT.out" 2>&1 < /dev/null || x=$? ;;
+        aarch64) if [ "$QEMU" -eq 0 ]; then SKIPS=$((SKIPS + 1)); continue; fi
+                 timeout 60 qemu-aarch64 "$T/ZT.$leg" > "$T/ZT.out" 2>&1 < /dev/null || x=$? ;;
+        cx)      timeout 60 "$T/cxvm" < "$T/ZT.$leg" > "$T/ZT.out" 2>&1 || x=$? ;;
+    esac
+    if [ "$x" -eq 0 ] && grep -qa "^17 passed, 0 failed" "$T/ZT.out"; then ok "ZT ($leg): the crossos file, 17 assertions"
+    else bad "ZT ($leg): the crossos file: exit $x $(grep -a 'FAIL\|passed' "$T/ZT.out" | head -3 | tr '\n' '|')"; fi
+done
+
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((274 - SKIPS))
+FLOOR=$((302 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
