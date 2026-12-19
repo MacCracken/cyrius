@@ -277,12 +277,15 @@ var _lsp_indexed_cap = 64;
 # Per-symbol parallel arrays (grown together by `_lsp_add_symbol`; allocated in main()):
 #   _sym_name_off   — offset into _sym_names_buf (start of name)
 #   _sym_name_len   — length of the name in bytes
+#   _sym_id_len     — length of the IDENT at the declaration: shorter than the name below `mod net;`,
+#                     where `fn dial` is `net_dial` (6.7.22); the name ends with it
 #   _sym_path_off   — offset into _lsp_indexed_buf (the file's path, interned once)
 #   _sym_line       — 0-based line where the decl starts
 #   _sym_col        — 0-based column where the IDENT starts
 #   _sym_kind       — 1=fn, 2=var, 3=enum, 4=struct, 5=enum-member
 var _sym_name_off = 0;
 var _sym_name_len = 0;
+var _sym_id_len = 0;
 var _sym_path_off = 0;
 var _sym_line = 0;
 var _sym_col = 0;
@@ -318,6 +321,7 @@ var _lsp_local_count = 0;
 fn lsp_index_init(): i64 {
     _sym_name_off = alloc(_lsp_symtab_cap * 8);
     _sym_name_len = alloc(_lsp_symtab_cap * 8);
+    _sym_id_len   = alloc(_lsp_symtab_cap * 8);
     _sym_path_off = alloc(_lsp_symtab_cap * 8);
     _sym_line     = alloc(_lsp_symtab_cap * 8);
     _sym_col      = alloc(_lsp_symtab_cap * 8);
@@ -427,9 +431,9 @@ fn _lsp_mark_indexed(path): i64 {
     return off;
 }
 
-# Grow the six parallel symbol-row arrays together so row `_sym_count` fits. Returns 0, or -1
+# Grow the seven parallel symbol-row arrays together so row `_sym_count` fits. Returns 0, or -1
 # when an allocation is refused (the table is then left as it was: the arrays that did grow
-# keep their contents, and the cap only moves once all six have).
+# keep their contents, and the cap only moves once all seven have).
 fn _lsp_grow_rows(): i64 {
     if (_sym_count < _lsp_symtab_cap) { return 0; }
     var need = (_sym_count + 1) * 8;
@@ -439,27 +443,30 @@ fn _lsp_grow_rows(): i64 {
     var c3 = c0;
     var c4 = c0;
     var c5 = c0;
+    var c6 = c0;
     if (_lsp_grow(&_sym_name_off, &c0, need) < 0) { return 0 - 1; }
     if (_lsp_grow(&_sym_name_len, &c1, need) < 0) { return 0 - 1; }
     if (_lsp_grow(&_sym_path_off, &c2, need) < 0) { return 0 - 1; }
     if (_lsp_grow(&_sym_line, &c3, need) < 0) { return 0 - 1; }
     if (_lsp_grow(&_sym_col, &c4, need) < 0) { return 0 - 1; }
     if (_lsp_grow(&_sym_kind, &c5, need) < 0) { return 0 - 1; }
+    if (_lsp_grow(&_sym_id_len, &c6, need) < 0) { return 0 - 1; }
     _lsp_symtab_cap = c0 / 8;
     return 0;
 }
 
 # Append a symbol to the table. `name_src` + `name_len` describe the
-# IDENT bytes; `path_off` is the file's offset in _lsp_indexed_buf (from
+# name's bytes, the last `id_len` of them the IDENT's; `path_off` is the file's offset in _lsp_indexed_buf (from
 # _lsp_mark_indexed); line/col are 0-based; kind ∈ {1,2,3,4,5}. Returns 0
 # on success, -1 when an allocation is refused.
-fn _lsp_add_symbol(name_src, name_len, path_off, line, col, kind): i64 {
+fn _lsp_add_symbol(name_src, name_len, id_len, path_off, line, col, kind): i64 {
     if (_lsp_grow_rows() < 0) { return 0 - 1; }
     var no = _lsp_intern(&_sym_names_buf, &_sym_names_used, &_lsp_names_cap, name_src, name_len);
     if (no < 0) { return 0 - 1; }
     var i = _sym_count;
     store64(_sym_name_off + i * 8, no);
     store64(_sym_name_len + i * 8, name_len);
+    store64(_sym_id_len   + i * 8, id_len);
     store64(_sym_path_off + i * 8, path_off);
     store64(_sym_line     + i * 8, line);
     store64(_sym_col      + i * 8, col);
@@ -547,7 +554,7 @@ fn _lsp_index_resolve(inc, root, incdir, path_dir): i64 {
 
 # Record every top-level declaration of buf[0, total) under the file whose interned path is at
 # `path_off` in _lsp_indexed_buf, through cbt/srcscan.cyr's
-# `_src_decls` — the reader `cyrius coverage` and `cyrius distlib` use.
+# `_src_next` — the reader `cyrius coverage` and `cyrius distlib` use.
 # ⛔ 6.6.10: this was a SIXTH hand-rolled declaration reader, and it matched only `fn `, `var `,
 # `enum ` and `struct ` at COLUMN 0: no `pub`/`public`, no attribute (`#inline fn`), no
 # indentation, no `fn<TAB>`, and `fn NAME` only when `(` followed the name at once (so no
@@ -561,31 +568,30 @@ fn lsp_index_decls(buf, total, path_off): i64 {
     memcpy(cb, buf, total);
     store8(cb + total, 0);
     _src_blank_noncode(cb, total);
-    var offs = vec_new();
-    var lens = vec_new();
-    var kinds = vec_new();
-    _src_decls(cb, total, offs, lens, kinds);
+    var w: *SrcWalk = _src_walk(cb, total);
     # Offsets come out in file order, so the line/column of each is one forward walk.
     var line = 0;
     var ls = 0;
     var p = 0;
-    var k = 0;
-    while (k < vec_len(offs)) {
-        var off = vec_get(offs, k);
-        while (p < off) {
+    while (_src_next(w) == 1) {
+        if (w.kind > SRC_DECL_MEMBER) { continue; }
+        while (p < w.at) {
             if (load8(buf + p) == 10) { line = line + 1; ls = p + 1; }
             p = p + 1;
         }
-        _lsp_add_symbol(buf + off, vec_get(lens, k), path_off, line, off - ls, vec_get(kinds, k));
-        k = k + 1;
+        # 6.7.22: by the name a caller writes, `net_dial` below `mod net;`
+        var sym = _src_sym(w);
+        _lsp_add_symbol(str_data(sym), str_len(sym), w.n, path_off, line, w.at - ls, w.kind);
     }
     return 0;
 }
 
 # Look up a symbol name in the table; return the index of the first
-# match (-1 if not found). Linear scan; future polish: hash if
+# match (-1 if not found), else of the first declaration below a `mod`
+# that spells its IDENT so. Linear scan; future polish: hash if
 # _sym_count grows past a few thousand and benchmarks ask.
 fn lsp_lookup_symbol(name, name_len): i64 {
+    var by_id = 0 - 1;
     var i = 0;
     while (i < _sym_count) {
         var nlen = load64(_sym_name_len + i * 8);
@@ -594,10 +600,70 @@ fn lsp_lookup_symbol(name, name_len): i64 {
             if (memeq(_sym_names_buf + noff, name, name_len) == 1) {
                 return i;
             }
+        } elif (by_id < 0 && load64(_sym_id_len + i * 8) == name_len) {
+            var nend = _sym_names_buf + load64(_sym_name_off + i * 8) + nlen;
+            if (memeq(nend - name_len, name, name_len) == 1) { by_id = i; }
         }
         i = i + 1;
     }
-    return 0 - 1;
+    return by_id;
+}
+
+# The symbol the IDENT buf[s, e) of document `path` names (-1: none): the declaration it stands in;
+# else the fn or global of that name, as the compiler answers a bare name; else the one a
+# `use net.dial;` of the document binds it to; else lsp_lookup_symbol's second answer.
+# ⛔ 6.7.22 — the table held `dial` for `fn dial` below `mod net;`, so `net_dial(..)`, the call its
+# users write, had no definition and no hover, and the `dial` of a second `mod` went to the first's.
+# CHANGELOG [6.7.22]
+fn _lsp_symbol_of(path, buf, total, line, s, e): i64 {
+    var n = e - s;
+    var col = 0;
+    while (s - col > 0 && load8(buf + s - col - 1) != 10) { col = col + 1; }
+    var i = 0;
+    while (i < _sym_count) {
+        if (load64(_sym_line + i * 8) == line && load64(_sym_col + i * 8) == col) {
+            if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }
+        }
+        i = i + 1;
+    }
+    var idx = lsp_lookup_symbol(buf + s, n);
+    if (idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }
+    var cb = alloc(total + 1);
+    if (cb == 0) { return idx; }
+    memcpy(cb, buf, total);
+    store8(cb + total, 0);
+    _src_blank_noncode(cb, total);
+    var p = 0;
+    while (p < total) {
+        if (_src_ident_char(load8(cb + p)) == 0) { p = p + 1; continue; }
+        var we = _src_ident_end(cb, p, total);
+        if (we - p == 3 && memeq(cb + p, "use", 3) == 1) {
+            var u = _lsp_use_of(cb, we, total, buf + s, n);
+            if (u >= 0) { return u; }
+        }
+        p = we;
+    }
+    return idx;
+}
+
+# The symbol `net_dial` when `net.dial` stands at cb[p] and `dial` is nm[0, n), or -1.
+fn _lsp_use_of(cb, p, total, nm, n): i64 {
+    var m = _src_name_from(cb, p, total);
+    if (m < 0) { return 0 - 1; }
+    var me = _src_ident_end(cb, m, total);
+    var d = _src_skip_ws_nl(cb, me, total);
+    if (d >= total || load8(cb + d) != 46) { return 0 - 1; }
+    var f = _src_name_from(cb, d + 1, total);
+    if (f < 0 || _src_ident_end(cb, f, total) - f != n) { return 0 - 1; }
+    if (memeq(cb + f, nm, n) == 0) { return 0 - 1; }
+    var sb = str_builder_new();
+    str_builder_add(sb, str_new(cb + m, me - m));
+    str_builder_add_cstr(sb, "_");
+    str_builder_add(sb, str_new(nm, n));
+    var full = str_builder_build(sb);
+    var idx = lsp_lookup_symbol(str_data(full), str_len(full));
+    if (idx < 0 || load64(_sym_name_len + idx * 8) != str_len(full)) { return 0 - 1; }
+    return idx;
 }
 
 # Map an LSP position (0-based line + character) on the given file
@@ -3256,6 +3322,7 @@ fn handle_definition(body): i64 {
     var resp_line = 0;
     var resp_col = 0;
     var resp_path = 0;
+    var end_col = 0;
     if (path != 0) {
         var total_out[1];
         var buf = lsp_read_file(path, &total_out);
@@ -3265,13 +3332,13 @@ fn handle_definition(body): i64 {
             if (packed >= 0) {
                 var s = packed & 0xFFFFFFFF;
                 var e = (packed >> 32) & 0xFFFFFFFF;
-                var name_len = e - s;
                 # Look up in the symbol table.
-                var idx = lsp_lookup_symbol(buf + s, name_len);
+                var idx = _lsp_symbol_of(path, buf, total, line_val, s, e);
                 if (idx >= 0) {
                     found = 1;
                     resp_line = load64(_sym_line + idx * 8);
                     resp_col  = load64(_sym_col  + idx * 8);
+                    end_col   = resp_col + load64(_sym_id_len + idx * 8);
                     var po = load64(_sym_path_off + idx * 8);
                     resp_path = _lsp_indexed_buf + po;
                 }
@@ -3283,10 +3350,7 @@ fn handle_definition(body): i64 {
     str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
     str_builder_add_int(sb, id);
     if (found == 1) {
-        # Build a single-Location response. Range is the full IDENT;
-        # we don't track end-col separately, so emit start+name_len.
-        # Reading name_len back from the table is cheaper than
-        # recomputing.
+        # Build a single-Location response. Range is the full IDENT.
         str_builder_add_cstr(sb, ",\"result\":{\"uri\":\"file://");
         str_builder_add_cstr(sb, resp_path);
         str_builder_add_cstr(sb, "\",\"range\":{\"start\":{\"line\":");
@@ -3296,21 +3360,6 @@ fn handle_definition(body): i64 {
         str_builder_add_cstr(sb, "},\"end\":{\"line\":");
         str_builder_add_int(sb, resp_line);
         str_builder_add_cstr(sb, ",\"character\":");
-        # Approximate end: start col + name length (we have to recompute).
-        var idx2 = 0;
-        var end_col = resp_col + 1;
-        while (idx2 < _sym_count) {
-            var po2 = load64(_sym_path_off + idx2 * 8);
-            if (memeq(_lsp_indexed_buf + po2, resp_path, strlen(resp_path) + 1) == 1) {
-                if (load64(_sym_line + idx2 * 8) == resp_line) {
-                    if (load64(_sym_col + idx2 * 8) == resp_col) {
-                        end_col = resp_col + load64(_sym_name_len + idx2 * 8);
-                        idx2 = _sym_count;
-                    }
-                }
-            }
-            idx2 = idx2 + 1;
-        }
         str_builder_add_int(sb, end_col);
         str_builder_add_cstr(sb, "}}}}");
     } else {
@@ -3366,7 +3415,7 @@ fn handle_hover(body): i64 {
     var h_kind = 0;
     var h_path = 0;
     var h_line = 0;
-    var h_name = 0;     # buf address of the ident
+    var h_name = 0;     # the symbol's name: what a caller writes
     var h_name_len = 0;
     if (path != 0) {
         var total_out[1];
@@ -3377,16 +3426,15 @@ fn handle_hover(body): i64 {
             if (packed >= 0) {
                 var s = packed & 0xFFFFFFFF;
                 var e = (packed >> 32) & 0xFFFFFFFF;
-                var nlen = e - s;
-                var idx = lsp_lookup_symbol(buf + s, nlen);
+                var idx = _lsp_symbol_of(path, buf, total, line_val, s, e);
                 if (idx >= 0) {
                     found = 1;
                     h_kind = load64(_sym_kind + idx * 8);
                     var po = load64(_sym_path_off + idx * 8);
                     h_path = _lsp_indexed_buf + po;
                     h_line = load64(_sym_line + idx * 8);
-                    h_name = buf + s;
-                    h_name_len = nlen;
+                    h_name = _sym_names_buf + load64(_sym_name_off + idx * 8);
+                    h_name_len = load64(_sym_name_len + idx * 8);
                 }
             }
         }
@@ -3453,7 +3501,7 @@ fn _lsp_add_symbol_info(sb, i): i64 {
     str_builder_add_cstr(sb, "},\"end\":{\"line\":");
     str_builder_add_int(sb, sym_line);
     str_builder_add_cstr(sb, ",\"character\":");
-    str_builder_add_int(sb, sym_col + sym_nl);
+    str_builder_add_int(sb, sym_col + load64(_sym_id_len + i * 8));
     str_builder_add_cstr(sb, "}}}}");
     return 0;
 }

@@ -24,16 +24,16 @@
 #     program's `fn main` is its entry point: its prototype would collide with the C host's
 #     `int main`.
 #
-# The declaration rule is cbt/core.cyr `_src_public_fn_at` — the one cmd_coverage uses, so
+# The declaration rule is cbt/srcscan.cyr `_src_next_pub` — the one cmd_coverage uses, so
 # the two verbs cannot disagree about what is public again.
 #
 # MUTATION LEDGER (6.6.8; build/cyrius rebuilt from each mutant, gate re-run):
-#   _src_decl_at back to column-0 `fn `/`pub fn ` only   → H1, H2 FAIL (8 assertions)
+#   _src_fn_item reads a column-0 `fn `/`pub fn ` only   → H1, H2 FAIL (8 assertions)
 #   _src_file_private forced to 0                        → H2 FAIL
 #   _src_blank_noncode made a no-op                      → H1 FAIL (comment/string decls)
 #   cmd_header truncated at 64 KiB again                 → H3 FAIL
 #   cmd_doctest truncated at 64 KiB again                → H5 FAIL
-#   _src_brace_delta counts nothing (impl methods top)   → H6 FAIL
+#   _src_fn_item's SRC_DECL_METHOD line gone             → H6 FAIL
 #   `main` no longer excluded                            → H1 FAIL
 #   no whitespace skipped between attribute and `(`     → H1 FAIL
 #   the optional `async` before `fn` not accepted        → H1 FAIL
@@ -115,6 +115,10 @@
 # the header declared `dial`, a symbol no object holds, so a C caller did not link.
 #   `_src_mod_push` keeps no `mod` (the 6.7.21 header)              → H14 FAIL (prototypes, refusal, C)
 #   a `mod` read only where it opens its line                       → H14 FAIL (11: 9 of the 12 positions, the second mod, C)
+# 6.7.22 (D-a14) — H15, EVERY FN OF A LINE: the walk asked each line for the one declaration it opens
+# with, so `two` in `fn z(a) { .. } fn two(a) { .. }` and `dial` in `object; fn dial(a) { .. }` had no
+# prototype. The shapes are in declarations_read_by_every_tool.sh; here, the filed files and a C caller.
+# mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "H15 the filed a.cyr"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"
@@ -869,6 +873,24 @@ CEOF
     fi
 else
     echo "  SKIP (named): H14's C caller — $CCX86_WHY"; skips=$((skips + 1))
+fi
+
+# ── H15 (6.7.22, D-a14): every fn of a line, after any other item.
+echo "H15 — every fn of a line has its prototype:"
+at14 "H15 the filed a.cyr" "two z" "object;\nfn z(a): i64 { return a; } fn two(a): i64 { return a; }\n"
+at14 "H15 the filed b.cyr" "dial" "object; $FD"
+if [ "$CCX86" = 1 ]; then
+    printf 'object;\nfn z(a): i64 { return a; } fn two(a, b): i64 {\n    return a - b;\n} pub\nfn\n  six(a): i64 { return a + 6; }\n' > l15.cyr
+    "$CY" header l15.cyr > ffi15.h 2> /dev/null || :
+    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/l15.cyr" > "$D/l15.o" 2> /dev/null) || :
+    printf '#include <stdio.h>\n#include "ffi15.h"\nextern void _cyrius_init(void);\nint main(void) { _cyrius_init(); printf("%%ld %%ld %%ld\\n", (long)z(5), (long)two(9, 2), (long)six(1)); return 0; }\n' > c15.c
+    if cc -std=c11 -O1 -mno-red-zone -Werror=implicit-function-declaration c15.c l15.o -I. -o c15 > cc15.err 2>&1; then
+        check "H15 a C caller links and calls all three" "5 7 7" "$(./c15 2>&1)"
+    else
+        check "H15 the C caller compiles against the header" 0 1; sed 's/^/    /' cc15.err | head -5
+    fi
+else
+    echo "  SKIP (named): H15's C caller — $CCX86_WHY"; skips=$((skips + 1))
 fi
 cd "$ROOT" || exit 2
 echo ""

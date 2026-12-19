@@ -14,7 +14,7 @@ include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/args.cyr"
 include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` attribute list
-include "cbt/srcscan.cyr"             # _src_decl_at — the declaration reader the CLI and the LSP share
+include "cbt/srcscan.cyr"             # _src_next — the declaration reader the CLI and the LSP share
 
 var _undocumented = 0;
 var _documented = 0;
@@ -71,30 +71,6 @@ fn _doc_attr_len(line, si, len): i64 {
     var w = LEXATTRWORD(line, si, len);
     if (w == 0) { return 0; }
     return (w & 15) + 1;
-}
-
-# Offset of the `fn` keyword of the declaration a line's code opens, or -1. The prefix rule is
-# cbt/srcscan.cyr's _src_decl_at — every spelling the compiler accepts: indentation, `private;`,
-# any attribute tokens with their `(...)`, `pub` / `public`, `async`, `const`, and `fn` followed
-# by spaces or tabs. v6.6.5, review round 3: only a line-initial `fn ` counted, so `pub fn` /
-# `public fn` / `#inline fn` definitions were never seen — and `--check` passed files whose whole
-# public API was undocumented. 6.7.11: this reader still missed `const fn`, `async fn` and a
-# `#deprecated("x") fn`, so it now asks the one the CLI and the LSP share. CHANGELOG [6.7.11]
-fn _doc_fn_at(line, len): i64 {
-    var ns = _src_decl_at(line, 0, len);
-    if (ns < 0) { return 0 - 1; }
-    var k = ns;
-    while (k > 0) {
-        var c = load8(line + k - 1);
-        if (c != 32 && c != 9) { break; }
-        k = k - 1;
-    }
-    return k - 2;
-}
-
-fn is_fn_line(line, len): i64 {
-    if (_doc_fn_at(line, len) >= 0) { return 1; }
-    return 0;
 }
 
 # 1 when the `#` at line[si] is the word `#bounds` as the preprocessor reads it
@@ -170,13 +146,19 @@ fn is_comment_line(line, len): i64 {
 }
 
 # 1 if the line holds only attribute tokens (`#inline`, `#must_use`, `#deprecated("…")`)
-# — the lines between a fn and its doc comment. CHANGELOG [6.6.5].
+# — the lines between a fn and its doc comment. CHANGELOG [6.6.5]. `line` is the BLANKED text
+# (_src_blank_noncode): a `fn` in an attribute's string is none.
 fn is_attr_line(line, len): i64 {
     var si = _doc_skip_sp(line, 0, len);
     if (si >= len) { return 0; }
     if (load8(line + si) != 35) { return 0; }
     if (_doc_attr_len(line, si, len) == 0) { return 0; }
-    if (_doc_fn_at(line, len) >= 0) { return 0; }
+    while (si < len) {
+        if (_src_word_at(line, si, len, "fn", 2) == 1) { return 0; }
+        var e = _src_ident_end(line, si, len);
+        if (e == si) { e = si + 1; }
+        si = e;
+    }
     return 1;
 }
 
@@ -247,40 +229,55 @@ fn _doc_emit_block(buf, line_starts, lines, top, bot): i64 {
     return 0;
 }
 
-# The offset just past the string or char literal whose opening quote is at line[p] (a `\`
-# escapes the next byte), else len.
-fn _doc_lit_end(line, p, len): i64 {
-    var q = load8(line + p);
-    p += 1;
-    while (p < len) {
-        var c = load8(line + p);
-        if (c == 92) { p += 2; }
-        elif (c == q) { return p + 1; }
-        else { p += 1; }
+# The end of the signature whose name ends at `p`, in the blanked text: its body's `{` — a brace
+# of a parameter default (`s = "{x}"`, CHANGELOG [6.7.7]) is blanked — or past the `;` of a trait's.
+fn _doc_sig_end(cb, p, n): i64 {
+    while (p < n) {
+        var c = load8(cb + p);
+        if (c == 123) { return p; }
+        if (c == 59) { return p + 1; }
+        p += 1;
     }
-    return len;
+    return n;
 }
 
-# The end of the signature that starts at line[si] (its `fn` keyword): the body's `{` — not one
-# inside a string or char literal (since 6.7.7 a parameter default can be `s = "{x}"`,
-# CHANGELOG [6.7.7]) — with trailing blanks trimmed. The signature is printed straight from the
-# source line, as the name is: 6.7.11 dropped the copies into a fixed `alloc(128)` name buffer and
-# `alloc(256)` signature buffer, which an 80-parameter line or a 200-byte name ran past with no
-# bound (memory corruption; silent only because nothing was allocated after them). CHANGELOG [6.7.11]
-fn _doc_sig_end(line, si, len): i64 {
-    var se = si;
-    while (se < len) {
-        var c = load8(line + se);
-        if (c == 123) { break; }
-        if (c == 34 || c == 39) { se = _doc_lit_end(line, se, len); }
-        else { se += 1; }
+# Print the signature text buf[p, se) as one line: the source's own bytes, a line end and the
+# blanks around it one space (none inside the parentheses' own ends), comments left out, trailing
+# blanks trimmed. `cb` is the blanked text, where a literal's quote and a comment's `#` read blank.
+# Printed straight from the source, as the name is: 6.7.11 dropped the copies into fixed buffers
+# an 80-parameter line ran past. 6.7.22: to the body's `{` wherever it stands; a list that wraps
+# was cut at its first line. CHANGELOG [6.7.11] [6.7.22]
+fn _doc_emit_sig(buf, cb, p, se): i64 {
+    var gap = 0;       # blanks held: 1 = as written from `gs`, 2 = a line end among them
+    var gs = p;
+    var last = 0;      # the last byte printed
+    while (p < se) {
+        var c = load8(buf + p);
+        if (c == 32 || c == 9 || c == 13 || c == 10) {
+            if (gap == 0) { gap = 1; gs = p; }
+            if (c == 10) { gap = 2; }
+            p += 1;
+            continue;
+        }
+        if (c == 35 && load8(cb + p) == 32) {       # a comment: to its line's end
+            p = _src_line_end(buf, p, se);
+            if (gap == 0) { gs = p; }
+            gap = 2;
+            continue;
+        }
+        if (gap == 1) { syscall(1, 1, buf + gs, p - gs); }
+        if (gap == 2 && last != 40 && c != 41) { syscall(1, 1, " ", 1); }
+        gap = 0;
+        var e = p + 1;
+        if (load8(cb + p) == 32) {                  # a literal, whole
+            if (c == 34) { e = _src_str_end(buf, p, se); }
+            elif (c == 39) { e = _src_char_end(buf, p, se); }
+        }
+        syscall(1, 1, buf + p, e - p);
+        last = c;
+        p = e;
     }
-    while (se > si) {
-        var tc = load8(line + se - 1);
-        if (tc != 32) { if (tc != 123) { break; } }
-        se -= 1;
-    }
-    return se;
+    return 0;
 }
 
 # The errno of the last read `process_file` could not do (for main's "cannot read" line).
@@ -321,6 +318,17 @@ fn process_file(filepath, check_mode) {
 
     var num_lines = vec_len(lines);
 
+    # What the file declares is read from its CODE (cbt/srcscan.cyr): a fn in a string or a
+    # comment is none. CHANGELOG [6.7.22]
+    var cb = alloc(n + 1);
+    if (cb == 0) {
+        sys_write(STDERR_FD, "cyrdoc: out of memory\n", 22);
+        syscall(60, 1);
+    }
+    memcpy(cb, buf, n);
+    store8(cb + n, 0);
+    _src_blank_noncode(cb, n);
+
     if (check_mode == 0) {
         # Generate mode — output markdown
         syscall(1, 1, "# API Reference: ", 17);
@@ -328,90 +336,77 @@ fn process_file(filepath, check_mode) {
         syscall(1, 1, "\n\n", 2);
     }
 
-    var fi = 0;
-    while (fi < num_lines) {
-        var lstart = vec_get(line_starts, fi);
-        var llen = vec_get(lines, fi);
+    # ⛔ 6.7.22 (D-a14) — EVERY FN OF A LINE, and one whose `pub`, `fn` or name is a line above the
+    # rest: only what a line opened with was read. Methods and a trait's fns with them, as before.
+    var w: *SrcWalk = _src_walk(cb, n);
+    var ff = 0;              # the line the declaration starts on, an index
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_FN && w.kind != SRC_DECL_METHOD) { continue; }
+        _total_fns += 1;
+        while (ff + 1 < num_lines && vec_get(line_starts, ff + 1) <= w.from) { ff += 1; }
 
-        var fo = _doc_fn_at(buf + lstart, llen);
-        if (fo >= 0) {
-            _total_fns += 1;
-
-            # Check if the line before is a comment — past any attribute-only lines
-            # (`#inline` / `#must_use` on their own line sit between a doc and its fn) and
-            # directive lines (`#ifndef X` guarding the fn its doc sits above; 6.7.21)
-            var has_doc = 0;
-            var doc_top = 0;
-            var doc_bot = 0 - 1;
-            var pi = fi - 1;
-            while (pi >= 0) {
-                var ql = buf + vec_get(line_starts, pi);
-                var qn = vec_get(lines, pi);
-                if (is_attr_line(ql, qn) == 0) {
-                    if (is_dir_line(ql, qn) == 0) { break; }
-                }
-                pi = pi - 1;
-            }
-            if (pi >= 0) {
-                if (is_comment_line(buf + vec_get(line_starts, pi), vec_get(lines, pi)) == 1) {
-                    # --check: a fn with any doc line is documented, as before 6.7.21.
-                    has_doc = 1;
-                    # The doc is the WHOLE contiguous comment block ending here (6.7.21's a26):
-                    # the one line directly above made a multi-line doc render as its last line,
-                    # often a fragment. It stops at a blank line, a non-comment line (code, an
-                    # attribute or directive line above it) or a banner. CHANGELOG [6.7.21]
-                    doc_bot = pi;
-                    doc_top = pi + 1;
-                    while (doc_top > 0) {
-                        var bl = buf + vec_get(line_starts, doc_top - 1);
-                        var bn = vec_get(lines, doc_top - 1);
-                        if (is_comment_line(bl, bn) == 0) { break; }
-                        if (is_banner_line(bl, bn) == 1) { break; }
-                        doc_top = doc_top - 1;
-                    }
+        # Check if the line before its `fn` is a comment — past any attribute-only lines
+        # (`#inline` / `#must_use` on their own line sit between a doc and its fn),
+        # directive lines (`#ifndef X` guarding the fn its doc sits above; 6.7.21) and
+        # the declaration's own lines above (a `pub` alone on one; 6.7.22)
+        var has_doc = 0;
+        var doc_top = 0;
+        var doc_bot = 0 - 1;
+        var pi = w.line - 2;
+        while (pi >= 0) {
+            var qs = vec_get(line_starts, pi);
+            var qn = vec_get(lines, pi);
+            if (is_attr_line(cb + qs, qn) == 0) {
+                if (is_dir_line(buf + qs, qn) == 0) {
+                    if (pi < ff || is_comment_line(buf + qs, qn) == 1) { break; }
                 }
             }
-
-            # The name and the signature are printed straight from the source line — the `fn`
-            # keyword on (never an earlier "fn " inside an attribute's string argument), the
-            # name the identifier after it. No copy, so no bound to run past. CHANGELOG [6.7.11]
-            var line = buf + lstart;
-            var ns = fo + 2;
-            while (ns < llen) {
-                var nc = load8(line + ns);
-                if (nc != 32 && nc != 9) { break; }
-                ns += 1;
-            }
-            var nlen = _src_ident_end(line, ns, llen) - ns;
-
-            # Skip private functions (start with _)
-            var is_private = 0;
-            if (nlen > 0) {
-                if (load8(line + ns) == 95) { is_private = 1; }
-            }
-
-            if (is_private == 0) {
-                if (check_mode == 1) {
-                    if (has_doc == 0) {
-                        _undocumented += 1;
-                        syscall(1, 2, "  undocumented: ", 16);
-                        syscall(1, 2, line + ns, nlen);
-                        syscall(1, 2, "\n", 1);
-                    } else {
-                        _documented += 1;
-                    }
-                } else {
-                    # Generate markdown entry
-                    var se = _doc_sig_end(line, fo, llen);
-                    syscall(1, 1, "### `", 5);
-                    syscall(1, 1, line + fo, se - fo);
-                    syscall(1, 1, "`\n", 2);
-                    if (has_doc == 1) { _doc_emit_block(buf, line_starts, lines, doc_top, doc_bot); }
-                    syscall(1, 1, "\n", 1);
+            pi = pi - 1;
+        }
+        # A line that starts inside a body (`} fn b(..) {`) has that body's comment above it.
+        if (pi < ff && w.nest == 1) { pi = 0 - 1; }
+        if (pi >= 0) {
+            if (is_comment_line(buf + vec_get(line_starts, pi), vec_get(lines, pi)) == 1) {
+                # --check: a fn with any doc line is documented, as before 6.7.21.
+                has_doc = 1;
+                # The doc is the WHOLE contiguous comment block ending here (6.7.21's a26):
+                # the one line directly above made a multi-line doc render as its last line,
+                # often a fragment. It stops at a blank line, a non-comment line (code, an
+                # attribute or directive line above it) or a banner. CHANGELOG [6.7.21]
+                doc_bot = pi;
+                doc_top = pi + 1;
+                while (doc_top > 0) {
+                    var bl = buf + vec_get(line_starts, doc_top - 1);
+                    var bn = vec_get(lines, doc_top - 1);
+                    if (is_comment_line(bl, bn) == 0) { break; }
+                    if (is_banner_line(bl, bn) == 1) { break; }
+                    doc_top = doc_top - 1;
                 }
             }
         }
-        fi += 1;
+
+        # Skip private functions (start with _)
+        if (load8(buf + w.at) == 95) { continue; }
+        var sym = _src_sym(w);       # as a caller writes it: below `mod net;`, `net_dial` (6.7.22, D-a13)
+        if (check_mode == 1) {
+            if (has_doc == 0) {
+                _undocumented += 1;
+                syscall(1, 2, "  undocumented: ", 16);
+                syscall(1, 2, str_data(sym), str_len(sym));
+                syscall(1, 2, "\n", 1);
+            } else {
+                _documented += 1;
+            }
+        } else {
+            # Generate markdown entry
+            syscall(1, 1, "### `fn ", 8);
+            syscall(1, 1, str_data(sym), str_len(sym));
+            var ne = w.at + w.n;
+            _doc_emit_sig(buf, cb, ne, _doc_sig_end(cb, ne, n));
+            syscall(1, 1, "`\n", 2);
+            if (has_doc == 1) { _doc_emit_block(buf, line_starts, lines, doc_top, doc_bot); }
+            syscall(1, 1, "\n", 1);
+        }
     }
 
     return 0;

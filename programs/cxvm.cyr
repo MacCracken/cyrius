@@ -194,19 +194,58 @@ fn _cx_host_getrandom(buf, len, flags): i64 {
 # {sec, nsec}; this note said "untouched" for both until 6.6.10) — and Windows routes it to
 # GetTickCount64, milliseconds since boot. Neither Mac leaves a Linux timespec. So read
 # the host clock through lib/chrono.cyr, which is written per host, and fill the timespec
-# here. Linux's wall clocks — 0 CLOCK_REALTIME, 5 CLOCK_REALTIME_COARSE, 8 CLOCK_REALTIME_ALARM, 11
-# CLOCK_TAI — are wall time (until 6.7.22 only 0 was, and the other three answered uptime); every
-# other id is the monotonic clock. No host errno
-# reaches the guest from here (lib/chrono.cyr's readers answer nanoseconds; the one failure is
-# cxvm's own -EFAULT, 14 on Darwin too), so it needs no _cx_errno_linux (6.7.16).
-# CHANGELOG [6.6.8]
+# here. The ids are Linux's, read as Linux reads them (a clockid_t is a C int: the low 32 bits):
+#   0 REALTIME, 5 REALTIME_COARSE, 8 REALTIME_ALARM, 11 TAI       the host's wall clock (0 alone until 6.7.22)
+#   1 MONOTONIC, 4 MONOTONIC_RAW, 6 MONOTONIC_COARSE, 7 BOOTTIME, 9 BOOTTIME_ALARM   its monotonic one
+#   any other                                                     _cx_host_other_clock below
+# Until 6.7.22 any other id was the monotonic clock too, so a guest that asked for its CPU time (2, 3)
+# read the host's uptime, and an id that names no clock succeeded.
+# CHANGELOG [6.6.8] [6.7.22]
 fn _cx_host_clock_gettime(clk, ts): i64 {
+    var id = clk & 0xFFFFFFFF;
+    if (id > 0x7FFFFFFF) { id = id - 0x100000000; }
+    var wall = 0;
+    if (id == 0 || id == 5 || id == 8 || id == 11) { wall = 1; }
+    var mono = 0;
+    if (id == 1 || id == 4 || id == 6 || id == 7 || id == 9) { mono = 1; }
+    if (wall == 0 && mono == 0) { return _cx_host_other_clock(id, ts); }
     if (ts == 0) { return 0 - 14; }   # -EFAULT, as Linux answers a null timespec
     var ns = 0;
-    if (clk == 0 || clk == 5 || clk == 8 || clk == 11) { ns = clock_epoch_ns(); } else { ns = clock_now_ns(); }
+    if (wall == 1) { ns = clock_epoch_ns(); } else { ns = clock_now_ns(); }
     store64(ts, ns / 1000000000);
     store64(ts + 8, ns % 1000000000);
     return 0;
+}
+
+# The CPU-time clocks (2 CLOCK_PROCESS_CPUTIME_ID, 3 CLOCK_THREAD_CPUTIME_ID) and every id that names no
+# wall or monotonic clock. The CPU time is cxvm's own: the guest's plus the interpreter's. A Linux host's
+# kernel is asked (`ts` is already a host address): it has the clock or answers -EINVAL (-22), the buffer
+# untouched, and it serves the negative ids, a process's CPU clocks, as it does natively. arm64 macOS
+# reads the two through the 228 route lib/syscalls_linux_common.cyr's sys_clock_gettime uses, by Darwin's
+# ids 12 and 16; that route answers 0 for a clock it cannot read. No other host has a route to a CPU
+# clock (the Intel Mac's 228 is mach time for every id but 0), so there they are -22, as an unknown id is
+# everywhere. CHANGELOG [6.7.22]
+fn _cx_host_other_clock(id, ts): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return sys_clock_gettime(id, ts);
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    var did = 0;
+    if (id == 2) { did = 12; }
+    if (id == 3) { did = 16; }
+    if (did != 0) {
+        if (ts == 0) { return 0 - 14; }
+        var ns = syscall(SYS_CLOCK_GETTIME, did, ts);
+        if (ns > 0) {
+            store64(ts, ns / 1000000000);
+            store64(ts + 8, ns % 1000000000);
+            return 0;
+        }
+    }
+    #endif
+    #endif
+    return 0 - 22;
 }
 
 # ── The guest's environment (6.7.20's D16) ──────────────────────────────────────────────────────

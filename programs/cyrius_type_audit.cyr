@@ -13,10 +13,10 @@
 #     - lacks annotation: `fn foo(a, b) { ... }` → 0
 #   Groups by module. Reports counts + the unannotated-fn list.
 #
-# Usage:
-#   cyrius type-audit             # full audit, summary + list to stdout
-#   cyrius type-audit --summary   # counts only (CI-friendly)
-#   cyrius type-audit --module=NAME  # focus on one module
+# Usage, from the tree's root (the `cyrius` CLI has no verb for it):
+#   cyrius_type_audit             # full audit, summary + list to stdout
+#   cyrius_type_audit --summary   # counts only (CI-friendly)
+#   cyrius_type_audit --module=NAME  # focus on one module
 #
 # Exclusions:
 #   - `_`-prefixed (private convention)
@@ -34,71 +34,19 @@ include "lib/str.cyr"
 include "lib/fs.cyr"
 include "lib/syscalls.cyr"
 include "lib/args.cyr"
-include "cbt/srcscan.cyr"    # _src_decl_at — the declaration reader the CLI and the LSP share
+include "cbt/srcscan.cyr"    # _src_next — the declaration reader the CLI and the LSP share
 
 var TOTAL_PUBLIC = 0;
 var TOTAL_ANNOTATED = 0;
 var SHOW_LIST = 1;
 var FOCUS_MODULE = 0;
-
-fn _is_idstart(c): i64 {
-    if (c >= 65) { if (c <= 90) { return 1; } }
-    if (c >= 97) { if (c <= 122) { return 1; } }
-    if (c == 95) { return 1; }
-    return 0;
-}
-fn _is_idcont(c): i64 {
-    if (_is_idstart(c) == 1) { return 1; }
-    if (c >= 48) { if (c <= 57) { return 1; } }
-    return 0;
-}
-
-# Read whole file into a freshly alloc'd buffer, return (ptr, len)
-# via store64 to caller-provided len_out. Returns 0 on read failure.
-fn _read_file_all(path, len_out): i64 {
-    var fd = sys_open(path, 0, 0);
-    if (fd < 0) { return 0; }
-    var sz = _file_size_fd(fd);
-    if (sz <= 0) { sys_close(fd); return 0; }
-    var buf = alloc(sz + 1);
-    var total = 0;
-    var go = 1;
-    while (go == 1) {
-        var n = sys_read(fd, buf + total, sz - total);
-        if (n <= 0) { go = 0; }
-        else { total = total + n; if (total >= sz) { go = 0; } }
-    }
-    sys_close(fd);
-    store8(buf + total, 0);
-    store64(len_out, total);
-    return buf;
-}
-
-# Get file size via fstat on the open fd. 0 / negative on failure.
-fn _file_size_fd(fd): i64 {
-    var stat_buf[144];
-    var rr = sys_fstat(fd, &stat_buf);
-    if (rr < 0) { return 0; }
-    return load64(&stat_buf + 48);
-}
-
-# The offset just past the string or char literal whose opening quote is at buf[p] (a `\`
-# escapes the next byte), else eol.
-fn _ta_lit_end(buf, p, eol): i64 {
-    var q = load8(buf + p);
-    p = p + 1;
-    while (p < eol) {
-        var c = load8(buf + p);
-        if (c == 92) { p = p + 2; }
-        elif (c == q) { return p + 1; }
-        else { p = p + 1; }
-    }
-    return eol;
-}
+# Directories that could not be listed (6.6.10) and files that could not be read (6.7.22) — each
+# one is named, and main() exits 1.
+var UNLISTED = 0;
 
 # The offset just past the balanced `<..>` whose `<` is at buf[p] — each `<` opens and each `>`
 # closes one level, so a `>>` / `>>>` closes two / three, as _asf_arity counts them — or -1 when
-# it does not close on the line.
+# it never closes.
 fn _ta_generic_end(buf, p, eol): i64 {
     var depth = 0;
     while (p < eol) {
@@ -113,112 +61,66 @@ fn _ta_generic_end(buf, p, eol): i64 {
     return 0 - 1;
 }
 
-# Match `fn NAME(args)`. Returns 1 if line at `bp` opens a fn decl,
-# else 0. On match, writes name_off / name_len / has_ann / private
-# back via the four `_out` store64 addresses.
-# 6.7.11 — the declaration prefix is cbt/srcscan.cyr's _src_decl_at, the reader the CLI and the
-# LSP share: indentation, `private;`, attribute tokens (with their `(...)`), `pub` / `public`,
-# `async`, `const`. Only a line-initial `fn ` counted here, so `pub fn`, `public fn`, `async fn`,
-# `#inline fn` and `const fn` were never public fns to the audit (2 of 7 spellings).
-# CHANGELOG [6.7.11]
-fn _match_fn_decl(buf, bp, eol, name_off_out, name_len_out, has_ann_out, private_out): i64 {
-    var p = _src_decl_at(buf, bp, eol);
-    if (p < 0) { return 0; }
-    if (_is_idstart(load8(buf + p)) == 0) { return 0; }
-    var name_start = p;
-    while (p < eol) {
-        if (_is_idcont(load8(buf + p)) == 0) { break; }
-        p = p + 1;
+# 1 when the fn whose name ends at buf[p] declares a return type, 0 when it does not, or -1: no
+# parameter list follows the name. `buf` is blanked (_src_blank_noncode), so a `)` or a `:` in a
+# default's literal is none (6.7.7). A generic fn's `<..>` sits before its `(` (6.7.12). The list
+# and the `:` after it may wrap (6.7.22: a list that did was no fn to the audit, public or not).
+# CHANGELOG [6.7.7] [6.7.12] [6.7.22]
+fn _ta_annotated(buf, p, len): i64 {
+    p = _src_skip_ws_nl(buf, p, len);
+    if (p < len && load8(buf + p) == 60) {
+        p = _ta_generic_end(buf, p, len);
+        if (p < 0) { return 0 - 1; }
+        p = _src_skip_ws_nl(buf, p, len);
     }
-    var name_end = p;
-    # A generic fn's `<..>` sits between its name and its `(`, with blanks around it as the
-    # compiler allows (`fn g <T>(a: T)`, `fn g<T> (a: T)`): it was not stepped over, so
-    # `fn gid<T>(a: T): T` was no public fn to the audit. CHANGELOG [6.7.12]
-    p = _src_skip_ws(buf, p, eol);
-    if (p < eol && load8(buf + p) == 60) {
-        p = _ta_generic_end(buf, p, eol);
-        if (p < 0) { return 0; }
-        p = _src_skip_ws(buf, p, eol);
-    }
-    # `(`
-    if (p >= eol) { return 0; }
-    if (load8(buf + p) != 40) { return 0; }   # '('
-    # Skip past the matching `)` — nested parentheses balanced, and a string or char literal
-    # stepped over whole: since 6.7.7 a parameter default can be `b = f(1, 2)` or `s = ")"`,
-    # and a `)` in a literal closed the list early (the fn then read as unannotated).
-    # CHANGELOG [6.7.7]
-    var depth = 1;
-    p = p + 1;
-    while (p < eol && depth > 0) {
-        var cp = load8(buf + p);
-        if (cp == 34 || cp == 39) { p = _ta_lit_end(buf, p, eol); }
-        else {
-            if (cp == 40) { depth = depth + 1; }
-            elif (cp == 41) { depth = depth - 1; }
-            p = p + 1;
-        }
-    }
-    if (depth != 0) { return 0; }
-    # Skip whitespace then check for `:`
-    while (p < eol) {
-        var c5 = load8(buf + p);
-        if (c5 != 32 && c5 != 9) { break; }
-        p = p + 1;
-    }
-    var has_ann = 0;
-    if (p < eol) { if (load8(buf + p) == 58) { has_ann = 1; } }   # ':'
-    var is_private = 0;
-    if (load8(buf + name_start) == 95) { is_private = 1; }    # '_'
-    store64(name_off_out, buf + name_start);
-    store64(name_len_out, name_end - name_start);
-    store64(has_ann_out, has_ann);
-    store64(private_out, is_private);
-    return 1;
+    if (p >= len || load8(buf + p) != 40) { return 0 - 1; }
+    p = _src_skip_ws_nl(buf, _src_skip_parens(buf, p, len), len);
+    if (p < len && load8(buf + p) == 58) { return 1; }
+    return 0;
 }
 
 # Audit one file. Writes counts to total_out / annotated_out.
+# The declarations are cbt/srcscan.cyr's `_src_next`, the reader the CLI and the LSP share. Only a
+# line-initial `fn ` counted here, so `pub fn`, `public fn`, `async fn`, `#inline fn` and `const fn`
+# were never public fns to the audit (2 of 7 spellings, 6.7.11), nor was the second fn of a line
+# (6.7.22, D-a14). A method counts, as it did. CHANGELOG [6.7.11] [6.7.22]
+# ⛔ 6.7.22 — the file was sized by an fstat read at Linux's st_size offset: on an Intel Mac every file
+# was empty ("total public fns: 0", rc 0) and the Windows build had no `sys_fstat` to link. And one that
+# could not be opened was skipped in silence, rc 0, its fns in neither count. CHANGELOG [6.7.22]
 fn _audit_file(path, mod_name): i64 {
-    var len_holder[1];
-    store64(&len_holder, 0);
-    var buf = _read_file_all(path, &len_holder);
-    if (buf == 0) { return 0; }
-    var len = load64(&len_holder);
+    var len = 0;
+    var buf = file_read_whole(path, &len);
+    if (buf == 0) {
+        sys_write(2, "error: cannot read file: ", 25);
+        sys_write(2, path, strlen(path));
+        sys_write(2, " (error ", 8);
+        var eb[24];
+        var el = fmt_int_buf(0 - len, &eb);
+        sys_write(2, &eb, el);
+        sys_write(2, ") — its fns were NOT audited\n", 31);
+        UNLISTED = UNLISTED + 1;
+        return 0;
+    }
+    _src_blank_noncode(buf, len);
 
-    var pos = 0;
     var module_total = 0;
     var module_annotated = 0;
-    while (pos < len) {
-        var eol = pos;
-        while (eol < len) {
-            if (load8(buf + eol) == 10) { break; }
-            eol = eol + 1;
+    var w: *SrcWalk = _src_walk(buf, len);
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_FN && w.kind != SRC_DECL_METHOD) { continue; }
+        if (load8(buf + w.at) == 95) { continue; }     # `_`: private by convention
+        var has_ann = _ta_annotated(buf, w.at + w.n, len);
+        if (has_ann < 0) { continue; }
+        module_total = module_total + 1;
+        if (has_ann == 1) { module_annotated = module_annotated + 1; }
+        elif (SHOW_LIST == 1) {
+            sys_write(1, "  ", 2);
+            sys_write(1, mod_name, strlen(mod_name));
+            sys_write(1, "::", 2);
+            var sym = _src_sym(w);          # below `mod net;`, `net_dial` (6.7.22, D-a13)
+            sys_write(1, str_data(sym), str_len(sym));
+            sys_write(1, "\n", 1);
         }
-        var name_off_h[1];
-        var name_len_h[1];
-        var has_ann_h[1];
-        var private_h[1];
-        store64(&name_off_h, 0);
-        store64(&name_len_h, 0);
-        store64(&has_ann_h, 0);
-        store64(&private_h, 0);
-        if (_match_fn_decl(buf, pos, eol, &name_off_h, &name_len_h, &has_ann_h, &private_h) == 1) {
-            var is_priv = load64(&private_h);
-            if (is_priv == 0) {
-                module_total = module_total + 1;
-                var has_ann = load64(&has_ann_h);
-                if (has_ann == 1) { module_annotated = module_annotated + 1; }
-                elif (SHOW_LIST == 1) {
-                    sys_write(1, "  ", 2);
-                    sys_write(1, mod_name, strlen(mod_name));
-                    sys_write(1, "::", 2);
-                    var noff = load64(&name_off_h);
-                    var nlen = load64(&name_len_h);
-                    sys_write(1, noff, nlen);
-                    sys_write(1, "\n", 1);
-                }
-            }
-        }
-        pos = eol + 1;
     }
     TOTAL_PUBLIC = TOTAL_PUBLIC + module_total;
     TOTAL_ANNOTATED = TOTAL_ANNOTATED + module_annotated;
@@ -272,9 +174,6 @@ fn str_builder_add_byte_ptr(sb, ptr, n): i64 {
     }
     return 0;
 }
-
-# Directories that could not be listed (6.6.10) — each one is named, and main() exits 1.
-var UNLISTED = 0;
 
 # Walk a directory of .cyr files, audit each.
 # 6.6.10: CHECKED. `dir_list` read an unreadable directory as empty, so its fns silently left
@@ -351,7 +250,7 @@ fn main(): i64 {
         i = i + 1;
     }
 
-    sys_write(2, "=== cyrius type-audit (REAL TYPE SYSTEM Phase 1) ===\n", 53);
+    sys_write(2, "=== cyrius_type_audit (REAL TYPE SYSTEM Phase 1) ===\n", 53);
 
     if (SHOW_LIST == 1) {
         sys_write(1, "Unannotated public fns:\n", 24);

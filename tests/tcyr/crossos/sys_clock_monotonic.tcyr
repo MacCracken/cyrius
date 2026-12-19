@@ -14,7 +14,14 @@
 #
 # Mutations, each RED here: sys_clock_gettime's macOS arm returning the raw 228 (ecb: the timespec
 # stays poisoned); the same arm passing `clk` through (ecb: id 1 answers 0 ns); clock_now_ns back on
-# a clock of its own with another zero (the interleaving rows). CHANGELOG [6.7.22]
+# a clock of its own with another zero (the interleaving rows).
+#
+# On cx the clocks are cxvm's host's. Until 6.7.22 cxvm answered every id but the wall clocks' from the
+# host's monotonic clock: the CPU-time clocks (2, 3) read the uptime and an unknown id succeeded. They
+# are cxvm's own CPU time now (a16, an agent default), or -EINVAL on a host with no route to a CPU clock
+# (an Intel Mac, Windows), where the two rows print `not run: this host has no cpu_clock route` and
+# scripts/cross-os-selfhost.sh expects exactly those. The mutants of that half are declared in
+# tests/gates/codegen/cx_crossos_rows_run.sh. CHANGELOG [6.7.22]
 include "lib/syscalls.cyr"
 include "lib/chrono.cyr"
 include "lib/assert.cyr"
@@ -40,13 +47,16 @@ fn test_advances(): i64 {
     var t0 = sys_clock_monotonic_ns();
     pause_ms(10);
     var d = sys_clock_monotonic_ns() - t0;
-    #ifndef CYRIUS_TARGET_WIN
-    assert(d >= 10000000, "a 10 ms sleep reads as at least 10,000,000 ns");
-    #endif
+    var least = 10000000;
+    # Windows's Sleep(10) may end on the next 15.6 ms tick, however near that is: only "it moved" is
+    # owed there, and so on cx, whose host may be Windows.
     #ifdef CYRIUS_TARGET_WIN
-    # Sleep(10) may end on the next 15.6 ms tick, however near that is: only "it moved" is owed.
-    assert(d > 0, "the clock moved across a 10 ms sleep");
+    least = 1;
     #endif
+    #ifdef CYRIUS_TARGET_CX
+    least = 1;
+    #endif
+    assert(d >= least, "a 10 ms sleep reads as at least 10,000,000 ns (Windows, cx: it moved)");
     t0 = sys_clock_monotonic_ns();
     pause_ms(60);
     d = sys_clock_monotonic_ns() - t0;
@@ -107,8 +117,82 @@ fn test_gettime(): i64 {
     var c = gettime_ns(5);
     assert(c >= e0 - 1000000000, "CLOCK_REALTIME_COARSE (5): the wall clock too");
     assert(c <= clock_epoch_ns() + 1000000000, "…within a second of clock_epoch_ns");
-    #ifndef CYRIUS_TARGET_CX
-    assert_eq(sys_clock_gettime(99, &ts), 0 - 22, "an unknown clock id: -EINVAL");
+    #ifndef CYRIUS_TARGET_MACOS
+    assert(gettime_ns(0x100000001) >= b, "a clock id is 32 bits wide: 0x100000001 is CLOCK_MONOTONIC");
+    #endif
+    return 0;
+}
+
+# sys_clock_gettime(clk)'s answer, or 1 when it failed and wrote to the timespec all the same.
+fn refusal(clk): i64 {
+    store64(&ts, 0 - 7);
+    store64(&ts + 8, 0 - 7);
+    var r = sys_clock_gettime(clk, &ts);
+    if (r != 0) {
+        if (load64(&ts) != 0 - 7 || load64(&ts + 8) != 0 - 7) { return 1; }
+    }
+    return r;
+}
+
+fn test_unknown_ids(): i64 {
+    test_group("6.7.22 — an id that names no clock is refused, the timespec untouched");
+    assert_eq(refusal(99), 0 - 22, "id 99: -EINVAL");
+    assert_eq(refusal(10), 0 - 22, "id 10 (the removed CLOCK_SGI_CYCLE): -EINVAL");
+    assert_eq(refusal(0 - 1), 0 - 22, "id -1: -EINVAL");
+    assert_eq(sys_clock_gettime(99, 0), 0 - 22, "the id is judged before a null timespec");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_MACOS
+# Does clock `clk` count CPU time? 0 yes; -22 refused, the timespec untouched; else the sum of 1 a
+# 200 ms sleep added 100 ms or more (it counts elapsed time), 2 a busy loop did not add 1 ms within
+# 20 s, 4 a read failed.
+fn cpu_clock(clk): i64 {
+    if (refusal(clk) == 0 - 22) { return 0 - 22; }
+    var c0 = gettime_ns(clk);
+    pause_ms(200);
+    var c1 = gettime_ns(clk);
+    if (c0 < 0 || c1 < 0) { return 4; }
+    var bad = 0;
+    if (c1 - c0 >= 100000000) { bad = 1; }
+    var t0 = sys_clock_monotonic_ns();
+    while (gettime_ns(clk) - c1 < 1000000) {
+        if (sys_clock_monotonic_ns() - t0 > 20000000000) { return bad + 2; }
+    }
+    return bad;
+}
+
+# 1 = the row on clock `name` runs; 0 = this host's cxvm has no route to a CPU clock, and the line that
+# says so was printed (6.7.16's D28). Natively always 1.
+fn cpu_row_runs(r, name): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    if (r == 0 - 22) {
+        var pre = "  not run: this host has no cpu_clock route: ";
+        sys_write(1, pre, strlen(pre));
+        sys_write(1, name, strlen(name));
+        sys_write(1, "\n", 1);
+        return 0;
+    }
+    #endif
+    return 1;
+}
+#endif
+
+fn test_cpu_clocks(): i64 {
+    test_group("6.7.22 — the CPU-time clocks count CPU time, never the uptime");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(refusal(2), 0 - 22, "CLOCK_PROCESS_CPUTIME_ID (2): not served on macOS, -EINVAL");
+    assert_eq(refusal(3), 0 - 22, "CLOCK_THREAD_CPUTIME_ID (3): not served on macOS, -EINVAL");
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    var p = cpu_clock(2);
+    if (cpu_row_runs(p, "CLOCK_PROCESS_CPUTIME_ID (2)") == 1) {
+        assert_eq(p, 0, "CLOCK_PROCESS_CPUTIME_ID (2): a sleep adds nothing to it, a busy loop does");
+    }
+    var t = cpu_clock(3);
+    if (cpu_row_runs(t, "CLOCK_THREAD_CPUTIME_ID (3)") == 1) {
+        assert_eq(t, 0, "CLOCK_THREAD_CPUTIME_ID (3): a sleep adds nothing to it, a busy loop does");
+    }
     #endif
     return 0;
 }
@@ -120,6 +204,8 @@ test_never_goes_back();
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
 test_gettime();
+test_unknown_ids();
+test_cpu_clocks();
 #endif
 #endif
 

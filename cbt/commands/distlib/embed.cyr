@@ -56,16 +56,11 @@ fn _embed_owner_file(path, ents): i64 {
     var fb = file_read_whole(path, &got);
     if (fb == 0 || got <= 0) { return 0; }   # unreadable: the compile that includes it names it
     _src_blank_noncode(fb, got);
-    var offs = vec_new();
-    var lens = vec_new();
-    var kinds = vec_new();
-    _src_decls(fb, got, offs, lens, kinds);
-    var set = _src_ids_new(vec_len(offs) * 8 + 8);
+    var set = _src_ids_new(0);
     if (set == 0) { return 0; }
-    var k = 0;
-    while (k < vec_len(offs)) {
-        _src_ids_add(set, fb + vec_get(offs, k), vec_get(lens, k));
-        k = k + 1;
+    var w: *SrcWalk = _src_walk(fb, got);
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_METHOD) { _src_ids_add(set, fb + w.at, w.n); }
     }
     return _embed_owner_check(set, ents, path);
 }

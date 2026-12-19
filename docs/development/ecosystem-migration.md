@@ -1042,6 +1042,15 @@ rest is what the source already says.
   as `SYS_CLOCK_GETTIME = 113`, warns and changes what the stdlib calls.
 - A deadline no longer needs `chrono` or a raw `syscall(228, …)`: `sys_clock_monotonic_ns()`.
 
+**cx: a guest's CPU-time clocks are CPU time, and an unknown clock id is refused (an agent default, a16)**
+- `syscall(228, 2, &ts)` and `syscall(228, 3, &ts)` (`sys_clock_gettime` too) answered the host's uptime under cxvm.
+  On a Linux or arm64 macOS host they are cxvm's own CPU time, the guest's plus the interpreter's. On an Intel Mac
+  or Windows host they are -22 (EINVAL), the timespec untouched.
+- An id Linux has no clock for (99, 10) answered 0 and the uptime. It is -22, the timespec untouched, as natively.
+- Ids 0, 1, 4 to 9 and 11 answer as before.
+- Migrate: a guest that read id 2 or 3 as a timer wants `sys_clock_monotonic_ns()`. One that wants CPU time checks the
+  return value. The change is cxvm's: an old `.cyx` sees it under the new cxvm without a rebuild.
+
 **`clock_epoch_secs()` can be one second behind `clock_epoch_ns()` (Linux, an agent default)**
 - It reads `CLOCK_REALTIME_COARSE`, the time of the kernel's last tick. For up to one tick (1 to 10 ms) after a second
   begins it can be one below `clock_epoch_ns() / 1000000000`.
@@ -1071,6 +1080,47 @@ rest is what the source already says.
 - Only a start the kernel marks secure (`AT_SECURE`) changes. A read or write on that fd still answers -9. The program
   exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
 - A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
+
+#### The reference tools read every declaration of a file (the user's decision D-a14, 2026-12-18; lane tools)
+
+`cyrius header`, `cyrius coverage` (`--exec` too), `cyrius api-surface`, `cyrius doc` / cyrdoc, `cyrius_type_audit` and
+the LSP read the one declaration a LINE opens with. They read each one now, wherever it stands. No source changes, but
+what a project has checked in, or gates on, can move:
+- **`docs/api-surface.snapshot` can gain lines:** the second fn of a line, one after `object;`, a var, an enum or the `}`
+  of a longer fn, one whose `pub` or `fn` is on a line of its own, and one in a top-level block or below two `#ifdef`
+  arms that share a brace. `cyrius api-surface` calls them added, rc 0: run `cyrius api-surface --update` once.
+- **... and can lose some:** in a file where `private` stands below a fn, or on a line with something else
+  (`private; # why`), the snapshot listed fns the file does not export. Those read as removed, rc 1, until `--update`.
+- **`cyrius coverage --min`** measures against more fns, so a floor can fail: `-v` names the new misses.
+- **`cyrius doc --check`** asks for a doc on them. The `#` block above a line documents each fn that starts on it; a
+  comment in a body that a `} fn next(..) {` line closes documents neither. A fn in a multi-line string is asked for none.
+- **cyrdoc's markdown** has a signature that wraps in full, on one line (it was cut at the first), and
+  **`cyrius_type_audit`** counts a fn whose parameter list wraps, so its totals rise. A file it cannot read is an error
+  by name, rc 1, where it was skipped; on an Intel Mac it counted no fn at all.
+- **The arms of an `#ifdef` .. `#else` .. `#endif` are one or the other**, each read from where the conditional starts, as
+  two conditionals in a row that share a `}` are. The tools list what every arm declares, as before. What stands below two
+  arms that each open (or close) a brace is read as the compiler reads it: its `mod`, its structs' sizes, the accessors of
+  a `#derive` (new snapshot lines), its vars in the LSP's outline.
+- **`cyrius distlib`:** a profile that needs a stdlib leaf for such a fn alone, or a var below such arms, gets that leaf.
+- **A checked-in header** from `cyrius header` gains the prototypes; regenerate it. A fn that returns the second struct
+  of a line is sized, where the header was refused.
+
+#### A fn below `mod NAME;` goes by its registered name in the reference tools (the user's decision D-a13, 2026-12-18; lane tools)
+
+- **`docs/api-surface.snapshot`:** `fn dial` below `mod net;` in `src/m.cyr` is `m::net_dial/1`, the name a caller
+  writes and the compiler registers; it was `m::dial/1`, once for each `mod` that had a `dial`. What a `#derive` there
+  generates too: `m::net_P_x/1`. Such a project's first check reports every old name as removed, rc 1, and the new one as
+  added: read the list once, then `cyrius api-surface --update`. A project with no `mod` sees no difference.
+- **cyrdoc** (`cyrius doc`, `--check` too) and **`cyrius_type_audit`**'s list say `net_dial` there as well. A method goes
+  by its own name, as before. `cyrius header` and `cyrius coverage` have said `net_dial` since this release too.
+- **The LSP:** `net_dial(..)`, and `dial(..)` after `use net.dial;`, have a definition and a hover; the outline and the
+  workspace search list `net_dial`.
+- **`cyrius distlib`:** a bundle that calls such a fn of a stdlib leaf gets the leaf in its sidecar (it was left out).
+  No stdlib leaf has a `mod` today. So does one that calls a fn the compiler makes of what a leaf declares: a method
+  (`S_m` of `impl S`), a trait's default body, a `#derive`'s accessor (`S_x`, `S_set_x`) or codec. Those are in the stdlib:
+  a profile whose only use of `sigil`, `sandhi` or `yantra` is such a name had a sidecar without it and a warning at rc 0,
+  so its next `cyrius distlib` can add a line to a checked-in `dist/<pkg>-<profile>.deps`. A build that misses the leaf
+  has a hint for such a name too.
 
 ### 6.7.21
 
@@ -9338,7 +9388,7 @@ Each block names its CHANGELOG [6.7.12] bite (the tools lane, TL-*); the decisio
   `cyrius test <dir>`; a bare `cyrius tests` → `cyrius test tests` (the bare `cyrius test` also runs `[test] files`
   first, which `cyrius tests` never read).
 
-**TL-8 — `cyrius type-audit` counts generic fns**
+**TL-8 — `cyrius_type_audit` counts generic fns**
 - A public `fn f<T>(..)` is now counted (it was invisible), so type-audit's totals rise and its coverage percentage
   may drop where generic fns are unannotated; an unannotated one is listed by name. A CI floor on that figure may need
   annotations or a new floor.
@@ -10045,7 +10095,7 @@ changes); INF-5r / INF-5r2 (docs).
 **TL-2 — the source scanners see `const fn`, `Pair<i64, i64>` and a variadic tail**
 - `cyrdoc --check` now sees a public `const fn`, `async fn` and `#deprecated("…") fn`; an undocumented one fails the
   check. Add its doc comment (or make it private / `_`-named).
-- `cyrius type-audit` counts more public fns (every `pub` / `public` / `async` / `const` / `#inline fn` spelling, not
+- `cyrius_type_audit` counts more public fns (every `pub` / `public` / `async` / `const` / `#inline fn` spelling, not
   only a line starting `fn `), so its coverage percentage drops where those fns are unannotated (this repo: 97 % →
   93 %). A CI floor on that figure may need annotations or a new floor.
 - `cyrius api-surface`: a public `const fn` is now recorded, and a parameter with a generic type holding a comma

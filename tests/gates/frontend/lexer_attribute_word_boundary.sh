@@ -151,6 +151,7 @@
 #   M16 `_asf_attr_bound` forced to 1 → 1 FAIL: F5 (a comment's `{` counted)
 #   M17 the depth clamp removed, attribute skip in the brace scan reverted to comment-to-EOL
 #       → 2 FAIL: F2, F3 (the later fns vanish again)
+#      (6.7.22: that scan counts no braces any more, and reads the `#derive` lines alone; F9 probes it)
 #   6.6.11: F4 scored against the compiler too (it used a literal list while DCE never
 #   reported the fn after an async fn), F4b anti-vacuous; F6 on a root host is a SKIP
 #   (the gate exits 77 unless an axis failed), no longer a pass.
@@ -891,12 +892,14 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
     faxis F8 'an attribute line in a #derive body is code: the body closes where the compiler closes it' "$F8E" "$(fsnap F8 "$F8")"
     faxis F8b 'ANTI-VACUOUS: the compiler emits the accessors and after_two, and no ghost' "after_two gh_a gh_set_a" "$F8E"
     # F9 (6.7.11) — every word DERIVED from LEXATTRWORD's rows, in the three probe forms of
-    # C8..C12, through the brace scan: a code line's `{` hides the fn after it (depth 1), a
-    # comment line's does not. One module per probe, so a file's depth cannot leak into the next.
+    # C8..C12, through the `#derive` scan: a code line's `"` opens a string, which hides the `#derive` after
+    # it, a comment line's does not. (A `{` did this job until 6.7.22: a `#derive` counts at any depth now, and
+    # the fns a file declares are cbt/srcscan.cyr's to read.) One module per probe, so a file's open string
+    # cannot leak into the next.
     rm -rf "$D/apid"; mkdir -p "$D/apid/src" "$D/apid/lib"
     while read -r w ap; do
         for fm in s p x; do
-            printf 'fn f_before() { return 0; }\n%s {\nfn f_after() { return 2; }\n' "$(fhead "$w" "$fm")" \
+            printf 'fn f_before() { return 0; }\n%s "\n#derive(accessors)\nstruct f { after; }\n' "$(fhead "$w" "$fm")" \
                 > "$D/apid/src/p_${w}_${fm}.cyr"
         done
     done < "$D/wordap.txt"
@@ -904,10 +907,10 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
         < /dev/null > "$D/F9.out" 2>&1 || true
     dp_asf() {
         if ! grep -qx "p_$1_$2::f_before/0" "$D/F9.snap" 2>/dev/null; then echo "unscanned"
-        elif grep -qx "p_$1_$2::f_after/0" "$D/F9.snap"; then echo comment
+        elif grep -qx "p_$1_$2::f_after/1" "$D/F9.snap"; then echo comment
         else echo code; fi
     }
-    dprobe F9 'api-surface brace scan (_asf_attr_len)' dp_asf
+    dprobe F9 'api-surface #derive scan (_asf_attr_len)' dp_asf
     # F6/F7 — a source is scanned WHOLE, or it is an error by name: never a short snapshot.
     rm -rf "$D/apir"; mkdir -p "$D/apir/src" "$D/apir/lib"
     printf 'fn f_x() { return 0; }\n' > "$D/apir/src/x.cyr"

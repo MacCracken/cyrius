@@ -10,7 +10,7 @@
 # strings as code. It also read each file through a fixed 1 MB buffer, so everything past
 # the first MiB of lib/mabda.cyr (1.37 MB) and lib/sigil.cyr (1.26 MB) was never indexed.
 #
-# THE FIX. The LSP includes cbt/srcscan.cyr and indexes through `_src_decls`, the reader
+# THE FIX. The LSP includes cbt/srcscan.cyr and indexes through `_src_next`, the reader
 # `cyrius coverage` and `cyrius distlib` use, over a blanked copy of the file, read whole.
 #
 # AXES
@@ -24,6 +24,17 @@
 #      include (past the old 4096-row, 256 KB-names and 32 KB-paths caps), a fn in the 300th
 #      included file (past the old 256-file cap), and — a real row — sigil's last fn,
 #      sv_verify_boot_chain, through `include "lib/sigil.cyr"`, all resolve
+#   6  (6.7.22) a fn below `mod net;` is `net_dial`, as its callers write it: the table held `dial`, so
+#      `net_dial(..)` had no definition and no hover, and the `dial` of a second `mod` went to the
+#      first's. Definition and hover from a call, from `dial` after `use tel.dial;`, from the
+#      declaration itself; a fn of the bare name wins over the `use`, as it does in the compiler (the
+#      program is compiled and run); the range is the name as the source has it
+#
+# mutant: bare_name programs/cyrius-lsp.cyr lsp_index_decls "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "6 net_dial() goes to the first mod's dial"
+# mutant: no_use programs/cyrius-lsp.cyr _lsp_symbol_of "            if (u >= 0) { return u; }" => "" -> "6 dial() after use tel.dial; goes to tel's"
+# mutant: use_first programs/cyrius-lsp.cyr _lsp_symbol_of "if (idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }" => "if (idx < 0) { return idx; }" -> "6 a fn of the bare name wins over the use"
+# mutant: not_here programs/cyrius-lsp.cyr _lsp_symbol_of "if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }" => "" -> "6 the second mod's declaration is itself"
+# mutant: long_range programs/cyrius-lsp.cyr _lsp_add_symbol_info "load64(_sym_id_len + i * 8)" => "sym_nl" -> "6 documentSymbol"
 #
 # PROVEN RED (run by hand when written, LSP_BIN=<binary> runs the gate against another build):
 #   the 6.6.9 cyrius-lsp (programs/cyrius-lsp.cyr at 6d12c1e6)   15 of 25 checks FAIL —
@@ -172,6 +183,33 @@ if [ -f "$SG" ]; then
 else
     check "5 premise: lib/sigil.cyr is vendored" yes no
 fi
+
+# ── 6: below `mod NAME;` ────────────────────────────────────────────────────────────────
+N="$T/mods.cyr"
+printf 'mod net;\nfn dial(a): i64 { return a; }\nfn hang(a): i64 { return a + 40; }\nmod tel;\nfn dial(a): i64 { return a + 1; } fn hang(a): i64 { return a + 2; }\n' > "$N"
+Z="$T/zuser.cyr"
+printf 'include "mods.cyr"\nfn hang(a): i64 { return a + 8; }\nuse tel.dial;\nuse tel.hang;\nvar r = net_dial(1) + tel_dial(1) + dial(1) + hang(1);\nsyscall(60, r);\n' > "$Z"
+( cd "$T" && "$CC" < zuser.cyr > z.bin 2> z.err ) && chmod +x "$T/z.bin" || :
+rc=0; "$T/z.bin" > /dev/null 2>&1 || rc=$?
+check "6 premise: the compiler calls net's, tel's, tel's (use) and the bare hang (1 + 2 + 2 + 9)" 14 "$rc"
+at6() {   # $1 method, $2 file, $3 line, $4 character -> the answer, its paths cut
+    session "$INIT" "$(open_doc "$Z")" \
+      '{"jsonrpc":"2.0","id":60,"method":"textDocument/'"$1"'","params":{"textDocument":{"uri":"file://'"$2"'"},"position":{"line":'"$3"',"character":'"$4"'}}}' "$DOWN"
+    tr -d '\r' < "$T/out" | sed -n 's/^.*"id":60,"result":\(.*\)}Content-Length.*$/\1/p; s/^"id":60.*//p' | sed "s|file://$T/||g; s|$T/||g"
+}
+loc() { printf '{"uri":"%s","range":{"start":{"line":%d,"character":%d},"end":{"line":%d,"character":%d}}}' "$1" "$2" "$3" "$2" "$4"; }
+hov() { printf '{"contents":{"kind":"markdown","value":"**fn** `%s`\\n\\nDefined at %s"}}' "$1" "$2"; }
+check "6 net_dial() goes to the first mod's dial" "$(loc mods.cyr 1 3 7)" "$(at6 definition "$Z" 4 10)"
+check "6 ... and hover names it" "$(hov net_dial mods.cyr:2)" "$(at6 hover "$Z" 4 10)"
+check "6 tel_dial() goes to the second's" "$(loc mods.cyr 4 3 7)" "$(at6 definition "$Z" 4 24)"
+check "6 dial() after use tel.dial; goes to tel's" "$(loc mods.cyr 4 3 7)" "$(at6 definition "$Z" 4 37)"
+check "6 ... and hover names it" "$(hov tel_dial mods.cyr:5)" "$(at6 hover "$Z" 4 37)"
+check "6 a fn of the bare name wins over the use" "$(loc zuser.cyr 1 3 7)" "$(at6 definition "$Z" 4 47)"
+check "6 the second mod's declaration is itself" "$(loc mods.cyr 4 3 7)" "$(at6 definition "$N" 4 4)"
+check "6 ... and so is the second of its line" "$(loc mods.cyr 4 37 41)" "$(at6 definition "$N" 4 38)"
+si() { printf '{"name":"%s","kind":12,"location":%s}' "$1" "$2"; }
+check "6 documentSymbol lists all four, each range the source's name" \
+    "[$(si net_dial "$(loc mods.cyr 1 3 7)"),$(si net_hang "$(loc mods.cyr 2 3 7)"),$(si tel_dial "$(loc mods.cyr 4 3 7)"),$(si tel_hang "$(loc mods.cyr 4 37 41)")]" "$(at6 documentSymbol "$N" 0 0)"
 
 echo ""
 if [ "$fails" -gt 0 ]; then

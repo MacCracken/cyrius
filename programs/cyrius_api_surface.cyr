@@ -39,6 +39,7 @@ include "lib/fs.cyr"
 include "lib/syscalls.cyr"
 include "lib/args.cyr"
 include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` attribute list
+include "cbt/srcscan.cyr"              # _src_next_pub — the declaration reader the CLI and the LSP share
 
 var DEFAULT_SNAPSHOT = "docs/api-surface.snapshot";
 var SNAPSHOT_BUF = 0;
@@ -217,32 +218,21 @@ fn _is_idcont(c): i64 {
     return 0;
 }
 
-fn _scan_id(buf, pos, total): i64 {
-    var p = pos + 1;
-    while (p < total) {
-        if (_is_idcont(load8(buf + p)) == 0) { return p; }
-        p = p + 1;
-    }
-    return p;
-}
-
 # v5.9.9: build a synthesized public-fn entry name like
 # `<struct>_<field>` or `<struct>_set_<field>` or
 # `<struct>_to_json` and push it. `suffix_cstr` is the literal
 # infix between struct name and field name (e.g. "_", "_set_",
 # "_to_json") — for Serialize-style emits with no field
-# component, pass `field_len == 0`.
+# component, pass `field_len == 0`. 6.7.22 (D-a13): below `mod net;`
+# the compiler registers it as `net_<struct>_<field>`, as any fn there:
+# `struct_at` is the struct name's offset in the file.
 fn _push_synthesized(module_off, module_len,
-  struct_off, struct_len,
+  struct_at, struct_off, struct_len,
   suffix_cstr,
   field_off, field_len,
   arity) {
     var sb = str_builder_new();
-    var i = 0;
-    while (i < struct_len) {
-        str_builder_add_byte(sb, load8(struct_off + i));
-        i = i + 1;
-    }
+    str_builder_add(sb, _src_mod_name(_asf_walk, struct_at, struct_off, struct_len));
     str_builder_add_cstr(sb, suffix_cstr);
     var j = 0;
     while (j < field_len) {
@@ -268,8 +258,8 @@ fn _push_synthesized(module_off, module_len,
 # CHANGELOG [6.6.8]
 # ---------------------------------------------------------------------------------------
 
-var _asf_file_private = 0;   # v6.5.0: this file opened with a top-level `private`
-var _asf_saw_public = 0;     # v6.5.0: a `public` moniker is pending on the next fn
+var _asf_file_private = 0;   # v6.5.0: this file declares itself `private` (_src_file_private)
+var _asf_walk = 0;           # the file's finished walk: which `mod` a derived fn is below (6.7.22)
 
 var _asf_stop = 0;   # the body walk stopped on a shape the grammar does not have
 
@@ -279,20 +269,6 @@ fn _asf_blank(c): i64 {
     return 0;
 }
 
-# ---------------------------------------------------------------------------------------
-# 6.6.10 — this scanner had no attribute knowledge at all, and it cost it twice:
-#   * the declaration test wanted `fn ` at the line's first non-blank, so a SAME-LINE
-#     `#inline fn f()` / `#regalloc fn` / `#deprecated("x") fn`, and `async fn`, were never
-#     public surface;
-#   * the brace scan read an attribute's `#` as a comment opener and skipped the rest of the
-#     line — the attributed fn's `{` with it — while its closing `}` still counted. Depth
-#     went to -1, and every LATER fn in the file fell outside the `depth == 0` test: one
-#     multi-line `#inline fn mid() {` dropped the whole remainder of its file.
-# Both now step over the attribute token (and a parenthesised argument list); depth is
-# clamped at 0 so no future miscount can silently drop a file's tail again. Pinned by
-# tests/gates/frontend/lexer_attribute_word_boundary.sh group F. CHANGELOG [6.6.10]
-# ---------------------------------------------------------------------------------------
-
 # Length of the `#`-attribute TOKEN at b[p] — one of the words the lexer turns into a token
 # and keeps lexing the same line after — or 0: the `#` opens a comment. The list and its
 # word boundary are the lexer's OWN — LEXATTRWORD, included from src/frontend/lex/attr.cyr —
@@ -301,51 +277,6 @@ fn _asf_attr_len(b, p, lim): i64 {
     var w = LEXATTRWORD(b, p, lim);
     if (w == 0) { return 0; }
     return (w & 15) + 1;
-}
-
-# Past the attribute at b[p] (length `al`) and its `( ... )` argument list when one follows
-# — strings inside it may hold parens (`#deprecated("use g() instead")`). Stops at `lim`.
-fn _asf_attr_skip(b, p, al, lim): i64 {
-    var q = p + al;
-    if (q >= lim) { return q; }
-    if (load8(b + q) != 40) { return q; }
-    var depth = 0;
-    while (q < lim) {
-        var c = load8(b + q);
-        if (c == 34) {
-            q = q + 1;
-            while (q < lim) {
-                var sc = load8(b + q);
-                if (sc == 92) { q = q + 1; } elif (sc == 34) { break; }
-                q = q + 1;
-            }
-        } else {
-            if (c == 40) { depth = depth + 1; }
-            if (c == 41) { depth = depth - 1; if (depth == 0) { return q + 1; } }
-        }
-        q = q + 1;
-    }
-    return lim;
-}
-
-# Step over everything that may precede `fn` on a declaration line: `public` / `pub`
-# (setting `_asf_saw_public`), `async`, `const`, and attribute tokens, in any order. Returns
-# the first byte after them (blanks skipped). 6.7.11 — `const fn` (6.7.2) was not stepped
-# over, so no const fn was ever public surface. CHANGELOG [6.7.11]
-fn _asf_decl_prefix(b, p, eol): i64 {
-    var go = 1;
-    while (go == 1) {
-        while (p < eol) { if (_asf_blank(load8(b + p)) == 0) { break; } p = p + 1; }
-        var al = 0;
-        if (p < eol) { if (load8(b + p) == 35) { al = _asf_attr_len(b, p, eol); } }
-        if (al > 0) { p = _asf_attr_skip(b, p, al, eol); }
-        elif (_asf_kw(b, p, eol + 1, "public", 6) == 1) { p = p + 7; _asf_saw_public = 1; }
-        elif (_asf_kw(b, p, eol + 1, "pub", 3) == 1) { p = p + 4; _asf_saw_public = 1; }
-        elif (_asf_kw(b, p, eol + 1, "async", 5) == 1) { p = p + 6; }
-        elif (_asf_kw(b, p, eol + 1, "const", 5) == 1) { p = p + 6; }
-        else { go = 0; }
-    }
-    return p;
 }
 
 # Skip trivia in [p, end): blanks, CR, LF and a `#` comment to its line end (PP_DTRIV).
@@ -564,10 +495,10 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
         # PP_DERIVE_SERIALIZE_BODY: `_to_json(ptr, sb)`, `_to_json_a(a, ptr, sb)` (6.7.21's a8; an enum's
         # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY) has no
         # pairs form.
-        _push_synthesized(module_off, module_len, b + name, nlen, "_to_json", 0, 0, 2);
-        _push_synthesized(module_off, module_len, b + name, nlen, "_to_json_a", 0, 0, 3);
-        if (is_enum == 0) { _push_synthesized(module_off, module_len, b + name, nlen, "_from_json", 0, 0, 1); }
-        _push_synthesized(module_off, module_len, b + name, nlen, "_from_json_str", 0, 0, 1);
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
+        if (is_enum == 0) { _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1); }
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
     }
     if (acc == 1) {
         # PP_DERIVE_FIELDS: identifiers and trivia, token by token; a shape it does not know
@@ -580,8 +511,8 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
             # 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (PP_DFIELD_SHADOW)
             if (_asf_fld_seen(b, p + 1, q, close, is_enum) == 0) {
                 var ax = _asf_fld_arr(b, fe, close);   # 6.7.22: + an index
-                _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1 + ax);
-                _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2 + ax);
+                _push_synthesized(module_off, module_len, name, b + name, nlen, "_", b + q, fe - q, 1 + ax);
+                _push_synthesized(module_off, module_len, name, b + name, nlen, "_set_", b + q, fe - q, 2 + ax);
             }
             q = _asf_triv(b, _asf_tail(b, fe, close, is_enum), close);
         }
@@ -654,17 +585,55 @@ fn _asf_arity(b, paren, n): i64 {
     return 0 - 1;
 }
 
+# The fns a file DECLARES: every one that is public surface by the rule `cyrius header` and `cyrius
+# coverage` apply (cbt/srcscan.cyr `_src_next_pub`), wherever it stands. ⛔ 6.7.22 (D-a14) — this file
+# kept a reader of its own that asked each line for the one declaration it opens with, so `fn two` in
+# `fn z(a) { .. } fn two(a) { .. }` and `fn dial` in `object; fn dial(a) { .. }` were in no snapshot,
+# and it read `private` as the rest of the file rather than the whole of it. The walk reads a blanked
+# copy: a string that spans lines declares nothing (6.7.9). An entry is the name a caller writes: below
+# `mod net;`, `net_dial` (D-a13) — `dial` there, and another below `mod tel;`, were one name twice, so
+# removing one of them read as no change of that name. CHANGELOG [6.7.9] [6.7.22]
+fn _scan_fns(filebuf, filelen, module_off, module_len): i64 {
+    var cb = alloc(filelen + 1);
+    if (cb == 0) {
+        syscall(SYS_WRITE, 2, "error: api-surface: out of memory\n", 34);
+        syscall(60, 3);
+    }
+    memcpy(cb, filebuf, filelen);
+    store8(cb + filelen, 0);
+    _src_blank_noncode(cb, filelen);
+    _asf_file_private = _src_file_private(cb, filelen);
+    var w: *SrcWalk = _src_walk(cb, filelen);
+    _asf_walk = w;
+    while (_src_next_pub(w, _asf_file_private) == 1) {
+        var paren = w.at + w.n;         # past a generic fn's `<..>`
+        while (paren < filelen) {
+            var c = load8(cb + paren);
+            if (c == 40 || c == 123 || c == 59) { break; }
+            paren = paren + 1;
+        }
+        if (paren >= filelen || load8(cb + paren) != 40) { continue; }
+        var arity = _asf_arity(filebuf, paren, filelen);
+        if (arity < 0) { continue; }
+        var sym = _src_sym(w);
+        _push_entry(module_off, module_len, str_data(sym), str_len(sym), _asf_amin, arity, _asf_vtail);
+    }
+    return 0;
+}
+
+# The fns a file's `#derive` lines generate, after the ones it declares (_scan_fns).
 # One lexical state (`st`, _asf_lexst_at) is carried across the WHOLE file, as the
 # preprocessor's PP_LEXST_AT does: a string literal may span lines, and a line that starts
 # inside one is string text — no declaration test, no `#derive` directive, no brace. The scan
 # used to restart every line in code, so a `{` on a string's inner line raised `depth` for
 # good (every later fn dropped) and an inner line starting `fn ghost(x)` was listed as public
 # surface. CHANGELOG [6.7.9]
+# 6.7.22 — a `#derive` line counts at any brace depth: what it generates from is a top-level declaration
+# or the compiler refuses it, and two `#ifdef` arms that share a `}` left every one below them, and its
+# accessors, out of the snapshot. CHANGELOG [6.7.22]
 fn _scan_file(filebuf, filelen, module_off, module_len) {
-    _asf_file_private = 0;
-    _asf_saw_public = 0;
+    _scan_fns(filebuf, filelen, module_off, module_len);
     var pos = 0;
-    var depth = 0;
     var st = 0;          # the lexical state at `pos` — 0 code, 1/2 inside a string (_asf_lexst)
     var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4), 0 = none
     var d_stacked = 0;   # the directives stacked below it
@@ -683,12 +652,12 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
         }
         # A column-0 `include "..."` line in code is a directive the preprocessor consumes
         # WHOLE (ISINCLUDE at the line start, then PP_SKIPLINE): a stray quote after the path
-        # opens no string, and the line holds no brace and no declaration. (Every `#` directive
+        # opens no string, and the line holds no declaration. (Every `#` directive
         # is already a comment to _asf_lexst_at.)
         if (st == 0 && eol - line_start >= 8) {
             if (memeq(filebuf + line_start, "include ", 8) == 1) { pos = eol + 1; continue; }
         }
-        if (depth == 0 && st == 0) {
+        if (st == 0) {
             # A `#derive(...)` line (ISDERIVE / ISDERIVE_DE / ISDERIVE_ACC, at the first
             # non-blank, with the v6.6.6 word boundary — see _api_derive_bound). The FIRST one
             # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG).
@@ -727,77 +696,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
                     continue;
                 }
             }
-            if (p + 3 <= eol) {
-                # v6.5.0 — the snapshot is now VISIBILITY-DERIVED, not convention-
-                # derived. A `public` moniker prefixes the `fn` keyword, so step over
-                # it and treat the line as a fn definition; and in a file that opened
-                # with a top-level `private`, a fn WITHOUT that moniker is not public
-                # surface at all and is skipped below.
-                #
-                # Without this the tool reads `public fn foo()` as no longer matching
-                # `^fn `, i.e. as a REMOVED public fn — it reported 9 false BREAKING
-                # removals the moment lib/regex.cyr adopted the feature.
-                # 6.6.8 — `pub` is the same token (73) and was not stepped over, so every
-                # `pub fn` was invisible (322 in lib/yukti.cyr). CHANGELOG [6.6.8]
-                # 6.6.10 — and attributes / `async`, same line, any order (_asf_decl_prefix).
-                p = _asf_decl_prefix(filebuf, p, eol);
-                if (p + 7 <= eol) {
-                    if (memeq(filebuf + p, "private", 7) == 1) {
-                        if (eol - p <= 8) { _asf_file_private = 1; }
-                    }
-                }
-                # In a private-by-default file, a fn WITHOUT the `public` moniker is
-                # not API surface. Suppress it by nudging `p` so the `fn ` match below
-                # fails — deliberately NOT by `continue`, which would skip the
-                # brace-depth scan at the end of this loop: an unemitted `fn ... {`
-                # would then never increment `depth`, its closing `}` would drive
-                # depth to -1, and EVERY later fn in the file would fall outside the
-                # `depth == 0` guard. That is exactly what happened on the first cut —
-                # lib/regex.cyr emitted only its first public fn and the tool reported
-                # the other 8 as BREAKING removals.
-                var is_fn = 0;
-                if (p + 3 <= eol) { if (memeq(filebuf + p, "fn ", 3) == 1) { is_fn = 1; } }
-                if (_asf_file_private == 1 && _asf_saw_public == 0) { is_fn = 0; }
-                _asf_saw_public = 0;
-                if (is_fn == 1) {
-                    var np = p + 3;
-                    while (np < eol) {
-                        var c2 = load8(filebuf + np);
-                        if (c2 != 32) { if (c2 != 9) { break; } }
-                        np = np + 1;
-                    }
-                    if (np < eol) {
-                        if (_is_idstart(load8(filebuf + np)) == 1) {
-                            if (load8(filebuf + np) != 95) {
-                                var name_end = _scan_id(filebuf, np, filelen);
-                                var paren = name_end;
-                                while (paren < eol) {
-                                    if (load8(filebuf + paren) == 40) { break; }
-                                    paren = paren + 1;
-                                }
-                                if (paren < eol) {
-                                    var arity = _asf_arity(filebuf, paren, filelen);
-                                    if (arity >= 0) {
-                                        _push_entry(module_off, module_len,
-                                          filebuf + np, name_end - np, _asf_amin, arity, _asf_vtail);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
-        # v5.10.16 — skip braces inside string literals, char
-        # literals, and `#` comments (matches the cyrlint v5.10.10
-        # fix). Pre-fix the byte counter saw `{` inside strings
-        # like `"{\"x\":"` as a real opening brace, so depth never
-        # returned to 0 after the first JSON-emitting line — every
-        # fn / struct decl past that point in the same module was
-        # silently dropped from the surface. agnosys 1.1.13 hit
-        # this on every hand-rolled `_to_json` shim and read
-        # 657 fns instead of 730 (filing
-        # 2026-05-09-cyrius-api-surface-putc-brace-desync).
         # 6.7.9 — walked with the file's carried state, the newline included, so a string
         # still open at the line's end is still open at the next line's start (an attribute's
         # `#` is code, a `#` comment and a char literal end at the newline). CHANGELOG [6.7.9]
@@ -807,8 +706,6 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
         while (bp < bstop) {
             var bc = load8(filebuf + bp);
             if (st == 0) {
-                if (bc == 123) { depth = depth + 1; }
-                if (bc == 125) { depth = depth - 1; if (depth < 0) { depth = 0; } }
                 # In code only `#`, `"` and `'` change the state (_asf_lexst).
                 if (bc == 35 || bc == 34 || bc == 39) { st = _asf_lexst_at(filebuf, bp, filelen, st); }
             } elif (st == 3 && bp < eol) {

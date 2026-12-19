@@ -35,7 +35,10 @@
 #   5. clock_gettime through cxvm keeps the LINUX contract on the host it runs on: rc 0 and a
 #      filled timespec, for CLOCK_REALTIME (tv_sec past 2020) and CLOCK_MONOTONIC. The host's
 #      raw syscall(228) does not keep it everywhere — arm64-macOS returned ns and left the
-#      timespec at 0 (measured on ecb) — so cxvm serves it from lib/chrono.cyr.
+#      timespec at 0 (measured on ecb) — so cxvm serves it from lib/chrono.cyr. Since 6.7.22 (a16) the
+#      same probe holds the other ids: 99 names no clock (-22, the timespec untouched), and
+#      CLOCK_PROCESS_CPUTIME_ID is CPU time, a 200 ms sleep adding under 100 ms (exit 42), or -22 with
+#      the timespec untouched on a host with no route to a CPU clock (exit 43: the PE cxvm of row 7).
 #   6. call_site_stack_alignment.tcyr compiles for cx and its value rows pass on cxvm.
 #   7. rows 3 and 5's fixtures on an aarch64-Linux cxvm (qemu-aarch64) and a PE cxvm (wine),
 #      where the host's raw 318 / 228 do NOT keep the guest's contract. Real hardware (pi,
@@ -204,16 +207,33 @@ fn main(): i64 {
     if (load64(&ts) < 0) { return 14; }
     if (load64(&ts + 8) < 0) { return 14; }
     if (load64(&ts + 8) >= 1000000000) { return 14; }
+    store64(&ts, 0 - 7);
+    store64(&ts + 8, 0 - 7);
+    if (syscall(228, 99, &ts) != 0 - 22) { return 15; } # no such clock
+    if (load64(&ts) != 0 - 7) { return 16; }
+    if (load64(&ts + 8) != 0 - 7) { return 16; }
+    r = syscall(228, 2, &ts);                           # CLOCK_PROCESS_CPUTIME_ID
+    if (r == 0 - 22) {
+        if (load64(&ts) != 0 - 7) { return 17; }
+        if (load64(&ts + 8) != 0 - 7) { return 17; }
+        return 43;
+    }
+    if (r != 0) { return 17; }
+    var c0 = load64(&ts) * 1000000000 + load64(&ts + 8);
+    syscall(7, 0, 0, 200);                              # poll(NULL, 0, 200): a sleep
+    if (syscall(228, 2, &ts) != 0) { return 17; }
+    if (load64(&ts) * 1000000000 + load64(&ts + 8) - c0 >= 100000000) { return 18; }
     return 42;
 }
 var e = main();
 syscall(60, e);
 CYR
+CLKRC="10/13 = non-zero rc; 11/12 realtime, 14 monotonic timespec not filled; 15/16 id 99 not refused / timespec written; 17 id 2 failed, 18 it is no CPU time, 43 it is declined"
 if ! cx clk "$W/clk.cyr"; then fail "row 5: the clock probe does not compile for cx"
 else
     vm clk
-    if [ "$VMRC" = 42 ]; then echo "  row 5: clock_gettime through cxvm fills the guest timespec"
-    else fail "row 5: clock_gettime on cxvm exited $VMRC (10/13 = non-zero rc; 11/12 realtime, 14 monotonic timespec not filled)"; fi
+    if [ "$VMRC" = 42 ]; then echo "  row 5: clock_gettime through cxvm fills the guest timespec, serves CPU time and refuses id 99"
+    else fail "row 5: clock_gettime on cxvm exited $VMRC, want 42 ($CLKRC)"; fi
 fi
 
 # ── row 6: call_site_stack_alignment.tcyr runs its value rows on cx ─────────────────────
@@ -230,7 +250,7 @@ fi
 # 318/228 happen to work here. On aarch64-Linux 318 is ENOSYS and on PE neither exists, so
 # the same fixtures run on those cxvms too. Emulators are not hardware (the real legs are
 # pi and cass — recorded in the CHANGELOG entry); each leg SKIPs, named, without its tool.
-foreign() {   # $1 label, $2 runner prefix ("" or "qemu-aarch64" / "wine"), $3 cxvm binary
+foreign() {   # $1 label, $2 runner prefix ("" or "qemu-aarch64" / "wine"), $3 cxvm binary, $4 the clock probe's exit
     # Returns non-zero when this leg failed, so the caller prints its success line only
     # for a leg that added no failure (a red log must not also claim the leg passed).
     LEGFAIL=0
@@ -242,8 +262,8 @@ foreign() {   # $1 label, $2 runner prefix ("" or "qemu-aarch64" / "wine"), $3 c
                 fail "row 7: $HS on the $1 cxvm exited $FRC: $(tr -d '\r' < "$W/$fx.$1.out" | grep FAIL | head -2 | tr '\n' ' ')"
                 LEGFAIL=1
             fi
-        elif [ "$FRC" != 42 ]; then
-            fail "row 7: clock_gettime on the $1 cxvm exited $FRC (10/13 = non-zero rc; 11/12 realtime, 14 monotonic timespec not filled)"
+        elif [ "$FRC" != "$4" ]; then
+            fail "row 7: clock_gettime on the $1 cxvm exited $FRC, want $4 ($CLKRC)"
             LEGFAIL=1
         fi
     done
@@ -253,16 +273,16 @@ if [ -f "$W/hs.cyx" ] && [ -f "$W/clk.cyx" ]; then
     if command -v qemu-aarch64 >/dev/null 2>&1; then
         if "$CC" < src/main_aarch64.cyr > "$W/cc_a64" 2>/dev/null && chmod +x "$W/cc_a64" \
             && "$W/cc_a64" < programs/cxvm.cyr > "$W/cxvm_a64" 2>/dev/null && chmod +x "$W/cxvm_a64"; then
-            if foreign aarch64 qemu-aarch64 "$W/cxvm_a64"; then
-                echo "  row 7: aarch64-Linux cxvm (qemu-aarch64): OS-RNG seed + filled timespec"
+            if foreign aarch64 qemu-aarch64 "$W/cxvm_a64" 42; then
+                echo "  row 7: aarch64-Linux cxvm (qemu-aarch64): OS-RNG seed + filled timespec, CPU time served"
             fi
         else fail "row 7: building the aarch64 cxvm failed"; fi
     else echo "  row 7: SKIP aarch64 leg (qemu-aarch64 not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
     if command -v wine >/dev/null 2>&1; then
         export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
         if CYRIUS_TARGET_WIN=1 "$CC" < programs/cxvm.cyr > "$W/cxvm.exe" 2>/dev/null; then
-            if foreign pe wine "$W/cxvm.exe"; then
-                echo "  row 7: PE cxvm (wine): ProcessPrng seed + filled timespec"
+            if foreign pe wine "$W/cxvm.exe" 43; then
+                echo "  row 7: PE cxvm (wine): ProcessPrng seed + filled timespec, CPU time declined"
             fi
         else fail "row 7: building the PE cxvm failed"; fi
     else echo "  row 7: SKIP PE leg (wine not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi

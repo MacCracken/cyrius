@@ -157,18 +157,12 @@ fn main(): i64 {
         if (b == 0) { sys_write(2, "census: unreadable file\n", 24); return 2; }
         if (n <= 0) { continue; }
         _src_blank_noncode(b, n);
-        var offs = vec_new();
-        var lens = vec_new();
-        var kinds = vec_new();
-        _src_decls(b, n, offs, lens, kinds);
-        var k = 0;
-        while (k < vec_len(offs)) {
-            var kd = vec_get(kinds, k);
-            if (kd == SRC_DECL_FN || kd == SRC_DECL_VAR || kd == SRC_DECL_MEMBER) {
-                sys_write(1, b + vec_get(offs, k), vec_get(lens, k));
+        var w: *SrcWalk = _src_walk(b, n);
+        while (_src_next(w) == 1) {
+            if (w.kind == SRC_DECL_FN || w.kind == SRC_DECL_VAR || w.kind == SRC_DECL_MEMBER) {
+                sys_write(1, b + w.at, w.n);
                 sys_write(1, "\n", 1);
             }
-            k = k + 1;
         }
     }
     return 0;

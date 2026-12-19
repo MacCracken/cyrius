@@ -7025,7 +7025,19 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > after `use net.dial;`, and lists a miss as `net_dial`; `cyrius header` declares `net_dial`. Through
 > 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
 > did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
-> `header_spellings_and_size.sh` H14.
+> `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
+> `#derive` below the `mod` generates), `cyrius doc` and `cyrius_type_audit` name it so too; a method goes by
+> its own name. Pinned by `declarations_read_by_every_tool.sh` W11. The LSP finds the definition of
+> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6).
+>
+> ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
+> is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the
+> LSP, as it is to the compiler; so are a fn after `object;`, a var or the `}` of a longer fn, one whose
+> `pub` or `fn` is on a line of its own, and one in a top-level block. Through 6.7.21 each tool read the
+> declaration a line opens with and said nothing of the rest. An `impl` method or a trait's fn is no fn
+> of the file to the first three and the LSP. They read every arm of an `#ifdef` .. `#else` .. `#endif`, whichever
+> the target compiles, each from where the conditional starts, so two arms may open a brace and share its
+> `}`. Pinned by `declarations_read_by_every_tool.sh`.
 >
 > ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with
 > self-checking programs (`programs/*_test.cyr`, no `tests/`) read ~0 %: the corpus was
@@ -7166,7 +7178,8 @@ there); a fold bundle counts only when nothing else declares the name; then the 
 whose peer declares it (`syscalls` for `O_RDWR`, never a per-arch peer); else the one other
 declarer. Two or more candidates is a refusal that names them all — `'X' is undefined on every
 target, and more than one stdlib leaf could own it (a, b)` — and no sidecar is written: `include`
-the right leaf from a bundled module.
+the right leaf from a bundled module. A leaf declares a fn the compiler makes of its source too
+(6.7.22): a method `S_m` of `impl S`, a trait's default body, a `#derive`'s accessor or codec.
 A leaf a NAMED DEP brings is that dep's, not the bundle's: one its sidecar lists, and (6.7.12) one
 of those leaves brings by its own include — `tagged` lists `boxed` in for `tagged_new`, as
 `cyrius deps` vendors it for the dep — so a bundle that calls nothing gets no sidecar (until 6.7.12
@@ -7808,13 +7821,13 @@ line warns too; `sys_open (p, 0, 0)` and `syscall` followed by `(` on the next
 line are calls to the sys_open/getdents notes; `pub fn`, `public fn` and `#inline fn` names get
 the snake_case check (it used to see only a line-initial `fn `), and `cyrdoc --check` counts
 them too (it also used to read only the first 64 KB of a file) — and, since 6.7.11, a
-`const fn`, an `async fn` and a `#deprecated("…") fn`: cyrdoc and `cyrius type-audit` read a
+`const fn`, an `async fn` and a `#deprecated("…") fn`: cyrdoc and `cyrius_type_audit` read a
 declaration with the same reader as `cyrius header`, `coverage` and the LSP
 (`cbt/srcscan.cyr`), so an undocumented public `const fn` now fails `cyrdoc --check`.
 `cyrius header`, `cyrius api-surface` and the LSP balance a generic type's `<` `>` in a
 parameter (`p: Pair<i64, i64>` is one parameter; after the parameter's `=` a `<` is the
 operator), and `cyrius header` writes a variadic tail as C's `...` and a fully variadic
-`fn f(...)` as `f(void)`. Since 6.7.12 `cyrius type-audit` counts a generic fn (`fn g<T>(a: T)`,
+`fn f(...)` as `f(void)`. Since 6.7.12 `cyrius_type_audit` counts a generic fn (`fn g<T>(a: T)`,
 blanks around the `<..>` allowed as the compiler allows them; it required the `(` right after
 the name, so a public generic fn was missing from its counts), and `cyrius api-surface` writes a
 variadic fn as `name/MIN-` — `va/1-` for `fn va(n, ...)`, `zv/0-` for `fn zv(...)`: the `...`
@@ -7963,6 +7976,8 @@ above the fn, so a multi-line doc came out as its last line, and a directive lin
 comment (`#endif` above a fn was its whole documentation). `cyrdoc --check` counts a fn documented
 when a doc line sits directly above it, past attribute and directive lines — so a directive alone
 documents nothing, and a banner right above the fn still counts (its markdown entry has no text).
+Since 6.7.22 the block above a line is the doc of every fn that starts on it, a comment inside a body that
+the same line closes (`} fn next(..) {`) is nobody's, and a signature that wraps is one line of markdown.
 
 ## Ref Directive
 

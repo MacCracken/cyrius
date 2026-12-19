@@ -9,7 +9,7 @@
 # runner executes a crossos .tcyr on cxvm, so the cx half of those fixes would otherwise ship as a
 # false green — a row in tests/tcyr/crossos/ proves nothing about cx until something runs it there.
 #
-# ROWS (125, all required — the count is checked, so a row that silently stops running is RED)
+# ROWS (129, all required — the count is checked, so a row that silently stops running is RED)
 #   R1  B01 inline rows (V1: plain / compound for steps and compound-op loads on packed u8 / i8 /
 #       u16 globals and narrow locals): exit 0 AND the `cx-rows B01 ok` marker — native, then cxvm.
 #       On cx this needs B06's width-correct EVSTORE_W / EFLSTORE_W as well as B01's frontend fix.
@@ -222,6 +222,13 @@
 #   R50, R51 (6.7.22, the same proposal) array_struct_elements.tcyr and derive_array_struct_fields.tcyr in
 #       tests/tcyr/crossos/ — an array of structs: its storage, copies and literals; its codecs, which call the
 #       element's by address. Floors 30 and 15 on each leg.
+#   R52 (6.7.22's a16, an agent default) the filed clock repro, verbatim: ids 1, 2, 3 and 99 through raw
+#       syscall(228). Native and cxvm each print `99 -> -22, -7 s` (refused, the buffer untouched) and at
+#       most 5 s of CPU time for 2 and 3, where cxvm answered 0 and the host's uptime for all of them.
+#   R53 (6.7.22's a16) tests/tcyr/crossos/sys_clock_monotonic.tcyr — the CPU-time clocks count CPU time (a
+#       200 ms sleep adds nothing, a busy loop does) and an id with no clock is -22, the timespec
+#       untouched: native and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors
+#       21 native, 21 cx). On this host no row may be named as not run: the count would fall short.
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -332,6 +339,12 @@
 #      (the decoder's length dropped) -> R40 RED on both (28 passed, 22 failed); lib/fmt.cyr's fmt_int_buf
 #      writing a wrong second digit (`two - tens * 9`) -> R41 RED on both (12 passed, 7 failed) and R38 native
 #      RED (its 145 prints as 149). The other rows of R38-R41 stay green under each.
+#   y. (6.7.22, R52 / R53) the lines below, run by `cyrius run programs/dev/mutate.cyr` with this gate as its source:
+# mutant: cpu_is_uptime programs/cxvm.cyr _cx_host_clock_gettime "if (id == 1 || id == 4" => "if (id == 1 || id == 2 || id == 4" -> "R52 the filed clock repro cxvm"
+# mutant: thread_is_uptime programs/cxvm.cyr _cx_host_clock_gettime "if (id == 1 || id == 4" => "if (id == 1 || id == 3 || id == 4" -> "R53 tests/tcyr/crossos/sys_clock_monotonic.tcyr cxvm"
+# mutant: cpu_declined programs/cxvm.cyr _cx_host_other_clock "    return sys_clock_gettime(id, ts);" => "" -> "R53 tests/tcyr/crossos/sys_clock_monotonic.tcyr cxvm"
+# mutant: any_id programs/cxvm.cyr _cx_host_clock_gettime "if (wall == 0 && mono == 0) {" => "if (id == 2 || id == 3) {" -> "R52 the filed clock repro cxvm"
+# mutant: id_64_bits programs/cxvm.cyr _cx_host_clock_gettime "var id = clk & 0xFFFFFFFF;" => "var id = clk; if (id > 0x7FFFFFFF) { return 0 - 22; }" -> "R53 tests/tcyr/crossos/sys_clock_monotonic.tcyr cxvm"
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -1021,8 +1034,46 @@ tgt_pair R50 tests/tcyr/crossos/array_struct_elements.tcyr 30 30
 echo "R51 — derive_array_struct_fields.tcyr (its JSON codecs; 6.7.22):"
 tgt_pair R51 tests/tcyr/crossos/derive_array_struct_fields.tcyr 15 15
 
-WANT=125
+# ── R52 / R53 — the clocks cxvm serves (6.7.22's a16): CPU time is CPU time, an unknown id is refused ──
+cat > "$T/clk.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/fmt.cyr"
+
+fn one(clk): i64 {
+    var ts: i64[2];
+    ts[0] = 0 - 7;
+    ts[1] = 0 - 7;
+    var r = syscall(228, clk, &ts);
+    fmt_int(clk); sys_write(1, " -> ", 4); fmt_int(r);
+    sys_write(1, ", ", 2); fmt_int(ts[0]); sys_write(1, " s\n", 3);
+    return 0;
+}
+one(1);      # CLOCK_MONOTONIC
+one(2);      # CLOCK_PROCESS_CPUTIME_ID
+one(3);      # CLOCK_THREAD_CPUTIME_ID
+one(99);     # no such clock
+syscall(60, 0);
+EOF
+echo "R52 — the filed clock repro (ids 1, 2, 3, 99), native then cxvm (6.7.22's a16):"
+for leg in native cxvm; do
+    if [ "$leg" = native ]; then "$CC" < "$T/clk.cyr" > "$T/clkn" 2> "$T/clke"; chmod +x "$T/clkn"; wb="$T/clkn"
+    else "$CX" < "$T/clk.cyr" > "$T/clk.cyx" 2> "$T/clke"; wb="$T/clk.cyx"; fi
+    if [ ! -s "$wb" ]; then bad "R52 the filed clock repro $leg: does not compile: $(grep -m1 '^error' "$T/clke")"; continue; fi
+    dirleg "$leg" "$wb" "$T/clko"
+    if [ "$RC" = 0 ] && awk '
+        NR == 1 { if ($1 != 1 || $3 != "0," || $4 < 0) exit 1; next }
+        NR == 2 || NR == 3 { if ($1 != NR || $3 != "0," || $4 < 0 || $4 > 5) exit 1; next }
+        NR == 4 { if ($0 != "99 -> -22, -7 s") exit 1; next }
+        { exit 1 }
+        END { if (NR != 4) exit 1 }' "$T/clko"; then
+        ok "R52 the filed clock repro $leg: $(tr '\n' ';' < "$T/clko")"
+    else bad "R52 the filed clock repro $leg: exit $RC, $(tr '\n' ';' < "$T/clko")"; fi
+done
+echo "R53 — sys_clock_monotonic.tcyr (the CPU-time clocks and the ids that name no clock; 6.7.22's a16):"
+tgt_pair R53 tests/tcyr/crossos/sys_clock_monotonic.tcyr 21 21
+
+WANT=129
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block set up inside an alloc_push scope survives the scope's reset and a regex search takes nothing from it on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36), and the sankoch fold's reset guard re-arms after alloc_reset() on cxvm as natively (R37), and the one-pass regex search gives 6.7.21's answers on cxvm as natively (R38), and a regex program shared by two workers is only read, REGEX_UNICODE matches code points and fmt_int_buf writes every length edge on cxvm as natively (R39-R41), and the integer vectors' and / or / xor, shifts and 16-byte lookup answer on cxvm as natively (R42-R44), and an inline array field is laid out, subscripted, copied, initialised and derived on cxvm as natively (R45-R51), and cxvm answers the CPU-time clocks with CPU time and refuses an id that names no clock, as natively (R52 / R53)"
 exit 0

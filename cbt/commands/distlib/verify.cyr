@@ -104,11 +104,10 @@ fn _distlib_symbol_owner(root, nm, mask, all_mask, leaves, named_deps, scope, un
     var nonfold = 0;
     var i = 0;
     while (i < vec_len(_dl_snap_names)) {
-        var set = vec_get(_dl_snap_sets, i);
         var raw = vec_get(_dl_snap_names, i);
         var si = i;
         i = i + 1;
-        if (_src_ids_has(set, nm, nlen) == 0) { continue; }
+        if (_distlib_snap_has(si, nm, nlen) == 0) { continue; }
         var fold = _distlib_snap_fold(root, si);
         if (fold == 0) { nonfold = 1; }
         var owner = _distlib_snap_owner(root, si);
@@ -551,9 +550,8 @@ fn _cc_hint_owner(root, nm): i64 {
     var i = 0;
     while (i < vec_len(_dl_snap_names)) {
         var raw = vec_get(_dl_snap_names, i);
-        var set = vec_get(_dl_snap_sets, i);
         i = i + 1;
-        if (_src_ids_has(set, nm, nlen) == 0) { continue; }
+        if (_distlib_snap_has(i - 1, nm, nlen) == 0) { continue; }
         var owner = _distlib_resolve_dispatcher(root, raw);
         if (_distlib_vec_has(cands, owner) == 1) { continue; }
         var f = _distlib_is_fold(root, raw);
