@@ -344,18 +344,12 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 G=struct_value_codegen
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
-# A PRIVATE wine prefix under $T (never ~/.wine), torn down with its server dir on exit — the
-# defer_every_return_path.sh helper (6.7.11: the PE legs B7 / FPw).
+# A PRIVATE wine prefix under $T (never ~/.wine), torn down with its server dir on exit by
+# gate.inc's _wine_down (6.7.11: the PE legs B7 / FPw).
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 cd "$ROOT"
 ulimit -c 0 2>/dev/null
 fails=0

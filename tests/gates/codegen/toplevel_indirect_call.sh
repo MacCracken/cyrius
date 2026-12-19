@@ -67,17 +67,11 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL $G: mktemp -d failed (TMPDIR=${TMP
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $T — never the user's
 # ~/.wine or ~/.cache (a fresh prefix writes $HOME/.cache: mesa shader caches). The EXIT
 # teardown stops THIS prefix's wineserver and removes its server dir
-# (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
+# (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind (gate.inc's _wine_down). CHANGELOG [6.6.17]
 WP="$T/wp"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null
 REPRO=docs/development/issues/repros/2026-10-03-hisab-toplevel-fncall-capturing-closure-segv.cyr
 TCYR=tests/tcyr/crossos/closure_escape_dispatch.tcyr
