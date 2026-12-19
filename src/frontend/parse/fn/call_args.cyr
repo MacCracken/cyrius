@@ -424,7 +424,11 @@ fn _ess_anm(S, anoff): i64 {
 # ERR_IDENT for an argument refusal: the argument `anoff` — the result of a call to fn `afi`, or (-1) a name — and the
 # callee `fi`, each as the source spells it (`_fn_src_name`). The helper writes at one scratch, so the two names are
 # printed one after the other, not passed as ERR_IDENT's two offsets. CHANGELOG [6.7.14]
+# 6.7.23: the argument is pushed all the same, so the call parses on to its `;` and the next statement's own error is
+# reported (`a = f(p); b = zz;` lost the second), and an argument judged after its parse is reported at its first token,
+# where the caller puts the cursor (it was the token after it). CHANGELOG [6.7.23]
 fn _sarg_ident_err(S, msg, anoff, afi, tail, fi): i64 {
+    _refuse_in_sync(S);
     var cn = L64(_fnt_names + fi * 8);
     if (afi < 0) { return ERR_IDENT(S, msg, anoff, tail, _fn_src_name(S, fi, cn)); }
     if (_err_once(S, (((msg * 31 + anoff) * 31 + tail) * 31 + cn) * 8 + 3) == 0) { return 0; }
@@ -1182,7 +1186,11 @@ fn _dro_take(S, b): i64 {
 # `_dlo_h` (`_HTLOAD`; the right operand's through `_opd_operand`).
 fn _dro_check(S, fi, k): i64 {
     if (_dlo_sid >= 2048) { return _dro_vcheck(S, fi, k); }   # 6.7.12: a vector's (`_dlo_vec`)
-    return _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    var en = GTI(S);
+    STI(S, _dlo_beg);
+    var r = _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    STI(S, en);
+    return r;
 }
 # The taken dereference's tokens from `a` (its `*`, or past it) to its end, as the source spells them; else (6.7.11) the
 # operand's last name: `*gu<U>()` names `gu`.
@@ -1800,7 +1808,10 @@ fn _sarg_byval_small(S, fi, argc): i64 {
         af = 0 - 1;
     }
     _mv_small_arg(S, fi, argc, st);   # 6.7.11: a multi-value call is no struct value
+    var en = GTI(S);
+    STI(S, st);
     _sarg_type_errf(S, fi, argc, asid, an, af);
+    STI(S, en);
     if (_hl_byval(S, fi, argc) == 1) { _hl_byval_arg(S, fi, argc, st, ps); }
     else { _istr_arg(S, fi, argc, st); }   # 6.7.13 (D7 (1)): an inline `Str` into `s: Str` passes its header
     EPUSHR(S);

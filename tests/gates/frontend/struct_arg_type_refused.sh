@@ -1261,9 +1261,9 @@ for leg in x86 a64 cx pe; do
         pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$D/ds1.cyr" > "$D/ds1.bin" 2> "$D/ds1.err" || rc=$? ;;
     esac
     at=$(grep '^error' "$D/ds1.err" | sed 's/^error:<source>:\([0-9]*:[0-9]*\):.*/\1/' | tr '\n' ' ')
-    if [ "$rc" = 0 ] || [ -s "$D/ds1.bin" ] || [ "$at" != "10:37 11:65 12:51 13:58 " ] \
+    if [ "$rc" = 0 ] || [ -s "$D/ds1.bin" ] || [ "$at" != "10:37 11:58 12:51 13:58 " ] \
        || ! grep -q "10:37: cannot pass '\*gps(&s)' to a parameter that is not a pointer to its struct type in a call to 'ri'" "$D/ds1.err" \
-       || ! grep -q "11:65: cannot pass '\*gu(pu)' $MA 'take8'" "$D/ds1.err" \
+       || ! grep -q "11:58: cannot pass '\*gu(pu)' $MA 'take8'" "$D/ds1.err" \
        || ! grep -q "12:51: .* got \`\*gu(pu)\` (a \`U8\`)" "$D/ds1.err" \
        || ! grep -q "13:58: cannot copy '\*h\.pu' into a variable of a different struct/vector type: 's'" "$D/ds1.err"; then
         bad="$bad $leg(rc=$rc, errors at [$at]: $(grep '^error' "$D/ds1.err" | head -1))"

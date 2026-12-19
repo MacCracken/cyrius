@@ -832,8 +832,8 @@ fn run(): i64 {
 }
 syscall(60, run());
 EOF2
-SM1="error:<source>:9:23: cannot pass 'S2.dup' to a parameter of a different struct type in a call to 'rq'"
-SM2="error:<source>:10:22: cannot pass 'S2.dup' to a parameter that is a pointer to a vector type in a call to 'rd'"
+SM1="error:<source>:9:16: cannot pass 'S2.dup' to a parameter of a different struct type in a call to 'rq'"
+SM2="error:<source>:10:15: cannot pass 'S2.dup' to a parameter that is a pointer to a vector type in a call to 'rd'"
 for lg in x86 x86:CYRIUS_IR=3 $OTHER; do
     n=$(printf 'sm1_%s' "$lg" | tr -c 'a-zA-Z0-9' '_')
     rc=0; build_leg "$lg" "$D/sm1.cyr" "$D/$n" || rc=$?

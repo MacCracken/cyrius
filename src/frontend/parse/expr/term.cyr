@@ -668,7 +668,11 @@ fn _op_lhs_check(S, fi, stype, beg): i64 {
     if (TOKTYP(S, nt) == 10) { nt = nt + 1; }
     var nm = L64(S + 0x1A6018 + (stype - 1) * 8);
     if (TOKTYP(S, nt) == 2) { nm = TOKVAL(S, nt); }
-    return _sarg_type_err(S, fi, 0, stype, nm);
+    var en = GTI(S);
+    STI(S, beg);   # 6.7.23: a refusal is reported at the operand
+    var r = _sarg_type_err(S, fi, 0, stype, nm);
+    STI(S, en);
+    return r;
 }
 # 1 = the operand [b, e) just parsed is a struct VALUE: its recorded type is a struct (a name, under
 # parentheses too; 6.7.11: `-s`, `~s` and `k * s` are integers, `_int_st`), or it is one whole method /
