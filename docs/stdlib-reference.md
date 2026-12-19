@@ -330,8 +330,20 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_byte` | `fmt_byte(b)` | Print byte as 2-digit hex |
 | `fmt_int_buf` | `fmt_int_buf(n, buf) → len` | Integer to buffer |
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
+| `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
+| `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
 | `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
 | `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
+
+`fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
+f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one
+(`0.2`, `0.4`), and a tie at 0 decimals did not go to the even number (3.5 was `3.0`, now `4.0`). The layout is their
+own and did not change; it differs from `{:.N}` in four places:
+
+- there is always a point and a digit after it: 2.5 at 0 decimals is `2.0`, not `2`;
+- from 1e20 up the form is `1.0e+20`, not every integer digit;
+- digits past the 18th decimal are `0`: 0.1 at 20 is `0.10000000000000000600`;
+- a NaN prints its sign bit, `nan` or `-nan` (x86's `0.0 / 0.0` has it set), not `NaN`.
 
 ### args.cyr
 
