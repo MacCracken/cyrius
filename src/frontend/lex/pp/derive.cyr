@@ -3,59 +3,65 @@
 # ================================================================
 # Split from lex/pp.cyr at 6.7.18, unchanged; lex.cyr includes lex/pp/ in source order. CHANGELOG [6.7.18]
 
-# "#derive(Serialize)" = 23 64 65 72 69 76 65 28 53 65 72 69 61 6C 69 7A 65 29
-# v6.6.6 — the closing `)` must END the name (PP_NAMEBOUND), or a COMMENT arms the
-# derive machinery and silently changes the emitted binary. CHANGELOG [6.6.6]
-fn ISDERIVE(S, pos, bl): i64 {
-    if (pos + 18 >= bl) { return 0; }
-    if (load8(S + pos) != 35) { return 0; }
-    if (load8(S + pos + 1) != 100) { return 0; }
-    if (load8(S + pos + 2) != 101) { return 0; }
-    if (load8(S + pos + 3) != 114) { return 0; }
-    if (load8(S + pos + 4) != 105) { return 0; }
-    if (load8(S + pos + 5) != 118) { return 0; }
-    if (load8(S + pos + 6) != 101) { return 0; }
-    if (load8(S + pos + 7) != 40) { return 0; }
-    if (load8(S + pos + 8) != 83) { return 0; }
-    if (load8(S + pos + 9) != 101) { return 0; }
-    if (load8(S + pos + 10) != 114) { return 0; }
-    if (load8(S + pos + 11) != 105) { return 0; }
-    if (load8(S + pos + 12) != 97) { return 0; }
-    if (load8(S + pos + 13) != 108) { return 0; }
-    if (load8(S + pos + 14) != 105) { return 0; }
-    if (load8(S + pos + 15) != 122) { return 0; }
-    if (load8(S + pos + 16) != 101) { return 0; }
-    if (load8(S + pos + 17) != 41) { return 0; }
-    if (PP_NAMEBOUND(S, pos + 18, bl) == 0) { return 0; }
-    return 1;
-}
+# ⛔ 6.7.23 — A `#derive(..)` LINE IS READ BY ONE READER, DERIVE_LINE (lex/derive_line.cyr), which the tools share; three
+# byte-by-byte copies of `#derive(Serialize)`, `(Deserialize)` and `(accessors)` stood here and in accessor.cyr, and any
+# other line was a comment. D15 (the user's decision, 2026-12-19): the build stops and names the word. CHANGELOG [6.7.23]
+var _pp_dl[64];   # DERIVE_LINE's record of the line read last (48 bytes of it; 64 bytes under cybs, 512 under cycc)
 
-# "#derive(Deserialize)" = 20 bytes
-# v6.6.6 — same word boundary as ISDERIVE. See PP_NAMEBOUND. CHANGELOG [6.6.6]
-fn ISDERIVE_DE(S, pos, bl): i64 {
-    if (pos + 20 >= bl) { return 0; }
-    if (load8(S + pos) != 35) { return 0; }
-    if (load8(S + pos + 1) != 100) { return 0; }
-    if (load8(S + pos + 2) != 101) { return 0; }
-    if (load8(S + pos + 3) != 114) { return 0; }
-    if (load8(S + pos + 4) != 105) { return 0; }
-    if (load8(S + pos + 5) != 118) { return 0; }
-    if (load8(S + pos + 6) != 101) { return 0; }
-    if (load8(S + pos + 7) != 40) { return 0; }
-    if (load8(S + pos + 8) != 68) { return 0; }
-    if (load8(S + pos + 9) != 101) { return 0; }
-    if (load8(S + pos + 10) != 115) { return 0; }
-    if (load8(S + pos + 11) != 101) { return 0; }
-    if (load8(S + pos + 12) != 114) { return 0; }
-    if (load8(S + pos + 13) != 105) { return 0; }
-    if (load8(S + pos + 14) != 97) { return 0; }
-    if (load8(S + pos + 15) != 108) { return 0; }
-    if (load8(S + pos + 16) != 105) { return 0; }
-    if (load8(S + pos + 17) != 122) { return 0; }
-    if (load8(S + pos + 18) != 101) { return 0; }
-    if (load8(S + pos + 19) != 41) { return 0; }
-    if (PP_NAMEBOUND(S, pos + 20, bl) == 0) { return 0; }
-    return 1;
+# 1 `#derive(Serialize)`, 2 `#derive(Deserialize)`, 4 `#derive(accessors)` at `base + dip` (the bits of S+0x197F08); -1
+# for a `#derive(..)` line that is refused (`_pp_dline_bad`, from the record); 0 for any other line, a comment too.
+fn _pp_dkind(base, dip, bl): i64 {
+    var r = DERIVE_LINE(base, dip, bl, &_pp_dl);
+    if (r == 2) { return 0 - 1; }
+    if (r == 0) { return 0; }
+    return load64(&_pp_dl);
+}
+# Refuse the line `_pp_dkind` just answered -1 for, at the text that is wrong, and stop.
+fn _pp_dline_bad(S, base): i64 {
+    var why = load64(&_pp_dl + 16);
+    var at = load64(&_pp_dl + 24);
+    var n = load64(&_pp_dl + 32);
+    _pp_err_head(S, base, at);
+    PRSTR("#derive");
+    if (why == 2 || why == 3) { _pp_dword(load64(&_pp_dl)); }
+    if (why == 1) {
+        if (n == 0) { PRSTR(": no word in the parentheses"); } else { _pp_dline_say(": unknown word '", base + at, n); }
+        PRSTR(" -- the derives are Serialize, Deserialize and accessors\n");
+    }
+    if (why == 2) { _pp_dopt_bad(base + at, n); }
+    if (why == 3) { _pp_dline_say(": expected ',' or ')' before '", base + at, n); PRSTR("\n"); }
+    if (why == 4) { _pp_dline_say(": no ')' closes it on its line: '", base + at, n); PRSTR("\n"); }
+    _die(1);
+    return 0;
+}
+# `<pre><the n bytes at p, escaped>'`.
+fn _pp_dline_say(pre, p, n): i64 {
+    PRSTR(pre);
+    _ew_msg(p, n);
+    PRSTR("'");
+    return 0;
+}
+# `(<word>)` of a derive's bit `k`.
+fn _pp_dword(k): i64 {
+    if (k == 1) { PRSTR("(Serialize)"); }
+    if (k == 2) { PRSTR("(Deserialize)"); }
+    if (k == 4) { PRSTR("(accessors)"); }
+    return 0;
+}
+# The option (the `n` bytes at `p`) the line's word does not have. One that is itself a derive's word is Rust's
+# `#[derive(A, B)]`: cyrius writes a line each.
+fn _pp_dopt_bad(p, n): i64 {
+    var w = load64(&_pp_dl + 40);
+    if (n == 0) { PRSTR(": no option after the ','\n"); return 0; }
+    if (w > 0) {
+        PRSTR(": one derive a line -- write #derive");
+        _pp_dword(w);
+        PRSTR(" on a line of its own\n");
+        return 0;
+    }
+    _pp_dline_say(": unknown option '", p, n);
+    PRSTR(" (it takes none)\n");
+    return 0;
 }
 
 # Derive state: struct sizes for nested struct offset calculation.
@@ -293,12 +299,18 @@ fn PP_DTRIV(base, p, end): i64 {
     return p;
 }
 
-# 1 iff the `#` at `p` opens a preprocessor directive: first non-blank byte of its line, and
-# one of the words PP_PASS / PP_IFDEF_PASS act on there.
-fn PP_DISDIR(base, p, end): i64 {
+# 1 iff the byte at `p` is the first of its line that is no blank.
+fn _pp_dlhead(base, p): i64 {
     var q = p;
     while (q > 0) { if (PP_DBLANK(load8(base + q - 1)) == 0) { break; } q = q - 1; }
     if (q > 0) { if (load8(base + q - 1) != 10) { return 0; } }
+    return 1;
+}
+
+# 1 iff the `#` at `p` opens a preprocessor directive: first non-blank byte of its line, and
+# one of the words PP_PASS / PP_IFDEF_PASS act on there.
+fn PP_DISDIR(base, p, end): i64 {
+    if (_pp_dlhead(base, p) == 0) { return 0; }
     if (ISIFDEF(base, p, end) == 1) { return 1; }
     if (ISIFNDEF(base, p, end) == 1) { return 1; }
     if (ISIF(base, p, end) == 1) { return 1; }
@@ -321,19 +333,42 @@ fn PP_DISDIR(base, p, end): i64 {
 # WHOLE `#derive` + declaration works. Armed only while `_pp_dS` is set. CHANGELOG [6.6.8]
 fn PP_DDIRCHK(base, p, end): i64 {
     if (_pp_dS == 0) { return 0; }
+    _pp_dinner(_pp_dS, base, p, end);
     if (PP_DISDIR(base, p, end) == 0) { return 0; }
     var n = 1;
     while (p + n < end) { if (CCLASS(load8(base + p + n)) < 2) { break; } n = n + 1; }
     _ew("error: #derive: a preprocessor directive (", 42);
     _ew(base + p, n);
     _ew(") inside the declaration of ", 28);
-    var S = _pp_dS;
-    var k = 0;
-    while (load8(S + 0x197020 + k) != 0) { k = k + 1; }
-    _ew(S + 0x197020, k);
+    _pp_dsname(_pp_dS);
     var hint = "; the derived code cannot follow a conditional field -- put the conditional around the whole #derive and declaration\n";
     _ew(hint, 117);
     _die(1);
+    return 0;
+}
+
+# ⛔ 6.7.23 — A `#derive(..)` LINE INSIDE A DERIVED DECLARATION (the `#` at `p`) IS REFUSED BY NAME. It derives nothing
+# there: the entry file's was refused by the next walk ("applies to a struct or an enum; the following declaration is
+# neither"), an included file's silently dropped, since no walk reads the expansion again. CHANGELOG [6.7.23]
+fn _pp_dinner(S, base, p, end): i64 {
+    if (_pp_dlhead(base, p) == 0) { return 0; }
+    var k = _pp_dkind(base, p, end);
+    if (k == 0) { return 0; }
+    if (k < 0) { _pp_dline_bad(S, base); }
+    _pp_err_head(S, base, p);
+    PRSTR("#derive");
+    _pp_dword(k);
+    PRSTR(" inside the declaration of ");
+    _pp_dsname(S);
+    PRSTR(" -- a derive stands above the declaration it applies to\n");
+    _die(1);
+    return 0;
+}
+
+# The name of the declaration being walked, for a message; before the name is read, what it is.
+fn _pp_dsname(S): i64 {
+    if (load8(S + 0x197020) == 0) { PRSTR("the type below it"); return 0; }
+    PRSTR(S + 0x197020);
     return 0;
 }
 
@@ -359,9 +394,9 @@ fn PP_DERIVE_BAD(S, c, msg, mlen): i64 {
 
 # Record the stacked-derive flag for the `#` line at `q` (see S+0x197F08 below).
 fn PP_DERIVE_FLAG(S, base, q, bl): i64 {
-    if (ISDERIVE(base, q, bl) == 1) { S64(S + 0x197F08, L64(S + 0x197F08) | 1); return 0; }
-    if (ISDERIVE_DE(base, q, bl) == 1) { S64(S + 0x197F08, L64(S + 0x197F08) | 2); return 0; }
-    if (ISDERIVE_ACC(base, q, bl) == 1) { S64(S + 0x197F08, L64(S + 0x197F08) | 4); }
+    var k = _pp_dkind(base, q, bl);
+    if (k < 0) { _pp_dline_bad(S, base); }
+    S64(S + 0x197F08, L64(S + 0x197F08) | k);
     return 0;
 }
 
@@ -408,14 +443,6 @@ fn PP_DERIVE_SKIPDIRS(S, base, ip, bl): i64 {
     return ip;
 }
 
-# 1 `#derive(Serialize)`, 2 `#derive(Deserialize)`, 3 `#derive(accessors)` at `base + dip`; 0 for any other line.
-fn _pp_dkind(base, dip, bl): i64 {
-    if (ISDERIVE(base, dip, bl) == 1) { return 1; }
-    if (ISDERIVE_DE(base, dip, bl) == 1) { return 2; }
-    if (ISDERIVE_ACC(base, dip, bl) == 1) { return 3; }
-    return 0;
-}
-
 # 6.7.21 (a33): the end of the `#derive` construct whose directive line starts at `ip`, for pass.cyr's
 # `_pp_derive_line`, which carries a construct verbatim to a later walk — the offset past its closing-`}` line, where
 # the derive's handlers stop (PP_PARSE_STRUCT_DEF: the stacked `#` and blank lines, the declaration from its line's
@@ -447,8 +474,9 @@ fn _pp_dspan(base, ip, bl): i64 {
 }
 
 # 1 iff a line pass acts on the line starting at `ls` (PP_PASS / PP_IFDEF_PASS's chains): an `include` or a `#ref`
-# at column 0; a `#@` marker, a conditional or `#define` (PP_DISDIR), a `#bounds`; with `dv` 1, a `#derive` too (one
-# inside a declaration's body; above the declaration a stacked `#derive` is the construct's own line).
+# at column 0; a `#@` marker, a conditional or `#define` (PP_DISDIR), a `#bounds`; a `#derive(..)` that is refused
+# (6.7.23), and with `dv` 1 any `#derive` (one inside a declaration's body; above the declaration a stacked `#derive` is
+# the construct's own line).
 fn _pp_dline_odd(base, ls, bl, dv): i64 {
     if (ISINCLUDE(base, ls, bl) == 1) { return 1; }
     if (ISREF(base, ls, bl) == 1) { return 1; }
@@ -458,7 +486,9 @@ fn _pp_dline_odd(base, ls, bl, dv): i64 {
     if (load8(base + d + 1) == 64) { return 1; }
     if (PP_DISDIR(base, d, bl) == 1) { return 1; }
     if (_bnd_word(base, d, bl) == 1) { return 1; }
-    if (dv == 1) { if (_pp_dkind(base, d, bl) > 0) { return 1; } }
+    var k = _pp_dkind(base, d, bl);
+    if (k < 0) { return 1; }
+    if (k > 0) { return dv; }
     return 0;
 }
 
@@ -762,7 +792,10 @@ fn PP_DVGRP(base, p, end): i64 {
                 p = p + 1;
             }
             if (d == 0) { return p + 1; }
-        } elif (c == 35) { p = PP_SKIPLINE(base, p, end); continue; }   # a `#` comment: its quotes and brackets are not code
+        } elif (c == 35) {   # a `#` comment: its quotes and brackets are not code
+            if (_pp_dS != 0) { _pp_dinner(_pp_dS, base, p, end); }
+            p = PP_SKIPLINE(base, p, end); continue;
+        }
         elif (c == 40 || c == 123) { d = d + 1; }
         elif (c == 41 || c == 125) { d = d - 1; if (d == 0) { return p + 1; } }
         p = p + 1;
@@ -1048,7 +1081,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # What ships here is the end of the silence.
     # ⚠ Byte-compared inline rather than with `memeq`: that lives in lib/string.cyr, which
     # cycc does not include, so a call here is an undefined symbol in the compiler itself.
-    # Every other keyword probe in this file (ISDERIVE and friends) is written the same way.
+    # Every other keyword probe in this file is written the same way.
     # v6.6.3 — SKIP A LEADING `public` / `pub` BEFORE PROBING FOR THE KEYWORD.
     # The probes below byte-compare the literal "struct " / "enum " AT ip, so
     # `public struct P { ... }` matched neither and fell into the "the following
@@ -1064,6 +1097,9 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # rejected by the language (tests/gates/frontend/visibility_private.sh), so there is
     # no third spelling to skip.
     _pp_decl_public = 0;
+    # 6.7.23: the `#` lines between `public`, the keyword and the name are the declaration's too (PP_DDIRCHK)
+    store8(S + 0x197020, 0);
+    _pp_dS = S;
     if (ip + 7 <= bl) {
         var _vp = 1;
         if (load8(src_base + ip)     != 112) { _vp = 0; }   # p
@@ -1146,7 +1182,6 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
         store8(S + 0x197020 + sni, c); sni = sni + 1; ip = ip + 1;
     }
     store8(S + 0x197020 + sni, 0);
-    _pp_dS = S;
     PP_DERIVE_HEADER(S, src_base, ip, bl, is_enum);
     var struct_start = decl_at;
     while (struct_start > 0) { if (load8(src_base + struct_start - 1) == 10) { break; } struct_start = struct_start - 1; }

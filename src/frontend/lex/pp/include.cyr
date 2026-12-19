@@ -135,7 +135,8 @@ var _pp_hostonly_name[128];    # the filename to name in the diagnostic (1024 B 
 #
 #   PP_IS_HOST_ONLY   `#host_onlyish note` marked the module host-only and refused
 #                     every `CYRIUS_KERNEL=1` build that included it
-#   ISDERIVE{,_DE,_ACC}  `#derive(Serialize)x note` ARMED the derive machinery and
+#   the `#derive` probes (since 6.7.23 one reader, lex/derive_line.cyr DERIVE_LINE, with LEXATTRBOUND's same rule)
+#                     `#derive(Serialize)x note` ARMED the derive machinery and
 #                     changed the emitted binary — rc=0 either way
 #   ISENDIF           `#endifoo note` CLOSED a conditional, so code inside a skipped
 #                     `#ifdef` was compiled into the binary

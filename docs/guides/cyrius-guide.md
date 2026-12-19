@@ -5332,6 +5332,22 @@ fn helper(): i64 { return 0; }
 # error: #derive(...) applies to a struct or an enum; the following declaration is neither
 ```
 
+**A `#derive(..)` line the compiler does not know stops the build and names the word (6.7.23).** The derives are
+`Serialize`, `Deserialize` and `accessors`, one to a line:
+
+```
+#derive(Sreialize)
+struct P { x; }
+# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
+```
+
+So is an option a derive does not have (`#derive(Serialize, arry)`), two derives in one line
+(`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a `#derive(..)` line inside a
+declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
+comment. What is a comment whole: `# derive(..)` with a space, `#derive` with no `(` right behind it, and a line whose `)`
+is followed by anything but a blank (`#derive(Serialize)x note`). Through 6.7.22 every line but the three exact spellings
+was a comment, so a misspelt derive generated nothing and the build was green until the codec was called.
+
 ⚠ Until v6.5.30 a derive on a non-struct was **silently accepted and generated nothing** — the
 build was green and the missing codec surfaced as an undefined symbol at link time, if at all.
 (Earlier still it generated a *misnamed* codec, because the parser skipped the width of
@@ -8006,7 +8022,8 @@ the comment's second word. That was a lexer defect written up as if it were a la
 and `#host_onlyish note` are comments. Until 6.6.6 they were byte prefixes, and there the
 failure was **silent rather than a diagnostic**: `#endifoo note` inside a skipped `#ifdef`
 CLOSED the conditional, so the code that should have been skipped was compiled into the binary;
-`#derive(Serialize)x note` armed the derive machinery and changed the emitted bytes;
+`#derive(Serialize)x note` armed the derive machinery and changed the emitted bytes (it is a comment; a `#derive(..)`
+line with an unknown word is [an error](#derive-applies-to-a-struct-or-an-enum--nothing-else), 6.7.23);
 `#host_onlyish note` in an included module refused every `--target=…-bare-metal-elf` build; and
 `#@srclinex 10` shifted every diagnostic in the file by one line. `#else` carried the rule from
 the start, which is why it was the only one that behaved.

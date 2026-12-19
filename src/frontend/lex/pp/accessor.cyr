@@ -3,32 +3,6 @@
 # ================================================================
 # Split from lex/pp.cyr at 6.7.18, unchanged; lex.cyr includes lex/pp/ in source order. CHANGELOG [6.7.18]
 
-# "#derive(accessors)" = 18 bytes: 35 100 101 114 105 118 101 40 97 99 99 101 115 115 111 114 115 41
-# v6.6.6 — same word boundary as ISDERIVE. See PP_NAMEBOUND. CHANGELOG [6.6.6]
-fn ISDERIVE_ACC(S, pos, bl): i64 {
-    if (pos + 18 >= bl) { return 0; }
-    if (load8(S + pos) != 35) { return 0; }
-    if (load8(S + pos + 1) != 100) { return 0; }
-    if (load8(S + pos + 2) != 101) { return 0; }
-    if (load8(S + pos + 3) != 114) { return 0; }
-    if (load8(S + pos + 4) != 105) { return 0; }
-    if (load8(S + pos + 5) != 118) { return 0; }
-    if (load8(S + pos + 6) != 101) { return 0; }
-    if (load8(S + pos + 7) != 40) { return 0; }
-    if (load8(S + pos + 8) != 97) { return 0; }
-    if (load8(S + pos + 9) != 99) { return 0; }
-    if (load8(S + pos + 10) != 99) { return 0; }
-    if (load8(S + pos + 11) != 101) { return 0; }
-    if (load8(S + pos + 12) != 115) { return 0; }
-    if (load8(S + pos + 13) != 115) { return 0; }
-    if (load8(S + pos + 14) != 111) { return 0; }
-    if (load8(S + pos + 15) != 114) { return 0; }
-    if (load8(S + pos + 16) != 115) { return 0; }
-    if (load8(S + pos + 17) != 41) { return 0; }
-    if (PP_NAMEBOUND(S, pos + 18, bl) == 0) { return 0; }
-    return 1;
-}
-
 # 6.7.10 (B7) — field `fi`'s builtin scalar type as an element descriptor (`_ek_of_code`: the
 # width in the low bits, 0x40 signed narrow, 0x20 float, 0x68 bool), 0 for anything else (a
 # struct, Str, Vec, cstring, an enum, untyped). Its type-name cell is NUL-terminated, and

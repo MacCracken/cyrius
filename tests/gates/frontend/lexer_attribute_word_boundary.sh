@@ -92,8 +92,8 @@
 #           (PP_LEXST_AT), so a string opened there hides the `}` and the fn below
 #           it, as it does for the compiler; F8b is anti-vacuous.
 #   D1..D6  the SAME root cause in the preprocessor (review round): PP_IS_HOST_ONLY
-#           and the three ISDERIVE* probes in src/frontend/lex/pp/derive.cyr and accessor.cyr, plus the
-#           fourth reader of `#derive` (programs/cyrius_api_surface.cyr). These
+#           and the `#derive` line, whose one reader since 6.7.23 is src/frontend/lex/derive_line.cyr
+#           DERIVE_LINE (three probes in lex/pp/ and a copy in programs/cyrius_api_surface.cyr before it). These
 #           fail SILENTLY rather than with a diagnostic, which is why they are here
 #           and not left to the filing's table: `#host_onlyish note` marked a module
 #           host-only and broke every bare-metal build that included it, and
@@ -140,6 +140,8 @@
 #         of any mutation here and the clearest proof the boundary is load-bearing.
 #   M9  `_api_derive_bound` in programs/cyrius_api_surface.cyr forced to 1
 #       → 1 FAIL: D6, listing four accessors for a comment
+#       6.7.23: the tool asks the compiler's reader, so the copy is gone. Its successor, the boundary test
+#       dropped from DERIVE_LINE (derive_options_refused.sh's `no_boundary`) → D3, D4 and D6 RED.
 #   M11 `_doc_attr_bound` in programs/cyrdoc.cyr forced to 1 → 1 FAIL: C4
 #   M12 `_doc_attr_bound` in programs/cyrdoc.cyr forced to 0 → 1 FAIL: C5
 #   M13 `_src_attr_bound` in cbt/core.cyr forced to 1 → 1 FAIL: C6 (6.6.8)
@@ -641,7 +643,7 @@ else
     fail=$((fail+1))
 fi
 
-# D3 — ISDERIVE. The comment form must be byte-identical to its spaced twin; on the
+# D3 — `#derive(Serialize)`. The comment form must be byte-identical to its spaced twin; on the
 # defect it COMPILED TOO, just to different bytes, so rc alone would not have caught it.
 printf '# derive(Serialize)x note\nstruct P { a: i64 }\nvar A = 42;\nsyscall(60, A);\n' > "$D/dvsp.cyr"
 printf '#derive(Serialize)x note\nstruct P { a: i64 }\nvar A = 42;\nsyscall(60, A);\n' > "$D/dvat.cyr"
@@ -694,9 +696,9 @@ else
 fi
 rm -f "$D/dacc1.bin" "$D/dacc0.bin" "$D/dvat.bin" "$D/dvsp.bin"
 
-# D6 — the FOURTH reader of this directive: programs/cyrius_api_surface.cyr copies the
-# compiler's derive detection to list synthesized accessors, and copied the missing
-# boundary with it. Expected is computed a different way again: the comment form's
+# D6 — programs/cyrius_api_surface.cyr, which lists the synthesized accessors: it copied the
+# compiler's derive detection, the missing boundary with it, until 6.7.23 (DERIVE_LINE is
+# both's now). Expected is computed a different way again: the comment form's
 # snapshot must equal the snapshot of a file carrying NO derive line at all.
 if build_tool cyrius_api_surface; then
     api_snap() {

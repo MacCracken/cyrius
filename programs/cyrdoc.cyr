@@ -92,12 +92,13 @@ fn _doc_bounds_at(line, si, len): i64 {
 # `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`, `#endplat`), `#define`, `#ref`,
 # `#bounds`, `#derive`, `#host_only` or a source marker (`#@file`, `#@srcline`, `#@incdir`,
 # `#@module`, `#@pkgver`): the words the preprocessor's predicates (src/frontend/lex/pp/:
-# ISIFDEF .. ISSRCLINE, ISDEFINE, ISREF, ISDERIVE, PP_IS_HOST_ONLY) consume, each ending at a
+# ISIFDEF .. ISSRCLINE, ISDEFINE, ISREF, _pp_dkind, PP_IS_HOST_ONLY) consume, each ending at a
 # blank or the line's end — the word boundary `_lex_attr_is` applies. `#bounds` ends where
 # `_bnd_word` ends it (`_doc_bounds_at`): every `#bounds` line is honoured or refused, never a
-# comment. Any `#derive` word line (ending at a blank, the line's end or `(`) is taken as a
-# directive: the three spellings the preprocessor consumes (`#derive(Serialize)`,
-# `(Deserialize)`, `(accessors)`) and a misspelt one alike. Such a line is no doc comment:
+# comment. A `#derive(..)` line is the preprocessor's own reader's (src/frontend/lex/derive_line.cyr
+# DERIVE_LINE, since 6.7.23: one it reads or one it refuses; `#derive(Serialize)x note` is a comment
+# to both), and `#derive` before a blank or at the line's end is taken as a directive too. Such a line is no doc
+# comment:
 # `#endif` above a fn was its whole documentation (`--check` passed it, and the markdown read
 # "endif"), and a doc above `#ifndef X` / `fn f` came out as "ifndef X". CHANGELOG [6.7.21]
 fn _doc_dir_at(line, si, len): i64 {
@@ -114,7 +115,9 @@ fn _doc_dir_at(line, si, len): i64 {
     if (_lex_attr_is(line, si, len, "define", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "ref", 0) > 0) { return 1; }
     if (_doc_bounds_at(line, si, len) > 0) { return 1; }
-    if (_lex_attr_is(line, si, len, "derive", 1) > 0) { return 1; }
+    if (_lex_attr_is(line, si, len, "derive", 0) > 0) { return 1; }
+    var dl[48];
+    if (DERIVE_LINE(line, si, len, &dl) != 0) { return 1; }
     if (_lex_attr_is(line, si, len, "host_only", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "@file", 0) > 0) { return 1; }
     if (_lex_attr_is(line, si, len, "@srcline", 0) > 0) { return 1; }
