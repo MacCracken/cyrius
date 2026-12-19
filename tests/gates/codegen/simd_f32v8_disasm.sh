@@ -10,12 +10,15 @@
 # compiler that emitted nothing) is a FAIL; only a real ELF objdump cannot disassemble is a SKIP.
 # The compiler is $CYCC (the tree's build/cycc by default). CHANGELOG [6.7.21]
 # Mutants (programs/dev/mutate.cyr): vaddps' vvvv field off by one register, fma's c loaded into ymm1, dot without its
-# vzeroupper, the scalar tail emitted for a literal 8, and the fma tail's opcode 213 for 231.
+# vzeroupper, the scalar tail emitted for a literal 8, the fma tail's opcode 213 for 231, dot's sum folded once instead of
+# twice, and dot's result taken from xmm0.
 # mutant: vvvv src/backend/x86/float.cyr EMIT_F32V8_LOOP "EB(S, 0xFC); EB(S, _VK_ARITH(op));" => "EB(S, 0xF4); EB(S, _VK_ARITH(op));" -> "vaddps ymm0,ymm0,ymm1: found 0"
 # mutant: fma_load src/backend/x86/float.cyr EMIT_F32V8_FMADD "EB(S, 0x10); EB(S, 0x14); EB(S, 0xB2);" => "EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);" -> "vmovups ymm1,[rdx+rsi*4] load (every kernel): found 6"
 # mutant: dot_vzeroupper src/backend/x86/float.cyr EMIT_F32V8_DOT "EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);" => "" -> "every kernel): found 4"
 # mutant: literal_tail src/frontend/parse/expr/intrin.cyr _simd_tail "return 0;" => "return 1;" -> "a literal count of 8 emitted the scalar tail"
 # mutant: fma_tail src/backend/x86/float.cyr EMIT_F32V8_FMADD "EB(S, 0x79); EB(S, 0xB9);" => "EB(S, 0x79); EB(S, 0xA9);" -> "fused fma tail"
+# mutant: dot_one_fold src/backend/x86/float.cyr EMIT_F32V8_DOT "EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);   # haddps xmm2, xmm2  (2" => "# (2" -> "dot's fold to one lane): found 1"
+# mutant: dot_result_reg src/backend/x86/float.cyr EMIT_F32V8_DOT "EB(S, 0x7E); EB(S, 0xD0);" => "EB(S, 0x7E); EB(S, 0xC0);" -> "movd eax,xmm2 (dot's result): found 0"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: simd_f32v8_disasm: cannot cd to $ROOT"; exit 1; }
@@ -75,6 +78,8 @@ check 1 "c5 ec 57 d2 *[[:space:]]+vxorps.*ymm2"         "vxorps ymm2,ymm2,ymm2 (
 check 1 "c5 ec 58 d0 *[[:space:]]+vaddps.*ymm2"         "vaddps ymm2,ymm2,ymm0 (dot's accumulate)"
 check 1 "c4 e3 7d 19 d1 01 *[[:space:]]+vextractf128"   "vextractf128 xmm1,ymm2,1 (3-byte VEX + imm8)"
 check 1 "c5 e8 58 d1 *[[:space:]]+vaddps.*xmm"          "vaddps xmm2,xmm2,xmm1 (L=0 128-bit fold)"
+check 2 "f2 0f 7c d2 *[[:space:]]+haddps.*xmm2"         "haddps xmm2,xmm2 (4 lanes, 2, 1: dot's fold to one lane)"
+check 1 "66 0f 7e d0 *[[:space:]]+movd.*xmm2"           "movd eax,xmm2 (dot's result)"
 
 # A literal count of 8 (every call above) emits NO scalar tail (6.7.19): the lib wrappers keep
 # their bytes and size.
