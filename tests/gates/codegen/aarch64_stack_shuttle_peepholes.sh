@@ -52,6 +52,7 @@
 #   M7 JE branches on c, not !c (`nc ^ 1` for both)          -> B1 RED, B3 RED
 #   M8 EPOPARG emits `mov x0, xN` (operands swapped)          -> C1, C2, A3, B3 RED (every call)
 #   M9 EPOPARG back to the n == 0 cancel only                 -> C1 RED (5 pairs left)
+#   M10 (6.7.23) x86 `_fx_opnds` without its `_cg_stamps_void` call -> A5 RED
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
