@@ -80,7 +80,7 @@ refused "N after a declaration" x86_64 n2.cyr 'error:dep_low.cyr:3:3: `object;`'
 # a struct's error: pass 1 alone reports it, so a latch held past the mode line would lose it
 printf 'kernel;\nstruct Q { a: Foo; }\n' > "$T/dep_two.cyr"
 printf 'include "dep_two.cyr"\nsyscall(60, 7);\n' > "$T/n3.cyr"
-( cd "$T" && "$CC" < n3.cyr > o.bin 2> o.err )
+( cd "$T" && "$CC" < n3.cyr > o.bin 2> o.err ) || true   # refused; the rows read o.err
 if [ "$(grep -c '^error:dep_two.cyr:[12]:' "$T/o.err" || true)" = 2 ]; then ok "N the next declaration's own error"
 else bad "N the next declaration's own error: $(grep '^error' "$T/o.err" | tr '\n' '|')"; fi
 
