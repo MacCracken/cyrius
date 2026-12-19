@@ -18,13 +18,25 @@
 # because the fake kernel answers mmap#27 with 0 — which also makes "a spawn allocates nothing"
 # checkable: a single #27 would crash the probe. Real children, real pipes and the real kernel
 # are exercised on agnos-qemu (see CHANGELOG [6.6.8]); this gate is the off-target contract.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the wait back to one poll; the write end closed after the read; a
+# #43 without CLEANFD; an empty pipe taken as EOF; a signal death read as an exit; a refused verb that makes no
+# #43; a 17th argument let through; a Str read as a cstr. CHANGELOG [6.7.22]
+# mutant: one_poll lib/process_agnos.cyr _agp_wait "var st = sys_waitpid_block(pid);" => "var st = sys_waitpid(pid);" -> "the wait is WAIT_BLOCK on pid 2"
+# mutant: late_close lib/process_agnos.cyr _agp_capture "    sys_close(wfd);\n    if (pid < 0) { sys_close(rfd); return pid; }\n    var total = _agp_drain(rfd, buf, buflen);" => "    if (pid < 0) { sys_close(wfd); sys_close(rfd); return pid; }\n    var total = _agp_drain(rfd, buf, buflen);\n    sys_close(wfd);" -> "the child's write end is closed BEFORE the first read"
+# mutant: dirty_fds lib/process_agnos.cyr _agp_spawn "return sys_spawn_argv(b, len, e, elen, SPAWN_F_CLEANFD);" => "return sys_spawn_argv(b, len, e, elen, 0);" -> "#43 is the flagged form"
+# mutant: empty_is_eof lib/process_agnos.cyr _agp_drain "if (n == 0 - 2) { sys_sleep_ms(1); }" => "if (n == 0 - 3) { sys_sleep_ms(1); }" -> "is retried, never taken as EOF"
+# mutant: signal_is_exit lib/process_agnos.cyr _agp_wait_exit "    if (WIFSIGNALED(st) == 1) { return 0 - 1; }\n" => "" -> "exec_vec on a SIGKILLed child: -1"
+# mutant: bare_refusal lib/process_agnos.cyr _agp_refuse "    _agnos_spawn_refuse();\n" => "" -> "each refused call makes ONE refusal #43"
+# mutant: argc_unbounded lib/process_agnos.cyr _agp_argv_vec "    if (argc > SPAWN_ARGC_MAX) { return 0 - 1; }\n" => "" -> "17 entries: -1, refused before any spawn"
+# mutant: str_as_cstr lib/process_agnos.cyr _agp_put_elem "if (is_str == 1)" => "if (is_str == 3)" -> "exec_vec_str: 7, and the blob"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_process_spawn: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL agnos_process_spawn: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL agnos_process_spawn: no compiler at $CC"; exit 1; }
 fails=0
 check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"
@@ -92,7 +104,7 @@ check "#43 is the flagged form: len 22 | SPAWN_F_ARGV | SPAWN_F_CLEANFD (0x30016
 check "the argv blob carries every argument — a space and an EMPTY one survive" \
     "/bin/child|one two||x|" "$(blob cap proc)"
 check "the child's write end is closed BEFORE the first read (else EOF never comes)" "4" \
-    "$(awk '$1 == "sc" && $2 == 6 { print $3; exit }' "$T/cap.proc.log")"
+    "$(awk '$1 == "sc" && $2 == 5 { exit } $1 == "sc" && $2 == 6 { print $3; exit }' "$T/cap.proc.log")"
 check "the wait is WAIT_BLOCK on pid 2 (0x100 | 2 = 258), not the #4 poll" "258" \
     "$(awk '$1 == "sc" && $2 == 4 { print $3; exit }' "$T/cap.proc.log")"
 check "5 bytes captured, exit code 7, no signal" "5 7 0" "$(mark cap proc 1)"

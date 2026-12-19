@@ -17,6 +17,16 @@
 # Axis 1 is the class check over a whole program; axis 2 keeps it from passing vacuously;
 # axis 3 proves no other target's output changed. CHANGELOG [6.6.7].
 #
+# 6.7.22 - axis 3 counted the zero in a disassembly nobody checked: an image llvm-objdump could not read held
+# none, so it passed. Each one must show code now.
+#
+# MUTATION (programs/dev/mutate.cyr runs these), one per axis: the zero gone; the zero written over a 4-argument
+# site's own a4; the zero on every target.
+# mutant: zero_gone src/backend/x86/emit.cyr ESCPOPS "    if (n < 5) { if (_TARGET_AGNOS == 1) { E3(S, 0xD23145); } }" => "" -> "agnos syscall sites reach the kernel"
+# mutant: own_a4_zeroed src/backend/x86/emit.cyr ESCPOPS "if (n < 5) {" => "if (n < 6) {" -> "axis2: expected >= 5 zeroed and >= 1 pop-r10 site"
+# mutant: every_target src/backend/x86/emit.cyr ESCPOPS "if (n < 5) { if (_TARGET_AGNOS == 1) { E3(S, 0xD23145); } }" => "if (n < 5) { E3(S, 0xD23145); }" -> "axis3: the CYRIUS_X=0 build emits"
+# CHANGELOG [6.7.22]
+#
 # SHELL-AGNOSTIC: disassemble to a file, then read it — never `objdump | grep -q` (SIGPIPE
 # under pipefail) — and `|| true` on every count (grep -c exits 1 on 0).
 set -u
@@ -24,8 +34,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_syscall_a4_defined: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL agnos_syscall_a4_defined: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL agnos_syscall_a4_defined: no compiler at $CC"; exit 1; }
 command -v llvm-objdump > /dev/null 2>&1 || {
     echo "FAIL agnos_syscall_a4_defined: llvm-objdump is required (a skipped disassembly would"
     echo "  make this gate pass over exactly the defect it exists for)"; exit 1; }
@@ -100,6 +110,8 @@ for t in CYRIUS_X=0 CYRIUS_MACHO=1 CYRIUS_TARGET_WIN=1; do
     env "$t" "$CC" < "$T/p.cyr" > "$T/o.out" 2>/dev/null || {
         echo "FAIL agnos_syscall_a4_defined axis3: the $t build failed"; exit 1; }
     llvm-objdump -d --no-show-raw-insn "$T/o.out" > "$T/o.dis" 2>/dev/null || true
+    [ "$(wc -l < "$T/o.dis")" -ge 1000 ] || {
+        echo "FAIL agnos_syscall_a4_defined axis3: llvm-objdump read only $(wc -l < "$T/o.dis") lines of the $t build — a count of 0 would mean nothing"; exit 1; }
     n=$(grep -c 'xorl.%r10d, %r10d' "$T/o.dis" || true)
     [ "$n" = "0" ] || {
         echo "FAIL agnos_syscall_a4_defined axis3: the $t build emits $n 'xor r10d, r10d' —"
