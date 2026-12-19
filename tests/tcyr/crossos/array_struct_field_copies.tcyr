@@ -5,9 +5,10 @@
 # write stays in the callee), a by-value return, a store into a struct field with guard bytes each side, `*p = s`, a
 # value global with a u8 global declared right after it, and a closure's capture; no two copies share an element. Then
 # the whole-field copy `s.w = t.w`: through every base, in parentheses, in a for step, onto itself, at N = 0, at an odd
-# size, the neighbours kept.
+# size, the neighbours kept; and between two members of one union that share bytes, up and down, array and struct.
 # WHY A CROSS-HOST TEST: the copies and the by-value classes are emitted per backend. Mutation: `FIELDSZ`
-# (src/frontend/parse/types/struct.cyr) answering one element for an array - every class row is red.
+# (src/frontend/parse/types/struct.cyr) answering one element for an array - every class row is red; `_fsc_up`
+# (parse/decl/field.cyr) answering 0 - the three "up" rows and the 15 byte one are red (1, 1, 1 for 1, 2, 3).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 
@@ -31,6 +32,13 @@ struct H104 { g: u8; s: C104; h: u8; }
 
 struct F { g: u8; w: u8[7]; h: u8; v: u8[7]; e: u8[0]; e2: u8[0]; }
 struct FO { k: u8; f: F; p: *F; }
+struct OP { a; b; c; }
+struct OA { z; b: i64[3]; }
+struct OS { z; b: OP; }
+struct OB { z: u8[3]; b: u8[15]; }
+union OV { a: i64[3]; s: OA; }
+union OT { a: OP; s: OS; }
+union OC { a: u8[15]; s: OB; }
 var gf = F { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 var G3 = C3 { 0, 0, 0 }; var GG3: u8 = 0x5A;
 var G7 = C7 { 0, 0, 0, 0 }; var GG7: u8 = 0x5A;
@@ -170,6 +178,28 @@ assert_eq(c_callp(), 0, "from and into a : *S call's result");
 assert_eq(c_step(), 0, "a for step");
 assert_eq(c_capture(), 0, "from a captured struct, inside the closure");
 assert_eq(c_zero(), 0, "N = 0 copies nothing");
+# Two members of one union that share bytes: the copy reads every source byte before it writes over it, whichever way
+# it goes. A byte array at an odd distance copies through overlapping words.
+fn u_up(): i64 { var v: OV; v.a[0] = 1; v.a[1] = 2; v.a[2] = 3; v.s.b = v.a; return v.s.b[0] * 100 + v.s.b[1] * 10 + v.s.b[2]; }
+fn u_down(): i64 { var v: OV; v.s.b[0] = 1; v.s.b[1] = 2; v.s.b[2] = 3; v.a = v.s.b; return v.a[0] * 100 + v.a[1] * 10 + v.a[2]; }
+fn u_ptr(v: *OV): i64 { v.a[0] = 4; v.a[1] = 5; v.a[2] = 6; v.s.b = v.a; return v.s.b[0] * 100 + v.s.b[1] * 10 + v.s.b[2]; }
+fn u_ptrs(): i64 { var v: OV; return u_ptr(&v); }
+fn u_sup(): i64 { var v: OT; v.a.a = 1; v.a.b = 2; v.a.c = 3; v.s.b = v.a; return v.s.b.a * 100 + v.s.b.b * 10 + v.s.b.c; }
+fn u_sdown(): i64 { var v: OT; v.s.b.a = 1; v.s.b.b = 2; v.s.b.c = 3; v.a = v.s.b; return v.a.a * 100 + v.a.b * 10 + v.a.c; }
+fn u_odd(): i64 {
+    var v: OC; for (var i = 0; i < 15; i += 1) { v.a[i] = i + 1; }
+    v.s.b = v.a;
+    for (var i = 0; i < 15; i += 1) { if (v.s.b[i] != i + 1) { return 100 + i; } }
+    v.a = v.s.b;
+    for (var i = 0; i < 15; i += 1) { if (v.a[i] != i + 1) { return 200 + i; } }
+    return 0;
+}
+assert_eq(u_up(), 123, "overlapping union members, up");
+assert_eq(u_down(), 123, "overlapping union members, down");
+assert_eq(u_ptrs(), 456, "the same through a *U, up");
+assert_eq(u_sup(), 123, "two struct members, up");
+assert_eq(u_sdown(), 123, "two struct members, down");
+assert_eq(u_odd(), 0, "15 bytes, 3 apart, both ways");
 var tf = F { 1, 60, 60, 60, 60, 60, 60, 60, 2, 70, 70, 70, 70, 70, 70, 70 };
 var ts = F { 1, 20, 21, 22, 23, 24, 25, 26, 2, 0, 0, 0, 0, 0, 0, 0 };
 tf.w = ts.w;
