@@ -46,8 +46,8 @@
 #      each exits non-zero with the file byte-for-byte and no temp beside it, and unconstrained
 #      writes the expected bytes (the formatted text from stdout mode; 80 lock lines for 80 lib
 #      files; 120 bundled fns). Tools are built from the tree into $D, never the live store.
-#   8. (6.6.6 bite 13 review) a replace keeps what the USER set: `cyrfmt --write` on a 0640
-#      source and through a symlink to a 0600 one, and `deps --lock` through a symlinked 0600
+#   8. (6.6.6 bite 13 review) a replace keeps what the USER set: `cyrfmt --write` on a 0660
+#      source and through a symlink to a 0600 one, and `deps --lock` through a symlinked 0660
 #      cyrius.lock — each mode unchanged (under umask 022), each link still a link, and the file
 #      it names holds the new bytes. lib/io.cyr file_write_atomic keeps the mode; file_replace_
 #      atomic / cbt's _aw_open_replace also write through the link. The vendored lib/<dep>.cyr
@@ -69,9 +69,9 @@
 #   g. cyrfmt + lib/io.cyr + cbt core/deps as first committed  -> axis 8 FAIL (mode 0640 -> 0644;
 #      (13b: file_write_atomic, plain _aw_open)                    link replaced, target unformatted;
 #                                                                 lock link replaced, 80 of 81 lines)
-#   h. _io_keep_mode dropped from file_write_atomic             -> axis 8 FAIL (0640/0600 -> 0644)
+#   h. _io_keep_mode dropped from file_write_atomic             -> axis 8 FAIL (0660 -> 0640, 6.7.22)
 #   i. cyrius.lock back on plain _aw_open                       -> axis 8 FAIL (lock link replaced)
-#   j. _io_keep_mode dropped from cbt's _aw_open                -> axis 8 FAIL (lock 0600 -> 0644)
+#   j. _io_keep_mode dropped from cbt's _aw_open                -> axis 8 FAIL (lock 0660 -> 0640)
 #   k. cyrfmt back on file_write_atomic                         -> axis 8 FAIL (link replaced)
 #   l. programs/ark.cyr as first committed (13b)                -> axis 4 FAIL (ark|ARK_DB_PATH,
 #                                                                 ark|ARK_LOG_PATH; ark|path dead)
@@ -97,14 +97,19 @@
 #   - `cbt/commands.cyr|cc4_t` matched no live site: bite 23 routed `cmd_soak` through
 #     `_self_host_step` -> `_pulsar_raw_compile`, whose own temp is the already-listed
 #     `cbt/pulsar.cyr|tmp`. Deleted, which is what the dead-entry arm exists to force.
+# Re-run by programs/dev/mutate.cyr (6.7.22): h, j, k, and cyrfmt's replace back on a truncating write.
+# mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
+# mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
+# mutant: link_replaced programs/cyrfmt.cyr _cf_replace "rc = _io_replace_atomic_in(\".\", path, buf, len);" => "rc = file_write_atomic(path, buf, len);" -> "axis 8: cyrfmt --write REPLACED the symlink"
+# mutant: truncating_replace programs/cyrfmt.cyr _cf_replace "rc = _io_replace_atomic_in(root, path + cut + 1, buf, len);" => "rc = file_write_all(path, buf, len);" -> "axis 5: cyrfmt --write TRUNCATED the source"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: tool_writes_never_truncate: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: no compiler at $CC"; exit 1; }
 TABLES="_categories_data.cyr _casefold_data.cyr _normalize_data.cyr"
 for t in $TABLES; do
     [ -s "lib/unicode/$t" ] || { echo "FAIL: lib/unicode/$t missing or empty — the committed tables are the expected values"; exit 1; }
@@ -350,21 +355,24 @@ grep -q 'write failed' "$D/a7b.out" || { fail "axis 7: distlib failed without sa
 # Modes are compared with `stat`'s own rendering of the fixture (a different route from the
 # tool's STAT_MODE read); a link must still be a link, and its target must hold the new bytes.
 _mode() { ls -ln "$1" | cut -c1-10; }
+# 6.7.22: 0660, under umask 022, is a mode NEITHER default leaves alone: a temp at 0644 widens it, and one created at
+# the file's own mode (6.7.18) comes out 0640 unless the umask's bits are given back. The fixtures were
+# 0640 and 0600, which that umask takes nothing from, so dropping _io_keep_mode had stopped going red.
 a8=0
 P8="$D/p8"; mkdir -p "$P8/real"
-cp "$D/x5.orig" "$P8/m640.cyr" && chmod 640 "$P8/m640.cyr"; want640=$(_mode "$P8/m640.cyr")
+cp "$D/x5.orig" "$P8/m660.cyr" && chmod 660 "$P8/m660.cyr"; want660=$(_mode "$P8/m660.cyr")
 cp "$D/x5.orig" "$P8/real/src.cyr" && chmod 600 "$P8/real/src.cyr"; want600=$(_mode "$P8/real/src.cyr")
 ln -s real/src.cyr "$P8/link.cyr" || { echo "FAIL: axis 8: cannot make the symlink fixture"; exit 1; }
-rc=0; ( umask 022 && exec "$D/bin/cyrfmt" --write "$P8/m640.cyr" ) > /dev/null 2>&1 || rc=$?
-{ [ "$rc" -eq 0 ] && cmp -s "$P8/m640.cyr" "$D/x5.want"; } || { fail "axis 8: cyrfmt --write did not format the 0640 fixture (rc=$rc)"; a8=1; }
-[ "$(_mode "$P8/m640.cyr")" = "$want640" ] || { fail "axis 8: cyrfmt --write reset the source's mode: $(_mode "$P8/m640.cyr"), was $want640"; a8=1; }
+rc=0; ( umask 022 && exec "$D/bin/cyrfmt" --write "$P8/m660.cyr" ) > /dev/null 2>&1 || rc=$?
+{ [ "$rc" -eq 0 ] && cmp -s "$P8/m660.cyr" "$D/x5.want"; } || { fail "axis 8: cyrfmt --write did not format the 0660 fixture (rc=$rc)"; a8=1; }
+[ "$(_mode "$P8/m660.cyr")" = "$want660" ] || { fail "axis 8: cyrfmt --write reset the source's mode: $(_mode "$P8/m660.cyr"), was $want660"; a8=1; }
 rc=0; ( cd "$P8" && umask 022 && exec "$D/bin/cyrfmt" --write link.cyr ) > /dev/null 2>&1 || rc=$?
 [ -L "$P8/link.cyr" ] || { fail "axis 8: cyrfmt --write REPLACED the symlink with a regular file (rc=$rc)"; a8=1; }
 cmp -s "$P8/real/src.cyr" "$D/x5.want" || { fail "axis 8: cyrfmt --write via a symlink left the file it names unformatted (rc=$rc)"; a8=1; }
 [ "$(_mode "$P8/real/src.cyr")" = "$want600" ] || { fail "axis 8: the symlinked source's mode was reset: $(_mode "$P8/real/src.cyr"), was $want600"; a8=1; }
-# deps --lock over a symlinked, 0600 cyrius.lock (the lock lives in the user's project)
+# deps --lock over a symlinked, 0660 cyrius.lock (the lock lives in the user's project)
 mkdir -p "$P6/shared"
-mv "$P6/cyrius.lock" "$P6/shared/real.lock" && chmod 600 "$P6/shared/real.lock" && ln -s shared/real.lock "$P6/cyrius.lock" \
+mv "$P6/cyrius.lock" "$P6/shared/real.lock" && chmod 660 "$P6/shared/real.lock" && ln -s shared/real.lock "$P6/cyrius.lock" \
   || { echo "FAIL: axis 8: cannot make the lock fixture"; exit 1; }
 wantl=$(_mode "$P6/shared/real.lock")
 echo "fn f81(): i64 { return 81; }" > "$P6/lib/mod_81.cyr"
@@ -373,7 +381,7 @@ n8=$(grep -c '  lib/mod_[0-9]*\.cyr$' "$P6/shared/real.lock" 2>/dev/null || echo
 [ -L "$P6/cyrius.lock" ] || { fail "axis 8: deps --lock REPLACED the symlinked cyrius.lock (rc=$rc)"; a8=1; }
 [ "$n8" -eq 81 ] || { fail "axis 8: deps --lock via a symlink did not relock the file it names (rc=$rc, $n8 of 81 lines)"; a8=1; }
 [ "$(_mode "$P6/shared/real.lock")" = "$wantl" ] || { fail "axis 8: deps --lock reset the lock's mode: $(_mode "$P6/shared/real.lock"), was $wantl"; a8=1; }
-[ "$a8" = 0 ] && echo "  ok: axis 8: cyrfmt --write and deps --lock keep the file's mode (0640/0600 under umask 022) and write THROUGH a symlink (the link stays, the file it names gets the bytes)"
+[ "$a8" = 0 ] && echo "  ok: axis 8: cyrfmt --write and deps --lock keep the file's mode (0660/0600 under umask 022) and write THROUGH a symlink (the link stays, the file it names gets the bytes)"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: tool_writes_never_truncate"; exit 1; fi
 echo "PASS tool_writes_never_truncate (a short write fails loudly and leaves the replaced file whole: gen_unicode_data, cyrfmt --write, deps --lock, distlib; no truncating write of a user or tree file in programs/ or cbt/; a replace keeps the file's mode and writes through a symlink)"
