@@ -1287,10 +1287,13 @@ fn _dl_dname_dbg(p, q, n): i64 {
     var j = 0;
     while (load8(q + j) != 0) { if (load8(p + j) != load8(q + j)) { break; } j = j + 1; }
     if (load8(q + j) == 0) { if (PP_CSEQ(p + j, "_debug") == 1) { return 1; } }
+    return _dl_dname_dbgh(p, n);
+}
+fn _dl_dname_dbgh(p, n): i64 {
     var b = 2;
     while (b <= 262144) {
         if ((n & b) != 0) {
-            j = 0;
+            var j = 0;
             while (load8(PP_DBG_HNAME(b, j)) != 0) { if (PP_CSEQ(p, PP_DBG_HNAME(b, j)) == 1) { return 1; } j = j + 1; }
         }
         b = b * 2;
