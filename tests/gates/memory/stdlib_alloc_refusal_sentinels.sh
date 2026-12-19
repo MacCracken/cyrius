@@ -654,8 +654,8 @@ fn main(): i64 {
     _fi_arm(6);
     var t7, v7 = http_get_r(url);
     _served("http_get_r", 6, is_err_result(t7) == 0 && http_status(v7) == 200);
-    sys_kill(load64(&pid), 9);
-    sys_waitpid(load64(&pid), 0, 0);
+    var srv = load64(&pid);
+    if (srv > 1) { sys_kill(srv, 9); sys_waitpid(srv, 0, 0); }   # a refused fork's -1 is every process
     return _rows_done();
 }
 var ec = main();
