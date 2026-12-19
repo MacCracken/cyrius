@@ -24,8 +24,8 @@
 #
 # Mutants (programs/dev/mutate.cyr): the stack constructor sent down the boxed path, its payload left out of the pair,
 # the two-field refusal dropped, and a nullary variant refused (the pre-v6.5.67 bound).
-# mutant: boxed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (is_stack_enum == 1) {\n                            # v6.5.55 — the whole point" => "if (is_stack_enum == 2) {\n                            # v6.5.55 — the whole point" -> "probe exit"
-# mutant: payload_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "EMOVRDXRAX(S);" => "" -> "probe exit"
+# mutant: boxed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (is_stack_enum == 1) {\n                            # v6.5.55 — the whole point" => "if (is_stack_enum == 2) {\n                            # v6.5.55 — the whole point" -> "probe exit 253"
+# mutant: payload_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "EMOVRDXRAX(S);" => "" -> "probe exit 164"
 # mutant: two_fields src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity > 1) { ERR_MSG(S, \"stack enum variant" => "if (ctor_arity > 9) { ERR_MSG(S, \"stack enum variant" -> "arity-2 stack variant COMPILED"
 # mutant: nullary src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity > 1) { ERR_MSG(S, \"stack enum variant" => "if (ctor_arity != 1) { ERR_MSG(S, \"stack enum variant" -> "nullary stack variant REFUSED"
 set -u
