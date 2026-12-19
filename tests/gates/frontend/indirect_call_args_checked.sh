@@ -35,6 +35,7 @@
 # mutant: star_kept src/frontend/parse/expr/callee.cyr _icall_word_fix "if (TOKTYP(S, _ssv_a) == 8) { _ssv_a = _ssv_a + 1; } else { PRSTR(\"&\"); }" => "PRSTR(\"&\");" -> "W4 "
 # mutant: every_parameter_by_value src/frontend/parse/expr/callee.cyr _icall_sarg "if (_icall_dynp(S, cfi, ord) == 0) { return 0; }" => "" -> "W20 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
+# mutant: tuple_judged_twice src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }" => "_sarg_type_errf(S, fi, argc, asid, an, af);" -> "R19 "
 set -u
 G=indirect_call_args_checked
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -125,6 +126,8 @@ refused R15 "a call's result at top level" "error:<source>:14:29: 'mp' returns a
 refused R16 "... another struct there" "$(diff 14:29 gp fe)" "${D}var gp: P = P { 1, 2, 3 };\nsyscall(60, callptr(&fe, 2, gp));\n"
 refused R17 "two calls and the next error" "$(diff 14:23 p fe)\n$(tag 15:23 N 'N()')\nerror:<source>:16:8: undefined variable 'zz' (missing include or enum?)" "${D}${L}a.a = callptr(&fe, 2, p);\na.a = callptr(&fu, 2, N);\nreturn zz; }\n"
 refused R18 "a vector, once" "error:<source>:14:38: cannot pass 'v' to a by-value struct parameter in a call to 'fe' - a vector is not a struct" "${D}${L}var v: f64v2; return callptr(&fe, 2, v); }\n"
+TV="tuple 'q' used as a value - take an element (\`t.0\`) or copy it whole into a tuple"
+refused R19 "a tuple into one of 8 bytes, once, as the direct call's" "error:<source>:14:51: $TV\nerror:<source>:15:14: $TV" "${D}${L}var q: (i64, i64) = (1, 2); a.a = callptr(&fa, 2, q);\nreturn fa(2, q); }\n"
 
 echo "K. what it takes"
 runs K1 "its struct, a constructor, a tuple literal" "${D}${L}return callptr(&fa, 2, a) + callptr(&fe, 2, e) + callptr(&fp, 2, p) + callptr(&fu, 2, N()) + callptr(&ft, 2, (3, 4)) - 26; }\n"
@@ -175,6 +178,6 @@ runs W20 "a known callee's word" "${V}${X}return callptr(&w, 3, e) + callptr(&iw
 runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((200 - SKIPS))
+FLOOR=$((204 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"
