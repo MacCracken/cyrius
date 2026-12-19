@@ -28,8 +28,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: aggregate_copy_assign_slots: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: aggregate_copy_assign_slots: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL aggregate_copy_assign_slots: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL aggregate_copy_assign_slots: no compiler at $CC"; exit 1; }
 
 run() {           # run <label> <expected-exit>; source on stdin
   cat > "$T/p.cyr"

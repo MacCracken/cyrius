@@ -167,11 +167,11 @@
 #   unmutated tree                                             PASS, 320 runs, 0 misaligned
 # ────────────────────────────────────────────────────────────────────────────────────────
 #
-# Skips gracefully off Linux/x86_64, or without gcc / build/cycc.
+# Skips gracefully off Linux/x86_64, or without gcc / a compiler.
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT" || { echo "FAIL: call_site_stack_alignment: cannot cd to $ROOT"; exit 1; }
-CYCC="$ROOT/build/cycc"
+CYCC=${CYCC:-"$ROOT/build/cycc"}
 
 uname_s=$(uname -s 2>/dev/null || echo unknown)
 uname_m=$(uname -m 2>/dev/null || echo unknown)
@@ -184,7 +184,7 @@ if ! command -v gcc >/dev/null 2>&1; then
     exit 77
 fi
 if [ ! -x "$CYCC" ]; then
-    echo "SKIP: build/cycc not built"
+    echo "SKIP: no compiler at $CYCC"
     exit 77
 fi
 

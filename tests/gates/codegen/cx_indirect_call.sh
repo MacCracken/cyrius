@@ -27,8 +27,10 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: cx_indirect_call: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
 
-cat src/main_cx.cyr | ./build/cycc > "$D/cc" 2>/dev/null; chmod +x "$D/cc"
-cat programs/cxvm.cyr | ./build/cycc > "$D/vm" 2>/dev/null; chmod +x "$D/vm"
+CC=${CYCC:-"$ROOT/build/cycc"}
+"$CC" < src/main_cx.cyr > "$D/cc" 2>/dev/null && [ -s "$D/cc" ] || { echo "FAIL: cx_indirect_call: $CC built no cx compiler from src/main_cx.cyr"; exit 1; }
+"$CC" < programs/cxvm.cyr > "$D/vm" 2>/dev/null && [ -s "$D/vm" ] || { echo "FAIL: cx_indirect_call: $CC built no cxvm from programs/cxvm.cyr"; exit 1; }
+chmod +x "$D/cc" "$D/vm"
 
 pass=0; fail=0
 eqcase() {  # $1 body  $2 params  $3 direct-args  $4 indirect-args

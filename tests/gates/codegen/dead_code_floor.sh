@@ -40,9 +40,9 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL dead_code_floor: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL dead_code_floor: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
+CC=${CYCC:-"$R/build/cycc"}
 FLOOR="$R/tests/fixtures/dead_code_floor.txt"
-[ -x "$CC" ] || { echo "FAIL dead_code_floor: no build/cycc"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL dead_code_floor: no compiler at $CC"; exit 1; }
 fails=0
 
 # ── axis 1 — per-fork floor of src/-defined unreachable fns ───────────────────────────────────
