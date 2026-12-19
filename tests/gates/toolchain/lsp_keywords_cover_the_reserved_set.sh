@@ -13,6 +13,12 @@
 # `await`), each checked still reserved. The server is built from the tree and DRIVEN: a document of
 # one word per line, `textDocument/semanticTokens/full`, and every line must come back as one token
 # of type 5 (keyword) covering the whole word — the end-to-end answer, not a grep of the source.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): `switch` out of the server's list, as through 6.7.21; a word the
+# compiler starts to reserve and the server does not know.
+# mutant: switch_plain programs/cyrius-lsp.cyr _lsp_is_keyword "if (memeq(buf + off, \"switch\", 6) == 1) { return 1; }" => "" -> "reserved words the server does not color as keywords: switch"
+# mutant: new_keyword src/common/util.cyr TOKNAME "return \"switch\"" => "return \"choose\"" -> "reserved words the server does not color as keywords: choose"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=lsp_keywords_cover_the_reserved_set
