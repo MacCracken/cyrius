@@ -1019,7 +1019,7 @@ rest is what the source already says.
 
 #### The reference tools read every declaration of a file (the user's decision D-a14, 2026-12-18; lane tools)
 
-`cyrius header`, `cyrius coverage` (`--exec` too), `cyrius api-surface`, `cyrius doc` / cyrdoc, `cyrius type-audit` and
+`cyrius header`, `cyrius coverage` (`--exec` too), `cyrius api-surface`, `cyrius doc` / cyrdoc, `cyrius_type_audit` and
 the LSP read the one declaration a LINE opens with. They read each one now, wherever it stands. No source changes, but
 what a project has checked in, or gates on, can move:
 - **`docs/api-surface.snapshot` can gain lines:** the second fn of a line, one after `object;`, a var, an enum or the `}`
@@ -1031,7 +1031,8 @@ what a project has checked in, or gates on, can move:
 - **`cyrius doc --check`** asks for a doc on them. The `#` block above a line documents each fn that starts on it; a
   comment in a body that a `} fn next(..) {` line closes documents neither. A fn in a multi-line string is asked for none.
 - **cyrdoc's markdown** has a signature that wraps in full, on one line (it was cut at the first), and
-  **`cyrius type-audit`** counts a fn whose parameter list wraps, so its totals rise.
+  **`cyrius_type_audit`** counts a fn whose parameter list wraps, so its totals rise. A file it cannot read is an error
+  by name, rc 1, where it was skipped; on an Intel Mac it counted no fn at all.
 - **`cyrius distlib`:** a profile that needs a stdlib leaf for such a fn alone gets that leaf.
 - **A checked-in header** from `cyrius header` gains the prototypes; regenerate it. A fn that returns the second struct
   of a line is sized, where the header was refused.
@@ -1042,7 +1043,7 @@ what a project has checked in, or gates on, can move:
   writes and the compiler registers; it was `m::dial/1`, once for each `mod` that had a `dial`. What a `#derive` there
   generates too: `m::net_P_x/1`. Such a project's first check reports every old name as removed, rc 1, and the new one as
   added: read the list once, then `cyrius api-surface --update`. A project with no `mod` sees no difference.
-- **cyrdoc** (`cyrius doc`, `--check` too) and **`cyrius type-audit`**'s list say `net_dial` there as well. A method goes
+- **cyrdoc** (`cyrius doc`, `--check` too) and **`cyrius_type_audit`**'s list say `net_dial` there as well. A method goes
   by its own name, as before. `cyrius header` and `cyrius coverage` have said `net_dial` since this release too.
 - **The LSP:** `net_dial(..)`, and `dial(..)` after `use net.dial;`, have a definition and a hover; the outline and the
   workspace search list `net_dial`.

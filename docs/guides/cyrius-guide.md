@@ -6823,12 +6823,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
 > did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
 > `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
-> `#derive` below the `mod` generates), `cyrius doc` and `cyrius type-audit` name it so too; a method goes by
+> `#derive` below the `mod` generates), `cyrius doc` and `cyrius_type_audit` name it so too; a method goes by
 > its own name. Pinned by `declarations_read_by_every_tool.sh` W11. The LSP finds the definition of
 > `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6).
 >
 > ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
-> is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius type-audit` and the
+> is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the
 > LSP, as it is to the compiler; so are a fn after `object;`, a var or the `}` of a longer fn, one whose
 > `pub` or `fn` is on a line of its own, and one in a top-level block. Through 6.7.21 each tool read the
 > declaration a line opens with and said nothing of the rest. An `impl` method or a trait's fn is no fn
@@ -7615,13 +7615,13 @@ line warns too; `sys_open (p, 0, 0)` and `syscall` followed by `(` on the next
 line are calls to the sys_open/getdents notes; `pub fn`, `public fn` and `#inline fn` names get
 the snake_case check (it used to see only a line-initial `fn `), and `cyrdoc --check` counts
 them too (it also used to read only the first 64 KB of a file) — and, since 6.7.11, a
-`const fn`, an `async fn` and a `#deprecated("…") fn`: cyrdoc and `cyrius type-audit` read a
+`const fn`, an `async fn` and a `#deprecated("…") fn`: cyrdoc and `cyrius_type_audit` read a
 declaration with the same reader as `cyrius header`, `coverage` and the LSP
 (`cbt/srcscan.cyr`), so an undocumented public `const fn` now fails `cyrdoc --check`.
 `cyrius header`, `cyrius api-surface` and the LSP balance a generic type's `<` `>` in a
 parameter (`p: Pair<i64, i64>` is one parameter; after the parameter's `=` a `<` is the
 operator), and `cyrius header` writes a variadic tail as C's `...` and a fully variadic
-`fn f(...)` as `f(void)`. Since 6.7.12 `cyrius type-audit` counts a generic fn (`fn g<T>(a: T)`,
+`fn f(...)` as `f(void)`. Since 6.7.12 `cyrius_type_audit` counts a generic fn (`fn g<T>(a: T)`,
 blanks around the `<..>` allowed as the compiler allows them; it required the `(` right after
 the name, so a public generic fn was missing from its counts), and `cyrius api-surface` writes a
 variadic fn as `name/MIN-` — `va/1-` for `fn va(n, ...)`, `zv/0-` for `fn zv(...)`: the `...`

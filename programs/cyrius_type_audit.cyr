@@ -13,10 +13,10 @@
 #     - lacks annotation: `fn foo(a, b) { ... }` → 0
 #   Groups by module. Reports counts + the unannotated-fn list.
 #
-# Usage:
-#   cyrius type-audit             # full audit, summary + list to stdout
-#   cyrius type-audit --summary   # counts only (CI-friendly)
-#   cyrius type-audit --module=NAME  # focus on one module
+# Usage, from the tree's root (the `cyrius` CLI has no verb for it):
+#   cyrius_type_audit             # full audit, summary + list to stdout
+#   cyrius_type_audit --summary   # counts only (CI-friendly)
+#   cyrius_type_audit --module=NAME  # focus on one module
 #
 # Exclusions:
 #   - `_`-prefixed (private convention)
@@ -40,35 +40,9 @@ var TOTAL_PUBLIC = 0;
 var TOTAL_ANNOTATED = 0;
 var SHOW_LIST = 1;
 var FOCUS_MODULE = 0;
-
-# Read whole file into a freshly alloc'd buffer, return (ptr, len)
-# via store64 to caller-provided len_out. Returns 0 on read failure.
-fn _read_file_all(path, len_out): i64 {
-    var fd = sys_open(path, 0, 0);
-    if (fd < 0) { return 0; }
-    var sz = _file_size_fd(fd);
-    if (sz <= 0) { sys_close(fd); return 0; }
-    var buf = alloc(sz + 1);
-    var total = 0;
-    var go = 1;
-    while (go == 1) {
-        var n = sys_read(fd, buf + total, sz - total);
-        if (n <= 0) { go = 0; }
-        else { total = total + n; if (total >= sz) { go = 0; } }
-    }
-    sys_close(fd);
-    store8(buf + total, 0);
-    store64(len_out, total);
-    return buf;
-}
-
-# Get file size via fstat on the open fd. 0 / negative on failure.
-fn _file_size_fd(fd): i64 {
-    var stat_buf[144];
-    var rr = sys_fstat(fd, &stat_buf);
-    if (rr < 0) { return 0; }
-    return load64(&stat_buf + 48);
-}
+# Directories that could not be listed (6.6.10) and files that could not be read (6.7.22) — each
+# one is named, and main() exits 1.
+var UNLISTED = 0;
 
 # The offset just past the balanced `<..>` whose `<` is at buf[p] — each `<` opens and each `>`
 # closes one level, so a `>>` / `>>>` closes two / three, as _asf_arity counts them — or -1 when
@@ -110,12 +84,23 @@ fn _ta_annotated(buf, p, len): i64 {
 # line-initial `fn ` counted here, so `pub fn`, `public fn`, `async fn`, `#inline fn` and `const fn`
 # were never public fns to the audit (2 of 7 spellings, 6.7.11), nor was the second fn of a line
 # (6.7.22, D-a14). A method counts, as it did. CHANGELOG [6.7.11] [6.7.22]
+# ⛔ 6.7.22 — the file was sized by an fstat read at Linux's st_size offset: on an Intel Mac every file
+# was empty ("total public fns: 0", rc 0) and the Windows build had no `sys_fstat` to link. And one that
+# could not be opened was skipped in silence, rc 0, its fns in neither count. CHANGELOG [6.7.22]
 fn _audit_file(path, mod_name): i64 {
-    var len_holder[1];
-    store64(&len_holder, 0);
-    var buf = _read_file_all(path, &len_holder);
-    if (buf == 0) { return 0; }
-    var len = load64(&len_holder);
+    var len = 0;
+    var buf = file_read_whole(path, &len);
+    if (buf == 0) {
+        sys_write(2, "error: cannot read file: ", 25);
+        sys_write(2, path, strlen(path));
+        sys_write(2, " (error ", 8);
+        var eb[24];
+        var el = fmt_int_buf(0 - len, &eb);
+        sys_write(2, &eb, el);
+        sys_write(2, ") — its fns were NOT audited\n", 31);
+        UNLISTED = UNLISTED + 1;
+        return 0;
+    }
     _src_blank_noncode(buf, len);
 
     var module_total = 0;
@@ -189,9 +174,6 @@ fn str_builder_add_byte_ptr(sb, ptr, n): i64 {
     }
     return 0;
 }
-
-# Directories that could not be listed (6.6.10) — each one is named, and main() exits 1.
-var UNLISTED = 0;
 
 # Walk a directory of .cyr files, audit each.
 # 6.6.10: CHECKED. `dir_list` read an unreadable directory as empty, so its fns silently left
