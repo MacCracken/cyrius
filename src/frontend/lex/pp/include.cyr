@@ -515,7 +515,9 @@ fn _pp_mod_scan(base, n, pos): i64 {
         if (st == 0) { if (ln > mend) {
                 var q = PP_SKIP_WS(base, p, n);
                 if (ISSRCLINE(base, q, n) == 1) {
-                    if (hit >= 0) { _pms_mod = hit; _pms_l0 = hl0; }
+                    # 6.7.22: `pos` past this line is the entry's own. `hit` still holds the module right above it, so
+                    # the entry's errors named that module, at a line it does not have. CHANGELOG [6.7.22]
+                    if (hit >= 0) { if (pos < p) { _pms_mod = hit; _pms_l0 = hl0; } }
                     return PP_SKIPLINE(base, q, n);
                 }
                 var c = _pp_modmark(base, p, n);

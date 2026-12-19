@@ -20,6 +20,8 @@
 # Mechanism now: markers are `#@file "NAME" BASE`; FM_BUILD packs BASE into the HIGH 32
 # bits of the entry's line-count word (the entry must stay 24 B so 1024 fit the band);
 # FM_LOOKUP adds it instead of assuming 1. Every emitter goes through PP_FMARK.
+#
+# mutant: entry_named_module src/frontend/lex/pp/include.cyr _pp_mod_scan "if (pos < p) { _pms_mod = hit; _pms_l0 = hl0; }" => "_pms_mod = hit; _pms_l0 = hl0;" -> "a stray #else in the entry"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="$ROOT/build/cycc"
@@ -79,10 +81,16 @@ echo "a #@srcline that is not honoured keeps its line:"
 chk "a 2nd #@srcline, error on line 3"   "#@srcline\nfn g(): i64 { return 1; }\n#@srcline\n${BAD}${USE}"                      '<source>:3'
 chk "a #@srcline in a module's lines"    "#@module \"m.cyr\" 4\nfn g(): i64 { return 1; }\n#@srcline\n${BAD}\n#@srcline\n${USE}" 'm.cyr:3'
 
+# 6.7.22 — the preprocessor's own errors (`_pp_mod_scan`): with a module's last line right above `#@srcline`, an error
+# in the ENTRY named the module, at a line past its end (`m.cyr:5` for `<source>:2`). Mutant: entry_named_module (the header).
+echo "a preprocessor error in the entry is the entry's, right below a module:"
+chk "a stray #else in the entry"         "#@module \"m.cyr\" 2\nvar a = 0;\nvar b = 0;\n#@srcline\nvar r = 0;\n#else\n${USE}"  '<source>:2'
+chk "a stray #else in the module"        "#@module \"m.cyr\" 2\nvar a = 0;\n#else\n#@srcline\nvar r = 0;\n${USE}"              'm.cyr:2'
+
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: diag-line-after-include — source lines survive include expansion (12 shapes)"
+    echo "PASS: diag-line-after-include — source lines survive include expansion (14 shapes)"
     exit 0
 fi
-echo "FAIL: diag-line-after-include — $fails of 12 shapes wrong"
+echo "FAIL: diag-line-after-include — $fails of 14 shapes wrong"
 exit 1
