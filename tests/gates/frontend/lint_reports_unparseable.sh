@@ -439,7 +439,7 @@ printf 'fn gsin(x): i64 { return f64_sin(x); }\nvar r = gsin(0);\n' > "$T/w/c_si
 printf 'include "lib/math.cyr"\n' > "$T/w/c_sin_ctx.cyr"
 printf 'fn ybuf(): i64 {\n    var buf[YK_SZ];\n    return 0;\n}\nvar r = ybuf();\n' > "$T/w/c_enum.cyr"
 printf 'enum YkSz { YK_SZ = 16; }\n' > "$T/w/c_enum_ctx.cyr"
-mkdir -p "$T/w/lib" && cp "$ROOT/lib/math.cyr" "$T/w/lib/math.cyr"
+mkdir -p "$T/w/lib" && cp "$ROOT/lib/math.cyr" "$ROOT/lib/cpuid.cyr" "$T/w/lib/"   # math includes cpuid (6.7.23)
 for f in c_sin c_enum; do
     s_rc=0
     ( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "$f.cyr" > /dev/null 2> "$T/ce" ) || s_rc=$?

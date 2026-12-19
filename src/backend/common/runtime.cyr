@@ -1372,6 +1372,7 @@ fn _cg_stamps_void(lo, hi): i64 {
     if (_cg_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
     if (_cg_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
     if (_cg_in(_lb_cp, lo, hi) == 1) { _lb_cp = 0 - 1; }
+    if (_cg_in(_esl_cp, lo, hi) == 1) { _esl_cp = 0 - 1; }
     if (_cg_in(_cfp, lo, hi) == 1) { _cfo = 0; }
     return 0;
 }
