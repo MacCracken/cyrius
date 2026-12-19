@@ -1,0 +1,115 @@
+# bench_array_field.bcyr — an inline array field `w: f64[12]` against what consumers wrote before it (6.7.22)
+#
+# Probe b1 of proposals/2026-12-02-inline-fixed-array-struct-fields.md as rows: one update is `x = x * 0.5 + 1.0` over 12
+# f64 elements, and each row's timed fn does 20 of them from the same start. The six spellings the proposal measured,
+# then the field:
+#   named_unrolled  12 named fields, written out by hand
+#   ptr_helper      12 consecutive fields, a `*f64` from a helper, `q[i]`
+#   load64          12 consecutive fields, `load64` / `store64(p + 8 * i)`
+#   if_chain        12 named fields, an `if` chain get / set per index
+#   side_buffer     a `w: *f64` field, `s.w[i]`
+#   local_array     a local `var a: f64[12]`, `a[i]`
+#   inline_array    a `w: f64[12]` field, `s.w[i]`
+# The claim under watch is inline_array against side_buffer and ptr_helper: within 6% (the proposal, 6.7.18).
+# The answer is exact: from x = i, 20 updates leave x - 2 at (i - 2) / 2^20, so the weighted sum counts the updates.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/bench.cyr"
+include "benches/bench_check.cyr"
+
+struct Named { k; o0: f64; o1: f64; o2: f64; o3: f64; o4: f64; o5: f64; o6: f64; o7: f64; o8: f64; o9: f64; o10: f64; o11: f64; }
+struct Side { k; w: *f64; }
+struct Inline { k; w: f64[12]; }
+
+var _named: i64[13];    # a Named, by its address
+var _inline: i64[13];   # an Inline
+var _buf: f64[12];      # the side buffer
+
+fn fill(q: *f64): i64 { for (var i = 0; i < 12; i += 1) { q[i] = f64_from(i); } return 0; }
+# sum((i + 1) * (x - 2) * 2^20): 416 after exactly 20 updates.
+fn answer(q: *f64): i64 {
+    var t: f64 = 0.0;
+    for (var i = 0; i < 12; i += 1) { t = t + f64_from(i + 1) * (q[i] - 2.0) * 1048576.0; }
+    return f64_to(t);
+}
+
+fn fields(s: *Named): *f64 { var q: *f64 = s; return q + 1; }   # o0, past k
+
+fn upd_named(s: *Named): i64 {
+    s.o0 = s.o0 * 0.5 + 1.0; s.o1 = s.o1 * 0.5 + 1.0; s.o2 = s.o2 * 0.5 + 1.0; s.o3 = s.o3 * 0.5 + 1.0;
+    s.o4 = s.o4 * 0.5 + 1.0; s.o5 = s.o5 * 0.5 + 1.0; s.o6 = s.o6 * 0.5 + 1.0; s.o7 = s.o7 * 0.5 + 1.0;
+    s.o8 = s.o8 * 0.5 + 1.0; s.o9 = s.o9 * 0.5 + 1.0; s.o10 = s.o10 * 0.5 + 1.0; s.o11 = s.o11 * 0.5 + 1.0;
+    return 0;
+}
+fn upd_ptr(s: *Named): i64 {
+    var q: *f64 = fields(s);
+    for (var i = 0; i < 12; i += 1) { q[i] = q[i] * 0.5 + 1.0; }
+    return 0;
+}
+fn upd_load(s: *Named): i64 {
+    var p = fields(s) + 0;
+    for (var i = 0; i < 12; i += 1) { var x: f64 = load64(p + 8 * i); store64(p + 8 * i, x * 0.5 + 1.0); }
+    return 0;
+}
+fn get(s: *Named, i): f64 {
+    if (i == 0) { return s.o0; } if (i == 1) { return s.o1; } if (i == 2) { return s.o2; } if (i == 3) { return s.o3; }
+    if (i == 4) { return s.o4; } if (i == 5) { return s.o5; } if (i == 6) { return s.o6; } if (i == 7) { return s.o7; }
+    if (i == 8) { return s.o8; } if (i == 9) { return s.o9; } if (i == 10) { return s.o10; }
+    return s.o11;
+}
+fn set(s: *Named, i, x: f64): i64 {
+    if (i == 0) { s.o0 = x; return 0; } if (i == 1) { s.o1 = x; return 0; } if (i == 2) { s.o2 = x; return 0; }
+    if (i == 3) { s.o3 = x; return 0; } if (i == 4) { s.o4 = x; return 0; } if (i == 5) { s.o5 = x; return 0; }
+    if (i == 6) { s.o6 = x; return 0; } if (i == 7) { s.o7 = x; return 0; } if (i == 8) { s.o8 = x; return 0; }
+    if (i == 9) { s.o9 = x; return 0; } if (i == 10) { s.o10 = x; return 0; }
+    s.o11 = x;
+    return 0;
+}
+fn upd_chain(s: *Named): i64 { for (var i = 0; i < 12; i += 1) { set(s, i, get(s, i) * 0.5 + 1.0); } return 0; }
+fn upd_side(s: *Side): i64 { for (var i = 0; i < 12; i += 1) { s.w[i] = s.w[i] * 0.5 + 1.0; } return 0; }
+fn upd_inline(s: *Inline): i64 { for (var i = 0; i < 12; i += 1) { s.w[i] = s.w[i] * 0.5 + 1.0; } return 0; }
+
+fn w_named(): i64 { var s: *Named = &_named; fill(fields(s)); for (var n = 0; n < 20; n += 1) { upd_named(s); } return answer(fields(s)); }
+fn w_ptr(): i64 { var s: *Named = &_named; fill(fields(s)); for (var n = 0; n < 20; n += 1) { upd_ptr(s); } return answer(fields(s)); }
+fn w_load(): i64 { var s: *Named = &_named; fill(fields(s)); for (var n = 0; n < 20; n += 1) { upd_load(s); } return answer(fields(s)); }
+fn w_chain(): i64 { var s: *Named = &_named; fill(fields(s)); for (var n = 0; n < 20; n += 1) { upd_chain(s); } return answer(fields(s)); }
+fn w_side(): i64 {
+    var s = Side { 0, &_buf };
+    fill(&_buf);
+    for (var n = 0; n < 20; n += 1) { upd_side(&s); }
+    return answer(&_buf);
+}
+fn w_local(): i64 {
+    var a: f64[12];
+    fill(&a);
+    for (var n = 0; n < 20; n += 1) { for (var i = 0; i < 12; i += 1) { a[i] = a[i] * 0.5 + 1.0; } }
+    return answer(&a);
+}
+fn w_inline(): i64 {
+    var s: *Inline = &_inline;
+    var q: *f64 = &_inline + offsetof(Inline, w);
+    fill(q);
+    for (var n = 0; n < 20; n += 1) { upd_inline(s); }
+    return answer(q);
+}
+
+fn main() {
+    alloc_init();
+    var N = 20000;
+    var all = vec_new();
+    if (bc_row(all, "array_field/named_unrolled", &w_named, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/ptr_helper", &w_ptr, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/load64", &w_load, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/if_chain", &w_chain, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/side_buffer", &w_side, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/local_array", &w_local, N, 416) != 0) { return 1; }
+    if (bc_row(all, "array_field/inline_array", &w_inline, N, 416) != 0) { return 1; }
+    bench_report_all(all);
+    return 0;
+}
+var exit_code = main();
+syscall(60, exit_code);
