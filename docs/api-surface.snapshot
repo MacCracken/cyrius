@@ -2764,6 +2764,8 @@ mabda::wgpu_texture_view_release/1
 mabda::workgroups_1d/2
 mabda::workgroups_2d/5
 main_aarch64_native::EMITMACHO_ARM64/1
+math::f16_from/1
+math::f16_to/1
 math::f32_clamp/3
 math::f32_copysign/2
 math::f32_fmod/2

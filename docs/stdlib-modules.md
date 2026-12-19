@@ -81,7 +81,8 @@ the category table is the *initial* fold, not the current pin (see
 - **6.7.23** — a new opt-in module, `float_text`: the exact fixed and exponent text of a float, Rust's `{:.N}`
   and `{:.Ne}`, and its shortest round-trip text, Rust's `{:?}` and `{}` and serde_json's, for a string builder or a
   buffer. New surface in `lib/math.cyr`: `f32_parse` / `f32_parse_n` /
-  `f32_parse_ok` and `f32_from_i64` / `f32_from_u64`, a decimal or an integer rounded once to binary32.
+  `f32_parse_ok` and `f32_from_i64` / `f32_from_u64`, a decimal or an integer rounded once to binary32, and
+  `f16_from` / `f16_to`, binary16.
 
 ## Categories
 

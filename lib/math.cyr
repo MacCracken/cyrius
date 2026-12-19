@@ -11,7 +11,7 @@
 #           (correctly rounded — a port of bayan 1.5.10's parser, CHANGELOG [6.6.13];
 #           f64_parse_n, the length-bounded form, CHANGELOG [6.7.9]); f32_parse, f32_parse_n,
 #           f32_parse_ok (the decimal rounded once to binary32), f32_from_i64, f32_from_u64
-#           (an integer rounded once; CHANGELOG [6.7.23]);
+#           (an integer rounded once; CHANGELOG [6.7.23]); f16_from, f16_to (binary16; CHANGELOG [6.7.23]);
 #           Rust's f64 / f32 surface (CHANGELOG [6.7.21]): the typed F64_MAX ..
 #           F64_NAN / F32_MAX .. F32_NAN constants, f64_is_nan / _is_finite /
 #           _is_infinite / _is_normal, f64_copysign, f64_sin_cos, f64_total_cmp,
@@ -1260,6 +1260,59 @@ fn f32_to_u16_sat(x): i64 { return f64_to_u16_sat(f32_to(x)); }
 fn f32_to_u32_sat(x): i64 { return f64_to_u32_sat(f32_to(x)); }
 # Rust's `x as u64` from an f32
 fn f32_to_u64_sat(x): i64 { return f64_to_u64_sat(f32_to(x)); }
+
+# ================================================================
+# BINARY16 (CHANGELOG [6.7.23])
+# ================================================================
+# The half-precision float a GPU image or vertex buffer holds (16 bits: sign, 5 of exponent, 10 of
+# fraction). Every port that fills one kept its own conversion
+# (issues/2026-11-15-f32-returns-consts-and-f16.md). Integer operations only, so every target gives
+# the same bits; no CPU dispatch (x86's F16C gives these answers too, a NaN's included).
+
+# x rounded to the nearest binary16, ties to even, as its pattern in the low 16 bits. From 65520 up it
+# is an infinity, at or below 2^-25 a zero of x's sign, below 2^-14 a subnormal; a NaN stays one,
+# quieted, its sign and top payload bits kept.
+fn f16_from(x: f32): i64 {
+    var b = load32(&x);
+    var s = (b >> 16) & 0x8000;
+    var a = b & _F32M_ABS;
+    if (a > _F32M_INF) { return s | 0x7E00 | ((a >> 13) & 0x3FF); }
+    if (a >= 0x477F_F000) { return s | 0x7C00; }
+    if (a <= 0x3300_0000) { return s; }
+    var e = a >> 23;
+    var r = (a - 0x3800_0000) >> 13;    # normal: the exponent rebased by 127 - 15, the top 10 fraction bits
+    var m = a;
+    var sh = 13;
+    if (e < 113) {                      # below 2^-14: whole units of 2^-24
+        m = (a & 0x7F_FFFF) | 0x80_0000;
+        sh = 126 - e;
+        r = m >> sh;
+    }
+    var half = 1 << (sh - 1);
+    var rem = m & ((1 << sh) - 1);
+    # A carry out of the fraction is the next exponent, and the least normal after the last subnormal.
+    if (rem > half || (rem == half && (r & 1) == 1)) { r = r + 1; }
+    return s | r;
+}
+
+# The f32 of the binary16 pattern in h's low 16 bits: exact, a subnormal and both infinities included;
+# a NaN is quieted.
+fn f16_to(h): f32 {
+    var s = (h & 0x8000) << 16;
+    var e = (h >> 10) & 31;
+    var m = h & 0x3FF;
+    if (e == 31) {
+        if (m == 0) { return s | _F32M_INF; }
+        return s | _F32M_INF | _F32M_QBIT | (m << 13);
+    }
+    if (e == 0) {
+        if (m == 0) { return s; }
+        e = 1;
+        while (m < 0x400) { m = m << 1; e = e - 1; }
+        m = m & 0x3FF;
+    }
+    return s | ((e + 112) << 23) | (m << 13);
+}
 
 # ================================================================
 # INTEGER UTILITIES
