@@ -126,6 +126,7 @@
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_peer_fake_kernel: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT

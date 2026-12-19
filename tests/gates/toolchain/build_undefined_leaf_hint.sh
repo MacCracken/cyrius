@@ -24,6 +24,7 @@
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: build_undefined_leaf_hint: no compiler at $CC"; exit 77; }

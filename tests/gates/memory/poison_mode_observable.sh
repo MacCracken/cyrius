@@ -20,6 +20,8 @@
 # which is the part that was missing — consumers' existing harnesses do not call
 # `fl_poison_enable()` themselves, and a mode nobody switches on is not a mode.
 set -eu
+# 6.7.22: every row says itself whether the mode is on under `CYRIUS_POISON=1 sh scripts/check.sh` too
+unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CLI="$ROOT/build/cyrius"
 [ -x "$CLI" ] || CLI="$HOME/.cyrius/bin/cyrius"

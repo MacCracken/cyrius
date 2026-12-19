@@ -74,6 +74,7 @@
 #   D6. PP_MACRO_ARGCHECK's blank-argument exemption deleted                -> RED: D `Z()` rows
 #   real tree                                                              -> GREEN
 set -eu
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="${CYCC:-$ROOT/build/cycc}"

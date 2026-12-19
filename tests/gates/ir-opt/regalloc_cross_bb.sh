@@ -33,6 +33,7 @@
 # whole function, i.e. exactly the pre-v6.5.35 behaviour. A partial edge list would be worse
 # than none — the picker would time-share across precisely the loop the scan failed to see.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC="$ROOT/build/cycc"

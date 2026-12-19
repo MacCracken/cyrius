@@ -34,6 +34,8 @@
 # KB apart), so an off-the-end block lands in a neighbouring MAPPED chunk: 0 SIGSEGVs
 # in 80 attempts against the unfixed allocator. The corruption is silent by nature.
 set -u
+# 6.7.22: the mode bypasses the large-block cache whose race this pins under `CYRIUS_POISON=1 sh scripts/check.sh` too
+unset CYRIUS_POISON
 cd "$(dirname "$0")/../../.." || exit 2
 ROOT=$(pwd)
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: freelist_thread_safe: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

@@ -97,6 +97,7 @@
 # 44,000 / 4,000,000 on the four x86 legs (exit 139), D a64 4,000,000 (exit 139; its 44,000 row and T green), T and D
 # 44,000 on PE, T and D 44,000 on cx (`cx heap exhausted`); real tree -> GREEN 246.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}

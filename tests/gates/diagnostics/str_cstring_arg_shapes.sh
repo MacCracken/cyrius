@@ -24,6 +24,7 @@
 # Axis 4's last rows pin the invariant that buys: a call the dispatcher can route never warns —
 # for a call or method RESULT too (`s.cat(t)`, `mkh().name`), typed by its own declared return.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL str_cstring_arg_shapes: no compiler at $CC"; exit 1; }

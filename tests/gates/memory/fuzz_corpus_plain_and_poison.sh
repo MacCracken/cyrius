@@ -34,6 +34,8 @@
 # mutant: str_coerce lib/str.cyr str_cat_a "    if (newlen == 0) { return str_clone_a(alloc, x); }\n" => "" -> "str coerce fuzz: FAIL case"
 # mutant: freelist lib/freelist.cyr _fl_class "if (size <= 256) { return 4; }" => "if (size <= 257) { return 4; }" -> "freelist fuzz: FAIL case"
 set -u
+# 6.7.22: the plain leg is plain; the poison leg asks for --poison under `CYRIUS_POISON=1 sh scripts/check.sh` too
+unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
 FLOOR=20   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count

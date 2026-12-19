@@ -65,6 +65,7 @@
 #   only the cycc_win compile failure made fatal (skip arms left)      → axes 13 14 red
 #   only the unknown-entry arm made fatal                              → axes 12 13 red
 set -eu
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 G=refresh_never_installs_a_stale_bin

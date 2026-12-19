@@ -214,6 +214,7 @@
 #     `6 + f2(2)`) compile BYTE-IDENTICAL to the tree compiler's under IR=0 / 1 / 3. Plan hazard H22's
 #     "pinned by A1-A7" did not hold: no row pins them, and none can while no factor leaves `_cfo` armed.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=coverage_exec_hits

@@ -435,7 +435,8 @@ unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY
 # emits: an inherited one built a compacted / position-independent compiler. CHANGELOG [6.7.20]
 unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
 # 6.7.8 — the allocator poison mode is the other way round: an inherited CYRIUS_POISON STAYS for
-# the suite (`CYRIUS_POISON=1 sh scripts/check.sh` compiles every test in the poison mode), but
+# the suite (`CYRIUS_POISON=1 sh scripts/check.sh` compiles every test in the poison mode; a gate that
+# measures the normal build — the compiler's bytes, the block cache — unsets it itself, 6.7.22), but
 # never reaches a SELF-BUILD. The compiler and the toolchain include lib/alloc.cyr, which reads it
 # (`1` on; `0` or empty off; any other value refused — 6.7.11), so the staged toolchain refresh and
 # the check driver would be built in the poison mode — different binaries, written into build/ and

@@ -26,6 +26,8 @@
 #   the poisoned mapping rounded up                   -> row 5
 #   the poisoned munmap rounded up                    -> row 5
 set -u
+# 6.7.22: the mode keeps no large block, so rows 1 - 4 count the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
+unset CYRIUS_POISON
 G=freelist_large_block_maps_once
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }

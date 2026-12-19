@@ -87,6 +87,7 @@
 #   h. hc_capture_full's `_hc_lift_fd` calls dropped (the pipe fds as opened) -> axis 8 RED with fd 0,
 #      fds 0+1 and fds 0+1+2 closed (probe exit 1); axis 6 green (the redirects are guarded)
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=cli_child_redirect_closed_std_fds

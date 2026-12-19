@@ -20,6 +20,7 @@
 # issue's bisection table pointed at a pass interaction. It is neither a cascade nor a
 # fixpoint problem — const_fold ALONE miscompiles.
 set -u
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC="$ROOT/build/cycc"

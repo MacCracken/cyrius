@@ -49,6 +49,7 @@
 # The flags actually reaching the compiler through the verbs are pinned elsewhere:
 # build_config_precedence.sh (`--strict` on POSIX) and build_config_windows_arm.sh (all three
 # on the PE arm, under wine).
+unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
