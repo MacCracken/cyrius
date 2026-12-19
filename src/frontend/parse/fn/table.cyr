@@ -696,7 +696,8 @@ fn FINDLOCAL(S, noff): i64 {
     if (r < _inl_lo) { return 0 - 1; }
     return r;
 }
-# Its chain, or the walk (`_fl_walk`) for a value that is no name-pool offset or while a name not hashed is in the table.
+# Its chain, or the walk (`_fl_walk`) for a value that is no name-pool offset, or while a name not hashed is in the
+# table.
 fn _fl_find(S, noff): i64 {
     if (_lnx_odd > 0 || _lnx_hd == 0) { return _fl_walk(S, noff); }
     if (noff < 0 || noff >= GNPOS(S)) { return _fl_walk(S, noff); }

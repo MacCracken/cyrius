@@ -592,6 +592,18 @@ fn _inl_replay_body(S, fi, lo): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — A REPLAYED CALL'S VALUE HAS THE TYPE ITS FN DECLARES, NOT ITS BODY'S. The call path drops the expression
+# type (v6.4.56, at its end) and `_call_ret_marks` then types a `: f64` / `: f32` result; the replay left what the
+# `return` expression had, so `#inline fn f(x: f64) { return x * 2.0; }` — untyped, or declared `: i64` — gave a float
+# to its caller: `f(1.0) + 1` was a float add of 1's bits where the call adds integers, and a body returning a struct's
+# name sent the caller's `+` to the struct's operator. CHANGELOG [6.7.23]
+fn _inl_ret_type(S): i64 {
+    SESTYPE(S, 0);
+    SESVAR(S, 0 - 1);
+    _esv_name = 0 - 1;
+    return 0;
+}
+
 # PARSE_FNCALL's inline path, after the arguments: the local count goes back to just past the parameter slots,
 # and `_flc_hwm` keeps the higher of that and the count the arguments reached. An argument may take frame
 # temporaries at GFLC and above (a u128 operation's `_w128_tmp`, `_HTEMP`'s hidden temps) and give nothing to
@@ -941,6 +953,7 @@ fn PARSE_FNCALL(S, noff): i64 {
                     # real aliasing bug — measured: restoring GFLC made simd_ints SIGSEGV at run
                     # time while compiling clean. Only the NAME registrations are cleared, which is
                     # what the duplicate-variable check reads; the slots stay spent.
+                    _inl_ret_type(S);
                     return 0;
                 } } } }
     # NORMAL CALL PATH — the one marshaller (6.7.7; the gates and their history are at
