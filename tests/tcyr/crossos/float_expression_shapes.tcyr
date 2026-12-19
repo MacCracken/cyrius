@@ -196,10 +196,10 @@ fn unaries(a: f64, b: f64, c: f64): i64 {
 }
 
 # ── f32, and f32 with f64 ──────────────────────────────────────────────────────────────────────
-fn As(a: f32, b: f32): i64 { var r: f32 = a + b; return r; }
-fn Ss(a: f32, b: f32): i64 { var r: f32 = a - b; return r; }
-fn Ms(a: f32, b: f32): i64 { var r: f32 = a * b; return r; }
-fn Ds(a: f32, b: f32): i64 { var r: f32 = a / b; return r; }
+fn As(a: f32, b: f32): f32 { var r: f32 = a + b; return r; }
+fn Ss(a: f32, b: f32): f32 { var r: f32 = a - b; return r; }
+fn Ms(a: f32, b: f32): f32 { var r: f32 = a * b; return r; }
+fn Ds(a: f32, b: f32): f32 { var r: f32 = a / b; return r; }
 fn singles(x: f64, y: f64, z: f64): i64 {
     var a: f32 = f32_from(x);
     var b: f32 = f32_from(y);
