@@ -157,8 +157,7 @@ fn _ce_connect(timeout_ms, free_ms, ms_out, sig): i64 {
     var t0 = clock_now_ns();
     var r = net_connect_nb(cfd, INADDR_LOOPBACK(), _ce_port, timeout_ms);
     store64(ms_out, (clock_now_ns() - t0) / 1000000);
-    sys_kill(kid, 9);
-    _si_reap(kid);
+    if (kid > 1) { sys_kill(kid, 9); _si_reap(kid); }   # a refused fork's -1 is every process
     sock_close(cfd);
     return r;
 }

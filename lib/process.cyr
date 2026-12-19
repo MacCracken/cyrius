@@ -708,6 +708,8 @@ fn _proc_tree_sweep(n, sig): i64 {
 # wait-status buffer — at least 4 bytes; never a signal number). TERM first, a grace of
 # `_PROC_GRACE_MS` (5 s) for the tree to go, then KILL whatever is left. Returns 0. The caller
 # must NOT waitpid `pid` again: it has been reaped here.
+# A `pid` of 1 or below is no child: it returns -1, signals nothing and leaves `stbuf` as it was.
+# ⛔ A refused fork answers -errno, and kill(-1) is every process of this user. CHANGELOG [6.7.23]
 #   Linux: the descendants are snapshotted from /proc/<pid>/task/*/children before the TERM;
 #          `pid` gets its TERM first, and each descendant ONE TERM once `pid` has gone (a
 #          second TERM kills a shell mid-EXIT-trap — see lib/regression.cyr's twin).
@@ -722,6 +724,7 @@ fn _proc_tree_sweep(n, sig): i64 {
 # stdlib — lib/async.cyr's async_run_process, cbt's test runner — SIGKILLed the pid alone and
 # left the grandchildren running. CHANGELOG [6.6.10]
 fn proc_kill_tree(pid, stbuf): i64 {
+    if (pid <= 1) { return 0 - 1; }
     #ifdef CYRIUS_TARGET_MACOS
     var g = _proc_kill_group(pid, stbuf);
     return g;
