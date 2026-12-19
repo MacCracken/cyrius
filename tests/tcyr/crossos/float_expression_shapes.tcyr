@@ -127,6 +127,15 @@ fn branches(a: f64, b: f64, c: f64, d: f64, k: i64): i64 {
     var w2: f64 = c;
     if (k == 1) { w2 = M(a, b); }
     eq(r, S(w2, d), "an if-expression on the left: a product or a load");
+    # Both sides a load: the last one is not the value alone.
+    var ld: f64 = b;
+    if (k == 1) { ld = c; }
+    r = (if (k == 1) { c } else { b }) - d;
+    eq(r, S(ld, d), "an if-expression on the left: two loads");
+    r = d - (if (k == 1) { c } else { b });
+    eq(r, S(d, ld), "an if-expression on the right: two loads");
+    r = f64_sqrt(if (k == 1) { c } else { b });
+    eq(r, f64_sqrt(ld), "an if-expression of two loads under a unary builtin");
     r = d * (if (k == 1) { c } else { a * b });
     eq(r, M(d, w), "an if-expression on the right");
     r = a * b - (if (a < b && c * d > a || k == 0) { c - d } else { d - (c - a) });

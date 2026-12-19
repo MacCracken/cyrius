@@ -242,38 +242,6 @@ fn _fx_left(S, tk, k, t): i64 {
     if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }
     return 0;
 }
-# Move the code [p, cursor) by `d` bytes, with everything that holds a position in it: the fixups (recorded in
-# emission order), the NOP fills, the inline replay's copies (a replay inside a finished operand has ended). It holds
-# no jump, no call and no landing (`_fx_scan`), so no other table has an entry there. `d` is at most 4: inside the
-# guard band `_codebuf_grow` keeps.
-fn _fx_shift(S, p, d): i64 {
-    var c = GCP(S);
-    var b = _codebuf_base;
-    if (d < 0) {
-        var i = p;
-        while (i < c) { store8(b + i + d, load8(b + i)); i = i + 1; }
-    } else {
-        var j = c;
-        while (j > p) { j = j - 1; store8(b + j + d, load8(b + j)); }
-    }
-    SCP(S, c + d);
-    var f = GFCNT(S) - 1;
-    while (f >= 0) {
-        var fa = _fixup_base + f * 16;
-        var q = L64(fa);
-        if (q < p) { f = 0; } else { S64(fa, q + d); }
-        f = f - 1;
-    }
-    if (_prov_p0 >= p || _prov_p1 >= p) { _prov_reset(); }
-    if (_nopf_vec == 0) { return 0; }
-    var v = vec_len(_nopf_vec) - 2;
-    while (v >= 0) {
-        var vc = vec_get(_nopf_vec, v);
-        if (vc >= p) { vec_set(_nopf_vec, v, vc + d); }
-        v = v - 2;
-    }
-    return 0;
-}
 # The IR record of `_fx_left`: the push's node becomes the raw emit of what replaced it (`n` bytes at `a`), or goes
 # when nothing did; the nodes after it move with their code.
 fn _fx_ir_left(S, p, a, n): i64 {
@@ -391,15 +359,7 @@ fn _fx_rm(S, p, rex, g): i64 {
     if ((m >> 6) == 3) { return _fx_reg(m, rex & 1); }
     if ((m & 7) == 4) { return 0; }
     if ((m & 0xC7) != 5) { return 1; }
-    var at = p + 1 - _codebuf_base;
-    var f = GFCNT(S) - 1;
-    while (f >= 0) {
-        var q = L64(_fixup_base + f * 16);
-        if (q == at) { return 1; }
-        if (q < at) { return 0; }
-        f = f - 1;
-    }
-    return 0;
+    return _fx_fixed(S, p + 1 - _codebuf_base);
 }
 
 # a OP b, an f64's or an f32's bits: the left operand pushed (`tk`, EFSPILL's answer), the right one in rax; the result

@@ -1345,3 +1345,50 @@ fn _dce_in_any_fn(S, coff, fnc): i64 {
     if (coff < (L64(_dce_cv_base + (lo - 1) * 8) & 0xFFFFFFFF)) { return 1; }
     return 0;
 }
+
+# ================================================================
+# FLOAT OPERANDS IN REGISTERS — what x86/float.cyr and aarch64/emit.cyr `_fx_left` share (6.7.23)
+# ================================================================
+# Move the code [p, cursor) by `d` bytes, with everything that holds a position in it: the fixups (recorded in
+# emission order), the NOP fills, the inline replay's copies (a replay inside a finished operand has ended). It holds
+# no jump, no call and no landing (`_fx_scan`), so no other table has an entry there. `d` is at most 4: inside the
+# guard band `_codebuf_grow` keeps. CHANGELOG [6.7.23]
+fn _fx_shift(S, p, d): i64 {
+    var c = GCP(S);
+    var b = _codebuf_base;
+    if (d < 0) {
+        var i = p;
+        while (i < c) { store8(b + i + d, load8(b + i)); i = i + 1; }
+    } else {
+        var j = c;
+        while (j > p) { j = j - 1; store8(b + j + d, load8(b + j)); }
+    }
+    SCP(S, c + d);
+    var f = GFCNT(S) - 1;
+    while (f >= 0) {
+        var fa = _fixup_base + f * 16;
+        var q = L64(fa);
+        if (q < p) { f = 0; } else { S64(fa, q + d); }
+        f = f - 1;
+    }
+    if (_prov_p0 >= p || _prov_p1 >= p) { _prov_reset(); }
+    if (_nopf_vec == 0) { return 0; }
+    var v = vec_len(_nopf_vec) - 2;
+    while (v >= 0) {
+        var vc = vec_get(_nopf_vec, v);
+        if (vc >= p) { vec_set(_nopf_vec, v, vc + d); }
+        v = v - 2;
+    }
+    return 0;
+}
+# 1 = a fixup is recorded at code offset `at`: the address there is written last, so its instruction may move.
+fn _fx_fixed(S, at): i64 {
+    var f = GFCNT(S) - 1;
+    while (f >= 0) {
+        var q = L64(_fixup_base + f * 16);
+        if (q == at) { return 1; }
+        if (q < at) { return 0; }
+        f = f - 1;
+    }
+    return 0;
+}

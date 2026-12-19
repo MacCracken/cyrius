@@ -1,13 +1,14 @@
 #!/bin/sh
-# float_temporaries_in_xmm.sh — 6.7.23: a float expression's temporaries stay in xmm registers, and no operand takes
-# a trip round the stack when the other one's code leaves the registers alone.
+# float_temporaries_in_xmm.sh — 6.7.23: a float expression's temporaries stay in xmm registers (d registers on
+# aarch64), and no operand takes a trip round the stack when the other one's code leaves the registers alone.
 #
 # WHY. `a * b + c` on f64 locals was 24 instructions for a multiply and an add: each operation took its left operand
 # from the stack and its right one from rax, through two GPR moves each, and put the result back in rax, where the
 # next operation pushed it (docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md;
 # sharira's and pravash's loops). x86 now reads the operands straight into xmm0 / xmm1, keeps a left operand in xmm0
 # or xmm2-xmm5 while the right one is computed, and uses a value still in xmm0 from there (src/backend/x86/float.cyr
-# `_fx_opnds`). No operand changes place and nothing is fused, so every result keeps its bits: that half is
+# `_fx_opnds`); aarch64 does the same in d0-d7 (src/backend/aarch64/emit.cyr), where an operation was the push and
+# five instructions, and loads a plain operand into its d register. No operand changes place and nothing is fused, so every result keeps its bits: that half is
 # tests/tcyr/crossos/float_expression_shapes.tcyr's, on every host.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
@@ -18,15 +19,22 @@
 #       bytes (jmp_to_next.sh and const_rhs_fold.sh check that on the compiler's own source, which has no float).
 #   (3) float_expression_shapes passes whole in the default build, under CYRIUS_DCE=1 and under CYRIUS_IR=3, whose
 #       passes read the moved and re-recorded nodes.
+#   (4) aarch64, cross-built from src/: the same fns' instruction counts (each fn's size by CYRIUS_SYMS / 4).
+#   (5) aarch64: float_expression_shapes passes whole under qemu-aarch64 (the hardware runs it on pi and ecb).
+#   (6) the frontend's result stamps: a float operation that took its left operand's push back can end where its right
+#       operand did, so `var b: bool = a * c * ok;` must still be refused, on both backends.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
 # before the pop and without one, the push's node left in the record, an f32's move taken for an f64's (3); the scan
-# refusing everything, the value always moved through rax (1); the record consulted only with IR off (2).
+# refusing everything, the value always moved through rax (1); the record consulted only with IR off (2). aarch64: the
+# d0 record kept across a landing, a load before a landing made a float load, the operands swapped, the waiting
+# register taken from under a nested operand, a push inside the right operand left unbalanced (5); the scan refusing
+# everything (4); the stamps kept (6).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
-# mutant: fixup_not_moved src/backend/x86/float.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(3)"
+# mutant: fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(3)"
 # mutant: rax_read_unrecorded src/backend/x86/float.cyr _fx_opnds "    _IR_REC0(S, IR_RAW_EMIT);\n    if (r != 0) { _fx_movaps(S, 1, _fx_s); }" => "    if (r != 0) { _fx_movaps(S, 1, _fx_s); }" -> "(3)"
 # mutant: operand_load_unrecorded src/backend/x86/float.cyr _fx_opnds "        _IR_REC0(S, IR_RAW_EMIT);\n        if (r == 0)" => "        if (r == 0)" -> "(3)"
 # mutant: push_node_kept src/backend/x86/float.cyr _fx_left "    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }\n" => "" -> "(3)"
@@ -34,6 +42,13 @@
 # mutant: scan_refuses src/backend/x86/float.cyr _fx_scan "if (hi - p > 1024)" => "if (hi > p)" -> "(1)"
 # mutant: result_through_rax src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "return 0;" -> "(1)"
 # mutant: ir_mode_differs src/backend/x86/float.cyr _fx_at "if (c != _fx_cp) { return 0; }" => "if (c != _fx_cp || _ir_enabled != 0) { return 0; }" -> "(2)"
+# mutant: a64_landing_keeps_d0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(5)"
+# mutant: a64_load_before_a_label src/backend/aarch64/emit.cyr _fx_ld "c == _fx_lbl || c < 4" => "c < 4" -> "(5)"
+# mutant: a64_operands_swapped src/backend/aarch64/emit.cyr _fx_binop "(_fx_s << 16) | (_fx_d << 5)" => "(_fx_d << 16) | (_fx_s << 5)" -> "(5)"
+# mutant: a64_nested_register_reused src/backend/aarch64/emit.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(5)"
+# mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(5)"
+# mutant: a64_scan_refuses src/backend/aarch64/emit.cyr _fx_scan "if (hi <= p || hi - p > 1024)" => "if (hi > 0)" -> "(4)"
+# mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _a64_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
 # CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -134,6 +149,56 @@ for mode in CYRIUS_IR=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
     fi
 done
 
-if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi
+# ── row 4: aarch64's instruction counts ────────────────────────────────────────────────────────
+if "$T/cc" < src/main_aarch64.cyr > "$T/cca" 2> "$T/cca.err" && [ -s "$T/cca" ]; then
+    chmod +x "$T/cca"
+    if CYRIUS_SYMS="$T/symsa" "$T/cca" < "$T/shape.cyr" > "$T/shapea" 2> "$T/shape.err" && [ -s "$T/shapea" ] && [ -s "$T/symsa" ]; then
+        while read -r f ceil; do
+            set -- $(awk -v f="$f" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$T/symsa")
+            n=0
+            [ $# = 2 ] && n=$(((0x$2 - 0x$1) / 4))
+            if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(4) aarch64 $f: $n instructions"
+            else bad "(4) aarch64 $f: $n instructions (want 1..$ceil)"; fi
+        done <<'WANT'
+mad 19
+mads 19
+dot3 23
+dot3s 25
+nest 23
+less 17
+lesss 17
+pair 101
+WANT
+    else
+        bad "(4) the shapes do not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
+    fi
+
+    # ── row 5: the crossos row on aarch64 ──────────────────────────────────────────────────────
+    Q=""
+    for q in qemu-aarch64 qemu-aarch64-static; do command -v "$q" > /dev/null 2>&1 && { Q=$q; break; }; done
+    if [ -z "$Q" ]; then echo "  (5) NOT RUN: no qemu-aarch64 here - pi and ecb run $src"
+    elif "$T/cca" < "$src" > "$T/rowa" 2> "$T/row.err" && [ -s "$T/rowa" ]; then
+        chmod +x "$T/rowa"
+        rc=0; (cd "$T" && timeout 120 "$Q" ./rowa > row.out 2>&1) || rc=$?
+        if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(5) aarch64: $(tail -1 "$T/row.out")"
+        else bad "(5) aarch64: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
+    else
+        bad "(5) $src does not compile for aarch64: $(grep -m1 '^error' "$T/row.err")"
+    fi
+else
+    bad "(4) the aarch64 cross compiler does not build: $(grep -m1 '^error' "$T/cca.err")"
+fi
+
+# ── row 6: the result stamps ───────────────────────────────────────────────────────────────────
+echo 'fn f(a: f64, c: f64, ok: bool): i64 { var b: bool = a * c * ok; return 1; }
+syscall(60, f(1.0, 2.0, true));' > "$T/stamp.cyr"
+for c in cc cca; do
+    [ -x "$T/$c" ] || continue
+    if "$T/$c" < "$T/stamp.cyr" > /dev/null 2> "$T/stamp.err"; then bad "(6) $c compiles \`var b: bool = a * c * ok;\` (the product read as \`ok\`)"
+    elif grep -q "cannot initialize bool 'b' with a value that is not a bool" "$T/stamp.err"; then ok "(6) $c refuses a float product as a bool"
+    else bad "(6) $c: $(grep -m1 '^error' "$T/stamp.err")"; fi
+done
+
+if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi
 echo "FAIL: float_temporaries_in_xmm — $fails check(s) failed"
 exit 1
