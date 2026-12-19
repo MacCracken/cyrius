@@ -89,8 +89,9 @@ fn _em_ptr(S, a, pe): i64 {
     PCMPE(S);
     return sid;
 }
-# [a, pe) a value of E that is no name: a field, or a call's, a method's, an operator's or an if-expression's result, kept
-# in a hidden temporary of the frame (6.7.23's a9). Its struct; 0, nothing parsed; -1 parsed and no value of an E.
+# [a, pe) a value of E that is no name: a field, or the result of a call, a method, an operator or an if-expression (of 8
+# bytes), kept in a hidden temporary of the frame (6.7.23's a9). Its struct; 0, nothing parsed; -1 parsed and no value of
+# an E.
 fn _em_val(S, a, pe): i64 {
     var sid = _pf_ty(S, a, pe);
     var typed = _eu_is(S, sid);

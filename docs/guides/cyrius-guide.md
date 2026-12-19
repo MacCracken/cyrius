@@ -8937,8 +8937,9 @@ fn describe(e: JointError): i64 {
   `Str`, a `Vec`, an enum or a pointer. Assigning to `x` changes the copy. **A struct or union payload is a pointer into the
   subject**: `z.u = ..` updates it. x has the type a declaration would give it, and lives until the arm ends.
 - **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn) the
-  result of a call, a method or an if-expression, kept in the frame until the fn returns. It is read once: an arm that
-  assigns the subject leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
+  result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
+  bind a pointer first, `var p: *E = if (c) { &a } else { &b };`, and match `p`. The subject is read once: an arm that
+  assigns it leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
 - **The arms** are E's variants, and each may be written `E.V(x)` or `(V(x))`. `V =>` and `W() =>` test the tag alone, and
   so does `V(_) =>`. Anything else is refused at the arm: another enum's variant, an integer, `V()`, `V(a, b)`, `W(x)`.
   A variant's name is looked up in E, whatever local or enum shares it.

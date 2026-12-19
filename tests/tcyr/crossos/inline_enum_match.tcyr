@@ -1,8 +1,9 @@
 # inline_enum_match.tcyr — `match` over a value of `enum E: union { V(T); W(); }` reads its tag and binds its payload (6.7.23).
 #
 # THE SUBJECT'S ADDRESS IS TAKEN ONCE: a local, a by-value parameter, a global, a capture, a field, `*p`, a `*E`, `&e`, or
-# the result of a call, a method or an if-expression, which is kept in a hidden temporary of the frame. A payload of one
-# word is a copy (the user's D17, 2026-12-19); a struct's or a union's is a pointer into the subject.
+# the result of a call, a method or an if-expression (of 8 bytes: none gives a larger struct), which is kept in a hidden
+# temporary of the frame. A payload of one word is a copy (the user's D17, 2026-12-19); a struct's or a union's is a
+# pointer into the subject.
 #
 # THE FNS OF `tight` HAVE NO LOCAL OF THEIR OWN, so nothing pads a frame that forgot the temporary, and `imk` fills its
 # frame over the caller's.
@@ -159,6 +160,15 @@ fn tight2(a: i64, b: i64): i64 {
     return 0 - 1;
 }
 fn tightif(c: i64): i64 { var z: ImNil; var a: Im8 = M8(z); var b: Im8 = M0(); match (if (c) { a } else { b }) { M8(x) => { return 2; } M0() => { return 3; } } return 0 - 1; }
+# over 8 bytes, a pointer bound first: the payload is written in the enum it points at
+fn ifptr(c: i64): i64 {
+    var a: Im = imk(0);
+    var b: Im = imk(2);
+    var p: *Im = if (c) { &a } else { &b };
+    match p { Lif(l) => { l.v = 8; } Num(x) => { return x; } _ => { return 0; } }
+    match a { Lif(l) => { return l.v * 10 + l.w; } _ => { } }
+    return 0 - 1;
+}
 # the binding points into this frame: the call in the arm is no tail call
 fn tail(k: i64): i64 { match imk(k) { Lif(l) => { return through(l); } _ => { return 0; } } return 0 - 1; }
 fn tailv(e: Im): i64 { match e { Lif(l) => { return through(l); } _ => { return 0; } } return 0 - 1; }
@@ -179,6 +189,7 @@ fn t_calls(): i64 {
     assert_eq(tightp(1), 219, "in parentheses, another call in the arm");
     assert_eq(tight2(0, 0) * 1000 + tight2(0, 1), 350411, "nested: two temporaries");
     assert_eq(tightif(1) * 10 + tightif(0), 23, "an if-expression's");
+    assert_eq(ifptr(1) * 100 + ifptr(0), 8477, "... over 8 bytes, through a pointer bound first");
     assert_eq(tail(0) * 10000 + tailv(e) * 100 + taill(3), 343434, "returned from a call that reads the binding");
     assert_eq(tailn(0, &e) * 100 + tailn(2, &e), 3477, "... below an arm that matches a pointer");
     return 0;
