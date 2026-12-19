@@ -441,8 +441,11 @@ else
     [ "$k" = CYRIUS_PROF ] && continue
     grep -qx "$k" "$T/kn.win" || miss="$miss $k"
   done
+  # Into a file first: `sed … | grep -q` closes the pipe at its first match, sed dies of SIGPIPE, and under
+  # pipefail a helper that IS called read as missing (1 in 400 runs of that line). CHANGELOG [6.7.22]
+  sed 's/#.*//' src/main_win.cyr > "$T/win.code"
   for h in $(cat "$T/kh.main"); do
-    sed 's/#.*//' src/main_win.cyr | grep -q "$h(" || miss="$miss $h()"
+    grep -qF "$h(" "$T/win.code" || miss="$miss $h()"
   done
   if [ -n "$miss" ]; then _bad "row 13: src/main.cyr reads what src/main_win.cyr does not:$miss"; else pass=$((pass + 1)); fi
 fi
