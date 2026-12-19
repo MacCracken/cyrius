@@ -24,6 +24,9 @@
 # mutant: question_replayed src/frontend/parse/fn/def.cyr _fn_inline_decide "if (st == 124) {" => "if (st == 0 - 124) {" -> "axis2: a #inline whose body holds a ? was replayed"
 # mutant: warns_always src/frontend/parse/fn/def.cyr _fn_inline_decide "if (can_inline == 0) {\n                if (_inl_why == 1) {" => "if (can_inline < 2) {\n                if (_inl_why < 2) {" -> "axis2: an HONOURABLE #inline warned"
 # mutant: result_lost src/frontend/parse/fn/inline.cyr _inl_body "_ret_box_f64(S, cfrs);" => "if (_is_simd_any(S, cfrs) == 0) { EMOVI(S, 0); }" -> "axis4: #inline CHANGED THE RESULT"
+# mutant: asm_replayed src/frontend/parse/fn/def.cyr _fn_inline_decide "if (st == 48) {" => "if (st == 0 - 48) {" -> "axis2: a #inline whose body holds inline asm was replayed"
+# mutant: literal_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_int_lit_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a literal, #inline"
+# mutant: str_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_str_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a Str, #inline"
 # mutant: caller_pure src/frontend/parse/fn/inline.cyr _inl_ctx "_cur_fn_is_pure = 0;" => "" -> "axis5: a #pure caller is not judged by its own calls alone"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -163,6 +166,23 @@ EOF
 "$CC" < "$T/pure.cyr" > "$T/pure" 2> "$T/pure.err" || { echo "FAIL inline_directive axis5: the #pure probe did not compile"; exit 1; }
 [ "$(grep -c "#pure fn calls" "$T/pure.err" || true)" -eq 1 ] && grep -q ":9:29: #pure fn calls #io fn 'io2'" "$T/pure.err" || {
   echo "FAIL inline_directive axis5: a #pure caller is not judged by its own calls alone:"; grep "warning" "$T/pure.err"; exit 1; }
+
+# ── axis 6 — a replayed call's arguments meet the call's own checks (6.7.23) ────────────────
+# An integer literal into a `: cstring` parameter is refused and a Str into one warned, where the call was written out;
+# with `#inline` on the callee, or a small generic, neither was said and the number was read as an address.
+argchk() { # <label> <callee's definition> <argument> <expected line>
+  printf 'include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\n%s\nfn main(): i64 { alloc_init(); var q: Str = str_from("a"); return fc(%s); }\nvar e = main();\nsyscall(60, e);\n' "$2" "$3" > "$T/c.cyr"
+  "$CC" < "$T/c.cyr" > /dev/null 2> "$T/c.err" || true
+  [ "$(grep -cF "$4" "$T/c.err" || true)" -eq 1 ] || { echo "FAIL inline_directive axis6: $1: expected once: $4"; grep -E "error|warning" "$T/c.err"; exit 1; }
+}
+INL=$(printf '#inline\nfn fc(s: cstring): i64 { return load8(s); }')
+CPY=$(printf '#inline\nfn fc(s: cstring): i64 { return load8(s) + load8(s); }')
+GEN='fn fc<T>(s: cstring, x: T): i64 { return load8(s); }'
+argchk "a literal, #inline" "$INL" 65 "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a literal, copied" "$CPY" 65 "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a literal, a small generic" "$GEN" "65, 1" "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a Str, #inline" "$INL" q "passing Str-typed 'q' to 'fc' which expects a cstring"
+argchk "a Str, a small generic" "$GEN" "q, 1" "passing Str-typed 'q' to 'fc' which expects a cstring"
 
 # ── axis 4 — CONTROL: results must be identical with and without, and right ─────────────────
 # 1,000,000 x (1 + .. + 8) = 36,000,000, mod 251 = 74. Until 6.7.22 the fixture exited `acc & 0xFF`, which is 0 for

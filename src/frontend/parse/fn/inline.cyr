@@ -498,7 +498,7 @@ fn _ila_read(S, li): i64 {
     _fs_unhide(S, load64(r + 144));
     _ila_names(S, r, 0);
     STI(S, b);
-    _bx_pcmpe_arg(S, load64(r), k, load64(r + 8));
+    _inl_arg_ra(S, load64(r), k, load64(r + 8));
     if (GTI(S) != load64(_ila_p(r, k, 1))) { if (_panic == 0) { ERR_EXPECT(S, 11); } }
     if (_panic == 1) { store64(r + 32, 1); }
     _panic = pn;
@@ -634,7 +634,7 @@ fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
     var li = lo + _inl_pw(rec, k, 6);
     var t = _inl_pw(rec, k, 2);
     if (_is_simd_any(S, t) == 1) { _inl_simd_arg(S, li, _inl_pw(rec, k, 1), t, fi); return 0; }
-    _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
+    _inl_arg_ra(S, fi, k, noff);
     EFLSTORE(S, li);
     return 0;
 }
@@ -649,6 +649,16 @@ fn _inl_call(S, fi, noff, self): i64 {
     # frame SIZE only, via `_flc_hwm`, which still feeds the frame patch.)
     var top = lo + _inl_w(rec, 2);
     SFLC(S, top);
+# ⛔ 6.7.23 — A REPLAYED CALL'S ARGUMENT MEETS THE CALL'S CHECKS. `fc(65)` into a `: cstring` parameter is refused and a
+# Str into one warned (`_call_arg_one`), but with `#inline` on fc — or with fc a small generic, replayed unasked — the
+# argument was evaluated with neither: the number was read as an address (SIGSEGV). The value is left in the
+# accumulator. CHANGELOG [6.7.23]
+fn _inl_arg_ra(S, fi, k, noff): i64 {
+    _check_int_lit_cstring_arg(S, fi, k, noff);
+    _check_str_cstring_arg(S, fi, k, noff);
+    _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
+    return 0;
+}
     if (top > _flc_hwm) { _flc_hwm = top; }
     # v6.5.65 — a fresh replay owns a fresh set of parameter slots: an enclosing one's provenance is dropped, so a stale
     # slot index cannot be matched again.
