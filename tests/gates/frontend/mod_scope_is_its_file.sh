@@ -28,6 +28,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: mod_scope_is_its_file: cannot cd to $ROOT"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: mod_scope_is_its_file: $CC missing"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: mod_scope_is_its_file: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT

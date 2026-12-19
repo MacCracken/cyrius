@@ -57,6 +57,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "SKIP: intrinsic_names_reserved — $CC not built"; exit 77; }
 [ -f "$ROOT/lib/fnptr.cyr" ] || { echo "SKIP: intrinsic_names_reserved — lib/fnptr.cyr missing"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "SKIP: intrinsic_names_reserved: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 77; }
@@ -213,14 +214,8 @@ cd "$ROOT" || { echo "FAIL: intrinsic_names_reserved — cannot cd to $ROOT"; ex
 # A PRIVATE wine prefix under $T (never ~/.wine), torn down with its server dir on exit.
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0 2>/dev/null || true
 skips=0
 # The aarch64, cx and PE-cross compilers and the cxvm, built from this tree's src (a refusal needs no runner).

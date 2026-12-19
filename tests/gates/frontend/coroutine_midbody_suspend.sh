@@ -27,19 +27,13 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: coroutine_midbody_suspend: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: coroutine_midbody_suspend: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wine"   # axis 12's PE leg: a private prefix — its wineserver stopped and its server dir removed on exit
-_wine_down() {
-  [ -d "$WP" ] || return 0
-  _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-  WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-  WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-  rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL coroutine_midbody_suspend: no build/cycc"; exit 1; }
+. "$R/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL coroutine_midbody_suspend: no compiler at $CC"; exit 1; }
 
 # Build stage1 FROM SOURCE — the transform lives in the compiler being built, so a source
-# revert must flip this gate RED rather than be masked by a stale build/cycc.
+# revert must flip this gate RED rather than be masked by a stale compiler.
 "$CC" < "$R/src/main.cyr" > "$T/stage1" 2>"$T/e1" || {
   echo "FAIL coroutine_midbody_suspend: stage1 build failed"; sed -n 1,3p "$T/e1"; exit 1; }
 chmod +x "$T/stage1"

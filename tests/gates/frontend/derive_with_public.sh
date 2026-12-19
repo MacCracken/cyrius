@@ -25,8 +25,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: derive_with_public: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: derive_with_public: no compiler at $CC"; exit 1; }
 
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: derive_with_public: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT

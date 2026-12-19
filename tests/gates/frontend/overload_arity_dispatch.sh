@@ -29,17 +29,11 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="${CYCC:-$ROOT/build/cycc}"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: overload_arity_dispatch: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix under $D for axis 8's PE row (never ~/.wine), torn down with its server dir on
-# exit — the defer_every_return_path.sh helper.
+# exit by gate.inc's `_wine_down`.
 WP="$D/wine"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT
 fails=0
 
 # Compile $1 (source text; $2 an optional compiler flag) and echo the run exit code, or NOEMIT if no binary.

@@ -75,7 +75,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CYRIUS="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 fails=0
 
 check() {
@@ -83,32 +84,31 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-for b in cyrius cycc; do
-    if [ ! -x "$ROOT/build/$b" ]; then
-        echo "FAIL: lint-reports-unparseable — build/$b not built"
+for b in "$ROOT/build/cyrius" "$CC"; do
+    if [ ! -x "$b" ]; then
+        echo "FAIL: lint-reports-unparseable — $b not built"
         exit 1
     fi
 done
-# `build/` is gitignored apart from the tracked compilers, and nothing upstream of this
-# gate builds cyrlint — so BUILD it rather than skip. A gate that skips itself on a
-# fresh clone is the placebo shape this repo keeps paying for.
-if [ ! -x "$ROOT/build/cyrlint" ]; then
-    "$ROOT/build/cycc" < "$ROOT/programs/cyrlint.cyr" > "$ROOT/build/cyrlint" 2> /dev/null
-    chmod +x "$ROOT/build/cyrlint" 2> /dev/null
-fi
-if [ ! -s "$ROOT/build/cyrlint" ]; then
-    echo "FAIL: lint-reports-unparseable — could not build build/cyrlint from programs/cyrlint.cyr"
-    exit 1
-fi
-
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: lint_reports_unparseable: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-# Hermetic toolchain: point CYRIUS_HOME at the binaries this tree just built, or the
-# gate silently exercises whatever cycc/cyrlint happen to be installed.
+# Hermetic toolchain: a CYRIUS_HOME of this tree's binaries and the compiler under test, or the
+# gate silently exercises whatever cycc/cyrlint happen to be installed. The CLI is in it too: it
+# takes the cycc beside ITSELF first, so `$ROOT/build/cyrius` would run build/cycc, never $CYCC.
 mkdir -p "$T/home/bin"
-cp "$ROOT/build/cycc" "$T/home/bin/cycc"
-cp "$ROOT/build/cyrlint" "$T/home/bin/cyrlint"
-chmod +x "$T/home/bin/cycc" "$T/home/bin/cyrlint"
+CYRIUS="$T/home/bin/cyrius"
+cp "$ROOT/build/cyrius" "$CYRIUS"
+cp "$CC" "$T/home/bin/cycc"
+# `build/` is gitignored apart from the tracked compilers, and nothing upstream of this
+# gate builds cyrlint — so BUILD it (into the home) rather than skip. A gate that skips itself on
+# a fresh clone is the placebo shape this repo keeps paying for.
+if [ -x "$ROOT/build/cyrlint" ]; then cp "$ROOT/build/cyrlint" "$T/home/bin/cyrlint"
+else "$CC" < "$ROOT/programs/cyrlint.cyr" > "$T/home/bin/cyrlint" 2> /dev/null || true; fi
+if [ ! -s "$T/home/bin/cyrlint" ]; then
+    echo "FAIL: lint-reports-unparseable — no build/cyrlint, and $CC could not build programs/cyrlint.cyr"
+    exit 1
+fi
+chmod +x "$CYRIUS" "$T/home/bin/cycc" "$T/home/bin/cyrlint"
 CYRIUS_HOME="$T/home"
 export CYRIUS_HOME
 
@@ -461,11 +461,11 @@ check "a context error beside a real refusal is still refused" "yes" "$([ "$rc" 
 # `error:` line (a crash after a warning; an abort in its own words) is a refusal, not "could not
 # tell, linting anyway" — which printed a warning, then `0 warnings`, rc 0, the fail-open shape
 # axis 10 closed for error lines. Stub compilers in a private home that also holds the CLI: the
-# CLI resolves the compiler beside ITSELF first, so `$ROOT/build/cyrius` would run build/cycc.
+# CLI resolves the compiler beside ITSELF first.
 # The empty-capture path (a failure that writes nothing) is deliberately not this axis.
 echo "axis 12 — a compiler that fails with no error line (crash, own-worded abort) is a refusal:"
 mkdir -p "$T/sh/bin"
-cp "$CYRIUS" "$T/sh/bin/cyrius" && cp "$ROOT/build/cyrlint" "$T/sh/bin/cyrlint"
+cp "$CYRIUS" "$T/sh/bin/cyrius" && cp "$T/home/bin/cyrlint" "$T/sh/bin/cyrlint"
 printf '#!/bin/sh\necho "warning: something" >&2\nkill -SEGV $$\n' > "$T/sh/segv"
 printf '#!/bin/sh\necho "cycc: internal table full" >&2\nexit 3\n' > "$T/sh/ex3"
 printf 'var x = 1;\n' > "$T/w/stubbed.cyr"
@@ -483,7 +483,7 @@ check "segv: says the compiler did not exit normally" 1 \
 check "ex3: quotes the compiler's exit status" 1 \
     "$(cp "$T/sh/ex3" "$T/sh/bin/cycc"; ( cd "$T/w" && CYRIUS_HOME="$T/sh" timeout 300 "$T/sh/bin/cyrius" lint stubbed.cyr > /dev/null 2> "$T/e" ); grep -c 'the compiler exited 3' "$T/e" || true)"
 # ANTI-VACUOUS: the same private home with the REAL compiler lints the same file clean.
-cp "$ROOT/build/cycc" "$T/sh/bin/cycc"
+cp "$CC" "$T/sh/bin/cycc"
 rc=0
 ( cd "$T/w" && CYRIUS_HOME="$T/sh" timeout 300 "$T/sh/bin/cyrius" lint stubbed.cyr > "$T/o" 2> "$T/e" ) || rc=$?
 check "ANTI-VACUOUS: the real compiler in the same home lints it (exit 0)" 0 "$rc"

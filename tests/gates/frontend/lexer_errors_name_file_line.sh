@@ -42,6 +42,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: lexer_errors_name_file_line — $CC not built"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: lexer_errors_name_file_line: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT

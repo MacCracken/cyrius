@@ -98,7 +98,8 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { printf "  SKIP: private_forward_reference — %s not built\n" "$CC"; exit 77; }
 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: private_forward_reference: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT

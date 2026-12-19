@@ -34,7 +34,7 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
 
 if [ ! -x "$CC" ]; then
     printf "  SKIP: dead-fn-body-syntax-checked — %s not built\n" "$CC"

@@ -19,7 +19,8 @@
 # 4-8 attack it directly rather than trusting that it was implemented.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: include_dir_resolution: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -35,7 +36,9 @@ echo 'fn more_value(): i64 { return 2; }'     > "$D/src/sub/deeper/more.cyr"
 # A source that compiles cleanly, so axis 9 exercises the OUTPUT path and cannot pass
 # on a compile error that happens to also print FAIL.
 printf 'include "helper.cyr"\nfn main(): i64 { return helper_value(); }\nvar r = main();\nsyscall(60, r);\n' > "$D/src/sub/app_ok.cyr"
-cp "$ROOT/build/cycc" "$D/build/cycc" 2>/dev/null; chmod +x "$D/build/cycc" 2>/dev/null
+# Axis 9's CLI takes the cycc beside ITSELF first: one directory holds both.
+mkdir -p "$D/bin"
+cp "$CC" "$D/bin/cycc" 2>/dev/null; chmod +x "$D/bin/cycc" 2>/dev/null
 
 # Run cycc on a crafted source from inside $D, return the compiled program's exit code.
 # 90 = compile failed (so a refused include is loudly distinguishable from a wrong value).
@@ -162,7 +165,8 @@ check "marker written before the dep prepend (byte 0)" 1 "$n_first"
 # so asserting on source text would test the wrong thing.
 echo "axis 9 — a missing output directory says which one (was a bare FAIL):"
 if [ -x "$ROOT/build/cyrius" ]; then
-    ( cd "$D" && CYRIUS_HOME="$D/nohome" "$ROOT/build/cyrius" build src/sub/app_ok.cyr build/nope/deeper/out ) > "$D/od.txt" 2>&1 || true
+    cp "$ROOT/build/cyrius" "$D/bin/cyrius"
+    ( cd "$D" && CYRIUS_HOME="$D/nohome" "$D/bin/cyrius" build src/sub/app_ok.cyr build/nope/deeper/out ) > "$D/od.txt" 2>&1 || true
     check "names the absent directory" 1 "$(grep -c 'output directory does not exist: build/nope/deeper' "$D/od.txt")"
     check "still reports failure" 1 "$(grep -c 'FAIL' "$D/od.txt")"
 else

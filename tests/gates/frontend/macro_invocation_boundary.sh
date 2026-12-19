@@ -97,7 +97,7 @@
 # MUTATION LEDGER (2026-09-19, cycc 1,315,040 B unchanged by this bite, measured). Each mutation is
 # applied to a scratch tree (`git archive HEAD src lib bootstrap` + the edited
 # file), a compiler built from it with the good cycc, and the gate run against
-# that compiler (CYRIUS_CC); the scratch tree is deleted after:
+# that compiler (CYCC); the scratch tree is deleted after:
 #   N1 the left-boundary arms deleted from PP_MACRO_START (`ip == 0` / the `CCLASS` test)
 #      → 2 FAIL / 5 ok: axes 1 and 2. The string axes stay green, which is why
 #      the two halves are separate axes.
@@ -135,7 +135,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 

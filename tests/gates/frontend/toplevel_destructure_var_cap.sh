@@ -12,10 +12,15 @@
 # Every row compiles a fixture of N globals + `var z = 1; z = 2;` (so the
 # destructure takes the PARSE_PROG path) and asserts the EXIT VALUE — a lost name
 # is a compile error and a miscompile is a wrong value; both fail the row.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the count written with no growth before the name stores, the
+# 6.6.10 defect; one row per cap.
+# mutant: no_growth_8192 src/frontend/parse/decl/var.cyr PARSE_VAR "if (_dt_n == 3) { SVCNT(S, gi1 + 3); } else { SVCNT(S, gi1 + 2); }" => "S64(S + 0x18C110, gi1 + _dt_n);" -> "arity 2, 2nd name used, at the 8192 band"
+# mutant: no_growth_16384 src/frontend/parse/decl/var.cyr PARSE_VAR "if (_dt_n == 3) { SVCNT(S, gi1 + 3); } else { SVCNT(S, gi1 + 2); }" => "S64(S + 0x18C110, gi1 + _dt_n);" -> "arity 2, used, at the grown cap"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: toplevel_destructure_var_cap: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: toplevel_destructure_var_cap: no compiler at $CC"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: toplevel_destructure_var_cap: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 

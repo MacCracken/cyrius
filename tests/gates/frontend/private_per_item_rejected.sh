@@ -17,16 +17,10 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: private_per_item_rejected: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: private_per_item_rejected: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # 6.7.17: the piok rows also run under wine, in a PRIVATE prefix under $T (never ~/.wine), torn down with its server dir.
-_wine_down() {
-  [ -d "$T/wine" ] || return 0
-  _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$T/wine" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$T/wine" 2>/dev/null || echo 0)")"
-  WINEPREFIX="$T/wine" wineserver -k >/dev/null 2>&1 || true
-  WINEPREFIX="$T/wine" wineserver -w >/dev/null 2>&1 || true
-  rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL private_per_item_rejected: no build/cycc"; exit 1; }
+. "$R/tests/gates/gate.inc"
+trap '_wine_down "$T/wine"; rm -rf "$T"' EXIT
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL private_per_item_rejected: no compiler at $CC"; exit 1; }
 "$CC" < "$R/src/main.cyr" > "$T/cc" 2>/dev/null || { echo "FAIL private_per_item_rejected: stage1 build failed"; exit 1; }
 chmod +x "$T/cc"
 fail=0

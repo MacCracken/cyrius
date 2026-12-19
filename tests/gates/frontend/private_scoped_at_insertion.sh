@@ -33,16 +33,28 @@
 # all: both definitions get the same file id, which is the same-file redefinition case that
 # deliberately still warns (axis 6). The v6.5.37 gate next door concatenates, which is
 # exactly why it could not have caught this.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]), one per axis: no split at all, no split when one side is public,
+# a public sibling seen only from its own file, the cross-file check gone, a split without `private`, a split inside one
+# file, the arity never compared.
+# mutant: no_split src/frontend/parse/fn/def.cyr _fn_def_slot "if (this_priv == 0) { if (prev_priv == 0) { return fi; } }" => "return fi;" -> "axis 1 ("
+# mutant: one_side src/frontend/parse/fn/def.cyr _fn_def_slot "if (this_priv == 0) { if (prev_priv == 0) { return fi; } }" => "if (this_priv == 0 || prev_priv == 0) { return fi; }" -> "axis 2 ("
+# mutant: public_unseen src/frontend/parse/fn/table.cyr _findfn_scoped "if (pub_pick < 0) { pub_pick = fi; }" => "if (GFFI(S, fi) - 1 == caller) { pub_pick = fi; }" -> "axis 3 (public sibling reachable)"
+# mutant: no_boundary src/frontend/parse/fn/call.cyr _vis_check "if (caller == callee) { return 0; }" => "return 0;" -> "axis 4: a file reached INTO another file's private fn"
+# mutant: split_public src/frontend/parse/fn/def.cyr _fn_def_slot "if (this_priv == 0) { if (prev_priv == 0) { return fi; } }" => "" -> "axis 5: two non-private duplicates produced NO"
+# mutant: split_same_file src/frontend/parse/fn/def.cyr _fn_def_slot "if (raw - 1 == vis_fid) { return fi; }" => "" -> "axis 6: a same-FILE redefinition"
+# mutant: arity_unchecked src/frontend/parse/fn/def.cyr _fn_dup_arity "if (_dup_prev_pc != pc) {" => "if (0 == 1) {" -> "axis 7: an arity-differing duplicate compiled again"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: private_scoped_at_insertion: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
+[ -x "$CC" ] || { echo "FAIL: private_scoped_at_insertion: no compiler at $CC"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: private_scoped_at_insertion: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: private_scoped_at_insertion: $1"; exit 1; }
 
-# Compiled against build/cycc DIRECTLY, never through the `cyrius` wrapper: in a scratch
+# Compiled by $CC DIRECTLY, never through the `cyrius` wrapper: in a scratch
 # directory the wrapper resolves the INSTALLED compiler, so the gate would silently test the
 # last released one. That mistake was made four separate times during v6.5.37.
 # `include` resolves relative to the CWD, so every probe runs from inside $WORK.

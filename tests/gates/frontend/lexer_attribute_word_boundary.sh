@@ -102,7 +102,7 @@
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,920 B, measured). Each mutation is
 # applied to a scratch copy of the tree, a compiler is built from it with the good
-# cycc, and the gate is run against that compiler (CYRIUS_CC) with ROOT set to the
+# cycc, and the gate is run against that compiler (CYCC) with ROOT set to the
 # scratch tree; the tree is restored afterwards. Only the FAILING axes are listed.
 #   M1  LEXATTRBOUND body replaced by `return 1;` (the pre-6.6.6 prefix match)
 #       → 9 FAIL: A1..A9, each reproducing the filing's error message verbatim
@@ -175,7 +175,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 

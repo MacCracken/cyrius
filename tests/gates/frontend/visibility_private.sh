@@ -22,11 +22,30 @@
 # at `<i32>` from another file must BUILD — the instance used to inherit the file
 # default, not its base) and top-level ARRAYS (PARSE_GVAR_ARR never stamped, so
 # `var _buf[4]` in a private file was readable and addressable from anywhere).
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the check dropped from one path at a time (tail call, operator,
+# `&fn`, method, struct receive, the PE receive, global), a callee with no body yet never judged, the error not failing the
+# build, .dynstr, an instance's visibility either way, an array unstamped, a replayed body reported again.
+# mutant: tail_open src/frontend/parse/fn/ret.cyr _PARSE_RETURN_ARMS "_callee_site_checks(S, tcfi, tcnoff, _tc_wti);" => "" -> "expected 2 cross-file warnings (ordinary + TAIL), got 1"
+# mutant: operator_open src/frontend/parse/expr/term.cyr EMIT_OP_DISPATCH "_callee_site_checks(S, ofi, opnoff, opti);" => "" -> "operator-overload path (EMIT_OP_DISPATCH) not enforced"
+# mutant: amp_open src/frontend/parse/expr/factor.cyr _pf_amp "_callee_site_checks_here(S, fni, anoff, 1);" => "" -> "[amp_infn]: expected 1 x"
+# mutant: method_open src/frontend/parse/decl/field.cyr _field_load_on "_callee_site_checks(S, mfi, mname, m_nt);" => "" -> "[method]: expected 1 x"
+# mutant: receive_open src/frontend/parse/decl/var.cyr _var_srcv "_callee_site_checks_here(S, fi, fnoff, 0);" => "" -> "[asp_typed]: expected 1 x"
+# mutant: pe_receive_open src/frontend/parse/decl/vector.cyr _vcall_enter "_callee_site_checks_here(S, fi, noff, 0);" => "" -> "[pe_v2_decl]: expected 1 x"
+# mutant: global_open src/frontend/parse/types/lookup.cyr FINDVAR "if (vi >= 0) { _vis_check_var(S, vi, noff); }" => "" -> "cross-file READ of a private global not caught"
+# mutant: forward_open src/frontend/parse/fn/call.cyr _vis_check "if (GFFI(S, fi) == 0) {" => "if (L64(_fnt_offsets + fi * 8) < 0) { return 0; } if (GFFI(S, fi) == 0) {" -> "[fwd:amp_infn]: expected 1 x"
+# mutant: not_an_error src/frontend/parse/fn/call.cyr _vis_check "_had_error = 1;\n    return 1;" => "return 1;" -> "a violating program still produced a binary"
+# mutant: dynstr_export src/backend/x86/fixup.cyr _fn_exported "if ((GFLG(S, fi) & 64) != 0) { return 0; }" => "" -> "a private fn was exported into .dynstr"
+# mutant: instance_public src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if ((GFLG(S, _inst_base_fi) & 64) != 0) { _this_priv = 1; }" => "" -> "[gen_i32]: expected 1 x"
+# mutant: instance_private src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if ((GFLG(S, _inst_base_fi) & 64) != 0) { _this_priv = 1; }" => "_this_priv = 1;" -> "[pgen_i32]: expected 0 x"
+# mutant: array_open src/frontend/parse/decl/tuple_lit.cyr PARSE_GVAR_ARR "_GVAR_VIS(S, vc, sti);" => "" -> "[arr_name]: expected 1 x"
+# mutant: replay_repeats src/frontend/parse/fn/call.cyr _vis_check "if (_vis_seen(ti, fi) == 1) { _had_error = 1; return 1; }" => "" -> "[replay:rp_inline]: expected 1 x"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 
 if [ ! -x "$CC" ]; then
     printf "  SKIP: visibility-private — %s not built\n" "$CC"
@@ -274,7 +293,7 @@ var y = _hid_gs.b; return x + y; }'
 # 1 did not register. A path that refuses backward and accepts forward is not enforced; it
 # is enforced for one include order. `pfwd` is `paxis` with the include moved to the end.
 #
-# ⚠ MEASURED, so this comment does not overstate its own reach: run with `CC=<the 6.6.4
+# ⚠ MEASURED, so this comment does not overstate its own reach: run with `CYCC=<the 6.6.4
 # compiler>`, exactly THREE of the 17 rows below are red — `fwd:method`, `fwd:gen_i32` and
 # `fwd:pgen_i32` (4 FAIL lines: `method` also emits a binary it should not, and `pgen_i32`
 # is the opposite polarity, a legitimate program the old compiler REFUSED). The other 14

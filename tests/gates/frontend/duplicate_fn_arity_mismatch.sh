@@ -39,17 +39,25 @@
 # duplicate-fn warnings; the 284-file corpus produces 5, and the only arity-differing pair
 # was two tests defining a local `fn run()` over `lib/process.cyr`'s `run(cmd, arg1, arg2)`
 # — renamed in the same change.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): the arity never compared, either arity left out of the
+# message, a same-arity duplicate refused too, and a `private` duplicate exempt.
+# mutant: arity_unchecked src/frontend/parse/fn/def.cyr _fn_dup_arity "if (_dup_prev_pc != pc) {" => "if (0 == 1) {" -> "axis 1: an arity-differing duplicate compiled"
+# mutant: this_arity_unsaid src/frontend/parse/fn/def.cyr _fn_dup_arity "PRNUM(pc);" => "" -> "axis 1: diagnostic does not state this definition's arity"
+# mutant: other_arity_unsaid src/frontend/parse/fn/def.cyr _fn_dup_arity "PRNUM(_dup_prev_pc);" => "" -> "axis 1: diagnostic does not state the other definition's arity"
+# mutant: same_arity_refused src/frontend/parse/fn/def.cyr _fn_dup_arity "if (_dup_prev_pc != pc) {" => "if (0 == 0) {" -> "axis 2: a SAME-arity duplicate was refused"
+# mutant: private_exempt src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "_dup_prev_pc = L64(_fnt_params + fi * 8);" => "if (_this_priv == 0) { _dup_prev_pc = L64(_fnt_params + fi * 8); }" -> "axis 3: 'private' on both definitions allowed an arity-differing duplicate through"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: duplicate_fn_arity_mismatch: cannot cd to $ROOT"; exit 1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: duplicate_fn_arity_mismatch: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: duplicate_fn_arity_mismatch: no compiler at $CC"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: duplicate_fn_arity_mismatch: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: duplicate_fn_arity_mismatch: $1"; exit 1; }
 
-# Compiled from a concatenated source against build/cycc directly, NOT through the wrapper:
+# Compiled from a concatenated source by $CC directly, NOT through the wrapper:
 # in a consumer directory the wrapper resolves the INSTALLED cycc, so a gate that shelled out
 # to `cyrius build` would silently test the last released compiler instead of this one. That
 # mistake was made four separate times during v6.5.37.

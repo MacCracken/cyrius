@@ -81,7 +81,7 @@
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,856 B, measured). Each mutation is
 # applied to the working tree, a compiler built from it with the good cycc, and
-# the gate run against that compiler (CYRIUS_CC); the tree is restored after:
+# the gate run against that compiler (CYCC); the tree is restored after:
 #   M1 the two `PP_NEUT_FMARK(out + op, nr);` include calls deleted
 #      → 2 FAIL / 10 ok: axis 1 (the forged include COMPILED) and axis 8 (census:
 #        2 include READFILE sites, 0 guards)
@@ -131,7 +131,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 # 6.7.18: lex/pp.cyr is split by seam into lex/pp/ — axes 8 and 26 read its pieces, in lex.cyr's include order,

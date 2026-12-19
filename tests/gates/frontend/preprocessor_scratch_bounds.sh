@@ -19,6 +19,15 @@
 # — or enough ordinary ones in sequence — walked out of the pool into live compiler state.
 #
 # PROPERTY: every one of these loops is bounded, and bounded by the space that is ACTUALLY free.
+#
+# The mutants (programs/dev/mutate.cyr; CHANGELOG [6.7.22]): #ref's capture unguarded, the old 4095 bound, the #define body
+# bounded on its own length, the map's size overstated, a #derive capture past its stride, the appender reporting and going on.
+# mutant: ref_unguarded src/frontend/lex/pp/directive.cyr PP_REF_LINE "if (rfi >= 767) { PP_FNAME_TOO_LONG(rfn, rfi, \"#ref\"); }" => "" -> "2 filename capture loops but 1 guards"
+# mutant: include_4095 src/frontend/lex/pp/pass.cyr _pp_include_line "if (fi >= 767)" => "if (fi >= 4095)" -> "the filename capture loops disagree on their bound"
+# mutant: macro_len_only src/frontend/lex/pp/pass.cyr PP_PASS "if (_pp_macro_text_pos + mlen + 1 >= mcap)" => "if (mlen + 1 >= mcap)" -> "does not test the ACCUMULATING write position"
+# mutant: map_4096 src/main.cyr - "include_fname [768] " => "include_fname [4096]" -> "the heap map does not declare include_fname as [768]"
+# mutant: derive_63 src/frontend/lex/pp/derive.cyr PP_DPUT "if (_pp_dlen >= 31) {" => "if (_pp_dlen >= 63) {" -> "the #derive name captures disagree on their bound"
+# mutant: dput_goes_on src/frontend/lex/pp/derive.cyr PP_DPUT "_die(1);" => "" -> "field name: compiled (rc 0)"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 MAIN="$ROOT/src/main.cyr"

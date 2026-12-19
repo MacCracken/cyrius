@@ -49,17 +49,11 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: if_expr_checked: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: if_expr_checked: mktemp -d failed"; exit 1; }
 # D10's PE leg: a PRIVATE wine prefix and HOME under $T (never ~/.wine or the user's ~/.cache), torn down with its
-# server dir on exit — the defer_every_return_path.sh helper.
+# server dir on exit by gate.inc's `_wine_down`.
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 cd "$ROOT"
 fails=0
 ok()  { echo "  ok   $1"; }
