@@ -76,6 +76,8 @@ the category table is the *initial* fold, not the current pin (see
   (`alloc_push` / `alloc_pop` / `alloc_scope_used`, in `lib/alloc.cyr`) that every `alloc()` backend reads.
 - **6.7.21** — two new opt-in modules: `heap` (binary heap / priority queue, Rust `BinaryHeap`'s sift
   order) and `sort` (stable sorts with a fixed bottom-up merge order).
+- **6.7.23** — `lib/cpuid.cyr`, included by `simd` and `math`: the CPUID / XCR0 / FMA3 probes that were in
+  `lib/simd.cyr`, which `math`'s new `f64_fma` reads too.
 
 ## Categories
 
@@ -86,7 +88,7 @@ the category table is the *initial* fold, not the current pin (see
 | System | syscalls, callback, process, bench, **sys** (uname / sysinfo / is_root introspection; v6.1.28) |
 | Concurrency | thread (OS threads on Linux, macOS and Windows + a bounded MPMC channel), thread_local (128 per-thread slots + a slot allocator), atomic, async, sync (portable mutex with trylock / timedlock: futex / `__ulock` / WaitOnAddress), freelist (size-class allocator with individual free) |
 | Testing & bench tooling | **test** (assertion/test-runner primitives), **regression** (the check-driver primitives carved from `programs/checks/`: process runs with deadlines, buffer scans, SSH / cross-host helpers), **audit_walk** (source-tree audit walker), **poison** (the `--poison` core: fill byte, redzones, `poison_allocator()`; 6.6.18) |
-| Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` + f64-builtin polyfills), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |
+| Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` + f64-builtin polyfills + `f64_fma`), **cpuid** (which x86 instructions the CPU and the OS allow, behind `simd_has_fma` and `f64_fma`; no public fn of its own; 6.7.23), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |
 | **SIMD** | **simd** — typed vectors (f32v4/f64v2/f64v4/f32v8 + integer vectors i8v16/i16v8/i32v4/i64v2 + unsigned) + packed flat-array verbs (`f32v_`/`f64v_`/`iv_` add/sub/mul/div/sqrt/abs/fmadd/dot/scale/axpy, `iv_dp8`); **Phase 5 complete (v6.4.32)** on all four backends — x86 SSE+AVX2, aarch64 NEON, Win64 PE (value-form params + returns), cx bytecode (per-lane scalar). See `lib/simd.cyr`. |
 | **Data (protobuf)** | **protobuf** — protobuf proto3 wire encode/decode (`lib/protobuf.cyr`). |
 | **Data formats + big-int (bayan)** | **bayan** — json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint (`u256`) / u128; folded v6.1.25, opt-in `include "lib/bayan.cyr"`; **bayan-pdf** — PDF (`bayan_pdf_*`), bayan's second file since 6.7.22, opt-in `include "lib/bayan-pdf.cyr"`, alone or beside bayan in either order; canonical `bayan_*` API + legacy aliases (`json_parse`, `u256_add`, …). The modules that call carved fns — `ws`, `ws_server`, the sigil and yantra folds — include it themselves (6.6.19); `tls_native` gets it through sigil. |

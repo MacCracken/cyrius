@@ -13,7 +13,7 @@
 # whenever an answer is 1 the ymm kernels it gates run and match the 128-bit SSE path; and the lib
 # wrappers that dispatch on them (f64v4_fmadd / f64v4_dot, value and pointer forms, f32v8_fma_ptr,
 # f32v8_dot_ptr) run and match the SSE path whichever way they go. Off x86 both answers are 0. The
-# rule rows drive lib/simd.cyr's pure rules (`_simd_ymm_rule`, `_simd_avx2_rule`) bit by bit, since
+# rule rows drive the pure rules (lib/cpuid.cyr's `_simd_ymm_rule`, lib/simd.cyr's `_simd_avx2_rule`) bit by bit, since
 # no qemu model separates the AVX bit or XCR0 from OSXSAVE. The first line printed names the host's
 # answers. tests/gates/platform/simd_avx2_os_check.sh runs this file under the qemu CPU models above.
 # CHANGELOG [6.7.19]

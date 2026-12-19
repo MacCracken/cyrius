@@ -1,6 +1,6 @@
 # math.cyr — extended math functions for f64
 # Usage: include "lib/math.cyr"
-# Requires: (uses f64 builtins directly, no other includes)
+# Includes: lib/cpuid.cyr (f64_fma's FMA3 test); the rest uses the f64 builtins directly
 #
 # Provides: the F64_* constants; the polyfills behind the f64_exp / f64_ln /
 #           f64_log2 / f64_exp2 / f64_atan builtins on aarch64 and behind
@@ -17,9 +17,12 @@
 #           saturating f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat, and the f32 forms
 #           (f32_min, f32_max, f32_clamp, f32_is_*, f32_copysign, f32_total_cmp,
 #           f32_fract_trunc, f32_round_ties_away, f32_to_*_sat).
+#           f64_fma, a·b + c rounded once (CHANGELOG [6.7.23]).
 #           (sinh, cosh, tanh, pow and hypot live in lib/ganita.cyr.)
 # All f64 functions operate on f64 bit patterns; an f32 one takes binary32 bits in the
 # low 32 (what f32_from gives).
+
+include "lib/cpuid.cyr"
 
 # Constants (f64 bit patterns)
 #
@@ -1024,6 +1027,190 @@ fn f32_rem_euclid(x, y): i64 {
     var r = f32_fmod(x, y);
     var w = f32_to(r);
     if (f64_lt(w, 0) == 1) { return f32_from(f64_add(w, f32_to(y) & _F64M_ABS)); }
+    return r;
+}
+
+# ================================================================
+# FUSED MULTIPLY-ADD — a·b + c rounded ONCE (CHANGELOG [6.7.23])
+# ================================================================
+# f64_fma(a, b, c) is IEEE 754's fusedMultiplyAdd, C's fma and Rust's mul_add: the exact a·b + c
+# rounded once, to nearest, ties to even — a subnormal result too. `a * b + c` rounds twice: with
+# a = 1 + 2^-30, b = 1 - 2^-30 and c = -1 it is 0, where the answer is -2^-60.
+# x86_64 runs FMA3's vfmadd231sd where the CPU has it AND the OS saves the AVX state (_simd_fma3,
+# lib/cpuid.cyr: the instruction is VEX-encoded, so the CPU bit alone can end in SIGILL); aarch64
+# runs fmadd, part of the base architecture; an x86_64 without FMA3 and cx run `_f64_fma_soft`. One
+# rounding leaves one answer, so every path gives the same bits. A NaN is the exception (x86 and
+# ARM disagree on its sign and payload), so every NaN result is 0xFFF8000000000000, f64_fmod's.
+
+# floor(log2 x) for an x in 1 .. 2^63-1: the exponent f64_from gives it. `x & ~(x >> 1)` keeps the
+# top bit and clears the one below, so the conversion cannot round up to the next power of two.
+fn _f64_fma_top(x): i64 { return (f64_from(x & ~(x >> 1)) >> 52) - 1023; }
+
+# The fma in integer operations (and one exact f64_from, for the count of leading zeros): what
+# f64_fma runs without the instruction, callable on every target so a test can compare the two.
+# The product of the two 53-bit significands, each shifted up by 10, is the 128-bit hi:lo in
+# [2^124, 2^126); c's significand sits at the same height, [2^125, 2^126). The term with the lower
+# exponent is shifted right onto the other, the bits shifted out OR-ed into bit 0 (sticky). Those
+# bits are only ever lost past a shift of 20 (the product's low 20 bits are zero), and then the
+# difference keeps its top bits, so a cancellation is always exact. hi < 2^62 leaves the sum positive.
+fn _f64_fma_soft(a, b, c): i64 {
+    var ha = a & _F64M_ABS;
+    var hb = b & _F64M_ABS;
+    var hc = c & _F64M_ABS;
+    var sp = (a ^ b) & _F64M_SIGN;
+    var sc = c & _F64M_SIGN;
+    if (ha >= _F64M_INF || hb >= _F64M_INF || hc >= _F64M_INF) {
+        if (ha > _F64M_INF || hb > _F64M_INF || hc > _F64M_INF) { return _F64M_DNAN; }
+        if (ha < _F64M_INF && hb < _F64M_INF) { return c; }
+        if (ha == 0 || hb == 0) { return _F64M_DNAN; }          # inf · 0
+        if (hc == _F64M_INF && sc != sp) { return _F64M_DNAN; }  # inf - inf
+        return sp | _F64M_INF;
+    }
+    if (ha == 0 || hb == 0) {
+        if (hc != 0) { return c; }
+        return sp & sc;                                          # ±0 + ±0: -0 only when both are
+    }
+    # |x| = m·2^(e-1075) with m in [2^52, 2^53); a subnormal gets an e below 1.
+    var ea = ha >> 52;
+    var ma = ha & _F64M_FRAC;
+    if (ea != 0) { ma = ma | _F64M_IMPL; } else {
+        ea = _f64_fma_top(ma) - 51;
+        ma = ma << (1 - ea);
+    }
+    var eb = hb >> 52;
+    var mb = hb & _F64M_FRAC;
+    if (eb != 0) { mb = mb | _F64M_IMPL; } else {
+        eb = _f64_fma_top(mb) - 51;
+        mb = mb << (1 - eb);
+    }
+    ma = ma << 10;
+    mb = mb << 10;
+    var hi = mulh64(ma, mb);
+    var lo = ma * mb;
+    var e = ea + eb - 2170;                                      # |a·b| = hi:lo · 2^e
+    var sign = sp;
+    if (hc != 0) {
+        var ec = hc >> 52;
+        var zh = hc & _F64M_FRAC;
+        if (ec != 0) { zh = zh | _F64M_IMPL; } else {
+            ec = _f64_fma_top(zh) - 51;
+            zh = zh << (1 - ec);
+        }
+        zh = zh << 9;                                            # |c| = zh:zl · 2^(ec-1148)
+        var zl = 0;
+        var d = e - (ec - 1148);
+        if (d > 0) {
+            # c is the lower term: zh:0 >> d
+            if (d < 64) { zl = zh << (64 - d); zh = zh >> d; }
+            elif (d < 128) {
+                zl = zh >> (d - 64);
+                if ((zl << (d - 64)) != zh) { zl = zl | 1; }
+                zh = 0;
+            } else { zl = 1; zh = 0; }
+        } elif (d < 0) {
+            # the product is the lower term: hi:lo >> n
+            var n = 0 - d;
+            e = e + n;
+            if (n < 64) {
+                var out = lo << (64 - n);
+                lo = (hi << (64 - n)) | (lo >> n);
+                hi = hi >> n;
+                if (out != 0) { lo = lo | 1; }
+            } elif (n < 128) {
+                var q = hi >> (n - 64);
+                if ((q << (n - 64)) != hi || lo != 0) { q = q | 1; }
+                lo = q;
+                hi = 0;
+            } else { lo = 1; hi = 0; }
+        }
+        # unsigned 64-bit compares: both sign bits flipped, then a signed one
+        if (sp == sc) {
+            lo = lo + zl;
+            hi = hi + zh + ((lo ^ _F64M_SIGN) < (zl ^ _F64M_SIGN));
+        } else {
+            var borrow = (lo ^ _F64M_SIGN) < (zl ^ _F64M_SIGN);
+            lo = lo - zl;
+            hi = hi - zh - borrow;
+            if (hi < 0) {
+                sign = sc;
+                lo = 0 - lo;
+                hi = ~hi;
+                if (lo == 0) { hi = hi + 1; }
+            }
+            if (hi == 0) {
+                if (lo == 0) { return 0; }                       # an exact cancellation is +0
+                hi = (lo >> 1) | (lo & 1);
+                lo = 0;
+                e = e - 63;
+            }
+        }
+    }
+    # Normalise to one word m in [2^62, 2^63), the rest sticky in bit 0: |a·b + c| = m·2^(e+64).
+    var up = 62 - _f64_fma_top(hi);
+    if (up > 0) {
+        hi = (hi << up) | (lo >> (64 - up));
+        lo = lo << up;
+        e = e - up;
+    }
+    if (lo != 0) { hi = hi | 1; }
+    # Round once, at the result's own last bit: m >> 10 is a normal's 53 bits (its bit 52 adds the
+    # exponent's last 1), and a subnormal drops more. A carry out of the significand moves into the
+    # exponent, up to the smallest normal or to infinity.
+    var ex = e + 1149;
+    if (ex >= 0x7FF) { return sign | _F64M_INF; }
+    var drop = 10;
+    var r = 0;
+    if (ex > 0) { r = (ex - 1) << 52; } else {
+        drop = 11 - ex;
+        if (drop > 63) { return sign; }                          # below half the least subnormal
+    }
+    var half = 1 << (drop - 1);
+    var rest = hi & ((half << 1) - 1);
+    r = r + (hi >> drop);
+    if (rest > half || (rest == half && (r & 1) == 1)) { r = r + 1; }
+    return sign | r;
+}
+
+# a·b + c rounded once (C's fma, Rust's mul_add), the same bits on every target; a NaN result is
+# always 0xFFF8000000000000
+fn f64_fma(a: f64, b: f64, c: f64): f64 {
+    var r: f64 = 0.0;
+    #ifdef CYRIUS_ARCH_X86
+    if (_fma_cache == 2) { _simd_fma3(); }
+    if (_fma_cache != 1) { return _f64_fma_soft(a, b, c); }
+    asm {
+        # Frame: [rbp-32] = r, the first local after three params.
+        param_load(rax, 0);
+        param_load(rcx, 1);
+        param_load(rdx, 2);
+        0x66; 0x48; 0x0F; 0x6E; 0xC0;  # movq xmm0, rax
+        0x66; 0x48; 0x0F; 0x6E; 0xC9;  # movq xmm1, rcx
+        0x66; 0x48; 0x0F; 0x6E; 0xD2;  # movq xmm2, rdx
+        0xC4; 0xE2; 0xF1; 0xB9; 0xD0;  # vfmadd231sd xmm2, xmm1, xmm0   ; xmm1·xmm0 + xmm2
+        0x66; 0x48; 0x0F; 0x7E; 0xD0;  # movq rax, xmm2
+        0x48; 0x89; 0x45; 0xE0;        # mov [rbp-32], rax
+    }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm {
+        # Frame: [x29-32] = r.
+        param_load(x0, 0);
+        param_load(x1, 1);
+        param_load(x2, 2);
+        0x00; 0x00; 0x67; 0x9E;        # fmov d0, x0
+        0x21; 0x00; 0x67; 0x9E;        # fmov d1, x1
+        0x42; 0x00; 0x67; 0x9E;        # fmov d2, x2
+        0x00; 0x08; 0x41; 0x1F;        # fmadd d0, d0, d1, d2           ; d0·d1 + d2
+        0x00; 0x00; 0x66; 0x9E;        # fmov x0, d0
+        0xA0; 0x03; 0x1E; 0xF8;        # stur x0, [x29, #-32]
+    }
+    #endif
+    #ifndef CYRIUS_ARCH_X86
+    #ifndef CYRIUS_ARCH_AARCH64
+    return _f64_fma_soft(a, b, c);
+    #endif
+    #endif
+    if (f64_is_nan(r) == 1) { return _F64M_DNAN; }
     return r;
 }
 

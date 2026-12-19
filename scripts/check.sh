@@ -1490,6 +1490,9 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_valueform_no_avx_transition.sh"
 # state (OSXSAVE, AVX, XCR0 bits 2:1) and leaf 7 exists — or the ymm kernel they gate dies with
 # SIGILL (qemu-x86_64 -cpu max,-xsave / Haswell,level=4,-avx2 / max,level=0 rows).
 _chk_gate "$ROOT/tests/gates/platform/simd_avx2_os_check.sh"
+# 6.7.23: f64_fma (a·b + c rounded once) gives glibc's bits with FMA3 and without it, and never a SIGILL: the CPU
+# test is the one above (lib/cpuid.cyr), the fallback integer code (qemu-x86_64 -cpu Nehalem / max,-xsave rows).
+_chk_gate "$ROOT/tests/gates/platform/f64_fma_no_fma3.sh"
 # 6.7.20: sakshi's invariant-TSC probe answers 0 where the CPU answers no leaf 0x80000007 (sakshi 2.7.1,
 # refolded): under a capped `xlevel` EDX bit 8 was another leaf's (qemu-x86_64 level=1,xlevel=… rows).
 _chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
