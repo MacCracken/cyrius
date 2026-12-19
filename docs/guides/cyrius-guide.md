@@ -5349,8 +5349,9 @@ counts; rows of unequal length, or a row that is no array, refuse the document. 
 `u8`..`u64`, `f64`, `f32`, `bool` or a struct derived above, or an untyped, `i64` or `u64` field holding the address, then of
 `f64`. A count is an integer or untyped field; a document with more rows or columns than it holds is refused. Matrices that
 share a count must agree on it. `[]` is no rows; a missing key, or a value that is no array, leaves the block and the counts 0,
-and a 0 block is written `[]`. An element of another shape is 0, as in an array field. The option is Serialize's, repeats once
-a block, and on an enum the build stops.
+and a 0 block is written `[]`, or as that many empty rows when its column count is 0 (`[[],[]]` reads as two rows of none and
+is written back so). An element of another shape is 0, as in an array field. The option is Serialize's, repeats once a block,
+and on an enum the build stops.
 
 **The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
 library can define its own under the natural names:

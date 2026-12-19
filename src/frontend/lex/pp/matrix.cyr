@@ -10,7 +10,8 @@
 # is an integer or untyped field; one too narrow for what the document holds refuses it. The option repeats, one a block,
 # and two matrices may share a count (`matrix = tr(n, n), matrix = em(n, m)`): they must then agree on it, or the
 # document is refused. `[]` is no rows, and says nothing of the columns. A key the document lacks, or one holding no
-# array, leaves the block and its counts 0. A 0 block is written `[]`.
+# array, leaves the block and its counts 0. A 0 block is written `[]`, or as that many empty rows when its column count is
+# 0: `[[],[]]` reads and writes back as two rows of none.
 #
 # HOW. The counts are marked as a repeated field name is (PP_DMAT_MARK: no key, no arm of its own, PP_DFIELD_SHADOW), and
 # the block's kind is 12 (PP_DFKIND). Its type cell holds its element's type while the codecs are written (PP_DMAT_SWAP),
