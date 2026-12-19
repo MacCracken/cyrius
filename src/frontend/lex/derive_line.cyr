@@ -13,9 +13,9 @@
 #
 # The record at `d`, 8 bytes each (48 bytes):
 #   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
-#   +8   its options, one bit each (none yet)
+#   +8   its options, one bit each: 1 `writer` (Serialize's: `T_to_json` alone, no reader; D28)
 #   +16  why the line is refused, 0 when it is read: 1 no such word, 2 no such option of this word, 3 text where a `,`
-#        or the `)` belongs, 4 no `)` on the line
+#        or the `)` belongs, 4 no `)` on the line, 5 an option given twice
 #   +24  the offset of the text that is refused, +32 its length (0: nothing stands where a word belongs)
 #   +40  a refused option that is itself a derive's word: that word's bit (`#derive(Serialize, accessors)`)
 #
@@ -37,14 +37,28 @@ fn DERIVE_LINE(b, p, n, d): i64 {
     return _drv_opts(b, _drv_ws(b, t, e), e, d);
 }
 
-# What follows the word in b[q, e): nothing, or `, <option>`. No word has an option yet.
+# What follows the word in b[q, e): `, <option>`, as often as there is one.
 fn _drv_opts(b, q, e, d): i64 {
-    if (q >= e) { return 1; }
-    if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }
-    q = _drv_ws(b, q + 1, e);
-    var t = _drv_tok(b, q, e);
-    store64(d + 40, _drv_word(b, q, t - q));
-    return _drv_bad(d, 2, q, t - q);
+    while (q < e) {
+        if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }
+        q = _drv_ws(b, q + 1, e);
+        var t = _drv_tok(b, q, e);
+        var o = _drv_opt(b, q, t - q, load64(d));
+        if (o == 0) {
+            store64(d + 40, _drv_word(b, q, t - q));
+            return _drv_bad(d, 2, q, t - q);
+        }
+        if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }
+        store64(d + 8, load64(d + 8) | o);
+        q = _drv_ws(b, t, e);
+    }
+    return 1;
+}
+
+# The bit of the option b[q, q + m) of word `k`, 0 when that word has no such option.
+fn _drv_opt(b, q, m, k): i64 {
+    if (k == 1) { if (_drv_is(b, q, m, "writer") == 1) { return 1; } }
+    return 0;
 }
 
 # The bit of the word b[q, q + m), 0 for any other text.

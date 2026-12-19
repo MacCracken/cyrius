@@ -153,6 +153,10 @@ refused B13 net_W_y net_W_y src/main.cyr "... below a mod"
 builds B14 W_y 25 "... where the bare name is free"
 file src/main.cyr '#derive(Serialize)\nenum E { EA = 1; }\nsyscall(60, 0);\n'
 refused B15 E_to_json E_to_json src/main.cyr "a #derive(Serialize) codec"
+SBV='fn str_builder_add_cstr(sb, s): i64 { return 0; }\nfn str_builder_add_cstr_a(a, sb, s): i64 { return 0; }\n'
+file src/main.cyr "${SBV}"'#derive(Serialize, writer)\nenum E { EA = 1; }\nsyscall(60, E_from_json_str_len());\n'
+refused B22 E_to_json E_to_json src/main.cyr "a #derive(Serialize, writer)'s writer"
+builds B23 E_from_json_str 5 "... the reader it does not write is free"
 file src/main.cyr 'syscall(60, 0);\n'
 refused B16 Lq_mk Lq_mk "the stdlib leaf leafmade" "a stdlib leaf's method"
 PKG=leafmade
@@ -166,5 +170,5 @@ builds B20 S_u 54 "a trait the type does not implement"
 builds B21 S_Un_u 54 "... by its qualified name"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 47 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 47"; exit 1; }
+[ "$GATE_ROWS" -eq 49 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 49"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"

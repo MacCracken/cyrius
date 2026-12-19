@@ -2388,6 +2388,9 @@ _chk_gate "$ROOT/tests/gates/frontend/derive_directive_refused.sh"
 # `#derive(Sreialize)` derived nothing. One reader (lex/derive_line.cyr) answers for cycc and for api-surface, cyrdoc and
 # srcscan. Mutants declared in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_options_refused.sh"
+# 6.7.23 (D28) — `#derive(Serialize, writer)` emits T_to_json / T_to_json_a and no reader, in a unit that also holds full
+# derives (either first), and is refused by name where a reader is needed. Mutants declared in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_writer_only.sh"
 
 # 6.6.8 (bite 1b) — a forwarded type parameter (`inner<T>(p)` in a generic body) resolves to its
 # binding; it read as "no type" and silently hit the i64 base (outer<Pt> returned 2, want 16). A

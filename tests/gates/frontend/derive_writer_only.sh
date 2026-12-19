@@ -1,0 +1,155 @@
+#!/bin/sh
+# derive_writer_only.sh — 6.7.23: `#derive(Serialize, writer)` writes `T_to_json` and `T_to_json_a` and no reader
+# (issues/2026-12-11-derive-serialize-writer-only.md; the user's D28, 2026-12-19).
+#
+# ⛔ WHY. A `#derive(Serialize)` on a `public struct` of a `private` library exports `T_from_json_str` and `T_from_json`,
+# which zero-fill a document's missing or ill-typed fields. A library that wants refusing readers could not give them the
+# natural names: its own `T_from_json_str` was a second definition, with a warning on every build.
+#
+#   W  what is emitted: a struct's and an enum's two writers, and none of the decoders' helpers; nothing else
+#   L  a library: its public writers are called from another file, its readers are its own, no warning; with none of its
+#      own, a call is an undefined function
+#   O  the once-only helper families: writer-only above a full derive and below it, each builds and round-trips
+#   H  a struct that derives a reader and holds a writer-only type is refused by name: a field, a Vec, an S[N], an enum,
+#      a Vec of it, an enum derived below; the writer alone for both builds
+#   C  contradictions and repeats: with `#derive(Deserialize)` in either order, on that line itself, `writer` twice
+#   D  a refused derived declaration (in a fn body) steps the writers' helpers: one error, as a plain derive's
+# tests/tcyr/crossos/derive_options.tcyr compares the written bytes with a full derive's, on every host.
+#
+# mutant: readers_emitted src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (wo == 1) { return op; }" => "" -> "W1"
+# mutant: enum_readers src/frontend/lex/pp/derive.cyr PP_DERIVE_ENUM_BODY "    if (_pp_dwriter() == 1) { return op; }" => "" -> "W2"
+# mutant: enum_helper src/frontend/lex/pp/derive.cyr PP_DERIVE_ENUM_BODY "if (_pp_enum_helper_done + _pp_dwriter() == 0) {" => "if (_pp_enum_helper_done == 0) {" -> "W2"
+# mutant: vec_family_shared src/frontend/lex/pp/serialize.cyr PP_DVENC_SHARED "    _pp_dkind_done = _pp_dkind_done | 262144;" => "    _pp_dkind_done = _pp_dkind_done | 262144; _pp_vecfill_done = 1;" -> "O1"
+# mutant: array_family_shared src/frontend/lex/pp/serialize.cyr PP_DARR_ENCS "    _pp_dkind_done = _pp_dkind_done | (b * 32);" => "    _pp_dkind_done = _pp_dkind_done | (b * 33);" -> "O1"
+# mutant: encoders_twice src/frontend/lex/pp/serialize.cyr PP_DARR_ENCS "    if ((_pp_dkind_done & (b * 32)) != 0) { return op; }" => "" -> "O1"
+# mutant: holds_unchecked src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (wo == 0) { PP_DRDR_CHECK(S, field_count); }" => "" -> "H1"
+# mutant: below_unknown src/frontend/lex/pp/serialize.cyr PP_DERIVE_WONLY "return load64(r + 32) & 1;" => "return 0;" -> "H6"
+# mutant: stack_unread src/frontend/lex/pp/derive.cyr _pp_dspan "            _pp_dspan_opt(base, p, bl);" => "" -> "H7"
+# mutant: both_accepted src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if ((kinds & 2) != 0) { _pp_dwriter_both(S); }" => "" -> "C1"
+# mutant: twice_accepted src/frontend/lex/derive_line.cyr _drv_opts "        if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }" => "" -> "C3"
+# mutant: stacked_option_lost src/frontend/lex/pp/derive.cyr PP_DERIVE_FLAG "    if (k > 0) { _pp_dopt = _pp_dopt | load64(&_pp_dl + 8); }" => "" -> "W3"
+# mutant: encoders_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "return _dl_dname_enc(p, fam);" => "return 0;" -> "D1"
+# mutant: reader_stepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2" => "if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {   # 2" -> "D2"
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "FAIL: derive_writer_only: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: derive_writer_only: mktemp -d failed"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+ln -s "$ROOT/lib" "$T/lib"
+fails=0
+rows=0
+ok()  { rows=$((rows + 1)); echo "  ok   $1"; }
+bad() { rows=$((rows + 1)); fails=$((fails + 1)); echo "  FAIL $1"; }
+HDR='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"'
+NH=11                                   # its lines: a message's line is NH + the source's own
+src() { printf '%s\n%b' "$HDR" "$2" > "$T/$1.cyr"; }
+build() {   # <name>: rc in $rc
+    rc=0
+    ( cd "$T" && CYRIUS_DCE_VERBOSE=1 "$CC" < "$1.cyr" > "$1.bin" 2> "$1.err" ) || rc=$?
+}
+first() { grep -E '^(error|warning)' "$T/$1.err" | head -1; }
+END='syscall(60, 0);\n'
+# every fn the derive emitted: nothing is called, so each is reported dead
+emitted() { sed -n 's/^  dead: \(_cy_[A-Za-z0-9_]*\|_\{0,1\}dw[A-Z][A-Za-z0-9_]*\)$/\1/p' "$T/$1.err" | LC_ALL=C sort | paste -sd' ' -; }
+lists() { # <row> <what> <want> <source>
+    src e "$4$END"; build e; g=$(emitted e)
+    if [ "$rc" -ne 0 ]; then bad "$1: $2 — rc $rc: $(first e)"
+    elif [ "$g" = "$3" ]; then ok "$1: $2"
+    else bad "$1: $2 — emitted '$g', want '$3'"; fi
+}
+runs() { # <row> <what> <stdout> <exit> <source>: and no warning
+    src r "$5"; build r
+    if [ "$rc" -ne 0 ]; then bad "$1: $2 — rc $rc: $(first r)"; return; fi
+    if grep -q '^warning' "$T/r.err"; then bad "$1: $2 — $(first r)"; return; fi
+    chmod +x "$T/r.bin"; x=0; g=$("$T/r.bin" 2>&1) || x=$?
+    if [ "$g" = "$3" ] && [ "$x" -eq "$4" ]; then ok "$1: $2"; else bad "$1: $2 — '$g' exit $x, want '$3' exit $4"; fi
+}
+refused() { # <row> <what> <first error> <source>
+    src x "$4$END"; build x; g=$(first x)
+    if [ "$rc" -eq 0 ]; then bad "$1: $2 BUILT (rc 0)"
+    elif [ "$g" != "$3" ]; then bad "$1: $2 — said '$g', want '$3'"
+    elif [ "$(grep -c '^error' "$T/x.err")" -ne 1 ]; then bad "$1: $2 — more than one error"
+    else ok "$1: $2"; fi
+}
+
+echo "W — what is emitted"
+K='a; b: i8; f: f64; h: bool; s: Str; z: cstring;'
+lists W1 "a struct's two writers alone, of every scalar kind" "dwT_to_json dwT_to_json_a" "#derive(Serialize, writer)\nstruct dwT { $K }\n"
+lists W2 "an enum's" "dwE_to_json dwE_to_json_a" '#derive(Serialize, writer)\nenum dwE { dA; dB; }\n'
+lists W3 "below #derive(accessors)" "dwT_q dwT_set_q dwT_to_json dwT_to_json_a" '#derive(accessors)\n#derive(Serialize, writer)\nstruct dwT { q; }\n'
+lists W3 "above it" "dwT_q dwT_set_q dwT_to_json dwT_to_json_a" '#derive(Serialize, writer)\n#derive(accessors)\nstruct dwT { q; }\n'
+lists W3 "merged with a plain line" "dwT_to_json dwT_to_json_a" '#derive(Serialize)\n#derive(Serialize, writer)\nstruct dwT { q; }\n'
+lists W4 "Vecs and arrays: the writers' helpers with them" \
+    "_cy_arr_eflt _cy_arr_eflt_a _cy_arr_eint _cy_arr_eint_a _cy_venc_more _cy_venc_more_a dwT_to_json dwT_to_json_a" \
+    '#derive(Serialize, writer)\nstruct dwT { v: Vec<i64>; w: Vec<f64>; r: i32[2]; t: f32[2]; }\n'
+lists W5 "anti-vacuous: a plain derive has its readers" \
+    "_cy_enum_name_eq _dwE_from_json_val dwE_from_json_str dwE_to_json dwE_to_json_a" \
+    '#derive(Serialize)\nenum dwE { dA; dB; }\n'
+
+echo "L — a library's own readers"
+mkdir -p "$T/src"
+printf 'private\n#derive(Serialize, writer)\npublic struct dwL { a: i64; s: Str; }\npublic fn dwL_from_json_str(t): i64 { if (t == 0) { return 0; } return 77; }\n' > "$T/src/l.cyr"
+USE='fn m(): i64 { alloc_init(); var p: dwL; p.a = 4; p.s = str_from("x"); var sb = str_builder_new(); dwL_to_json(&p, sb); str_println(str_builder_build(sb)); return dwL_from_json_str("{}"); }\nsyscall(60, m());\n'
+runs L1 "a private file's public struct: its writer is public, its reader the library's, no warning" '{"a":4,"s":"x"}' 77 "include \"src/l.cyr\"\n$USE"
+refused L2 "a reader the library does not define is undefined" "warning: undefined function 'dwL_from_json'" \
+    'include "src/l.cyr"\nfn m(): i64 { return dwL_from_json(0); }\nvar x = m();\n'
+
+echo "O — the once-only helpers, either derive first"
+F='a; v: Vec<i64>; w: Vec<f64>; r: i32[2]; t: f32[2]; b: bool[2];'
+DOC='{\\"a\\":1,\\"v\\":[2,3],\\"w\\":[0.5],\\"r\\":[4,5],\\"t\\":[1.5,2.0],\\"b\\":[true,false],\\"n\\":{\\"k\\":6},\\"u\\":[{\\"k\\":7}],\\"q\\":[{\\"k\\":8}]}'
+WR="#derive(Serialize, writer)\nstruct dwK { k; }\n#derive(Serialize, writer)\nstruct dwW { $F n: dwK; u: Vec<dwK>; q: dwK[1]; }\n"
+FU="#derive(Serialize)\nstruct dwM { k; }\n#derive(Serialize)\nstruct dwF { $F n: dwM; u: Vec<dwM>; q: dwM[1]; }\n"
+GO="fn m(): i64 { alloc_init(); var p = dwF_from_json_str(\"$DOC\"); var q = dwF_from_json(bayan_json_parse(str_from(\"$DOC\"))); if (p == 0 || q == 0) { return 1; } var sb = str_builder_new(); dwF_to_json(p, sb); str_println(str_builder_build(sb)); sb = str_builder_new(); dwW_to_json(q, sb); str_println(str_builder_build(sb)); return 0; }\nsyscall(60, m());\n"
+OUT=$(printf '%b' "$DOC" | sed 's/\\"/"/g')
+runs O1 "the writer-only derive above a full one" "$OUT
+$OUT" 0 "$WR$FU$GO"
+runs O2 "below it" "$OUT
+$OUT" 0 "$FU$WR$GO"
+
+echo "H — a reader cannot hold a writer-only type"
+IN='#derive(Serialize, writer)\nstruct dwS { x; }\n#derive(Serialize, writer)\nenum dwE { dA; dB; }\n'
+at() { echo "error:<source>:$((NH + $1)):1: #derive"; }
+no() { echo "$(at 5): field '$1' of dwT has no reader: $2 derives the writer alone -- derive both directions for $2, or the writer alone for dwT"; }
+refused H1 "a field" "$(no s dwS)" "${IN}#derive(Serialize)\nstruct dwT { a; s: dwS; }\n"
+refused H2 "a Vec of it" "$(no s dwS)" "${IN}#derive(Deserialize)\nstruct dwT { a; s: Vec<dwS>; }\n"
+refused H3 "an array of it" "$(no s dwS)" "${IN}#derive(Serialize)\nstruct dwT { a; s: dwS[2]; }\n"
+refused H4 "an enum's field" "$(no e dwE)" "${IN}#derive(Serialize)\nstruct dwT { a; e: dwE; }\n"
+refused H5 "a Vec of the enum" "$(no e dwE)" "${IN}#derive(Serialize)\nstruct dwT { a; e: Vec<dwE>; }\n"
+BL="$(at 1): field 'e' of dwT has no reader: dwB derives the writer alone -- derive both directions for dwB, or the writer alone for dwT"
+refused H6 "an enum derived below the struct" "$BL" '#derive(Serialize)\nstruct dwT { a; e: dwB; }\n#derive(Serialize, writer)\nenum dwB { dA; dB; }\n'
+refused H7 "... its option on the second of its lines" "$BL" '#derive(Serialize)\nstruct dwT { a; e: dwB; }\n#derive(Serialize)\n#derive(Serialize, writer)\nenum dwB { dA; dB; }\n'
+runs H8 "the writer alone for both builds" '{"s":{"x":1},"v":[],"e":"dB"}' 0 \
+    "${IN}#derive(Serialize, writer)\nstruct dwT { s: dwS; v: Vec<dwS>; e: dwE; }\nfn m(): i64 { alloc_init(); var t: dwT; memset(&t, 0, sizeof(dwT)); t.s.x = 1; t.e = dB; var sb = str_builder_new(); dwT_to_json(&t, sb); str_println(str_builder_build(sb)); return 0; }\nsyscall(60, m());\n"
+
+echo "C — contradictions and repeats"
+BOTH="$(at 1)(Serialize, writer) and #derive(Deserialize) contradict each other on dwT -- the first asks for no reader, the second for one"
+refused C1 "with #derive(Deserialize) below it" "$BOTH" '#derive(Serialize, writer)\n#derive(Deserialize)\nstruct dwT { a; }\n'
+refused C1 "... and above it, on an enum" "$BOTH" '#derive(Deserialize)\n#derive(Serialize, writer)\nenum dwT { dA; }\n'
+refused C2 "as an option of Deserialize" "error:<source>:$((NH + 1)):22: #derive(Deserialize): unknown option 'writer' (it takes none)" '#derive(Deserialize, writer)\nstruct dwT { a; }\n'
+refused C3 "written twice" "error:<source>:$((NH + 1)):28: #derive(Serialize): option 'writer' is given twice" '#derive(Serialize, writer, writer)\nstruct dwT { a; }\n'
+refused C4 "another option beside it" "error:<source>:$((NH + 1)):28: #derive(Serialize): unknown option 'reader' (it takes writer)" '#derive(Serialize, writer, reader)\nstruct dwT { a; }\n'
+
+echo "D — a refused derived declaration"
+NB="a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body"
+refused D1 "in a fn body: one error, its generated fns stepped" "error:<source>:$((NH + 3)):1: $NB" \
+    "fn f(): i64 {\n#derive(Serialize, writer)\nstruct dwT { $F }\nreturn 7;\n}\n"
+src d2 "fn f(): i64 {\n#derive(Serialize, writer)\nstruct dwT { a; } fn dwT_from_json_str(t) { return 1; }\nreturn 7;\n}\n$END"; build d2
+if [ "$rc" -ne 0 ] && grep -q "fn 'dwT_from_json_str' is defined inside fn 'f'" "$T/d2.err"; then ok "D2: a reader on its line is the user's, and is reported as any fn there"
+else bad "D2: the user's reader on the line was stepped: $(grep '^error' "$T/d2.err" | paste -sd'|' -)"; fi
+
+if [ "$rows" -lt 25 ]; then echo "FAIL: derive_writer_only — only $rows rows ran (floor 25)"; exit 1; fi
+if [ "$fails" -ne 0 ]; then echo "FAIL: derive_writer_only — $fails of $rows rows red"; exit 1; fi
+echo "PASS: derive_writer_only — $rows rows: #derive(Serialize, writer) emits the two writers alone, builds beside full derives in either order, and is refused by name where a reader is needed"

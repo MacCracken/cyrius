@@ -1133,7 +1133,7 @@ fn _dl_in_say(S, ti, infn): i64 {
 # the bodies, then PP_COPY_TAIL), and every NAME is the type's (`Q_to_json`, `Q_from_json`, `Q_from_json_str`,
 # `Q_<field>`, `Q_set_<field>`; an enum's `E_to_json`, `E_from_json_str`) or a shared helper's (`_cy_enum_name_eq`,
 # `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's `_cy_json_key`, the `Vec` and the field kinds'
-# (PP_DERIVE_FAM bits 32 .. 131072, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
+# (PP_DERIVE_FAM bits 32 .. 4194304, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
 # type (`PP_DERIVE_LAST`), only those units, each through its own balanced braces (`_skip_nested_body`): the walk
 # stops at anything else, and so never at a `}` that closes a brace opened before it. CHANGELOG [6.7.16] [6.7.19]
 var _dl_dv_a = 0;    # the derived declaration being stepped: its first token
@@ -1185,8 +1185,6 @@ fn _dl_dname_vec(p): i64 {
     if (PP_CSEQ(p, "_cy_vecs_step") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_vecs_next") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_vecs_at", "_cy_vecs_ok") == 1) { return 1; }   # 6.7.21's a32
-    if (PP_CSEQ(p, "_cy_venc_more") == 1) { return 1; }
-    if (PP_CSEQ(p, "_cy_venc_more_a") == 1) { return 1; }   # 6.7.21's a8
     return 0;
 }
 # 1 = `p` names a field kind's helper the registration's PP_DERIVE_FAM bits `fam` say it emitted (64 .. 4096,
@@ -1202,22 +1200,29 @@ fn _dl_dname_kind(p, fam): i64 {
     return _dl_dname_arr(p, fam);
 }
 # 1 = `p` names an inline array field's helper (lex/pp/serialize.cyr PP_DARR_ONE): bits 8192 the walk, 16384 integers,
-# 32768 floats, 65536 bool, 131072 structs, each kind a writer, its `_a` twin and a decoder. CHANGELOG [6.7.22]
+# 32768 floats, 65536 bool, 131072 structs, each kind a decoder; its writer and that one's `_a` twin, `_dl_dname_enc`.
+# CHANGELOG [6.7.22] [6.7.23]
 fn _dl_dname_arr(p, fam): i64 {
     if ((fam & 8192) != 0) {
         if (_dl_dname_pair(p, "_cy_arr_src", "_cy_arr_ws") == 1) { return 1; }
         if (_dl_dname_pair(p, "_cy_arr_at", "_cy_arr_past") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_arr_end") == 1) { return 1; }
     }
-    if ((fam & 16384) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eint", "_cy_arr_eint_a", "_cy_arr_dint") == 1) { return 1; } }
-    if ((fam & 32768) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eflt", "_cy_arr_eflt_a", "_cy_arr_dflt") == 1) { return 1; } }
-    if ((fam & 65536) != 0) { if (_dl_dname_arr3(p, "_cy_arr_ebool", "_cy_arr_ebool_a", "_cy_arr_dbool") == 1) { return 1; } }
-    if ((fam & 131072) != 0) { if (_dl_dname_arr3(p, "_cy_arr_est", "_cy_arr_est_a", "_cy_arr_dst") == 1) { return 1; } }
-    return 0;
+    if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
+    if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
+    if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
+    if ((fam & 131072) != 0) { if (PP_CSEQ(p, "_cy_arr_dst") == 1) { return 1; } }
+    return _dl_dname_enc(p, fam);
 }
-fn _dl_dname_arr3(p, a, b, c): i64 {
-    if (_dl_dname_pair(p, a, b) == 1) { return 1; }
-    return PP_CSEQ(p, c);
+# 1 = `p` names one of the writers' helpers, whose bits are their own since 6.7.23 (`#derive(Serialize, writer)` emits
+# these alone): 262144 the `Vec`s' pair (PP_DVENC_SHARED), 524288 .. 4194304 the arrays' (PP_DARR_ENCS). CHANGELOG [6.7.23]
+fn _dl_dname_enc(p, fam): i64 {
+    if ((fam & 262144) != 0) { if (_dl_dname_pair(p, "_cy_venc_more", "_cy_venc_more_a") == 1) { return 1; } }
+    if ((fam & 524288) != 0) { if (_dl_dname_pair(p, "_cy_arr_eint", "_cy_arr_eint_a") == 1) { return 1; } }
+    if ((fam & 1048576) != 0) { if (_dl_dname_pair(p, "_cy_arr_eflt", "_cy_arr_eflt_a") == 1) { return 1; } }
+    if ((fam & 2097152) != 0) { if (_dl_dname_pair(p, "_cy_arr_ebool", "_cy_arr_ebool_a") == 1) { return 1; } }
+    if ((fam & 4194304) != 0) { if (_dl_dname_pair(p, "_cy_arr_est", "_cy_arr_est_a") == 1) { return 1; } }
+    return 0;
 }
 # 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its
 # object reader's (PP_DJV_HELPERS, 6.7.21's a30), emitted with `_cy_json_skipval` (PP_DERIVE_FAM bit 16).
@@ -1280,9 +1285,11 @@ fn _dl_dname(S, noff, tnoff): i64 {
     }
     if (load8(p + j) != 95) { return 0; }
     j = j + 1;
-    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
+    if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {
         if (PP_CSEQ(p + j, "to_json") == 1) { return 1; }
         if (PP_CSEQ(p + j, "to_json_a") == 1) { return 1; }   # 6.7.21's a8
+    }
+    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2, the writer alone (6.7.23): a reader on the line is the user's
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
         if (_dl_dv_en == 0) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } }
     }

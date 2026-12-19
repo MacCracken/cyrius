@@ -72,6 +72,9 @@
 # The tool without it: axis 2 RED (16 public `_to_json_a` omitted) and the private count 6 -> 22 (measured 2026-12-14).
 # 6.7.22: an inline array field's accessors take an index (dv_arr: `w/2`, `set_w/3`; the fields after it still listed).
 # The tool before it stopped its walk at the `[`: axes 2, 3 and 5 RED.
+# 6.7.23 (D28): `#derive(Serialize, writer)` lists the two writers (dv_wo, dv_wa, dv_we; dv_wp public in the private file,
+# dv_wh not).
+# mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -166,6 +169,16 @@ struct dv_trail { v; }
 #derive(Serialize)
 enum dv_lb { LB = '{'; RB = 2; }
 
+#derive(Serialize, writer)
+struct dv_wo { a; v: Vec<i64>; }
+
+#derive(accessors)
+#derive( Serialize , writer )
+struct dv_wa { b; }
+
+#derive(Serialize, writer)
+enum dv_we { WA; WB; }
+
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
 public fn dv_publicfn() { return 0; }
@@ -185,6 +198,10 @@ public struct dv_shown { y; }
 pub enum dv_pen { PA; PB; }
 #derive(Deserialize)
 enum dv_hen { HA; HB; }
+#derive(Serialize, writer)
+public struct dv_wp { y; }
+#derive(Serialize, writer)
+struct dv_wh { y; }
 fn dv_inner() { return 0; }
 public fn dv_outer(a) { return 0; }
 pub fn dv_outer2(a,
@@ -215,7 +232,7 @@ crc=0
 ( cd "$P" && CYRIUS_DCE_VERBOSE=1 "$CC" < prog.cyr > "$T/prog" 2> "$T/dce.txt" ) || crc=$?
 check "the fixture project compiles (rc 0)" 0 "$crc"
 sed -n 's/^  dead: \(dv_[A-Za-z0-9_]*\)$/\1/p' "$T/dce.txt" | sort > "$T/E.txt"
-check "  (floor: the compiler emitted >= 88 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 88 ] && echo yes || echo no)"
+check "  (floor: the compiler emitted >= 100 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 100 ] && echo yes || echo no)"
 
 echo "axis 1 — every listed fn is one the compiler emitted"
 check "listed but not emitted" "" "$(comm -23 "$T/A.txt" "$T/E.txt" | paste -sd' ' -)"
@@ -230,8 +247,8 @@ for f in $(comm -13 "$T/A.txt" "$T/E.txt"); do
     grep -q "'$f' is private to its file" "$T/c.err" || notpriv="$notpriv $f"
 done
 check "omitted fns that are NOT private (a miss)" "" "$notpriv"
-# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6).
-check "  (the private file's 6 non-public fns are the ones omitted)" 6 "$nomit"
+# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6). 6.7.23: dv_wh's two (8).
+check "  (the private file's 8 non-public fns are the ones omitted)" 8 "$nomit"
 
 echo "axis 3 — one caller naming every listed fn with its listed arity compiles clean"
 {
@@ -357,6 +374,14 @@ dv_plain::dv_trail_from_json/1
 dv_plain::dv_trail_from_json_str/1
 dv_plain::dv_trail_to_json/2
 dv_plain::dv_trail_to_json_a/3
+dv_plain::dv_wa_b/1
+dv_plain::dv_wa_set_b/2
+dv_plain::dv_wa_to_json/2
+dv_plain::dv_wa_to_json_a/3
+dv_plain::dv_we_to_json/2
+dv_plain::dv_we_to_json_a/3
+dv_plain::dv_wo_to_json/2
+dv_plain::dv_wo_to_json_a/3
 dv_plain::dv_wrapped/4
 dv_priv::dv_outer/1
 dv_priv::dv_outer2/2
@@ -367,6 +392,8 @@ dv_priv::dv_shown_from_json/1
 dv_priv::dv_shown_from_json_str/1
 dv_priv::dv_shown_to_json/2
 dv_priv::dv_shown_to_json_a/3
+dv_priv::dv_wp_to_json/2
+dv_priv::dv_wp_to_json_a/3
 EOF
 check "the fixture snapshot equals the literal table (diff lines)" 0 "$(diff "$T/expect.snap" "$T/A.snap" | grep -c '^[<>]')"
 

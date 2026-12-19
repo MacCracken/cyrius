@@ -1,0 +1,123 @@
+# derive_options.tcyr — 6.7.23: the options of a `#derive(..)` line
+# (issues/2026-12-11-derive-serialize-writer-only.md; the user's D28, 2026-12-19).
+#
+#   W  `#derive(Serialize, writer)`: `T_to_json` / `T_to_json_a` write a full derive's bytes, for every field kind, a
+#      struct and an enum; the type's readers under the natural names are the file's own
+#   O  the writer-only types come FIRST in the unit: the helpers a full derive below them needs are still written
+#   S  stacked: below and above `#derive(accessors)`, and merged with a plain `#derive(Serialize)`
+# In crossos/: the derived writers load, store and print floats on every target.
+# The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize, writer)
+enum Cw { RED = 3; BLUE = 5; }
+#derive(Serialize, writer)
+struct Iw { x: i32; y: u8; }
+#derive(Serialize, writer)
+struct Aw {
+    a; b: i8; c: u32; d: i64; f: f64; g: f32; h: bool; s: Str; z: cstring; n: Iw; e: Cw;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<Iw>; ve: Vec<Cw>;
+    ai: i16[3]; af: f32[2]; ab: bool[2]; as: Iw[2];
+}
+# the readers a library writes for itself
+fn Aw_from_json_str(text): i64 { return 77; }
+fn Aw_from_json(pairs): i64 { return 78; }
+fn Cw_from_json_str(text): i64 { return 79; }
+
+#derive(Serialize)
+enum Cf { REDF = 3; BLUEF = 5; }
+#derive(Serialize)
+struct If { x: i32; y: u8; }
+#derive(Serialize)
+struct Af {
+    a; b: i8; c: u32; d: i64; f: f64; g: f32; h: bool; s: Str; z: cstring; n: If; e: Cf;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<If>; ve: Vec<Cf>;
+    ai: i16[3]; af: f32[2]; ab: bool[2]; as: If[2];
+}
+#derive(accessors)
+#derive(Serialize, writer)
+struct Sa { q; }
+#derive(Serialize, writer)
+#derive(accessors)
+struct Sb { q; }
+#derive(Serialize)
+#derive(Serialize, writer)
+struct Sm { q; }
+fn Sm_from_json_str(text): i64 { return 80; }
+
+var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
+    "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
+    "\"vi\":[1,-2],\"vf\":[0.25],\"vs\":[{\"x\":5,\"y\":6},{\"x\":7,\"y\":8}],\"ve\":[\"REDF\",\"BLUEF\"]," +
+    "\"ai\":[-1,2,300],\"af\":[1.5,-2.0],\"ab\":[false,true],\"as\":[{\"x\":9,\"y\":10},{\"x\":11,\"y\":12}]}";
+
+# 1 when the two C strings are one, `REDF` / `BLUEF` read as `RED` / `BLUE`.
+fn same(full, wr): i64 {
+    var i = 0;
+    var j = 0;
+    while (load8(full + i) != 0) {
+        if (load8(full + i) == 70 && load8(full + i + 1) == 34) { i = i + 1; }   # F"
+        if (load8(full + i) != load8(wr + j)) { return 0; }
+        i = i + 1;
+        j = j + 1;
+    }
+    return load8(wr + j) == 0;
+}
+fn af_text(p): i64 {
+    var sb = str_builder_new();
+    Af_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+
+fn rows(): i64 {
+    test_group("the writer alone, first in the unit");
+    assert_eq(sizeof(Aw), sizeof(Af), "the two layouts are one");
+    var p = Af_from_json_str(DOC);
+    assert_eq(p != 0, 1, "O: the full derive below them reads the document (the scanner)");
+    var q = Af_from_json(bayan_json_parse(str_from(DOC)));
+    assert_eq(q != 0, 1, "O: and through the pairs");
+    assert_eq(streq(af_text(p), DOC), 1, "O: the scanner's struct is written back as it was");
+    assert_eq(streq(af_text(q), DOC), 1, "O: the pairs form's too");
+    var sb = str_builder_new();
+    assert_eq(Aw_to_json(p, sb), 0, "W: T_to_json answers 0");
+    assert_eq(same(DOC, str_data(str_builder_build(sb))), 1, "W: every field kind, the full derive's bytes");
+    sb = str_builder_new();
+    assert_eq(Aw_to_json_a(default_alloc(), p, sb), 0, "W: T_to_json_a answers 0");
+    assert_eq(same(DOC, str_data(str_builder_build(sb))), 1, "W: and writes them too");
+    sb = str_builder_new();
+    Cw_to_json(BLUE, sb);
+    Cw_to_json_a(default_alloc(), RED, sb);
+    Cw_to_json(4, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from("\"BLUE\"\"RED\"null")), 1, "W: an enum's two writers");
+    assert_eq(Aw_from_json_str(DOC), 77, "W: T_from_json_str is the file's own");
+    assert_eq(Aw_from_json(0), 78, "W: T_from_json too");
+    assert_eq(Cw_from_json_str("\"RED\""), 79, "W: and an enum's");
+
+    test_group("stacked");
+    var a: Sa;
+    Sa_set_q(&a, 41);
+    var b: Sb;
+    Sb_set_q(&b, Sa_q(&a) + 1);
+    sb = str_builder_new();
+    Sa_to_json(&a, sb);
+    Sb_to_json(&b, sb);
+    Sm_to_json(&b, sb);
+    var three = str_from("{\"q\":41}{\"q\":42}{\"q\":42}");
+    assert_eq(str_eq(str_builder_build(sb), three), 1, "S: accessors above, below; a plain line merged");
+    assert_eq(Sm_from_json_str(0), 80, "S: the merged derive has no reader either");
+    return 0;
+}
+alloc_init();
+rows();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

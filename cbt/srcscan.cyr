@@ -270,6 +270,7 @@ fn _src_cond_note(t: *SrcText, k, p, dep, code): i64 {
 var SRC_DERIVE_SER = 1;         # `#derive(Serialize)`
 var SRC_DERIVE_DE = 2;          # `#derive(Deserialize)`
 var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
+var SRC_DERIVE_WRITER = 8;      # `#derive(Serialize, writer)`: the writers alone (6.7.23, D28)
 
 # Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, read by the preprocessor's own
 # reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.
@@ -278,7 +279,7 @@ fn _src_derive_note(t: *SrcText, p): i64 {
     var d[48];
     if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }
     if (t.dv == 0) { t.dv = vec_new(); }
-    vec_push(t.dv, p * 256 + load64(&d));
+    vec_push(t.dv, p * 256 + load64(&d) + load64(&d + 8) * 8);
     return 0;
 }
 

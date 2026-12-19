@@ -448,7 +448,11 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # entry ignored a stacked Deserialize and an enum got per-member "field" accessors; this
 # mirrored both, and the gate pinned them. The gate goes red when the two differ.)
 # CHANGELOG [6.6.10]
-fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
+# 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
+# `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). CHANGELOG [6.7.23]
+fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
+    var wo = opts & 1;
+    if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
     var is_public = 0;
     if (_asf_kw(b, p, n, "public", 6) == 1) { is_public = 1; p = _asf_triv(b, p + 7, n); }
     elif (_asf_kw(b, p, n, "pub", 3) == 1) { is_public = 1; p = _asf_triv(b, p + 4, n); }
@@ -486,6 +490,8 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
         # pairs form.
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
+    }
+    if (codecs == 1 && wo == 0) {
         if (is_enum == 0) { _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1); }
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
     }
@@ -626,6 +632,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     var st = 0;          # the lexical state at `pos` — 0 code, 1/2 inside a string (_asf_lexst)
     var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4), 0 = none
     var d_stacked = 0;   # the directives stacked below it
+    var d_opts = 0;      # ... and the options of them all
     var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
     var dl[48];          # DERIVE_LINE's record
     while (pos < filelen) {
@@ -657,6 +664,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }
             if (dr == 1) {
                 var dflag = load64(&dl);
+                d_opts = d_opts | load64(&dl + 8);
                 if (d_first == 0) { d_first = dflag; } else { d_stacked = d_stacked | dflag; }
             }
             if (dr != 0) { pos = eol + 1; continue; }
@@ -668,10 +676,11 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
                 var post = 0 - 1;
                 if (d_bad == 0) {
                     post = _scan_derive_decl(filebuf, filelen, module_off, module_len,
-                      p, d_first, d_stacked);
+                      p, d_first, d_stacked, d_opts);
                 }
                 d_first = 0;
                 d_stacked = 0;
+                d_opts = 0;
                 d_bad = 0;
                 if (post >= 0) {
                     # The declaration's own braces were consumed here; resume after its `}`,

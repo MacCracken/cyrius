@@ -417,6 +417,8 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     if ((dv & (SRC_DERIVE_SER | SRC_DERIVE_DE)) != 0) {
         if (_distlib_made(made, ty, "_to_json", "", 0) != 0) { return 0 - 1; }
         if (_distlib_made(made, ty, "_to_json_a", "", 0) != 0) { return 0 - 1; }
+    }
+    if ((dv & (SRC_DERIVE_SER | SRC_DERIVE_DE)) != 0 && (dv & SRC_DERIVE_WRITER) == 0) {
         if (_distlib_made(made, ty, "_from_json_str", "", 0) != 0) { return 0 - 1; }
         if (w.kind == SRC_DECL_STRUCT) {
             if (_distlib_made(made, ty, "_from_json", "", 0) != 0) { return 0 - 1; }

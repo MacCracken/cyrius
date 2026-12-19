@@ -47,11 +47,39 @@ fn PP_DSHADOW_SCAN(S, fc): i64 {
     return 0;
 }
 
+# The scanner's own helpers, once a compilation (PP_DERIVE_FAM bit 16): the value skip, the key lookup, the key set and
+# the object reader.
+fn PP_DSKIP_SHARED(out, op): i64 {
+    if (_pp_skipval_done == 1) { return op; }
+    # v6.4.x R3 — shared JSON value-skip: from position p in bp, walk past ONE JSON
+    # value (string-aware + bracket-depth-aware) and stop AT the value's terminator —
+    # a depth-0 ',' / '}' / ']' or NUL — without consuming it (the caller's loop does).
+    # Used to skip a non-array value for a Vec<struct> field (BUG-1) and a non-object
+    # array element (R-3) so an embedded '}'/']' in a string can't derail the parse.
+    # 6.7.11: emitted for every derived struct — the scanner's nested-struct field and its
+    # unknown key skip with it (PP_DNEST_SCAN). CHANGELOG [6.7.11]
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_json_skipval(bp, p) {\nvar sk = 0;\nvar si = 0;\nwhile (1 == 1) {\nvar sc = load8(bp + p);\nif (sc == 0) { break; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (si == 1) {\nif (sc == 92) { p = p + 1; if (load8(bp + p) != 0) { p = p + 1; } } else { if (sc == 34) { si = 0; } p = p + 1; }\n} else {\n");
+    op = op + PP_EMIT_STR(out, op, "if (sc == 34) { si = 1; p = p + 1; }\nelif (sc == 123 || sc == 91) { sk = sk + 1; p = p + 1; }\nelif (sc == 125 || sc == 93) { if (sk == 0) { break; } sk = sk - 1; p = p + 1; }\nelif (sc == 44) { if (sk == 0) { break; } p = p + 1; }\nelse { p = p + 1; }\n}\n}\nreturn p;\n}\n");
+    # 6.7.19: `_cy_json_key(k, kl, nm)`, the scanner's key lookup (PP_DSCAN_KEYS): the index of the first name in
+    # `nm` (the struct's field names, each after one byte `0` + its length) whose bytes are the key's `kl` bytes at
+    # `k`, else -1. The length byte lets a name of another length be stepped whole, as the chain's `_kl == n` did.
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_json_key(k, kl, nm) {\nvar i = 0;\nvar s = 0;\nvar n = 0;\nwhile (load8(nm + s) != 0) {\nn = load8(nm + s) - 48;\n");
+    op = op + PP_EMIT_STR(out, op, "if (n == kl) { if (memeq(k, nm + s + 1, kl) == 1) { return i; } }\ns = s + n + 1;\ni = i + 1;\n}\nreturn 0 - 1;\n}\n");
+    op = PP_DJK_HELPERS(out, op);   # 6.7.21's a21: the scanner's key set
+    op = PP_DJV_HELPERS(out, op);   # 6.7.21's a30: the scanner reads an object as bayan_json_parse does
+    _pp_skipval_done = 1;
+    PP_DERIVE_FAM_ADD(16);   # 6.7.16
+    return op;
+}
+
 fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # This body emits `T_from_json_str` (Serialize, Deserialize, any stack of them): mark the
     # registration PP_PARSE_STRUCT_DEF just made, so PP_DNEST_SCAN calls only a decoder that exists
     # (an accessors-only struct registers too and emits none). CHANGELOG [6.7.11]
-    store64(_pp_derive_codec + (_pp_derive_count - 1) * 8, 1);
+    # 6.7.23 (D28): 2 for `#derive(Serialize, writer)`, which emits the writers and no decoder.
+    var wo = _pp_dwriter();
+    store64(_pp_derive_codec + (_pp_derive_count - 1) * 8, 1 + wo);
     var field_count = load64(S + 0x197010);
     var cumul_off = load64(S + 0x197018);
     # v6.5.31 — ENUM codecs. A C-like enum is an integer with names, so the codec is the
@@ -76,6 +104,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     if (field_count == 0) { return PP_DERIVE_NOFIELDS(S); }
     PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
     PP_DARR_CHECK(S, field_count);     # 6.7.22
+    if (wo == 0) { PP_DRDR_CHECK(S, field_count); }
     # Aliases: sname=S+0x197020, names=S+0x1FC000, types=S+0x1FE000, offsets=S+0x200000
     # v6.4.x R2 — emit the shared Vec<primitive> JSON-array decode helper(s) ONCE per
     # compilation, only for the element kinds actually present. Each takes a byte-ptr at
@@ -108,6 +137,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # derive that needs each, but called by every later derive's decoders: emitted `public` (as 6.6.4 made
     # `_cy_enum_name_eq`), so a second `private` file's decoder is not refused for a helper private to the first. In
     # a file without `private` the marker changes nothing. CHANGELOG [6.7.19]
+    if (wo == 1) { _needi = 0; _needf = 0; }
     if (_needi == 1) { if (_pp_vecdec_int_done == 0) {
             # A refused allocation of the vec, or of its growth, returns 0 (each caller's `_vok` takes it, and the
             # decoder returns 0, the reader's failure return, 6.7.19's a6): the vec_push into a refused 0 faulted, a
@@ -144,30 +174,16 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
             _pp_vecdec_f64_done = 1;
             PP_DERIVE_FAM_ADD(8);   # 6.7.16
         } }
-    if (_pp_skipval_done == 0) {
-        # v6.4.x R3 — shared JSON value-skip: from position p in bp, walk past ONE JSON
-        # value (string-aware + bracket-depth-aware) and stop AT the value's terminator —
-        # a depth-0 ',' / '}' / ']' or NUL — without consuming it (the caller's loop does).
-        # Used to skip a non-array value for a Vec<struct> field (BUG-1) and a non-object
-        # array element (R-3) so an embedded '}'/']' in a string can't derail the parse.
-        # 6.7.11: emitted for every derived struct — the scanner's nested-struct field and its
-        # unknown key skip with it (PP_DNEST_SCAN). CHANGELOG [6.7.11]
-        op = op + PP_EMIT_STR(out, op, "public fn _cy_json_skipval(bp, p) {\nvar sk = 0;\nvar si = 0;\nwhile (1 == 1) {\nvar sc = load8(bp + p);\nif (sc == 0) { break; }\n");
-        op = op + PP_EMIT_STR(out, op, "if (si == 1) {\nif (sc == 92) { p = p + 1; if (load8(bp + p) != 0) { p = p + 1; } } else { if (sc == 34) { si = 0; } p = p + 1; }\n} else {\n");
-        op = op + PP_EMIT_STR(out, op, "if (sc == 34) { si = 1; p = p + 1; }\nelif (sc == 123 || sc == 91) { sk = sk + 1; p = p + 1; }\nelif (sc == 125 || sc == 93) { if (sk == 0) { break; } sk = sk - 1; p = p + 1; }\nelif (sc == 44) { if (sk == 0) { break; } p = p + 1; }\nelse { p = p + 1; }\n}\n}\nreturn p;\n}\n");
-        # 6.7.19: `_cy_json_key(k, kl, nm)`, the scanner's key lookup (PP_DSCAN_KEYS): the index of the first name in
-        # `nm` (the struct's field names, each after one byte `0` + its length) whose bytes are the key's `kl` bytes at
-        # `k`, else -1. The length byte lets a name of another length be stepped whole, as the chain's `_kl == n` did.
-        op = op + PP_EMIT_STR(out, op, "public fn _cy_json_key(k, kl, nm) {\nvar i = 0;\nvar s = 0;\nvar n = 0;\nwhile (load8(nm + s) != 0) {\nn = load8(nm + s) - 48;\n");
-        op = op + PP_EMIT_STR(out, op, "if (n == kl) { if (memeq(k, nm + s + 1, kl) == 1) { return i; } }\ns = s + n + 1;\ni = i + 1;\n}\nreturn 0 - 1;\n}\n");
-        op = PP_DJK_HELPERS(out, op);   # 6.7.21's a21: the scanner's key set
-        op = PP_DJV_HELPERS(out, op);   # 6.7.21's a30: the scanner reads an object as bayan_json_parse does
-        _pp_skipval_done = 1;
-        PP_DERIVE_FAM_ADD(16);   # 6.7.16
+    # 6.7.23 (D28): the decoders' helper families and the writers' own; `#derive(Serialize, writer)` takes the writers'
+    # alone. Each family is once a compilation, so one that mixed the two would leave a full derive below a writer-only
+    # one without its decoders' helpers. CHANGELOG [6.7.23]
+    if (wo == 0) {
+        op = PP_DSKIP_SHARED(out, op);
+        op = PP_DVEC_SHARED(S, out, op, field_count);
     }
-    op = PP_DVEC_SHARED(S, out, op, field_count);
-    op = PP_DKIND_SHARED(S, out, op, field_count);
-    op = PP_DARR_SHARED(S, out, op, field_count);   # 6.7.22
+    op = PP_DVENC_SHARED(S, out, op, field_count);
+    if (wo == 0) { op = PP_DKIND_SHARED(S, out, op, field_count); }
+    op = PP_DARR_SHARED(S, out, op, field_count, wo);   # 6.7.22
     # === Emit Name_to_json (2-arg composable form) ===
     # fn Name_to_json(ptr, sb) { ... writes to caller's sb ... }
     # v5.9.31 (agnosys 1.1.12 follow-up): renamed from
@@ -184,6 +200,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     if (_pp_decl_public == 1) { _svis = "public "; }
     op = PP_DSER_WRITER(S, out, op, field_count, _svis, 0);
     op = PP_DSER_WRITER(S, out, op, field_count, _svis, 1);   # 6.7.21's a8: `Name_to_json_a`
+    if (wo == 1) { return op; }
     var fi = 0;
     # v5.9.31: the previous 1-arg wrapper Name_to_json(ptr) →
     # str_builder_new + Name_to_json_sb + str_builder_build was
@@ -468,10 +485,10 @@ fn PP_DSER_NEST(S, out, op, fi, wa): i64 {
 }
 # A field's or a `Vec` element's writer of type `tn` (NUL-terminated) opened up to its value: `tn_to_json(` (`wa` 0);
 # `_rc = _rc | tn_to_json_a(a, ` when the derive wrote that type's `_a` writer (a derived struct above,
-# PP_DERIVE_STRUCT, or a derived enum); else `_rc = _rc | (0 - (tn_to_json(` — a hand-written writer, its negative
+# PP_DERIVE_WRITER, or a derived enum); else `_rc = _rc | (0 - (tn_to_json(` — a hand-written writer, its negative
 # answer -1.
 fn PP_DSER_OWN(out, op, tn, wa): i64 {
-    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_STRUCT(tn);
+    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_WRITER(tn);
     if (wa == 1) {
         if (own == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
         else { op = op + PP_EMIT_STR(out, op, "_rc = _rc | (0 - ("); }
@@ -482,7 +499,7 @@ fn PP_DSER_OWN(out, op, tn, wa): i64 {
 }
 # PP_DSER_OWN's close, after the value: `, sb);` (or `, sb) < 0));` for a hand-written writer in the `_a` form).
 fn PP_DSER_OWNEND(out, op, tn, wa): i64 {
-    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_STRUCT(tn);
+    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_WRITER(tn);
     if (wa == 1) { if (own == 0) { return op + PP_EMIT_STR(out, op, ", sb) < 0));\n"); } }
     return op + PP_EMIT_STR(out, op, ", sb);\n");
 }
@@ -926,6 +943,15 @@ fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     op = op + PP_EMIT_STR(out, op, "public fn _cy_vecpush(v, e) {\nif (e == 0) { return 0; }\nif (v == 0) { return 0; }\n");
     op = op + PP_EMIT_STR(out, op, "if (vec_push_a(default_alloc(), v, e) < 0) { return 0; }\nreturn 1;\n}\n");
     op = PP_DVECS_HELPERS(out, op);
+    _pp_vecfill_done = 1;
+    PP_DERIVE_FAM_ADD(32);
+    return op;
+}
+# The `Vec` writers' pair of them, `_cy_venc_more` and its `_a` twin, a family of its own since 6.7.23 (PP_DERIVE_FAM
+# bit 262144): a `#derive(Serialize, writer)` calls these and none of the rest. CHANGELOG [6.7.23]
+fn PP_DVENC_SHARED(S, out, op, field_count): i64 {
+    if ((_pp_dkind_done & 262144) != 0) { return op; }
+    if (PP_DHAS_VEC(S, field_count) == 0) { return op; }
     op = op + PP_EMIT_STR(out, op, "public fn _cy_venc_more(sb, h, i) {\nif (h == 0) { return 0; }\nif (i >= vec_len(h)) { return 0; }\n");
     op = op + PP_EMIT_STR(out, op, "if (i > 0) { str_builder_add_cstr(sb, \",\"); }\nreturn 1;\n}\n");
     # 6.7.21's a8: `Name_to_json_a`'s twin, the `,` through str_builder_add_cstr_a, a refusal stored at `rc`.
@@ -933,8 +959,8 @@ fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     op = op + PP_EMIT_STR(out, op, "if (i >= vec_len(h)) { return 0; }\nif (i > 0) {\n");
     op = op + PP_EMIT_STR(out, op, "if (str_builder_add_cstr_a(a, sb, \",\") != 0) { store64(rc, 0 - 1); }\n");
     op = op + PP_EMIT_STR(out, op, "}\nreturn 1;\n}\n");
-    _pp_vecfill_done = 1;
-    PP_DERIVE_FAM_ADD(32);
+    _pp_dkind_done = _pp_dkind_done | 262144;
+    PP_DERIVE_FAM_ADD(262144);
     return op;
 }
 # `<name>(v)`: the pairs form's value `v` (bayan's Str) as the array to decode, "" when it is no bare array.
@@ -1291,7 +1317,7 @@ fn PP_DARR_FAM(S, fi): i64 {
     if (_pp_is_bool_ty(S + 0x1FE000 + fi * 32) == 1) { return 65536; }
     if (PP_DFIELD_FLT(S, fi) > 0) { return 32768; }
     if (PP_DFIELD_INT(S, fi) > 0) { return 16384; }
-    if (PP_DERIVE_STRUCT(S + 0x1FE000 + fi * 32) == 1) { return 131072; }
+    if (PP_DERIVE_WRITER(S + 0x1FE000 + fi * 32) == 1) { return 131072; }
     return 0;
 }
 # An array whose element has no codec is refused by name: `u64`, as a `u64` field is (PP_DFIELD_INT), a struct no derive
@@ -1364,18 +1390,22 @@ fn PP_DARR_DEC(S, out, op, fi, src): i64 {
     }
     return op + PP_EMIT_STR(out, op, ");\n");
 }
-# The helpers of the struct's array fields, each family once.
-fn PP_DARR_SHARED(S, out, op, field_count): i64 {
+# The helpers of the struct's array fields, each family once; `wo` 1 (D28, the writer alone) the encoders only.
+fn PP_DARR_SHARED(S, out, op, field_count, wo): i64 {
     var i = 0;
     while (i < field_count) {
         if (PP_DFKIND(S, i) == 11) { if (PP_DFIELD_SHADOW(S, i) == 0) {
-                op = PP_DARR_ONE(out, op, 8192);
-                op = PP_DARR_ONE(out, op, PP_DARR_FAM(S, i));
+                if (wo == 1) { op = PP_DARR_ENCS(out, op, PP_DARR_FAM(S, i)); }
+                else {
+                    op = PP_DARR_ONE(out, op, 8192);
+                    op = PP_DARR_ONE(out, op, PP_DARR_FAM(S, i));
+                }
             } }
         i = i + 1;
     }
     return op;
 }
+# Family `b` whole: its encoders, unless a writer-only derive above wrote them, and its decoder.
 fn PP_DARR_ONE(out, op, b): i64 {
     if ((_pp_dkind_done & b) != 0) { return op; }
     if (b == 16384) { op = PP_DKIND_ONE(out, op, 5); }   # `_cy_jdec_int`
@@ -1384,9 +1414,16 @@ fn PP_DARR_ONE(out, op, b): i64 {
     _pp_dkind_done = _pp_dkind_done | b;
     PP_DERIVE_FAM_ADD(b);
     if (b == 8192) { return PP_DARR_WALK(out, op); }
-    op = PP_DARR_ENC(out, op, b, 0);
-    op = PP_DARR_ENC(out, op, b, 1);
+    op = PP_DARR_ENCS(out, op, b);
     return PP_DARR_DECH(out, op, b);
+}
+# Family `b`'s two encoders, once a compilation: their own bit, `b` * 32. CHANGELOG [6.7.23]
+fn PP_DARR_ENCS(out, op, b): i64 {
+    if ((_pp_dkind_done & (b * 32)) != 0) { return op; }
+    _pp_dkind_done = _pp_dkind_done | (b * 32);
+    PP_DERIVE_FAM_ADD(b * 32);
+    op = PP_DARR_ENC(out, op, b, 0);
+    return PP_DARR_ENC(out, op, b, 1);
 }
 # The walk. `_cy_arr_src(v)`, the pairs form's value as the array. `_cy_arr_at(bp, p, i)`: element i's first byte, `p`
 # past element i - 1 (past the `[` for the first), -1 when no element stands there. `_cy_arr_past(bp, p)`: past the ONE
@@ -1538,8 +1575,56 @@ fn PP_DERIVE_LAST(tn): i64 {
 # none, an enum `#derive`d below (derive.cyr `_pp_dfwd`, 6.7.21's a41).
 fn PP_DERIVE_ENUM(tn): i64 {
     var r = PP_DERIVE_LAST(tn);
-    if (r == 0) { return _pp_dfwd_has(tn); }
+    if (r == 0) { return _pp_dfwd_at(tn) != 0; }
     return load64(_pp_derive_isen + (r - 1) * 8);
+}
+# 1 = the last `#derive` registration of the name at `tn` is a struct whose derive emitted `T_to_json` and
+# `T_to_json_a`: both codecs (PP_DERIVE_STRUCT) or, since 6.7.23, the writer alone. CHANGELOG [6.7.23]
+fn PP_DERIVE_WRITER(tn): i64 {
+    var r = PP_DERIVE_LAST(tn);
+    if (r == 0) { return 0; }
+    if (load64(_pp_derive_isen + (r - 1) * 8) == 1) { return 0; }
+    return load64(_pp_derive_codec + (r - 1) * 8) != 0;
+}
+# 1 = the type named at `tn`, a struct or an enum, derives the writer alone (D28): it has no reader. An enum derived
+# below is known by its options (`_pp_dfwd`).
+fn PP_DERIVE_WONLY(tn): i64 {
+    var r = PP_DERIVE_LAST(tn);
+    if (r > 0) { return load64(_pp_derive_codec + (r - 1) * 8) == 2; }
+    r = _pp_dfwd_at(tn);
+    if (r == 0) { return 0; }
+    return load64(r + 32) & 1;
+}
+# ⛔ 6.7.23 — A STRUCT THAT DERIVES A READER CANNOT HOLD A TYPE THAT DERIVES THE WRITER ALONE: a field of it, a `Vec` of
+# it or an `S[N]` would be read through a decoder nothing wrote — skipped in silence by the scanner, an undefined
+# function in the pairs form. Refused by name (agent default, 2026-12-19). CHANGELOG [6.7.23]
+fn PP_DRDR_CHECK(S, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {
+            var t = S + 0x1FE000 + i * 32;
+            if (_pp_vec_elem(S, t) == 300) { PP_DVEC_ELNAME(0, t); t = &_pp_dvel; }
+            if (load8(t) != 0) { if (PP_DERIVE_WONLY(t) == 1) { PP_DRDR_BAD(S, i, t); } }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn PP_DRDR_BAD(S, fi, tn): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    PRSTR("#derive: field '");
+    PRSTR(S + 0x1FC000 + fi * 32);
+    PRSTR("' of ");
+    PRSTR(S + 0x197020);
+    PRSTR(" has no reader: ");
+    PRSTR(tn);
+    PRSTR(" derives the writer alone -- derive both directions for ");
+    PRSTR(tn);
+    PRSTR(", or the writer alone for ");
+    PRSTR(S + 0x197020);
+    PRSTR("\n");
+    _die(1);
+    return 0;
 }
 # 1 = the last `#derive` registration of the name at `tn` is a struct (not an enum) whose derive
 # emitted `T_from_json_str` (Serialize / Deserialize; not accessors alone).
@@ -1556,7 +1641,9 @@ fn PP_DERIVE_STRUCT(tn): i64 {
 # the shared helpers each is emitted with once per compilation (2 `_cy_enum_name_eq`, 4 `_cy_vecdec_int`, 8
 # `_cy_vecdec_f64`, 16 `_cy_json_skipval` (6.7.19 and `_cy_json_key`), 6.7.19's 32 `_cy_json_arr` / `_cy_vecfill` /
 # `_cy_vecpush` / `_cy_vecs_open` / `_cy_vecs_step` / `_cy_vecs_next` / `_cy_venc_more` (PP_DVEC_SHARED) and the field
-# kinds' 64 .. 4096 (PP_DKIND_SHARED)). CHANGELOG [6.7.16] [6.7.19] [6.7.21]
+# kinds' 64 .. 4096 (PP_DKIND_SHARED)). 6.7.23: the answer is 2 for the writer alone, and the encoders have bits of
+# their own, 262144 the `Vec`s' (PP_DVENC_SHARED) and 524288 .. 4194304 the arrays' (PP_DARR_ENCS). CHANGELOG [6.7.16]
+# [6.7.19] [6.7.21] [6.7.23]
 fn PP_DERIVE_CODEC(r): i64 {
     if (r == 0) { return 0; }
     return load64(_pp_derive_codec + (r - 1) * 8);

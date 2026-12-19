@@ -5008,7 +5008,8 @@ field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in 
 
 ## Derive Serialize on a struct
 
-`#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions) on a struct
+`#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions;
+`#derive(Serialize, writer)` gives [the writer alone](#derive-serialize-on-a-struct)) on a struct
 generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder` as a JSON object,
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
 `T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
@@ -5274,6 +5275,25 @@ the last two over the `n` bytes between a JSON string's quotes; a value that is 
 copied as written by `str_from_buf(p, n)` (a `Str`) and `str_cstr_from_buf(p, n)` (a C string),
 6.7.19.
 
+**The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
+library can define its own under the natural names:
+
+```cyrius
+private
+#derive(Serialize, writer)
+public struct Reading { id: i64; value: f64; }
+
+# refuses a document the derived reader would fill with zeros
+public fn Reading_from_json_str(text): i64 { return parse_reading(text); }
+```
+
+It writes a plain `#derive(Serialize)`'s bytes, on a struct and on an enum (`E_to_json`, `E_to_json_a`), and stacks with
+`#derive(accessors)`. A reader the program calls and does not define is an undefined function. Plain `#derive(Serialize)`
+still gives both directions; stacked with a line that says `writer` it is the writer alone, and `#derive(Deserialize)`
+beside `writer` is refused, as the two contradict each other. A struct that derives a reader cannot hold a type that derives
+the writer alone, as a field, in a `Vec` or in an array: the build stops and names the field (`#derive: field 's' of T has no
+reader: S derives the writer alone`). The other way round builds.
+
 ## Derive Serialize on an enum (v6.5.31)
 
 `#derive(Serialize)` and `#derive(Deserialize)` work on an **enum** as well as a struct, and
@@ -5341,7 +5361,8 @@ struct P { x; }
 # error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
 ```
 
-So is an option a derive does not have (`#derive(Serialize, arry)`), two derives in one line
+The one option is `writer`, of `Serialize` ([the writer alone](#derive-serialize-on-a-struct)). Refused the same way: an
+option a derive does not have (`#derive(Serialize, arry)`) or one given twice, two derives in one line
 (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a `#derive(..)` line inside a
 declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
 comment. What is a comment whole: `# derive(..)` with a space, `#derive` with no `(` right behind it, and a line whose `)`

@@ -19,7 +19,7 @@
 #   T  the tools read the same lines: api-surface, cyrdoc and cbt/srcscan.cyr's walk (distlib, [embed])
 #
 # mutant: unknown_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (k == 0) { return _drv_bad(d, 1, q, t - q); }" => "if (k == 0) { return 0; }" -> "U1"
-# mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "return _drv_bad(d, 2, q, t - q);" => "return 1;" -> "O1"
+# mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "            return _drv_bad(d, 2, q, t - q);" => "            return 1;" -> "O1"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -93,8 +93,9 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
+    takes=none; [ "$w" = Serialize ] && takes=writer
     refused O1 "an option of $w" \
-        "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes none)" "#derive($w, arry)\n$S"
+        "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
@@ -203,10 +204,12 @@ EOF
 if tool walk "$T/walk.src"; then
     g=$(printf '#derive(accessors)\n#derive(Serialize) x\nstruct A { a; }\n #derive( Deserialize )\npub struct B { b; }\n' | "$T/walk" | paste -sd' ' -)
     if [ "$g" = "5 2" ]; then ok "T5: the walk notes the derives above each struct"; else bad "T5: the walk says '$g', want '5 2'"; fi
+    g=$(printf '#derive(Serialize, writer)\n#derive(accessors)\nstruct A { a; }\n#derive(Serialize)\nstruct B { b; }\n' | "$T/walk" | paste -sd' ' -)
+    if [ "$g" = "13 1" ]; then ok "T5: and their options"; else bad "T5: the walk says '$g', want '13 1'"; fi
     g=$(printf '#derive(Foo)\nstruct A { a; }\n#derive(accessors)x note\nstruct B { b; }\n#derive(accessors, arry)\nstruct C { c; }\n' | "$T/walk" | paste -sd' ' -)
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 38 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 38)"; exit 1; fi
+if [ "$rows" -lt 41 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 41)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"
