@@ -34,6 +34,8 @@
 #   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
 #   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
 #   u64, u64[2], Vec<u64>  128 each (6.7.23: no u64 field built before)
+#   pr, Vec<pr>, pr[2], and (`rb`) the structs themselves in the array form, their fields `pr`  128 each (6.7.23, D23:
+#               `#derive(Serialize, array) struct pr { x; y; }`)
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -90,7 +92,9 @@ gen() {
     k=$1; mid=$2
     W=''
     isv=0
-    case $k in vi|vf|vp|ve|vu) isv=1 ;; esac
+    case $k in vi|vf|vp|ve|vu|vr) isv=1 ;; esac
+    arr=0; FORM=Serialize; PB="&Big_from_json"; PM="&Mid_from_json"
+    [ "$k" = rb ] && { arr=1; FORM="Serialize, array"; PB=0; PM=0; }
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
@@ -111,6 +115,12 @@ gen() {
               W='if (i == 1) { str_builder_add_cstr(sb, "null"); } elif (i == 2) { str_builder_add_cstr(sb, "\"5\""); } else { str_builder_add_cstr(sb, "\"s"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\""); }' ;;
         nest) ty=': pt';          z='{"x":0,"y":0}'
               V='str_builder_add_cstr(sb, "{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":"); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "}");' ;;
+        nr|rb) ty=': pr';         z='[0,0]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "]");' ;;
+        vr)   ty=': Vec<pr>';     z='[]'
+              V='str_builder_add_cstr(sb, "[["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",1],[2,3]]");' ;;
+        ar)   ty=': pr[2]';       z='[[0,0],[0,0]]'
+              V='str_builder_add_cstr(sb, "[["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",1],[2,3]]");' ;;
         vi)   ty=': Vec<i64>';    z='[]'
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, i + 1); str_builder_add_cstr(sb, "]");' ;;
         vf)   ty=': Vec<f64>';    z='[]'
@@ -135,10 +145,11 @@ gen() {
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
     case $k in en|ve) printf '#derive(Serialize)\nenum ev { EA = 3; EB = 7; }\n' ;; esac
     printf '#derive(Serialize)\nstruct pt { x; y; }\n'
-    [ "$k" = as ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
-    printf '#derive(Serialize)\nstruct Big {\n'
+    case $k in nr|rb|vr|ar) printf '#derive(Serialize, array)\nstruct pr { x; y; }\n' ;; esac
+    [ "$k" = as ] || [ "$k" = ar ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
+    printf '#derive(%s)\nstruct Big {\n' "$FORM"
     i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
-    printf '}\n#derive(Serialize)\nstruct Mid {\n'
+    printf '}\n#derive(%s)\nstruct Mid {\n' "$FORM"
     i=0; while [ "$i" -lt "$mid" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
     printf '}\n'
     cat <<EOF
@@ -152,12 +163,16 @@ fn doc(n, w, z): i64 {
     var sb = str_builder_new();
     var i = 0;
     while (i < n) {
-        if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
-        str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        if ($arr == 1) {
+            if (i == 0) { str_builder_add_cstr(sb, "["); } else { str_builder_add_cstr(sb, ","); }
+        } else {
+            if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
+            str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        }
         if (z == 1) { str_builder_add_cstr(sb, "$zq"); } else { val(sb, i, w); }
         i = i + 1;
     }
-    str_builder_add_cstr(sb, "}");
+    if ($arr == 1) { str_builder_add_cstr(sb, "]"); } else { str_builder_add_cstr(sb, "}"); }
     return str_builder_build(sb);
 }
 # T_to_json(p) through the writer at fn pointer \`enc\`, 0 for a 0 struct
@@ -188,6 +203,12 @@ fn empties(p, n): i64 {
 # one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1, and
 # (a Vec row) the empty-vec codes from \`rv\` + 1
 fn run(n, ds, dp, enc, r, rv): i64 {
+    if ($arr == 1) {   # the array form: no pairs form, no missing key
+        if (fncall1(ds, "[]") != 0) { return r + 1; }
+        if (fncall1(ds, str_data(doc(n - 1, 0, 0))) != 0) { return r + 2; }
+        if (same(back(enc, fncall1(ds, str_data(doc(n, 0, 0)))), doc(n, 1, 0)) != 1) { return r + 3; }
+        return 0;
+    }
     var zs = doc(n, 0, 1);
     var ps = fncall1(ds, "{}");
     if (same(back(enc, ps), zs) != 1) { return r + 1; }
@@ -205,9 +226,9 @@ fn run(n, ds, dp, enc, r, rv): i64 {
 }
 fn main(): i64 {
     alloc_init();
-    var r = run(256, &Big_from_json_str, &Big_from_json, &Big_to_json, 0, 8);
+    var r = run(256, &Big_from_json_str, $PB, &Big_to_json, 0, 8);
     if (r != 0) { return r; }
-    r = run($mid, &Mid_from_json_str, &Mid_from_json, &Mid_to_json, 4, 10);
+    r = run($mid, &Mid_from_json_str, $PM, &Mid_to_json, 4, 10);
     if (r != 0) { return r; }
     println("ok");
     return 0;
@@ -263,6 +284,10 @@ row u32 98 'u32'
 row u64 128 'u64'
 row au 128 'u64[2]'
 row vu 128 'Vec<u64>'
+row nr 128 'nested array-form pr'
+row vr 128 'Vec<pr>'
+row ar 128 'pr[2]'
+row rb 128 'the array form, of pr'
 row f64 47 'f64'
 row f32 47 'f32'
 row bool 164 'bool'
@@ -281,7 +306,7 @@ row as 128 'pt[2]'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 88 ]; then bad "the rows reached $total verdicts (want 88: 22 rows x 4 legs)"; fi
+if [ "$total" -ne 104 ]; then bad "the rows reached $total verdicts (want 104: 26 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

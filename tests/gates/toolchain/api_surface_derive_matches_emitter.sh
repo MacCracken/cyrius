@@ -74,6 +74,8 @@
 # The tool before it stopped its walk at the `[`: axes 2, 3 and 5 RED.
 # 6.7.23 (D28): `#derive(Serialize, writer)` lists the two writers (dv_wo, dv_wa, dv_we; dv_wp public in the private file,
 # dv_wh not).
+# 6.7.23 (D23): `#derive(Serialize, array)` has no pairs form (dv_rw).
+# mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 2) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
 # mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -178,6 +180,10 @@ struct dv_wa { b; }
 
 #derive(Serialize, writer)
 enum dv_we { WA; WB; }
+
+#derive(accessors)
+#derive(Serialize, array)
+struct dv_rw { a; b: i8; }
 
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
@@ -366,6 +372,13 @@ dv_plain::dv_pub_to_json/2
 dv_plain::dv_pub_to_json_a/3
 dv_plain::dv_pubfn/1
 dv_plain::dv_publicfn/0
+dv_plain::dv_rw_a/1
+dv_plain::dv_rw_b/1
+dv_plain::dv_rw_from_json_str/1
+dv_plain::dv_rw_set_a/2
+dv_plain::dv_rw_set_b/2
+dv_plain::dv_rw_to_json/2
+dv_plain::dv_rw_to_json_a/3
 dv_plain::dv_tab_set_t1/2
 dv_plain::dv_tab_set_t2/2
 dv_plain::dv_tab_t1/1

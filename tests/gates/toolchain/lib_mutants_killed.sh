@@ -34,7 +34,7 @@
 #           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
 #           compiled into it
 #   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
-#       9 network-parser bounds, the 27 of a failed TLS handshake write) and the `# mutant:` line of
+#       9 network-parser bounds, the 27 of a failed TLS handshake write, the 10 of the derive's JSON) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the four lines below, each a defect in the driver that this gate's S rows must name
@@ -56,7 +56,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=55   # mutants declared at 6.7.22: 18 sample, 9 network-parser, 27 TLS handshake-write, 1 in a gate's header
+FLOOR=65   # mutants declared at 6.7.23: 18 sample, 9 network-parser, 27 TLS handshake-write, 10 derive JSON, 1 in a gate's header
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0

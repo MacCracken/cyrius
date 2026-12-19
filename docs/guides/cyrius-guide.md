@@ -5280,6 +5280,25 @@ the last two over the `n` bytes between a JSON string's quotes; a value that is 
 copied as written by `str_from_buf(p, n)` (a `Str`) and `str_cstr_from_buf(p, n)` (a C string),
 6.7.19.
 
+**A struct as a JSON array (6.7.23).** `#derive(Serialize, array)` writes a struct as the array of its fields in order,
+serde's form of a tuple struct (glam's `DVec3`), and reads it back:
+
+```cyrius
+#derive(Serialize, array)
+struct PvV3 { x: f64; y: f64; z: f64; }
+#derive(Serialize)
+struct Particle { id; position: PvV3; trail: Vec<PvV3>; }
+# PvV3_to_json:     [1.0,2.0,3.0]
+# Particle_to_json: {"id":7,"position":[1.0,2.0,3.0],"trail":[[4.0,5.0,6.0]]}
+```
+
+Its reader takes only an array of exactly that many values (blanks before it aside): any other length, a missing value or
+comma, or any other value returns 0, and inside a struct, a `Vec` or an `S[N]` an array of another length refuses the whole
+document. Each element is read as that field is in an object, so one of another shape is 0 and counts once. Where the
+array belongs a nested field holding any other value is left 0, and a `Vec` skips such an element, as for a nested object.
+There is no `T_from_json`, since `bayan_json_parse` has no pairs for an array. A struct without `array` still refuses its
+fields by position. The option is a struct's: on an enum the build stops.
+
 **The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
 library can define its own under the natural names:
 
@@ -5366,7 +5385,8 @@ struct P { x; }
 # error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
 ```
 
-The one option is `writer`, of `Serialize` ([the writer alone](#derive-serialize-on-a-struct)). Refused the same way: an
+The options are `Serialize`'s: `writer` ([the writer alone](#derive-serialize-on-a-struct)) and `array`
+([a struct as a JSON array](#derive-serialize-on-a-struct)). Refused the same way: an
 option a derive does not have (`#derive(Serialize, arry)`) or one given twice, two derives in one line
 (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a `#derive(..)` line inside a
 declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
@@ -6181,7 +6201,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
   `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
   `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
-  `_cy_vecs_at` / `_ok`) are written ONCE per
+  `_cy_vecs_at` / `_ok`; since 6.7.23 `_cy_enc_u64` / `_u64_a` and the array form's `_cy_row_open` /
+  `_at` / `_past`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file

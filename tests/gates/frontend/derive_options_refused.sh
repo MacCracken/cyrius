@@ -20,6 +20,7 @@
 #
 # mutant: unknown_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (k == 0) { return _drv_bad(d, 1, q, t - q); }" => "if (k == 0) { return 0; }" -> "U1"
 # mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "            return _drv_bad(d, 2, q, t - q);" => "            return 1;" -> "O1"
+# mutant: array_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_darray() == 1) {" => "if (is_enum == 2) { if (_pp_darray() == 1) {" -> "O4"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -93,10 +94,16 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
-    takes=none; [ "$w" = Serialize ] && takes=writer
+    takes=none; [ "$w" = Serialize ] && takes="writer and array"
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
+refused O4 "array on an enum" "error:<source>:2:1: #derive(Serialize, array) applies to a struct; E is an enum" \
+    "var z = 1;\n#derive(Serialize, array)\nenum E { A; B; }\nsyscall(60, 7);\n"
+refused O5 "... stacked on the line below" "error:<source>:1:1: #derive(Serialize, array) applies to a struct; E is an enum" \
+    "#derive(Serialize)\n#derive(Serialize, array)\nenum E { A; B; }\nsyscall(60, 7);\n"
+refused O6 "array given a value" "error:<source>:1:26: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, array = 3)\n$S"
+refused O7 "array given twice" "error:<source>:1:27: #derive(Serialize): option 'array' is given twice" "#derive(Serialize, array, array)\n$S"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
     "#derive(Serialize, accessors)\n$S"
@@ -205,7 +212,7 @@ if tool walk "$T/walk.src"; then
     g=$(printf '#derive(accessors)\n#derive(Serialize) x\nstruct A { a; }\n #derive( Deserialize )\npub struct B { b; }\n' | "$T/walk" | paste -sd' ' -)
     if [ "$g" = "5 2" ]; then ok "T5: the walk notes the derives above each struct"; else bad "T5: the walk says '$g', want '5 2'"; fi
     g=$(printf '#derive(Serialize, writer)\n#derive(accessors)\nstruct A { a; }\n#derive(Serialize)\nstruct B { b; }\n' | "$T/walk" | paste -sd' ' -)
-    if [ "$g" = "13 1" ]; then ok "T5: and their options"; else bad "T5: the walk says '$g', want '13 1'"; fi
+    if [ "$g" = "261 1" ]; then ok "T5: and their options"; else bad "T5: the walk says '$g', want '261 1'"; fi
     g=$(printf '#derive(Foo)\nstruct A { a; }\n#derive(accessors)x note\nstruct B { b; }\n#derive(accessors, arry)\nstruct C { c; }\n' | "$T/walk" | paste -sd' ' -)
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi

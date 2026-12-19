@@ -19,6 +19,11 @@ fn _pp_dwriter(): i64 {
     return _pp_dopt & 1;
 }
 
+# 1 when a struct's JSON is the array of its fields in order (D23, `#derive(Serialize, array)`).
+fn _pp_darray(): i64 {
+    return (_pp_dopt >> 1) & 1;
+}
+
 # 1 `#derive(Serialize)`, 2 `#derive(Deserialize)`, 4 `#derive(accessors)` at `base + dip` (the bits of S+0x197F08); -1
 # for a `#derive(..)` line that is refused (`_pp_dline_bad`, from the record); 0 for any other line, a comment too.
 fn _pp_dkind(base, dip, bl): i64 {
@@ -72,7 +77,7 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer)\n"); } else { PRSTR(" (it takes none)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer and array)\n"); } else { PRSTR(" (it takes none)\n"); }
     return 0;
 }
 
@@ -132,6 +137,7 @@ var _pp_derive_isen = 0;    # cap*8 ditto: 1 = the registration is an ENUM (6.7.
 var _pp_derive_codec = 0;   # cap*8 ditto: 1 = the registration emitted both codecs (6.7.11, PP_DERIVE_STRUCT), 2 = the
 #                             writer alone (6.7.23, PP_DERIVE_WRITER)
 var _pp_derive_fam = 0;     # cap*8 ditto: the families the registration emitted, PP_DERIVE_FAM's bits (6.7.16)
+var _pp_derive_opt = 0;     # cap*8 ditto: the options of its `#derive` lines (6.7.23, `_pp_dopt`)
 # v6.5.20 — FLATTEN mode for PP_EMIT_STR: newline -> space. Set only around the
 # `#derive` BODY emitters (the generated fns), never around the struct copy.
 #
@@ -389,6 +395,17 @@ fn _pp_dwriter_both(S): i64 {
     PRSTR("#derive(Serialize, writer) and #derive(Deserialize) contradict each other on ");
     _pp_dsname(S);
     PRSTR(" -- the first asks for no reader, the second for one\n");
+    _die(1);
+    return 0;
+}
+
+# An option on a declaration of the other kind: `#derive(Serialize, <what><the name><is>`.
+fn _pp_dopt_kind(S, what, is): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dline_at);
+    PRSTR("#derive(Serialize, ");
+    PRSTR(what);
+    _pp_dsname(S);
+    PRSTR(is);
     _die(1);
     return 0;
 }
@@ -1226,6 +1243,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     _pp_dsn = PP_DTAKE();
     PP_DERIVE_HEADER(S, src_base, ip, bl, is_enum);
     if (_pp_dwriter() == 1) { if ((kinds & 2) != 0) { _pp_dwriter_both(S); } }
+    if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, "array) applies to a struct; ", " is an enum\n"); } }
     var struct_start = decl_at;
     while (struct_start > 0) { if (load8(src_base + struct_start - 1) == 10) { break; } struct_start = struct_start - 1; }
     # 6.6.7 — the copy runs PP_LEXST alongside, so a `{` / `}` inside a `#` comment or a char
@@ -1311,6 +1329,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     store64(_pp_derive_isen + dsi * 8, _pp_decl_is_enum);
     store64(_pp_derive_codec + dsi * 8, 0);
     store64(_pp_derive_fam + dsi * 8, 0);
+    store64(_pp_derive_opt + dsi * 8, _pp_dopt);
     if (seen == 0) { store64(_pp_derive_lays + dsi * 8, PP_DERIVE_LAY_SAVE(S, fc)); }
     store64(_pp_derive_names + dsi * 8, _pp_dsn);
     store64(_pp_derive_sizes + dsi * 8, cumul);
@@ -1339,7 +1358,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     return ip;
 }
 
-# The six registration tables at twice their capacity (512 at the first registration), the
+# The registration tables at twice their capacity (512 at the first registration), the
 # registrations so far copied over. The count is the whole compile unit's, so a fixed cap made
 # a dependency stack's total a build failure: the 513th was refused ("too many #derive structs
 # in one file (max 512)") through 6.7.18 — jalwa's stack reached 524. CHANGELOG [6.7.19]
@@ -1353,6 +1372,7 @@ fn PP_DERIVE_GROW(): i64 {
     _pp_derive_isen = _pp_dgrow(_pp_derive_isen, oc * 8, nc * 8);
     _pp_derive_codec = _pp_dgrow(_pp_derive_codec, oc * 8, nc * 8);
     _pp_derive_fam = _pp_dgrow(_pp_derive_fam, oc * 8, nc * 8);
+    _pp_derive_opt = _pp_dgrow(_pp_derive_opt, oc * 8, nc * 8);
     _pp_derive_cap = nc;
     return 0;
 }

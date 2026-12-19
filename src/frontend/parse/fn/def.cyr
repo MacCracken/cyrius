@@ -1208,6 +1208,10 @@ fn _dl_dname_arr(p, fam): i64 {
         if (_dl_dname_pair(p, "_cy_arr_at", "_cy_arr_past") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_arr_end") == 1) { return 1; }
     }
+    if ((fam & 33554432) != 0) {   # 6.7.23 (D23): an array-form struct's walk
+        if (_dl_dname_pair(p, "_cy_row_open", "_cy_row_at") == 1) { return 1; }
+        if (PP_CSEQ(p, "_cy_row_past") == 1) { return 1; }
+    }
     if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
     if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
     if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
@@ -1294,7 +1298,7 @@ fn _dl_dname(S, noff, tnoff): i64 {
     }
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2, the writer alone (6.7.23): a reader on the line is the user's
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
-        if (_dl_dv_en == 0) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } }
+        if (_dl_dv_en == 0) { if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } } }
     }
     if ((fam & 1) == 0) { return 0; }
     if (_dl_dfield(S, noff + j) == 1) { return 1; }

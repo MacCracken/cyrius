@@ -181,7 +181,7 @@ struct SrcText {
     ev;         # ... its conditional lines in order, each offset * 4 + SRC_COND_* (0: it has none)
     open;       # the conditionals open where the blanker stands: SrcCond records
     last;       # the one closed last, while no other line of one has followed
-    dv;         # its `#derive` lines in order, each offset * 256 + SRC_DERIVE_* (0: it has none)
+    dv;         # its `#derive` lines in order, each offset * 2^24 + SRC_DERIVE_* (0: it has none)
 }
 
 struct SrcCond {
@@ -270,7 +270,9 @@ fn _src_cond_note(t: *SrcText, k, p, dep, code): i64 {
 var SRC_DERIVE_SER = 1;         # `#derive(Serialize)`
 var SRC_DERIVE_DE = 2;          # `#derive(Deserialize)`
 var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
-var SRC_DERIVE_WRITER = 8;      # `#derive(Serialize, writer)`: the writers alone (6.7.23, D28)
+# DERIVE_LINE's option bits, from bit 8 (6.7.23)
+var SRC_DERIVE_WRITER = 256;    # `#derive(Serialize, writer)`: the writers alone (D28)
+var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D23)
 
 # Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, read by the preprocessor's own
 # reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.
@@ -279,7 +281,7 @@ fn _src_derive_note(t: *SrcText, p): i64 {
     var d[48];
     if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }
     if (t.dv == 0) { t.dv = vec_new(); }
-    vec_push(t.dv, p * 256 + load64(&d) + load64(&d + 8) * 8);
+    vec_push(t.dv, p * 0x1000000 + load64(&d) + load64(&d + 8) * 256);
     return 0;
 }
 
@@ -931,10 +933,10 @@ fn _src_derives(w: *SrcWalk): i64 {
     while (i > 0) {
         i = i - 1;
         var d = vec_get(t.dv, i);
-        var at = (d >> 8) - w.base;
+        var at = (d >> 24) - w.base;
         if (at >= lim) { continue; }
         if (at < 0 || _src_hash_lines(w.buf, at, lim) == 0) { return r; }
-        r = r | (d & 255);
+        r = r | (d & 0xFFFFFF);
         lim = at;
     }
     return r;
