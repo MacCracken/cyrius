@@ -4208,9 +4208,9 @@ fn _fx_out(S, k): i64 {
     _fx_cp = GCP(S);
     return 0;
 }
-# The last word when it is a plain load into x0 / w0 (`ldr [xn, #imm]`, `ldur`) and no branch lands after it, else 0.
+# The last word when it is a plain load into x0 / w0 (`ldr [xn, #imm]`, `ldur`) and no branch lands after it
+# (`_fx_lbl`, common/util.cyr), else 0.
 # The same load into d<n> / s<n> is that word with bit 26 set and n in its low bits; both zero what they do not load.
-var _fx_lbl = 0 - 1;
 fn _fx_ld(S): i64 {
     var c = GCP(S);
     if (c == _fx_lbl || c < 4) { return 0; }

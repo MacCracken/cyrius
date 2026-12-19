@@ -25,6 +25,8 @@
 #       operand did, so `var b: bool = a * c * ok;` must still be refused, and the 0 / 1 of a comparison whose right
 #       operand ends in f64_sqrt must not pass for the root's f64 (a false warning; the wrong value is row 3's), on both
 #       backends.
+#   (7) a global literal whose stores are dropped leaves no landing behind (`_gvs_undo`, parse/decl/gvar_init.cyr): the
+#       float code after it is the same bytes whether an element is spelled `1` or as an if-expression, on both backends.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -33,6 +35,7 @@
 # d0 record kept across a landing, a load before a landing made a float load, the operands swapped, the waiting
 # register taken from under a nested operand, a push inside the right operand left unbalanced (5); the scan refusing
 # everything (4); the stamps kept (6). x86: the stamps kept (3).
+# The landings of a dropped literal left in place, on each backend (7).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -52,6 +55,8 @@
 # mutant: a64_scan_refuses src/backend/aarch64/emit.cyr _fx_scan "if (hi <= p || hi - p > 1024)" => "if (hi > 0)" -> "(4)"
 # mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _cg_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
 # mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 6) - 9, GCP(S));\n" => "" -> "(3)"
+# mutant: dropped_literal_keeps_targets src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    S64(S + 0x19E000, load64(m + 232));\n" => "" -> "(7) cc:"
+# mutant: a64_dropped_literal_keeps_label src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    _fx_lbl = load64(m + 224);\n" => "" -> "(7) cca:"
 # CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -208,6 +213,21 @@ for c in cc cca; do
     if ! "$T/$c" < "$T/stamp1.cyr" > "$T/stamp1" 2> "$T/stamp.err" || [ ! -s "$T/stamp1" ]; then bad "(6) $c: \`(a * b > ..) + 1\` does not compile: $(grep -m1 '^error' "$T/stamp.err")"
     elif grep -q '^warning' "$T/stamp.err"; then bad "(6) $c takes a comparison's 0 / 1 for a float: $(grep -m1 '^warning' "$T/stamp.err")"
     else ok "(6) $c: a comparison that ends in f64_sqrt is an integer"; fi
+done
+
+# ── row 7: a dropped global literal leaves nothing behind ──────────────────────────────────────
+lit() {
+    printf 'struct P { x: i64; y: i64; }\nvar a: f64 = 1.5; var b: f64 = 2.5; var c: f64 = 3.5;\n'
+    printf 'var p: P = P { %s, 2 };\na = a * b + c * (a - b);\nsyscall(60, p.x + p.y + f64_to(a));\n' "$1"
+}
+lit '1' > "$T/lit1.cyr"
+lit '(if (1 < 2) { 1 } else { 1 })' > "$T/lit2.cyr"
+for c in cc cca; do
+    [ -x "$T/$c" ] || continue
+    if ! "$T/$c" < "$T/lit1.cyr" > "$T/lit1" 2> "$T/lit.err" || [ ! -s "$T/lit1" ] || ! "$T/$c" < "$T/lit2.cyr" > "$T/lit2" 2> "$T/lit.err" || [ ! -s "$T/lit2" ]; then
+        bad "(7) $c: the literals do not compile: $(grep -m1 '^error' "$T/lit.err")"
+    elif cmp -s "$T/lit1" "$T/lit2"; then ok "(7) $c: a dropped literal's spelling does not change the code after it"
+    else bad "(7) $c: the code after a dropped literal depends on how the literal is spelled"; fi
 done
 
 if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi
