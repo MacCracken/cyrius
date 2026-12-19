@@ -134,16 +134,13 @@ fn _ret_struct_big(S): i64 {
     # Constraints (apply to all backends in practice; named
     # at this call site for clarity since they are real
     # encoding limits, not invariants of the helper):
-    #   - aligned byte count must fit MOVZ imm16 (< 65536) on
-    #     aarch64. Cyrius struct sizes are bounded well below
-    #     this; guard fires for the implausible large case.
+    #   - the aligned byte count is any 32-bit one: aarch64 loads
+    #     it with MOVZ + MOVK past 16 bits (6.7.23; it refused
+    #     a struct of 64 KB or more, which every other target returned).
     #   - stash_disp = -(regalloc*8 + 8) on aarch64 must fit
     #     LDUR's signed 9-bit immediate (-256..+255). With
     #     regalloc cap of 5, stash_disp is in [-48,-8] — safe.
     if (_AARCH64_BACKEND == 1) {
-        if (srn_aligned > 65535) {
-            ERR_MSG(S, "struct return by value: struct >= 64 KB pending Phase 2c (movz/movk chain)", 74);
-        }
         if (srn_stash_disp < 0 - 256) {
             ERR_MSG(S, "struct return by value: stash_disp out of LDUR imm9 range — increase regalloc-aware fallback", 94);
         }
