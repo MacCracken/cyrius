@@ -29,7 +29,9 @@
 #              2, the scalar sibling 0).
 #   enum       a variant named through the wrong enum gets the reference's own message, once —
 #              not a second "must be constants" on top of it
-#   local      a fn-local list is still not a feature (`expected ';'`, unchanged)
+#   local      a fn-local list is still not a feature: named since 6.7.22, once, and the fn read on (it was "expected
+#              ';', got '='", then "unexpected ';'" and "return outside a fn body")
+#   one        (6.7.22) the refusal is the only error: a refused type's values are not counted against N besides
 # The CONTROLS compile and run: the same shapes at their legal edges, a module-scope declaration
 # after the first statement, one after a switch / `@unsafe` / `for` (the depth is restored, and a
 # refusal inside one leaves the next module-scope list accepted), an enum declared below its use,
@@ -44,6 +46,9 @@
 #   3b. _PARSE_STMT_NESTED's two `_pp_depth` bumps removed -> RED, 21 checks: the same seven rows
 #   4. _gai_range's window check removed                   -> RED, 12 checks: the four typed range rows
 #   5. _gai_bad's report through the reference removed     -> RED, 2 checks: the wrong-enum row
+#
+# mutant: refused_type_counted src/frontend/parse/decl/static_init.cyr _gai_decl "_gai_type_err(S, ann_ti); n = 0 - 1; }" => "_gai_type_err(S, ann_ti); }" -> "one_struct"
+# mutant: local_list_unread src/frontend/parse/decl/static_init.cyr _gai_local "if (PEEKT(S) == 13) { return _gai_walk(S, 0 - 1, 0); }" => "if (PEEKT(S) == 13) { return 0; }" -> "local_fn"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
@@ -67,6 +72,12 @@ refuse() {
     [ -s "$T/$1.bin" ] && bad "$1: wrote a binary"
     n=$(grep -cF -- "$2" "$T/$1.err")
     [ "$n" = 1 ] || bad "$1: '$2' printed $n times, want 1: $(grep -m1 '^error' "$T/$1.err")"
+}
+# one <id> <needle> <source>: refuse, and no other error line
+one() {
+    refuse "$1" "$2" "$3"
+    n=$(grep -c '^error' "$T/$1.err")
+    [ "$n" = 1 ] || bad "$1: $n error lines, want 1: $(grep '^error' "$T/$1.err" | tail -1)"
 }
 # accept <id> <want-exit> <source> [flags]
 accept() {
@@ -128,8 +139,13 @@ grep -q 'must be constants' "$T/enum_wrong_base.err" && bad "enum_wrong_base: a 
 # a refusal inside a switch arm leaves the nesting count as it found it: the module-scope list
 # after it is accepted, so the file's ONE error is the arm's (a leaked count would add a second)
 refuse block_then_module "$B" 'var i = 0;\nswitch (i) { case 0: var b: i64[1] = {1}; break; }\nvar c: i64[1] = {2};\nsyscall(60, c[0]);\n'
-# ── local (unchanged: not a feature) ─────────────────────────────────────────────────────────
-refuse local_fn "expected ';', got '='" 'fn f(): i64 { var b: i64[2] = {1, 2}; return b[0]; }\nsyscall(60, f());\n'
+# ── local (not a feature) and one ────────────────────────────────────────────────────────────
+one local_fn   "$B: a fn-local array takes no list" 'fn f(): i64 { var b: i64[2] = {1, 2}; return b[0]; }\nsyscall(60, f());\n'
+one local_bare "$B: a fn-local array takes no list" 'fn f(): i64 { var b[2] = {1, 2}; store8(&b, 1); return 0; }\nsyscall(60, f());\n'
+one local_val  "$B: a fn-local array takes no list" 'fn f(v): i64 { var b: i64[2] = v; return b[0]; }\nsyscall(60, f(1));\n'
+one local_closure "$B: a fn-local array takes no list" 'fn f(): i64 { var g = |x| { var b: u8[2] = {1, 2}; return x; }; return 0; }\nsyscall(60, f());\n'
+one one_struct "an initializer list for an array of 'Pt' is not supported" 'struct Pt { x; y; }\nvar a: Pt[2] = {1, 2, 3, 4};\nsyscall(60, 0);\n'
+one one_post   "an initializer list for an array of 'Pt' is not supported" 'struct Pt { x; y; }\nsyscall(1, 1, "", 0);\nvar a: Pt[1] = {1, 2};\nsyscall(60, 0);\n'
 
 # ── controls ─────────────────────────────────────────────────────────────────────────────────
 accept ok_count   3   'var a: i64[3] = {1, 2, 3};\nsyscall(60, a[2]);\n'
@@ -140,7 +156,7 @@ accept ok_forward 9   'var a: i64[2] = {E.Z, Y};\nenum E { Y = 4; Z = 5; }\nsysc
 accept ok_float   0   'var f: f64[1] = {-1.5};\nvar g: f32[1] = {2.5};\nif (load64(&f) != 0xBFF8000000000000) { syscall(60, 1); }\nif (load32(&g) != 0x40200000) { syscall(60, 2); }\nsyscall(60, 0);\n'
 accept ok_syntax_only - 'var a: i64[2] = {SiblingEnumValue, 1};\nvar b: Pt[1] = {1};\nsyscall(60, 0);\n' --syntax-only
 
-[ "$rows" -ge 41 ] || bad "only $rows rows ran (floor 41)"
+[ "$rows" -ge 46 ] || bad "only $rows rows ran (floor 46)"
 if [ "$fail" -ne 0 ]; then
     echo "FAIL: array_initializer_refusals ($fail checks failed over $rows rows)"
     exit 1
