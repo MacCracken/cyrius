@@ -36,12 +36,12 @@
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
-# mutant: falls_off_its_end src/frontend/parse/fn/call.cyr PARSE_FNCALL "if (_itl == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
+# mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
 # mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
-# mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi, L64(_fnt_params + fi * 8));" => "return 1;" -> "axis5 derive_accessor_argument_values"
+# mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 derive_accessor_argument_values"
 # mutant: attribute_seen src/frontend/parse/fn/inline.cyr _ila_attrs "if (_tl_flag_tok(t) == 1)" => "if (0 == 1)" -> "axis4 x86_64 attribute_in_body"
 # mutant: caller_names_seen src/frontend/parse/fn/table.cyr FINDLOCAL "if (r < _inl_lo) { return 0 - 1; }" => "" -> "a global read, the caller's local of its name unread"
-# mutant: body_type_kept src/frontend/parse/fn/call.cyr PARSE_FNCALL "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
+# mutant: body_type_kept src/frontend/parse/fn/inline.cyr _inl_call "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
 # CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)

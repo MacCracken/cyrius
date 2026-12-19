@@ -558,8 +558,7 @@ fn _bx_tp_kind(c, b): i64 {
     if (c == 0 - 10) { return 3; }
     return b;
 }
-# The parameter table keeps 2 for an integer parameter (its readers test `== 1` for a bool), so the
-# #inline replay, which re-registers parameters by name, can re-mark the slot (_inl_param_marks).
+# The parameter table keeps 2 for an integer parameter (its readers test `== 1` for a bool).
 fn _bx_param(S, fi, pc, li, b): i64 {
     if (fi != _bx_ldef_fi) { _pbool_set(fi, pc, b); }   # 6.7.16: an earlier definition keeps its kinds to its slots
     if (b == 2) {
@@ -567,18 +566,6 @@ fn _bx_param(S, fi, pc, li, b): i64 {
         b = 0;
     }
     SLBOOL(S, li, b);
-    return 0;
-}
-# 6.7.6 — the #inline replay's parameters (_inl_bind_param, parse/fn/table.cyr) at slots `s0` / `s1`: the
-# declared-integer mark of callee `fi`'s parameters 0 / 1, which re-registration by name dropped
-# (an inlined `println(n)` with `n: i64` took the cstring overload the out-of-line body did not).
-fn _inl_param_marks(S, fi, s0, s1, pc): i64 {
-    if (pc >= 1) { if (_pbool_get(fi, 0) == 2) { SLINTD(S, s0); } }
-    if (pc >= 2) { if (_pbool_get(fi, 1) == 2) { SLINTD(S, s1); } }
-    if (pc >= 1) { _dsc_inl(S, fi, 0, s0); }   # 6.7.8 (D5): a declared scalar, as out of line
-    if (pc >= 2) { _dsc_inl(S, fi, 1, s1); }
-    if (pc >= 1) { _pnw_mark(S, s0, _ipt_ncode(GFIPT(S, fi), 0)); }   # 6.7.16 (D72): a narrow one's width and sign
-    if (pc >= 2) { _pnw_mark(S, s1, _ipt_ncode(GFIPT(S, fi), 1)); }
     return 0;
 }
 # The name of parameter `ord` of fn `fi`, read from its definition's tokens (the `<..>` of a type

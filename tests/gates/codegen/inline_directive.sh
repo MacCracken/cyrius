@@ -23,7 +23,8 @@
 # mutant: unsaid src/frontend/parse/fn/def.cyr _fn_inline_decide "if (_fn_inline_req == 1) {" => "if (_fn_inline_req == 2) {" -> "axis2: a 3-param #inline was silently ignored"
 # mutant: question_replayed src/frontend/parse/fn/def.cyr _fn_inline_decide "if (st == 124) {" => "if (st == 0 - 124) {" -> "axis2: a #inline whose body holds a ? was replayed"
 # mutant: warns_always src/frontend/parse/fn/def.cyr _fn_inline_decide "if (can_inline == 0) {\n                if (_inl_why == 1) {" => "if (can_inline < 2) {\n                if (_inl_why < 2) {" -> "axis2: an HONOURABLE #inline warned"
-# mutant: result_lost src/frontend/parse/fn/call.cyr PARSE_FNCALL "_ret_box_f64(S, _cfrs);" => "if (_is_simd_any(S, _cfrs) == 0) { EMOVI(S, 0); }" -> "axis4: #inline CHANGED THE RESULT"
+# mutant: result_lost src/frontend/parse/fn/inline.cyr _inl_body "_ret_box_f64(S, cfrs);" => "if (_is_simd_any(S, cfrs) == 0) { EMOVI(S, 0); }" -> "axis4: #inline CHANGED THE RESULT"
+# mutant: caller_pure src/frontend/parse/fn/inline.cyr _inl_ctx "_cur_fn_is_pure = 0;" => "" -> "axis5: a #pure caller is not judged by its own calls alone"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: inline_directive: cannot cd to $R"; exit 1; }
@@ -129,6 +130,27 @@ var e = main();')
 [ "$W_PTR" -ge 1 ]   || { echo "FAIL inline_directive axis2: a #inline with a *T parameter was silently ignored (no warning)"; exit 1; }
 [ "$W_Q" -ge 1 ]     || { echo "FAIL inline_directive axis2: a #inline whose body holds a ? was replayed (no warning) — its Err leaves the pushed operand"; exit 1; }
 [ "$W_OK" -eq 0 ]    || { echo "FAIL inline_directive axis2: an HONOURABLE #inline warned — the warning is firing indiscriminately"; exit 1; }
+
+# ── axis 5 — a replayed body is judged as its own fn's (6.7.23) ─────────────────────────────
+# A `#pure` fn calling an `#inline` fn that calls an `#io` one was warned at the callee's line, about a call it does not
+# make; the fn in between is not `#pure` and out of line says nothing. The call it does make to an `#io` fn still is.
+# Values on every target: tests/tcyr/crossos/inline_body_context.tcyr.
+cat > "$T/pure.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+#io
+fn io2(x) { return x + 1; }
+#inline
+fn mid(x) { return io2(x); }
+#pure
+fn p1(x): i64 { var r = mid(x); return r; }
+#pure
+fn p2(x): i64 { var r = io2(x); return r; }
+fn main(): i64 { syscall(60, p1(4) + p2(4), 0, 0, 0, 0); return 0; }
+var e = main();
+EOF
+"$CC" < "$T/pure.cyr" > "$T/pure" 2> "$T/pure.err" || { echo "FAIL inline_directive axis5: the #pure probe did not compile"; exit 1; }
+[ "$(grep -c "#pure fn calls" "$T/pure.err" || true)" -eq 1 ] && grep -q ":9:29: #pure fn calls #io fn 'io2'" "$T/pure.err" || {
+  echo "FAIL inline_directive axis5: a #pure caller is not judged by its own calls alone:"; grep "warning" "$T/pure.err"; exit 1; }
 
 # ── axis 4 — CONTROL: results must be identical with and without, and right ─────────────────
 # 1,000,000 x (1 + .. + 8) = 36,000,000, mod 251 = 74. Until 6.7.22 the fixture exited `acc & 0xFF`, which is 0 for

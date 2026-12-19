@@ -12,8 +12,7 @@
 #
 # These record "callee param slot P currently holds a verbatim copy of caller local C", so the
 # emitter can read C directly and the forward disappears. Two entries is the whole capacity
-# needed: the inline path admits at most 2 params (`pc > 2` is structural — SFINL packs two
-# 32-bit name offsets in one 64-bit word).
+# kept: a replay's third vector parameter keeps its copy.
 #
 # ⚠ INVALIDATED ON ANY STORE TO THE SLOT (see EFLSTORE / EFLSTORE_F64V2_PAIR /
 # EFLSTORE_F64V4_PAIR). If the inlined body ever assigns to a param, the caller's local no longer

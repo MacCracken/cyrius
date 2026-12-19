@@ -786,12 +786,10 @@ fn _ret_ann_alt(S, fi): i64 {
     return 1;
 }
 # v6.3.37 (C1) — why a fn's PARAMETERS keep it off the inline replay: 3 a struct/Str/Result/Option/
-# Tagged parameter (SLTYPE = -sid), 6 a `name: *T` parameter, 0 neither. The replay re-registers a
-# parameter by NAME with only the type GFIPT packs (`_inl_bind_param`) — vectors and f64/f32 —
-# so a struct's SLTYPE is lost (`s.field` mis-parses) and so is a pointer's bit 56 and step mark
-# (`_sl_marks`): an inlined `p + 1` stepped 1 whatever T, and on a `*f32` it was a FLOAT add of
-# the pointer's bits, while the same fn out of line stepped sizeof(T) (6.6.17 b7 missed this
-# site). Such a fn falls back to a call, which handles both correctly. Vectors stay inlinable.
+# Tagged parameter (SLTYPE = -sid), 6 a `name: *T` parameter, 0 neither. The replay bound a parameter
+# by NAME with a vector's or f64/f32's type alone, so a struct's SLTYPE was lost (`s.field`
+# mis-parsed) and so was a pointer's bit 56 and step mark (`_sl_marks`): an inlined `p + 1` stepped 1
+# whatever T, and on a `*f32` it was a FLOAT add of the pointer's bits. Such a fn falls back to a call.
 # ⛔ 6.6.20 — this walks SLOTS 0.._cur_fn_pslots-1, not parameters 0..pc-1: a wide vector takes
 # GVEC_NSLOTS slots, so after `v: f64v2` the next parameter sits at slot 2 and a by-parameter
 # walk never saw it — `fn sx(v: f64v2, s: Pt)` was replayed and crashed the compiler. Fillers
@@ -820,28 +818,13 @@ fn _inl_async_warn(S, noff): i64 {
     _err_excerpt(S);
     return 0;
 }
-# ⛔ 6.6.17 (a9) — an f64 / f32 parameter's slot tag, and the same tag for the INLINE replay. The
-# replay re-registers a parameter by name with the type GFIPT recorded, which carried vector
-# descriptors only, so an inlined `x: f64` was an untyped word: `#inline fn d(x: f64) { return x
-# + x; }` added 1.5's bits as integers, and so did every one-statement generic instance at T = f64
-# (`x: T` was untyped there too, see the parameter loop). Field `0x8001` / `0x8002` in the pack is
-# f64 / f32 (`_ipt_sltype`); a vector's field is its descriptor + 1 (<= 256). CHANGELOG [6.6.17]
-fn _param_float(S, li, pc, flt, pack): i64 {
-    if (flt == 0) { return pack; }
-    SLTYPE(S, li, flt);
-    var f = 0x8001;
-    if (flt == F32_TYID) { f = 0x8002; }
-    if (pc == 0) { return pack | f; }
-    if (pc == 1) { return pack | (f << 16); }
-    return pack;
-}
 # ⛔ 6.7.16 (D72, the user's decision, 2026-10-20) — A NARROW PARAMETER IS NARROWED IN THE FN, LIKE A NARROW LOCAL.
 # `y: u8` / `i8` / `u16` / `i16` / `u32` / `i32` (and a generic `x: T` bound to i8 / i16 / i32) types its slot as a
 # narrow local's: SLTYPE the width and, signed, the negative slice-width mark (`_sl_marks`), so its reads take the
 # width sign- or zero-extended and its stores (`y = v`, `y += 1`, `*(&y) = v`) write it. The ABI is unchanged — the
 # whole register is homed and only its low bytes are read — so a call through a fn pointer narrows too. It was typed
-# 0, the caller's whole word: `wid(0x1FF)` read 511 in a `u8`, and `y += 1` of an `i16` 32767 was 32768. The #inline
-# replay carries the code in the GFIPT pack (field 0x8100 | code, `_ipt_ncode`). CHANGELOG [6.7.16]
+# 0, the caller's whole word: `wid(0x1FF)` read 511 in a `u8`, and `y += 1` of an `i16` 32767 was 32768.
+# CHANGELOG [6.7.16]
 var _pnw_pend = 0;   # the parameter being parsed: its narrow code (the width, | 8 when signed), 0 = none
 # The return of the call `IDENT(` / `IDENT<..>(` at the cursor to fi: FINDFN's entry's, or for a
 # generic the INSTANCE's the call reaches — an f64 (`gid(gid(h))`, 6.7.9) or a struct (6.7.11:

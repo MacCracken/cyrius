@@ -4316,9 +4316,9 @@ fn _fn_coro_dispatch(S): i64 {
 }
 # The body's end recorded and fn `fi` classified as an inline candidate (and an #inline that cannot be honoured
 # warned). Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
-fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f): i64 {
+fn _fn_inline_decide(S, fi, pc, _is_async, rec, _fn_inline_req, _async_noff_f): i64 {
     # Record body end and classify inline candidate. v6.4.0 DECOUPLE: generic fns only.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
+    if (rec != 0) {   # 6.7.23: taken where the body starts, for a fn that asked or is a candidate unasked
         SFBE(S, fi, GTI(S));
         var btokens = GTI(S) - GFBS(S, fi);
         var can_inline = 1;
@@ -4326,11 +4326,7 @@ fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_nof
         if (pc > 2) { can_inline = 0; _inl_why = 1; }
         if (_is_async == 1) { can_inline = 0; _inl_why = 8; }   # 6.7.14: first — never replayed
         if (_pd_row(fi) != 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = 7; } }   # 6.7.7 (B6): a call may fill
-        # v6.3.9 (F-fns): ceiling 16->32 — admits slightly larger straight-line
-        # generic/inline bodies. pc<=2 (above) + the forbidden-token scan below
-        # (no control-flow / var-decl) are UNCHANGED, so inl_packed (2 param
-        # offsets) capacity is untouched. Only fires under _INLINE_OK/_MONOMORPH_OK
-        # (this whole block is gated) → default cycc self-host is byte-identical.
+        # v6.3.9 (F-fns): ceiling 16->32 — admits slightly larger straight-line generic/inline bodies.
         if (btokens > 32) { can_inline = 0; if (_inl_why == 0) { _inl_why = 2; } }
         # v6.3.37 (C1) — a struct-typed or `*T` parameter cannot ride the inline replay;
         # `_inl_param_why` says why and walks the parameter SLOTS.
@@ -4371,21 +4367,7 @@ fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_nof
             }
         }
         if (can_inline == 1) {
-            # v6.5.52: the replay needs param TYPES as well as names — GFINL carries only the
-            # two name offsets, which is why a wide param was bound into an 8-byte slot.
-            SFIPT(S, fi, _ipt_pack);
-            # v6.5.52 — pack the NAMED slot of each param, not slots 0 and 1.
-            # ⛔ THIS IS WHY WIDE PARAMS CRASHED THE COMPILER. A param occupies
-            # `_ipt_slots` slots with (n-1) ANON fillers BEFORE its named slot, so for a
-            # 16-byte param the name lives at slot 1, not slot 0 — and slot 0 holds the anon
-            # marker `0 - 1`. Packed through `& 0xFFFFFFFF` that becomes 0xFFFFFFFF, which is
-            # POSITIVE as an i64, so FINDLOCAL's `if (sn >= 0)` guard lets it through and hands
-            # 4294967295 to STREQ as a name offset. Measured at the fault: rsi = 0xffffffff.
-            var _n0 = _ipt_slots(S, _ipt_sltype(_ipt_pack, 0)) - 1;
-            var _n1 = _n0 + _ipt_slots(S, _ipt_sltype(_ipt_pack, 1));
-            if (pc == 2) { SFINL(S, fi, (L64(S + 0x5D9D000 + _n1 * 8) << 32) | (L64(S + 0x5D9D000 + _n0 * 8) & 0xFFFFFFFF)); }
-            elif (pc == 1) { SFINL(S, fi, L64(S + 0x5D9D000 + _n0 * 8)); }
-            elif (pc == 0) { SFINL(S, fi, 1); }
+            SFINL(S, fi, rec);
         } else { SFINL(S, fi, 0); }
         # v6.5.63 — AN IGNORED `#inline` MUST SAY SO. The whole reason this directive exists
         # is that consumers were annotating for an optimisation that was not there; a request
@@ -4772,11 +4754,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     #   10 = f64v4 (uses 2 SIMD-class arg regs)
     # 32 params per fn (cap matches existing param caps).
     var simd_mask = 0;
-    # v6.5.52 — packed SLTYPE descriptors for params 0/1, for the inline-replay path.
-    # Captured HERE rather than read back from GLTYPE later, because a SIMD param
-    # allocates (nslots-1) anon filler slots BEFORE its named slot — so GLTYPE(S, 0) is
-    # an anon slot with SLTYPE 0, not the param's type. See SFIPT in util.cyr.
-    var _ipt_pack = 0;
     # simd_pc tracks the SIMD-class arg-reg ordinal, INDEPENDENT
     # of the int-class pc. v5.10.38 cyrius-internal SysV-style
     # split-counter convention (NOT MS x64 single-counter): SIMD
@@ -5044,8 +5021,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 # local-load (lt == F64_TYID/F32_TYID) routes ops to the float
                 # emitters. pt_float is 0 for every non-float param (incl. all of
                 # cycc's) → self-host stays byte-identical.
-                _ipt_pack = _param_float(S, li, pc, pt_float, _ipt_pack);   # 6.6.17 (a9)
-                _ipt_pack = _pnw_apply(S, li, pc, _ipt_pack);   # 6.7.16 (D72): a narrow one's width and sign
+                if (pt_float != 0) { SLTYPE(S, li, pt_float); }
+                _pnw_apply(S, li);   # 6.7.16 (D72): a narrow one's width and sign
                 # 6.6.5 — RECORD THE PARAM ABI INSTEAD OF RE-DERIVING IT AT EVERY USE. A struct
                 # param over 8 B is ADDRESS-passed (`_param_wants_struct_ptr` sets structmask
                 # and the caller pushes `&local`), so its slot holds a pointer; one that fits in
@@ -5089,12 +5066,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 }
                 SFLC(S, li + 1);
                 int_pc = int_pc + 1;
-            }
-            # v6.5.52: record this param's vector descriptor (desc = sid - 2048, +1 so 0
-            # means "not a vector"). pt_simd_sid is only live inside this loop iteration.
-            if (pt_simd_sid != 0) {
-                if (pc == 0) { _ipt_pack = _ipt_pack | ((pt_simd_sid - 2048) + 1); }
-                if (pc == 1) { _ipt_pack = _ipt_pack | ((((pt_simd_sid - 2048) + 1)) << 16); }
             }
             if (PEEKT(S) == 4) { STI(S, _pl_dflt_end(S, GTI(S))); }   # 6.7.7 (B6): a default (pass 1 checked it)
             pc = pc + 1;
@@ -5237,7 +5208,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # single function toward 1023 jump targets the way whole-program inlining does. Consumers
     # were already writing `#inline` (svara has four in `src/formant.cyr`) against a directive
     # that did not exist and lexed as a comment.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) { SFBS(S, fi, GTI(S)); }
+    var _inl_rec = 0;   # 6.7.23: what a replay needs of this fn (`_inl_capture`, parse/fn/inline.cyr)
+    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
+        SFBS(S, fi, GTI(S));
+        _inl_rec = _inl_capture(S, pc);
+    }
     # v6.3.9 (F-fns): a generic fn's body references type-param `T`s that are unbound
     # at definition. In an i64-everywhere language the dominant instantiation is i64,
     # so the BASE fn IS the i64 monomorphization: bind every `T -> i64` for the base
@@ -5278,7 +5253,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_coro_dispatch(S);
     if (_gen_base == 1) { _tp_clear(S); }
     _fn_body_close(S);   # 6.7.16: its `}`, or a refused `;` body's latch released
-    _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f);
+    _fn_inline_decide(S, fi, pc, _is_async, _inl_rec, _fn_inline_req, _async_noff_f);
     STI(S, GTI(S) + 1);
     # Defer flag init (zeroing trampoline), return landing, LIFO defer walk — the shared
     # epilogue authority (parse/state.cyr `_defer_emit_init` / `_rp_patch_here` / `_defer_emit_walk`),
@@ -6571,19 +6546,15 @@ fn _pnw_mark(S, li, code): i64 {
     else { SSLICE_W(S, li, 0); }
     return 0;
 }
-# The int-class parameter `pc` at slot `li`: the pending code applied, and the inline pack's field set. A suspending
+# The int-class parameter at slot `li`: the pending code applied. A suspending
 # `async fn`'s too (6.7.17's D27): its slot is in the coroutine frame, which EFLLOAD_W / EFLSTORE_W address at the
 # width (`_ECORO_LOAD_W`); the constructor copies the argument's whole word in, every read narrows it.
 # CHANGELOG [6.7.17]
-fn _pnw_apply(S, li, pc, pack): i64 {
+fn _pnw_apply(S, li): i64 {
     var code = _pnw_pend;
     _pnw_pend = 0;
-    if (code == 0) { return pack; }
     _pnw_mark(S, li, code);
-    var f = 0x8100 | code;
-    if (pc == 0) { return pack | f; }
-    if (pc == 1) { return pack | (f << 16); }
-    return pack;
+    return 0;
 }
 fn _gs_params_w(S, fi, open): i64 {
     _gsn_n = 0;

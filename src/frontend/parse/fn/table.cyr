@@ -87,34 +87,6 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     return 0;
 }
 
-fn _inl_store_arg(S, slot, w): i64 {
-    if (w == 2) { EFLSTORE_F64V2_PAIR(S, slot); return 0; }
-    if (w == 4) { EFLSTORE_F64V4_PAIR(S, slot); return 0; }
-    EFLSTORE(S, slot);
-    return 0;
-}
-
-fn _inl_bind_param(S, base, w, named, noff, t): i64 {
-    var j = 0;
-    while (j < w - 1) {
-        SLNAME(S, base + j, 0 - 1);   # anon filler
-        SLDEP(S, base + j, 0);
-        SLTYPE(S, base + j, 0);
-        j = j + 1;
-    }
-    SLNAME(S, named, noff);
-    SLDEP(S, named, GSDEP(S));
-    # 6.6.5: an inline-replay param wider than one slot IS the aggregate (the replay copies
-    # the caller's words into it); a single-slot small struct is a value too.
-    if (w > 1) { SLAGG(S, named, w); }
-    else { MARK_SMALL_STRUCT(S, named, t); }
-    # ⚠ Re-apply the param TYPE. Without this the param is untyped inside the inlined body,
-    # which surfaces as a bogus "value-form SIMD arg type mismatch" at its first use — the
-    # second of the two defects, independent of the slot-width one above.
-    SLTYPE(S, named, t);
-    return 0;
-}
-
 fn FNV1A_NOFF(S, noff): i64 {
     var h = 0xcbf29ce484222325;
     var i = 0;

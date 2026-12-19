@@ -1,6 +1,102 @@
-# PARSER — fn: the inline replay (PARSE_FNCALL, parse/fn/call.cyr) without its two fixed costs — an argument read where
-# the body reads its parameter (`_ila_*`), and no jump for the body's last `return` (`_rp_jmp`).
+# PARSER — fn: the inline replay of a fn's body at a call (`_inl_call`; PARSE_FNCALL, parse/fn/call.cyr, and a method
+# call, parse/decl/field.cyr) — the record it is made from (`_inl_capture`), an argument read where the body reads its
+# parameter (`_ila_*`), and no jump for the body's last `return` (`_rp_jmp`).
 # ================================================================
+
+# ⛔ 6.7.23 — WHAT A REPLAY NEEDS OF ITS FN, IN ONE RECORD (GFINL), taken where the fn's body starts: its parameter list
+# is closed and nothing has been declared. Two parameter names and two 16-bit type fields were packed into a word each,
+# so a fn with more was never replayed, and a mark neither word had room for was lost: a `b: bool` was an untyped word
+# in the copy. A parameter is now bound as its definition registered it, every mark of its slot included
+# (`_inl_bind_param`). The context names are resolved in is the fn's too (`_inl_ctx`).
+#   words: 0 flags, 1 the parameters, 2 their frame slots, 5 `_cur_iself_sid`, 6 `_impl_tnoff`, 7 GMOD, 8 `_cur_ii`;
+#   then from word 12, 8 for each parameter: 0 its name, 1 its width in slots, 2 its SLTYPE, 3 its slot's marks (GLMARKS), 4 its slice-width word
+#   (a pointer's step, a narrow integer's sign), 5 a declared scalar's name (`_dsc_tn`), 6 its slot from the first.
+# CHANGELOG [6.7.23]
+fn _inl_w(rec, i): i64 { return load64(rec + i * 8); }
+fn _inl_pw(rec, k, w): i64 { return load64(rec + 96 + k * 64 + w * 8); }
+fn _inl_capture(S, pc): i64 {
+    var np = pc;
+    if (np > 6) { np = 0; }
+    var r = alloc(96 + np * 64);
+    store64(r, 0);
+    store64(r + 8, pc);
+    store64(r + 16, _cur_fn_pslots);
+    store64(r + 24, 0);
+    store64(r + 32, 0);
+    store64(r + 40, _cur_iself_sid);
+    store64(r + 48, _impl_tnoff);
+    store64(r + 56, GMOD(S));
+    store64(r + 64, _cur_ii);
+    var k = 0;
+    var li = 0;
+    var w = 1;
+    while (li < _cur_fn_pslots) {
+        var nm = load64(S + 0x5D9D000 + li * 8);
+        if (nm == 0 - 1) { w = w + 1; }   # a wide parameter's anonymous filler
+        else {
+            if (k < np) { _inl_cap_one(S, r + 96 + k * 64, li, nm, w); }
+            k = k + 1;
+            w = 1;
+        }
+        li = li + 1;
+    }
+    if (k != pc) { store64(r + 8, 0 - 1); }   # a parameter with no slot of its name: never replayed
+    return r;
+}
+fn _inl_cap_one(S, p, li, nm, w): i64 {
+    store64(p, nm);
+    store64(p + 8, w);
+    store64(p + 16, GLTYPE(S, li));
+    store64(p + 24, GLMARKS(S, li));
+    store64(p + 32, GSLICE_W(S, li));
+    store64(p + 40, 0);
+    if (GLDSC(S, li) == 1) { store64(p + 40, L64(_dsc_tn + li * 8)); }
+    store64(p + 48, li);
+    return 0;
+}
+# Parameter `k` of the body about to be replayed, bound in the window from slot `lo`.
+fn _inl_bind_param(S, rec, k, lo): i64 {
+    var li = lo + _inl_pw(rec, k, 6);
+    var t = _inl_pw(rec, k, 2);
+    var j = li - _inl_pw(rec, k, 1) + 1;
+    while (j < li) {
+        SLNAME(S, j, 0 - 1);   # a filler
+        SLDEP(S, j, 0);
+        SLTYPE(S, j, 0);
+        j = j + 1;
+    }
+    SLNAME(S, li, _inl_pw(rec, k, 0));
+    SLDEP(S, li, GSDEP(S) | _inl_pw(rec, k, 3));
+    SLTYPE(S, li, t);
+    if (GLPTRP(S, li) == 1 || (t > 0 && t < 8)) { SSLICE_W(S, li, _inl_pw(rec, k, 4)); }
+    if (GLDSC(S, li) == 1) { S64(_dsc_tn + li * 8, _inl_pw(rec, k, 5)); }
+    return 0;
+}
+
+# ⛔ 6.7.23 — A REPLAYED BODY IS READ AS ITS OWN FN'S, NOT AS THE CALLER'S. The replay re-parses the callee's tokens
+# inside the caller, and three per-fn facts stayed the caller's. Its `#pure`: a `#pure` fn calling an `#inline` fn that
+# calls an `#io` one was warned, at the callee's line, about a call it does not make (the call itself is judged, where
+# it is written). Its impl method's untyped `self`: in a method with one, a replayed body's own parameter named `self`
+# met "arithmetic on an untyped `self` is refused". Its impl: in an impl for a scalar, a replayed method's `self.m()`
+# was "no struct type in scope for 'self'", and where two traits give `m` it was "ambiguous" outside the impl. Each is
+# the replayed fn's during its body (the record `rec`), with its `mod`, and is put back for an argument parsed in it
+# (`_ila_x`). `b` holds the caller's. CHANGELOG [6.7.23]
+fn _inl_ctx(S, rec, b): i64 {
+    store64(b, _cur_fn_is_pure);      _cur_fn_is_pure = 0;
+    store64(b + 8, _cur_iself_sid);   _cur_iself_sid = _inl_w(rec, 5);
+    store64(b + 16, _impl_tnoff);     _impl_tnoff = _inl_w(rec, 6);
+    store64(b + 24, GMOD(S));         SMOD(S, _inl_w(rec, 7));
+    store64(b + 32, _cur_ii);         _cur_ii = _inl_w(rec, 8);
+    return 0;
+}
+fn _inl_ctx_end(S, b): i64 {
+    _cur_fn_is_pure = load64(b);
+    _cur_iself_sid = load64(b + 8);
+    _impl_tnoff = load64(b + 16);
+    SMOD(S, load64(b + 24));
+    _cur_ii = load64(b + 32);
+    return 0;
+}
 
 # ⛔ 6.7.23 — THE LAST `return` OF A REPLAYED BODY FALLS THROUGH. Each `return` there jumps to the end of the replay,
 # and a body's last statement is already at it: `jmp +0`, one branch on every inlined call, derived accessors first
@@ -54,12 +150,12 @@ fn _rp_jmp(S): i64 {
 #
 # A record is one open replay reading at least one argument in place (8 deep; `_ila_dep`). Its words: 0 the fn, 1 the
 # call's name, 2 the parameter count, 3 parameter 0's slot, 4 an argument left the panic latch, 5 the errors before,
-# 6..17 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 24: the argument's first
-# token (-1 = copied), the token after it, the reads the body holds, the reads done.
+# 6..17 and 19..23 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 32: the argument's
+# first token (-1 = copied), the token after it, the reads the body holds, the reads done.
 var _ila_tab = 0;
 var _ila_dep = 0;
 var _ila_on = 0;     # the record of the body being parsed; 0 = none, or an argument's own code
-fn _ila_p(r, k, w): i64 { return r + 192 + k * 32 + w * 8; }
+fn _ila_p(r, k, w): i64 { return r + 256 + k * 32 + w * 8; }
 
 # Token type `t` in an inline body: 0 = not one the scan takes; 1 a value; 2 a name; 3 `(`; 4 `)`; 5 a binary operator;
 # 6 an operator that can be unary; 7 a load; 8 a store; 9 a float builtin with no effect; 10 `return`; 11 `,`; 12 `;`;
@@ -94,12 +190,14 @@ fn _ila_vend(t): i64 {
     if (t == 11 || t == 29 || t == 169 || t == 170) { return 1; }
     return 0;
 }
-# The parameter of fn `fi` named as token `i` is, or -1.
-fn _ila_param(S, fi, pc, i): i64 {
+# The parameter of the fn of record `rec` named as token `i` is, or -1.
+fn _ila_param(S, rec, i): i64 {
     var n = TOKVAL(S, i);
-    var p = GFINL(S, fi);
-    if (pc >= 2) { if (STREQ(S, (p >> 32) & 0xFFFFFFFF, n) == 1) { return 1; } }
-    if (STREQ(S, p & 0xFFFFFFFF, n) == 1) { return 0; }
+    var k = _inl_w(rec, 1) - 1;
+    while (k >= 0) {
+        if (STREQ(S, _inl_pw(rec, k, 0), n) == 1) { return k; }
+        k = k - 1;
+    }
     return 0 - 1;
 }
 # 1 = the name at token `i` of a body is a constant: reading it observes nothing.
@@ -119,7 +217,9 @@ fn _ila_const(S, i): i64 {
 var _ilb_rd[48];
 var _ilb_ef[48];
 var _ilb_st = 0;
-fn _ila_body(S, fi, pc): i64 {
+fn _ila_body(S, fi): i64 {
+    var rec = GFINL(S, fi);
+    var pc = _inl_w(rec, 1);
     var k = 0;
     while (k < pc) {
         store64(&_ilb_rd + k * 8, 0);
@@ -166,7 +266,7 @@ fn _ila_body(S, fi, pc): i64 {
         if (c == 2) {
             var a = _ila_tok(TOKTYP(S, i + 1));
             if (a != 4) { if (a != 5) { if (a != 6) { if (a < 11) { return 0; } if (a == 14) { return 0; } } } }
-            k = _ila_param(S, fi, pc, i);
+            k = _ila_param(S, rec, i);
             if (k < 0) { if (_ila_const(S, i) == 0) { seen = 1; } }
             else {
                 if (k != due || seen == 1) { st = 0; }
@@ -194,7 +294,7 @@ fn _tc_inl_divert(S, fi, open): i64 {
     if (GFINL(S, fi) == 0) { return 0; }
     if ((GFLG(S, fi) & 2048) != 0) { return 0; }        # as `_fnc_no_inline`: a redefined fn,
     if (_pd_named_at(S, open) == 1) { return 0; }       # a named argument
-    return _ila_body(S, fi, L64(_fnt_params + fi * 8));
+    return _ila_body(S, fi);
 }
 
 # The argument [b, e) of a call: 0 = never read in place (a `?` leaves the caller, where a replay's end is another
@@ -262,23 +362,31 @@ fn _ila_calm(S, fi, r, k): i64 {
     return _ila_atom(S, load64(_ila_p(r, k, 0)), load64(_ila_p(r, k, 1)), _pbool_get(fi, k));
 }
 
-# The call of fn `fi` (named `noff`, `pc` parameters of packed types `ipt`, their slots from `slot0` up), the cursor on
-# its first argument: the record of the arguments to read in place, or 0 when every one is copied. The depth limits keep
-# a deep chain, `next(next(..))`, inside the nesting the parser allows: read in place, a link is four levels, not one.
-fn _ila_plan(S, fi, noff, pc, ipt, slot0): i64 {
+# The call of fn `fi` (named `noff`, its record `rec`, the parameters' slots from `slot0` up), the cursor on its first
+# argument, parameter `p0`'s (1 = a method's receiver is parameter 0, its value stored already): the record of the
+# arguments to read in place, or 0 when every one is copied. The depth limits keep a deep chain, `next(next(..))`,
+# inside the nesting the parser allows: read in place, a link is four levels, not one.
+fn _ila_plan(S, fi, noff, rec, slot0, p0): i64 {
+    var pc = _inl_w(rec, 1);
     if (pc < 1 || _ila_dep >= 8 || _rdepth >= 128) { return 0; }
     var k = 0;
     while (k < pc) {
-        if (_ipt_sltype(ipt, k) < 0) { return 0; }     # a vector: `_inl_simd_arg`
-        if (_ipt_ncode(ipt, k) != 0) { return 0; }     # `v: i8`: the read narrows the stored word
+        var t = _inl_pw(rec, k, 2);
+        if (_is_simd_any(S, t) == 1) { return 0; }   # a vector: `_inl_simd_arg`
+        if (t > 0) { if (t < 8) { return 0; } }      # `v: i8`: the read narrows the stored word
         k = k + 1;
     }
-    if (_ila_body(S, fi, pc) == 0) { return 0; }
-    if (_ila_tab == 0) { _ila_tab = alloc(8 * 384); }
-    var r = _ila_tab + _ila_dep * 384;
+    if (_ila_body(S, fi) == 0) { return 0; }
+    if (_ila_tab == 0) { _ila_tab = alloc(8 * 448); }
+    var r = _ila_tab + _ila_dep * 448;
     var st = _ilb_st;
     var b = GTI(S);
     k = 0;
+    while (k < p0) {
+        store64(_ila_p(r, k, 0), 0 - 1);
+        store64(_ila_p(r, k, 3), 0);
+        k = k + 1;
+    }
     while (k < pc) {
         var e = _arg_next(S, b);
         var w = 31;
@@ -295,7 +403,7 @@ fn _ila_plan(S, fi, noff, pc, ipt, slot0): i64 {
     }
     var n = 0;
     var calm = 1;   # no argument after this one has an effect
-    while (k > 0) {
+    while (k > p0) {
         k = k - 1;
         var hit = st;
         var q = load64(_ila_p(r, k, 3));
@@ -325,6 +433,11 @@ fn _ila_plan(S, fi, noff, pc, ipt, slot0): i64 {
     store64(r + 128, _tp_c1);
     store64(r + 136, _ila_on);
     store64(r + 144, _fs_hid);
+    store64(r + 152, _cur_fn_is_pure);
+    store64(r + 160, _cur_iself_sid);
+    store64(r + 168, _impl_tnoff);
+    store64(r + 176, GMOD(S));
+    store64(r + 184, _cur_ii);
     _ila_dep = _ila_dep + 1;
     return r;
 }
@@ -350,17 +463,23 @@ fn _ila_x(S, r): i64 {
     t = _tp_n1;         _tp_n1 = load64(r + 120);            store64(r + 120, t);
     t = _tp_c1;         _tp_c1 = load64(r + 128);            store64(r + 128, t);
     t = _ila_on;        _ila_on = load64(r + 136);           store64(r + 136, t);
+    t = _cur_fn_is_pure;    _cur_fn_is_pure = load64(r + 152);   store64(r + 152, t);
+    t = _cur_iself_sid;     _cur_iself_sid = load64(r + 160);    store64(r + 160, t);
+    t = _impl_tnoff;        _impl_tnoff = load64(r + 168);       store64(r + 168, t);
+    t = GMOD(S);        SMOD(S, load64(r + 176));            store64(r + 176, t);
+    t = _cur_ii;        _cur_ii = load64(r + 184);           store64(r + 184, t);
     return 0;
 }
 # The parameters' names off (`on` 0) while an argument is parsed, where they would hide the caller's own, or back on.
 fn _ila_names(S, r, on): i64 {
-    var p = GFINL(S, load64(r));
-    var s0 = load64(r + 24);
-    var n0 = 0 - 1;
-    var n1 = 0 - 1;
-    if (on == 1) { n0 = p & 0xFFFFFFFF; n1 = (p >> 32) & 0xFFFFFFFF; }
-    SLNAME(S, s0, n0);
-    if (load64(r + 16) >= 2) { SLNAME(S, s0 + 1, n1); }
+    var rec = GFINL(S, load64(r));
+    var k = load64(r + 16) - 1;
+    while (k >= 0) {
+        var n = 0 - 1;
+        if (on == 1) { n = _inl_pw(rec, k, 0); }
+        SLNAME(S, load64(r + 24) + k, n);
+        k = k - 1;
+    }
     return 0;
 }
 # The body being parsed reads local slot `li` (`_pf_ident`): when it is a parameter whose argument is read in place, the
@@ -414,6 +533,233 @@ fn _ila_close(S, r): i64 {
                 return 0;
             } }
         k = k + 1;
+    }
+    return 0;
+}
+
+# ⛔ 6.7.14 — A REPLAYED BODY'S `return` IS THE CALLEE'S, NEVER THE CALLER'S STRUCT RETURN. An inline
+# candidate (a small generic, `#inline`) is not called but re-parsed inside the CALLER's fn context, so
+# its `return` met the caller's struct-return class: `return GPA;` in `fn gpg<T>(): *T`, replayed in
+# `fn r(): P2`, was refused as "a fn returning the 9-16 byte struct `P2` ... got `GPA`" (a struct the
+# generic never names), and from a 24 B fn "struct-return: identifier is not a local"; a one-call body
+# (`return gsel(sizeof(T));`) the same. The replay runs with the caller's struct class masked — sid and
+# pair 0, the state an i64 caller already replays under — and restored after it. The caller's frame
+# layout (`_cur_fn_ret_stash`) is untouched. The body's own locals keep a nested replay safe. One call
+# in PARSE_FNCALL, as `_cov_body` was. CHANGELOG [6.7.14]
+# A panic latch the caller set (a refused argument) survives the replay: the body's statement ends clear
+# it (`_stmt_resync`), so x86_64 / aarch64 / cx went on to print the next statement's refusal, which a real
+# call (Win64's vector arm, a non-inline fn) leaves latched and skipped. CHANGELOG [6.7.15]
+# ⛔ 6.7.16 — AND NEVER THE CALLER'S VECTOR RETURN: the replay carries a vector CALLEE's class (v6.5.59) and left a
+# vector CALLER's in place for any other callee, so the callee's `return x + 1;` met the 6.6.6 rule — `fn mk():
+# f64v2 { var w: f64v2; store64(&w, one(40)); ..; return w; }` with `#inline fn one(x): i64` was refused "a
+# vector-returning fn carries its result ... got `x`" at the callee's line, on every target. Masked to an untyped
+# caller's 0 too, restored after. CHANGELOG [6.7.16]
+# 6.7.21: the replayed fn is recorded (`_inl_rfi`) for the multi-value return that rounds an f32 instance's element
+# (`_mret_f32_round`); its single `return` rounds by `_cur_fn_ret_scalar`, carried in below as a vector class is.
+# 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr) — nor its context
+# (`_inl_ctx`). `ilr` is the record of its arguments read in place, or 0; the result is 1 when its last statement
+# returned (`_rp_jmp`).
+var _inl_rfi = 0 - 1;
+fn _inl_replay_body(S, fi, lo, ilr): i64 {
+    var cx[40];
+    _inl_ctx(S, GFINL(S, fi), &cx);
+    var slo = _inl_lo;
+    var fsh = _fs_hide(S);
+    _inl_lo = lo;
+    var sio = _ila_on;
+    _ila_on = ilr;
+    var sie = _inl_end;
+    var sir = _inl_rd;
+    var sit = _inl_tail;
+    _inl_end = GFBE(S, fi);
+    _inl_rd = _rdepth + 1;
+    _inl_tail = 0;
+    var sid = _cur_fn_ret_sid;
+    var pair = _cur_fn_ret_pair;
+    var rs = _cur_fn_ret_scalar;
+    var pn = _panic;
+    var rfi = _inl_rfi;
+    _inl_rfi = fi;
+    _cur_fn_ret_sid = 0;
+    _cur_fn_ret_pair = 0;
+    if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
+    if (GFRS(S, fi) != 0 - 10) { if (rs == 0 - 10) { _cur_fn_ret_scalar = 0; } }   # 6.7.21: nor an f32 caller's rounding
+    _cov_body(S, fi, 0 - 1);
+    var tail = _inl_tail;
+    _inl_end = sie;
+    _inl_rd = sir;
+    _inl_tail = sit;
+    _ila_on = sio;
+    _inl_lo = slo;
+    _fs_unhide(S, fsh);
+    _inl_rfi = rfi;
+    _inl_ctx_end(S, &cx);
+    _cur_fn_ret_sid = sid;
+    _cur_fn_ret_pair = pair;
+    _cur_fn_ret_scalar = rs;
+    if (pn == 1) { _panic = 1; }
+    _ila_close(S, ilr);
+    return tail;
+}
+
+# ⛔ 6.7.23 — A REPLAYED CALL'S VALUE HAS THE TYPE ITS FN DECLARES, NOT ITS BODY'S. The call path drops the expression
+# type (v6.4.56, PARSE_FNCALL's end) and `_call_ret_marks` then types a `: f64` / `: f32` result; the replay left what the
+# `return` expression had, so `#inline fn f(x: f64) { return x * 2.0; }` — untyped, or declared `: i64` — gave a float
+# to its caller: `f(1.0) + 1` was a float add of 1's bits where the call adds integers, and a body returning a struct's
+# name sent the caller's `+` to the struct's operator. CHANGELOG [6.7.23]
+fn _inl_ret_type(S): i64 {
+    SESTYPE(S, 0);
+    SESVAR(S, 0 - 1);
+    _esv_name = 0 - 1;
+    return 0;
+}
+
+# The replay, after the arguments: the local count goes back to just past the parameter slots,
+# and `_flc_hwm` keeps the higher of that and the count the arguments reached. An argument may take frame
+# temporaries at GFLC and above (a u128 operation's `_w128_tmp`, `_HTEMP`'s hidden temps) and give nothing to
+# `_flc_hwm`; the frame was sized from the parameter slots alone, so `id(a) + id(a + 1)` (a u128) put `a + 1`'s
+# temp past the frame, over the pushed left operand (84 for 83). As 6.7.13's INT-1 `_icall_slot` records its
+# slot. The v6.3.37 (A3) parameter-slot record is the second bump. CHANGELOG [6.7.15]
+fn _inl_flc_release(S, top): i64 {
+    if (GFLC(S) > _flc_hwm) { _flc_hwm = GFLC(S); }
+    SFLC(S, top);
+    if (top > _flc_hwm) { _flc_hwm = top; }
+    return 0;
+}
+
+# Argument `k`, the cursor on it, stored in its parameter's slot in the window from `lo`. A vector takes the local-copy
+# path (v6.5.52): PCMPE cannot materialise a value-form one (`_inl_simd_arg`).
+fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
+    if (k >= _inl_w(rec, 1)) { _bx_pcmpe_arg(S, fi, k, noff); return 0; }   # one too many: the count's refusal follows
+    var li = lo + _inl_pw(rec, k, 6);
+    var t = _inl_pw(rec, k, 2);
+    if (_is_simd_any(S, t) == 1) { _inl_simd_arg(S, li, _inl_pw(rec, k, 1), t, fi); return 0; }
+    _bx_pcmpe_arg(S, fi, k, noff);   # PCMPE + 6.7.3's bool check
+    EFLSTORE(S, li);
+    return 0;
+}
+# The call of fn `fi` (named `noff`) by replaying its body's tokens here, the cursor on the first argument; `self` 1: a
+# method's, its receiver in the accumulator and the arguments parameter 1's on. The value is in the accumulator (or the
+# vector / multi-value registers) as the call would leave it. 6.7.23: out of PARSE_FNCALL, for a method call too.
+fn _inl_call(S, fi, noff, self): i64 {
+    var rec = GFINL(S, fi);
+    var lo = GFLC(S);
+    # v6.3.38 (A-broad) — the parameters' slots are RESERVED BEFORE the arguments are evaluated, so a nested inline call
+    # in argument 1 takes slots above them instead of writing over the argument 0 already stored. (v6.3.37 A3 reserved
+    # frame SIZE only, via `_flc_hwm`, which still feeds the frame patch.)
+    var top = lo + _inl_w(rec, 2);
+    SFLC(S, top);
+    if (top > _flc_hwm) { _flc_hwm = top; }
+    # v6.5.65 — a fresh replay owns a fresh set of parameter slots: an enclosing one's provenance is dropped, so a stale
+    # slot index cannot be matched again.
+    _prov_reset();
+    var win = GCP(S);
+    if (self == 1) { EFLSTORE(S, lo); }
+    # v6.5.52 — the reserved slots are INVALIDATED BEFORE the arguments: those look names up over every slot below
+    # GFLC, and an unwritten slot's stale word was read as a NAME OFFSET (measured: `rsi = 0xffffffff`, an old -1
+    # marker handed to STREQ).
+    var i = lo;
+    while (i < top) {
+        SLNAME(S, i, 0 - 1);
+        SLDEP(S, i, 0);
+        SLTYPE(S, i, 0);
+        i = i + 1;
+    }
+    # 6.6.10: the call head's inference (by the parameter that carries each type parameter; a struct never gets here — it
+    # instantiated), read before an argument's own call replaces it.
+    var g0 = _gh_inf0;
+    var g1 = _gh_inf1;
+    var line = GTLINE(S, GTI(S));   # v6.2.41: the arity message's line
+    var ilr = _ila_plan(S, fi, noff, rec, lo, self);   # 6.7.23: the arguments read in place
+    var n = self;
+    if (PEEKT(S) != 11) {
+        var go = 1;
+        while (go == 1) {
+            if (_ila_skip(S, ilr, n) == 0) { _inl_arg(S, fi, noff, rec, lo, n); }
+            n = n + 1;
+            if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); }
+            else { go = 0; }
+        }
+    }
+    # v6.2.41 — the arity check here too: the call path's alone never sees a replayed call.
+    # 6.7.14: an unclosed list leaves its `;` (`_expect_step`) and has no count.
+    if (_expect_step(S, 11) == 1) { _check_arity_p0(S, line, noff, fi, n, 0, self); }
+    _inl_flc_release(S, top);   # the local count past the parameters, the argument temps' peak kept
+    i = 0;
+    while (i < _inl_w(rec, 1)) {
+        _inl_bind_param(S, rec, i, lo);
+        i = i + 1;
+    }
+    var ti = GTI(S);
+    _inl_body(S, fi, lo, ilr, g0, g1);
+    # v6.5.66 — the whole body has been emitted, so "was this parameter's slot ever read?" is answerable: a copy neither
+    # read nor written is NOP'd. That also makes a chain register-resident — the copy's load was the xmm0 clobber between
+    # one link's result store and the next link's read of it.
+    _prov_harvest(win, GCP(S));
+    STI(S, ti);
+    _inl_win_end(S, lo);
+    _inl_ret_type(S);
+    return 0;
+}
+# The body of `fi` replayed (window from `lo`, arguments read in place `ilr`, the call's inference `g0` / `g1`): its
+# scope, return class and generic binding set, its returns landed here.
+fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
+    var rpc = vec_len(rp_vec);
+    # v6.3.9 (F-fns): T -> concrete for the body, the enclosing binding saved first (a generic body that itself
+    # inline-calls). `_bind_generic_call` does nothing for a fn that is no generic.
+    var n0 = _tp_n0;
+    var c0 = _tp_c0;
+    var n1 = _tp_n1;
+    var c1 = _tp_c1;
+    _bind_inl_generic(S, fi, g0, g1);   # 6.6.17 (a3): an instance binds its own
+    SIDEP(S, GIDEP(S) + 1);
+    # v6.5.52 — the body is a NESTED SCOPE: the duplicate-variable check is same-scope, and only the INLINE depth was
+    # bumped, so a body's `var r` collided with a caller's `r`. FINDLOCAL searches backward, so the body's wins inside it.
+    var dep = GSDEP(S);
+    SSDEP(S, dep + 1);
+    # v6.5.59 — the CALLEE's return class is carried across the replay: the body is parsed in the CALLER's fn context, so
+    # `return r;` emitted the caller's convention. A 128-bit vector survived that by luck (one XMM, moved by the default
+    # path); a 256-bit one is a PAIR whose second register was never moved — lanes 0-1 right, lanes 2-3 STALE, exit 0.
+    var rs = _cur_fn_ret_scalar;
+    var cfrs = GFRS(S, fi);
+    if (_is_simd_any(S, cfrs) == 1) { _cur_fn_ret_scalar = cfrs; }
+    if (cfrs == 0 - 10) { _cur_fn_ret_scalar = cfrs; }   # 6.7.21 (D8): its `return` rounds
+    STI(S, GFBS(S, fi));
+    var tail = _inl_replay_body(S, fi, lo, ilr);   # 6.7.10 (P5-B): the coverage hit, then PARSE_PROG
+    _cur_fn_ret_scalar = rs;
+    _inl_scope_end(S, dep);   # 6.7.14: + the replay's local consts
+    if (tail == 0) {   # 6.7.23: the body can run off its end
+        _bx_falloff_fi(S, fi);   # 6.7.3: an inlined bool callee off its end is `false` too
+        _mret_falloff_fi(S, fi);   # 6.7.13 (D28 C): a declared multi-value one's values 0
+    }
+    var e = vec_len(rp_vec);
+    var i = rpc;
+    while (i < e) {
+        EPATCH(S, vec_get(rp_vec, i));   # a `return`'s jump lands here
+        i = i + 1;
+    }
+    _ret_box_f64(S, cfrs);   # 6.6.20: the replay's landing boxes for the CALLEE
+    vec_truncate(rp_vec, rpc);
+    SIDEP(S, GIDEP(S) - 1);
+    _tp_n0 = n0;
+    _tp_c0 = c0;
+    _tp_n1 = n1;
+    _tp_c1 = c1;
+    return 0;
+}
+# The end of a replay's window, the slots from `lo` up: the parameters' (a wide one's fillers included) and those of the
+# locals the body declared lose their names — a second replay of the fn in the same scope redeclares them, and every
+# value-form SIMD wrapper is `var r: <vec>; ..; return r;` (v6.5.52: "duplicate variable" at lib/simd.cyr).
+# ⚠ GFLC is deliberately NOT restored: the body's EMITTED CODE addresses these slots, and a later local in one of them
+# aliased it — measured: simd_ints SIGSEGV'd at run time while compiling clean. The slots stay spent.
+fn _inl_win_end(S, lo): i64 {
+    var top = GFLC(S);
+    if (top > _flc_hwm) { _flc_hwm = top; }
+    var i = lo;
+    while (i < top) {
+        SLNAME(S, i, 0 - 1);
+        SLTYPE(S, i, 0);
+        i = i + 1;
     }
     return 0;
 }
