@@ -38,6 +38,7 @@
 # mutant: arm_dead_test src/frontend/parse/expr/callee.cyr _macho_warn_unrouted "if (sc_ok == 0) {" => "if (sc_ok == 2) {" -> "an arm64 Mach-O build of syscall(999, 1) and syscall(39) warned"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || { echo "FAIL macho_diagnostic_parity: cannot cd to $ROOT" >&2; exit 1; }   # its compiles resolve includes from here
 PE="$ROOT/src/frontend/parse/expr/callee.cyr"   # 6.7.18: parse/expr.cyr split by seam
 XE="$ROOT/src/backend/x86/emit.cyr"
 fail() { echo "FAIL macho_diagnostic_parity: $1" >&2; exit 1; }
