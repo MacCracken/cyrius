@@ -86,7 +86,10 @@ fn _leave_one(): i64 {
 
 #ifndef CYRIUS_TARGET_AGNOS
 # End process `pid`: 1 when it was running, else 0. (taskkill's own answer is its exit code.)
+# ⛔ Only a pid above 1 is signalled. `pid` is read from what a child wrote, and _num answers -1 when
+# the child wrote none: kill(-1, SIGKILL) ends every process of this user. CHANGELOG [6.7.23]
 fn _end(pid): i64 {
+    if (pid <= 1) { return 0; }
     #ifdef CYRIUS_TARGET_WIN
     var line[64];
     memcpy(&line, "taskkill /F /PID ", 17);
@@ -103,8 +106,9 @@ fn _end(pid): i64 {
 }
 
 # 1 once process `pid` has gone, asked for about 2 s: on POSIX the last descendants of an ended tree
-# are reaped by whoever adopted them.
+# are reaped by whoever adopted them. A pid that was never read has not gone: 0.
 fn _gone(pid): i64 {
+    if (pid <= 1) { return 0; }
     #ifndef CYRIUS_TARGET_WIN
     for (var k = 0; k < 100; k += 1) {
         if (sys_kill(pid, 0) != 0 || _proc_zombie(pid) == 1) { return 1; }
