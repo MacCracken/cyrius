@@ -8,7 +8,8 @@
 # ROWS (each program's exit status, or its refusal's line)
 #   F  a short call runs the file's own fn: alone, a plain fn of the name above and below the include, recursive, above the
 #      definition, `&name` (over another file's global too), a closure, an impl method, a generic, a nested include, after
-#      the first statement; `p.g()` finds the file's own `P_g`; a parameter and a local shadow
+#      the first statement; `p.g()` finds the file's own `P_g`; a parameter and a local shadow; a fn, a method, a trait
+#      default, a closure that forwards a pair through a name of its file, called from a file above
 #   G  a global: two libraries' are two, the full name outside, the short one gone outside, read above the `mod` line, a
 #      zone initialiser, a superseded one, an array, a struct, a destructure, a later `var` of the name, a fn's static
 #   K  a const the same: two libraries' and the program's; an array size, a case label, a default read in their own file
@@ -20,6 +21,10 @@
 #   M  a message names what the programmer wrote: private, deprecated, undefined, arity, duplicates
 # The same shapes on every target: tests/tcyr/crossos/mod_covers_its_names.tcyr.
 #
+# mutant: pair_body_at_cursor src/frontend/parse/pair_scan.cyr _pair_body_walk "_mod_rti = k;" => "" -> "F an impl method forwards a pair"
+# mutant: pair_body_once src/frontend/parse/pair_scan.cyr _pair_body_walk "    while (k < n) {\n        _mod_rti = k;" => "    _mod_rti = k;\n    while (k < n) {" -> "F a body's included statement"
+# mutant: mixed_body_at_cursor src/frontend/parse/pair_check.cyr _warn_mixed_walk "_mod_rti = k;" => "" -> "F a trait default forwards a pair"
+# mutant: closure_body_at_cursor src/frontend/parse/pair_check.cyr _warn_closure_walk "_mod_rti = j;" => "" -> "F a closure forwards a pair"
 # mutant: own_fn_last src/frontend/parse/fn/table.cyr FINDFN "if (_mod_on == 1) { if (noff < _mod_lx) { noff = _mod_fname(S, noff); } }" => "" -> "F a plain fn above"
 # mutant: own_value_last src/frontend/parse/fn/def.cyr _mod_vres "if (w == 1) { r = _mod_own(S, _mod_vm, noff, ti); }" => "" -> "K two libraries and the program"
 # mutant: no_other_module src/frontend/parse/fn/def.cyr _mod_vres "if (w == 1) { r = _mod_other(S, _mod_vm, noff, ti); }" => "" -> "G read above the mod line"
@@ -91,6 +96,26 @@ runs "F a later fn of the name, below the first statement" 21 'mod app;\nfn x():
 runs "F p.g() finds the file's own P_g" 6 'mod app;\nstruct P { x; }\nfn P_g(p: P): i64 { return p.x; }\nfn t(): i64 { var p = P { 6 }; return p.g(); }\nsyscall(60, app_t());\n'
 f pair.cyr 'struct Z { a; }\nfn z2(): (i64, i64) { return (1, 2); }\nfn z1(): i64 { var a, b = z2(); return a; }\n'
 runs "F a pair forwarded by a fn declared below" 43 'include "pair.cyr"\nfn deep(n) { return (9, 9); }\nmod app;\nfn two(n): (i64, i64) { return (4, n); }\nfn t(): i64 { var a, b = fwd(3); return a * 10 + b; }\nfn fwd(n): (i64, i64) { return deep(n); }\nfn deep(n): (i64, i64) { return two(n); }\nsyscall(60, app_t());\n'
+# The pair scans read a body's names in its own file (review, 2026-12-19): each caller stands ABOVE the include, and its `?`
+# took the pair for a box (rc 139), or a plain result was refused "bind both", with a false mixed-return warning beside it.
+f res.cyr 'enum Res: stack { Yes(v); No(e); }\nstruct Q { a; }\nstruct W { a; }\n'
+H='fn half(n, d) { if (d == 0) { return No(9); } return Yes(n / d); }\n'
+f pm.cyr "mod us;\n${H}impl Q { fn c(self, d) { return callptr(&half, self.a, d); } }\n"
+f pd.cyr "mod us;\n${H}trait Dv { fn c(self, d) { return callptr(&half, 8, d); } }\nimpl Dv for Q { }\n"
+f pg.cyr "mod us;\n${H}var gs = Q { 8 };\nimpl Q { fn h(self, d) { return half(self.a, d); } fn c(self, d) { return gs.h(d); } }\nimpl W { fn h(self, d): i64 { return d; } }\n"
+f pr.cyr 'mod us;\nfn half(n, d): i64 { return n / d; }\nimpl Q { fn c(self, d): i64 { return callptr(&half, self.a, d); } }\n'
+f pi.cyr 'return gs.h(d);\n'
+f pb.cyr 'mod us;\nvar gs = W { 8 };\nfn w(d) {\ninclude "pi.cyr"\n}\n'
+f pc.cyr "mod us;\n${H}fn c(n, d) { var g = |x| { if (x > 9) { return Yes(0); } return callptr(&half, x, 2); }; return callptr(g, n); }\n"
+TP='include "res.cyr"\nfn t(d) { var q = Q { 8 }; var v = q.c(d)?; return Yes(v + 1); }\n'
+TE='var t1, v1 = t(2);\nsyscall(60, t1 * 100 + v1);\n'
+runs "F an impl method forwards a pair through callptr" 5 "${TP}include \"pm.cyr\"\n$TE"
+runs "F ... over a plain fn of the program" 5 "fn half(n, d): i64 { return 77; }\n${TP}include \"pm.cyr\"\n$TE"
+runs "F a trait default forwards a pair through callptr" 5 "${TP}include \"pd.cyr\"\n$TE"
+runs "F a method of the module's global forwards a pair" 5 "${TP}include \"pg.cyr\"\n$TE"
+runs "F a plain result over the program's pair fn" 5 "include \"res.cyr\"\n${H}fn t(d): i64 { var q = Q { 8 }; var v = q.c(d); return v + 1; }\ninclude \"pr.cyr\"\nsyscall(60, t(2));\n"
+runs "F a body's included statement reads the program's global" 5 "include \"res.cyr\"\n${H}impl Q { fn h(self, d) { return half(self.a, d); } }\nimpl W { fn h(self, d): i64 { return d; } }\nvar gs = Q { 8 };\nfn t(d) { var v = us_w(d)?; return Yes(v + 1); }\ninclude \"pb.cyr\"\n$TE"
+runs "F a closure forwards a pair through callptr" 4 'include "res.cyr"\ninclude "pc.cyr"\nvar t1, v1 = us_c(8, 2);\nsyscall(60, t1 * 100 + v1);\n'
 says "F the short name is the file's alone" 1 - "undefined function 'go'" 'include "fns.cyr"\nsyscall(60, go());\n' 2   # and that no binary is written
 
 runs "G two libraries" 31 'include "cnt.cyr"\ninclude "them.cyr"\nus_bump();\nus_bump();\nsyscall(60, us_cnt * 10 + them_get());\n'
@@ -153,7 +178,7 @@ alike() {
 alike "I a derived accessor is inlined below a mod" '#derive(accessors)\nstruct Q { x: i64; y: i64; }\nvar q = Q { 3, 4 };\nfn g(p: *Q): i64 { Q_set_x(p, 5); return Q_x(p) + Q_y(p); }\nsyscall(60, g(&q));\n'
 alike "I a static array of a fn" 'var buf = 3;\nfn g(i): i64 { var buf: i64[20000]; buf[i] = 6; return buf[i]; }\nsyscall(60, g(2) + buf);\n'
 
-[ "$GATE_ROWS" -ge 51 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 51"
+[ "$GATE_ROWS" -ge 58 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 58"
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mod_covers_its_names — $GATE_ROWS rows: a file reads its own fns, globals and constants short, every other file by the module's name"; exit 0; fi
 echo "FAIL: mod_covers_its_names — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

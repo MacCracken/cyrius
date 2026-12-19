@@ -16,5 +16,8 @@ fn half(n, d) { if (d == 0) { return Err(9); } return Ok(n / d); }
 fn fwd(n, d) { var v = wrap(n, d)?; return Ok(v + 1); }
 fn wrap(n, d) { return half(n, d); }
 struct Q { a; }
-impl Q { fn div(self, d) { return half(self.a, d); } }
+impl Q {
+    fn div(self, d) { return half(self.a, d); }
+    fn thru(self, d) { return callptr(&half, self.a, d); }
+}
 fn meth(n, d) { var q = Q { n }; var v = q.div(d)?; return Ok(v + 2); }

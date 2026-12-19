@@ -5,7 +5,8 @@
 #      closure
 #   G  two libraries' `var cnt` are two variables; a parameter of that name is the parameter; an array sized by a const
 #   K  two libraries and the program each have a `const K`
-#   P  a `?` on a short call of a fn declared below, and on a method's, whose own short call returns the pair
+#   P  a `?` on a short call of a fn declared below, on a method's, whose own short call returns the pair, and, from a file
+#      above, on a method's whose callptr reaches the library's short name
 #   U  a `use` binds a global and a const
 # WHY A CROSS-HOST TEST. The lookups are the shared front end's, but which slot a load and a store address, and which body
 # a call reaches, is each target's own fixup: through 6.7.22 the two libraries shared one slot, and go() did not link.
@@ -13,6 +14,8 @@ include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"
 include "lib/tagged.cyr"
+# above the library: what its `thru` forwards is read in the library's file, not in this one
+fn above(n, d) { var q = Q { n }; var v = q.thru(d)?; return Ok(v + 3); }
 include "tests/fixtures/mod_names/us.cyr"
 include "tests/fixtures/mod_names/them.cyr"
 const K = 2;
@@ -42,6 +45,8 @@ var et, ev = us_fwd(8, 0);
 assert_eq(et * 100 + ev, 109, "P: ... and its Err");
 var mt, mv = us_meth(8, 2);
 assert_eq(mt * 100 + mv, 6, "P: a method whose body calls short");
+var at, av = above(8, 2);
+assert_eq(at * 100 + av, 7, "P: a method that forwards through callptr, called from a file above");
 
 assert_eq(us_K * 100 + them_K * 10 + K, 792, "K: three constants named K");
 assert_eq(cnt, 20, "U: use us.cnt reads the library's");

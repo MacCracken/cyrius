@@ -249,11 +249,18 @@ fn _warn_closure_mixed_at(S, k, encl): i64 {
 # encloses the closure, whose locals it captures, else k itself. Returns the index of the body's
 # closing `}`.
 fn _warn_closure_block(S, k, n, encl, a): i64 {
+    var sv = _mod_rti;   # 6.7.23 (D9): its names are read where they stand (`_pair_body_scan`)
+    var e = _warn_closure_walk(S, k, n, encl, a);
+    _mod_rti = sv;
+    return e;
+}
+fn _warn_closure_walk(S, k, n, encl, a): i64 {
     var e = _tok_skip_block(S, k, n);
     var pair = 0;
     var plain = 0 - 1;
     var j = k + 1;
     while (j < e) {
+        _mod_rti = j;
         var t = TOKTYP(S, j);
         if (t == 13 || t == 32) {                  # a nested closure or (refused) fn — its own unit
             var sk = _skip_nested_body(S, j);
@@ -331,10 +338,17 @@ fn _warn_mixed_fn(S, i, n): i64 {
 # home, never the first inheriting impl's `Pt.qd` (CHANGELOG [6.7.16]). A closure body is its own unit, judged by the
 # outer walk; a refused nested fn is skipped. 1 = warned.
 fn _warn_mixed_body(S, a, j, nm, fi, tn): i64 {
+    var sv = _mod_rti;   # 6.7.23 (D9): its names are read where they stand (`_pair_body_scan`)
+    var r = _warn_mixed_walk(S, a, j, nm, fi, tn);
+    _mod_rti = sv;
+    return r;
+}
+fn _warn_mixed_walk(S, a, j, nm, fi, tn): i64 {
     var n = GTCNT(S);
     var bd = 0;
     var k = j;
     while (k < n) {
+        _mod_rti = k;
         var t = TOKTYP(S, k);
         if (t == 13) {
             # a closure body — its own unit, judged by the outer walk

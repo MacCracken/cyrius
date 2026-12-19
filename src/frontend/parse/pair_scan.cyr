@@ -1370,11 +1370,23 @@ fn _tok_body_open(S, i): i64 {
 # ⛔ 6.7.14 — A `?` ON A PAIR CALL IS A PAIR ROUTE TOO (`_tok_q_is_pair`): pass 2 flags the fn 256
 # at its `?`, so a fn whose only pair route was a `?` was a pair only BELOW its definition — a
 # caller above took `qb(x)?` as boxed (rc 139) and `var v = qb(x);` kept the tag. CHANGELOG [6.7.14]
+# ⛔ 6.7.23 (D9) — ITS NAMES ARE READ WHERE THEY STAND (`_mod_rti`, the token the walk is at), not at the parser's cursor,
+# which may be in another file: a module's short `&half` or its own global `gs` is nobody's there. An impl method's or a
+# trait default's `return callptr(&half, ..);` / `return gs.m(..);` below a `mod` was no pair to a caller in a file above
+# the include, whose `?` dereferenced the tag (rc 139). At the token, not once per body: an `include` inside a body puts
+# another file's names in it. `_warn_mixed_body` and `_warn_closure_block` the same. CHANGELOG [6.7.23]
 fn _pair_body_scan(S, a, j): i64 {
+    var sv = _mod_rti;
+    var r = _pair_body_walk(S, a, j);
+    _mod_rti = sv;
+    return r;
+}
+fn _pair_body_walk(S, a, j): i64 {
     var n = GTCNT(S);
     var bd = 0;
     var k = j;
     while (k < n) {
+        _mod_rti = k;
         var t = TOKTYP(S, k);
         if (t == 13) {
             var sk = _skip_nested_body(S, k);   # a closure body — its returns are its own
