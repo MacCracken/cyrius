@@ -99,10 +99,10 @@ fail=0
 # The leak direction: one.cyr's tail must NOT inherit the id of the file it included.
 [ "$B" != "$G" ]  || { echo "  FAIL: fileid-substrate — one.cyr's post-include tail LEAKED two.cyr's id ($B)"; fail=1; }
 
-# 3. Nothing may be unrecorded. -1 is the fail-closed value for an overflowed file map
-#    (see FM_FILEID); a plain definition must never produce it.
+# 3. Nothing may be unrecorded. The dump prints the recorded word less 1, so -1 is a definition nothing
+#    stamped; every line has a file (the map grows: rows 6a - 6g), so no definition may print it.
 for v in "$A" "$B" "$G" "$Z" "$Dl" "$E"; do
-    [ "$v" -ge 0 ] 2>/dev/null || { echo "  FAIL: fileid-substrate — unrecorded/overflowed id '$v' for a plain definition"; fail=1; }
+    [ "$v" -ge 0 ] 2>/dev/null || { echo "  FAIL: fileid-substrate — unrecorded id '$v' for a plain definition"; fail=1; }
 done
 
 # 4. Exactly three distinct files are involved, so exactly three distinct ids.

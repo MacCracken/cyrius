@@ -287,7 +287,6 @@ fn _vis_check(S, fi, noff, ti): i64 {
     # 6.6.17: `ti`, not the cursor — a tail call fires this past `);`, so the cursor named
     # the NEXT token (`return pv(x);` was reported at the `}` below it). CHANGELOG [6.6.17]
     var caller = FM_FILEID(S, GTLINE(S, ti)) + 1;
-    if (caller == 0) { return 0; }
     if (caller == callee) { return 0; }          # same file — allowed
     # v6.5.0 Phase 3 — HARD ERROR by default, via the v6.3.2 undefined-fn playbook:
     # measure the blast radius in warn mode first, then flip default-on rather than
@@ -335,7 +334,6 @@ fn _vis_seen(ti, fi): i64 {
 # a compile with no unstamped reference allocates nothing.
 fn _vis_defer(S, fi, ti): i64 {
     var dcaller = FM_FILEID(S, GTLINE(S, ti)) + 1;
-    if (dcaller == 0) { return 0; }
     if (_visdef_vec == 0) { _visdef_vec = vec_new(); }
     vec_push(_visdef_vec, fi);
     vec_push(_visdef_vec, dcaller);

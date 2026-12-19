@@ -18,7 +18,7 @@
 # the same record afterwards.
 #
 # Mechanism now: markers are `#@file "NAME" BASE`; FM_BUILD packs BASE into the HIGH 32
-# bits of the entry's line-count word (the entry must stay 24 B so 1024 fit the band);
+# bits of the entry's line-count word (an entry stays 24 B: a line count never needs them);
 # FM_LOOKUP adds it instead of assuming 1. Every emitter goes through PP_FMARK.
 #
 # mutant: entry_named_module src/frontend/lex/pp/include.cyr _pp_mod_scan "if (pos < p) { _pms_mod = hit; _pms_l0 = hl0; }" => "_pms_mod = hit; _pms_l0 = hl0;" -> "a stray #else in the entry"

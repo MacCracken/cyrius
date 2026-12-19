@@ -1505,9 +1505,7 @@ fn SFAS(S, fi, v): i64 { if (_fnt_is_async == 0) { _fnt_is_async = alloc(131072 
 #         e.g. a forward reference created by a call site before the definition)
 #     1   main source          (raw 0)
 #     2.. included file id-2   (raw 1..)
-#     -1+1 == 0 is NOT produced: an overflowed map yields raw -1, which is stored as
-#         0 and therefore reads back as UNRECORDED — the fail-closed direction, since
-#         an unrecorded fn can never be proven same-file. See FM_FILEID's warning.
+# A recorded fn never reads 0: every line has a file, because the file map grows (6.7.22).
 #
 # Lazy-alloc'd at the MAX fn cap (32768 slots) exactly like _fnt_tparams, NOT a fixed
 # heap band. That is the v6.4.75 P0 contract: six fn-indexed tables were left at fixed

@@ -2678,7 +2678,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
 # table ends up in that state, so Phase 1 ships its own reader and its own gate rather
 # than waiting for Phase 2 to justify it retroactively.
 #
-# `-1` prints for an unrecorded/overflowed fn; see FM_FILEID's fail-closed note.
+# Never negative: a definition is stamped (SFFI) before it prints, and FM_FILEID has a file for every line.
 # Split into its own fn (not inlined at the record site): PARSE_FN_DEF is already large.
 var _fileid_dump = 0;
 var _fileid_dump_init = 0;
@@ -4040,13 +4040,12 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
     _ew(")\n", 2);
     return 0;
 }
-# 1 when a redefinition's two definitions are in two files: both attributed (`prev` > 0 in GFFI form
-# — 0 is a definition no file was recorded for; `cur` >= 0 — -1 is a line past an overflowed file
-# map) and not one file (`_fm_same_fid`: the path each spelling opens, `./`, doubled `/` and `dir/..`
-# folded). An unattributable pair keeps its warning: the error must name both files. CHANGELOG [6.7.19]
+# 1 when a redefinition's two definitions are in two files: the earlier one attributed (`prev` > 0 in
+# GFFI form — 0 is a definition no file was recorded for; `cur` always names one) and the two not one
+# file (`_fm_same_fid`: the path each spelling opens, `./`, doubled `/` and `dir/..` folded). An
+# unattributed one keeps its warning: the error must name both files. CHANGELOG [6.7.19]
 fn _fn_dup_xfile(S, prev, cur): i64 {
     if (prev <= 0) { return 0; }
-    if (cur < 0) { return 0; }
     if (_fm_same_fid(S, prev, cur + 1) == 1) { return 0; }
     return 1;
 }
@@ -4473,9 +4472,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (_gtp != 0) { if (_inst_name == 0) { _bnd_fn_record(S, fi, _gtp, _gen_def_open(S, fi)); } }   # 6.7.1 (C3): once (pass 1 did)
     # v6.5.0 Phase 1 (public/private): stamp this fn's ORIGIN FILE, derived from the
     # line of its `fn` keyword via the file map the preprocessor already builds for
-    # diagnostics (`#@file` markers -> FM_BUILD -> FM_FILEID). RECORDED ONLY — nothing
-    # reads this for a decision yet, so program codegen is unchanged; Phase 2 is what
-    # turns it into a visibility boundary.
+    # diagnostics (`#@file` markers -> FM_BUILD -> FM_FILEID). `private` (`_vis_check`,
+    # `_findfn_scoped`) and the duplicate-fn reports read it.
     #
     # `_defstart_ti` is the `fn`-keyword token and is set unconditionally at the top of
     # PARSE_FN_DEF, so this is exact for every definition rather than approximated from

@@ -479,7 +479,7 @@ fn PP_FMARK(S, out, op, name, base): i64 {
 # so `lib/kavach.cyr:11588` named a line 267 past that file's EOF.
 #
 # The `#ifdef` half is fixed by PADDING (one newline per consumed/skipped source line)
-# at the call sites — no marker, no cost against the 1024-entry cap. `#derive` cannot be
+# at the call sites — no marker, so no span in the file map. `#derive` cannot be
 # padded (it ADDS lines), so it re-anchors here; a padded `#ifdef` costs the map no span. CHANGELOG [6.5.19].
 fn PP_REANCHOR(S, out, op, name, srcline): i64 {
     # Derive bodies end in `\n`, but an INCLUDED file that does not end in a newline would glue the marker onto its

@@ -786,8 +786,8 @@ fn PP_PASS(S): i64 {
                         # bias-only reported the RAW line (8) instead of the user's (3).
                         # Declaring the span outright — "what follows is <source> line 1" —
                         # is what actually moves the numbering. Costs ONE map entry per
-                        # compile, which the 1024-entry cap absorbs (that cap is why
-                        # v6.5.19 pads #ifdef blocks instead of marking them).
+                        # compile (an #ifdef block is padded instead: marking each would
+                        # cost an entry a block, v6.5.19).
                         op = PP_REANCHOR(S, out, op, "<source>", 1);
                     } else { store8(out + op, 10); op = op + 1; }
                     # ⛔ 6.7.19 — a `#@srcline` NOT honoured (a second one, or one inside a `[build]` module's lines)

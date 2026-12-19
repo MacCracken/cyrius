@@ -19,7 +19,7 @@
 #
 # Drift ACCUMULATES from the last marker, which is why reported lines ran past EOF.
 # Fixed in v6.5.19: the `#ifdef` family pads one newline per consumed/skipped source
-# line (line-faithful, no marker, no pressure on the 1024-entry file-map cap) and
+# line (line-faithful, no marker, so no span in the file map) and
 # `#derive` — which adds lines and could not be padded — re-anchored with a `#@file`
 # marker carrying the resumed source line.
 #
