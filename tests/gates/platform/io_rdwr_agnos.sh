@@ -145,7 +145,10 @@ EOF
 CYRIUS_TARGET_AGNOS=1 "$CC" < "$TMP/fl.cyr" > "$TMP/fl" 2>/dev/null && [ -s "$TMP/fl" ] && chmod +x "$TMP/fl" \
   || { echo "FAIL: the agnos open-flags probe did not build"; exit 1; }
 "$TMP/sct" "$TMP/fl" plain > "$TMP/fl.log" 2>&1 || true
-awk '$1 == "sc" && $2 == 7 { print $5 }' "$TMP/fl.log" > "$TMP/fl.got"
+# sh, sed and grep alone here: CI runs this gate in a bare agnosticos container.
+sed -n 's/^sc 7 [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$TMP/fl.log" > "$TMP/fl.got"
+no=$(grep -c . "$TMP/fl.got" || true)
+[ "$no" != 0 ] || { echo "FAIL: the fake kernel traced no open — ptrace refused here? Its output: $(sed -n 1,2p "$TMP/fl.log" | tr '\n' ' ')"; exit 1; }
 # agnos's numbers: access mode 0 / 1 / 2, CREAT 0x100, TRUNC 0x200, NOFOLLOW 0x1000, EXCL 0x2000, and a create's
 # mode in bits 32.. with MODE 0x4000.
 bad=0; k=0
@@ -160,8 +163,8 @@ done <<'EOF'
 0x1A400006101 O_WRONLY | O_CREAT | O_EXCL, 0644
 0x18000005301 O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600
 EOF
-[ "$bad" = 0 ] && [ "$k" = 6 ] && [ "$(wc -l < "$TMP/fl.got")" -eq 6 ] \
-  || { echo "FAIL: the agnos kernel does not get the open flags file_open was asked for ($(wc -l < "$TMP/fl.got") opens traced, want 6)"; exit 1; }
+[ "$bad" = 0 ] && [ "$k" = 6 ] && [ "$no" -eq 6 ] \
+  || { echo "FAIL: the agnos kernel does not get the open flags file_open was asked for ($no opens traced, want 6)"; exit 1; }
 
 grep -q 'if ((flags & 131072) != 0) { ao = ao | 0x1000; }' lib/io.cyr \
   || { echo "FAIL: lib/io.cyr agnos branch no longer bridges O_NOFOLLOW -> AO_NOFOLLOW (0x1000)"; exit 1; }
