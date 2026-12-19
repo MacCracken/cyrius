@@ -3,7 +3,7 @@
 #
 # A DIRECTIVE'S OPERAND THAT IS NOT WHAT THE DIRECTIVE READS IS A WARNING, AND COMPILES AS IT DID. A name runs to the next
 # blank, so `#ifdef AA;` looked up `AA;`, `#if LEVEL==2` the name `LEVEL==2` and `#define AA=3` defined `AA=3`; `== 0x10` read 0;
-# `&& B == 2` was not read. Through 6.7.21 each took the wrong arm, rc 0, empty stderr.
+# `&& B == 2` and `% 2 == 1` were not read. Through 6.7.21 each took the wrong arm, rc 0, empty stderr.
 #
 # ROWS: W every directive, main source and included file: the warning exactly, at its file:line:col, and the exit the old
 # compiler gave (the number in the row, read off 6.7.21) · Q what must stay silent · C through `cyrius build`: a [build]
@@ -16,6 +16,10 @@
 # mutant: define_inc_unchecked src/frontend/lex/pp/macro.cyr PP_DEFINE_INCLUDED "_pp_operand(S, src_base, dip, dip + 8, 8);" => "" -> "W included define_semi"
 # mutant: number_unchecked src/frontend/lex/pp/macro.cyr _pp_operand_num "if (ok == 1) {" => "if (ok < 2) {" -> "W main if_hex"
 # mutant: rest_unchecked src/frontend/lex/pp/macro.cyr _pp_testop "if (c == 38) { return 1; }" => "" -> "W main if_and"
+# mutant: arith_unchecked src/frontend/lex/pp/macro.cyr _pp_testop "if (c == 37) { return 1; }" => "" -> "W main if_mod"
+# mutant: minus_unchecked src/frontend/lex/pp/macro.cyr _pp_testop "if (c == 45) { return _pp_arith(base, PP_SEP(base, at + 1)); }" => "" -> "W main if_sub"
+# mutant: minus_always src/frontend/lex/pp/macro.cyr _pp_testop "if (c == 45) { return _pp_arith(base, PP_SEP(base, at + 1)); }" => "if (c == 45) { return 1; }" -> "Q main minus_note"
+# mutant: name_term_unread src/frontend/lex/pp/macro.cyr _pp_arith "if (_pp_iscmp(base, at) == 1) { return 1; }" => "" -> "W main if_sub_name"
 # mutant: macro_refused src/frontend/lex/pp/macro.cyr _pp_operand_name "if (k == 8) { if (load8(p + i) == 40) { return 1; } }" => "" -> "Q main define_macro"
 # mutant: if_zero_warned src/frontend/lex/pp/macro.cyr _pp_operand_name "if (n == 1) { if (load8(p) == 48) { if (k == 3) { return 1; } if (k == 5) { return 1; } } }" => "" -> "Q main if_zero"
 # mutant: cli_warned_twice src/frontend/lex/pp/macro.cyr _pp_cbt_line "if (pos >= _bnd_entry_start(base, GBL(S))) { return 0; }" => "if (pos >= 0) { return 0; }" -> "C2"
@@ -78,6 +82,15 @@ row W if_nonum     "#define L 2\n#if L == \n$E" 4 '2:10: #if has no number to co
 row W if_single    "#define L 2\n#if L = 3\n$E" 3 "2:7: #if reads one test, and not this: '= 3'"
 row W if_and       "#define L 2\n#if L == 2 && B == 2\n$E" 3 "2:12: #if reads one test, and not this: '&& B == 2'"
 row W ifdef_or     "#define B\n#ifdef A || B\n$E" 4 "2:10: #ifdef reads one test, and not this: '|| B'"
+row W if_mod       "#define L 2\n#if L %% 2 == 1\n$E" 3 "2:7: #if reads one test, and not this: '% 2 == 1'"
+row W if_mul       "#define L 2\n#if L * 2 == 9\n$E" 3 "2:7: #if reads one test, and not this: '* 2 == 9'"
+row W if_add       "#define L 2\n#if L + 1 == 9\n$E" 3 "2:7: #if reads one test, and not this: '+ 1 == 9'"
+row W if_xor       "#define L 2\n#if L ^ 2 == 9\n$E" 3 "2:7: #if reads one test, and not this: '^ 2 == 9'"
+row W if_sub       "#define L 2\n#if L - 2\n$E" 3 "2:7: #if reads one test, and not this: '- 2'"
+row W if_div       "#define L 2\n#if L /2 == 9\n$E" 3 "2:7: #if reads one test, and not this: '/2 == 9'"
+row W if_sub_name  "#define L 2\n#define M 1\n#if L - M == 9\n$E" 3 "3:7: #if reads one test, and not this: '- M == 9'"
+row W if_sub_chain "#define L 2\n#if L - M %% 2 < 1\n$E" 3 "2:7: #if reads one test, and not this: '- M % 2 < 1'"
+row W if_num_sub   "#define L 2\n#if L == 2 - 1\n$E" 3 "2:12: #if reads one test, and not this: '- 1'"
 
 row Q define_macro '#define SQ(x) ((x)*(x))\nsyscall(60, SQ(2));\n' 4 '' main-only
 row Q define_text  '#define AA some text\n#ifdef AA\nsyscall(60, 3);\n#endif\nsyscall(60, 4);\n' 3
@@ -86,6 +99,12 @@ row Q crlf         '#define AA 1\r\n#ifdef AA\r\n#if AA == 1\r\nsyscall(60, 3);\
 row Q if_zero      "#if 0\n$E" 4
 row Q if_half      "#define L 2\n#if L ==2\n$E" 3
 row Q if_comment   "#define L 2\n#if L == 2# a note\n$E" 3
+row Q slash_note   "#define L 2\n#if L // a note\n$E" 3
+row Q minus_note   "#define L 2\n#if L - a note\n$E" 3
+row Q dash_note    "#define L 2\n#if L -- note\n$E" 3
+row Q number_note  "#define L 2\n#if L == 2 // note\n$E" 3
+row Q bits_note    "#define L 2\n#ifdef L - 64-bit only\n$E" 3
+row Q angle_note   "#define L 2\n#ifdef L - see <name>\n$E" 3
 row Q ifplat_other "#ifplat riscv64\n$P" 4
 row Q skipped      '#ifdef NOPE\n#ifdef AA;\n#endif\n#define B;\n#if 1\n#endif\n#endif\nsyscall(60, 4);\n' 4
 row Q elif_unread  '#define L 1\n#if L == 1\nsyscall(60, 3);\n#elif L==2\n#endif\nsyscall(60, 4);\n' 3

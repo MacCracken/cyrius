@@ -6057,9 +6057,10 @@ next blank or the end of the line, so `#ifdef AA;` looks for a name spelled `AA;
 for one spelled `LEVEL==2`, and `#define AA=3` defines one spelled `AA=3`. Each compiled the wrong
 arm silently. They still compile as before, and the compiler now says what it read:
 ``warning:<source>:3:8: #ifdef reads the name 'AA;': a name runs to the next blank, and this is no
-identifier``. The same holds for a number `#if` does not read (`== 0x10`, `== OTHER`) and for a second
-test on the line (`&& B == 2`), which no directive reads. `#if 0` stays silent: it skips its block, as
-it looks.
+identifier``. The same holds for a number `#if` does not read (`== 0x10`, `== OTHER`), for a second
+test on the line (`&& B == 2`) and for arithmetic (`#if LEVEL % 2 == 1`, `+`, `-`, `*`, `/`, `^`), which
+no directive reads: ``#if reads one test, and not this: '% 2 == 1'``. A note after the operand stays
+silent (`# why`, `// why`, `- why`), and so does `#if 0`: it skips its block, as it looks.
 
 A directive's keyword, name and value are separated by any run of spaces and TABS
 (v6.6.20). Before that only a single space separated them, silently: `#ifdef X<TAB>`

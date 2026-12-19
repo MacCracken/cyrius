@@ -809,8 +809,9 @@ Repair release 4.
 - **New warning, same build:** `-D LEVEL=3` defines a name spelled `LEVEL=3`, so `#if LEVEL == 3` never saw it. The warning gives
   the spelling that works: `-D 'LEVEL 3'`. `-DLEVEL=3` is taken the same way; it was `unknown option`.
 - **New warnings from the compiler, same binary:** a directive's operand that is not what the directive reads: `#ifdef AA;`,
-  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`. Each took the arm it
-  still takes; read the line the warning names, because it may be the wrong one.
+  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`, arithmetic
+  (`#if LEVEL % 2 == 1` reads `LEVEL` alone). Each took the arm it still takes; read the line the warning names, because it may be
+  the wrong one.
 - With a `[build]` module, a preprocessor error in the entry file names the entry; it named the last module.
 
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
