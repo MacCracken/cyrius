@@ -3025,6 +3025,7 @@ no struct — and `s` an inline struct (a local, a by-value parameter, a value g
 captured copy, inside parentheses or not) reports `cannot pass 's' to a parameter that is not a
 pointer to its struct type in a call to 'ri' - pass &s for its address`, as a vector local is refused
 there (6.7.12) and a struct of another type into a `*Q` is (6.7.3). Write `ri(&s)` for the address.
+Into a `**T` or a `*fn(..)` the message names no address (6.7.23): `&s` is none for that parameter either.
 Through 6.7.12 it compiled and passed s's first field as the address (a fault on every target, or a
 read through whatever that field held). A handle (`var h: Pt = alloc(16);`), a `*Pt` and a `Str`
 hold the address in their word and pass it as before; a `*Pt` parameter still takes `&s` itself
@@ -5767,7 +5768,7 @@ a fn's frame - call it inside a fn`. `*f32v8` is a `*V` like the others (`r8(e)`
 value-form `v: f32v8` parameter: below). A vector **local** passed to a pointer of
 another kind — `p: *Pt`, `p: *i64`, `p: *u8`, `p: **T` — is refused by name: `cannot pass 'b' to a
 parameter that is not a pointer to its vector type in a call to 'rp' - pass &b for its address`
-(as a struct of another type is). ⚠ Through 6.7.11 each of these passed lane 0's bits as the
+(as a struct of another type is; a `**T` or a `*fn(..)` without the address, 6.7.23). ⚠ Through 6.7.11 each of these passed lane 0's bits as the
 address (139 on x86_64 and aarch64, a cx guest fault, an access violation on Win64; x86_64 refused
 the `*V` call result and dereference through 6.7.10 by the value-form path's text) — except on
 Win64, where `rp(b)` into `p: *Pt` happened to pass `&b` and ran; it now stops compiling there too

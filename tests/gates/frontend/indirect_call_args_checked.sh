@@ -38,6 +38,9 @@
 # mutant: every_parameter_by_value src/frontend/parse/expr/callee.cyr _icall_sarg "if (_icall_dynp(S, cfi, ord) == 0) { return 0; }" => "" -> "W20 "
 # mutant: field_address_advised src/frontend/parse/expr/callee.cyr _icall_word_fld "_aff_tx(S, \"&\", _ssv_a, \" + \");" => "return 0;" -> "W3 "
 # mutant: pointer_field_advised src/frontend/parse/expr/callee.cyr _icall_word_fix "if (_ssv_e != _ssv_a + 1) { hold = 1; }" => "" -> "W24 "
+# mutant: other_struct_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (ps != sid || _pps_d != 1) { return 1; }" => "" -> "W23 "
+# mutant: other_pointer_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (t == 8 || t == 32) { return 1; }" => "" -> "W26 "
+# mutant: vector_pointer_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (_pvec_param(S, fi, k) != 0) { return 1; }" => "" -> "W26 "
 # mutant: refused_callee_warns src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }" => "" -> "R21 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
 # mutant: tuple_judged_twice src/frontend/parse/fn/call_args.cyr _sarg_byval_small "if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }" => "_sarg_type_errf(S, fi, argc, asid, an, af);" -> "R19 "
@@ -182,12 +185,15 @@ refused W16 "an argument with an error of its own" "error:<source>:14:26: undefi
 warns W17 "a known callee's pointer to its struct" "$(ptr 13:40 e E pe)" "${V}${X}if (a.a == 0) { return callptr(&pe, 9, e); } return callptr(&w, 9, 0); }\n"
 warns W18 "... to a word" "$(ptr 13:40 h.e E pw '&h + offsetof(H, e)')" "${V}${X}if (a.a == 0) { return callptr(&pw, 9, h.e); } return callptr(&w, 9, 0); }\n"
 warns W19 "... an untyped self" "$(ptr 13:39 e E E.us)" "${V}${X}if (a.a == 0) { return callptr(&E_us, e, 9); } return callptr(&w, 9, 0); }\n"
+warns W23 "a known callee's pointer to another struct: no address to pass" "warning:<source>:13:40: 'a' is the struct 'A', passed as its first word to a pointer parameter of 'pe', which points to another type" "${V}${X}if (a.a == 0) { return callptr(&pe, 9, a); } return callptr(&w, 9, 0); }\n"
+OT="passed as its first word to a pointer parameter of"
+warns W26 "... to a \`**T\`, a \`*fn\`, a vector, a \`**S\`" "warning:<source>:14:40: 'e' is the struct 'E', $OT 'p2', which points to another type\nwarning:<source>:15:40: 'e' is the struct 'E', $OT 'cb', which points to another type\nwarning:<source>:16:40: 'e' is the struct 'E', $OT 'pv', which points to another type\nwarning:<source>:17:40: '*q' is the struct 'E', $OT 'ps', which points to another type" "${V}fn p2(k: i64, x: **i64): i64 { return k; } fn cb(k: i64, x: *fn(i64): i64): i64 { return k; } fn pv(k: i64, x: *f64v2): i64 { return k; } fn ps(k: i64, x: **E): i64 { return k; }\n${X}if (a.a == 0) { return callptr(&p2, 9, e); }\nif (a.a == 0) { return callptr(&cb, 9, e); }\nif (a.a == 0) { return callptr(&pv, 9, e); }\nif (a.a == 0) { return callptr(&ps, 9, *q); }\nreturn 9; }\n"
 warns W24 "a field through a pointer" "$(word 13:40 qh.e E 'the address of a variable that holds it')" "${V}${X}var qh: *H = &h; return callptr(fp, 9, qh.e); }\n"
 runs W27 "the argument a warning names, written" "${V}fn rt(k: i64, x: *E): i64 { return x.t + k; }\n${X}var fr = &rt;\nreturn callptr(fr, 1, &e) + callptr(fr, 1, q) + callptr(fr, 1, &h + offsetof(H, e)) - 15; }\n"
 runs W20 "a known callee's word" "${V}${X}return callptr(&w, 3, e) + callptr(&iw, 3, e) + callptr(&iw, 3, a); }\n"
 runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((220 - SKIPS))
+FLOOR=$((228 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"

@@ -392,6 +392,12 @@ exit_rows R5e "$D/r5e.cyr" 42 "r8(e) passes &e"
 echo "Y10-Y13. refused by name, once"
 refused Y10 "Y10 a call result of another vector type (f64v4 into *f64v2)" "${H}fn rd(p: *f64v2): i64 { return load64(p); }\nfn mkv4(a): f64v4 { var v: f64v4; return v; }\nfn main(): i64 { return rd(mkv4(1)) + 1; }\n${E}"
 refused Y11 "Y11 a dereference of another vector type (*f32v4 into *f64v2)" "${H}fn rd(p: *f64v2): i64 { return load64(p); }\nfn main(): i64 { var f: f32v4 = f32v4_make(1, 2, 3, 4); var pq: *f32v4 = &f; return rd(*pq) + 1; }\n${E}"
+# 6.7.23: into a `**V` or a `*fn` the address of the vector is none for the parameter either: no "pass &b" (`_pps_other`).
+for r in "Y13 **f64v2" "Y14 *fn(i64):i64"; do
+    set -- $r
+    refused "$1" "$1 a vector local into $2" "${H}fn rpp(p: $2): i64 { return 0; }\nfn main(): i64 { var b: f64v2 = f64v2_make(42, 7); return rpp(b) + 1; }\n${E}" x86 "cannot pass 'b' $KFRAG 'rpp'"
+    if grep -q "^error.* in a call to 'rpp'\$" "$D/$1.err"; then ok "$1: with no address advised"; else bad "$1: advises an address: $(grep '^error' "$D/$1.err" | head -1)"; fi
+done
 refused Y12 "Y12 a vector local into *i64" "${H}fn ri(p: *i64): i64 { return *p; }\nfn main(): i64 { var b: f64v2 = f64v2_make(42, 7); return ri(b) + 1; }\n${E}" x86 "$KFRAG"
 Y13B="${H}fn rd(p: *f64v2): i64 { return load64(p); }\nfn mkv(a, b): f64v2 { return f64v2_make(a, b); }\nvar r1 = rd(mkv(42, 7));\nsyscall(60, r1);\n"
 Y13F="returns a vector by value, and a vector result needs storage in a fn's frame"
@@ -765,6 +771,7 @@ for lg in x86 pe; do
     if [ "$rc" -eq 0 ]; then bad "CRX $lg: compiled - want 6 refusals"
     elif [ "$n" -ne 6 ] || [ "$nk" -ne 6 ]; then bad "CRX $lg: $n error lines ($nk by name), want 6: $(grep '^error' "$D/crx.err" | head -3 | tr '\n' '|')"
     elif [ -s "$D/crx.bin" ]; then bad "CRX $lg: refused, but a binary was written"
+    elif ! grep -q "^error.* in a call to 'rpp'\$" "$D/crx.err"; then bad "CRX $lg: rpp(b) into **f64v2 advises an address: $(grep "^error.*'rpp'" "$D/crx.err" | head -1)"
     else ok "CRX $lg: 6 captured-vector arguments the local's rules refuse, each once"; fi
 done
 CRH="${H}include \"lib/fnptr.cyr\"\nfn rd(p: *f64v2): i64 { return load64(p); }\n"

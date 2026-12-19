@@ -520,6 +520,8 @@ fn _icall_word(S, cfi, ord, t): i64 {
     _ssc_pay = 0;
     if (r == 0) { return 0; }
     if (_warn_seen(_dsr_at, "_icall_word", ord) == 1) { return 0; }
+    var other = 0;   # 1: a known callee's pointer to another type: `&e` is no address for it either
+    if (cfi >= 0) { other = _pps_other(S, cfi, ord, _dsr_sid); }
     var sv = GTI(S);
     STI(S, _dsr_at);
     _ew("warning:", 8);
@@ -532,13 +534,14 @@ fn _icall_word(S, cfi, ord, t): i64 {
     if (cfi >= 0) {
         PRSTR(" to a pointer parameter of '");
         PRSTR(S + 0xEC00000 + _fn_src_name(S, cfi, _bx_fname(S, cfi)));
-        PRSTR("' - pass ");
+        if (other == 1) { PRSTR("', which points to another type"); }
+        else { PRSTR("' - pass "); }
     } else {
         PRSTR(": the callee is a value, not `&f`, so its parameter is unknown - to pass the struct, have it take a `*");
         _sn_pr(S, _dsr_sid);
         PRSTR("` and pass ");
     }
-    _icall_word_fix(S);
+    if (other == 0) { _icall_word_fix(S); }
     PRSTR("\n");
     _err_excerpt(S);
     STI(S, sv);
