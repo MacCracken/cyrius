@@ -32,6 +32,16 @@ does or builds; never a per-repo worklist.*
 
 ## 6.7.x — the language minor
 
+### 6.7.23
+
+#### agnos — the 1.57.20 peer (lane tz)
+
+**New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**
+- A raw `syscall(116, op, fd, 0, 0)` under `#ifdef CYRIUS_TARGET_AGNOS` can become `sys_boot_kernel(op, fd)`. There is no
+  equivalent on another target. Nothing that compiled changes, unless a program for agnos has a name of its own among
+  these: a `sys_boot_kernel` with another parameter count stops compiling, and with two it warns `duplicate fn` and wins
+  (`--strict` refuses it). Rename yours.
+
 ### 6.7.13
 
 Break 2, repair 3 — struct values. Each block names its CHANGELOG [6.7.13] bite; the decisions are the user's (2026-10-15,

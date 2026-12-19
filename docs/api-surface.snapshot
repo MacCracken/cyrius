@@ -5783,6 +5783,7 @@ syscalls_x86_64_agnos::sys_blk_info/2
 syscalls_x86_64_agnos::sys_blk_open/2
 syscalls_x86_64_agnos::sys_blk_read/4
 syscalls_x86_64_agnos::sys_blk_write/4
+syscalls_x86_64_agnos::sys_boot_kernel/2
 syscalls_x86_64_agnos::sys_capget/2
 syscalls_x86_64_agnos::sys_capset/2
 syscalls_x86_64_agnos::sys_chan_caps/2
