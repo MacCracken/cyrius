@@ -839,13 +839,8 @@ fn _ce_call(S, noff): i64 {
     if (_ce_err == 1) { _ce_sp = base; return 0; }
     return _ce_invoke(S, fi, base, n);
 }
-# 6.7.7 (B6) — a const fn call that names an argument (`const N = f(1, c: 3);`, `#assert`, an
-# array size, an enum value, a case label, a local const). Every parameter's frame entry is
-# reserved first (kind -1: not given), so a nested call runs above them; each written argument is
-# evaluated in WRITTEN order into its parameter's entry; the missing ones take their defaults; the
-# callee then runs on all of them. The refusals are the parser's texts (C2-C6), said only in a
-# const context of its own (`_ce_infn == 0`) — a const fn's body is compiled by the parser too,
-# which reports the same call once.
+# An integer constant for a const fn's `f64` / `f32` parameter warns, as the run-time call's does (kind 4, 6.7.11): `sq(3)`
+# with `x: f64` computed on 3's bits in silence. CHANGELOG [6.7.23]
 fn _ce_arg_mix(S, fi, k, v, ak, ti): i64 {
     if (ak != 0) { return 0; }
     var pk = _pbool_get(fi, k);
@@ -853,6 +848,13 @@ fn _ce_arg_mix(S, fi, k, v, ak, ti): i64 {
     if (_ic_val_k(v, 5 - pk) == 1) { _ce_mix(S, 4, ti); }
     return 0;
 }
+# 6.7.7 (B6) — a const fn call that names an argument (`const N = f(1, c: 3);`, `#assert`, an
+# array size, an enum value, a case label, a local const). Every parameter's frame entry is
+# reserved first (kind -1: not given), so a nested call runs above them; each written argument is
+# evaluated in WRITTEN order into its parameter's entry; the missing ones take their defaults; the
+# callee then runs on all of them. The refusals are the parser's texts (C2-C6), said only in a
+# const context of its own (`_ce_infn == 0`) — a const fn's body is compiled by the parser too,
+# which reports the same call once.
 fn _ce_call_named(S, fi): i64 {
     var max = L64(_fnt_params + fi * 8);
     var noff = _bx_fname(S, fi);
