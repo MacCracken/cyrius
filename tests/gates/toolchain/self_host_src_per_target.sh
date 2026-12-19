@@ -21,7 +21,7 @@
 # chain is five `#ifdef` arms whose ORDER decides the answer (TARGET_MACOS must be
 # tested before ARCH_AARCH64, or an Apple-Silicon host takes the Linux-ARM arm). So the
 # gate extracts the REAL fns from cbt/build.cyr, compiles them once per target macro set
-# through build/cycc's own preprocessor, RUNS each probe and reads back the string.
+# through $CYCC's own preprocessor (default build/cycc), RUNS each probe and reads back the string.
 #
 # ⭐ AXIS 4 IS DERIVED FROM THE SHIPPING RECIPES, not from a list in this file: which
 # fork a platform's `cycc` is built from is stated by the tarball scripts and by
@@ -64,13 +64,18 @@
 #                                                                                -> axis 6 RED
 #        (this is the row that proves discovery is live rather than a list of names)
 #   Real tree -> GREEN.
+# Re-run by programs/dev/mutate.cyr (6.7.22): M3, M4, M8 and M7.
+# mutant: cross_fork cbt/build.cyr _self_host_src "\"src/main_aarch64_native.cyr\"" => "\"src/main_aarch64.cyr\"" -> "axis4: linux-aarch64 self-hosts from"
+# mutant: hard_coded cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";" -> "axis5: cmd_self does not call _self_host_src()"
+# mutant: gate_fork programs/checks/selfhost.cyr _self_host_gate "_root_path(\"src/main.cyr\")" => "_root_path(\"src/main_aarch64_native.cyr\")" -> "axis6: programs/checks/selfhost.cyr _self_host_gate self-hosts from"
+# mutant: unsigned_step cbt/commands/soak_smoke.cyr cmd_soak "_self_host_step(cc5_t, soak_src, cc4_t)" => "_pulsar_raw_compile(cc5_t, soak_src, cc4_t)" -> "axis7: cbt/commands/soak_smoke.cyr cmd_soak runs a compiler outside"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: self_host_src_per_target: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL self_host_src_per_target: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL self_host_src_per_target: no compiler at $CC"; exit 1; }
 
 # The file under test may be overridden so a mutant tree can be measured without
 # touching the repo (the harness at the bottom of this header sets it).
@@ -228,12 +233,15 @@ for fnname in cmd_self cmd_soak; do
     fail=1
     continue
   fi
-  if ! printf '%s\n' "$body" | grep -q '_self_host_src()'; then
+  # Ignore comment lines, here too (6.7.22): the WHY above the call names `_self_host_src()`, and that
+  # mention was the "call" of a cmd_self that had gone back to the literal path.
+  code=$(printf '%s\n' "$body" | grep -vE '^[[:space:]]*#' || true)
+  if ! printf '%s\n' "$code" | grep -q '_self_host_src()'; then
     echo "FAIL axis5: $fnname does not call _self_host_src()"
     fail=1
   fi
-  # Ignore comment lines: the WHY-invariant above the fix names src/main.cyr on purpose.
-  hard=$(printf '%s\n' "$body" | grep -vE '^[[:space:]]*#' | grep -oE '"src/main[A-Za-z0-9_]*\.cyr"' | sort -u || true)
+  # ... as the WHY-invariant above the fix names src/main.cyr on purpose.
+  hard=$(printf '%s\n' "$code" | grep -oE '"src/main[A-Za-z0-9_]*\.cyr"' | sort -u || true)
   if [ -n "$hard" ]; then
     echo "FAIL axis5: $fnname hard-codes a compiler fork: $hard"
     fail=1
