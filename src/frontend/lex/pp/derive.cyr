@@ -1411,37 +1411,17 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     # must be copied rather than consumed AND why it has to come after the bodies.
     _pp_tail_ip = ip;
     ip = PP_SKIPLINE(src_base, ip, bl);
-    # v5.9.36: derive-side offset table must use the same per-field
-    # widths as the parser-side `FIELDSZ` so PP_DERIVE_SERIALIZE's
-    # `load32`/`store32` etc target the actual struct-literal byte
-    # positions. Pre-fix this used a flat `fsz=8` for every typed
-    # field (overridden only when the type-name matched another
-    # `#derive`-registered struct), so narrow-typed fields at
-    # offsets 4/8 in memory were read by PP_DERIVE codegen at
-    # offsets 8/16 — net `point_i32 { 100, 200, 300 }` serialized
-    # as `{"x":100,"y":300,"z":<garbage>}`.
     var cumul = 0;
     var fi = 0;
     while (fi < fc) {
         store64(S + 0x200000 + fi * 8, cumul);
-        if (load8(PP_DFT(S, fi)) != 0) {
-            # Default 8 bytes for typed fields; refine for known
-            # primitive widths and nested derive structs below.
-            var fsz = 8;
-            # The builtin scalars at their widths — i8 / i16 / i32 and (6.7.10, packed) u8 / u16 /
-            # u32 / f32 — the parser's own vocabulary (PP_DFIELD_EK), so the two layouts agree.
-            var dew = _ek_w(PP_DFIELD_EK(S, fi));
-            if (dew > 0) { if (dew < 8) { fsz = dew; } }
-            # A nested type's size, its last `#derive`'s (6.7.21's a29: an enum's value is 8 bytes)
-            var nr = PP_DERIVE_LAST(PP_DFT(S, fi));
-            if (nr > 0) { fsz = PP_DERIVE_FSZ(nr - 1); }
-            # 6.7.22: `w: T[N]`; one over 2 GiB is the parser's error, which the layout backstop must not follow
-            if (PP_DFIELD_ARR(fi) >= 0) {
-                fsz = fsz * PP_DFIELD_ARR(fi);
-                if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }
-            }
-            cumul = cumul + fsz;
-        } else { cumul = cumul + 8; }
+        var fsz = PP_DFSZ(S, fi);
+        # 6.7.22: `w: T[N]`; one over 2 GiB is the parser's error, which the layout backstop must not follow
+        if (PP_DFIELD_ARR(fi) >= 0) {
+            fsz = fsz * PP_DFIELD_ARR(fi);
+            if (fsz > 0x7FFFFFFF) { _pp_dfull = 0; }
+        }
+        cumul = cumul + fsz;
         fi = fi + 1;
     }
     # v6.0.53: the tables are allocated from the heap (post-brk, no fixed-offset collision)
@@ -1455,7 +1435,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     store64(_pp_derive_isen + dsi * 8, _pp_decl_is_enum);
     store64(_pp_derive_codec + dsi * 8, 0);
     store64(_pp_derive_fam + dsi * 8, 0);
-    store64(_pp_derive_opt + dsi * 8, _pp_dopt);
+    store64(_pp_derive_opt + dsi * 8, _pp_dopt + ((_pp_dfull == 0) << 40));   # bit 40: its body was not read (PP_DFSZ)
     if (seen == 0) { store64(_pp_derive_lays + dsi * 8, PP_DERIVE_LAY_SAVE(S, fc)); }
     store64(_pp_derive_names + dsi * 8, _pp_dsn);
     store64(_pp_derive_sizes + dsi * 8, cumul);
@@ -1509,6 +1489,22 @@ fn PP_DERIVE_GROW(): i64 {
 fn PP_DERIVE_FSZ(di): i64 {
     if (load64(_pp_derive_isen + di * 8) == 1) { return 8; }
     return load64(_pp_derive_sizes + di * 8);
+}
+# The bytes one T of field `fi`'s type takes, as the parser lays it out: 8, a builtin scalar's width (PP_DFIELD_EK: the
+# parser's own vocabulary, so the two layouts agree), or a nested type's size, its last `#derive`'s (PP_DERIVE_FSZ).
+# v5.9.36: a flat 8 for every typed field put a narrow field's codec at the next field's bytes.
+fn PP_DFSZ(S, fi): i64 {
+    if (load8(PP_DFT(S, fi)) == 0) { return 8; }
+    var r = PP_DERIVE_LAST(PP_DFT(S, fi));
+    if (r > 0) {
+        # ⛔ 6.7.23 — a type the parser refuses (its walk stopped) has no size to hold a layout against: the backstop stands
+        # down for its holder too, which said "field offsets disagree with the struct layout" behind the parser's error.
+        if ((load64(_pp_derive_opt + (r - 1) * 8) >> 40) != 0) { _pp_dfull = 0; }
+        return PP_DERIVE_FSZ(r - 1);
+    }
+    var w = _ek_w(PP_DFIELD_EK(S, fi));
+    if (w > 0) { if (w < 8) { return w; } }
+    return 8;
 }
 # A new `nb`-byte table holding the first `ob` bytes (a multiple of 8) of `old`: a registration column, the capture
 # buffer, a name's copy.

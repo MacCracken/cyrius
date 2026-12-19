@@ -23,6 +23,8 @@
 #   D  a struct AND an enum declared after a derived struct -> build and run (placement)
 #   E  a body the parser rejects                           -> the parser's located error, and
 #      NO backstop message stacked on top of it (the walk stopped, so it is not armed)
+#   E2 (6.7.23) the same for what HOLDS the refused type: a derived struct with a field of it says nothing of its own
+#      layout behind the parser's error (it did: the refused type has no size to hold one against)
 #   F  a derived struct NAME declared twice with a different LAYOUT -> refused, by the
 #      redefinition's own message naming the struct (6.6.11; it was exempt, and built rc 0 with
 #      the second definition's accessors running against the first's layout). Four shapes: a
@@ -144,6 +146,13 @@ if [ "$rc" -eq 0 ]; then bad "E: a malformed body built (rc 0)"
 elif ! grep -q '^error:<source>:2:' "$T/e.err"; then bad "E: the parser's located error is missing: $(grep -v '^ ' "$T/e.err" | head -1)"
 elif grep -q "$MSG" "$T/e.err"; then bad "E: the backstop fired on top of the parse error — it must not be armed after a stopped walk"
 else ok "E: a malformed body reports the parser's error at line 2, and only that"; fi
+
+# --- E2: ... and so is its holder ---
+printf '%s\n#derive(Serialize)\nstruct Q { a; b = 4; c; }\n#derive(Serialize)\nstruct T { k; p: Q; v: Vec<Q>; }\nfn f(): i64 { var sb = str_builder_new(); T_to_json(0, sb); return 0; }\nvar r = f();\n' "$HDR" > "$T/e2.cyr"
+build e2
+if [ "$rc" -eq 0 ]; then bad "E2: a malformed body built (rc 0)"
+elif [ "$(grep -cE '^(error|warning)' "$T/e2.err")" -ne 1 ]; then bad "E2: the holder of a refused type has an error of its own: $(grep -E '^(error|warning)' "$T/e2.err" | tail -1)"
+else ok "E2: a struct that holds a type the parser refuses says nothing more"; fi
 
 # --- F: a REDEFINED derived struct name with a different layout is refused (6.6.11) ---
 # The parser keeps the FIRST layout, so the second definition's accessors run against it:
