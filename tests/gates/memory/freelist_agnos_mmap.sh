@@ -53,7 +53,7 @@ chmod +x "$TMP/fl_lin"; el=0; "$TMP/fl_lin" >/dev/null 2>&1 || el=$?
 [ "$el" = "42" ] || { echo "FAIL: (1) Linux fl_alloc round-trip exit=$el (expect 42)"; exit 1; }
 
 # (2) the agnos build, run on the fake kernel: its two mmap#27 calls carry the length in a1 (the arena's
-# 65536, then at least the large block's 200000),.
+# 65536, then at least the large block's 200000).
 CYRIUS_TARGET_AGNOS=1 "$CC" < "$TMP/fl.cyr" > "$TMP/fl_ag" 2>/dev/null && [ -s "$TMP/fl_ag" ] || { echo "FAIL: (2) the agnos build does not compile"; exit 1; }
 "$CC" < tests/fixtures/agnos_sctrace.cyr > "$TMP/sct" 2>/dev/null && [ -s "$TMP/sct" ] || { echo "FAIL: (2) the fake-kernel tracer did not build"; exit 1; }
 chmod +x "$TMP/fl_ag" "$TMP/sct"
