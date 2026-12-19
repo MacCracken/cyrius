@@ -37,7 +37,7 @@ env -u CYRIUS_BOUNDS -u CYRIUS_COVERAGE -u CYRIUS_POISON "$CC" < src/main.cyr > 
 chmod +x "$T/cycc"
 
 # N / F — the names, each a `.cyr` token not followed by a word character (`/.cyrius` is no name).
-LC_ALL=C tr -c 'A-Za-z0-9_./\n-' '\n' < "$T/cycc" | grep -E '^[A-Za-z0-9_][A-Za-z0-9_./-]*\.cyr$' | LC_ALL=C sort -u > "$T/names"
+LC_ALL=C tr -c 'A-Za-z0-9_./\n-' '\n' < "$T/cycc" | { grep -E '^[A-Za-z0-9_][A-Za-z0-9_./-]*\.cyr$' || true; } | LC_ALL=C sort -u > "$T/names"
 n=$(grep -c . "$T/names" || true)
 [ "$n" -ge 8 ] || bad "F: only $n .cyr names found in the compiler's strings (floor 8) — the extraction is broken"
 find src lib -name '*.cyr' | sed 's|.*/||' | LC_ALL=C sort -u > "$T/bases"

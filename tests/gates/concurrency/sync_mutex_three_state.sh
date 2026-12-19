@@ -103,8 +103,8 @@ check "MUTEX_SIZE stays 8 (no ABI/layout change)" 1 \
     "$(grep -c 'MUTEX_SIZE = 8' lib/sync.cyr || true)"
 
 echo "axis 5 — runtime: contended correctness + the perf tripwire:"
-"$CC" < tests/tcyr/crossos/sync_mutex_contended.tcyr > "$D/m.bin" 2>/dev/null
-chmod +x "$D/m.bin" 2>/dev/null
+"$CC" < tests/tcyr/crossos/sync_mutex_contended.tcyr > "$D/m.bin" 2>/dev/null || true
+chmod +x "$D/m.bin" 2>/dev/null || true
 rc=0
 timeout 180 "$D/m.bin" > "$D/m.out" 2>&1 || rc=$?
 check "crossos/sync_mutex_contended.tcyr exits 0 (124 = a stranded waiter)" 0 "$rc"

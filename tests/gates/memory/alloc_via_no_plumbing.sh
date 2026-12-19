@@ -208,7 +208,7 @@ fn main(): i64 {
 var r = main();
 sys_exit_group(r);
 EOF
-"$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null
+"$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null || true
 if [ ! -s "$D/p.bin" ]; then
     check "the probe compiled to a non-empty binary" 1 0
 else

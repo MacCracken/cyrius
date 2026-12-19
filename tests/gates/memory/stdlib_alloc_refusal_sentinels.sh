@@ -668,7 +668,7 @@ _run_probe() {
     _p=$1
     rc=0
     ( cd "$W/fi" && "$CC" < "$_p.cyr" > "$W/$_p" 2> "$W/$_p.err" ) || rc=$?
-    [ "$rc" = 0 ] && [ -s "$W/$_p" ] || { grep -m5 'error' "$W/$_p.err" | sed 's/^/      /'; fail "the fault-injection $_p did not compile (rc $rc)"; }
+    [ "$rc" = 0 ] && [ -s "$W/$_p" ] || { { grep -m5 'error' "$W/$_p.err" || true; } | sed 's/^/      /'; fail "the fault-injection $_p did not compile (rc $rc)"; }
     chmod +x "$W/$_p"
     rc=0
     _out=$(cd "$W" && "./$_p" 2> "$W/$_p.run.err") || rc=$?

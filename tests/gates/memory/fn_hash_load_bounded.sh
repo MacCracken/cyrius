@@ -57,8 +57,8 @@ probe_axis() {   # $1 = fn count
         for (i = 0; i < n; i++) { printf "fn f%d(): i64 { return %d; }\n", i, i % 97 }
         print "fn main(): i64 { return 42; }"
     }' > "$D/p.cyr"
-    CYRIUS_STATS=1 "$CC" < "$D/p.cyr" > /dev/null 2>"$D/p.err"
-    line=$(grep 'fn_name_hash:' "$D/p.err")
+    CYRIUS_STATS=1 "$CC" < "$D/p.cyr" > /dev/null 2>"$D/p.err" || true
+    line=$(grep 'fn_name_hash:' "$D/p.err" || true)
     if [ -z "$line" ]; then
         echo "FAIL: no fn_name_hash meter for $n fns — CYRIUS_STATS lost its hash-health line, so this gate cannot see the defect at all"
         FAIL=1; return

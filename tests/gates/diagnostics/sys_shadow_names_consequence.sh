@@ -39,14 +39,14 @@ FAIL=0
 
 # Axis 1 — a conflicting SYS_* redefinition explains the consequence.
 printf 'include "lib/syscalls.cyr"\nvar SYS_IOCTL = 999;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/a.cyr"
-"$CC" < "$D/a.cyr" > /dev/null 2>"$D/a.err"
+"$CC" < "$D/a.cyr" > /dev/null 2>"$D/a.err" || true
 if [ "$(grep -c "names a syscall number" "$D/a.err")" != 1 ]; then
     echo "FAIL: a conflicting SYS_* redefinition did not explain the syscall consequence"; FAIL=1
 else echo "  ok: conflicting SYS_* redefinition names the consequence"; fi
 
 # Axis 2 — a NON-SYS conflicting redefinition must NOT get the note (no blanket noise).
 printf 'var FOO = 1;\nvar FOO = 2;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/b.cyr"
-"$CC" < "$D/b.cyr" > /dev/null 2>"$D/b.err"
+"$CC" < "$D/b.cyr" > /dev/null 2>"$D/b.err" || true
 if [ "$(grep -c 'duplicate symbol' "$D/b.err")" -lt 1 ]; then
     echo "FAIL: premise — the plain duplicate-symbol warning no longer fires at all"; FAIL=1
 elif [ "$(grep -c 'names a syscall number' "$D/b.err")" != 0 ]; then
@@ -56,13 +56,13 @@ else echo "  ok: non-SYS_ redefinition keeps the plain warning, no syscall note"
 # Axis 3 — ⭐ THE REPORTED DEFECT: the x86 number on the aarch64 fork.
 # SYS_UMOUNT2 is 166 on x86_64 and a different native number on aarch64, so a consumer
 # writing 166 conflicts THERE and only there.
-"$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null
+"$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null || true
 chmod +x "$D/cc_a64"
 if [ ! -s "$D/cc_a64" ]; then
     echo "FAIL: premise — could not build the aarch64 emitter"; FAIL=1
 else
     printf 'include "lib/syscalls.cyr"\nvar SYS_UMOUNT2 = 166;\nfn main(): i64 { return 0; }\nvar r = main();\n' > "$D/c.cyr"
-    "$D/cc_a64" < "$D/c.cyr" > /dev/null 2>"$D/c.err"
+    "$D/cc_a64" < "$D/c.cyr" > /dev/null 2>"$D/c.err" || true
     if [ "$(grep -c "duplicate symbol 'SYS_UMOUNT2'" "$D/c.err")" != 1 ]; then
         echo "FAIL: premise — the x86 number for SYS_UMOUNT2 did not conflict on the aarch64 fork"; FAIL=1
     elif [ "$(grep -c 'names a syscall number' "$D/c.err")" != 1 ]; then
