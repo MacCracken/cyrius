@@ -99,12 +99,6 @@ fn _fm_name_room(n): i64 {
     }
     return 0;
 }
-# The name after the one of `n` bytes at `pos`, for a walk of every name up to `_fm_str_pos`.
-fn _fm_name_next(pos, n): i64 {
-    pos = pos + n + 1;
-    if (pos == _fm_str_gap) { return 0x731000 - 0x721000; }
-    return pos;
-}
 
 fn FM_BUILD(S): i64 {
     _fm_count = 0;

@@ -1523,6 +1523,13 @@ fn _cx_out_of_scope(p, n): i64 {
     if (_cx_path_is(p, n, "lib/sigil.cyr", 13) == 1) { return 1; }
     return 0;
 }
+# The name after the one of `n` bytes at `pos`, for a walk of every name up to `_fm_str_pos`: past the gap `_fm_name_room` leaves between
+# its two bands. Here, not in lex/filemap.cyr: cx is the one fork that walks the names. CHANGELOG [6.7.22]
+fn _fm_name_next(pos, n): i64 {
+    pos = pos + n + 1;
+    if (pos == _fm_str_gap) { return 0x731000 - 0x721000; }
+    return pos;
+}
 # Walks FM_BUILD's name table (one entry per distinct file).
 fn _cx_scope_refused(S): i64 {
     var nm = S + 0x721000;
