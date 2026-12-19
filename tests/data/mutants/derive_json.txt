@@ -1,4 +1,4 @@
-# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24) and a type's check (D25), each defect killed by a row of the .tcyr named
+# derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25) and serde's floats (D27), each defect killed by a row of the .tcyr named
 # (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
 # runner: lib_sample.txt's header.
 u64_signed src/frontend/lex/pp/serialize.cyr PP_DSER_FIELD "if (PP_DFIELD_U64(S, fi) == 1) {" => "if (PP_DFIELD_U64(S, fi) == 2) {" -> crossos/derive_options.tcyr "U: 2^63"
@@ -19,3 +19,8 @@ validate_code_lost src/frontend/lex/pp/serialize.cyr PP_DVALID "store64(_kset + 
 validate_last_wins src/frontend/lex/pp/serialize.cyr PP_DVALID "if (load64(_kset + 24) == 0) { " => "if (_ck != 0) { " -> crossos/derive_options.tcyr "C: of two, the first"
 validate_row_unchecked src/frontend/lex/pp/serialize.cyr PP_DROW_BODY "    op = PP_DVALID(out, op, 1);\n" => "" -> crossos/derive_options.tcyr "C: an array-form struct's"
 validate_other_refusal src/frontend/lex/pp/serialize.cyr PP_DVALID_TRY "return Err(0 - 1);" => "return Err(0);" -> crossos/derive_options.tcyr "C: a duplicate key is no answer of the check's: Err(-1)"
+serde_f32_widened src/frontend/lex/pp/accessor.cyr PP_DFLT_SERDE "if (fk == 2) {" => "if (fk == 3) {" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+serde_vec_plain src/frontend/lex/pp/serialize.cyr PP_DVEC_SER "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+serde_array_plain src/frontend/lex/pp/serialize.cyr PP_DARR_FAM "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+serde_array_f32 src/frontend/lex/pp/serialize.cyr PP_DARR_ENC_FLT "v = bayan_f32_to_json_serde(load32(p), &_dfb);" => "v = bayan_f64_to_json_serde(f32_to(load32(p)), &_dfb);" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"
+serde_everywhere src/frontend/lex/pp/accessor.cyr PP_DFLT_SER "var sf = _pp_dserde();" => "var sf = 1;" -> crossos/derive_options.tcyr "F: 2^63, the filed value, and 0.1f; a plain type as before"

@@ -14,8 +14,9 @@
 # The record at `d`, 8 bytes each (80 bytes):
 #   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
 #   +8   its options, one bit each, Serialize's: 1 `writer` (`T_to_json` alone, no reader; D28), 2 `array` (a struct as the
-#        JSON array of its fields; D23), 4 `names = ".."` (an enum's variant names; D24); and Serialize's and Deserialize's:
-#        8 `validate = T_check` (the fn that may refuse a decoded struct; D25)
+#        JSON array of its fields; D23), 4 `names = ".."` (an enum's variant names; D24), 16 `serde_floats` (serde_json's
+#        float text; D27); and Serialize's and Deserialize's: 8 `validate = T_check` (the fn that may refuse a decoded
+#        struct; D25)
 #   +16  why the line is refused, 0 when it is read: 1 no such word, 2 no such option of this word, 3 text where a `,`
 #        or the `)` belongs, 4 no `)` on the line, 5 an option given twice, 6 `names` with no `= ".."`, 7 `validate` with
 #        no `= <a fn's name>`
@@ -123,6 +124,7 @@ fn _drv_opt(b, q, m, k): i64 {
     if (k != 1) { return 0; }
     if (_drv_is(b, q, m, "writer") == 1) { return 1; }
     if (_drv_is(b, q, m, "array") == 1) { return 2; }
+    if (_drv_is(b, q, m, "serde_floats") == 1) { return 16; }
     if (_drv_is(b, q, m, "names") == 1) { return 4; }
     return 0;
 }

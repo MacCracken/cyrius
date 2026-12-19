@@ -18,6 +18,10 @@ var _pp_dnames_n = 0;
 var _pp_dvalid = 0;      # `validate = T_check`: the fn's name, a copy; the bit of the word its line has
 var _pp_dvalid_w = 0;
 
+# 1 when its floats are written as serde_json writes them (D27, `#derive(Serialize, serde_floats)`).
+fn _pp_dserde(): i64 {
+    return (_pp_dopt >> 4) & 1;
+}
 # 1 when it asks for the JSON writer alone (D28, `#derive(Serialize, writer)`).
 fn _pp_dwriter(): i64 {
     return _pp_dopt & 1;
@@ -83,7 +87,7 @@ fn _pp_dopt_bad(p, n): i64 {
         return 0;
     }
     _pp_dline_say(": unknown option '", p, n);
-    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names and validate)\n"); }
+    if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate and serde_floats)\n"); }
     elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate)\n"); }
     else { PRSTR(" (it takes none)\n"); }
     return 0;
@@ -1300,6 +1304,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     PP_DERIVE_HEADER(S, src_base, ip, bl, is_enum);
     if (_pp_dwriter() == 1) { if ((kinds & 2) != 0) { _pp_dwriter_both(S); } }
     if (is_enum == 1) { if (_pp_darray() == 1) { _pp_dopt_kind(S, 1, "array) applies to a struct; ", " is an enum\n"); } }
+    if (is_enum == 1) { if (_pp_dserde() == 1) { _pp_dopt_kind(S, 1, "serde_floats) applies to a struct; ", " is an enum\n"); } }
     if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, 1, "names) applies to an enum; ", " is a struct\n"); } }
     if ((_pp_dopt & 8) != 0) {   # 6.7.23 (D25)
         if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w, "validate) applies to a struct; ", " is an enum\n"); }

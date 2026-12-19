@@ -12,6 +12,8 @@
 #      order, and no longer the constants'
 #   C  `validate = T_check` (the user's D25, 2026-12-19): the check runs on the decoded struct; a nonzero answer is both
 #      readers' 0 and `T_try_from_json_str`'s `Err(answer)`, wherever the type stands; `Err(-1)` for any other refusal
+#   F  `serde_floats` (the user's D27, 2026-12-19): an f64 is written as serde_json writes it, an f32 with its own shortest
+#      digits, as a field, in a `Vec` and in an array, by both writers; a type without the option writes what it did
 # In crossos/: the derived writers load, store and print floats on every target.
 # The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
 include "lib/syscalls.cyr"
@@ -103,6 +105,21 @@ fn Box_check(p: *Box): i64 { if (p.k == 5) { return 0 - 9; } return 0; }
 fn Span_check(p: *Span): i64 { if (p.lo > p.hi) { return p.lo - p.hi; } return 0; }
 # a check may read and change the struct: the reader answers what it left
 fn Seen_check(p: *Seen): i64 { p.at = p.at + 1; return p.at == 1; }
+
+# the marked types come first: a plain type's float helpers below them are still written, and are its own
+#derive(accessors)
+#derive(Serialize, serde_floats)
+struct Fs { f: f64; g: f32; v: Vec<f64>; a: f64[2]; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize, array, writer, serde_floats)
+struct Fr { f: f64; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize)
+struct Fp { f: f64; g: f32; v: Vec<f64>; a: f64[2]; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize)
+#derive(Serialize, serde_floats)
+struct Fh { f: f64; p: Fp; s: Fs; }
 
 var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
     "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
@@ -234,6 +251,86 @@ fn validate_rows(): i64 {
     assert_eq(Seen_from_json_str("{\"at\":0}"), 0, "C: a true condition refuses");
     return 0;
 }
+# The f64 bits `a` and the f32 bits `b` in every float field of an Fs and an Fp (`p`, one layout).
+fn floats_set(p, a, b): i64 {
+    var v = vec_new();
+    vec_push(v, a);
+    Fs_set_f(p, a);
+    Fs_set_g(p, b);
+    Fs_set_v(p, v);
+    Fs_set_a(p, 0, 0);
+    Fs_set_a(p, 1, a);
+    Fs_set_b(p, 0, b);
+    Fs_set_b(p, 1, 0);
+    return 0;
+}
+# The document of the two patterns: `wf` / `wg` their texts.
+fn floats_doc(wf, wg): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"f\":");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, ",\"g\":");
+    str_builder_add_cstr(sb, wg);
+    str_builder_add_cstr(sb, ",\"v\":[");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, "],\"a\":[0.0,");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, "],\"b\":[");
+    str_builder_add_cstr(sb, wg);
+    str_builder_add_cstr(sb, ",0.0]}");
+    return str_cstr(str_builder_build(sb));
+}
+# 11 when Fs's two writers write serde's texts `wf` / `wg` everywhere, 1100 more when Fp's write `pf` / `pg`.
+fn floats_is(a, b, wf, wg, pf, pg): i64 {
+    var s: Fs;
+    var p: Fp;
+    floats_set(&s, a, b);
+    floats_set(&p, a, b);
+    var want = floats_doc(wf, wg);
+    var sb = str_builder_new();
+    Fs_to_json(&s, sb);
+    var r = streq(str_cstr(str_builder_build(sb)), want);
+    sb = str_builder_new();
+    Fs_to_json_a(default_alloc(), &s, sb);
+    r = r + streq(str_cstr(str_builder_build(sb)), want) * 10;
+    want = floats_doc(pf, pg);
+    sb = str_builder_new();
+    Fp_to_json(&p, sb);
+    r = r + streq(str_cstr(str_builder_build(sb)), want) * 100;
+    sb = str_builder_new();
+    Fp_to_json_a(default_alloc(), &p, sb);
+    return r + streq(str_cstr(str_builder_build(sb)), want) * 1000;
+}
+fn floats_rows(): i64 {
+    test_group("serde_floats");
+    assert_eq(sizeof(Fs), sizeof(Fp), "the two layouts are one");
+    assert_eq(floats_is(0x43E0000000000000, 0x3DCCCCCD, "9.223372036854776e+18", "0.1", "9223372036854776000.0", "0.10000000149011612"),
+        1111, "F: 2^63, the filed value, and 0.1f; a plain type as before");
+    assert_eq(floats_is(0x3FF8000000000000, 0xBFC00000, "1.5", "-1.5", "1.5", "-1.5"), 1111, "F: where the two texts agree");
+    assert_eq(floats_is(0x4341C37937E08000, 0x15AE43FD, "1e+16", "7.038531e-26", "10000000000000000.0", "7.038530691851209e-26"),
+        1111, "F: 1e16, and an f32's shortest digits where its f64's are seventeen");
+    assert_eq(floats_is(0x8000000000000000, 0x7FC00000, "-0.0", "null", "-0.0", "null"), 1111, "F: -0.0 and a NaN");
+    var r: Fr;
+    Fr_set_f(&r, 0x43E0000000000000);
+    Fr_set_b(&r, 0, 0x3DCCCCCD);
+    Fr_set_b(&r, 1, 0x7F7FFFFF);
+    var sb = str_builder_new();
+    Fr_to_json(&r, sb);
+    Fr_to_json_a(default_alloc(), &r, sb);
+    var row = "[9.223372036854776e+18,[0.1,3.4028235e+38]][9.223372036854776e+18,[0.1,3.4028235e+38]]";
+    assert_eq(streq(str_cstr(str_builder_build(sb)), row), 1, "F: beside array and writer");
+    var d = "{\"f\":1e+16,\"p\":{\"f\":10000000000000000.0,\"g\":0.5,\"v\":[],\"a\":[1.0,2.0],\"b\":[0.0,0.0]}," +
+        "\"s\":{\"f\":1e+16,\"g\":0.1,\"v\":[5e-324],\"a\":[1.7976931348623157e+308,2.0],\"b\":[0.2,1e-7]}}";
+    var h = Fh_from_json_str(d);
+    var k = Fh_from_json(bayan_json_parse(str_from(d)));
+    sb = str_builder_new();
+    Fh_to_json(h, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), d), 1, "F: read back and written again, each type by its own option");
+    sb = str_builder_new();
+    Fh_to_json(k, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), d), 1, "F: ... through the pairs form");
+    return 0;
+}
 fn u64_rows(): i64 {
     test_group("u64");
     assert_eq(u64_is(0, "0"), 1, "U: 0");
@@ -304,5 +401,6 @@ rows();
 u64_rows();
 names_rows();
 validate_rows();
+floats_rows();
 var r = assert_summary();
 syscall(SYS_EXIT, r);

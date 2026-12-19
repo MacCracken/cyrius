@@ -647,7 +647,8 @@ fn PP_DVEC_SER(S, out, op, fi, wa): i64 {
         op = PP_DVGET(out, op, fi);
         op = PP_DSER_OWNEND(out, op, _pp_dvel, wa);
     } elif (vk == 200) {
-        op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json(");
+        if (_pp_dserde() == 1) { op = PP_DFLT_SERDE(out, op, 1); }   # 6.7.23 (D27)
+        else { op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json("); }
         op = PP_DVGET(out, op, fi);
         op = op + PP_EMIT_STR(out, op, ", &_dfb), 0);\n");
         op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
@@ -1493,13 +1494,14 @@ fn PP_DKIND_ONE(out, op, k): i64 {
 # elements 0, as a missing key does. One call a field in every codec, no branch (PP_DFKIND's note: the x86 jump-target
 # cap): the loops are `_cy_arr_*` helpers, emitted `public` once per compilation, each kind's with the first struct that
 # has one (PP_DERIVE_FAM bits 8192 the walk, 16384 integers, 32768 f64 / f32, 65536 bool, 131072 structs; 6.7.23's
-# 16777216, u64: a writer of its own, the integers' decoder). An element
+# 16777216, u64: a writer of its own, the integers' decoder; 67108864, the floats of a `serde_floats` type (D27): a
+# writer of its own, the floats' decoder). An element
 # that is a struct (`pts: Pt[4]`) goes through the codecs Pt's own derive wrote, by address. CHANGELOG [6.7.22]
 #
 # A field's element kind: its family bit, 0 for a type that has no codec.
 fn PP_DARR_FAM(S, fi): i64 {
     if (_pp_is_bool_ty(PP_DFT(S, fi)) == 1) { return 65536; }
-    if (PP_DFIELD_FLT(S, fi) > 0) { return 32768; }
+    if (PP_DFIELD_FLT(S, fi) > 0) { if (_pp_dserde() == 1) { return 67108864; } return 32768; }
     if (PP_DFIELD_U64(S, fi) == 1) { return 16777216; }
     if (PP_DFIELD_INT(S, fi) > 0) { return 16384; }
     if (PP_DERIVE_WRITER(PP_DFT(S, fi)) == 1) { return 131072; }
@@ -1522,6 +1524,7 @@ fn PP_DARR_HNAME(S, out, op, fi, enc): i64 {
     var b = PP_DARR_FAM(S, fi);
     if (enc == 1) { op = op + PP_EMIT_STR(out, op, "_cy_arr_e"); } else { op = op + PP_EMIT_STR(out, op, "_cy_arr_d"); }
     if (b == 16777216) { if (enc == 1) { return op + PP_EMIT_STR(out, op, "u64"); } }
+    if (b == 67108864) { if (enc == 1) { return op + PP_EMIT_STR(out, op, "sflt"); } b = 32768; }
     if (b == 16384 || b == 16777216) { return op + PP_EMIT_STR(out, op, "int"); }
     if (b == 32768) { return op + PP_EMIT_STR(out, op, "flt"); }
     if (b == 131072) { return op + PP_EMIT_STR(out, op, "st"); }
@@ -1591,10 +1594,12 @@ fn PP_DARR_SHARED(S, out, op, field_count, wo): i64 {
     }
     return op;
 }
-# Family `b` whole: its encoders, unless a derive above wrote them, and its decoder (a u64's is the integers').
+# Family `b` whole: its encoders, unless a derive above wrote them, and its decoder (a u64's is the integers', a
+# `serde_floats` type's the floats').
 fn PP_DARR_ONE(out, op, b): i64 {
     if (b != 8192) { op = PP_DARR_ENCS(out, op, b); }
     if (b == 16777216) { b = 16384; }
+    if (b == 67108864) { b = 32768; }
     if ((_pp_dkind_done & b) != 0) { return op; }
     if (b == 16384) { op = PP_DKIND_ONE(out, op, 5); }   # `_cy_jdec_int`
     if (b == 65536) { op = PP_DKIND_ONE(out, op, 6); }   # `_cy_jdec_bool`
@@ -1645,6 +1650,7 @@ fn PP_DARR_ENC(out, op, b, wa): i64 {
     if (b == 16777216) { op = op + PP_EMIT_STR(out, op, "u64"); }
     elif (b == 16384) { op = op + PP_EMIT_STR(out, op, "int"); }
     elif (b == 32768) { op = op + PP_EMIT_STR(out, op, "flt"); }
+    elif (b == 67108864) { op = op + PP_EMIT_STR(out, op, "sflt"); }
     elif (b == 131072) { op = op + PP_EMIT_STR(out, op, "st"); }
     else { op = op + PP_EMIT_STR(out, op, "bool"); }
     if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, p, n, w"); }
@@ -1652,7 +1658,7 @@ fn PP_DARR_ENC(out, op, b, wa): i64 {
     if (b == 16384) { op = op + PP_EMIT_STR(out, op, ", s"); }
     if (b == 131072) { op = op + PP_EMIT_STR(out, op, ", f"); }
     op = op + PP_EMIT_STR(out, op, ") {\nvar _rc = 0;\nvar i = 0;\nvar v = 0;\n");
-    if (b == 32768) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
+    if (b == 32768 || b == 67108864) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
     op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
     op = op + PP_EMIT_STR(out, op, "\"[\");\nwhile (i < n) {\nif (i > 0) { ");
     op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
@@ -1661,7 +1667,7 @@ fn PP_DARR_ENC(out, op, b, wa): i64 {
         op = PP_DSER_ADD(out, op, "_cy_enc_u64", wa);
         op = op + PP_EMIT_STR(out, op, "load64(p));\n");
     } elif (b == 16384) { op = PP_DARR_ENC_INT(out, op, wa); }
-    elif (b == 32768) { op = PP_DARR_ENC_FLT(out, op, wa); }
+    elif (b == 32768 || b == 67108864) { op = PP_DARR_ENC_FLT(out, op, wa, b); }
     elif (b == 131072) {   # the element through its own writer at `f`
         if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | fncall3(f, a, p, sb);\n"); }
         else { op = op + PP_EMIT_STR(out, op, "fncall2(f, p, sb);\n"); }
@@ -1678,10 +1684,15 @@ fn PP_DARR_ENC_INT(out, op, wa): i64 {
     op = PP_DSER_ADD(out, op, "str_builder_add_int", wa);
     return op + PP_EMIT_STR(out, op, "v);\n");
 }
-# One f64 / f32 element, as PP_DFLT_SER writes a field: an f32 widened.
-fn PP_DARR_ENC_FLT(out, op, wa): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (w == 4) { v = f32_to(load32(p)); } else { v = load64(p); }\n");
-    op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json(v, &_dfb), 0);\n");
+# One f64 / f32 element, as PP_DFLT_SER writes a field: an f32 widened, or (family 67108864) as serde_json writes each.
+fn PP_DARR_ENC_FLT(out, op, wa, b): i64 {
+    if (b == 67108864) {
+        op = op + PP_EMIT_STR(out, op, "if (w == 4) { v = bayan_f32_to_json_serde(load32(p), &_dfb); }\n");
+        op = op + PP_EMIT_STR(out, op, "else { v = bayan_f64_to_json_serde(load64(p), &_dfb); }\nstore8(&_dfb + v, 0);\n");
+    } else {
+        op = op + PP_EMIT_STR(out, op, "if (w == 4) { v = f32_to(load32(p)); } else { v = load64(p); }\n");
+        op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json(v, &_dfb), 0);\n");
+    }
     op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
     return op + PP_EMIT_STR(out, op, "&_dfb);\n");
 }
@@ -1835,8 +1846,8 @@ fn PP_DERIVE_STRUCT(tn): i64 {
 # `_cy_vecdec_f64`, 16 `_cy_json_skipval` (6.7.19 and `_cy_json_key`), 6.7.19's 32 `_cy_json_arr` / `_cy_vecfill` /
 # `_cy_vecpush` / `_cy_vecs_open` / `_cy_vecs_step` / `_cy_vecs_next` / `_cy_venc_more` (PP_DVEC_SHARED) and the field
 # kinds' 64 .. 4096 (PP_DKIND_SHARED)). 6.7.23: the answer is 2 for the writer alone, and the encoders have bits of
-# their own, 262144 the `Vec`s' (PP_DVENC_SHARED), 524288 .. 4194304 and 536870912 the arrays' (PP_DARR_ENCS), 8388608 a
-# u64's (PP_DU64_ONE). CHANGELOG [6.7.16]
+# their own, 262144 the `Vec`s' (PP_DVENC_SHARED), 524288 .. 4194304, 536870912 and 2147483648 the arrays'
+# (PP_DARR_ENCS), 8388608 a u64's (PP_DU64_ONE). CHANGELOG [6.7.16]
 # [6.7.19] [6.7.21] [6.7.23]
 fn PP_DERIVE_CODEC(r): i64 {
     if (r == 0) { return 0; }

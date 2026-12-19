@@ -1101,8 +1101,8 @@ if "$CX" < tests/tcyr/crossos/regex_group_numbers.tcyr > "$T/rgn.cyx" 2> "$T/rgn
 else bad "R55 regex_group_numbers cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/rgne")"; fi
 echo "R56 — struct_literal_named_zero_size_field.tcyr (a named literal may leave out a field of no size; 6.7.22):"
 tgt_pair R56 tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr 20 20
-echo "R57 — derive_options.tcyr (the writer alone, \`#derive(Serialize, writer)\`, u64 fields, an enum's names and a type's check; 6.7.23):"
-tgt_pair R57 tests/tcyr/crossos/derive_options.tcyr 66 66
+echo "R57 — derive_options.tcyr (the writer alone, \`#derive(Serialize, writer)\`, u64 fields, an enum's names, a type's check and serde's floats; 6.7.23):"
+tgt_pair R57 tests/tcyr/crossos/derive_options.tcyr 74 74
 echo "R58 — derive_struct_as_array.tcyr (a struct as the JSON array of its fields, \`#derive(Serialize, array)\`; 6.7.23):"
 tgt_pair R58 tests/tcyr/crossos/derive_struct_as_array.tcyr 55 55
 

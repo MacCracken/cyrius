@@ -12,6 +12,7 @@
 #   N  `names = ".."` (D24): a wrong count, a name given twice, an empty one, one JSON would escape, no quoted list, on a
 #      struct, on two lines
 #   V  `validate = T_check` (D25): no name, text that is no fn's name, given twice, on an enum, beside `writer`
+#   F  `serde_floats` (D27): on an enum, as an option of Deserialize, with a value
 #   O  an option no derive has, after each word; two derives in one line; a `,` with nothing behind it
 #   P  a line that is not `#derive(<word>[, <option>]*)`: no word, two words with no `,`, no `)`
 #   I  a KNOWN derive inside a derived declaration: in the entry file and in an included one (6.7.22 dropped the
@@ -32,6 +33,7 @@
 # mutant: validate_on_two_lines src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 8) != 0) {" => "if (_pp_dopt < 0) {" -> "V4"
 # mutant: validate_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { _pp_dopt_kind(S, _pp_dvalid_w," => "if (is_enum == 2) { _pp_dopt_kind(S, _pp_dvalid_w," -> "V5"
 # mutant: validate_no_reader src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "        if (_pp_dwriter() == 1) { _pp_dvalid_none(S); }" => "" -> "V6"
+# mutant: serde_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (_pp_dserde() == 1) {" => "if (_pp_dserde() == 2) {" -> "F1"
 # mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_LINE "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_LINE "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
@@ -106,7 +108,7 @@ refused U7 "a path, named whole" \
 echo "O — an option no derive has"
 for w in Serialize Deserialize accessors; do
     col=$((10 + ${#w} + 1))
-    case $w in Serialize) takes="writer, array, names and validate" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
+    case $w in Serialize) takes="writer, array, names, validate and serde_floats" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done
@@ -148,6 +150,9 @@ refused V5 "on an enum" "error:<source>:1:1: #derive(Deserialize, validate) appl
 refused V5 "... Serialize's" "error:<source>:1:1: #derive(Serialize, validate) applies to a struct; E is an enum" "#derive(Serialize, validate = f)\n$E3"
 refused V6 "beside writer" "error:<source>:1:1: #derive: writer and validate contradict each other on P -- the first asks for no reader, the second checks what one decoded" \
     "#derive(Serialize, validate = f)\n#derive(Serialize, writer)\n$S"
+refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, serde_floats) applies to a struct; E is an enum" "#derive(Serialize, serde_floats)\n$E3"
+refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
+refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
 refused O2 "two derives in one line" \
     "error:<source>:1:20: #derive(Serialize): one derive a line -- write #derive(accessors) on a line of its own" \
     "#derive(Serialize, accessors)\n$S"
@@ -261,6 +266,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 69 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 69)"; exit 1; fi
+if [ "$rows" -lt 72 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 72)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"

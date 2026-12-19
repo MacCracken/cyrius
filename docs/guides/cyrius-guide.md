@@ -5319,6 +5319,19 @@ one. A nested field the document lacks, or holds in another shape, is not decode
 without the option, and the outer struct's check sees it. The check may change the struct; the reader returns what it left. The
 option is refused on an enum, beside `writer`, and when given twice; only a checked type has the third reader.
 
+**serde_json's float text (6.7.23).** A derived writer prints an `f64` through `bayan_f64_to_json`, and an `f32` widened to an
+`f64`. `#derive(Serialize, serde_floats)` has the type write its floats byte for byte as serde_json does:
+
+```cyrius
+#derive(Serialize, serde_floats)
+struct Sample { big: f64; tenth: f32; }
+# 2^63 and 0.1f, with the option: {"big":9.223372036854776e+18,"tenth":0.1}
+# without it:                     {"big":9223372036854776000.0,"tenth":0.10000000149011612}
+```
+
+It covers the type's own `f64` and `f32` fields, its `Vec<f64>` and its arrays of either; a nested type writes its floats as
+its own derive says. NaN and the infinities are `null` either way. The readers are the same. On an enum the build stops.
+
 **The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
 library can define its own under the natural names:
 
