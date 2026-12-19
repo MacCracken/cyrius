@@ -64,9 +64,12 @@
 #                                                                                -> axis 6 RED
 #        (this is the row that proves discovery is live rather than a list of names)
 #   Real tree -> GREEN.
-# Re-run by programs/dev/mutate.cyr (6.7.22): M3, M4, M8 and M7.
+# Re-run by programs/dev/mutate.cyr (6.7.22): M3, M4, M8 and M7; and M4 twice more with the call's name left
+# behind, in a trailing comment and in a message.
 # mutant: cross_fork cbt/build.cyr _self_host_src "\"src/main_aarch64_native.cyr\"" => "\"src/main_aarch64.cyr\"" -> "axis4: linux-aarch64 self-hosts from"
 # mutant: hard_coded cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";" -> "axis5: cmd_self does not call _self_host_src()"
+# mutant: call_in_comment cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";   # was _self_host_src()" -> "axis5: cmd_self does not call _self_host_src()"
+# mutant: call_in_string cbt/commands/soak_smoke.cyr cmd_soak "var soak_src = _self_host_src();" => "var soak_src = \"src/main.cyr\"; _ow(\"# the fork _self_host_src() names\\n\");" -> "axis5: cmd_soak does not call _self_host_src()"
 # mutant: gate_fork programs/checks/selfhost.cyr _self_host_gate "_root_path(\"src/main.cyr\")" => "_root_path(\"src/main_aarch64_native.cyr\")" -> "axis6: programs/checks/selfhost.cyr _self_host_gate self-hosts from"
 # mutant: unsigned_step cbt/commands/soak_smoke.cyr cmd_soak "_self_host_step(cc5_t, soak_src, cc4_t)" => "_pulsar_raw_compile(cc5_t, soak_src, cc4_t)" -> "axis7: cbt/commands/soak_smoke.cyr cmd_soak runs a compiler outside"
 set -u
@@ -233,10 +236,12 @@ for fnname in cmd_self cmd_soak; do
     fail=1
     continue
   fi
-  # Ignore comment lines, here too (6.7.22): the WHY above the call names `_self_host_src()`, and that
-  # mention was the "call" of a cmd_self that had gone back to the literal path.
-  code=$(printf '%s\n' "$body" | grep -vE '^[[:space:]]*#' || true)
-  if ! printf '%s\n' "$code" | grep -q '_self_host_src()'; then
+  # Comments are dropped, whole-line or trailing (6.7.22), a `#` inside a string kept: the WHY above the call
+  # names `_self_host_src()`, and that mention was the "call" of a cmd_self back on the literal path. So was
+  # one after the statement, or in a message; the call is looked for with the strings blanked.
+  code=$(printf '%s\n' "$body" | sed -E 's/^(([^"#]|"([^"\\]|\\.)*")*)#.*$/\1/')
+  calls=$(printf '%s\n' "$code" | sed -E 's/"([^"\\]|\\.)*"/""/g' | grep -c '_self_host_src()' || true)
+  if [ "$calls" -lt 1 ]; then
     echo "FAIL axis5: $fnname does not call _self_host_src()"
     fail=1
   fi
