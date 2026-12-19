@@ -115,6 +115,9 @@
 #           u): the value was right and it warned kind 0, "f64 and integer". Each row is silent and right; `d < u` (an
 #           untyped u) and `d < 5` still warn. Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED, the
 #           four builtin rows (kind 0: 1 each).
+#   axis 25 (6.7.23) the literal-0 exemption of an f64 comparison is for a right operand that IS the literal 0: `d < 0 -
+#           1` read as exempt (its first token is 0) and compared d with the integer -1's bits, silently (-5.0 < -1 was
+#           0). Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED sub add mul (0 warnings each).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -864,5 +867,15 @@ for spec in 'lt@d < f64_sqrt(u)@1@0' 'neg@d > -f64_sqrt(u)@1@0' 'wrap@d == (f64_
     n=$(count "$K0"); [ "$n" = "$w0" ] || { bad "axis 24 ($id: '$cond'): kind-0 warning count $n, want $w0"; sed -n 1,3p "$W/e"; }
 done
 
+# --- axis 25 (6.7.23): the integer literal 0 is exempt only as the whole right operand ---
+# <id>@<condition>@<kind-0>
+for spec in 'zero@d > 0@0' 'zeroand@d > 0 && n == 1@0' 'fzero@d >= 0.0@0' 'sub@d < 0 - 1@1' 'add@d < 0 + n@1' \
+            'mul@d == 0 * n@1' 'neg@d < -1@1' 'cast@d < 0.0 - 1.0@0'; do
+    id=${spec%%@*}; rest=${spec#*@}; cond=${rest%%@*}; w0=${rest#*@}
+    printf 'fn f(d: f64, n): i64 {\n    if (%s) { return 1; }\n    return 0;\n}\nsyscall(60, f(1.0, 1));\n' "$cond" > "$W/a25_$id.cyr"
+    build "$W/a25_$id.cyr"
+    n=$(count "$K0"); [ "$n" = "$w0" ] || { bad "axis 25 ($id: '$cond'): kind-0 warning count $n, want $w0"; sed -n 1,3p "$W/e"; }
+done
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits; a float builtin's result right of an f64 comparison silent)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits; a float builtin's result right of an f64 comparison silent; the literal 0 exempt only whole)"
