@@ -8,7 +8,7 @@
 #
 #   A   below a `mod`: the filed program with each key (A1, A2, verbatim); NAME_len (A3, A4); a fn above the `mod` and one
 #       below a second (A5 - A7); a variable and a const, which take it too (A8, A9, A27, A28; 6.7.23, the user's D10 and D11); after the first statement, which ends the
-#       `mod` (A10, A11); in another file of src/, a [build] module, lib/ and a stdlib leaf (A12 - A17); a const and a type,
+#       `mod` (A10, A11), all but a later `var` of the module's own global (A32 - A34; 6.7.23); in another file of src/, a [build] module, lib/ and a stdlib leaf (A12 - A17); a const and a type,
 #       refused as before (A18, A19, A29 - A31); in a .tcyr's [test.embed] (A20, A21); the bare name a `use m.f;` binds, which the
 #       accessor took the place of with no message (A22 - A25), and a stdlib leaf's (A26)
 #   B   the names the compiler makes: a method's, with `self` and without (B1, B2), its NAME_len (B3); a trait's method by
@@ -25,6 +25,8 @@
 #
 # mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_reg_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "A1 "
 # mutant: alias_unread cbt/commands/distlib/snapshot.cyr _distlib_reg_index "if (_src_ids_add(made, fb + load64(u), load64(u + 8)) != 0) { return 0; }" => "" -> "A22 "
+# mutant: later_var_bare cbt/srcscan.cyr _src_sym "if (m != 0) { return _src_mod_join(w, m, w.buf + w.at, w.n); }" => "" -> "A32 "
+# mutant: later_var_any_mod cbt/srcscan.cyr _src_mod_owner " && memeq(w.buf + load64(o + 8), w.buf + load64(m + 8), n) == 1" => "" -> "A34 "
 # mutant: types_unread cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, o.types);" => "_emb_traits, _emb_impls, _src_ids_new(0));" -> "A18 "
 # mutant: types_replaced cbt/commands/distlib/embed.cyr _embed_owner_file "_emb_traits, _emb_impls, o.types);" => "_emb_traits, _emb_impls, o.set);" -> "A18 "
 # mutant: leaf_types_unread cbt/commands/distlib/embed.cyr _embed_collisions "var ltype = vec_get(_dl_snap_type, i);" => "var ltype = _src_ids_new(0);" -> "C1 "
@@ -113,6 +115,11 @@ builds A9 q 8 "... and its bare name is free"
 file src/main.cyr 'mod net;\nconst KQ = 3;\nfn f(): i64 { return KQ; }\nsyscall(60, net_f() + KQ_len());\n'
 twice A27 net_KQ net_KQ src/main.cyr "a const's registered name is taken"
 builds A28 KQ 8 "... and its bare name is free"
+file src/main.cyr 'mod net;\nvar q = 3;\nfn f(): i64 { return q; }\nsyscall(1, 1, "", 0);\nvar q = 5;\nsyscall(60, net_f() + q_len());\n'
+builds A32 q 8 "a later var of the module's global is net_q again: the bare name is free"
+file src/main.cyr 'mod tel;\nvar q = 3;\nmod net;\nvar z = 1;\nsyscall(1, 1, "", 0);\nvar q = 5;\nvar y = 2;\nsyscall(60, tel_q + q + y);\n'
+refused A33 y y src/main.cyr "any other later var has its own name"
+refused A34 q q src/main.cyr "... and one of another module's global"
 file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob());\n'
 refused A10 blob blob src/main.cyr "below the first statement the mod is over"
 file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob() + net_blob_len());\n'
@@ -234,5 +241,5 @@ manifest test.embed LEAFK; cli test tests/t.tcyr
 WHY=$TWICE; named C18 test.embed LEAFK LEAFK "$LK" "[test.embed], by cyrius test"; WHY=$REPLACED
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 72 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 72"; exit 1; }
+[ "$GATE_ROWS" -eq 75 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 75"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"
