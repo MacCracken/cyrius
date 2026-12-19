@@ -36,7 +36,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # axis 6 compiles in a scratch dir
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: sync_mutex_three_state: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A failed mktemp prints nothing, and with D="" every "$D/..." path below becomes ROOT-ABSOLUTE
 # (/m.bin, /mt, /mt/lib) — the AGNOS CI container runs as root, so axis 6 would create /mt and

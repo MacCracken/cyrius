@@ -37,13 +37,12 @@
 #
 # MUTATION PROOF (2026-09-04): restoring `_fnt_hash_mask = nc - 1` with `alloc(nc * 4)` and
 # `_fnt_cap = 4096` and rebuilding puts the 64,000-fn case at 97.7 % load and a five-figure
-# maxprobe; both axes go RED. ⚠ MUTATE THE SOURCE, NOT build/cycc — a stale binary changes
-# nothing here because the fixture runs the CURRENT build/cycc, so revert parse/fn/table.cyr and
-# rebuild.
+# maxprobe; both axes go RED. ⚠ MUTATE THE SOURCE AND REBUILD: the fixture runs the compiler under test ($CYCC, else
+# build/cycc), so reverting parse/fn/table.cyr alone changes nothing here.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: fn_hash_load_bounded: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 FAIL=0
 
 # The hash must stay under this load, and no entry may sit this far from its home slot.
@@ -52,13 +51,12 @@ MAX_PROBE=200
 
 probe_axis() {   # $1 = fn count
     n=$1
-    python3 -c "
-import sys
-n = int(sys.argv[1])
-open(sys.argv[2], 'w').write('object;\n' + '\n'.join(
-    'fn f%d(): i64 { return %d; }' % (i, i % 97) for i in range(n)) +
-    '\nfn main(): i64 { return 42; }\n')
-" "$n" "$D/p.cyr"
+    # 6.7.22: awk, not python3 — a box without it read "no fn_name_hash meter", a compiler defect it does not have.
+    awk -v n="$n" 'BEGIN {
+        print "object;"
+        for (i = 0; i < n; i++) { printf "fn f%d(): i64 { return %d; }\n", i, i % 97 }
+        print "fn main(): i64 { return 42; }"
+    }' > "$D/p.cyr"
     CYRIUS_STATS=1 "$CC" < "$D/p.cyr" > /dev/null 2>"$D/p.err"
     line=$(grep 'fn_name_hash:' "$D/p.err")
     if [ -z "$line" ]; then

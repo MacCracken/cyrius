@@ -26,19 +26,15 @@
 #
 # ⚠ NO `set -e`: compiles here exit non-zero as DATA.
 #
-# ⚠ MUTATING THIS GATE TAKES TWO DIFFERENT MOVES, and neither alone reddens every axis.
-# Measured 2026-09-04:
-#   * swap `build/cycc` for a pre-fix compiler  -> axis 1 RED, axis 3 still GREEN
-#   * revert src/frontend/parse/types/lookup.cyr       -> axis 3 RED, axis 1 still GREEN
-# Axis 3 BUILDS the aarch64 emitter from the WORKING-TREE source, so an old host compiler
-# still picks up the current parse/types/lookup.cyr and the axis passes vacuously — the same trap
-# CLAUDE.md records for tests/gates/codegen/cx_multi_return.sh. Axis 1 runs the INSTALLED
-# build/cycc, so it survives a source revert. If you are proving this gate still bites,
-# do BOTH; concluding from one that an axis is broken is the mistake to avoid.
+# THE MUTANTS (programs/dev/mutate.cyr): the note gone (axes 1 and 3), and given for any name (axis 2). Axis 1 runs the
+# compiler under test ($CYCC), axis 3 an aarch64 emitter BUILT from the working tree's source: by hand, a pre-fix
+# $CYCC alone leaves axis 3 green and a source revert alone leaves axis 1 green; the driver does both. CHANGELOG [6.7.22]
+# mutant: note_gone src/frontend/parse/types/lookup.cyr - "_ew(\"note: 'SYS_*' names a syscall number, and the stdlib's is ARCH-AWARE\\n\", 69);" => "" -> "a conflicting SYS_* redefinition did not explain"
+# mutant: note_for_any_name src/frontend/parse/types/lookup.cyr - "    if (load8(S + 0xEC00000 + noff) == 83) {\n        if (load8(S + 0xEC00000 + noff + 1) == 89) {\n            if (load8(S + 0xEC00000 + noff + 2) == 83) {\n                if (load8(S + 0xEC00000 + noff + 3) == 95) {\n" => "    if (1 == 1) {\n        if (1 == 1) {\n            if (1 == 1) {\n                if (1 == 1) {\n" -> "a non-SYS_ redefinition got the syscall note"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: sys_shadow_names_consequence: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 FAIL=0
 
 # Axis 1 — a conflicting SYS_* redefinition explains the consequence.
