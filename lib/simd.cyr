@@ -392,7 +392,7 @@ fn f32v8_mul_ptr(a_ptr, b_ptr): f32v8 {
 # leaf 1 ECX bit 12 (FMA), not leaf 7 EBX bit 5 (AVX2). Every shipping AVX2 x86 also has
 # FMA3 (both landed in Haswell), but the ISA bits are distinct, so we probe FMA precisely.
 # FMA3 is VEX-encoded, so it needs the same OS ymm state as AVX2 (SDM vol. 1 §14.5.3):
-# `_simd_os_ymm()` above, shared. CHANGELOG [6.7.19]
+# lib/cpuid.cyr's `_simd_os_ymm()`, shared. CHANGELOG [6.7.19]
 # The answer and its cache (`_fma_cache`) are lib/cpuid.cyr's `_simd_fma3`.
 
 # 1 if FMA3 code can run here — the OS saves the ymm state (`_simd_os_ymm`) and CPUID.1:ECX
