@@ -2590,7 +2590,7 @@ fn _tl_mod(S): i64 {
     elif (_tn_once(S, ti) == 1) {
         var e = GTI(S);
         STI(S, ti);
-        ERR_MSG(S, "`mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`", 112);
+        ERR_MSG(S, "`mod` needs a name: `mod NAME;` prefixes the functions, globals and constants of its file, to the file's end or to its next `mod NAME;`", 135);
         STI(S, e);
         if (_mod_bare == 0) { _mod_bare = vec_new(); }
         if (GMOD(S) != 0) { vec_push(_mod_bare, GMOD(S)); }

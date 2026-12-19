@@ -705,7 +705,7 @@ var r = add(20, 22);   # r = 42
   file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
 
   ```text
-  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`
+  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions, globals and constants of its file, to the file's end or to its next `mod NAME;`
   ```
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
   function, global or constant `mod_NAME` (`use m.f;`: `f()` calls `m_f`; a global and a constant since
