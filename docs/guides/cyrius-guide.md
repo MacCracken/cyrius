@@ -4946,7 +4946,7 @@ tuple FIELD (`h.p == 5`). Compare elements, or copy the tuple into a tuple place
 | a tuple type in a generic fn, a tuple field in a generic struct | `a tuple type in a generic fn is refused …` / `a tuple field in a generic struct is refused …` |
 | `const C = (1, 2);`, a tuple in a `const fn` | `a tuple in a const context …` |
 | `*(i64, i64)`, `[(i64, i64)]`, `(i64, i64)[4]`, `sizeof((i64, i64))`, `Box<(i64, i64)>` | `a tuple type cannot be a pointer target` (… a slice / array element, a sizeof operand, a type argument) |
-| `#derive(..)` on a struct with a tuple field | `#derive reads named field types; 't' is a tuple …` |
+| `#derive(..)` on a struct with a tuple field, but `#derive(Debug)` alone | `#derive reads named field types; 't' is a tuple …` |
 
 ## Switch Case Blocks
 
@@ -5025,6 +5025,69 @@ parser compiles; put the conditional around the whole `#derive` + declaration in
 comment in the body is fine. `#derive(Serialize)` writes a negative `i8` / `i16` / `i32`
 field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in an `i8` wrote
 `255`).
+
+## Derive Debug (6.7.23)
+
+`#derive(Debug)` on a struct or an enum writes the text of Rust's derived `Debug`, `{:?}` and `{:#?}`, byte for byte. It
+generates one fn:
+
+```cyrius
+include "lib/float_text.cyr"    # a float's digits
+
+#derive(Debug, name = "DVec3")
+struct PvV3 { x: f64; y: f64; }
+
+#derive(Debug)
+enum Flow { FLOW_LAMINAR; FLOW_TURBULENT; }
+
+#derive(Debug)
+enum Shape: union { Nothing(); Moved(PvV3); }
+
+#derive(Debug)
+struct Particle { id: i32; pos: PvV3; flow: Flow; trail: Vec<PvV3>; tag: Str; }
+
+fn show(p: *Particle, sb): i64 {
+    Particle_debug(p, sb, 0);      # Particle { id: 7, pos: DVec3 { x: 1.0, y: -0.5 }, flow: FLOW_LAMINAR, trail: [], tag: "a\"b" }
+    return p.debug(sb, 1);         # the same over several lines, four spaces a level
+}
+```
+
+**`T_debug(p, sb, alternate)`** appends to a `str_builder`: `alternate` 0 is the form on one line, any other value the indented
+one. It returns 0, or -1 when the text cannot grow (the builder then holds an unfinished text: discard it). It never ends the
+process, and grows the builder through the builder's own Allocator. On a struct and an `enum E: union`, `p` is an address and
+`t.debug(sb, 1)` is the same call. On a plain enum it is `E_debug(v, sb, alternate)`, `v` the value, called by that name.
+
+| the type | `alternate` 0 | `alternate` 1 |
+|---|---|---|
+| a struct | `T { a: 1.0, b: 2 }` | `T {\n    a: 1.0,\n    b: 2,\n}` |
+| a struct with no fields | `T` | `T` |
+| a struct that also derives `Serialize, array` | `T(1.0, 2)` | `T(\n    1.0,\n    2,\n)` |
+| a tuple field | `(1, 2.0, true)` | one element a line |
+| a `Vec<T>`, a `T[N]` | `[1, 2]`, `[]` | one element a line, `[]` |
+| a plain enum | `FLOW_LAMINAR` | the same |
+| an `enum E: union` | `Moved(DVec3 { x: 1.0, y: -0.5 })`, `Nothing` | `Moved(\n    DVec3 {\n …` |
+
+- **The type's name** is the declared one, or the one given with `name = ".."`. The option is a struct's: an enum's text is its
+  variant's name alone, so the build stops there. A variant's name is the one declared; the `names` of a
+  `#derive(Serialize)` are the JSON's, as serde's rename leaves Rust's `Debug` alone.
+- **A field** is untyped, `i8`..`i64`, `u8`..`u64` (unsigned), `f64`, `f32`, `bool`, `Str`, `cstring`, a pointer (the number it holds), a
+  tuple, a `Vec` of any of these or of `Vec`s, a `T[N]`, or a struct or an enum with a `#derive(Debug)` of its own. A field
+  typed with a type that has none stops the build, which names the field and the type; so does a `dyn`. A tuple field is
+  Debug's alone: the JSON codecs and the accessors still refuse one, so a struct that holds one derives neither.
+- **A float** is written by `lib/float_text.cyr` (`fmt_float_debug`, `fmt_f32_debug`): the shortest digits that read back, `1.0`,
+  `1e16`, `9.999999999999999e-5`, `NaN`, `inf`, an `f32` with its own. A type that holds one needs that include, and the build
+  stops and says so without it. A type with no float needs no more than `lib/str.cyr`, and `lib/bayan.cyr` is never needed.
+- **A `Str` or a `cstring`** stands in quotes, with `\"` `\\` `\n` `\r` `\t` `\0` escaped and every other control character
+  (U+0001..U+001F, U+007F..U+009F) as `\u{1f}`. ⚠ Rust also escapes a character that does not print for another reason (an
+  unassigned or private one, a zero-width one, a space other than U+0020, a combining mark that opens the text); here it stands
+  as it is.
+- **What Rust has no value for:** a 0 `Str` or `cstring`, a 0 element of a `Vec<struct>` and `T_debug(0, ..)` are `null`, a 0 `Vec`
+  is `[]`, and a value no variant has is its number.
+- **Beside `#derive(Serialize, matrix = cov(rows, cols))`** the block is written as its rows, `cov: [[1.0, 0.0], [0.0, 1.0]]`, and the
+  two counts are left out, as in the JSON. The other options of `Serialize` change nothing here.
+- It stacks with the other derives in any order, and a `public` type's is public. A fn `T_debug` the program defines itself
+  replaces the derive's when it takes three parameters (the duplicate-fn warning), and stops the build when it takes another
+  number.
 
 ## Derive Serialize on a struct
 
@@ -5509,12 +5572,12 @@ fn helper(): i64 { return 0; }
 ```
 
 **A `#derive(..)` line the compiler does not know stops the build and names the word (6.7.23).** The derives are
-`Serialize`, `Deserialize` and `accessors`, one to a line:
+`Serialize`, `Deserialize`, `accessors` and `Debug`, one to a line:
 
 ```
 #derive(Sreialize)
 struct P { x; }
-# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
+# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize, accessors and Debug
 ```
 
 `Serialize` takes six options: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
@@ -5522,7 +5585,8 @@ struct P { x; }
 ([an enum's names in the document](#derive-serialize-on-an-enum-v6531)), `validate = T_check`
 ([a check of your own](#derive-serialize-on-a-struct)), `serde_floats`
 ([serde_json's float text](#derive-serialize-on-a-struct)) and `matrix = block(rows, cols)`
-([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, and `accessors` takes none. Refused the same
+([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, `Debug` takes `name = ".."`
+([the type's name in its text](#derive-debug-6723)), and `accessors` takes none. Refused the same
 way: an option a derive does not have (`#derive(Serialize, arry)`) or one given twice (`matrix` alone may repeat, once a
 block), two derives in one line (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a
 `#derive(..)` line inside a declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a

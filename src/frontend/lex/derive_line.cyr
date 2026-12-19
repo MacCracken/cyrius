@@ -12,18 +12,18 @@
 # anything but a blank or its end (`#derive(Serialize)x note`, the word boundary every `#` name has).
 #
 # The record at `d`, 8 bytes each (136 bytes):
-#   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
+#   +0   the word: 1 Serialize, 2 Deserialize, 4 accessors, 8 Debug (one bit each: S+0x197F08's, srcscan's SRC_DERIVE_*)
 #   +8   its options, one bit each, Serialize's: 1 `writer` (`T_to_json` alone, no reader; D28), 2 `array` (a struct as the
 #        JSON array of its fields; D23), 4 `names = ".."` (an enum's variant names; D24), 16 `serde_floats` (serde_json's
 #        float text; D27), 32 `matrix = cov(rows, cols)` (a flat block as an array of rows; D26), the one option a line may
-#        give more than once; and Serialize's and Deserialize's: 8 `validate = T_check` (the fn that may refuse a decoded
-#        struct; D25)
+#        give more than once; Serialize's and Deserialize's: 8 `validate = T_check` (the fn that may refuse a decoded
+#        struct; D25); and Debug's: 64 `name = ".."` (the type name its text has; D30)
 #   +16  why the line is refused, 0 when it is read: 1 no such word, 2 no such option of this word, 3 text where a `,`
 #        or the `)` belongs, 4 no `)` on the line, 5 an option given twice, 6 `names` with no `= ".."`, 7 `validate` with
-#        no `= <a fn's name>`, 8 `matrix` with no `= <field>(<field>, <field>)`
+#        no `= <a fn's name>`, 8 `matrix` with no `= <field>(<field>, <field>)`, 9 `name` with no `= ".."`
 #   +24  the offset of the text that is refused, +32 its length (0: nothing stands where a word belongs)
 #   +40  a refused option that is itself a derive's word: that word's bit (`#derive(Serialize, accessors)`)
-#   +48  the offset of the text between the quotes of `names = ".."`, +56 its length
+#   +48  the offset of the text between the quotes of `names = ".."` or `name = ".."`, +56 its length
 #   +64  the offset of the fn's name of `validate = ..`, +72 its length
 #   +80  how many `matrix` options the line has; +88 the offset and +96 the length of the first one's block, +104 / +112 of
 #        its rows, +120 / +128 of its columns (DERIVE_MATRIX answers the others')
@@ -61,7 +61,8 @@ fn _drv_opts(b, q, e, d, mi): i64 {
         }
         if (o != 32) { if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); } }
         store64(d + 8, load64(d + 8) | o);
-        if (o == 4) { t = _drv_text(b, t, e, d); }
+        if (o == 4) { t = _drv_text(b, t, e, d, 6); }
+        if (o == 64) { t = _drv_text(b, t, e, d, 9); }
         if (o == 8) { t = _drv_fname(b, t, e, d); }
         if (o == 32) { t = _drv_matrix(b, t, e, d, mi); }
         if (t < 0) { return 2; }
@@ -83,12 +84,13 @@ fn _drv_vbad(b, q, e, d, why): i64 {
     return 0 - 1;
 }
 
-# The `= ".."` behind `names`: its text recorded, and the byte past the closing quote; -1 when there is none.
+# The `= ".."` behind `names` or `name` (`why` the line's refusal without one): its text recorded, and the byte past the
+# closing quote; -1 when there is none.
 # `_drv_close` found the line's `)` outside the quotes, so the string closes before `e`.
-fn _drv_text(b, t, e, d): i64 {
-    var q = _drv_value(b, t, e, d, 6);
+fn _drv_text(b, t, e, d, why): i64 {
+    var q = _drv_value(b, t, e, d, why);
     if (q < 0) { return q; }
-    if (load8(b + q) != 34) { return _drv_vbad(b, q, e, d, 6); }
+    if (load8(b + q) != 34) { return _drv_vbad(b, q, e, d, why); }
     var s = q + 1;
     q = s;
     while (load8(b + q) != 34) { if (load8(b + q) == 92) { q = q + 1; } q = q + 1; }
@@ -163,6 +165,7 @@ fn _drv_name(b, q, t): i64 {
 # The bit of the option b[q, q + m) of word `k`, 0 when that word has no such option.
 fn _drv_opt(b, q, m, k): i64 {
     if (k == 4) { return 0; }
+    if (k == 8) { return _drv_is(b, q, m, "name") * 64; }
     if (_drv_is(b, q, m, "validate") == 1) { return 8; }
     if (k != 1) { return 0; }
     if (_drv_is(b, q, m, "writer") == 1) { return 1; }
@@ -178,6 +181,7 @@ fn _drv_word(b, q, m): i64 {
     if (_drv_is(b, q, m, "Serialize") == 1) { return 1; }
     if (_drv_is(b, q, m, "Deserialize") == 1) { return 2; }
     if (_drv_is(b, q, m, "accessors") == 1) { return 4; }
+    if (_drv_is(b, q, m, "Debug") == 1) { return 8; }
     return 0;
 }
 

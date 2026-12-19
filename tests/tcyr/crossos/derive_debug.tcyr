@@ -1,0 +1,327 @@
+# derive_debug.tcyr — 6.7.23: `#derive(Debug)`, the text of Rust's `{:?}` and `{:#?}`
+# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30).
+#
+#   T  every row of the issue's table, in both forms: a struct, a unit struct, a tuple struct, a Vec and an array, a variant
+#      that carries nothing and one with fields, a bool, an integer
+#   N  nested two levels deep and more: a struct in a Vec in a struct, a variant's payload, a Vec of Vecs; itself in its Vec
+#   K  every field kind: the integers at both ends of their width, a u64 over 2^63, a pointer, a tuple, Vecs of each
+#   F  floats at both thresholds, f64 and f32, with their neighbours; -0.0, NaN, the infinities; 2^-25, an exact tie
+#   Q  text: the named escapes, the other control characters, what stands as it is
+#   Z  a 0 handle, a 0 struct pointer, a value no variant has
+#   O  `name`, and the options of a Serialize beside it: `array`, `matrix`, `names`; one field name twice
+#   V  variants called as the generated fns' own parameters and variables
+#   A  every refused grow answers -1, the first and any later one; none ends the process
+# In crossos/: the printers go through fn pointers and the targets' narrow loads. The same text from rustc:
+# tests/gates/frontend/derive_debug_rustc_oracle.sh. What is refused: tests/gates/frontend/derive_debug_refused.sh.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/float_text.cyr"
+include "lib/assert.cyr"
+
+#derive(Debug, name = "Name")
+struct DbgName { a: f64; b: i64; }
+#derive(Debug)
+struct Unit { }
+#derive(Serialize, array)
+#derive(Debug, name = "DVec3")
+struct PvV3 { x: f64; y: f64; z: f64; }
+#derive(Debug)
+enum Regime { Laminar; Turbulent = 5; }
+#derive(Debug)
+struct PowerLaw { consistency: f64; power_index: f64; }
+#derive(Debug)
+enum Fluid: union { Newton(); Law(PowerLaw); Wet(f64); Many(Vec<Regime>); At(PvV3); Reg(Regime); }
+
+#derive(Debug)
+struct Node { id: i32; kids: Vec<Node>; }
+#derive(Debug)
+struct Deep { law: Fluid; rows: Vec<Vec<f64>>; nodes: Vec<Node>; pair: PvV3[2]; }
+
+#derive(Debug)
+struct Ints { a: i8; b: i16; c: i32; d: i64; e: u8; f: u16; g: u32; h: u64; i; p: *i64; }
+#derive(Debug)
+struct Seq { t: (i64, f64, bool); a: i16[3]; b: u8[2]; c: f32[2]; d: bool[2]; e: u64[1]; tail: i8; }
+#derive(Debug)
+struct Vecs { i: Vec<i64>; u: Vec<u64>; f: Vec<f64>; g: Vec<f32>; b: Vec<bool>; s: Vec<Str>; c: Vec<cstring>; e: Vec<Regime>; l: Vec<Fluid>; }
+#derive(Debug)
+struct Flt { d: f64; s: f32; }
+#derive(Debug)
+struct Txt { s: Str; c: cstring; }
+#derive(Debug)
+#derive(Serialize, matrix = cov(r, c))
+struct Normal { mean: f64; cov: *f64; r: i32; c; n; }
+#derive(Serialize, names = "Solid, Gas")
+#derive(Debug)
+enum Phase { US_PHASE_SOLID; US_PHASE_GAS; }
+#derive(Debug)
+struct Twice { x; y; x: i32; }
+#derive(Debug)
+enum Plain { _a = 1; _sb; _p; _alt; _lv; _t; _rc; v; sb; alternate; }
+#derive(Debug)
+enum Inl: union { p(i8); q(i64); w(); }
+
+# 1 = `got`, what a T_debug answered, is 0 and `sb` holds `want`
+fn is(sb, got, want: cstring): i64 {
+    if (got != 0) { return 0; }
+    var t = str_cstr(str_builder_build(sb));
+    if (streq(t, want) == 1) { return 1; }
+    println(t);
+    println(want);
+    return 0;
+}
+fn new(): i64 { return str_builder_new(); }
+# 1 = the value at p prints `a` and, with alternate, `b`, through the T_debug at `f`
+fn both(f, p, a: cstring, b: cstring): i64 {
+    var x = new();
+    var y = new();
+    return is(x, fncall3(f, p, x, 0), a) & is(y, fncall3(f, p, y, 1), b);
+}
+fn one(f, p, a: cstring): i64 { var x = new(); return is(x, fncall3(f, p, x, 0), a); }
+fn vec3(a, b, c): i64 { var v = vec_new(); vec_push(v, a); vec_push(v, b); vec_push(v, c); return v; }
+
+fn table(): i64 {
+    test_group("T: the issue's table");
+    var n: DbgName;
+    n.a = 1.0; n.b = 2;
+    assert_eq(both(&DbgName_debug, &n, "Name { a: 1.0, b: 2 }", "Name {\n    a: 1.0,\n    b: 2,\n}"), 1, "T: a struct");
+    var u: Unit;
+    assert_eq(both(&Unit_debug, &u, "Unit", "Unit"), 1, "T: a unit struct");
+    var v: PvV3;
+    v.x = 1.0; v.y = 2.0; v.z = 3.0;
+    assert_eq(both(&PvV3_debug, &v, "DVec3(1.0, 2.0, 3.0)", "DVec3(\n    1.0,\n    2.0,\n    3.0,\n)"), 1, "T: a tuple struct");
+    var s: Vecs;
+    memset(&s, 0, sizeof(Vecs));
+    s.f = vec_new(); vec_push(s.f, 1.0); vec_push(s.f, 2.0);
+    s.i = vec_new();
+    var e = ", g: [], b: [], s: [], c: [], e: [], l: [] }";
+    var w = new();
+    str_builder_add_cstr(w, "Vecs { i: [], u: [], f: [1.0, 2.0]"); str_builder_add_cstr(w, e);
+    assert_eq(one(&Vecs_debug, &s, str_cstr(str_builder_build(w))), 1, "T: a Vec, and [] of none");
+    var x = new();
+    assert_eq(is(x, Regime_debug(Laminar, x, 0) | Regime_debug(Turbulent, x, 1), "LaminarTurbulent"), 1, "T: a unit variant, in both");
+    var l: PowerLaw;
+    l.consistency = 0.5; l.power_index = 0.8;
+    var f: Fluid = Law(l);
+    assert_eq(both(&Fluid_debug, &f, "Law(PowerLaw { consistency: 0.5, power_index: 0.8 })",
+        "Law(\n    PowerLaw {\n        consistency: 0.5,\n        power_index: 0.8,\n    },\n)"), 1, "T: a variant with fields");
+    f = Newton();
+    assert_eq(both(&Fluid_debug, &f, "Newton", "Newton"), 1, "T: ... that carries nothing");
+    f = Wet(2.5);
+    assert_eq(both(&Fluid_debug, &f, "Wet(2.5)", "Wet(\n    2.5,\n)"), 1, "T: ... one number");
+    f = Reg(Turbulent);
+    assert_eq(one(&Fluid_debug, &f, "Reg(Turbulent)"), 1, "T: ... an enum");
+    return 0;
+}
+
+fn nested(): i64 {
+    test_group("N: nesting");
+    var d: Deep;
+    memset(&d, 0, sizeof(Deep));
+    var v: PvV3;
+    v.x = 0.5; v.y = 0.0; v.z = 0.0 - 1.0;
+    d.law = At(v);
+    var r = vec_new();
+    vec_push(r, 1.5);
+    d.rows = vec_new(); vec_push(d.rows, vec_new()); vec_push(d.rows, r);
+    var kid: Node;
+    kid.id = 0 - 2; kid.kids = 0;
+    var top: Node;
+    top.id = 1; top.kids = vec_new(); vec_push(top.kids, &kid);
+    d.nodes = vec_new(); vec_push(d.nodes, &top);
+    assert_eq(one(&Deep_debug, &d, "Deep { law: At(DVec3(0.5, 0.0, -1.0)), rows: [[], [1.5]], nodes: [Node { id: 1, kids: [Node { id: -2, kids: [] }] }], pair: [DVec3(0.0, 0.0, 0.0), DVec3(0.0, 0.0, 0.0)] }"), 1, "N: on one line");
+    var y = new();
+    var got = d.debug(y, 1);
+    var want = new();
+    str_builder_add_cstr(want, "Deep {\n    law: At(\n        DVec3(\n            0.5,\n            0.0,\n            -1.0,\n        ),\n    ),\n");
+    str_builder_add_cstr(want, "    rows: [\n        [],\n        [\n            1.5,\n        ],\n    ],\n");
+    str_builder_add_cstr(want, "    nodes: [\n        Node {\n            id: 1,\n            kids: [\n                Node {\n                    id: -2,\n                    kids: [],\n                },\n            ],\n        },\n    ],\n");
+    str_builder_add_cstr(want, "    pair: [\n        DVec3(\n            0.0,\n            0.0,\n            0.0,\n        ),\n        DVec3(\n            0.0,\n            0.0,\n            0.0,\n        ),\n    ],\n}");
+    assert_eq(is(y, got, str_cstr(str_builder_build(want))), 1, "N: four spaces a level, as a method");
+    var a = new();
+    str_builder_add_cstr(a, "x = ");
+    assert_eq(is(a, kid.debug(a, 2), "x = Node {\n    id: -2,\n    kids: [],\n}"), 1, "N: behind other text, alternate any but 0");
+    return 0;
+}
+
+fn kinds(): i64 {
+    test_group("K: every kind");
+    var i: Ints;
+    i.a = 0 - 128; i.b = 0 - 32768; i.c = 0 - 2147483648; i.d = 0 - 9223372036854775807;
+    i.e = 255; i.f = 65535; i.g = 4294967295; i.h = 0 - 1; i.i = 0 - 7;
+    store64(&i + offsetof(Ints, p), 4096);
+    assert_eq(one(&Ints_debug, &i, "Ints { a: -128, b: -32768, c: -2147483648, d: -9223372036854775807, e: 255, f: 65535, g: 4294967295, h: 18446744073709551615, i: -7, p: 4096 }"), 1, "K: the integers");
+    i.h = 1 << 63; i.a = 127; i.b = 32767;
+    var x = new();
+    i.debug(x, 0);
+    assert_eq(str_contains_cstr(str_builder_build(x), "h: 9223372036854775808, "), 1, "K: 2^63");
+    var s: Seq;
+    memset(&s, 0, sizeof(Seq));
+    store64(&s, 0 - 3); store64(&s + 8, 0.5); store64(&s + 16, 1);
+    s.a[0] = 0 - 1; s.a[2] = 300; s.b[1] = 200; s.c[0] = 0.1; s.c[1] = 1.5; s.d[1] = true; s.e[0] = 0 - 1; s.tail = 0 - 4;
+    assert_eq(both(&Seq_debug, &s, "Seq { t: (-3, 0.5, true), a: [-1, 0, 300], b: [0, 200], c: [0.1, 1.5], d: [false, true], e: [18446744073709551615], tail: -4 }",
+        "Seq {\n    t: (\n        -3,\n        0.5,\n        true,\n    ),\n    a: [\n        -1,\n        0,\n        300,\n    ],\n    b: [\n        0,\n        200,\n    ],\n    c: [\n        0.1,\n        1.5,\n    ],\n    d: [\n        false,\n        true,\n    ],\n    e: [\n        18446744073709551615,\n    ],\n    tail: -4,\n}"), 1, "K: a tuple and the arrays");
+    var v: Vecs;
+    var f: Fluid = Wet(0.25);
+    v.i = vec3(1, 0 - 2, 3); v.u = vec3(0, 1, 0 - 1); v.f = 0; v.g = vec3(0x3DCCCCCD, 0x3F800000, 0); v.b = vec3(0, 1, 2);
+    v.s = vec3(str_from("a"), str_from(""), 0); v.c = vec3("b\t", "", 0); v.e = vec3(Laminar, Turbulent, 9); v.l = vec3(&f, 0, &f);
+    assert_eq(one(&Vecs_debug, &v, "Vecs { i: [1, -2, 3], u: [0, 1, 18446744073709551615], f: [], g: [0.1, 1.0, 0.0], b: [false, true, true], s: [\"a\", \"\", null], c: [\"b\\t\", \"\", null], e: [Laminar, Turbulent, 9], l: [Wet(0.25), null, Wet(0.25)] }"), 1, "K: a Vec of each");
+    return 0;
+}
+
+fn fl(bits, sbits, want: cstring): i64 {
+    var f: Flt;
+    store64(&f, bits);
+    store32(&f + 8, sbits);
+    return one(&Flt_debug, &f, want);
+}
+fn floats(): i64 {
+    test_group("F: floats");
+    assert_eq(fl(0x4341C37937E08000, 0x5A0E1BCA, "Flt { d: 1e16, s: 1e16 }"), 1, "F: 1e16");
+    assert_eq(fl(0x4341C37937E07FFF, 0x5A0E1BC9, "Flt { d: 9999999999999998.0, s: 9999999000000000.0 }"), 1, "F: ... the one below");
+    assert_eq(fl(0x3F1A36E2EB1C432D, 0x38D1B717, "Flt { d: 0.0001, s: 0.0001 }"), 1, "F: 1e-4");
+    assert_eq(fl(0x3F1A36E2EB1C432C, 0x38D1B716, "Flt { d: 9.999999999999999e-5, s: 9.999999e-5 }"), 1, "F: ... the one below");
+    assert_eq(fl(1 << 63, 0x80000000, "Flt { d: -0.0, s: -0.0 }"), 1, "F: -0.0");
+    assert_eq(fl(0x7FF8000000000000, 0xFFC00000, "Flt { d: NaN, s: NaN }"), 1, "F: NaN, never signed");
+    assert_eq(fl(0x7FF0000000000000, 0xFF800000, "Flt { d: inf, s: -inf }"), 1, "F: the infinities");
+    assert_eq(fl(0x3E60000000000000, 0x33000000, "Flt { d: 2.9802322387695313e-8, s: 2.9802322e-8 }"), 1, "F: 2^-25, a tie up");
+    assert_eq(fl(1, 1, "Flt { d: 5e-324, s: 1e-45 }"), 1, "F: the least of each");
+    return 0;
+}
+
+fn texts(): i64 {
+    test_group("Q: text");
+    var t: Txt;
+    t.s = str_from("a\"b\\c\n\r\t'/"); t.c = "it's \x01\x1f\x7f\x0b";
+    assert_eq(one(&Txt_debug, &t, "Txt { s: \"a\\\"b\\\\c\\n\\r\\t'/\", c: \"it's \\u{1}\\u{1f}\\u{7f}\\u{b}\" }"), 1, "Q: the escapes");
+    t.s = str_new("\x00x\xc2\x80\xc2\x9f\xc2", 7); t.c = "é ü 日本 ~";
+    assert_eq(one(&Txt_debug, &t, "Txt { s: \"\\0x\\u{80}\\u{9f}\xc2\", c: \"é ü 日本 ~\" }"), 1, "Q: a NUL, U+0080 .. U+009F, a cut character, what stands");
+    return 0;
+}
+
+fn zeros(): i64 {
+    test_group("Z: zeros");
+    var t: Txt;
+    t.s = 0; t.c = 0;
+    assert_eq(one(&Txt_debug, &t, "Txt { s: null, c: null }"), 1, "Z: a 0 handle");
+    assert_eq(one(&Txt_debug, 0, "null") & one(&Fluid_debug, 0, "null"), 1, "Z: a 0 pointer");
+    var x = new();
+    assert_eq(is(x, Regime_debug(0 - 4, x, 0) | Regime_debug(2, x, 1), "-42"), 1, "Z: no variant's value");
+    var f: Fluid = Newton();
+    store64(&f, 77);
+    assert_eq(one(&Fluid_debug, &f, "77"), 1, "Z: no variant's tag");
+    return 0;
+}
+
+fn options(): i64 {
+    test_group("O: options");
+    var b: f64[4];
+    b[0] = 1.0; b[1] = 0.0; b[2] = 0.5; b[3] = 2.0;
+    var n: Normal;
+    n.mean = 0.5; n.cov = &b; n.r = 2; n.c = 2; n.n = 9;
+    assert_eq(both(&Normal_debug, &n, "Normal { mean: 0.5, cov: [[1.0, 0.0], [0.5, 2.0]], n: 9 }",
+        "Normal {\n    mean: 0.5,\n    cov: [\n        [\n            1.0,\n            0.0,\n        ],\n        [\n            0.5,\n            2.0,\n        ],\n    ],\n    n: 9,\n}"), 1, "O: a matrix is its rows");
+    n.cov = 0;
+    assert_eq(one(&Normal_debug, &n, "Normal { mean: 0.5, cov: [], n: 9 }"), 1, "O: ... a 0 block none");
+    n.c = 0;
+    assert_eq(one(&Normal_debug, &n, "Normal { mean: 0.5, cov: [[], []], n: 9 }"), 1, "O: ... as its JSON has them");
+    var x = new();
+    Phase_to_json(US_PHASE_GAS, x);
+    assert_eq(is(x, Phase_debug(US_PHASE_GAS, x, 0), "\"Gas\"US_PHASE_GAS"), 1, "O: names are the JSON's");
+    var v: PvV3;
+    v.x = 1.0; v.y = 2.0; v.z = 3.0;
+    x = new();
+    PvV3_to_json(&v, x);
+    assert_eq(is(x, PvV3_debug(&v, x, 0), "[1.0,2.0,3.0]DVec3(1.0, 2.0, 3.0)"), 1, "O: the array form, both derives");
+    var t: Twice;
+    memset(&t, 0, sizeof(Twice));
+    t.x = 5;
+    assert_eq(one(&Twice_debug, &t, "Twice { x: 5, y: 0 }"), 1, "O: a name twice is the first field");
+    return 0;
+}
+
+fn local_names(): i64 {
+    test_group("V: the generated names");
+    var x = new();
+    var r = 0;
+    for (var i = 1; i < 12; i += 1) { r = r | Plain_debug(i, x, 0); str_builder_add_cstr(x, " "); }
+    assert_eq(is(x, r, "_a _sb _p _alt _lv _t _rc v sb alternate 11 "), 1, "V: a plain enum's");
+    var a: Inl = p(0 - 1);
+    var b: Inl = q(7);
+    var c: Inl = w();
+    x = new();
+    assert_eq(is(x, a.debug(x, 0) | b.debug(x, 0) | c.debug(x, 0), "p(-1)q(7)w"), 1, "V: an inline one's");
+    return 0;
+}
+
+# An allocator that refuses its k-th request and, `all` 1, every later one.
+fn _ref_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    if (c > load64(st + 8)) { if (load64(st + 16) == 1) { return 0; } }
+    return alloc_via(heap0, size);
+}
+fn _ref_realloc(st, old, osz, nsz): i64 {
+    var np = _ref_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    memcpy(np, old, osz);
+    return np;
+}
+fn _ref_reset(st): i64 { return 0; }
+var heap0 = 0;
+fn ref_allocator(k, all): i64 {
+    var st = alloc(24);
+    store64(st, 0);
+    store64(st + 8, k);
+    store64(st + 16, all);
+    return allocator_new(&_ref_alloc, &_ref_realloc, &_alloc_free_noop, &_ref_reset, st);
+}
+fn refused(): i64 {
+    test_group("A: refused grows");
+    var d: Deep;
+    memset(&d, 0, sizeof(Deep));
+    d.rows = vec3(0, 0, 0);
+    var whole = new();
+    d.debug(whole, 1);
+    var bad = 0;
+    var grows = 0;
+    for (var all = 0; all < 2; all += 1) {
+        for (var i = 2; i <= 12; i += 1) {   # request 1 is the builder itself
+            var a = ref_allocator(i, all);
+            var sb = str_builder_new_a(a);
+            var rc = d.debug(sb, 1);
+            if (load64(load64(a + 32)) < i) { if (rc != 0) { bad = bad + 1; } if (str_eq(str_builder_build(sb), str_builder_build(whole)) == 0) { bad = bad + 1; } }
+            else { grows = grows + 1; if (rc != 0 - 1) { bad = bad + 1; } }
+        }
+    }
+    assert(grows >= 4, "A: the text outgrows the builder");
+    assert_eq(bad, 0, "A: -1 when one was refused, the whole text when none was");
+    var sb = str_builder_new_a(ref_allocator(2, 1));
+    str_builder_add_cstr(sb, "0123456789012345678901234567890123456789012345678901234567890123");
+    assert_eq(Regime_debug(Laminar, sb, 0), 0 - 1, "A: an enum's");
+    assert_eq(load64(sb + 8), 64, "A: ... nothing written");
+    return 0;
+}
+
+alloc_init();
+heap0 = default_alloc();
+table();
+nested();
+kinds();
+floats();
+texts();
+zeros();
+options();
+local_names();
+refused();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

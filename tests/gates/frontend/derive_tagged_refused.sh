@@ -63,7 +63,7 @@ refused() {
 }
 
 echo "B — a payload that is not stored inline"
-BAD="#derive: unexpected '(' (a variant with a payload; the derived codec takes one in an \`enum E: union\` alone) in the body of E"
+BAD="#derive: unexpected '(' (a variant with a payload; a derive takes one in an \`enum E: union\` alone) in the body of E"
 refused B1 "a boxed enum" 0 "$BAD" '#derive(Serialize)\nenum E { V(a); W; }\nsyscall(60, 0);\n'
 refused B2 "... its payload-less variant" 0 "$BAD" '#derive(Deserialize)\nenum E { A; W(); }\nsyscall(60, 0);\n'
 refused B3 "a : stack enum" 0 "$BAD" '#derive(Serialize)\nenum E: stack { V(a); W(); }\nsyscall(60, 0);\n'

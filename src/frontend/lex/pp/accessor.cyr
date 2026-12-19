@@ -489,6 +489,7 @@ fn PP_DERIVE_ACCESSORS(S, src_base, ip, bl, out, op): i64 {
     if ((_stacked & 3) != 0) {
         op = PP_DERIVE_CODECS(S, out, op);
     }
+    if ((_stacked & 8) != 0) { op = PP_DERIVE_DEBUG_BODY(S, out, op); }   # 6.7.23
     _pp_flatten = 0;
     _xm_add(xo, op - xo, _pp_tail_ip, 0, 0);   # 6.7.17: an in-line expansion that replaced no source text
     op = PP_COPY_TAIL(src_base, _pp_tail_ip, bl, out, op);

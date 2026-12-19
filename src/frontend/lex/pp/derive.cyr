@@ -17,6 +17,8 @@ var _pp_dnames_at = 0;   # `names = ".."`: where its text is (from `_pp_dline_ba
 var _pp_dnames_n = 0;
 var _pp_dvalid = 0;      # `validate = T_check`: the fn's name, a copy; the bit of the word its line has
 var _pp_dvalid_w = 0;
+var _pp_dkinds = 0;      # its derives' words, DERIVE_LINE's bits or-ed
+var _pp_dname_p = 0;     # Debug's `name = ".."`: the text, a copy; 0 without it (D30)
 
 # 1 when its floats are written as serde_json writes them (D27, `#derive(Serialize, serde_floats)`).
 fn _pp_dserde(): i64 {
@@ -32,7 +34,7 @@ fn _pp_darray(): i64 {
     return (_pp_dopt >> 1) & 1;
 }
 
-# 1 `#derive(Serialize)`, 2 `#derive(Deserialize)`, 4 `#derive(accessors)` at `base + dip` (the bits of S+0x197F08); -1
+# 1 `#derive(Serialize)`, 2 `(Deserialize)`, 4 `(accessors)`, 8 `(Debug)` at `base + dip` (the bits of S+0x197F08); -1
 # for a `#derive(..)` line that is refused (`_pp_dline_bad`, from the record); 0 for any other line, a comment too.
 fn _pp_dkind(base, dip, bl): i64 {
     var r = DERIVE_LINE(base, dip, bl, &_pp_dl);
@@ -50,7 +52,7 @@ fn _pp_dline_bad(S, base): i64 {
     if (why == 2 || why == 3 || why >= 5) { _pp_dword(load64(&_pp_dl)); }
     if (why == 1) {
         if (n == 0) { PRSTR(": no word in the parentheses"); } else { _pp_dline_say(": unknown word '", base + at, n); }
-        PRSTR(" -- the derives are Serialize, Deserialize and accessors\n");
+        PRSTR(" -- the derives are Serialize, Deserialize, accessors and Debug\n");
     }
     if (why == 2) { _pp_dopt_bad(base + at, n); }
     if (why == 3) { _pp_dline_say(": expected ',' or ')' before '", base + at, n); PRSTR("\n"); }
@@ -58,6 +60,7 @@ fn _pp_dline_bad(S, base): i64 {
     if (why == 6) { PRSTR(": names takes the variants' names in quotes: names = \"Solid, Liquid\"\n"); }
     if (why == 7) { PRSTR(": validate takes the name of the fn that checks a decoded struct: validate = T_check\n"); }
     if (why == 8) { PRSTR(": matrix takes a block's field and its two counts': matrix = cov(rows, cols)\n"); }
+    if (why == 9) { PRSTR(": name takes the type's name in quotes: name = \"DVec3\"\n"); }
     if (why == 4) { _pp_dline_say(": no ')' closes it on its line: '", base + at, n); PRSTR("\n"); }
     _die(1);
     return 0;
@@ -74,6 +77,7 @@ fn _pp_dword(k): i64 {
     if (k == 1) { PRSTR("(Serialize)"); }
     if (k == 2) { PRSTR("(Deserialize)"); }
     if (k == 4) { PRSTR("(accessors)"); }
+    if (k == 8) { PRSTR("(Debug)"); }
     return 0;
 }
 # The option (the `n` bytes at `p`) the line's word does not have. One that is itself a derive's word is Rust's
@@ -90,6 +94,7 @@ fn _pp_dopt_bad(p, n): i64 {
     _pp_dline_say(": unknown option '", p, n);
     if (load64(&_pp_dl) == 1) { PRSTR(" (it takes writer, array, names, validate, serde_floats and matrix)\n"); }
     elif (load64(&_pp_dl) == 2) { PRSTR(" (it takes validate)\n"); }
+    elif (load64(&_pp_dl) == 8) { PRSTR(" (it takes name)\n"); }
     else { PRSTR(" (it takes none)\n"); }
     return 0;
 }
@@ -154,6 +159,7 @@ var _pp_derive_codec = 0;   # cap*8 ditto: 1 = the registration emitted both cod
 #                             writer alone (6.7.23, PP_DERIVE_WRITER)
 var _pp_derive_fam = 0;     # cap*8 ditto: the families the registration emitted, PP_DERIVE_FAM's bits (6.7.16)
 var _pp_derive_opt = 0;     # cap*8 ditto: the options of its `#derive` lines (6.7.23, `_pp_dopt`)
+var _pp_derive_dbg = 0;     # cap*8 ditto: what its `#derive(Debug)` wrote, 0 without one (6.7.23, debug.cyr PP_DBG_HELP)
 # v6.5.20 — FLATTEN mode for PP_EMIT_STR: newline -> space. Set only around the
 # `#derive` BODY emitters (the generated fns), never around the struct copy.
 #
@@ -431,7 +437,9 @@ fn _pp_dvalid_none(S): i64 {
 # An option on a declaration of the other kind: `#derive(<word>, <what><the name><is>`, the word of bit `k`.
 fn _pp_dopt_kind(S, k, what, is): i64 {
     _pp_err_head(S, _pp_dline_base, _pp_dline_at);
-    if (k == 2) { PRSTR("#derive(Deserialize, "); } else { PRSTR("#derive(Serialize, "); }
+    if (k == 2) { PRSTR("#derive(Deserialize, "); }
+    elif (k == 8) { PRSTR("#derive(Debug, "); }
+    else { PRSTR("#derive(Serialize, "); }
     PRSTR(what);
     _pp_dsname(S);
     PRSTR(is);
@@ -522,6 +530,10 @@ fn _pp_dopts_add(S, base, at, bl): i64 {
         _pp_dvalid_w = load64(&_pp_dl);
     }
     if ((o & 32) != 0) { _pp_dmat_add(base, at, bl); }
+    if ((o & 64) != 0) {
+        if ((_pp_dopt & 64) != 0) { _pp_dopt_twice(S, base, at, "name"); }
+        PP_DBG_NAME(S, base);
+    }
     _pp_dopt = _pp_dopt | o;
     return 0;
 }
@@ -588,6 +600,7 @@ fn PP_DERIVE_SKIPDIRS(S, base, ip, bl): i64 {
 fn _pp_dspan(base, ip, bl): i64 {
     var p = PP_SKIPLINE(base, ip, bl);
     _pp_dh_opt = 0;
+    _pp_dh_k = 0;
     _pp_dspan_opt(base, ip, bl);
     var q = p;
     var go = 1;
@@ -612,10 +625,12 @@ fn _pp_dspan(base, ip, bl): i64 {
     return _pp_dbody_end(base, p, bl);
 }
 
-# Add the options of the `#derive` line at `ls`, if it is one, to the construct's (`_pp_dh_opt`).
+# Add the word and the options of the `#derive` line at `ls`, if it is one, to the construct's (`_pp_dh_k`, `_pp_dh_opt`).
 var _pp_dh_opt = 0;
+var _pp_dh_k = 0;
 fn _pp_dspan_opt(base, ls, bl): i64 {
-    if (_pp_dkind(base, PP_SKIP_WS(base, ls, bl), bl) > 0) { _pp_dh_opt = _pp_dh_opt | load64(&_pp_dl + 8); }
+    var k = _pp_dkind(base, PP_SKIP_WS(base, ls, bl), bl);
+    if (k > 0) { _pp_dh_k = _pp_dh_k | k; _pp_dh_opt = _pp_dh_opt | load64(&_pp_dl + 8); }
     return 0;
 }
 
@@ -1020,8 +1035,9 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
     p = PP_DTRIV(base, p, end);
     if (p < end) {
         if (load8(base + p) == 58) {
-            PP_DTUP(S, base, PP_DTRIV(base, p + 1, end), end, fc);   # 6.7.7 (B4): a tuple field type
-            p = PP_DTYPE(base, p + 1, end);
+            var tq = PP_DTRIV(base, p + 1, end);
+            if (PP_DTUP(S, base, tq, end, fc) == 1) { p = PP_DTUPLE(base, tq + 1, end); }   # 6.7.7 (B4), 6.7.23
+            else { p = PP_DTYPE(base, p + 1, end); }
             store64(S + 0x1FE000 + fc * 8, PP_DTAKE());
             if (_pp_dmats_n > 0) { _pp_dptee_at(base, fc); }   # 6.7.23 (D26)
             p = PP_DTRIV(base, p, end);
@@ -1052,7 +1068,7 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
 # `T[N]`) stops the walk and is the parser's error. CHANGELOG [6.7.23]
 fn PP_DPAYLOAD(S, base, p, end, fc): i64 {
     if (_pp_decl_un == 0) {
-        PP_DERIVE_BAD(S, 40, " (a variant with a payload; the derived codec takes one in an `enum E: union` alone) in the body of ", 100);
+        PP_DERIVE_BAD(S, 40, " (a variant with a payload; a derive takes one in an `enum E: union` alone) in the body of ", 91);
     }
     p = PP_DTRIV(base, p + 1, end);
     if (p >= end) { _pp_dstop = 1; return end; }
@@ -1071,10 +1087,35 @@ fn PP_DPAYLOAD(S, base, p, end, fc): i64 {
 # 6.7.7). The walk reads named field types only; at the `(` it STOPPED, and every field after this
 # one silently lost its derived code (`_pp_dfull` stays 0, so not even the layout backstop ran).
 # Refused by name instead, as the walk's capture bounds are: `q` is the type's first byte.
+# 6.7.23: 1 under `#derive(Debug)` alone, which writes one (the issue's ask); the JSON codecs and the accessors take none.
 fn PP_DTUP(S, base, q, end, fc): i64 {
     if (q >= end) { return 0; }
     if (load8(base + q) != 40) { return PP_DDYN(S, base, q, end, fc); }
+    if (_pp_dkinds == 8) { return 1; }
     return PP_DREFUSE(S, fc, "' is a tuple (in the declaration of ", 36);
+}
+# The tuple type whose `(` is before `p`, captured with no trivia, `(i64,f64)`: the byte past its `)`. The parser takes two
+# or more elements, each an i64, an f64 or a bool; any other shape stops the walk and is its error. CHANGELOG [6.7.23]
+fn PP_DTUPLE(base, p, end): i64 {
+    _pp_dlen = 0;
+    PP_DPUT(40);
+    var n = 0;
+    while (p < end) {
+        p = PP_DTRIV(base, p, end);
+        var q = p;
+        while (q < end) { if (CCLASS(load8(base + q)) < 2) { break; } q = q + 1; }
+        if (_drv_is(base, p, q - p, "i64") + _drv_is(base, p, q - p, "f64") + _drv_is(base, p, q - p, "bool") == 0) { break; }
+        p = PP_DTRIV(base, PP_DAPPEND_ID(base, p, end), end);
+        n = n + 1;
+        if (p >= end) { break; }
+        var c = load8(base + p);
+        PP_DPUT(c);
+        p = p + 1;
+        if (c == 41) { if (n > 1) { return p; } }
+        if (c != 44) { break; }
+    }
+    _pp_dstop = 1;
+    return end;
 }
 # ⛔ 6.7.8 — the same walk meets a field typed by a DYN (`o: dyn Show`, two words the derived codec
 # cannot read or write): it took `dyn` as the type and `Show` as the next field. Refused by name,
@@ -1121,6 +1162,7 @@ fn PP_DFIELD_ARR(fi): i64 {
 # The `[N]` at `p`, after field `fc`'s type: the byte past its `]`.
 fn PP_DARR(S, base, p, end, fc): i64 {
     if (load8(PP_DFT(S, fc)) == 0) { _pp_dstop = 1; return end; }   # `*T[4]`
+    if (load8(PP_DFT(S, fc)) == 40) { _pp_dstop = 1; return end; }   # `(i64, f64)[4]`
     p = PP_DTRIV(base, p + 1, end);
     if (p >= end) { _pp_dstop = 1; return end; }
     var c = load8(base + p);
@@ -1249,6 +1291,8 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     var kinds = _pp_dkind(src_base, ip, bl);
     _pp_dopt = 0;
     _pp_dmats_n = 0;
+    _pp_dname_p = 0;
+    _pp_dbl = bl;
     _pp_dopts_add(S, src_base, ip, bl);
     ip = PP_SKIPLINE(src_base, ip, bl);
     # v5.10.14 — collect stacked `#derive(...)` flags so the
@@ -1265,12 +1309,14 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     #   bit 0: Serialize stacked
     #   bit 1: Deserialize stacked
     #   bit 2: accessors stacked
+    #   bit 3: Debug stacked (6.7.23)
     # Reset to 0 at struct-def entry; set per matching skipped
     # line. Entry-point handler reads it post-PP_PARSE_STRUCT_DEF
     # to decide whether to also emit other directives' bodies.
     S64(S + 0x197F08, 0);
     ip = PP_DERIVE_SKIPDIRS(S, src_base, ip, bl);
     kinds = kinds | L64(S + 0x197F08);
+    _pp_dkinds = kinds;
     ndir = ndir + _pp_dndir;
     # Pad the consumed directive lines (part 1 above). Must precede any other output.
     var dpad = 0;
@@ -1392,6 +1438,9 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
             } } }
     if (is_enum == 1) { if (_pp_dmats_n > 0) { _pp_dopt_kind(S, 1, "matrix) applies to a struct; ", " is an enum\n"); } }
     if (is_enum == 0) { if ((_pp_dopt & 4) != 0) { _pp_dopt_kind(S, 1, "names) applies to an enum; ", " is a struct\n"); } }
+    if (is_enum == 1) { if ((_pp_dopt & 64) != 0) {   # 6.7.23 (D30)
+            _pp_dopt_kind(S, 8, "name) applies to a struct; ", " is an enum, whose text is its variant's name\n");
+        } }
     if ((_pp_dopt & 8) != 0) {   # 6.7.23 (D25)
         if (is_enum > _pp_decl_un) {
             _pp_dopt_kind(S, _pp_dvalid_w, "validate) applies to a struct or an `enum E: union`; ", " is a plain enum\n");
@@ -1469,6 +1518,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     store64(_pp_derive_codec + dsi * 8, 0);
     store64(_pp_derive_fam + dsi * 8, 0);
     store64(_pp_derive_opt + dsi * 8, _pp_dopt + ((_pp_dfull == 0) << 40));   # bit 40: its body was not read (PP_DFSZ)
+    store64(_pp_derive_dbg + dsi * 8, 0);
     if (seen == 0) { store64(_pp_derive_lays + dsi * 8, PP_DERIVE_LAY_SAVE(S, fc)); }
     store64(_pp_derive_names + dsi * 8, _pp_dsn);
     store64(_pp_derive_sizes + dsi * 8, cumul);
@@ -1514,6 +1564,7 @@ fn PP_DERIVE_GROW(): i64 {
     _pp_derive_codec = _pp_dgrow(_pp_derive_codec, oc * 8, nc * 8);
     _pp_derive_fam = _pp_dgrow(_pp_derive_fam, oc * 8, nc * 8);
     _pp_derive_opt = _pp_dgrow(_pp_derive_opt, oc * 8, nc * 8);
+    _pp_derive_dbg = _pp_dgrow(_pp_derive_dbg, oc * 8, nc * 8);
     _pp_derive_cap = nc;
     return 0;
 }
@@ -1531,6 +1582,7 @@ fn PP_DERIVE_FSZ(di): i64 {
 # v5.9.36: a flat 8 for every typed field put a narrow field's codec at the next field's bytes.
 fn PP_DFSZ(S, fi): i64 {
     if (load8(PP_DFT(S, fi)) == 0) { return 8; }
+    if (load8(PP_DFT(S, fi)) == 40) { return PP_DBG_TUPN(PP_DFT(S, fi)) * 8; }   # 6.7.23: `(i64,f64)`
     var r = PP_DERIVE_LAST(PP_DFT(S, fi));
     if (r > 0) {
         # ⛔ 6.7.23 — a type the parser refuses (its walk stopped) has no size to hold a layout against: the backstop stands
@@ -1566,32 +1618,42 @@ fn _pp_dgrow(old, ob, nb): i64 {
 # field is written and decoded through the enum's own codecs, called before their definition (a call resolves
 # program-wide). A struct's name is not recorded: a field typed with a struct derived below it stays refused by the
 # parser ("declared after its use"). CHANGELOG [6.7.21]
-# 24 bytes a name (6.7.23): the name's address; its derive's options, so a struct that reads the enum can be refused when
+# 32 bytes a name (6.7.23): the name's address; its derive's options, so a struct that reads the enum can be refused when
 # the enum derives the writer alone (PP_DERIVE_WONLY); 1 for an `enum E: union`, no 8-byte value: it is refused below its
-# use as a struct is, and nothing is said of a codec it does not have (PP_DERIVE_OPEN). CHANGELOG [6.7.23]
+# use as a struct is, and nothing is said of a codec it does not have (PP_DERIVE_OPEN); its derives' words. A struct (2) is
+# recorded under `#derive(Debug)` alone: one declared below its use is the parser's to refuse (PP_DBG_HAS). CHANGELOG [6.7.23]
 var _pp_dfwd = 0;
 var _pp_dfwd_n = 0;
 var _pp_dfwd_cap = 0;
-fn _pp_dfwd_add(p, n, opt, un): i64 {
+fn _pp_dfwd_add(p, n, opt, un, k): i64 {
     if (_pp_dfwd_n >= _pp_dfwd_cap) {
         var nc = _pp_dfwd_cap * 2;
         if (nc == 0) { nc = 64; }
-        _pp_dfwd = _pp_dgrow(_pp_dfwd, _pp_dfwd_cap * 24, nc * 24);
+        _pp_dfwd = _pp_dgrow(_pp_dfwd, _pp_dfwd_cap * 32, nc * 32);
         _pp_dfwd_cap = nc;
     }
-    var d = _pp_dfwd + _pp_dfwd_n * 24;
+    var d = _pp_dfwd + _pp_dfwd_n * 32;
     store64(d, _pp_dcopy(p, n));
     store64(d + 8, opt);
     store64(d + 16, un);
+    store64(d + 24, k);
     _pp_dfwd_n = _pp_dfwd_n + 1;
     return 0;
 }
-# The record of the name at `tn` (NUL-terminated), the last `_pp_dfwd_add` made of it; 0 when it made none.
+# The record of the enum named at `tn` (NUL-terminated) whose JSON a derive writes, the last `_pp_dfwd_add` made of it; 0
+# when it made none.
 fn _pp_dfwd_at(tn): i64 {
+    var d = _pp_dfwd_of(tn, 3);
+    if (d != 0) { if (load64(d + 16) == 2) { return 0; } }
+    return d;
+}
+# The last record of the name at `tn` that has a derive of `k`'s bits; 0 when there is none.
+fn _pp_dfwd_of(tn, k): i64 {
     var i = _pp_dfwd_n;
     while (i > 0) {
         i = i - 1;
-        if (PP_CSEQ(tn, load64(_pp_dfwd + i * 24)) == 1) { return _pp_dfwd + i * 24; }
+        var d = _pp_dfwd + i * 32;
+        if ((load64(d + 24) & k) != 0) { if (PP_CSEQ(tn, load64(d)) == 1) { return d; } }
     }
     return 0;
 }
@@ -1850,6 +1912,7 @@ fn PP_DVCONST(S, out, op, mi): i64 {
 # 1 = `n` is a parameter or a variable of the codecs PP_DVCONST writes into: a plain enum's, or an `enum E: union`'s (its
 # `_vh<k>` and `_vi<k>` are a `Vec` payload's).
 fn _pp_dlocal(n): i64 {
+    if (_pp_ddbg == 1) { return _pp_dword_in(n, "_a _sb _p _alt _lv _t _rc "); }   # `_E_debug_at`'s (6.7.23, debug.cyr)
     if (_pp_decl_un == 0) { return _pp_dword_in(n, "v sb a json _ep _ea "); }
     if (load8(n) == 95) { if (load8(n + 1) == 118) { if (load8(n + 2) == 104 || load8(n + 2) == 105) {
                 var i = 3;

@@ -54,7 +54,7 @@
 # mutant: inner_dropped src/frontend/lex/pp/derive.cyr PP_DDIRCHK "    _pp_dinner(_pp_dS, base, p, end);" => "" -> "I2"
 # mutant: value_dropped src/frontend/lex/pp/derive.cyr PP_DVGRP "if (_pp_dS != 0) { _pp_dinner(_pp_dS, base, p, end); }" => "" -> "I4"
 # mutant: head_unwatched src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "    _pp_dS = S;" => "" -> "I3"
-# mutant: api_lists_refused programs/cyrius_api_surface.cyr _scan_file "if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }" => "" -> "T2"
+# mutant: api_lists_refused programs/cyrius_api_surface.cyr _scan_file "if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 16; } }" => "" -> "T2"
 # mutant: doc_takes_comment programs/cyrdoc.cyr _doc_dir_at "\"derive\", 0)" => "\"derive\", 1)" -> "T4"
 # mutant: walk_notes_refused cbt/srcscan.cyr _src_derive_note "if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }" => "if (DERIVE_LINE(t.buf, p, t.len, &d) == 0) { return 0; }" -> "T6"
 set -u
@@ -93,7 +93,7 @@ runs() {
     chmod +x "$T/k.bin"; x=0; "$T/k.bin" > /dev/null 2>&1 || x=$?
     if [ "$x" -eq "$3" ]; then ok "$1: $2 (exit $x)"; else bad "$1: $2 — exit $x, want $3"; fi
 }
-KNOWN='the derives are Serialize, Deserialize and accessors'
+KNOWN='the derives are Serialize, Deserialize, accessors and Debug'
 S='struct P { a; b; }\nsyscall(60, 7);\n'
 USE='fn m(): i64 { var p: P; P_set_a(&p, 40); P_set_b(&p, 2); return P_a(&p) + P_b(&p); }\nsyscall(60, m());\n'
 
@@ -117,9 +117,9 @@ refused U7 "a path, named whole" \
     "error:<source>:1:9: #derive: unknown word 'serde::Serialize' -- $KNOWN" "#derive(serde::Serialize)\n$S"
 
 echo "O — an option no derive has"
-for w in Serialize Deserialize accessors; do
+for w in Serialize Deserialize accessors Debug; do
     col=$((10 + ${#w} + 1))
-    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; *) takes=none ;; esac
+    case $w in Serialize) takes="writer, array, names, validate, serde_floats and matrix" ;; Deserialize) takes=validate ;; Debug) takes=name ;; *) takes=none ;; esac
     refused O1 "an option of $w" \
         "error:<source>:1:$col: #derive($w): unknown option 'arry' (it takes $takes)" "#derive($w, arry)\n$S"
 done

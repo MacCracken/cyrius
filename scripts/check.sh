@@ -2412,6 +2412,10 @@ _chk_gate "$ROOT/tests/gates/frontend/derive_writer_only.sh"
 # 6.7.23 — `#derive(Serialize)` on an enum with payloads: an `enum E: union` alone, its payloads' types derived; each thing
 # it does not take is one error, by name. Mutants declared in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_tagged_refused.sh"
+# 6.7.23 — `#derive(Debug)` (D29, D30): what it does not take is one error, by name, a float without its printer's include
+# among them; and its text is rustc's own, byte for byte (SKIP without rustc). Mutants declared in both headers.
+_chk_gate "$ROOT/tests/gates/frontend/derive_debug_refused.sh"
+_chk_gate "$ROOT/tests/gates/frontend/derive_debug_rustc_oracle.sh"
 
 # 6.6.8 (bite 1b) — a forwarded type parameter (`inner<T>(p)` in a generic body) resolves to its
 # binding; it read as "no type" and silently hit the i64 base (outer<Pt> returned 2, want 16). A

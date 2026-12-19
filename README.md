@@ -107,7 +107,7 @@ The language reference is [docs/guides/cyrius-guide.md](docs/guides/cyrius-guide
 - Phase O1–O6 optimizer: FNV-1a fn lookup, strength reduction, flag-result reuse, push/pop cancel, combine-shuttle elim, IR const-fold, DCE, DSE, linear-scan regalloc (default-on), NOP-harvest codebuf compaction
 - Explicit overflow operators: `+%`/`-%`/`*%` (wrap), `+|`/`-|`/`*|` (saturate), `+?`/`-?`/`*?` (checked-panic)
 - `>>>` arithmetic (sign-preserving) right-shift (v6.4.46; `>>` stays logical — reverse of JS/Java)
-- `#derive(Serialize)` for JSON serialization, `#derive(accessors)` for field getters/setters
+- `#derive(Serialize)` for JSON serialization, `#derive(Debug)` for Rust's `{:?}` text, `#derive(accessors)` for field getters/setters
 - `#ref "file.cyml"` directive for CYML config loading
 - `#must_use`, `#deprecated("msg")` (on a `var` / `const` too, 6.7.20), `@unsafe` attributes
 - `#else` / `#elif` / `#ifndef` / `#ifplat` preprocessor

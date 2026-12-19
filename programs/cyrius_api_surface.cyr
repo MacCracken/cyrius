@@ -436,14 +436,12 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 }
 
 # The declaration a `#derive` block sits on, at `p` (its first byte). `first` is the ENTRY
-# directive (the first `#derive` line: 1 Serialize, 2 Deserialize, 4 accessors) and
+# directive (the first `#derive` line: 1 Serialize, 2 Deserialize, 4 accessors, 8 Debug) and
 # `stacked` the OR of the ones below it. Returns the position after the body's `}`, or -1
 # when the declaration is not one the compiler accepts (it refuses the build).
 #
 # Which families are emitted is the ENTRY handler's rule (PP_DERIVE_SERIALIZE / _DESER /
-# _ACCESSORS): the codecs for a Serialize or Deserialize entry, or an accessors entry with
-# Serialize OR Deserialize stacked; the accessors for an accessors entry, or any entry with
-# accessors stacked — and, since 6.6.10, never for an ENUM: the compiler refuses the build
+# _ACCESSORS / _DEBUG): a family is, when any of the lines asks for it — and, since 6.6.10, never for an ENUM: the compiler refuses the build
 # (PP_DERIVE_ACC_ENUM), so this returns -1 and lists nothing. (Before 6.6.10 an accessors
 # entry ignored a stacked Deserialize and an enum got per-member "field" accessors; this
 # mirrored both, and the gate pinned them. The gate goes red when the two differ.)
@@ -453,7 +451,8 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on a plain
 # enum, or with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on a plain enum, and
 # `matrix` on any, the build is refused. D24: `names` adds none; on a struct the build is refused. An `enum E: union`
-# (PP_DTAG_BODY) has a plain enum's names: no pairs form. CHANGELOG [6.7.23]
+# (PP_DTAG_BODY) has a plain enum's names: no pairs form. D29: Debug is one fn, `_debug(p, sb, alternate)`, a struct's and an
+# enum's; D30: its `name` adds none, and on an enum the build is refused. CHANGELOG [6.7.23]
 fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     var wo = opts & 1;
     if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
@@ -493,12 +492,15 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
     if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }
     if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }
     if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }
+    if (is_enum == 1 && (opts & 64) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
     if (_asf_file_private == 1 && is_public == 0) { return close + 1; }
     var codecs = 0;
-    if (first == 1 || first == 2) { codecs = 1; }
-    if (first == 4 && (stacked & 3) != 0) { codecs = 1; }
+    if (((first | stacked) & 3) != 0) { codecs = 1; }
+    if (((first | stacked) & 8) != 0) {   # PP_DERIVE_DEBUG_BODY
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_debug", 0, 0, 3);
+    }
     if (codecs == 1) {
         # PP_DERIVE_SERIALIZE_BODY: `_to_json(ptr, sb)`, `_to_json_a(a, ptr, sb)` (6.7.21's a8; an enum's
         # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY,
@@ -650,7 +652,7 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     _scan_fns(filebuf, filelen, module_off, module_len);
     var pos = 0;
     var st = 0;          # the lexical state at `pos` — 0 code, 1/2 inside a string (_asf_lexst)
-    var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4), 0 = none
+    var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4/8), 0 = none
     var d_stacked = 0;   # the directives stacked below it
     var d_opts = 0;      # ... and the options of them all
     var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
@@ -681,11 +683,11 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG). One the
             # compiler refuses lists nothing of its declaration. CHANGELOG [6.7.23]
             var dr = DERIVE_LINE(filebuf, p, filelen, &dl);
-            if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }
+            if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 16; } }
             if (dr == 1) {
                 var dflag = load64(&dl);
-                # `names` or `validate` on two of its lines: refused (the compiler's _pp_dopts_add)
-                if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }
+                # `names`, `validate` or `name` on two of its lines: refused (the compiler's _pp_dopts_add)
+                if ((d_opts & load64(&dl + 8) & 76) != 0) { d_bad = 1; }
                 d_opts = d_opts | load64(&dl + 8);
                 if (d_first == 0) { d_first = dflag; } else { d_stacked = d_stacked | dflag; }
             }

@@ -1280,6 +1280,23 @@ fn _dl_dname_ks(p, q, sfx): i64 {
     }
     return PP_CSEQ(p + 1 + j, sfx);
 }
+# 1 = `p` names a fn a `#derive(Debug)` wrote (lex/pp/debug.cyr): the type's `<T>_debug` and `_<T>_debug_at`, `q` its name, or a
+# shared helper among PP_DBG_HELP's bits `n`. CHANGELOG [6.7.23]
+fn _dl_dname_dbg(p, q, n): i64 {
+    if (_dl_dname_ks(p, q, "_debug_at") == 1) { return 1; }
+    var j = 0;
+    while (load8(q + j) != 0) { if (load8(p + j) != load8(q + j)) { break; } j = j + 1; }
+    if (load8(q + j) == 0) { if (PP_CSEQ(p + j, "_debug") == 1) { return 1; } }
+    var b = 2;
+    while (b <= 262144) {
+        if ((n & b) != 0) {
+            j = 0;
+            while (load8(PP_DBG_HNAME(b, j)) != 0) { if (PP_CSEQ(p, PP_DBG_HNAME(b, j)) == 1) { return 1; } j = j + 1; }
+        }
+        b = b * 2;
+    }
+    return 0;
+}
 fn _dl_dname_pair(p, a, b): i64 {
     if (PP_CSEQ(p, a) == 1) { return 1; }
     return PP_CSEQ(p, b);
@@ -1306,6 +1323,8 @@ fn _dl_dname(S, noff, tnoff): i64 {
     if ((fam & 32) != 0) { if (_dl_dname_vec(p) == 1) { return 1; } }
     if (_dl_dname_kind(p, fam) == 1) { return 1; }
     var q = S + 0xEC00000 + tnoff;
+    var dbg = PP_DERIVE_DBG(_dl_dv_r);   # 6.7.23: `#derive(Debug)`'s
+    if (dbg != 0) { if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; } }
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
         var ks = "_from_json_ks";   # a struct's, and an `enum E: union`'s (6.7.23)
         if (_dl_dv_en == 1) { if (PP_DERIVE_UNION(_dl_dv_r) == 0) { ks = "_from_json_val"; } }   # 6.7.21's a29

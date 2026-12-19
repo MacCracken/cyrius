@@ -78,10 +78,14 @@
 # 6.7.23 (D25): `validate = ..` adds `_try_from_json_str` (dv_ck).
 # 6.7.23 (the `: union` codec): an `enum E: union` has a plain enum's names, no pairs form (dv_un, dv_uw), and takes
 # `validate` and `serde_floats`; `array` and `matrix` refuse it (axis 9).
+# 6.7.23 (D29): `#derive(Debug)` lists `_debug`, arity 3, alone (dv_dg, dv_dt), stacked in both orders (dv_ds, dv_dz), on both
+# enums (dv_dk, dv_du), and public in the private file (dv_dp, dv_dh not).
+# mutant: debug_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "if (((first | stacked) & 8) != 0) {" => "if (first == 8) {" -> "NOT private"
+# mutant: debug_name_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 64) != 0) { return 0 - 1; }" => "" -> "name on an enum: the tool"
 # 6.7.23 (D24, D25): `names` on a struct, and `names` or `validate` on two lines, refuse the build: axis 9, with every other
 # option the compiler refuses by the declaration's kind. The tool listed the first three's codecs.
 # mutant: names_on_struct programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }" => "" -> "names on a struct: the tool"
-# mutant: option_twice programs/cyrius_api_surface.cyr _scan_file "if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }" => "" -> "on two lines: the tool"
+# mutant: option_twice programs/cyrius_api_surface.cyr _scan_file "if ((d_opts & load64(&dl + 8) & 76) != 0) { d_bad = 1; }" => "" -> "on two lines: the tool"
 # mutant: option_on_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }" => "" -> "on an enum: the tool"
 # mutant: option_on_plain programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }" => "" -> "validate on an enum: the tool"
 # mutant: union_is_plain programs/cyrius_api_surface.cyr _scan_derive_decl "is_union = _drv_is(b, p, m - p, \"union\");" => "" -> "NOT private"
@@ -206,6 +210,28 @@ enum dv_un: union { UA(f64); UB(dv_ck) = 4; UC(); }
 #derive(Serialize, writer)
 enum dv_uw : union { UD(i8); }
 
+#derive(Debug)
+struct dv_dg { a; b: i8; }
+
+#derive(Debug, name = "Dt")
+struct dv_dt { t: (i64, bool); }
+
+#derive(Debug)
+#derive(Serialize)
+#derive(accessors)
+struct dv_ds { a; }
+
+#derive(accessors)
+#derive(Debug)
+struct dv_dz { v: Vec<dv_dk>; }
+
+#derive(Debug)
+enum dv_dk { KA; KB; }
+
+#derive(Serialize, writer)
+#derive(Debug)
+enum dv_du: union { UX(i64); UY(); }
+
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
 public fn dv_publicfn() { return 0; }
@@ -229,6 +255,10 @@ enum dv_hen { HA; HB; }
 public struct dv_wp { y; }
 #derive(Serialize, writer)
 struct dv_wh { y; }
+#derive(Debug)
+public struct dv_dp { y; }
+#derive(Debug)
+struct dv_dh { y; }
 fn dv_inner() { return 0; }
 public fn dv_outer(a) { return 0; }
 pub fn dv_outer2(a,
@@ -274,8 +304,9 @@ for f in $(comm -13 "$T/A.txt" "$T/E.txt"); do
     grep -q "'$f' is private to its file" "$T/c.err" || notpriv="$notpriv $f"
 done
 check "omitted fns that are NOT private (a miss)" "" "$notpriv"
-# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6). 6.7.23: dv_wh's two (8).
-check "  (the private file's 8 non-public fns are the ones omitted)" 8 "$nomit"
+# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6). 6.7.23: dv_wh's two (8), dv_dh's
+# `_debug` (9).
+check "  (the private file's 9 non-public fns are the ones omitted)" 9 "$nomit"
 
 echo "axis 3 — one caller naming every listed fn with its listed arity compiles clean"
 {
@@ -336,6 +367,19 @@ dv_plain::dv_de_from_json/1
 dv_plain::dv_de_from_json_str/1
 dv_plain::dv_de_to_json/2
 dv_plain::dv_de_to_json_a/3
+dv_plain::dv_dg_debug/3
+dv_plain::dv_dk_debug/3
+dv_plain::dv_ds_a/1
+dv_plain::dv_ds_debug/3
+dv_plain::dv_ds_from_json/1
+dv_plain::dv_ds_from_json_str/1
+dv_plain::dv_ds_set_a/2
+dv_plain::dv_ds_to_json/2
+dv_plain::dv_ds_to_json_a/3
+dv_plain::dv_dt_debug/3
+dv_plain::dv_du_debug/3
+dv_plain::dv_du_to_json/2
+dv_plain::dv_du_to_json_a/3
 dv_plain::dv_dup_from_json/1
 dv_plain::dv_dup_from_json_str/1
 dv_plain::dv_dup_set_x/2
@@ -344,6 +388,9 @@ dv_plain::dv_dup_to_json/2
 dv_plain::dv_dup_to_json_a/3
 dv_plain::dv_dup_x/1
 dv_plain::dv_dup_y/1
+dv_plain::dv_dz_debug/3
+dv_plain::dv_dz_set_v/2
+dv_plain::dv_dz_v/1
 dv_plain::dv_ea_from_json_str/1
 dv_plain::dv_ea_to_json/2
 dv_plain::dv_ea_to_json_a/3
@@ -429,6 +476,7 @@ dv_plain::dv_we_to_json_a/3
 dv_plain::dv_wo_to_json/2
 dv_plain::dv_wo_to_json_a/3
 dv_plain::dv_wrapped/4
+dv_priv::dv_dp_debug/3
 dv_priv::dv_outer/1
 dv_priv::dv_outer2/2
 dv_priv::dv_pen_from_json_str/1
@@ -500,6 +548,9 @@ serde_floats on an enum|#derive(Serialize, serde_floats)|e|serde_floats) applies
 matrix on an enum|#derive(Serialize, matrix = a(b, c))|e|matrix) applies to a struct; dv_ro is an enum
 array on an inline enum|#derive(Serialize, array)|u|array) applies to a struct; dv_ro is an enum
 matrix on an inline enum|#derive(Serialize, matrix = a(b, c))|u|matrix) applies to a struct; dv_ro is an enum
+name on an enum|#derive(Debug, name = "x")|e|name) applies to a struct; dv_ro is an enum
+name on an inline enum|#derive(Debug, name = "x")|u|name) applies to a struct; dv_ro is an enum
+name on two lines|#derive(Debug, name = "x")\n#derive(Debug, name = "x")|s|option 'name' is given twice
 writer with Deserialize|#derive(Serialize, writer)\n#derive(Deserialize)|s|contradict each other on dv_ro
 writer with validate|#derive(Serialize, writer, validate = f)|s|writer and validate contradict each other on dv_ro
 EOF

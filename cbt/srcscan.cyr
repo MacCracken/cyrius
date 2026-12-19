@@ -270,6 +270,7 @@ fn _src_cond_note(t: *SrcText, k, p, dep, code): i64 {
 var SRC_DERIVE_SER = 1;         # `#derive(Serialize)`
 var SRC_DERIVE_DE = 2;          # `#derive(Deserialize)`
 var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
+var SRC_DERIVE_DEBUG = 8;       # `#derive(Debug)`: `T_debug` (6.7.23)
 # DERIVE_LINE's option bits, from bit 8 (6.7.23)
 var SRC_DERIVE_WRITER = 256;    # `#derive(Serialize, writer)`: the writers alone (D28)
 var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D23)

@@ -72,6 +72,18 @@ does or builds; never a per-repo worklist.*
   Data written by such a codec through 6.7.22 holds the wrong names. An enum itself called so, with such a variant, no longer
   compiles under a `#derive`: rename one of them.
 
+#### `#derive(Debug)` (lane codec)
+
+**New and opt-in: `T_debug(p, sb, alternate)`, the text of Rust's derived `Debug` (the user's D29 and D30, 2026-12-19)**
+- A hand-written `debug(sb, alternate)` for each type can go: put `#derive(Debug)` above the declaration, with
+  `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float. A port of a
+  Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form.
+- ⚠ A `#derive(Debug)` line was a comment through 6.7.22. Left above a type whose `T_debug` the program writes by hand, it now
+  meets that fn: with three parameters the program's stays, with a `duplicate fn` warning; with another number the build stops.
+  Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
+- What differs from rustc's text: the characters Rust escapes because they do not print, the control ones aside, stand as they
+  are; a 0 handle is `null`.
+
 #### agnos — the 1.57.20 peer (lane tz)
 
 **New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**

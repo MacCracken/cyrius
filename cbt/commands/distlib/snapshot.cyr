@@ -407,8 +407,9 @@ fn _distlib_made_method(made, ty: Str, tr: Str, nm, n): i64 {
 }
 
 # Add what the `#derive` lines above the struct or enum `w` stands on generate to `made`, the names of
-# src/frontend/lex/pp/'s emitters (PP_DERIVE_SERIALIZE_BODY, PP_DERIVE_ENUM_BODY, PP_DERIVE_ACCESSORS_BODY),
-# below a `mod` with its prefix: the codecs, and `S_x` / `S_set_x` for each field. 0, or -1 on OOM.
+# src/frontend/lex/pp/'s emitters (PP_DERIVE_SERIALIZE_BODY, PP_DERIVE_ENUM_BODY, PP_DERIVE_DEBUG_BODY,
+# PP_DERIVE_ACCESSORS_BODY), below a `mod` with its prefix: the codecs, `S_debug`, and `S_x` / `S_set_x` for each field.
+# 0, or -1 on OOM.
 fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     var dv = _src_derives(w);
     if (dv == 0) { return 0; }
@@ -427,6 +428,7 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
             if (_distlib_made(made, ty, "_from_json", "", 0) != 0) { return 0 - 1; }
         }
     }
+    if ((dv & SRC_DERIVE_DEBUG) != 0) { if (_distlib_made(made, ty, "_debug", "", 0) != 0) { return 0 - 1; } }
     if ((dv & SRC_DERIVE_ACC) == 0) { return 0; }
     var p = w.at + w.n;
     while (p < w.len && load8(b + p) != 123) { p = p + 1; }

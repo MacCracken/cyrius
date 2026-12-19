@@ -447,6 +447,7 @@ fn PP_DROW_SHARED(out, op): i64 {
 fn PP_DERIVE_OPEN(tn): i64 {
     var r = PP_DERIVE_LAST(tn);
     if (r > 0) {
+        if (PP_DERIVE_CODEC(r) == 0) { return 123; }   # a derive that writes no codec (`#derive(Debug)`) registers none
         if (PP_DERIVE_UNION(r) == 1) { return 0; }
         if (PP_DERIVE_PAIRS(r) == 0) { return 91; }
         return 123;
@@ -1873,10 +1874,13 @@ fn PP_DERIVE_LAST(tn): i64 {
 }
 # 1 = the last `#derive` registration of the name at `tn` is an enum (its codecs take the value: PP_DSER_NEST); with
 # none, an enum `#derive`d below (derive.cyr `_pp_dfwd`, 6.7.21's a41). An `enum E: union` is none: its value is a
-# struct's, by address (6.7.23).
+# struct's, by address; nor is an enum that derives Debug alone, which has no codec (6.7.23).
 fn PP_DERIVE_ENUM(tn): i64 {
     var r = PP_DERIVE_LAST(tn);
-    if (r > 0) { return load64(_pp_derive_isen + (r - 1) * 8) == 1; }
+    if (r > 0) {
+        if (PP_DERIVE_CODEC(r) == 0) { return 0; }
+        return load64(_pp_derive_isen + (r - 1) * 8) == 1;
+    }
     r = _pp_dfwd_at(tn);
     if (r == 0) { return 0; }
     return load64(r + 16) == 0;
@@ -1956,6 +1960,11 @@ fn PP_DERIVE_FAM(r): i64 {
     if (r == 0) { return 0; }
     return load64(_pp_derive_fam + (r - 1) * 8);
 }
+# ... what its `#derive(Debug)` wrote (debug.cyr PP_DBG_HELP), 0 without one. CHANGELOG [6.7.23]
+fn PP_DERIVE_DBG(r): i64 {
+    if (r == 0) { return 0; }
+    return load64(_pp_derive_dbg + (r - 1) * 8);
+}
 # The current registration (the one whose bodies are being emitted) emitted family bit `b`.
 fn PP_DERIVE_FAM_ADD(b): i64 {
     var a = _pp_derive_fam + (_pp_derive_count - 1) * 8;
@@ -1987,6 +1996,7 @@ fn PP_DERIVE_SERIALIZE(S, src_base, ip, bl, out, op): i64 {
     if ((_stacked & 4) != 0) {
         op = PP_DERIVE_ACCESSORS_BODY(S, out, op);
     }
+    if ((_stacked & 8) != 0) { op = PP_DERIVE_DEBUG_BODY(S, out, op); }   # 6.7.23
     _pp_flatten = 0;
     _xm_add(xo, op - xo, _pp_tail_ip, 0, 0);   # 6.7.17: an in-line expansion that replaced no source text
     op = PP_COPY_TAIL(src_base, _pp_tail_ip, bl, out, op);
@@ -2042,6 +2052,7 @@ fn PP_DERIVE_DESER(S, src_base, ip, bl, out, op): i64 {
     if ((_stacked & 4) != 0) {
         op = PP_DERIVE_ACCESSORS_BODY(S, out, op);
     }
+    if ((_stacked & 8) != 0) { op = PP_DERIVE_DEBUG_BODY(S, out, op); }   # 6.7.23
     _pp_flatten = 0;
     _xm_add(xo, op - xo, _pp_tail_ip, 0, 0);   # 6.7.17: an in-line expansion that replaced no source text
     op = PP_COPY_TAIL(src_base, _pp_tail_ip, bl, out, op);
