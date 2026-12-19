@@ -22,6 +22,10 @@
 #   1c. (6.7.23) the tables do not depend on the order of the UCD's lines: UnicodeData.txt cut in two
 #      and put back second half first gives the same three. The generator's sorts copied a record
 #      through 8 slots and a compatibility record has 20, so there the normalizer's were wrong.
+#   1d. (6.7.23) a UCD file of another revision is refused by name: tables made from two would disagree.
+#   1e. (6.7.23) a table that grows needs nothing by hand: 1,000 more compatibility records (past the
+#      4,096 the generator had room for) are all in the table, and the generated fn answers the pieces
+#      they added. Unicode 18.0.0 gave the lowercase table a piece the hand-written list lacked.
 #   2. Under a 4-block limit (every table is larger) it exits NON-ZERO, names the file, leaves
 #      all three seeded tables byte-for-byte, and leaves no temp behind.
 #   3. Under a 150-block limit (76,800 or 153,600 bytes — above the first table, below the
@@ -102,6 +106,9 @@
 #     `cbt/pulsar.cyr|tmp`. Deleted, which is what the dead-entry arm exists to force.
 # Re-run by programs/dev/mutate.cyr (6.7.22): h, j, k, and cyrfmt's replace back on a truncating write.
 # mutant: sort_slots programs/gen_unicode_data.cyr _sort_records "var scratch: i64[_UC_REC_SLOTS];" => "var scratch[64];" -> "axis 1c: _normalize_data.cyr"
+# mutant: two_revisions programs/gen_unicode_data.cyr gen_casefold "if (_ucd_is_version(\"CaseFolding\", cf_buf, cf_len) == 0) { return 1; }" => "" -> "axis 1d"
+# mutant: fixed_records programs/gen_unicode_data.cyr gen_normalize "var compat_recs = alloc(ud_lines * _UC_REC_SLOTS * 8);" => "var compat_recs = alloc(4096 * 160);" -> "axis 1e"
+# mutant: piece_list programs/gen_unicode_data.cyr _emit_piece_fn "while (i < piece_count) {" => "while (i < piece_count && i < 5) {" -> "axis 1e"
 # mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
 # mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
 # mutant: link_replaced programs/cyrfmt.cyr _cf_replace "rc = _io_replace_atomic_in(\".\", path, buf, len);" => "rc = file_write_atomic(path, buf, len);" -> "axis 8: cyrfmt --write REPLACED the symlink"
@@ -178,6 +185,34 @@ for t in $TABLES; do
 done
 [ "$a1c" = 0 ] && echo "  ok: axis 1c: UnicodeData.txt's lines in another order give the same 3 tables"
 
+# ── axis 1d (6.7.23): a file of another revision is refused, by name ──
+mkdir -p "$D/mix/tests/data" "$D/mixout" && cp -R tests/data/ucd "$D/mix/tests/data/ucd" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/mix"; exit 1; }
+{ echo "# CaseFolding-17.0.0.txt"; tail -n +2 tests/data/ucd/CaseFolding.txt; } > "$D/mix/tests/data/ucd/CaseFolding.txt"
+rc=0; ( cd "$D/mix" && exec "$GEN" "$D/mixout" ) > "$D/a1d.out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q '^error: tests/data/ucd/CaseFolding.txt is not Unicode ' "$D/a1d.out" && [ ! -e "$D/mixout/_casefold_data.cyr" ]; then
+    echo "  ok: axis 1d: a CaseFolding.txt of another revision is refused by name, no table made from it"
+else
+    fail "axis 1d: a CaseFolding.txt of another revision was not refused (rc=$rc):"; tail -3 "$D/a1d.out" | sed 's/^/      /'
+fi
+
+# ── axis 1e (6.7.23): a table that grows past its pieces ──
+mkdir -p "$D/grow/tests/data" "$D/growout" && cp -R tests/data/ucd "$D/grow/tests/data/ucd" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/grow"; exit 1; }
+awk 'BEGIN { for (i = 0; i < 1000; i++) printf "%X;GROW;So;0;ON;<font> 0041;;;;N;;;;;\n", 921600 + i }' >> "$D/grow/tests/data/ucd/UnicodeData.txt"
+rc=0; ( cd "$D/grow" && exec "$GEN" "$D/growout" ) > "$D/a1e.out" 2>&1 || rc=$?
+_count() { sed -n 's/^var _UNICODE_COMPAT_IDX_'"$2"'_COUNT = \([0-9]*\);$/\1/p' "$1"; }
+G="$D/growout/_normalize_data.cyr"
+was=$(_count lib/unicode/_normalize_data.cyr RECORD); now=$(_count "$G" RECORD); np=$(_count "$G" PIECE)
+tail8=$(sed -n 's/^var _UNICODE_COMPAT_DATA = "\(.*\)";$/\1/p' "$G" | tail -c 8001 | fold -w 8 | LC_ALL=C sort | uniq -c | tr -s ' ')
+a1e=0
+[ "$rc" -eq 0 ] && [ "${np:-0}" -gt "$(_count lib/unicode/_normalize_data.cyr PIECE)" ] && [ "${now:-0}" = $((was + 1000)) ] \
+  || { fail "axis 1e: 1,000 more records: rc $rc, ${now:-no} records (wanted $((was + 1000))), ${np:-no} pieces"; a1e=1; }
+[ "$tail8" = " 1000 01000041" ] || { fail "axis 1e: the added records are not the table's last 1,000:"; echo "$tail8" | head -3 | sed 's/^/      /'; a1e=1; }
+grep -q "if (idx == $((${np:-1} - 1))) { return _UNICODE_COMPAT_IDX_PIECE_$((${np:-1} - 1)); }" "$G" \
+  || { fail "axis 1e: no fn answers the piece they added (piece $((${np:-1} - 1)))"; a1e=1; }
+[ "$a1e" = 0 ] && echo "  ok: axis 1e: 1,000 more compatibility records are all there, and their pieces ($np) are answered"
+
 # ── axis 2: every table larger than the limit -> non-zero, all three kept, no temp left ──
 _seed "$D/fsz" || { echo "FAIL: cannot seed $D/fsz"; exit 1; }
 _seed "$D/seed" || { echo "FAIL: cannot seed $D/seed"; exit 1; }
@@ -203,7 +238,7 @@ for t in $TABLES; do
     else fail "axis 3: $t is neither the old table nor the new one ($(wc -c < "$D/mid/$t") bytes) — a partial write replaced it"; a3=1
     fi
 done
-cmp -s "$D/mid/_categories_data.cyr" "lib/unicode/_categories_data.cyr" || { fail "axis 3: the first table (59,010 B, under the limit in both units) was not written — the limit did not land part-way"; a3=1; }
+cmp -s "$D/mid/_categories_data.cyr" "lib/unicode/_categories_data.cyr" || { fail "axis 3: the first table (60,369 B, under the limit in both units) was not written — the limit did not land part-way"; a3=1; }
 [ "$nkept" -ge 1 ] || { fail "axis 3: no table was left as seeded — the limit did not bite"; a3=1; }
 [ "$(ls -A "$D/mid" | wc -l)" -eq 3 ] || { fail "axis 3: a failed write left files behind: $(ls -A "$D/mid" | tr '\n' ' ')"; a3=1; }
 [ "$a3" = 0 ] && echo "  ok: axis 3: a part-way failure (150 blocks) leaves $nnew table(s) complete and $nkept exactly as they were, rc $rc"

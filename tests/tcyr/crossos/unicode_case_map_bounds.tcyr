@@ -178,7 +178,7 @@ assert_eq(cm_grow1, 2, "two code points grow by one byte in lowercase (U+023A, U
 assert_eq(cm_grow_more, 0, "none grows by more");
 _cm_every(1);
 assert_eq(cm_bad, 0, "uppercase: every Str is what unicode_to_upper gives each code point");
-assert_eq(cm_grow1, 20, "20 code points grow by one byte in uppercase (U+0250 to U+2C6F is one)");
+assert_eq(cm_grow1, 22, "22 code points grow by one byte in uppercase (U+0250 to U+2C6F is one)");
 assert_eq(cm_grow_more, 0, "none grows by more");
 
 var r = assert_summary();

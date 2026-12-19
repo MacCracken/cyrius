@@ -1,4 +1,4 @@
-# lib/unicode/normalize.cyr — Unicode 17.0.0 normalization
+# lib/unicode/normalize.cyr — Unicode 18.0.0 normalization
 # (NFC / NFD / NFKC / NFKD).
 #
 # Public API:
@@ -107,40 +107,6 @@ var _UC_HANGUL_TCOUNT = 28;
 var _UC_HANGUL_NCOUNT = 588;       # VCOUNT * TCOUNT
 var _UC_HANGUL_SBASE = 0xAC00;
 var _UC_HANGUL_SCOUNT = 11172;     # LCOUNT * NCOUNT
-
-# ────────
-
-fn _uc_ccc_piece(idx) {
-    if (idx == 0) { return _UNICODE_CCC_PIECE_0; }
-    if (idx == 1) { return _UNICODE_CCC_PIECE_1; }
-    return 0;
-}
-
-fn _uc_canon_piece(idx) {
-    if (idx == 0) { return _UNICODE_CANON_PIECE_0; }
-    if (idx == 1) { return _UNICODE_CANON_PIECE_1; }
-    if (idx == 2) { return _UNICODE_CANON_PIECE_2; }
-    if (idx == 3) { return _UNICODE_CANON_PIECE_3; }
-    if (idx == 4) { return _UNICODE_CANON_PIECE_4; }
-    if (idx == 5) { return _UNICODE_CANON_PIECE_5; }
-    return 0;
-}
-
-fn _uc_compose_piece(idx) {
-    if (idx == 0) { return _UNICODE_COMPOSE_PIECE_0; }
-    if (idx == 1) { return _UNICODE_COMPOSE_PIECE_1; }
-    if (idx == 2) { return _UNICODE_COMPOSE_PIECE_2; }
-    return 0;
-}
-
-fn _uc_compat_idx_piece(idx) {
-    if (idx == 0) { return _UNICODE_COMPAT_IDX_PIECE_0; }
-    if (idx == 1) { return _UNICODE_COMPAT_IDX_PIECE_1; }
-    if (idx == 2) { return _UNICODE_COMPAT_IDX_PIECE_2; }
-    if (idx == 3) { return _UNICODE_COMPAT_IDX_PIECE_3; }
-    if (idx == 4) { return _UNICODE_COMPAT_IDX_PIECE_4; }
-    return 0;
-}
 
 # ────────
 

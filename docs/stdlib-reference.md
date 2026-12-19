@@ -1841,7 +1841,7 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 
 ### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr
 
-Unicode 17.0.0 data, from the UCD, as three modules over generated tables
+Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as three modules over generated tables
 (`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_normalize_data.cyr`, decoded by
 `unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
 forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str` themselves.

@@ -1,7 +1,7 @@
 # unicode_normconf.tcyr — v5.8.52 — UCD NormalizationTest.txt conformance.
 #
-# Reads `tests/data/NormalizationTest.txt` (the verbatim Unicode 17.0.0
-# test corpus, 20034 rows across 6 Parts) at runtime and asserts cyrius's
+# Reads `tests/data/NormalizationTest.txt` (the verbatim Unicode 18.0.0
+# test corpus, 20171 rows across 6 Parts) at runtime and asserts cyrius's
 # NFC/NFD implementation against the canonical reference for every row.
 #
 # Why a runtime data file (not baked-in literals): the corpus is ~2.7 MB
@@ -25,7 +25,7 @@
 #     NFKC(c3) == c4     NFKD(c3) == c5
 #     NFKC(c4) == c4     NFKD(c4) == c5
 #     NFKC(c5) == c4     NFKD(c5) == c5
-# 14 asserts per row × 20034 rows = ~280 K asserts. The K-form asserts
+# 16 asserts per row × 20171 rows = ~323 K asserts. The K-form asserts
 # (cols 4-5) shipped at v5.8.60 once the str_data heap cap (raised at
 # .59) was sized to fit the compat-decomposition data.
 #
@@ -248,8 +248,8 @@ while (pos < corpus_len) {
 }
 
 # Sanity floor — guard against silently degenerate runs (bad relative
-# path, truncated corpus). UCD 17.0.0 has 20034 conformance rows; allow
+# path, truncated corpus). UCD 18.0.0 has 20171 conformance rows; allow
 # slack for upstream revisions but reject runs that processed nothing.
-assert_gt(row, 19000, "processed ≥19000 conformance rows (full corpus = 20034 at UCD 17.0.0)");
+assert_gt(row, 20000, "processed >20000 conformance rows (full corpus = 20171 at UCD 18.0.0)");
 
 var r = assert_summary();

@@ -44,7 +44,7 @@ the category table is the *initial* fold, not the current pin (see
 - v5.7.35 — `lib/random.cyr` (kernel entropy via getrandom) and
   `lib/security.cyr` (Landlock policy enums).
 - v5.8.49–.52 + .60 — the `lib/unicode/` family (categories / casefold /
-  NFC / NFD / NFKC / NFKD per UAX #15 against Unicode 17.0.0). The
+  NFC / NFD / NFKC / NFKD per UAX #15 against Unicode 18.0.0 since 6.7.23). The
   compat-decomp data uses a 2-table IDX+DATA encoding (~87 KB total — 80%
   smaller than fixed-width would have been; per the v5.8.60 mid-slot
   redesign).
@@ -91,7 +91,7 @@ the category table is the *initial* fold, not the current pin (see
 | **Data (protobuf)** | **protobuf** — protobuf proto3 wire encode/decode (`lib/protobuf.cyr`). |
 | **Data formats + big-int (bayan)** | **bayan** — json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint (`u256`) / u128; folded v6.1.25, opt-in `include "lib/bayan.cyr"`; **bayan-pdf** — PDF (`bayan_pdf_*`), bayan's second file since 6.7.22, opt-in `include "lib/bayan-pdf.cyr"`, alone or beside bayan in either order; canonical `bayan_*` API + legacy aliases (`json_parse`, `u256_add`, …). The modules that call carved fns — `ws`, `ws_server`, the sigil and yantra folds — include it themselves (6.6.19); `tls_native` gets it through sigil. |
 | **Linear algebra + advanced math (ganita)** | **ganita** — matrix (`ganita_mat_*`) + linalg (LU/det/inv/Cholesky/QR/least-squares/eigen/SVD) + advanced math (transcendental + fibonacci/binomial) + an f32 scalar tier; folded v6.1.26, opt-in `include "lib/ganita.cyr"`; `ganita_*` + legacy aliases (`mat_mul`, `f64_pow`, …). The bundle includes stdlib `math` itself (the f64 polyfills). |
-| Unicode | unicode/categories, unicode/casefold, unicode/normalize (NFC/NFD/NFKC/NFKD) — Unicode 17.0.0; data sidecars unicode/_categories_data, unicode/_casefold_data, unicode/_normalize_data and the shared decoder unicode/_decode |
+| Unicode | unicode/categories, unicode/casefold, unicode/normalize (NFC/NFD/NFKC/NFKD) — Unicode 18.0.0; data sidecars unicode/_categories_data, unicode/_casefold_data, unicode/_normalize_data and the shared decoder unicode/_decode |
 | Crypto | sha1, keccak, ct (constant-time primitives), **random** (kernel entropy via getrandom) |
 | Sandboxing | **security** (Landlock policy enums; v5.7.35) |
 | Network | net, http, ws, ws_server, tls, **tls_hostid** (the host-identity classifier both TLS backends share, and since 6.7.22 `net`'s IPv6 parser; no public fn of its own), **tls_native** (sovereign TLS 1.2 + 1.3 client+server, sigil X.509 — default backend since v6.1.21; split since v6.2.5 into tls_native_lowlevel, tls_native_keysched, tls_native_ctx, tls_native_hs13, tls_native_hs12, tls_native_conn), **sandhi** (HTTP/2 + RPC; folded v5.7.0) |

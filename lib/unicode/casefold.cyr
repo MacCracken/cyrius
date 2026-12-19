@@ -1,4 +1,4 @@
-# lib/unicode/casefold.cyr — Unicode 17.0.0 simple + full case folding.
+# lib/unicode/casefold.cyr — Unicode 18.0.0 simple + full case folding.
 #
 # Public API:
 #   unicode_to_upper(cp)             → int (codepoint), simple 1:1 uppercase
@@ -43,46 +43,10 @@ include "lib/unicode/_casefold_data.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
 
-# ── Simple-table piece dispatchers (4 tables × N pieces each) ─────────
-# Hand-dispatched because cyrius doesn't currently support indexed-by-int
-# access into a parallel array of distinct gvar names. Each table has a
-# small fixed piece count (3..7), so the linear if-cascade is tolerable.
-
-fn _uc_upper_piece(idx) {
-    if (idx == 0) { return _UNICODE_UPPER_PIECE_0; }
-    if (idx == 1) { return _UNICODE_UPPER_PIECE_1; }
-    if (idx == 2) { return _UNICODE_UPPER_PIECE_2; }
-    if (idx == 3) { return _UNICODE_UPPER_PIECE_3; }
-    return 0;
-}
-
-fn _uc_lower_piece(idx) {
-    if (idx == 0) { return _UNICODE_LOWER_PIECE_0; }
-    if (idx == 1) { return _UNICODE_LOWER_PIECE_1; }
-    if (idx == 2) { return _UNICODE_LOWER_PIECE_2; }
-    return 0;
-}
-
-fn _uc_title_piece(idx) {
-    if (idx == 0) { return _UNICODE_TITLE_PIECE_0; }
-    if (idx == 1) { return _UNICODE_TITLE_PIECE_1; }
-    if (idx == 2) { return _UNICODE_TITLE_PIECE_2; }
-    if (idx == 3) { return _UNICODE_TITLE_PIECE_3; }
-    return 0;
-}
-
-fn _uc_fold_piece(idx) {
-    if (idx == 0) { return _UNICODE_FOLD_PIECE_0; }
-    if (idx == 1) { return _UNICODE_FOLD_PIECE_1; }
-    if (idx == 2) { return _UNICODE_FOLD_PIECE_2; }
-    if (idx == 3) { return _UNICODE_FOLD_PIECE_3; }
-    if (idx == 4) { return _UNICODE_FOLD_PIECE_4; }
-    if (idx == 5) { return _UNICODE_FOLD_PIECE_5; }
-    if (idx == 6) { return _UNICODE_FOLD_PIECE_6; }
-    return 0;
-}
-
 # ── Simple-mapping binary search (12 hex chars per record) ────────────
+# Each table's `_uc_<table>_piece(idx)` is generated beside it: the lowercase table's fourth piece
+# came with Unicode 18.0.0, and a list kept here would have read it as address 0.
+# CHANGELOG [6.7.23]
 # Records are <src u24 BE, 6 chars><dst u24 BE, 6 chars>. Sorted by src.
 # Returns the dst codepoint or `cp` unchanged on miss.
 
