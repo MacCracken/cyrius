@@ -9147,8 +9147,9 @@ is the one `f(..)` passes: `callptr(&f, 2, e)` and `fncall2(&f, 2, e)` give f it
 any source — a variable, a field, `*p`, a call's result, an inline enum's value — and refuse what `f(2, e)` refuses
 (another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter, a string literal into a
 `Str` included. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed. A callee held in a
-variable is unknown: the struct is passed as its first word, with a warning at the argument. To pass a struct through one,
-have the callee take a pointer:
+variable is unknown: the struct is passed as its first word, with a warning at the argument (an inline `Str` passes its
+data pointer, with no warning: pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
+address the warning names — `&a`, or `&h + offsetof(H, e)` for a field:
 
 ```
 struct Pt { x: i64; y: i64; }
