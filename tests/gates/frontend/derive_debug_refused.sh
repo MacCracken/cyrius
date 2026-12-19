@@ -11,6 +11,7 @@
 #   O  `name`: no quoted text, an empty one, a backslash, given twice, on an enum; an option of another derive
 #   L  what Debug alone brings: no JSON fn, no accessor, no bayan; a type with no float needs no lib/float_text.cyr
 #   J  an enum that derives Debug alone is to a Serialize what one with no derive is: its JSON fns are the program's
+#   G  beside accessors: a field whose getter is a fn another derive writes, or another field's setter
 #   X  a type the walk cannot read and the parser takes (none: a compiler that has lost `*fn( .. )` again) stops the build
 #   S  cyrius lint of one file (--syntax-only) takes a type and a printer that other files have
 #
@@ -27,6 +28,9 @@
 # mutant: fnptr_stops src/frontend/lex/pp/derive.cyr PP_DPTR "{ return PP_DFNPTR(base, p, end); }" => "{ return p; }" -> "L4"
 # mutant: stop_unsaid src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "{ _pp_dchk_pending = 3; }" => "{ _pp_dchk_pending = 0; }" -> "X1"
 # mutant: stop_said_twice src/frontend/parse/types/struct_def.cyr _sd_end "if (_had_error == 1) { _sd_mark(sid); }" => "if (_had_error == 2) { _sd_mark(sid); }" -> "P3"
+# mutant: clash_unseen src/frontend/lex/pp/accessor.cyr PP_DERIVE_ACCESSORS_BODY "{ PP_DACC_CLASH(S, field_count); }" => "{ op = op + 0; }" -> "G1"
+# mutant: clash_same_count src/frontend/lex/pp/accessor.cyr PP_DACC_CLASH "if (a > 0) { if (a != g) {" => "if (a > 0) { if (a > 0) {" -> "G4"
+# mutant: clash_setter src/frontend/lex/pp/accessor.cyr PP_DACC_CLASH "if (j >= 0) {" => "if (j > fc) {" -> "G3"
 # mutant: debug_is_codec src/frontend/lex/pp/serialize.cyr PP_DERIVE_ENUM "        if (PP_DERIVE_CODEC(r) == 0) { return 0; }" => "" -> "J1"
 # mutant: lint_refuses src/frontend/lex/pp/debug.cyr PP_DBG_NEEDS "_pp_dcarry + _syntax_only + _allow_undef == 0" => "_pp_dcarry + _allow_undef == 0" -> "S1"
 set -u
@@ -158,9 +162,23 @@ echo "J — an enum that derives Debug alone, in a struct that derives Serialize
 runs J1 "its JSON fns are the program's" '{"k":"own"}T { k: KA }' \
     "include \"lib/result.cyr\"\ninclude \"lib/hashmap.cyr\"\ninclude \"lib/io.cyr\"\ninclude \"lib/bayan.cyr\"\n${D}enum K { KA = 2; KB; }\nfn K_to_json(p, sb): i64 { str_builder_add_cstr(sb, \"\\\\\"own\\\\\"\"); return 0; }\nfn K_from_json(p): i64 { return 0; }\n#derive(Serialize)\n${D}struct T { k: K; }\n${SHOW}fn m(): i64 { var t: T; t.k = KA; var sb = str_builder_new(); T_to_json(&t, sb); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
 
-echo "X — a type the walk does not read"
+echo "G — beside accessors"
 A='#derive(accessors)\n'
 JH='include "lib/result.cyr"\ninclude "lib/hashmap.cyr"\ninclude "lib/io.cyr"\ninclude "lib/bayan.cyr"\n'
+made() { echo "1: #derive: field '$1' of T has the getter T_$1, which is #derive($2)'s fn -- rename the field or drop one derive"; }
+refused G1 "a field called debug" 1 "$(made debug Debug)" "$A${D}struct T { n; debug: bool; }\n$END"
+refused G1 "... the other way round, an array" 1 "$(made debug Debug)" "$D${A}struct T { debug: i64[2]; n; }\n$END"
+runs G1 "... it is a field like any other under Debug alone" 'T { debug: 0, n: 0 }' "${D}struct T { debug; n; }\n${SHOW}$FZ"
+refused G2 "to_json beside Serialize" 5 "$(made to_json Serialize)" "$JH$A#derive(Serialize)\nstruct T { to_json; }\n$END"
+refused G2 "to_json_a beside Deserialize" 5 "$(made to_json_a Deserialize)" "$JH$A#derive(Deserialize)\nstruct T { to_json_a; }\n$END"
+refused G3 "a set_x beside an x" 1 "1: #derive: field 'set_x' of T has the getter T_set_x, which is the setter of its field 'x' -- rename one of them" "${A}struct T { set_x; n; x; }\n$END"
+runs G3 "... with no x" '' "${A}struct T { set_x; n; }\nfn m(): i64 { var t: T; T_set_set_x(&t, 5); return T_set_x(&t) - 5; }\nsyscall(60, m());\n"
+# the getter and the fn take one parameter each: the last wins, with the warning, as before
+comp "$JH$A#derive(Serialize)\nstruct T { from_json; n; }\n$END"
+if [ "$rc" -eq 0 ] && grep -q "^warning:.*: duplicate fn 'T_from_json' (last definition wins" "$T/r.err"; then ok "G4: from_json beside Serialize builds, with the warning"
+else bad "G4: from_json beside Serialize — rc $rc, '$(grep -m1 -E '^(error|warning)' "$T/r.err")'"; fi
+
+echo "X — a type the walk does not read"
 mkdir "$T/x" && cp -r "$ROOT/src" "$T/x/src" && ln -s "$ROOT/lib" "$T/x/lib"
 sed -i 's/{ return PP_DFNPTR(base, p, end); }/{ return p; }/' "$T/x/src/frontend/lex/pp/derive.cyr"
 if cmp -s "$ROOT/src/frontend/lex/pp/derive.cyr" "$T/x/src/frontend/lex/pp/derive.cyr"; then bad "X1: the edit changes nothing"
@@ -183,7 +201,7 @@ if ! grep -q 'derive' "$T/r.err"; then ok "S1: a type and a printer other files 
 comp "${D}struct T { q: u128; }\n" --syntax-only
 if [ "$rc" -ne 0 ]; then ok "S2: a u128 is in no file"; else bad "S2: a u128 passes lint"; fi
 
-if [ "$rows" -lt 58 ]; then bad "only $rows rows ran (floor 58)"; fi
+if [ "$rows" -lt 66 ]; then bad "only $rows rows ran (floor 66)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"
