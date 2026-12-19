@@ -2032,8 +2032,8 @@ fn main(): i64 {
 - **`s.w[i]`** is read, assigned and compound-assigned as a local `T[N]`'s element is ([Subscripts](#subscripts-ai-6612-pi-678)):
   through a struct variable, a `*S`, `self`, a chain (`a.b.w[i]`, `n.next.w[i]`), a closure's capture and a call's
   result (`mk().w[i]` is read; assigning into that temporary is refused, `gp().w[i] = v` through a `: *S` call stores).
-  An f64 stored into an `f32` element rounds; its arithmetic takes an f32 operand, as any f32's does
-  (`l.mult[i] *= f32_from(0.5)`: a bare `0.5` there is an f64, and is warned).
+  An f64 stored into an `f32` element rounds; its arithmetic takes an f32 operand, as any f32's does: a float literal is
+  one (`l.mult[i] *= 0.5`, 6.7.23), an f64 variable is warned (write `f32_from(d)`).
   Under the [bounds-checked mode](#the-bounds-checked-mode-678) it is checked against the exact N, through a pointer
   as well.
 - **The whole field** `s.w` is not a value (`array field 'w' used as a value - ...`). One thing is done with it: it is
