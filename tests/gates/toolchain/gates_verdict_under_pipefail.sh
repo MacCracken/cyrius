@@ -181,9 +181,11 @@
 #   axis 4  a RED gate reaches its own FAIL verdict under bash -eo pipefail: STATIC, no
 #           assignment in a NOPIPE gate runs grep without `|| true` / `|| :` (fixtures: 5 failing,
 #           7 safe — a guarded `{ grep … || true; } | awk` is safe, read as failing until 6.7.19;
-#           an unguarded grep after `|| true;` still fails); and pe_lockfileex_reroute.sh with _xflock_win's negative-fd check deleted and
-#           embed_link_race_pe.sh with _embed_open's Windows arm renamed, each run from a scratch
-#           root where every build fails, end with their own `FAIL: <gate>` line naming that row.
+#           an unguarded grep after `|| true;` still fails), nor in a GASSIGN file (found ending there;
+#           its pipes are not axis 3's to judge); and pe_lockfileex_reroute.sh with _xflock_win's
+#           negative-fd check deleted and embed_link_race_pe.sh with _embed_open's Windows arm renamed,
+#           each run from a scratch root where every build fails, end with their own `FAIL: <gate>`
+#           line naming that row.
 #   axis 5  STATIC, over every shell gate under tests/gates and scripts/ (6.7.20): no assignment
 #           runs `ps … -p <pid>` unguarded. The pid is a process the gate watches, which can end
 #           between the gate's `kill -0` and the ps; ps then exits 1, and under pipefail the
@@ -266,6 +268,10 @@
 # axis 4 its 26 grep assignments. Run as `bash -eo pipefail <gate>` with a `sed` first on PATH that writes 4 KiB
 # at a time, it stops every time (rc 141, no output; 5 of 5); with one that pauses after its first 4 KiB it ends RED on
 # the false kmorder row (5 of 5). The fixed text reaches PASS, 361 rows, under both.
+# 6.7.22 (floors review, met): coverage_mode_corpus.sh's E3 looked up formats/protobuf.tcyr's number with an unguarded
+# grep: with that test gone `-e` ended the gate before the row saying so, and before axes S and CC. check_gate_census.sh
+# (its axis 6 victim) and release-gate.sh's list of the gates with a mutant had the shape too. In GASSIGN. Mutation:
+# any of the three at its pre-fix text -> axis 4 RED naming the line.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
@@ -594,8 +600,11 @@ na=$(_grep_assign "$D/gassign.fx" | wc -l | tr -d ' ')
 if [ -n "$(_grep_assign "$D/gsafe.fx")" ]; then
     _fail "axis 4: the assignment scanner reports a safe spelling: $(_grep_assign "$D/gsafe.fx" | tr '\n' ' ')"
 fi
-for g in $NOPIPE; do
-    [ -f "$g" ] || continue
+GASSIGN="tests/gates/memory/coverage_mode_corpus.sh
+tests/gates/toolchain/check_gate_census.sh
+scripts/release-gate.sh"
+for g in $NOPIPE $GASSIGN; do
+    if [ ! -f "$g" ]; then _fail "axis 4: $g is listed but missing"; continue; fi
     _grep_assign "$g" > "$D/gassign.out"
     if [ -s "$D/gassign.out" ]; then
         _fail "axis 4: $g assigns a grep's output with no \`|| true\` (with nothing found, \`-e\` ends the gate there):"
@@ -631,7 +640,7 @@ awk 'index($0, "fn _embed_open(") == 1 { s = 1 }
 printf 'not cyrius\n' > "$E4/tests/tcyr/crossos/embed_open_under_root.tcyr"
 _mutant embed_link_race_pe tests/gates/toolchain/embed_link_race_pe.sh \
     "axis 4: _embed_open's CYRIUS_TARGET_WIN arm does not return _embed_open_win(path, fl)"
-[ "$FAILS" = "$f4" ] && echo "  ok: axis 4: no grep assignment can end a NOPIPE gate; two mutants reach their own FAIL verdict under bash -eo pipefail, naming the mutated row"
+[ "$FAILS" = "$f4" ] && echo "  ok: axis 4: no grep assignment can end a NOPIPE or GASSIGN gate; two mutants reach their own FAIL verdict under bash -eo pipefail, naming the mutated row"
 
 # ── axis 5: no unguarded `ps -p <pid>` assignment in any shell gate (6.7.20) ───────────────
 # A gate that samples or inspects a process it started can run ps after that process ended; ps

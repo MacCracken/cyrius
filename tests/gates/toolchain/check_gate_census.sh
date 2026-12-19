@@ -180,7 +180,7 @@ grep -qx 'gate differential-smoke' "$D/dres" || _fail "the driver's scripts/diff
 echo "axis 6: the census goes RED on each mutant (anti-vacuous)"
 # 6a: one registered gate turned back into a bare `sh` line — the 6.6.6 shape.
 M="$D/m1"; _mkroot "$M"
-_victim=$(grep -m1 -E '^_chk_gate "\$ROOT/tests/gates/' "$M/scripts/check.sh")
+_victim=$(grep -m1 -E '^_chk_gate "\$ROOT/tests/gates/' "$M/scripts/check.sh" || true)
 [ -n "$_victim" ] || _fail "no _chk_gate registration to mutate"
 _vpath=$(printf '%s\n' "$_victim" | sed 's|^_chk_gate "\$ROOT/||; s|".*||')
 awk -v v="$_victim" '$0 == v && !done { sub(/^_chk_gate /, "sh "); done = 1 } { print }' \

@@ -287,7 +287,7 @@ else
         echo "         run by no host here (agnos, cx): $(_names '$1 == "peer" && ($4 == "agnos" || $4 == "cx") { print $2 }')and the arms of $(_names '$1 == "arm" { print $2 "(" $3 ")" }')"
         echo "         run by the cross-OS legs: $(_names '$1 == "peer" && $4 != "agnos" && $4 != "cx" { print $2 "(" $4 ")" }')"
     else bad "E2 $np peer(s) (want >= 20) and $na arm fn(s) (want >= 10): the reader of platform files went blind"; fi
-    k=$(grep -n '^tests/tcyr/formats/protobuf\.tcyr$' "$T/list" | cut -d: -f1)
+    k=$(grep -n '^tests/tcyr/formats/protobuf\.tcyr$' "$T/list" | cut -d: -f1 || true)
     if [ -z "$k" ] || [ ! -s "$T/u/$k" ]; then bad "E3 formats/protobuf.tcyr left no record: re-derive the row"
     else
         _cf_union $(grep -v "/u/$k\$" "$T/ulist") > "$T/union3"

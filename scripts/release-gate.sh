@@ -192,7 +192,7 @@ _rg_union_verdict() {
 # RG_MUTATE_JOBS sets the workers: a quarter of the CPUs, at most 4 (step 3b's sweep takes half).
 _rg_gate_mutants() {
     _RG_WHY=""
-    _rg_ml=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort)
+    _rg_ml=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort || true)
     _rg_mn=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -h '^# mutant:' {} + 2>/dev/null | grep -c . || true)
     if [ "${_rg_mn:-0}" = 0 ]; then
         _RG_WHY="no gate under $1/tests/gates declares a mutant — the reader is blind"; echo "$_RG_WHY" > "$2"; return 1
