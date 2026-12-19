@@ -54,8 +54,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: build_output_rename_checked: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL build_output_rename_checked: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL build_output_rename_checked: no compiler at $CC"; exit 1; }
 fail=0
 
 # ── axis 1 — no cbt/ site spells the rename syscall by NUMBER ────────────────────────
@@ -120,6 +120,11 @@ if [ ! -s "$D/cli" ]; then
   echo "FAIL build_output_rename_checked"; exit 1
 fi
 chmod +x "$D/cli"
+# The CLI has no cycc beside it, so it takes the home's (find_tools, cbt/core.cyr): a throwaway home
+# holding the compiler under test, never the caller's.
+mkdir -p "$D/home/bin"
+cp "$CC" "$D/home/bin/cycc" && chmod +x "$D/home/bin/cycc"
+CYRIUS_HOME="$D/home"; export CYRIUS_HOME
 W="$D/w"; mkdir -p "$W"
 printf 'fn main(): i64 { return 0; }\n' > "$W/a.cyr"
 printf 'export const x: number = 1;\nexport function f(a: number): number { return a + 1; }\n' > "$W/t.ts"

@@ -23,15 +23,24 @@
 #
 # Axis 4 is anti-vacuous: a "fix" that made the boxed primitives work by reverting the value
 # form would pass axes 1-3. The value form must still bind as a pair in the same file.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): a boxed_* fn gone; every box the same one; `tag` back
+# with its 6.6.0 meaning; Option no longer the value form; a one-variable bind of a pair accepted.
+# mutant: capability_gone lib/boxed.cyr - "fn boxed_is(b, expected): i64 {" => "fn boxed_is_gone(b, expected): i64 {" -> "axis 1: the boxed capability does not COMPILE"
+# mutant: one_shared_box lib/boxed.cyr - "fn boxed_new(t, value): i64 {\n    var b = alloc(16);\n" => "var _box_one = 0;\nfn boxed_new(t, value): i64 {\n    if (_box_one == 0) { _box_one = alloc(16); }\n    var b = _box_one;\n" -> "axis 1: boxed primitives compiled but returned 11"
+# mutant: tag_redefined lib/boxed.cyr - "fn boxed_tag(b): i64 {" => "fn tag(t): i64 { return t; }\nfn boxed_tag(b): i64 {" -> "axis 2: `tag(b)` COMPILED"
+# mutant: option_boxed_again lib/tagged.cyr - "enum Option: stack {" => "enum Option {" -> "axis 4: the value form regressed alongside the boxed form"
+# mutant: pair_bound_once src/frontend/parse/pair_check.cyr _pair_refuse_in_sync "ERR_MSG(S, \"a `: stack` enum returns two values — bind both: `var tag, val = f();`\", 72);" => "" -> "axis 4: a single-var bind of a pair COMPILED"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CYCC=${CYCC_BIN:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: boxed_union_primitives: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: boxed_union_primitives: $1"; exit 1; }
 
-[ -x "$CYCC" ] || fail "no cycc at $CYCC"
+[ -x "$CC" ] || fail "no compiler at $CC"
 [ -f "$ROOT/lib/boxed.cyr" ] || fail "lib/boxed.cyr is MISSING — the boxed capability was removed"
 
 cd "$ROOT"
@@ -60,7 +69,7 @@ fn main(): i64 {
     return 0;
 }
 EOF
-"$CYCC" < "$WORK/cap.cyr" > "$WORK/cap" 2>"$WORK/cap.err" \
+"$CC" < "$WORK/cap.cyr" > "$WORK/cap" 2>"$WORK/cap.err" \
     || fail "axis 1: the boxed capability does not COMPILE: $(grep -m3 error "$WORK/cap.err" || true)"
 chmod +x "$WORK/cap"
 set +e; "$WORK/cap"; RC1=$?; set -e
@@ -83,7 +92,7 @@ fn main(): i64 {
 }
 EOF
     set +e
-    "$CYCC" < "$WORK/loud.cyr" > "$WORK/loud.bin" 2>"$WORK/loud.err"; _rc=$?
+    "$CC" < "$WORK/loud.cyr" > "$WORK/loud.bin" 2>"$WORK/loud.err"; _rc=$?
     set -e
     [ "$_rc" -ne 0 ] || fail "axis 2: \`$_name\` COMPILED — a retired spelling must refuse, not return a value"
     grep -q "$_msg" "$WORK/loud.err" \
@@ -113,7 +122,7 @@ fn main(): i64 {
     return 0;
 }
 EOF
-"$CYCC" < "$WORK/distinct.cyr" > "$WORK/distinct" 2>/dev/null || fail "axis 3: did not compile"
+"$CC" < "$WORK/distinct.cyr" > "$WORK/distinct" 2>/dev/null || fail "axis 3: did not compile"
 chmod +x "$WORK/distinct"
 set +e; "$WORK/distinct"; RC3=$?; set -e
 [ "$RC3" -eq 0 ] || fail "axis 3: boxes are not distinct allocations (rc $RC3) — boxed_new is not boxing"
@@ -137,7 +146,7 @@ fn main(): i64 {
     return 0;
 }
 EOF
-"$CYCC" < "$WORK/coexist.cyr" > "$WORK/coexist" 2>/dev/null || fail "axis 4: coexistence did not compile"
+"$CC" < "$WORK/coexist.cyr" > "$WORK/coexist" 2>/dev/null || fail "axis 4: coexistence did not compile"
 chmod +x "$WORK/coexist"
 set +e; "$WORK/coexist"; RC4=$?; set -e
 [ "$RC4" -eq 0 ] || fail "axis 4: the value form regressed alongside the boxed form (rc $RC4)"
@@ -153,7 +162,7 @@ fn main(): i64 {
 }
 EOF
 set +e
-"$CYCC" < "$WORK/lossy.cyr" > "$WORK/lossy.bin" 2>"$WORK/lossy.err"; RCL=$?
+"$CC" < "$WORK/lossy.cyr" > "$WORK/lossy.bin" 2>"$WORK/lossy.err"; RCL=$?
 set -e
 [ "$RCL" -ne 0 ] || fail "axis 4: a single-var bind of a pair COMPILED — the value form's safety net is gone"
 

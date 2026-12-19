@@ -52,19 +52,13 @@
 # wine is not hardware: the release gate's cass leg is the verification on real Windows.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: build_config_windows_arm: no compiler at $CC"; exit 77; }
 command -v wine >/dev/null 2>&1 || { echo "SKIP: build_config_windows_arm: needs wine (exit 77: a SKIP, not a PASS)"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: build_config_windows_arm: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$W/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 mkdir -p "$W/whome"
 # wine's own HOME / XDG_CACHE_HOME stay under $W too: a fresh prefix writes $HOME/.cache.
 export WINEPREFIX="$WP" HOME="$W/whome" XDG_CACHE_HOME="$W/whome/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'

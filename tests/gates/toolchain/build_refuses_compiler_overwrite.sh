@@ -22,14 +22,21 @@
 # its empty output). Each output must now be a non-empty ELF that runs to its main's exit (7 and
 # 9). MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B
 # (refuses all) -> RED; the real compiler -> green. CHANGELOG [6.7.21]
+# Re-run by programs/dev/mutate.cyr (6.7.22): the guard gone.
+# mutant: no_guard cbt/commands/build_run.cyr cmd_build "if (_pb_tail_eq(output, _pb_cc) == 1) {" => "if (0 == 1) {" -> "the compiler binary was OVERWRITTEN"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CY="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: build_refuses_compiler_overwrite: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
-[ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
+# The CLI prefers the cycc BESIDE it (find_tools, cbt/core.cyr), so it is run from a directory that
+# holds the compiler under test: out of build/ it would compile with build/cycc whatever $CYCC says.
+mkdir -p "$D/cli"
+cp "$ROOT/build/cyrius" "$D/cli/cyrius" && cp "$CC" "$D/cli/cycc" && chmod +x "$D/cli/cyrius" "$D/cli/cycc" \
+    || { echo "  FAIL: cannot stage the CLI (build/cyrius) beside the compiler ($CC)"; exit 1; }
+CY="$D/cli/cyrius"
 # runs_to <binary> <exit>: a non-empty ELF that runs to that exit (the compiler emitted the program).
 runs_to() {
     [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || return 1
@@ -75,17 +82,19 @@ else
 fi
 
 # ── axis 3: THE DESTRUCTIVE COMBINATION — foreign src + inherited output = the compiler ──
-# Simulated by making the manifest's output BE the cyrius binary this build is running, so the
-# guard's `current_cc()` comparison has something to match without touching the real toolchain.
+# The manifest's output IS the compiler this build runs: a copy of the CLI in the project's build/
+# takes the cycc beside it, so the guard's `current_cc()` comparison matches without touching the
+# real toolchain.
 mkdir -p "$D/q/src" "$D/q/build"
 cd "$D/q"
-cp "$ROOT/build/cycc" "$D/q/build/cycc"
+cp "$CC" "$D/q/build/cycc"
+cp "$CY" "$D/q/build/cyrius"
 SENTINEL=$(sha256sum "$D/q/build/cycc" | awk '{print $1}')
 printf '[package]\nname = "ovw2"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/cycc"\n' > cyrius.cyml
 printf 'fn main(): i64 { return 7; }\nvar r = main();\n' > src/main.cyr
 printf 'fn foreign(): i64 { return 3; }\nvar rf = foreign();\n' > src/foreign.cyr
 set +e
-OUT3=$( CYCC_BIN="$D/q/build/cycc" "$CY" build src/foreign.cyr 2>&1 ); RC3=$?
+OUT3=$( "$D/q/build/cyrius" build src/foreign.cyr 2>&1 ); RC3=$?
 set -e
 AFTER=$(sha256sum "$D/q/build/cycc" | awk '{print $1}')
 case "$OUT3" in

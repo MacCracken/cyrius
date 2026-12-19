@@ -56,12 +56,21 @@
 # ⚠ NO `set -e`: a FAILING build is the DATA in rows 2/3. Under `bash -eo pipefail` (GitHub's `run:` shell) every
 # run that fails by design is `|| true` / `RC=0; .. || RC=$?`: the gate stopped with rc 1 and no verdict at the first
 # one (row 2's `OUT=$(.. build src/bad.cyr ..)`). CHANGELOG [6.7.19]
+# Re-run by programs/dev/mutate.cyr (6.7.22): M3, the flat 1.
+# mutant: flat_status cbt/build.cyr - "fmt_int_fd(fd, _cc_last_exit);" => "fmt_int_fd(fd, 1);" -> "failure names the compiler's REAL exit status"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CY="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: build_log_informative: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
 FAIL=0
 r() { if [ "$1" != "$2" ]; then echo "FAIL: $3 — expected '$2', got '$1'"; FAIL=1; else echo "  ok: $3"; fi; }
+
+# The CLI prefers the cycc BESIDE it (find_tools, cbt/core.cyr), so it is run from a directory that
+# holds the compiler under test: out of build/ it would compile with build/cycc whatever $CYCC says.
+mkdir -p "$D/cli"
+cp "$ROOT/build/cyrius" "$D/cli/cyrius" && cp "$CC" "$D/cli/cycc" && chmod +x "$D/cli/cyrius" "$D/cli/cycc" \
+  || { echo "FAIL: build_log_informative: cannot stage the CLI (build/cyrius) beside the compiler ($CC)"; exit 1; }
+CY="$D/cli/cyrius"
 
 mkdir -p "$D/src" "$D/build"
 printf '[package]\nname = "logdemo"\nversion = "0.1.0"\n\n[build]\nsrc = "src/main.cyr"\noutput = "build/logdemo"\n' > "$D/cyrius.cyml"
@@ -97,7 +106,7 @@ else echo "  ok: failing build still exits non-zero ($RC)"; fi
 mkdir -p "$D/bin" "$D/proj"
 cp "$CY" "$D/bin/cyrius" || { echo "FAIL: could not copy the CLI for the stub-compiler row"; FAIL=1; }
 printf 'fn main(): i64 { return 42; }\nvar r = main();\n' > "$D/stub.cyr"
-"$ROOT/build/cycc" < "$D/stub.cyr" > "$D/bin/cycc" 2>/dev/null
+"$CC" < "$D/stub.cyr" > "$D/bin/cycc" 2>/dev/null
 chmod +x "$D/bin/cycc" 2>/dev/null
 STUB_RC=0; ( ulimit -c 0; "$D/bin/cycc" >/dev/null 2>&1 ) || STUB_RC=$?
 if [ ! -s "$D/bin/cycc" ] || [ "$STUB_RC" = 0 ]; then

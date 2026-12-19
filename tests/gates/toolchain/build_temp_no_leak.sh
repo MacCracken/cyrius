@@ -43,6 +43,8 @@
 #     (Today the block is `if (tmp_out == 0)` — the output temp could not be created,
 #     6.7.18 — and the line is `if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }`.)
 #   This is a SEMANTIC mutation: it removes the cleanup, not a message.
+# Re-run by programs/dev/mutate.cyr (6.7.22): that cleanup dropped.
+# mutant: temp_kept cbt/build.cyr compile "        if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }\n        return _cbt_out_tmp_refused(output, ofd);" => "        return _cbt_out_tmp_refused(output, ofd);" -> "and leaks NO preprocessed temp"
 set -u
 # The CLI's temp base, derived exactly as cbt/build.cyr::_cbt_tmpbase derives it (6.6.9 bite
 # 9): an ABSOLUTE $TMPDIR with trailing slashes dropped, else /tmp. A fixed /tmp here would
@@ -51,7 +53,7 @@ case "${TMPDIR:-}" in /*) CTB=$(printf '%s' "$TMPDIR" | sed 's:/*$::'); [ -n "$C
 export CTB
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CYRIUS="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 fails=0
 
 check() {
@@ -59,9 +61,9 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-for b in cyrius cycc; do
-    if [ ! -x "$ROOT/build/$b" ]; then
-        echo "FAIL: build-temp-no-leak — build/$b not built"
+for b in "$ROOT/build/cyrius" "$CC"; do
+    if [ ! -x "$b" ]; then
+        echo "FAIL: build-temp-no-leak — $b not built"
         exit 1
     fi
 done
@@ -71,10 +73,14 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: build_temp_no_leak: mktemp -d fai
 trap 'chmod 700 "$T/ro" 2>/dev/null; rm -rf "$T"' EXIT
 
 # Hermetic toolchain, same reason as lint_reports_unparseable.sh: without this the
-# gate exercises whatever cycc happens to be installed rather than this tree's.
+# gate exercises whatever cycc happens to be installed rather than the one under test. The
+# CLI runs from that home's bin/: it prefers the cycc BESIDE it (find_tools, cbt/core.cyr),
+# so out of build/ it would compile with build/cycc whatever $CYCC says.
 mkdir -p "$T/home/bin"
-cp "$ROOT/build/cycc" "$T/home/bin/cycc"
-chmod +x "$T/home/bin/cycc"
+cp "$CC" "$T/home/bin/cycc"
+cp "$ROOT/build/cyrius" "$T/home/bin/cyrius"
+chmod +x "$T/home/bin/cycc" "$T/home/bin/cyrius"
+CYRIUS="$T/home/bin/cyrius"
 CYRIUS_HOME="$T/home"
 export CYRIUS_HOME
 
