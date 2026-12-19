@@ -72,7 +72,8 @@ fn _inl_bind_param(S, rec, k, lo): i64 {
     SLDEP(S, li, GSDEP(S) | _inl_pw(rec, k, 3));
     SLTYPE(S, li, t);
     if (_inl_pw(rec, k, 1) > 1) { _agg_ever_note(li, _inl_pw(rec, k, 1)); }   # its span came with the marks, not SLAGG
-    if (GLPTRP(S, li) == 1 || (t > 0 && t < 8)) { SSLICE_W(S, li, _inl_pw(rec, k, 4)); }
+    if (GLPTRP(S, li) == 1) { SSLICE_W(S, li, _inl_pw(rec, k, 4)); }
+    elif (t > 0 && t < 8) { SSLICE_W(S, li, _inl_pw(rec, k, 4)); }
     if (GLDSC(S, li) == 1) { S64(_dsc_tn + li * 8, _inl_pw(rec, k, 5)); }
     return 0;
 }

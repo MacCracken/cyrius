@@ -25,7 +25,7 @@
 #   T  the tools read the same lines: api-surface, cyrdoc and cbt/srcscan.cyr's walk (distlib, [embed])
 #
 # mutant: unknown_is_comment src/frontend/lex/derive_line.cyr DERIVE_MATRIX "if (k == 0) { return _drv_bad(d, 1, q, t - q); }" => "if (k == 0) { return 0; }" -> "U1"
-# mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "            return _drv_bad(d, 2, q, t - q);" => "            return 1;" -> "O1"
+# mutant: option_dropped src/frontend/lex/derive_line.cyr _drv_opts "            var r2 = _drv_bad(d, 2, q, t - q);" => "            var r2 = 1;" -> "O1"
 # mutant: array_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if (_pp_darray() == 1) {" => "if (is_enum == 2) { if (_pp_darray() == 1) {" -> "O4"
 # mutant: names_uncounted src/frontend/lex/pp/derive.cyr PP_DNAMES "    if (k == mcount) { return 0; }" => "    return 0;" -> "N1"
 # mutant: names_repeat src/frontend/lex/pp/derive.cyr PP_DNAME_SET "i * 8), nm) == 1) {" => "i * 8), nm) == 2) {" -> "N2"
@@ -45,7 +45,7 @@
 # mutant: matrix_count_pointer src/frontend/lex/pp/matrix.cyr PP_DMAT_COUNT "ok = load64(_pp_dptee + fi * 8) == 0;" => "ok = 1;" -> "M5"
 # mutant: matrix_block_any src/frontend/lex/pp/matrix.cyr PP_DMAT_ELEM "if (PP_DFIELD_INT(S, fi) == 64) {" => "if (fi >= 0) {" -> "M4"
 # mutant: matrix_elem_any src/frontend/lex/pp/matrix.cyr PP_DMAT_MARK "if (PP_DARR_FAM(S, i) + _pp_dunseen(PP_DFT(S, i)) == 0) {" => "if (PP_DARR_FAM(S, i) == 1) {" -> "M4"
-# mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { return _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
+# mutant: no_separator src/frontend/lex/derive_line.cyr _drv_opts "if (load8(b + q) != 44) { var r3 = _drv_bad(d, 3, q, _drv_tok(b, q, e) - q); return r3; }" => "if (load8(b + q) != 44) { return 1; }" -> "P3"
 # mutant: open_is_comment src/frontend/lex/derive_line.cyr DERIVE_MATRIX "if (load8(b + e) != 41) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (load8(b + e) != 41) { return 0; }" -> "P4"
 # mutant: open_at_eof src/frontend/lex/derive_line.cyr DERIVE_MATRIX "if (e >= n) { return _drv_bad(d, 4, p, _drv_trim(b, p, e) - p); }" => "if (e >= n) { return 0; }" -> "P5"
 # mutant: no_boundary src/frontend/lex/derive_line.cyr DERIVE_MATRIX "    if (LEXATTRBOUND(b, e + 1, n, 0) == 0) { return 0; }" => "" -> "C2"

@@ -96,6 +96,7 @@ fn _cve05_guard_gate(): i64 {
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/undef.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/factor.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/intrin.cyr"));
+    fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/lanes.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/term.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/expr/pexpr.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/table.cyr"));
@@ -106,6 +107,7 @@ fn _cve05_guard_gate(): i64 {
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/call_kind.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/call_agg.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/call.cyr"));
+    fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/inline.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/traits.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/const_eval.cyr"));
     fail = fail + _cve05_scan(_root_path("src/frontend/parse/fn/impl.cyr"));

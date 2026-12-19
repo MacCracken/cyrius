@@ -32,7 +32,7 @@
 # mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
 # mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
 # mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
-# mutant: array_setter_called src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "_pp_inl_add(_pp_inl_hash3(S + 0x197020, \"set_\", S + 0x1FC000 + fi * 32));" => "" -> "axis4 x86_64 set_element"
+# mutant: array_setter_called src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "_pp_inl_add(_pp_inl_hash3(_pp_dsn, \"set_\", PP_DFN(S, fi)));" => "" -> "axis4 x86_64 set_element"
 # mutant: store_ignored src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_ef + k * 8) == 1) { return 0; }" => "" -> "f(&x, x): the body stores first"
 # mutant: argument_skipped src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_br + k * 8) == 0) { return 1; }" => "return 1;" -> "axis6 and_divides inlined"
 # mutant: skipped_after_return src/frontend/parse/fn/inline.cyr _ila_body "if (ret == 1) { seen = 1; br = 0; }" => "if (ret == 1) { seen = 1; }" -> "axis6 after_a_return inlined"
