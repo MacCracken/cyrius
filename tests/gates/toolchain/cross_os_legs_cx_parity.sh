@@ -40,6 +40,8 @@
 # 6.7.21 (D3's review) — async_relay_moves_back_only_files in CO_CXP: a guest has no fstat, and on ecb's and
 # ach's cxvm the relay's move-back took /dev/zero's seek for a move (answered 1, the tail lost). Mutation
 # (measured): dropped from CO_CXP → axis 3 red.
+# 6.7.22 (a12) — atomic_write_flush_answer in CO_CXW: cass's cxvm hands a guest -22 for a flush Windows
+# refuses (programs/cxvm.cyr _cx_host_flushed). Mutation (measured): dropped from CO_CXW → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -85,7 +87,8 @@ grep -q '^_co_cxw_posix() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_posi
 grep -q '^_co_cxw_cass() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_cass"
 _cxw=$(sed -n 's/^CO_CXW="\(.*\)"$/\1/p' "$CO" | head -1)
 for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo \
-    getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only; do
+    getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only \
+    atomic_write_flush_answer; do
     case " $_cxw " in *" $f "*) ;; *) fail "axis 3: CO_CXW ($_cxw) does not name $f" ;; esac
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done
