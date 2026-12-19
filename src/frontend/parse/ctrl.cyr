@@ -495,7 +495,7 @@ fn _ie_branch(S, st): i64 {
     _iel_branch(S, ln);
     _fpk_want = fk;
     _hl_bare_val(S, bti, GTI(S));   # 6.7.10 (B7-1): a handle of 8 B or less is its struct
-    if (_err_n + _tsc_n == en) { _ie_kind(S, st, bti); }   # 6.7.23: a branch that reported an error has no kind to differ
+    if (_err_n + _tsc_n == en) { _ie_kind(S, st, bti); }   # 6.7.23: after its own error a branch has no kind
     if (PEEKT(S) == 5) {
         ERR_MSG(S, "an if expression branch holds one expression, without ';' - an if statement runs statements", 91);
         _ie_skip_block(S);
