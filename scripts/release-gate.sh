@@ -222,7 +222,8 @@ _rg_stop() {
     _rg_sl=""; _rg_sq=$1
     while [ -n "$_rg_sq" ]; do
         _rg_sl="$_rg_sl $_rg_sq"; _rg_sn=""
-        for _rg_sp in $_rg_sq; do _rg_sn="$_rg_sn $(ps -o pid= --ppid "$_rg_sp" 2>/dev/null | tr '\n' ' ')"; done
+        # (ps exits 1 for a process with no child: under pipefail that would end the stop half way)
+        for _rg_sp in $_rg_sq; do _rg_sn="$_rg_sn $({ ps -o pid= --ppid "$_rg_sp" 2>/dev/null || true; } | tr '\n' ' ')"; done
         _rg_sq=$(echo $_rg_sn)
     done
     kill -TERM $_rg_sl 2>/dev/null || true

@@ -38,7 +38,7 @@ for t in git timeout ps; do
 done
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 LEFT=""
-trap '[ -z "$LEFT" ] || kill -KILL $LEFT 2> /dev/null; rm -rf "$W"' EXIT
+trap '[ -z "$LEFT" ] || kill -KILL $LEFT 2> /dev/null || true; rm -rf "$W"' EXIT
 . "$ROOT/tests/gates/gate.inc"
 
 # tree <name> <header line> <body>: a tree with one lib fn, this compiler and one gate
@@ -98,10 +98,13 @@ if [ -s "$W/deep" ]; then
     if [ "$(ps -o pgid= -p "$d" | tr -d ' ')" != "$(ps -o pgid= -p "$top" | tr -d ' ')" ]; then ok "S1 premise: the run under timeout is in another process group"; else bad "S1 premise: the run under timeout is in another process group"; fi
     _rg_stop "$top"
     i=0; while { kill -0 "$u" 2> /dev/null || kill -0 "$d" 2> /dev/null; } && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-    if kill -0 "$top" 2> /dev/null || kill -0 "$u" 2> /dev/null || kill -0 "$d" 2> /dev/null; then bad "S1 what it started is gone"; else ok "S1 what it started is gone"; fi
+    if kill -0 "$top" 2> /dev/null || kill -0 "$u" 2> /dev/null || kill -0 "$d" 2> /dev/null; then bad "S1 what it started is gone"
+    else ok "S1 what it started is gone"; LEFT="$other"; fi
     if kill -0 "$other" 2> /dev/null; then ok "S1 a process it did not start still runs"; else bad "S1 a process it did not start still runs"; fi
 else bad "S1 the processes to stop did not start"; fi
-kill "$other" 2> /dev/null; wait "$other" 2> /dev/null
+kill "$other" 2> /dev/null || true
+wait "$other" 2> /dev/null || true   # its status is the signal's
+[ "$LEFT" != "$other" ] || LEFT=""   # all gone: the trap signals no pid that could be another's by now
 
 # ── W: the wiring ─────────────────────────────────────────────────────────────────────────────────
 sed 's/^[ \t]*#.*//' "$RG" > "$W/rg.code"
