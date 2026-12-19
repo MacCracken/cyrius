@@ -82,14 +82,15 @@ check() {
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
 
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: $G — build/cycc not built"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: $G — no compiler at $CC"; exit 1; }
 command -v timeout > /dev/null 2>&1 || { echo "FAIL: $G — needs timeout(1)"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
 # THIS tree's cyrlint — never build/cyrlint, the store or PATH. cycc on empty stdin exits 0 and
 # emits a runnable binary, so a tiny output is a failed build, not a tool.
-if ! "$ROOT/build/cycc" < "$ROOT/programs/cyrlint.cyr" > "$T/cyrlint" 2> "$T/build.err"; then
+if ! "$CC" < "$ROOT/programs/cyrlint.cyr" > "$T/cyrlint" 2> "$T/build.err"; then
     echo "FAIL: $G — programs/cyrlint.cyr does not build"; sed -n '1,5p' "$T/build.err"; exit 1
 fi
 if [ "$(wc -c < "$T/cyrlint")" -lt 20000 ]; then
@@ -124,10 +125,10 @@ marked() {   # $1 file, $2 marker -> the line numbers that END in `# <marker>`
     grep -nE "# $2\$" "$1" | cut -d: -f1 | paste -sd' ' - || :
 }
 count() { if [ -z "$1" ]; then echo 0; else echo "$1" | wc -w | tr -d ' '; fi; }
-# compile + run with build/cycc under a 10 s timeout; stdout -> $T/po, stderr -> $T/pe.
+# compile + run with $CC under a 10 s timeout; stdout -> $T/po, stderr -> $T/pe.
 run_prog() {
     PRC=0
-    if ! "$ROOT/build/cycc" < "$1" > "$T/prog" 2> "$T/prog.err"; then PRC=nocompile; return; fi
+    if ! "$CC" < "$1" > "$T/prog" 2> "$T/prog.err"; then PRC=nocompile; return; fi
     chmod +x "$T/prog"
     timeout 10 "$T/prog" > "$T/po" 2> "$T/pe" || PRC=$?
 }

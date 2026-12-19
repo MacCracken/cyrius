@@ -48,8 +48,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: deps_lock_covers_every_file: mkte
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: deps_lock_covers_every_file: no compiler at $CC"; exit 1; }
 command -v sha256sum > /dev/null 2>&1 || { echo "FAIL: sha256sum missing — this gate's expected hashes come from it"; exit 1; }
 
 CLI="$D/cyrius"

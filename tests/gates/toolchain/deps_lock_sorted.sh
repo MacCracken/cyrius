@@ -35,8 +35,8 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: deps_lock_sorted: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: deps_lock_sorted: no compiler at $CC"; exit 1; }
 
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: deps_lock_sorted: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
@@ -45,7 +45,7 @@ fail() { echo "FAIL: deps_lock_sorted: $1"; exit 1; }
 # Build the CLI FROM SOURCE — the installed `cyrius` is whatever was last released and
 # would test the wrong binary.
 ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$WORK/cyrius" ) 2>/dev/null \
-    || fail "could not build cbt/cyrius.cyr with build/cycc"
+    || fail "could not build cbt/cyrius.cyr with $CC"
 chmod +x "$WORK/cyrius"
 
 V=$(cat "$ROOT/VERSION")

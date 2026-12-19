@@ -162,8 +162,9 @@ check() {
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
 
-if [ ! -x "$ROOT/build/cycc" ]; then
-    echo "FAIL: cyrlint-cross-line — build/cycc not built"
+CC=${CYCC:-"$ROOT/build/cycc"}
+if [ ! -x "$CC" ]; then
+    echo "FAIL: cyrlint-cross-line — no compiler at $CC"
     exit 1
 fi
 command -v timeout > /dev/null 2>&1 || { echo "FAIL: cyrlint-cross-line — needs timeout(1)"; exit 1; }
@@ -178,7 +179,7 @@ LX="$ROOT/tests/fixtures/lint_lexical"
 # that produces an empty/tiny file, stops the gate: cycc on empty stdin exits 0 and
 # emits a runnable binary, so an unbuilt tool would otherwise score a fake PASS.
 build_one() {   # $1 source, $2 dest
-    if ! "$ROOT/build/cycc" < "$1" > "$2" 2> "$T/build.err"; then
+    if ! "$CC" < "$1" > "$2" 2> "$T/build.err"; then
         echo "FAIL: cyrlint-cross-line — could not build $1"; sed -n '1,5p' "$T/build.err"; exit 1
     fi
     if [ ! -s "$2" ] || [ "$(wc -c < "$2")" -lt 20000 ]; then
@@ -190,7 +191,7 @@ BIN="$T/home/bin"
 mkdir -p "$BIN" "$T/h" "$T/w"
 build_one "$ROOT/programs/cyrlint.cyr" "$BIN/cyrlint"
 build_one "$ROOT/cbt/cyrius.cyr" "$BIN/cyrius"
-cp "$ROOT/build/cycc" "$BIN/cycc"
+cp "$CC" "$BIN/cycc"
 L="$BIN/cyrlint"
 build_one "$ROOT/programs/cyrfmt.cyr" "$BIN/cyrfmt"
 build_one "$ROOT/programs/cyrdoc.cyr" "$BIN/cyrdoc"
@@ -229,12 +230,12 @@ cli_run() {
     if [ "$CRC" -eq 124 ]; then echo "TIMEOUT cyrius $*" >> "$T/hard"; fi
 }
 
-# compile + run a fixture with build/cycc; RUN_RC = the program's exit code. The program
+# compile + run a fixture with $CC; RUN_RC = the program's exit code. The program
 # runs under the same 10 s timeout as cyrlint (round 3): a fixture miscompiled into a
 # loop used to hang the gate, and check.sh with it. A timeout is a HARD failure, logged
 # as PROGTIMEOUT (so it does not trip lint_run's fail-fast, which is for a hung cyrlint).
 run_prog() {   # $1 source
-    if ! "$ROOT/build/cycc" < "$1" > "$T/prog" 2> "$T/prog.err"; then
+    if ! "$CC" < "$1" > "$T/prog" 2> "$T/prog.err"; then
         echo "  FAIL: $1 does not compile"; sed -n '1,3p' "$T/prog.err"; fails=$((fails + 1)); RUN_RC=x; return
     fi
     if [ ! -s "$T/prog" ]; then echo "  FAIL: $1 compiled to an empty file"; fails=$((fails + 1)); RUN_RC=x; return; fi
@@ -407,7 +408,7 @@ check "runtime: same-line, after-a-wrapped-';' and after-'}' declarations read z
 check "runtime: …their declaration-order twin reads all four (100 + 1 + 2 + 4 + 8)" 115 "$MLO"
 check "declarations mid-line: order by OFFSET, the ';' chain across lines, after a '}' (ref and target)" "2:SL_B:2|4:SL_D:5|6:SL_F:7|8:SL_H:11" "$(iw "$IO/mid_line_decls.cyr")"
 check "  …and the ordered twin stays silent" "" "$(iw "$IO/mid_line_decls_ordered.cyr")"
-if "$ROOT/build/cycc" < "$IO/missing_semi.cyr" > /dev/null 2>&1; then ms=compiles; else ms=rejected; fi
+if "$CC" < "$IO/missing_semi.cyr" > /dev/null 2>&1; then ms=compiles; else ms=rejected; fi
 check "  (premise: missing_semi does NOT compile — it is the file-in-progress case)" rejected "$ms"
 check "a declaration missing its ';' or '=' does not blind the rule to the rest of the file" "6:MS_B:7" "$(iw "$IO/missing_semi.cyr")"
 

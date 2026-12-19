@@ -44,6 +44,7 @@
 # removed -> C7a C7b RED.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 G=deps_verify_crlf_checkout
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
@@ -230,14 +231,7 @@ else bad "C7b port (rc $r1$r2$r3$r4): $(grep -i 'gitattributes\|error' "$W/c7a.o
 if command -v wine > /dev/null 2>&1; then
     WP="$W/wine"; WHM="$W/whome"
     export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
-    _wine_down() {
-        [ -d "$WP" ] || return 0
-        _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-        WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-        WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-        rm -rf "$_ws" || true
-    }
-    trap '_wine_down; rm -rf "$W"' EXIT
+    trap '_wine_down "$WP"; rm -rf "$W"' EXIT
     HW=$(winepath -w "$H" 2> /dev/null)
     "$CC" < src/main_win.cyr > "$W/cc_win" 2> /dev/null && chmod +x "$W/cc_win" \
       && "$W/cc_win" < cbt/cyrius.cyr > "$W/cyrius.exe" 2> "$W/pe.err" && [ -s "$W/cyrius.exe" ] \

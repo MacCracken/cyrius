@@ -61,8 +61,9 @@
 #   `walk = 0` back in _embed_open (the arm64-macOS skip)        axis 4 FAIL
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.12]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: embed_link_race_pe: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: embed_link_race_pe: no compiler at $CC"; exit 77; }
 MF="$ROOT/cbt/manifest.cyr"
 FW="$ROOT/lib/fs_win.cyr"
 TC="$ROOT/tests/tcyr/crossos/embed_open_under_root.tcyr"
@@ -76,14 +77,7 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: embed_link_race_pe: mktemp -d fai
 # dir, which `wineserver -k` leaves behind (the pe_last_error_reroute.sh shape). CHANGELOG [6.6.17]
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); }
@@ -253,7 +247,6 @@ else
             grade "PE" "$D/w.out" "$wrc" 30
         fi
     fi
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
 fi
 
 echo "$pass passed, $fail failed"

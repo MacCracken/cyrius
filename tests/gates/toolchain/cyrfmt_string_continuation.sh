@@ -40,8 +40,8 @@
 #                                code. Without this, `fmt = cat` scores 5/5.
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: cyrfmt_string_continuation: no compiler at $CC"; exit 77; }
 [ -f "$ROOT/programs/cyrfmt.cyr" ] || { echo "SKIP: programs/cyrfmt.cyr missing"; exit 77; }
 
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: cyrfmt_string_continuation: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

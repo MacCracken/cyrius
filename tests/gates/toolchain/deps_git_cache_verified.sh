@@ -139,7 +139,7 @@ case "${TMPDIR:-}" in /*) CTB=$(printf '%s' "$TMPDIR" | sed 's:/*$::'); [ -n "$C
 export CTB
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 OS=$(uname -s 2>/dev/null || echo unknown)
 command -v git >/dev/null 2>&1 || { echo "SKIP: deps_git_cache_verified: git not found"; exit 77; }
 HAVE_PY=1; command -v python3 >/dev/null 2>&1 || HAVE_PY=0
@@ -184,7 +184,7 @@ if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
     [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: deps_git_cache_verified: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
     cp "$CYRIUS_GATE_CLI" "$W/cyrius"
 else
-    [ -x "$CC" ] || nohost "build/cycc missing"
+    [ -x "$CC" ] || nohost "no compiler at $CC"
     ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null ) \
         || nohost "could not build cbt/cyrius.cyr"
     [ -s "$W/cyrius" ] || nohost "cbt/cyrius.cyr built an EMPTY binary"

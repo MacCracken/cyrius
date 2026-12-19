@@ -18,7 +18,7 @@
 #   1  the filed repro verbatim — compiles for cx and exits 0 on cxvm.
 #   2  tests/tcyr/platform/cx_stdlib_harness.tcyr compiles to a real CYX and
 #      runs on cxvm with every assertion passing.
-#   3  the same .tcyr passes NATIVELY (build/cycc) — so a cx-only green cannot
+#   3  the same .tcyr passes NATIVELY (the compiler under test) — so a cx-only green cannot
 #      come from a file that is vacuous everywhere.
 #   4  the assertion COUNT the run reports is checked against the count derived
 #      from the source by grep — a different way of arriving at the same
@@ -88,9 +88,9 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 TCYR=tests/tcyr/platform/cx_stdlib_harness.tcyr
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: cx_tcyr_runs: no compiler at $CC"; exit 77; }
 [ -f src/main_cx.cyr ] || { echo "SKIP: src/main_cx.cyr missing"; exit 77; }
 [ -f programs/cxvm.cyr ] || { echo "SKIP: programs/cxvm.cyr missing"; exit 77; }
 [ -f "$TCYR" ] || { echo "FAIL: $TCYR missing — the cx row has nothing to run"; exit 1; }
@@ -100,7 +100,7 @@ trap 'rm -rf "$T"' EXIT
 
 build() {   # $1 = source, $2 = out binary
     if ! cat "$1" | "$CC" > "$2" 2> "$T/b.err"; then
-        echo "FAIL: building $1 with build/cycc failed"
+        echo "FAIL: building $1 with $CC failed"
         head -3 "$T/b.err" || true
         exit 1
     fi

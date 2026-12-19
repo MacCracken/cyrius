@@ -50,8 +50,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: deps_relock_refused: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: deps_relock_refused: no compiler at $CC"; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "SKIP: deps_relock_refused: git not found"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: deps_relock_refused: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
