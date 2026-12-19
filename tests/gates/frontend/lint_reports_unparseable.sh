@@ -74,6 +74,7 @@
 # "warn and lint anyway" (return 0) -> axis 12 RED (10 rows; its 2 ANTI-VACUOUS rows green), every other axis green.
 # 6.7.23 (axis 20): mutants programs/dev/mutate.cyr replays.
 # mutant: sibling_refused src/frontend/lex/pp/serialize.cyr _pp_dunseen "    if (_syntax_only == 0) { return 0; }" => "    if (_syntax_only < 2) { return 0; }" -> "d_union is LINTED, not refused"
+# mutant: vec_refused src/frontend/lex/pp/serialize.cyr _pp_dunseen "\"Str cstring u128 \"" => "\"Str cstring Vec u128 \"" -> "d_vec is LINTED, not refused"
 # mutant: never_passed src/frontend/lex/pp/serialize.cyr _pp_dunseen "return _pp_dword_in(t, \"Str cstring u128 \") == 0;" => "return 1;" -> "has no codec in any file: refused"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -925,7 +926,7 @@ check "ANTI-VACUOUS: tg3 with a real syntax error is still refused, naming it" "
 # plain compile of it alone still refuses the type by name. A type that can have no codec in any file is refused here
 # too, and a real error behind the derive is found.
 echo "axis 20 — a derive over a SIBLING file's derived struct passes --syntax-only and lint:"
-printf '#derive(Serialize)\nstruct Pt { x: f64; }\n' > "$T/w/d_ctx.cyr"
+printf '#derive(Serialize)\nstruct Pt { x: f64; }\n#derive(Serialize)\nstruct Vec { x: f64; y: f64; }\n' > "$T/w/d_ctx.cyr"
 dlint() {   # <name> <the derive and its type> <what a plain compile of it alone says>
     printf '%b\nvar r = 0;\n' "$2" > "$T/w/$1.cyr"
     d_rc=0; ( cd "$T/w" && "$CYCC" --allow-undef < "$1.cyr" > /dev/null 2> "$T/cd" ) || d_rc=$?
@@ -940,6 +941,9 @@ dlint() {   # <name> <the derive and its type> <what a plain compile of it alone
 dlint d_arr '#derive(Serialize)\nstruct Sq { two: Pt[2]; }' "'two' is an array of another type"
 dlint d_union '#derive(Serialize)\nenum Sh: union { Ci(f64); Po(Pt); }' "variant 'Po' of Sh carries Pt"
 dlint d_matrix '#derive(Serialize, matrix = g(r, c))\nstruct Gr { g: *Pt; r; c; }' "'g' of Gr holds no block"
+# `Vec` is a name a project may give a struct of its own (a math vector) and derive: lint cannot call it codec-less.
+dlint d_vec '#derive(Serialize)\nstruct Sv { two: Vec[2]; }' "'two' is an array of another type"
+dlint d_vpay '#derive(Serialize)\nenum Sh: union { Ci(f64); Po(Vec); }' "variant 'Po' of Sh carries Vec"
 for d_t in 'struct Sq { two: Str[2]; }' 'enum Sh: union { Ci(f64); Po(u128); }'; do
     printf '#derive(Serialize)\n%s\nvar r = 0;\n' "$d_t" > "$T/w/d_never.cyr"
     rc=$(lint d_never.cyr)
