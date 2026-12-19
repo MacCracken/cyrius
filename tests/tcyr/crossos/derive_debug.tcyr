@@ -4,7 +4,8 @@
 #   T  every row of the issue's table, in both forms: a struct, a unit struct, a tuple struct, a Vec and an array, a variant
 #      that carries nothing and one with fields, a bool, an integer
 #   N  nested two levels deep and more: a struct in a Vec in a struct, a variant's payload, a Vec of Vecs; itself in its Vec
-#   K  every field kind: the integers at both ends of their width, a u64 over 2^63, a pointer, a tuple, Vecs of each
+#   K  every field kind: the integers at both ends of their width, a u64 over 2^63, a pointer, a tuple, Vecs of each, a
+#      `*fn( .. )` however it is spelled, the field after it and a payload
 #   F  floats at both thresholds, f64 and f32, with their neighbours; -0.0, NaN, the infinities; 2^-25, an exact tie
 #   Q  text: the named escapes, the other control characters, what stands as it is
 #   Z  a 0 handle, a 0 struct pointer, a value no variant has
@@ -48,6 +49,13 @@ struct Deep { law: Fluid; rows: Vec<Vec<f64>>; nodes: Vec<Node>; pair: PvV3[2]; 
 
 #derive(Debug)
 struct Ints { a: i8; b: i16; c: i32; d: i64; e: u8; f: u16; g: u32; h: u64; i; p: *i64; }
+#derive(Debug)
+struct Fns { a; f: *fn(i64, *i64): (i64, i64); g: **fn(Vec<i64>): *i64; h: *fn; k: *fn (   # a comment; with a ( and a }
+        *fn(i64): i64
+    ) : *fn(i64): i64; d: *fn(i64): dyn Draws; z: i8; }
+trait Draws { fn draw(self): i64; }
+#derive(Debug)
+enum FnE: union { Fv(*fn(i64): i64); Fw(**fn()); Fb(*fn); Fn(i64); }
 #derive(Debug)
 struct Seq { t: (i64, f64, bool); a: i16[3]; b: u8[2]; c: f32[2]; d: bool[2]; e: u64[1]; tail: i8; }
 #derive(Debug)
@@ -163,6 +171,17 @@ fn kinds(): i64 {
     var x = new();
     i.debug(x, 0);
     assert_eq(str_contains_cstr(str_builder_build(x), "h: 9223372036854775808, "), 1, "K: 2^63");
+    var c: Fns;
+    for (var i = 0; i < 6; i += 1) { store64(&c + i * 8, i + 1); }
+    c.z = 0 - 7;
+    assert_eq(one(&Fns_debug, &c, "Fns { a: 1, f: 2, g: 3, h: 4, k: 5, d: 6, z: -7 }"), 1, "K: a *fn( .. ) and the field after it");
+    var e: FnE = Fv(0);
+    var w: FnE = Fw(0);
+    var b: FnE = Fb(0);
+    store64(&e + 8, 8); store64(&w + 8, 9); store64(&b + 8, 10);
+    assert_eq(one(&FnE_debug, &e, "Fv(8)") & one(&FnE_debug, &w, "Fw(9)") & one(&FnE_debug, &b, "Fb(10)"), 1, "K: ... a payload");
+    e = Fn(5);
+    assert_eq(one(&FnE_debug, &e, "Fn(5)"), 1, "K: ... and the variant after it");
     var s: Seq;
     memset(&s, 0, sizeof(Seq));
     store64(&s, 0 - 3); store64(&s + 8, 0.5); store64(&s + 16, 1);

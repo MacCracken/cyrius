@@ -173,7 +173,7 @@ refused F1 "serde_floats on an enum" "error:<source>:1:1: #derive(Serialize, ser
 refused F2 "as an option of Deserialize" "error:<source>:1:22: #derive(Deserialize): unknown option 'serde_floats' (it takes validate)" "#derive(Deserialize, serde_floats)\n$S"
 refused F3 "with a value" "error:<source>:1:33: #derive(Serialize): expected ',' or ')' before '='" "#derive(Serialize, serde_floats = 1)\n$S"
 MQ="matrix takes a block's field and its two counts': matrix = cov(rows, cols)"
-MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; }\nsyscall(60, 7);\n"
+MS="struct Mx { cov; rows; cols; s: Str; n: i8; f: f64; a: i64[2]; p: *i64; d: *Str; w: **f64; g: *Vec<f64>; c: *fn(i64): *f64; b: *fn; }\nsyscall(60, 7);\n"
 refused M1 "matrix with no value" "error:<source>:1:26: #derive(Serialize): $MQ" "#derive(Serialize, matrix)\n$MS"
 refused M1 "... a block alone" "error:<source>:1:32: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov)\n$MS"
 refused M2 "one count" "error:<source>:1:37: #derive(Serialize): $MQ" "#derive(Serialize, matrix = cov(rows))\n$MS"
@@ -182,11 +182,11 @@ refused M2 "... a number" "error:<source>:1:39: #derive(Serialize): $MQ" "#deriv
 refused M3 "a block that is no field" "error:<source>:1:29: #derive(Serialize, matrix): 'cv' of Mx is no field of it" "#derive(Serialize, matrix = cv(rows, cols))\n$MS"
 refused M3 "... a count, on a second line" "error:<source>:2:39: #derive(Serialize, matrix): 'col' of Mx is no field of it" \
     "#derive(Serialize, writer)\n#derive(Serialize, matrix = cov(rows, col))\n$MS"
-for w in s n f a d w g; do
+for w in s n f a d w g c b; do
     refused M4 "a block that holds none ($w)" "error:<source>:1:29: #derive(Serialize, matrix): '$w' of Mx holds no block -- it is a *T, T one of i8..i64, u8..u64, f64, f32, bool or a struct #derive'd above, or an untyped field (of f64)" \
         "#derive(Serialize, matrix = $w(rows, cols))\n$MS"
 done
-for w in s f a p d; do
+for w in s f a p d c b; do
     refused M5 "a count that holds none ($w)" "error:<source>:1:33: #derive(Serialize, matrix): '$w' of Mx is no integer field, and holds no count" \
         "#derive(Serialize, matrix = cov($w, cols))\n$MS"
 done
@@ -311,6 +311,6 @@ if tool walk "$T/walk.src"; then
     if [ "$g" = "0 0 0" ]; then ok "T6: and no refused line, no comment"; else bad "T6: the walk says '$g', want '0 0 0'"; fi
 fi
 
-if [ "$rows" -lt 101 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 101)"; exit 1; fi
+if [ "$rows" -lt 106 ]; then echo "FAIL: derive_options_refused — only $rows rows ran (floor 106)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_options_refused — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_options_refused — $rows rows: a #derive(..) line the compiler does not know stops the build and names the word; the tools read the same lines"

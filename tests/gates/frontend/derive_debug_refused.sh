@@ -20,6 +20,7 @@
 # mutant: below_unknown src/frontend/lex/pp/debug.cyr PP_DBG_HAS "return _pp_dfwd_of(tn, 8) != 0;" => "return 0;" -> "P6"
 # mutant: name_on_enum src/frontend/lex/pp/derive.cyr PP_PARSE_STRUCT_DEF "if (is_enum == 1) { if ((_pp_dopt & 64) != 0) {" => "if (is_enum == 2) { if ((_pp_dopt & 64) != 0) {" -> "O6"
 # mutant: name_last_wins src/frontend/lex/pp/derive.cyr _pp_dopts_add "if ((_pp_dopt & 64) != 0) {" => "if (_pp_dopt < 0) {" -> "O5"
+# mutant: fnptr_dyn_left src/frontend/lex/pp/derive.cyr PP_DFNPTR "{ p = PP_DTYPE(base, p, end); }" => "{ _pp_dlen = 0; }" -> "L3"
 # mutant: debug_is_codec src/frontend/lex/pp/serialize.cyr PP_DERIVE_ENUM "        if (PP_DERIVE_CODEC(r) == 0) { return 0; }" => "" -> "J1"
 # mutant: lint_refuses src/frontend/lex/pp/debug.cyr PP_DBG_NEEDS "_pp_dcarry + _syntax_only + _allow_undef == 0" => "_pp_dcarry + _allow_undef == 0" -> "S1"
 set -u
@@ -131,6 +132,9 @@ g=$(CYRIUS_DCE_VERBOSE=1 "$CC" < "$T/r.cyr" 2>&1 > /dev/null | sed -n 's/^  dead
 w='E_debug K_debug T_debug _E_debug_at _K_debug_at _T_debug_at _cy_dbg_at _cy_dbg_end _cy_dbg_esc _cy_dbg_i64 _cy_dbg_i8 _cy_dbg_nl _cy_dbg_ptr _cy_dbg_quote _cy_dbg_str _cy_dbg_top _cy_dbg_vec'
 if [ "$g" = "$w" ]; then ok "L2: the fns written, and no other"; else bad "L2: the fns written are '$g', want '$w'"; fi
 
+runs L3 "a *fn( .. ) that returns a dyn: one field, and the next" 'T { a: 0, f: 0, z: 0 }' \
+    "trait Tr { fn m(self): i64; }\n${D}struct T { a; f: *fn(i64, Vec<i64>): dyn Tr; z; }\n${SHOW}fn m(): i64 { var t: T; memset(&t, 0, sizeof(T)); var sb = str_builder_new(); T_debug(&t, sb, 0); return show(sb); }\nsyscall(60, m());\n"
+
 echo "J — an enum that derives Debug alone, in a struct that derives Serialize"
 runs J1 "its JSON fns are the program's" '{"k":"own"}T { k: KA }' \
     "include \"lib/result.cyr\"\ninclude \"lib/hashmap.cyr\"\ninclude \"lib/io.cyr\"\ninclude \"lib/bayan.cyr\"\n${D}enum K { KA = 2; KB; }\nfn K_to_json(p, sb): i64 { str_builder_add_cstr(sb, \"\\\\\"own\\\\\"\"); return 0; }\nfn K_from_json(p): i64 { return 0; }\n#derive(Serialize)\n${D}struct T { k: K; }\n${SHOW}fn m(): i64 { var t: T; t.k = KA; var sb = str_builder_new(); T_to_json(&t, sb); t.debug(sb, 0); return show(sb); }\nsyscall(60, m());\n"
@@ -142,7 +146,7 @@ if ! grep -q 'derive' "$T/r.err"; then ok "S1: a type and a printer other files 
 comp "${D}struct T { q: u128; }\n" --syntax-only
 if [ "$rc" -ne 0 ]; then ok "S2: a u128 is in no file"; else bad "S2: a u128 passes lint"; fi
 
-if [ "$rows" -lt 44 ]; then bad "only $rows rows ran (floor 44)"; fi
+if [ "$rows" -lt 45 ]; then bad "only $rows rows ran (floor 45)"; fi
 echo "$G: $((rows - fails)) passed, $fails failed"
 [ "$fails" -eq 0 ] || { echo "FAIL: $G"; exit 1; }
 echo "PASS: $G"

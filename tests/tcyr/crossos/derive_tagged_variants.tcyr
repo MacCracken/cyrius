@@ -5,7 +5,8 @@
 #   W  the filed shapes: pravash's `{"NeoHookean":{..}}` and `"Fluid"`, through both writers, from a constructor's value
 #   R  read back: both shapes, `{"W":null}`, blanks anywhere JSON has them; `match` binds what was read
 #   X  everything else is refused: an unknown variant, two keys, none, a payload too many or missing, any other value
-#   K  every payload type, there and back; one of another shape reads as a struct's field of its type does
+#   K  every payload type, there and back; one of another shape reads as a struct's field of its type does; a `*fn( .. )`
+#      payload and field, and what stands after it
 #   L  the layout: every byte of a decoded value is a constructor's, the tags the enum states, a tag of no variant `null`
 #   H  held by a struct's field, a `Vec<E>`, an `E[N]`, a matrix, a struct that is itself a payload: both decoders, byte for
 #      byte; a missing key is 0 whole; a refused one refuses the document
@@ -45,6 +46,10 @@ enum All: union {
     Tx(Str); Cs(cstring); Pt(*NeoHookean); En(Kd); St(NeoHookean); Ar(V3); Mo(Model); Vi(Vec<i32>); Vu(Vec<u64>);
     Vf(Vec<f64>); Vs(Vec<NeoHookean>); Va(Vec<V3>); Ve(Vec<Kd>); Vm(Vec<All>); Last() = 7;
 }
+#derive(Serialize)
+enum FnE: union { Fv(*fn(i64): i64); Fw(**fn(i64, i64): (i64, i64)); Fb(*fn); Fn(i64); }
+#derive(Serialize)
+struct FnS { a; f: *fn(i64, i64): (i64, i64); g: **fn(i64): *i64; h: *fn; k: *fn(*fn(i64)): *fn(i64): i64; z: i8; }
 #derive(Serialize)
 struct Hold { id; m: Model; ms: Vec<Model>; two: Model[2]; k: i8; }
 #derive(Serialize)
@@ -121,6 +126,7 @@ fn both(sc, pr, wr, j, want): i64 {
     return same(text(wr, fncall1(sc, j)), want) & same(text(wr, fncall1(pr, bayan_json_parse(str_from(j)))), want);
 }
 fn hold(j, want): i64 { return both(&Hold_from_json_str, &Hold_from_json, &Hold_to_json, j, want); }
+fn fne(j): i64 { return same(text(&FnE_to_json, FnE_from_json_str(j)), j); }
 fn grid(j, want): i64 { return both(&Grid_from_json_str, &Grid_from_json, &Grid_to_json, j, want); }
 
 fn shapes(): i64 {
@@ -202,6 +208,9 @@ fn kinds(): i64 {
       1, "K: a payload of another shape is 0, as that type's field is");
     assert_eq(all("{\"Vm\":null}", "{\"Vm\":[]}") & all("{\"En\":\"KC\"}", "{\"En\":null}"), 1, "K: ... a Vec empty, an enum of no variant");
     assert_eq(all("{\"Ar\":[1.0,2.0]}", "refused") & all("{\"Mo\":\"Solid\"}", "refused"), 1, "K: one its own reader refuses refuses it");
+    assert_eq(fne("{\"Fv\":8}") & fne("{\"Fw\":9}") & fne("{\"Fb\":10}") & fne("{\"Fn\":-5}"), 1, "K: a *fn( .. ) payload and the variant after it");
+    var fd = "{\"a\":1,\"f\":2,\"g\":3,\"h\":4,\"k\":5,\"z\":-7}";
+    assert_eq(both(&FnS_from_json_str, &FnS_from_json, &FnS_to_json, fd, fd), 1, "K: ... a struct's, and the field after it");
 
     test_group("L: the layout");
     assert_eq(sizeof(All), 8 + sizeof(V3), "L: the tag and the largest payload");

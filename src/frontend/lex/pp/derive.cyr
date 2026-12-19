@@ -889,7 +889,7 @@ fn PP_DTARGS(base, p, end): i64 {
 # so no type name is recorded: step over the `*`s, T and any `<..>` after it. Before, the `*`
 # stopped the walk and every field after it lost its accessors. CHANGELOG [6.6.17]
 #
-# 6.7.23 (D26): T's place and length are left in `_pp_dpt_p` / `_pp_dpt_n`, the length 0 for a `**T` or a `*T<..>`.
+# 6.7.23 (D26): T's place and length are left in `_pp_dpt_p` / `_pp_dpt_n`, the length 0 for a `**T`, a `*T<..>` or a `*fn`.
 var _pp_dpt_p = 0 - 1;
 var _pp_dpt_n = 0;
 fn PP_DPTR(base, p, end): i64 {
@@ -907,6 +907,7 @@ fn PP_DPTR(base, p, end): i64 {
         if (CCLASS(load8(base + p)) < 2) { break; }
         p = p + 1;
     }
+    if (_drv_is(base, _pp_dpt_p, p - _pp_dpt_p, "fn") == 1) { return PP_DFNPTR(base, p, end); }
     if (stars == 1) { _pp_dpt_n = p - _pp_dpt_p; }
     var q = PP_DTRIV(base, p, end);
     if (q >= end) { return p; }
@@ -924,6 +925,30 @@ fn PP_DPTR(base, p, end): i64 {
     }
     _pp_dstop = 1;
     return end;
+}
+# ⛔ 6.7.23 — A `*fn( .. ): R` FIELD (the parser takes one since 6.7.17; a bare `*fn`, a `**fn( .. )`) or payload, from just past
+# its `fn`: the byte past the type. The walk STOPPED at the `(`, as at a shape the parser refuses, and the parser refuses
+# nothing here: `#derive(Serialize)` dropped every field after it with no word, `#derive(accessors)` never defined them, and
+# the stub that stands in for a refused type's `T_debug` (and for an inline enum's codecs) ran and wrote nothing. R is
+# a type, a `dyn Tr` or a `( .. )`; no name is recorded, so the field is a word as every pointer is. CHANGELOG [6.7.23]
+fn PP_DFNPTR(base, p, end): i64 {
+    var q = PP_DTRIV(base, p, end);
+    if (q >= end) { return p; }
+    if (load8(base + q) != 40) { return p; }
+    p = PP_DVGRP(base, q, end);
+    q = PP_DTRIV(base, p, end);
+    if (q >= end) { return p; }
+    if (load8(base + q) != 58) { return p; }
+    q = PP_DTRIV(base, q + 1, end);
+    if (q >= end) { _pp_dstop = 1; return end; }
+    if (load8(base + q) == 40) { p = PP_DVGRP(base, q, end); }
+    else {
+        p = PP_DTYPE(base, q, end);
+        if (_pp_dlen == 3) { if (_drv_is(_pp_dtx, 0, 3, "dyn") == 1) { p = PP_DTYPE(base, p, end); } }
+    }
+    _pp_dlen = 0;
+    _pp_dpt_n = 0;
+    return p;
 }
 
 # An enum member's value, after its `=`: an optional `-`, then a number or a char literal
