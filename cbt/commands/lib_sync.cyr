@@ -509,10 +509,23 @@ fn cmd_lib_sync(): i64 {
             if (is_dir(str_from(pdir)) == 0) { sys_mkdir(pdir, 0x1ED); }
             ki = ki + 1;
         }
+        # 6.7.22: a copy that failed fails the sync, and nothing is re-locked — the answer was dropped:
+        # "copied N", exit 0, and the OLD file's hash locked as the snapshot's. CHANGELOG [6.7.22]
         var wj = 0;
+        var werr = 0;
         while (wj < copied) {
-            _dep_copy_file(vec_get(ps, wj), vec_get(pd, wj));
+            if (_dep_copy_file(vec_get(ps, wj), vec_get(pd, wj)) == 1) { werr += 1; }
             wj = wj + 1;
+        }
+        if (werr > 0) {
+            _ew("error: lib sync: ");
+            fmt_int_fd(STDERR_FD, werr);
+            _ew(" of ");
+            fmt_int_fd(STDERR_FD, copied);
+            _ew(" file(s) could not be written (named above), each left as it was");
+            if (had_lock != 0) { _ew("; cyrius.lock is unchanged"); }
+            _ew("\n");
+            return 1;
         }
         _ow("synced from ");
         sys_write(STDOUT_FD, src_dir, strlen(src_dir));

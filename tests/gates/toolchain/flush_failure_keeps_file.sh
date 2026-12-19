@@ -26,6 +26,8 @@
 #      exception is sigil's shred (an unlink follows, not a rename). Self-tested
 #   6  cyrius deps, the vendored copy of a named dep's module and of a modular sub-module: failed,
 #      refused. The old copy was DELETED before the new one was written, so a failure left none
+#   7  cyrius lib sync over an edited file whose lock row is the snapshot's: failed, refused. It dropped
+#      the copy's answer, said "copied 1", exited 0 and locked the edited file's hash
 #
 # Re-runnable: cyrius run programs/dev/mutate.cyr tests/gates/toolchain/flush_failure_keeps_file.sh
 # mutant: lib_drops lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "axis 1: the flush fails EIO"
@@ -37,6 +39,7 @@
 # mutant: temp_left lib/io.cyr file_write_atomic "if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }" => "if (fr < 0) { file_close(fd); return fr; }" -> "axis 1: the flush fails EIO"
 # mutant: dep_unlinks cbt/deps/named.cyr _process_named_deps "var cr2 = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n                    var cr2 = _dep_copy_file(src, wdst);" -> "axis 6: deps, a named dep, the flush fails EIO"
 # mutant: mod_unlinks cbt/deps/submodule.cyr _dep_pull_submodule "var cr = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n    var cr = _dep_copy_file(src, wdst);" -> "axis 6: deps, a modular sub-module, the flush fails EIO"
+# mutant: sync_drops cbt/commands/lib_sync.cyr cmd_lib_sync "if (werr > 0) {" => "if (werr > 9999) {" -> "axis 7: lib sync, the flush fails EIO"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -178,6 +181,23 @@ v p1 lib/foo.cyr 5 deps;      row "axis 6: deps, a named dep, the flush fails EI
 v p1 lib/foo.cyr 22 deps;     row "axis 6: deps, a named dep, the flush is refused EINVAL: the new copy" "0 2 0 changed" "$V"
 v p2 lib/mod_core.cyr 5 deps; row "axis 6: deps, a modular sub-module, the flush fails EIO: an error, the old copy and lock" "fail 1 0 same" "$V"
 
+# ── axis 7: cyrius lib sync ── (a snapshot of its own: 1 in the lock and the snapshot, 9 the edit in lib/)
+V0=$(cat VERSION)
+SNAP="$D/home/.cyrius/versions/$V0/lib"
+mkdir -p "$SNAP/fam"
+echo "fn sc(): i64 { return 1; }" > "$SNAP/syscalls.cyr"
+echo "fn inner(): i64 { return 1; }" > "$SNAP/inner.cyr"
+edited() { sed 's/return 1;/return 9;/' "$SNAP/$2" > "$D/$1/lib/$2"; }
+proj p3 '[deps]
+stdlib = ["inner"]'
+v p3 lib/inner.cyr 0 lib sync; v p3 lib/inner.cyr 0 deps --lock
+row "axis 7: lib sync, then deps --lock, the flushes answer 0: synced and locked" "0 1 0 changed" "$V"
+edited p3 inner.cyr
+v p3 lib/inner.cyr 5 lib sync
+row "axis 7: lib sync, the flush fails EIO: an error that counts it, no success line, the old file and lock" "fail 9 0 same 1 0" \
+    "$V $(grep -c 'lib sync: 1 of 1 file(s) could not be written' "$D/out") $(grep -c 'copied' "$D/out")"
+v p3 lib/inner.cyr 22 lib sync; row "axis 7: lib sync, the flush is refused EINVAL: the snapshot's file, its row as it was" "0 1 0 same" "$V"
+
 # ── axis 5: no flush is a bare statement ──
 cat > "$D/bare.awk" <<'AWK'
 {
@@ -204,7 +224,7 @@ if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
 elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
 else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
 
-WANT=20
+WANT=23
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
 echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"
