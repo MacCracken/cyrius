@@ -698,6 +698,7 @@ fn _prescan_skip_stmt(S): i64 {
     while (go == 1) {
         var t = PEEKT(S);
         if (t == 12) { return hasfn; }                              # EOF
+        if (_eu_here(S) == 1) { _eu_step(S); continue; }   # 6.7.23: a refused inner enum's constructors
         if (t == 32) {
             hasfn = 1;
             # 6.6.17 — a definition at statement position INSIDE the statement's block
@@ -769,6 +770,7 @@ fn _prescan_tail_loop(S): i64 {
         var t = PEEKT(S);
         _dl_fill(S, t);   # 6.7.16: a declaration PARSE_PROG will refuse here — its names, before any use is parsed
         if (t == 12) { go = 0; }                       # EOF
+        elif (_eu_here(S) == 1) { _eu_step(S); }       # 6.7.23: a refused late enum's constructors
         # ⚠ _IS_FN_KW, not a bare `t == 32`: the pass-1 scan (_tl_scan1) asks _IS_FN_KW, so a
         # bare test here would make the two scanners disagree about what a DEFINITION is and
         # an `async fn` after the first top-level statement would stay unstamped. Not
@@ -825,6 +827,7 @@ fn _tl_stray_brace(S): i64 {
 fn _tl_pass1(S, objok): i64 {
     _eb_begin();      # 6.7.17: the parse's diagnostics held until its end, then printed in source order (util.cyr)
     _dyn_fold(S);     # 6.7.8: `dyn X` -> one identifier token, BEFORE any prepass records an index
+    _eu_fold(S);      # 6.7.23: an inline enum's constructors written after its `}`, likewise
     _dl_inner_fill(S);   # 6.7.16: the names a declaration in a fn body or a block declares, before any use is read
     _tr_prepass(S);   # 6.7.0 (A1/A2): every trait and impl, before the first method is registered
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
@@ -1624,6 +1627,7 @@ fn _dl_brace_in(stk): i64 {
 fn _dl_inner_at(S, i, bk): i64 {
     var b = TOKTYP(S, i - 1);
     if (b != 13 && b != 14 && b != 5 && b != 49) { return 0; }
+    if (b == 49) { if (_eu_hdr(S, i) == 1) { return 0; } }   # 6.7.23: `enum E: union`, the enum's one error
     _dl_pw_rec(i, bk);
     var k = TOKTYP(S, i);
     if (k == 73) { k = TOKTYP(S, i + 1); }
@@ -2019,7 +2023,7 @@ fn _dl_skip_at(S, inner): i64 {
         if (k == 11 || k == 29 || k == 14) { d = d - 1; }
         if (d <= 0) {
             if (k == 5) { return 0; }
-            if (k == 14) { if (semi == 0) { return 0; } }
+            if (k == 14) { if (semi == 0) { _eu_step(S); return 0; } }   # 6.7.23: with its constructors
         }
     }
     return 0;
@@ -2048,6 +2052,7 @@ fn _dl_skip_mod(S): i64 {
 # token that is not one (the first statement). The arms only peek until they match.
 fn _tl_scan1(S, objok): i64 {
     _mod_sync(S);
+    if (_eu_ctor(S, 1) == 1) { return 1; }   # 6.7.23: an inline enum's constructors stand after its `}`
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2394,6 +2399,7 @@ fn _tl_pass2(S, objok): i64 {
 
 fn _tl_scan2(S, objok): i64 {
     _mod_sync(S);
+    if (_eu_ctor(S, 2) == 1) { return 1; }   # 6.7.23
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }

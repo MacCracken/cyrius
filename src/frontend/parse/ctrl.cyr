@@ -1012,7 +1012,7 @@ fn _for_step_tpw(S, idx, g, st, aps): i64 {
     } else {
         var lt = GLTYPE(S, idx);
         if (lt < 0 || GLPTRP(S, idx) == 1) {
-            if (_asg_ret_sid <= 0) { if (lt > 0 - 2048) { _tp_warn(S, st); } }
+            if (_asg_ret_sid <= 0) { if (lt > 0 - 2048) { _tp_warn_asg(S, idx, st, 0); } }
         }
     }
     _tp_term = 5;

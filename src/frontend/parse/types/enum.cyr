@@ -74,7 +74,7 @@ fn _enum_ctor_noff(S, vnoff): i64 {
 }
 
 # 6.7.23 — a variant's constructor, by its constant's index: 0 none (a plain member), 1 one that takes nothing, 2
-# one with a payload; + 4 in a `: stack` enum. Set in pass 1, so a `match` above the declaration reads it (the
+# one with a payload; + 4 in a `: stack` enum, + 8 in a `: union` one. Set in pass 1, so a `match` above the declaration reads it (the
 # constructor's own fn flags are complete in pass 2). alloc()'d at the first, as large as the var table. CHANGELOG
 # [6.7.23]
 var _var_ctor = 0;
@@ -128,16 +128,21 @@ fn _enum_tp_bounds(S): i64 {
 # Pass 1: just register var names + sizes (no code)
 # Pass 2: emit mov rax, val; evstore for each variant
 fn PARSE_ENUM_DEF(S, emit_code): i64 {
+    var uti = 0;   # 6.7.23: the `union` of `enum E: union { .. }` (parse/types/enum_union.cyr), else 0
+    if (_lex_union_n != 0) { uti = _eu_at(S, GTI(S)); }
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
     var enoff = PEEKV(S);
+    var eti = GTI(S);
     STI(S, GTI(S) + 1);
     # v5.8.21: enum Foo<T, E> { ... } — skip generic params, mirroring
     # PARSE_STRUCT_DEF / PARSE_UNION_DEF. Type params are not yet
     # bound to anything (mono-only); accepting the syntax unblocks
     # `enum Result<T, E> { Ok(v); Err(e); }` source shape.
-    if (PEEKT(S) == 19) { _tpl_names(S, GTI(S)); }   # 6.7.17 (D3): `enum E<5>`
-    if (emit_code == 0) { _enum_tp_bounds(S); }      # 6.7.17 (D101): `enum E<T: Nope>`
+    if (uti == 0) {
+        if (PEEKT(S) == 19) { _tpl_names(S, GTI(S)); }   # 6.7.17 (D3): `enum E<5>`
+        if (emit_code == 0) { _enum_tp_bounds(S); }      # 6.7.17 (D101): `enum E<T: Nope>`
+    } elif (PEEKT(S) == 19) { _eu_tp_refuse(S, GTI(S)); }
     _tpl_skip(S);   # 6.7.17: `enum E<T>> {` — the `>>` left for "expected '{'"
     # v6.5.55 — `enum Name: stack { V(x); ... }` opts the declaration OUT of heap boxing.
     # A payload variant of a stack enum returns its (tag, payload) in the multi-return
@@ -157,9 +162,11 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
     var is_stack_enum = 0;
     if (PEEKT(S) == 49) {
         STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 111) { ERR_EXPECT(S, 111); }
+        if (uti == 0) {
+            if (PEEKT(S) != 111) { ERR_EXPECT(S, 200); }   # "stack or union" (6.7.23)
+            is_stack_enum = 1;
+        }
         STI(S, GTI(S) + 1);
-        is_stack_enum = 1;
     }
     if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
     STI(S, GTI(S) + 1);
@@ -173,6 +180,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
         ee_eid = GENUMC(S) + 1;
         SENUMC(S, ee_eid);
         SENUMNM(S, ee_eid - 1, enoff);
+        if (uti != 0) { _eu_open(S, enoff, eti); }
     }
     var val = 0;
     var ego = 1;
@@ -201,7 +209,10 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
             # garbage payload) which was a no-real-consumer landmine.
             var has_ctor = 0;
             var ctor_arity = 0;
-            if (PEEKT(S) == 10) {
+            if (uti != 0) {   # 6.7.23: one payload type, or none
+                if (PEEKT(S) == 10) { ctor_arity = _eu_payload(S, emit_code, vnoff, vti, enoff); }
+                elif (emit_code == 0) { if (vnoff >= 0) { _eu_bare(S, vti, vnoff); } }
+            } elif (PEEKT(S) == 10) {
                 has_ctor = 1;
                 STI(S, GTI(S) + 1);
                 while (PEEKT(S) != 11) {
@@ -221,6 +232,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                 # enum constant, sizeof, a const fn call) — evaluated once, replayed by token.
                 val = _enum_val(S);
             }
+            if (uti != 0) { if (emit_code == 0) { vnoff = _eu_tag(S, vnoff, vti, val); } }
             if (vnoff < 0) { }   # 6.7.16: a refused member is a position, nothing registered or emitted
             elif (emit_code == 2) {
                 # Pass 2 function section: emit constructor bodies only
@@ -380,7 +392,8 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                 SENUMVCNT(S, ee_eid - 1, GENUMVCNT(S, ee_eid - 1) + 1);
                 SVCNT(S, vcnt + 1);
                 # Register constructor function if has payload
-                if (has_ctor == 1) {
+                if (uti != 0) { _eu_reg(S, vnoff, vti, vcnt, ctor_arity); }   # 6.7.23: its constructor is a fn after the `}`
+                elif (has_ctor == 1) {
                     # 6.6.20: the constructor is a fn under the BARE variant name, so a payload
                     # variant `mulh64(a)` / `fncall1(a)` / `sizeof(a)` declares a reserved
                     # intrinsic (the call lowers to the intrinsic, or SIGSEGVs). A unit variant
@@ -425,6 +438,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
     # so the closing brace has to be VERIFIED rather than assumed. Without this,
     # `enum E {` truncated mid-body exited 0 and cycc emitted a binary for a file that
     # simply stops — trading a SIGSEGV for silent acceptance, which is worse.
+    if (uti != 0) { if (emit_code == 0) { _eu_end(S, enoff, eti, uti); } }
     if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
     STI(S, GTI(S) + 1);
     return 0;

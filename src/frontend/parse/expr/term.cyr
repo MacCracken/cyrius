@@ -34,6 +34,7 @@ fn PARSE_TERM(S): i64 {
 # `-f()?` / `!f()?` / `~f()?` took the `?` after the operator (the boxed `?` on `-tag`: SIGSEGV). CHANGELOG [6.7.20]
 fn _term_q(S, tb): i64 {
     if (PEEKT(S) != 124) { return 0; }
+    if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }   # 6.7.23: an inline enum's value
     var _qpair_done = 0;
     STI(S, GTI(S) + 1);
     if (GINFN(S) == 0) {

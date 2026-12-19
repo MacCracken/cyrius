@@ -527,6 +527,7 @@ fn _spc_fields(S, si, base, d): i64 {
         if (_spi_is_nested(S, ft) == 1) {
             if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }   # 6.7.22: no bytes and no element (below)
             if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
+            if (_eu_is(S, ft) == 1) { _spc_ok = 0; return 0; }    # 6.7.23: an inline enum's fields, the same
             _spc_fields(S, ft - 1, off, d);
         } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
         else { _spc_leaf(S, si, fi, off, d); }
@@ -1199,6 +1200,7 @@ fn _tp_warn_gasg(S, gvi, st, aps): i64 {
 }
 # ... and to a `*T` local or parameter `li` (6.7.21: `aps` as above).
 fn _tp_warn_asg(S, li, st, aps): i64 {
+    if (GLPTRP(S, li) == 0) { if (_eu_tagv(S, st, 0 - GLTYPE(S, li)) == 1) { return 0; } }   # 6.7.23: `e = W;`
     if (aps != 0) { return _tps_warn_loc(S, li, st); }
     return _tp_warn(S, st);
 }

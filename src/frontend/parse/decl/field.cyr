@@ -2477,6 +2477,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     # 6.7.14: --syntax-only, a `.name` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_fld_tail(S, term); } }
     if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b = v`, n no struct
+    if (_eu_tag_store(S, _rlf_si, _rlf_fi) == 1) { return 0; }   # 6.7.23: `e.tag = v`, e an inline enum
     var hop = _rlf_hop;   # 6.6.17: saved before the RHS can re-resolve a field
     if (PEEKT(S) == 28) { return _fld_sub_store(S, idx, sid, off, hop, term); }   # 6.7.8: `h.p[i] = v`
     if (IS_ARR_FIELD(ft) == 1) { return _afd_store(S, idx, sid, off, term); }   # 6.7.22: `s.w = t.w`
@@ -2501,6 +2502,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     }
     if (fsc == 0) {
         var fst_ti = GTI(S);
+        _eu_tagv(S, fst_ti, ft);   # 6.7.23: `h.e = W;`
         if (_istr_pfdx(S, lps, term) == 0) {   # 6.7.16 (D73): `w.p = *p` into a `*Str` field is p
             PCMPE(S);
             _ifs_bx(S, lfk, fst_ti, lfn);   # 6.6.10: `p.x = 1` into an f64 / f32 field; 6.7.3 into a bool

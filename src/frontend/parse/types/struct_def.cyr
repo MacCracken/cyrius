@@ -205,7 +205,7 @@ fn _declared_later(S, noff, ta, tb): i64 {
     var i = _dlx_from(GTI(S));
     while (i < _dlx_n) {
         var k = L64(_dlx_pos + i * 8);
-        var t = TOKTYP(S, k);
+        var t = _eu_kw(S, k);   # 6.7.23: `enum E: union` declares a struct
         if (t == ta || t == tb) { if (STREQ(S, TOKVAL(S, k + 1), noff) == 1) { return 1; } }
         i = i + 1;
     }
@@ -242,7 +242,7 @@ fn _declared_later_gen(S, noff): i64 {
 
 # The token positions `k` of every `struct`, `union` or `enum` keyword followed by a name (`k + 1` an identifier),
 # ascending — what the two scans above test, built once per token stream (`_dlx_tc`, its token count + 1; the only
-# rewrite after the lexer, `_dyn_fold`, changes the count, and none touches a keyword or the name after one).
+# rewrites after the lexer, `_dyn_fold` and `_eu_fold`, change the count, and none touches a keyword or its name).
 var _dlx_pos = 0;
 var _dlx_n = 0;
 var _dlx_tc = 0;
@@ -322,6 +322,7 @@ fn _fty_self(S, fnoff, tnoff, own): i64 {
     return 0;
 }
 fn _refuse_fty_say(S, tnoff, fnoff, snoff): i64 {
+    if (_eu_rd == 1) { return _eu_fty_say(S, tnoff, fnoff); }   # 6.7.23: an inline enum's payload
     if (_classify_return_type(S, tnoff) <= 0 - 2048) {
         ERR_IDENT(S, "vector type ", tnoff, " cannot be a struct field type; field ", fnoff);
     } elif (_declared_later(S, tnoff, 40, 101) == 1) {
@@ -379,7 +380,8 @@ fn _bare_vec_field(S, si, fnoff, tnoff): i64 {
         if (_panic == 0) { if (_declared_later(S, tnoff, 40, 101) == 1) {
                 var sv = GTI(S);
                 STI(S, _fty_at(S, tnoff));   # 6.7.16: at `Vec`
-                ERR_IDENT(S, "struct field type ", tnoff, " is declared after its use; declare it before ", _ei_sid(si + 1));
+                if (_eu_rd == 1) { _eu_fty_say(S, tnoff, fnoff); }
+                else { ERR_IDENT(S, "struct field type ", tnoff, " is declared after its use; declare it before ", _ei_sid(si + 1)); }
                 STI(S, sv);
                 _panic = 0;
             } }

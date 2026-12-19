@@ -273,7 +273,8 @@ fn _mva_refused(S): i64 {
     var vi = _mva_vi(S);
     if (_mva_q == _mva_v) {
         var fi = FINDFN(S, TOKVAL(S, _mva_v));
-        if (fi >= 0) { if ((GFLG(S, fi) & 4194304) == 0) { vi = 0 - 1; } }   # a fn of the program's own by that name
+        # a fn of the program's own by that name (an inline enum's constructor is a fn with no flag: kinds 9 and 10)
+        if (fi >= 0) { if ((GFLG(S, fi) & 4194304) == 0) { if (_var_ctor_get(vi) < 8) { vi = 0 - 1; } } }
         if (_mva_c == _mva_o + 1) { if (_var_ctor_get(vi) == 5) { vi = 0 - 1; } }   # a `: stack` `None()`
     }
     if (vi < 0) { _mva_o = 0; return 0; }

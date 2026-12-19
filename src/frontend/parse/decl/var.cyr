@@ -543,6 +543,7 @@ fn PARSE_VAR(S): i64 {
     # 6.6.6 (bite 14 review): armed, so a method / operator returning a struct stores it in a temp
     # this declaration can take — see `_sc_var_receive`. CHANGELOG [6.6.6]
     var scv_start = GTI(S);
+    if (pscale < 0) { _eu_tagv(S, scv_start, 0 - pscale); }   # 6.7.23: `var e: E = W;`
     var scv_prev = _scv_arm(S, pscale, scalar_type + lfloat + slice_elt_w + lbool);   # 6.6.11; 6.7.11: + an untyped wrap
     _var_value(S);   # PCMPE; 6.7.16: a bare declaration's 0
     _scv_disarm(S, scv_prev);

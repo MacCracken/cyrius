@@ -26,6 +26,7 @@ fn _dst_struct(S, term, d): i64 {
         return 0;
     }
     STI(S, GTI(S) + 1);   # `=`
+    _eu_tagv(S, GTI(S), sid);   # 6.7.23: `*p = W;`
     var h = _HTEMP(S);
     _HTSTORE(S, h);
     if (_dst_arms(S, term, sid, h, nm) == 1) { return 1; }
@@ -769,6 +770,7 @@ fn _sop_ctx(S, ti0, e): i64 {
 # B into a parameter declared an integer or a float (`_pbool_get` 2 / 3 / 4; an untyped one takes the word). 0 / 1.
 fn _ssc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
+    if (_eu_mk != 0) { if (fi >= 0) { if (_pptr_param(S, fi, ord) == 0) { if (_eu_tagv(S, t, GFPSID(S, fi, ord)) == 1) { return 1; } } } }   # 6.7.23
     if (_syntax_only == 1) { return 0; }
     if (fi < 0) { return 0; }
     if ((GFLG(S, fi) & 4194304) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6, a19): a variant's payload

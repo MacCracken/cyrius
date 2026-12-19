@@ -3146,6 +3146,7 @@ fn TOKNAME(typ): i64 {
     # resolve. Before v6.4.77 it was worse — it named the WRONG keyword outright.
     if (typ == 79) { return "object"; }
     if (typ == 111) { return "stack"; }
+    if (typ == 200) { return "stack or union"; }   # no token: what may follow `enum E:` (6.7.23)
     if (typ == 136) { return "f64_sqrt"; }
     if (typ == 137) { return "callptr"; }
     # v6.4.77: the builtin/intrinsic names live in TOKNAME_BUILTIN, the table IS_KEYWORD_TOK
@@ -3957,6 +3958,21 @@ fn _err_head(S): i64 {
 fn _err_ti(S, ti): i64 {
     var n = GTCNT(S);
     if (n > 0) { if (ti >= n) { return n - 1; } }
+    if (_eu_n > 0) { return _eu_src(ti); }   # 6.7.23: a token of an inline enum's constructor is its variant's
+    return ti;
+}
+# 6.7.23 — the constructors `enum E: union { .. }` has written as tokens (parse/types/enum_union.cyr), in token order, 8
+# words each: its variant's name token, its `fn` token, the token past its last, the tag, the payload's bytes, 1 = it is
+# to be defined, the enum's struct. `_eu_src` is the token a diagnostic at token ti stands at. CHANGELOG [6.7.23]
+var _eu_rec = 0;
+var _eu_n = 0;
+fn _eu_src(ti): i64 {
+    var k = 0;
+    while (k < _eu_n) {
+        var r = _eu_rec + k * 64;
+        if (ti >= L64(r + 8)) { if (ti < L64(r + 16)) { return L64(r); } }
+        k = k + 1;
+    }
     return ti;
 }
 
