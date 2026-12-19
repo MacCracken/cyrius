@@ -2381,8 +2381,10 @@ fn _mod_ent_of(S, e, f, mn): i64 {
         if (vec_get(_mod_ent, b) == f) {
             var en = vec_get(_mod_ent, b + 1);
             if (en == mn || STREQ(S, en, mn) == 1) {
-                if (vec_get(_mod_ent, b + 5) == 1) { return TOKVAL(S, vec_get(_mod_ent, b + 2)); }
-                return vec_get(_mod_ent, b + 3);
+                # no `return f(..)` in a loop, here and in the two walks below: it keeps a `jmp +0` (jmp_to_next.sh)
+                var r = vec_get(_mod_ent, b + 3);
+                if (vec_get(_mod_ent, b + 5) == 1) { r = TOKVAL(S, vec_get(_mod_ent, b + 2)); }
+                return r;
             }
         }
         e = vec_get(_mod_ent, b + 4);
@@ -2398,7 +2400,7 @@ fn _mod_sec_at(f, ti): i64 {
     var i = vec_len(_mod_secs);
     while (i > 0) {
         i = i - 3;
-        if (vec_get(_mod_secs, i) == f) { if (vec_get(_mod_secs, i + 1) <= ti) { return vec_get(_mod_secs, i + 2); } }
+        if (vec_get(_mod_secs, i) == f) { if (vec_get(_mod_secs, i + 1) <= ti) { var m = vec_get(_mod_secs, i + 2); return m; } }
     }
     return 0;
 }
@@ -2620,7 +2622,7 @@ fn _mod_wname(S, name): i64 {
     var n = vec_len(_mod_ent);
     var b = 0;
     while (b < n) {
-        if (vec_get(_mod_ent, b + 3) == name) { return TOKVAL(S, vec_get(_mod_ent, b + 2)); }
+        if (vec_get(_mod_ent, b + 3) == name) { var w = TOKVAL(S, vec_get(_mod_ent, b + 2)); return w; }
         b = b + 6;
     }
     return name;
