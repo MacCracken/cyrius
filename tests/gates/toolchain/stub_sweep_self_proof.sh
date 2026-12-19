@@ -18,6 +18,7 @@
 #   scan       a source scanner that never compiles                          -> COMPILER-FREE
 #   good       a non-empty ELF that exits 42                                  -> caught under both (red),
 #              and GREEN on the real compiler (its premise, row P)
+#              (6.7.22: a remark after its code names scripts/check.sh; read as code, it was EXCLUDED)
 #   skip       exit 77                                                        -> SKIPPED, by name
 #   skipcc     compiles, exits 77 when the output is not an ELF                -> SKIPPED AFTER A COMPILER
 #              ("the compiler under test did not build what I stage" read as      CALL under A and B (RED)
@@ -45,6 +46,7 @@
 #   M3  the overlay read from `git ls-files -m`     -> R4's judge FAILS (the staged rewrite missed)
 #   M4  the skip-after-a-compiler-call arm removed  -> R1's judge FAILS (skipcc read as a plain SKIP)
 #   M5  a finished gate's pid file kept             -> R5's judge FAILS (2 gates "ended", 1 running)
+# mutant: remark_is_code scripts/stub-sweep.sh _sw_exclusion " | sed \"s/^\\([^\\\"'#]*[[:space:]]\\)#.*\\$/\\1/\"" => "" -> "R1 the report is wrong"
 # CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -94,6 +96,7 @@ EOF
 } > "$FX/tests/gates/fx/scan.sh"
 { echo "$HEAD"; cat <<'EOF'
 printf 'syscall(60, 42);\n' > "$T/p.cyr"
+unset CYRIUS_POISON   # a remark naming sh scripts/check.sh runs no nested suite
 "$CC" < "$T/p.cyr" > "$T/p" 2> "$T/e" || { echo "FAIL good: the probe did not compile"; exit 1; }
 [ "$(head -c 4 "$T/p" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || { echo "FAIL good: not an ELF"; exit 1; }
 chmod +x "$T/p"; rc=0; "$T/p" || rc=$?

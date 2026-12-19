@@ -271,7 +271,9 @@ NALL=$(grep -c . "$W/gates.all" || true)
 # pattern per reason; the first that matches names the gate. A remote host needs no pattern: the
 # PATH's ssh / scp refuse.
 _sw_exclusion() {  # $1 = gate file; prints the reason, or nothing
-    _code=$(grep -vE '^[[:space:]]*#' "$1" 2>/dev/null)
+    # A remark after code is no code either: `unset CYRIUS_POISON   # .. under sh scripts/check.sh too` kept 15
+    # gates unmeasured. Dropped only where no quote stands before its `#`, so no command is lost. CHANGELOG [6.7.22]
+    _code=$(grep -vE '^[[:space:]]*#' "$1" 2>/dev/null | sed "s/^\([^\"'#]*[[:space:]]\)#.*\$/\1/")
     if printf '%s\n' "$_code" | grep -qE '(^|[^A-Za-z0-9_./-])(sh|bash|exec)[[:space:]][^#]*scripts/(install|verify-store|version-bump)\.sh|(cyrius|\$\{?[A-Za-z_]+\}?)"?[[:space:]]+pulsar([[:space:]]|\)|$)'; then
         echo "runs an install-store writer (scripts/install.sh, verify-store.sh, version-bump.sh or cyrius pulsar)"
     elif printf '%s\n' "$_code" | grep -qE '(^|[^A-Za-z0-9_./-])(sh|bash|exec)[[:space:]][^#]*scripts/(check|release-gate)\.sh'; then
