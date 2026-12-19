@@ -432,8 +432,10 @@ fn _psub_ed(S, w, h, nt): i64 {
           " - use load64/store64 on its two halves", 0);
     }
     var sid = 0;
-    if (h == 1) { sid = _fld_ptr_sid(S, _rlf_si, _rlf_fi); }
-    else { sid = _sub_ret_sid(S); }
+    if (h == 1) {
+        sid = ARR_SID(GETFTYPE(S, _rlf_si, _rlf_fi));   # 6.7.22: an array of structs
+        if (sid == 0) { sid = _fld_ptr_sid(S, _rlf_si, _rlf_fi); }
+    } else { sid = _sub_ret_sid(S); }
     var el = ": a subscript takes an integer, f64, f32 or bool element";
     if (sid > 0) {
         return _psub_err(S, hd, nt, el, " - its element is struct ", _ei_sid(sid));
@@ -588,7 +590,7 @@ fn _aff_ofs(S, sid, ti0, tail): i64 {
     PRSTR(")");
     if (_aff_ed != 0) {
         PRSTR(" + i * sizeof(");
-        PRSTR(_dsr_kname(_aff_ed, 0));
+        _ed_pr(S, _aff_ed);
         PRSTR(")");
     }
     PRSTR(tail);

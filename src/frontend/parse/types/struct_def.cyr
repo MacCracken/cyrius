@@ -940,7 +940,7 @@ fn _sdef_fields(S, si, uni, stp, own): i64 {
             elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, uni); }   # 6.7.7: `: (T, ..)`
             elif (PEEKT(S) == 49) { _sfield_ty(S, si, fnoff, uni, stp, own); }
             else { ADDFIELD(S, si, fnoff); }
-            if (PEEKT(S) == 28) { _sfield_arr_stray(S, fnoff, fti); }   # 6.7.22: `p: *T[4]`, `a[4]`
+            if (PEEKT(S) == 28) { _sfield_arr_stray(S, si, fnoff, fti); }   # 6.7.22: `p: *T[4]`, `a[4]`
             _fld_nti_note(S, si, fc0, fti);   # 6.7.20
             _fld_sep(S, uni);   # 6.7.16 (D69): `;` between fields
         }

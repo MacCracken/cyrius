@@ -400,6 +400,10 @@ fn PP_DERIVE_ACCESSORS_BODY(S, out, op): i64 {
 # at its width and stride, read and typed as a scalar field's are (PP_DACC_ONE: sign-extended, an f32's bits, a bool
 # typed). Raw loads and stores, so no bounds check. CHANGELOG [6.7.22]
 fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
+    if (PP_DFIELD_EK(S, fi) == 0) {   # a `S[N]`: `s.pts[i]` has no value (parse/expr/subscript.cyr `_psub_ed`)
+        var h = "error: #derive(accessors) reads and writes an array of integers, f64, f32 or bool; '";
+        return PP_DREFUSE_AS(S, h, 84, fi, "' is an array of another type (in the declaration of ", 53);
+    }
     var off = load64(S + 0x200000 + fi * 8);
     var fbits = PP_DFIELD_BITS(S, fi);
     var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);

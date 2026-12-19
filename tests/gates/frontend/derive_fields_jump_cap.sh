@@ -18,7 +18,7 @@
 # field once (`_cy_json_key`) and runs its arm under one `if`, so every kind builds at the 256-field cap.
 #
 # Rows — one per field kind, each a program of two structs of that kind, `Big` of 256 fields (with
-# `#derive(accessors)` stacked: 512 accessors) and `Mid` of 6.7.18's largest count (measured with 6.7.18's own cycc
+# `#derive(accessors)` stacked: 512 accessors; none for `pt[2]`, which has no accessor) and `Mid` of 6.7.18's largest count (measured with 6.7.18's own cycc
 # and lib, 2026-12-11), built from the tree root with the stdlib a derive needs, then run: both decoders on `{}` give
 # every field its zero (written back `0`, `0.0`, `false`, `null`, `{"x":0,"y":0}` or `[]`), and on a full document (a
 # distinct value in every field) give it back, written by `T_to_json`, byte for byte. A `Str` / `cstring` row's field
@@ -33,7 +33,7 @@
 #   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
 #   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
 #   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
-#   i16[2], f32[2], bool[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
+#   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
 # x86_64 Mach-O (CYRIUS_MACHO=1, built: its magic checked; it runs on ach, outside this gate).
@@ -127,12 +127,16 @@ gen() {
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5,-2.0]");' ;;
         ab)   ty=': bool[2]';     z='[false,false]'
               V='if (i % 2 == 0) { str_builder_add_cstr(sb, "[true,false]"); } else { str_builder_add_cstr(sb, "[false,true]"); }' ;;
+        as)   ty=': pt[2]';       z='[{"x":0,"y":0},{"x":0,"y":0}]'
+              V='str_builder_add_cstr(sb, "[{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":1},{\"x\":2,\"y\":3}]");' ;;
     esac
     [ -n "$W" ] || W=$V
     zq=$(printf '%s' "$z" | sed 's/"/\\"/g')
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
     case $k in en|ve) printf '#derive(Serialize)\nenum ev { EA = 3; EB = 7; }\n' ;; esac
-    printf '#derive(Serialize)\nstruct pt { x; y; }\n#derive(accessors)\n#derive(Serialize)\nstruct Big {\n'
+    printf '#derive(Serialize)\nstruct pt { x; y; }\n'
+    [ "$k" = as ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
+    printf '#derive(Serialize)\nstruct Big {\n'
     i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
     printf '}\n#derive(Serialize)\nstruct Mid {\n'
     i=0; while [ "$i" -lt "$mid" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
@@ -270,10 +274,11 @@ row ve 128 'Vec<ev>'
 row ai 128 'i16[2]'
 row af 128 'f32[2]'
 row ab 128 'bool[2]'
+row as 128 'pt[2]'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 72 ]; then bad "the rows reached $total verdicts (want 72: 18 rows x 4 legs)"; fi
+if [ "$total" -ne 76 ]; then bad "the rows reached $total verdicts (want 76: 19 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -1,0 +1,140 @@
+# array_struct_elements.tcyr — an inline array field of structs, `pts: Pt[N]` (6.7.22, the user's D1, 2026-12-18;
+# proposals/2026-12-02-inline-fixed-array-struct-fields.md): N records stored in the struct at stride sizeof(Pt).
+#
+# The rows: sizeof and the next field's offset (after a u8: unaligned; N = 0; a union element; a generic instance's; an
+# element that holds an array); an element through a `*Pt`, which the field's other records do not see; a struct copy, a
+# by-value argument and return, the whole-field copy, none sharing an element; a positional literal, each element its
+# fields' values, a whole variable, field or call, or a value carried in from an outer struct's; a global's literal baked
+# and one stored at startup. `s.pts[i]` is refused by name (tests/gates/frontend/array_field_refused.sh).
+# Mutations: `_ed_w` (src/frontend/parse/types/struct.cyr) answering 8 for a struct - the layout rows are red;
+# `_spc_arr_s`'s stride (parse/decl/gvar_init.cyr) made 0 - the baked rows.
+include "lib/assert.cyr"
+
+struct Pt { x: i32; y: i16; }                            # 6 bytes: no element after the first is aligned
+struct Path { n: u8; pts: Pt[3]; z: u8; }
+struct Emp { k; none: Pt[0]; z; }
+union Un { a; b: i32; }
+struct Us { k; us: Un[2]; z; }
+struct Box<T> { v: T; n: u8; }
+struct Bs { k; bs: Box<i32>[3]; z; }
+struct Row { w: i16[3]; }
+struct Grid { g: u8; rows: Row[4]; e: u8; }
+struct Two { ps: Pt[2]; }
+struct Wrap { q: Two; t; }
+struct Big { on; ps: Pt[20]; off; }
+struct Pair2 { a: Pt[2]; b: Pt[2]; }
+struct Hold { g: u8; p: Path; }
+
+fn mkpt(a, b): Pt { var p: Pt; p.x = a; p.y = b; return p; }
+fn five(): i64 { return 5; }
+fn at(p: *Pt, i): i64 { var e: *Pt = p + i; return e.x * 100 + e.y; }
+fn put(p: *Pt, i, x, y): i64 { var e: *Pt = p + i; e.x = x; e.y = y; return 0; }
+# every field of a Path as one number: 1 then x, y of each element (one digit each), then z
+fn pv(p): i64 {
+    var t = load8(p);
+    for (var i = 0; i < 3; i += 1) { t = t * 1000 + at(p + offsetof(Path, pts), i); }
+    return t * 10 + load8(p + offsetof(Path, z));
+}
+
+# In the program image, then one with a computed element, each with a u8 declared after it.
+var gp = Path { 1, 1, 2, 3, 4, -5, 6, 7 };
+var gpg: u8 = 0x5A;
+var gw = Wrap { 1, 2, 3, 4, 5 };
+var gr = Path { 1, 1, 2, five(), 4, 5, 6, 7 };
+var grg: u8 = 0x5A;
+var gz = Emp { 4, 5 };
+
+fn s_elem(): i64 {   # each element through a *Pt, the neighbours kept
+    var a: Path;
+    a.n = 9; a.z = 8;
+    for (var i = 0; i < 3; i += 1) { put(&a + offsetof(Path, pts), i, i + 1, 0 - i); }
+    put(&a + offsetof(Path, pts), 1, 70000, -300);
+    if (at(&a + offsetof(Path, pts), 0) != 100) { return 1; }
+    if (at(&a + offsetof(Path, pts), 1) != 7000000 - 300) { return 2; }
+    if (at(&a + offsetof(Path, pts), 2) != 298) { return 3; }
+    return a.n * 10 + a.z;
+}
+fn s_union(): i64 {
+    var h: Us; h.k = 1; h.z = 2;
+    var u: *Un = &h + offsetof(Us, us);
+    u.a = 7; u = u + 1; u.a = 0x300000004;
+    return u.b * 100 + h.k * 10 + h.z;
+}
+fn s_inst(): i64 {   # Box<i32> is 5 bytes
+    var h = Bs { 1, 2, 3, 4, 5, 6, 7, 8 };
+    var b: *Box<i32> = &h + offsetof(Bs, bs);
+    b = b + 2;
+    return b.v * 1000 + b.n * 100 + h.k * 10 + h.z;
+}
+fn s_nested(): i64 {   # an element that is itself an array's struct
+    var g: Grid; g.g = 1; g.e = 2;
+    for (var i = 0; i < 4; i += 1) {
+        var r: *Row = &g + offsetof(Grid, rows) + i * sizeof(Row);
+        for (var j = 0; j < 3; j += 1) { r.w[j] = i * 10 + j; }
+    }
+    var r2: *Row = &g + offsetof(Grid, rows) + 2 * sizeof(Row);
+    return r2.w[1] * 100 + g.g * 10 + g.e;
+}
+
+fn byval(p: Path): i64 { put(&p + offsetof(Path, pts), 0, 9, 9); return pv(&p); }
+fn ret(p: *Path): Path { var q: Path = *p; put(&q + offsetof(Path, pts), 2, 0, 0); return q; }
+fn c_assign(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; var b: Path = a; put(&a + offsetof(Path, pts), 1, 0, 0); return pv(&b); }
+fn c_arg(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; if (byval(a) != 1909304506 * 10 + 7) { return 0 - 1; } return pv(&a); }
+fn c_ret(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; var b: Path = ret(&a); if (pv(&a) != 11023045067) { return 0 - 1; } return pv(&b); }
+fn c_field(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; var h: Hold; h.g = 3; h.p = a; a.n = 0; return pv(&h + offsetof(Hold, p)) + h.g; }
+fn c_whole(): i64 {
+    var p: Pair2; var e = &p + offsetof(Pair2, a); put(e, 0, 1, 2); put(e, 1, 3, 4); put(e, 2, 5, 6); put(e, 3, 7, 8);
+    p.b = p.a;
+    put(e, 0, 0, 0);
+    var q: Pair2; q.a = p.b; q.b = (p.b);
+    var f = &q + offsetof(Pair2, a); return (at(f, 0) * 1000 + at(f, 1)) * 1000 + at(e, 1);
+}
+fn c_big(): i64 {   # 136 bytes, returned through an address
+    var b: Big; b.on = 1; b.off = 2;
+    for (var i = 0; i < 20; i += 1) { put(&b + offsetof(Big, ps), i, i, i); }
+    var c: Big = b;
+    put(&b + offsetof(Big, ps), 19, 0, 0);
+    return at(&c + offsetof(Big, ps), 19) * 100 + c.on * 10 + c.off;
+}
+fn c_capture(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; var f = |x| { return pv(&a) + x; }; return fncall1(f, 0); }
+
+fn l_flat(): i64 { var a = Path { 1, 1, 2, 3, 4, 5, 6, 7 }; return pv(&a); }
+fn l_whole(): i64 { var p = Pt { 3, 4 }; var a = Path { 1, p, mkpt(1, 2), 5, 6, 7 }; p.x = 0; return pv(&a); }
+fn l_field(): i64 { var h: Wrap; h.t = 1; var p = Pt { 8, 9 }; var b = Bs { 1, 2, 3, 4, 5, 6, 7, 8 }; var a = Path { 1, 1, 2, p, five(), b.z, b.k }; return pv(&a); }
+fn wv(w): i64 { var e = w + offsetof(Wrap, q); return (at(e, 0) * 1000 + at(e, 1)) * 10 + load64(w + offsetof(Wrap, t)); }
+fn l_carry(): i64 { var w = Wrap { 1, 2, 3, 4, 5 }; return wv(&w); }
+fn l_carry_pt(): i64 { var p = Pt { 8, 9 }; var w = Wrap { p, 3, 4, 5 }; return wv(&w); }
+fn l_zero(): i64 { var e = Emp { 4, 5 }; return e.k * 10 + e.z; }
+
+assert_eq(sizeof(Path), 1 + 18 + 1, "3 records of 6 bytes, packed after a u8");
+assert_eq(offsetof(Path, z), 19, "the field after them");
+assert_eq(sizeof(Emp), 16, "N = 0 takes no byte");
+assert_eq(sizeof(Us), 32, "an array of unions");
+assert_eq(sizeof(Bs), 16 + 15, "an array of a generic instance");
+assert_eq(sizeof(Grid), 1 + 24 + 1, "an array of structs that hold one");
+assert_eq(s_elem(), 98, "elements through a *Pt, the neighbours kept");
+assert_eq(s_union(), 412, "a union element");
+assert_eq(s_inst(), 6718, "a generic instance's element");
+assert_eq(s_nested(), 2112, "an array inside an element");
+assert_eq(c_assign(), 11023045067, "a struct copy is its own");
+assert_eq(c_arg(), 11023045067, "a by-value argument");
+assert_eq(c_ret(), 11023040007, "a by-value return");
+assert_eq(c_field(), 11023045070, "stored into a struct's field");
+assert_eq(c_whole(), 102304304, "the whole field, its own copy");
+assert_eq(c_big(), 191912, "20 records");
+assert_eq(c_capture(), 11023045067, "a closure's capture");
+assert_eq(l_flat(), 11023045067, "a literal: every field of every element");
+assert_eq(l_whole(), 13041025067, "a whole variable and a call for an element");
+assert_eq(l_field(), 11028095081, "computed values among them");
+assert_eq(l_carry(), 1023045, "a value carried to element 0");
+assert_eq(l_carry_pt(), 8093045, "a Pt carried to element 0");
+assert_eq(l_zero(), 45, "N = 0 takes no value");
+assert_eq(pv(&gp), 11023035067, "a global of constants");
+assert_eq(load8(&gp + 1), 1, "its image is packed");
+assert_eq(wv(&gw), 1023045, "a nested one");
+assert_eq(pv(&gr), 11025045067, "a global with a computed element");
+assert_eq(gz.k * 10 + gz.z, 45, "a global with N = 0");
+assert_eq(gpg + grg, 0x5A * 2, "the globals declared after them are kept");
+var tp = Path { 1, 1, 2, 3, 4, 5, 6, 7 };
+assert_eq(pv(&tp), 11023045067, "after the first statement");
+var r = assert_summary();

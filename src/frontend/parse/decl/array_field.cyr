@@ -24,22 +24,25 @@ fn _brk_past(S, o): i64 {
     }
     return n;
 }
-# "array field 'w' takes an integer, f64, f32 or bool element, not 'Pt'" at token `ti`: `nm` the type's name, or -1 with
-# `what` naming its kind. Once per token, every bad field of a struct reported (the latch put back).
+# "array field 'w' takes an integer, f64, f32, bool or struct element, not 'Str'" at token `ti`: `nm` the type's name,
+# or -1 with `what` naming its kind. Once per token, every bad field of a struct reported (the latch put back).
 fn _sfa_elem_err(S, ti, fnoff, nm, what): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 0; }
     if (_tn_once(S, ti) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);
-    if (nm >= 0) { ERR_IDENT(S, "array field ", fnoff, " takes an integer, f64, f32 or bool element, not ", nm); }
+    if (nm >= 0) {
+        ERR_IDENT(S, "array field ", fnoff, " takes an integer, f64, f32, bool or struct element, not ", nm);
+    }
     else { ERR_IDENT(S, "array field ", fnoff, what, 0 - 1); }
     STI(S, sv);
     _panic = 0;
     return 0;
 }
-# The element descriptor of the type named at token `ti` (an integer, f64, f32 or bool), or 0 after the refusal. The
-# lookup order is a plain field's: a scalar's name, then a struct declared above, then the other names.
+# The element descriptor of the type named at token `ti` (an integer, f64, f32 or bool; 0x4000 | its id for a struct or
+# union declared above), or 0 after the refusal. The lookup order is a plain field's: a scalar's name, then a struct
+# declared above, then the other names.
 fn _sfa_ed(S, si, fnoff, ti): i64 {
     var tnoff = TOKVAL(S, ti);
     var nm = L64(S + 0xEC00000 + tnoff);
@@ -47,16 +50,30 @@ fn _sfa_ed(S, si, fnoff, ti): i64 {
     var ed = 0;
     if (fsid == 0 || _field_scalar_width(nm) > 0) { ed = _ek_of_code(_tn_scalar(nm)); }
     if (ISUNION(S, si) == 0) { if (TOKTYP(S, _sdef_tp_ti) == 19) {
-            _tup_err(S, ti, "array field ", fnoff, " in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct");
+            _sfa_generic(S, ti, fnoff);
+            if (ed == 0) { ed = 8; }   # its one error
             return ed;
         } }
     if (ed != 0) { return ed; }
+    if (fsid > 0) { if (IS_STR_FIELD(S, fsid) == 0) { if (_dyn_is(S, fsid) == 0) {
+                return _sfa_sid(S, si, fnoff, ti, fsid);
+            } } }
     if (fsid == 0) { if (_field_name_kind(S, tnoff) < 0) {
             if (_tn_once(S, ti) == 1) { _refuse_field_type(S, tnoff, fnoff, L64(S + 0x1A6018 + si * 8)); }
             return 0;
         } }
     _sfa_elem_err(S, ti, fnoff, tnoff, 0);
     return 0;
+}
+# The element struct `fsid` named at token `ti`: its descriptor, or 0 after the refusal of the struct itself ("makes a
+# struct contain itself", as a plain field's); one holding a dyn in a union is refused as a plain field is.
+fn _sfa_sid(S, si, fnoff, ti, fsid): i64 {
+    if (fsid == si + 1) {
+        if (_panic == 0) { if (_tn_once(S, ti) == 1) { _fty_self(S, fnoff, TOKVAL(S, ti), TOKVAL(S, ti)); } }
+        return 0;
+    }
+    _dyn_field_chk(S, si, fsid, ti);
+    return 0x4000 | fsid;
 }
 # N, the cursor on its `[`: the const context of `var a: T[N]` (PARSE_ARRAY), `w` the element's bytes; the cursor then
 # past the `]`. -1 after a refusal, which is reported at N and leaves the latch as it was.
@@ -84,14 +101,18 @@ fn _sfield_arr(S, si, fnoff): i64 {
     var ed = _sfa_ed(S, si, fnoff, ti);
     if (ed == 0) { ed = 8; }
     STI(S, ti + 1);
-    var n = _sfa_n(S, _ek_w(ed));
+    ADDFIELDTYPED(S, si, fnoff, _sfa_cell(S, fnoff, ed));
+    return 0;
+}
+# The `[N]` at the cursor after an element of descriptor `ed`: the field's cell. A second `[..]` is refused.
+fn _sfa_cell(S, fnoff, ed): i64 {
+    var n = _sfa_n(S, _ed_w(S, ed));
     if (PEEKT(S) == 28) {
         _tup_err(S, GTI(S), "array field ", fnoff, " takes one dimension - declare it T[N * M]");
         _sfa_skip(S);
     }
     if (n < 0) { n = 0; ed = ed | 0x8000; }
-    ADDFIELDTYPED(S, si, fnoff, MKARR(n, ed));
-    return 0;
+    return MKARR(n, ed);
 }
 fn _sfa_skip(S): i64 {
     while (PEEKT(S) == 28) { STI(S, _brk_past(S, GTI(S))); }
@@ -99,18 +120,38 @@ fn _sfa_skip(S): i64 {
 }
 # A `[` after any other field type (`p: *T[4]`, `t: (i64, i64)[4]`, `v: Vec<i64>[4]`, `u: u128[4]`) or after a bare
 # field (`a[4];`), its name at token `fti`: refused by name, the brackets stepped. A type its own arm refused is
-# reported already.
-fn _sfield_arr_stray(S, fnoff, fti): i64 {
+# reported already. A generic struct's instance (`b: Box<i32>[4]`), just added as a plain field of struct `si`, is an
+# array of it.
+fn _sfield_arr_stray(S, si, fnoff, fti): i64 {
     var ti = fti + 2;
+    if (_sfa_inst(S, si, fnoff, ti) == 1) { return 0; }
     if (TOKTYP(S, fti + 1) != 49) {
         _sfa_elem_err(S, GTI(S), fnoff, 0 - 1, " states no element type - declare it with one, name: T[N]");
     } elif (TOKTYP(S, ti) == 8) {
-        _sfa_elem_err(S, ti, fnoff, 0 - 1, " takes an integer, f64, f32 or bool element, not a pointer");
+        _sfa_elem_err(S, ti, fnoff, 0 - 1, " takes an integer, f64, f32, bool or struct element, not a pointer");
     } elif (TOKTYP(S, ti) == 10) {
-        _sfa_elem_err(S, ti, fnoff, 0 - 1, " takes an integer, f64, f32 or bool element, not a tuple");
+        _sfa_elem_err(S, ti, fnoff, 0 - 1, " takes an integer, f64, f32, bool or struct element, not a tuple");
     } elif (TOKTYP(S, ti) == 2) { _sfa_elem_err(S, ti, fnoff, TOKVAL(S, ti), 0); }
     _sfa_skip(S);
     return 0;
+}
+# 1 = the field just added to struct `si`, its type at token `ti`, is a generic instance and the cursor's `[N]` made it
+# an array; a refused instance (its own arm reported it) holds no struct and is left to the caller.
+fn _sfa_inst(S, si, fnoff, ti): i64 {
+    if (TOKTYP(S, ti) != 2) { return 0; }
+    if (TOKTYP(S, ti + 1) != 19) { return 0; }
+    var fc = GETFCOUNT(S, si);
+    if (fc == 0) { return 0; }
+    var ft = GETFTYPE(S, si, fc - 1);
+    if (ft <= 0) { return 0; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    if (ISUNION(S, si) == 0) { if (TOKTYP(S, _sdef_tp_ti) == 19) { _sfa_generic(S, ti, fnoff); } }
+    var c = _sfa_cell(S, fnoff, 0x4000 | ft);
+    S64(S + 0x91A000 + (L64(S + 0x1AA018 + si * 8) + fc - 1) * 8, c);
+    return 1;
+}
+fn _sfa_generic(S, ti, fnoff): i64 {
+    return _tup_err(S, ti, "array field ", fnoff, " in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct");
 }
 # Struct or union `sid` (its name at token `ti`) over 2 GiB, refused as an array is (`_arr_size_ok`): no backend
 # addresses a static that large, and two array fields pass it where each alone does not.
@@ -125,8 +166,12 @@ fn _sdef_over(S, sid, ti): i64 {
     return 0;
 }
 
-# An array field's element as a step word (`_ps_word`), what a `*T` field's declaration gives the subscript.
-fn _afd_word(ft): i64 { return _ps_word(_ek_w(ARR_ED(ft)), ARR_ED(ft)); }
+# An array field's element as a step word (`_ps_word`), what a `*T` field's declaration gives the subscript. A struct's
+# says a step and no element kind, so `_psub_ed` refuses the subscript by name.
+fn _afd_word(ft): i64 {
+    if (ARR_SID(ft) > 0) { return _ps_word(8, 0); }
+    return _ps_word(_ek_w(ARR_ED(ft)), ARR_ED(ft));
+}
 # The leaf field `_rlf_si` / `_rlf_fi`'s N when it is an array (a refused N holds every index), else -1.
 fn _afd_n(S): i64 {
     var ft = GETFTYPE(S, _rlf_si, _rlf_fi);
@@ -147,7 +192,11 @@ fn _afd_read(S, beg, idx, sid): i64 {
     }
     if (_afd_take(S, beg, idx, sid) == 1) { return 0; }
     _fwv_ti = GTI(S) - 1;
-    _tup_err(S, GTI(S) - 1, "array field ", TOKVAL(S, GTI(S) - 1), " used as a value - subscript an element, or copy it whole into a field of the same T[N]");
+    var how = " used as a value - subscript an element, or copy it whole into a field of the same T[N]";
+    if (ARR_SID(GETFTYPE(S, _rlf_si, _rlf_fi)) > 0) {
+        how = " used as a value - reach an element through a pointer, or copy it whole into a field of the same T[N]";
+    }
+    _tup_err(S, GTI(S) - 1, "array field ", TOKVAL(S, GTI(S) - 1), how);
     _mchain_skip(S);   # `s.w.len()`: the one error
     EMOVI(S, 0);
     SPSC(S, 0);
@@ -231,20 +280,27 @@ fn _afd_mismatch(S, ti, nm, ft): i64 {
     PRSTR("cannot copy array field '");
     _dyn_pn(S, _fla_name);
     PRSTR(": ");
-    _afd_pr(_fla_ft);
+    _afd_pr(S, _fla_ft);
     PRSTR("' into '");
     _dyn_pn(S, nm);
     PRSTR(": ");
-    _afd_pr(ft);
+    _afd_pr(S, ft);
     PRSTR("' - a whole copy needs the same T[N]");
     return _dyn_eend(S);
 }
 # An array field's type as written, `f32[12]`.
-fn _afd_pr(ft): i64 {
-    PRSTR(_dsr_kname(ARR_ED(ft), 0));
+fn _afd_pr(S, ft): i64 {
+    _ed_pr(S, ARR_ED(ft));
     PRSTR("[");
     PRNUM(ARR_N(ft));
     PRSTR("]");
+    return 0;
+}
+
+# The type an element descriptor names.
+fn _ed_pr(S, ed): i64 {
+    if (_ed_sid(ed) > 0) { return _sn_pr(S, _ed_sid(ed)); }
+    PRSTR(_dsr_kname(ed, 0));
     return 0;
 }
 
@@ -252,17 +308,15 @@ fn _afd_pr(ft): i64 {
 # stored and checked as a field of T is (EMIT_STRUCT_FIELD_W). A carried scalar (`_spi_pk` 2) is the first. A literal
 # that ends early is reported once, and an element that steps no token (a syntax error) ends the walk - not the carried
 # one, whose tokens are read already: `O { 5 }` with an `i64[2]` O's first leaf ended there, w[1] unset. With a refused N
-# the field's declaration is the one error: the literal is stepped quietly.
-fn _spi_arr(S, tidx, si, fi, off): i64 {
+# the field's declaration is the one error: the literal is stepped quietly. An element that is a struct is a nested
+# struct field's (`_spi_nested`): its leaves, or a whole value of its type.
+fn _spi_arr(S, tidx, li, si, fi, off): i64 {
+    if (ARR_SID(GETFTYPE(S, si, fi)) > 0) { return _spi_arr_s(S, tidx, li, si, fi, off); }
     var ft = GETFTYPE(S, si, fi);
     var w = _ek_w(ARR_ED(ft));
     var n = ARR_N(ft);
     var k = 0;
-    if ((ARR_ED(ft) & 0x8000) != 0) {
-        _refuse_in_sync(S);
-        _panic = 1;
-        _err_n = _err_n + 1;
-    }
+    _spi_arr_bad(S, ft);
     while (k < n) {
         var g = GTI(S);
         if (_spi_pk != 2) { if (PEEKT(S) == 14) { _spi_short(S); return 0; } }
@@ -275,6 +329,33 @@ fn _spi_arr(S, tidx, si, fi, off): i64 {
         _sfw_ft = 0;
         _sfw_pf = 0;
         EMIT_STRUCT_FIELD_W(S, tidx, off + k * w, w);
+        if (GTI(S) == g) { return 0; }
+        k = k + 1;
+    }
+    return 0;
+}
+# 1 = the N of the array cell `ft` was refused: the literal after it is latched quiet, its declaration the one error.
+fn _spi_arr_bad(S, ft): i64 {
+    if ((ARR_ED(ft) & 0x8000) == 0) { return 0; }
+    _refuse_in_sync(S);
+    _panic = 1;
+    _err_n = _err_n + 1;
+    return 1;
+}
+# `_spi_arr`'s elements when they are structs.
+fn _spi_arr_s(S, tidx, li, si, fi, off): i64 {
+    var ft = GETFTYPE(S, si, fi);
+    var es = ARR_SID(ft);
+    var w = STRUCTSZ(S, es - 1);
+    var n = ARR_N(ft);
+    var fnm = GETFNAME(S, si, fi);
+    _spi_arr_bad(S, ft);
+    var k = 0;
+    while (k < n) {
+        var g = GTI(S);
+        if (_spi_pk != 0) { g = 0 - 1; }
+        elif (w != 0) { if (PEEKT(S) == 14) { _spi_short(S); return 0; } }
+        _spi_nested(S, tidx, li, es, fnm, off + k * w);
         if (GTI(S) == g) { return 0; }
         k = k + 1;
     }

@@ -10,7 +10,7 @@
 #   N   a bad N: negative, a variable, a float, over 2 GiB, empty, unclosed; a struct over 2 GiB by two fields; the
 #       field's uses and its literals say nothing more (N2)
 #   M   two dimensions
-#   E   each refused element: a struct, the struct itself, a pointer, a tuple, u128, cstring, an enum, Vec, Vec<T>, a
+#   E   each refused element: `Str`, the struct itself, a pointer, a tuple, u128, cstring, an enum, Vec, Vec<T>, a
 #       vector, an unknown name, a struct declared below; `a[4];` with no type; a union's; every bad field reported (E14)
 #   G   an array in a generic struct, once however many instances
 #   V   the whole field as a value: bound, returned, an argument, a generic's argument, an operand, a method's receiver
@@ -20,14 +20,17 @@
 #   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element; a whole
 #       array as one is its one error (L7-L9); short after the value a nested struct carries to element 0 (L10, L11)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
-#   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error
+#   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error; an
+#       array of structs under accessors, or of one no derive above wrote codecs for (D9-D11)
+#   P   an array of structs `pts: Pt[3]`: `s.pts[i]` read, stored, stepped into, its address; the whole field as a
+#       value, a literal's element, into another S[N]; a literal one value short; a second dimension; in a generic struct
 #   R   a redefinition with another N or another T warns; the identical one is silent
 #   X   the same refusals from the aarch64, cx and PE compilers
 #
 # mutant: no_array_arm src/frontend/parse/decl/field.cyr _field_load_on "if (IS_ARR_FIELD(ft) == 1) { return _afd_read" => "if (0 == 1) { return _afd_read" -> "V1"
 # mutant: no_store_arm src/frontend/parse/decl/field.cyr _fst_on "if (IS_ARR_FIELD(ft) == 1) { return _afd_store" => "if (0 == 1) { return _afd_store" -> "W1"
 # mutant: any_cell_copies src/frontend/parse/decl/array_field.cyr _afd_store "if (_fla_ft != ft) {" => "if (0 == 1) {" -> "W3"
-# mutant: dims_taken src/frontend/parse/decl/array_field.cyr _sfield_arr "if (PEEKT(S) == 28) {" => "if (0 == 1) {" -> "M1"
+# mutant: dims_taken src/frontend/parse/decl/array_field.cyr _sfa_cell "if (PEEKT(S) == 28) {" => "if (0 == 1) {" -> "M1"
 # mutant: temp_assigned src/frontend/parse/expr/subscript.cyr _stmt_call_sub "if (n >= 0) { tmp = _afd_tmp; }" => "" -> "T1"
 # mutant: no_dot_rule src/frontend/parse/expr/subscript.cyr _sub_dot "if (_mchain_at(S, GTI(S)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "S1"
 # mutant: derive_takes_names src/frontend/lex/pp/derive.cyr PP_DARR "if (CCLASS(c) >= 3) { return PP_DARR_EXPR(S, fc); }" => "" -> "D1"
@@ -37,6 +40,9 @@
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
+# mutant: struct_elem_loads src/frontend/parse/decl/array_field.cyr _afd_word "if (ARR_SID(ft) > 0) { return _ps_word(8, 0); }" => "if (ARR_SID(ft) > 0) { return _ps_word(8, 8); }" -> "P1"
+# mutant: self_array src/frontend/parse/decl/array_field.cyr _sfa_sid "if (fsid == si + 1) {" => "if (0 == 1) {" -> "E2"
+# mutant: struct_accessor src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "if (PP_DFIELD_EK(S, fi) == 0) {" => "if (0 == 1) {" -> "D9"
 # mutant: no_size_cap src/frontend/parse/decl/array_field.cyr _sdef_over "if (STRUCTSZ(S, sid - 1) <= 0x7FFFFFFF) { return 0; }" => "if (0 == 0) { return 0; }" -> "N7"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -84,7 +90,7 @@ runs() {   # <row> <exit> <what> <source> — and no diagnostic
 M='fn main(): i64 { return 0; }\n'
 D='struct S { n; w: f64[4]; g: f32[4]; p: *i64; }\n'
 R='struct R { h; w: i64[3]; }\n'
-EL=' takes an integer, f64, f32 or bool element, not '
+EL=' takes an integer, f64, f32, bool or struct element, not '
 VAL="array field 'w' used as a value - subscript an element, or copy it whole into a field of the same T[N]"
 STO="cannot store this value into array field 'w' - copy a field of the same T[N], or store its elements"
 DOT="a subscript's result is an element, not a struct - it has no field or method"
@@ -101,8 +107,8 @@ refused N7 2:8 "struct too large: 'B' must stay under 2 GiB" "two fields past 2 
 echo "M. one dimension"
 refused M1 1:21 "array field 'w' takes one dimension - declare it T[N * M]" "f32[2][3]" "struct S { w: f32[2][3]; x; }\nfn main(): i64 { var s: S; s.x = 1; return s.x; }\n"
 echo "E. an element no subscript loads"
-refused E1 2:15 "array field 'w'${EL}'P'" "a struct" "struct P { a; }\nstruct S { w: P[2]; }\n$M"
-refused E2 1:15 "array field 'w'${EL}'S'" "the struct itself" "struct S { w: S[2]; }\n$M"
+refused E1 2:15 "array field 'w'${EL}'Str'" "Str" "struct Str { data; len; }\nstruct S { w: Str[2]; }\n$M"
+refused E2 1:15 "field 'w' makes a struct contain itself: 'S'" "the struct itself" "struct S { w: S[2]; }\n$M"
 refused E3 1:15 "array field 'w'${EL}a pointer" "*i64[2]" "struct S { w: *i64[2]; }\n$M"
 refused E4 1:15 "array field 'w'${EL}a tuple" "(i64, i64)[2]" "struct S { w: (i64, i64)[2]; }\n$M"
 refused E5 1:15 "\`u128\` is not supported as a field type yet" "u128[2]" "struct S { w: u128[2]; }\n$M"
@@ -113,8 +119,8 @@ refused E9 1:15 "array field 'w'${EL}'Vec'" "Vec<i64>[2]" "struct S { w: Vec<i64
 refused E10 1:15 "vector type 'f64v2' cannot be a struct field type; field 'w'" "a vector" "struct S { w: f64v2[2]; }\n$M"
 refused E11 1:15 "struct field type 'L' is declared after its use; declare it before 'S'" "a struct declared below" "struct S { w: L[2]; }\nstruct L { a; }\n$M"
 refused E12 1:13 "array field 'a' states no element type - declare it with one, name: T[N]" "a[4] with no type" "struct S { a[4]; b; }\n$M"
-refused E13 2:14 "array field 'w'${EL}'P'" "a union's" "struct P { a; }\nunion S { w: P[2]; k; }\n$M"
-lines E14 "every bad field of a struct is reported" "error:<source>:2:15: array field 'a'${EL}'P'\nerror:<source>:2:24: array field 'b'${EL}a pointer\nerror:<source>:2:38: array size must not be negative" "struct P { a; }\nstruct S { a: P[2]; b: *P[3]; c: i64[0 - 1]; d; }\n$M"
+refused E13 2:14 "array field 'w'${EL}'P'" "a union's" "enum P { A; }\nunion S { w: P[2]; k; }\n$M"
+lines E14 "every bad field of a struct is reported" "error:<source>:2:15: array field 'a'${EL}'P'\nerror:<source>:2:24: array field 'b'${EL}a pointer\nerror:<source>:2:38: array size must not be negative" "enum P { A; }\nstruct S { a: P[2]; b: *P[3]; c: i64[0 - 1]; d; }\n$M"
 echo "G. a generic struct"
 refused G1 1:24 "array field 'w' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "once for its definition and two instances" "struct G<T> { v: T; w: f32[4]; }\nfn main(): i64 { var a: G<i32>; var b: G<f64>; a.w[0] = 1.0; b.w[3] = 1.0; return 0; }\n"
 refused G2 1:18 "array field 'x' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "an array of the type parameter" "struct G<T> { x: T[2]; }\nfn main(): i64 { var a: G<i32>; a.x[0] = 1; return 0; }\n"
@@ -178,11 +184,31 @@ DN="#derive needs a written number as an array's size; 'w' states a name or an e
 derived D1 "$DN" "a const's name" "const N = 3;\n#derive(accessors)\nstruct R { w: f64[N]; k; }\n$M"
 derived D2 "$DN" "an expression" "#derive(Serialize)\nstruct R { k; w : f64 [ 2 * 3 ] ; }\n$M"
 derived D3 "$DN" "a negative number" "#derive(accessors)\nstruct R { w: f64[-1]; k; }\n$M"
-derived D4 "#derive writes and reads an array of i8..i64, u8..u32, f64, f32 or bool; 'w' is an array of another type" "a u64 element has no codec" "#derive(Deserialize)\nstruct R { w: u64[3]; k; }\n$M"
+DT="#derive writes and reads an array of i8..i64, u8..u32, f64, f32, bool or a struct #derive'd above; 'w' is an array of another type"
+derived D4 "$DT" "a u64 element has no codec" "#derive(Deserialize)\nstruct R { w: u64[3]; k; }\n$M"
 refused D5 2:19 "not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic" "an empty [] under a derive is the parser's error" "#derive(accessors)\nstruct R { w: f64[]; k; }\n$M"
 refused D6 2:19 "array too large: N * sizeof(T) must stay under 2 GiB" "one over 2 GiB, with no layout error after it" "#derive(accessors)\nstruct R { w: f64[300000000]; k; }\n$M"
 refused D7 2:21 "array field 'w' takes one dimension - declare it T[N * M]" "two dimensions" "#derive(accessors)\nstruct R { w: f64[2][3]; k; }\n$M"
 refused D8 2:15 "array field 'w'${EL}a pointer" "an array of pointers" "#derive(accessors)\nstruct R { w: *i64[2]; k; }\n$M"
+derived D9 "#derive(accessors) reads and writes an array of integers, f64, f32 or bool; 'w' is an array of another type" "accessors of an array of structs" "#derive(accessors)\nstruct P { a; }\n#derive(accessors)\nstruct R { k; w: P[2]; }\n$M"
+derived D10 "$DT" "codecs of a struct no derive registered" "struct P { a; }\n#derive(Serialize)\nstruct R { k; w: P[2]; }\n$M"
+derived D11 "$DT" "... of one with accessors alone" "#derive(accessors)\nstruct P { a; b; }\n#derive(Serialize)\nstruct R { k; w: P[2]; }\n$M"
+echo "P. an array of structs"
+PH='struct Pt { x: i32; y; }\nstruct Pa { n; pts: Pt[3]; g: Pt[2]; z; }\n'
+PSUB="cannot subscript field 'pts': a subscript takes an integer, f64, f32 or bool element - its element is struct 'Pt'"
+PVAL="array field 'pts' used as a value - reach an element through a pointer, or copy it whole into a field of the same T[N]"
+refused P1 3:41 "$PSUB" "s.pts[1]" "${PH}fn main(): i64 { var s: Pa; return s.pts[1]; }\n"
+refused P2 3:41 "$PSUB" "s.pts[1].x" "${PH}fn main(): i64 { var s: Pa; return s.pts[1].x; }\n"
+refused P3 3:34 "$PSUB" "s.pts[1].x = 5" "${PH}fn main(): i64 { var s: Pa; s.pts[1].x = 5; return 0; }\n"
+refused P4 3:45 "$PSUB" "s.pts[1] = p" "${PH}fn main(): i64 { var s: Pa; var p: Pt; s.pts[1] = p; return 0; }\n"
+refused P5 3:44 "the address of a field is not taken - write \`&s + offsetof(Pa, pts) + i * sizeof(Pt)\`" "&s.pts[1]" "${PH}fn main(): i64 { var s: Pa; var q: *Pt = &s.pts[1]; return 0; }\n"
+refused P6 3:39 "$PVAL" "the whole field bound" "${PH}fn main(): i64 { var s: Pa; var a = s.pts; return 0; }\n"
+refused P7 3:37 "cannot copy array field 'g: Pt[2]' into 'pts: Pt[3]' - a whole copy needs the same T[N]" "into another N" "${PH}fn main(): i64 { var s: Pa; s.pts = s.g; return 0; }\n"
+refused P8 3:38 "missing struct field in initializer" "a literal one value short" "struct Pt { x; y; }\nstruct Q { a: Pt[2]; }\nfn main(): i64 { var q = Q { 1, 2, 3 }; return 0; }\n"
+refused P9 3:42 "array field 'a' used as a value - reach an element through a pointer, or copy it whole into a field of the same T[N]" "a whole array for its elements" "struct Pt { x; y; }\nstruct Q { a: Pt[2]; }\nfn main(): i64 { var q: Q; var r = Q { q.a }; return 0; }\n"
+refused P10 2:20 "array field 'w' takes one dimension - declare it T[N * M]" "two dimensions" "struct Pt { x; y; }\nstruct S { w: Pt[2][3]; }\n$M"
+refused P11 2:18 "array field 'x' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "in a generic struct" "struct Pt { x; y; }\nstruct G<T> { x: Pt[2]; v: T; }\nfn main(): i64 { var a: G<i32>; a.v = 1; return 0; }\n"
+refused P12 2:22 "array size must not be negative" "a bad N after a generic instance; its uses say nothing more" "struct B<T> { v: T; }\nstruct S { w: B<i32>[0 - 1]; k; }\nfn main(): i64 { var s = S { 1, 2 }; s.k = 1; return s.k; }\n"
 echo "R. redefinition"
 RD="the FIRST definition is the one used (sizeof, field offsets, every access)"
 lines R1 "another N warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f64[4]; }\nstruct R { w: f64[5]; }\n$M"
@@ -193,7 +219,7 @@ if timeout 120 "$CC" < src/main_aarch64.cyr > "$T/cc_aarch64" 2> /dev/null && [ 
     && timeout 120 "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ]; then
     chmod +x "$T/cc_aarch64" "$T/cc_cx"
     for LEG in aarch64 cx pe; do
-        refused X1 2:15 "array field 'w'${EL}'P'" "a struct element" "struct P { a; }\nstruct S { w: P[2]; }\n$M"
+        refused X1 2:15 "array field 'w'${EL}'P'" "an enum element" "enum P { A; }\nstruct S { w: P[2]; }\n$M"
         refused X2 2:38 "$VAL" "the whole field as a value" "${D}fn main(): i64 { var s: S; var a = s.w; return 0; }\n"
         refused X3 2:34 "cannot copy array field 'g: f32[4]' into 'w: f64[4]' - a whole copy needs the same T[N]" "another T" "${D}fn main(): i64 { var s: S; s.w = s.g; return 0; }\n"
         refused X4 3:28 "$TMP" "an element of a temporary" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
@@ -202,5 +228,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 89 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 89)"; exit 1; }
+[ "$GATE_ROWS" -ge 104 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 104)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

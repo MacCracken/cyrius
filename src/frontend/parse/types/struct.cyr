@@ -254,7 +254,9 @@ fn IS_VEC_FIELD(S, ft): i64 {
 
 # 6.7.22 — an INLINE ARRAY field, `name: T[N]` (parse/decl/array_field.cyr): its whole type in the one cell, below every
 # other ftype — `0 - 2^48 - (N << 16 | ed)`, `ed` T's element descriptor (`_ek_*`, parse/decl/array.cyr), N < 2^31
-# (`_arr_size_ok`). Equal types give equal cells, so the redefinition compare needs nothing more. CHANGELOG [6.7.22]
+# (`_arr_size_ok`). Equal types give equal cells, so the redefinition compare needs nothing more. An element that is a
+# struct (`pts: Pt[4]`) has no descriptor: `ed` is 0x4000 | its struct id (ARR_SID), and 0x8000 marks a refused N.
+# CHANGELOG [6.7.22]
 fn MKARR(n, ed): i64 { return 0 - 0x1000000000000 - ((n << 16) | ed); }
 fn IS_ARR_FIELD(ft): i64 {
     if (ft <= 0 - 0x1000000000000) { return 1; }
@@ -262,6 +264,20 @@ fn IS_ARR_FIELD(ft): i64 {
 }
 fn ARR_N(ft): i64 { return (0 - 0x1000000000000 - ft) >> 16; }
 fn ARR_ED(ft): i64 { return (0 - 0x1000000000000 - ft) & 0xFFFF; }
+fn _ed_sid(ed): i64 {
+    if ((ed & 0x4000) == 0) { return 0; }
+    return ed & 0x3FFF;
+}
+# The struct id of an array field's element, 0 for a scalar's (or for a field that is no array).
+fn ARR_SID(ft): i64 {
+    if (IS_ARR_FIELD(ft) == 0) { return 0; }
+    return _ed_sid(ARR_ED(ft));
+}
+# An element's bytes, from its descriptor.
+fn _ed_w(S, ed): i64 {
+    if ((ed & 0x4000) != 0) { return STRUCTSZ(S, _ed_sid(ed) - 1); }
+    return _ek_w(ed);
+}
 
 # Get byte size of a single field from its type encoding
 # >0 = nested struct ID, 0 = untyped (8), <0 = sized scalar (-width)
@@ -273,7 +289,7 @@ fn FIELDSZ(S, ft): i64 {
         return STRUCTSZ(S, ft - 1);
     }
     if (ft < 0) {
-        if (IS_ARR_FIELD(ft) == 1) { return ARR_N(ft) * _ek_w(ARR_ED(ft)); }
+        if (IS_ARR_FIELD(ft) == 1) { return ARR_N(ft) * _ed_w(S, ARR_ED(ft)); }
         if (IS_VEC_FIELD(S, ft) == 1) { return 8; }
         return 0 - ft;
     }

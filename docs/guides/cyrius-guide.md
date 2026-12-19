@@ -1900,9 +1900,10 @@ fn main(): i64 {
 }
 ```
 
-- **The element `T`** is an integer (`i8`..`i64`, `u8`..`u64`), `f64`, `f32` or `bool`. Any other is refused by name
-  (`array field 'w' takes an integer, f64, f32 or bool element, not 'Pt'`): a struct, a pointer, `Str`, `cstring`, an
-  enum, a vector, `u128`, a tuple, a `dyn`, `Vec`. An array field in a generic struct is refused too.
+- **The element `T`** is an integer (`i8`..`i64`, `u8`..`u64`), `f64`, `f32`, `bool`, or a struct or union declared
+  above (`pts: Pt[4]`, a generic instance `Box<i32>[4]`: [below](#array-fields-of-structs-s-sn-6722)). Any other is
+  refused by name (`array field 'w' takes an integer, f64, f32, bool or struct element, not 'Str'`): a pointer, `Str`,
+  `cstring`, an enum, a vector, `u128`, a tuple, a `dyn`, `Vec`. An array field in a generic struct is refused too.
 - **`N`** is an integer const expression, as the size of `var a: T[N]` is (a literal, a `const`, an enum constant,
   `sizeof`, arithmetic). `N * sizeof(T)` stays under 2 GiB, and so does the whole struct. `N` may be 0: the field takes
   no byte. One dimension only: `m: f32[4][4]` is refused, declare `m: f32[16]`.
@@ -1926,6 +1927,36 @@ fn main(): i64 {
   literal of constants is in the program image.
 - **A `#derive`** takes an array field whose `N` is a written number: [its accessors](#derive-accessors) take an index,
   and [its JSON codecs](#derive-serialize-on-a-struct) write and read a JSON array of exactly N elements.
+
+### Array fields of structs: `s: S[N]` (6.7.22)
+
+An array field's element may be a struct or a union. Its N records are stored in the struct at stride `sizeof(S)`,
+copied with it, counted by `sizeof`, and copied whole between two fields of the same `S[N]`, by the rules above:
+
+```cyrius
+struct Pt { x: i32; y: i32; }
+struct Path { n; pts: Pt[3]; closed: bool; }       # 8 + 3 * 8 + 8 = 40 bytes
+
+fn main(): i64 {
+    var p = Path { 3, 1, 2, 3, 4, 5, 6, false };   # every element's fields, in order
+    var a: Pt = Pt { 7, 8 };
+    var q = Path { 3, a, a, 5, 6, true };          # or a whole Pt for an element
+    var e: *Pt = &p + offsetof(Path, pts);         # element 0; e + i is element i
+    e = e + 2;
+    e.x = 50;                                      # p.pts[2].x
+    q.pts = p.pts;
+    return load32(&q + offsetof(Path, pts) + 2 * sizeof(Pt));      # 50
+}
+```
+
+- **`s.pts[i]` is refused by name**, as `a[i]` on a local `Pt[N]` is: a subscript loads an integer, `f64`, `f32` or
+  `bool`. So is `s.pts[i].x`. An element is reached through a `*Pt`, as above, and its index is not checked there: the
+  [bounds-checked mode](#the-bounds-checked-mode-678) checks a subscript.
+- **In a positional literal** an element takes what a nested struct field takes: its fields' values in order, or one
+  whole value of its type (a variable, a field, a call).
+- **`#derive(Serialize)` / `#derive(Deserialize)`** write and read it as a JSON array of exactly N objects, through the
+  codecs of `Pt`, which is `#derive`d above ([Derive Serialize](#derive-serialize-on-a-struct)).
+  **`#derive(accessors)`** refuses it by name: an accessor reads `s.pts[i]`, which has no value.
 
 ### Field offsets: `offsetof(T, f)` (6.7.21)
 
@@ -4885,7 +4916,8 @@ libraries), or one whose field TYPES differ at the same width (`f64` in one, `i6
 
 **An array field's accessors take an index (6.7.22).** `w: i16[4]` in `struct P` gives `P_w(p, i)` and
 `P_set_w(p, i, v)`, which read and write element `i` at the element's width by the rules above: an `i16` element
-sign-extended, an `f32` one its untyped bits, a `bool` one typed. The index is not checked, under the
+sign-extended, an `f32` one its untyped bits, a `bool` one typed. An array of structs has no accessor, and the derive
+refuses it by name. The index is not checked, under the
 [bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
 checked spelling.
 
@@ -5096,8 +5128,9 @@ gave 15, `1e3` 13, `{"a":1}` 1).
 
 **An array field `w: T[N]` is a JSON array of exactly N elements** (6.7.22), in order, as serde writes a `[T; N]`:
 `struct Ledger { id; w: f32[3]; }` is `{"id":7,"w":[1.5,0.0,-2.0]}`. An element is written and read as a field of
-its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32` or `bool`; a `u64` element has no codec, as a `u64` field
-has none, and is refused by name. Both decoders refuse the document (they return 0) when the array holds fewer or more
+its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
+`#derive(Deserialize)` above registered (each element an object, as a nested struct's is; one that is no object is left 0
+whole); a `u64` element has no codec, as a `u64` field has none, and is refused by name, as any other type is. Both decoders refuse the document (they return 0) when the array holds fewer or more
 than N elements, or when an element or a comma is missing (`[1,,3]`, `[1,2,]`): a fixed array has no other length to
 take. An element of another shape reads 0 by the scalar rule below and still counts (`["x",2]` into an `i64[2]` gives
 0 and 2). A missing key, or a value that is no array (`null`, a number, an object), leaves every element 0, as it
