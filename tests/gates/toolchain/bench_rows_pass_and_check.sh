@@ -189,10 +189,14 @@ mut i8_gemm simd/i8_gemm_64_scalar '/store32(_C.*, acc);/d'
 
 # row 8 — the census. UNCHECKED: the benches still without a check (none is to be added).
 UNCHECKED=""   # none since 6.7.22 (fmt was the last)
-_checks() { grep -vE '^[[:space:]]*#' "$1" | grep -qE '"[^"]*FAIL|(^|[^A-Za-z0-9_])bc_(fail|row)\('; }
+# No `grep -q`: it leaves at the first match, and under pipefail the grep before it, still writing, dies of SIGPIPE and
+# the bench reads as unchecked: seen on a loaded box, 2 benches of 27. CHANGELOG [6.7.23]
+_checks() { grep -vE '^[[:space:]]*#' "$1" | grep -E '"[^"]*FAIL|(^|[^A-Za-z0-9_])bc_(fail|row)\(' > /dev/null; }
 c8=0
 printf '# bc_row(all, "x", &f, 1, 0) and "FAIL: " in a comment\nfn main() { return 0; }\n' > "$D/c8.bcyr"
 _checks "$D/c8.bcyr" && { echo "  FAIL: row 8 self-test: a comment was read as a failure path"; fail=1; c8=1; }
+awk 'BEGIN { print "    bc_row(all, \"x\", &f, 1, 0);"; for (i = 0; i < 20000; i++) print "    var filler = 0;" }' > "$D/c8big.bcyr"
+_checks "$D/c8big.bcyr" || { echo "  FAIL: row 8 self-test: a check at the top of a long bench was not seen"; fail=1; c8=1; }
 for f in $(find benches -name '*.bcyr' | LC_ALL=C sort); do
     b=${f##*/bench_}; b=${b%.bcyr}
     chk=0; _checks "$f" && chk=1
