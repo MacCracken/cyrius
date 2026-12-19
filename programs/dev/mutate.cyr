@@ -517,6 +517,7 @@ fn _mu_tool_src(i): i64 {
     if (i == 4) { return "programs/cyaudit.cyr"; }
     if (i == 5) { return "programs/cyrius_api_surface.cyr"; }
     if (i == 6) { return "programs/cyrius-lsp.cyr"; }
+    if (i == 7) { return "programs/cyrius-init.cyr"; }
     return 0;
 }
 

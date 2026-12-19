@@ -35,7 +35,7 @@
 # mutant: check_blind cbt/commands/distlib/distlib.cyr cmd_distlib "var same = _distlib_files_same(out_path, real_path);" => "var same = 1;" -> "axis 3: --check after editing data/d.bin"
 # mutant: unlisted_ok cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_distlib_embed_unlisted(out_path, names) > 0) { return 0 - 1; }" => "" -> "axis 4: a [lib.p] bundle calling D() without listing it"
 # mutant: undeclared_ok cbt/commands/distlib/distlib.cyr _distlib_embed_select "bad = bad + 1;" => "" -> "axis 5: [lib] embed"
-# mutant: stdlib_name_ok cbt/commands/distlib/embed.cyr _embed_collisions "n = n + _embed_owner_check(lset, ents, str_data(str_builder_build(sb)));" => "" -> "axis 5b: [embed] vec_new"
+# mutant: stdlib_name_ok cbt/commands/distlib/embed.cyr _embed_collisions "n = n + _embed_owner_check(lset, lmade, ents, str_data(str_builder_build(sb)));" => "" -> "axis 5b: [embed] vec_new"
 # mutant: sibling_unlisted cbt/commands/distlib/modular.cyr _distlib_modular_emit "if (_distlib_mentions(fbuf, flen, enm) == 1) {" => "if (_distlib_mentions(fbuf, flen, enm) == 2) {" -> "axis 6: the module calling D() does not list embed_D"
 # mutant: lint_unskipped cbt/build.cyr - "\"\\\"; #skip-lint\\n}\\nfn \"" => "\"\\\";\\n}\\nfn \"" -> "axis 7: cyrius lint on the bundle"
 # mutant: embed_only_refused cbt/commands/distlib/distlib.cyr cmd_distlib "(modules == 0 || vec_len(modules) == 0) && vec_len(esel) == 0" => "modules == 0 || vec_len(modules) == 0" -> "axis 8: an embed-only [lib.face]"
