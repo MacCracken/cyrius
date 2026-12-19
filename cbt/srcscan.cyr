@@ -991,11 +991,13 @@ fn _src_mod_at(w: *SrcWalk, p): i64 {
     return 0;
 }
 
-# The name everyone but its own line calls the declaration by, a fresh Str: below `mod net;` the
-# compiler registers `fn dial` as `net_dial` (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a
-# caller, a C host and a coverage record write that. A method goes by its own. CHANGELOG [6.7.22]
+# The name every other file calls the declaration by, a fresh Str: below `mod net;` the compiler
+# registers `fn dial` as `net_dial` (src/frontend/parse/fn/def.cyr `_mod_name_intern`), so a caller, a C
+# host and a coverage record write that; a global and a const the same (6.7.23, the user's D10 and D11).
+# A method, a type and an enum member go by their own. CHANGELOG [6.7.22] [6.7.23]
 fn _src_sym(w: *SrcWalk): i64 {
-    if (w.kind != SRC_DECL_FN) { return str_from_buf(w.buf + w.at, w.n); }
+    var k = w.kind;
+    if (k != SRC_DECL_FN && k != SRC_DECL_VAR && k != SRC_DECL_CONST) { return str_from_buf(w.buf + w.at, w.n); }
     return _src_mod_name(w, w.at, w.buf + w.at, w.n);
 }
 

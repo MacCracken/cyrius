@@ -551,7 +551,7 @@ fn _ce_name(S): i64 {
                     return 0;
                 } }
         } }
-    var ci = _cst_find(S, noff);
+    var ci = _cst_find_at(S, noff, _ce_ti);
     if (ci >= 0) {
         if (_ce_cst_refused(S, noff) == 1) { return 0; }   # 6.7.14, 6.7.16
         # a `private` const of another file is refused here as a read of it is anywhere
@@ -589,7 +589,7 @@ fn _ce_enum(S, noff): i64 {
         if (vi >= 0) { if (GVECP(S, vi) == 1) { _ce_ti = ti + 3; _ce_k = 0; return L64(_vecv_base + vi * 8); } }
         return _ce_qual_unk(S, noff, ti);
     } else {
-        vi = _findvar_core(S, noff);
+        vi = _findvar_at(S, noff, ti);
         if (vi >= 0) { if (GVECP(S, vi) == 1) { _ce_ti = ti + 1; _ce_k = 0; return L64(_vecv_base + vi * 8); } }
     }
     if (vi >= 0) {
@@ -631,7 +631,7 @@ var _ce_zpend = 0;   # (token, name) pairs held by the zone scan, a vec made at 
 # 1 iff `noff` names a variable here (a local, or a global that is not a constant).
 fn _ce_is_var(S, noff): i64 {
     if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 1; } }
-    var vi = _findvar_core(S, noff);
+    var vi = _findvar_at(S, noff, _ce_ti);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) == 1) { return 0; }
     if (_vcst_ix(S, vi) >= 0) { return 0; }
@@ -694,7 +694,7 @@ fn _ce_site(S, fi, noff): i64 {
 # frame, bound by the callee's parameter names (and declared types) in a new frame, and the body
 # runs; the result carries the callee's declared return type (`: f64` -> f64).
 fn _ce_call(S, noff): i64 {
-    var fi = FINDFN(S, noff);
+    var fi = _findfn_at(S, noff, _ce_ti);
     if (fi < 0) { _ce_badn(S, "unknown fn ", noff, " in a const context"); return 0; }
     if (GFCFN(S, fi) != 1) { _ce_badn(S, "", noff, " is not a `const fn` - a const context calls only const fns"); return 0; }
     if (_ce_site(S, fi, noff) == 1) { return 0; }
@@ -1575,9 +1575,11 @@ fn _cst_record(S, p, ini): i64 {
     if (_cst_n >= 16384) { _tr_cap(S, p, "too many top-level consts (max 16384)", 37); return 0; }
     var name = TOKVAL(S, p + 1);
     _RSV_INTRINSIC_DECL(S, name, p + 1, 0);
-    var prior = _cst_find(S, name);
+    var wname = name;   # as written: what a message about the declaration names
+    name = _mod_dname_at(S, name, p + 1);   # 6.7.23 (D11): `us_K` below `mod us;`
+    var prior = _cst_find_raw(S, name);
     if (prior >= 0) {
-        _bnd_err_at(S, p + 1, "const ", name, " is declared twice", 0 - 1);
+        _bnd_err_at(S, p + 1, "const ", wname, " is declared twice", 0 - 1);
         return 0;
     }
     var e = _cst_tab + _cst_n * 64;
@@ -1662,7 +1664,23 @@ fn _vcst_ix(S, vi): i64 {
     if (vi < 0) { return 0 - 1; }
     return load32(_vcst + vi * 4) - 1;
 }
+# 6.7.23 (D11): the const `name` written at the cursor names, by its file's `mod` or a `use` (`_mod_vres`); a
+# declaration asks `_cst_find_raw` for the name it registers, the evaluator's reads the token they stand on
+# (`_cst_find_at`). CHANGELOG [6.7.23]
 fn _cst_find(S, name): i64 {
+    if (_cst_n == 0) { return 0 - 1; }
+    if (_mod_vx == 1) { name = _mod_vres(S, name); }
+    return _cst_find_raw(S, name);
+}
+fn _cst_find_at(S, name, ti): i64 {
+    if (_mod_vx == 0) { return _cst_find_raw(S, name); }
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var r = _cst_find(S, name);
+    _mod_rti = sv;
+    return r;
+}
+fn _cst_find_raw(S, name): i64 {
     var i = 0;
     while (i < _cst_n) {
         if (STREQ(S, L64(_cst_tab + i * 64), name) == 1) { return i; }
@@ -1675,7 +1693,7 @@ fn _cst_value(S, ci): i64 {
     var e = _cst_tab + ci * 64;
     var st = L64(e + 32);
     if (st == 1) {
-        _ce_badn(S, "const ", L64(e), " is defined in terms of itself");
+        _ce_badn(S, "const ", _mod_wname(S, L64(e)), " is defined in terms of itself");
         S64(e + 32, 3);
         _cst_kk = 0;
         return 0;

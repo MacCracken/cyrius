@@ -528,7 +528,7 @@ fn _w128_refuse_at(S, ti, typ, cop): i64 {
     if (_tn_once(S, ti) == 0) { return 0; }
     var nm = 0 - 1;
     if (_w128_k == 1) { nm = L64(S + 0x5D9D000 + _w128_v * 8); }
-    if (_w128_k == 2) { nm = L64(_varn_base + _w128_v * 8); }
+    if (_w128_k == 2) { nm = _mod_wname(S, L64(_varn_base + _w128_v * 8)); }
     var sv = GTI(S);
     STI(S, ti);
     _ew("error:", 6);

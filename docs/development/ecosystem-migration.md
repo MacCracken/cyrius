@@ -755,6 +755,27 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.23
+
+#### `mod NAME;` prefixes a file's globals and constants too, and the file reads its own names short (the user's decisions D9, D10, D11, 2026-12-19; lane names)
+
+Only a project with a `mod` line sees any of this.
+
+- **Stops compiling:** code in another file that reads a module's global or constant by its short name. Below `mod us;`,
+  `var cnt` is `us_cnt` and `const K` is `us_K` to every other file: "undefined variable 'cnt'". Write the full name, or add
+  `use us.cnt;`, which binds a global or a constant since this release. If another file declares a plain `cnt`, the read
+  compiles and is that one's: search for the short names of each module's globals before you move the pin.
+- **Computes something else, with no message:** a short call inside a module whose own function shares its name with a plain
+  one of the program runs the module's own; it ran the plain one. `&name` the same.
+- **Two libraries' `var cnt` are two variables,** each with its own `mod`; they were one. A program that shared state that
+  way on purpose names one of them: `us_cnt`.
+- **Builds now:** a short call of a function of the same file (it needed `use us.f;` or `us_f()`); a `const K` in a library
+  and another in its user; a `private` `const fn` of one name in two files. A plain `fn f` beside `use us.f;` no longer
+  replaces `us_f`.
+- **Unchanged:** types and enum members keep their names, and so does what stands below the first top-level statement.
+- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key, and the LSP lists
+  them so.
+
 ### 6.7.22
 
 Repair release 4. Most of it changes no program; what follows is what can. The user's decisions are D1 – D6, a12 – a15 and

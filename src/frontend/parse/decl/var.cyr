@@ -167,14 +167,14 @@ fn PARSE_VAR(S): i64 {
             # var_types[0] at 8190, or the next alloc'd table at 16382 (a silent miscompile).
             # SVCNT may reallocate, so _varn_base/_vars_base are read after it. CHANGELOG [6.6.10]
             if (_dt_n == 3) { SVCNT(S, gi1 + 3); } else { SVCNT(S, gi1 + 2); }
-            S64(_varn_base + gi1 * 8, noff);
+            S64(_varn_base + gi1 * 8, _mod_dname(S, noff));
             S64(_vars_base + gi1 * 8, 8);
             if (_dt_t1 != 0) { SVTYPE(S, gi1, _dt_t1); }
-            S64(_varn_base + gi2 * 8, noff2);
+            S64(_varn_base + gi2 * 8, _mod_dname(S, noff2));
             S64(_vars_base + gi2 * 8, 8);
             if (_dt_t2 != 0) { SVTYPE(S, gi2, _dt_t2); }
             if (_dt_n == 3) {
-                S64(_varn_base + gi3 * 8, noff3);
+                S64(_varn_base + gi3 * 8, _mod_dname(S, noff3));
                 S64(_vars_base + gi3 * 8, 8);
                 if (_dt_t3 != 0) { SVTYPE(S, gi3, _dt_t3); }
             }
@@ -703,7 +703,7 @@ fn PARSE_VAR(S): i64 {
         if (ann_ti == 0) { pscale = _gu_late(S, pscale, scv_start, _ti_inferred_sid); }   # 6.7.14 (D29 / D30): `var x = mk1();`; 6.7.17 (D22): a `Str`
         lfloat = _gzf_late(lfloat, pscale, scalar_type + slice_elt_w + dfc, _ti_inferred_sid);   # 6.7.16 (D98)
         var vcnt = GVCNT(S);
-        S64(_varn_base + vcnt * 8, noff);
+        S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
         if (lfloat != 0) {
             # f64/f32 local: 8-byte slot + float type marker → PEXPR/PARSE_TERM
             # route operators to EMIT_F64_BINOP (f32 type-only, converted via f32_*).

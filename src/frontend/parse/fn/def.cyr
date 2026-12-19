@@ -449,6 +449,26 @@ fn _warn_large_static(totvar, dvb, dcn): i64 {
     return 0;
 }
 
+# `mod_name` written at GNPOS, uncommitted; the offset past its NUL.
+fn _mod_write(S, mmod, noff): i64 {
+    var _mmlen = 0; while (load8(S + 0xEC00000 + mmod + _mmlen) != 0) { _mmlen = _mmlen + 1; }
+    var _nflen = 0; while (load8(S + 0xEC00000 + noff + _nflen) != 0) { _nflen = _nflen + 1; }
+    NPOS_GUARD(S, _mmlen + 1 + _nflen + 1);
+    var mwp = GNPOS(S);
+    var mri = 0;
+    while (mri < _mmlen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + mmod + mri)); mwp = mwp + 1; mri = mri + 1; }
+    store8(S + 0xEC00000 + mwp, 95); mwp = mwp + 1;   # '_'
+    mri = 0;
+    while (mri < _nflen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + noff + mri)); mwp = mwp + 1; mri = mri + 1; }
+    store8(S + 0xEC00000 + mwp, 0); mwp = mwp + 1;
+    return mwp;
+}
+# ... and committed (6.7.23).
+fn _mod_mint(S, mmod, noff): i64 {
+    var r = GNPOS(S);
+    SNPOS(S, _mod_write(S, mmod, noff));
+    return r;
+}
 # 6.6.5 — intern `mod_name` ONCE. Writes the candidate at GNPOS WITHOUT committing; if an
 # fn of exactly that name is already registered (pass 1 minted it), reuse THAT entry's
 # string and leave the pool untouched, otherwise commit. mmod == 0 → noff unchanged, so
@@ -461,18 +481,9 @@ fn _warn_large_static(totvar, dvb, dcn): i64 {
 # walk included) so there is one mangler, not two. CHANGELOG [6.6.5]
 fn _mod_name_intern(S, mmod, noff): i64 {
     if (mmod == 0) { return noff; }
-    var _mmlen = 0; while (load8(S + 0xEC00000 + mmod + _mmlen) != 0) { _mmlen = _mmlen + 1; }
-    var _nflen = 0; while (load8(S + 0xEC00000 + noff + _nflen) != 0) { _nflen = _nflen + 1; }
-    NPOS_GUARD(S, _mmlen + 1 + _nflen + 1);
-    var mwp = GNPOS(S);
-    var mnoff = mwp;
-    var mri = 0;
-    while (mri < _mmlen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + mmod + mri)); mwp = mwp + 1; mri = mri + 1; }
-    store8(S + 0xEC00000 + mwp, 95); mwp = mwp + 1;   # '_'
-    mri = 0;
-    while (mri < _nflen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + noff + mri)); mwp = mwp + 1; mri = mri + 1; }
-    store8(S + 0xEC00000 + mwp, 0); mwp = mwp + 1;
-    var efi = FINDFN(S, mnoff);
+    var mnoff = GNPOS(S);
+    var mwp = _mod_write(S, mmod, noff);
+    var efi = _findfn_def(S, mnoff);
     if (efi >= 0) {
         var en = L64(_fnt_names + efi * 8);
         if (en != mnoff) { if (STREQ(S, en, mnoff) == 1) { return en; } }
@@ -491,7 +502,8 @@ fn _mod_name_intern(S, mmod, noff): i64 {
 # adopted, never split. The carve-out the v6.5.38 pass-2 split had, in one place instead of
 # inline in PARSE_FN_DEF (its other one, a file past the map's cap, went with the cap: 6.7.22).
 fn _fn_def_slot(S, noff, vis_fid, this_priv): i64 {
-    var fi = FINDFN(S, noff);
+    if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }   # 6.7.23: a later plain `fn x`
+    var fi = _findfn_def(S, noff);   # 6.7.23: the name it registers, no module's and no `use`'s
     if (fi < 0) { return REGFN(S, noff); }
     var raw = GFFI(S, fi);
     if (raw == 0) { return fi; }              # registered by a call site: adopt
@@ -823,11 +835,13 @@ fn _tl_stray_brace(S): i64 {
 # forks with an object writer (main.cyr, main_win.cyr): there `object;` selects mode 3;
 # elsewhere it is not a declaration and ends the scan ("unexpected object"). CHANGELOG [6.6.17]
 fn _tl_pass1(S, objok): i64 {
+    _mod_lx = GNPOS(S);   # 6.7.23: every name the source writes is below it
     _eb_begin();      # 6.7.17: the parse's diagnostics held until its end, then printed in source order (util.cyr)
     _dyn_fold(S);     # 6.7.8: `dyn X` -> one identifier token, BEFORE any prepass records an index
     _dl_inner_fill(S);   # 6.7.16: the names a declaration in a fn body or a block declares, before any use is read
     _tr_prepass(S);   # 6.7.0 (A1/A2): every trait and impl, before the first method is registered
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
+    _mod_prepass(S);  # 6.7.23 (D9 - D11): what each file's `mod` owns, before any name is read
     _cst_prepass(S);  # 6.7.2 (B1): every top-level const, wherever it sits (a size-0 pending slot)
     STI(S, 0);
     _mod_reset();   # 6.7.22: no file has a `mod` yet
@@ -1953,7 +1967,7 @@ fn _ann_refd_bind_l(S, li): i64 {
 # Global `vi`'s registration (`_ann_refd_bind`), its name read from the slot.
 fn _ann_refd_bind_g(S, vi): i64 {
     if (_dlv == 0) { return 0; }
-    return _ann_refd_bind(S, L64(_varn_base + vi * 8), vi);
+    return _ann_refd_bind(S, _mod_wname(S, L64(_varn_base + vi * 8)), vi);
 }
 # 1 = record `i` is scope `sc`'s and names `noff`, and its slot is `idx` or pending (-1): a use (`idx` a slot)
 # matches its bound variable or a pending record; a registration (`idx` -1) only a pending one.
@@ -2215,6 +2229,341 @@ fn _mod_set(S, ti, noff): i64 {
     vec_push(_mod_tab, noff);
     return 0;
 }
+# ⛔ 6.7.23 — A FILE READS ITS OWN NAMES SHORT (the user's D9, D10, D11, 2026-12-19): below `mod us;` a fn, a global and a
+# const are registered `us_NAME`, and inside their file NAME is still theirs — first, before a plain NAME of any file. A
+# short call of a fn of the same file was undefined, or ran another file's plain one; a global and a const took no prefix,
+# so two libraries' `var cnt` were one variable and two `const K` a refused build. What each `mod` owns is recorded here,
+# from the tokens, before anything is evaluated (a const is read in pass 1): per written name, the file, the module, the
+# declaring token and the registered name. A reference asks with the file and the `mod` in force where it STANDS:
+#   1. the module's own name   2. the plain name   3. a `use`'s   4. another module's of the same file, the nearest
+# declared above, else the first below (code above the `mod` line reads the names below it too).
+# The declarations a `mod` covers are those above the first top-level statement, as for fns since 6.6.5. A program with no
+# `mod` and no `use` pays one test per lookup. CHANGELOG [6.7.23]
+var _mod_vx = 0;        # 1 = a value's name may be a module's or an alias's (`_mod_vres`)
+var _mod_on = 0;        # 1 = some file says `mod NAME;`
+var _mod_lx = 0;        # the name pool's top after the lexer: an offset below it is a name the source writes
+var _mod_rti = 0 - 1;   # the reference's token when it is not the cursor (`_findvar_at`), else -1
+var _mod_secs = 0;      # a vec of (file, token, module name), in order: every `mod NAME;`
+var _mod_fm = 0;        # name map (`_nm_*`): a fn's written name -> its newest entry + 1
+var _mod_vm = 0;        # ... a global's or a const's
+# The entries: 6 words each - file, module name, declaring token, registered name, next entry + 1, and 1 when a later plain
+# declaration of the file has the short name (`_mod_ent_plain`).
+var _mod_ent = 0;
+fn _mod_prepass(S): i64 {
+    _mod_on = 0;
+    _mod_vx = 0;
+    if (_lx_mod == 0) { return 0; }
+    _mod_secs = vec_new();
+    _mod_ent = vec_new();
+    _mod_fm = _nm_new(256);
+    _mod_vm = _nm_new(256);
+    _mod_reset();
+    STI(S, 0);
+    var go = 1;
+    while (go == 1) { go = _mod_pre1(S); }
+    _mod_reset();
+    SMOD(S, 0);
+    STI(S, 0);
+    if (vec_len(_mod_secs) > 0) { _mod_on = 1; _mod_vx = 1; }
+    return 0;
+}
+# One top-level declaration stepped, silently, as `_tl_scan1` steps it: 1, or 0 at the first statement or the end.
+fn _mod_pre1(S): i64 {
+    _mod_sync(S);
+    var ti = GTI(S);
+    var t = TOKTYP(S, ti);
+    if (t == 72) {
+        var nt = _mod_step(S, ti, 0);
+        if (nt >= 0) { _mod_set(S, ti, TOKVAL(S, nt)); _mod_sec_add(S, ti, TOKVAL(S, nt)); }
+        return 1;
+    }
+    if (t == 73 || _tl_flag_tok(t) == 1) { STI(S, ti + 1); return 1; }
+    if (t == 153) { _tl_skip_mode(S); return 1; }
+    if (t == 74) { _use_step(S, 0, 0); return 1; }
+    if (t == 107) { _tl_assert(S, 0); return 1; }
+    if (t == 174) { if (_cst_dep_at(S, ti + 3) == 1) { STI(S, ti + 4); } else { STI(S, ti + 1); } return 1; }
+    if (_IS_FN_KW(S) == 1) { _mod_pre_fn(S, ti); return 1; }
+    if (t == 3) { _mod_pre_var(S, ti); _skip_gvar_decl(S, ti); return 1; }
+    if (t == 168) { _mod_rec(S, _mod_vm, ti + 1); _cst_skip_decl(S); return 1; }
+    if (t == 40 || t == 101 || t == 60 || t == 77 || t == 167) { _dl_skip(S); return 1; }
+    if (_TOK_IS_KERNEL(S) == 1 || t == 78 || t == 79) { if (TOKTYP(S, ti + 1) == 5) { _tl_skip_mode(S); return 1; } }
+    return 0;
+}
+fn _mod_pre_fn(S, ti): i64 {
+    while (TOKTYP(S, ti) != 32) { if (TOKTYP(S, ti) == 12) { return 0; } ti = ti + 1; }   # `const` / `async` before it
+    _mod_rec(S, _mod_fm, ti + 1);
+    _dl_skip(S);
+    return 0;
+}
+# `var a = ..;` or `var a, b, c = f();`
+fn _mod_pre_var(S, ti): i64 {
+    var k = ti + 1;
+    _mod_rec(S, _mod_vm, k);
+    while (TOKTYP(S, k + 1) == 31 && TOKTYP(S, k + 2) == 2) { k = k + 2; _mod_rec(S, _mod_vm, k); }
+    return 0;
+}
+fn _mod_sec_add(S, ti, nm): i64 {
+    vec_push(_mod_secs, _fm_file(S, GTLINE(S, ti)));
+    vec_push(_mod_secs, ti);
+    vec_push(_mod_secs, nm);
+    return 0;
+}
+# The name at token `k` declared below the `mod` in force (GMOD), entered once per file and module.
+fn _mod_rec(S, m, k): i64 {
+    var mn = GMOD(S);
+    if (mn == 0) { return 0; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    var f = _fm_file(S, GTLINE(S, k));
+    var head = _nm_get(S, m, TOKVAL(S, k));
+    if (_mod_ent_of(S, head, f, mn) != 0) { return 0; }
+    var n = vec_len(_mod_ent) / 6;
+    vec_push(_mod_ent, f);
+    vec_push(_mod_ent, mn);
+    vec_push(_mod_ent, k);
+    vec_push(_mod_ent, _mod_mint(S, mn, TOKVAL(S, k)));
+    vec_push(_mod_ent, head);
+    vec_push(_mod_ent, 0);
+    _nm_put(S, m, TOKVAL(S, k), n + 1);
+    return 0;
+}
+# The registered name among the entries from `e` of file `f` below `mod mn;`, or 0.
+fn _mod_ent_of(S, e, f, mn): i64 {
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        if (vec_get(_mod_ent, b) == f) {
+            var en = vec_get(_mod_ent, b + 1);
+            if (en == mn || STREQ(S, en, mn) == 1) {
+                if (vec_get(_mod_ent, b + 5) == 1) { return TOKVAL(S, vec_get(_mod_ent, b + 2)); }
+                return vec_get(_mod_ent, b + 3);
+            }
+        }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return 0;
+}
+fn _mod_ref_ti(S): i64 {
+    if (_mod_rti >= 0) { return _mod_rti; }
+    return GTI(S);
+}
+# The module in force at token `ti` of file `f`: its last `mod` at or above it, or 0.
+fn _mod_sec_at(f, ti): i64 {
+    var i = vec_len(_mod_secs);
+    while (i > 0) {
+        i = i - 3;
+        if (vec_get(_mod_secs, i) == f) { if (vec_get(_mod_secs, i + 1) <= ti) { return vec_get(_mod_secs, i + 2); } }
+    }
+    return 0;
+}
+# What the module in force at token `ti` registers the written name `noff` as, or 0: not one of its own.
+fn _mod_own(S, m, noff, ti): i64 {
+    var e = _nm_get(S, m, noff);
+    if (e == 0) { return 0; }
+    var f = _fm_file(S, GTLINE(S, ti));
+    var mn = _mod_sec_at(f, ti);
+    if (mn == 0) { return 0; }
+    return _mod_ent_of(S, e, f, mn);
+}
+# ... another module of the same file does: declared nearest above `ti`, else first below. 0 = none.
+fn _mod_other(S, m, noff, ti): i64 {
+    var e = _nm_get(S, m, noff);
+    if (e == 0) { return 0; }
+    var f = _fm_file(S, GTLINE(S, ti));
+    var up = 0 - 1;
+    var dn = 0 - 1;
+    var r = 0;
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        var k = vec_get(_mod_ent, b + 2);
+        if (vec_get(_mod_ent, b) == f && vec_get(_mod_ent, b + 5) == 0) {
+            if (k <= ti) { if (k > up) { up = k; r = vec_get(_mod_ent, b + 3); } }
+            elif (up < 0) { if (dn < 0 || k < dn) { dn = k; r = vec_get(_mod_ent, b + 3); } }
+        }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return r;
+}
+# FINDFN's name for the written `noff`: the module's own fn, or `noff` (a declaration's is its own).
+fn _mod_fname(S, noff): i64 {
+    if (_ffn_def == 1 || noff < 0) { return noff; }
+    var r = _mod_own(S, _mod_fm, noff, _mod_ref_ti(S));
+    if (r == 0) { return noff; }
+    return r;
+}
+# 1 = `noff` is a fn of the module in force at the cursor and no global of it: `&noff` is that fn, whatever global of the
+# name another file has.
+fn _mod_fn_first(S, noff): i64 {
+    if (_mod_on == 0) { return 0; }
+    if (noff < 0 || noff >= _mod_lx) { return 0; }
+    var ti = GTI(S);
+    if (_mod_own(S, _mod_fm, noff, ti) == 0) { return 0; }
+    if (_mod_own(S, _mod_vm, noff, ti) != 0) { return 0; }
+    return 1;
+}
+# FINDFN found no `noff`: a name the compiler built (`P_g`, for `p.g()`) below its file's `mod`, or another module's fn of
+# the same file. The fn, or -1.
+fn _mod_miss(S, noff): i64 {
+    if (_ffn_def == 1 || noff < 0) { return 0 - 1; }
+    var ti = _mod_ref_ti(S);
+    var r = 0;
+    if (noff >= _mod_lx) { r = _mod_own(S, _mod_fm, noff, ti); }
+    if (r == 0) { r = _mod_other(S, _mod_fm, noff, ti); }
+    if (r == 0) { return 0 - 1; }
+    return _findfn_def(S, r);
+}
+# The name the global or const written `noff` is registered under, in the order above. `noff` itself when none is.
+fn _mod_vres(S, noff): i64 {
+    var ti = _mod_ref_ti(S);
+    var w = 0;   # 1 = a name the source writes
+    if (_mod_on == 1) { if (noff >= 0 && noff < _mod_lx) { w = 1; } }
+    var r = 0;
+    if (w == 1) { r = _mod_own(S, _mod_vm, noff, ti); }
+    if (r != 0) { return r; }
+    if (_findvar_raw(S, noff) >= 0) { return noff; }
+    var uc = GUSEC(S);
+    var i = 0;
+    while (i < uc) {
+        if (STREQ(S, L64(S + 0x18FFD0 + i * 8), noff) == 1) {
+            r = L64(S + 0x1901D0 + i * 8);
+            if (_findvar_raw(S, r) >= 0) { return r; }
+        }
+        i = i + 1;
+    }
+    r = 0;
+    if (w == 1) { r = _mod_other(S, _mod_vm, noff, ti); }
+    if (r != 0) { return r; }
+    return noff;
+}
+# `_findvar_core` / FINDFN for the name written at token `ti`, wherever the cursor is.
+fn _findvar_at(S, noff, ti): i64 {
+    if (_mod_vx == 0) { return _findvar_raw(S, noff); }
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var vi = _findvar_core(S, noff);
+    _mod_rti = sv;
+    return vi;
+}
+fn _findfn_at(S, noff, ti): i64 {
+    if (_mod_on == 0) { return FINDFN(S, noff); }
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var fi = FINDFN(S, noff);
+    _mod_rti = sv;
+    return fi;
+}
+# The name the global or const DECLARED at token `ti` as `noff` is registered under: its module's, for one the module
+# owns — a later declaration of it too (a statement's `var`, a fn's static, a top-level block's), which hides it as it
+# hides a plain one. Any other keeps the name it is written with.
+fn _mod_dname_at(S, noff, ti): i64 {
+    if (_mod_on == 0) { return noff; }
+    if (noff < 0 || noff >= _mod_lx) { return noff; }
+    var r = _mod_own(S, _mod_vm, noff, ti);
+    if (r == 0) { return noff; }
+    return r;
+}
+fn _mod_dname(S, noff): i64 {
+    if (_mod_on == 0) { return noff; }
+    return _mod_dname_at(S, noff, GTI(S));
+}
+# An enum member keeps its plain name below a `mod` (agent default a14, 2026-12-19), so `enum E { A = 3; }` and `var A` of
+# one file are registered apart, and to other files they are `A` and `us_A`. INSIDE the file both are written `A`: the
+# pair is warned about, or refused, there as it is with no `mod`. CHKDUPVAL and CHK_ENUM_OVER_VAR hand each member over
+# (a written name; a module's global comes by its registered one): noted with its file, and the prior it meets, when no
+# plain one is, is the module's own global.
+var _mod_mem = 0;   # a vec of (name, file): the enum members declared in a file, made at the first
+fn _mod_enum_prior(S, noff, pi): i64 {
+    if (noff < 0 || noff >= _mod_lx) { return pi; }
+    var r = _mod_own(S, _mod_vm, noff, GTI(S));
+    if (r == 0) { return pi; }
+    if (_mod_mem == 0) { _mod_mem = vec_new(); }
+    vec_push(_mod_mem, noff);
+    vec_push(_mod_mem, _fm_file(S, GTLINE(S, GTI(S))));
+    var gi = _findvar_raw(S, r);
+    if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }   # declared above the enum: the last definition, the member, is `A` here
+    if (pi >= 0) { return pi; }
+    return gi;
+}
+# The module in force at the cursor reads `noff` as the plain name from here on (its own is still `us_A` elsewhere): an
+# enum member declared below a global of the name, or a fn below the first statement, which takes no prefix, below one
+# of the name above it. The last definition is the name's, as with no `mod`.
+fn _mod_ent_plain(S, m, noff): i64 {
+    var f = _fm_file(S, GTLINE(S, GTI(S)));
+    var mn = _mod_sec_at(f, GTI(S));
+    if (mn == 0) { return 0; }
+    var e = _nm_get(S, m, noff);
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        if (vec_get(_mod_ent, b) == f) { if (STREQ(S, vec_get(_mod_ent, b + 1), mn) == 1) { vec_set(_mod_ent, b + 5, 1); } }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return 0;
+}
+# The module global `noff` being declared, after an enum of its own file that has a member of that name: CHK_ENUM_SHADOW's
+# refusal, or a literal's CHKDUPVAL warning.
+fn _mod_enum_chk(S, noff, rn, has, lit): i64 {
+    if (_mod_mem == 0) { return 0; }
+    if (_findvar_raw(S, rn) >= 0) { return 0; }   # its last definition is the global itself: compared with that one
+    var f = _fm_file(S, GTLINE(S, GTI(S)));
+    var n = vec_len(_mod_mem);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_mod_mem, i + 1) == f) { if (STREQ(S, vec_get(_mod_mem, i), noff) == 1) {
+                if (has == 0) { CHK_ENUM_SHADOW(S, noff); } else { CHKDUPVAL(S, noff, lit); }
+                return 0;
+            } }
+        i = i + 2;
+    }
+    return 0;
+}
+# The registered name `nm` as the line at the cursor writes it, for a message about a call there: `f` for `app_f` inside
+# `mod app;`, and `app_f` where that line spells it whole.
+fn _mod_site_name(S, nm): i64 {
+    if (_mod_on == 0 || nm < _mod_lx) { return nm; }
+    var ti = GTI(S);
+    var ln = GTLINE(S, ti);
+    var mn = _mod_sec_at(_fm_file(S, ln), ti);
+    if (mn == 0) { return nm; }
+    var i = 0;
+    while (load8(S + 0xEC00000 + mn + i) != 0) {
+        if (load8(S + 0xEC00000 + nm + i) != load8(S + 0xEC00000 + mn + i)) { return nm; }
+        i = i + 1;
+    }
+    if (load8(S + 0xEC00000 + nm + i) != 95) { return nm; }
+    var k = ti;
+    while (k > 0 && GTLINE(S, k - 1) == ln) { k = k - 1; }
+    while (k < GTCNT(S) && GTLINE(S, k) == ln) {
+        if (TOKTYP(S, k) == 2) { if (STREQ(S, TOKVAL(S, k), nm) == 1) { return nm; } }
+        k = k + 1;
+    }
+    return nm + i + 1;
+}
+# The name a record keeps of the fn written `noff` at token `ti`, for a reader that stands in another file.
+fn _mod_rname(S, noff, ti): i64 {
+    if (_mod_on == 0) { return noff; }
+    var r = _mod_own(S, _mod_fm, noff, ti);
+    if (r == 0) { return noff; }
+    return r;
+}
+# ... read back: the fn of that very name, else (a `use`'s) FINDFN's answer.
+fn _mod_rfind(S, noff): i64 {
+    if (_mod_on == 1) {
+        var fi = _findfn_def(S, noff);
+        if (fi >= 0) { return fi; }
+    }
+    return FINDFN(S, noff);
+}
+# `name` as its declaration writes it: `cnt` for a global registered `us_cnt`. What a message about the slot prints.
+fn _mod_wname(S, name): i64 {
+    if (_mod_on == 0) { return name; }
+    if (name < _mod_lx) { return name; }
+    var n = vec_len(_mod_ent);
+    var b = 0;
+    while (b < n) {
+        if (vec_get(_mod_ent, b + 3) == name) { return TOKVAL(S, vec_get(_mod_ent, b + 2)); }
+        b = b + 6;
+    }
+    return name;
+}
+
 # `mod name;` — the module prefix of its file from here (both passes).
 # ⛔ 6.7.22 — A `mod` WITH NO NAME IS REFUSED (the user's f3, 2026-12-18). `mod;` compiled and did nothing, so after `mod
 # us;` it read as the end of the module while the functions below it were still `us_..`. One error, at the `mod`, in pass
@@ -2378,6 +2727,7 @@ fn _tl_use_alias(S, umod, ufn): i64 {
     SNPOS(S, apos);
     S64(S + 0x1901D0 + uc * 8, alias_noff);
     SUSEC(S, uc + 1);
+    _mod_vx = 1;   # 6.7.23: it binds a global or a const too
     return 0;
 }
 

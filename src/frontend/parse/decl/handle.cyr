@@ -472,6 +472,7 @@ fn _gz_walk(S): i64 {
         while (i < n) {
             var gvi = vec_get(_gz_v, i);
             var ti = vec_get(_gz_v, i + 1);
+            if (ti > 0) { STI(S, ti); }
             if (ti > 0) { if (GVPM(S, gvi) == 2) { if (_gz_sval(S, ti, GVTYPE(S, gvi)) == 0) {
                         SVPM(S, gvi, 1);
                         ch = 1;
@@ -494,7 +495,7 @@ fn _gz_shapes(S, n): i64 {
             else { ti = 0 - ti; }
             if (val == 1) {
                 STI(S, ti);
-                _gv_shape_err(S, L64(_varn_base + gvi * 8));
+                _gv_shape_err(S, L64(_varn_base + gvi * 8));   # prints it as written
             }
         }
         i = i + 2;
@@ -798,7 +799,7 @@ fn _gvr_below(S, b, dnoff): i64 {
     var k = b;
     while (k < e) {
         if (TOKTYP(S, k) == 2) { if (TOKTYP(S, k - 1) != 41) {
-                var gvi = _findvar_core(S, TOKVAL(S, k));
+                var gvi = _findvar_at(S, TOKVAL(S, k), k);
                 if (gvi > gs) { if (_gvr_unset(S, gvi) == 1) { return 1; } }
             } }
         k = k + 1;
@@ -808,7 +809,7 @@ fn _gvr_below(S, b, dnoff): i64 {
 # 1 = global `gvi` is stored by an entry after `_gvr_gi` and by none before it.
 fn _gvr_unset(S, gvi): i64 {
     if (_gvx_m == 0) { return 0; }
-    var e = _nm_get(S, _gvx_m, L64(_varn_base + gvi * 8));
+    var e = _nm_get(S, _gvx_m, _mod_wname(S, L64(_varn_base + gvi * 8)));   # 6.7.23: the list is by the written name
     var later = 0;
     while (e != 0) {
         var w = _gvr_writes(S, load64(_gvx_rec + (e - 1) * 8), gvi);
@@ -1638,6 +1639,7 @@ fn _gu_pass(S, n): i64 {
     var i = 0;
     while (i < n) {
         if (_gu_cut_at(vec_get(_gu_v, i), 0, i) == 0) {   # 6.7.17: a note a redeclaration dropped (`_gu_drop`) types nothing
+            STI(S, vec_get(_gu_v, i + 1));   # 6.7.23: its names are read in its own file
             var sid = _gu_zsid(S, vec_get(_gu_v, i + 1));
             if (sid != vec_get(_gu_v, i + 2)) {
                 _gu_set(S, i, sid);
@@ -1747,6 +1749,7 @@ fn _gzf_pass(S, m): i64 {
         var gvi = vec_get(_gzf_v, i);
         var ti = vec_get(_gzf_v, i + 1);
         var k = vec_get(_gzf_v, i + 2);
+        STI(S, ti);
         var f = 0;
         if (_gu_cut_at(gvi, 1, i) == 1) { f = 0; }   # 6.7.17: dropped by a redeclaration (`_gu_drop`)
         elif (k < 0) { f = _gzf_init(S, ti, _gz_end(S, ti)); }
@@ -2671,6 +2674,7 @@ fn _gsr_tsid(S, ti): i64 {
 fn _gsr_judge(S, gvi, ti): i64 {
     if (ti <= 0) { return 0; }
     var sv = GTI(S);
+    STI(S, ti);
     var on = _gsr_big(S, _gsr_tsid(S, ti));
     STI(S, sv);
     return _gsr_set(gvi, on);
@@ -2718,6 +2722,7 @@ fn _gu_recheck(S): i64 {
     var i = 0;
     while (i < n) {
         var sid = vec_get(_gu_v, i + 2);
+        STI(S, vec_get(_gu_v, i + 1));
         if (sid > 0) { if (_gu_zsid(S, vec_get(_gu_v, i + 1)) != sid) {
                 SVTYPE(S, vec_get(_gu_v, i), 0);
                 SVPM(S, vec_get(_gu_v, i), 0);

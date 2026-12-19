@@ -473,7 +473,18 @@ fn _findfn_scoped(S, noff, slot, first): i64 {
     return first;
 }
 
+# 6.7.23 (D9): a name written in a file that says `mod us;` is the file's own fn first (`_mod_own`, parse/fn/def.cyr); a
+# name the compiler built (`T_m`, `g$i32`) asks for itself first. A DECLARATION looks up the name it registers, with
+# `_ffn_def` set: never a module's or an alias's. CHANGELOG [6.7.23]
+var _ffn_def = 0;
+fn _findfn_def(S, noff): i64 {
+    _ffn_def = 1;
+    var fi = FINDFN(S, noff);
+    _ffn_def = 0;
+    return fi;
+}
 fn FINDFN(S, noff): i64 {
+    if (_mod_on == 1) { if (noff < _mod_lx) { noff = _mod_fname(S, noff); } }
     var h = FNV1A_NOFF(S, noff);
     var slot = h & _fnt_hash_mask;
     var probes = 0;
@@ -497,6 +508,7 @@ fn FINDFN(S, noff): i64 {
     }
     # Check use aliases: if noff matches a use_from, look up use_to
     var uc = GUSEC(S);
+    if (_ffn_def == 1) { uc = 0; }
     var i = 0;
     while (i < uc) {
         var ufrom = L64(S + 0x18FFD0 + i * 8);
@@ -505,6 +517,10 @@ fn FINDFN(S, noff): i64 {
             return FINDFN(S, uto);
         }
         i = i + 1;
+    }
+    if (_mod_on == 1) {   # 6.7.23: a built name's module fn, else another module's of this file
+        i = _mod_miss(S, noff);
+        if (i >= 0) { return i; }
     }
     # 6.7.22: a fn below a refused bare `mod;`, by the name it is written with (parse/fn/def.cyr).
     if (_mod_bare_on == 1) {

@@ -1035,14 +1035,17 @@ fn _gen_rescan(S): i64 {
     _gs_p1end = 1;
     if (_gsl_tab == 0) { return 0; }
     var n = vec_len(_gsl_tab);
+    var sv = GTI(S);
     var k = 0;
     while (k < n) {
         var fi = vec_get(_gsl_tab, k);
         var o = _gen_def_open(S, fi);
+        if (o >= 0) { STI(S, o); }   # 6.7.23: its names are read in its own file
         if (o >= 0) { if (GFBND(S, fi) > 1) { _bnd_sites(S, fi, o); } }   # 6.7.16 (D102): `var y = id(x);` below
         if (o >= 0) { _gen_record(S, fi, o); }
         k = k + 1;
     }
+    STI(S, sv);
     return 0;
 }
 # The `(` of fi's definition, from its recorded def-start.

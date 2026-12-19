@@ -669,36 +669,47 @@ var r = add(20, 22);   # r = 42
   report is held until the late declarations are (6.7.16) and dropped for one of them. ⚠ So a zone array
   size naming an enum declared LATER IN THE ZONE (valid, but declared after its use) still says "unknown
   name 'E' in a const context", now after the other pass-1 reports above the first statement.
-- **`mod NAME;` prefixes the functions of its own file** (6.7.22, the user's D3, 2026-12-18). Below the line, `fn f`
-  is `NAME_f`, up to the file's next `mod`. No other file is touched: not the one that includes it, not the ones it
-  includes (the rule `private` follows). So a library can namespace its functions:
+- **`mod NAME;` prefixes what its own file declares** (functions since 6.7.22, the user's D3, 2026-12-18; global
+  variables and constants since 6.7.23, the user's D10 and D11, 2026-12-19). Below the line `fn f`, `var v` and `const K`
+  are `NAME_f`, `NAME_v` and `NAME_K` to every other file, up to the file's next `mod`. No other file is touched: not the
+  one that includes it, not the ones it includes (the rule `private` follows). So a library can namespace what it defines:
 
   ```
   # us.cyr
   mod us;
-  fn helper(): i64 { return 7; }        # us_helper
+  const STEP = 2;                                        # us_STEP
+  var cnt = 1;                                           # us_cnt
+  fn helper(): i64 { return 7; }                         # us_helper
+  fn bump(): i64 { cnt = cnt + STEP; return helper(); }  # its own cnt, STEP and helper
 
   # main.cyr
   include "us.cyr"
-  use us.helper;                        # or call us_helper()
-  fn main(): i64 { return helper(); }   # main, not us_main
+  var cnt = 9;                                           # this program's, not the library's
+  use us.helper;                                         # or call us_helper()
+  fn main(): i64 { us_bump(); return helper() + us_cnt + cnt; }   # main, not us_main
   ```
 
-  Functions only: a global, a `const`, a type or an enum member keeps the name it is written with, and a function
-  calls another of its file by the full name or through a `use`. A function written below the file's first top-level
-  statement is not prefixed. A `cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the
-  modules bundled after it, so give each module its own line. Through 6.7.21 the prefix ran on to the end of the program, so every function after the
-  `include` took it, `main` included.
+  **Inside its file a name is written short** (6.7.23, the user's D9, 2026-12-19), and it means, in this order: the one
+  the module declares; a plain one, of any file; what a `use` binds; one that another `mod` of the same file declares (so
+  code above the `mod` line reads the names below it). A parameter or a local hides any of them, as it hides a plain
+  global. `&helper`, a recursive call, a closure and an `impl` method follow the same order. Through 6.7.22 a short call
+  was an undefined function, or ran another file's plain `helper` with no message, and a global or a constant took no
+  prefix: two libraries that each said `var cnt = 1;` shared one variable.
+
+  A type and an enum member keep the name they are written with (`E.A` is the exact spelling of a member), and an `impl`
+  method goes by its type. A declaration below the first top-level statement is not prefixed. A `cyrius distlib` bundle is
+  one file: a `mod` in one of its modules holds for the modules bundled after it, so give each module its own line.
 
   **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
-  does but the file's next `mod NAME;` or its end, so put the functions that take no prefix above the line, or in another
+  does but the file's next `mod NAME;` or its end, so put the names that take no prefix above the line, or in another
   file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
 
   ```text
   error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`
   ```
 - **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
-  `mod`-scoped fn (`mod m;` above its fns, then `use m.f;`: `f()` calls `m_f`). The `;` is optional:
+  function, global or constant `mod_NAME` (`use m.f;`: `f()` calls `m_f`; a global and a constant since
+  6.7.23). A plain `NAME` of the program comes first. The `;` is optional:
   without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,
   at its first wrong token (at the `use` when its line ends before the name):
 

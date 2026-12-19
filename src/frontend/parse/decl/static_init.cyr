@@ -177,11 +177,11 @@ fn _CF_ENUM(S): i64 {
     var vi = 0 - 1;
     if (TOKTYP(S, ti + 1) == 41) {
         if (TOKTYP(S, ti + 2) != 2) { _cf_ok = 0; return 0; }
-        if (_findvar_core(S, TOKVAL(S, ti)) >= 0) { _cf_ok = 0; return 0; }
+        if (_findvar_at(S, TOKVAL(S, ti), ti) >= 0) { _cf_ok = 0; return 0; }
         vi = _enum_variant_in(S, TOKVAL(S, ti), TOKVAL(S, ti + 2));
         ti = ti + 2;
     } else {
-        vi = _findvar_core(S, TOKVAL(S, ti));
+        vi = _findvar_at(S, TOKVAL(S, ti), ti);
     }
     if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }
     _GDEP_WARN(S, vi, TOKVAL(S, _cf_ti), _cf_ti);   # 6.7.20: a baked `#deprecated` const is still a use of it

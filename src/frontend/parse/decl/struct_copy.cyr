@@ -448,7 +448,7 @@ fn _gci_toplevel(S, noff, pscale): i64 {
     var vcnt = GVCNT(S);
     var gsz = STRUCTSZ(S, sid - 1);
     if (gsz < 8) { gsz = 8; }   # 6.7.16: 8 B or less, the value slot the arm's value store registers (`_vecg_size`)
-    S64(_varn_base + vcnt * 8, noff);
+    S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
     S64(_vars_base + vcnt * 8, gsz);
     SVTYPE(S, vcnt, sid);
     SVPM(S, vcnt, 2);

@@ -7,7 +7,7 @@
 # in place of the accessor. The fns the compiler makes of a declaration were not read at all.
 #
 #   A   below a `mod`: the filed program with each key (A1, A2, verbatim); NAME_len (A3, A4); a fn above the `mod` and one
-#       below a second (A5 - A7); a variable, which takes no prefix (A8, A9); after the first statement, which ends the
+#       below a second (A5 - A7); a variable and a const, which take it too (A8, A9, A27, A28; 6.7.23, the user's D10 and D11); after the first statement, which ends the
 #       `mod` (A10, A11); in another file of src/, a [build] module, lib/ and a stdlib leaf (A12 - A17); a const and a type,
 #       refused as before (A18, A19); in a .tcyr's [test.embed] (A20, A21); the bare name a `use m.f;` binds, which the
 #       accessor took the place of with no message (A22 - A25), and a stdlib leaf's (A26)
@@ -77,16 +77,22 @@ fresh
 file src/main.cyr 'mod net;\nfn blob(): i64 { return 7; }\nsyscall(60, net_blob());\n'
 builds A1 blob 7 "the fn is net_blob: the key is free"
 refused A2 net_blob net_blob src/main.cyr "its registered name is taken"
-file src/main.cyr 'mod net;\nfn b_len(): i64 { return 7; }\nsyscall(60, net_b_len() * 10 + b_len());\n'
+# in another file: inside the module's own, b_len() is the module's (6.7.23, the user's D9)
+file src/two.cyr 'mod net;\nfn b_len(): i64 { return 7; }\n'; file src/main.cyr 'include "src/two.cyr"\nsyscall(60, net_b_len() * 10 + b_len());\n'
 builds A3 b 75 "the key's NAME_len is free, and both answer"
-refused A4 net_b net_b_len src/main.cyr "... and by its registered name taken"
+refused A4 net_b net_b_len src/two.cyr "... and by its registered name taken"
+rm -f "$P/src/two.cyr"
 file src/main.cyr 'fn pre(): i64 { return 1; }\nmod net;\nfn blob(): i64 { return 2; }\nmod us;\nfn blob(): i64 { return 4; }\nsyscall(60, pre() + net_blob() + us_blob());\n'
 refused A5 pre pre src/main.cyr "a fn above the mod has its own name"
 refused A6 us_blob us_blob src/main.cyr "a second mod's prefix"
 builds A7 net_pre 7 "a fn above the mod takes no prefix"
 file src/main.cyr 'mod net;\nvar q = 3;\nfn f(): i64 { return q; }\nsyscall(60, net_f() + net_q_len());\n'
-refused A8 q q src/main.cyr "a variable keeps its own name"
-builds A9 net_q 8 "... and registers no prefixed one"
+refused A8 net_q net_q src/main.cyr "a variable's registered name is taken"
+file src/main.cyr 'mod net;\nvar q = 3;\nfn f(): i64 { return q; }\nsyscall(60, net_f() + q_len());\n'
+builds A9 q 8 "... and its bare name is free"
+file src/main.cyr 'mod net;\nconst KQ = 3;\nfn f(): i64 { return KQ; }\nsyscall(60, net_f() + KQ_len());\n'
+refused A27 net_KQ net_KQ src/main.cyr "a const's registered name is taken"
+builds A28 KQ 8 "... and its bare name is free"
 file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob());\n'
 refused A10 blob blob src/main.cyr "below the first statement the mod is over"
 file src/main.cyr 'mod net;\nfn a(): i64 { return 2; }\nsyscall(1, 1, "", 0);\nfn blob(): i64 { return 7; }\nsyscall(60, net_a() + blob() + net_blob_len());\n'
@@ -166,5 +172,5 @@ builds B20 S_u 54 "a trait the type does not implement"
 builds B21 S_Un_u 54 "... by its qualified name"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -eq 47 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 47"; exit 1; }
+[ "$GATE_ROWS" -eq 49 ] || { echo "FAIL: $G: $GATE_ROWS rows ran, want 49"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: an [embed] NAME is compared with the names the compiler registers"

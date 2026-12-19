@@ -1,0 +1,7 @@
+# Included by tests/tcyr/crossos/mod_covers_its_names.tcyr: the same names as us.cyr, under a `mod` of its own.
+mod them;
+const K = 9;
+var cnt = 1;
+fn helper(): i64 { return K; }
+fn get(): i64 { return cnt; }
+fn go(): i64 { return helper(); }
