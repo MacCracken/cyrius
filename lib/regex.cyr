@@ -246,8 +246,8 @@ const REGEX_MAX_SAVES = 20;
 # CHANGELOG [6.7.22]
 public enum RegexFlag { REGEX_UNICODE = 1; }
 
-# The highest value _uc_decode_utf8 gives (a 4-byte form): the end of "every other code point".
-const _RE_CP_MAX = 0x1FFFFF;
+# The last code point: the end of "every other code point".
+const _RE_CP_MAX = 0x10FFFF;
 
 const _RP_COUNT   = 0;
 const _RP_SLOTS   = 8;
@@ -475,21 +475,6 @@ fn _re_lit(st: *_ReC): i64 {
     if (e == 102) { return 12; }
     if (e == 118) { return 11; }
     return e;
-}
-
-# Is p[0 .. n) valid UTF-8? The decoder takes overlong forms, surrogates and values past U+10FFFF,
-# which are not.
-fn _re_utf8_ok(p, n): i64 {
-    var i = 0;
-    while (i < n) {
-        var cp = 0;
-        var w = _uc_decode_utf8(p, i, n, &cp);
-        if (_uc_utf8_len(cp) != w) { return 0; }           # an overlong form; a bad byte (U+FFFD, one byte)
-        if (cp > 0x10FFFF) { return 0; }
-        if (cp >= 0xD800 && cp <= 0xDFFF) { return 0; }
-        i = i + w;
-    }
-    return 1;
 }
 
 # === Pattern parser ===================================================
@@ -845,8 +830,9 @@ fn _re_build(a, st: *_ReC): i64 {
 # `flags` is 0 for a pattern over bytes, as regex_compile's, or REGEX_UNICODE for one over code
 # points: the pattern must be valid UTF-8, a character or a range in it is of code points, and . and
 # a negated class take one whole code point of the text. \w \d \s and \b stay ASCII, and every
-# offset is still a BYTE offset. The text is read as lib/unicode's decoder reads it: a byte that
-# starts no character is U+FFFD, one for each byte.
+# offset is still a BYTE offset. The text is read as lib/unicode/utf8.cyr reads it: a sequence that
+# is not UTF-8 is one U+FFFD, and one step takes all of it (a character cut short was one step a
+# byte before 6.7.23).
 #
 # regex_search_a and regex_match_a only read a program, so threads may share one. regex_match,
 # regex_search and regex_search_at take it too, but work in buffers inside it and keep the last
@@ -855,7 +841,7 @@ fn _re_build(a, st: *_ReC): i64 {
 public fn regex_compile_a(a, pat, flags): i64 {
     if (flags != 0 && flags != REGEX_UNICODE) { return 0; }
     var n = strlen(pat);
-    if (flags == REGEX_UNICODE) { if (_re_utf8_ok(pat, n) == 0) { return 0; } }
+    if (flags == REGEX_UNICODE) { if (_uc_utf8_ok(pat, n) == 0) { return 0; } }
     var st: _ReC;
     st.uni = flags;
     st.pat = pat;
@@ -1046,7 +1032,8 @@ fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
             c = load8(s + pos);
             if (c >= 128 && ranges != 0) {
                 var cp = 0;
-                w = _uc_decode_utf8(s, pos, len, &cp);
+                w = _uc_utf8_step(s, pos, len, &cp);
+                if (w < 0) { w = 0 - w; }       # not UTF-8: U+FFFD, the whole sequence a step
                 c = cp;
             }
         }

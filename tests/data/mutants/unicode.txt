@@ -1,0 +1,23 @@
+# unicode.txt — lib/unicode'S STRICT UTF-8 READER AND ITS TABLES, AS DECLARED MUTANTS (6.7.23). The syntax and what
+# the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# U1 - U6 each take one rule of the Unicode Standard's table 3-7 out of the decoder. U7 and U8 are the two traps a
+# strict decoder opens: a bad sequence told by its length, which a character cut after 3 bytes (as long as its U+FFFD)
+# gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is the list of pieces as it was
+# when the lowercase table had three.
+# ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+U1 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 < 0xC2) { return 0 - 1; }" => "if (b0 < 0xC0) { return 0 - 1; }" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U2 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xE0 && b1 < 0xA0) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U3 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xED && b1 >= 0xA0) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "a surrogate is not copied through"
+U4 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xF0 && b1 < 0x90) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U5 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xF4 && b1 >= 0x90) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "past U+10FFFF"
+U6 lib/unicode/_decode.cyr _uc_utf8_step "if (left < 4) { return 0 - 3; }" => "if (left < 4) { return 0 - 1; }" -> crossos/unicode_decode_strict.tcyr "four bytes and three, each from 26: the ends of every range"
+U7 lib/unicode/normalize.cyr _uc_norm_walk "if (cls == 0 && step > 0) { i = i + step; continue; }" => "if (step < 0) { step = 0 - step; }\n        if (cls == 0 && step == _uc_utf8_len(load64(&cp_slot))) { i = i + step; continue; }" -> crossos/unicode_decode_strict.tcyr "F0 9F 98 normalizes to one U+FFFD"
+U8 lib/unicode/_decode.cyr _uc_utf8_ok "if (w < 0) { return 0; }" => "if (w < 0) { w = 0 - w; }\n        if (_uc_utf8_len(load64(&cp)) != w) { return 0; }" -> crossos/unicode_decode_strict.tcyr "F0 9F 98 is refused as a pattern"
+U9 lib/regex.cyr _re_run "if (w < 0) { w = 0 - w; }" => "if (w < 0) { w = 1; }" -> text/regex_codepoints.tcyr "I: a truncated character is one"
+U10 lib/unicode/casefold.cyr _uc_case_map "if (step < 0) { step = 0 - step; }" => "if (step < 0) { step = 1; }" -> crossos/unicode_decode_strict.tcyr "a character cut short is one U+FFFD"
+U11 lib/unicode/utf8.cyr unicode_decode_utf8 "if (off < 0 || off >= src_len)" => "if (off >= src_len)" -> crossos/unicode_decode_strict.tcyr "before the start: 0"
+U12 lib/unicode/_casefold_data.cyr _uc_lower_piece "    if (idx == 3) { return _UNICODE_LOWER_PIECE_3; }\n" => "" -> text/unicode_tables_ucd.tcyr "lowercase"

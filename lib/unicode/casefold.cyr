@@ -181,7 +181,9 @@ fn _uc_case_map(src, src_len, dst, upper) {
             }
         }
         if (i >= src_len) { return oi; }
-        i = i + _uc_decode_utf8(src, i, src_len, &cp_out);
+        var step = _uc_utf8_step(src, i, src_len, &cp_out);
+        if (step < 0) { step = 0 - step; }      # not UTF-8: one U+FFFD for the sequence
+        i = i + step;
         var cp = load64(&cp_out);
         if (upper == 1) { cp = unicode_to_upper(cp); }
         else { cp = unicode_to_lower(cp); }
@@ -193,7 +195,7 @@ fn _uc_case_map(src, src_len, dst, upper) {
 
 # The new Str both wrappers return, 0 when an allocation is refused. Its buffer is sized by a
 # counting pass over the same mapping, never by a guess at the growth: an invalid byte becomes
-# U+FFFD, three bytes for one, and a text whose invalid bytes outnumbered the rest by more than
+# U+FFFD, up to three bytes for one, and a text whose invalid bytes outnumbered the rest by more than
 # eight ran past the 2n + 8 bytes this took before 6.7.22. A NUL follows the text, outside its
 # length. CHANGELOG [6.7.22]
 fn _uc_case_str(s, upper) {
@@ -207,15 +209,15 @@ fn _uc_case_str(s, upper) {
     return str_new(buf, n);
 }
 
-# Allocate a new Str whose contents are s with each codepoint simple-lowercased (an invalid byte
-# becomes U+FFFD). Output byte length may differ from input (different cps can encode to
+# Allocate a new Str whose contents are s with each codepoint simple-lowercased (a sequence that is
+# not UTF-8 becomes one U+FFFD, as lib/unicode/utf8.cyr reads it). Output byte length may differ from input (different cps can encode to
 # different UTF-8 lengths). 0 when an allocation is refused.
 fn str_lower_unicode(s) {
     return _uc_case_str(s, 0);
 }
 
-# Allocate a new Str whose contents are s with each codepoint simple-uppercased (an invalid byte
-# becomes U+FFFD; the byte length may differ from the input's). 0 when an allocation is refused.
+# Allocate a new Str whose contents are s with each codepoint simple-uppercased (a sequence that is
+# not UTF-8 becomes one U+FFFD; the byte length may differ from the input's). 0 when an allocation is refused.
 fn str_upper_unicode(s) {
     return _uc_case_str(s, 1);
 }

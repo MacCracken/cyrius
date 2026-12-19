@@ -24,6 +24,29 @@ include "lib/unicode/normalize.cyr"
 
 alloc_init();
 
+# First, so a missing piece is named before a lookup reads it.
+test_group("every piece of every table is there, and none past the last");
+# 1 when f answers a string for pieces 0 .. n - 1 and 0 for n: every piece starts with a digit.
+fn _tu_pieces(f, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var s = fncall1(f, i);
+        if (s == 0) { return 0; }
+        if (load8(s) < 48 || load8(s) > 49) { return 0; }
+        i = i + 1;
+    }
+    return fncall1(f, n) == 0;
+}
+assert_eq(_tu_pieces(&_uc_piece, _UNICODE_CAT_PIECE_COUNT), 1, "categories");
+assert_eq(_tu_pieces(&_uc_upper_piece, _UNICODE_UPPER_PIECE_COUNT), 1, "uppercase");
+assert_eq(_tu_pieces(&_uc_lower_piece, _UNICODE_LOWER_PIECE_COUNT), 1, "lowercase");
+assert_eq(_tu_pieces(&_uc_title_piece, _UNICODE_TITLE_PIECE_COUNT), 1, "titlecase");
+assert_eq(_tu_pieces(&_uc_fold_piece, _UNICODE_FOLD_PIECE_COUNT), 1, "case folding");
+assert_eq(_tu_pieces(&_uc_ccc_piece, _UNICODE_CCC_PIECE_COUNT), 1, "combining classes");
+assert_eq(_tu_pieces(&_uc_canon_piece, _UNICODE_CANON_PIECE_COUNT), 1, "canonical decompositions");
+assert_eq(_tu_pieces(&_uc_compose_piece, _UNICODE_COMPOSE_PIECE_COUNT), 1, "compositions");
+assert_eq(_tu_pieces(&_uc_compat_idx_piece, _UNICODE_COMPAT_IDX_PIECE_COUNT), 1, "compatibility decompositions");
+
 const TU_CAP = 4194304;
 var tu_buf = alloc(TU_CAP);
 var tu_len = file_read_all("tests/data/ucd/UnicodeData.txt", tu_buf, TU_CAP - 1);
@@ -131,28 +154,6 @@ assert_eq(tu_cat_bad, 0, "general categories that are not the file's");
 assert_eq(tu_ccc_bad, 0, "combining classes that are not the file's");
 assert_eq(tu_case_bad, 0, "simple case mappings that are not the file's");
 assert_eq(tu_first_bad, 0 - 1, "the first code point with a wrong answer");
-
-test_group("every piece of every table is there, and none past the last");
-# 1 when f answers a string for pieces 0 .. n - 1 and 0 for n: every piece starts with a digit.
-fn _tu_pieces(f, n): i64 {
-    var i = 0;
-    while (i < n) {
-        var s = fncall1(f, i);
-        if (s == 0) { return 0; }
-        if (load8(s) < 48 || load8(s) > 49) { return 0; }
-        i = i + 1;
-    }
-    return fncall1(f, n) == 0;
-}
-assert_eq(_tu_pieces(&_uc_piece, _UNICODE_CAT_PIECE_COUNT), 1, "categories");
-assert_eq(_tu_pieces(&_uc_upper_piece, _UNICODE_UPPER_PIECE_COUNT), 1, "uppercase");
-assert_eq(_tu_pieces(&_uc_lower_piece, _UNICODE_LOWER_PIECE_COUNT), 1, "lowercase");
-assert_eq(_tu_pieces(&_uc_title_piece, _UNICODE_TITLE_PIECE_COUNT), 1, "titlecase");
-assert_eq(_tu_pieces(&_uc_fold_piece, _UNICODE_FOLD_PIECE_COUNT), 1, "case folding");
-assert_eq(_tu_pieces(&_uc_ccc_piece, _UNICODE_CCC_PIECE_COUNT), 1, "combining classes");
-assert_eq(_tu_pieces(&_uc_canon_piece, _UNICODE_CANON_PIECE_COUNT), 1, "canonical decompositions");
-assert_eq(_tu_pieces(&_uc_compose_piece, _UNICODE_COMPOSE_PIECE_COUNT), 1, "compositions");
-assert_eq(_tu_pieces(&_uc_compat_idx_piece, _UNICODE_COMPAT_IDX_PIECE_COUNT), 1, "compatibility decompositions");
 
 test_group("what Unicode 18.0.0 changed");
 assert_eq(unicode_to_lower(0xA7DD), 0x277, "U+A7DD (new) is the capital of U+0277");

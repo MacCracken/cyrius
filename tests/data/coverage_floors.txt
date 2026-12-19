@@ -79,6 +79,7 @@ lib/trait.cyr 9/14
 lib/unicode/casefold.cyr 6/6
 lib/unicode/categories.cyr 1/1
 lib/unicode/normalize.cyr 6/6
+lib/unicode/utf8.cyr 2/2
 lib/vec.cyr 23/23
 lib/ws.cyr 11/11
 lib/ws_server.cyr 15/15

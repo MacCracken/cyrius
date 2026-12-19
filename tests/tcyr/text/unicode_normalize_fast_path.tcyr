@@ -13,6 +13,7 @@
 # as a digest of the output (1 block in 32
 # of the empty planes). The digests come from a model written from UAX #15 over the UCD's own files:
 # on 17.0.0's it gives 6.7.21's, whose normalizer had no fast path; 18.0.0 (6.7.23) changed six.
+# U+3400 to U+337FF holds the surrogates: their three bytes are three U+FFFD since 6.7.23.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -104,16 +105,18 @@ while (kb < 8) {
 }
 
 test_group("UTF-8 that is not in its shortest form, or not UTF-8, is never copied through");
-_nf_is(str_normalize(str_from("a\xC1\x81b"), NFC), "aAb", "an overlong A (2 bytes) is written as one byte");
-_nf_is(str_normalize(str_from("\xC1\x81\u0301"), NFC), "\u00C1", "... and composes with the mark after it");
-_nf_is(str_normalize(str_from("a\xE0\x80\xAFb"), NFC), "a/b", "an overlong slash (3 bytes)");
-_nf_is(str_normalize(str_from("a\xF0\x80\x83\xA9b"), NFC), "a\u00E9b", "an overlong U+00E9 (4 bytes)");
-_nf_is(str_normalize(str_from("a\xF0\x80\x8C\x81"), NFC), "\u00E1", "an overlong U+0301 composes");
+# 6.7.23 (D6): an overlong form is no character, one U+FFFD for each of its bytes, and a character cut
+# short is one U+FFFD. They were decoded, and one a byte.
+_nf_is(str_normalize(str_from("a\xC1\x81b"), NFC), "a\uFFFD\uFFFDb", "an overlong A (2 bytes) is two U+FFFD");
+_nf_is(str_normalize(str_from("\xC1\x81\u0301"), NFC), "\uFFFD\uFFFD\u0301", "... and the mark after it stays");
+_nf_is(str_normalize(str_from("a\xE0\x80\xAFb"), NFC), "a\uFFFD\uFFFD\uFFFDb", "an overlong slash (3 bytes)");
+_nf_is(str_normalize(str_from("a\xF0\x80\x83\xA9b"), NFC), "a\uFFFD\uFFFD\uFFFD\uFFFDb", "an overlong U+00E9 (4 bytes)");
+_nf_is(str_normalize(str_from("a\xF0\x80\x8C\x81"), NFC), "a\uFFFD\uFFFD\uFFFD\uFFFD", "an overlong U+0301 composes with nothing");
 _nf_is(str_normalize(str_from("a\xFF"), NFC), "a\uFFFD", "an invalid byte is U+FFFD");
 _nf_is(str_normalize(str_from("\xC3"), NFC), "\uFFFD", "a 2-byte sequence cut short");
 _nf_is(str_normalize(str_from("e\xCC"), NFC), "e\uFFFD", "a mark cut short");
-_nf_is(str_normalize(str_from("\xE4\xB8"), NFKC), "\uFFFD\uFFFD", "a 3-byte sequence cut short: each byte");
-_nf_is(str_normalize(str_from("\xF0\x9F\x98"), NFD), "\uFFFD\uFFFD\uFFFD", "a 4-byte sequence cut short");
+_nf_is(str_normalize(str_from("\xE4\xB8"), NFKC), "\uFFFD", "a 3-byte sequence cut short: one for it");
+_nf_is(str_normalize(str_from("\xF0\x9F\x98"), NFD), "\uFFFD", "a 4-byte sequence cut short");
 _nf_is(str_normalize(str_from("\uFFFD\u0301"), NFC), "\uFFFD\u0301", "U+FFFD itself is copied");
 
 test_group("Hangul");
@@ -173,10 +176,10 @@ assert_eq(_nf_digest(0, 0x3400, 1, NFC), 0xDCBD2F2A8A6E4318, "U+0000 to U+33FF, 
 assert_eq(_nf_digest(0, 0x3400, 1, NFD), 0x3095C512CADB6EF1, "... NFD");
 assert_eq(_nf_digest(0, 0x3400, 1, NFKC), 0x6251F0D06780FCE8, "... NFKC");
 assert_eq(_nf_digest(0, 0x3400, 1, NFKD), 0x29F4C850E1EBF4F5, "... NFKD");
-assert_eq(_nf_digest(0x3400, 0x33800, 1, NFC), 0xA5EA7DD7885B0CC5, "U+3400 to U+337FF, NFC");
-assert_eq(_nf_digest(0x3400, 0x33800, 1, NFD), 0xA04A996ACF9AAB7F, "... NFD");
-assert_eq(_nf_digest(0x3400, 0x33800, 1, NFKC), 0x9421F4EB303465D6, "... NFKC");
-assert_eq(_nf_digest(0x3400, 0x33800, 1, NFKD), 0x503FB373EFD68BFF, "... NFKD");
+assert_eq(_nf_digest(0x3400, 0x33800, 1, NFC), 0xD28944D703D308C5, "U+3400 to U+337FF, NFC");
+assert_eq(_nf_digest(0x3400, 0x33800, 1, NFD), 0x65CD3A8C1A50697F, "... NFD");
+assert_eq(_nf_digest(0x3400, 0x33800, 1, NFKC), 0xCF092A73721927D6, "... NFKC");
+assert_eq(_nf_digest(0x3400, 0x33800, 1, NFKD), 0x6F769E1865C947FF, "... NFKD");
 # Planes 3 to 16 hold the tags and the private use areas, none of which changes: 1 block in 32.
 assert_eq(_nf_digest(0x33800, 0x110000, 32, NFC), 0x6FE38FB7B48FA2A5, "U+33800 to U+10FFFF, 1 block in 32, NFC");
 assert_eq(_nf_digest(0x33800, 0x110000, 32, NFD), 0x6FE38FB7B48FA2A5, "... NFD");

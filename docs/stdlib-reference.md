@@ -913,7 +913,8 @@ A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
 class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.
 The pattern must be valid UTF-8, or the compile answers 0; the text is read as `lib/unicode` reads
-it, a byte that starts no character being U+FFFD, one for each byte.
+it, strictly: a bad sequence is one U+FFFD and one step (6.7.23; a character cut short was one step a
+byte).
 
 ---
 
@@ -1839,23 +1840,32 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 
 ## Unicode
 
-### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr
+### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr · unicode/utf8.cyr
 
 Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as three modules over generated tables
 (`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_normalize_data.cyr`, decoded by
 `unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
 forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str` themselves.
 
+UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
+`String::from_utf8_lossy` does: an overlong form, a surrogate, a value past U+10FFFF and a character
+cut short are not UTF-8, and each **bad sequence** — the bytes that could still have begun a character,
+1 to 3 of them, or one byte that could not — is one U+FFFD. Through 6.7.22 overlong forms, surrogates and
+leads up to F7 were decoded, and a character cut short gave one U+FFFD a byte. `utf8.cyr` has the decoder
+itself, with no tables and no allocation.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `unicode_decode_utf8` | `unicode_decode_utf8(src, off, src_len, cp_out) → n` | The code point at byte offset `off` into the i64 at `cp_out`: `n` is its bytes, 1..4. A bad sequence stores U+FFFD and returns `-n`, its bytes (1..3): go on at `off + n`. 0 when `off` is outside the text (6.7.23) |
+| `unicode_utf8_valid` | `unicode_utf8_valid(src, src_len) → 0/1` | Is the whole text well-formed UTF-8? (6.7.23) |
 | `unicode_category` | `unicode_category(cp) → gc` | GeneralCategory, 0..29 (`GeneralCategory` enum); `GC_CN` (29) for an unassigned code point |
 | `unicode_to_upper` / `unicode_to_lower` / `unicode_to_title` | `(cp) → cp` | Simple 1:1 case mapping; `cp` unchanged when none |
 | `unicode_fold` | `unicode_fold(cp, out_buf, cap) → n` | Full case folding (CaseFolding.txt C + F, no Turkish `T`): 1–3 code points into `out_buf` (i64 slots); 0 if `cap < 3` |
-| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; an invalid byte becomes U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |
+| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; a bad sequence becomes one U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |
-| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A byte that is not UTF-8 becomes U+FFFD |
+| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A bad sequence becomes one U+FFFD |
 | `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both; 0 too when an allocation is refused |
 
 ## Collections (additional)

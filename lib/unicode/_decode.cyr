@@ -8,7 +8,8 @@
 #
 # Naming: leading-underscore + `_uc_` prefix marks these as
 # unicode-internal. Consumers should call the public APIs in
-# categories.cyr / casefold.cyr / etc., not these.
+# categories.cyr / casefold.cyr / etc., not these; the UTF-8 decoder's
+# is utf8.cyr.
 
 # Decode a single hex digit (ASCII) → 0..15.
 fn _uc_hex1(c) {
@@ -130,53 +131,70 @@ fn _uc_utf8_len(cp) {
     return 4;
 }
 
-# Decode UTF-8 from src+offset; on success store cp into cp_out (i64
-# slot) and return bytes consumed (1..4). On invalid sequence, store
-# 0xFFFD (replacement) and return 1 (skip the bad byte). Caller bounds-
-# checks src_len.
-fn _uc_decode_utf8(src, off, src_len, cp_out) {
-    if (off >= src_len) { store64(cp_out, 0xFFFD); return 1; }
-    var b0 = load8(src + off);
-    if (b0 < 128) {
-        store64(cp_out, b0);
-        return 1;
-    }
-    if (b0 < 192) {
-        # Continuation byte at start of cp — invalid.
-        store64(cp_out, 0xFFFD);
-        return 1;
-    }
-    if (b0 < 224) {
-        # 2-byte: 110xxxxx 10xxxxxx
-        if (off + 1 >= src_len) { store64(cp_out, 0xFFFD); return 1; }
-        var b1 = load8(src + off + 1);
-        if ((b1 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
+# One step over UTF-8 text: store the code point at src[off] in the word at cp_out and return the
+# bytes it takes (1..4), or store U+FFFD and return 0 - n for n bytes (1..3) that are not UTF-8.
+# Well-formed is the Unicode Standard's table 3-7: no overlong form, no surrogate, nothing past
+# U+10FFFF. n is the maximal subpart, the bytes that could still have begun a character, so a
+# character cut short is one U+FFFD and any other bad byte is one by itself (chapter 3; Rust's
+# String::from_utf8_lossy). The sign is the answer to "was it UTF-8?": a real U+FFFD is 3 bytes, as
+# a 4-byte character cut after 3 is. Never past src_len; off at or past it answers -1.
+# It took overlong forms, surrogates and leads up to F7, and gave a cut character one U+FFFD a byte.
+# CHANGELOG [6.7.23]
+fn _uc_utf8_step(src, off, src_len, cp_out) {
+    store64(cp_out, 0xFFFD);
+    if (off >= src_len) { return 0 - 1; }
+    var p = src + off;
+    var left = src_len - off;
+    var b0 = load8(p);
+    if (b0 < 0x80) { store64(cp_out, b0); return 1; }
+    if (b0 < 0xC2) { return 0 - 1; }        # a continuation byte, or C0 / C1 (overlong)
+    if (b0 > 0xF4) { return 0 - 1; }
+    if (left < 2) { return 0 - 1; }
+    var b1 = load8(p + 1);
+    if ((b1 & 0xC0) != 0x80) { return 0 - 1; }
+    if (b0 < 0xE0) {
         store64(cp_out, ((b0 & 31) << 6) | (b1 & 63));
         return 2;
     }
-    if (b0 < 240) {
-        # 3-byte: 1110xxxx 10xxxxxx 10xxxxxx
-        if (off + 2 >= src_len) { store64(cp_out, 0xFFFD); return 1; }
-        var c1 = load8(src + off + 1);
-        var c2 = load8(src + off + 2);
-        if ((c1 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
-        if ((c2 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
-        store64(cp_out, ((b0 & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63));
+    if (b0 < 0xF0) {
+        if (b0 == 0xE0 && b1 < 0xA0) { return 0 - 1; }      # overlong
+        if (b0 == 0xED && b1 >= 0xA0) { return 0 - 1; }     # a surrogate
+        if (left < 3) { return 0 - 2; }
+        var b2 = load8(p + 2);
+        if ((b2 & 0xC0) != 0x80) { return 0 - 2; }
+        store64(cp_out, ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63));
         return 3;
     }
-    if (b0 < 248) {
-        # 4-byte: 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
-        if (off + 3 >= src_len) { store64(cp_out, 0xFFFD); return 1; }
-        var d1 = load8(src + off + 1);
-        var d2 = load8(src + off + 2);
-        var d3 = load8(src + off + 3);
-        if ((d1 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
-        if ((d2 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
-        if ((d3 & 192) != 128) { store64(cp_out, 0xFFFD); return 1; }
-        store64(cp_out, ((b0 & 7) << 18) | ((d1 & 63) << 12) | ((d2 & 63) << 6) | (d3 & 63));
-        return 4;
+    if (b0 == 0xF0 && b1 < 0x90) { return 0 - 1; }          # overlong
+    if (b0 == 0xF4 && b1 >= 0x90) { return 0 - 1; }         # past U+10FFFF
+    if (left < 3) { return 0 - 2; }
+    var c2 = load8(p + 2);
+    if ((c2 & 0xC0) != 0x80) { return 0 - 2; }
+    if (left < 4) { return 0 - 3; }
+    var c3 = load8(p + 3);
+    if ((c3 & 0xC0) != 0x80) { return 0 - 3; }
+    store64(cp_out, ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((c2 & 63) << 6) | (c3 & 63));
+    return 4;
+}
+
+# _uc_utf8_step for a caller that reads bad bytes as U+FFFD and steps over them: the bytes used,
+# 1..4. niyama's matchers call it by name. A bad sequence is 1 to 3 bytes and U+FFFD is 3, so what
+# is filled from it can grow to three times the text.
+fn _uc_decode_utf8(src, off, src_len, cp_out) {
+    var n = _uc_utf8_step(src, off, src_len, cp_out);
+    if (n < 0) { return 0 - n; }
+    return n;
+}
+
+# 1 when src[0 .. n) is well-formed UTF-8, else 0.
+fn _uc_utf8_ok(src, n) {
+    var cp[8];
+    var i = _uc_ascii_end(src, 0, n);
+    while (i < n) {
+        var w = _uc_utf8_step(src, i, n, &cp);
+        if (w < 0) { return 0; }
+        i = i + w;
+        if (i < n) { if (load8(src + i) < 128) { i = _uc_ascii_end(src, i, n); } }
     }
-    # Invalid leading byte (>= 0xF8)
-    store64(cp_out, 0xFFFD);
     return 1;
 }

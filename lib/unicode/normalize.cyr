@@ -88,7 +88,7 @@ const _UC_COMPAT_MAX_CPS = 18;
 # segment takes a heap block of its own size. CHANGELOG [6.7.22]
 const _UC_SEG_CPS = 32;
 
-# A code point in a segment: the code point in the low 21 bits (all the decoder gives), its
+# A code point in a segment: the code point in the low 21 bits, its
 # combining class from bit 55 up, so that a starter's slot is the plain code point. The bits
 # between are the sort's.
 const _UC_SLOT_CP = 0x1FFFFF;
@@ -527,7 +527,8 @@ fn _uc_seg_gather(src, src_len, at, compat, st) {
     var i = at + _uc_decode_utf8(src, at, src_len, &cp_slot);
     var n = _uc_seg_push(load64(&cp_slot), compat, buf, 0, cap);
     while (i < src_len && load8(src + i) >= 128) {
-        var consumed = _uc_decode_utf8(src, i, src_len, &cp_slot);
+        var consumed = _uc_utf8_step(src, i, src_len, &cp_slot);
+        if (consumed < 0) { break; }            # U+FFFD starts a segment
         if (_uc_norm_class(load64(&cp_slot), st) != 2) { break; }
         n = _uc_seg_push(load64(&cp_slot), compat, buf, n, cap);
         i = i + consumed;
@@ -552,11 +553,11 @@ fn _uc_norm_walk(src, src_len, from, form, dst, st) {
     while (i < src_len) {
         i = _uc_ascii_end(src, i, src_len);
         if (i >= src_len) { break; }
-        var consumed = _uc_decode_utf8(src, i, src_len, &cp_slot);
-        var cp = load64(&cp_slot);
-        var cls = _uc_norm_class(cp, st);
-        # An invalid byte (U+FFFD for one byte) and an overlong form change length: never copied.
-        if (cls == 0 && consumed == _uc_utf8_len(cp)) { i = i + consumed; continue; }
+        # Bytes that are not UTF-8 (a step below 0) become U+FFFD: never copied. Their length cannot
+        # tell them, for a character cut after 3 bytes is as long as U+FFFD. CHANGELOG [6.7.23]
+        var step = _uc_utf8_step(src, i, src_len, &cp_slot);
+        var cls = _uc_norm_class(load64(&cp_slot), st);
+        if (cls == 0 && step > 0) { i = i + step; continue; }
         var at = i;
         if (cls == 2 && i > run) {
             # The code point before it, the last of the run, is this segment's starter.
@@ -594,8 +595,8 @@ fn _uc_norm_walk(src, src_len, from, form, dst, st) {
     return oi + src_len - run;
 }
 
-# A new Str holding `s` in normal form `form` (NFC, NFD, NFKC or NFKD — UAX #15). A byte that is
-# not UTF-8 becomes U+FFFD. Text already in the form is copied; the rest goes a segment at a time.
+# A new Str holding `s` in normal form `form` (NFC, NFD, NFKC or NFKD — UAX #15). A sequence that is
+# not UTF-8 becomes one U+FFFD (lib/unicode/utf8.cyr: strict, 6.7.23). Text already in the form is copied; the rest goes a segment at a time.
 # A counting pass sizes the result, so a call takes the text, a NUL after it and the 16-byte Str
 # header (it took 24 bytes, or 144 for a K-form, for every input byte), and for a segment past
 # _UC_SEG_CPS code points a block of 8 bytes each. 0 when an allocation is refused.

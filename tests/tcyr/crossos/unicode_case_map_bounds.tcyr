@@ -75,36 +75,39 @@ fn _cm_all_fffd(r, n): i64 {
     return 1;
 }
 
-# The invalid bytes at p, n of them, repeated to `total` bytes: both mappings must give `total`
-# U+FFFDs (each of these bytes is invalid on its own).
-fn _cm_invalid(p, n, total, what): i64 {
+# The invalid bytes at p, n of them, repeated to `total` bytes: both mappings must give `each`
+# U+FFFDs for each n.
+fn _cm_invalid(p, n, total, each, what): i64 {
     var b = alloc(total);
     var i = 0;
     while (i < total) { store8(b + i, load8(p + i % n)); i = i + 1; }
-    assert_eq(_cm_all_fffd(str_lower_unicode(str_new(b, total)), total), 1, what);
-    assert_eq(_cm_all_fffd(str_upper_unicode(str_new(b, total)), total), 1, what);
+    assert_eq(_cm_all_fffd(str_lower_unicode(str_new(b, total)), total / n * each), 1, what);
+    assert_eq(_cm_all_fffd(str_upper_unicode(str_new(b, total)), total / n * each), 1, what);
     return 0;
 }
 
 test_group("invalid bytes: one becomes three, inside the block");
 var one[8];
 store8(&one, 0xFF);
-_cm_invalid(&one, 1, 100, "100 x 0xFF");
-_cm_invalid(&one, 1, 11, "11 x 0xFF (the shortest that passed the 2n + 8 block, rounded to 32)");
-_cm_invalid(&one, 1, 1, "1 x 0xFF");
-_cm_invalid(&one, 1, 5000, "5,000 x 0xFF");
+_cm_invalid(&one, 1, 100, 1, "100 x 0xFF");
+_cm_invalid(&one, 1, 11, 1, "11 x 0xFF (the shortest that passed the 2n + 8 block, rounded to 32)");
+_cm_invalid(&one, 1, 1, 1, "1 x 0xFF");
+_cm_invalid(&one, 1, 5000, 1, "5,000 x 0xFF");
 store8(&one, 0x80);
-_cm_invalid(&one, 1, 100, "100 x a continuation byte");
+_cm_invalid(&one, 1, 100, 1, "100 x a continuation byte");
 store8(&one, 0xC3);
-_cm_invalid(&one, 1, 100, "100 x a 2-byte lead with no continuation");
+_cm_invalid(&one, 1, 100, 1, "100 x a 2-byte lead with no continuation");
 store8(&one, 0xE2);
-_cm_invalid(&one, 1, 100, "100 x a 3-byte lead with no continuation");
+_cm_invalid(&one, 1, 100, 1, "100 x a 3-byte lead with no continuation");
 store8(&one, 0xF0);
-_cm_invalid(&one, 1, 100, "100 x a 4-byte lead with no continuation");
+_cm_invalid(&one, 1, 100, 1, "100 x a 4-byte lead with no continuation");
 store8(&one, 0xE2); store8(&one + 1, 0x82);
-_cm_invalid(&one, 2, 100, "100 bytes of a 3-byte sequence cut after 2");
+# 6.7.23 (D6): a sequence cut short is one U+FFFD, not one a byte.
+_cm_invalid(&one, 2, 100, 1, "100 bytes of a 3-byte sequence cut after 2: 50");
 store8(&one, 0xF0); store8(&one + 1, 0x9F); store8(&one + 2, 0x98);
-_cm_invalid(&one, 3, 99, "99 bytes of a 4-byte sequence cut after 3");
+_cm_invalid(&one, 3, 99, 1, "99 bytes of a 4-byte sequence cut after 3: 33");
+store8(&one, 0xED); store8(&one + 1, 0xA0); store8(&one + 2, 0x80);
+_cm_invalid(&one, 3, 99, 3, "99 bytes of a surrogate: one a byte");
 
 test_group("the result's block is its text and a NUL");
 var ff = alloc(1000);
@@ -120,7 +123,7 @@ assert_eq(str_eq(mixed, str_from("\uFFFDa\uFFFDé")), 1, "invalid bytes between 
 # Every code point, 2,048 a Str: the source, and what the per-code-point API says each maps to.
 var CM_STEP = 2048;
 var cm_src: i64[1024];
-var cm_want: i64[1152];
+var cm_want: i64[2304];      # 2,048 surrogates are 18,432 bytes
 var cm_grow1 = 0;        # code points whose mapping is one byte longer
 var cm_grow_more = 0;    # ... two or more
 var cm_bad = 0;
@@ -133,11 +136,18 @@ fn _cm_batch(first, upper): i64 {
         var m = cp;
         if (upper == 1) { m = unicode_to_upper(cp); } else { m = unicode_to_lower(cp); }
         n = n + _cm_put(&cm_src + n, cp);
-        var ml = _cm_put(&cm_want + w, m);
-        w = w + ml;
-        var d = ml - _cm_len(cp);
-        if (d == 1) { cm_grow1 = cm_grow1 + 1; }
-        if (d > 1) { cm_grow_more = cm_grow_more + 1; }
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            # A surrogate is no character in UTF-8: each of its three bytes is one U+FFFD (6.7.23, D6).
+            w = w + _cm_put(&cm_want + w, 0xFFFD);
+            w = w + _cm_put(&cm_want + w, 0xFFFD);
+            w = w + _cm_put(&cm_want + w, 0xFFFD);
+        } else {
+            var ml = _cm_put(&cm_want + w, m);
+            w = w + ml;
+            var d = ml - _cm_len(cp);
+            if (d == 1) { cm_grow1 = cm_grow1 + 1; }
+            if (d > 1) { cm_grow_more = cm_grow_more + 1; }
+        }
         cp = cp + 1;
     }
     var s = str_new(&cm_src, n);
