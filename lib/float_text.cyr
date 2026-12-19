@@ -241,7 +241,7 @@ fn _ftx_log10(f, e): i64 {
 # (bayan's src/dtoa.cyr): a fix to one is owed to the other.
 #
 # A number here is 40 words: word 0 the limb count, then 32-bit limbs, low first, no zero limb on top.
-# The largest built stays below 2^1081 (10r, for the s of 2^1076 at the bottom of the f64s): 34 limbs;
+# The largest built stays below 2^1082 (10r, for an s of 10 * 2^1075 at the bottom of the f64s): 34 limbs;
 # _ftx_bn_set writes up to word 36.
 
 # a := v * 2^k, for 0 < v < 2^53.
