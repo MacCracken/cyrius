@@ -2,15 +2,18 @@
 # code point.
 #
 # WHY. Moving the data to 18.0.0 gave the lowercase table a fourth piece, and the hand-written list
-# that answered a piece by number had three: unicode_to_lower read address 0. The list is generated
-# with the pieces now. A lookup and its table can also agree with each other and not with the UCD,
+# that answered a piece by number had three: unicode_to_lower read address 0. The normalizer's lists
+# are generated with the pieces now; categories and the case tables are one string each, with an index
+# by page of 256 code points, and an entry off by one would hide a page's last record. A lookup and its table can also agree with each other and not with the UCD,
 # so the answers here come from tests/data/ucd/UnicodeData.txt itself, read by this file's own
 # parser. (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
 # CHANGELOG [6.7.23]
 #
 # Rows: the general category, combining class and simple upper / lower / title mapping of all
 # 1,114,112 code points (a code point the file does not list is Cn, class 0, mapped to itself);
-# every piece of every table is there and the one past the last is 0; what 18.0.0 changed.
+# every piece of a table in pieces is there and the one past the last is 0; a table in one string is as
+# long as its count says, and each entry of its index is the number of records before that page; what
+# 18.0.0 changed.
 # Run from the repo root, as unicode_normconf.tcyr is.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -25,7 +28,7 @@ include "lib/unicode/normalize.cyr"
 alloc_init();
 
 # First, so a missing piece is named before a lookup reads it.
-test_group("every piece of every table is there, and none past the last");
+test_group("every piece of a table in pieces is there, and none past the last");
 # 1 when f answers a string for pieces 0 .. n - 1 and 0 for n: every piece starts with a digit.
 fn _tu_pieces(f, n): i64 {
     var i = 0;
@@ -37,15 +40,51 @@ fn _tu_pieces(f, n): i64 {
     }
     return fncall1(f, n) == 0;
 }
-assert_eq(_tu_pieces(&_uc_piece, _UNICODE_CAT_PIECE_COUNT), 1, "categories");
-assert_eq(_tu_pieces(&_uc_upper_piece, _UNICODE_UPPER_PIECE_COUNT), 1, "uppercase");
-assert_eq(_tu_pieces(&_uc_lower_piece, _UNICODE_LOWER_PIECE_COUNT), 1, "lowercase");
-assert_eq(_tu_pieces(&_uc_title_piece, _UNICODE_TITLE_PIECE_COUNT), 1, "titlecase");
-assert_eq(_tu_pieces(&_uc_fold_piece, _UNICODE_FOLD_PIECE_COUNT), 1, "case folding");
 assert_eq(_tu_pieces(&_uc_ccc_piece, _UNICODE_CCC_PIECE_COUNT), 1, "combining classes");
 assert_eq(_tu_pieces(&_uc_canon_piece, _UNICODE_CANON_PIECE_COUNT), 1, "canonical decompositions");
 assert_eq(_tu_pieces(&_uc_compose_piece, _UNICODE_COMPOSE_PIECE_COUNT), 1, "compositions");
 assert_eq(_tu_pieces(&_uc_compat_idx_piece, _UNICODE_COMPAT_IDX_PIECE_COUNT), 1, "compatibility decompositions");
+
+# The n hex digits at p.
+fn _tu_digits(p, n): i64 {
+    var v = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 97) { c = c - 87; } else { c = c - 48; }
+        v = v * 16 + c;
+        i = i + 1;
+    }
+    return v;
+}
+
+# 1 when `tab` is `count` records of `width` digits in ascending order, and each of the 513 entries of
+# `pages` is the number of them that start before its page, counted one by one.
+fn _tu_indexed(tab, pages, count, width): i64 {
+    if (strlen(tab) != count * width) { return 0; }
+    if (strlen(pages) != 513 * 4) { return 0; }
+    var before = 0;
+    var last = 0 - 1;
+    var page = 0;
+    while (page <= 512) {
+        while (before < count) {
+            var first = _tu_digits(tab + before * width, 6);
+            if (first >= page * 256) { break; }
+            if (first <= last) { return 0; }
+            last = first;
+            before = before + 1;
+        }
+        if (_tu_digits(pages + page * 4, 4) != before) { return 0; }
+        page = page + 1;
+    }
+    return 1;
+}
+test_group("a table in one string has all its records, and its index counts them");
+assert_eq(_tu_indexed(_UNICODE_CAT, _UNICODE_CAT_PAGES, _UNICODE_CAT_COUNT, 8), 1, "categories");
+assert_eq(_tu_indexed(_UNICODE_UPPER, _UNICODE_UPPER_PAGES, _UNICODE_UPPER_COUNT, 12), 1, "uppercase");
+assert_eq(_tu_indexed(_UNICODE_LOWER, _UNICODE_LOWER_PAGES, _UNICODE_LOWER_COUNT, 12), 1, "lowercase");
+assert_eq(_tu_indexed(_UNICODE_TITLE, _UNICODE_TITLE_PAGES, _UNICODE_TITLE_COUNT, 12), 1, "titlecase");
+assert_eq(_tu_indexed(_UNICODE_FOLD, _UNICODE_FOLD_PAGES, _UNICODE_FOLD_COUNT, 26), 1, "case folding");
 
 const TU_CAP = 4194304;
 var tu_buf = alloc(TU_CAP);

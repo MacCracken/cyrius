@@ -1,4 +1,4 @@
-# bench_unicode.bcyr — lib/unicode: NFC, NFKC and simple lowercase over 4 KB of ASCII and of Latin-1
+# bench_unicode.bcyr — lib/unicode: NFC, NFKC and lowercase over 4 KB of ASCII and of Latin-1, and single lookups
 #
 # 6.7.21 (stdlib pass P0): normalize and casefold had no row. The ASCII input is 4,096 bytes of
 # mixed-case English; the Latin-1 input is 2,048 capital letters U+00C0..U+00DE (all but U+00D7)
@@ -6,6 +6,10 @@
 # precomposed and has no compatibility mapping), and str_lower_unicode must lower ASCII as
 # str_lower_cstr does and each Latin-1 capital to its +0x20 letter; a wrong output exits 1. The
 # 64 KB heap figures are bench_heap_growth.bcyr's. CHANGELOG [6.7.21]
+#
+# 6.7.23: a row a lookup, 4,096 code points each: 512 in a row from U+0000, U+0200, U+0400, U+0900, U+1E00,
+# U+4E00, U+AC00 and U+1F300. The sums of the answers are the UCD's (18.0.0), not the library's.
+# CHANGELOG [6.7.23]
 
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -15,6 +19,7 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/unicode/normalize.cyr"
 include "lib/unicode/casefold.cyr"
+include "lib/unicode/categories.cyr"
 include "lib/bench.cyr"
 
 var _ascii = 0;         # Str, 4,096 bytes
@@ -22,6 +27,8 @@ var _ascii_lo = 0;      # its lowercase (str_lower_cstr), the expected str_lower
 var _latin = 0;         # Str, 4,096 bytes: 2,048 x a capital U+00C0..U+00DE in UTF-8
 var _latin_lo = 0;      # the expected lowercase: each second byte + 0x20
 var _bad = 0;
+var _cps = 0;           # 4,096 code points, an i64 each
+var _starts: i64[8] = {0x0, 0x200, 0x400, 0x900, 0x1E00, 0x4E00, 0xAC00, 0x1F300};
 
 # 1 when Str r holds exactly the n bytes at p.
 fn _same(r, p, n): i64 {
@@ -57,6 +64,22 @@ fn work_nfkc_latin1() {
 
 fn work_lower_latin1() {
     if (_same(str_lower_unicode(_latin), _latin_lo, 4096) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_category() {
+    var sum = 0;
+    var i = 0;
+    while (i < 4096) { sum = sum + unicode_category(load64(_cps + i * 8)); i = i + 1; }
+    if (sum != 28330) { _bad = 1; }
+    return 0;
+}
+
+fn work_to_lower() {
+    var sum = 0;
+    var i = 0;
+    while (i < 4096) { sum = sum + unicode_to_lower(load64(_cps + i * 8)); i = i + 1; }
+    if (sum != 105140007) { _bad = 1; }
     return 0;
 }
 
@@ -109,6 +132,10 @@ fn main() {
     store8(_latin_lo + 4096, 0);
     _latin = str_new(l, 4096);
 
+    _cps = alloc(4096 * 8);
+    i = 0;
+    while (i < 4096) { store64(_cps + i * 8, _starts[i / 512] + i % 512); i = i + 1; }
+
     var all = vec_new();
     if (_row(all, "unicode/nfc_ascii_4k", &work_nfc_ascii, 20) != 0) { return 1; }
     if (_row(all, "unicode/nfkc_ascii_4k", &work_nfkc_ascii, 20) != 0) { return 1; }
@@ -116,6 +143,9 @@ fn main() {
     if (_row(all, "unicode/nfc_latin1_4k", &work_nfc_latin1, 20) != 0) { return 1; }
     if (_row(all, "unicode/nfkc_latin1_4k", &work_nfkc_latin1, 20) != 0) { return 1; }
     if (_row(all, "unicode/lower_latin1_4k", &work_lower_latin1, 50) != 0) { return 1; }
+
+    if (_row(all, "unicode/category_4096", &work_category, 50) != 0) { return 1; }
+    if (_row(all, "unicode/to_lower_4096", &work_to_lower, 50) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

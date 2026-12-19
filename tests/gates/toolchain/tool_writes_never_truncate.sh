@@ -26,6 +26,8 @@
 #   1e. (6.7.23) a table that grows needs nothing by hand: 1,000 more compatibility records (past the
 #      4,096 the generator had room for) are all in the table, and the generated fn answers the pieces
 #      they added. Unicode 18.0.0 gave the lowercase table a piece the hand-written list lacked.
+#   1f. (6.7.23) a DerivedGeneralCategory.txt that leaves a code point out is refused by name: a category
+#      range has no end of its own, so the one before the gap would answer for it.
 #   2. Under a 4-block limit (every table is larger) it exits NON-ZERO, names the file, leaves
 #      all three seeded tables byte-for-byte, and leaves no temp behind.
 #   3. Under a 150-block limit (76,800 or 153,600 bytes — above the first table, below the
@@ -108,6 +110,7 @@
 # mutant: sort_slots programs/gen_unicode_data.cyr _sort_records "var scratch: i64[_UC_REC_SLOTS];" => "var scratch[64];" -> "axis 1c: _normalize_data.cyr"
 # mutant: two_revisions programs/gen_unicode_data.cyr gen_casefold "if (_ucd_is_version(\"CaseFolding\", cf_buf, cf_len) == 0) { return 1; }" => "" -> "axis 1d"
 # mutant: fixed_records programs/gen_unicode_data.cyr gen_normalize "var compat_recs = alloc(ud_lines * _UC_REC_SLOTS * 8);" => "var compat_recs = alloc(4096 * 160);" -> "axis 1e"
+# mutant: gap_kept programs/gen_unicode_data.cyr gen_categories "if (load64(merged + ri * 24) != next) { break; }" => "" -> "axis 1f"
 # mutant: piece_list programs/gen_unicode_data.cyr _emit_piece_fn "while (i < piece_count) {" => "while (i < piece_count && i < 5) {" -> "axis 1e"
 # mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
 # mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
@@ -213,6 +216,17 @@ grep -q "if (idx == $((${np:-1} - 1))) { return _UNICODE_COMPAT_IDX_PIECE_$((${n
   || { fail "axis 1e: no fn answers the piece they added (piece $((${np:-1} - 1)))"; a1e=1; }
 [ "$a1e" = 0 ] && echo "  ok: axis 1e: 1,000 more compatibility records are all there, and their pieces ($np) are answered"
 
+# ── axis 1f (6.7.23): a code point with no category is refused ──
+mkdir -p "$D/gap/tests/data" "$D/gapout" && cp -R tests/data/ucd "$D/gap/tests/data/ucd" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/gap"; exit 1; }
+sed '/^2065 *;/d' tests/data/ucd/DerivedGeneralCategory.txt > "$D/gap/tests/data/ucd/DerivedGeneralCategory.txt"
+rc=0; ( cd "$D/gap" && exec "$GEN" "$D/gapout" ) > "$D/a1f.out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q '^error: DerivedGeneralCategory.txt gives no category to U+002065$' "$D/a1f.out" && [ ! -e "$D/gapout/_categories_data.cyr" ]; then
+    echo "  ok: axis 1f: a DerivedGeneralCategory.txt without U+2065 is refused by name, no table made from it"
+else
+    fail "axis 1f: a DerivedGeneralCategory.txt without U+2065 was not refused (rc=$rc):"; tail -3 "$D/a1f.out" | sed 's/^/      /'
+fi
+
 # ── axis 2: every table larger than the limit -> non-zero, all three kept, no temp left ──
 _seed "$D/fsz" || { echo "FAIL: cannot seed $D/fsz"; exit 1; }
 _seed "$D/seed" || { echo "FAIL: cannot seed $D/seed"; exit 1; }
@@ -238,7 +252,7 @@ for t in $TABLES; do
     else fail "axis 3: $t is neither the old table nor the new one ($(wc -c < "$D/mid/$t") bytes) — a partial write replaced it"; a3=1
     fi
 done
-cmp -s "$D/mid/_categories_data.cyr" "lib/unicode/_categories_data.cyr" || { fail "axis 3: the first table (60,369 B, under the limit in both units) was not written — the limit did not land part-way"; a3=1; }
+cmp -s "$D/mid/_categories_data.cyr" "lib/unicode/_categories_data.cyr" || { fail "axis 3: the first table (36,492 B, under the limit in both units) was not written — the limit did not land part-way"; a3=1; }
 [ "$nkept" -ge 1 ] || { fail "axis 3: no table was left as seeded — the limit did not bite"; a3=1; }
 [ "$(ls -A "$D/mid" | wc -l)" -eq 3 ] || { fail "axis 3: a failed write left files behind: $(ls -A "$D/mid" | tr '\n' ' ')"; a3=1; }
 [ "$a3" = 0 ] && echo "  ok: axis 3: a part-way failure (150 blocks) leaves $nnew table(s) complete and $nkept exactly as they were, rc $rc"

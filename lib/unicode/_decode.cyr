@@ -48,21 +48,52 @@ fn _uc_u24(s, off) {
     | (((e & 15) + (e >> 6) * 9) << 4) | ((f & 15) + (f >> 6) * 9);
 }
 
-# The offset of the record for code point cp among the n records of `width` hex chars at `piece`,
-# sorted by their leading u24; -1 when there is none. A step is a shift, a multiply and one
-# decode: the searches that span a table's pieces divide twice a step to find the piece.
-# CHANGELOG [6.7.22]
-fn _uc_find(piece, n, width, cp) {
+# Decode 4 hex chars at offset → int (0..0xFFFF): an entry of a table's page index.
+fn _uc_u16(s, off) {
+    var p = s + off;
+    var a = load8(p);
+    var b = load8(p + 1);
+    var c = load8(p + 2);
+    var d = load8(p + 3);
+    return (((a & 15) + (a >> 6) * 9) << 12) | (((b & 15) + (b >> 6) * 9) << 8)
+    | (((c & 15) + (c >> 6) * 9) << 4) | ((d & 15) + (d >> 6) * 9);
+}
+
+# The offset in `tab` of its last record that starts at or before code point cp (0 and up); below 0
+# when none does. The records are n of `width` hex chars, in the order of the u24 each starts with.
+# `pages` is the table's index: how many records start before each page of 256 code points, up to
+# U+20000, so a search covers one page's records and not the table (13 steps a category, each with a
+# division to find the piece). 0: a short table that has no index. CHANGELOG [6.7.23]
+fn _uc_at(tab, pages, n, width, cp) {
     var lo = 0;
-    var hi = n - 1;
-    while (lo <= hi) {
-        var mid = (lo + hi) >> 1;
-        var src = _uc_u24(piece, mid * width);
-        if (cp == src) { return mid * width; }
-        if (cp < src) { hi = mid - 1; }
-        else { lo = mid + 1; }
+    var hi = n;
+    var mid = 0;
+    if (pages != 0) {
+        if (cp < 0x20000) {
+            lo = _uc_u16(pages, (cp >> 8) * 4);
+            hi = _uc_u16(pages, (cp >> 8) * 4 + 4);
+            # Each of them starts in cp's page: their last two digits order them, and as text those
+            # compare as the numbers they spell ('0'..'9' come before 'a'..'f').
+            var h = (cp >> 4) & 15;
+            var l = cp & 15;
+            var key = ((h + 48 + ((h + 6) >> 4) * 39) << 8) | (l + 48 + ((l + 6) >> 4) * 39);
+            var low = tab + 4;
+            while (lo < hi) {
+                mid = (lo + hi) >> 1;
+                var p = low + mid * width;
+                if (((load8(p) << 8) | load8(p + 1)) <= key) { lo = mid + 1; }
+                else { hi = mid; }
+            }
+            return (lo - 1) * width;
+        }
+        lo = _uc_u16(pages, 2048);
     }
-    return 0 - 1;
+    while (lo < hi) {
+        mid = (lo + hi) >> 1;
+        if (_uc_u24(tab, mid * width) <= cp) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    return (lo - 1) * width;
 }
 
 # ── UTF-8 codec (v5.8.55: lifted here from per-module duplicates) ─────

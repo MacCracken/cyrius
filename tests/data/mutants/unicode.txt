@@ -4,8 +4,9 @@
 #
 # U1 - U6 each take one rule of the Unicode Standard's table 3-7 out of the decoder. U7 and U8 are the two traps a
 # strict decoder opens: a bad sequence told by its length, which a character cut after 3 bytes (as long as its U+FFFD)
-# gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is the list of pieces as it was
-# when the lowercase table had three.
+# gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is a list of pieces one short, as
+# the lowercase table's was when 18.0.0 gave it a fourth. U13 and U14 are the page index: a page past its end, and
+# the two digits a search compares spelled with capitals.
 # ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -20,4 +21,6 @@ U8 lib/unicode/_decode.cyr _uc_utf8_ok "if (w < 0) { return 0; }" => "if (w < 0)
 U9 lib/regex.cyr _re_run "if (w < 0) { w = 0 - w; }" => "if (w < 0) { w = 1; }" -> text/regex_codepoints.tcyr "I: a truncated character is one"
 U10 lib/unicode/casefold.cyr _uc_case_map "if (step < 0) { step = 0 - step; }" => "if (step < 0) { step = 1; }" -> crossos/unicode_decode_strict.tcyr "a character cut short is one U+FFFD"
 U11 lib/unicode/utf8.cyr unicode_decode_utf8 "if (off < 0 || off >= src_len)" => "if (off >= src_len)" -> crossos/unicode_decode_strict.tcyr "before the start: 0"
-U12 lib/unicode/_casefold_data.cyr _uc_lower_piece "    if (idx == 3) { return _UNICODE_LOWER_PIECE_3; }\n" => "" -> text/unicode_tables_ucd.tcyr "lowercase"
+U12 lib/unicode/_normalize_data.cyr _uc_canon_piece "    if (idx == 5) { return _UNICODE_CANON_PIECE_5; }\n" => "" -> text/unicode_tables_ucd.tcyr "canonical decompositions"
+U13 lib/unicode/_decode.cyr _uc_at "if (cp < 0x20000) {" => "if (cp < 0x20100) {" -> text/unicode_tables_ucd.tcyr "general categories that are not the file's"
+U14 lib/unicode/_decode.cyr _uc_at "((h + 6) >> 4) * 39) << 8" => "((h + 6) >> 4) * 7) << 8" -> text/unicode_tables_ucd.tcyr "simple case mappings that are not the file's"
