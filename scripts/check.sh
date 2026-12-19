@@ -1081,6 +1081,10 @@ _chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
 # 6.7.20: a constant right operand reaches rcx without a trip round the stack (`push; mov eax, K; mov rcx, rax;
 # pop rax` is `mov ecx, K`), CYRIUS_IR=1 still emits the default bytes, and CYRIUS_IR=3 still folds over it.
 _chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
+# 6.7.23: an f64 / f32 expression's temporaries stay in xmm registers (`a * b + c` on locals was 24 instructions), no
+# float operand is pushed when the other one's code leaves the registers alone, and CYRIUS_IR=1 builds the same bytes
+# on float programs.
+_chk_gate "$ROOT/tests/gates/codegen/float_temporaries_in_xmm.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which

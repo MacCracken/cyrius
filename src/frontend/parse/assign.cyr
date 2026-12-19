@@ -747,14 +747,15 @@ fn _asg_float_fop(cop, lt): i64 {
 # Stack = x, rax = the right operand — EMIT_F{64,32}_BINOP's convention. Warns when the right
 # operand is not the slot's kind (kind 1 for f64, kind 5 for f32), as `x = x + <rhs>` does.
 # `q` 1: the right operand was refused (`_cop_sres`), so its kind is not warned about too. CHANGELOG [6.7.17]
-fn _asg_compound_float(S, fop, lt, q): i64 {
+# `fa`: EFSPILL's answer for x.
+fn _asg_compound_float(S, fop, lt, q, fa): i64 {
     if (lt == F64_TYID) {
         if (q == 0) { if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } }
-        EMIT_F64_BINOP(S, fop);
+        EMIT_F64_BINOP(S, fop, fa);
         return 0;
     }
     if (q == 0) { if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } }
-    EMIT_F32_BINOP(S, fop);
+    EMIT_F32_BINOP(S, fop, fa);
     return 0;
 }
 # `x OP= <expr>` with rax = x (from _asg_compound_load, whose slot type is `lt`): leaves the
@@ -769,7 +770,7 @@ fn _asg_compound_op(S, cop, lt): i64 {
     var cd = _cop_dst;   # 6.7.17 (D15): the destination's kind, for `_cop_sres`
     _cop_dst = 0;
     if (_W128_IS(S) == 1) { if (_w128_cop(S, cop) == 1) { return 0; } }   # 6.7.6 (D2): a u128 place
-    EPUSHR(S);
+    var fa = _flt_spill(S, lt);
     _refuse_lossy_pair(S);   # 6.7.7 (T5b): `x += f();` combined the tag, every OP= place
     var cti = GTI(S);
     _sc_beg = 0 - 1;   # 6.7.17 (D15): only this value's own struct-call record may match
@@ -779,7 +780,7 @@ fn _asg_compound_op(S, cop, lt): i64 {
     if (_ifm_at(S) == 1) { rt = 0; }   # 6.7.11: `x += x + 1.5` — that mix warned already (_INT_F64_MIX)
     if (st > 1) { if (cop == 6 || cop == 7) { EPTR_SCALE(S, st); } }   # 6.6.17: `p += n` steps T
     var fop = _asg_float_fop(cop, lt);
-    if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf); }
+    if (fop >= 0) { return _asg_compound_float(S, fop, lt, crf, fa); }
     if (rt == F64_TYID) { if (cop >= 6) { if (cop <= 9) { _FLT_TYPE_WARN(S, 2); } } }   # CHANGELOG [6.7.7]
     EMOVCA(S);   # rcx = expr; pop rax = x; rax = x OP rcx
     EPOPR(S);

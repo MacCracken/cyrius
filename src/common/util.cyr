@@ -642,7 +642,14 @@ var _kmv_st = 0 - 1;
 var _kmv_v = 0;
 var _kfold_st = 0 - 1;
 var _kfold_v = 0;
-fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; return 0; }
+# 6.7.23 the float-result tracker (shared home for the same reason): the CP just past the last x86 `movq rax, xmm0` /
+# `movd eax, xmm0`, its length, and the xmm register the value was made in (0: xmm0). While nothing follows it, xmm0
+# holds rax's value, so a float operation reads it there (x86/float.cyr `_fx_at`). A landing clears it with the two
+# above: the code that jumps there has its own xmm0.
+var _fx_cp = 0 - 1;
+var _fx_len = 5;
+var _fx_mr = 0;
+fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; return 0; }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when
