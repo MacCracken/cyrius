@@ -1,0 +1,277 @@
+# tls_native_refusal_log.tcyr — CROSS-HOST: a refused native TLS peer leaves its reason in sigil's
+# runtime log, and only when the program asked for it (6.7.23, issue
+# 2026-10-12-sigil-has-no-runtime-logging: "a consumer debugging a refused handshake has only the code").
+#
+# sigil 3.14.9 logs at its own outermost verdicts; native TLS builds its path itself and calls sigil's
+# link check, so a refused handshake said nothing. Each refusal here is one WARN event with its reason,
+# and a failure of the machine one ERROR event; the answers are the same with the log off, on and off
+# again, which is how every row below runs. Whole handshakes (the signature, the absent certificate, the
+# clock) are tls_native_client_auth.tcyr's rows.
+#
+# THE FIXTURES (openssl, P-256, valid 2025-01-01 .. 2049-12-31, read at a pinned 2030-01-01): root and
+# root_nc share a subject and a key (root_nc: permitted;DNS:good.test); int and its variants share a
+# subject and a key and are issued by the root key: int_exp (expired 2026-01-01), int_notca (CA:FALSE),
+# int_ku (keyUsage without keyCertSign), int_nc (permitted;DNS:good.test); leaf (serverAuth) and leaf_cli
+# (clientAuth) are issued by the int key for rl.test.
+#
+# Not reached here: "its chain is too long", which no peer can send (the Certificate parsers keep 16
+# intermediates), and the 1.3 client's unparsed certificate (the same two calls as the 1.2 client's row).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/tls.cyr"
+
+const RL_NOW = 1893456000;       # 2030-01-01T00:00:00Z
+
+var _rl_root = 0;
+var _rl_root_nc = 0;
+var _rl_int = 0;
+var _rl_int_exp = 0;
+var _rl_int_notca = 0;
+var _rl_int_ku = 0;
+var _rl_int_nc = 0;
+var _rl_leaf = 0;
+var _rl_leaf_cli = 0;
+var _rl_bad = 0;                 # leaf with the last byte of its signature changed
+
+# The log, as sakshi hands it over: the events since the last row, and the last one's level and text.
+var _rl_n = 0;
+var _rl_lv = 0;
+var _rl_tx[256];
+var _rl_on = 0;
+
+fn _rl_hook(ts, level, category, msg, len, sixth): i64 {
+    _rl_n = _rl_n + 1;
+    _rl_lv = level;
+    var n = len;
+    if (n > 255) { n = 255; }
+    memcpy(&_rl_tx, msg, n);
+    store8(&_rl_tx + n, 0);
+    return 0;
+}
+
+# One row: the answer is `want` whether the log is on or not, and with it on there is one event, at
+# `level`, saying `text`; with `text` 0 there is none.
+fn _rl(ans, want, level, text, what): i64 {
+    var n = _rl_n;
+    _rl_n = 0;
+    assert_eq(ans, want, what);
+    if (_rl_on == 0 || text == 0) { return assert_eq(n, 0, "  nothing is logged"); }
+    assert_eq(n, 1, "  one event");
+    if (n == 0) { return 0; }
+    assert_eq(_rl_lv, level, "  ...at its level");
+    return assert_streq(&_rl_tx, text, "  ...with its reason");
+}
+
+fn _rl_cert(hex, hex_n): i64 {
+    var der = hex_decode(hex, hex_n);
+    var c = x509_cert_alloc();
+    if (x509_parse(der, hex_n / 2, c) != 1) { return 0; }
+    return c;
+}
+
+fn _rl_fixtures(): i64 {
+    _rl_root = _rl_cert("308201483081efa003020102021401c67f21a2cad9deac67a818cf645126b3989e6c300a06082a8648ce3d04030230123110" +
+      "300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a3012" +
+      "3110300e06035504030c07726c2d726f6f743059301306072a8648ce3d020106082a8648ce3d030107034200047ec2530d9c" +
+      "34b7581cd9f0741b43038d54b41a17cce28c8a1480cca52e87fbcc3e16b9bf57c512bc9c7c686a72534208a2d8bf36069dc1" +
+      "d932fe9346c1aef37da3233021300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106300a0608" +
+      "2a8648ce3d0403020348003045022100ad48f407bb4a0d08522051d101c974f4cdb41a80c8d8c4142f64f89f1e2e6cef0220" +
+      "0561321e997c651525856d795411c19dccbb23012339ac8ba72af974ea3a58f5", 664);
+    _rl_root_nc = _rl_cert("308201663082010ca0030201020214307735ec69f678d7d80d22ea40be93aef1e6c05f300a06082a8648ce3d040302301231" +
+      "10300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a30" +
+      "123110300e06035504030c07726c2d726f6f743059301306072a8648ce3d020106082a8648ce3d030107034200047ec2530d" +
+      "9c34b7581cd9f0741b43038d54b41a17cce28c8a1480cca52e87fbcc3e16b9bf57c512bc9c7c686a72534208a2d8bf36069d" +
+      "c1d932fe9346c1aef37da340303e300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106301b06" +
+      "03551d1e0101ff0411300fa00d300b8209676f6f642e74657374300a06082a8648ce3d0403020348003045022100eeb70492" +
+      "a5c85e39371fb4aaea04e0c036b73b79c6e7a287bdbfc152f524be3202200c4b7b7d2fa9e52978bdf4f59b5863f653211650" +
+      "8760efb976cb29b52a3a2c2f", 724);
+    _rl_int = _rl_cert("308201473081eea00302010202144f8971f38eb1b682a57cadf0e304b863e8fd7508300a06082a8648ce3d04030230123110" +
+      "300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a3011" +
+      "310f300d06035504030c06726c2d696e743059301306072a8648ce3d020106082a8648ce3d030107034200047b7a275b4bfd" +
+      "f2bd0d1e294184d55f3ebdd7131e023e16c0aafcf21b2277d10a30e544fc05e484ee4d2ceb40b6217f846b37f7f0a5d30ad3" +
+      "26f0220fa171ebc6a3233021300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106300a06082a" +
+      "8648ce3d0403020348003045022100f988869b6e1ef474bfa6094f01351b30f24323124861464463f487852af1da8a022028" +
+      "8c2024282db919530152352e9e412a5838f8a1657085e994e9dc4ce30a5537", 662);
+    _rl_int_exp = _rl_cert("308201483081eea00302010202143f75573f75433e322baf0882a17577ad59aeb552300a06082a8648ce3d04030230123110" +
+      "300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3236303130313030303030305a3011" +
+      "310f300d06035504030c06726c2d696e743059301306072a8648ce3d020106082a8648ce3d030107034200047b7a275b4bfd" +
+      "f2bd0d1e294184d55f3ebdd7131e023e16c0aafcf21b2277d10a30e544fc05e484ee4d2ceb40b6217f846b37f7f0a5d30ad3" +
+      "26f0220fa171ebc6a3233021300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106300a06082a" +
+      "8648ce3d0403020349003046022100c5baccf053676ce5334555dc85a314ebc20289dc40471e827ac69e8573f7edad022100" +
+      "da43075476fd3cebcdc732749b8101a2ddb6eeab2d3ef4889b215be344897a1e", 664);
+    _rl_int_notca = _rl_cert("308201343081dba00302010202142cf963d4617ddde93fa72ac04cd1748a52c2ba6c300a06082a8648ce3d04030230123110" +
+      "300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a3011" +
+      "310f300d06035504030c06726c2d696e743059301306072a8648ce3d020106082a8648ce3d030107034200047b7a275b4bfd" +
+      "f2bd0d1e294184d55f3ebdd7131e023e16c0aafcf21b2277d10a30e544fc05e484ee4d2ceb40b6217f846b37f7f0a5d30ad3" +
+      "26f0220fa171ebc6a310300e300c0603551d130101ff04023000300a06082a8648ce3d0403020348003045022100fb0b2670" +
+      "4bf5218e785c91f5174967bcffb7cbe4ac0bf825b0e8dee30469892e02201c5a48a150f1289a0690d6d3fca3b082075beb4a" +
+      "7ca13ed54994d5e3607edd9b", 624);
+    _rl_int_ku = _rl_cert("308201463081eea00302010202141c98d2cca84026eb2732beebc33c930b322c1e95300a06082a8648ce3d04030230123110" +
+      "300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a3011" +
+      "310f300d06035504030c06726c2d696e743059301306072a8648ce3d020106082a8648ce3d030107034200047b7a275b4bfd" +
+      "f2bd0d1e294184d55f3ebdd7131e023e16c0aafcf21b2277d10a30e544fc05e484ee4d2ceb40b6217f846b37f7f0a5d30ad3" +
+      "26f0220fa171ebc6a3233021300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020780300a06082a" +
+      "8648ce3d040302034700304402201ca6097fc41f95325fbf7c34a9c53b0d6ea98c6018178df9363052c9f2c93e8802204ab9" +
+      "77a5a08a4cbd323ec63f81756cf450cc8e75cc57fd46ea4dbec52ec9f311", 660);
+    _rl_int_nc = _rl_cert("308201643082010ba00302010202141fb5faba5063f4aee629da1a28717cb292de64fd300a06082a8648ce3d040302301231" +
+      "10300e06035504030c07726c2d726f6f74301e170d3235303130313030303030305a170d3439313233313233353935395a30" +
+      "11310f300d06035504030c06726c2d696e743059301306072a8648ce3d020106082a8648ce3d030107034200047b7a275b4b" +
+      "fdf2bd0d1e294184d55f3ebdd7131e023e16c0aafcf21b2277d10a30e544fc05e484ee4d2ceb40b6217f846b37f7f0a5d30a" +
+      "d326f0220fa171ebc6a340303e300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106301b0603" +
+      "551d1e0101ff0411300fa00d300b8209676f6f642e74657374300a06082a8648ce3d040302034700304402202c44e0949073" +
+      "adc9f8ec618ab8db6724a0201d2268145fbe7eeb74fa3f5ad76102204fe1090e182b1373347042350b1d01205f232b474631" +
+      "95678ad6efa3eb09b98a", 720);
+    _rl_leaf = _rl_cert("3082016e30820114a00302010202147f16b491dd967d4c653e8efd7cfa97db0f35a7ec300a06082a8648ce3d040302301131" +
+      "0f300d06035504030c06726c2d696e74301e170d3235303130313030303030305a170d3439313233313233353935395a3012" +
+      "3110300e06035504030c07726c2d6c6561663059301306072a8648ce3d020106082a8648ce3d030107034200044a2eee271e" +
+      "ebf05c950799dea651d66214272068e84d746399fe53bedb2561bc434b0ab0e188e35971bf5a3edc82a0f6035c43bb99274c" +
+      "013662c23410ade687a3493047300c0603551d130101ff04023000300e0603551d0f0101ff04040302078030130603551d25" +
+      "040c300a06082b0601050507030130120603551d11040b30098207726c2e74657374300a06082a8648ce3d04030203480030" +
+      "4502204271a0d962b54744faaa1a43ad437aa410f3897f0a3130ba02a445037c7c5c9502210085f25699c3913bf45515f5df" +
+      "e0eb357d4b622f98018c0d14f5aff29c54aa339a", 740);
+    _rl_leaf_cli = _rl_cert("3082016e30820114a00302010202142ca68b887a78ebbb76f6ecc9a9787624acf50a9c300a06082a8648ce3d040302301131" +
+      "0f300d06035504030c06726c2d696e74301e170d3235303130313030303030305a170d3439313233313233353935395a3012" +
+      "3110300e06035504030c07726c2d6c6561663059301306072a8648ce3d020106082a8648ce3d030107034200044a2eee271e" +
+      "ebf05c950799dea651d66214272068e84d746399fe53bedb2561bc434b0ab0e188e35971bf5a3edc82a0f6035c43bb99274c" +
+      "013662c23410ade687a3493047300c0603551d130101ff04023000300e0603551d0f0101ff04040302078030130603551d25" +
+      "040c300a06082b0601050507030230120603551d11040b30098207726c2e74657374300a06082a8648ce3d04030203480030" +
+      "450220162d5cfaa10cebdc62780e9ff57e9f4f7448b4b416bb213c9b8b9537646520ce022100bd274f562ad7bac193430335" +
+      "a94d07c1286b7ee49c62987676f6d82e76fdc159", 740);
+    var n = load64(_rl_leaf + 8);
+    var der = alloc(n);
+    memcpy(der, load64(_rl_leaf), n);
+    store8(der + n - 1, (load8(der + n - 1) ^ 1) & 0xFF);
+    _rl_bad = x509_cert_alloc();
+    assert_eq(x509_parse(der, n, _rl_bad), 1, "the altered leaf still parses");
+    return 0;
+}
+
+# A client for `host` that trusts `root` (0: nothing) and was sent `leaf` and the intermediates a, b.
+fn _rl_ctx(host, root, leaf, a, b): i64 {
+    var c = tls_native_new_client(host, 0);
+    if (root != 0) { tls_native_set_ca_bundle(c, load64(root), load64(root + 8), 1); }
+    store64(c + TLS_CTX_OFF_SERVER_CERT, leaf);
+    if (a != 0) {
+        var l = alloc(24);
+        store64(l, 1);
+        store64(l + 8, a);
+        if (b != 0) { store64(l, 2); store64(l + 16, b); }
+        store64(c + TLS_CTX_OFF_SERVER_INTERS, l);
+    }
+    return c;
+}
+
+fn _rl_chain(root, leaf, a, b): i64 {
+    return tls_native_client_verify_chain(_rl_ctx("rl.test", root, leaf, a, b), RL_NOW);
+}
+
+# The same, under a trust policy that distrusts the one certificate `denied`.
+fn _rl_policy(denied): i64 {
+    var c = _rl_ctx("rl.test", _rl_root, _rl_leaf, _rl_int, 0);
+    var pol = alloc(_TN_POL_LEN);
+    memset(pol, 0, _TN_POL_LEN);
+    store64(pol + 16, 1);
+    store64(pol + 24, denied);       # {der, len}: how a parsed certificate begins
+    store64(c + TLS_CTX_OFF_CA_POLICY, pol);
+    return tls_native_client_verify_chain(c, RL_NOW);
+}
+
+# A TLS 1.2 Certificate message body of one certificate, `n` bytes at `der`, read by the client.
+fn _rl_parse12(der, n): i64 {
+    var b = alloc(n + 8);
+    memset(b, 0, 8);
+    store8(b + 1, ((n + 3) >> 8) & 0xFF);
+    store8(b + 2, (n + 3) & 0xFF);
+    store8(b + 4, (n >> 8) & 0xFF);
+    store8(b + 5, n & 0xFF);
+    memcpy(b + 6, der, n);
+    return _tn_parse_certificate_12(tls_native_new_client("rl.test", 0), b, n + 6);
+}
+
+fn _rl_rows(): i64 {
+    var no = TLS_ERR_CERT_INVALID;
+    test_group("the chain");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int, 0), TLS_OK, 0, 0, "leaf <- int <- root verifies");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_exp, _rl_int), TLS_OK, 0, 0,
+      "...and with an expired copy of int sent first: a candidate refused on the way is no event");
+    _rl(_rl_chain(_rl_root, _rl_leaf, 0, 0), no, SK_WARN, "tls_native server certificate: its chain does not reach a trusted root: rl.test",
+      "int not sent");
+    _rl(_rl_chain(_rl_root, 0, 0, 0), no, SK_WARN, "tls_native server certificate: the peer sent none: rl.test", "no certificate at all");
+    _rl(_rl_chain(0, _rl_leaf, _rl_int, 0), no, SK_WARN, "tls_native server certificate: no trust roots are loaded: rl.test", "no trust roots");
+    _rl(_rl_chain(_rl_root, _rl_int_exp, 0, 0), no, SK_WARN,
+      "tls_native server certificate: it has expired or is not valid yet: rl.test", "an expired certificate");
+    _rl(_rl_chain(_rl_root, _rl_leaf_cli, _rl_int, 0), no, SK_WARN,
+      "tls_native server certificate: its keyUsage or extendedKeyUsage does not allow this use: rl.test", "a clientAuth certificate from a server");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_exp, 0), no, SK_WARN,
+      "tls_native server certificate: a CA of its chain has expired or is not valid yet: rl.test", "leaf <- int_exp");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_notca, 0), no, SK_WARN,
+      "tls_native server certificate: a certificate of its chain is not a CA's: rl.test", "leaf <- int_notca");
+    _rl(_rl_chain(_rl_root, _rl_bad, _rl_int, 0), no, SK_WARN,
+      "tls_native server certificate: a signature of its chain does not verify: rl.test", "the leaf's signature altered");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_ku, 0), no, SK_WARN,
+      "tls_native server certificate: a CA's keyUsage, extendedKeyUsage or pathLenConstraint does not allow its chain: rl.test", "leaf <- int_ku");
+    _rl(_rl_chain(_rl_root, _rl_leaf, _rl_int_nc, 0), no, SK_WARN,
+      "tls_native server certificate: a name is outside a CA's nameConstraints: rl.test", "leaf <- int_nc, its direct issuer");
+    _rl(_rl_chain(_rl_root_nc, _rl_leaf, _rl_int, 0), no, SK_WARN,
+      "tls_native server certificate: a name is outside a CA's nameConstraints: rl.test", "leaf <- int <- root_nc, the CA above");
+
+    test_group("the limits of one search, and the trust policy of the roots");
+    var path: i64[2];
+    var spent: i64[2];
+    var why = "unsaid";
+    path[0] = _rl_leaf;
+    spent[0] = _TN_CHAIN_SIG_MAX;
+    spent[1] = 0;
+    assert_eq(_tn_chain_try(_rl_int, 0, &path, 0, RL_NOW, _TN_PURPOSE_SERVER, 0, &spent, &why), 0 - 1,
+      "a search that has spent its signatures ends");
+    assert_streq(why, "verifying its chain takes more work than the limit allows", "...and says so");
+    _rl_n = 0;
+    _rl(_rl_policy(_rl_leaf), no, SK_WARN, "tls_native server certificate: the trust policy of its roots distrusts it: rl.test", "the leaf distrusted");
+    _rl(_rl_policy(_rl_int), no, SK_WARN,
+      "tls_native server certificate: the trust policy of the roots distrusts a CA of its chain: rl.test", "int distrusted");
+    _rl(_rl_policy(_rl_root), no, SK_WARN,
+      "tls_native server certificate: the trust policy of its root does not cover it: rl.test", "the root distrusted");
+
+    test_group("the host name");
+    _rl(tls_native_client_verify_hostname(_rl_ctx("rl.test", 0, _rl_leaf, 0, 0)), TLS_OK, 0, 0, "rl.test: named");
+    _rl(tls_native_client_verify_hostname(_rl_ctx("other.test", 0, _rl_leaf, 0, 0)), TLS_ERR_CERT_HOSTNAME_MISMATCH,
+      SK_WARN, "tls_native server certificate: it does not name this host: other.test", "other.test");
+    _rl(tls_native_client_verify_hostname(_rl_ctx("rl.test", 0, 0, 0, 0)), no, SK_WARN,
+      "tls_native server certificate: the peer sent none: rl.test", "no certificate to read a name from");
+    var nh = _rl_ctx(0, _rl_root, _rl_leaf, _rl_int, 0);
+    tls_native_set_time_unchecked(nh, 1);
+    _rl(_tn_connect_verify(nh), TLS_ERR_CERT_HOSTNAME_MISMATCH, SK_WARN,
+      "tls_native server certificate: no host name was given to check it against", "a client given no host");
+
+    test_group("the certificate message");
+    _rl(_rl_parse12("not a certificate", 17), no, SK_WARN, "tls_native server certificate: it does not parse: rl.test", "17 bytes of text");
+    _rl(_rl_parse12("", 0), no, SK_WARN, "tls_native server certificate: the peer sent none: rl.test", "an empty one");
+    var cx = tls_native_new_client("rl.test", 0);
+    _rl(_tn_log_unparsed(cx, _TN_PURPOSE_SERVER, 0 - 1), 0, SK_ERROR, "tls_native: out of memory: rl.test",
+      "an arena with no room is the machine's failure");
+
+    test_group("sigil's own verdicts, through lib/sigil.cyr");
+    _rl(x509_verify_chain(_rl_leaf, &_rl_int, 1, _rl_root, RL_NOW), 1, 0, 0, "x509_verify_chain accepts the chain");
+    _rl(x509_verify_chain(_rl_bad, &_rl_int, 1, _rl_root, RL_NOW), 0, SK_WARN,
+      "x509_verify_chain: a certificate's signature does not verify under its issuer's key", "...and refuses the altered leaf");
+    return 0;
+}
+
+alloc_init();
+_rl_fixtures();
+sakshi_set_emit_hook(&_rl_hook);
+test_group("=== the log never enabled ===");
+assert_eq(sigil_observability_is_enabled(), 0, "off is how a program starts");
+_rl_rows();
+test_group("=== enabled ===");
+sigil_observability_enable();
+_rl_on = 1;
+_rl_rows();
+test_group("=== disabled again ===");
+sigil_observability_disable();
+_rl_on = 0;
+_rl_rows();
+var r = assert_summary();
+syscall(60, r);

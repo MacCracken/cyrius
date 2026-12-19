@@ -874,7 +874,9 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (cp + cert_len > clist_end) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
     var leaf = x509_cert_alloc_into(_tn_arena(ctx));
     if (leaf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (x509_parse_into(cbody + cp, cert_len, leaf, _tn_arena(ctx)) != 1) {
+    var lst = _x509_parse_st(cbody + cp, cert_len, leaf, _tn_arena(ctx));
+    if (lst != 1) {
+        _tn_log_unparsed(ctx, _TN_PURPOSE_SERVER, lst);
         return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
     }
     store64(ctx + TLS_CTX_OFF_SERVER_CERT, leaf);
@@ -944,11 +946,12 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     # An ECDSA scheme names its curve in 1.3 (RFC 8446 §4.2.3): one that is not the leaf's is refused
     # before any verify (illegal_parameter), as _tn_verify_client_sig refuses a client's. CHANGELOG [6.7.12]
     if (_tn_13_scheme_curve_ok(scheme, leaf) != 1) {
+        _tn_log_sig(ctx, _TN_PURPOSE_SERVER);
         return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_AUTHN);
     }
     var ok = _tn_verify_sig_scheme(scheme, leaf, content, content_len, sig, sig_len);
     if (ok < 0) { return _tn_ctx_fail(ctx, TLS_ERR_KEY_UNSUPPORTED); }
-    if (ok != 1) { return _tn_ctx_fail(ctx, TLS_ERR_AUTHN); }
+    if (ok != 1) { _tn_log_sig(ctx, _TN_PURPOSE_SERVER); return _tn_ctx_fail(ctx, TLS_ERR_AUTHN); }
     tls_native_transcript_update(ts, plain + pos, cv_total);
     pos = pos + cv_total;
     # Finished — stash for .27 (transcript stays at CH..CertificateVerify).
@@ -2728,7 +2731,9 @@ fn _tn_server_take_client_chain(ctx, list, list_len, is13): i64 {
             # v6.2.25: parsed into the per-connection arena.
             leaf = x509_cert_alloc_into(_tn_arena(ctx));
             if (leaf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-            if (x509_parse_into(der, cl, leaf, _tn_arena(ctx)) != 1) {
+            var lst = _x509_parse_st(der, cl, leaf, _tn_arena(ctx));
+            if (lst != 1) {
+                _tn_log_unparsed(ctx, _TN_PURPOSE_CLIENT, lst);
                 return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
             }
         } elif (nint < 16) {
@@ -2869,6 +2874,7 @@ fn tls_native_server_recv_client_certificate(ctx, msg, msg_len): i64 {
     if (1 + 3 + list_len != blen) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
     if (list_len == 0) {
         if (load64(ctx + TLS_CTX_OFF_VERIFY) == TLS_VERIFY_FAIL_IF_NO_PEER_CERT) {
+            _tn_log_cert(ctx, _TN_PURPOSE_CLIENT, "the peer sent none");
             return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID);
         }
     } else {
@@ -2917,6 +2923,7 @@ fn tls_native_server_recv_client_certverify(ctx, msg, msg_len): i64 {
     memcpy(content + 98, th, hlen);
     var content_len = 98 + hlen;
     var vr = _tn_verify_client_sig(scheme, leaf, content, content_len, sig, sig_len, 0);
+    if (vr == TLS_ERR_AUTHN) { _tn_log_sig(ctx, _TN_PURPOSE_CLIENT); }
     if (vr != TLS_OK) { return _tn_ctx_fail(ctx, vr); }
     tls_native_transcript_update(ts, msg, _TLS_HANDSHAKE_HEADER_LEN + blen);
     return tls_native_server_transition(ctx, TLS_EV_RECV_CV);

@@ -246,12 +246,13 @@ fn tls_native_client_verify_hostname(ctx): i64 {
     var cert = load64(ctx + TLS_CTX_OFF_SERVER_CERT);
     var host = load64(ctx + TLS_CTX_OFF_HOST);
     var host_len = load64(ctx + TLS_CTX_OFF_HOST_LEN);
-    if (cert == 0) { return _tn_ctx_fail(ctx, TLS_ERR_CERT_INVALID); }
+    if (cert == 0) { return _tn_chain_refuse(ctx, _TN_PURPOSE_SERVER, "the peer sent none"); }
     if (host == 0) { return _tn_ctx_fail(ctx, TLS_ERR_INVALID_PARAM); }
     if (host_len <= 0) { return _tn_ctx_fail(ctx, TLS_ERR_INVALID_PARAM); }
     if (_tn_cert_san_match(load64(cert), load64(cert + 8), host, host_len) == 1) {
         return TLS_OK;
     }
+    _tn_log_cert(ctx, _TN_PURPOSE_SERVER, "it does not name this host");
     return _tn_ctx_fail(ctx, TLS_ERR_CERT_HOSTNAME_MISMATCH);
 }
 
@@ -428,7 +429,11 @@ fn tls_native_set_time_unchecked(ctx, on): i64 {
 fn _tn_verify_now(ctx): i64 {
     if (load64(ctx + TLS_CTX_OFF_TIME_UNCHECKED) != 0) { return 0; }
     var now = _tn_now_unix();
-    if (now == 0) { return _tn_ctx_fail(ctx, TLS_ERR_CLOCK); }
+    if (now == 0) {
+        _sigil_log_error("tls_native", "the clock cannot be read, so no certificate's dates can be checked",
+          load64(ctx + TLS_CTX_OFF_HOST));
+        return _tn_ctx_fail(ctx, TLS_ERR_CLOCK);
+    }
     return now;
 }
 
@@ -459,6 +464,7 @@ fn _tn_connect_verify(ctx): i64 {
     var cr = tls_native_client_verify_chain(ctx, now);
     if (cr != TLS_OK) { return cr; }
     if (load64(ctx + TLS_CTX_OFF_HOST) == 0) {
+        _tn_log_cert(ctx, _TN_PURPOSE_SERVER, "no host name was given to check it against");
         return _tn_ctx_fail(ctx, TLS_ERR_CERT_HOSTNAME_MISMATCH);
     }
     return tls_native_client_verify_hostname(ctx);

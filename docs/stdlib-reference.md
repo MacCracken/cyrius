@@ -2128,6 +2128,11 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_get_key_algo` | `tls_native_get_key_algo(ctx) → algo` | Peer's signature algorithm (ECDSA/RSA/Ed25519) |
 | `tls_native_get_group` | `tls_native_get_group(ctx) → group` | Selected ECDH group — x25519, secp256r1 or secp384r1, both versions and roles (6.6.15; a TLS 1.2 client: the ServerKeyExchange's) |
 
+**Why a peer was refused (6.7.23).** After `sigil_observability_enable()` (off until then) each refused certificate, host
+name or handshake signature is one WARN event in sakshi's log with its reason, a client's naming the host it was given:
+`tls_native server certificate: a CA of its chain has expired or is not valid yet: example.com`. A failure of the machine (the
+clock, memory) is an ERROR. The `TLS_ERR_*` codes are the same either way; the libssl backend logs nothing.
+
 **Record layer:**
 
 | Function | Signature | Description |

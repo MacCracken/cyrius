@@ -34,6 +34,30 @@ does or builds; never a per-repo worklist.*
 
 ### 6.7.23
 
+#### `lib/sigil.cyr` requires `lib/sakshi.cyr` (sigil 3.14.9)
+
+**A program on `lib/sigil.cyr` or `lib/tls.cyr` has sakshi's names in scope**
+- The two bring sakshi in themselves; nothing to add. A program that vendors one sigil profile gets the leaf with ed25519,
+  mldsa, x509, cms, authenticode, secureboot and tpm, not with argon2, sha, hmac, hkdf, aes, chacha or ecdsa.
+- 22 of sakshi's global names carry no prefix: `ERR_OK`, `ERR_UNKNOWN`, `ERR_INVALID`, `ERR_NOT_FOUND`, `ERR_PERMISSION`,
+  `ERR_TIMEOUT`, `ERR_OVERFLOW`, `ERR_BUSY`, nine `ERR_CAT_*`, `ErrCat`, `ErrCode`, `LogLevel`, `OutputTarget`,
+  `SpanAction`. A program with an `ERR_TIMEOUT` of its own meets sakshi's: a duplicate with another value only warns, and
+  the last definition wins. Rename yours.
+- A program built without `CYRIUS_DCE=1` grows by about 46 KB; with it, by nothing unless it calls a function that logs.
+
+**New and opt-in: why a certificate, a signature or a TLS peer was refused (the user's D31 and D32, 2026-12-19)**
+- `sigil_observability_enable();` once, before starting threads, and each refusal is one sakshi event: WARN for a refusal,
+  ERROR for a failure of the machine. Where events go, and from which level up, is sakshi's: stderr by default,
+  `sakshi_set_output`, `sakshi_set_level`, `SAKSHI_DISABLE_WARN`. Off, a program prints what it printed before.
+- Native TLS logs under the same switch: `tls_native server certificate: it does not name this host: example.com`. The
+  `TLS_ERR_*` codes are unchanged. The libssl backend logs nothing.
+
+#### `proc_kill_tree` refuses a pid that is no child's
+
+**`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**
+- A refused fork answers -errno, and -1 (EPERM) handed to `proc_kill_tree` signalled every process of the user. Check the
+  fork and nothing changes. The same holds for a plain `sys_kill(pid, 9)`, which passes -1 through: guard it with `pid > 1`.
+
 #### agnos — the 1.57.20 peer (lane tz)
 
 **New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**
