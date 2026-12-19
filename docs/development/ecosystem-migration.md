@@ -773,8 +773,8 @@ Only a project with a `mod` line sees any of this.
   and another in its user; a `private` `const fn` of one name in two files. A plain `fn f` beside `use us.f;` no longer
   replaces `us_f`.
 - **Unchanged:** types and enum members keep their names, and so does what stands below the first top-level statement.
-- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key, and the LSP lists
-  them so.
+- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key. The LSP lists a
+  global as `us_cnt`, and inside the module's file goes from a short name to the module's own function or global.
 
 #### An `[embed]` key equal to a stdlib constant or type is refused (the user's decision D16, 2026-12-19; lane names)
 
