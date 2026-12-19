@@ -1316,10 +1316,10 @@ fn _for_in_arr_err(S, ti, noff): i64 {
         PRSTR("declare it `var ");
         PRSTR(S + 0xEC00000 + noff);
         PRSTR(": T[N]` and ");
-        _fa_n = 0;
+        _fa_n = 0 - 1;
     }
     PRSTR("write `for i in 0..");
-    if (_fa_n > 0) { PRNUM(_fa_n); } else { PRSTR("N"); }
+    if (_fa_n >= 0) { PRNUM(_fa_n); } else { PRSTR("N"); }   # a typed array's N is known, 0 too
     PRSTR(" { .. ");
     var w = _ek_w(_fa_d);
     if (_fa_d == 0) { w = 8; }
