@@ -4882,6 +4882,9 @@ sigil::sigil_ima_snapshot/0
 sigil::sigil_ima_snapshot_new/3
 sigil::sigil_is_err/1
 sigil::sigil_is_ok/1
+sigil::sigil_observability_disable/0
+sigil::sigil_observability_enable/0
+sigil::sigil_observability_is_enabled/0
 sigil::sigil_sb_enforcing/0
 sigil::sigil_sb_state/0
 sigil::sigil_sb_state_name/0
