@@ -23,7 +23,8 @@
 #   Z   f5: a named struct literal may leave out a field of no size, which it cannot name either; what is refused stays: a
 #       field with bytes left out, beside one of no size too, in a generic, in the zone and after a statement; naming one.
 #       A field whose `[N]` was refused adds nothing to that (Z6)
-#       ZK: a `kernel;` build's program reads the literal (it is in the image), with no late-initializer warning
+#       ZK: a `kernel;` build's program reads the literal (it is in the image), with no late-initializer warning; ZK2 and
+#       ZK3 the positional form, which an empty struct's field kept out of the image: it read 0
 #       runs: tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr on x86_64, aarch64 and cx (ZT)
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
@@ -53,6 +54,7 @@
 # mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }" => "" -> "MH "
 # mutant: zero_size_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "" -> "ZT "
 # mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
+# mutant: empty_field_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_fields "if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }" => "if (_fld_zsz(S, ft) == 1) { _spc_ok = 0; return 0; }" -> "ZK2"
 # mutant: zero_size_unbaked src/frontend/parse/decl/gvar_init.cyr _spc_nfields "if (_fld_zsz(S, GETFTYPE(S, si, k)) == 0) { _spc_ok = 0; }" => "_spc_ok = 0;" -> "ZK1"
 set -u
 G=misread_forms_refused
@@ -261,6 +263,8 @@ kernel() {   # <row> <exit> <what> <source>: an ELF64 kernel build, no diagnosti
     if [ "$x" -eq "$2" ]; then ok "$1: $3"; else bad "$1: $3: exit $x, want $2"; fi
 }
 kernel ZK1 56 "the named literal in a kernel image" "kernel;\n${ZE}var g = S { m: 6, k: 5 };\nsyscall(60, g.k * 10 + g.m);\n"
+kernel ZK2 56 "the positional one, of an empty struct between two fields" "kernel;\\n${ZE}var g = S { 5, 6 };\\nsyscall(60, g.k * 10 + g.m);\\n"
+kernel ZK3 56 "... of an array of them, of a struct and a union that hold none" "kernel;\\nstruct E { }\\nunion U { }\\nstruct F { e: E; w: i64[0]; }\\nstruct S { a: E[3]; k; f: F; u: U; m; }\\nvar g = S { 5, 6 };\\nsyscall(60, g.k * 10 + g.m);\\n"
 cat tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr > "$T/ZT.in"
 for leg in x86_64 aarch64 cx; do
     cp "$T/ZT.in" "$T/ZT.cyr"
@@ -279,6 +283,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((302 - SKIPS))
+FLOOR=$((304 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"

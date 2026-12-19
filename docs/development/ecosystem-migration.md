@@ -816,6 +816,13 @@ Repair release 4.
   `mod`. It did nothing: below `mod us; .. mod;` a function was still `us_f`. Delete the line and every name stays what it
   is. To end the prefix, move the functions below it above `mod us;`, or to a file of their own.
 
+#### A struct literal and a field of no size (the user's decision f5, 2026-12-18; lane finds)
+
+- **Compiles now:** a named literal that leaves out an empty struct's field or a `T[0]`, `S { k: 5 }`.
+- **`kernel;` builds, changes what it computes:** a constant positional global literal of a struct with an empty struct's
+  field (`var g = S { 5, 6 };`) is in the image, so the program reads its values. It read 0, with the warning that the
+  initializer runs after the program.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
