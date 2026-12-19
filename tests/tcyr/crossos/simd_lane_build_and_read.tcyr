@@ -5,6 +5,7 @@
 # issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
+include "lib/fnptr.cyr"
 include "lib/syscalls.cyr"
 
 var g_n = 0;
@@ -129,6 +130,58 @@ fn narrow(a: i32, b: i32): f32v4 {
     store32(&v + 8, 5);
     store32(&v + 12, a);
     return v;
+}
+
+# --- another fn's body inside a lane's value: a generic's first instance, a closure ---
+# Each reads every local it has through a fn whose argument is read in place, so one of them sits in the slot the vector
+# has in the fn that builds it. `ga` .. `gf` are globals too: hidden, the local was refused, or the global was read.
+var ga: i64[2] = { 1000, 0 };
+var gb: i64[2] = { 1000, 0 };
+var gc: i64[2] = { 1000, 0 };
+var gd: i64[2] = { 1000, 0 };
+var ge: i64[2] = { 1000, 0 };
+var gf: i64[2] = { 1000, 0 };
+#inline
+fn word(p): i64 { return load64(p); }
+fn six_named<T>(x: T, p): i64 {
+    var ga = p; var gb = p; var gc = p; var gd = p; var ge = p; var gf = p;
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return word(ga) + word(gb) + word(gc) + word(gd) + word(ge) + word(gf);
+}
+fn six_own<T>(x: T, p): i64 {
+    var la = p; var lb = p; var lc = p; var ld = p; var le = p; var lf = p;
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return word(la) + word(lb) + word(lc) + word(ld) + word(le) + word(lf);
+}
+#inline
+fn in_closure(p): i64 {
+    return fncall1(|q| { var ga = q; var gb = q; var gc = q; var gd = q;
+          return word(ga) + word(gb) + word(gc) + word(gd); }, p);
+}
+fn of_instances(p): f64v4 {
+    var v: f64v4;
+    store64(&v, six_named<i8>(1, p));
+    store64(&v + 8, six_own<i8>(1, p));
+    store64(&v + 16, in_closure(p));
+    store64(&v + 24, load64(p));
+    return v;
+}
+fn made_of_instances(p): f64v4 { return f64v4_make(six_named<i16>(1, p), six_own<i16>(1, p), in_closure(p), load64(p)); }
+#inline
+fn half(x: f64): f64 { return x * 0.5; }
+fn blend<T>(a: T, b: T, t: T): T {
+    var q0 = 0; var q1 = 1; var q2 = 2; var q3 = 3; var q4 = 4; var q5 = 5;
+    var d: T = b - a;
+    var m: T = d * t;
+    while (q0 < 1) { q0 = q0 + 1; }
+    return a + half(m) * 2.0;
+}
+fn blended(x: f64): f64v4 {
+    var y: f64 = x + 1.0;
+    var z: f64 = x + 2.0;
+    return f64v4_make(blend(x, y, 0.5), blend(y, z, 0.5), 0, 0);
 }
 
 # --- near the shape, and not it ---
@@ -281,6 +334,22 @@ fn order(): i64 {
     assert_eq(q4(&b, 8, 7, 8, 7), 0, "lanes of a vector as arguments");
     var c: f64v4 = quad(f64v4_lane3(quad(one, two, v, q)), f64v4_lane0(b), v, f64v2_lo(every2(one)));
     assert_eq(q4(&c, 8, 8, 7, 1), 0, "builds inside a build's arguments");
+
+    test_group("a lane's value that has another fn's body in it");
+    var six = 7;
+    a = of_instances(&six);
+    assert_eq(load64(&a), 42, "a generic's first instance, its locals named as globals are");
+    assert_eq(load64(&a + 8), 42, "and named as nothing else is");
+    assert_eq(load64(&a + 16), 28, "a closure in an inlined body");
+    assert_eq(load64(&a + 24), 7, "the lane after them");
+    a = made_of_instances(&six);
+    assert_eq(load64(&a), 42, "f64v4_make: an instance, its locals named as globals are");
+    assert_eq(load64(&a + 8), 42, "f64v4_make: named as nothing else is");
+    assert_eq(load64(&a + 16), 28, "f64v4_make: a closure in an inlined body");
+    assert_eq(load64(&a + 24), 7, "f64v4_make: the lane after them");
+    a = blended(1.0);
+    assert_eq(f64_to(f64_mul(load64(&a), f64_from(2))), 3, "f64v4_make of a generic that calls an inlined fn, lane 0");
+    assert_eq(f64_to(f64_mul(load64(&a + 8), f64_from(2))), 5, "f64v4_make of a generic that calls an inlined fn, lane 1");
 
     test_group("near the shape, and not it");
     d = backwards(one, two);

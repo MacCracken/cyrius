@@ -24,6 +24,7 @@
 # mutant: slot_read_late src/frontend/parse/expr/lanes.cyr _lb_stmt "if (_lb_at == 1) { if (_lb_sp == 0) { p = _lb_param(S, b); } }" => "if (_lb_sp == 0) { p = _lb_param(S, b); }" -> "axis4"
 # mutant: zero_misplaced src/frontend/parse/expr/lanes.cyr _lb_stmt "_lb_z = _lb_z | (1 << k);" => "_lb_z = _lb_z | 1;" -> "axis4"
 # mutant: callers_name_hidden src/frontend/parse/fn/inline.cyr _ila_read "SLNAME(S, hv, 0 - 1); }" => "}" -> "axis4"
+# mutant: build_seen_inside src/frontend/parse/state.cyr _fnst_save "_lb_li = 0 - 1;" => "" -> "axis4"
 # mutant: high_half_missing src/backend/x86/float.cyr EVSPLAT "if (w * n == 32) { _VK_OP(S, 0, 0x28, 0xC8); }" => "" -> "axis4"
 # mutant: f32_lanes_crossed src/backend/x86/float.cyr _vlane_half "_VK_OP(S, 0, 0x14, 0xE5);" => "_VK_OP(S, 0, 0x14, 0xEC);" -> "axis4"
 # CHANGELOG [6.7.23]
