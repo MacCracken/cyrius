@@ -18,7 +18,7 @@
 #       runs: f64_to, comparisons, `&`, `>>`, calls that take a float and return an integer, a `*f64` difference
 #   M   f3: a `mod` with no name, which compiled and did nothing: `mod;` after `mod us;` (the fn below called by either name,
 #       a struct its result), first in the file, with no `;`, at the file's end, under `pub`, with a number, a string or a
-#       keyword for a name; the next declaration's own error; in an included file; `mod us.x;` keeps its prefix (M12)
+#       keyword for a name; the next declaration's own error; in an included file; `mod us.x;` and `mod us;;` keep their prefix (M12, M14)
 #       runs: `mod kernel;`, a name on the next line; MH the reference tools read the names the compiler keeps
 #   Z   f5: a named struct literal may leave out a field of no size, which it cannot name either; what is refused stays: a
 #       field with bytes left out, beside one of no size too, in a generic, in the zone and after a statement; naming one.
@@ -51,6 +51,7 @@
 # mutant: wrong_name_left src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "" -> "M8 "
 # mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5:"
 # mutant: dotted_name_ends src/frontend/parse/fn/def.cyr _mod_step "if (TOKTYP(S, k) == 41) {" => "if (0 == 1) {" -> "M12 "
+# mutant: second_semicolon_ends src/frontend/parse/fn/def.cyr _mod_step "    STI(S, k);\n    if (TOKTYP(S, k) == 5) {" => "    STI(S, k);\n    if (0 == 1) {" -> "M14 "
 # mutant: tool_names_a_keyword cbt/srcscan.cyr _src_mod_item "if (k != SRC_W_NONE && k != SRC_W_KERNEL) { w.p = e; return 0; }" => "" -> "MH "
 # mutant: zero_size_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "" -> "ZT "
 # mutant: nothing_required src/frontend/parse/decl/struct_lit.cyr _sl_named_left "if (_fld_zsz(S, ft) == 1) { return 0; }" => "return 0;" -> "Z1 "
@@ -231,6 +232,7 @@ printf 'mod lb;\nfn h(): i64 { return 7; }\nmod;\nfn k(): i64 { return 8; }\n' >
 export CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1   # the next row's, under $T
 lines M11 "in an included file: its line, and the entry's names unchanged" "error:$T/lb.cyr:3:1: $MN" "include \"$T/lb.cyr\"\nfn main(): i64 { return lb_h() + k(); }\nvar r = main();\nsyscall(60, r);\n"
 refused M12 1:7 "expected ';', got '.'" "a dotted name is one error, its prefix kept" 'mod us.x;\nfn b(): i64 { return 2; }\nsyscall(60, us_b());\n'
+refused M14 1:8 "unexpected ';'" "a second ; is one error, the prefix kept" 'mod us;;\nfn b(): i64 { return 2; }\nsyscall(60, us_b());\n'
 refused M13 1:15 "a \`mod\` declaration belongs to the declaration section at top level, not inside a fn body" "in a fn body, its own message" 'fn b(): i64 { mod; return 2; }\nsyscall(60, b());\n'
 linted LM1 3:1 "$MN" "after a mod with a name" "${US}mod;\nfn b(): i64 { return 2; }\n"
 runs MV1 21 "mod kernel;, a name on the next line, one with no ;" 'mod kernel;\nfn b(): i64 { return 20; }\nmod\nus;\nfn b(): i64 { return 2; }\nmod them\nfn b(): i64 { return 1; }\nsyscall(60, kernel_b() + us_b() - them_b());\n'
@@ -283,6 +285,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((304 - SKIPS))
+FLOOR=$((308 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"

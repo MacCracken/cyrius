@@ -2238,7 +2238,8 @@ fn _tl_mod(S): i64 {
 }
 # The tokens of the `mod` at token `ti`, stepped: its name and one `;`. The name's token, -1 with none: what stands in its
 # place is stepped when the line's `;` follows it (`mod 5;`, `mod if;`), else it is the next declaration's. A `.x` after
-# the name is refused at the `.` (`rep` 1) and stepped, so the prefix holds: `mod us.x;` ended the declarations there.
+# the name is refused at the `.` (`rep` 1) and stepped, so the prefix holds: `mod us.x;` ended the declarations there. A
+# second `;` the same: `mod us;;` was "unexpected ';'" and then an undefined function for each `us_..` below it.
 fn _mod_step(S, ti, rep): i64 {
     var nt = 0 - 1;
     var k = ti + 1;
@@ -2256,6 +2257,11 @@ fn _mod_step(S, ti, rep): i64 {
     }
     if (TOKTYP(S, k) == 5) { k = k + 1; }
     STI(S, k);
+    if (TOKTYP(S, k) == 5) {
+        if (rep == 1) { ERR(S); }
+        while (TOKTYP(S, k) == 5) { k = k + 1; }
+        STI(S, k);
+    }
     return nt;
 }
 # FINDFN's last look, from pass 2 on, in a build a bare `mod;` refused: `noff` below one that stood under `mod us;` is
