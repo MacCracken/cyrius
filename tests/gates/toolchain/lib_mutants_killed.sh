@@ -30,8 +30,9 @@
 #       S11 a git tree: the copy is the WORKING tree (a staged and an unstaged edit, an untracked
 #           file, a deletion), not HEAD
 #       S12 the fixture tree is byte-identical afterwards, and no scratch directory is left
-#       S13 a gate that drives build/cyrius gets one built from the copy's cbt/, in a tree that has none
-#           and in one whose build/cyrius is older than its source
+#       S13 a gate that takes a tool from build/ gets one built from the copy's source, in a tree that has
+#           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
+#           compiled into it
 #   L   the real lists: tests/data/mutants/*.txt (the 16 sample mutants of slice / overflow / str, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
@@ -43,7 +44,7 @@
 # mutant: pristine programs/dev/mutate.cyr _mu_pristine "if (rc == 0) { return 0; }" => "if (rc != 77) { return 0; }" -> "S4 a killer red with nothing changed"
 # mutant: anyrow programs/dev/mutate.cyr _mu_judge "if (_mu_row_red(out, m.row, tcyr) == 0) {" => "if (hc_n(out) == 0) {" -> "S5 a killer red on another row"
 # mutant: norestore programs/dev/mutate.cyr _mu_one "if (sys_rename(saved, toolp) != 0) { back = 0 - 1; }" => "" -> "S10 the mutant after a src/ one"
-# mutant: old_cli programs/dev/mutate.cyr _mu_cli "if (hc_is_file(_mu_wp(k, \"tree/cbt/cyrius.cyr\")) == 0) { return 0; }" => "if (k >= 0) { return 0; }" -> "S13 a gate that drives a CLI the tree has not built"
+# mutant: old_cli programs/dev/mutate.cyr _mu_worker "_mu_tools(k, env);" => "" -> "S13 a gate that drives a CLI the tree has not built"
 # mutant: headcopy programs/dev/mutate.cyr _mu_copy "while (i < vec_len(over)) {" => "while (i < 0) {" -> "S11 the working tree"
 # Under scripts/stub-sweep.sh's stubs the driver does not build: RED.
 # CHANGELOG [6.7.22]
@@ -235,6 +236,9 @@ CLIM="a cbt/cyrius.cyr - \"cli one\" => \"cli two\" -> tests/gates/fx/cli.sh \"t
 mu "S13 a gate that drives a CLI the tree has not built" 0 "$CLIM" "killed a cbt/cyrius.cyr"
 printf '#!/bin/sh\necho cli old\n' > "$FX/build/cyrius"; chmod +x "$FX/build/cyrius"
 mu "S13 ... and one older than its source" 0 "$CLIM" "killed a cbt/cyrius.cyr"
+mkdir "$FX/programs"; sed 's/cli one/fmt one/' "$FX/cbt/cyrius.cyr" > "$FX/programs/cyrfmt.cyr"
+sed 's|build/cyrius|build/cyrfmt|g; s/cli one/fmt one/' "$FX/tests/gates/fx/cli.sh" > "$FX/tests/gates/fx/fmt.sh"
+mu "S13 a programs/ tool the tree has not built" 0 "a programs/cyrfmt.cyr - \"fmt one\" => \"fmt two\" -> tests/gates/fx/fmt.sh \"the CLI\"" "killed a programs/cyrfmt.cyr"
 printf 'syscall(60, ;\n' > "$FX/cbt/cyrius.cyr"
 mu "S13 a CLI that does not build ends the run, by name" 2 "b $E $T \"clamp caps\"" "cbt/cyrius.cyr does not compile"
 FX=$FX0

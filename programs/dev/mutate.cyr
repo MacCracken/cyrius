@@ -49,9 +49,9 @@
 # WHAT IS REBUILT. A mutant under lib/ is compiled into the killer's own programs by the unchanged
 # compiler. Under src/ the copy's build/cycc is rebuilt from the mutated source by the unchanged
 # compiler, and $CYCC names it; under cbt/ the copy's build/cyrius, and for programs/<t>.cyr its
-# build/<t>, when the tree has one built. The copy's build/cyrius is built from the copy's cbt/ before
-# any killer runs, whatever the tree has: a gate that drives it skips, or is red, without one, and an
-# older one would be tested in place of this source.
+# build/<t>, when the copy has one. The tools a gate takes from build/ as it finds them (`_mu_tool_src`:
+# cyrius, cyrfmt, cyrlint ...) are built from the copy's own source before any killer runs, whatever the
+# tree has: without one such a gate skips, or is red, and an older one would be tested in its place.
 #
 # SAFETY. Nothing is written under --tree, and nothing under ~/.cyrius: the copy is a shared clone
 # (its `origin` removed) with the working tree's changes laid over it — a plain copy when the tree is
@@ -508,12 +508,31 @@ fn _mu_stage(k): i64 {
     return 0;
 }
 
-# Worker `k`'s build/cyrius, from its own cbt/ by the unchanged compiler; a tree with no cbt/ has none.
-fn _mu_cli(k, env): i64 {
-    if (hc_is_file(_mu_wp(k, "tree/cbt/cyrius.cyr")) == 0) { return 0; }
-    var cli = _mu_wp(k, "tree/build/cyrius");
-    if (_mu_compile(k, env, _mu_wp(k, "tree/build/cycc"), "cbt/cyrius.cyr", cli) == 1) { return 0; }
-    return _mu_setup_die(_mu_why);
+# The source of the i-th tool built into each copy, 0 past the last. Its name is the file's.
+fn _mu_tool_src(i): i64 {
+    if (i == 0) { return "cbt/cyrius.cyr"; }
+    if (i == 1) { return "programs/cyrfmt.cyr"; }
+    if (i == 2) { return "programs/cyrlint.cyr"; }
+    if (i == 3) { return "programs/cyrdoc.cyr"; }
+    if (i == 4) { return "programs/cyaudit.cyr"; }
+    if (i == 5) { return "programs/cyrius_api_surface.cyr"; }
+    if (i == 6) { return "programs/cyrius-lsp.cyr"; }
+    return 0;
+}
+
+# Build each of them in worker `k`'s copy with the unchanged compiler; one the tree has no source of is
+# left as it was copied.
+fn _mu_tools(k, env): i64 {
+    var i = 0;
+    while (_mu_tool_src(i) != 0) {
+        var src = hc_s(_mu_tool_src(i));
+        i = i + 1;
+        if (hc_is_file(_mu_wp(k, hc_cstr(hc_ccat("tree/", src)))) == 0) { continue; }
+        var name = hc_sub(src, hc_findb(src, 47, 0) + 1, hc_n(src) - 4);
+        var out = _mu_wp(k, hc_cstr(hc_ccat("tree/build/", name)));
+        if (_mu_compile(k, env, _mu_wp(k, "tree/build/cycc"), hc_cstr(src), out) == 0) { _mu_setup_die(_mu_why); }
+    }
+    return 0;
 }
 
 # The environment of worker `k`'s compiles and killers: the caller's, without the switches that
@@ -694,7 +713,7 @@ fn _mu_worker(k, phase): i64 {
     var i = 0;
     if (phase == 0) {
         _mu_stage(k);
-        _mu_cli(k, env);
+        _mu_tools(k, env);
         while (i < vec_len(_mu_killers)) {
             if (_mu_claim("ck", i) == 1) {
                 var kp = vec_get(_mu_killers, i);
