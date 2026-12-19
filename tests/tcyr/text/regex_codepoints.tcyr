@@ -10,7 +10,8 @@
 #   C   one step is one code point: ., literals, ranges over 2, 3 and 4-byte characters, negation,
 #       repeats, escapes; offsets are byte offsets; \w \d \s \b are ASCII
 #   R   a class written out of order, overlapping and touching; 300 ranges, highest first
-#   I   the text's bad bytes read as U+FFFD, one a byte
+#   I   the text's bad sequences read as U+FFFD, one step each (6.7.23: a character cut short was one
+#       a byte)
 #   P   a pattern that is not valid UTF-8 is refused, and compiles in byte mode
 # CHANGELOG [6.7.22]
 include "lib/assert.cyr"
@@ -111,16 +112,20 @@ assert_eq(_rc_many(), 0, "R: 300 ranges, highest first: wrong answers");
 
 test_group("I: bad bytes in the text");
 assert_eq(_rc_u("^..$", "\xFF\xC3"), 2, "I: each is one character");
-assert_eq(_rc_u("^..$", "\xE6\xBC"), 2, "I: a truncated character is one for each byte");
+assert_eq(_rc_u("^.$", "\xE6\xBC"), 2, "I: a truncated character is one");
+assert_eq(_rc_u("^.$", "\xF0\x9F\x98"), 3, "I: so is one cut after 3 bytes");
+assert_eq(_rc_u("^...$", "\xED\xA0\x80"), 3, "I: a surrogate is one for each byte");
 assert_eq(_rc_u("�", "\xFF"), 1, "I: it is U+FFFD");
 assert_eq(_rc_u("�", "�"), 3, "I: as the character itself");
-assert_eq(_rc_u("[^a]", "\xF7\xBF\xBF\xBF"), 4, "I: the decoder's highest form, in a negated class");
-assert_eq(_rc_u("[\\D]", "\xF7\xBF\xBF\xBF"), 4, "I: and in \\D's range");
+assert_eq(_rc_u("[^a]", "\xF4\x8F\xBF\xBF"), 4, "I: U+10FFFF, in a negated class");
+assert_eq(_rc_u("[\\D]", "\xF4\x8F\xBF\xBF"), 4, "I: and in \\D's range");
+assert_eq(_rc_u("^[\\D]{4}$", "\xF7\xBF\xBF\xBF"), 4, "I: past it are four bad bytes");
 
 test_group("P: a pattern that is not UTF-8");
 assert_eq(_rc_u("\xFF", "a"), 0 - 2, "P: a bad byte");
 assert_eq(_rc_u("[\xC3]", "a"), 0 - 2, "P: a lone lead byte in a class");
 assert_eq(_rc_u("a\xE6\xBC", "a"), 0 - 2, "P: a truncated character");
+assert_eq(_rc_u("a\xF0\x9F\x98", "a"), 0 - 2, "P: one cut after 3 bytes, as long as U+FFFD is");
 assert_eq(_rc_u("\xC0\xAF", "a"), 0 - 2, "P: an overlong form");
 assert_eq(_rc_u("\xED\xA0\x80", "a"), 0 - 2, "P: a surrogate");
 assert_eq(_rc_u("\xF4\x90\x80\x80", "a"), 0 - 2, "P: past U+10FFFF");

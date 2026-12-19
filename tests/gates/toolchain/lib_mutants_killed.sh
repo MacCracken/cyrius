@@ -34,10 +34,12 @@
 #           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
 #           compiled into it
 #   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
-#       9 network-parser bounds, the 27 of a failed TLS handshake write, the 33 of the derive's JSON, the 1 of process_kill.txt) and the `# mutant:` line of
+#       9 network-parser bounds, the 27 of a failed TLS handshake write, and since 6.7.23 the derive's JSON, the
+#       inline enum's match, lib/unicode's UTF-8 reader, tables, properties and full lowercase, lib/regex.cyr's empty
+#       iterations, the native TLS refusal log and proc_kill_tree) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
-# MUTATION: the four lines below, each a defect in the driver that this gate's S rows must name
+# MUTATION: the lines below, each a defect in the driver that this gate's S rows must name
 # (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/lib_mutants_killed.sh`).
 # mutant: ambiguous programs/dev/mutate.cyr _mu_edit "if (_mu_hits != 1) {" => "if (_mu_hits == 0) {" -> "S2 an anchor that occurs twice"
 # mutant: survivor programs/dev/mutate.cyr _mu_judge "    if (rc == 0) {\n" => "    if (rc == 0) { return 1; }\n    if (rc == 0) {\n" -> "S3 a mutant that leaves its killer green"

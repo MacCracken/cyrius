@@ -1,4 +1,4 @@
-# unicode_casefold.tcyr — v5.8.50 — Unicode 17.0.0 case folding
+# unicode_casefold.tcyr — v5.8.50 — Unicode 18.0.0 case folding
 # regression floor.
 #
 # Locks lib/unicode/casefold.cyr behavior across:
@@ -14,8 +14,8 @@
 #   (9) Str-level str_lower_unicode / str_upper_unicode round-trips
 #       across ASCII, Latin, Greek mixed input
 #
-# Data sources: Unicode 17.0.0 UnicodeData.txt (simple columns 12/13/14)
-# + CaseFolding.txt (status C+F entries, ~1585 records).
+# Data sources: Unicode 18.0.0 UnicodeData.txt (simple columns 12/13/14)
+# + CaseFolding.txt (status C+F entries, 1606 records).
 #
 # All expected mappings cross-checked against Python's str.upper() /
 # str.lower() and str.casefold() (which implements full fold).

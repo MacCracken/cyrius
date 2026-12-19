@@ -205,6 +205,14 @@ public fn str_replace_all(s, old, new_str): i64 {
 # write that group's slots, so it holds the last copy that matched, as under * and +; a slot keeps the
 # last value it was given. (The user's f6, 2026-12-18.) CHANGELOG [6.7.22]
 #
+# An iteration of *, + or {n,} that matches nothing ends the repeat there and keeps its groups, as
+# PCRE2: (a??)* over "a" is 0-0, and (a*)* over "" has group 1 at 0-0. Such a repeat's body stands
+# between a BEGIN and an END. A thread at the END whose iteration took no character leaves the
+# loop, so what follows an instruction depends on how many of the loops around it began at this
+# position (the innermost ones: an outer loop began no later), and _re_add visits it once for each
+# number. Once a character is taken that number is 0, so the thread lists need not hold it.
+# (The user's D8, 2026-12-19.) CHANGELOG [6.7.23]
+#
 # Not supported (a regular-language matcher): backreferences, lookaround,
 # Unicode property classes (\p{L}), the multiline flag. The folded regex
 # library lib/niyama.cyr (docs/ecosystem.md) has five engines; its bre
@@ -212,7 +220,8 @@ public fn str_replace_all(s, old, new_str): i64 {
 #
 # The compiled program (one block, every size taken from the pattern):
 #   +0    instructions    count
-#   +8    slots           save slots a thread carries: 2 x (capture groups + 1)
+#   +8    slots (u32)     save slots a thread carries: 2 x (capture groups + 1)
+#   +12   loops (u32)     how deep its BEGIN .. END loops nest
 #   +16   classes         offset of the class bitmaps
 #   +24   scratch         offset of the matcher's buffers (_re_scratch_size)
 #   +32   ranges          offset of the code-point ranges, or 0 in byte mode
@@ -220,7 +229,8 @@ public fn str_replace_all(s, old, new_str): i64 {
 #   +200  the instructions, 16 B each
 #
 # Instruction (16 B): byte 0 = opcode; byte 1 = small_arg (a class, a save slot); bytes 4..7 = arg1
-# (u32: a branch target, a character); word 1 = arg2 (u64: a SPLIT's second target).
+# (u32: a branch target, a character); word 1 = arg2 (u64: a SPLIT's second target). An END goes to
+# arg1 when its iteration took a character, else out of the loop, to arg2.
 # A class is 32 B. Byte mode: a 256-bit bitmap. Code-point mode: a 128-bit bitmap of the ASCII
 # members, then the index of its first range and how many it has: the members past ASCII, sorted,
 # no two touching, each one word, lowest << 32 | highest.
@@ -237,6 +247,8 @@ const REOP_BOL        = 8;
 const REOP_EOL        = 9;
 const REOP_BOUNDARY   = 10;
 const REOP_NBOUNDARY  = 11;
+const REOP_BEGIN      = 12;
+const REOP_END        = 13;
 
 const REGEX_MAX_INSTRS = 4096;
 const REGEX_MAX_CLASSES = 64;
@@ -246,11 +258,12 @@ const REGEX_MAX_SAVES = 20;
 # CHANGELOG [6.7.22]
 public enum RegexFlag { REGEX_UNICODE = 1; }
 
-# The highest value _uc_decode_utf8 gives (a 4-byte form): the end of "every other code point".
-const _RE_CP_MAX = 0x1FFFFF;
+# The last code point: the end of "every other code point".
+const _RE_CP_MAX = 0x10FFFF;
 
 const _RP_COUNT   = 0;
 const _RP_SLOTS   = 8;
+const _RP_LOOPS   = 12;
 const _RP_CLASSES = 16;
 const _RP_SCRATCH = 24;
 const _RP_RANGES  = 32;
@@ -262,7 +275,11 @@ const _RP_HDR     = _RP_SAVES + REGEX_MAX_SAVES * 8;
 # outermost) also its capture number (0 for (?:...)), where its current alternative starts, and the
 # JMPs that end its earlier alternatives: each holds the index + 1 of the one before it until the
 # group closes.
-struct _ReG { start; classes; cap; alt; ends; }
+#
+# `empty` is 1 when the atom can match empty; while a group is open, when an earlier alternative can,
+# and `takes` is 1 when the current one cannot. `marks` is how many BEGINs and ENDs came before it,
+# `loops` how deep those inside it nest.
+struct _ReG { start; classes; cap; alt; ends; empty; takes; marks; loops; }
 
 # One compile's state. It was ten module globals, so two threads compiling at once wrote each
 # other's program. The parser runs twice over the pattern: first with `base` 0, when nothing is
@@ -280,6 +297,7 @@ struct _ReC {
     frames: *_ReG; # the open groups
     n;             # instructions so far, and the most there ever were (a {0} gives its atom back)
     peak;
+    marks;         # the BEGINs and ENDs among them
     classes;       # classes stored, and counted: a {n} shares its atom's and counts each copy's
     class_n;
     range_n;       # ranges stored
@@ -297,23 +315,26 @@ fn _re_put(st: *_ReC, i, w0, w1): i64 {
     return 0;
 }
 
-# Count `k` more instructions, refusing a program past REGEX_MAX_INSTRS.
+# Count `k` more instructions, refusing a program past REGEX_MAX_INSTRS. The BEGINs and ENDs (added
+# to st.marks before this) are not held against it: a pattern that fitted without them still does.
 fn _re_grow(st: *_ReC, k): i64 {
     st.n = st.n + k;
-    if (st.n > REGEX_MAX_INSTRS) { st.err = 1; return 0; }
+    if (st.n - st.marks > REGEX_MAX_INSTRS) { st.err = 1; return 0; }
     if (st.n > st.peak) { st.peak = st.n; }
     return 0;
 }
 
 fn _re_emit_raw(st: *_ReC, w0, w1): i64 {
     var i = st.n;
-    if (i >= REGEX_MAX_INSTRS) { st.err = 1; return i; }
+    if (i - st.marks >= REGEX_MAX_INSTRS) { st.err = 1; return i; }
     _re_put(st, i, w0, w1);
     _re_grow(st, 1);
     return i;
 }
 
 fn _re_emit_op(st: *_ReC, op)        { return _re_emit_raw(st, op, 0); }
+# A zero-width assertion, the atom g.
+fn _re_emit_holds(st: *_ReC, g: *_ReG, op) { g.empty = 1; return _re_emit_op(st, op); }
 fn _re_emit_char(st: *_ReC, c)       { return _re_emit_raw(st, REOP_CHAR | (c << 32), 0); }
 fn _re_emit_class(st: *_ReC, neg, ci): i64 {
     var op = REOP_CLASS;
@@ -477,21 +498,6 @@ fn _re_lit(st: *_ReC): i64 {
     return e;
 }
 
-# Is p[0 .. n) valid UTF-8? The decoder takes overlong forms, surrogates and values past U+10FFFF,
-# which are not.
-fn _re_utf8_ok(p, n): i64 {
-    var i = 0;
-    while (i < n) {
-        var cp = 0;
-        var w = _uc_decode_utf8(p, i, n, &cp);
-        if (_uc_utf8_len(cp) != w) { return 0; }           # an overlong form; a bad byte (U+FFFD, one byte)
-        if (cp > 0x10FFFF) { return 0; }
-        if (cp >= 0xD800 && cp <= 0xDFFF) { return 0; }
-        i = i + w;
-    }
-    return 1;
-}
-
 # === Pattern parser ===================================================
 
 # The open groups are on an explicit stack (6.7.22). Parsing was recursion, four fns a nested group,
@@ -513,6 +519,10 @@ fn _re_frames_for(pat, n): i64 {
 fn _re_mark_atom(st: *_ReC, g: *_ReG): i64 {
     g.start = st.n;
     g.classes = st.class_n;
+    g.empty = 0;
+    g.takes = 0;
+    g.marks = st.marks;
+    g.loops = 0;
     return 0;
 }
 
@@ -558,8 +568,8 @@ fn _re_parse_class(st: *_ReC): i64 {
     return 0;
 }
 
-# Parse one atom that is no group.
-fn _re_parse_atom(st: *_ReC): i64 {
+# Parse one atom that is no group, g.
+fn _re_parse_atom(st: *_ReC, g: *_ReG): i64 {
     var c = load8(st.pat + st.pos);
     if (c == 42 || c == 43 || c == 63 || c == 123 || c == 125 || c == 93) { st.err = 1; return 0; }
     if (c == 92) {
@@ -574,13 +584,13 @@ fn _re_parse_atom(st: *_ReC): i64 {
         }
         if (e == 98 || e == 66) {
             st.pos = st.pos + 2;
-            if (e == 98) { return _re_emit_op(st, REOP_BOUNDARY); }
-            return _re_emit_op(st, REOP_NBOUNDARY);
+            if (e == 98) { return _re_emit_holds(st, g, REOP_BOUNDARY); }
+            return _re_emit_holds(st, g, REOP_NBOUNDARY);
         }
     }
     if (_re_eat(st, 46) == 1) { return _re_emit_op(st, REOP_ANY); }
-    if (_re_eat(st, 94) == 1) { return _re_emit_op(st, REOP_BOL); }
-    if (_re_eat(st, 36) == 1) { return _re_emit_op(st, REOP_EOL); }
+    if (_re_eat(st, 94) == 1) { return _re_emit_holds(st, g, REOP_BOL); }
+    if (_re_eat(st, 36) == 1) { return _re_emit_holds(st, g, REOP_EOL); }
     if (_re_eat(st, 91) == 1) { return _re_parse_class(st); }
     return _re_emit_char(st, _re_lit(st));
 }
@@ -594,8 +604,9 @@ fn _re_copy(st: *_ReC, from, to, k): i64 {
         var w0 = load64(st.base + (from + i) * 16);
         var w1 = load64(st.base + (from + i) * 16 + 8);
         var op = w0 & 0xFF;
-        if (op == REOP_JMP || op == REOP_SPLIT) { w0 = w0 + ((to - from) << 32); }
-        if (op == REOP_SPLIT) { w1 = w1 + to - from; }
+        var two = op == REOP_SPLIT || op == REOP_END;
+        if (op == REOP_JMP || two) { w0 = w0 + ((to - from) << 32); }
+        if (two) { w1 = w1 + to - from; }
         _re_put(st, to + i, w0, w1);
         i = i - 1;
     }
@@ -630,8 +641,52 @@ fn _re_number(st: *_ReC): i64 {
     return v;
 }
 
+# How deep loops over a body that can match empty may nest: as deep as PCRE2 nests groups. A run
+# marks each instruction once for each depth, so this bounds its memory and its time a byte.
+# CHANGELOG [6.7.23]
+const _RE_MAX_LOOPS = 250;
+
+# {lo,} over the atom g, which can match empty (* is {0,} and + is {1,}): lo - 1 copies of its
+# code, then the loop. Written as lo copies and a starred one, (?:()|a){1,}?b over "ab" set group 1.
+# CHANGELOG [6.7.23]
+#   {0,}:  SPLIT on, out ; BEGIN ; body ; END back to the SPLIT, out
+#   else:  BEGIN ; body ; END on, out ; SPLIT back to the BEGIN, out
+fn _re_loop(st: *_ReC, g: *_ReG, lo, lazy): i64 {
+    var at = g.start;
+    var k = st.n - at;
+    if (k == 0) { return 0; }        # (?:)* : nothing, however often
+    var star = 1;
+    var p = at;
+    if (lo > 0) {
+        star = 0;
+        p = at + (lo - 1) * k;
+        st.marks = st.marks + (lo - 1) * (st.marks - g.marks);
+    }
+    st.marks = st.marks + 2;
+    g.loops = g.loops + 1;
+    if (g.loops > _RE_MAX_LOOPS) { st.err = 1; return 0; }
+    var body = p + star + 1;
+    var out = p + k + 3;
+    _re_grow(st, out - st.n);
+    if (st.err == 1) { return 0; }
+    _re_copy(st, at, body, k);
+    _re_put(st, body - 1, REOP_BEGIN, 0);
+    if (star == 1) {
+        _re_put_split(st, p, body - 1, out, lazy);
+        return _re_put(st, body + k, REOP_END | (p << 32), out);
+    }
+    _re_put(st, body + k, REOP_END | ((body + k + 1) << 32), out);
+    _re_put_split(st, body + k + 1, p, out, lazy);
+    var j = lo - 2;
+    while (j > 0) {
+        _re_copy(st, at, at + j * k, k);
+        j = j - 1;
+    }
+    return 0;
+}
+
 # The quantifier at the parse position, if there is one, over the atom g (its code is the last
-# there is).
+# there is). g.empty is then the quantified atom's.
 fn _re_quantify(st: *_ReC, g: *_ReG): i64 {
     if (st.err == 1 || st.pos >= st.pat_len) { return 0; }
     var c = load8(st.pat + st.pos);
@@ -639,9 +694,11 @@ fn _re_quantify(st: *_ReC, g: *_ReG): i64 {
     if (c != 42 && c != 43 && c != 63) { return 0; }
     st.pos = st.pos + 1;
     var lazy = _re_eat(st, 63);
+    if (c != 63 && g.empty == 1) { return _re_loop(st, g, c == 43, lazy); }
     var at = g.start;
     var k = st.n - at;
     if (k == 0) { st.err = 1; return 0; }
+    if (c != 43) { g.empty = 1; }
     if (c == 43) {
         # a+ : body ; SPLIT back, on
         _re_grow(st, 1);
@@ -666,7 +723,8 @@ const _RE_MAX_SPLITS = 64;
 # to the end; {n,} ends in a starred copy. Each copy writes the atom's own capture groups: they were
 # numbered after the copy before, so the `b` of `(a){2}(b)` was group 3 and `(a){10}` had too many
 # (the user's f6, 2026-12-18; CHANGELOG [6.7.22]). The classes of each copy count against
-# REGEX_MAX_CLASSES. A {0,..} drops its first copy, whose groups keep their numbers.
+# REGEX_MAX_CLASSES. A {0,..} drops its first copy, whose groups keep their numbers. {n,} over an
+# atom that can match empty is _re_loop's.
 #
 # The copies are made from the first one's code. Each was the atom's SOURCE parsed again, so a
 # {0,1} inside a {0,1} doubled the work at every level: 22 of them took 341 ms, 30 over a minute.
@@ -686,11 +744,15 @@ fn _re_quantify_braces(st: *_ReC, g: *_ReG): i64 {
     var k = st.n - at;
     var opt = hi - lo;
     if (opened == 1) { opt = 1; }
-    if (k == 0 || opt < 0 || opt > _RE_MAX_SPLITS || hi > 1000) { st.err = 1; return 0; }
+    var loop = opened == 1 && g.empty == 1;
+    if ((k == 0 && loop == 0) || opt < 0 || opt > _RE_MAX_SPLITS || hi > 1000) { st.err = 1; return 0; }
     var more = lo + opt - 1;                  # copies made after the first
     if (lo == 0) { more = opt; }
     st.class_n = st.class_n + more * (st.class_n - g.classes);
     if (st.class_n > REGEX_MAX_CLASSES) { st.err = 1; return 0; }
+    if (loop == 1) { return _re_loop(st, g, lo, lazy); }
+    if (lo == 0) { g.empty = 1; }
+    st.marks = g.marks + (lo + opt) * (st.marks - g.marks);
     var p = at + lo * k;
     _re_grow(st, p + opt * (k + 1) + opened - st.n);
     if (st.err == 1) { return 0; }
@@ -722,6 +784,15 @@ fn _re_next_alt(st: *_ReC, g: *_ReG): i64 {
     _re_put(st, st.n - 1, REOP_JMP | (g.ends << 32), 0);
     g.ends = st.n;
     g.alt = st.n;
+    if (g.takes == 0) { g.empty = 1; }
+    g.takes = 0;
+    return 0;
+}
+
+# The quantified atom g joins the current alternative of the group `outer`.
+fn _re_join(outer: *_ReG, g: *_ReG): i64 {
+    if (g.empty == 0) { outer.takes = 1; }
+    if (g.loops > outer.loops) { outer.loops = g.loops; }
     return 0;
 }
 
@@ -776,13 +847,16 @@ fn _re_parse(st: *_ReC): i64 {
             if (depth == 0) { st.err = 1; return 0; }
             _re_end_alts(st, g);
             if (g.cap > 0) { _re_emit_save(st, 2 * g.cap + 1); }
+            if (g.takes == 0) { g.empty = 1; }
             depth = depth - 1;
             _re_quantify(st, g);
+            _re_join(st.frames + depth, g);
         }
         else {
             _re_mark_atom(st, inner);
-            _re_parse_atom(st);
+            _re_parse_atom(st, inner);
             _re_quantify(st, inner);
+            _re_join(g, inner);
         }
     }
     return 0;
@@ -790,9 +864,12 @@ fn _re_parse(st: *_ReC): i64 {
 
 # === Compiler entry ===================================================
 
-# The bytes the matcher needs for a program of n instructions whose threads carry `slots` saves:
-# two thread lists (a pc and the saves), a mark per instruction, and the pending-branch stack.
-fn _re_scratch_size(n, slots): i64 { return n * (2 * (8 + slots * 8) + 8 + 16); }
+# The bytes the matcher needs for a program of n instructions whose threads carry `slots` saves and
+# whose BEGIN .. END loops nest `loops` deep: two thread lists (a pc and the saves), then for each
+# of an instruction's loops + 1 visits a mark and an entry of the pending-branch stack.
+fn _re_scratch_size(n, slots, loops): i64 {
+    return n * (2 * (8 + slots * 8) + (8 + 16) * (loops + 1));
+}
 
 # One parse of the whole pattern into base / class_base / range_base (0s: count only). 1, or 0 when
 # refused.
@@ -802,6 +879,7 @@ fn _re_pass(st: *_ReC, base, class_base, range_base): i64 {
     st.range_base = range_base;
     st.pos = 0;
     st.n = 0;
+    st.marks = 0;
     st.classes = 0;
     st.class_n = 0;
     st.range_n = 0;
@@ -823,14 +901,17 @@ fn _re_pass(st: *_ReC, base, class_base, range_base): i64 {
 fn _re_build(a, st: *_ReC): i64 {
     if (_re_pass(st, 0, 0, 0) == 0) { return 0; }
     var slots = 2 * (st.cap_n + 1);
+    var all: *_ReG = st.frames;        # the whole pattern's group
+    var loops = all.loops;
     var classes = _RP_HDR + st.peak * 16;
     var ranges = classes + st.classes * 32;
     var scratch = ranges + st.range_n * 8;
-    var prog = alloc_via(a, scratch + _re_scratch_size(st.n, slots));
+    var prog = alloc_via(a, scratch + _re_scratch_size(st.n, slots, loops));
     if (prog == 0) { return 0; }
     if (_re_pass(st, prog + _RP_HDR, prog + classes, prog + ranges) == 0) { return 0; }
     store64(prog + _RP_COUNT, st.n);
-    store64(prog + _RP_SLOTS, slots);
+    store32(prog + _RP_SLOTS, slots);
+    store32(prog + _RP_LOOPS, loops);
     store64(prog + _RP_CLASSES, classes);
     store64(prog + _RP_SCRATCH, scratch);
     store64(prog + _RP_RANGES, ranges * st.uni);
@@ -845,8 +926,9 @@ fn _re_build(a, st: *_ReC): i64 {
 # `flags` is 0 for a pattern over bytes, as regex_compile's, or REGEX_UNICODE for one over code
 # points: the pattern must be valid UTF-8, a character or a range in it is of code points, and . and
 # a negated class take one whole code point of the text. \w \d \s and \b stay ASCII, and every
-# offset is still a BYTE offset. The text is read as lib/unicode's decoder reads it: a byte that
-# starts no character is U+FFFD, one for each byte.
+# offset is still a BYTE offset. The text is read as lib/unicode/utf8.cyr reads it: a sequence that
+# is not UTF-8 is one U+FFFD, and one step takes all of it (a character cut short was one step a
+# byte before 6.7.23).
 #
 # regex_search_a and regex_match_a only read a program, so threads may share one. regex_match,
 # regex_search and regex_search_at take it too, but work in buffers inside it and keep the last
@@ -855,7 +937,7 @@ fn _re_build(a, st: *_ReC): i64 {
 public fn regex_compile_a(a, pat, flags): i64 {
     if (flags != 0 && flags != REGEX_UNICODE) { return 0; }
     var n = strlen(pat);
-    if (flags == REGEX_UNICODE) { if (_re_utf8_ok(pat, n) == 0) { return 0; } }
+    if (flags == REGEX_UNICODE) { if (_uc_utf8_ok(pat, n) == 0) { return 0; } }
     var st: _ReC;
     st.uni = flags;
     st.pat = pat;
@@ -895,7 +977,8 @@ struct _ReM {
     stride;
     input;
     len;
-    mark;      # per pc: the last generation that visited it
+    mark;      # per pc: the last generation that visited it; a row of them for each number of loops
+    row;       # begun at the position, `row` bytes each
     gen;       # one generation per input position
     todo;      # the branches _re_add has still to follow
     list;      # the list being filled, and its threads so far
@@ -933,27 +1016,38 @@ fn _re_holds(m: *_ReM, op, pos): i64 {
 }
 
 # Add to m.list the threads reachable from `pc` at pos without taking input, in priority order,
-# each with `saves` as the SAVEs on its way leave them; `saves` is as it was on return. A pc is
-# visited once a generation. The branches still to follow are on m.todo, (pc, unused) or
-# (-1 - slot, the value to put back); a visited instruction pushes at most one, so the stack holds
-# a program's worth. It was recursion as deep as the program, on the caller's stack.
+# each with `saves` as the SAVEs on its way leave them; `saves` is as it was on return.
+#
+# `seen` is the row of marks for how many of the loops around pc began at pos: none at first, one
+# more past a BEGIN, one fewer where an END leaves. A pc is visited once a generation in each row; one
+# that takes a character is a thread once, as none began where it goes next.
+#
+# The branches still to follow are on m.todo, (pc, seen) or (-1 - slot, the value to put back); a
+# visit pushes at most one, so the stack holds as many as there are marks. It was recursion as deep
+# as the program, on the caller's stack.
 fn _re_add(m: *_ReM, pc, pos, saves): i64 {
     var sp = m.todo;
+    var seen = m.mark;
     while (pc >= 0) {
         var to = 0 - 1;
-        if (load64(m.mark + pc * 8) != m.gen) {
-            store64(m.mark + pc * 8, m.gen);
+        var at = seen + pc * 8;
+        if (load64(at) != m.gen) {
+            store64(at, m.gen);
             var w0 = load64(m.instrs + pc * 16);
             var op = w0 & 0xFF;
             if (op < REOP_JMP) {
-                var t = m.list + m.count * m.stride;
-                store64(t, pc);
-                memcpy(t + 8, saves, m.slots * 8);
-                m.count = m.count + 1;
+                if (seen == m.mark || load64(m.mark + pc * 8) != m.gen) {
+                    store64(m.mark + pc * 8, m.gen);
+                    var t = m.list + m.count * m.stride;
+                    store64(t, pc);
+                    memcpy(t + 8, saves, m.slots * 8);
+                    m.count = m.count + 1;
+                }
             }
             elif (op == REOP_JMP) { to = (w0 >> 32) & 0xFFFFFFFF; }
             elif (op == REOP_SPLIT) {
                 store64(sp, load64(m.instrs + pc * 16 + 8));
+                store64(sp + 8, seen);
                 sp = sp + 16;
                 to = (w0 >> 32) & 0xFFFFFFFF;
             }
@@ -965,6 +1059,17 @@ fn _re_add(m: *_ReM, pc, pos, saves): i64 {
                 store64(saves + slot * 8, pos);
                 to = pc + 1;
             }
+            elif (op == REOP_BEGIN) {
+                seen = seen + m.row;
+                to = pc + 1;
+            }
+            elif (op == REOP_END) {
+                to = (w0 >> 32) & 0xFFFFFFFF;
+                if (seen != m.mark) {        # this iteration began here and took nothing
+                    seen = seen - m.row;
+                    to = load64(m.instrs + pc * 16 + 8);
+                }
+            }
             elif (_re_holds(m, op, pos) == 1) { to = pc + 1; }
         }
         # This way is done: put back the saves set on it, up to the next branch.
@@ -972,6 +1077,7 @@ fn _re_add(m: *_ReM, pc, pos, saves): i64 {
             sp = sp - 16;
             to = load64(sp);
             if (to < 0) { store64(saves + (0 - 1 - to) * 8, load64(sp + 8)); }
+            else { seen = load64(sp + 8); }
         }
         pc = to;
     }
@@ -1019,15 +1125,17 @@ fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
     if (ranges != 0) { ranges = prog + ranges; }
     var m: _ReM;
     m.instrs = prog + _RP_HDR;
-    m.slots = load64(prog + _RP_SLOTS);
+    m.slots = load32(prog + _RP_SLOTS);
     m.stride = 8 + m.slots * 8;
     m.input = s;
     m.len = len;
     var cur = scratch;
     var nxt = cur + n * m.stride;
     m.mark = nxt + n * m.stride;
-    m.todo = m.mark + n * 8;
-    memset(m.mark, 0, n * 8);
+    m.row = n * 8;
+    var marks = m.row * (load32(prog + _RP_LOOPS) + 1);
+    m.todo = m.mark + marks;
+    memset(m.mark, 0, marks);
     var unset: i64[REGEX_MAX_SAVES];    # a new thread's saves
     memset(&unset, 255, REGEX_MAX_SAVES * 8);
     memset(best, 255, REGEX_MAX_SAVES * 8);
@@ -1046,7 +1154,8 @@ fn _re_run(prog, scratch, s, len, from, anchored, best): i64 {
             c = load8(s + pos);
             if (c >= 128 && ranges != 0) {
                 var cp = 0;
-                w = _uc_decode_utf8(s, pos, len, &cp);
+                w = _uc_utf8_step(s, pos, len, &cp);
+                if (w < 0) { w = 0 - w; }       # not UTF-8: U+FFFD, the whole sequence a step
                 c = cp;
             }
         }
@@ -1130,7 +1239,8 @@ public fn regex_group_end(nfa, n): i64 {
 # A run over a shared program in scratch from Allocator a: 1 with the saves in `best`, 0 no match,
 # -2 when the scratch is refused.
 fn _re_run_a(a, prog, s, len, from, anchored, best): i64 {
-    var scratch = alloc_via(a, _re_scratch_size(load64(prog + _RP_COUNT), load64(prog + _RP_SLOTS)));
+    var need = _re_scratch_size(load64(prog + _RP_COUNT), load32(prog + _RP_SLOTS), load32(prog + _RP_LOOPS));
+    var scratch = alloc_via(a, need);
     if (scratch == 0) { return 0 - 2; }
     var r = _re_run(prog, scratch, s, len, from, anchored, best);
     free_via(a, scratch);

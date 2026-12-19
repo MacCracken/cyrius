@@ -1,0 +1,21 @@
+# regex.txt — lib/regex.cyr'S RULE FOR AN ITERATION THAT MATCHES NOTHING, AS DECLARED MUTANTS (6.7.23). The syntax and
+# what the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# E1 and E2 take the rule out of the matcher: the END that always goes round, and one mark a pc whatever the loops
+# begun here (the groups are then wrong, the match mostly right). E3 gives a pc one thread for each of its marks, past
+# the list's end and into the other one. E4 writes {n,} as n copies and a starred one. E5 leaves the END of a copy pointing into the first
+# copy. E6 sizes the scratch for one row of marks. E7 holds the loop's marks against the instruction cap, E8 gives
+# none back to a {0}. E9 lets loops nest as deep as the cap does.
+# ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+E1 lib/regex.cyr _re_add "                    to = load64(m.instrs + pc * 16 + 8);\n" => "" -> crossos/regex_empty_iteration.tcyr "(a??)* over a: regex_search"
+E2 lib/regex.cyr _re_add "var at = seen + pc * 8;" => "var at = m.mark + pc * 8;" -> crossos/regex_empty_iteration.tcyr "(a*)*b over aab: regex_search"
+E3 lib/regex.cyr _re_add "if (seen == m.mark || load64(m.mark + pc * 8) != m.gen) {" => "if (1) {" -> crossos/regex_empty_iteration.tcyr "D: a body on both sides of the next loop"
+E4 lib/regex.cyr _re_quantify_braces "if (loop == 1) { return _re_loop(st, g, lo, lazy); }" => "if (loop == 1 && lo == 0) { return _re_loop(st, g, lo, lazy); }" -> crossos/regex_empty_iteration.tcyr "(?:()|a){1,}?b over ab: regex_search"
+E5 lib/regex.cyr _re_copy "var two = op == REOP_SPLIT || op == REOP_END;" => "var two = op == REOP_SPLIT;" -> crossos/regex_empty_iteration.tcyr "((a*)*b){2} over aabab: regex_search"
+E6 lib/regex.cyr _re_scratch_size "(8 + 16) * (loops + 1)" => "(8 + 16)" -> crossos/regex_empty_iteration.tcyr "D: * around a?, inside its blocks"
+E7 lib/regex.cyr _re_loop "    st.marks = st.marks + 2;\n" => "" -> crossos/regex_empty_iteration.tcyr "C: (?:a?)+ and 4,090 bytes fit, as in 6.7.22"
+E8 lib/regex.cyr _re_quantify_braces "    st.marks = g.marks + (lo + opt) * (st.marks - g.marks);\n" => "" -> crossos/regex_empty_iteration.tcyr "C: ... so they make no room"
+E9 lib/regex.cyr _re_loop "if (g.loops > _RE_MAX_LOOPS) { st.err = 1; return 0; }" => "" -> crossos/regex_empty_iteration.tcyr "D: 251 deep is refused"

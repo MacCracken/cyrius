@@ -1,0 +1,207 @@
+# unicode_tables_ucd.tcyr — 6.7.23: the generated Unicode tables are the committed UCD's, at every
+# code point.
+#
+# WHY. Moving the data to 18.0.0 gave the lowercase table a fourth piece, and the hand-written list
+# that answered a piece by number had three: unicode_to_lower read address 0. The normalizer's lists
+# are generated with the pieces now; categories and the case tables are one string each, with an index
+# by page of 256 code points, and an entry off by one would hide a page's last record. A lookup and
+# its table can also agree with each other and not with the UCD, so the answers here come from
+# tests/data/ucd/UnicodeData.txt itself, read by this file's own parser.
+# (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+# CHANGELOG [6.7.23]
+#
+# Rows: the general category, combining class and simple upper / lower / title mapping of all
+# 1,114,112 code points (a code point the file does not list is Cn, class 0, mapped to itself);
+# every piece of a table in pieces is there and the one past the last is 0; a table in one string is as
+# long as its count says, and each entry of its index is the number of records before that page; what
+# 18.0.0 changed.
+# Run from the repo root, as unicode_normconf.tcyr is.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/categories.cyr"
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/normalize.cyr"
+
+alloc_init();
+
+# First, so a missing piece is named before a lookup reads it.
+test_group("every piece of a table in pieces is there, and none past the last");
+# 1 when f answers a string for pieces 0 .. n - 1 and 0 for n: every piece starts with a digit.
+fn _tu_pieces(f, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var s = fncall1(f, i);
+        if (s == 0) { return 0; }
+        if (load8(s) < 48 || load8(s) > 49) { return 0; }
+        i = i + 1;
+    }
+    return fncall1(f, n) == 0;
+}
+assert_eq(_tu_pieces(&_uc_ccc_piece, _UNICODE_CCC_PIECE_COUNT), 1, "combining classes");
+assert_eq(_tu_pieces(&_uc_canon_piece, _UNICODE_CANON_PIECE_COUNT), 1, "canonical decompositions");
+assert_eq(_tu_pieces(&_uc_compose_piece, _UNICODE_COMPOSE_PIECE_COUNT), 1, "compositions");
+assert_eq(_tu_pieces(&_uc_compat_idx_piece, _UNICODE_COMPAT_IDX_PIECE_COUNT), 1, "compatibility decompositions");
+
+# The n hex digits at p.
+fn _tu_digits(p, n): i64 {
+    var v = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 97) { c = c - 87; } else { c = c - 48; }
+        v = v * 16 + c;
+        i = i + 1;
+    }
+    return v;
+}
+
+# 1 when `tab` is `count` records of `width` digits in ascending order, and each of the 513 entries of
+# `pages` is the number of them that start before its page, counted one by one.
+fn _tu_indexed(tab, pages, count, width): i64 {
+    if (strlen(tab) != count * width) { return 0; }
+    if (strlen(pages) != 513 * 4) { return 0; }
+    var before = 0;
+    var last = 0 - 1;
+    var page = 0;
+    while (page <= 512) {
+        while (before < count) {
+            var first = _tu_digits(tab + before * width, 6);
+            if (first >= page * 256) { break; }
+            if (first <= last) { return 0; }
+            last = first;
+            before = before + 1;
+        }
+        if (_tu_digits(pages + page * 4, 4) != before) { return 0; }
+        page = page + 1;
+    }
+    return 1;
+}
+test_group("a table in one string has all its records, and its index counts them");
+assert_eq(_tu_indexed(_UNICODE_CAT, _UNICODE_CAT_PAGES, _UNICODE_CAT_COUNT, 8), 1, "categories");
+assert_eq(_tu_indexed(_UNICODE_UPPER, _UNICODE_UPPER_PAGES, _UNICODE_UPPER_COUNT, 12), 1, "uppercase");
+assert_eq(_tu_indexed(_UNICODE_LOWER, _UNICODE_LOWER_PAGES, _UNICODE_LOWER_COUNT, 12), 1, "lowercase");
+assert_eq(_tu_indexed(_UNICODE_TITLE, _UNICODE_TITLE_PAGES, _UNICODE_TITLE_COUNT, 12), 1, "titlecase");
+assert_eq(_tu_indexed(_UNICODE_FOLD, _UNICODE_FOLD_PAGES, _UNICODE_FOLD_COUNT, 26), 1, "case folding");
+
+const TU_CAP = 4194304;
+var tu_buf = alloc(TU_CAP);
+var tu_len = file_read_all("tests/data/ucd/UnicodeData.txt", tu_buf, TU_CAP - 1);
+assert_gt(tu_len, 2000000, "read tests/data/ucd/UnicodeData.txt (from the repo root)");
+if (tu_len < 0) { tu_len = 0; }
+
+# The two-letter names in GeneralCategory's order.
+var tu_names = "LuLlLtLmLoMnMcMeNdNlNoPcPdPsPePiPfPoSmScSkSoZsZlZpCcCfCsCoCn";
+
+# The category named by the two bytes at p, or -1.
+fn _tu_cat(p): i64 {
+    var i = 0;
+    while (i < 30) {
+        if (load8(p) == load8(tu_names + i * 2) && load8(p + 1) == load8(tu_names + i * 2 + 1)) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The hex number at p (up to a `;`), or `none` when the field is empty.
+fn _tu_hex(p, none): i64 {
+    if (load8(p) == 59 || load8(p) == 10) { return none; }
+    var v = 0;
+    while (load8(p) != 59 && load8(p) != 10) {
+        var c = load8(p);
+        if (c >= 65) { c = c - 55; } else { c = c - 48; }
+        v = v * 16 + c;
+        p = p + 1;
+    }
+    return v;
+}
+
+fn _tu_dec(p): i64 {
+    var v = 0;
+    while (load8(p) != 59) { v = v * 10 + load8(p) - 48; p = p + 1; }
+    return v;
+}
+
+# Where each `;` field of the line at p starts.
+var tu_f: i64[16];
+fn _tu_fields(p): i64 {
+    tu_f[0] = p;
+    var n = 1;
+    while (load8(p) != 10 && n < 16) {
+        if (load8(p) == 59) { tu_f[n] = p + 1; n = n + 1; }
+        p = p + 1;
+    }
+    return n;
+}
+
+var tu_cat_bad = 0;
+var tu_ccc_bad = 0;
+var tu_case_bad = 0;
+var tu_first_bad = 0 - 1;
+
+# Hold code points a .. b to one record; the case fields are the record's own code point when empty.
+fn _tu_hold(a, b, cat, ccc, up, lo, ti): i64 {
+    var cp = a;
+    while (cp <= b) {
+        var bad = 0;
+        if (unicode_category(cp) != cat) { tu_cat_bad = tu_cat_bad + 1; bad = 1; }
+        if (unicode_canonical_combining_class(cp) != ccc) { tu_ccc_bad = tu_ccc_bad + 1; bad = 1; }
+        var wu = up; var wl = lo; var wt = ti;
+        if (up < 0) { wu = cp; }
+        if (lo < 0) { wl = cp; }
+        if (ti < 0) { wt = cp; }
+        if (unicode_to_upper(cp) != wu || unicode_to_lower(cp) != wl || unicode_to_title(cp) != wt) {
+            tu_case_bad = tu_case_bad + 1;
+            bad = 1;
+        }
+        if (bad == 1 && tu_first_bad < 0) { tu_first_bad = cp; }
+        cp = cp + 1;
+    }
+    return 0;
+}
+
+var tu_lines = 0;
+var tu_next = 0;            # the first code point not held yet
+var tu_first = 0 - 1;       # the start of a `<.., First>` range
+var tu_pos = 0;
+while (tu_pos < tu_len) {
+    var p = tu_buf + tu_pos;
+    _tu_fields(p);
+    var cp = _tu_hex(p, 0);
+    var last = tu_f[2] - 2;                     # the name's last byte: `First>` / `Last>`
+    if (memeq(last - 5, "First>", 6) == 1) { tu_first = cp; }
+    else {
+        var from = cp;
+        if (tu_first >= 0) { from = tu_first; tu_first = 0 - 1; }
+        _tu_hold(tu_next, from - 1, GC_CN, 0, 0 - 1, 0 - 1, 0 - 1);     # unlisted
+        _tu_hold(from, cp, _tu_cat(tu_f[2]), _tu_dec(tu_f[3]),
+            _tu_hex(tu_f[12], 0 - 1), _tu_hex(tu_f[13], 0 - 1), _tu_hex(tu_f[14], 0 - 1));
+        tu_next = cp + 1;
+    }
+    tu_lines = tu_lines + 1;
+    while (load8(tu_buf + tu_pos) != 10) { tu_pos = tu_pos + 1; }
+    tu_pos = tu_pos + 1;
+}
+_tu_hold(tu_next, 0x10FFFF, GC_CN, 0, 0 - 1, 0 - 1, 0 - 1);
+
+test_group("every code point against UnicodeData.txt");
+assert_gt(tu_lines, 40000, "the file's lines were read");
+assert_eq(tu_next, 0x10FFFE, "its last record is U+10FFFD, the end of the last private use plane");
+assert_eq(tu_cat_bad, 0, "general categories that are not the file's");
+assert_eq(tu_ccc_bad, 0, "combining classes that are not the file's");
+assert_eq(tu_case_bad, 0, "simple case mappings that are not the file's");
+assert_eq(tu_first_bad, 0 - 1, "the first code point with a wrong answer");
+
+test_group("what Unicode 18.0.0 changed");
+assert_eq(unicode_to_lower(0xA7DD), 0x277, "U+A7DD (new) is the capital of U+0277");
+assert_eq(unicode_to_upper(0x277), 0xA7DD, "U+0277 gained one");
+assert_eq(unicode_to_upper(0x27C), 0xA7E2, "U+027C gained one");
+assert_eq(unicode_to_title(0xAB4B), unicode_to_upper(0xAB4B), "U+AB4B: its title form is its capital");
+assert_eq(unicode_to_upper(0xAB4B) != 0xAB4B, 1, "... which is new");
+assert_eq(unicode_to_upper(0xAB4C) != 0xAB4C, 1, "U+AB4C gained one");
+assert_eq(unicode_category(0x12550), GC_NL, "U+12550 (new) is a letter number");
+
+var r = assert_summary();
