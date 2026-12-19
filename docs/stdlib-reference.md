@@ -898,7 +898,8 @@ in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it li
 allocation. Two threads may compile at once, and match at once with a program each. To share one
 program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
 answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
-whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
+whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit; the two marks of a
+repeat whose body can match empty are not counted).
 
 A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
 is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
@@ -908,6 +909,13 @@ as under `*` and `+`. A group keeps the last value it was given: `(a|(b)){2}` ov
 answers -1 (`(a){0,2}(b)` over `"b"`, and any group under `{0}`), and the groups after it keep their
 numbers. A tenth `(` is refused. Through 6.7.21 each copy was a group of its own, so `b` was group 3
 there and `(a){10}` was refused.
+
+An iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there and keeps its groups (6.7.23, the
+user's decision D8, 2026-12-19; PCRE2's rule). `(a??)*` over `"a"` matches 0-0, as its first iteration takes
+nothing, and `(a*)*` over `""` has group 1 at 0-0; they were 0-1 and unset. `(a*)*b` over `"aab"` leaves group 1 at
+2-2, the last iteration, which took nothing. Only a repeat with no upper bound over something that can match empty
+is concerned. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
+is refused. The matcher's buffers and its time for a byte grow with that depth.
 
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated

@@ -35,7 +35,7 @@
 #           compiled into it
 #   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write, the 12 of lib/unicode's UTF-8
-#       reader and tables (6.7.23)) and the `# mutant:` line of
+#       reader and tables and the 9 of lib/regex.cyr's empty iterations (6.7.23)) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the four lines below, each a defect in the driver that this gate's S rows must name
