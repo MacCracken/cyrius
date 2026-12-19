@@ -30,7 +30,8 @@
 # call (pass 1); a by-value struct of 8 B or less and a `Str` handle parameter (recorded since
 # 6.7.3); an operator's two operands (parameters 0 and 1 of the operator fn); a method's `self`
 # (parameter 0). STAYS ACCEPTED (no static struct): an untyped value or local, `&p` (as the receive
-# path accepts `var q: *Q = &p`), a literal, a call returning an integer or a pointer, a fn pointer. (6.7.16, D97: a
+# path accepts `var q: *Q = &p`), a literal (6.7.23: not over 8 bytes by value, struct_operand_refused.sh), a call
+# returning an integer or a pointer, a fn pointer. (6.7.16, D97: a
 # pointer to another struct into a `*S` / `**S` is refused — the PD rows; 6.7.17, D10 / D11: into a by-value struct,
 # and a pointer of another depth — the PV / PX rows.)
 #

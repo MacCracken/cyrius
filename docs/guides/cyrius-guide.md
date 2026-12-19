@@ -3043,11 +3043,18 @@ is read the same way: `((p), 1)` is refused as `(p, 1)` is, and since 6.7.13 so 
 struct type stays accepted: `&p` (an address, as
 `var q: *Q = &p;` is — into a `*S` parameter since 6.7.16, and into a by-value struct since 6.7.17, a pointer to
 another struct: below), an
-untyped variable (`var u = &p; bq(u)`), a literal, a call returning an
-integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`). Before v6.7.3 only a FIELD into an
+untyped variable (`var u = &p; bq(u)`), a string, a call returning an
+integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`); a number into a struct of 8 bytes or less, whose word it is. Before v6.7.3 only a FIELD into an
 address-passed parameter was checked: every other mismatch compiled clean and the callee read the
 argument with its own layout — `bq(p)` read past the 16-byte `Pt` (0), `bs(mk1(p))` returned `b.v.y`
 where `b.n` was 8, and `q + mkp()` or `sl(p)` for `sl(s: Str)` SIGSEGV'd.
+
+⚠ **A float or a constant into a by-value struct over 8 bytes is refused (6.7.23).** Such a parameter takes the
+struct's address, and a number is none: `take(2.0)`, `take(d)` with `d: f64` or `f32`, `take(5)`, `take(K)` of a
+`const` or an enum constant, `take(0)`, `take(true)`, through a call, a method, a named, tail or generic call and an
+operator's right operand (`q * 2.0`), into an inline enum and a variant's payload too: *cannot pass an f64 to struct
+parameter 'o' of 'take' - it takes the struct 'R'*. Through 6.7.22 each compiled and crashed when the call ran. `&q`, a
+`*R`, a handle, an untyped variable and a string are addresses and pass.
 
 ⚠ **A pointer to ANOTHER struct into a `*S` / `**S` parameter is refused too (6.7.16; the user's decision D97,
 2026-10-20).** The pointee is compared as the value is above: `nc1(&y)` with `y: Box<Pt>` and `fn nc1(p: *Box<i64>)`

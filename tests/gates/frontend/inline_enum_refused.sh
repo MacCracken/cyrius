@@ -387,7 +387,7 @@ B3='struct B { a: i64; b: i64; c: i64; }\n'
 ref G1 "another call's result, both zones, assigned" "$(e 3:12 "'mk' $TL")\n$(e 6:12 "'mk' $TL")\n$(e 7:5 "'mk' $TL")" "$U\nfn mk(): E { return V(1); }\nvar a: E = mk();\nvar k = 0;\nk = 1;\nvar d: E = mk();\nd = mk();"
 WA="which returns the struct 'E' - declare"
 ref G2 "another type's annotation" "$(e 2:14 "cannot initialise 'a: i64' from 'V', $WA 'a: E' or bind a field")\n$(e 3:13 "cannot initialise 'p: *E' from 'V', $WA 'p: E' and take \`&p\`")\n$(e 6:14 "cannot initialise 'c: i64' from 'V', $WA 'c: E' or bind a field")" "$U\nvar a: i64 = V(1);\nvar p: *E = V(1);\nvar k = 0;\nk = 1;\nvar c: i64 = V(1);"
-ref G3 "an argument, over 16 bytes and of 16" "$(e 4:13 "'L' $TL")\n$(e 5:13 "a struct value cannot be passed to an integer parameter - 'V' returns the struct 'E', passed to 'syscall'")" "${B3}enum F: union { L(B); M(); }\n$U\nsyscall(60, L(0));\nsyscall(60, V(1));"
+ref G3 "an argument, over 16 bytes and of 16" "$(e 4:13 "'L' $TL")\n$(e 5:13 "a struct value cannot be passed to an integer parameter - 'V' returns the struct 'E', passed to 'syscall'")" "${B3}enum F: union { L(B); M(); }\nvar b0 = B { 1, 2, 3 }; $U\nsyscall(60, L(b0));\nsyscall(60, V(1));"
 ref G4 "a larger expression" "$(e 2:9 "'V' $TL")\n$(e 3:9 "a struct value cannot be used as an integer - 'V' returns the struct 'E'")" "$U\nvar d = V(1).tag;\nvar e = V(1) % 2;"
 refused G5 "its own arguments" "error:<source>:2: 'V' expects 1 argument, got 0\nerror:<source>:3: 'V' expects 1 argument, got 2" "$U\nvar a: E = V();\nvar b = V(1, 2);\n"
 refused G6 "a ; left out" "$(e 3:1 "expected ';', got var")" "$U\nvar a: E = V(1)\nvar b = 3;\n"
