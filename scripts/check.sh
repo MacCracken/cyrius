@@ -1944,6 +1944,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/release_gate_check_verdict.sh"
 # <N>` lines) on at least one of linux, ecb, ach, cass and pi — a file whose every row is an
 # assert_skip on every leg asserted nothing anywhere, and each leg alone grades it SKIP.
 _chk_gate "$ROOT/tests/gates/toolchain/release_gate_union_verdict.sh"
+# 6.7.22 (test-suite pass D) — release-gate.sh step 3c, the gates' declared mutants, over small trees through
+# `release-gate.sh --gate-mutants <dir>`: a survivor, a mutant NOT MEASURED, a tree that declares none and a
+# `# mutant:` line the driver does not read are each RED; a stopped run leaves no process; the step is wired.
+_chk_gate "$ROOT/tests/gates/toolchain/release_gate_gate_mutants.sh"
 
 # 6.7.21 — a ratchet at 0 tautological assertion sites: a counted assertion that passes whatever the code
 # does (`assert(1, ..)`, `assert(1 == 1, ..)`, `assert_eq(1, 1, ..)`, any value compared with itself, a

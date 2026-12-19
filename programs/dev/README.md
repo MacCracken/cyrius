@@ -28,7 +28,8 @@ reads and writes.
 
 `mutate.cyr` and `cccov.cyr` (6.7.22) replaced no script. A mutant is declared in a list under
 [`tests/data/mutants/`](../../tests/data/mutants/) or on a `# mutant:` line of a gate's header; its header
-comment holds the syntax and the verdicts. `tests/gates/toolchain/lib_mutants_killed.sh` runs the lists.
+comment holds the syntax and the verdicts. `tests/gates/toolchain/lib_mutants_killed.sh` runs the lists;
+step 3c of `scripts/release-gate.sh` runs every gate's own (alone: `sh scripts/release-gate.sh --gate-mutants`).
 
 `fixpoint.cyr` was `scripts/build-cycc-verify.sh`'s `--install` / `--fixpoint` (the script keeps its verify
 mode, CI's trust-root job). It is compiled by a cyrius compiler and checks one: `cyrius run` builds it with

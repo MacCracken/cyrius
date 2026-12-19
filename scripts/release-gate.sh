@@ -27,6 +27,9 @@
 #                           every gate in a scratch copy, under a stub that accepts all and emits
 #                           nothing and one that refuses all). Started in the background after
 #                           step 3, judged after step 4. Skipped under --quick.
+#  3c. gate mutants         every defect a gate declares it catches (its `# mutant:` header lines)
+#                           still turns its named row red (programs/dev/mutate.cyr, in scratch
+#                           copies). Beside 3b, judged after it. Skipped under --quick.
 #   4. cross-OS self-host   ecb (macOS-arm64) + ach (Intel-Mac) + cass (Windows) + pi
 #                           (aarch64), REAL hardware; then the UNION: every .tcyr that calls
 #                           assert_summary( ran a real assertion on some leg (6.7.21)
@@ -34,7 +37,10 @@
 #
 # Usage:
 #   sh scripts/release-gate.sh            full gate (run before tag/handoff)
-#   sh scripts/release-gate.sh --quick    steps 1-3 only, without 3b (LOCAL ITERATION — NOT release-ready)
+#   sh scripts/release-gate.sh --quick    steps 1-3 only, without 3b / 3c (LOCAL ITERATION — NOT release-ready)
+#   sh scripts/release-gate.sh --gate-mutants [DIR]
+#                                         step 3c alone, over the tree DIR (default: this checkout);
+#                                         tests/gates/toolchain/release_gate_gate_mutants.sh
 #   sh scripts/release-gate.sh --check-verdict <check.sh output> <its exit status>
 #                                         step 3's verdict alone, over a saved run; runs
 #                                         nothing (tests/gates/toolchain/release_gate_check_verdict.sh);
@@ -177,6 +183,52 @@ _rg_union_verdict() {
     return 0
 }
 
+# Step 3c (6.7.22, test-suite pass D). A gate's `# mutant:` header lines are the defects it says it
+# catches; programs/dev/mutate.cyr applies each alone in a scratch copy of the tree and requires the NAMED
+# row red. Run over the gates of the tree <$1>, its report to <$2>, its files under <$3> (both absolute).
+# Returns 1 with the reason in _RG_WHY. Its floor is the number of `# mutant:` lines counted here, so a
+# line the driver does not read is RED, not missing. A mutant NOT MEASURED (its gate exits 77 with nothing
+# changed) is RED too: a gate that could not run its check is not a pass. It never writes <$1>.
+# RG_MUTATE_JOBS sets the workers: a quarter of the CPUs, at most 4 (step 3b's sweep takes half).
+_rg_gate_mutants() {
+    _RG_WHY=""
+    _rg_ml=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort)
+    _rg_mn=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -h '^# mutant:' {} + 2>/dev/null | grep -c . || true)
+    if [ "${_rg_mn:-0}" = 0 ]; then
+        _RG_WHY="no gate under $1/tests/gates declares a mutant — the reader is blind"; echo "$_RG_WHY" > "$2"; return 1
+    fi
+    _rg_mj=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+    case "$_rg_mj" in ''|*[!0-9]*) _rg_mj=4 ;; esac
+    _rg_mj=$((_rg_mj / 4)); [ "$_rg_mj" -gt 4 ] && _rg_mj=4; [ "$_rg_mj" -lt 1 ] && _rg_mj=1
+    case "${RG_MUTATE_JOBS:-}" in ''|*[!0-9]*|0) ;; *) _rg_mj=$RG_MUTATE_JOBS ;; esac
+    mkdir -p "$3/tmp"
+    if ! ./build/cycc < programs/dev/mutate.cyr > "$3/mutate" 2> "$3/mutate.err" || [ ! -s "$3/mutate" ]; then
+        _RG_WHY="programs/dev/mutate.cyr does not build: $(grep -m1 '^error' "$3/mutate.err")"; echo "$_RG_WHY" > "$2"; return 1
+    fi
+    chmod +x "$3/mutate"
+    _rg_mrc=0
+    # shellcheck disable=SC2086  # gate paths hold no blank (check_gate_census reads them as words too)
+    TMPDIR="$3/tmp" "$3/mutate" --tree "$1" --jobs "$_rg_mj" --timeout 900 --floor "$_rg_mn" $_rg_ml > "$2" 2>&1 || _rg_mrc=$?
+    if [ "$_rg_mrc" != 0 ]; then
+        _RG_WHY="the gate mutants exited $_rg_mrc — a gate no longer catches a defect it declares (SURVIVED / WRONG ROW), or one could not be applied or measured (its RED / NOT MEASURED lines)"
+        return 1
+    fi
+    return 0
+}
+
+# Stop the process <$1> and everything it started, by PID. A gate under mutate.cyr runs below a `timeout`
+# that leads a process group of its own, so ending the parent alone would leave it running.
+_rg_stop() {
+    _rg_sl=""; _rg_sq=$1
+    while [ -n "$_rg_sq" ]; do
+        _rg_sl="$_rg_sl $_rg_sq"; _rg_sn=""
+        for _rg_sp in $_rg_sq; do _rg_sn="$_rg_sn $(ps -o pid= --ppid "$_rg_sp" 2>/dev/null | tr '\n' ' ')"; done
+        _rg_sq=$(echo $_rg_sn)
+    done
+    kill -TERM $_rg_sl 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+}
+
 if [ "${1:-}" = "--union-verdict" ]; then
     [ -d "${2:-}" ] && [ -n "${3:-}" ] ||
         { echo "usage: sh scripts/release-gate.sh --union-verdict <tcyr root> <leg output>..." >&2; exit 2; }
@@ -214,6 +266,14 @@ unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
 # build's; a poison run of the suite is `CYRIUS_POISON=1 sh scripts/check.sh`, which keeps it for its
 # tests. Gate: tests/gates/toolchain/selfbuild_poison_scrubbed.sh
 unset CYRIUS_POISON
+if [ "${1:-}" = "--gate-mutants" ]; then
+    _rg_mt=$(cd "${2:-.}" 2>/dev/null && pwd) || { echo "usage: sh scripts/release-gate.sh --gate-mutants [a tree]" >&2; exit 2; }
+    _rg_mw=$(mktemp -d) && [ -d "$_rg_mw" ] || { echo "error: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})" >&2; exit 1; }
+    _rg_mv=0; _rg_gate_mutants "$_rg_mt" "$_rg_mw/out" "$_rg_mw" || _rg_mv=1
+    cat "$_rg_mw/out"; rm -rf "$_rg_mw"
+    if [ "$_rg_mv" = 0 ]; then echo "STEP 3c: GREEN"; else echo "STEP 3c: RED — $_RG_WHY"; fi
+    exit "$_rg_mv"
+fi
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
 
@@ -241,6 +301,8 @@ fail() {
     if [ -n "${_RG_LEG_PIDS:-}" ]; then kill -TERM $_RG_LEG_PIDS 2>/dev/null || true; wait $_RG_LEG_PIDS 2>/dev/null || true; fi
     # 6.7.21: so is step 3b's sweep (its own trap ends every gate it is running and removes its copy).
     if [ -n "${_RG_SWEEP_PID:-}" ]; then kill -TERM "$_RG_SWEEP_PID" 2>/dev/null || true; wait "$_RG_SWEEP_PID" 2>/dev/null || true; fi
+    # 6.7.22: so is step 3c's run, whose scratch copies are under $T.
+    if [ -n "${_RG_MUT_PID:-}" ]; then _rg_stop "$_RG_MUT_PID"; fi
     # 6.7.7: check.sh's full output outlives a RED run (in a private mktemp file, never a fixed
     # name) — it was removed with $T, so the first 6.7.7 run's failing test could not be named.
     if [ -s "$T/check.out" ]; then
@@ -397,11 +459,37 @@ if [ "$QUICK" != "1" ]; then
     fi
 fi
 
+# 3c. every defect a gate declares it catches, it still catches ----------------
+# 6.7.22 (test-suite pass D). A gate's mutation proof was prose: measured once, by hand, and true of the
+# tree of that day. The declared ones are applied again here (`_rg_gate_mutants`). Not in check.sh: it is
+# minutes of work, and a gate's own run does not depend on it. Like 3b it runs in the BACKGROUND beside
+# step 4's remote legs and is judged after them; CYRIUS_GATE_SERIAL=1 runs it in the foreground. Its
+# gate: tests/gates/toolchain/release_gate_gate_mutants.sh. CHANGELOG [6.7.22]
+_RG_MUT_PID=""
+_rg_mut_verdict() {  # $1 = the run's exit status
+    if [ "$1" != 0 ]; then
+        grep -E '^  (RED|NOT MEASURED) ' "$T/mut.out" | head -40
+        fail "gate mutants: $(tail -1 "$T/mut.out") — a gate no longer catches a defect it declares, or one could not be applied or measured (the lines above)"
+    fi
+    echo "  OK: $(tail -1 "$T/mut.out")"
+}
+if [ "$QUICK" != "1" ]; then
+    step "3c/5" "gate mutants — every defect a gate declares it catches still turns its named row red"
+    if [ "$_RG_PAR" = "1" ]; then
+        _rg_gate_mutants "$PWD" "$T/mut.out" "$T/mut" &
+        _RG_MUT_PID=$!
+        echo "  (started in the background — judged after step 4)"
+    else
+        _rg_mv=0; _rg_gate_mutants "$PWD" "$T/mut.out" "$T/mut" || _rg_mv=$?
+        _rg_mut_verdict "$_rg_mv"
+    fi
+fi
+
 if [ "$QUICK" = "1" ]; then
     rm -rf "$T"
     echo ""
     echo "RELEASE GATE: --quick PASSED steps 1-3."
-    echo "*** NOT RELEASE-READY *** — the stub sweep (3b), cross-OS (4) + bench (5) were SKIPPED."
+    echo "*** NOT RELEASE-READY *** — the stub sweep (3b), the gate mutants (3c), cross-OS (4) + bench (5) were SKIPPED."
     echo "Run without --quick before version-bump / tag / handoff."
     exit 0
 fi
@@ -460,6 +548,12 @@ if [ -n "$_RG_SWEEP_PID" ]; then
     _rg_sw=0; wait "$_RG_SWEEP_PID" || _rg_sw=$?
     _RG_SWEEP_PID=""
     _rg_sweep_verdict "$_rg_sw"
+fi
+if [ -n "$_RG_MUT_PID" ]; then
+    step "3c/5" "gate mutants — waiting for the background run started after step 3"
+    _rg_mv=0; wait "$_RG_MUT_PID" || _rg_mv=$?
+    _RG_MUT_PID=""
+    _rg_mut_verdict "$_rg_mv"
 fi
 
 # 5. bench (non-blocking — record the delta, triage per the growth-tax rule) ---
