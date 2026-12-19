@@ -792,6 +792,16 @@ Repair release 4.
   module's line still holds for the rest; with a line in each module the source build and the bundle agree.
 - A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
 
+#### `for x in a` over a fixed array is refused (the user's decision f1, 2026-12-18; lane finds)
+
+- **Stops compiling:** a `for .. in` whose collection is a fixed array, `a` or `&a` with `var a: T[N]` or `var a[N]`:
+  `` `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }` ``. The loop took
+  the array's first bytes for a vec's header and crashed. Write the counted loop the message gives.
+- **The one use that worked:** a vec kept by hand in an array, its three words filled as lib/vec.cyr lays them out
+  (`for x in &hdr`), or its handle in element 0 of an array (`for x in h` with `var h: i64[2]`). Copy it out first: `var v
+  = &hdr; for x in v { .. }`, `var v = h[0]; for x in v { .. }`. A handle in a one-word buffer (`var v[8]` in a fn, `var
+  v[1]` at top level) is walked as before.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:

@@ -1039,6 +1039,7 @@ for (var i = 0; i < 10; i = i + 1) { ... }
 # for-in crashed or failed to compile). The loop variable belongs to the loop.
 for i in 0..10 { ... }          # i = 0, 1, ..., 9
 for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
+# A fixed array is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
 
 # Break / Continue
 # `break` leaves the NEAREST ENCLOSING while, loop, do, for, switch or match (v6.5.20 —
@@ -1059,6 +1060,22 @@ loop {
     if (skip == 1) { continue; }
 }
 ```
+
+**`for x in a` over a fixed array is refused by name** (6.7.22, the user's decision f1, 2026-12-18). A collection is a vec,
+and a fixed array (`var a: T[N]`, `var b[N]`, `stack var b[N]`; a local, a global or a capture, of any element type) is
+not one: through 6.7.21 its first bytes were read as a vec's header, so the loop compiled with no message and crashed.
+It is one error, at the collection, for `a`, `&a` and either in parentheses, and it gives the loop to write:
+
+```text
+error:<source>:4:14: `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }`
+    for x in a { n += x; }
+             ^
+```
+
+An array of structs, pointers or any other element no subscript loads is reached at `&a + i * sizeof(T)` in the same loop,
+and the message says so. An array field keeps its own message (`for x in s.w`: *array field 'w' used as a value*). A bare
+buffer of one word (`var v[8]` in a fn, `var v[1]` at top level) is a variable that may hold a vec's address, and
+`for x in v` walks that vec, as before. A `*T` is an address like any untyped one: `for x in p` walks the vec it points at.
 
 An error in a header — the condition of an `if` / `elif` / `while` / `for`, a `for .. in` range or collection, a
 `switch` or `match` subject — is that header's: the block is parsed as usual and each of its statements reports its
