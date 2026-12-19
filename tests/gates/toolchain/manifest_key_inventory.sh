@@ -33,6 +33,19 @@
 #      NAME naming a real regular file in the scratch project (6.6.19): any other value is a
 #      refusal, not a read. The other sections' readers are other verbs (deps, distlib, release
 #      tooling), each pinned by its own gates.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): a status that is none of the four; a key declared twice; `entry`
+# renamed; a template writing a key nobody declares; the guide calling a held key read; `dce` not read; a held key
+# warned as nothing; a declared synonym taken for an unknown key.
+# mutant: status_unknown cbt/manifest.cyr _mf_vocab_a "package|license|info|" => "package|license|note|" -> "axis 1: a vocabulary row has an unknown status"
+# mutant: declared_twice cbt/manifest.cyr _mf_vocab_a "package|license|info|" => "package|description|info|" -> "axis 1: a key is declared twice"
+# mutant: entry_renamed cbt/manifest.cyr _mf_vocab_a "build|entry|read|src|" => "build|source|read|src|" -> "axis 2: keys consumers write"
+# mutant: template_key programs/cyrius-init-templates/cyrius-cyml-bin - "language = \"cyrius\"" => "dialect = \"cyrius\"" -> "axis 3: documented keys"
+# mutant: guide_says_read docs/guides/cyrius-guide.md - "| `[build]` | `target` | held |" => "| `[build]` | `target` | read |" -> "axis 4: in the guide's table but not"
+# mutant: dce_unread cbt/manifest.cyr _cfg_resolve_build "if (_cfg_mf_bool(_CK_DCE, \"build\", \"dce\") != 0) { return 1; }" => "" -> "axis 6: [build] dce is listed READ"
+# mutant: held_silent cbt/manifest.cyr _cfg_warn_section "if (streq(st, \"held\") == 1) { str_builder_add_cstr(sb, \" is HELD and not read: \"); }" => "if (streq(st, \"held\") == 1) { continue; }" -> "axis 6: [build] target is listed held"
+# mutant: synonym_unknown cbt/manifest.cyr _mf_vocab_row "if (_mf_syn_has(_mf_vocab_field(row, 3), key) == 1) { return row; }" => "" -> "axis 6: [build] src is listed READ"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}

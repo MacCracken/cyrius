@@ -49,13 +49,16 @@
 # Fixed: the named refusal, no progress line (exit 1). In a REAL ARM checkout build/cycc
 # is the tracked x86-64 ELF, so the pre-fix message is `cycc compile failed` from stage 1
 # instead — same shape, one stage earlier. See CHANGELOG [6.6.6].
+# Re-run by programs/dev/mutate.cyr (6.7.22): M1, the host check never refuses; M3, it refuses everywhere.
+# mutant: any_host cbt/pulsar.cyr cmd_pulsar "if (_pulsar_host_is_x86_linux() == 0) {" => "if (_pulsar_host_is_x86_linux() == 9) {" -> "axis2: the failure does not say pulsar is an x86-64 Linux-host verb"
+# mutant: no_host cbt/pulsar.cyr _pulsar_host_is_x86_linux "== 1) { return 1; }" => "== 1) { return 0; }" -> "axis3 (positive control): the x86-64 Linux CLI refused its own verb"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pulsar_is_x86_linux_host_verb: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL pulsar_is_x86_linux_host_verb: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL pulsar_is_x86_linux_host_verb: no compiler at $CC"; exit 1; }
 P=cbt/pulsar.cyr
 [ -f "$P" ] || { echo "FAIL pulsar_is_x86_linux_host_verb: missing $P"; exit 1; }
 fail=0

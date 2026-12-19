@@ -14,6 +14,12 @@
 #   at_limit    a document of exactly 64 MiB is read whole: a definition at its last line (past
 #               64 MiB - 20 B) answers line 0, and no refusal is logged.
 # Old LSP: far_use, over_limit and at_limit FAIL.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the read stops at 1 MB; no size limit; the limit one byte low.
+# mutant: cut_at_1mb programs/cyrius-lsp.cyr lsp_read_file "n = sys_read(fd, buf + total, size - total);" => "n = sys_read(fd, buf + total, 1048575 - total);" -> "far_use"
+# mutant: no_limit programs/cyrius-lsp.cyr lsp_read_file "if (size < 0 || size > _LSP_DOC_MAX) {" => "if (size < 0) {" -> "over_limit"
+# mutant: limit_low programs/cyrius-lsp.cyr lsp_read_file "size > _LSP_DOC_MAX" => "size >= _LSP_DOC_MAX" -> "at_limit"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=lsp_reads_whole_document

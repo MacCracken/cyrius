@@ -116,19 +116,13 @@ set -u
 G=win_cli_refuses_foreign_targets
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G — no compiler at $CC"; exit 1; }
 command -v timeout > /dev/null 2>&1 || { echo "FAIL: $G — needs timeout(1)"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 fails=0
 checks=0
 skips=0
@@ -383,7 +377,7 @@ else
     kept=changed
     [ "$(cat "$T/w/proj/keep.exe" 2> /dev/null)" = old ] && kept=untouched
     check "W12 build --pie over an existing output: rc 1, the file untouched" "1 untouched" "$rc $kept"
-    _wine_down
+    _wine_down "$WP"
 fi
 
 echo ""

@@ -11,6 +11,16 @@
 #      alpha_two in b.cyr, each at its own file's URI — and nothing else (the struct stays out)
 #   3  "betabox" finds the struct BetaBox in b.cyr
 #   4  a query nothing contains answers [] (a result, never null or an error)
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the provider not advertised; the name's case not folded; every
+# symbol at the first file's URI; every symbol matches; a name equal to the query missed; a miss unanswered.
+# mutant: not_advertised programs/cyrius-lsp.cyr - "str_builder_add_cstr(sb, \"\\\"workspaceSymbolProvider\\\":true,\");" => "" -> "1: initialize does not advertise"
+# mutant: case_kept programs/cyrius-lsp.cyr _lsp_name_has "if (a >= 65 && a <= 90) { a = a + 32; }" => "" -> "2: ALPHA did not find Alpha_one"
+# mutant: first_file programs/cyrius-lsp.cyr _lsp_add_symbol_info "load64(_sym_path_off + i * 8)" => "load64(_sym_path_off)" -> "2: ALPHA did not find Alpha_one in a.cyr"
+# mutant: all_match programs/cyrius-lsp.cyr handle_workspace_symbol "if (_lsp_name_has(i, q, ql) == 1) {" => "if (_lsp_name_has(i, q, ql) >= 0) {" -> "2: ALPHA matched BetaBox"
+# mutant: longer_only programs/cyrius-lsp.cyr _lsp_name_has "while (s + ql <= nl) {" => "while (s + ql < nl) {" -> "3: betabox did not find"
+# mutant: miss_unanswered programs/cyrius-lsp.cyr handle_workspace_symbol "    send_response(str_data(str_builder_build(sb)));" => "    if (first == 0) { send_response(str_data(str_builder_build(sb))); }" -> "4: a query nothing contains"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=lsp_workspace_symbol

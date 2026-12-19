@@ -22,7 +22,7 @@
 # child runs — are tests/tcyr/crossos/regression_capture_exclusive.tcyr, which the release gate
 # runs on ecb, ach, pi and cass (macOS is where the hole was open).
 #
-# AXES (Linux; the probe is built from THIS tree with build/cycc). The planting shell `exec`s the
+# AXES (Linux; the probe is built from THIS tree with $CYCC). The planting shell `exec`s the
 # probe, so its $$ IS the probe's pid and the names are predicted exactly — another process
 # plants, as the attacker does.
 #   1  symlinks planted at the first 3 names under a private TMPDIR, by another process ->
@@ -84,6 +84,7 @@
 #   m. 6.7.15's verbs (unlink after a read-back by name) -> axis 4b; the .tcyr 6 (`_cr_private`)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=regression_capture_exclusive
 
@@ -373,14 +374,7 @@ pdead=$(LC_ALL=C sort -u "$W/pesites" | LC_ALL=C comm -13 - "$W/allow5")
 if command -v wine > /dev/null 2>&1 && command -v winepath > /dev/null 2>&1; then
     # A PRIVATE prefix under $W (never ~/.wine), its HOME and cache with it; torn down on exit.
     WP="$W/wine"; WHM="$W/whome"; mkdir -p "$WHM" "$W/wrun"
-    _wine_down() {
-        [ -d "$WP" ] || return 0
-        _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-        WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-        WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-        rm -rf "$_ws" || true
-    }
-    trap '_wine_down; rm -rf "$W"' EXIT
+    trap '_wine_down "$WP"; rm -rf "$W"' EXIT
     a5b=0
     if ( cd "$ROOT" && "$CC" < src/main_win.cyr > "$W/cc_win" 2> /dev/null ) && chmod +x "$W/cc_win" \
        && ( cd "$ROOT" && "$W/cc_win" < cbt/cyrius.cyr > "$W/cyrius.exe" 2> "$W/pe.err" ) && [ -s "$W/cyrius.exe" ]; then

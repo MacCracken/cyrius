@@ -56,14 +56,16 @@
 #   `_io_write_full`'s `w == 0` guard has no mutant: a 0-byte write is unreachable on a regular
 #   file here. It is a HANG guard (an endless loop making no progress), documented not claimed.
 # Real tree -> PASS.
+# Re-run by programs/dev/mutate.cyr (6.7.22): d, one write(2) and its count returned.
+# mutant: one_write lib/io.cyr _io_write_full "        off += w;\n" => "        return w;\n" -> "axis 2: file_write_all returned"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: io_write_all_never_short: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: io_write_all_never_short: no compiler at $CC"; exit 1; }
 
 LEN=4096
 

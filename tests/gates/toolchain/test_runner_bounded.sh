@@ -82,7 +82,7 @@ case "${TMPDIR:-}" in /*) CTB=$(printf '%s' "$TMPDIR" | sed 's:/*$::'); [ -n "$C
 export CTB
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CY="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 fails=0
 
 check() {
@@ -90,9 +90,9 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-for b in cyrius cycc; do
-    if [ ! -x "$ROOT/build/$b" ]; then
-        echo "FAIL: test-runner-bounded — build/$b not built"
+for b in "$ROOT/build/cyrius" "$CC"; do
+    if [ ! -x "$b" ]; then
+        echo "FAIL: test-runner-bounded — $b not built"
         exit 1
     fi
 done
@@ -100,8 +100,12 @@ done
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: test_runner_bounded: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home/bin"
-cp "$ROOT/build/cycc" "$T/home/bin/cycc"
-chmod +x "$T/home/bin/cycc"
+# The tree's CLI with the compiler under test beside it: it prefers the cycc in its own directory
+# (find_tools, cbt/core.cyr), so run out of build/ it compiled every fixture with build/cycc.
+# CHANGELOG [6.7.22]
+CY="$T/home/bin/cyrius"
+cp "$CC" "$T/home/bin/cycc" && cp "$ROOT/build/cyrius" "$CY" && chmod +x "$T/home/bin/cycc" "$CY" \
+  || { echo "FAIL: test-runner-bounded — cannot stage the CLI beside $CC"; exit 1; }
 # The hermetic home needs a lib/ as well as a bin/: `_auto_deps()` resolves the
 # manifest's [deps].stdlib out of CYRIUS_HOME/lib, and a home with only bin/ fails
 # the whole build with `cannot find cyrius stdlib`. That is not a neutral omission —
@@ -322,7 +326,9 @@ fi
 # SIGKILL deliberately: a SIGTERM could be caught by a parent-side handler, and this
 # axis is about what survives when the parent gets no chance to do anything at all.
 echo "axis 2 — ⭐ SIGKILLing the runner does not leave the child running:"
-CYRIUS_TEST_TIMEOUT=0 "$CY" test "$T/hang.tcyr" > "$T/o.out" 2> "$T/o.err" &
+# From $T: in the cyrius source repo's root the CLI takes ./build/cycc, whatever sits beside it. `exec`, so
+# $! is the runner itself. CHANGELOG [6.7.22]
+( cd "$T" && CYRIUS_TEST_TIMEOUT=0 && export CYRIUS_TEST_TIMEOUT && exec "$CY" test "$T/hang.tcyr" ) > "$T/o.out" 2> "$T/o.err" &
 runner=$!
 child=""
 i=0
@@ -553,7 +559,7 @@ sys_waitpid(pp, &st, 0);
 sys_exit(rc);
 WIN
 rc=0
-( cd "$ROOT" && "$ROOT/build/cycc" < "$T/win.cyr" > "$T/win" 2> "$T/win.err" ) || rc=$?
+( cd "$ROOT" && "$CC" < "$T/win.cyr" > "$T/win" 2> "$T/win.err" ) || rc=$?
 if [ "$rc" = 0 ]; then
     chmod +x "$T/win"
     rc=0; timeout 60 "$T/win" || rc=$?
@@ -575,7 +581,7 @@ echo "axis 9 — 'cyrius test' fails a test whose assert summary is missing, emp
 # ANTI-VACUOUS (review of b20b36a3): "nonzero rc" alone is satisfied by ANY failure — a compile
 # or include error, a crash, a usage error — so once B10 turned these rows green nothing would
 # pin that the SUMMARY GRADING is what failed them. Three things close that:
-#   (a) a PREMISE per fixture: compiled with build/cycc and run bare, it exits 0 — so the only
+#   (a) a PREMISE per fixture: compiled with $CC and run bare, it exits 0 — so the only
 #       way `cyrius test` can score it nonzero is by reading its output;
 #   (b) a POSITIVE CONTROL in the same staged dir, through the same verb: fine.tcyr exits 0 and
 #       its `1 passed, 0 failed` reaches the user — the dir, the includes and the runner work;
@@ -601,7 +607,7 @@ sum_marker() {
 # raw `include "lib/..."` resolves against $T/lib.
 for n in die_early main_twice zero; do
     rc=0
-    ( cd "$T" && "$ROOT/build/cycc" < "$T/sum/$n.tcyr" > "$T/sum_$n.bin" 2> /dev/null ) || rc=$?
+    ( cd "$T" && "$CC" < "$T/sum/$n.tcyr" > "$T/sum_$n.bin" 2> /dev/null ) || rc=$?
     if [ "$rc" = 0 ]; then
         chmod +x "$T/sum_$n.bin"
         ( cd "$T" && timeout 60 "$T/sum_$n.bin" > "$T/sum_$n.bare" 2>&1 ) || rc=$?
@@ -707,7 +713,7 @@ _mut_cli() {   # $1 = tag, $2 = sed program over cbt/commands/tests.cyr
     [ -d "$ROOT/src" ] && ln -s "$ROOT/src" "$T/mcli.$1/src"
     sed "$2" "$ROOT/cbt/commands/tests.cyr" > "$T/mcli.$1/cbt/commands/tests.cyr"
     if cmp -s "$T/mcli.$1/cbt/commands/tests.cyr" "$ROOT/cbt/commands/tests.cyr"; then echo "no-edit"; return 0; fi
-    ( cd "$T/mcli.$1" && "$ROOT/build/cycc" < cbt/cyrius.cyr > "$T/mcli.$1/cyrius" 2> "$T/mcli.$1/err" ) || { echo "no-build"; return 0; }
+    ( cd "$T/mcli.$1" && "$CC" < cbt/cyrius.cyr > "$T/mcli.$1/cyrius" 2> "$T/mcli.$1/err" ) || { echo "no-build"; return 0; }
     chmod +x "$T/mcli.$1/cyrius"
     echo built
 }

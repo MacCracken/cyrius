@@ -30,6 +30,9 @@
 #   P5. the control's "must be rejected" file made canonical          -> RED (control)
 #   P6. programs/cyrfmt.cyr absent (the checker cannot be built)      -> RED, by name
 #   Real tree -> GREEN.
+# Re-run by programs/dev/mutate.cyr (6.7.22): P1, and a checker that accepts everything.
+# mutant: body_dedented cbt/commands/clean.cyr cmd_clean "    var ci = 0;\n" => "  var ci = 0;\n" -> "sweep: 1 tracked .cyr are not canonically formatted"
+# mutant: inert_checker programs/cyrfmt.cyr _fmt_one "if (load8(buf + di) != load8(_out_buf + di)) { di = lim; }" => "if (load8(buf + di) != load8(_out_buf + di)) { return 0; }" -> "control: a deliberately mis-indented file was ACCEPTED"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -42,8 +45,8 @@ fail=0
 # absent on a fresh checkout (the control caught exactly that, as `tool not found`), and a
 # STALE build/cyrfmt would judge this tree by an older contract. The sibling gate
 # `cyrfmt_string_continuation.sh` builds from source for the same reason.
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL tracked_sources_canonically_formatted: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL tracked_sources_canonically_formatted: no compiler at $CC"; exit 1; }
 [ -f programs/cyrfmt.cyr ] || { echo "FAIL tracked_sources_canonically_formatted: programs/cyrfmt.cyr is missing"; exit 1; }
 cat programs/cyrfmt.cyr | "$CC" > "$D/cyrfmt" 2>"$D/cyrfmt.err" || true
 [ -s "$D/cyrfmt" ] || { echo "FAIL tracked_sources_canonically_formatted: cyrfmt did not compile"; sed -n '1,10p' "$D/cyrfmt.err"; exit 1; }

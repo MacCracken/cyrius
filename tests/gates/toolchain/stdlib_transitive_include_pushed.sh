@@ -15,15 +15,32 @@
 # ⛔ Not confined to `[deps].stdlib`: `_dep_pull_leaves` calls the same fn with is_top=1 for
 # the `requires` key and `dist/<pkg>.deps`, so a bundle whose sidecar lists leaves in an
 # unlucky order handed the identical failure to every consumer of that bundle.
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22): the seen path's push dropped (the filed defect), the copy path's
+# push no longer held to top-level entries, the directory family given a flat include. The first one left axes 1
+# and 2 green: axis 5 was written for it.
+# mutant: seen_no_push cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "_dep_push_include_once(mod_name);" => "" -> "axis 5: stdlib = [\"zz_pull\", \"zz_leaf\"] does not build"
+# mutant: transitive_pushed cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (is_top == 1) { vec_push(_dep_includes, dst_full); }" => "vec_push(_dep_includes, dst_full);" -> "axis 3: a push site lost its is_top gate"
+# mutant: family_flat_include cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (file_exists(_cyr_path(stdlib_dir, mod_name)) == 1) {" => "if (is_top == 1) {" -> "axis 4: a directory-family leaf declared in BOTH"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-command -v cyrius >/dev/null 2>&1 || { echo "SKIP: cyrius CLI not on PATH"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
 R="docs/development/issues/repros/2026-08-17-stdlib-transitive-pull-drops-top-level-include.sh"
 [ -f "$R" ] || { echo "SKIP: repro script $R missing"; exit 77; }
+for b in "$ROOT/build/cyrius" "$CC"; do [ -x "$b" ] || { echo "FAIL: stdlib_transitive_include_pushed: no $b"; exit 1; }; done
+# 6.7.22: `cyrius` is this tree's CLI in a throwaway home whose cycc is $CYCC. The gate ran whatever `cyrius`
+# $PATH held: the installed release by hand, and a SKIP where there was none. CHANGELOG [6.7.22]
+V=$(tr -d '[:space:]' < VERSION)
+H=$(mktemp -d) && [ -d "$H" ] || { echo "FAIL: stdlib_transitive_include_pushed: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$H"' EXIT
+mkdir -p "$H/bin" "$H/versions/$V" && cp "$CC" "$H/bin/cycc" && cp build/cyrius "$H/bin/cyrius" && chmod +x "$H/bin/cycc" "$H/bin/cyrius" \
+  && cp -R lib "$H/versions/$V/lib" && ln -s "versions/$V/lib" "$H/lib" || { echo "FAIL: stdlib_transitive_include_pushed: cannot stage the CLI and the stdlib"; exit 1; }
+CYRIUS_HOME="$H" PATH="$H/bin:$PATH"
+export CYRIUS_HOME PATH
 fail=0
 
-OUT=$(sh "$R" "$(cat VERSION)" 2>&1 || true)
+OUT=$(sh "$R" "$V" 2>&1 || true)
 
 # The repro prints, per case, "'undefined clock_now_ns': N" and "binary emitted : YES|NO".
 und=$(printf '%s\n' "$OUT" | grep -c "undefined clock_now_ns': [1-9]" || true)
@@ -147,6 +164,28 @@ else
     fi
 fi
 rm -rf "$D4" "$FD"
+
+# --- axis 5 (6.7.22): the filed shape on two leaves of the gate's own ---
+# The repro above needs a leaf pulled in through an include this target does NOT take. `async` was one until
+# lib/async.cyr came to include lib/chrono.cyr itself on Linux; since then both its orderings build with the
+# filed defect put back, and axes 1-2 hold the repro alone. `zz_pull` names `zz_leaf` under a Windows #ifdef, so
+# only the resolver's push brings zz_leaf in here, in either order, whatever the stdlib's own includes become.
+printf '#ifdef CYRIUS_TARGET_WIN\ninclude "lib/zz_leaf.cyr"\n#endif\nfn zz_pull(): i64 { return 40; }\n' > "$H/versions/$V/lib/zz_pull.cyr"
+printf 'fn zz_leaf(): i64 { return 2; }\n' > "$H/versions/$V/lib/zz_leaf.cyr"
+for order in '"zz_pull", "zz_leaf"' '"zz_leaf", "zz_pull"'; do
+    rm -rf "$H/p5"; mkdir -p "$H/p5/src"
+    printf '[package]\nname = "zz"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps]\nstdlib = ["syscalls", %s]\n' "$V" "$order" > "$H/p5/cyrius.cyml"
+    printf 'syscall(60, zz_pull() + zz_leaf());\n' > "$H/p5/src/main.cyr"
+    e5=0; ( cd "$H/p5" && cyrius build src/main.cyr build/zz ) > "$H/p5/log" 2>&1 || e5=$?
+    if [ "$e5" -ne 0 ] || [ ! -s "$H/p5/build/zz" ]; then
+        echo "  FAIL axis 5: stdlib = [$order] does not build — zz_leaf, pulled in by zz_pull first, got no include of its own"
+        grep -m2 'error' "$H/p5/log" | sed 's/^/      /' || true
+        fail=1; continue
+    fi
+    e5=0; "$H/p5/build/zz" > /dev/null 2>&1 || e5=$?
+    if [ "$e5" -eq 42 ]; then echo "  ok axis 5: stdlib = [$order] builds and runs (42)"
+    else echo "  FAIL axis 5: stdlib = [$order] exits $e5, not 42"; fail=1; fi
+done
 
 [ "$fail" -eq 0 ] || { echo "FAIL: stdlib-transitive-include-pushed"; exit 1; }
 echo "PASS: stdlib-transitive-include-pushed — a transitively-pulled module still gets its top-level include, order-independently"

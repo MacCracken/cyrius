@@ -26,28 +26,34 @@
 # Blast radius measured before landing: of ~180 sibling repos, 94 begin honouring a pin
 # they had been ignoring and all 94 have that version installed; 0 would hit the
 # "pinned version is not installed" hard error.
+#
+# 6.7.22: the pinned version is a stand-in in this gate's own home. It was any other version installed on the
+# box, so with one installed axes 1 and 3 did not run and the gate was a SKIP.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the filename probe back; the name matched as a prefix; the
+# cyrius repo redirected like any other.
+# mutant: filename_probe cbt/cyrius.cyr _try_redirect_to_pinned "if (_dep_is_cyrius_source_repo() == 1) { return 0; }" => "if (file_exists(\"src/main.cyr\") == 1) { return 0; }" -> "axis 1: consumer with src/main.cyr"
+# mutant: name_prefix cbt/deps/lock.cyr _dep_is_cyrius_source_repo "return streq(nm, \"cyrius\");" => "return memeq(nm, \"cyrius\", 6);" -> "axis 3: 'cyrius-x'"
+# mutant: no_exemption cbt/cyrius.cyr _try_redirect_to_pinned "if (_dep_is_cyrius_source_repo() == 1) { return 0; }" => "" -> "axis 2: a repo named 'cyrius' tried to redirect"
+# CHANGELOG [6.7.22]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CYRIUS=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
-[ -x "$CYRIUS" ] || CYRIUS=$(command -v cyrius)
-HOMEDIR=${CYRIUS_HOME:-"$HOME/.cyrius"}
+[ -x "$CYRIUS" ] || { echo "FAIL: pin_redirect_honours_manifest: no CLI at $CYRIUS"; exit 1; }
 VER=$(cat "$ROOT/VERSION")
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: pin_redirect_honours_manifest: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: pin_redirect_honours_manifest: $1"; exit 1; }
 
-# Pick any installed version that is NOT the current one. Without a second version there is
-# nothing to redirect TO, so axes 1 and 3 cannot run — announced by name, never silent.
-OTHER=""
-if [ -d "$HOMEDIR/versions" ]; then
-    for d in "$HOMEDIR"/versions/*/; do
-        v=$(basename "$d")
-        [ "$v" = "$VER" ] && continue
-        [ -x "$d/bin/cyrius" ] || continue
-        OTHER="$v"; break
-    done
-fi
+# This gate's own home, holding the version the fixtures pin: a stand-in whose `cyrius` says which one it
+# is. The redirect is an execve of versions/<pin>/bin/cyrius, so what it lands on needs no more.
+OTHER=0.0.2
+CYRIUS_HOME="$WORK/home"; export CYRIUS_HOME
+unset CYRIUS_RESOLVED
+mkdir -p "$CYRIUS_HOME/versions/$OTHER/bin"
+printf '#!/bin/sh\necho "cyrius %s"\n' "$OTHER" > "$CYRIUS_HOME/versions/$OTHER/bin/cyrius"
+chmod +x "$CYRIUS_HOME/versions/$OTHER/bin/cyrius"
 
 mk() {  # mk <dir> <package-name> <pin> <with-src-main>
     mkdir -p "$WORK/$1"
@@ -58,35 +64,31 @@ mk() {  # mk <dir> <package-name> <pin> <with-src-main>
     fi
 }
 
-if [ -z "$OTHER" ]; then
-    echo "  axes 1+3 SKIPPED: no second cyrius version installed under $HOMEDIR/versions"
-else
-    # ── axis 1: THE FIX — a consumer WITH src/main.cyr honours its pin ───────────────
-    mk a probe "$OTHER" yes
-    # awk reads the whole --version output: a `head -1` closed the pipe early and the CLI's SIGPIPE
-    # (141) ended the gate under pipefail before any axis ran
-    GOT=$(cd "$WORK/a" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
-    [ "$GOT" = "$OTHER" ] || fail "axis 1: consumer with src/main.cyr reported '$GOT', expected the pinned '$OTHER' — the redirect was skipped"
+# ── axis 1: THE FIX — a consumer WITH src/main.cyr honours its pin ───────────────
+mk a probe "$OTHER" yes
+# awk reads the whole --version output: a `head -1` closed the pipe early and the CLI's SIGPIPE
+# (141) ended the gate under pipefail before any axis ran
+GOT=$(cd "$WORK/a" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+[ "$GOT" = "$OTHER" ] || fail "axis 1: consumer with src/main.cyr reported '$GOT', expected the pinned '$OTHER' — the redirect was skipped"
 
-    # ── axis 1b: control — the same tree WITHOUT src/main.cyr already worked ─────────
-    # If this ever diverges from axis 1, the identity test has started depending on a
-    # file again, which is the whole defect class.
-    mk b probe "$OTHER" no
-    GOTB=$(cd "$WORK/b" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
-    [ "$GOTB" = "$OTHER" ] || fail "axis 1b: control reported '$GOTB', expected '$OTHER'"
-    [ "$GOT" = "$GOTB" ] || fail "axis 1b: presence of src/main.cyr changed the result ($GOT vs $GOTB) — the conflation is back"
+# ── axis 1b: control — the same tree WITHOUT src/main.cyr already worked ─────────
+# If this ever diverges from axis 1, the identity test has started depending on a
+# file again, which is the whole defect class.
+mk b probe "$OTHER" no
+GOTB=$(cd "$WORK/b" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+[ "$GOTB" = "$OTHER" ] || fail "axis 1b: control reported '$GOTB', expected '$OTHER'"
+[ "$GOT" = "$GOTB" ] || fail "axis 1b: presence of src/main.cyr changed the result ($GOT vs $GOTB) — the conflation is back"
 
-    # ── axis 3: exact-name match — `cyrius-x` must NOT count as the cyrius repo ──────
-    # _dep_is_cyrius_source_repo matches [package].name exactly. A prefix/substring test
-    # would silently exempt every cyrius-* project from pinning.
-    mk c cyrius-x "$OTHER" yes
-    GOTC=$(cd "$WORK/c" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
-    [ "$GOTC" = "$OTHER" ] || fail "axis 3: 'cyrius-x' reported '$GOTC' — it was wrongly treated as the cyrius source repo"
-fi
+# ── axis 3: exact-name match — `cyrius-x` must NOT count as the cyrius repo ──────
+# _dep_is_cyrius_source_repo matches [package].name exactly. A prefix/substring test
+# would silently exempt every cyrius-* project from pinning.
+mk c cyrius-x "$OTHER" yes
+GOTC=$(cd "$WORK/c" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+[ "$GOTC" = "$OTHER" ] || fail "axis 3: 'cyrius-x' reported '$GOTC' — it was wrongly treated as the cyrius source repo"
 
 # ── axis 2: ANTI-VACUOUS — a repo named `cyrius` still SKIPS the redirect ────────────
-# This is what fails if the guard is deleted rather than corrected. It must run even with
-# no second version installed, because it asserts the redirect does NOT happen.
+# This is what fails if the guard is deleted rather than corrected: its pin is not installed, so a
+# redirect ends in "not installed", not in another version's output.
 mk d cyrius "0.0.1-absent" yes
 set +e
 OUT=$(cd "$WORK/d" && "$CYRIUS" --version 2>&1); RC=$?
@@ -95,10 +97,4 @@ set -e
 GOTD=$(printf '%s' "$OUT" | awk 'NR == 1 { print $2 }')
 [ "$GOTD" = "$VER" ] || fail "axis 2: repo named 'cyrius' reported '$GOTD', expected the running $VER"
 
-if [ -z "$OTHER" ]; then
-    # 6.6.11 (K1): axes 1+3 could not run — a SKIP (77), never a PASS.
-    echo "SKIP: pin_redirect_honours_manifest — axes 1+3 need a second installed cyrius version (axis 2 passed; exit 77: a SKIP, not a PASS)"
-    exit 77
-else
-    echo "PASS: pin_redirect_honours_manifest (4 axes: pin honoured with src/main.cyr, control, exact-name, cyrius-repo exempt)"
-fi
+echo "PASS: pin_redirect_honours_manifest (4 axes: pin honoured with src/main.cyr, control, exact-name, cyrius-repo exempt)"

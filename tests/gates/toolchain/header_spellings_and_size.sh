@@ -45,7 +45,7 @@
 # decision A, user 2026-10-13). The verb never read past the parameter list's `)`: a 9-16 B struct,
 # a dyn and a two-value return (rax:rdx / x0:x1) and a >16 B struct (a hidden result pointer) all
 # printed `cyr_val f(..)`. H7 the filed repro verbatim (and the `_WIN64` guard as cc -E reads it);
-# H8 31 field shapes sized against `sizeof` compiled by build/cycc, then the class boundaries
+# H8 31 field shapes sized against `sizeof` compiled by $CYCC, then the class boundaries
 # (3 / 8 B a word, 9 / 16 B the pair, 17 B three words) and a two-value return — cycc lands it in
 # rax:rdx on x86_64 but x0:x2 on aarch64, so its cyr_val2 prototype is x86_64 SysV only (the
 # guard read by cc -E and clang's aarch64 / Windows targets); H9 every refusal by name, rc 1; H10
@@ -121,7 +121,7 @@
 # mutant: opens_line cbt/srcscan.cyr _src_fn_item "if (at < 0) {" => "if (at < 0 || _src_opens_line(w.buf, s) == 0) {" -> "H15 the filed a.cyr"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CY="$ROOT/build/cyrius"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: header_spellings_and_size: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -140,8 +140,14 @@ check() {
 # has <out-file> <exact prototype line>
 has() { grep -cxF "$2" "$1" || true; }
 
-[ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
+[ -x "$ROOT/build/cyrius" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
+[ -x "$CC" ] || { echo "  FAIL: no compiler at $CC"; exit 1; }
 cd "$D" || exit 2
+# The tree's CLI with the compiler under test beside it: it prefers the cycc in its own directory
+# (find_tools, cbt/core.cyr), so run out of build/ H5's doctest compiled with build/cycc. CHANGELOG [6.7.22]
+mkdir -p "$D/home/bin" && cp "$CC" "$D/home/bin/cycc" && cp "$ROOT/build/cyrius" "$D/home/bin/cyrius" \
+  && chmod +x "$D/home/bin/cycc" "$D/home/bin/cyrius" || { echo "  FAIL: cannot stage the CLI beside $CC"; exit 1; }
+CY="$D/home/bin/cyrius"
 
 # ── H1: every spelling the compiler accepts; not `_` names, not a comment, not a string.
 echo "H1 — every public declaration spelling gets a prototype:"
@@ -198,10 +204,9 @@ check "and says so" 1 "$(grep -c 'cannot read' o4 || true)"
 
 # ── H5: the sibling fixed 64 KiB read in `cyrius doctest` (same file, same fix). An
 # example past the cut silently did not exist — neither run nor counted — so a FAILING
-# example there read "1 passed, 0 failed", rc=0. The compiler is pinned to this tree's
-# build/cycc through a throwaway CYRIUS_HOME, so the axis never reads the live store.
+# example there read "1 passed, 0 failed", rc=0. The compiler is the one
+# beside the CLI, in a throwaway CYRIUS_HOME, so the axis never reads the live store.
 echo "H5 — cyrius doctest reads a >64 KiB file whole:"
-mkdir -p "$D/home/bin" && ln -s "$ROOT/build/cycc" "$D/home/bin/cycc"
 { printf '# >>> syscall(60, 3);\n# === 3\nfn dt_a(): i64 { return 1; }\n'
   awk 'BEGIN{for(j=0;j<1300;j++) print "# filler line to push the next example past the old 64 KiB doctest read"}'
   printf 'fn dt_z(): i64 { return 1; }\n# >>> syscall(60, 4);\n# === 5\nfn dt_b(): i64 { return 1; }\n'; } > dt.cyr
@@ -253,7 +258,7 @@ fi
 
 # ── H8: the scanner's struct sizes ARE the compiler's. Every field shape is padded with two
 # untyped fields (so each struct is over 16 B and its header line names its size) and the size
-# the header prints is compared with `sizeof` compiled by build/cycc. Then the class boundaries.
+# the header prints is compared with `sizeof` compiled by $CC. Then the class boundaries.
 echo "H8 — every field shape sized as the compiler sizes it; the class boundaries:"
 SHAPES='f;|f: i8;|f: u8;|f: i16;|f: u16;|f: i32;|f: u32;|f: f32;|f: i64;|f: u64;|f: f64;|f: bool;|f: cstring;|f: Str;|f: Option;|f: Result;|f: Tagged;|f: *Q3;|f: **u8;|f: *Box<i64>;|f: Vec<i64>;|f: Vec;|f: E;|f: Q3;|f: R24;|f: UU;|f: (i64, i64);|f: (i64, f64, bool);|f: dyn Show;|a: u8; b: u16; c: u32; d: f32;|x: Q3; y: C2;'
 { echo 'include "lib/str.cyr"'
@@ -274,7 +279,7 @@ k=0; while [ "$k" -lt "$nshapes" ]; do k=$((k + 1)); echo "fn rz$k(): Z$k { var 
   echo 'fn pz(n): i64 { var d[24]; var i = 22; store8(&d + 23, 10); if (n == 0) { store8(&d + i, 48); i = i - 1; } while (n > 0) { store8(&d + i, 48 + n % 10); n = n / 10; i = i - 1; } syscall(1, 1, &d + i + 1, 23 - i); return 0; }'
   k=0; while [ "$k" -lt "$nshapes" ]; do k=$((k + 1)); echo "pz(sizeof(Z$k));"; done
   echo 'syscall(60, 0);'; } > szp.cyr
-{ (cd "$ROOT" && "$ROOT/build/cycc" < "$D/szp.cyr" > "$D/szp" 2> "$D/szp.err") && chmod +x szp && ./szp > sz.cc 2> /dev/null; } || :
+{ (cd "$ROOT" && "$CC" < "$D/szp.cyr" > "$D/szp" 2> "$D/szp.err") && chmod +x szp && ./szp > sz.cc 2> /dev/null; } || :
 check "the compiler sized every shape (the probe compiled and ran)" "$nshapes" "$(grep -c . sz.cc 2> /dev/null || echo 0)"
 rc8=0; "$CY" header szh.cyr > o8 2> e8 || rc8=$?
 check "exit 0 (every shape sizable)" 0 "$rc8"
@@ -328,7 +333,7 @@ check "a return annotation on the line after the list's ')'" 1 "$(has o8b 'cyr_v
 # then every one of the twelve vector names. Mutation: the 6.7.11 word restored → these rows RED.
 printf '%s\n' 'fn rv2(a): f64v2 { var v: f64v2; return v; }' 'fn rv4(): f64v4 { var v: f64v4; return v; }' \
   'fn ri4(): i32v4 { var v: i32v4; return v; }' > vec.cyr
-(cd "$ROOT" && "$ROOT/build/cycc" < "$D/vec.cyr" > "$D/vec.bin" 2> /dev/null) && vrc=0 || vrc=$?
+(cd "$ROOT" && "$CC" < "$D/vec.cyr" > "$D/vec.bin" 2> /dev/null) && vrc=0 || vrc=$?
 check "the filed vec.cyr builds with cycc" 0 "$vrc"
 rcv=0; "$CY" header vec.cyr > o8v 2> e8v || rcv=$?
 check "vector returns: exit 1" 1 "$rcv"
@@ -354,7 +359,7 @@ check "... no pv prototype; pr (: Result) stays cyr_val; the header closes" "0 1
 printf '%s\n' 'include "lib/tagged.cyr"' 'fn p4(v: f64v4): i64 { return 0; }' 'fn pi4(v: i32v4, x): i64 { return x; }' \
   'fn pm(a, w :f64v2, b = 2): i64 { return a + b; }' 'fn po(o: Option, t: Tagged): i64 { return o; }' \
   'fn pp(v: *f64v2): i64 { return v; }' 'fn pd(a: f64, n: i64): i64 { return n; }' > vp.cyr
-(cd "$ROOT" && "$ROOT/build/cycc" < "$D/vp.cyr" > "$D/vp.bin" 2> /dev/null) && vprc=0 || vprc=$?
+(cd "$ROOT" && "$CC" < "$D/vp.cyr" > "$D/vp.bin" 2> /dev/null) && vprc=0 || vprc=$?
 check "vp.cyr builds with cycc" 0 "$vprc"
 rcvp=0; "$CY" header vp.cyr > o8q 2> e8q || rcvp=$?
 check "vector parameters: exit 1, three refusals" "1 3" "$rcvp $(grep -c '^error: ' e8q || true)"
@@ -376,11 +381,11 @@ printf '%s\n' 'struct VB { v: Vec; p1; p2; }' 'struct Vec { a; b; c; }' 'struct 
 { cat vo.cyr
   echo 'fn pz(n): i64 { var d[24]; var i = 22; store8(&d + 23, 10); if (n == 0) { store8(&d + i, 48); i = i - 1; } while (n > 0) { store8(&d + i, 48 + n % 10); n = n / 10; i = i - 1; } syscall(1, 1, &d + i + 1, 23 - i); return 0; }'
   echo 'pz(sizeof(VA)); syscall(60, 0);'; } > vop.cyr
-rcvo=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/vop.cyr" > "$D/vop" 2> "$D/vop.err") || rcvo=$?
+rcvo=0; (cd "$ROOT" && "$CC" < "$D/vop.cyr" > "$D/vop" 2> "$D/vop.err") || rcvo=$?
 check "cycc refuses the field whose struct Vec is declared below it, by name, once" "1 1 1" \
     "$rcvo $(grep -c "^error:<source>:1:16: struct field type 'Vec' is declared after its use; declare it before 'VB'" vop.err || true) $(grep -c '^error' vop.err || true)"
 grep -v 'struct VB' vop.cyr > vopa.cyr
-{ (cd "$ROOT" && "$ROOT/build/cycc" < "$D/vopa.cyr" > "$D/vopa" 2> /dev/null) && chmod +x vopa && ./vopa > vo.cc 2> /dev/null; } || :
+{ (cd "$ROOT" && "$CC" < "$D/vopa.cyr" > "$D/vopa" 2> /dev/null) && chmod +x vopa && ./vopa > vo.cc 2> /dev/null; } || :
 check "cycc's sizeof: struct Vec above the field 40 B" "40" "$(paste -sd' ' vo.cc 2> /dev/null)"
 printf '%s\n' 'fn rva(): VA { var z: VA; return z; }' 'fn rvb(): VB { var z: VB; return z; }' >> vo.cyr
 rc8d=0; "$CY" header vo.cyr > o8d 2> e8d || rc8d=$?
@@ -442,7 +447,7 @@ echo "H11 — a C caller links against the repro and reads every value:"
 if [ "$CCX86" = 1 ]; then
     cp o7 ffi.h
     { echo 'object;'; cat "$REPRO"; } > lib.cyr
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/lib.cyr" > "$D/lib.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/lib.cyr" > "$D/lib.o" 2> /dev/null) || :
     cat > caller.c <<'CEOF'
 #include <stdio.h>
 #include "ffi.h"
@@ -479,7 +484,7 @@ CEOF
     printf '%s\n' 'object;' 'struct B17 { a: u8; b; c; }' \
       'fn rt(a): (i64, i64) { return (a + 1, a + 2); }' 'fn rtf(a): (f64, i64) { return (f64_from(a), a); }' \
       'fn rb17(x): B17 { var z: B17; z.a = 7; z.b = x; z.c = x + 1; return z; }' > lib2.cyr
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/lib2.cyr" > "$D/lib2.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/lib2.cyr" > "$D/lib2.o" 2> /dev/null) || :
     "$CY" header lib2.cyr > ffi2.h 2> /dev/null || :
     cat > caller2.c <<'CEOF'
 #include <stdio.h>
@@ -555,8 +560,8 @@ sed -e 's/^fn ok_via(a, v): Result {$/fn ok_via(a, v): i64 {/' -e 's/^fn err_via
     "$ROOT/lib/result.cyr" > old/lib/result.cyr
 check "the 6.7.12 copy differs from lib/result.cyr in the two signatures alone" 2 "$(diff "$ROOT/lib/result.cyr" old/lib/result.cyr | grep -c '^> fn [a-z_]*(a, [ve]): i64 {$' || true)"
 cp "$ROOT/tests/tcyr/stdlib/result_allocator_via.tcyr" via.tcyr
-vrc=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/via.tcyr" > "$D/via_new" 2> /dev/null) || vrc=$?
-vro=0; (cd "$D/old" && "$ROOT/build/cycc" < "$D/via.tcyr" > "$D/via_old" 2> /dev/null) || vro=$?
+vrc=0; (cd "$ROOT" && "$CC" < "$D/via.tcyr" > "$D/via_new" 2> /dev/null) || vrc=$?
+vro=0; (cd "$D/old" && "$CC" < "$D/via.tcyr" > "$D/via_old" 2> /dev/null) || vro=$?
 check "a caller (result_allocator_via.tcyr: ok_via, err_via, net.cyr's sock_*_a) compiles byte-identical to the : i64 spelling" \
     "0 0 same" "$vrc $vro $(cmp -s via_new via_old && echo same || echo differ)"
 # 6.7.14 — the same for lib/net.cyr's sock_send_a / sock_recv_a, which return ok_via / err_via's pair
@@ -583,8 +588,8 @@ for src in via npr; do
         t=${tw%%:*}; w=${tw#*:}
         for side in new old14 old14p; do
             dir="$ROOT"; [ "$side" = new ] || dir="$D/$side"
-            if [ "$w" = 1 ]; then (cd "$dir" && CYRIUS_TARGET_WIN=1 "$ROOT/build/cycc" < "$D/$src.tcyr" > "$D/$src.$t.$side" 2> /dev/null) || nbad="$nbad $src/$t/$side:rc"
-            else (cd "$dir" && "$ROOT/build/cycc" < "$D/$src.tcyr" > "$D/$src.$t.$side" 2> /dev/null) || nbad="$nbad $src/$t/$side:rc"; fi
+            if [ "$w" = 1 ]; then (cd "$dir" && CYRIUS_TARGET_WIN=1 "$CC" < "$D/$src.tcyr" > "$D/$src.$t.$side" 2> /dev/null) || nbad="$nbad $src/$t/$side:rc"
+            else (cd "$dir" && "$CC" < "$D/$src.tcyr" > "$D/$src.$t.$side" 2> /dev/null) || nbad="$nbad $src/$t/$side:rc"; fi
         done
         cmp -s "$src.$t.new" "$src.$t.old14" || nbad="$nbad $src/$t:differs-from-i64"
         cmp -s "$src.$t.new" "$src.$t.old14p" && nbad="$nbad $src/$t:probe-identical"
@@ -654,7 +659,7 @@ for fa in parse:1:5 opt:1:5 tg:1:5 mk:1:5 w:1:5 w2:1:5 ai:1:5 sv:1:5 early:1:5 l
           nn:0: sn:0: cl:0:5 bx:0:5 tagonly:0:5 plain:0:5 callplain:0:5; do
     fnm=${fa%%:*}; rest=${fa#*:}; want=${rest%%:*}; arg=${rest#*:}
     { cat pr.cyr; echo "var z = $fnm($arg);"; echo 'syscall(60, 0);'; } > pr1.cyr
-    prc=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/pr1.cyr" > /dev/null 2> "$D/pr1.err") || prc=$?
+    prc=0; (cd "$ROOT" && "$CC" < "$D/pr1.cyr" > /dev/null 2> "$D/pr1.err") || prc=$?
     got=0; [ "$prc" = 0 ] || got=compile-error   # a word fn's bind must COMPILE, not merely not say it
     grep -q 'returns two values — bind both' pr1.err && got=1
     hv=$(hverdict "$fnm" "$want")
@@ -680,9 +685,9 @@ check "the filed qm.cyr: q2 refused by name through 'parse(..)?', exit 1" "1 1" 
 check "... no q2 prototype; parse still cyr_val2; the header closes" "0 1 1" \
     "$(grep -c 'q2(' o12q || true) $(has o12q 'cyr_val2 parse(cyr_val x);   /* returns Result: the tag in w0, the payload in w1 */') $(has o12q '#endif /* CYRIUS_FFI_H */')"
 { cat qm.cyr; echo 'var z = q2(5);'; echo 'syscall(60, z);'; } > qm1.cyr
-(cd "$ROOT" && "$ROOT/build/cycc" < "$D/qm1.cyr" > /dev/null 2> "$D/qm1.err") || :
+(cd "$ROOT" && "$CC" < "$D/qm1.cyr" > /dev/null 2> "$D/qm1.err") || :
 { cat qm.cyr; echo 'var t, v = q2(0 - 3);'; echo 'syscall(60, t * 10 + v);'; } > qm3.cyr
-qrc=0; { (cd "$ROOT" && "$ROOT/build/cycc" < "$D/qm3.cyr" > "$D/qm3" 2> /dev/null) && chmod +x qm3 && ./qm3; } || qrc=$?
+qrc=0; { (cd "$ROOT" && "$CC" < "$D/qm3.cyr" > "$D/qm3" 2> /dev/null) && chmod +x qm3 && ./qm3; } || qrc=$?
 check "cycc agrees: a single bind of q2 is refused (bind both), and q2(-3) forwards Err(3) (13)" "1 13" "$(grep -c 'returns two values — bind both' qm1.err || true) $qrc"
 cat > qs.cyr <<'QEOF'
 include "lib/result.cyr"
@@ -717,7 +722,7 @@ qbad=""
 for fa in q2:1 q3:1 qg:1 qs:1 qi:1 qx:1 qsp:1 qok:1 qw:0 qcb:0 qce:0 qcz:0 qor:0; do
     fnm=${fa%%:*}; want=${fa#*:}
     { cat qs.cyr; echo "var z = $fnm(5);"; echo 'syscall(60, 0);'; } > qs1.cyr
-    prc=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/qs1.cyr" > /dev/null 2> "$D/qs1.err") || prc=$?
+    prc=0; (cd "$ROOT" && "$CC" < "$D/qs1.cyr" > /dev/null 2> "$D/qs1.err") || prc=$?
     got=0; [ "$prc" = 0 ] || got=compile-error
     grep -q 'returns two values — bind both' qs1.err && got=1
     hv=0; { grep -qF "error: cyrius header: '$fnm' " e12r || grep -qE "^cyr_val2 $fnm\(" o12r; } && hv=1
@@ -744,7 +749,7 @@ if [ "$CCX86" = 1 ]; then
     # A C caller linked against the filed repro (`object;`): both words through the header.
     cp o12 ffi12.h
     { echo 'object;'; cat se.cyr; } > lib12.cyr
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/lib12.cyr" > "$D/lib12.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/lib12.cyr" > "$D/lib12.o" 2> /dev/null) || :
     cat > caller12.c <<'CEOF'
 #include <stdio.h>
 #include "ffi12.h"
@@ -782,14 +787,14 @@ printf 'fn a1(x, v: u8v16): i64 { return 0; }\n' > one.cyr
 rc13o=0; "$CY" header one.cyr > /dev/null 2> e13o || rc13o=$?
 check "... as the one-line a1 is" "1 1" "$(grep -c "^error: cyrius header: 'a1' takes 'v: u8v16'" e13o || true) $rc13o"
 { cat ml.cyr; printf 'var r = b3(1, 2);\nsyscall(60, r);\n'; } > ml1.cyr
-mrc=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/ml1.cyr" > "$D/ml1" 2> /dev/null) || mrc=$?
+mrc=0; (cd "$ROOT" && "$CC" < "$D/ml1.cyr" > "$D/ml1" 2> /dev/null) || mrc=$?
 mx=$( { chmod +x ml1 && ./ml1; } > /dev/null 2>&1; echo $?)
 check "... and ml.cyr compiles with cycc, b3(1, 2) exits 0" "0 0" "$mrc $mx"
 "$CY" header "$ROOT/lib/tls_native_keysched.cyr" > o13t 2> /dev/null || :
 check "lib/tls_native_keysched.cyr: tls_native_hkdf_expand_label has its nine parameters" 1 \
     "$(has o13t 'cyr_val tls_native_hkdf_expand_label(cyr_val sec, cyr_val secret_len, cyr_val label, cyr_val label_len, cyr_val ctx, cyr_val ctx_len, cyr_val hash_algo, cyr_val out, cyr_val out_len);')"
 printf 'include "lib/result.cyr"\nfn r2(x,\n      y): Result { return Ok(x); }\nfn wd(a,\n      t: (i64,\n          i64),\n      b = (1 +\n              2),\n      c = 3): i64 { return a; }\nfn tb(a,\n\tb): i64 { return a; }\nfn cr(a,\r\n      b): i64 { return a; }\nfn cm(a, # the first\n      b # the second\n      , c): i64 { return a; }\nfn e0(\n): i64 { return 0; }\nfn va(\n    ...\n): i64 { return 0; }\nfn tw(a,\n      ...): i64 { return a; }\n' > mw.cyr
-wrc=0; (cd "$ROOT" && "$ROOT/build/cycc" < "$D/mw.cyr" > /dev/null 2> /dev/null) || wrc=$?
+wrc=0; (cd "$ROOT" && "$CC" < "$D/mw.cyr" > /dev/null 2> /dev/null) || wrc=$?
 check "the wrapped shapes compile with cycc" 0 "$wrc"
 rc13w=0; "$CY" header mw.cyr > o13w 2> e13w || rc13w=$?
 check "the wrapped shapes: exit 0, nothing on stderr" "0 0" "$rc13w $(wc -c < e13w | tr -d ' ')"
@@ -835,7 +840,7 @@ at14() {
     "$CY" header at14.cyr > at14.h 2>&1 || true
     check "$1" "$2" "$(sed -n 's/^cyr_val \([A-Za-z0-9_]*\)(.*/\1/p' at14.h | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
     [ "$nm14" = 1 ] || return 0
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/at14.cyr" > "$D/at14.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/at14.cyr" > "$D/at14.o" 2> /dev/null) || :
     check "  ... the object's own symbols" "$2" "$(nm at14.o 2> /dev/null | sed -n 's/^[0-9a-f]* T //p' | grep -v '^_cyrius_init$' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 }
 FD='fn dial(a): i64 { return a; }\n'
@@ -854,7 +859,7 @@ at14 "three in one file, each from where it stands" "bel_dial bel_ring net_dial 
     "object;\nfn one(a): i64 { return a; }\nmod net\n;\n${FD}var y = 2; mod tel; mod\nbel; ${FD}fn ring(a): i64 { return a; } mod zed;\nfn main(a): i64 { return a; }\n"
 if [ "$CCX86" = 1 ]; then
     cp o14 ffi14.h
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/md.cyr" > "$D/md.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/md.cyr" > "$D/md.o" 2> /dev/null) || :
     cat > c14.c <<'CEOF'
 #include <stdio.h>
 #include "ffi14.h"
@@ -882,7 +887,7 @@ at14 "H15 the filed b.cyr" "dial" "object; $FD"
 if [ "$CCX86" = 1 ]; then
     printf 'object;\nfn z(a): i64 { return a; } fn two(a, b): i64 {\n    return a - b;\n} pub\nfn\n  six(a): i64 { return a + 6; }\n' > l15.cyr
     "$CY" header l15.cyr > ffi15.h 2> /dev/null || :
-    (cd "$ROOT" && "$ROOT/build/cycc" < "$D/l15.cyr" > "$D/l15.o" 2> /dev/null) || :
+    (cd "$ROOT" && "$CC" < "$D/l15.cyr" > "$D/l15.o" 2> /dev/null) || :
     printf '#include <stdio.h>\n#include "ffi15.h"\nextern void _cyrius_init(void);\nint main(void) { _cyrius_init(); printf("%%ld %%ld %%ld\\n", (long)z(5), (long)two(9, 2), (long)six(1)); return 0; }\n' > c15.c
     if cc -std=c11 -O1 -mno-red-zone -Werror=implicit-function-declaration c15.c l15.o -I. -o c15 > cc15.err 2>&1; then
         check "H15 a C caller links and calls all three" "5 7 7" "$(./c15 2>&1)"

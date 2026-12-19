@@ -44,8 +44,9 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+. "$ROOT/tests/gates/gate.inc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: fork_version_parity: no compiler at $CC"; exit 77; }
 [ -f VERSION ] || { echo "SKIP: VERSION missing"; exit 77; }
 VER=$(cat VERSION)
 [ -n "$VER" ] || { echo "FAIL: VERSION is empty"; exit 1; }
@@ -59,14 +60,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fork_version_parity: mktemp -d fa
 # _wine_down removes it. CHANGELOG [6.6.17]
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 
 # ── the derived fork list ────────────────────────────────────────────────
 FORKS=$(find src -maxdepth 1 -name 'main*.cyr' | sort)
@@ -154,14 +148,14 @@ build_fork() {   # $1 = source, $2 = out, $3.. = env prefix for the compiler
     return 0
 }
 
-# main.cyr — the committed x86-Linux compiler, run directly.
+# main.cyr — the compiler under test, run directly.
 assert_version "x86-linux (main.cyr)" "$CC" || exit 1
 
 # main_cx.cyr — the cx driver is an x86-Linux ELF that emits .cyx.
 build_fork src/main_cx.cyr "$T/cycc_cx" || exit 1
 assert_version "cx (main_cx.cyr)" "$T/cycc_cx" || exit 1
 
-# main_win.cyr — built by build/cycc it is an x86-Linux host binary that emits
+# main_win.cyr — built by $CC it is an x86-Linux host binary that emits
 # PE; built by ITSELF it is the shipped cycc.exe. Exercise both: the host stage
 # natively, the PE stage under wine when wine is installed.
 build_fork src/main_win.cyr "$T/cycc_win" || exit 1
@@ -179,7 +173,7 @@ else
     echo "  note: wine absent — PE rows not executed (NOT hardware verification either way)"
 fi
 
-# main_aarch64.cyr — build/cycc turns it into an x86-Linux HOST cross-compiler
+# main_aarch64.cyr — $CC turns it into an x86-Linux HOST cross-compiler
 # (runs here); that cross turns it into the aarch64 binary (qemu-aarch64).
 build_fork src/main_aarch64.cyr "$T/a64x" || exit 1
 assert_version "aarch64 host cross (main_aarch64.cyr)" "$T/a64x" || exit 1

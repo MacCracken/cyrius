@@ -33,6 +33,11 @@
 #
 # It never SKIPs: everything it reads is in this checkout. (It SKIPped without sibling checkouts,
 # and without build/cyrius_api_surface, which it never ran.)
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22), in the two texts the gate reads: a public fn gone from the snapshot
+# with no row in the ledger, and a ledger row for a fn that is public.
+# mutant: removed_no_row docs/api-surface.snapshot - "alloc::alloc_push/1\n" => "" -> "unaccounted removed symbols: alloc_push"
+# mutant: row_for_public docs/retired-symbols.allow - "\nwd_find |" => "\nalloc_push |" -> "allowlist rows for symbols that are PUBLIC again"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
