@@ -29,6 +29,21 @@
 #      binary prints the version; `${file:missing}` builds with the constant ABSENT (as before:
 #      absent beats wrong) and `--print-config` says it does not resolve; `cyrius package` prints
 #      the MANIFEST's version (it printed ./VERSION read raw, or "unknown").
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the path not checked; .git let through; a second hard link, or
+# 600 bytes, read; a control byte let through in a literal, or in the file; the refusal not escaped; ./VERSION
+# read raw; a missing file refused; the file's line break kept.
+# mutant: path_unchecked cbt/deps/pin.cyr _dep_expand_file_interp_at "if (why != 0) { return _dep_pkgver_refuse(label, raw, why); }" => "" -> "axis 1 ../x: the outside secret reached the output"
+# mutant: git_dir_read cbt/manifest.cyr _proj_path_bad "if (_embed_is_dotgit(path, s, i) == 1) {" => "if (_embed_is_dotgit(path, s, i) == 9) {" -> "axis 1 .git: not refused for .git"
+# mutant: hard_link_read cbt/manifest.cyr _proj_read "if (load16(&st + STAT_NLINK) > 1) {" => "if (load16(&st + STAT_NLINK) > 9) {" -> "axis 1 hard link: exit 0"
+# mutant: long_read cbt/manifest.cyr _proj_read "if (kind == _PP_FILE) { cap = 511; }" => "" -> "axis 1 600 bytes: no 'error: cyrius.cyml"
+# mutant: literal_ctl cbt/deps/pin.cyr _dep_expand_file_interp_at "if (lc < 32 || lc == 127) {" => "if (lc == 127) {" -> "axis 2 literal \\n: the injected line RAN"
+# mutant: file_ctl cbt/deps/pin.cyr _dep_expand_file_interp_at "if (c < 32 || c == 127) {" => "if (c == 127) {" -> "axis 2 two-line file: exit 0"
+# mutant: echoed_raw cbt/deps/pin.cyr _dep_pkgver_refuse "_shown(raw)" => "raw" -> "axis 2 literal ESC: the refusal echoed a raw ESC"
+# mutant: fallback_raw cbt/core.cyr _project_version "var f = _dep_read_version_file();" => "var f = _version;" -> "axis 3: cyrius package with VERSION"
+# mutant: missing_refused cbt/deps/pin.cyr _dep_expand_file_interp_at "if (why == _proj_e_missing()) { return 0; }" => "" -> "no longer builds (absent beats wrong)"
+# mutant: newline_kept cbt/deps/pin.cyr _dep_expand_file_interp_at "load8(fb + e - 1) == 10 ||" => "" -> "did not build a binary printing 4.5.6"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 NAME=pkgver_file_interp_confined
@@ -38,7 +53,7 @@ command -v mkfifo >/dev/null 2>&1 || { echo "SKIP: $NAME: no mkfifo"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT
 FAIL=0
-fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
+fail() { printf '  FAIL: %s\n' "$*"; FAIL=$((FAIL + 1)); }   # not echo: a label holds \n, which dash's echo reads
 "$CC" < cbt/cyrius.cyr > "$W/cyrius" 2> "$W/build.err" || { echo "FAIL: $NAME: cbt/cyrius.cyr does not build"; tail -3 "$W/build.err"; exit 1; }
 chmod +x "$W/cyrius"
 mkdir -p "$W/home/bin"; cp "$CC" "$W/home/bin/cycc"
@@ -79,17 +94,22 @@ mf() {
     e=${2:-src/main.cyr}
     printf '[package]\nname = "p"\nversion = %s\n[build]\nentry = "%s"\noutput = "build/main"\n' "$1" "$e" > "$P/cyrius.cyml"
 }
-# refused <label> <verb...> -> exit 1, names `[package] version = "`, no binary, no secret, no INJECTED
+# refused <label> <verb...> -> exit 1, names `[package] version = "`, no binary, no secret, no INJECTED.
+# A binary that was built anyway is run: it is the program that prints the secret or INJECTED. (6.7.22: only
+# the build's own output was read, which holds neither.)
 refused() {
     lbl=$1; shift
     rm -rf "$P/build"
     rc=0; ( cd "$P" && timeout 60 env -u CYRIUS_DCE -u CYRIUS_DEFINES HOME="$W" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$W/cyrius" "$@" ) > "$W/out" 2>&1 || rc=$?
     if [ "$rc" = 124 ]; then fail "$lbl: the verb HUNG (killed at 60 s)"; return; fi
+    if [ -e "$P/build/main" ]; then
+        fail "$lbl: a binary was built anyway"
+        ( cd "$P" && timeout 10 ./build/main ) >> "$W/out" 2>&1 || true
+    fi
     [ "$rc" = 1 ] || fail "$lbl: exit $rc, expected 1: $(head -2 "$W/out" | tr '\n' ' ')"
     grep -qF "error: cyrius.cyml [package] version = \"" "$W/out" || fail "$lbl: no 'error: cyrius.cyml [package] version = \"' line: $(head -2 "$W/out" | tr '\n' ' ')"
     grep -qF "$SECRET" "$W/out" && fail "$lbl: the outside secret reached the output"
     grep -qx "INJECTED" "$W/out" && fail "$lbl: the injected line RAN (INJECTED printed)"
-    [ -e "$P/build/main" ] && fail "$lbl: a binary was built anyway"
     rm -rf "$P/build"
 }
 
