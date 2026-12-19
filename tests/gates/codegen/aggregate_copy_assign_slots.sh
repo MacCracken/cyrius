@@ -24,6 +24,13 @@
 # ⭐ AXIS 2 IS THE ANTI-VACUOUS ONE. The fix narrows a real feature, so the inline copy that
 # v6.5.57 shipped must still copy every word. A guard that simply disabled the path would pass
 # axis 1 and silently undo the fix it was guarding.
+#
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): a handle local read as an inline struct (axis 1), the
+# handle <- handle rebind dropped, so the assignment copies through the pointers (axis 3), and the slot copy stopped
+# after its first word (axis 2).
+# mutant: handle_is_inline src/frontend/parse/assign.cyr _agc_operand "if (GLAGG(S, li) == 0) {" => "if (GLAGG(S, li) == 9) {" -> "Str-pointer assignment does not scribble on neighbours"
+# mutant: first_word_only src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "while (i < nslots) {" => "while (i < 1) {" -> "inline struct + vector assignment still copies EVERY word"
+# mutant: copies_through src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "if (dh == 1) { if (_agc_hdl() == 1) { return 0; } }" => "" -> "plain-struct pointer assignment retargets the pointer"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: aggregate_copy_assign_slots: cannot cd to $R"; exit 1; }
@@ -94,7 +101,8 @@ EOF
 
 # ── axis 3 — the field-standing shape: a struct POINTER's fields still work after assignment ─
 # The pointer local keeps its inferred sid so `.field` resolves; the assignment must retarget
-# the pointer, not memcpy through it.
+# the pointer, not memcpy through it: `s1` IS `s2` afterwards, and the Str it left, still held by
+# `old`, keeps its 5 bytes. (Its length alone read the same either way.) CHANGELOG [6.7.22]
 run "struct-pointer assignment retargets the pointer" 42 <<'EOF'
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -106,12 +114,38 @@ fn probe(guard): i64 {
     var s1 = str_from("hello");
     var s2 = str_from("worldwide");
     var n1 = str_len(s1);
+    var old = s1;
     s1 = s2;
     if (str_len(s1) != 9) { return 0 - 1; }
     if (n1 != 5) { return 0 - 2; }
+    if (load64(&s1) != load64(&s2)) { return 0 - 3; }
+    if (str_len(old) != 5) { return 0 - 4; }
     return guard;
 }
 fn main(): i64 { alloc_init(); if (probe(7) != 7) { return 1; } return 42; }
+var e = main();
+syscall(60, e);
+EOF
+# A `Str` handle is no aggregate operand at all (assign.cyr `_agc_plain_big`), so the row above never reaches
+# the handle <- handle rule; a plain struct's `*P3` does. `p` IS `q` afterwards and the P3 it left is intact.
+# Without that rule the assignment copied `*q` over it, and no row here saw it. CHANGELOG [6.7.22]
+run "plain-struct pointer assignment retargets the pointer" 42 <<'EOF'
+include "lib/alloc.cyr"
+include "lib/syscalls.cyr"
+struct P3 { x; y; z; }
+fn probe(): i64 {
+    var p: *P3 = alloc(24);
+    var q: *P3 = alloc(24);
+    p.x = 1; p.y = 2; p.z = 3;
+    q.x = 11; q.y = 22; q.z = 33;
+    var was = load64(&p);
+    p = q;
+    if (load64(&p) != load64(&q)) { return 1; }
+    if (p.z != 33) { return 2; }
+    if (load64(was + 16) != 3) { return 3; }
+    return 42;
+}
+fn main(): i64 { alloc_init(); return probe(); }
 var e = main();
 syscall(60, e);
 EOF
