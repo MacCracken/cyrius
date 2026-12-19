@@ -93,7 +93,7 @@ ARM=src/backend/aarch64/emit.cyr
 X86=src/backend/x86/emit.cyr
 KA=tests/data/syscalls/aarch64.tbl
 KX=tests/data/syscalls/x86_64.tbl
-CC=build/cycc
+CC=${CYCC:-"$ROOT/build/cycc"}
 for f in "$ARM" "$X86" "$KA" "$KX" "$CC"; do
     [ -e "$f" ] || { echo "FAIL: statfs_family_routed: missing $f"; exit 1; }
 done
@@ -497,7 +497,7 @@ fi
 
 run_leg() {   # run_leg <name> <compiler-src-fork> <runner...>
     leg=$1; fork=$2; shift 2
-    ( ulimit -c 0; cat "$ROOT/$fork" | "$ROOT/$CC" > "$D/cc_$leg" ) 2>/dev/null || true
+    ( ulimit -c 0; cat "$ROOT/$fork" | "$CC" > "$D/cc_$leg" ) 2>/dev/null || true
     if [ ! -s "$D/cc_$leg" ]; then
         bad "$leg: $fork did not build a compiler (empty output)"; return
     fi
