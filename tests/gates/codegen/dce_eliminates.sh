@@ -22,6 +22,9 @@
 #   6. ftype-3 fixups — absolute function ADDRESSES behind indirect calls — never repaired,
 #      which no body-level check can see because every body still decodes.
 # A byte count proves the pass ran. Only compiling WITH the result proves it was repaired.
+#
+# mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
+#   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: dce_eliminates: cannot cd to $R"; exit 1; }
@@ -100,7 +103,7 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-"$T/stage1" < "$T/a3.cyr" > "$T/a3p" 2>/dev/null || { echo "SKIP dce_eliminates axis3: float probe needs fmt_float"; exit 77; }
+"$T/stage1" < "$T/a3.cyr" > "$T/a3p" 2> "$T/a3p.err" || { echo "FAIL dce_eliminates axis3: the float probe did not compile: $(grep -m1 '^error' "$T/a3p.err")"; exit 1; }
 # The probe exits 7 by design, so the rc is captured with `|| want=$?` (see axis 2).
 chmod +x "$T/a3p"; want=0; "$T/a3p" >/dev/null 2>&1 || want=$?
 CYRIUS_DCE=1 "$T/stage1" < "$T/a3.cyr" > "$T/a3d" 2>"$T/a3.err" || {
