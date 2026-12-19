@@ -25,7 +25,8 @@ export const meta = {
 //             units: ['G1', ...], heap: true? (the lane carries a heap-layout bite),
 //   max_parallel: N? — at most N lanes at once (default: all),
 //             notes: { '<unit>': '<text>' }? (a resumed run: what that unit already committed or left
-//                                             uncommitted in the worktree, put in its agent's prompt) }]
+//                                             uncommitted in the worktree, put in its agent's prompt; the key `review` goes to the reviewer:
+//                                             what an earlier review that stopped had found, commits not the lane's) }]
 // }
 // inputs:  <c6>/<tag>_briefs/<lane>_<unit>.md (programs/release/briefs.cyr), decisions.file, the
 //          issue files in each worktree. <tag> = ver without dots.
@@ -129,7 +130,8 @@ const REVIEW = (l) => {
   const scr = `${C6}/s${TAG}/${l.name}/review`
   return `You review lane ${l.name} of cyrius ${VER} — ONE review round. Read-only: you may build probes and run tests, but you edit no file in the worktree and commit nothing.
 Worktree ${l.wt} (branch l${TAG}-${l.name}). THE BITES UNDER REVIEW: git log --oneline ${l.base}..HEAD; git diff ${l.base}..HEAD. Briefs: ${C6}/${TAG}_briefs/${l.name}_*.md (the issues, the user's final decisions, the plans). Handoff: ${C6}/${TAG}_handoff_${l.name}.md.
-export TMPDIR=${scr}/tmp (mkdir -p). Probes under ${scr}/rev. ${NO_RULES} Stop processes by PID only. ${NS} Check a probe's compile rc before reading its exit code.
+${l.notes && l.notes.review ? `FROM THE COORDINATOR (verify each claim before relying on it): ${l.notes.review}
+` : ''}export TMPDIR=${scr}/tmp (mkdir -p). Probes under ${scr}/rev. ${NO_RULES} Stop processes by PID only. ${NS} Check a probe's compile rc before reading its exit code.
 Review THE BITES, not the codebase:
 1. Per issue: run its filed repro VERBATIM (docs/development/issues/<file>) with the lane's compiler (./build/cycc, plus the cross compilers the issue's targets need, rebuilt from the lane tree) → the decided result? Does the fix cover the issue's FILED surface (every shape the issue file lists) and the decision as worded — no more, no less?
 2. Regressions the bites could cause: run the gates and .tcyr the lane touched or that cover the changed functions (grep tests/ for the fn names), and seed-derive (sh scripts/seed-derive-cycc.sh) when src/ or bootstrap/ changed (first check build/cycc is the fixpoint: cat src/main.cyr | ./build/cycc | cmp - build/cycc). Do NOT run the full check.sh (the fix step does).
