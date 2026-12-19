@@ -101,11 +101,12 @@ fn _eu_next(S, i): i64 {
     }
     return 0;
 }
-# The tokens the constructor of the member `_eu_vt` / `_eu_vc` takes: 41, and for a payload of L tokens 10 + L more.
+# The tokens the constructor of the member `_eu_vt` / `_eu_vc` takes: 41, and for a payload of L tokens 10 + L more, and
+# 8 + L for what declares an arm's variable (`_eu_arm`).
 fn _eu_len(): i64 {
     var l = _eu_vc - _eu_vt - 2;
     if (l == 0) { return 41; }
-    return 51 + l;
+    return 59 + l + l;
 }
 
 fn _eu_fold(S): i64 {
@@ -249,8 +250,49 @@ fn _eu_gen(S, sh, k): i64 {
     _eu_id(S, _eu_ne);
     _eu_put(S, 5, 0);
     _eu_put(S, 14, 0);
+    S64(r + 56, _eu_w);
+    if (pl > 0) { _eu_arm(S, vn); }
     S64(r + 16, _eu_w);
     return 0;
+}
+# What an arm `V(x) =>` declares (`_em_decl`, parse/match_enum.cyr): `var <x>: T = <payload>.V;`, the payload's address a
+# hidden variable of the match. `_eu_ptr` makes it `var <x>: *T = <payload>;` for a struct or a union.
+fn _eu_arm(S, vn): i64 {
+    _eu_put(S, 3, 0);
+    _eu_put(S, 2, _em_nm(S));
+    _eu_put(S, 49, 0);
+    var i = _eu_vt + 2;
+    while (i < _eu_vc) { _eu_put(S, TOKTYP(S, i), TOKVAL(S, i)); i = i + 1; }
+    _eu_put(S, 4, 0);
+    _eu_put(S, 2, _em_nm(S));
+    _eu_put(S, 41, 0);
+    _eu_put(S, 2, vn);
+    return _eu_put(S, 5, 0);
+}
+fn _eu_ptr(S, r): i64 {
+    var i = L64(r + 16) - 5;   # its `=`
+    var a = L64(r + 56) + 3;
+    S64(S + 0x8C00000 + (i + 2) * 8, 2);
+    S64(S + 0xAC00000 + (i + 2) * 8, _em_nm(S));
+    S64(S + 0x8C00000 + (i + 3) * 8, 5);
+    S64(S + 0x8C00000 + (i + 1) * 8, 4);
+    while (i > a) {
+        S64(S + 0x8C00000 + i * 8, TOKTYP(S, i - 1));
+        S64(S + 0xAC00000 + i * 8, TOKVAL(S, i - 1));
+        i = i - 1;
+    }
+    S64(S + 0x8C00000 + a * 8, 8);
+    S64(S + 0xAC00000 + a * 8, 0);
+    return 0;
+}
+# 1 = variant `vn`'s payload, a member of the payload union `usi` (0-based), is a struct or a union (a `Str` is a word).
+fn _eu_agg(S, usi, vn): i64 {
+    var fi = FINDFIELD(S, usi, vn);
+    if (fi < 0) { return 0; }
+    var ft = GETFTYPE(S, usi, fi);
+    if (ft <= 0) { return 0; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    return 1;
 }
 # The name of the enum that holds the member `_eu_vt`.
 fn _eu_ename(S): i64 {
@@ -369,7 +411,7 @@ fn _eu_big(S, ti, sid): i64 {
         PRSTR(" bytes, too large for a fn's frame - let the variant carry a pointer to its payload, `*T`");
         _eu_ee(S);
     }
-    STI(S, L64(_eu_rec + TOKVAL(S, ti) * 64 + 16) - 1);
+    STI(S, L64(_eu_rec + TOKVAL(S, ti) * 64 + 56) - 1);   # its `}`: an arm's declaration follows it (`_eu_arm`)
     return 0;
 }
 
@@ -551,6 +593,7 @@ fn _eu_ok(S, vti, sz): i64 {
     S64(r + 32, sz);
     S64(r + 48, _eu_sid);
     S64(r + 40, 1);
+    if (_eu_agg(S, _eu_usi, TOKVAL(S, vti)) == 1) { _eu_ptr(S, r); }
     return 0;
 }
 # The cursor on the `(` of variant `vnoff` (its name's token `vti`, `own` the enum), past its `)` after: pass 1 reads

@@ -396,6 +396,8 @@ fn _asa_back(S, noff, k, loc): i64 {
                 if (loc == 1) { if (_tok_is_closure_body(S, k) == 1) { return 0; } }
                 var h = _asa_for_hdr(S, noff, k);
                 if (h != 0 - 2) { return h; }
+                h = _em_ann(S, noff, k);   # 6.7.23: an arm's `V(x) => {`
+                if (h != 0 - 2) { return h; }
             }
         } elif (d == 0) {
             # 6.7.17 (D8): the fn's own `fn`, not a local's `*fn( .. )` (`_tok_fn_kw`)

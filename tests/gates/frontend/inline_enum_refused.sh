@@ -15,6 +15,12 @@
 #   S   a store to `.tag`: plain, compound, through a `*E`, a chain, a for step, a closure, a method, a multi-assignment
 #   T   the tag given for a value: `var e: E = W;`, assigned, passed, returned in each size class, stored
 #   Q   `?` on a value, and `match e.tag`'s arm that calls a variant
+#   M   a `match` over a value: an arm that binds no name, two, a literal, or a name where there is no payload; an arm of
+#       another enum, an unknown one, an integer, an expression; a match on the tag or on an untyped word that binds; the
+#       subject's own error alone, a call's result at top level; the name after its arm, a wrong use of it; an arm
+#       without its `=>`, a header without its `{`
+#   V   coverage (the user's D18): a variant left out is a warning, and an error under --strict, over the value or its
+#       tag; a plain enum's stays a warning there; a second arm for one
 #   K   runs: what stands beside each of those, exit 9
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
@@ -50,6 +56,25 @@
 # mutant: hidden_constant_refused src/frontend/parse/types/enum_union.cyr _eu_const "if (FINDLOCAL(S, n) >= 0) { return 0 - 1; }" => "" -> "K4 "
 # mutant: question_mark_on_a_call src/frontend/parse/expr/term.cyr _term_q "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q1 "
 # mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q2 "
+# mutant: arm_without_a_name src/frontend/parse/match_enum.cyr _em_arm "elif (n != 1) { ok = 0; }" => "" -> "M2 "
+# mutant: literal_for_a_name src/frontend/parse/match_enum.cyr _em_arm "elif (TOKTYP(S, _mva_o + 1) != 2) { ok = 0; }" => "" -> "M3 "
+# mutant: name_without_payload src/frontend/parse/match_enum.cyr _em_arm "if (pl == 0) { if (n != 0) { ok = 0; } }" => "if (pl == 0) { }" -> "M4 "
+# mutant: other_enum_taken src/frontend/parse/match_enum.cyr _em_vi "if (STREQ(S, TOKVAL(S, _mva_q), n) == 0) { return 0 - 1; }" => "" -> "M6 "
+# mutant: expression_arm_said_twice src/frontend/parse/match_enum.cyr _em_noarm "if (_own_err(en, he) == 1) { return 0; }" => "" -> "M8 "
+# mutant: subject_cascade src/frontend/parse/match_enum.cyr _em_quiet "if (_own_err(en, hd) == 1) { return 1; }" => "" -> "M11 "
+# mutant: undefined_call_cascade src/frontend/parse/match_enum.cyr _em_nofn "if (fi < 0) { return 1; }" => "return 0;" -> "M12 "
+# mutant: top_level_call_unframed src/frontend/parse/match_enum.cyr _em_call "_refuse_toplevel_struct_call(S, TOKVAL(S, a));" => "" -> "M13 "
+# mutant: reserved_name_said_twice src/frontend/parse/match_enum.cyr _em_take "if (_RSV_INTRINSIC_DECL(S, nm, x, 0) == 1) { return 0; }" => "_RSV_INTRINSIC_DECL(S, nm, x, 0);" -> "M16 "
+# mutant: half_an_arm_cascade src/frontend/parse/match_enum.cyr _em_noarm "if (_em_half(S) == 1) { return 0; }" => "" -> "M17 "
+# mutant: refused_arm_warned src/frontend/parse/switch.cyr PARSE_MATCH "if (arm_vi < 0) { had_default = 1; }" => "" -> "M5 "
+# mutant: strict_ignored src/frontend/parse/switch.cyr _match_cov_warn "if (eid > 0) { strict = _em_is_eid(S, eid); }" => "" -> "V3 "
+# mutant: strict_for_every_enum src/frontend/parse/switch.cyr _match_cov_warn "strict = _em_is_eid(S, eid);" => "strict = 1;" -> "V5 "
+# mutant: no_arm_uncounted src/frontend/parse/switch.cyr PARSE_MATCH "if (match_eid == 0) { match_eid = _em_eid(S, es); }" => "" -> "V2 "
+# mutant: lint_refuses_unknown_subject src/frontend/parse/match_enum.cyr _em_quiet "if (_syntax_only == 1) { return 2; }" => "" -> "N1:"
+# mutant: generic_base_refused src/frontend/parse/match_enum.cyr _em_quiet "if (_dsr_tdep(S, st, he, st) == 1) { return 2; }" => "" -> "K16 "
+# mutant: closure_captures_the_arms_name src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }" => "if (0 == 1) { }" -> "K14 "
+# mutant: outer_annotation_read src/frontend/parse/assign_copy.cyr _asa_back "h = _em_ann(S, noff, k);" => "" -> "M20 "
+# mutant: if_expression_header_lost src/frontend/parse/ctrl.cyr _hdr_brace "if (d > 0) { ti = _tok_skip_block(S, ti, GTCNT(S)); t = 0; }" => "" -> "K13 "
 # mutant: arm_calls_constructor src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) < 8) { vi = 0 - 1; }" => "vi = 0 - 1;" -> "Q4 "
 set -u
 G=inline_enum_refused
@@ -222,7 +247,92 @@ QM="\`?\` propagates a Result or an Option, not the enum 'E' - \`match\` it"
 ref Q1 "? on a call" "$(e 3:26 "$QM")" "$U\nfn g(): E { return V(2); }\nfn f(): i64 { var x = g()?; return x; }"
 ref Q2 "... a statement" "$(e 3:18 "$QM")" "$U\nfn g(): E { return V(2); }\nfn f(): i64 { g()?; return 0; }"
 ref Q3 "... a variable, a field" "$(e 3:59 "$QM")\n$(e 3:77 "$QM")" "$U\n$H\nfn f(): i64 { var e: E = W(); var h: H; h.e = e; var x = e? + 1; var y = h.e?; return x; }"
-ref Q4 "an arm of a match on the tag" "$(e 2:46 "a match arm names a variant, and \`V(x)\` calls its constructor - write \`V =>\`")\n$(e 2:68 "a match arm names a variant, and \`W()\` calls its constructor - write \`W =>\`")" "$U\nfn f(): i64 { var e: E = V(1); match e.tag { V(x) => { return x; } W() => { return 3; } } return 0; }"
+ref Q4 "an arm of a match on the tag" "$(e 2:46 "a match arm names a variant, and \`V(x)\` calls its constructor - write \`V =>\`; a match over a value of 'E', not its tag, binds the payload")\n$(e 2:68 "a match arm names a variant, and \`W()\` calls its constructor - write \`W =>\`")" "$U\nfn f(): i64 { var e: E = V(1); match e.tag { V(x) => { return x; } W() => { return 3; } } return 0; }"
+
+echo "M. a match over a value"
+ON="a match arm names the payload of 'V' with one name - write \`V(x) =>\`, or \`V =>\` for the tag alone"
+ref M1 "no name" "$(e 2:30 "$ON")" "$U\nfn f(e: *E): i64 { match e { V() => { return 1; } W() => { return 2; } } return 0; }"
+ref M2 "two names, silent in the body" "$(e 2:30 "$ON")" "$U\nfn f(e: *E): i64 { match e { V(a, b) => { return a + b; } W() => { return 2; } } return 0; }"
+ref M3 "a literal" "$(e 2:30 "$ON")" "$U\nfn f(e: *E): i64 { match e { V(5) => { return 1; } W() => { return 2; } } return 0; }"
+ref M4 "a name where nothing is carried" "$(e 2:49 "variant 'W' carries nothing - write \`W() =>\`")" "$U\nfn f(e: *E): i64 { match e { V => { return 1; } W(x) => { return x; } } return 0; }"
+NV="is not a variant of 'E', the enum this match is over"
+ref M5 "another enum's variant, an unknown one" "$(e 4:30 "'A' $NV")\n$(e 4:52 "'P' $NV")\n$(e 4:71 "'Nope' $NV")" "$U\nenum F: union { A(i64); B(); }\nenum G { P; Q; }\nfn f(e: *E): i64 { match e { A(x) => { return x; } P => { return 2; } Nope => { return 1; } } return 0; }"
+ref M6 "... through its enum" "$(e 3:30 "'V' $NV")" "$U\nenum F { V; B; }\nfn f(e: *E): i64 { match e { F.V => { return 1; } _ => { } } return 0; }"
+NA="an arm of a match over the enum 'E' is one of its variants, or \`_\` - match the value's \`tag\` to compare integers"
+ref M7 "an integer, an expression" "$(e 2:30 "$NA")\n$(e 2:49 "$NA")" "$U\nfn f(e: *E): i64 { match e { 1 => { return 1; } V + 1 => { return 2; } _ => { } } return 0; }"
+ref M8 "... with an error of its own" "$(e 2:30 "undefined variable 'zz' (missing include or enum?)")" "$U\nfn f(e: *E): i64 { match e { zz + 1 => { return 4; } _ => { } } return 0; }"
+HV="a match arm names a variant, and \`V(x)\` calls its constructor - write \`V =>\`; a match over a value of 'E', not its tag, binds the payload"
+ref M9 "an untyped word" "$(e 2:26 "$HV")" "$U\nfn f(e): i64 { match e { V(x) => { return x; } _ => { } } return 0; }"
+ref M10 "another struct's value" "$(e 4:21 "a struct value cannot be used as an integer - 'mk' returns the struct 'A'")" "$U\nstruct A { a: i64; b: i64; }\nfn mk(): A { var a = A { 1, 2 }; return a; }\nfn f(): i64 { match mk() { V(x) => { return x; } _ => { } } return 0; }"
+ref M11 "the subject's own error" "$(e 2:21 "undefined variable 'zz' (missing include or enum?)")\n$(e 3:33 "unknown field 'nope' on struct 'E'")" "$U\nfn f(): i64 { match zz { V(x) => { return x; } _ => { } } return 0; }\nfn g(e: *E): i64 { match e.nope { V(x) => { return x; } _ => { } } return 0; }"
+printf '%b' "$U\nfn f(e: *E): i64 { match nofn(e) { V(x) => { return x; } _ => { } } return 0; }\nsyscall(60, f(0));\n" > "$T/M12.cyr"
+for leg in $LEGS; do   # each target words its refusal of the undefined fn: no line of it is at a token
+    build "$leg" "$T/M12"
+    if [ "$rc" -ne 0 ] && [ ! -s "$T/M12.$leg" ] && echo "$got" | grep -q "undefined function 'nofn'" && ! echo "$got" | grep -q '<source>'; then ok "M12 ($leg): a fn nothing defines, alone"
+    else bad "M12 ($leg): a fn nothing defines: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; fi
+done
+TL="returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn"
+ref M13 "a call's result at top level, 16 and 8 bytes" "$(e 6:7 "'mk' $TL")\n$(e 7:7 "'mz' $TL")" "$U\nstruct Z { }\nenum F: union { A(Z); B(); }\nfn mk(): E { return W(); }\nfn mz(): F { return B(); }\nmatch mk() { V(x) => { syscall(60, x); } W => { } }\nmatch mz() { A(x) => { } B => { } }"
+ref M14 "the name after its arm" "$(e 2:56 "undefined variable 'x' (missing include or enum?)")" "$U\nfn f(e: *E): i64 { match e { V(x) => { } _ => { return x; } } return 0; }"
+ref M15 "a wrong use of a binding" "$(e 3:51 "unknown field 'zz' on struct 'A'")\n$(e 3:69 "cannot assign a value that is not a bool to bool 'b'")" "struct A { a: i64; b: i64; }\nenum E: union { V(A); W(bool); }\nfn f(e: *E): i64 { match e { V(x) => { return x.zz; } W(b) => { b = 5; } } return 0; }"
+ref M16 "an intrinsic's name" "$(e 2:32 "reserved intrinsic name 'mulh64' (cannot be used as an identifier: the compiler lowers every call to it; rename the fn/variable/param)")" "$U\nfn f(e: *E): i64 { match e { V(mulh64) => { return 1; } _ => { } } return 0; }"
+ref M17 "no =>" "$(e 2:35 "expected '=', got '{'")" "$U\nfn f(e: *E): i64 { match e { V(x) { return x; } } return 0; }"
+ref M18 "no {" "$(e 2:28 "expected '{', got identifier 'V'")" "$U\nfn f(e: *E): i64 { match e V(x) => { return x; } return 0; }"
+ref M19 "a variant whose payload was refused" "$(e 1:19 "$UK")" "enum E: union { V(Nope); W(i64); }\nfn f(e: *E): i64 { match e { V(x) => { return x.a; } W(y) => { return y; } } return 0; }"
+ref M20 "a struct call into a binding, named by the binding's type" "$(e 4:52 "cannot assign 'x: i64' from 'mk', which returns the struct 'A' - declare 'x: A' or bind a field")" "$U\nstruct A { a: i64; b: i64; }\nfn mk(): A { var a = A { 1, 2 }; return a; }\nfn f(e: *E, x: f64): i64 { match e { V(x) => { x = mk(); } W() => { } } return 0; }"
+
+echo "V. coverage (D18)"
+# warns / strict <row> <what> <every error and warning line> <source>: built with those lines; refused with them under --strict.
+warns() {
+    printf '%b' "$4" > "$T/$1.cyr"
+    printf '%b' "$3" > "$T/$1.want"
+    for leg in $LEGS; do
+        build "$leg" "$T/$1"
+        if [ "$rc" -ne 0 ] || [ ! -s "$T/$1.$leg" ]; then bad "$1 ($leg): $2: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"
+        elif [ "$got" != "$(cat "$T/$1.want")" ]; then bad "$1 ($leg): $2: $(echo "$got" | head -3 | tr '\n' '|')"
+        else ok "$1 ($leg): $2"; fi
+    done
+}
+strict() {
+    printf '%b' "$4" > "$T/$1.cyr"
+    printf '%b' "$3" > "$T/$1.want"
+    for leg in x86_64 aarch64 cx; do
+        c="$T/cc_$leg"
+        [ "$leg" = x86_64 ] && c=$CC
+        rc=0
+        timeout 60 "$c" --strict < "$T/$1.cyr" > "$T/$1.$leg" 2> "$T/$1.err" || rc=$?
+        got=$(grep -aE '^(error|warning)' "$T/$1.err" || true)
+        w=1
+        grep -q '^error' "$T/$1.want" || w=0
+        if [ "$rc" -ne "$w" ]; then bad "$1 ($leg): $2: rc $rc, want $w"
+        elif [ "$w" -eq 1 ] && [ -s "$T/$1.$leg" ]; then bad "$1 ($leg): $2: refused, with a binary"
+        elif [ "$got" != "$(cat "$T/$1.want")" ]; then bad "$1 ($leg): $2: $(echo "$got" | head -3 | tr '\n' '|')"
+        else ok "$1 ($leg): $2"; fi
+    done
+}
+U3='enum E: union { V(i64); W(); X(u8); }'
+NX="non-exhaustive match over enum 'E' — covers"
+OO="of 3 variants; add \`_ =>\` to opt out"
+MF='fn f(e: *E): i64 { match e { V(x) => { return x; } } return 0; }'
+MT='fn g(e: *E): i64 { match e.tag { V => { return 1; } W => { } } return 0; }'
+warns V1 "one variant of three, over the value and over its tag" "warning:<source>:2: $NX 1 $OO\nwarning:<source>:3: $NX 2 $OO" "$U3\n$MF\n$MT\n"
+warns V2 "no arm at all" "warning:<source>:2: $NX 0 $OO" "$U3\nfn f(e: *E): i64 { match e { } return 0; }\n"
+SS="of 3 variants: under --strict a match over an inline enum covers each, or has a \`_ =>\`"
+strict V3 "under --strict" "error:<source>:2: $NX 1 $SS\nerror:<source>:3: $NX 2 $SS" "$U3\n$MF\n$MT\n"
+strict V4 "... every variant, and a _" "" "$U3\nfn f(e: *E): i64 { match e { V(x) => { return x; } W() => { } X => { } } match e { X(x) => { return x; } _ => { } } return 0; }\n"
+strict V5 "... a plain enum's, a warning still" "warning:<source>:3: non-exhaustive match over enum 'P' — covers 1 of 2 variants; add \`_ =>\` to opt out" "$U3\nenum P { A; B; }\nfn f(n): i64 { match n { A => { return 1; } } return 0; }\n"
+warns V6 "a second arm for one, however written" "warning:<source>:2:61: duplicate match arm 'V'\nwarning:<source>:2:70: duplicate match arm 'V'" "$U\nfn f(e: *E): i64 { match e { V(x) => { return x; } W => { } V => { } E.V(y) => { } } return 0; }\n"
+
+echo "N. lint, the types in another file"
+lint() {   # <row> <what> <source>: --syntax-only says nothing
+    printf '%b' "$3" > "$T/$1.cyr"
+    rc=0
+    timeout 60 "$CC" --syntax-only < "$T/$1.cyr" > /dev/null 2> "$T/$1.err" || rc=$?
+    got=$(grep -aE '^(error|warning)' "$T/$1.err" | grep -v "^warning: undefined function" || true)   # as for any other file's fn
+    if [ "$rc" -eq 0 ] && [ -z "$got" ]; then ok "$1: $2"; else bad "$1: $2: rc $rc $(echo "$got" | head -2 | tr '\n' '|')"; fi
+}
+lint N1 "the subject's type" "$U\nfn f(h: *Other): i64 { match h.e { V(x) => { return x; } W() => { return 1; } } return 0; }\n"
+lint N2 "the enum" "fn f(e: *E): i64 { match e { V(x) => { return x.v; } W() => { return 1; } } return 0; }\n"
 
 echo "K. what stays"
 X='\nsyscall(60, f());\n'
@@ -238,8 +348,12 @@ runs K9 "a dyn after it, and an impl for it" "${TR}$U\nstruct P { a: i64; }\nimp
 runs K10 "named like a vector" "enum f64v2: union { V(i64); W(); }\nfn t(e: f64v2): i64 { return e.tag; }\nfn f(): i64 { var e: f64v2 = W(); return t(e) + 8; }$X"
 runs K11 "in constants and a #pure fn" "$U\nconst S = sizeof(E) - 8 + W;\n#pure\nfn g(x: i64): i64 { var e: E = V(x); return e.tag; }\nfn f(): i64 { return S + g(1); }$X"
 runs K12 "a payload of 40,000 bytes" "struct K { b: u8[40000]; }\nenum E: union { V(K); W(); }\nfn f(): i64 { var e: E = W(); return e.tag + 8 + load64(&e + 40000); }$X"
+runs K13 "an if-expression's result matched" "struct Z { }\nenum E: union { V(Z); W(); }\nfn f(): i64 { var a: E = W(); var z: Z; var b: E = V(z); var r = 0; match (if (r == 0) { b } else { a }) { V(x) => { r = 4; } W() => { r = 1; } } match (if (r == 0) { b } else { a }) { V(x) => { r = 1; } W() => { r = r + 5; } } return r; }$X"
+runs K14 "a closure's own arm, no capture of a local of its name (lib/alloc.cyr not included)" "$U\nvar g: E[1];\nfn f(): i64 { var x = 5; var p: *E = &g; *p = V(4); var h = || { var q: *E = &g; match q { V(x) => { return x; } _ => { } } return 0; }; return callptr(h) + x; }$X"
+runs K15 "an arm's x, no i64 as the fn's x" "struct A { a: i64; b: i64; }\nenum E: union { V(*A); W(); }\nfn t(x: i64): i64 { return x; }\nfn f(): i64 { var x: i64 = 4; var s = A { 2, 5 }; var r = A { 0, 0 }; var e: E = V(&s); match e { V(x) => { r = *x; } W() => { } } return t(x) + r.b; }$X"
+runs K16 "over a T in a generic's base" "$U\nfn g<T>(x: T): i64 { match x { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(9); return g<E>(e); }$X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((352 - SKIPS))
+FLOOR=$((471 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

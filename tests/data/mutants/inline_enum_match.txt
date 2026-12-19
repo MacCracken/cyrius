@@ -1,0 +1,7 @@
+# inline_enum_match.txt — 6.7.23: what only a running `match` over an inline enum can show (its refusals' mutants stand in
+# tests/gates/frontend/inline_enum_refused.sh). A binding to a struct payload is an address in the subject: when the subject
+# is in this frame, a call that takes it is no tail call, also below an arm whose own match has its subject elsewhere.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+binding_not_escaped src/frontend/parse/match_enum.cyr _em_bind "_fn_local_addr = 1;" => "" -> crossos/inline_enum_match.tcyr "returned from a call that reads the binding"
+nested_match_frame src/frontend/parse/switch.cyr PARSE_MATCH "_em_fr = efr; " => "" -> crossos/inline_enum_match.tcyr "... below an arm that matches a pointer"
+tag_not_read src/frontend/parse/match_enum.cyr _em_open "ELOAD64(S);" => "" -> crossos/inline_enum_match.tcyr "an f64, twice: the assignment changed the copy"

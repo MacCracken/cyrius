@@ -261,11 +261,13 @@ fn _hdr_end(S, op): i64 {
 }
 # A brace-less header from token `ti` (a `for .. in` range or collection, a `match` subject): its first `{`
 # outside `(..)` / `[..]`, -1 at a `;`, `}` or EOF first, or at an `=` outside them (a match arm's `=>`: its `{`
-# was left out).
+# was left out). 6.7.23: a block inside the parentheses (an if-expression's, a closure's) is stepped: its `}` ended the
+# walk, and `match (if (c) { a } else { b }) {` had no header end. CHANGELOG [6.7.23]
 fn _hdr_brace(S, ti): i64 {
     var d = 0;
     while (ti < GTCNT(S)) {
         var t = TOKTYP(S, ti);
+        if (t == 13) { if (d > 0) { ti = _tok_skip_block(S, ti, GTCNT(S)); t = 0; } }
         if (t == 10 || t == 28) { d = d + 1; }
         if (t == 11 || t == 29) { d = d - 1; }
         if (d == 0) {

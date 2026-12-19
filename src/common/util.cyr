@@ -3958,14 +3958,16 @@ fn _err_head(S): i64 {
 fn _err_ti(S, ti): i64 {
     var n = GTCNT(S);
     if (n > 0) { if (ti >= n) { return n - 1; } }
-    if (_eu_n > 0) { return _eu_src(ti); }   # 6.7.23: a token of an inline enum's constructor is its variant's
+    if (_eu_n > 0) { if (_eu_hold == 0) { return _eu_src(ti); } }   # 6.7.23: a token of an inline enum's constructor is its variant's
     return ti;
 }
 # 6.7.23 — the constructors `enum E: union { .. }` has written as tokens (parse/types/enum_union.cyr), in token order, 8
 # words each: its variant's name token, its `fn` token, the token past its last, the tag, the payload's bytes, 1 = it is
-# to be defined, the enum's struct. `_eu_src` is the token a diagnostic at token ti stands at. CHANGELOG [6.7.23]
+# to be defined, the enum's struct, what declares a match arm's variable (`_eu_arm`). `_eu_src` is the token a diagnostic
+# at token ti stands at; `_eu_hold` 1 while an arm's variable is declared, whose tokens have its place. CHANGELOG [6.7.23]
 var _eu_rec = 0;
 var _eu_n = 0;
+var _eu_hold = 0;
 fn _eu_src(ti): i64 {
     var k = 0;
     while (k < _eu_n) {

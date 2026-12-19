@@ -432,7 +432,8 @@ fn _cl_prescan_body(S, is_block): i64 {
             if (t == 3 || t == 168) { prev_var = 1; }   # a local `const` (6.7.11) names one here
             elif (t == 2) {
                 var noff = PEEKV(S);
-                if (prev_var == 1) { _cl_shadow_add(S, noff); prev_var = 0; }
+                if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }     # 6.7.23
+                elif (prev_var == 1) { _cl_shadow_add(S, noff); prev_var = 0; }
                 else { _cl_prescan_ident(S, noff); }
             }
             else { prev_var = 0; }
@@ -495,6 +496,16 @@ fn _cl_prescan_forin(S): i64 {
         _cl_prescan_body(S, 3);
     }
     if (PEEKT(S) == 13) { _cl_prescan_nested(S); }
+    _cl_nshadow = mk;
+    return 0;
+}
+# 6.7.23: cursor at a match arm's `V(x) => {`, V an inline enum's variant (`_em_pat`): x is the arm's own in its body.
+# Leaves the cursor past the body. CHANGELOG [6.7.23]
+fn _cl_prescan_arm(S): i64 {
+    var mk = _cl_nshadow;
+    _cl_shadow_add(S, TOKVAL(S, GTI(S) + 2));
+    STI(S, _em_pe);
+    _cl_prescan_nested(S);
     _cl_nshadow = mk;
     return 0;
 }

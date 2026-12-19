@@ -5712,6 +5712,7 @@ fn _gs_rebound(S, d, ni, noff): i64 {
         }
         elif (tt == 55) { if (_gs_forin_holds(S, t, ni, noff) == 1) { return 1; } }
         elif (tt == 3) { if (_gs_mvar_holds(S, t, ni, noff) == 1) { return 1; } }
+        elif (tt == 2) { if (_gs_arm_holds(S, t, ni, noff) == 1) { return 1; } }
         t = t + 1;
     }
     return 0;
@@ -5749,6 +5750,15 @@ fn _gs_forin_holds(S, t, ni, noff): i64 {
         k = k + 1;
     }
     return rng;
+}
+# 1 = a match arm's `V(x) => {` at token t (`_em_pat`) declares noff and its body holds ni. CHANGELOG [6.7.23]
+fn _gs_arm_holds(S, t, ni, noff): i64 {
+    var x = _em_pat(S, t);
+    if (x == 0) { return 0; }
+    if (STREQ(S, TOKVAL(S, x), noff) == 0) { return 0; }
+    if (ni < _em_pe) { return 0; }
+    if (_tok_skip_block(S, _em_pe, GTCNT(S)) > ni) { return 1; }
+    return 0;
 }
 # 1 = `var a, b[, c] = ..` at token t binds noff as a later name (`_tok_name_decl` reads only `a`), in a block still
 # open at ni. 6.7.17: the names bind after the right-hand side, so `var q, x = pr(x.b);` reads the enclosing x there.
@@ -5833,6 +5843,7 @@ fn _rbn_scan(S, o): i64 {
             if (TOKTYP(S, t + 1) == 2) { if (TOKTYP(S, t + 2) == 76) { _rbn_add(S, TOKVAL(S, t + 1)); } }
         }
         elif (tt == 3) { _rbn_mvar(S, t); }
+        elif (tt == 2) { var ax = _em_pat(S, t); if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); } }
         t = t + 1;
     }
     return 0;

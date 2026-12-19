@@ -1,0 +1,248 @@
+# inline_enum_match.tcyr — `match` over a value of `enum E: union { V(T); W(); }` reads its tag and binds its payload (6.7.23).
+#
+# THE SUBJECT'S ADDRESS IS TAKEN ONCE: a local, a by-value parameter, a global, a capture, a field, `*p`, a `*E`, `&e`, or
+# the result of a call, a method or an if-expression, which is kept in a hidden temporary of the frame. A payload of one
+# word is a copy (the user's D17, 2026-12-19); a struct's or a union's is a pointer into the subject.
+#
+# THE FNS OF `tight` HAVE NO LOCAL OF THEIR OWN, so nothing pads a frame that forgot the temporary, and `imk` fills its
+# frame over the caller's.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct ImNil { }
+struct ImTwo { a: i32; b: i32; }
+struct ImLif { v: i64; w: i64; }
+struct ImBig { a: i64; b: i64; c: i64; d: u8; }
+struct ImKey { b: u8[16]; n: i64; }
+struct ImBox<T> { v: T; n: i64; }
+union ImRaw { f: f64; i: i64; }
+enum ImColor { IM_RED = 3; IM_BLUE; }
+
+enum Im8: union { M8(ImNil); M0(); }
+enum Im16: union { D16(ImTwo) = 1; I16(i64); N16(); }
+enum Im: union { Lif(ImLif) = 7; Big(ImBig) = 2; Num(i64); Nul(); }
+enum ImAll: union {
+    Af(f64); As(f32); Ai(i8); Au(u16); Aw(i32); Ab(bool); Ac(cstring); At(Str); Av(Vec<i64>); Ap(*ImLif); Ae(ImColor);
+    Ar(ImRaw); Ak(ImKey); Ag(ImBox<i32>); An(Im); App(**ImLif);
+}
+
+struct ImHold { c: u8; e: Im; t: Im16; p: *Im; }
+
+fn iml(a: i64, b: i64): ImLif { var l = ImLif { a, b }; return l; }
+fn imb(a: i64): ImBig { var b = ImBig { a, a + 1, a + 2, 200 }; return b; }
+fn imk(k: i64): Im {
+    if (k == 0) { return Lif(iml(3, 4)); }
+    if (k == 1) { return Big(imb(10)); }
+    if (k == 2) { return Num(77); }
+    return Nul();
+}
+fn imk16(k: i64): Im16 { if (k == 0) { var t = ImTwo { 5, 6 }; return D16(t); } if (k == 1) { return I16(8); } return N16(); }
+fn imk8(k: i64): Im8 { if (k == 0) { var z: ImNil; return M8(z); } return M0(); }
+impl Im {
+    fn same(self): Im { return *self; }
+    fn sum(self): i64 {
+        match self { Lif(l) => { return l.v + l.w; } Big(b) => { return b.d; } Num(i) => { return i; } Nul() => { return 1; } }
+        return 0 - 1;
+    }
+}
+impl Im16 { fn same(self): Im16 { return *self; } }
+fn im_at(p): *Im { return p; }
+# its frame is written before l is read: a caller whose frame is gone left l's bytes under it
+fn through(l: *ImLif): i64 { var f: i64[24]; for (var i = 0; i < 24; i += 1) { f[i] = 0 - 1; } return l.v * 10 + l.w + f[23] + 1; }
+
+test_group("one word is a copy, a struct a pointer");
+fn all(e: *ImAll): i64 {
+    match e {
+        Af(x) => { x = x * 2.0; if (x == 5.0) { return 1; } return 0; }
+        As(x) => { var k: f32 = 1.5; if (x == k) { return 2; } return 0; }
+        Ai(x) => { return x + 10; }
+        Au(x) => { return x - 65000; }
+        Aw(x) => { return x + 5; }
+        Ab(x) => { if (x) { return 6; } return 0; }
+        Ac(x) => { return strlen(x) + 4; }
+        At(x) => { return str_len(x) + 3; }
+        Av(x) => { return vec_get(x, 1); }
+        Ap(x) => { x.w = x.w + 1; return x.w; }
+        Ae(x) => { match x { IM_RED => { return 0; } IM_BLUE => { return 11; } } }
+        Ar(x) => { x.i = x.i + 1; return x.i; }
+        Ak(x) => { x.b[15] = 13; return x.b[15] + x.b[0]; }
+        Ag(x) => { x.n = 14; return x.v + x.n; }
+        An(x) => { match x { Lif(l) => { l.v = l.v + 9; return l.v; } _ => { return 0; } } }
+        App(x) => { var q: *ImLif = *x; return q.v; }
+    }
+    return 0 - 1;
+}
+fn t_payloads(): i64 {
+    var e: ImAll = Af(2.5);
+    assert_eq(all(&e) * 10 + all(&e), 11, "an f64, twice: the assignment changed the copy");
+    var f: f32 = 1.5;
+    e = As(f); assert_eq(all(&e), 2, "an f32");
+    e = Ai(0 - 7); assert_eq(all(&e), 3, "an i8, its sign");
+    e = Au(65004); assert_eq(all(&e), 4, "a u16");
+    e = Aw(0 - 1); assert_eq(all(&e), 4, "an i32, its sign");
+    e = Ab(true); assert_eq(all(&e), 6, "a bool");
+    e = Ac("abc"); assert_eq(all(&e), 7, "a cstring");
+    e = At(str_from("hello")); assert_eq(all(&e), 8, "a Str");
+    var v: Vec<i64> = vec_new(); vec_push(v, 5); vec_push(v, 9);
+    e = Av(v); assert_eq(all(&e), 9, "a Vec");
+    var l = iml(1, 9);
+    e = Ap(&l); assert_eq(all(&e) * 100 + l.w, 1010, "a *T, the struct it points to");
+    e = Ae(IM_BLUE); assert_eq(all(&e), 11, "a plain enum, matched");
+    var r: ImRaw; r.i = 11;
+    e = Ar(r); assert_eq(all(&e) * 100 + load64(&e + 8), 1212, "a union, written in place");
+    var k: ImKey; for (var i = 0; i < 16; i += 1) { k.b[i] = i; } k.n = 0;
+    e = Ak(k); assert_eq(all(&e) * 100 + load8(&e + 8 + 15), 1313, "a struct holding an array, written in place");
+    var g: ImBox<i32>; g.v = 1; g.n = 0;
+    e = Ag(g); assert_eq(all(&e), 15, "a generic's instance");
+    e = An(imk(0)); assert_eq(all(&e) * 100 + all(&e), 1221, "an inline enum in an inline enum, written in place");
+    var pl: *ImLif = &l;
+    e = App(&pl); assert_eq(all(&e), 1, "a **T");
+    return 0;
+}
+
+test_group("subjects");
+fn val(e: Im): i64 { match e { Lif(l) => { l.v = 100; return l.v + l.w; } Big(b) => { return b.a + b.d; } Num(i) => { return i; } Nul => { return 9; } } return 0 - 1; }
+fn val16(e: Im16): i64 { match e { D16(d) => { d.a = 50; return d.a + d.b; } I16(i) => { return i; } N16() => { return 3; } } return 0 - 1; }
+fn val8(e: Im8): i64 { match e { M8(z) => { return 12; } M0() => { return 13; } } return 0 - 1; }
+fn t_subjects(): i64 {
+    var e: Im = imk(0);
+    assert_eq(val(e) * 10 + load64(&e + 8), 1043, "a by-value parameter: the callee's own");
+    assert_eq(val(imk(1)) * 1000 + val(imk(2)) * 10 + val(imk(3)), 210779, "each size of payload");
+    assert_eq(val16(imk16(0)) * 100 + val16(imk16(1)) * 10 + val16(imk16(2)), 5683, "16 bytes");
+    assert_eq(val8(imk8(0)) * 100 + val8(imk8(1)), 1213, "8 bytes");
+    assert_eq(e.sum(), 7, "self");
+    var h: ImHold;
+    h.c = 1; h.e = imk(1); h.t = imk16(0); h.p = &e;
+    match h.e { Big(b) => { b.b = 40; } _ => { } }
+    assert_eq(load64(&h + 1 + 8 + 8) * 10 + h.c, 401, "a field at an odd offset, written");
+    var ph: *ImHold = &h;
+    match ph.t { D16(d) => { assert_eq(d.b, 6, "a field through a *T"); } _ => { assert_eq(0, 1, "h.t"); } }
+    match ph.p { Lif(l) => { l.w = 8; } _ => { } }
+    match e { Lif(l) => { assert_eq(l.w, 8, "a *E field, written through"); } _ => { assert_eq(0, 1, "h.p"); } }
+    match &e { Lif(l) => { l.w = 18; } _ => { } }
+    var pe: *Im = &e;
+    var pp: **Im = &pe;
+    match *pe { Lif(l) => { assert_eq(l.w, 18, "*p, after &e"); l.w = 19; } _ => { assert_eq(0, 1, "*pe"); } }
+    match **pp { Lif(l) => { assert_eq(l.w, 19, "**p"); } _ => { assert_eq(0, 1, "**pp"); } }
+    match ((*pp)) { Lif(l) => { assert_eq(l.w, 19, "a *E in parentheses"); } _ => { assert_eq(0, 1, "*pp"); } }
+    var arr: Im[3];
+    var q: *Im = &arr;
+    for (var i = 0; i < 3; i += 1) { *q = imk(i); q = q + 1; }
+    q = &arr;
+    var s = 0;
+    for (var i = 0; i < 3; i += 1) { match q + i { Lif(l) => { s = s * 100 + l.v; } Big(b) => { s = s * 100 + b.a; } Num(n) => { s = s * 100 + n; } Nul() => { } } }
+    assert_eq(s, 31077, "an array's elements through a *E");
+    match *(q + 1) { Big(b) => { assert_eq(b.c, 12, "*(q + 1)"); } _ => { assert_eq(0, 1, "*(q + 1)"); } }
+    var mp = alloc(sizeof(Im));
+    var mq: *Im = im_at(mp);
+    *mq = imk(0);
+    var mh: Im = mp;
+    match mh { Lif(l) => { l.v = 60; } _ => { } }
+    assert_eq(load64(mp + 8), 60, "a heap block's handle");
+    return 0;
+}
+
+test_group("a call's result, from a fn with no local");
+fn tight(k: i64): i64 { match imk(k) { Lif(l) => { return l.v * 10 + l.w; } Big(b) => { return b.c; } Num(i) => { return i; } Nul() => { return 1; } } return 0 - 1; }
+fn tight16(k: i64): i64 { match imk16(k) { D16(d) => { return d.a * 10 + d.b; } I16(i) => { return i; } N16() => { return 1; } } return 0 - 1; }
+fn tight8(k: i64): i64 { match imk8(k) { M8(z) => { return 2; } M0() => { return 1; } } return 0 - 1; }
+fn tightm(p: *Im): i64 { match p.same() { Lif(l) => { return l.w; } _ => { return 5; } } return 0 - 1; }
+fn tightm16(p: *Im16): i64 { match p.same() { D16(d) => { return d.b; } _ => { return 5; } } return 0 - 1; }
+fn tightc(k: i64): i64 { match Num(k * 2) { Num(x) => { return x; } _ => { return 0; } } return 0 - 1; }
+fn tightp(k: i64): i64 { match (imk(k)) { Big(b) => { return imk(0).tag + b.c + b.d; } _ => { return 0; } } return 0 - 1; }
+fn tight2(a: i64, b: i64): i64 {
+    match imk(a) { Lif(l) => { match imk(b) { Lif(m) => { m.v = 50; return l.v * 100 + m.v; } Big(m) => { return l.w * 100 + m.b; } _ => { return 0; } } } _ => { return 1; } }
+    return 0 - 1;
+}
+fn tightif(c: i64): i64 { var z: ImNil; var a: Im8 = M8(z); var b: Im8 = M0(); match (if (c) { a } else { b }) { M8(x) => { return 2; } M0() => { return 3; } } return 0 - 1; }
+# the binding points into this frame: the call in the arm is no tail call
+fn tail(k: i64): i64 { match imk(k) { Lif(l) => { return through(l); } _ => { return 0; } } return 0 - 1; }
+fn tailv(e: Im): i64 { match e { Lif(l) => { return through(l); } _ => { return 0; } } return 0 - 1; }
+fn taill(n: i64): i64 { while (n > 0) { match imk(n - 1) { Lif(l) => { return through(l); } _ => { n = n - 1; } } } return 0; }
+# ... after a match in another arm whose subject is not in this frame
+fn tailn(k: i64, p: *Im): i64 {
+    match imk(k) { Num(i) => { match p { Num(j) => { return i + j; } _ => { return i; } } } Lif(l) => { return through(l); } _ => { return 0; } }
+    return 0 - 1;
+}
+fn t_calls(): i64 {
+    assert_eq(tight(0) * 1000000 + tight(1) * 10000 + tight(2) * 100 + tight(3), 34127701, "over 16 bytes");
+    assert_eq(tight16(0) * 100 + tight16(1) * 10 + tight16(2), 5681, "16 bytes");
+    assert_eq(tight8(0) * 10 + tight8(1), 21, "8 bytes");
+    var e: Im = imk(0);
+    var d: Im16 = imk16(0);
+    assert_eq(tightm(&e) * 10 + tightm16(&d), 46, "a method's");
+    assert_eq(tightc(21), 42, "a constructor's");
+    assert_eq(tightp(1), 219, "in parentheses, another call in the arm");
+    assert_eq(tight2(0, 0) * 1000 + tight2(0, 1), 350411, "nested: two temporaries");
+    assert_eq(tightif(1) * 10 + tightif(0), 23, "an if-expression's");
+    assert_eq(tail(0) * 10000 + tailv(e) * 100 + taill(3), 343434, "returned from a call that reads the binding");
+    assert_eq(tailn(0, &e) * 100 + tailn(2, &e), 3477, "... below an arm that matches a pointer");
+    return 0;
+}
+
+test_group("arms");
+fn brk(n: i64): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        i = i + 1;
+        match imk(i % 4) { Lif(l) => { if (i > 4) { break; } s = s + l.v; } Num(x) => { if (x == 77) { continue; } s = 1000; } Big(b) => { s = s + b.a; } _ => { s = s + 1; } }
+        s = s + 100;
+    }
+    return s;
+}
+fn forms(e: Im): i64 { match e { Lif(_) => { return 1; } Im.Big(b) => { return b.a; } (Num(i)) => { return i; } Im.Nul() => { return 3; } } return 0; }
+fn own(x: i64, e: Im): i64 { match e { Num(x) => { x = x + 1; return x; } _ => { } } return x; }
+fn same_name(e: Im): i64 { match e { Num(e) => { return e; } Lif(e) => { return e.w; } _ => { } } return 6; }
+fn hidden(Num: i64, e: Im): i64 { match e { Num(x) => { return x; } Nul => { return Num; } _ => { } } return 0; }
+fn gen<T>(x: T, e: *Im): i64 { match e { Num(x) => { return x; } Lif(l) => { return l.v; } _ => { } } return 2; }
+fn gent<T>(x: T): i64 { match x { Num(n) => { return n; } _ => { } } return 2; }
+fn cap(): i64 { var e: Im = imk(0); match e { Lif(l) => { var f = |k| l.v * k + l.w; return callptr(f, 10); } _ => { } } return 0; }
+fn capv(): i64 { var e: Im = imk(2); match e { Num(x) => { var f = |k| x + k; return callptr(f, 3); } _ => { } } return 0; }
+fn inner(): i64 { var e: Im = imk(0); var l = 900; var f = |k| { match e { Lif(l) => { return l.v + k; } _ => { return 0; } } return l; }; return callptr(f, 3) + l; }
+fn late(): i64 { var e: Im = imk(0); match e { Lif(l) => { e = imk(1); return l.v * 100 + l.w; } _ => { } } return 0; }
+fn t_arms(): i64 {
+    assert_eq(brk(4), 314, "continue in an arm");
+    assert_eq(brk(9), 735, "break leaves the match");
+    assert_eq(forms(imk(0)) * 10000 + forms(imk(1)) * 100 + forms(imk(2)) + forms(imk(3)), 11080, "V(_), E.V(x), (V(x)), E.W()");
+    assert_eq(own(5, imk(2)) * 10 + own(5, imk(0)), 785, "the arm's x is its own");
+    assert_eq(same_name(imk(2)) * 10 + same_name(imk(0)), 774, "named as the subject");
+    assert_eq(hidden(5, imk(2)) * 10 + hidden(5, imk(3)), 775, "a parameter named as a variant");
+    return 0;
+}
+fn t_arms2(): i64 {
+    var b: Im = imk(2);
+    var a: Im = imk(0);
+    assert_eq(gen<i64>(9, &b) * 10 + gen<ImLif>(iml(1, 2), &a), 773, "in a generic whose parameter has the name");
+    assert_eq(gent<Im>(b), 77, "over a T");
+    assert_eq(cap() * 100 + capv(), 3480, "a closure captures a binding");
+    assert_eq(inner(), 906, "a closure's own arm, an enclosing local of its name");
+    assert_eq(late(), 1011, "the subject assigned in the arm: the binding reads the new bytes");
+    return 0;
+}
+
+alloc_init();
+t_payloads();
+t_subjects();
+t_calls();
+t_arms();
+t_arms2();
+
+test_group("top level");
+var im_g: Im[1];
+var im_p: *Im = &im_g;
+fn im_set(k: i64): i64 { var p: *Im = &im_g; *p = imk(k); return 0; }
+var n1 = 0;
+var x = 5;
+im_set(0);
+match im_p { Lif(l) => { n1 = l.v * 10 + l.w; l.v = 8; } _ => { n1 = 1; } }
+assert_eq(n1 * 10 + load64(&im_g + 8), 348, "a struct, written in place");
+im_set(2);
+match *im_p { Num(x) => { x = x + 1; match im_p { Num(y) => { n1 = x * 100 + y; } _ => { } } } _ => { } }
+assert_eq(n1 * 10 + x, 78775, "a value, nested; the global of its name kept");
+var r = assert_summary();
+syscall(SYS_EXIT, r);

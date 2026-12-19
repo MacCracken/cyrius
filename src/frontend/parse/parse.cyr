@@ -184,6 +184,7 @@ include "src/frontend/parse/fn/def.cyr"
 
 # 6.7.18: the rest of this file's body, split the same way, in its old order. CHANGELOG [6.7.18]
 include "src/frontend/parse/switch.cyr"
+include "src/frontend/parse/match_enum.cyr"
 include "src/frontend/parse/builtin.cyr"
 include "src/frontend/parse/assign.cyr"
 include "src/frontend/parse/deref_store.cyr"

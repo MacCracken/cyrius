@@ -8563,6 +8563,45 @@ helpers (`is_none` / `is_some` / `unwrap` / `unwrap_or` / `is_ok` /
 `is_err_result` / `result_unwrap` / `err_code_of` / `is_left` /
 `is_right`) wrap them.
 
+### The inline form — `enum Name: union` (6.7.23)
+
+A variant whose payload is a struct, or a value that must live in a field, an array or a file, has neither form above: a box
+allocates and holds untyped words, and a pair is two registers. `: union` stores the tag and the payload side by side:
+
+```
+struct Lif { v: f64; tau: f64; }
+struct Izh { v: f64; u: f64; a: f64; }
+
+enum Neuron: union {
+    Izhikevich(Izh) = 0;
+    LeakyFire(Lif)  = 1;
+    Silent();
+}
+
+var n: Neuron = LeakyFire(lif);      # no allocation: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
+n.tag;                               # 1
+n = Silent();                        # the whole value again: tag 2, 24 bytes of 0
+```
+
+- **The layout is a contract**, C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload is at +8,
+  `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a constructed value is defined: what the
+  payload does not fill is 0.
+- **A value of E is a struct value.** A local, a parameter, a return, a field (`e: E`), an array (`E[4]`, reached through a
+  `*E`), a copy, `alloc(sizeof(E))` and methods (`impl E { .. }`) all work as a struct's do. A copy copies every byte; a
+  `Str`, a `Vec` or a `*T` inside is a shared handle.
+- **One payload type per variant** (the user's decision D19, 2026-12-19): any type a union's field takes - an integer, `f64`,
+  `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct or union declared above, a generic's instance, another
+  inline enum. A variant with several fields names a struct that holds them, and so does one that carries an array
+  (`struct Key { b: u8[16]; }`). A variant that carries nothing is written `W()`.
+- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer, so `e.tag == V` compares and
+  `var e: E = W;` is refused, with the call to write.
+- **`tag` is the one field, and it is read only.** Assign a whole value. A literal `E { .. }` and `?` on a value are refused.
+- **Refused in the declaration, each by name:** no variant with a payload (it is a plain enum), type parameters, E inside
+  itself by value (carry a `*E`), two variants with one tag, and a tuple, slice, u128, dyn, vector or inline array payload.
+
+Which form: `: stack` for a result that is returned and taken apart at once; a plain boxed `enum` for a recursive type;
+`: union` for a value that is stored, copied or laid out for other code.
+
 ## `?` Propagation Operator (v5.8.29+)
 
 Postfix `?` on a `Result`-shaped expression desugars at the call
@@ -8864,6 +8903,45 @@ tag (0 or 1) as a pointer and faults — on the value form the tag is already a 
 `match t` is the form.
 
 Or use the helper API (`is_some` / `unwrap_or` / etc.) which encapsulates this.
+
+### Over an inline enum — `V(x) =>` binds the payload (6.7.23)
+
+A `match` over a value of an `enum E: union`, or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
+
+```
+fn tick(n: *Neuron, input: f64): i64 {
+    match n {
+        Izhikevich(z) => { z.u = z.u + input; return izh_tick(z); }    # z: *Izh, a pointer into *n
+        LeakyFire(l)  => { return lif_tick(l, input); }                # l: *Lif
+        Silent()      => { return 0; }
+    }
+    return 0;
+}
+
+enum JointError: union { Fixed(f64); InvalidJoint(Str); Other(); }
+fn describe(e: JointError): i64 {
+    match e {
+        Fixed(v)        => { v = v * 2.0; return f64_to(v); }          # v: f64, a copy
+        InvalidJoint(m) => { return str_len(m); }                      # m: Str
+        _               => { return 0; }
+    }
+    return 0;
+}
+```
+
+- **A payload of one word is the value itself** (the user's decision D17, 2026-12-19): a number, a `bool`, a `cstring`, a
+  `Str`, a `Vec`, an enum or a pointer. Assigning to `x` changes the copy. **A struct or union payload is a pointer into the
+  subject**: `z.u = ..` updates it. x has the type a declaration would give it, and lives until the arm ends.
+- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn) the
+  result of a call, a method or an if-expression, kept in the frame until the fn returns. It is read once: an arm that
+  assigns the subject leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
+- **The arms** are E's variants, and each may be written `E.V(x)` or `(V(x))`. `V =>` and `W() =>` test the tag alone, and
+  so does `V(_) =>`. Anything else is refused at the arm: another enum's variant, an integer, `V()`, `V(a, b)`, `W(x)`.
+  A variant's name is looked up in E, whatever local or enum shares it.
+- **Coverage** is judged as any match's, a missing variant a warning - and under `--strict` an error (the user's decision D18,
+  2026-12-19), over the value or over its tag. A plain, boxed or `: stack` enum's match stays a warning there.
+
+`match e.tag { V => { .. } }` compares the integer, and binds nothing.
 
 ## Function Pointers
 

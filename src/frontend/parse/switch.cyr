@@ -207,6 +207,7 @@ var _mva_v = 0;   # the variant's name token
 var _mva_o = 0;   # its `(`; 0 = none
 var _mva_c = 0;   # its `)`
 var _mva_e = 0;   # the `=` of the arm's `=>`
+var _mva_sil = 0; # not 0 = an inline enum's variant is taken in silence (`_em_quiet`)
 # 1 = the arm at the cursor is, whole and inside any parentheses, `V`, `E.V`, `V(..)` or `E.V(..)`.
 fn _mva_shape(S): i64 {
     var i = GTI(S);
@@ -285,6 +286,7 @@ fn _mva_refused(S): i64 {
 # `vi` the variant's constant (`_var_ctor_get`: no constructor, one that takes nothing, one with a payload).
 fn _mva_err(S, vi): i64 {
     if (_panic == 1) { return 0; }
+    if (_mva_sil > 0) { if (_var_ctor_get(vi) > 8) { if (_mva_sil == 1) { _had_error = 1; } return 0; } }
     if (_derr_seen(_mva_q, "_mva_err", 0, 0) == 1) { return 0; }
     var sv = GTI(S);
     var ctor = _var_ctor_get(vi);
@@ -298,6 +300,7 @@ fn _mva_err(S, vi): i64 {
     PRSTR(" =>`");
     if (ctor == 6) { PRSTR("; the payload is v of `var t, v = ..;`"); }
     if (ctor == 2) { PRSTR("; a box b has its tag at load64(b) and its payload from load64(b + 8)"); }
+    if (ctor == 10) { _em_hint(S, vi); }
     PRSTR("\n");
     _err_excerpt(S);
     _had_error = 1;
@@ -569,12 +572,21 @@ fn PARSE_MATCH(S): i64 {
     var p0 = _panic;   # 6.7.16: see _blk_open (parse/ctrl.cyr)
     STI(S, GTI(S) + 1);
     var he = _hdr_brace(S, GTI(S));
-    PCMPE(S);
-    var mh = _w128_subj(S);   # 6.7.6 (D4): a u128 subject, all 128 bits (-1: an integer one)
+    var st = GTI(S);
+    var en = _err_n;
+    var hd = _had_error;
+    var es = _em_subj(S, he);   # 6.7.23: the inline enum the subject is a value of, else <= 0 (parse/match_enum.cyr)
+    var mh = 0 - 1;
+    var efr = _em_fr;   # ... and what its arms read of it: 1 = it is in this frame; else `_mva_err`'s `_mva_sil`
+    if (es == 0) { PCMPE(S); }
+    if (es <= 0) {
+        mh = _w128_subj(S);   # 6.7.6 (D4): a u128 subject, all 128 bits (-1: an integer one)
+        efr = _em_quiet(S, st, he, en, hd);
+    }
     if (_blk_open(S, p0, he) == 0) { _blk_skip_body(S); return 0; }   # 6.7.16: no `{`
     # Store match value in hidden temp var
     var midx = _HTEMP(S);
-    _HTSTORE(S, midx);
+    if (es > 0) { _em_open(S, es, midx); } else { _HTSTORE(S, midx); }
     # v6.5.20: `break` inside a match arm leaves the MATCH — same chain protocol
     # as PARSE_SWITCH / PARSE_WHILE. Untouched before this, so it either broke the
     # enclosing loop or left an unpatched wild jump. CHANGELOG [6.5.20]
@@ -653,7 +665,9 @@ fn PARSE_MATCH(S): i64 {
             } else {
                 # v5.8.22 bite #2 — the variant the arm names, before its value is parsed (`_mva_arm`): its
                 # parent enum's id. Any other arm (a literal, a variable, an expression) skips the bookkeeping.
-                var arm_vi = _mva_arm(S);
+                var arm_vi = 0;
+                if (es > 0) { arm_vi = _em_vi(S, es); if (arm_vi < 0) { had_default = 1; } }   # 6.7.23: refused
+                else { arm_vi = _mva_arm(S); }
                 if (arm_vi >= 0) {
                     var arm_eid = GVENUMID(S, arm_vi);
                     # v5.8.25 — dedup: scan seen_vcnt for arm_vi. If found, warn and skip the coverage bump
@@ -680,7 +694,9 @@ fn PARSE_MATCH(S): i64 {
                     }
                 }
                 # val => { stmts }
-                var skip = _match_arm_test(S, midx, mh);
+                var skip = 0;
+                if (es > 0) { skip = _em_arm(S, es, midx, arm_vi); }
+                else { _mva_sil = efr; skip = _match_arm_test(S, midx, mh); }
                 # Expect =>
                 if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
                 STI(S, GTI(S) + 1);
@@ -689,7 +705,7 @@ fn PARSE_MATCH(S): i64 {
                 if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
                 STI(S, GTI(S) + 1);
                 SCOPE_PUSH(S);
-                _mva_bind(S);
+                if (es > 0) { _em_fr = efr; _em_bind(S); } else { _mva_bind(S); }
                 PARSE_PROG(S);
                 SCOPE_POP(S);
                 if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
@@ -704,6 +720,10 @@ fn PARSE_MATCH(S): i64 {
     STI(S, GTI(S) + 1);
     for (var ei = 0; ei < ec; ei = ei + 1) { EPATCH(S, load64(&ends + ei * 8)); }
     _brk_chain_end(S, saved_brk);
+    if (es > 0) {
+        SCOPE_POP(S);
+        if (match_eid == 0) { match_eid = _em_eid(S, es); }   # 6.7.23: no arm names a variant
+    }
     # v5.8.22 bite #2 — exhaustive-match coverage check. Warning (not
     # error) so v5.8.x downstream consumers can adopt incrementally —
     # same trade-off as #must_use / #deprecated / #pure→#io. Promotes
@@ -724,6 +744,9 @@ fn PARSE_MATCH(S): i64 {
 # PARSE_MATCH's warnings, once per token and message (`_warn_seen`: a generic body is parsed again per instance —
 # each printed once per parse). A duplicate arm `noff` at the cursor; at the match's end (`line` its line), arms
 # over more than one enum (`eid` 0) or `cov` of enum `eid`'s variants covered. CHANGELOG [6.7.15]
+# ⛔ 6.7.23 (the user's D18, 2026-12-19) — a match over an INLINE enum that leaves a variant out is an error under
+# `--strict`, whether it is over the value or its `tag`; a plain, boxed or `: stack` enum's stays a warning there too.
+# CHANGELOG [6.7.23]
 fn _match_dup_warn(S, noff): i64 {
     if (_warn_seen(GTI(S), "_match_dup_warn", noff) == 1) { return 0; }
     _ew("warning:", 8);
@@ -735,7 +758,9 @@ fn _match_dup_warn(S, noff): i64 {
 }
 fn _match_cov_warn(S, line, eid, cov): i64 {
     if (_warn_seen(GTI(S), "_match_cov_warn", eid * 65536 + cov) == 1) { return 0; }
-    _ew("warning:", 8);
+    var strict = 0;
+    if (_strict_mode == 1) { if (eid > 0) { strict = _em_is_eid(S, eid); } }
+    if (strict == 1) { _ew("error:", 6); _had_error = 1; } else { _ew("warning:", 8); }
     FM_LOOKUP(S, line);
     if (eid == 0) {
         _ew(": match arms span multiple enums (exhaustive-coverage check skipped)\n", 69);
@@ -747,6 +772,7 @@ fn _match_cov_warn(S, line, eid, cov): i64 {
     PRNUM(cov);
     _ew(" of ", 4);
     PRNUM(GENUMVCNT(S, eid - 1));
+    if (strict == 1) { PRSTR(" variants: under --strict a match over an inline enum covers each, or has a `_ =>`\n"); return 0; }
     _ew(" variants; add `_ =>` to opt out\n", 33);
     return 0;
 }
