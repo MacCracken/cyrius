@@ -1044,6 +1044,8 @@ what a project has checked in, or gates on, can move:
   added: read the list once, then `cyrius api-surface --update`. A project with no `mod` sees no difference.
 - **cyrdoc** (`cyrius doc`, `--check` too) and **`cyrius type-audit`**'s list say `net_dial` there as well. A method goes
   by its own name, as before. `cyrius header` and `cyrius coverage` have said `net_dial` since this release too.
+- **The LSP:** `net_dial(..)`, and `dial(..)` after `use net.dial;`, have a definition and a hover; the outline and the
+  workspace search list `net_dial`.
 
 ### 6.7.21
 
