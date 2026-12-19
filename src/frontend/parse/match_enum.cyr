@@ -279,7 +279,7 @@ fn _em_bind(S): i64 {
     if (_em_fr == 1) { if (_eu_agg(S, GETFTYPE(S, L64(r + 48) - 1, 1) - 1, TOKVAL(S, L64(r))) == 1) { _fn_local_addr = 1; } }
     return _em_decl(S, r, x);
 }
-# ... by the declaration written after V's constructor (`_eu_tmpl`), standing for the moment at token x: its name, its
+# ... by the declaration written after V's constructor (`_eu_arm`), standing for the moment at token x: its name, its
 # line and column.
 fn _em_decl(S, r, x): i64 {
     var t = L64(r + 56);
