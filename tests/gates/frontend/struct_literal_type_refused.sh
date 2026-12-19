@@ -256,6 +256,16 @@ refuse "ZS4 another struct after a zero-size field" "cannot copy 'q' into a stru
 fn f(): i64 { var q: ZQ; var h = ZH { q }; return 0; }
 syscall(60, f());
 ' only
+refuse "ZS5 a field with bytes after the zero-size one, missing" "missing struct field in initializer" "$ZT"'struct ZH { k; e: ZE; m; }
+fn f(): i64 { var h = ZH { 5 }; return 0; }
+syscall(60, f());
+' only
+refuse "ZS6 another zero-size struct's value, nested" "cannot copy 'f0' into a struct field of a different struct type: 's'" "$ZT"'struct ZF { }
+struct ZS { e: ZE; k; }
+struct ZH { s: ZS; n; }
+fn f(): i64 { var f0: ZF; var h = ZH { f0, 5, 6 }; return 0; }
+syscall(60, f());
+' only
 # The top-level refusal is the ONLY error: the refused value is taken as the whole nested field, not
 # descended into (which reported the values it was then short as "unexpected '}'").
 T5="$T"'fn mkbig(a): Big { var p: Big; p.a = a; p.b = a + 1; p.c = a + 2; return p; }

@@ -28,6 +28,15 @@ struct ZLZ { k; e: ZZ; }
 struct ZLO { n; s: ZL; }
 struct ZLT { s: ZL[2]; }
 struct ZO { e: ZE; }
+struct ZNH { s: ZN; m; }
+struct ZNW { o: ZNH; }
+struct ZI { z: ZO; k; }
+struct ZIH { s: ZI; m; }
+struct ZE2 { }
+struct ZT { e: ZE; f: ZE2; k; }
+struct ZTH { s: ZT; m; }
+struct ZA { es: ZE[3]; k; }
+struct ZAH { s: ZA; m; }
 
 var zg = ZF { 1.5 };
 var zgh = ZFH { 2.5, 6 };
@@ -68,6 +77,15 @@ fn z_last_elements(): i64 {
     return a * 10 + p.k;
 }
 fn z_last_only(): i64 { var o = ZO { }; return sizeof(ZO); }
+# The zero-size struct's own value, reaching its field through the nested structs that begin with it.
+fn z_chain(): i64 { var e0: ZE; var o = ZNH { e0, 5, 6 }; return o.s.n * 10 + o.m; }
+fn z_chain_two(): i64 { var e0: ZE; var o = ZNW { e0, 5, 6 }; return o.o.s.n * 10 + o.o.m; }
+fn z_chain_call(): i64 { var o = ZNH { zmk(), 5, 6 }; return o.s.n * 10 + o.m; }
+fn z_chain_deref(): i64 { var e0: ZE; var p: *ZE = &e0; var o = ZNH { *p, 5, 6 }; return o.s.n * 10 + o.m; }
+fn z_chain_inner(): i64 { var e0: ZE; var o = ZI { e0, 7 }; return o.k; }
+fn z_chain_inner_nested(): i64 { var e0: ZE; var o = ZIH { e0, 5, 6 }; return o.s.k * 10 + o.m; }
+fn z_chain_second(): i64 { var f0: ZE2; var o = ZTH { f0, 5, 6 }; return o.s.k * 10 + o.m; }
+fn z_chain_elements(): i64 { var e0: ZE; var o = ZAH { e0, e0, 5, 6 }; return o.s.k * 10 + o.m; }
 
 assert_eq(z_local_f32(), 15, "an f32 after a zero-size field is rounded: 1.5");
 assert_eq(z_nested_f32(), 152, "the same inside a nested struct field");
@@ -93,4 +111,12 @@ assert_eq(z_last_elements(), 34, "... in each element of an array of structs");
 assert_eq(z_last_only(), 0, "a struct of one zero-size field takes an empty literal");
 assert_eq(zgl.k * 100 + zgla.k * 10 + zglz.k, 567, "globals: the same three");
 assert_eq(zglo.n * 10 + zglo.s.k, 89, "a global's nested struct last");
+assert_eq(z_chain(), 56, "its own value as the first field of a nested struct");
+assert_eq(z_chain_two(), 56, "... two structs down");
+assert_eq(z_chain_call(), 56, "... a call returning it");
+assert_eq(z_chain_deref(), 56, "... a dereference");
+assert_eq(z_chain_inner(), 7, "... the field of a zero-size struct");
+assert_eq(z_chain_inner_nested(), 56, "... and that one nested");
+assert_eq(z_chain_second(), 56, "... the second zero-size field");
+assert_eq(z_chain_elements(), 56, "... elements of an array of it");
 var r = assert_summary();

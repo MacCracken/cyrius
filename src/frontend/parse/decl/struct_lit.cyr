@@ -269,11 +269,12 @@ fn _spi_took(S): i64 {
 # field dropped the 5. A zero-size nested field now takes an element only when it is a value of the field's own struct
 # (`O { e0, 1.5 }`), and the walks to a nested struct's first leaf step over such a field (`_spi_ff`).
 # tests/tcyr/crossos/struct_literal_zero_size_field.tcyr. CHANGELOG [6.7.22]
-# 1 = nested field type `ft` takes zero bytes and neither the carried value nor the element at the cursor is its own.
+# 1 = nested field type `ft` takes zero bytes and neither the carried value nor the element at the cursor is its own (its
+# struct's, or one it holds).
 fn _spi_zskip(S, ft): i64 {
     if (STRUCTSZ(S, ft - 1) != 0) { return 0; }
     if (_spi_pk == 1 || _spi_pk == 3) {
-        if (_spi_ps == ft) { return 0; }
+        if (_spi_chain_has(S, ft, _spi_ps) == 1) { return 0; }
         return 1;
     }
     if (_spi_pk != 0) { return 1; }
@@ -284,7 +285,7 @@ fn _spi_zskip(S, ft): i64 {
     var cp = _hl_cp;
     var t = _pf_ty(S, st, e);
     _hl_cp = cp;
-    if (t == ft) { return 0; }
+    if (_spi_chain_has(S, ft, t) == 1) { return 0; }
     return 1;
 }
 # 6.7.22: a first field's type as the walks below step into it: a `S[N]`'s element 0 is a nested S.
@@ -304,14 +305,18 @@ fn _spi_ff(S, t): i64 {
     return 0 - 1;
 }
 
-# Is struct `want` the type of a nested struct reached through `ft`'s FIRST fields?
+# Is struct `want` the type of a nested struct reached through `ft`'s FIRST fields? (6.7.22: the fields up to and with the
+# first that takes a byte: `O { e0, 5 }` gives O's nested S its zero-size first field e, then k.)
 fn _spi_chain_has(S, ft, want): i64 {
-    var t = ft;
-    while (_spi_is_nested(S, t) == 1) {
-        if (t == want) { return 1; }
-        var i = _spi_ff(S, t);
-        if (i < 0) { return 0; }
-        t = _spi_down(S, GETFTYPE(S, t - 1, i));
+    if (_spi_is_nested(S, ft) == 0) { return 0; }
+    if (ft == want) { return 1; }
+    var n = GETFCOUNT(S, ft - 1);
+    var i = 0;
+    while (i < n) {
+        var t = GETFTYPE(S, ft - 1, i);
+        if (_spi_chain_has(S, _spi_down(S, t), want) == 1) { return 1; }
+        if (FIELDSZ(S, t) != 0) { return 0; }
+        i = i + 1;
     }
     return 0;
 }
