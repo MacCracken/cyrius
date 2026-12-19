@@ -229,7 +229,7 @@ X='\nsyscall(60, f());\n'
 runs K1 "the same enum twice" "$U\n$U\nfn f(): i64 { var e: E = V(9); return load64(&e + 8); }$X"
 runs K2 "a tag compared, matched, kept in an integer" "$U\nfn f(): i64 { var e: E = W(); var n = W; var k: i64 = V; k = W; match e.tag { V => { return 1; } W => { if (e.tag == E.W) { return n + k + 7; } } } return 0; }$X"
 runs K3 "a *E field above the enum" "struct H { c: i64; p: *E; }\n$U\nfn f(): i64 { var e: E = W(); var h: H; h.p = &e; return h.p.tag + 8; }$X"
-runs K4 "a local that hides a variant" "$U\nfn g(W: E): i64 { var e: E = W; e = W; return e.tag + 8; }\nfn f(): i64 { return g(W()); }$X"
+runs K4 "a local that hides a variant, a value and an address" "$U\nfn g(W: E): i64 { var e: E = W; e = W; return e.tag + 8; }\nfn h(W): i64 { var e: E = W; return e.tag + 8; }\nfn f(): i64 { var x: E = W(); return g(x) + h(&x) - 9; }$X"
 runs K5 "a plain enum's field above its enum" "struct H { c: i64; e: P; }\nenum P { A; B = 9; }\nfn f(): i64 { var h: H; h.e = B; return h.e; }$X"
 runs K6 "explicit, negative and constant tags" "const C = 4;\nenum P { Z = 5; }\nenum E: union { V(i64) = -3; U(i8) = C + 1; W() = Z * 2 - 1; }\nfn f(): i64 { var e: E = V(1); if (e.tag != 0 - 3) { return 1; } var u: E = U(1); if (u.tag != 5) { return 2; } e = W(); return e.tag; }$X"
 runs K7 "commas, a trailing one" "enum E: union { V(i64), W(), }\nfn f(): i64 { var e: E = W(); return e.tag + 8; }$X"
