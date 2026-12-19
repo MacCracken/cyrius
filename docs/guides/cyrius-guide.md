@@ -559,6 +559,21 @@ Refused, by name (`cannot subscript 'a': ...`):
 - `a[i][j]` and `a[i].x` — a subscript's result is an element, not an array or a struct — and `&a[i]`:
   write `&a + i * sizeof(T)` (or `p + i`).
 
+**The index is an integer** (6.7.22, the user's decision f2, 2026-12-18). One the compiler knows to be an `f64` or an
+`f32` — a float literal, a name, field or element declared one, a call that returns one, arithmetic on them — is one
+error at the index, on every base (an array, a `*T`, a slice, a `*T` or array field, a call's result) and in every
+position (a read, a store, `OP=`, a `for` step, inside another subscript). Through 6.7.21 the float's bits were the
+index, so `a[1.5]` read or wrote far outside the array, with no message:
+
+```text
+error:<source>:1:52: a subscript's index is an integer, and this one is an f64 - convert it, `f64_to(x)`
+    fn main(): i64 { var a: i64[3]; a[1] = 7; return a[1.5]; }
+                                                       ^
+```
+
+A comparison, `&`, `%` or a shift of floats gives an integer and is an index like any other. An untyped variable that
+holds a float (`var x = 1.5; a[x]`) has no type to judge: its bits are the index, as before.
+
 ⚠ Before 6.7.8 a pointer (`var p: *i64`) and an `f64` / `f32` / `bool` element array were
 refused here; `p[i]` was spelled `load16(p + i * 2)` and an `f32[N]` element
 `load32(&a + i * 4)`. `h.p[i]` and `f()[i]` were syntax errors (`expected ';', got '['`):
@@ -1068,8 +1083,8 @@ It is one error, at the collection, for `a`, `&a` and either in parentheses, and
 
 ```text
 error:<source>:4:14: `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }`
-    for x in a { n += x; }
-             ^
+        for x in a { n += x; }
+                 ^
 ```
 
 An array of structs, pointers or any other element no subscript loads is reached at `&a + i * sizeof(T)` in the same loop,

@@ -3168,7 +3168,8 @@ _chk_gate "$ROOT/tests/gates/frontend/address_of_field_refused.sh"
 # copy from another T[N], its address, a literal of the wrong length and a #derive, each refused by name, once.
 _chk_gate "$ROOT/tests/gates/frontend/array_field_refused.sh"
 # 6.7.22 (the user's f1) — `for x in a` over a fixed array is one error at the collection, with the counted loop to write:
-# it compiled as a walk of a vec and crashed. Four compilers; every form of a vec still walks.
+# it compiled as a walk of a vec and crashed. (f2) A float subscript, `a[1.5]`, whose bits were the index, is one error at
+# the index. Four compilers; every form that stays valid still gives its value.
 _chk_gate "$ROOT/tests/gates/frontend/misread_forms_refused.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left

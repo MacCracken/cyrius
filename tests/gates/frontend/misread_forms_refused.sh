@@ -10,6 +10,12 @@
 #       reports its own error (F15); an array field keeps its message (F16)
 #       runs: a vec in a local, a global, a parameter, a field, a call's result, a `*T`, a one-word buffer (fn, top level,
 #       capture); a local that shadows a global array; a range from an array's first word
+#   S   f2: a float subscript, whose bits were scaled as the index (a wild read or write): a literal, 0.0 too, an f64 and
+#       an f32 variable, field, element, call and builtin's result, arithmetic, an integer + f64 mix, a const, an if
+#       expression, parentheses; read, stored, `OP=`, in a for's init and step; on an array, a global, a `*T`, a slice, a
+#       `*T` field, an array field, a call's result, a capture; nested (one error, at the inner or the outer index); a
+#       generic's at f64 alone; under `#bounds`; two in a statement are two; a malformed index says its own (S26, S27)
+#       runs: f64_to, comparisons, `&`, `>>`, calls that take a float and return an integer, a `*f64` difference
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 # L rows are the same refusals under --syntax-only (`cyrius lint`); LS1 is silent there: an unknown call's result took the
@@ -22,6 +28,15 @@
 # mutant: vec_calls_kept src/frontend/parse/ctrl.cyr _for_in_vcall "if (bad == 1) { EMOVI(S, 0); return 0; }" => "" -> "F12 "
 # mutant: unknown_call_is_float src/frontend/parse/decl/array.cyr _synonly_args "SESTYPE(S, 0);" => "" -> "LS1 "
 # mutant: one_word_refused src/frontend/parse/ctrl.cyr _for_in_arr "if (_fa_n <= 1) { return 0; }" => "" -> "FV7 "
+# mutant: float_index src/frontend/parse/expr/subscript.cyr _sub_index "if (t == F64_TYID) {" => "if (0 == 1) {" -> "S1 "
+# mutant: f32_index src/frontend/parse/expr/subscript.cyr _sub_index "if (t == F32_TYID) {" => "if (0 == 1) {" -> "S4 "
+# mutant: builtin_index src/frontend/parse/expr/subscript.cyr _sub_index "_FBR_ST(S)" => "GESTYPE(S)" -> "S9 "
+# mutant: field_index_unread src/frontend/parse/expr/subscript.cyr _psub_addr "_sub_index(S);" => "PCMPE(S);" -> "S17 "
+# mutant: slice_read_unread src/frontend/parse/expr/subscript.cyr _slice_sub_read "_sub_index(S);" => "PCMPE(S);" -> "S15 "
+# mutant: slice_store_unread src/frontend/parse/expr/subscript.cyr _slice_sub_addr "_sub_index(S);" => "PCMPE(S);" -> "S16 "
+# mutant: malformed_index_said src/frontend/parse/expr/subscript.cyr _sub_index "if (PEEKT(S) != 29) { return 0; }" => "" -> "S26 "
+# mutant: own_error_said src/frontend/parse/expr/subscript.cyr _sub_index "if (_own_err(en, he) == 1) { return 0; }" => "" -> "S27 "
+# mutant: instance_said_again src/frontend/parse/expr/subscript.cyr _sub_index_err "if (_tn_once(S, ti) == 0) { return 0; }" => "" -> "S24 "
 set -u
 G=misread_forms_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -136,9 +151,51 @@ runs FV8 18 "... a top-level one, and a capture" "${V}${VH}var v[1];\nfn main():
 runs FV9 7 "a range from an array's first word" "fn main(): i64 { var a: i64[3]; a[0] = 3; var n = 0; for x in a..5 { n += x; } return n; }\n"
 
 echo "S. a float subscript"
+F6="a subscript's index is an integer, and this one is an f64 - convert it, \`f64_to(x)\`"
+F3="a subscript's index is an integer, and this one is an f32 - convert it, \`f64_to(f32_to(x))\`"
+A='fn main(): i64 { var a: i64[3]; '   # 32 characters: what follows starts at column 33
+refused S1 1:52 "$F6" "the filed program" "fn main(): i64 { var a: i64[3]; a[1] = 7; return a[1.5]; }\n"
+refused S2 1:35 "$F6" "the filed store" "${A}a[1.5] = 7; return 0; }\n"
+refused S3 2:10 "$F6" "an f64 variable" "${A}var x: f64 = 1.0; return\n       a[x]; }\n"
+refused S4 2:10 "$F3" "an f32 variable" "${A}var x: f32 = 1.0; return\n       a[x]; }\n"
+refused S5 3:3 "$F6" "an f64 field, OP=" "struct S { k; d: f64; }\n${A}var s: S; s.d = 1.0;\na[s.d] += 1; return 0; }\n"
+refused S6 2:3 "$F6" "an f64 element" "${A}var b: f64[2]; b[0] = 1.0;\na[b[0]] = 1; return 0; }\n"
+refused S7 3:10 "$F6" "an f64 call" "fn g(): f64 { return 1.0; }\n${A}\nreturn a[g()]; }\n"
+refused S8 1:42 "$F6" "arithmetic" "${A}return a[1.5 + 1.0]; }\n"
+refused S9 2:10 "$F6" "a float builtin's result" "${A}var u = f64_from(2);\nreturn a[f64_sqrt(u)]; }\n"
+refused S10 1:42 "$F6" "0.0" "${A}return a[0.0]; }\n"
+refused S11 1:42 "$F6" "a negated one in parentheses" "${A}return a[(-1.5)]; }\n"
+refused S12 1:42 "$F6" "an if expression" "${A}return a[if (a[0] == 0) { 1.5 } else { 2.5 }]; }\n"
+refused S13 2:42 "$F6" "a const" "const C = 1.5;\n${A}return a[C]; }\n"
+refused S14 2:10 "$F6" "a *T" "${A}var p: *i64 = &a;\nreturn p[1.5]; }\n"
+SL='include "lib/slice.cyr"\n'
+refused S15 3:10 "$F6" "a slice, read" "${SL}${A}var s: [i64] = 0; s.ptr = &a; s.len = 3;\nreturn s[1.5]; }\n"
+refused S16 3:3 "$F6" "a slice, stored" "${SL}${A}var s: [i64] = 0; s.ptr = &a; s.len = 3;\ns[1.5] = 1; return 0; }\n"
+H='struct H { p: *i64; w: i64[3]; }\nfn g(): *i64 { return 0; }\n'
+refused S17 5:5 "$F6" "a *T field, stored" "${H}fn main(): i64 { var h: H;\nh.w[0] = 1;\n"'h.p[1.5] = 1; return 0; }\n'
+refused S18 4:12 "$F6" "an array field" "${H}fn main(): i64 { var h: H;\nreturn h.w[1.5]; }\n"
+refused S19 4:12 "$F6" "a call's result" "${H}fn main(): i64 { var h: H;\nreturn g()[1.5]; }\n"
+lines S20 "a for's init and step" "error:<source>:2:8: $F6\nerror:<source>:2:30: $F6" "${A}\nfor (a[1.5] = 0; a[0] < 1; a[0 + 0.5] += 1) { } return 0; }\n"
+refused S21 2:12 "$F6" "nested: the inner index" "${A}\nreturn a[a[1.5]]; }\n"
+refused S22 2:10 "$F6" "nested: an f64 element as the outer one" "${A}var b: f64[2]; b[1] = 1.0;\nreturn a[b[1]]; }\n"
+refused S23 4:10 "$F6" "a capture" "include \"lib/alloc.cyr\"\n${A}var x: f64 = 1.5; var f = |k| {\nvar n = k; n += 1;\nreturn a[x]; }; return callptr(f, 1); }\n"
+refused S24 1:46 "$F6" "a generic at two float types, and at i64" "fn g<T>(x: T): i64 { var a: i64[3]; return a[x]; }\nfn main(): i64 { return g<f64>(1.5) + g<f64>(2.5) + g<i64>(0) + g(1.5); }\n"
+refused S25 2:42 "$F6" "under #bounds" "#bounds\n${A}return a[1.5]; }\n"
+refused S26 1:45 "expected ']', got ';'" "no bracket after it" "${A}return a[1.5; }\n"
+refused S27 1:42 "undefined variable 'zz' (missing include or enum?)" "an undefined name in it" "${A}return a[zz + 1.5]; }\n"
+lines S28 "two in a statement, and the next statement's own" "error:<source>:2:3: $F6\nerror:<source>:2:12: $F6\nerror:<source>:3:8: undefined variable 'yy' (missing include or enum?)" "${A}\na[1.5] = a[2.5];\nreturn yy; }\n"
+lines S29 "an integer + f64 mix, beside its own warning" "error:<source>:2:10: $F6\nwarning:<source>:2:17: integer arithmetic with an f64 right operand" "${A}var n = 1;\nreturn a[n + 1.5]; }\n"
+linted LS2 1:42 "$F6" "a literal" "${A}return a[1.5]; }\n"
+silent LS3 "unknown calls that take a float" "fn f(o: T9): i64 { var a: i64[3]; return a[o.m(1.5)] + a[o.k.m(1, 2.5)] + a[g9<i64>(1.5)]; }\n"
+SV='struct Q { v: f64; }\nimpl Q { fn i(self, z: f64): i64 { return 1; } }\nfn hi(z: f64): i64 { return 1; }\nfn hs(z) { return 1; }\nfn hg<T>(z: T): i64 { return 1; }\n'
+SW='fn main(): i64 { var a: i64[3]; a[0] = 4; a[1] = 5; a[2] = 6; var x: f64 = 1.5; var y: f32 = 1.5; var q: Q; q.v = 1.5; '
+runs SV1 55 "f64_to of an f64 and of an f32" "${SV}${SW}return a[f64_to(x)] * 10 + a[f64_to(f32_to(y))]; }\n"
+runs SV2 15 "calls that take a float and return an integer" "${SV}${SW}return a[hi(x)] + a[hs(1.5)] + a[hg<f64>(x)] + a[q.i(x)] - a[callptr(&hi, x)]; }\n"
+runs SV3 19 "a comparison, & and >>, f64_lt, &&" "${SV}${SW}return a[x > 1.0] + a[x & 0] + a[f64_lt(x, 2.0)] + a[x >> 62] + a[x > 1.0 && y > 2.0] - 4; }\n"
+runs SV4 6 "the difference of two *f64" "${SV}${SW}var d: f64[4]; var p: *f64 = &d; var r: *f64 = p + 2; return a[r - p]; }\n"
 silent LS1 "a sibling's method called with a float gives no float: lint warned of f64 arithmetic" "fn f(o: T9): i64 { var n = o.m(1.5) + 1; return n + o.k.m(2, 1.5) * 3; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((100 - SKIPS))
+FLOOR=$((225 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
-echo "PASS: $G — $GATE_ROWS rows: a fixed array in for .. in is one error at its place on four compilers, and every vec still walks"
+echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"

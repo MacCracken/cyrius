@@ -802,6 +802,14 @@ Repair release 4.
   = &hdr; for x in v { .. }`, `var v = h[0]; for x in v { .. }`. A handle in a one-word buffer (`var v[8]` in a fn, `var
   v[1]` at top level) is walked as before.
 
+#### A float subscript is refused (the user's decision f2, 2026-12-18; lane finds)
+
+- **Stops compiling:** `a[i]` whose index is an `f64` or an `f32` by its type, read, stored or compound, on an array, a
+  `*T`, a slice, a field or a call's result: `a subscript's index is an integer, and this one is an f64 - convert it,
+  `f64_to(x)``. The float's bits were the index, so the access landed far outside the object. Write `a[f64_to(x)]`
+  (truncating toward zero), and `a[f64_to(f32_to(y))]` for an `f32`.
+- **One such index did work:** 0.0, whose bits are 0. It is refused too.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
