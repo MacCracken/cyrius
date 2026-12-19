@@ -1111,9 +1111,9 @@ error:<source>:15:14: `for .. in` walks a range or a vec, and 'q' is the struct 
 ```
 
 - **Refused:** a slice; a struct or union of more than one word, or of one that holds no address (an `f64`, a `Str`, two
-  `i32`s); a `Str`, a float, a `bool`, a `u128`, a vector, an integer narrower than 64 bits; an integer constant (`10`,
-  `N`, `E.A`, `sizeof(T)`) and a string literal. It is the value's type that counts, so a variable, a parameter, a field,
-  an element, `*p`, a call and a method are all judged.
+  `i32`s); an inline enum (`enum E: union`) of any size, and its `tag`; a `Str`, a float, a `bool`, a `u128`, a vector, an
+  integer narrower than 64 bits; an integer constant (`10`, `N`, `E.A`, `sizeof(T)`) and a string literal. It is the
+  value's type that counts, so a variable, a parameter, a field, an element, `*p`, a call and a method are all judged.
 - **Walked:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, and a one-word struct that may hold
   a vec's address.
 - **A slice's address:** `for x in &s` walks a slice whose elements are 8 bytes. Over any other width each step would read

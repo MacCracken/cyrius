@@ -1345,9 +1345,9 @@ fn _for_in_arr_err(S, ti, noff): i64 {
 # (`_fi_word`). CHANGELOG [6.7.23]
 var _fi_own = 0;   # 1 = the collection just parsed reported an error of its own
 # What the collection is: 1 a slice, 2 a struct or union, 3 a `Str`, 4 a kind `_ek_*` names, 5 a u128, 6 an integer
-# constant, 7 a string literal, 8 a vector, 9 refused already where it was declared.
+# constant, 7 a string literal, 8 a vector, 9 refused already where it was declared, 10 an inline enum's `tag` (6.7.23).
 var _fi_k = 0;
-var _fi_x = 0;     # 1: how to loop (`_fi_sl_tail`); 2: the struct; 4: the kind; 6: 1 when it is a count
+var _fi_x = 0;     # 1: how to loop (`_fi_sl_tail`); 2, 10: the struct; 4: the kind; 6: 1 when it is a count
 fn _for_in_col(S): i64 {
     var en = _err_n;
     var he = _had_error;
@@ -1467,6 +1467,7 @@ fn _fi_struct(S, b, a, e): i64 {
 # float, bool or `Str` (a nested struct judged the same way).
 fn _fi_word(S, sid): i64 {
     if (STRUCTSZ(S, sid - 1) != 8) { return 0; }
+    if (_eu_is(S, sid) == 1) { return 0; }   # 6.7.23: an inline enum's one word is its tag
     var n = GETFCOUNT(S, sid - 1);
     var i = 0;
     while (i < n) {
@@ -1593,6 +1594,7 @@ fn _fi_field(S, t, nt): i64 {
     if (t >= 2048) { return 0; }
     var fi = FINDFIELD(S, t - 1, TOKVAL(S, nt));
     if (fi < 0) { return 0; }
+    if (_eu_is(S, t) == 1) { _fi_k = 10; _fi_x = t; return 0; }   # 6.7.23: an i64 the program never sets: no address
     var ft = GETFTYPE(S, t - 1, fi);
     if (ft >= 0) { return 0; }
     if (IS_ARR_FIELD(ft) == 1) { return 0; }
@@ -1679,7 +1681,9 @@ fn _fi_err(S, a, e): i64 {
     PRSTR(" is ");
     if (_fi_k == 1) { PRSTR("a slice"); _fi_sl_tail(S, nm); }
     elif (_fi_k == 2) {
-        if (ISUNION(S, _fi_x - 1) != 0) { PRSTR("the union '"); } else { PRSTR("the struct '"); }
+        if (ISUNION(S, _fi_x - 1) != 0) { PRSTR("the union '"); }
+        elif (_eu_is(S, _fi_x) == 1) { PRSTR("the enum '"); }
+        else { PRSTR("the struct '"); }
         _sn_pr(S, _fi_x);
         PRSTR("'");
     }
@@ -1688,6 +1692,7 @@ fn _fi_err(S, a, e): i64 {
     elif (_fi_k == 5) { PRSTR("a u128"); }
     elif (_fi_k == 6) { PRSTR("an integer constant"); if (_fi_x == 1) { _fi_int_tail(S, nm); } }
     elif (_fi_k == 7) { PRSTR("a string literal"); }
+    elif (_fi_k == 10) { PRSTR("the tag of the enum '"); _sn_pr(S, _fi_x); PRSTR("'"); }
     else { PRSTR("a vector"); }
     PRSTR("\n");
     _err_excerpt(S);

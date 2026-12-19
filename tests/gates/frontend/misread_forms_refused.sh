@@ -76,6 +76,9 @@
 # mutant: struct_walked src/frontend/parse/ctrl.cyr _for_in_bad "if (_fi_k == 0) { _fi_struct(S, b, a, e); }" => "" -> "G10 "
 # mutant: small_struct_call_walked src/frontend/parse/ctrl.cyr _fi_struct "_ssc_pay = 1;" => "" -> "G21 "
 # mutant: one_word_struct_refused src/frontend/parse/ctrl.cyr _fi_struct "if (_fi_word(S, sid) == 1) { return 0; }" => "" -> "GV12 "
+# mutant: inline_enum_walked src/frontend/parse/ctrl.cyr _fi_word "if (_eu_is(S, sid) == 1) { return 0; }" => "" -> "G64 "
+# mutant: inline_enum_a_struct src/frontend/parse/ctrl.cyr _fi_err "elif (_eu_is(S, _fi_x) == 1) {" => "elif (0 == 1) {" -> "G64 "
+# mutant: enum_tag_walked src/frontend/parse/ctrl.cyr _fi_field "if (_eu_is(S, t) == 1) {" => "if (0 == 1) {" -> "G71 "
 # mutant: any_word_kept src/frontend/parse/ctrl.cyr _fi_fword "if (GFFK(S, si, fi) != 0) { return 0; }" => "" -> "G20 "
 # mutant: handle_refused src/frontend/parse/ctrl.cyr _fi_struct "sid = _hl_amp_sid(S, TOKVAL(S, a));" => "sid = _hl_name_ty(S, TOKVAL(S, a));" -> "GV9 "
 # mutant: element_walked src/frontend/parse/ctrl.cyr _fi_prim "if (d != 0) { return _fi_kind(d); }" => "" -> "G43 "
@@ -316,6 +319,17 @@ lines G60 "the body's and the next statement's own errors" "error:<source>:4:10:
 refused G61 4:9 "a slice cannot be a parameter (6.7.8: slices are fn-locals) - pass &s and read slice_ptr / slice_len, or the pointer and the length" "a slice parameter keeps its one error" "${W}fn f(s: [i64]): i64 { var n = 0;${N} s ${E}fn main(): i64 { return f(0); }\n"
 refused G62 4:12 "a subscript's index is an integer, and this one is an f64 - convert it, \`f64_to(x)\`" "a collection that said its own" "${V}fn main(): i64 { var n = 0; var a: i32[3];${N} a[1.5] $E"
 refused G63 5:10 "$(nov q "the struct 'P'")" "the loop variable's fields read and stored" "${V}${P}${PM}${N} q { n += x.a; x.b = n; } return n; }\n"
+E8='struct Z { }\nenum E: union { V(Z); W(); }\n'
+EC='struct H { c: i64; e: E; }\nunion U { e: E; b: u8; }\nfn mk(): E { return W(); }\n'
+refused G64 6:10 "$(nov e "the enum 'E'")" "an inline enum of one word, its tag" "${V}${E8}fn main(): i64 { var n = 0; var e: E = W();${N} e $E"
+refused G65 5:10 "$(nov e "the enum 'E'")" "... over one word, a *T the payload" "${V}enum E: union { V(*i64); W(); }\nfn main(): i64 { var n = 0; var e: E = W();${N} e $E"
+refused G66 9:10 "$(nov h.e "the enum 'E'")" "... a field" "${V}${E8}${EC}fn main(): i64 { var n = 0; var h: H; h.e = W();${N} h.e $E"
+refused G67 9:10 "$(nov 'mk()' "the enum 'E'")" "... a call's result" "${V}${E8}${EC}fn main(): i64 { var n = 0;${N} mk() $E"
+refused G68 9:10 "$(nov '*p' "the enum 'E'")" "... a dereference" "${V}${E8}${EC}fn f(p: *E): i64 { var n = 0;${N} *p ${E}fn main(): i64 { var e: E = W(); return f(&e); }\n"
+refused G69 10:10 "$(nov g "the enum 'E'")" "... a global, at top level" "${V}${E8}${EC}var g: E = W();\nvar n = 0;${N} g { n += x; }\nsyscall(60, n);\n"
+refused G70 9:10 "$(nov u "the union 'U'")" "a union that holds one and no other word" "${V}${E8}${EC}fn main(): i64 { var n = 0; var u: U; u.e = W();${N} u $E"
+refused G71 6:10 "$(nov e.tag "the tag of the enum 'E'")" "its tag" "${V}${E8}fn main(): i64 { var n = 0; var e: E = W();${N} e.tag $E"
+refused G72 9:10 "$(nov p.e.tag "the tag of the enum 'E'")" "... through a *T" "${V}${E8}${EC}fn f(p: *H): i64 { var n = 0;${N} p.e.tag ${E}fn main(): i64 { var h: H; h.e = W(); return f(&h); }\n"
 linted LG1 5:10 "$(nov s 'a slice - write `for i in 0..s.len { .. s[i] .. }`')" "a slice" "${W}${SA}${N} s $E"
 linted LG2 5:10 "$(nov q "the struct 'P'")" "a struct" "${V}${P}${PM}${N} q $E"
 linted LG3 4:10 "$(cnt t 'an i32')" "a narrow integer" "${V}fn main(): i64 { var n = 0; var t: i32 = 10;${N} t $E"
@@ -351,6 +365,8 @@ runs GV26 9 "a call whose last argument is an f64" "${V}${VH}fn pick(v, t: f64) 
 runs GV27 9 "... an indirect one, and an i32" "${V}${VH}fn pick(v, t: f64) { return v; }\nfn pik(v, t: i32): i64 { return v; }\n${M0} var t: f64 = 1.0; var k: i32 = 1; var p = &pick;${N} callptr(p, mkv(), t) { n += x; } for x in pik(mkv(), k) { n += x; } return n / 2; }\n"
 runs GV28 9 "a local that hides a const" "${V}${VH}const N = 5;\n${M0} var N = mkv();${N} N $E"
 runs GV29 9 "a capture that hides an enum constant" "${V}${VH}enum K { A = 5; B; }\n${M0} var A = mkv(); var f = |k| { var n = k;${N} A { n += x; } return n; }; return callptr(f, 0); }\n"
+runs GV30 9 "the Vec an inline enum carries, bound by an arm" "${V}${VH}enum E: union { V(Vec<i64>); W(); }\n${M0} var e: E = V(mkv()); match e { V(v) => {${N} v { n += x; } } W() => { } } return n; }\n"
+runs GV31 9 "a *E, and a union of one and an i64" "${V}${VH}${E8}union U { e: E; v: i64; }\nfn f(p: *E): i64 { var n = 0;${N} p ${E}${M0} var u: U; u.v = mkv();${N} u { n += x; } return (n + f(mkv())) / 2; }\n"
 runs GV30 9 "an if expression with a 0 branch" "${V}${VH}${M0}${N} if (n != 0) { 0 } else { mkv() } $E"
 runs GV31 9 "a generic's vec, and a Result's payload" "include \"lib/result.cyr\"\n${V}${VH}fn g(): i64 { return Ok(mkv()); }\nfn h<T>(t: T): i64 { var n = 0; for x in t { n += x; } for x in g()? { n += x; } return Ok(n); }\nfn main(): i64 { var t, v = h(mkv()); return v / 2; }\n"
 
@@ -495,6 +511,6 @@ for leg in x86_64 aarch64 cx; do
 done
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((739 - SKIPS))
+FLOOR=$((783 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each form is one error at its place on four compilers, and what stays valid gives the value it gave"
