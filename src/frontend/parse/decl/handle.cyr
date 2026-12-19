@@ -1780,9 +1780,9 @@ fn _gzf_rk(r): i64 {
 }
 # The float kind (1 f64, 2 f32, 0 none) of the untyped zone initialiser [b, e) by PARSE_VAR's rule: a leading free call
 # (`_var_rhs_csid`), a call through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in
-# parentheses (`_var_rhs_wsid`) that returns f64 or f32 (an f32 instance's `: T` too), the whole initialiser still that float
-# (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that ends in a method returning it (`_var_rhs_msid`,
-# `_var_rhs_mchain`); or (6.7.23) a copy of a declared float (`_gzf_copy`).
+# parentheses (`_var_rhs_wsid`) that returns f64 or f32 (an f32 instance's `: T` too), the whole initialiser still that
+# float (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that ends in a method returning it
+# (`_var_rhs_msid`, `_var_rhs_mchain`); or (6.7.23) a copy of a declared float (`_gzf_copy`).
 fn _gzf_init(S, b, e): i64 {
     var k = _gzf_res(S, b, e);
     if (k != 0) { return k; }

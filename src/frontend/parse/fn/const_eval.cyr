@@ -839,8 +839,8 @@ fn _ce_call(S, noff): i64 {
     if (_ce_err == 1) { _ce_sp = base; return 0; }
     return _ce_invoke(S, fi, base, n);
 }
-# An integer constant for a const fn's `f64` / `f32` parameter warns, as the run-time call's does (kind 4, 6.7.11): `sq(3)`
-# with `x: f64` computed on 3's bits in silence. CHANGELOG [6.7.23]
+# An integer constant for a const fn's `f64` / `f32` parameter warns, as the run-time call's does (kind 4, 6.7.11):
+# `sq(3)` with `x: f64` computed on 3's bits in silence. CHANGELOG [6.7.23]
 fn _ce_arg_mix(S, fi, k, v, ak, ti): i64 {
     if (ak != 0) { return 0; }
     var pk = _pbool_get(fi, k);

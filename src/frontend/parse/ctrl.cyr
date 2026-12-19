@@ -591,8 +591,8 @@ fn _ie_wide_name(S, noff): i64 {
     return 0;
 }
 # The float kind a WHOLE call branch [a, b) returns: 1 a `: f64` fn (typed), 2 a `: f32` fn (6.7.23, D20) or an f32
-# generic instance's `: T` (typed; 6.7.21's D8), 5 / 6 a float builtin (f64 / f32 flag only), 0 any other call (an integer — a name intrinsic
-# too: GESTYPE may have leaked from its last argument), -1 not a whole call.
+# generic instance's `: T` (typed; 6.7.21's D8), 5 / 6 a float builtin (f64 / f32 flag only), 0 any other call (an
+# integer — a name intrinsic too: GESTYPE may have leaked from its last argument), -1 not a whole call.
 fn _ie_call_fk(S, bti): i64 {
     var a = _ie_unparen(S, bti, GTI(S));
     var b = _ie_pe;
