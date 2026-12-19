@@ -4992,6 +4992,11 @@ refuses it by name. The index is not checked, under the
 [bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
 checked spelling.
 
+**An accessor costs what the load or store it stands for costs (6.7.23).** Inside a fn, a getter or setter of one field
+and an array field's getter compile to the same instructions as the `loadW(p + OFF)` / `storeW(p + OFF, v)` written
+out, whatever the arguments are, so a hot loop gains nothing from `const` offsets. The arguments still run once each, in
+the order written. An array field's setter is a call, as every accessor is at top level.
+
 Every `#derive` takes an array whose `N` is a **written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
 field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
 number as an array's size; 'w' states a name or an expression (in the declaration of P)`). The struct itself may use

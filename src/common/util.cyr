@@ -1155,10 +1155,10 @@ fn SFLC(S, v): i64 {
 # 256-slot array at S + 0x18DA20 and onto rp_vec (lib/vec.cyr). The 2 KB
 # array region [0x18DA20..0x18E220) and the counter slot at S + 0x18E220
 # were FREED at v6.0.88 (dead init writes removed) — see CHANGELOG [6.0.88].
-# Inline metadata accessors (GFBE getter removed — unused;
-# SFBE is the only direction the inliner needs.)
+# Inline metadata accessors. GFBE: the body's `}`, read by the replay since 6.7.23 (parse/fn/inline.cyr).
 fn GFBS(S, fi): i64 { return load64(_fnt_bodystart + fi * 8); }
 fn SFBS(S, fi, v): i64 { store64(_fnt_bodystart + fi * 8, v); return 0; }
+fn GFBE(S, fi): i64 { return load64(_fnt_bodyend + fi * 8); }
 fn SFBE(S, fi, v): i64 { store64(_fnt_bodyend + fi * 8, v); return 0; }
 fn GFINL(S, fi): i64 { return load64(_fnt_inline + fi * 8); }
 fn SFINL(S, fi, v): i64 { store64(_fnt_inline + fi * 8, v); return 0; }

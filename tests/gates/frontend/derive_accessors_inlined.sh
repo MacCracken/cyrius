@@ -20,6 +20,29 @@
 # Each probe's exit code is its ANSWER (120, 10, 42), taken as `x=0; "$T/aN" || x=$?`, and each callq
 # count is `|| true`'d (grep -c prints 0 and exits 1 on no match): under `bash -eo pipefail` (GitHub's
 # shell) a probe's non-zero exit ended the gate with no output (exit 120). CHANGELOG [6.7.19]
+#
+# 6.7.23 — INLINED IS NOT FREE, SO AXIS 4 COUNTS INSTRUCTIONS. With no call left, a setter still cost 6 instructions and
+# a getter 2 over the store64 / load64 they stand for: each argument copied into a frame slot and loaded back, the
+# body's last `return` jumping to the next byte, a setter's second 0 (issues/2026-11-16-derived-accessor-costs-more-
+# than-load-store.md). Axis 4 compiles each use of an accessor and the same program with the load or store written out,
+# on x86_64 and aarch64, and wants the same mnemonics in the same order and no `jmp +0`. An argument is now evaluated
+# where the body reads its parameter, so axis 5 runs the rows that can tell (evaluation order, aliasing, the caller's
+# names, the result's type) as built by default and under CYRIUS_IR=1, CYRIUS_IR=3 and CYRIUS_DCE=1.
+# mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
+# mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
+# mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
+# mutant: store_ignored src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_ef + k * 8) == 1) { return 0; }" => "" -> "f(&x, x): the body stores first"
+# mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
+# mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
+# mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"
+# mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "" -> "axis1: probe gave"
+# mutant: falls_off_its_end src/frontend/parse/fn/call.cyr PARSE_FNCALL "if (_itl == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
+# mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
+# mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi, L64(_fnt_params + fi * 8));" => "return 1;" -> "axis5 derive_accessor_argument_values"
+# mutant: attribute_seen src/frontend/parse/fn/inline.cyr _ila_attrs "if (_tl_flag_tok(t) == 1)" => "if (0 == 1)" -> "axis4 x86_64 attribute_in_body"
+# mutant: caller_names_seen src/frontend/parse/fn/table.cyr FINDLOCAL "if (r < _inl_lo) { return 0 - 1; }" => "" -> "a global read, the caller's local of its name unread"
+# mutant: body_type_kept src/frontend/parse/fn/call.cyr PARSE_FNCALL "_inl_ret_type(S);" => "" -> "untyped, f64 body: + 1 adds integers"
+# CHANGELOG [6.7.23]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: derive_accessors_inlined: cannot cd to $R"; exit 1; }
@@ -135,5 +158,106 @@ PC=$(llvm-objdump -d "$T/a3" 2>/dev/null | grep -c callq || true)
   echo "  out of line is 1 more). The side channel must fire only for names the preprocessor generated."
   exit 1; }
 
-echo "PASS derive_accessors_inlined: generated accessors inlined ($((NC - NB)) callq over the baseline; out-of-line is 4) · stacked #derive still fires · a plain fn of the same shape stays out of line ($((PC - PB)) callq over its baseline)"
+# ── axis 4 — an accessor costs what the load or store it stands for costs ────────────────────
+"$T/stage1" < "$R/src/main_aarch64.cyr" > "$T/a64" 2> "$T/a64.err" && [ -s "$T/a64" ] || {
+  echo "FAIL derive_accessors_inlined axis4: the aarch64 compiler did not build"; sed -n 1,3p "$T/a64.err"; exit 1; }
+chmod +x "$T/a64"
+cat > "$T/shapes" <<'EOF'
+set_local|Rec_set_b(r, i);|store64(r + 8, i);
+set_literal|Rec_set_b(r, 5);|store64(r + 8, 5);
+set_expr|Rec_set_b(r, i + n);|store64(r + 8, i + n);
+set_call|Rec_set_b(r, hh(i));|store64(r + 8, hh(i));
+set_global|Rec_set_b(gp, gv);|store64(gp + 8, gv);
+set_value|s = s + Rec_set_b(r, i);|s = s + store64(r + 8, i);
+set_i16|Rec_set_n(r, i);|store16(r + 24, i);
+set_f32|Rec_set_h(r, i);|store32(r + 28, i);
+get_local|s = s + Rec_b(r);|s = s + load64(r + 8);
+get_address|s = s + Rec_b(&rec);|s = s + load64(&rec + 8);
+get_global|s = s + Rec_b(gp);|s = s + load64(gp + 8);
+get_expr|s = s + Rec_b(r + i * 8);|s = s + load64(r + i * 8 + 8);
+get_nested|s = s + Rec_b(Rec_c(r));|s = s + load64(load64(r + 16) + 8);
+get_i16|s = s + Rec_n(r);|s = s + ((load16(r + 24) << 48) >>> 48);
+get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 32) != 0) { s = s + 1; }
+get_element|s = s + Rec_w(r, i);|s = s + ((load16(r + i * 2 + 40) << 48) >>> 48);
+read_modify_write|Rec_set_b(r, Rec_b(r) + 1);|store64(r + 8, load64(r + 8) + 1);
+return_get|if (i == 3) { return Rec_b(r); }|if (i == 3) { return load64(r + 8); }
+return_set|if (i == 3) { return Rec_set_b(r, i); }|if (i == 3) { return store64(r + 8, i); }
+EOF
+# prog <the loop's body>: the program around it
+prog() {
+  printf '%s\n' 'var gp = 0;' 'var gv = 7;' 'fn hh(x) { return x + 1; }' '#derive(accessors)' \
+    'struct Rec { a; b; c; n: i16; h: f32; ok: bool; w: i16[4]; }' 'fn work(r, n) {' '    var rec: i64[8];' \
+    '    var s = 0;' '    var i = 0;' "    while (i < n) { $1 i = i + 1; }" '    return s;' '}' 'syscall(60, work(0, 0));'
+}
+# mnem <binary> <out>: its instructions' mnemonics, in order
+mnem() { llvm-objdump -d --no-show-raw-insn "$1" 2> /dev/null | awk '/^ *[0-9a-f]+:/ { print $2 }' > "$2" || true; }
+shapes=0
+bad4=0
+for tg in x86_64 aarch64; do
+  cc4=$T/stage1
+  [ $tg = aarch64 ] && cc4=$T/a64
+  while IFS='|' read -r n acc raw; do
+    prog "$acc" > "$T/s.cyr"; prog "$raw" > "$T/w.cyr"
+    for x in s w; do
+      "$cc4" < "$T/$x.cyr" > "$T/$x" 2> "$T/$x.err" && [ -s "$T/$x" ] || {
+        echo "FAIL derive_accessors_inlined axis4 $tg $n: a program did not compile"; sed -n 1,3p "$T/$x.err"; exit 1; }
+      mnem "$T/$x" "$T/$x.m"
+    done
+    ns=$(wc -l < "$T/s.m"); nw=$(wc -l < "$T/w.m")
+    [ "$nw" -ge 100 ] || { echo "FAIL derive_accessors_inlined axis4 $tg $n: the twin disassembled to $nw instructions"; exit 1; }
+    if ! cmp -s "$T/s.m" "$T/w.m"; then
+      echo "FAIL derive_accessors_inlined axis4 $tg $n: \`$acc\` is not the code of \`$raw\` ($ns instructions, the twin $nw)"
+      bad4=$((bad4 + 1))
+    fi
+    if [ $tg = x86_64 ]; then
+      j=$(llvm-objdump -d "$T/s" 2> /dev/null | grep -c 'e9 00 00 00 00 ' || true)
+      [ "$j" = 0 ] || { echo "FAIL derive_accessors_inlined axis4 $tg $n: $j jmp to the next byte"; bad4=$((bad4 + 1)); }
+    fi
+    shapes=$((shapes + 1))
+  done < "$T/shapes"
+done
+# A parameter the body reads twice: its argument is evaluated once and kept. Two multiplications in `sq(i * n)`'s
+# caller and one in sq itself; a third in the caller is the argument evaluated again.
+printf '%s\n' '#inline' 'fn sq(x) { return x * x; }' 'fn work(i, n) { var s = sq(i * n); return s; }' 'syscall(60, work(2, 3) - 36);' > "$T/q.cyr"
+"$T/stage1" < "$T/q.cyr" > "$T/q" 2> "$T/q.err" && [ -s "$T/q" ] || { echo "FAIL derive_accessors_inlined axis4: the read-twice program did not compile"; exit 1; }
+chmod +x "$T/q"; gq=0; "$T/q" || gq=$?
+nq=$(llvm-objdump -d --no-show-raw-insn "$T/q" 2> /dev/null | grep -c 'imul' || true)
+if [ "$gq" -ne 0 ] || [ "$nq" -ne 3 ]; then
+  echo "FAIL derive_accessors_inlined axis4 x86_64 read_twice: exit $gq (want 0), $nq multiplications (want 3)"
+  bad4=$((bad4 + 1))
+fi
+# An attribute in a body marks nothing (6.7.20's D9), so it changes no code: before the body's work and after its `return`.
+printf '%s\n' '#inline' 'fn at(p) {' '    #deprecated("in a body")' '    return load64(p + 8);' '    #pure' '}' \
+  'fn work(r) { var s = at(r); return s; }' 'syscall(60, 0);' > "$T/att.cyr"
+grep -v '^    #' "$T/att.cyr" > "$T/noatt.cyr"
+for x in att noatt; do
+  "$T/stage1" < "$T/$x.cyr" > "$T/$x" 2> "$T/$x.err" && [ -s "$T/$x" ] || { echo "FAIL derive_accessors_inlined axis4: the $x program did not compile"; exit 1; }
+done
+na=$(llvm-objdump -d "$T/att" 2> /dev/null | grep -c 'e9 00 00 00 00 ' || true)
+if ! cmp -s "$T/att" "$T/noatt" || [ "$na" != 0 ]; then
+  echo "FAIL derive_accessors_inlined axis4 x86_64 attribute_in_body: not the program without the attributes ($na jmp to the next byte)"
+  bad4=$((bad4 + 1))
+fi
+[ "$bad4" = 0 ] || exit 1
+[ "$shapes" -ge 38 ] || { echo "FAIL derive_accessors_inlined axis4: only $shapes shapes were compared, want 38"; exit 1; }
+
+# ── axis 5 — the values, the order of evaluation, the names and the types, in each mode ──────
+rows=0
+for f in derive_accessor_argument_values inline_body_names inline_result_type; do
+  want=$(grep -cE '^[^#]*assert_eq\(' "$R/tests/tcyr/crossos/$f.tcyr" || true)
+  for mode in CYRIUS_IR=0 CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1; do
+    env "$mode" "$T/stage1" < "$R/tests/tcyr/crossos/$f.tcyr" > "$T/v" 2> "$T/v.err" && [ -s "$T/v" ] || {
+      echo "FAIL derive_accessors_inlined axis5 $f $mode: does not compile"; grep -m3 '^error' "$T/v.err"; exit 1; }
+    chmod +x "$T/v"; g5=0; timeout 60 "$T/v" > "$T/v.out" 2>&1 < /dev/null || g5=$?
+    if [ "$g5" -ne 0 ] || ! grep -q ' passed, 0 failed' "$T/v.out"; then
+      echo "FAIL derive_accessors_inlined axis5 $f $mode: exit $g5 ($want assertions written)"
+      grep 'FAIL' "$T/v.out" | head -5
+      exit 1
+    fi
+    rows=$((rows + 1))
+  done
+done
+[ "$rows" = 12 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 12 runs"; exit 1; }
+
+echo "PASS derive_accessors_inlined: generated accessors inlined ($((NC - NB)) callq over the baseline; out-of-line is 4) · stacked #derive still fires · a plain fn of the same shape stays out of line ($((PC - PB)) callq over its baseline) · $shapes accessor uses are their load / store, instruction for instruction (x86_64, aarch64) · values, order, names and types hold in 4 modes"
 exit 0

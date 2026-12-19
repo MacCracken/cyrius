@@ -643,8 +643,7 @@ fn _ret_tuple_var(S): i64 {
     }
     EMOVRDXRAX(S);
     EPOPR(S);
-    var rp = EJMP0(S);
-    vec_push(rp_vec, rp);
+    _rp_jmp(S);
     return 1;
 }
 # The tuple `noff` names, resolved as a factor resolves it — a local, then (a closure's capture is

@@ -62,10 +62,13 @@ fn _do_argpos2(r, m, off) { f64v_scale(r, m + _si_first(off), f64_from(5), 4); r
 #derive(accessors)
 struct SP3 { x; y; z; }
 
+# 6.7.23: the replay stores an argument in a slot only where reading it in place could tell (parse/fn/inline.cyr), and
+# it is that slot the intrinsic takes over. So `_nr_get` reads its parameter twice, of an expression (word 0 of each
+# object is 0), `_nr_set` stores before it reads `v`, and `_nr_add2` reads `x` twice, of a call. CHANGELOG [6.7.23]
 #inline
-fn _nr_get(p) { return load64(p + 8); }
+fn _nr_get(p) { return load64(p + 8) + load64(p); }
 #inline
-fn _nr_set(p, v) { store64(p + 8, v); return 0; }
+fn _nr_set(p, v) { store64(p + 8, 0); store64(p + 8, v); return 0; }
 
 var _nr_last = 0;
 
@@ -87,21 +90,21 @@ fn _nr_mulvec(m, v) {
 fn _nr_dot(a, b) {
     var res = 0;
     var t = alloc(16); store64(t, 0); store64(t + 8, 41);
-    _nr_set(t, _nr_get(t) + 1);
+    _nr_set(t, _nr_get(t + 0) + 1);
     res = f64v_dot(a, b, 2);
     _nr_last = t;
     return res;
 }
 fn _nr_f32v8(d, a, b) {
     var t = alloc(16); store64(t, 0); store64(t + 8, 41);
-    _nr_set(t, _nr_get(t) + 1);
+    _nr_set(t, _nr_get(t + 0) + 1);
     f32v8_add(d, a, b, 8);
     _nr_last = t;
     return d;
 }
 fn _nr_ivadd(d, a, b) {
     var t = alloc(16); store64(t, 0); store64(t + 8, 41);
-    _nr_set(t, _nr_get(t) + 1);
+    _nr_set(t, _nr_get(t + 0) + 1);
     iv_add(d, a, b, 2, 8);
     _nr_last = t;
     return d;
@@ -114,11 +117,11 @@ fn _nr_ivadd(d, a, b) {
 # intrinsic, so no local is declared between the two — one there takes the freed slot and hides
 # the defect. CHANGELOG [6.6.5]
 #inline
-fn _nr_add2(x, y) { return x + y; }
+fn _nr_add2(x, y) { return x + y + x * 0; }
 fn _nr_nonsetter(d, a, b) {
     var q = 0;
     var t = alloc(16); store64(t, 0); store64(t + 8, 41);
-    q = _nr_add2(_nr_get(t), 1);
+    q = _nr_add2(_nr_get(t + 0), 1);
     f64v_add(d, a, b, 2);
     store64(t + 8, q);
     _nr_last = t;
@@ -127,7 +130,7 @@ fn _nr_nonsetter(d, a, b) {
 fn _nr_diffobj(d, a, b) {
     var u = alloc(16); store64(u, 0); store64(u + 8, 41);
     var t = alloc(16); store64(t, 0); store64(t + 8, 0);
-    _nr_set(t, _nr_get(u) + 1);
+    _nr_set(t, _nr_get(u + 0) + 1);
     f64v_add(d, a, b, 2);
     _nr_last = t;
     return d;

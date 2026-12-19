@@ -160,6 +160,7 @@ include "src/frontend/parse/ctrl.cyr"
 # 6.7.10 (P5-B): the execution-coverage mode — its switch, the per-fn counters, the map and the dump.
 include "src/frontend/parse/cov.cyr"
 include "src/frontend/parse/fn/table.cyr"
+include "src/frontend/parse/fn/inline.cyr"
 include "src/frontend/parse/fn/ret.cyr"
 include "src/frontend/parse/fn/call_args.cyr"
 include "src/frontend/parse/fn/ret_agg.cyr"

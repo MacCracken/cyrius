@@ -457,6 +457,11 @@ _checks() {   # _checks KIND "EXPECTED..." -> cyrius statements (exit 10+lane / 
     done
     printf '%s' "$_ck"
 }
+# ⚠ 6.7.23 — THE HELPERS MUST STORE THEIR ARGUMENTS. The replay now reads an argument where the body reads its parameter
+# when nothing can tell (parse/fn/inline.cyr), so a plain `gz(t)` writes no slot and axis D found no shared one. Each
+# helper is one that rule can never take: `gz` reads its parameter twice and is given an expression, `sz` stores before
+# it reads `v`, `add2` reads `x` twice and is given a call. (word 0 of every object is 0.) CHANGELOG [6.7.23]
+#
 # `sz(t, gz(t) + 1)` is the whole trigger: the inner replay's param slot is released after the
 # outer call's arguments, and the intrinsic's `_SIMD_RESERVE` takes it. `_gt` carries `t` out so
 # the replay's own store is checked (exit 9) without declaring a local between the two.
@@ -475,22 +480,22 @@ _mkrow() {   # _mkrow OUT CALL FILL CHECKS [SHAPE]
 _mk_shape=${5:-setter}
 case $_mk_shape in
     setter)    _mk_helper='#inline
-fn sz(p, v) { store64(p + 8, v); return 0; }'
+fn sz(p, v) { store64(p + 8, 0); store64(p + 8, v); return 0; }'
                _mk_body='    var t = balloc(16); store64(t, 0); store64(t + 8, 41);
-    sz(t, gz(t) + 1);'
+    sz(t, gz(t + 0) + 1);'
                _mk_tail='    _gt = t;' ;;
     nonsetter) _mk_helper='#inline
-fn add2(x, y) { return x + y; }'
+fn add2(x, y) { return x + y + x * 0; }'
                _mk_body='    var q = 0;
     var t = balloc(16); store64(t, 0); store64(t + 8, 41);
-    q = add2(gz(t), 1);'
+    q = add2(gz(t + 0), 1);'
                _mk_tail='    store64(t + 8, q);
     _gt = t;' ;;
     diffobj)   _mk_helper='#inline
-fn sz(p, v) { store64(p + 8, v); return 0; }'
+fn sz(p, v) { store64(p + 8, 0); store64(p + 8, v); return 0; }'
                _mk_body='    var u = balloc(16); store64(u, 0); store64(u + 8, 41);
     var t = balloc(16); store64(t, 0); store64(t + 8, 0);
-    sz(t, gz(u) + 1);'
+    sz(t, gz(u + 0) + 1);'
                _mk_tail='    _gt = t;' ;;
     *)         fail "axis A: unknown replay shape '$_mk_shape'" ;;
 esac
@@ -500,7 +505,7 @@ var hp = 0;
 var _gt = 0;
 fn balloc(n) { var p = &heap + hp; hp = hp + n; return p; }
 #inline
-fn gz(p) { return load64(p + 8); }
+fn gz(p) { return load64(p + 8) + load64(p); }
 $_mk_helper
 fn put64(p, i, v) { store64(p + i * 8, f64_from(v)); return 0; }
 fn get64(p, i) { return f64_to(load64(p + i * 8)); }
@@ -572,7 +577,8 @@ for _m in on off; do
     grep -q 'OK: (4, 5, 3)' "$WORK/B.$_m.out" || fail "axis B: filed repro, picker $_m exited 0 without printing its OK line"
 done
 _axis_c elf "$WORK/B.on" "$WORK/B.off" "B"
-_axis_d elf "$WORK/B.on" "$WORK/B.off" "B"
+# No axis D for B (nor for its PE and Mach-O builds in axis E): its accessors store no argument since 6.7.23, so it holds
+# no shared slot. It stays what it is filed as, the values and axis C; axis A's rows hold the slot.
 _build on "$WORK/B.cyr" "$WORK/B.f0" CYRIUS_FRAMETRIM=0 || fail "axis F B: the filed repro did not compile (CYRIUS_FRAMETRIM=0)"
 _axis_f "$WORK/B.f0" "B"
 
@@ -589,7 +595,6 @@ _axis_e() {   # _axis_e FORMAT VAR=VAL
     _build on "$WORK/B.cyr" "$WORK/E_B.on" "$_env" || fail "axis E/$_fmt: filed repro did not compile (picker on)"
     _build off "$WORK/B.cyr" "$WORK/E_B.off" "$_env" || fail "axis E/$_fmt: filed repro did not compile (picker off)"
     _axis_c "$_fmt" "$WORK/E_B.on" "$WORK/E_B.off" "E/$_fmt/B"
-    _axis_d "$_fmt" "$WORK/E_B.on" "$WORK/E_B.off" "E/$_fmt/B"
 }
 _build on "$WORK/A_f64v_dot.cyr" "$WORK/pe_probe" CYRIUS_TARGET_WIN=1 || fail "axis E/pe: probe did not compile"
 # ⚠ Into a file, not `objdump | grep -q`: under `bash -o pipefail` grep's early exit SIGPIPEs
@@ -635,7 +640,7 @@ grep -q '_cur_fn_has_closure == 0 && _TARGET_CX == 0' "$GF" \
 NE=$((NROW + 1))
 NEFMT=2; case "$ESKIP" in *pe*) NEFMT=$((NEFMT - 1)) ;; esac; case "$ESKIP" in *macho*) NEFMT=$((NEFMT - 1)) ;; esac
 [ "$NC" -eq $((NE + NE * NEFMT)) ] || fail "floor: axis C ran $NC times, expected $((NE + NE * NEFMT))"
-[ "$ND" -eq "$NC" ] || fail "floor: axis D ran $ND times, axis C $NC"
+[ "$ND" -eq $((NROW + NROW * NEFMT)) ] || fail "floor: axis D ran $ND times, expected $((NROW + NROW * NEFMT)) (every axis-A row, each format)"
 # Derived from the table, not hand-set: F runs once per ELF build (every row + the filed repro),
 # and each of those contributed at least one regalloc fn and at least one ref per fn (asserted
 # per binary in _axis_f). A hand-set total is what let the census halve unnoticed.
@@ -646,4 +651,4 @@ NEFMT=2; case "$ESKIP" in *pe*) NEFMT=$((NEFMT - 1)) ;; esac; case "$ESKIP" in *
 [ -z "$ESKIP" ] || { echo "SKIP (loud): axis E did not run for${ESKIP}"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: simd_intrinsic_operand_slots — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: simd_intrinsic_operand_slots (axes 0-5; A: $NROW rows, $NEXEC executed; B filed repro; C/D: $NC builds each; E: $NEFMT extra formats; F: $CEN_N binaries, $CEN_FNS regalloc fns, $CEN_REFS disp32 local refs, 0 disp8/SIB; G: 4 cx gates)"
+echo "PASS: simd_intrinsic_operand_slots (axes 0-5; A: $NROW rows, $NEXEC executed; B filed repro; C: $NC builds, D: $ND; E: $NEFMT extra formats; F: $CEN_N binaries, $CEN_FNS regalloc fns, $CEN_REFS disp32 local refs, 0 disp8/SIB; G: 4 cx gates)"

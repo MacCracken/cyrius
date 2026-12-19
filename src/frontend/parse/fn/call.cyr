@@ -565,12 +565,21 @@ fn _fnc_pe_vec(S, fi, noff): i64 {
 # caller's 0 too, restored after. CHANGELOG [6.7.16]
 # 6.7.21: the replayed fn is recorded (`_inl_rfi`) for the multi-value return that rounds an f32 instance's element
 # (`_mret_f32_round`); its single `return` rounds by `_cur_fn_ret_scalar`, carried in below as a vector class is.
-# 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr).
+# 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr). `rec` is the record of
+# its arguments read in place, or 0; the result is 1 when its last statement returned (parse/fn/inline.cyr).
 var _inl_rfi = 0 - 1;
-fn _inl_replay_body(S, fi, lo): i64 {
+fn _inl_replay_body(S, fi, lo, rec): i64 {
     var slo = _inl_lo;
     var fsh = _fs_hide(S);
     _inl_lo = lo;
+    var sio = _ila_on;
+    _ila_on = rec;
+    var sie = _inl_end;
+    var sir = _inl_rd;
+    var sit = _inl_tail;
+    _inl_end = GFBE(S, fi);
+    _inl_rd = _rdepth + 1;
+    _inl_tail = 0;
     var sid = _cur_fn_ret_sid;
     var pair = _cur_fn_ret_pair;
     var rs = _cur_fn_ret_scalar;
@@ -582,6 +591,11 @@ fn _inl_replay_body(S, fi, lo): i64 {
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
     if (GFRS(S, fi) != 0 - 10) { if (rs == 0 - 10) { _cur_fn_ret_scalar = 0; } }   # 6.7.21: nor an f32 caller's rounding
     _cov_body(S, fi, 0 - 1);
+    var tail = _inl_tail;
+    _inl_end = sie;
+    _inl_rd = sir;
+    _inl_tail = sit;
+    _ila_on = sio;
     _inl_lo = slo;
     _fs_unhide(S, fsh);
     _inl_rfi = rfi;
@@ -589,7 +603,8 @@ fn _inl_replay_body(S, fi, lo): i64 {
     _cur_fn_ret_pair = pair;
     _cur_fn_ret_scalar = rs;
     if (pn == 1) { _panic = 1; }
-    return 0;
+    _ila_close(S, rec);
+    return tail;
 }
 
 # ⛔ 6.7.23 — A REPLAYED CALL'S VALUE HAS THE TYPE ITS FN DECLARES, NOT ITS BODY'S. The call path drops the expression
@@ -837,12 +852,13 @@ fn PARSE_FNCALL(S, noff): i64 {
                     var _ginf1 = _gh_inf1;
                     # v6.2.41 — capture call-site line for the arity warning below.
                     var _iar_line = GTLINE(S, GTI(S));
+                    var _ilr = _ila_plan(S, fi, noff, pc, _ipt, saved_flc);   # 6.7.23: the arguments read in place
                     if (PEEKT(S) != 11) {
                         var iago = 1;
                         while (iago == 1) {
                             # v6.5.52 — a SIMD param takes the local-copy path; PCMPE cannot
                             # materialise a value-form vector (see _inl_simd_arg).
-                            var _sd = 0;
+                            var _sd = _ila_skip(S, _ilr, iargc);
                             # 6.6.17 (a9): a vector's sentinel is negative; an f64 / f32 tag is positive.
                             if (iargc == 0) { if (_t0 < 0) { _inl_simd_arg(S, p0_slot, _w0, _t0, fi); _sd = 1; } }
                             if (iargc == 1) { if (_t1 < 0) { _inl_simd_arg(S, p1_slot, _w1, _t1, fi); _sd = 1; } }
@@ -906,11 +922,13 @@ fn PARSE_FNCALL(S, noff): i64 {
                     if (_is_simd_any(S, _cfrs) == 1) { _cur_fn_ret_scalar = _cfrs; }
                     if (_cfrs == 0 - 10) { _cur_fn_ret_scalar = _cfrs; }   # 6.7.21 (D8): its `return` rounds
                     STI(S, GFBS(S, fi));
-                    _inl_replay_body(S, fi, saved_flc);   # 6.7.10 (P5-B) the coverage hit, then PARSE_PROG; 6.7.14 the caller's struct class masked
+                    var _itl = _inl_replay_body(S, fi, saved_flc, _ilr);   # 6.7.10 (P5-B) the coverage hit, then PARSE_PROG; 6.7.14 the caller's struct class masked
                     _cur_fn_ret_scalar = _rs_saved;
                     _inl_scope_end(S, _sdep_saved);   # 6.7.14: + the replay's local consts
-                    _bx_falloff_fi(S, fi);   # 6.7.3: an inlined bool callee off its end is `false` too
-                    _mret_falloff_fi(S, fi);   # 6.7.13 (D28 C): a declared multi-value one's values 0
+                    if (_itl == 0) {   # 6.7.23: the body can run off its end
+                        _bx_falloff_fi(S, fi);   # 6.7.3: an inlined bool callee off its end is `false` too
+                        _mret_falloff_fi(S, fi);   # 6.7.13 (D28 C): a declared multi-value one's values 0
+                    }
                     # Patch return jumps from inlined body to here
                     var new_rpc = vec_len(rp_vec);
                     var ri = saved_rpc;

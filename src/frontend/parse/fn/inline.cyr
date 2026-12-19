@@ -1,0 +1,419 @@
+# PARSER — fn: the inline replay (PARSE_FNCALL, parse/fn/call.cyr) without its two fixed costs — an argument read where
+# the body reads its parameter (`_ila_*`), and no jump for the body's last `return` (`_rp_jmp`).
+# ================================================================
+
+# ⛔ 6.7.23 — THE LAST `return` OF A REPLAYED BODY FALLS THROUGH. Each `return` there jumps to the end of the replay,
+# and a body's last statement is already at it: `jmp +0`, one branch on every inlined call, derived accessors first
+# (issues/2026-11-16-derived-accessor-costs-more-than-load-store.md). So that one is not emitted — nothing is taken
+# back, so it holds on every target. It is the last one when the cursor, past its `;`, is on the body's own `}`
+# (`_inl_end`) and the statement is written directly in the body (`_inl_rd`): a `return` under an `if` with no braces
+# may end there too, and keeps its jump. `_inl_tail` then says no path runs off the body's end, and the zeroes a
+# fall-through gives (`_bx_falloff_fi`, `_mret_falloff_fi`) must not follow the value. CHANGELOG [6.7.23]
+# The first token at or after `i` that is no attribute and no `#assert ..;`: neither makes code, so a body with one and
+# the body without it are replayed alike (a derived struct's layout check opens its first accessor).
+fn _ila_attrs(S, i): i64 {
+    var go = 1;
+    while (go == 1) {
+        var t = TOKTYP(S, i);
+        if (_tl_flag_tok(t) == 1) { i = i + 1; }
+        elif (t == 107 || t == 174) {   # `#assert ..;`, `#deprecated("..")`
+            var z = 5;
+            if (t == 174) { z = 11; }
+            while (TOKTYP(S, i) != z && TOKTYP(S, i) != 12) { i = i + 1; }
+            i = i + 1;
+        } else { go = 0; }
+    }
+    return i;
+}
+var _inl_end = 0 - 1;   # the `}` of the body being replayed; -1 outside a replay
+var _inl_rd = 0;        # `_rdepth` in a statement written directly in it
+var _inl_tail = 0;      # 1 = its last statement was a `return`, left without its jump
+fn _rp_jmp(S): i64 {
+    if (_inl_end >= 0) { if (_rdepth == _inl_rd) { if (_ila_attrs(S, GTI(S)) == _inl_end) {
+                _inl_tail = 1;
+                return 0;
+            } } }
+    vec_push(rp_vec, EJMP0(S));
+    return 0;
+}
+
+# ⛔ 6.7.23 — AN ARGUMENT IS READ WHERE THE BODY READS ITS PARAMETER, when no one could tell. The replay stored every
+# argument in a fresh frame slot and the body loaded it back, so `R_set_a(r, i)` cost four instructions over the
+# `store64(r + 0, i)` it stands for. Now a read of parameter k in the body (`_pf_ident`) parses argument k's own tokens
+# there, in the caller's context, and leaves the value with the PARAMETER's type (`_ila_read`); the slot stays the
+# name's binding and is never written. The order of evaluation is the program's, so it is done only where it cannot be
+# observed (`_ila_plan`):
+#   - the body reads every parameter exactly once, in order, before it loads, stores, or branches — every derived
+#     accessor: whatever the arguments are, they run in the order they are written and before the body's work; or
+#   - the argument has no effect, no later argument has one, and the body stores nothing before reading it. It is read
+#     once, or it is a local or a literal, which costs no more read again than its copy would (`_ila_atom`).
+# Anything else is copied as before: `#inline fn f(p, v) { store64(p, 5); return v; }` called `f(&x, x)` returns the
+# old x, and `R_set_a(r, bump(&r))` writes through the r that was passed. A parameter the body assigns, takes the
+# address of, dereferences, subscripts or calls through is not a plain read: the scan knows the tokens it takes and
+# refuses the rest (`_ila_tok`). CHANGELOG [6.7.23]
+#
+# A record is one open replay reading at least one argument in place (8 deep; `_ila_dep`). Its words: 0 the fn, 1 the
+# call's name, 2 the parameter count, 3 parameter 0's slot, 4 an argument left the panic latch, 5 the errors before,
+# 6..17 the context `_ila_x` exchanges, 18 the caller's `_fs_hid`, then 4 a parameter from 24: the argument's first
+# token (-1 = copied), the token after it, the reads the body holds, the reads done.
+var _ila_tab = 0;
+var _ila_dep = 0;
+var _ila_on = 0;     # the record of the body being parsed; 0 = none, or an argument's own code
+fn _ila_p(r, k, w): i64 { return r + 192 + k * 32 + w * 8; }
+
+# Token type `t` in an inline body: 0 = not one the scan takes; 1 a value; 2 a name; 3 `(`; 4 `)`; 5 a binary operator;
+# 6 an operator that can be unary; 7 a load; 8 a store; 9 a float builtin with no effect; 10 `return`; 11 `,`; 12 `;`;
+# 13 `&&` / `||`; 14 a unary operator.
+fn _ila_tok(t): i64 {
+    if (t == 2) { return 2; }
+    if (t == 1 || t == 61 || t == 30) { return 1; }
+    if (t == 169 || t == 170) { return 1; }
+    if (t == 10) { return 3; }
+    if (t == 11) { return 4; }
+    if (t == 31) { return 11; }
+    if (t == 5) { return 12; }
+    if (t == 33) { return 10; }
+    if (t == 7 || t == 8 || t == 27 || t == 35) { return 6; }
+    if (t == 6 || t == 9 || t == 34 || t == 36) { return 5; }
+    if (t == 38 || t == 39 || t == 152) { return 5; }
+    if (t == 113 || t == 116 || t == 119) { return 5; }
+    if (t >= 17) { if (t <= 22) { return 5; } }
+    if (t == 37 || t == 171) { return 14; }
+    if (t == 25 || t == 42 || t == 43 || t == 44) { return 7; }
+    if (t == 26 || t == 45 || t == 46 || t == 47) { return 8; }
+    if (t == 53 || t == 54) { return 13; }
+    if (t >= 62) { if (t <= 71) { return 9; } }
+    if (t >= 80) { if (t <= 88) { return 9; } }
+    if (t == 92 || t == 99 || t == 131 || t == 132 || t == 136) { return 9; }
+    if (t >= 164) { if (t <= 166) { return 9; } }
+    return 0;
+}
+# 1 = token type `t` ends a value, so an operator after it is binary and a `(` after it is a call's.
+fn _ila_vend(t): i64 {
+    if (t == 1 || t == 2 || t == 61 || t == 30) { return 1; }
+    if (t == 11 || t == 29 || t == 169 || t == 170) { return 1; }
+    return 0;
+}
+# The parameter of fn `fi` named as token `i` is, or -1.
+fn _ila_param(S, fi, pc, i): i64 {
+    var n = TOKVAL(S, i);
+    var p = GFINL(S, fi);
+    if (pc >= 2) { if (STREQ(S, (p >> 32) & 0xFFFFFFFF, n) == 1) { return 1; } }
+    if (STREQ(S, p & 0xFFFFFFFF, n) == 1) { return 0; }
+    return 0 - 1;
+}
+# 1 = the name at token `i` of a body is a constant: reading it observes nothing.
+fn _ila_const(S, i): i64 {
+    var vi = _findvar_core(S, TOKVAL(S, i));
+    if (vi < 0) { return 0; }
+    if (GVECP(S, vi) == 1) { return 1; }
+    if (_cst_n == 0) { return 0; }
+    if (_vcst_ix(S, vi) >= 0) { return 1; }
+    return 0;
+}
+
+# Fn `fi`'s body: 0 = it holds a token the scan does not take, or a parameter in a place that is no plain read. Else 1,
+# with each parameter's reads in `_ilb_rd`, `_ilb_ef` 1 when a store comes before one of them, and `_ilb_st` 1 when
+# every parameter is read once, in order, before any load, store, global's value, division (it can trap), `&&` / `||`
+# or `return`'s end.
+var _ilb_rd[48];
+var _ilb_ef[48];
+var _ilb_st = 0;
+fn _ila_body(S, fi, pc): i64 {
+    var k = 0;
+    while (k < pc) {
+        store64(&_ilb_rd + k * 8, 0);
+        store64(&_ilb_ef + k * 8, 0);
+        k = k + 1;
+    }
+    var pk[72];   # what each open `(` belongs to: 1 a load, 2 a store, 0 anything else
+    var d = 0;
+    var due = 0;  # the parameter the next read must be, for the in-order rule
+    var st = 1;
+    var seen = 0; # the body has loaded, branched, ..: a later read is out of order
+    var eff = 0;  # the body has stored
+    var ret = 0;
+    var e = GFBE(S, fi);
+    var i = _ila_attrs(S, GFBS(S, fi));
+    var pv = 13;  # the token before, attributes aside
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        var c = _ila_tok(t);
+        if (c == 0) { return 0; }
+        var un = 1 - _ila_vend(pv);
+        if (un == 1) {
+            if (c == 5 || c == 13) { return 0; }
+            if (c == 6) { if (t != 7) { return 0; } }   # `*p`, `&p`, `|x| ..`
+        }
+        if (c == 3) {
+            if (un == 0) { return 0; }   # a call
+            if (d >= 64) { return 0; }
+            var pt = _ila_tok(pv);
+            store8(&pk + d, 0);
+            if (pt == 7) { store8(&pk + d, 1); }
+            if (pt == 8) { store8(&pk + d, 2); }
+            d = d + 1;
+        }
+        if (c == 4) {
+            if (d == 0) { return 0; }
+            d = d - 1;
+            if (load8(&pk + d) == 1) { seen = 1; }
+            if (load8(&pk + d) == 2) { seen = 1; eff = 1; }
+        }
+        if (c == 13 || t == 9 || t == 34) { seen = 1; }
+        if (c == 10) { ret = 1; }
+        if (c == 12) { if (ret == 1) { seen = 1; } }
+        if (c == 2) {
+            var a = _ila_tok(TOKTYP(S, i + 1));
+            if (a != 4) { if (a != 5) { if (a != 6) { if (a < 11) { return 0; } if (a == 14) { return 0; } } } }
+            k = _ila_param(S, fi, pc, i);
+            if (k < 0) { if (_ila_const(S, i) == 0) { seen = 1; } }
+            else {
+                if (k != due || seen == 1) { st = 0; }
+                due = due + 1;
+                store64(&_ilb_rd + k * 8, load64(&_ilb_rd + k * 8) + 1);
+                if (eff == 1) { store64(&_ilb_ef + k * 8, 1); }
+            }
+        }
+        pv = t;
+        i = i + 1;
+        if (c == 12) { i = _ila_attrs(S, i); }
+    }
+    if (due != pc) { st = 0; }
+    _ilb_st = st;
+    return 1;
+}
+
+# ⛔ 6.7.23 — `return f(..);` OF AN INLINED LEAF IS INLINED. The tail arm runs before PARSE_FNCALL, so in that one
+# position an accessor was still a jump to its out-of-line body: `fn acc(r) { return R_b(r); }`. A callee the replay
+# would take leaves the arm when its body makes no call (the scan takes none). One that calls on keeps its `jmp`:
+# replayed, its own last call would be an ordinary one, and a recursion through it that ran in constant stack would
+# grow it. `open` is the call's `(`. CHANGELOG [6.7.23]
+fn _tc_inl_divert(S, fi, open): i64 {
+    if (fi < 0) { return 0; }
+    if (GFINL(S, fi) == 0) { return 0; }
+    if ((GFLG(S, fi) & 2048) != 0) { return 0; }        # as `_fnc_no_inline`: a redefined fn,
+    if (_pd_named_at(S, open) == 1) { return 0; }       # a named argument
+    return _ila_body(S, fi, L64(_fnt_params + fi * 8));
+}
+
+# The argument [b, e) of a call: 0 = never read in place (a `?` leaves the caller, where a replay's end is another
+# place; an `await` drops what is pushed; a block, a closure, `rethi()`, asm); 1 = it may have an effect; 2 = it has
+# none.
+fn _ila_arg(S, b, e): i64 {
+    if (e <= b) { return 0; }
+    var r = 2;
+    var d = 0;
+    var un = 1;
+    var i = b;
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        if (t == 13 || t == 14 || t == 5 || t == 12) { return 0; }
+        if (t == 124 || t == 135 || t == 97 || t == 98 || t == 48) { return 0; }
+        if (un == 1) { if (t == 35 || t == 54) { return 0; } }
+        var c = _ila_tok(t);
+        if (c == 0) { if (t != 41) { if (t != 28) { if (t != 29) { r = 1; } } } }
+        if (c == 8) { r = 1; }
+        if (t == 10) {
+            if (un == 0) { r = 1; }   # a call
+            if (i > b) { var p = TOKTYP(S, i - 1); if (p == 20 || p == 39 || p == 152) { r = 1; } }   # `f<T>(`
+            d = d + 1;
+            if (d > 64) { return 0; }
+        }
+        if (t == 11) { d = d - 1; }
+        un = 1 - _ila_vend(t);
+        i = i + 1;
+    }
+    return r;
+}
+# 1 = the argument [b, e) is one token whose every read gives the same word at the cost of a load: a literal, or a
+# plain 8-byte local. `pk` is its parameter's kind (`_pbool_get`): the value must need no conversion, check or warning.
+fn _ila_atom(S, b, e, pk): i64 {
+    if (e != b + 1) { return 0; }
+    var t = TOKTYP(S, b);
+    var any = 0;
+    if (pk == 0 || pk == 2) { any = 1; }
+    if (t == 1 || t == 30) { return any; }
+    if (t == 61) { if (pk == 4) { return 1; } return any; }
+    if (t == 169 || t == 170) { if (pk == 1) { return 1; } return any; }
+    if (t != 2) { return 0; }
+    var nm = TOKVAL(S, b);
+    if (_lc_n > 0) { if (_lc_find(S, nm) >= 0) { return 0; } }
+    var li = FINDLOCAL(S, nm);
+    if (li < 0) { return 0; }
+    if (GLSPAN(S, li) != 0 || GLAEW(S, li) != 0) { return 0; }
+    if (GLW128(S, li) == 1 || GLSLICE(S, li) == 1 || GLBARR(S, li) == 1) { return 0; }
+    if (pk == 1) { return GLBOOL(S, li); }
+    var lt = _load_lt(S, li);
+    if (lt < 0) { return 0; }
+    if (any == 1) { return 1; }
+    if (pk == 4) { if (lt == F64_TYID) { return 1; } }
+    if (pk == 3) { if (lt == F32_TYID) { return 1; } }
+    return 0;
+}
+
+# 1 = argument `k` of record `r`, with no effect itself and none after it, can wait for the body: the body stores
+# nothing before reading it, and reads it once or at no cost.
+fn _ila_calm(S, fi, r, k): i64 {
+    if (load64(&_ilb_ef + k * 8) == 1) { return 0; }
+    var n = load64(&_ilb_rd + k * 8);
+    if (n == 1) { return 1; }
+    if (n == 0) { return 0; }
+    return _ila_atom(S, load64(_ila_p(r, k, 0)), load64(_ila_p(r, k, 1)), _pbool_get(fi, k));
+}
+
+# The call of fn `fi` (named `noff`, `pc` parameters of packed types `ipt`, their slots from `slot0` up), the cursor on
+# its first argument: the record of the arguments to read in place, or 0 when every one is copied. The depth limits keep
+# a deep chain, `next(next(..))`, inside the nesting the parser allows: read in place, a link is four levels, not one.
+fn _ila_plan(S, fi, noff, pc, ipt, slot0): i64 {
+    if (pc < 1 || _ila_dep >= 8 || _rdepth >= 128) { return 0; }
+    var k = 0;
+    while (k < pc) {
+        if (_ipt_sltype(ipt, k) < 0) { return 0; }     # a vector: `_inl_simd_arg`
+        if (_ipt_ncode(ipt, k) != 0) { return 0; }     # `v: i8`: the read narrows the stored word
+        k = k + 1;
+    }
+    if (_ila_body(S, fi, pc) == 0) { return 0; }
+    if (_ila_tab == 0) { _ila_tab = alloc(8 * 384); }
+    var r = _ila_tab + _ila_dep * 384;
+    var st = _ilb_st;
+    var b = GTI(S);
+    k = 0;
+    while (k < pc) {
+        var e = _arg_next(S, b);
+        var w = 31;
+        if (k == pc - 1) { w = 11; }
+        if (TOKTYP(S, e) != w) { return 0; }   # too few or too many: the ordinary path says so
+        var c = _ila_arg(S, b, e);
+        if (c == 0) { st = 0; }
+        store64(_ila_p(r, k, 0), b);
+        store64(_ila_p(r, k, 1), e);
+        store64(_ila_p(r, k, 2), load64(&_ilb_rd + k * 8));
+        store64(_ila_p(r, k, 3), c);
+        b = e + 1;
+        k = k + 1;
+    }
+    var n = 0;
+    var calm = 1;   # no argument after this one has an effect
+    while (k > 0) {
+        k = k - 1;
+        var hit = st;
+        var q = load64(_ila_p(r, k, 3));
+        if (hit == 0) { if (q == 2) { if (calm == 1) { hit = _ila_calm(S, fi, r, k); } } }
+        if (q != 2) { calm = 0; }
+        if (hit == 0) { store64(_ila_p(r, k, 0), 0 - 1); }
+        n = n + hit;
+        store64(_ila_p(r, k, 3), 0);
+    }
+    if (n == 0) { return 0; }
+    store64(r, fi);
+    store64(r + 8, noff);
+    store64(r + 16, pc);
+    store64(r + 24, slot0);
+    store64(r + 32, 0);
+    store64(r + 40, _err_n + _tsc_n);
+    store64(r + 48, GIDEP(S));
+    store64(r + 56, GSDEP(S));
+    store64(r + 64, _inl_lo);
+    store64(r + 72, _inl_rfi);
+    store64(r + 80, _cur_fn_ret_sid);
+    store64(r + 88, _cur_fn_ret_pair);
+    store64(r + 96, _cur_fn_ret_scalar);
+    store64(r + 104, _tp_n0);
+    store64(r + 112, _tp_c0);
+    store64(r + 120, _tp_n1);
+    store64(r + 128, _tp_c1);
+    store64(r + 136, _ila_on);
+    store64(r + 144, _fs_hid);
+    _ila_dep = _ila_dep + 1;
+    return r;
+}
+# 1 = argument `k` is read in place: the cursor steps over it.
+fn _ila_skip(S, r, k): i64 {
+    if (r == 0) { return 0; }
+    if (k >= load64(r + 16)) { return 0; }
+    if (load64(_ila_p(r, k, 0)) < 0) { return 0; }
+    STI(S, load64(_ila_p(r, k, 1)));
+    return 1;
+}
+# Exchange the parser's context with the record's other one: the body's for the caller's, and back.
+fn _ila_x(S, r): i64 {
+    var t = GIDEP(S);   SIDEP(S, load64(r + 48));            store64(r + 48, t);
+    t = GSDEP(S);       SSDEP(S, load64(r + 56));            store64(r + 56, t);
+    t = _inl_lo;        _inl_lo = load64(r + 64);            store64(r + 64, t);
+    t = _inl_rfi;       _inl_rfi = load64(r + 72);           store64(r + 72, t);
+    t = _cur_fn_ret_sid;    _cur_fn_ret_sid = load64(r + 80);    store64(r + 80, t);
+    t = _cur_fn_ret_pair;   _cur_fn_ret_pair = load64(r + 88);   store64(r + 88, t);
+    t = _cur_fn_ret_scalar; _cur_fn_ret_scalar = load64(r + 96); store64(r + 96, t);
+    t = _tp_n0;         _tp_n0 = load64(r + 104);            store64(r + 104, t);
+    t = _tp_c0;         _tp_c0 = load64(r + 112);            store64(r + 112, t);
+    t = _tp_n1;         _tp_n1 = load64(r + 120);            store64(r + 120, t);
+    t = _tp_c1;         _tp_c1 = load64(r + 128);            store64(r + 128, t);
+    t = _ila_on;        _ila_on = load64(r + 136);           store64(r + 136, t);
+    return 0;
+}
+# The parameters' names off (`on` 0) while an argument is parsed, where they would hide the caller's own, or back on.
+fn _ila_names(S, r, on): i64 {
+    var p = GFINL(S, load64(r));
+    var s0 = load64(r + 24);
+    var n0 = 0 - 1;
+    var n1 = 0 - 1;
+    if (on == 1) { n0 = p & 0xFFFFFFFF; n1 = (p >> 32) & 0xFFFFFFFF; }
+    SLNAME(S, s0, n0);
+    if (load64(r + 16) >= 2) { SLNAME(S, s0 + 1, n1); }
+    return 0;
+}
+# The body being parsed reads local slot `li` (`_pf_ident`): when it is a parameter whose argument is read in place, the
+# argument's value, typed as the parameter, and 1. An error in the argument is the call statement's, not the body's: its
+# panic latch is put aside for the replay's end (`_ila_close`), so the body stays in step.
+fn _ila_read(S, li): i64 {
+    var r = _ila_on;
+    var k = li - load64(r + 24);
+    if (k < 0 || k >= load64(r + 16)) { return 0; }
+    var b = load64(_ila_p(r, k, 0));
+    if (b < 0) { return 0; }
+    store64(_ila_p(r, k, 3), load64(_ila_p(r, k, 3)) + 1);
+    var ti = GTI(S);
+    var pn = _panic;
+    _ila_x(S, r);
+    _fs_unhide(S, load64(r + 144));
+    _ila_names(S, r, 0);
+    STI(S, b);
+    _bx_pcmpe_arg(S, load64(r), k, load64(r + 8));
+    if (GTI(S) != load64(_ila_p(r, k, 1))) { if (_panic == 0) { ERR_EXPECT(S, 11); } }
+    if (_panic == 1) { store64(r + 32, 1); }
+    _panic = pn;
+    _ila_names(S, r, 1);
+    _fs_hide(S);
+    _ila_x(S, r);
+    STI(S, ti);
+    # the parameter's own type, and none of the argument's: as its slot's load leaves it (`_pf_ident`)
+    _cfo = 0;
+    _fbr_k = 0;
+    _esv_name = 0 - 1;
+    SESVAR(S, 0 - 1);
+    SPSC(S, 0);
+    SEXW(S, 0);
+    SESTYPE(S, 0);
+    var lt = _load_lt(S, li);
+    if (lt == F64_TYID || lt == F32_TYID) { SESTYPE(S, lt); }
+    else { _sl_load_marks(S, li); }
+    return 1;
+}
+# The replay of record `r` is over. Each argument was read as often as the scan counted, or the body reads a parameter
+# by a path the scan does not know, from a slot nothing wrote: refused by name, never a wrong value.
+fn _ila_close(S, r): i64 {
+    if (r == 0) { return 0; }
+    _ila_dep = _ila_dep - 1;
+    if (load64(r + 32) == 1) { _panic = 1; return 0; }
+    if (_err_n + _tsc_n != load64(r + 40)) { return 0; }
+    var k = 0;
+    while (k < load64(r + 16)) {
+        if (load64(_ila_p(r, k, 0)) >= 0) { if (load64(_ila_p(r, k, 3)) != load64(_ila_p(r, k, 2))) {
+                ERR_MSG(S, "internal: an inlined fn's parameter was not read where its body reads it", 72);
+                return 0;
+            } }
+        k = k + 1;
+    }
+    return 0;
+}
