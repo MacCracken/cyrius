@@ -18522,7 +18522,7 @@ by the refold `65f8a0f91`, net `ec5dc84c3` and tidy T-7 / T-8 fixes; the lane's 
 - Met in:
   [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md)
   (its "same shape nearby"; it also does item 1 of the open
-  [2026-11-13-thread-handle-tls-and-channels-never-freed.md](docs/development/issues/2026-11-13-thread-handle-tls-and-channels-never-freed.md)
+  [2026-11-13-thread-handle-tls-and-channels-never-freed.md](docs/development/issues/archived/2026-11-13-thread-handle-tls-and-channels-never-freed.md)
   on Linux)
 
 #### L-7 — lib/io.cyr's read-all / write-all loops ask for at most 1 GiB a request (lane iotls, commit 117f2644d)
