@@ -51,6 +51,27 @@
 # pass. The review rows are proven against the bite's first cut (b39ca4f4): W11 and W12
 # fail against its `file_exists` harness-root guard, and A1-A4 fail against the
 # absent-is-an-error walkers.
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22), each walker's own step undone: is_dir asking open(2) again, the
+# lister's open error read as an empty directory, the corpus walk / lock / verify / clean / type audit / version
+# list going on without it, the smoke and soak roots probed by open(2), and each absent root made an error.
+# mutant: is_dir_opens lib/fs.cyr is_dir "    if (sys_stat(&cpath, &st) != 0) { return 0; }\n    if ((load32(&st + STAT_MODE) & 0xF000) == 0x4000) { return 1; }" => "    var fd = sys_open(&cpath, O_RDONLY | O_DIRECTORY, 0);\n    if (fd >= 0) { sys_close(fd); return 1; }" -> "W1 `cyrius test` with tests/bad unreadable: rc 1"
+# mutant: open_error_empty lib/fs.cyr _fs_list "O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);\n    if (fd < 0) { return fd; }" => "O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);\n    if (fd < 0) { return 0; }" -> "…names it"
+# mutant: corpus_uncounted cbt/commands/tests.cyr _corpus_walk_d "store64(fcnt, load64(fcnt) + 1);" => "" -> "W4 `cyrius fuzz` with fuzz/sub unreadable"
+# mutant: fmt_goes_on lib/audit_walk.cyr - "            AW_FMT_ERRORS = AW_FMT_ERRORS + 1;\n            vec_push(AW_FMT_ERROR_FILES, _aw_unlisted_note(dir, _awlr));\n" => "" -> "…and never 'ok: format clean'"
+# mutant: lint_goes_on lib/audit_walk.cyr - "            AW_LINT_ERRORS = AW_LINT_ERRORS + 1;\n            vec_push(AW_LINT_ERROR_FILES, _aw_unlisted_note(dir, _awlr));\n" => "" -> "…and never 'ok: lint clean'"
+# mutant: lock_partial cbt/deps/lock.cyr cmd_deps_lock "if (_deps_lock_unlisted != 0) {" => "if (_deps_lock_unlisted < 0) {" -> "W6 `cyrius deps --lock` with lib/nested unreadable"
+# mutant: verify_partial cbt/deps/lock.cyr - "fail = fail + _deps_lock_unlisted;" => "" -> "W7 `cyrius deps --verify` with an unreadable directory the lock has no row under"
+# mutant: clean_goes_on cbt/commands/clean.cyr cmd_clean "if (entries == 0) { return 1; }" => "if (entries == 0) { entries = vec_new(); }" -> "W8 `cyrius clean` with build/ unreadable"
+# mutant: audit_goes_on programs/cyrius_type_audit.cyr _scan_dir "if (lr < 0) {" => "if (lr == 1) {" -> "W9 cyrius_type_audit with src/ unreadable"
+# mutant: versions_none programs/cyriusly.cyr _cmd_list "if (dir_list_checked(str_from(versions_dir), entries) < 0) {" => "if (dir_list_checked(str_from(versions_dir), entries) == 1) {" -> "W10 cyriusly list with versions/ unreadable"
+# mutant: smoke_root_opened cbt/commands/soak_smoke.cyr cmd_smoke "if (is_dir(str_from(sdir)) == 1) {" => "if (file_exists(sdir) == 1) {" -> "W11 `cyrius smoke` with tests/smcyr unreadable"
+# mutant: soak_root_opened cbt/commands/soak_smoke.cyr cmd_soak "if (is_dir(str_from(sdir)) == 1) {" => "if (file_exists(sdir) == 1) {" -> "W12 `cyrius soak 1` with tests/scyr unreadable"
+# mutant: vidya_partial programs/vidya.cyr vidya_load_dir "if (vec_len(unl) > 0) { return 0 - 1; }" => "" -> "W13 vidya_load_dir on an unreadable content directory"
+# mutant: soak_absent cbt/commands/soak_smoke.cyr cmd_soak "if (is_dir(str_from(\"tests/tcyr\")) == 1) {" => "if (1 == 1) {" -> "A1 `cyrius soak 1` with no tests/ at all"
+# mutant: lock_absent cbt/deps/lock.cyr _deps_lock_files "if (is_dir(str_from(dir)) == 0) { return out; }" => "" -> "A2 `cyrius deps --lock` with no lib/"
+# mutant: audit_absent programs/cyrius_type_audit.cyr _scan_dir "if (is_dir(str_from(dir)) == 0) { return 0; }" => "" -> "A3 cyrius_type_audit with only src/"
+# mutant: vidya_absent programs/vidya.cyr vidya_load_dir "if (is_dir(content_path) == 0) { return 0; }" => "" -> "A4 vidya_load_dir on a content path that does not exist"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -206,6 +227,14 @@ else
     cy "$L" deps --verify
     chmod 755 "$L/lib/nested"
     check "W7 \`cyrius deps --verify\` with lib/nested unreadable: rc 1, named" "1 yes" "$RC $(has 'cannot list directory: lib/nested')"
+
+    # 6.7.22: lib/nested's m3.cyr has a lock row, so the row above fails for a file it cannot open too. Here
+    # the one file under the unreadable directory has none: only the directory itself can fail the verify.
+    mkdir -p "$L/lib/later"; printf 'fn d(): i64 { return 4; }\n' > "$L/lib/later/m4.cyr"
+    chmod 000 "$L/lib/later"
+    cy "$L" deps --verify
+    chmod 755 "$L/lib/later"
+    check "W7 \`cyrius deps --verify\` with an unreadable directory the lock has no row under: rc 1, named" "1 yes" "$RC $(has 'cannot list directory: lib/later')"
 
     # ── W8: cyrius clean ─────────────────────────────────────────────────────────────────
     C="$T/cleanproj"; mkdir -p "$C/build"; : > "$C/build/junk"
