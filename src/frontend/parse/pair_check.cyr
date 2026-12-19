@@ -70,6 +70,7 @@ fn _ret_is_variant(S, a, t): i64 {
     }
     if (rf < 0) { return 1; }
     var fl = GFLG(S, rf);
+    if (GFTP(S, rf) != 0) { if (_tok_fn_pair(S, a, t, rf) == 1) { return 0; } }   # 6.7.23: at the binding this call makes
     if (nt == 10) {
         if ((fl & 256) != 0) { return 0; }
         if ((fl & 512) != 0) { return 0; }
@@ -109,9 +110,8 @@ fn _riv_chain(S, a, t): i64 {
         if (TOKTYP(S, _pc_shape(S, t) - 1) == 2) { return 0; }
         return 1;
     }
-    var fl = GFLG(S, rf);
-    if ((fl & 256) != 0) { return 0; }
-    if ((fl & 512) != 0) { return 0; }
+    if (_tok_fn_pair(S, a, t, rf) == 1) { return 0; }
+    if ((GFLG(S, rf) & 512) != 0) { return 0; }
     return 1;
 }
 # 6.7.17 (D26) — `return callptr(&f, ..)` / `return fncallN(&f, ..)`: a whole variant when the known `&f` returns a pair
@@ -143,8 +143,7 @@ fn _tok_call_is_pair(S, a, t): i64 {
     if (t < 0) { return 0; }
     var rf = _tok_ret_callee(S, a, t);
     if (rf < 0) { return 0; }
-    if ((GFLG(S, rf) & 256) == 0) { return 0; }
-    return 1;
+    return _tok_fn_pair(S, a, t, rf);   # 6.7.23: a generic's at the binding this call makes
 }
 
 # The `<` opening the type-argument list whose closing `>` / `>>` / `>>>` is token e, or -1.
@@ -250,7 +249,9 @@ fn _warn_closure_mixed_at(S, k, encl): i64 {
 # closing `}`.
 fn _warn_closure_block(S, k, n, encl, a): i64 {
     var sv = _mod_rti;   # 6.7.23 (D9): its names are read where they stand (`_pair_body_scan`)
+    _pbw_on = 1;
     var e = _warn_closure_walk(S, k, n, encl, a);
+    _pbw_on = 0;
     _mod_rti = sv;
     return e;
 }
@@ -282,6 +283,7 @@ fn _warn_closure_walk(S, k, n, encl, a): i64 {
 fn _warn_mixed_pair_returns(S): i64 {
     if (_mixed_warned == 1) { return 0; }
     _mixed_warned = 1;
+    _gpb_rnd = _gpb_rnd + 1;   # 6.7.23: every fn is parsed and flagged now: a generic's binding is judged again
     var n = GTCNT(S);
     var d = 0;
     var i = 0;
@@ -312,6 +314,18 @@ fn _warn_mixed_pair_returns(S): i64 {
         i = i + 1;
     }
     _warn_mixed_impls(S);   # 6.7.15: the impl methods and the trait defaults they inherit
+    _warn_mixed_gens(S);
+    return 0;
+}
+# 6.7.23 — each generic that is a pair at some binding only (`_tok_gen_pair`), its body judged at that binding, once. Its
+# template carries no flag, so the walks above pass it by: `if (d > 9) { return 7; } return x.h(d);` built silent.
+fn _warn_mixed_gens(S): i64 {
+    if (_gpb_v == 0) { return 0; }
+    var b = 0;
+    while (b < vec_len(_gpb_v)) {   # a judgement may add entries
+        if (vec_get(_gpb_v, b + 3) == 1) { if (_gpb_first(b) == 1) { _gpb_judge(S, vec_get(_gpb_v, b), vec_get(_gpb_v, b + 1), vec_get(_gpb_v, b + 2), 1); } }
+        b = b + 6;
+    }
     return 0;
 }
 # The top-level fn whose `fn` token is i (its name next): judged when it is flagged 256.
@@ -339,7 +353,9 @@ fn _warn_mixed_fn(S, i, n): i64 {
 # outer walk; a refused nested fn is skipped. 1 = warned.
 fn _warn_mixed_body(S, a, j, nm, fi, tn): i64 {
     var sv = _mod_rti;   # 6.7.23 (D9): its names are read where they stand (`_pair_body_scan`)
+    _pbw_on = 1;
     var r = _warn_mixed_walk(S, a, j, nm, fi, tn);
+    _pbw_on = 0;
     _mod_rti = sv;
     return r;
 }
@@ -591,7 +607,10 @@ fn _mco_chain(S, t, a): i64 {
         _mch_tok = 1;
         _mch_ta = a;
     }
+    var sr = _mch_opr;
+    _mch_opr = 1;   # 6.7.23: `(a + b).m(..)` too
     var o = _mch_open(S, t);
+    _mch_opr = sr;
     _mch_tok = sk;
     _mch_ta = sa;
     if (o >= 0) {

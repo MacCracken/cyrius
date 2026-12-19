@@ -1736,8 +1736,13 @@ _chk_gate "$ROOT/tests/gates/frontend/mod_scope_is_its_file.sh"
 
 # 6.7.23 (the user's D9, D10, D11): what a `mod` covers. Inside its file a fn, a global and a const go by the short name, the
 # file's own first; other files write `us_NAME`. A short call was undefined or ran another file's plain fn, and two
-# libraries' `var cnt` were one variable. 51 rows, 19 mutants.
+# libraries' `var cnt` were one variable. 66 rows, 27 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/mod_covers_its_names.sh"
+
+# 6.7.23: a `: stack` pair forwarded through a generic (`return gen<Q>(q, d);`) or a receiver the token scan did not type (a
+# copied name, a generic struct's field, an operator's result) was no pair to a caller above it: its `?` dereferenced the
+# tag. 59 rows, 15 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/pair_scan_types_receivers.sh"
 
 # 6.7.22: a directive's operand that is not what the directive reads (`#ifdef AA;`, `#if L==2`, `== 0x10`, `&& B`) is warned
 _chk_gate "$ROOT/tests/gates/frontend/pp_operand_not_a_name_warns.sh"

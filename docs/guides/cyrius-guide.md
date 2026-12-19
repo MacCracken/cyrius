@@ -9390,7 +9390,11 @@ as a free call `rg<i64>(`), so `var v = fwd(w);` there kept the tag in silence; 
 "bind both". And (6.7.16) wherever `x.m(..)` is a call, so is a method ending a chain on any receiver the method
 arm takes — `w.p.m(..)`, `w.p.m<..>(..)`, `w.gp().m(..)`, `mk().p.m(..)`, `(*pw).m(..)` — at
 every one of those lookaheads, each refusal worded as the single name's with the receiver as
-written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). The
+written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). A method of an
+operator's result is one too (6.7.23): `(a + b).m(d)?` propagates a pair, `var t, v = (a + b).m(d);` binds both and
+one name is refused. And the order of the definitions decides none of it: a fn that forwards a pair through a generic
+(`return gen<Q>(q, d);`), a copied name or a generic struct's field is a pair to the callers above it as to those
+below, where through 6.7.22 their `?` crashed when another struct's method of the name returns one value. The
 explicit spelling's shape is `.m<..>(` where `m` is a generic method of the receiver's struct and **no field** of
 it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a comparison. A bound is then met at `f64`: `gb(h)` with
 `fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as
