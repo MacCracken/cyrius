@@ -7,11 +7,8 @@
 # v6.5.21 — turn a `#@pkgver <version>` marker into a real, source-visible
 # constant: `var CYRIUS_PKG_VERSION = "<version>";`.
 #
-# ONE line in, ONE line out. That is the whole reason this is a directive rather
-# than cbt simply prepending the `var` line: every other thing cbt prepends shifts
-# `<source>` diagnostics by one (measured at 6.5.20: `-D FOO=1` moves a line-5
-# error to :6, a one-include `[deps] stdlib` does the same), and only `#@incdir`
-# was ever compensated. Replacing the line in place costs the file map nothing.
+# A directive rather than a `var` line cbt prepends, so PP_PASS knows the line is not the source's and keeps it out of
+# the numbering (a plain prepend shifted every `<source>` diagnostic by one, measured at 6.5.20).
 #
 # ⚠ The value is STRICTLY validated — `[0-9A-Za-z._+-]`, max 64. It lands inside a
 # `"..."` literal and it comes from a manifest, which is consumer-controlled input:
@@ -81,13 +78,7 @@ fn PP_EMIT_PKGVER(S, out, op, ip, bl): i64 {
     store8(out + op, 34); op = op + 1;         # '"'
     store8(out + op, 59); op = op + 1;         # ';'
     _pp_pkgver_declen = op - _pp_pkgver_at;
-    # ⚠ NO trailing newline, deliberately. Emitting one would make this a 1-for-1
-    # line REPLACEMENT, which is NOT line-neutral: cbt ADDS this marker above the
-    # user's file, so any line the marker occupies pushes every user line down by
-    # one — exactly the +N shift `-D` and `[deps] stdlib` already cause today.
-    # Emitting zero newlines merges the declaration onto the front of the user's
-    # first line, so expanded line N is user line N. Same technique as the v6.5.20
-    # `#derive` fix. Statements are `;`-terminated, so sharing the line is legal.
+    # No newline here: PP_PASS ends the line with the marker that puts the source's line 1 below it (6.7.22).
     return op;
 }
 
@@ -645,12 +636,18 @@ fn PP_PASS(S): i64 {
     # v6.5.21 — `#@pkgver <version>`, accepted at byte 0 or on the line directly
     # after `#@incdir` (cbt emits both, incdir first — that one is byte-0-ONLY and
     # its writer is guarded by "Nothing may be emitted above this line").
-    # No `_pp_srcline_bias` bump here: PP_EMIT_PKGVER writes a replacement line,
-    # so the expanded stream keeps the same line count as the source.
+    # ⛔ 6.7.22 — THE DECLARATION HAS ITS OWN LINE, and the source goes on at its line 1 below it. It ended in no
+    # newline, so the source's first line stood behind it: a `#derive` there was no longer at a line start when
+    # PP_IFDEF_PASS expands the derives ("undefined function 'P_a'"), and a diagnostic's column and excerpt counted
+    # the declaration's bytes. The marker's line is dropped from the numbering as `#@incdir`'s is (the bias), so a line
+    # below an `include` keeps its own number too. CHANGELOG [6.7.22]
     if (bl - ip >= 10) {
         if (load8(S + _SRCB + ip) == 35 && load8(S + _SRCB + ip + 1) == 64 && load8(S + _SRCB + ip + 2) == 112 && load8(S + _SRCB + ip + 3) == 107 && load8(S + _SRCB + ip + 4) == 103 && load8(S + _SRCB + ip + 5) == 118 && load8(S + _SRCB + ip + 6) == 101 && load8(S + _SRCB + ip + 7) == 114 && load8(S + _SRCB + ip + 8) == 32) {
+            var pvo = op;
             op = PP_EMIT_PKGVER(S + _SRCB, out, op, ip, bl);
             ip = PP_SKIPLINE(S + _SRCB, ip, bl);
+            _pp_srcline_bias = _pp_srcline_bias + 1;
+            if (op > pvo) { op = PP_FMARK(S, out, op, "<source>", 1); }   # a refused version wrote nothing
         }
     }
     # v6.6.6 — `lst` is the PP_LEXST state; `in_string` is derived from it each

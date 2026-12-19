@@ -31,7 +31,10 @@
 # global on every build, and silently restores the unconditional behaviour while still
 # looking like it has a test.
 #
-# mutant: fmark_newline src/frontend/lex/pp/include.cyr PP_FMARK "if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }" => "" -> "private, as cbt writes it: refused"
+# mutant: fmark_newline src/frontend/lex/pp/include.cyr PP_FMARK "if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }" => "" -> "a column on line 1: same diagnostics"
+# mutant: pkgver_own_line src/frontend/lex/pp/pass.cyr PP_PASS "if (op > pvo) { op = PP_FMARK(S, out, op, \"<source>\", 1); }" => "" -> "a #derive on line 1: rc with the marker"
+# mutant: pkgver_line_bias src/frontend/lex/pp/pass.cyr PP_PASS "_pp_srcline_bias = _pp_srcline_bias + 1;" => "" -> "a line below an include: same diagnostics"
+# mutant: pkgver_bounds_bias src/frontend/lex/pp/preprocess.cyr _bnd_lead_marks "k = k + 1;" => "" -> "a refused #bounds: same diagnostics"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -199,8 +202,8 @@ ref_row str_ml     'var pre = "a\n# b";\nfn pkg_v(): i64 { return CYRIUS_PKG_VER
 # next line wrote its `#@file` marker mid-line, where FM_BUILD does not read one: the file had no span and read as the
 # entry's. Its `private` fns were callable from the entry (exit 9 where the build must be refused), and its errors named
 # `<source>`. `cyrius build` of any project with a `version` writes exactly this prelude.
-# Its mutant (`fmark_newline`, the header): PP_FMARK's newline dropped -> the rows that read the first include red, the
-# row with no `#@pkgver` and the second include's green.
+# Since axis 9 gave the declaration its own line, PP_FMARK's newline and that line each hold these rows alone: the
+# newline's mutant (`fmark_newline`, the header) reddens axis 9's rows.
 echo "axis 8 — the file included right below the marker keeps its own name:"
 mkdir -p "$D/own"
 printf 'private\nfn hid(): i64 { return 9; }\npub fn seen(): i64 { return hid(); }\n' > "$D/own/lib.cyr"
@@ -215,14 +218,36 @@ own_err() {
 }
 BODY='syscall(60, hid());\n'
 own_err "private, no marker"     "error:<source>:2:17: 'hid' is private to its file" "include \"lib.cyr\"\n$BODY"
-own_err "private, under pkgver"  "error:<source>:3:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"lib.cyr\"\n$BODY"
+own_err "private, under pkgver"  "error:<source>:2:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"lib.cyr\"\n$BODY"
 own_err "private, as cbt writes it" "error:<source>:1:17: 'hid' is private to its file" "#@incdir src\n#@pkgver 0.1.0\ninclude \"lib.cyr\"\ninclude \"other.cyr\"\n#@srcline\n$BODY"
-own_err "private, second include" "error:<source>:4:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"other.cyr\"\ninclude \"lib.cyr\"\n$BODY"
+own_err "private, second include" "error:<source>:3:17: 'hid' is private to its file" "#@pkgver 0.1.0\ninclude \"other.cyr\"\ninclude \"lib.cyr\"\n$BODY"
 own_err "an error in the include" "error:bad.cyr:2:12: undefined variable 'zzz' (missing include or enum?)" "#@pkgver 0.1.0\ninclude \"bad.cyr\"\nsyscall(60, bad());\n"
 printf '#@pkgver 0.1.0\ninclude "lib.cyr"\nsyscall(60, seen());\n' > "$D/own/ok.cyr"
 ( cd "$D/own" && "$CC" < ok.cyr > ok.bin 2> ok.err ); rc=$?
 check "its public fn: compiles" 0 "$rc"
 chmod +x "$D/own/ok.bin"; ( "$D/own/ok.bin" ); check "its public fn: runs" 9 "$?"
+
+# ── AXIS 9 (6.7.22): THE SOURCE'S FIRST LINE IS A LINE OF ITS OWN BELOW THE MARKER. The declaration stood in front of it:
+# a `#derive` there was lost ("undefined function 'P_a'"), a diagnostic's column counted the declaration's bytes
+# (1:44 for 1:11), and a line below an `include`, or a refused `#bounds`, was numbered one too high. Each source is
+# compiled with and without the marker and must say the same, byte for byte (the excerpt and caret included).
+# Its mutants (the header): the re-anchor dropped -> the derive and column rows red; the bias dropped -> the two line rows.
+echo "axis 9 — the marker changes nothing the source's own lines say:"
+same_row() {   # same_row <row> <want rc> <text the diagnostics hold> <printf-fmt of the source>
+    printf "$4" > "$D/own/p.cyr"
+    { printf '#@pkgver 0.1.0\n'; cat "$D/own/p.cyr"; } > "$D/own/q.cyr"
+    ( cd "$D/own" && "$CC" < p.cyr > p.bin 2> p.err ); check "$1: rc without the marker" "$2" "$?"
+    ( cd "$D/own" && "$CC" < q.cyr > q.bin 2> q.err ); check "$1: rc with the marker" "$2" "$?"
+    check "$1: the text expected" 1 "$(grep -cF "$3" "$D/own/p.err" || true)"
+    if cmp -s "$D/own/p.err" "$D/own/q.err"; then check "$1: same diagnostics" yes yes
+    else check "$1: same diagnostics" yes "no: $(grep -m1 '^error' "$D/own/q.err")"; fi
+}
+same_row "a #derive on line 1" 0 "" '#derive(accessors)\nstruct P { a; b; }\nvar p = P { 4, 5 };\nsyscall(60, P_a(&p) + 3);\n'
+chmod +x "$D/own/q.bin"; ( "$D/own/q.bin" ); check "a #derive on line 1: runs" 7 "$?"
+same_row "a column on line 1" 1 "error:<source>:1:11: expected ';', got number 2" 'var x = 1 2;\n'
+same_row "an #assert on line 1" 1 "error:<source>:1:17: #assert failed: x" '#assert 1 == 2, "x"\nsyscall(60, 3);\n'
+same_row "a line below an include" 1 "error:<source>:3:11: expected ';', got number 2" 'var a = 1;\ninclude "other.cyr"\nvar x = 1 2;\n'
+same_row "a refused #bounds" 1 "error:<source>:2:1: #bounds must sit in the entry file" 'var a = 1;\n#bounds\nsyscall(60, 3);\n'
 
 echo ""
 if [ "$fails" = "0" ]; then
