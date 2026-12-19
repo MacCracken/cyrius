@@ -712,11 +712,11 @@ fn _gvs_same(a, b): i64 {
     return 1;
 }
 # The emit state before the walk of a literal whose stores are dropped, and its undo: the code position, the
-# fixups and IR nodes it recorded, the jump sources (CYRIUS_IR / CYRIUS_DCE), the peephole trackers, the constant
-# folder's arming and the push depth go back to what they were, so the binary is the one the literal's absence
-# would give. A walk that made an IR basic block, a global or a string keeps its code (0).
+# fixups and IR nodes it recorded, the jump sources (CYRIUS_IR / CYRIUS_DCE), the jump targets, the peephole trackers,
+# the constant folder's arming and the push depth go back to what they were, so the binary is the one the literal's
+# absence would give. A walk that made an IR basic block, a global or a string keeps its code (0).
 fn _gvs_mark(S): i64 {
-    if (_gvs_m == 0) { _gvs_m = alloc(200); }
+    if (_gvs_m == 0) { _gvs_m = alloc(240); }
     var m = _gvs_m;
     store64(m, GCP(S));
     store64(m + 8, GFCNT(S));
@@ -743,6 +743,11 @@ fn _gvs_mark(S): i64 {
     store64(m + 176, _kmv_v);
     store64(m + 184, _kfold_st);
     store64(m + 192, _kfold_v);
+    store64(m + 200, _fx_cp);      # 6.7.23 (`_fx_at`, both backends)
+    store64(m + 208, _fx_len);
+    store64(m + 216, _fx_mr);
+    store64(m + 224, _fx_lbl);     # the landings a float operand waits for: aarch64's last one,
+    store64(m + 232, L64(S + 0x19E000));   # x86's jump-target count
     return 0;
 }
 fn _gvs_undo(S): i64 {
@@ -772,6 +777,11 @@ fn _gvs_undo(S): i64 {
     _kmv_v = load64(m + 176);
     _kfold_st = load64(m + 184);
     _kfold_v = load64(m + 192);
+    _fx_cp = load64(m + 200);
+    _fx_len = load64(m + 208);
+    _fx_mr = load64(m + 216);
+    _fx_lbl = load64(m + 224);
+    S64(S + 0x19E000, load64(m + 232));
     return 1;
 }
 # The current IR basic block's node count (ir_emit counts each node there), when IR is recording.
