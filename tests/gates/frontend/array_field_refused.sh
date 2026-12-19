@@ -22,6 +22,7 @@
 #       array as one is its one error (L7-L9); short after the value a nested struct carries to element 0 (L10, L11)
 #       an array of zero-size elements is not walked N times (L13, L14: a 10 s limit, the builds took a minute)
 #   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
+#       (T4-T11: its whole array, tuple or dyn field; that refusal alone, not "used as a value" besides)
 #   D   #derive: N a name or an expression, a `u64` element's codec; a shape the parser refuses keeps its one error; an
 #       array of structs under accessors, or of one no derive above wrote codecs for (D9-D11)
 #   P   an array of structs `pts: Pt[3]`: `s.pts[i]` read, stored, stepped into, its address; the whole field as a
@@ -42,6 +43,8 @@
 # mutant: short_said_too src/frontend/parse/decl/struct_lit.cyr _spi_short "if (_spi_whole(S) == 1) {" => "if (0 == 1) {" -> "L7"
 # mutant: carried_ends_walk src/frontend/parse/decl/array_field.cyr _spi_arr "_sfw_have = 1; g = 0 - 1; }" => "_sfw_have = 1; }" -> "L10"
 # mutant: each_operand_said src/frontend/parse/expr/wide.cyr _rv_said "var c = _tup_rv_chain(S, ti0);" => "var c = 0;" -> "V9"
+# mutant: temp_said_twice src/frontend/parse/decl/array_field.cyr _fld_tmp_asg "return _afd_is_tmp(S, idx, sid);" => "return 0;" -> "T4"
+# mutant: arm_is_assignment src/frontend/parse/decl/array_field.cyr _fld_tmp_asg "if (_cpf_st != beg) { return 0; }" => "" -> "T12"
 # mutant: zero_size_walked src/frontend/parse/decl/array_field.cyr _spi_arr_s "if (_spi_zskip(S, es) == 1) { return 0; }" => "" -> "L13"
 # mutant: zero_size_baked src/frontend/parse/decl/gvar_init.cyr _spc_arr_s "if (w == 0) { return 0; }" => "" -> "L14"
 # mutant: no_operand_end src/frontend/parse/decl/array_field.cyr _afd_take "if (_opd_here(S) == 0) { return 0; }" => "return 0;" -> "W7"
@@ -193,6 +196,15 @@ MK="${R}fn mk(): R { var r: R; return r; }\n"
 refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
 refused T2 3:28 "$TMP" "mk().w[0] += 5" "${MK}fn main(): i64 { mk().w[0] += 5; return 0; }\n"
 refused T3 3:51 "$TMP" "a for step" "${MK}fn main(): i64 { for (var i = 0; i < 2; mk().w[i] = 1) { i += 1; } return 0; }\n"
+refused T4 3:25 "$TMP" "the whole field, mk().w = 5" "${DT2}fn main(): i64 { mk().w = 5; return 0; }\n"
+refused T5 3:25 "$TMP" "mk().w += 5" "${DT2}fn main(): i64 { mk().w += 5; return 0; }\n"
+refused T6 3:35 "$TMP" "a copy into it" "${DT2}fn main(): i64 { var s: S; mk().w = s.w; return 0; }\n"
+refused T7 3:48 "$TMP" "a for step" "${DT2}fn main(): i64 { for (var i = 0; i < 2; mk().w = 1) { i += 1; } return 0; }\n"
+refused T8 3:35 "$TMP" "a tuple field, mk().t = s.t" "${DT2}fn main(): i64 { var s: S; mk().t = s.t; return 0; }\n"
+refused T9 3:35 "$TMP" "mk().t += s.t" "${DT2}fn main(): i64 { var s: S; mk().t += s.t; return 0; }\n"
+refused T10 5:32 "$TMP" "a dyn field" "trait Tr { fn g(self): i64; }\nstruct H { d: dyn Tr; k; }\nimpl Tr for H { fn g(self): i64 { return self.k; } }\nfn mk(o: dyn Tr): H { var h: H = H { o, 1 }; return h; }\nfn f(o: dyn Tr): i64 { mk(o).d = o; return 0; }\nfn main(): i64 { return 0; }\n"
+refused T11 5:39 "$TMP" "a method's result, two fields in" "${DT2}struct O { s: S; }\nimpl O { fn cp(self): O { var r: O; r.s.n = self.s.n; return r; } }\nfn main(): i64 { var o: O; o.cp().s.w = 5; return 0; }\n"
+refused T12 3:44 "$VAL" "a match arm's \`=>\` is no assignment" "${DT2}fn main(): i64 { var r = 0; match 5 { mk().w => { r = 1; } _ => { r = 3; } } return r; }\n"
 echo "D. #derive"
 derived() {   # <row> <message> <what> <source>: the derive's one error, which has no position, and no binary
     printf '%b' "$4" > "$T/$1.cyr"; build "$1"
@@ -247,5 +259,5 @@ else
     bad "X1-X4: the aarch64 / cx compilers did not build from src/"
 fi
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
-[ "$GATE_ROWS" -ge 113 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 113)"; exit 1; }
+[ "$GATE_ROWS" -ge 122 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 122)"; exit 1; }
 echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

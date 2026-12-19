@@ -194,7 +194,7 @@ fn _afd_read(S, beg, idx, sid): i64 {
     var ni = GTI(S) - 1;
     _fwv_ti = ni;
     _mchain_skip(S);   # `s.w.len()`: the one error
-    if (_rv_said(S, beg) == 0) { _afd_whole(S, ni); }
+    if (_fld_tmp_asg(S, beg, idx, sid) == 0) { if (_rv_said(S, beg) == 0) { _afd_whole(S, ni); } }
     EMOVI(S, 0);
     SPSC(S, 0);
     SESTYPE(S, 0);
@@ -217,6 +217,15 @@ fn _afd_is_tmp(S, idx, sid): i64 {
     if (_local_struct_is_ptr(S, li, 0 - sid) == 1) { return 0; }
     if (L64(S + 0x5D9D000 + li * 8) != 0 - 1) { return 0; }
     return 1;
+}
+# 1 = the whole array, tuple or dyn field just read (base `idx` / `sid`, its access from token `beg`) is what a statement or
+# a for step assigns, in a call's by-value result: `mk().w = e`, `mk().w OP= e`. That assignment is refused as any field
+# of a temporary (`_asg_temp_refused`), so the read says nothing. Only the armed statement's own chain (`_cpf_st`) asks: a
+# match arm's `mk().w => {` is an `=` token too.
+fn _fld_tmp_asg(S, beg, idx, sid): i64 {
+    if (_cpf_st != beg) { return 0; }
+    if (_asg_pair_at(S) == 0) { return 0; }
+    return _afd_is_tmp(S, idx, sid);
 }
 # ... the field is the whole source `_afd_store` wants (a `;`, the for step's `)` or the wrap's next; an operand where
 # the `;` is missing, `_opd_here`): recorded as the struct-field copies record one (`_fla_take`), nothing emitted.

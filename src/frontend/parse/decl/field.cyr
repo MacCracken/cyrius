@@ -2155,7 +2155,8 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
     if (hop < 0) { if (_fpk_want == pfl_beg) { _fpk_note(S, ft); } }   # 6.7.3: passive, emits nothing
     if (hop < 0) { _fls_note(S, pfl_beg, ft); }   # 6.7.6: passive, emits nothing
     if (hop < 0) { if (_fla_want == pfl_beg) { if (_fla_take(S, idx, sid, off, ft) == 1) { return 0; } } }   # 6.6.10
-    if (hop < 0) { _tup_fld_rchk(S, ft, pfl_beg); }   # 6.7.7 (R11): a whole tuple field is not a value
+    # 6.7.7 (R11): a whole tuple field is not a value (6.7.22: `mk().t = e` is the assignment's one error)
+    if (hop < 0) { if (_fld_tmp_asg(S, pfl_beg, idx, sid) == 0) { _tup_fld_rchk(S, ft, pfl_beg); } }
     # Load variable address + field offset, then load value (width-correct).
     # Pointer-vs-inline struct-base resolution: v5.5.36 local-encoded idx
     # (lea rcx,[rbp-disp] via EFLADDR_X1 vs global EVADDR_X1), v5.8.17 -1-sentinel
