@@ -139,9 +139,9 @@ fn row_map_insert_100k(): i64 {
     return 0;
 }
 
-# 64 KB of ASCII (NFC / NFKC leave it as it is) normalized in `form`.
-fn _row_norm(row, form): i64 {
-    var src = "The Quick Brown Fox Jumps Over The Lazy Dog, Again And Again. ";
+# 64 KB of `src` repeated (text NFC / NFKC leave as it is) normalized in `form`. Such text is copied,
+# so more than 2x the result is a failure, not a figure (28x and 148x until 6.7.22).
+fn _row_norm(row, form, src): i64 {
     var sl = strlen(src);
     var a = alloc(65537);
     var i = 0;
@@ -153,6 +153,7 @@ fn _row_norm(row, form): i64 {
     if (r == 0) { return _row_failed(row); }
     if (str_len(r) != 65536) { return _row_failed(row); }
     if (memeq(str_data(r), a, 65536) != 1) { return _row_failed(row); }
+    if (alloc_used() - _t0 > 131072) { return _row_failed(row); }
     _report(row, "result", 65536);
     return 0;
 }
@@ -165,8 +166,12 @@ fn main() {
     if (row_replace_all_8k() != 0) { return 1; }
     if (row_vec_push_100k() != 0) { return 1; }
     if (row_map_insert_100k() != 0) { return 1; }
-    if (_row_norm("nfc_64k", NFC) != 0) { return 1; }
-    if (_row_norm("nfkc_64k", NFKC) != 0) { return 1; }
+    var ascii = "The Quick Brown Fox Jumps Over The Lazy Dog, Again And Again. ";
+    var latin = "\u00C0\u00C9\u00D4\u00DE";        # 8 bytes, so 64 KB is whole letters
+    if (_row_norm("nfc_64k", NFC, ascii) != 0) { return 1; }
+    if (_row_norm("nfkc_64k", NFKC, ascii) != 0) { return 1; }
+    if (_row_norm("nfc_latin1_64k", NFC, latin) != 0) { return 1; }
+    if (_row_norm("nfkc_latin1_64k", NFKC, latin) != 0) { return 1; }
     return 0;
 }
 var exit_code = main();

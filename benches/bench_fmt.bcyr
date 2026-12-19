@@ -8,23 +8,26 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/str.cyr"
 include "lib/bench.cyr"
+include "benches/bench_check.cyr"
+
+# Each timed fn answers what it wrote, read back as a little-endian word (bench_check.cyr checks it).
 
 fn work_fmt_int_small() {
     var buf[24];    # fmt_int_buf's contract is 21 bytes, whatever the value
     fmt_int_buf(42, &buf);
-    return 0;
+    return load16(&buf);
 }
 
 fn work_fmt_int_large() {
     var buf[24];
     fmt_int_buf(1234567890, &buf);
-    return 0;
+    return load64(&buf) + load16(&buf + 8);
 }
 
 fn work_fmt_hex() {
     var buf[24];
     fmt_hex_buf(0xDEADBEEF, &buf);
-    return 0;
+    return load64(&buf);
 }
 
 fn work_sprintf() {
@@ -33,19 +36,19 @@ fn work_sprintf() {
     vec_push(args, 42);
     vec_push(args, 99);
     fmt_sprintf(&buf, 64, "x=%d y=%d", args);
-    return 0;
+    return load64(&buf) + load8(&buf + 8);
 }
 
 fn work_str_from_int() {
-    str_from_int(42);
-    return 0;
+    var s = str_from_int(42);
+    return str_len(s) + load16(str_data(s));
 }
 
 fn work_str_cat() {
     var a = str_from("hello");
     var b = str_from(" world");
-    str_cat(a, b);
-    return 0;
+    var c = str_cat(a, b);
+    return str_len(c) + load64(str_data(c) + 3);
 }
 
 var N = 10000;
@@ -54,31 +57,16 @@ fn main() {
     alloc_init();
     var all = vec_new();
 
-    var b1 = bench_new("fmt/int_small");
-    bench_run(b1, &work_fmt_int_small, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("fmt/int_large");
-    bench_run(b2, &work_fmt_int_large, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("fmt/hex");
-    bench_run(b3, &work_fmt_hex, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("fmt/sprintf");
-    bench_run(b4, &work_sprintf, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("fmt/str_from_int");
-    bench_run(b5, &work_str_from_int, N);
-    vec_push(all, b5);
-
-    var b6 = bench_new("fmt/str_cat");
-    bench_run(b6, &work_str_cat, N);
-    vec_push(all, b6);
+    var bad = 0;
+    bad = bad + bc_row(all, "fmt/int_small", &work_fmt_int_small, N, 0x3234);
+    bad = bad + bc_row(all, "fmt/int_large", &work_fmt_int_large, N, 0x3837363534333231 + 0x3039);
+    bad = bad + bc_row(all, "fmt/hex", &work_fmt_hex, N, 0x6665656264616564);
+    bad = bad + bc_row(all, "fmt/sprintf", &work_sprintf, N, 0x393D792032343D78 + 0x39);
+    bad = bad + bc_row(all, "fmt/str_from_int", &work_str_from_int, N, 2 + 0x3234);
+    bad = bad + bc_row(all, "fmt/str_cat", &work_str_cat, N, 11 + 0x646C726F77206F6C);
 
     bench_report_all(all);
+    if (bad != 0) { return 1; }
     return 0;
 }
 var exit_code = main();

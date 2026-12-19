@@ -166,6 +166,7 @@ mut() {
     return 0
 }
 mut alloc alloc/1KB 's/{ alloc(1024); return 0; }/{ alloc(8); return 0; }/'
+mut fmt fmt/int_large 's/fmt_int_buf(1234567890, /fmt_int_buf(123456789, /'
 mut float float/f64_mul 's/{ return f64_mul(_fa, _fb); }/{ return f64_add(_fa, _fb); }/'
 mut interning intern/classify 's/var cmd = "delete";/var cmd = "list";/'
 mut memmove memmove/memmove_4k 's/work_memmove_4k() { memmove(/work_memmove_4k() { memcpy(/'
@@ -187,7 +188,7 @@ mut i8_gemm simd/i8_gemm_64_scalar '/store32(_C.*, acc);/d'
 [ "$fail" -ne 0 ] || echo "  ok: row 7: $nmut mutants: each bench exits non-zero, naming the row whose timed fn does the wrong work"
 
 # row 8 — the census. UNCHECKED: the benches still without a check (none is to be added).
-UNCHECKED="fmt"   # the one bench still without a failure path
+UNCHECKED=""   # none since 6.7.22 (fmt was the last)
 _checks() { grep -vE '^[[:space:]]*#' "$1" | grep -qE '"[^"]*FAIL|(^|[^A-Za-z0-9_])bc_(fail|row)\('; }
 c8=0
 printf '# bc_row(all, "x", &f, 1, 0) and "FAIL: " in a comment\nfn main() { return 0; }\n' > "$D/c8.bcyr"
