@@ -16,7 +16,7 @@
 #      refused as with no `mod`, the last one wins; another file's enum is no conflict
 #   U  `use us.NAME;` binds a global and a const, read and written; a plain one of the name comes first
 #   P  of two files' private `const fn f`, a const context takes the one of the file it is written in (met here)
-#   I  the image is the one the program has with no `mod`: a fn's static
+#   I  the image is the one the program has with no `mod`: a #derive's accessor is inlined (met here), a fn's static
 #   M  a message names what the programmer wrote: private, deprecated, undefined, arity, duplicates
 # The same shapes on every target: tests/tcyr/crossos/mod_covers_its_names.tcyr.
 #
@@ -35,6 +35,7 @@
 # mutant: enum_pair_unsaid src/frontend/parse/fn/def.cyr _mod_enum_chk "if (has == 0) { CHK_ENUM_SHADOW(S, noff); } else { CHKDUPVAL(S, noff, lit); }" => "" -> "E a global over an enum of its file"
 # mutant: pair_scan_at_cursor src/frontend/parse/fn/def.cyr _findfn_at "_mod_rti = ti;" => "" -> "P two files' private const fns"
 # mutant: enum_chk_repeats src/frontend/parse/fn/def.cyr _mod_enum_chk "if (_findvar_raw(S, rn) >= 0) { return 0; }" => "" -> "E two globals over an enum"
+# mutant: accessor_by_registered src/frontend/parse/fn/def.cyr _fn_attrs "_mod_def_wname(S, noff)" => "noff" -> "I a derived accessor"
 # mutant: static_unprefixed src/frontend/parse/decl/array.cyr PARSE_ARRAY "S64(_varn_base + vcnt * 8, _mod_dname(S, noff));" => "S64(_varn_base + vcnt * 8, noff);" -> "I a static array"
 # mutant: late_fn_loses src/frontend/parse/fn/def.cyr _fn_def_slot "if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }" => "" -> "F a later fn of the name"
 # mutant: enum_after_loses src/frontend/parse/fn/def.cyr _mod_enum_prior "if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }" => "" -> "E an enum over a global of its file"
@@ -149,9 +150,10 @@ alike() {
     compile "mod app;\n$2"
     if [ "$r1" = 0 ] && [ "$rc" = 0 ] && [ -s "$T/plain.bin" ] && cmp -s "$T/plain.bin" "$T/m.bin"; then ok "$1"; else bad "$1: rc $r1 / $rc, the images differ: $(said)"; fi
 }
+alike "I a derived accessor is inlined below a mod" '#derive(accessors)\nstruct Q { x: i64; y: i64; }\nvar q = Q { 3, 4 };\nfn g(p: *Q): i64 { Q_set_x(p, 5); return Q_x(p) + Q_y(p); }\nsyscall(60, g(&q));\n'
 alike "I a static array of a fn" 'var buf = 3;\nfn g(i): i64 { var buf: i64[20000]; buf[i] = 6; return buf[i]; }\nsyscall(60, g(2) + buf);\n'
 
-[ "$GATE_ROWS" -ge 50 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 50"
+[ "$GATE_ROWS" -ge 51 ] || [ "$GATE_FAILS" -gt 0 ] || bad "only $GATE_ROWS rows ran, want 51"
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: mod_covers_its_names — $GATE_ROWS rows: a file reads its own fns, globals and constants short, every other file by the module's name"; exit 0; fi
 echo "FAIL: mod_covers_its_names — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows failed"
 exit 1

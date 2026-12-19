@@ -2515,6 +2515,18 @@ fn _mod_enum_chk(S, noff, rn, has, lit): i64 {
     }
     return 0;
 }
+# The fn being defined, registered as `noff`, as its `fn` line writes it: the same below no `mod`.
+fn _mod_def_wname(S, noff): i64 {
+    var mn = GMOD(S);
+    if (_mod_on == 0 || mn == 0) { return noff; }
+    var i = 0;
+    while (load8(S + 0xEC00000 + mn + i) != 0) {
+        if (load8(S + 0xEC00000 + noff + i) != load8(S + 0xEC00000 + mn + i)) { return noff; }
+        i = i + 1;
+    }
+    if (load8(S + 0xEC00000 + noff + i) != 95) { return noff; }
+    return noff + i + 1;
+}
 # The registered name `nm` as the line at the cursor writes it, for a message about a call there: `f` for `app_f` inside
 # `mod app;`, and `app_f` where that line spells it whole.
 fn _mod_site_name(S, nm): i64 {
@@ -4334,7 +4346,9 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     # through a side channel rather than by emitting `#inline` — derive bodies are flattened
     # onto one line and `#` opens a comment, so the text route swallows the next `#derive`.
     if (_fn_inline_req == 0) {
-        if (_pp_inl_has(S + 0xEC00000 + noff) == 1) { _fn_inline_req = 1; }
+        # 6.7.23: by the name its text writes: below `mod net;` the accessor is registered `net_P_x`, which the
+        # preprocessor never recorded, and it was called, never inlined
+        if (_pp_inl_has(S + 0xEC00000 + _mod_def_wname(S, noff)) == 1) { _fn_inline_req = 1; }
     }
     _attr_taken();   # 6.7.20 (D9): every pending attribute is this fn's
     return _fn_inline_req;
