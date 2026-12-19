@@ -1496,7 +1496,10 @@ fn _vop_whole(S, ti0, e, a): i64 {
         }
     }
     var bo = _vsl_bopen(S, ti0, e);
-    if (bo >= 0) { return _vsc_err(S, a, 2, bo, 0); }
+    if (bo >= 0) {
+        if (ti0 == _icall_sa) { return 0; }   # 6.7.23: the known callee's parameter judges it (`_icall_sarg`)
+        return _vsc_err(S, a, 2, bo, 0);
+    }
     var sk = _vsl_slot(S, ti0, e);
     if (sk == 1) { return _vop_tyerr(S, a, 1); }   # a store into a field, an element, through a pointer to no vector
     if (sk == 2) { return _vop_tyerr(S, a, 0); }   # a condition, an index, a range bound, a literal's field

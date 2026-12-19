@@ -2540,7 +2540,7 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
 first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
-and an indirect call's argument take the word
+and an indirect call's argument take the word (not into a known `&f`'s by-value struct parameter, 6.7.23)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
 operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
@@ -3086,6 +3086,7 @@ no struct — and `s` an inline struct (a local, a by-value parameter, a value g
 captured copy, inside parentheses or not) reports `cannot pass 's' to a parameter that is not a
 pointer to its struct type in a call to 'ri' - pass &s for its address`, as a vector local is refused
 there (6.7.12) and a struct of another type into a `*Q` is (6.7.3). Write `ri(&s)` for the address.
+Into a `**T` or a `*fn(..)` the message names no address (6.7.23): `&s` is none for that parameter either.
 Through 6.7.12 it compiled and passed s's first field as the address (a fault on every target, or a
 read through whatever that field held). A handle (`var h: Pt = alloc(16);`), a `*Pt` and a `Str`
 hold the address in their word and pass it as before; a `*Pt` parameter still takes `&s` itself
@@ -5846,7 +5847,7 @@ a fn's frame - call it inside a fn`. `*f32v8` is a `*V` like the others (`r8(e)`
 value-form `v: f32v8` parameter: below). A vector **local** passed to a pointer of
 another kind — `p: *Pt`, `p: *i64`, `p: *u8`, `p: **T` — is refused by name: `cannot pass 'b' to a
 parameter that is not a pointer to its vector type in a call to 'rp' - pass &b for its address`
-(as a struct of another type is). ⚠ Through 6.7.11 each of these passed lane 0's bits as the
+(as a struct of another type is; a `**T` or a `*fn(..)` without the address, 6.7.23). ⚠ Through 6.7.11 each of these passed lane 0's bits as the
 address (139 on x86_64 and aarch64, a cx guest fault, an access violation on Win64; x86_64 refused
 the `*V` call result and dereference through 6.7.10 by the value-form path's text) — except on
 Win64, where `rp(b)` into `p: *Pt` happened to pass `&b` and ran; it now stops compiling there too
@@ -9288,6 +9289,24 @@ arguments belong to direct calls (6.7.7, see *Default and named arguments*). So
 name when `f` declares defaults, and so is a `name:` argument. A struct result comes back only
 when the callee is written `&f` (6.7.11): a callee held in a variable returns one word (see
 *Returning a struct by value*).
+
+**A struct argument (6.7.23).** Where the callee is written `&f`, an argument for a parameter that takes a struct by value
+is the one `f(..)` passes: `callptr(&f, 2, e)` and `fncall2(&f, 2, e)` give f its own copy of `e`, of any size and from
+any source — a variable, a field, `*p`, a call's result, an inline enum's value — and refuse what `f(2, e)` refuses
+(another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter, a string literal into a
+`Str` included. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed. A callee held in a
+variable is unknown: the struct is passed as its first word, with a warning at the argument (an inline `Str` passes its
+data pointer, with no warning: pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
+address the warning names — `&a`, or `&h + offsetof(H, e)` for a field:
+
+```
+struct Pt { x: i64; y: i64; }
+fn norm(p: *Pt): i64 { return p.x * p.x + p.y * p.y; }
+fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&norm) is 25; callptr(fp, a) warns
+```
+
+⚠ A known callee's `p: *Pt` parameter takes the address you write, `callptr(&norm, &a)`: unlike the direct call `norm(a)`,
+`callptr(&norm, a)` passes the first word as the pointer, with the same warning.
 
 A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
 bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the

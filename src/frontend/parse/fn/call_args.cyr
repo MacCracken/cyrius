@@ -425,7 +425,11 @@ fn _ess_anm(S, anoff): i64 {
 # ERR_IDENT for an argument refusal: the argument `anoff` — the result of a call to fn `afi`, or (-1) a name — and the
 # callee `fi`, each as the source spells it (`_fn_src_name`). The helper writes at one scratch, so the two names are
 # printed one after the other, not passed as ERR_IDENT's two offsets. CHANGELOG [6.7.14]
+# 6.7.23: the argument is pushed all the same, so the call parses on to its `;` and the next statement's own error is
+# reported (`a = f(p); b = zz;` lost the second), and an argument judged after its parse is reported at its first token,
+# where the caller puts the cursor (it was the token after it). CHANGELOG [6.7.23]
 fn _sarg_ident_err(S, msg, anoff, afi, tail, fi): i64 {
+    _refuse_in_sync(S);
     var cn = L64(_fnt_names + fi * 8);
     _refuse_in_sync(S);   # 6.7.23: the call parses on to its `;`: `s(b); t(7);` lost the second call's error
     if (afi < 0) { return ERR_IDENT(S, msg, anoff, tail, _fn_src_name(S, fi, cn)); }
@@ -643,7 +647,9 @@ fn _sarg_vec_ptr(S, fi, argc, lt): i64 {
 fn _svp_rule(S, fi, argc, lt): i64 {
     var pv = _pvec_param(S, fi, argc);
     if (pv == 0) {
-        if (_pptr_param(S, fi, argc) == 1) { return _vec_kind_err(S, PEEKV(S), fi); }   # 6.7.12 (D27)
+        if (_pptr_param(S, fi, argc) == 1) {   # 6.7.12 (D27)
+            return _vec_kind_err(S, PEEKV(S), fi, _pps_other(S, fi, argc, 0));
+        }
         if (_vk_param(S, fi, argc) == 2) { return _vec_val_err(S, 0, PEEKV(S), fi, 2); }   # 6.7.13 (D31): a by-value struct
         return 0 - 1;
     }
@@ -805,11 +811,13 @@ fn _pptr_param(S, fi, k): i64 {
 # vector's lane 0 as the address (139 on x86_64 and aarch64, a cx guest fault, exit 5 on PE; PE's `rp(b)`
 # pushed `&b` by accident, 42): a vector is no `*Pt`, as a struct of another type is no `*S` (6.7.3). The
 # name `noff` as an argument of `fi`; 0 (the value push keeps the parse in step, no binary is written).
-fn _vec_kind_err(S, noff, fi): i64 {
-    return _agg_kind_err(S, noff, fi, "vector");
+fn _vec_kind_err(S, noff, fi, other): i64 {
+    return _agg_kind_err(S, noff, fi, "vector", other);
 }
-# ... `kind` "vector" or "struct" (6.7.13 D5 (a), `_sarg_struct_other`).
-fn _agg_kind_err(S, noff, fi, kind): i64 {
+# ... `kind` "vector" or "struct" (6.7.13 D5 (a), `_sarg_struct_other`); `other` 1 where `&x` is no address for the
+# parameter either (`_pps_other`: `ppe(e)` into a `**E` said "pass &e", refused in turn): the hint is left out.
+# CHANGELOG [6.7.23]
+fn _agg_kind_err(S, noff, fi, kind, other): i64 {
     if (_panic == 1) { return 0; }
     if (_derr_seen(GTI(S), "_agg_kind_err", (noff * 31 + fi) * 31 + kind, 0) == 1) { return 0; }   # 6.7.15: once
     _ew("error:", 6);
@@ -820,9 +828,13 @@ fn _agg_kind_err(S, noff, fi, kind): i64 {
     PRSTR(kind);
     PRSTR(" type in a call to '");
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
-    PRSTR("' - pass &");
-    PRSTR(S + 0xEC00000 + noff);
-    PRSTR(" for its address\n");
+    PRSTR("'");
+    if (other == 0) {
+        PRSTR(" - pass &");
+        PRSTR(S + 0xEC00000 + noff);
+        PRSTR(" for its address");
+    }
+    PRSTR("\n");
     _err_excerpt(S);
     _had_error = 1;   # no `_panic`: the parse is in step, so one compile reports every such argument
     return 0;
@@ -882,19 +894,19 @@ fn _sarg_vec_other(S, fi, argc): i64 {
         if (li >= 0) { lt = GLTYPE(S, li); }
         else { lt = _cl_cap_vec(S, TOKVAL(S, ti)); }   # 6.7.13 (D32): a closure's captured vector too
         if (_is_simd_any(S, lt) == 0) { return 0; }
-        if (kd == 1) { return _svo_err(S, ti, 2, TOKVAL(S, ti), fi, kd); }
+        if (kd == 1) { return _svo_err(S, ti, 2 + _pps_other(S, fi, argc, 0), TOKVAL(S, ti), fi, kd); }
         return _svo_err(S, ti, 0, TOKVAL(S, ti), fi, kd);
     }
     var c = _svo_inner(S);
     if (_svc_rs(S, c) != 0) { return _svo_err(S, c, 0, _svc_nm, fi, kd); }
     return 0;   # (6.7.14: a dereference is `_sarg_vdo`'s, once it is parsed)
 }
-# Report at token `ti`: `how` 2 = D27's local words (`_vec_kind_err`, with its `&` hint), 1 = a dereference, 0 = a name
-# or call (`_vec_val_err`). 1.
+# Report at token `ti`: `how` 2 = D27's local words (`_vec_kind_err`, with its `&` hint; 3 without it), 1 = a
+# dereference, 0 = a name or call (`_vec_val_err`). 1.
 fn _svo_err(S, ti, how, noff, fi, kd): i64 {
     var sv = GTI(S);
     STI(S, ti);
-    if (how == 2) { _vec_kind_err(S, noff, fi); }
+    if (how >= 2) { _vec_kind_err(S, noff, fi, how - 2); }
     else { _vec_val_err(S, how, noff, fi, kd); }
     STI(S, sv);
     return 1;
@@ -974,7 +986,7 @@ fn _sarg_struct_other(S, fi, argc): i64 {
     if (GFPSID(S, fi, argc) > 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);
-    _agg_kind_err(S, noff, fi, "struct");
+    _agg_kind_err(S, noff, fi, "struct", _pps_other(S, fi, argc, _hl_amp_sid(S, noff)));
     STI(S, sv);
     return 1;
 }
@@ -1184,7 +1196,11 @@ fn _dro_take(S, b): i64 {
 # `_dlo_h` (`_HTLOAD`; the right operand's through `_opd_operand`).
 fn _dro_check(S, fi, k): i64 {
     if (_dlo_sid >= 2048) { return _dro_vcheck(S, fi, k); }   # 6.7.12: a vector's (`_dlo_vec`)
-    return _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    var en = GTI(S);
+    STI(S, _dlo_beg);
+    var r = _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    STI(S, en);
+    return r;
 }
 # The taken dereference's tokens from `a` (its `*`, or past it) to its end, as the source spells them; else (6.7.11) the
 # operand's last name: `*gu<U>()` names `gu`.
@@ -1792,6 +1808,7 @@ fn _sarg_byval_small(S, fi, argc): i64 {
     if (GFPSID(S, fi, argc) <= 0) { return 0; }
     if (_sarg_istr_dx(S, fi, argc) == 1) { return 1; }   # 6.7.15: `str_len(*p)` passes the header p points at
     var st = GTI(S);
+    var eb = _err_n + _tsc_n;   # 6.7.23: what the argument reports itself (a tuple or a dyn used as a value)
     var asid = _expr_struct_sid(S, st);
     var ps = GPSC(S);
     var an = _ess_nm;
@@ -1802,7 +1819,10 @@ fn _sarg_byval_small(S, fi, argc): i64 {
         af = 0 - 1;
     }
     _mv_small_arg(S, fi, argc, st);   # 6.7.11: a multi-value call is no struct value
-    _sarg_type_errf(S, fi, argc, asid, an, af);
+    var en = GTI(S);
+    STI(S, st);
+    if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }
+    STI(S, en);
     if (_hl_byval(S, fi, argc) == 1) { _hl_byval_arg(S, fi, argc, st, ps); }
     else { _istr_arg(S, fi, argc, st); }   # 6.7.13 (D7 (1)): an inline `Str` into `s: Str` passes its header
     EPUSHR(S);

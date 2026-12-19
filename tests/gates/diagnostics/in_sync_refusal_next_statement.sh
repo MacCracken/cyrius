@@ -1041,16 +1041,59 @@ fn main(): i64 {
 }
 syscall(60, main());
 '
-FW="error:<source>:8:10: cannot pass 'b' to a parameter of a different struct type in a call to 's'
+FW="error:<source>:8:7: cannot pass 'b' to a parameter of a different struct type in a call to 's'
 error:<source>:9:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
 row FA1 "a field into a by-value parameter of another struct, then a call" "${FA}fn s(p: A): i64 { return 0; }
 $FB" "$FW"
 row FA2 "... into a *T parameter" "${FA}fn s(p: *A): i64 { return 0; }
 $FB" "$FW"
 
+# SA — 6.7.23: EVERY struct argument a parameter refuses, then the next statement's own error: only a field's was in sync
+# (FA), so `s(b); t(7);` reported `s` alone. And each is reported at the argument's first token: one judged after its parse
+# (8 bytes or less, a field, a method's result, a dereference) was reported at the token after it.
+sa() {   # <row> <what> <the argument> <its name in the error>
+    row "$1" "$2, then a call" "struct A { x: i64; y: i64; }
+struct B { x: i64; y: i64; }
+struct C { x: i64; }
+struct D { x: i64; }
+impl B { fn tw(self): B { var r: B; r.x = 1; return r; } }
+fn mb(): B { var r: B; r.x = 1; return r; }
+fn s(p: A): i64 { return 0; }
+fn sc(p: C): i64 { return 0; }
+fn t(p: bool): i64 { return 0; }
+fn main(): i64 {
+    var b: B; b.x = 1; var d: D; d.x = 1; var q: *B = &b;
+    $3;
+    t(7);
+    return 0;
+}
+syscall(60, main());
+" "error:<source>:12:$5: cannot pass '$4' to a parameter of a different struct type in a call to '${3%%(*}'
+error:<source>:13:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
+}
+sa SA1 "a struct" 's(b)' b 7
+sa SA2 "one of 8 bytes" 'sc(d)' d 8
+sa SA3 "... in parentheses" 'sc((d))' d 8
+sa SA4 "a call's result" 's(mb())' mb 7
+sa SA5 "a method's" 's(b.tw())' B.tw 7
+sa SA6 "a dereference" 's(*q)' '*q' 7
+sa SA7 "an address" 's(&b)' b 7
+row SA8 "a pointer of another depth, then a call" "struct A { x: i64; y: i64; }
+fn s(p: A): i64 { return 0; }
+fn t(p: bool): i64 { return 0; }
+fn main(): i64 {
+    var a: A; a.x = 1; var q: *A = &a;
+    s(&q);
+    t(7);
+    return 0;
+}
+syscall(60, main());
+" "error:<source>:6:7: cannot pass '&q', a '**A', to a 'A' parameter in a call to 's' - a pointer of another depth
+error:<source>:7:7: cannot pass a value that is not a bool to bool parameter 'p' of 't'"
+
 # The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
-# so a row lost from the list, or a leg that stopped running, read green. 98 with 6.7.23's FA rows.
-FLOOR=490
+# so a row lost from the list, or a leg that stopped running, read green. 106 with 6.7.23's FA and SA rows.
+FLOOR=530
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

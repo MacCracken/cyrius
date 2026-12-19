@@ -1,0 +1,321 @@
+# indirect_struct_args.tcyr — a struct passed BY VALUE through `callptr(&f, .., s)` / `fncallN(&f, .., s)` (6.7.23).
+#
+# Where the callee is written `&f`, the argument is the direct call's: through 6.7.22 its first word was pushed where the
+# callee takes an address, so every struct over 8 bytes crashed. Each row gives the value `f(.., s)` gives. The fns that
+# make the calls (`c_*`) have no locals beside what the row needs: a caller's own locals pad its frame and can hide a slot
+# the call did not count.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct A4 { a: i32; }
+struct A8 { a: i64; }
+struct A12 { a: i64; b: i32; }
+struct A16 { a: i64; b: i64; }
+struct A24 { a: i64; b: i64; c: i64; }
+struct Hold { z: u8; s: A8; m: A16; l: A24; }
+struct Gen<T> { v: T; n: i64; }
+struct HasStr { n: i64; s: Str; }
+enum Ev: union { V(i64); W(); L(A24); }
+struct A0 { }
+enum Es: union { S0(A0); S1(); }
+
+# The filed issue's four forms, verbatim but for their names (each of its programs declares `E`, `t` and `u`).
+struct E { tag: i64; p: i64; }
+fn t(a: i64, e: E): i64 { return e.tag * 10 + a; }
+fn u(): i64 { var e: E; e.tag = 1; e.p = 0; return callptr(&t, 2, e) + 30; }
+fn T1(): E { var e: E; e.tag = 1; e.p = 0; return e; }
+fn u_call(): i64 { return callptr(&t, 2, T1()) + 30; }
+struct P { a: i64; b: i64; c: i64; }
+fn tp(a: i64, e: P): i64 { return e.b * 10 + a; }
+fn u_fnc(): i64 { var e: P; e.a = 1; e.b = 4; e.c = 5; return fncall2(&tp, 2, e); }
+fn u_adr(): i64 { var e: P; e.a = 1; e.b = 4; e.c = 5; return callptr(&tp, 2, &e); }
+
+fn mk4(x): A4 { var r: A4; r.a = x; return r; }
+fn mk8(x): A8 { var r: A8; r.a = x; return r; }
+fn mk12(x): A12 { var r: A12; r.a = x; r.b = x + 1; return r; }
+fn mk16(x): A16 { var r: A16; r.a = x; r.b = x + 1; return r; }
+fn mk24(x): A24 { var r: A24; r.a = x; r.b = x + 1; r.c = x + 2; return r; }
+impl A16 { fn twin(self): A16 { var r: A16; r.a = self.a * 2; r.b = self.b * 2; return r; } }
+impl A24 { fn twin(self): A24 { var r: A24; r.a = self.a * 2; r.b = self.b * 2; r.c = self.c * 2; return r; } }
+fn A16_add(x: A16, y: A16): A16 { var r: A16; r.a = x.a + y.a; r.b = x.b + y.b; return r; }
+
+fn r4(k: i64, s: A4): i64 { return s.a * 1000 + k; }
+fn r8(k: i64, s: A8): i64 { return s.a * 1000 + k; }
+fn r12(k: i64, s: A12): i64 { return s.a * 1000 + s.b * 10 + k; }
+fn r16(k: i64, s: A16): i64 { return s.a * 1000 + s.b * 10 + k; }
+fn r24(k: i64, s: A24): i64 { return s.a * 10000 + s.b * 1000 + s.c * 10 + k; }
+fn rgen(k: i64, g: Gen<i64>): i64 { return g.v * 1000 + g.n * 10 + k; }
+fn rstr(k: i64, s: Str): i64 { return str_len(s) * 10 + k; }
+fn rtup(k: i64, t2: (i64, i64)): i64 { return t2.0 * 1000 + t2.1 * 10 + k; }
+fn rev(k: i64, e: Ev): i64 {
+    match e {
+        V(x) => { return 1000 + x * 10 + k; }
+        W => { return 2000 + k; }
+        L(x) => { return 3000 + x.a * 100 + x.c * 10 + k; }
+    }
+    return 0 - 1;
+}
+fn res(k: i64, e: Es): i64 { return e.tag * 1000 + k; }
+
+trait Area { fn area(self): i64; }
+impl Area for A16 { fn area(self): i64 { return self.a * self.b; } }
+fn rdyn(k: i64, o: dyn Area): i64 { return o.area() * 10 + k; }
+
+var g8: A8 = A8 { 5 };
+var g16: A16 = A16 { 5, 6 };
+var g24: A24 = A24 { 5, 6, 7 };
+var gh: Hold = Hold { 1, 5, 5, 6, 5, 6, 7 };
+
+# A local of each size, through both spellings.
+fn c_l4(): i64 { var s: A4; s.a = 5; return callptr(&r4, 2, s); }
+fn c_l8(): i64 { var s: A8; s.a = 5; return callptr(&r8, 2, s); }
+fn c_l12(): i64 { var s: A12; s.a = 5; s.b = 6; return callptr(&r12, 2, s); }
+fn c_l16(): i64 { var s: A16; s.a = 5; s.b = 6; return callptr(&r16, 2, s); }
+fn c_l24(): i64 { var s: A24; s.a = 5; s.b = 6; s.c = 7; return callptr(&r24, 2, s); }
+fn n_l8(): i64 { var s: A8; s.a = 5; return fncall2(&r8, 2, s); }
+fn n_l12(): i64 { var s: A12; s.a = 5; s.b = 6; return fncall2(&r12, 2, s); }
+fn n_l16(): i64 { var s: A16; s.a = 5; s.b = 6; return fncall2(&r16, 2, s); }
+fn n_l24(): i64 { var s: A24; s.a = 5; s.b = 6; s.c = 7; return fncall2(&r24, 2, s); }
+fn t_locals() {
+    assert_eq(u(), 42, "the filed repro: callptr(&t, 2, e)");
+    assert_eq(u_call(), 42, "the filed repro: callptr(&t, 2, W()) of a call's result");
+    assert_eq(u_fnc(), 42, "the filed repro: fncall2(&t, 2, e) over 16 bytes");
+    assert_eq(u_adr(), 42, "the filed repro: callptr(&t, 2, &e)");
+    assert_eq(c_l4(), 5002, "callptr: a 4-byte local");
+    assert_eq(c_l8(), 5002, "callptr: an 8-byte local");
+    assert_eq(c_l12(), 5062, "callptr: a 12-byte local");
+    assert_eq(c_l16(), 5062, "callptr: a 16-byte local");
+    assert_eq(c_l24(), 56072, "callptr: a 24-byte local");
+    assert_eq(n_l8(), 5002, "fncall2: an 8-byte local");
+    assert_eq(n_l12(), 5062, "fncall2: a 12-byte local");
+    assert_eq(n_l16(), 5062, "fncall2: a 16-byte local");
+    assert_eq(n_l24(), 56072, "fncall2: a 24-byte local");
+}
+
+# Every other source of the struct.
+fn c_g8(): i64 { return callptr(&r8, 2, g8); }
+fn c_g16(): i64 { return callptr(&r16, 2, g16); }
+fn c_g24(): i64 { return fncall2(&r24, 2, g24); }
+fn c_f8(h: *Hold): i64 { return callptr(&r8, 2, h.s); }
+fn c_f16(h: *Hold): i64 { return callptr(&r16, 2, h.m); }
+fn c_f24(h: *Hold): i64 { return fncall2(&r24, 2, h.l); }
+fn c_gf16(): i64 { return callptr(&r16, 2, gh.m); }
+fn c_gf24(): i64 { return callptr(&r24, 2, gh.l); }
+fn c_r4(): i64 { return callptr(&r4, 2, mk4(5)); }
+fn c_r8(): i64 { return callptr(&r8, 2, mk8(5)); }
+fn c_r12(): i64 { return callptr(&r12, 2, mk12(5)); }
+fn c_r16(): i64 { return callptr(&r16, 2, mk16(5)); }
+fn c_r24(): i64 { return fncall2(&r24, 2, mk24(5)); }
+fn c_m16(s: *A16): i64 { return callptr(&r16, 2, s.twin()); }
+fn c_m24(s: *A24): i64 { return callptr(&r24, 2, s.twin()); }
+fn c_op(s: *A16): i64 { return callptr(&r16, 2, *s + *s); }
+fn c_d8(s: *A8): i64 { return callptr(&r8, 2, *s); }
+fn c_d16(s: *A16): i64 { return callptr(&r16, 2, *s); }
+fn c_d24(s: *A24): i64 { return callptr(&r24, 2, *s); }
+fn c_par(s: A24): i64 { return callptr(&r24, 2, ((s))); }
+fn c_byval(s: A16): i64 { return fncall2(&r16, 2, s); }
+fn c_nest(): i64 { return callptr(&r24, 2, callptr(&mk24, 5)); }
+fn c_wrapped(): i64 { return callptr((&r16), 2, g16); }
+fn c_deep(): i64 { return callptr(&r16, callptr(&r8, 1, g8) - 4999, mk16(callptr(&r8, 5, mk8(0)))); }
+fn t_sources() {
+    assert_eq(c_g8(), 5002, "a global of 8 bytes");
+    assert_eq(c_g16(), 5062, "a global of 16 bytes");
+    assert_eq(c_g24(), 56072, "a global of 24 bytes");
+    assert_eq(c_f8(&gh), 5002, "a field of 8 bytes, through a pointer");
+    assert_eq(c_f16(&gh), 5062, "a field of 16 bytes, through a pointer");
+    assert_eq(c_f24(&gh), 56072, "a field of 24 bytes, through a pointer");
+    assert_eq(c_gf16(), 5062, "a global's field of 16 bytes");
+    assert_eq(c_gf24(), 56072, "a global's field of 24 bytes");
+    assert_eq(c_r4(), 5002, "a call's result of 4 bytes");
+    assert_eq(c_r8(), 5002, "a call's result of 8 bytes");
+    assert_eq(c_r12(), 5062, "a call's result of 12 bytes");
+    assert_eq(c_r16(), 5062, "a call's result of 16 bytes");
+    assert_eq(c_r24(), 56072, "a call's result of 24 bytes");
+    assert_eq(c_m16(&g16), 10122, "a method's result of 16 bytes");
+    assert_eq(c_m24(&g24), 112142, "a method's result of 24 bytes");
+    assert_eq(c_op(&g16), 10122, "an operator's result");
+    assert_eq(c_d8(&g8), 5002, "*p of 8 bytes");
+    assert_eq(c_d16(&g16), 5062, "*p of 16 bytes");
+    assert_eq(c_d24(&g24), 56072, "*p of 24 bytes");
+    assert_eq(c_par(g24), 56072, "a by-value parameter in parentheses");
+    assert_eq(c_byval(g16), 5062, "a by-value parameter");
+    assert_eq(c_nest(), 56072, "the result of another call through &f");
+    assert_eq(c_wrapped(), 5062, "the callee in parentheses, (&f)");
+    assert_eq(c_deep(), 5062, "indirect calls inside the arguments");
+}
+
+# An address, a typed pointer and a handle into a by-value struct: the struct it points at, at every size.
+fn c_a8(): i64 { var s: A8; s.a = 5; return callptr(&r8, 2, &s); }
+fn c_p8(s: *A8): i64 { return callptr(&r8, 2, s); }
+fn c_h8(): i64 { var h: A8 = &g8; return callptr(&r8, 2, h); }
+fn c_a16(): i64 { return callptr(&r16, 2, &g16); }
+fn c_p16(s: *A16): i64 { return callptr(&r16, 2, s); }
+fn c_h16(): i64 { var h: A16 = &g16; return fncall2(&r16, 2, h); }
+fn c_p24(s: *A24): i64 { return callptr(&r24, 2, s); }
+fn t_pointers() {
+    assert_eq(c_a8(), 5002, "&s of 8 bytes");
+    assert_eq(c_p8(&g8), 5002, "a *T of 8 bytes");
+    assert_eq(c_h8(), 5002, "a handle of 8 bytes");
+    assert_eq(c_a16(), 5062, "&s of 16 bytes");
+    assert_eq(c_p16(&g16), 5062, "a *T of 16 bytes");
+    assert_eq(c_h16(), 5062, "a handle of 16 bytes");
+    assert_eq(c_p24(&g24), 56072, "a *T of 24 bytes");
+}
+
+# An inline enum, a generic's instance, a tuple, an inline Str, a dyn.
+fn c_ev(): i64 { var e: Ev = V(4); return callptr(&rev, 2, e); }
+fn c_evc(): i64 { return callptr(&rev, 2, V(4)); }
+fn c_ew(): i64 { return fncall2(&rev, 2, W()); }
+fn c_el(): i64 { return callptr(&rev, 2, L(mk24(5))); }
+fn c_es(): i64 { return callptr(&res, 2, S1()); }
+fn c_gen(): i64 { var b: Gen<i64>; b.v = 5; b.n = 6; return callptr(&rgen, 2, b); }
+fn c_tup(): i64 { var q: (i64, i64) = (5, 6); return callptr(&rtup, 2, q); }
+fn c_tupl(): i64 { return callptr(&rtup, 2, (5, 6)); }
+fn c_sinl(p: *Str): i64 { var s: Str = *p; return callptr(&rstr, 2, s); }
+fn c_sdrf(p: *Str): i64 { return callptr(&rstr, 2, *p); }
+fn c_shnd(s: Str): i64 { return callptr(&rstr, 2, s); }
+fn c_sfld(): i64 { var h: HasStr; h.n = 1; h.s = str_from("abcd"); return callptr(&rstr, 2, h.s); }
+fn c_slit(): i64 { return callptr(&rstr, 2, "abcd"); }
+fn n_slit(): i64 { return fncall2(&rstr, 2, "abcdef"); }
+fn c_dyn(): i64 { var d: dyn Area = &g16; return callptr(&rdyn, 2, d); }
+fn c_dyna(): i64 { return callptr(&rdyn, 2, &g16); }
+fn t_kinds() {
+    assert_eq(c_ev(), 1042, "an inline enum's local");
+    assert_eq(c_evc(), 1042, "an inline enum's constructor, a word");
+    assert_eq(c_ew(), 2002, "an inline enum's constructor, nothing");
+    assert_eq(c_el(), 3572, "an inline enum's constructor, a struct over 16 bytes");
+    assert_eq(c_es(), 1002, "an inline enum of 8 bytes");
+    assert_eq(c_gen(), 5062, "a generic struct's instance");
+    assert_eq(c_tup(), 5062, "a tuple's local");
+    assert_eq(c_tupl(), 5062, "a tuple literal");
+    var s4 = str_from("abcd");
+    assert_eq(c_sinl(s4), 42, "an inline Str");
+    assert_eq(c_sdrf(s4), 42, "*p of a *Str");
+    assert_eq(c_shnd(s4), 42, "a Str handle");
+    assert_eq(c_sfld(), 42, "a Str field");
+    assert_eq(c_slit(), 42, "a string literal into a Str parameter is its header, as the direct call passes it");
+    assert_eq(n_slit(), 62, "fncall2: a string literal into a Str parameter");
+    assert_eq(c_dyn(), 302, "a dyn's local");
+    assert_eq(c_dyna(), 302, "&x into a dyn");
+}
+
+# The callee's copy is its own, and an argument is the value it has where it is written.
+fn spoil(s: A24): i64 { s.a = 0 - 9; s.b = 0 - 9; s.c = 0 - 9; return s.a; }
+fn spoil8(s: A8): i64 { s.a = 0 - 9; return s.a; }
+fn bump(s: *A24): i64 { s.a = s.a + 1; return s.a; }
+fn bump8(s: *A8): i64 { s.a = s.a + 1; return s.a; }
+fn two(s: A24, k: i64): i64 { return s.a * 100 + k; }
+fn two8(s: A8, k: i64): i64 { return s.a * 100 + k; }
+fn twice(x: A24, y: A24): i64 { return x.a * 100 + y.a; }
+fn c_copy(): i64 { var s: A24 = mk24(5); var r = callptr(&spoil, s); return s.a * 100 + s.b * 10 + s.c + r * 10000; }
+fn c_copyg(): i64 { var r = callptr(&spoil, gh.l); return gh.l.a * 100 + gh.l.b * 10 + gh.l.c + r * 10000; }
+fn c_copy8(): i64 { var s: A8 = mk8(5); var r = callptr(&spoil8, s); return s.a + r * 100; }
+fn c_order(): i64 { var s: A24 = mk24(5); return callptr(&two, s, bump(&s)); }
+fn c_order8(): i64 { var s: A8 = mk8(5); return callptr(&two8, s, bump8(&s)); }
+fn c_ordern(): i64 { var s: A24 = mk24(5); return fncall2(&two, s, callptr(&bump, &s)); }
+fn c_ordert(s: *A24): i64 { return fncall2(&twice, s, if (bump(s) > 0) { s } else { s }); }
+var made = 0;
+fn once(): A24 { made = made + 1; return mk24(made); }
+fn c_once(): i64 { return callptr(&twice, once(), once()) * 10 + made; }
+fn t_semantics() {
+    assert_eq(c_copy(), 567 - 90000, "the callee's writes stay in its copy: a local");
+    assert_eq(c_copyg(), 567 - 90000, "the callee's writes stay in its copy: a global's field");
+    assert_eq(c_copy8(), 5 - 900, "the callee's writes stay in its copy: 8 bytes");
+    assert_eq(c_order(), 506, "a later argument that writes the struct is not seen");
+    assert_eq(c_order8(), 506, "a later argument that writes the struct is not seen: 8 bytes");
+    assert_eq(c_ordern(), 506, "a later argument's indirect call that writes the struct is not seen");
+    var s: A24 = mk24(5);
+    assert_eq(c_ordert(&s), 506, "a pointer's struct is copied where it stands");
+    assert_eq(c_once(), 1022, "each argument runs once, left to right");
+}
+
+# Every position, before and past the last argument register (four on Windows, six elsewhere), and beside a hidden
+# result address, which takes one of them.
+fn at7(a, b, c, d, e, f, s: A24): i64 { return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f + s.a * 1000000 + s.b * 10000000 + s.c * 100000000; }
+fn at8(s: A16, a, b, c, d, e, f, q: A24): i64 { return s.a * 1000 + s.b * 100 + q.a * 10 + q.c + (a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6) * 10000; }
+fn at10(a, s: A16, b, c, d: A8, e, f: A24, g, h: A16, i): i64 {
+    return a + s.a * 2 + s.b * 3 + b * 5 + c * 7 + d.a * 11 + e * 13 + f.a * 17 + f.b * 19 + f.c * 23 + g * 29 + h.a * 31 + h.b * 37 + i * 41;
+}
+fn want10(a, sa, sb, b, c, da, e, fa, fb, fc, g, ha, hb, i): i64 {
+    return a + sa * 2 + sb * 3 + b * 5 + c * 7 + da * 11 + e * 13 + fa * 17 + fb * 19 + fc * 23 + g * 29 + ha * 31 + hb * 37 + i * 41;
+}
+fn big(s: A24, k: i64): A24 { var r: A24; r.a = s.a + k; r.b = s.b + k; r.c = s.c + k; return r; }
+fn big7(a, b, c, d, e, f, s: A16): A24 { var r: A24; r.a = a + b + c; r.b = d + e + f; r.c = s.a * 10 + s.b; return r; }
+fn pair(s: A24, k: i64): A16 { var r: A16; r.a = s.a + s.b + k; r.b = s.c; return r; }
+fn c_at7(): i64 { return callptr(&at7, 1, 2, 3, 4, 5, 6, g24); }
+fn n_at7(): i64 { return fncall7(&at7, 1, 2, 3, 4, 5, 6, mk24(5)); }
+fn c_at8(): i64 { return callptr(&at8, g16, 1, 2, 3, 4, 5, 6, g24); }
+fn n_at8(): i64 { return fncall8(&at8, mk16(5), 1, 2, 3, 4, 5, 6, gh.l); }
+fn c_at10(): i64 { return callptr(&at10, 1, mk16(2), 3, 4, mk8(5), 6, mk24(7), 8, mk16(9), 10); }
+fn c_big(): i64 { var r: A24 = callptr(&big, g24, 10); return r.a * 10000 + r.b * 100 + r.c; }
+fn c_bign(): i64 { return callptr(&r24, 2, callptr(&big, callptr(&big, g24, 10), 20)); }
+fn c_bigf(): i64 { return fncall2(&big, mk24(1), 10).c; }
+fn c_big7(): i64 { var r: A24 = callptr(&big7, 1, 2, 3, 4, 5, 6, g16); return r.a * 10000 + r.b * 100 + r.c; }
+fn c_pair(): i64 { var r: A16 = fncall2(&pair, g24, 1); return r.a * 100 + r.b; }
+fn c_ret(s: A24): A24 { return callptr(&big, s, 10); }
+fn t_positions() {
+    assert_eq(c_at7(), 765123456, "callptr: the struct is argument 7");
+    assert_eq(n_at7(), 765123456, "fncall7: the struct is argument 7");
+    assert_eq(c_at8(), 915657, "callptr: structs at arguments 1 and 8");
+    assert_eq(n_at8(), 915657, "fncall8: structs at arguments 1 and 8");
+    assert_eq(c_at10(), want10(1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 8, 9, 10, 10), "callptr: structs among ten arguments");
+    assert_eq(c_big(), 151617, "beside a hidden result address");
+    assert_eq(c_bign(), 386372, "beside a hidden result address, nested");
+    assert_eq(c_bigf(), 13, "a field of the result");
+    assert_eq(c_big7(), 61556, "argument 7 beside a hidden result address");
+    assert_eq(c_pair(), 1207, "beside a result in two registers");
+    var r: A24 = c_ret(g24);
+    assert_eq(r.a * 10000 + r.b * 100 + r.c, 151617, "returned");
+}
+
+# A statement, a method named by its fn, a closure's capture, an #inline body, a generic's body.
+var seen = 0;
+fn note(s: A24) { seen = seen * 10 + s.c; }
+impl A24 { fn sum(self: A24, k: i64): i64 { return self.a + self.b + self.c + k; } }
+#inline fn viaf(k: i64): i64 { return callptr(&r16, k, g16); }
+fn gvia<T>(k: T): i64 { return callptr(&r24, 2, g24) + k; }
+fn c_stmt(): i64 { callptr(&note, g24); fncall1(&note, mk24(1)); return seen; }
+fn c_mth(): i64 { return callptr(&A24_sum, g24, 2); }
+fn c_cap(): i64 { var s: A24 = mk24(5); var c = |k| callptr(&r24, k, s); return callptr(c, 2); }
+fn t_places() {
+    assert_eq(c_stmt(), 73, "a call that is a statement");
+    assert_eq(c_mth(), 20, "a method's fn with a by-value self");
+    assert_eq(c_cap(), 56072, "a closure's captured struct");
+    assert_eq(viaf(2), 5062, "in an #inline fn");
+    assert_eq(gvia(3), 56075, "in a generic fn");
+}
+
+# A callee held in a variable passes the first word, as it did; `&s` to a `*T` parameter is the form that works.
+fn word(k: i64, w: i64): i64 { return w * 10 + k; }
+fn rp24(k: i64, s: *A24): i64 { return s.a * 100 + s.c * 10 + k; }
+fn c_vadr(): i64 { var fp = &rp24; return callptr(fp, 2, &g24); }
+fn c_kadr(): i64 { return callptr(&rp24, 2, &g24); }
+fn c_kword(): i64 { return callptr(&word, 2, g8); }
+fn t_unchanged() {
+    assert_eq(c_vadr(), 572, "a callee in a variable, &s to a *T");
+    assert_eq(c_kadr(), 572, "&s to a *T parameter");
+    assert_eq(c_kword(), 52, "an 8-byte struct into an i64 parameter is its word");
+}
+
+t_locals();
+t_sources();
+t_pointers();
+t_kinds();
+t_semantics();
+t_positions();
+t_places();
+t_unchanged();
+
+# At top level, where the call brings its own frame.
+assert_eq(callptr(&r8, 2, g8), 5002, "top level: 8 bytes");
+assert_eq(callptr(&r16, 2, g16), 5062, "top level: 16 bytes");
+assert_eq(fncall2(&r24, 2, g24), 56072, "top level: 24 bytes");
+assert_eq(callptr(&r24, 2, gh.l), 56072, "top level: a field");
+assert_eq(callptr(&rstr, 2, "abcd"), 42, "top level: a string literal into a Str parameter");
+assert_eq(callptr(&two, g24, bump(&g24)), 506, "top level: a later argument that writes the struct is not seen");
+
+var r = assert_summary();

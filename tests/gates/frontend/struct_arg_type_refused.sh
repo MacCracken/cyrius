@@ -310,6 +310,8 @@
 #   the tree before it (the integration head)           -> RED 7: PZ1-PZ7 (compiled; PZ1 exited 88 where 6 is right)
 #   `_ppd_asg` answering 0                              -> RED 7: PZ1-PZ7
 #   real tree                                           -> GREEN (249 refusal rows — floor 249 — and 50 acceptance rows)
+# 6.7.23 — the hint "pass &s for its address" is left out where `&s` is no address for the parameter (`_pps_other`,
+# parse/types/ptr_ann.cyr): P18-P20. `_pps_other` answering 0 -> RED 3: each "advises an address".
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -954,6 +956,22 @@ refuse "P16 q.rd(s), a method's pointer parameter" "cannot pass 's' $MW 'Q.rd'" 
 # A `*Str` parameter records the struct Str: another struct into it keeps 6.7.3's refusal, once (not two).
 refuse "P17 rsp(s), p: *Str (6.7.3's words, once)" "cannot pass 's' $MA 'rsp'" \
     "${T}${WP}fn go(): i64 { var s: Pt; s.x = 42; return rsp(s); } syscall(60, go());"
+# 6.7.23: into a pointer to another type `&s` is no address either (a `**Pt` refused it in turn), so the refusal gives
+# no hint: a `**Pt`, a `**i64`, a `*fn`, wrapped. `ri(s)` keeps it (P1).
+nohint() {   # the last refusal's error line ends at the callee
+    if grep -q "^error.* - pass &" "$D/r.err"; then
+        printf '  FAIL: %-46s advises an address: %s\n' "$1" "$(grep '^error' "$D/r.err" | head -1)"; fail=$((fail+1))
+    else printf '  ok(no hint): %-40s\n' "$1"; pass=$((pass+1)); fi
+}
+refuse "P18 ppt(s), p: **Pt" "cannot pass 's' $MW 'ppt'" \
+    "${T}${WP}fn ppt(p: **Pt): i64 { return 0; } fn go(): i64 { var s: Pt; s.x = 42; return ppt(s); } syscall(60, go());"
+nohint "P18 ppt(s), p: **Pt"
+refuse "P19 rpp((s)), p: **i64" "cannot pass 's' $MW 'rpp'" \
+    "${T}${WP}fn go(): i64 { var s: Pt; s.x = 42; return rpp((s)); } syscall(60, go());"
+nohint "P19 rpp((s)), p: **i64"
+refuse "P20 rcb(s), p: *fn(i64): i64" "cannot pass 's' $MW 'rcb'" \
+    "${T}${WP}fn rcb(p: *fn(i64): i64): i64 { return 0; } fn go(): i64 { var s: Pt; s.x = 42; return rcb(s); } syscall(60, go());"
+nohint "P20 rcb(s), p: *fn(i64): i64"
 # Controls: a handle's and a Str's word IS the address; `&s` and a `*Pt` pass the address; `*Pt` takes `&s` (6.6.20);
 # an untyped parameter takes the word (not this rule); `rg(s)` infers T = Pt (a `*Pt`).
 accept "PK1 a handle, &s, a *Pt local, *Pt <- s, an untyped parameter, rg(s), into *i64" \
@@ -1261,9 +1279,9 @@ for leg in x86 a64 cx pe; do
         pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$D/ds1.cyr" > "$D/ds1.bin" 2> "$D/ds1.err" || rc=$? ;;
     esac
     at=$(grep '^error' "$D/ds1.err" | sed 's/^error:<source>:\([0-9]*:[0-9]*\):.*/\1/' | tr '\n' ' ')
-    if [ "$rc" = 0 ] || [ -s "$D/ds1.bin" ] || [ "$at" != "10:37 11:65 12:51 13:58 " ] \
+    if [ "$rc" = 0 ] || [ -s "$D/ds1.bin" ] || [ "$at" != "10:37 11:58 12:51 13:58 " ] \
        || ! grep -q "10:37: cannot pass '\*gps(&s)' to a parameter that is not a pointer to its struct type in a call to 'ri'" "$D/ds1.err" \
-       || ! grep -q "11:65: cannot pass '\*gu(pu)' $MA 'take8'" "$D/ds1.err" \
+       || ! grep -q "11:58: cannot pass '\*gu(pu)' $MA 'take8'" "$D/ds1.err" \
        || ! grep -q "12:51: .* got \`\*gu(pu)\` (a \`U8\`)" "$D/ds1.err" \
        || ! grep -q "13:58: cannot copy '\*h\.pu' into a variable of a different struct/vector type: 's'" "$D/ds1.err"; then
         bad="$bad $leg(rc=$rc, errors at [$at]: $(grep '^error' "$D/ds1.err" | head -1))"
@@ -1709,7 +1727,7 @@ accept4 "PZK1 a store through the name, the annotation's depth" \
 
 # Floors (6.7.15): every gate carries one, so a gutted row list cannot pass — the counts this file runs at 6.7.15
 # (the structs lane's FB rows and the vectors lane's DN rows together).
-[ "$nrefuse" -ge 249 ] || { echo "FAIL: only $nrefuse refusal rows ran (floor 249)"; fail=$((fail+1)); }
+[ "$nrefuse" -ge 252 ] || { echo "FAIL: only $nrefuse refusal rows ran (floor 252)"; fail=$((fail+1)); }
 [ "$naccept" -ge 50 ] || { echo "FAIL: only $naccept acceptance rows ran (floor 50)"; fail=$((fail+1)); }
 echo "  $pass passed, $fail failed ($nrefuse refusal rows, $naccept acceptance rows)"
 [ "$fail" -eq 0 ]

@@ -655,11 +655,12 @@ fn _dsr_val(S, ti): i64 {
 # 'Q', passed to parameter 'x' of 'take'" (a call: "'mkp' returns the struct 'Q'"), ".. passed to 'syscall'", ".. cannot
 # be returned as i64 - ..", "a struct value cannot be used as an integer - ..". UNCHANGED, each by a written rule: an
 # untyped parameter and an indirect call's argument (`fncall1(&f, q)`, `callptr(f, q)`) take the word (guide § D5: "an
-# untyped parameter the word"); a fn with no declared return hands back both words (`var a, b = f();` of a struct
-# pair, crossos/struct_pair_multi_value_crossing.tcyr); an operand after an integer one or under a unary `-` / `~` /
-# `!` is word arithmetic (guide § "An integer operator's result is an integer", 6.7.11; unary minus the user's
-# decision of 2026-10-13). D106's carve-outs: 8 B or less, a `Str`, a handle, a `*T`, a field of the value; a struct,
-# pointer (D5's), bool (its own) or generic parameter. `_ssc_err` reports with the panic latch, the statement in sync,
+# untyped parameter the word"; 6.7.23: but for a known `&f`'s by-value struct parameter, `_icall_sarg`); a fn with no
+# declared return hands back both words (`var a, b = f();` of a struct pair,
+# crossos/struct_pair_multi_value_crossing.tcyr); an operand after an integer one or under a unary `-` / `~` / `!` is
+# word arithmetic (guide § "An integer operator's result is an integer", 6.7.11; unary minus the user's decision of
+# 2026-10-13). D106's carve-outs: 8 B or less, a `Str`, a handle, a `*T`, a field of the value; a struct, pointer
+# (D5's), bool (its own) or generic parameter. `_ssc_err` reports with the panic latch, the statement in sync,
 # as `_vsc_err` does. CHANGELOG [6.7.17]
 var _sop_rti = 0 - 1;   # the first token of a dispatching operator's right operand (EMIT_OP_DISPATCH)
 var _sop_bo = 0 - 1;    # the `(` of the builtin / indirect call whose argument `_sop_ctx` found

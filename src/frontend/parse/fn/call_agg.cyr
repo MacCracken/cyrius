@@ -723,7 +723,7 @@ fn _push_struct_expr_arg(S, fi, argc, tail): i64 {
     _sc_want = w;
     _fla_want = fw;
     _fla_arg = fa;
-    if (_fla_hit == 1) { return _fla_push_arg(S, fi, argc, tail); }
+    if (_fla_hit == 1) { return _fla_push_arg(S, fi, argc, tail, st); }
     if (_dro_want == st) { if (_dro_take(S, st) == 1) {   # ops-5: a whole dereference (`_sarg_deref`)
             _dro_check(S, fi, argc);
             _HTLOAD(S, _dlo_h);
@@ -733,8 +733,13 @@ fn _push_struct_expr_arg(S, fi, argc, tail): i64 {
     _tup_arg_mrc(S, fi, argc, st);   # 6.7.7 (B4): `g(x.f())`, f multi-value
     _mv_arg_mrc(S, fi, argc, st);    # 6.7.11: ... into a named struct
     var t = _sc_whole(S, st);
+    var fl = 0;
+    if (t == 0 - 2) { fl = _fls_whole(S, st); }
+    var en = GTI(S);
+    STI(S, st);   # 6.7.23: a refusal is reported at the argument
     if (t >= 0 || t == 0 - 3) { _sarg_type_errf(S, fi, argc, _sc_sid, _sc_fn, _sc_fi); }   # 6.7.3; 6.7.14: `S2.dup`
-    if (t == 0 - 2) { if (_fls_whole(S, st) == 1) { _sarg_type_err(S, fi, argc, _fls_sid, _fls_name); } }   # 6.7.6
+    if (fl == 1) { _sarg_type_err(S, fi, argc, _fls_sid, _fls_name); }   # 6.7.6
+    STI(S, en);
     if (t == 0 - 3) { t = _sc_small_temp(S); }   # 6.6.20
     if (t >= 0) { _sarg_escapes(fi, argc, tail); EFLADDR(S, t); }   # 6.6.20: a temp in this frame
     if (t == 0 - 1) { _refuse_toplevel_struct_call(S, _sc_fn); }
@@ -764,10 +769,18 @@ fn _sc_small_temp(S): i64 {
 # reach the caller's field — the by-value contract. 6.6.12 copied it into a caller frame temp
 # here instead, which had no frame to use at top level (there the callee got the field itself);
 # with the callee's copy that temp was a second copy. Returns 1. CHANGELOG [6.6.12] [6.6.16]
-fn _fla_push_arg(S, fi, argc, tail): i64 {
-    _fla_addr(S, fi, argc, tail);
+fn _fla_push_arg(S, fi, argc, tail, st): i64 {
+    _fla_addr_at(S, fi, argc, tail, st);
     EPUSHR(S);           # on a refusal it keeps the argument count; no binary is written
     return 1;
+}
+# `_fla_addr` for the field parsed from token `st`, where a refusal is reported. CHANGELOG [6.7.23]
+fn _fla_addr_at(S, fi, argc, tail, st): i64 {
+    var en = GTI(S);
+    STI(S, st);
+    _fla_addr(S, fi, argc, tail);
+    STI(S, en);
+    return 0;
 }
 # rax = the recorded field's address, as by-value / `*S` argument `argc` of `fi` (refused by name
 # when the parameter's struct differs). Shared with an operator's right operand (`_op_rhs`, `tail`
@@ -889,7 +902,7 @@ fn _op_rhs(S, fi): i64 {
         _fla_want = fw;
         _fla_opd = fo;
         _fla_opdp = fp;
-        if (_fla_hit == 1) { _fla_addr(S, fi, 1, 0); return 0 - 1; }
+        if (_fla_hit == 1) { _fla_addr_at(S, fi, 1, 0, rb); return 0 - 1; }
         if (_dro_take(S, rb) == 1) {   # ops-5: a whole dereference — its pointer (`_opd_operand`)
             _dro_check(S, fi, 1);
             _opd_k = 2;
@@ -937,7 +950,10 @@ fn _op_arg_check(S, fi, rb): i64 {
                 nm = TOKVAL(S, rb);
             } }
     }
-    return _sarg_type_errf(S, fi, 1, asid, nm, afi);
+    STI(S, rb);   # 6.7.23: a refusal is reported at the operand
+    var r = _sarg_type_errf(S, fi, 1, asid, nm, afi);
+    STI(S, e);
+    return r;
 }
 # The token after a whole free call `name(..)` / `name<..>(..)` at the cursor that returns a struct
 # of 8 B or less (`_arg_call_class` 3), or -1.
