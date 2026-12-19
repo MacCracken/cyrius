@@ -82,6 +82,8 @@ cd "$ROOT" || { echo "FAIL: closure_captured_slice_fields: cannot cd to $ROOT"; 
 CC="${CYCC:-$ROOT/build/cycc}"
 [ -x "$CC" ] || { echo "FAIL: closure_captured_slice_fields: $CC missing"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: closure_captured_slice_fields: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+# `_wine_down`; this gate's own `bad`, below the source line, is the one its verdict counts.
+. "$ROOT/tests/gates/gate.inc"
 trap 'rm -rf "$WORK"' EXIT
 ulimit -c 0 2>/dev/null || true
 NFAIL=0
@@ -318,14 +320,7 @@ fi
 
 # ---- PE leg (wine, a private prefix — never ~/.wine): the D29 rows, repro 2 and the .tcyr ----
 WP="$WORK/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$WORK"' EXIT
+trap '_wine_down "$WP"; rm -rf "$WORK"' EXIT
 if command -v wine > /dev/null 2>&1; then
     echo "PE (wine):"
     pecc() { CYRIUS_TARGET_WIN=1 "$CC"; }

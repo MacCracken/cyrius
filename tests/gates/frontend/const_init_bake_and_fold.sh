@@ -174,18 +174,12 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 [ -x "$CC" ] || { echo "FAIL: const_init_bake_and_fold: no compiler at $CC"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: const_init_bake_and_fold: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-# A PRIVATE wine prefix under $W (never ~/.wine), torn down with its server dir on exit — the
-# defer_every_return_path.sh helper (T4).
+# A PRIVATE wine prefix under $W (never ~/.wine), torn down with its server dir on exit by
+# gate.inc's `_wine_down` (T4).
 WP="$W/wine"
 WHM="$W/whome"
-_wine_down() {
-  [ -d "$WP" ] || return 0
-  _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-  WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-  WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-  rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 fail=0; rows=0; skips=0
 bad() { echo "  FAIL: const_init_bake_and_fold $1"; fail=$((fail + 1)); }
 
