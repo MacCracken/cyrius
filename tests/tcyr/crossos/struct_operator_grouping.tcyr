@@ -160,6 +160,40 @@ fn operands8(): i64 {
     return 0;
 }
 
+# ---- B: parentheses around the first factor of a term, and more than one pair around an operand ----
+# `a + (b) * c` read the `(b)` as the whole right operand of the `+`: over 8 bytes the product's first word went as its
+# address (139, or a wrong value), and after a field, `a + (h.f) * c`, the `* c` was dropped. `a + ((h.f))`, and
+# `i * ((mkc(10)))` into a `*C`, looked behind one pair only (139); `i * ((j))` there wrote to a copy of j.
+fn C_sub(l: *C, r: *C): i64 { l.v = l.v + 1; r.v = r.v + 1; return l.v * 1000 + r.v; }
+fn wrapped(): i64 {
+    var a = F { 1, 0, 1 }; var b = F { 10, 0, 1 }; var c = F { 100, 0, 1 };
+    var d = D { 1, 1 }; var e = D { 10, 1 }; var f = D { 100, 1 };
+    var i = C { 1 }; var j = C { 10 }; var k = C { 100 };
+    var h: H; h.n = 7; h.f = b; h.d = e; h.c = j;
+    var p: *F = &b; var q: *D = &e; var o: *C = &j;
+    var r = a + (b) * c; assert_eq(r.v, 132, "B1: a + (b) * c"); assert_eq(r.q, 3, "B1: whole");
+    r = a + (h.f) * c; assert_eq(r.v, 132, "B2: a field");
+    r = a + (*p) / c; assert_eq(r.v, 0 - 48, "B3: a dereference");
+    r = a + (mkf(10)) * c; assert_eq(r.v, 132, "B4: a call");
+    r = a + (b) * (c); assert_eq(r.v, 132, "B5: both factors");
+    r = a + ((h.f)); assert_eq(r.v, 12, "B6: a + ((h.f))");
+    r = a * ((h.f)) / ((*p)); assert_eq(r.v, 55, "B7: two pairs in a chain");
+    r = a - (((mkf(10)))); assert_eq(r.v, 0 - 13, "B8: three pairs around a call");
+    var s = d + (e) * f; assert_eq(s.v, 132, "B9: 16 bytes: a name"); assert_eq(s.p, 3, "B9: whole");
+    s = d + (h.d) * f; assert_eq(s.v, 132, "B10: ... a field");
+    s = d + (*q) / f; assert_eq(s.v, 0 - 48, "B11: ... a dereference");
+    s = d + (mkd(10)) * f; assert_eq(s.v, 132, "B12: ... a call");
+    s = d + ((h.d)) / f; assert_eq(s.v, 0 - 48, "B13: ... a field in two pairs");
+    s = d + ((h.d)); assert_eq(s.v, 12, "B14: ... and alone");
+    var t = i + (h.c) * k; assert_eq(t.v, 132, "B15: into a `*C`: a field");
+    t = i + (*o) / k; assert_eq(t.v, 0 - 48, "B16: ... a dereference");
+    t = i + ((mkc(10))); assert_eq(t.v, 12, "B17: ... a call in two pairs");
+    t = i + ((h.c)); assert_eq(t.v, 12, "B18: ... a field in two pairs");
+    assert_eq(i - ((j)), 2011, "B19: a name in two pairs is that variable"); assert_eq(j.v, 11, "B19: written through");
+    assert_eq(((i)) - j, 3012, "B20: ... on the left"); assert_eq(i.v, 3, "B20: written through");
+    return 0;
+}
+
 # ---- S: a scalar result in the middle goes on as that scalar ----
 struct R { a: f64; b: f64; }
 impl R {
@@ -259,14 +293,19 @@ fn places(): i64 {
     var h: H; h.n = 7; h.f = a / b / c; assert_eq(h.f.v, 0 - 125, "W2: a field"); assert_eq(h.n, 7, "W2: that alone");
     h.d = e / f / g; assert_eq(h.d.v, 0 - 125, "W3: a 16-byte field");
     assert_eq(take(a / b / c), 0 - 125, "W4: an argument"); assert_eq(taked(e / f / g), 0 - 125, "W5: a 16-byte one");
-    t = ret24(a, b, c); assert_eq(t.v, 0 - 125, "W6: returned"); e = ret16(e, f, g); assert_eq(e.v, 0 - 125, "W7: at 16 bytes");
+    t = ret24(a, b, c); assert_eq(t.v, 0 - 125, "W6: returned");
+    e = ret16(e, f, g); assert_eq(e.v, 0 - 125, "W7: at 16 bytes");
     var r = ret8(i, j, k); assert_eq(r.v, 0 - 125, "W8: at 8 bytes");
-    assert_eq((a / b / c).v, 0 - 125, "W9: a field of it"); t = (a / b / c).dup(); assert_eq(t.v, 0 - 125, "W10: a method of it");
+    assert_eq((a / b / c).v, 0 - 125, "W9: a field of it");
+    t = (a / b / c).dup(); assert_eq(t.v, 0 - 125, "W10: a method of it");
     var q = R { 1.0, 1.0 }; assert_eq(retf(q) == 4.0, 1, "W10b: an f64 chain returned");
     assert_eq(dotn(3), 42, "W11: in an #inline fn, its parameter last");
-    var m = |z| { var s = a / b / c; return s.v + z; }; assert_eq(fncall1(m, 5), 0 - 120, "W12: in a closure, captured");
-    var ii = I { 100, 50 }; var tag, val = pay(ii); assert_eq(val, 10005, "W13: `?` on each right operand"); assert_eq(tag, 0, "W13: Ok");
-    i = ZA; for (var n = 0; n < 2; n += 1) { i = i / j / k; } assert_eq(i.v, 0 - 3275, "W14: assigned to its own left operand");
+    var m = |z| { var s = a / b / c; return s.v + z; };
+    assert_eq(fncall1(m, 5), 0 - 120, "W12: in a closure, captured");
+    var ii = I { 100, 50 }; var tag, val = pay(ii);
+    assert_eq(val, 10005, "W13: `?` on each right operand"); assert_eq(tag, 0, "W13: Ok");
+    i = ZA; for (var n = 0; n < 2; n += 1) { i = i / j / k; }
+    assert_eq(i.v, 0 - 3275, "W14: assigned to its own left operand");
     return 0;
 }
 
@@ -292,6 +331,7 @@ parens();
 operands24();
 operands16();
 operands8();
+wrapped();
 scalars();
 mixed();
 generics();

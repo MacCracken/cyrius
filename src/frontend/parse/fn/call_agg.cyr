@@ -798,14 +798,13 @@ fn _fla_addr(S, fi, argc, tail): i64 {
 # first word — was pushed where the operator fn takes its address, because a free call's temp was
 # never recorded and a 9-16 B method / operator result got no temp at all unless a destination
 # asked. The operand now asks, as a destination does: `_sc_want` (the method / operator temp) and
-# `_sc_fcw` (a free call's, `_fnc_agg`) name its first token inside any wrap, and a record that
+# `_sc_fcw` (a free call's, `_fnc_agg`) name its first token inside any wrap (`b`), and a record that
 # spans the whole operand passes the temp's address. At top level there is no frame: refused by
 # name. The previous want / fcw are returned packed for `_op_big_disarm` (operands nest).
 # CHANGELOG [6.7.6]
 var _obt_enc = 0 - 1;   # `_op_big_take`'s operand encoding, for `_OP_OPERAND_ADDR`
-fn _op_big_arm(S, rb): i64 {
+fn _op_big_arm(S, b): i64 {
     var saved = (_sc_want + 1) | ((_sc_fcw + 1) << 32);
-    var b = rb + _pwrap_k(S, rb);
     _sc_want = b;
     _sc_fcw = b;
     _sc_beg = 0 - 1;   # only this operand's own record may match
@@ -866,18 +865,17 @@ fn _op_rhs(S, fi): i64 {
     if (fi >= 0) { arm = _pm_struct(fi, 1); }
     var fw = _fla_want;
     var fo = _fla_opd;
-    var fp = _fla_opdp;
     var dw = _dro_want;
     var ce = 0 - 1;
     var big = 0 - 1;
     if (arm == 1) {
-        _fla_want = rb;
+        var k = _op_wrap(S, rb);
+        _fla_want = rb + k;   # inside a wrap the field ends at its `)` (`_fla_inparen`)
         _fla_opd = rb;
-        if (TOKTYP(S, rb) == 10) { _fla_want = rb + 1; _fla_opdp = rb + 1; }
         _fla_hit = 0;
-        _dro_want = rb + _pwrap_k(S, rb);   # ops-5: a dereference there is parked
-        if (_op_small_ptr(S, fi, 1) == 1) { _sc_beg = 0 - 1; ce = _op_call_end_p(S, rb); }
-        else { big = _op_big_arm(S, rb); }   # 6.7.6: a struct over 8 B
+        _dro_want = rb + k;   # ops-5: a dereference there is parked
+        if (_op_small_ptr(S, fi, 1) == 1) { _sc_beg = 0 - 1; ce = _op_call_end_p(S, rb, k); }
+        else { big = _op_big_arm(S, rb + k); }   # 6.7.6: a struct over 8 B
     }
     if (_eu_mk != 0) { _eu_tago(S, fi); }   # 6.7.23: `e + W`
     if (_op_fac(S, rb) == 1) { _fac_q(S); } else { PARSE_TERM(S); }   # 6.7.23: `a / b / c` is `(a / b) / c`
@@ -888,7 +886,6 @@ fn _op_rhs(S, fi): i64 {
     if (arm == 1) {
         _fla_want = fw;
         _fla_opd = fo;
-        _fla_opdp = fp;
         if (_fla_hit == 1) { _fla_addr(S, fi, 1, 0); return 0 - 1; }
         if (_dro_take(S, rb) == 1) {   # ops-5: a whole dereference — its pointer (`_opd_operand`)
             _dro_check(S, fi, 1);
@@ -908,7 +905,7 @@ fn _op_rhs(S, fi): i64 {
 }
 # ⛔ 6.7.3 — the right operand [rb, cursor) of operator fn `fi`, already parsed, is ARGUMENT 1 of
 # that fn: its static struct against parameter 1's (`_sarg_type_err`) — a bare name (`p`, `(p)`),
-# a whole method / operator result, or a whole free call (resolved after the parse: a dedup hit).
+# a whole method / operator result, or a whole free call (resolved after the parse: a dedup hit), in any parentheses.
 # `q + p` with `fn Q_add(a: Q, b: Q)` read past p (1) and `q + mkp()` SIGSEGV'd. A whole field is
 # `_fla_addr`'s (address-passed operand, 6.6.20). Emits nothing. CHANGELOG [6.7.3]
 fn _op_arg_check(S, fi, rb): i64 {
@@ -918,11 +915,11 @@ fn _op_arg_check(S, fi, rb): i64 {
     var asid = 0;
     var nm = 0;
     var afi = 0 - 1;
+    var k = _op_in(S, rb, e);
+    var c = rb + k;
     if (_op_bare(S, rb, e) == 1) {
-        var nt = rb;
-        if (e == rb + 3) { nt = rb + 1; }
-        asid = _sarg_name_sid(S, nt);
-        nm = TOKVAL(S, nt);
+        asid = _sarg_name_sid(S, c);
+        nm = TOKVAL(S, c);
     } elif (_sc_whole(S, rb) != 0 - 2) {
         asid = _sc_sid;
         nm = _sc_fn;
@@ -930,14 +927,17 @@ fn _op_arg_check(S, fi, rb): i64 {
     } elif (_fls_whole(S, rb) == 1) {   # 6.7.6: a `Str` field
         asid = _fls_sid;
         nm = _fls_name;
-    } elif (TOKTYP(S, rb) == 2) {
-        var o = _gcall_open(S, rb);
-        if (o >= 0) { if (_call_close(S, o) + 1 == e) {
-                asid = _sarg_call_rs(S, rb);
-                nm = TOKVAL(S, rb);
+    } elif (TOKTYP(S, c) == 2) {
+        var o = _gcall_open(S, c);
+        if (o >= 0) { if (_call_close(S, o) + 1 + k == e) {
+                asid = _sarg_call_rs(S, c);
+                nm = TOKVAL(S, c);
             } }
     }
-    return _sarg_type_errf(S, fi, 1, asid, nm, afi);
+    STI(S, rb);   # 6.7.23: a refusal is reported at the operand
+    var r = _sarg_type_errf(S, fi, 1, asid, nm, afi);
+    STI(S, e);
+    return r;
 }
 # The token after a whole free call `name(..)` / `name<..>(..)` at the cursor that returns a struct
 # of 8 B or less (`_arg_call_class` 3), or -1.
@@ -948,19 +948,15 @@ fn _op_call_end(S): i64 {
     if (_arg_call_class(S) != 3) { return 0 - 1; }
     return _call_close(S, o) + 1;
 }
-# ... or the token after `(name(..))`, the same call alone in one pair of parentheses, as `(s)`,
+# ... or the token after `(name(..))`, the same call alone inside the operand's `k` parentheses (`_op_wrap`), as `(s)`,
 # `(t.dup())` and `(h.p)` are taken: `s - (mk1(4))` handed the struct's WORD to a `*S1` operand
-# (SIGSEGV) and compiled clean at top level. The `)` after the call closes the `(` at `rb`.
-fn _op_call_end_p(S, rb): i64 {
+# (SIGSEGV) and compiled clean at top level.
+fn _op_call_end_p(S, rb, k): i64 {
+    STI(S, rb + k);
     var ce = _op_call_end(S);
-    if (ce >= 0) { return ce; }
-    if (TOKTYP(S, rb) != 10) { return 0 - 1; }
-    STI(S, rb + 1);
-    ce = _op_call_end(S);
     STI(S, rb);
     if (ce < 0) { return 0 - 1; }
-    if (TOKTYP(S, ce) != 11) { return 0 - 1; }
-    return ce + 1;
+    return ce + k;
 }
 # 1 = token type `t` continues a TERM after a factor (PARSE_TERM's loop and its postfix `?`), or
 # continues the factor itself (`.`, `[`, `(`) — so a field just loaded is not the whole operand.
@@ -984,6 +980,19 @@ fn _op_fac(S, rb): i64 {
     var t = TOKTYP(S, rb - 1);
     if (t == 8 || t == 9 || t == 119) { return 1; }
     return 0;
+}
+# ⛔ 6.7.23 — THE PARENTHESES THAT WRAP THE WHOLE RIGHT OPERAND AT `rb`, how many, else 0. Two readings of "its first
+# token inside any wrap" were wrong. `a + (b) * c` counted the `(b)` around the term's FIRST FACTOR: over 8 B the
+# product's temp was asked for one token late (`_sc_want`), so its first word was passed as its address (139, or a wrong
+# value), and `a + (h.p) * c` took h.p as the whole operand and dropped the `* c`, at every size an address is passed.
+# And `a + ((h.p))`, or `a + ((mk(4)))` into a `*S`, looked behind one parenthesis only: the first word again (139). A
+# wrap counts when the token after its last `)` does not continue the operand; every reader of `_op_rhs` starts inside
+# it. CHANGELOG [6.7.23]
+fn _op_wrap(S, rb): i64 {
+    var k = _pwrap_k(S, rb);
+    if (k == 0) { return 0; }
+    if (_op_opd_cont(S, rb, TOKTYP(S, _pw_end)) == 1) { return 0; }
+    return k;
 }
 # 1 = token type `t`, after a factor of the right operand at `rb`, is still part of that operand.
 fn _op_opd_cont(S, rb, t): i64 {

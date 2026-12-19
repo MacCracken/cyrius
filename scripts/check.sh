@@ -3242,6 +3242,9 @@ _chk_gate "$ROOT/tests/gates/frontend/variant_call_arm_refused.sh"
 # bare member, several types in a variant, itself by value, one tag twice; a literal, a store to `.tag`, a tag given for a
 # value, `?`. Each is one error at its token on four compilers; what stands beside it runs.
 _chk_gate "$ROOT/tests/gates/frontend/inline_enum_refused.sh"
+# 6.7.23 — the right operand of an operator on a struct: after `*` / `/` it is one factor (`a / b / c` was `a / (b / c)`),
+# parentheses count as its own only when they wrap the whole of it, and another struct is refused inside any of them.
+_chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
 # its step / type. x86 (plain, IR=1, IR=3, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.
