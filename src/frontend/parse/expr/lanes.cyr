@@ -1,4 +1,5 @@
-# PARSER — expr: a vector local's lanes read without its address (`_lane_ld`).
+# PARSER — expr: a vector local's lanes read without its address (`_lane_ld`), and a vector a body builds lane by lane
+# built in registers (`_lb_stmt`).
 # ================================================================
 
 # The bytes of the vector that is local `li` itself, or 0: no vector, a `*V` pointer, an array of vectors.
@@ -60,5 +61,243 @@ fn _lane_ld(S, typ): i64 {
     EVLANE_LD(S, _F64V_DISP(li) + _ln_k, w);
     SPSC(S, 1);
     STI(S, e + 1);
+    return 1;
+}
+
+# ⛔ 6.7.23 — A VECTOR A BODY BUILDS LANE BY LANE IS BUILT IN REGISTERS. `var v: f64v4; store64(&v + 0, a); ..; return v;`,
+# what every `_make` and `_splat` is, took v's address, pushed it and stored through it for each lane, and then read the
+# four 8-byte stores back as two 16-byte loads, which the processor cannot forward: it waits for the stores to land. The
+# body is known by its SHAPE, whoever wrote it and whatever it is called: a vector declared, each of its lanes stored
+# once, in order, by a store of the lane's width, and returned, with nothing between and no value naming it. So v is
+# never seen in memory: each value is worked out where it is written, in order, and the lanes are gathered by loads of
+# their own width at the last one; `return v;` finds the registers loaded (`_lb_held`). A value that is one parameter of
+# this fn is read from its slot, a written 0 takes no code, and one value in every lane is a broadcast from rax.
+# Anything else (a lane left out, out of order, of another width) is the stores it was. x86.
+# issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
+var _lb_li = 0 - 1;   # the vector whose stores are being parsed; -1 = none
+var _lb_nx = 0;       # the token its next store starts at
+var _lb_k = 0;        # that store's lane
+var _lb_n = 0;        # its lanes
+var _lb_w = 0;        # a lane's bytes
+var _lb_sp = 0;       # 1 = every lane is the same one token
+var _lb_at = 0;       # 1 = every lane is one token, so none has an effect
+var _lb_z = 0;        # a bit for each lane that is a written 0
+var _lb_d[8];         # where in the frame each other lane's value is
+var _lb_ri = 0 - 1;   # the vector the registers hold, until its `return`
+var _lb_cp = 0;       # .. at this code position
+# What `_lb_scan` found: the lanes' bytes and count, the two flags above, and each lane's first token.
+var _ls_w = 0;
+var _ls_n = 0;
+var _ls_sp = 0;
+var _ls_at = 0;
+var _ls_b[8];
+
+# `( & nm + o ,` (or `( & nm ,` for o = 0) from token `i`: the token after the `,`, or 0.
+fn _lb_addr(S, i, nm, o): i64 {
+    if (TOKTYP(S, i) != 10 || TOKTYP(S, i + 1) != 27 || TOKTYP(S, i + 2) != 2) { return 0; }
+    if (STREQ(S, TOKVAL(S, i + 2), nm) == 0) { return 0; }
+    var k = 0;
+    i = i + 3;
+    if (TOKTYP(S, i) == 6) {
+        if (TOKTYP(S, i + 1) != 1) { return 0; }
+        k = TOKVAL(S, i + 1);
+        i = i + 2;
+    }
+    if (TOKTYP(S, i) != 31 || k != o) { return 0; }
+    return i + 1;
+}
+# The `)` that ends the value from token `b`, or 0: none, a second `,`, the name `nm` in it, or code that leaves the
+# fn or opens a block (a `?`, an await, a closure, an `if` value).
+fn _lb_end(S, b, nm): i64 {
+    var d = 0;
+    var un = 1;
+    var i = b;
+    while (1 == 1) {
+        var t = TOKTYP(S, i);
+        if (t == 5 || t == 12 || t == 13 || t == 14) { return 0; }
+        if (t == 48 || t == 97 || t == 98 || t == 124 || t == 135) { return 0; }
+        if (un == 1) { if (t == 35 || t == 54) { return 0; } }
+        if (t == 2) { if (STREQ(S, TOKVAL(S, i), nm) == 1) { return 0; } }
+        if (d == 0) {
+            if (t == 31) { return 0; }
+            if (t == 11) { if (i == b) { return 0; } return i; }
+        }
+        if (t == 10 || t == 28) { d = d + 1; }
+        if (t == 11 || t == 29) { d = d - 1; }
+        un = 1 - _ila_vend(t);
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 = tokens `a` and `b`, each a whole value, are the same name or the same number.
+fn _lb_same(S, a, b): i64 {
+    var t = TOKTYP(S, a);
+    if (TOKTYP(S, b) != t) { return 0; }
+    if (t == 2) { return STREQ(S, TOKVAL(S, a), TOKVAL(S, b)); }
+    if (TOKVAL(S, a) != TOKVAL(S, b)) { return 0; }
+    return 1;
+}
+# The stores from token `i` on give each lane of the `by`-byte vector `nm` in order and `return nm;` follows: the
+# `return`'s token, with `_ls_*` set. Else 0. Tokens only, so a body can be asked before it is parsed (`_ila_build`).
+fn _lb_scan(S, i, nm, by): i64 {
+    var st = TOKTYP(S, i);
+    _ls_w = 0;
+    if (st == 47) { _ls_w = 8; }
+    if (st == 46) { _ls_w = 4; }
+    if (_ls_w == 0) { return 0; }
+    _ls_n = by / _ls_w;
+    _ls_sp = 1;
+    _ls_at = 1;
+    var k = 0;
+    while (k < _ls_n) {
+        if (TOKTYP(S, i) != st) { return 0; }
+        var b = _lb_addr(S, i + 1, nm, k * _ls_w);
+        if (b == 0) { return 0; }
+        var e = _lb_end(S, b, nm);
+        if (e == 0) { return 0; }
+        if (TOKTYP(S, e + 1) != 5) { return 0; }
+        store64(&_ls_b + k * 8, b);
+        var t = TOKTYP(S, b);
+        if (e != b + 1 || (t != 1 && t != 2)) { _ls_at = 0; _ls_sp = 0; }
+        elif (_lb_same(S, load64(&_ls_b), b) == 0) { _ls_sp = 0; }
+        i = e + 2;
+        k = k + 1;
+    }
+    if (TOKTYP(S, i) != 33 || TOKTYP(S, i + 1) != 2 || TOKTYP(S, i + 2) != 5) { return 0; }
+    if (STREQ(S, TOKVAL(S, i + 1), nm) == 0) { return 0; }
+    return i;
+}
+# The store at the cursor opens a build: `var v: T ;` is right before it and the rest of the shape after it.
+fn _lb_open(S): i64 {
+    if (GINFN(S) != 1 || _cur_fn_coro == 1 || _had_error != 0) { return 0; }
+    var i = GTI(S);
+    if (i < 5) { return 0; }
+    if (TOKTYP(S, i - 5) != 3 || TOKTYP(S, i - 4) != 2) { return 0; }
+    if (TOKTYP(S, i - 3) != 49 || TOKTYP(S, i - 1) != 5) { return 0; }
+    var nm = TOKVAL(S, i - 4);
+    var li = FINDLOCAL(S, nm);
+    var by = _vec_local_bytes(S, li);
+    if (by == 0) { return 0; }
+    if (by == 16) { if (_is_simd128(S, _cur_fn_ret_scalar) == 0) { return 0; } }
+    if (by == 32) { if (_is_simd256(S, _cur_fn_ret_scalar) == 0) { return 0; } }
+    if (_lb_scan(S, i, nm, by) == 0) { return 0; }
+    _lb_li = li;
+    _lb_nx = i;
+    _lb_k = 0;
+    _lb_n = _ls_n;
+    _lb_w = _ls_w;
+    _lb_sp = _ls_sp;
+    _lb_at = _ls_at;
+    _lb_z = 0;
+    # a name that is no local is read for each lane, as it was: what it is refused for is said as often
+    var b = load64(&_ls_b);
+    if (_lb_sp == 1) { if (TOKTYP(S, b) == 2) { if (FINDLOCAL(S, TOKVAL(S, b)) < 0) { _lb_sp = 0; } } }
+    return 1;
+}
+# The build being parsed, put aside while a value that may hold another is.
+fn _lb_put(b): i64 {
+    store64(b, _lb_li);
+    store64(b + 8, _lb_k);
+    store64(b + 16, _lb_n);
+    store64(b + 24, _lb_w);
+    store64(b + 32, _lb_sp);
+    store64(b + 40, _lb_at);
+    store64(b + 48, _lb_z);
+    var k = 0;
+    while (k < 8) { store64(b + 56 + k * 8, load64(&_lb_d + k * 8)); k = k + 1; }
+    return 0;
+}
+fn _lb_get(b): i64 {
+    _lb_li = load64(b);
+    _lb_k = load64(b + 8);
+    _lb_n = load64(b + 16);
+    _lb_w = load64(b + 24);
+    _lb_sp = load64(b + 32);
+    _lb_at = load64(b + 40);
+    _lb_z = load64(b + 48);
+    var k = 0;
+    while (k < 8) { store64(&_lb_d + k * 8, load64(b + 56 + k * 8)); k = k + 1; }
+    return 0;
+}
+# 1 = the value [b, e) is a written 0, or a parameter read in place whose argument is one.
+fn _lb_zero(S, b, e): i64 {
+    if (e != b + 1) { return 0; }
+    if (TOKTYP(S, b) == 1) { if (TOKVAL(S, b) == 0) { return 1; } return 0; }
+    if (TOKTYP(S, b) != 2 || _ila_on == 0) { return 0; }
+    return _ila_zero(S, FINDLOCAL(S, TOKVAL(S, b)));
+}
+# The slot of the parameter the one-token value at `b` is, when its word is there as it is; else -1. A parameter is
+# never in a register; another local may be, and a load of its slot would keep it out of one.
+fn _lb_param(S, b): i64 {
+    if (TOKTYP(S, b) != 2) { return 0 - 1; }
+    var li = FINDLOCAL(S, TOKVAL(S, b));
+    if (li < 0) { return 0 - 1; }
+    if (_inl_end >= 0) {
+        if (_ila_held(li) == 1) { return 0 - 1; }
+        if (_ila_param(S, GFINL(S, _inl_rfi), b) < 0) { return 0 - 1; }
+    } elif (li >= _cur_fn_pslots) { return 0 - 1; }
+    if (GLSPAN(S, li) != 0 || GLAEW(S, li) != 0) { return 0 - 1; }
+    if (GLW128(S, li) == 1 || GLSLICE(S, li) == 1 || GLBARR(S, li) == 1) { return 0 - 1; }
+    var lt = _load_lt(S, li);
+    if (lt != 0 && lt != F64_TYID && lt != F32_TYID) { return 0 - 1; }
+    return li;
+}
+# The statement at the cursor, a `store32` / `store64`: 1 = it was a lane of a build.
+fn _lb_stmt(S, typ): i64 {
+    if (typ != 46 && typ != 47) { return 0; }
+    if (_AARCH64_BACKEND != 0) { return 0; }
+    if (_TARGET_CX != 0) { return 0; }
+    if (_lb_li < 0 || GTI(S) != _lb_nx) { if (_lb_open(S) == 0) { return 0; } }
+    var k = _lb_k;
+    var i = GTI(S);
+    var nm = TOKVAL(S, i + 3);
+    var b = _lb_addr(S, i + 1, nm, k * _lb_w);
+    var e = _lb_end(S, b, nm);
+    var p = 0 - 1;
+    if (_lb_at == 1) { if (_lb_sp == 0) { p = _lb_param(S, b); } }
+    STI(S, b);
+    if (_lb_zero(S, b, e) == 1) { _lb_z = _lb_z | (1 << k); STI(S, e); }
+    elif (_lb_sp == 1 && k > 0) { _ila_again(S, b); STI(S, e); }
+    elif (p >= 0) { store64(&_lb_d + k * 8, _F64V_DISP(p)); STI(S, e); }
+    else {
+        var sv[120];
+        _lb_put(&sv);
+        _lb_nx = 0 - 1;   # `mk(.. mk(..) ..)` replays these same tokens inside this value: a build of its own
+        _refuse_lossy_pair(S);
+        PCMPE(S);
+        _lb_get(&sv);
+        if (_lb_sp == 0) {
+            var d = _F64V_DISP(_lb_li) + k * _lb_w;
+            EVLANE_ST(S, d, _lb_w);
+            store64(&_lb_d + k * 8, d);
+        }
+    }
+    _expect_step(S, 11);
+    _expect_step(S, 5);
+    _lb_nx = e + 2;
+    _lb_k = k + 1;
+    if (_lb_k == _lb_n) { _lb_close(S); }
+    return 1;
+}
+# Every lane's value is worked out: the registers a vector is returned in are loaded. Win64 returns one through a
+# pointer, from memory, so there v is written, 16 bytes at a time as it is then read.
+fn _lb_close(S): i64 {
+    var li = _lb_li;
+    _lb_li = 0 - 1;
+    if (_lb_sp == 1 && _lb_z == 0) { EVSPLAT(S, _lb_w, _lb_n); }
+    else { EVLANES(S, _lb_w, _lb_n, _lb_z, &_lb_d); }
+    if (_ret_stash() > 0) { EVLANES_ST(S, _F64V_DISP(li), _lb_w * _lb_n); return 0; }
+    _lb_ri = li;
+    _lb_cp = GCP(S);
+    return 0;
+}
+# The vector load of `return v;`: 1 = the registers hold v already. Nothing is emitted between the last lane and it; if
+# that ever stops being true, v is not in memory either, so it is refused by name, never a wrong value.
+fn _lb_held(S, li): i64 {
+    if (_lb_ri < 0 || li != _lb_ri) { return 0; }
+    _lb_ri = 0 - 1;
+    if (_lb_cp != GCP(S)) { if (_had_error == 0) {
+            ERR_MSG(S, "internal: code between a vector's last lane and its return", 58);
+        } }
     return 1;
 }

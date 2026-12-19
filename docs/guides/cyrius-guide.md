@@ -5805,6 +5805,38 @@ fork predefines — the Win64 PE one included (value-form SIMD parameters
 and returns since v6.4.31) — and the overload dispatch routes
 `f32v4_add(&a, &b)` to the pointer form on every target.
 
+**What a value-form vector costs on x86 (6.7.23).** Three things compile to the instructions they name, inside a fn,
+whoever wrote the code: the compiler looks at its shape, not at a library name.
+
+- *An operation on locals.* `f64v_add(&r, &a, &b, 4)`, with `r`, `a` and `b` vector locals of exactly the lanes written
+  (2 or 4 for `f64v_*`, 4 or 8 for `f32v_*`; add, sub, mul, and div for `f64v_*`), is one packed operation for each 16
+  bytes: no address and no loop. The destination may be an operand too.
+- *A lane read.* `load64(&v + 8)`, or a `load8` / `load16` / `load32`, of a vector local at a written offset inside it is
+  one load. A lane reader that is inlined (`f64v4_lane1(v)`) makes no copy of `v`.
+- *A vector built and returned.* A body that declares a vector, stores each of its lanes once, in order, with
+  `store64` or `store32`, and returns it is built in registers:
+
+```
+#inline
+fn point(x, y, z): f64v4 {
+    var v: f64v4;
+    store64(&v, x);
+    store64(&v + 8, y);
+    store64(&v + 16, z);
+    store64(&v + 24, 0);
+    return v;
+}
+```
+
+  A lane's value may be any expression that does not name the vector; the values are worked out in the order they are
+  written. A written `0` takes no code, and the same parameter in every lane is a broadcast. A lane left out, stored
+  out of order or stored twice, or anything else between the declaration and the `return`, is the plain stores it was:
+  the same value, for more instructions. `*_make` and `*_splat` are such bodies, inlined where they are called (but not on
+  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`).
+
+Every other target computes the same values by the ordinary loads, stores and loops. Through 6.7.22 x86 did too, for
+four `f64` lanes and for every constructor: a loop over particle pairs on `f64v4` ran 292 instructions a pair, and 159 now.
+
 ### Runtime capability gating (x86)
 
 AVX2 and FMA are **not** the x86-64 baseline, so the 256-bit path is

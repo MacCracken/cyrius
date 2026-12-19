@@ -2203,6 +2203,10 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; 
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
 fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
 fn EVLANE_LD(S, disp, w): i64 { return 0; }
+fn EVLANE_ST(S, disp, w): i64 { return 0; }
+fn EVLANES(S, w, n, z, d): i64 { return 0; }
+fn EVSPLAT(S, w, n): i64 { return 0; }
+fn EVLANES_ST(S, disp, by): i64 { return 0; }
 
 # v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
 # (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED

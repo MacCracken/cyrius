@@ -3156,7 +3156,7 @@ fn _slase_past(S, p, disp, end): i64 {
             if (left == 0 || load8(b) != 0x66 || load8(b + 1) != 0x0F) { return p; }
             if (load8(b + 2) != 0x11 || (load8(b + 3) & 0xC7) != 0x85) { return p; }
             var d = (load32(b + 4) - disp) & 0xFFFFFFFF;
-            if (d < 16 || d > 0xFFFFFFF0) { return p; }   # the two overlap
+            if (d < 16 || d > 0xFFFFFFF0) { return p; }   # the two overlap (no emitter's do before such a load today)
             if (IS_JUMP_TARGET(S, p) == 1) { return p; }
             p = p + 8;
             left = left - 1;

@@ -231,6 +231,7 @@ fn _ila_body(S, fi): i64 {
         store64(&_ilb_ef + k * 8, 0);
         k = k + 1;
     }
+    if (_ila_build(S, fi, rec) == 1) { return 1; }
     var pk[72];   # what each open `(` belongs to: 1 a load, 2 a store, 0 anything else
     var d = 0;
     var due = 0;  # the parameter the next read must be, for the in-order rule
@@ -286,6 +287,44 @@ fn _ila_body(S, fi): i64 {
         if (c == 12) { i = _ila_attrs(S, i); }
     }
     if (due != pc) { st = 0; }
+    _ilb_st = st;
+    return 1;
+}
+
+# 6.7.23 — fn `fi`'s body builds a vector lane by lane and returns it (parse/expr/lanes.cyr `_lb_scan`), each lane one
+# parameter or a number: 1, with `_ilb_*` set as `_ila_body` sets them. Its stores are to a vector no argument can name,
+# so nothing is seen between its reads: the arguments may be anything when each is one lane's, in order, or when there is
+# one and it is every lane's, for that one is read once (`_ila_again`). CHANGELOG [6.7.23]
+fn _ila_build(S, fi, rec): i64 {
+    if (_AARCH64_BACKEND != 0) { return 0; }
+    if (_TARGET_CX != 0 || _cur_fn_coro == 1) { return 0; }
+    var by = 0;
+    if (_is_simd128(S, GFRS(S, fi)) == 1) { by = 16; }
+    if (_is_simd256(S, GFRS(S, fi)) == 1) { by = 32; }
+    if (by == 0) { return 0; }
+    var i = _ila_attrs(S, GFBS(S, fi));
+    if (TOKTYP(S, i) != 3 || TOKTYP(S, i + 1) != 2 || TOKTYP(S, i + 2) != 49) { return 0; }
+    if (TOKTYP(S, i + 3) != 2 || TOKTYP(S, i + 4) != 5) { return 0; }
+    var rt = _lb_scan(S, i + 5, TOKVAL(S, i + 1), by);
+    if (rt == 0 || _ls_at == 0) { return 0; }
+    if (_ila_attrs(S, rt + 3) != GFBE(S, fi)) { return 0; }
+    var pc = _inl_w(rec, 1);
+    var st = 1;
+    var due = 0;
+    var k = 0;
+    while (k < _ls_n) {
+        var b = load64(&_ls_b + k * 8);
+        if (TOKTYP(S, b) == 2) {
+            var p = _ila_param(S, rec, b);
+            if (p < 0) { return 0; }
+            if (p != due) { st = 0; }
+            due = due + 1;
+            store64(&_ilb_rd + p * 8, load64(&_ilb_rd + p * 8) + 1);
+        }
+        k = k + 1;
+    }
+    if (due != pc) { st = 0; }
+    if (_ls_sp == 1 && pc == 1 && due > 0) { st = 1; }
     _ilb_st = st;
     return 1;
 }
@@ -513,9 +552,14 @@ fn _ila_read(S, li): i64 {
     _fs_unhide(S, load64(r + 144));
     _ila_names(S, r, 0);
     STI(S, b);
+    # the vector the body is building is no name of the caller's either (`_lb_stmt`)
+    var hv = _lb_li;
+    var hn = 0 - 1;
+    if (hv >= 0) { hn = load64(S + 0x5D9D000 + hv * 8); SLNAME(S, hv, 0 - 1); }
     var fla = _inl_args_open();
     var lc = GFLC(S);
     _inl_arg_ra(S, load64(r), k, load64(r + 8));
+    if (hv >= 0) { SLNAME(S, hv, hn); }
     _inl_args_close(S, fla, lc);
     store64(r + 208, load64(r + 208) + GFLC(S) - lc);
     if (GTI(S) != load64(_ila_p(r, k, 1))) { if (_panic == 0) { ERR_EXPECT(S, 11); } }
@@ -536,6 +580,38 @@ fn _ila_read(S, li): i64 {
     var lt = _load_lt(S, li);
     if (lt == F64_TYID || lt == F32_TYID) { SESTYPE(S, lt); }
     else { _sl_load_marks(S, li); }
+    return 1;
+}
+# 1 = local slot `li` is a parameter whose argument is read in place: its slot holds nothing.
+fn _ila_held(li): i64 {
+    var r = _ila_on;
+    if (r == 0) { return 0; }
+    var k = li - load64(r + 24);
+    if (k < 0 || k >= load64(r + 16)) { return 0; }
+    if (load64(_ila_p(r, k, 0)) < 0) { return 0; }
+    return 1;
+}
+# The value at token `b`, a parameter, is the one just read: where its argument is read in place, counted, not read.
+fn _ila_again(S, b): i64 {
+    if (TOKTYP(S, b) != 2) { return 0; }
+    var li = FINDLOCAL(S, TOKVAL(S, b));
+    if (_ila_held(li) == 0) { return 0; }
+    var k = li - load64(_ila_on + 24);
+    store64(_ila_p(_ila_on, k, 3), load64(_ila_p(_ila_on, k, 3)) + 1);
+    return 1;
+}
+# 1 = `li` is an untyped parameter read in place and its argument a written 0: counted, not read.
+fn _ila_zero(S, li): i64 {
+    if (_ila_held(li) == 0) { return 0; }
+    var r = _ila_on;
+    var k = li - load64(r + 24);
+    var b = load64(_ila_p(r, k, 0));
+    if (load64(_ila_p(r, k, 1)) != b + 1) { return 0; }
+    if (TOKTYP(S, b) != 1) { return 0; }
+    if (TOKVAL(S, b) != 0) { return 0; }
+    var fi = load64(r);
+    if (_pbool_get(fi, k) != 0 || _inl_pw(GFINL(S, fi), k, 2) != 0) { return 0; }
+    store64(_ila_p(r, k, 3), load64(_ila_p(r, k, 3)) + 1);
     return 1;
 }
 # The replay of record `r` is over. Each argument was read as often as the scan counted, or the body reads a parameter

@@ -37,7 +37,6 @@
 # mutant: lane_by_address src/frontend/parse/expr/lanes.cyr _lane_ld "if (w == 0) { return 0; }" => "return 0;" -> "axis9: lanes"
 # mutant: lane_of_the_copy src/frontend/parse/expr/lanes.cyr _lane_ld "if (_prov_calm(S, GTI(S)) == 1) { li = src; }" => "" -> "axis9: lanes"
 # mutant: halves_crossed src/backend/x86/float.cyr EMIT_VEC_DIRECT2 "_vmov_bp(S, 0x10, 3, db + 16);" => "_vmov_bp(S, 0x10, 3, db);" -> "axis10"
-# mutant: overlap_ignored src/frontend/parse/fn/def.cyr _slase_past "if (d < 16 || d > 0xFFFFFFF0) { return p; }" => "" -> "axis10"
 # mutant: write_unseen src/frontend/parse/expr/intrin.cyr _prov_dst_ok "if (li == _prov_s0 || li == _prov_s1) { return 0; }" => "" -> "axis10"
 # mutant: later_argument_unseen src/frontend/parse/fn/inline.cyr _inl_prov_arg "if (_ila_arg(S, b, GTI(S)) != 2) { _prov_reset(); }" => "" -> "axis10"
 set -u

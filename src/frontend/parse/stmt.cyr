@@ -1139,6 +1139,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # Expression statements: syscall(...); store8(...);
     # 6.7.14: their `;` through `_expect_step` — an unclosed `syscall(60, 0;` then a `for` stepped the `for`.
     if (typ == 24) { PCMPE(S); _expect_step(S, 5); return 0; }
+    if (_lb_stmt(S, typ) == 1) { return 0; }   # 6.7.23: a lane of a vector the body builds and returns
     if (typ == 26) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 45) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 46) { PCMPE(S); _expect_step(S, 5); return 0; }

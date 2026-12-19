@@ -492,6 +492,70 @@ fn EVLANE_LD(S, disp, w): i64 {
     return 0;
 }
 
+# [rbp+disp] = the low `w` bytes (8 or 4) of rax: a lane's value, put by until every lane's is known (`_lb_stmt`).
+fn EVLANE_ST(S, disp, w): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) { EB(S, 0x48); }
+    EB(S, 0x89); EB(S, 0x85);
+    EDISP32(S, disp);
+    return 0;
+}
+# xmm`x` = the `w`-byte lane at [rbp+disp], the lanes above it 0 (movsd / movss), or 0 where the lane is (xorps).
+fn _vlane_in(S, w, x, zero, disp): i64 {
+    if (zero == 1) { EB(S, 0x0F); EB(S, 0x57); EB(S, 0xC0 + x * 9); return 0; }
+    if (w == 8) { EB(S, 0xF2); } else { EB(S, 0xF3); }
+    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x85 + (x << 3));
+    EDISP32(S, disp);
+    return 0;
+}
+# xmm`x` = the 16 bytes of lanes from lane `k` on: bit j of `z` = lane j is 0, else its value is at [rbp + d[j]]. Four
+# f32 lanes go through xmm3-xmm5.
+fn _vlane_half(S, w, x, k, z, d): i64 {
+    _vlane_in(S, w, x, (z >> k) & 1, load64(d + k * 8));
+    if (w == 8) {
+        if (((z >> (k + 1)) & 1) == 1) { return 0; }
+        EB(S, 0x66); EB(S, 0x0F); EB(S, 0x16); EB(S, 0x85 + (x << 3));   # movhpd
+        EDISP32(S, load64(d + k * 8 + 8));
+        return 0;
+    }
+    _vlane_in(S, w, 3, (z >> (k + 1)) & 1, load64(d + k * 8 + 8));
+    _vlane_in(S, w, 4, (z >> (k + 2)) & 1, load64(d + k * 8 + 16));
+    _vlane_in(S, w, 5, (z >> (k + 3)) & 1, load64(d + k * 8 + 24));
+    _VK_OP(S, 0, 0x14, 0xC3 + (x << 3));   # unpcklps x, xmm3
+    _VK_OP(S, 0, 0x14, 0xE5);              # unpcklps xmm4, xmm5
+    _VK_OP(S, 0, 0x16, 0xC4 + (x << 3));   # movlhps x, xmm4
+    return 0;
+}
+# xmm0 (and xmm1 for 32 bytes) = `n` lanes of `w` bytes, as a vector is returned. CHANGELOG [6.7.23]
+fn EVLANES(S, w, n, z, d): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _vlane_half(S, w, 0, 0, z, d);
+    if (w * n == 32) { _vlane_half(S, w, 1, 16 / w, z, d); }
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# The same, every lane the low `w` bytes of rax.
+fn EVSPLAT(S, w, n): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) {
+        EMOVQ_X0_A(S);
+        _VK_OP(S, 0x66, 0x14, 0xC0);            # unpcklpd xmm0, xmm0
+    } else {
+        _VK_OP(S, 0x66, 0x6E, 0xC0);            # movd xmm0, eax
+        _VK_OP(S, 0, 0xC6, 0xC0); EB(S, 0);     # shufps xmm0, xmm0, 0
+    }
+    if (w * n == 32) { _VK_OP(S, 0, 0x28, 0xC8); }   # movaps xmm1, xmm0
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# [rbp+disp] = the `by` bytes of xmm0 (and xmm1).
+fn EVLANES_ST(S, disp, by): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _vmov_bp(S, 0x11, 0, disp);
+    if (by == 32) { _vmov_bp(S, 0x11, 1, disp + 16); }
+    return 0;
+}
+
 fn EMIT_F32V_LOOP(S, op, vbase): i64 {
     var tail = _simd_tail(4);
     var top = _VK_OPEN(S, 4, tail);

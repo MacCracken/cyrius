@@ -28,9 +28,16 @@
 # v5.10.39 (this slot) closes the arc with value-form wrappers
 # + parser-side `&IDENT → _ptr` overload routing.
 
+# --- Constructors and lane readers: inlined, and by their shape (6.7.23) ---
+# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value. On x86
+# the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the SIMD section), so a splat is
+# written out: its value is worked out once and broadcast. `f32v8_make` has more parameters than `#inline` takes, and
+# `f32v8_splat` more tokens; both are called. CHANGELOG [6.7.23]
+
 # --- f64v2 constructor ---
 
 # Build an f64v2 from two i64 bit patterns.
+#inline
 fn f64v2_make(lo_bits, hi_bits): f64v2 {
     var v: f64v2;
     store64(&v + 0, lo_bits);
@@ -39,18 +46,24 @@ fn f64v2_make(lo_bits, hi_bits): f64v2 {
 }
 
 # Broadcast one f64 bit-pattern across both lanes: {x, x}.
+#inline
 fn f64v2_splat(x_bits): f64v2 {
-    return f64v2_make(x_bits, x_bits);
+    var v: f64v2;
+    store64(&v + 0, x_bits);
+    store64(&v + 8, x_bits);
+    return v;
 }
 
 # --- f64v2 pointer-form (universal — all targets) ---
 
 # Extract lo half (pointer form). Parser routes `f64v2_lo(&x)` here.
+#inline
 fn f64v2_lo_ptr(p): i64 {
     return load64(p + 0);
 }
 
 # Extract hi half (pointer form).
+#inline
 fn f64v2_hi_ptr(p): i64 {
     return load64(p + 8);
 }
@@ -119,6 +132,7 @@ fn f64v2_sqrt_ptr(a_ptr): f64v2 {
 # --- f64v4 constructor ---
 
 # Build an f64v4 from four i64 bit patterns.
+#inline
 fn f64v4_make(b0, b1, b2, b3): f64v4 {
     var v: f64v4;
     store64(&v + 0, b0);
@@ -129,19 +143,29 @@ fn f64v4_make(b0, b1, b2, b3): f64v4 {
 }
 
 # Broadcast one f64 bit-pattern across all four lanes: {x, x, x, x}.
+#inline
 fn f64v4_splat(x_bits): f64v4 {
-    return f64v4_make(x_bits, x_bits, x_bits, x_bits);
+    var v: f64v4;
+    store64(&v + 0, x_bits);
+    store64(&v + 8, x_bits);
+    store64(&v + 16, x_bits);
+    store64(&v + 24, x_bits);
+    return v;
 }
 
 # --- f64v4 pointer-form (universal — all targets) ---
 
 # Lane 0 extractor (pointer form).
+#inline
 fn f64v4_lane0_ptr(p): i64 { return load64(p + 0); }
 # Lane 1 extractor (pointer form).
+#inline
 fn f64v4_lane1_ptr(p): i64 { return load64(p + 8); }
 # Lane 2 extractor (pointer form).
+#inline
 fn f64v4_lane2_ptr(p): i64 { return load64(p + 16); }
 # Lane 3 extractor (pointer form).
+#inline
 fn f64v4_lane3_ptr(p): i64 { return load64(p + 24); }
 
 # --- f64v4 arithmetic: the 128-bit kernel, no per-call dispatch (v6.5.60 / v6.5.62) ---
@@ -235,6 +259,7 @@ fn f64v4_sqrt_ptr(a_ptr): f64v4 {
 # lands in Phase 5). Consumers pass f32 values as their i32 bit patterns (f32_from).
 
 # Build an f32v4 from four i32 (f32-bit) patterns — 4-byte lanes.
+#inline
 fn f32v4_make(a, b, c, d): f32v4 {
     var v: f32v4;
     store32(&v + 0, a);
@@ -245,17 +270,27 @@ fn f32v4_make(a, b, c, d): f32v4 {
 }
 
 # Broadcast one f32 bit-pattern across all four lanes.
+#inline
 fn f32v4_splat(x_bits): f32v4 {
-    return f32v4_make(x_bits, x_bits, x_bits, x_bits);
+    var v: f32v4;
+    store32(&v + 0, x_bits);
+    store32(&v + 4, x_bits);
+    store32(&v + 8, x_bits);
+    store32(&v + 12, x_bits);
+    return v;
 }
 
 # Extract lane 0 (pointer form). Parser routes f32v4_lane0(&v) here.
+#inline
 fn f32v4_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form). Parser routes f32v4_lane1(&v) here.
+#inline
 fn f32v4_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form). Parser routes f32v4_lane2(&v) here.
+#inline
 fn f32v4_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form). Parser routes f32v4_lane3(&v) here.
+#inline
 fn f32v4_lane3_ptr(p): i64 { return load32(p + 12); }
 
 # Packed f32v4 arithmetic — addps/subps/mulps. **CROSS-ARCH as of SIMD Phase 5
@@ -415,24 +450,41 @@ fn f32v8_make(a, b, c, d, e, f, g, h): f32v8 {
 
 # Broadcast one f32 bit-pattern across all eight lanes.
 fn f32v8_splat(x_bits): f32v8 {
-    return f32v8_make(x_bits, x_bits, x_bits, x_bits, x_bits, x_bits, x_bits, x_bits);
+    var v: f32v8;
+    store32(&v + 0, x_bits);
+    store32(&v + 4, x_bits);
+    store32(&v + 8, x_bits);
+    store32(&v + 12, x_bits);
+    store32(&v + 16, x_bits);
+    store32(&v + 20, x_bits);
+    store32(&v + 24, x_bits);
+    store32(&v + 28, x_bits);
+    return v;
 }
 
 # Extract lane 0 (pointer form).
+#inline
 fn f32v8_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form).
+#inline
 fn f32v8_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form).
+#inline
 fn f32v8_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form).
+#inline
 fn f32v8_lane3_ptr(p): i64 { return load32(p + 12); }
 # Extract lane 4 (pointer form).
+#inline
 fn f32v8_lane4_ptr(p): i64 { return load32(p + 16); }
 # Extract lane 5 (pointer form).
+#inline
 fn f32v8_lane5_ptr(p): i64 { return load32(p + 20); }
 # Extract lane 6 (pointer form).
+#inline
 fn f32v8_lane6_ptr(p): i64 { return load32(p + 24); }
 # Extract lane 7 (pointer form).
+#inline
 fn f32v8_lane7_ptr(p): i64 { return load32(p + 28); }
 
 # Packed add (pointer form) — 2×SSE addps, no per-call dispatch (v6.5.62). Routes f32v8_add(&x, &y).
@@ -520,20 +572,33 @@ fn f32v4_dot_ptr(a_ptr, b_ptr): i64 {
 # tests/tcyr/crossos/simd_ints_neon.tcyr (ecb/ach/cass/pi).
 
 # Build an i32v4 from four i32 values.
+#inline
 fn i32v4_make(a, b, c, d): i32v4 {
     var v: i32v4;
     store32(&v + 0, a); store32(&v + 4, b); store32(&v + 8, c); store32(&v + 12, d);
     return v;
 }
 # Broadcast one i32 across all four lanes.
-fn i32v4_splat(x): i32v4 { return i32v4_make(x, x, x, x); }
+#inline
+fn i32v4_splat(x): i32v4 {
+    var v: i32v4;
+    store32(&v + 0, x);
+    store32(&v + 4, x);
+    store32(&v + 8, x);
+    store32(&v + 12, x);
+    return v;
+}
 # Extract lane 0 (pointer form). Routes i32v4_lane0(&v) here.
+#inline
 fn i32v4_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form).
+#inline
 fn i32v4_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form).
+#inline
 fn i32v4_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form).
+#inline
 fn i32v4_lane3_ptr(p): i64 { return load32(p + 12); }
 # Packed add (pointer form) — paddd over the 4 lanes.
 fn i32v4_add_ptr(a_ptr, b_ptr): i32v4 { var r: i32v4; iv_add(&r, a_ptr, b_ptr, 4, 4); return r; }
@@ -559,9 +624,16 @@ fn i8v16_add_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_add(&r, a_ptr, b_ptr, 1
 fn i8v16_sub_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_sub(&r, a_ptr, b_ptr, 16, 1); return r; }
 
 # Build an i64v2 from two i64 values.
+#inline
 fn i64v2_make(a, b): i64v2 { var v: i64v2; store64(&v + 0, a); store64(&v + 8, b); return v; }
 # Broadcast one i64 across both lanes.
-fn i64v2_splat(x): i64v2 { return i64v2_make(x, x); }
+#inline
+fn i64v2_splat(x): i64v2 {
+    var v: i64v2;
+    store64(&v + 0, x);
+    store64(&v + 8, x);
+    return v;
+}
 # Packed add (pointer form) — paddq over the 2 lanes.
 fn i64v2_add_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_add(&r, a_ptr, b_ptr, 2, 8); return r; }
 # Packed sub (pointer form) — psubq.
