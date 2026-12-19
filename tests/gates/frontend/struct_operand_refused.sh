@@ -43,7 +43,15 @@
 # mutant: pointer_parameter_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "    var ps = _pa_bv(S, fi, ord);" => "    var ps = GFPSID(S, fi, ord);" -> "K3 "
 # mutant: tag_said_twice src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_eu_tagd(S, b) == 1) { return 1; }" => "" -> "S13 "
 # mutant: tuple_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_tup_is(S, ps) == 1) { return 0; }" => "" -> "K6 "
-# mutant: one_branch_is_enough src/frontend/parse/fn/call_args.cyr _sfs_ifc "if (_sfs_const(S, i + 1, c) == 0) { return 0; }" => "if (_sfs_const(S, i + 1, c) == 1) { return 1; }" -> "K2 "
+# mutant: one_branch_is_enough src/frontend/parse/fn/call_args.cyr _sfs_ifc "if (_sfs_const(S, i + 1, c) == 0) { return 0; }" => "if (_sfs_const(S, i + 1, c) == 1) { return c + 1; }" -> "K2 "
+# mutant: if_operand_unread src/frontend/parse/fn/call_args.cyr _sfs_const "elif (t == 15) { b = _sfs_ifc(S, b); }" => "" -> "S19 "
+# mutant: float_compared_unread src/frontend/parse/fn/call_args.cyr _sfs_const "t == 1 || t == 61 ||" => "t == 1 ||" -> "S8 "
+# mutant: bool_const_unread src/frontend/parse/fn/call_args.cyr _sfs_name "if (k < 2 || k == 3) { return 0; }" => "return 0;" -> "S8 "
+# mutant: local_bool_const_unread src/frontend/parse/fn/call_args.cyr _sfs_nkind "if (_lc_n > 0) {" => "if (0 == 1) {" -> "S17 "
+# mutant: string_const_judged src/frontend/parse/fn/call_args.cyr _sfs_name "k < 2 || k == 3" => "k < 2" -> "K5 "
+# mutant: closure_const_unread src/frontend/parse/fn/call_args.cyr _sfs_name "    _cl_capturing = 0;" => "" -> "S18 "
+# mutant: capture_judged src/frontend/parse/fn/call_args.cyr _sfs_name "if (cc == 1) { if (_cl_snap_find(S, TOKVAL(S, i)) >= 0) { return 0; } }" => "" -> "K7 "
+# mutant: hiding_local_judged src/frontend/parse/fn/call_args.cyr _sfs_nkind "if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }" => "" -> "K7 "
 # mutant: type_unwrapped src/frontend/parse/expr/term.cyr _op_in "if (_pw_end != e) { return 0; }" => "return 0;" -> "T1 "
 set -u
 G=struct_operand_refused
@@ -144,7 +152,7 @@ refused T4 "q * ((mkp())) * 2" "$(diff 7:12 mkp Q_mul)" "${Q}${M}return q * ((mk
 refused T5 "... and the next statement's own error" "$(diff 7:11 p Q_add)\nerror:<source>:8:8: undefined variable 'zz' (missing include or enum?)" "${Q}${M}q.a = q + ((p));\nreturn zz; $X"
 runs T6 "q + ((q)) is that struct" "${Q}${M}return q + ((q)); $X"
 
-V='include "lib/syscalls.cyr"\nstruct R { a: f64; b: f64; }\nstruct W { a: i64; b: i64; c: i64; }\nstruct N { v: i64; }\nenum E: union { P(W); Z(); }\nenum C { EA = 7; }\nconst K = 5;\nconst KF = 2.5;\nimpl R { fn mul(self, o: R): f64 { return self.a * o.a; } }\nfn W_add(a: W, b: W): i64 { return b.c; }\nfn E_mul(a: E, b: E): i64 { return b.tag; }\nfn take(o: R): f64 { return o.a; }\nfn tw(n: i64, o: W): i64 { return o.c + n; }\nfn te(e: E): i64 { return e.tag; }\nfn tt(t: (i64, i64)): i64 { return t.0; }\nfn tn(n: N): i64 { return n.v; }\nfn tp(p: *W): i64 { if (p == 0) { return 4; } return p.c; }\nfn gen<T>(x: T, n: i64): i64 { return n; }\nfn fl(): f64 { return 2.0; }\nfn mw(v): W { var w: W; w.a = v; w.b = v; w.c = v; return w; }\n'
+V='include "lib/syscalls.cyr"\nstruct R { a: f64; b: f64; }\nstruct W { a: i64; b: i64; c: i64; }\nstruct N { v: i64; }\nenum E: union { P(W); Z(); }\nenum C { EA = 7; }\nconst K = 5;\nconst KF = 2.5; const KB = true; const KS = "0123456701234567\\t\\0\\0\\0\\0\\0\\0\\0";\nimpl R { fn mul(self, o: R): f64 { return self.a * o.a; } }\nfn W_add(a: W, b: W): i64 { return b.c; }\nfn E_mul(a: E, b: E): i64 { return b.tag; }\nfn take(o: R): f64 { return o.a; }\nfn tw(n: i64, o: W): i64 { return o.c + n; }\nfn te(e: E): i64 { return e.tag; }\nfn tt(t: (i64, i64)): i64 { return t.0; }\nfn tn(n: N): i64 { return n.v; }\nfn tp(p: *W): i64 { if (p == 0) { return 4; } return p.c; }\nfn gen<T>(x: T, n: i64): i64 { return n; }\nfn fl(): f64 { return 2.0; }\nfn mw(v): W { var w: W; w.a = v; w.b = v; w.c = v; return w; }\n'
 Y='fn main(): i64 { var q = R { 4.5, 1.0 }; var w = mw(9); var d: f64 = 2.0; var f: f32 = 2.0; var n = 5; var e: E = Z(); var r: f64 = 0.0; var i = 0;\n'
 # no <line:col> <what> <the parameter, of which fn, and what it takes>
 no() { printf '%s' "error:<source>:$1: cannot pass $2 to $3"; }
@@ -161,8 +169,11 @@ refused S4 "a whole term: w + 2 * 3, w + d * 2.0, w + sizeof(W)" "$(no 22:9 'an 
 refused S5 "a method and its fn by name" "$(no 22:11 'an f64' "$RM")\n$(no 23:14 'an integer' "$RM")" "${V}${Y}r = q.mul(2.0);\nr = R_mul(q, 5);\nreturn 0; $X"
 refused S6 "a free call: 2.0, 5, d, (5), K, 0" "$(no 22:10 'an f64' "$TK")\n$(no 23:10 'an integer' "$TK")\n$(no 24:10 'an f64' "$TK")\n$(no 25:10 'an integer' "$TK")\n$(no 26:10 'an integer' "$TK")\n$(no 27:10 'an integer' "$TK")" "${V}${Y}r = take(2.0);\nr = take(5);\nr = take(d);\nr = take((5));\nr = take(K);\nr = take(0);\nreturn 0; $X"
 refused S7 "... an expression: -5, 2 * 3, d * 2.0, q.a, fl()" "$(no 22:10 'an integer' "$TK")\n$(no 23:10 'an integer' "$TK")\n$(no 24:10 'an f64' "$TK")\n$(no 25:10 'an f64' "$TK")\n$(no 26:10 'an f64' "$TK")" "${V}${Y}r = take(-5);\nr = take(2 * 3);\nr = take(d * 2.0);\nr = take(q.a);\nr = take(fl());\nreturn 0; $X"
-refused S8 "... a bool constant" "$(no 22:10 'a bool' "$TK")\n$(no 23:10 'a bool' "$TK")" "${V}${Y}r = take(true);\nr = take(1 == 1);\nreturn 0; $X"
-refused S9 "... an if expression, its every branch one" "$(no 22:10 'an f64' "$TK")\n$(no 23:10 'an integer' "$TK")" "${V}${Y}r = take(if (n == 5) { 2.0 } else { 3.0 });\nr = take(if (n == 5) { 5 } elif (n == 6) { K } else { 6 });\nreturn 0; $X"
+refused S8 "... a bool constant: true, 1 == 1, KB, (KB), !KB, KB && true, KF > 1.0, 2.0 == 2.5" "$(no 22:10 'a bool' "$TK")\n$(no 23:10 'a bool' "$TK")\n$(no 24:10 'a bool' "$TK")\n$(no 25:10 'a bool' "$TK")\n$(no 26:10 'a bool' "$TK")\n$(no 27:10 'a bool' "$TK")\n$(no 28:10 'a bool' "$TK")\n$(no 29:10 'a bool' "$TK")" "${V}${Y}r = take(true);\nr = take(1 == 1);\nr = take(KB);\nr = take((KB));\nr = take(!KB);\nr = take(KB && true);\nr = take(KF > 1.0);\nr = take(2.0 == 2.5);\nreturn 0; $X"
+refused S17 "... a bool const in an operator, a local one, and one at top level" "$(no 22:9 'a bool' "$WA")\n$(no 23:42 'a bool' "$TK")\n$(no 24:9 'a bool' "$WA")\n$(no 26:28 'a bool' "$TK")" "${V}${Y}i = w + KB;\nconst LB = !KB; const LF = 1.5; r = take(LB);\ni = w + (LF > 1.0);\nreturn 0; }\nvar G: f64 = 0.0; G = take(KB);\nsyscall(60, main());\n"
+refused S18 "... a constant's name in a closure that captures" "$(no 23:19 'an integer' "$TW")\n$(no 24:19 'a bool' "$TW")\n$(no 25:19 'an integer' "$TW")\n$(no 26:19 'an integer' "$TW")" "${V}${Y}var cap = 3;\nvar c = |x| tw(x, K) + cap;\nvar g = |x| tw(x, KB) + cap;\nvar h = |x| tw(x, EA) + cap;\nvar k = |x| tw(x, C.EA) + cap;\nreturn fncall1(c, 1) + fncall1(g, 1) + fncall1(h, 1) + fncall1(k, 1); $X"
+refused S9 "... an if expression, its every branch one" "$(no 22:10 'an f64' "$TK")\n$(no 23:10 'an integer' "$TK")\n$(no 24:10 'a bool' "$TK")" "${V}${Y}r = take(if (n == 5) { 2.0 } else { 3.0 });\nr = take(if (n == 5) { 5 } elif (n == 6) { K } else { 6 });\nr = take(if (n == 5) { KB } else { false });\nreturn 0; $X"
+refused S19 "... and that one an operand: (if ..) + 3, 3 * (if ..), -(if ..)" "$(no 22:10 'an integer' "$TK")\n$(no 23:10 'an integer' "$TK")\n$(no 24:10 'an integer' "$TK")" "${V}${Y}r = take((if (n == 5) { 1 } else { 2 }) + 3);\nr = take(3 * (if (n == 5) { 1 } else { 2 }));\nr = take(-(if (n == 5) { 1 } else { 2 }));\nreturn 0; $X"
 refused S10 "... the second argument, named, and a tail call" "$(no 21:48 'an f64' "$TW")\n$(no 24:11 'an integer' "$TW")\n$(no 25:17 'an integer' "$TW")" "${V}fn tail(d: f64): i64 { var z = 1; return tw(1, d); }\n${Y}\ni = tw(1, 5);\ni = tw(n: 1, o: 5);\nreturn 0; $X"
 refused S11 "a generic's parameter at a struct" "$(no 22:12 'an integer' "struct parameter 'x' of 'gen<W>' - it takes the struct 'W'")\n$(no 23:12 'an f64' "struct parameter 'x' of 'gen<W>' - it takes the struct 'W'")" "${V}${Y}i = gen<W>(5, 1);\ni = gen<W>(d, 1);\nreturn 0; $X"
 refused S12 "an inline enum, and a variant's payload" "$(no 22:8 'an integer' "enum parameter 'e' of 'te' - it takes the enum 'E'")\n$(no 23:9 'an f64' "enum parameter 'b' of 'E_mul' - it takes the enum 'E'")\n$(no 24:7 'an integer' "the payload of 'P' - it takes the struct 'W'")" "${V}${Y}i = te(5);\ni = e * d;\ne = P(5);\nreturn 0; $X"
@@ -174,10 +185,11 @@ runs K1 "an address, a pointer, a handle, an untyped word" "${V}${Y}var p: *R = 
 runs K2 "an if expression with an address in a branch" "${V}${Y}var u = &w; i = tw(0, if (n == 5) { u } else { 0 });\nreturn i; $X"
 runs K3 "a *W parameter takes 0" "${V}${Y}return tp(0) + 5; $X"
 runs K4 "a number is the word of a struct of 8 bytes" "${V}${Y}return tn(4) + tn(K); $X"
-runs K5 "a string is an address" "${V}${Y}return tw(0, \"0123456701234567\\\\t\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\"); $X"
+runs K5 "a string is an address, a string const's too" "${V}${Y}return tw(0, \"0123456701234567\\\\t\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\") + tw(0, KS) - 9; $X"
+runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB, n): i64 { return tw(n, KB); }\n${Y}var KB = &w; var K = &w; var EA = &w; var cap = 3;\nvar c = |x| tw(x, K) + cap; var g = |x| tw(x, KB) + cap; var h = |x| tw(x, EA) + cap; var k = |KB| tw(0, KB) + cap;\nif (tw(0, KB) + tw(0, (KB)) + (w + KB) + tk(&w, 0) != 36) { return 1; }\nif (fncall1(c, 0) + fncall1(g, 0) + fncall1(h, 0) + fncall1(k, &w) != 48) { return 2; } return 9; $X"
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((160 - SKIPS))
+FLOOR=$((176 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"

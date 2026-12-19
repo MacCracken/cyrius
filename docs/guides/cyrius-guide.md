@@ -3051,8 +3051,9 @@ where `b.n` was 8, and `q + mkp()` or `sl(p)` for `sl(s: Str)` SIGSEGV'd.
 
 ⚠ **A float or a constant into a by-value struct over 8 bytes is refused (6.7.23).** Such a parameter takes the
 struct's address, and a number is none: `take(2.0)`, `take(d)` with `d: f64` or `f32`, `take(5)`, `take(K)` of a
-`const` or an enum constant, `take(0)`, `take(true)`, through a call, a method, a named, tail or generic call and an
-operator's right operand (`q * 2.0`), into an inline enum and a variant's payload too: *cannot pass an f64 to struct
+number's or a bool's `const` or an enum constant, `take(0)`, `take(true)`, `take(K > 1.0)`, operators on them and an
+`if` expression whose every branch is one, through a call, a method, a named, tail or generic call and an operator's
+right operand (`q * 2.0`), into an inline enum and a variant's payload too: *cannot pass an f64 to struct
 parameter 'o' of 'take' - it takes the struct 'R'*. Through 6.7.22 each compiled and crashed when the call ran. `&q`, a
 `*R`, a handle, an untyped variable and a string are addresses and pass.
 

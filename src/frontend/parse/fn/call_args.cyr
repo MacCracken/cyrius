@@ -1309,6 +1309,7 @@ fn _tal_end(ints, bools, opnd): i64 {
 # `ord` of `fi`, the tokens [b, cursor) just parsed; `en` the errors before it, so its own is the only one. 1 = refused
 # (pushed all the same, the parse in step; no binary is written). CHANGELOG [6.7.23]
 fn _sfs_arg(S, fi, ord, b, en): i64 {
+    if (fi < 0) { return 0; }   # an operator no fn defines (`_op_rhs`): no row to read, its own error is the only one
     if (_pm_struct(fi, ord) == 0) { return 0; }
     if (_err_n + _tsc_n != en) { return 0; }
     var ps = _pa_bv(S, fi, ord);
@@ -1356,36 +1357,60 @@ fn _sfs_tail(S, fi, ord, ps): i64 {
     PRSTR("'");
     return 0;
 }
-# 1 = the value [b, e) is a constant: integer literals, `true` / `false`, integer const and enum constant names (no
-# local in the way: `_cf_fac_at`) and `sizeof` / `offsetof`, joined by operators and parentheses; or an if-expression
-# whose every branch is one. `*` and `&` only between two operands, as `_tal_scan` has them.
+# 1 = the value [b, e) is a constant: integer and float literals, `true` / `false`, const and enum constant names
+# (`_sfs_name`; a string's is an address), `sizeof` / `offsetof` and if-expressions whose every branch is one, joined by
+# operators and parentheses. A float one is judged by its type before this: here it stands in a comparison, whose value
+# is a bool. `*` and `&` only between two operands, as `_tal_scan` has them.
 fn _sfs_const(S, b, e): i64 {
-    var k = _op_in(S, b, e);
-    b = b + k;
-    e = e - k;
-    if (TOKTYP(S, b) == 15) { return _sfs_ifc(S, b, e); }
     var opnd = 0;
     while (b < e) {
         var t = TOKTYP(S, b);
         if (opnd == 1) {
             if (t != 11) { if (_tal_binop(t) == 0) { return 0; } opnd = 0; }
             b = b + 1;
-        } elif (t == 169 || t == 170) {
-            opnd = 1;
-            b = b + 1;
         } elif (t == 10 || t == 7 || t == 37 || t == 171) { b = b + 1; }
-        elif (t == 2 && _gs_sizeof_at(S, b) == 1) {
+        else {
             opnd = 1;
-            b = _call_close(S, b + 1) + 1;
-        } else {
-            if (_cf_fac_at(S, b) == 0) { return 0; }
-            opnd = 1;
-            b = _cf_e;
+            if (t == 1 || t == 61 || t == 169 || t == 170) { b = b + 1; }
+            elif (t == 15) { b = _sfs_ifc(S, b); }
+            elif (t != 2) { return 0; }
+            elif (_gs_sizeof_at(S, b) == 1) { b = _call_close(S, b + 1) + 1; }
+            else { b = _sfs_name(S, b); }
+            if (b == 0) { return 0; }
         }
     }
     return opnd;
 }
-fn _sfs_ifc(S, i, e): i64 {
+# The token after the constant named at `i`, 0 when that name is none, in the order a read resolves it (`_pf_ident`).
+# `_cf_fac_at` folds an integer const and an enum constant, bare or `E.A`, but none in a closure that captures: there a
+# name is a capture or what it is outside. A bool or a float const it does not fold.
+fn _sfs_name(S, i): i64 {
+    var cc = _cl_capturing;
+    if (cc == 1) { if (_cl_snap_find(S, TOKVAL(S, i)) >= 0) { return 0; } }
+    _cl_capturing = 0;
+    var r = _cf_fac_at(S, i);
+    _cl_capturing = cc;
+    if (r == 1) { return _cf_e; }
+    if (_cf_tail(TOKTYP(S, i + 1)) == 0) { return 0; }
+    var k = _sfs_nkind(S, i, TOKVAL(S, i));
+    if (k < 2 || k == 3) { return 0; }
+    return i + 1;
+}
+# The kind (`_cst_vkind`'s: 2 f64, 3 string, 4 bool, 6 f32) of the const `noff` names at token `i`, 0 for a local's
+# name, another file's private const (refused where it is read) and any other name.
+fn _sfs_nkind(S, i, noff): i64 {
+    if (_lc_n > 0) {
+        var lc = _lc_find(S, noff);
+        if (lc >= 0) { return L64(_lc_tab + lc * 48 + 24) + 1; }
+    }
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_gvk_name_ok(S, i) == 0) { return 0; }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    return _cst_vkind(S, vi);
+}
+# The token after the if-expression at `i` when its every branch is a constant, else 0.
+fn _sfs_ifc(S, i): i64 {
     var t = 15;
     while (t == 15 || t == 50 || t == 23) {
         i = i + 1;
@@ -1395,7 +1420,7 @@ fn _sfs_ifc(S, i, e): i64 {
         var c = _tok_skip_block(S, i, GTCNT(S) - 1);
         if (_sfs_const(S, i + 1, c) == 0) { return 0; }
         i = c + 1;
-        if (t == 23) { return i == e; }
+        if (t == 23) { return i; }
         t = TOKTYP(S, i);
         if (t == 15) { return 0; }
     }
