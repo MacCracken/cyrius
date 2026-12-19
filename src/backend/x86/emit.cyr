@@ -6251,6 +6251,17 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
     return 0;
 }
 
+# The vector load of `return v;`: 1 = the registers hold v already. Nothing is emitted between the last lane and it; if
+# that ever stops being true, v is not in memory either, so it is refused by name, never a wrong value.
+fn _lb_held(S, li): i64 {
+    if (_lb_ri < 0 || li != _lb_ri) { return 0; }
+    _lb_ri = 0 - 1;
+    if (_lb_cp != GCP(S)) { if (_had_error == 0) {
+            ERR_MSG(S, "internal: code between a vector's last lane and its return", 58);
+        } }
+    return 1;
+}
+
 # v5.10.28 — emit f64v2 pair-register return load:
 #   mov rax, [rbp - (idx+1)*8]   (lo half — bottom-of-struct, named slot)
 #   mov rdx, [rbp - idx*8]       (hi half — anonymous filler slot above)

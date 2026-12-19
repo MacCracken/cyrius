@@ -62,7 +62,6 @@ _ir_uses_rcx a64 a64m a64n cx
 _ir_write_emovi_at a64 a64m a64n cx
 _prof_clock_ns a64 a64m a64n win x86m
 _prov_kill a64 a64m a64n cx
-_prov_read a64 a64m a64n cx
 _simd_tail cx
 _wp_data_end a64 a64m a64n cx
 _wp_data_fix a64 a64m a64n cx

@@ -70,7 +70,8 @@ fn _lane_ld(S, typ): i64 {
 # body is known by its SHAPE, whoever wrote it and whatever it is called: a vector declared, each of its lanes stored
 # once, in order, by a store of the lane's width, and returned, with nothing between and no value naming it. So v is
 # never seen in memory: each value is worked out where it is written, in order, and the lanes are gathered by loads of
-# their own width at the last one; `return v;` finds the registers loaded (`_lb_held`). A value that is one parameter of
+# their own width at the last one; `return v;` finds the registers loaded (x86/emit.cyr `_lb_held`). A value that is one
+# parameter of
 # this fn is read from its slot, a written 0 takes no code, and one value in every lane is a broadcast from rax.
 # Anything else (a lane left out, out of order, of another width) is the stores it was. x86.
 # issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
@@ -291,14 +292,4 @@ fn _lb_close(S): i64 {
     _lb_ri = li;
     _lb_cp = GCP(S);
     return 0;
-}
-# The vector load of `return v;`: 1 = the registers hold v already. Nothing is emitted between the last lane and it; if
-# that ever stops being true, v is not in memory either, so it is refused by name, never a wrong value.
-fn _lb_held(S, li): i64 {
-    if (_lb_ri < 0 || li != _lb_ri) { return 0; }
-    _lb_ri = 0 - 1;
-    if (_lb_cp != GCP(S)) { if (_had_error == 0) {
-            ERR_MSG(S, "internal: code between a vector's last lane and its return", 58);
-        } }
-    return 1;
 }
