@@ -1,7 +1,7 @@
 # Cyrius Development Roadmap — after v6.7.x
 
 **Scope — FORWARD ONLY**: the work placed after the active minor (v6.7.x): the DCE compaction arc and the net
-migration, a seed-rotation minor (only if a new seed is ever needed), v6.8.x/v6.9.x RISC-V rv64, and the shape of
+migration, a seed-rotation minor (only if a new seed is ever needed), v6.8.x RISC-V rv64, and the shape of
 what follows v6.x. Not a record of shipped work and not a spec
 for the active minor.
 
@@ -42,8 +42,8 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 
 ## Between v6.7.x and RISC-V — the DCE compaction arc and the net migration (placed 2026-10-02)
 
-Still 6.x. About 3–5 releases. Whether they form the tail of v6.7.x or the head of the RISC-V minor is decided at the
-v6.7.x close.
+Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opens with the platform work (the user, 2026-12-19, below);
+where these arcs sit around it is decided at the v6.7.x close.
 
 **Placed at 6.8.0** (the first release after v6.7.x): [inlined struct returns and float locals in registers](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/2026-10-22-pam-nullok-empty-password-authenticates.md)
@@ -183,11 +183,14 @@ done once:
 
 ---
 
-## v6.8.x or v6.9.x — Platform: RISC-V rv64
+## v6.8.x — Platform: RISC-V rv64
+
+**Confirmed for v6.8.x (the user, 2026-12-19):** "RISC is goal of 6.8.x arc", with "repairs and found issues later since being
+apart of the work after initial platform work". So the minor opens with the platform bring-up, and its repair releases
+follow.
 
 **Re-homed 2026-10-01 (user)** behind the v6.7.x language minor — the third deferral of the same shape (v6.2.x → v6.6.x
-→ v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. Whether it takes 6.8 or 6.9 is decided at the v6.7.x
-close. **The hardware is in hand** (user, 2026-06-10), so the real-hardware self-host gate is live from the start —
+→ v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. **The hardware is in hand** (user, 2026-06-10), so the real-hardware self-host gate is live from the start —
 wire the rv64 box into the SSH verification fleet beside pi / ecb / ach / cass at the arc's open.
 
 The 4th platform peer after x86_64 / aarch64 / PE-x86_64. Substrate already landed: the typed-SIMD ABI, the real type
@@ -211,7 +214,7 @@ Premise-check the rv64 substrate at the arc's entry (CLAUDE.md *Planning & slots
 ## What comes after v6.x
 
 **v6.x is not capped** (user, 2026-06-11): the cycle grows further before any major bump — v6.7.x (the language arc) →
-v6.8.x/v6.9.x (RISC-V) are the current pins, and more v6.x minors can follow before v7.0.0.
+v6.8.x (RISC-V) are the current pins, and more v6.x minors can follow before v7.0.0.
 
 v7.x scope is open; its known invariants are in [roadmap-future.md](roadmap-future.md) § *v7.0 commitments* (no binary
 rename at v7.0.0; the prior-major slot rotates to the last v6.x `cycc`).

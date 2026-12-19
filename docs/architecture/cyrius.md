@@ -281,7 +281,7 @@ All 9 items complete:
 
 ### Phase 11 — Full Sovereignty
 - AGNOS builds entirely with Cyrius on x86_64 + aarch64 + RISC-V
-- Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — RISC-V is pinned at v6.8.x or v6.9.x
+- Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — RISC-V is pinned at v6.8.x
   ([`roadmap_6.md`](../development/roadmap_6.md))
 - Bare-metal target — **shipped**: the `--target=<arch>-bare-metal-elf` triple and the kernel
   deliverables (v6.2.27 – v6.3.4), the forbidden-module check (v6.5.24)
