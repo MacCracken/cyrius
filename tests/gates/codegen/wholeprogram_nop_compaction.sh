@@ -126,6 +126,10 @@ EOF
 # the first (no verdict). CHANGELOG [6.7.19]
 "$T/stage1" < "$T/probe.cyr" > "$T/p_d" 2>/dev/null || true; chmod +x "$T/p_d"; want=0; "$T/p_d" || want=$?
 CYRIUS_IR=3 "$T/stage1" < "$T/probe.cyr" > "$T/p_i" 2>/dev/null || true; chmod +x "$T/p_i"; got=0; "$T/p_i" || got=$?
+# 6.7.22: the answer itself, by hand: work(20) = 117 and work(7) = 17. Two builds by one compiler that are both
+# empty (exit 0), or both wrong, agree with each other.
+[ "$want" -eq 134 ] || {
+  echo "FAIL wholeprogram_nop_compaction axis5: the default build gives $want, want 134 (117 + 17)"; exit 1; }
 [ "$got" -eq "$want" ] || {
   echo "FAIL wholeprogram_nop_compaction axis5: IR=3+compaction gives $got where the default"
   echo "  path gives $want. A jump displacement or a fixup CP was repaired wrongly."
