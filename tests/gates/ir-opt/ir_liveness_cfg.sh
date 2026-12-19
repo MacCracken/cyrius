@@ -14,17 +14,24 @@
 #   (3) PRECISION — at least one exit/return BB gets live_out==0 (proof the
 #       fixpoint is more precise than the DCE's conservative "always 3" seed).
 #
-# Skips off Linux/x86_64 or without build/cycc.
+# Skips off Linux/x86_64 or without a compiler ($CYCC, the tree's build/cycc by default).
+#
+# Mutants (programs/dev/mutate.cyr), one per claim: the analysis writing a NOP into the code it reads, a live-in never
+# stored, every block's exit seeded live (the DCE's own seed), and the PUSH that opens a spill interval not counted.
+# mutant: writes_code src/common/ir.cyr ir_liveness_cfg "IR_SLIVEOUT(S, b, out);" => "IR_SLIVEOUT(S, b, out); store8(_codebuf_base + IR_NODE_CP(S, IR_BB_FIRST(S, b)), 0x90);" -> "liveness analysis changed behavior"
+# mutant: no_fixpoint src/common/ir.cyr ir_liveness_cfg "IR_SLIVEIN(S, b, lin);" => "" -> "did not converge under the 64 cap"
+# mutant: seeded_live src/common/ir.cyr _ir_succ_union "return u0 | u1;" => "return u0 | u1 | 3;" -> "no BB got live_out==0"
+# mutant: push_unseen src/common/ir.cyr _ir_find_spill_intervals "if (op == IR_PUSH) { depth = depth + 1; }" => "if (op == IR_PUSH) { depth = 0; }" -> "no PUSH..POP spill interval detected"
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-CYCC="$ROOT/build/cycc"
+CYCC=${CYCC:-"$ROOT/build/cycc"}
 
 uname_s=$(uname -s 2>/dev/null || echo unknown)
 uname_m=$(uname -m 2>/dev/null || echo unknown)
 if [ "$uname_s" != "Linux" ] || [ "$uname_m" != "x86_64" ]; then
     echo "SKIP: IR liveness gate is Linux/x86_64 only (host: $uname_s/$uname_m)"; exit 77
 fi
-if [ ! -x "$CYCC" ]; then echo "SKIP: build/cycc not built"; exit 77; fi
+if [ ! -x "$CYCC" ]; then echo "SKIP: no compiler at $CYCC"; exit 77; fi
 
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: ir_liveness_cfg: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$TMP"' EXIT
 
@@ -47,9 +54,11 @@ EOF
 # expected: 100 + 10 + 0 + (-1) + (0+1+2+3+4=10) = 119
 
 # (1) behavioral safety: default vs CYRIUS_IR must agree
-"$CYCC" < "$TMP/cfg.cyr" > "$TMP/def" 2>/dev/null; chmod +x "$TMP/def"
+"$CYCC" < "$TMP/cfg.cyr" > "$TMP/def" 2>/dev/null || { echo "FAIL: the test program does not compile"; exit 1; }
+chmod +x "$TMP/def"
 set +e; "$TMP/def"; def_rc=$?; set -e
-CYRIUS_IR=1 "$CYCC" < "$TMP/cfg.cyr" > "$TMP/ir" 2>/dev/null; chmod +x "$TMP/ir"
+CYRIUS_IR=1 "$CYCC" < "$TMP/cfg.cyr" > "$TMP/ir" 2>/dev/null || { echo "FAIL: the test program does not compile under CYRIUS_IR=1"; exit 1; }
+chmod +x "$TMP/ir"
 set +e; "$TMP/ir"; ir_rc=$?; set -e
 if [ "$def_rc" != "119" ]; then
     echo "FAIL: default build gave $def_rc (expected 119) — test program or compiler broken"; exit 1
@@ -61,7 +70,7 @@ echo "  PASS: behavioral safety — default==CYRIUS_IR ($def_rc)"
 
 # (2)+(3) convergence + precision, from the liveness report on stderr
 CYRIUS_IR=1 CYRIUS_IR_LIVENESS=1 "$CYCC" < "$TMP/cfg.cyr" > /dev/null 2>"$TMP/live"
-report=$(grep "IR liveness:" "$TMP/live" | head -1)
+report=$(grep "IR liveness:" "$TMP/live" | head -1 || true)
 if [ -z "$report" ]; then
     echo "FAIL: no 'IR liveness:' report emitted under CYRIUS_IR_LIVENESS=1"
     sed 's/^/  /' "$TMP/live" | head -5; exit 1

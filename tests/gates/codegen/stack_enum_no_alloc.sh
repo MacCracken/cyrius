@@ -21,12 +21,19 @@
 #
 # ⚠ Builds a compiler FROM SOURCE and measures what it emits: the behaviour under test lives in
 # the compiler being built, not in build/cycc, so a source revert flips this gate RED.
+#
+# Mutants (programs/dev/mutate.cyr): the stack constructor sent down the boxed path, its payload left out of the pair,
+# the two-field refusal dropped, and a nullary variant refused (the pre-v6.5.67 bound).
+# mutant: boxed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (is_stack_enum == 1) {\n                            # v6.5.55 — the whole point" => "if (is_stack_enum == 2) {\n                            # v6.5.55 — the whole point" -> "probe exit"
+# mutant: payload_lost src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "EMOVRDXRAX(S);" => "" -> "probe exit"
+# mutant: two_fields src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity > 1) { ERR_MSG(S, \"stack enum variant" => "if (ctor_arity > 9) { ERR_MSG(S, \"stack enum variant" -> "arity-2 stack variant COMPILED"
+# mutant: nullary src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity > 1) { ERR_MSG(S, \"stack enum variant" => "if (ctor_arity != 1) { ERR_MSG(S, \"stack enum variant" -> "nullary stack variant REFUSED"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: stack_enum_no_alloc: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: stack_enum_no_alloc: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL stack_enum_no_alloc: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL stack_enum_no_alloc: no compiler at $CC"; exit 1; }
 "$CC" < "$R/src/main.cyr" > "$T/cc" 2>/dev/null || { echo "FAIL stack_enum_no_alloc: stage1 build failed"; exit 1; }
 chmod +x "$T/cc"
 
@@ -74,9 +81,8 @@ fn main(): i64 {
 EOF
 "$T/cc" < "$T/p.cyr" > "$T/p" 2>"$T/pe" || { echo "FAIL stack_enum_no_alloc: probe did not compile"; sed -n 1,3p "$T/pe"; exit 1; }
 chmod +x "$T/p"
-"$T/p"; C=$?
-[ $C -eq 0 ] && OK=1 || OK=0
-if [ $OK -eq 0 ]; then
+C=0; "$T/p" || C=$?
+if [ "$C" -ne 0 ]; then
   echo "FAIL stack_enum_no_alloc: probe exit $C (bit1 stack allocated, bit2 boxed control not 16 B,"
   echo "  bit4 retained values corrupted, bit8 retaining loop allocated, bits16+ wrong tag/payload)"
   exit 1
