@@ -144,7 +144,8 @@ into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 
 And so is a float builtin's argument (6.7.23): `f64_sqrt(4)` takes the root of 4's bits, 2^-536, and warns the same way
 (not `f64_from(7)`, whose parameter is an integer, nor `f32_to`, which takes a binary32 pattern).
 Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
-so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose); a runtime
+so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose), one with the sign bit set included
+(`0xFFF8000000000000`, a negative NaN, warned through 6.7.22); a runtime
 untyped value (`var x: f64 = load64(p);`) is the legal boxed-float idiom and is not judged.
 An `f32` slot reads only the low 32 bits, so it judges binary32's own patterns (6.7.21): an
 infinity or NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000` — no float literal spells
