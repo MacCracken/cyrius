@@ -697,8 +697,10 @@ var r = add(20, 22);   # r = 42
   prefix: two libraries that each said `var cnt = 1;` shared one variable.
 
   A type and an enum member keep the name they are written with (`E.A` is the exact spelling of a member), and an `impl`
-  method goes by its type. A declaration below the first top-level statement is not prefixed. A `cyrius distlib` bundle is
-  one file: a `mod` in one of its modules holds for the modules bundled after it, so give each module its own line.
+  method goes by its type. A declaration below the first top-level statement is not prefixed, but for a `var` of a global
+  the module declares above it: that is `us_cnt` again, a redeclaration, as it is one with no `mod`. A `cyrius distlib`
+  bundle is one file: a `mod` in one of its modules holds for the modules bundled after it, so give each module its own
+  line.
 
   **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
   does but the file's next `mod NAME;` or its end, so put the names that take no prefix above the line, or in another

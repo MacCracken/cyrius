@@ -772,7 +772,8 @@ Only a project with a `mod` line sees any of this.
 - **Builds now:** a short call of a function of the same file (it needed `use us.f;` or `us_f()`); a `const K` in a library
   and another in its user; a `private` `const fn` of one name in two files. A plain `fn f` beside `use us.f;` no longer
   replaces `us_f`.
-- **Unchanged:** types and enum members keep their names, and so does what stands below the first top-level statement.
+- **Unchanged:** types and enum members keep their names, and so does what is declared below the first top-level
+  statement, but for a later `var` of a global the module declares above it: still `us_cnt`, the same variable.
 - **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key. The LSP lists a
   global as `us_cnt`, and inside the module's file goes from a short name to the module's own function or global.
 
