@@ -1136,7 +1136,7 @@ fn _dl_in_say(S, ti, infn): i64 {
 # the bodies, then PP_COPY_TAIL), and every NAME is the type's (`Q_to_json`, `Q_from_json`, `Q_from_json_str`,
 # `Q_<field>`, `Q_set_<field>`; an enum's `E_to_json`, `E_from_json_str`) or a shared helper's (`_cy_enum_name_eq`,
 # `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's `_cy_json_key`, the `Vec` and the field kinds'
-# (PP_DERIVE_FAM bits 32 .. 131072, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
+# (PP_DERIVE_FAM bits 32 .. 4194304, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
 # type (`PP_DERIVE_LAST`), only those units, each through its own balanced braces (`_skip_nested_body`): the walk
 # stops at anything else, and so never at a `}` that closes a brace opened before it. CHANGELOG [6.7.16] [6.7.19]
 var _dl_dv_a = 0;    # the derived declaration being stepped: its first token
@@ -1188,8 +1188,6 @@ fn _dl_dname_vec(p): i64 {
     if (PP_CSEQ(p, "_cy_vecs_step") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_vecs_next") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_vecs_at", "_cy_vecs_ok") == 1) { return 1; }   # 6.7.21's a32
-    if (PP_CSEQ(p, "_cy_venc_more") == 1) { return 1; }
-    if (PP_CSEQ(p, "_cy_venc_more_a") == 1) { return 1; }   # 6.7.21's a8
     return 0;
 }
 # 1 = `p` names a field kind's helper the registration's PP_DERIVE_FAM bits `fam` say it emitted (64 .. 4096,
@@ -1205,22 +1203,57 @@ fn _dl_dname_kind(p, fam): i64 {
     return _dl_dname_arr(p, fam);
 }
 # 1 = `p` names an inline array field's helper (lex/pp/serialize.cyr PP_DARR_ONE): bits 8192 the walk, 16384 integers,
-# 32768 floats, 65536 bool, 131072 structs, each kind a writer, its `_a` twin and a decoder. CHANGELOG [6.7.22]
+# 32768 floats, 65536 bool, 131072 structs, each kind a decoder; its writer and that one's `_a` twin, `_dl_dname_enc`.
+# CHANGELOG [6.7.22] [6.7.23]
 fn _dl_dname_arr(p, fam): i64 {
     if ((fam & 8192) != 0) {
         if (_dl_dname_pair(p, "_cy_arr_src", "_cy_arr_ws") == 1) { return 1; }
         if (_dl_dname_pair(p, "_cy_arr_at", "_cy_arr_past") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_arr_end") == 1) { return 1; }
     }
-    if ((fam & 16384) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eint", "_cy_arr_eint_a", "_cy_arr_dint") == 1) { return 1; } }
-    if ((fam & 32768) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eflt", "_cy_arr_eflt_a", "_cy_arr_dflt") == 1) { return 1; } }
-    if ((fam & 65536) != 0) { if (_dl_dname_arr3(p, "_cy_arr_ebool", "_cy_arr_ebool_a", "_cy_arr_dbool") == 1) { return 1; } }
-    if ((fam & 131072) != 0) { if (_dl_dname_arr3(p, "_cy_arr_est", "_cy_arr_est_a", "_cy_arr_dst") == 1) { return 1; } }
-    return 0;
+    if ((fam & 33554432) != 0) {   # 6.7.23 (D23): an array-form struct's walk
+        if (_dl_dname_pair(p, "_cy_row_open", "_cy_row_at") == 1) { return 1; }
+        if (PP_CSEQ(p, "_cy_row_past") == 1) { return 1; }
+    }
+    if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
+    if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
+    if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
+    if ((fam & 131072) != 0) { if (PP_CSEQ(p, "_cy_arr_dst") == 1) { return 1; } }
+    return _dl_dname_enc(p, fam);
 }
-fn _dl_dname_arr3(p, a, b, c): i64 {
-    if (_dl_dname_pair(p, a, b) == 1) { return 1; }
-    return PP_CSEQ(p, c);
+# 1 = `p` names one of the writers' helpers, whose bits are their own since 6.7.23 (`#derive(Serialize, writer)` emits
+# these alone): 262144 the `Vec`s' pair (PP_DVENC_SHARED), 524288 .. 4194304, 536870912 and 2147483648 the arrays'
+# (PP_DARR_ENCS), 8388608 a u64's (PP_DU64_ONE). CHANGELOG [6.7.23]
+fn _dl_dname_enc(p, fam): i64 {
+    if ((fam & 262144) != 0) { if (_dl_dname_pair(p, "_cy_venc_more", "_cy_venc_more_a") == 1) { return 1; } }
+    if ((fam & 524288) != 0) { if (_dl_dname_pair(p, "_cy_arr_eint", "_cy_arr_eint_a") == 1) { return 1; } }
+    if ((fam & 1048576) != 0) { if (_dl_dname_pair(p, "_cy_arr_eflt", "_cy_arr_eflt_a") == 1) { return 1; } }
+    if ((fam & 2097152) != 0) { if (_dl_dname_pair(p, "_cy_arr_ebool", "_cy_arr_ebool_a") == 1) { return 1; } }
+    if ((fam & 4194304) != 0) { if (_dl_dname_pair(p, "_cy_arr_est", "_cy_arr_est_a") == 1) { return 1; } }
+    if ((fam & 8388608) != 0) { if (_dl_dname_pair(p, "_cy_enc_u64", "_cy_enc_u64_a") == 1) { return 1; } }
+    if ((fam & 536870912) != 0) { if (_dl_dname_pair(p, "_cy_arr_eu64", "_cy_arr_eu64_a") == 1) { return 1; } }
+    if ((fam & 2147483648) != 0) { if (_dl_dname_pair(p, "_cy_arr_esflt", "_cy_arr_esflt_a") == 1) { return 1; } }
+    return _dl_dname_mat(p, fam);
+}
+# 1 = `p` names a matrix's helper (lex/pp/matrix.cyr PP_DMAT_SHARED): bit 134217728 the decoders' walk, 2^32 .. 2^35 the
+# decoders, 2^36 .. 2^39, 2^46 and 2^48 the encoders. CHANGELOG [6.7.23]
+fn _dl_dname_mat(p, fam): i64 {
+    if ((fam & 134217728) != 0) {
+        if (_dl_dname_pair(p, "_cy_mat_len", "_cy_mat_cnt") == 1) { return 1; }
+        if (PP_CSEQ(p, "_cy_mat_new") == 1) { return 1; }
+    }
+    fam = fam >> 32;
+    if ((fam & 1) != 0) { if (PP_CSEQ(p, "_cy_mat_dint") == 1) { return 1; } }
+    if ((fam & 2) != 0) { if (PP_CSEQ(p, "_cy_mat_dflt") == 1) { return 1; } }
+    if ((fam & 4) != 0) { if (PP_CSEQ(p, "_cy_mat_dbool") == 1) { return 1; } }
+    if ((fam & 8) != 0) { if (PP_CSEQ(p, "_cy_mat_dst") == 1) { return 1; } }
+    if ((fam & 16) != 0) { if (_dl_dname_pair(p, "_cy_mat_eint", "_cy_mat_eint_a") == 1) { return 1; } }
+    if ((fam & 32) != 0) { if (_dl_dname_pair(p, "_cy_mat_eflt", "_cy_mat_eflt_a") == 1) { return 1; } }
+    if ((fam & 64) != 0) { if (_dl_dname_pair(p, "_cy_mat_ebool", "_cy_mat_ebool_a") == 1) { return 1; } }
+    if ((fam & 128) != 0) { if (_dl_dname_pair(p, "_cy_mat_est", "_cy_mat_est_a") == 1) { return 1; } }
+    if ((fam & 16384) != 0) { if (_dl_dname_pair(p, "_cy_mat_eu64", "_cy_mat_eu64_a") == 1) { return 1; } }
+    if ((fam & 65536) != 0) { if (_dl_dname_pair(p, "_cy_mat_esflt", "_cy_mat_esflt_a") == 1) { return 1; } }
+    return 0;
 }
 # 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its
 # object reader's (PP_DJV_HELPERS, 6.7.21's a30), emitted with `_cy_json_skipval` (PP_DERIVE_FAM bit 16).
@@ -1253,8 +1286,8 @@ fn _dl_dname_pair(p, a, b): i64 {
 # ⛔ 6.7.16 — 1 = fn name `noff` is EXACTLY one the derive of type `tnoff` (`_dl_derived`'s declaration) wrote: a shared
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
-# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str` and a struct's
-# `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
+# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
+# `<T>_try_from_json_str`, and a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
 # field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
@@ -1283,11 +1316,14 @@ fn _dl_dname(S, noff, tnoff): i64 {
     }
     if (load8(p + j) != 95) { return 0; }
     j = j + 1;
-    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
+    if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {
         if (PP_CSEQ(p + j, "to_json") == 1) { return 1; }
         if (PP_CSEQ(p + j, "to_json_a") == 1) { return 1; }   # 6.7.21's a8
+    }
+    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2, the writer alone (6.7.23): a reader on the line is the user's
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
-        if (_dl_dv_en == 0) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } }
+        if (PP_DERIVE_CHECKED(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "try_from_json_str") == 1) { return 1; } }   # 6.7.23 (D25)
+        if (_dl_dv_en == 0) { if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } } }
     }
     if ((fam & 1) == 0) { return 0; }
     if (_dl_dfield(S, noff + j) == 1) { return 1; }

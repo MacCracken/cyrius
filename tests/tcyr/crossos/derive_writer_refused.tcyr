@@ -52,7 +52,7 @@ struct Wi { x: i32; s: Str; }
 #derive(Serialize)
 struct Wall {
     inn: Wi; u; n8: i8; w32: u32; f: f64; g: f32; b: bool; c: cstring; s: Str; e: Wk;
-    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<Wi>;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<Wi>; w64: u64; vu: Vec<u64>; au: u64[2];
 }
 
 # One field of each kind, for the arm rows (B).
@@ -62,6 +62,8 @@ struct Bu { v; }
 struct Bn8 { v: i8; }
 #derive(Serialize)
 struct Bw32 { v: u32; }
+#derive(Serialize)
+struct Bw64 { v: u64; }
 #derive(Serialize)
 struct Bf { v: f64; }
 #derive(Serialize)
@@ -163,6 +165,9 @@ while (wk < 6) {
     wk = wk + 1;
 }
 store64(wa + offsetof(Wall, vs), wvs);
+store64(wa + offsetof(Wall, w64), 0 - 1);
+store64(wa + offsetof(Wall, vu), vi_of(1 << 63, 5, 2));
+store64(wa + offsetof(Wall, au), (1 << 63) + 1);
 
 var a_sb0 = str_builder_new();
 Wall_to_json(wa, a_sb0);
@@ -238,6 +243,11 @@ arm(&Bn8_to_json_a, &Bn8_to_json, b8, 59, "B: an i8 field (sign-extended), refus
 var b32 = alloc(16);
 store32(b32, 4000000000);
 arm(&Bw32_to_json_a, &Bw32_to_json, b32, 59, "B: a u32 field, refused alone: -1");
+# a u64 of 2^63 and over is two appends, its leading digits and its last one (6.7.23)
+var b64 = alloc(16);
+store64(b64, 1 << 63);
+arm(&Bw64_to_json_a, &Bw64_to_json, b64, 59, "B: a u64 field's leading digits, refused alone: -1");
+arm(&Bw64_to_json_a, &Bw64_to_json, b64, 41, "B: ... its last digit, refused alone: -1");
 var bf = alloc(16);
 store64(bf, f64_div(f64_from(3), f64_from(2)));
 arm(&Bf_to_json_a, &Bf_to_json, bf, 59, "B: an f64 field, refused alone: -1");

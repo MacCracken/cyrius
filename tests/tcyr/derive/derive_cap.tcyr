@@ -36,10 +36,45 @@
 # either way the runtime calls would not resolve. Post-fix, all
 # accessors resolve and the runtime values round-trip.
 
+#
+# 6.7.23: names have no cap either. A struct, field, enum or variant name of 32 bytes or more was refused (`#derive field
+# name too long (max 31 bytes)`), where the language takes it (issues/2026-11-11-derive-json-no-vector-array-or-tagged-
+# variant-shapes.md). The rows at the end: 32 bytes, 44 (its length byte would be a backslash in the scanner's key table)
+# and 70, through the accessors, both writers and both decoders, as every kind of name.
+
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
 include "lib/assert.cyr"
+
+#derive(Serialize)
+enum UshmaPhaseChangeMaterialCategory { USHMA_PHASE_CHANGE_MATERIAL_SOLID; USHMA_PHASE_CHANGE_MATERIAL_LIQ; }
+#derive(accessors)
+#derive(Serialize)
+struct ushma_thermal_material_sample_point { the_sample_temperature_in_kelvins_at_point_x: i16; b: u8; }
+#derive(Serialize)
+struct derive_cap_long_names_tail {
+    the_two_samples_of_a_seventy_byte_field_name_which_needs_two_digits_xy: ushma_thermal_material_sample_point[2];
+}
+#derive(accessors)
+#derive(Serialize)
+struct derive_cap_long_names_holder {
+    a_field_name_holding_thirty_two_: f64;
+    the_sample_whose_name_is_forty_four_bytes_lo: ushma_thermal_material_sample_point;
+    e: UshmaPhaseChangeMaterialCategory;
+    v: Vec<ushma_thermal_material_sample_point>;
+    the_categories: Vec<UshmaPhaseChangeMaterialCategory>;
+    tail: derive_cap_long_names_tail;
+    k;
+}
 
 #derive(accessors)
 struct derive_cap_smoke_struct_01 { aaa; bbb; ccc; ddd; eee; }
@@ -151,5 +186,35 @@ assert_eq(derive_cap_smoke_struct_36_bbb(s36), 3602, "struct[35] bbb");
 assert_eq(derive_cap_smoke_struct_36_ccc(s36), 3603, "struct[35] ccc");
 assert_eq(derive_cap_smoke_struct_36_ddd(s36), 3604, "struct[35] ddd");
 assert_eq(derive_cap_smoke_struct_36_eee(s36), 3605, "struct[35] eee");
+
+# names of 32 bytes and more (6.7.23)
+var long_doc = "{\"a_field_name_holding_thirty_two_\":1.5," +
+    "\"the_sample_whose_name_is_forty_four_bytes_lo\":{\"the_sample_temperature_in_kelvins_at_point_x\":-3,\"b\":4}," +
+    "\"e\":\"USHMA_PHASE_CHANGE_MATERIAL_LIQ\"," +
+    "\"v\":[{\"the_sample_temperature_in_kelvins_at_point_x\":5,\"b\":6}]," +
+    "\"the_categories\":[\"USHMA_PHASE_CHANGE_MATERIAL_LIQ\",\"USHMA_PHASE_CHANGE_MATERIAL_SOLID\"]," +
+    "\"tail\":{\"the_two_samples_of_a_seventy_byte_field_name_which_needs_two_digits_xy\":" +
+    "[{\"the_sample_temperature_in_kelvins_at_point_x\":7,\"b\":8},{\"the_sample_temperature_in_kelvins_at_point_x\":9,\"b\":10}]}," +
+    "\"k\":11}";
+fn long_text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    derive_cap_long_names_holder_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+var lp = derive_cap_long_names_holder_from_json_str(long_doc);
+assert_eq(streq(long_text(lp), long_doc), 1, "long names: the scanner reads every field, the writer writes it back");
+var lq = derive_cap_long_names_holder_from_json(bayan_json_parse(str_from(long_doc)));
+assert_eq(streq(long_text(lq), long_doc), 1, "long names: the pairs form too");
+var lsb = str_builder_new();
+assert_eq(derive_cap_long_names_holder_to_json_a(default_alloc(), lp, lsb), 0, "long names: the _a writer answers 0");
+assert_eq(str_eq(str_builder_build(lsb), str_from(long_doc)), 1, "long names: ... and writes the same text");
+assert_eq(derive_cap_long_names_holder_k(lp), 11, "long names: a field after them all");
+var ls = lp + 8;
+ushma_thermal_material_sample_point_set_the_sample_temperature_in_kelvins_at_point_x(ls, 0 - 12);
+assert_eq(ushma_thermal_material_sample_point_the_sample_temperature_in_kelvins_at_point_x(ls), 0 - 12, "long names: an accessor pair");
+var le_tag, le = UshmaPhaseChangeMaterialCategory_from_json_str("\"USHMA_PHASE_CHANGE_MATERIAL_LIQ\"");
+assert_eq(is_ok(le_tag), 1, "long names: a variant by its name");
+assert_eq(result_unwrap(le_tag, le), USHMA_PHASE_CHANGE_MATERIAL_LIQ, "long names: ... its value");
 
 var r = assert_summary();

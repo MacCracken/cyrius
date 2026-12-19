@@ -195,17 +195,6 @@ fn _sort_entries(): i64 {
     return 0;
 }
 
-# 1 iff `filebuf[q]` ENDS a `#derive(...)` name: whitespace, or end of the line.
-# Mirrors PP_NAMEBOUND / ISDERIVE in src/frontend/lex/pp/include.cyr / derive.cyr — this scanner copies
-# the compiler's derive detection, so it must copy the word boundary too or it
-# reports accessors for a line the compiler reads as a comment. CHANGELOG [6.6.6]
-fn _api_derive_bound(filebuf, q, eol): i64 {
-    if (q >= eol) { return 1; }
-    var b = load8(filebuf + q);
-    if (b == 32 || b == 9 || b == 10 || b == 13) { return 1; }
-    return 0;
-}
-
 fn _is_idstart(c): i64 {
     if (c >= 65) { if (c <= 90) { return 1; } }
     if (c >= 97) { if (c <= 122) { return 1; } }
@@ -459,7 +448,15 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # entry ignored a stacked Deserialize and an enum got per-member "field" accessors; this
 # mirrored both, and the gate pinned them. The gate goes red when the two differ.)
 # CHANGELOG [6.6.10]
-fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
+# 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
+# `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). D23: `array` has no
+# pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on an enum, or
+# with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on an enum the build is refused.
+# D24: `names` adds none; on a struct the build is refused. CHANGELOG [6.7.23]
+fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
+    var wo = opts & 1;
+    if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
+    if (wo == 1 && (opts & 8) != 0) { return 0 - 1; }
     var is_public = 0;
     if (_asf_kw(b, p, n, "public", 6) == 1) { is_public = 1; p = _asf_triv(b, p + 7, n); }
     elif (_asf_kw(b, p, n, "pub", 3) == 1) { is_public = 1; p = _asf_triv(b, p + 4, n); }
@@ -485,6 +482,8 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
     if (first == 4 || (stacked & 4) != 0) { acc = 1; }
     # PP_DERIVE_ACC_ENUM: accessors on an enum refuse the build, whatever the visibility.
     if (is_enum == 1 && acc == 1) { return 0 - 1; }
+    if (is_enum == 1 && (opts & 58) != 0) { return 0 - 1; }
+    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
     if (_asf_file_private == 1 && is_public == 0) { return close + 1; }
@@ -497,8 +496,15 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
         # pairs form.
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
-        if (is_enum == 0) { _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1); }
+    }
+    if (codecs == 1 && wo == 0) {
+        if (is_enum == 0 && (opts & 2) == 0) {
+            _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1);
+        }
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
+        if ((opts & 8) != 0) {
+            _push_synthesized(module_off, module_len, name, b + name, nlen, "_try_from_json_str", 0, 0, 1);
+        }
     }
     if (acc == 1) {
         # PP_DERIVE_FIELDS: identifiers and trivia, token by token; a shape it does not know
@@ -637,6 +643,9 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     var st = 0;          # the lexical state at `pos` — 0 code, 1/2 inside a string (_asf_lexst)
     var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4), 0 = none
     var d_stacked = 0;   # the directives stacked below it
+    var d_opts = 0;      # ... and the options of them all
+    var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
+    var dl[136];          # DERIVE_LINE's record
     while (pos < filelen) {
         var line_start = pos;
         var eol = pos;
@@ -658,37 +667,34 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             if (memeq(filebuf + line_start, "include ", 8) == 1) { pos = eol + 1; continue; }
         }
         if (st == 0) {
-            # A `#derive(...)` line (ISDERIVE / ISDERIVE_DE / ISDERIVE_ACC, at the first
-            # non-blank, with the v6.6.6 word boundary — see _api_derive_bound). The FIRST one
-            # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG).
-            var dflag = 0;
-            if (eol - p >= 18) {
-                if (memeq(filebuf + p, "#derive(Serialize)", 18) == 1) {
-                    if (_api_derive_bound(filebuf, p + 18, eol) == 1) { dflag = 1; }
-                }
-                if (memeq(filebuf + p, "#derive(accessors)", 18) == 1) {
-                    if (_api_derive_bound(filebuf, p + 18, eol) == 1) { dflag = 4; }
-                }
-            }
-            if (eol - p >= 20) {
-                if (memeq(filebuf + p, "#derive(Deserialize)", 20) == 1) {
-                    if (_api_derive_bound(filebuf, p + 20, eol) == 1) { dflag = 2; }
-                }
-            }
-            if (dflag != 0) {
+            # A `#derive(...)` line, at the first non-blank, read by the compiler's own reader
+            # (src/frontend/lex/derive_line.cyr DERIVE_LINE; a hand copy until 6.7.23). The FIRST one
+            # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG). One the
+            # compiler refuses lists nothing of its declaration. CHANGELOG [6.7.23]
+            var dr = DERIVE_LINE(filebuf, p, filelen, &dl);
+            if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 8; } }
+            if (dr == 1) {
+                var dflag = load64(&dl);
+                # `names` or `validate` on two of its lines: refused (the compiler's _pp_dopts_add)
+                if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }
+                d_opts = d_opts | load64(&dl + 8);
                 if (d_first == 0) { d_first = dflag; } else { d_stacked = d_stacked | dflag; }
-                pos = eol + 1;
-                continue;
             }
+            if (dr != 0) { pos = eol + 1; continue; }
             if (d_first != 0) {
                 # Blank and `#` lines between the directives and the declaration are skipped —
                 # consumed whole, as PP_DERIVE_SKIPDIRS does, so the state stays 0 (code).
                 if (p == eol) { pos = eol + 1; continue; }
                 if (load8(filebuf + p) == 35) { pos = eol + 1; continue; }
-                var post = _scan_derive_decl(filebuf, filelen, module_off, module_len,
-                  p, d_first, d_stacked);
+                var post = 0 - 1;
+                if (d_bad == 0) {
+                    post = _scan_derive_decl(filebuf, filelen, module_off, module_len,
+                      p, d_first, d_stacked, d_opts);
+                }
                 d_first = 0;
                 d_stacked = 0;
+                d_opts = 0;
+                d_bad = 0;
                 if (post >= 0) {
                     # The declaration's own braces were consumed here; resume after its `}`,
                     # in code (_asf_body_close found that `}` in state 0).

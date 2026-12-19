@@ -5028,7 +5028,8 @@ field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in 
 
 ## Derive Serialize on a struct
 
-`#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions) on a struct
+`#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions;
+`#derive(Serialize, writer)` gives [the writer alone](#derive-serialize-on-a-struct)) on a struct
 generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder` as a JSON object,
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
 `T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
@@ -5105,7 +5106,7 @@ fn demo(): i64 {
 ```
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended), `u8`
-/ `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
+/ `u16` / `u32` / `u64`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
 or a `#derive`d struct (a JSON array), a fixed array `T[N]` (a JSON array of exactly N elements, 6.7.22:
 below), or a nested `#derive`d struct (an object). A field typed with a `#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
 of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
@@ -5147,13 +5148,16 @@ calling `T_from_json` defines (a nested type no derive registered, below). Throu
 of it written by name and decoded empty — and in the include-chain shape, where the deeper file's
 derives expanded last, a field of two or more variants was refused by the layout check. A nested STRUCT
 derived below the struct is refused, in one file or across files (`struct field type 'B' is declared
-after its use`). A `u64` field is not supported (the build fails naming `u64_to_json`), nor is
-`Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
+after its use`). A `Vec<Str>` field is not supported. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
 `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
   does (`300` into a `u8` is 44) — no range check, as for `i8`..`i32`.
+- **`u64`** (6.7.23) is written unsigned and read exactly over its whole range, as a field, a `u64[N]` and a
+  `Vec<u64>` (`18446744073709551615` is 2^64 - 1, all bits set); an `i64` beside it stays signed. A number past the
+  range wraps, as a narrower field's does. Through 6.7.22 a `u64` field was refused (`undefined function
+  'u64_to_json'`), and so was a `Vec` of any unsigned type; a hand-written `u64_to_json` is no longer called.
 - **`f32`** is written widened to f64, through bayan's f64 printer: 0.1f is `0.10000000149011612`,
   1.5f `1.5`. Decoding parses an f64 and rounds it to the nearest f32, so every value written comes
   back bit for bit, and a hand-written `0.1` decodes to 0.1f.
@@ -5184,7 +5188,9 @@ exceeded`), of any of the kinds above in any mix, and its codecs build at that s
 x86 Mach-O) holds at most 1023 jump targets, so a struct of more than 76 `Str` fields, 42 `cstring`,
 98 integers, 47 `f64` / `f32`, 164 `bool` or nested structs, 109 `Vec` of integers or `f64`, 23
 `Vec<#derive struct>` or 247 fields typed with a struct no derive registered was refused there with `function exceeds 1023 jump targets (x86 LASE cap) -
-split the function`, a function the user could not split (aarch64 and cx built it). A struct needs
+split the function`, a function the user could not split (aarch64 and cx built it). The names in a derived
+declaration (its own, its fields', its variants', their types') may be of any length; through 6.7.22 one of 32 bytes or
+more was refused (`#derive field name too long (max 31 bytes)`). A struct needs
 at least one field for its codecs: `#derive(Serialize)` / `#derive(Deserialize)` on a struct with
 none is refused by name (`... applies to a struct with fields; E has none`; through 6.7.18 the
 build failed with `unexpected else`); `#derive(accessors)` alone on it builds and emits nothing.
@@ -5219,9 +5225,9 @@ gave 15, `1e3` 13, `{"a":1}` 1).
 
 **An array field `w: T[N]` is a JSON array of exactly N elements** (6.7.22), in order, as serde writes a `[T; N]`:
 `struct Ledger { id; w: f32[3]; }` is `{"id":7,"w":[1.5,0.0,-2.0]}`. An element is written and read as a field of
-its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
+its type is, so `T` is `i8`..`i64`, `u8`..`u64`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
 `#derive(Deserialize)` above registered (each element an object, as a nested struct's is; one that is no object is left 0
-whole); a `u64` element has no codec, as a `u64` field has none, and is refused by name, as any other type is. Both decoders refuse the document (they return 0) when the array holds fewer or more
+whole); any other type is refused by name. Both decoders refuse the document (they return 0) when the array holds fewer or more
 than N elements, or when an element or a comma is missing (`[1,,3]`, `[1,2,]`): a fixed array has no other length to
 take. An element of another shape reads 0 by the scalar rule below and still counts (`["x",2]` into an `i64[2]` gives
 0 and 2). A missing key, or a value that is no array (`null`, a number, an object), leaves every element 0, as it
@@ -5294,6 +5300,98 @@ the last two over the `n` bytes between a JSON string's quotes; a value that is 
 copied as written by `str_from_buf(p, n)` (a `Str`) and `str_cstr_from_buf(p, n)` (a C string),
 6.7.19.
 
+**A struct as a JSON array (6.7.23).** `#derive(Serialize, array)` writes a struct as the array of its fields in order,
+serde's form of a tuple struct (glam's `DVec3`), and reads it back:
+
+```cyrius
+#derive(Serialize, array)
+struct PvV3 { x: f64; y: f64; z: f64; }
+#derive(Serialize)
+struct Particle { id; position: PvV3; trail: Vec<PvV3>; }
+# PvV3_to_json:     [1.0,2.0,3.0]
+# Particle_to_json: {"id":7,"position":[1.0,2.0,3.0],"trail":[[4.0,5.0,6.0]]}
+```
+
+Its reader takes only an array of exactly that many values (blanks before it aside): any other length, a missing value or
+comma, or any other value returns 0, and inside a struct, a `Vec` or an `S[N]` an array of another length refuses the whole
+document. Each element is read as that field is in an object, so one of another shape is 0 and counts once. Where the
+array belongs a nested field holding any other value is left 0, and a `Vec` skips such an element, as for a nested object.
+There is no `T_from_json`, since `bayan_json_parse` has no pairs for an array. A struct without `array` still refuses its
+fields by position. The option is a struct's: on an enum the build stops.
+
+**A check of your own (6.7.23).** `#derive(Deserialize, validate = T_check)`, or the same option of `Serialize`, has the
+readers call `fn T_check(p: *T): i64` on the struct they decoded. 0 accepts it; any other answer refuses the document, and
+both readers return 0. A checked type has a third reader that gives the answer back, as serde's `try_from` does:
+`T_try_from_json_str(text)` is `Ok(pointer)` or `Err(answer)`, a Result (it needs `lib/result.cyr`).
+
+```cyrius
+#derive(Deserialize, validate = Normal_check)
+struct Normal { mu: f64; sigma: f64; }
+fn Normal_check(p: *Normal): i64 { if (p.sigma > 0.0) { return 0; } return 7; }
+# Normal_from_json_str("{\"mu\":1.0,\"sigma\":-2.0}")     -> 0
+# Normal_try_from_json_str("{\"mu\":1.0,\"sigma\":-2.0}") -> Err(7)
+```
+
+The check runs once every field is read, wherever the type stands: a nested field, a `Vec<T>` element or a `T[N]` element it
+refuses refuses the whole document, and the outer type's `try` reader answers the first refusal's code. A document refused
+for another reason (no object, a duplicate key, a truncated text) is `Err(-1)`, so a check that answers -1 cannot be told from
+one. A nested field the document lacks, or holds in another shape, is not decoded and so not checked: it is left 0 as
+without the option, and the outer struct's check sees it. The check may change the struct; the reader returns what it left. The
+option is refused on an enum, beside `writer`, and when given twice; only a checked type has the third reader.
+
+**serde_json's float text (6.7.23).** A derived writer prints an `f64` through `bayan_f64_to_json`, and an `f32` widened to an
+`f64`. `#derive(Serialize, serde_floats)` has the type write its floats byte for byte as serde_json does:
+
+```cyrius
+#derive(Serialize, serde_floats)
+struct Sample { big: f64; tenth: f32; }
+# 2^63 and 0.1f, with the option: {"big":9.223372036854776e+18,"tenth":0.1}
+# without it:                     {"big":9223372036854776000.0,"tenth":0.10000000149011612}
+```
+
+It covers the type's own `f64` and `f32` fields, its `Vec<f64>` and its arrays of either; a nested type writes its floats as
+its own derive says. NaN and the infinities are `null` either way. The readers are the same. On an enum the build stops.
+
+**A matrix (6.7.23).** A struct that holds a matrix flat, as a pointer to its elements row by row and two counts, writes the
+document serde writes for a `Vec<Vec<f64>>` with `matrix = block(rows, cols)`:
+
+```cyrius
+#derive(Serialize, matrix = cov(rows, cols))
+struct Normal2 { mean: f64; cov: *f64; rows; cols; }
+# {"mean":0.5,"cov":[[1.0,0.0],[0.0,1.0]]}
+
+#derive(Serialize, matrix = trans(n, n), matrix = emit(n, m))   # two, sharing a count
+struct Model { n: i32; m: i32; trans: *f64; emit: *f64; }
+```
+
+The block's key holds the rows, and the counts have none of their own. Both decoders allocate the block, fill it and set the
+counts; rows of unequal length, or a row that is no array, refuse the document. The block is a `*T`, T one of `i8`..`i64`,
+`u8`..`u64`, `f64`, `f32`, `bool` or a struct derived above, or an untyped, `i64` or `u64` field holding the address, then of
+`f64`. A count is an integer or untyped field; a document with more rows or columns than it holds is refused. Matrices that
+share a count must agree on it. `[]` is no rows; a missing key, or a value that is no array, leaves the block and the counts 0,
+and a 0 block is written `[]`, or as that many empty rows when its column count is 0 (`[[],[]]` reads as two rows of none and
+is written back so). An element of another shape is 0, as in an array field. The option is Serialize's, repeats once a block,
+and on an enum the build stops.
+
+**The writer alone (6.7.23).** `#derive(Serialize, writer)` generates `T_to_json` and `T_to_json_a` and no reader, so a
+library can define its own under the natural names:
+
+```cyrius
+private
+#derive(Serialize, writer)
+public struct Reading { id: i64; value: f64; }
+
+# refuses a document the derived reader would fill with zeros
+public fn Reading_from_json_str(text): i64 { return parse_reading(text); }
+```
+
+It writes a plain `#derive(Serialize)`'s bytes, on a struct and on an enum (`E_to_json`, `E_to_json_a`), and stacks with
+`#derive(accessors)`. A reader the program calls and does not define is an undefined function. Plain `#derive(Serialize)`
+still gives both directions; stacked with a line that says `writer` it is the writer alone, and `#derive(Deserialize)`
+beside `writer` is refused, as the two contradict each other. A struct that derives a reader cannot hold a type that derives
+the writer alone, as a field, in a `Vec` or in an array: the build stops and names the field (`#derive: field 's' of T has no
+reader: S derives the writer alone`). The other way round builds.
+
 ## Derive Serialize on an enum (v6.5.31)
 
 `#derive(Serialize)` and `#derive(Deserialize)` work on an **enum** as well as a struct, and
@@ -5330,6 +5428,21 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   returns no Result, so a struct's decoders reading the enum make no `Ok` / `Err` call reachable.
   It is the decoders' helper, not API.
 
+**The names a document uses (6.7.23).** Enum constants are global, so a library prefixes them, and the codec writes the
+constant's name. `names` gives the ones the document uses, one a variant, in order:
+
+```cyrius
+#derive(Serialize, names = "Solid, Liquid, Gas")
+enum UsPhase { US_PHASE_SOLID; US_PHASE_LIQUID; US_PHASE_GAS; }
+# UsPhase_to_json(US_PHASE_SOLID, sb)     appends "Solid"
+# UsPhase_from_json_str("\"Solid\"")      is Ok(US_PHASE_SOLID); "US_PHASE_SOLID" is Err(-1)
+```
+
+Every codec of the enum writes and reads exactly those names, in a struct's field and a `Vec` too, and no longer the
+constants'. A name is the text between the commas without the blanks around it, so it may hold a blank or any UTF-8, and
+no comma, backslash or control byte. The build stops at a wrong count (`2 names for 3 variants of E`), a name given twice,
+an empty one, and `names` on a struct.
+
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
 
@@ -5351,6 +5464,28 @@ Anything other declaration is a hard error:
 fn helper(): i64 { return 0; }
 # error: #derive(...) applies to a struct or an enum; the following declaration is neither
 ```
+
+**A `#derive(..)` line the compiler does not know stops the build and names the word (6.7.23).** The derives are
+`Serialize`, `Deserialize` and `accessors`, one to a line:
+
+```
+#derive(Sreialize)
+struct P { x; }
+# error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
+```
+
+`Serialize` takes six options: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
+([a struct as a JSON array](#derive-serialize-on-a-struct)), `names = ".."`
+([an enum's names in the document](#derive-serialize-on-an-enum-v6531)), `validate = T_check`
+([a check of your own](#derive-serialize-on-a-struct)), `serde_floats`
+([serde_json's float text](#derive-serialize-on-a-struct)) and `matrix = block(rows, cols)`
+([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, and `accessors` takes none. Refused the same
+way: an option a derive does not have (`#derive(Serialize, arry)`) or one given twice (`matrix` alone may repeat, once a
+block), two derives in one line (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a
+`#derive(..)` line inside a declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
+comment. What is a comment whole: `# derive(..)` with a space, `#derive` with no `(` right behind it, and a line whose `)`
+is followed by anything but a blank (`#derive(Serialize)x note`). Through 6.7.22 every line but the three exact spellings
+was a comment, so a misspelt derive generated nothing and the build was green until the codec was called.
 
 ⚠ Until v6.5.30 a derive on a non-struct was **silently accepted and generated nothing** — the
 build was green and the missing codec surfaced as an undefined symbol at link time, if at all.
@@ -6172,8 +6307,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   export (its first method used to be public by the leak); one `public var a, b = f();`
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
-  and `T_from_json_str` for a struct, and since 6.7.21 `T_to_json_a` and the scanner's body
-  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
+  and `T_from_json_str` for a struct, since 6.7.21 `T_to_json_a` and the scanner's body
+  `_T_from_json_ks`, and since 6.7.23, with `validate`, `T_try_from_json_str`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
   reader `_E_from_json_val` for an enum), exactly as its `#derive(accessors)` getters already did.
   The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
   `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
@@ -6182,7 +6317,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
   `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
   `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
-  `_cy_vecs_at` / `_ok`) are written ONCE per
+  `_cy_vecs_at` / `_ok`; since 6.7.22 the inline arrays' `_cy_arr_*`; since 6.7.23 `_cy_enc_u64` /
+  `_u64_a`, the arrays' `_cy_arr_eu64` / `_esflt` and their `_a` twins, the matrices' `_cy_mat_*`, and the array
+  form's `_cy_row_open` / `_at` / `_past`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
@@ -8049,7 +8186,8 @@ the comment's second word. That was a lexer defect written up as if it were a la
 and `#host_onlyish note` are comments. Until 6.6.6 they were byte prefixes, and there the
 failure was **silent rather than a diagnostic**: `#endifoo note` inside a skipped `#ifdef`
 CLOSED the conditional, so the code that should have been skipped was compiled into the binary;
-`#derive(Serialize)x note` armed the derive machinery and changed the emitted bytes;
+`#derive(Serialize)x note` armed the derive machinery and changed the emitted bytes (it is a comment; a `#derive(..)`
+line with an unknown word is [an error](#derive-applies-to-a-struct-or-an-enum--nothing-else), 6.7.23);
 `#host_onlyish note` in an included module refused every `--target=…-bare-metal-elf` build; and
 `#@srclinex 10` shifted every diagnostic in the file by one line. `#else` carried the rule from
 the start, which is why it was the only one that behaved.

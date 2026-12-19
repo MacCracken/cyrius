@@ -1,0 +1,314 @@
+# LEXER — pp: `#derive(Serialize, matrix = cov(rows, cols))`, a flat block and its two counts as one JSON array of rows.
+# ================================================================
+# ⛔ 6.7.23 — A MATRIX (D26, the user's decision, 2026-12-19). A struct that holds a matrix as a pointer to its elements,
+# row by row, and two counts (pramana's covariance, flat where Rust has a `Vec<Vec<f64>>`) writes ONE key, the block's,
+# holding `[[..],[..]]`; the counts have no key of their own. Both decoders allocate the block, fill it and set the
+# counts. Rows of unequal length refuse the document, and so does an element of the outer array that is no array.
+#
+# THE SHAPE (the forks nobody named, agent defaults). The block is a `*T`, T an inline array's element (PP_DARR_FAM: the
+# integers, f64, f32, bool, a struct derived above), or an untyped / i64 / u64 field holding the address, of f64. A count
+# is an integer or untyped field; one too narrow for what the document holds refuses it. The option repeats, one a block,
+# and two matrices may share a count (`matrix = tr(n, n), matrix = em(n, m)`): they must then agree on it, or the
+# document is refused. `[]` is no rows, and says nothing of the columns. A key the document lacks, or one holding no
+# array, leaves the block and its counts 0. A 0 block is written `[]`, or as that many empty rows when its column count is
+# 0: `[[],[]]` reads and writes back as two rows of none.
+#
+# HOW. The counts are marked as a repeated field name is (PP_DMAT_MARK: no key, no arm of its own, PP_DFIELD_SHADOW), and
+# the block's kind is 12 (PP_DFKIND). Its type cell holds its element's type while the codecs are written (PP_DMAT_SWAP),
+# so each row goes through the inline array's own codec of that kind, `_cy_arr_e..` / `_cy_arr_d..`. One call a matrix in
+# each codec and no branch (PP_DFKIND's note: the x86 jump-target cap). CHANGELOG [6.7.23]
+
+# The matrix of which field `fi` is the block, 1-based; 0 for any other field. (-1 in the table: a count.)
+fn PP_DFIELD_MAT(fi): i64 {
+    if (_pp_dmats_n == 0) { return 0; }
+    if (fi >= 256) { return 0; }
+    var m = load64(_pp_dmat_of + fi * 8);
+    if (m < 0) { return 0; }
+    return m;
+}
+fn _pp_dmat_at(mi, o): i64 { return load64(_pp_dmats + mi * 80 + o); }
+
+# "error:<where>: #derive(Serialize, matrix): '<the name>'<why>", the name number `j` (0 the block's) of matrix `mi`.
+fn _pp_dmat_bad(S, mi, j, why): i64 {
+    _pp_err_head(S, _pp_dline_base, _pp_dmat_at(mi, 24 + j * 8));
+    PRSTR("#derive(Serialize, matrix): '");
+    PRSTR(_pp_dmat_at(mi, j * 8));
+    PRSTR("' of ");
+    _pp_dsname(S);
+    PRSTR(why);
+    _die(1);
+    return 0;
+}
+
+# The construct's matrices against its `fc` fields, once they are read.
+fn PP_DMATS(S, fc): i64 {
+    if (_pp_dfull == 0) { _pp_dmats_n = 0; return 0; }   # the parser reports what stopped the walk
+    var i = 0;
+    while (i < fc) { store64(_pp_dmat_of + i * 8, 0); i = i + 1; }
+    var mi = 0;
+    while (mi < _pp_dmats_n) {
+        var j = 0;
+        while (j < 3) { PP_DMAT_FIND(S, fc, mi, j); j = j + 1; }
+        i = _pp_dmat_at(mi, 48);
+        if (load64(_pp_dmat_of + i * 8) != 0) { _pp_dmat_bad(S, mi, 0, " is a matrix's block already\n"); }
+        store64(_pp_dmat_of + i * 8, mi + 1);
+        store64(_pp_dmats + mi * 80 + 72, PP_DMAT_ELEM(S, mi, i));
+        mi = mi + 1;
+    }
+    mi = 0;
+    while (mi < _pp_dmats_n) {
+        PP_DMAT_COUNT(S, mi, 1);
+        PP_DMAT_COUNT(S, mi, 2);
+        mi = mi + 1;
+    }
+    return 0;
+}
+# Name number `j` of matrix `mi`: the first field so called.
+fn PP_DMAT_FIND(S, fc, mi, j): i64 {
+    var i = 0;
+    while (i < fc) {
+        if (PP_CSEQ(PP_DFN(S, i), _pp_dmat_at(mi, j * 8)) == 1) { store64(_pp_dmats + mi * 80 + 48 + j * 8, i); return 0; }
+        i = i + 1;
+    }
+    return _pp_dmat_bad(S, mi, j, " is no field of it\n");
+}
+# The element type of the block, field `fi`: a type cell, read eight bytes at once, so a copy and no literal.
+fn PP_DMAT_ELEM(S, mi, fi): i64 {
+    var t = load64(_pp_dptee + fi * 8);
+    if (PP_DFIELD_ARR(fi) < 0) {
+        if (t != 0) { if (load8(t) != 0) { return t; } }
+        if (t == 0) {
+            if (load8(PP_DFT(S, fi)) == 0) { return _pp_dcopy("f64", 3); }
+            if (PP_DFIELD_INT(S, fi) == 64) { return _pp_dcopy("f64", 3); }
+        }
+    }
+    return PP_DMAT_BLOCK_BAD(S, mi);
+}
+fn PP_DMAT_BLOCK_BAD(S, mi): i64 {
+    var why = " holds no block -- it is a *T, T one of i8..i64, u8..u64, f64, f32, bool or a struct #derive'd above, " +
+        "or an untyped field (of f64)\n";
+    return _pp_dmat_bad(S, mi, 0, why);
+}
+# Count number `j` (1 the rows', 2 the columns') of matrix `mi`.
+fn PP_DMAT_COUNT(S, mi, j): i64 {
+    var fi = _pp_dmat_at(mi, 48 + j * 8);
+    if (load64(_pp_dmat_of + fi * 8) > 0) { return _pp_dmat_bad(S, mi, j, " is a matrix's block, and no count\n"); }
+    var ok = PP_DFIELD_INT(S, fi) > 0;
+    if (load8(PP_DFT(S, fi)) == 0) { ok = load64(_pp_dptee + fi * 8) == 0; }
+    if (PP_DFIELD_ARR(fi) >= 0) { ok = 0; }
+    if (ok == 0) { return _pp_dmat_bad(S, mi, j, " is no integer field, and holds no count\n"); }
+    store64(_pp_dmat_of + fi * 8, 0 - 1);
+    return 0;
+}
+
+# The codecs of the construct just read, for its three entry points (Serialize, Deserialize, accessors with either stacked):
+# PP_DERIVE_SERIALIZE_BODY between two swaps, so the accessors written after it read the block as the pointer it is.
+fn PP_DERIVE_CODECS(S, out, op): i64 {
+    PP_DMAT_SWAP(S);
+    op = PP_DERIVE_SERIALIZE_BODY(S, out, op);
+    PP_DMAT_SWAP(S);
+    return op;
+}
+# Each block's type cell and its element's type, exchanged: before the codecs are written, and back after them.
+fn PP_DMAT_SWAP(S): i64 {
+    var mi = 0;
+    while (mi < _pp_dmats_n) {
+        var c = S + 0x1FE000 + _pp_dmat_at(mi, 48) * 8;
+        var t = load64(c);
+        store64(c, _pp_dmat_at(mi, 72));
+        store64(_pp_dmats + mi * 80 + 72, t);
+        mi = mi + 1;
+    }
+    return 0;
+}
+# The counts, marked in the codecs' `_pp_dshadow` as fields with no key; and a block whose elements have no codec refused.
+fn PP_DMAT_MARK(S, fc): i64 {
+    if (_pp_dmats_n == 0) { return 0; }
+    var i = 0;
+    while (i < fc) {
+        if (load64(_pp_dmat_of + i * 8) < 0) { if (i < 256) { store8(&_pp_dshadow + i, 1); } }
+        if (PP_DFIELD_MAT(i) > 0) { if (PP_DARR_FAM(S, i) == 0) { PP_DMAT_BLOCK_BAD(S, PP_DFIELD_MAT(i) - 1); } }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# `_cy_mat_<e|d><kind>`, the kind that of element family `b` (PP_DARR_FAM).
+fn PP_DMAT_NAME(out, op, b, enc): i64 {
+    if (enc == 1) { op = op + PP_EMIT_STR(out, op, "_cy_mat_e"); } else { op = op + PP_EMIT_STR(out, op, "_cy_mat_d"); }
+    return PP_DARR_KIND(out, op, b, enc);
+}
+# The writer's field: `_cy_mat_eflt(sb, load64(ptr + off), <rows>, <cols>, w);`, or the `_a` writer's
+# `_rc = _rc | _cy_mat_eflt_a(a, sb, ..);`.
+fn PP_DMAT_SER(S, out, op, fi, wa): i64 {
+    var b = PP_DARR_FAM(S, fi);
+    var mi = PP_DFIELD_MAT(fi) - 1;
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
+    op = PP_DMAT_NAME(out, op, b, 1);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, load64(ptr + "); }
+    else { op = op + PP_EMIT_STR(out, op, "(sb, load64(ptr + "); }
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, "), ");
+    op = PP_DMAT_LOAD(S, out, op, _pp_dmat_at(mi, 56));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = PP_DMAT_LOAD(S, out, op, _pp_dmat_at(mi, 64));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, PP_DARR_STRIDE(S, fi));
+    op = PP_DARR_SIGN(S, out, op, fi);
+    op = PP_DARR_OWN(S, out, op, fi, wa);
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# Count field `fi`'s value, at its width.
+fn PP_DMAT_LOAD(S, out, op, fi): i64 {
+    return PP_DLOAD_EXPR(out, op, "ptr", PP_DFIELD_BITS(S, fi), load64(S + 0x200000 + fi * 8), PP_DFIELD_ZX(S, fi));
+}
+# Both decoders' field, `src` the value's first byte:
+# `_vok = _vok & _cy_mat_dflt(<src>, ptr + off, <the rows' count>, <the columns'>, w);`.
+fn PP_DMAT_DEC(S, out, op, fi, src): i64 {
+    var mi = PP_DFIELD_MAT(fi) - 1;
+    op = op + PP_EMIT_STR(out, op, "_vok = _vok & ");
+    op = PP_DMAT_NAME(out, op, PP_DARR_FAM(S, fi), 0);
+    op = op + PP_EMIT_STR(out, op, "(");
+    op = op + PP_EMIT_STR(out, op, src);
+    op = op + PP_EMIT_STR(out, op, ", ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = PP_DMAT_CNT(S, out, op, _pp_dmat_at(mi, 56));
+    op = PP_DMAT_CNT(S, out, op, _pp_dmat_at(mi, 64));
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_INT(out, op, PP_DARR_STRIDE(S, fi));
+    op = PP_DARR_READER(S, out, op, fi, src, 3);   # an element is three levels below this object
+    return op + PP_EMIT_STR(out, op, ");\n");
+}
+# A count for `_cy_mat_cnt`, field `fi`: `, ptr + <off>, <the largest it holds>, &_mc<fi>`.
+fn PP_DMAT_CNT(S, out, op, fi): i64 {
+    var w = PP_DFIELD_BITS(S, fi);
+    var zx = PP_DFIELD_ZX(S, fi);
+    op = op + PP_EMIT_STR(out, op, ", ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    if (w == 8) { if (zx == 1) { op = op + PP_EMIT_STR(out, op, ", 255"); } else { op = op + PP_EMIT_STR(out, op, ", 127"); } }
+    elif (w == 16) { if (zx == 1) { op = op + PP_EMIT_STR(out, op, ", 65535"); } else { op = op + PP_EMIT_STR(out, op, ", 32767"); } }
+    elif (w == 32) { if (zx == 1) { op = op + PP_EMIT_STR(out, op, ", 4294967295"); } else { op = op + PP_EMIT_STR(out, op, ", 2147483647"); } }
+    else { op = op + PP_EMIT_STR(out, op, ", 9223372036854775807"); }
+    op = op + PP_EMIT_STR(out, op, ", &_mc");
+    return op + PP_EMIT_INT(out, op, fi);
+}
+# A decoder's `_mc<fi>`, one a count: 1 + the value the first matrix that has it gave it, 0 until then.
+fn PP_DMAT_DECL(S, out, op, fc): i64 {
+    if (_pp_dmats_n == 0) { return op; }
+    var i = 0;
+    while (i < fc) {
+        if (load64(_pp_dmat_of + i * 8) < 0) {
+            op = op + PP_EMIT_STR(out, op, "var _mc");
+            op = op + PP_EMIT_INT(out, op, i);
+            op = op + PP_EMIT_STR(out, op, " = 0;\n");
+        }
+        i = i + 1;
+    }
+    return op;
+}
+
+# The helpers of the struct's matrices, each family once a compilation, its rows' array helpers with it (PP_DARR_SHARED);
+# `wo` 1 (D28, the writer alone) the encoders only. Their bits in PP_DERIVE_FAM: 134217728 the walk, an element family's
+# decoder its array bit << 18 (2^32 .. 2^35), its two encoders << 22 (2^36 .. 2^39, 2^46, 2^48).
+fn PP_DMAT_SHARED(S, out, op, fc, wo): i64 {
+    var i = 0;
+    while (i < fc) {
+        if (PP_DFIELD_MAT(i) > 0) {
+            var b = PP_DARR_FAM(S, i);
+            op = PP_DMAT_ENCS(out, op, b);
+            if (wo == 0) { op = PP_DMAT_DECS(out, op, b); }
+        }
+        i = i + 1;
+    }
+    return op;
+}
+fn PP_DMAT_ENCS(out, op, b): i64 {
+    var f = b << 22;
+    if ((_pp_dkind_done & f) != 0) { return op; }
+    _pp_dkind_done = _pp_dkind_done | f;
+    PP_DERIVE_FAM_ADD(f);
+    op = PP_DMAT_ENC(out, op, b, 0);
+    return PP_DMAT_ENC(out, op, b, 1);
+}
+fn PP_DMAT_DECS(out, op, b): i64 {
+    if ((_pp_dkind_done & 134217728) == 0) {
+        _pp_dkind_done = _pp_dkind_done | 134217728;
+        PP_DERIVE_FAM_ADD(134217728);
+        op = PP_DMAT_WALK(out, op);
+    }
+    if (b == 16777216) { b = 16384; }   # a u64's decoder is the integers', a `serde_floats` type's the floats'
+    if (b == 67108864) { b = 32768; }
+    var f = b << 18;
+    if ((_pp_dkind_done & f) != 0) { return op; }
+    _pp_dkind_done = _pp_dkind_done | f;
+    PP_DERIVE_FAM_ADD(f);
+    return PP_DMAT_DECH(out, op, b);
+}
+# `_cy_mat_e<kind>(sb, p, r, c, w[, s | f])` writes the r rows of c elements of w bytes at p; `wa` 1 its twin
+# `_cy_mat_e<kind>_a(a, sb, ..)`, -1 when an append was refused, else 0.
+fn PP_DMAT_ENC(out, op, b, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn ");
+    op = PP_DMAT_NAME(out, op, b, 1);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, p, r, c, w"); } else { op = op + PP_EMIT_STR(out, op, "(sb, p, r, c, w"); }
+    op = PP_DMAT_XARG(out, op, b);
+    op = op + PP_EMIT_STR(out, op, ") {\nvar _rc = 0;\nvar i = 0;\nif (p == 0) { if (c > 0) { r = 0; } }\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"[\");\nwhile (i < r) {\nif (i > 0) { ");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\",\"); }\n");
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
+    op = op + PP_EMIT_STR(out, op, "_cy_arr_e");
+    op = PP_DARR_KIND(out, op, b, 1);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_a(a, sb, p, c, w"); } else { op = op + PP_EMIT_STR(out, op, "(sb, p, c, w"); }
+    op = PP_DMAT_XARG(out, op, b);
+    op = op + PP_EMIT_STR(out, op, ");\np = p + c * w;\ni = i + 1;\n}\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    return op + PP_EMIT_STR(out, op, "\"]\");\nreturn _rc;\n}\n");
+}
+# A row encoder's last argument: the integers' `s` (1 = signed), a struct's writer `f`.
+fn PP_DMAT_XARG(out, op, b): i64 {
+    if (b == 16384) { return op + PP_EMIT_STR(out, op, ", s"); }
+    if (b == 131072) { return op + PP_EMIT_STR(out, op, ", f"); }
+    return op;
+}
+# The decoders' walk. `_cy_mat_len(bp)`: the elements of the array at bp, -1 when it is not one. `_cy_mat_cnt(a, m, s, v)`:
+# the count v into the field at `a`, whose largest is m; `s` its `_mc`: 0 when v does not fit, or is not what an earlier
+# matrix gave it. `_cy_mat_new(bp, a, ra, rm, rs, ca, cm, cs, w, cp)`: the counts set and the block allocated, zeroed (an
+# element of another shape stays 0) and stored at `a`; the rows to read, their length at `cp` (0: none to read), -1 for a
+# refused document or allocation.
+fn PP_DMAT_WALK(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_mat_len(bp) {\nvar p = 1;\nvar n = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_arr_end(bp, p) == 1) { return 0; }\nwhile (1 == 1) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_arr_at(bp, p, n);\nif (p < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_arr_past(bp, p);\nif (p < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "n = n + 1;\nif (_cy_arr_end(bp, p) == 1) { return n; }\n}\nreturn 0 - 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_mat_cnt(a, m, s, v) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(s) != 0) { return load64(s) == v + 1; }\nif (v > m) { return 0; }\nstore64(s, v + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (m < 256) { store8(a, v); } elif (m < 65536) { store16(a, v); }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (m < 4294967296) { store32(a, v); } else { store64(a, v); }\nreturn 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_mat_new(bp, a, ra, rm, rs, ca, cm, cs, w, cp) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp) != 91) { return 0; }\nvar r = _cy_mat_len(bp);\nif (r < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_mat_cnt(ra, rm, rs, r) == 0) { return 0 - 1; }\nif (r == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var c = 0;\nvar n = 0;\nvar p = 1;\nvar i = 0;\nwhile (i < r) {\np = _cy_arr_at(bp, p, i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) != 91) { return 0 - 1; }\nn = _cy_mat_len(bp + p);\nif (n < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (i == 0) { c = n; }\nif (n != c) { return 0 - 1; }\np = _cy_arr_past(bp, p);\ni = i + 1;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_mat_cnt(ca, cm, cs, c) == 0) { return 0 - 1; }\nif (c == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var e = alloc(r * c * w);\nif (e == 0) { return 0 - 1; }\nmemset(e, 0, r * c * w);\n");
+    return op + PP_EMIT_STR(out, op, "store64(a, e);\nstore64(cp, c);\nreturn r;\n}\n");
+}
+# `_cy_mat_d<kind>(bp, a, <rows' count>, <columns'>, w[, f, ks, d, o])`: the value at bp into the matrix whose block is at
+# `a`; 1, or 0 for a refused one. Any value but an array is 1, nothing stored. The last four a struct's (PP_DARR_DECH).
+fn PP_DMAT_DECH(out, op, b): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn ");
+    op = PP_DMAT_NAME(out, op, b, 0);
+    op = op + PP_EMIT_STR(out, op, "(bp, a, ra, rm, rs, ca, cm, cs, w");
+    if (b == 131072) { op = op + PP_EMIT_STR(out, op, ", f, ks, d, o"); }
+    op = op + PP_EMIT_STR(out, op, ") {\nvar c = 0;\nvar r = _cy_mat_new(bp, a, ra, rm, rs, ca, cm, cs, w, &c);\n");
+    op = op + PP_EMIT_STR(out, op, "if (r < 0) { return 0; }\nvar e = load64(a);\nvar p = 1;\nvar i = 0;\nwhile (i < r) {\n");
+    op = op + PP_EMIT_STR(out, op, "p = _cy_arr_at(bp, p, i);\nif (_cy_arr_d");
+    op = PP_DARR_KIND(out, op, b, 0);
+    op = op + PP_EMIT_STR(out, op, "(bp + p, e, c, w");
+    if (b == 131072) { op = op + PP_EMIT_STR(out, op, ", f, ks, d, o"); }
+    op = op + PP_EMIT_STR(out, op, ") == 0) { return 0; }\np = _cy_arr_past(bp, p);\ne = e + c * w;\ni = i + 1;\n}\n");
+    return op + PP_EMIT_STR(out, op, "return 1;\n}\n");
+}

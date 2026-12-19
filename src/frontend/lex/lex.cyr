@@ -128,6 +128,7 @@ include "src/frontend/lex/pp/directive.cyr"
 include "src/frontend/lex/pp/include.cyr"
 include "src/frontend/lex/pp/derive.cyr"
 include "src/frontend/lex/pp/serialize.cyr"
+include "src/frontend/lex/pp/matrix.cyr"
 include "src/frontend/lex/pp/accessor.cyr"
 include "src/frontend/lex/pp/macro.cyr"
 include "src/frontend/lex/pp/pass.cyr"
@@ -136,6 +137,8 @@ include "src/frontend/lex/pp/preprocess.cyr"
 # The `#` attribute words (LEXATTRWORD, LEXATTRBOUND, _lex_attr_is): their own pure file, so the
 # source-scanning tools include the SAME list rather than a hand copy. CHANGELOG [6.7.11]
 include "src/frontend/lex/attr.cyr"
+# 6.7.23: and the reader of a `#derive(..)` line, which those tools share the same way. CHANGELOG [6.7.23]
+include "src/frontend/lex/derive_line.cyr"
 
 # Number literals: LEXNUM / LEXHEX / LEXOCT / LEXDEC and the compile-time float conversion.
 include "src/frontend/lex/number.cyr"

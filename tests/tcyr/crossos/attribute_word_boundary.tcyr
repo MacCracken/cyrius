@@ -73,8 +73,9 @@ fn awb_must(): i64 { return 30; }
 #derive(Serialize)x note
 #derive(Deserialize)x note
 #derive(accessors)x note
+#derive(Unknown)x note
 
-#derive(accessors)
+#derive( accessors ) 6.7.23: blanks inside the parentheses, and text behind a blank
 struct awb_pt { x: i64; y: i64; }
 var awb_p[2];
 
@@ -98,9 +99,10 @@ fn main(): i64 {
     # reaching here at all is the assertion; the values below make it explicit.
     var ten = 10;
     assert_eq(ten, 10, "the file compiled with 10 attribute-prefixed comments");
-    # Same for the three `#derive(...)x note` lines: under the old preprocessor the
-    # first of them armed ISDERIVE and the derive handler died on the line after it.
-    assert_eq(ten - 7, 3, "the file compiled with 3 derive-prefixed comments");
+    # Same for the four `#derive(...)x note` lines: under the old preprocessor the
+    # first of them armed the derive and its handler died on the line after it; since
+    # 6.7.23 an unknown word stops the build, but only where the line is no comment.
+    assert_eq(ten - 6, 4, "the file compiled with 4 derive-prefixed comments");
 
     test_group("every attribute still arms and still runs");
     assert_eq(awb_inc(41), 42, "#inline fn returns its value");

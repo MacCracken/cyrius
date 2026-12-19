@@ -12,8 +12,10 @@
 # go-to-definition that could not find any of yukti's 322 `pub fn`s. CHANGELOG [6.6.10]
 #
 # Needs lib/string.cyr (memeq), lib/alloc.cyr and lib/vec.cyr from its includer, and includes
-# the lexer's attribute list itself (src/frontend/lex/attr.cyr, pure). CHANGELOG [6.7.11]
+# the lexer's attribute list itself (src/frontend/lex/attr.cyr, pure) and, since 6.7.23, its reader of a
+# `#derive(..)` line (src/frontend/lex/derive_line.cyr, pure). CHANGELOG [6.7.11] [6.7.23]
 include "src/frontend/lex/attr.cyr"
+include "src/frontend/lex/derive_line.cyr"
 
 # ================================================================
 # Source scanning shared by the reference tools (coverage, header, distlib's sidecar
@@ -179,7 +181,7 @@ struct SrcText {
     ev;         # ... its conditional lines in order, each offset * 4 + SRC_COND_* (0: it has none)
     open;       # the conditionals open where the blanker stands: SrcCond records
     last;       # the one closed last, while no other line of one has followed
-    dv;         # its `#derive` lines in order, each offset * 8 + SRC_DERIVE_* (0: it has none)
+    dv;         # its `#derive` lines in order, each offset * 2^24 + SRC_DERIVE_* (0: it has none)
 }
 
 struct SrcCond {
@@ -268,24 +270,19 @@ fn _src_cond_note(t: *SrcText, k, p, dep, code): i64 {
 var SRC_DERIVE_SER = 1;         # `#derive(Serialize)`
 var SRC_DERIVE_DE = 2;          # `#derive(Deserialize)`
 var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
+# DERIVE_LINE's option bits, from bit 8 (6.7.23)
+var SRC_DERIVE_WRITER = 256;    # `#derive(Serialize, writer)`: the writers alone (D28)
+var SRC_DERIVE_ARRAY = 512;     # `#derive(Serialize, array)`: no pairs form (D23)
+var SRC_DERIVE_VALIDATE = 2048; # `#derive(.., validate = T_check)`: also `T_try_from_json_str` (D25)
 
-# Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, as the preprocessor reads
-# one (src/frontend/lex/pp/derive.cyr `_pp_dkind`): a blank or the line's end after the `)`.
+# Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, read by the preprocessor's own
+# reader (DERIVE_LINE; hand-copied until 6.7.23). One it refuses is not noted: the build stops at it.
+# CHANGELOG [6.7.23]
 fn _src_derive_note(t: *SrcText, p): i64 {
-    var b = t.buf + p;
-    var n = t.len - p;
-    var k = 0;
-    var e = 18;
-    if (n >= 18 && memeq(b, "#derive(Serialize)", 18) == 1) { k = SRC_DERIVE_SER; }
-    elif (n >= 18 && memeq(b, "#derive(accessors)", 18) == 1) { k = SRC_DERIVE_ACC; }
-    elif (n >= 20 && memeq(b, "#derive(Deserialize)", 20) == 1) { k = SRC_DERIVE_DE; e = 20; }
-    if (k == 0) { return 0; }
-    if (e < n) {
-        var c = load8(b + e);
-        if (c != 32 && c != 9 && c != 10 && c != 13) { return 0; }
-    }
+    var d[136];
+    if (DERIVE_LINE(t.buf, p, t.len, &d) != 1) { return 0; }
     if (t.dv == 0) { t.dv = vec_new(); }
-    vec_push(t.dv, p * 8 + k);
+    vec_push(t.dv, p * 0x1000000 + load64(&d) + load64(&d + 8) * 256);
     return 0;
 }
 
@@ -937,10 +934,10 @@ fn _src_derives(w: *SrcWalk): i64 {
     while (i > 0) {
         i = i - 1;
         var d = vec_get(t.dv, i);
-        var at = (d >> 3) - w.base;
+        var at = (d >> 24) - w.base;
         if (at >= lim) { continue; }
         if (at < 0 || _src_hash_lines(w.buf, at, lim) == 0) { return r; }
-        r = r | (d & 7);
+        r = r | (d & 0xFFFFFF);
         lim = at;
     }
     return r;

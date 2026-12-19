@@ -1,0 +1,286 @@
+# derive_matrix.tcyr — 6.7.23: `#derive(Serialize, matrix = cov(rows, cols))` (issues/2026-11-11-derive-json-no-vector-
+# array-or-tagged-variant-shapes.md, the user's D26, 2026-12-19): a flat block and its two counts are one JSON array of
+# rows, serde's `Vec<Vec<f64>>`.
+#
+#   R  the filed shape: one key, the block's; both decoders allocate the block row by row and set the counts
+#   U  rows of unequal length, a row that is no array, a malformed one: the document refused by both decoders
+#   E  no rows, rows of no elements, a missing key, another value: the block 0, the counts what the document says
+#   S  two matrices that share a count agree on it, whichever comes first, or the document is refused
+#   W  a count too narrow for the document refuses it; the widest one each width holds is kept
+#   K  every element kind an inline array has, with `serde_floats`, as a struct's rows, of the type itself
+#   O  beside `array`, `writer`, `validate`, accessors, and in a nested field, a Vec and an S[N]
+#   A  every allocation a decode makes refused alone: 0
+# In crossos/: the block's elements are loaded, stored and printed on every target.
+# The refusals at compile time and the mutants: tests/gates/frontend/derive_options_refused.sh, tests/data/mutants/derive_json.txt.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+# a count first: the `{` is then the second field's
+#derive(accessors)
+#derive(Serialize, matrix = cov(rows, cols))
+struct Mv { rows; mean: f64; cov; cols; k; }
+
+#derive(accessors)
+#derive(Serialize, matrix = tr(n, n), matrix = em(n, m))
+struct Hm { n: i32; m: u8; tr: *f64; em: *f64; k; }
+
+#derive(Serialize)
+struct Pt { x: i32; y: u8; }
+#derive(Serialize, array)
+struct Pr { x: i16; y; }
+#derive(Serialize, matrix = f(r, c), matrix = u(r, c), matrix = i(r, c), matrix = b(r, c))
+#derive(Serialize, matrix = s(r, c))
+#derive(Serialize, matrix = t(r, c), serde_floats)
+struct Kn { r: u16; c: i8; f: *f32; u: *u64; i: *i8; b: *bool; s: *Pt; t: *Pr; d: f64; }
+#derive(accessors)
+#derive(Serialize, matrix = kids(r, c))
+struct Nd { v; r; c; kids: *Nd; }
+
+#derive(Serialize, array, matrix = a(r, c))
+struct Ro { r; z; a: *i32; c; y; }
+#derive(Serialize, writer, matrix = a(r, c))
+struct Wr { r: i64; c: i64; a: *i16; }
+#derive(Deserialize, validate = Cv_check)
+#derive(Serialize, matrix = a(r, c))
+struct Cv { r; c; a: *f64; }
+fn Cv_check(p: *Cv): i64 { if (p.r != p.c) { return p.r * 10 + p.c; } return 0; }
+#derive(Serialize)
+struct Ho { m: Mv; v: Vec<Mv>; a: Mv[2]; k; }
+
+fn mv_text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Mv_to_json(p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+fn hm_text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Hm_to_json(p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# 1 when both decoders read `j` as the struct written `want` ("refused": both answer 0)
+fn mv(j, want): i64 {
+    return streq(mv_text(Mv_from_json_str(j)), want) + streq(mv_text(Mv_from_json(bayan_json_parse(str_from(j)))), want) == 2;
+}
+fn hm(j, want): i64 {
+    return streq(hm_text(Hm_from_json_str(j)), want) + streq(hm_text(Hm_from_json(bayan_json_parse(str_from(j)))), want) == 2;
+}
+# rows * 1000 + cols, as the two decoders set them; -1 when they differ
+fn mv_dims(j): i64 {
+    var p = Mv_from_json_str(j);
+    var q = Mv_from_json(bayan_json_parse(str_from(j)));
+    if (p == 0 || q == 0) { return 0 - 2; }
+    if (Mv_rows(p) != Mv_rows(q) || Mv_cols(p) != Mv_cols(q)) { return 0 - 1; }
+    return Mv_rows(p) * 1000 + Mv_cols(p);
+}
+# An Hm whose `em` is `r` rows of `c` zeros: n * 1000 + m, 0 when refused.
+fn hm_wide(r, c): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"em\":[");
+    for (var i = 0; i < r; i += 1) {
+        if (i > 0) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_cstr(sb, "[0");
+        for (var j = 1; j < c; j += 1) { str_builder_add_cstr(sb, ",0"); }
+        str_builder_add_cstr(sb, "]");
+    }
+    str_builder_add_cstr(sb, "]}");
+    var p = Hm_from_json_str(str_cstr(str_builder_build(sb)));
+    if (p == 0) { return 0; }
+    return Hm_n(p) * 1000 + Hm_m(p);
+}
+# The same for Kn: an i8 count of columns, a u16 of rows.
+fn kn_wide(r, c): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"i\":[");
+    for (var i = 0; i < r; i += 1) {
+        if (i > 0) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_cstr(sb, "[1");
+        for (var j = 1; j < c; j += 1) { str_builder_add_cstr(sb, ",1"); }
+        str_builder_add_cstr(sb, "]");
+    }
+    str_builder_add_cstr(sb, "]}");
+    return kn_dims(Kn_from_json_str(str_cstr(str_builder_build(sb))));
+}
+fn kn_dims(p: *Kn): i64 { if (p == 0) { return 0; } return p.r * 1000 + p.c; }
+fn ro_sum(p: *Ro): i64 { return p.r * 1000 + p.c * 100 + p.y; }
+fn cv_code(t): i64 { var g, v = Cv_try_from_json_str(t); if (is_ok(g) == 1) { return 1000; } return v; }
+
+# An allocator that refuses its k-th request only, as derive_struct_as_array.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc_via(heap0, size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    memcpy(np, old, osz);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+var heap0 = 0;
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+
+fn rows(): i64 {
+    test_group("R: the filed shape");
+    var doc = "{\"mean\":0.5,\"cov\":[[1.5,-2.0,3.0],[4.0,5.0,6.25]],\"k\":7}";
+    assert_eq(mv(doc, doc), 1, "R: read and written back, by both decoders");
+    assert_eq(mv_dims(doc), 2003, "R: the counts set");
+    var p = Mv_from_json_str(doc);
+    assert_eq(load64(Mv_cov(p) + 8) == 0xC000000000000000, 1, "R: the block is flat, row by row: [0][1]");
+    assert_eq(load64(Mv_cov(p) + 40), 0x4019000000000000, "R: ... [1][2] is the sixth");
+    var sb = str_builder_new();
+    assert_eq(Mv_to_json_a(default_alloc(), p, sb), 0, "R: T_to_json_a answers 0");
+    assert_eq(streq(str_cstr(str_builder_build(sb)), doc), 1, "R: and writes the same");
+    assert_eq(mv(" { \"cov\" : [ [ 1 , 2 ] , [ 3 , 4 ] ] , \"rows\":9,\"cols\":[8] } ",
+            "{\"mean\":0.0,\"cov\":[[1.0,2.0],[3.0,4.0]],\"k\":0}"), 1, "R: blanks, and the counts' names are no keys");
+    var own: Mv;
+    memset(&own, 0, sizeof(Mv));
+    var cell[16];
+    store64(&cell, 0x3FF0000000000000);
+    store64(&cell + 8, 0x4000000000000000);
+    Mv_set_cov(&own, &cell);
+    Mv_set_rows(&own, 2);
+    Mv_set_cols(&own, 1);
+    assert_eq(streq(mv_text(&own), "{\"mean\":0.0,\"cov\":[[1.0],[2.0]],\"k\":0}"), 1, "R: a block the program filled");
+
+    test_group("U: refused documents");
+    assert_eq(mv("{\"cov\":[[1,2],[3]]}", "refused"), 1, "U: a row one short");
+    assert_eq(mv("{\"cov\":[[1],[2,3]]}", "refused"), 1, "U: ... one long");
+    assert_eq(mv("{\"cov\":[[],[1]]}", "refused"), 1, "U: ... after one of none");
+    assert_eq(mv("{\"cov\":[1,2]}", "refused"), 1, "U: rows that are no arrays");
+    assert_eq(mv("{\"cov\":[[1],null]}", "refused"), 1, "U: ... one of them");
+    assert_eq(mv("{\"cov\":[[1],]}", "refused"), 1, "U: a trailing comma");
+    assert_eq(mv("{\"cov\":[[1] [2]]}", "refused"), 1, "U: a comma missing between rows");
+    assert_eq(mv("{\"cov\":[[1,,2]]}", "refused"), 1, "U: an element missing");
+    assert_eq(mv("{\"cov\":[[1,2", "refused"), 1, "U: not closed");
+    assert_eq(mv("{\"cov\":[[1]],\"cov\":[[1]]}", "refused"), 1, "U: the key twice");
+    assert_eq(mv("{\"cov\":[[\"a,b\",2],[[4,5],{\"c\":[6]}]]}", "{\"mean\":0.0,\"cov\":[[0.0,2.0],[0.0,0.0]],\"k\":0}"),
+        1, "U: an element of another shape is 0, and counts once");
+
+    test_group("E: empty and absent");
+    assert_eq(mv("{\"cov\":[],\"k\":3}", "{\"mean\":0.0,\"cov\":[],\"k\":3}"), 1, "E: no rows");
+    assert_eq(mv_dims("{\"cov\":[]}"), 0, "E: ... both counts 0");
+    assert_eq(mv("{\"cov\":[[],[]],\"k\":3}", "{\"mean\":0.0,\"cov\":[[],[]],\"k\":3}"), 1, "E: two rows of none, written back");
+    assert_eq(mv_dims("{\"cov\":[[],[]]}"), 2000, "E: ... two rows");
+    assert_eq(mv("{\"k\":3}", "{\"mean\":0.0,\"cov\":[],\"k\":3}"), 1, "E: a missing key");
+    assert_eq(mv("{\"cov\":null,\"k\":3}", "{\"mean\":0.0,\"cov\":[],\"k\":3}"), 1, "E: null");
+    assert_eq(mv("{\"cov\":\"[[1]]\",\"k\":3}", "{\"mean\":0.0,\"cov\":[],\"k\":3}"), 1, "E: a quoted array");
+    assert_eq(mv_dims("{\"cov\":{\"a\":[[1]]},\"k\":3}"), 0, "E: an object");
+    Mv_set_cov(&own, 0);
+    assert_eq(streq(mv_text(&own), "{\"mean\":0.0,\"cov\":[],\"k\":0}"), 1, "E: a 0 block is written empty, whatever the counts");
+
+    test_group("S: a shared count");
+    doc = "{\"tr\":[[0.5,0.5],[0.25,0.75]],\"em\":[[1.0,0.0,0.0],[0.0,0.5,0.5]],\"k\":1}";
+    assert_eq(hm(doc, doc), 1, "S: two matrices of n rows");
+    assert_eq(hm("{\"em\":[[1,2,3],[4,5,6]],\"tr\":[[1,0],[0,1]]}", "{\"tr\":[[1.0,0.0],[0.0,1.0]],\"em\":[[1.0,2.0,3.0],[4.0,5.0,6.0]],\"k\":0}"),
+        1, "S: in either order");
+    assert_eq(hm("{\"tr\":[[1,0],[0,1]],\"em\":[[1,2,3]]}", "refused"), 1, "S: rows that disagree");
+    assert_eq(hm("{\"em\":[[1,2,3]],\"tr\":[[1,0],[0,1]]}", "refused"), 1, "S: ... the other first");
+    assert_eq(hm("{\"tr\":[[1,0]]}", "refused"), 1, "S: one count for both: not square");
+    assert_eq(hm("{\"tr\":[],\"em\":[[1,2]]}", "refused"), 1, "S: no rows beside one");
+    assert_eq(hm("{\"em\":[[1,2]]}", "{\"tr\":[],\"em\":[[1.0,2.0]],\"k\":0}"), 1, "S: the other missing");
+
+    test_group("W: a count's width");
+    assert_eq(hm_wide(2, 255), 2255, "W: a u8 of 255");
+    assert_eq(hm_wide(1, 256), 0, "W: ... 256 refuses");
+    assert_eq(hm_wide(300, 1), 300001, "W: an i32");
+    assert_eq(kn_wide(1, 127), 1127, "W: an i8 of 127");
+    assert_eq(kn_wide(1, 128), 0, "W: ... 128 refuses");
+    assert_eq(kn_wide(40000, 1), 40000001, "W: a u16 of 40000");
+    assert_eq(kn_wide(65536, 1), 0, "W: ... 65536 refuses");
+
+    test_group("K: every element kind");
+    doc = "{\"f\":[[0.1,-2.5]],\"u\":[[18446744073709551615,0]],\"i\":[[-128,127]],\"b\":[[true,false]]," +
+        "\"s\":[[{\"x\":-1,\"y\":200},{\"x\":3,\"y\":4}]],\"t\":[[[-5,6],[7,8]]],\"d\":1e+16}";
+    var kp = Kn_from_json_str(doc);
+    var kq = Kn_from_json(bayan_json_parse(str_from(doc)));
+    sb = str_builder_new();
+    Kn_to_json(kp, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), doc), 1, "K: the scanner, every kind, floats as serde writes them");
+    sb = str_builder_new();
+    assert_eq(Kn_to_json_a(default_alloc(), kq, sb), 0, "K: T_to_json_a");
+    assert_eq(streq(str_cstr(str_builder_build(sb)), doc), 1, "K: ... the pairs form's");
+    sb = str_builder_new();
+    Kn_to_json(Kn_from_json_str("{\"s\":[[5,{\"x\":1}]]}"), sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), "{\"f\":[],\"u\":[],\"i\":[],\"b\":[],\"s\":[[{\"x\":0,\"y\":0},{\"x\":1,\"y\":0}]],\"t\":[],\"d\":0.0}"),
+        1, "K: a struct's element of another shape is zeros");
+    assert_eq(Kn_from_json_str("{\"s\":[[{\"x\":1,\"x\":1}]]}"), 0, "K: an element its own decoder refuses");
+    assert_eq(Kn_from_json_str("{\"t\":[[[1,2],[3]]]}"), 0, "K: ... an array-form one of another length");
+    var nd = "{\"v\":1,\"kids\":[[{\"v\":2,\"kids\":[]},{\"v\":3,\"kids\":[[{\"v\":4,\"kids\":[]}]]}]]}";
+    var np = Nd_from_json_str(nd);
+    sb = str_builder_new();
+    Nd_to_json(np, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), nd), 1, "K: a matrix of the type itself");
+    assert_eq(Nd_v(Nd_kids(Nd_kids(np) + sizeof(Nd))), 4, "K: ... its second kid's");
+
+    test_group("O: beside the other options");
+    var ro = Ro_from_json_str("[5,[[1,2],[-3,4]],6]");
+    assert_eq(ro != 0, 1, "O: the array form, one place for the matrix and none for its counts");
+    sb = str_builder_new();
+    Ro_to_json(ro, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), "[5,[[1,2],[-3,4]],6]"), 1, "O: ... written back");
+    assert_eq(ro_sum(ro), 2206, "O: ... its counts, and the field after them");
+    assert_eq(Ro_from_json_str("[5,[[1,2],[3]],6]"), 0, "O: ... unequal rows");
+    var w: Wr;
+    var ws[4];
+    store16(&ws, 0 - 7);
+    store16(&ws + 2, 8);
+    w.r = 1;
+    w.c = 2;
+    w.a = &ws;
+    sb = str_builder_new();
+    Wr_to_json(&w, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), "{\"a\":[[-7,8]]}"), 1, "O: the writer alone");
+    assert_eq(cv_code("{\"a\":[[1,0],[0,1]]}"), 1000, "O: a check sees the counts the document set");
+    assert_eq(cv_code("{\"a\":[[1,0]]}"), 12, "O: ... and refuses by them");
+    var ho = "{\"m\":{\"mean\":0.0,\"cov\":[[1.0]],\"k\":1},\"v\":[{\"mean\":0.0,\"cov\":[[1.0],[2.0]],\"k\":2}]," +
+        "\"a\":[{\"mean\":0.0,\"cov\":[],\"k\":3},{\"mean\":0.0,\"cov\":[[3.0,4.0]],\"k\":4}],\"k\":9}";
+    sb = str_builder_new();
+    Ho_to_json(Ho_from_json_str(ho), sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), ho), 1, "O: in a nested field, a Vec and an S[N]");
+    sb = str_builder_new();
+    Ho_to_json(Ho_from_json(bayan_json_parse(str_from(ho))), sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), ho), 1, "O: ... the pairs form");
+    assert_eq(Ho_from_json_str("{\"v\":[{\"cov\":[[1],[2,3]]}]}"), 0, "O: an element's unequal rows refuse the whole document");
+
+    test_group("A: a refused allocation");
+    doc = "{\"tr\":[[1,0],[0,1]],\"em\":[[1,2,3],[4,5,6]]}";
+    var t = test_allocator();
+    alloc_push(t);
+    p = Hm_from_json_str(doc);
+    alloc_pop();
+    assert_eq(p != 0, 1, "A: nothing refused");
+    var n = test_allocator_alloc_count(t);
+    assert_eq(n, 3, "A: the struct and a block each");
+    var kept = 0;
+    for (var i = 1; i <= n; i += 1) {
+        alloc_push(once_allocator(i));
+        if (Hm_from_json_str(doc) != 0) { kept = kept + 1; }
+        alloc_pop();
+    }
+    assert_eq(kept, 0, "A: each refused alone answers 0");
+    return 0;
+}
+alloc_init();
+heap0 = default_alloc();
+rows();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

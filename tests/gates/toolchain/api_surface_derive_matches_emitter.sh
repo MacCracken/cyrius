@@ -72,6 +72,18 @@
 # The tool without it: axis 2 RED (16 public `_to_json_a` omitted) and the private count 6 -> 22 (measured 2026-12-14).
 # 6.7.22: an inline array field's accessors take an index (dv_arr: `w/2`, `set_w/3`; the fields after it still listed).
 # The tool before it stopped its walk at the `[`: axes 2, 3 and 5 RED.
+# 6.7.23 (D28): `#derive(Serialize, writer)` lists the two writers (dv_wo, dv_wa, dv_we; dv_wp public in the private file,
+# dv_wh not).
+# 6.7.23 (D23): `#derive(Serialize, array)` has no pairs form (dv_rw).
+# 6.7.23 (D25): `validate = ..` adds `_try_from_json_str` (dv_ck).
+# 6.7.23 (D24, D25): `names` on a struct, and `names` or `validate` on two lines, refuse the build: axis 9, with every other
+# option the compiler refuses by the declaration's kind. The tool listed the first three's codecs.
+# mutant: names_on_struct programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }" => "" -> "names on a struct: the tool"
+# mutant: option_twice programs/cyrius_api_surface.cyr _scan_file "if ((d_opts & load64(&dl + 8) & 12) != 0) { d_bad = 1; }" => "" -> "on two lines: the tool"
+# mutant: option_on_enum programs/cyrius_api_surface.cyr _scan_derive_decl "    if (is_enum == 1 && (opts & 58) != 0) { return 0 - 1; }" => "" -> "on an enum: the tool"
+# mutant: try_unlisted programs/cyrius_api_surface.cyr _scan_derive_decl "        if ((opts & 8) != 0) {" => "        if ((opts & 8) == 1) {" -> "NOT private"
+# mutant: array_lists_pairs programs/cyrius_api_surface.cyr _scan_derive_decl "if (is_enum == 0 && (opts & 2) == 0) {" => "if (is_enum == 0) {" -> "listed but not emitted"
+# mutant: writer_lists_readers programs/cyrius_api_surface.cyr _scan_derive_decl "if (codecs == 1 && wo == 0) {" => "if (codecs == 1) {" -> "listed but not emitted"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -166,6 +178,24 @@ struct dv_trail { v; }
 #derive(Serialize)
 enum dv_lb { LB = '{'; RB = 2; }
 
+#derive(Serialize, writer)
+struct dv_wo { a; v: Vec<i64>; }
+
+#derive(accessors)
+#derive( Serialize , writer )
+struct dv_wa { b; }
+
+#derive(Serialize, writer)
+enum dv_we { WA; WB; }
+
+#derive(accessors)
+#derive(Serialize, array)
+struct dv_rw { a; b: i8; }
+
+#derive(Deserialize, validate = dv_chk)
+struct dv_ck { a; }
+fn dv_chk(p) { return 0; }
+
 fn dv_plain(a, b) { return 0; }
 pub fn dv_pubfn(a) { return 0; }
 public fn dv_publicfn() { return 0; }
@@ -185,6 +215,10 @@ public struct dv_shown { y; }
 pub enum dv_pen { PA; PB; }
 #derive(Deserialize)
 enum dv_hen { HA; HB; }
+#derive(Serialize, writer)
+public struct dv_wp { y; }
+#derive(Serialize, writer)
+struct dv_wh { y; }
 fn dv_inner() { return 0; }
 public fn dv_outer(a) { return 0; }
 pub fn dv_outer2(a,
@@ -215,7 +249,7 @@ crc=0
 ( cd "$P" && CYRIUS_DCE_VERBOSE=1 "$CC" < prog.cyr > "$T/prog" 2> "$T/dce.txt" ) || crc=$?
 check "the fixture project compiles (rc 0)" 0 "$crc"
 sed -n 's/^  dead: \(dv_[A-Za-z0-9_]*\)$/\1/p' "$T/dce.txt" | sort > "$T/E.txt"
-check "  (floor: the compiler emitted >= 88 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 88 ] && echo yes || echo no)"
+check "  (floor: the compiler emitted >= 100 fixture fns)" yes "$([ "$(wc -l < "$T/E.txt")" -ge 100 ] && echo yes || echo no)"
 
 echo "axis 1 — every listed fn is one the compiler emitted"
 check "listed but not emitted" "" "$(comm -23 "$T/A.txt" "$T/E.txt" | paste -sd' ' -)"
@@ -230,8 +264,8 @@ for f in $(comm -13 "$T/A.txt" "$T/E.txt"); do
     grep -q "'$f' is private to its file" "$T/c.err" || notpriv="$notpriv $f"
 done
 check "omitted fns that are NOT private (a miss)" "" "$notpriv"
-# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6).
-check "  (the private file's 6 non-public fns are the ones omitted)" 6 "$nomit"
+# 6.7.21's a8: the private file's non-public derived struct emits `_to_json_a` too (5 -> 6). 6.7.23: dv_wh's two (8).
+check "  (the private file's 8 non-public fns are the ones omitted)" 8 "$nomit"
 
 echo "axis 3 — one caller naming every listed fn with its listed arity compiles clean"
 {
@@ -274,6 +308,12 @@ dv_plain::dv_arr_set_v/3
 dv_plain::dv_arr_set_w/3
 dv_plain::dv_arr_v/2
 dv_plain::dv_arr_w/2
+dv_plain::dv_chk/1
+dv_plain::dv_ck_from_json/1
+dv_plain::dv_ck_from_json_str/1
+dv_plain::dv_ck_to_json/2
+dv_plain::dv_ck_to_json_a/3
+dv_plain::dv_ck_try_from_json_str/1
 dv_plain::dv_da_d/1
 dv_plain::dv_da_e/1
 dv_plain::dv_da_from_json/1
@@ -349,6 +389,13 @@ dv_plain::dv_pub_to_json/2
 dv_plain::dv_pub_to_json_a/3
 dv_plain::dv_pubfn/1
 dv_plain::dv_publicfn/0
+dv_plain::dv_rw_a/1
+dv_plain::dv_rw_b/1
+dv_plain::dv_rw_from_json_str/1
+dv_plain::dv_rw_set_a/2
+dv_plain::dv_rw_set_b/2
+dv_plain::dv_rw_to_json/2
+dv_plain::dv_rw_to_json_a/3
 dv_plain::dv_tab_set_t1/2
 dv_plain::dv_tab_set_t2/2
 dv_plain::dv_tab_t1/1
@@ -357,6 +404,14 @@ dv_plain::dv_trail_from_json/1
 dv_plain::dv_trail_from_json_str/1
 dv_plain::dv_trail_to_json/2
 dv_plain::dv_trail_to_json_a/3
+dv_plain::dv_wa_b/1
+dv_plain::dv_wa_set_b/2
+dv_plain::dv_wa_to_json/2
+dv_plain::dv_wa_to_json_a/3
+dv_plain::dv_we_to_json/2
+dv_plain::dv_we_to_json_a/3
+dv_plain::dv_wo_to_json/2
+dv_plain::dv_wo_to_json_a/3
 dv_plain::dv_wrapped/4
 dv_priv::dv_outer/1
 dv_priv::dv_outer2/2
@@ -367,6 +422,8 @@ dv_priv::dv_shown_from_json/1
 dv_priv::dv_shown_from_json_str/1
 dv_priv::dv_shown_to_json/2
 dv_priv::dv_shown_to_json_a/3
+dv_priv::dv_wp_to_json/2
+dv_priv::dv_wp_to_json_a/3
 EOF
 check "the fixture snapshot equals the literal table (diff lines)" 0 "$(diff "$T/expect.snap" "$T/A.snap" | grep -c '^[<>]')"
 
@@ -399,6 +456,34 @@ for order in acc ser_acc de_acc; do
     ( cd "$R" && timeout 20 "$API" --update --scope=project --snapshot="$R/snap" ) > /dev/null 2>&1 || :
     check "$order: the tool lists only the fn beside it" "dv_rx::dv_rx_beside/1" "$(paste -sd' ' - < "$R/snap")"
 done
+
+echo "axis 9 — an option the compiler refuses on a declaration, by its kind or its lines, lists nothing for it"
+rs='struct dv_ro { a; b; c; }'
+re='enum dv_ro { RA; RB; }'
+while IFS='|' read -r what dirs decl want; do
+    R="$T/ro"
+    rm -rf "$R"
+    mkdir -p "$R/src"
+    ln -s "$ROOT/lib" "$R/lib"
+    case $decl in s) decl=$rs ;; *) decl=$re ;; esac
+    printf '%b\n%s\nfn dv_ro_beside(a) { return a; }\n' "$dirs" "$decl" > "$R/src/dv_ro.cyr"
+    printf '%s\ninclude "src/dv_ro.cyr"\nsyscall(60, 0);\n' "$(printf '%s\n' "$HDR" | grep -v 'src/dv_')" > "$R/prog.cyr"
+    rrc=0
+    ( cd "$R" && "$CC" < prog.cyr > /dev/null 2> "$R/err" ) || rrc=$?
+    check "$what: the compiler refuses it" "1 1" "$rrc $(grep -c "^error:src/dv_ro.cyr:.*$want" "$R/err")"
+    ( cd "$R" && timeout 20 "$API" --update --scope=project --snapshot="$R/snap" ) > /dev/null 2>&1 || :
+    check "$what: the tool lists only the fn beside it" "dv_ro::dv_ro_beside/1" "$(paste -sd' ' - < "$R/snap")"
+done <<'EOF'
+names on a struct|#derive(Serialize, names = "a, b, c")|s|names) applies to an enum; dv_ro is a struct
+names on two lines|#derive(Serialize, names = "a, b")\n#derive(Serialize, names = "a, b")|e|option 'names' is given twice
+validate on two lines|#derive(Deserialize, validate = f)\n#derive(Serialize, validate = f)|s|option 'validate' is given twice
+array on an enum|#derive(Serialize, array)|e|array) applies to a struct; dv_ro is an enum
+validate on an enum|#derive(Serialize, validate = f)|e|validate) applies to a struct; dv_ro is an enum
+serde_floats on an enum|#derive(Serialize, serde_floats)|e|serde_floats) applies to a struct; dv_ro is an enum
+matrix on an enum|#derive(Serialize, matrix = a(b, c))|e|matrix) applies to a struct; dv_ro is an enum
+writer with Deserialize|#derive(Serialize, writer)\n#derive(Deserialize)|s|contradict each other on dv_ro
+writer with validate|#derive(Serialize, writer, validate = f)|s|writer and validate contradict each other on dv_ro
+EOF
 
 echo "axis 6 — this tree's own surface (floors; the snapshot itself is gated by check.sh)"
 ( cd "$ROOT" && timeout 30 "$API" --update --snapshot="$T/tree.snap" ) > /dev/null 2>&1 || :
