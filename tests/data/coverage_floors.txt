@@ -5,9 +5,9 @@
 # name). Judged by tests/gates/memory/coverage_mode_corpus.sh axis E, through coverage_floors.inc, whose
 # header says what is counted. The folds have their own repos' tests and no line here.
 #
-# A RATCHET. A module that leaves more of its fns never entered than its line allows is RED: a deleted
-# test, or a public fn added with none. Write the test: never lower a line to make a run pass. Raise it
-# when the gate's note says the module does better. A module under 60 % says why on its line.
+# A RATCHET. A module that leaves more of its fns never entered than its line allows is RED: the only test
+# that enters a fn deleted, or a public fn added with none. Write the test: never lower a line to make a run
+# pass. Raise it when the gate's note says the module does better. A module under 60 % says why on its line.
 #
 # `core`: the percentage of all of them together, to a tenth.
 core 89.7

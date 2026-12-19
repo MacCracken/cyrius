@@ -43,8 +43,9 @@
 #      total, is under its floor; E2 the peers and arms this host cannot run are named with their
 #      target, the ones no host here runs (agnos, cx) apart; E3 the records without
 #      formats/protobuf.tcyr, the one caller of most of lib/protobuf.cyr, put that module under its
-#      floor: a deleted test is RED here, not a lower number. The reader's own rows, over fixtures, and
-#      its mutants: coverage_floors_reader.sh
+#      floor: deleting the only test that enters a fn is RED here, not a lower number (any deleted test:
+#      tests/tcyr/CORPUS_FLOOR). The reader's own rows, over fixtures, and its mutants:
+#      coverage_floors_reader.sh
 #   S  6.7.16: a .tcyr carrying `# corpus: serial` (a line of its own, spelled as check.sh's
 #      `# check: serial`; the set derived by grep, never listed) runs one job at a time AFTER the
 #      pool, on both legs. Its verdict is a live timing comparison, and this gate's own workers were
