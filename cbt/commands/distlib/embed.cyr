@@ -19,30 +19,39 @@
 # with nothing, and let `net_blob` build: the source's fn replaced the accessor. One index answers both halves
 # now, snapshot.cyr's _distlib_reg_index: the prefix, and the fns the compiler makes (a method's `S_m` and
 # `S_Tr_m`, a trait's default body, a `#derive`'s). CHANGELOG [6.7.22]
+#
+# ⛔ 6.7.23 (the user's D16, 2026-12-19) — A LEAF'S CONSTS AND TYPES ARE COMPARED TOO. They were the sidecar verify's
+# alone, so a key equal to one built, and was refused once `[deps]` had copied the same leaf into lib/. Nothing is
+# replaced there (`LEAFK` is the const and `LEAFK()` the bytes), so each has a refusal of its own: the name would mean
+# two things. CHANGELOG [6.7.23]
 var _emb_hit = 0;
 
 # The project's own files, read whole before any is compared: a trait's default body is a fn of each `impl`, in
 # whatever file.
-struct EmbOwner { path; set; made; }
+struct EmbOwner { path; set; made; types; }
 var _emb_files = 0;      # vec of *EmbOwner, in the order they are asked
 var _emb_traits = 0;     # _distlib_reg_index's `traits` and `impls` over them
 var _emb_impls = 0;
 
-fn _embed_owner_refuse(e, nm, where): i64 {
+# Refuse entry `e`, whose accessor `nm` the owner `where` declares: as a const or a type when `ty` is 1.
+fn _embed_owner_refuse(e, nm, where, ty): i64 {
     var sb = str_builder_new();
     str_builder_add_cstr(sb, nm);
     str_builder_add_cstr(sb, " is already declared by ");
     str_builder_add_cstr(sb, where);
-    str_builder_add_cstr(sb, "; the generated ");
+    if (ty == 1) { str_builder_add_cstr(sb, ", as a constant or a type; with the generated "); }
+    else { str_builder_add_cstr(sb, "; the generated "); }
     str_builder_add_cstr(sb, nm);
-    str_builder_add_cstr(sb, "() would silently replace it or be replaced by it (the last definition wins) — in this build and in every consumer of a bundle that carries it; choose another name");
+    if (ty == 1) { str_builder_add_cstr(sb, "() the name would mean two things"); }
+    else { str_builder_add_cstr(sb, "() would silently replace it or be replaced by it (the last definition wins)"); }
+    str_builder_add_cstr(sb, " — in this build and in every consumer of a bundle that carries it; choose another name");
     _embed_refuse(_embed_e_name(e), 0, str_data(str_builder_build(sb)));
     vec_push(_emb_hit, e);
     return 1;
 }
 
-# Refuse every entry not yet refused whose NAME / NAME_len is in `set` or `made` (_src_ids sets).
-fn _embed_owner_check(set, made, ents, where): i64 {
+# Refuse each entry whose NAME / NAME_len is in `set`, `made` or `types` (_src_ids sets), one time each.
+fn _embed_owner_check(set, made, types, ents, where): i64 {
     var n = 0;
     var i = 0;
     while (i < vec_len(ents)) {
@@ -54,12 +63,14 @@ fn _embed_owner_check(set, made, ents, where): i64 {
         if (seen == 1) { continue; }
         var nm = _embed_e_name(e);
         var nl = strlen(nm);
-        if (_distlib_reg_has(set, made, nm, nl) == 1) { n = n + _embed_owner_refuse(e, nm, where); continue; }
+        if (_distlib_reg_has(set, made, nm, nl) == 1) { n = n + _embed_owner_refuse(e, nm, where, 0); continue; }
         var sb = str_builder_new();
         str_builder_add_cstr(sb, nm);
         str_builder_add_cstr(sb, "_len");
         var ln = str_data(str_builder_build(sb));
-        if (_distlib_reg_has(set, made, ln, nl + 4) == 1) { n = n + _embed_owner_refuse(e, ln, where); }
+        if (_distlib_reg_has(set, made, ln, nl + 4) == 1) { n = n + _embed_owner_refuse(e, ln, where, 0); continue; }
+        if (_src_ids_has(types, nm, nl) == 1) { n = n + _embed_owner_refuse(e, nm, where, 1); continue; }
+        if (_src_ids_has(types, ln, nl + 4) == 1) { n = n + _embed_owner_refuse(e, ln, where, 1); }
     }
     return n;
 }
@@ -73,8 +84,9 @@ fn _embed_owner_file(path): i64 {
     o.path = path;
     o.set = _src_ids_new(0);
     o.made = _src_ids_new(0);
-    if (o.set == 0 || o.made == 0) { return 0; }
-    _distlib_reg_index(fb, got, o.set, o.made, _emb_traits, _emb_impls, o.set);
+    o.types = _src_ids_new(0);
+    if (o.set == 0 || o.made == 0 || o.types == 0) { return 0; }
+    _distlib_reg_index(fb, got, o.set, o.made, _emb_traits, _emb_impls, o.types);
     vec_push(_emb_files, o);
     return 0;
 }
@@ -118,6 +130,7 @@ fn _embed_collisions(ents): i64 {
             var lname = vec_get(_dl_snap_names, i);
             var lset = vec_get(_dl_snap_sets, i);
             var lmade = vec_get(_dl_snap_made, i);
+            var ltype = vec_get(_dl_snap_type, i);
             i = i + 1;
             if (own != 0 && streq(lname, own) == 1) { continue; }
             var sb = str_builder_new();
@@ -126,7 +139,7 @@ fn _embed_collisions(ents): i64 {
             str_builder_add_cstr(sb, " (");
             str_builder_add_cstr(sb, root);
             str_builder_add_cstr(sb, ")");
-            n = n + _embed_owner_check(lset, lmade, ents, str_data(str_builder_build(sb)));
+            n = n + _embed_owner_check(lset, lmade, ltype, ents, str_data(str_builder_build(sb)));
         }
     }
     var ent = _mf_key_str("build", "entry");
@@ -146,7 +159,7 @@ fn _embed_collisions(ents): i64 {
     var f = 0;
     while (f < vec_len(_emb_files)) {
         var o: EmbOwner = vec_get(_emb_files, f);
-        n = n + _embed_owner_check(o.set, o.made, ents, o.path);
+        n = n + _embed_owner_check(o.set, o.made, o.types, ents, o.path);
         f = f + 1;
     }
     return n;

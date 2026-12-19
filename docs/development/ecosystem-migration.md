@@ -776,6 +776,17 @@ Only a project with a `mod` line sees any of this.
 - **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key, and the LSP lists
   them so.
 
+#### An `[embed]` key equal to a stdlib constant or type is refused (the user's decision D16, 2026-12-19; lane names)
+
+- **Stops building:** a manifest whose `[embed]` or `[test.embed]` has a key `NAME` when a file of the pinned stdlib
+  declares a `const`, `struct`, `union` or `enum` called `NAME` or `NAME_len`: "NAME is already declared by the stdlib leaf
+  ..., as a constant or a type; with the generated NAME() the name would mean two things". The program need not include that
+  file, as for a stdlib function's name. It built before, unless `[deps] stdlib` listed the file.
+- **The whole fix is another key,** and the calls of `NAME()` and `NAME_len()` with it. No value changes: the constant and
+  the accessor both worked.
+- **Unchanged:** a project's own fold is not compared (its `[package] name` is the stdlib file's), and a constant below a
+  stdlib file's `mod m;` is compared as `m_NAME`.
+
 ### 6.7.22
 
 Repair release 4. Most of it changes no program; what follows is what can. The user's decisions are D1 – D6, a12 – a15 and

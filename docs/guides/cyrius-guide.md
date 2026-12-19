@@ -6804,10 +6804,12 @@ instruction.
   word (`match`, `syscall`, `sizeof`, `load8`, …): it becomes `fn NAME()`. `X` and `X_len` cannot
   both be declared, and a name may appear once. A `NAME` or `NAME_len` that is already declared —
   by `[build] entry` or `[build] modules`, by a `.cyr` under `src/` or `lib/`, or by any leaf of the
-  pinned stdlib snapshot (its functions, variables and enum members; in the project's own files a
-  `const` and a type count too) — is refused (`[embed] vec` is, because of `vec_len`): left to "the last
-  definition wins", the stdlib would silently win in your build, and the embed would silently
-  replace the stdlib function in every consumer of a bundle that carries it. The names compared
+  pinned stdlib snapshot, whether the program includes it or not — is refused (`[embed] vec` is,
+  because of `vec_len`): left to "the last definition wins", the stdlib would silently win in your
+  build, and the embed would silently replace the stdlib function in every consumer of a bundle that
+  carries it. A function, a variable and an enum member count, and so do a `const` and the name of a
+  `struct`, `union` or `enum`: the accessor would replace neither, but the name would mean two things
+  (a leaf's since 6.7.23, the user's decision D16, 2026-12-19). The names compared
   are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
   `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
   `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
