@@ -24,6 +24,8 @@
 #   4  cyrius distlib (_aw_open -> _aw_commit): failed, refused
 #   5  STATIC: no flush in lib/, cbt/ or programs/ is a bare statement, its answer dropped. The one
 #      exception is sigil's shred (an unlink follows, not a rename). Self-tested
+#   6  cyrius deps, the vendored copy of a named dep's module and of a modular sub-module: failed,
+#      refused. The old copy was DELETED before the new one was written, so a failure left none
 #
 # Re-runnable: cyrius run programs/dev/mutate.cyr tests/gates/toolchain/flush_failure_keeps_file.sh
 # mutant: lib_drops lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "axis 1: the flush fails EIO"
@@ -33,6 +35,8 @@
 # mutant: enosys_fails lib/io.cyr _io_flush_refused "r == 0 - 95 || r == 0 - 38" => "r == 0 - 95" -> "axis 4: distlib, the flush is refused ENOSYS"
 # mutant: no_retry lib/io.cyr _io_flush "tries < 64" => "tries < 1" -> "axis 1: the flush is interrupted once"
 # mutant: temp_left lib/io.cyr file_write_atomic "if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }" => "if (fr < 0) { file_close(fd); return fr; }" -> "axis 1: the flush fails EIO"
+# mutant: dep_unlinks cbt/deps/named.cyr _process_named_deps "var cr2 = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n                    var cr2 = _dep_copy_file(src, wdst);" -> "axis 6: deps, a named dep, the flush fails EIO"
+# mutant: mod_unlinks cbt/deps/submodule.cyr _dep_pull_submodule "var cr = _dep_copy_file(src, wdst);" => "sys_unlink(wdst);\n    var cr = _dep_copy_file(src, wdst);" -> "axis 6: deps, a modular sub-module, the flush fails EIO"
 # CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -139,6 +143,41 @@ row "axis 4: distlib, the flush fails EIO: an error that says the write failed, 
     "$F $same $(temps "$D/a4") $(grep -c 'write failed' "$D/out")"
 dl 38; row "axis 4: distlib, the flush is refused ENOSYS: both fns bundled" "0 2 0" "$F $(nfn) $(temps "$D/a4")"
 
+# ── axis 6: cyrius deps, a dependency's vendored copy ──
+# A project whose lib/ and lock hold version 1 of each file; the dependency has moved to version 2.
+# Only the FIRST flush is replaced, the copy's: a lock written after it would be written for real.
+ver() {     # ver <n>: every source file at version <n>
+    mkdir -p "$D/d1/dist" "$D/d2/dist/mod"
+    echo "fn foo(): i64 { return $1; }" > "$D/d1/dist/foo.cyr"
+    echo "fn m_core(): i64 { return $1; }" > "$D/d2/dist/mod/core.cyr"
+}
+ver 1; : > "$D/d2/dist/mod/core.deps"
+printf '[package]\nname = "foo"\nversion = "0.1.0"\n' > "$D/d1/cyrius.cyml"
+printf '[package]\nname = "mod"\nversion = "0.1.0"\n' > "$D/d2/cyrius.cyml"
+proj() { mkdir -p "$D/$1"; printf '[package]\nname = "p"\nversion = "0.1.0"\n\n%s\n' "$2" > "$D/$1/cyrius.cyml"; }
+proj p1 '[deps.foo]
+path = "../d1"
+modules = ["dist/foo.cyr"]'
+proj p2 '[deps.mod]
+path = "../d2"
+modular = ["core"]'
+# v <dir> <file> <errno> <verb ...>: run the verb -> "<0 | fail> <the file's version | none> <temps> <lock same | changed>"
+v() {
+    _d="$D/$1"; _f=$2; _n=$3; shift 3
+    cp "$_d/cyrius.lock" "$D/lock.was" 2> /dev/null || : > "$D/lock.was"
+    ( cd "$_d" && fault "$_n" 1 "$D/bin/cyrius" "$@"; echo "$rc" > "$D/rc" )
+    rc=$(cat "$D/rc"); F=0; [ "$rc" = 0 ] || F=fail
+    _b=$(sed -n 's/^fn [a-z_]*(): i64 { return \([0-9]*\); }$/\1/p' "$_d/$_f" 2> /dev/null); [ -n "$_b" ] || _b=none
+    _l=changed; cmp -s "$_d/cyrius.lock" "$D/lock.was" && _l=same
+    V="$F $_b $(temps "$_d") $_l"
+}
+v p1 lib/foo.cyr 0 deps;      row "axis 6: deps, a named dep, the flush answers 0: vendored and locked" "0 1 0 changed" "$V"
+v p2 lib/mod_core.cyr 0 deps; row "axis 6: deps, a modular sub-module, the flush answers 0: vendored and locked" "0 1 0 changed" "$V"
+ver 2
+v p1 lib/foo.cyr 5 deps;      row "axis 6: deps, a named dep, the flush fails EIO: an error, the old copy and lock" "fail 1 0 same" "$V"
+v p1 lib/foo.cyr 22 deps;     row "axis 6: deps, a named dep, the flush is refused EINVAL: the new copy" "0 2 0 changed" "$V"
+v p2 lib/mod_core.cyr 5 deps; row "axis 6: deps, a modular sub-module, the flush fails EIO: an error, the old copy and lock" "fail 1 0 same" "$V"
+
 # ── axis 5: no flush is a bare statement ──
 cat > "$D/bare.awk" <<'AWK'
 {
@@ -165,7 +204,7 @@ if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
 elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
 else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
 
-WANT=15
+WANT=20
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
 if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
 echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"
