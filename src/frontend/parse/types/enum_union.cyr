@@ -853,25 +853,23 @@ fn _eu_tag_store(S, si, fi): i64 {
 # ⛔ 6.7.23 — A VARIANT'S NAME WITH NO `( )` IS ITS TAG, AN INTEGER. `var e: E = W;` read the 1 as the address of an E,
 # as `var p: P = 1;` is a handle's (a struct's rule), and the first `e.tag` faulted. Where the whole value [st, ..) is an
 # inline enum's constant and its destination is that enum `sid` by value, it is refused, with the call to write: a
-# declaration, an assignment, an argument, a `return`, a field, `*p = W`. 1 = refused; the value parses on. CHANGELOG
-# [6.7.23]
+# declaration and an assignment in a fn and at top level, an argument, an operator's right operand, a `return`, a field,
+# `*p = W`, a for step, and each branch of an if expression that is the whole value. 1 = refused; the value parses on.
+# CHANGELOG [6.7.23]
 fn _eu_tagv(S, st, sid): i64 {
     if (_eu_is(S, sid) == 0) { return 0; }
     var i = st;
     var k = 0;
     while (TOKTYP(S, i) == 10) { i = i + 1; k = k + 1; }
+    if (TOKTYP(S, i) == 15) {
+        if (_eu_whole(S, _eu_ifx(S, i, 0), k) == 0) { return 0; }
+        return _eu_ifx(S, i, sid);
+    }
     if (TOKTYP(S, i) != 2) { return 0; }
     var q = i;
     if (TOKTYP(S, i + 1) == 41) { if (TOKTYP(S, i + 2) == 2) { i = i + 2; } }
     var v = i;
-    i = i + 1;
-    while (k > 0) {
-        if (TOKTYP(S, i) != 11) { return 0; }
-        i = i + 1;
-        k = k - 1;
-    }
-    var t = TOKTYP(S, i);
-    if (t != 5 && t != 11 && t != 31 && t != 14) { return 0; }
+    if (_eu_whole(S, i + 1, k) == 0) { return 0; }
     var vi = _eu_const(S, q, v);
     if (vi < 0) { return 0; }
     if (_eu_eb(S, q) == 0) { return 1; }
@@ -881,8 +879,90 @@ fn _eu_tagv(S, st, sid): i64 {
     PRSTR(" - write `");
     _dyn_pn(S, TOKVAL(S, v));
     if (_var_ctor_get(vi) == 9) { PRSTR("()`"); } else { PRSTR("(..)`"); }
+    if (_eu_br == 1) {
+        if (STRUCTSZ(S, sid - 1) > 8) { PRSTR(" in an if statement: an if expression gives no struct over 8 bytes"); }
+    }
     _eu_ee(S);
     return 1;
+}
+var _eu_br = 0;       # 1 = the value judged is a branch of an if expression
+# 1 = the branch value at token i is a variant's name `_eu_tagv` refused: its integer type is no second error
+# (`_ie_kind`).
+fn _eu_tagd(S, i): i64 {
+    while (TOKTYP(S, i) == 10) { i = i + 1; }
+    if (TOKTYP(S, i) == 15) {   # a nested one, by its first branch
+        i = _hdr_brace(S, i + 1);
+        if (i < 0) { return 0; }
+        return _eu_tagd(S, i + 1);
+    }
+    if (TOKTYP(S, i) != 2) { return 0; }
+    if (_tn_seen_at(S, i) == 0) { return 0; }
+    var v = i;
+    if (TOKTYP(S, i + 1) == 41) { v = i + 2; }
+    if (_eu_const(S, i, v) < 0) { return 0; }
+    return 1;
+}
+# 1 = the value that ends before token i, inside k `(`, is a whole one: their `)`s, then what ends a value.
+fn _eu_whole(S, i, k): i64 {
+    while (k > 0) {
+        if (TOKTYP(S, i) != 11) { return 0; }
+        i = i + 1;
+        k = k - 1;
+    }
+    var t = TOKTYP(S, i);
+    if (_eu_opd == 1) { if (_op_term_cont(t) == 0) { return 1; } }
+    if (t == 5 || t == 11 || t == 31 || t == 14) { return 1; }
+    return 0;
+}
+# ... the value at the cursor, assigned to the variable named `noff` (a statement or a for step, before the value is
+# parsed): a local or a global of the enum, by value or a handle to one (`var g: E = 0;`); no `*E`.
+fn _eu_taga(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (GLPTRP(S, li) != 0) { return 0; }
+            return _eu_tagv(S, GTI(S), 0 - GLTYPE(S, li));
+        }
+    }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    if (_gv_ptr_sid(S, vi) > 0) { return 0; }
+    return _eu_tagv(S, GTI(S), _gv_recv_sid(S, vi));
+}
+# ... the value at the cursor, for parameter `ord` of fn `fi`.
+fn _eu_tagp(S, fi, ord): i64 {
+    if (fi < 0) { return 0; }
+    if (_pptr_param(S, fi, ord) != 0) { return 0; }
+    return _eu_tagv(S, GTI(S), GFPSID(S, fi, ord));
+}
+var _eu_opd = 0;      # 1 = the value judged is an operator's right operand, which an operator may follow
+# ... the right operand of operator fn `fi`, its argument 1.
+fn _eu_tago(S, fi): i64 {
+    _eu_opd = 1;
+    _eu_tagp(S, fi, 1);
+    _eu_opd = 0;
+    return 0;
+}
+# The if expression whose `if` is token i, each branch's value judged by `_eu_tagv` for the enum `sid`: 1 = one was
+# refused. With sid 0, the token after its last branch.
+fn _eu_ifx(S, i, sid): i64 {
+    var r = 0;
+    var t = 15;
+    while (t == 15 || t == 50 || t == 23) {
+        i = i + 1;
+        if (t != 23) { i = _hdr_brace(S, i); }
+        if (i < 0) { return r; }
+        if (TOKTYP(S, i) != 13) { return r; }
+        if (sid != 0) {
+            _eu_br = 1;
+            if (_eu_tagv(S, i + 1, sid) == 1) { r = 1; }
+            _eu_br = 0;
+        }
+        i = _tok_skip_block(S, i, GTCNT(S) - 1) + 1;
+        if (t == 23) { t = 0; } else { t = TOKTYP(S, i); if (t == 15) { t = 0; } }
+    }
+    if (sid != 0) { return r; }
+    return i;
 }
 # ... a `return`'s value at st, in a fn (not a closure, not an #inline replay) that returns the enum.
 fn _eu_ret(S, st): i64 {

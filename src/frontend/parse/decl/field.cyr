@@ -2496,6 +2496,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
     var fsrc = GTI(S);   # 6.7.7: the source's first token (where a tuple field's refusal points)
+    _eu_tagv(S, fsrc, ft);   # 6.7.23: `h.e = W;`, before `_fsc_src` takes an if expression
     var fen = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
     var fsc = _fsc_src(S, ft, lfn, term);   # 6.7.5: `term` — a for step's source ends at `)`
     if (fsc == 1) {
@@ -2504,7 +2505,6 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     }
     if (fsc == 0) {
         var fst_ti = GTI(S);
-        _eu_tagv(S, fst_ti, ft);   # 6.7.23: `h.e = W;`
         if (_istr_pfdx(S, lps, term) == 0) {   # 6.7.16 (D73): `w.p = *p` into a `*Str` field is p
             PCMPE(S);
             _ifs_bx(S, lfk, fst_ti, lfn);   # 6.6.10: `p.x = 1` into an f64 / f32 field; 6.7.3 into a bool

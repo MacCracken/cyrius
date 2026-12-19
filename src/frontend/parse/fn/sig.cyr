@@ -743,6 +743,7 @@ fn _sarg_snap(S, tail, ty): i64 {
 fn _arg_push_snap(S, fi, argc, noff, tail): i64 {
     var ty = _sarg_snap_ty(S, fi, argc);
     var st = GTI(S);
+    if (_eu_mk != 0) { _eu_tagp(S, fi, argc); }   # 6.7.23: `f(W)`
     if (_try_push_struct_addr_arg(S, fi, argc, tail) == 0) {
         _bx_pcmpe_arg(S, fi, argc, noff);
         EPUSHR(S);

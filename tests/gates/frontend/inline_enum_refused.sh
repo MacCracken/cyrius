@@ -13,7 +13,8 @@
 #       name stands; a field, an array and a `Vec` of it above it, as a struct declared below its use is refused
 #   L   a literal `E { .. }`: a local, named, a global in both zones, an argument, a return, nested, a holder's leaves
 #   S   a store to `.tag`: plain, compound, through a `*E`, a chain, a for step, a closure, a method, a multi-assignment
-#   T   the tag given for a value: `var e: E = W;`, assigned, passed, returned in each size class, stored
+#   T   the tag given for a value: `var e: E = W;`, assigned, passed, returned in each size class, stored; a global's, in
+#       both zones, also one that holds an address; a branch of an if expression in each place; an operator's right operand
 #   Q   `?` on a value, and `match e.tag`'s arm that calls a variant
 #   M   a `match` over a value: an arm that binds no name, two, a literal, or a name where there is no payload; an arm of
 #       another enum, an unknown one, an integer, an expression; a match on the tag or on an untyped word that binds; the
@@ -50,11 +51,22 @@
 # mutant: leaves_taken src/frontend/parse/decl/struct_lit.cyr _spi_nested "if (_eu_is(S, ft) == 1) {" => "if (0 == 1) {" -> "L8 "
 # mutant: tag_stored src/frontend/parse/decl/field.cyr _fst_on "if (_eu_tag_store(S, _rlf_si, _rlf_fi) == 1) { return 0; }" => "" -> "S1 "
 # mutant: tag_for_a_local src/frontend/parse/decl/var.cyr PARSE_VAR "_eu_tagv(S, scv_start, 0 - pscale);" => "" -> "T1 "
-# mutant: tag_assigned src/frontend/parse/decl/gvar_init.cyr _tp_warn_asg "if (_eu_tagv(S, st, 0 - GLTYPE(S, li)) == 1) { return 0; }" => "" -> "T4 "
-# mutant: tag_passed src/frontend/parse/deref_store.cyr _ssc_arg "if (_eu_tagv(S, t, GFPSID(S, fi, ord)) == 1) { return 1; }" => "" -> "T5 "
+# mutant: tag_assigned src/frontend/parse/types/enum_union.cyr _eu_taga "if (GLPTRP(S, li) != 0) { return 0; }" => "return 0;" -> "T4 "
+# mutant: tag_passed src/frontend/parse/fn/sig.cyr _arg_push_snap "if (_eu_mk != 0) { _eu_tagp(S, fi, argc); }" => "" -> "T5 "
 # mutant: tag_returned src/frontend/parse/fn/ret.cyr PARSE_RETURN "_eu_ret(S, st);" => "" -> "T8 "
-# mutant: tag_in_a_field src/frontend/parse/decl/field.cyr _fst_on "_eu_tagv(S, fst_ti, ft);" => "" -> "T9 "
+# mutant: tag_in_a_field src/frontend/parse/decl/field.cyr _fst_on "_eu_tagv(S, fsrc, ft);" => "" -> "T9 "
 # mutant: tag_through_a_pointer src/frontend/parse/deref_store.cyr _dst_struct "_eu_tagv(S, GTI(S), sid);" => "" -> "T10 "
+# mutant: tag_in_the_zone src/frontend/parse/decl/gvar_init.cyr EMIT_GVAR_INITS "if (gps < 0) { _eu_tagv(S, GTI(S), 0 - gps); }" => "" -> "T12 "
+# mutant: tag_into_a_global src/frontend/parse/assign_copy.cyr _pcmpe_struct_assign "if (_eu_mk != 0) { _eu_taga(S, noff); }" => "" -> "T14 "
+# mutant: tag_into_a_handle src/frontend/parse/types/enum_union.cyr _eu_taga "if (vi < 0) { return 0; }" => "if (GVPM(S, vi) != 2) { return 0; }" -> "T16 "
+# mutant: tag_into_a_pointer src/frontend/parse/types/enum_union.cyr _eu_taga "if (_gv_ptr_sid(S, vi) > 0) { return 0; }" => "" -> "K23 "
+# mutant: tag_in_a_branch src/frontend/parse/types/enum_union.cyr _eu_tagv "if (TOKTYP(S, i) == 15) {" => "if (0 == 1) {" -> "T17 "
+# mutant: branch_advice_refused src/frontend/parse/types/enum_union.cyr _eu_tagv "if (_eu_br == 1) {" => "if (0 == 1) {" -> "T17 "
+# mutant: branch_types_differ_too src/frontend/parse/ctrl.cyr _ie_kind "if (_eu_mk != 0) { if (_eu_tagd(S, bti) == 1) { return 0; } }" => "" -> "T20 "
+# mutant: nested_branch_differs_too src/frontend/parse/types/enum_union.cyr _eu_tagd "if (TOKTYP(S, i) == 15) {" => "if (0 == 1) {" -> "T20 "
+# mutant: part_of_a_value_refused src/frontend/parse/types/enum_union.cyr _eu_tagv "if (_eu_whole(S, _eu_ifx(S, i, 0), k) == 0) { return 0; }" => "" -> "K21 "
+# mutant: tag_as_an_operand src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_eu_mk != 0) { _eu_tago(S, fi); }" => "" -> "T21 "
+# mutant: part_of_an_operand_refused src/frontend/parse/types/enum_union.cyr _eu_whole "if (_op_term_cont(t) == 0) { return 1; }" => "return 1;" -> "K22 "
 # mutant: hidden_constant_refused src/frontend/parse/types/enum_union.cyr _eu_const "if (FINDLOCAL(S, n) >= 0) { return 0 - 1; }" => "" -> "K4 "
 # mutant: question_mark_on_a_call src/frontend/parse/expr/term.cyr _term_q "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q1 "
 # mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q2 "
@@ -250,6 +262,20 @@ ref T8 "... 8 bytes" "$(e 3:20 "$TW")" "struct Z { }\nenum E: union { V(Z); W();
 ref T9 "a field" "$(e 3:31 "$TW")" "$U\n$H\nfn f(): i64 { var h: H; h.e = W; return 0; }"
 ref T10 "through a *E" "$(e 2:25 "$TW")" "$U\nfn f(p: *E): i64 { *p = W; return 0; }"
 ref T11 "a for step" "$(e 2:58 "$TW")" "$U\nfn f(): i64 { var e: E = W(); for (var i = 0; i < 1; e = W) { i = 1; } return 0; }"
+ref T12 "a global's declaration: bare, through the enum, in parentheses" "$(e 2:12 "$TW")\n$(e 3:12 "$TW")\n$(e 4:13 "$TV")" "$U\nvar g: E = W;\nvar h: E = E.W;\nvar i: E = (V);\nfn f(): i64 { return g.tag; }"
+ref T13 "... of 8 bytes, after a private, after the first statement" "$(e 4:12 "$TW")\n$(e 7:12 "$TW")" "private\nstruct Z { }\nenum E: union { V(Z); W(); }\nvar g: E = W;\nvar k = 0;\nk = 1;\nvar h: E = W;"
+ref T14 "a global assigned: in a fn, at top level, in a block" "$(e 3:19 "$TW")\n$(e 4:5 "$TW")\n$(e 5:15 "$TV")" "$U\nvar g: E = V(5);\nfn f(): i64 { g = W; return 0; }\ng = E.W;\nif (1) { g = (V); }"
+ref T15 "... in a for step" "$(e 3:28 "$TW")" "$U\nvar g: E = V(5);\nfor (var i = 0; i < 1; g = W) { i = 1; }"
+ref T16 "... one that holds an address" "$(e 3:19 "$TW")\n$(e 4:5 "$TV")" "$U\nvar g: E = 0;\nfn f(): i64 { g = W; return g.tag; }\ng = V;"
+IF="in an if statement: an if expression gives no struct over 8 bytes"
+iw() { printf '%s\\n%s' "$(e "$1" "$TW $IF")" "$(e "$2" "$TV $IF")"; }   # an if expression's two branches, W and V
+ref T17 "each branch of an if expression: a local, a global" "$(iw 2:36 2:47)\n$(iw 3:21 3:32)" "$U\nfn f(c): i64 { var e: E = if (c) { W } else { V }; return e.tag; }\nvar g: E = if (1) { W } else { V };"
+ref T18 "... assigned to each, a for step" "$(iw 3:45 3:56)\n$(iw 3:76 3:87)\n$(iw 4:38 4:49)" "$U\nvar g: E = W();\nfn f(c): i64 { var e: E = W(); e = if (c) { W } else { E.V }; g = if (c) { W } else { V }; return e.tag; }\nfor (var i = 0; i < 1; g = (if (i) { W } else { V })) { i = 1; }"
+ref T19 "... returned, in a field, through a *E, an argument" "$(iw 4:30 4:41)\n$(iw 5:48 5:59)\n$(iw 5:78 5:89)\n$(iw 5:115 5:126)" "$U\n$H\nfn t(a, e: E): i64 { return e.tag; }\nfn r(c): E { return if (c) { W } else { V }; }\nfn f(c, p: *E): i64 { var h: H; h.e = if (c) { W } else { V }; *p = if (c) { W } else { V }; return t(1, if (c) { W } else { V }); }"
+Z8="struct Z { }\nenum E: union { V(Z); W(); }"
+ref T20 "... of 8 bytes, beside a whole value, nested: no second error of its type" "$(e 3:42 "$TW")\n$(e 3:75 "$TV")\n$(e 3:87 "$TW")\n$(e 3:131 "$TW")" "$Z8\nfn f(c, w: E): i64 { var e: E = if (c) { W } elif (c > 1) { if (c > 2) { (V) } else { E.W } } else { w }; e = if (c) { w } else { W }; return e.tag; }"
+ref T21 "an operator's right operand" "$(e 4:48 "$TW")\n$(e 4:53 "$TV")\n$(e 4:74 "$TW")\n$(iw 4:94 4:105)" "$U\nfn E_add(a: E, b: E): E { return a; }\nfn E_mul(a: E, b: E): i64 { return a.tag; }\nfn f(c): i64 { var e: E = V(3); var d: E = e + W + (V) + W(); return e * E.W + e * (if (c) { W } else { V }); }"
+ref T22 "... of 8 bytes, a branch beside a whole value; an argument's, a method's, a named one's" "$(e 6:54 "$TW")\n$(e 6:75 "$TW")\n$(e 6:117 "$TW")\n$(e 6:149 "$TW")" "$Z8\nfn E_add(a: E, b: E): i64 { return a.tag; }\nfn t(a, e: E): i64 { return e.tag; }\nimpl E { fn m(self, o: E): i64 { return o.tag; } }\nfn f(c, w: E): i64 { return w + (if (c) { w } else { W }) + t(1, if (c) { W } else { w }) + w.m(if (c) { w } else { W }) + t(e: if (c) { w } else { W }, a: 1); }"
 
 echo "Q. ? and an arm that calls"
 QM="\`?\` propagates a Result or an Option, not the enum 'E' - \`match\` it"
@@ -374,8 +400,12 @@ runs K16 "over a T in a generic's base" "$U\nfn g<T>(x: T): i64 { match x { V(n)
 runs K17 "a global set by a constructor" "${B3}enum E: union { V(i64); L(B); }\nvar b = B { 1, 2, 4 };\nvar g: E = L(b);\nvar u = V(5);\nfn f(): i64 { return load64(&g + 24) + load64(&u + 8); }$X"
 runs K18 "... after the first statement" "$U\nvar k = 3;\nk = 4;\nvar g: E = V(k);\nvar u = V(k + 1);\nfn f(): i64 { return 0; }\nsyscall(60, load64(&g + 8) + load64(&u + 8));\n"
 runs K19 "... assigned" "$U\nvar g: E = W();\nvar k = 3;\nk = 9;\ng = V(k);\nsyscall(60, load64(&g + 8));\n"
+runs K20 "a tag where an integer belongs: each branch, a global's, an operator's i64 and untyped parameters" "$U\nfn E_sub(a: E, b: i64): i64 { return b; }\nfn E_div(a: E, b): i64 { return b; }\nvar g: i64 = V;\ng = if (g) { V } else { W };\nfn f(): i64 { var e: E = V(9); var n: i64 = if (g) { W } else { V }; g = W; n = if (g) { V } else { W }; return e - W + e / W + n + g + 6; }\nsyscall(60, f());\n"
+runs K21 "an if expression that is part of an integer, an address" "$U\nfn t(e: E): i64 { return load64(&e + 8); }\nfn g(c): i64 { var e: E = V(9); var a: i64 = &e; return t((if (c) { W } else { V }) * 0 + a); }\nfn f(): i64 { return g(1); }$X"
+runs K22 "... an operator's operand" "$U\nfn E_add(a: E, b: E): i64 { return load64(&b + 8); }\nfn f(): i64 { var e: E = V(9); var a: i64 = &e; return e + W * a; }$X"
+warns K23 "a tag into a *E, as any integer: a warning" "warning:<source>:4:25: assigning non-pointer to typed pointer\nwarning:<source>:5:6: assigning non-pointer to typed pointer" "$U\nvar g: E = W();\nvar p: *E = &g;\nfn f(q: *E): i64 { q = W; return 9; }\np = W;\nsyscall(60, f(p));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((507 - SKIPS))
+FLOOR=$((567 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

@@ -612,6 +612,7 @@ fn _ie_call_fk(S, bti): i64 {
 }
 # Classify the branch just parsed (from token `bti`) and merge it into `st`.
 fn _ie_kind(S, st, bti): i64 {
+    if (_eu_mk != 0) { if (_eu_tagd(S, bti) == 1) { return 0; } }   # 6.7.23: a tag refused for an E, said already
     var isb = _BX_IS(S);
     var fbk = _FBR_KIND(S);
     var et = GESTYPE(S);

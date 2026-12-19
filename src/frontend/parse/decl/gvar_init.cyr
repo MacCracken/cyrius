@@ -1200,7 +1200,6 @@ fn _tp_warn_gasg(S, gvi, st, aps): i64 {
 }
 # ... and to a `*T` local or parameter `li` (6.7.21: `aps` as above).
 fn _tp_warn_asg(S, li, st, aps): i64 {
-    if (GLPTRP(S, li) == 0) { if (_eu_tagv(S, st, 0 - GLTYPE(S, li)) == 1) { return 0; } }   # 6.7.23: `e = W;`
     if (aps != 0) { return _tps_warn_loc(S, li, st); }
     return _tp_warn(S, st);
 }
@@ -1543,6 +1542,7 @@ fn EMIT_GVAR_INITS(S): i64 {
         }
         if (did_struct == 0) {
             var pf0 = _gvp_open(S);   # 6.7.21: a lone string literal's fixups, for CYRIUS_DCE=1 (_gvp_close)
+            if (gps < 0) { _eu_tagv(S, GTI(S), 0 - gps); }   # 6.7.23: `var g: E = W;`
             if (_gvi_baked(S, gi, idx, gps) == 0) {   # 6.7.14: else the image holds it (_gvk_quiet)
                 if (_gci_init(S, idx, gps, noff) == 0) {   # 6.6.12: a whole struct source is copied
                     _bx_gvi_expr(S, gps, gi, noff);   # 6.7.3: _gvi_expr, and a bool global's value judged
