@@ -22,24 +22,40 @@
 # from `preprocess_out` back into `_SRCB`. If the preprocess cap ever exceeds `_SRC_CAP`, that
 # copy runs off the end of the input buffer — and since input_buf now sits at the arena top,
 # off the end of the arena. The two caps must stay equal.
+#
+# 6.7.22 (test-suite pass D) — axis 2 read the LARGEST of the pass's output caps, so one of the three lowered alone
+# was not seen: every one must equal _SRC_CAP. Axis 1's source was 9 MB, under the other four walls named above: with the
+# identifier pool back at 512 KB the gate passed. It is 70,000 fns in 17 MB now, past all five, and the compiler's own
+# counts (CYRIUS_STATS) say so. awk writes it (it was python3, and a box without it ended the gate with no verdict).
+# The mutants: each half of the pair moved alone, one site of the three, and each of the three lexer walls back.
+# CHANGELOG [6.7.22]
+# mutant: source_cap_lowered src/common/util.cyr - "var _SRC_CAP = 25165824;" => "var _SRC_CAP = 16777216;" -> "axis 2: _SRC_CAP (16777216)"
+# mutant: ref_cap_raised src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 33554432) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (33554432)"
+# mutant: ref_cap_lowered src/frontend/lex/pp/pass.cyr PP_REF_PASS "if (op > 25165824) {" => "if (op > 8388608) {" -> "axis 2: _SRC_CAP (25165824) != preprocess_out cap (8388608)"
+# mutant: pool_wall_back src/frontend/lex/lex.cyr LEXID "if (npos >= 8388336) {" => "if (npos >= 524016) {" -> "identifier buffer full"
+# mutant: token_wall_back src/frontend/lex/lex.cyr ADDTOK "if (tc >= 4194304) {" => "if (tc >= 1048576) {" -> "token limit exceeded"
+# mutant: dedup_wall_back src/frontend/lex/lex.cyr - "if (ec >= 262144) {" => "if (ec >= 65536) {" -> "identifier dedup table full"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: preprocess_arena_caps: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "FAIL: preprocess_arena_caps: no compiler at $CC"; exit 1; }
 WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: preprocess_arena_caps: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: preprocess_arena_caps: $1"; exit 1; }
 
 # ── axis 2 first (cheap, and it constrains axis 1's meaning) ───────────────────────
 SRC_CAP=$(grep -E '^var _SRC_CAP = [0-9]+;' "$ROOT/src/common/util.cyr" | grep -oE '[0-9]+' | head -1)
-# ⚠ Take the MAXIMUM, not the first: `if (op > 0)` is an unrelated emptiness test in the same
-# file, and a lexical `sort -u | head -1` picks it, yielding a cap of 0 that fails the gate for
-# the wrong reason. (It did exactly that on this gate's first run.)
+# ⚠ `if (op > 0)` is an unrelated emptiness test in the same file: the caps are the numbers of 7 digits
+# or more.
 # 6.7.18: lex/pp.cyr is split by seam into lex/pp/ — read as the one file it was (the sites are in include.cyr and
 # pass.cyr; an empty folder reads no cap and fails below). CHANGELOG [6.7.18]
-PP_CAP=$(cat "$ROOT"/src/frontend/lex/pp/*.cyr | grep -oE 'if \(op > [0-9]+\) \{' | grep -oE '[0-9]+' | sort -n | tail -1)
+PP_CAPS=$(cat "$ROOT"/src/frontend/lex/pp/*.cyr | sed 's/#.*$//' | grep -oE 'if \(op > [0-9]{7,}\) \{' | grep -oE '[0-9]+' || true)
+NCAP=$(printf '%s\n' "$PP_CAPS" | grep -c . || true)
 [ -n "$SRC_CAP" ] || fail "axis 2: could not read _SRC_CAP from src/common/util.cyr"
-[ -n "$PP_CAP" ]  || fail "axis 2: could not read the preprocess_out cap from src/frontend/lex/pp/"
+[ "$NCAP" -ge 3 ] || fail "axis 2: read $NCAP preprocess_out caps from src/frontend/lex/pp/ (floor 3: PP_PASS, PP_IFDEF_PASS, PP_REF_PASS)"
+PP_CAP=$SRC_CAP
+for c in $PP_CAPS; do [ "$c" = "$SRC_CAP" ] || PP_CAP=$c; done
 [ "$SRC_CAP" = "$PP_CAP" ] \
     || fail "axis 2: _SRC_CAP ($SRC_CAP) != preprocess_out cap ($PP_CAP) — PP_REF_PASS copies expanded output from preprocess_out back into _SRCB, so a larger preprocess cap overruns the input buffer and, since it now sits at the arena top, the arena"
 
@@ -48,35 +64,31 @@ PP_CAP=$(cat "$ROOT"/src/frontend/lex/pp/*.cyr | grep -oE 'if \(op > [0-9]+\) \{
 [ "$PP_CAP" -gt 8388608 ] || fail "axis 3: the preprocess cap is $PP_CAP, back at or below the old 8 MB ceiling this release exists to raise"
 
 # ── axis 1: END-TO-END — a source past the old ceiling compiles AND runs correctly ──
-# ⚠ Deliberately generated at REALISTIC density (~45 % comment, reused identifier vocabulary),
-# because a token-dense synthetic hits the token cap first and a unique-identifier synthetic
-# hits the pool first — both would report a failure that has nothing to do with what a real
-# consumer would experience. It must also RUN and return the right answer: a ceiling raise that
-# compiles garbage is worse than the hard error it replaced.
-python3 - "$WORK/big.cyr" <<'PY'
-import sys
-out=['include "lib/syscalls.cyr"\n']; n=0; i=0
-while n < 9*1024*1024:
-    blk=(f'# helper {i} — house-style comment block carrying the WHY-invariant and a version\n'
-         f'# pointer; roughly 45 % of real stdlib bytes are comment rather than code, and the\n'
-         f'# identifiers below come from a small reused vocabulary, as in real source.\n'
-         f'fn _cap_fn_{i}(alpha, beta): i64 {{\n'
-         f'    var acc = alpha + beta;\n    var scaled = acc * 3;\n    var out = scaled - alpha;\n    return out;\n}}\n\n')
-    out.append(blk); n+=len(blk); i+=1
-out.append('fn main(): i64 { return _cap_fn_0(1, 2) - 5; }\nvar ec = main();\nsyscall(60, ec);\n')
-open(sys.argv[1],'w').write(''.join(out))
-PY
+# 70,000 fns of unique name and a small reused vocabulary inside, as in real source: 17 MB, past every old wall at
+# once (2.8 M tokens, 978 KB of names, 70,000 fns and dedup entries). It must also RUN and return the right answer: a
+# ceiling raise that compiles garbage is worse than the hard error it replaced.
+awk 'BEGIN {
+    print "include \"lib/syscalls.cyr\""
+    for (i = 0; i < 70000; i++) {
+        printf "# helper %d — a comment line of house-style length, as in real source: why the fn below is shaped so\n", i
+        printf "fn _cap_fn_%d(alpha, beta): i64 {\n    var acc = alpha + beta;\n    var scaled = acc * 3;\n    var out = scaled - alpha;\n    return out;\n}\n\n", i
+    }
+    print "fn main(): i64 { return _cap_fn_0(1, 2) - 5; }\nvar ec = main();\nsyscall(60, ec);"
+}' > "$WORK/big.cyr"
 BYTES=$(wc -c < "$WORK/big.cyr")
 [ "$BYTES" -gt 8388608 ] || fail "axis 1 anti-vacuous: the probe is only $BYTES bytes, not past the old 8 MB ceiling — it would pass without testing anything"
 
 set +e
-( cd "$ROOT" && "$CC" < "$WORK/big.cyr" > "$WORK/big.bin" ) 2> "$WORK/big.err"; RC=$?
+( cd "$ROOT" && CYRIUS_STATS=1 "$CC" < "$WORK/big.cyr" > "$WORK/big.bin" ) 2> "$WORK/big.err"; RC=$?
 set -e
-[ "$RC" -eq 0 ] || fail "axis 1: a ${BYTES}-byte source (past the old 8 MB ceiling) did not compile: $(head -1 "$WORK/big.err")"
+[ "$RC" -eq 0 ] || fail "axis 1: a ${BYTES}-byte source (past the old 8 MB ceiling) did not compile: $(grep -m1 '^error' "$WORK/big.err" || head -1 "$WORK/big.err")"
+NFN=$(sed -n 's/^  fn_table: *\([0-9]*\) .*/\1/p' "$WORK/big.err"); NID=$(sed -n 's/^  identifiers: *\([0-9]*\) .*/\1/p' "$WORK/big.err")
+[ "${NFN:-0}" -gt 65536 ] && [ "${NID:-0}" -gt 524288 ] \
+    || fail "axis 1 anti-vacuous: the probe holds ${NFN:-?} fns and ${NID:-?} bytes of names — not past the old 32,768 / 65,536 and 524,288 walls"
 chmod +x "$WORK/big.bin"
 set +e
 ( cd "$ROOT" && "$WORK/big.bin" ); AR=$?
 set -e
 [ "$AR" -eq 3 ] || fail "axis 1: the ${BYTES}-byte source compiled but produced the WRONG ANSWER (exit $AR, expected 3) — a raised ceiling that miscompiles is worse than the hard error it replaced"
 
-echo "PASS: preprocess_arena_caps (caps paired at $PP_CAP; a $BYTES-byte source compiles and runs correctly, past the old 8388608 ceiling)"
+echo "PASS: preprocess_arena_caps (caps paired at $PP_CAP; a $BYTES-byte source of $NFN fns and $NID bytes of names compiles and runs correctly, past all five old walls)"
