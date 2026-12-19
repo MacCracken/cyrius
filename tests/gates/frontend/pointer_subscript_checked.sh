@@ -294,7 +294,7 @@
 #       *Pt, in a `+` and a `-` position, unparenthesised, as the right of `n +`, and the pointer-
 #       arithmetic controls; qm_rows: `(p?) + 1`; intrin_rows: a builtin at the head of a term,
 #       `bitget(m, 0, q) + 1`, is a plain value — 6.6.17's call rule, which PARSE_TERM's own dispatch
-#       skipped) compiles with only its five `#inline ignored` notes; PL0s --syntax-only
+#       skipped) compiles with no diagnostic; PL0s --syntax-only
 #   PL  that file on every leg; PLR the issue's repro VERBATIM (it exited 255) on every leg
 #   PLW1-3 `0 | q`, `-q`, `hn(q).n` into a `*i32` warn "assigning non-pointer" (as `q | 0` / `h.n` did);
 #       PLWc pointer arithmetic with such an operand (`q + (x == q)`, `q - (k * q)`) warns nothing
@@ -1204,15 +1204,15 @@ if [ "$rc" -eq 0 ] && [ "$wl" = "6 7 8 " ]; then ok "NS5: m + s, and z + s / z +
 else bad "NS5: rc $rc, warning lines '$wl' (want '6 7 8 '): $(grep '^warning\|^error' "$T/ns5.err" | head -3 | tr '\n' '|')"; fi
 
 # ── PL: a pointer's step dies with the operator that consumed it (6.7.9) ──────────────────────
-# PL0: the value file (its op_rows_* section holds the issue's table) compiles with only the five
-# `#inline ignored` notes it has always had, and --syntax-only reports no error; PL: it on every leg.
+# PL0: the value file (its op_rows_* section holds the issue's table) compiles with no diagnostic (its `#inline` fns take
+# a `*T`, which was refused, five notes, until 6.7.23), and --syntax-only reports no error; PL: it on every leg.
 TPS=tests/tcyr/crossos/typed_pointer_step.tcyr
 [ -f "$TPS" ] || { echo "FAIL: $G: $TPS missing"; exit 1; }
 cp "$TPS" "$T/tps.cyr"
 rc=0; "$CC" < "$T/tps.cyr" > "$T/tps.chk" 2> "$T/tps.chk.err" || rc=$?
-nw=$(grep '^warning\|^error' "$T/tps.chk.err" | grep -vc '#inline ignored: pointer (\*T) parameter' || true)
+nw=$(grep '^warning\|^error' "$T/tps.chk.err" | grep -c . || true)
 if [ "$rc" -eq 0 ] && [ "$nw" -eq 0 ]; then ok "PL0: the step file compiles, no new diagnostic ($(grep -c 'assert_eq' "$T/tps.cyr") asserts)"
-else bad "PL0: rc $rc, $nw diagnostic line(s): $(grep '^warning\|^error' "$T/tps.chk.err" | grep -v '#inline ignored' | head -2 | tr '\n' '|')"; fi
+else bad "PL0: rc $rc, $nw diagnostic line(s): $(grep '^warning\|^error' "$T/tps.chk.err" | head -2 | tr '\n' '|')"; fi
 rc=0; "$CC" --syntax-only < "$T/tps.cyr" > /dev/null 2> "$T/tps.so.err" || rc=$?
 if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/tps.so.err"; then ok "PL0s: --syntax-only (cyrius lint) reports no error"
 else bad "PL0s: --syntax-only rc $rc: $(grep '^error' "$T/tps.so.err" | head -1)"; fi

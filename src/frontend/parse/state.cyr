@@ -232,7 +232,9 @@ var _fs_vi[256];
 var _fs_dep[256];
 var _fs_hidli[256];
 var _fs_hidnm[256];
+var _fs_ever = 0;   # 6.7.23: how many were ever declared: a body that raised it is never replayed (`_inl_decide`)
 fn _fs_push(S, vi, noff): i64 {
+    _fs_ever = _fs_ever + 1;
     if (_fs_n >= 256) {
         ERR_MSG(S, "too many static array locals in one fn (limit 256); move some to top level", 74);
         return 0;
@@ -609,7 +611,7 @@ fn _fnst_get_coro(b): i64 {
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
-# Words 256..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
+# Words 272..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
 fn _fnst_save(S): i64 {
     var b = alloc(328);
     store64(b, GLVAR(S));
@@ -626,6 +628,8 @@ fn _fnst_save(S): i64 {
     store64(b + 232, _inl_lo);          # 6.7.23: the nested body has its own slots
     store64(b + 240, _inl_end);         # ... and its own end
     store64(b + 248, _inl_tk);          # ... argument temps
+    store64(b + 256, _inl_xs);
+    store64(b + 264, _inl_bytes);
     store64(b + 304, _cur_fn_has_defer);
     store64(b + 312, _cur_iself_sid);   # 6.7.0 (A4): kept, not cleared — a closure inherits it
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
@@ -673,6 +677,8 @@ fn _fnst_restore(S, b): i64 {
     _inl_lo = load64(b + 232);
     _inl_end = load64(b + 240);
     _inl_tk = load64(b + 248);
+    _inl_xs = load64(b + 256);
+    _inl_bytes = load64(b + 264);
     _cur_fn_has_defer = load64(b + 304);
     _cur_iself_sid = load64(b + 312);
     _tcp_base = load64(b + 320);

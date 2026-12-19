@@ -2093,6 +2093,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
         # 6.7.3: `self` is ARGUMENT 0 — `impl Pt { fn weird(self: Q) }` with `p.weird()` read a Pt as
         # a Q (see `_sarg_type_err`). An untyped `self` records the impl's own struct.
         if (sid > 0) { _sarg_type_err(S, mfi, 0, sid, noff); }
+        if (_inl_meth(S, mfi, mname, m_nt, pfl_beg) == 1) { return 0; }   # 6.7.23: an #inline method's body, here
         EPUSHR(S);
         _self_snap(S, mfi, sid);   # 6.7.7: a by-value `self` an argument may write is copied here
         # The arguments: PARSE_FNCALL's own marshaller, `self` as parameter 0 (p0 = 1) and int

@@ -1966,13 +1966,16 @@ fn _mint_generic_name(S, base_noff, conc, conc1): i64 {
 # all of its targets), and the table holds the fn's own targets only. CHANGELOG [6.7.16]
 fn _jt_snapshot(S): i64 {
     var n = L64(S + 0x19E000);
-    var buf = alloc((n + 3) * 8);
+    var buf = alloc((n + 5) * 8);
     store64(buf, n);
     store64(buf + 8, _jir_lo);
     store64(buf + 16, _jir_n);
     var i = 0;
-    while (i < n) { store64(buf + 24 + i * 8, L64(S + 0x19E008 + i * 8)); i = i + 1; }
+    while (i < n) { store64(buf + 40 + i * 8, L64(S + 0x19E008 + i * 8)); i = i + 1; }
     _jir_lo = _jir_n;   # the instance's own ranges start here
+    store64(buf + 24, _jie_lo);   # 6.7.23: and its replays' (`_jie_push`)
+    store64(buf + 32, _jie_t);
+    if (_jie_v != 0) { _jie_lo = vec_len(_jie_v); }
     return buf;
 }
 # After the instance (`jmp` the patch offset of the jump over it, the cursor at its end): the enclosing targets back
@@ -1982,10 +1985,13 @@ fn _jt_merge(S, buf, jmp): i64 {
     var cur = 0;
     var i = 0;
     while (i < saved) {
-        if (cur < 1023) { S64(S + 0x19E008 + cur * 8, load64(buf + 24 + i * 8)); cur = cur + 1; }
+        if (cur < 1023) { S64(S + 0x19E008 + cur * 8, load64(buf + 40 + i * 8)); cur = cur + 1; }
         i = i + 1;
     }
     S64(S + 0x19E000, cur);
+    if (_jie_v != 0) { vec_truncate(_jie_v, _jie_lo); }
+    _jie_lo = load64(buf + 24);
+    _jie_t = load64(buf + 32);
     _jir_lo = load64(buf + 8);
     _jir_n = load64(buf + 16);
     _jir_push(jmp + 4, GCP(S));

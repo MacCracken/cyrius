@@ -87,10 +87,10 @@ async fn cf(x): i64 { if (x > 0) { return await nopark(); } return 0; }
 fn main(): i64 { alloc_init(); var G = cf(1); var q = future_force(G); q = future_force(G); return future_force(quiet(1)) + q; }
 syscall(60, main());
 EOF
-row A5 3 "4:1: #inline ignored: body has control flow or a var declaration|" <<'EOF'
+row A5 3 "4:1: #inline ignored: body has a loop|" <<'EOF'
 #inline
 fn sy(x): i64 {
-    var y = x; return y + 2;
+    var y = x; while (y < 3) { y = y + 1; } return y;
 }
 syscall(60, sy(1));
 EOF

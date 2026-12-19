@@ -132,7 +132,7 @@ printf 'var cran = 0;\n#inline\nfn g(a): i64 { loop { return a + 1; } }\nfn h():
 build w01
 if [ "$rc" -ne 0 ]; then bad "W1: the #inline-with-loop probe did not build: $(grep '^error' "$T/w01.err" | head -1)"
 else
-    grep -q "#inline ignored: body has control flow" "$T/w01.err" && ok "W1: #inline on a body holding a loop is ignored by name" || bad "W1: no '#inline ignored: body has control flow' warning"
+    grep -q "#inline ignored: body has a loop" "$T/w01.err" && ok "W1: #inline on a body holding a loop is ignored by name" || bad "W1: no '#inline ignored: body has a loop' warning"
     chmod +x "$T/w01.bin"; got=0; timeout 10 "$T/w01.bin" || got=$?
     [ "$got" -eq 76 ] && ok "W1: ... and g's loop returns to h: exit 76" || bad "W1: exit $got, want 76"
 fi
@@ -140,7 +140,7 @@ printf 'var cran = 0;\n#inline\nfn g(a): i64 { var i = 0; do { i = i + a; } whil
 build w02
 if [ "$rc" -ne 0 ]; then bad "W2: the #inline-with-do probe did not build"
 else
-    grep -q "#inline ignored: body has control flow" "$T/w02.err" && ok "W2: #inline on a body holding a do is ignored by name" || bad "W2: no warning for the do body"
+    grep -q "#inline ignored: body has a loop" "$T/w02.err" && ok "W2: #inline on a body holding a do is ignored by name" || bad "W2: no warning for the do body"
     chmod +x "$T/w02.bin"; got=0; timeout 10 "$T/w02.bin" || got=$?
     [ "$got" -eq 80 ] && ok "W2: ... exit 80" || bad "W2: exit $got, want 80"
 fi
@@ -152,7 +152,7 @@ build w03
 if [ "$rc" -ne 0 ]; then bad "W3: the #inline match-loop probe did not build: $(grep '^error' "$T/w03.err" | head -1)"
 else
     if grep -q "#inline ignored" "$T/w03.err"; then bad "W3: \`match loop {\` read as a loop statement: #inline ignored"
-    else ok "W3: #inline with \`match loop {\` (a parameter read) is not refused as control flow"; fi
+    else ok "W3: #inline with \`match loop {\` (a parameter read) is not refused as a loop"; fi
     chmod +x "$T/w03.bin"; got=0; timeout 10 "$T/w03.bin" || got=$?
     [ "$got" -eq 57 ] && ok "W3: ... exit 57" || bad "W3: exit $got, want 57"
 fi

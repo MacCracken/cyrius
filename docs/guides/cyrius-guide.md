@@ -5398,8 +5398,8 @@ What a defer guarantees on the way out (v6.6.7):
   `#inline ignored: body has a defer/secret block`) and not by the implicit inlining of small
   generic and SIMD-parameter functions. Its defer runs at ITS return, once per call; before
   6.6.7 an inlined body's defer ran at the CALLER's return.
-- **Nor is a function whose body holds a `?`** — `#inline` on one warns `#inline ignored: body
-  has control flow or a var declaration`, and a small generic function stays a call. A `?` is an
+- **Nor is a function whose body holds a `?`** — `#inline` on one warns ``#inline ignored: body
+  has a postfix `?` ``, and a small generic function stays a call. A `?` is an
   early return, and an inlined body's return lands at the end of the copy, where no frame drops
   what the expression had pushed: through 6.7.19 `return Ok(3 + f(x)?);` in a small generic
   function left the 3 behind on `f`'s `Err`, and the caller's next operand read it (6.7.20).
@@ -6405,6 +6405,40 @@ method, inside the body, where it is that method's. Through 6.7.19 the attribute
 defined anywhere below — an unrelated fn warned `#must_use result of 'f' is discarded` or `'f' is
 deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
 before an `impl` marked the impl's FIRST method alone.
+
+### `#inline` — a call replaced by the fn's body
+
+`#inline` before a fn asks for its body to be copied to each call inside a fn, so a small helper costs what its
+statements cost written out:
+
+```
+#inline
+fn hmax(x: f64, y: f64): f64 {       # NaN-ignoring, as Rust's f64::max
+    if (x != x) { return y; }
+    if (y != y) { return x; }
+    if (x > y) { return x; }
+    return y;
+}
+#inline
+fn v3_add(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
+```
+
+**What it takes (6.7.23; through 6.7.22 two parameters, no `*T`, and one straight line of 32 tokens):** up to 6 parameters,
+`*T` ones included, and a body of up to 64 tokens with `if` / `elif` / `else`, `switch`, early `return`s and locals. A
+method takes it too (`c.at(i)`), and a generic passes it to its instances. The copy means what the call means: the
+arguments run once each, in order, before the body's work; a `return` leaves the body, not the caller; a local starts
+afresh each time; and the body's names are its own, not the caller's.
+
+**What it refuses is still called, and warned** with `#inline ignored: ` and the reason: `fn takes more than 6
+parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `?` ``, `body has a defer/secret block`,
+`body has inline asm`, `body has an await`, `struct/aggregate parameter` (pass a `*T`), `fn returns a struct over 8
+bytes`, `fn has parameter defaults`, `fn is variadic`, `locals take more than 512 bytes`, `an array of the body has
+static storage`, and an `async fn`'s own.
+
+A few calls of a fn it takes stay calls, with no warning: one at top level, one of a fn inside its own body, one
+written deeper than three copies inside each other, and, in a very large fn, those past 256 KB of copies. The address
+of an `#inline` fn (`&hmax`) is an ordinary fn's. Small generic fns and fns with a vector parameter are copied without
+being asked, within the limits of 6.7.22.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression
@@ -9247,8 +9281,7 @@ mix — declare it `: f64`. And an untyped `var t = if (c) { 1.5 } else { 2.5 };
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
 inside a branch is never a tail call, so deep recursion written as `return if (n == 0) {acc} else
-{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not. An
-explicit `#inline` fn whose body holds one keeps the "control flow" warning.
+{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not.
 
 **In const contexts** (a const's value, a local const, an array size, `#assert`, a `case` label, an
 enum value, a `const fn` body, and — since 6.7.4 — every element of a global array initializer list)

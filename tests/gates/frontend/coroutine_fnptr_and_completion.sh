@@ -591,8 +591,8 @@ var e = main();
 syscall(60, 0);
 EOF
 run n3 '7 8' "N3: a #inline coroutine after a *T / Str-parameter fn"
-if grep -qF -e '#inline ignored: pointer (*T) parameter' -e '#inline ignored: struct/aggregate parameter' "$T/n3.err"; then
-    bad "N3: the previous fn's slot-0 type reached the coroutine: $(grep -m1 '#inline ignored' "$T/n3.err")"
+if grep '#inline ignored' "$T/n3.err" | grep -qv 'runs through its Future'; then
+    bad "N3: the previous fn's slot-0 type reached the coroutine: $(grep '#inline ignored' "$T/n3.err" | grep -vm1 'runs through its Future')"
 else ok "N3: no stale *T / struct parameter reason for a coroutine that has neither"; fi
 
 # ── the same rows on PE (wine) and, for the plain-Future row, aarch64 (qemu) ──────────────────

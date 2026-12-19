@@ -113,6 +113,15 @@ fn _nopf_ok(S, cp, ln, fn_start, j0, j1): i64 {
     return 1;
 }
 
+# 6.7.23 — the slots the register picker looks at: the fn's, and past them the windows of the replays that gave theirs
+# back (`_inl_rel`, parse/fn/inline.cyr), as far as its 256-slot tables reach. CHANGELOG [6.7.23]
+fn _ra_slots(S): i64 {
+    var n = GFLC(S);
+    var w = _inl_rel;
+    if (w > 256) { w = 256; }
+    if (w > n) { return w; }
+    return n;
+}
 # ⛔ 6.7.23 — A SLOT THAT WAS PART OF AN AGGREGATE IS NO REGISTER CANDIDATE, WHOEVER HAS IT LAST. `_fn_ra_pick` reads a
 # slot's type at the fn's end, and a replay clears its slots' when it is done: the second word of a vector its body
 # copied (`fn cp(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return r; }`, replayed unasked) was promoted, its stores
