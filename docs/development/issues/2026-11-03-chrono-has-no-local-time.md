@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18. `lib/chrono.cyr` has no `TZif`, tzfile,
 `TZ` or localtime code (grep count 0). Its only 6.7.10–6.7.18 change is a cx sleep.
-**Placement:** 6.7.23 — stdlib: local time and Unicode (the user, 2026-12-18: every remaining unplaced issue) — never 7.x. A stdlib
+**Placement:** 6.7.23 — stdlib: local time and Unicode (tz lane, wave 1, unit Z1; placed at the 6.7.23 open, 2026-12-19) — never 7.x. A stdlib
 addition: `lib/chrono.cyr`, or a sibling `lib/chrono_tz.cyr`.
 **Discovered:** kriya ADR 0007 (2026-05-18) named this dependency at kriya 0.7.0: "gated on an upstream
 Cyrius stdlib `chrono_tz.cyr` … we prefer the upstream contribution." It was recorded only in kriya's roadmap

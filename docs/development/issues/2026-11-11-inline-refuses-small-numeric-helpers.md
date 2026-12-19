@@ -1,7 +1,7 @@
 # `#inline` refuses the small helpers numeric kernels are made of (more than 2 parameters, a pointer parameter) — open (performance request)
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux ELF), 2026-11-11.
-**Placement:** 6.7.23 — performance: inlining and struct values (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — performance: inlining and struct values (inline lane, wave 1, unit P2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M2, the shallow-water step).
 **Reporter:** pravash 2.0.0 port (`pravash/docs/benchmarks-rust-v-cyrius.md`, M2).
 **Severity:** **Low–medium (performance).** Nothing is wrong; the helpers simply stay calls.

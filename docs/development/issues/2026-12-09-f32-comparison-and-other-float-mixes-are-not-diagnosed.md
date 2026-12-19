@@ -1,7 +1,9 @@
 # `x < 0.5` on an f32, and four other float mixes, compile with no diagnostic and compute on the bits — open
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09. The repro exits 1.
-**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — floats: f32, fma and float text (flang lane, wave 3, unit F1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D1 — The literal is an f32 on either side.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D2 — 0.5, widened exactly.
 **Discovered:** 2026-12-07 to 2026-12-09, by bhava's Rust → Cyrius port (bhava 2.1.0, an f32 library), probes P1 and
 P0: `bhava/scripts/probes/p1_math.cyr` (P1-04.40) and `bhava/scripts/probes/p0_forms.cyr`, written up in
 `bhava/docs/development/port-parity.md` §9 and §14.1.

@@ -1,7 +1,8 @@
 # An `[embed]` key equal to a stdlib leaf's `const` or type name builds — open
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's finds lane (`fa09b6f7b`), x86_64.
-**Placement:** 6.7.23 — its decision round: refuse it, or keep it and say so — never 7.x.
+**Placement:** 6.7.23 — `[embed]` keys (names lane, wave 2, unit N2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D16 — Refuse it, as a function's or variable's name is refused.
 **Discovered:** 2026-12-18, by 6.7.22's lane finds (f4, the `[embed]` collision check). Older than that lane.
 **Severity:** Low. Nothing is replaced and nothing computes a wrong value.
 **Needs the user's decision:** a refusal stops a manifest that builds and works today.

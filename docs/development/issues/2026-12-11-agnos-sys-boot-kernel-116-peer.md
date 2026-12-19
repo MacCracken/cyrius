@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — filed by agnos (2026-12-11). agnos has assigned and built the number in its 1.57.20 cut, where
 it is reviewed and gated (`scripts/smoke/esp-trial-smoke.sh`). Do not mint it here before agnos's `1.57.20` tag.
-**Placement:** 6.7.23 — the agnos syscall peers (6.7.22 closed before agnos tagged 1.57.20, which this waits for) — never 7.x.
+**Placement:** 6.7.23 — the agnos syscall peers (tz lane, wave 1, unit Z2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr`. The `SysNrAgnos` constant in number order after `#112`–`#115` (filed
 2026-11-08, still open), or beside `SYS_REBOOT = 13` (:74) — cyrius's call. The three enums beside `FdKind` (:197).
 `sys_boot_kernel()` beside `sys_reboot()` (:1302).

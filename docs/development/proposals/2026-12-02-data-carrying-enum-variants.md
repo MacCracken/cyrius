@@ -2,9 +2,13 @@
 
 **Filed:** 2026-12-02 from mastishk (Rust 1.3.0 → Cyrius 2.0.0 port), cyrius 6.7.18.
 **Status:** 🟡 **PROPOSED**. A language expansion with measured consumer workarounds. Nothing is blocked.
-**Placement:** 6.7.23 — stages 1 and 2 (repair release 5) — never 7.x. Stage 1 is frontend-only; stage 2 is ask 2 of the
+**Placement:** 6.7.23 — stages 1 and 2 (enum lane, wave 2, unit E3; placed at the 6.7.23 open, 2026-12-19) — never 7.x. Stage 1 is frontend-only; stage 2 is ask 2 of the
 open derive issue, in the same release. Stage 3's items stay later, each on its own, unless an open question below
 brings one in.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D14 — Refuse it where it misleads, keep the form that works.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D17 — The value itself.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D18 — A warning; an error under --strict.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D19 — No, one payload type per variant.
 **Decision (user, 2026-12-18):** included in 6.7.23 ("Yes, include it"). The open questions below are asked in 6.7.23's
 one decision round.
 **Severity:** Quality of life and representation, with one latent-correctness edge. Fourteen repos hand-roll the

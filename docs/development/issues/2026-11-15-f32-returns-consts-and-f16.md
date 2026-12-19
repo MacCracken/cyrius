@@ -1,7 +1,10 @@
 # f32 as a first-class type for GPU-facing code: `fn f(): f32` and `const K: f32` are refused, and there are no f16 helpers
 
 **Status:** 🟡 **OPEN** — feature request, verified on cyrius 6.7.18 (x86_64), 2026-11-15.
-**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — floats: f32, fma and float text (flang lane, wave 3, unit F2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D3 — Yes, every decimal literal stored into an f32 rounds once.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D20 — Yes, f32 is a return type everywhere f64 is.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D21 — `const K: f32 = 0.99;`.
 **Discovered:** 2026-11-15, by soorat's Rust → Cyrius port, probes P1–P3:
 - the probes: `soorat/scripts/probes/math/tests/p2_math.tcyr`, `p1_layout.tcyr`;
 - the write-up: `soorat/docs/development/port-parity.md` §1.1–1.3, conversion ledger L8.

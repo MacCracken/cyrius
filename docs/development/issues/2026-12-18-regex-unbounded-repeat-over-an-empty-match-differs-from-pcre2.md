@@ -1,7 +1,8 @@
 # `lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — open
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's finds lane (`fa09b6f7b`); 6.7.21 gives the same.
-**Placement:** 6.7.23 — its decision round: PCRE2's answers, or today's written down — never 7.x.
+**Placement:** 6.7.23 — the regex engine (uni lane, wave 2, unit U2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D8 — Yes, PCRE2's answers.
 **Discovered:** 2026-12-18, by 6.7.22's lane finds (f6, a repeated group's number), comparing 24,000 random patterns
 with PCRE2 10.50 and Python 3.14.10. The 20,683 in which no repeated body can match empty agree, every one.
 **Severity:** Low. A different match or group for a pattern few programs write.

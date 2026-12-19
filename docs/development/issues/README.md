@@ -298,9 +298,10 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes at run time — open](2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
 - [`lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — open](2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
 
-**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (1)
+**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (2)
 
 - [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
+- [An inlined fn that returns a struct still calls, and a float local goes back to memory after each statement — open (performance)](2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 
 **Open by design — placed arcs, not bugs** (6)
 

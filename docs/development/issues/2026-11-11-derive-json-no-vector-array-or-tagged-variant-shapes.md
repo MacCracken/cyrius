@@ -2,8 +2,14 @@
 
 **Status:** 🟡 **OPEN** (feature request) — checked against cyrius 6.7.18's guide ("Derive Serialize on a struct / an
 enum"), 2026-11-11.
-**Placement:** 6.7.23 — the derives (the user, 2026-12-18: every remaining unplaced issue) — never 7.x. Ask 2 is stage 2 of
+**Placement:** 6.7.23 — the derives (codec lane, wave 3, unit T1; placed at the 6.7.23 open, 2026-12-19) — never 7.x. Ask 2 is stage 2 of
 [the data-carrying enum variants proposal](../proposals/2026-12-02-data-carrying-enum-variants.md), in the same release.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D15 — The build stops and names the word.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D23 — `#derive(Serialize, array)`.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D24 — `#derive(Serialize, names = "Solid, Liquid, Gas")`.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D25 — The first option, plus a reader that returns the code.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D26 — Yes: `#derive(Serialize, matrix = cov(rows, cols))`.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D27 — Add `#derive(Serialize, serde_floats)`.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (the language review, its port plan §1.1). impetus needed
 the same shapes and hand-wrote its codecs (its ADR 0010; its port plan §8, "Derive features for serde-shaped JSON",
 not filed).

@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** (feature request), measured on cyrius 6.7.18 (x86_64), 2026-12-03, with
 [`repros/2026-12-03-fmt-float-buf-fixed-precision.cyr`](repros/2026-12-03-fmt-float-buf-fixed-precision.cyr).
-**Placement:** 6.7.23 — floats: f32, fma and float text (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — floats: f32, fma and float text (fnum lane, wave 2, unit M2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D4 — Right digits, same layout.
 **Discovered:** 2026-12-03, by sharira's Rust → Cyrius port (M2b part 2: the names `scale_skeleton` and
 `allometric_skeleton` build with `format!("{}_scaled_{:.2}x", …)` and `format!("{plan:?}_{mass_kg:.1}kg")`).
 **Reporter:** sharira 2.0.0 port (conversion ledger L17, `sharira/docs/development/sharira-port-plan.md` §10).

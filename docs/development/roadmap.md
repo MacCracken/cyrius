@@ -150,16 +150,16 @@ five):
 - **Stdlib:** [local time](issues/2026-11-03-chrono-has-no-local-time.md) ·
   [Unicode lowercase, properties and the UTF-8 decoder](issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md).
 - **sigil, in its own repo:** [runtime logging](issues/2026-10-12-sigil-has-no-runtime-logging.md), released and refolded.
-- **Carried over from 6.7.22:** agnos's [`boot_kernel` #116 peer](issues/2026-12-11-agnos-sys-boot-kernel-116-peer.md), which waits for
-  agnos's 1.57.20 tag · [what else a `mod` covers](issues/2026-11-11-mod-scope-runs-past-the-included-file.md) (globals,
+- **Carried over from 6.7.22:** agnos's [`boot_kernel` #116 peer](issues/2026-12-11-agnos-sys-boot-kernel-116-peer.md) (agnos's
+  1.57.20 is tagged) · [what else a `mod` covers](issues/2026-11-11-mod-scope-runs-past-the-included-file.md) (globals,
   constants, enum members, a module's own short calls; D3 took the functions).
-- **Filed by 6.7.22 (three of its five), each waiting on a decision:**
+- **Filed by 6.7.22 (three of its five):**
   [`for x in` over a struct, a slice or a scalar](issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md) ·
   [an `[embed]` key equal to a leaf's `const` or type](issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md) ·
   [a repeat over a group that can match empty](issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md).
 
-Its open has the one decision round: every new spelling (the enum form, the f32 forms, the fma, the derive attributes),
-the proposal's other open questions, the new float warnings, the Unicode data version and sigil's log levels.
+Its one decision round was answered 2026-12-19 (D1 – D33, "Take all picks"); each answer is on its issue. D33 moves two parts of
+the struct-values issue to 6.8.0: [inlined struct returns and float locals in registers](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
 
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two

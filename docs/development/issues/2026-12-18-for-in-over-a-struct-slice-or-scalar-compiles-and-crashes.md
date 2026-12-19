@@ -1,7 +1,9 @@
 # `for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes at run time — open
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's wave-3 base (`806b94f90`) and on its finds lane, x86_64.
-**Placement:** 6.7.23 — its decision round: refuse by name, or walk a slice — never 7.x.
+**Placement:** 6.7.23 — `for x in` over a value that is no vec (enum lane, wave 2, unit E1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D12 — Refuse it and name the loop to write.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D13 — Refuse it by name.
 **Discovered:** 2026-12-18, by the review of 6.7.22's lane finds (f1, `for x in a` over a fixed array). Older than that lane.
 **Severity:** Medium (a crash with no message).
 **Needs the user's decision:** refuse these by name as f1 refuses a fixed array, or iterate a slice. f1 names fixed arrays

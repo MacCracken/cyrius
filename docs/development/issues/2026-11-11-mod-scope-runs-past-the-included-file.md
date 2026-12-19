@@ -1,7 +1,10 @@
 # `mod NAME;` in an included file stays in force to the end of the compilation unit, so it mangles the includer's own functions — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-11. The repro exits 1.
-**Placement:** 6.7.23 — its decision round: what else a `mod` covers (globals, constants, enum members, a module's own short calls) — never 7.x.
+**Placement:** 6.7.23 — what else a `mod` covers (names lane, wave 2, unit N1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D9 — The file's own helper, first.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D10 — Yes: `var cnt` is us_cnt to other files, and still `cnt` inside its own.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D11 — Yes: `const K` is us_K to other files, and still `K` inside its own.
 **Half shipped in 6.7.22:** the scope is fixed (D3, lane lang; `tests/gates/frontend/mod_scope_is_its_file.sh`). The repro, run with
 `CYRIUS_RESOLVED=1`, prints `main returned 7`, rc 0. Its manifest pins 6.7.18: where the store holds 6.7.18 it is built by that toolchain
 and still fails, rc 1.

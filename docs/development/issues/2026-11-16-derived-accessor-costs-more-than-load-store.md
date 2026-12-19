@@ -1,7 +1,7 @@
 # A `#derive(accessors)` accessor is inlined but costs more than the load64 / store64 it stands for — open (performance)
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux ELF), 2026-11-16.
-**Placement:** 6.7.23 — performance: inlining and struct values (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — performance: inlining and struct values (inline lane, wave 1, unit P1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Discovered:** 2026-11-16, during svara 3.8.4 (its formant bank laid out one record per slot).
 **Severity:** Low (performance). Every value is right; only the instruction count is not what the source suggests.
 **Affects:** cyrius 6.5.71 (when getters began to auto-inline) through 6.7.18.

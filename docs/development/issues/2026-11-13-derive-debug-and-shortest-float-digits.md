@@ -1,7 +1,9 @@
 # No `#derive(Debug)`, and no shortest round-trip float printer — open
 
 **Status:** 🟡 **OPEN** (feature request), verified on cyrius 6.7.18 (x86_64), 2026-11-13.
-**Placement:** 6.7.23 — the derives (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — the derives (codec lane, wave 3, unit T2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D29 — `T_debug(p, sb, alternate)`.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D30 — The declared name, or the one given with `#derive(Debug, name = "DVec3")`.
 **Discovered:** 2026-11-13, by pravash's Rust → Cyrius port (M8 part d: Rust's derived `Debug` on 36 public types,
 `{:?}` and `{:#?}`).
 **Reporter:** pravash 2.0.0 port (conversion ledger L16; `pravash/docs/development/pravash-port-plan.md` §8). impetus

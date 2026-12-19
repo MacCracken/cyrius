@@ -1,7 +1,8 @@
 # Struct values cost 2.5× and f64v4 lanes 3.5× over f64 locals in a particle-pair loop — open (performance finding)
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux ELF), 2026-11-11.
-**Placement:** 6.7.23 — performance: inlining and struct values (the user, 2026-12-18: every remaining unplaced issue) — never 7.x.
+**Placement:** 6.7.23 — performance: inlining and struct values (inline lane, wave 1, unit P3; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D33 — Move both to 6.8.0, as one issue with numbers.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M0 step 9, probe 2). impetus measured the same 2.5× on its
 contact kernel (154 ns vs 56–63 ns; its `port-parity.md` §4.2, listed under "Compiler" in its port plan §8).
 **Reporter:** pravash 2.0.0 port (`pravash/docs/development/port-parity.md` §4.2).

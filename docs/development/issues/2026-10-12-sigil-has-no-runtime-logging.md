@@ -5,8 +5,10 @@ Verified 2026-10-12 at sigil 3.13.12 (`cf03996`): `grep -rn 'sakshi_' src/` in `
 source files; the only log in sigil is `src/audit.cyr`'s `alog_*`, an append-only audit-event record the caller keeps
 and saves, not runtime logging. sakshi is in sigil's `[deps] stdlib` (since its 6.5.17 pin) and is used only by
 `tests/tcyr/x509_offdiag.tcyr` (`sakshi_set_level`); `dist/sigil.deps` does not list it.
-**Placement:** 6.7.23 — the sigil fold: runtime logging (the user, 2026-12-18: every remaining unplaced issue) — never 7.x. It was held
+**Placement:** 6.7.23 — the sigil fold: runtime logging (sigil lane, wave 2, unit S1; placed at the 6.7.23 open, 2026-12-19) — never 7.x. It was held
 from 2026-10-12 ("leave it for later"). Its log levels are decided at that open.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D31 — No: sigil is silent until the program turns its log on with one call.
+**Decision (user, 2026-12-19, at the 6.7.23 open):** D32 — Two levels: a refusal is WARN, a failure of the machine is ERROR.
 **Discovered:** 2026-10-11, sigil 3.13.12's warning work: the one large-static warning left in sigil's own tree
 comes from the sakshi its manifest prepends, which no `src/` file calls.
 **Severity:** Medium — no wrong value; a verification failure, a refused trust store, a fail-closed path or a
