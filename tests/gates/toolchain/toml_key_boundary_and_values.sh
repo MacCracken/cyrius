@@ -20,6 +20,15 @@
 #   4. a git dep with `git = '…'` and `tag = 'v1'` (a local file:// origin) resolves THAT tag.
 #   5. a `"…"` inside a comment inside `stdlib = [ … ]` is not a leaf.
 #   6. `tag = v1` (not a TOML string) is refused by name, not read as some other string.
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22): a key matched by its tail, or by its head; a literal string not read
+# (path, then tag alone); a comment in an array read through; a bare tag taken as no tag.
+# mutant: key_by_tail cbt/manifest.cyr _toml_find "            if (load64(&info + 16) == kl) {\n                if (memeq(buf + load64(&info + 8), key, kl) == 1) {" => "            if (load64(&info + 16) >= kl) {\n                if (memeq(buf + load64(&info + 8) + load64(&info + 16) - kl, key, kl) == 1) {" -> "1: vendored: "
+# mutant: key_by_head cbt/manifest.cyr _toml_find "            if (load64(&info + 16) == kl) {\n" => "            if (load64(&info + 16) >= kl) {\n" -> "2: test-only was read as test:"
+# mutant: no_literal cbt/manifest.cyr _toml_str_at "if (q != 34 && q != 39) { return 0; }" => "if (q != 34) { return 0; }" -> "3: foo not vendored from a single-quoted path"
+# mutant: tag_unread cbt/deps/local.cyr _dep_sec_read "{ store64(rec + _DS_TAG, t); }" => "{ if (load8(buf + kv) == 34) { store64(rec + _DS_TAG, t); } }" -> "4: tag = 'v1' did not resolve v1"
+# mutant: comment_read cbt/manifest.cyr _toml_strs_at "        if (c == 35) {\n            while (p < n && load8(buf + p) != 10) { p = p + 1; }\n            continue;\n        }\n        if (c == 93) { return out; }\n        if (c != 34 && c != 39) { _toml_bad = 1; return 0; }" => "        if (c == 93) { return out; }\n        if (c != 34 && c != 39) { p = p + 1; continue; }" -> "5: vendored: "
+# mutant: bare_tag cbt/deps/local.cyr _dep_sec_read "{ store64(rec + _DS_BAD, \"tag\"); }" => "{ }" -> "6: a bare tag was not refused"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}

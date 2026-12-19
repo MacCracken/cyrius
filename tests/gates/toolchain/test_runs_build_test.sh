@@ -20,6 +20,19 @@
 #   8. the key absent: only tests/ runs (today's behaviour).
 #   9. an argument wins: `cyrius test tests/a.tcyr` does not run the declared target.
 #  10. `cyrius build --print-config` reports build.test from the manifest.
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22): the declared target never run (6.6.16), a file run once per mention,
+# `./x` and `x` taken for two files, a missing path passed over, a list's first entry only, a default target
+# where the key is absent, an argument that leaves the declared target in, the print-config row renamed.
+# mutant: declared_unread cbt/cyrius.cyr - "if (t_decl != 0) { _tests_run_declared(t_decl); }" => "" -> "1: rc "
+# mutant: walk_dropped cbt/cyrius.cyr - "            _tests_walk(\"tests\");" => "" -> "2: rc "
+# mutant: each_mention cbt/commands/tests.cyr _tests_first_run "if (streq(vec_get(_tests_seen, i), np) == 1) { return 0; }" => "" -> "3: rc "
+# mutant: dot_slash cbt/commands/tests.cyr _test_norm "i = i + 2;" => "break;" -> "4: rc "
+# mutant: typo_passes cbt/commands/tests.cyr _tests_run_declared "            _fail = _fail + 1;\n" => "" -> "6: rc "
+# mutant: first_of_list cbt/commands/tests.cyr _tests_run_declared "while (i < vec_len(targets)) {" => "while (i < 1) {" -> "7: rc "
+# mutant: default_target cbt/cyrius.cyr - "if (t_decl != 0) { _tests_run_declared(t_decl); }" => "if (t_decl == 0) { t_decl = vec_new(); vec_push(t_decl, \"src/test.cyr\"); }\n        _tests_run_declared(t_decl);" -> "8: rc "
+# mutant: argument_adds cbt/cyrius.cyr - "if (_cli_npos() == 1) { return cmd_test(_cli_pos_at(0)); }" => "if (_cli_npos() == 1) { _tests_run_declared(_cfg_resolve_test()); cmd_test(_cli_pos_at(0)); return _fail; }" -> "9: rc "
+# mutant: row_renamed cbt/manifest.cyr - "{ return \"build.test\"; }" => "{ return \"test\"; }" -> "10: no build.test row"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}

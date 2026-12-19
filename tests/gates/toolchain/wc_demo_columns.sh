@@ -18,6 +18,11 @@
 # PROVEN RED (run when written, `WC_SRC=<file>` builds another source): the 6.7.11 programs/wc.cyr
 # fails W1 (`0 110000000`), W2 (1 word), W3 (5 words) and W4; this tree with the separator dropped
 # fails all four (the fields fuse); with is_ws back to 32 / 9 / 10 / 13, W2, W3 and W4.
+# Re-run by programs/dev/mutate.cyr (6.7.22): the separators dropped, VT and FF no longer spaces, no padding.
+# mutant: no_separator programs/wc.cyr wc "syscall(1, 1, \" \", 1);\n    print_num(bytes, width);" => "print_num(bytes, width);" -> "W1 the fields read back as"
+# mutant: no_vt_ff programs/wc.cyr is_ws "if (c >= 9 && c <= 13) { return 1; }" => "if (c == 9 || c == 10 || c == 13) { return 1; }" -> "W2 a<VT>b<FF>c<LF> counted"
+# mutant: high_byte_splits programs/wc.cyr is_ws "if (c >= 9 && c <= 13) { return 1; }" => "if (c >= 9 && c <= 13 || c == 160) { return 1; }" -> "W3 counted"
+# mutant: no_padding programs/wc.cyr print_num "while (31 - i < width) {" => "while (i < 0) {" -> "W4 the layout is"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=wc_demo_columns
