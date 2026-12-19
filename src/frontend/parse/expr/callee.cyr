@@ -501,6 +501,8 @@ fn _icall_dynp(S, fi, ord): i64 {
     return _dyn_is(S, ps);
 }
 fn _PINDIRECT_CALL_IN(S): i64 {
+    var _fe = _fncall_expect;               # this call's, taken before a call in its callee or arguments reads it
+    _fncall_expect = 0 - 1;
     var cst = _icall_mark(S);
     PCMPE(S);                               # eval callee → rax
     var cfi = _icall_callee(S, cst);
@@ -541,8 +543,9 @@ fn _PINDIRECT_CALL_IN(S): i64 {
     # ⚠ `callptr` is deliberately NOT checked: its callee is a runtime value whose arity the call
     # site cannot know. That is why the expectation is carried in `_fncall_expect` rather than
     # derived here — the two callers of this function want different rules.
-    var _fe = _fncall_expect;
-    _fncall_expect = 0 - 1;
+    # 6.7.23: and it is this call's alone (`_fe`, taken at the entry). Read here, after the arguments, it was the
+    # last nested call's: `fncall2(&f, 1, callptr(&g, 5))` was refused at the callptr, and a short `fncall2(&f,
+    # fncall1(&g, 5))` compiled, its second argument whatever the register held. CHANGELOG [6.7.23]
     if (_fe >= 0) {
         if (cp_argc != _fe) {
             ERR_MSG(S, "fncallN argument count does not match the N in its name", 55);

@@ -9,11 +9,17 @@
 #       literal; a tuple; at top level a call's result, which has no frame. Through 6.7.22 each compiled and the callee
 #       read the argument's first word as the struct's address
 #   K   runs: what stands beside them, exit 9
+#   N   the count `fncallN` names is judged of that call alone: with a `callptr` or another fncallN in its arguments or its
+#       callee a right one builds (it was refused at the inner `)`), and a short or a long one is refused (it built, its
+#       missing argument whatever the register held)
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
 # mutant: struct_word_pushed src/frontend/parse/expr/callee.cyr _icall_sarg "if (cfi < 0) { return 0; }" => "if (cfi < 0 || cfi >= 0) { return 0; }" -> "R1 "
 # mutant: dyn_word_pushed src/frontend/parse/expr/callee.cyr _icall_dynp "return _dyn_is(S, ps);" => "return 0;" -> "K4 "
+# mutant: nested_count_leaks src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "var _fe = _fncall_expect;               # this call's, taken before a call in its callee or arguments reads it\n    _fncall_expect = 0 - 1;\n    var cst = _icall_mark(S);\n    PCMPE(S);                               # eval callee → rax" => "var cst = _icall_mark(S);\n    PCMPE(S);\n    var _fe = _fncall_expect;" -> "N1 "
+# mutant: count_kept_for_arguments src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "    _fncall_expect = 0 - 1;\n    var cst" => "    var cst" -> "N6 "
+# mutant: count_unjudged src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_fe >= 0) {" => "if (0 == 1) {" -> "N3 "
 set -u
 G=indirect_call_args_checked
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -110,7 +116,17 @@ runs K2 "a word, a float, a pointer and an address elsewhere" "struct E { t: i64
 runs K3 "a typed pointer and an address into a by-value struct" "${D}${L}var pa: *A = &a;\nreturn callptr(&fa, 2, pa) + callptr(&fe, 2, &e) - 9; }\n"
 runs K4 "a dyn, and &x that forms one" "trait T { fn v(self): i64; }\nstruct E { t: i64; p: i64; }\nimpl T for E { fn v(self): i64 { return self.t; } }\nfn f(k: i64, o: dyn T): i64 { return o.v() + k; }\nfn main(): i64 { var e: E; e.t = 3; var d: dyn T = &e; return callptr(&f, 1, d) + callptr(&f, 2, &e); }\n"
 
+echo "N. the count fncallN names"
+C='fn add(a, b) { return a + b; }\nfn one(a) { return a + 1; }\nfn pick(k) { return &add; }\n'
+CNT="fncallN argument count does not match the N in its name"
+runs N1 "a callptr among its arguments" "${N}${C}fn main(): i64 {\nreturn fncall2(&add, 3, callptr(&one, 5)); }\n"
+runs N2 "... in its callee, and fncallN among callptr's" "${N}${C}fn main(): i64 {\nreturn fncall2(callptr(&pick, 1), 3, callptr(&add, 1, fncall1(&one, 4))); }\n"
+refused N3 "one short, a fncall1 among them" "error:<source>:6:39: $CNT" "${N}${C}fn main(): i64 {\nreturn fncall2(&add, fncall1(&one, 5)); }\n"
+refused N4 "one long, a fncall1 among them" "error:<source>:6:45: $CNT" "${N}${C}fn main(): i64 {\nreturn fncall2(&add, 1, fncall1(&one, 5), 2); }\n"
+refused N5 "one short, a fncall1 in its callee" "error:<source>:6:37: $CNT" "${N}${C}fn main(): i64 {\nreturn fncall2(fncall1(&pick, 1), 5); }\n"
+runs N6 "a statement, a callptr among its arguments" "${N}${C}fn main(): i64 {\nfncall2(&add, 3, callptr(&one, 5)); return 9; }\n"
+
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((84 - SKIPS))
+FLOOR=$((108 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"

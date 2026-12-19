@@ -212,6 +212,7 @@ fn c_copyg(): i64 { var r = callptr(&spoil, gh.l); return gh.l.a * 100 + gh.l.b 
 fn c_copy8(): i64 { var s: A8 = mk8(5); var r = callptr(&spoil8, s); return s.a + r * 100; }
 fn c_order(): i64 { var s: A24 = mk24(5); return callptr(&two, s, bump(&s)); }
 fn c_order8(): i64 { var s: A8 = mk8(5); return callptr(&two8, s, bump8(&s)); }
+fn c_ordern(): i64 { var s: A24 = mk24(5); return fncall2(&two, s, callptr(&bump, &s)); }
 fn c_ordert(s: *A24): i64 { return fncall2(&twice, s, if (bump(s) > 0) { s } else { s }); }
 var made = 0;
 fn once(): A24 { made = made + 1; return mk24(made); }
@@ -222,6 +223,7 @@ fn t_semantics() {
     assert_eq(c_copy8(), 5 - 900, "the callee's writes stay in its copy: 8 bytes");
     assert_eq(c_order(), 506, "a later argument that writes the struct is not seen");
     assert_eq(c_order8(), 506, "a later argument that writes the struct is not seen: 8 bytes");
+    assert_eq(c_ordern(), 506, "a later argument's indirect call that writes the struct is not seen");
     var s: A24 = mk24(5);
     assert_eq(c_ordert(&s), 506, "a pointer's struct is copied where it stands");
     assert_eq(c_once(), 1022, "each argument runs once, left to right");
