@@ -56,6 +56,7 @@
 # Exit 77 = could not run (no compiler, no /proc/self/environ).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=cli_env_one_reader
 
@@ -64,14 +65,7 @@ NAME=cli_env_one_reader
 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # W1's PRIVATE wine prefix under $T (never ~/.wine), torn down with its server dir on exit.
-_wine_down() {
-    [ -d "$T/wine" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$T/wine" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$T/wine" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$T/wine" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$T/wine" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$T/wine"; rm -rf "$T"' EXIT
 VER=$(tr -d '[:space:]' < "$ROOT/VERSION")
 H="$T/home"
 mkdir -p "$H/bin" "$H/versions/$VER" "$T/h" "$T/tmpd"

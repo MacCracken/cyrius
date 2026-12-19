@@ -70,19 +70,13 @@ set -u
 G=cbt_self_builds_scrub_env
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G — no compiler at $CC"; exit 1; }
 command -v timeout > /dev/null 2>&1 || { echo "FAIL: $G — needs timeout(1)"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 fails=0
 checks=0
 skips=0
@@ -208,7 +202,7 @@ else
         timeout 120 wineserver -w > /dev/null 2>&1 || true
     fi
     case $(wtemp) in
-        '' | '%TEMP%') echo "FAIL: $G — wine could not set up a prefix with a %TEMP%, which the W rows need"; _wine_down; exit 1 ;;
+        '' | '%TEMP%') echo "FAIL: $G — wine could not set up a prefix with a %TEMP%, which the W rows need"; _wine_down "$WP"; exit 1 ;;
     esac
     LOGW=$(winepath -w "$T/w/log" 2> /dev/null)
     SELFW=$(winepath -w "$T/w/home/bin/cycc.exe" 2> /dev/null)
@@ -310,7 +304,7 @@ CYR
     check "W6 cyrius.exe soak 1 exits 0, its one iteration passed" "0 1" "$rc $(tr -d '\r' < "$T/wk.out" | grep -c 'soak complete: 1/1 passed')"
     check "W7 cyrius.exe soak 1: both steps read every switch unset" "2 $UNSET" "$(wlines wself) $(wlog wself)"
     check "W8 cyrius.exe soak 1: its test leg (the user's .tcyr) keeps all six" "$SET" "$(wlog wutest)"
-    _wine_down
+    _wine_down "$WP"
 fi
 
 echo ""

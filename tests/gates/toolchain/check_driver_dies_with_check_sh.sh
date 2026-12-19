@@ -98,7 +98,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: build/cycc not built"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: check_driver_dies_with_check_sh: no compiler at $CC"; exit 1; }
 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: mktemp -d"; exit 1; }
 # Every kill / wait of a process that may already be gone ends `|| true` (here and below): a kill
@@ -149,7 +150,7 @@ _gen_spinner() {
         echo 'var r = main();'
         echo 'syscall(60, r);'
     } > "$_out.cyr"
-    if ! "$ROOT/build/cycc" < "$_out.cyr" > "$_out" 2> "$_out.err"; then
+    if ! "$CC" < "$_out.cyr" > "$_out" 2> "$_out.err"; then
         _fail "the $_armed spinner did not compile:"; sed 's/^/    /' "$_out.err"; return 1
     fi
     [ -s "$_out" ] || { _fail "the $_armed spinner compiled to an EMPTY binary"; return 1; }
@@ -239,7 +240,7 @@ GUARDED=$(awk '/^fn _regression_die_with_parent\(\): i64 \{/ { inf = 1 }
 
 # ── axis 3 — the REAL driver, not a stand-in ──────────────────────────────────────────
 echo "axis 3: the REAL build of programs/checks/main.cyr dies with a SIGKILLed parent"
-if ! "$ROOT/build/cycc" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err"; then
+if ! "$CC" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err"; then
     _fail "the real check driver did not compile:"; sed 's/^/    /' "$T/drv.err"
 else
     [ -s "$T/drv" ] || _fail "the real check driver compiled to an EMPTY binary"

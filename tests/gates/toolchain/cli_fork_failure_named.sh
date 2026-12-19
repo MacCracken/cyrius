@@ -41,6 +41,15 @@
 #      the backstop, in a scratch CLI built with that reset deleted: the unreadable status is
 #      named ("wait failed"), the old binary is kept and no temp is left — never decoded as
 #      "exited 0" (6.6.19: `OK (0 bytes)`, exit 0, an empty file over a working binary).
+#
+# MUTATION (programs/dev/mutate.cyr runs these): compile()'s failed fork not named, then not checked; a
+# status read though the wait failed; SIGCHLD left ignored; the LSP's failed spawn not logged.
+# mutant: fork_unnamed cbt/build.cyr compile "_cbt_fork_failed(\"the compiler\", pid);" => "" -> "build: the fork failure is not named"
+# mutant: fork_unchecked cbt/build.cyr compile "    if (pid < 0) {\n" => "    if (pid == 0 - 9999) {\n" -> "axis 4: a fork whose failure nobody checks"
+# mutant: unwritten_status cbt/build.cyr _cbt_wait_status "if (w == pid) { return load32(&st); }" => "if (w != 0) { return load32(&st); }" -> "axis 6 backstop (src/main.cyr): exited 0"
+# mutant: sigchld_kept cbt/build.cyr _cbt_children_waitable "signal_default(SIGCHLD);" => "" -> "axis 6: a good build failed with SIGCHLD ignored"
+# mutant: lsp_silent programs/cyrius-lsp.cyr _lsp_fork_failed "log_msg(str_data(str_builder_build(sb)));" => "" -> "axis 3: the raw-cycc diagnostics spawn did not log"
+# CHANGELOG [6.7.22]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=cli_fork_failure_named

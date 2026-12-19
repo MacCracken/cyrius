@@ -108,8 +108,8 @@ _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
 # ── the driver half: build the check binary from the tree, into $D ────────────────────
 # Never build/cyrius_check: this gate must test the source in the tree, and it must not
 # write the tree (tests/gates/toolchain/gates_never_write_tree.sh).
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: check_targeted_run_selects: no compiler at $CC"; exit 1; }
 if ! cat programs/checks/main.cyr | "$CC" > "$D/drv" 2>"$D/drv.err"; then
     echo "FAIL: the check driver did not compile"
     cat "$D/drv.err"
@@ -148,7 +148,10 @@ _total_of() {  # last "N passed, M failed (T total)" line -> T
     sed -n 's/.*(\([0-9][0-9]*\) total).*/\1/p' "$1" | tail -1
 }
 "$D/drv" heapmap > "$D/heapmap.out" 2>&1 || _fail "the heapmap suite exited non-zero"
-"$D/drv" idpool  > "$D/idpool.out"  2>&1 || _fail "the idpool suite exited non-zero"
+# idpool compiles its program with <root>/build/cycc, the root being the cwd: a scratch root holding
+# the compiler under test.
+mkdir -p "$D/idroot/build"; cp "$CC" "$D/idroot/build/cycc"; chmod +x "$D/idroot/build/cycc"
+( cd "$D/idroot" && "$D/drv" idpool ) > "$D/idpool.out"  2>&1 || _fail "the idpool suite exited non-zero"
 TH=$(_total_of "$D/heapmap.out")
 TI=$(_total_of "$D/idpool.out")
 [ -n "$TH" ] && [ "$TH" -ge 1 ] || _fail "the heapmap suite reported no rows at all (total='$TH')"

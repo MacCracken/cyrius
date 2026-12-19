@@ -43,7 +43,7 @@
 #     out of cbt/ and (15b, 6.7.16) the [release] bins list out of cyrius.cyml, and
 #     reads what ships out of the tarballs the three builders actually produce.
 #
-# HERMETIC. Everything is built from this tree with ./build/cycc into a throwaway
+# HERMETIC. Everything is built from this tree with $CYCC (default ./build/cycc) into a throwaway
 # CYRIUS_HOME, AND HOME is a throwaway whose .cyrius is that same directory. Until 6.6.16
 # cycc's include fallback read $HOME/.cyrius/versions/<ver>/lib and ignored CYRIUS_HOME, so
 # a CYRIUS_HOME alone was NOT hermetic (round 3: five rows compiled against the live
@@ -152,6 +152,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
+. "$ROOT/tests/gates/gate.inc"
 fails=0
 checks=0
 
@@ -166,8 +167,9 @@ ne_check() {   # $1 name, $2 got — pass when got != 0
     else echo "  FAIL: $1 — expected a non-zero exit, got 0"; fails=$((fails + 1)); fi
 }
 
-if [ ! -x "$ROOT/build/cycc" ]; then
-    echo "FAIL: cli-args-never-dropped — build/cycc not built"
+CC=${CYCC:-"$ROOT/build/cycc"}
+if [ ! -x "$CC" ]; then
+    echo "FAIL: cli-args-never-dropped — no compiler at $CC"
     exit 1
 fi
 
@@ -178,24 +180,17 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: cli_args_never_dropped: mktemp -d
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$T/wine"
 WHM="$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 HOME_DIR="$T/home"
 mkdir -p "$HOME_DIR/bin" "$HOME_DIR/versions/$(cat VERSION)"
-cp "$ROOT/build/cycc" "$HOME_DIR/bin/cycc" && chmod +x "$HOME_DIR/bin/cycc"
+cp "$CC" "$HOME_DIR/bin/cycc" && chmod +x "$HOME_DIR/bin/cycc"
 cp -r "$ROOT/lib" "$HOME_DIR/versions/$(cat VERSION)/lib"
 
 # ── Build the CLI and every delegated tool from THIS tree. A compile that fails, or
 # that produces an EMPTY file, must stop the gate: cycc on empty stdin exits 0 and
 # emits a runnable binary, so an unbuilt tool would otherwise score a fake PASS.
 build_one() {   # $1 source, $2 dest, [$3 = the CYRIUS_DCE value it is built with; empty = off]
-    if ! CYRIUS_DCE="${3:-}" "$ROOT/build/cycc" < "$1" > "$2" 2> "$T/build.err"; then
+    if ! CYRIUS_DCE="${3:-}" "$CC" < "$1" > "$2" 2> "$T/build.err"; then
         echo "FAIL: cli-args-never-dropped — could not build $1"; sed -n '1,5p' "$T/build.err"; exit 1
     fi
     if [ ! -s "$2" ] || [ "$(wc -c < "$2")" -lt 20000 ]; then
@@ -889,10 +884,15 @@ if [ -n "$TB_MISSING" ]; then
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
     V=$(tr -d '[:space:]' < VERSION)
+    # Each builder compiles with the build/cycc of the root it sits in: a scratch copy of what it
+    # reads, holding the compiler under test.
+    TBR="$T/tbroot"; mkdir -p "$TBR/build"
+    cp -r scripts src lib cbt programs VERSION LICENSE cyrius.cyml "$TBR/"
+    cp "$CC" "$TBR/build/cycc" && chmod +x "$TBR/build/cycc"
     TBP=""
     for k in macos-arm64 macos-x86 windows; do
         mkdir -p "$T/tb_$k"
-        ( sh "scripts/build-$k-tarball.sh" "$T/tb_$k/dist" > "$T/tb_$k/out" 2>&1; echo $? > "$T/tb_$k/rc" ) &
+        ( sh "$TBR/scripts/build-$k-tarball.sh" "$T/tb_$k/dist" > "$T/tb_$k/out" 2>&1; echo $? > "$T/tb_$k/rc" ) &
         TBP="$TBP $!"
     done
     for p in $TBP; do wait "$p" || true; done
@@ -1008,8 +1008,8 @@ check "  …naming 'tsb'" 1 "$(grep -c "extra argument 'tsb'" "$T/err" || true)"
 # dump-only run with NO linked output), one -o, and unknown tokens named. The expected
 # exit code comes from the LEADING-position link, a different argv shape.
 LK="$T/lk"; mkdir -p "$LK"
-"$ROOT/build/cycc" < "$ROOT/tests/fixtures/linker/c.cyr" > "$LK/c.o" 2> /dev/null
-"$ROOT/build/cycc" < "$ROOT/tests/fixtures/linker/a.cyr" > "$LK/a.o" 2> /dev/null
+"$CC" < "$ROOT/tests/fixtures/linker/c.cyr" > "$LK/c.o" 2> /dev/null
+"$CC" < "$ROOT/tests/fixtures/linker/a.cyr" > "$LK/a.o" 2> /dev/null
 run_in "$LK" "$HOME_DIR/bin/cyrld" -o exe_lead c.o a.o
 check "cyrld -o exe c.o a.o links (floor)" yes "$([ -s "$LK/exe_lead" ] && echo yes || echo no)"
 chmod +x "$LK/exe_lead" 2> /dev/null; run_in "$LK" ./exe_lead; LEAD=$RC
@@ -1127,7 +1127,7 @@ else
     # fresh prefix neither writes desktop entries nor tries to download runtimes.
     export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
     WN="$T/wn"; mkdir -p "$WN/bin" "$WN/w"
-    "$ROOT/build/cycc" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/build.err" && chmod +x "$T/cc_win"
+    "$CC" < "$ROOT/src/main_win.cyr" > "$T/cc_win" 2> "$T/build.err" && chmod +x "$T/cc_win"
     build_pe() {   # $1 source, $2 dest — refuse an empty or non-PE artifact
         if ! "$T/cc_win" < "$1" > "$2" 2> "$T/build.err"; then
             echo "FAIL: cli-args-never-dropped — could not cross-build $1 for PE"; sed -n '1,5p' "$T/build.err"; exit 1
@@ -1213,13 +1213,7 @@ else
     NEWT=$(comm -13 "$T/wtemp_before" "$T/wtemp_after")
     check "wine: and the runs above left no temp directory behind" "" "$NEWT"
     for d in $NEWT; do rmdir "$d" 2> /dev/null || true; done
-    # Stop this prefix's wineserver and remove its socket dir (/tmp/.wine-<uid>/
-    # server-<dev>-<inode>, keyed on the prefix directory), so the leg leaves nothing
-    # behind outside $T.
-    SOCK="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WINEPREFIX" 2> /dev/null)-$(printf '%x' "$(stat -c '%i' "$WINEPREFIX" 2> /dev/null || echo 0)")"
-    wineserver -k > /dev/null 2>&1 || true
-    wineserver -w > /dev/null 2>&1 || true
-    [ -d "$SOCK" ] && rm -rf "$SOCK"
+    _wine_down "$WP"   # the leg leaves nothing behind outside $T
 fi
 
 echo ""
