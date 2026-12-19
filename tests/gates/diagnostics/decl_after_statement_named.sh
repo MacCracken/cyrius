@@ -241,7 +241,7 @@ HEAD='struct P { x; }
 trait Tr { fn m(self): i64; }
 mod mm;
 fn f(): i64 { return 1; }
-mod;
+# a comment: the lines below keep their numbers
 var a = 1;
 '
 for st in 'a = 2;' 'syscall(39);' 'if (a == 1) { a = 2; }'; do
@@ -334,7 +334,7 @@ syscall(60, Q_y(q));
 error:<source>:9:1: an \`enum\` declaration $R (line 5)"
 one "Q4 a refused use alias / pub fn called" 'mod mm;
 fn g(): i64 { return 1; }
-mod;
+# a comment: the lines below keep their numbers
 syscall(39);
 use mm.g;
 pub fn pg(): i64 { return 2; }
@@ -609,7 +609,7 @@ syscall(60, zz);
 error:<source>:4:13: undefined variable 'zz' (missing include or enum?)"
 one "NM18 module scope: use then pub fn on one line" 'mod mm;
 fn g(): i64 { return 1; }
-mod;
+# a comment: the lines below keep their numbers
 syscall(39);
 use mm.g; pub fn pg(): i64 { return 2; }
 syscall(60, g() + pg());
@@ -617,7 +617,7 @@ syscall(60, g() + pg());
 error:<source>:5:11: a \`pub\` declaration $R (line 4)"
 one "NM19 module scope: a pub use alias called" 'mod mm;
 fn g(): i64 { return 1; }
-mod;
+# a comment: the lines below keep their numbers
 syscall(39);
 pub use mm.g;
 syscall(60, g());
