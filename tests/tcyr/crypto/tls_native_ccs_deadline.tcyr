@@ -194,6 +194,7 @@ fn _cd_wait(pid): i64 {
 }
 
 fn _cd_kill(pid): i64 {
+    if (pid <= 1) { return 0 - 1; }                  # a refused fork's -1 is every process
     sys_kill(pid, 9);
     return _cd_wait(pid);
 }
