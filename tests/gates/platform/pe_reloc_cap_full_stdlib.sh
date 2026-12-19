@@ -26,13 +26,16 @@
 # while a green suite reported the folds fine.
 #
 # 6.7.22 — axis 3 looked for `S64(S + 0x1DC000` / `L64(S + 0x1DC000` only, so the table pointed back at the window
-# (`_pe_reloc_base = S + 0x1DC000`) read as "only in prose". The address may stand in no code of the PE backend now.
+# (`_pe_reloc_base = S + 0x1DC000`) read as "only in prose". The address may stand in no code of the PE backend now,
+# in hex or in decimal (an address computed some other way is not seen).
 # And a fold absent from lib/ was a note, with the axis green. CHANGELOG [6.7.22]
 #
-# MUTATION (programs/dev/mutate.cyr runs these), one per axis: the old 8,192 cap; the table back in the
-# fixed window; the heap map calling the window live; a function-table ceiling the Linux build needs more than.
+# MUTATION (programs/dev/mutate.cyr runs these): the old 8,192 cap; the table back in the fixed window, its
+# address in hex, then in decimal; the heap map calling the window live; a function-table ceiling the Linux
+# build needs more than.
 # mutant: cap_8192 src/backend/pe/emit.cyr - "var _PE_RELOC_CAP        = 65536;" => "var _PE_RELOC_CAP        = 8192;" -> "axis 1 [mabda]: PE build hit the base-relocation ceiling"
 # mutant: window_back src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 0x1DC000;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
+# mutant: window_decimal src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 1949696;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: map_live src/main.cyr - "#   0x1DC000  (FREED v6.5.26" => "#   0x1DC000  (v6.5.26" -> "axis 4: heap map still describes 0x1DC000"
 # mutant: linux_table_small src/frontend/parse/fn/table.cyr _fnt_grow "    if (nc > 131072) {" => "    if (nc > 2048) {" -> "axis 2: the Linux build of the same full-stdlib source regressed"
 set -eu
@@ -124,13 +127,13 @@ fi
 
 # --- axis 3: the fixed 0x1DC000 window must be GONE from the emitter ---
 # A future edit that reintroduces the hardcoded base silently reinstates the ceiling.
-# Code, not prose: the address on a line before any `#`.
-if grep -inE '^[^#]*0x1DC000' src/backend/pe/*.cyr > "$D/w.txt"; then
+# Code, not prose: the address on a line before any `#`, in hex (any case, any leading zeros) or in decimal.
+if grep -inE '^[^#]*(0x0*1DC000|1949696)' src/backend/pe/*.cyr > "$D/w.txt"; then
     echo "  FAIL axis 3: the PE backend uses the fixed 0x1DC000 window again — the ceiling is back:"
     sed 's/^/      /' "$D/w.txt"
     fail=1
 else
-    echo "  ok axis 3: no code of the PE backend names the fixed 0x1DC000 window"
+    echo "  ok axis 3: no code of the PE backend names the fixed 0x1DC000 window, in hex or in decimal"
 fi
 
 # --- axis 4: the heap map must record 0x1DC000 as freed ---
