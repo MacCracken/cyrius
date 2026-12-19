@@ -5498,6 +5498,13 @@ re-derives the crossos row's table from rustc and checks 10^6 random rows agains
 `f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's sin / cos (rustc's `sin_cos` calls the platform
 libm). The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the second operand.
 
+**A decimal or an integer becomes an f32 in ONE rounding (6.7.23).** `lib/math.cyr`'s `f32_parse(s)` /
+`f32_parse_n(s, n)` / `f32_parse_ok(s, out)` read a decimal to the nearest binary32 (its pattern, as `f32_from`
+gives it), and `f32_from_i64(n)` / `f32_from_u64(u)` are Rust's `n as f32`. Going through an f64 rounds twice, and
+the two roundings differ wherever the f64 lands exactly halfway between two f32s: `f32_from(f64_parse(s))` reads
+`1.0000000596046448` as 1.0 and `3.4028235677973366e38` as +inf, and `f32_from(f64_from(1152921573326323713))` is
+one ulp low.
+
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /

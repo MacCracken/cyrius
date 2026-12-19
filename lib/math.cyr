@@ -9,7 +9,9 @@
 #           f64_fract, f64_fmod, f64_rem_euclid, f32_fmod, f32_rem_euclid
 #           (exact; CHANGELOG [6.7.21]), gcd, lcm, f64_parse, f64_parse_n, f64_parse_ok
 #           (correctly rounded — a port of bayan 1.5.10's parser, CHANGELOG [6.6.13];
-#           f64_parse_n, the length-bounded form, CHANGELOG [6.7.9]);
+#           f64_parse_n, the length-bounded form, CHANGELOG [6.7.9]); f32_parse, f32_parse_n,
+#           f32_parse_ok (the decimal rounded once to binary32), f32_from_i64, f32_from_u64
+#           (an integer rounded once; CHANGELOG [6.7.23]);
 #           Rust's f64 / f32 surface (CHANGELOG [6.7.21]): the typed F64_MAX ..
 #           F64_NAN / F32_MAX .. F32_NAN constants, f64_is_nan / _is_finite /
 #           _is_infinite / _is_normal, f64_copysign, f64_sin_cos, f64_total_cmp,
@@ -1118,6 +1120,27 @@ fn f64_from_u64(u): i64 {
     return f64_add(f, f);
 }
 
+# Rust's `n as f32` for an i64: the nearest binary32, ties to even, as its pattern.
+# f32_from(f64_from(n)) rounds twice past 2^53: 1152921573326323713 (2^60 + 2^36 + 1) went onto the
+# f32 midpoint 2^60 + 2^36 and then to the even 0x5D800000, for 0x5D800001. There the low 11 bits are
+# folded into bit 11 as a sticky bit first: what is left fits an f64 exactly (|n| <= 2^63 is 52 bits
+# above bit 11) and lies on n's side of every f32 midpoint (bit 29 and up). A negative n folds
+# toward the odd multiple of 2^11 as well, in two's complement.
+# (issues/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
+fn f32_from_i64(n): i64 {
+    var a = n >> 63;                        # 1 for a negative n; |n| below, as a u64
+    a = (n ^ (0 - a)) + a;
+    if ((a >> 53) == 0) { return f32_from(f64_from(n)); }
+    return f32_from(f64_from((n | ((n & 2047) + 2047)) & 0xFFFFFFFFFFFFF800));
+}
+
+# Rust's `u as f32` for a u64: f32_from_i64, and at or above 2^63 the word halved with its low bit
+# kept as a sticky bit, converted once and doubled through the exponent field. CHANGELOG [6.7.23]
+fn f32_from_u64(u): i64 {
+    if (u >= 0) { return f32_from_i64(u); }
+    return f32_from_i64((u >> 1) | (u & 1)) + 0x800000;
+}
+
 # a + b as u64s, u64::MAX on a carry out of bit 63 — Rust's u64 / usize saturating_add (the `+|`
 # operator saturates SIGNED i64)
 fn u64_add_sat(a, b): i64 {
@@ -1690,20 +1713,34 @@ fn _f64p_dec_set(dg, st, s, n, xe): i64 {
     return 0;
 }
 
-# Tier 3: `s`/`n` is the mantissa text, `xe` the clamped explicit exponent.
-# Scales the decimal into [0.5, 1) by exact binary shifts, counting them, then
-# reads off the top 53 bits with one correct rounding (Go: decimal.floatBits).
-fn _f64p_exact(s, n, xe, neg): i64 {
+# The answers outside the finite range, in the target format: `b32` 0 is binary64, 1 binary32
+# (its pattern in the low 32 bits, the high half 0). CHANGELOG [6.7.23]
+fn _f64p_nan(b32): i64 {
+    if (b32 != 0) { return 0x7FC00000; }
+    return 0x7FF8000000000000;
+}
+fn _f64p_inf(neg, b32): i64 {
+    if (b32 != 0) { return (neg << 31) | 0x7F800000; }
+    return (neg << 63) | 0x7FF0000000000000;
+}
+
+# Tier 3: `s`/`n` is the mantissa text, `xe` the clamped explicit exponent, `neg` 0 or 1.
+# Scales the decimal into [0.5, 1) by exact binary shifts, counting them, then reads off the
+# format's top bits (53, or 24 for binary32) with one correct rounding (Go: decimal.floatBits).
+# The 800 digits kept hold a binary32 midpoint too (at most 113 significant digits).
+fn _f64p_exact(s, n, xe, neg, b32): i64 {
     var dg[_F64P_DEC_CAP];
     var tmp[_F64P_DEC_CAP + 32];
     var st[24];
-    var sign = 0;
-    if (neg != 0) { sign = _F64P_BIT63; }
+    var mb = 53;                 # significand bits, the hidden one included
+    var bias = 1023;
+    var sign = neg << 63;
+    if (b32 != 0) { mb = 24; bias = 127; sign = neg << 31; }
     _f64p_dec_set(&dg, &st, s, n, xe);
     if (load64(&st) == 0) { return sign; }
     # gross range: at 10^310 it overflows; under 10^-330 it is below half the
-    # smallest subnormal (~4.94e-324) and rounds to 0.
-    if (load64(&st + 8) > 310) { return sign | 0x7FF0000000000000; }
+    # smallest subnormal (~4.94e-324) and rounds to 0. Both hold for binary32 too.
+    if (load64(&st + 8) > 310) { return _f64p_inf(neg, b32); }
     if (load64(&st + 8) < (0 - 330)) { return sign; }
     var exp = 0;
     while (load64(&st + 8) > 0) {
@@ -1724,24 +1761,40 @@ fn _f64p_exact(s, n, xe, neg): i64 {
     }
     # [0.5, 1) * 2^exp == [1, 2) * 2^(exp - 1)
     exp = exp - 1;
-    # under the smallest normal exponent: denormalize
-    if (exp < (0 - 1022)) {
-        var kd = (0 - 1022) - exp;
+    # under the smallest normal exponent (1 - bias): denormalize
+    if (exp < 1 - bias) {
+        var kd = 1 - bias - exp;
         _f64p_dec_shift(&dg, &tmp, &st, 0 - kd);
         exp = exp + kd;
     }
-    if (exp + 1023 >= 2047) { return sign | 0x7FF0000000000000; }
-    # the top 53 bits, rounded once
-    _f64p_dec_shift(&dg, &tmp, &st, 53);
+    if (exp > bias) { return _f64p_inf(neg, b32); }
+    # the top mb bits, rounded once
+    _f64p_dec_shift(&dg, &tmp, &st, mb);
     var mant = _f64p_dec_round(&dg, &st);
-    if (mant == 0x0020000000000000) {       # rounding carried out to 2^53
+    if ((mant >> mb) != 0) {                # rounding carried out to 2^mb
         mant = mant >> 1;
         exp = exp + 1;
-        if (exp + 1023 >= 2047) { return sign | 0x7FF0000000000000; }
+        if (exp > bias) { return _f64p_inf(neg, b32); }
     }
     # no hidden bit: subnormal (or 0), exponent field 0
-    if ((mant & 0x0010000000000000) == 0) { return sign | mant; }
-    return sign | ((exp + 1023) << 52) | (mant & 0x000FFFFFFFFFFFFF);
+    var hid = 1 << (mb - 1);
+    if ((mant & hid) == 0) { return sign | mant; }
+    return sign | ((exp + bias) << (mb - 1)) | (mant & (hid - 1));
+}
+
+# 1 when the f64 `d` lies exactly halfway between two neighbouring binary32 values (the overflow
+# threshold 2^128 - 2^103 and the subnormal midpoints, odd multiples of 2^-150, included). Only
+# there can decimal -> f64 -> f32 differ from decimal -> f32: every midpoint is an f64, so a
+# decimal on one side of it never rounds to an f64 on the other, only onto the midpoint itself.
+# From 2^128 up the pattern test may answer 1 for a value that is none; tier 3 reads it as inf.
+fn _f32p_mid(d): i64 {
+    var be = (d >> 52) & 0x7FF;
+    if (be < 873) { return 0; }             # below 2^-150, half the smallest subnormal
+    var k = 28;                             # the bit below a normal binary32's last one
+    if (be < 897) { k = 925 - be; }         # below 2^-126: the bit of weight 2^-150
+    var m = (d & 0x000FFFFFFFFFFFFF) | 0x0010000000000000;
+    if ((m & ((2 << k) - 1)) == (1 << k)) { return 1; }
+    return 0;
 }
 
 # Parse a decimal number to an f64 bit pattern, reading at most `n` bytes from `s`
@@ -1751,7 +1804,11 @@ fn _f64p_exact(s, n, xe, neg): i64 {
 # Any n/N start reads as NaN and any i/I start as +/-Inf (bayan's JSON leniency),
 # so this core stays internal: f64_parse_n is the public bounded entry and screens
 # those starts first with the strict front (bayan keeps its leniency on its side).
-fn _f64_parse_n(s, n): i64 {
+# With `b32` 1 the answer is the nearest binary32's pattern instead, rounded ONCE: tiers 1 and 2
+# decide the f64 and its narrowing is the answer, unless that f64 is a binary32 midpoint
+# (_f32p_mid); then, as when they do not decide, tier 3 reads the decimal itself off 24 bits.
+# CHANGELOG [6.7.23]
+fn _f64_parse_n(s, n, b32 = 0): i64 {
     var i = 0;
     var neg = 0;
     while (i < n && (load8(s + i) == 32 || load8(s + i) == 9)) { i = i + 1; }
@@ -1760,11 +1817,8 @@ fn _f64_parse_n(s, n): i64 {
     # NaN / Inf (JSON emits null for these, but accept literals defensively)
     var c0 = 0;
     if (i < n) { c0 = load8(s + i); }
-    if (c0 == 110 || c0 == 78) { return 0x7FF8000000000000; }              # n/N -> NaN (also 'null')
-    if (c0 == 105 || c0 == 73) {                                           # i/I -> Inf
-        if (neg == 1) { return 0xFFF0000000000000; }
-        return 0x7FF0000000000000;
-    }
+    if (c0 == 110 || c0 == 78) { return _f64p_nan(b32); }              # n/N -> NaN (also 'null')
+    if (c0 == 105 || c0 == 73) { return _f64p_inf(neg, b32); }         # i/I -> Inf
     var ms = i;            # the mantissa text starts here; tier 3 re-reads it
     var W = 0;
     var ndig = 0;          # SIGNIFICANT digits accumulated into W (leading zeros excluded)
@@ -1834,8 +1888,11 @@ fn _f64_parse_n(s, n): i64 {
             if (_f64p_approx(W + 1, dexp, neg) == lo) { r = lo; }
         }
     }
-    if (r != _F64P_UNDECIDED) { return r; }
-    return _f64p_exact(s + ms, me - ms, xe, neg);
+    if (r != _F64P_UNDECIDED) {
+        if (b32 == 0) { return r; }
+        if (_f32p_mid(r) == 0) { return f32_from(r); }
+    }
+    return _f64p_exact(s + ms, me - ms, xe, neg, b32);
 }
 
 # Parse the decimal number in the span s[0..n) to the correctly rounded f64 bit
@@ -1852,12 +1909,25 @@ fn _f64_parse_n(s, n): i64 {
 # 0 or +/-Inf whatever the remaining digits (CHANGELOG [6.7.20]). The cost is O(n),
 # with no O(exp) loop (CHANGELOG [6.4.69]), and tier 3's scaling is bounded by the
 # gross range gates (|dp| <= 330).
-fn f64_parse_n(s, n): i64 { return _f64p_strict_n(s, n); }
+fn f64_parse_n(s, n): i64 { return _f64p_strict_n(s, n, 0); }
 
 # Parse a NUL-terminated cstring to the correctly rounded f64 bit pattern: the
 # grammar and results of f64_parse_n, the span running to the NUL (the scan stops
 # there, as at any non-number byte, and never reads past it).
-fn f64_parse(s): i64 { return _f64p_strict_n(s, 2147483647); }
+fn f64_parse(s): i64 { return _f64p_strict_n(s, 2147483647, 0); }
+
+# The binary32 nearest the decimal in s[0..n), ties to even, as its pattern (what f32_from gives:
+# the low 32 bits, the high half 0) — serde_json's `float_roundtrip`, C's strtof and Rust's
+# `str::parse::<f32>` answer. The decimal is rounded ONCE: f32_from(f64_parse_n(s, n)) rounds twice
+# and reads 1.0000000596046448 as 1.0 (0x3F800000, for 0x3F800001), 3.4028235677973366e38 as +inf
+# (for f32::MAX) and 7.038531e-26, a binary32's own shortest text, one ulp high. The grammar and the
+# bounds are f64_parse_n's: strict `nan` -> 0x7FC00000, strict `inf` -> 0x7F800000 / 0xFF800000, no
+# digits or n <= 0 -> 0, "-0" -> 0x80000000; past 2^128 - 2^103 (a tie there included) -> +/-inf.
+# (issues/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
+fn f32_parse_n(s, n): i64 { return _f64p_strict_n(s, n, 1); }
+
+# The NUL-terminated form of f32_parse_n, as f64_parse is f64_parse_n's.
+fn f32_parse(s): i64 { return _f64p_strict_n(s, 2147483647, 1); }
 
 # The strict word at s[0..n), any case: 1 for `nan`, 2 for `inf`, 0 for neither. Read byte by
 # byte, each read inside the span and only after the one before it matched: a NUL-terminated "n"
@@ -1878,9 +1948,10 @@ fn _f64p_word(s, n): i64 {
     return 0;
 }
 
-# The one strict front both entries share, under the private prefix: a program that
-# defines its own f64_parse_n (last definition wins) cannot swap f64_parse's body.
-fn _f64p_strict_n(s, n): i64 {
+# The one strict front the f64 and f32 entries share (`b32` picks the format), under the private
+# prefix: a program that defines its own f64_parse_n (last definition wins) cannot swap
+# f64_parse's body.
+fn _f64p_strict_n(s, n, b32): i64 {
     var i = 0;
     var neg = 0;
     while (i < n && (load8(s + i) == 32 || load8(s + i) == 9)) { i = i + 1; }
@@ -1890,14 +1961,11 @@ fn _f64p_strict_n(s, n): i64 {
     if (i < n) { c = load8(s + i); }
     if (c == 78 || c == 110 || c == 73 || c == 105) {
         var w = _f64p_word(s + i, n - i);
-        if (w == 1) { return 0x7FF8000000000000; }
-        if (w == 2) {
-            if (neg == 1) { return 0xFFF0000000000000; }
-            return 0x7FF0000000000000;
-        }
+        if (w == 1) { return _f64p_nan(b32); }
+        if (w == 2) { return _f64p_inf(neg, b32); }
         return 0;
     }
-    return _f64_parse_n(s, n);
+    return _f64_parse_n(s, n, b32);
 }
 
 # 1 when the NUL-terminated s starts with a number: spaces / tabs and one sign, then a digit, a
@@ -1922,5 +1990,13 @@ fn _f64p_starts(s): i64 {
 fn f64_parse_ok(s, out): i64 {
     if (_f64p_starts(s) == 0) { return 0; }
     store64(out, f64_parse(s));
+    return 1;
+}
+
+# f32_parse with f64_parse_ok's success flag: 1 with the binary32 pattern in *out (8 bytes, as an
+# i64), 0 with *out unchanged when s does not start with a number. CHANGELOG [6.7.23]
+fn f32_parse_ok(s, out): i64 {
+    if (_f64p_starts(s) == 0) { return 0; }
+    store64(out, f32_parse(s));
     return 1;
 }

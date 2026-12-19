@@ -2724,12 +2724,17 @@ math::f32_clamp/3
 math::f32_copysign/2
 math::f32_fmod/2
 math::f32_fract_trunc/1
+math::f32_from_i64/1
+math::f32_from_u64/1
 math::f32_is_finite/1
 math::f32_is_infinite/1
 math::f32_is_nan/1
 math::f32_is_normal/1
 math::f32_max/2
 math::f32_min/2
+math::f32_parse/1
+math::f32_parse_n/2
+math::f32_parse_ok/2
 math::f32_rem_euclid/2
 math::f32_round_ties_away/1
 math::f32_to_i16_sat/1

@@ -1341,7 +1341,7 @@ ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
 binary32 forms, 6.7.21), Rust's f64 / f32 surface (the class tests, `copysign`,
 `sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
 `u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
-gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values are f64 **bit
+gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f64 **bit
 patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
@@ -1407,6 +1407,8 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
 | `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag: 1 and `*out` (8 bytes) is exactly `f64_parse(s)`, or 0 with `*out` unchanged when `s` does not start with a number — a digit, a `.` with a digit after it, or the strict `nan` / `inf`, after spaces / tabs and one sign (6.7.23: `"null"`, `"north"` and `"."` answered 1 with 0.0) |
+| `f32_parse` / `f32_parse_n` / `f32_parse_ok` | `(s)` / `(s, n)` / `(s, out) → i64` | 6.7.23 — the decimal rounded ONCE to the nearest binary32 (ties to even), as its pattern in the low 32 bits: serde_json's `float_roundtrip`, C's `strtof`, Rust's `parse::<f32>`. The grammar, the bounds and the `_ok` flag are `f64_parse*`'s; `nan` → `0x7FC00000`, `inf` → `0x7F800000` / `0xFF800000`; `f32_parse_ok` stores 8 bytes. `f32_from(f64_parse_n(s, n))` rounds twice: it reads `1.0000000596046448` as 1.0 (`0x3F800001` is nearer), `3.4028235677973366e38` as +inf (f32::MAX) and `7.038531e-26` one ulp high |
+| `f32_from_i64` / `f32_from_u64` | `(n) → i64` | 6.7.23 — Rust's `n as f32` from an i64 / a u64: rounded once, ties to even, the pattern. `f32_from(f64_from(n))` rounds twice past 2^53: 1152921573326323713 is `0x5D800001`, not `0x5D800000` |
 | `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
 | `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
 | `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |
