@@ -29,7 +29,7 @@
 # mutant: f32_stored_as_bits src/frontend/parse/expr/postfix.cyr _flt_slot "    EF32_TO(S);\n" => "" -> "A x86_64 F3a"
 # mutant: builtin_argument_unjudged src/frontend/parse/expr/intrin.cyr _fb_arg "    _IFS_CHECK(S, 1, t);\n" => "" -> "A x86_64 F4a"
 # mutant: left_integer_unjudged src/frontend/parse/expr/pexpr.cyr _INT_F64_MIX "fr = 2;" => "" -> "A x86_64 F2b"
-# mutant: const_is_no_literal src/frontend/parse/fn/const_eval.cyr _cst_is_f64 "if (_cst_vkind(S, vi) == 2) { return 1; }" => "" -> "B negk"
+# mutant: const_is_no_literal src/frontend/parse/fn/const_eval.cyr _cst_kfk "if (k == 1) { return 1; }" => "" -> "B negk"
 # CHANGELOG [6.7.23]
 set -u
 NAME=f32_mix_warn
