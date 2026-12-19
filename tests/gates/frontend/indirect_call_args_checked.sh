@@ -10,7 +10,7 @@
 #       the callee read its first word as the struct's address (a literal, a tuple's value, a vector and a top-level
 #       result over 8 bytes were refused already, some in other words). A vector, a tuple into one of 8 bytes (the direct call
 #       too) and a pointer of another depth: one error each, not two, and the next statement's. A callee refused itself:
-#       its own error alone, no warning at the argument
+#       its own error alone, no warning at the argument. An integer and a float, as the direct call (R22 - R24)
 #   K   runs: what stands beside them, exit 9
 #   N   the count `fncallN` names is judged of that call alone: with a `callptr` or another fncallN in its arguments or its
 #       callee a right one builds (it was refused at the inner `)`), and a short or a long one is refused (it built, its
@@ -143,6 +143,12 @@ TV="tuple 'q' used as a value - take an element (\`t.0\`) or copy it whole into 
 refused R19 "a tuple into one of 8 bytes, once, as the direct call's" "error:<source>:14:51: $TV\nerror:<source>:15:14: $TV" "${D}${L}var q: (i64, i64) = (1, 2); a.a = callptr(&fa, 2, q);\nreturn fa(2, q); }\n"
 refused R20 "a pointer of another depth and the next error" "error:<source>:14:39: cannot pass '&q', a '**E', to a 'E' parameter in a call to 'fe' - a pointer of another depth\nerror:<source>:15:7: undefined variable 'zz' (missing include or enum?)" "${D}${L}var q: *E = &e; a.a = callptr(&fe, 2, &q);\na.a = zz;\nreturn 0; }\n"
 refused R21 "a callee with an error of its own: no warning at the argument" "error:<source>:5:28: cannot take the address of a generic instance: 'gn' - wrap the call in a fn that is not generic and take its address" "struct E { t: i64; p: i64; }\nfn gn<T>(k: T, e: E): i64 { return e.t; }\nfn main(): i64 {\nvar e: E; e.t = 7;\nreturn            callptr(&gn<i64>, 9, e); }\n"
+# 6.7.23 (a17): what a by-value struct over 8 bytes refuses in `f(..)` it refuses here, once and in the same words
+NS="struct E { t: i64; p: i64; }\nfn fe(k: i64, s: E): i64 { return s.t + k; }\n"
+NW="to struct parameter 's' of 'fe' - it takes the struct 'E'"
+refused R22 "an integer" "error:<source>:3:38: cannot pass an integer $NW" "${NS}fn m(): i64 { return callptr(&fe, 2, 4); }\nsyscall(60, m());\n"
+refused R23 "a float" "error:<source>:3:38: cannot pass an f64 $NW" "${NS}fn m(): i64 { return callptr(&fe, 2, 1.5); }\nsyscall(60, m());\n"
+refused R24 "an integer through fncall2" "error:<source>:4:38: cannot pass an integer $NW" "include \"lib/fnptr.cyr\"\n${NS}fn m(): i64 { return fncall2(&fe, 2, 4); }\nsyscall(60, m());\n"
 
 echo "K. what it takes"
 runs K1 "its struct, a constructor, a tuple literal" "${D}${L}return callptr(&fa, 2, a) + callptr(&fe, 2, e) + callptr(&fp, 2, p) + callptr(&fu, 2, N()) + callptr(&ft, 2, (3, 4)) - 26; }\n"
@@ -200,6 +206,6 @@ runs W20 "a known callee's word" "${V}${X}return callptr(&w, 3, e) + callptr(&iw
 runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((232 - SKIPS))
+FLOOR=$((244 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"
