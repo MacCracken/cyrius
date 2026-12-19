@@ -135,6 +135,14 @@ fn narrow(a: i32, b: i32): f32v4 {
 fn backwards(a, b): f64v2 { var v: f64v2; store64(&v + 8, b); store64(&v, a); return v; }
 fn twice_one(a, b): f64v2 { var v: f64v2; store64(&v, b); store64(&v + 8, b); store64(&v, a); return v; }
 fn reads_own(a): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, load64(&v)); return v; }
+# The lane it reads is a written 0, after a call that left other words where the vector goes.
+fn reads_zero(a): f64v2 { var v: f64v2; store64(&v, 0); store64(&v + 8, load64(&v) + a); return v; }
+fn litter(): i64 {
+    var w: i64[64];
+    var i = 0;
+    while (i < 64) { w[i] = 0x5A5A5A5A; i = i + 1; }
+    return w[63];
+}
 fn by_halves(a, b): f64v2 {
     var v: f64v2;
     store32(&v, a);
@@ -281,6 +289,10 @@ fn order(): i64 {
     assert_eq(f64_to(load64(&d)) * 10 + f64_to(load64(&d + 8)), 12, "a lane stored twice");
     d = reads_own(two);
     assert_eq(f64_to(load64(&d)) * 10 + f64_to(load64(&d + 8)), 22, "a lane that reads another of the vector");
+    litter();
+    d = reads_zero(two);
+    assert_eq(load64(&d), 0, "a written 0");
+    assert_eq(load64(&d + 8), two, "a lane that reads that 0");
     d = by_halves(one, two);
     assert_eq(f64_to(load64(&d)) * 10 + f64_to(load64(&d + 8)), 12, "an f64v2 stored as four 32-bit words");
     d = then_more(one, two);

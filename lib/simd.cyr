@@ -29,10 +29,12 @@
 # + parser-side `&IDENT → _ptr` overload routing.
 
 # --- Constructors and lane readers: inlined, and by their shape (6.7.23) ---
-# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value. On x86
-# the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the SIMD section), so a splat is
-# written out: its value is worked out once and broadcast. `f32v8_make` has more parameters than `#inline` takes, and
-# `f32v8_splat` more tokens; both are called. CHANGELOG [6.7.23]
+# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value.
+# On x86 the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the SIMD section), so
+# a splat is written out: its value is worked out once and broadcast. `f32v8_make` has more parameters than `#inline`
+# takes, and `f32v8_splat` more tokens; both are called. A splat is inlined on x86 alone: elsewhere it is its stores,
+# and on two arm64 machines (a Raspberry Pi, an Apple M) a column of splats ran faster called than inlined.
+# CHANGELOG [6.7.23]
 
 # --- f64v2 constructor ---
 
@@ -46,7 +48,9 @@ fn f64v2_make(lo_bits, hi_bits): f64v2 {
 }
 
 # Broadcast one f64 bit-pattern across both lanes: {x, x}.
+#ifdef CYRIUS_ARCH_X86
 #inline
+#endif
 fn f64v2_splat(x_bits): f64v2 {
     var v: f64v2;
     store64(&v + 0, x_bits);
@@ -143,7 +147,9 @@ fn f64v4_make(b0, b1, b2, b3): f64v4 {
 }
 
 # Broadcast one f64 bit-pattern across all four lanes: {x, x, x, x}.
+#ifdef CYRIUS_ARCH_X86
 #inline
+#endif
 fn f64v4_splat(x_bits): f64v4 {
     var v: f64v4;
     store64(&v + 0, x_bits);
@@ -270,7 +276,9 @@ fn f32v4_make(a, b, c, d): f32v4 {
 }
 
 # Broadcast one f32 bit-pattern across all four lanes.
+#ifdef CYRIUS_ARCH_X86
 #inline
+#endif
 fn f32v4_splat(x_bits): f32v4 {
     var v: f32v4;
     store32(&v + 0, x_bits);
@@ -579,7 +587,9 @@ fn i32v4_make(a, b, c, d): i32v4 {
     return v;
 }
 # Broadcast one i32 across all four lanes.
+#ifdef CYRIUS_ARCH_X86
 #inline
+#endif
 fn i32v4_splat(x): i32v4 {
     var v: i32v4;
     store32(&v + 0, x);
@@ -627,7 +637,9 @@ fn i8v16_sub_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_sub(&r, a_ptr, b_ptr, 1
 #inline
 fn i64v2_make(a, b): i64v2 { var v: i64v2; store64(&v + 0, a); store64(&v + 8, b); return v; }
 # Broadcast one i64 across both lanes.
+#ifdef CYRIUS_ARCH_X86
 #inline
+#endif
 fn i64v2_splat(x): i64v2 {
     var v: i64v2;
     store64(&v + 0, x);
