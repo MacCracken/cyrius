@@ -2955,6 +2955,11 @@ _chk_gate "$ROOT/tests/gates/toolchain/cbt_readers_recursive.sh"
 # _aw_open's write into the file it named and was renamed over the path. cyrfmt --write and
 # deps --lock skip planted names, refuse by name when 64 are taken; only _io_tmp_open builds it.
 _chk_gate "$ROOT/tests/gates/toolchain/atomic_temp_exclusive.sh"
+# 6.7.22 (a12) — a crash-safe replace whose fsync FAILS keeps the old file and answers the error; one
+# the filesystem refuses still writes. file_write_atomic and cbt's _aw_commit dropped the answer: a
+# flush that failed EIO was renamed over the good file at exit 0. So do `deps` (it deleted a vendored copy
+# before writing it) and `lib sync` (it dropped each copy's answer). The flushes are scripted by ptrace.
+_chk_gate "$ROOT/tests/gates/toolchain/flush_failure_keeps_file.sh"
 # 6.7.15 (CYRIUS-2026-0036) — lib/regression.cyr's capture verbs wrote the child's output to a
 # pid-predictable "/tmp/<prefix><pid>" opened O_CREAT|O_TRUNC: a planted link was followed. Each
 # candidate is created O_EXCL|O_NOFOLLOW 0600 under $TMPDIR, a taken name is skipped, all 64 taken
@@ -3734,8 +3739,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 # 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
 # mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
 # First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
-# line ... each RED by name), then the real lists at 100 %: 14 slice / overflow / str mutants, 9 network-
-# parser bounds, one raw read. A change that moves an anchored line re-derives the anchor with it.
+# line ... each RED by name), then the real lists at 100 %: 16 slice / overflow / str mutants, 9 network-
+# parser bounds, 27 failed TLS handshake writes, one raw read. A change that moves an anchored line
+# re-derives the anchor with it.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"
 # 6.7.22 (test-suite pass F) — tests/gates/gate.inc holds the helpers a gate sources (`ok`, `bad`, `_wine_down
 # <prefix>`: one copy for the 138 the wine gates carry). Run here: the line formats and counters, the

@@ -672,10 +672,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         var _l2 = _dep_dest_is_linked(wdst);
                         if (_l2 != 0) { return errors + _dep_refuse_symlinked_dest(_l2); }
                     }
-                    # v6.5.39 — refuse BEFORE the unlink, same discipline as the v6.5.37
-                    # symlink guard above: a delete-then-refuse would leave the tree worse
-                    # than either outcome, and here the file being deleted IS the snapshot
-                    # copy we are defending.
+                    # v6.5.39 — refuse BEFORE the write, same discipline as the v6.5.37
+                    # symlink guard above: the file it would replace IS the snapshot copy we
+                    # are defending.
                     # 6.6.11 (S2): a thin profile of a package that is a stdlib leaf here.
                     var _kf = _dep_keep_fold_over_profile(dep_name, dst, wdst, mod_path);
                     if (_kf < 0) { return errors + 1; }
@@ -702,7 +701,8 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             continue;
                         }
                     }
-                    sys_unlink(wdst);
+                    # 6.7.22: no unlink first — the copy renames over the name, so a write or a
+                    # flush that fails leaves the old file, not none. CHANGELOG [6.7.22]
                     var cr2 = _dep_copy_file(src, wdst);
                     if (cr2 == 0 || cr2 == 2) {
                         vec_push(_dep_includes, dst);

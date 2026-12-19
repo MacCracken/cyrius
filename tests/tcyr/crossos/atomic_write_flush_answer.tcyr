@@ -1,0 +1,207 @@
+# file_write_atomic keeps the good file when its flush FAILS, and still writes when the flush is
+# REFUSED because the filesystem has none (6.7.22). Until 6.7.22 the answer of its fsync was
+# dropped: a flush that failed EIO was renamed over the good file and the call answered 0.
+#
+# WHERE THE ANSWERS COME FROM.
+#   every host   _io_flush on real descriptors: a written file 0, a closed one its errno (a FAILED
+#                flush), and one the kernel REFUSES: a pipe on Linux (-22) and on macOS (-22 on
+#                arm64, -45 on Intel), NUL on Windows (ERROR_INVALID_FUNCTION, which the errno table
+#                leaves -1; cxvm hands a guest -22 for it). wine fails NUL's flush
+#                ERROR_ACCESS_DENIED, so that row is not run there.
+#   Linux        the whole writer, with a flush that fails or is refused: no disk does either on
+#                demand, so a forked child puts a seccomp filter on itself and the KERNEL answers its
+#                fsync with the errno asked for; its write, unlink and rename are real. qemu-user has
+#                no seccomp, so the group is not run there (pi runs it on aarch64), and a cx guest,
+#                which is no Linux process, does not compile it.
+# The CLI's writers, and a flush that a signal interrupts once, are the gate's:
+# tests/gates/toolchain/flush_failure_keeps_file.sh. CHANGELOG [6.7.22]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
+
+alloc_init();
+
+# The numbers this target gives ENOTSUP, EOPNOTSUPP, ENOSYS and EDQUOT.
+var E_NOTSUP = 95;
+var E_OPNOTSUPP = 95;
+var E_NOSYS = 38;
+var E_DQUOT = 122;
+#ifdef CYRIUS_TARGET_MACOS
+E_NOTSUP = 45;
+E_OPNOTSUPP = 102;
+E_NOSYS = 78;
+E_DQUOT = 69;
+#endif
+
+test_group("_io_flush on real descriptors: flushed, failed, refused");
+var f = test_scratch("cyrius_flush_answer.txt");
+xunlink(f);
+var fd = file_open(f, O_WRONLY | O_CREAT | O_EXCL, 0x1A4);
+assert_eq(file_write(fd, "abc", 3), 3, "wrote 3 bytes");
+assert_eq(_io_flush(fd), 0, "a written file is flushed: 0");
+file_close(fd);
+assert_eq(_io_flush(fd), 0 - 9, "a closed descriptor is a FAILED flush: -9, not a refusal");
+xunlink(f);
+
+#ifdef CYRIUS_TARGET_WIN
+var nul = file_open("NUL", O_WRONLY, 0);
+assert_eq(nul > 0, 1, "NUL opened for write");
+xfsync(nul);
+if ((syscall(0xF04B) & 0xFFFFFFFF) == 1) {
+    assert_eq(_io_flush(nul), 1, "a descriptor with no flush (NUL) is REFUSED: 1");
+} else { assert_skip("NUL's flush is not refused here (wine: ERROR_ACCESS_DENIED)"); }
+file_close(nul);
+#endif
+#ifdef CYRIUS_TARGET_CX
+# A cx guest has no pipe. Its host's null device has no flush on Linux and Windows; macOS answers 0.
+var nd = file_open("/dev/null", O_WRONLY, 0);
+if (nd < 0) { nd = file_open("NUL", O_WRONLY, 0); }
+var nd_want = 1;
+if (xfsync(nd) == 0) { nd_want = 0; }
+assert_eq(_io_flush(nd), nd_want, "the host's null device has no flush: REFUSED, 1 (a macOS host: 0)");
+file_close(nd);
+#else
+#ifndef CYRIUS_TARGET_WIN
+var pf[8];
+store64(&pf, 0);
+assert_eq(sys_pipe(&pf), 0, "a pipe");
+assert_eq(xfsync(load32(&pf + 4)) < 0, 1, "the kernel refuses to flush a pipe");
+assert_eq(_io_flush(load32(&pf + 4)), 1, "a descriptor with no flush (a pipe) is REFUSED: 1");
+file_close(load32(&pf));
+file_close(load32(&pf + 4));
+#endif
+#endif
+
+test_group("which negative answers are a refusal, by this target's own numbers");
+assert_eq(_io_flush_refused(0 - 22), 1, "-EINVAL is a refusal");
+assert_eq(_io_flush_refused(0 - E_NOTSUP), 1, "-ENOTSUP is a refusal");
+assert_eq(_io_flush_refused(0 - E_OPNOTSUPP), 1, "-EOPNOTSUPP is a refusal");
+assert_eq(_io_flush_refused(0 - E_NOSYS), 1, "-ENOSYS is a refusal");
+assert_eq(_io_flush_refused(0 - 5), 0, "-EIO is a failure");
+assert_eq(_io_flush_refused(0 - 28), 0, "-ENOSPC is a failure");
+assert_eq(_io_flush_refused(0 - E_DQUOT), 0, "-EDQUOT is a failure");
+assert_eq(_io_flush_refused(0 - 30), 0, "-EROFS is a failure");
+assert_eq(_io_flush_refused(0 - 9), 0, "-EBADF is a failure");
+xfsync(fd);          # Windows reads -1 again as GetLastError's code: ERROR_INVALID_HANDLE here
+assert_eq(_io_flush_refused(0 - 1), 0, "a bare -1 (agnos; a Win32 code with no row) is a failure");
+
+#ifdef CYRIUS_TARGET_LINUX
+fn _afa_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# The kernel's own fsync number (fdatasync is the next one): the filter sees what the kernel sees.
+fn _afa_nr_fsync(): i64 {
+    #ifdef CYRIUS_ARCH_AARCH64
+    return 82;
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    return 74;
+    #endif
+}
+
+# This process's fsync and fdatasync answer -err from here on. Returns 0 or -errno.
+fn _afa_fault(err): i64 {
+    var prog[56];
+    _afa_ins(&prog, 0, 0x20, 0, 0, 4);                      # ld [4]      arch
+    _afa_ins(&prog, 1, 0x15, 0, 4, AUDIT_ARCH_NATIVE);       # jne -> allow
+    _afa_ins(&prog, 2, 0x20, 0, 0, 0);                      # ld [0]      nr
+    _afa_ins(&prog, 3, 0x15, 1, 0, _afa_nr_fsync());
+    _afa_ins(&prog, 4, 0x15, 0, 1, _afa_nr_fsync() + 1);
+    _afa_ins(&prog, 5, 0x06, 0, 0, 0x00050000 | err);       # ERRNO | err
+    _afa_ins(&prog, 6, 0x06, 0, 0, 0x7FFF0000);             # ALLOW
+    var fprog[16];
+    store64(&fprog, 0);
+    store16(&fprog, 7);
+    store64(&fprog + 8, &prog);
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# In a child whose flush answers -err, replace `path` (which holds "old") with "new!" through the
+# writer `how`: 0 file_write_atomic, 1 file_replace_atomic, 2 _io_replace_atomic_in. Answers the
+# errno the writer gave, 0 for success; 97 no seccomp here, 99 the filter did not take.
+fn _afa_child(err, how, dir, name, path): i64 {
+    var pid = sys_fork();
+    if (pid < 0) { return 97; }
+    if (pid == 0) {
+        var ir = _afa_fault(err);
+        if (ir == 0 - 38) { syscall(60, 97); }
+        if (ir != 0 || sys_fsync(1) != 0 - err) { syscall(60, 99); }
+        var r = 0;
+        if (how == 0) { r = file_write_atomic(path, "new!", 4); }
+        if (how == 1) { r = file_replace_atomic(path, "new!", 4); }
+        if (how == 2) { r = _io_replace_atomic_in(dir, name, "new!", 4); }
+        if (r > 0) { syscall(60, 98); }
+        syscall(60, 0 - r);
+    }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    if (WIFEXITED(load32(&st)) != 1) { return 96; }
+    return WEXITSTATUS(load32(&st));
+}
+
+# "<dir>/<name>", a fresh C string.
+fn _afa_join(dir, name): i64 {
+    var dl = strlen(dir);
+    var nl = strlen(name);
+    var p = alloc(dl + nl + 2);
+    memcpy(p, dir, dl);
+    store8(p + dl, 47);
+    memcpy(p + dl + 1, name, nl + 1);
+    return p;
+}
+
+# One writer, one answer: what the call said * 100 + (10 when the file holds the new bytes, 20 the
+# old ones) + how many names the directory holds (1: no temp left behind).
+fn _afa_row(err, how): i64 {
+    var dir = test_scratch("cyrius_flush_answer_d");
+    sys_mkdir(dir, 0x1ED);
+    var path = _afa_join(dir, "good.txt");
+    file_write_all(path, "old", 3);
+    var said = _afa_child(err, how, dir, "good.txt", path);
+    var buf[16];
+    var n = file_read_all(path, &buf, 16);
+    var held = 0;
+    if (n == 4 && memeq(&buf, "new!", 4) == 1) { held = 10; }
+    if (n == 3 && memeq(&buf, "old", 3) == 1) { held = 20; }
+    var names = dir_list(str_from(dir));
+    var left = vec_len(names);
+    for (var i = 0; i < left; i += 1) { xunlink(_afa_join(dir, str_cstr(vec_get(names, i)))); }
+    xrmdir(dir);
+    return said * 100 + held + left;
+}
+
+test_group("a flush that fails keeps the old file, one that is refused writes the new one");
+if (_afa_row(5, 0) / 100 == 97) {
+    assert_skip("the kernel-answered flushes: no seccomp here (qemu-user)");
+} else {
+    assert_eq(_afa_row(5, 0), 521, "file_write_atomic, the flush fails EIO: -5, the old bytes, no temp");
+    assert_eq(_afa_row(28, 0), 2821, "file_write_atomic, the flush fails ENOSPC: -28, the old bytes, no temp");
+    assert_eq(_afa_row(30, 0), 3021, "file_write_atomic, the flush fails EROFS: -30, the old bytes, no temp");
+    assert_eq(_afa_row(9, 0), 921, "file_write_atomic, the flush fails EBADF: -9, the old bytes, no temp");
+    assert_eq(_afa_row(122, 0), 12221, "file_write_atomic, the flush fails EDQUOT: -122, the old bytes, no temp");
+    assert_eq(_afa_row(4, 0), 421, "file_write_atomic, the flush is interrupted for ever: -4, the old bytes, no temp");
+    assert_eq(_afa_row(5, 1), 521, "file_replace_atomic, the flush fails EIO: -5, the old bytes, no temp");
+    assert_eq(_afa_row(5, 2), 521, "_io_replace_atomic_in, the flush fails EIO: -5, the old bytes, no temp");
+    assert_eq(_afa_row(22, 0), 11, "file_write_atomic, the flush is refused EINVAL: 0, the new bytes, no temp");
+    assert_eq(_afa_row(95, 0), 11, "file_write_atomic, the flush is refused ENOTSUP: 0, the new bytes, no temp");
+    assert_eq(_afa_row(38, 0), 11, "file_write_atomic, the flush is refused ENOSYS: 0, the new bytes, no temp");
+    assert_eq(_afa_row(95, 1), 11, "file_replace_atomic, the flush is refused ENOTSUP: 0, the new bytes, no temp");
+    assert_eq(_afa_row(95, 2), 11, "_io_replace_atomic_in, the flush is refused ENOTSUP: 0, the new bytes, no temp");
+}
+#endif
+
+var r = assert_summary();

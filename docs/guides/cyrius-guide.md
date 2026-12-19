@@ -7421,6 +7421,12 @@ then `` `rm <file> && cyrius deps --lock` drops one from lib/ and cyrius.lock ``
 written or deleted for it; a `lib/` that holds the whole pinned snapshot (`cyrius lib sync
 --full`) is not told, and neither is `-q`.
 
+A vendored file that cannot be written — a full disk, a flush that fails — is named, keeps its old
+copy, and fails `cyrius deps`, `cyrius build` and `cyrius lib sync` with `cyrius.lock` unchanged
+(6.7.22). Through 6.7.21 `deps` deleted a named dependency's old copy first, so none was left, and
+`lib sync` — and `deps` for a stdlib leaf reached through another one — exited 0 and locked the
+hash of the old file.
+
 **A resolve keeps the lock row of every file outside its footprint (6.7.20).** When a resolve
 writes `cyrius.lock` — `cyrius deps`, `cyrius build`, any resolving verb — it re-hashes only the
 files it vendored; every other `lib/` file keeps the row the lock already had, as `cyrius lib sync`
@@ -11393,6 +11399,12 @@ negative errno through the Win32 table since 6.7.16 (a bad fd -9, a read-only on
 atomic — except a rename onto a file another descriptor holds open: `MoveFileExW` refuses it, and
 the by-handle retry that replaces the name (6.7.21's a12, above) has no write-through flag, so that
 rename is atomic but not flushed when it returns.
+
+`file_write_atomic` and `file_replace_atomic` read the flush's answer since 6.7.22: one that FAILED
+(-EIO, -ENOSPC, a bad fd, any other error; agnos' -1) unlinks the temp, leaves the old file and is
+the answer, where it was renamed over the good file and answered 0. One that is REFUSED, because the
+filesystem has no flush, still writes: -EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS, and on Windows
+`ERROR_INVALID_FUNCTION` / `ERROR_NOT_SUPPORTED`, which `xfsync` itself answers -1.
 
 Before v6.6.7 `xfsync` returned 0 on Windows **without flushing, for any fd** (even one that did not
 exist), a raw 74/75 returned -38, and the rename was not write-through. Code that checked for

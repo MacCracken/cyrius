@@ -959,6 +959,18 @@ fn _cx_errno_darwin(e): i64 {
 }
 #endif
 
+# A flush's answer, for the guest. On a Windows host a flush the filesystem REFUSES (it has none) is
+# a Win32 code the errno table leaves -1, which a guest cannot tell from a failure — its
+# file_write_atomic would give the write up: it is -EINVAL here, what Linux answers for an fd with
+# nothing to flush (lib/io.cyr _io_flush_refused). Every other host's errno already says which.
+# CHANGELOG [6.7.22]
+fn _cx_host_flushed(r): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (r == 0 - 1 && _io_flush_refused(r) == 1) { return 0 - 22; }
+    #endif
+    return r;
+}
+
 # The listed calls, answering in the host's errno (_cx_host_sys maps it).
 fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 0) { return sys_read(a, b, c); }
@@ -969,8 +981,8 @@ fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 60) { return sys_exit(a); }
     if (sn == 231) { return sys_exit_group(a); }
     if (sn == 39) { return sys_getpid(); }
-    if (sn == 74) { return sys_fsync(a); }
-    if (sn == 75) { return sys_fdatasync(a); }
+    if (sn == 74) { return _cx_host_flushed(sys_fsync(a)); }
+    if (sn == 75) { return _cx_host_flushed(sys_fdatasync(a)); }
     if (sn == 77) { return sys_ftruncate(a, b); }
     if (sn == 76) { return sys_truncate(a, b); }
     if (sn == 72) { return _cx_host_fcntl(a, b, c); }

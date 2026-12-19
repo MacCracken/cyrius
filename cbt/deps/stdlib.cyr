@@ -447,6 +447,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
             var n = vec_len(entries);
             var ei = 0;
             var expanded = 0;
+            var ebad = 0;
             while (ei < n) {
                 var es = vec_get(entries, ei);
                 ei = ei + 1;
@@ -463,12 +464,14 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
                         store8(stemc + stem, 0);
                         str_builder_add_cstr(subbuf, stemc);
                         var sub_name = str_data(str_builder_build(subbuf));
-                        _dep_copy_stdlib_recursive(stdlib_dir, sub_name, is_top);
+                        # 6.7.22: a member that could not be copied fails the family, as a flat
+                        # leaf does (dropped: exit 0, the old file locked). CHANGELOG [6.7.22]
+                        if (_dep_copy_stdlib_recursive(stdlib_dir, sub_name, is_top) == 1) { ebad = 1; }
                         expanded = 1;
                     }
                 }
             }
-            if (expanded == 1) { return 0; }
+            if (expanded == 1) { return ebad; }
         }
     }
 
@@ -512,6 +515,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
 
     var incs = _dep_stdlib_inc_names(fbuf, nread);
     var ii = 0;
+    var ibad = 0;      # 6.7.22: an included leaf that could not be copied fails this one
     while (ii < vec_len(incs)) {
         var inc_name = vec_get(incs, ii);
         ii = ii + 1;
@@ -528,10 +532,10 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
             # `lib/alloc.cyr`) follows its own
             # `include "lib/X.cyr"` chain at parse time
             # gated by `#ifdef`.
-            _dep_copy_stdlib_recursive(stdlib_dir, inc_name, 0);
+            if (_dep_copy_stdlib_recursive(stdlib_dir, inc_name, 0) == 1) { ibad = 1; }
         }
     }
-    return 0;
+    return ibad;
 }
 
 # The `include "lib/X.cyr"` names in a stdlib file's text (`X`, the `.cyr` dropped), in order.

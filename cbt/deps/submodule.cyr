@@ -97,18 +97,17 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     var _kf = _dep_keep_fold_over_profile(pkg, dst_full, wdst, submod);
     if (_kf < 0) { return errs + 1; }
     if (_kf == 1) { return errs; }
-    # v6.5.37 (A0) — refuse BEFORE the unlink. A symlinked destination must not be
-    # deleted either: unlink on a link removes the link, but the guard exists so a
-    # vendoring run cannot touch a shared target at all, and a delete-then-refuse
-    # leaves the tree worse than either outcome alone.
+    # v6.5.37 (A0) — refuse BEFORE the write. A symlinked destination must not be replaced
+    # either: a rename over a link removes the link, but the guard exists so a vendoring
+    # run cannot touch a shared target at all.
     if (_dep_vendor_mode == 1) {
         var _l1 = _dep_dest_is_linked(wdst);
         if (_l1 != 0) { return _dep_refuse_symlinked_dest(_l1); }
     }
-    # 6.6.20 (the modules dot-dot / symlink vendoring bug): checked before the unlink
+    # 6.6.20 (the modules dot-dot / symlink vendoring bug): checked before the write
     var slk = _dep_src_link(src, dsl);
     if (slk != 0) { return errs + _dep_refuse_src_link(pkg, src + dsl + 1, slk); }
-    sys_unlink(wdst);
+    # 6.7.22: no unlink first, as in named.cyr: a copy that fails leaves the old file. CHANGELOG [6.7.22]
     var cr = _dep_copy_file(src, wdst);
     if (cr == 0 || cr == 2) {
         vec_push(_dep_includes, dst_full);
@@ -118,7 +117,9 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
         _ew_shown(pkg);
         _ew(":");
         _ew_shown(submod);
-        _ew(" not found in dist/\n");
+        # 6.7.22: "not found" only when it is not there; a copy that failed said why above
+        if (file_exists(src) == 1) { _ew(" could not be vendored (the error above)\n"); }
+        else { _ew(" not found in dist/\n"); }
         errs = errs + 1;
     }
     return errs;

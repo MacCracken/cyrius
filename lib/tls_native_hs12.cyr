@@ -1669,7 +1669,7 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     tls_native_record_write_header(chrec, TLS_CT_HANDSHAKE, 0x0303, chn);
     memcpy(chrec + TLS_RECORD_HEADER_LEN, ch, chn);
     var chw = _tn_io_write_all(ctx, sock_fd, chrec, chn + TLS_RECORD_HEADER_LEN);
-    if (chw < 0) { return _tn_ctx_fail(ctx, chw); }
+    if (chw < 0) { return _tn_hs_write_fail(ctx, sock_fd, chw, _TN_WR_12); }
     var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var inbuf = _tn_alloc(ctx, cap);
     if (inbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
@@ -1757,12 +1757,12 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     var ckrn = _tn_hs_plain_records(hm, hn, ckerec, ckcap);
     if (ckrn < 0) { return _tn_ctx_fail(ctx, ckrn); }
     var ckw = _tn_io_write_all(ctx, sock_fd, ckerec, ckrn);
-    if (ckw < 0) { return _tn_ctx_fail(ctx, ckw); }
+    if (ckw < 0) { return _tn_hs_write_fail(ctx, sock_fd, ckw, _TN_WR_12); }
     var ccs = _tn_alloc(ctx, 8);
     if (ccs == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     var ccsn = tls_native_ccs_record_write(ccs);
     var ccw = _tn_io_write_all(ctx, sock_fd, ccs, ccsn);
-    if (ccw < 0) { return _tn_ctx_fail(ctx, ccw); }
+    if (ccw < 0) { return _tn_hs_write_fail(ctx, sock_fd, ccw, _TN_WR_12); }
     # Our CCS is out: from here our alerts are sealed under the 1.2 write keys (_tn_send_fatal_alert).
     store64(ctx + TLS_CTX_OFF_CCS_STATE, load64(ctx + TLS_CTX_OFF_CCS_STATE) | 2);
     var fin = _tn_alloc(ctx, 64);
@@ -1774,7 +1774,7 @@ fn tls_native_connect_12(ctx, sock_fd): i64 {
     var finreclen = tls_native_12_seal(ctx, TLS_CT_HANDSHAKE, fin, finn, finrec, finn + 64);
     if (finreclen < 0) { return _tn_ctx_fail(ctx, finreclen); }
     var fw = _tn_io_write_all(ctx, sock_fd, finrec, finreclen);
-    if (fw < 0) { return _tn_ctx_fail(ctx, fw); }
+    if (fw < 0) { return _tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_12); }
     var srl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MUST);
     if (srl < 0) { return _tn_read_fail(ctx, srl); }
     var pa_sfin = _tn_hs_plain_alert(ctx, inbuf, srl);
@@ -1851,7 +1851,7 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     tls_native_record_write_header(flrec, TLS_CT_HANDSHAKE, 0x0303, fl);
     memcpy(flrec + TLS_RECORD_HEADER_LEN, flight, fl);
     var flw = _tn_io_write_all(ctx, sock_fd, flrec, fl + TLS_RECORD_HEADER_LEN);
-    if (flw < 0) { return _tn_ctx_fail(ctx, flw); }
+    if (flw < 0) { return _tn_hs_write_fail(ctx, sock_fd, flw, _TN_WR_12); }
     var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var inbuf = _tn_alloc(ctx, cap);
     if (inbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
@@ -1945,7 +1945,7 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     if (ccs == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     var ccsn = tls_native_ccs_record_write(ccs);
     var ccw = _tn_io_write_all(ctx, sock_fd, ccs, ccsn);
-    if (ccw < 0) { return _tn_ctx_fail(ctx, ccw); }
+    if (ccw < 0) { return _tn_hs_write_fail(ctx, sock_fd, ccw, _TN_WR_FIN); }
     store64(ctx + TLS_CTX_OFF_CCS_STATE, load64(ctx + TLS_CTX_OFF_CCS_STATE) | 2);   # alerts sealed from here
     var fin = _tn_alloc(ctx, 64);
     if (fin == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
@@ -1956,7 +1956,7 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     var finreclen = tls_native_12_seal(ctx, TLS_CT_HANDSHAKE, fin, finn, finrec, finn + 64);
     if (finreclen < 0) { return _tn_ctx_fail(ctx, finreclen); }
     var fw = _tn_io_write_all(ctx, sock_fd, finrec, finreclen);
-    if (fw < 0) { return _tn_ctx_fail(ctx, fw); }
+    if (fw < 0) { return _tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_FIN); }
     return _tn_server_connected(ctx);
 }
 

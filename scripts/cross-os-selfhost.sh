@@ -309,7 +309,9 @@ CXS
 # clocks (2, 3) are cxvm's CPU time on pi and ecb, and -22 on ach and cass, which have no route to one and
 # name those two rows as not run; an id Linux has no clock for is -22 on all four. Until
 # 6.7.22 every host's cxvm answered its uptime for all of them.
-CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only sys_clock_monotonic"
+# 6.7.22 (a12): atomic_write_flush_answer runs on every host's cxvm — on cass a guest must read a refused
+# flush (NUL's) as -22; it was -1, a failure, and its file_write_atomic would have kept the old file.
+CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots atomic_write_flush_answer globals_zero_memory_only sys_clock_monotonic"
 CO_CXP="path_which_rules async_relay_moves_back_only_files"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE [skip] — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef

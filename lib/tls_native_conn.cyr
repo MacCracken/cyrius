@@ -499,7 +499,7 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
     tls_native_record_write_header(chrec, TLS_CT_HANDSHAKE, 0x0303, chn);
     memcpy(chrec + TLS_RECORD_HEADER_LEN, ch, chn);
     var chw = _tn_io_write_all(ctx, sock_fd, chrec, chn + TLS_RECORD_HEADER_LEN);
-    if (chw < 0) { return _tn_ctx_fail(ctx, chw); }
+    if (chw < 0) { return _tn_hs_write_fail(ctx, sock_fd, chw, _TN_WR_CLEAR); }
     # Read the ServerHello (plaintext handshake record; one middlebox CCS may come first).
     var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var inbuf = _tn_alloc(ctx, cap);
@@ -527,7 +527,7 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
         var c2rn = _tn_hs_plain_records(ch2, ch2n, c2rec, c2cap);
         if (c2rn < 0) { return _tn_ctx_fail(ctx, c2rn); }
         var c2w = _tn_io_write_all(ctx, sock_fd, c2rec, c2rn);
-        if (c2w < 0) { return _tn_ctx_fail(ctx, c2w); }
+        if (c2w < 0) { return _tn_hs_write_fail(ctx, sock_fd, c2w, _TN_WR_CLEAR); }
         # The ServerHello (the server's one CCS may come first, after its HelloRetryRequest).
         rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
@@ -556,7 +556,7 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
     var finn = tls_native_client_finish(ctx, fin, 20480);
     if (finn < 0) { return finn; }
     var fw = _tn_io_write_all(ctx, sock_fd, fin, finn);
-    if (fw < 0) { return _tn_ctx_fail(ctx, fw); }
+    if (fw < 0) { return _tn_hs_write_fail(ctx, sock_fd, fw, _TN_WR_FIN); }
     # Install application-traffic keys (client_finish derived the master).
     var ik = tls_native_install_app_keys(ctx);
     if (ik != TLS_OK) { return ik; }
@@ -601,7 +601,8 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
 # code) and a later tls_native_read returns LAST_ERR again, so an attacked or truncated stream
 # never reads as a clean end of stream. A record write reports TLS_ERR_IO or TLS_ERR_TIMEOUT (the
 # deadline, the idle timeout, or an expired SO_SNDTIMEO since 6.7.21) and fails the ctx the same way —
-# TLS_ERR_ALERT instead of TLS_ERR_IO when the peer's alert was already queued (_tn_queued_alert, 6.7.22).
+# TLS_ERR_ALERT instead of TLS_ERR_IO when the peer's alert was already queued (_tn_queued_alert; a write
+# of the handshake: _tn_hs_write_fail; 6.7.22).
 # ⛔ 6.6.13 — WHY. A sealed fatal alert left the ctx CONNECTED (the next read went back to the
 # socket), EOF was not sticky, a fatal-level close_notify read as EOF, user_canceled read as an
 # error, an over-length record read as TLS_ERR_IO, and every handshake read site reported the
@@ -1295,15 +1296,22 @@ fn _tn_read_rec(ctx, fd, buf, cap, policy): i64 {
         return rl;
     }
     if (policy == _TN_CCS_REFUSE) { return _tn_ccs_violation(ctx, fd); }
-    if (rl != TLS_RECORD_HEADER_LEN + 1) { return _tn_ccs_violation(ctx, fd); }
-    if ((load8(buf + TLS_RECORD_HEADER_LEN) & 0xFF) != 1) { return _tn_ccs_violation(ctx, fd); }
-    var st = load64(ctx + TLS_CTX_OFF_CCS_STATE);
-    if ((st & 1) != 0) { return _tn_ccs_violation(ctx, fd); }        # one per connection
-    store64(ctx + TLS_CTX_OFF_CCS_STATE, st | 1);
+    if (_tn_ccs_take(ctx, buf, rl) == 0) { return _tn_ccs_violation(ctx, fd); }
     rl = _tn_io_read_record(ctx, fd, buf, cap);
     if (rl < 0) { return rl; }
     if ((load8(buf) & 0xFF) == TLS_CT_CHANGE_CIPHER_SPEC) { return _tn_ccs_violation(ctx, fd); }
     return rl;
+}
+
+# The CCS record `rec` (`rl` bytes) is the peer's one CCS, exactly the byte 1: recorded in CCS_STATE, 1. Else
+# (a second one, a malformed one) 0.
+fn _tn_ccs_take(ctx, rec, rl): i64 {
+    if (rl != TLS_RECORD_HEADER_LEN + 1) { return 0; }
+    if ((load8(rec + TLS_RECORD_HEADER_LEN) & 0xFF) != 1) { return 0; }
+    var st = load64(ctx + TLS_CTX_OFF_CCS_STATE);
+    if ((st & 1) != 0) { return 0; }                 # one per connection
+    store64(ctx + TLS_CTX_OFF_CCS_STATE, st | 1);
+    return 1;
 }
 
 # A CCS outside its window: tell the peer (unexpected_message, RFC 8446 §5) and fail the ctx.
@@ -1475,7 +1483,7 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
         memcpy(hrrec + TLS_RECORD_HEADER_LEN, sh, sh_len);
         if (ccs_n > 0) { tls_native_ccs_record_write(hrrec + TLS_RECORD_HEADER_LEN + sh_len); }
         var hrw = _tn_io_write_all(ctx, sock_fd, hrrec, sh_len + TLS_RECORD_HEADER_LEN + ccs_n);
-        if (hrw < 0) { return _tn_ctx_fail(ctx, hrw); }
+        if (hrw < 0) { return _tn_hs_write_fail(ctx, sock_fd, hrw, _TN_WR_CLEAR); }
         ccs_n = 0;                                     # it went after the HelloRetryRequest
         # The second ClientHello (plaintext; the client may send its one CCS first).
         var rl2 = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
@@ -1505,7 +1513,7 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
     memcpy(shrec + TLS_RECORD_HEADER_LEN, sh, sh_len);
     if (ccs_n > 0) { tls_native_ccs_record_write(shrec + TLS_RECORD_HEADER_LEN + sh_len); }
     var shw = _tn_io_write_all(ctx, sock_fd, shrec, sh_len + TLS_RECORD_HEADER_LEN + ccs_n);
-    if (shw < 0) { return _tn_ctx_fail(ctx, shw); }
+    if (shw < 0) { return _tn_hs_write_fail(ctx, sock_fd, shw, _TN_WR_CLEAR); }
     # Derive + install handshake-traffic keys (transcript is at CH..SH).
     var dr = tls_native_server_derive_handshake(ctx);
     if (dr != TLS_OK) { return dr; }
@@ -1524,7 +1532,7 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
     var flrec_len = tls_native_server_seal_handshake(ctx, flight, fl_len, flrec, fl_len + 64);
     if (flrec_len < 0) { return flrec_len; }
     var flw = _tn_io_write_all(ctx, sock_fd, flrec, flrec_len);
-    if (flw < 0) { return _tn_ctx_fail(ctx, flw); }
+    if (flw < 0) { return _tn_hs_write_fail(ctx, sock_fd, flw, _TN_WR_HS); }
     # Derive the master + application-traffic secrets over CH..serverFinished
     # (RFC 8446 §7.1 — now, before the client's Finished extends the
     # transcript) and install the app keys so post-handshake write/read work.
@@ -1620,41 +1628,131 @@ fn _tn_queued_full(fd, buf, n): i64 {
     return 1;
 }
 
+# One whole record ALREADY QUEUED on `fd` into `buf` (a header and TLS_RECORD_MAX_CIPHERTEXT bytes), never
+# waiting: its length, or 0 when there is none — half of one, or one past the ceiling, included.
+fn _tn_queued_rec(fd, buf): i64 {
+    if (_tn_queued_full(fd, buf, TLS_RECORD_HEADER_LEN) == 0) { return 0; }
+    var len = _tn_be16_r(buf + 3);
+    if (len > TLS_RECORD_MAX_CIPHERTEXT) { return 0; }
+    if (_tn_queued_full(fd, buf + TLS_RECORD_HEADER_LEN, len) == 0) { return 0; }
+    return TLS_RECORD_HEADER_LEN + len;
+}
+
+# Where a queued record is read: the ctx's READ buffer, its decrypt scratch behind the record. 0 when the socket
+# cannot be asked — a custom transport's handle is opaque — or there is no memory for it.
+fn _tn_queued_buf(ctx): i64 {
+    if (_tn_tx_read != 0) { return 0; }
+    if (_tn_tx_write != 0) { return 0; }
+    return _tn_ctx_buf(ctx, TLS_CTX_OFF_READ_BUF,
+      TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN + TLS_RECORD_MAX_CIPHERTEXT);
+}
+
 # What a record write that failed TLS_ERR_IO on the connected `ctx` reports: TLS_ERR_ALERT when the records
 # the peer had already sent — queued on `fd`, read without waiting — open to an alert, else TLS_ERR_IO. Only
-# an alert that AUTHENTICATES counts: each record is opened as tls_native_read opens it. A ticket is
-# skipped, a KeyUpdate rotates the receive keys and is not answered (the write side is gone), application
-# data is dropped as the failed ctx drops it; held plaintext is not touched. A close_notify, half a record,
-# any other error, or TLS_POST_HANDSHAKE_DRAIN_MAX records with no alert end it. The default transport
-# only: a custom one cannot be asked what is queued; agnos's fd_wait_ready declines, so it finds nothing.
+# an alert that AUTHENTICATES counts (_tn_queued_app). A close_notify ends it: the stream was over. The default
+# transport only: a custom one cannot be asked what is queued; agnos's fd_wait_ready declines, so it finds
+# nothing. A write of the handshake asks _tn_hs_queued_alert instead.
 # ⛔ 6.7.22 — WHY. A server that refuses the client's certificate in TLS 1.3 sends its alert after the
 # client's handshake completed, and closes with the client's bytes unread, so its kernel resets the
 # connection: the client's next write failed the ctx TLS_ERR_IO with the alert unread in the receive
 # queue, and every read answered TLS_ERR_IO — a refusal read as a dead socket, which a client may retry.
 # Issue 2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write; CHANGELOG [6.7.22]
 fn _tn_queued_alert(ctx, fd): i64 {
-    if (_tn_tx_read != 0) { return TLS_ERR_IO; }
-    if (_tn_tx_write != 0) { return TLS_ERR_IO; }
     if (load64(ctx + TLS_CTX_OFF_PEER_CLOSED) != 0) { return TLS_ERR_IO; }   # nothing after it is read
-    var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
-    var inbuf = _tn_ctx_buf(ctx, TLS_CTX_OFF_READ_BUF, cap + TLS_RECORD_MAX_CIPHERTEXT);
+    var inbuf = _tn_queued_buf(ctx);
     if (inbuf == 0) { return TLS_ERR_IO; }
-    var plain = inbuf + cap;
+    return _tn_queued_app(ctx, fd, inbuf, 0, 0);
+}
+
+# The peer's queued records from its Finished on, each opened as tls_native_read opens it: TLS_ERR_ALERT at an
+# alert, else TLS_ERR_IO. `rl` is the length of a record already in `inbuf` (_tn_queued_buf), or 0. A ticket is
+# skipped, a KeyUpdate rotates the receive keys and is not answered (the write side is gone), application data is
+# dropped as the failed ctx drops it; held plaintext is not touched. Half a record, any error, or
+# TLS_POST_HANDSHAKE_DRAIN_MAX records with no alert end it — and so does a close_notify, unless `hs` is 1: no
+# handshake ends cleanly, so there every alert is the peer's refusal, as _tn_hs_expect_ct has it.
+fn _tn_queued_app(ctx, fd, inbuf, rl, hs): i64 {
+    var plain = inbuf + TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var guard = 0;
     while (guard < TLS_POST_HANDSHAKE_DRAIN_MAX) {
         guard = guard + 1;
-        if (_tn_queued_full(fd, inbuf, TLS_RECORD_HEADER_LEN) == 0) { return TLS_ERR_IO; }
-        var len = _tn_be16_r(inbuf + 3);
-        if (len > TLS_RECORD_MAX_CIPHERTEXT) { return TLS_ERR_IO; }
-        if (_tn_queued_full(fd, inbuf + TLS_RECORD_HEADER_LEN, len) == 0) { return TLS_ERR_IO; }
+        if (rl == 0) { rl = _tn_queued_rec(fd, inbuf); }
+        if (rl == 0) { return TLS_ERR_IO; }
         var ict = 0;
-        var n = _tn_open_record(ctx, inbuf, TLS_RECORD_HEADER_LEN + len, plain, TLS_RECORD_MAX_CIPHERTEXT, &ict);
+        var n = _tn_open_record(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ict);
+        rl = 0;
         if (n == TLS_ERR_ALERT) { return TLS_ERR_ALERT; }
         if (n < 0) { return TLS_ERR_IO; }
-        if (ict == TLS_CT_ALERT && n == _TN_ALERT_EOF) { return TLS_ERR_IO; }
+        if (ict == TLS_CT_ALERT) {
+            if (hs == 1) { return TLS_ERR_ALERT; }
+            if (n == _TN_ALERT_EOF) { return TLS_ERR_IO; }
+        }
         if (ict == TLS_CT_HANDSHAKE) {
             if (_tn_post_handshake(ctx, plain, n, 0) < 0) { return TLS_ERR_IO; }
         }
+    }
+    return TLS_ERR_IO;
+}
+
+# A handshake write that failed with `w`: fail the ctx and return what it failed with — `w`, or TLS_ERR_ALERT when
+# the socket refused the write (TLS_ERR_IO) with the peer's alert already queued on it (_tn_hs_queued_alert).
+# `phase` is the write site's _TN_WR_*. CHANGELOG [6.7.22]
+fn _tn_hs_write_fail(ctx, fd, w, phase): i64 {
+    var e = w;
+    if (w == TLS_ERR_IO) { e = _tn_hs_queued_alert(ctx, fd, phase); }
+    return _tn_ctx_fail(ctx, e);
+}
+
+# What a HANDSHAKE write that failed TLS_ERR_IO reports: TLS_ERR_ALERT when the peer's next record, already queued
+# on `fd` and read without waiting, is its alert, read by `phase` as the handshake's next read would open it:
+#   _TN_WR_CLEAR  a plaintext one: the peer holds no keys yet
+#   _TN_WR_HS     one sealed under the client's handshake keys
+#   _TN_WR_12     a plaintext one, or after the peer's CCS one sealed under the 1.2 keys
+#   _TN_WR_FIN    one sealed under any key the peer may write with once its Finished is out: in 1.3 its handshake
+#                 keys, or its application keys (RFC 8446 §7.1 — a conforming server's), in 1.2 its keys; the
+#                 records that may come before it are passed over (_tn_queued_app)
+# The peer's one CCS may come first where that read takes one. Any level counts: an alert ends a handshake. Once
+# the peer writes under keys a PLAINTEXT alert is never believed — anyone on the path can write one — nor one that
+# does not open: TLS_ERR_IO, as for nothing queued. TLS_ERR_IO always on a custom transport and on agnos (neither can
+# be asked what is queued), and on Windows after a reset, which discards the receive queue.
+# ⛔ 6.7.22 — WHY. A peer that refuses a handshake while we still write it sends its alert and closes, and its
+# kernel resets the connection: the write failed the ctx TLS_ERR_IO with the alert unread, so the refusal read as a
+# dead socket, which a client may retry — _tn_queued_alert's defect, before CONNECTED. CHANGELOG [6.7.22]
+fn _tn_hs_queued_alert(ctx, fd, phase): i64 {
+    var inbuf = _tn_queued_buf(ctx);
+    if (inbuf == 0) { return TLS_ERR_IO; }
+    var rl = _tn_queued_rec(fd, inbuf);
+    if (rl == 0) { return TLS_ERR_IO; }
+    var sealed = 0;
+    if (phase == _TN_WR_HS || phase == _TN_WR_FIN) { sealed = 1; }
+    if ((load8(inbuf) & 0xFF) == TLS_CT_CHANGE_CIPHER_SPEC) {
+        if (phase == _TN_WR_FIN) { return TLS_ERR_IO; }                  # its window closed at the Finished
+        if (_tn_ccs_take(ctx, inbuf, rl) == 0) { return TLS_ERR_IO; }
+        if (phase == _TN_WR_12) { sealed = 1; }
+        rl = _tn_queued_rec(fd, inbuf);
+        if (rl == 0) { return TLS_ERR_IO; }
+    }
+    if (sealed == 0) {
+        if ((load8(inbuf) & 0xFF) == TLS_CT_ALERT) { return TLS_ERR_ALERT; }
+        return TLS_ERR_IO;
+    }
+    var is12 = 0;
+    if (load64(ctx + TLS_CTX_OFF_VERSION) == TLS_VERSION_1_2) { is12 = 1; }
+    if (phase == _TN_WR_FIN && is12 == 1) { return _tn_queued_app(ctx, fd, inbuf, rl, 1); }
+    var plain = inbuf + TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
+    var ct = 0;
+    var n = 0;
+    if (phase == _TN_WR_12) {
+        n = tls_native_12_open(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ct);   # no keys yet: refused
+    } elif (load64(ctx + TLS_CTX_OFF_ROLE) == TLS_ROLE_CLIENT) {
+        n = tls_native_client_open_handshake(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ct);
+    } else {
+        n = tls_native_server_open_handshake(ctx, inbuf, rl, plain, TLS_RECORD_MAX_CIPHERTEXT, &ct);
+    }
+    if (n >= 0 && ct == TLS_CT_ALERT) { return TLS_ERR_ALERT; }
+    if (phase == _TN_WR_FIN && n == TLS_ERR_DECRYPT) {
+        # Not the server's handshake keys: its application keys, which this client installs after the write.
+        if (tls_native_install_app_keys(ctx) != TLS_OK) { return TLS_ERR_IO; }
+        return _tn_queued_app(ctx, fd, inbuf, rl, 1);
     }
     return TLS_ERR_IO;
 }

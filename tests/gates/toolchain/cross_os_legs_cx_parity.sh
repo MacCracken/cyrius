@@ -43,6 +43,8 @@
 # 6.7.22 (a16) — sys_clock_monotonic in CO_CXW: the clocks a guest reads are its host's, so each host's cxvm
 # runs the CPU-time and unknown-id rows.
 # mutant: clocks_dropped scripts/cross-os-selfhost.sh - "globals_zero_memory_only sys_clock_monotonic\"" => "globals_zero_memory_only\"" -> "does not name sys_clock_monotonic"
+# 6.7.22 (a12) — atomic_write_flush_answer in CO_CXW: cass's cxvm hands a guest -22 for a flush Windows
+# refuses (programs/cxvm.cyr _cx_host_flushed). Mutation (measured): dropped from CO_CXW → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -89,7 +91,7 @@ grep -q '^_co_cxw_cass() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_cass"
 _cxw=$(sed -n 's/^CO_CXW="\(.*\)"$/\1/p' "$CO" | head -1)
 for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo \
     getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only \
-    sys_clock_monotonic; do
+    atomic_write_flush_answer sys_clock_monotonic; do
     case " $_cxw " in *" $f "*) ;; *) fail "axis 3: CO_CXW ($_cxw) does not name $f" ;; esac
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done

@@ -31,8 +31,8 @@
 #           file, a deletion), not HEAD
 #       S12 the fixture tree is byte-identical afterwards, and no scratch directory is left
 #   L   the real lists: tests/data/mutants/*.txt (the 16 sample mutants of slice / overflow / str, the
-#       9 network-parser bounds) and the `# mutant:` line of net_parsers_read_through_slices.sh, every
-#       one killed, at least FLOOR of them read
+#       9 network-parser bounds, the 27 of a failed TLS handshake write) and the `# mutant:` line of
+#       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the four lines below, each a defect in the driver that this gate's S rows must name
 # (`cyrius run programs/dev/mutate.cyr tests/gates/toolchain/lib_mutants_killed.sh`).
@@ -52,7 +52,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=26   # mutants declared at 6.7.22: 16 sample, 9 network-parser, 1 in a gate's header
+FLOOR=53   # mutants declared at 6.7.22: 16 sample, 9 network-parser, 27 TLS handshake-write, 1 in a gate's header
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0
