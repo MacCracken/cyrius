@@ -239,6 +239,7 @@ fn _try_struct_call_assign(S, noff, term): i64 {
     if (n <= 1) { return 0; }
     if (_agc_t != 0 - GFRS(S, fi)) { return 0; }
     if (GINFN(S) != 1) {
+        if (_eu_gasg(S, fi, term) == 1) { return 1; }   # 6.7.23: an inline enum's constructor
         if (cls == 1) { _refuse_toplevel_struct_call(S, PEEKV(S)); }
         return 0;
     }

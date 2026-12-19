@@ -4,6 +4,9 @@
 # through a hidden pointer) with each way its payload arrives (a register, 8 B by value, over 8 B by address) is built here,
 # called direct, above its declaration, forwarded by a fn and as an argument between two scalars. Then the value: a
 # local, a field after a u8, an array's element through a `*E`, a heap block, a by-value parameter, a return, copies.
+#
+# AT TOP LEVEL THERE IS NO FRAME for a struct result to land in: a constructor that initialises or assigns a global runs in
+# one opened for that call alone, in the declaration zone (`iv_g*`) and after the first statement (`iv_l*`).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -20,6 +23,15 @@ enum Iv8: union { A0(IvNone); A1(); }
 enum Iv16: union { B1(i64) = 1; B2(IvPair); B3(f64); B0(); }
 enum Iv12: union { F1(f32) = 5; F2(i8); }
 enum Iv24: union { C1(u8); C2(IvTen); C3(IvThree) = 7; C0(); }
+
+var iv_three_g = IvThree { 5, 6, 7 };
+var iv_g8: Iv8 = A1();
+var iv_g16: Iv16 = B1(5);
+var iv_g24: Iv24 = C3(iv_three_g);
+var iv_gu = B1(40 + 2);
+var iv_gw: Iv16 = (B3(2.5));
+var iv_gc: Iv24 = iv_g24;
+fn iv_seen(): i64 { return iv_g8.tag * 10000 + iv_g16.tag * 1000 + iv_g24.tag * 100 + iv_gu.tag * 10 + iv_gw.tag; }
 
 struct IvHold { c: u8; e: Iv24; d: i64; }
 struct IvHold8 { c: u8; e: Iv8; d: u8; }
@@ -142,5 +154,31 @@ t_values();
 t_places();
 t_loop();
 t_closure();
+
+test_group("inline enum: globals");
+assert_eq(iv_seen(), 11713, "the declaration zone, read by a fn: 8, 16 and 32 bytes, untyped, in parentheses");
+assert_eq(load64(&iv_g16 + 8) * 100 + load64(&iv_gu + 8), 542, "their payloads");
+assert_eq(load64(&iv_g24 + 8) * 100 + load64(&iv_g24 + 24) * 10 + load64(&iv_gc + 16), 576, "a struct's, and a copy");
+iv_three_g.a = 50;
+assert_eq(load64(&iv_g24 + 8), 5, "the global's own bytes");
+var iv_l8: Iv8 = A1();
+var iv_l16: Iv16 = B0();
+var iv_l24: Iv24 = C1(9);
+var iv_lu = B1(iv_l24.tag + 3);
+var iv_ls = C3(iv_three_g);
+assert_eq(iv_l8.tag * 100 + iv_l16.tag * 10 + iv_l24.tag, 140, "after the first statement");
+assert_eq(load64(&iv_l24 + 8) + load64(&iv_l24 + 16) + load64(&iv_l24 + 24), 9, "... what the payload does not fill is 0");
+assert_eq(iv_lu.tag * 1000 + load64(&iv_lu + 8) * 100 + load64(&iv_ls + 8), 1350, "... untyped");
+iv_l16 = B1(iv_l16.tag + 10);
+iv_l24 = C3(iv_three_g);
+assert_eq(iv_l16.tag * 100 + load64(&iv_l16 + 8), 114, "assigned, the old value read by its argument");
+assert_eq(iv_l24.tag * 100 + load64(&iv_l24 + 24), 707, "assigned, 32 bytes");
+iv_l24 = (C0());
+assert_eq(iv_l24.tag * 100 + load64(&iv_l24 + 24), 800, "assigned a variant that carries nothing");
+var iv_s = 0;
+for (iv_g16 = B1(0); load64(&iv_g16 + 8) < 4; iv_g16 = B1(load64(&iv_g16 + 8) + 1)) { iv_s = iv_s * 10 + load64(&iv_g16 + 8); }
+assert_eq(iv_s, 123, "in a for header");
+if (iv_s > 0) { var iv_b = B1(iv_s); iv_s = load64(&iv_b + 8) + 1; }
+assert_eq(iv_s, 124, "a block's");
 var r = assert_summary();
 syscall(SYS_EXIT, r);

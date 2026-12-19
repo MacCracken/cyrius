@@ -21,6 +21,8 @@
 #       without its `=>`, a header without its `{`
 #   V   coverage (the user's D18): a variant left out is a warning, and an error under --strict, over the value or its
 #       tag; a plain enum's stays a warning there; a second arm for one
+#   G   at top level: any other call's struct result into a global, a constructor's call under another type's annotation,
+#       as an argument, in a larger expression; its own argument's error; a `;` left out; the enum below the global
 #   K   runs: what stands beside each of those, exit 9
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
@@ -75,6 +77,13 @@
 # mutant: closure_captures_the_arms_name src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }" => "if (0 == 1) { }" -> "K14 "
 # mutant: outer_annotation_read src/frontend/parse/assign_copy.cyr _asa_back "h = _em_ann(S, noff, k);" => "" -> "M20 "
 # mutant: if_expression_header_lost src/frontend/parse/ctrl.cyr _hdr_brace "if (d > 0) { ti = _tok_skip_block(S, ti, GTCNT(S)); t = 0; }" => "" -> "K13 "
+# mutant: global_unframed src/frontend/parse/types/enum_union.cyr _eu_ginit "if (fi < 0) { return 0; }" => "return 0;" -> "K17 "
+# mutant: late_global_unframed src/frontend/parse/types/enum_union.cyr _eu_gvar "if (fi < 0) { return 0; }" => "return 0;" -> "K18 "
+# mutant: assigned_global_unframed src/frontend/parse/types/enum_union.cyr _eu_gasg "if (fi < 0) { return 0; }" => "return 0;" -> "K19 "
+# mutant: any_call_framed src/frontend/parse/types/enum_union.cyr _eu_gsrc "if (_eu_is_ctor(S, fi) == 0) { return 0 - 1; }" => "if (fi < 0) { return 0 - 1; } if (GFRS(S, fi) <= 0) { return 0 - 1; }" -> "G1 "
+# mutant: annotation_ignored src/frontend/parse/types/enum_union.cyr _eu_gvar "if (ann != 0) { if (pscale != 0 - GFRS(S, fi)) { return 0; } }" => "" -> "G2 "
+# mutant: rest_of_expression_dropped src/frontend/parse/types/enum_union.cyr _eu_gsrc "if (_dt_rhs_end(S, e) == 0) { return 0 - 1; }" => "" -> "G4 "
+# mutant: top_level_call_said_twice src/frontend/parse/deref_store.cyr _sop_rchk "if (_ret_agg_class(S, _dsr_afi) == 2) { return 1; }" => "" -> "G3 "
 # mutant: arm_calls_constructor src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) < 8) { vi = 0 - 1; }" => "vi = 0 - 1;" -> "Q4 "
 set -u
 G=inline_enum_refused
@@ -334,6 +343,16 @@ lint() {   # <row> <what> <source>: --syntax-only says nothing
 lint N1 "the subject's type" "$U\nfn f(h: *Other): i64 { match h.e { V(x) => { return x; } W() => { return 1; } } return 0; }\n"
 lint N2 "the enum" "fn f(e: *E): i64 { match e { V(x) => { return x.v; } W() => { return 1; } } return 0; }\n"
 
+echo "G. at top level"
+B3='struct B { a: i64; b: i64; c: i64; }\n'
+ref G1 "another call's result, both zones, assigned" "$(e 3:12 "'mk' $TL")\n$(e 6:12 "'mk' $TL")\n$(e 7:5 "'mk' $TL")" "$U\nfn mk(): E { return V(1); }\nvar a: E = mk();\nvar k = 0;\nk = 1;\nvar d: E = mk();\nd = mk();"
+WA="which returns the struct 'E' - declare"
+ref G2 "another type's annotation" "$(e 2:14 "cannot initialise 'a: i64' from 'V', $WA 'a: E' or bind a field")\n$(e 3:13 "cannot initialise 'p: *E' from 'V', $WA 'p: E' and take \`&p\`")\n$(e 6:14 "cannot initialise 'c: i64' from 'V', $WA 'c: E' or bind a field")" "$U\nvar a: i64 = V(1);\nvar p: *E = V(1);\nvar k = 0;\nk = 1;\nvar c: i64 = V(1);"
+ref G3 "an argument, over 16 bytes and of 16" "$(e 4:13 "'L' $TL")\n$(e 5:13 "a struct value cannot be passed to an integer parameter - 'V' returns the struct 'E', passed to 'syscall'")" "${B3}enum F: union { L(B); M(); }\n$U\nsyscall(60, L(0));\nsyscall(60, V(1));"
+ref G4 "a larger expression" "$(e 2:9 "'V' $TL")\n$(e 3:9 "a struct value cannot be used as an integer - 'V' returns the struct 'E'")" "$U\nvar d = V(1).tag;\nvar e = V(1) % 2;"
+refused G5 "its own arguments" "error:<source>:2: 'V' expects 1 argument, got 0\nerror:<source>:3: 'V' expects 1 argument, got 2" "$U\nvar a: E = V();\nvar b = V(1, 2);\n"
+refused G6 "a ; left out" "$(e 3:1 "expected ';', got var")" "$U\nvar a: E = V(1)\nvar b = 3;\n"
+
 echo "K. what stays"
 X='\nsyscall(60, f());\n'
 runs K1 "the same enum twice" "$U\n$U\nfn f(): i64 { var e: E = V(9); return load64(&e + 8); }$X"
@@ -352,8 +371,11 @@ runs K13 "an if-expression's result matched" "struct Z { }\nenum E: union { V(Z)
 runs K14 "a closure's own arm, no capture of a local of its name (lib/alloc.cyr not included)" "$U\nvar g: E[1];\nfn f(): i64 { var x = 5; var p: *E = &g; *p = V(4); var h = || { var q: *E = &g; match q { V(x) => { return x; } _ => { } } return 0; }; return callptr(h) + x; }$X"
 runs K15 "an arm's x, no i64 as the fn's x" "struct A { a: i64; b: i64; }\nenum E: union { V(*A); W(); }\nfn t(x: i64): i64 { return x; }\nfn f(): i64 { var x: i64 = 4; var s = A { 2, 5 }; var r = A { 0, 0 }; var e: E = V(&s); match e { V(x) => { r = *x; } W() => { } } return t(x) + r.b; }$X"
 runs K16 "over a T in a generic's base" "$U\nfn g<T>(x: T): i64 { match x { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(9); return g<E>(e); }$X"
+runs K17 "a global set by a constructor" "${B3}enum E: union { V(i64); L(B); }\nvar b = B { 1, 2, 4 };\nvar g: E = L(b);\nvar u = V(5);\nfn f(): i64 { return load64(&g + 24) + load64(&u + 8); }$X"
+runs K18 "... after the first statement" "$U\nvar k = 3;\nk = 4;\nvar g: E = V(k);\nvar u = V(k + 1);\nfn f(): i64 { return 0; }\nsyscall(60, load64(&g + 8) + load64(&u + 8));\n"
+runs K19 "... assigned" "$U\nvar g: E = W();\nvar k = 3;\nk = 9;\ng = V(k);\nsyscall(60, load64(&g + 8));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((471 - SKIPS))
+FLOOR=$((507 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

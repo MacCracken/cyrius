@@ -264,6 +264,8 @@ fn _gci_call(S, ti): i64 {
 fn _gci_inline(S, sid, ann): i64 {
     var ts = _tup_gci(S, sid, ann);
     if (ts >= 0) { return ts; }
+    ts = _eu_greg(S, sid, ann);   # 6.7.23: an inline enum's constructor
+    if (ts > 0) { return ts; }
     if (sid <= 0) { return 0; }
     if (_istr_gsrc(S, sid) == 1) { return 0; }   # 6.7.14 (D21 (a)): `var H: Str = gt;` is a handle
     if (STRUCTSZ(S, sid - 1) <= 8) { return 0; }
@@ -356,6 +358,7 @@ fn _gci_take_in(S, sid, k): i64 {
 # to put A's first word in B (SIGSEGV on `B.x`). That disagreement is refused by name — never the
 # value store. CHANGELOG [6.6.12]
 fn _gci_init(S, dgv, gps, dnoff): i64 {
+    if (_eu_ginit(S, dgv, gps) == 1) { return 1; }   # 6.7.23: an inline enum's constructor
     if (_istr_gz(S, dgv, gps) == 1) { return 1; }   # 6.7.14 (D21 (a), D18 (c)): an inline `Str` global's address
     if (_spd_gz(S, dgv, gps, dnoff) == 1) { return 1; }   # 6.7.17 (D17): `var GP: *P = GS;`, GS's address
     if (gps >= 0) { return 0; }
@@ -406,6 +409,21 @@ fn _gci_xbelow(S, dnoff): i64 {
     while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
     return 1;
 }
+# Global `noff`, an inline struct `sid`, registered: its index.
+fn _gci_reg(S, noff, sid): i64 {
+    var vcnt = GVCNT(S);
+    var gsz = STRUCTSZ(S, sid - 1);
+    if (gsz < 8) { gsz = 8; }   # 6.7.16: 8 B or less, the value slot the arm's value store registers (`_vecg_size`)
+    S64(_varn_base + vcnt * 8, noff);
+    S64(_vars_base + vcnt * 8, gsz);
+    SVTYPE(S, vcnt, sid);
+    SVPM(S, vcnt, 2);
+    SLVAR(S, vcnt);
+    SGFI(S, vcnt, 0);
+    _GVAR_VIS(S, vcnt, GTI(S));
+    SVCNT(S, vcnt + 1);
+    return vcnt;
+}
 # PARSE_VAR's top-level arm (a `var` after the first statement), cursor on `=`: the source taken,
 # then the inline global registered and the copy emitted (1, `;` consumed), else 0 for the arm's
 # value store. Registered AFTER the source, in PARSE_VAR's own order.
@@ -445,17 +463,7 @@ fn _gci_toplevel(S, noff, pscale): i64 {
     elif (pg < 0) { took = _gci_take(S, sid); }
     elif (pn >= 0) { STI(S, _gz_end(S, GTI(S))); }   # the name and its wrap, the cursor on `;`
     else { STI(S, GTI(S) + 2); }   # `* IDENT`, the cursor on `;`
-    var vcnt = GVCNT(S);
-    var gsz = STRUCTSZ(S, sid - 1);
-    if (gsz < 8) { gsz = 8; }   # 6.7.16: 8 B or less, the value slot the arm's value store registers (`_vecg_size`)
-    S64(_varn_base + vcnt * 8, noff);
-    S64(_vars_base + vcnt * 8, gsz);
-    SVTYPE(S, vcnt, sid);
-    SVPM(S, vcnt, 2);
-    SLVAR(S, vcnt);
-    SGFI(S, vcnt, 0);
-    _GVAR_VIS(S, vcnt, GTI(S));
-    SVCNT(S, vcnt + 1);
+    var vcnt = _gci_reg(S, noff, sid);
     if (took == 1) { _agc_copy_bytes(S, 0 - 1, vcnt, 0 - 2, 0 - 1, STRUCTSZ(S, sid - 1)); }
     if (took == 2) { _agc_copy_bytes(S, 0 - 1, vcnt, 0 - 1, 0 - 1000 - pg, STRUCTSZ(S, sid - 1)); }
     if (took == 3) { _agc_copy_bytes(S, 0 - 1, vcnt, 0 - 1, 0 - 1000 - (0 - 2 - h), STRUCTSZ(S, sid - 1)); }

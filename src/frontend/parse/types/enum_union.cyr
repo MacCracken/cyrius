@@ -950,3 +950,109 @@ fn _eu_opnd(S, e): i64 {
     }
     return i;
 }
+
+# ⛔ 6.7.23 — A VARIANT'S CONSTRUCTOR INITIALISES A GLOBAL, in the declaration zone and after the first statement, typed or
+# not (`var g: E = V(5);`, `var g = V(5);`), and a top-level `g = V(5);` assigns one (6.7.23's a10). A struct result needs
+# a frame to land in and top level has none: every other call's is refused by name there, and so was a constructor's. The
+# whole initialiser one constructor's call, in any parentheses, it runs in a frame opened for that call alone, as a
+# top-level indirect call does (`PINDIRECT_CALL`), and its value is copied into the global before the frame closes. Its
+# arguments are top level's own. CHANGELOG [6.7.23]
+var _eu_gc = 0;       # the constructor's name token,
+var _eu_ge = 0;       # the token after the whole of it
+fn _eu_is_ctor(S, fi): i64 {
+    if (_eu_n == 0) { return 0; }
+    if (fi < 0) { return 0; }
+    var d = GFDS(S, fi) - 1;
+    if (_eu_src(d) != d) { return 1; }
+    return 0;
+}
+# The constructor whose call the tokens from ti up to `term` are, else -1. A `;` left out is its own error.
+fn _eu_gsrc(S, ti, term): i64 {
+    if (_eu_mk == 0) { return 0 - 1; }
+    var k = 0;
+    while (TOKTYP(S, ti + k) == 10) { k = k + 1; }
+    var c = ti + k;
+    if (TOKTYP(S, c) != 2) { return 0 - 1; }
+    if (TOKTYP(S, c + 1) != 10) { return 0 - 1; }
+    var fi = FINDFN(S, TOKVAL(S, c));
+    if (_eu_is_ctor(S, fi) == 0) { return 0 - 1; }
+    var e = _call_close(S, c + 1) + 1;
+    while (k > 0) {
+        if (TOKTYP(S, e) != 11) { return 0 - 1; }
+        e = e + 1;
+        k = k - 1;
+    }
+    if (TOKTYP(S, e) != term) {
+        if (term != 5) { return 0 - 1; }
+        if (_dt_rhs_end(S, e) == 0) { return 0 - 1; }
+    }
+    _eu_gc = c;
+    _eu_ge = e;
+    return fi;
+}
+# The call `_eu_gsrc` read, of constructor fi, into global `dgv` (`_agc_addr_x1`'s: a handle's is <= -1000); with -2,
+# `noff` is registered as that global once the call is made. The cursor after it.
+fn _eu_gset(S, fi, dgv, noff): i64 {
+    var sid = GFRS(S, fi);
+    var e = _eu_ge;
+    var fl = GFLC(S);
+    var fh = _flc_hwm;
+    SFLC(S, 0);
+    _flc_hwm = 0;
+    var fp = ETLFRAME_OPEN(S);
+    STI(S, _eu_gc);
+    _struct_call_into(S, 0);
+    var t = _sci_t;
+    STI(S, e);
+    if (dgv == 0 - 2) { dgv = _gci_reg(S, noff, sid); }
+    _agc_copy_bytes(S, 0 - 1, dgv, t, 0 - 1, STRUCTSZ(S, sid - 1));
+    var n = GFLC(S);
+    if (_flc_hwm > n) { n = _flc_hwm; }
+    ETLFRAME_CLOSE(S, fp, n);
+    SFLC(S, fl);
+    _flc_hwm = fh;
+    return 0;
+}
+# Pass 1, the cursor on an initialiser: the enum, over 8 bytes, its global is registered as (`sid` the annotation's struct,
+# `ann` its token, 0 for none); else 0.
+fn _eu_greg(S, sid, ann): i64 {
+    var fi = _eu_gsrc(S, GTI(S), 5);
+    if (fi < 0) { return 0; }
+    var t = GFRS(S, fi);
+    if (STRUCTSZ(S, t - 1) <= 8) { return 0; }
+    if (ann != 0) { if (sid != t) { return 0; } }
+    return t;
+}
+# ... its replay into global `dgv` (`gps` 0 - the annotation's struct, else 0). 1 = done, the cursor on the `;`.
+fn _eu_ginit(S, dgv, gps): i64 {
+    var fi = _eu_gsrc(S, GTI(S), 5);
+    if (fi < 0) { return 0; }
+    if (dgv < 0) { return 0; }
+    if (gps != 0) { if (gps != 0 - GFRS(S, fi)) { return 0; } }
+    if (GVPM(S, dgv) != 2) { return 0; }
+    if (GVTYPE(S, dgv) != GFRS(S, fi)) { return 0; }
+    _eu_gset(S, fi, dgv, 0);
+    _gv_slvar(S, dgv);
+    return 1;
+}
+# ... a `var` after the first statement, the cursor on its `=`. 1 = declared, the `;` consumed.
+fn _eu_gvar(S, noff, pscale, ann): i64 {
+    if (GINFN(S) == 1) { return 0; }
+    if (PEEKT(S) != 4) { return 0; }
+    var fi = _eu_gsrc(S, GTI(S) + 1, 5);
+    if (fi < 0) { return 0; }
+    if (ann != 0) { if (pscale != 0 - GFRS(S, fi)) { return 0; } }
+    _eu_gset(S, fi, 0 - 2, noff);
+    _expect_step(S, 5);
+    return 1;
+}
+# ... `g = V(..)` ending at `term`, its destination `_agc_gvi`, of fi's enum. 1 = done, `term` consumed.
+fn _eu_gasg(S, fi, term): i64 {
+    if (_agc_gvi == 0 - 1) { return 0; }
+    if (_eu_gsrc(S, GTI(S), term) != fi) { return 0; }
+    if (fi < 0) { return 0; }
+    _eu_gset(S, fi, _agc_gvi, 0);
+    if (_agc_gvi >= 0) { SLVAR(S, _agc_gvi); }
+    _expect_step(S, term);
+    return 1;
+}

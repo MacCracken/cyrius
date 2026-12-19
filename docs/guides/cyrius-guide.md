@@ -8596,6 +8596,9 @@ n = Silent();                        # the whole value again: tag 2, 24 bytes of
 - **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer, so `e.tag == V` compares and
   `var e: E = W;` is refused, with the call to write.
 - **`tag` is the one field, and it is read only.** Assign a whole value. A literal `E { .. }` and `?` on a value are refused.
+- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one.
+  Any other call that returns a struct is refused there, as ever, and so is a constructor's call as an argument or a field's
+  value: such a result needs a fn's frame.
 - **Refused in the declaration, each by name:** no variant with a payload (it is a plain enum), type parameters, E inside
   itself by value (carry a `*E`), two variants with one tag, and a tuple, slice, u128, dyn, vector or inline array payload.
 
