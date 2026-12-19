@@ -5453,12 +5453,15 @@ struct P { x; }
 # error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize and accessors
 ```
 
-The options are `Serialize`'s: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
-([a struct as a JSON array](#derive-serialize-on-a-struct)) and `names = ".."`
-([an enum's names in the document](#derive-serialize-on-an-enum-v6531)). Refused the same way: an
-option a derive does not have (`#derive(Serialize, arry)`) or one given twice, two derives in one line
-(`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a `#derive(..)` line inside a
-declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
+`Serialize` takes six options: `writer` ([the writer alone](#derive-serialize-on-a-struct)), `array`
+([a struct as a JSON array](#derive-serialize-on-a-struct)), `names = ".."`
+([an enum's names in the document](#derive-serialize-on-an-enum-v6531)), `validate = T_check`
+([a check of your own](#derive-serialize-on-a-struct)), `serde_floats`
+([serde_json's float text](#derive-serialize-on-a-struct)) and `matrix = block(rows, cols)`
+([a matrix](#derive-serialize-on-a-struct)). `Deserialize` takes `validate`, and `accessors` takes none. Refused the same
+way: an option a derive does not have (`#derive(Serialize, arry)`) or one given twice (`matrix` alone may repeat, once a
+block), two derives in one line (`#derive(Serialize, accessors)`: write a line each), a line with no word or no `)`, and a
+`#derive(..)` line inside a declaration that is itself derived. Blanks inside the parentheses are free, and text after the `)` and a blank is a
 comment. What is a comment whole: `# derive(..)` with a space, `#derive` with no `(` right behind it, and a line whose `)`
 is followed by anything but a blank (`#derive(Serialize)x note`). Through 6.7.22 every line but the three exact spellings
 was a comment, so a misspelt derive generated nothing and the build was green until the codec was called.
