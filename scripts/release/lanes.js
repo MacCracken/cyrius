@@ -48,6 +48,9 @@ need(args.lanes, 'lanes')
 const TAG = VER.replace(/\./g, '')
 const SKIPS_TXT = SKIPS.length ? SKIPS.join(', ') : 'none'
 const NO_RULES = 'Never edit any CLAUDE.md or rules file (in any repo); report a stale rule line instead.'
+// 6.7.23: a corpus run under qemu-aarch64 sent kill(-1, SIGKILL) and ended every process of the user, all ten
+// lanes and their session with them. In a PID namespace of its own such a test reaches only itself.
+const NS = 'Run a test binary under an emulator (qemu-user, wine, cxvm), one built by a deliberately broken, forced or mutated compiler, and any whole-corpus loop in a PID namespace of its own: `unshare --user --map-current-user --pid --fork --mount-proc <command>`. A test that signals a wrong pid (kill(-1) is every process of this user) then reaches only itself.'
 const COMMIT = { type: 'object', properties: { sha: { type: 'string' }, issue: { type: 'string' }, summary: { type: 'string' } }, required: ['sha', 'issue', 'summary'] }
 const BLOCKED = { type: 'object', properties: { issue: { type: 'string' }, why: { type: 'string' } }, required: ['issue', 'why'] }
 const UNIT_RES = {
@@ -91,6 +94,7 @@ function rules(l, scr) {
 - Fix each issue COMPLETELY, with the user's decided answer (in the brief — final, never re-ask, never re-decide). A filed repro is the spec: the reporter's verbatim case must give the decided result; never edit it to fit. COMPLETE means the whole defect class: every other shape with the same root cause that your fix's functions handle (another spelling, position, target or type of the same thing) is fixed in the same bite, with its rows — never stage a sibling shape for later. Do not go looking for other bugs (fixing is not hunting) — but ANY defect you MEET while working, High or Low (a crash, a wrong value, a message's wording, an error cascade, accepted bad syntax, a gate's hygiene), you FIX, in its own commit with its row: fixing it costs less than filing it (CLAUDE.md: a find repairable faster than its issue could be written IS repaired when found; the user, 2026-10-20: "IF YOU FIX A HIGH AND A LOW APPEARS FUCKING FIX THE LOW TOO"). Two exceptions, each one line under blocked with its repro, never an issue file: a fix that would change what compiles or what a valid program computes beyond the user's decided answers (the user decides; the session asks), and a repair that is genuinely a day or more of work (the session folds it into this release). Never write issue files, never stage anything, never defer. Never ask the user anything.
 - Do not open, grep or survey consumer repos (the one exception a brief names explicitly: a consumer-FILED issue's own repro). Do not edit a vendored fold (lib/<fold>.cyr for the folds in docs/ecosystem.md) in place — a fold defect is filed.
 - export TMPDIR=${scr}/tmp (mkdir -p it first): /tmp's per-user quota is shared with other sessions. Scratch and probes under ${scr}.
+- ${NS}
 - Stop a process you started by its PID only — never pkill / killall / pgrep -f a name or pattern (it hits other sessions' processes).
 - The real hosts are available over ssh by their ~/.ssh/config aliases (${HOSTS.join(', ')}); each host's traps (cass: the Defender-excluded directory, reading exit codes) are in CLAUDE.md § Verification habits. Copy probes to a scratch dir you create there and remove it when done. Never write into a host's ~/.cyrius. The ARM native compiler for pi comes from your tree (cat src/main_aarch64_native.cyr | ./build/cycc_aarch64 > scratch, after building build/cycc_aarch64 from your tree) — never cyrius pulsar (integration runs it).
 
@@ -125,7 +129,7 @@ const REVIEW = (l) => {
   const scr = `${C6}/s${TAG}/${l.name}/review`
   return `You review lane ${l.name} of cyrius ${VER} — ONE review round. Read-only: you may build probes and run tests, but you edit no file in the worktree and commit nothing.
 Worktree ${l.wt} (branch l${TAG}-${l.name}). THE BITES UNDER REVIEW: git log --oneline ${l.base}..HEAD; git diff ${l.base}..HEAD. Briefs: ${C6}/${TAG}_briefs/${l.name}_*.md (the issues, the user's final decisions, the plans). Handoff: ${C6}/${TAG}_handoff_${l.name}.md.
-export TMPDIR=${scr}/tmp (mkdir -p). Probes under ${scr}/rev. ${NO_RULES} Stop processes by PID only. Check a probe's compile rc before reading its exit code.
+export TMPDIR=${scr}/tmp (mkdir -p). Probes under ${scr}/rev. ${NO_RULES} Stop processes by PID only. ${NS} Check a probe's compile rc before reading its exit code.
 Review THE BITES, not the codebase:
 1. Per issue: run its filed repro VERBATIM (docs/development/issues/<file>) with the lane's compiler (./build/cycc, plus the cross compilers the issue's targets need, rebuilt from the lane tree) → the decided result? Does the fix cover the issue's FILED surface (every shape the issue file lists) and the decision as worded — no more, no less?
 2. Regressions the bites could cause: run the gates and .tcyr the lane touched or that cover the changed functions (grep tests/ for the fn names), and seed-derive (sh scripts/seed-derive-cycc.sh) when src/ or bootstrap/ changed (first check build/cycc is the fixpoint: cat src/main.cyr | ./build/cycc | cmp - build/cycc). Do NOT run the full check.sh (the fix step does).
