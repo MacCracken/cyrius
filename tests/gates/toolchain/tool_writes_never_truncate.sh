@@ -16,7 +16,7 @@
 # below is chosen to hold under BOTH units.
 #
 # AXES
-#   1. gen_unicode_data, unconstrained, regenerates the three committed tables byte-for-byte
+#   1. gen_unicode_data, unconstrained, regenerates the committed tables (five since 6.7.23) byte-for-byte
 #      into an OUTDIR (anti-vacuous: the rows below would otherwise test a tool that writes
 #      nothing, and this is also the only place anything re-derives these tables).
 #   1c. (6.7.23) the tables do not depend on the order of the UCD's lines: UnicodeData.txt cut in two
@@ -28,8 +28,10 @@
 #      they added. Unicode 18.0.0 gave the lowercase table a piece the hand-written list lacked.
 #   1f. (6.7.23) a DerivedGeneralCategory.txt that leaves a code point out is refused by name: a category
 #      range has no end of its own, so the one before the gap would answer for it.
+#   1g. (6.7.23) a property the UCD file does not give (renamed, or moved to another file) is refused by name:
+#      its table would answer 0 for every character.
 #   2. Under a 4-block limit (every table is larger) it exits NON-ZERO, names the file, leaves
-#      all three seeded tables byte-for-byte, and leaves no temp behind.
+#      every seeded table byte-for-byte, and leaves no temp behind.
 #   3. Under a 150-block limit (76,800 or 153,600 bytes — above the first table, below the
 #      third) it fails PART-WAY: every table is either complete or exactly as seeded, never a
 #      prefix, and at least one is left as seeded.
@@ -111,6 +113,7 @@
 # mutant: two_revisions programs/gen_unicode_data.cyr gen_casefold "if (_ucd_is_version(\"CaseFolding\", cf_buf, cf_len) == 0) { return 1; }" => "" -> "axis 1d"
 # mutant: fixed_records programs/gen_unicode_data.cyr gen_normalize "var compat_recs = alloc(ud_lines * _UC_REC_SLOTS * 8);" => "var compat_recs = alloc(4096 * 160);" -> "axis 1e"
 # mutant: gap_kept programs/gen_unicode_data.cyr gen_categories "if (load64(merged + ri * 24) != next) { break; }" => "" -> "axis 1f"
+# mutant: empty_property programs/gen_unicode_data.cyr _emit_property "    if (n == 0) {" => "    if (n < 0) {" -> "axis 1g"
 # mutant: piece_list programs/gen_unicode_data.cyr _emit_piece_fn "while (i < piece_count) {" => "while (i < piece_count && i < 5) {" -> "axis 1e"
 # mutant: mode_dropped lib/io.cyr file_write_atomic "_io_keep_mode(fd, path);" => "" -> "axis 8: cyrfmt --write reset the source's mode"
 # mutant: lock_mode_dropped cbt/core.cyr _aw_open "_io_keep_mode(fd, path);" => "" -> "axis 8: deps --lock reset the lock's mode"
@@ -124,7 +127,8 @@ FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: no compiler at $CC"; exit 1; }
-TABLES="_categories_data.cyr _casefold_data.cyr _normalize_data.cyr"
+TABLES="_categories_data.cyr _casefold_data.cyr _normalize_data.cyr _properties_data.cyr _cased_data.cyr"
+NT=$(echo $TABLES | wc -w | tr -d ' ')
 for t in $TABLES; do
     [ -s "lib/unicode/$t" ] || { echo "FAIL: lib/unicode/$t missing or empty — the committed tables are the expected values"; exit 1; }
 done
@@ -160,7 +164,7 @@ for t in $TABLES; do
     cmp -s "$D/ok/$t" "lib/unicode/$t" || { fail "axis 1: $t regenerated into OUTDIR differs from the committed table ($(wc -c < "$D/ok/$t" 2>/dev/null || echo 0) vs $(wc -c < "lib/unicode/$t") bytes) — tables stale, or OUTDIR ignored"; a1=1; }
 done
 [ -e "$D/run/lib" ] && { fail "axis 1: the generator wrote lib/ under its cwd although OUTDIR was given"; a1=1; }
-[ "$a1" = 0 ] && echo "  ok: axis 1: unconstrained, gen_unicode_data reproduces all 3 committed tables into OUTDIR"
+[ "$a1" = 0 ] && echo "  ok: axis 1: unconstrained, gen_unicode_data reproduces all $NT committed tables into OUTDIR"
 
 # ── axis 1b (6.7.9): one operand, never a flag — `--help` was taken as OUTDIR ──
 ls -A "$D/run" > "$D/a1b.before"
@@ -186,7 +190,7 @@ cmp -s "$D/rot/tests/data/ucd/UnicodeData.txt" tests/data/ucd/UnicodeData.txt &&
 for t in $TABLES; do
     cmp -s "$D/rotout/$t" "lib/unicode/$t" || { fail "axis 1c: $t depends on the order of UnicodeData.txt's lines"; a1c=1; }
 done
-[ "$a1c" = 0 ] && echo "  ok: axis 1c: UnicodeData.txt's lines in another order give the same 3 tables"
+[ "$a1c" = 0 ] && echo "  ok: axis 1c: UnicodeData.txt's lines in another order give the same $NT tables"
 
 # ── axis 1d (6.7.23): a file of another revision is refused, by name ──
 mkdir -p "$D/mix/tests/data" "$D/mixout" && cp -R tests/data/ucd "$D/mix/tests/data/ucd" \
@@ -227,7 +231,18 @@ else
     fail "axis 1f: a DerivedGeneralCategory.txt without U+2065 was not refused (rc=$rc):"; tail -3 "$D/a1f.out" | sed 's/^/      /'
 fi
 
-# ── axis 2: every table larger than the limit -> non-zero, all three kept, no temp left ──
+# ── axis 1g (6.7.23): a property with no range in its file is refused ──
+mkdir -p "$D/noprop/tests/data" "$D/nopropout" && cp -R tests/data/ucd "$D/noprop/tests/data/ucd" \
+  || { echo "FAIL: cannot stage the UCD inputs into $D/noprop"; exit 1; }
+sed 's/; White_Space /; White_Spaces /' tests/data/ucd/PropList.txt > "$D/noprop/tests/data/ucd/PropList.txt"
+rc=0; ( cd "$D/noprop" && exec "$GEN" "$D/nopropout" ) > "$D/a1g.out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q '^error: no range of property WHITE_SPACE$' "$D/a1g.out" && [ ! -e "$D/nopropout/_properties_data.cyr" ]; then
+    echo "  ok: axis 1g: a PropList.txt without White_Space is refused by name, no table made from it"
+else
+    fail "axis 1g: a PropList.txt without White_Space was not refused (rc=$rc):"; tail -3 "$D/a1g.out" | sed 's/^/      /'
+fi
+
+# ── axis 2: every table larger than the limit -> non-zero, all kept, no temp left ──
 _seed "$D/fsz" || { echo "FAIL: cannot seed $D/fsz"; exit 1; }
 _seed "$D/seed" || { echo "FAIL: cannot seed $D/seed"; exit 1; }
 rc=0; ( cd "$D/run" && trap '' XFSZ && ulimit -f 4 && exec "$GEN" "$D/fsz" ) > "$D/a2.out" 2>&1 || rc=$?
@@ -238,8 +253,8 @@ for t in $TABLES; do
     cmp -s "$D/fsz/$t" "$D/seed/$t" || { fail "axis 2: $t was CHANGED by a failed regeneration ($(wc -c < "$D/fsz/$t") bytes, seeded $(wc -c < "$D/seed/$t"))"; a2=1; }
 done
 left=$(ls -A "$D/fsz" | LC_ALL=C sort | tr '\n' ' ')
-[ "$left" = "_casefold_data.cyr _categories_data.cyr _normalize_data.cyr " ] || { fail "axis 2: a failed write left files behind: $left"; a2=1; }
-[ "$a2" = 0 ] && echo "  ok: axis 2: under RLIMIT_FSIZE (4 blocks) the generator exits $rc, names the file, keeps all 3 tables, leaves no temp"
+[ "$left" = "$(echo $TABLES | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" ] || { fail "axis 2: a failed write left files behind: $left"; a2=1; }
+[ "$a2" = 0 ] && echo "  ok: axis 2: under RLIMIT_FSIZE (4 blocks) the generator exits $rc, names the file, keeps all $NT tables, leaves no temp"
 
 # ── axis 3: fails PART-WAY -> each table complete or untouched, never a prefix ──
 _seed "$D/mid" || { echo "FAIL: cannot seed $D/mid"; exit 1; }
@@ -254,7 +269,7 @@ for t in $TABLES; do
 done
 cmp -s "$D/mid/_categories_data.cyr" "lib/unicode/_categories_data.cyr" || { fail "axis 3: the first table (36,492 B, under the limit in both units) was not written — the limit did not land part-way"; a3=1; }
 [ "$nkept" -ge 1 ] || { fail "axis 3: no table was left as seeded — the limit did not bite"; a3=1; }
-[ "$(ls -A "$D/mid" | wc -l)" -eq 3 ] || { fail "axis 3: a failed write left files behind: $(ls -A "$D/mid" | tr '\n' ' ')"; a3=1; }
+[ "$(ls -A "$D/mid" | wc -l)" -eq "$NT" ] || { fail "axis 3: a failed write left files behind: $(ls -A "$D/mid" | tr '\n' ' ')"; a3=1; }
 [ "$a3" = 0 ] && echo "  ok: axis 3: a part-way failure (150 blocks) leaves $nnew table(s) complete and $nkept exactly as they were, rc $rc"
 
 # ── axis 4: STATIC — no truncating write of a user/tree file anywhere in programs/ or cbt/ ──

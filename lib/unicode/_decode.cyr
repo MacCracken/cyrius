@@ -96,6 +96,15 @@ fn _uc_at(tab, pages, n, width, cp) {
     return (lo - 1) * width;
 }
 
+# 1 when one of the n ranges in `tab` (12 hex chars: start, end) holds code point cp, else 0; `pages` as
+# _uc_at has it. CHANGELOG [6.7.23]
+fn _uc_in(tab, pages, n, cp) {
+    if (cp < 0 || cp > 1114111) { return 0; }
+    var off = _uc_at(tab, pages, n, 12, cp);
+    if (off < 0) { return 0; }
+    return (cp <= _uc_u24(tab, off + 6));
+}
+
 # ── UTF-8 codec (v5.8.55: lifted here from per-module duplicates) ─────
 #
 # Pre-v5.8.55 each unicode/* module that needed UTF-8 codec helpers

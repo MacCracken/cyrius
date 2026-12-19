@@ -4,12 +4,15 @@
 # cyrius generator. Reads UCD source files committed at
 # `tests/data/ucd/*.txt` + `tests/data/NormalizationTest.txt`, parses
 # each format, sorts by codepoint, encodes as hex-pair records (one
-# string a table, or pieces of it), and writes the three output files:
+# string a table, or pieces of it), and writes the five output files:
 #
 #   lib/unicode/_categories_data.cyr    (GeneralCategory)
 #   lib/unicode/_casefold_data.cyr      (simple+full case fold)
 #   lib/unicode/_normalize_data.cyr     (CCC + decompositions + composition + the
 #                                        normalizer's class ranges, derived from them)
+#   lib/unicode/_properties_data.cyr    (Alphabetic, White_Space, general category N)
+#   lib/unicode/_cased_data.cyr         (Cased, Case_Ignorable: a file of their own, for
+#                                        casefold.cyr needs these two and not the rest)
 #
 # (tests/data/NormalizationTest.txt is the committed conformance corpus; this tool reads
 # nothing from it and never writes it.)
@@ -306,16 +309,8 @@ fn _emit_decimal(out_buf, off, n): i64 {
     return w;
 }
 
-# How many pages of 256 code points a table's index has an entry for. Past U+1FFFF there is little (28
-# category ranges): one search covers what is left.
-const _UC_PAGES = 512;
-
-# Emit one sorted table as `var _UNICODE_<prefix>_COUNT`, the one string of its records, and
-# `_UNICODE_<prefix>_PAGES`: for each page of 256 code points, and for the end of the last, how many
-# records start before it, 4 hex chars each. A lookup searches the records of cp's page alone
-# (_uc_at in lib/unicode/_decode.cyr). `recs` is what the blob was made from: `stride` i64 slots a
-# record, the first code point in slot 0, ascending. CHANGELOG [6.7.23]
-fn _emit_paged_table(out_buf, off, prefix, blob, blob_len, recs, count, stride): i64 {
+# Emit `var _UNICODE_<prefix>_COUNT` and the one string of a table's records.
+fn _emit_table(out_buf, off, prefix, blob, blob_len, count): i64 {
     var oo = off;
     oo = oo + _emit_cstr(out_buf, oo, "var _UNICODE_");
     oo = oo + _emit_cstr(out_buf, oo, prefix);
@@ -326,7 +321,22 @@ fn _emit_paged_table(out_buf, off, prefix, blob, blob_len, recs, count, stride):
     oo = oo + _emit_cstr(out_buf, oo, " = \"");
     memcpy(out_buf + oo, blob, blob_len);
     oo = oo + blob_len;
-    oo = oo + _emit_cstr(out_buf, oo, "\";\nvar _UNICODE_");
+    oo = oo + _emit_cstr(out_buf, oo, "\";\n");
+    return oo - off;
+}
+
+# How many pages of 256 code points a table's index has an entry for. Past U+1FFFF there is little (28
+# category ranges): one search covers what is left.
+const _UC_PAGES = 512;
+
+# Emit one sorted table as `var _UNICODE_<prefix>_COUNT`, the one string of its records, and
+# `_UNICODE_<prefix>_PAGES`: for each page of 256 code points, and for the end of the last, how many
+# records start before it, 4 hex chars each. A lookup searches the records of cp's page alone
+# (_uc_at in lib/unicode/_decode.cyr). `recs` is what the blob was made from: `stride` i64 slots a
+# record, the first code point in slot 0, ascending. CHANGELOG [6.7.23]
+fn _emit_paged_table(out_buf, off, prefix, blob, blob_len, recs, count, stride): i64 {
+    var oo = off + _emit_table(out_buf, off, prefix, blob, blob_len, count);
+    oo = oo + _emit_cstr(out_buf, oo, "var _UNICODE_");
     oo = oo + _emit_cstr(out_buf, oo, prefix);
     oo = oo + _emit_cstr(out_buf, oo, "_PAGES = \"");
     var page = 0;
@@ -391,44 +401,59 @@ fn _sort_records(arr, n, stride): i64 {
 
 # ── Categories ────────────────────────────────────────────────────────
 
-fn _parse_cat_line(buf, line_start, content_end_off, out_start, out_end, out_cat): i64 {
+# A line `XXXX ; value` or `XXXX..YYYY ; value`: store the range and return the offset of the value, or
+# 0 when the line is not one.
+fn _parse_range_line(buf, line_start, content_end_off, out_start, out_end): i64 {
     var p = _skip_ws(buf, line_start, content_end_off);
-    if (p >= content_end_off) { return 0; }
-    if (load8(buf + p) == 35) { return 0; }
-
-    var sval[8];
-    var n = _parse_hex(buf, p, content_end_off, &sval);
+    var n = _parse_hex(buf, p, content_end_off, out_start);
     if (n == 0) { return 0; }
     p = p + n;
-
-    var end_cp = load64(&sval);
+    store64(out_end, load64(out_start));
     if (p + 1 < content_end_off) {
-        if (load8(buf + p) == 46) {
-            if (load8(buf + p + 1) == 46) {
-                p = p + 2;
-                var eval[8];
-                var en = _parse_hex(buf, p, content_end_off, &eval);
-                if (en == 0) { return 0; }
-                p = p + en;
-                end_cp = load64(&eval);
-            }
+        if (load8(buf + p) == 46 && load8(buf + p + 1) == 46) {
+            n = _parse_hex(buf, p + 2, content_end_off, out_end);
+            if (n == 0) { return 0; }
+            p = p + 2 + n;
         }
     }
-
     p = _skip_ws(buf, p, content_end_off);
     if (p >= content_end_off) { return 0; }
     if (load8(buf + p) != 59) { return 0; }
-    p = p + 1;
-    p = _skip_ws(buf, p, content_end_off);
+    p = _skip_ws(buf, p + 1, content_end_off);
+    if (p >= content_end_off) { return 0; }
+    return p;
+}
 
-    if (p + 1 >= content_end_off) { return 0; }
+fn _parse_cat_line(buf, line_start, content_end_off, out_start, out_end, out_cat): i64 {
+    var p = _parse_range_line(buf, line_start, content_end_off, out_start, out_end);
+    if (p == 0 || p + 1 >= content_end_off) { return 0; }
     var cat_idx = _cat_index(buf, p);
     if (cat_idx < 0) { return 0; }
-
-    store64(out_start, load64(&sval));
-    store64(out_end, end_cp);
     store64(out_cat, cat_idx);
     return 1;
+}
+
+# Sort the n (start, end, class) records and join, in place, each to the next that goes on from it
+# with the same class. Returns how many are left.
+fn _merge_ranges(recs, n): i64 {
+    _sort_records(recs, n, 3);
+    var out = 0;
+    var i = 0;
+    while (i < n) {
+        var r = recs + i * 24;
+        var last = recs + (out - 1) * 24;
+        var joins = 0;
+        if (out > 0) {
+            if (load64(r) == load64(last + 8) + 1 && load64(r + 16) == load64(last + 16)) { joins = 1; }
+        }
+        if (joins == 1) { store64(last + 8, load64(r + 8)); }
+        else {
+            memcpy(recs + out * 24, r, 24);
+            out = out + 1;
+        }
+        i = i + 1;
+    }
+    return out;
 }
 
 fn gen_categories(): i64 {
@@ -468,28 +493,9 @@ fn gen_categories(): i64 {
         pos = le + 1;
     }
 
-    _sort_records(triples, triple_count, 3);
-
-    # Merge contiguous same-category ranges.
-    var merged = alloc(lines * 24);
-    var merged_count = 0;
-    var k = 0;
-    while (k < triple_count) {
-        var s = load64(triples + k * 24);
-        var e = load64(triples + k * 24 + 8);
-        var c = load64(triples + k * 24 + 16);
-        while (k + 1 < triple_count) {
-            if (load64(triples + (k + 1) * 24) != e + 1) { break; }
-            if (load64(triples + (k + 1) * 24 + 16) != c) { break; }
-            e = load64(triples + (k + 1) * 24 + 8);
-            k = k + 1;
-        }
-        store64(merged + merged_count * 24,      s);
-        store64(merged + merged_count * 24 + 8,  e);
-        store64(merged + merged_count * 24 + 16, c);
-        merged_count = merged_count + 1;
-        k = k + 1;
-    }
+    # Contiguous ranges of one category become one.
+    var merged = triples;
+    var merged_count = _merge_ranges(triples, triple_count);
 
     # Encode hex blob: 8 chars per range = 6 (start) + 2 (cat). A range ends where the next starts: the
     # file lists the unassigned code points too, and one that left a gap is refused. CHANGELOG [6.7.23]
@@ -1442,6 +1448,153 @@ fn gen_normalize(): i64 {
     return 0;
 }
 
+# ── Properties ────────────────────────────────────────────────────────
+# Ranges of 12 hex chars: start u24, end u24 (inclusive). CHANGELOG [6.7.23]
+
+var _ucd_len = 0;       # the length of the file _ucd_load read last
+
+# tests/data/ucd/<name>.txt, of the one revision, in a buffer; 0 after saying why not.
+fn _ucd_load(name, cap): i64 {
+    var path = alloc(strlen(name) + 32);
+    var n = _emit_cstr(path, 0, "tests/data/ucd/");
+    n = n + _emit_cstr(path, n, name);
+    n = n + _emit_cstr(path, n, ".txt");
+    store8(path + n, 0);
+    var buf = alloc(cap);
+    _ucd_len = file_read_all(path, buf, cap - 1);
+    if (_ucd_len < 0 || _ucd_len >= cap - 1) {
+        syscall(SYS_WRITE, 2, "error: cannot read, or too large for its buffer: ", 49);
+        syscall(SYS_WRITE, 2, path, n);
+        syscall(SYS_WRITE, 2, "\n", 1);
+        return 0;
+    }
+    if (_ucd_is_version(name, buf, _ucd_len) == 0) { return 0; }
+    return buf;
+}
+
+# 1 when the word at buf[p] (up to a space, a `;` or `end`) is `name`.
+fn _word_is(buf, p, end, name): i64 {
+    var n = strlen(name);
+    if (p + n > end) { return 0; }
+    if (memeq(buf + p, name, n) != 1) { return 0; }
+    if (p + n == end) { return 1; }
+    var c = load8(buf + p + n);
+    if (c == 32 || c == 9 || c == 59) { return 1; }
+    return 0;
+}
+
+# Emit the ranges the `len` bytes at `buf` give property `name`, or with name 0 those of the general
+# categories Nd, Nl and No, as table `prefix`; `paged` 0 leaves the index out (a table so short that a
+# search takes no longer than reading it). -1 when the file gives none: a name misspelt, or moved to
+# another file, would be a table that answers 0 for every character.
+fn _emit_property(out_buf, off, prefix, buf, len, name, paged): i64 {
+    var recs = alloc(_line_count(buf, len) * 24);
+    var n = 0;
+    var pos = 0;
+    while (pos < len) {
+        var le = _line_end(buf, pos, len);
+        var ce = _content_end(buf, pos, le);
+        var first = 0;
+        var last = 0;
+        var cat = 0;
+        var has = 0;
+        if (name == 0) {
+            if (_parse_cat_line(buf, pos, ce, &first, &last, &cat) == 1) {
+                if (cat >= 8 && cat <= 10) { has = 1; }
+            }
+        } else {
+            var v = _parse_range_line(buf, pos, ce, &first, &last);
+            if (v != 0) { has = _word_is(buf, v, ce, name); }
+        }
+        if (has == 1) {
+            store64(recs + n * 24, first);
+            store64(recs + n * 24 + 8, last);
+            store64(recs + n * 24 + 16, 0);
+            n = n + 1;
+        }
+        pos = le + 1;
+    }
+    n = _merge_ranges(recs, n);
+    if (n == 0) {
+        syscall(SYS_WRITE, 2, "error: no range of property ", 28);
+        syscall(SYS_WRITE, 2, prefix, strlen(prefix));
+        syscall(SYS_WRITE, 2, "\n", 1);
+        return 0 - 1;
+    }
+    var blob = alloc(n * 12 + 16);
+    var bo = 0;
+    var i = 0;
+    while (i < n) {
+        bo = bo + _emit_hex_padded(blob, bo, load64(recs + i * 24), 6);
+        bo = bo + _emit_hex_padded(blob, bo, load64(recs + i * 24 + 8), 6);
+        i = i + 1;
+    }
+    if (paged == 0) { return _emit_table(out_buf, off, prefix, blob, bo, n); }
+    return _emit_paged_table(out_buf, off, prefix, blob, bo, recs, n, 3);
+}
+
+# The header both property files start with: `file`, then its sources (0: no more), then what it holds.
+fn _emit_property_header(out_buf, off, file, src1, src2, src3, what): i64 {
+    var oo = off;
+    oo = oo + _emit_cstr(out_buf, oo, "# lib/unicode/");
+    oo = oo + _emit_cstr(out_buf, oo, file);
+    oo = oo + _emit_cstr(out_buf, oo, " - AUTO-GENERATED by\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# `programs/gen_unicode_data.cyr`. Do NOT edit by hand; the next\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# regeneration will overwrite. Sources of truth:\n");
+    oo = oo + _emit_source_url(out_buf, oo, src1);
+    if (src2 != 0) { oo = oo + _emit_source_url(out_buf, oo, src2); }
+    if (src3 != 0) { oo = oo + _emit_source_url(out_buf, oo, src3); }
+    oo = oo + _emit_version(out_buf, oo);
+    oo = oo + _emit_cstr(out_buf, oo, what);
+    oo = oo + _emit_cstr(out_buf, oo, "# 12 hex chars per range: 6 chars u24 start + 6 chars u24 end\n");
+    oo = oo + _emit_cstr(out_buf, oo, "# (inclusive). Sorted by start.\n");
+    oo = oo + _emit_pages_note(out_buf, oo);
+    oo = oo + _emit_cstr(out_buf, oo, "# Public surface lives in properties.cyr; this file is data.\n\n");
+    return oo - off;
+}
+
+fn gen_properties(): i64 {
+    var dcp = _ucd_load("DerivedCoreProperties", 4194304);
+    var dcp_len = _ucd_len;
+    if (dcp == 0) { return 1; }
+    var pl = _ucd_load("PropList", 1048576);
+    var pl_len = _ucd_len;
+    if (pl == 0) { return 1; }
+    var gc = alloc(1048576);
+    var gc_len = file_read_all("tests/data/ucd/DerivedGeneralCategory.txt", gc, 1048575);
+    if (gc_len < 0 || gc_len >= 1048575) { return 1; }
+
+    var out_buf = alloc(262144);
+    var oo = _emit_property_header(out_buf, 0, "_properties_data.cyr", "DerivedCoreProperties.txt", "PropList.txt",
+      "extracted/DerivedGeneralCategory.txt", ". Alphabetic, White_Space and the numbers (Nd, Nl, No):\n");
+    var w = _emit_property(out_buf, oo, "ALPHABETIC", dcp, dcp_len, "Alphabetic", 1);
+    if (w < 0) { return 1; }
+    oo = oo + w;
+    oo = oo + _emit_cstr(out_buf, oo, "\n");
+    w = _emit_property(out_buf, oo, "WHITE_SPACE", pl, pl_len, "White_Space", 0);
+    if (w < 0) { return 1; }
+    oo = oo + w;
+    oo = oo + _emit_cstr(out_buf, oo, "\n");
+    w = _emit_property(out_buf, oo, "NUMBER", gc, gc_len, 0, 1);
+    if (w < 0) { return 1; }
+    oo = oo + w;
+    if (_ucd_write("_properties_data.cyr", out_buf, oo) != 0) { return 1; }
+    syscall(SYS_WRITE, 1, ")\n", 2);
+
+    oo = _emit_property_header(out_buf, 0, "_cased_data.cyr", "DerivedCoreProperties.txt", 0, 0,
+      ". Cased and Case_Ignorable:\n");
+    w = _emit_property(out_buf, oo, "CASED", dcp, dcp_len, "Cased", 1);
+    if (w < 0) { return 1; }
+    oo = oo + w;
+    oo = oo + _emit_cstr(out_buf, oo, "\n");
+    w = _emit_property(out_buf, oo, "CASE_IGNORABLE", dcp, dcp_len, "Case_Ignorable", 1);
+    if (w < 0) { return 1; }
+    oo = oo + w;
+    if (_ucd_write("_cased_data.cyr", out_buf, oo) != 0) { return 1; }
+    syscall(SYS_WRITE, 1, ")\n", 2);
+    return 0;
+}
+
 # ── Main ──────────────────────────────────────────────────────────────
 
 alloc_init();
@@ -1462,6 +1615,9 @@ rc = gen_casefold();
 if (rc != 0) { syscall(SYS_EXIT, rc); }
 
 rc = gen_normalize();
+if (rc != 0) { syscall(SYS_EXIT, rc); }
+
+rc = gen_properties();
 if (rc != 0) { syscall(SYS_EXIT, rc); }
 
 syscall(SYS_EXIT, 0);

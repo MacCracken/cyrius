@@ -1,0 +1,121 @@
+# unicode_properties_ucd.tcyr — 6.7.23: lib/unicode/properties.cyr answers as the committed UCD does, at every
+# code point.
+#
+# WHY. The generated ranges and their lookup can agree with each other and not with the UCD, so the
+# answers here come from the files in tests/data/ucd/, read by this file's own parser into a map of one
+# byte a code point.
+# (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+# CHANGELOG [6.7.23]
+#
+# Rows: each of the five properties at all 1,114,112 code points, how many have it, and outside the
+# range. Run from the repo root, as unicode_normconf.tcyr is.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/properties.cyr"
+
+alloc_init();
+
+const UP_CPS = 0x110000;
+const UP_CAP = 2097152;
+var up_buf = alloc(UP_CAP);
+var up_len = 0;
+var up_map = alloc(UP_CPS);     # bit 0 Alphabetic, 1 White_Space, 2 N, 3 Cased, 4 Case_Ignorable
+memset(up_map, 0, UP_CPS);
+
+fn _up_read(path, floor): i64 {
+    up_len = file_read_all(path, up_buf, UP_CAP - 1);
+    assert_gt(up_len, floor, path);
+    if (up_len < 0) { up_len = 0; }
+    store8(up_buf + up_len, 10);
+    return 0;
+}
+
+var up_v = 0;       # the number _up_hex read
+# Read the hex number at p into up_v; where it ends.
+fn _up_hex(p): i64 {
+    up_v = 0;
+    while (1 == 1) {
+        var c = load8(p);
+        if (c >= 48 && c <= 57) { up_v = up_v * 16 + c - 48; }
+        elif (c >= 65 && c <= 70) { up_v = up_v * 16 + c - 55; }
+        else { return p; }
+        p = p + 1;
+    }
+    return p;
+}
+
+# Set `bit` for every code point of the file's lines whose second field starts with `word` and a byte
+# that ends it; with `any` 1 whatever that byte is (N: Nd, Nl, No).
+fn _up_mark(word, any, bit): i64 {
+    var n = strlen(word);
+    var p = up_buf;
+    while (p < up_buf + up_len) {
+        var q = _up_hex(p);
+        if (q != p) {
+            var a = up_v;
+            var b = a;
+            if (load8(q) == 46) { q = _up_hex(q + 2); b = up_v; }
+            while (load8(q) == 32 || load8(q) == 59) { q = q + 1; }
+            var hit = memeq(q, word, n);
+            if (any == 0 && load8(q + n) != 32 && load8(q + n) != 59) { hit = 0; }
+            if (hit == 1) {
+                while (a <= b) { store8(up_map + a, load8(up_map + a) | bit); a = a + 1; }
+            }
+        }
+        while (load8(p) != 10) { p = p + 1; }
+        p = p + 1;
+    }
+    return 0;
+}
+
+test_group("the committed UCD files");
+_up_read("tests/data/ucd/DerivedCoreProperties.txt", 1000000);
+_up_mark("Alphabetic", 0, 1);
+_up_mark("Cased", 0, 8);
+_up_mark("Case_Ignorable", 0, 16);
+_up_read("tests/data/ucd/PropList.txt", 100000);
+_up_mark("White_Space", 0, 2);
+_up_read("tests/data/ucd/DerivedGeneralCategory.txt", 200000);
+_up_mark("N", 1, 4);
+
+var up_first = 0 - 1;       # the first code point with a wrong answer
+# The code points `f` answers unlike bit `bit` of the map (0/1 both), and how many have the property.
+var up_have = 0;
+fn _up_hold(f, bit): i64 {
+    var bad = 0;
+    up_have = 0;
+    up_first = 0 - 1;
+    var cp = 0;
+    while (cp < UP_CPS) {
+        var want = 0;
+        if ((load8(up_map + cp) & bit) != 0) { want = 1; }
+        up_have = up_have + want;
+        if (fncall1(f, cp) != want) {
+            bad = bad + 1;
+            if (up_first < 0) { up_first = cp; }
+        }
+        cp = cp + 1;
+    }
+    return bad;
+}
+
+fn _up_property(f, bit, have, what): i64 {
+    test_group(what);
+    assert_eq(_up_hold(f, bit), 0, "code points with an answer that is not the file's");
+    assert_eq(up_first, 0 - 1, "the first of them");
+    assert_eq(up_have, have, "code points that have it");
+    assert_eq(fncall1(f, 0 - 1), 0, "-1 has not");
+    assert_eq(fncall1(f, 0x110000), 0, "U+110000 has not");
+    assert_eq(fncall1(f, 1 << 40), 0, "nor has 2^40");
+    return 0;
+}
+_up_property(&unicode_is_alphabetic, 1, 160254, "Alphabetic");
+_up_property(&unicode_is_whitespace, 2, 25, "White_Space");
+_up_property(&unicode_is_numeric, 4, 2247, "numeric: Nd, Nl and No");
+_up_property(&unicode_is_cased, 8, 4797, "Cased");
+_up_property(&unicode_is_case_ignorable, 16, 2890, "Case_Ignorable");
+
+var r = assert_summary();

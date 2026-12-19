@@ -6,7 +6,8 @@
 # strict decoder opens: a bad sequence told by its length, which a character cut after 3 bytes (as long as its U+FFFD)
 # gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is a list of pieces one short, as
 # the lowercase table's was when 18.0.0 gave it a fourth. U13 and U14 are the page index: a page past its end, and
-# the two digits a search compares spelled with capitals.
+# the two digits a search compares spelled with capitals. U15 and U16 are a property range without its end, and the
+# ASCII letters taken from one byte too far.
 # ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -24,3 +25,5 @@ U11 lib/unicode/utf8.cyr unicode_decode_utf8 "if (off < 0 || off >= src_len)" =>
 U12 lib/unicode/_normalize_data.cyr _uc_canon_piece "    if (idx == 5) { return _UNICODE_CANON_PIECE_5; }\n" => "" -> text/unicode_tables_ucd.tcyr "canonical decompositions"
 U13 lib/unicode/_decode.cyr _uc_at "if (cp < 0x20000) {" => "if (cp < 0x20100) {" -> text/unicode_tables_ucd.tcyr "general categories that are not the file's"
 U14 lib/unicode/_decode.cyr _uc_at "((h + 6) >> 4) * 39) << 8" => "((h + 6) >> 4) * 7) << 8" -> text/unicode_tables_ucd.tcyr "simple case mappings that are not the file's"
+U15 lib/unicode/_decode.cyr _uc_in "return (cp <= _uc_u24(tab, off + 6));" => "return 1;" -> text/unicode_properties_ucd.tcyr "code points with an answer that is not the file's"
+U16 lib/unicode/properties.cyr unicode_is_alphabetic "(cp | 32) <= 122" => "(cp | 32) <= 123" -> crossos/unicode_properties.tcyr "@, [, ` and { beside them"

@@ -1848,11 +1848,11 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 
 ## Unicode
 
-### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr · unicode/utf8.cyr
+### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr · unicode/properties.cyr · unicode/utf8.cyr
 
-Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as three modules over generated tables
-(`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_normalize_data.cyr`, decoded by
-`unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
+Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as four modules over generated tables
+(`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_cased_data.cyr`, `_normalize_data.cyr`,
+`_properties_data.cyr`, decoded by `unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
 forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str` themselves.
 
 UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
@@ -1867,6 +1867,8 @@ itself, with no tables and no allocation.
 | `unicode_decode_utf8` | `unicode_decode_utf8(src, off, src_len, cp_out) → n` | The code point at byte offset `off` into the i64 at `cp_out`: `n` is its bytes, 1..4. A bad sequence stores U+FFFD and returns `-n`, its bytes (1..3): go on at `off + n`. 0 when `off` is outside the text (6.7.23) |
 | `unicode_utf8_valid` | `unicode_utf8_valid(src, src_len) → 0/1` | Is the whole text well-formed UTF-8? (6.7.23) |
 | `unicode_category` | `unicode_category(cp) → gc` | GeneralCategory, 0..29 (`GeneralCategory` enum); `GC_CN` (29) for an unassigned code point |
+| `unicode_is_alphabetic` / `unicode_is_whitespace` / `unicode_is_numeric` | `(cp) → 0/1` | Alphabetic, White_Space, and the numbers (general category Nd, Nl or No): the answers of Rust's `char::is_alphabetic`, `is_whitespace` and `is_numeric`. 0 for a `cp` that is no code point. In `unicode/properties.cyr` (6.7.23) |
+| `unicode_is_cased` / `unicode_is_case_ignorable` | `(cp) → 0/1` | The Cased and Case_Ignorable properties, which settle a final sigma; `ʰ` has both. In `unicode/properties.cyr` (6.7.23) |
 | `unicode_to_upper` / `unicode_to_lower` / `unicode_to_title` | `(cp) → cp` | Simple 1:1 case mapping; `cp` unchanged when none |
 | `unicode_fold` | `unicode_fold(cp, out_buf, cap) → n` | Full case folding (CaseFolding.txt C + F, no Turkish `T`): 1–3 code points into `out_buf` (i64 slots); 0 if `cap < 3` |
 | `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; a bad sequence becomes one U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |

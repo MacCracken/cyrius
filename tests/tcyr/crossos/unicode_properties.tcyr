@@ -1,0 +1,47 @@
+# unicode_properties.tcyr — 6.7.23: lib/unicode/properties.cyr by name, on every target.
+#
+# Every code point against the UCD is text/unicode_properties_ucd.tcyr's; these are the characters a
+# reader would ask about, the ends of ranges and of pages, and the planes past U+1FFFF, where a lookup
+# has no page of its own. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/properties.cyr"
+
+test_group("alphabetic");
+assert_eq(unicode_is_alphabetic(0x41) + unicode_is_alphabetic(0x5A) + unicode_is_alphabetic(0x61) + unicode_is_alphabetic(0x7A), 4, "A, Z, a, z");
+assert_eq(unicode_is_alphabetic(0x40) + unicode_is_alphabetic(0x5B) + unicode_is_alphabetic(0x60) + unicode_is_alphabetic(0x7B), 0, "@, [, ` and { beside them");
+assert_eq(unicode_is_alphabetic(0x31), 0, "a digit");
+assert_eq(unicode_is_alphabetic(0xE9), 1, "é");
+assert_eq(unicode_is_alphabetic(0x4E2D), 1, "中");
+assert_eq(unicode_is_alphabetic(0x2167), 1, "Ⅷ, a letter number");
+assert_eq(unicode_is_alphabetic(0x93E), 1, "U+093E, a vowel sign");
+assert_eq(unicode_is_alphabetic(0x301), 0, "U+0301, an accent");
+assert_eq(unicode_is_alphabetic(0x20000), 1, "U+20000, the first past the pages");
+assert_eq(unicode_is_alphabetic(0x2A6DF), 1, "U+2A6DF, the last of its range");
+assert_eq(unicode_is_alphabetic(0x2A6E0), 0, "U+2A6E0, the one after it");
+assert_eq(unicode_is_alphabetic(0 - 1) + unicode_is_alphabetic(0x110000), 0, "no code point");
+
+test_group("white space");
+assert_eq(unicode_is_whitespace(0x20) + unicode_is_whitespace(9) + unicode_is_whitespace(10) + unicode_is_whitespace(13), 4, "space, tab, LF, CR");
+assert_eq(unicode_is_whitespace(0) + unicode_is_whitespace(8) + unicode_is_whitespace(14) + unicode_is_whitespace(0x5F), 0, "NUL, U+0008, U+000E, _");
+assert_eq(unicode_is_whitespace(0x85) + unicode_is_whitespace(0xA0) + unicode_is_whitespace(0x2028) + unicode_is_whitespace(0x3000), 4, "U+0085, U+00A0, U+2028, U+3000");
+assert_eq(unicode_is_whitespace(0x200B), 0, "U+200B, the zero width space, is none");
+assert_eq(unicode_is_whitespace(0x20020), 0, "nor is U+20020");
+
+test_group("numeric");
+assert_eq(unicode_is_numeric(0x30) + unicode_is_numeric(0x39), 2, "0 and 9");
+assert_eq(unicode_is_numeric(0x2F) + unicode_is_numeric(0x3A), 0, "/ and : beside them");
+assert_eq(unicode_is_numeric(0xBD) + unicode_is_numeric(0xB2) + unicode_is_numeric(0x2167) + unicode_is_numeric(0x663), 4, "½, ², Ⅷ, an Arabic digit");
+assert_eq(unicode_is_numeric(0x4E94), 0, "五 is a letter");
+assert_eq(unicode_is_numeric(0x12550), 1, "U+12550, new in 18.0.0");
+
+test_group("cased and case-ignorable");
+assert_eq(unicode_is_cased(0x41) + unicode_is_cased(0xDF) + unicode_is_cased(0x1C5) + unicode_is_cased(0x24B6), 4, "A, ß, ǅ, Ⓐ");
+assert_eq(unicode_is_cased(0x31) + unicode_is_cased(0x4E2D) + unicode_is_cased(0x301), 0, "1, 中, an accent");
+assert_eq(unicode_is_case_ignorable(0x27) + unicode_is_case_ignorable(0x2E) + unicode_is_case_ignorable(0x301) + unicode_is_case_ignorable(0xAD), 4, "', ., an accent, the soft hyphen");
+assert_eq(unicode_is_case_ignorable(0x41) + unicode_is_case_ignorable(0x20) + unicode_is_case_ignorable(0x2C), 0, "A, a space, a comma");
+assert_eq(unicode_is_cased(0x2B0) + unicode_is_case_ignorable(0x2B0), 2, "ʰ is both");
+assert_eq(unicode_is_case_ignorable(0xE0100) + unicode_is_case_ignorable(0xE01EF), 2, "the variation selectors, U+E0100 to U+E01EF");
+assert_eq(unicode_is_case_ignorable(0xE01F0), 0, "U+E01F0, the one after them");
+
+var r = assert_summary();
