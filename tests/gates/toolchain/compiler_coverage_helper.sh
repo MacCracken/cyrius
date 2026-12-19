@@ -13,7 +13,7 @@
 #   V1  a one-file corpus: exit 0, and the instrumented compiler's src/main.cyr is $CYCC, byte for byte
 #   V2  every listed `<file>:<line> <name>` is that fn's declaration in the source, and the listed
 #       count is the figure's total less its entered
-#   V3  a corpus file moves the list: EF64MUL is never entered until a file multiplies two f64
+#   V3  a corpus file moves the list: EMIT_F64_BINOP is never entered until a file multiplies two f64
 #   V4  a corpus file that does not compile is named, with the compiler's error: exit 1, no figure
 #   V5  a compiler that is not what the tree builds (one byte longer): exit 1, no figure
 #   V6  an empty corpus, a missing one, a --jobs that is no number: exit 2
@@ -79,9 +79,9 @@ else bad "V2 the list ($1 of $2; $(tail -1 "$W/lines"))"; head -3 "$W/lines"; fi
 
 cc two
 cp "$W/out" "$W/two.out"
-if [ "$RC" = 0 ] && grep -q '^  src/backend/x86/float.cyr:[0-9]* EF64MUL$' "$W/one.out" && ! grep -q ' EF64MUL$' "$W/two.out"; then
-    ok "V3 EF64MUL leaves the list when a corpus file multiplies two f64"
-else bad "V3 EF64MUL $(said)"; fi
+if [ "$RC" = 0 ] && grep -q '^  src/backend/x86/float.cyr:[0-9]* EMIT_F64_BINOP$' "$W/one.out" && ! grep -q ' EMIT_F64_BINOP$' "$W/two.out"; then
+    ok "V3 EMIT_F64_BINOP leaves the list when a corpus file multiplies two f64"
+else bad "V3 EMIT_F64_BINOP $(said)"; fi
 cc bad
 if [ "$RC" = 1 ] && grep -q '^  RED .*/bad/broken.tcyr does not compile: error' "$W/out" && ! grep -q 'fns entered' "$W/out"; then
     ok "V4 a corpus file that does not compile is named, and nothing is reported"
