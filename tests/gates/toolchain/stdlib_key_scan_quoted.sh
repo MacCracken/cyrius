@@ -26,11 +26,17 @@
 # Axis 3's floor dropped from 3 scan sites to 2 (the distlib union's copy is gone).
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+#
+# Re-run by programs/dev/mutate.cyr (6.7.22): the filed byte scan itself (the first 'stdlib' anywhere, then the
+# next '['), `lib sync` reading the key past the one helper, distlib publishing the declared leaves.
+# mutant: byte_scan cbt/deps/keys.cyr _dep_declared_stdlib "var v = _toml_find(buf, n, \"deps\", \"stdlib\");" => "var v = 0;\n    while (v + 6 < n && memeq(buf + v, \"stdlib\", 6) == 0) { v = v + 1; }\n    while (v < n && load8(buf + v) != 91) { v = v + 1; }\n    if (load8(buf + v + 1) != 34) { return 0; }" -> "axis 1: no lib/syscalls.cyr"
+# mutant: own_reader cbt/commands/lib_sync.cyr _libsync_declared_mods "_dep_declared_stdlib(_mf_buf, _mf_len)" => "_mf_strs(\"deps\", \"stdlib\")" -> "axis 3 (structural): [deps] stdlib is read outside"
+# mutant: declared_union cbt/commands/distlib/distlib.cyr cmd_distlib "var named_deps = _distlib_named_deps(mbuf, mlen);" => "var named_deps = _distlib_named_deps(mbuf, mlen);\n    var _du = _mf_strs(\"deps\", \"stdlib\");\n    var _di = 0;\n    while (_du != 0 && _di < vec_len(_du)) { vec_push(req_leaves, vec_get(_du, _di)); _di = _di + 1; }" -> "axis 4: the sidecar changed"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CLI=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
-[ -x "$CLI" ] || CLI="$HOME/.cyrius/bin/cyrius"
-[ -x "$CLI" ] || { echo "SKIP: cyrius CLI missing"; exit 77; }
+# 6.7.22: a missing CLI is a FAIL. It fell back to ~/.cyrius/bin/cyrius, the last release's scan.
+[ -x "$CLI" ] || { echo "FAIL: stdlib_key_scan_quoted: no CLI at $CLI"; exit 1; }
 CC=${CYCC:-"$ROOT/build/cycc"}
 cd "$ROOT"
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: stdlib_key_scan_quoted: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
@@ -100,8 +106,14 @@ cd "$ROOT"
 # case — and under `bash -eo pipefail` that failed the pipeline and ended the gate. CHANGELOG [6.7.18]
 raw=$({ grep -c '"stdlib", 6' $(find cbt/commands cbt/deps -name '*.cyr' | LC_ALL=C sort) || true; } | awk -F: '{s+=$2} END{print s}')
 users=$({ grep -c '_dep_declared_stdlib(' $(find cbt/commands cbt/deps -name '*.cyr' | LC_ALL=C sort) || true; } | awk -F: '{s+=$2} END{print s}')
+# 6.7.22: and nothing else names the key. The count alone (a definition and two calls) was met by cmd_deps'
+# two calls with `lib sync` reading it some other way.
+other=$({ grep -rn '"deps", "stdlib"' cbt || true; } | { grep -v '^cbt/deps/keys\.cyr:' || true; })
 if [ "$raw" -ne 0 ]; then
     echo "  FAIL axis 3 (structural): $raw raw \"stdlib\", 6 byte scan(s) in cbt/ — a hand-rolled key scan has been reintroduced"
+    fail=1
+elif [ -n "$other" ]; then
+    echo "  FAIL axis 3 (structural): [deps] stdlib is read outside _dep_declared_stdlib: $(printf '%s' "$other" | tr '\n' ' ')"
     fail=1
 elif ! grep -q '_toml_find(buf, n, "deps", "stdlib")' cbt/deps/keys.cyr || [ "$users" -lt 3 ]; then
     echo "  FAIL axis 3 (structural): the [deps] stdlib readers do not all go through _dep_declared_stdlib (definition + $((users - 1)) caller(s); want 2)"
