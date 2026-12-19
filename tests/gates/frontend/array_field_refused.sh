@@ -78,7 +78,7 @@ refused() {
     n=$(echo "$1" | tr -c 'A-Za-z0-9\n' _)$LEG
     printf '%b' "$5" > "$T/$n.cyr"
     build "$n"
-    got=$(grep -aE '^(error|warning)' "$T/$n.err")
+    got=$(grep -aE '^(error|warning)' "$T/$n.err" || true)
     if [ "$rc" -eq 0 ]; then bad "$1 ($LEG): $4: BUILT"
     elif [ "$rc" -eq 124 ]; then bad "$1 ($LEG): $4: the compiler did not finish"
     elif [ -s "$T/$n.bin" ]; then bad "$1 ($LEG): $4: refused, with a binary"
@@ -89,7 +89,7 @@ refused() {
 lines() {
     printf '%b' "$4" > "$T/$1.cyr"
     build "$1"
-    got=$(grep -aE '^(error|warning)' "$T/$1.err")
+    got=$(grep -aE '^(error|warning)' "$T/$1.err" || true)
     if [ "$got" = "$(printf '%b' "$3")" ]; then ok "$1: $2"; else bad "$1: $2: $(echo "$got" | tr '\n' '|')"; fi
 }
 runs() {   # <row> <exit> <what> <source> — and no diagnostic
