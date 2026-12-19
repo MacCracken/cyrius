@@ -62,10 +62,12 @@ echo "axis 2 — the filed repros under CYRIUS_IR=3 (want 0):"
 for t in alloc_str_extras alloc_collections bigint; do
     src=$(find tests/tcyr -name "$t.tcyr" | head -1)
     if [ -z "$src" ]; then check "$t (source found)" "yes" "no"; continue; fi
-    cat "$src" | CYRIUS_IR=3 "$CC" > "$D/$t" 2>/dev/null
+    cat "$src" | CYRIUS_IR=3 "$CC" > "$D/$t" 2>/dev/null || true
+    # 6.7.22: an empty output runs as an empty shell script and exits 0, the answer wanted here.
+    [ -s "$D/$t" ] || { check "$t" 0 "no program (the compile was refused)"; continue; }
     chmod +x "$D/$t" 2>/dev/null
-    timeout 40 "$D/$t" >/dev/null 2>&1
-    check "$t" 0 "$?"
+    tx=0; timeout 40 "$D/$t" >/dev/null 2>&1 || tx=$?
+    check "$t" 0 "$tx"
 done
 
 # ── AXIS 3: the capstone — a CYRIUS_IR=3-built cycc must REPRODUCE the default-built cycc
@@ -79,12 +81,12 @@ done
 # 6.7.22: the reference is the compiler under test; a $CYCC that is not src/'s fixpoint yet (one step from a
 # changed source) is compared by what it makes of src/ instead. build/cycc itself gets no such second chance.
 echo "axis 3 — an IR=3-built cycc reproduces the default-built one byte-identically (its OWN bytes differ, ~+4.7%):"
-cat src/main.cyr | CYRIUS_IR=3 "$CC" > "$D/ir3cc" 2>/dev/null
+cat src/main.cyr | CYRIUS_IR=3 "$CC" > "$D/ir3cc" 2>/dev/null || true
 if [ ! -s "$D/ir3cc" ]; then
     echo "  FAIL: CYRIUS_IR=3 produced no compiler"; fails=$((fails + 1))
 else
     chmod +x "$D/ir3cc"
-    cat src/main.cyr | "$D/ir3cc" > "$D/gen2" 2>/dev/null
+    cat src/main.cyr | "$D/ir3cc" > "$D/gen2" 2>/dev/null || true
     same=no
     if cmp -s "$D/gen2" "$CC"; then same=yes
     elif [ "$CC" != "$ROOT/build/cycc" ] && "$CC" < src/main.cyr > "$D/gen1" 2>/dev/null && [ -s "$D/gen1" ]; then
@@ -119,14 +121,14 @@ rund() { cat "$D/dse.cyr" | env $1 "$CC" > "$D/d.bin" 2>/dev/null; chmod +x "$D/
 echo "axis 4 — a fold over a dead-store-eliminated node keeps its immediate (110 = correct):"
 check "default mode"  110 "$(rund CYRIUS_X=0)"
 check "CYRIUS_IR=3"   110 "$(rund CYRIUS_IR=3)"
-cat "$D/dse.cyr" | CYRIUS_IR=3 "$CC" > "$D/d.bin" 2>/dev/null
+cat "$D/dse.cyr" | CYRIUS_IR=3 "$CC" > "$D/d.bin" 2>/dev/null || true
 mov_ok=no
 if [ -s "$D/d.bin" ] && od -An -tx1 -v "$D/d.bin" | tr '\n' ' ' | tr -s ' ' | grep -q ' b8 0a 00 00 00 '; then mov_ok=yes; fi
 check "CYRIUS_IR=3: the folded mov eax, 10 is intact (b8 0a 00 00 00)" yes "$mov_ok"
 src=$(find tests/tcyr -name "derive_enum_inside_ifdef.tcyr" | head -1)
 if [ -z "$src" ]; then check "derive_enum_inside_ifdef (source found)" "yes" "no"
 else
-    cat "$src" | CYRIUS_IR=3 "$CC" > "$D/dei" 2>/dev/null
+    cat "$src" | CYRIUS_IR=3 "$CC" > "$D/dei" 2>/dev/null || true
     if [ ! -s "$D/dei" ]; then check "derive_enum_inside_ifdef compiles under CYRIUS_IR=3" yes no
     else
         chmod +x "$D/dei"

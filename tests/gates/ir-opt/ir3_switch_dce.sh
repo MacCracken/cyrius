@@ -73,7 +73,9 @@ check "CYRIUS_IR=3"  1 "$(run CYRIUS_IR=3)"
 echo "axis 2 — tests/tcyr/codegen/switch_dispatch.tcyr under CYRIUS_IR=3 (want 0, was 18):"
 CYRIUS_IR=3 "$CC" < tests/tcyr/codegen/switch_dispatch.tcyr > "$D/sd" 2>/dev/null || true
 chmod +x "$D/sd" 2>/dev/null
-rc=0; timeout 60 "$D/sd" >/dev/null 2>&1 || rc=$?
+# 6.7.22: an empty output runs as an empty shell script and exits 0, the answer wanted here.
+rc=0
+if [ -s "$D/sd" ]; then timeout 60 "$D/sd" >/dev/null 2>&1 || rc=$?; else rc="no program (the compile was refused)"; fi
 check "switch_dispatch" 0 "$rc"
 
 # ── AXIS 3: structural. Every raw byte emit inside ESWITCH_DISPATCH_PRE must be immediately
