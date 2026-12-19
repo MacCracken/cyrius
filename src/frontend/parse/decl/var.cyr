@@ -554,11 +554,15 @@ fn PARSE_VAR(S): i64 {
     _decl_float_init(S, lfloat, scv_start);
     _ti_inferred_sid = _var_rhs_post(S, _ti_inferred_sid, pscale, scalar_type + lbool, scv_start, ann_ti);   # 6.7.9; 6.7.10
     var ufv = 0;
-    if (pscale == 0) { if (scalar_type == 0) { if (lfloat == 0) { if (slice_elt_w == 0) { if (_ti_inferred_sid == 0) {
-                        ufv = _UFV_IS_FLOAT(S);
-                    } } } } }
     var dfc = 0;   # 6.6.11: a pure copy of a declared f64 / f32 value types the var (_decl_float_copy)
-    if (ufv == 1) { dfc = _decl_float_copy(S, scv_start, GTI(S)); if (dfc != 0) { ufv = 0; } }
+    if (pscale == 0) { if (scalar_type + lbool == 0) { if (lfloat == 0) { if (slice_elt_w == 0) {
+                    if (_ti_inferred_sid == 0) { ufv = _UFV_IS_FLOAT(S); }
+                    # a leading call's scalar return code (`gp()[i]`, gp `: *f64`) is no type for the whole initialiser
+                    if (_ti_inferred_sid <= 0 && _ti_inferred_sid > 0 - 9) {
+                        dfc = _decl_float_copy(S, scv_start, GTI(S));
+                    }
+                    if (dfc != 0) { ufv = 0; }
+                } } } }
     # Type check: warn if pointer/scalar mismatch (6.7.11; 6.7.13: not the literal 0; 6.7.21: a `*T` stepped)
     if (pscale > 0) { _tp_warn_decl(S, ann_ti, scv_start, pscale); }
     # Check if inside function → local variable

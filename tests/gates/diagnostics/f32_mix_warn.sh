@@ -218,6 +218,7 @@ var|var r = x * d;|$K5
 int|var r = x * 2;|$K5
 copv|x *= d;|$K5
 f64lit|var r = d * 2.0 < 0.5;|
+elcopy|var e: f64[2]; var v = e[1]; var r = v * 2.0; var w = a[1]; var t = w * 2.0;|
 f64neg|var r = -K * d;|
 EOF
 {

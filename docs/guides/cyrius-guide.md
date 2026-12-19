@@ -78,8 +78,12 @@ negation until 6.6.10). A struct or union field declared `f64` / `f32` counts as
 annotation that is a pure **copy** of a declared float: `var t = p.y;` (an `f64` field, or a
 chain `o.i.x`), `var u = y;` (an `f64` / `f32` local or parameter) and `var g = G;` (a typed
 global) type `t`, `u` and `g` the same way, so `t + t` is a float add and `-t` a float
-negation. Before 6.6.11 the copy stayed `i64` and `t + t` added the bit patterns. Only a
-bare name or a field chain counts — the same rule as `var x = f();` with `fn f(): f64`
+negation. Before 6.6.11 the copy stayed `i64` and `t + t` added the bit patterns. **Since 6.7.23 a copy of a float
+ELEMENT is typed too** (the user's decision, 2026-12-18): `var x = a[i];` is an `f64` (or an `f32`) when the element is
+one, over an array, a `*T` name, a `*T` field and an array field, in a fn and at top level — through 6.7.22 `x` was an
+integer, so `x * 2.0` was integer arithmetic on the element's bits. The same copy may be written `*p` (it is `p[0]`),
+end a chain through a call (`f()[i]`, `s.m().y`) or stand in parentheses. Only such a copy counts — a name, a field, an
+element or `*p`, no operator — the same rule as `var x = f();` with `fn f(): f64`
 (v6.5.21), which types `x` from the declared return, as it does (6.7.9) a whole method call
 ending the initialiser: `var a = p.area();`, `w.v.area()`, `p.me().area()`, `mk(1).area()`
 with `fn area(self): f64`. A leading `: f64` call types the binding only while the whole
@@ -1448,7 +1452,8 @@ decision D31, 2026-10-18 — `*fncall0(&f)` / `*callptr(&f)` with the callee wri
 one (`*pp` of a `pp: **T`, below). **Every other operand is a WORD
 address, read and written 8 bytes as before**: an untyped name (`var w = p;` is the spelling for a
 word through a typed pointer), a `*i64` / `*u64` / `*f64` / `*bool` (`*p` through a `*f64` is the
-untyped word — `p[0]` is the typed spelling), and a value that is no longer that pointer: a
+untyped word as an operand, `*p * 2.0` — `p[0]` is the typed spelling — but `var x = *p;` makes `x` an `f64`, 6.7.23),
+and a value that is no longer that pointer: a
 bitwise or comparison result (`*(m & p)`), a negation, a call result's untyped field (`*mk(p).n`).
 **Through a `*u128`, `*pu` is refused by name** (6.7.15, the user's decision D20, 2026-10-18), as `pu[0]` is — a
 `u128` element does not fit one register: read or stored (`var x: u128 = *pu;`, `*pu == a`, an if-expression branch,

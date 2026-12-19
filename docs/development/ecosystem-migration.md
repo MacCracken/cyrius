@@ -66,6 +66,15 @@ does or builds; never a per-repo worklist.*
 - `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
   `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
 
+**`var x = a[i];` of an `f64` / `f32` element is an `f64` / `f32` (6.7.22's f7, the user's, 2026-12-18)**
+- `x` was an integer holding the element's bits. It is a float now, as `var x = s.y;` has been since 6.6.11: `x * 2.0`,
+  `x < 0.5` and `-x` are float operations. Over an array, a `*T` name or field and an array field, in a fn and at top level.
+  The same for `var x = *p;` of a `*f64` / `*f32`, for a copy through a call (`f()[i]`, `s.m().y`), for one in parentheses
+  (`(a[i])`, `(y)`) and for `var G = K;` of an `f64` const in the declaration zone.
+- Code that wants the BITS changes meaning where it compares them or does arithmetic on them: `x == y` is a float
+  comparison (a NaN equals nothing, -0.0 equals 0.0) and `x + 1` adds to a float (it warns). Write `var x: i64 = a[i];`,
+  which keeps the word. Shifts, `&`, `|` and `load64(&x)` read the same bits as before.
+
 #### `proc_kill_tree` refuses a pid that is no child's
 
 **`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**

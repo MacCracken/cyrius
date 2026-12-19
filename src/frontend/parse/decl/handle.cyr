@@ -1718,7 +1718,7 @@ fn _gzf_reg(S, gvi, typed, ti, k): i64 {
     if (ti <= 0) { return 0; }
     if (gvi < 0) { return 0; }
     var t = TOKTYP(S, ti);
-    if (t != 2) { if (t != 10) { return 0; } }
+    if (t != 2) { if (t != 10) { if (t != 8) { return 0; } } }   # 6.7.23: `var G = *p;`
     if (_gzf_v == 0) { _gzf_v = vec_new(); }
     vec_push(_gzf_v, gvi);
     vec_push(_gzf_v, ti);
@@ -1782,8 +1782,76 @@ fn _gzf_rk(r): i64 {
 # (`_var_rhs_csid`), a call through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in
 # parentheses (`_var_rhs_wsid`) that returns f64 (or, at an f32 instance, f32), the whole initialiser still that float
 # (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that ends in a method returning it (`_var_rhs_msid`,
-# `_var_rhs_mchain`).
+# `_var_rhs_mchain`); or (6.7.23) a copy of a declared float (`_gzf_copy`).
 fn _gzf_init(S, b, e): i64 {
+    var k = _gzf_res(S, b, e);
+    if (k != 0) { return k; }
+    return _gzf_copy(S, b, e);
+}
+# The zone's `_decl_float_copy`, from the tokens: the float kind of the untyped initialiser [b, e) when it is, inside
+# any parentheses, a name, a field or an element declared f64 / f32, an f64 const's name, or a `*p`. A name and a field
+# chain were typed at registration (`_gv_float_copy`) unless wrapped, declared below, or rooted in a global this sweep
+# types. CHANGELOG [6.7.23]
+fn _gzf_copy(S, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (b >= e) { return 0; }
+    if (_gz_split(S, b, e) != 0 - 1) { return 0; }
+    if (TOKTYP(S, b) == 8) { return _flt_ptee(S, b + 1, e); }
+    if (_flt_chain(S, b, e) == 0) { return 0; }
+    if (TOKTYP(S, e - 1) == 29) {
+        var o = _gzf_brk(S, b, e);
+        var w = _hl_pw(S, b, o);
+        if (w > 0) { return _flt_ek((w >> 40) & 0xFF); }
+        return _flt_ek(_gzf_arr(S, b, o));
+    }
+    var dot = _hl_lastdot(S, b, e);
+    if (dot >= 0) {
+        var si = _hl_pchain(S, b, dot) - 1;
+        if (si < 0) { return 0; }
+        var fi = FINDFIELD(S, si, TOKVAL(S, dot + 1));
+        if (fi < 0) { return 0; }
+        return GFFK(S, si, fi);
+    }
+    var vi = _findvar_core(S, TOKVAL(S, b));
+    if (vi < 0) { return 0; }
+    if (_cst_vkind(S, vi) == 2) { return 1; }
+    if (GVTYPE(S, vi) == F64_TYID) { return 1; }
+    if (GVTYPE(S, vi) == F32_TYID) { return 2; }
+    return 0;
+}
+# The `[` the `]` at e - 1 closes.
+fn _gzf_brk(S, b, e): i64 {
+    var i = e - 1;
+    var d = 0;
+    while (i > b) {
+        var t = TOKTYP(S, i);
+        if (t == 29) { d = d + 1; }
+        if (t == 28) { d = d - 1; if (d == 0) { return i; } }
+        i = i - 1;
+    }
+    return b;
+}
+# The element descriptor of the array [b, o) names: a global, or the last field of a chain.
+fn _gzf_arr(S, b, o): i64 {
+    var dot = _hl_lastdot(S, b, o);
+    if (dot < 0) {
+        if (o != b + 1) { return 0; }
+        var vi = _findvar_core(S, TOKVAL(S, b));
+        if (vi < 0) { return 0; }
+        return _arr_gdesc(S, vi);
+    }
+    var si = _hl_pchain(S, b, dot) - 1;
+    if (si < 0) { return 0; }
+    if (o != dot + 2) { return 0; }
+    var fi = FINDFIELD(S, si, TOKVAL(S, dot + 1));
+    if (fi < 0) { return 0; }
+    var ft = GETFTYPE(S, si, fi);
+    if (IS_ARR_FIELD(ft) == 0) { return 0; }
+    if (ARR_SID(ft) > 0) { return 0; }
+    return ARR_ED(ft) & 0xFF;
+}
+fn _gzf_res(S, b, e): i64 {
     if (b >= e) { return 0; }
     var t = TOKTYP(S, b);
     if (t == 10) { return _gzf_wrap(S, b, e); }

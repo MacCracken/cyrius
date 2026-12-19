@@ -1,0 +1,172 @@
+# float_element_copy.tcyr — 6.7.22's decision f7 (the user's, 2026-12-18), in 6.7.23: AN UNTYPED VARIABLE TAKES A FLOAT
+# ELEMENT'S TYPE, as it takes a float field's (6.6.11).
+#
+# `var x = a[i];` of an f64 array held an integer, so `x * 2.0` was integer arithmetic on the element's bits, where `var
+# x = s.y;` of an f64 field held an f64 (docs/development/issues/2026-12-09-f32-comparison-and-other-float-mixes-are-
+# not-diagnosed.md, form 7). Four bases - an array, a `*T` name, a `*T` field, an array field - each at f64 and f32, in
+# the three places a variable is declared: in a fn, after the first top-level statement, and in the declaration zone
+# above it, whose initialiser is typed from its tokens. And the same copy spelled otherwise (agent defaults): `*p`, a
+# chain through a call, parentheses, an f64 const in the zone. An expression stays untyped. In this directory so every
+# cross-OS leg runs it. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct P { y: f64; s: f32; a: f64[3]; b: f32[3]; p: *f64; q: *f32; n: i64[2]; }
+struct O { n: i64; i: P; }
+impl P { fn ptr(self): *f64 { return self.p; } }
+const K = 2.5;
+var GA: f64[3] = { 0.0, 2.5, 0.0 };
+var GB: f32[3] = { 0.0, 2.5, 0.0 };
+var GN: i64[3] = { 5, 6, 7 };
+var GD: f64 = 2.5;
+var GF: f32 = 2.5;
+var GP: *f64 = &GA;
+var GQ: *f32 = &GB;
+var GS: P = P { 2.5, 2.5, 0.0, 2.5, 0.0, 0.0, 2.5, 0.0, &GA, &GB, 3, 4 };
+var GO: O = O { 1, 2.5, 2.5, 0.0, 2.5, 0.0, 0.0, 2.5, 0.0, &GA, &GB, 3, 4 };
+var one = 1;
+fn gp(): *f64 { return &GA; }
+fn gq(): *f32 { return &GB; }
+fn mk(): P { var p: P = GS; return p; }
+fn bd(v: f64): i64 { return load64(&v); }
+fn bs(v: f32): i64 { return load64(&v); }
+
+# The declaration zone: every fn body and later global sees the type.
+var z1 = GA[1];
+var z2 = GB[1];
+var z3 = GP[one];
+var z4 = GQ[1];
+var z5 = GS.p[1];
+var z6 = GS.q[1];
+var z7 = GS.a[1];
+var z8 = GS.b[1];
+var z9 = *(GP + 1);
+var z10 = *(GQ + 1);
+var z11 = *(&GD);
+var z12 = gp()[1];
+var z13 = GS.ptr()[1];
+var z14 = (GA[1]);
+var z15 = (GD);
+var z16 = K;
+var z17 = GO.i.a[1];
+var z18 = z1;
+var zn = GN[1];
+var ze = GA[1] * 2.0;
+
+# The filed program, verbatim but for its name.
+fn filed(): i64 { var a: f64[2]; a[1] = 2.5; var x = a[1]; return f64_to(x * 2.0); }
+
+fn inner(i, pa: *f64, pb: *f32): i64 {
+    var a: f64[3];
+    var b: f32[3];
+    var s: P = GS;
+    var t: *P = &s;
+    a[i] = 2.5;
+    b[i] = 2.5;
+    var x1 = a[i]; assert_eq(bd(x1 * 2.0), 0x4014000000000000, "F1: an f64 array");
+    var x2 = b[i]; assert_eq(bs(x2 + x2), 0x40A00000, "F2: an f32 array");
+    var x3 = pa[i]; assert_eq(bd(x3 * 2.0), 0x4014000000000000, "F3: a *f64 parameter");
+    var x4 = pb[i]; assert_eq(bs(x4 * 2.0), 0x40A00000, "F4: a *f32 parameter");
+    var x5 = s.p[i]; assert_eq(bd(x5 * 2.0), 0x4014000000000000, "F5: a *f64 field");
+    var x6 = t.q[i]; assert_eq(bs(x6 * 2.0), 0x40A00000, "F6: a *f32 field, through a *P");
+    var x7 = s.a[i]; assert_eq(bd(x7 * 2.0), 0x4014000000000000, "F7: an f64 array field");
+    var x8 = t.b[i]; assert_eq(bs(x8 * 2.0), 0x40A00000, "F8: an f32 array field");
+    var x9 = GA[i]; assert_eq(bd(x9 * 2.0), 0x4014000000000000, "F9: a global array");
+    var x10 = GO.i.b[i]; assert_eq(bs(x10 * 2.0), 0x40A00000, "F10: a nested one");
+    assert_eq(x1 > 2.0, 1, "F11: a float comparison");
+    assert_eq(bd(-x1), 0xC004000000000000, "F12: a float negation");
+    var x13 = x1; assert_eq(bd(x13 + x13), 0x4014000000000000, "F13: a copy of the copy");
+    var r: f32 = x2; assert_eq(bs(r), 0x40200000, "F14: the value is the element's");
+    return 0;
+}
+fn derefs(p: *f64, q: *f32): i64 {
+    var x1 = *p; assert_eq(bd(x1 * 2.0), 0x4014000000000000, "D1: *p of a *f64, as p[0]");
+    var x2 = *q; assert_eq(bs(x2 * 2.0), 0x40A00000, "D2: *q of a *f32");
+    var x3 = *(p + 0); assert_eq(bd(x3 * 2.0), 0x4014000000000000, "D3: *(p + n)");
+    var pp: **f64 = &p;
+    var x4 = **pp; assert_eq(bd(x4 * 2.0), 0x4014000000000000, "D4: **pp");
+    var d: f64 = 2.5;
+    var x5 = *(&d); assert_eq(bd(x5 * 2.0), 0x4014000000000000, "D5: *(&d)");
+    var f: f32 = 2.5;
+    var x6 = *(&f); assert_eq(bs(x6 * 2.0), 0x40A00000, "D6: *(&f)");
+    var s: P = GS;
+    var x7 = *s.ptr(); assert_eq(x7 == 0.0, 1, "D7: *s.m()");
+    return 0;
+}
+fn chains(): i64 {
+    var x1 = gp()[1]; assert_eq(bd(x1 * 2.0), 0x4014000000000000, "C1: a call's element");
+    var x2 = gq()[1]; assert_eq(bs(x2 * 2.0), 0x40A00000, "C2: ... at f32");
+    var x3 = GS.ptr()[1]; assert_eq(bd(x3 * 2.0), 0x4014000000000000, "C3: a method's");
+    var x4 = mk().y; assert_eq(bd(x4 * 2.0), 0x4014000000000000, "C4: a call's field");
+    var x5 = (GA[1]); assert_eq(bd(x5 * 2.0), 0x4014000000000000, "C5: in parentheses");
+    var x6 = ((GS.y)); assert_eq(bd(x6 * 2.0), 0x4014000000000000, "C6");
+    var x7 = (GF); assert_eq(bs(x7 * 2.0), 0x40A00000, "C7");
+    var k: f64 = 2.5;
+    var c = |n| { var e = k; var g = GA[n]; return bd(e + g); };
+    assert_eq(callptr(c, 1), 0x4014000000000000, "C8: in a closure");
+    var t = 0;
+    for (var v = GA[1]; v < 4.0; v += 1.0) { t = t + 1; }
+    assert_eq(t, 2, "C9: a for's variable, 2.5 and 3.5");
+    return 0;
+}
+# What gives no type, as before: the variable holds the word.
+fn words(): i64 {
+    var e1 = GA[1] * 2.0; assert_eq(e1, 0x4014000000000000, "U1: an expression's bits");
+    assert_eq(e1 >> 52, 0x401, "U2: ... an integer");
+    var e2 = -GA[1]; assert_eq(e2 - 1, 0xC003FFFFFFFFFFFF, "U3: a negation");
+    var e3 = GN[1]; assert_eq(e3 * 2, 12, "U4: an integer element");
+    var e4 = GS.n[1]; assert_eq(e4 + 1, 5, "U5: an integer array field's");
+    var e5: i64 = GA[1]; assert_eq(e5, 0x4004000000000000, "U6: a declared i64 keeps the bits");
+    var e6 = GA[1]; assert_eq(e6 >> 52, 0x400, "U7: a shift of the copy is still one of its bits");
+    return 0;
+}
+fn zone(): i64 {
+    assert_eq(bd(z1 * 2.0), 0x4014000000000000, "Z1: the zone: an f64 array");
+    assert_eq(bs(z2 * 2.0), 0x40A00000, "Z2: an f32 array");
+    assert_eq(bd(z3 * 2.0), 0x4014000000000000, "Z3: a *f64");
+    assert_eq(bs(z4 * 2.0), 0x40A00000, "Z4: a *f32");
+    assert_eq(bd(z5 * 2.0), 0x4014000000000000, "Z5: a *f64 field");
+    assert_eq(bs(z6 * 2.0), 0x40A00000, "Z6: a *f32 field");
+    assert_eq(bd(z7 * 2.0), 0x4014000000000000, "Z7: an f64 array field");
+    assert_eq(bs(z8 * 2.0), 0x40A00000, "Z8: an f32 array field");
+    assert_eq(bd(z9 * 2.0), 0x4014000000000000, "Z9: *(p + 1)");
+    assert_eq(bs(z10 * 2.0), 0x40A00000, "Z10: ... at f32");
+    assert_eq(bd(z11 * 2.0), 0x4014000000000000, "Z11: *(&d)");
+    assert_eq(bd(z12 * 2.0), 0x4014000000000000, "Z12: a call's element");
+    assert_eq(bd(z13 * 2.0), 0x4014000000000000, "Z13: a method's");
+    assert_eq(bd(z14 * 2.0), 0x4014000000000000, "Z14: in parentheses");
+    assert_eq(bd(z15 * 2.0), 0x4014000000000000, "Z15: a name in parentheses");
+    assert_eq(bd(z16 * 2.0), 0x4014000000000000, "Z16: an f64 const");
+    assert_eq(bd(z17 * 2.0), 0x4014000000000000, "Z17: a nested array field");
+    assert_eq(bd(z18 * 2.0), 0x4014000000000000, "Z18: a copy of the copy");
+    assert_eq(zn * 2, 12, "Z19: an integer element");
+    assert_eq(ze >> 52, 0x401, "Z20: an expression's bits");
+    return 0;
+}
+
+alloc_init();
+# After the first top-level statement.
+var l1 = GA[1];
+var l2 = GQ[1];
+var l3 = GS.a[one];
+var l4 = *(GP + 1);
+var l5 = gq()[1];
+var l6 = (GD);
+var l7 = GS.q[1];
+assert_eq(bd(l1 * 2.0), 0x4014000000000000, "L1: at top level: an f64 array");
+assert_eq(bs(l2 * 2.0), 0x40A00000, "L2: a *f32");
+assert_eq(bd(l3 * 2.0), 0x4014000000000000, "L3: an array field");
+assert_eq(bd(l4 * 2.0), 0x4014000000000000, "L4: *(p + 1)");
+assert_eq(bs(l5 * 2.0), 0x40A00000, "L5: a call's element");
+assert_eq(bd(l6 * 2.0), 0x4014000000000000, "L6: in parentheses");
+assert_eq(bs(l7 * 2.0), 0x40A00000, "L7: a *f32 field");
+assert_eq(filed(), 5, "the filed program is 5");
+inner(1, &GA, &GB);
+derefs(&GA + 8, &GB + 4);
+chains();
+words();
+zone();
+var r = assert_summary();
+syscall(60, r);

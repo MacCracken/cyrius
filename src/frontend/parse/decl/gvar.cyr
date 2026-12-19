@@ -560,18 +560,61 @@ fn _gv_ufv(S, sti, typed): i64 {
 # F64/F32. Deliberately NARROW: a literal (`var z = 0.0;`), a float builtin (`f64_sqrt(u)`) and
 # any arithmetic stay untyped — inferring those would turn `==` / `<` on existing code into
 # float compares (NaN, ±0). Returns the type to stamp, else 0. CHANGELOG [6.6.11]
+# ⛔ 6.7.23 (f7 of 6.7.22's round, the user's decision, 2026-12-18) — AND FROM A DECLARED f64 / f32 ELEMENT: `var x =
+# a[i];`, over an array, a `*T` name or field, an array field, held an integer, so `x * 2.0` was integer arithmetic on
+# the element's bits where `var x = s.y;` is an f64. Agent defaults beside it, each the same copy in another spelling: a
+# dereference (`var x = *p;` — `*p` is `p[0]`; through a `*f64` the value is an untyped word, so the type is the
+# pointee's, `_flt_ptee`), a chain through a call (`f()[i]`, `s.m().y`) and parentheses round the whole. An operator, a
+# unary minus or a builtin still gives no type. CHANGELOG [6.7.23]
 fn _decl_float_copy(S, ti, end): i64 {
     var t = GESTYPE(S);
+    ti = _ie_unparen(S, ti, end);
+    end = _ie_pe;
+    if (TOKTYP(S, ti) == 8) {
+        if (_gz_split(S, ti, end) != 0 - 1) { return 0; }
+        if (t == 0) { t = _flt_kty(_flt_ptee(S, ti + 1, end)); }
+    } elif (_flt_chain(S, ti, end) == 0) { return 0; }
     if (t != F64_TYID) { if (t != F32_TYID) { return 0; } }
-    if (TOKTYP(S, ti) != 2) { return 0; }
-    ti = ti + 1;
-    while (ti < end) {
-        if (TOKTYP(S, ti) != 41) { return 0; }
-        if (TOKTYP(S, ti + 1) != 2) { return 0; }
-        ti = ti + 2;
-    }
-    if (ti != end) { return 0; }
     return t;
+}
+# 1 = [a, e) is a name, then `.field`, `[..]`, `(..)` / `<..>(..)` steps, the last one a field or an element (a call's
+# own result is its declared return's, `_var_rhs_csid`).
+fn _flt_chain(S, a, e): i64 {
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var i = a + 1;
+    var ok = 1;
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        if (t == 41) { i = i + 2; ok = 1; }
+        elif (t == 28) { i = _gz_close(S, i, e) + 1; ok = 1; }
+        else {
+            if (t == 19) { i = _gcall_open(S, i - 1); t = 0; if (i > 0) { t = TOKTYP(S, i); } }
+            if (t != 10) { return 0; }
+            i = _gz_close(S, i, e) + 1;
+            ok = 0;
+        }
+    }
+    if (i != e) { return 0; }
+    return ok;
+}
+# The float kind (1 f64, 2 f32, 0 none) of what the pointer [a, e) points at, from its declared type; or of the variable
+# it is the address of (`*(&x)`).
+fn _flt_ptee(S, a, e): i64 {
+    var w = _hl_pw(S, a, e);
+    if (w > 0) { return _flt_ek((w >> 40) & 0xFF); }
+    return _flt_ek(_amp_ew(S, a, e));
+}
+# ... of element descriptor `ed`.
+fn _flt_ek(ed): i64 {
+    var k = _ek_fk(ed);
+    if (k > 2) { return 0; }
+    return k;
+}
+# A float kind's type, 0 for none.
+fn _flt_kty(k): i64 {
+    if (k == 1) { return F64_TYID; }
+    if (k == 2) { return F32_TYID; }
+    return 0;
 }
 # The same judgement for a global at REGISTRATION, where no code has been emitted and the shape
 # decides: `= G ;` with G an f64 / f32 global, or `= G.f(.f)* ;` through a struct global whose
