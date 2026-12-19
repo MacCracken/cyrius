@@ -34,7 +34,7 @@
 # mutant: const_is_no_literal src/frontend/parse/fn/const_eval.cyr _cst_kfk "if (k == 1) { return 1; }" => "" -> "B negk"
 # mutant: returned_constant_unjudged src/frontend/parse/expr/postfix.cyr _flt_ret "    _IFS_CHECK(S, _IFS_K(_rs_ftype(rs)), ti);\n" => "" -> "R ret64"
 # mutant: returned_element_unjudged src/frontend/parse/expr/stamp.cyr _mret_f32_round "_flt_ret(S, GFRT(S, fi, k), t)" => "_flt_slot_r(S, GFRT(S, fi, k))" -> "R elem64"
-# mutant: ret2_element_unjudged src/frontend/parse/expr/intrin.cyr PARSE_INTRIN "_mret_f32_round(S, 1, r2v)" => "_mret_f32_round(S, 1, 0 - 1)" -> "R ret2b"
+# mutant: ret2_element_unjudged src/frontend/parse/expr/intrin.cyr PARSE_SIMD_EXT "_mret_f32_round(S, 1, r2v)" => "_mret_f32_round(S, 1, 0 - 1)" -> "R ret2b"
 # CHANGELOG [6.7.23]
 set -u
 NAME=f32_mix_warn
