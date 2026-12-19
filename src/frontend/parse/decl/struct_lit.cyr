@@ -173,6 +173,7 @@ fn _spi_fields(S, tidx, li, si, base): i64 {
         var ft = GETFTYPE(S, si, fi);
         var off = base + FIELDOFF(S, si, fi);
         if (_spi_is_nested(S, ft) == 1) { _spi_nested(S, tidx, li, si, fi, off); }
+        elif (IS_ARR_FIELD(ft) == 1) { _spi_arr(S, tidx, si, fi, off); }   # 6.7.22
         else { _spi_leaf(S, tidx, si, fi, off); }
         fi = fi + 1;
     }
@@ -301,7 +302,11 @@ fn _spi_first_fk(S, ft): i64 {
         var i = _spi_ff(S, t);
         if (i < 0) { return 0; }
         var t2 = GETFTYPE(S, t - 1, i);
-        if (_spi_is_nested(S, t2) == 0) { _spi_first_fn = GETFNAME(S, t - 1, i); return _fk_bx(S, t - 1, i); }
+        if (_spi_is_nested(S, t2) == 0) {
+            _spi_first_fn = GETFNAME(S, t - 1, i);
+            if (IS_ARR_FIELD(t2) == 1) { return _ek_fk(ARR_ED(t2)); }   # 6.7.22: its element 0
+            return _fk_bx(S, t - 1, i);
+        }
         t = t2;
     }
     return 0;
@@ -760,6 +765,7 @@ fn _STRUCT_INIT_BODY(S, target_idx, sid): i64 {
             }
             if (found < 0) { ERR_MSG(S, "unknown struct field in initializer", 35); }
             var ft = GETFTYPE(S, si, found);
+            if (IS_ARR_FIELD(ft) == 1) { ERR_MSG(S, "named init not supported for array fields — use positional", 60); }   # 6.7.22
             if (_sl_named_nest(S, ft) == 1) { ERR_MSG(S, "named init not supported for nested struct fields — use positional", 68); }
             var bit = 1 << found;
             if ((initialized & bit) != 0) { ERR_MSG(S, "struct field initialized twice", 30); }

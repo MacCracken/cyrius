@@ -1,0 +1,183 @@
+#!/bin/sh
+# tests/gates/frontend/array_field_refused.sh — 6.7.22
+#
+# INLINE ARRAY FIELDS, `name: T[N]` (the user's D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md):
+# what is refused, each by name, at its token, with ONE error line and no binary. What compiles is
+# tests/tcyr/crossos/array_struct_fields.tcyr, array_struct_field_copies.tcyr and array_struct_field_literals.tcyr.
+# Agent default a9 (6.7.22): `&s.w` stays refused (6.7.13's D3 (b)), N = 0 is accepted, `s.w[i].x` and `T[N][M]` are
+# refused by name, no named form, a whole copy between fields of one T[N] only.
+#
+#   N   a bad N: negative, a variable, a float, over 2 GiB, empty, unclosed; a struct over 2 GiB by two fields; the
+#       field's uses and its literals say nothing more (N2)
+#   M   two dimensions
+#   E   each refused element: a struct, the struct itself, a pointer, a tuple, u128, cstring, an enum, Vec, Vec<T>, a
+#       vector, an unknown name, a struct declared below; `a[4];` with no type; a union's; every bad field reported (E14)
+#   G   an array in a generic struct, once however many instances
+#   V   the whole field as a value: bound, returned, an argument, a generic's argument, an operand, a method's receiver
+#   W   the whole field stored: a number, a local array, another T[N], a struct call, `OP=`
+#   A   `&s.w`, `&s.w[i]`, through a `*S`; `&h.p[i]` of a `*T` field names the pointer's own step
+#   S   `s.w[i].x`, `s.w[i][j]`; `a[i].x` on an array, a `*T` field and a call (one rule); a range `a[0]..n` still compiles
+#   L   a literal one element short, one too many, the named form, a non-bool and a struct call as an element
+#   T   a by-value call result's element assigned (a temporary), in a statement, an OP= and a for step
+#   D   #derive on a struct with an array field (until it has a codec), after the array and before it
+#   R   a redefinition with another N or another T warns; the identical one is silent
+#   X   the same refusals from the aarch64, cx and PE compilers
+#
+# mutant: no_array_arm src/frontend/parse/decl/field.cyr _field_load_on "if (IS_ARR_FIELD(ft) == 1) { return _afd_read" => "if (0 == 1) { return _afd_read" -> "V1"
+# mutant: no_store_arm src/frontend/parse/decl/field.cyr _fst_on "if (IS_ARR_FIELD(ft) == 1) { return _afd_store" => "if (0 == 1) { return _afd_store" -> "W1"
+# mutant: any_cell_copies src/frontend/parse/decl/array_field.cyr _afd_store "if (_fla_ft != ft) {" => "if (0 == 1) {" -> "W3"
+# mutant: dims_taken src/frontend/parse/decl/array_field.cyr _sfield_arr "if (PEEKT(S) == 28) {" => "if (0 == 1) {" -> "M1"
+# mutant: temp_assigned src/frontend/parse/expr/subscript.cyr _stmt_call_sub "if (n >= 0) { tmp = _afd_tmp; }" => "" -> "T1"
+# mutant: no_dot_rule src/frontend/parse/expr/subscript.cyr _sub_dot "if (_mchain_at(S, GTI(S)) == 0) { return 0; }" => "if (0 == 0) { return 0; }" -> "S1"
+# mutant: derive_walks_on src/frontend/lex/pp/derive.cyr PP_DFIELD_TAIL "if (load8(base + p) == 91) {" => "if (0 == 1) {" -> "D1"
+# mutant: no_size_cap src/frontend/parse/decl/array_field.cyr _sdef_over "if (STRUCTSZ(S, sid - 1) <= 0x7FFFFFFF) { return 0; }" => "if (0 == 0) { return 0; }" -> "N7"
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: array_field_refused: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: array_field_refused: mktemp -d failed"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+cd "$ROOT"
+. "$ROOT/tests/gates/gate.inc"
+LEG=x86_64
+build() {   # <name>
+    rc=0
+    case $LEG in
+        x86_64)  timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+        pe)      CYRIUS_TARGET_WIN=1 timeout 60 "$CC" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+        *)       timeout 60 "$T/cc_$LEG" < "$T/$1.cyr" > "$T/$1.bin" 2> "$T/$1.err" || rc=$? ;;
+    esac
+}
+# refused <row> <line:col> <message> <what> <source>: that one error line, at that place, and no warning or binary.
+refused() {
+    n=$(echo "$1" | tr -c 'A-Za-z0-9\n' _)$LEG
+    printf '%b' "$5" > "$T/$n.cyr"
+    build "$n"
+    got=$(grep -aE '^(error|warning)' "$T/$n.err")
+    if [ "$rc" -eq 0 ]; then bad "$1 ($LEG): $4: BUILT"
+    elif [ "$rc" -eq 124 ]; then bad "$1 ($LEG): $4: the compiler did not finish"
+    elif [ -s "$T/$n.bin" ]; then bad "$1 ($LEG): $4: refused, with a binary"
+    elif [ "$got" != "error:<source>:$2: $3" ]; then bad "$1 ($LEG): $4: $(echo "$got" | head -3 | tr '\n' '|')"
+    else ok "$1 ($LEG): $4"; fi
+}
+# lines <row> <what> <want: every error / warning line, newline separated> <source>
+lines() {
+    printf '%b' "$4" > "$T/$1.cyr"
+    build "$1"
+    got=$(grep -aE '^(error|warning)' "$T/$1.err")
+    if [ "$got" = "$(printf '%b' "$3")" ]; then ok "$1: $2"; else bad "$1: $2: $(echo "$got" | tr '\n' '|')"; fi
+}
+runs() {   # <row> <exit> <what> <source> — and no diagnostic
+    printf '%b' "$4" > "$T/$1.cyr"
+    build "$1"
+    if [ "$rc" -ne 0 ] || grep -qaE '^(error|warning)' "$T/$1.err"; then bad "$1: $3: $(grep -aE '^(error|warning)' "$T/$1.err" | head -2 | tr '\n' '|')"; return; fi
+    chmod +x "$T/$1.bin"; x=0; timeout 10 "$T/$1.bin" > /dev/null 2>&1 < /dev/null || x=$?
+    if [ "$x" -eq "$2" ]; then ok "$1: $3"; else bad "$1: $3: exit $x, want $2"; fi
+}
+M='fn main(): i64 { return 0; }\n'
+D='struct S { n; w: f64[4]; g: f32[4]; p: *i64; }\n'
+R='struct R { h; w: i64[3]; }\n'
+EL=' takes an integer, f64, f32 or bool element, not '
+VAL="array field 'w' used as a value - subscript an element, or copy it whole into a field of the same T[N]"
+STO="cannot store this value into array field 'w' - copy a field of the same T[N], or store its elements"
+DOT="a subscript's result is an element, not a struct - it has no field or method"
+TMP='cannot assign to a field of a call result: the result is a temporary'
+
+echo "N. a bad N"
+refused N1 1:19 "array size must not be negative" "f32[0 - 1]" "struct S { w: f32[0 - 1]; }\n$M"
+refused N2 2:19 "'v' is a variable - a const context takes only constants (literals, consts, enum constants, sizeof, const fn calls)" "a variable N; its uses and literal say nothing more" "var v = 3;\nstruct S { w: f32[v]; k; }\nfn main(): i64 { var s = S { 1.0, 2.0, 5 }; s.w[7] = 1.0; return s.k; }\n"
+refused N3 1:19 "an array size must be an integer" "a float N" "struct S { w: f32[1.5]; }\n$M"
+refused N4 1:19 "array too large: N * sizeof(T) must stay under 2 GiB" "2.4 GB of f64" "struct S { w: f64[300000000]; }\n$M"
+refused N5 1:19 "not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic" "an empty []" "struct S { w: f64[]; }\n$M"
+refused N6 1:20 "expected ']', got ';'" "an unclosed [" "struct S { k: i64[3; }\n$M"
+refused N7 2:8 "struct too large: 'B' must stay under 2 GiB" "two fields past 2 GiB together" "struct A { x: u8[2000000000]; }\nstruct B { a: A; b: A; }\n$M"
+echo "M. one dimension"
+refused M1 1:21 "array field 'w' takes one dimension - declare it T[N * M]" "f32[2][3]" "struct S { w: f32[2][3]; x; }\nfn main(): i64 { var s: S; s.x = 1; return s.x; }\n"
+echo "E. an element no subscript loads"
+refused E1 2:15 "array field 'w'${EL}'P'" "a struct" "struct P { a; }\nstruct S { w: P[2]; }\n$M"
+refused E2 1:15 "array field 'w'${EL}'S'" "the struct itself" "struct S { w: S[2]; }\n$M"
+refused E3 1:15 "array field 'w'${EL}a pointer" "*i64[2]" "struct S { w: *i64[2]; }\n$M"
+refused E4 1:15 "array field 'w'${EL}a tuple" "(i64, i64)[2]" "struct S { w: (i64, i64)[2]; }\n$M"
+refused E5 1:15 "\`u128\` is not supported as a field type yet" "u128[2]" "struct S { w: u128[2]; }\n$M"
+refused E6 1:15 "array field 'w'${EL}'cstring'" "cstring[2]" "struct S { w: cstring[2]; }\n$M"
+refused E7 2:15 "array field 'w'${EL}'E'" "an enum" "enum E { A; }\nstruct S { w: E[2]; }\n$M"
+refused E8 1:15 "array field 'w'${EL}'Vec'" "Vec[2]" "struct S { w: Vec[2]; }\n$M"
+refused E9 1:15 "array field 'w'${EL}'Vec'" "Vec<i64>[2]" "struct S { w: Vec<i64>[2]; }\n$M"
+refused E10 1:15 "vector type 'f64v2' cannot be a struct field type; field 'w'" "a vector" "struct S { w: f64v2[2]; }\n$M"
+refused E11 1:15 "struct field type 'L' is declared after its use; declare it before 'S'" "a struct declared below" "struct S { w: L[2]; }\nstruct L { a; }\n$M"
+refused E12 1:13 "array field 'a' states no element type - declare it with one, name: T[N]" "a[4] with no type" "struct S { a[4]; b; }\n$M"
+refused E13 2:14 "array field 'w'${EL}'P'" "a union's" "struct P { a; }\nunion S { w: P[2]; k; }\n$M"
+lines E14 "every bad field of a struct is reported" "error:<source>:2:15: array field 'a'${EL}'P'\nerror:<source>:2:24: array field 'b'${EL}a pointer\nerror:<source>:2:38: array size must not be negative" "struct P { a; }\nstruct S { a: P[2]; b: *P[3]; c: i64[0 - 1]; d; }\n$M"
+echo "G. a generic struct"
+refused G1 1:24 "array field 'w' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "once for its definition and two instances" "struct G<T> { v: T; w: f32[4]; }\nfn main(): i64 { var a: G<i32>; var b: G<f64>; a.w[0] = 1.0; b.w[3] = 1.0; return 0; }\n"
+refused G2 1:18 "array field 'x' in a generic struct is refused - declare the array in a struct with no type parameters and hold that struct" "an array of the type parameter" "struct G<T> { x: T[2]; }\nfn main(): i64 { var a: G<i32>; a.x[0] = 1; return 0; }\n"
+echo "V. the whole field is no value"
+refused V1 2:38 "$VAL" "bound to a variable" "${D}fn main(): i64 { var s: S; var a = s.w; return 0; }\n"
+refused V2 2:37 "$VAL" "returned" "${D}fn main(): i64 { var s: S; return s.w; }\n"
+refused V3 3:32 "$VAL" "an argument" "${D}fn f(x): i64 { return x; }\nfn main(): i64 { var s: S; f(s.w); return 0; }\n"
+refused V4 3:33 "$VAL" "a generic's argument" "${D}fn sz<T>(x: T): i64 { return sizeof(T); }\nfn main(): i64 { var s: S; sz(s.w); return 0; }\n"
+refused V5 3:33 "$VAL" "a generic's *T argument" "${D}fn pp<T>(x: *T): i64 { return sizeof(T); }\nfn main(): i64 { var s: S; pp(s.w); return 0; }\n"
+refused V6 2:37 "$VAL" "an operand" "${D}fn main(): i64 { var s: S; return s.w + 1; }\n"
+refused V7 2:37 "$VAL" "a method's receiver" "${D}fn main(): i64 { var s: S; return s.w.len(); }\n"
+refused V8 2:53 "field 'w' is not a struct: it has no field 'x'" "a field of it" "${D}fn main(): i64 { var s: S; s.w[0] = 1.0; return s.w.x; }\n"
+echo "W. the whole field stored"
+refused W1 2:34 "$STO" "a number" "${D}fn main(): i64 { var s: S; s.w = 5; return 0; }\n"
+refused W2 2:49 "$STO" "a local array" "${D}fn main(): i64 { var s: S; var a: f64[4]; s.w = a; return 0; }\n"
+refused W3 2:34 "cannot copy array field 'g: f32[4]' into 'w: f64[4]' - a whole copy needs the same T[N]" "another T" "${D}fn main(): i64 { var s: S; s.w = s.g; return 0; }\n"
+refused W4 2:46 "cannot copy array field 'v: i64[4]' into 'w: i64[3]' - a whole copy needs the same T[N]" "another N" "struct R { w: i64[3]; v: i64[4]; }\nfn main(): i64 { var r: R; r.v[0] = 1; r.w = (r.v); return 0; }\n"
+refused W5 4:34 "$STO" "a struct call" "${D}struct Q { a; b; c; }\nfn mk(): Q { var q: Q; return q; }\nfn main(): i64 { var s: S; s.w = mk(); return 0; }\n"
+refused W6 2:32 "compound assignment to array field 'w' is refused - subscript an element" "OP=" "${D}fn main(): i64 { var s: S; s.w += 1; return 0; }\n"
+echo "A. its address"
+refused A1 2:44 "the address of a field is not taken - write \`&s + offsetof(S, w)\`" "&s.w" "${D}fn main(): i64 { var s: S; var q: *f64 = &s.w; return 0; }\n"
+refused A2 2:44 "the address of a field is not taken - write \`&s + offsetof(S, w) + i * sizeof(f64)\`" "&s.w[1]" "${D}fn main(): i64 { var s: S; var q: *f64 = &s.w[1]; return 0; }\n"
+refused A3 2:36 "the address of a field is not taken - 'p' is a '*S': \`p + n\` steps n records and \`&p\` is the pointer's own address; add \`offsetof(S, g) + i * sizeof(f32)\` to an untyped copy (\`var a = p; a + offsetof(S, g) + i * sizeof(f32)\`)" "&p.g[1] through a *S" "${D}fn f(p: *S): i64 { var r: *f32 = &p.g[1]; return 0; }\n$M"
+refused A4 2:44 "the address of a field is not taken - write \`s.p + i\`, the pointer's own step" "&s.p[2], a *T field" "${D}fn main(): i64 { var s: S; var q: *i64 = &s.p[2]; return 0; }\n"
+echo "S. an element is no struct and no array"
+refused S1 2:41 "$DOT" "s.w[0].x" "${D}fn main(): i64 { var s: S; return s.w[0].x; }\n"
+refused S2 2:34 "$DOT" "s.w[0].x = 5" "${D}fn main(): i64 { var s: S; s.w[0].x = 5; return 0; }\n"
+refused S3 2:41 "$DOT" "s.p[0].m(1), a *T field's" "${D}fn main(): i64 { var s: S; return s.p[0].m(1); }\n"
+refused S4 1:44 "$DOT" "a[0].x, an array's" "fn main(): i64 { var a: i64[4]; return a[0].x; }\n"
+refused S5 3:31 "$DOT" "f()[0].x, a call's" "var b: i64[2];\nfn f(): *i64 { return &b; }\nfn main(): i64 { return f()[0].x; }\n"
+refused S6 2:41 "a subscript's result is an element, not an array - a second [..] is not supported" "s.w[0][1]" "${D}fn main(): i64 { var s: S; return s.w[0][1]; }\n"
+runs S7 12 "a range from an element still compiles" "fn main(): i64 { var a: i64[2]; a[0] = 3; var n = 0; for i in a[0]..6 { n += i; } return n; }\n"
+echo "L. a literal"
+refused L1 2:38 "missing struct field in initializer" "one element short" "${R}fn main(): i64 { var r = R { 1, 2, 3 }; return 0; }\n"
+refused L2 2:42 "expected '}', got number 5" "one too many" "${R}fn main(): i64 { var r = R { 1, 2, 3, 4, 5 }; return 0; }\n"
+refused L3 2:39 "named init not supported for array fields — use positional" "the named form" "${R}fn main(): i64 { var r = R { h: 1, w: 2 }; return 0; }\n"
+refused L4 2:39 "cannot store a value that is not a bool into bool field 'w'" "a number into a bool element" "struct B { h; w: bool[3]; }\nfn main(): i64 { var r = B { 1, true, 5, false }; return 0; }\n"
+refused L5 4:33 "cannot assign 'w: i64[3]' from 'mk', which returns the struct 'Q' - store it through a '*Q' or bind a field" "a struct call as an element" "${R}struct Q { a; b; }\nfn mk(): Q { var q: Q; return q; }\nfn main(): i64 { var r = R { 1, mk(), 3, 4 }; return 0; }\n"
+refused L6 2:18 "missing struct field in initializer" "a global's, one short" "${R}var g = R { 1, 2 };\n$M"
+echo "T. an element of a temporary"
+MK="${R}fn mk(): R { var r: R; return r; }\n"
+refused T1 3:28 "$TMP" "mk().w[0] = 5" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
+refused T2 3:28 "$TMP" "mk().w[0] += 5" "${MK}fn main(): i64 { mk().w[0] += 5; return 0; }\n"
+refused T3 3:51 "$TMP" "a for step" "${MK}fn main(): i64 { for (var i = 0; i < 2; mk().w[i] = 1) { i += 1; } return 0; }\n"
+echo "D. #derive"
+derived() {   # <row> <what> <source>
+    printf '%b' "$3" > "$T/$1.cyr"; build "$1"
+    if [ "$rc" -ne 0 ] && [ "$(grep -a '^error' "$T/$1.err")" = "error: #derive reads named field types; 'w' is an array (in the declaration of R)" ]; then ok "$1: $2"
+    else bad "$1: $2: rc $rc $(grep -a '^error' "$T/$1.err" | head -2 | tr '\n' '|')"; fi
+}
+derived D1 "accessors, an array before another field" "#derive(accessors)\nstruct R { w: f64[3]; k; }\n$M"
+derived D2 "Serialize, an array last" "#derive(Serialize)\nstruct R { k; w : f64 [ 3 ] ; }\n$M"
+echo "R. redefinition"
+RD="the FIRST definition is the one used (sizeof, field offsets, every access)"
+lines R1 "another N warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f64[4]; }\nstruct R { w: f64[5]; }\n$M"
+lines R2 "another T of the same size warns" "warning:<source>:2:8: struct 'R' redefined with a different layout — $RD" "struct R { w: f32[4]; }\nstruct R { w: i32[4]; }\n$M"
+lines R3 "the identical one is silent" "" "struct R { w: f64[4]; }\nstruct R { w: f64[2 + 2]; }\n$M"
+echo "X. the other compilers"
+if timeout 120 "$CC" < src/main_aarch64.cyr > "$T/cc_aarch64" 2> /dev/null && [ -s "$T/cc_aarch64" ] \
+    && timeout 120 "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ]; then
+    chmod +x "$T/cc_aarch64" "$T/cc_cx"
+    for LEG in aarch64 cx pe; do
+        refused X1 2:15 "array field 'w'${EL}'P'" "a struct element" "struct P { a; }\nstruct S { w: P[2]; }\n$M"
+        refused X2 2:38 "$VAL" "the whole field as a value" "${D}fn main(): i64 { var s: S; var a = s.w; return 0; }\n"
+        refused X3 2:34 "cannot copy array field 'g: f32[4]' into 'w: f64[4]' - a whole copy needs the same T[N]" "another T" "${D}fn main(): i64 { var s: S; s.w = s.g; return 0; }\n"
+        refused X4 3:28 "$TMP" "an element of a temporary" "${MK}fn main(): i64 { mk().w[0] = 5; return 0; }\n"
+    done
+else
+    bad "X1-X4: the aarch64 / cx compilers did not build from src/"
+fi
+if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: array_field_refused — $GATE_FAILS row(s) red"; exit 1; fi
+[ "$GATE_ROWS" -ge 70 ] || { echo "FAIL: array_field_refused: $GATE_ROWS rows ran (floor 70)"; exit 1; }
+echo "PASS: array_field_refused — $GATE_ROWS rows: every refusal of an inline array field is one error at its token"

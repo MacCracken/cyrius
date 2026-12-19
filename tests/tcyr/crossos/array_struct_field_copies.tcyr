@@ -1,0 +1,178 @@
+# array_struct_field_copies.tcyr — an inline array field is copied with its struct (6.7.22, the user's D1, 2026-12-18).
+#
+# One struct per by-value class, each holding an array: 3 B and 7 B (an odd word), 8 B (one register), 12 / 13 / 16 B (a
+# pair), 24 and 104 B (an address). Each goes through an assignment, a declaration, a by-value argument (the callee's
+# write stays in the callee), a by-value return, a store into a struct field with guard bytes each side, `*p = s`, a
+# value global with a u8 global declared right after it, and a closure's capture; no two copies share an element. Then
+# the whole-field copy `s.w = t.w`: through every base, in parentheses, in a for step, onto itself, at N = 0, at an odd
+# size, the neighbours kept.
+# WHY A CROSS-HOST TEST: the copies and the by-value classes are emitted per backend. Mutation: `FIELDSZ`
+# (src/frontend/parse/types/struct.cyr) answering one element for an array - every class row is red.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+
+struct C3 { w: u8[3]; }
+struct C7 { a: u8; w: u16[3]; }
+struct C8 { w: f32[2]; }
+struct C12 { w: i32[3]; }
+struct C13 { a: u8; w: u8[12]; }
+struct C16 { w: f64[2]; }
+struct C24 { w: i64[3]; }
+struct C104 { on: bool; w: f32[12]; v: f32[12]; }
+
+struct H3 { g: u8; s: C3; h: u8; }
+struct H7 { g: u8; s: C7; h: u8; }
+struct H8 { g: u8; s: C8; h: u8; }
+struct H12 { g: u8; s: C12; h: u8; }
+struct H13 { g: u8; s: C13; h: u8; }
+struct H16 { g: u8; s: C16; h: u8; }
+struct H24 { g: u8; s: C24; h: u8; }
+struct H104 { g: u8; s: C104; h: u8; }
+
+struct F { g: u8; w: u8[7]; h: u8; v: u8[7]; e: u8[0]; e2: u8[0]; }
+struct FO { k: u8; f: F; p: *F; }
+var gf = F { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+var G3 = C3 { 0, 0, 0 }; var GG3: u8 = 0x5A;
+var G7 = C7 { 0, 0, 0, 0 }; var GG7: u8 = 0x5A;
+var G8 = C8 { 0.0, 0.0 }; var GG8: u8 = 0x5A;
+var G12 = C12 { 0, 0, 0 }; var GG12: u8 = 0x5A;
+var G13 = C13 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; var GG13: u8 = 0x5A;
+var G16 = C16 { 0.0, 0.0 }; var GG16: u8 = 0x5A;
+var G24 = C24 { 0, 0, 0 }; var GG24: u8 = 0x5A;
+var G104 = C104 { false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }; var GG104: u8 = 0x5A;
+
+fn ck(ok, n): i64 { if (ok) { return 0; } return n; }
+
+fn s3(s: C3): i64 { return s.w[0] + s.w[1] * 256 + s.w[2] * 65536; }
+fn w3(s: C3): i64 { s.w[1] = 0; return s3(s); }
+fn m3(): C3 { var r: C3; r.w[0] = 0xF1; r.w[1] = 0xF2; r.w[2] = 0xF3; return r; }
+fn t3(): i64 {
+    var k = 0xF3F2F1; var a = m3(); var b: C3 = a; var c: C3; c = a; var h: H3; h.g = 1; h.h = 2; h.s = a; G3 = a;
+    var d: C3; var p: *C3 = &d; *p = a; var f = || { return s3(a); };
+    var n = ck(w3(a) == 0xF300F1, 1); if (n) { return n; }
+    a.w[2] = 0;
+    return ck(s3(b) == k, 2) + ck(s3(c) == k, 4) + ck(s3(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s3(G3) == k && GG3 == 0x5A, 16) + ck(s3(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s3(a) == 0xF2F1, 128);
+}
+fn s7(s: C7): i64 { return s.a + s.w[0] * 256 + s.w[1] * 0x1000000 + s.w[2] * 0x10000000000; }
+fn w7(s: C7): i64 { s.w[1] = 0; return s7(s); }
+fn m7(): C7 { var r: C7; r.a = 0xF1; r.w[0] = 0xF2F3; r.w[1] = 0xF4F5; r.w[2] = 0xF6F7; return r; }
+fn t7(): i64 {
+    var k = 0xF6F7F4F5F2F3F1; var a = m7(); var b: C7 = a; var c: C7; c = a; var h: H7; h.g = 1; h.h = 2; h.s = a; G7 = a;
+    var d: C7; var p: *C7 = &d; *p = a; var f = || { return s7(a); };
+    var n = ck(w7(a) == 0xF6F70000F2F3F1, 1); if (n) { return n; }
+    a.w[2] = 0;
+    return ck(s7(b) == k, 2) + ck(s7(c) == k, 4) + ck(s7(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s7(G7) == k && GG7 == 0x5A, 16) + ck(s7(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s7(a) == 0xF4F5F2F3F1, 128);
+}
+fn s8(s: C8): i64 { return f64_to(f32_to(s.w[0]) * 2.0) * 100 + f64_to(f32_to(s.w[1]) * 2.0); }
+fn w8(s: C8): i64 { s.w[1] = 0.0; return s8(s); }
+fn m8(): C8 { var r: C8; r.w[0] = 1.5; r.w[1] = 2.5; return r; }
+fn t8(): i64 {
+    var k = 305; var a = m8(); var b: C8 = a; var c: C8; c = a; var h: H8; h.g = 1; h.h = 2; h.s = a; G8 = a;
+    var d: C8; var p: *C8 = &d; *p = a; var f = || { return s8(a); };
+    var n = ck(w8(a) == 300, 1); if (n) { return n; }
+    a.w[0] = 0.0;
+    return ck(s8(b) == k, 2) + ck(s8(c) == k, 4) + ck(s8(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s8(G8) == k && GG8 == 0x5A, 16) + ck(s8(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s8(a) == 5, 128);
+}
+fn s12(s: C12): i64 { return s.w[0] * 10000 + s.w[1] * 100 + s.w[2]; }
+fn w12(s: C12): i64 { s.w[1] = 0; return s12(s); }
+fn m12(): C12 { var r: C12; r.w[0] = 0 - 11; r.w[1] = 22; r.w[2] = 33; return r; }
+fn t12(): i64 {
+    var k = 0 - 107767; var a = m12(); var b: C12 = a; var c: C12; c = a; var h: H12; h.g = 1; h.h = 2; h.s = a; G12 = a;
+    var d: C12; var p: *C12 = &d; *p = a; var f = || { return s12(a); };
+    var n = ck(w12(a) == 0 - 109967, 1); if (n) { return n; }
+    a.w[2] = 0;
+    return ck(s12(b) == k, 2) + ck(s12(c) == k, 4) + ck(s12(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s12(G12) == k && GG12 == 0x5A, 16) + ck(s12(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s12(a) == 0 - 107800, 128);
+}
+fn s13(s: C13): i64 { var t = s.a; for (var i = 0; i < 12; i += 1) { t = t * 3 + s.w[i]; } return t; }
+fn w13(s: C13): i64 { for (var i = 0; i < 12; i += 1) { s.w[i] = 0; } s.a = 0; return s13(s); }
+fn m13(): C13 { var r: C13; r.a = 1; for (var i = 0; i < 12; i += 1) { r.w[i] = 200 + i; } return r; }
+fn t13(): i64 {
+    var a = m13(); var k = s13(a); var b: C13 = a; var c: C13; c = a; var h: H13; h.g = 1; h.h = 2; h.s = a; G13 = a;
+    var d: C13; var p: *C13 = &d; *p = a; var f = || { return s13(a); };
+    var n = ck(w13(a) == 0 && s13(a) == k, 1); if (n) { return n; }
+    a.w[11] = 0;
+    return ck(s13(b) == k, 2) + ck(s13(c) == k, 4) + ck(s13(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s13(G13) == k && GG13 == 0x5A, 16) + ck(s13(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s13(a) == k - 211, 128);
+}
+fn s16(s: C16): i64 { return f64_to(s.w[0] * 2.0) * 100 + f64_to(s.w[1] * 2.0); }
+fn w16(s: C16): i64 { s.w[1] = 0.0; return s16(s); }
+fn m16(): C16 { var r: C16; r.w[0] = 1.5; r.w[1] = 2.5; return r; }
+fn t16(): i64 {
+    var k = 305; var a = m16(); var b: C16 = a; var c: C16; c = a; var h: H16; h.g = 1; h.h = 2; h.s = a; G16 = a;
+    var d: C16; var p: *C16 = &d; *p = a; var f = || { return s16(a); };
+    var n = ck(w16(a) == 300, 1); if (n) { return n; }
+    a.w[0] = 0.0;
+    return ck(s16(b) == k, 2) + ck(s16(c) == k, 4) + ck(s16(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s16(G16) == k && GG16 == 0x5A, 16) + ck(s16(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s16(a) == 5, 128);
+}
+fn s24(s: C24): i64 { return s.w[0] * 10000 + s.w[1] * 100 + s.w[2]; }
+fn w24(s: C24): i64 { s.w[1] = 0; return s24(s); }
+fn m24(): C24 { var r: C24; r.w[0] = 11; r.w[1] = 22; r.w[2] = 33; return r; }
+fn t24(): i64 {
+    var k = 112233; var a = m24(); var b: C24 = a; var c: C24; c = a; var h: H24; h.g = 1; h.h = 2; h.s = a; G24 = a;
+    var d: C24; var p: *C24 = &d; *p = a; var f = || { return s24(a); };
+    var n = ck(w24(a) == 110033, 1); if (n) { return n; }
+    a.w[2] = 0;
+    return ck(s24(b) == k, 2) + ck(s24(c) == k, 4) + ck(s24(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s24(G24) == k && GG24 == 0x5A, 16) + ck(s24(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s24(a) == 112200, 128);
+}
+fn s104(s: C104): i64 { var t = 0; for (var i = 0; i < 12; i += 1) { t = t * 2 + f64_to(f32_to(s.w[i] + s.v[11 - i]) * 2.0); } if (s.on) { return t; } return 0 - t; }
+fn w104(s: C104): i64 { for (var i = 0; i < 12; i += 1) { s.w[i] = 0.0; s.v[i] = 0.0; } return s104(s); }
+fn m104(): C104 { var r: C104; r.on = true; for (var i = 0; i < 12; i += 1) { r.w[i] = f64_from(i) + 0.5; r.v[i] = f64_from(i) * 0.5; } return r; }
+fn t104(): i64 {
+    var a = m104(); var k = s104(a); var b: C104 = a; var c: C104; c = a; var h: H104; h.g = 1; h.h = 2; h.s = a; G104 = a;
+    var d: C104; var p: *C104 = &d; *p = a; var f = || { return s104(a); };
+    var n = ck(k > 1000 && w104(a) == 0 && s104(a) == k, 1); if (n) { return n; }
+    a.w[11] = 0.0;
+    return ck(s104(b) == k, 2) + ck(s104(c) == k, 4) + ck(s104(h.s) == k && h.g == 1 && h.h == 2, 8) + ck(s104(G104) == k && GG104 == 0x5A, 16) + ck(s104(d) == k, 32) + ck(fncall0(f) == k, 64) + ck(s104(a) != k, 128);
+}
+assert_eq(t3(), 0, "3 B: u8[3]");
+assert_eq(t7(), 0, "7 B: a u8 and u16[3]");
+assert_eq(t8(), 0, "8 B: f32[2]");
+assert_eq(t12(), 0, "12 B: i32[3]");
+assert_eq(t13(), 0, "13 B: a u8 and u8[12]");
+assert_eq(t16(), 0, "16 B: f64[2]");
+assert_eq(t24(), 0, "24 B: i64[3]");
+assert_eq(t104(), 0, "104 B: two f32[12]");
+
+# ── the whole field, `s.w = t.w` ──
+fn ff(b): F { var r: F; r.g = 1; r.h = 2; for (var i = 0; i < 7; i += 1) { r.w[i] = b + i; r.v[i] = b + 10 + i; } return r; }
+fn sw(p: *F): i64 { var t = 0; for (var i = 0; i < 7; i += 1) { t = t * 2 + p.w[i]; } if (p.g != 1) { return 0 - 1; } if (p.h != 2) { return 0 - 2; } return t; }
+fn fp(p: *F): *F { return p; }
+var wa = 0;   # sw of ff(20)
+fn c_local(): i64 { var a = ff(20); var b = ff(60); b.w = a.w; a.w[0] = 0; return sw(&b) - wa; }
+fn c_wrap(): i64 { var a = ff(20); var b = ff(60); b.w = ((a.w)); return sw(&b) - wa; }
+fn c_global(): i64 { var a = ff(20); gf = ff(60); gf.w = a.w; a.w = gf.v; var n = sw(&gf) - wa; a.w = gf.w; return n * 10 + sw(&a) - wa; }
+fn c_ptr(p: *F, q: *F): i64 { p.w = q.w; return sw(p) - wa; }
+fn c_ptrs(): i64 { var a = ff(20); var b = ff(60); return c_ptr(&b, &a); }
+fn c_same_struct(): i64 { var a = ff(20); a.v = a.w; a.w[3] = 0; a.w = a.v; return sw(&a) - wa; }
+fn c_self(): i64 { var a = ff(20); a.w = a.w; return sw(&a) - wa; }
+fn c_chain(): i64 {
+    var a = ff(20); var o: FO; o.f = ff(60); o.p = &a;
+    o.f.w = o.p.w; o.p.w = o.f.v; o.p.w = o.f.w;
+    var q: *F = &o + offsetof(FO, f);
+    return (sw(q) - wa) * 10 + sw(&a) - wa;
+}
+fn c_call(): i64 { var b = ff(60); b.w = ff(20).w; return sw(&b) - wa; }
+fn c_callp(): i64 { var a = ff(20); var b = ff(60); b.w = fp(&a).w; fp(&a).w = b.v; fp(&a).w = fp(&b).w; return (sw(&b) - wa) * 10 + sw(&a) - wa; }
+fn c_step(): i64 { var a = ff(20); var b = ff(60); var i = 0; for (i = 0; i < 1; b.w = a.w) { i += 1; } return sw(&b) - wa; }
+fn c_capture(): i64 { var a = ff(20); var f = || { var b = ff(60); b.w = a.w; a.w = b.v; return sw(&b); }; return fncall0(f) - wa + sw(&a) - wa; }
+fn c_zero(): i64 { var a = ff(20); a.e = a.e2; return sw(&a) - wa; }
+fn wsum(): i64 { var a = ff(20); return sw(&a); }
+wa = wsum();
+assert(wa > 1000, "the checksum sees the elements");
+assert_eq(c_local(), 0, "between locals, no element shared");
+assert_eq(c_wrap(), 0, "in parentheses");
+assert_eq(c_global(), 0, "into and out of a global");
+assert_eq(c_ptrs(), 0, "through two *S");
+assert_eq(c_same_struct(), 0, "between two fields of one struct");
+assert_eq(c_self(), 0, "onto itself");
+assert_eq(c_chain(), 0, "chains, through a *S field");
+assert_eq(c_call(), 0, "from a call's struct result");
+assert_eq(c_callp(), 0, "from and into a : *S call's result");
+assert_eq(c_step(), 0, "a for step");
+assert_eq(c_capture(), 0, "from a captured struct, inside the closure");
+assert_eq(c_zero(), 0, "N = 0 copies nothing");
+var tf = F { 1, 60, 60, 60, 60, 60, 60, 60, 2, 70, 70, 70, 70, 70, 70, 70 };
+var ts = F { 1, 20, 21, 22, 23, 24, 25, 26, 2, 0, 0, 0, 0, 0, 0, 0 };
+tf.w = ts.w;
+assert_eq(sw(&tf) - wa, 0, "after the first statement at top level");
+assert_eq(tf.v[0], 70, "the next array kept");
+var r = assert_summary();

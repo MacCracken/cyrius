@@ -531,6 +531,7 @@ DECLARED one (6.7.8): `h.p[i]` for a field `p: *T` (of a local, a global, a `*H`
 callee declared `: *T` — through a fn pointer too when the callee is written `&f` (6.7.15, the user's
 decision D31, 2026-10-18: `fncall0(&bp)[1]`, `callptr(&bp)[1]`). The base is evaluated first — the field read, the call made once — and
 then the index; `f()[i] = v`, `h.p[i] += 1` and both in a `for` step store through the pointer.
+A field declared as an array takes one as well, `s.w[i]` (6.7.22, [Array fields](#array-fields-name-tn-6722)).
 A pointer laundered through an untyped name (`var q = p;`) is a plain word and takes no
 subscript. Through a narrow `*T` (`*u8`..`*u32`, `*i8`..`*i32`, `*f32`) `*p` is `p[0]` (6.7.8,
 [Pointers](#pointers)).
@@ -549,13 +550,14 @@ Refused, by name (`cannot subscript 'a': ...`):
 - an **untyped name or a scalar** — it is not a typed array, a `*T` or a slice local;
 - a `u128` element, which does not fit one register (use `load64`/`store64`
   on its two halves) — and `*pu` through a `*u128` is refused alike (6.7.15, *Pointers*);
-- a **field that is no `*T`** (`cannot subscript field 'n': it is not a *T field`) and a **call
+- a **field that is no `*T` and no array** (`cannot subscript field 'n': it is not a *T field or a T[N] field`)
+  and a **call
   whose callee is not declared `: *T`** (`cannot subscript the result of 'f': ...`) — a builtin
   (`load64(..)`), and `callptr` / `fncallN` whose callee is not written `&f` (`fncall0(fp)[1]`)
   included; a parenthesised expression or a literal
   (`(p + 1)[i]`): name the pointer first, `var q: *T = p + 1; q[i]`;
-- `a[i][j]` — a subscript's result is an element, not an array — and `&a[i]`: write
-  `&a + i * sizeof(T)` (or `p + i`).
+- `a[i][j]` and `a[i].x` — a subscript's result is an element, not an array or a struct — and `&a[i]`:
+  write `&a + i * sizeof(T)` (or `p + i`).
 
 ⚠ Before 6.7.8 a pointer (`var p: *i64`) and an `f64` / `f32` / `bool` element array were
 refused here; `p[i]` was spelled `load16(p + i * 2)` and an `f32[N]` element
@@ -1802,6 +1804,7 @@ A field is untyped (`x;`, 8 bytes, i64) or annotated `x: T`, where `T` is one of
 | `Vec` / `Vec<T>` | 8 | A handle. A bare `Vec` is the file's own `struct Vec` / `union Vec` when one is declared above the field; declared below it, the field is refused by name (6.7.13, below). |
 | `*T` (any type name `T`) | 8 | A pointer: `p.f + n` steps `sizeof(T)` (see [Pointers](#pointers)). Since 6.6.17. |
 | a tuple `(T1, T2, ..)` | 8 × elements | Stored **inline**, an anonymous struct of 8-byte slots: `h.p.0`, `h.p = (1, 2);`. Since 6.7.7 — see [Tuples](#tuples). |
+| an array `T[N]` | N × `sizeof(T)` | Stored **inline**: `w: f32[12];`, its elements `s.w[i]`. Since 6.7.22 — see [Array fields](#array-fields-name-tn-6722). |
 | `dyn Tr` | 16 | Two opaque words, stored inline; formed or copied whole (`h.o = &p;`) and called through (`h.o.m()`). A struct local holding one is declared with its value. Not in a generic struct, a union or a `#derive`d struct. Since 6.7.8 — see [Trait objects](#trait-objects-dyn-678). |
 | a type parameter of the struct being declared (`struct Box<T> { v: T; }`) | per instance | |
 
@@ -1872,6 +1875,54 @@ would turn those into float compares with different NaN and ±0 answers. When yo
 arithmetic on a getter's result, hold it in an `f64` variable (`var x: f64 = P_x(&p);`) or use
 the field directly. Since 6.6.11 a plain copy of the field is typed as well: `var t = p.y;`
 makes `t` an `f64`, where it used to be an untyped `i64` holding the bits.
+
+### Array fields: `name: T[N]` (6.7.22)
+
+A struct or union field can be a fixed array, stored inside the struct and subscripted like a local one (the user's
+decision D1, 2026-12-18; proposals/2026-12-02-inline-fixed-array-struct-fields.md):
+
+```cyrius
+struct Ledger { active: bool; offset: f32[12]; mult: f32[12]; }    # 8 + 48 + 48 = 104 bytes
+
+fn scale(p: *Ledger, k: f32): i64 {
+    for (var i = 0; i < 12; i += 1) { p.mult[i] *= k; }            # through a pointer
+    return 0;
+}
+fn main(): i64 {
+    var l: Ledger;
+    l.active = true;
+    for (var i = 0; i < 12; i += 1) { l.offset[i] = 0.5; l.mult[i] = 2.0; }
+    scale(&l, f32_from(1.5));
+    var m: Ledger = l;             # the elements are copied with the struct
+    l.mult[0] = 9.0;               # m.mult[0] is still 3.0
+    l.offset = m.mult;             # a whole array field from a field of the same T[N]
+    return f64_to(f32_to(l.offset[0]));                            # 3
+}
+```
+
+- **The element `T`** is an integer (`i8`..`i64`, `u8`..`u64`), `f64`, `f32` or `bool`. Any other is refused by name
+  (`array field 'w' takes an integer, f64, f32 or bool element, not 'Pt'`): a struct, a pointer, `Str`, `cstring`, an
+  enum, a vector, `u128`, a tuple, a `dyn`, `Vec`. An array field in a generic struct is refused too.
+- **`N`** is an integer const expression, as the size of `var a: T[N]` is (a literal, a `const`, an enum constant,
+  `sizeof`, arithmetic). `N * sizeof(T)` stays under 2 GiB, and so does the whole struct. `N` may be 0: the field takes
+  no byte. One dimension only: `m: f32[4][4]` is refused, declare `m: f32[16]`.
+- **Storage** is N × `sizeof(T)` bytes, packed like every field: an `f32[4]` after a `u8` starts at offset 1, and the
+  next field follows the last element. `sizeof(S)`, `offsetof(S, f)`, a `*S`'s step and the by-value class all count
+  it. In a union it is one member (`union U { b: u8[8]; f: f64; }`).
+- **`s.w[i]`** is read, assigned and compound-assigned as a local `T[N]`'s element is ([Subscripts](#subscripts-ai-6612-pi-678)):
+  through a struct variable, a `*S`, `self`, a chain (`a.b.w[i]`, `n.next.w[i]`), a closure's capture and a call's
+  result (`mk().w[i]` is read; assigning into that temporary is refused, `gp().w[i] = v` through a `: *S` call stores).
+  Under the [bounds-checked mode](#the-bounds-checked-mode-678) it is checked against the exact N, through a pointer
+  as well.
+- **The whole field** `s.w` is not a value (`array field 'w' used as a value - ...`). One thing is done with it: it is
+  assigned from another field of the identical `T[N]`, which copies every byte. No function takes or returns a `T[N]`;
+  pass `&s + offsetof(S, w)` and N. Nor is its address taken: `&s.w` is refused as every `&x.f` is, with the spelling
+  to use (`var q: *f32 = &s + offsetof(Ledger, mult);`).
+- **A positional literal** lists the elements where the field stands, as a nested struct's fields are listed:
+  `struct Ring { head; slot: i64[3]; }`, `Ring { 0, 7, 8, 9 }`. One value short is `missing struct field in
+  initializer`. The named form (`Ring { head: 0, ... }`) takes no array field, as it takes no nested struct. A global's
+  literal of constants is in the program image.
+- **A `#derive`** on a struct with an array field is refused by name.
 
 ### Field offsets: `offsetof(T, f)` (6.7.21)
 
@@ -3657,6 +3708,7 @@ be defined in every object). Every hosted target carries it: x86-64 and aarch64 
 | Subscript | Checked against |
 |---|---|
 | `a[i]` on `var a: T[N]` — local, global, static-storage local, capture, a generic `T[N]` instance | the declared `N`: `0 <= i < N` (a `u8[5]` is 5 elements, not its 8-byte slot) |
+| `s.w[i]` on a field `w: T[N]` (6.7.22) — of a struct value, through a `*S`, a chain, a capture | the declared `N`, as above |
 | `s[i]` on a slice — read, `=`, `OP=`, the `for` step | its length: `0 <= i < s.len` |
 | `p[i]` on a `*T` — a name, `h.p[i]`, `f()[i]`, `o.m()[i]` | a NEGATIVE index only — a pointer has no extent; `slice<T>` is the checked spelling |
 

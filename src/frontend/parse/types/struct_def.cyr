@@ -829,6 +829,7 @@ fn _sfield_tup(S, si, fnoff, uni): i64 {
 fn _sfield_ty(S, si, fnoff, uni, stp, own): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+    if (TOKTYP(S, GTI(S) + 1) == 28) { return _sfield_arr(S, si, fnoff); }   # 6.7.22: `w: f32[12]`
     var tnoff = PEEKV(S);
     # v6.3.10 (generic structs): a field `: T` under an active instance binding resolves to the concrete type —
     # canonical token <0 = scalar -width, >0 = struct sid. Inert (no binding) → the normal field parse.
@@ -939,6 +940,7 @@ fn _sdef_fields(S, si, uni, stp, own): i64 {
             elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, uni); }   # 6.7.7: `: (T, ..)`
             elif (PEEKT(S) == 49) { _sfield_ty(S, si, fnoff, uni, stp, own); }
             else { ADDFIELD(S, si, fnoff); }
+            if (PEEKT(S) == 28) { _sfield_arr_stray(S, fnoff, fti); }   # 6.7.22: `p: *T[4]`, `a[4]`
             _fld_nti_note(S, si, fc0, fti);   # 6.7.20
             _fld_sep(S, uni);   # 6.7.16 (D69): `;` between fields
         }
@@ -981,6 +983,7 @@ fn PARSE_STRUCT_DEF(S): i64 {
     _sdef_tp_ti = _sv_tp_ti;
     if (_sdef_bb > 0) { SSBB(S, si, _sdef_bb); }   # 6.7.1 (C3)
     _sdef_bb = _sv_sbb;
+    _sdef_over(S, sid, _sname_ti);   # 6.7.22
     _chk_struct_redef(S, _sprev, sid, _sname_ti);
     return 0;
 }
@@ -1005,6 +1008,7 @@ fn PARSE_UNION_DEF(S): i64 {
     S64(S + 0x1A8018 + si * 8, 1 << 63);
     _sdef_fields(S, si, 1, 0, noff);
     _sdef_tp_ti = _sv_tp_ti;
+    _sdef_over(S, sid, _uname_ti);   # 6.7.22
     _chk_struct_redef(S, _uprev, sid, _uname_ti);
     return 0;
 }

@@ -90,6 +90,8 @@
 #   V1-V4 the violation — an array (u8[5] at runtime 5: the EXACT N), a `*T` (`[0, ...)`), a slice
 #       (its length) and a file the entry includes (named by its include path) — exit 134 and exactly
 #       the one line, on x86 (plain, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm), PE (wine)
+#   AF1-AF5 (6.7.22) an inline array field `w: f64[12]` — of a struct value, through a `*S`, a chain's `*S` field, a
+#       call's result, a closure's capture — against its exact N, on V1-V4's legs; K1h-K1j K2e its constant index
 #   AG  agnos: the checker writes with agnos's #1 and exits with agnos's #0 (run here: the line, then
 #       the program's own exit 5 — a Linux exit 60 would be 134)
 #   W   tests/tcyr/crossos/bounds_mode_in_range.tcyr (nothing trips: every checked shape at 0 and
@@ -630,6 +632,20 @@ vleg V1 va "bounds: index 5 out of [0, 5) at <source>:4" "$T"
 vleg V2 vp "bounds: index -4 out of [0, ...) at <source>:5" "$T"
 vleg V3 vs "bounds: index 4 out of [0, 4) at <source>:7" "$ROOT"
 vleg V4 vi "bounds: index 3 out of [0, 3) at vinc.cyr:3" "$T"
+# AF (6.7.22) — AN INLINE ARRAY FIELD `w: T[N]` is checked against its exact N, as a typed array is, however the struct
+# is reached: a value, a `*S`, a chain through a `*S` field, a call's result, a closure's capture; a store and an OP=.
+# The element after it is another field's, so nothing else would notice.
+AFS='struct S { n; w: f64[12]; k; }\nstruct O { p: *S; s: S; }\n'
+printf "#bounds\n${AFS}fn f(i): i64 {\n    var s: S;\n    s.w[i] = 1.0;\n    return 3;\n}\nsyscall(60, f(12));\n" > "$T/af1.cyr"
+printf "#bounds\n${AFS}fn g(p: *S, i): i64 {\n    return f64_to(p.w[i]);\n}\nfn f(i): i64 { var s: S; return g(&s, i); }\nsyscall(60, f(12));\n" > "$T/af2.cyr"
+printf "#bounds\n${AFS}fn f(i): i64 {\n    var s: S; var o: O; o.p = &s;\n    o.p.w[i] += 1.0;\n    return 3;\n}\nsyscall(60, f(0 - 1));\n" > "$T/af3.cyr"
+printf "#bounds\n${AFS}fn mk(): S { var s: S; return s; }\nfn f(i): i64 {\n    return f64_to(mk().w[i]);\n}\nsyscall(60, f(13));\n" > "$T/af4.cyr"
+printf "#bounds\ninclude \"lib/alloc.cyr\"\n${AFS}fn f(i): i64 {\n    var o: O; o.s.n = 1;\n    var c = |j| {\n        return f64_to(o.s.w[j]);\n    };\n    return fncall1(c, i);\n}\nsyscall(60, f(12));\n" > "$T/af5.cyr"
+vleg AF1 af1 "bounds: index 12 out of [0, 12) at <source>:6" "$T"
+vleg AF2 af2 "bounds: index 12 out of [0, 12) at <source>:5" "$T"
+vleg AF3 af3 "bounds: index -1 out of [0, 12) at <source>:6" "$T"
+vleg AF4 af4 "bounds: index 13 out of [0, 12) at <source>:6" "$T"
+vleg AF5 af5 "bounds: index 12 out of [0, 12) at <source>:8" "$ROOT"
 
 # ── AG: agnos (an x86 ELF with its own numbers): the checker writes with agnos's write #1 and
 # exits with agnos's exit #0. Run on THIS Linux host, #1 is write (the line appears) and #0 is
@@ -739,6 +755,14 @@ kw "K1d a[(K - 1) * 2]: the evaluator's value (8)" '    var x = a[(K - 1) * 2];\
 kw "K1e a[E9 - 4] (an enum constant)" '    a[E9 - 4] += 1;\n' "$KW"
 kw "K1f p[0 - 1] on a *u8: negative" '    var p: *u8 = &a;\n    p[0 - 1] = 1;\n' "index -1 is negative for 'p' (an error under the bounds-checked mode)"
 kw "K1g a[-1] (unary minus)" '    var y = a[-1];\n' "index -1 is out of range [0, 5) for 'a'"
+# 6.7.22: an inline array field's constant index, by the same rule.
+KF='    var t: KS;\n'
+KA0="$KA"; KA='struct KS { n; w: i32[5]; }\n'"$KA"
+kw "K1h t.w[K] on an i32[5] field, mode off: a warning" "$KF"'    t.w[K] = 1;\n' "index 5 is out of range [0, 5) for 'w' (an error under the bounds-checked mode)"
+ke "K1i ... under the mode: an error" "$KF"'    var p: *KS = &t;\n    p.w[K] = 1;\n' "index 5 is out of range [0, 5) for 'w' (the bounds-checked mode" CYRIUS_BOUNDS=1
+kw "K1j ... under the mode inside @unsafe: a warning" "$KF"'    @unsafe { t.w[0 - 1] = 1; }\n' "index -1 is out of range [0, 5) for 'w'" CYRIUS_BOUNDS=1
+kn "K2e t.w[0], t.w[K - 1]: in range, no diagnostic" "$KF"'    t.w[0] = 1;\n    t.w[K - 1] = t.w[0];\n' CYRIUS_BOUNDS=1
+KA="$KA0"
 kn "K2a a[4], a[K - 1], a[E9 - 5], p[7]: in range, no diagnostic" '    var p: *u8 = &a;\n    a[4] = 1;\n    a[K - 1] = a[E9 - 5];\n    p[7] = 1;\n'
 kn "K2b a local K shadows the const: a variable, no constant (run-time check)" '    var K = 7;\n    var y = a[K - 7];\n    @unsafe { y = a[K]; }\n' CYRIUS_BOUNDS=1
 kn "K2c a[K / 1], a[K << 0]: not the rule's shapes (run-time checked)" '    var y = a[K / 1] + a[K << 0];\n' CYRIUS_BOUNDS=1

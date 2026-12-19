@@ -523,37 +523,58 @@ fn _spc_fields(S, si, base, d): i64 {
             if (GETFCOUNT(S, ft - 1) == 0) { _spc_ok = 0; return 0; }
             if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
             _spc_fields(S, ft - 1, off, d);
-        } else { _spc_leaf(S, si, fi, off, d); }
+        } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
+        else { _spc_leaf(S, si, fi, off, d); }
         fi = fi + 1;
     }
     return 0;
 }
 fn _spc_leaf(S, si, fi, off, d): i64 {
     var ft = GETFTYPE(S, si, fi);
-    if (ft > 0 || ft < 0 - 8) { _spc_ok = 0; return 0; }   # Str (> 0), u128 / Vec (< -8)
+    if (ft > 0 || ft < 0 - 8) { _spc_ok = 0; return 0; }   # Str (> 0), u128 / Vec (< -8), a named array (6.7.22)
+    var tm = 31;   # 6.7.7: a tuple literal's last element ends at its `)`
+    if (_spc_cl == 11) { if (fi == GETFCOUNT(S, si) - 1) { tm = 11; } }
+    var v = _spc_val(S, GFFK(S, si, fi), tm);
+    if (_spc_ok == 1) { if (d != 0) { _gai_put(d + off, FIELDSZ(S, ft), v); } }
+    return 0;
+}
+# An array field's N elements at `off`, at its stride (6.7.22).
+fn _spc_arr(S, ft, off, d): i64 {
+    var w = _ek_w(ARR_ED(ft));
+    var k = _ek_fk(ARR_ED(ft)) & 15;
+    var n = ARR_N(ft);
+    var i = 0;
+    while (i < n) {
+        var v = _spc_val(S, k, 31);
+        if (_spc_ok == 0) { return 0; }
+        if (d != 0) { _gai_put(d + off + i * w, w, v); }
+        i = i + 1;
+    }
+    return 0;
+}
+# The constant at `_spc_ti` for a leaf of float kind `k` (0 an integer or a bool), ended by a `,`, the literal's `}` or
+# token `tm`; its separator stepped. `_spc_ok` 0 when it is none.
+fn _spc_val(S, k, tm): i64 {
     var ti = _spc_ti;
     var v = 0;
     _gai_ok = 0;
-    if (GFFK(S, si, fi) != 0) { v = _gai_flit(S, ti); }
+    if (k != 0) { v = _gai_flit(S, ti); }
     if (_gai_ok == 1) {
         ti = ti + 1;
         if (TOKTYP(S, ti - 1) == 7) { ti = ti + 1; }
         # An f32 field holds binary32 bits (the replayed store rounds, _f32_init_round): an x86
         # kernel runs that store after its program, so it read 1.5's binary64 bits (0.0). CHANGELOG [6.7.10]
-        if (GFFK(S, si, fi) == 2) { v = _gai_f32(v); }
+        if (k == 2) { v = _gai_f32(v); }
     } else {
-        var tm = 31;   # 6.7.7: a tuple literal's last element ends at its `)`
-        if (_spc_cl == 11) { if (fi == GETFCOUNT(S, si) - 1) { tm = 11; } }
         _cf_enum = 1;
         v = _CF_TRY(S, ti, tm);
         _cf_enum = 0;
         if (_cf_ok == 0) { _spc_ok = 0; return 0; }
         ti = _cf_ti;
     }
-    if (d != 0) { _gai_put(d + off, FIELDSZ(S, ft), v); }
     if (TOKTYP(S, ti) == 31) { ti = ti + 1; }
     _spc_ti = ti;
-    return 0;
+    return v;
 }
 
 # ⛔ 6.7.15 — A BAKED STRUCT LITERAL IS NOT STORED AGAIN AT STARTUP (issues/2026-10-16-zone-struct-literal-baked-and-

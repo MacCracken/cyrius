@@ -801,6 +801,9 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
             PP_DTUP(S, base, PP_DTRIV(base, p + 1, end), end, fc);   # 6.7.7 (B4): a tuple field type
             p = PP_DTYPE(base, p + 1, end, S + 0x1FE000 + fc * 32);
             p = PP_DTRIV(base, p, end);
+            # 6.7.22: an inline array field `w: T[N]` has no codec and no accessor yet; the walk stopped at its `[`, and
+            # every field after it silently lost its derived code. CHANGELOG [6.7.22]
+            if (p < end) { if (load8(base + p) == 91) { PP_DREFUSE(S, fc, "' is an array (in the declaration of ", 37); } }
         }
     }
     # `= value` is enum-member syntax only; in a struct it stops the walk.

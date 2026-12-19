@@ -1,0 +1,280 @@
+# array_struct_fields.tcyr — inline array fields, `name: T[N]` in a struct or union (6.7.22, the user's D1, 2026-12-18;
+# proposals/2026-12-02-inline-fixed-array-struct-fields.md): layout and element access.
+#
+# The elements sit inside the struct at stride sizeof(T), packed like every field; `s.w[i]` reads, stores and
+# compound-assigns one as a local `T[N]`'s element. The rows:
+#   * every element type: sizeof, the next field's offset, the first and last element, the neighbours each side kept, a
+#     sign- or zero-extended read, a store and an OP= that wrap at the element's width;
+#   * every base: a local, a global, a `*S`, `self`, a chain, a `*S` field's hop, a closure's capture, a call's result
+#     (by value and `: *S`), a pointer into an array of structs, after the first statement at top level;
+#   * every context: a for step, a nested subscript as the index, an argument, a condition, a tail call, a generic;
+#   * after a u8 (unaligned), in a union, at N = 0 and N = 1, a const / enum / sizeof N, an offset past 4095 and past
+#     16 MB (aarch64's two wider add forms).
+# WHY A CROSS-HOST TEST: each element's address and width are emitted per backend, and the array after a u8 is unaligned.
+# The refusals are tests/gates/frontend/array_field_refused.sh; the bounds mode is bounds_mode_checked.sh's AF rows.
+# Mutation: `_fld_sub_store` loading through the field (ELOAD64 for an array too) - this file crashes; `ARR_ED` read
+# without its sign bit - "i8: sign-extended" is red.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+
+const AF_N = 4;
+enum AfSz { AF_THREE = 3; }
+
+struct AfI8 { g: u8; w: i8[5]; h: u8; }
+struct AfI16 { g: u8; w: i16[5]; h: u8; }
+struct AfI32 { g: u8; w: i32[5]; h: u8; }
+struct AfI64 { g: u8; w: i64[5]; h: u8; }
+struct AfU8 { g: u8; w: u8[5]; h: u8; }
+struct AfU16 { g: u8; w: u16[5]; h: u8; }
+struct AfU32 { g: u8; w: u32[5]; h: u8; }
+struct AfU64 { g: u8; w: u64[5]; h: u8; }
+struct AfF32 { g: u8; w: f32[5]; h: u8; }
+struct AfF64 { g: u8; w: f64[5]; h: u8; }
+struct AfBool { g: u8; w: bool[5]; h: u8; }
+
+#assert sizeof(AfI8) == 7
+#assert sizeof(AfI16) == 12
+#assert sizeof(AfI32) == 22
+#assert sizeof(AfI64) == 42
+#assert sizeof(AfF32) == 22
+#assert sizeof(AfF64) == 42
+#assert sizeof(AfBool) == 42
+#assert offsetof(AfU16, h) == 11
+#assert offsetof(AfF32, w) == 1
+
+struct Ledger { active: bool; offset: f32[12]; mult: f32[12]; }
+#assert sizeof(Ledger) == 104
+#assert offsetof(Ledger, mult) == 56
+
+struct AfN { a: i32[AF_N]; b: u16[AF_THREE]; c: u8[sizeof(i64) / 2 + 1]; d: i64; }
+#assert sizeof(AfN) == 35
+struct AfZ { a; z: f64[0]; b; }
+#assert sizeof(AfZ) == 16
+#assert offsetof(AfZ, b) == 8
+struct AfOne { v: i32[1]; }
+#assert sizeof(AfOne) == 4
+union AfU { b: u8[8]; f: f64; h: u16[4]; }
+#assert sizeof(AfU) == 8
+struct AfIn { n; w: i64[3]; }
+struct AfOut { k; inn: AfIn; p: *AfIn; m: i64[2]; }
+struct AfBig { pad: u8[5000]; w: i32[4]; far: u8[17000000]; z: i64[2]; }
+
+impl AfIn {
+    fn get(self, i): i64 { return self.w[i]; }
+    fn put(self, i, v): i64 { self.w[i] = v; self.w[i] += 1; return 0; }
+}
+
+var ag = AfIn { 0, 0, 0, 0 };
+var ago = AfOut { 0, ag, 0, 0, 0 };
+var agf = AfF32 { 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0 };
+
+# ── every element type ──
+fn t_i8(): i64 {
+    var s: AfI8; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0 - 3; s.w[4] = 127; s.w[4] += 1;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0 - 3) { return 3; } if (s.w[4] != 0 - 128) { return 4; }
+    return 0;
+}
+fn t_i16(): i64 {
+    var s: AfI16; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0 - 300; s.w[4] = 32767; s.w[4] += 1;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0 - 300) { return 3; } if (s.w[4] != 0 - 32768) { return 4; }
+    return 0;
+}
+fn t_i32(): i64 {
+    var s: AfI32; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0 - 70000; s.w[4] = 0x7FFFFFFF; s.w[4] += 1;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0 - 70000) { return 3; } if (s.w[4] != 0 - 0x80000000) { return 4; }
+    return 0;
+}
+fn t_i64(): i64 {
+    var s: AfI64; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0 - 7; s.w[4] = 0x123456789ABCDEF; s.w[4] -= 0xF;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0 - 7) { return 3; } if (s.w[4] != 0x123456789ABCDE0) { return 4; }
+    return 0;
+}
+fn t_u8(): i64 {
+    var s: AfU8; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 200; s.w[4] = 250; s.w[4] += 10;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 200) { return 3; } if (s.w[4] != 4) { return 4; }
+    return 0;
+}
+fn t_u16(): i64 {
+    var s: AfU16; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0xFFFE; s.w[4] = 0xFFFF; s.w[4] += 2;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0xFFFE) { return 3; } if (s.w[4] != 1) { return 4; }
+    return 0;
+}
+fn t_u32(): i64 {
+    var s: AfU32; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0xFFFFFFFE; s.w[4] = 0xFFFFFFFF; s.w[4] += 2;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0xFFFFFFFE) { return 3; } if (s.w[4] != 1) { return 4; }
+    return 0;
+}
+fn t_u64(): i64 {
+    var s: AfU64; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 0 - 1; s.w[4] = 5; s.w[4] *= 3;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (s.w[0] != 0 - 1) { return 3; } if (s.w[4] != 15) { return 4; }
+    return 0;
+}
+fn t_f32(): i64 {
+    var s: AfF32; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 1.5; s.w[4] = 0.1; s.w[4] *= f32_from(2.0);
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (f64_to(f32_to(s.w[0] + s.w[0])) != 3) { return 3; }
+    if (load32(&s + 1) != 0x3FC00000) { return 4; }            # binary32 1.5
+    if (load32(&s + 17) != 0x3E4CCCCD) { return 5; }           # binary32 0.1 + 0.1
+    return 0;
+}
+fn t_f64(): i64 {
+    var s: AfF64; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = 1.5; s.w[4] = 2.25; s.w[4] += 0.25;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (f64_to(s.w[0] * 2.0) != 3) { return 3; }
+    if (s.w[4] < s.w[0]) { return 4; }
+    if (f64_to(s.w[4] * 4.0) != 10) { return 5; }
+    return 0;
+}
+fn t_bool(): i64 {
+    var s: AfBool; s.g = 0x5A; s.h = 0xA5;
+    s.w[0] = true; s.w[4] = s.w[0] && false; s.w[1] = 3 > 2;
+    if (s.g != 0x5A) { return 1; } if (s.h != 0xA5) { return 2; }
+    if (!s.w[0]) { return 3; } if (s.w[4]) { return 4; } if (!s.w[1]) { return 5; }
+    return 0;
+}
+assert_eq(t_i8(), 0, "i8: sign-extended, its own byte");
+assert_eq(t_i16(), 0, "i16 after a u8");
+assert_eq(t_i32(), 0, "i32 after a u8");
+assert_eq(t_i64(), 0, "i64 after a u8");
+assert_eq(t_u8(), 0, "u8: zero-extended, wraps at 8 bits");
+assert_eq(t_u16(), 0, "u16");
+assert_eq(t_u32(), 0, "u32");
+assert_eq(t_u64(), 0, "u64");
+assert_eq(t_f32(), 0, "f32: binary32 bits, an f64 rounds in");
+assert_eq(t_f64(), 0, "f64: a float value");
+assert_eq(t_bool(), 0, "bool");
+
+# ── every operator ──
+fn t_ops(): i64 {
+    var s: AfIn;
+    s.w[1] = 100; s.w[1] += 5; s.w[1] -= 1; s.w[1] *= 2; s.w[1] /= 4; s.w[1] %= 50;      # 2
+    s.w[1] |= 12; s.w[1] &= 10; s.w[1] ^= 3; s.w[1] <<= 4; s.w[1] >>= 1; s.w[1] >>>= 1;  # 36
+    return s.w[1];
+}
+assert_eq(t_ops(), 36, "all eleven compound operators");
+
+# ── every base ──
+fn b_ptr(p: *AfIn, i): i64 { p.w[i] = 40 + i; p.w[i] += 2; return p.w[i]; }
+fn t_local(): i64 { var s: AfIn; s.n = 9; for (var i = 0; i < 3; i += 1) { s.w[i] = i * 10; } return s.n * 1000 + s.w[0] + s.w[1] + s.w[2]; }
+fn t_global(): i64 { ag.n = 9; for (var i = 0; i < 3; i += 1) { ag.w[i] = i * 10 + 1; } return ag.n * 1000 + ag.w[0] + ag.w[1] + ag.w[2]; }
+fn t_ptr(): i64 { var s: AfIn; return b_ptr(&s, 1) * 100 + s.w[1]; }
+fn t_self(): i64 { var s: AfIn; s.put(2, 6); return s.get(2) * 10 + s.w[2]; }
+fn t_chain(): i64 { var o: AfOut; o.k = 1; o.inn.w[2] = 5; o.inn.w[2] += 1; o.m[0] = 7; return o.inn.w[2] * 10 + o.m[0] + o.k; }
+fn t_hop(): i64 { var s: AfIn; var o: AfOut; o.p = &s; o.p.w[1] = 8; o.p.w[1] *= 3; return s.w[1] * 10 + (o.p.w[1] - 20); }
+fn t_chain_g(): i64 { ago.inn.w[0] = 3; ago.p = &ag; ago.p.w[0] = 4; ago.m[1] = 5; return ago.inn.w[0] * 100 + ag.w[0] * 10 + ago.m[1]; }
+fn mk_in(v): AfIn { var s: AfIn; s.n = v; s.w[0] = v + 1; s.w[1] = v + 2; s.w[2] = v + 3; return s; }
+fn mk_one(v): AfOne { var s: AfOne; s.v[0] = v; return s; }
+fn gp_in(): *AfIn { return &ag; }
+fn t_call(): i64 { var i = 2; return mk_in(10).w[i] * 10 + mk_in(1).w[0]; }
+fn t_call1(): i64 { return mk_one(0 - 5).v[0]; }
+fn t_callp(): i64 { gp_in().w[1] = 60; gp_in().w[1] += 4; return gp_in().w[1] + ag.w[1]; }
+fn t_capture(): i64 {
+    var s: AfIn; s.n = 2; s.w[0] = 1; s.w[1] = 2; s.w[2] = 3;
+    var f = |k| { s.w[k] += 10; return s.w[0] + s.w[1] + s.w[2]; };
+    var a = fncall1(f, 1);
+    return a * 100 + s.w[1];       # the closure's copy changed, not s
+}
+fn t_structs(): i64 {
+    var a: AfIn[3];
+    var p: *AfIn = &a;
+    for (var i = 0; i < 3; i += 1) { var q: *AfIn = p + i; q.n = i; for (var j = 0; j < 3; j += 1) { q.w[j] = i * 10 + j; } }
+    var r: *AfIn = p + 2;
+    return r.w[2] * 100 + (p + 1).w[1] + r.n;
+}
+assert_eq(t_local(), 9030, "a local struct");
+assert_eq(t_global(), 9033, "a global struct");
+assert_eq(t_ptr(), 4343, "through a *S, the caller's struct written");
+assert_eq(t_self(), 77, "through self");
+assert_eq(t_chain(), 68, "a chain a.b.w[i]");
+assert_eq(t_hop(), 244, "a chain through a *S field");
+assert_eq(t_chain_g(), 345, "a global's chain, and through its *S field");
+assert_eq(t_call(), 132, "a call's struct result");
+assert_eq(t_call1(), 0 - 5, "a 4-byte struct result");
+assert_eq(t_callp(), 128, "a : *S call's result, read and stored through");
+assert_eq(t_capture(), 1602, "a closure's captured copy");
+assert_eq(t_structs(), 2213, "an array of structs holding arrays, through a pointer");
+
+# ── every context ──
+fn id2(a, b): i64 { return a * 100 + b; }
+fn gmax<T>(a: T, b: T): T { if (a > b) { return a; } return b; }
+fn t_step(): i64 { var s: AfIn; var n = 0; for (s.w[0] = 0; s.w[0] < 5; s.w[0] += 1) { n += s.w[0]; } for (s.w[1] = 3; s.w[1] > 0; s.w[1] = s.w[1] - 1) { n += 100; } return n; }
+fn t_index(): i64 { var s: AfIn; s.w[0] = 2; s.w[2] = 1; s.w[1] = 77; return s.w[s.w[s.w[0]]]; }
+fn t_index2(): i64 { var s: AfIn; var o: AfOut; s.w[1] = 2; o.inn.w[2] = 9; o.inn.w[s.w[1]] = o.inn.w[s.w[1]] + s.w[1]; return o.inn.w[2]; }
+fn t_arg(): i64 { var s: AfIn; s.w[0] = 3; s.w[1] = 4; return id2(s.w[0], s.w[1]) + gmax(s.w[0], s.w[1]); }
+fn t_tail(): i64 { var s: AfIn; s.w[0] = 5; s.w[1] = 6; return id2(s.w[0], s.w[1]); }
+fn t_cond(): i64 { var s: AfIn; s.w[0] = 0; s.w[1] = 1; var n = 0; if (s.w[0]) { n = 1; } if (s.w[1]) { n += 2; } while (s.w[1] < 4) { s.w[1] += 1; n += 10; } return n; }
+fn t_typed(): i64 { var s: AfF64; s.w[2] = 2.5; var t: f64 = s.w[2]; return f64_to(t * 2.0 + s.w[2]); }
+fn t_ptr_into(): i64 { var s: AfF64; var q: *f64 = &s + offsetof(AfF64, w); q[3] = 4.0; return f64_to(s.w[3] + 0.5 + 0.5); }
+assert_eq(t_step(), 310, "a for step and its start");
+assert_eq(t_index(), 77, "an element as the index");
+assert_eq(t_index2(), 11, "another struct's element as the index, read and stored");
+assert_eq(t_arg(), 308, "arguments, and a generic's");
+assert_eq(t_tail(), 506, "a tail call's arguments");
+assert_eq(t_cond(), 32, "conditions");
+assert_eq(t_typed(), 7, "an f64 variable takes an f64 element");
+assert_eq(t_ptr_into(), 5, "a *T formed with offsetof reaches the elements");
+
+# ── layout ──
+fn t_bytes(): i64 {
+    var s: AfI32; store32(&s + 1 + 4 * 3, 0xFFFFFFF7); store8(&s, 1);
+    if (s.w[3] != 0 - 9) { return 1; }
+    s.w[2] = 0x01020304;
+    if (load8(&s + 9) != 4) { return 2; } if (load8(&s + 12) != 1) { return 3; }
+    return 0;
+}
+fn t_union(): i64 {
+    var u: AfU; u.f = 1.0;
+    if (u.b[7] != 0x3F) { return 1; } if (u.b[6] != 0xF0) { return 2; } if (u.h[3] != 0x3FF0) { return 3; }
+    u.h[3] = 0x4000; u.b[0] = 0;
+    return f64_to(u.f) - 2;
+}
+fn t_n(): i64 { var s: AfN; s.a[3] = 1; s.b[2] = 2; s.c[4] = 3; s.d = 4; return s.a[3] * 1000 + s.b[2] * 100 + s.c[4] * 10 + s.d; }
+fn t_zero(): i64 { var s: AfZ; s.a = 4; s.b = 5; return s.a * 10 + s.b; }
+# `near` holds the record's first 5016 bytes and `far` its last 17: a record of 17 MB is more than a cx guest's heap.
+fn t_big(near: *AfBig, far: *AfBig): i64 {
+    far.z[1] += 1; near.w[3] -= 1;
+    return (0 - near.w[3]) * 10000 + far.far[16999999] * 1000 + far.z[0] * 100 + far.z[1] * 10 + near.pad[4999];
+}
+assert_eq(t_bytes(), 0, "the bytes are the packed layout's");
+assert_eq(t_union(), 0, "a union member");
+assert_eq(t_n(), 1234, "N from a const, an enum constant and sizeof");
+assert_eq(t_zero(), 45, "N = 0 takes no byte");
+#assert offsetof(AfBig, far) == 5016
+#assert offsetof(AfBig, z) == 17005016
+var agn_buf: i64[627];
+var agb_buf: i64[4];
+var agn: *AfBig = &agn_buf;
+var agb: *AfBig = &agb_buf + 8 - offsetof(AfBig, z);
+agb_buf[3] = 0x5A;
+agn.w[3] = 0 - 6; agb.far[16999999] = 7; agb.z[0] = 8; agb.z[1] = 9; agn.pad[4999] = 3;
+assert_eq(t_big(agn, agb), 77903, "offsets past 4095 and past 16 MB");
+assert_eq(agb.z[1] * 10 - agn.w[3], 107, "the same through the global pointers");
+assert_eq(load8(&agb_buf + 7) * 100 + agb_buf[2] + agb_buf[3], 800, "each at its own byte, the word after kept");
+
+# ── top level, after the first statement ──
+var tl = AfIn { 0, 0, 0, 0 };
+tl.w[2] = 11;
+tl.w[2] += 2;
+agf.w[1] = 2.5;
+for (tl.n = 0; tl.n < 3; tl.n += 1) { tl.w[0] += tl.n; }
+assert_eq(tl.w[2] * 10 + tl.w[0], 133, "a top-level struct");
+assert_eq(f64_to(f32_to(agf.w[1]) * 2.0), 5, "a top-level f32 element");
+var r = assert_summary();
