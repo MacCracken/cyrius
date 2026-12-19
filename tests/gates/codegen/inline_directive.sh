@@ -16,12 +16,20 @@
 #
 # Correctness on every target lives in tests/tcyr/crossos/inline_directive.tcyr; the `callq`
 # counts here are host-specific, which is why they are in a shell gate and not a .tcyr.
+#
+# Mutants (programs/dev/mutate.cyr), one per claim: the directive dropped from the admission test, its refusals
+# unsaid, a `?` body replayed, a warning on a fn that was inlined, a replay whose result is lost.
+# mutant: ignored src/frontend/parse/fn/def.cyr _fn_inline_decide "_INLINE_OK == 1 || _fn_inline_req == 1 ||" => "_INLINE_OK == 1 ||" -> "axis1: #inline removed no call sites"
+# mutant: unsaid src/frontend/parse/fn/def.cyr _fn_inline_decide "if (_fn_inline_req == 1) {" => "if (_fn_inline_req == 2) {" -> "axis2: a 3-param #inline was silently ignored"
+# mutant: question_replayed src/frontend/parse/fn/def.cyr _fn_inline_decide "if (st == 124) {" => "if (st == 0 - 124) {" -> "axis2: a #inline whose body holds a ? was replayed"
+# mutant: warns_always src/frontend/parse/fn/def.cyr _fn_inline_decide "if (can_inline == 0) {\n                if (_inl_why == 1) {" => "if (can_inline < 2) {\n                if (_inl_why < 2) {" -> "axis2: an HONOURABLE #inline warned"
+# mutant: result_lost src/frontend/parse/fn/call.cyr PARSE_FNCALL "_ret_box_f64(S, _cfrs);" => "if (_is_simd_any(S, _cfrs) == 0) { EMOVI(S, 0); }" -> "axis4: #inline CHANGED THE RESULT"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: inline_directive: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: inline_directive: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL inline_directive: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL inline_directive: no compiler at $CC"; exit 1; }
 
 # One fixture, generated twice: MARK becomes `#inline` or nothing. Identical otherwise, so the
 # only variable is the directive.
@@ -55,7 +63,7 @@ fn main(): i64 {
         acc = acc + A_f0(ST) + A_f1(ST) + A_f2(ST) + A_f3(ST) + A_f4(ST) + A_f5(ST) + A_f6(ST) + A_f7(ST);
         k = k + 1;
     }
-    syscall(60, acc & 0xFF, 0, 0, 0, 0);
+    syscall(60, acc % 251, 0, 0, 0, 0);
     return 0;
 }
 var e = main();
@@ -68,8 +76,8 @@ for n in yes no; do
 done
 
 # ── axis 1 — the directive must remove call sites ───────────────────────────────────────────
-CY=$(objdump -d "$T/yes" 2>/dev/null | grep -c 'call')
-CN=$(objdump -d "$T/no"  2>/dev/null | grep -c 'call')
+CY=$(objdump -d "$T/yes" 2>/dev/null | grep -c 'call' || true)
+CN=$(objdump -d "$T/no"  2>/dev/null | grep -c 'call' || true)
 [ "$CN" -gt 0 ] || { echo "FAIL inline_directive axis1: could not count calls (objdump missing?)"; exit 1; }
 if [ "$CY" -ge "$CN" ]; then
   echo "FAIL inline_directive axis1: #inline removed no call sites (with=${CY} without=${CN})."
@@ -122,6 +130,15 @@ var e = main();')
 [ "$W_Q" -ge 1 ]     || { echo "FAIL inline_directive axis2: a #inline whose body holds a ? was replayed (no warning) — its Err leaves the pushed operand"; exit 1; }
 [ "$W_OK" -eq 0 ]    || { echo "FAIL inline_directive axis2: an HONOURABLE #inline warned — the warning is firing indiscriminately"; exit 1; }
 
+# ── axis 4 — CONTROL: results must be identical with and without, and right ─────────────────
+# 1,000,000 x (1 + .. + 8) = 36,000,000, mod 251 = 74. Until 6.7.22 the fixture exited `acc & 0xFF`, which is 0 for
+# that sum: an inlined load reading zero, or an empty fixture, gave the same 0. It ran after the
+# timing axis, which read a wrong load's slow run as "bought nothing". CHANGELOG [6.7.22]
+RY=0; "$T/yes" || RY=$?
+RN=0; "$T/no"  || RN=$?
+[ "$RN" -eq $((36000000 % 251)) ] || { echo "FAIL inline_directive axis4: the fixture WITHOUT the directive exits ${RN}, expected $((36000000 % 251))"; exit 1; }
+[ "$RY" -eq "$RN" ] || { echo "FAIL inline_directive axis4: #inline CHANGED THE RESULT (with=${RY} without=${RN})"; exit 1; }
+
 # ── axis 3 — it must be worth something. Ratio, measured back-to-back. ──────────────────────
 best() { b=999999; r=0; while [ $r -lt 5 ]; do s=$(date +%s%N); "$1"; e=$(date +%s%N); m=$(( (e - s) / 1000000 )); [ $m -lt $b ] && b=$m; r=$((r + 1)); done; echo $b; }
 TY=$(best "$T/yes"); TN=$(best "$T/no")
@@ -136,11 +153,6 @@ if [ "$TN" -ge 4 ]; then
 else
   P="skipped(too-fast)"
 fi
-
-# ── axis 4 — CONTROL: results must be identical with and without ────────────────────────────
-RY=0; "$T/yes" || RY=$?
-RN=0; "$T/no"  || RN=$?
-[ "$RY" -eq "$RN" ] || { echo "FAIL inline_directive axis4: #inline CHANGED THE RESULT (with=${RY} without=${RN})"; exit 1; }
 
 echo "PASS inline_directive: calls ${CN}->${CY} · warns on unhonourable, silent on honourable · ${TY}ms vs ${TN}ms (${P}%) · results identical (${RY})"
 exit 0
