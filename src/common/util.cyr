@@ -3970,7 +3970,8 @@ fn _eu_src(ti): i64 {
     var k = 0;
     while (k < _eu_n) {
         var r = _eu_rec + k * 64;
-        if (ti >= L64(r + 8)) { if (ti < L64(r + 16)) { return L64(r); } }
+        # no `return f(..)` in a loop: it keeps a `jmp +0` (jmp_to_next.sh)
+        if (ti >= L64(r + 8)) { if (ti < L64(r + 16)) { var v = L64(r); return v; } }
         k = k + 1;
     }
     return ti;
