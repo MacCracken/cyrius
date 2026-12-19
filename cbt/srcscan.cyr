@@ -100,7 +100,7 @@ fn _src_pp_code_line(buf, p, lim): i64 {
 # 6.7.22 — a column-0 `include "..."` line in code is blanked too: the preprocessor takes it whole
 # (ISINCLUDE, then PP_SKIPLINE), so a quote after its path opens no string, as the API snapshot has
 # read it since 6.7.9. CHANGELOG [6.7.22]
-# 6.7.22 — and the conditional lines it blanks are noted for the walk (`_src_cond_note`, below).
+# 6.7.22 — and the conditional and `#derive` lines it blanks are noted for the walk (SrcText, below).
 fn _src_blank_noncode(buf, len): i64 {
     var p = 0;
     var bol = 1;                  # nothing but blanks since the last newline
@@ -123,6 +123,7 @@ fn _src_blank_noncode(buf, len): i64 {
             var ck = SRC_COND_NONE;
             if (bol == 1) { ck = _src_cond_kind(buf, p, len); }
             if (ck != SRC_COND_NONE) { dep = _src_cond_note(t, ck, p, dep, code); }
+            elif (bol == 1) { _src_derive_note(t, p); }
             if (al > 0) { code = p; p = p + al; }
             elif (bol == 1 && _src_pp_code_line(buf, p, len) == 1) {
                 if (ck == SRC_COND_NONE) { code = p; }
@@ -178,6 +179,7 @@ struct SrcText {
     ev;         # ... its conditional lines in order, each offset * 4 + SRC_COND_* (0: it has none)
     open;       # the conditionals open where the blanker stands: SrcCond records
     last;       # the one closed last, while no other line of one has followed
+    dv;         # its `#derive` lines in order, each offset * 8 + SRC_DERIVE_* (0: it has none)
 }
 
 struct SrcCond {
@@ -261,6 +263,30 @@ fn _src_cond_note(t: *SrcText, k, p, dep, code): i64 {
     vec_set(t.ev, c.if_at, vec_get(t.ev, c.if_at) | SRC_COND_NONE);
     c.dep = o.dep;
     return dep - c.net;
+}
+
+var SRC_DERIVE_SER = 1;         # `#derive(Serialize)`
+var SRC_DERIVE_DE = 2;          # `#derive(Deserialize)`
+var SRC_DERIVE_ACC = 4;         # `#derive(accessors)`
+
+# Note the line whose first non-blank byte is at `p` if it is a `#derive(..)`, as the preprocessor reads
+# one (src/frontend/lex/pp/derive.cyr `_pp_dkind`): a blank or the line's end after the `)`.
+fn _src_derive_note(t: *SrcText, p): i64 {
+    var b = t.buf + p;
+    var n = t.len - p;
+    var k = 0;
+    var e = 18;
+    if (n >= 18 && memeq(b, "#derive(Serialize)", 18) == 1) { k = SRC_DERIVE_SER; }
+    elif (n >= 18 && memeq(b, "#derive(accessors)", 18) == 1) { k = SRC_DERIVE_ACC; }
+    elif (n >= 20 && memeq(b, "#derive(Deserialize)", 20) == 1) { k = SRC_DERIVE_DE; e = 20; }
+    if (k == 0) { return 0; }
+    if (e < n) {
+        var c = load8(b + e);
+        if (c != 32 && c != 9 && c != 10 && c != 13) { return 0; }
+    }
+    if (t.dv == 0) { t.dv = vec_new(); }
+    vec_push(t.dv, p * 8 + k);
+    return 0;
 }
 
 # The notes of the text buf[0, len) is in, the newest to hold it, or 0.
@@ -431,9 +457,15 @@ struct SrcWalk {
     vr;         # a `var`'s names: 1 after one, 2 after the `,` that follows it
     en;         # an enum: 1 before its `{`, 2 inside
     want;       # 1 where an enum member may start
-    blk;        # in an `impl` / `trait`: its block's depth, else 0
+    blk;        # in an `impl` / `trait`: its block's depth, else 0 ...
+    ty;         # ... the type its fns are methods of, offset and length (a trait's block: length 0) ...
+    tyn;
+    tr;         # ... and the trait (an `impl S {`: length 0)
+    trn;
+    impls;      # each `impl Tr for S` read: { tr, trn, ty, tyn }
     mods;       # each `mod` read: { offset, name offset, name length }, length 0 where one ends
-    ev;         # the text's conditional lines (SrcText) ...
+    txt;        # what the blanker noted of the text (SrcText), or 0 ...
+    ev;         # ... its conditional lines ...
     evi;        # ... the next one's entry ...
     evp;        # ... where it is, or past the end ...
     base;       # ... and the offset of buf[0] in the text they were noted in
@@ -498,8 +530,10 @@ fn _src_walk(buf, len): *SrcWalk {
     w.start = 1;
     w.from = 0 - 1;
     w.mods = vec_new();
+    w.impls = vec_new();
+    w.arms = vec_new();
     var t: *SrcText = _src_text_of(buf, len);
-    if (t != 0) { if (t.ev != 0) { w.ev = t.ev; w.base = buf - t.buf; w.arms = vec_new(); } }
+    if (t != 0) { w.txt = t; w.ev = t.ev; w.base = buf - t.buf; }
     while (_src_cond_at(w) < 0) { w.evi = w.evi + 1; }
     return w;
 }
@@ -559,6 +593,10 @@ fn _src_arm(w: *SrcWalk, s: *SrcWalk): i64 {
     w.en = s.en;
     w.want = s.want;
     w.blk = s.blk;
+    w.ty = s.ty;
+    w.tyn = s.tyn;
+    w.tr = s.tr;
+    w.trn = s.trn;
     var m = _src_mod_at(w, s.p);
     if (m == _src_mod_at(w, w.p)) { return 0; }
     if (m == 0) { return _src_mod_push(w, w.p, 0, 0); }
@@ -700,14 +738,7 @@ fn _src_word(w: *SrcWalk): i64 {
         if (q >= 0 && _src_word_at(b, q, w.len, "fn", 2) == 1) { _src_mark(w, s); w.p = e; return 0; }
     }
     if (k == SRC_W_IMPL || k == SRC_W_MOD || k == SRC_W_STRUCT || k == SRC_W_UNION || k == SRC_W_ENUM) { _src_top(w); }
-    if (k == SRC_W_IMPL) {
-        w.blk = 1;
-        w.semi = 0;
-        w.start = 0;
-        _src_unmark(w);
-        w.p = e;
-        return 0;
-    }
+    if (k == SRC_W_IMPL) { _src_unmark(w); return _src_block_item(w, s, e); }
     if (w.depth <= 0) { return _src_item(w, k, s, e); }
     var c = load8(b + s);
     var m = 0;
@@ -804,6 +835,74 @@ fn _src_mod_item(w: *SrcWalk, s, e): i64 {
     if (q < w.len && load8(b + q) == 59) { e = q + 1; }
     _src_go(w, e);
     return 0;
+}
+
+# The `impl` or `trait` at buf[s, e): the block it opens and whose its fns are. `impl S {`,
+# `impl Tr for S {`, `trait Tr {`; anything else there the compiler refuses.
+fn _src_block_item(w: *SrcWalk, s, e): i64 {
+    var b = w.buf;
+    w.blk = 1;
+    w.semi = 0;
+    w.start = 0;
+    w.p = e;
+    w.tyn = 0;
+    w.trn = 0;
+    var at = _src_name_from(b, e, w.len);
+    if (at < 0) { return 0; }
+    var ne = _src_ident_end(b, at, w.len);
+    if (load8(b + s) == 116) { w.tr = at; w.trn = ne - at; return 0; }        # `trait`
+    var f = _src_skip_ws_nl(b, ne, w.len);
+    if (_src_word_at(b, f, w.len, "for", 3) == 0) { w.ty = at; w.tyn = ne - at; return 0; }
+    var ty = _src_name_from(b, f + 3, w.len);
+    if (ty < 0) { return 0; }
+    w.tr = at;
+    w.trn = ne - at;
+    w.ty = ty;
+    w.tyn = _src_ident_end(b, ty, w.len) - ty;
+    var m = alloc(32);
+    store64(m, w.tr);
+    store64(m + 8, w.trn);
+    store64(m + 16, w.ty);
+    store64(m + 24, w.tyn);
+    vec_push(w.impls, m);
+    return 0;
+}
+
+# The SRC_DERIVE_* of the `#derive` lines above the struct or enum just answered, or-ed: the ones with
+# `#` lines, blank ones and its `pub` alone between.
+fn _src_derives(w: *SrcWalk): i64 {
+    var t: SrcText = w.txt;
+    if (t == 0) { return 0; }
+    if (t.dv == 0) { return 0; }
+    var r = 0;
+    var lim = w.kw;
+    var i = vec_len(t.dv);
+    while (i > 0) {
+        i = i - 1;
+        var d = vec_get(t.dv, i);
+        var at = (d >> 3) - w.base;
+        if (at >= lim) { continue; }
+        if (at < 0 || _src_hash_lines(w.buf, at, lim) == 0) { return r; }
+        r = r | (d & 7);
+        lim = at;
+    }
+    return r;
+}
+
+# 1 when buf[p, lim), from a line's first byte of text, holds no code but a `pub` / `public`: its lines
+# are blank or open with a `#`.
+fn _src_hash_lines(buf, p, lim): i64 {
+    while (p < lim) {
+        p = _src_skip_ws_nl(buf, p, lim);
+        if (p >= lim) { return 1; }
+        if (load8(buf + p) == 35) { p = _src_line_end(buf, p, lim); }
+        else {
+            var e = _src_ident_end(buf, p, lim);
+            if (_src_kw(buf + p, e - p) != SRC_W_PUB) { return 0; }
+            p = e;
+        }
+    }
+    return 1;
 }
 
 # The top-level statement at `s` ends the `mod` in force.

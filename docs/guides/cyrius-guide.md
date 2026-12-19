@@ -6975,7 +6975,8 @@ there); a fold bundle counts only when nothing else declares the name; then the 
 whose peer declares it (`syscalls` for `O_RDWR`, never a per-arch peer); else the one other
 declarer. Two or more candidates is a refusal that names them all — `'X' is undefined on every
 target, and more than one stdlib leaf could own it (a, b)` — and no sidecar is written: `include`
-the right leaf from a bundled module.
+the right leaf from a bundled module. A leaf declares a fn the compiler makes of its source too
+(6.7.22): a method `S_m` of `impl S`, a trait's default body, a `#derive`'s accessor or codec.
 A leaf a NAMED DEP brings is that dep's, not the bundle's: one its sidecar lists, and (6.7.12) one
 of those leaves brings by its own include — `tagged` lists `boxed` in for `tagged_new`, as
 `cyrius deps` vendors it for the dep — so a bundle that calls nothing gets no sidecar (until 6.7.12

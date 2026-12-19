@@ -21,6 +21,9 @@
 #   5  the source repo's own lib/ is the one it names (6.7.19)
 #   6-10 the remedy follows the compile's stdlib: [test] stdlib for a test / bench unit, an include
 #      under [build] test_standalone; a leaf the compile prepends gets none (6.7.20)
+#   11 a fn the compiler makes of what a leaf declares has its hint: a method `ZzM_m1` of `impl ZzM`, an
+#      accessor `ZzM_x` of a `#derive(accessors)` (6.7.22)
+# mutant: declared_only cbt/commands/distlib/verify.cyr _cc_hint_owner "_distlib_snap_has(i - 1, nm, nlen)" => "_src_ids_has(vec_get(_dl_snap_sets, i - 1), nm, nlen)" -> "axis 11"
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
@@ -95,6 +98,16 @@ rc=0; OE=$(build "$E") || rc=$?
 echo "$OE" | grep -q "^hint: 'zz_tree_only_fn' is defined by stdlib leaf 'zz_tree_only' " \
     || fail "axis 5: in the source repo the tree's own lib/ leaf was not named: $(echo "$OE" | grep -i 'hint\|undefined' | head -4)"
 echo "$OE" | grep -q "^hint: 'clock_now_ns'" && fail "axis 5: in the source repo a name only the pinned store defines got advice: $(echo "$OE" | grep '^hint:')"
+
+# axis 11 (6.7.22)
+printf '#derive(accessors)\nstruct ZzM { x; }\nimpl ZzM { fn m1(self): i64 { return 7; } }\n' > "$E/lib/zz_made.cyr"
+printf 'fn main(): i64 { return ZzM_m1(0) + ZzM_x(0); }\nvar r = main();\nsyscall(60, r);\n' > "$E/src/main.cyr"
+rc=0; OM=$(build "$E") || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 11 premise: the build succeeded without zz_made"
+for n in ZzM_m1 ZzM_x; do
+    echo "$OM" | grep -q "^hint: '$n' is defined by stdlib leaf 'zz_made' " \
+        || fail "axis 11: no hint for $n, which the compiler makes of lib/zz_made.cyr: $(echo "$OM" | grep -i 'hint\|undefined' | head -4)"
+done
 
 # axes 6-10 (6.7.20): the remedy follows where the failing compile's stdlib came from. A test /
 # bench / fuzz unit takes a test-only leaf from [test] stdlib, and a compile that prepends none

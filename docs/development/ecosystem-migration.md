@@ -1061,7 +1061,11 @@ what a project has checked in, or gates on, can move:
 - **The LSP:** `net_dial(..)`, and `dial(..)` after `use net.dial;`, have a definition and a hover; the outline and the
   workspace search list `net_dial`.
 - **`cyrius distlib`:** a bundle that calls such a fn of a stdlib leaf gets the leaf in its sidecar (it was left out).
-  No stdlib leaf has a `mod` today.
+  No stdlib leaf has a `mod` today. So does one that calls a fn the compiler makes of what a leaf declares: a method
+  (`S_m` of `impl S`), a trait's default body, a `#derive`'s accessor (`S_x`, `S_set_x`) or codec. Those are in the stdlib:
+  a profile whose only use of `sigil`, `sandhi` or `yantra` is such a name had a sidecar without it and a warning at rc 0,
+  so its next `cyrius distlib` can add a line to a checked-in `dist/<pkg>-<profile>.deps`. A build that misses the leaf
+  has a hint for such a name too.
 
 ### 6.7.21
 

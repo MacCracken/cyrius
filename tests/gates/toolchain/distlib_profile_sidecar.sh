@@ -47,8 +47,18 @@
 # 6.7.22 — axis 18: a leaf whose fn stands below `mod ml;`. The compiler names `ml_do` as undefined, the
 # declared-name set held `do`, so the sidecar was written without the leaf at rc 0.
 # mutant: bare_name cbt/commands/distlib/snapshot.cyr _distlib_snap_index "var sym = _src_sym(w);" => "var sym = str_new(fb + w.at, w.n);" -> "axis 18"
-# axis 25: a var below two `#ifdef` arms that share a brace, the same short sidecar.
+# axes 19-25: a leaf needed for a fn the compiler MAKES of what it declares, the same short sidecar at rc 0:
+# a method (`Mq_m1` of `impl Mq`), a `#derive(accessors)` getter, setter and one below a `mod`, a codec, a
+# trait's default body through an `impl` in another leaf; and a var below two `#ifdef` arms that share a
+# brace. Axis 26: a name of that form no leaf defines (`Dq_nope`, a consumer's hook) adds no leaf.
+# mutant: no_method cbt/commands/distlib/snapshot.cyr _distlib_snap_index "elif (kd == SRC_DECL_METHOD) {" => "elif (kd < 0) {" -> "axis 19"
+# mutant: no_derived cbt/commands/distlib/snapshot.cyr _distlib_snap_index "if (kd == SRC_DECL_STRUCT || kd == SRC_DECL_ENUM) {" => "if (kd < 0) {" -> "axis 20"
+# mutant: no_setter cbt/commands/distlib/snapshot.cyr _distlib_snap_derived "            if (_distlib_made(made, ty, \"_set_\", b + p, e - p) != 0) { return 0 - 1; }" => "" -> "axis 21"
+# mutant: bare_derive cbt/commands/distlib/snapshot.cyr _distlib_snap_derived "var ty = _src_mod_name(w, w.at, b + w.at, w.n);" => "var ty = str_new(b + w.at, w.n);" -> "axis 22"
+# mutant: no_codec cbt/commands/distlib/snapshot.cyr _distlib_snap_derived "if ((dv & (SRC_DERIVE_SER | SRC_DERIVE_DE)) != 0) {" => "if (dv < 0) {" -> "axis 23"
+# mutant: no_default cbt/commands/distlib/snapshot.cyr _distlib_snap_defaults "while (i < vec_len(_dl_snap_impl)) {" => "while (i < 0) {" -> "axis 24"
 # mutant: no_pair cbt/srcscan.cyr _src_cond_note "    if (o == 0 || c.net == 0 || c.alt == 1) { return dep; }" => "    return dep;" -> "axis 25"
+# mutant: any_field cbt/commands/distlib/verify.cyr _distlib_symbol_owner "if (_distlib_snap_has(si, nm, nlen) == 0) { continue; }" => "if (_distlib_snap_has(si, nm, nlen) == 0 && (nlen != 7 || streq(raw, \"derleaf\") == 0)) { continue; }" -> "axis 26"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # 6.6.11 (K8): a candidate CLI / compiler can be tested — CYRIUS_BIN / CYCC, as every gate takes.
@@ -174,7 +184,20 @@ fn armleaf_head(x): i64 {
 }
 var armleaf_v = 25;
 EOF
+printf 'struct Mq { x; }\nimpl Mq { fn m1(self) { return 19; } }\n' > lib/metleaf.cyr
+printf '# the fields, why\n#derive(accessors)\n# a comment between\n\npub struct Dq { x: i64; y; }\n' > lib/derleaf.cyr
+printf 'mod dm;\n#derive(accessors)\nstruct Wq { x; }\n' > lib/dmleaf.cyr
+printf 'include "lib/string.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\ninclude "lib/vec.cyr"\ninclude "lib/fmt.cyr"\n#derive(Serialize)\nenum Cq { CQ_A; CQ_B; }\n' > lib/codleaf.cyr
+printf 'trait Tq { fn t1(self): i64 { return 24; } }\n' > lib/trtleaf.cyr
+printf 'include "lib/trtleaf.cyr"\nstruct Iq { x; }\nimpl Tq for Iq { }\n' > lib/impleaf.cyr
+printf 'fn g_met(): i64 { return Mq_m1(0); }\n' > src/g_met.cyr
+printf 'fn g_get(p): i64 { return Dq_x(p); }\n' > src/g_get.cyr
+printf 'fn g_set(p): i64 { return Dq_set_y(p, 1); }\n' > src/g_set.cyr
+printf 'fn g_dmod(p): i64 { return dm_Wq_x(p); }\n' > src/g_dmod.cyr
+printf 'fn g_cod(v, sb): i64 { return Cq_to_json(v, sb); }\n' > src/g_cod.cyr
+printf 'fn g_def(p): i64 { return Iq_t1(p); }\n' > src/g_def.cyr
 printf 'fn g_arm(): i64 { return armleaf_v; }\n' > src/g_arm.cyr
+printf 'fn g_hook(p): i64 { return Dq_nope(p) + Mq_nope(p); }\n' > src/g_hook.cyr
 printf 'mod ml;\nfn scoped(x): i64 { return x + 18; }\n' > lib/modleaf.cyr
 printf 'fn g_mod(): i64 { return ml_scoped(1); }\n' > src/g_mod.cyr
 printf 'fn g_attr(): i64 { return attrleaf_do(1); }\n' > src/g_attr.cyr
@@ -239,13 +262,13 @@ modules = ["src/g_skewfn.cyr"]
 [lib.mod]
 modules = ["src/g_mod.cyr"]
 EOF
-for pr in arm; do printf '\n[lib.%s]\nmodules = ["src/g_%s.cyr"]\n' "$pr" "$pr" >> cyrius.cyml; done
+for pr in met get set dmod cod def arm hook; do printf '\n[lib.%s]\nmodules = ["src/g_%s.cyr"]\n' "$pr" "$pr" >> cyrius.cyml; done
 
 # The fake leaves must live where [deps].stdlib resolves them (CYRIUS_HOME/lib) AND where
 # the prune's own scan looks first (the package's ./lib).
 cp lib/dispatch.cyr lib/dispatch_impl.cyr lib/plainleaf.cyr lib/heavy.cyr "$W/home/lib/"
 cp lib/attrleaf.cyr lib/indleaf.cyr lib/publeaf.cyr lib/tableaf.cyr lib/enumleaf.cyr lib/skewleaf.cyr lib/modleaf.cyr "$W/home/lib/"
-cp lib/armleaf.cyr "$W/home/lib/"
+cp lib/armleaf.cyr lib/metleaf.cyr lib/derleaf.cyr lib/dmleaf.cyr lib/codleaf.cyr lib/trtleaf.cyr lib/impleaf.cyr "$W/home/lib/"
 
 "$CLI" distlib      > "$W/base.log"  2>&1 || true
 "$CLI" distlib small > "$W/prof.log" 2>&1 || true
@@ -253,7 +276,7 @@ cp lib/armleaf.cyr "$W/home/lib/"
 "$CLI" distlib words > "$W/words.log" 2>&1 || true
 "$CLI" distlib chr   > "$W/chr.log" 2>&1 || true
 "$CLI" distlib inc   > "$W/inc.log" 2>&1 || true
-for pr in attr ind pubp tab enm skewfn mod arm; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
+for pr in attr ind pubp tab enm skewfn mod met get set dmod cod def arm hook; do "$CLI" distlib "$pr" > "$W/$pr.log" 2>&1 || true; done
 SKEW_RC=0; "$CLI" distlib skew > "$W/skew.log" 2>&1 || SKEW_RC=$?
 
 # PREMISE ROW — if the bundles did not build, every axis below is vacuous.
@@ -374,7 +397,20 @@ spelled tab  tableaf  14 "fn<TAB>"
 spelled enm  enumleaf 15 "enum member"
 spelled skewfn skewleaf 17 "fn below two arms that share a brace"
 spelled mod  modleaf  18 "fn below a mod"
+spelled met  metleaf  19 "method of an impl"
+spelled get  derleaf  20 "#derive(accessors) getter"
+spelled set  derleaf  21 "#derive(accessors) setter"
+spelled dmod dmleaf   22 "#derive(accessors) getter below a mod"
+spelled cod  codleaf  23 "#derive(Serialize) codec"
+spelled def  impleaf  24 "trait's default body"
 spelled arm  armleaf  25 "var below two arms that share a brace"
+
+# --- axis 26: the form of a made name is not enough: no leaf defines Dq_nope or Mq_nope ---
+HK=$(leaves dist/pf-hook.deps)
+if [ ! -f dist/pf-hook.deps ]; then echo "  FAIL axis 26: dist/pf-hook.deps not written"; sed -n '1,4p' "$W/hook.log" | sed 's/^/    /'; fail=1
+elif [ -n "$HK" ]; then echo "  FAIL axis 26: a consumer's hooks Dq_nope and Mq_nope put [$HK] in the sidecar"; fail=1
+elif ! grep -q 'Dq_nope' "$W/hook.log"; then echo "  FAIL axis 26: the warning does not name Dq_nope"; fail=1
+else echo "  ok axis 26: Dq_nope and Mq_nope are nobody's: no leaf, and the warning names them"; fi
 
 # --- axis 16 (6.6.10): a declaration the reader cannot see is a HARD ERROR, not a short file ---
 # skewleaf.cyr opens a brace in each of two conditionals and closes one, so the reader is still at
