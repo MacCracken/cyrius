@@ -104,6 +104,9 @@
 # through sync#12 on its -1 -> 4 FAIL (a failed flush reads as done); every fsync as sync#12 -> 6 FAIL;
 # file_open dropping the mode -> 5 FAIL, not cutting it to 07777 -> 1 FAIL; _io_tmp_mode at the constant
 # 0644 -> 1 FAIL (a 0600 file replaced at 0644); sys_open_mode's range check gone -> 2 FAIL.
+# 6.7.22 (a12): F2, a replace whose flush fails. Re-runnable
+# (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
+# mutant: flush_dropped lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "F2 the filed repro"
 # 6.7.22: axis 22 epoll's timed wait and SET, and the one-fd wait async_await_readable_ms parks on
 # (issues/archived/2026-11-04-agnos-epoll-timeout-epollout-tcp-ids-peer.md). Mutants measured: the
 # EPW_TIMED bit dropped -> 12 FAIL; the timed form sent to an older kernel -> 3 FAIL; the readiness stash
@@ -1421,6 +1424,29 @@ EOF
 run "$T/a21p.cyr" k1718
 check "patra's jsonl_append: the console 0, a file 0, a file whose flush fails PATRA_ERR_IO (1)" "0 0 1" \
     "$(mark 261) $(mark 262) $(mark 263)"
+
+# A replace whose flush FAILS keeps the old file (6.7.22's a12; the user, 2026-12-18): F2 is the filed
+# repro, its tracer the filing's own one-line edit, so fd 5, the fd open#7 hands out, fails its flush.
+# file_write_atomic dropped that -1, renamed the temp over the good file (#31) and answered 0.
+sed 's/if (a1 < 3 || a1 > 31 || a1 == 9) { return 0 - 1; }/if (a1 < 3 || a1 > 31 || a1 == 9 || a1 == 5) { return 0 - 1; }/' \
+    tests/fixtures/agnos_sctrace.cyr > "$T/sct5.cyr"
+check "the filing's edit of the tracer changes one line" "1" "$(diff tests/fixtures/agnos_sctrace.cyr "$T/sct5.cyr" | grep -c '^>')"
+"$CC" < "$T/sct5.cyr" > "$T/sct5" 2> "$T/sct5.err" && chmod +x "$T/sct5" || { echo "  FAIL: the failing-flush tracer did not build"; fails=$((fails + 1)); }
+cat > "$T/a21f.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+alloc_init();
+syscall(999, 1, file_write_atomic("/t/s", "abc", 3));
+sys_exit(0);
+EOF
+# fseq: the flush, close, unlink, rename and the answer, in the order the probe made them
+fseq() { awk '$1 == "sc" && ($2 == 115 || $2 == 12 || $2 == 6 || $2 == 30 || $2 == 31) { printf "%s%s", s, $2; s = " " } $1 == "sc" && $2 == 999 && $3 == 1 { print " / " $4; exit }' "$T/run.log"; }
+run "$T/a21f.cyr" k1718
+check "file_write_atomic, the flush answers 0: flush, close, rename, and 0" "115 6 31 / 0" "$(fseq)"
+"$T/sct5" "$T/p.bin" k1718 > "$T/run.log" 2>&1 || true
+check "F2 the filed repro: the flush fails: close, unlink, no rename, and the flush's -1" "115 6 30 / -1" "$(fseq)"
+"$T/sct5" "$T/p.bin" k1717 > "$T/run.log" 2>&1 || true
+check "  a kernel before 1.57.18 has only sync#12, which answers 0: the rename is made" "12 6 31 / 0" "$(fseq)"
 
 # ── axis 22 — epoll's timed wait, SET, and the one-fd wait on it (agnos 1.57.17 / 1.57.18; 6.7.22) ──
 # The tracer's ep* modes model the watch and its clock, so a row reads both the registers and how

@@ -1017,6 +1017,20 @@ rest is what the source already says.
   exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
 - A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
 
+#### A failed flush never replaces the good file (lane iotls, wave 2)
+
+**IO-1 — `file_write_atomic` / `file_replace_atomic` answer a failed fsync (a12, confirmed by the user 2026-12-18)**
+- On every target: when the fsync of the temp FAILS (-EIO, -ENOSPC, -EDQUOT, -EROFS, -EBADF, any other error; -1 on
+  agnos), the temp is unlinked, `path` keeps its old bytes and the errno is returned. Through 6.7.21 the temp, whose
+  bytes may not be on the disk, was renamed over `path` and the call answered 0. A caller that checks the answer now
+  sees a failure it was not told of; one that ignores it keeps the old file where it had the new, unflushed one.
+- Nothing changes on a filesystem that has no fsync and refuses it (-EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS; on
+  Windows `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`): the write still succeeds. An
+  fsync that a signal interrupts is asked again.
+- The CLI's own replaces follow the same rule: `cyrius deps` / `deps --lock`, `cyrius distlib` and `cyrius fmt` exit
+  non-zero and leave the lock, the vendored copy, the bundle or the source as it was.
+- `xfsync` itself is unchanged. A cx guest on a Windows host reads a refused flush as -22, where it was -1.
+
 ### 6.7.21
 
 Repair release 3. Most of it changes no program; what follows is what can. The user's decisions are D1 – D8; the

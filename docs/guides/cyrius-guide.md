@@ -11165,6 +11165,12 @@ atomic — except a rename onto a file another descriptor holds open: `MoveFileE
 the by-handle retry that replaces the name (6.7.21's a12, above) has no write-through flag, so that
 rename is atomic but not flushed when it returns.
 
+`file_write_atomic` and `file_replace_atomic` read the flush's answer since 6.7.22: one that FAILED
+(-EIO, -ENOSPC, a bad fd, any other error; agnos' -1) unlinks the temp, leaves the old file and is
+the answer, where it was renamed over the good file and answered 0. One that is REFUSED, because the
+filesystem has no flush, still writes: -EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS, and on Windows
+`ERROR_INVALID_FUNCTION` / `ERROR_NOT_SUPPORTED`, which `xfsync` itself answers -1.
+
 Before v6.6.7 `xfsync` returned 0 on Windows **without flushing, for any fd** (even one that did not
 exist), a raw 74/75 returned -38, and the rename was not write-through. Code that checked for
 durability on Windows was told it had it.

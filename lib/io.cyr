@@ -406,6 +406,49 @@ fn xfsync(fd): i64 {
     #endif
 }
 
+# Flush `fd`, a file about to take another's place, and say what came of it: 0 flushed; 1 REFUSED
+# (_io_flush_refused: the filesystem or the fd has no flush, so there was nothing to flush); a
+# negative errno, the flush FAILED and the bytes may not be on the disk. A writer that renames
+# asks this one, never a bare xfsync: an answer below 0 keeps the old file. A flush a signal
+# interrupted (-EINTR: FUSE and network filesystems) is asked again, at most 64 times in all.
+# ⛔ Until 6.7.22 file_write_atomic and cbt's _aw_commit dropped xfsync's answer: a flush that
+# failed EIO was renamed over the good file and answered 0. CHANGELOG [6.7.22]
+fn _io_flush(fd): i64 {
+    var r = 0 - 4;
+    for (var tries = 0; tries < 64 && r == 0 - 4; tries += 1) { r = xfsync(fd); }
+    if (r >= 0) { return 0; }
+    if (_io_flush_refused(r) == 1) { return 1; }
+    return r;
+}
+
+# 1 iff `r`, the negative answer xfsync has JUST given, refuses the flush: -EINVAL, -ENOTSUP /
+# -EOPNOTSUPP or -ENOSYS, by each target's own numbers. Everything else is 0, a failure: -EIO,
+# -ENOSPC, -EDQUOT, -EROFS, -EBADF, and agnos' -1.
+# Windows: xfsync answers through the Win32 table (6.7.16's D94), which has no row for the codes a
+# filesystem without a flush gives, so its -1 is read again as the code itself. Refused:
+# ERROR_INVALID_FUNCTION (1: the driver has no flush, as a device such as NUL), ERROR_NOT_SUPPORTED
+# (50) and, through the table's -22, ERROR_INVALID_PARAMETER (87). The other codes FlushFileBuffers
+# can give a file just written are failures: 5, 6, 19 (write protected), 21 (not ready / dismounted),
+# 23 (CRC), 31, 53 / 59 / 64 (the network went), 112 (disk full), 121 (timeout), 433 / 1167 (the
+# device went), 596 (lost write-behind data), 995, 1006, 1117 (I/O device error), 1295 / 1816
+# (quota), 1393 (corrupt), 1450. CHANGELOG [6.7.22]
+fn _io_flush_refused(r): i64 {
+    if (r == 0 - 22) { return 1; }                             # EINVAL, the same number everywhere
+    #ifdef CYRIUS_TARGET_MACOS
+    if (r == 0 - 45 || r == 0 - 102 || r == 0 - 78) { return 1; }   # ENOTSUP, EOPNOTSUPP, ENOSYS
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    if (r == 0 - 95 || r == 0 - 38) { return 1; }              # ENOTSUP = EOPNOTSUPP, ENOSYS
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (r == 0 - 1) {
+        var e = syscall(0xF04B) & 0xFFFFFFFF;                  # GetLastError
+        if (e == 1 || e == 50) { return 1; }
+    }
+    #endif
+    return 0;
+}
+
 # stat a path into `buf`. agnos is length-carrying: (path, pathlen, statbuf).
 fn xstat(path, buf): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
@@ -1207,9 +1250,11 @@ fn _io_replace_target(path): i64 {
 
 # Crash-safe write of `len` bytes from `buf` to `path`. Writes a unique sibling
 # temp, loops the write until all bytes land (partial-write-safe), fsyncs, closes,
-# then atomically renames the temp over `path`. On ANY failure the temp is unlinked
-# and the negative errno is returned, leaving the original `path` intact. Returns
-# 0 on success. v6.4.58: the on-failure unlink is now real on EVERY target — xunlink
+# then atomically renames the temp over `path`. On ANY failure, a failed fsync included
+# (6.7.22), the temp is unlinked and the negative errno is returned, leaving the original
+# `path` intact. A filesystem that REFUSES the fsync, having nothing to flush, is no failure
+# (_io_flush_refused). Returns 0 on success.
+# v6.4.58: the on-failure unlink is now real on EVERY target — xunlink
 # routes to DeleteFileW (0xF035) on Windows, so no rare-path temp leak lingers there.
 # v6.6.6: an existing `path` keeps its permission bits (it used to come back 0644 & ~umask).
 # A SYMLINK at `path` is replaced by the new file, not written through — the safe default for
@@ -1225,7 +1270,8 @@ fn file_write_atomic(path, buf, len): i64 {
         xunlink(tmp);
         return wr;
     }
-    xfsync(fd);
+    var fr = _io_flush(fd);
+    if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }   # failed: `path` keeps its bytes
     var cr = file_close(fd);
     if (cr < 0) { xunlink(tmp); return cr; }
     var rr = file_rename(tmp, path);

@@ -2937,6 +2937,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cbt_readers_recursive.sh"
 # _aw_open's write into the file it named and was renamed over the path. cyrfmt --write and
 # deps --lock skip planted names, refuse by name when 64 are taken; only _io_tmp_open builds it.
 _chk_gate "$ROOT/tests/gates/toolchain/atomic_temp_exclusive.sh"
+# 6.7.22 (a12) — a crash-safe replace whose fsync FAILS keeps the old file and answers the error; one
+# the filesystem refuses still writes. file_write_atomic and cbt's _aw_commit dropped the answer: a
+# flush that failed EIO was renamed over the good file at exit 0. The flushes are scripted by ptrace.
+_chk_gate "$ROOT/tests/gates/toolchain/flush_failure_keeps_file.sh"
 # 6.7.15 (CYRIUS-2026-0036) — lib/regression.cyr's capture verbs wrote the child's output to a
 # pid-predictable "/tmp/<prefix><pid>" opened O_CREAT|O_TRUNC: a planted link was followed. Each
 # candidate is created O_EXCL|O_NOFOLLOW 0600 under $TMPDIR, a taken name is skipped, all 64 taken

@@ -1,0 +1,116 @@
+# fsync_fault.cyr — run a program whose flushes FAIL, or are refused, for a gate (6.7.22). x86_64 Linux.
+#
+# No disk fails its flush on demand, and without root none can be mounted that does, so this is a
+# SCRIPTED answer: the program runs under ptrace, every syscall it makes is executed by the real
+# kernel, and the answer of its fsync(74) / fdatasync(75) is replaced by `-<errno>` before it
+# returns. The writes, the close, the unlink and the rename around it are real. Only the program
+# itself is traced: a child it forks flushes for real.
+#
+# usage: fsync_fault <errno> <count> <log> <program> [arg ...]
+#   <errno>  what a replaced flush answers, negated (5: -EIO); 0 replaces nothing, and logs
+#   <count>  how many flushes are replaced, the first ones; 0 = every one
+#   <log>    one line per flush, rename and unlink, in the order the program made them:
+#            `fsync <what it answered, its sign dropped>`, `rename`, `unlink`
+# Exits with the program's own code (128 + N when signal N ended it), 2 for a usage error.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/args.cyr"
+include "lib/io.cyr"
+
+var _ff_log = 0 - 1;
+
+fn _ff_say(what, n): i64 {
+    sys_write(_ff_log, what, strlen(what));
+    if (n >= 0) {
+        var d[24];
+        var k = fmt_int_buf(n, &d);
+        sys_write(_ff_log, " ", 1);
+        sys_write(_ff_log, &d, k);
+    }
+    sys_write(_ff_log, "\n", 1);
+    return 0;
+}
+
+# The environment as an envp array.
+fn _ff_envp(): i64 {
+    var n[8];
+    var b = env_block(&n);
+    var len = load64(&n);
+    var cnt = 0;
+    for (var i = 0; i < len; i += 1) { if (load8(b + i) == 0) { cnt += 1; } }
+    var ev = alloc((cnt + 2) * 8);
+    var at = 0;
+    var start = 0;
+    for (var j = 0; j < len; j += 1) {
+        if (load8(b + j) == 0) { store64(ev + at * 8, b + start); at += 1; start = j + 1; }
+    }
+    store64(ev + at * 8, 0);
+    return ev;
+}
+
+fn _ff_main(): i64 {
+    alloc_init();
+    args_init();
+    var na = argc();
+    if (na < 5) {
+        var u = "usage: fsync_fault <errno> <count> <log> <program> [arg ...]\n";
+        sys_write(2, u, strlen(u));
+        return 2;
+    }
+    var err = atoi(argv(1));
+    var count = atoi(argv(2));
+    _ff_log = file_open(argv(3), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0x180);
+    if (_ff_log < 0) { return 2; }
+    var av = alloc((na - 3) * 8);
+    for (var i = 4; i < na; i += 1) { store64(av + (i - 4) * 8, argv(i)); }
+    store64(av + (na - 4) * 8, 0);
+    var ev = _ff_envp();
+    var pid = sys_fork();
+    if (pid == 0) {
+        syscall(101, 0, 0, 0, 0);               # PTRACE_TRACEME
+        sys_execve(argv(4), av, ev);            # stops with SIGTRAP
+        syscall(60, 127);
+    }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    if (WIFEXITED(load32(&st)) == 1) { return WEXITSTATUS(load32(&st)); }
+    syscall(101, 0x4200, pid, 0, 0x100001);     # PTRACE_SETOPTIONS: EXITKILL | TRACESYSGOOD
+    var regs[216];                              # struct user_regs_struct
+    var entry = 1;
+    var sig = 0;
+    var done = 0;
+    while (1 == 1) {
+        syscall(101, 24, pid, 0, sig);          # PTRACE_SYSCALL: to the next entry or exit
+        sig = 0;
+        sys_waitpid(pid, &st, 0);
+        var w = load32(&st);
+        if (WIFEXITED(w) == 1) { return WEXITSTATUS(w); }
+        if ((w & 0xFF) != 0x7F) { return 128 + (w & 0x7F); }
+        var s = (w >> 8) & 0xFF;
+        if (s != 0x85) { sig = s; }             # its own signal: handed on
+        else {
+            entry = 1 - entry;
+            if (entry == 1) {                   # the exit stop of a call the kernel has run
+                syscall(101, 12, pid, 0, &regs);    # PTRACE_GETREGS
+                var nr = load64(&regs + 120);       # orig_rax
+                if (nr == 74 || nr == 75) {
+                    if (err != 0 && (count == 0 || done < count)) {
+                        store64(&regs + 80, 0 - err);
+                        syscall(101, 13, pid, 0, &regs);    # PTRACE_SETREGS
+                    }
+                    done += 1;
+                    _ff_say("fsync", 0 - load64(&regs + 80));
+                }
+                if (nr == 82) { _ff_say("rename", 0 - 1); }
+                if (nr == 87) { _ff_say("unlink", 0 - 1); }
+            }
+        }
+    }
+    return 2;
+}
+
+var _ff_rc = _ff_main();
+syscall(60, _ff_rc);

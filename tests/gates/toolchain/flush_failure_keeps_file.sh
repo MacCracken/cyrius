@@ -1,0 +1,171 @@
+#!/bin/sh
+# Gate: a crash-safe replace whose flush FAILS keeps the old file and says so; one whose flush is
+# REFUSED, because the filesystem has none, still writes (6.7.22's a12, the user, 2026-12-18).
+#
+# THE BUG. lib/io.cyr `file_write_atomic` (under file_replace_atomic, _io_replace_atomic_in, cyrfmt
+# --write, cyrsign, cyrius-init, ...) and cbt/core.cyr `_aw_commit` (cyrius.lock, the vendored
+# lib/<dep>.cyr, distlib's bundle) called `xfsync(fd);` and dropped its answer. A flush that failed
+# EIO, whose bytes may not be on the disk, was renamed over the good file, and the call answered 0.
+#
+# THE FIX. Both ask `_io_flush` (lib/io.cyr): 0 flushed, 1 refused (-EINVAL, -ENOTSUP, -ENOSYS), a
+# negative errno failed. A failure closes and unlinks the temp, keeps the file, and is the answer.
+#
+# WHERE THE ANSWERS COME FROM. tests/fixtures/fsync_fault.cyr runs the real program under ptrace and
+# replaces the answer of its fsync: SCRIPTED, as no disk fails its flush on demand. Its log is
+# the order of the program's flushes, renames and unlinks. Flushes the KERNEL answers with each errno
+# (seccomp), and descriptors each host really refuses to flush, are the rows of
+# tests/tcyr/crossos/atomic_write_flush_answer.tcyr, which the release gate runs on every host.
+#
+# AXES (x86_64 Linux; every tool is built from this tree; a throwaway HOME / CYRIUS_HOME)
+#   1  file_write_atomic: flushed, failed (EIO), refused (EINVAL), interrupted once, interrupted for
+#      ever. Each row reads the answer, the file's bytes, the temp left beside it and the log
+#   2  cyrfmt --write (_io_replace_atomic_in): failed, refused
+#   3  cyrius deps --lock (_aw_open_replace -> _aw_commit): failed, refused
+#   4  cyrius distlib (_aw_open -> _aw_commit): failed, refused
+#   5  STATIC: no flush in lib/, cbt/ or programs/ is a bare statement, its answer dropped. The one
+#      exception is sigil's shred (an unlink follows, not a rename). Self-tested
+#
+# Re-runnable: cyrius run programs/dev/mutate.cyr tests/gates/toolchain/flush_failure_keeps_file.sh
+# mutant: lib_drops lib/io.cyr file_write_atomic "if (fr < 0) {" => "if (fr < 0 - 9999) {" -> "axis 1: the flush fails EIO"
+# mutant: lib_bare lib/io.cyr file_write_atomic "var fr = _io_flush(fd);" => "var fr = 0;\n    xfsync(fd);" -> "axis 5: a flush whose answer is dropped"
+# mutant: cli_drops cbt/core.cyr _aw_commit "if (_io_flush(fd) < 0) {" => "if (_io_flush(fd) < 0 - 9999) {" -> "axis 3: deps --lock, the flush fails EIO"
+# mutant: refusal_fails lib/io.cyr _io_flush "if (_io_flush_refused(r) == 1) { return 1; }" => "" -> "axis 1: the flush is refused EINVAL"
+# mutant: enosys_fails lib/io.cyr _io_flush_refused "r == 0 - 95 || r == 0 - 38" => "r == 0 - 95" -> "axis 4: distlib, the flush is refused ENOSYS"
+# mutant: no_retry lib/io.cyr _io_flush "tries < 64" => "tries < 1" -> "axis 1: the flush is interrupted once"
+# mutant: temp_left lib/io.cyr file_write_atomic "if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }" => "if (fr < 0) { file_close(fd); return fr; }" -> "axis 1: the flush fails EIO"
+# CHANGELOG [6.7.22]
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+. "$ROOT/tests/gates/gate.inc"
+NAME=flush_failure_keeps_file
+[ -x "$CC" ] || { echo "SKIP: $NAME: no compiler at $CC"; exit 77; }
+[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "SKIP: $NAME: the fault fixture is x86_64 Linux"; exit 77; }
+cd "$ROOT" || exit 2
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$D"' EXIT
+
+mkdir -p "$D/bin" "$D/home/.cyrius"
+cat > "$D/w.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/args.cyr"
+include "lib/io.cyr"
+alloc_init();
+args_init();
+var r = file_write_atomic(argv(1), "new!", 4);
+syscall(60, 0 - r);
+CYR
+build() {   # build <source> <name>
+    "$CC" < "$1" > "$D/bin/$2" 2> "$D/build.err" && [ -s "$D/bin/$2" ] && chmod +x "$D/bin/$2" && return 0
+    echo "FAIL: $NAME: $1 does not build:"; grep -m3 '^error' "$D/build.err" | sed 's/^/      /'; exit 1
+}
+build tests/fixtures/fsync_fault.cyr fault
+build "$D/w.cyr" w
+build programs/cyrfmt.cyr cyrfmt
+build cbt/cyrius.cyr cyrius
+build src/main_aarch64.cyr cycc_aarch64     # distlib's verify compiles for both
+cp "$CC" "$D/bin/cycc" && chmod +x "$D/bin/cycc" && ln -s "$ROOT/lib" "$D/home/.cyrius/lib" \
+    || { echo "FAIL: $NAME: cannot stage the toolchain"; exit 1; }
+
+# fault <errno> <count> <program> [arg ...]: run it, rc in $rc, its output in $D/out, its log in $D/log
+fault() {
+    _e=$1; _c=$2; shift 2
+    rc=0
+    HOME="$D/home" CYRIUS_HOME="$D/home/.cyrius" "$D/bin/fault" "$_e" "$_c" "$D/log" "$@" > "$D/out" 2>&1 || rc=$?
+}
+log() { tr '\n' ',' < "$D/log"; }
+# temps <dir>: how many temps of a replace are left in it
+temps() { find "$1" -name '*.cyrtmp.*' | wc -l | tr -d ' '; }
+row() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected [$2], got [$3]"; sed 's/^/      /' "$D/out" | head -3; fi; }
+
+# ── axis 1: the library's writer ──
+mkdir -p "$D/a1"
+w() {       # w <errno> <count>: replace a file that holds "old" -> "<rc> <bytes> <temps> <log>"
+    printf old > "$D/a1/good"
+    fault "$1" "$2" "$D/bin/w" "$D/a1/good"
+    W="$rc $(cat "$D/a1/good") $(temps "$D/a1") $(log)"
+}
+w 0 0;  row "axis 1: the flush answers 0: the new bytes, renamed after it" "0 new! 0 fsync 0,rename," "$W"
+w 5 0;  row "axis 1: the flush fails EIO: -5, the old bytes, the temp unlinked and nothing renamed" "5 old 0 fsync 5,unlink," "$W"
+w 22 0; row "axis 1: the flush is refused EINVAL: 0, the new bytes" "0 new! 0 fsync 22,rename," "$W"
+w 4 1;  row "axis 1: the flush is interrupted once: asked again, 0, the new bytes" "0 new! 0 fsync 4,fsync 0,rename," "$W"
+w 4 0
+row "axis 1: the flush is interrupted for ever: 64 tries, then -4 and the old bytes" "4 old 0 64 unlink" \
+    "$rc $(cat "$D/a1/good") $(temps "$D/a1") $(grep -c '^fsync 4$' "$D/log") $(grep -v '^fsync' "$D/log" | tr '\n' ' ' | sed 's/ $//')"
+
+# ── axis 2: cyrfmt --write, the user's source ──
+mkdir -p "$D/a2"
+printf 'fn g(): i64 {\n        return 1;\n}\n' > "$D/src.orig"
+"$D/bin/cyrfmt" "$D/src.orig" > "$D/src.want" 2> /dev/null || true
+cmp -s "$D/src.orig" "$D/src.want" && bad "axis 2: the fixture is already formatted, so --write would not write"
+fmtrow() {  # fmtrow <errno>: "<0 | fail> <old | new | neither> <temps> <renames>"
+    cp "$D/src.orig" "$D/a2/x.cyr"
+    ( cd "$D/a2" && fault "$1" 0 "$D/bin/cyrfmt" --write x.cyr; echo "$rc" > "$D/rc" )
+    rc=$(cat "$D/rc"); F=0; [ "$rc" = 0 ] || F=fail
+    B=neither; cmp -s "$D/a2/x.cyr" "$D/src.orig" && B=old; cmp -s "$D/a2/x.cyr" "$D/src.want" && B=new
+    F="$F $B $(temps "$D/a2") $(grep -c rename "$D/log" || true)"
+}
+fmtrow 5;  row "axis 2: cyrfmt --write, the flush fails EIO: an error, the source as it was" "fail old 0 0" "$F"
+fmtrow 95; row "axis 2: cyrfmt --write, the flush is refused ENOTSUP: the formatted source" "0 new 0 1" "$F"
+
+# ── axis 3: cyrius deps --lock, cyrius.lock ──
+mkdir -p "$D/a3/lib"
+printf '[package]\nname = "lockp"\nversion = "0.1.0"\n' > "$D/a3/cyrius.cyml"
+echo "fn m1(): i64 { return 1; }" > "$D/a3/lib/m1.cyr"
+lock() { ( cd "$D/a3" && fault "$1" 0 "$D/bin/cyrius" deps --lock; echo "$rc" > "$D/rc" ); rc=$(cat "$D/rc"); F=0; [ "$rc" = 0 ] || F=fail; }
+nlock() { grep -c '  lib/m[0-9]*\.cyr$' "$D/a3/cyrius.lock" 2> /dev/null || true; }
+lock 0;  row "axis 3: deps --lock, the flush answers 0: one file locked" "0 1 0" "$F $(nlock) $(temps "$D/a3")"
+cp "$D/a3/cyrius.lock" "$D/lock.orig" 2> /dev/null || true
+echo "fn m2(): i64 { return 2; }" > "$D/a3/lib/m2.cyr"
+lock 5
+same=changed; cmp -s "$D/a3/cyrius.lock" "$D/lock.orig" && same=same
+row "axis 3: deps --lock, the flush fails EIO: an error that names the lock, which is as it was" "fail same 0 1" \
+    "$F $same $(temps "$D/a3") $(grep -c 'write failed: cyrius.lock (left as it was)' "$D/out")"
+lock 22; row "axis 3: deps --lock, the flush is refused EINVAL: both files locked" "0 2 0" "$F $(nlock) $(temps "$D/a3")"
+
+# ── axis 4: cyrius distlib, the committed bundle ──
+mkdir -p "$D/a4/src"
+printf '[package]\nname = "dlp"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr"]\n' > "$D/a4/cyrius.cyml"
+echo "fn dlp_f1(): i64 { return 1; }" > "$D/a4/src/a.cyr"
+dl() { ( cd "$D/a4" && fault "$1" 0 "$D/bin/cyrius" distlib; echo "$rc" > "$D/rc" ); rc=$(cat "$D/rc"); F=0; [ "$rc" = 0 ] || F=fail; }
+nfn() { grep -c '^fn dlp_f[0-9]*()' "$D/a4/dist/dlp.cyr" 2> /dev/null || true; }
+dl 0;  row "axis 4: distlib, the flush answers 0: one fn bundled" "0 1 0" "$F $(nfn) $(temps "$D/a4")"
+cp "$D/a4/dist/dlp.cyr" "$D/dl.orig" 2> /dev/null || true
+echo "fn dlp_f2(): i64 { return 2; }" >> "$D/a4/src/a.cyr"
+dl 5
+same=changed; cmp -s "$D/a4/dist/dlp.cyr" "$D/dl.orig" && same=same
+row "axis 4: distlib, the flush fails EIO: an error that says the write failed, the bundle as it was" "fail same 0 1" \
+    "$F $same $(temps "$D/a4") $(grep -c 'write failed' "$D/out")"
+dl 38; row "axis 4: distlib, the flush is refused ENOSYS: both fns bundled" "0 2 0" "$F $(nfn) $(temps "$D/a4")"
+
+# ── axis 5: no flush is a bare statement ──
+cat > "$D/bare.awk" <<'AWK'
+{
+    line = $0
+    sub(/#.*/, "", line)
+    while (match(line, /(^|[;{}])[ \t]*(xfsync|_io_flush|sys_fsync|sys_fdatasync|syscall\((SYS_FSYNC|SYS_FDATASYNC|74|75),)[^;]*;/)) {
+        print FILE ":" FNR
+        line = substr(line, RSTART + RLENGTH - 1)
+    }
+}
+AWK
+bare() { awk -v FILE="$2" -f "$D/bare.awk" "$1"; }
+printf '    xfsync(fd);\n    if (x == 1) { sys_fsync(fd); }\n    syscall(74, fd);\n' > "$D/fx1"
+printf '    var r = xfsync(fd);\n    # xfsync(fd);\n    return sys_fsync(fd);\n    if (xfsync(fd) < 0) { return 1; }\nfn sys_fdatasync(fd): i64 { return syscall(75, fd); }\n' > "$D/fx2"
+row "axis 5: self-test: three dropped answers seen, no read one" "3 0" "$(bare "$D/fx1" x | wc -l | tr -d ' ') $(bare "$D/fx2" x | wc -l | tr -d ' ')"
+find lib cbt programs -name '*.cyr' | LC_ALL=C sort > "$D/files"
+nf=$(wc -l < "$D/files" | tr -d ' ')
+: > "$D/bares"
+while read -r f; do
+    [ "$f" = lib/sigil.cyr ] && continue      # agnosys_shred_unlink / _tpm_shred_fd_unlink: best effort, then the file is unlinked
+    bare "$f" "$f" >> "$D/bares"
+done < "$D/files"
+if [ "$nf" -lt 250 ]; then bad "axis 5: read $nf files (floor 250)"
+elif [ -s "$D/bares" ]; then bad "axis 5: a flush whose answer is dropped (ask _io_flush): $(tr '\n' ' ' < "$D/bares")"
+else ok "axis 5: no flush in $nf files of lib/, cbt/ and programs/ drops its answer"; fi
+
+WANT=15
+if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME: $GATE_FAILS row(s) red"; exit 1; fi
+if [ "$GATE_ROWS" -ne "$WANT" ]; then echo "FAIL: $NAME: $GATE_ROWS rows ran, $WANT expected"; exit 1; fi
+echo "PASS: $NAME: $GATE_ROWS rows: a failed flush keeps the old file, a refused one writes the new one"
