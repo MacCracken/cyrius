@@ -32,8 +32,8 @@ fn _uc_hex2(s, off) {
     return (hi << 4) | lo;
 }
 
-# Decode 6 hex chars (BE u24) at offset → int (0..0xFFFFFF). Every step of every table's binary
-# search is one of these, so the digits are decoded in place (it made nine calls): a hex digit's
+# Decode 6 hex chars (BE u24) at offset → int (0..0xFFFFFF). Every step of the normalizer's binary
+# searches is one of these, so the digits are decoded in place (it made nine calls): a hex digit's
 # value is its low four bits, plus 9 for a letter, whose bit 6 is set. CHANGELOG [6.7.22]
 fn _uc_u24(s, off) {
     var p = s + off;

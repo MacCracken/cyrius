@@ -2484,8 +2484,8 @@ documented separately** — their public surface is the parent module's (above):
 ---
 
 > **Coverage note** (re-derived at 6.7.9): **63 of the 106 `lib/*.cyr` modules** have their
-> own section here, plus the three public `lib/unicode/` modules (whose four data / decoder
-> sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
+> own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
+> sidecars are not API; 6.7.23). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
 > not `lib/*.cyr` files. The 43 modules without a section are so by design:
