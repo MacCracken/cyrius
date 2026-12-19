@@ -2214,6 +2214,13 @@ S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct va
 (see *Parentheses, struct operands and `Str` fields*). Through 6.7.9 the first words were added,
 and in 6.7.10 before the fix `q` was a handle holding that sum.
 
+**Operators on structs group as they do on numbers (6.7.23):** `*` and `/` before `+` and `-`, and a chain left to
+right. `a / b / c` is `(a / b) / c`, `a / b * c` is `(a / b) * c`, `a + b * c` is `a + (b * c)`. Each result picks the next
+operator: a struct dispatches on its own struct's operator fn, and a scalar goes on as that scalar, so `q * q * 2.0`
+with `fn mul(self, o: R): f64` is the dot product times 2.0. Through 6.7.22 the right operand of `*` and `/` took the
+rest of the chain: `a / b / c` was `a / (b / c)`, silently, and `q * q * 2.0` crashed. Parentheses give any other
+grouping.
+
 **A global declared from a `*T` GLOBAL's name copies (6.7.16).** `var G: S8 = P;` / `var G: P3 = (P);` with `P`
 a `*S8` / `*P3` global copies the struct `P` points at, at every size, in the declaration zone and after the first
 statement, as the same line in a fn does (the user's D18 (a), 2026-10-19): `G` is its own copy, and a write to either

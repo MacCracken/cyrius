@@ -1608,7 +1608,7 @@ fn _gen_call_head(S, fi, noff): i64 {
 # ⛔ 6.7.16 — A GENERIC OPERATOR fn IS CALLED AT THE INSTANCE ITS OPERANDS BIND, as its free call is (the user's
 # decision D85 (a), 2026-10-20): `b + p` with `fn P1_add<T>(l: P1, r: T): G1<T>` and p a `Pt` called the i64 base (y.v
 # held p's address) where `P1_add(b, p)` calls `P1_add$Pt`. The left operand [beg, opti) is argument 0 and the right
-# one (from the cursor to where PARSE_TERM ends it, `_opr_end`) argument 1, each read by the call's own readers
+# one (from the cursor to where `_op_rhs` ends it, `_opr_end`) argument 1, each read by the call's own readers
 # (`_gen_infer_tp`, through `_call_arg_pk`'s operator arm) with its end read as the call's `)` (`_opp_on`); then the
 # instance, or a scalar call of a stub or a base whose bound fails refused, as `_gen_call_head` decides — named at the
 # operator. Before the dispatch decides how the result returns and the operands pass: the instance's. `fi` the

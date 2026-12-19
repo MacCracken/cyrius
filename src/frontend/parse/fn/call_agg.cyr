@@ -847,7 +847,7 @@ fn _op_rhs_pair_call(S, rb): i64 {
     return 1;
 }
 
-# ⛔ 6.6.20 — THE RIGHT OPERAND OF AN OVERLOADED OPERATOR, parsed (PARSE_TERM) and classified for
+# ⛔ 6.6.20 — THE RIGHT OPERAND OF AN OVERLOADED OPERATOR, parsed (a term, or a factor: `_op_fac`) and classified for
 # operand 1 of fn `fi`, the way `_try_push_struct_addr_arg` classifies a call argument. Returns its
 # encoding for `_OP_OPERAND_ADDR` (-1 = the value in rax, pushed as it is). For an ADDRESS-passed
 # operand (a `*S` at any size, a by-value struct over 8 B):
@@ -880,7 +880,7 @@ fn _op_rhs(S, fi): i64 {
         else { big = _op_big_arm(S, rb); }   # 6.7.6: a struct over 8 B
     }
     if (_eu_mk != 0) { _eu_tago(S, fi); }   # 6.7.23: `e + W`
-    PARSE_TERM(S);
+    if (_op_fac(S, rb) == 1) { _fac_q(S); } else { PARSE_TERM(S); }   # 6.7.23: `a / b / c` is `(a / b) / c`
     _dro_want = dw;
     var rps = GPSC(S);   # 6.7.10 (B7-1b): the operand's pointer step, for `_hl_byval_arg`
     if (big >= 0) { _op_big_disarm(big); }
@@ -967,8 +967,28 @@ fn _op_call_end_p(S, rb): i64 {
 fn _op_term_cont(t): i64 {
     if (t == 8 || t == 119 || t == 9 || t == 34) { return 1; }
     if (t == 38 || t == 39 || t == 152 || t == 120 || t == 121) { return 1; }
+    return _op_fac_cont(t);
+}
+# ... a FACTOR: its `.`, `[`, `(` and postfix `?` alone.
+fn _op_fac_cont(t): i64 {
     if (t == 124 || t == 41 || t == 28 || t == 10) { return 1; }
     return 0;
+}
+# ⛔ 6.7.23 (a17, an agent default) — `*` AND `/` ON STRUCTS GROUP LEFT TO RIGHT, as `+` / `-` on structs and every
+# scalar operator do (issues/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md). The right operand was a
+# whole TERM whatever the operator, so it took the rest of a `*` / `/` chain: `a / b / c` was `a / (b / c)` (50 for 100,
+# 10, 5), and `q * q * 2.0` with a dot-product `mul` gave 2.0's bits to R_mul as its struct (139). The operand of `*`,
+# `*%` and `/` is one factor; that of `+` / `-` stays a term. 1 = the operand whose first token is `rb` follows one of
+# the three. The parse (`_op_rhs`) and every reader of where the operand ends ask here. CHANGELOG [6.7.23]
+fn _op_fac(S, rb): i64 {
+    var t = TOKTYP(S, rb - 1);
+    if (t == 8 || t == 9 || t == 119) { return 1; }
+    return 0;
+}
+# 1 = token type `t`, after a factor of the right operand at `rb`, is still part of that operand.
+fn _op_opd_cont(S, rb, t): i64 {
+    if (_op_fac(S, rb) == 1) { return _op_fac_cont(t); }
+    return _op_term_cont(t);
 }
 
 # `return s.m(..);` / `return a + b;` in a >16 B struct-returning fn, the call returning this same

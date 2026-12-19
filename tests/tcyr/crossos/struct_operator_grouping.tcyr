@@ -1,0 +1,307 @@
+# struct_operator_grouping.tcyr — 6.7.23: A CHAIN OF `*` AND `/` ON STRUCTS GROUPS LEFT TO RIGHT.
+#
+# As `+` and `-` on structs and every operator on scalars do (a17, an agent default). The right operand of an overloaded
+# operator was parsed as a whole term, so for `*` and `/` it took the rest of the chain: `a / b / c` was `a / (b / c)`,
+# 50 for 100, 10, 5 where 2 is right, in silence; and `q * q * 2.0` with `fn mul(self, o: R): f64` gave 2.0's bits to
+# R_mul as its struct and died (139). `a + b * c` and `a * b + c` keep the precedence they had.
+# The operator fns below are no algebra on purpose: `l OP r` is a different number for every grouping (`mul` 3l + r,
+# `div` 5l - r, `add` 2l + r, `sub` 7l - 2r), so a row states the grouping and not only a value. issues/archived/
+# 2026-12-19-struct-operators-star-and-slash-group-to-the-right.md. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+# ---- T: the filed table, its struct and its operands ----
+struct N { v: i64; pad: i64; }
+impl N {
+    fn add(self, o: N): N { var r: N; r.v = self.v + o.v; r.pad = 0; return r; }
+    fn sub(self, o: N): N { var r: N; r.v = self.v - o.v; r.pad = 0; return r; }
+    fn mul(self, o: N): N { var r: N; r.v = self.v * o.v; r.pad = 0; return r; }
+    fn div(self, o: N): N { var r: N; r.v = self.v / o.v; r.pad = 0; return r; }
+}
+fn table(): i64 {
+    var a = N { 100, 0 }; var b = N { 10, 0 }; var c = N { 5, 0 };
+    var p = a / b / c; assert_eq(p.v, 2, "T1: a / b / c");
+    var q = a / b * c; assert_eq(q.v, 50, "T2: a / b * c");
+    var r = a * b / c; assert_eq(r.v, 200, "T3: a * b / c");
+    var s = a - b - c; assert_eq(s.v, 85, "T4: a - b - c");
+    var t = a - b + c; assert_eq(t.v, 95, "T5: a - b + c");
+    var u = (a / b) / c; assert_eq(u.v, 2, "T6: (a / b) / c");
+    var w = a / (b / c); assert_eq(w.v, 50, "T7: a / (b / c)");
+    return 0;
+}
+
+# ---- the same operators at every class a struct is passed and returned in ----
+struct B { v: i64; }                        # 8 bytes, by value
+fn B_add(l: B, r: B): B { var x: B; x.v = l.v * 2 + r.v; return x; }
+fn B_sub(l: B, r: B): B { var x: B; x.v = l.v * 7 - r.v * 2; return x; }
+fn B_mul(l: B, r: B): B { var x: B; x.v = l.v * 3 + r.v; return x; }
+fn B_div(l: B, r: B): B { var x: B; x.v = l.v * 5 - r.v; return x; }
+fn mkb(v): B { var x: B; x.v = v; return x; }
+struct C { v: i64; }                        # 8 bytes, by address
+fn C_add(l: *C, r: *C): C { var x: C; x.v = l.v * 2 + r.v; return x; }
+fn C_mul(l: *C, r: *C): C { var x: C; x.v = l.v * 3 + r.v; return x; }
+fn C_div(l: *C, r: *C): C { var x: C; x.v = l.v * 5 - r.v; return x; }
+fn mkc(v): C { var x: C; x.v = v; return x; }
+struct D { v: i64; p: i64; }                # 16 bytes, returned in two registers
+fn D_add(l: D, r: D): D { var x: D; x.v = l.v * 2 + r.v; x.p = l.p + r.p; return x; }
+fn D_sub(l: D, r: D): D { var x: D; x.v = l.v * 7 - r.v * 2; x.p = l.p + r.p; return x; }
+fn D_mul(l: D, r: D): D { var x: D; x.v = l.v * 3 + r.v; x.p = l.p + r.p; return x; }
+fn D_div(l: D, r: D): D { var x: D; x.v = l.v * 5 - r.v; x.p = l.p + r.p; return x; }
+fn mkd(v): D { var x: D; x.v = v; x.p = 1; return x; }
+struct F { v: i64; p: i64; q: i64; }        # 24 bytes, returned through a pointer
+fn F_add(l: F, r: F): F { var x: F; x.v = l.v * 2 + r.v; x.p = 0; x.q = l.q + r.q; return x; }
+fn F_sub(l: F, r: F): F { var x: F; x.v = l.v * 7 - r.v * 2; x.p = 0; x.q = l.q + r.q; return x; }
+fn F_mul(l: F, r: F): F { var x: F; x.v = l.v * 3 + r.v; x.p = 0; x.q = l.q + r.q; return x; }
+fn F_div(l: F, r: F): F { var x: F; x.v = l.v * 5 - r.v; x.p = 0; x.q = l.q + r.q; return x; }
+impl F { fn dup(self): F { return self; } }
+fn mkf(v): F { var x: F; x.v = v; x.p = 0; x.q = 1; return x; }
+struct H { n: i64; b: B; c: C; d: D; f: F; }
+fn ptrf(p: *F): *F { return p; }
+
+# a = 1, b = 10, c = 100, d = 1000 throughout.
+fn pairs(): i64 {                           # ---- P: every pair of `*` `/` with each other and with `+` `-`
+    var a = D { 1, 1 }; var b = D { 10, 1 }; var c = D { 100, 1 };
+    var r = a * b * c; assert_eq(r.v, 139, "P1: (a * b) * c"); assert_eq(r.p, 3, "P1: every operand once");
+    r = a * b / c; assert_eq(r.v, 0 - 35, "P2: (a * b) / c");
+    r = a / b * c; assert_eq(r.v, 85, "P3: (a / b) * c");
+    r = a / b / c; assert_eq(r.v, 0 - 125, "P4: (a / b) / c");
+    r = a + b * c; assert_eq(r.v, 132, "P5: a + (b * c)");
+    r = a + b / c; assert_eq(r.v, 0 - 48, "P6: a + (b / c)");
+    r = a - b * c; assert_eq(r.v, 0 - 253, "P7: a - (b * c)");
+    r = a - b / c; assert_eq(r.v, 107, "P8: a - (b / c)");
+    r = a * b + c; assert_eq(r.v, 126, "P9: (a * b) + c");
+    r = a / b + c; assert_eq(r.v, 90, "P10: (a / b) + c");
+    r = a * b - c; assert_eq(r.v, 0 - 109, "P11: (a * b) - c");
+    r = a / b - c; assert_eq(r.v, 0 - 235, "P12: (a / b) - c");
+    r = a + b - c; assert_eq(r.v, 0 - 116, "P13: (a + b) - c");
+    return 0;
+}
+fn four(): i64 {                            # ---- Q: four operands and more, at 24 bytes
+    var a = F { 1, 0, 1 }; var b = F { 10, 0, 1 }; var c = F { 100, 0, 1 }; var d = F { 1000, 0, 1 };
+    var r = a * b * c * d; assert_eq(r.v, 1417, "Q1: ((a * b) * c) * d"); assert_eq(r.q, 4, "Q1: every operand once");
+    r = a / b / c / d; assert_eq(r.v, 0 - 1625, "Q2: ((a / b) / c) / d");
+    r = a / b * c / d; assert_eq(r.v, 0 - 575, "Q3: ((a / b) * c) / d");
+    r = a + b * c * d; assert_eq(r.v, 1392, "Q4: a + ((b * c) * d)");
+    r = a + b / c / d; assert_eq(r.v, 0 - 1248, "Q5: a + ((b / c) / d)");
+    r = a * b / c + d; assert_eq(r.v, 930, "Q6: ((a * b) / c) + d");
+    r = a * b + c * d; assert_eq(r.v, 1326, "Q7: (a * b) + (c * d)");
+    r = a / b - c / d; assert_eq(r.v, 965, "Q8: (a / b) - (c / d)");
+    r = a + b * c - d; assert_eq(r.v, 0 - 1076, "Q9: (a + (b * c)) - d");
+    r = a * b * c + d / c / b - a; assert_eq(r.v, 173374, "Q10: ((a*b*c) + (d/c/b)) - a");
+    return 0;
+}
+fn parens(): i64 {                          # ---- R: parentheses, both ways round
+    var a = F { 1, 0, 1 }; var b = F { 10, 0, 1 }; var c = F { 100, 0, 1 }; var d = F { 1000, 0, 1 };
+    var r = (a / b) / c; assert_eq(r.v, 0 - 125, "R1: (a / b) / c is a / b / c");
+    r = a / (b / c); assert_eq(r.v, 55, "R2: a / (b / c) keeps its own grouping");
+    r = a * (b * c); assert_eq(r.v, 133, "R3: a * (b * c)");
+    r = a * (b + c) * d; assert_eq(r.v, 1369, "R4: (a * (b + c)) * d");
+    r = a * (b * c) / d; assert_eq(r.v, 0 - 335, "R5: (a * (b * c)) / d");
+    r = (a * b) / (c * d); assert_eq(r.v, 0 - 1235, "R6: (a * b) / (c * d)");
+    r = (a / b / c); assert_eq(r.v, 0 - 125, "R7: the whole of it in parentheses");
+    r = a / (b) / (c); assert_eq(r.v, 0 - 125, "R8: each right operand in its own");
+    r = (a + b) * c * d; assert_eq(r.v, 1408, "R9: ((a + b) * c) * d");
+    return 0;
+}
+
+# ---- O: what the operand in the middle can be. It was read as part of the rest of the chain. ----
+fn operands24(): i64 {
+    var a = F { 1, 0, 1 }; var b = F { 10, 0, 1 }; var c = F { 100, 0, 1 };
+    var h: H; h.n = 7; h.f = b;
+    var p: *F = &b;
+    var r = a / h.f / c; assert_eq(r.v, 0 - 125, "O1: a field"); assert_eq(r.q, 3, "O1: whole");
+    r = a / (h.f) / c; assert_eq(r.v, 0 - 125, "O2: a field in parentheses");
+    r = a / *p / c; assert_eq(r.v, 0 - 125, "O3: a dereference");
+    r = a / (*p) / c; assert_eq(r.v, 0 - 125, "O4: a dereference in parentheses");
+    r = a / *ptrf(p) / c; assert_eq(r.v, 0 - 125, "O5: a dereference of a call");
+    r = a / p / c; assert_eq(r.v, 0 - 125, "O6: a pointer");
+    r = a / &b / c; assert_eq(r.v, 0 - 125, "O7: an address");
+    r = a / mkf(10) / c; assert_eq(r.v, 0 - 125, "O8: a call");
+    r = a / (mkf(10)) / c; assert_eq(r.v, 0 - 125, "O9: a call in parentheses");
+    r = a / b.dup() / c; assert_eq(r.v, 0 - 125, "O10: a method");
+    r = a / mkf(10).dup() / c; assert_eq(r.v, 0 - 125, "O11: a method of a call");
+    r = mkf(1) / mkf(10) / mkf(100); assert_eq(r.v, 0 - 125, "O12: calls alone");
+    r = h.f / a / c; assert_eq(r.v, 145, "O13: a field on the left");
+    r = *p / a / c; assert_eq(r.v, 145, "O14: a dereference on the left");
+    r = a + h.f / c / b; assert_eq(r.v, 0 - 258, "O15: a field first in a term");
+    return 0;
+}
+fn operands16(): i64 {
+    var a = D { 1, 1 }; var c = D { 100, 1 }; var b = D { 10, 1 };
+    var h: H; h.n = 7; h.d = b;
+    var p: *D = &b;
+    var r = a / h.d / c; assert_eq(r.v, 0 - 125, "O16: a 16-byte field"); assert_eq(r.p, 3, "O16: whole");
+    r = a / *p / c; assert_eq(r.v, 0 - 125, "O17: ... dereference");
+    r = a / mkd(10) / c; assert_eq(r.v, 0 - 125, "O18: ... call");
+    r = a / (mkd(10)) / c; assert_eq(r.v, 0 - 125, "O19: ... call in parentheses");
+    r = mkd(1) / mkd(10) / mkd(100); assert_eq(r.v, 0 - 125, "O20: ... calls alone");
+    return 0;
+}
+fn operands8(): i64 {
+    var a = B { 1 }; var b = B { 10 }; var c = B { 100 };
+    var i = C { 1 }; var j = C { 10 }; var k = C { 100 };
+    var h: H; h.n = 7; h.b = b; h.c = j;
+    var p: *B = &b; var q: *C = &j;
+    var r = a / h.b / c; assert_eq(r.v, 0 - 125, "O21: an 8-byte field");
+    r = a / *p / c; assert_eq(r.v, 0 - 125, "O22: ... dereference");
+    r = a / p / c; assert_eq(r.v, 0 - 125, "O23: ... pointer into a by-value parameter");
+    r = a / mkb(10) / c; assert_eq(r.v, 0 - 125, "O24: ... call");
+    r = a / b *% c; assert_eq(r.v, 85, "O25: `*%` is `*`");
+    var s = i / h.c / k; assert_eq(s.v, 0 - 125, "O26: a field into a `*C` parameter");
+    s = i / (h.c) / k; assert_eq(s.v, 0 - 125, "O27: ... in parentheses");
+    s = i / *q / k; assert_eq(s.v, 0 - 125, "O28: ... a dereference");
+    s = i / q / k; assert_eq(s.v, 0 - 125, "O29: ... a pointer");
+    s = i / mkc(10) / k; assert_eq(s.v, 0 - 125, "O30: ... a call");
+    s = i / (mkc(10)) / k; assert_eq(s.v, 0 - 125, "O31: ... a call in parentheses");
+    s = i * j * k; assert_eq(s.v, 139, "O32: ... names");
+    return 0;
+}
+
+# ---- S: a scalar result in the middle goes on as that scalar ----
+struct R { a: f64; b: f64; }
+impl R {
+    fn mul(self, o: R): f64 { return self.a * o.a + self.b * o.b; }
+    fn div(self, k: f64): R { var r: R; r.a = self.a / k; r.b = self.b / k; return r; }
+}
+struct G { a: f32; b: f32; c: f64; }
+impl G { fn mul(self, o: G): f32 { return self.a * o.a + self.b * o.b; } }
+struct I { a: i64; b: i64; }
+impl I {
+    fn mul(self, o: I): i64 { return self.a * o.a + self.b * o.b; }
+    fn div(self, n: i64): I { var r: I; r.a = self.a / n; r.b = self.b / n; return r; }
+}
+fn filed(): i64 { var q = R { 1.0, 1.0 }; var d: f64 = q * q * 2.0; return f64_to(d); }   # repro 2, as filed
+fn scalars(): i64 {
+    var q = R { 1.0, 1.0 }; var x: f64 = 2.0;
+    assert_eq(filed(), 4, "S1: q * q * 2.0, the filed program");
+    var d: f64 = q * q * x; assert_eq(d == 4.0, 1, "S2: ... an f64 variable");
+    d = q * q / 4.0; assert_eq(d == 0.5, 1, "S3: q * q / 4.0");
+    d = q * q * 2.0 * 3.0 + 1.0; assert_eq(d == 13.0, 1, "S4: q * q * 2.0 * 3.0 + 1.0");
+    d = 1.0 + q * q * 2.0; assert_eq(d == 5.0, 1, "S5: 1.0 + q * q * 2.0");
+    d = q / 2.0 * q; assert_eq(d == 1.0, 1, "S6: a struct in the middle: q / 2.0 * q");
+    d = q / 2.0 / 2.0 * q * 3.0; assert_eq(d == 1.5, 1, "S7: q / 2.0 / 2.0 * q * 3.0");
+    assert_eq(q * q * 2.0 < 5.0, 1, "S8: compared as an f64"); assert_eq(q * q * 2.0 > 5.0, 0, "S8: ... both ways");
+    d = -(q * q * 2.0); assert_eq(d == -4.0, 1, "S9: negated as an f64");
+    d = 1.5; d += q * q * 2.0; assert_eq(d == 5.5, 1, "S10: d += q * q * 2.0");
+    d *= q * q * 2.0; assert_eq(d == 22.0, 1, "S11: d *= q * q * 2.0");
+    var g = G { 1.0, 1.0, 0.0 };
+    var f: f32 = g * g * 2.0; assert_eq(f == 4.0, 1, "S12: an f32 result times a literal");
+    f = g * g * f; assert_eq(f == 8.0, 1, "S13: ... times an f32");
+    d = g * g * 0.5; assert_eq(d == 1.0, 1, "S14: ... into an f64");
+    var i = I { 6, 8 }; var j = I { 1, 1 };
+    assert_eq(i * j * 3, 42, "S15: i * j * 3"); assert_eq(i * j / 7, 2, "S16: i * j / 7");
+    assert_eq(i * j % 4, 2, "S17: i * j % 4"); assert_eq(i * j << 2, 56, "S18: i * j << 2");
+    assert_eq(i * j >> 1, 7, "S19: i * j >> 1"); assert_eq(i * j >>> 1, 7, "S20: i * j >>> 1");
+    assert_eq(i / 2 / 2 * j, 3, "S21: i / 2 / 2 * j"); assert_eq(2 + i * j * 3 % 5, 4, "S22: 2 + i * j * 3 % 5");
+    var e: i64[2]; e[0] = 2; e[1] = 3;
+    assert_eq(i / e[0] / e[1] * j, 2, "S23: elements as the right operands");
+    return 0;
+}
+
+# ---- M: different structs in one chain, each result's own operator fn ----
+struct J { v: i64; p: i64; }
+fn D_bxor(a: D, b: D): i64 { return 0; }    # no operator: a name beside the four
+struct K { v: i64; p: i64; q: i64; }
+struct L { v: i64; }
+fn J_mul(a: J, b: K): L { var r: L; r.v = a.v * 10 + b.v; return r; }
+fn L_div(a: L, b: J): K { var r: K; r.v = a.v * 10 + b.v; r.p = 0; r.q = 0; return r; }
+fn L_mul(a: L, b: K): J { var r: J; r.v = a.v * 100 + b.v; r.p = 0; return r; }
+fn mixed(): i64 {
+    var j = J { 1, 0 }; var k = K { 2, 0, 0 };
+    var x = j * k / j; assert_eq(x.v, 121, "M1: J * K is an L, / J is a K"); assert_eq(sizeof(K), 24, "M1: the K");
+    var y = j * k * k; assert_eq(y.v, 1202, "M2: ... * K is a J");
+    var z = j * k * k * k / j; assert_eq(z.v, 120221, "M3: five of them");
+    return 0;
+}
+
+# ---- X: a generic operator fn is the instance of its own operand ----
+struct V { v: i64; }
+fn V_mul<T>(a: V, b: T): V { var r: V; r.v = a.v * 100 + sizeof(T); return r; }
+fn V_div<T>(a: V, b: T): T { return b; }
+fn generics(): i64 {
+    var v = V { 1 }; var j = J { 1, 0 }; var k = K { 2, 0, 0 };
+    var r = v * k * j; assert_eq(r.v, 12416, "X1: K's instance, then J's");
+    r = v * j * 5; assert_eq(r.v, 11608, "X2: J's, then i64's");
+    var l = v / j * k; assert_eq(l.v, 12, "X3: an instance returning its operand's struct: J * K");
+    return 0;
+}
+
+# ---- E: an inline enum ----
+enum U: union { A(i64); Z(D); O(); }
+fn U_mul(a: U, b: U): U { var r: U = A(load64(&a + 8) * 3 + load64(&b + 8)); return r; }
+fn U_div(a: U, b: U): U { var r: U = A(load64(&a + 8) * 5 - load64(&b + 8)); return r; }
+fn enums(): i64 {
+    var a: U = A(1); var b: U = A(10); var c: U = A(100);
+    var r: U = a * b * c; assert_eq(load64(&r + 8), 139, "E1: a * b * c");
+    r = a / b / c; assert_eq(load64(&r + 8), 0 - 125, "E2: a / b / c");
+    r = a / A(10) / c; assert_eq(load64(&r + 8), 0 - 125, "E3: a constructor in the middle");
+    return 0;
+}
+
+# ---- W: where a chain stands ----
+fn take(x: F): i64 { return x.v; }
+fn taked(x: D): i64 { return x.v; }
+fn ret24(a: F, b: F, c: F): F { return a / b / c; }
+fn ret16(a: D, b: D, c: D): D { return a / b / c; }
+fn ret8(a: B, b: B, c: B): B { return a / b / c; }
+fn retf(q: R): f64 { return q * q * 2.0; }
+#inline
+fn dotn(n: i64): i64 { return ZI * ZJ * n; }
+fn pay(i: I): Result { var r = i / Ok(2)? / Ok(5)?; return Ok(r.a * 1000 + r.b); }
+fn places(): i64 {
+    var a = F { 1, 0, 1 }; var b = F { 10, 0, 1 }; var c = F { 100, 0, 1 };
+    var e = D { 1, 1 }; var f = D { 10, 1 }; var g = D { 100, 1 };
+    var i = B { 1 }; var j = B { 10 }; var k = B { 100 };
+    var t: F = a / b / c; assert_eq(t.v, 0 - 125, "W1: a typed declaration");
+    var h: H; h.n = 7; h.f = a / b / c; assert_eq(h.f.v, 0 - 125, "W2: a field"); assert_eq(h.n, 7, "W2: that alone");
+    h.d = e / f / g; assert_eq(h.d.v, 0 - 125, "W3: a 16-byte field");
+    assert_eq(take(a / b / c), 0 - 125, "W4: an argument"); assert_eq(taked(e / f / g), 0 - 125, "W5: a 16-byte one");
+    t = ret24(a, b, c); assert_eq(t.v, 0 - 125, "W6: returned"); e = ret16(e, f, g); assert_eq(e.v, 0 - 125, "W7: at 16 bytes");
+    var r = ret8(i, j, k); assert_eq(r.v, 0 - 125, "W8: at 8 bytes");
+    assert_eq((a / b / c).v, 0 - 125, "W9: a field of it"); t = (a / b / c).dup(); assert_eq(t.v, 0 - 125, "W10: a method of it");
+    var q = R { 1.0, 1.0 }; assert_eq(retf(q) == 4.0, 1, "W10b: an f64 chain returned");
+    assert_eq(dotn(3), 42, "W11: in an #inline fn, its parameter last");
+    var m = |z| { var s = a / b / c; return s.v + z; }; assert_eq(fncall1(m, 5), 0 - 120, "W12: in a closure, captured");
+    var ii = I { 100, 50 }; var tag, val = pay(ii); assert_eq(val, 10005, "W13: `?` on each right operand"); assert_eq(tag, 0, "W13: Ok");
+    i = ZA; for (var n = 0; n < 2; n += 1) { i = i / j / k; } assert_eq(i.v, 0 - 3275, "W14: assigned to its own left operand");
+    return 0;
+}
+
+# ---- Z: the declaration zone, then top level ----
+var ZA = B { 1 }; var ZB = B { 10 }; var ZC = B { 100 };
+var ZR = R { 1.0, 1.0 };
+var ZI = I { 6, 8 }; var ZJ = I { 1, 1 };
+var Z1: B = ZA / ZB / ZC;
+var Z2 = ZA * ZB / ZC;
+var Z3 = ZA / mkb(10) / ZC;
+var Z4: f64 = ZR * ZR * 2.0;
+var Z5 = ZI * ZJ * 3;
+fn zone(): i64 {
+    assert_eq(Z1.v, 0 - 125, "Z1: a typed global"); assert_eq(Z2.v, 0 - 35, "Z2: an untyped one");
+    assert_eq(Z3.v, 0 - 125, "Z3: a call in the middle"); assert_eq(Z4 == 4.0, 1, "Z4: an f64");
+    assert_eq(Z5, 42, "Z5: an integer");
+    return 0;
+}
+table();
+pairs();
+four();
+parens();
+operands24();
+operands16();
+operands8();
+scalars();
+mixed();
+generics();
+enums();
+places();
+zone();
+var TA: B = ZA / ZB / ZC; assert_eq(TA.v, 0 - 125, "Z6: a typed global after the first statement");
+var TB = ZA * ZB / ZC; assert_eq(TB.v, 0 - 35, "Z7: an untyped one");
+TA = ZA / ZB * ZC; assert_eq(TA.v, 85, "Z8: assigned at top level");
+var TF: f64 = ZR * ZR * 2.0; assert_eq(TF == 4.0, 1, "Z9: an f64");
+assert_eq(ZI * ZJ * 3, 42, "Z10: an integer argument");
+var r = assert_summary();
+syscall(60, r);

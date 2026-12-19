@@ -7365,12 +7365,13 @@ fn _op_gen_pick(S, fi, c0, c1): i64 {
     if (_gen_stub(S, fi) != 0) { _refuse_gen_stub(S, fi, noff); }
     return fi;
 }
-# The token after the right operand PARSE_TERM reads from token i (`_op_rhs`): factors joined by `* / % << >> >>> *%
-# *| *?` (`_op_term_cont`), each after its prefixes (`- * & ~ !`) with its `.name`, call, subscript and `?` steps. Each
-# shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain, a float literal) ends where the
-# parse ends it; any other operand binds nothing wherever its end is read.
+# The token after the right operand `_op_rhs` reads from token i: after `+` / `-` factors joined by `* / % << >> >>> *%
+# *| *?`, after `*` / `/` one factor (`_op_opd_cont`, 6.7.23), each after its prefixes (`- * & ~ !`) with its `.name`,
+# call, subscript and `?` steps. Each shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain, a
+# float literal) ends where the parse ends it; any other operand binds nothing wherever its end is read.
 fn _opr_end(S, i): i64 {
     var n = GTCNT(S);
+    var rb = i;
     var opd = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
@@ -7384,7 +7385,7 @@ fn _opr_end(S, i): i64 {
                 opd = 1;
             }
         } elif (t == 41) { i = i + 2; }
-        elif (_op_term_cont(t) == 1) {
+        elif (_op_opd_cont(S, rb, t) == 1) {
             if (t != 124) { opd = 0; }
             i = i + 1;
         } else { return i; }

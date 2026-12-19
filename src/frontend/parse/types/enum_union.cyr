@@ -928,7 +928,7 @@ fn _eu_whole(S, i, k): i64 {
         k = k - 1;
     }
     var t = TOKTYP(S, i);
-    if (_eu_opd == 1) { if (_op_term_cont(t) == 0) { return 1; } }
+    if (_eu_opd > 0) { if (_op_opd_cont(S, _eu_opd, t) == 0) { return 1; } }
     if (t == 5 || t == 11 || t == 31 || t == 14) { return 1; }
     return 0;
 }
@@ -953,10 +953,10 @@ fn _eu_tagp(S, fi, ord): i64 {
     if (_pptr_param(S, fi, ord) != 0) { return 0; }
     return _eu_tagv(S, GTI(S), GFPSID(S, fi, ord));
 }
-var _eu_opd = 0;      # 1 = the value judged is an operator's right operand, which an operator may follow
+var _eu_opd = 0;      # the first token of the operator's right operand judged, which an operator may follow; else 0
 # ... the right operand of operator fn `fi`, its argument 1.
 fn _eu_tago(S, fi): i64 {
-    _eu_opd = 1;
+    _eu_opd = GTI(S);
     _eu_tagp(S, fi, 1);
     _eu_opd = 0;
     return 0;

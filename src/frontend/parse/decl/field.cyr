@@ -1089,14 +1089,14 @@ fn _fst_odd(S, idx, sid, off, nb): i64 {
 # `;` follows — record it for `_fsc_copy` and emit nothing. Returns 1 when taken.
 # 6.6.12: a struct literal's nested-field source (`B2 { a.v, 5 }`) ends at `,` or `}`, and a
 # by-value struct argument (`take(r.v, 5)`) at `,` or `)`.
-# 6.6.20: an operator's right operand (a TERM) ends at any token that does not continue the term;
-# a parenthesised one at its `)`, when the token after it does not continue the term either.
+# 6.6.20: an operator's right operand ends at any token that does not continue it (6.7.23: a term, or a factor after
+# `*` / `/`, `_op_opd_cont`); a parenthesised one at its `)`, when the token after it does not continue it either.
 fn _fla_lit_end(S): i64 {
     if (_fla_arg == _fla_want) { if (PEEKT(S) == 31 || PEEKT(S) == 11) { return 1; } }
     if (_fla_stp == _fla_want) { if (PEEKT(S) == 11) { return 1; } }
-    if (_fla_opd == _fla_want) { if (_op_term_cont(PEEKT(S)) == 0) { return 1; } }
+    if (_fla_opd == _fla_want) { if (_op_opd_cont(S, _fla_opd, PEEKT(S)) == 0) { return 1; } }
     if (_fla_opdp == _fla_want) { if (PEEKT(S) == 11) {
-            if (_op_term_cont(TOKTYP(S, GTI(S) + 1)) == 0) { return 1; }
+            if (_op_opd_cont(S, _fla_opdp - 1, TOKTYP(S, GTI(S) + 1)) == 0) { return 1; }
         } }
     if (_fla_mt == _fla_want) { if (PEEKT(S) == 13) { return 1; } }
     if (_fla_lit != _fla_want) { return 0; }

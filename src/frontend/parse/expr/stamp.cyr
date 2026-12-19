@@ -1010,7 +1010,7 @@ fn _bx_falloff_fi(S, fi): i64 {
 # `fn P_add(self, b: bool)`), as `p.add(5)` passes it — checked the same way. ⛔ 6.7.6 (FE): and
 # into an `f32` parameter it ROUNDS, as `_bx_pcmpe_arg` does for `p.add(1.5)` (the decision: every
 # write into an f32) — `r + 1.5` passed 1.5's f64 pattern and the callee read its low 32 bits (0).
-# The operand is still in rax: `_op_rhs` calls this right after PARSE_TERM.
+# The operand is still in rax: `_op_rhs` calls this right after its parse.
 fn _bx_op_rhs(S, fi, rb): i64 {
     var pk = _pbool_get(fi, 1);
     if (pk == 4) { _IFS_CHECK(S, 1, rb); return _flt_slot(S, F64_TYID); }   # 6.7.11: `p + 3` warns; 6.7.23: widens
