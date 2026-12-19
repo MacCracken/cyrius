@@ -1859,6 +1859,25 @@ fn f64_parse_n(s, n): i64 { return _f64p_strict_n(s, n); }
 # there, as at any non-number byte, and never reads past it).
 fn f64_parse(s): i64 { return _f64p_strict_n(s, 2147483647); }
 
+# The strict word at s[0..n), any case: 1 for `nan`, 2 for `inf`, 0 for neither. Read byte by
+# byte, each read inside the span and only after the one before it matched: a NUL-terminated "n"
+# is never read past its NUL.
+fn _f64p_word(s, n): i64 {
+    if (n < 3) { return 0; }
+    var c = load8(s) | 32;
+    if (c == 110) {
+        if ((load8(s + 1) | 32) == 97) {
+            if ((load8(s + 2) | 32) == 110) { return 1; }
+        }
+    }
+    if (c == 105) {
+        if ((load8(s + 1) | 32) == 110) {
+            if ((load8(s + 2) | 32) == 102) { return 2; }
+        }
+    }
+    return 0;
+}
+
 # The one strict front both entries share, under the private prefix: a program that
 # defines its own f64_parse_n (last definition wins) cannot swap f64_parse's body.
 fn _f64p_strict_n(s, n): i64 {
@@ -1869,45 +1888,39 @@ fn _f64p_strict_n(s, n): i64 {
     elif (i < n && load8(s + i) == 43) { i = i + 1; }
     var c = 0;
     if (i < n) { c = load8(s + i); }
-    # The strict words read byte by byte, each read inside the span and only after
-    # the one before it matched: a NUL-terminated "n" is never read past its NUL.
-    if (c == 78 || c == 110) {
-        if (i + 1 < n && (load8(s + i + 1) == 97 || load8(s + i + 1) == 65)) {
-            if (i + 2 < n && (load8(s + i + 2) == 78 || load8(s + i + 2) == 110)) {
-                return 0x7FF8000000000000;
-            }
-        }
-        return 0;
-    }
-    if (c == 73 || c == 105) {
-        if (i + 1 < n && (load8(s + i + 1) == 110 || load8(s + i + 1) == 78)) {
-            if (i + 2 < n && (load8(s + i + 2) == 102 || load8(s + i + 2) == 70)) {
-                if (neg == 1) { return 0xFFF0000000000000; }
-                return 0x7FF0000000000000;
-            }
+    if (c == 78 || c == 110 || c == 73 || c == 105) {
+        var w = _f64p_word(s + i, n - i);
+        if (w == 1) { return 0x7FF8000000000000; }
+        if (w == 2) {
+            if (neg == 1) { return 0xFFF0000000000000; }
+            return 0x7FF0000000000000;
         }
         return 0;
     }
     return _f64_parse_n(s, n);
 }
 
-# Parse with success flag. Writes f64 result to *out, returns 1 on
-# success, 0 on failure (out unchanged on failure). Shares f64_parse's correctly
-# rounded parser: on success *out == f64_parse(s), bit for bit.
-fn f64_parse_ok(s, out): i64 {
+# 1 when the NUL-terminated s starts with a number: spaces / tabs and one sign, then a digit, a
+# `.` with a digit after it, or the strict `nan` / `inf`. The gate of the _ok entries: they took
+# any n/N/i/I start and a bare `.`, so "null", "north" and "." answered 1 with 0.0 in *out.
+# CHANGELOG [6.7.23]
+fn _f64p_starts(s): i64 {
     var i = 0;
     while (load8(s + i) == 32 || load8(s + i) == 9) { i = i + 1; }
-    # Reject empty / whitespace-only
-    if (load8(s + i) == 0) { return 0; }
-    # Check for at least one digit or NaN/Inf after sign
-    var ci = i;
-    if (load8(s + ci) == 45 || load8(s + ci) == 43) { ci = ci + 1; }
-    var c = load8(s + ci);
-    if (c < 48 || c > 57) {
-        # Allow NaN/Inf
-        if (c != 78 && c != 110 && c != 73 && c != 105 && c != 46) { return 0; }
-    }
-    var val = f64_parse(s);
-    store64(out, val);
+    if (load8(s + i) == 45 || load8(s + i) == 43) { i = i + 1; }
+    var c = load8(s + i);
+    if (c == 46) { c = load8(s + i + 1); }
+    elif (_f64p_word(s + i, 3) != 0) { return 1; }
+    if (c < 48) { return 0; }
+    if (c > 57) { return 0; }
+    return 1;
+}
+
+# Parse with success flag: 1 with the f64 in *out (8 bytes), 0 with *out unchanged when s does not
+# start with a number (_f64p_starts). Shares f64_parse's correctly rounded parser: on success
+# *out == f64_parse(s), bit for bit, the bytes after the number ignored as there.
+fn f64_parse_ok(s, out): i64 {
+    if (_f64p_starts(s) == 0) { return 0; }
+    store64(out, f64_parse(s));
     return 1;
 }
