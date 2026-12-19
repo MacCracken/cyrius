@@ -987,6 +987,15 @@ rest is what the source already says.
   as `SYS_CLOCK_GETTIME = 113`, warns and changes what the stdlib calls.
 - A deadline no longer needs `chrono` or a raw `syscall(228, …)`: `sys_clock_monotonic_ns()`.
 
+**cx: a guest's CPU-time clocks are CPU time, and an unknown clock id is refused (an agent default, a16)**
+- `syscall(228, 2, &ts)` and `syscall(228, 3, &ts)` (`sys_clock_gettime` too) answered the host's uptime under cxvm.
+  On a Linux or arm64 macOS host they are cxvm's own CPU time, the guest's plus the interpreter's. On an Intel Mac
+  or Windows host they are -22 (EINVAL), the timespec untouched.
+- An id Linux has no clock for (99, 10) answered 0 and the uptime. It is -22, the timespec untouched, as natively.
+- Ids 0, 1, 4 to 9 and 11 answer as before.
+- Migrate: a guest that read id 2 or 3 as a timer wants `sys_clock_monotonic_ns()`. One that wants CPU time checks the
+  return value. The change is cxvm's: an old `.cyx` sees it under the new cxvm without a rebuild.
+
 **`clock_epoch_secs()` can be one second behind `clock_epoch_ns()` (Linux, an agent default)**
 - It reads `CLOCK_REALTIME_COARSE`, the time of the kernel's last tick. For up to one tick (1 to 10 ms) after a second
   begins it can be one below `clock_epoch_ns() / 1000000000`.

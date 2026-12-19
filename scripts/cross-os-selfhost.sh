@@ -305,7 +305,11 @@ CXS
 # and Darwin's character devices answer 0 there: ecb's and ach's cxvm moved /dev/zero and /dev/urandom
 # "back" (the helper answered 1, the relay's tail lost) until 6.7.21. A Windows host has no /dev, so
 # cass's cxvm names the file as not run.
-CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only"
+# 6.7.22 (a16): sys_clock_monotonic runs on every host's cxvm — its clocks are the host's: the CPU-time
+# clocks (2, 3) are cxvm's CPU time on pi and ecb, and -22 on ach and cass, which have no route to one and
+# name those two rows as not run; an id Linux has no clock for is -22 on all four. Until
+# 6.7.22 every host's cxvm answered its uptime for all of them.
+CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only sys_clock_monotonic"
 CO_CXP="path_which_rules async_relay_moves_back_only_files"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE [skip] — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
@@ -330,6 +334,7 @@ _co_cxw_notrun() {
     cass:open_flags_per_target) echo 3 ;;
     cass:atomic_write_temp_exclusive) echo 1 ;;
     cass:audit_walk_fifo) echo 6 ;;
+    ach:sys_clock_monotonic|cass:sys_clock_monotonic) echo 2 ;;
     *) echo 0 ;;
   esac
 }
