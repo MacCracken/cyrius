@@ -184,6 +184,14 @@ about 5.2e-315, in silence. `var n: i64 = x;` and an untyped word still take the
 into its `f32` parameter, so a value kept in an `f64` variable reads back unchanged. An operator does not widen:
 `d + x` with `d: f64` mixes the two and warns — write `d + f32_to(x)`.
 
+**`f32` is a return type everywhere `f64` is (6.7.23, the user's decision, 2026-12-19):** `fn half(x: f32): f32` — a fn,
+a method, a trait member, an element of `: (f32, i64)`, a `const fn`. The call is an `f32`: `half(x) * x` is
+single-precision arithmetic and `var r = half(x);` declares an f32, at top level too. `return 1.5;` and `return d;` of an
+`f64` round, and a `: f64` fn's `return half(x);` widens. The value travels in an f64's return register (`xmm0` on the x86
+family, `x0` on aarch64, which is not the C ABI's `s0`). Through 6.7.22 `: f32` was refused, and `: (f32, i64)` handed its
+first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
+target, as it takes an `f64` one.
+
 **A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
 `2.0 * x`, `x < 0.5` and `0.5 < x` are f32 operations on the literal rounded to the nearest `f32`, on either side of
 `+ - * /` and of a comparison, and so is `x *= 2.0` (`+= -= *= /=` on a variable, a field, an element or through a
@@ -282,8 +290,8 @@ parameter IS its argument: in `g<f64>`, `var y: T` and a parameter `x: T` are `f
 is a float add; the parameter still arrives in an integer register, as a non-generic `x: f64`
 does), a `: T` return is an `f64` return, typed `f64` at every call (6.7.9), and `var a: T[N]`
 holds `f64`s; in `g<f32>` (6.7.21) they are `f32`s — single-precision arithmetic, `var a: T[N]` holds
-4-byte `f32`s, and a `: T` return carries binary32 typed `f32` at every call (a fn still cannot be
-declared `: f32`); in `g<i8>`, `var y: T` sign-extends like any `i8`. (Before
+4-byte `f32`s, and a `: T` return carries binary32 typed `f32` at every call, as a fn declared
+`: f32` returns (6.7.23); in `g<i8>`, `var y: T` sign-extends like any `i8`. (Before
 6.6.16 `T = f64` made a 9-byte untyped word and `T = i8` / `i16` / `i32` loaded
 zero-extended; before 6.6.17 an instance INLINED at a call inside a fn — a one-statement
 body such as `return sizeof(T);` or a generic forwarding its `T` — still ran as the `i64` base,
@@ -317,10 +325,10 @@ did not compile. A parameter still takes `Str`, `cstring`, `Result`, `Option` an
 by name, without their `include`. A program's own `struct Result` / `Option` / `Tagged` is a plain
 struct, passed by value as any other (6.7.14: as a parameter it was read as the stdlib's one-word
 handle, so the caller pushed its first field and the callee faulted), and so is a struct named like a vector
-type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A return type is a struct, `i8`..`i64`, `f64`, `bool`
+type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
 (6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
 multi-value `(T1, T2)` / `(T1, T2, T3)` (see [Multi-Return](#multi-return)), `dyn Tr` (6.7.8) or
-a generic fn's first or second type parameter — `fn f(): u8`, `: u64`, `: f32` and an enum are
+a generic fn's first or second type parameter — `fn f(): u8`, `: u64` and an enum are
 refused by name (`type 'u8' cannot be a fn return type`; return an `i64`), with a note that lists
 this whole set (6.7.11; it used to leave out `bool`, the multi-value form, `dyn` and `T`).
 `cyrius lint` (`--syntax-only`) resolves no type names, so it never reports these. A fn-pointer type is a
@@ -4116,7 +4124,7 @@ fn demo(): i64 {
   Vec<i64>;` (or a bare `: Vec`) is *type 'Vec' cannot be a fn return type* and `fn n(self): u128;` is *`u128` is
   not supported as a fn return type yet*, at the member, once — no impl could define either (6.7.15, the user's D9
   and D3; through 6.7.14 both compiled, and an impl spelled `: i64` satisfied the `u128` one). So is the rest of the
-  set since 6.7.16 (the user's D9): `: u8`..`: u64`, `: f32` and an enum are *type 'u8' cannot be a fn return type*,
+  set since 6.7.16 (the user's D9): `: u8`..`: u64` and an enum are *type 'u8' cannot be a fn return type*,
   and `: *fn(i64): i64` is *a fn-pointer type `*fn( .. )` cannot be a fn return type* (that one under `cyrius lint`
   too, as a fn's `: *fn( .. )` is — the same line, a bare `: *fn` too); through 6.7.15 each compiled. So is a member's
   multi-value element `fn e(self): (*fn(i64): i64, i64);` since 6.7.17 (the user's D9, 2026-10-22), at the element's
@@ -4125,7 +4133,7 @@ fn demo(): i64 {
   The impl's line is left out beside a member's refusal — the member's error is the one report — and beside a
   method's own refused return (a `*fn( .. )`, a multi-value element `(*fn( .. ), T)` too; 6.7.16; a member's
   multi-value element too, 6.7.17). Under `cyrius lint`,
-  which does not report a member's `: u8`..`: f32` or enum return, or a `Pt<i64>` / `i64<u8>` on either side, an impl
+  which does not report a member's `: u8`..`: u64` or enum return, or a `Pt<i64>` / `i64<u8>` on either side, an impl
   whose return differs keeps its own line (*'P.sh' returns i64, trait 'T2' declares u8*), as in 6.7.15. A member's own
   type parameters are a fn's too: their bounds are looked up as a fn's are — `fn i<U, V: Nope>(self): i64;` is
   *unknown trait 'Nope' in the bound on type parameter 'V'* at `Nope`, a malformed bound its fn line — once, in source
@@ -9188,9 +9196,9 @@ fn f(v): i64 {
 - **A `const fn` runs at compile time only in a const context**; everywhere else it is an
   ordinary runtime call, so the disassembly shows the call you wrote (user decision,
   2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
-  integer and f64 arithmetic, comparisons, `&&` / `||`, shifts with the runtime's semantics
+  integer, f64 and (6.7.23) f32 arithmetic, comparisons, `&&` / `||`, shifts with the runtime's semantics
   (`>>` logical, `>>>` arithmetic), locals (`var x = ..;`, typed `i64` / `i32` / `i16` / `i8` /
-  `f64`, a narrow one narrowing as at run time), local consts, assignment and `OP=`, if / elif
+  `f64` / `f32` (6.7.23), a narrow one narrowing as at run time), local consts, assignment and `OP=`, if / elif
   / else, while, `loop` and `do … while` (6.7.5), `for (..; ..; ..)`, `for i in a..b`, return,
   break, continue, calls of const fns (recursion included), the exact f64 builtins
   (`f64_add`..`f64_div`, `f64_from`,

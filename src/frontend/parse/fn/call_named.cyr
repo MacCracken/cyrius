@@ -696,7 +696,7 @@ fn _pd_eval(S, fi, row, en): i64 {
     if (_pd_kind_ok(S, fi, en, load64(&o), v) == 0) { return 0; }
     S64(en + 24, load64(&o));
     S64(en + 32, v);
-    if (load64(&o) == 1) { S64(en + 40, FLIT_ADD(v, _ce_f32b(v))); }
+    S64(en + 40, _ce_flit(S, load64(&o), v));
     return 1;
 }
 # D2: a name in the default (`eq` .. `end`) naming a parameter or a type parameter of its own fn —
@@ -838,7 +838,7 @@ fn _pd_kind_ok(S, fi, en, k, v): i64 {
     if (c == 0 - 6) { return 1; }
     if (c < 0) { return _pd_d9(S, fi, en, c); }
     if (c == 0) {
-        if (k != 1) { return 1; }
+        if (k != 1) { if (k != 5) { return 1; } }
         var ti = L64(en) + 1;
         if (_pd_eo(S, ti) == 1) {
             _pd_pof(S, L64(en + 48), fi);
@@ -849,7 +849,7 @@ fn _pd_kind_ok(S, fi, en, k, v): i64 {
     }
     if (c == 1) { if (k == 3) { return 1; } return _pd_d7(S, fi, en, "a bool"); }
     if (c == 2 || c == 3) {
-        if (k == 1) { return 1; }
+        if (k == 1 || k == 5) { return 1; }
         if (k == 0) {
             if (_ic_val_k(v, c - 1) == 0) { return 1; }
             return _pd_d7(S, fi, en, 0);
@@ -979,7 +979,11 @@ fn _pd_push_default(S, fi, pi, st): i64 {
     if (en == 0) { EMOVI(S, 0); }   # refused, and reported at the default: the count stays right
     else {
         _cst_emit_val(S, L64(en + 24), L64(en + 32), L64(en + 40));
-        if (L64(en + 24) == 1) { if (_pbool_get(fi, pi) == 3) { _f32_init_round(S, F32_TYID); } }
+        var dk = L64(en + 24);
+        if (dk == 1 || dk == 5) {
+            if (_pbool_get(fi, pi) == 3) { _f32_init_round(S, F32_TYID); }
+            if (_pbool_get(fi, pi) == 4) { _flt_slot(S, F64_TYID); }   # 6.7.23 (D2)
+        }
     }
     EPUSHR(S);
     store64(st, load64(st) + 1);

@@ -95,7 +95,7 @@
 #   `_u128_refuse` without `_tn_once`         -> RED u128_generic, u128_tr_dflt (once per instance / impl)
 # and at 6.7.21 (f32 a type argument, the user's D8; measured on scratch copies of the tree):
 #   `_crt_name` taking `f32` (-10) as the      -> RED ret_f32 (`fn f(): f32` compiled, exit 0, a binary) —
-#   type-argument leaf takes it                  6.7.16's D9 lost
+#   type-argument leaf takes it                  6.7.16's D9 lost (6.7.23's D20 decided the other way: ret_f32 runs)
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -164,14 +164,15 @@ refused ret_prefix    'fn f(): i8x { return 3; }\nsyscall(60, f());\n' "unknown 
 refused ret_known     'fn f(): u8 { return 3; }\nsyscall(60, f());\n' "type 'u8' cannot be a fn return type"
 # 6.7.11: its note lists the whole accepted set. `bool` (6.7.3), a multi-value (6.5.21), `dyn Tr` (6.7.8) and a generic
 # fn's type parameter were accepted but not named (issues/archived/2026-10-12-return-type-refusal-note-incomplete.md).
-for frag in "f64, bool, a vector type" "a pointer *T" "a multi-value (T1, T2[, T3])" "dyn Trait" "a generic fn's first or second type parameter"; do
+for frag in "i8/i16/i32/i64, f32, f64, bool, a vector type" "a pointer *T" "a multi-value (T1, T2[, T3])" "dyn Trait" "a generic fn's first or second type parameter"; do
     rows=$((rows + 1))
     check "ret_known: the note names '$frag'" yes "$(grep '^  note: a return type is ' "$T/ret_known.err" | grep -qF -- "$frag" && echo yes || echo no)"
 done
 refused ret_enum      'enum Color { RED = 0; }\nfn f(): Color { return 0; }\nsyscall(60, f());\n' "type 'Color' cannot be a fn return type"
-# 6.7.21 (the user's D8): f32 became a TYPE ARGUMENT — read at the type-argument leaf, not by the return-type classifier —
-# so a fn still cannot be declared `: f32` (6.7.16's D9); and the type-argument refusal's vocabulary now says f32/f64.
-refused ret_f32       'fn f(): f32 { return 0; }\nsyscall(60, f());\n' "type 'f32' cannot be a fn return type"
+# 6.7.21 (the user's D8): f32 became a TYPE ARGUMENT, so the type-argument refusal's vocabulary says f32/f64. 6.7.23 (the
+# user's D20, 2026-12-19): and a RETURN type, everywhere f64 is (its values: tests/tcyr/crossos/f32_return.tcyr).
+runs ret_f32          'fn f(): f32 { return 2.5; }\nfn g(): (f32, i64) { return (2.5, 1); }\ntrait T { fn m(self): f32; }\nvar a, b = g();\nsyscall(60, f64_to(f32_to(f() * 2.0)) + f64_to(f32_to(a * 2.0)) + b);\n' 11
+refused ret_f32x      'fn f(): f32x { return 0; }\nsyscall(60, f());\n' "unknown type 'f32x' as a fn return type"
 TAV='as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)'
 refused targ_u32      'fn g<T>(v: T): i64 { return 1; }\nfn m(): i64 { return g<u32>(4); }\nsyscall(60, m());\n' "unknown type 'u32' $TAV"
 refused targ_bool     'fn g<T>(v: T): i64 { return 1; }\nfn m(): i64 { return g<bool>(4); }\nsyscall(60, m());\n' "unknown type 'bool' $TAV"

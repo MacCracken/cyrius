@@ -1816,6 +1816,7 @@ fn _gzf_copy(S, b, e): i64 {
     var vi = _findvar_core(S, TOKVAL(S, b));
     if (vi < 0) { return 0; }
     if (_cst_vkind(S, vi) == 2) { return 1; }
+    if (_cst_vkind(S, vi) == 6) { return 2; }   # an f32 const
     if (GVTYPE(S, vi) == F64_TYID) { return 1; }
     if (GVTYPE(S, vi) == F32_TYID) { return 2; }
     return 0;
@@ -1857,8 +1858,10 @@ fn _gzf_res(S, b, e): i64 {
     if (t == 10) { return _gzf_wrap(S, b, e); }
     if (t != 2) { return 0; }
     if (_icall_open_at(S, b) >= 0) {
-        if (_icall_rs_at(S, b) != 0 - 9) { return 0; }
-        return _gzf_lead(S, b, e);
+        var ik = _gzf_rk(_icall_rs_at(S, b));   # 6.7.23 (D20): an f32 one too
+        if (ik == 0) { return 0; }
+        if (_gzf_lead(S, b, e) == 0) { return 0; }
+        return ik;
     }
     if (_gcall_open(S, b) >= 0) { if (_call_dotted(S, b) == 0) {
             var k = _gzf_call(S, b);
@@ -1868,7 +1871,7 @@ fn _gzf_res(S, b, e): i64 {
         } }
     return _gzf_chain(S, b, e);
 }
-# ... `(` at b: parentheses that wrap one whole free call or known `&f` call returning f64, whatever follows the wrap.
+# ... `(` at b: parentheses that wrap one whole free call or known `&f` call returning f64 / f32, whatever follows the wrap.
 fn _gzf_wrap(S, b, e): i64 {
     var pe = _pw_end;
     var k = _pwrap_k(S, b);
@@ -1876,7 +1879,8 @@ fn _gzf_wrap(S, b, e): i64 {
     var c = b + k;
     var fk = 1;
     if (_icall_open_at(S, c) >= 0) {
-        if (_icall_rs_at(S, c) != 0 - 9) { return 0; }
+        fk = _gzf_rk(_icall_rs_at(S, c));
+        if (fk == 0) { return 0; }
     } else {
         if (TOKTYP(S, c) != 2) { return 0; }
         if (_var_rhs_call(S, c) == 0) { return 0; }
@@ -1901,13 +1905,13 @@ fn _gzf_lead(S, b, e): i64 {
     if (t == 6 || t == 113 || t == 7 || t == 116 || t == 8 || t == 119 || t == 9) { return _gzf_lead(S, b, p); }
     return 0;
 }
-# The float kind the free call `f(..)` / `g<..>(..)` at token c returns: its fn's `: f64` (1), or a generic's `: T`
+# The float kind the free call `f(..)` / `g<..>(..)` at token c returns: its fn's `: f64` (1) / `: f32` (2), or a generic's `: T`
 # with T bound to f64 (1) or f32 (2) at this call (`_gzf_bind`).
 fn _gzf_call(S, c): i64 {
     var fi = FINDFN(S, TOKVAL(S, c));
     if (fi < 0) { return 0; }
     var r = GFRS(S, fi);
-    if (r == 0 - 9) { return 1; }
+    if (_gzf_rk(r) != 0) { return _gzf_rk(r); }
     if (GFTP(S, fi) == 0) { return 0; }
     if (r > 0) { return 0; }
     var w = _gen_ret_tp(S, fi);
@@ -1952,7 +1956,7 @@ fn _gzf_chain(S, b, e): i64 {
 # from its `: T`).
 fn _gzf_mret(S, mf, w): i64 {
     if (w < 0) {
-        if (GFRS(S, mf) == 0 - 9) { return 1; }
+        if (_gzf_rk(GFRS(S, mf)) != 0) { return _gzf_rk(GFRS(S, mf)); }
         if (GFTP(S, mf) == 0) { return 0; }
         if (GFRS(S, mf) > 0) { return 0; }
         w = _gen_ret_tp(S, mf);
@@ -1985,9 +1989,9 @@ fn _gzf_elem(S, ti, k): i64 {
     }
     if (fi < 0) { return 0; }
     var r = GFRS(S, fi);
-    if (r == 0 - 9) { return 1; }
+    if (_gzf_rk(r) != 0) { return _gzf_rk(r); }
     if (r != MULTIRET_SID) { return 0; }
-    if (GFRT(S, fi, k) == 0 - 9) { return 1; }
+    if (_gzf_rk(GFRT(S, fi, k)) != 0) { return _gzf_rk(GFRT(S, fi, k)); }
     if (GFTP(S, fi) == 0) { return 0; }
     var w = _gzf_rtp(S, fi, k);
     if (w < 0) { return 0; }

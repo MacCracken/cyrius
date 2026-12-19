@@ -198,7 +198,7 @@ fn _classify_return_type(S, rt_noff): i64 {
     return _crt_name(S, rt_noff);
 }
 # The return code of a return-type NAME by its bytes alone, no struct asked (`_classify_return_type` asks FINDSTRUCT
-# first): -1 / -2 / -4 / -8 i8 .. i64, -9 f64, -16 .. -19 Result / Option / Tagged / cstring, a vector's sentinel
+# first): -1 / -2 / -4 / -8 i8 .. i64, -9 f64, -10 f32, -16 .. -19 Result / Option / Tagged / cstring, a vector's sentinel
 # (<= -2048), else 0. The rough return scan reads it by name (`_fn_ret_stash_scan`). CHANGELOG [6.7.20]
 fn _crt_name(S, rt_noff): i64 {
     var b0 = load8(S + 0xEC00000 + rt_noff);
@@ -232,6 +232,10 @@ fn _crt_name(S, rt_noff): i64 {
     # Sentinel -9: free (−1..−8 = int scalars, −16..−19 = Result/Option/Tagged/cstring,
     # the SIMD band is <= −2048). Distinct from f64v2/f64v4 below (byte 3 = 'v' = 118).
     if (b0 == 102) { if (b1 == 54) { if (b2 == 52) { if (b3 == 0) { return 0 - 9; } } } }
+    # 6.7.23 (D20, the user's decision, 2026-12-19) — and scalar f32, -10: binary32 in an f64's return register, as a
+    # generic instance's `: T` at f32 has returned since 6.7.21, for a fn, a method, a trait member and an element of
+    # `: (f32, i64)`. CHANGELOG [6.7.23]
+    if (b0 == 102) { if (b1 == 51) { if (b2 == 50) { if (b3 == 0) { return 0 - 10; } } } }
     # The vector names are `_cpt_vname`'s, its float classes mapped to their return sentinels: f64v2 -2093 / f64v4
     # -2125 (off the flat -20 / -21 that collided with struct ids 20 / 21, 6.4.14), f32v4 -2121, f32v8 -2153. An
     # integer vector's sentinel (i8v16 .. u64v2) is the same in both. Decoded by _vec_desc. CHANGELOG [6.7.20]

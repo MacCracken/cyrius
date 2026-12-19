@@ -9,7 +9,7 @@
 # family, x0 on aarch64, cx's r0), typed f32 at every call spelling. What binds T = f32 (each the WHOLE argument, the
 # 6.7.9 rule): an f32 local, parameter or global, a closure's captured f32, a call at an f32 instance, and through
 # `p: *T` a `*f32` local, global or field chain and `&f`. A scalar f32 FIELD infers i64, as an f64 field does (the
-# guide's whole-argument rule). `fn f(): f32` stays refused (6.7.16's D9). There is no specialization syntax: a body
+# guide's whole-argument rule). `fn f(): f32` is f32_return.tcyr's (6.7.23). There is no specialization syntax: a body
 # that differs per precision branches on `sizeof(T)` (the agent default a7). Filed:
 # docs/development/issues/archived/2026-12-02-generics-refuse-f32-type-argument.md
 #

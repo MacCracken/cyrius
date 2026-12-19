@@ -29,8 +29,8 @@
 #   T  tests/tcyr/crossos/generic_f32.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64
 #      (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
 #      `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach / cass / pi
-#   `fn f(): f32` still refused (6.7.16's D9) and `g<u32>` / `g<bool>` refused with the vocabulary's new words are
-#   tests/gates/diagnostics/type_name_refused.sh's rows (ret_f32, targ_u32, targ_bool).
+#   `g<u32>` / `g<bool>` refused with the vocabulary's new words are tests/gates/diagnostics/type_name_refused.sh's rows
+#   (targ_u32, targ_bool); `fn f(): f32`, a return type since 6.7.23, is its ret_f32 and tests/tcyr/crossos/f32_return.tcyr.
 #
 # MUTATION LEDGER (2026-12-14; a scratch copy of the tree with the one change, this gate run from that copy with
 # CYCC=<the mutant built from it>), measured:

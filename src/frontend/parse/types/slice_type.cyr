@@ -580,8 +580,8 @@ fn _tn_byname_refd(S, pnoff): i64 {
 
 # A return type _classify_return_type does not take (cursor on it): an unknown name is
 # `unknown type 'X' as a fn return type`; a type that exists but is not a return type (u8..u64,
-# f32, an enum) says so by name — both used to be the one unnamed "fn return type must be
-# struct or ..." line, and its panic resync could cascade. The ACCEPTED set is unchanged. The
+# an enum) says so by name — both used to be the one unnamed "fn return type must be
+# struct or ..." line, and its panic resync could cascade. The
 # note lists all of it, the forms taken before the classifier is asked too (bool, a multi-value,
 # `*T`, a type parameter; `dyn Tr` is a struct to it). CHANGELOG [6.7.11]
 # Returns the return code to record: 0 after the refusal, and -8 (an i64) under --syntax-only,
@@ -620,7 +620,7 @@ fn _tn_ret_report(S, ti): i64 {
 }
 # The fn return set, under a refused return type (a trait member's `*fn( .. )` return too, 6.7.16).
 fn _tn_ret_note(): i64 {
-    PRSTR("  note: a return type is a struct, i8/i16/i32/i64, f64, bool, a vector type, Result, Option, Tagged, cstring, a pointer *T, a multi-value (T1, T2[, T3]), dyn Trait or a generic fn's first or second type parameter; return an i64 (no annotation) for the others\n");
+    PRSTR("  note: a return type is a struct, i8/i16/i32/i64, f32, f64, bool, a vector type, Result, Option, Tagged, cstring, a pointer *T, a multi-value (T1, T2[, T3]), dyn Trait or a generic fn's first or second type parameter; return an i64 (no annotation) for the others\n");
     return 0;
 }
 

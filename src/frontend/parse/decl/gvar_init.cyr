@@ -253,10 +253,12 @@ fn _gvk_fx(S, t, ti): i64 {
     var o: i64[3];
     var v = _ce_top_quiet(S, ti, &o);
     if (load64(&o + 8) != 0) { return 0; }
-    if (load64(&o) != 1) { return 0; }
+    var k = load64(&o);
+    if (k != 1) { if (k != 5) { return 0; } }   # 6.7.23: 5 an f32
     if (TOKTYP(S, load64(&o + 16)) != 5) { return 0; }
     _gai_ok = 1;
-    if (t == F32_TYID) { return _ce_f32b(v); }
+    if (t == F32_TYID) { return _ce_slot(v, k, 5, _ce_b32); }
+    if (t == F64_TYID) { return _ce_slot(v, k, 1, 0 - 1); }
     return v;
 }
 # ⛔ 6.7.16 — AND AN INTEGER OR ENUM OPERAND (the user's decision D15 (a), 2026-10-19; issues/2026-10-18-kernel-float-
@@ -300,7 +302,7 @@ fn _gvk_fname(S, k): i64 {
     var ci = _cst_find(S, TOKVAL(S, k));
     if (ci < 0) { return _gvk_fenum(S, k); }
     var ck = _cst_kind_peek(S, ci);
-    if (ck != 0) { if (ck != 1) { return 0; } }
+    if (ck != 0) { if (ck != 1) { if (ck != 5) { return 0; } } }
     if (_findvar_core(S, TOKVAL(S, k)) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
     if (ck == 0) { _gvk_fmix = 1; }
     return 1;

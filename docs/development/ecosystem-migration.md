@@ -70,6 +70,15 @@ does or builds; never a per-repo worklist.*
 - A bit pattern written in hex because `f32_from(literal)` rounds twice can be the decimal again. `f32_from` itself is
   unchanged: it rounds the f64 it is given.
 
+**`f32` is a return type (the user's D20, 2026-12-19)**
+- `fn half(x: f32): f32` compiles, for a fn, a method, a trait member and a `const fn`, and the call is an `f32`. A library
+  that returns an f32's bits in an `i64` keeps working; declaring it `: f32` changes what its callers compute:
+  `var r = half(x); r * x` was integer arithmetic on the bits and is f32 arithmetic, while `load32(&r)`, `store32(p, r)`
+  and `var r: f32 = half(x);` read the same 32 bits. `var d: f64 = half(x);` holds the value widened, not the pattern.
+- A fn already declared `: (f32, i64)` hands back a real `f32` there: `var a, n = two(x); a * a` was 0. Code that treated
+  that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
+- An f64 value returned in such an element, or from a `: f32` fn, rounds. `a, b = f();` takes an f32 variable.
+
 **`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
 - `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
   `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
