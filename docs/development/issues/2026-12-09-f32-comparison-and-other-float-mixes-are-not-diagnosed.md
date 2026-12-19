@@ -152,6 +152,35 @@ the items; they share `_FLT_TYPE_WARN` and one repro.
 6. Name the f32 in kind 0's text when the right operand is one: "comparison mixes f64 and f32 operands". Widening the
    f32 there (`EF32_TO`) would also make `d < x` exact.
 
+## Two more forms, decided by the user (2026-12-18: "Yes, all eight")
+
+Both were met by 6.7.22's lane arrays, reproduced on 6.7.21 and on 6.7.22's tree, x86_64. Unlike items 1 to 6 they are not
+warn-only: each one's value changes, so each needs a migration note.
+
+7. **An untyped variable takes a float element's type.** `var x = a[i]` of an f64 array holds an integer today, where
+   `var x = s.y` of an f64 field holds an f64, so naming the element first changes the result:
+
+   ```cyrius
+   fn main(): i64 { var a: f64[2]; a[1] = 2.5; var x = a[1]; return f64_to(x * 2.0); }
+   ```
+
+   warns "integer arithmetic with an f64 right operand" and returns 0; `var x: f64 = a[1];` returns 5. The rule: the
+   variable is an f64 (or f32) when the subscripted element is one, over an array, a `*T` name, a `*T` field and an inline
+   array field. It takes these elements out of 6.6.11 M3's narrow default ("Measured but not asked here", above).
+8. **`OP=` on an f32 with an f64 literal computes the f32 result.**
+
+   ```cyrius
+   fn main(): i64 { var a: f32 = 2.5; a *= 2.0; return f64_to(f32_to(a)); }
+   ```
+
+   warns "f32 arithmetic with a non-f32 right operand" and returns 0, not 5: the literal's binary64 bits are read as a
+   binary32. The rule: a float literal on the right of an f32 target's `+= -= *= /=` is rounded to f32 (6.7.6's rule for
+   a store), for a local, a global, a field, an element and a `*f32`. The plain forms (`a * 2.0`, kind 5) are the same
+   mix and are settled with it.
+
+Acceptance for both: the values on x86_64, aarch64, cx and PE for every base named, and the programs whose result changes
+named in the migration notes.
+
 ## Consumer-side workaround
 
 bhava's `scripts/gen_f64.py --check` refuses every form above in bhava's sources
