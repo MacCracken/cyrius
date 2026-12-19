@@ -293,6 +293,7 @@ set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: fork_flag_parity: cannot cd to $ROOT"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
 ulimit -c 0   # the caps rows run compilers that used to fault
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: fork_flag_parity: no compiler at $CC"; exit 1; }
@@ -300,14 +301,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fork_flag_parity: mktemp -d faile
 # A PRIVATE wine prefix (and wine's own HOME / XDG_CACHE_HOME) under $T; the EXIT teardown stops
 # THIS prefix's wineserver and removes its server dir, which `wineserver -k` leaves behind.
 WP="$T/wine"; mkdir -p "$T/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 fail=0; rows=0
 bad() { echo "  FAIL: fork_flag_parity $1"; fail=$((fail + 1)); }
 # _ln <grep args>: the first matching line's number, or nothing. No reader below a pipe in this gate

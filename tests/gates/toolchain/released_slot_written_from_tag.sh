@@ -35,11 +35,14 @@
 #   6.6.17: the guard's home resolution back to `$(cd … && pwd -P)` → axes 4g 4h 4i 4j red
 #           (rc 1, no message); resolving a missing home as empty     → axis 4h red;
 #           resolving only one missing level (the first cut)           → axis 4j red
+# Re-run by programs/dev/mutate.cyr (6.7.22): the two guard calls dropped.
+# mutant: refresh_unguarded scripts/install.sh - "    _released_slot_guard    # v6.6.4" => "    :    # v6.6.4" -> "axis 1 (rc=0)"
+# mutant: lsp_unguarded cbt/cyrius.cyr - "if (_released_slot_guard_current() != 0) { return 1; }" => "" -> "axis 5 (rc="
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: released_slot_written_from_tag: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: released_slot_written_from_tag: no compiler at $CC"; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "SKIP: released_slot_written_from_tag: git not found"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: released_slot_written_from_tag: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
@@ -200,10 +203,14 @@ if [ -x "$W/cyrius" ]; then
         ok "cyrius lsp: no \`current\` but bin/ links into the released slot: refused"
     else bad "axis 5c (rc=$rc): $(grep -m1 -v '^note' "$W/a5c.err")"; fi
     ( cd "$R" && git checkout -q -- lib/probe.cyr )
-    # a throwaway home (no slot, current untagged) proceeds — run from THIS repo so the
-    # compile has a real programs/cyrius-lsp.cyr + lib/ to work with
+    # a throwaway home (no slot, current untagged) proceeds — run from a root that links THIS repo's
+    # programs/, cbt/, src/ and lib/, so the compile has a real cyrius-lsp.cyr to work with. Not from the
+    # repo itself: there the CLI takes ./build/cycc, not the compiler under test beside it
+    # (find_tools, cbt/core.cyr). CHANGELOG [6.7.22]
     H5b="$W/home5b"; mkdir -p "$H5b/bin"; printf '0.0.0-throwaway\n' > "$H5b/current"
-    rc=0; if ( cd "$ROOT" && CYRIUS_HOME="$H5b" "$W/cyrius" lsp > "$W/a5b.out" 2> "$W/a5b.err" ); then rc=0; else rc=$?; fi
+    mkdir "$W/root5b" && ln -s "$ROOT/programs" "$ROOT/cbt" "$ROOT/src" "$ROOT/lib" "$W/root5b/"
+    cp "$CC" "$W/cycc" && chmod +x "$W/cycc"
+    rc=0; if ( cd "$W/root5b" && CYRIUS_HOME="$H5b" "$W/cyrius" lsp > "$W/a5b.out" 2> "$W/a5b.err" ); then rc=0; else rc=$?; fi
     if [ "$rc" -eq 0 ] && [ -x "$H5b/bin/cyrius-lsp" ]; then ok "cyrius lsp: a throwaway home proceeds and installs"; else bad "axis 5b (rc=$rc): $(grep -m1 -v '^note' "$W/a5b.err")"; fi
 fi
 

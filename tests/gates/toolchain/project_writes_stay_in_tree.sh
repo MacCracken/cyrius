@@ -80,14 +80,16 @@
 #   (the alias families — HFS-ignorable code points, `:stream`, trailing dots/spaces, GIT~1 and
 #   other 8.3 names — are pinned row by row in tests/tcyr/crossos/replace_in_tree_link_rules.tcyr,
 #   each one's mutation RED there)
+# Re-run by programs/dev/mutate.cyr (6.7.22): M6, a `..` popped out of a directory link.
+# mutant: dotdot_out_of_a_link lib/io.cyr _io_replace_target_in "if (lk == 1) {" => "if (lk == 9) {" -> "axis 4b"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: project_writes_stay_in_tree: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: project_writes_stay_in_tree: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: project_writes_stay_in_tree: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: project_writes_stay_in_tree: no compiler at $CC"; exit 1; }
 VER=$(tr -d '[:space:]' < VERSION)
 
 # ── every writer, built from the tree ──

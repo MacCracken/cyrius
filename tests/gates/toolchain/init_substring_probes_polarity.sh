@@ -44,6 +44,8 @@
 #     lands on the right answer. Axis 5's job is the OTHER wrong fix — an unconditional
 #     append — which it catches.
 #   * axis 6 RED x1, naming both source lines.
+# Re-run by programs/dev/mutate.cyr (6.7.22): the starship probe reads strstr as a pointer again.
+# mutant: starship_pointer_test programs/cyrius-init.cyr - "if (strstr(buf, \"custom.cyrius\") >= 0) {" => "if (strstr(buf, \"custom.cyrius\") != 0) {" -> "the tool reports it ADDED the segment"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -56,14 +58,15 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-[ -x "$ROOT/build/cycc" ] || { echo "FAIL: init_substring_probes_polarity: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: init_substring_probes_polarity: no compiler at $CC"; exit 1; }
 [ -f "$ROOT/programs/cyrius-init.cyr" ] || { echo "FAIL: programs/cyrius-init.cyr missing"; exit 1; }
 
 # Build the scaffolder the way the release does, into a <root>/bin/ so its own
 # templates resolution (<root>/programs/cyrius-init-templates) lands inside $D.
 mkdir -p "$D/root/bin" "$D/root/programs"
 BIN="$D/root/bin/cyrius-init"
-if ! "$ROOT/build/cycc" < "$ROOT/programs/cyrius-init.cyr" > "$BIN" 2> "$D/build.err"; then
+if ! "$CC" < "$ROOT/programs/cyrius-init.cyr" > "$BIN" 2> "$D/build.err"; then
     echo "FAIL: init_substring_probes_polarity: programs/cyrius-init.cyr did not compile"
     sed 's/^/    /' "$D/build.err"
     exit 1

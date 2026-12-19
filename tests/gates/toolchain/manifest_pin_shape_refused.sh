@@ -19,7 +19,7 @@
 # not a version's shape — a leading digit, then only [0-9A-Za-z._-], no `..` — and a present
 # pin that is not a string, by name, exit 1. `build --print-config` routes the pin through it.
 #
-# AXES (Linux; the CLI is built from THIS tree with build/cycc, a throwaway HOME / CYRIUS_HOME)
+# AXES (Linux; the CLI is built from THIS tree with $CYCC, a throwaway HOME / CYRIUS_HOME)
 #   1  /proc/self/cwd traversal: version, --version, build, lint, deps, fmt, bare -> exit 1,
 #      named, the repo's payload never runs
 #   2  a home-relative traversal (no /proc) and the backslash spelling -> refused, no payload
@@ -50,6 +50,7 @@
 # row (exit 37), `:` the `6:x` row.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=manifest_pin_shape_refused
 VER=$(tr -d '[:space:]' < "$ROOT/VERSION")
@@ -57,19 +58,12 @@ VER=$(tr -d '[:space:]' < "$ROOT/VERSION")
 [ -x "$CC" ] || { echo "SKIP: $NAME — $CC missing"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$W/pe/wine"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$W"' EXIT
+trap '_wine_down "$WP"; rm -rf "$W"' EXIT
 fail=0
 bad() { echo "  FAIL $1"; sed -n '1,4p' "$W/out" 2>/dev/null | sed 's/^/    /'; fail=1; }
 
 # The CLI from THIS tree — never build/cyrius or the store, either of which can be stale.
-( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$W/cyrius" 2>/dev/null ) && chmod +x "$W/cyrius" \
+( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$W/cyrius" 2>/dev/null ) && [ -s "$W/cyrius" ] && chmod +x "$W/cyrius" \
     || { echo "FAIL: $NAME — could not build the CLI from cbt/cyrius.cyr"; exit 1; }
 CLI="$W/cyrius"
 H="$W/home/.cyrius"

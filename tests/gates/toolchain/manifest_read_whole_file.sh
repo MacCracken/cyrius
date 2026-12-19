@@ -58,7 +58,7 @@
 #      invisible to it) — is tested against 0 before use.
 #
 # MUTATION LEDGER (measured 6.6.6; each mutant is a COPY of the source in the gate's scratch
-# dir, compiled with the tree's build/cycc)
+# dir, compiled with $CC)
 #   a. _write_cyml_cyrius_pin back to alloc(65536) +   -> axes 1 and 4 FAIL (144,090 -> 65,535 B,
 #      file_read_all(..., 65535)                          rc 0, "Pinned")
 #   b. _print_resolved_version back to the 65535 cap   -> axis 2 FAIL ("cyrius none (global
@@ -99,14 +99,16 @@
 #      the stack probe); without the probe's `_args_sp0 = 0;` the /proc probe's anti-vacuous rc 1
 #      reddens instead (getenv sees the variable from the stack)
 # Real tree -> PASS.
+# Re-run by programs/dev/mutate.cyr (6.7.22): d, the reader stops at 64 KB and says nothing.
+# mutant: cap_64k lib/io.cyr _io_read_whole "var ncap = _io_grow_cap(cap, left, max);" => "if (cap >= 65535) { break; }\n            var ncap = _io_grow_cap(cap, 65535, max);" -> "axis 1: the manifest is not the expected edit"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: manifest_read_whole_file: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
 fail() { echo "FAIL: $*"; FAIL=1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "FAIL: build/cycc missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: manifest_read_whole_file: no compiler at $CC"; exit 1; }
 
 _build() {   # _build <src> <out>
     "$CC" < "$1" > "$2" 2> "$D/build.err"; brc=$?

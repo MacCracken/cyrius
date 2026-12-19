@@ -52,7 +52,7 @@
 # MUTATION LEDGER (2026-09-19, cycc 1,315,040 B, measured). Each mutation is
 # applied to a scratch tree built with `git archive HEAD src bootstrap lib` plus
 # the edited file, a compiler built from it with the good cycc, and the gate run
-# against that compiler (CYRIUS_CC / CYRIUS_CBT); the scratch tree is deleted after:
+# against that compiler ($CYCC / CYRIUS_CBT); the scratch tree is deleted after:
 #   M1 `if (written < len) { _write_out_failed(...); }` deleted from _write_out_all
 #      (i.e. the pre-6.6.6 behaviour restored for every fork at once)
 #      → 4 FAIL / 3 ok: axes 1, 2, 5, 6. Axes 3, 4 and 7 stay green — 3 and 4 are
@@ -69,10 +69,12 @@
 #      → 1 FAIL / 6 ok: axis 6 only. The ELF path is unaffected, which is why the
 #      JS path is not folded into axis 1.
 #   real tree → 7/7 green
+# Re-run by programs/dev/mutate.cyr (6.7.22): M1, the short write not looked at.
+# mutant: short_write_silent src/common/util.cyr _write_out_all "if (written < len) { _write_out_failed(written, len, eno); }" => "" -> "axis 1 — cycc exited 0"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC=${CYRIUS_CC:-"$ROOT/build/cycc"}
+CC=${CYCC:-"$ROOT/build/cycc"}
 CBT=${CYRIUS_CBT:-"$ROOT/build/cyrius"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "$D"' EXIT
