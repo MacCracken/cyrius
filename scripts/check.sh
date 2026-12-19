@@ -3211,6 +3211,10 @@ _chk_gate "$ROOT/tests/gates/memory/bounds_mode_corpus.sh"
 # an instrumented cycc reproduces cycc; planted no-record / exit / compile deltas and a malformed
 # dump are caught. `# check: serial` (its own workers, alone after the pool). Ledger in the header.
 _chk_gate "$ROOT/tests/gates/memory/coverage_mode_corpus.sh"
+# 6.7.22 (test-suite pass E) — the coverage floors' reader (tests/gates/memory/coverage_floors.inc, axis E of the
+# corpus gate above) over a small lib/: what counts as a core module's public fn (no fold, no peer of another
+# target, no agnos / cx arm), every way a floor goes RED, and tests/data/coverage_floors.txt against the real lib/.
+_chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
 # 6.7.15 — the corpus runs clean under CYRIUS_IR=3 + CYRIUS_DCE=1 together (the IR=3 seam compacts
 # code before FIXUP's dead-code pass reads parse-time positions; only the pair acts on a stale one):
 # every .tcyr compiles and exits 0 in the driver's .tcyr environment, a pinned expected-failure list
