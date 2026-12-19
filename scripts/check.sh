@@ -3740,5 +3740,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/gate_inc_helpers.sh"
 # line named, a corpus file that does not compile or another compiler is RED, --jobs 2 equals --jobs 1.
 _chk_gate "$ROOT/tests/gates/toolchain/compiler_coverage_helper.sh"
 
+# 6.7.22 (the stdlib pass's P5): this repo's own [deps] stdlib prepend carries no module that no program takes from it
+_chk_gate "$ROOT/tests/gates/toolchain/deps_prepend_weight.sh"
+
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain
