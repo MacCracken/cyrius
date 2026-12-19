@@ -566,7 +566,7 @@ fn cmd_distlib(profile): i64 {
     # (`cmd_check`, cbt/commands/check.cyr); distlib never got the same treatment.
     # ...and it is checked the way a CONSUMER actually uses it: through a
     # generated one-line entry that `include`s the bundle. Piping the bundle
-    # itself down stdin (what this used to do) also hits cycc's 1 MB input_buf
+    # itself down stdin (what this used to do) also hit cycc's input_buf, 1 MB then (24 MB since)
     # — sigil's main bundle passed 1 MB and reported `input exceeds 1MB buffer`
     # — whereas `include` is resolved by cycc from DISK and has no such cap. So
     # the stdin form was doubly wrong: it never ran, and had it run it would

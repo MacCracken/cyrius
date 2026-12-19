@@ -13,8 +13,8 @@
 # comment in `cmd_check`, cbt/commands/check.cyr); distlib never got the same treatment.
 #
 # ⭐ TWO WRONGS THAT LOOKED LIKE ONE RIGHT. Fixing only the temp path exposes the second
-# half: piping the bundle down cycc's STDIN hits the 1 MB `input_buf` cap, and sigil's main
-# bundle passed 1 MB (1,079,068 B), so the largest and most load-bearing bundle in the
+# half: piping the bundle down cycc's STDIN hit the `input_buf` cap (1 MB then, 24 MB since), and sigil's
+# main bundle passed 1 MB (1,079,068 B), so the largest and most load-bearing bundle in the
 # ecosystem would have started failing for a reason no consumer ever meets — consumers
 # `include` the bundle, which cycc resolves from DISK with no such cap. The check therefore
 # compiles through a generated one-line entry that `include`s the bundle, which is exactly
@@ -28,7 +28,9 @@
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the self-check's verdict dropped; its entry left in the project; a
 # RETIRED name let through, or looked for in the first 256 KB alone; a live name read as retired; the
-# compiler's error line, or its whole capture, not relayed; an undefined fn fatal; the header's and the tag's version.
+# compiler's error line, or its whole capture, not relayed; an undefined fn fatal; the header's and the tag's version;
+# the self-check's entry over the stdin cap (the two 'input exceeds' rows grepped until 6.7.22 for words cycc no
+# longer prints).
 # mutant: verdict_dropped cbt/commands/distlib/distlib.cyr cmd_distlib "if (check_r != 0) {\n        _err_ctx(\"distlib: the generated" => "if (check_r == 99) {\n        _err_ctx(\"distlib: the generated" -> "it says the bundle does not compile"
 # mutant: entry_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        _distlib_mirror_drop();" -> "no distchk entry after the self-check itself failed"
 # mutant: retired_ok cbt/commands/distlib/distlib.cyr cmd_distlib "dl_retired = _distlib_scan_retired_file(dl_errf);" => "dl_retired = 0;" -> "a bundle calling the deleted 'payload' self-checked CLEAN"
@@ -37,6 +39,7 @@
 # mutant: undef_fatal cbt/commands/distlib/distlib.cyr cmd_distlib "_cc_allow_undef = 1;" => "" -> "exit 0 despite the undefined fn"
 # mutant: error_unrelayed cbt/commands/distlib/distlib.cyr cmd_distlib "{ _distlib_relay_selfcheck(dl_errf); }" => "{ }" -> "and relays the compiler's own error line"
 # mutant: crash_unrelayed cbt/commands/publish.cyr _distlib_relay_selfcheck "_cbt_relay_file(path);" => "" -> "no error line: the whole capture is relayed"
+# mutant: entry_over_cap cbt/commands/distlib/distlib.cyr cmd_distlib "str_builder_add_cstr(dl_sb, \"include \\\"\");" => "var zpad = 0; while (zpad < 500000) { str_builder_add_cstr(dl_sb, \"# a comment line of some fifty-six bytes of padding ....\\n\"); zpad += 1; } str_builder_add_cstr(dl_sb, \"include \\\"\");" -> "no 'input exceeds' error (the stdin-cap tell)"
 # mutant: header_version cbt/commands/distlib/distlib.cyr cmd_distlib "var pkg_ver = _project_version();" => "var pkg_ver = _version;" -> "the header stamps [package] version"
 # mutant: versions_disagree cbt/commands/publish.cyr _publish_version "if (streq(mver, fver) == 0) {" => "if (streq(mver, fver) == 2) {" -> "refused by name"
 # mutant: version_runs cbt/commands/publish.cyr _publish_version "if (good == 0) { ok = 0; }" => "" -> "the shell never ran it"
@@ -80,7 +83,7 @@ check "exit 0" 0 "$rc1"
 check "bundle written" 1 "$([ -f dist/bp.cyr ] && echo 1 || echo 0)"
 check "no 'unresolved symbols' note on a clean bundle" 0 "$(grep -c 'unresolved symbols' "$D/o1" || true)"
 check "no 'cannot write output' (the /dev/null tell)" 0 "$(grep -c 'cannot write output' "$D/o1" || true)"
-check "no '1MB buffer' (the stdin-cap tell)" 0 "$(grep -c '1MB buffer' "$D/o1" || true)"
+check "no 'input exceeds' error (the stdin-cap tell)" 0 "$(grep -c 'input exceeds the' "$D/o1" || true)"
 # 6.6.20 (REFACTOR-11): the header's version is the manifest's [package] version — this project
 # has no VERSION file, and the header read `# Version: unknown`.
 check "the header stamps [package] version" 1 "$(grep -cx '# Version: 0.1.0' dist/bp.cyr || true)"
@@ -116,14 +119,14 @@ timeout 300 "$CY" distlib > /dev/null 2>&1 || true
 check "no distchk entry after failure" 0 "$(ls -a . dist/ | grep -c 'distchk' || true)"
 printf 'fn a_one(): i64 { return 1; }\n' > src/a.cyr
 
-echo "axis 5 — a bundle over cycc's 1 MB stdin cap is still checked (the sigil case):"
-# Past input_buf (1,048,576) with headroom, split across TWO modules — which is both the
-# real sigil shape (many modules summing past 1 MB) and a necessity: distlib enforces its
-# own 1024 KB PER-MODULE read cap, so a single 1.2 MB module fails there (loudly, exit 1)
-# and never reaches the self-check this axis is about. ~87 B/line, 8000 lines/module
-# ~= 700 KB each ~= 1.4 MB bundled.
+echo "axis 5 — a bundle over 1 MB is still checked (the sigil case):"
+# Past 1,048,576 bytes, cycc's stdin cap when this axis was written (24 MB since), with headroom,
+# split across TWO modules — which is both the real sigil shape (many modules summing past 1 MB)
+# and a necessity: distlib enforces its own 1024 KB PER-MODULE read cap, so a single 1.2 MB module
+# fails there (loudly, exit 1) and never reaches the self-check this axis is about. ~87 B/line,
+# 8000 lines/module ~= 700 KB each ~= 1.4 MB bundled.
 # ⚠ A first attempt used 12000 lines in one module and came to 1,045,977 B — 2,599 B UNDER
-# the cap, so the axis proved nothing. The explicit >1 MB assertion below is what caught
+# 1 MB, so the axis proved nothing. The explicit >1 MB assertion below is what caught
 # that; do not drop it and trust the line count.
 i=0
 : > src/big1.cyr
@@ -137,7 +140,7 @@ printf '[package]\nname = "bp"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cy
 rc5=0; timeout 600 "$CY" distlib > "$D/o5" 2>&1 || rc5=$?
 check "exit 0 on a >1 MB bundle" 0 "$rc5"
 check "bundle really is over 1 MB" 1 "$([ "$(wc -c < dist/bp.cyr)" -gt 1048576 ] && echo 1 || echo 0)"
-check "no '1MB buffer' error" 0 "$(grep -c '1MB buffer' "$D/o5" || true)"
+check "no 'input exceeds' error (the stdin-cap tell) on a >1 MB bundle" 0 "$(grep -c 'input exceeds the' "$D/o5" || true)"
 # ...and it is genuinely CHECKED at that size, not skipped: break it and expect a failure.
 printf 'fn a_one(): i64 { return 1; }\nfn broken3( {\n' > src/a.cyr
 rc6=0; timeout 600 "$CY" distlib > "$D/o6" 2>&1 || rc6=$?
