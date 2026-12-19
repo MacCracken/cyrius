@@ -7090,7 +7090,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
 > `#derive` below the `mod` generates), `cyrius doc` and `cyrius_type_audit` name it so too; a method goes by
 > its own name. Pinned by `declarations_read_by_every_tool.sh` W11. The LSP finds the definition of
-> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6).
+> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6). Inside the file that says
+> `mod net;` it takes a short name to the module's own function or global first, as the compiler does (6.7.23, axis 7).
 >
 > ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
 > is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the

@@ -464,7 +464,7 @@ struct SrcWalk {
     trn;
     impls;      # each `impl Tr for S` read: { tr, trn, ty, tyn }
     uses;       # each `use m.f` read: the bare name it binds, { offset, length }
-    mods;       # each `mod` read: { offset, name offset, name length }, length 0 where one ends
+    mods;       # each `mod` read: { offset, name offset, name length }; length 0 where none is, below 0 below a statement
     txt;        # what the blanker noted of the text (SrcText), or 0 ...
     ev;         # ... its conditional lines ...
     evi;        # ... the next one's entry ...
@@ -622,8 +622,8 @@ fn _src_arm(w: *SrcWalk, s: *SrcWalk): i64 {
     w.tyn = s.tyn;
     w.tr = s.tr;
     w.trn = s.trn;
-    var m = _src_mod_at(w, s.p);
-    if (m == _src_mod_at(w, w.p)) { return 0; }
+    var m = _src_mod_ent(w, s.p);
+    if (m == _src_mod_ent(w, w.p)) { return 0; }
     if (m == 0) { return _src_mod_push(w, w.p, 0, 0); }
     return _src_mod_push(w, w.p, load64(m + 8), load64(m + 16));
 }
@@ -962,9 +962,11 @@ fn _src_hash_lines(buf, p, lim): i64 {
     return 1;
 }
 
-# The top-level statement at `s` ends the `mod` in force.
+# The top-level statement at `s` ends the `mod` in force for what is declared below it. A name READ there is still the
+# module's first, so the entry keeps the module's name, its length negated (`_src_mod_ent`). CHANGELOG [6.7.23]
 fn _src_stmt(w: *SrcWalk, s): i64 {
-    if (_src_mod_at(w, s) != 0) { _src_mod_push(w, s, 0, 0); }
+    var m = _src_mod_at(w, s);
+    if (m != 0) { _src_mod_push(w, s, load64(m + 8), 0 - load64(m + 16)); }
     return 0;
 }
 
@@ -977,16 +979,21 @@ fn _src_mod_push(w: *SrcWalk, s, at, n): i64 {
     return 0;
 }
 
-# The `mod` in force at offset `p`, which the walk has passed: an entry of `w.mods`, or 0.
+# The `mod` a declaration at offset `p`, which the walk has passed, is below: an entry of `w.mods`, or 0.
 fn _src_mod_at(w: *SrcWalk, p): i64 {
+    var m = _src_mod_ent(w, p);
+    if (m == 0 || load64(m + 16) <= 0) { return 0; }
+    return m;
+}
+
+# The last entry of `w.mods` above offset `p`, or 0: the module whose own names a name read at `p` finds first, below a
+# top-level statement too (its length below 0 there). Length 0: no module.
+fn _src_mod_ent(w: *SrcWalk, p): i64 {
     var i = vec_len(w.mods);
     while (i > 0) {
         i = i - 1;
         var m = vec_get(w.mods, i);
-        if (load64(m) < p) {
-            if (load64(m + 16) == 0) { return 0; }
-            return m;
-        }
+        if (load64(m) < p) { return m; }
     }
     return 0;
 }

@@ -29,11 +29,21 @@
 #      first's. Definition and hover from a call, from `dial` after `use tel.dial;`, from the
 #      declaration itself; a fn of the bare name wins over the `use`, as it does in the compiler (the
 #      program is compiled and run); the range is the name as the source has it
+#   7  (6.7.23, the user's D9) inside its file a module's fn or global is read short, before a plain one of
+#      any file: `cnt` and `helper()` in the file that says `mod net;` went to the includer's. Below the
+#      file's first top-level statement too; a fn declared down there takes no prefix and has the name.
+#      The file that includes it keeps its own, and semanticTokens colours the name as definition answers
 #
 # mutant: bare_name programs/cyrius-lsp.cyr lsp_index_decls "var sym = _src_sym(w);" => "var sym = str_new(buf + w.at, w.n);" -> "6 net_dial() goes to the first mod's dial"
 # mutant: no_use programs/cyrius-lsp.cyr _lsp_symbol_of "            if (u >= 0) { return u; }" => "" -> "6 dial() after use tel.dial; goes to tel's"
-# mutant: use_first programs/cyrius-lsp.cyr _lsp_symbol_of "if (idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }" => "if (idx < 0) { return idx; }" -> "6 a fn of the bare name wins over the use"
-# mutant: not_here programs/cyrius-lsp.cyr _lsp_symbol_of "if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }" => "" -> "6 the second mod's declaration is itself"
+# mutant: use_first programs/cyrius-lsp.cyr _lsp_symbol_of "if (cb == 0 || idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }" => "if (idx < 0) { return idx; }" -> "6 a fn of the bare name wins over the use"
+# mutant: not_here programs/cyrius-lsp.cyr _lsp_symbol_of "if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }" => "" -> "6 a second file's fn of one plain name is itself"
+# mutant: own_last programs/cyrius-lsp.cyr _lsp_symbol_of "if (i >= 0) { return i; }" => "" -> "7 a module's global goes to its own file"
+# mutant: own_colour_last programs/cyrius-lsp.cyr handle_semantic_tokens "if (ocb != 0) { idx = _lsp_own(path, ocb, id_start, id_len); }" => "" -> "7 semanticTokens"
+# mutant: own_anywhere programs/cyrius-lsp.cyr _lsp_own "if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }" => "return i;" -> "7 a second file of the module's name"
+# mutant: own_over_late programs/cyrius-lsp.cyr _lsp_own_read "vec_push(_lsp_own_late, m);" => "vec_push(_lsp_own_late, m); _lsp_own_late = vec_new();" -> "7 a fn below the first statement"
+# mutant: late_of_any programs/cyrius-lsp.cyr _lsp_own " && memeq(cb + load64(lm + 8), cb + mo, mn) == 1) { return 0 - 1; }" => ") { return 0 - 1; }" -> "7 another module's late fn"
+# mutant: stmt_ends_reading cbt/srcscan.cyr _src_stmt "0 - load64(m + 16)" => "0" -> "7 a name read below the first statement"
 # mutant: long_range programs/cyrius-lsp.cyr _lsp_add_symbol_info "load64(_sym_id_len + i * 8)" => "sym_nl" -> "6 documentSymbol"
 #
 # PROVEN RED (run by hand when written, LSP_BIN=<binary> runs the gate against another build):
@@ -208,9 +218,43 @@ check "6 ... and hover names it" "$(hov tel_dial mods.cyr:5)" "$(at6 hover "$Z" 
 check "6 a fn of the bare name wins over the use" "$(loc zuser.cyr 1 3 7)" "$(at6 definition "$Z" 4 47)"
 check "6 the second mod's declaration is itself" "$(loc mods.cyr 4 3 7)" "$(at6 definition "$N" 4 4)"
 check "6 ... and so is the second of its line" "$(loc mods.cyr 4 37 41)" "$(at6 definition "$N" 4 38)"
+printf 'fn same(): i64 { return 1; }\n' > "$T/s1.cyr"; printf 'include "s1.cyr"\nfn same(): i64 { return 2; }\n' > "$T/s2.cyr"
+Z0=$Z; Z="$T/s2.cyr"
+check "6 a second file's fn of one plain name is itself" "$(loc s2.cyr 1 3 7)" "$(at6 definition "$T/s2.cyr" 1 4)"
+Z=$Z0
 si() { printf '{"name":"%s","kind":12,"location":%s}' "$1" "$2"; }
 check "6 documentSymbol lists all four, each range the source's name" \
     "[$(si net_dial "$(loc mods.cyr 1 3 7)"),$(si net_hang "$(loc mods.cyr 2 3 7)"),$(si tel_dial "$(loc mods.cyr 4 3 7)"),$(si tel_hang "$(loc mods.cyr 4 37 41)")]" "$(at6 documentSymbol "$N" 0 0)"
+
+# ── 7: a module's own names, read short in its file ─────────────────────────────────────
+O="$T/own.cyr"
+printf '%s\n' 'mod tel;' 'fn late(): i64 { return 30; }' 'fn t(): i64 { return late(); }' 'mod net;' 'var cnt = 1;' 'fn helper(): i64 { return 7; }' \
+  'fn late(): i64 { return 10; }' 'fn go(): i64 { cnt = cnt + 1; return helper() + late(); }' 'syscall(1, 1, "", 0);' 'var z = helper();' 'fn late(): i64 { return 20; }' > "$O"
+P2="$T/own2.cyr"
+printf 'mod net;\nvar two = 2;\nfn more(): i64 { return cnt + two; }\n' > "$P2"
+Q="$T/ouser.cyr"
+printf 'var cnt = 50;\nfn helper(): i64 { return 60; }\ninclude "own2.cyr"\ninclude "own.cyr"\nsyscall(60, net_go() + tel_t() + z + cnt + helper() - net_more());\n' > "$Q"
+( cd "$T" && "$CC" < ouser.cyr > o.bin 2> o.err ) && chmod +x "$T/o.bin" || :
+rc=0; "$T/o.bin" > /dev/null 2>&1 || rc=$?
+check "7 premise: the module runs its own, its late fn and, in another file of its name, the plain cnt (27 + 30 + 7 + 50 + 60 - 52)" 122 "$rc"
+Z=$Q   # the document at6 opens
+check "7 a module's global goes to its own file" "$(loc own.cyr 4 4 7)" "$(at6 definition "$O" 7 15)"
+check "7 ... and hover names it" "$(hov net_cnt own.cyr:5 | sed 's/fn/var/')" "$(at6 hover "$O" 7 15)"
+check "7 a module's fn goes to its own file" "$(loc own.cyr 5 3 9)" "$(at6 definition "$O" 7 38)"
+check "7 a name read below the first statement is the module's" "$(loc own.cyr 5 3 9)" "$(at6 definition "$O" 9 9)"
+check "7 a fn below the first statement has the short name" "$(loc own.cyr 10 3 7)" "$(at6 definition "$O" 7 49)"
+check "7 another module's late fn leaves the first's its own" "$(loc own.cyr 1 3 7)" "$(at6 definition "$O" 2 22)"
+check "7 the includer keeps its own cnt" "$(loc ouser.cyr 0 4 7)" "$(at6 definition "$Q" 4 37)"
+check "7 a second file of the module's name reads the plain cnt" "$(loc ouser.cyr 0 4 7)" "$(at6 definition "$P2" 2 25)"
+# a fn of the module and a var of the includer: the call is coloured as it is with no such var
+C1="$T/col.cyr"
+printf 'mod net;\nfn it(): i64 { return 1; }\nfn g(): i64 { return it(); }\n' > "$C1"
+printf 'var it = 3;\ninclude "col.cyr"\n' > "$T/c1.cyr"
+printf 'var no = 3;\ninclude "col.cyr"\n' > "$T/c2.cyr"
+Z="$T/c2.cyr"; want=$(at6 semanticTokens/full "$C1" 0 0)
+Z="$T/c1.cyr"; got=$(at6 semanticTokens/full "$C1" 0 0)
+check "7 premise: semanticTokens answers" yes "$(case $want in '{"data":['[0-9]*) echo yes;; *) echo "no: $want";; esac)"
+check "7 semanticTokens colours the module's own fn" "$want" "$got"
 
 echo ""
 if [ "$fails" -gt 0 ]; then

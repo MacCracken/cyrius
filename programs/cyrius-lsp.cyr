@@ -609,9 +609,9 @@ fn lsp_lookup_symbol(name, name_len): i64 {
     return by_id;
 }
 
-# The symbol the IDENT buf[s, e) of document `path` names (-1: none): the declaration it stands in;
-# else the fn or global of that name, as the compiler answers a bare name; else the one a
-# `use net.dial;` of the document binds it to; else lsp_lookup_symbol's second answer.
+# The symbol the IDENT buf[s, e) of document `path` names (-1: none), in the compiler's order: the declaration it
+# stands in; else the one the document's own `mod` declares (`_lsp_own`); else the fn or global of that name; else the
+# one a `use net.dial;` of the document binds it to; else lsp_lookup_symbol's second answer.
 # ⛔ 6.7.22 — the table held `dial` for `fn dial` below `mod net;`, so `net_dial(..)`, the call its
 # users write, had no definition and no hover, and the `dial` of a second `mod` went to the first's.
 # CHANGELOG [6.7.22]
@@ -626,13 +626,10 @@ fn _lsp_symbol_of(path, buf, total, line, s, e): i64 {
         }
         i = i + 1;
     }
+    var cb = _lsp_own_read(buf, total);
+    if (cb != 0) { i = _lsp_own(path, cb, s, n); if (i >= 0) { return i; } }
     var idx = lsp_lookup_symbol(buf + s, n);
-    if (idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }
-    var cb = alloc(total + 1);
-    if (cb == 0) { return idx; }
-    memcpy(cb, buf, total);
-    store8(cb + total, 0);
-    _src_blank_noncode(cb, total);
+    if (cb == 0 || idx < 0 || load64(_sym_name_len + idx * 8) == n) { return idx; }
     var p = 0;
     while (p < total) {
         if (_src_ident_char(load8(cb + p)) == 0) { p = p + 1; continue; }
@@ -644,6 +641,61 @@ fn _lsp_symbol_of(path, buf, total, line, s, e): i64 {
         p = we;
     }
     return idx;
+}
+
+# ⛔ 6.7.23 (D9) — INSIDE ITS FILE A MODULE'S NAME IS READ SHORT, before a plain one of any file: `cnt` and `helper()` in
+# a file that says `mod net;` went to another file's `cnt` and `helper`, where the program runs the module's own. What
+# `_lsp_own` asks, read once per request: the document's walk to its end, and each fn it declares below its first
+# top-level statement, which takes no prefix and has the short name from there (name offset, length, its module's entry).
+# Returns the blanked copy of the document the offsets are in, or 0 when an allocation is refused. CHANGELOG [6.7.23]
+var _lsp_own_w = 0;
+var _lsp_own_late = 0;
+fn _lsp_own_read(buf, total): i64 {
+    var cb = alloc(total + 1);
+    if (cb == 0) { return 0; }
+    memcpy(cb, buf, total);
+    store8(cb + total, 0);
+    _src_blank_noncode(cb, total);
+    var w: *SrcWalk = _src_walk(cb, total);
+    _lsp_own_w = w;
+    _lsp_own_late = vec_new();
+    while (_src_next(w) == 1) {
+        if (w.kind != SRC_DECL_FN) { continue; }
+        var m = _src_mod_ent(w, w.at);
+        if (m == 0 || load64(m + 16) >= 0) { continue; }
+        vec_push(_lsp_own_late, w.at);
+        vec_push(_lsp_own_late, w.n);
+        vec_push(_lsp_own_late, m);
+    }
+    return cb;
+}
+# The symbol that document `path` declares as cb[s, s + n) below the `mod` whose names are read short at `s`, or -1.
+fn _lsp_own(path, cb, s, n): i64 {
+    var m = _src_mod_ent(_lsp_own_w, s);
+    if (m == 0) { return 0 - 1; }
+    var mo = load64(m + 8);
+    var mn = load64(m + 16);
+    if (mn < 0) { mn = 0 - mn; }
+    if (mn == 0) { return 0 - 1; }
+    var i = 0;
+    while (i < vec_len(_lsp_own_late)) {
+        var lm = vec_get(_lsp_own_late, i + 2);
+        if (vec_get(_lsp_own_late, i + 1) == n && load64(lm + 16) == 0 - mn) {
+            if (memeq(cb + vec_get(_lsp_own_late, i), cb + s, n) == 1 && memeq(cb + load64(lm + 8), cb + mo, mn) == 1) { return 0 - 1; }
+        }
+        i = i + 3;
+    }
+    i = 0;
+    while (i < _sym_count) {
+        if (load64(_sym_name_len + i * 8) == mn + 1 + n) {
+            var nm = _sym_names_buf + load64(_sym_name_off + i * 8);
+            if (load8(nm + mn) == 95 && memeq(nm, cb + mo, mn) == 1 && memeq(nm + mn + 1, cb + s, n) == 1) {
+                if (streq(_lsp_indexed_buf + load64(_sym_path_off + i * 8), path) == 1) { return i; }
+            }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
 }
 
 # The symbol `net_dial` when `net.dial` stands at cb[p] and `dial` is nm[0, n), or -1.
@@ -4026,6 +4078,7 @@ fn handle_semantic_tokens(body): i64 {
             # then checks each ident against this table BEFORE
             # falling through to keyword / symbol-table lookup.
             _lsp_collect_locals(fb, ftotal);
+            var ocb = _lsp_own_read(fb, ftotal);
             var p = 0;
             var line_no = 0;
             var line_start = 0;
@@ -4068,7 +4121,10 @@ fn handle_semantic_tokens(body): i64 {
                                     # (consistent with cyrius scoping).
                                     ttype = _lsp_lookup_local(fb, id_start, id_len);
                                     if (ttype < 0) {
-                                        var idx = lsp_lookup_symbol(fb + id_start, id_len);
+                                        # a module's own name first, as go-to-definition answers (6.7.23)
+                                        var idx = 0 - 1;
+                                        if (ocb != 0) { idx = _lsp_own(path, ocb, id_start, id_len); }
+                                        if (idx < 0) { idx = lsp_lookup_symbol(fb + id_start, id_len); }
                                         if (idx >= 0) {
                                             var k = load64(_sym_kind + idx * 8);
                                             ttype = _lsp_kind_to_semantic_type(k);
