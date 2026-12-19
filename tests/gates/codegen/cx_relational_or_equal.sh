@@ -61,7 +61,7 @@ run_case() {  # $1 label  $2 source  $3 expected exit code
     NAT=0
     ( ulimit -c 0; "$D/c.bin" ) >/dev/null 2>&1 || NAT=$?
 
-    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null
+    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null || true
     [ -s "$D/c.cyx" ] || { echo "  FAIL: $1 (empty .cyx)"; fail=$((fail+1)); return; }
     CX=0
     ( ulimit -c 0; timeout 30 "$D/vm" < "$D/c.cyx" ) >/dev/null 2>&1 || CX=$?

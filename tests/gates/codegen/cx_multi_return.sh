@@ -32,7 +32,8 @@ chmod +x "$D/cc" "$D/vm"
 pass=0; fail=0
 run_case() {  # $1 label  $2 source  $3 expected exit code
     printf '%s' "$2" > "$D/c.cyr"
-    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null
+    cat "$D/c.cyr" | "$D/cc" > "$D/c.cyx" 2>/dev/null || true
+    [ -s "$D/c.cyx" ] || { echo "  FAIL: $1 (empty .cyx)"; fail=$((fail+1)); return; }
     RC=0
     timeout 30 "$D/vm" < "$D/c.cyx" >/dev/null 2>&1 || RC=$?
     if [ "$RC" = "$3" ]; then
