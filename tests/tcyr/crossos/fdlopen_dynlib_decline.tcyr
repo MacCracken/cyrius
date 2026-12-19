@@ -67,6 +67,28 @@ fn _write_tiny_so(): i64 {
     return path;
 }
 
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+# 1 when /etc/passwd must read as root's, 0 when it must not. The initial user namespace maps every uid
+# (4294967295 of them) and the answer there is 1, whatever lstat says. A namespace that leaves the host's
+# root unmapped (`unshare --user --map-current-user`: the PID namespace a corpus loop runs in) shows the
+# file with the overflow uid, and the trust check must refuse it. CHANGELOG [6.7.23]
+fn _passwd_is_roots(): i64 {
+    var map[64];
+    memset(&map, 0, 64);
+    var fd = sys_open("/proc/self/uid_map", O_RDONLY, 0);
+    if (fd < 0) { return 1; }
+    var n = sys_read(fd, &map, 63);
+    sys_close(fd);
+    if (n <= 0 || strstr(&map, "4294967295") >= 0) { return 1; }
+    var st[144];
+    if (syscall(6, "/etc/passwd", &st) < 0) { return 1; }   # lstat; st_uid @28 (x86_64 Linux)
+    if (load32(&st + 28) != 0) { return 0; }
+    return 1;
+}
+#endif
+#endif
+
 fn main(): i64 {
     alloc_init();
     #ifdef CYRIUS_ARCH_AARCH64
@@ -103,7 +125,11 @@ fn main(): i64 {
     #ifdef CYRIUS_ARCH_X86
     #ifdef CYRIUS_TARGET_LINUX
     test_group("x86-Linux: the facilities still WORK (a decline gone unconditional would red here)");
-    assert_eq(_fdlopen_verify_trusted("/etc/passwd"), 1, "_fdlopen_verify_trusted(/etc/passwd) == 1 (root 0644)");
+    if (_passwd_is_roots() == 1) {
+        assert_eq(_fdlopen_verify_trusted("/etc/passwd"), 1, "_fdlopen_verify_trusted(/etc/passwd) == 1 (root 0644)");
+    } else {
+        assert_eq(_fdlopen_verify_trusted("/etc/passwd"), 0, "_fdlopen_verify_trusted(/etc/passwd) == 0 (its owner is not mapped here)");
+    }
     var info2 = alloc(256);
     var ld = "/lib64/ld-linux-x86-64.so.2";
     if (file_exists(ld) == 0) { ld = "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"; }
