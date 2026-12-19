@@ -30,7 +30,7 @@
 # Exit 77 = the gate, or axis 5 (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.6.11]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_socket_reroutes_routed: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_socket_reroutes_routed: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_socket_reroutes_routed: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM

@@ -49,7 +49,7 @@
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=pe_getenv_wide_reroute
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: $G: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: $G: no compiler at $CC"; exit 77; }
 TC="$ROOT/tests/tcyr/crossos/env_value_round_trip.tcyr"
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 

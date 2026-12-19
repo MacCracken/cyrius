@@ -53,7 +53,7 @@
 # Exit 77 = no compiler, or axis 2 without wine (6.7.22: it exited 0); axis 1 has run and passed then.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: win_send_chunk_bound: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: win_send_chunk_bound: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: win_send_chunk_bound: mktemp -d failed"; exit 1; }
 WP="$D/wp"

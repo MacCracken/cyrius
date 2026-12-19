@@ -347,7 +347,7 @@
 # [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_reroute_failure_errno: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_reroute_failure_errno: no compiler at $CC"; exit 77; }
 IO="$ROOT/lib/io.cyr"
 T1="$ROOT/tests/tcyr/crossos/pe_read_write_failure_errno.tcyr"
 T2="$ROOT/tests/tcyr/crossos/pe_open_failure_errno.tcyr"
@@ -1261,7 +1261,6 @@ EOF
             grep -m6 'FAIL:' "$D/$b.wout" | tr -d '\r' | sed 's/^/      /' || true
         else ok; fi
     done
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
 fi
 
 echo "$pass passed, $fail failed"

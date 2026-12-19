@@ -75,7 +75,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC="${CYCC:-$ROOT/build/cycc}"
 LABEL_FLOOR=6
 
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 [ -f "$ROOT/src/main_win.cyr" ] || { echo "  FAIL: src/main_win.cyr is missing"; exit 1; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }

@@ -56,7 +56,7 @@
 # Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.6.12]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_last_error_reroute: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_last_error_reroute: no compiler at $CC"; exit 77; }
 FSW="$ROOT/lib/fs_win.cyr"
 TC="$ROOT/tests/tcyr/crossos/fs_dirlist.tcyr"
 [ -f "$FSW" ] || { echo "FAIL: pe_last_error_reroute: $FSW is missing"; exit 1; }
@@ -154,7 +154,6 @@ else
         elif [ "$np" -lt 30 ]; then
             bad "axis 5: fs_dirlist.tcyr under wine ran only $np rows (floor 30)"
         else ok; fi
-        WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
     fi
 fi
 
@@ -228,7 +227,6 @@ EOF
             14) bad "axis 6d: syscall(0xF04F) after the open of a missing name is not -2 (ERROR_FILE_NOT_FOUND through the table)" ;;
             *) bad "axis 6d: the 0xF04F probe exited $lrc under wine" ;;
         esac
-        WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
     fi
 fi
 

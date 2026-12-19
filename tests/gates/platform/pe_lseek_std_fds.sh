@@ -70,7 +70,7 @@
 # Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.7.15] [6.7.16]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_lseek_std_fds: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_lseek_std_fds: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_lseek_std_fds: mktemp -d failed"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $D — never the user's
@@ -279,7 +279,6 @@ else
         got=$(line "$D/w/nulseek.txt" 2> /dev/null)
         if [ "$got" = "0 5" ]; then ok; else bad "axis 3: a seek on NUL under wine (cmd's > nul) answers '$got' (want '0 5', its answer before 6.7.16: NUL has no console mode, so it is not refused -29)"; fi
     fi
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
 fi
 
 echo "$pass passed, $fail failed"

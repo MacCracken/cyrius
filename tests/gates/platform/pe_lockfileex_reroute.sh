@@ -102,7 +102,7 @@
 # Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.7.12] [6.7.13] [6.7.17]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_lockfileex_reroute: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_lockfileex_reroute: no compiler at $CC"; exit 77; }
 IO="$ROOT/lib/io.cyr"
 TC="$ROOT/tests/tcyr/crossos/xflock_two_handle.tcyr"
 TR="$ROOT/tests/tcyr/crossos/xflock_relock_keeps_lock.tcyr"
@@ -365,7 +365,6 @@ EOF
             bad "axis 5: xflock_relock_keeps_lock.tcyr under wine ran only $np rows (floor 50)"
         else ok; fi
     fi
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
 fi
 
 echo "$pass passed, $fail failed"

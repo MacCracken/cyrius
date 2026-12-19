@@ -45,7 +45,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: ts_flags_every_driver: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: ts_flags_every_driver: no compiler at $CC"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ts_flags_every_driver: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $D — never the user's
 # ~/.wine or ~/.cache; the EXIT teardown stops THIS prefix's wineserver and removes its server

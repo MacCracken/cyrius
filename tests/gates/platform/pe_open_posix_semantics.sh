@@ -142,7 +142,7 @@ PFLOOR=33
 
 # 77 = SKIP: this gate, or an axis of it, could not run (never 0, which would read as a pass: 6.7.22, an axis
 # without wine or objdump did).
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 [ -f "$SRC" ] || { echo "  FAIL: $SRC is missing — the cross-OS companion for this fix is gone"; exit 1; }
 [ -f "$PSRC" ] || { echo "  FAIL: $PSRC is missing — the cross-OS companion for the path-encoding fix is gone"; exit 1; }
 
@@ -266,9 +266,8 @@ else
         echo "  ok axis 3: $got of $want_pe rows hold on PE under wine (hardware: the cass cross-OS leg)"
     fi
     # The junction rows spawn `cmd /c mklink /J`, which leaves this prefix's wineserver (and
-    # its services) running past `wine`'s exit. Ended inline, scoped to OUR prefix — never a
-    # bare `wineserver -k` (see cbt_fork_sites_have_pe_arm.sh: that kills other lanes' wine).
-    WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
+    # its services) running past `wine`'s exit. `_wine_down` ends it, scoped to OUR prefix: a
+    # bare `wineserver -k` kills other lanes' wine (see cbt_fork_sites_have_pe_arm.sh).
     _wine_down "$WP"; rm -rf "$D/wp"
 fi
 
@@ -377,7 +376,6 @@ else
     else
         echo "  ok axis 4: $got of $pwant_pe path rows hold on PE under wine (hardware: the cass cross-OS leg)"
     fi
-    WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
     _wine_down "$WP"; rm -rf "$D/wp"
 fi
 

@@ -47,7 +47,7 @@
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=pe_rename_by_handle_reroute
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: $G: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: $G: no compiler at $CC"; exit 77; }
 TC="$ROOT/tests/tcyr/crossos/held_open_rename_unlink.tcyr"
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 SW="$ROOT/lib/syscalls_windows.cyr"
