@@ -50,9 +50,12 @@ struct Deep { law: Fluid; rows: Vec<Vec<f64>>; nodes: Vec<Node>; pair: PvV3[2]; 
 #derive(Debug)
 struct Ints { a: i8; b: i16; c: i32; d: i64; e: u8; f: u16; g: u32; h: u64; i; p: *i64; }
 #derive(Debug)
-struct Fns { a; f: *fn(i64, *i64): (i64, i64); g: **fn(Vec<i64>): *i64; h: *fn; k: *fn (   # a comment; with a ( and a }
-        *fn(i64): i64
-    ) : *fn(i64): i64; d: *fn(i64): dyn Draws; z: i8; }
+struct Fns {
+    a; f: *fn(i64, *i64): (i64, i64); g: **fn(Vec<i64>): *i64; h: *fn;
+    k: *fn (   # a comment; with a ( and a }
+      *fn(i64): i64) : *fn(i64): i64;
+    d: *fn(i64): dyn Draws; z: i8;
+}
 trait Draws { fn draw(self): i64; }
 #derive(Debug)
 enum FnE: union { Fv(*fn(i64): i64); Fw(**fn()); Fb(*fn); Fn(i64); }
