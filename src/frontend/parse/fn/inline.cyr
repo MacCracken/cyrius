@@ -146,7 +146,9 @@ fn _rp_jmp(S): i64 {
 #   - the body reads every parameter exactly once, in order, before it loads, stores, or branches — every derived
 #     accessor: whatever the arguments are, they run in the order they are written and before the body's work; or
 #   - the argument has no effect, no later argument has one, and the body stores nothing before reading it. It is read
-#     once, or it is a local or a literal, which costs no more read again than its copy would (`_ila_atom`).
+#     once on every path, or it is a local or a literal, which costs no more read again than its copy would
+#     (`_ila_atom`). A read that may not happen (after `&&` / `||`, after a `return`) is no place for anything else: `f(p,
+#     load64(p))` into `return a != 0 && b > 3;` faults at p = 0 when it is called, and was skipped.
 # Anything else is copied as before: `#inline fn f(p, v) { store64(p, 5); return v; }` called `f(&x, x)` returns the
 # old x, and `R_set_a(r, bump(&r))` writes through the r that was passed. A parameter the body assigns, takes the
 # address of, dereferences, subscripts or calls through is not a plain read: the scan knows the tokens it takes and
@@ -216,11 +218,13 @@ fn _ila_const(S, i): i64 {
 }
 
 # Fn `fi`'s body: 0 = it holds a token the scan does not take, or a parameter in a place that is no plain read. Else 1,
-# with each parameter's reads in `_ilb_rd`, `_ilb_ef` 1 when a store comes before one of them, and `_ilb_st` 1 when
+# with each parameter's reads in `_ilb_rd`, `_ilb_ef` 1 when a store comes before one of them, `_ilb_br` 1 when one of
+# them may not happen (it follows a `&&` / `||` of its own parentheses, or a `return`), and `_ilb_st` 1 when
 # every parameter is read once, in order, before any load, store, global's value, division (it can trap), `&&` / `||`
 # or `return`'s end.
 var _ilb_rd[48];
 var _ilb_ef[48];
+var _ilb_br[48];
 var _ilb_st = 0;
 fn _ila_body(S, fi): i64 {
     var rec = GFINL(S, fi);
@@ -229,6 +233,7 @@ fn _ila_body(S, fi): i64 {
     while (k < pc) {
         store64(&_ilb_rd + k * 8, 0);
         store64(&_ilb_ef + k * 8, 0);
+        store64(&_ilb_br + k * 8, 0);
         k = k + 1;
     }
     if (_ila_build(S, fi, rec) == 1) { return 1; }
@@ -239,6 +244,7 @@ fn _ila_body(S, fi): i64 {
     var seen = 0; # the body has loaded, branched, ..: a later read is out of order
     var eff = 0;  # the body has stored
     var ret = 0;
+    var br = 0 - 1;   # the depth of a `(` inside which what follows may not run; -1 = it runs
     var e = GFBE(S, fi);
     var i = _ila_attrs(S, GFBS(S, fi));
     var pv = 13;  # the token before, attributes aside
@@ -263,12 +269,14 @@ fn _ila_body(S, fi): i64 {
         if (c == 4) {
             if (d == 0) { return 0; }
             d = d - 1;
+            if (d < br) { br = 0 - 1; }
             if (load8(&pk + d) == 1) { seen = 1; }
             if (load8(&pk + d) == 2) { seen = 1; eff = 1; }
         }
         if (c == 13 || t == 9 || t == 34) { seen = 1; }
+        if (c == 13) { if (br < 0) { br = d; } }
         if (c == 10) { ret = 1; }
-        if (c == 12) { if (ret == 1) { seen = 1; } }
+        if (c == 12) { if (ret == 1) { seen = 1; br = 0; } }
         if (c == 2) {
             if (TOKTYP(S, i + 1) == 19) { if (_gcall_open(S, i) >= 0) { return 0; } }   # `f<T>(..)`: a call, no `<`
             var a = _ila_tok(TOKTYP(S, i + 1));
@@ -280,6 +288,7 @@ fn _ila_body(S, fi): i64 {
                 due = due + 1;
                 store64(&_ilb_rd + k * 8, load64(&_ilb_rd + k * 8) + 1);
                 if (eff == 1) { store64(&_ilb_ef + k * 8, 1); }
+                if (br >= 0) { store64(&_ilb_br + k * 8, 1); }
             }
         }
         pv = t;
@@ -404,11 +413,11 @@ fn _ila_atom(S, b, e, pk): i64 {
 }
 
 # 1 = argument `k` of record `r`, with no effect itself and none after it, can wait for the body: the body stores
-# nothing before reading it, and reads it once or at no cost.
+# nothing before reading it, and reads it once, whatever path it takes, or at no cost.
 fn _ila_calm(S, fi, r, k): i64 {
     if (load64(&_ilb_ef + k * 8) == 1) { return 0; }
     var n = load64(&_ilb_rd + k * 8);
-    if (n == 1) { return 1; }
+    if (n == 1) { if (load64(&_ilb_br + k * 8) == 0) { return 1; } }
     if (n == 0) { return 0; }
     return _ila_atom(S, load64(_ila_p(r, k, 0)), load64(_ila_p(r, k, 1)), _pbool_get(fi, k));
 }

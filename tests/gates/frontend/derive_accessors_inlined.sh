@@ -28,12 +28,16 @@
 # on x86_64 and aarch64, and wants the same mnemonics in the same order and no `jmp +0`. An argument is now evaluated
 # where the body reads its parameter, so axis 5 runs the rows that can tell (evaluation order, aliasing, the caller's
 # names, the result's type, its tail calls and its temps) as built by default and under CYRIUS_IR=1, CYRIUS_IR=3 and
-# CYRIUS_DCE=1.
+# CYRIUS_DCE=1. Axis 6: an argument that faults does so whether or not the body comes to its parameter.
 # mutant: last_return_jumps src/frontend/parse/fn/inline.cyr _rp_jmp "if (_inl_end >= 0)" => "if (0 == 1)" -> "axis4 x86_64 get_local"
 # mutant: arguments_copied src/frontend/parse/fn/inline.cyr _ila_plan "if (pc < 1 || " => "if (pc > 0 || " -> "axis4 x86_64 set_local"
 # mutant: second_zero src/frontend/lex/pp/accessor.cyr PP_DACC_ONE "\", v); }\\n\"" => "\", v); return 0; }\\n\"" -> "axis4 x86_64 set_local"
 # mutant: array_setter_called src/frontend/lex/pp/accessor.cyr PP_DACC_ARR "_pp_inl_add(_pp_inl_hash3(S + 0x197020, \"set_\", S + 0x1FC000 + fi * 32));" => "" -> "axis4 x86_64 set_element"
 # mutant: store_ignored src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_ef + k * 8) == 1) { return 0; }" => "" -> "f(&x, x): the body stores first"
+# mutant: argument_skipped src/frontend/parse/fn/inline.cyr _ila_calm "if (load64(&_ilb_br + k * 8) == 0) { return 1; }" => "return 1;" -> "axis6 and_divides inlined"
+# mutant: skipped_after_return src/frontend/parse/fn/inline.cyr _ila_body "if (ret == 1) { seen = 1; br = 0; }" => "if (ret == 1) { seen = 1; }" -> "axis6 after_a_return inlined"
+# mutant: branch_never_joins src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "" -> "axis4 x86_64 read_after_the_join"
+# mutant: branch_joins_early src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "br = 0 - 1;" -> "axis6 inside_parentheses inlined"
 # mutant: callers_types_seen src/frontend/parse/fn/inline.cyr _inl_body "_tp_clear(S);" => "" -> "axis5 inline_body_names"
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
@@ -190,12 +194,15 @@ get_element|s = s + Rec_w(r, i);|s = s + ((load16(r + i * 2 + 40) << 48) >>> 48)
 set_element|Rec_set_w(r, i, s);|store16(r + i * 2 + 40, s);
 set_element_expr|Rec_set_w(r, i + 1, hh(s));|store16(r + (i + 1) * 2 + 40, hh(s));
 read_modify_write|Rec_set_b(r, Rec_b(r) + 1);|store64(r + 8, load64(r + 8) + 1);
+both_locals|s = s + both(r, i);|s = s + (r != 0 && i > 3);
+read_after_the_join|s = s + joined(r, i, i + n);|s = s + ((r != 0 && i > 3) + (i + n));
 return_get|if (i == 3) { return Rec_b(r); }|if (i == 3) { return load64(r + 8); }
 return_set|if (i == 3) { return Rec_set_b(r, i); }|if (i == 3) { return store64(r + 8, i); }
 EOF
 # prog <the loop's body>: the program around it
 prog() {
-  printf '%s\n' 'var gp = 0;' 'var gv = 7;' 'fn hh(x) { return x + 1; }' '#derive(accessors)' \
+  printf '%s\n' 'var gp = 0;' 'var gv = 7;' 'fn hh(x) { return x + 1; }' '#inline' 'fn both(a, b): i64 { return a != 0 && b > 3; }' \
+    '#inline' 'fn joined(a, b, c): i64 { return (a != 0 && b > 3) + c; }' '#derive(accessors)' \
     'struct Rec { a; b; c; n: i16; h: f32; ok: bool; w: i16[4]; }' 'fn work(r, n) {' '    var rec: i64[8];' \
     '    var s = 0;' '    var i = 0;' "    while (i < n) { $1 i = i + 1; }" '    return s;' '}' 'syscall(60, work(0, 0));'
 }
@@ -249,7 +256,7 @@ if ! cmp -s "$T/att" "$T/noatt" || [ "$na" != 0 ]; then
   bad4=$((bad4 + 1))
 fi
 [ "$bad4" = 0 ] || exit 1
-[ "$shapes" -ge 42 ] || { echo "FAIL derive_accessors_inlined axis4: only $shapes shapes were compared, want 42"; exit 1; }
+[ "$shapes" -ge 46 ] || { echo "FAIL derive_accessors_inlined axis4: only $shapes shapes were compared, want 46"; exit 1; }
 
 # ── axis 5 — the values, the order of evaluation, the names and the types, in each mode ──────
 rows=0
@@ -269,5 +276,36 @@ for f in derive_accessor_argument_values inline_body_names inline_result_type in
 done
 [ "$rows" = 20 ] || { echo "FAIL derive_accessors_inlined axis5: $rows of 20 runs"; exit 1; }
 
-echo "PASS derive_accessors_inlined: generated accessors inlined ($((NC - NB)) callq over the baseline; out-of-line is 4) · stacked #derive still fires · a plain fn of the same shape stays out of line ($((PC - PB)) callq over its baseline) · $shapes accessor uses are their load / store, instruction for instruction (x86_64, aarch64) · values, order, names and types hold in 4 modes"
+# ── axis 6 — every argument runs, whether or not the body comes to its parameter ─────────────
+# The second argument has no effect but the fault it ends in: a division by 0 (SIGFPE, 136), a load of address 0
+# (SIGSEGV, 139). Called, it is evaluated before the body, which never reads it here. Read in place after `&&`, `||` or a
+# `return` it was skipped, and the program went on to exit 9.
+ulimit -c 0 2> /dev/null || true
+runs6=0
+runs_first() { # <label> <expected exit> <the helper> <its call in a fn of z, which is 0>
+  printf '%s\n' "$3" "fn work(z): i64 { var r = $4; return r; }" 'var e = work(0);' 'syscall(60, 9);' > "$T/f.cyr"
+  "$T/stage1" < "$T/f.cyr" > "$T/f" 2> "$T/f.err" && [ -s "$T/f" ] || { echo "FAIL derive_accessors_inlined axis6 $1: does not compile"; sed -n 1,3p "$T/f.err"; exit 1; }
+  chmod +x "$T/f"; g6=0; (timeout 20 "$T/f" > /dev/null 2>&1; exit $?) 2> /dev/null || g6=$?
+  [ "$g6" -eq "$2" ] || { echo "FAIL derive_accessors_inlined axis6 $1: exit $g6, want $2: \`$4\` is not evaluated before the body"; exit 1; }
+  runs6=$((runs6 + 1))
+}
+AND='fn f(a, b): i64 { return a != 0 && b > 3; }'
+OR='fn f(a, b): i64 { return a == 0 || b > 3; }'
+EARLY='fn f(a, b): i64 { return a; return b; }'
+NEST='fn f(a, b): i64 { return (a != 0 && (a + 1) > b) + a; }'
+for h in '' '#inline'; do
+  w=called; [ -n "$h" ] && w=inlined
+  nl='
+'
+  runs_first "and_divides $w" 136 "$h$nl$AND" 'f(z, 100 / z)'
+  runs_first "and_loads $w" 139 "$h$nl$AND" 'f(z, load64(z))'
+  runs_first "or_loads $w" 139 "$h$nl$OR" 'f(z, load64(z))'
+  runs_first "after_a_return $w" 139 "$h$nl$EARLY" 'f(z, load64(z))'
+  runs_first "inside_parentheses $w" 139 "$h$nl$NEST" 'f(z, load64(z))'
+  runs_first "control $w" 9 "$h$nl$AND" 'f(z, z + 100)'
+done
+runs_first "a small generic, unasked" 139 'fn f<T>(a: T, b: T): i64 { return a != 0 && b > 3; }' 'f(z, load64(z))'
+[ "$runs6" = 13 ] || { echo "FAIL derive_accessors_inlined axis6: $runs6 of 13 runs"; exit 1; }
+
+echo "PASS derive_accessors_inlined: generated accessors inlined ($((NC - NB)) callq over the baseline; out-of-line is 4) · stacked #derive still fires · a plain fn of the same shape stays out of line ($((PC - PB)) callq over its baseline) · $shapes accessor uses are their load / store, instruction for instruction (x86_64, aarch64) · values, order, names and types hold in 4 modes · every argument runs ($runs6 probes)"
 exit 0
