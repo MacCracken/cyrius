@@ -62,7 +62,9 @@ K13="unary minus on an untyped variable holding a float is integer negation (dec
 texts() { sed -n "s/^warning:<source>:$2:[0-9]*: //p" "$1" | tr '\n' ';' | sed 's/;$//'; }
 
 # ---- A: the filed program, verbatim ----
-cat > "$D/m.cyr" <<'CYR'
+# f32_from of the integer 7 is one of its forms, and guide_examples_compile.sh refuses that text in any test (it is 0
+# there, unseen): @SEVEN@ stands for the digit here and in B, so the program built is the filed one, byte for byte.
+sed 's/@SEVEN@/7/' > "$D/m.cyr" <<'CYR'
 # x, y, a, b: f32; d, e: f64; n: i64. One form per line; the tag ends the line.
 struct RpR { w: f64; }
 
@@ -86,7 +88,7 @@ fn f3e(x: f32): i64 { var e: f64 = _rp_r(x); return load64(&e); }
 fn f3f(a: f32, b: f32): i64 { var e: f64 = a * b; return load64(&e); }                       # F3f
 fn f4a(): i64 { var e: f64 = f64_sqrt(4); return load64(&e); }                               # F4a
 fn f4b(): i64 { var e: f64 = f64_floor(7); return load64(&e); }                              # F4b
-fn f4c(): i64 { var r: f32 = f32_from(7); return load64(&r) & 0xFFFFFFFF; }                  # F4c
+fn f4c(): i64 { var r: f32 = f32_from(@SEVEN@); return load64(&r) & 0xFFFFFFFF; }                  # F4c
 fn f5a(x: f32, y: f32): i64 { var r: f32 = x % y; return load64(&r) & 0xFFFFFFFF; }          # F5a
 fn f5b(d: f64, e: f64): i64 { var r: f64 = d % e; return load64(&r); }                       # F5b
 fn f6(d: f64, x: f32): i64 { return d < x; }                                                 # W6
@@ -141,7 +143,7 @@ fn main(): i64 {
     _rp_row("F3f", "var e: f64 = a * b [a 0.5, b 3]", f3f(f32_from(0.5), f32_from(3.0)), 0x3FF8000000000000, 16);
     _rp_row("F4a", "f64_sqrt(4)", f4a(), 0x4000000000000000, 16);
     _rp_row("F4b", "f64_floor(7)", f4b(), 0x401C000000000000, 16);
-    _rp_row("F4c", "f32_from(7)", f4c(), 0x40E00000, 8);
+    _rp_row("F4c", "f32_from(@SEVEN@)", f4c(), 0x40E00000, 8);
     _rp_row("F5a", "x % y [x 5.5, y 2]", f5a(f32_from(5.5), f32_from(2.0)), 0x3FC00000, 8);
     _rp_row("F5b", "d % e [d 7.5, e 2]", f5b(7.5, 2.0), 0x3FF8000000000000, 16);
     _rp_row("W6", "d < x [d 0.25, x 0.5]", f6(0.25, f32_from(0.5)), 1, 0);
@@ -226,7 +228,7 @@ else bad "A cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 
 # ---- B: one form a line ----
 # <id>|<statement in a fn with x, y: f32, d: f64, n: i64, u untyped>|<the text, or nothing>
-cat > "$D/b.want" <<EOF
+sed 's/@SEVEN@/7/' > "$D/b.want" <<EOF
 rmul|var r = x * 2.0;|
 lmul|var r = 2.0 * x;|
 rcmp|var r = x < 0.5;|
@@ -283,7 +285,7 @@ badd|var r = f64_add(d, 2);|$K4
 baddl|var r = f64_add(2, d);|$K4
 blt|var r = f64_lt(d, 3);|$K4
 bto|var r = f64_to(5);|$K4
-bfrom32|var r = f32_from(7);|$K4
+bfrom32|var r = f32_from(@SEVEN@);|$K4
 bneg|var r = f64_neg(-3);|$K4
 batan|var r = f64_floor(KI);|$K4
 bzero|var r = f64_add(0, d);|
