@@ -2,8 +2,8 @@
 #
 # The dispatch of `+ - * /` on a struct left its result an untyped word, where the same fn called by name, or as a
 # method, gave a typed float. With `fn mul(self, o: R): f64` (a dot product), `q * q + q * q` added the two doubles' bits
-# as integers, `-(q * q)` negated one as an integer, `(q * q) * 2.0` was 0 and `q * q < 3.0` compared bits: only an
-# assignment of the bare result was right. Met while making `: f32` a return type. R is 16 bytes (its operands go by
+# as integers and `-(q * q)` negated one as an integer, both in silence, and `(q * q) * 2.0` was 0 under a warning; the
+# bare result and `2.0 * (q * q)` were right. Met while making `: f32` a return type. R is 16 bytes (its operands go by
 # address), Q 8 (by value); each form at both. CHANGELOG [6.7.23]
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
