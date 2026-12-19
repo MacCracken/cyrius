@@ -500,6 +500,56 @@ fn _icall_dynp(S, fi, ord): i64 {
     if (_pptr_param(S, fi, ord) == 1) { return 0; }
     return _dyn_is(S, ps);
 }
+# ⛔ 6.7.23 — A STRUCT GIVEN TO A CALLEE THAT IS NOT KNOWN PASSES ITS FIRST WORD, AND SAYS SO. `callptr(fp, 2, e)` cannot
+# read fp's parameters: it passes e's first word, which an integer parameter takes and one that takes the struct (over 8
+# bytes) or a `*E` reads as an address — a crash with no message. It keeps the word, with one warning at the argument
+# that names the form that works on every callee: `&e` to a `*E` parameter. The argument [t, cursor) just parsed is a
+# struct value, or a call's struct result, of any size (`_dsr_rec` as a variant's payload reads one: no handle, `*T`,
+# `Str`, vector or scalar). The same for a known callee's pointer parameter, whose word is the pointer it reads through;
+# a known callee's other parameters take the word by their declaration. 1 = said. CHANGELOG [6.7.23]
+fn _icall_word(S, cfi, ord, t): i64 {
+    if (_panic + _syntax_only != 0) { return 0; }
+    if (cfi >= 0) { if (_pptr_param(S, cfi, ord) == 0) { if (_pps_uself(S, cfi, ord) == 0) { return 0; } } }
+    _ssc_pay = 1;
+    var r = _dsr_rec(S, t);
+    _ssc_pay = 0;
+    if (r == 0) { return 0; }
+    if (_warn_seen(_dsr_at, "_icall_word", ord) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, _dsr_at);
+    _ew("warning:", 8);
+    _err_head(S);
+    PRSTR(": '");
+    if (_dsr_isv == 1) { _ssv_pr(S); PRSTR("' is the struct '"); }
+    else { PRSTR(S + 0xEC00000 + _fn_src_name(S, _dsr_afi, _dsr_fno)); PRSTR("' returns the struct '"); }
+    _sn_pr(S, _dsr_sid);
+    PRSTR("', passed as its first word");
+    if (cfi >= 0) {
+        PRSTR(" to a pointer parameter of '");
+        PRSTR(S + 0xEC00000 + _fn_src_name(S, cfi, _bx_fname(S, cfi)));
+        PRSTR("' - pass ");
+    } else {
+        PRSTR(": the callee is a value, not `&f`, so its parameter is unknown - to pass the struct, have it take a `*");
+        _sn_pr(S, _dsr_sid);
+        PRSTR("` and pass ");
+    }
+    _icall_word_fix(S);
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    return 1;
+}
+# The argument to write for the struct `_dsr_rec` recorded: `&e`; a dereference's own pointer, `q` for `*q`; a call's
+# result or an if expression's value has no address until a variable holds it.
+fn _icall_word_fix(S): i64 {
+    var hold = 0;
+    if (_dsr_isv == 0) { hold = 1; }
+    if (TOKTYP(S, _ssv_a) == 15) { hold = 1; }
+    if (hold == 1) { PRSTR("the address of a variable that holds it"); return 0; }
+    if (TOKTYP(S, _ssv_a) == 8) { _ssv_a = _ssv_a + 1; } else { PRSTR("&"); }
+    _ssv_pr(S);
+    return 0;
+}
 fn _PINDIRECT_CALL_IN(S): i64 {
     var _fe = _fncall_expect;               # this call's, taken before a call in its callee or arguments reads it
     _fncall_expect = 0 - 1;
@@ -527,8 +577,10 @@ fn _PINDIRECT_CALL_IN(S): i64 {
         if (_pd_label_at(S, GTI(S)) == 1) { _pd_icall_named(S, cst); }   # 6.7.7 (B6): C7
         var cp_at = GTI(S);
         if (_icall_sarg(S, cfi, cp_argc) == 0) {   # 6.7.23: a known callee's by-value struct parameter
+            var cp_en = _err_n + _tsc_n;
             PCMPE(S);                       # eval arg → rax
             _arr_iarg(S, cfi, cp_argc, cp_at, cst, cp_ce);   # 6.7.17 (D109): an array's name into a pointer parameter
+            if (_err_n + _tsc_n == cp_en) { _icall_word(S, cfi, cp_argc, cp_at); }   # 6.7.23: a struct's first word
             EPUSHR(S);                      # push arg
         }
         cp_argc = cp_argc + 1;

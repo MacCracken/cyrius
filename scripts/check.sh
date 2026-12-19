@@ -3218,7 +3218,8 @@ _chk_gate "$ROOT/tests/gates/frontend/variant_call_arm_refused.sh"
 # value, `?`. Each is one error at its token on four compilers; what stands beside it runs.
 _chk_gate "$ROOT/tests/gates/frontend/inline_enum_refused.sh"
 # 6.7.23 — `callptr(&f, .., s)` pushed the first word of a struct its callee takes by value, and crashed: a known callee's
-# argument is now taken or refused as the direct call's, and fncallN's count is judged of its own call when another is nested in it. Four compilers.
+# argument is now taken or refused as the direct call's, a callee held in a variable keeps the word with one warning at
+# the argument, and fncallN's count is judged of its own call when another is nested in it. Four compilers.
 _chk_gate "$ROOT/tests/gates/frontend/indirect_call_args_checked.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
