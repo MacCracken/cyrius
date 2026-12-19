@@ -25,6 +25,7 @@ fn _tc_must_divert(S, cfi, ti_after): i64 {
     if (_tc_callee_divert(S, cfi) == 1) { return 1; }
     if (_tc_args_divert(S, cfi, ti_after) == 1) { return 1; }
     if (_tc_generic_divert(S, cfi, ti_after) == 1) { return 1; }   # 6.6.10
+    if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }   # 6.7.23: an inlined leaf
     return 0;
 }
 # What THIS fn must still do after the callee returns, or what its frame must outlive.
@@ -352,8 +353,7 @@ fn _mret_land(S): i64 {
     if (_dyn_is(S, _cur_fn_ret_sid) == 1) {   # 6.7.8 (V7): a dyn is returned whole, never built from values
         _dyn_err(S, GTI(S) - 1, "a fn returning ", _cur_fn_ret_sid, 0 - 1, " returns a whole dyn - `return (a, b)` / `ret2` would write its words");
     }
-    var rp = EJMP0(S);
-    vec_push(rp_vec, rp);
+    _rp_jmp(S);
     return 0;
 }
 # ⛔ 6.7.13 — OFF THE END OF A FN DECLARED `: (T1, T2[, T3])` EVERY VALUE IS 0 (D28 C, the user's
@@ -882,7 +882,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
     # pointer value and returns it via rax (matching the existing
     # stdlib convention: `Str` values are 16-byte heap structs
     # passed around as pointers, not by-value).
-    if (_cur_fn_ret_sid > 0 && _cur_fn_ret_stash > 0) { return _ret_struct_big(S); }   # 6.7.6: out of this body
+    if (_cur_fn_ret_sid > 0 && _ret_stash() > 0) { return _ret_struct_big(S); }   # 6.7.6: out of this body
     # v5.10.45 Phase 1 — int-class 16B struct pair-return.
     # Fires when the current fn is annotated `: StructName` with
     # STRUCTSZ in [9,16] AND the struct sid != Str's sid AND the
@@ -922,7 +922,11 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                     if (_is_simd128(S, _f2_lt) == 1) {
                         STI(S, GTI(S) + 1);  # consume IDENT
                         STI(S, GTI(S) + 1);  # consume ';'
-                        if (_cur_fn_ret_stash > 0) {
+                        # ⛔ 6.7.23 — THE RESULT POINTER IS THE CALLER'S, NOT A REPLAYED BODY'S (`_ret_stash`). A vector
+                        # wrapper replayed in a fn that returns a struct over 16 bytes met that fn's own pointer here: its
+                        # result went into the struct being returned, 32 bytes into a 24-byte one, and the registers the
+                        # call's value is taken from were never loaded. CHANGELOG [6.7.23]
+                        if (_ret_stash() > 0) {
                             # Win64 PE retptr-style return — byte-copy
                             # from &v (size 16) into the retptr stash
                             # at [rbp - regalloc*8 - 8]. ESTRUCT_BYVAL_COPY
@@ -940,8 +944,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                             # SysV/aarch64/cx pair-register return.
                             EFLLOAD_F64V2_PAIR(S, _f2_lli);
                         }
-                        var _f2_rp = EJMP0(S);
-                        vec_push(rp_vec, _f2_rp);
+                        _rp_jmp(S);
                         return 0;
                     }
                 }
@@ -967,7 +970,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                     if (_is_simd256(S, _f4_lt) == 1) {
                         STI(S, GTI(S) + 1);  # consume IDENT
                         STI(S, GTI(S) + 1);  # consume ';'
-                        if (_cur_fn_ret_stash > 0) {
+                        if (_ret_stash() > 0) {   # 6.7.23: as above
                             # Win64 PE retptr-style — byte-copy size 32.
                             var _f4w_src_disp = 0 - ((_f4_lli + 1) * 8);
                             if (_cur_fn_regalloc > 0) { _f4w_src_disp = _f4w_src_disp - _cur_fn_regalloc * 8; }
@@ -977,8 +980,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                         } else {
                             EFLLOAD_F64V4_PAIR(S, _f4_lli);
                         }
-                        var _f4_rp = EJMP0(S);
-                        vec_push(rp_vec, _f4_rp);
+                        _rp_jmp(S);
                         return 0;
                     }
                 }
@@ -1075,8 +1077,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
         _bx_bare_ret(S);   # 6.7.3: refused in a bool fn
         EMOVI(S, 0);
         STI(S, GTI(S) + 1);                             # consume ';'
-        var br_rp = EJMP0(S);
-        vec_push(rp_vec, br_rp);
+        _rp_jmp(S);
         return 0;
     }
     _bx_pcmpe_ret_fwd(S);   # PCMPE, then (6.7.3) a bool fn's value is checked; 6.7.21: a forward's f32 elements rounded
@@ -1086,8 +1087,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
     # written into any f32 slot does (6.7.6's D2): `return 1.5;` at T = f32 handed back 1.5's binary64. CHANGELOG [6.7.21]
     if (_cur_fn_ret_scalar == 0 - 10) { _f32_init_round(S, F32_TYID); }
     _expect_step(S, 5);
-    # Emit jmp to epilogue (record as return patch)
-    var rp = EJMP0(S);
-    vec_push(rp_vec, rp);
+    # Emit jmp to epilogue (record as return patch); 6.7.23: not for a replayed body's last `return`
+    _rp_jmp(S);
     return 0;
 }

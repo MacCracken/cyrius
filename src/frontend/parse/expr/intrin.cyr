@@ -257,6 +257,57 @@ fn _iv_shift(S, op): i64 {
 # ⚠ `_AARCH64_BACKEND == 0` IS NOT AN x86 TEST — cx sets it to 0 as well, which is why the
 # byte-pattern passes already run on cx. Both tests are required. PE and Mach-O are x86-64 with
 # the same rbp frame and share x86/float.cyr, so they take this path with no target-specific code.
+# (The body above reads the caller's local in place of the parameter only while nothing can have written that local.)
+# ⛔ 6.7.23 — A VECTOR PARAMETER IS THE VALUE THAT WAS PASSED. Only a store to the parameter's own slot dropped the
+# redirect, so a body that wrote the CALLER's variable first — through a pointer it was also given, or in a fn it calls —
+# read the new value: `fn g(a: f64v2, p): f64v2 { var r: f64v2; store64(p, 0); f64v_add(&r, &a, &a, 2); return r; }`
+# called `g(v, &v)` gave 0 for lane 0, on x86 alone, and with no `#inline`: a fn with a vector parameter is replayed
+# unasked. 1 = the replayed body's tokens before `e` write nothing but the body's own locals and globals by name: no
+# raw store, no syscall, no call, no store through a pointer, a field or a subscript, no vector builtin whose
+# destination is not `&name`. CHANGELOG [6.7.23]
+fn _prov_calm(S, e): i64 {
+    if (_inl_end < 0) { return 0; }
+    var i = GFBS(S, _inl_rfi);
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        if (t == 26 || t == 45 || t == 46 || t == 47) { return 0; }
+        if (t == 24 || t == 137) { return 0; }
+        if (t == 10) {
+            var p = TOKTYP(S, i - 1);
+            if (p == 2 || p == 20 || p == 39 || p == 152) { return 0; }   # `f(`, `f<T>(`
+            if (IS_VALUE_BUILTIN(p) == 0) { if (TOKNAME_BUILTIN(p) != 0) { if (_prov_dst_ok(S, i + 1) == 0) { return 0; } } }
+        }
+        if (t == 4) { if (_prov_named(S, i) == 0) { return 0; } }
+        i = i + 1;
+    }
+    return 1;
+}
+# ⛔ 6.7.23 — NOR A VECTOR BUILTIN WHOSE DESTINATION IS A REDIRECTED PARAMETER. `f64v_add(&a, &a, &b, 2);` written twice in a
+# body over its own `a` read the caller's variable both times, for `&a` was "a name of the body's own" and no store to
+# the slot went through `_prov_kill`: {11, 22} for {21, 42}, f64v2 and f32v4, and the same after `f64v_sqrt(&a, &a, 2)`.
+# 1 = the destination that starts at token `i` is `&name`, and the name no parameter read through. CHANGELOG [6.7.23]
+fn _prov_dst_ok(S, i): i64 {
+    if (TOKTYP(S, i) != 27) { return 0; }
+    if (TOKTYP(S, i + 1) != 2) { return 0; }
+    var li = FINDLOCAL(S, TOKVAL(S, i + 1));
+    if (li < 0) { return 1; }
+    if (li == _prov_s0 || li == _prov_s1) { return 0; }
+    return 1;
+}
+# 1 = the `=` at token `i` stores to a plain name: `var x =`, `var x: T =`, `x =`, `x op=`.
+fn _prov_named(S, i): i64 {
+    var k = i - 1;
+    while (k > 0) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 13 || t == 14) { k = k + 1; break; }
+        if (t == 3) { return 1; }
+        k = k - 1;
+    }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    var n = TOKTYP(S, k + 1);
+    if (n == 41 || n == 28 || n == 10) { return 0; }
+    return 1;
+}
 fn _try_vec_direct(S, op, dbl, lanes): i64 {
     if (_AARCH64_BACKEND != 0) { return 0; }
     if (_TARGET_CX != 0) { return 0; }
@@ -272,9 +323,11 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
     if (TOKTYP(S, d_t + 8) != 31) { return 0; }
     if (TOKTYP(S, d_t + 9) != 1) { return 0; }
     if (TOKTYP(S, d_t + 10) != 11) { return 0; }
-    # The lane count must be exactly the 16 bytes one xmm holds. Anything else is a real batch
-    # and must keep the loop.
-    if (TOKVAL(S, d_t + 9) != lanes) { return 0; }
+    # The lane count must be exactly the 16 bytes one xmm holds, or (6.7.23) the 32 of two: four f64 lanes or eight
+    # f32 ones, on 256-bit locals, took the pointers and the loop for two iterations. Anything else is a real batch and
+    # must keep the loop.
+    var n = TOKVAL(S, d_t + 9);
+    if (n != lanes && n != lanes * 2) { return 0; }
     var d_r = FINDLOCAL(S, TOKVAL(S, d_t + 1));
     var d_a = FINDLOCAL(S, TOKVAL(S, d_t + 4));
     var d_b = FINDLOCAL(S, TOKVAL(S, d_t + 7));
@@ -290,15 +343,24 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
     # the copy rather than reading a stale value.
     # ⚠ SOURCES ONLY. The destination is the callee's own scratch, never a bound param, and
     # redirecting a WRITE would scribble on the caller's variable.
-    d_a = _prov_src(d_a);
-    d_b = _prov_src(d_b);
-    # ⚠ ALL THREE must be 128-bit vector locals. The loop form is bounded by `n` and merely
-    # over-reads a too-small slot; the direct form writes 16 bytes UNCONDITIONALLY, so a 1-slot
+    if (_prov_calm(S, d_t) == 1) {
+        d_a = _prov_src(d_a);
+        d_b = _prov_src(d_b);
+    }
+    # ⚠ ALL THREE must be vector locals of the width written. The loop form is bounded by `n` and merely
+    # over-reads a too-small slot; the direct form writes 16 (32) bytes UNCONDITIONALLY, so a 1-slot
     # i64 local would smash its neighbour.
-    if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
-    EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    if (n == lanes) {
+        if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    } else {
+        if (_is_simd256(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT2(S, op, d_r, d_a, d_b, dbl);
+    }
     STI(S, d_t + 11);   # consume `&r , &a , &b , N )`
     return 1;
 }

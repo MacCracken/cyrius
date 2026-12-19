@@ -81,7 +81,7 @@ fn _term_q(S, tb): i64 {
         # exactly as an explicit `return SomeCtor(x)` does (parse/fn.cyr's PARSE_RETURN). Not inside
         # an inline replay: there the Err jump lands at the replay's end (the call's value) and
         # `_cur_fn_ix` is the caller. CHANGELOG [6.7.13] (Since 6.7.20 no replayed body holds a `?`:
-        # `_fn_inline_decide` keeps it a call. CHANGELOG [6.7.20])
+        # `_inl_decide` keeps it a call. CHANGELOG [6.7.20])
         if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
         _qpair_done = 1;
     }

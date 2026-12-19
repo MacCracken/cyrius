@@ -516,7 +516,10 @@ fn _tr_fb_ambig(S, noff): i64 {
 fn _tr_ambig_hit(S, noff, i, tn, m): i64 {
     if (_cur_ii >= 0) {
         if (L64(_ti_tab + _cur_ii * 64) != 0) { if (STREQ(S, L64(_ti_tab + _cur_ii * 64 + 8), tn) == 1) {
-                if (_ti_provides(S, _cur_ii, m) == 1) { return _tr_findfn_join(S, _tr_prefix(S, _cur_ii, m), m); }
+                # 6.7.23: past `_tr_findfn_join`'s own scratch (+4096), where a scalar receiver's name is (`self.at()` in
+                # an impl for i64 looks up "i64_at" joined there): `m` was read while the new name was written over it,
+                # so the impl's own method was never found. CHANGELOG [6.7.23]
+                if (_ti_provides(S, _cur_ii, m) == 1) { return FINDFN(S, _tr_scratch(S, _tr_prefix(S, _cur_ii, m), m, 8192)); }
             } }
     }
     # Reported only AT a call site of the name — the token before the cursor spells it (a direct

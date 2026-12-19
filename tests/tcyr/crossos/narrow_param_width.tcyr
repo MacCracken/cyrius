@@ -7,15 +7,16 @@
 # the parameter loop types its slot as a narrow local's (`_pnw_apply`, src/frontend/parse/fn/def.cyr: SLTYPE the width,
 # a signed one's negative slice-width mark), so every read takes its width sign- or zero-extended and every store
 # writes it. The ABI is unchanged — the whole register is homed and the callee reads its low bytes — so a fn-pointer
-# call narrows too, as does a stack-passed parameter, an `#inline` replay (the GFIPT pack carries the code) and a
-# generic `x: T` at T = i8 / i16 / i32 (a type argument is never unsigned). `*(&y)` reads and writes y's width (D21).
+# call narrows too, as does a stack-passed parameter, an `#inline` replay (`_inl_bind_param` copies the parameter's
+# marks and its slice-width word, the sign, from the `_inl_capture` record) and a generic `x: T` at T = i8 / i16 / i32
+# (a type argument is never unsigned). `*(&y)` reads and writes y's width (D21).
 # issues/archived/2026-10-19-narrow-parameter-holds-caller-word-unnarrowed.md
 # Run on x86_64 / IR=1 / IR=3 / DCE / aarch64 / cx / PE by tests/gates/frontend/address_of_pointer_param.sh (T2, with
 # the filed repro as R7), on the four hardware hosts by the release gate's cross-OS leg.
 # A slot index keeps the sign mark an earlier fn's local or parameter left on it, so an unsigned parameter's mark is
 # written too (the np_stain* / np_clean3 rows place one deliberately).
 # Mutation ledger (2026-10-21): the pre-fix compiler fails 48 of the 59 rows (the controls and the i64s pass); with
-# `_inl_param_marks` not re-marking the replay's slots, the 2 stained #inline rows fail; with `_pnw_mark` writing no
+# `_inl_bind_param` not copying the slice-width word, 3 #inline rows fail (6.7.23); with `_pnw_mark` writing no
 # mark for an unsigned parameter, 16 rows fail (each an unsigned one read sign-extended through a stale mark).
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"

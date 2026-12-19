@@ -34,7 +34,7 @@
 # parameter, and a 256-bit return replayed under the caller's return class (its upper pair stale).
 # mutant: slot_window src/common/util.cyr _fn_has_simd_param "while (seen < pc) {" => "while (i < pc) {" -> "axis1: the fixture adds"
 # mutant: admits_any src/common/util.cyr _fn_has_simd_param "if (_is_simd_any(S, GLTYPE(S, i)) == 1) { return 1; }" => "return 1;" -> "axis2 (control): the fixture adds only"
-# mutant: return_class src/frontend/parse/fn/call.cyr PARSE_FNCALL "if (_is_simd_any(S, _cfrs) == 1) { _cur_fn_ret_scalar = _cfrs; }" => "" -> "axis1b: the inlined wrappers gave 3, expected 15"
+# mutant: return_class src/frontend/parse/fn/inline.cyr _inl_body "if (_is_simd_any(S, cfrs) == 1) { _cur_fn_ret_scalar = cfrs; }" => "" -> "axis1b: the inlined wrappers gave 3, expected 15"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: simd_param_inline_reach: cannot cd to $R"; exit 1; }

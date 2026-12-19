@@ -60,6 +60,7 @@ fn EJMP(S, target): i64 {
     # not 1024 — at jtc=1023 the write landed at 0x1A0000 = jump_src_cnt, the
     # next region. Cap at 1023; warn (LASE off) when the 1023rd is reached.
     var jtc = L64(S + 0x19E000);
+    if (jtc >= 1023) { jtc = _jt_evict(S); }   # 6.7.23
     if (jtc < 1023) {
         S64(S + 0x19E008 + jtc * 8, target);
         S64(S + 0x19E000, jtc + 1);
@@ -119,6 +120,7 @@ fn EPATCH(S, off): i64 {
     # 1023 slots before jump_src_cnt at 0x1A0000 (the count eats the first 8 B of
     # the 8 KB budget). jtc<1024 here wrote slot 1023 into jump_src_cnt.
     var jtc = L64(S + 0x19E000);
+    if (jtc >= 1023) { jtc = _jt_evict(S); }   # 6.7.23
     if (jtc < 1023) {
         S64(S + 0x19E008 + jtc * 8, cp);
         S64(S + 0x19E000, jtc + 1);
@@ -132,3 +134,32 @@ fn EPATCH(S, off): i64 {
     return 0;
 }
 
+# ⛔ 6.7.23 — THE CAP IS A FN'S OWN TARGETS, NOT ITS INLINED CALLS'. The table is full: the entries inside the code of a
+# replayed `#inline` body (`_jie_push`, parse/fn/inline.cyr) are dropped and each body's range, its landing included, is
+# recorded as code whose every offset may be a target (`_jir_push`), which is what a generic instance's is since 6.7.16.
+# The count left. So a fn that compiled with its helpers called compiles with them inlined, however many there are.
+# `_push_jtc` compares counts to learn whether a target came since the last push: no count before this one means
+# anything now. CHANGELOG [6.7.23]
+fn _jt_evict(S): i64 {
+    var n = L64(S + 0x19E000);
+    if (_jie_t == 0) { return n; }
+    var e = vec_len(_jie_v);
+    var k = _jie_lo;
+    while (k < e) {
+        _jir_push(vec_get(_jie_v, k), vec_get(_jie_v, k + 1) + 1);
+        k = k + 3;
+    }
+    var m = 0;
+    var i = 0;
+    while (i < n) {
+        var v = L64(S + 0x19E008 + i * 8);
+        if (_jir_in(v) == 0) { S64(S + 0x19E008 + m * 8, v); m = m + 1; }
+        i = i + 1;
+    }
+    vec_truncate(_jie_v, _jie_lo);
+    _jie_t = 0;
+    _jie_ev = _jie_ev + n - m;
+    S64(S + 0x19E000, m);
+    _push_jtc = 0 - 1;
+    return m;
+}

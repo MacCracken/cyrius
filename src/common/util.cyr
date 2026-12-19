@@ -1165,71 +1165,18 @@ fn SFLC(S, v): i64 {
 # 256-slot array at S + 0x18DA20 and onto rp_vec (lib/vec.cyr). The 2 KB
 # array region [0x18DA20..0x18E220) and the counter slot at S + 0x18E220
 # were FREED at v6.0.88 (dead init writes removed) — see CHANGELOG [6.0.88].
-# Inline metadata accessors (GFBE getter removed — unused;
-# SFBE is the only direction the inliner needs.)
+# Inline metadata accessors. GFBE: the body's `}`, read by the replay since 6.7.23 (parse/fn/inline.cyr).
 fn GFBS(S, fi): i64 { return load64(_fnt_bodystart + fi * 8); }
 fn SFBS(S, fi, v): i64 { store64(_fnt_bodystart + fi * 8, v); return 0; }
+fn GFBE(S, fi): i64 { return load64(_fnt_bodyend + fi * 8); }
 fn SFBE(S, fi, v): i64 { store64(_fnt_bodyend + fi * 8, v); return 0; }
+# 6.7.23: `fi`'s inline record (parse/fn/inline.cyr `_inl_capture`), 0 = its calls are never replayed.
 fn GFINL(S, fi): i64 { return load64(_fnt_inline + fi * 8); }
 fn SFINL(S, fi, v): i64 { store64(_fnt_inline + fi * 8, v); return 0; }
 # v6.3.9 (F-fns): per-fn generic type-param accessors. GFTP returns 0 (no tparams)
 # when the table is unallocated (the non-generic default), so callers never special-
 # case. SFTP lazy-allocs the table (max fn cap) on first use — only ever reached under
 # _MONOMORPH_OK with a `fn foo<T>` definition present.
-# v6.5.52 — per-fn INLINE PARAM TYPES, for the inline-replay path.
-#
-# WHY THIS EXISTS. The replay re-registers a callee's params as temporary locals BY NAME
-# ONLY (`GFINL` packs the two name offsets and nothing else), so the param loses its type
-# inside the inlined body — and it binds them to ADJACENT 8-BYTE SLOTS, which silently
-# overruns for anything wider. Both defects are invisible until a 16-byte param arrives:
-# ONE SIMD param inlines fine, TWO SIGSEGV the compiler, and one-SIMD-plus-one-int reports
-# a bogus "value-form SIMD arg type mismatch". This table is what lets the replay allocate
-# slots by WIDTH and re-apply the SLTYPE.
-#
-# ⚠ `_fnt_simdmask` was checked first and is NOT sufficient, though it is close: its 2 bits
-# per param give the ABI class (128b / 256b / f32v4) and therefore the slot width, but not
-# the sentinel — code 1 covers f64v2 AND every 16-byte integer vector, which have different
-# sids. Re-applying the wrong sentinel is a wrong-type bug rather than a crash, so it would
-# have been the worse failure. Widths could come from the mask; the sentinel could not.
-#
-# Encoding: two 16-bit fields, param 0 low. Each holds `desc + 1`, where
-# `desc = (0 - sltype) - 2048` is the vector descriptor (0..255 per the band layout above);
-# 0 means "this param is not a vector". Storing desc rather than the raw negative sentinel
-# keeps the pack sign-free.
-#
-# Lazy-alloc'd at the max fn cap exactly like _fnt_tparams — deliberately NOT a fixed heap
-# region, so this adds no heap-map entry, no fork edit and no `_fnt_grow` copy row.
-var _fnt_inlpt = 0;
-fn GFIPT(S, fi): i64 { if (_fnt_inlpt == 0) { return 0; } return load64(_fnt_inlpt + fi * 8); }
-fn SFIPT(S, fi, v): i64 { if (_fnt_inlpt == 0) { _fnt_inlpt = alloc(131072 * 8); } store64(_fnt_inlpt + fi * 8, v); return 0; }
-
-# Unpack param `which` (0|1) from a GFIPT word -> SLTYPE sentinel, or 0 if not a vector.
-# 6.6.17: `0x8001` / `0x8002` is an f64 / f32 scalar param (`_param_float`, parse/fn/impl.cyr) -> its
-# positive float tag; a vector's descriptor field never exceeds 256.
-fn _ipt_sltype(packed, which): i64 {
-    var f = packed & 0xFFFF;
-    if (which == 1) { f = (packed >> 16) & 0xFFFF; }
-    if (f == 0) { return 0; }
-    if (f == 0x8001) { return F64_TYID; }
-    if (f == 0x8002) { return F32_TYID; }
-    if ((f & 0xFF00) == 0x8100) { return f & 7; }   # 6.7.16 (D72): a narrow integer's width (`_pnw_apply`)
-    return 0 - ((f - 1) + 2048);
-}
-# 6.7.16 (D72): param `which`'s narrow code in a GFIPT word (the width, | 8 when signed), else 0.
-fn _ipt_ncode(packed, which): i64 {
-    var f = packed & 0xFFFF;
-    if (which == 1) { f = (packed >> 16) & 0xFFFF; }
-    if ((f & 0xFF00) != 0x8100) { return 0; }
-    return f & 15;
-}
-
-# Slot count for a param SLTYPE: vectors are 2 (128-bit) or 4 (256-bit), everything else 1.
-fn _ipt_slots(S, sltype): i64 {
-    if (sltype == 0) { return 1; }
-    if (_vec_desc(S, sltype) == 1) { return GVEC_NSLOTS(S); }
-    return 1;
-}
-
 fn GFTP(S, fi): i64 { if (_fnt_tparams == 0) { return 0; } return load64(_fnt_tparams + fi * 8); }
 fn SFTP(S, fi, v): i64 { if (_fnt_tparams == 0) { _fnt_tparams = alloc(131072 * 8); } store64(_fnt_tparams + fi * 8, v); return 0; }
 # 6.6.10 — per-GENERIC-fn facts a CALL SITE needs, recorded in pass 1 (`_gen_record`) so they do
@@ -2181,11 +2128,38 @@ fn SLDEP(S, li, v): i64 { store64(S + 0x5DBD000 + li * 8, v); _ldx_upd(S, li); r
 # Storing the width rather than one bit is what lets the coroutine emitters answer
 # exactly (a heap coroutine frame is laid out in the OPPOSITE direction to the stack, so
 # `&agg + k*8` walks off a multi-word aggregate there) without a second table.
-fn SLAGG(S, li, n): i64 { store64(S + 0x5DBD000 + li * 8, (load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) | (n << 32)); return 0; }
+fn SLAGG(S, li, n): i64 {
+    if (n > 1) { _agg_ever_note(li, n); }
+    store64(S + 0x5DBD000 + li * 8, (load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) | (n << 32));
+    return 0;
+}
+# 6.7.23 — one byte for each of a fn's first 256 slots (the register picker's reach): it was part of an aggregate of more
+# than one word at some point. An inline replay clears its slots' types and may give the slots back, so what a slot says at
+# the fn's end is its last owner's only (`_agg_ever_bar`). CHANGELOG [6.7.23]
+var _agg_ever[32];
+var _agg_ever_n = 0;
+fn _agg_ever_note(li, n): i64 {
+    while (n > 0) {
+        if (li >= 0) { if (li < 256) { store8(&_agg_ever + li, 1); _agg_ever_n = 1; } }
+        li = li - 1;
+        n = n - 1;
+    }
+    return 0;
+}
+fn _agg_ever_reset(): i64 {
+    if (_agg_ever_n == 0) { return 0; }
+    _agg_ever_n = 0;
+    var i = 0;
+    while (i < 32) { store64(&_agg_ever + i * 8, 0); i = i + 1; }
+    return 0;
+}
 fn GLSPAN(S, li): i64 {
     if (li < 0) { return 0; }
     return (load64(S + 0x5DBD000 + li * 8) >> 32) & 0xFFFF;
 }
+# Every mark of slot `li` at once (bits 32..63, in place): what an inline replay gives its copy of a parameter, with
+# SLDEP, so the body reads the slot its definition registered. CHANGELOG [6.7.23]
+fn GLMARKS(S, li): i64 { return (load64(S + 0x5DBD000 + li * 8) >> 32) << 32; }
 # 6.6.12 — a typed array local's ELEMENT descriptor, bits 48..55 of the same word, above the
 # span (16 bits: a span is at most the 16384-slot frame table): width in bytes (1/2/4/8/16)
 # | 0x40 when signed; 0 = no element type (a bare `var a[N]`, a `stack var`, any non-array).

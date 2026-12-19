@@ -357,7 +357,7 @@ fn PP_DERIVE_ACC_ENUM(S): i64 {
 # (PP_DFIELD_BITS):
 #   fn Name_field(p) { return loadW(p + OFFSET); }     (W = 64; 6.7.10: u8..u32 / f32, zero-extended)
 #   fn Name_field(p) { return (loadW(p + OFFSET) << S) >>> S; }   (i8..i32, S = 64 - W: signed)
-#   fn Name_set_field(p, v) { storeW(p + OFFSET, v); return 0; }
+#   fn Name_set_field(p, v) { return storeW(p + OFFSET, v); }   (6.7.23: a store's value is 0, so no second 0)
 # ⛔ 6.6.7 — W was 64 for EVERY field, so on an `i8` / `i16` / `i32` field the setter wrote 8
 # bytes: `struct P { x: i8; y: i8; }` has sizeof 2, and `P_set_y` stored bytes 1..8 — into the
 # next allocation (measured 1234 -> 1024 in a neighbour, rc 0) — while `P_set_x` overwrote `y`,
@@ -415,14 +415,15 @@ fn PP_DACC_ARR(S, out, op, fi, vis): i64 {
     op = op + PP_EMIT_STR(out, op, "; }\n");
     _pp_inl_add(_pp_inl_hash3(_pp_dsn, 0, PP_DFN(S, fi)));
     op = PP_DACC_NAME(S, out, op, fi, vis, "_set_");
-    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, i, v: bool) { store"); }
-    else { op = op + PP_EMIT_STR(out, op, "(p, i, v) { store"); }
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, i, v: bool) { return store"); }
+    else { op = op + PP_EMIT_STR(out, op, "(p, i, v) { return store"); }
     op = op + PP_EMIT_INT(out, op, fbits);
     op = op + PP_EMIT_STR(out, op, "(");
     op = op + PP_EMIT_STR(out, op, el);
     op = op + PP_EMIT_STR(out, op, " + ");
     op = op + PP_EMIT_INT(out, op, off);
-    return op + PP_EMIT_STR(out, op, ", v); return 0; }\n");   # three parameters: past #inline's two
+    _pp_inl_add(_pp_inl_hash3(S + 0x197020, "set_", S + 0x1FC000 + fi * 32));   # 6.7.23: #inline takes three parameters
+    return op + PP_EMIT_STR(out, op, ", v); }\n");
 }
 # `<vis>fn <struct><mid><field>`.
 fn PP_DACC_NAME(S, out, op, fi, vis, mid): i64 {
@@ -457,12 +458,12 @@ fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
     op = op + PP_EMIT_STR(out, op, _pp_dsn);
     op = op + PP_EMIT_STR(out, op, "_set_");
     op = op + PP_EMIT_STR(out, op, PP_DFN(S, fi));
-    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, v: bool) { store"); }
-    else { op = op + PP_EMIT_STR(out, op, "(p, v) { store"); }
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, v: bool) { return store"); }
+    else { op = op + PP_EMIT_STR(out, op, "(p, v) { return store"); }
     op = op + PP_EMIT_INT(out, op, fbits);
     op = op + PP_EMIT_STR(out, op, "(p + ");
     op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", v); return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, ", v); }\n");
     _pp_inl_add(_pp_inl_hash3(_pp_dsn, "set_", PP_DFN(S, fi)));
     return op;
 }

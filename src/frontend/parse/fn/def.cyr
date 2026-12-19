@@ -3558,6 +3558,34 @@ fn _ar_trail_def(S, fi): i64 {
 # 6.7.18 — _PARSE_FN_DEF_IMPL's post-body x86 passes, each its own fn (LASE here, the register picker and the
 # NOP compaction below): that fn had saturated its own per-fn jump-source table (1024 — so cycc skipped its compaction)
 # and carried ~2,300 frame slots. Moved verbatim; the call sites keep their order. CHANGELOG [6.7.18]
+# The position after the NOPs from `p` on, where the SIMD arm of `_fn_lase` looks for a reload of the slot at `disp`.
+# ⛔ 6.7.23 — AND AFTER ANY VECTOR STORE TO ANOTHER SLOT. A 256-bit value is stored as two halves and reloaded as two, so
+# each half's reload had the other half's store before it and none was ever dropped. A store `66 0F 11` to [rbp+d']
+# writes no register, and not the slot when the two 16-byte ranges are apart: what the register-identity test below
+# needs is as true after it as after a NOP. Every byte passed over is asked for a landing, as before. At most 4 stores,
+# and 128 NOPs: two deleted 256-bit copies and the first half's dropped reload are 72.
+# CHANGELOG [6.7.23]
+fn _slase_past(S, p, disp, end): i64 {
+    var left = 4;
+    var nops = 0;
+    while (p + 8 <= end) {
+        var b = _codebuf_base + p;
+        if (load8(b) == 0x90) {
+            if (nops >= 128 || IS_JUMP_TARGET(S, p) == 1) { return p; }
+            p = p + 1;
+            nops = nops + 1;
+        } else {
+            if (left == 0 || load8(b) != 0x66 || load8(b + 1) != 0x0F) { return p; }
+            if (load8(b + 2) != 0x11 || (load8(b + 3) & 0xC7) != 0x85) { return p; }
+            var d = (load32(b + 4) - disp) & 0xFFFFFFFF;
+            if (d < 16 || d > 0xFFFFFFF0) { return p; }   # the two overlap (no emitter's do before such a load today)
+            if (IS_JUMP_TARGET(S, p) == 1) { return p; }
+            p = p + 8;
+            left = left - 1;
+        }
+    }
+    return p;
+}
 fn _fn_lase(S, fn_start, bp_x86): i64 {
     # LASE: eliminate store+load pairs where the load is NOT a jump target (x86-only)
     #
@@ -3681,14 +3709,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                         # arriving anywhere inside the run falls through to the load with the
                         # register holding something else — the same hazard IS_JUMP_TARGET guards
                         # at `slj`, one byte at a time across the gap.
-                        var _slnskip = 0;
-                        while (_slnskip < 64) {
-                            if (load8(_codebuf_base + slj) != 0x90) { _slnskip = 64; }
-                            else {
-                                if (IS_JUMP_TARGET(S, slj) == 1) { _slnskip = 64; }
-                                else { slj = slj + 1; _slnskip = _slnskip + 1; }
-                            }
-                        }
+                        slj = _slase_past(S, slj, load32(_codebuf_base + slase_i + 4), lase_cp);
                         if (load8(_codebuf_base + slj) == 0x66) {
                             if (load8(_codebuf_base + slj + 1) == 0x0F) {
                                 if (load8(_codebuf_base + slj + 2) == 0x10) {
@@ -3733,7 +3754,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     # written for is the defect this pass just had, in its purest form. The frame reservation
     # `_cur_fn_regalloc` implies is left alone — changing it would move every cx local. CHANGELOG [6.6.5]
     if (_cur_fn_regalloc > 0 && _cur_fn_has_closure == 0 && _TARGET_CX == 0) {
-        var ra_flc = GFLC(S);
+        var ra_flc = _ra_slots(S);
         if (pc < ra_flc) {
             var ra_start = fn_start;
             var ra_end = GCP(S);
@@ -3940,6 +3961,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                     ag_li = ag_li + 1;
                 }
 
+                _agg_ever_bar(&ra_unsafe);   # 6.7.23: and every slot that was part of one a replay has given back
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -4145,15 +4167,12 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                 # Dropping the pass is the ONLY safe response: compacting with an
                 # unrecorded table is the miscompile this stage exists to prevent.
                 #
-                # ⚠ IT IS UNREACHABLE TODAY — kept as a cap-coupling guard, not as a
-                # live limit, and it must not be quoted as one. A table switch costs 5
-                # jump targets, so the x86 LASE cap in backend/x86/jump.cyr bites first:
-                # measured on this build, 204 table switches in one fn compile and 205
-                # give `error: function exceeds 1023 jump targets`. 204 < 256, so `_swn`
-                # cannot reach 257. The test earns its place only because the two caps
-                # live in different modules — raise the LASE cap without resizing the
-                # 4096-byte sw_tbl region (main.cyr heap map) and this becomes the thing
-                # standing between that change and a silent miscompile.
+                # ⚠ A fn's OWN switches do not reach it: a table switch costs 5 jump targets, so the x86 LASE cap in
+                # backend/x86/jump.cyr bites first (204 in one fn compile, 205 give `error: function exceeds 1023
+                # jump targets`). Inlined ones do since 6.7.23, when a replay's targets stopped counting against that
+                # cap (`_jt_evict`): 300 `#inline` fns with one compile. In the shapes measured the NOP-run and
+                # jump-source tables are full by then and stop the pass as well, so this is the second guard; it is
+                # the only one that names the 4096-byte sw_tbl region (main.cyr heap map). CHANGELOG [6.7.23]
                 var _swn = L64(S + 0x1AC800);
                 if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
                     # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
@@ -4409,6 +4428,9 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
         # preprocessor never recorded, and it was called, never inlined
         if (_pp_inl_has(S + 0xEC00000 + _mod_def_wname(S, noff)) == 1) { _fn_inline_req = 1; }
     }
+    # 6.7.23: a generic's instance asks as the generic does — no pending attribute is the instance's, so `#inline fn
+    # max3<T>(..)` called at f64 was a call, silently.
+    if (_fn_inline_req == 0) { if (_inst_name != 0) { _fn_inline_req = _inl_asks_at(S, GFDS(S, _inst_base_fi) - 1); } }
     _attr_taken();   # 6.7.20 (D9): every pending attribute is this fn's
     return _fn_inline_req;
 }
@@ -4708,7 +4730,7 @@ fn _fn_coro_dispatch(S): i64 {
         EMOVI(S, 0);
         vec_push(rp_vec, EJMP0(S));
         EPATCH(S, _coro_top_jmp);
-        _coro_flc = GFLC(S);
+        _coro_flc = _inl_slots(S);   # 6.7.23: and the windows replays gave back, which live in the same heap frame
         _coro_done_check(S);
         var _dk = 1;
         while (_dk <= _coro_nsusp) {
@@ -4735,98 +4757,6 @@ fn _fn_coro_dispatch(S): i64 {
         # (`_coro_flc` was taken at the top of this dispatch, before `_coro_done_check`.)
         _coro_was = 1;
         # 6.6.7: `_cur_fn_coro` stays 1 until the defer walker is emitted (see the epilogue).
-    }
-    return 0;
-}
-# The body's end recorded and fn `fi` classified as an inline candidate (and an #inline that cannot be honoured
-# warned). Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
-fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f): i64 {
-    # Record body end and classify inline candidate. v6.4.0 DECOUPLE: generic fns only.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
-        SFBE(S, fi, GTI(S));
-        var btokens = GTI(S) - GFBS(S, fi);
-        var can_inline = 1;
-        var _inl_why = 0;
-        if (pc > 2) { can_inline = 0; _inl_why = 1; }
-        if (_is_async == 1) { can_inline = 0; _inl_why = 8; }   # 6.7.14: first — never replayed
-        if (_pd_row(fi) != 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = 7; } }   # 6.7.7 (B6): a call may fill
-        # v6.3.9 (F-fns): ceiling 16->32 — admits slightly larger straight-line
-        # generic/inline bodies. pc<=2 (above) + the forbidden-token scan below
-        # (no control-flow / var-decl) are UNCHANGED, so inl_packed (2 param
-        # offsets) capacity is untouched. Only fires under _INLINE_OK/_MONOMORPH_OK
-        # (this whole block is gated) → default cycc self-host is byte-identical.
-        if (btokens > 32) { can_inline = 0; if (_inl_why == 0) { _inl_why = 2; } }
-        # v6.3.37 (C1) — a struct-typed or `*T` parameter cannot ride the inline replay;
-        # `_inl_param_why` says why and walks the parameter SLOTS.
-        if (can_inline == 1) {
-            var _pwhy = _inl_param_why(S);   # 6.6.20: by SLOT, and a `*T` parameter too (see there)
-            if (_pwhy != 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = _pwhy; } }
-        }
-        if (can_inline == 1) {
-            var sci = GFBS(S, fi);
-            while (sci < GTI(S)) {
-                var st = TOKTYP(S, sci);
-                if (st == 15) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                if (st == 16) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                if (st == 55) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # 6.7.5 (B5): `do`, and the contextual `loop {` — no token, so the three tests above
-                # never see it, and a body holding a `loop` was the one loop form replayed.
-                if (st == 172 || _TOK_IS_LOOP_AT(S, sci) == 1) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # A postfix `?` is control flow: its Err path is an early return, and a replay's return lands at the
-                # replay's end, where no frame unwinds what the expression had pushed — `3 + bx(x)?`, `3 * bx(x)?`,
-                # `-bx(x)?` left the operand on the stack and the caller's next pop read it. CHANGELOG [6.7.20]
-                if (st == 124) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # 6.6.7 — a `defer` / `secret var` belongs to the fn that REGISTERS it, and the
-                # replay re-parses this body inside the CALLER, so the block would join the
-                # caller's defer table and run at the CALLER's return (measured: `g(5); seen =
-                # cran;` read 0, the block ran twice at the caller's end). Not opt-in: every small
-                # generic fn and SIMD-param fn is a candidate. It also has to stay out because
-                # the caller's `_body_has_defer` prescan cannot see a replayed block, so the
-                # caller could still tail-call past it. CHANGELOG [6.6.7]
-                if (st == 106 || st == 108) { can_inline = 0; if (_inl_why == 0) { _inl_why = 5; } }
-                # v6.5.52 — a body `var` decl is allowed for SIMD-param fns. The value-form
-                # wrappers all declare a scratch (`var r: f32v4; f32v_add(&r,&a,&b,4); return r;`),
-                # so the blanket exclusion kept out exactly the fns this arc needs. Body locals
-                # allocate at GFLC, which the replay has already advanced past the param slots,
-                # so they land above them. Kept for every other fn: this stays scoped to the
-                # targeted admission rather than widening general inlining.
-                if (st == 3) { if (_fn_has_simd_param(S, pc) == 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } } }
-                sci = sci + 1;
-            }
-        }
-        if (can_inline == 1) {
-            # v6.5.52: the replay needs param TYPES as well as names — GFINL carries only the
-            # two name offsets, which is why a wide param was bound into an 8-byte slot.
-            SFIPT(S, fi, _ipt_pack);
-            # v6.5.52 — pack the NAMED slot of each param, not slots 0 and 1.
-            # ⛔ THIS IS WHY WIDE PARAMS CRASHED THE COMPILER. A param occupies
-            # `_ipt_slots` slots with (n-1) ANON fillers BEFORE its named slot, so for a
-            # 16-byte param the name lives at slot 1, not slot 0 — and slot 0 holds the anon
-            # marker `0 - 1`. Packed through `& 0xFFFFFFFF` that becomes 0xFFFFFFFF, which is
-            # POSITIVE as an i64, so FINDLOCAL's `if (sn >= 0)` guard lets it through and hands
-            # 4294967295 to STREQ as a name offset. Measured at the fault: rsi = 0xffffffff.
-            var _n0 = _ipt_slots(S, _ipt_sltype(_ipt_pack, 0)) - 1;
-            var _n1 = _n0 + _ipt_slots(S, _ipt_sltype(_ipt_pack, 1));
-            if (pc == 2) { SFINL(S, fi, (L64(S + 0x5D9D000 + _n1 * 8) << 32) | (L64(S + 0x5D9D000 + _n0 * 8) & 0xFFFFFFFF)); }
-            elif (pc == 1) { SFINL(S, fi, L64(S + 0x5D9D000 + _n0 * 8)); }
-            elif (pc == 0) { SFINL(S, fi, 1); }
-        } else { SFINL(S, fi, 0); }
-        # v6.5.63 — AN IGNORED `#inline` MUST SAY SO. The whole reason this directive exists
-        # is that consumers were annotating for an optimisation that was not there; a request
-        # that silently does nothing is that same defect with a token in front of it. Name the
-        # constraint that refused it so the author can restructure or drop the marker.
-        if (_fn_inline_req == 1) {
-            if (can_inline == 0) {
-                if (_inl_why == 1) { WARN(S, "#inline ignored: fn takes more than 2 parameters", 48); }
-                if (_inl_why == 2) { WARN(S, "#inline ignored: body exceeds 32 tokens", 39); }
-                if (_inl_why == 3) { WARN(S, "#inline ignored: struct/aggregate parameter", 43); }
-                if (_inl_why == 4) { WARN(S, "#inline ignored: body has control flow or a var declaration", 59); }
-                if (_inl_why == 5) { WARN(S, "#inline ignored: body has a defer/secret block", 46); }
-                if (_inl_why == 6) { WARN(S, "#inline ignored: pointer (*T) parameter", 39); }
-                if (_inl_why == 7) { WARN(S, "#inline ignored: fn has parameter defaults", 42); }
-                if (_inl_why == 8) { _inl_async_warn(S, _async_noff_f); }
-            }
-        }
     }
     return 0;
 }
@@ -5103,6 +5033,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     SINFN(S, 1);
     SFLC(S, 0);
     _flc_hwm = 0;   # v6.3.37 (A3) — reset the inline param-slot high-water per fn
+    _inl_fn_start();   # 6.7.23
     _fn_local_addr = 0;   # v6.5.14 — reset the escaped-frame-address flag per fn
     # v6.0.7 — return-patch storage migrated from fixed array
     # (S + 0x18DA20, cap 256) to rp_vec. Per-fn reset is now
@@ -5196,11 +5127,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     #   10 = f64v4 (uses 2 SIMD-class arg regs)
     # 32 params per fn (cap matches existing param caps).
     var simd_mask = 0;
-    # v6.5.52 — packed SLTYPE descriptors for params 0/1, for the inline-replay path.
-    # Captured HERE rather than read back from GLTYPE later, because a SIMD param
-    # allocates (nslots-1) anon filler slots BEFORE its named slot — so GLTYPE(S, 0) is
-    # an anon slot with SLTYPE 0, not the param's type. See SFIPT in util.cyr.
-    var _ipt_pack = 0;
     # simd_pc tracks the SIMD-class arg-reg ordinal, INDEPENDENT
     # of the int-class pc. v5.10.38 cyrius-internal SysV-style
     # split-counter convention (NOT MS x64 single-counter): SIMD
@@ -5468,8 +5394,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 # local-load (lt == F64_TYID/F32_TYID) routes ops to the float
                 # emitters. pt_float is 0 for every non-float param (incl. all of
                 # cycc's) → self-host stays byte-identical.
-                _ipt_pack = _param_float(S, li, pc, pt_float, _ipt_pack);   # 6.6.17 (a9)
-                _ipt_pack = _pnw_apply(S, li, pc, _ipt_pack);   # 6.7.16 (D72): a narrow one's width and sign
+                if (pt_float != 0) { SLTYPE(S, li, pt_float); }
+                _pnw_apply(S, li);   # 6.7.16 (D72): a narrow one's width and sign
                 # 6.6.5 — RECORD THE PARAM ABI INSTEAD OF RE-DERIVING IT AT EVERY USE. A struct
                 # param over 8 B is ADDRESS-passed (`_param_wants_struct_ptr` sets structmask
                 # and the caller pushes `&local`), so its slot holds a pointer; one that fits in
@@ -5513,12 +5439,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 }
                 SFLC(S, li + 1);
                 int_pc = int_pc + 1;
-            }
-            # v6.5.52: record this param's vector descriptor (desc = sid - 2048, +1 so 0
-            # means "not a vector"). pt_simd_sid is only live inside this loop iteration.
-            if (pt_simd_sid != 0) {
-                if (pc == 0) { _ipt_pack = _ipt_pack | ((pt_simd_sid - 2048) + 1); }
-                if (pc == 1) { _ipt_pack = _ipt_pack | ((((pt_simd_sid - 2048) + 1)) << 16); }
             }
             if (PEEKT(S) == 4) { STI(S, _pl_dflt_end(S, GTI(S))); }   # 6.7.7 (B6): a default (pass 1 checked it)
             pc = pc + 1;
@@ -5661,7 +5581,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # single function toward 1023 jump targets the way whole-program inlining does. Consumers
     # were already writing `#inline` (svara has four in `src/formant.cyr`) against a directive
     # that did not exist and lexed as a comment.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) { SFBS(S, fi, GTI(S)); }
+    var _inl_rec = 0;   # 6.7.23: what a replay needs of this fn (`_inl_capture`, parse/fn/inline.cyr)
+    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
+        SFBS(S, fi, GTI(S));
+        _inl_rec = _inl_capture(S, pc);
+    }
     # v6.3.9 (F-fns): a generic fn's body references type-param `T`s that are unbound
     # at definition. In an i64-everywhere language the dominant instantiation is i64,
     # so the BASE fn IS the i64 monomorphization: bind every `T -> i64` for the base
@@ -5702,7 +5626,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_coro_dispatch(S);
     if (_gen_base == 1) { _tp_clear(S); }
     _fn_body_close(S);   # 6.7.16: its `}`, or a refused `;` body's latch released
-    _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f);
+    _inl_decide(S, fi, pc, _is_async, _inl_rec, _fn_inline_req, _async_noff_f);
     STI(S, GTI(S) + 1);
     # Defer flag init (zeroing trampoline), return landing, LIFO defer walk — the shared
     # epilogue authority (parse/state.cyr `_defer_emit_init` / `_rp_patch_here` / `_defer_emit_walk`),
@@ -7006,19 +6930,15 @@ fn _pnw_mark(S, li, code): i64 {
     else { SSLICE_W(S, li, 0); }
     return 0;
 }
-# The int-class parameter `pc` at slot `li`: the pending code applied, and the inline pack's field set. A suspending
+# The int-class parameter at slot `li`: the pending code applied. A suspending
 # `async fn`'s too (6.7.17's D27): its slot is in the coroutine frame, which EFLLOAD_W / EFLSTORE_W address at the
 # width (`_ECORO_LOAD_W`); the constructor copies the argument's whole word in, every read narrows it.
 # CHANGELOG [6.7.17]
-fn _pnw_apply(S, li, pc, pack): i64 {
+fn _pnw_apply(S, li): i64 {
     var code = _pnw_pend;
     _pnw_pend = 0;
-    if (code == 0) { return pack; }
     _pnw_mark(S, li, code);
-    var f = 0x8100 | code;
-    if (pc == 0) { return pack | f; }
-    if (pc == 1) { return pack | (f << 16); }
-    return pack;
+    return 0;
 }
 fn _gs_params_w(S, fi, open): i64 {
     _gsn_n = 0;

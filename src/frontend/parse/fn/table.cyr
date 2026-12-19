@@ -87,34 +87,6 @@ fn _inl_simd_arg(S, dst_slot, w, want_t, fi): i64 {
     return 0;
 }
 
-fn _inl_store_arg(S, slot, w): i64 {
-    if (w == 2) { EFLSTORE_F64V2_PAIR(S, slot); return 0; }
-    if (w == 4) { EFLSTORE_F64V4_PAIR(S, slot); return 0; }
-    EFLSTORE(S, slot);
-    return 0;
-}
-
-fn _inl_bind_param(S, base, w, named, noff, t): i64 {
-    var j = 0;
-    while (j < w - 1) {
-        SLNAME(S, base + j, 0 - 1);   # anon filler
-        SLDEP(S, base + j, 0);
-        SLTYPE(S, base + j, 0);
-        j = j + 1;
-    }
-    SLNAME(S, named, noff);
-    SLDEP(S, named, GSDEP(S));
-    # 6.6.5: an inline-replay param wider than one slot IS the aggregate (the replay copies
-    # the caller's words into it); a single-slot small struct is a value too.
-    if (w > 1) { SLAGG(S, named, w); }
-    else { MARK_SMALL_STRUCT(S, named, t); }
-    # ⚠ Re-apply the param TYPE. Without this the param is untyped inside the inlined body,
-    # which surfaces as a bogus "value-form SIMD arg type mismatch" at its first use — the
-    # second of the two defects, independent of the slot-width one above.
-    SLTYPE(S, named, t);
-    return 0;
-}
-
 fn FNV1A_NOFF(S, noff): i64 {
     var h = 0xcbf29ce484222325;
     var i = 0;
@@ -705,9 +677,16 @@ fn _lnx_out(li): i64 {
     if (nx != 0) { store64(_lnx_pv + (nx - 1) * 8, pv); }
     return 0;
 }
-# Find fn local variable by name: the highest slot below GFLC holding it (inner scopes shadow outer), else -1. Its
-# chain, or the walk (`_fl_walk`) for a value that is no name-pool offset or while a name not hashed is in the table.
+# Find fn local variable by name: the highest slot below GFLC holding it (inner scopes shadow outer), else -1. In an
+# inline replay's body none of the caller's: a slot below `_inl_lo` (parse/state.cyr) answers -1. CHANGELOG [6.7.23]
 fn FINDLOCAL(S, noff): i64 {
+    var r = _fl_find(S, noff);
+    if (r < _inl_lo) { return 0 - 1; }
+    return r;
+}
+# Its chain, or the walk (`_fl_walk`) for a value that is no name-pool offset, or while a name not hashed is in the
+# table.
+fn _fl_find(S, noff): i64 {
     if (_lnx_odd > 0 || _lnx_hd == 0) { return _fl_walk(S, noff); }
     if (noff < 0 || noff >= GNPOS(S)) { return _fl_walk(S, noff); }
     var g = load64(S + 0x18DA10);   # GFLC

@@ -1,0 +1,415 @@
+# inline_numeric_helpers.tcyr — 6.7.23: the small helpers numeric kernels are made of are replayed at their calls under
+# `#inline`, and give the values their calls gave.
+#
+# `#inline` took 2 parameters, none a pointer, and one straight line of 32 tokens, so a NaN-aware max, an upwind
+# difference, a clamp, a range check, a Horner step, a method's unchecked load and every out-pointer vector helper stayed
+# a call (issues/2026-11-11-inline-refuses-small-numeric-helpers.md). It takes 6 parameters, `*T` ones included, and 64
+# tokens with `if` / `elif` / `else`, early `return`s and locals. Each helper here has a plain twin (`_n`) of the same
+# text, and each row compares the two on every input pair, bits and all: NaN, -0.0 and the infinities included. What a
+# replay can get wrong that a call cannot is below them: an early return with operands pending, a local that must start
+# afresh in a loop, a parameter written, recursion, a name shared with the caller, a slot used again by the next call.
+# Where the calls are counted: tests/gates/codegen/inline_directive.sh axis 7. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/math.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+const INF = 1.0 / 0.0;
+struct V3 { x: f64; y: f64; z: f64; }
+struct S3 { x: f32; y: f32; z: f32; }
+struct Col { data: *f64; n: i64; }
+var vals: f64[10] = { 0.0, 1.0, -2.5, 3.75, 1000000000.0, -1000000000.0, 0.000001, 0.5, 0.25, 8.0 };
+var grid: f64[16] = { 1.0, 4.0, 9.0, 16.0, 25.0, 36.0, 49.0, 64.0, 81.0, 100.0, 121.0, 144.0, 169.0, 196.0, 225.0, 256.0 };
+var words: i32[8] = { 10, -20, 30, -40, 50, -60, 70, -80 };
+var level = 0;
+var spans = 0;
+
+#inline
+fn hmax(x: f64, y: f64): f64 {
+    if (x != x) { return y; }
+    if (y != y) { return x; }
+    if (x > y) { return x; }
+    return y;
+}
+#inline
+fn hmax_else(x: f64, y: f64): f64 {
+    if (x != x) { return y; } elif (y != y) { return x; } elif (x > y) { return x; } else { return y; }
+}
+#inline
+fn upwind(f: *f64, i, vel: f64, stride, inv: f64): f64 {
+    if (vel > 0.0) { return (f[i] - f[i - stride]) * inv; }
+    return (f[i + stride] - f[i]) * inv;
+}
+#inline
+fn depth(sh: *f64, ground: *f64, k): f64 {
+    var d: f64 = sh[k] - ground[k];
+    if (d > 0.0) { return d; }
+    return 0.0;
+}
+#inline
+fn horner(c: f64, s: f64, acc: f64): f64 { return c + s * acc; }
+#inline
+fn clampf(x: f64, lo: f64, hi: f64): f64 {
+    var r = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+#inline
+fn above(x: f64, b: f64): i64 {
+    if (x > b) { return x < INF; }
+    return 0;
+}
+#inline
+fn above_var(x: f64, b: f64): i64 {
+    var a = x > b;
+    return a & (x < INF);
+}
+#inline
+fn is_above(x: f64, b: f64): bool {
+    if (x > b) { return x < INF; }
+    return false;
+}
+#inline
+fn v3_add(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
+#inline
+fn s3_dot(a: *S3, b: *S3): f64 { return f32_to(a.x * b.x + a.y * b.y + a.z * b.z); }
+#inline
+fn span(name, len) { if (level >= 3) { spans = spans + len; } }
+#inline
+fn six(a, b, c, d, e, f) { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+#inline
+fn second(p: *i32, n) { return load32(p + n); }
+#inline
+fn wrote(a, b, c) {
+    a = a + b;
+    b = a * c;
+    return a * 1000 + b;
+}
+#inline
+fn fib(n): i64 {
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+#inline
+fn fact(n, acc): i64 {
+    if (n == 0) { return acc; }
+    return fact(n - 1, acc * n);
+}
+#inline
+fn pick(k) {
+    switch (k) { case 1: return 11; case 2: return 22; default: return 33; }
+}
+#inline
+fn narrow(a: u8, b: i16, c: i32) { if (a > 200) { return b + c; } return a; }
+#inline
+fn pair(a, b, c): (i64, i64) { if (a > b) { return (a, c); } return (b, c + 1); }
+#inline
+fn larger<T>(a: T, b: T, c: T): T { var m = a; if (b > m) { m = b; } if (c > m) { m = c; } return m; }
+#inline
+fn vecs(a: f64v2, b: f64v2, s, t): f64v2 { var r = a; if (s > t) { r = b; } return r; }
+
+# ── the plain twins ──
+fn hmax_n(x: f64, y: f64): f64 {
+    if (x != x) { return y; }
+    if (y != y) { return x; }
+    if (x > y) { return x; }
+    return y;
+}
+fn hmax_else_n(x: f64, y: f64): f64 {
+    if (x != x) { return y; } elif (y != y) { return x; } elif (x > y) { return x; } else { return y; }
+}
+fn upwind_n(f: *f64, i, vel: f64, stride, inv: f64): f64 {
+    if (vel > 0.0) { return (f[i] - f[i - stride]) * inv; }
+    return (f[i + stride] - f[i]) * inv;
+}
+fn depth_n(sh: *f64, ground: *f64, k): f64 {
+    var d: f64 = sh[k] - ground[k];
+    if (d > 0.0) { return d; }
+    return 0.0;
+}
+fn horner_n(c: f64, s: f64, acc: f64): f64 { return c + s * acc; }
+fn clampf_n(x: f64, lo: f64, hi: f64): f64 {
+    var r = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+fn above_n(x: f64, b: f64): i64 {
+    if (x > b) { return x < INF; }
+    return 0;
+}
+fn above_var_n(x: f64, b: f64): i64 {
+    var a = x > b;
+    return a & (x < INF);
+}
+fn is_above_n(x: f64, b: f64): bool {
+    if (x > b) { return x < INF; }
+    return false;
+}
+fn v3_add_n(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
+fn s3_dot_n(a: *S3, b: *S3): f64 { return f32_to(a.x * b.x + a.y * b.y + a.z * b.z); }
+fn span_n(name, len) { if (level >= 3) { spans = spans + len; } }
+fn six_n(a, b, c, d, e, f) { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }
+fn second_n(p: *i32, n) { return load32(p + n); }
+fn wrote_n(a, b, c) {
+    a = a + b;
+    b = a * c;
+    return a * 1000 + b;
+}
+fn fib_n(n): i64 {
+    if (n < 2) { return n; }
+    return fib_n(n - 1) + fib_n(n - 2);
+}
+fn fact_n(n, acc): i64 {
+    if (n == 0) { return acc; }
+    return fact_n(n - 1, acc * n);
+}
+fn pick_n(k) {
+    switch (k) { case 1: return 11; case 2: return 22; default: return 33; }
+}
+fn narrow_n(a: u8, b: i16, c: i32) { if (a > 200) { return b + c; } return a; }
+fn pair_n(a, b, c): (i64, i64) { if (a > b) { return (a, c); } return (b, c + 1); }
+fn larger_n<T>(a: T, b: T, c: T): T { var m = a; if (b > m) { m = b; } if (c > m) { m = c; } return m; }
+fn vecs_n(a: f64v2, b: f64v2, s, t): f64v2 { var r = a; if (s > t) { r = b; } return r; }
+
+impl Col {
+    #inline
+    fn at(self: *Col, i): f64 { return self.data[i]; }
+    fn at_n(self: *Col, i): f64 { return self.data[i]; }
+    #inline
+    fn put(self: *Col, i, v: f64) { if (i < self.n) { self.data[i] = v; return 1; } return 0; }
+    fn put_n(self: *Col, i, v: f64) { if (i < self.n) { self.data[i] = v; return 1; } return 0; }
+    #inline
+    fn size(self): i64 { return self.n; }
+    #inline
+    fn me(self: *Col): *Col { return self; }
+}
+
+# The same text over `#inline` fns and their plain twins; the result mixes every value in, bits and all.
+fn mix(h, v): i64 { return (h * 31 + v) ^ (h >> 17); }
+fn sweep(a: *f64, n): i64 {
+    var h = 7;
+    for (var i = 0; i < n; i += 1) {
+        for (var j = 0; j < n; j += 1) {
+            h = mix(h, hmax(a[i], a[j]));
+            h = mix(h, hmax_else(a[i], a[j]));
+            h = mix(h, above(a[i], a[j]) * 4 + above_var(a[i], a[j]) * 2 + is_above(a[i], a[j]));
+            h = mix(h, clampf(a[i], a[j], a[(i + j) % n]));
+            h = mix(h, horner(a[i], a[j], horner(a[j], 0.5, a[i])));
+            h = mix(h, larger(a[i], a[j], 0.125));
+        }
+    }
+    return h;
+}
+fn stencil(g: *f64, n): i64 {
+    var h = 11;
+    for (var i = 2; i < n - 2; i += 1) {
+        var v: f64 = 1.0;
+        if (i % 2 == 0) { v = -1.0; }
+        h = mix(h, upwind(g, i, v, 1, 0.5));
+        h = mix(h, upwind(g, i, 0.0 - v, 2, 2.0));
+        h = mix(h, depth(g, &grid, i));
+        h = mix(h, depth(g, g + 1, i));
+        h = mix(h, depth(g + 1, g, i));
+        h = mix(h, second(&words, i % 8) + six(i, 2, 3, i, 5, 6) + wrote(i, 3, 5));
+        h = mix(h, pick(i % 4) + narrow(i + 198, 0 - i, 70000) + narrow(i + 256, i, i));
+    }
+    return h;
+}
+fn vectors(): i64 {
+    var a: V3 = V3 { 1.0, 2.0, 3.0 };
+    var b: V3 = V3 { 10.0, 20.0, 30.0 };
+    var r: V3 = V3 { 0.0, 0.0, 0.0 };
+    v3_add(&r, &a, &b);
+    v3_add(r, r, b);          # a struct's name into a `*T` passes its address; the output aliases an input
+    v3_add(&r, &r, &r);
+    return f64_to(r.x) * 10000 + f64_to(r.y) * 100 + f64_to(r.z);
+}
+fn sweep_n(a: *f64, n): i64 {
+    var h = 7;
+    for (var i = 0; i < n; i += 1) {
+        for (var j = 0; j < n; j += 1) {
+            h = mix(h, hmax_n(a[i], a[j]));
+            h = mix(h, hmax_else_n(a[i], a[j]));
+            h = mix(h, above_n(a[i], a[j]) * 4 + above_var_n(a[i], a[j]) * 2 + is_above_n(a[i], a[j]));
+            h = mix(h, clampf_n(a[i], a[j], a[(i + j) % n]));
+            h = mix(h, horner_n(a[i], a[j], horner_n(a[j], 0.5, a[i])));
+            h = mix(h, larger_n(a[i], a[j], 0.125));
+        }
+    }
+    return h;
+}
+fn stencil_n(g: *f64, n): i64 {
+    var h = 11;
+    for (var i = 2; i < n - 2; i += 1) {
+        var v: f64 = 1.0;
+        if (i % 2 == 0) { v = -1.0; }
+        h = mix(h, upwind_n(g, i, v, 1, 0.5));
+        h = mix(h, upwind_n(g, i, 0.0 - v, 2, 2.0));
+        h = mix(h, depth_n(g, &grid, i));
+        h = mix(h, depth_n(g, g + 1, i));
+        h = mix(h, depth_n(g + 1, g, i));
+        h = mix(h, second_n(&words, i % 8) + six_n(i, 2, 3, i, 5, 6) + wrote_n(i, 3, 5));
+        h = mix(h, pick_n(i % 4) + narrow_n(i + 198, 0 - i, 70000) + narrow_n(i + 256, i, i));
+    }
+    return h;
+}
+fn vectors_n(): i64 {
+    var a: V3 = V3 { 1.0, 2.0, 3.0 };
+    var b: V3 = V3 { 10.0, 20.0, 30.0 };
+    var r: V3 = V3 { 0.0, 0.0, 0.0 };
+    v3_add_n(&r, &a, &b);
+    v3_add_n(r, r, b);          # a struct's name into a `*T` passes its address; the output aliases an input
+    v3_add_n(&r, &r, &r);
+    return f64_to(r.x) * 10000 + f64_to(r.y) * 100 + f64_to(r.z);
+}
+
+fn rd(h): i64 { return load64(h); }
+
+# An early return with operands pending on the stack, on each side, and as an argument among others.
+fn pending(x: f64): i64 {
+    var k = f64_to(x);
+    return 3 + 100 * (7 - above(x, 1.0)) + six(k, above(x, 1.0), pick(k), 4 - above(x, 9.0), fib(k), 1);
+}
+fn pending_n(x: f64): i64 {
+    var k = f64_to(x);
+    return 3 + 100 * (7 - above_n(x, 1.0)) + six_n(k, above_n(x, 1.0), pick_n(k), 4 - above_n(x, 9.0), fib_n(k), 1);
+}
+# A local of the body starts afresh at every call, in a loop or not, and is no variable of the caller's.
+#inline
+fn fresh(n) {
+    var t = 0;
+    if (n > 2) { var u = n * 2; t = t + u; } else { var u = 1; t = t + u; }
+    t = t + 1;
+    return t;
+}
+fn loops(): i64 {
+    var t = 1000;
+    var u = 500;
+    var s = 0;
+    for (var i = 0; i < 5; i += 1) {
+        s = s * 10 + fresh(i) + fresh(0);
+        if (fresh(i) > 8) { continue; }
+        s = s + fresh(1);
+    }
+    return s + t + u;
+}
+# The value as a condition, negated, in `&&`, and as a bool fn's own result.
+fn conds(x: f64): i64 {
+    var r = 0;
+    if (above(x, 1.0)) { r = r + 1; }
+    if (above(x, 1.0) == 0) { r = r + 2; }
+    if (is_above(x, 0.0) && is_above(x, 1.0)) { r = r + 4; }
+    if (!is_above(x, 1.0) || x > 100.0) { r = r + 8; }
+    var q = is_above(x, 1.0);
+    if (q) { r = r + 16; }
+    return r;
+}
+fn fwd(x: f64): bool { return is_above(x, 1.0); }
+# `return f(..);`: the call's value is the caller's, whichever way the body left; a tail recursion keeps its depth.
+fn tail(x: f64, lo: f64, hi: f64): f64 { return clampf(x, lo, hi); }
+fn tailfact(n): i64 { return fact(n, 1); }
+#inline
+fn count(n, acc): i64 { if (n == 0) { return acc; } return count(n - 1, acc + 1); }
+fn tailcount(n): i64 { return count(n, 0); }
+# Arguments that write what a later one reads, and each other's parameter names.
+fn bump(p): i64 { store64(p, load64(p) + 1); return load64(p); }
+#inline
+fn order(a, b, c) { if (a == b) { return 0 - 1; } return a * 100 + b * 10 + c; }
+fn orders(): i64 {
+    var c = 1;
+    var b = 7;
+    return order(bump(&c), b, bump(&c)) * 1000 + order(c, bump(&c), c);
+}
+# A struct and an array among the body's locals: the next call's scalars take their slots.
+#inline
+fn boxed(a, b) {
+    var p: V3 = V3 { 1.0, 2.0, 3.0 };
+    var w[24];
+    store64(&w + 16, a + b);
+    if (a > b) { p.y = 5.0; }
+    return load64(&w + 16) + f64_to(p.y);
+}
+#inline
+fn scalars(a, b) { var x = a * 2; var y = b * 3; var z = x + y; x = z + y; return x + y + z; }
+fn mixed_slots(n): i64 {
+    var s = 0;
+    for (var i = 0; i < n; i += 1) { s = s + boxed(i, 3) * scalars(i, 4) - scalars(boxed(i, i), boxed(4, i)); }
+    return s;
+}
+fn boxed_n(a, b) {
+    var p: V3 = V3 { 1.0, 2.0, 3.0 };
+    var w[24];
+    store64(&w + 16, a + b);
+    if (a > b) { p.y = 5.0; }
+    return load64(&w + 16) + f64_to(p.y);
+}
+fn scalars_n(a, b) { var x = a * 2; var y = b * 3; var z = x + y; x = z + y; return x + y + z; }
+fn mixed_slots_n(n): i64 {
+    var s = 0;
+    for (var i = 0; i < n; i += 1) { s = s + boxed_n(i, 3) * scalars_n(i, 4) - scalars_n(boxed_n(i, i), boxed_n(4, i)); }
+    return s;
+}
+fn rest(): i64 {
+    var a: f64v2 = f64v2_make(1.0, 2.0);
+    var b: f64v2 = f64v2_make(3.0, 4.0);
+    var c = vecs(a, b, 2, 1);
+    var d = vecs(a, b, 1, 2);
+    var p: *f64 = &c;
+    var q: *f64 = &d;
+    return f64_to(p[0] * 100.0 + p[1] * 10.0 + q[0]);
+}
+
+#inline
+fn clampi(x, lo, hi) { if (x < lo) { return lo; } if (x > hi) { return hi; } return x; }
+
+fn run(): i64 {
+    store64(&vals + 72, 0x7FF8000000000000);   # NaN
+    store64(&vals + 64, 0x8000000000000000);   # -0.0
+    store64(&vals + 56, 0x7FF0000000000000);   # infinity
+    assert_eq(sweep(&vals, 10), sweep_n(&vals, 10), "max, range check, clamp, Horner step, a generic: every pair, bits");
+    assert_eq(stencil(&grid, 16), stencil_n(&grid, 16), "upwind, depth, 6 parameters, a *i32 step, narrow parameters, a switch");
+    assert_eq(vectors(), vectors_n(), "out-pointer vector add, aliased");
+    assert_eq(vectors(), 428526, "... and its value");
+    var s: S3 = S3 { 1.5, 2.0, 3.0 };
+    assert_eq(f64_to(s3_dot(&s, &s) * 100.0), f64_to(s3_dot_n(&s, &s) * 100.0), "a dot product over *S3 of f32s");
+    var c: Col = Col { &grid, 16 };
+    assert_eq(f64_to(c.at(3)) * 1000 + f64_to(c.at(0)), f64_to(c.at_n(3)) * 1000 + f64_to(c.at_n(0)), "a method's load through *Col");
+    assert_eq(f64_to(c.me().at(2)) * 100 + c.size() + c.me().size(), 932, "a chain of methods");
+    assert_eq(c.put(15, 9.0) * 10 + c.put(16, 9.0), 10, "a method with an early return");
+    assert_eq(f64_to(Col_at(&c, 15)) * 10 + f64_to(Col_at(c, 1)), 94, "the method by its plain name, and c itself");
+    level = 2;
+    span("a", 5);
+    level = 3;
+    span("ab", 6);
+    span_n("ab", 6);
+    assert_eq(spans, 12, "a level-gated span");
+    assert_eq(pending(2.0), pending_n(2.0), "an early return with operands pending");
+    assert_eq(pending(0.5), pending_n(0.5), "... and the other way out");
+    assert_eq(loops(), 68221, "a local starts afresh in a loop");
+    assert_eq(conds(2.0) * 100 + conds(0.5), 2110, "the value as a condition");
+    var ok = 0;
+    if (fwd(2.0)) { if (!fwd(0.5)) { ok = 1; } }
+    assert_eq(ok, 1, "a bool fn returning it");
+    assert_eq(f64_to(tail(9.0, 1.0, 5.0)) * 100 + f64_to(tail(0.0, 1.0, 5.0)) * 10 + f64_to(tail(3.0, 1.0, 5.0)), 513, "in tail position");
+    assert_eq(tailfact(10), 3628800, "a tail-recursive fn");
+    assert_eq(tailcount(1000000), 1000000, "... a million deep in constant stack");
+    assert_eq(fib(20), 6765, "a fn calling itself twice");
+    assert_eq(orders(), 273 * 1000 + 344, "arguments that write one another");
+    assert_eq(mixed_slots(9), mixed_slots_n(9), "aggregates and scalars in the same slots");
+    assert_eq(rest(), 341, "two vector and two scalar parameters");
+    var p, q = pair(5, 3, 8);
+    var u, v = pair(3, 5, 8);
+    assert_eq(p * 1000 + q * 100 + u * 10 + v, 5859, "two values, two ways out");
+    assert_eq(callptr(&clampi, 9, 1, 5) * 10 + clampi(9, 1, 5), 55, "its address still calls it");
+    return 0;
+}
+alloc_init();
+run();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

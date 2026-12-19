@@ -1564,6 +1564,11 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_scan_shared.sh"
 # batch's extent.
 _chk_gate "$ROOT/tests/gates/codegen/simd_direct_form.sh"
 
+# 6.7.23: a body that declares a vector, stores each lane once in order and returns it is built in registers on x86, known by
+# its shape and never by a library name; a splat is a broadcast. The values on every target are
+# tests/tcyr/crossos/simd_lane_build_and_read.tcyr. CHANGELOG [6.7.23]
+_chk_gate "$ROOT/tests/gates/codegen/simd_lane_build.sh"
+
 # v6.5.67: a `: stack` enum value is TWO registers (rax=tag, rdx=payload). Consuming it where only
 # one survives must be a hard ERROR. v6.5.55 shipped the representation with nothing recording
 # which calls produce a pair, so the idiomatic forwarding shape silently kept the tag and dropped

@@ -1,0 +1,47 @@
+# inline_result_type.tcyr — 6.7.23: an inlined call's value has the type its fn declares, as the call's has, not the
+# type of the expression its body returns. The replay left the body's type on the result, so `#inline fn dbl(x: f64) {
+# return x * 2.0; }` handed its caller a float where the same fn without `#inline` hands it a word: `dbl(1.0) + 1` was a
+# float add of the integer's bits (and a warning), and a body returning a struct's name sent the caller's `+` to that
+# struct's operator fn. Each row asks the inlined fn and its twin without `#inline` the same question; the `: f64` rows
+# are the ones that keep the float. In crossos/: the replay runs on every target. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+struct Num { v; }
+var gn: Num = Num { 5 };
+fn Num_add(a: Num, b) { return 999; }
+
+#inline
+fn i_dbl(x: f64) { return x * 2.0; }
+fn c_dbl(x: f64) { return x * 2.0; }
+#inline
+fn i_bits(x: f64): i64 { return x; }
+fn c_bits(x: f64): i64 { return x; }
+#inline
+fn i_f32(x: f32) { return x; }
+fn c_f32(x: f32) { return x; }
+#inline
+fn i_num(x) { return gn; }
+fn c_num(x) { return gn; }
+#inline
+fn i_flt(x: f64): f64 { return x * 2.0; }
+
+fn diff(a, b) { return a - b; }
+
+fn rows() {
+    var h: f32 = 1.5;
+    assert_eq(i_dbl(1.0) + 1, c_dbl(1.0) + 1, "untyped, f64 body: + 1 adds integers");
+    assert_eq(i_dbl(1.0) + 1, 0x4000000000000001, "... to the pattern of 2.0");
+    assert_eq(i_dbl(1.5) / 2, 0x4008000000000000 / 2, "... and / 2 divides them");
+    assert_eq(diff(i_dbl(1.0) + 1, 0x4000000000000001), 0, "... in an argument");
+    assert_eq(i_bits(1.5) + 1, c_bits(1.5) + 1, "declared i64, f64 body");
+    assert_eq(i_bits(1.5) + 1, 0x3FF8000000000001, "... to the pattern of 1.5");
+    assert_eq(i_f32(h) + 1, c_f32(h) + 1, "untyped, f32 body");
+    assert_eq(i_num(1) + 1, c_num(1) + 1, "a struct's name returned: no operator fn");
+    assert_eq(i_flt(1.5) + 1.0, 0x4010000000000000, "declared f64: + 1.0 adds floats");
+}
+rows();
+var r = assert_summary();
+syscall(60, r);

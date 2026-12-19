@@ -36,6 +36,29 @@ include "lib/assert.cyr"
 include "lib/simd.cyr"
 
 # A user-defined vector-returning fn — the defect was never confined to lib/simd.cyr.
+# --- L (6.7.23): a vector wrapper replayed inside a fn that returns a struct over 16 bytes. The replayed `return r;` met
+#     that fn's result pointer: the vector was copied into the struct being returned (32 bytes into 24) and the registers
+#     its value is taken from were never loaded. `guard` is what lies past the struct. CHANGELOG [6.7.23]
+struct L3 { x: i64; y: i64; z: i64; }
+struct LG { v: L3; guard: i64; }
+fn l_sqrt4(a: f64v4): L3 {
+    var r: L3;
+    r.x = 7;
+    var c: f64v4 = f64v4_sqrt(a);
+    r.x = load64(&c);
+    r.y = load64(&c + 16);
+    r.z = load64(&c + 24);
+    return r;
+}
+fn l_scale2(a: f64v2): L3 {
+    var r: L3;
+    r.z = 9;
+    var c: f64v2 = f64v2_abs(a);
+    r.x = load64(&c);
+    r.y = load64(&c + 8);
+    return r;
+}
+
 fn mk2(): f64v2 {
     var r: f64v2 = f64v2_make(f64_from(5), f64_from(6));
     return r;
@@ -481,6 +504,21 @@ fn main(): i64 {
     var kv4 = kin_v4();
     assert_eq(load64(&kv4) * 1000 + load64(&kv4 + 8) * 100 + load64(&kv4 + 16) * 10 + load64(&kv4 + 24), 1234,
       "kin_one(0..3) into an f64v4 fn's local, every lane");
+
+    test_group("L a vector wrapper replayed inside a fn returning a 24-byte struct (6.7.23)");
+    var la: f64v4 = f64v4_make(f64_from(1), f64_from(4), f64_from(9), f64_from(16));
+    var lg: LG;
+    lg.guard = 0x5A5A5A5A;
+    lg.v = l_sqrt4(la);
+    assert_eq(lg.v.x, f64_from(1), "f64v4_sqrt there, lane 0");
+    assert_eq(lg.v.y, f64_from(3), "f64v4_sqrt there, lane 2");
+    assert_eq(lg.v.z, f64_from(4), "f64v4_sqrt there, lane 3");
+    assert_eq(lg.guard, 0x5A5A5A5A, "nothing is written past the struct");
+    var lb: f64v2 = f64v2_make(f64_from(0 - 5), f64_from(0 - 6));
+    var lc: L3 = l_scale2(lb);
+    assert_eq(lc.x, f64_from(5), "f64v2_abs there, lane 0");
+    assert_eq(lc.y, f64_from(6), "f64v2_abs there, lane 1");
+    assert_eq(lc.z, 9, "the struct's own field is kept");
 
     var r = assert_summary();
     return r;

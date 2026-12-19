@@ -1118,17 +1118,17 @@ fn _istr_rdx(S): i64 {
     return _istr_vdx(S, ti, _hl_dx_end(S, ti, 5));
 }
 # 1 = the fn whose body is being parsed returns `Str`, or (6.7.16, D73) `*Str` — its `*T` record (`_fn_rpsid`) `Str` and
-# its step the header's (no `**Str`); never in an inline replay, where `_cur_fn_ix` is the caller's.
+# its step the header's (no `**Str`); in an inline replay the replayed fn's (`_ret_fi`, 6.7.23: it was none).
 fn _istr_rstr(S): i64 {
     var ss = _STR_SID(S);
     if (ss <= 0) { return 0; }
     if (_cur_fn_ret_sid == ss) { return 1; }
     if (_cur_fn_ret_sid != 0) { return 0; }
-    if (GIDEP(S) != 0) { return 0; }
-    if (_cur_fn_ix < 0) { return 0; }
+    var fi = _ret_fi();
+    if (fi < 0) { return 0; }
     if (_fn_rpsid == 0) { return 0; }
-    if (L64(_fn_rpsid + _cur_fn_ix * 8) != ss) { return 0; }
-    return _istr_pdst(S, _fn_ret_ps(_cur_fn_ix), 1);
+    if (L64(_fn_rpsid + fi * 8) != ss) { return 0; }
+    return _istr_pdst(S, _fn_ret_ps(fi), 1);
 }
 # ⛔ 6.7.16 — `*p` (p a `*Str`) INTO A `*Str` SLOT IS p, THE HEADER'S ADDRESS (the user's D73, 2026-10-20: `*q = *p` — q's
 # first word becomes p, as `*q = *pp` and `*q = gt` store an address since 6.7.13's D7 (1)). Through a `*Str` or a

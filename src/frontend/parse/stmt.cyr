@@ -245,7 +245,7 @@ fn _stmt_qmark(S, pair): i64 {
             # bare-statement convention)
             # Not inside an inline replay: its Err jump lands at the replay's end (the call's value), not
             # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13] (Since 6.7.20 no
-            # replayed body holds a `?`: `_fn_inline_decide` keeps it a call. CHANGELOG [6.7.20])
+            # replayed body holds a `?`: `_inl_decide` keeps it a call. CHANGELOG [6.7.20])
             if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
         } else {
             var qsidx = _HTEMP(S);
@@ -1140,6 +1140,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # Expression statements: syscall(...); store8(...);
     # 6.7.14: their `;` through `_expect_step` — an unclosed `syscall(60, 0;` then a `for` stepped the `for`.
     if (typ == 24) { PCMPE(S); _expect_step(S, 5); return 0; }
+    if (_lb_stmt(S, typ) == 1) { return 0; }   # 6.7.23: a lane of a vector the body builds and returns
     if (typ == 26) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 45) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 46) { PCMPE(S); _expect_step(S, 5); return 0; }

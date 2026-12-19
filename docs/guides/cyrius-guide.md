@@ -5025,6 +5025,11 @@ refuses it by name. The index is not checked, under the
 [bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
 checked spelling.
 
+**An accessor costs what the load or store it stands for costs (6.7.23).** Inside a fn, a getter or setter of one field
+or of an array field's element compiles to the same instructions as the `loadW(p + OFF)` / `storeW(p + OFF, v)` written
+out, whatever the arguments are, so a hot loop gains nothing from `const` offsets. The arguments still run once each, in
+the order written. At top level an accessor is a call.
+
 Every `#derive` takes an array whose `N` is a **written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
 field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
 number as an array's size; 'w' states a name or an expression (in the declaration of P)`). The struct itself may use
@@ -5561,8 +5566,8 @@ What a defer guarantees on the way out (v6.6.7):
   `#inline ignored: body has a defer/secret block`) and not by the implicit inlining of small
   generic and SIMD-parameter functions. Its defer runs at ITS return, once per call; before
   6.6.7 an inlined body's defer ran at the CALLER's return.
-- **Nor is a function whose body holds a `?`** — `#inline` on one warns `#inline ignored: body
-  has control flow or a var declaration`, and a small generic function stays a call. A `?` is an
+- **Nor is a function whose body holds a `?`** — `#inline` on one warns ``#inline ignored: body
+  has a postfix `?` ``, and a small generic function stays a call. A `?` is an
   early return, and an inlined body's return lands at the end of the copy, where no frame drops
   what the expression had pushed: through 6.7.19 `return Ok(3 + f(x)?);` in a small generic
   function left the 3 behind on `f`'s `Err`, and the caller's next operand read it (6.7.20).
@@ -5998,6 +6003,38 @@ wrappers are gated on `CYRIUS_HAS_VAL_SIMD_PARAMS`, which every compiler
 fork predefines — the Win64 PE one included (value-form SIMD parameters
 and returns since v6.4.31) — and the overload dispatch routes
 `f32v4_add(&a, &b)` to the pointer form on every target.
+
+**What a value-form vector costs on x86 (6.7.23).** Three things compile to the instructions they name, inside a fn,
+whoever wrote the code: the compiler looks at its shape, not at a library name.
+
+- *An operation on locals.* `f64v_add(&r, &a, &b, 4)`, with `r`, `a` and `b` vector locals of exactly the lanes written
+  (2 or 4 for `f64v_*`, 4 or 8 for `f32v_*`; add, sub, mul, and div for `f64v_*`), is one packed operation for each 16
+  bytes: no address and no loop. The destination may be an operand too.
+- *A lane read.* `load64(&v + 8)`, or a `load8` / `load16` / `load32`, of a vector local at a written offset inside it is
+  one load. A lane reader that is inlined (`f64v4_lane1(v)`) makes no copy of `v`.
+- *A vector built and returned.* A body that declares a vector, stores each of its lanes once, in order, with
+  `store64` or `store32`, and returns it is built in registers:
+
+```
+#inline
+fn point(x, y, z): f64v4 {
+    var v: f64v4;
+    store64(&v, x);
+    store64(&v + 8, y);
+    store64(&v + 16, z);
+    store64(&v + 24, 0);
+    return v;
+}
+```
+
+  A lane's value may be any expression that does not name the vector; the values are worked out in the order they are
+  written. A written `0` takes no code, and the same parameter in every lane is a broadcast. A lane left out, stored
+  out of order or stored twice, or anything else between the declaration and the `return`, is the plain stores it was:
+  the same value, for more instructions. `*_make` and `*_splat` are such bodies, inlined where they are called (but not on
+  Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`).
+
+Every other target computes the same values by the ordinary loads, stores and loops. Through 6.7.22 x86 did too, for
+four `f64` lanes and for every constructor: a loop over particle pairs on `f64v4` ran 292 instructions a pair, and 159 now.
 
 ### Runtime capability gating (x86)
 
@@ -6601,6 +6638,40 @@ method, inside the body, where it is that method's. Through 6.7.19 the attribute
 defined anywhere below — an unrelated fn warned `#must_use result of 'f' is discarded` or `'f' is
 deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
 before an `impl` marked the impl's FIRST method alone.
+
+### `#inline` — a call replaced by the fn's body
+
+`#inline` before a fn asks for its body to be copied to each call inside a fn, so a small helper costs what its
+statements cost written out:
+
+```
+#inline
+fn hmax(x: f64, y: f64): f64 {       # NaN-ignoring, as Rust's f64::max
+    if (x != x) { return y; }
+    if (y != y) { return x; }
+    if (x > y) { return x; }
+    return y;
+}
+#inline
+fn v3_add(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
+```
+
+**What it takes (6.7.23; through 6.7.22 two parameters, no `*T`, and one straight line of 32 tokens):** up to 6 parameters,
+`*T` ones included, and a body of up to 64 tokens with `if` / `elif` / `else`, `switch`, early `return`s and locals. A
+method takes it too (`c.at(i)`), and a generic passes it to its instances. The copy means what the call means: the
+arguments run once each, in order, before the body's work; a `return` leaves the body, not the caller; a local starts
+afresh each time; and the body's names are its own, not the caller's.
+
+**What it refuses is still called, and warned** with `#inline ignored: ` and the reason: `fn takes more than 6
+parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `?` ``, `body has a defer/secret block`,
+`body has inline asm`, `body has an await`, `struct/aggregate parameter` (pass a `*T`), `fn returns a struct over 8
+bytes`, `fn has parameter defaults`, `fn is variadic`, `locals take more than 512 bytes`, `an array of the body has
+static storage`, and an `async fn`'s own.
+
+A few calls of a fn it takes stay calls, with no warning: one at top level, one of a fn inside its own body, one
+written deeper than three copies inside each other, and, in a very large fn, those past 256 KB of copies. The address
+of an `#inline` fn (`&hmax`) is an ordinary fn's. Small generic fns and fns with a vector parameter are copied without
+being asked, within the limits of 6.7.22.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression
@@ -9548,8 +9619,7 @@ mix — declare it `: f64`. And an untyped `var t = if (c) { 1.5 } else { 2.5 };
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
 inside a branch is never a tail call, so deep recursion written as `return if (n == 0) {acc} else
-{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not. An
-explicit `#inline` fn whose body holds one keeps the "control flow" warning.
+{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not.
 
 **In const contexts** (a const's value, a local const, an array size, `#assert`, a `case` label, an
 enum value, a `const fn` body, and — since 6.7.4 — every element of a global array initializer list)

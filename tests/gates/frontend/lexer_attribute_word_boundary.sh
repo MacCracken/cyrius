@@ -325,7 +325,7 @@ arm B6 '#pure fn calls #alloc fn' '#alloc still arms' \
 arm B7 '#naked fn' '#naked still arms (return rejected in a naked body)' \
 '#naked fn f(): i64 { return 7; }\nvar A = 1;\nsyscall(60, A);\n'
 arm B8 '#inline ignored' '#inline still arms (the cannot-honour warning)' \
-'#inline\nfn f(a, b, c): i64 { return a + b + c; }\nvar A = f(1,2,3);\nsyscall(60, A);\n'
+'#inline\nfn f(a, b, c, d, e, g, h): i64 { return a + b + c + h; }\nvar A = f(1,2,3,4,5,6,7);\nsyscall(60, A);\n'
 # B9 uses the `(` form on purpose: it is the second attribute (with #deprecated)
 # whose boundary byte is `(` rather than whitespace, so dropping that row from
 # LEXATTRBOUND would turn every real `#pe_import("dll", "sym")` into a comment and

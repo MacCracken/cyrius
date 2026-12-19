@@ -6263,6 +6263,7 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 # the filler slot above. x86 SysV ABI: 16-byte int-class struct
 # returns split rax (lo) + rdx (hi).
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
+    if (_lb_held(S, idx) == 1) { return 0; }   # 6.7.23: built in xmm0
     _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.
@@ -6337,6 +6338,7 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
 # PARSE_RETURN — this fn isn't called on _TARGET_PE.
 # 16-byte encoding: two `66 0F 10 85 [disp32]` = 8 bytes each.
 fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
+    if (_lb_held(S, idx) == 1) { return 0; }   # 6.7.23: built in xmm0 and xmm1
     _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.

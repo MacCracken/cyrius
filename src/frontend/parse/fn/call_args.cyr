@@ -427,6 +427,7 @@ fn _ess_anm(S, anoff): i64 {
 # printed one after the other, not passed as ERR_IDENT's two offsets. CHANGELOG [6.7.14]
 fn _sarg_ident_err(S, msg, anoff, afi, tail, fi): i64 {
     var cn = L64(_fnt_names + fi * 8);
+    _refuse_in_sync(S);   # 6.7.23: the call parses on to its `;`: `s(b); t(7);` lost the second call's error
     if (afi < 0) { return ERR_IDENT(S, msg, anoff, tail, _fn_src_name(S, fi, cn)); }
     if (_err_once(S, (((msg * 31 + anoff) * 31 + tail) * 31 + cn) * 8 + 3) == 0) { return 0; }
     _ew("error:", 6);

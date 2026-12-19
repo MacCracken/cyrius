@@ -373,7 +373,7 @@ RDT="'m' implements trait 'Tr': its parameters take no defaults (the trait's sig
 refused rd4 "$RDT" "RD4: D13 \`impl Tr for P { fn m(self, b, k = 1) }\` called \`p.m(5)\`: one error" "struct P { a; b; }\ntrait Tr { fn m(self, b); }\nimpl Tr for P { fn m(self, b, k = 1): i64 { return k; } }\nfn main(): i64 { var p = P { 1, 2 }; return p.m(5); }\nsyscall(60, main());\n" "3:33"
 refused rd5 "$RDT" "RD5: D13 with two defaults: one error" "struct P { a; b; }\ntrait Tr { fn m(self, b); }\nimpl Tr for P { fn m(self, b, k = 1, j = 2): i64 { return k; } }\nfn main(): i64 { var p = P { 1, 2 }; return p.m(5); }\nsyscall(60, main());\n" "3:33"
 refused rd6 "$RDT" "RD6: D13 on an \`#inline fn\`: one error" "struct P { a; b; }\ntrait Tr { fn m(self, b); }\nimpl Tr for P { #inline fn m(self, b, k = 1): i64 { return k; } }\nfn main(): i64 { var p = P { 1, 2 }; return p.m(5); }\nsyscall(60, main());\n" "3:41"
-if grep -qF "#inline ignored: fn takes more than 2 parameters" "$T/rd6.err"; then ok "RD6b: ... and its own \`#inline ignored\` warning"; else bad "RD6b: the \`#inline ignored\` warning is gone: $(grep -E '^(error|warning)' "$T/rd6.err" | head -3 | tr '\n' '|')"; fi
+if grep -qF "#inline ignored: fn has parameter defaults" "$T/rd6.err"; then ok "RD6b: ... and its own \`#inline ignored\` warning"; else bad "RD6b: the \`#inline ignored\` warning is gone: $(grep -E '^(error|warning)' "$T/rd6.err" | head -3 | tr '\n' '|')"; fi
 # RD7: D15 — which list a call is checked against is not one thing, so its calls pass every argument (unchanged).
 printf '%b' "fn f(a, b = 2): i64 { return a + b; }\nfn f(a, b = 3): i64 { return a + b; }\nfn main(): i64 { return f(1); }\nsyscall(60, main());\n" > "$T/rd7.cyr"
 build rd7
