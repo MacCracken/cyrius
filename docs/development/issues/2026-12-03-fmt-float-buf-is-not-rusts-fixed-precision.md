@@ -70,3 +70,18 @@ of Rust's `{:.N}` is `fixed` in `bhava/scripts/oracle/text_ref.py`: the exact va
 every negative value, `NaN` unsigned. Over 101,376,238 calls it agreed with three independent models, with 0 mismatches
 (`bhava/docs/development/port-parity.md` §11). The calls were f64 and f32 patterns, subnormals, 72,510 constructed
 ties and the specials, at precisions 0 to 40. A stdlib `fmt_float_fixed` could be checked against it.
+
+## falak and tara (2026-12-18): the exponent form `{:.Ne}` too
+
+This issue asks for `{:.N}`. Two ports also need Rust's `{:.Ne}` (`LowerExp` with a precision), which nothing in the
+stdlib writes either. It is the same digits with a different layout, so a printer built for this issue could take both:
+- **tara** 2.0.0 already works around it. Its examples print `{:.2e}` and `{:.4e}`, byte for byte, through
+  `tara/docs/examples/print.cyr` (exact decimal digits, each rounded once, half to even).
+- **falak** (Rust 1.1.0 → Cyrius 2.0.0, orbital mechanics; planned, ledger L3 of
+  `falak/docs/development/falak-port-plan.md`) has it in library text: two error messages print an f64 with `{:.3e}`
+  (`propagate.rs:1432`, `gamma2p`; `transfer.rs`, the stalled Lambert solver's relative error). A third message needs
+  this issue's own form, `{:.4}`, three times (`propagate.rs:1443` and `:1444`). falak will carry both printers until
+  the stdlib has them.
+
+The form: `N + 1` significant digits of the exact value, `e`, then the exponent with a `-` when it is negative, no `+`
+and no padding (`1.234e-5`, `1.000e3`); `NaN`, `inf` and `-inf` as in the table above.
