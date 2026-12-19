@@ -22,8 +22,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: ir_edges_scaling: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: ir_edges_scaling: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL ir_edges_scaling: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL ir_edges_scaling: no compiler at $CC"; exit 1; }
 
 "$CC" < "$R/src/main.cyr" > "$T/stage1" 2>/dev/null || { echo "FAIL ir_edges_scaling: stage1 build failed"; exit 1; }
 chmod +x "$T/stage1"

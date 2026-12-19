@@ -34,8 +34,8 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: wholeprogram_nop_compaction: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: wholeprogram_nop_compaction: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL wholeprogram_nop_compaction: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL wholeprogram_nop_compaction: no compiler at $CC"; exit 1; }
 
 # Build stage1 FROM SOURCE — the pass under test lives in the compiler being built, so a
 # source revert must flip this gate RED rather than be masked by a stale build/cycc.
@@ -94,7 +94,7 @@ SD=$(stat -c%s "$T/stage1"); SI=$(stat -c%s "$T/ir3")
 "$T/stage1" < "$R/tests/tcyr/lang/regression.tcyr" > "$T/reg_new" 2>/dev/null || {
   echo "FAIL wholeprogram_nop_compaction axis4: probe did not compile"; exit 1; }
 "$CC" < "$R/tests/tcyr/lang/regression.tcyr" > "$T/reg_ref" 2>/dev/null || {
-  echo "FAIL wholeprogram_nop_compaction axis4: probe did not compile with build/cycc"; exit 1; }
+  echo "FAIL wholeprogram_nop_compaction axis4: probe did not compile with $CC"; exit 1; }
 cmp -s "$T/reg_new" "$T/reg_ref" || {
   echo "FAIL wholeprogram_nop_compaction axis4: recording alone changed the DEFAULT-path output."
   echo "  The pass must be inert when no IR NOPs exist."

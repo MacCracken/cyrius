@@ -36,7 +36,8 @@ set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: regalloc_cross_bb: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: regalloc_cross_bb: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -173,8 +174,14 @@ if [ ! -s "$D/gen" ]; then
     check "self-host produced a compiler" "yes" "no"
 else
     chmod +x "$D/gen"
-    if cmp -s "$D/gen" "$CC"; then check "cycc(src) == build/cycc" "yes" "yes"
-    else check "cycc(src) == build/cycc" "yes" "no"; fi
+    # 6.7.22: a $CYCC that is not src/'s fixpoint yet (one step from a changed source) is judged on its
+    # second generation; build/cycc itself gets no such second chance.
+    same=no
+    if cmp -s "$D/gen" "$CC"; then same=yes
+    elif [ "$CC" != "$ROOT/build/cycc" ] && "$D/gen" < src/main.cyr > "$D/gen2" 2>/dev/null; then
+        if cmp -s "$D/gen" "$D/gen2"; then same=yes; fi
+    fi
+    check "cycc(src) is the compiler under test, or its own fixpoint" "yes" "$same"
 fi
 
 echo ""

@@ -23,7 +23,8 @@ set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: ir3_fold_jump_span: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ir3_fold_jump_span: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -75,17 +76,24 @@ done
 # strongest available semantics statement on the largest program in the tree. Before the fix
 # the IR=3-built compiler rejected its own source with bogus "fn return type must be struct
 # or i8/..." errors and emitted 0 bytes.
-echo "axis 3 — an IR=3-built cycc reproduces build/cycc byte-identically (its OWN bytes differ, ~+4.7%):"
+# 6.7.22: the reference is the compiler under test; a $CYCC that is not src/'s fixpoint yet (one step from a
+# changed source) is compared by what it makes of src/ instead. build/cycc itself gets no such second chance.
+echo "axis 3 — an IR=3-built cycc reproduces the default-built one byte-identically (its OWN bytes differ, ~+4.7%):"
 cat src/main.cyr | CYRIUS_IR=3 "$CC" > "$D/ir3cc" 2>/dev/null
 if [ ! -s "$D/ir3cc" ]; then
     echo "  FAIL: CYRIUS_IR=3 produced no compiler"; fails=$((fails + 1))
 else
     chmod +x "$D/ir3cc"
     cat src/main.cyr | "$D/ir3cc" > "$D/gen2" 2>/dev/null
-    if cmp -s "$D/gen2" "$CC"; then
-        echo "  ok: IR=3-built cycc reproduces build/cycc byte-identically"
+    same=no
+    if cmp -s "$D/gen2" "$CC"; then same=yes
+    elif [ "$CC" != "$ROOT/build/cycc" ] && "$CC" < src/main.cyr > "$D/gen1" 2>/dev/null && [ -s "$D/gen1" ]; then
+        if cmp -s "$D/gen2" "$D/gen1"; then same=yes; fi
+    fi
+    if [ "$same" = yes ]; then
+        echo "  ok: IR=3-built cycc reproduces the default-built one byte-identically"
     else
-        echo "  FAIL: IR=3-built cycc does NOT reproduce build/cycc ($(stat -c%s "$D/gen2" 2>/dev/null) B)"
+        echo "  FAIL: IR=3-built cycc does NOT reproduce the default-built one ($(stat -c%s "$D/gen2" 2>/dev/null) B)"
         fails=$((fails + 1))
     fi
 fi

@@ -32,7 +32,7 @@
 # pass). A leg whose compiler or program fails to build is a FAIL, never a skip.
 #
 # MUTATION LEDGER — each mutant a cycc BUILT from mutated source (the per-target compilers
-# rebuilt from the same mutated tree), gate run with CC=it. Numbers are bad rows (of 66 for M*):
+# rebuilt from the same mutated tree), gate run with CYCC=it. Numbers are bad rows (of 66 for M*):
 #   M0 the pre-6.6.6 PARSE_FN_DEF (6.6.5 as tagged)       -> RED  x86 53 · aarch64 49 · cx 45 · wine 49
 #   M1 `_stkp_flush(S, int_pc)` — retptr dropped from the
 #      int-class total                                     -> RED  x86 4 (the 6..9-arg struct returns);
@@ -87,7 +87,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # absolute: captured BEFORE the cd below
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: stack_param_homing_matrix: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: stack_param_homing_matrix: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $T — never the user's
 # ~/.wine or ~/.cache (a fresh prefix writes $HOME/.cache: mesa shader caches). The EXIT
