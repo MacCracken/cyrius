@@ -321,6 +321,8 @@ Formatting and printing utilities. Includes: string, vec.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fmt_int` | `fmt_int(n)` | Print decimal to stdout |
+| `fmt_int_fd` | `fmt_int_fd(fd, n)` | Print decimal to a file descriptor |
+| `efmt_int` | `efmt_int(n)` | Print decimal to stderr |
 | `fmt_hex` | `fmt_hex(n)` | Print hex (no prefix) |
 | `fmt_hex0x` | `fmt_hex0x(n)` | Print hex with 0x prefix |
 | `fmt_bool` | `fmt_bool(b)` | Print "true" or "false" |
