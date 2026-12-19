@@ -321,6 +321,8 @@ Formatting and printing utilities. Includes: string, vec.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fmt_int` | `fmt_int(n)` | Print decimal to stdout |
+| `fmt_int_fd` | `fmt_int_fd(fd, n)` | Print decimal to a file descriptor |
+| `efmt_int` | `efmt_int(n)` | Print decimal to stderr |
 | `fmt_hex` | `fmt_hex(n)` | Print hex (no prefix) |
 | `fmt_hex0x` | `fmt_hex0x(n)` | Print hex with 0x prefix |
 | `fmt_bool` | `fmt_bool(b)` | Print "true" or "false" |
@@ -328,8 +330,20 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_byte` | `fmt_byte(b)` | Print byte as 2-digit hex |
 | `fmt_int_buf` | `fmt_int_buf(n, buf) → len` | Integer to buffer |
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
+| `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
+| `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
 | `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
 | `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
+
+`fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
+f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one
+(`0.2`, `0.4`), and a tie at 0 decimals did not go to the even number (3.5 was `3.0`, now `4.0`). The layout is their
+own and did not change; it differs from `{:.N}` (`fmt_float_fixed`, below) in four places:
+
+- there is always a point and a digit after it: 2.5 at 0 decimals is `2.0`, not `2`;
+- from 1e20 up the form is `1.0e+20`, not every integer digit;
+- digits past the 18th decimal are `0`: 0.1 at 20 is `0.10000000000000000600`;
+- a NaN prints its sign bit, `nan` or `-nan` (x86's `0.0 / 0.0` has it set), not `NaN`.
 
 ### float_text.cyr (6.7.23)
 
@@ -1369,7 +1383,7 @@ Scalar f64 math, SIMD vector types, matrices/linear algebra, and big numbers.
 Scalar f64 primitives that stayed in the stdlib after the v6.1.26 **ganita
 carve**: the `F64_*` bit-pattern constants, comparison / rounding / clamping
 ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
-binary32 forms, 6.7.21), Rust's f64 / f32 surface (the class tests, `copysign`,
+binary32 forms, 6.7.21), the fused multiply-add (`f64_fma`, 6.7.23), Rust's f64 / f32 surface (the class tests, `copysign`,
 `sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
 `u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
 gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f64 **bit
@@ -1420,6 +1434,7 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` |
 | `f32_fmod` | `f32_fmod(x, y) → i64` | 6.7.21 — binary32 (the bits in the low 32, as `f32_from` gives them; the high half is ignored): C's `fmodf`, the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact: both widen to f64, the f64 core runs, the result narrows without rounding |
 | `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) |
+| `f64_fma` | `f64_fma(a: f64, b: f64, c: f64) → f64` | 6.7.23 — C's `fma`, Rust's `mul_add`: a·b + c rounded ONCE, to nearest, ties to even, a subnormal result too (`a * b + c` rounds twice). The **same bits on every target**: FMA3's `vfmadd231sd` where the x86_64 CPU has it and the OS saves the AVX state, `fmadd` on aarch64, integer code elsewhere. An exact cancellation is +0; a negative product too small for a double, plus +0, is -0; every NaN result (a NaN operand, inf · 0, inf − inf) is `0xFFF8000000000000` |
 | `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal` | `(x) → 0 / 1` | 6.7.21 — Rust's class tests, on the bits: a NaN (quiet or signalling, either sign); neither infinite nor NaN; ±inf; normal (not ±0, a subnormal, ±inf or a NaN) |
 | `f64_copysign` | `f64_copysign(x, y) → i64` | 6.7.21 — \|x\| with y's sign bit (a NaN's sign too) — Rust's `copysign` |
 | `f64_sin_cos` | `f64_sin_cos(x) → (f64, f64)` | 6.7.21 — Rust's `sin_cos`: `var s, c = f64_sin_cos(x);` binds two `f64`s, the bits `f64_sin` / `f64_cos` give (the same polyfills, on every target) |
@@ -1493,7 +1508,7 @@ The surface spans four vector families plus flat-array packed verbs:
 - **f32v4 (4-lane) / f32v8 (8-lane, 256-bit AVX2 on x86)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. On aarch64, f32v8 routes through native f32v4 NEON (native 256-bit is x86-AVX2-only).
 - **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32/i64; there is no 8-bit vector multiply), the bitwise `iv_and`/`iv_or`/`iv_xor`, the logical shifts `iv_shr`/`iv_shl` by one count for every lane (1-byte lanes included; a count written as a number must be below the lane's bits, a computed one wraps at the lane width), the 16-entry byte lookup `iv_tbl8` (`dst[i] = table[idx[i] & 15]`; SSSE3 on x86, as `iv_dp8`) — these six since 6.7.22, with `_and`/`_or`/`_xor`/`_shr`/`_shl` wrappers on all eight signed and unsigned types and `i8v16_tbl`/`u8v16_tbl` — and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop; exact on every target, the i32 sum wrapping past ±2^31; on x86 it needs SSE4.1 — `pmovzxbw` / `pmovsxbw` since 6.7.19, as `iv_mul` on 32-bit lanes needs `pmulld` — where it needed SSSE3).
 - **flat-array packed verbs** — `f32v_*`/`f64v_*`/`iv_*` (and the 256-bit `f32v8_*`/`f64v256_*`) over `(&dst, &a, &b, n)` pointer+count arguments: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`, and for `iv_*` `and`/`or`/`xor`/`shr`/`shl`/`tbl8`. Every verb runs on every backend (the cx bytecode oracle lowers them to per-lane scalar loops), and `n` is exact on every target — the packed loop covers the whole registers and a scalar tail the rest, so exactly `n` elements are read and written and a dot sums exactly `n` products. A literal `n` that is a multiple of the lanes emits no tail. Until 6.7.19 x86 and aarch64 rounded `n` up to the lane count, writing up to 3 (`f64v256_*`) or 15 (`iv_*` on bytes) elements past `dst`. `iv_dp8` is exact on every target: until 6.7.19 x86 summed each adjacent pair of u8 × i8 products in a saturating i16 (`pmaddubsw`), so a pair sum past ±32767 clamped (sixteen 255 × 127 pairs gave 262136 on x86, 518160 on aarch64 and cx); and cx returned the whole i64 sum where x86 and aarch64 wrap the i32 (70000 × 255 × -128: -2284800000 on cx, 2010167296 natively). The float VALUES are not identical on every target — two known divergences:
-  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86 and cx; `f32v8_fma` is the reverse, fused (`vfmadd231ps`) on x86 and `fmul` + `fadd` on aarch64 and cx (see `docs/development/issues/2026-11-15-no-scalar-fma.md`).
+  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86 and cx; `f32v8_fma` is the reverse, fused (`vfmadd231ps`) on x86 and `fmul` + `fadd` on aarch64 and cx. For one scalar, `f64_fma` ([math.cyr](#mathcyr), 6.7.23) rounds once on every target.
   - **A float dot's summation order is the target's**: lane accumulators reduced at the end on x86 and aarch64, one running sum on cx, so its last bits can differ.
 
 | Function | Signature | Description |

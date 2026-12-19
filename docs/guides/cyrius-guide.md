@@ -5642,6 +5642,14 @@ strict [0, |y|). `f32_fmod` / `f32_rem_euclid` are the binary32 forms (the inval
 remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0, `a % b` is
 `0x001E000000000000`, not 1.5.
 
+**`f64_fma(a, b, c)` is a·b + c rounded once (6.7.23)** — C's `fma`, Rust's `mul_add`, in `lib/math.cyr`.
+`a * b + c` rounds twice: with a = 1 + 2^-30, b = 1 − 2^-30 and c = −1 it is 0, where `f64_fma(a, b, c)` is −2^-60.
+It takes and returns `f64`, is exact up to its one rounding for every input (a subnormal result, or a product past
+`DBL_MAX` that c brings back, included), and gives the same bits on every target: `vfmadd231sd` on an x86_64 whose CPU
+has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, integer code on any other x86_64 and on cx. A NaN result
+is always `0xFFF8000000000000`, whatever NaN went in. It is an ordinary library fn: the name is not reserved, and each
+call costs a fn call. There is no f32 form.
+
 **`f64_round` rounds a half to EVEN** — the IEEE default, what x86's `roundsd` (immediate 0) and
 aarch64's `frintn` do, on every target (cx runs the host's): `f64_round(0.5)` is +0, `f64_round(2.5)` is
 2.0, `f64_round(-2.5)` is -2.0. Rust's `round` and C's `round` round a half AWAY from zero: that is
@@ -5931,7 +5939,7 @@ sum). On x86 the widening needs SSE4.1 (`pmovzxbw` / `pmovsxbw`, as `iv_mul`'s
 target.
 `f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
 and twice on x86 and cx, while `f32v8_fma` rounds once on x86 and twice on
-aarch64 and cx (`docs/development/issues/2026-11-15-no-scalar-fma.md`); and a
+aarch64 and cx (for one scalar, `lib/math.cyr`'s `f64_fma` rounds once on every target); and a
 float dot sums in its target's order (lane accumulators on x86 and aarch64, one
 running sum on cx), so its last bits can differ.
 

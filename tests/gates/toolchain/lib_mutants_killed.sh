@@ -36,7 +36,7 @@
 #   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write, and since 6.7.23 the derive's JSON, the
 #       inline enum's match, lib/unicode's UTF-8 reader, tables, properties and full lowercase, lib/regex.cyr's empty
-#       iterations, the native TLS refusal log and proc_kill_tree) and the `# mutant:` line of
+#       iterations, the native TLS refusal log, fmt_float's exact digits and proc_kill_tree) and the `# mutant:` line of
 #       net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the lines below, each a defect in the driver that this gate's S rows must name

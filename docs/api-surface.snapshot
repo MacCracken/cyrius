@@ -2792,6 +2792,7 @@ math::f32_to_u8_sat/1
 math::f32_total_cmp/2
 math::f64_clamp/3
 math::f64_copysign/2
+math::f64_fma/3
 math::f64_fmod/2
 math::f64_fract/1
 math::f64_fract_trunc/1

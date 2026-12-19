@@ -1,0 +1,11 @@
+# fmt_float.txt — 6.7.23: fmt_float_buf's fraction is the exact value rounded half to even. Each mutant is one
+# way to lose that: the 6.7.22 arithmetic (scaled in binary64, then rounded), the tie, the digits' halves, the carry.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+FF1 lib/fmt.cyr fmt_float_buf "_fmt_frac_exact(val, whole, scale_i)" => "f64_to(f64_round(f64_mul(f64_sub(val, f64_from(whole)), f64_from(scale_i))))" -> crossos/fmt_float_exact_digits.tcyr "0.15 at 1 (was 0.2)"
+FF2 lib/fmt.cyr _fmt_frac_exact "(q | (whole & scale))" => "q" -> crossos/fmt_float_exact_digits.tcyr "3.5 at 0 (was 3.0)"
+FF3 lib/fmt.cyr _fmt_frac_exact "((q | (whole & scale)) & 1)" => "1" -> crossos/fmt_float_exact_digits.tcyr "0.125 at 2"
+FF4 lib/fmt.cyr _fmt_frac_exact "if (s < 53) { m = m & ((1 << s) - 1); }" => "" -> crossos/fmt_float_exact_digits.tcyr "1.5 at 0 (was 1.0)"
+FF5 lib/fmt.cyr _fmt_frac_exact " - 1)) | lo;" => " - 1));" -> crossos/fmt_float_exact_digits.tcyr "5e-19 (stored above it) at 18"
+FF6 lib/fmt.cyr _fmt_frac_exact "if (s > 64) {" => "if (s >= 64) {" -> crossos/fmt_float_exact_digits.tcyr "131/2^19 at 18: a tie, s = 64"
+FF7 lib/fmt.cyr _fmt_frac_exact "(hi << (64 - s)) | " => "" -> crossos/fmt_float_exact_digits.tcyr "s = 62 (was 0.001382931067265066)"
+FF8 lib/fmt.cyr fmt_float_buf "{ whole = whole + 1; frac = 0; }" => "{ }" -> crossos/fmt_float_exact_digits.tcyr "1 - 2^-53 at 15"
