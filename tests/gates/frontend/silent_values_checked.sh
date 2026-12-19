@@ -59,7 +59,8 @@
 #   M5 `_refuse_single_pair_bind` gated on GINFN again    -> RED P1-P5 (each BUILDS); P6 green
 #   M6 the replay's `_gvi_pair_bind` not called           -> RED P1 P3 P4 (the declaration zone)
 #   M7 `_od_arg_kind` never routes a name                 -> RED AR on every leg (rc 139 at P1)
-#   M8 `_inl_param_marks` not called                      -> RED AR R11 on every leg
+#   M8 `_inl_bind_param` without the marks word (`_inl_pw(rec, k, 3)` dropped) -> RED AR R11 (6.7.23, on x86_64;
+#      through 6.7.22 `_inl_param_marks` not called, every leg)
 #   M9 `_od_arg_kind` without the capture arm             -> RED AR R16 on every leg
 #   M10 `_gv_last_marks` without SVINTD                   -> RED AR R12 R13 (and the crash at P3)
 #   M11 `_bx_ptype` never answers 2 (no parameter mark)   -> RED AR R7 R8 R11
