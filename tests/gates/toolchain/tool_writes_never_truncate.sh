@@ -20,7 +20,7 @@
 #      into an OUTDIR (anti-vacuous: the rows below would otherwise test a tool that writes
 #      nothing, and this is also the only place anything re-derives these tables).
 #   1c. (6.7.23) the tables do not depend on the order of the UCD's lines: UnicodeData.txt cut in two
-#      and put back second half first gives the same three. The generator's sorts copied a record
+#      and put back second half first gives the same tables. The generator's sorts copied a record
 #      through 8 slots and a compatibility record has 20, so there the normalizer's were wrong.
 #   1d. (6.7.23) a UCD file of another revision is refused by name: tables made from two would disagree.
 #   1e. (6.7.23) a table that grows needs nothing by hand: 1,000 more compatibility records (past the
