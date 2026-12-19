@@ -441,8 +441,8 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 # when the declaration is not one the compiler accepts (it refuses the build).
 #
 # Which families are emitted is the ENTRY handler's rule (PP_DERIVE_SERIALIZE / _DESER /
-# _ACCESSORS / _DEBUG): a family is, when any of the lines asks for it — and, since 6.6.10, never for an ENUM: the compiler refuses the build
-# (PP_DERIVE_ACC_ENUM), so this returns -1 and lists nothing. (Before 6.6.10 an accessors
+# _ACCESSORS / _DEBUG): a family is emitted when any of the lines asks for it, but the accessors, since 6.6.10,
+# never for an ENUM: the compiler refuses the build (PP_DERIVE_ACC_ENUM), so this returns -1 and lists nothing. (Before 6.6.10 an accessors
 # entry ignored a stacked Deserialize and an enum got per-member "field" accessors; this
 # mirrored both, and the gate pinned them. The gate goes red when the two differ.)
 # CHANGELOG [6.6.10]
