@@ -288,6 +288,7 @@ fn _vis_check(S, fi, noff, ti): i64 {
     # the NEXT token (`return pv(x);` was reported at the `}` below it). CHANGELOG [6.6.17]
     var caller = FM_FILEID(S, GTLINE(S, ti)) + 1;
     if (caller == callee) { return 0; }          # same file — allowed
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     # v6.5.0 Phase 3 — HARD ERROR by default, via the v6.3.2 undefined-fn playbook:
     # measure the blast radius in warn mode first, then flip default-on rather than
     # sprinkling opt-outs. Measured on the tree with lib/regex.cyr adopted (41 private

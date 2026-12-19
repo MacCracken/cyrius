@@ -2331,6 +2331,7 @@ fn _ta_xrefuse(S, at, np, n, gk, gi): i64 {
     if (_syntax_only == 1) { return 0; }   # as D6's `_ngt_refuse`
     if (_panic == 1) { return 0; }
     if (np == 2) { if (_ta_x3(S, gk, gi) == 1) { return 0; } }   # 6.7.16 (D8): refused at its declaration
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, at) == 0) { return 0; }
     var nm = gi;
     if (gk == 2) { nm = _fn_src_name(S, gi, L64(_fnt_names + gi * 8)); }   # `g`, a method's `P.m`

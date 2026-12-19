@@ -720,6 +720,7 @@ fn _op_star_param(fi, k): i64 {
 }
 fn _refuse_toplevel_op_operand(S, fi, k): i64 {
     if (_panic == 1) { return 0 - 1; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     _ew("error:", 6);
     _err_head(S);
     if (k == 0) { PRSTR(": the left operand of "); } else { PRSTR(": the right operand of "); }

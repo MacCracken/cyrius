@@ -16,7 +16,8 @@
 #       call, a named, a tail and a generic one, a variant's payload: one error at the argument that says what it is and
 #       what the fn takes. Through 6.7.22 each compiled and the callee copied the struct from that number (139). An
 #       inline enum is such a parameter too; its bare tags keep their own refusal, alone (S13). A tuple keeps its own
-#       rule, under which a name is an address (tuple_checked.sh R17w12)
+#       rule, under which a name is an address (tuple_checked.sh R17w12). An argument that reports an error of its own
+#       has that one alone (S16, S20-S27): each refusal made inside one is counted (`_err_n`), a repeat too
 #   K   what stands beside them runs: an address, a pointer, a handle, an untyped word, a string, a local that hides a
 #       constant's name, and a number into a struct of 8 bytes or less, whose word it is
 #
@@ -40,6 +41,20 @@
 # mutant: expression_unjudged src/frontend/parse/fn/call_agg.cyr _push_struct_expr_arg "    if (t == 0 - 2) { _sfs_arg(S, fi, argc, st, er); }" => "" -> "S7 "
 # mutant: argument_unjudged src/frontend/parse/expr/stamp.cyr _bx_pcmpe_arg "    _sfs_arg(S, fi, ord, t, en);" => "" -> "S6 "
 # mutant: own_error_then_refused src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_err_n + _tsc_n != en) { return 0; }" => "" -> "S16 "
+# mutant: branch_error_uncounted src/frontend/parse/ctrl.cyr _ie_once "    _err_n = _err_n + 1;\n    return" => "    return" -> "S20 "
+# mutant: inline_branch_uncounted src/frontend/parse/ctrl.cyr _ie_once "if (_tn_seen_at(S, ti) == 1) { _err_n = _err_n + 1; }" => "" -> "S22 "
+# mutant: named_arg_uncounted src/frontend/parse/fn/call_named.cyr _pd_eo "    _err_n = _err_n + 1;" => "" -> "S23 "
+# mutant: type_args_uncounted src/frontend/parse/fn/generic.cyr _ta_xrefuse "    _err_n = _err_n + 1;" => "" -> "S23 "
+# mutant: literal_uncounted src/frontend/parse/expr/undef.cyr _slit_err "    _err_n = _err_n + 1;" => "" -> "S23 "
+# mutant: multi_value_uncounted src/frontend/parse/fn/call_args.cyr _mv_struct_err "    _err_n = _err_n + 1;" => "" -> "S24 "
+# mutant: tuple_multi_value_uncounted src/frontend/parse/fn/call_args.cyr _tup_arg_mv_err "    _err_n = _err_n + 1;" => "" -> "S24 "
+# mutant: tuple_count_uncounted src/frontend/parse/decl/tuple_lit.cyr _tup_arity_err "    _err_n = _err_n + 1;" => "" -> "S24 "
+# mutant: u128_uncounted src/frontend/parse/expr/wide.cyr _w128_refuse_at "    _err_n = _err_n + 1;" => "" -> "S24 "
+# mutant: private_fn_uncounted src/frontend/parse/fn/call.cyr _vis_check "    _err_n = _err_n + 1;" => "" -> "S25 "
+# mutant: private_repeat_uncounted src/frontend/parse/types/lookup.cyr _vis_check_var "_err_n = _err_n + 1; return 1;" => "return 1;" -> "S25 "
+# mutant: frame_operand_uncounted src/frontend/parse/expr/term.cyr _refuse_toplevel_op_operand "    _err_n = _err_n + 1;" => "" -> "S26 "
+# mutant: frame_vector_uncounted src/frontend/parse/fn/call_args.cyr _svc_toplevel_err "    _err_n = _err_n + 1;" => "" -> "S26 "
+# mutant: index_uncounted src/frontend/parse/expr/subscript.cyr _bck_creport "if (er == 1) { _err_n = _err_n + 1; }" => "" -> "S27 "
 # mutant: pointer_parameter_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "    var ps = _pa_bv(S, fi, ord);" => "    var ps = GFPSID(S, fi, ord);" -> "K3 "
 # mutant: tag_said_twice src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_eu_tagd(S, b) == 1) { return 1; }" => "" -> "S13 "
 # mutant: tuple_judged src/frontend/parse/fn/call_args.cyr _sfs_arg "if (_tup_is(S, ps) == 1) { return 0; }" => "" -> "K6 "
@@ -179,6 +194,23 @@ refused S11 "a generic's parameter at a struct" "$(no 22:12 'an integer' "struct
 refused S12 "an inline enum, and a variant's payload" "$(no 22:8 'an integer' "enum parameter 'e' of 'te' - it takes the enum 'E'")\n$(no 23:9 'an f64' "enum parameter 'b' of 'E_mul' - it takes the enum 'E'")\n$(no 24:7 'an integer' "the payload of 'P' - it takes the struct 'W'")" "${V}${Y}i = te(5);\ni = e * d;\ne = P(5);\nreturn 0; $X"
 refused S15 "at top level, and the next statement's error" "$(no 23:17 'an integer' "$TK")\n$(no 24:17 'an f64' "$RM")\nerror:<source>:25:9: undefined variable 'zz' (missing include or enum?)" "${V}var Q0 = R { 1.0, 1.0 };\nvar G = 0;\nG = f64_to(take(5));\nG = f64_to(Q0 * 2.0);\nG = 1 + zz;\nsyscall(60, 0);\n"
 refused S16 "an argument's own error is its one error" "error:<source>:22:10: undefined variable 'zz' (missing include or enum?)" "${V}${Y}r = take(zz * 2.0 + d);\nreturn 0; $X"
+mix() { printf '%s' "error:<source>:$1: if expression branches differ in type: $2 here, $3 before it"; }
+BIGW="an if expression branch cannot be a struct value over 8 bytes: struct 'W' - branch on a pointer (\`&x\`, or a \`*T\` value)"
+refused S20 "... an if expression's, whose branches differ" "$(mix 23:35 'an integer' 'an f64')\n$(mix 24:37 'an integer' 'an f64')\n$(mix 25:38 'an integer' 'an f64')\n$(mix 26:35 'an f64' 'an f32')\n$(mix 27:40 'an integer' 'an f64')" "${V}fn fa(a: f64): f64 { return a; }\n${Y}r = take(if (n == 5) { d } else { 5 });\nr = take(if (n == 5) { 2.0 } else { &q });\nr = q * ((if (n == 5) { 2.0 } else { 3 }) * 2.0);\nr = take(if (n == 5) { f } else { d });\nr = take(fa(if (n == 5) { 2.0 } else { 3 }));\nreturn 0; $X"
+refused S21 "... whose branch is a struct over 8 bytes" "error:<source>:22:24: $BIGW\nerror:<source>:23:35: $BIGW" "${V}${Y}r = take(if (n == 5) { w } else { d });\nr = take(if (n == 5) { d } else { mw(1) });\nreturn 0; $X"
+refused S22 "... in a generic's base and instances, and an #inline body" "$(mix 21:82 'an integer' 'an f64')\n$(mix 23:73 'an integer' 'an f64')" "${V}fn ga<T>(x: T, n): i64 { var d: f64 = 2.0; var r = take(if (n == 5) { d } else { 5 }); return 0; }\n#inline\nfn ia(n): i64 { var d: f64 = 2.0; var r = take(if (n == 5) { d } else { 5 }); return 0; }\n${Y}ga(1, 2); ga<i32>(1, 2); ga<f64>(d, 2); ia(1); ia(2);\nreturn 0; $X"
+refused S23 "... a call's own: a name, a count of type arguments, a struct literal" "error:<source>:24:13: 'fa' has no parameter named 'b' - its parameters are: a\nerror:<source>:25:19: 'gid' takes 1 type argument, 2 given\nerror:<source>:26:13: a struct literal is an initializer: declare \`var t: W = W { .. };\` and assign or pass t" "${V}fn fa(a: f64): f64 { return a; }\nfn gid<T>(x: T): T { return x; }\n${Y}r = take(fa(b: 2.0));\nr = take(gid<f64, f64>(2.0));\nr = take(fa(W { 1, 2, 3 }));\nreturn 0; $X"
+refused S24 "... a multi-value call, a tuple literal's count, a u128's operator" "error:<source>:25:13: a multi-value call 'pr' is not a struct 'W' argument - bind it first: \`var a, b = pr(..);\`\nerror:<source>:26:13: a multi-value call 'pr' is not a tuple argument - bind it first: \`var t: (i64, i64) = pr(..);\`, then pass \`t\`\nerror:<source>:27:13: tuple (i64, i64) has 2 elements - this literal has 3\nerror:<source>:28:29: \`*\` on u128 'u' is refused - it is not implemented for u128 yet (only \`+\` and \`-\` are; lib/bayan.cyr's bayan_u128_* helpers cover the rest)" "${V}fn fw(a: W): f64 { return 1.0; }\nfn ft(t: (i64, i64)): f64 { return 1.0; }\nfn pr() { return (1, 2); }\n${Y}r = take(fw(pr()));\nr = take(ft(pr()));\nr = take(ft((1, 2, 3)));\nvar u: u128 = 5; r = take(u * 2.0);\nreturn 0; $X"
+printf 'private\nvar pv: f64 = 2.0;\nconst PB = true;\nfn pf(): f64 { return 2.0; }\n' > "$T/priv.inc.cyr"
+pv() { printf '%s' "error:<source>:$1: '$2' is private to its file"; }
+export CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1
+refused S25 "... another file's private fn, global and const" "$(pv 23:13 pf)\n$(pv 24:10 pv)\n$(pv 25:10 PB)\n$(pv 26:11 PB)\n$(pv 27:12 pf)" "include \"$T/priv.inc.cyr\"\n${V}${Y}r = take(pf());\nr = take(pv);\nr = take(PB);\nr = take(!PB);\nr = q * pf();\nreturn 0; $X"
+unset CYRIUS_ALLOW_ABSOLUTE_INCLUDES
+NF="and a struct value that is not a variable needs a fn's frame to hold it — name it in a variable, or compute it inside a fn"
+refused S26 "... at top level, an operand or a vector that needs a frame" "error:<source>:25:18: the left operand of 'R.mul' is passed by address (a \`*\` parameter), $NF\nerror:<source>:26:13: 'mkv' returns a vector by value, and a vector result needs storage in a fn's frame - call it inside a fn" "${V}fn mkr(): R { var r: R; return r; }\nfn fv(v: f64v2): f64 { return 1.0; }\nfn mkv(): f64v2 { var v: f64v2; return v; }\nvar Q = R { 1.0, 2.0 }; var G: f64 = 0.0;\nG = take(mkr() * Q);\nG = take(fv(mkv()));\nsyscall(60, 0);\n"
+export CYRIUS_BOUNDS=1
+refused S27 "... an index out of range, under the bounds-checked mode" "error:<source>:22:26: index 5 is out of range [0, 2) for 'a' (the bounds-checked mode; inside @unsafe { } it is a warning)" "${V}${Y}var a: f64[2]; r = take(a[5]);\nreturn 0; $X"
+unset CYRIUS_BOUNDS
 refused S13 "an if expression of bare tags is refused as tags alone" "$(tag 22:22 Z 'Z()')\n$(tag 22:33 Z 'Z()')" "${V}${Y}i = te(if (n == 5) { Z } else { Z });\nreturn 0; $X"
 echo "K. what stands beside them"
 runs K1 "an address, a pointer, a handle, an untyped word" "${V}${Y}var p: *R = &q; var h: R = &q; var u = &q; var K = &q; var EA = &q;\ni = f64_to(take(&q) + take(p) + take(h) + take(u) + take(K) + take((EA)) + q * &q + q * p + q * (&q) + q * u + q * K);\nif (i != 128) { return 1; } return 9; $X"
@@ -190,6 +222,6 @@ runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((176 - SKIPS))
+FLOOR=$((208 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"
