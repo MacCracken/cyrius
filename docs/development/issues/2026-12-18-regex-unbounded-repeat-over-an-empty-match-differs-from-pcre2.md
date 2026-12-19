@@ -1,0 +1,23 @@
+# `lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — open
+
+**Status:** 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's finds lane (`fa09b6f7b`); 6.7.21 gives the same.
+**Placement:** 6.7.23 — its decision round: PCRE2's answers, or today's written down — never 7.x.
+**Discovered:** 2026-12-18, by 6.7.22's lane finds (f6, a repeated group's number), comparing 24,000 random patterns
+with PCRE2 10.50 and Python 3.14.10. The 20,683 in which no repeated body can match empty agree, every one.
+**Severity:** Low. A different match or group for a pattern few programs write.
+**Needs the user's decision:** a change alters what programs that work today compute.
+
+## Reproduction
+
+| pattern | text | `lib/regex.cyr` | PCRE2 |
+|---|---|---|---|
+| `(a*)*` | `""` | matches 0-0, group 1 unset | matches 0-0, group 1 is 0-0 |
+| `(a??)*` | `"a"` | matches 0-1 | matches 0-0 |
+
+`*`, `+` and `{n,}` agree with each other, and a golden row of `tests/tcyr/crossos/regex_one_pass.tcyr` pins `(a*)*`.
+
+## Acceptance
+
+The user picks the rule. If it is PCRE2's: the two rows above, the golden row re-derived, and the random comparison
+repeated with bodies that can match empty. If it stays: `docs/stdlib-reference.md`'s regex section says what an
+iteration that matches empty does.
