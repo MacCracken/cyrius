@@ -29,6 +29,8 @@
 # mutant: twice_accepted src/frontend/lex/derive_line.cyr _drv_opts "        if ((load64(d + 8) & o) != 0) { return _drv_bad(d, 5, q, t - q); }" => "" -> "C3"
 # mutant: stacked_option_lost src/frontend/lex/pp/derive.cyr PP_DERIVE_FLAG "    if (k > 0) { _pp_dopt = _pp_dopt | load64(&_pp_dl + 8); }" => "" -> "W3"
 # mutant: encoders_unstepped src/frontend/parse/fn/def.cyr _dl_dname_arr "return _dl_dname_enc(p, fam);" => "return 0;" -> "D1"
+# mutant: u64_unstepped src/frontend/parse/fn/def.cyr _dl_dname_enc "(fam & 8388608) != 0" => "(fam & 8388608) == 1" -> "D3"
+# mutant: u64_array_unstepped src/frontend/parse/fn/def.cyr _dl_dname_enc "(fam & 536870912) != 0" => "(fam & 536870912) == 1" -> "D3"
 # mutant: reader_stepped src/frontend/parse/fn/def.cyr _dl_dname "if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2" => "if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {   # 2" -> "D2"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -95,6 +97,9 @@ lists W3 "merged with a plain line" "dwT_to_json dwT_to_json_a" '#derive(Seriali
 lists W4 "Vecs and arrays: the writers' helpers with them" \
     "_cy_arr_eflt _cy_arr_eflt_a _cy_arr_eint _cy_arr_eint_a _cy_venc_more _cy_venc_more_a dwT_to_json dwT_to_json_a" \
     '#derive(Serialize, writer)\nstruct dwT { v: Vec<i64>; w: Vec<f64>; r: i32[2]; t: f32[2]; }\n'
+lists W6 "u64s: their own writers, none of a signed array's" \
+    "_cy_arr_eu64 _cy_arr_eu64_a _cy_enc_u64 _cy_enc_u64_a _cy_venc_more _cy_venc_more_a dwT_to_json dwT_to_json_a" \
+    '#derive(Serialize, writer)\nstruct dwT { a: u64; v: Vec<u64>; r: u64[2]; }\n'
 lists W5 "anti-vacuous: a plain derive has its readers" \
     "_cy_enum_name_eq _dwE_from_json_val dwE_from_json_str dwE_to_json dwE_to_json_a" \
     '#derive(Serialize)\nenum dwE { dA; dB; }\n'
@@ -146,10 +151,12 @@ echo "D — a refused derived declaration"
 NB="a \`struct\` declaration belongs to the declaration section at top level, not inside a fn body"
 refused D1 "in a fn body: one error, its generated fns stepped" "error:<source>:$((NH + 3)):1: $NB" \
     "fn f(): i64 {\n#derive(Serialize, writer)\nstruct dwT { $F }\nreturn 7;\n}\n"
+refused D3 "... a full derive's with every u64 kind" "error:<source>:$((NH + 3)):1: $NB" \
+    "fn f(): i64 {\n#derive(Serialize)\nstruct dwT { a: u64; v: Vec<u64>; r: u64[2]; }\nreturn 7;\n}\n"
 src d2 "fn f(): i64 {\n#derive(Serialize, writer)\nstruct dwT { a; } fn dwT_from_json_str(t) { return 1; }\nreturn 7;\n}\n$END"; build d2
 if [ "$rc" -ne 0 ] && grep -q "fn 'dwT_from_json_str' is defined inside fn 'f'" "$T/d2.err"; then ok "D2: a reader on its line is the user's, and is reported as any fn there"
 else bad "D2: the user's reader on the line was stepped: $(grep '^error' "$T/d2.err" | paste -sd'|' -)"; fi
 
-if [ "$rows" -lt 25 ]; then echo "FAIL: derive_writer_only — only $rows rows ran (floor 25)"; exit 1; fi
+if [ "$rows" -lt 28 ]; then echo "FAIL: derive_writer_only — only $rows rows ran (floor 28)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_writer_only — $fails of $rows rows red"; exit 1; fi
 echo "PASS: derive_writer_only — $rows rows: #derive(Serialize, writer) emits the two writers alone, builds beside full derives in either order, and is refused by name where a reader is needed"

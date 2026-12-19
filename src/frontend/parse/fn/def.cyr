@@ -1215,13 +1215,16 @@ fn _dl_dname_arr(p, fam): i64 {
     return _dl_dname_enc(p, fam);
 }
 # 1 = `p` names one of the writers' helpers, whose bits are their own since 6.7.23 (`#derive(Serialize, writer)` emits
-# these alone): 262144 the `Vec`s' pair (PP_DVENC_SHARED), 524288 .. 4194304 the arrays' (PP_DARR_ENCS). CHANGELOG [6.7.23]
+# these alone): 262144 the `Vec`s' pair (PP_DVENC_SHARED), 524288 .. 4194304 and 536870912 the arrays' (PP_DARR_ENCS),
+# 8388608 a u64's (PP_DU64_ONE). CHANGELOG [6.7.23]
 fn _dl_dname_enc(p, fam): i64 {
     if ((fam & 262144) != 0) { if (_dl_dname_pair(p, "_cy_venc_more", "_cy_venc_more_a") == 1) { return 1; } }
     if ((fam & 524288) != 0) { if (_dl_dname_pair(p, "_cy_arr_eint", "_cy_arr_eint_a") == 1) { return 1; } }
     if ((fam & 1048576) != 0) { if (_dl_dname_pair(p, "_cy_arr_eflt", "_cy_arr_eflt_a") == 1) { return 1; } }
     if ((fam & 2097152) != 0) { if (_dl_dname_pair(p, "_cy_arr_ebool", "_cy_arr_ebool_a") == 1) { return 1; } }
     if ((fam & 4194304) != 0) { if (_dl_dname_pair(p, "_cy_arr_est", "_cy_arr_est_a") == 1) { return 1; } }
+    if ((fam & 8388608) != 0) { if (_dl_dname_pair(p, "_cy_enc_u64", "_cy_enc_u64_a") == 1) { return 1; } }
+    if ((fam & 536870912) != 0) { if (_dl_dname_pair(p, "_cy_arr_eu64", "_cy_arr_eu64_a") == 1) { return 1; } }
     return 0;
 }
 # 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its

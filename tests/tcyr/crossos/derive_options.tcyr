@@ -1,10 +1,13 @@
-# derive_options.tcyr — 6.7.23: the options of a `#derive(..)` line
-# (issues/2026-12-11-derive-serialize-writer-only.md; the user's D28, 2026-12-19).
+# derive_options.tcyr — 6.7.23: the options of a `#derive(..)` line, and the u64 fields that came with them
+# (issues/2026-12-11-derive-serialize-writer-only.md, the user's D28, 2026-12-19; issues/2026-11-11-derive-json-no-
+# vector-array-or-tagged-variant-shapes.md, agent default a12).
 #
 #   W  `#derive(Serialize, writer)`: `T_to_json` / `T_to_json_a` write a full derive's bytes, for every field kind, a
 #      struct and an enum; the type's readers under the natural names are the file's own
 #   O  the writer-only types come FIRST in the unit: the helpers a full derive below them needs are still written
 #   S  stacked: below and above `#derive(accessors)`, and merged with a plain `#derive(Serialize)`
+#   U  a `u64`, a `u64[N]` and a `Vec<u64>` are written unsigned and read exactly, at 2^63 and 2^64 - 1 too; a `Vec` of
+#      u8 / u16 / u32
 # In crossos/: the derived writers load, store and print floats on every target.
 # The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
 include "lib/syscalls.cyr"
@@ -56,6 +59,12 @@ struct Sb { q; }
 struct Sm { q; }
 fn Sm_from_json_str(text): i64 { return 80; }
 
+#derive(accessors)
+#derive(Serialize)
+struct Uu { a: u64; i: i64; v: Vec<u64>; r: u64[4]; s: i64[2]; v8: Vec<u8>; v16: Vec<u16>; v32: Vec<u32>; k; }
+#derive(Serialize, writer)
+struct Uw { a: u64; v: Vec<u64>; r: u64[2]; }
+
 var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
     "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
     "\"vi\":[1,-2],\"vf\":[0.25],\"vs\":[{\"x\":5,\"y\":6},{\"x\":7,\"y\":8}],\"ve\":[\"REDF\",\"BLUEF\"]," +
@@ -77,6 +86,58 @@ fn af_text(p): i64 {
     var sb = str_builder_new();
     Af_to_json(p, sb);
     return str_data(str_builder_build(sb));
+}
+
+fn uu_text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Uu_to_json(p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# the u64 `v` as T_to_json writes it, then as T_to_json_a does
+fn u64_text(v): i64 {
+    var w: Uw;
+    memset(&w, 0, sizeof(Uw));
+    w.a = v;
+    var sb = str_builder_new();
+    Uw_to_json(&w, sb);
+    Uw_to_json_a(default_alloc(), &w, sb);
+    return str_builder_build(sb);
+}
+fn u64_is(v, digits): i64 {
+    var sb = str_builder_new();
+    for (var i = 0; i < 2; i += 1) {
+        str_builder_add_cstr(sb, "{\"a\":");
+        str_builder_add_cstr(sb, digits);
+        str_builder_add_cstr(sb, ",\"v\":[],\"r\":[0,0]}");
+    }
+    return str_eq(u64_text(v), str_builder_build(sb));
+}
+fn u64_rows(): i64 {
+    test_group("u64");
+    assert_eq(u64_is(0, "0"), 1, "U: 0");
+    assert_eq(u64_is(0x7FFFFFFFFFFFFFFF, "9223372036854775807"), 1, "U: 2^63 - 1");
+    assert_eq(u64_is(1 << 63, "9223372036854775808"), 1, "U: 2^63");
+    assert_eq(u64_is((1 << 63) + 2, "9223372036854775810"), 1, "U: a last digit of 0");
+    assert_eq(u64_is(0 - 1, "18446744073709551615"), 1, "U: 2^64 - 1");
+    var d = "{\"a\":18446744073709551615,\"i\":-1,\"v\":[9223372036854775808,0,18446744073709551615]," +
+        "\"r\":[9223372036854775807,9223372036854775808,10,18446744073709551610],\"s\":[-1,9223372036854775807]," +
+        "\"v8\":[255,0],\"v16\":[65535],\"v32\":[4294967295,1],\"k\":-7}";
+    var p = Uu_from_json_str(d);
+    var q = Uu_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(streq(uu_text(p), d), 1, "U: the scanner reads every word back, the i64s beside them signed");
+    assert_eq(streq(uu_text(q), d), 1, "U: the pairs form too");
+    assert_eq(Uu_a(p), 0 - 1, "U: the word itself, all 64 bits");
+    assert_eq(vec_get(Uu_v(q), 0), 1 << 63, "U: a Vec's element");
+    assert_eq(Uu_r(p, 3), 0 - 6, "U: an array's element");
+    assert_eq(Uu_k(p), 0 - 7, "U: the field after them");
+    d = "{\"a\":12.9,\"r\":[\"1\",1e3,true,7]}";
+    p = Uu_from_json_str(d);
+    q = Uu_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(Uu_a(p) * 100 + Uu_r(p, 1) * 10 + Uu_r(p, 3), 1217, "U: the integer prefix, 0 for a string or a bool");
+    assert_eq(streq(uu_text(p), uu_text(q)), 1, "U: ... in both decoders");
+    assert_eq(Uu_from_json_str("{\"r\":[1,2,3]}"), 0, "U: an array one short is refused");
+    return 0;
 }
 
 fn rows(): i64 {
@@ -119,5 +180,6 @@ fn rows(): i64 {
 }
 alloc_init();
 rows();
+u64_rows();
 var r = assert_summary();
 syscall(SYS_EXIT, r);

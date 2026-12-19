@@ -30,17 +30,19 @@ fn PP_DFIELD_ZX(S, fi): i64 {
 # 6.7.10 (B7-3) — the JSON codecs' classes, one classifier for the three (Serialize, the pairs
 # decoder, the single-pass scanner), through the parser's vocabulary as the offset table is; each
 # was an i-only / f64-only byte ladder. PP_DFIELD_INT: a builtin integer field's access width in
-# bits — 8 / 16 / 32 / 64 for i8..i64 and u8 / u16 / u32 — else 0 (f32 / f64 / bool have their own
-# arms; a struct, Str, Vec, cstring, enum or untyped field is no builtin integer). A `u64` is 0: it
-# stays outside the codecs as through 6.7.9 (`u64_to_json` undefined) — `str_builder_add_int`
-# would write 2^63 and over as negative. CHANGELOG [6.7.10]
+# bits — 8 / 16 / 32 / 64 for i8..i64 and u8..u64 — else 0 (f32 / f64 / bool have their own
+# arms; a struct, Str, Vec, cstring, enum or untyped field is no builtin integer). CHANGELOG [6.7.10]
+# 6.7.23 (agent default a12): a `u64` too. The decoders' digits already fill all 64 bits; its writer is
+# `_cy_enc_u64` (PP_DU64_ONE), `str_builder_add_int` writing 2^63 and over as negative. CHANGELOG [6.7.23]
 fn PP_DFIELD_INT(S, fi): i64 {
     var c = _tn_scalar(load64(PP_DFT(S, fi)));
     var ek = _ek_of_code(c);
     if ((ek & 0x20) != 0) { return 0; }
-    var w = _ek_w(ek);
-    if (w == 8) { if (_tn_class(c) == 2) { return 0; } }
-    return w * 8;
+    return _ek_w(ek) * 8;
+}
+# 1 when field `fi`'s type (an array's element) is `u64`.
+fn PP_DFIELD_U64(S, fi): i64 {
+    return (load64(PP_DFT(S, fi)) & 0xFFFFFFFF) == 0x00343675;
 }
 # The float kind of field `fi`: 1 f64, 2 f32, else 0 (a bool is not a float here).
 fn PP_DFIELD_FLT(S, fi): i64 {

@@ -33,6 +33,7 @@
 #   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
 #   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
 #   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
+#   u64, u64[2], Vec<u64>  128 each (6.7.23: no u64 field built before)
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -89,12 +90,17 @@ gen() {
     k=$1; mid=$2
     W=''
     isv=0
-    case $k in vi|vf|vp|ve) isv=1 ;; esac
+    case $k in vi|vf|vp|ve|vu) isv=1 ;; esac
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i8)   ty=': i8';          z='0';     V='str_builder_add_int(sb, i % 200 - 100);' ;;
         u32)  ty=': u32';         z='0';     V='str_builder_add_int(sb, 4000000000 - i);' ;;
+        u64)  ty=': u64';         z='0';     V='str_builder_add_cstr(sb, "184467440737095510"); str_builder_add_int(sb, 10 + i % 90);' ;;
+        au)   ty=': u64[2]';      z='[0,0]'
+              V='str_builder_add_cstr(sb, "[9223372036854775808,"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "]");' ;;
+        vu)   ty=': Vec<u64>';    z='[]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",18446744073709551615]");' ;;
         f64)  ty=': f64';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
         f32)  ty=': f32';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
         bool) ty=': bool';        z='false'; V='if (i % 2 == 0) { str_builder_add_cstr(sb, "true"); } else { str_builder_add_cstr(sb, "false"); }' ;;
@@ -254,6 +260,9 @@ row un 98 'untyped'
 row i64 98 'i64'
 row i8 98 'i8'
 row u32 98 'u32'
+row u64 128 'u64'
+row au 128 'u64[2]'
+row vu 128 'Vec<u64>'
 row f64 47 'f64'
 row f32 47 'f32'
 row bool 164 'bool'
@@ -272,7 +281,7 @@ row as 128 'pt[2]'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 76 ]; then bad "the rows reached $total verdicts (want 76: 19 rows x 4 legs)"; fi
+if [ "$total" -ne 88 ]; then bad "the rows reached $total verdicts (want 88: 22 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

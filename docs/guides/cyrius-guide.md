@@ -5086,7 +5086,7 @@ fn demo(): i64 {
 ```
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended), `u8`
-/ `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
+/ `u16` / `u32` / `u64`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
 or a `#derive`d struct (a JSON array), a fixed array `T[N]` (a JSON array of exactly N elements, 6.7.22:
 below), or a nested `#derive`d struct (an object). A field typed with a `#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
 of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
@@ -5128,13 +5128,16 @@ calling `T_from_json` defines (a nested type no derive registered, below). Throu
 of it written by name and decoded empty — and in the include-chain shape, where the deeper file's
 derives expanded last, a field of two or more variants was refused by the layout check. A nested STRUCT
 derived below the struct is refused, in one file or across files (`struct field type 'B' is declared
-after its use`). A `u64` field is not supported (the build fails naming `u64_to_json`), nor is
-`Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
+after its use`). A `Vec<Str>` field is not supported. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
 `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
   does (`300` into a `u8` is 44) — no range check, as for `i8`..`i32`.
+- **`u64`** (6.7.23) is written unsigned and read exactly over its whole range, as a field, a `u64[N]` and a
+  `Vec<u64>` (`18446744073709551615` is 2^64 - 1, all bits set); an `i64` beside it stays signed. A number past the
+  range wraps, as a narrower field's does. Through 6.7.22 a `u64` field was refused (`undefined function
+  'u64_to_json'`), and so was a `Vec` of any unsigned type; a hand-written `u64_to_json` is no longer called.
 - **`f32`** is written widened to f64, through bayan's f64 printer: 0.1f is `0.10000000149011612`,
   1.5f `1.5`. Decoding parses an f64 and rounds it to the nearest f32, so every value written comes
   back bit for bit, and a hand-written `0.1` decodes to 0.1f.
@@ -5165,7 +5168,9 @@ exceeded`), of any of the kinds above in any mix, and its codecs build at that s
 x86 Mach-O) holds at most 1023 jump targets, so a struct of more than 76 `Str` fields, 42 `cstring`,
 98 integers, 47 `f64` / `f32`, 164 `bool` or nested structs, 109 `Vec` of integers or `f64`, 23
 `Vec<#derive struct>` or 247 fields typed with a struct no derive registered was refused there with `function exceeds 1023 jump targets (x86 LASE cap) -
-split the function`, a function the user could not split (aarch64 and cx built it). A struct needs
+split the function`, a function the user could not split (aarch64 and cx built it). The names in a derived
+declaration (its own, its fields', its variants', their types') may be of any length; through 6.7.22 one of 32 bytes or
+more was refused (`#derive field name too long (max 31 bytes)`). A struct needs
 at least one field for its codecs: `#derive(Serialize)` / `#derive(Deserialize)` on a struct with
 none is refused by name (`... applies to a struct with fields; E has none`; through 6.7.18 the
 build failed with `unexpected else`); `#derive(accessors)` alone on it builds and emits nothing.
@@ -5200,9 +5205,9 @@ gave 15, `1e3` 13, `{"a":1}` 1).
 
 **An array field `w: T[N]` is a JSON array of exactly N elements** (6.7.22), in order, as serde writes a `[T; N]`:
 `struct Ledger { id; w: f32[3]; }` is `{"id":7,"w":[1.5,0.0,-2.0]}`. An element is written and read as a field of
-its type is, so `T` is `i8`..`i64`, `u8`..`u32`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
+its type is, so `T` is `i8`..`i64`, `u8`..`u64`, `f64`, `f32`, `bool`, or a struct a `#derive(Serialize)` /
 `#derive(Deserialize)` above registered (each element an object, as a nested struct's is; one that is no object is left 0
-whole); a `u64` element has no codec, as a `u64` field has none, and is refused by name, as any other type is. Both decoders refuse the document (they return 0) when the array holds fewer or more
+whole); any other type is refused by name. Both decoders refuse the document (they return 0) when the array holds fewer or more
 than N elements, or when an element or a comma is missing (`[1,,3]`, `[1,2,]`): a fixed array has no other length to
 take. An element of another shape reads 0 by the scalar rule below and still counts (`["x",2]` into an `i64[2]` gives
 0 and 2). A missing key, or a value that is no array (`null`, a number, an object), leaves every element 0, as it
