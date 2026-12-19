@@ -79,7 +79,8 @@ done
 # the IR=3-built compiler rejected its own source with bogus "fn return type must be struct
 # or i8/..." errors and emitted 0 bytes.
 # 6.7.22: the reference is the compiler under test; a $CYCC that is not src/'s fixpoint yet (one step from a
-# changed source) is compared by what it makes of src/ instead. build/cycc itself gets no such second chance.
+# changed source) is compared by what it makes of src/ instead. build/cycc itself gets no such second chance,
+# however $CYCC spells it (./build/cycc, a symlink, a copy): the bytes are compared, not the path.
 echo "axis 3 — an IR=3-built cycc reproduces the default-built one byte-identically (its OWN bytes differ, ~+4.7%):"
 cat src/main.cyr | CYRIUS_IR=3 "$CC" > "$D/ir3cc" 2>/dev/null || true
 if [ ! -s "$D/ir3cc" ]; then
@@ -89,7 +90,7 @@ else
     cat src/main.cyr | "$D/ir3cc" > "$D/gen2" 2>/dev/null || true
     same=no
     if cmp -s "$D/gen2" "$CC"; then same=yes
-    elif [ "$CC" != "$ROOT/build/cycc" ] && "$CC" < src/main.cyr > "$D/gen1" 2>/dev/null && [ -s "$D/gen1" ]; then
+    elif ! cmp -s "$CC" "$ROOT/build/cycc" && "$CC" < src/main.cyr > "$D/gen1" 2>/dev/null && [ -s "$D/gen1" ]; then
         if cmp -s "$D/gen2" "$D/gen1"; then same=yes; fi
     fi
     if [ "$same" = yes ]; then

@@ -181,10 +181,11 @@ if [ ! -s "$D/gen" ]; then
 else
     chmod +x "$D/gen"
     # 6.7.22: a $CYCC that is not src/'s fixpoint yet (one step from a changed source) is judged on its
-    # second generation; build/cycc itself gets no such second chance.
+    # second generation; build/cycc itself gets no such second chance, however $CYCC spells it
+    # (./build/cycc, a symlink, a copy): the bytes are compared, not the path.
     same=no
     if cmp -s "$D/gen" "$CC"; then same=yes
-    elif [ "$CC" != "$ROOT/build/cycc" ] && "$D/gen" < src/main.cyr > "$D/gen2" 2>/dev/null; then
+    elif ! cmp -s "$CC" "$ROOT/build/cycc" && "$D/gen" < src/main.cyr > "$D/gen2" 2>/dev/null; then
         if cmp -s "$D/gen" "$D/gen2"; then same=yes; fi
     fi
     check "cycc(src) is the compiler under test, or its own fixpoint" "yes" "$same"
