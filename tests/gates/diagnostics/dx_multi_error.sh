@@ -4,6 +4,7 @@
 # crashes/hangs on malformed input. Guards the _panic/_sync_skip mechanism, the
 # _had_error output gate (EMITELF x2 + cx) + per-fork exit, and the PEEKT anti-hang
 # watchdog. (Robustness vs byte-mutated input is the VR-02 parser-fuzz gate's job.)
+# mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: dx_multi_error: cannot cd to $ROOT"; exit 1; }
@@ -477,7 +478,6 @@ cascade_legs BN10 1 'struct B { a: i64 5; z: i64; }\n'"$BU" "1:19: expected iden
 # BN11-BN18 (6.7.22) — a classic-for step reads its first token as a name with no "expected" before it. BN11-BN14 a number
 #     past the pool's end, rc 139 on every leg through this lane's c7354e17a; BN15 one inside it (it was "undefined variable
 #     'in'"); BN16 a float, BN17 a string; BN18 the control, a builtin's call keeps "expected '='".
-# mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
 bnf() {   # <row> <step> <message>
     cascade_legs "$1" 1 'fn f(): i64 { var p: i64[2]; for (var i = 0; i < 3; '"$2"') { i += 1; } return 0; }\n' "1:$3"
 }
