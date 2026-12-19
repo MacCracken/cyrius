@@ -832,6 +832,14 @@ Repair release 4.
 - `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, gets that
   leaf in its sidecar.
 
+#### lib/regex.cyr: a repeated group keeps its number (the user's decision f6, 2026-12-18; lane finds)
+
+- **Answers differently:** `regex_group_start` / `regex_group_end` and the `caps` of `regex_search_a` / `regex_match_a`, for a
+  pattern that repeats a capture group with `{..}`. The copies were groups of their own: a program that read `b` of
+  `(a){2}(b)` as group 3 reads group 2 now, and group 1 is the last `a`, not the first. Number the groups by their `(` in
+  the pattern. `(?:..)`, `*`, `+` and `?` are as they were, and so is what a pattern matches.
+- **Compiles now:** a pattern refused because its copies passed nine groups, such as `(a){10}` or `(\d+)(\.(\d+)){4}`.
+
 #### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
 
 - **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
