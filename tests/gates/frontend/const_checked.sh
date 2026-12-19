@@ -308,7 +308,7 @@ exits g5b 7 "G5b: a Pair<i64, Vec<Vec<i64>>> parameter (the \`>>>\` close)" "${P
 exits g6 47 "G6: a default holding \`<\` (c = 1 < 2) is one parameter" "${PR}const fn pick(p: Pair<i64, i64>, c = 1 < 2, b = 5) { return c * 10 + b; }\nconst N = pick(0);\nconst M = pick(0, 0, 2);\nsyscall(60, N * 3 + M);\n"
 exits g7 49 "G7: the default fill and the named form after a Pair<i64, i64> parameter" "${PR}const fn pick(p: Pair<i64, i64>, b = 4) { return b; }\nconst N = pick(0);\nconst M = pick(b: 9, p: 0);\nsyscall(60, N * 10 + M);\n"
 # A (6.7.13) — a refused annotation is one error, the const still bound
-AN="a const takes no type annotation: its type is its value's"
+AN="a const takes no type annotation but ': f32': its type is its value's"
 refused lc1 "1:22: $AN" "LC1: the filed repro, a local const k: i64 = 3 then return k" 'fn f(): i64 { const k: i64 = 3; return k; }\nsyscall(60, f());\n'
 refused lc2 "2:48: $AN" "LC2: in a closure body (the enclosing fn has a k)" 'include "lib/fnptr.cyr"\nfn f(): i64 { var k = 5; var cl = |n| { const k: i64 = 3; return k + n; }; return fncall1(cl, 1) + k; }\nsyscall(60, f());\n'
 refused lc3 "2:8: $AN" "LC3: a top-level const K: i64 = 3 read above and below it" 'fn f(): i64 { return K; }\nconst K: i64 = 3;\nfn g(): i64 { return K + 1; }\nvar a[K];\nsyscall(60, f() + g());\n'
@@ -327,6 +327,26 @@ refusedn lc5t 2 "LC5t: the top-level form, read above and below" 'fn f(): i64 { 
 refusedn lc5n 2 "LC5n: the next statement still reports its own error" 'fn f(): i64 { const k: i64 = 3; var y = nope; return k; }\nsyscall(60, f());\n' "1:22: $AN" "1:41: undefined variable 'nope'"
 exits lc6 3 "LC6: the unannotated local const, unchanged" 'fn f(): i64 { const k = 3; return k; }\nsyscall(60, f());\n'
 exits lc6t 7 "LC6t: the unannotated top-level const read above and below, unchanged" 'fn f(): i64 { return K; }\nconst K = 3;\nfn g(): i64 { return K + 1; }\nsyscall(60, f() + g());\n'
+# F (6.7.23, the user's D21, 2026-12-19) — `: f32` is the only annotation a const takes (values: tests/tcyr/crossos/
+# f32_const.tcyr). MUTATION: the compiler before it -> RED f1 f2 f3 (refused) and every row quoting the new text.
+exits f1 99 "F1: the issue's \`const K: f32 = 0.99;\`, K an f32" 'const K: f32 = 0.99;\nsyscall(60, f64_to(f32_to(K * 100.0 + 0.5)));\n'
+exits f2 5 "F2: a local one, and one in a const fn" 'const fn h(x: f32): f32 { const S: f32 = 0.5; return x * S; }\nfn f(): i64 { const L: f32 = 4.0; const M: f32 = h(L) * 2.0; return f64_to(f32_to(M + 1.0)); }\nsyscall(60, f());\n'
+exits f3 7 "F3: \`pub const K: f32\`, read above it" 'fn f(): i64 { return f64_to(f32_to(K * 2.0)); }\npub const K: f32 = 3.5;\nsyscall(60, f());\n'
+refused f4 "1:8: $AN" "F4: const D: f64 = 0.5" 'const D: f64 = 0.5;\nsyscall(60, 1);\n'
+refused f5 "1:8: $AN" "F5: const N: i32 = 5" 'const N: i32 = 5;\nsyscall(60, N);\n'
+refused f6 "1:8: $AN" "F6: const K: f32x, a name that only begins like it" 'const K: f32x = 0.5;\nsyscall(60, 1);\n'
+refused f7 "1:8: $AN" "F7: const K: *f32" 'const K: *f32 = 0;\nsyscall(60, 1);\n'
+refused f8 "2:8: $AN" "F8: a program's own struct f32 is its struct" 'struct f32 { a; }\nconst K: f32 = 0.5;\nsyscall(60, 1);\n'
+refused f9 "1:16: const 'K' is an f32, and its value is a string" "F9: a string" 'const K: f32 = "ab";\nsyscall(60, 1);\n'
+refused f10 "1:16: const 'K' is an f32, and its value is a bool" "F10: a bool" 'const K: f32 = true;\nsyscall(60, 1);\n'
+refused f11 "1:30: const 'L' is an f32, and its value is a string" "F11: a local one" 'fn f(): i64 { const L: f32 = "ab"; return 1; }\nsyscall(60, f());\n'
+refused f12 "a NaN in compile-time f32 arithmetic" "F12: 0.0 / 0.0 at f32" 'const Z: f32 = 0.0;\nconst Y = Z / Z;\nsyscall(60, 1);\n'
+refused f13 "an f32 value initializes only an f64 or f32 array element" "F13: an f32 const in an integer list" 'const K: f32 = 0.5;\nvar a: i64[1] = { K };\nsyscall(60, 1);\n'
+refused f14 "if expression branches differ in type: an f64 here, an f32 before it" "F14: an f32 and an f64 branch" 'const K: f32 = 0.5;\nconst D = 0.5;\nconst Y = if (1 == 1) { K } else { D };\nsyscall(60, 1);\n'
+refused f15 "parameter 'x' of 'g' is untyped: a float default needs it declared" "F15: an untyped parameter's default" "const K: f32 = 0.5;\nfn g(a, x = K): i64 { return a; }\nsyscall(60, g(1));\n"
+exits f16 1 "F16: an integer keeps its bits" 'const K: f32 = 1;\nvar x: f32 = K;\nsyscall(60, load32(&x));\n'
+n=$(grep -c "^warning:<source>:1:16: an integer stored into an f64/f32 slot keeps its integer bits" "$T/f16.err")
+[ "$n" -eq 1 ] && ok "F16: ... with a var's warning, once, at the value" || bad "F16: $n such warnings at 1:16: $(grep '^warning' "$T/f16.err" | head -2 | tr '\n' '|')"
 # S (6.7.14) — a refused const does not hold the cascade latch: each evaluation prints its own error,
 # and pass 2 starts unlatched (issues/archived/2026-10-09-const-sweep-swallows-later-const-errors.md's table)
 cp "$ROOT/docs/development/issues/repros/2026-10-09-const-sweep-swallows-later-const-errors.cyr" "$T/s0.cyr"

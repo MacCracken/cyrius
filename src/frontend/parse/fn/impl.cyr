@@ -241,6 +241,8 @@ fn _infer_conc_at(S, ptr): i64 {
                 if (_ic_ret != 0) { return _ic_ret; }
             }
         } else {
+            var _ic_ck = _ic_cst(S, _ic_noff);   # 6.7.23: a float const's name is its literal
+            if (_ic_ck != 0) { return _ic_ck; }
             var _ic_lli = FINDLOCAL(S, _ic_noff);
             if (_ic_lli >= 0) {
                 var _ic_lt = GLTYPE(S, _ic_lli);
@@ -907,6 +909,16 @@ fn _ic_flit(S): i64 {
     var nt = TOKTYP(S, GTI(S) + 1);
     if (nt == 31 || nt == 11) { return 0 - 9; }
     return 0 - 8;
+}
+# 6.7.23 — and an f64 / f32 const's name, the whole argument: f64 (-9) / f32 (-10), as the literal it is read as. `gid(K)`
+# with `const K = 1.5;` ran the i64 instance, so `gid(K) * 2.0` was integer arithmetic on its bits. CHANGELOG [6.7.23]
+fn _ic_cst(S, noff): i64 {
+    var nt = TOKTYP(S, GTI(S) + 1);
+    if (nt != 31) { if (nt != 11) { return 0; } }
+    var k = _cst_fkind(S, noff);
+    if (k == 1) { return 0 - 9; }
+    if (k == 2) { return 0 - 10; }
+    return 0;
 }
 fn _is_ptr_param(S, li): i64 {
     if (li < 0) { return 0; }

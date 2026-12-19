@@ -79,6 +79,13 @@ does or builds; never a per-repo worklist.*
   that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
 - An f64 value returned in such an element, or from a `: f32` fn, rounds. `a, b = f();` takes an f32 variable.
 
+**`const K: f32 = 0.99;` (the user's D21, 2026-12-19)**
+- Compiles, and K is an f32 wherever it is used: a `var K = 0x3F7D70A4;` or a typed global standing in for one can be the
+  const. `: f32` is the only annotation; the refusal of any other now names it, so a script that matches *a const takes no
+  type annotation: its type is its value's* changes to *.. but ': f32': its type is its value's*.
+- A float const's name as a generic's whole argument binds the float, as its literal does: `gid(KF)` with
+  `const KF = 1.5;` reached the i64 instance, so `gid(KF) * 2.0` was integer arithmetic on the bits.
+
 **An operator fn's `: f64` / `: f32` result is that float**
 - With `fn mul(self, o: V): f64` (a dot product), `(v * w) * 2.0`, `v * w + v * w`, `-(v * w)` and `v * w < 3.0` compute on
   the value. Each worked on the double's bits as an integer, the sum and the negation without a warning. The fn called by

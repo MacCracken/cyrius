@@ -9145,6 +9145,7 @@ global), while `x` alone in the same closure was the capture.
 ```
 const LIMIT = 7;                  # an integer
 const PI = 3.14159;               # an f64
+const GAIN: f32 = 0.99;           # an f32 (6.7.23): the one annotation a const takes
 const NAME = "cyrius";            # a string
 const BUF = LIMIT * 64;           # from other consts (in any order)
 
@@ -9177,7 +9178,10 @@ fn f(v): i64 {
   "undefined variable", a const context "expected ';'"). A statement that
   only names it (`N;`, `N + 1;`, a `for` step `N`) assigns nothing: it is the syntax error any
   name gets there, `expected '='` (6.7.14; it said "cannot assign to const 'N'").
-  It takes no type annotation: its type is its value's (`const H = 1.5;` is an f64).
+  Its type is its value's (`const H = 1.5;` is an f64), and it takes one annotation, **`: f32` (6.7.23, the user's
+  decision, 2026-12-19)**: `const K: f32 = 0.99;` is an f32 wherever it is read, its literal rounded once from its
+  digits, an f64 value rounded, an integer keeping its bits with the warning a `var` gives. So is a const computed from
+  f32s, `const K2 = K * 2.0;`. Any other annotation is refused (`const N: i32 = 5;`, `const D: f64 = 0.5;`).
 - **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
   above their declaration and in any order (a const defined in terms of itself is refused);
   `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
@@ -9208,7 +9212,8 @@ fn f(v): i64 {
   fn's call or a method call (`a.m(..)`, refused naming the rule, 6.7.15; `a.m<T>(..)` too, 6.7.16), a transcendental
   builtin, a generic const fn.
 - **The same answer as run time.** Typing is the runtime's: an operator takes its f64 form when
-  its LEFT operand is f64, and an integer right operand contributes its bits. f64 is computed
+  its LEFT operand is f64 (its f32 form when it is f32, a literal beside an f32 being one, 6.7.23), and an integer
+  right operand contributes its bits. f64 is computed
   by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
   with x86-64 and AArch64 — round to nearest even, subnormals, infinities, signed zeros. A NaN
   is refused (its bits differ between targets), as are division by zero, an f64 out of the

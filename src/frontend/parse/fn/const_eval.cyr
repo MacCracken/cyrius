@@ -1049,7 +1049,7 @@ fn _ce_cop(S): i64 {
     }
     return 0;
 }
-# `var NAME [: T] = e;` (isc 0) or `const NAME = e;` (isc 1) inside a const fn body.
+# `var NAME [: T] = e;` (isc 0) or `const NAME [: f32] = e;` (isc 1) inside a const fn body.
 fn _ce_var(S, isc): i64 {
     _ce_ti = _ce_ti + 1;
     if (TOKTYP(S, _ce_ti) != 2) { _ce_expect(S, 2); return 0; }
@@ -1058,7 +1058,7 @@ fn _ce_var(S, isc): i64 {
     var w = 8;
     var dk = 0;
     if (TOKTYP(S, _ce_ti) == 49) {
-        if (isc == 1) { _ce_bad(S, "a const takes no type annotation: its type is its value's", 57); return 0; }
+        if (isc == 1) { if (_cst_ann_f32(S, _ce_ti) == 0) { _ce_bad(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg())); return 0; } }
         if (TOKTYP(S, _ce_ti + 1) == 10) { _ce_bad(S, "a tuple in a const fn: its locals are i64, i32, i16, i8, f32, f64 or bool", 73); return 0; }   # 6.7.7 (R5)
         w = _ce_type_w(S, _ce_ti + 1);
         if (w == 0) { _ce_badn(S, "type ", TOKVAL(S, _ce_ti + 1), " in a const fn: its locals are i64, i32, i16, i8, f32, f64 or bool"); return 0; }
@@ -1073,6 +1073,7 @@ fn _ce_var(S, isc): i64 {
     var k = _ce_k;
     _ce_expect(S, 5);
     if (_ce_err == 1) { return 0; }
+    if (isc == 1) { if (dk == 5) { if (k != 2) { v = _ce_slot(v, k, 5, _ce_b32); k = 5; } } }   # its run-time body refuses a string
     if (isc == 0) {
         if (k != 2) { v = _ce_slot(v, k, dk, _ce_b32); k = dk; }
         if (k == 0) { v = _ce_narrow(v, w); }
@@ -1607,6 +1608,7 @@ fn _ce_nparams(S, op): i64 {
 # ── top-level consts ──────────────────────────────────────────────────────────────────────────────
 # `_cst_tab` (8 words): name, initializer token, declaration token, var slot, state (0 new, 1
 # being evaluated, 2 done, 3 refused), kind, value, float-literal index (an f64 const's, else -1).
+# `const K: f32 = e;` is read by its tokens (`_cst_ann_f32`, 6.7.23).
 # A refused annotation, `const K: T = e;`, is recorded too (its initializer after the `=`, the
 # refusal reported once, by `_cst_record`): an unrecorded K made every read of it, above or below,
 # a second error, "undefined variable 'K'". CHANGELOG [6.7.13]
@@ -1650,13 +1652,47 @@ fn _cst_ann_eq(S, q): i64 {
     }
     return 0;
 }
-# "a const takes no type annotation" at the `:` (token q), once and in sync: the latch is left as
+# ⛔ 6.7.23 (D21, the user's decision, 2026-12-19) — `const K: f32 = 0.99;` IS AN f32 CONSTANT, and `: f32` is the only
+# annotation a const takes. Its value goes into an f32 slot as a `var`'s does (`_cst_f32_val`), so a literal is rounded
+# once from its digits, and K is an f32 wherever it is read. 1 = the `:` at token q opens that annotation, its `=`
+# following. A program's own `struct f32` is its struct here as everywhere. CHANGELOG [6.7.23]
+fn _cst_ann_f32(S, q): i64 {
+    if (TOKTYP(S, q) != 49) { return 0; }
+    if (TOKTYP(S, q + 1) != 2) { return 0; }
+    if (TOKTYP(S, q + 2) != 4) { return 0; }
+    var noff = TOKVAL(S, q + 1);
+    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFF) != 0x00323366) { return 0; }   # "f32\0"
+    if (_declared_any(S, noff) == 1) { return 0; }
+    return 1;
+}
+# The f32 const `name`'s value: `v` of kind `k`, just evaluated from token `ti`. An integer keeps its bits, with the
+# warning a `var` gives; a string or a bool is refused (`_ce_err` set). Its kind is 5. CHANGELOG [6.7.23]
+fn _cst_f32_val(S, k, v, ti, name): i64 {
+    if (k == 2 || k == 3) {
+        var pw = _panic;
+        _panic = 0;
+        if (k == 2) { _bnd_err_at(S, ti, "const ", name, " is an f32, and its value is a string", 0 - 1); }
+        else { _bnd_err_at(S, ti, "const ", name, " is an f32, and its value is a bool", 0 - 1); }
+        _panic = pw;
+        _ce_err = 1;
+        return 0;
+    }
+    if (k == 0) { if (_ic_val_k(v, 2) == 1) {
+            var sv = GTI(S);
+            STI(S, ti);
+            _FLT_TYPE_WARN(S, 4);
+            STI(S, sv);
+        } }
+    return _ce_slot(v, k, 5, _ce_b32);
+}
+fn _cst_ann_msg(): i64 { return "a const takes no type annotation but ': f32': its type is its value's"; }
+# "a const takes no type annotation .." at the `:` (token q), once and in sync: the latch is left as
 # it was, so the const is still bound and the statement after it reports its own errors.
 fn _cst_ann_err(S, q): i64 {
     var sv = GTI(S);
     var p0 = _panic;
     STI(S, q);
-    ERR_MSG(S, "a const takes no type annotation: its type is its value's", 57);
+    ERR_MSG(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg()));
     STI(S, sv);
     if (p0 == 0) { _panic = 0; }
     return 0;
@@ -1675,7 +1711,7 @@ fn _cst_record(S, p, ini): i64 {
     S64(e, name);
     S64(e + 8, ini);
     S64(e + 16, p);
-    if (TOKTYP(S, p + 2) == 49) { _cst_ann_err(S, p + 2); }
+    if (TOKTYP(S, p + 2) == 49) { if (_cst_ann_f32(S, p + 2) == 0) { _cst_ann_err(S, p + 2); } }
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, name);
     S64(_vars_base + vcnt * 8, 0);
@@ -1836,6 +1872,14 @@ fn _cst_eval(S, ci): i64 {
             bad = 1;
         }
     }
+    if (bad == 0) { if (_cst_ann_f32(S, L64(e + 16) + 2) == 1) {   # 6.7.23 (D21)
+            var se = _ce_err;
+            _ce_err = 0;
+            v = _cst_f32_val(S, k, v, L64(e + 8), L64(e));
+            k = 5;
+            bad = _ce_err;
+            _ce_err = se;
+        } }
     var vi = L64(e + 24);
     if (bad == 1) {
         S64(e + 32, 3); S64(e + 40, 0); S64(e + 48, 0);
@@ -1993,24 +2037,26 @@ fn _cst_read_global(S, vi): i64 {
     _cst_emit_val(S, L64(e + 40), L64(e + 48), L64(e + 56));
     return 1;
 }
-# 1 iff `noff` here reads an f64 const, in the order a name's read resolves it (`_pf_ident`): a local const, a local, a
-# closure's capture, a top-level const. CHANGELOG [6.7.23]
-fn _cst_is_f64(S, noff): i64 {
+# The float kind of the const `noff` reads here (1 f64, 2 f32), 0 for any other name, in the order a name's read resolves
+# it (`_pf_ident`): a local const, a local, a closure's capture, a top-level const. CHANGELOG [6.7.23]
+fn _cst_fkind(S, noff): i64 {
     if (_lc_n > 0) {
         var lc = _lc_find(S, noff);
-        if (lc >= 0) {
-            if (L64(_lc_tab + lc * 48 + 24) == 1) { return 1; }
-            return 0;
-        }
+        if (lc >= 0) { return _cst_kfk(L64(_lc_tab + lc * 48 + 24)); }
     }
     if (_cst_n == 0) { return 0; }
     if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
     if (_cl_snap_find(S, noff) >= 0) { return 0; }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
-    if (_cst_vkind(S, vi) == 2) { return 1; }
+    return _cst_kfk(_cst_vkind(S, vi) - 1);
+}
+fn _cst_kfk(k): i64 {
+    if (k == 1) { return 1; }
+    if (k == 5) { return 2; }
     return 0;
 }
+fn _cst_is_f64(S, noff): i64 { return _cst_fkind(S, noff) == 1; }
 # 1 iff `noff` here names a const (a local one, or a top-level one no local var hides).
 fn _cst_named(S, noff): i64 {
     if (_lc_n > 0) { if (_lc_find(S, noff) >= 0) { return 1; } }
@@ -2200,17 +2246,20 @@ fn _cst_stmt(S): i64 {
     var name = PEEKV(S);
     _RSV_INTRINSIC_DECL(S, name, GTI(S), 0);
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) == 49) {   # refused, then bound as `const NAME = e;` (6.7.13: no cascade at its reads)
+    var af = _cst_ann_f32(S, GTI(S));   # 6.7.23 (D21): `: f32`
+    if (PEEKT(S) == 49) {   # any other: refused, then bound as `const NAME = e;` (6.7.13: no cascade at its reads)
         var q = _cst_ann_eq(S, GTI(S));
-        if (q == 0) { ERR_MSG(S, "a const takes no type annotation: its type is its value's", 57); return 0; }
-        _cst_ann_err(S, GTI(S));
+        if (q == 0) { ERR_MSG(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg())); return 0; }
+        if (af == 0) { _cst_ann_err(S, GTI(S)); }
         STI(S, q);
     }
     if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); return 0; }
     STI(S, GTI(S) + 1);
     _lc_dup_check(S, name, ti + 1);
+    var vt = GTI(S);
     var v = _ce_eval_here(S);
     var k = _ce_k;
+    if (_ce_err == 0) { if (af == 1) { v = _cst_f32_val(S, k, v, vt, name); k = 5; } }
     if (_ce_err == 1) { v = 0; k = 0; }
     _expect_step(S, 5);
     _lc_push(S, name, k, v, ti + 1);
