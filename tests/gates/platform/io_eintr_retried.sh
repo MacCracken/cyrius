@@ -36,7 +36,7 @@
 #   M6 _net_wait_ms without its `lim > _NET_WAIT_MS_MAX -> no limit` clamp -> the 2^62 row, x86 and
 #      a64 (2^62 x 10^6 wraps the deadline to "now": 0 at the first wake) (the 6.7.19 net review)
 #
-# Exit 0 green, 1 a failed row; a missing qemu-aarch64 SKIPs that leg by name (the native leg ran).
+# Exit 0 green, 1 a failed row, 77 the aarch64 leg skipped by name for want of qemu-aarch64 (it exited 0: 6.7.22).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: io_eintr_retried: cannot cd to $R"; exit 1; }
@@ -44,7 +44,7 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: io_eintr_retried: mktemp -d faile
 trap 'rm -rf "$T"' EXIT
 CC="${CYCC:-$R/build/cycc}"
 [ -x "$CC" ] || { echo "FAIL io_eintr_retried: no compiler at $CC"; exit 1; }
-fails=0
+fails=0; skips=0
 
 # <compiler> <tcyr> <floor> <runner or ""> <leg>
 _row() {
@@ -84,12 +84,13 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
         fails=$((fails + 1))
     fi
 else
-    echo "  SKIP io_eintr_retried aarch64: qemu-aarch64 not installed (the x86_64 leg ran)"
+    echo "  SKIP io_eintr_retried aarch64: qemu-aarch64 not installed (the x86_64 leg ran)"; skips=$((skips + 1))
 fi
 
 if [ "$fails" -ne 0 ]; then
     echo "FAIL io_eintr_retried: $fails row(s)"
     exit 1
 fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: io_eintr_retried — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS io_eintr_retried"
 exit 0

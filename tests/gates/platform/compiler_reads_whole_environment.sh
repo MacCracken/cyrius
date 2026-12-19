@@ -54,7 +54,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: compiler_reads_whole_environment: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 ulimit -c 0
-fail=0; rows=0
+fail=0; rows=0; skips=0
 bad() { echo "  FAIL: compiler_reads_whole_environment $1"; fail=$((fail + 1)); }
 row() { rows=$((rows + 1)); }
 pad() { head -c "$1" /dev/zero | tr '\0' x; }
@@ -96,7 +96,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     AF="$AF
 native_qemu|qemu-aarch64 $T/a64n"
 else
-    echo "  SKIP (named): native aarch64 row — qemu-aarch64 is not installed"
+    echo "  SKIP (named): native aarch64 row — qemu-aarch64 is not installed"; skips=$((skips + 1))   # 77 at the end: 6.7.22
 fi
 printf '%s\n' "$AF" | while IFS='|' read -r l c; do
     env -i PAD="$BIG" CYRIUS_PIE=1 $c < "$T/m.cyr" > "$T/a" 2>/dev/null
@@ -183,5 +183,6 @@ for k in par:CYRIUS_ALLOW_PARENT_INCLUDES:7 abs:CYRIUS_ALLOW_ABSOLUTE_INCLUDES:1
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL compiler_reads_whole_environment: $fail of $rows row(s) red"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: compiler_reads_whole_environment — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS compiler_reads_whole_environment: $rows rows — knobs past 8 KB honoured (x86 cycc + the seed's gen1 on the /proc fallback, aarch64 cross + native, cx), a value straddling byte 8191 read whole, a 256-byte value refused by name, READFILE's switches read once per compile"
 exit 0

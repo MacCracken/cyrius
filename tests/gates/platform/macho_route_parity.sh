@@ -45,6 +45,18 @@
 #     it healthy. This script locates `fn ESYSXLAT`, then its branch, and asserts a floor.
 #   * `cmp x8,#N` is 0xF1000000 | (N<<10) | (8<<5) | 0x1F. Dropping the Rn/Rd field silently
 #     yields plausible-but-wrong numbers. Decoded here with the full mask.
+#
+# 6.7.22 - a row commented OUT counted as routed, on both backends (the parses read comments): green with
+# fchmod's or fcntl's row disabled. Comments come off first now. CHANGELOG [6.7.22]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): an x86 row commented out, an arm64 one; a row without the Unix
+# class; a one-sided alias row; a hand-kept number in _macho_arm_routes; a declared name with no row or reason.
+# mutant: x86_row_off src/backend/x86/emit.cyr EMACHO_SYSXLAT "    _msx(S, 91, 0x200007C);" => "    # _msx(S, 91, 0x200007C);" -> "SYS_FCHMOD (x86-macOS num 91) is issued but UNROUTED in EMACHO_SYSXLAT"
+# mutant: arm_row_off src/backend/aarch64/emit.cyr ESYSXLAT "        _esx_arm(S, 52, 124);  # fchmod" => "        # _esx_arm(S, 52, 124);  # fchmod" -> "SYS_FCHMOD routed on x86=yes arm=no"
+# mutant: unclassed src/backend/x86/emit.cyr EMACHO_SYSXLAT "_msx(S, 91, 0x200007C);" => "_msx(S, 91, 0x7C);" -> "x86 row(s) decode to an out-of-range BSD number"
+# mutant: one_sided_alias src/backend/aarch64/emit.cyr ESYSXLAT "        _esx_arm(S, 1329, 329);" => "" -> "the Darwin alias 1329 is routed on ONE Mach-O backend only"
+# mutant: mirrored_again src/backend/aarch64/emit.cyr _macho_arm_routes "if (n == 1701) { return 1; }" => "if (n == 1701) { return 1; } if (n == 41) { return 1; }" -> "unexpected literal route list in _macho_arm_routes"
+# mutant: silent_declaration lib/syscalls_macos.cyr - "    SYS_FCHMOD = 91;" => "    SYS_FCHMOD = 91;\n    SYS_MEMBARRIER = 324;" -> "SYS_MEMBARRIER = 324 is declared by"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -145,7 +157,7 @@ BR_END=$(awk -v s="$BR_START" -v e="$FN_END" 'NR>s&&NR<=e&&/^        return 0;/{
 # yields plausible-but-wrong numbers). v6.5.48 replaced those 90 hand-derived triples with a
 # computed emitter, `_esx_arm(S, src, dst)`, so the numbers are now legible directly and the
 # decoder is gone. Strictly less to get wrong on both sides.
-sed -n "${BR_START},${BR_END}p" "$ARM" \
+sed -n "${BR_START},${BR_END}p" "$ARM" | sed 's/#.*//' \
   | grep -oE '_esx_arm(_atfd)?\(S, *[0-9]+, *[0-9]+' \
   | sed -E 's/_esx_arm(_atfd)?\(S, *([0-9]+), *([0-9]+)/\2 \3/' \
   | sort -n -u > "$TMP/arm_routes"
@@ -157,7 +169,7 @@ sed -n "${BR_START},${BR_END}p" "$ARM" \
 # is gone since 6.7.14).
 
 # ---------------------------------------------------------------- parse: x86 routes
-awk '/^fn EMACHO_SYSXLAT\(S\): i64 \{/{s=1} s&&/^\}/{exit} s' "$X86" \
+awk '/^fn EMACHO_SYSXLAT\(S\): i64 \{/{s=1} s&&/^\}/{exit} s' "$X86" | sed 's/#.*//' \
   | grep -oE '_msx(32)?\(S,[[:space:]]*[0-9]+,[[:space:]]*0x[0-9A-Fa-f]+\)' \
   | sed -E 's/.*S,[[:space:]]*([0-9]+),[[:space:]]*0x([0-9A-Fa-f]+)\)/\1 \2/' \
   | awk '
@@ -179,7 +191,7 @@ else bad "x86 macho route parse produced only $NX86 routes — parser is broken,
 
 # Every x86 route must carry the 0x2000000 Unix class prefix. Without it the number reaches
 # Darwin unclassed and the process dies with SIGSYS — the exact v6.5.15 fchmod bug.
-unclassed=$(awk '/^fn EMACHO_SYSXLAT\(S\): i64 \{/{s=1} s&&/^\}/{exit} s' "$X86" \
+unclassed=$(awk '/^fn EMACHO_SYSXLAT\(S\): i64 \{/{s=1} s&&/^\}/{exit} s' "$X86" | sed 's/#.*//' \
   | grep -cE '_msx(32)?\(S,[[:space:]]*[0-9]+,[[:space:]]*0x[0-9A-Fa-f]+\)' \
   | tr -d ' ' || true)
 badpfx=$(awk '{ if ($2 < 1 || $2 > 4095) print }' "$TMP/x86_routes" | wc -l | tr -d ' ')
@@ -187,8 +199,8 @@ if [ "$badpfx" -eq 0 ]; then ok "all $unclassed x86 rows carry the 0x2000000 cla
 else bad "$badpfx x86 row(s) decode to an out-of-range BSD number — missing/!wrong 0x2000000 prefix"; fi
 
 # ---------------------------------------------------------------- parse: peer constants
-grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' "$PEER_X86" | sed 's/ = / /; s/;//' | sort -u > "$TMP/peer_x86"
-grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' "$PEER_ARM" | sed 's/ = / /; s/;//' | sort -u > "$TMP/peer_arm"
+sed 's/#.*//' "$PEER_X86" | grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' | sed 's/ = / /; s/;//' | sort -u > "$TMP/peer_x86"
+sed 's/#.*//' "$PEER_ARM" | grep -oE 'SYS_[A-Z0-9_]+ = [0-9]+;' | sed 's/ = / /; s/;//' | sort -u > "$TMP/peer_arm"
 # Names a wrapper actually ISSUES. A constant nobody calls cannot break anything.
 # v6.6.8 — SCOPE WIDENED from lib/*.cyr to lib/ cbt/ programs/ tests/. The stdlib-only scan could
 # not see the `syscall(SYS_GETCWD, …)` programs/cyrius-init.cyr then had — unrouted on BOTH Macs
@@ -289,10 +301,10 @@ echo "axis 3 — _macho_arm_routes is DERIVED from ESYSXLAT, not mirrored:"
 # the drift is impossible BY CONSTRUCTION and there is no list to compare. What must be checked
 # instead is that the derivation is real: a future edit that quietly re-introduces literals would
 # restore the whole failure mode.
-DERIV=$(awk '/^fn _macho_arm_routes\(n\): i64 \{/{s=1} s&&/^\}/{exit} s' "$ARM")
-printf '%s' "$DERIV" | grep -q 'ESYSXLAT(' \
+DERIV=$(awk '/^fn _macho_arm_routes\(n\): i64 \{/{s=1} s&&/^\}/{exit} s' "$ARM" | sed 's/#.*//')
+printf '%s' "$DERIV" | grep -c 'ESYSXLAT(' > /dev/null \
   || bad "_macho_arm_routes does not replay ESYSXLAT — it is a hand-mirrored list again, which is the v6.0.65 and v6.5.16 defect both at once"
-printf '%s' "$DERIV" | grep -q '_esx_qon' \
+printf '%s' "$DERIV" | grep -c '_esx_qon' > /dev/null \
   || bad "_macho_arm_routes does not use the query mode, so its replay would EMIT into the code stream"
 # The only literals permitted are the __got reroutes parse_expr handles before ESYSXLAT sees them
 # (6.6.13: + 1701, libSystem fork through __got[7]; 6.7.22: + 1702, pthread_detach through __got[9]).

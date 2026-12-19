@@ -50,24 +50,18 @@
 #                                            D3 (wine 11.23): 41 / 1 — W7 relays 32 MiB in one
 #                                            call; W6's first relay sends 16 MiB and its 4 KiB
 #                                            would-block stops it, the file moved back
-# Whole-gate SKIP is exit 77 (no build/cycc).
+# Exit 77 = no compiler, or axis 2 without wine (6.7.22: it exited 0); axis 1 has run and passed then.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: win_send_chunk_bound: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: win_send_chunk_bound: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: win_send_chunk_bound: mktemp -d failed"; exit 1; }
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -104,7 +98,7 @@ else ok; fi
 
 # axis 2 — behaviour under wine.
 if ! command -v wine >/dev/null 2>&1; then
-    echo "  SKIP: axis 2 (no wine on PATH) — the census above still holds; cass runs the .tcyr"
+    echo "  SKIP: axis 2 (no wine on PATH) — the census above still holds; cass runs the .tcyr"; skips=$((skips + 1))
 else
     mkdir -p "$WP" "$WHM" "$D/run"
     for row in "net_send_chunk_bound 42" "net_rw_over_int_max 27"; do
@@ -126,4 +120,5 @@ else
 fi
 
 echo "win_send_chunk_bound: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+[ "$fail" = 0 ] || exit 1
+if [ "$skips" -gt 0 ]; then echo "SKIP: win_send_chunk_bound — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

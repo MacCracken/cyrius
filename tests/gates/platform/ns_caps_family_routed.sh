@@ -55,7 +55,7 @@ cd "$ROOT"
 ARM=src/backend/aarch64/emit.cyr
 KA=tests/data/syscalls/aarch64.tbl
 KX=tests/data/syscalls/x86_64.tbl
-CC=build/cycc
+CC=${CYCC:-"$ROOT/build/cycc"}
 for f in "$ARM" "$KA" "$KX" "$CC"; do
     [ -e "$f" ] || { echo "FAIL: ns_caps_family_routed: missing $f"; exit 1; }
 done
@@ -234,7 +234,7 @@ PY
 
 # ── axis D: RUN it (aarch64 under qemu, -strace names the call) ─────────────────────────
 if command -v qemu-aarch64 > /dev/null 2>&1; then
-    ( ulimit -c 0; "$ROOT/$CC" < "$ROOT/src/main_aarch64.cyr" > "$D/cc_a64" ) 2>/dev/null || true
+    ( ulimit -c 0; "$CC" < "$ROOT/src/main_aarch64.cyr" > "$D/cc_a64" ) 2>/dev/null || true
     if [ ! -s "$D/cc_a64" ]; then
         bad "axis D: src/main_aarch64.cyr did not build a cross compiler (empty output)"
     else

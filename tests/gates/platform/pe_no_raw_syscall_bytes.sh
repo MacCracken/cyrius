@@ -19,20 +19,32 @@
 #
 # ⚠ SCOPE, HONESTLY. `SYS_IOCTL` was NOT "the sole symbol blocking every fold", as the
 # premise-check claimed. With it fixed, yukti / vani / patra build for PE; `mabda` and
-# `sigil` still fail on SEPARATE, unrelated gaps (`PROT_READ`/`PROT_WRITE`/`MAP_SHARED`
-# absent from the Windows peer, plus undefined fns). Those are tracked separately — this
-# gate deliberately asserts only what is actually true today, so it cannot pass while
-# claiming more than was fixed.
+# `sigil` still failed on SEPARATE gaps (`PROT_READ`/`PROT_WRITE`/`MAP_SHARED` absent from the
+# Windows peer, plus undefined fns); both build since 6.5.26 and pe_reloc_cap_full_stdlib.sh
+# holds them.
+#
+# 6.7.22 — a count of 0 is read only off an image objdump DISASSEMBLED: one it could not read held
+# no `syscall` either, so a PE of the wrong machine type passed every axis. CHANGELOG [6.7.22]
+#
+# MUTATION (programs/dev/mutate.cyr runs these), one per axis: the literal arm falls through to the raw
+# instruction again; a PE objdump cannot read; ELF emission gone; SYS_IOCTL gone; patra naming an errno the
+# Windows peer lacks; a wrapper gone; sandhi naming a constant only another fold ever declared.
+# mutant: raw_again src/frontend/parse/expr/factor.cyr - "        EPE_SYSCALL_DYNAMIC(S, argc);\n        _cfo = 0;\n        return 0;\n    }\n    ESCPOPS(S, argc, sc_num);" => "    }\n    ESCPOPS(S, argc, sc_num);" -> "axis 1: PE binary carries"
+# mutant: elf_syscall_gone src/backend/x86/emit.cyr ESYSCALL "    E2(S, 0x050F);\n    _flags_reflect_rax = 0; return 0;" => "    _flags_reflect_rax = 0; return 0;" -> "axis 2 (anti-vacuous)"
+# mutant: not_disassembled src/backend/pe/emit.cyr - "o = _pe_w16(O, o, 0x8664);" => "o = _pe_w16(O, o, 0x8665);" -> "axis 1: objdump read no code in the PE binary"
+# mutant: ioctl_gone lib/syscalls_windows.cyr - "    SYS_IOCTL = 16;\n" => "" -> "axis 3: lib/syscalls_windows.cyr has no SYS_IOCTL"
+# mutant: wrapper_gone lib/syscalls_windows.cyr - "fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 38; }\n" => "" -> "axis 5: lib/syscalls_windows.cyr has no sys_socketpair"
+# mutant: borrowed_const lib/sandhi.cyr _sandhi_resolve_ns_open "sys_socket(AF_INET6, SOCK_DGRAM, 0)" => "syscall(SYS_SOCKET, AF_INET6, SOCK_DGRAM, 0)" -> "axis 6 [sandhi]: does not build for PE without yukti in scope"
+# mutant: errno_in_fold lib/patra.cyr _pt_flock_contended "    #ifdef CYRIUS_TARGET_WIN\n    if (r == 0 - 11) { return 1; }\n    #endif" => "    if (r == 0 - EAGAIN) { return 1; }" -> "axis 4 [patra]: does not build for PE"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 cd "$ROOT"
 command -v objdump >/dev/null 2>&1 || { echo "SKIP: objdump not available (a raw byte scan is NOT an acceptable substitute — see raw_syscalls)"; exit 77; }
-T=$(mktemp --suffix=.cyr) && [ -f "$T" ] || { echo "FAIL: pe_no_raw_syscall_bytes: mktemp --suffix=.cyr failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-B=$(mktemp) && [ -f "$B" ] || { echo "FAIL: pe_no_raw_syscall_bytes: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: pe_no_raw_syscall_bytes: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$T" "$B" "$E"' EXIT
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_no_raw_syscall_bytes: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$D"' EXIT
+T="$D/p.cyr"; B="$D/out"; E="$D/err"
 fail=0
 
 # Count real `syscall` INSTRUCTIONS by disassembling.
@@ -44,8 +56,21 @@ fail=0
 # disassembler is the oracle and a raw scan cannot distinguish code from a displacement,
 # an immediate, or string data. This is also why the premise-check's "baseline floor of 2
 # byte-sequences" figure should not be treated as real syscalls.
+#
+# Prints the count, or `unread` when the disassembly is under 1,000 lines (the smallest image here has 7,875).
 raw_syscalls() {
-    objdump -d "$1" 2>/dev/null | grep -cE '[[:space:]]syscall([[:space:]]|$)' || true
+    objdump -d "$1" > "$D/dis" 2>/dev/null || true
+    if [ "$(wc -l < "$D/dis")" -lt 1000 ]; then echo unread; return 0; fi
+    grep -cE '[[:space:]]syscall([[:space:]]|$)' "$D/dis" || true
+}
+# pe_clean <axis> — 0 when the PE in $B disassembles and holds no raw syscall; else the red row.
+pe_clean() {
+    n=$(raw_syscalls "$B")
+    if [ "$n" = 0 ]; then return 0; fi
+    if [ "$n" = unread ]; then echo "  FAIL $1: objdump read no code in the PE binary — its 0 syscalls would mean nothing"
+    else echo "  FAIL $1: PE binary carries $n raw syscall instruction(s) - each is STATUS_ILLEGAL_INSTRUCTION on Windows"; fi
+    fail=1
+    return 1
 }
 
 # --- axis 1: an explicitly unrouted literal syscall must NOT emit 0F 05 on PE ---
@@ -56,29 +81,30 @@ if [ ! -s "$B" ]; then
     echo "  FAIL axis 1: PE build of an unrouted literal syscall produced no binary"
     grep -m2 "^error" "$E" | sed 's/^/      /'
     fail=1
-else
-    n=$(raw_syscalls "$B")
-    if [ "$n" != "0" ]; then
-        echo "  FAIL axis 1: PE binary contains $n raw syscall instruction(s) - each is STATUS_ILLEGAL_INSTRUCTION on Windows"
-        fail=1
-    else
-        echo "  ok axis 1: unrouted literal emits no raw syscall instruction on PE (honest -38/-ENOSYS instead)"
-    fi
+elif pe_clean "axis 1"; then
+    echo "  ok axis 1: unrouted literal emits no raw syscall instruction on PE (honest -38/-ENOSYS instead)"
 fi
 
 # --- axis 2 (ANTI-VACUOUS): the same source on LINUX must still emit a real syscall ---
-# Without this, deleting syscall emission entirely would pass axis 1.
+# Without this, deleting syscall emission entirely would pass axis 1. The lib and the exit carry
+# syscalls of their own, so the probe's call is counted as a DIFFERENCE: the same source without it
+# holds exactly one fewer. CHANGELOG [6.7.22]
+sed 's/return syscall(16, 1, 2, 0);/return 0;/' "$T" > "$D/p0.cyr"
 "$CC" < "$T" > "$B" 2>"$E" || true
-if [ ! -s "$B" ]; then
+"$CC" < "$D/p0.cyr" > "$D/out0" 2>/dev/null || true
+if [ ! -s "$B" ] || [ ! -s "$D/out0" ]; then
     echo "  FAIL axis 2 (anti-vacuous): the Linux build of the same probe produced no binary"
     fail=1
 else
-    n=$(raw_syscalls "$B")
-    if [ "$n" -lt 1 ]; then
-        echo "  FAIL axis 2 (anti-vacuous): Linux binary disassembles to NO syscall instruction — emission is broken, so axis 1 proves nothing"
+    n=$(raw_syscalls "$B"); n0=$(raw_syscalls "$D/out0")
+    if [ "$n" = unread ] || [ "$n0" = unread ]; then
+        echo "  FAIL axis 2 (anti-vacuous): objdump read no code in the Linux binary"
+        fail=1
+    elif [ "$n" -ne $((n0 + 1)) ]; then
+        echo "  FAIL axis 2 (anti-vacuous): the Linux binary holds $n syscall instructions with the probe's call and $n0 without it (want one more) — emission is broken, so axis 1 proves nothing"
         fail=1
     else
-        echo "  ok axis 2: the Linux build of the same source still emits real syscall instructions ($n sites)"
+        echo "  ok axis 2: the Linux build of the same source emits the call as a real syscall instruction ($n sites, $n0 without it)"
     fi
 fi
 
@@ -115,14 +141,8 @@ for spec in "patra yukti" "patra yukti vani" "patra"; do
         echo "  FAIL axis 4 [$label]: does not build for PE"
         grep -m2 "^error" "$E" | sed 's/^/      /'
         fail=1
-    else
-        n=$(raw_syscalls "$B")
-        if [ "$n" != "0" ]; then
-            echo "  FAIL axis 4 [$label]: PE binary carries $n raw syscall instruction(s)"
-            fail=1
-        else
-            echo "  ok axis 4 [$label]: builds for PE with 0 raw syscall instructions"
-        fi
+    elif pe_clean "axis 4 [$label]"; then
+        echo "  ok axis 4 [$label]: builds for PE with 0 raw syscall instructions"
     fi
 done
 
@@ -150,14 +170,8 @@ for spec in "sandhi" "sandhi async yantra"; do
         echo "  FAIL axis 6 [$label]: does not build for PE without yukti in scope"
         grep -m4 "^error" "$E" | sed 's/^/      /'
         fail=1
-    else
-        n=$(raw_syscalls "$B")
-        if [ "$n" != "0" ]; then
-            echo "  FAIL axis 6 [$label]: PE binary carries $n raw syscall instruction(s)"
-            fail=1
-        else
-            echo "  ok axis 6 [$label]: builds for PE with no other fold in scope, 0 raw syscall instructions"
-        fi
+    elif pe_clean "axis 6 [$label]"; then
+        echo "  ok axis 6 [$label]: builds for PE with no other fold in scope, 0 raw syscall instructions"
     fi
 done
 

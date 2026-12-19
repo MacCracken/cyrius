@@ -18,7 +18,7 @@
 #          listed by a probe under `timeout`: dir_list_into's and dir_list_checked's answers are
 #          "-1 -20", "-1 -20", "-1 -2" and "1 0".
 #   A5-A6  aarch64 under qemu-aarch64 (a cross compiler built from src/main_aarch64.cyr here):
-#          the FIFO and the file. A named SKIP when qemu-aarch64 is absent.
+#          the FIFO and the file. A named SKIP when qemu-aarch64 is absent (exit 77: 6.7.22).
 #   M1-M2  ANTI-VACUOUS, built in: the same probe against a copy of lib/fs.cyr whose two open
 #          sites are put back to plain O_RDONLY must TIME OUT on the FIFO (124) on x86 and under
 #          qemu — so a FIFO row that passes is a FIFO row that would have hung. The copy must
@@ -41,7 +41,7 @@ for t in mkfifo timeout; do
 done
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
-fails=0
+fails=0; skips=0
 check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1 ($3)"
     else echo "  FAIL: $1 — expected '$2', got '$3'"; fails=$((fails + 1)); fi
@@ -129,9 +129,10 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     check "A6 a regular file" "-1 -20" "$(run_on file 20 qemu-aarch64 "$D/pa")"
     check "M2 the O_RDONLY mutant BLOCKS on the FIFO" timeout "$(run_on fifo 3 qemu-aarch64 "$D/pma")"
 else
-    echo "  SKIP: A5 A6 M2 — qemu-aarch64 not found (the x86 axes ran)"
+    echo "  SKIP: A5 A6 M2 — qemu-aarch64 not found (the x86 axes ran)"; skips=$((skips + 1))
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails row(s))"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — a FIFO, a file and a dangling link fail at the open; the O_RDONLY mutant blocks"
 exit 0

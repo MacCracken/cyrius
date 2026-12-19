@@ -69,7 +69,8 @@
 #       and /dev, a start of /usr/bin/udevadm), lib/mabda.cyr 4.5.3 (/dev/dri/renderD128, card0 ..).
 #       Re-runnable: YUKTI_LIB=<file> / MABDA_LIB=<file> grades another copy of the fold.
 #
-# CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
+# CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = something could not run:
+# the compiler, timeout(1), or a row (6.7.22: a skipped row exited 0).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=pe_no_drive_root_system_files
@@ -80,14 +81,8 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=$
 # A PRIVATE wine prefix and wine's own HOME under $D — never the user's ~/.wine.
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 cd "$ROOT" || exit 1
 ulimit -c 0 2> /dev/null || true
 
@@ -397,4 +392,5 @@ fi
 
 echo "$G: $pass passed, $fail failed, $skip skipped"
 [ "$fail" -eq 0 ] || exit 1
+if [ "$skip" -gt 0 ]; then echo "SKIP: $G — $skip row(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 exit 0

@@ -99,10 +99,10 @@
 #                                                                under wine 1 row (LOCK_UN -1)
 #   the op check moved back below the two fd checks (review fix) axis 4 FAIL; unopened_fd_ebadf.tcyr
 #                                                                under wine 3 rows (-9 for -22)
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.12] [6.7.13] [6.7.17]
+# Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.7.12] [6.7.13] [6.7.17]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_lockfileex_reroute: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_lockfileex_reroute: no compiler at $CC"; exit 77; }
 IO="$ROOT/lib/io.cyr"
 TC="$ROOT/tests/tcyr/crossos/xflock_two_handle.tcyr"
 TR="$ROOT/tests/tcyr/crossos/xflock_relock_keeps_lock.tcyr"
@@ -116,16 +116,10 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_lockfileex_reroute: mktemp -d 
 # dir, which `wineserver -k` leaves behind (the pe_last_error_reroute.sh shape). CHANGELOG [6.6.17]
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -178,7 +172,7 @@ if [ -s "$D/lk.exe" ] && objdump -p "$D/lk.exe" > "$D/imp.txt" 2>/dev/null && gr
         && grep -qE '[[:space:]]UnlockFileEx$' "$D/impu.txt"; then ok
     else bad "axis 3: the syscall(0xF04D) build does not import kernel32!UnlockFileEx"; fi
 else
-    echo "  SKIP: axis 3 (no objdump that reads PE)"
+    echo "  SKIP: axis 3 (no objdump that reads PE)"; skips=$((skips + 1))
 fi
 
 # axis 4: static, over the tree's lib/io.cyr.
@@ -310,7 +304,7 @@ fi
 
 # axis 5: behaviour under wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 5 (wine absent — the cass cross-OS leg runs xflock_two_handle.tcyr on real Windows)"
+    echo "  SKIP: axis 5 (wine absent — the cass cross-OS leg runs xflock_two_handle.tcyr on real Windows)"; skips=$((skips + 1))
 else
     # The filed repro, verbatim (issues/archived/2026-10-08-xflock-windows-lockfileex-not-wired.md).
     cat > "$D/fl.cyr" <<'EOF'
@@ -371,10 +365,10 @@ EOF
             bad "axis 5: xflock_relock_keeps_lock.tcyr under wine ran only $np rows (floor 50)"
         else ok; fi
     fi
-    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
 fi
 
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 7 ] || { echo "FAIL: pe_lockfileex_reroute: only $pass rows ran (floor 7)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_lockfileex_reroute"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_lockfileex_reroute — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_lockfileex_reroute — 0xF04C/0xF04D routed at their arity, named, imported; xflock locks a sentinel byte on Windows, two handles contend, and a re-lock to the held mode keeps the lock"

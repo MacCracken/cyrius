@@ -140,8 +140,9 @@ FLOOR=44
 PSRC="$ROOT/tests/tcyr/crossos/pe_path_utf8_long.tcyr"
 PFLOOR=33
 
-# 77 = SKIP: this gate could not run at all (never 0, which would read as a pass).
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+# 77 = SKIP: this gate, or an axis of it, could not run (never 0, which would read as a pass: 6.7.22, an axis
+# without wine or objdump did).
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 [ -f "$SRC" ] || { echo "  FAIL: $SRC is missing — the cross-OS companion for this fix is gone"; exit 1; }
 [ -f "$PSRC" ] || { echo "  FAIL: $PSRC is missing — the cross-OS companion for the path-encoding fix is gone"; exit 1; }
 
@@ -152,15 +153,9 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: mktemp"; exit 1; }
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT
-fail=0
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT
+fail=0; skips=0
 
 # Static expectation: assert_* sites outside any CYRIUS_TARGET_WIN guard count for both builds;
 # those under `#ifdef CYRIUS_TARGET_WIN` count for PE only, `#ifndef` for native only.
@@ -220,7 +215,7 @@ if [ ! -s "$D/t.exe" ]; then
     grep -m3 "^error" "$D/pe.err" | sed 's/^/      /'
     fail=1
 elif ! command -v objdump > /dev/null 2>&1; then
-    echo "  SKIP axis 2: objdump not available"
+    echo "  SKIP axis 2: objdump not available"; skips=$((skips + 1))
 else
     objdump -d "$D/t.exe" > "$D/dis" 2>/dev/null
     fixed=$(grep -cE 'movq?[[:space:]]+\$0x80,0x28\(%rsp\)' "$D/dis" || true)
@@ -256,7 +251,7 @@ fi
 if [ ! -s "$D/t.exe" ]; then
     :
 elif ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP axis 3: wine absent — the PE behaviour of these rows is covered only by the cass leg"
+    echo "  SKIP axis 3: wine absent — the PE behaviour of these rows is covered only by the cass leg"; skips=$((skips + 1))
 else
     mkdir -p "$D/w" && cp "$D/t.exe" "$D/w/t.exe"
     rc=0; ( cd "$D/w" && ulimit -c 0; WINEPREFIX="$D/wp" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
@@ -271,10 +266,9 @@ else
         echo "  ok axis 3: $got of $want_pe rows hold on PE under wine (hardware: the cass cross-OS leg)"
     fi
     # The junction rows spawn `cmd /c mklink /J`, which leaves this prefix's wineserver (and
-    # its services) running past `wine`'s exit. Ended inline, scoped to OUR prefix — never a
-    # bare `wineserver -k` (see cbt_fork_sites_have_pe_arm.sh: that kills other lanes' wine).
-    WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
-    _wine_down; rm -rf "$D/wp"
+    # its services) running past `wine`'s exit. `_wine_down` ends it, scoped to OUR prefix: a
+    # bare `wineserver -k` kills other lanes' wine (see cbt_fork_sites_have_pe_arm.sh).
+    _wine_down "$WP"; rm -rf "$D/wp"
 fi
 
 # --- axis 2b: the path-encoding shape (6.6.11) ---
@@ -284,7 +278,7 @@ if [ ! -s "$D/p.exe" ]; then
     grep -m3 "^error" "$D/p.err" | sed 's/^/      /'
     fail=1
 elif ! command -v objdump > /dev/null 2>&1; then
-    echo "  SKIP axis 2b: objdump not available"
+    echo "  SKIP axis 2b: objdump not available"; skips=$((skips + 1))
 else
     objdump -d "$D/p.exe" > "$D/pdis" 2>/dev/null
     objdump -p "$D/p.exe" > "$D/pimp" 2>/dev/null
@@ -368,7 +362,7 @@ fi
 if [ ! -s "$D/p.exe" ]; then
     :
 elif ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP axis 4 (wine): wine absent — the PE rows are covered only by the cass leg"
+    echo "  SKIP axis 4 (wine): wine absent — the PE rows are covered only by the cass leg"; skips=$((skips + 1))
 else
     mkdir -p "$D/pw" && cp "$D/p.exe" "$D/pw/p.exe"
     rc=0; ( cd "$D/pw" && ulimit -c 0; LANG=C.UTF-8 LC_ALL=C.UTF-8 WINEPREFIX="$D/wp" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
@@ -382,11 +376,11 @@ else
     else
         echo "  ok axis 4: $got of $pwant_pe path rows hold on PE under wine (hardware: the cass cross-OS leg)"
     fi
-    WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
-    _wine_down; rm -rf "$D/wp"
+    _wine_down "$WP"; rm -rf "$D/wp"
 fi
 
 if [ "$fail" = "0" ]; then
+    if [ "$skips" -gt 0 ]; then echo "SKIP: pe_open_posix_semantics — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
     echo "PASS: O_NOFOLLOW / O_DIRECTORY / O_CREAT|O_EXCL have their POSIX meaning on PE ($want_elf native / $want_pe PE rows), and a path is used under its own UTF-8 name at any length ($pwant_elf / $pwant_pe rows)"
     exit 0
 fi

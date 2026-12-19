@@ -52,6 +52,8 @@
 # cannot write (which must read "could not write", never STALE). CHANGELOG [6.6.6]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: syscall_xlat_generated: no compiler at $CC"; exit 1; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: syscall_xlat_generated: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 FAIL=0
@@ -76,8 +78,14 @@ _ran() {
 # A hand-edited or stale table is the self-drifting shape this repo keeps finding; the only
 # way to keep it honest is to re-derive and diff. The regenerated copy goes to $D/regen.cyr;
 # a generator that cannot write it exits non-zero, which is a gate FAILURE, not "stale".
-./build/cyrius build programs/gen_syscall_xlat.cyr "$D/gen" > /dev/null 2>&1 || true
-if [ ! -x "$D/gen" ]; then
+# The CLI takes ./build/cycc in this repo, so it builds from a staged root whose build/cycc is the
+# compiler under test ($CYCC). CHANGELOG [6.7.22]
+mkdir -p "$D/root/build" "$D/root/programs" "$D/home"
+cp -R cyrius.cyml VERSION lib "$D/root/" && cp programs/gen_syscall_xlat.cyr "$D/root/programs/" \
+  && cp "$CC" "$D/root/build/cycc" && chmod +x "$D/root/build/cycc" \
+  || { echo "FAIL: axis 1: could not stage the generator's root under $D"; FAIL=1; }
+( cd "$D/root" && CYRIUS_HOME="$D/home" CYRIUS_RESOLVED=1 "$ROOT/build/cyrius" build programs/gen_syscall_xlat.cyr "$D/gen" ) > /dev/null 2>&1 || true
+if [ ! -x "$D/gen" ] || [ ! -s "$D/gen" ]; then
     echo "FAIL: axis 1: the generator does not build"
     FAIL=1
 elif ! "$D/gen" "$D/regen.cyr" > "$D/gen.out" 2>&1 || [ ! -s "$D/regen.cyr" ]; then
@@ -111,7 +119,7 @@ if [ -x "$D/gen" ]; then
 fi
 
 # ── axis 2: ZERO false positives on the compiler's own aarch64 source ─────────────
-./build/cycc < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null || true
+"$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2>/dev/null || true
 chmod +x "$D/cc_a64"
 if [ ! -s "$D/cc_a64" ]; then
     echo "FAIL: axis 2: could not build the aarch64 emitter"
@@ -308,7 +316,7 @@ fi
 
 # ── axis 6: the x86 fork must be UNAFFECTED (it carries return-0 stubs) ───────────
 printf 'fn main(): i64 { return syscall(5, 0); }\nvar r = main();\n' > "$D/x.cyr"
-rc6=0; ./build/cycc < "$D/x.cyr" > "$D/x.bin" 2>"$D/x.err" || rc6=$?
+rc6=0; "$CC" < "$D/x.cyr" > "$D/x.bin" 2>"$D/x.err" || rc6=$?
 if ! _ran "axis 6" "the x86_64 fork's probe" "$rc6" "$D/x.bin" "$D/x.cyr"; then
     :
 elif [ "$(grep -c 'raw syscall' "$D/x.err")" != 0 ]; then

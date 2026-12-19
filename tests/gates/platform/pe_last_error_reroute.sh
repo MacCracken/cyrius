@@ -53,10 +53,10 @@
 #   ELASTERRNO_PE emits EGETLASTERR_PE's raw GetLastError        axis 6d FAIL (exits 12: 6, not -9)
 # ⚠ No row can force FindNextFileW to FAIL part-way (not under wine, not on cass): axis 4 is what
 # pins the error branch, axis 5 that the value it tests is the real one (a listing that ENDS is 18).
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.6.12]
+# Exit 77 = the gate, or an axis of it (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.6.12]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_last_error_reroute: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_last_error_reroute: no compiler at $CC"; exit 77; }
 FSW="$ROOT/lib/fs_win.cyr"
 TC="$ROOT/tests/tcyr/crossos/fs_dirlist.tcyr"
 [ -f "$FSW" ] || { echo "FAIL: pe_last_error_reroute: $FSW is missing"; exit 1; }
@@ -69,16 +69,10 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_last_error_reroute: mktemp -d 
 # (/tmp/.wine-<uid>/server-<dev>-<ino>), which `wineserver -k` leaves behind. CHANGELOG [6.6.17]
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -117,7 +111,7 @@ if [ -s "$D/g.exe" ] && objdump -p "$D/g.exe" > "$D/imp.txt" 2>/dev/null && grep
     if grep -qE '[[:space:]]GetLastError$' "$D/imp.txt"; then ok
     else bad "axis 3: the syscall(0xF04B) build does not import kernel32!GetLastError"; fi
 else
-    echo "  SKIP: axis 3 (no objdump that reads PE)"
+    echo "  SKIP: axis 3 (no objdump that reads PE)"; skips=$((skips + 1))
 fi
 
 # axis 4: static, over the tree's lib/.
@@ -140,7 +134,7 @@ else ok; fi
 
 # axis 5: behaviour under wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 5 (wine absent — the cass cross-OS leg runs fs_dirlist.tcyr on real Windows)"
+    echo "  SKIP: axis 5 (wine absent — the cass cross-OS leg runs fs_dirlist.tcyr on real Windows)"; skips=$((skips + 1))
 else
     ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$TC" > "$D/t.exe" 2> "$D/t.err" )
     if [ ! -s "$D/t.exe" ]; then
@@ -160,7 +154,6 @@ else
         elif [ "$np" -lt 30 ]; then
             bad "axis 5: fs_dirlist.tcyr under wine ran only $np rows (floor 30)"
         else ok; fi
-        WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
     fi
 fi
 
@@ -187,10 +180,10 @@ if [ -s "$D/e.exe" ] && objdump -p "$D/e.exe" > "$D/impe.txt" 2>/dev/null && gre
     if grep -qE '[[:space:]]GetLastError$' "$D/impe.txt"; then ok
     else bad "axis 6c: the syscall(0xF04F) build does not import kernel32!GetLastError"; fi
 else
-    echo "  SKIP: axis 6c (no objdump that reads PE)"
+    echo "  SKIP: axis 6c (no objdump that reads PE)"; skips=$((skips + 1))
 fi
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: axis 6d (wine absent — the cass cross-OS leg runs unopened_fd_ebadf.tcyr's xflock rows on real Windows)"
+    echo "  SKIP: axis 6d (wine absent — the cass cross-OS leg runs unopened_fd_ebadf.tcyr's xflock rows on real Windows)"; skips=$((skips + 1))
 else
     # Exit 0, or the first check that failed: 11 the lock of a closed handle did not fail, 12 its
     # last error is not -9, 13 the missing open is not -2, 14 its last error is not -2.
@@ -234,11 +227,11 @@ EOF
             14) bad "axis 6d: syscall(0xF04F) after the open of a missing name is not -2 (ERROR_FILE_NOT_FOUND through the table)" ;;
             *) bad "axis 6d: the 0xF04F probe exited $lrc under wine" ;;
         esac
-        WINEPREFIX="$D/wp" wineserver -k > /dev/null 2>&1 || true
     fi
 fi
 
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 8 ] || { echo "FAIL: pe_last_error_reroute: only $pass rows ran (floor 8)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_last_error_reroute"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_last_error_reroute — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_last_error_reroute — 0xF04B routed at its arity, named, imported; every FindNextFileW loop reads GetLastError before FindClose; 0xF04F answers the last error through the Win32 table (a closed handle -9)"

@@ -27,15 +27,15 @@
 # MUTATION (built and run 2026-09-29, lane W bite B07): the cycc WITHOUT the `_PE_ROUTE_SOCK`
 # hunk (the socket rows) FAILS axes 1, 3, 4 and 5 (and the row floor); `_PE_ROUTE_SOCK` accepting any arity FAILS
 # axis 2; making net_connect_sa_nb's POSIX arm reachable on PE (its literal 42/7/55) FAILS axis 4.
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.6.11]
+# Exit 77 = the gate, or axis 5 (6.7.22: that exited 0), could not run (the SKIP protocol). CHANGELOG [6.6.11]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: pe_socket_reroutes_routed: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: pe_socket_reroutes_routed: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_socket_reroutes_routed: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -135,10 +135,11 @@ if objdump -p "$D/g61509.exe" > "$D/imp.txt" 2>/dev/null && grep -q 'DLL Name' "
         if grep -q " $fn\$" "$D/imp.txt"; then ok; else bad "axis 5: no build imports $fn"; fi
     done
 else
-    echo "  SKIP: axis 5 (no objdump that reads PE)"
+    echo "  SKIP: axis 5 (no objdump that reads PE)"; skips=$((skips + 1))
 fi
 
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 14 ] || { echo "FAIL: pe_socket_reroutes_routed: only $pass rows ran (floor 14)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_socket_reroutes_routed"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: pe_socket_reroutes_routed — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: pe_socket_reroutes_routed — 0xF045-0xF04A routed at their arity, named, imported; no unrouted net.cyr verb on PE"

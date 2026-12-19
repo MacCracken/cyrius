@@ -46,11 +46,11 @@
 #     them: FAIL at the first compile. An empty file IS executable and `sh` runs it as an
 #     empty script, so exit-status-only checking cannot see this.
 #
-# Skips gracefully off Linux/x86_64, or without gcc / libc.so.6 / build/cycc.
+# Skips gracefully off Linux/x86_64, or without gcc / libc.so.6 / a compiler.
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT" || { echo "FAIL: ffi_stack_protected_extern_c: cannot cd to $ROOT"; exit 1; }
-CYCC="$ROOT/build/cycc"
+CYCC=${CYCC:-"$ROOT/build/cycc"}
 
 # --- platform gate: this exercises the SysV x86_64 / glibc path only ---
 uname_s=$(uname -s 2>/dev/null || echo unknown)
@@ -64,7 +64,7 @@ if ! command -v gcc >/dev/null 2>&1; then
     exit 77
 fi
 if [ ! -x "$CYCC" ]; then
-    echo "SKIP: build/cycc not built"
+    echo "SKIP: no compiler at $CYCC"
     exit 77
 fi
 

@@ -26,6 +26,11 @@
 # test that still scans 150 entries per share — 941-948 % on every round (RED). ⛔ x86_64 Linux
 # only (the fixtures read the clock by raw syscall 228); elsewhere exit 77, by name.
 # CHANGELOG [6.7.17]
+#
+# MUTATION (programs/dev/mutate.cyr runs these; alone, as the gate runs): the two mutants measured above —
+# _tn_sg_has per share again, and a lookup that still walks 150 entries. CHANGELOG [6.7.22]
+# mutant: has_per_share lib/tls_native_hs13.cyr - "if (_tn_sg_member(sgs, sg, sgl, kg) != 1) {" => "if (_tn_sg_has(sg, sgl, kg) != 1) {" -> "the key_share loop scans supported_groups per share again"
+# mutant: short_walk lib/tls_native_hs13.cyr _tn_sg_member "    if (set != 0) { return (load8(set + (group >> 3)) >> (group & 7)) & 1; }" => "    if (set != 0) {\n        var q = 0;\n        while (q < 150) { if (_tn_be16_r(sg + 2 + 2 * q) == group) { return 1; } q = q + 1; }\n        return (load8(set + (group >> 3)) >> (group & 7)) & 1;\n    }" -> "vs one share, CPU time of respond_hello, bound 500%"
 set -u
 G=tls13_key_share_scan_linear
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -37,7 +42,7 @@ esac
 command -v timeout > /dev/null 2>&1 || { echo "SKIP $G: no timeout(1) — the quadratic scan would run unbounded"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
 CC="${CYCC:-$R/build/cycc}"
-[ -x "$CC" ] || { echo "FAIL $G: no build/cycc"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL $G: no compiler at $CC"; exit 1; }
 
 # The fixture; NSHARES is set per build. The servers are made outside the timed calls.
 cat > "$T/fix.cyr" <<'EOF'

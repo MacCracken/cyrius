@@ -18,11 +18,22 @@
 # each host, so on cass it exercises main_win.cyr — the fork that was always correct —
 # and stays green through the entire bug. The cross-emit has to be checked on the
 # build host. This is the same reason the release gate's `vr01_` glob could not see it.
+#
+# 6.7.22 — the title says EVERY emit path and the probe compiles through src/main.cyr's four arms only: a fork that
+# lost its line (the aarch64 cross or the cx compiler, both built and run here) passed. Every src/main_*.cyr must
+# hold the line itself, outside any `if` (column 0). CHANGELOG [6.7.22]
+#
+# MUTATION (programs/dev/mutate.cyr runs these): the line gone from each arm of src/main.cyr, and from a fork.
+# mutant: native_unset src/main.cyr - "            PP_PREDEFINE(S, \"CYRIUS_HAS_VAL_SIMD_PARAMS\");\n        } } }" => "        } } }" -> "native does NOT predefine"
+# mutant: pe_unset src/main.cyr - "PP_PREDEFINE(S, \"CYRIUS_TARGET_WIN\");\n    PP_PREDEFINE(S, \"CYRIUS_HAS_VAL_SIMD_PARAMS\");" => "PP_PREDEFINE(S, \"CYRIUS_TARGET_WIN\");" -> "pe does NOT predefine"
+# mutant: macho_unset src/main.cyr - "PP_PREDEFINE(S, \"CYRIUS_TARGET_MACOS\");\n        PP_PREDEFINE(S, \"CYRIUS_HAS_VAL_SIMD_PARAMS\");" => "PP_PREDEFINE(S, \"CYRIUS_TARGET_MACOS\");" -> "macho does NOT predefine"
+# mutant: agnos_unset src/main.cyr - "PP_PREDEFINE(S, \"CYRIUS_TARGET_AGNOS\");\n            PP_PREDEFINE(S, \"CYRIUS_HAS_VAL_SIMD_PARAMS\");" => "PP_PREDEFINE(S, \"CYRIUS_TARGET_AGNOS\");" -> "agnos does NOT predefine"
+# mutant: cx_fork_unset src/main_cx.cyr - "PP_PREDEFINE(S, \"CYRIUS_HAS_VAL_SIMD_PARAMS\");\n" => "" -> "src/main_cx.cyr does NOT predefine"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
-CC="${CC:-$ROOT/build/cycc}"
+CC=${CYCC:-"$ROOT/build/cycc"}
 
 if [ ! -x "$CC" ]; then
     printf "  SKIP: valform-simd-crosstarget — %s not built\n" "$CC"
@@ -58,5 +69,20 @@ for spec in "native:" "pe:CYRIUS_TARGET_WIN=1" "macho:CYRIUS_MACHO=1" "agnos:CYR
         fail=1
     fi
 done
+
+# The per-target forks: a compiler each, most of them not runnable on this host, so their source is read.
+nf=0
+for f in src/main_*.cyr; do
+    nf=$((nf + 1))
+    if grep -q '^PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");' "$f"; then continue; fi
+    printf "  FAIL: valform-simd-crosstarget — %s does NOT predefine CYRIUS_HAS_VAL_SIMD_PARAMS\n" "$f"
+    fail=1
+done
+if [ "$nf" -lt 6 ]; then
+    printf "  FAIL: valform-simd-crosstarget — only %s src/main_*.cyr forks found (floor 6)\n" "$nf"
+    fail=1
+elif [ "$fail" = 0 ]; then
+    printf "  PASS: valform-simd-crosstarget — all %s forks predefine it\n" "$nf"
+fi
 
 exit $fail

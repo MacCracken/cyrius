@@ -25,8 +25,8 @@ R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_accept_timeout_inherit: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL agnos_accept_timeout_inherit: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL agnos_accept_timeout_inherit: no compiler at $CC"; exit 1; }
 fails=0
 check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"

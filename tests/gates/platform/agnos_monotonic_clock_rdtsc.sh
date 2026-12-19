@@ -57,8 +57,8 @@ set -u
 GATE_SKIPS=0   # axes that could not run (llvm-objdump absent): a SKIP, never a PASS
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_monotonic_clock_rdtsc: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL agnos_monotonic_clock_rdtsc: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL agnos_monotonic_clock_rdtsc: no compiler at $CC"; exit 1; }
 # Every probe below does `include "lib/..."`, which resolves against the CWD — so the gate runs
 # FROM ITS OWN TREE. Run from elsewhere, axis 1 read $R/lib while axes 2/4 compiled whatever
 # lib/ the caller's CWD held, and the gate judged two different trees at once. CHANGELOG [6.6.7]
@@ -126,7 +126,7 @@ NR1=$(printf '%s\n' "$A1" | grep -c '^OK ' || true)
 # all read #95 today, so fewer than 3 readers means the scan is broken, not the tree clean.
 [ "$NR1" -ge 3 ] || { echo "FAIL agnos_monotonic_clock_rdtsc axis1: derived only $NR1 #95 readers in lib/ (expected >= 3: syscalls, bench, sakshi) — the scan is reading nothing"; exit 1; }
 for want in 'lib/syscalls.cyr:sys_clock_monotonic_ns' 'lib/bench.cyr:now_ns'; do
-  printf '%s\n' "$A1" | grep -q "^OK $want latch\$" || {
+  printf '%s\n' "$A1" | grep -c "^OK $want latch\$" > /dev/null || {
     echo "FAIL agnos_monotonic_clock_rdtsc axis1: $want is not a LATCHED #95 reader."
     echo "  It must read #95 first and, on the first < 0 answer, set a top-level flag and use #40"
     echo "  from then on — a per-call retry floods mirshi's stderr and can step the clock backwards."; exit 1; }
@@ -199,10 +199,10 @@ fi
 # caller is not a correction. Both callers are pinned here, on the same axis, so the next one
 # cannot drift alone.
 BB=$(awk '/^fn now_ns\(\)/,/^}/' "$R/lib/bench.cyr" | sed 's/#ifdef/@IFDEF/; s/#ifndef/@IFNDEF/; s/#endif/@ENDIF/; s/#.*//')
-echo "$BB" | grep -q 'sys_uptime_us' || {
+echo "$BB" | grep -c 'sys_uptime_us' > /dev/null || {
   echo "FAIL agnos_monotonic_clock_rdtsc axis4: lib/bench.cyr's now_ns has no sys_uptime_us (#95) arm."
   echo "  An AGNOS build then emits a raw syscall 228, which AGNOS does not define."; exit 1; }
-echo "$BB" | grep -q '@IFDEF CYRIUS_TARGET_AGNOS' || {
+echo "$BB" | grep -c '@IFDEF CYRIUS_TARGET_AGNOS' > /dev/null || {
   echo "FAIL agnos_monotonic_clock_rdtsc axis4: bench's now_ns does not guard the AGNOS arm with"
   echo "  #ifdef CYRIUS_TARGET_AGNOS — it would take that path on Linux too."; exit 1; }
 

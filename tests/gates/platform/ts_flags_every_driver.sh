@@ -45,21 +45,15 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: ts_flags_every_driver: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: ts_flags_every_driver: no compiler at $CC"; exit 77; }
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ts_flags_every_driver: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $D — never the user's
 # ~/.wine or ~/.cache; the EXIT teardown stops THIS prefix's wineserver and removes its server
 # dir (the pe_last_error_reroute.sh shape).
 WP="$D/wp"
 WHM="$D/whome"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$D"' EXIT INT TERM
 
 pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }

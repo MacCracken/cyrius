@@ -92,7 +92,8 @@
 #   lib/async.cyr's end test removed (6.7.21 review:  RED G9 — M4 (21 / 2: the truncated file moved
 #   a guest's seek decides alone)                     back to 0); on ecb's and ach's cxvm M2 / M3 RED
 #                                                     too (`/dev/zero ... unread 1`, the tail lost)
-# Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
+# Exit 77 = something could not run (no compiler at $CC, no timeout(1), a leg without its qemu-aarch64 or wine);
+# never a SKIP line with exit 0 (6.7.22: the legs' were).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 _abs() { case $1 in /*|'') printf '%s' "$1" ;; *) printf '%s/%s' "$(pwd)" "$1" ;; esac; }
@@ -102,18 +103,12 @@ G=async_relay_once_writes_all
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wp"
-_wine_down() {
-    [ -d "$WP" ] || return 0
-    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
-    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
-    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
-    rm -rf "$_ws" || true
-}
-trap '_wine_down; rm -rf "$T"' EXIT INT TERM
+. "$ROOT/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT INT TERM
 cd "$ROOT" || exit 1
 ulimit -c 0 2>/dev/null || true
 
-pass=0; fail=0
+pass=0; fail=0; skips=0
 ok()  { pass=$((pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 
@@ -239,7 +234,7 @@ fi
 
 # G3 — aarch64 Linux under qemu-aarch64.
 if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-    echo "  SKIP: G3 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr"
+    echo "  SKIP: G3 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr"; skips=$((skips + 1))
 else
     mkdir -p "$T/g3"
     "$CC" < src/main_aarch64.cyr > "$T/cycc_a64" 2> "$T/eb3"; chmod +x "$T/cycc_a64"
@@ -253,7 +248,7 @@ fi
 
 # G4 — Windows under wine: the crossos .tcyr.
 if ! command -v wine >/dev/null 2>&1; then
-    echo "  SKIP: G4 (no wine on PATH) — cass runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr"
+    echo "  SKIP: G4 (no wine on PATH) — cass runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr"; skips=$((skips + 1))
 else
     mkdir -p "$T/g4" "$WP" "$T/whome"
     tc=async_relay_once_writes_every_byte
@@ -381,7 +376,7 @@ else
     G7D="$T/g7"; _g7 "G7 x86_64 Linux" "$T/g7"
 fi
 if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-    echo "  SKIP: G7 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R7"
+    echo "  SKIP: G7 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R7"; skips=$((skips + 1))
 elif [ ! -s "$T/cycc_a64" ]; then bad "G7 aarch64: no aarch64 compiler from this tree"
 else
     mkdir -p "$T/g7a"
@@ -469,7 +464,7 @@ else
         else bad "G8: the probe does not build for cx: $(grep -m2 error "$T/g8c/build" | tr '\n' ' ')"; fi
     else bad "G8 cx: no cx compiler or cxvm from this tree"; fi
     if ! command -v qemu-aarch64 >/dev/null 2>&1; then
-        echo "  SKIP: G8 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R8"
+        echo "  SKIP: G8 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R8"; skips=$((skips + 1))
     elif [ ! -s "$T/cycc_a64" ]; then bad "G8 aarch64: no aarch64 compiler from this tree"
     else
         mkdir -p "$T/g8a"
@@ -498,4 +493,5 @@ else bad "G9 cx: no cx compiler or cxvm from this tree"; fi
 
 [ $((pass + fail)) -ge 2 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"
 echo "$G: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+[ "$fail" = 0 ] || exit 1
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

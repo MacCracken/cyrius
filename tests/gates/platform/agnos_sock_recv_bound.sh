@@ -22,13 +22,23 @@
 # (docs/development/issues/archived/2026-10-19-gates-read-other-projects-checkouts.md). The live path
 # under an agnos supervisor is agnos's own CI's check now; axes 1-4 carry every clock tier
 # against the in-tree fake kernel and need nothing outside this checkout.
+#
+# MUTATION (programs/dev/mutate.cyr runs these): a timeout answered as EOF; the pause count consulted while #95
+# times the wait; the per-socket setter a no-op; an RTC reading 0 at entry arming the deadline; an RTC gone dark
+# never counted; a stalled send given back at its first 0. CHANGELOG [6.7.22]
+# mutant: timeout_is_eof lib/syscalls_x86_64_agnos.cyr _agnos_sock_recv_block "if (_agnos_dl_over(&dl) == 1) { return 0 - 11; }" => "if (_agnos_dl_over(&dl) == 1) { return 0; }" -> "a timed-out read returns -11 (EAGAIN)"
+# mutant: spins_cut_tier1 lib/syscalls_x86_64_agnos.cyr _agnos_dl_left_us "            if (t >= load64(dl + 8)) { return 0 - 1; }" => "            store64(dl + 16, load64(dl + 16) + 1);\n            if (load64(dl + 16) > AGNOS_SOCK_RECV_MAX_SPINS) { return 0 - 1; }\n            if (t >= load64(dl + 8)) { return 0 - 1; }" -> "the 30 s default is timed by #95"
+# mutant: setter_ignored lib/syscalls_x86_64_agnos.cyr _agnos_sock_set_tmo "    store64(tbl + (fd & 7) * 8, us);\n" => "" -> "sock_set_recv_timeout(fd, 2, 0) bounds the read"
+# mutant: zero_arms lib/syscalls_x86_64_agnos.cyr _agnos_dl_start "if (r != 0) { store64(dl + 8, r + load64(dl + 24) + 1); }" => "store64(dl + 8, r + load64(dl + 24) + 1);" -> "the RTC deadline is armed on the first NON-ZERO read"
+# mutant: dark_rtc_uncounted lib/syscalls_x86_64_agnos.cyr _agnos_dl_left_us "    var spins = load64(dl + 16) + 1;" => "    if (load64(dl + 8) != 0) { return 0; }\n    var spins = load64(dl + 16) + 1;" -> "an RTC that arms the deadline and then reads 0 for ever"
+# mutant: stall_given_back lib/syscalls_x86_64_agnos.cyr _agnos_sock_send_dl "        } else {\n            left = _agnos_dl_left_us(&dl);" => "        } else {\n            expired = 1; break;\n            left = _agnos_dl_left_us(&dl);" -> "and it did retry, not return on the first 0"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_sock_recv_bound: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL agnos_sock_recv_bound: no build/cycc"; exit 1; }
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL agnos_sock_recv_bound: no compiler at $CC"; exit 1; }
 fails=0
 check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"

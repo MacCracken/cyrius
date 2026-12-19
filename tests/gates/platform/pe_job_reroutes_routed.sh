@@ -24,7 +24,7 @@
 # `_PE_ROUTE_JOB` accepting any arity FAILS axis 2. CHANGELOG [6.6.10]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_job_reroutes_routed: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
