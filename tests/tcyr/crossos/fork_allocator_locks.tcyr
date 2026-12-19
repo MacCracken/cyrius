@@ -142,6 +142,7 @@ fn _fal_fork(how): i64 {
 # The child's exit status, 100 + the signal that ended it, 98 if the wait failed, or 124 when
 # it had not exited after 3 s (it is then killed and reaped).
 fn _fal_wait(pid): i64 {
+    if (pid <= 1) { return 98; }
     var st = 0;
     var t0 = clock_now_ms();
     while (clock_now_ms() - t0 < 3000) {
