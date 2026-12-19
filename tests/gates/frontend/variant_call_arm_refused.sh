@@ -29,7 +29,7 @@
 # mutant: constructor_assumed src/frontend/parse/switch.cyr _mva_err "if (ctor == 0) {" => "if (0 == 1) {" -> "A17 "
 # mutant: stack_nullary_refused src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) == 5) { vi = 0 - 1; }" => "" -> "K1 "
 # mutant: payload_assumed src/frontend/parse/types/enum.cyr PARSE_ENUM_DEF "if (ctor_arity == 0) { ck = 1; }" => "" -> "A5 "
-# mutant: own_fn_refused src/frontend/parse/switch.cyr _mva_refused "if ((GFLG(S, fi) & 4194304) == 0) { vi = 0 - 1; }" => "" -> "K5 "
+# mutant: own_fn_refused src/frontend/parse/switch.cyr _mva_refused "if (_var_ctor_get(vi) < 8) { vi = 0 - 1; }" => "" -> "K5 "
 # mutant: variable_taken_for_enum src/frontend/parse/switch.cyr _mva_vi "if (FINDLOCAL(S, en) >= 0) { return 0 - 1; }" => "" -> "K7 "
 # mutant: larger_value_refused src/frontend/parse/switch.cyr _mva_shape "    if (TOKTYP(S, i) != 4) { return 0; }\n    if (TOKTYP(S, i + 1) != 20) { return 0; }\n" => "" -> "K11 "
 # mutant: first_token_counted src/frontend/parse/switch.cyr _mva_arm "if (_mva_shape(S) == 0) { return 0 - 1; }" => "if (_mva_shape(S) == 0) { if (TOKTYP(S, GTI(S)) != 2) { return 0 - 1; } _mva_v = _mva_q; }" -> "C4 "
