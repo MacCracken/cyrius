@@ -38,7 +38,7 @@ fn _mf_vocab_a(i): i64 {
     if (i == 11) { return "build|modules|read|-|-|-|every compile: these files prepended before the entry"; }
     if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce|cyrius build: dead-code elimination (bool)"; }
     if (i == 13) { return "build|strict|read|-|-|--strict|cyrius build: cycc --strict, one public fn defined in two files is an error (bool)"; }
-    if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define per name"; }
+    if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define each (NAME, or NAME, a space and a number)"; }
     if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --win / --agnos on the command line"; }
     if (i == 16) { return "build|features|dropped|-|-|-|features are [features] + --features"; }
     if (i == 17) { return "coverage|programs|read|-|-|--programs|cyrius coverage: RUN programs in the corpus (globs)"; }
@@ -70,7 +70,7 @@ fn _mf_vocab_b(i): i64 {
     # 6.7.6 (Break 1 lane C, part T): [test] — what test / bench / fuzz compiles get and nothing else
     if (i == 39) { return "test|files|read|-|-|<path>...|bare cyrius test: these (file / dir / list) first, then tests/ ([build] test is the older spelling)"; }
     if (i == 40) { return "test|modules|read|-|-|-|test / bench / fuzz compiles only: these files prepended before the entry"; }
-    if (i == 41) { return "test|defines|read|-|CYRIUS_DEFINES|-D|test / bench / fuzz compiles only: one #define per name"; }
+    if (i == 41) { return "test|defines|read|-|CYRIUS_DEFINES|-D|test / bench / fuzz compiles only: one #define each, as [build] defines"; }
     if (i == 42) { return "test|timeout|read|-|CYRIUS_TEST_TIMEOUT|--timeout|test / bench / fuzz: seconds each may run (0 = no deadline; default 300)"; }
     if (i == 43) { return "test|stdlib|read|-|-|-|cyrius deps vendors them into lib/; prepended to test / bench / fuzz compiles only (never a build, never a dist sidecar)"; }
     if (i == 44) { return "deps.*|scope|read|-|-|-|\"test\": resolved by every resolve, prepended to test / bench / fuzz compiles only; a dependency's own are never walked"; }
@@ -1704,26 +1704,91 @@ fn _cfg_env_csv(i, name): i64 {
     return 0;
 }
 
-# A define reaches the compile as one `#define NAME` line, so a name that is empty or carries a
-# control byte (a newline would START A NEW SOURCE LINE in the materialized unit) is refused.
+# ONE CHECK FOR EVERY DEFINE, whatever gave it: `-D` (once, where the arguments are applied:
+# `_cli_apply_target`), CYRIUS_DEFINES, `[build] defines`, `[test] defines`. A define reaches the
+# compile as one `#define <text>` line, so the text must be one line that begins with a name:
+#   refused   empty; a control byte (a newline would START A NEW SOURCE LINE in the materialized
+#             unit); no name (`AA,BB`, `9X`, `AA;`), which defined a name nothing can test
+#   warned    NAME=VALUE: the preprocessor ends a name at a blank, so it defines a name spelled
+#             `NAME=VALUE`. The build is unchanged (6.7.22's a10, an agent default)
+#   taken     NAME, `NAME 3`, and a function-like macro, `SQ(x) ((x)*(x))`
+# Blanks before the name are skipped, as `#define` skips them (CYRIUS_DEFINES="A, B").
+# Through 6.7.21 `-D` was not checked at all and no source checked the name. CHANGELOG [6.7.22]
 fn _cfg_defines_ok(v, where): i64 {
     if (v == 0) { return 0; }
     var i = 0;
     while (i < vec_len(v)) {
-        var d = vec_get(v, i);
-        var bad = 0;
-        if (load8(d) == 0) { bad = 1; }
-        var j = 0;
-        while (load8(d + j) != 0) {
-            if (load8(d + j) < 32 || load8(d + j) == 127) { bad = 1; }
-            j = j + 1;
-        }
-        if (bad == 1) {
-            _err_ctx("a define is empty or holds a control character", where);
-            return 1;
-        }
+        if (_cfg_define_ok(vec_get(v, i), where) != 0) { return 1; }
         i = i + 1;
     }
+    return 0;
+}
+
+fn _cfg_define_ok(d, where): i64 {
+    var s = 0;
+    while (load8(d + s) == 32) { s = s + 1; }
+    if (load8(d + s) == 0) { return _cfg_define_bad("a define is empty or holds a control character", d, where); }
+    var j = 0;
+    while (load8(d + j) != 0) {
+        if (load8(d + j) < 32 || load8(d + j) == 127) {
+            return _cfg_define_bad("a define is empty or holds a control character", d, where);
+        }
+        j = j + 1;
+    }
+    var e = s;
+    while (_cfg_name_byte(load8(d + e), e - s) == 1) { e = e + 1; }
+    var c = load8(d + e);
+    if (e > s) {
+        if (c == 0 || c == 32 || c == 40) { return 0; }
+        if (c == 61) { return _cfg_define_eq(d, s, e, where); }
+    }
+    return _cfg_define_bad("a define is not a name", d, where);
+}
+
+# 1 when byte `c` may stand at index `i` of a name: a letter or `_`, and a digit past the first.
+fn _cfg_name_byte(c, i): i64 {
+    if (c == 95) { return 1; }
+    if (c >= 65 && c <= 90) { return 1; }
+    if (c >= 97 && c <= 122) { return 1; }
+    if (i > 0 && c >= 48 && c <= 57) { return 1; }
+    return 0;
+}
+
+# error: <msg>: <where>: '<the define>'
+fn _cfg_define_bad(msg, d, where): i64 {
+    _err_ctx(msg, _cat2(_cat2(_cat2(where, ": '"), _shown(d)), "'"));
+    return 1;
+}
+
+# The NAME=VALUE warning: the name really defined, and the spelling that gives NAME a value. Said once
+# per text: the test scope resolves its defines again for every unit (`_tc_for`).
+var _cfg_eq_said = 0;
+
+fn _cfg_define_eq(d, s, e, where): i64 {
+    if (_cfg_eq_said == 0) { _cfg_eq_said = vec_new(); }
+    var i = 0;
+    while (i < vec_len(_cfg_eq_said)) {
+        if (streq(vec_get(_cfg_eq_said, i), d) == 1) { return 0; }
+        i = i + 1;
+    }
+    vec_push(_cfg_eq_said, d);
+    var nm = alloc(e - s + 1);
+    memcpy(nm, d + s, e - s);
+    store8(nm + e - s, 0);
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, where);
+    str_builder_add_cstr(sb, ": '");
+    str_builder_add_cstr(sb, _shown(d + s));
+    str_builder_add_cstr(sb, "' defines a name spelled that way, not ");
+    str_builder_add_cstr(sb, nm);
+    str_builder_add_cstr(sb, "; to give ");
+    str_builder_add_cstr(sb, nm);
+    str_builder_add_cstr(sb, " a value, write a space for the '=': '");
+    str_builder_add_cstr(sb, nm);
+    str_builder_add_cstr(sb, " ");
+    str_builder_add_cstr(sb, _shown(d + e + 1));
+    str_builder_add_cstr(sb, "'");
+    _warn(str_data(str_builder_build(sb)));
     return 0;
 }
 

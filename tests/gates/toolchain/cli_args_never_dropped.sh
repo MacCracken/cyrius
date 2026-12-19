@@ -106,6 +106,9 @@
 # grepped the bare token, which 6.6.4's "no such file: --zz-cli-probe" also names; the
 # 2b typos ran where the real operation failed anyway). Those rows were rebuilt and the
 # new axes 16-19 added; every mutation below was RUN against a copy of the tree:
+# 6.7.22, axis 9 (re-runnable: `cyrius run programs/dev/mutate.cyr tests/gates/toolchain/cli_args_never_dropped.sh`):
+# mutant: dash_d_unchecked cbt/cli_args.cyr _cli_apply_target "if (_cfg_defines_ok(defs, \"-D\") != 0) { return 1; }" => "" -> "-D AA<LF>#define CC is refused"
+# mutant: attached_cut_at_eq cbt/cli_args.cyr _cli_parse "if (k < 0 && tl > 2 && load8(t + 1) != 45) {" => "if (k < 0 && val == 0 && tl > 2 && load8(t + 1) != 45) {" -> "-DAA=3 (attached) is the same"
 #   MA  cyrlint returns the count before the strict checks (the round-2 code)  10 fails
 #   MB  run_binary_timed without its Windows arm (fork/waitpid on PE)          2 fails (wine)
 #   MC  _tool_path without the .exe probe — the reviewers' "mutation D", which
@@ -632,6 +635,41 @@ run_in "$W" "$CY" test -D CLI_PROBE dprobe.tcyr
 check "test -D CLI_PROBE t.tcyr" 0 "$RC"
 run_in "$W" "$CY" test dprobe.tcyr
 ne_check "ANTI-VACUOUS: the same test without -D fails" "$RC"
+# 6.7.22 (issues/2026-12-07-cli-define-name-equals-value-is-silent.md, 2026-12-09): a -D value is checked as
+# CYRIUS_DEFINES is, and is a name. dbits.cyr exits 1 * AA + 2 * BB + 4 * CC, the names #ifdef saw.
+printf 'var r = 0;\n#ifdef AA\nr = r + 1;\n#endif\n#ifdef BB\nr = r + 2;\n#endif\n#ifdef CC\nr = r + 4;\n#endif\nsyscall(60, r);\n' > "$W/dbits.cyr"
+printf 'syscall(60, SQ(3));\n' > "$W/dmac.cyr"
+DTAB=$(printf 'AA\tBB'); DCTL=$(printf 'AA\001'); DNL='AA
+#define CC'
+# d_refused <row> <the value> <the text named>: rc != 0, nothing built, the value named on stderr
+d_refused() {
+    rm -f "$W/dv"
+    run_in "$W" "$CY" build -D "$2" dbits.cyr dv
+    ne_check "-D $1 is refused" "$RC"
+    check "  …named, and nothing built" "1 no" "$(grep -cF -- "$3" "$T/err" || true) $([ -e "$W/dv" ] && echo yes || echo no)"
+}
+d_refused 'an empty value' '' "error: a define is empty or holds a control character: -D: ''"
+d_refused 'AA<TAB>BB' "$DTAB" "error: a define is empty or holds a control character: -D: 'AA\\x09BB'"
+d_refused 'AA<0x01>' "$DCTL" "error: a define is empty or holds a control character: -D: 'AA\\x01'"
+d_refused 'AA<LF>#define CC' "$DNL" "error: a define is empty or holds a control character: -D: 'AA\\x0a#define CC'"
+for v in 'AA,BB' 'AA;' 9X A.B; do d_refused "$v" "$v" "error: a define is not a name: -D: '$v'"; done
+run_in "$W" "$CY" test -D "$DNL" dprobe.tcyr
+ne_check "test -D AA<LF>#define CC is refused" "$RC"
+check "  …named" 1 "$(grep -cF "error: a define is empty or holds a control character: -D: 'AA\\x0a#define CC'" "$T/err" || true)"
+# d_taken <row> <source> <exit> <warnings> <-D spelling...>: builds, exits so, with that many NAME=VALUE warnings
+d_taken() {
+    row=$1; src=$2; ex=$3; wn=$4; shift 4
+    rm -f "$W/dv"
+    run_in "$W" "$CY" build "$@" "$src" dv; brc=$RC; nw=$(grep -c "defines a name spelled that way, not AA" "$T/err" || true)
+    RC=none; [ -x "$W/dv" ] && run_in "$W" ./dv
+    check "$row" "0 $ex $wn" "$brc $RC $nw"
+}
+d_taken "-D AA" dbits.cyr 1 0 -D AA
+d_taken "-D 'AA 3' (a value)" dbits.cyr 1 0 -D 'AA 3'
+d_taken "-D 'SQ(x) ((x)*(x))' (a macro)" dmac.cyr 9 0 -D 'SQ(x) ((x)*(x))'
+d_taken "-DSQ(x) ((x)==3) (a macro, attached, its own '=')" dmac.cyr 1 0 '-DSQ(x) ((x)==3)'
+d_taken "-D AA=3 builds as before, and is warned" dbits.cyr 0 1 -D AA=3
+d_taken "-DAA=3 (attached) is the same, not an unknown option" dbits.cyr 0 1 -DAA=3
 
 echo "axis 10 — a flag in the OUTPUT slot never becomes a file name:"
 run_in "$W" "$CY" build probe.cyr --strict

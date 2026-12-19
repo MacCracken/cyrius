@@ -431,6 +431,7 @@ fn _pp_cond_open(S, base, dip, k, out, op): i64 {
     var _s = 3;
     if (_ppl_skip == 0) {
         _s = 1;
+        _pp_operand(S, base, dip, at, k);
         if (k == 0) { if (PP_DEFINED(S, base, at) == 1) { _s = 0; } }
         if (k == 1) { if (PP_DEFINED(S, base, at) == 0) { _s = 0; } }
         if (k == 2) { if (PP_IFPLAT_MATCH(S, base, at) == 1) { _s = 0; } }
@@ -452,7 +453,7 @@ fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
         if (_s == 0) { store8(a, 2); _ppl_skip = _ppl_skip + 1; }
         elif (_s == 1) {
             var take = 1;
-            if (ev == 1) { take = PP_EVAL_IF(S, base, dip + 6); }
+            if (ev == 1) { _pp_operand(S, base, dip, dip + 6, 5); take = PP_EVAL_IF(S, base, dip + 6); }
             if (take == 1) { store8(a, 0); _ppl_skip = _ppl_skip - 1; }
         }
     } else { _pp_stray(S, base, dip, ev); }
@@ -683,6 +684,7 @@ fn PP_PASS(S): i64 {
             if (_pp_dir_gate(S + _SRCB, ip, dip, bl) == 0) { handled = 3; }
             if (handled == 0 && ISDEFINE(S + _SRCB, dip, bl) == 1) {
                 if (skip_depth == 0) {
+                    _pp_operand(S, S + _SRCB, dip, dip + 8, 8);
                     # Check for macro with args: #define NAME(
                     # 6.6.20: the name follows a RUN of blanks and ends at a tab too — with
                     # `#define FOO<TAB>bar(1)` this walked past the tab, found the `(` and stored

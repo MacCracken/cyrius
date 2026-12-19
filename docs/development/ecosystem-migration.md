@@ -800,6 +800,19 @@ Repair release 4.
 - Until now the included line switched the whole program's output, at exit 0: if your program became a kernel image, a
   shared object or a relocatable without its own line saying so, a dependency's did it.
 
+#### A define is checked, and `NAME=VALUE` is warned (lane lang; the warning is an agent default, a10)
+
+- **Stops building:** a define that is no name, from `-D`, `CYRIUS_DEFINES`, `[build] defines` or `[test] defines`:
+  `error: a define is not a name: -D: 'AA,BB'` (`AA;`, `9X`, `A.B` too). It defined a name nothing could test. `-D A,B` never
+  was a list, as `CYRIUS_DEFINES=A,B` is: write `-D A -D B`. An empty `-D` value, or one holding a control character, is refused
+  as the other sources always refused it.
+- **New warning, same build:** `-D LEVEL=3` defines a name spelled `LEVEL=3`, so `#if LEVEL == 3` never saw it. The warning gives
+  the spelling that works: `-D 'LEVEL 3'`. `-DLEVEL=3` is taken the same way; it was `unknown option`.
+- **New warnings from the compiler, same binary:** a directive's operand that is not what the directive reads: `#ifdef AA;`,
+  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`. Each took the arm it
+  still takes; read the line the warning names, because it may be the wrong one.
+- With a `[build]` module, a preprocessor error in the entry file names the entry; it named the last module.
+
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
 - **Stops compiling:** a program that calls a `bayan_pdf_*` function, or names a `PDF_*` constant, through

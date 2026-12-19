@@ -6047,7 +6047,19 @@ suppressed, and nested blocks skip cleanly inside a parent's skip path.
 asks whether a name is DEFINED. The target builtins (`CYRIUS_ARCH_*`,
 `CYRIUS_TARGET_*`, ...) are defined with the value 0, so `#elif CYRIUS_TARGET_WIN`
 is never taken, on Windows or anywhere else. To test a second name for definition,
-nest an `#ifdef` under `#else`, as the first block above does.
+nest an `#ifdef` under `#else`, as the first block above does. A bare `#define NAME`, and a
+bare `-D NAME` on the command line, has the value 0 too (it is 1 in C): use `#ifdef NAME`, or
+give it a value with `#define NAME 1` / `-D 'NAME 1'`. A value is a decimal number; `#if` reads
+the digits a value begins with, and 0 when there are none (`0x10` is 0).
+
+**An operand that is not what the directive reads is a warning (6.7.22).** A name runs to the
+next blank or the end of the line, so `#ifdef AA;` looks for a name spelled `AA;`, `#if LEVEL==2`
+for one spelled `LEVEL==2`, and `#define AA=3` defines one spelled `AA=3`. Each compiled the wrong
+arm silently. They still compile as before, and the compiler now says what it read:
+``warning:<source>:3:8: #ifdef reads the name 'AA;': a name runs to the next blank, and this is no
+identifier``. The same holds for a number `#if` does not read (`== 0x10`, `== OTHER`) and for a second
+test on the line (`&& B == 2`), which no directive reads. `#if 0` stays silent: it skips its block, as
+it looks.
 
 A directive's keyword, name and value are separated by any run of spaces and TABS
 (v6.6.20). Before that only a single space separated them, silently: `#ifdef X<TAB>`
@@ -6444,6 +6456,7 @@ unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` an
 entry = "programs/smoke.cyr"
 output = "build/sakshi-smoke"
 defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
+                             # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
 dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (CYRIUS_DCE=0 turns it off)
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
@@ -6467,8 +6480,14 @@ it directly: there, a test that defines a fn some prepended stdlib module also d
 repo's tests that define `fn run()`, against `lib/process.cyr`'s `fn run(cmd, arg1, arg2)`) is a
 duplicate-fn error under the prepend and compiles fine without it. Absent or `false` changes
 nothing; `[embed]`, `[build] modules` and defines still apply. A
-mistyped value (`dce = "yes"`) is refused by name, and so is a define holding a control
-character (it would start a new source line in the compiled unit). `[build] target` is **held**
+mistyped value (`dce = "yes"`) is refused by name. Every define, from `-D`, `CYRIUS_DEFINES`,
+`[build] defines` and `[test] defines` alike, is one `#define` line, so it must be a name
+(`[A-Za-z_][A-Za-z0-9_]*`), alone or followed by a space and a value, or a macro
+(`-D 'SQ(x) ((x)*(x))'`): an empty one, one holding a control character (a newline would start a new
+source line in the compiled unit) and one that is no name (`AA;`, `9X`, `-D AA,BB`) are refused by
+name. Through 6.7.21 `-D` checked nothing and no source checked the name. `-D NAME=VALUE` (and
+`-DNAME=VALUE`) is a **warning**: it defines a name spelled `NAME=VALUE`, not `NAME`, as it always
+has, and the warning gives the spelling that sets a value. `[build] target` is **held**
 (pass `--target` / `--aarch64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
 are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.

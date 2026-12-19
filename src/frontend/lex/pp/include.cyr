@@ -387,10 +387,16 @@ fn _pp_write_ident(p): i64 {
     return n;
 }
 
-# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at. 6.7.19: a line of a `[build]` /
-# `[test]` module's text names the module and its own line (`_pp_mod_scan`), as every later diagnostic does.
+# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at.
 fn _pp_err_head(S, base, pos): i64 {
     _ew("error:", 6);
+    _pp_where(S, base, pos);
+    return 0;
+}
+
+# The `<file>:<line>:<col>: ` of a head, error or warning. 6.7.19: a line of a `[build]` / `[test]` module's text
+# names the module and its own line (`_pp_mod_scan`), as every later diagnostic does.
+fn _pp_where(S, base, pos): i64 {
     if (base == 0) { _ew(" ", 1); }
     else {
         var ln = 0;
