@@ -1062,7 +1062,7 @@ for (var i = 0; i < 10; i = i + 1) { ... }
 # for-in crashed or failed to compile). The loop variable belongs to the loop.
 for i in 0..10 { ... }          # i = 0, 1, ..., 9
 for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
-# A fixed array is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
+# A fixed array or a slice is neither: count its elements, `for i in 0..3 { ... a[i] ... }` (below).
 
 # Break / Continue
 # `break` leaves the NEAREST ENCLOSING while, loop, do, for, switch or match (v6.5.20 —
@@ -1099,6 +1099,26 @@ An array of structs, pointers or any other element no subscript loads is reached
 and the message says so. An array field keeps its own message (`for x in s.w`: *array field 'w' used as a value*). A bare
 buffer of one word (`var v[8]` in a fn, `var v[1]` at top level) is a variable that may hold a vec's address, and
 `for x in v` walks that vec, as before. A `*T` is an address like any untyped one: `for x in p` walks the vec it points at.
+
+**Any other value that can be no vec is refused the same way** (6.7.23, the user's decisions D12 and D13, 2026-12-19): one
+error at the collection, saying what it is. Through 6.7.22 each was read as a vec's address and crashed, and a `Str`, which
+begins as a vec does, ran `s.len` times over eight bytes each:
+
+```text
+error:<source>:9:14: `for .. in` walks a range or a vec, and 's' is a slice - write `for i in 0..s.len { .. s[i] .. }`
+error:<source>:12:14: `for .. in` walks a range or a vec, and 't' is an i32 - write `for i in 0..t { .. }` to count to it
+error:<source>:15:14: `for .. in` walks a range or a vec, and 'q' is the struct 'Q'
+```
+
+- **Refused:** a slice; a struct or union of more than one word, or of one that holds no address (an `f64`, a `Str`, two
+  `i32`s); a `Str`, a float, a `bool`, a `u128`, a vector, an integer narrower than 64 bits; an integer constant (`10`,
+  `N`, `E.A`, `sizeof(T)`) and a string literal. It is the value's type that counts, so a variable, a parameter, a field,
+  an element, `*p`, a call and a method are all judged.
+- **Walked:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, and a one-word struct that may hold
+  a vec's address.
+- **A slice's address:** `for x in &s` walks a slice whose elements are 8 bytes. Over any other width each step would read
+  8 bytes, so it is refused with the slice's message. An element no subscript loads whole, a slice captured by a closure
+  and a top-level one get `slice_ptr(&s) + i * sizeof(T)` in the loop the message gives.
 
 An error in a header — the condition of an `if` / `elif` / `while` / `for`, a `for .. in` range or collection, a
 `switch` or `match` subject — is that header's: the block is parsed as usual and each of its statements reports its

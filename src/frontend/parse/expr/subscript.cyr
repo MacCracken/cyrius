@@ -226,7 +226,30 @@ fn _esub_load(S, ed): i64 {
     if (k == 0) { SEXW(S, _ek_w(ed)); } else { SEXW(S, 0); }
     _cfo = 0;
     if (k == 16) { _BX_MARK(S); }
+    _esl_mark(S, ed);
     return 0;
+}
+# 6.7.23 — the element kind of the value just loaded, stamped as `_BX_MARK` stamps a boolean: it stands while nothing has
+# been emitted since, inside any parentheses that close it. `_esl_at`: that kind, else 0. Read by `for .. in`'s refusal
+# (parse/ctrl.cyr). CHANGELOG [6.7.23]
+var _esl_ed = 0;
+var _esl_cp = 0;
+var _esl_ti = 0;
+fn _esl_mark(S, ed): i64 {
+    _esl_ed = ed;
+    _esl_cp = GCP(S);
+    _esl_ti = GTI(S);
+    return 0;
+}
+fn _esl_at(S): i64 {
+    if (_esl_ed == 0) { return 0; }
+    if (GCP(S) != _esl_cp) { return 0; }
+    var i = _esl_ti;
+    while (i < GTI(S)) {
+        if (TOKTYP(S, i) != 11) { return 0; }
+        i = i + 1;
+    }
+    return _esl_ed;
 }
 # The factor: `NAME[idx]` as a value. 0 when the cursor is not at `[`, or NAME is a slice
 # local (the bounds-checked slice subscript, _slice_sub_read, handles it); 1 when consumed.
@@ -853,6 +876,7 @@ fn _slice_sub_read(S, li): i64 {
             _cfo = 0;
             if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
             STI(S, GTI(S) + 1);  # consume ]
+            _esl_mark(S, _slice_led(S, li));
             return 1;
         } }
     return 0;
