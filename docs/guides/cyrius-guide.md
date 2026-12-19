@@ -6263,8 +6263,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   export (its first method used to be public by the leak); one `public var a, b = f();`
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
-  and `T_from_json_str` for a struct, and since 6.7.21 `T_to_json_a` and the scanner's body
-  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
+  and `T_from_json_str` for a struct, since 6.7.21 `T_to_json_a` and the scanner's body
+  `_T_from_json_ks`, and since 6.7.23, with `validate`, `T_try_from_json_str`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
   reader `_E_from_json_val` for an enum), exactly as its `#derive(accessors)` getters already did.
   The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
   `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
@@ -6273,8 +6273,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
   `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
   `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
-  `_cy_vecs_at` / `_ok`; since 6.7.23 `_cy_enc_u64` / `_u64_a` and the array form's `_cy_row_open` /
-  `_at` / `_past`) are written ONCE per
+  `_cy_vecs_at` / `_ok`; since 6.7.22 the inline arrays' `_cy_arr_*`; since 6.7.23 `_cy_enc_u64` /
+  `_u64_a`, the arrays' `_cy_arr_eu64` / `_esflt` and their `_a` twins, the matrices' `_cy_mat_*`, and the array
+  form's `_cy_row_open` / `_at` / `_past`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
