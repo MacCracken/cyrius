@@ -6,6 +6,2641 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [6.7.22] — 2026-12-19
 
+**Repair release 4 — two proposals, the placed issues, the stdlib pass P2b – P5 and the test-suite pass C (driver) – F
+(the user, 2026-12-18, opening the release: "lets pickup 6.7.22 work; insure that two more proposals are included, the
+25-30 issues and if there are any stdlibs that are folded in that need updates that we do those in the repos of the
+project to be folded back in").** The two proposals (D1): integer-vector bitwise, shift and byte-lookup operations
+(lane lang), and inline fixed-size array fields in structs (lane arrays). 30 issue files close. The folds that
+needed work were repaired in their own repos, released there and refolded: yukti 2.5.1, mabda 4.5.4, vani 1.3.2,
+ganita 1.5.1, bayan 1.11.6 (two files now, D5), patra 1.17.3 and sigil 3.14.8.
+The work landed on `l6722-integ` (cut from main `18683a717`):
+- wave 1 (7 lanes): alloc, sys, walk, agnos, tls, algo, suite; beside it the lane refold
+- wave 2 (4 lanes): lang, arrays (the proposals, `mod`, `-D`), tools and iotls (what wave 1 staged, a12 – a16)
+- wave 3 (8 lanes): finds (f1 – f6 below) and the test-suite pass D, E2 and F1: gfront, gtoola, gtoolb, gcode, gplat, gmisc, floors
+
+Decisions: D1 – D4 were asked at the open, and D5 and D6 were the user's the same day:
+- **D1** the two proposals are the integer-vector operations and the inline array fields
+- **D2** `lib/ws.cyr` / `lib/ws_server.cyr` keep their bayan and sandhi includes
+- **D3** `mod NAME;` prefixes only the functions of the file that says it
+- **D4** 6.7.21's a18 stays (an `: f32` parameter's integer default is judged on binary32's bits)
+- **D5** PDF leaves bayan's full bundle ("Split it"): `lib/bayan-pdf.cyr` beside `lib/bayan.cyr`
+- **D6** a native TLS client keeps offering TLS 1.3 alone by default; the using repo asks for 1.2 itself
+
+Confirmed by the user (2026-12-18, "defaults are fine"), for four finds wave 1 staged:
+- **a12** a failed flush never replaces the good file (`file_write_atomic`, `file_replace_atomic`, the CLI's own writer)
+- **a13** `cyrdoc` and `api-surface` name a fn below `mod net;` `net_<fn>`, as callers write it
+- **a14** `header`, `coverage` and `api-surface` read every declaration on a line
+- **a15** a TLS handshake write that fails on a reset reports the alert the peer had already sent
+
+Decided by the user (2026-12-18, "Yes, all eight"), for older finds wave 2 met; f1 – f6 land here, f7 and f8 at 6.7.23:
+- **f1** `for x in a` over a fixed array is refused by name
+- **f2** a float subscript is refused
+- **f3** a bare `mod;` is refused
+- **f4** `[embed]`'s collision check compares the registered name (`net_blob`)
+- **f5** a named struct literal may leave out a zero-size field
+- **f6** the copies of a repeated regex group keep the group's number: in `(a){2}(b)`, `b` is group 2
+- **f7** an untyped `var x = a[i]` takes a float element's type (6.7.23)
+- **f8** `OP=` on an f32 with a float literal computes the f32 result (6.7.23)
+
+Three more finds wait for the user at 6.7.23's decision round, each its own issue file: `for x in` over a struct, a slice or a
+scalar; an `[embed]` key equal to a stdlib leaf's `const` or type; a regex repeat with no upper bound over a group that can
+match empty.
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **a1** `iso8601_parse` applies an offset and refuses what is not a timestamp
+- **a2** a verifying TLS handshake whose clock cannot be read fails `TLS_ERR_CLOCK`; a named per-connection opt-out
+- **a3** agnos's `sys_epoll_wait` takes Linux's four arguments
+- **a4** freed blocks up to 256 KB are kept for reuse, 2 MB in all; poison mode bypasses the cache
+- **a5** `chan_free(0)` answers 0 and cx keeps the memory; a freed arena's chunks go to later arenas
+- **a6** a set-id Linux start opens `/dev/null` on a closed fd 0, 1 or 2
+- **a7** "0 gates without a re-runnable mutant" is read as 0 gates with NO proof; compiler coverage is a dev helper
+- **a8** the new integer-vector names are reserved; a written shift count out of range is refused, a run-time one wraps
+- **a9** array fields: `&l.mult` stays refused, N = 0 is accepted, no fill spelling, `T[N]` is never passed by value
+- **a10** `-D NAME=VALUE` warns only
+- **a11** `kernel;` / `shared;` / `object;` is refused in an included file
+- **a16** cxvm answers the CPU-time clocks from the host's CPU clock where it has one, else -22
+- **a17** a named struct literal of more than 64 fields that leaves some out is refused, as every shorter one is (it compiled,
+  and the fields read 0)
+- **a18** `clock_epoch_secs()` reads Linux's coarse clock, so it can lag `clock_epoch_ns()` by up to one tick
+- **a19** an fsync that a signal interrupts is asked again, 64 times at most, then counts as failed
+- **a20** cxvm on a Windows host answers a guest's refused fsync -22, where it was -1
+
+What a program meets at this pin is in [ecosystem-migration.md § 6.7.22](docs/development/ecosystem-migration.md).
+
+Release-gate GREEN on `d96f73110`: check.sh 703 / 703 shell gates and the driver 128 / 128, 0 SKIPs; the stub sweep; 882 of 882
+declared gate mutants killed; ecb, ach, cass and pi self-host and run the whole corpus of 872 files with 0 failed.
+cycc 2,227,056 → 2,281,552 B (+2.4 %: the vector operations, array fields and file-map / define fixes +49,928, the refusals by
+name +4,568), `cycc-native-aarch64` 2,529,624 → 2,600,560 B, the dead-code floor 76 fns / 11,898 B → 82 fns / 12,600 B.
+self_compile 484 ms in the gate's run. Head to head on the same box (min of 9), 6.7.21 compiles its own source in 463 ms and
+6.7.22 its own in 478 ms, +3.3 %; on the same input +1.3 %.
+
+**What got faster**, 6.7.21's release against this one, each with its own compiler (Ryzen 7 5800H, a quiet box, one core
+except for the thread row, interleaved, the minimum of 5 runs):
+
+| row | 6.7.21 | 6.7.22 |
+|---|---|---|
+| `regex/a_star_b_4k` (`a*b` over 4 KB) | 1.291 s | 0.256 ms |
+| `unicode/nfc_ascii_4k` | 6.08 ms | 2.24 µs |
+| `unicode/nfc_latin1_4k` | 5.60 ms | 31.0 µs |
+| `unicode/lower_ascii_4k` | 1.04 ms | 10.0 µs |
+| `freelist/alloc_free_64KB` | 5.59 µs | 28 ns |
+| a thread started and joined, huge pages `always` | 85.7 µs | 37.6 µs |
+| `fs/find_files_128` | 527 µs | 107 µs |
+| `keccak/shake256/4KB` | 214 µs | 125 µs |
+| `regex/compile_email` | 2.20 µs | 1.42 µs |
+| `fmt/println_32B` | 675 ns | 386 ns |
+| `fmt/int_large` | 51 ns | 21 ns |
+| `fmt/int_small` | 12 ns | 10 ns |
+
+Of the 106 rows timed on both, four are slower by more than their spread and 2 ns. `str/last_index_of_4k`, 3.06 → 4.05 µs, is
+where that build's loop lands, not the code: the function's source is unchanged, and the same program padded by a few bytes
+runs at 3.03 – 3.05 µs at seven offsets of eight. The other three were timed the same
+way, both releases at eight offsets: `vec/find_100` (median 170 → 171 ns) and `dispatch/switch_16` (55 → 54 ns) are as they
+were, and `chrono/clock_now_ns` is 1.36 → 1.40 µs, +2.6 %. The `tagged/Ok`, `/Err`, `/Some` and `dispatch/*` rows do more work per
+iteration than 6.7.21's own benches did (they check the timed call's answer); both columns above use the new benches.
+
+**Security:** three vulnerabilities by CLAUDE.md's test, judged at the wave-1 integration; the next id is
+`CYRIUS-2026-0061`. Each is in the ledger and the 2026-10-22 audit's 6.7.22 addendum.
+- **CYRIUS-2026-0058 (P2)**: `str_lower_unicode` / `str_upper_unicode` wrote past their heap buffer on invalid UTF-8.
+  *Attacker:* whoever supplies the text; *boundary:* untrusted bytes to heap corruption. 5.8.50 through 6.7.21.
+- **CYRIUS-2026-0059 (P2)**: a set-id Linux program started with fd 0, 1 or 2 closed wrote its diagnostics into the first
+  file it opened. *Attacker:* a local unprivileged user; *boundary:* their uid to the program's. Every Linux executable
+  through 6.7.21. macOS is not verified.
+- **CYRIUS-2026-0060 (P3)**: on Windows, native TLS accepted a re-signed copy of a distrusted certificate. *Attacker:* a
+  peer holding that certificate's key; *boundary:* the identity the program accepts. 6.6.14 through 6.7.21.
+
+### The folds, and bayan as two files
+
+Branch `l6722-refold` (cut from main `18683a717`): four bites and one review round, five small fixes, merged
+`460a34e4c`; patra 1.17.3 and sigil 3.14.8 were refolded after it (RF-5, RF-6). Each fix was made in the fold's own
+repo and released there on pin 6.7.21, and each `lib/` file is byte-identical to the `dist/` of its tag (compared
+again on the integrated tree). Each release's isolated CI run ended with 0 failed. Decision: D5 (the user, 2026-12-18,
+"Split it"). There is no cyrius issue file: the filings are in the folds' repos. No `src/` or `bootstrap/` change.
+
+#### RF-1 — yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1 refolded (lane refold, commit da8863783)
+
+- **yukti 2.5.1, mabda 4.5.4: a Windows build opens no Linux system path.** `/proc`, `/sys`, `/run` and `/dev` are
+  rooted on the current drive there, where any local user may create them. On cass a planted `C:\proc\self\mountinfo`
+  was `find_mount_point`'s answer (`/planted-by-another-user`; now `none`) and a planted `C:\dev\dri\renderD128` was
+  opened as the GPU's render node (fd 216; now -2). yukti also started a planted `C:\usr\bin\udevadm`; it starts none
+  now. This closes what CYRIUS-2026-0056 (6.7.20) left open in the folds. A root the caller passes is still read.
+- **vani 1.3.2:** `vani_observability_enable` sets sakshi's clock up through `sakshi_clock_init()`, not two sakshi
+  privates. ⚠ On x86 it answers -1 wherever that leaves the reference clock in force, which adds two rare cases.
+- **ganita 1.5.1:** `ganita_f64_pow_cr` / `ganita_f32_pow_cr` give the NaN quieted, sign and payload kept, for
+  pow(sNaN, ±0) and pow(+1, sNaN) (IEEE 754-2019 §9.2.1); they gave 1. A quiet NaN still gives 1 there.
+- **Rows:** `pe_no_drive_root_system_files.sh` R7f runs 27 entry points (yukti 22, mabda 5) under wine's file and
+  process traces. With yukti 2.5.0 it is RED (117 rooted paths), with mabda 4.5.3 RED (11). New
+  `crossos/ganita_pow_cr_signalling_nan.tcyr` (14; 7 fail on ganita 1.5.0) and `crossos/vani_observability_clock.tcyr`
+  (3) pass on x86_64, qemu-aarch64, ecb, ach, pi and cass, vani's on cxvm too (ganita does not build for cx, as
+  before).
+- Filed in yukti and mabda (2026-12-13), vani (2026-12-07) and ganita (2026-12-09); no cyrius issue file.
+
+#### RF-2 — bayan 1.11.6 in two files: PDF leaves `lib/bayan.cyr` for `lib/bayan-pdf.cyr` (D5) (lane refold, commit 9b3626b61)
+
+- ⚠ **A program that calls `bayan_pdf_*` or names a `PDF_*` constant adds `include "lib/bayan-pdf.cyr"`** (or
+  `"bayan-pdf"` in `[deps] stdlib`), or it stops compiling. The compiler names the function or constant; for a
+  function, `cyrius build` names the leaf too. 189 public functions moved, none is renamed or removed, and the two
+  files go together in either order. `lib/ws.cyr` and `lib/ws_server.cyr` keep their includes (D2).
+- **Size, include alone, x86_64, at the lane head:** bayan 714,976 → 475,552 B, ws 735,728 → 496,296, ws_server
+  2,034,720 → 1,799,392; bayan-pdf alone 327,296; both files 714,976.
+- **Gates:** seven fold-table readers matched `[a-z0-9_]` names or held a hand-written list, so they passed over
+  `bayan-pdf` in silence. They take any name between the backticks now, floor 13 files. Dropping or misspelling the
+  row turns all seven RED; bayan 1.11.5 in `lib/bayan.cyr` turns `fold_namespace_collisions.sh` RED.
+- **Rows:** `crossos/bayan_then_pdf_bundle.tcyr` and `pdf_then_bayan_bundle.tcyr` (4 each) pass on x86_64,
+  qemu-aarch64, cxvm, ecb, ach, pi and cass. No issue file: the split is the user's decision.
+
+#### RF-3 — `cyrius deps` brings in the stdlib's own `lib/bayan-pdf.cyr` for a dependency's copy of it (lane refold, commit 76e56e110)
+
+- **Was:** beside the leaf `bayan`, a dependency's `dist/bayan-pdf.cyr`, `src/pdf.cyr` or modular `pdf` was dropped as
+  a thin profile of the fold, and its functions were undefined. With both leaves declared, the stdlib's own
+  `lib/bayan-pdf.cyr` was deleted as a stale copy. With `bayan-pdf` alone, the `src/` and modular forms were a second
+  copy, and the dependency's ran.
+- **Now:** when the stdlib ships `<leaf>-<profile>.cyr`, that one copy is vendored and included, and the note says so.
+  A profile it does not ship (`sigil-mldsa`) is handled as before. Adding the leaf `bayan` over a lock that holds a
+  dependency's copy needs `cyrius deps --relock`, as for any leaf under an unchanged pin.
+- **Rows:** `deps_stdlib_profile_not_vendored.sh` axes 5 and 6; the CLI before it gives 14 RED (counted with RF-3r's
+  rows). Met while doing D5; no issue file.
+
+#### RF-4 — `cyrius distlib` records a stdlib leaf the bundle calls when that leaf is also its own thin `[deps.<leaf>]` (lane refold, commits 97a3c64f3, 8bdd88b9f)
+
+- **Was (6.7.21 too):** a bundle that lists the leaf `ct`, has a `[deps.ct]` on a thin profile and calls the fold
+  itself published a sidecar without `ct`: a "still undefined" warning, exit 0, and the consumer's build stopped on
+  the undefined function.
+- **Now:** a dependency whose every module the stdlib stood in for is no longer read as the consumer's pinned module,
+  so `ct` is recorded, and so are `bayan` and `bayan-pdf`. `--modular`'s index uses the same set. `distlib --check`
+  calls such a `dist/` stale; `8bdd88b9f` is the migration note.
+- **Rows:** `distlib_named_dep_transitive.sh` K5 – K8 (K6 and K7 anti-vacuous); the CLI before it: K5 and K8 RED. Met
+  here; no issue file.
+
+#### RF-3r — the deps gate grades a piece of a profile (lane refold, review fix, commit 2a80db391)
+
+- A dependency's `src/pdf_flow.cyr` under each of the three leaf lists, and `dist/bayan-pdf-flow.cyr` beside `bayan`,
+  resolve to the stdlib's `lib/bayan-pdf.cyr`; that arm had no row. Trying the whole stem only gives 4 RED; `-` no
+  longer ending a piece gives 1. The gate only.
+
+#### RF-4r — K9: the `--modular` index names the kept fold (lane refold, review fix, commit d11f8ba54)
+
+- The index row is `a = ["lib:ct"]`; it was `a = []`, and no row read it. The CLI before RF-4 gives K5, K8 and K9 RED.
+  The gate only.
+
+#### RF-4r2 — the distlib gate's 6.7.13 mutation names the one `_dep_note_nd_leaf` call there is now (lane refold, review fix, commit ae7c9cdf9)
+
+- RF-3 moved the two calls into `_dep_keep_fold_over_profile`. Re-measured: without the call K1 – K4 are RED. A
+  comment.
+
+#### RF-2r — the migration note: the leaf hint is for a function (lane refold, review fix, commit 8c819bb65)
+
+- A program that only names a `PDF_*` constant gets `undefined variable 'PDF_PAGE_A4'` and no hint. The note had
+  promised the hint for both. Docs only.
+
+#### RF-2r2 — doc-health's `docs/ecosystem.md` row is at 6.7.22, 13 fold rows (lane refold, review fix, commit 647e9e55d)
+
+- Twelve folds, thirteen files. Docs only.
+
+#### RF-5 — patra 1.17.3: on agnos `jsonl_append` to the console, a pipe or a socket is no failure (lane refold, commit c38ac719b)
+
+- **Was:** this release's agnos peer makes `xfsync` an fsync of the one fd (lane agnos, AG-4), which answers -1 for an
+  fd that is no file. patra 1.17.2 read that as a failed flush, so `jsonl_append` there gave `PATRA_ERR_IO` for a
+  record it had written. No released cyrius shows it: on 6.7.21 the same call answers 0.
+- **Now:** after a -1 patra asks the fd's kind. A known kind that is not a file answers 0; a file's failed flush and
+  an unknown kind stay errors.
+- **Row:** `agnos_peer_fake_kernel.sh`: console 0, file 0, a file whose flush fails 1. patra 1.17.2 gives 1 0 1, RED.
+  Not run on a live agnos kernel. Found by lane agnos; no issue file.
+
+#### RF-6 — sigil 3.14.8: a poison build's verify keeps a 72-byte arena header (lane refold, commit abda8891e)
+
+- **Was:** since 6.7.19 an arena header is 72 bytes under `CYRIUS_POISON`, and sigil's three on-stack headers were 64.
+  The allocator wrote the word behind them: an Authenticode verify crashed on x86_64, and `cms_verify` /
+  `cms_verify_signer` refused valid messages on aarch64. A normal build never touches that word.
+- **Now:** one constant, 72, sizes all three. A normal build answers as before, and no API changes.
+- **Row:** in sigil's repo, `tests/tcyr/poison_arena_header.tcyr` (30; RED on 3.14.7's source). cyrius has no row of
+  its own for it. Found by lane alloc, by reading; no issue file.
+
+#### refold lane — the lane gate
+
+At `647e9e55d`, before patra 1.17.3 and sigil 3.14.8, which have no lane gate of their own:
+- **Seed-derive:** not run and not needed: the lane changed no `src/` or `bootstrap/` file, and cycc rebuilt from its
+  tree equals `build/cycc`.
+- **Gates:** 237 distinct gates green, each under `sh` and under `bash -eo pipefail`, with a private staged
+  `CYRIUS_HOME`. `header_spellings_and_size` needs clang on `PATH` (exit 77 without it) and passes with it. Not run by
+  the lane: `bench_timer_floor_measured`, the full check.sh and release-gate.sh, which are the integration's.
+- **The lane's five `.tcyr`, by exit code:** 0 on x86_64, qemu-aarch64, pi, ecb, ach and cass (55 / 4 / 14 / 4 / 3
+  passed). On cx four are 0 (`bayan_grow_frees_once` runs 42 there); ganita does not build for cx.
+- **API surface:** 6,730, an exact match. Filed: nothing.
+
+### The stdlib pass P2b - allocator and thread lifetimes
+
+Lane alloc, wave 1: 20 commits, seven bites and ten review fixes; head `70a22a949`. Two agent defaults of 2026-12-18
+apply, neither the user's decision: a4 (the freelist's large-block cache) and a5 (`chan_free`, a freed arena's chunks).
+AL-1 – AL-5 carry the numbers of their notes in ecosystem-migration § 6.7.22; AL-6 and AL-7 have none, so the numbers do
+not follow the commit order below. Closes five issues. Nothing was filed.
+
+#### AL-1 — a freed `fl_alloc` block over 4 KB is kept and reused (lane alloc, commits f1a6213b3 and 37baae6e3)
+
+- **Was:** every block past 4,096 bytes was mapped at `fl_alloc` and unmapped at `fl_free`, with a page fault per page.
+- **Now** (a4): `fl_free` keeps a block of up to 256 KB, 2 MB of mappings in all, and `fl_alloc` takes a kept one before
+  it maps. A full cache drops kept blocks of other lengths, the longest first. `fl_calloc` zeroes a reused block. A
+  second `fl_free` of a kept block is reported and refused (it was a SIGSEGV). Poison mode neither takes nor keeps one.
+- **Measured** (x86_64): the six filed sizes, 1,000 cycles each, 6,000 mmap / 6,000 munmap -> 5 / 0. 64 KB alloc + free,
+  min of 7 at load 6: 6,035 -> 28 ns. **Rows:** `crossos/freelist_large_reuse.tcyr`; new gate
+  `freelist_large_block_maps_once.sh` (4 mutants); `freelist_thread_safe.sh`; `bench_freelist.bcyr` (+3).
+- Closes [2026-11-11-freelist-maps-every-block-over-4k.md](docs/development/issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
+
+#### AL-6 — poison mode refuses a request its overhead carries past 2^63 (lane alloc, commit 95ddc825e)
+
+- **Was:** poison mode classified `size + 88` unchecked. A request within 88 bytes of 2^63 went negative, read as class
+  0 and had its trailing redzone written 2^63 bytes past a 16-byte block: SIGSEGV.
+- **Now:** `fl_alloc` answers 0, as plain mode does, and `fl_class_free_count` answers -1. No decision needed: a crash.
+- **Rows:** `crossos/freelist_map_failure.tcyr` (+4; exit 139 without the fix).
+- Met in [2026-11-11-freelist-maps-every-block-over-4k.md](docs/development/issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
+
+#### AL-2 — poison mode reports a write to a freed `fl_alloc` block (lane alloc, commits 4cd056abb and 2c7e23814)
+
+- **Was:** `fl_free` filled a freed class block and `fl_alloc` refilled it unchecked.
+- **Now** (no decision: the detection the reference promised): the free records its fill in the block's class word, and
+  `fl_alloc` checks the block against it first. The filed repro prints
+  `poison: redzone overwrite — fl block <addr> (100 bytes): 8 byte(s) changed [after-free]` and exits 0 (1 before); with
+  the default trap under `CYRIUS_POISON` it exits 86. A plain block freed twice in poison mode is a double free (it was
+  silent). A block never handed out again is still not checked.
+- **Rows:** `crossos/fl_quarantine_write_seen.tcyr` (48); `poison_mode_observable.sh` axes 10 and 11 (5 mutants).
+- Closes [2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md](docs/development/issues/archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md).
+
+#### AL-3 — `arena_free` gives an arena's chunks to later arenas (lane alloc, commit 55f41987a)
+
+- **Was:** `arena_free` cleared the handle and left the chunks on the heap: 65,648 bytes a 64 KB cycle.
+- **Now** (a5): the chunks go on spare lists that `arena_new` and a growing arena look at before `alloc()`: exactly
+  equal capacity only, zeroed when taken, and only from an arena the global heap served whole, never an `alloc_push`
+  scope. `alloc_reset()` drops the lists on all five backends. The memory does not go back to the OS, and the handle
+  stays: 56 bytes a cycle, 96 through `arena_allocator`. The filed loop, ten 64 KB arenas: 656,480 -> 66,512 bytes.
+- **Rows:** `crossos/arena_free_recycles.tcyr` (38; eight mutants, all RED, in its header).
+- Closes [2026-12-08-arena-free-never-returns-its-memory.md](docs/development/issues/archived/2026-12-08-arena-free-never-returns-its-memory.md).
+
+#### AL-7 — arm64 Mach-O binds libSystem's `pthread_detach`, `syscall(1702)` (lane alloc, commit 37b413803)
+
+- **New:** the import AL-5 needs, `__got[9]`, routed at argument count 2, its int result sign-extended; the x86 and cx
+  backends carry a stub that answers 0. Every arm64 Mach-O import table grows by one entry. cycc_aarch64 2,087,416 ->
+  2,087,432 B.
+- **Rows:** `macos_arm64_real_threads.sh` axis 8 (six mutants, each RED); `macho_route_parity.sh`'s literal list.
+- For [2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md](docs/development/issues/archived/2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md).
+
+#### AL-5 — a macOS or Windows thread keeps nothing once it is gone (lane alloc, commits d65e11416 and 10cb925b1)
+
+- **Was:** each arm64 macOS thread, joined or detached, kept 33 KB, each x86_64 macOS one its 48-byte control block, and
+  each Windows one that touched a thread-local slot 1 KB.
+- **Now** (no decision needed): arm64 detaches every pthread at creation and a registry entry keeps its block for the
+  next thread; x86_64 puts a detached thread's control block in its own stack mapping and pools a joinable one's; a
+  Windows thread returns its pooled slot block, and `thread_create` answers 0 when that block is refused.
+- **Measured**, 10,000 joined / 10,000 detached: ecb 164 / 163 slab mappings and 330,496 / 330,432 KB, ach 7 / 8 and 448
+  / 512 KB, cass 159 / 159 mappings; all 0 now. **Rows:** `crossos/thread_churn_flat.tcyr` (10).
+- Closes [2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md](docs/development/issues/archived/2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md).
+
+#### AL-4 — `chan_free(ch)` releases a channel (lane alloc, commit 4bee851a6)
+
+- **Was:** a channel was three blocks from a heap that frees nothing; ten `chan_new(128)` kept 11,200 bytes on Linux.
+- **Now:** a channel is one lib/freelist.cyr block, its 56-byte header unchanged, and `chan_free(ch)` gives it back once
+  no thread uses it. `chan_free(0)` answers 0, and on cx the channel stays on the heap (a5). `alloc_used()` no longer
+  counts a channel, and neither `alloc_pop()` nor `alloc_reset()` releases one. `chan_new` answers 0 for a negative
+  capacity and for one whose block size wrapped (both wrote outside the ring). A small threaded program grows 74,784 ->
+  99,752 B (17,040 -> 25,600 B with `CYRIUS_DCE=1`): lib/thread.cyr includes lib/freelist.cyr and lib/poison.cyr.
+- **Rows:** `crossos/chan_free.tcyr` (22: 1,000 channels of 128 are one block); `stdlib_alloc_refusal_sentinels.sh`.
+- Closes, with AL-5, [2026-11-13-thread-handle-tls-and-channels-never-freed.md](docs/development/issues/archived/2026-11-13-thread-handle-tls-and-channels-never-freed.md).
+
+#### AL-5r — the DCE layout gate builds its Mach-O axis without the Windows peers (lane alloc, review fix, commit 6c2aa3149)
+
+- **Gate only.** `dce_pe_macho_layout_declines_compaction.sh` was RED from `10cb925b1`: its x86 Mach-O axis included
+  every `*_win.cyr` peer, and lib/thread_win.cyr now names `_TLOCAL_WIN_NB`, a constant only a PE build has.
+- Met in [2026-11-13-thread-handle-tls-and-channels-never-freed.md](docs/development/issues/archived/2026-11-13-thread-handle-tls-and-channels-never-freed.md).
+
+#### AL-2r — a quarantined block's class word overwritten with 0..8, or negative, is reported (lane alloc, review fix, commit 36bb7fbd6)
+
+- AL-2's pop looked only at a class word past 8, so one zeroed or with its top bit set was neither reported nor given
+  its class back. Any word but the list's own class is checked now. For a plain block that word is the eight bytes below
+  its pointer.
+- **Rows:** `fl_quarantine_write_seen.tcyr` (67 after AL-2r3); `poison_mode_observable.sh` axis 11, one more mutant.
+- Closes, with AL-2, [2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md](docs/development/issues/archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md).
+
+#### AL-2r2 — a write to any byte of a quarantined block's class word is reported (lane alloc, review fix, commit 94e8ab2a1)
+
+- Changing one of the word's low five bytes was silent, and zeroing its fill byte read as "not filled", so nothing in
+  the block was checked. The word carries a check byte now, and the report is `[header]`, `(0 bytes)`.
+- **Rows:** every byte of the word, plain and poisoned; axis 11's seventh mutant, its count now 35 `[header]` lines.
+- Met in [2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md](docs/development/issues/archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md).
+
+#### AL-2r3 — `fl_free` of a smashed first block of a chunk reports instead of faulting (lane alloc, review fix, commit 4914a85fd)
+
+- **Was** (6.7.21 too, poison mode off): a nonzero byte below a plain pointer sent the block down the poisoned path,
+  which read 64 bytes below the pointer: off the mapping for the first block of an arena chunk, SIGSEGV.
+- **Now:** one `[header]` report. A poisoned pointer is always 8 past a multiple of 16, a plain one a multiple of 16.
+- **Rows:** `fl_quarantine_write_seen.tcyr`; `poison_mode_observable.sh` axis 12 (its mutant exits 139).
+- Met in [2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md](docs/development/issues/archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md).
+
+#### AL-1r — poison mode maps a large block at its exact size (lane alloc, review fix, commit 5fc046af1)
+
+- AL-1 rounds a mapping up so that near sizes share it, and poison mode got the rounding without the cache: a write up
+  to 28 KB past a large block landed in silent slack where 6.7.21 faulted. It is mapped, and unmapped, at its exact
+  length again.
+- **Rows:** `freelist_large_block_maps_once.sh` row 5 (the lengths, and the overrun faults), two more mutants: 6 in all.
+- Closes, with AL-1, [2026-11-11-freelist-maps-every-block-over-4k.md](docs/development/issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
+
+#### AL-1r2 — a large block the cache cannot keep evicts nothing (lane alloc, review fix, commit 69368c5c9)
+
+- A freed block whose own length already filled the 2 MB budget dropped kept blocks of other lengths and was then
+  unmapped all the same, so the other sizes went back to a mmap and a munmap a cycle.
+- **Rows:** the budget row of `freelist_large_reuse.tcyr` (46 -> 47).
+- Closes, with AL-1, [2026-11-11-freelist-maps-every-block-over-4k.md](docs/development/issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
+
+#### AL-1r3 — the race rows hold their barrier on macOS (lane alloc, review fix, commit 517299a14)
+
+- **Tests only.** `freelist_large_reuse`, `arena_free_recycles` and `freelist_thread_safe` opened the barrier before the
+  first spawn on both Macs, as if threads ran inline there; they are real since 6.5.44 (arm64) and 6.6.19 (x86_64), so
+  the pinned races were not pinned. The helper returns the backend's own `THREADS_CONCURRENT`.
+- Met in [2026-11-11-freelist-maps-every-block-over-4k.md](docs/development/issues/archived/2026-11-11-freelist-maps-every-block-over-4k.md).
+
+#### AL-5r2 — `macos_arm64_real_threads.sh` names what is missing under pipefail (lane alloc, review fix, commit 61835e8a3)
+
+- **Gate only.** Ten line and slot numbers came from a bare grep pipeline, so under `bash -eo pipefail` a missing line
+  ended the gate at rc 1 with no FAIL line. Seven scratch mutants name their fault now.
+- Met in [2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md](docs/development/issues/archived/2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md).
+
+#### AL-5r3 — stale wording left by the bites (lane alloc, review fix, commit 355347d5f)
+
+- **Comments, docs and labels only:** lib/thread_local.cyr named an arm64 `_THR_CTL` that is gone, two gate labels
+  missed their new axes, and the guide and the AL-2 migration note say that a write to a quarantined block's class word
+  is `[header]`.
+- Met in [2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md](docs/development/issues/archived/2026-12-08-macos-detached-thread-keeps-its-control-block-and-stack.md).
+
+#### AL-2r4 — two comment paragraphs rewrapped (lane alloc, review fix, commit 70a22a949)
+
+- **Comments only:** lib/freelist.cyr and `fl_quarantine_write_seen.tcyr` keep cyrlint's 120 columns.
+- Met in [2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md](docs/development/issues/archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md).
+
+#### alloc lane — the lane gate
+
+- **Fixpoint and seed-derive:** `build/cycc` is the fixpoint of the lane's src at 2,227,056 B, the size unchanged, and
+  `scripts/seed-derive-cycc.sh` is OK (gen2 == build/cycc). Not committed: the integration rebuilt both tracked
+  compilers.
+- **check.sh:** not run in the lane; the integration runs it on the merged tree. In its place 102 gates ran alone (97,
+  and 5 `# check: serial` ones), each under sh and under `bash -eo pipefail`: all rc 0. Three of them needed
+  build/cyrfmt, cyrlint and cyrdoc, which check.sh stages, and were green once those were built.
+- **Per-file `.tcyr` loop:** the whole x86_64 corpus was green before the review: 833 files at AL-3, plain and under
+  `CYRIUS_POISON`, and 835 at AL-4, plain. After it, the seven files the lane added or changed are rc 0 on x86_64,
+  qemu-aarch64 and wine, plain and poisoned; so are 100 more that use allocators, threads or channels on x86_64. On
+  qemu-aarch64 `fold_io_rw_over_int_max` and `ns_rootfs_syscalls`, and on cxvm `freelist_map_failure` and
+  `freelist_thread_safe`, fail as they do on the base `248ef4d88`; the first two pass on pi.
+- **Hardware:** `cross-os-selfhost.sh` with `CYRIUS_CROSS_OS_FULL=0` gave SELFHOST_OK + LIBTEST_OK on ecb, ach, pi and
+  cass before the review fixes, which change no src/. On the final code those seven files and two munmap rows, five of
+  them also poisoned, are 56 of 56 rc 0 on the four. agnos is compile-only: it has no host.
+- **Not run in the lane:** the full corpus on the hosts, `CYRIUS_POISON=1 check.sh`, and a timing after the review
+  fixes.
+- **Filed:** nothing. Two finds outside the lane's files were handed over: sigil's 64-byte arena header under
+  `CYRIUS_POISON` (sigil 3.14.8) and lib/tls.cyr's `arena_free` comment, corrected at the integration.
+
+### Clocks, the at-family, the set-id start and RFC 3339
+
+Lane sys, wave 1: branch `l6722-sys` (cut from `248ef4d88`), 13 commits: ten bites and three review fixes. Head
+`f91ca9022`, merged `996553c4d`. It closes five issues. None needed the user's decision; the agent defaults are a1 (RFC
+3339), a6 (the set-id start) and one with no number, that `clock_epoch_secs()` can lag by up to a tick.
+
+#### SY-1 — the `syscalls` leaf has a monotonic clock (lane sys, commit 7fc3a6141)
+
+- `sys_clock_monotonic_ns()` in lib/syscalls.cyr answers nanoseconds on every target: `CLOCK_MONOTONIC` on Linux and cx,
+  the rerouted 228 on both Macs, `QueryPerformanceCounter` on Windows, #95 latched to #40 on agnos. The only portable read
+  was `chrono`'s `clock_now_ns`, which is this one now and answers the same.
+- `sys_clock_gettime(clk, ts)` (Linux, macOS, cx) takes Linux's clock ids and fills a timespec on both Macs, where the raw
+  228 returns nanoseconds and leaves none. `SYS_CLOCK_GETTIME` is 228 in the aarch64 peer too, not the 113 the filing asks
+  for: arm64 macOS resolves that peer and only a literal 228 is rerouted there. aarch64 Linux renumbers it to 113.
+- The filed repro was refused (`undefined function 'sys_clock_monotonic_ns'`). It exits 0 on x86_64, qemu-aarch64, wine,
+  ecb, ach, pi and cass. Under cxvm it exits 1: its own 10 ms sleep is `sys_nanosleep`, which cxvm does not serve.
+- Rows: tests/tcyr/crossos/sys_clock_monotonic.tcyr; `agnos_monotonic_clock_rdtsc.sh` and axis E of
+  `bench_timer_floor_measured.sh` follow the read to its new file. RED: the Darwin id passed through, the macOS arm
+  returning the raw 228, `clock_now_ns` on another clock.
+- [docs/development/issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md](docs/development/issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md)
+
+#### SY-2 — `clock_epoch_secs` reads `CLOCK_REALTIME_COARSE` on Linux (lane sys, commit 8d07345f5)
+
+- A whole-second answer no longer reads the clocksource: 1687 -> 536 ns a call on an x86_64 HPET host (load 13), 1092 ->
+  1051 ns on pi (load 1.4); 1,000,000 calls, old and new alternating, the minimum of 7. `clock_epoch_ns` and the macOS,
+  Windows and agnos arms are unchanged. `CLOCK_REALTIME_COARSE` (5) is a new `chrono` constant.
+- An agent default: the coarse clock is the time of the last tick, so for up to one tick after a second begins
+  `clock_epoch_secs()` can be one below `clock_epoch_ns() / 1000000000`.
+- cx keeps id 0. cxvm served every id but 0 from the monotonic clock, so the filed fix applied to cx read the host's uptime as
+  the epoch. cxvm serves 5, 8 (`REALTIME_ALARM`) and 11 (`TAI`) as wall time now; its CPU-time ids are lane tools' a16.
+- Rows: crossos/chrono_datetime.tcyr (the naive cx fix on 6.7.21's cxvm fails 3), and the new gate
+  `clock_epoch_secs_coarse.sh`, which reads the ids the kernel sees under `qemu -strace`; four mutations, each RED.
+- [docs/development/issues/archived/2026-12-06-clock-epoch-secs-could-read-realtime-coarse.md](docs/development/issues/archived/2026-12-06-clock-epoch-secs-could-read-realtime-coarse.md)
+
+#### SY-3 — `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` (lane sys, commit 990b1c8d3)
+
+- The links a tree walker makes and reads under a directory fd, the working directory, and Linux 6.6's chmod that reads its
+  flags had no wrapper, and x86_64 no name for two of the numbers: `SYS_SYMLINKAT` (266), `SYS_READLINKAT` (267), and
+  `SYS_FCHMODAT2` (452) on every Linux and macOS peer.
+- macOS has all but `sys_fchmodat2` (-78). Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor and keeps
+  Linux's contract: the length with its NUL, and -34 with nothing written when it does not fit. Windows and cx decline the
+  four with -38, agnos the three by-fd ones; agnos's `sys_getcwd` is lane agnos's #113.
+- A raw `syscall(266, …)` or `syscall(267, …)` in aarch64-Linux source warns now, naming the constant: there the numbers are
+  `clock_adjtime` and `syncfs`. The filed repro's answers are as filed on x86_64 and qemu-aarch64 (5, 5, 0, 1, -95).
+- Rows: tests/tcyr/crossos/syscalls_at_links.tcyr on every target; `macos_peer_surface_parity.sh` loses two stale allow-list
+  entries. RED: the dirfd dropped, the two Mach-O routes swapped, getcwd without its NUL or its size check.
+- [docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md](docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md)
+
+#### SY-4 — the CLI reads its working directory through `sys_getcwd` (lane sys, commit 7718be858)
+
+- `_cwd_read` (cbt/deps/vendor.cyr) carried a raw `syscall(79)` and its own macOS arm. Both are `sys_getcwd` now; the Windows
+  arm is unchanged, and so is every answer. `cli_path_reporting_leftovers.sh` (23 rows) and the ecb and ach legs pass.
+- [docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md](docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md)
+
+#### SY-5 — a set-id Linux program started with fd 0, 1 or 2 closed finds `/dev/null` there (a6) (lane sys, commit cfc763fb1)
+
+- **CYRIUS-2026-0059 (P2).** A local unprivileged user who ran a set-id cyrius program with `2>&-` gave its first open the
+  number 2, so its diagnostics were written into that file with its privileges. Every Linux executable through 6.7.21.
+- The entry code of every Linux executable (x86_64 and aarch64, static, `--pie`, cyrld-linked) reads `AT_SECURE` from the entry
+  stack. Only when it is set does it open `/dev/null` on each closed one, write-only for 0 and read-only for 1 and 2 as glibc
+  does, before any initializer runs; it exits 127 when it cannot. An ordinary start issues no syscall more and keeps a
+  closed fd closed. Nothing is added to an `object;`, `shared;` or `kernel;` output, a PE, a Mach-O, agnos or cx.
+- The filed repro in a real set-id exec (x86_64; pi): with fd 2 / 1 / 0 closed it exited 2 / 1 / 0, and with fd 2 closed left
+  `LOG LINE` in the file; it exits 3 each time and the file is empty. macOS is NOT verified: a real test needs root on a Mac.
+- Size: 128 bytes of code on x86_64, 160 on aarch64. The default exit-42 files are unchanged (4,520 / 65,960 B); with
+  `CYRIUS_WX=0` they go 576 -> 704 and 592 -> 752 B.
+- Rows: crossos/secure_start_std_fds.tcyr (15; a forged entry stack, so no privilege: 5 fail on the old compilers) and the new
+  gate `secure_exec_reopens_std_fds.sh`, which rebuilds three mutants each run and shows the hole back in each.
+- [docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md](docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md)
+
+#### SY-6 — `rfc3339_fmt` and `rfc3339_parse`; `iso8601_parse` applies an offset and refuses what is not a timestamp (a1) (lane sys, commit 9a78ed022)
+
+- `rfc3339_fmt(sb, secs, nanos, digits = -1)` writes the shortest of 0, 3, 6 or 9 fraction digits that loses nothing, or the
+  count given. `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0)` reads a fraction of any length and an offset; with
+  `relaxed` also a space for the `T`, ASCII blanks round the fields, `±HHMM`, `UTC` and the expanded year. A leap second is
+  second 59 with 1,000,000,000 added to the nanoseconds, the form Rust's chrono uses.
+- `iso8601_parse` / `iso8601_parse_ok` are its strict reading with the fraction dropped. `2026-04-01T12:34:56+01:00` was read as
+  `Z`, an hour late with no error, and a wrong separator, a missing `Z` and trailing text were accepted; the offset is applied
+  and the rest is -1. A leap second is still -1 there. `dt_strptime` is unchanged.
+- The filed repro: 6 lines WRONG and exit 6 -> none and exit 0, on x86_64, qemu-aarch64, wine and cx.
+- `chrono` includes lib/str.cyr now: a program that includes `chrono` alone goes 49,840 -> 86,928 B, and stays 8,624 B under
+  `CYRIUS_DCE=1`.
+- Rows: crossos/chrono_rfc3339.tcyr (expected epochs from Python's datetime); ten mutants, each RED. Against chrono 0.4.45 on
+  400,000 generated texts no instant differs and nothing it refuses is read; 100,000 written texts are identical.
+- [docs/development/issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md](docs/development/issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md)
+
+#### SY-7 — `const_init_bake_and_fold.sh` steps over the set-id check (lane sys, commit bd6cc3961)
+
+- Its rows read the five bytes after the x86_64 entry `jmp` to prove no startup store is left. SY-5's 128 bytes stand there
+  now: the gate checks that they do, and reads the program's first instruction after them.
+- [docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md](docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md)
+
+#### SY-8 — `linux_argv_without_proc.sh` reads cyrld's stub past the set-id check (lane sys, commit 51999342f)
+
+- Row A5e proved that a module with no args anchor gets no anchor store by reading a `call` as the stub's first byte. It asks
+  for the set-id check first and the call right after it.
+- [docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md](docs/development/issues/archived/2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md)
+
+#### SY-9 — `cbt_self_builds_scrub_env.sh` sets its wine prefix up again when the set-up did not finish (lane sys, commit c1cfcdc3e)
+
+- Such a prefix has no `%TEMP%`, and cyrius.exe's `self` and `soak` refuse there, so W4 – W8 were red on a loaded box with
+  nothing wrong in the CLI. The gate asks for `%TEMP%` and runs the set-up once more, or fails by name.
+  `SCRUB_CUT_PREFIX=1` makes such a prefix: 5 red without the repair, none with it.
+- No issue file: met in the lane's gate run.
+
+#### SY-10 — `async_relay_once_writes_all.sh` asks for the pipe's room (lane sys, commit c96e8eb83)
+
+- G1 – G3 wanted `relayed 65536` with a reader that began 1 s in. Linux gives a new pipe 2 pages once the user's pipes pass
+  `fs.pipe-user-pages-soft`, and a late probe meets a draining reader, so a loaded box read 8192 or 131072 from a correct
+  relay. The probe prints `F_GETPIPE_SZ` and the reader waits for the first answer. `RELAY_ROOM=8192` and `RELAY_LATE=3` make
+  the two conditions; two broken relays still fail.
+- No issue file: met in the lane's gate run. The commit before it failed the same way.
+
+#### SY-6r — what `relaxed` leaves out of Rust's chrono is said right, and held (lane sys, review fix, commit 4d2d56fa6)
+
+- The test header said `relaxed` refuses two things chrono reads, and lib/chrono.cyr that it reads what chrono does. chrono
+  0.4.45 also reads the minus sign U+2212 and more than one colon in an offset, a blank outside ASCII, and a signed year of
+  under 4 or over 12 digits; and `relaxed` reads an expanded year past chrono's -262143 to +262142. No parser change: the filing
+  asks for none of them. Eleven texts pin the boundary (304 assertions).
+- [docs/development/issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md](docs/development/issues/archived/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md)
+
+#### SY-4r — `cyrius init`, the LSP and the check driver read the working directory through `sys_getcwd` (lane sys, review fix, commit b07bb07c2)
+
+- Three programs still spelled the call the CLI gave up in SY-4, two with their own macOS arm. `sys_getcwd` is the one issuer
+  in shipped code now. No answer changes: on Windows `cyrius init` still gets `.` and the LSP no directory.
+- Row: `init_missing_templates_fails.sh` axis 10 (`$PWD` unset, and empty), 2 RED with the `sys_getcwd` line removed.
+- [docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md](docs/development/issues/archived/2026-11-03-stdlib-has-no-symlinkat-readlinkat-getcwd-fchmodat2.md)
+
+#### SY-1r — the migration notes of the clocks and the at-family wrappers (lane sys, review fix, commit f91ca9022)
+
+- ecosystem-migration § 6.7.22 named only the set-id start and RFC 3339. It names the new functions and constants, what keeping
+  one's own does, the second `clock_epoch_secs()` can lag by, and the warning for a raw 266 / 267. Docs only.
+- [docs/development/issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md](docs/development/issues/archived/2026-11-09-syscalls-has-no-monotonic-clock.md)
+
+#### sys lane — the lane gate
+
+On `f91ca9022`, unless another commit is named.
+- **Fixpoint and seed:** `build/cycc` is the fixpoint of src (2,227,056 B, the size before the lane too);
+  `seed-derive-cycc.sh` 6 of 6.
+- **check.sh:** not run whole in the lane, so it has no summary line; the integration ran it on the merged tree.
+- **Gates:** the 256 that the lane edited or added, or that name a function or file it changed, under `sh` and under
+  `bash -eo pipefail`: all pass, the 4 timing gates alone, no SKIP.
+- **Per-file loop:** tests/tcyr on x86_64 at SY-10, each file compiled and run on its own: 834 of 834 exit 0. At the head, the
+  five `.tcyr` files the lane added or changed exit 0 on x86_64, qemu-aarch64, pi, ecb, ach, cass and cx
+  (`secure_start_std_fds.tcyr` is Linux's, a named skip on ecb, ach, cass and cx).
+- **Hardware:** self-host and the crossos subset (`CYRIUS_CROSS_OS_FULL=0`) on this src, before the review fixes, which leave
+  src/ alone: rc 0 on all four, pi 486 passed, ecb 487, ach 487, cass 481. The whole corpus was not run on the hosts in the
+  lane, nor `cycc-native-aarch64`'s lockstep; the integration did both.
+
+### The stdlib pass P3 - print and walk syscalls, and exec_feed
+
+The roadmap's P3 row for the print helpers and the directory walker, and one issue: a spawn that feeds a child's stdin.
+No user decision was needed. No src/ or bootstrap/ change: cycc's bytes are the lane base's.
+
+#### WK-1 — `println`, `println_int`, `str_println`, `fmt_hex0x` and a padded `fmt_float` write once; `fmt_pad` writes 64 spaces at a time (lane walk, commit a156a0634)
+
+- **Before:** the text and its newline were two writes, `fmt_hex0x`'s `0x` was one of its own, `fmt_pad` wrote one space
+  at a time. Each is a syscall, and another process writing to the same output could land inside the line.
+- **Now**, writes before → after: `println` / `println_int` / `str_println` / `fmt_hex0x` 2 → 1, `println("")` 2 → 1,
+  `fmt_pad(100)` 100 → 2, `fmt_float(3.125, 25)` 2 → 1. A line whose text is over 255 bytes is still two writes, and a
+  `fmt_float` field over 256 bytes goes out in pieces. `fmt_int`, `fmt_int_fd` and `efmt_int` were one write already.
+- **Every byte printed is unchanged:** a 48,454-byte transcript (length edges, i64 minimum, 0 – 1000 decimals, inf /
+  nan) equals 6.7.21's on x86_64, qemu-aarch64, cxvm and wine. 500,000 print calls to a file: 2,866 → 832 ms (min of 9,
+  old and new alternating, on a loaded box).
+- **Rows:** tests/tcyr/crossos/print_one_write.tcyr, a datagram per write: 126 passed on x86_64, qemu-aarch64, ecb, ach
+  and pi; 82 on cass, wine and cxvm, which check the bytes only and say so by name. Gate
+  tests/gates/stdlib/print_helpers_one_write.sh, 4 mutants RED; 6.7.21's lib/ is RED.
+- No issue file: the stdlib pass's phase P3 (roadmap.md).
+
+#### WK-2 — a walk takes each entry's type from the directory listing: no stat, no readlink, one allocation per path (lane walk, commit 482100d84)
+
+- **Before:** the lister read each entry's type and dropped it, and `dir_walk` asked the filesystem again, up to three
+  calls an entry.
+- **Now** one typed lister per target, `_fs_list` (Linux, macOS, agnos, Windows), is behind `dir_list*`, `dir_walk*`,
+  `find_files*`, `dir_list_full` and the audit walkers; only an entry whose type the filesystem does not record is asked
+  about. Every name is kept, and the paths and their order are 6.7.21's. `dir_walk("tests")`, 1,920 files in 144
+  directories: stat 4,126 → 0, readlink 143 → 0, heap 536,048 → 259,672 bytes (279 → 135 a path); the process 16.35 →
+  3.18 ms (min of 15, alternating, on a loaded box).
+- **What changes, failing closed:** a directory that cannot be opened because its path is over PATH_MAX, or because its
+  parent may be read but not searched (mode 444), is named as unlistable (`dir_walk_checked`'s `failed`, a warning from
+  `dir_walk`). It was listed as a file. A refused allocation ends a listing with -12; it left a 0 among the names.
+- **Rows:** tests/tcyr/crossos/fs_walk_types.tcyr compares every walk with the 6.7.21 rule: 53 passed on ecb, ach and
+  pi, 41 on cass, 42 on cxvm. Gate tests/gates/platform/fs_walk_types_from_listing.sh: the path count, the syscall
+  count, a heap ceiling, 3 mutants RED. A 1,579-line transcript over links, loops, a FIFO and a mode-000 directory
+  equals 6.7.21's on x86_64, qemu-aarch64 and cxvm.
+- No issue file: the stdlib pass's phase P3 (roadmap.md).
+
+#### WK-3 — print_one_write.tcyr compiles for agnos (lane walk, commit 522b0d964)
+
+- **Fixed (met while adding exec_feed; WK-1's own row).** The test used `sys_dup` / `dup2`, which agnos lacks, so
+  tcyr_corpus_cross_compiles.sh was RED. On agnos it reads a child's stdout, as on Windows, and checks the bytes only.
+- 126 passed on ecb, ach and pi, 82 on cass and wine; for agnos it is compiled, not run. No issue file.
+
+#### WK-4 — `exec_feed` runs a program with bytes on its stdin and keeps its stderr (lane walk, commit f471a5cd0)
+
+- **Before:** no verb gave a child a stdin, and a call was refused: `undefined function 'exec_feed'`.
+- **Now** `exec_feed(args, data, n, err_buf, err_cap, err_len_out, status_out)`, the filed signature, on Linux, macOS,
+  Windows and agnos (kernel 1.57.9 or later). On cx it answers -1: cxvm starts no process.
+  - Input and stderr move together, so it cannot deadlock; stderr past `err_cap` is read and dropped.
+  - A child that exits without reading cannot end the caller: the parent holds the pipe's read end while it writes, so
+    SIGPIPE is never raised and no signal state is touched.
+  - The child's exit ends the call; a background process that holds the pipes is neither waited for nor ended.
+  - A name with no `/` is looked up on `PATH`.
+- **Agent defaults:** stdout is dropped; the child gets this process's environment; the answer is the input bytes the
+  child's stdin took, -1 when nothing ran; `proc_set_timeout_ms` is an idle deadline, as for the captures, and stderr
+  that is not kept is no progress. agnos has no deadline.
+- **Rows:** tests/tcyr/crossos/exec_feed.tcyr, the filing's four cases at their filed sizes among them: 49 passed on
+  x86_64, ecb, ach and pi, 45 on cass and wine (no signals there), 2 on cxvm. Gate
+  tests/gates/platform/exec_feed_contract.sh holds agnos's syscalls against a fake kernel, with 5 mutants RED. Not run:
+  a real agnos kernel, and the reporter's own test file.
+- Closes
+  [2026-11-14-process-has-no-spawn-that-feeds-stdin.md](docs/development/issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md).
+
+#### WK-1r — print_helpers_one_write.sh counts `fmt_float`'s direct writes too (lane walk, review fix, commit 3bf55b0bf)
+
+- **Gate only.** Its static axis, the one that speaks for Windows and cx, had no row for `fmt_float`: it expects five
+  direct writes now (6.7.21's had four). No issue file.
+
+#### WK-4r — the guide and the stdlib reference say `exec_feed` is -1 on cx (lane walk, review fix, commit 6427fbc9f)
+
+- **Docs only.** Both said "every target". Corrects the text of
+  [2026-11-14-process-has-no-spawn-that-feeds-stdin.md](docs/development/issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md)'s
+  fix.
+
+#### WK-4r2 — the process modules' comments name `exec_feed` as the one verb that looks argv[0] up on `PATH` (lane walk, review fix, commit 8724f8532)
+
+- **Source comments only** (lib/process.cyr, lib/process_agnos.cyr): they said no verb here does. Met on
+  [2026-11-14-process-has-no-spawn-that-feeds-stdin.md](docs/development/issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md).
+
+#### WK-2r — `_fs_list`'s stack-scratch note says `dir_walk` called `is_dir` once per entry until 6.7.22 (lane walk, review fix, commit 7e18264f0)
+
+- **Source comment only** (lib/fs.cyr): it still said so in the present tense. No issue file.
+
+#### WK-2r2 — fs_walk_types_from_listing.sh runs agnos's `_fs_list` over scripted records (lane walk, review fix, commit 026b02f67)
+
+- **Gate only.** The agnos arm had only been compiled. Axis C cuts it out of lib/fs.cyr and serves it one scripted
+  getdents buffer: file 8, directory 4, symlink 10, any other type 8, unknown 8, with `.` and `..` skipped. Mutant M4,
+  directory and symlink swapped, is RED (4 mutants now). No issue file.
+
+#### WK-4r3 — exec_feed_contract.sh holds the last stderr read on Linux, agnos and Windows (lane walk, review fix, commit cc99c6012)
+
+- **Gate only.** A child may write its error and exit between the pump's last read and the moment its exit is seen;
+  `exec_feed` reads that before it returns. Without that read the loss was 2 runs in 9,000, so no row could see it.
+- **Now** axis C runs a copy of lib/ whose pump never reads stderr itself (on agnos, the fake kernel's new mode
+  `rglate`), so there is no timing in it. The read removed is RED on each: mutants M6 – M8, 8 in all. The same two
+  probes, by hand on ecb, ach, pi and cass: 4 bytes kept with the read, 0 without, 3 of 3 each.
+- The gate needs wine for its Windows leg; without it, it exits 77 and says so by name.
+- Met on
+  [2026-11-14-process-has-no-spawn-that-feeds-stdin.md](docs/development/issues/archived/2026-11-14-process-has-no-spawn-that-feeds-stdin.md).
+
+#### WK-5 — fork_flag_parity.sh reaches its verdict under `bash -eo pipefail` (lane walk, commit 3dad946b2)
+
+- **Fixed (met in the lane gate; older than the lane).** The gate stopped once with rc 141 and no output. An `awk` that
+  exits early ended the `sed` feeding it with SIGPIPE on a busy box, and the same shape could read a present line as
+  missing: a false RED `kmorder` row.
+- **Now** every such reader reads a file. Under two `sed` shims that force the race, the old text stopped 5 of 5 and
+  read falsely RED 5 of 5; the new text passes, 361 rows, under both. The gate is in gates_verdict_under_pipefail.sh's
+  GATES and NOPIPE lists. No issue file.
+
+#### walk lane — the lane gate
+
+At `3dad946b2`, from a clone with a throwaway `CYRIUS_HOME`:
+
+- **Fixpoint and seed-derive:** src/, bootstrap/ and build/ are unchanged since the lane base `248ef4d88`, and
+  build/cycc is the fixpoint (2,227,056 B). Seed-derive was not needed and not run.
+- **check.sh:** the full run and release-gate.sh were not run in the lane. In their place 247 gates (every one naming a
+  changed function, file or test, the review's list and the gate censuses) ran under `sh` and `bash -eo pipefail`: all
+  green, no SKIP. The 5 serial timing gates ran alone.
+- **Per-file .tcyr exit codes:** the lane's 6 files exit 0 on x86_64, ecb, ach, pi, cass and wine, and the 3 that do not
+  start themselves on qemu-aarch64. On cxvm 4 of 6: process_capture_closed_std_fds and exec_child_signal_state fail
+  there at the lane base too, since cxvm starts no process. At WK-2, all 832 .tcyr exited 0 natively.
+- **Not run:** a real agnos kernel.
+- **After the merge:** check.sh on the merged tree was RED on exec_feed.tcyr, because the corpus runners start a test
+  with no `PATH`. The integration fixed the test (`bfb1aedc9`): the rows that need a `PATH` run in a child that is given
+  one.
+- **Re-checked at the docs pass** (`7af1447a3`, x86_64): print_one_write 126, fs_walk_types 53, exec_feed 49,
+  exec_child_signal_state 22 and process_capture_closed_std_fds 52 passed, 0 failed. print_helpers_one_write.sh and
+  fs_walk_types_from_listing.sh PASS (1,993 paths, 0 stat / readlink, 141 heap bytes a path). exec_feed_contract.sh was
+  not re-run.
+- **Filed:** nothing.
+
+### agnos - the 1.57.17 / 1.57.18 peers
+
+Branch `l6722-agnos` (cut from `248ef4d88`), 16 commits: twelve bites (AG-1 – AG-12) and four review fixes (AG-13r –
+AG-16r); head `6c0176922`, merged `3cf7984b7`. Two units: G1, the new numbers and the file modes (AG-1 – AG-8); G2,
+readiness and the connect deadline (AG-9 – AG-12). Eight issues close. The ninth,
+`2026-12-11-agnos-sys-boot-kernel-116-peer.md`, stays open: it waits for agnos's own 1.57.20 tag.
+- No decision of the user was needed: each bite is its filing's ask, or what the source already said. One agent default
+  applies (a3, AG-9).
+- Nothing under `src/` or `bootstrap/` changed. Off agnos only lib/http.cyr changes a program (AG-11).
+- ⚠ **No agnos host exists, so no real-kernel leg was run.** Every agnos answer below is the scripted fake kernel's
+  (tests/fixtures/agnos_sctrace.cyr): the registers each wrapper hands the kernel, and what it does with the answer.
+- Axes below are those of tests/gates/platform/agnos_peer_fake_kernel.sh. The migration notes number their blocks on
+  their own: AG-1 there is AG-5 here, AG-2 is AG-6, AG-3 and AG-4 are AG-7, AG-5 is AG-9, AG-6 is AG-11 and AG-12.
+
+#### AG-1 — `sys_power_source()` (#114), and one cached test for an agnos 1.57.18 kernel (lane agnos, commit 6bc23f6b8)
+
+- **New:** `sys_power_source()`, `SYS_POWER_SOURCE` and `enum PowerSrc`. The answer is one word: `w & 0xFF` is
+  PSRC_UNKNOWN / PSRC_MAINS / PSRC_BATTERY, and the PSRC_F_* bits say why. It is -1 on a kernel before 1.57.18. The call
+  was an undefined function.
+- **The lane's kernel test is its sign:** the private `_agnos_has_1718()` asks #114 once per process, when a wrapper
+  first needs it. #112, #113 and #115 answer -1 for a refusal too, so they cannot tell. It rests on the filing's word
+  that an older kernel answers -1 to a number it does not know.
+- **Rows:** axis 17 (6 rows; the filed repro's two calls print the same word); 4 mutants red. No decision needed.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-sys-power-source-114-peer.md](docs/development/issues/archived/2026-11-08-agnos-sys-power-source-114-peer.md).
+
+#### AG-2 — the fake-kernel gate waits for a tracer log that does not exist yet (lane agnos, commit 6c06cfef4)
+
+- `agnos_peer_fake_kernel.sh`'s killed-tracer row went red on a busy box: `grep -c` prints nothing for a missing file,
+  and the empty count ended the wait at once. An empty count is 0 now. With the tracer's start held back 0.5 s the old
+  gate is red and the new one green. No issue file: met while measuring AG-1's mutants.
+
+#### AG-3 — `CM_NOSERIAL`, console_mode#110's per-process bit (lane agnos, commit b9a8958c0)
+
+- **New:** `CM_NOSERIAL` (4, agnos 1.57.18). While it is set, the calling process's console writes are drawn and not
+  mirrored to COM1; it dies with the process and a child starts without it. The name was an undefined variable.
+- `sys_console_mode` is unchanged, but its answer can now be 5 (beside `CM_NOECHO`): test a bit, never the whole word.
+- **Rows:** axis 10, N1 and N2 (4 rows, the filed repro among them); 2 mutants red. No decision needed.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-sys-console-mode-110-peer.md](docs/development/issues/archived/2026-11-08-agnos-sys-console-mode-110-peer.md).
+
+#### AG-4 — a terminal channel has a window size (lane agnos, commit 0dad4821d)
+
+- **New** (chan_op#97, agnos 1.57.17): `CH_WINSZ_SET` / `CH_WINSZ_GET`, `sys_chan_winsz_set(fd, cols, rows, xpix, ypix)`,
+  `sys_chan_winsz(fd)` → `(cols << 16) | rows`, and `sys_chan_winsz_px(fd)`. A -1 also says "not a terminal". None of
+  them existed.
+- **Beyond the filed body:** a field outside 0..65535 is refused with -6, the op's own bad-argument answer, before the
+  call. The four share one word, so 65536 columns would have read as 0 columns and one more ypix.
+- **Rows:** axis 18 (7 rows) and the two op numbers in syscall_wrapper_pass.sh; the ledger's 4 mutants red. No decision
+  needed.
+- Closes [docs/development/issues/archived/2026-11-04-agnos-chan-winsz-ops-peer.md](docs/development/issues/archived/2026-11-04-agnos-chan-winsz-ops-peer.md).
+
+#### AG-5 — `sys_chdir` changes the directory and `sys_getcwd(buf, size)` reads it (lane agnos, commit 95165efbe)
+
+- **Was:** `sys_chdir` answered -38 on every agnos kernel, and there was no `sys_getcwd`.
+- **Now:** on 1.57.18 and later they are chdir#112 and getcwd#113. On an older kernel both answer -38 and neither number
+  is issued. A NULL path is -14, as on every target; the filed body would have read address 0. agnos's getcwd length
+  leaves the NUL out: 4 for "/etc", where Linux says 5.
+- **Rows:** axis 19 (10 rows; the filed body verbatim, plus the one-line `exit` it needs, exits 0), N13 of
+  agnos_null_path_efault.sh, whose mutant now strips the peer's guard too, and the numbers in syscall_wrapper_pass.sh;
+  5 mutants red. No decision needed. Migration block AG-1.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md](docs/development/issues/archived/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md).
+
+#### AG-6 — a link to a target over 8 bytes is a link on every kernel; `RdRec` (lane agnos, commit a1a7f89c7)
+
+- **Was:** `is_symlink` and the write containment (`_io_is_link_under` in lib/io.cyr) asked readlink#70 with 8 bytes,
+  which agnos refused for a longer target through 1.57.17. Such a link read as no link: a tree walk descended it, and a
+  contained write went through it. The containment half is not in the filing; it has the same cause.
+- **Now:** both ask lstat#102 through one helper, and readlink only where lstat is refused (a kernel before 1.56.53). On
+  the fake 1.57.17 a link with a 100-byte target went from 0 to 1 in both.
+- The `sys_readlink`, `sys_readdir`, `sys_readdir_at`, `sys_lseek` and `sys_getdents` comments state 1.57.18's contract.
+  `enum RdRec` names the record's flags: test `byte & RD_DIR`, since a directory whose name was cut reads 3.
+- **Rows:** axis 20 (11 rows, on fake 1.57.18, 1.57.17 and 1.56.52 kernels); 4 mutants red. No decision needed.
+  Migration block AG-2.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-readlink-readdir-lseek-wrapper-docs.md](docs/development/issues/archived/2026-11-08-agnos-readlink-readdir-lseek-wrapper-docs.md).
+
+#### AG-7 — a file is created with the mode the caller gives, and an fsync is that one file's (lane agnos, commit e3fc982fe)
+
+- **The mode.** `file_open(path, O_CREAT | .., 0600)` dropped its mode, so the file was 0644. It now reaches the kernel
+  (1.57.18+; bits above 07777 cut, as Linux does), and `sys_open_mode` is the raw form, which refuses a wider mode with
+  -1. Not in the filing, and needed with it: `file_write_atomic` / `file_replace_atomic` read the existing file's mode
+  on agnos too, or a 0600 file would have come back 0644.
+- **The flush.** `sys_fsync`, `sys_fdatasync` and `xfsync` were sync#12, the whole system, and answered 0 for any fd.
+  They are fsync#115 of that fd on 1.57.18+: -1 for a failed flush and for an fd that is no file. The kernel is picked by
+  its version, never by retrying a -1 through sync#12, which would report a failed flush as done.
+- Not added: the filing's optional `agnos_open_mode_ok()`; `sys_open_mode`'s comment gives the test instead.
+- **Rows:** axis 21 (15 rows, the filed repro among them); the create's register value re-derived in
+  agnos_create_exclusive_atomic.sh (8449 → 1803886289153) and agnos_regression_spawn.sh (769 → 1803886281473); the
+  ledger's 6 mutants red. No decision needed. Migration blocks AG-3 and AG-4.
+- patra 1.17.2's `jsonl_append` read the new -1 on the console or a pipe as a failed write. patra 1.17.3, refolded in this
+  release (`c38ac719b`), asks the fd's kind.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-sys-fsync-115-peer.md](docs/development/issues/archived/2026-11-08-agnos-sys-fsync-115-peer.md).
+
+#### AG-8 — two comments of the agnos peer reworded (lane agnos, commit 47e6cbd30)
+
+- A line over 120 characters, and a word the deferral lint reads as an open item. No code change and no issue file.
+
+#### AG-9 — `sys_epoll_wait` takes Linux's four arguments and waits in the kernel (a3) (lane agnos, commit 6d3c6e0d2)
+
+- **Was:** three arguments, and only a poll. A portable four-argument call was refused (`'sys_epoll_wait' expects 3
+  arguments, got 4`); the filing said its fourth was dropped, which was no longer true.
+- **Now:** `sys_epoll_wait(epfd, events, max, timeout)`; a three-argument call is refused instead. A kernel before 1.57.18
+  is polled with the caller's own `max`, asleep in between, and never sees the timed flag, with which it could write past
+  a small buffer. `sys_epoll_set(epfd, target, events)`, `EP_TCP`, `EPW_TIMED` and the `EPOLL*` bits are new.
+- `async_await_readable_ms` is one wait in the kernel instead of naps. It keeps its bound on a channel end, a signalfd and
+  a timerfd too, where it answered 1 at once. A pipe, a file and the console still answer 1 at once.
+- lib/ holds one epoll instance per process, remade after a fork, because agnos never frees an instance's watch list.
+- **Not done:** `sys_epoll_ctl` keeps its three-argument agnos form. The filing only describes how a Linux-shaped one would
+  map; a portable four-argument `sys_epoll_ctl` is still refused there.
+- **Rows:** axis 22 (22 rows) and one in async_await_readable_ms.sh; 10 mutants red. Agent default a3, not the user's
+  decision. Migration block AG-5.
+- Closes [docs/development/issues/archived/2026-11-04-agnos-epoll-timeout-epollout-tcp-ids-peer.md](docs/development/issues/archived/2026-11-04-agnos-epoll-timeout-epollout-tcp-ids-peer.md).
+
+#### AG-10 — the polling path tests its second clock read for -1 (lane agnos, commit a9fb065f6)
+
+- AG-9's path for an older kernel tested only its first #95 read for the -1 of a refused clock calibration.
+  agnos_monotonic_clock_rdtsc.sh was red on AG-9 alone and is green with this. No issue file: met while gating AG-9, and
+  never shipped.
+
+#### AG-11 — `fd_wait_ready` waits on agnos, and `net_connect_nb` honours its timeout (lane agnos, commit a8b922273)
+
+- **`fd_wait_ready`** answered -38 for every fd. On 1.57.18+ it answers 1 / 0 / -4 for a socket, a channel end, a signalfd
+  and a timerfd, -9 for an fd agnos cannot watch (a pipe, a file, the console) and -12 with no epoll instance. An older
+  kernel still answers -38, not the filed body's -9: http bounded its next read only on that answer.
+- **`net_connect_nb`** blocked up to ~8 s whatever its timeout was. It now sends the SYN, waits for EPOLLOUT, and answers
+  -2 at the timeout or -1 at a refusal, with the conn closed and the fd as `tcp_socket` made it. `sys_sock_connect_dl` is
+  the raw bounded connect. On a fake blackholed address: -2 at 1,500 ms.
+- **lib/http.cyr, on every target:** a wait that fails for any reason leaves the read or send bounded by the socket's own
+  timeout. Only -38 did; after a -12 the call could block past its deadline.
+- `ws_recv_frame_timeout` now answers `WS_RECV_TIMEOUT` there, where it answered `WS_RECV_ERROR`. `net_connect_sa_nb` stays
+  fail-closed on agnos, which connects by IPv4 address only.
+- **Rows:** axis 23 (23 rows); crossos/fd_wait_ready.tcyr's agnos row now holds on every kernel; 10 mutants red. No
+  decision needed. Migration block AG-6.
+- Closes [docs/development/issues/archived/2026-11-08-agnos-fd-wait-ready-and-sock-connect-deadline.md](docs/development/issues/archived/2026-11-08-agnos-fd-wait-ready-and-sock-connect-deadline.md).
+
+#### AG-12 — a connect on a connected or listening agnos socket is EISCONN (lane agnos, commit e8b95ea57)
+
+- **Was:** `sock_connect` and `net_connect_nb` opened a second conn on the fd and lost the first, which kept one of the
+  kernel's 8 slots until exit (traced: three #47, one #50).
+- **Now:** `Err(106)` from `sock_connect` and -1 from `net_connect_nb`, with no #47, on every agnos kernel, as `sys_connect`
+  there and Linux answer.
+- **Rows:** one in axis 23, on a new and an old fake kernel; 2 mutants red. No decision needed: a leak, and the errno the
+  peer's own `sys_connect` gave. No issue file: met while writing AG-11's failure path. Migration block AG-6, last item.
+
+#### AG-13r — a program that closes every fd can wait again (lane agnos, review fix, commit 58f83239c)
+
+- With AG-9's one instance, a program that closed fds 3..31 got -9 from `fd_wait_ready` for good, or changed the watches of
+  whatever it opened at that number. `sys_close` forgets the instance and the next wait opens another.
+- **Row:** one in axis 22 (23 rows now); its mutant red. Same issue as AG-9; never shipped.
+
+#### AG-14r — `net_connect_nb` connects with no fd left for an epoll instance (lane agnos, review fix, commit b60d94ee8)
+
+- With all 32 fds in use AG-11 sent the SYN, failed the wait and answered -1, where 6.7.21 connected. The instance is asked
+  for before the SYN goes out; without one, #47 takes the timeout as its own deadline and the clock tells a timeout from a
+  refusal.
+- **Rows:** three in axis 23, in place of the one that pinned the wrong answer; 3 mutants red. Same issue as AG-11; never
+  shipped.
+
+#### AG-15r — two rows for what the review's mutants passed (lane agnos, review fix, commit d5bd6f256)
+
+- A write wait on a conn with a byte stashed asks the kernel, and `sys_sock_connect_dl` drops the stashed byte and the accept
+  mark of a conn id it is handed again. The code was right; nothing held it. Two rows in axis 23 (29 rows now); 3 mutants
+  red. Same issue as AG-11.
+
+#### AG-16r — the migration notes say what else changes (lane agnos, review fix, commit 6c0176922)
+
+- The notes said nothing changed for another target. They name lib/http.cyr's change on every target, a3 as an agent
+  default, patra's `jsonl_append` and what goes live in sandhi; a claim about a server's stop-flag wait is withdrawn (agnos
+  makes none). Docs only.
+
+#### agnos lane — the lane gate
+
+On `6c0176922`, the tree clean before and after:
+- **Fixpoint and seed:** `build/cycc` equals the fixpoint of the lane's source, and the seed derives it.
+- **Gates:** 98, each under `sh` and under `bash -eo pipefail`, plus the seed-derive: 197 runs, 197 green, no rerun. They
+  are every gate that names a function the lane changed, every user of the agnos tracer, and what the two units and the
+  review ran.
+- **check.sh:** not run in the lane, so it has no summary line here; the integration ran it on the merged wave.
+- **Hardware:** crossos/fd_wait_ready.tcyr and the six http and loopback files, the ones lib/http.cyr's change reaches,
+  exit 0 on x86_64, qemu-aarch64, pi, ach, ecb and cass. On cx three of the seven are red with the same rows as on
+  `248ef4d88`: a cx guest has no sockets.
+- **Byte identity:** 30 builds after AG-8 (x86_64, PE, aarch64, cx, one Mach-O) equal those of `248ef4d88`'s lib/. After
+  AG-12, 25 of 35 do; the other 10 are the two tests that include lib/http.cyr, as meant.
+- **Not run:** every real-kernel agnos leg. Only a live agnos 1.57.18 kernel can show a machine's power word, what reaches
+  COM1, a stored window size and its SIGWINCH, what a working directory does to a later relative path, a created file's
+  mode, what survives a crash after a flush, and a real wait or connect deadline.
+- **Staged, not filed:** `file_write_atomic` dropped a failed flush on every target. It is a12, fixed by lane iotls.
+
+### Native TLS and name lookups
+
+Branch `l6722-tls` (cut from `248ef4d88`), 20 commits in two units (native TLS; `lib/net.cyr`'s resolver) and one review
+round. Head `eeab13a1d`, merged `238f9e279`. lib/, docs/ and tests/ only: nothing under src/ or bootstrap/ changed.
+
+**Decisions:** D6 (the user, 2026-12-18) keeps TLS 1.3 as the one version a native client offers by default; it changed
+docs, not behaviour (TL-14r). TL-2 is a2, an agent default. Nothing else here rests on a decision. Migration notes TLS-1
+– TLS-7 are numbered on their own; each bite names its note.
+
+Closes six issues:
+- [2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate.md](docs/development/issues/archived/2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate.md)
+- [2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md](docs/development/issues/archived/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md)
+- [2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md](docs/development/issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md)
+- [2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md](docs/development/issues/archived/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md)
+- [2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md](docs/development/issues/archived/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md)
+- [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md)
+
+#### TL-1 — Windows: a distrusted certificate is matched by what its issuer signed (lane tls, commit 270a518c3)
+
+- **Fixed (no decision needed; CYRIUS-2026-0060, P3).** The `Disallowed` store's certificates were compared over the
+  whole DER, signature included. An ECDSA signature (r, s) has a second valid form, (r, n - s), so a re-signed copy of a
+  distrusted certificate verified and matched nothing. Both compares take the tbsCertificate now (`_tn_same_cert`); a
+  DER whose shape cannot be read matches only itself, byte for byte.
+- **Rows:** `tests/tcyr/crossos/tls_system_trust_store.tcyr`, both directions, and two memory-store rows on Windows: 146
+  rows on x86_64, qemu-aarch64, ecb, ach and pi, 190 under wine, 321 on cass. Mutants RED: the deny loop on the whole
+  DER (4 rows), the store walk on it (1, wine). Migration TLS-1.
+- Closes [2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate.md](docs/development/issues/archived/2026-12-10-sigil-tls-deny-certs-compare-the-whole-certificate.md).
+
+#### TL-2 — a verifying handshake whose clock cannot be read fails `TLS_ERR_CLOCK` (a2) (lane tls, commit 70f6448a9)
+
+- **Changed (a2, an agent default, not the user's).** A wall clock that answered 0 (agnos's dead RTC, a transport's
+  `now_fn`) reached the verifier as "do not check the dates", so an expired certificate was accepted. A failed
+  `clock_gettime` was not noticed at all. A clock below 0 refused every certificate as `TLS_ERR_CERT_INVALID`.
+- **Now** each of the three fails the handshake `TLS_ERR_CLOCK` (-24), client and server, TLS 1.3 and 1.2.
+  `tls_native_set_time_unchecked(ctx, 1)` accepts unchecked dates by name, also where the clock reads. `TLS_VERIFY_NONE`
+  reads no clock. `TLS_CTX_LEN` 640 -> 656, TL-5's slot included.
+- **Rows:** `tls_native_client_auth.tcyr`, 501 on x86_64 and pi (a seccomp filter makes `clock_gettime` fail there), 497
+  on qemu-aarch64, ecb, ach, wine and cass; `tls_native_scaffold.tcyr`. Mutants RED: the 0 handed on (38 rows), the
+  failed call ignored (3). Not run on agnos. Migration TLS-2.
+- Closes [2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md](docs/development/issues/archived/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md).
+
+#### TL-3 — tls_native_scaffold.tcyr is canonically formatted (lane tls, commit ccbaf839d)
+
+- Whitespace only; met while pinning `TLS_ERR_CLOCK`.
+- Met beside [2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md](docs/development/issues/archived/2026-12-10-sigil-tls-a-clock-that-reads-zero-skips-certificate-validity.md).
+
+#### TL-4 — a file under a TLS deadline works under wine (lane tls, commit 8fe853a8e)
+
+- **Fixed (met).** wine answers `FIONBIO` on a file handle with WSAEOPNOTSUPP where Windows says WSAENOTSOCK, so a file
+  transport under a deadline was `TLS_ERR_IO` there. It is read as "not a socket" now.
+- **Rows:** `tls_native_socket_transport.tcyr` under wine, 55 of 58 before and 58 of 58 after; cass was and is 58.
+- Met beside [2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md](docs/development/issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md).
+
+#### TL-5 — an inactivity timeout beside the TLS deadline, and `tls_pending` (lane tls, commit abc5df956)
+
+- **New (no decision needed: both of the issue's proposals).** A deadline switches the socket's own timeouts off, so a
+  peer that stopped mid-record held a client to the deadline: a 200 ms `SO_RCVTIMEO` under a 1500 ms one ended at 1502
+  ms.
+- `tls_set_idle_timeout(ctx, ms)` ends a wait in which no byte moved for `ms`, `TLS_ERR_TIMEOUT` (6.7.21's a10 / a22).
+  It starts again whenever bytes move, so a slow live transfer goes on; the earlier of it and the deadline wins.
+  `tls_pending(ctx)` is the plaintext already held, the socket's own queue not counted. Both backends;
+  `tls_native_set_idle_timeout` and `tls_native_pending` on a bare ctx. With neither bound set no clock is read.
+- **Limits:** a custom transport is bounded between its calls only. Windows takes a 16 MiB send whole, so a slow reader
+  there is not seen as progress.
+- **Rows:** `tls_native_idle_timeout.tcyr` (new), 117 on x86_64, ecb, ach and pi, 115 under wine and on cass;
+  `tls_libssl_idle_timeout.tcyr` (new), 50 on x86_64. Eight mutants RED. Migration TLS-3.
+- Closes [2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md](docs/development/issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md).
+
+#### TL-6 — a native TLS write that fails on a reset reports the alert the peer had already sent (lane tls, commit 2fdfeedd2)
+
+- **Fixed (no decision needed).** A TLS 1.3 server that refuses the client's certificate sends its alert and closes, and
+  its kernel resets the connection. The client's next write and every later read answered `TLS_ERR_IO` (-12), the alert
+  unread. Now the write first reads what is queued, without waiting, and both answer `TLS_ERR_ALERT` (-17). Only an
+  alert that authenticates counts. A KeyUpdate answer that cannot be sent during a read does the same.
+- **Where:** -17 / -17 on x86_64, pi, ecb and ach. Windows drops the queue with the reset and stays -12 (cass, wine). An
+  agnos kernel before 1.57.18 cannot be asked and stays -12; from 1.57.18 the merged tree asks it, through lane agnos's
+  `fd_wait_ready`. That is shown on the fake kernel for the queued read alone, not on a host. A failed HANDSHAKE write
+  is lane iotls's IO-2.
+- **Rows:** `tls_native_alert_after_failed_write.tcyr` (new). Mutants RED: both call sites removed (25 of 114 rows, 23
+  of 113 on Windows), the KeyUpdate site (2), the 0 ms readiness check (2), the receive keys not rotated (3). Migration
+  TLS-4.
+- Closes [2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md](docs/development/issues/archived/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md).
+
+#### TL-7 — tls_libssl_worker_thread.tcyr is canonically formatted (lane tls, commit 1c6d5bacd)
+
+- Whitespace only, one line; met while adding TL-5's rows.
+- Met beside [2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md](docs/development/issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md).
+
+#### TL-8 — tls_first_use_threads.tcyr names its system-roots row not run where wine has no roots (lane tls, commit 3866009bb)
+
+- **Rows only (met).** A fresh wine prefix's ROOT store is empty, so the row had failed -12 there since it landed. It
+  says so by name now, only under wine and only for that code; on real Windows a -12 still fails it.
+- No issue file.
+
+#### TL-9 — `lib/net.cyr`'s localhost test and resolver-file readers are public, for IPv4 and IPv6 (lane tls, commit d5f0090a6)
+
+- **New (no decision needed).** sandhi called the private, IPv4-only scan and carried its own IPv6 parser, and a
+  link-local nameserver (`fe80::1%eth0`) could not be dialled. Ten public names: `net_is_localhost`, `net_parse_ipv6`,
+  `net_nameserver_ipv4`, `net_nameserver_ipv6`, `net_hosts_ipv4`, `net_hosts_ipv6`, `net_if_index`,
+  `sockaddr_in6_scoped`, `net_connect_nb6_scoped`, `sock_sendto6_scoped`. The old private names answer as before.
+- `net_parse_ipv6` is the TLS host check's own parser, so `lib/net.cyr` includes `lib/tls_hostid.cyr` now. An interface
+  is found by name on Linux and macOS; on Windows and agnos a name is -1, and a decimal zone works everywhere.
+- **Rows:** `net_resolver_helpers.tcyr` (new), with 4,000 generated texts against sandhi's parser and real link-local
+  connects: 235 on x86_64 and qemu-aarch64, 234 on pi, 231 on ecb and ach, 214 under wine and on cass. Six mutants RED.
+  Migration TLS-5.
+- Closes [2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md](docs/development/issues/archived/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md).
+
+#### TL-10 — `net_resolve_ipv4_ms(host, ms)`: a name lookup that ends when the caller's time is up (lane tls, commit 2279114b9)
+
+- **New (no decision needed).** `net_resolve_ipv4` took no time argument, so on Windows a request's deadline could not
+  cover its DNS. `net_resolve_ipv4_ms` and `net_dns_query_ipv4_ms` answer the address or -1 within `ms` (< 0: no bound
+  of their own). Windows runs `GetAddrInfoExW` overlapped and cancels it; before Windows 8 the bounded verb answers -1.
+- **Changed:** a DNS query's wait is bounded by its clock. An empty datagram or a signal handler no longer ends a try,
+  and stray datagrams no longer stretch `net_dns_query_ipv4` past its two sends' 2 s each (up to 30 s before).
+- **Measured (single runs on shared hosts):** a single-label name on cass, about 1.3 s unbounded, 97 – 122 ms under 100
+  ms; a silent nameserver, 4,086 ms on x86_64 and 4,017 ms on cass, about 600 ms under 600 ms. A nameserver that never
+  answers was not staged for Windows' own resolver.
+- **Rows:** `net_resolve_deadline.tcyr` (new), and `net_resolve_pe.tcyr` through the bounded verb. Nine mutants RED,
+  three of them on cass; wine cannot cancel a lookup, so its timed rows are named not run. Migration TLS-6.
+- Closes [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md).
+
+#### TL-11 — `net_resolve_ipv4` asks an IPv6 nameserver when resolv.conf lists no IPv4 one (lane tls, commit 3cb9196c4)
+
+- **Fixed (met; no decision was asked).** On Linux and macOS such a host's every lookup went to 127.0.0.1, where usually
+  nothing answers. The first IPv6 nameserver is asked now, its zone included; 127.0.0.1 only when the file lists none.
+- **Rows:** `net_resolve_deadline.tcyr` (`::1`) and `net_resolver_helpers.tcyr` (a link-local nameserver); two mutants
+  RED. The Windows handle row takes the smallest rise of five rounds: a fixed allowance had failed twice on correct
+  code. Migration TLS-6.
+- Met beside [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md).
+
+#### TL-12 — `HTTP_TIMEOUT_MS` bounds the whole `http_get` call, its name lookup included (lane tls, commit 8c57d6916)
+
+- **Changed (met; no decision was asked).** The clock started after the lookup, and the docs said "the whole exchange",
+  so a 150 ms call held for 1.3 s on a name Windows is slow to refuse. It starts before the lookup now. `http_get`,
+  `http_get_r` and `http_get_a`.
+- **Rows:** `http_get_deadlines.tcyr`; its mutant is RED on cass. Migration TLS-7.
+- Met beside [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md).
+
+#### TL-13r — the Windows lookup masks its event handle (lane tls, review fix, commit c12270a4a)
+
+- `pe_wsa_lasterr_masked.sh` had been RED (6 rows) since TL-10: `_net_resolve_win_ms` used `CreateEventW`'s result
+  unmasked and did not discard `FreeAddrInfoExW`'s on a line of its own. The gate passes (30 checks); the handle's value
+  is the same.
+- Part of [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md).
+
+#### TL-14r — the docs say what a native TLS client offers: TLS 1.3 alone (D6) (lane tls, review fix, commit 9ee0c54df)
+
+- **Docs and rows; no behaviour change (D6, the user, 2026-12-18).** The contract, the reference and
+  `tls_native_set_version_range`'s comment said "TLS 1.2 – 1.3". A client offers the maximum of its range and never
+  both, so by default it fails against a server that speaks only 1.2. To reach one, pin that connection in the
+  pre-handshake hook: `tls_native_set_version_range(handle, TLS_VERSION_1_2, TLS_VERSION_1_2)`. A server still accepts
+  both by default.
+- **Rows:** `tls_native_ecdhe_groups.tcyr`, seven client / server pairs and the ClientHello byte for byte; 949 rows on
+  all seven targets. Mutants RED: a new ctx's maximum at 1.2 (213), its minimum at 1.3 (159).
+- No issue file: the lane's own find, put to the user as D6.
+
+#### TL-15r — migration note TLS-4 names agnos beside Windows (lane tls, review fix, commit 818ce444a)
+
+- Docs only. The note is corrected once more for the merged tree, where an agnos 1.57.18 kernel is asked (TL-6).
+- Part of [2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md](docs/development/issues/archived/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md).
+
+#### TL-16r — the contract's SIGPIPE paragraph names `tls_write`'s `TLS_ERR_ALERT` (lane tls, review fix, commit f14c47beb)
+
+- Docs only, as the contract's result table already said.
+- Part of [2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md](docs/development/issues/archived/2026-12-08-native-tls-loses-the-peer-alert-behind-a-failed-write.md).
+
+#### TL-17r — the contract says everywhere that an idle timeout bounds a call as a deadline does (lane tls, review fix, commit 83fcfe342)
+
+- Docs and comments only: the would-block and failure rows, the lifecycle, the verb lists, and the libssl shim's 48
+  bytes (40 before TL-5). The Deadline table, split by a blank line, is one table again.
+- Part of [2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md](docs/development/issues/archived/2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md).
+
+#### TL-18r — lib/tls_hostid.cyr says `lib/net.cyr` shares it (lane tls, review fix, commit 3c66abaf0)
+
+- Comments and docs only: `net_parse_ipv6` is its parser, so a change to that parser changes a public verb.
+- Part of [2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md](docs/development/issues/archived/2026-12-08-net-conf-scan-and-is-localhost-are-private-no-ipv6-parser.md).
+
+#### TL-19r — `net_resolve_ipv4_ms`'s comment: a hosts-file name answers at 0 ms on Linux and macOS only (lane tls, review fix, commit 913c6574d)
+
+- Comment only. On Windows the hosts file is inside the system lookup, which is cancelled when the time passes.
+- Part of [2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md](docs/development/issues/archived/2026-12-08-net-resolve-ipv4-takes-no-deadline-on-windows.md).
+
+#### TL-20 — gates_verdict_under_pipefail.sh prints a red gate's FAIL rows (lane tls, commit eeab13a1d)
+
+- Met in the lane gate. It printed a red gate's last six lines, which lost the row that failed; it prints the first
+  eight FAIL rows too. Row: its axis 1 fixture; the mutant (last lines only) is RED. No issue file.
+
+#### tls lane — the lane gate
+
+- **Seed-derive and check.sh: not run in the lane.** Nothing under src/ or bootstrap/ changed, `build/cycc` is the
+  fixpoint of the lane's src, and the integration runs the full suite on the merged tree.
+- **Gates:** 72, each under `sh` and `bash -eo pipefail`, every one green in its last run.
+  `header_spellings_and_size.sh` needs `/usr/lib/llvm22/bin` on PATH, or two of its legs are skipped.
+- **One red was not explained:** `agnos_peer_fake_kernel.sh` failed one assertion once, inside TL-20's gate, and the log
+  did not keep which. It stayed green in 26 more runs of the lane tree and 18 of the base. Lane agnos fixed a row of
+  that gate that went red on a busy box (`6c06cfef4`), which this lane's tree did not hold; that it was the same row is
+  not shown.
+- **Per-file loop and hardware:** the 14 `.tcyr` files the lane added or changed, on x86_64, qemu-aarch64, wine, ecb,
+  ach, cass and pi: 96 of 98 runs exit 0. The two others, `tls_native_idle_timeout` and
+  `tls_native_alert_after_failed_write` under qemu-aarch64, cannot start their child process there; both pass on pi. 28
+  network tests on the same seven, before the review fixes: 196 of 196. agnos: the fake kernel only.
+- fmt and cyrdoc clean, lint with warnings only, `docs/api-surface.snapshot` +17 names (6,747 fns at the lane's head).
+- **Re-run at the docs pass** on the wave-3 merged tree (`7af1447a3`), x86_64: eleven of the lane's tests, every one 0
+  failed.
+
+### The stdlib pass P4 - regex, Unicode, keccak, integer formatting
+
+Lane algo, wave 1: 14 bites and five review fixes. Two issues close, bote's regex filing and sigil's keccak one; the
+rest is the stdlib pass's phase P4. No `src/` or `bootstrap/` file changed, and no user decision or agent default
+applied. Every timing below is x86_64, old and new interleaved, with the load it was taken at.
+
+#### AO-1 — SECURITY: `str_lower_unicode` / `str_upper_unicode` size their buffer from the output (lane algo, commit 1dfac207b)
+
+- **CYRIUS-2026-0058 (P2).** Both took 2n + 8 bytes for n bytes of input. An invalid byte decodes as U+FFFD, three bytes
+  for one, so a text whose invalid bytes outnumber the rest by more than eight was written past its block: 100 bytes of
+  0xFF wrote 300 bytes into 208, over the result's own Str header and the next allocation.
+- **Now** one worker maps for both, and a counting pass over the same mapping sizes the block: the text and a NUL. No
+  valid mapping grows by more than one byte (2 code points in lowercase, 20 in uppercase, each 2 bytes to 3). 1,000
+  ASCII bytes take 1,024 B with the header (2,024).
+- No decision: a memory-safety fix. Nothing in `lib/`, `src/`, `programs/` or `cbt/` calls either, and no sibling sizes
+  a buffer this way.
+- **Rows:** `tests/tcyr/crossos/unicode_case_map_bounds.tcyr` (29; 19 RED on 6.7.21's lib), every code point through
+  both mappings included; `unicode_casefold.tcyr`'s block figure.
+
+No issue file: the ledger, and [the 2026-10-22 audit's 6.7.22 addendum](docs/audit/2026-10-22-security-audit.md).
+
+#### AO-2 — `_keccak_f1600` writes its 24 rho-pi steps out with their constants (lane algo, commit 9c1c7edb6)
+
+- **Was:** each step computed its lane, `(2x + 3y) % 5`, and its rotation, `(t + 1)(t + 2) / 2 % 64`, the same values
+  every time. **Now** the filed block stands in its place, each lane and rotation checked against the definition.
+  Digests are identical, and it is still constant-time: no lane or rotation depends on the state.
+- shake256 over 4 KB 291.7 → 156.6 µs (1.86x), shake128 221.3 → 124.2 µs (1.78x); min of 7, load 7 on 16 cores. The
+  acceptance was 1.5x.
+- `_keccak_f1600(state)` and `_keccak_absorb`'s parameters stay: sigil calls both by name. The round constants stay on
+  the stack; the filing's optional last 3 % needs a race-free first use.
+- **Rows:** `keccak.tcyr` chains a digest over every message length 0 – 400 at both rates (6.7.21's values; an
+  independent SHAKE agrees). `bench_keccak.bcyr` holds each row to its digest and exits 1 on a wrong one; it timed any
+  output before. Mutation: one wrong rotation, 7 of 9 RED and the bench exits 1.
+
+[docs/development/issues/archived/2026-12-10-sigil-keccak-rho-pi-divides-on-every-step.md](docs/development/issues/archived/2026-12-10-sigil-keccak-rho-pi-divides-on-every-step.md)
+
+#### AO-3 — `fmt_int_buf` writes two digits a divide (lane algo, commit 86d8b4e39)
+
+- **Was:** two divides a digit, into a scratch that was then copied. **Now** the length is found first, by comparing
+  with the powers of ten, and the digits go straight to their place, two a divide. A pair splits by a multiply, so no
+  table is added to a binary and no load is unaligned. The text is the same, still exactly len + 1 bytes.
+- 10 digits 62 → 28 ns (2.21x), 19 digits 137 → 43 ns, `fmt/int_small` 15 → 13 ns (1.15x); min of 7, load 13 on 16
+  cores. ⚠ P4's 1.3x acceptance holds for `int_large` and not for `int_small`.
+- **Rows:** `crossos/fmt_i64_min.tcyr` (19): 10^k − 1, 10^k and 10^k + 1 for k = 1 – 18 and every two-digit tail, both
+  signs. Mutations: a length bound, or the pair's multiplier, off by one goes RED.
+
+[The stdlib pass, phase P4](docs/development/roadmap.md).
+
+#### AO-4 — `str_normalize` copies text already in form and sizes its result by a counting pass (lane algo, commit 030c64207)
+
+- **Was:** the whole text was decomposed, reordered and composed, whatever it held, in a buffer of 24 bytes an input
+  byte (144 for a K-form). **Now** text already in the form is copied; the rest goes a segment at a time (a starter and
+  the marks that can move or compose onto it) in 32 slots on the stack. The result takes its text, a NUL and the Str
+  header.
+- 64 KB, old → new, load 4 on 16 cores: ASCII NFC 108 → 0.024 ms, NFKC 128 → 0.024; Latin-1 NFC 101 → 0.53, NFKC 123 →
+  0.51; decomposed NFC 88 → 8.2; Hangul NFD 41 → 31. Heap for 65,536 bytes of ASCII: 1,835,064 (NFC) and 9,699,384 B
+  (NFKC) → 65,560.
+- A segment past 32 code points takes one block of 8 bytes a code point, so a text that is one long run of marks keeps
+  about 5x its size. P4's ≤ 5 ms and ≤ 2x heap are met for ASCII and Latin-1, the inputs they were restated to name.
+- Output identical to 6.7.21's: every code point in seven contexts, 400,000 random texts, and the UCD corpus (320,547 /
+  320,547). An overlong or invalid sequence is re-encoded as before, never copied through.
+- `gen_unicode_data.cyr` derives a class table a form; `_normalize_data.cyr` goes 156,750 → 183,003 B. niyama's
+  `_uc_canonical_reorder` keeps its name and slots. `_uc_decompose_cp_recursive`, its `_compat` twin and
+  `_UC_CANON_MAX_CPS` are gone (internal).
+- **Rows:** `unicode_normalize_fast_path.tcyr` (new, 105; its digests are 6.7.21's), `normalize_no_step_alloc.tcyr`
+  restated (66; 21 RED on 6.7.21's lib), `lib_buffers_sized_by_const.sh`, `stdlib_alloc_refusal_sentinels.sh`. Mutations
+  RED: an overlong form copied, the segment's starter lost, an unstable sort, one wrong class range.
+
+[The stdlib pass, phase P4](docs/development/roadmap.md).
+
+#### AO-5 — `str_eq_normalized` answers 0 when an allocation is refused (lane algo, commit c1e8cbad6)
+
+- **Was:** it handed `str_normalize`'s 0 to `str_eq`, which read a length at address 8: SIGSEGV. **Now** it answers 0.
+- **Rows:** five in `stdlib_alloc_refusal_sentinels.sh`, one for each of its four blocks and the count. Without the two
+  checks the probe exits 139.
+
+Met in [the stdlib pass, phase P4](docs/development/roadmap.md); no issue file.
+
+#### AO-6 — `fmt_int_buf_bounded.tcyr` skips its stdout-capture rows on cx by name (lane algo, commit 29d34e4d6)
+
+- cxvm serves no pipe, so four `fmt_float` stdout rows read FAIL there, on 6.7.21's lib too (37 passed, 4 failed). They
+  are a named SKIP, as on agnos and Windows, with the refused pipe pinned: 38 / 38 on cx.
+
+Met in [the stdlib pass, phase P4](docs/development/roadmap.md); no issue file.
+
+#### AO-7 — the simple case mappings search one table piece without a divide (lane algo, commit 70f9c3037)
+
+- AO-1's counting pass looks each code point up twice, which made 4 KB of Latin-1 slower than 6.7.21 (706 → 956 µs).
+  `unicode_to_upper` / `_lower` / `_title` now find the table piece first and search inside it; a step over the whole
+  table divided twice. 0 mappings differ over every code point.
+- Lowercasing 4 KB, against 6.7.21: Latin-1 640 → 453 µs (1.41x), ASCII 1,242 → 10.6 µs (AO-4 maps ASCII without the
+  tables); min of 7, load 24 on 16 cores.
+- `unicode_fold`, `unicode_category` and the normalizer's own lookups still divide twice a step.
+
+[The stdlib pass, phase P4](docs/development/roadmap.md).
+
+#### AO-8 — `regex_search` reads the text once, and the instruction cap counts the whole program (lane algo, commit 5825d8a01)
+
+- **Was:** a search ran the matcher once from every start offset, and each run kept 320 bytes. The filed repro (`z` over
+  60,000 `a`) kept 19,200,320 B on 6.7.21. The 20,609,360 in the filing also counts the matcher's memo, which 6.7.19
+  moved off the heap. **Now** it is one run that adds a thread at each position until a match is recorded: the repro
+  keeps 0.
+- `a*b` over `a`, on the finished engine: 1 KB 152 → 0.136 ms (min of 9, load 28), 4 KB 2,975 → 0.56 ms (min of 5, load
+  32), linear.
+- **A pattern of 4,094 or 4,095 literal bytes is refused (0),** as 4,096 was. It compiled to a program with no MATCH,
+  and a match faulted or ended at -1. 4,093 fit.
+- `regex_search_at` with `from` below 0 searches from 0; it read the bytes before the text.
+- **Rows:** `crossos/regex_one_pass.tcyr`: the repro, the two bounds, and 133 patterns whose answers are 6.7.21's;
+  `regex/a_star_b_4k` in the bench; the refusal gate's regex rows.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-9 — `lib/regex.cyr` keeps no module state (lane algo, commit c0e0f77c9)
+
+- **Was:** ten compile globals and one 1.4 MB matcher memo for the process, so two threads compiling or matching at once
+  wrote each other's program. **Now** a compile's state is a struct, and the matcher's buffers are part of the compiled
+  program: threads may compile at once, and match at once with a program each. A match takes no memory.
+- A program is sized by its pattern: `z` takes 552 B (every pattern took 67,800), and the largest there is, 4,096
+  instructions and nine groups, 1,540,296 B. Following a thread is an explicit stack, not recursion as deep as the
+  program.
+- **Rows:** `crossos/regex_shared_program.tcyr` (new, T1), `regex_survives_alloc_reset.tcyr` (17; 2 RED on 6.7.21's lib)
+  and `lazy_state_outlives_alloc_scope.tcyr` (16; 1 RED) restated, since they pinned the memo; cx row R38.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-10 — `regex_compile` parses on an explicit stack and copies a repeated atom's code (lane algo, commit 8d9d89dcf)
+
+- A `{n,m}` parsed its atom's source again for each copy, so a `{0,1}` inside a `{0,1}` doubled the work at every level:
+  30 deep took over a minute. It copies the emitted code now.
+- 64,000 nested groups ran off the stack (SIGSEGV); they compile.
+- **A repeat count past 2^63 is refused;** it wrapped, and `a{18446744073709551617}` was `a{1}`.
+- A `\D`, `\W` or `\S` inside the brackets of a pattern's 64th class no longer needs a 65th, so that pattern compiles.
+- Group numbers, the class cap on repeats and every other answer are as they were.
+- **Rows:** `crossos/regex_compile_bounds.tcyr` (24). On 6.7.21's engine N1 does not end, N2 faults and four more fail.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-11 — `regex_compile_a`, `regex_search_a` and `regex_match_a`: one program that threads may share (lane algo, commit 8c7c808ab)
+
+- **New:** `regex_compile_a(a, pat, flags)`, `regex_search_a(a, prog, s, len, from, caps)` and `regex_match_a(a, prog,
+  s, len, caps)`. They take an Allocator and only read the program. The groups go to the caller's `i64[20]` (`caps`, or
+  0), and a refused scratch is -2, apart from -1 (search) or 0 (match) for no match.
+- The scratch is given back with `free_via`, a no-op on the bump heap and on an arena: there it stays until the reset.
+- `regex_match` / `regex_search` take the same programs and still keep the groups inside them: one thread at a time.
+- **Rows:** `regex_shared_program.tcyr` (33): T2, two threads on one program with no byte of it changed, and A, the
+  calls' answers; nine rows in the refusal gate. Mutation: a run that keeps its groups in the program turns T2 RED.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-12 — `REGEX_UNICODE` matches code points (lane algo, commit 469c602da)
+
+- **New:** with this `regex_compile_a` flag a literal, a range, `.` and a negated class each take one whole character:
+  `^.{3}$` takes "été" and `^[é-ü]$` takes "ö", the filing's two cases. Offsets stay byte offsets; `\w` `\d` `\s` `\b`
+  stay ASCII. A bad byte of the text reads as U+FFFD, as `lib/unicode`'s decoder reads it.
+- A pattern that is not valid UTF-8, or an unknown flag, is refused (0). `regex_compile` still matches bytes, as before.
+- **Rows:** `tests/tcyr/text/regex_codepoints.tcyr` (50). Mutations: no sort, no join, a one-byte step and a lax pattern
+  check each go RED.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-13 — `regex_compile`'s sizing pass skips the bytes of a class range (lane algo, commit 5e3ccedc1)
+
+- The pass that only counts (AO-9) walked every byte of every range and stored nothing, which made a compile slower than
+  6.7.21's. It skips them. No answer changes.
+- Compiling `[a-z]+@[a-z]+\.com` is 2.50 → 2.64 µs against 6.7.21 (min of 9, load 28): still 5 % slower on x86_64.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-14 — `regex_one_pass.tcyr`'s time bound is one 6.7.21's engine misses (lane algo, commit c88579ba4)
+
+- Row S2 allowed 4 s for `a*b` over 4 KB, and the old engine takes 3 s on this x86_64 box, so the row could pass on it.
+  The bound is 1 s (10 s on cx). The comments and the reference now quote 3 s; P4's plan said 10.6 s, which was not
+  reproduced.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-8r — `lib/regex.cyr`'s private-by-default comment names the rule, not a count (lane algo, review fix, commit 6d05d35fa)
+
+- It said 44 of the file's 55 fns are `_re_*`, and that `regex_search_at` has no caller. The file has 59 now, and AO-8's
+  test calls it. Only `str_glob` has no caller but a gate's probe. Comment only.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-10r — `lib_buffers_sized_by_const.sh` holds `_RE_FRAMES` and `_UC_ST_SIZE` (lane algo, review fix, commit fedcf679e)
+
+- Axis 2 still held `_RE_MAX_SPLITS`, which sizes no buffer since AO-10, and neither of the two new bounds that do:
+  `regex_compile_a`'s stack of open groups and AO-4's walk state. Mutations: each made a `var` is RED by name; both were
+  green before.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-4r — the roadmap's list of stdlib internals the folds use names `_uc_canonical_reorder` (lane algo, review fix, commit 6c9c810cd)
+
+- niyama calls it by name. The list named `_uc_decompose_cp_recursive` in its place, which is gone since AO-4. Docs
+  only.
+
+[The stdlib pass, phase P4](docs/development/roadmap.md).
+
+#### AO-9r — cx row R38's floor is the 79 assertions its test compiles for cx (lane algo, review fix, commit 3df7830ef)
+
+- It was 60, so 19 cx rows of `regex_one_pass.tcyr` could go without the floor noticing. cx runs half of the 133
+  patterns, for time.
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### AO-11r — cx rows R39 – R41 run the shared program, the code-point mode and `fmt_int_buf` on cxvm (lane algo, review fix, commit 8ea73bc52)
+
+- No gate covered the three on cx. `cx_crossos_rows_run.sh` now runs `regex_shared_program` (33), `regex_codepoints`
+  (50) and `fmt_i64_min` (19), natively and on cxvm: 99 → 105 rows.
+- Mutations, each RED on both legs: groups kept in the shared program (R39), a one-byte step (R40), a wrong second digit
+  (R41).
+
+[docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md](docs/development/issues/archived/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md)
+
+#### algo lane — the lane gate
+
+Head `8ea73bc52`. The review raised five must-fix items, each its own commit above. No issue was staged.
+
+- **Fixpoint:** `build/cycc` == cycc(src) == the next generation, 2,227,056 B. **Seed-derive:** not run, and not owed:
+  no `src/`, `bootstrap/` or `cbt/` change.
+- **check.sh:** not run in the lane; the merged wave's run is in § The integration.
+- **Gates:** 192, each under `sh` and `bash -eo pipefail`: 384 runs, 384 exit 0. They are the five the lane edited,
+  every gate naming a changed fn or file, and those that sweep `lib/`, `benches/` or the test corpus. api-surface
+  matches its snapshot.
+- **Per-file exit codes:** the lane's 13 `.tcyr` on x86_64, qemu-aarch64, wine and cxvm, and 312 more that cover the
+  changed files on x86_64: 364 runs, all exit 0 with a `0 failed` summary. Before AO-7 and the regex bites, the whole
+  native corpus was 832 of 832.
+- **Hardware:** the nine Unicode, keccak and formatting tests and the seven regex ones (374 rows a host) pass on ecb,
+  ach, cass and pi. The hosts were not used again after the review fixes. Their one `lib/` edit is a comment: the 13
+  `.tcyr` that reach `lib/regex.cyr` build byte-identical across it on x86_64, aarch64, PE and both Mach-Os.
+- **Not registered on cx,** for their time on cxvm: `regex_compile_bounds`, `unicode_case_map_bounds` and
+  `unicode_normalize_fast_path`.
+
+### The test-suite pass C - F: the mutation driver, compiler coverage, fuzz and benches
+
+Branch `l6722-suite` (cut from `248ef4d88`), 18 commits: ten bites (TS-1 – TS-10), seven review fixes (TS-11r – TS-17r)
+and one gate defect met in the lane gate (TS-18); head `480cdce93`. Two units: C1, phase C's driver and phase F (TS-1 –
+TS-7); E1, phase E's coverage by declaration and the compiler's own (TS-8 – TS-10). Phase D, phase E's floors and the
+conversion of the wine gates are wave 3's lanes. No issue file belongs to these phases and no decision of the user was
+needed; one agent default applies (a7, TS-10). No `src/` or `bootstrap/` change; `lib/str.cyr` is the one `lib/` file
+touched, and the compiler does not include it.
+
+#### TS-1 — `programs/dev/mutate.cyr` re-runs every declared mutant and requires its named row red (lane suite, commit 4dabd9169)
+
+- **New:** each declared mutant is applied alone in a scratch copy of the tree, and its killer (a `.tcyr` or a gate)
+  must exit non-zero with the NAMED row red. A stale anchor, a survivor, a wrong row, a killer already red, a build
+  failure, a timeout and a malformed line are each RED by name. A mutant is a line in `tests/data/mutants/*.txt` or a
+  gate's `# mutant:` header line. An undeclared survivor is still invisible: the driver re-runs a record, it does not
+  search.
+- 6.7.21's 13 sample mutants had no reader; `net_parsers.txt` adds the network parsers' nine bounds. Their killer gate
+  compared the check's text before it ran the parser, so a removed check read "update the gate"; it runs the parser
+  first.
+- **Rows:** `lib_mutants_killed.sh`, the driver over a fixture tree (S1 – S12), then the real lists at 100 %: the 13
+  sample mutants, the 9 parser bounds and one raw read; and 6 / 6 mutants of the driver itself.
+
+#### TS-2 — `str_cat` of two empty `Str`s answers an empty `Str` (lane suite, commit 6624e84ee)
+
+- **Was:** `str_cat(str_from(""), str_from(""))`, `str_cat_a` and `s.cat(t)` answered 0: they asked for a zero-byte
+  block, which is always refused, and read the refusal as out of memory. The caller's next `str_len` or `str_data` was a
+  SIGSEGV.
+- **Now:** an empty `Str`, whose data is the caller's to free since TS-11r. Met by case 0 of the new
+  `fuzz/str_coerce.fcyr`.
+- **Rows:** 5 in `tests/tcyr/text/str_ext.tcyr` (x86_64, qemu-aarch64, cxvm, wine); mutant M14.
+
+#### TS-3 — `tests/gates/gate.inc` holds the wine teardown a gate sources (lane suite, commit 5640d0dc7)
+
+- **New:** `_wine_down <prefix>`, `ok` and `bad`, once. 138 gates carried `_wine_down` as text of their own, in five
+  spellings. `gates_never_write_tree.sh` axis 9 reads a call of it as the helper's body with the call's argument for
+  `$1`, so a sourced teardown is judged as a written one; axis 10 is a ratchet on the copies. This bite converts none of
+  the 138: wave 3's lanes did, and the ceiling ends the release at 0.
+- **Rows:** `gate_inc_helpers.sh` runs the helpers, a real wineserver among them (6 mutants); axis 9 gains 5 bad shapes,
+  3 broken helpers and 3 clean spellings (4 mutants).
+
+#### TS-4 — ten benches check their answers and exit 1 on a wrong one (lane suite, commit ee60c3437)
+
+- **Was:** alloc, float, interning, memmove, mulmod, regalloc, shortcircuit, switch, tagged and vec dropped every
+  answer, so a row that timed the wrong work printed a plausible number and exited 0.
+- **Now:** each timed fn answers, and `benches/bench_check.cyr` checks it before and after the timed loop, outside it.
+  An interleaved A/B (min of 9, load 7 – 8) moved no row beyond noise.
+- **Rows:** `bench_rows_pass_and_check.sh` row 7, one wrong-work mutant per bench, and row 8, a census: a bench with no
+  failure path is RED unless it is named. `fmt`, `freelist` and `keccak` were named, for their modules' lanes; `fmt`
+  still is.
+
+#### TS-5 — the three gemm benches check every cell of a cleared result (lane suite, commit 9813a3828)
+
+- **Was:** both kernels of `bench_f32_gemm`, `bench_f32v8_gemm` and `bench_i8_gemm` wrote one C buffer and the check
+  read `C[0]` without clearing it, so a second kernel that stored nothing passed on the first one's answer.
+- **Now:** each kernel runs into a cleared C, every cell is compared, and a wrong one names its row. Three mutants in
+  row 7.
+
+#### TS-6 — the freelist, hashmap, str_coerce and vec fuzz harnesses draw seeded cases (lane suite, commit 8e1bd3f93)
+
+- **Was:** each was one fixed run, so a second run, or the `--poison` one, repeated it.
+- **Now:** random operations against a shadow, on `fuzz/fz_driver.cyr`: freelist 1,500 cases (every class edge, blocks
+  to 300,000 bytes), hashmap 1,500 (cstr, `Str` and u64 keys), vec 3,000, str_coerce 3,000. A failure names its case and
+  seed.
+- **Rows:** plain, `--poison` and `--poison=ab` green; one lib mutant per harness in `fuzz_corpus_plain_and_poison.sh`.
+
+#### TS-7 — the `row_blind` mutant drops both of `bc_row`'s checks (lane suite, commit 3b531c002)
+
+- It dropped the check before the timed run only, and the one after it still caught the wrong answer: the driver's first
+  full run reported it SURVIVED. The gate's 4 declared mutants are killed now.
+
+#### TS-8 — `cyrius coverage --exec` counts a fn for the declaration that ran (lane suite, commit 1cbaec9d6)
+
+- **Was:** by name. A run of `lib/alloc.cyr` marked the same names in `alloc_macos`, `alloc_windows`, `alloc_agnos` and
+  `alloc_cx` executed, and one `#ifdef` arm marked the other.
+- **Now:** by file and line, however the include spells the path. The rest are reported as `Platform twins not run on
+  this host (x86_64 Linux): N`, and `-v` marks each. No coverage is lost, but the figure can drop, so a `--min` floor
+  can newly fail. On this repo's `--full` run (830 `.tcyr`, 0 failed) 2,115 of 6,602 public fns became 1,665. Text mode
+  is unchanged.
+- **Rows:** `coverage_exec_by_declaration.sh` (new) and `coverage_exec_cli.sh` W2 under wine; a project with a file per
+  platform reads 5 / 9 on ecb, ach, cass and pi.
+
+#### TS-9 — `cyrius coverage` and `cyrius header` name a fn below `mod net;` as the compiler does, `net_<fn>` (lane suite, commit d07c7f0ec)
+
+- **Was:** both used the bare name. Such a file read 0 % referenced and 0 % executed, and the header declared `dial`, a
+  symbol no object holds, so a C host did not link.
+- **Now:** `net_dial`, wherever on its line the `mod` stands (TS-12r). `coverage` also takes `dial` after `use
+  net.dial;`.
+- **Rows:** `coverage_exec_by_declaration.sh` M1 and M2; `header_spellings_and_size.sh` H14, with a linked C caller.
+
+#### TS-10 — `programs/dev/cccov.cyr` measures the compiler's own coverage (a7) (lane suite, commit 87a30eda5)
+
+- **New (a7, agent default 2026-12-18: a dev helper, not a CLI flag):** the compiler, built in the execution-coverage
+  mode, compiles the corpus and itself, and the `src/` fns it never entered are listed. On the lane's tree 4,145 of
+  5,342 were entered (77.5 %). It prints no figure when its own `src/main.cyr` is not the compiler byte for byte, or a
+  corpus file fails.
+- ⚠ The list is not a dead-code list: IR=3, DCE, PIE, objects, the other targets and most refusals did not run.
+- **Rows:** `compiler_coverage_helper.sh` (new), 10 rows over one- and two-file corpora, 5 mutants.
+
+#### TS-11r — an empty `Str` a constructor builds owns its data (lane suite, review fix, commit ada2cfdce)
+
+- TS-2 answered a `Str` over the literal `""`, one static address, and `str_builder_build_a` of an empty builder always
+  had: a caller that freed its data through `fl_allocator()` wrote through the literal, and the next `fl_alloc` handed
+  it out.
+- **Now:** both answer a NUL-terminated block from the caller's Allocator, as `str_clone_a` does.
+- **Rows:** `str_ext.tcyr` 44 and `two_block_constructors_refused.tcyr` 96, on x86_64, qemu-aarch64, wine, ecb, ach,
+  cass and pi (40 and 91 on cxvm); M14 re-derived, M15 and M16 new.
+
+#### TS-12r — `coverage` and `header` read a `mod NAME;` wherever the compiler takes one (lane suite, review fix, commit 671c72a48)
+
+- TS-9 saw a `mod` only where it opens its line. It is read after `object;`, a var, an enum, a struct, a one-line fn,
+  the `}` of a longer one or another `mod` too, and with its name or its `;` on a later line.
+- **Rows:** H14, 12 shapes, each against the object's own symbols; M3, in the file and through the bundle; 2 mutants.
+
+#### TS-13r — `coverage --exec` credits a bundle's module by its path (lane suite, review fix, commit d5af53077)
+
+- TS-8 keyed a fn entered in the project's own `dist/` bundle by its module's basename, so two modules of one basename
+  were one. The j-th module line opens the j-th module of the `modules` list now, and a profile's bundle and
+  `--modular`'s files are read the same way. A bundle whose lines are not its list's counts for nothing, and a warning
+  names it.
+- **Rows:** seven in `coverage_exec_by_declaration.sh` (D5), 3 mutants. The bundles `cyrius distlib` writes are
+  byte-identical.
+
+#### TS-14r — `coverage --exec` knows a symlinked source as the one file it is (lane suite, review fix, commit c4f7b4529)
+
+- Under TS-8's path key, a source reached through a symlink read as unexecuted and as a twin of itself. On Linux and
+  macOS a file is known by its device and inode. On Windows the path still decides, and the guide says so.
+- **Rows:** six in `coverage_exec_by_declaration.sh` (D3), 2 mutants (38 rows and 15 mutants in all); ecb, ach and pi.
+
+#### TS-15r — the tagged constructor rows and the dispatch rows check the timed call's own answer (lane suite, review fix, commit aed887467)
+
+- `tagged/Ok`, `/Err` and `/Some` dropped their pair while a separate call was checked, and the four dispatch laps
+  dropped their answers. Both are checked now; five more mutants in row 7 (18 in all).
+- ⚠ These seven rows time one or two operations more, so their figures do not compare with an earlier release's:
+  `tagged/Ok` 4 -> 7 ns, `/Err` 4 -> 7, `/Some` 5 -> 9 (interleaved, min of 9, load ~28).
+
+#### TS-16r — no prose line of a gate starts with `# mutant:` (lane suite, review fix, commit 7121e0d2b)
+
+- A comment in `deps_modules_default_or_warned.sh` wrapped onto one, which the driver refuses below a gate's header, so
+  `mutate $(grep -rl '^# mutant:' tests/gates)` was RED before it ran a mutant. It lists 45 on the lane's tree, exit 0.
+
+#### TS-17r — the two lines over 120 characters in `cbt/quality.cyr` are wrapped (lane suite, review fix, commit a1b93a925)
+
+- cyrlint is at 0 warnings there. The CLI's bytes are unchanged.
+
+#### TS-18 — `bounds_mode_checked.sh` reaches its verdict under pipefail (lane suite, commit 480cdce93)
+
+- **Met in the lane gate; older than the lane.** Five rows piped a live program into `grep -q`, which exits at its first
+  match: the program died of SIGPIPE and, under `bash -eo pipefail`, the hit read as a miss. TL0b was red on 79 of 400
+  runs of its own pipeline with the released cyrlint, 0 of 400 now. TL3's `cyrius bench --help` row could have passed on
+  a real hit.
+
+#### suite lane — the lane gate
+
+- **Fixpoint:** `build/cycc` = cycc(src/main.cyr). **Seed-derive:** not owed and not run (`git diff 248ef4d88..480cdce93
+  -- src bootstrap` is empty).
+- **check.sh: NOT run whole on the lane;** the integration runs it. Run instead: 107 gates (every gate the lane edited
+  or added, every one naming a changed fn, every one driving `coverage`, `header` or `distlib`), each under `sh` and
+  `bash -eo pipefail`. 213 of 214 runs were green; the one red was `bounds_mode_checked.sh` under bash (TS-18), green in
+  both since.
+- **Mutants, on the final tree:** the lists 26 / 26, `lib_mutants_killed` 6 / 6, `coverage_exec_by_declaration` 15 / 15,
+  the fuzz corpus 4 / 4, the bench rows 4 / 4, H14's two. Not re-run after the review fixes, their files unchanged:
+  `gates_never_write_tree`'s 4, `gate_inc_helpers`' 6 and `compiler_coverage_helper`'s 5.
+- **Per-file exit codes:** the two `.tcyr` the lane changed, rc 0 on every target (counts in TS-11r). `tests/tcyr`'s
+  text, memory and stdlib buckets were 88 / 88 before the review fixes.
+- **Hardware:** the two `.tcyr` on ecb, ach, cass and pi; `coverage --exec` with a native CLI and cycc on the four; the
+  symlink rows on ecb, ach and pi. The cross-OS script itself was not run, nor a Windows CLI with a symlinked source,
+  nor the whole-corpus `--full --exec` figure again after the review fixes.
+- Two older finds were staged, not filed, and land in lane tools (a13, a14): `cyrdoc` and `api-surface` name a `mod` fn
+  bare, and `header`, `coverage` and `api-surface` read one declaration a line.
+
+### The language: integer-vector operations, mod's file, modes and defines
+
+Lane lang, wave 2 (branch `l6722-lang`, cut from `bfb1aedc9`; head `14418d56a`), 17 commits: twelve bites and five
+review fixes, in three units (V1: LG-1; F1: LG-2 – LG-6; F2: LG-7 – LG-11). It ships one of the release's two proposals (D1)
+and closes two issue files; a third, `mod`'s scope, is fixed as far as the user's D3 asks and stays open for the rest. a8, a10
+and a11 are agent defaults, not the user's decisions. cycc 2,227,056 -> 2,239,984 B at the lane's head (+12,928).
+
+#### LG-1 — the integer vectors have bitwise ops, logical shifts and a byte lookup, on every target (lane lang, commit a70efd37e)
+
+- **Added: parts (A) and (B) of the proposal tentib filed ship here (D1, user 2026-12-18).** `iv_and` / `iv_or` / `iv_xor(&dst,
+  &a, &b, n, w)`, `iv_shr` / `iv_shl(&dst, &a, k, n, w)` at lane widths 1 / 2 / 4 / 8, and `iv_tbl8(&dst, &table, &idx, n)`
+  (`dst[i] = table[idx[i] & 15]`), on x86_64 (ELF, PE, Mach-O), aarch64 and cx. `n` is exact, `dst` may be a source or the table,
+  and `iv_shr` is logical on signed lanes too. A program calling one was refused for an undefined function.
+- **The names and the count are a8 (agent default):** the six names are reserved words. A count written as a number must be 0 ..
+  8w - 1 (*iv shift count must be 0..7 for width 1*); a computed one wraps at the lane width. A const and an expression of
+  literals count as computed, so they wrap: a8's text names only a written and a run-time count.
+- **`lib/simd.cyr` gains 84 fns:** `_and` / `_or` / `_xor` / `_shr` / `_shl` and their `_ptr` forms on the eight 128-bit integer
+  types, and `i8v16_tbl` / `u8v16_tbl` with theirs. On x86 `iv_tbl8` needs SSSE3 (`iv_dp8` already needs SSE4.1), the rest SSE2.
+- **Rows:** `simd_iv_bitwise_shift.tcyr` (23), `simd_iv_tbl8.tcyr` (15) and `simd_int_wrappers.tcyr` (27, with the proposal's 2-bit
+  unpack), green on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, pi and cass; the new gate `simd_iv_ops_every_target.sh` (96 rows,
+  it reads the packed instructions too; 10 mutants, all killed). Code that names none of the six is byte-identical. Speed was
+  not measured: the proposal's estimate stands unchecked.
+- [2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md](docs/development/proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md)
+
+#### LG-2 — `private` in the first file a project includes holds (lane lang, commit bd255b99c)
+
+- **Was:** in a project with a `version`, `cyrius build` read the first included file as part of the entry. Its `private` fn was
+  callable from another file (rc 0, the program ran), and its errors named `<source>`. The `#@pkgver` declaration above the
+  includes ends in no newline, so the file's `#@file` marker landed mid-line, where the file map reads none.
+- **Now:** `PP_FMARK` ends the line above every marker it writes. The call is refused, `'hid' is private to its file`, and the
+  file's errors name it. ⚠ Code that relied on it stops compiling (no decision: `private`'s own rule).
+- **Rows:** `pkgver_visible_in_includes.sh` axis 8 (12 checks, 5 red before); one mutant.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (its step (a); no issue of its own).
+
+#### LG-3 — the `#@pkgver` declaration has a line of its own (lane lang, commit bb0b82b66)
+
+- **Fixed, for a source fed to cycc with the marker and no `#@srcline`** (`cyrius build` writes one, so its users never saw this):
+  a `#derive` on the source's first line was lost (*undefined function 'P_a'*), a column there counted the declaration's bytes
+  (1:44 for 1:11), and a line below an `include`, or a refused `#bounds`, was numbered one too high.
+- **Rows:** `pkgver_visible_in_includes.sh` axis 9 (21 checks: the same source says the same with and without the marker); three
+  mutants.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (no issue of its own).
+
+#### LG-4 — the file map grows, so a very large unit keeps its files apart (lane lang, commit 98221be24)
+
+- **Was:** the map held 1,024 spans (an `include` costs up to two) and 32 KB of file names. Past either, every later line counted
+  as the last mapped file's, under one `file map full` warning: another file's `private` fn compiled and ran, and errors named
+  the wrong file and line.
+- **Now:** the entries double off-arena and the names go on in a free band of the heap map, so the warning is gone and `private`
+  holds. Past 847 KB of names the build is refused by name; no row reaches that limit.
+- **Rows:** `fileid_substrate.sh` 6a – 6g (3,000 spans; 42 KB of names; cx); three mutants.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (the refusal and `mod`'s scope ask this map; no issue of its own).
+
+#### LG-5 — `kernel;`, `shared;` and `object;` are refused outside the entry file (a11) (lane lang, commit b7a0e16a9)
+
+- **Was:** the front end took the output mode from whichever file said it. On x86_64 a dependency's line turned the program into
+  an i386 kernel image, a shared object or a relocatable, on aarch64 `kernel;` did, and the build said OK at exit 0.
+- **Now (a11, an agent default; the rule and words of `#bounds`):** in an included file or a `[build] modules` file the line is one
+  error at its own place, on every target: `` error:dep.cyr:1:1: `shared;` must sit in the build's entry file - it switches the
+  whole program's output ``. The entry's own line gives the image it gave. Below the entry's first statement an included mode
+  line is still the older parse error, *expected '=', got ';'*.
+- **Rows:** the new gate `mode_line_entry_only.sh` (37 rows, six targets and `cyrius build`; four mutants). The filed repro says
+  *silent switches: 0*, rc 0, run with `CYRIUS_RESOLVED=1`; its path-dep manifest pins 6.7.18, so where the store holds 6.7.18 that
+  row goes to the released toolchain without it, and reports 1, rc 1.
+- [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md)
+
+#### LG-6 — `mod NAME;` prefixes the functions of its own file and no other (D3) (lane lang, commit e666897ad)
+
+- **Was:** the prefix was one cell nothing put back, so an included library's `mod us;` ran to the end of the program. The
+  includer's `fn main` was `us_main` and the build failed, *undefined function 'main'*; the entry's own `mod app;` was replaced, and
+  a later file with no `mod` was prefixed too.
+- **Now (D3, user 2026-12-18):** only the file that says it, neither the including program nor the files it includes; the entry's
+  own `mod` is in force again below the include. ⚠ A call by a spilled-over name (`us_mine` for a fn written outside the library)
+  is an undefined function. A `cyrius distlib` bundle is one file, so there a `mod` still holds for the modules bundled after it.
+- **Rows:** the new gate `mod_scope_is_its_file.sh` (20 rows, 16 red before; five mutants) and `crossos/mod_scope_is_its_file.tcyr` (8
+  assertions: x86_64, qemu-aarch64, cxvm, wine and the four hosts). The filed repro prints *main returned 7*, rc 0, run with
+  `CYRIUS_RESOLVED=1` (its manifest pins 6.7.18 too).
+- **The issue stays open** for what D3 did not ask: globals, consts and enum members under `mod`, and a module calling its own fn
+  by the short name. [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### LG-7 — a preprocessor error in the entry names the entry (lane lang, commit b05b02aa3)
+
+- **Fixed (no decision needed: a diagnostic's place).** In a project with `[build] modules`, a stray `#else`, an unclosed `#if` or a
+  preprocessor cap in the entry was reported in the last module, past that module's end: `error:src/mod.cyr:5:1: #else without a
+  matching #if` is `error:<source>:2:1: ...` now.
+- **Rows:** `diag_line_after_include.sh`, 12 -> 14 shapes; one mutant.
+- Met with [2026-12-07-cli-define-name-equals-value-is-silent.md](docs/development/issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md) (no issue of its own).
+
+#### LG-8 — a define is checked whatever gave it, `NAME=VALUE` is warned, and so is a directive's misread operand (a10) (lane lang, commit 6b2689919)
+
+- **Changed:** `-D` took any text: `-D ""`, `-D AA,BB` and a value holding a newline, which started a source line of its own, built
+  silently. One check reads `-D`, `CYRIUS_DEFINES`, `[build] defines` and `[test] defines` now. An empty define, one with a control
+  character and one that is no name (`AA,BB`, `9X`, `A.B`, `AA;`) are refused by name; no source checked the name before. `NAME`, `'NAME
+  3'` and `'SQ(x) ((x)*(x))'` are taken as they were.
+- **`-D NAME=VALUE` is a warning and the build is unchanged (a10, an agent default):** it defines a name spelled `NAME=VALUE`, and the
+  warning gives the spelling that sets a value, `'NAME VALUE'`. `-DNAME=VALUE` is taken the same way; it was `unknown option`.
+- **Added: a warning where a directive's operand is not what it reads**, in the entry, an included file or a module: `#ifdef AA;`,
+  `#if LEVEL==2`, `#if 1`, `== 0x10`, `&& B == 2`, and `LEVEL % 2 == 1` since LG-8r. Each took an arm silently; what compiles is unchanged. The
+  numbers and the second test go past the issue's text.
+- **Not changed:** a bare `-D NAME` is 0 in `#if`, with no warning (it is 1 in C); the guide says so.
+- **Rows:** the new gate `pp_operand_not_a_name_warns.sh` (64 rows here), and rows in `cli_args_never_dropped.sh`,
+  `build_config_precedence.sh` and `build_config_windows_arm.sh`; 15 mutants, all killed. 1,041 programs give the same bytes, exit
+  code and stderr as before.
+- [2026-12-07-cli-define-name-equals-value-is-silent.md](docs/development/issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md)
+
+#### LG-9 — the guide says a `#define` below an `include` is in force inside the included file (lane lang, commit f6e674fd5)
+
+- **Documentation only.** The `#define` names bullet gave one direction: a file's `#if` does not see what an included file defines. The
+  other holds too, because a file's own directives are all read before the files it includes are. Behaviour is untouched.
+- No issue file: met by mabda 4.5.4's reviewer.
+
+#### LG-10 — this repo's `[deps]` prepend drops casefold and normalize (the stdlib pass's P5) (lane lang, commit c0d8bcec1)
+
+- **Changed, in this repo only:** `cyrius.cyml`'s `[deps] stdlib` loses `unicode/casefold`, `unicode/normalize` and their tables, 24
+  leaves -> 20. The prepend alone goes 537,872 -> 246,128 B and 75.4 -> 57.3 ms (interleaved, min of 9, load 3). Each program that
+  calls them includes them; `programs/gen_unicode_data.cyr`, whose names collided with the tables', compiles now.
+- `lib/ws.cyr` and `lib/ws_server.cyr` keep their bayan and sandhi includes (D2, user 2026-12-18), so P5 is this list alone here.
+- **Rows:** the new gate `deps_prepend_weight.sh` (3 rows, three mutants). No issue file: a row of the roadmap's stdlib pass.
+
+#### LG-11 — the file map's name walk lives in the cx backend, its one caller (lane lang, commit 1d5a32a8f)
+
+- **Fixed (internal):** LG-4 put `_fm_name_next` in the shared `lex/filemap.cyr`, so six compilers carried it dead and
+  `dead_code_floor.sh` axis 1 was red. Moved to `src/backend/cx/emit.cyr`, unchanged; that gate is its row.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (no issue of its own).
+
+#### LG-4r — README's heap-region counts are the gate's own (lane lang, review fix, commit daf7558c3)
+
+- LG-4 added the region `file_map_str2` and left README at 113 / 111 / 111. It says 114, shared 112, cx 112, as
+  `tests/gates/memory/heapmap.sh` counts them.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (no issue of its own).
+
+#### LG-4r2 — the checks and comments for a file map that overflows go with the overflow (lane lang, review fix, commit 3648d8d7d)
+
+- The grown map answers for every line, so three checks for its old "unknown file" answer (`_vis_check`, `_vis_defer`,
+  `_fn_dup_xfile`) could not be taken, and ten comments still described the cap. They are gone. The same check in two files of
+  lane arrays went at the integration (`d762d472a`). No behaviour changes.
+- **Rows:** `fileid_substrate.sh`, `visibility_private.sh` and `dead_code_floor.sh`, green.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (no issue of its own).
+
+#### LG-6r — the `mod` gate and its crossos test cite the issue where it stays (lane lang, review fix, commit ee9f6f1ef)
+
+- Both named it under `issues/archived/`. It is not archived: D3 left part of it unasked.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md) (open)
+
+#### LG-8r — arithmetic behind a directive's operand is warned (lane lang, review fix, commit 28d1757e6)
+
+- **Added:** `#if L % 2 == 1` reads `L` alone and took the arm with no word, where `&& B == 2` was warned. `+ * % ^` always count now. `-`
+  and `/` count when their words reach a comparison (`- M == 9`, `/2 == 9`) or a number ends the line (`- 2`); `// why`, `- why` and
+  `- 64-bit only` are notes and stay silent. What compiles is unchanged (1,090 programs, no difference).
+- **Rows:** `pp_operand_not_a_name_warns.sh`, 64 -> 94; its mutants 10 -> 14, all killed.
+- [2026-12-07-cli-define-name-equals-value-is-silent.md](docs/development/issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md)
+
+#### LG-1r — two gates' row floors are the rows they run (lane lang, review fix, commit 3986ab4e6)
+
+- `simd_iv_ops_every_target.sh` had a floor of 80 under 96 rows and `pp_operand_not_a_name_warns.sh` (LG-8's) one of 60 under 94, so rows
+  could vanish and the gate still pass. The floors are 96 and 94.
+- [2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md](docs/development/proposals/archived/2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md) and
+  [2026-12-07-cli-define-name-equals-value-is-silent.md](docs/development/issues/archived/2026-12-07-cli-define-name-equals-value-is-silent.md)
+
+#### LG-12 — two of the lane's gates run under `bash -eo pipefail`, as CI runs them (lane lang, commit 14418d56a)
+
+- **Fixed (tests only), met by the lane gate:** `mode_line_entry_only.sh` and `pkgver_visible_in_includes.sh` read a refused compile's
+  exit code after a bare `( ... )`, so under `set -e` the first refusal ended the gate with no FAIL line. Each compile keeps its
+  code with `|| rc=$?`. 37 and 78 rows under both shells; their eight mutants are killed.
+- Met with [2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md](docs/development/issues/archived/2026-12-09-an-included-files-kernel-shared-or-object-switches-the-build-output.md) (no issue of its own).
+
+#### lang lane — the lane gate
+
+- **Fixpoint and seed (head `14418d56a`):** `build/cycc` is the fixpoint of the lane's src, 2,239,984 B (not committed: the
+  integration rebuilds it and the ARM binary). `sh scripts/seed-derive-cycc.sh`: OK.
+- **check.sh: not run on the final head**, so there is no summary line from the lane; the merged tree's is in § The integration. One
+  whole run, at `c0d8bcec1`, had two reds: `dead_code_floor.sh` (LG-11 fixes it) and the doc-stamp phase (`state.md` cites the
+  committed `build/cycc`). In its place 516 gates ran under `sh`, all green with no SKIP line, the 15 `# check: serial` ones alone.
+  60 of them also ran under `bash -eo pipefail`: 58 green, and the two LG-12 fixes, green on the re-run. After LG-12 the two
+  edited gates and the seven that scan the gate scripts ran again, green.
+- **Per-file exit codes:** the lane's five `.tcyr` on x86_64, qemu-aarch64, cxvm and wine: 20 of 20 exit 0.
+- **Hardware:** `cross-os-selfhost.sh` with `CYRIUS_CROSS_OS_FULL=0` (the `crossos/` subset): `SELFHOST_OK` and `LIBTEST_OK` on ecb, ach,
+  pi and cass. The whole corpus ran there at the integration.
+- **Filed:** none. One question for the user (a bare `mod;` compiled and did nothing) became f3, in lane finds.
+
+### Inline fixed-size array fields in structs
+
+One of the release's two proposals (D1, the user, 2026-12-18). Branch `l6722-arrays` (cut from `bfb1aedc9`), 26 commits
+(head `6e98d95d7`, merged `6d8eaaead`): twelve bites in two units, then fourteen review fixes. D1 picks the feature. Its
+open questions are settled by a9, an AGENT DEFAULT and not the user's: `&s.w` stays refused, N = 0 is accepted, there is
+no fill spelling and no named form, `s.w[i].x` and `T[N][M]` are refused by name, a `#derive` takes a written N, and a
+`T[N]` is never passed by value. a9 departs from the proposal's text in two places: its rule 7 wanted `&s.f` taken, its
+rule 3 wanted N = 0 refused.
+
+The lane filed nothing and staged three older finds, each the same on 6.7.21's compiler: `for x in a` over a fixed array
+and a float subscript (f1 and f2, refused in this release by lane finds), and an untyped `var x = a[i]` (f7, at 6.7.23).
+The cx rows below have the numbers they carry after the merge (R45 – R51; R42 – R48 on the branch).
+
+Closes [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-1 — a zero-size field takes no element of a positional struct literal (lane arrays, commit 4472b4d0f)
+
+- **Fixed (no decision needed: a literal stored the wrong value).** With `struct E { }` and
+  `struct O { e: E; f: f32; }`, `O { 1.5 }` read the 1.5 as `e`'s element and carried it on to `f` unchecked. Through
+  6.7.21:
+  - `f` read 0.0, in a local and in a global;
+  - a `5` went into a `bool` field without a word;
+  - `H { 5 }`, with `e` H's only field, dropped the 5;
+  - a struct or `Str` value for the next field was refused as *a struct field of a different struct type: 'e'*.
+- **Now** the element is the next field's, typed and checked there. A zero-size field takes one only when it is a value
+  of its own struct (`O { e0, 1.5 }`).
+- ⚠ Newly refused: a non-bool for the `bool` (*cannot store a value that is not a bool into bool field 'b'*) and an
+  element too many (*expected '}', got number 5*).
+- **Rows:** crossos/struct_literal_zero_size_field.tcyr (13 here, 32 at the head), struct_literal_type_refused.sh ZS1 –
+  ZS4 (red on the compiler before it), cx R48.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-2 — `name: T[N];` in a struct or union, subscripted as `s.w[i]` (lane arrays, commit 922389061)
+
+- **New (D1; a9 for the rest).** `struct Ledger { active; w: f32[12]; }` was *expected identifier, got '['* on every
+  target. The N elements now sit in the struct, packed; `sizeof`, `offsetof` and a `*S`'s step count them, and a struct
+  copy copies them. The element is an integer, `f64`, `f32` or `bool`.
+- **`l.w[i]`** is read, assigned and compound-assigned through a value, a `*S`, `self`, a chain, a closure's capture and
+  a call's result (a by-value result is read only). Under the bounds mode it is checked against the exact N:
+  `bounds: index 12 out of [0, 12)`, exit 134. A constant index out of range warns in every mode.
+- **The whole field** is no value; `s.w = t.w` copies between two fields of the identical `T[N]`. A positional literal
+  lists the elements, and a global's constants are in the image.
+- **Refused by name, one error each:** a bad N, a second dimension, any other element type, an array in a generic
+  struct, the named form, `&s.w`, and a struct over 2 GiB. `a[i].x` on any subscript is *a subscript's result is an
+  element, not a struct* (it was *expected ';', got '.'*).
+- **Rows:** crossos/array_struct_fields.tcyr (41), array_struct_field_copies.tcyr (30 here, 33 at the head),
+  array_struct_field_literals.tcyr (31); the new gate frontend/array_field_refused.sh (126 rows and 23 mutants at the
+  head); bounds_mode_checked.sh AF1 – AF5, K1h – K1j, K2e; address_of_field_refused.sh F11, F12; cx R45 – R47.
+- **Measured:** green on x86_64 (plain, IR=1, IR=3, DCE=1, BOUNDS=1), qemu-aarch64, cxvm, wine, ecb, ach, pi and cass.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md), bites A and B.
+
+#### AF-3 — a field copied onto union bytes it overlaps keeps the source's value (lane arrays, commit ec1726fcb)
+
+- **Fixed (no decision needed: a silent miscompile).** `v.s.b = v.a`, two members of one union that share bytes (`a` at
+  0, `s.b` at 8), copied its first word up, and each word overwrote the next one's source: 1, 1, 1 for 1, 2, 3 through
+  6.7.21, structs included. The copy now goes from the last word down when the destination starts inside the source.
+- The two sides must be fields of one struct type. A pointer formed by hand into the middle of the other side is not
+  seen.
+- **Rows:** array_struct_field_copies.tcyr's union rows (5 red under the mutant, with AF-8's).
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-4 — a whole tuple or array refused as a value is the statement's one error (lane arrays, commit 031a707ca)
+
+- **Messages only.** As a literal's element (`P4 { 1, t }`, `R { 1, r.w }`) it also drew *missing struct field in
+  initializer*. A field copy with no `;` before the next name (`r.t = q.t q.a;`) was also refused as a value; the
+  missing `;` is the one error.
+- **Rows:** array_field_refused.sh L7 – L9, W7, W8; tuple_checked.sh CS10a – CS10d (named CS9a – CS9d until AF-15r).
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-5 — `offsetof(S, w[i])` is refused by name, with the spelling to use (lane arrays, commit 483dbda89)
+
+- **Messages only.** It was *expected ')', got '['*. Now: *offsetof: a path ends at a field and takes no index - element
+  i of an array field is at `offsetof(T, f) + i * sizeof(E)`*.
+- **Rows:** field_offset_advice.sh O4b.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-6 — the parse-drift and heap-cap audits read array_field.cyr (lane arrays, commit 8affc2ee4)
+
+- **No behaviour change.** The new source file joins both audits' lists (programs/checks/lint_fmt.cyr, heap_audit.cyr).
+  One `return f(..);` in a loop of struct_lit.cyr is written in two statements, since it kept a `jmp +0`
+  (jmp_to_next.sh). The guide says that an `f32` element's arithmetic takes an `f32` operand.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-7 — a number where a name is due is its error, never a compiler crash (lane arrays, commit fb5d0568b)
+
+- **Fixed (no decision needed: the program was refused before and after).** After *expected identifier, got number
+  170000000* the compiler read the number as an offset into its name pool and died of SIGSEGV. It did so at a struct's,
+  a fn's and a `var`'s name, a field, a field's type and a literal's field, in every target's compiler. `ERR_EXPECT` now
+  makes the value safe once, for every caller (`_err_unname`, src/common/util.cyr).
+- **Rows:** dx_multi_error.sh BN1 – BN10 on four legs (BN1 – BN9 rc 139 before, on x86_64).
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-8 — the overlapping copy through two pointers to one union (lane arrays, commit 1cc0f8698)
+
+- **Fixed (no decision needed: AF-3's miscompile).** AF-3 saw only one variable on both sides. `p.s.b = q.a`, with `p`
+  and `q` the same `*V`, still gave 1, 1, 1; it gives 1, 2, 3 now.
+- **Rows:** array_struct_field_copies.tcyr's two-pointer rows.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-9 — every `#derive` takes an inline array field (lane arrays, commit f6814c2df)
+
+- **New (D1; a9: N is a written number there).** `w: T[N]` gives the accessors `S_w(p, i)` and `S_set_w(p, i, v)`, whose
+  index is not checked. `#derive(Serialize)` / `#derive(Deserialize)` write and read a JSON array of exactly N elements.
+- **The lane's readings, not decisions:**
+  - both decoders refuse the document when the array has another length, a missing element or a missing comma;
+  - a missing key, or a value that is no array, leaves the elements 0, as every other field does;
+  - an element of another shape is 0 and counts once;
+  - a `u64` element has no codec, as a `u64` field has none.
+- A name or an expression as N is refused: *#derive needs a written number as an array's size*.
+- **Rows:** crossos/derive_array_fields.tcyr (55); array_field_refused.sh D1 – D8; derive_fields_jump_cap.sh `i16[2]`,
+  `f32[2]`, `bool[2]`; api_surface_derive_matches_emitter.sh `dv_arr`; cx R49.
+- **Measured:** 55 / 55 on x86_64 (plain, IR=3, BOUNDS=1), qemu-aarch64, cxvm, wine, ecb, ach, pi and cass.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md), bite C.
+
+#### AF-10 — a literal short after the value carried to an array's first element is refused (lane arrays, commit d9e7cf18a)
+
+- **A defect of AF-2, never released.** With `struct In { w: i64[2]; }` and `struct O { i: In; }`, `O { 5 }` built
+  without a word and left `w[1]` unset. It is *missing struct field in initializer*.
+- **Rows:** array_field_refused.sh L10 – L12.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-11 — an inline array field takes a struct or union element, `pts: Pt[N]` (lane arrays, commit 1fd06a64b)
+
+- **New (D1; a9).** The N records are stored in the struct, copied with it, and copied whole between two fields of one
+  `S[N]`. A positional literal lists each element's fields, or a whole `Pt`. The JSON codecs write and read an array of
+  objects through `Pt`'s own codecs, which a derive above must have written.
+- `s.pts[i]` and `s.pts[i].x` are refused by name, as on a local `Pt[N]`: an element is reached through
+  `var e: *Pt = &s + offsetof(S, pts);`. `#derive(accessors)` refuses such a field by name (the lane's reading).
+- **Rows:** crossos/array_struct_elements.tcyr (30), derive_array_struct_fields.tcyr (15); array_field_refused.sh P1 –
+  P12, D9 – D11; derive_fields_jump_cap.sh `pt[2]`; cx R50, R51. Green on AF-9's legs and the four hosts.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md), bite D.
+
+#### AF-12 — a refused array initializer is its one error (lane arrays, commit c7354e17a)
+
+- **Messages only.** `var a: i64[2] = {1, 2};` in a fn was *expected ';', got '='* and up to four errors more; it is *an
+  array initializer is allowed only at module scope: a fn-local array takes no list; assign its elements*. A global
+  `var g: Pt[2] = {1, 2, 3, 4};` no longer counts its values against N as well.
+- **Rows:** array_initializer_refusals.sh `local_*`, `one_*` (two mutants).
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-13r — a literal over an array of zero-size elements is not walked N times (lane arrays, review fix, commit fcb085b3e)
+
+- **A defect of AF-11, never released.** With `es: E[2000000000]` and E of no size, a literal held the build for over a
+  minute, local and global. Both walks end at the first element that takes nothing.
+- **Rows:** array_field_refused.sh L13, L14 (a 10 s limit).
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-14r — a `for` step that starts with a number is its error, never a compiler crash (lane arrays, review fix, commit 9de5ae4dc)
+
+- **Fixed (no decision needed: refused before and after).** `for (..; ..; 170000000 += 1)` died of SIGSEGV with no error
+  line, and so did `= 1`, `.x = 1` and `[0] = 1`. A small number, a float or a string was read as whatever name the pool
+  held there. It is *expected identifier, got number 170000000*.
+- **Rows:** dx_multi_error.sh BN11 – BN18 on four legs.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-15r — whole arrays, tuples and dyns as operands are one error per expression (lane arrays, review fix, commit a19f38373)
+
+- **Messages only.** `s.t == u.t` on tuple fields, `o == p` on dyns, and `(t) == (u)` gave an error per operand where
+  `t == u` gives one. Each is one now, and so is `s.w == u.w` on array fields. The shared record (`_rv_said`) reads
+  through the parentheses around an operand, not through a call's.
+- **Rows:** array_field_refused.sh V9 – V15, tuple_checked.sh CS1e – CS1j, dyn_checked.sh V1n, V3d, V4g2. AF-4's CS9a –
+  CS9d shared names with older rows and are CS10a – CS10d.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-16r — a whole field of a temporary, assigned, is one error (lane arrays, review fix, commit 82764f7b6)
+
+- **Messages only.** `mk().t = e` on a tuple or dyn field of a by-value result was refused twice, as a value and then as
+  a temporary's field. *cannot assign to a field of a call result: the result is a temporary* is the one error, in a
+  statement and in a `for` step, and for an array field too.
+- **Rows:** array_field_refused.sh T4 – T12 (T12: a match arm's `mk().w =>` is no assignment).
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-17r — `OP=` on an array of structs advises a pointer (lane arrays, review fix, commit ab019ea4c)
+
+- **AF-11's message, never released.** `s.pts += 1` advised a subscript, which is itself refused there. It names the
+  pointer.
+- **Rows:** array_field_refused.sh P13.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-18r — a positional literal may end before a zero-size field that stands last (lane arrays, review fix, commit 82ad38a45)
+
+- **Fixed (no decision needed: valid cyrius was refused).** With `struct S { k; e: E; }` and E of no size, `S { 5 }` was
+  *missing struct field in initializer*, local and global, while the same S nested in another literal compiled. It
+  compiles. A field with bytes after the zero-size one is still missed.
+- **Rows:** struct_literal_zero_size_field.tcyr (13 → 24). The named form of the same S is lane finds' f5.
+- Met under [the proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md) (no issue
+  of its own).
+
+#### AF-19r — a zero-size struct's own value reaches its field through a nested first field again (lane arrays, review fix, commit f30c172ac)
+
+- **A regression of AF-1, never released.** `O { e0, 5, 6 }`, with O's first field a struct that begins with a zero-size
+  E, compiled on 6.7.21 and AF-1 refused it. The walk reads every field up to the first that takes a byte.
+- **Rows:** struct_literal_zero_size_field.tcyr (24 → 32), struct_literal_type_refused.sh ZS5, ZS6.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-20r — the proposal's narrowing, `@unsafe` and field-store-of-a-call rows (lane arrays, review fix, commit c4bb122bc)
+
+- **Rows only;** the behaviour was right. array_field_refused.sh K1 – K3 (the narrowing warning on an element's `=` and
+  `OP=`), bounds_mode_checked.sh AF6 (`@unsafe` turns the run-time check off, six legs), array_struct_field_copies.tcyr
+  30 → 33 (`h.s = f(h.t)` on structs that hold an array).
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md), its Tests section.
+
+#### AF-21r — a bench of an inline array field against the spellings it replaces (lane arrays, review fix, commit f3958e411)
+
+- benches/bench_array_field.bcyr: the proposal's probe b1, its six spellings and the field, every answer checked. It is
+  in tier 3 of bench-history.sh, and bench_rows_pass_and_check.sh counts it and carries its wrong-work mutant.
+- **Measured once, on a shared box** (20 updates of 12 f64 a call): inline_array 649 ns, ptr_helper 670, side_buffer
+  731, local_array 616, load64 809, named_unrolled 476, if_chain 1809. ptr_helper's helper was respelled after that run.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md), its Tests section.
+
+#### AF-22r — cx_crossos_rows_run.sh's header states its row count (lane arrays, review fix, commit a3571f3ab)
+
+- **A gate's header only:** 119 rows on the branch (135 after wave 3's merges).
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-23r — the guide: a field of no size takes no element of a positional literal (lane arrays, review fix, commit 30090e351)
+
+- **The guide only:** the rule of AF-1, AF-18r and AF-19r, beside the positional literal's.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-24r — a `for` step that opens with a parenthesis, or calls a builtin, keeps its own message (lane arrays, review fix, commit d5d49423d)
+
+- **Repairs AF-14r, never released.** AF-14r's check also took a step that opens with `(`, so `(n + 1) = 7` and
+  `(s).m()` lost their *expected '=', got identifier*, and a builtin's call lost its note. Both are as they were in
+  6.7.21.
+- **Rows:** paren_field_access.sh FS6, FS7 (red under AF-14r alone); dx_multi_error.sh BN18's note.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-25r — array_field_refused.sh runs to its end under `bash -eo pipefail` (lane arrays, review fix, commit 2f9e87ce0)
+
+- **The gate only.** A `grep` that finds no diagnostic exits 1, so a row that expects silence ended the gate under the
+  shell CI runs.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### AF-26r — dx_multi_error.sh's mutant is declared where the mutation runner reads it (lane arrays, review fix, commit 6e98d95d7)
+
+- **The gate only:** one `# mutant:` line moved.
+- [The proposal](docs/development/proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md).
+
+#### arrays lane — the lane gate
+
+- **Fixpoint:** build/cycc is the fixpoint of the lane's head, 2,259,744 B (the lane's base: 2,227,056 B). Not
+  committed: the integration rebuilds it on the merged tree.
+- **Seed-derive:** OK, build/cycc is machine-derivable from the 29,024-byte seed. No src/ change after that run.
+- **check.sh: NOT run in the lane, as directed**, nor release-gate, nor the full corpus on the hosts: the integration
+  runs them. In its place, 108 gates (those the lane touches, those naming one of the 136 fns it changed, those on the
+  review's list), each under `sh` and under `bash -eo pipefail`: 216 of 216 rc 0. An earlier pass had two reds, both the
+  lane's and both repaired (AF-24r, AF-25r).
+- **Mutants:** the 26 declared in array_field_refused.sh, array_initializer_refusals.sh and dx_multi_error.sh are killed
+  by the rows they name.
+- **Per-file exit-code loop:** the lane's seven `.tcyr` exit 0 on x86_64 (plain, IR=1, IR=3, DCE, BOUNDS), qemu-aarch64,
+  cxvm and wine (56 runs).
+- **Hardware:** the same seven exit 0 on ecb, ach, pi and cass (28 runs). The hosts ran before AF-24r; its 28 binaries
+  are byte-identical.
+- **Corpus differentials:** unit R1, 861 `.tcyr`, only its four new files differ. Unit R2, only its three new files. The
+  review round, 1,035 sources (tests, programs, benches, fuzz), bytes, diagnostics and rc the same but for
+  struct_literal_zero_size_field.tcyr.
+- **Handed to the integration and applied there** (`d762d472a`): a refused `#derive`d struct with an array field is one
+  error, not one more for each emitted helper (decl_after_statement_named.sh DV4d). The fix step's other find, a `for`
+  step through `callptr(&gp)`'s result, was repaired there too (`d93eb298c`).
+
+### The reference tools read every declaration, by its registered name
+
+Branch `l6722-tools`, wave 2, ten commits: six bites and four review fixes, head `acb825a06`, merged `f717da6c7`. The
+"reference tools" are `cyrius header`, `cyrius coverage` (text and `--exec`), `cyrius api-surface`, cyrdoc
+(`cyrius doc`), `cyrius_type_audit`, the LSP and `cyrius distlib`'s attribution of a symbol to its stdlib leaf. No issue
+file belongs to the lane: RT-1 and RT-2 are two finds wave 1's suite review staged (a14 and a13, confirmed by the user
+2026-12-18), RT-6 is a find of the sys review (a16, an agent default), and RT-3 – RT-5 were met on the way. No `src/`,
+`lib/`, `bootstrap/` or `build/` change: cycc's bytes are the base's.
+
+#### RT-1 — The reference tools read every declaration of a file, wherever it stands on its line (lane tools, commit 986e5f195)
+
+- **Was:** each tool asked a LINE for the one declaration it opens with. The second fn of
+  `fn z(a) { .. } fn two(a) { .. }`, a fn after `object;` and one after the `}` of a longer body had no C prototype,
+  were in no coverage total and in no API snapshot, rc 0. **Now** one walk of the file (`_src_next`, `cbt/srcscan.cyr`)
+  answers each declaration and every tool loops over it; api-surface's own reader is gone.
+- A file with `private` below a fn, or beside a comment, is private to the snapshot, as it is to the compiler. cyrdoc
+  prints a signature that wraps in full, and the type audit counts a fn whose parameter list wraps.
+- **Measured:** the filed `a.cyr` (`z`, `two`) goes from 1 to 2 in header, coverage and snapshot; `b.cyr`
+  (`object; fn dial`) from none to 1. This repo's snapshot and coverage do not move; its type audit goes 8,412 -> 8,453
+  fns.
+- **Rows:** new gate `declarations_read_by_every_tool.sh` W1 – W10 (the oracle is the object's symbol table),
+  `coverage_exec_by_declaration.sh` M4, `header_spellings_and_size.sh` H15, `distlib_profile_sidecar.sh` axis 17; 37
+  mutants, each killed by its named row.
+- The user's a14 (2026-12-18). A staged find, no issue file.
+
+#### RT-2 — api-surface, cyrdoc and the type audit name a fn below `mod NAME;` as callers write it (lane tools, commit d7bad2694)
+
+- **Was:** `fn dial` below `mod net;` was `dial` to the three, where the compiler registers `net_dial` (`cyrius header`
+  and `coverage` say so since this release). Two mods' `dial` were one name twice, so removing one read as no change of
+  that name. **Now** the snapshot has `m::net_dial/1`, and `m::net_P_x/1` for what a `#derive` below the mod generates;
+  cyrdoc (`--check` too) and the audit's list say `net_dial`. A method keeps its own name.
+- **Measured,** the filed file: `m::dial/1` twice -> `m::net_dial/1`, `m::tel_dial/1`. A project with a `mod` needs one
+  `cyrius api-surface --update`; this repo's snapshot does not move (no `mod` in `lib/`).
+- **Rows:** `declarations_read_by_every_tool.sh` W11 (33 rows), five mutants.
+- The user's a13 (2026-12-18). A staged find, no issue file.
+
+#### RT-3 — The LSP finds a fn below `mod NAME;` by the name its callers write (lane tools, commit ee52bf877)
+
+- **Fixed:** `net_dial(..)` had no definition and no hover, a workspace search for it found nothing, and a second mod's
+  `dial` went to the first's. The symbol table holds the registered name now. An identifier is the declaration it stands
+  in, else the fn of that name, else what `use net.dial;` binds, in the compiler's order.
+- **Rows:** `lsp_indexes_every_decl_spelling.sh` axis 6 (the program is compiled and run), five mutants. Met on RT-2; no
+  issue file.
+
+#### RT-4 — `cyrius distlib` attributes a fn below `mod NAME;` to its stdlib leaf (lane tools, commit 8e8ed13ba)
+
+- **Fixed:** the compiler reports `ml_scoped` undefined for `fn scoped` below `mod ml;`, and the declared-name set held
+  `scoped`: the sidecar was written without the leaf, rc 0, and a build that missed the leaf got no hint. No stdlib leaf
+  has a `mod` today.
+- **Row:** `distlib_profile_sidecar.sh` axis 18, one mutant. Met on RT-2; no issue file.
+
+#### RT-5 — The type audit reads its files on every host, and names one it cannot read (lane tools, commit 191f78fcb)
+
+- **Fixed:** `cyrius_type_audit` sized each file at Linux's `st_size` offset. On an Intel Mac every file was empty
+  ("total public fns: 0", rc 0), and the Windows build did not link (no `sys_fstat`). It reads through `file_read_whole`
+  now: 2 of 2 fns on ach, and the Windows build runs.
+- **Changed:** a file it cannot open was skipped in silence, rc 0; it is an error by name, rc 1, as an unlistable
+  directory is. The guide called the program `cyrius type-audit`, a verb the CLI does not have.
+- **Rows:** `type_audit_generic_fns.sh` 3 and 4, two mutants; measured on ecb, ach, pi and wine. Met on RT-1; no issue
+  file.
+
+#### RT-6 — cxvm answers the CPU-time clocks with CPU time and refuses an unknown clock id (lane tools, commit ca8685e9a)
+
+- **Was:** a cx guest that read clock id 2 or 3 (process and thread CPU time) got the host's uptime, and an id that
+  names no clock (99) answered 0 with the uptime. **Now** 2 and 3 are cxvm's own CPU time, the guest's plus the
+  interpreter's, on a Linux or arm64 macOS host. An Intel Mac and Windows have no route to a CPU clock and answer -22.
+  An id Linux has no clock for is -22 on every host. A refusal leaves the timespec untouched.
+- A Linux host's kernel is asked, so a process's own CPU clock (a negative id) answers as natively. An id is read as 32
+  bits, as Linux reads it. `docs/platform-status.md` says the contract.
+- **Measured,** the filed repro under cxvm: ids 2 and 3 read 0 s on x86_64, qemu-aarch64, pi and ecb, and -22 on ach,
+  cass and wine; 99 is -22 on all of them.
+- **Rows:** `tests/tcyr/crossos/sys_clock_monotonic.tcyr`, which runs on every host's cxvm too; `cx_crossos_rows_run.sh`
+  R52 (the filed repro) and R53 (R42 and R43 in the commit, renumbered at the merge); `cx_runtime_foundations.sh` 5 and
+  7; `cross_os_legs_cx_parity.sh` axis 3. Six mutants killed.
+- **a16, an agent default, not the user's decision.** A staged find, no issue file.
+
+#### RT-7r — Each arm of a conditional is read from where the conditional starts (lane tools, review fix, commit e9562ec88)
+
+- **Corrects RT-1.** The walk read the arms of an `#ifdef` .. `#else` .. `#endif` as one text, so two arms that each
+  open a brace and share the `}` left the rest of the file a brace deep. Below them `fn dial` of `mod tel;` was
+  `net_dial` where the object holds `tel_dial`, a struct had no size (`cyrius header` refused the file) and a `#derive`
+  generated nothing for the snapshot. 6.7.21 listed no such fn in the header or the snapshot.
+- **Now** each arm starts as the walk stood at the conditional, and two conditionals in a row with no `#else` that leave
+  the same brace open are read as one. What no rule pairs is put right at the next `mod`, `struct`, `union`, `enum`,
+  `impl` or `trait`, which the compiler takes at top level alone. The tools still list what every arm declares.
+- **Not decidable, unchanged:** a top-level statement in ONE arm ends the `mod` on the targets that compile it only. The
+  tools take it as compiled.
+- **Rows:** `declarations_read_by_every_tool.sh` W12 and W13 (285 rows in all), `coverage_exec_by_declaration.sh` M5,
+  `distlib_profile_sidecar.sh` axis 25. Over this repo's 1,262 sources header and cyrdoc print what RT-1 printed.
+
+#### RT-8r — `cyrius distlib` attributes a method, a trait's default and a `#derive`'s fns to their leaf (lane tools, review fix, commit efd07f322)
+
+- **Fixed:** the index held the names a leaf's source declares, and the compiler registers more: `S_m` of `impl S`, a
+  trait's default body for every type that implements it, a `#derive`'s `S_x`, `S_set_x` and codecs. A profile that
+  needed a leaf for one of those alone got its sidecar without it, rc 0 with a warning, and a failed build had no hint
+  for it. sigil, sandhi and yantra have such fns, so a checked-in profile sidecar can gain a line.
+- They are held by exact name, in a set of their own. A prefix rule would have put a leaf with a `struct foo` in the
+  sidecar of a bundle that calls a consumer's hook `foo_bar`.
+- **Rows:** `distlib_profile_sidecar.sh` axes 19 – 24 and 26 (a hook no leaf defines adds none),
+  `build_undefined_leaf_hint.sh` axis 11. No issue file.
+
+#### RT-9r — The mutation ledgers name the walk's functions, the type audit its own name (lane tools, review fix, commit f435f338b)
+
+- Three gates' ledgers named `_src_decl_at` and `_src_brace_delta`, which RT-1 removed. `cyrius_type_audit`'s banner and
+  two older migration entries (6.7.11, 6.7.12) said `cyrius type-audit`. No behaviour change.
+
+#### RT-10r — The attribute gate probes api-surface's `#derive` scan by a string, not a brace (lane tools, review fix, commit acb825a06)
+
+- `lexer_attribute_word_boundary.sh` F9 told a code line from a comment by a `{` that hid the `#derive` below it.
+  RT-7r's scan counts no braces, so the row was red. A `"` does the same job. Without the scan's attribute check the row
+  is red for every word.
+
+#### tools lane — the lane gate
+
+- **Seed-derive:** not required (no `src/` or `bootstrap/` change); `build/cycc` is the fixpoint of the lane's src.
+- **check.sh:** not run in the lane; wave 2's integration ran it. In its place 121 gates ran alone under `sh` and under
+  `bash -eo pipefail`, all green with no SKIP: every gate the lane touched, the review's covering set, and each gate
+  that names a changed fn. They ran on `f435f338b`; `acb825a06` changes one gate file, re-run.
+- **Mutants:** 74 of 74 killed by their named rows on the final head (the seven gates over the walk, distlib, the LSP
+  and the type audit), beside RT-6's six.
+- **The lane's one `.tcyr`,** `sys_clock_monotonic`, by exit code: x86_64, qemu-aarch64, cxvm and pi 21 passed, ecb and
+  ach 20, wine and cass 6, 0 failed.
+- **Hardware:** header, cyrdoc and api-surface over one fixture with RT-7r's shapes print on pi, ecb, ach and cass what
+  x86_64 Linux prints. The whole `cross-os-selfhost.sh` was not run in the lane; wave 2's merged tree ran it.
+- **Cost of the walk** (a shared box). The review's figures, the lane's base -> RT-6, wall, best of 5: type audit 77 ->
+  357 ms, api-surface 318 -> 663 ms, cyrdoc on `lib/sigil.cyr` 16 -> 48 ms. RT-7r on top, user + sys, best of 7: 519 ->
+  528, 866 -> 955 and 73 -> 77 ms.
+- **Handed over:** `[embed]`'s collision check still compared a fn below a `mod` by its bare name. The user decided it
+  (f4) and lane finds repaired it in this release (`e5752be86`).
+
+### Failed flushes, and a refused handshake's alert
+
+Two finds of wave 1's reviews, staged and never filed as issues, so no bite below has an issue file. a12 and a15 were
+confirmed by the user on 2026-12-18 ("defaults are fine"). cxvm's clocks (a16, an agent default) are lane tools' bite,
+commit `ca8685e9a`.
+
+#### IO-1 — a failed flush never replaces the good file (a12) (lane iotls, commit a09803f68)
+
+- **Was:** `file_write_atomic` (under `file_replace_atomic` and `cyrius fmt`) and the CLI's `_aw_commit` (cyrius.lock,
+  the vendored copies, distlib's bundle) dropped `xfsync`'s answer. A flush that failed EIO was renamed over the good
+  file and the call answered 0.
+- **Now:** both ask the private `_io_flush` (lib/io.cyr). A failed flush closes and unlinks the temp, keeps the file
+  and is the answer (`_aw_commit`: its -1). A REFUSED one still writes, as before: -EINVAL, -ENOTSUP / -EOPNOTSUPP,
+  -ENOSYS by each target's numbers, and on Windows ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED. agnos's bare -1 is a
+  failure. The vendored copies needed IO-3r – IO-5r as well.
+- **Agent defaults beyond a12's text:** an interrupted flush (-EINTR) is asked again, 64 times at most, then it is a
+  failure; cxvm on a Windows host hands a guest -22 for a refused flush (it was -1, which now reads as a failure).
+- **Measured**, x86_64, the fsync answering EIO: 0 and the new bytes before, -5 and the old bytes after, no temp left.
+  The filed agnos repro on the fake kernel: flush, close, rename, 0 before; flush, close, unlink, -1 after.
+- **Rows:** tests/tcyr/crossos/atomic_write_flush_answer.tcyr (on Linux a seccomp filter makes the kernel answer the
+  errno), the new gate flush_failure_keeps_file.sh (its flushes are scripted by ptrace), the filed repro as F2 of
+  agnos_peer_fake_kernel.sh, and row R54 of cx_crossos_rows_run.sh (R42 on the lane). 7 + 1 mutants. No disk that
+  really fails its flush was used. cycc is byte-identical.
+- No issue file: a find of the agnos lane's review.
+
+#### IO-2 — native TLS: a handshake write the peer's reset refuses reports the alert the peer had sent (a15) (lane iotls, commits 6007777de, 23bef39b0)
+
+- **Was:** a handshake write that met the reset failed `TLS_ERR_IO` (-12) with the peer's alert unread on the socket. A
+  refusal read as a dead socket, which a client may retry, and by timing: a TLS 1.2 client whose certificate a cyrius
+  server refused got -12 in 317 of 2000 loopback handshakes (1022 with both ends on one CPU); none after.
+- **Now:** all 13 handshake writes, client and server, TLS 1.2 and 1.3, read the records already queued, without
+  waiting, and answer `TLS_ERR_ALERT` (-17) for an alert. It is read by phase: plaintext up to the ServerHello, then
+  under the peer's handshake keys; in 1.2 plaintext until its ChangeCipherSpec, then under its keys. Once the peer
+  writes under keys a plaintext alert is not believed. A close_notify counts, as in every handshake read.
+- **⚠ Beyond a15's text:** after the server's Finished its application keys are tried too, since a conforming server has
+  already switched to them.
+- **Stays `TLS_ERR_IO`:** on Windows (the reset drops the alert), on agnos, over a custom transport. The filed repro:
+  -12 to -17 on x86_64, pi, ecb, ach and qemu-aarch64; -12 on cass and under wine. Against OpenSSL 4.1.1 as the refusing
+  server the race did not occur, 0 of 2000 before and after.
+- **Rows:** tests/tcyr/crossos/tls_native_handshake_write_alert.tcyr, one per write site, forged alerts, nothing queued
+  on a live peer, a passed deadline. 66 of its 189 rows are red on the old library. 27 mutants (13 sites, 14 rules) in
+  tests/data/mutants/tls_handshake_alert.txt. Docs: lib-tls-contract.md, the reference. cycc is byte-identical.
+- No issue file: a find of the tls lane's review.
+
+#### IO-3r — `cyrius deps` keeps a dependency's vendored copy when the new one cannot be written (lane iotls, review fix, commit 8a68698dc)
+
+- **Was:** a named dependency's module and a modular sub-module were deleted before the new copy was written, so a
+  write or a flush that failed left no file (rc 1). **Now:** the old copy stays (rc 1). The copy renames over the name,
+  so the delete was never needed.
+- ⚠ Beyond a12's text: it holds for any failed write, a full disk too. Rows: axis 6 of flush_failure_keeps_file.sh,
+  2 mutants.
+
+#### IO-4r — `cyrius lib sync` fails when a copy fails, and re-locks nothing (lane iotls, review fix, commit e321f84cf)
+
+- **Was:** the copy's answer was dropped: "copied 1", exit 0, and the old file's hash locked as the snapshot's.
+  **Now:** exit 1, `lib sync: 1 of 1 file(s) could not be written`, that file and cyrius.lock as they were.
+- ⚠ Beyond a12's text (any failed write). Rows: axis 7 of the gate, 1 mutant.
+
+#### IO-5r — `cyrius deps` fails when a stdlib leaf reached through another one cannot be copied (lane iotls, review fix, commit 6bda7c02b)
+
+- **Was:** the same dropped answer, for a leaf another leaf includes and for a directory family's member: exit 0, the
+  stale file locked. **Now:** exit 1, the old file and lock kept. The guide and the migration note say it.
+- ⚠ Beyond a12's text (any failed write). Rows: axis 8 of the gate, 2 mutants.
+
+#### IO-6r — a sub-module whose copy failed is not reported missing, and an empty module is named (lane iotls, review fix, commit 8bb773a8b)
+
+- **Was:** a modular sub-module that could not be written was reported `not found in dist/`, and an empty or unreadable
+  module failed the resolve with no line of its own. **Now:** `could not be vendored (the error above)`, and
+  `nothing to copy, the file is empty:` or `read failed:` with the path. The exit codes are unchanged.
+- Messages only, no decision needed. Rows: axis 9 of the gate, 2 mutants.
+
+#### IO-7r — atomic_write_flush_answer runs on every host's cxvm (lane iotls, review fix, commit eefa8f893)
+
+- **Test only.** No hardware leg ran the file that covers cass's -22 for a refused flush. `CO_CXW` of
+  cross-os-selfhost.sh names it and cross_os_legs_cx_parity.sh requires it; dropped, axis 3 is red.
+
+#### IO-8r — the refused-certificate row reads why the server ended its handshake (lane iotls, review fix, commit 3d84b0690)
+
+- **Test only.** The row dropped the peer's exit code, so it stayed green when the server had not refused the
+  certificate. 189 rows (188 before), 181 on Windows; a peer made to exit 4 turns it red by name.
+
+#### IO-9r — the flush census counts sigil's two shreds (lane iotls, review fix, commit 672539dee)
+
+- **Test only.** Axis 5 skipped lib/sigil.cyr. Its two bare flushes are shreds (an unlink follows, no rename), so they
+  are counted: a third is red. 1 mutant, which brings the gate to 30 rows and 15 mutants.
+
+#### IO-10r — three gate descriptions say what the gates run (lane iotls, review fix, commit dfe843803)
+
+- **Comments and a PASS line only:** cx_crossos_rows_run.sh names the flush row and its two measured mutants, and
+  check.sh names the deps and lib sync rows and the 27 TLS mutants.
+
+#### iotls lane — the lane gate
+
+- **Head `dfe843803`, GREEN.** build/cycc is the fixpoint of the lane's src. Seed-derive was not run: no file under src/
+  or bootstrap/ changed in the lane.
+- **check.sh** was not run as a whole; the integration does. 303 gates covering the changed functions, the CLI's deps /
+  distlib / lock paths, TLS, cxvm and the touched docs ran under `sh` and `bash -eo pipefail`: 606 of 606 green.
+  header_spellings_and_size.sh answered 77 until clang was put on PATH, then passed in both. `/bin/sh` is bash on that
+  box, so no dash ran.
+- **Mutants:** 15 of 15 in flush_failure_keeps_file.sh; lib_mutants_killed.sh green.
+- **Hardware:** cross-os-selfhost.sh with the `crossos/` subset (`CYRIUS_CROSS_OS_FULL=0`): `SELFHOST_OK` and
+  `LIBTEST_OK` on ecb, ach, pi and cass.
+- **The two new .tcyr**, all 0 failed:
+  - atomic_write_flush_answer: x86_64 and pi 29, ecb and ach 16, cass 15, cxvm 14 (here and on each host);
+    qemu-aarch64 16 and wine 14, 1 skipped on each (no seccomp; wine fails NUL's flush).
+  - tls_native_handshake_write_alert: x86_64, pi, ecb and ach 189, cass and wine 181. It was not run under
+    qemu-aarch64 (it re-executes itself, and that box has no aarch64 binfmt) or on agnos.
+
+### Six older finds the user decided
+
+Wave 2's lanes met eight defects older than themselves. The user decided all eight on 2026-12-18 ("Yes, all eight"): f1
+– f6 land here, f7 and f8 at 6.7.23. The finds were staged and never filed, so no issue file closes here. "Before" is
+the lane's base `806b94f90`; each refusal the compiler makes is one error line, no binary, the same on the x86_64,
+aarch64, cx and PE compilers. cycc 2,276,984 → 2,281,552 B.
+
+#### FD-1 — `for x in a` over a fixed array is refused by name (lane finds, commit e640bd895)
+
+- **⚠ Changed (f1, the user, 2026-12-18).** It compiled with no message as a walk of a vec, read the array's first bytes
+  as the vec's header and exited 139. Now, at the collection:
+  `` `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }` ``. An element
+  no subscript loads gets `&a + i * sizeof(T)`.
+- Refused for a local, a static, a global, a capture and a `stack var`, of any element type, as `a`, `&a` or either in
+  parentheses. `&a` is the lane brief's reading of f1. A one-word bare buffer that holds a vec's address is walked as
+  before.
+- **Stops compiling though it worked:** a vec header kept by hand in an array (`for x in &hdr`), a handle in element 0.
+- **Rows:** new gate `misread_forms_refused.sh`, F1 – F16. A struct, a slice and a scalar still compile and crash:
+  [issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md),
+  open, 6.7.23.
+
+#### FD-2 — `--syntax-only` gives an unseen method's result no type (lane finds, commit 8a4219e43)
+
+- **Fixed (met on f2; no decision needed: a warning).** `o.m(1.5)`, with `o` of a struct another file declares, kept its
+  last argument's type, so `cycc --syntax-only` warned of `o.m(1.5) + 1` as f64 arithmetic. The result has no type now.
+  FD-2r finishes it. Row LS1.
+
+#### FD-3 — a float subscript is refused at the index (lane finds, commits f0cdbbad5, d076a0bf9)
+
+- **⚠ Changed (f2, the user, 2026-12-18).** A float's bits were the index, so `a[1.5]` and `a[1.5] = 7` landed far
+  outside the object: no message, exit 139. Now:
+  `` a subscript's index is an integer, and this one is an f64 - convert it, `f64_to(x)` `` (an f32:
+  `f64_to(f32_to(x))`). `a[0.0]`, whose bits are 0, gave element 0 and is refused too.
+- One place, `_sub_index`, parses every subscript's index: a name's, a `*T`'s, a slice's, a field's, a call's result's;
+  read, stored, `OP=`, in a `for` step.
+- **Unchanged:** an index the compiler does not know to be a float, such as an untyped `var x = 1.5; a[x]`, and `a[*p]`
+  with `p: *f64`.
+- **Rows:** `misread_forms_refused.sh`'s S rows. `d076a0bf9` drops a second once-per-token test whose mutant survived.
+
+#### FD-4 — a `mod` with no name is refused (lane finds, commit 2b1d00763)
+
+- **⚠ Changed (f3, the user, 2026-12-18).** `mod;` did nothing: below `mod us; .. mod;` a function was still `us_b`, and
+  the filed program exited 12. Now, at the `mod`:
+  `` `mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;` ``.
+  A `mod` with neither name nor `;` compiled the same way and is refused too.
+- A call of a function below it, `us_b()` or `b()`, adds no second error. `mod us.x;`, refused before with an undefined
+  function beside it, is one error.
+- The tools on `cbt/srcscan.cyr` took the next declaration's word for a missing name, so `cyrius header` lost that
+  function.
+- **Rows:** the M rows, and MH for `cyrius header`.
+
+#### FD-5 — a named struct literal may leave out a field of no size (lane finds, commit 3eb22f398)
+
+- **Fixed (f5, the user, 2026-12-18).** With `struct S { k; e: E; }` and `struct E { }`, `S { k: 5 }` was *missing
+  struct field in initializer* and `e:` cannot be named, so no named literal of S compiled where the positional
+  `S { 5 }` did. It gives 5 now, in a fn, in the declaration zone, after a statement, in a closure and in a generic.
+- A field with bytes left out, and naming one of no size, are the errors they were. The two forms share one test,
+  `_fld_zsz`.
+- **Rows:** the Z rows; new `tests/tcyr/crossos/struct_literal_named_zero_size_field.tcyr`.
+
+#### FD-6 — a constant literal with an empty struct's field is in a `kernel;` image (lane finds, commit c566546a9)
+
+- **⚠ Fixed (met on f5; no decision needed: 6.7.14's D11 (b), a constant initializer is the global's value from program
+  start).** `kernel; struct E { } struct S { k; e: E; m; } var g = S { 5, 6 };` left the literal to the code that runs
+  after the program, which read 0 under the late-initializer warning. The program reads 5 and 6, with no warning.
+- **Rows:** ZK2, ZK3.
+
+#### FD-7 — `mod us;;` is one error and keeps its prefix (lane finds, commit b65db7ecc)
+
+- **Fixed (met on f3; a program refused before and after).** It was *unexpected ';'* and then an undefined function for
+  each `us_..` call below. The first error stands alone. Row M14.
+
+#### FD-8 — an `[embed]` NAME is compared with the names the compiler registers (lane finds, commit e5752be86)
+
+- **⚠ Changed (f4, the user, 2026-12-18).** Below `mod net;`, `fn blob` is `net_blob`. The key `blob` was refused and
+  builds now. The key `net_blob` built under a duplicate-fn warning, with the source's function in place of the embedded
+  bytes' accessor, and is refused now: `net_blob is already declared by src/main.cyr`. `NAME_len` is compared the same
+  way.
+- **⚠ Beyond f4's text,** on the lane brief's word: the functions the compiler makes count too, a method's `S_m` and
+  `S_Tr_m`, a trait's default body, a `#derive`'s, in the project and in a stdlib leaf. The keys `S_mk` (a method with
+  no `self`), `S_Tr_m` and a leaf's `Lq_mk` built before; `S_m`, `S_x` and `E_to_json` already failed, at a line of the
+  user's source.
+- `cyrius distlib` names the leaf for a trait's method called as `S_Tr_m(p)` alone; it warned that no leaf defines the
+  name and wrote the sidecar without it, rc 0.
+- **Rows:** new gate `embed_registered_names.sh`; `distlib_profile_sidecar.sh` axes 27, 28.
+
+#### FD-9 — a sidecar names the leaf a bundle needs for a const or a type alone (lane finds, commit 6bb0d2d24)
+
+- **Fixed (met on f4; no decision needed: it was refused).** `cyrius distlib p` on a module that reads a leaf's `const`,
+  names its struct or writes `Color.RED` exited 1. It said that no stdlib leaf defines the name or, for a const in an
+  array's size and a type, that "no symbol is missing". It exits 0 with the leaf in the sidecar.
+- A misspelt type in the project's own module still exits 1; `dist/<x>.deps` is now left beside the bundle, as for a
+  misspelt variable.
+- **Rows:** `distlib_profile_sidecar.sh` axes 29 – 34, 4 mutants.
+
+#### FD-10 — lib/regex.cyr: the copies of a repeated group keep its number (lane finds, commit fa09b6f7b)
+
+- **⚠ Changed (f6, the user, 2026-12-18).** A group's number is its `(`'s position in the pattern. `(a){2}(b)` over
+  `"aab"` answered 1 = 0-1, 2 = 1-2, 3 = 2-3; it answers 1 = 1-2 (the last copy), 2 = 2-3. In `((a)(b)){2}(c)`, c is
+  group 4.
+- A slot keeps the last value it was given, as under `*` and `+`: `(a|(b)){2}` over `"ba"` leaves group 2 at the b.
+- Patterns refused for their copies alone compile: `(a){10}`, `(a){5}(b){5}`. A tenth `(` is still refused.
+- **Rows:** new `tests/tcyr/crossos/regex_group_numbers.tcyr`, 268 assertions, 231 of them red on the old file. Five
+  golden rows of `regex_one_pass.tcyr` and N4 of `regex_compile_bounds.tcyr` are re-derived from Python 3.14.10 and
+  PCRE2 10.50.
+- **Measured:** of 24,000 random patterns, the 20,683 whose repeated bodies cannot match empty agree with both engines.
+  The others can differ from PCRE2, as before:
+  [issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md),
+  open, 6.7.23.
+
+#### FD-4r — `decl_after_statement_named.sh`'s own programs write no bare `mod;` (lane finds, review fix, commit c2af0a62d)
+
+- No behaviour change. Four of the gate's programs ended a module with `mod;`, so FD-4 turned 36 of its rows red. A
+  comment stands on each of those lines, so the expected positions hold: 571 passed, 0 failed.
+
+#### FD-5r — a named struct literal keeps one bit for each field (lane finds, review fix, commit 0ef046a92)
+
+- **⚠ Changed (agent default a17, not the user's decision).** The fields seen were one 64-bit word, so field 65 shared
+  field 1's bit. A 66-field literal with the last two left out compiled, and they read 0; it is *missing struct field in
+  initializer* now, as every shorter one is. A complete one was *struct field initialized twice* and compiles now, up to
+  the 256 fields a struct may have.
+- In a `kernel;` build the program read a complete constant literal of 64 or more fields as 0; it is in the image now.
+- **Rows:** Z7 – Z10, ZW, ZK4; three assertions in the crossos file (20 now); two mutants.
+
+#### FD-2r — `--syntax-only` does not judge a value another file declares (lane finds, review fix, commit ccb1c3f55)
+
+- **Fixed (no decision needed: warnings).** `cycc --syntax-only` warned of a float mix in `x * sib(1)`, `x + o.d` and
+  `x + SIBV` beside an f64 x, and of a non-pointer in `p = sib(1)` with `p: *i64`, where `sib`, `o` and `SIBV` are
+  another file's and may be floats or pointers. It gives none now. What the file itself shows is still warned of.
+- `cyrius lint` never printed these warnings: it forwards this pass's errors alone. A build's diagnostics are unchanged.
+- **Rows:** LS4 – LS6, LW1, LW2; ten mutants.
+
+#### FD-8r — an `[embed]` NAME is compared with the names a `use` binds (lane finds, review fix, commit d404e509f)
+
+- **⚠ Changed (beyond f4's text).** After `use net.blob;` the key `blob` is refused; FD-8 alone would have let it build,
+  with the accessor in the alias's place and no message. 6.7.21 refused it already, by the function's bare name. A name
+  that a stdlib leaf's `use` binds is newly refused.
+- `cyrius distlib` names the leaf for a function called by that bare name; it warned that no leaf defines the name and
+  wrote the sidecar without it, rc 0.
+- **Rows:** A22 – A26 of `embed_registered_names.sh`; `distlib_profile_sidecar.sh` axis 35; two mutants.
+
+#### FD-4r2 — the tools read a `mod` the compiler refuses as the compiler does (lane finds, review fix, commit a7c9b316f)
+
+- `mod if;` was a module `if` to `cyrius header` and every reader of `cbt/srcscan.cyr`, and `mod us.x;` ended `us`. Both
+  keep the prefix the compiler keeps. The compiler refuses each such program. Row MH, three mutants.
+
+#### FD-1r — the `for .. in` refusal gives a typed array's N when it is 0 (lane finds, review fix, commit 0981c837f)
+
+- Over `var a: i64[0]` the message said `for i in 0..N`; it says `0..0`. Row F17, one mutant.
+
+#### FD-11 — a top-level array of empty structs is a typed array (lane finds, commit a8cd6dd05)
+
+- **Fixed (met on FD-1's message; a refused program).** `struct E { } var a: E[3];` at top level was marked a bare
+  array, so the errors at `for x in a` and `a[0]` said to declare it `var a: T[N]`, which it is. Rows F18, F19, one
+  mutant.
+
+#### FD-8r2 — the guide says which of a stdlib leaf's names an `[embed]` NAME is compared with (lane finds, review fix, commit 5c9549b85)
+
+- No behaviour change. They are its functions, variables and enum members. A key equal to a leaf's `const` or type
+  builds:
+  [issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md](docs/development/issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md),
+  open, 6.7.23.
+
+#### FD-4r3 — `cbt/srcscan.cyr`'s new comments fit 120 columns (lane finds, review fix, commit 7772cbe91)
+
+- Comments alone; the CLI is byte-identical.
+
+#### finds lane — the lane gate
+
+At `5c9549b85`; `7772cbe91` after it changes comments in `cbt/` alone.
+- **Bootstrap:** build/cycc is the fixpoint of the lane's src, 2,281,552 B. Seed derive: "OK: build/cycc is
+  machine-derivable from the 29024-byte seed".
+- **check.sh: not run on the lane** (the integration runs the one full suite). Instead 237 gates, each under `sh` and
+  under `bash -eo pipefail`: 474 runs, all rc 0, none 77.
+- **Mutants** of the three edited gates: 67 of 67 killed. `misread_forms_refused.sh` ends at 346 rows and 42 mutants,
+  `embed_registered_names.sh` at 47 rows and 10.
+- **The four new or changed `.tcyr`** on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine): 16 runs, exit 0.
+- **Differential,** x86_64, 1,477 files: unit X2's last compiler against this one, bytes and diagnostics the same but
+  for `struct_literal_named_zero_size_field.tcyr`, whose 66-field literal the older one refuses. Unit X1's run against
+  the base, 1,475 files on the x86_64, aarch64, cx and PE compilers: no diagnostic differs, and two programs differ in
+  bytes, both holding a global literal with an empty struct's field (FD-6).
+- **Hosts,** the self-host and the crossos files: ecb 522, ach 522, pi 521, cass 516, no failure. The lane did not run
+  the whole corpus there.
+
+### The test-suite pass E2 and D: coverage floors and release-gate step 3c
+
+Branch `l6722-floors` (cut from `806b94f90`), 16 commits: nine unit commits, five review fixes and two repairs the
+lane gate met. Head `96b25d9c6`, merged `ad806c27b` with its shas intact. Tests, gates and repo scripts only: nothing
+under `src/`, `lib/`, `bootstrap/` or `cbt/` changes. No bite has an issue file (roadmap test-suite pass, rows D and
+E) and none needed a user decision; agent default a7 sets what the census counts (CF-5).
+
+#### CF-1 — platform/fdlopen.tcyr asserts cx's documented setjmp stub (lane floors, commit e6ca35995)
+
+- **Was:** `lib/fdlopen.cyr` keeps `dl_setjmp` / `dl_longjmp` as stubs on cx, but the test guarded its round-trip for
+  Windows only: 34 passed, 7 failed under cxvm. No gate ran the file there.
+- **Now:** it pins the stub on cx and skips the round-trip by name: 36 passed, 0 failed, 1 skipped.
+
+#### CF-2 — rows for the core `lib/` functions no test entered (lane floors, commit 0b133c2e6)
+
+- `callback` 1/8 -> 8/8, `bounds` 2/5 -> 5/5, `log` 3/12 -> 12/12, `pwd` 7/12 -> 12/12, `shadow` 2/6 -> 6/6, `fdlopen`
+  11/21 -> 19/21. The other two of `fdlopen` are `#naked`, which the coverage mode does not instrument.
+- Each row was run against a planted defect in the function it covers: 22 of 22 killed (a scratch list, not kept).
+
+#### CF-3 — rows for `tls_accept`, `tls_accept_alloc` and `tls_session_free` (lane floors, commit d3808e75f)
+
+- No test entered `tls_accept`, and the other two ran only where the dlopen helper is installed. All three run on the
+  native backend now: `lib/tls.cyr` 41/42 -> 42/42, the same on a box without the helper. These rows were not mutated.
+
+#### CF-4 — every core `lib/` module has a coverage floor (lane floors, commit c2ce96d38)
+
+- **New:** `tests/data/coverage_floors.txt` holds how many of each core module's public functions the corpus enters:
+  1,349 of 1,503 (89.7 %) over 71 modules. Before CF-2 and CF-3 it was 1,312. Only `lib/dxgi.cyr` (0/2, Windows only)
+  is under 60 %.
+- **RED:** a module that leaves more functions never entered than its line allows, so deleting the only test that
+  enters one, or adding a public function with no test. `tests/tcyr/CORPUS_FLOOR` catches the deletion of any other
+  test.
+- **How:** `coverage_mode_corpus.sh` axis E reads the records it used to delete, through `cyrius coverage` itself; no
+  second corpus walk. The 23 peers of other targets and 18 functions in agnos / cx arms are named, not counted.
+- **Rows:** without `formats/protobuf.tcyr`, `lib/protobuf.cyr` reads 0/21 against 19/21, RED. The new gate
+  `coverage_floors_reader.sh` has 27 rows over fixtures and 10 mutants, all killed.
+
+#### CF-5 — release-gate step 3c re-runs the gates' declared mutants (lane floors, commit dfa0093c8)
+
+- **New:** `release-gate.sh` applies every `# mutant:` line of every gate again, in scratch copies, and requires its
+  named row red. A survivor, a wrong row, a stale anchor and a mutant that could not be measured are each RED. It runs
+  beside step 3b, not under `--quick` and not in check.sh; alone, `sh scripts/release-gate.sh --gate-mutants [DIR]`.
+- **`check_gate_census.sh` axis 8 (a7)** ratchets the gates with no proof (96 at the lane head) and those with a prose
+  ledger only (522). The readers of the gates that ignore `$CYCC` (136) are checked on fixtures, so that ceiling can
+  reach 0 too. The integration set the three to 0, 503 and 0 (`f1b18f08b`).
+- **Rows:** the new gate `release_gate_gate_mutants.sh`: 17 rows and 9 mutants at the lane head, all killed.
+
+#### CF-6 — the mutation driver builds the copy's CLI from the copy's source (lane floors, commit 0629ca6ad)
+
+- **Was:** `programs/dev/mutate.cyr` copied whatever `build/cyrius` the tree held. With none, 14 declared mutants were
+  not measured; an older one would have been tested in place of the source. **Now** each worker builds its own from
+  `cbt/`.
+
+#### CF-7 — and every other tool a gate takes from `build/` (lane floors, commit 45da5e536)
+
+- Each worker also builds cyrfmt, cyrlint, cyrdoc, cyaudit, cyrius_api_surface and cyrius-lsp from its copy (0.6 s for
+  all seven). `lib_mutants_killed.sh` S13 (4 rows) and one mutant hold both bites.
+
+#### CF-8 — the release gate's stop and its gate run under `bash -eo pipefail` (lane floors, commit 14e691df6)
+
+- `ps` exits 1 for a process with no child, so under pipefail `_rg_stop` ended before it stopped anything. The gate's
+  exit trap signalled processes already gone, which failed it after its PASS line. Both are guarded.
+
+#### CF-9 — step 3c runs on the tree's own compiler (lane floors, commit 0c86fa232)
+
+- `mutate.cyr` takes `$CYCC` before `<tree>/build/cycc`, so an inherited one would have judged the release by another
+  compiler than the one steps 1 and 2 proved. The step names the tree's own now. Row G8 and one mutant.
+
+#### CF-10r — row G8's fixture gate takes a checked temp dir (lane floors, review fix, commit b6f82ea72)
+
+- CF-9's row wrote to `"$TMPDIR/p"`, a path `gates_never_write_tree.sh` refuses in any gate. That gate was RED, and
+  with it the four mutants of step 3c it kills (221 of 225).
+
+#### CF-11r — row W1 pins all of step 3c's wiring (lane floors, review fix, commit 8a9b12b0a)
+
+- Three defects in `release-gate.sh` left CF-5's gate green: the foreground run's verdict gone, the step run under
+  `--quick`, and `fail()` leaving the background run alive. Each has a row and a mutant.
+
+#### CF-12r — a grep that finds nothing no longer ends a gate before its verdict (lane floors, review fix, commit 6bff64478)
+
+- With `formats/protobuf.tcyr` gone, `bash -eo pipefail` ended `coverage_mode_corpus.sh` before its E3 FAIL line. The
+  same shape in `check_gate_census.sh` and `release-gate.sh` is guarded too. `gates_verdict_under_pipefail.sh` axis 4
+  holds all three and is RED on each at its pre-fix text.
+
+#### CF-13r — the census reads the word "mutant", not its letters (lane floors, review fix, commit 7abb75f9d)
+
+- Axis 8 took "commutative" in a comment for a prose proof and "permutation" in code for a planted mutant, so at a
+  ceiling of 0 a gate with no proof could have passed. No gate in the tree changes class. The `none` fixture and a
+  mutant pin it.
+
+#### CF-14r — what a floor catches, said as it is (lane floors, review fix, commit bf6e89499)
+
+- Text only: `coverage_floors.txt` and axis E3 said any deleted test is RED. 118 of the 870 tests are the only caller
+  of a core public function; `CORPUS_FLOOR` catches the others.
+
+#### CF-15 — stdlib/callback.tcyr compiles for agnos again (lane floors, commit 635b9af3f)
+
+- CF-2's fork rows were skipped at run time only. agnos has no `fork_with_pre_exec` and a one-argument `sys_waitpid`,
+  so the file did not compile there and `tcyr_corpus_cross_compiles.sh` was RED. They are a skip by name under
+  `#ifdef` there.
+
+#### CF-16 — cyrlint_overrun_and_write_length.sh finds its line by its text (lane floors, commit 96b25d9c6)
+
+- Axis P edited line 55 of `shadow_pam.tcyr` by number. CF-2's rows moved that line to 72, so the edit changed nothing
+  and 2 of the gate's 37 checks were RED.
+
+#### floors lane — the lane gate
+
+- **Seed-derive:** not owed (no `src/`, `lib/`, `bootstrap/` or `cbt/` change); `build/cycc` is untouched and equals
+  cycc(src).
+- **Step 3c** at `96b25d9c6`: GREEN, 229 of 229 mutants of 35 gates killed, 491 s at 4 jobs.
+- **check.sh: not run whole on the lane**, and neither was the whole release gate; the integration runs them. 57 gates
+  ran one by one, each under `sh` and `bash -eo pipefail`, all green by their last run. `coverage_mode_corpus.sh`: 21
+  rows, 1,349 / 1,503.
+- **Per-file exit-code loop**, the six `.tcyr` the lane changed: 0 failed on x86_64, qemu-aarch64 and wine, and on
+  cxvm for five; `tls_native_pem_key_once.tcyr` is refused there by name. Also green on x86_64 under
+  `CYRIUS_BOUNDS=1`, `CYRIUS_POISON=1`, and `CYRIUS_IR=3` with `CYRIUS_DCE=1`.
+- **Hardware:** ecb, ach, pi and cass ran all six, 0 failed.
+
+### The test-suite pass D and F1: every gate tests the compiler it is given and says what turns it red
+
+Six lanes (gfront, gtoola, gtoolb, gcode, gplat, gmisc) took the 694 gates of wave 3's base bucket by bucket: gates,
+their registry texts and one comment only, but for one fix in `cbt/` (GT-4). Where the four ratchets stood at that base and
+where they end, on the merged tree:
+
+| ratchet | before | after | held by |
+|---|---|---|---|
+| gates that ignore `$CYCC` | 136 | 0 | `check_gate_census.sh` axis 7 |
+| gates that say nothing of what turns them red | 96 | 0 | `check_gate_census.sh` axis 8 |
+| gates whose proof is prose only | 522 | 503 | `check_gate_census.sh` axis 8 |
+| gates with a wine teardown of their own | 138 | 0 | `gates_never_write_tree.sh` axis 10 |
+
+156 gates declare 882 mutants (32 declared 202 at the wave's base); `release-gate.sh` step 3c re-applies each one and
+requires its named row red.
+
+#### GT-1 — a gate tests the compiler `$CYCC` names (all six lanes)
+
+- **Was:** 136 gates ran `build/cycc` whatever `$CYCC` said, so a mutant compiler, or the stub sweep's, was never the one
+  under test. Others took `$CYCC` and then lost a relative path: they ran it from a scratch directory, where
+  `CYCC=build/cycc` names nothing, and failed.
+- **Now:** every gate honours it, the CLIs and check drivers a gate stages included, and reads a relative path against the
+  repo root.
+- **Not seen by the census:** a gate that runs a staged CLI which takes the compiler beside it has no `build/cycc` in its
+  text. Two such were found by running the gates in a clone whose own compilers refuse, and repaired.
+
+#### GT-2 — a gate's proof can be run again (all six lanes)
+
+- **Was:** 96 gates said nothing of what turns them red, and most others kept a prose ledger of a mutation measured once.
+- **Now:** each of the 96 declares its mutants on `# mutant:` lines of its header. The last two,
+  `cap_errors_stop_storing.sh` and `tls_native_name_constraints_openssl.sh`, got theirs at the integration.
+
+#### GT-3 — gates that passed whatever they were given
+
+Writing the mutants down showed gates that did not hold a claim they made. Each does now, with a mutant that says so:
+- **Never compiled, or a stale compiler, read as a pass:** `ir3_switch_dce`, `ir3_fold_jump_span`, `regalloc_cross_bb`,
+  `wholeprogram_nop_compaction` and `cx_indirect_call`'s `&fn` row.
+- **The claim had a hole:** a struct-handle assignment that copied through the pointer; a DCE that removed no code; the
+  f32v8 encodings (one correct copy anywhere hid a kernel without its `vzeroupper`); the SIMD-parameter inliner; `#inline`
+  losing a replay's result; the socket renumber rows (a row to the wrong call); two static Mach-O gates (a commented-out
+  row); the Mach-O warnings (nameless, or never raised); agnos's open flags; the PE relocation window; a PE with raw
+  `syscall` bytes the disassembler could not read; the `[deps].stdlib` include order, green with its filed defect put back.
+- **Too weak to contend or collide:** `mutex_single_owner.sh` started its threads one by one, so a `mutex_lock` that does
+  nothing passed 6 of 40 runs; they are released together. `lexid_prefix_exact.sh`'s name pairs had stopped colliding when
+  the bucket key changed at 6.6.9.
+- **A skip that read as a pass:** nineteen platform gates that skipped a leg for want of wine, `qemu-aarch64`, `objdump`,
+  stack or a compiler exited 0. They exit 77, so a box without the tool shows a SKIP and the release gate refuses it.
+
+#### GT-4 — `cyrius lsp` left its build behind when the install was refused (lane gtoola, review fix)
+
+- **Was:** with the destination a directory, or not writable, the verb returned before it removed `<tmp>/cyrius-<pid>/lsp`.
+- **Now:** it removes its build first. Row and mutant `lsp_left` in `cli_temp_dir_no_leak.sh`.
+
+#### GT-5 — one wine teardown (all six lanes)
+
+- **Was:** 138 gates carried a copy of `_wine_down`, so a fix to the teardown had to be made 138 times.
+- **Now:** each sources `tests/gates/gate.inc` and calls the shared one from its EXIT trap.
+
+#### The gate lanes — the lane gates
+
+Every touched gate of the six lanes ran under `sh` and under `bash -eo pipefail` with none red and none skipped; each lane's
+declared mutants were killed by their named rows. `src/` is untouched by all six, so no seed-derive was owed.
+
+### On main before the lanes — the language server, cymlcheck's entry marker, the documentation audit (wave 0)
+
+#### W0-1 — cyrius-lsp colors every reserved word (commit 7e32d478a)
+
+- **Was:** `switch`, `case`, `mod`, `pub`, `public`, `use`, `asm`, `private`, `object`, `async` and `await` came back from
+  `semanticTokens/full` as identifiers: the server's keyword list was written by hand and had not followed the
+  reserved set.
+- **Now:** all 38 are keyword tokens. `tests/gates/toolchain/lsp_keywords_cover_the_reserved_set.sh` derives the
+  required set from the compiler (`IS_KEYWORD_TOK` through `TOKNAME`, plus five keyword-like `TOKNAME_BUILTIN` names)
+  and drives the built server, so the list cannot drift again. Mutation: dropping `switch` reads RED.
+
+#### W0-2 — cyrius-lsp answers `workspace/symbol` (commit f38820918)
+
+- **New:** a case-folded name search over every indexed file, advertised as `workspaceSymbolProvider`. An editor's (or
+  Claude Code's) "find this symbol in the project" had no answer before. `documentSymbol`'s output is unchanged: the
+  two share one writer.
+- **Rows:** `tests/gates/toolchain/lsp_workspace_symbol.sh` runs the built server on a two-file project: a match across
+  the include, each at its own file's URI; the struct found; a miss answers `[]`. Mutation: the method left undispatched
+  reads RED.
+
+#### W0-3 — cymlcheck reads `[[entries]]` as vidya's loader does: the exact line, at column 0 (commit da3d3b4f2)
+
+- **Was:** an indented `[[entries]]` in an entry's example text was taken for a boundary. Every count over vidya carried
+  four false errors, and they hid a real one.
+- **Now:** only a line that is exactly `[[entries]]` starts an entry. `dev_helpers_match_golden.sh` holds both sides;
+  the old rule reads RED.
+
+#### W0-4 — the documentation audit and the ecosystem page (commits d9cda1695, 497c1a89c, 248ef4d88)
+
+- The public figures, frozen at 6.7.9, are re-derived from the 6.7.21 slot: README's metrics, trust-chain and toolchain
+  tables, its feature list and reserved-word table; `docs/size-comparisons.md`'s self-host section;
+  `docs/platform-status.md`'s two compiler sizes.
+- `docs/ecosystem.md`: bhava, bote and kavach are ported (the user, 2026-12-18), so vidya MCP no longer waits on bote;
+  sigil 3.14.7's and bayan 1.11.5's rows say they are tagged. The closeout checklist no longer asks a session to build
+  consumer repos: the status board follows the user's word.
+
+### The integration
+
+**Wave 1** (eight lanes merged 2026-12-18; `fdfbd11b7`, then `bfb1aedc9`). The lanes met only in shared docs and in
+`lib_buffers_sized_by_const.sh`'s rows. Both tracked compilers were rebuilt on the merged tree (cycc 2,227,056 B,
+`cycc-native-aarch64` 2,529,672 B) and the seed derives the first. Its full check.sh was 686 of 690 with 0 SKIPs; the four
+reds had two causes, both repaired:
+- **`exec_feed.tcyr` needed a `PATH`.** The corpus runners start a test with none, so its three lookup rows were red in the
+  suite, the coverage corpus and the IR=3 corpus, and green by hand. With no `PATH` the test now checks that a bare name
+  runs nothing, and runs the other rows in a child that is given one.
+- **The set-id landing ended in a padding NOP**, which `nop_fills_compacted.sh` counts. `xor eax, eax; nop` is
+  `xor rax, rax`: the same three bytes, one instruction.
+
+Handed over by the lanes and applied there: agnos's idle-timeout axis (`agnos_tls_deadline.sh`), four stale comments,
+`exec_feed_contract.sh` on the shared wine teardown, and the floors at their counts (`.tcyr` 857, fuzz harnesses 20, bench
+and fuzz sources 46).
+
+**Wave 2** (four lanes merged 2026-12-18; `8e93ff5b7`, `d762d472a`). They met in `cx_crossos_rows_run.sh`, whose rows are
+renumbered R42 – R54 (131 rows), in the derived-accessor scan of `programs/cyrius_api_surface.cyr`, in the cx list of
+`cross-os-selfhost.sh` with the gate that holds it (`cross_os_legs_cx_parity.sh`), and in the migration notes. Both tracked compilers were rebuilt (cycc 2,276,984 B,
+`cycc-native-aarch64` 2,600,088 B) and the seed derives the first; the corpus floor is 870. Two patches the lanes handed each
+other went in: a refused derived struct with an array field is one error (row DV4d), and two checks for a file id the grown
+map cannot give are gone. The full check.sh was 697 of 698 with 0 SKIPs; its one red was a test fixture:
+- **`fsync_fault.cyr` called x86_64's `ptrace` by number in arch-neutral code** (`raw_syscall_literals_routed.sh`). The tracer
+  is compiled on x86_64 alone; any other build of it says so and exits 2.
+
+One find was repaired there:
+- **A classic-for step stores through `callptr(&gp)`'s result.** `for (..; ..; callptr(&gp).n += 1)` was `expected '=', got
+  '('`, where `callptr(&gp).n += 1;` is a statement and `gp().n += 1` a step. A by-value result, and a callee held in a
+  variable, get the statement's refusal, once. Rows F7 – F10 of `call_ptr_field_store.sh`.
+
+On the hosts the merged tree self-hosts and runs the whole corpus of 870 files with 0 failed: ecb and ach 863, pi 864 and
+cass 856 (the rest assert nothing on that host).
+
+**Wave 3** (eight lanes merged 2026-12-19; `9d91238c7`, `7af1447a3`): finds, the six older finds the user decided, beside
+the test-suite pass's phases D, E2 and F1 (gfront, gtoola, gtoolb, gcode, gplat, gmisc, floors). They met in six files and no
+merge conflicted. Both tracked compilers were rebuilt (cycc 2,281,552 B, `cycc-native-aarch64` 2,600,560 B) and the seed
+derives the first; the corpus floor is 872 and `cx_crossos_rows_run.sh` runs 135 rows (R55, R56).
+- **Every gate tests the compiler `$CYCC` names, every gate says what turns it red, and none copies the wine teardown.** The
+  three ratchets started the wave at 136, 96 and 138 and end it at 0. The last two gates with no proof,
+  `cap_errors_stop_storing.sh` and `tls_native_name_constraints_openssl.sh`, declare ten mutants, all killed.
+- **22 more gates failed under a relative `$CYCC`** (`CYCC=build/cycc`), the fault gfront met in its own bucket; they read it
+  against the repo root now.
+
+The full check.sh on `7af1447a3` was 701 of 702 with 0 SKIPs; its one red was a gate of the wave:
+- **`macho_diagnostic_parity.sh` built the aarch64 compiler from wherever it was started.** The suite starts every gate in
+  `/`, so the includes did not resolve. It changes to the repo root first, as the convention asks.
+
+The hosts self-host and run the whole corpus of 872 files with 0 failed: ecb and ach 865, pi 866, cass 858 (the rest assert
+nothing on that host). Re-applying all 882 declared gate mutants killed 871; the other eleven were two faults where lanes met:
+- **The mutation driver did not build `cyrius-init`**, which `scaffold_verb_discovery.sh`'s ten need.
+- **One anchor of `distlib_embed.sh`** named a line f4 had changed.
+
+The docs pass, which checks each lane's text against its commits, found these, all repaired here:
+- **`bench_fmt.bcyr` could not fail.** It was the last bench that timed its work without checking it; now every bench does.
+- **The heap bench lacked its Latin-1 rows** and the bound of twice the live heap: a hand-over patch that was never applied.
+- **Comments and contract text that said agnos cannot be asked what a socket holds.** From its kernel 1.57.18 it can.
+- **Migration notes of four lanes** (walk, algo, suite, arrays) that had been measured and never written down.
+
+**Filed while the wave ran, and fixed here:**
+- **A thread's stack is never backed by a huge page** (agnosai, 2026-12-19). `mmap_stack` mapped 2 MiB and a page with no
+  `MAP_STACK`. Linux 6.7 and later line such a mapping up with a huge page, so where huge pages are `always` a thread's first
+  push made the kernel zero 2 MiB. Both `thread_create` and `thread_create_detached` pass the flag now. New gate
+  `thread_stack_no_huge_page.sh` reads the mapping's `VmFlags`, not a clock. A thread started and
+  joined takes 37.6 µs with huge pages on and 37.8 µs with them off; with them on it took 85.7 µs.
+
+### Filed
+
+Three issues, of the five the release may file. Each is older than 6.7.22, was met by wave 3's lane finds, and waits for a
+decision only the user can make, at 6.7.23's open:
+- [`for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes](docs/development/issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md):
+  refuse it by name, as f1 does a fixed array, or walk a slice
+- [an `[embed]` key equal to a stdlib leaf's `const` or type name builds](docs/development/issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md):
+  refuse it, or keep it
+- [a regex repeat with no upper bound over a group that can match empty differs from PCRE2](docs/development/issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md):
+  PCRE2's answers, or today's
+
+Every other find that the lanes, their reviews and the integration met is repaired in this release. Still open from its
+list: agnos's `boot_kernel` #116 peer, which waits for agnos's own 1.57.20 tag, and the half of the `mod` issue that covers
+globals, constants, enum members and short calls (the user's D3 took the functions).
+
 ## [6.7.21] — 2026-12-15
 
 **Repair release 3 — two proposals, 30 issues, the stdlib pass P0 – P2a and the test-suite pass A – C (the user,

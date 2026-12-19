@@ -757,112 +757,28 @@ a second handle's writes inside a transaction are no longer lost on Windows. Not
 
 ### 6.7.22
 
-Repair release 4.
+Repair release 4. Most of it changes no program; what follows is what can. The user's decisions are D1 – D6, a12 – a15 and
+f1 – f6; the other a-numbers are agent defaults (CHANGELOG [6.7.22]'s head). Each lane's block below says what stops
+compiling, what computes something different, and how to migrate.
 
-#### Six new reserved words — `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`, `iv_tbl8` (lane lang; an agent default, a8)
+These need care at the pin bump, the breaking ones first:
+- **PDF is not in `lib/bayan.cyr` any more (D5):** a program that calls `bayan_pdf_*` adds `include "lib/bayan-pdf.cyr"`.
+- **`mod NAME;` prefixes the functions of its own file only (D3):** a function of a file included below it keeps its name.
+- **Refused by name, where it compiled and crashed or was ignored:** `for x in a` over a fixed array (f1), a float
+  subscript (f2), a bare `mod;` (f3).
+- **`kernel;`, `shared;` and `object;` belong to the entry file (a11).**
+- **Six new reserved words (a8):** `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`, `iv_tbl8`.
+- **Also refused now:** a call from another file to a `private` function of the first file a versioned project includes; a
+  define that is no name (`-D AA,BB`); a named literal of a struct with more than 64 fields that leaves one out (a17); and,
+  on agnos, `sys_epoll_wait` with three arguments (a3).
+- **A failed flush no longer reads as a successful write (a12):** `file_write_atomic` and `file_replace_atomic` answer the
+  error and keep the old file.
+- **`lib/regex.cyr` numbers a capture group by its `(` (f6):** in `(a){2}(b)`, `b` is group 2, not 3.
+- **A freed `fl_alloc` block over 4 KB is kept and reused (a4):** it may hold old bytes when it is handed out again.
+- **The reference tools read more declarations (a13, a14):** regenerate `docs/api-surface.snapshot` and checked-in headers.
 
-- **Stops compiling:** a variable, function, parameter, field or enum member with one of these names. The message names
-  the word: `expected identifier, got reserved keyword 'iv_and'`. Rename it.
-- They are the integer vectors' bitwise ops, shifts and byte table lookup (the guide's *Packed-op builtins*). Nothing
-  else changes: the other `iv_*` verbs emit the code they did.
-- **`lib/simd.cyr` gains 84 functions**, the `_and` / `_or` / `_xor` / `_shr` / `_shl` wrappers (and their `_ptr` forms)
-  on the eight 128-bit integer types, with `i8v16_tbl` / `u8v16_tbl`. A program that includes it and defines one of
-  those names itself has a duplicate definition: drop yours.
 
-#### `private` in the first included file holds under `cyrius build` (lane lang)
-
-- **Stops compiling:** a call from another file to a `private` function, or a read of a `private` global, of the FIRST
-  file a project includes (its first `[deps]` module, or the entry's first `include`) when the manifest has a
-  `version`. That file was read as part of the entry, so its `private` did not hold: `'hid' is private to its file` is
-  the error now, as it was for every later include. Mark the item `pub` in that file, or stop calling it.
-- The same file's own errors and warnings name it and its line; they named `<source>` and a line of the entry.
-- It holds in a very large unit too: past 1,024 include spans, or 32 KB of file names, the compiler warned `file map
-  full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
-  gone, and such a call is refused.
-
-#### `mod NAME;` prefixes the functions of its own file only (the user's decision D3, 2026-12-18; lane lang)
-
-- **Stops compiling:** code that relied on the prefix running past the file. After `include "lib_us.cyr"` (which says
-  `mod us;`), the including program's `fn main` was `us_main`, and so was every function below the include, in every
-  later file with no `mod` of its own. Each has its written name now: `undefined function 'us_main'` at a caller that
-  used the mangled one. Call it by its written name, or give that file its own `mod us;`.
-- The other way too: the files that `lib_us.cyr` includes are not prefixed, and an entry's own `mod app;` is in force
-  again below an include (the library's had replaced it).
-- A library of several modules: each needs its own `mod us;`. A `cyrius distlib` bundle is one file, so there the first
-  module's line still holds for the rest; with a line in each module the source build and the bundle agree.
-- A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
-
-#### `for x in a` over a fixed array is refused (the user's decision f1, 2026-12-18; lane finds)
-
-- **Stops compiling:** a `for .. in` whose collection is a fixed array, `a` or `&a` with `var a: T[N]` or `var a[N]`:
-  `` `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }` ``. The loop took
-  the array's first bytes for a vec's header and crashed. Write the counted loop the message gives.
-- **The one use that worked:** a vec kept by hand in an array, its three words filled as lib/vec.cyr lays them out
-  (`for x in &hdr`), or its handle in element 0 of an array (`for x in h` with `var h: i64[2]`). Copy it out first: `var v
-  = &hdr; for x in v { .. }`, `var v = h[0]; for x in v { .. }`. A handle in a one-word buffer (`var v[8]` in a fn, `var
-  v[1]` at top level) is walked as before.
-
-#### A float subscript is refused (the user's decision f2, 2026-12-18; lane finds)
-
-- **Stops compiling:** `a[i]` whose index is an `f64` or an `f32` by its type, read, stored or compound, on an array, a
-  `*T`, a slice, a field or a call's result: `a subscript's index is an integer, and this one is an f64 - convert it,
-  `f64_to(x)``. The float's bits were the index, so the access landed far outside the object. Write `a[f64_to(x)]`
-  (truncating toward zero), and `a[f64_to(f32_to(y))]` for an `f32`.
-- **One such index did work:** 0.0, whose bits are 0. It is refused too.
-
-#### A bare `mod;` is refused (the user's decision f3, 2026-12-18; lane finds)
-
-- **Stops compiling:** `mod;`, and a `mod` whose name is missing in any other way: `` `mod` needs a name: .. ``, at the
-  `mod`. It did nothing: below `mod us; .. mod;` a function was still `us_f`. Delete the line and every name stays what it
-  is. To end the prefix, move the functions below it above `mod us;`, or to a file of their own.
-
-#### A struct literal and a field of no size (the user's decision f5, 2026-12-18; lane finds)
-
-- **Compiles now:** a named literal that leaves out an empty struct's field or a `T[0]`, `S { k: 5 }`.
-- **`kernel;` builds, changes what it computes:** a constant positional global literal of a struct with an empty struct's
-  field (`var g = S { 5, 6 };`) is in the image, so the program reads its values. It read 0, with the warning that the
-  initializer runs after the program.
-
-#### An `[embed]` NAME is compared with the names the compiler registers (the user's decision f4, 2026-12-18; lane finds)
-
-- **Builds now:** a NAME that is the short name of a function below a `mod`: with `mod net; fn blob()`, the key `blob`.
-- **Stops building, by name:** a NAME (or its `NAME_len`) that is the registered one, `net_blob`: the source's function
-  silently replaced the embedded bytes' accessor. The same for a function the compiler makes: a method's `S_m` and
-  `S_Tr_m`, a trait's default body, a `#derive`'s `S_x`, `S_set_x` or `S_to_json`. Choose another key.
-- **Stops building, by name:** a NAME that a stdlib leaf's `use m.NAME;` binds (the project's own was refused already, as
-  the function's short name).
-- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, or a leaf's
-  function by the bare name the leaf's `use` binds, gets that leaf in its sidecar.
-
-#### lib/regex.cyr: a repeated group keeps its number (the user's decision f6, 2026-12-18; lane finds)
-
-- **Answers differently:** `regex_group_start` / `regex_group_end` and the `caps` of `regex_search_a` / `regex_match_a`, for a
-  pattern that repeats a capture group with `{..}`. The copies were groups of their own: a program that read `b` of
-  `(a){2}(b)` as group 3 reads group 2 now, and group 1 is the last `a`, not the first. Number the groups by their `(` in
-  the pattern. `(?:..)`, `*`, `+` and `?` are as they were, and so is what a pattern matches.
-- **Compiles now:** a pattern refused because its copies passed nine groups, such as `(a){10}` or `(\d+)(\.(\d+)){4}`.
-
-#### `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)
-
-- **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
-  `` `shared;` must sit in the build's entry file - it switches the whole program's output ``, at that file and line.
-  Move the line to the entry file, above its first statement.
-- Until now the included line switched the whole program's output, at exit 0: if your program became a kernel image, a
-  shared object or a relocatable without its own line saying so, a dependency's did it.
-
-#### A define is checked, and `NAME=VALUE` is warned (lane lang; the warning is an agent default, a10)
-
-- **Stops building:** a define that is no name, from `-D`, `CYRIUS_DEFINES`, `[build] defines` or `[test] defines`:
-  `error: a define is not a name: -D: 'AA,BB'` (`AA;`, `9X`, `A.B` too). It defined a name nothing could test. `-D A,B` never
-  was a list, as `CYRIUS_DEFINES=A,B` is: write `-D A -D B`. An empty `-D` value, or one holding a control character, is refused
-  as the other sources always refused it.
-- **New warning, same build:** `-D LEVEL=3` defines a name spelled `LEVEL=3`, so `#if LEVEL == 3` never saw it. The warning gives
-  the spelling that works: `-D 'LEVEL 3'`. `-DLEVEL=3` is taken the same way; it was `unknown option`.
-- **New warnings from the compiler, same binary:** a directive's operand that is not what the directive reads: `#ifdef AA;`,
-  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`, arithmetic
-  (`#if LEVEL % 2 == 1` reads `LEVEL` alone). Each took the arm it still takes; read the line the warning names, because it may be
-  the wrong one.
-- With a `[build]` module, a preprocessor error in the entry file names the entry; it named the last module.
+#### The folds, and bayan as two files (lane refold)
 
 #### ⚠ PDF is not in `lib/bayan.cyr` any more — `lib/bayan-pdf.cyr` (the user's decision D5, 2026-12-18, "Split it"; lane refold)
 
@@ -879,9 +795,9 @@ Repair release 4.
 - **A dependency that ships bayan's own PDF module** (`[deps.bayan]` with `dist/bayan-pdf.cyr`, `src/pdf.cyr` or the
   sub-module `pdf`) beside the stdlib leaf `bayan` or `bayan-pdf`: `cyrius deps` vendors the stdlib's
   `lib/bayan-pdf.cyr` in its place, one copy, and a note says so.
-- **Smaller:** a program that only includes bayan is 475,552 B (was 714,976), `lib/ws.cyr` 496,296 B (735,728),
-  `lib/ws_server.cyr` 1,799,392 B (2,034,720); x86_64, without `CYRIUS_DCE=1`. Both files together are 714,976 B, as
-  before.
+- **Smaller:** a program that only includes bayan is 483,848 B (was 714,976), `lib/ws.cyr` 512,776 B (735,728),
+  `lib/ws_server.cyr` 1,824,112 B (2,034,720); x86_64, without `CYRIUS_DCE=1`. Both files together are 719,184 B
+  (the rest of the stdlib grew).
 
 #### `cyrius distlib` records a leaf it missed (lane refold)
 
@@ -903,6 +819,128 @@ No public function is added, removed or given another arity; each fold pins 6.7.
 - **ganita 1.5.1:** `ganita_f64_pow_cr` / `ganita_f32_pow_cr` give a quiet NaN for pow(sNaN, ±0) and pow(+1, sNaN),
   which were 1. A quiet NaN there still gives 1, and plain `ganita_f64_pow` is unchanged.
 - **A yukti private is gone:** `_yk_sakshi_clock_guard` (sakshi falls back to the reference clock itself).
+
+#### The stdlib pass P2b - allocator and thread lifetimes
+
+**AL-1 — a freed `fl_alloc` block over 4 KB is kept and reused (a4, agent default 2026-12-18)**
+- **Changes what it computes: a large `fl_alloc` block may hold old bytes.** Past 4096 bytes a block was always a fresh
+  mapping, so it read zero; from 6.7.22 it may be one the program freed, with what it left there, as a block of 4096
+  bytes or less always could. `fl_calloc` still reads zero at every size. Code that relied on it: use `fl_calloc`, or
+  clear the block. `cyrius fuzz --poison` finds it (poison mode fills every new block).
+- **A use after free of a large block no longer faults** outside poison mode while the block is kept. Under
+  `CYRIUS_POISON` / `fl_poison_enable()` every large free still unmaps, so it still does.
+- A second `fl_free` of a large block prints `poison: double free — fl block <addr> (<size> bytes)` and answers 0 while
+  the block is kept; it was a SIGSEGV.
+- Up to 2 MB of freed mappings stay with the process. A block over 256 KB is unmapped at its free, as before.
+- **What can go:** a spare chunk, a size-class list or an arena of your own kept only to avoid the map / unmap cycle.
+
+**AL-2 — poison mode reports a write to a freed `fl_alloc` block (no decision: the detection the reference promised)**
+- **A `cyrius fuzz --poison` run, or `CYRIUS_POISON=1 cyrius test`, can now fail** where it passed: a write through a
+  pointer after its `fl_free` ends the program with exit 86 and `poison: redzone overwrite — fl block <addr> (<size>
+  bytes): <n> byte(s) changed [after-free]` when `fl_alloc` next hands that block out. It is a real use after free; the
+  address and the size are the freed block's. A write to the eight bytes below a plain block's pointer, where the free
+  leaves its record, is `[header]`, `(0 bytes)`. Without the compile flag it is counted.
+- A plain block freed twice with poison mode on is reported as a double free at the second `fl_free`.
+- A soak that counted unfilled blocks itself through `_fl_heads` / `_fl_capacity` can assert `fl_poison_violations()`.
+  ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
+  block no longer answers its class.
+
+**AL-3 — `arena_free` gives the arena's chunks to later arenas (a5, agent default 2026-12-18)**
+- **Changes what it computes: a pointer into a freed arena may read, or write, another arena's bytes.** The chunks
+  stayed on the heap untouched, so such a read happened to work; a later `arena_new` (or a growable arena's next chunk)
+  of the same capacity now takes the chunk, zeroed. Copy out what outlives the arena before `arena_free`. `cyrius fuzz
+  --poison` finds it: a freed arena's blocks are filled there.
+- A loop of `arena_new` / `arena_free` keeps one chunk where it kept one a cycle: ten 64 KB arenas hold 66,512 bytes
+  (with `arena_allocator`) where they held 656,480. `alloc_used()` reads that.
+- **Unchanged:** a new arena reads zero, refuses at the same byte, and a freed handle still refuses. An arena that an
+  `alloc_push` scope served any chunk of gives nothing back.
+- **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
+
+**AL-4 — a channel is one freelist block, and `chan_free(ch)` releases it (a5, agent default 2026-12-18)**
+- **A channel made inside an `alloc_push` scope, or before an `alloc_reset()`, is no longer released with it.** Call
+  `chan_free(ch)` once no thread can touch it: after `chan_close`, when every thread that used it is joined. A send, a
+  receive or a close on a freed channel is a use after free, and `cyrius fuzz --poison` reports a write to one.
+- **`alloc_used()` no longer counts a channel**, and `chan_new` answers 0 for a negative capacity (it wrote outside its
+  ring). On cx the channel stays on the heap and `chan_free` keeps it.
+- A program that includes `lib/thread.cyr` now takes in `lib/freelist.cyr` and `lib/poison.cyr`: a larger binary
+  without `CYRIUS_DCE=1`.
+- **Unchanged:** the 56-byte header (`closed` at +48), and what every other `chan_*` fn answers.
+- **New names through lib/thread.cyr:** `chan_free`, and lib/freelist.cyr's and lib/poison.cyr's, which it now includes. A
+  program's own function of one of them stops compiling at another parameter count; at the same one it warns and wins, and
+  `chan_new` then calls the program's `fl_alloc`. Rename yours.
+- **What can go:** a list of idle channels kept for reuse because nothing released one.
+
+**AL-5 — a macOS or Windows thread's blocks are used again**
+- **A macOS thread handle is gone after `thread_join`,** as on Linux since 6.7.19: a second `thread_join`, or a
+  `thread_is_done`, on it may now name another thread. Neither was ever valid.
+- Windows `thread_create` answers 0 when the thread's slot block is refused; the first slot access faulted.
+
+#### Clocks, the at-family, the set-id start and RFC 3339 (lane sys, wave 1)
+
+**New public names in the clocks and the at-family**
+- Functions: `sys_clock_monotonic_ns` (`lib/syscalls.cyr`, every target), `sys_clock_gettime` (Linux, macOS, cx), and
+  `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` on every target (agnos's `sys_getcwd` is lane
+  agnos's).
+- Constants: `CLOCK_REALTIME_COARSE` (`lib/chrono.cyr`), `SYS_CLOCK_GETTIME` (228 in all three peers; aarch64-Linux
+  routes it to 113), `SYS_FCHMODAT2` (452), and on x86_64 and Intel macOS `SYS_SYMLINKAT` (266) and `SYS_READLINKAT`
+  (267), which the aarch64 peer had.
+- Migrate: a program that defines one of them drops its own. A function kept with the same parameter count draws the
+  duplicate-fn warning and every call, the stdlib's own included, reaches it: `clock_now_ns` calls
+  `sys_clock_monotonic_ns`. With another parameter count it stops compiling. A constant kept with another value, such
+  as `SYS_CLOCK_GETTIME = 113`, warns and changes what the stdlib calls.
+- A deadline no longer needs `chrono` or a raw `syscall(228, …)`: `sys_clock_monotonic_ns()`.
+
+**cx: a guest's CPU-time clocks are CPU time, and an unknown clock id is refused (an agent default, a16)**
+- `syscall(228, 2, &ts)` and `syscall(228, 3, &ts)` (`sys_clock_gettime` too) answered the host's uptime under cxvm.
+  On a Linux or arm64 macOS host they are cxvm's own CPU time, the guest's plus the interpreter's. On an Intel Mac
+  or Windows host they are -22 (EINVAL), the timespec untouched.
+- An id Linux has no clock for (99, 10) answered 0 and the uptime. It is -22, the timespec untouched, as natively.
+- Ids 5, 8 and 11 (the coarse, alarm and TAI wall clocks) are the host's wall time (lane sys, `8d07345f5`); they answered
+  its uptime too. Ids 0, 1, 4, 6, 7 and 9 answer as before.
+- Migrate: a guest that read id 2 or 3 as a timer wants `sys_clock_monotonic_ns()`. One that wants CPU time checks the
+  return value. The change is cxvm's: an old `.cyx` sees it under the new cxvm without a rebuild.
+
+**`clock_epoch_secs()` can be one second behind `clock_epoch_ns()` (Linux, an agent default)**
+- It reads `CLOCK_REALTIME_COARSE`, the time of the kernel's last tick. For up to one tick (1 to 10 ms) after a second
+  begins it can be one below `clock_epoch_ns() / 1000000000`.
+- Migrate: do not compare the two for equality, or order events by one against the other. Take both values from one
+  `clock_epoch_ns()` read.
+
+**A raw `syscall(266, …)` or `syscall(267, …)` in aarch64-Linux source now warns**
+- The numbers are x86_64's symlinkat and readlinkat; on aarch64 they are `clock_adjtime` and `syncfs`, which is what
+  such a call has always run there. Call `sys_symlinkat` / `sys_readlinkat`.
+
+**`iso8601_parse` / `iso8601_parse_ok` read RFC 3339, all of it (an agent default, a1)**
+- **An offset is applied, where it was read as `Z`.** `iso8601_parse("2026-04-01T12:34:56+01:00")` is 1775043296; it was
+  1775046896, an hour late. If you corrected for the offset yourself, remove the correction.
+- **Text that is not a date-time is refused** (-1, or 0 from `iso8601_parse_ok` with `out` untouched), where it read as
+  one: a separator other than `-` `-` `T` `:` `:` (`t` is read too), no `Z` or offset, and anything after it
+  (`"2026-04-01T12:34:56Zjunk"`). Only the digits of the first 19 bytes were read.
+- A fraction is still dropped, and the form `iso8601` writes for the years 0000–9999 parses to the same value as before.
+- Migrate:
+  - A text with a space for the `T` (`"2026-04-01 12:34:56Z"`): `rfc3339_parse(s, strlen(s), &secs, &nanos, 1)`.
+  - A text with no zone, if you know it is UTC: add the `Z`, or `dt_strptime(s, "%Y-%m-%dT%H:%M:%S")` (nanoseconds).
+  - A timestamp at the start of a longer text: `rfc3339_parse(p, 20, &secs, &nanos)` reads exactly the bytes given.
+- **New public fns `rfc3339_fmt` and `rfc3339_parse`.** A program or library that defines either has a duplicate: drop
+  yours. `lib/chrono.cyr` now includes `lib/str.cyr` (with `fmt` and `vec`), so their names come into scope for a program
+  that includes `chrono` alone.
+
+**A set-id Linux program started with fd 0, 1 or 2 closed finds `/dev/null` there (an agent default, a6)**
+- Only a start the kernel marks secure (`AT_SECURE`) changes. A read or write on that fd still answers -9. The program
+  exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
+- A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
+
+#### The stdlib pass P3 - print and walk syscalls, and exec_feed
+
+**WK-2 — a directory a walk cannot open is reported, not listed as a file (no decision: it fails closed, as every other unlistable directory)**
+- `dir_walk_checked`'s `failed` is set, and `dir_walk` / `dir_walk_with_prunes` / `find_files*` warn, for a directory whose
+  path is over PATH_MAX, and for one whose parent may be read but not searched (mode 444). Each was listed as a file. A
+  caller that fails on a non-zero answer now fails there: make the parent searchable, or prune it.
+- `dir_list*` answers -12 when an allocation is refused; it pushed a 0 among the names and answered 0.
+
+**WK-4 — a new public name in lib/process.cyr: `exec_feed`**
+- A program that includes it and has its own `exec_feed` stops compiling when that one does not take 7 arguments. With 7 it
+  warns `duplicate fn`, the program's own wins, and `--strict` refuses it. Rename yours.
 
 #### agnos — the 1.57.17 / 1.57.18 peers (lane agnos)
 
@@ -974,7 +1012,12 @@ rest is what the source already says.
   agnos kernel, as on Linux and as `sys_connect` there. Each opened a second connection and lost the first, which kept
   one of the kernel's 8 slots until exit. Close the fd and take a new one to connect again.
 
-#### Native TLS (lane tls)
+**New public names on agnos (the filings' asks)**
+- `sys_power_source`, `sys_chan_winsz_set`, `sys_chan_winsz`, `sys_chan_winsz_px`, `sys_getcwd`, `sys_open_mode`,
+  `sys_epoll_set` and `sys_sock_connect_dl`. A program's own function of one of those names stops compiling at another parameter
+  count. At the same one it warns `duplicate fn` and wins (`--strict` refuses it). Rename yours.
+
+#### Native TLS and name lookups (lane tls)
 
 **TLS-1 — Windows: a copy of a distrusted certificate is distrusted too (a fix, no decision)**
 - A certificate in the `Disallowed` store is matched by what its issuer signed, not by its whole DER, so a copy with
@@ -982,10 +1025,11 @@ rest is what the source already says.
 
 **TLS-2 — a verifying handshake whose clock cannot be read fails TLS_ERR_CLOCK (a2, an agent default)**
 - Changes what it computes: `tls_native_connect` / `tls_native_accept` (and `tls_connect*` / `tls_accept*` over them)
-  that verify the peer fail with `TLS_ERR_CLOCK` (-24) when the wall clock answers 0 or less. They accepted the
-  certificate with its dates unchecked, an expired one included.
-- Who meets it: an agnos host whose RTC cannot be read, and a freestanding host whose transport has a `now_fn` that
-  returns 0. Nothing changes where the clock reads, or under `TLS_VERIFY_NONE`.
+  that verify the peer fail with `TLS_ERR_CLOCK` (-24) when the wall clock answers 0 or less. At 0 they accepted the
+  certificate with its dates unchecked, an expired one included; below 0 they refused every one, `TLS_ERR_CERT_INVALID`.
+- Who meets it: an agnos host whose RTC cannot be read, a freestanding host whose transport has a `now_fn` that
+  returns 0, and a Linux process whose `clock_gettime` fails (a seccomp filter). Nothing changes where the clock reads,
+  or under `TLS_VERIFY_NONE`.
 - Migrate: give `now_fn` a real time, or ask for unchecked dates by name with `tls_native_set_time_unchecked(ctx, 1)`
   before the handshake (in the pre-handshake hook, on the handle).
 
@@ -1000,7 +1044,8 @@ rest is what the source already says.
 - Changes what it computes: `tls_write` / `tls_native_write` answer `TLS_ERR_ALERT` (-17), not `TLS_ERR_IO` (-12), when
   the connection is gone but the peer's alert had arrived — a server refusing the client's certificate in TLS 1.3 — and
   so does every later read. A retry on `TLS_ERR_IO` no longer retries such a refusal. Windows drops the alert with the
-  reset, and an agnos socket is not asked what it holds, so it stays `TLS_ERR_IO` on both.
+  reset, so it stays `TLS_ERR_IO` there, and on an agnos kernel before 1.57.18, which cannot be asked what a socket
+  holds. From 1.57.18 (AG-6) it is asked; no agnos host has run it.
 
 **TLS-5 — new public names in lib/net.cyr: the localhost test, the resolver-file readers, an IPv6 parser, scopes**
 - New: `net_is_localhost`, `net_hosts_ipv4`, `net_hosts_ipv6`, `net_nameserver_ipv4`, `net_nameserver_ipv6`,
@@ -1025,111 +1070,101 @@ rest is what the source already says.
   `HTTP_TIMEOUT_MS` passes during the host's lookup; the clock used to start after it. At the default, 30 s, no lookup
   is cut on Linux or macOS (4 s at most). A caller that set it under a second for a host whose DNS is slow raises it.
 
-#### The stdlib pass P2b — allocator lifetimes (lane alloc, wave 1)
+#### The stdlib pass P4 - regex, Unicode, keccak, integer formatting
 
-**AL-1 — a freed `fl_alloc` block over 4 KB is kept and reused (a4, agent default 2026-12-18)**
-- **Changes what it computes: a large `fl_alloc` block may hold old bytes.** Past 4096 bytes a block was always a fresh
-  mapping, so it read zero; from 6.7.22 it may be one the program freed, with what it left there, as a block of 4096
-  bytes or less always could. `fl_calloc` still reads zero at every size. Code that relied on it: use `fl_calloc`, or
-  clear the block. `cyrius fuzz --poison` finds it (poison mode fills every new block).
-- **A use after free of a large block no longer faults** outside poison mode while the block is kept. Under
-  `CYRIUS_POISON` / `fl_poison_enable()` every large free still unmaps, so it still does.
-- A second `fl_free` of a large block prints `poison: double free — fl block <addr> (<size> bytes)` and answers 0 while
-  the block is kept; it was a SIGSEGV.
-- Up to 2 MB of freed mappings stay with the process. A block over 256 KB is unmapped at its free, as before.
-- **What can go:** a spare chunk, a size-class list or an arena of your own kept only to avoid the map / unmap cycle.
+**AO-8 — a compiled regex is sized by its pattern, and a match takes no heap (no decision: the filing's ask)**
+- **A row that pins `alloc_used()` across a compile, a match, `str_normalize` or a case mapping re-measures.** A program was
+  always 67,800 bytes; it is 552 for `z` and at most 1,540,296.
+- **Refused now (0):** a pattern of 4,094 or 4,095 literal bytes, as 4,096 was, and a repeat count past 2^63, which wrapped.
+- **Compiles now:** `\D`, `\W` or `\S` inside the brackets of a pattern's 64th class.
 
-**AL-2 — poison mode reports a write to a freed `fl_alloc` block (no decision: the detection the reference promised)**
-- **A `cyrius fuzz --poison` run, or `CYRIUS_POISON=1 cyrius test`, can now fail** where it passed: a write through a
-  pointer after its `fl_free` ends the program with exit 86 and `poison: redzone overwrite — fl block <addr> (<size>
-  bytes): <n> byte(s) changed [after-free]` when `fl_alloc` next hands that block out. It is a real use after free; the
-  address and the size are the freed block's. A write to the eight bytes below a plain block's pointer, where the free
-  leaves its record, is `[header]`, `(0 bytes)`. Without the compile flag it is counted.
-- A plain block freed twice with poison mode on is reported as a double free at the second `fl_free`.
-- A soak that counted unfilled blocks itself through `_fl_heads` / `_fl_capacity` can assert `fl_poison_violations()`.
-  ⚠ While a block is quarantined its class word holds the record of its free, so `_fl_capacity` (private) of a freed
-  block no longer answers its class.
+**AO-11 — new names through lib/regex.cyr and lib/unicode**
+- `include "lib/regex.cyr"` brings `regex_compile_a`, `regex_search_a`, `regex_match_a`, `REGEX_UNICODE` and
+  lib/unicode/_decode.cyr's `_uc_*`. A program's own function of one of those names stops compiling at another parameter
+  count. At the same one it warns `duplicate fn` and wins (`--strict` refuses it), and `regex_compile` calls
+  `regex_compile_a`, so a program that defines its own changes what `regex_compile` answers. Rename yours.
+- **Gone:** the internals `_uc_decompose_cp_recursive`, `_uc_decompose_cp_recursive_compat` and `_UC_CANON_MAX_CPS`.
 
-**AL-3 — `arena_free` gives the arena's chunks to later arenas (a5, agent default 2026-12-18)**
-- **Changes what it computes: a pointer into a freed arena may read, or write, another arena's bytes.** The chunks
-  stayed on the heap untouched, so such a read happened to work; a later `arena_new` (or a growable arena's next chunk)
-  of the same capacity now takes the chunk, zeroed. Copy out what outlives the arena before `arena_free`. `cyrius fuzz
-  --poison` finds it: a freed arena's blocks are filled there.
-- A loop of `arena_new` / `arena_free` keeps one chunk where it kept one a cycle: ten 64 KB arenas hold 66,512 bytes
-  (with `arena_allocator`) where they held 656,480. `alloc_used()` reads that.
-- **Unchanged:** a new arena reads zero, refuses at the same byte, and a freed handle still refuses. An arena that an
-  `alloc_push` scope served any chunk of gives nothing back.
-- **What can go:** your own list of idle arenas kept because `arena_free` returned nothing.
+#### The test-suite pass C - F: the mutation driver, compiler coverage, fuzz and benches
 
-**AL-4 — a channel is one freelist block, and `chan_free(ch)` releases it (a5, agent default 2026-12-18)**
-- **A channel made inside an `alloc_push` scope, or before an `alloc_reset()`, is no longer released with it.** Call
-  `chan_free(ch)` once no thread can touch it: after `chan_close`, when every thread that used it is joined. A send, a
-  receive or a close on a freed channel is a use after free, and `cyrius fuzz --poison` reports a write to one.
-- **`alloc_used()` no longer counts a channel**, and `chan_new` answers 0 for a negative capacity (it wrote outside its
-  ring). On cx the channel stays on the heap and `chan_free` keeps it.
-- A program that includes `lib/thread.cyr` now takes in `lib/freelist.cyr` and `lib/poison.cyr`: a larger binary
-  without `CYRIUS_DCE=1`.
-- **Unchanged:** the 56-byte header (`closed` at +48), and what every other `chan_*` fn answers.
-- **What can go:** a list of idle channels kept for reuse because nothing released one.
+**TS-8 — `cyrius coverage --exec` counts a function by its file and line, not its name (a tooling defect, no decision)**
+- **A `--min N` floor can newly fail at the same tests**, in a project whose files or `#ifdef` arms share a function name: one
+  that ran counted for every other. Run once with `-v`, read the `(a twin: ...)` lines, and set the floor again.
+- **A committed `dist/` bundle older than its `modules` list counts for nothing**, with a warning: run `cyrius distlib`.
 
-**AL-5 — a macOS or Windows thread's blocks are used again**
-- **A macOS thread handle is gone after `thread_join`,** as it always was on Linux: a second `thread_join`, or a
-  `thread_is_done`, on it may now name another thread. Neither was ever valid.
-- Windows `thread_create` answers 0 when the thread's slot block is refused; the first slot access faulted.
+**TS-9 — `cyrius header` and `cyrius coverage` name a fn below `mod net;` `net_<fn>`**
+- A checked-in header changes; regenerate it. The old prototype named a symbol no object holds, so a C caller did not link.
 
-#### Clocks, the at-family, the set-id start and RFC 3339 (lane sys, wave 1)
+**TS-2 — `str_cat` of two empty `Str`s is an empty `Str`**
+- Only a caller that tested that result for 0 sees a difference.
 
-**New public names in the clocks and the at-family**
-- Functions: `sys_clock_monotonic_ns` (`lib/syscalls.cyr`, every target), `sys_clock_gettime` (Linux, macOS, cx), and
-  `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` on every target (agnos's `sys_getcwd` is lane
-  agnos's).
-- Constants: `CLOCK_REALTIME_COARSE` (`lib/chrono.cyr`), `SYS_CLOCK_GETTIME` (228 in all three peers; aarch64-Linux
-  routes it to 113), `SYS_FCHMODAT2` (452), and on x86_64 and Intel macOS `SYS_SYMLINKAT` (266) and `SYS_READLINKAT`
-  (267), which the aarch64 peer had.
-- Migrate: a program that defines one of them drops its own. A function kept with the same parameter count draws the
-  duplicate-fn warning and every call, the stdlib's own included, reaches it: `clock_now_ns` calls
-  `sys_clock_monotonic_ns`. With another parameter count it stops compiling. A constant kept with another value, such
-  as `SYS_CLOCK_GETTIME = 113`, warns and changes what the stdlib calls.
-- A deadline no longer needs `chrono` or a raw `syscall(228, …)`: `sys_clock_monotonic_ns()`.
+#### The language: integer-vector operations, mod's file, modes and defines (lane lang)
 
-**cx: a guest's CPU-time clocks are CPU time, and an unknown clock id is refused (an agent default, a16)**
-- `syscall(228, 2, &ts)` and `syscall(228, 3, &ts)` (`sys_clock_gettime` too) answered the host's uptime under cxvm.
-  On a Linux or arm64 macOS host they are cxvm's own CPU time, the guest's plus the interpreter's. On an Intel Mac
-  or Windows host they are -22 (EINVAL), the timespec untouched.
-- An id Linux has no clock for (99, 10) answered 0 and the uptime. It is -22, the timespec untouched, as natively.
-- Ids 0, 1, 4 to 9 and 11 answer as before.
-- Migrate: a guest that read id 2 or 3 as a timer wants `sys_clock_monotonic_ns()`. One that wants CPU time checks the
-  return value. The change is cxvm's: an old `.cyx` sees it under the new cxvm without a rebuild.
+**LG-1 — Six new reserved words — `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`, `iv_tbl8` (lane lang; an agent default, a8)**
 
-**`clock_epoch_secs()` can be one second behind `clock_epoch_ns()` (Linux, an agent default)**
-- It reads `CLOCK_REALTIME_COARSE`, the time of the kernel's last tick. For up to one tick (1 to 10 ms) after a second
-  begins it can be one below `clock_epoch_ns() / 1000000000`.
-- Migrate: do not compare the two for equality, or order events by one against the other. Take both values from one
-  `clock_epoch_ns()` read.
+- **Stops compiling:** a variable, function, parameter, field or enum member with one of these names. The message names
+  the word: `expected identifier, got reserved keyword 'iv_and'`. Rename it.
+- They are the integer vectors' bitwise ops, shifts and byte table lookup (the guide's *Packed-op builtins*). Nothing
+  else changes: the other `iv_*` verbs emit the code they did.
+- **`lib/simd.cyr` gains 84 functions**, the `_and` / `_or` / `_xor` / `_shr` / `_shl` wrappers (and their `_ptr` forms)
+  on the eight 128-bit integer types, with `i8v16_tbl` / `u8v16_tbl`. A program that includes it and defines one of
+  those names itself has a duplicate definition: drop yours.
 
-**A raw `syscall(266, …)` or `syscall(267, …)` in aarch64-Linux source now warns**
-- The numbers are x86_64's symlinkat and readlinkat; on aarch64 they are `clock_adjtime` and `syncfs`, which is what
-  such a call has always run there. Call `sys_symlinkat` / `sys_readlinkat`.
+**LG-2 — `private` in the first included file holds under `cyrius build` (lane lang)**
 
-**`iso8601_parse` / `iso8601_parse_ok` read RFC 3339, all of it (an agent default, a1)**
-- **An offset is applied, where it was read as `Z`.** `iso8601_parse("2026-04-01T12:34:56+01:00")` is 1775043296; it was
-  1775046896, an hour late. If you corrected for the offset yourself, remove the correction.
-- **Text that is not a date-time is refused** (-1, or 0 from `iso8601_parse_ok` with `out` untouched), where it read as
-  one: a separator other than `-` `-` `T` `:` `:` (`t` is read too), no `Z` or offset, and anything after it
-  (`"2026-04-01T12:34:56Zjunk"`). Only the digits of the first 19 bytes were read.
-- A fraction is still dropped, and the form `iso8601` writes for the years 0000–9999 parses to the same value as before.
-- Migrate:
-  - A text with a space for the `T` (`"2026-04-01 12:34:56Z"`): `rfc3339_parse(s, strlen(s), &secs, &nanos, 1)`.
-  - A text with no zone, if you know it is UTC: add the `Z`, or `dt_strptime(s, "%Y-%m-%dT%H:%M:%S")` (nanoseconds).
-  - A timestamp at the start of a longer text: `rfc3339_parse(p, 20, &secs, &nanos)` reads exactly the bytes given.
-- **New public fns `rfc3339_fmt` and `rfc3339_parse`.** A program or library that defines either has a duplicate: drop
-  yours. `lib/chrono.cyr` now includes `lib/str.cyr` (with `fmt` and `vec`), so their names come into scope for a program
-  that includes `chrono` alone.
+- **Stops compiling:** a call from another file to a `private` function, or a read of a `private` global, of the FIRST
+  file a project includes (its first `[deps]` module, or the entry's first `include`) when the manifest has a
+  `version`. That file was read as part of the entry, so its `private` did not hold: `'hid' is private to its file` is
+  the error now, as it was for every later include. Mark the item `pub` in that file, or stop calling it.
+- The same file's own errors and warnings name it and its line; they named `<source>` and a line of the entry.
+- It holds in a very large unit too: past 1,024 include spans, or 32 KB of file names, the compiler warned `file map
+  full` and stopped telling the files apart, so a `private` function there was callable from anywhere. The warning is
+  gone, and such a call is refused. A unit whose included files' names take more than 847 KB in all no longer builds:
+  `error: the included files' names take more than 847 KB`.
 
-**A set-id Linux program started with fd 0, 1 or 2 closed finds `/dev/null` there (an agent default, a6)**
-- Only a start the kernel marks secure (`AT_SECURE`) changes. A read or write on that fd still answers -9. The program
-  exits 127 before its first statement when `/dev/null` cannot be opened, for example in a chroot without `/dev`.
-- A guard of your own for this, at the top of a set-id program, can go. Relink a cyrld-linked one.
+**LG-5 — `kernel;`, `shared;` and `object;` belong to the entry file (lane lang; an agent default, a11)**
+
+- **Stops compiling:** a build whose mode line sits in a file the entry includes, or in a `[build] modules` file:
+  `` `shared;` must sit in the build's entry file - it switches the whole program's output ``, at that file and line.
+  Move the line to the entry file, above its first statement.
+- Until now the included line switched the whole program's output, at exit 0: if your program became a kernel image, a
+  shared object or a relocatable without its own line saying so, a dependency's did it.
+
+**LG-6 — `mod NAME;` prefixes the functions of its own file only (the user's decision D3, 2026-12-18; lane lang)**
+
+- **Stops compiling:** code that relied on the prefix running past the file. After `include "lib_us.cyr"` (which says
+  `mod us;`), the including program's `fn main` was `us_main`, and so was every function below the include, in every
+  later file with no `mod` of its own. Each has its written name now: `undefined function 'us_main'` at a caller that
+  used the mangled one. Call it by its written name, or give that file its own `mod us;`.
+- The other way too: the files that `lib_us.cyr` includes are not prefixed, and an entry's own `mod app;` is in force
+  again below an include (the library's had replaced it).
+- A library of several modules: each needs its own `mod us;`. A `cyrius distlib` bundle is one file, so there the first
+  module's line still holds for the rest; with a line in each module the source build and the bundle agree.
+- A program that includes a library with a `mod` links now; that failed with `undefined function 'main'`.
+
+**LG-8 — A define is checked, and `NAME=VALUE` is warned (lane lang; the warning is an agent default, a10)**
+
+- **Stops building:** a define that is no name, from `-D`, `CYRIUS_DEFINES`, `[build] defines` or `[test] defines`:
+  `error: a define is not a name: -D: 'AA,BB'` (`AA;`, `9X`, `A.B` too). It defined a name nothing could test. `-D A,B` never
+  was a list, as `CYRIUS_DEFINES=A,B` is: write `-D A -D B`. An empty `-D` value, or one holding a control character, is refused
+  as the other sources always refused it.
+- **New warning, same build:** `-D LEVEL=3` defines a name spelled `LEVEL=3`, so `#if LEVEL == 3` never saw it. The warning gives
+  the spelling that works: `-D 'LEVEL 3'`. `-DLEVEL=3` is taken the same way; it was `unknown option`.
+- **New warnings from the compiler, same binary:** a directive's operand that is not what the directive reads: `#ifdef AA;`,
+  `#if LEVEL==2` (it needs a blank before the operator), `#if 1`, `== 0x10`, a second test after `&&` or `||`, arithmetic
+  (`#if LEVEL % 2 == 1` reads `LEVEL` alone). Each took the arm it still takes; read the line the warning names, because it may be
+  the wrong one.
+- With a `[build]` module, a preprocessor error in the entry file names the entry; it named the last module.
+
+#### Inline fixed-size array fields in structs
+
+**AF-1 — a field of no size takes no element of a positional struct literal (no decision: the literal stored the wrong value)**
+- **Changes what it computes:** with `struct E { }` first in `struct O { e: E; f: f32; }`, `O { 1.5 }` stores 1.5; `f` read 0.0.
+- **Stops compiling:** such a literal with an element too many, or with a non-bool for a `bool`, as every other literal.
+- **Compiles now:** a positional literal that ends before a field of no size that stands last, `S { 5 }`.
+
+**AF-3 — a field copied onto union bytes it overlaps keeps the source's value (no decision: a silent miscompile)**
+- `v.s.b = v.a`, or the same through two pointers to one union, gives 1, 2, 3 where it gave 1, 1, 1.
 
 #### The reference tools read every declaration of a file (the user's decision D-a14, 2026-12-18; lane tools)
 
@@ -1198,8 +1233,73 @@ what a project has checked in, or gates on, can move:
   when the socket refuses a handshake write and the peer's alert had already arrived. It depended on timing: a TLS 1.2
   server refusing the client's certificate read as -12 in 10 - 16 % of 2000 handshakes over loopback, as -17 in the rest.
 - A retry on `TLS_ERR_IO` no longer retries such a refusal. A handshake that fails with no alert stays `TLS_ERR_IO`.
-- It stays `TLS_ERR_IO` on Windows (the reset drops the alert), on agnos and over a custom transport (neither can be
-  asked what is queued), and for a plaintext alert once the peer writes under keys: anyone on the path can write one.
+- It stays `TLS_ERR_IO` on Windows (the reset drops the alert), on an agnos kernel before 1.57.18 and over a custom transport
+  (neither can be asked what is queued), and for a plaintext alert once the peer writes under keys: anyone on the path can write one.
+
+#### Six older finds the user decided (lane finds, wave 3)
+
+#### `for x in a` over a fixed array is refused (the user's decision f1, 2026-12-18; lane finds)
+
+- **Stops compiling:** a `for .. in` whose collection is a fixed array, `a` or `&a` with `var a: T[N]` or `var a[N]`:
+  `` `for .. in` walks a range or a vec, and 'a' is a fixed array - write `for i in 0..3 { .. a[i] .. }` ``. The loop took
+  the array's first bytes for a vec's header and crashed. Write the counted loop the message gives.
+- **The one use that worked:** a vec kept by hand in an array, its three words filled as lib/vec.cyr lays them out
+  (`for x in &hdr`), or its handle in element 0 of an array (`for x in h` with `var h: i64[2]`). Copy it out first: `var v
+  = &hdr; for x in v { .. }`, `var v = h[0]; for x in v { .. }`. A handle in a one-word buffer (`var v[8]` in a fn, `var
+  v[1]` at top level) is walked as before.
+
+#### A float subscript is refused (the user's decision f2, 2026-12-18; lane finds)
+
+- **Stops compiling:** `a[i]` whose index is an `f64` or an `f32` by its type, read, stored or compound, on an array, a
+  `*T`, a slice, a field or a call's result: `a subscript's index is an integer, and this one is an f64 - convert it,
+  `f64_to(x)``. The float's bits were the index, so the access landed far outside the object. Write `a[f64_to(x)]`
+  (truncating toward zero), and `a[f64_to(f32_to(y))]` for an `f32`.
+- **One such index did work:** 0.0, whose bits are 0. It is refused too.
+
+#### A bare `mod;` is refused (the user's decision f3, 2026-12-18; lane finds)
+
+- **Stops compiling:** `mod;`, and a `mod` whose name is missing in any other way: `` `mod` needs a name: .. ``, at the
+  `mod`. It did nothing: below `mod us; .. mod;` a function was still `us_f`. Delete the line and every name stays what it
+  is. To end the prefix, move the functions below it above `mod us;`, or to a file of their own.
+
+#### A struct literal and a field of no size (the user's decision f5, 2026-12-18; lane finds)
+
+- **Compiles now:** a named literal that leaves out an empty struct's field or a `T[0]`, `S { k: 5 }`.
+- **`kernel;` builds, changes what it computes:** a constant positional global literal of a struct with an empty struct's
+  field (`var g = S { 5, 6 };`) is in the image, so the program reads its values. It read 0, with the warning that the
+  initializer runs after the program.
+
+#### An `[embed]` NAME is compared with the names the compiler registers (the user's decision f4, 2026-12-18; lane finds)
+
+- **Builds now:** a NAME that is the short name of a function below a `mod`: with `mod net; fn blob()`, the key `blob`.
+- **Stops building, by name:** a NAME (or its `NAME_len`) that is the registered one, `net_blob`: the source's function
+  silently replaced the embedded bytes' accessor. The same for a function the compiler makes: a method's `S_m` and
+  `S_Tr_m`, a trait's default body, a `#derive`'s `S_x`, `S_set_x` or `S_to_json`. Choose another key.
+- **Stops building, by name:** a NAME that a stdlib leaf's `use m.NAME;` binds (the project's own was refused already, as
+  the function's short name).
+- `cyrius distlib`: a bundle that calls a stdlib leaf's trait method by its qualified name alone, `S_Tr_m(p)`, or a leaf's
+  function by the bare name the leaf's `use` binds, gets that leaf in its sidecar.
+
+#### lib/regex.cyr: a repeated group keeps its number (the user's decision f6, 2026-12-18; lane finds)
+
+- **Answers differently:** `regex_group_start` / `regex_group_end` and the `caps` of `regex_search_a` / `regex_match_a`, for a
+  pattern that repeats a capture group with `{..}`. The copies were groups of their own: a program that read `b` of
+  `(a){2}(b)` as group 3 reads group 2 now, and group 1 is the last `a`, not the first. Number the groups by their `(` in
+  the pattern. `(?:..)`, `*`, `+` and `?` are as they were, and so is what a pattern matches.
+- **Compiles now:** a pattern refused because its copies passed nine groups, such as `(a){10}` or `(\d+)(\.(\d+)){5}`.
+
+#### A named struct literal of more than 64 fields (an agent default, a17; lane finds)
+
+- **Stops compiling:** a named literal of a struct with more than 64 fields that leaves one with bytes out:
+  `missing struct field in initializer`, the error a shorter one always had. It could compile, and the field left out
+  read 0. Name every field, `a64: 0` for one that read 0.
+- **Compiles now:** a complete one, up to the 256 fields a struct may have. It was `struct field initialized twice`.
+- **`kernel;` builds, changes what it computes:** a constant named global literal of 64 or more fields is in the image,
+  so the program reads its values. It read 0, with the warning that the initializer runs after the program.
+
+#### The test-suite pass E2 and D: coverage floors and release-gate step 3c
+
+(none)
 
 ### 6.7.21
 
