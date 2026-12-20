@@ -26,7 +26,9 @@
 #       gave `v * (n % 4)`: it, the shifts and `*| *?` are refused at any size, so that no value changes silently (R1,
 #       R2). Over 8 bytes a result is no integer before any operator that does not dispatch, as it is none in parentheses
 #       (R3), nor is a struct inside the operand (`v + w % 4`, R4): each compiled, and an address was read from the word
-#       (139). R5, R6: the word of an 8-byte result, and a number an operator returns, go on as they did
+#       (139). R5, R6: the word of an 8-byte result, and a number an operator returns, go on as they did. R7 - R9: in a
+#       return the struct's own refusal speaks, once, but for a struct inside the operand (R7: 139 through 6.7.22) and in
+#       a fn of 8 bytes, which has none (R8); a result refused for its place at top level is refused once (R9)
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
@@ -77,8 +79,12 @@
 # mutant: result_unjudged src/frontend/parse/expr/term.cyr _PARSE_TERM_IMPL "        _sop_lchk(S, _tbeg, typ, opr);" => "" -> "R1 "
 # mutant: small_result_unjudged src/frontend/parse/deref_store.cyr _sop_lchk "    _ssc_pay = opr;" => "    _ssc_pay = 0;" -> "R2 "
 # mutant: sum_unjudged src/frontend/parse/expr/pexpr.cyr _PEXPR_IMPL "        _sop_lchk(S, _xbeg, typ, 0);" => "" -> "R3 "
-# mutant: operand_head_exempt src/frontend/parse/deref_store.cyr _sop_ctx "if (_tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; }" => "return 0;" -> "R4 "
+# mutant: operand_head_exempt src/frontend/parse/deref_store.cyr _sop_ctx "if (_sop_rtx == 1 || _tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; }" => "return 0;" -> "R4 "
 # mutant: small_result_never_a_word src/frontend/parse/deref_store.cyr _sop_lchk "    if (_op_term_cont(typ) == 0) { opr = 0; }" => "" -> "R5 "
+# mutant: return_words_said_over src/frontend/parse/deref_store.cyr _sop_lchk "if (_ret_agg_class(S, _cur_fn_ix) != 0) { return 0; }" => "" -> "R7 "
+# mutant: operand_head_left_to_return src/frontend/parse/deref_store.cyr _sop_rchk "if (ti0 != _sop_rti) { if (_ssc_rown(S, ti0) == 1) { return 0; } }" => "if (_ssc_rown(S, ti0) == 1) { return 0; }" -> "R7 "
+# mutant: small_return_unjudged src/frontend/parse/deref_store.cyr _sop_lchk "if (_ret_agg_class(S, _cur_fn_ix) != 0) { return 0; }" => "return 0;" -> "R8 "
+# mutant: place_then_word src/frontend/parse/expr/term.cyr _EMIT_OP_DISPATCH_AGG "if (_tsc_n != tn) { _sop_rtx = 1; }" => "" -> "R9 "
 set -u
 G=struct_operand_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -240,6 +246,10 @@ refused R1 "v * n % 4, <<, >>, >>>, *|, *?, v / n % 4, and an argument" "$(ng 16
 refused R2 "... and of 8 bytes" "$(ng 16:5 E_mul E '%')\n$(ng 17:5 E_mul E '>>')\n$(ng 18:8 E_mul E '<<')" "${W}${U}\ni = e * n % 4;\ne = e * n >> 4;\ni = te(e * n << 4);\nreturn i; $X"
 refused R3 "over 8 bytes: v + v & 3, |, ^, ==, <, +|, v * n & 3, if (v + v && n)" "$(ng 16:5 W_add W)\n$(ng 17:5 W_add W)\n$(ng 18:5 W_add W)\n$(ng 19:5 W_add W)\n$(ng 20:5 W_add W)\n$(ng 21:5 W_add W)\n$(ng 22:5 W_mul W)\n$(ng 23:5 W_add W)" "${W}${U}\nr = v + v & 3;\nr = v + v | 3;\nr = v + v ^ 3;\ni = v + v == v;\ni = v + v < 9;\ni = v + v +| 9;\ni = v * n & 3;\nif (v + v && n) { i = 1; }\nreturn i; $X"
 refused R4 "a struct inside the operand: v + r % 4, v + r << 1" "error:<source>:16:9: a struct value cannot be used as an integer - 'r' is the struct 'W'\nerror:<source>:17:9: a struct value cannot be used as an integer - 'r' is the struct 'W'" "${W}${U}\nr = v + r % 4;\nr = v + r << 1;\nreturn i; $X"
+SR="struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct"
+refused R7 "in a return: v + v & 3 in the return's words; v + v % 4, v * n % 4 in these, of 16 and 24 bytes" "error:<source>:14:42: $SR\n$(ng 15:33 W_mul W '%')\nerror:<source>:16:29: a struct value cannot be used as an integer - 'v' is the struct 'W'\nerror:<source>:19:29: a struct value cannot be used as an integer - 'v' is the struct 'G'" "${W}fn ra(v: W, n: i64): W { return v + v & 3; }\nfn rb(v: W, n: i64): W { return v * n % 4; }\nfn rc(v: W): W { return v + v % 4; }\nstruct G { a: i64; b: i64; c: i64; }\nfn G_add(l: G, r: G): G { var q: G; q.a = l.a + r.a; return q; }\nfn rd(v: G): G { return v + v % 4; }\n${U}return i; $X"
+refused R8 "... and from a fn of 8 bytes: v + v & 3, (v + v) & 3" "$(ng 14:25 W_add W)\n$(ng 15:26 W_add W)" "${W}fn ra(v: W): E { return v + v & 3; }\nfn rb(v: W): E { return (v + v) & 3; }\n${U}return i; $X"
+refused R9 "at top level, a result of 24 bytes and a struct inside its operand: one error" "error:<source>:18:9: 'G_add' returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn" "${W}struct G { a: i64; b: i64; c: i64; }\nfn G_add(l: G, r: G): G { var q: G; q.a = l.a + r.a; return q; }\nvar v = G { 8, 0, 0 };\nvar x = 0;\nx = v + v % 4;\nsyscall(60, 0);\n"
 runs R5 "v * (n % 4) is 16; of 8 bytes (e * n) % 5 is 3, e * n & 7 is 0, e + e % 5 is 11" "${W}${U}r = v * (n % 4); i = (e * n) % 5 + (e * n & 7) + te(e + e % 5) + r.a; return i - 21; $X"
 runs R6 "a number an operator returns: q * q % 4, q * q >> 1, q + q & 6, q + q == 6" "${W}${U}var q = I { 3, 4 }; i = q * q % 4 + (q * q >> 1) + (q + q & 6); if (q + q == 6) { i = i + 1; } return i - 11; $X"
 echo "K. what stands beside them"
@@ -252,6 +262,6 @@ runs K7 "a local that hides a bool const's name, in a closure too" "${V}fn tk(KB
 runs K6 "a tuple parameter's own rule: a name is an address" "${V}var T0: (i64, i64) = (9, 1);\n${Y}var u = &T0; var K = &T0; if (n == 4) { i = tt(KF); i = tt(d); }\nreturn tt(u) + tt(K) - 9; $X"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((252 - SKIPS))
+FLOOR=$((264 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: a struct operator's right operand ends where its grouping says, and a struct parameter takes a struct"
