@@ -8,16 +8,18 @@
 # constant or a fn of the package's own [lib] modules cannot parse alone (an unknown type and an undefined
 # variable stop the parse before --allow-undef can help), so `distlib --all` ended `the generated bundle does not
 # compile ... a REAL defect in the bundle` at exit 1, for bundles a consumer compiles — kana's `parallel`, `ai`
-# and `bridge`. The sidecar verify read the profile alone too, so its sidecar could not be the profile's own.
+# and `bridge`. A qualified `Err.E_BAD` of the base's enum stops the alone compile naming no symbol at all, so
+# there the sidecar verify ended it first (`... and no symbol is missing — sidecar NOT written`). The sidecar
+# verify read the profile alone too, so its sidecar could not be the profile's own.
 # THE RULE (a9). A profile that compiles alone is checked exactly as before (verdict, bundle, sidecar, output).
-# One that does not is checked again behind the base bundle, its sidecar naming only the leaves it adds; it
-# passes when it compiles there, with one line saying so. If it compiles neither way, the alone check's bundle,
-# sidecar, words and exit stand. E3 stays: with `[build] modules` declared the base bundle is made of them, and
-# no profile borrows a [build] module's names.
+# One whose verify or self-check fails alone is checked again behind the base bundle, its sidecar naming only the
+# leaves it adds; it passes when it compiles there, with one line saying so. If it compiles neither way, the alone
+# check's bundle, sidecar, words and exit stand. E3 stays: with `[build] modules` declared the base bundle is made
+# of them, and no profile borrows a [build] module's names.
 #
 # ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
-# the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6 and
-# R7 are RED; R2, R2b, R3 and R4 are green before it (regression rows: what must not move).
+# the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
+# and R8 are RED; R2, R2b, R3, R4 and R8b are green before it (regression rows: what must not move).
 #   R1   the filed repro VERBATIM (its cyrius.cyml, src/core.cyr, src/extra.cyr; a src/main.cyr including both):
 #        `distlib --all` exits 0 and says the profile was checked behind dist/baseprof.cyr; its sidecar names
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
@@ -39,17 +41,27 @@
 #        (no `vec_new` / `vec_len` left undefined)
 #   R7   [embed]: a profile on the base's type calling the accessor of the embed the base carries passes; one
 #        calling an embed neither carries is refused naming it, as 6.6.19 refuses it
+#   R8   a profile whose alone VERIFY fails naming no symbol (the base's `Err.E_BAD`): `distlib --all` passes
+#        behind the base, the alone verify's words unsaid; `--check` reads it current; a consumer exits 5
+#   R8b  the same with a syntax error, so it fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1,
+#        no sidecar
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
-# the base's leaves left out of the unit; the embed refusal judged on the alone check's names; the dropped check's words said.
-# mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
-# mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
+# the base's leaves left out of the unit; the embed refusal judged on the alone check's names; the dropped check's
+# words said; no retry after an alone verify that names no symbol (the trigger, and the flag the verify sets);
+# the alone verify's words unsaid when its check stands, and said when the base-bundle check stands.
+# mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
+# mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
 # mutant: build_modules_lent cbt/commands/distlib/distlib.cyr _distlib_profile_base "if (_mf_strs(\"build\", \"modules\") != 0) { return 0; }" => "" -> "R4: a name only a [build] module defines"
 # mutant: base_leaves_unit cbt/commands/distlib/verify.cyr _distlib_verify_rounds "        _distlib_unit_base_leaves(esb, root, named_deps);\n" => "" -> "R6: a base bundle without its requires block"
-# mutant: embed_judged_alone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "        _dl_pb_sc = r1;\n        return 1;" => "        _dl_pb_sc = r1;\n        _dl_vnames = a_names;\n        return 1;" -> "R7: a profile calling the base's embed"
-# mutant: dropped_check_said cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "_distlib_quiet_end(q, 0);" => "_distlib_quiet_end(q, 1);" -> "R2b: a syntax error behind the base"
+# mutant: embed_judged_alone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r == 1) { return 1; }" => "if (r == 1) { _dl_vnames = a_names; return 1; }" -> "R7: a profile calling the base's embed"
+# mutant: dropped_check_said cbt/commands/distlib/distlib.cyr _distlib_profile_retry "_distlib_quiet_end(q, 0);" => "_distlib_quiet_end(q, 1);" -> "R2b: a syntax error behind the base"
+# mutant: nosym_no_retry cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (vr < 0 && _dl_vnosym == 0) { return 0; }" => "if (vr < 0) { return 0; }" -> "R8: a profile using the base's Err.E_BAD: distlib --all exited"
+# mutant: nosym_unset cbt/commands/distlib/targets.cyr _distlib_target_collect "        _dl_vnosym = 1;\n" => "" -> "R8: a profile using the base's Err.E_BAD: distlib --all exited"
+# mutant: alone_verify_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "            _distlib_quiet_say(qab, qan);\n" => "" -> "R8b: the alone verify fails both ways: the output"
+# mutant: alone_verify_said cbt/commands/distlib/distlib.cyr cmd_distlib "            _err_count = e0;   # the alone check's words are dropped: what they named is not this run's error\n" => "            _distlib_quiet_say(qab, qan);\n" -> "R8: a profile using the base's Err.E_BAD: distlib --all said the alone verify's words"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -335,6 +347,57 @@ rc=0; run "$E" distlib other > "$W/o" 2>&1 || rc=$?
     || fail "R7: a profile calling an embed neither carries was not refused naming E (exit $rc)"
 [ -f "$E/dist/em-other.deps" ] && fail "R7: the refused profile wrote a sidecar"
 [ "$FAIL" = "$x" ] && echo "  ok R7: a profile on the base calling the base's embed passes; an embed neither carries is refused by name"
+
+# ── R8 / R8b: the alone VERIFY fails, naming no symbol ─────────────────────────────────
+# A qualified `Err.E_BAD` of the base's enum stops the profile's compile alone with `no struct type in scope for
+# 'Err'`, a failure that names no symbol, so the alone verify (not the self-check) is what fails. R8: behind the
+# base it compiles. R8b: a syntax error too, so it compiles neither way — the 6.7.24 CLI's words and bundle
+# (measured 2026-12-20 on this fixture with this home's lib and compilers).
+mkqe() {  # mkqe <dir> <the profile's one line>
+    mkdir -p "$1/src"
+    printf '[package]\nname = "qe"\nversion = "0.1.0"\nlanguage = "cyrius"\n\n[lib]\nmodules = ["src/core.cyr"]\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > "$1/cyrius.cyml"
+    printf 'struct Pair { a; b; }\nconst PAIR_OK = 0;\nenum Err { E_NONE = 0; E_BAD = 1; }\nfn pair_set(p: *Pair, a, b): i64 { p.a = a; p.b = b; return PAIR_OK; }\n' > "$1/src/core.cyr"
+    printf '%s\n' "$2" > "$1/src/extra.cyr"
+}
+x=$FAIL
+Q="$W/qe"
+mkqe "$Q" 'fn f(q): i64 { return Err.E_BAD + 4; }'
+rc=0; run "$Q" distlib --all > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "R8: a profile using the base's Err.E_BAD: distlib --all exited $rc: $(grep error "$W/o" | head -1)"
+grep -qF "  dist/qe-extra.cyr does not compile alone: checked behind the base bundle dist/qe.cyr (written by this run), $NOTE_TAIL" "$W/o" \
+    || fail "R8: a profile using the base's Err.E_BAD: distlib --all did not say it was checked behind dist/qe.cyr"
+grep -qE 'error|no symbol is missing' "$W/o" && fail "R8: a profile using the base's Err.E_BAD: distlib --all said the alone verify's words: $(grep -E 'error|no symbol' "$W/o" | head -1)"
+rc=0; run "$Q" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qx '  current: dist/qe-extra.cyr' "$W/o" \
+    || fail "R8: a profile using the base's Err.E_BAD: distlib --check does not read it current (exit $rc): $(grep -E 'STALE|error' "$W/o" | head -1)"
+CQ="$W/consumer_qe"
+mkdir -p "$CQ/dist"
+cp "$Q/dist/qe.cyr" "$Q/dist/qe-extra.cyr" "$CQ/dist/" 2>/dev/null
+printf '[package]\nname = "cq"\n[build]\nentry = "main.cyr"\noutput = "build/cq"\n' > "$CQ/cyrius.cyml"
+printf 'include "dist/qe.cyr"\ninclude "dist/qe-extra.cyr"\nsyscall(60, f(0));\n' > "$CQ/main.cyr"
+rc=0; run "$CQ" build > "$W/o" 2>&1 || rc=$?
+if [ "$rc" = 0 ]; then
+    rc=0; "$CQ/build/cq" || rc=$?
+    [ "$rc" = 5 ] || fail "R8: a profile using the base's Err.E_BAD: a consumer of dist/qe.cyr + dist/qe-extra.cyr exits $rc, not 5"
+else fail "R8: a profile using the base's Err.E_BAD: a consumer of the two bundles does not build (exit $rc): $(grep error "$W/o" | head -1)"; fi
+[ "$FAIL" = "$x" ] && echo "  ok R8: a profile whose alone verify fails naming no symbol (the base's Err.E_BAD) passes behind the base; a consumer of both exits 5"
+x=$FAIL
+Q2="$W/qe2"
+mkqe "$Q2" 'fn f(q): i64 { return Err.E_BAD + ; }'
+cat > "$W/r8b.want" <<'EOF'
+dist/qe.cyr: 4 lines (v0.1.0)
+  error:<source>:10:33: no struct type in scope for 'Err'; a '.field' access needs its struct declaration (missing include?)
+error: distlib: sidecar verify: the bundle with its leaves does not compile for x86_64-linux, and no symbol is missing — sidecar NOT written: dist/qe-extra.cyr
+  2 bundle(s) regenerated (base + profiles)
+EOF
+printf '# qe.cyr -- bundled distribution\n# Version: 0.1.0\n# Profile: extra\n# Generated by: cyrius distlib\n# Do not edit -- rebuild with: cyrius distlib\n\n# --- extra.cyr ---\n\nfn f(q): i64 { return Err.E_BAD + ; }\n' > "$W/qe-extra.cyr.want"
+rc=0; run "$Q2" distlib --all > "$W/o" 2>&1 || rc=$?
+grep -v '^cyrius.lock: ' "$W/o" > "$W/r8b.got"
+[ "$rc" = 1 ] || fail "R8b: the alone verify fails both ways: exited $rc, not 1"
+cmp -s "$W/r8b.want" "$W/r8b.got" || { fail "R8b: the alone verify fails both ways: the output is not the 6.7.24 CLI's:"; diff "$W/r8b.want" "$W/r8b.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/qe-extra.cyr.want" "$Q2/dist/qe-extra.cyr" || fail "R8b: the alone verify fails both ways: dist/qe-extra.cyr is not the 6.7.24 CLI's bytes"
+[ -f "$Q2/dist/qe-extra.deps" ] && fail "R8b: the alone verify fails both ways: a sidecar was written (the 6.7.24 CLI writes none)"
+[ "$FAIL" = "$x" ] && echo "  ok R8b: an alone verify that fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1, no sidecar"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"

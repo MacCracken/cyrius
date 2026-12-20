@@ -382,39 +382,47 @@ fn cmd_distlib(profile): i64 {
     # package with genuinely no leaves does not gain a stray file.
     # v6.5.37 (A3) — verify the leaf set against the artifact before publishing it.
     var seeds = 0;   # a profile's own leaves, before the verify adds to them (_distlib_profile_on_base)
+    var qa = 0;      # a profile's verify speaks through a capture, said unless its base-bundle check stands
     if (profile != 0) {
         seeds = vec_new();
         var sdi = 0;
         while (sdi < vec_len(req_leaves)) { vec_push(seeds, vec_get(req_leaves, sdi)); sdi = sdi + 1; }
+        qa = _distlib_quiet_begin();
     }
+    var e0 = _err_count;
     var _verified_added = _distlib_verify_leaves(req_leaves, out_path, named_deps);
-    # 6.6.9: a verify that could not run is not a verified sidecar — keep the previous one
-    # (and, under --check, the temp bundle goes with it).
-    if (_verified_added < 0) {
-        if (_distlib_check == 1) { xunlink(out_path); }
-        return 1;
-    }
-    # 6.8.0 (a9): a profile that does not compile alone is checked again behind its base bundle.
+    var qan = 0;
+    var qab = _distlib_quiet_take(qa, &qan);
+    # 6.8.0 (a9): a profile whose verify or self-check fails alone is checked again behind its base bundle.
     var on_base = 0;
     var sc_pre = 0 - 1;   # the self-check's answer when _distlib_profile_on_base already ran it
     var req_done = 0;     # 1 when the bundle already carries the requires block of req_leaves
     var raw_b = 0;        # the bundle before that block, when it does
     var raw_n = 0;
     if (profile != 0) {
-        var pd = _distlib_profile_on_base(pkg_name, out_path, real_path, req_leaves, seeds, named_deps);
-        if (pd < 0) {
-            if (_distlib_check == 1) { xunlink(out_path); }
-            return 1;
-        }
+        var pd = _distlib_profile_on_base(pkg_name, out_path, real_path, req_leaves, seeds, named_deps, _verified_added);
         if (pd == 1) {
+            _err_count = e0;   # the alone check's words are dropped: what they named is not this run's error
             on_base = 1;
             req_leaves = _dl_pb_leaves;
             _verified_added = _dl_pb_added;
+        } else {
+            _distlib_quiet_say(qab, qan);
+        }
+        if (pd < 0) {
+            if (_distlib_check == 1) { xunlink(out_path); }
+            return 1;
         }
         sc_pre = _dl_pb_sc;
         req_done = _dl_pb_req;
         raw_b = _dl_pb_raw;
         raw_n = _dl_pb_rawn;
+    }
+    # 6.6.9: a verify that could not run is not a verified sidecar — keep the previous one
+    # (and, under --check, the temp bundle goes with it).
+    if (_verified_added < 0) {
+        if (_distlib_check == 1) { xunlink(out_path); }
+        return 1;
     }
     # The converged verify's verdicts on the names it left undefined, for the check that stands
     # (6.8.0: said here, after a profile's check is decided). 6.6.19 (E3): an [embed] accessor the
@@ -839,14 +847,17 @@ fn _distlib_rewrite(path, b, n): i64 {
 # A PROFILE THAT STANDS ON ITS BASE BUNDLE. A consumer lists `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr`, so a
 # [lib.P] module may use the base's types, constants and fns (kana's KanaError, KanaBuf, KANA_ERR_NONE). Checked
 # alone (6.6.19's E3), such a bundle cannot parse — an unknown type or an undefined variable stops it before
-# --allow-undef can help — and distlib exited 1 blaming a bundle a consumer compiles. Now: a profile that
-# compiles alone is checked exactly as before, its verdict and its sidecar unchanged; one whose converged verify
-# left names undefined AND whose self-check fails alone is checked again behind the base bundle
-# (_distlib_profile_base): the verify with that bundle and its sidecar's leaves in the unit, its sidecar naming
+# --allow-undef can help, and a qualified `Enum.NAME` of the base's stops the verify's compile without naming a
+# symbol at all — and distlib exited 1 blaming a bundle a consumer compiles. Now: a profile that compiles alone is
+# checked exactly as before, its verdict and its sidecar unchanged; one whose verify or self-check fails alone —
+# a verify (`vr`, its answer) that failed on a compile naming no symbol (_dl_vnosym), or one that converged with
+# names undefined AND a self-check that fails alone — is checked again behind the base bundle
+# (_distlib_profile_retry): the verify with that bundle and its sidecar's leaves in the unit, its sidecar naming
 # only the leaves the profile adds, then the self-check with the base included first. If that compiles (or
 # fails only on a RETIRED name, which the base cannot cure), it stands and distlib says so
 # (_distlib_on_base_note); if not, the bundle, sidecar, output and verdict are the alone ones, word for word —
-# the second check's own messages are captured and dropped (_distlib_quiet_begin).
+# the second check's own messages are captured and dropped (_distlib_quiet_begin), and cmd_distlib says the alone
+# verify's, which it captured, only now.
 # Answers 0 (the alone check stands), 1 (the base-bundle check stands: _dl_pb_leaves, _dl_pb_added, _dl_pb_base,
 # and the verify's names in _dl_vnames / _dl_vmasks) or -1 (a write failed, named). Either way _dl_pb_sc is the
 # self-check's answer when it ran (else -1), _dl_pb_req 1 when the bundle carries the standing requires block,
@@ -861,12 +872,13 @@ var _dl_pb_base = 0;
 var _dl_pb_how = 0;
 var _dl_all_base = 0;   # cmd_distlib_all: 1 its base bundle was written this run, 2 it failed; 0 not --all
 
-fn _distlib_profile_on_base(pkg_name, out_path, real_path, leaves, seeds, named_deps): i64 {
+fn _distlib_profile_on_base(pkg_name, out_path, real_path, leaves, seeds, named_deps, vr): i64 {
     _dl_pb_sc = 0 - 1;
     _dl_pb_req = 0;
     _dl_pb_raw = 0;
     _dl_pb_rawn = 0;
-    if (_dl_vnames == 0 || vec_len(_dl_vnames) == 0) { return 0; }   # nothing left undefined
+    if (vr < 0 && _dl_vnosym == 0) { return 0; }   # the verify could not run, or named what is wrong
+    if (vr >= 0 && (_dl_vnames == 0 || vec_len(_dl_vnames) == 0)) { return 0; }   # nothing left undefined
     var rn = 0;
     var rb = file_read_whole(out_path, &rn);
     if (rb == 0 || rn <= 0) {
@@ -876,30 +888,48 @@ fn _distlib_profile_on_base(pkg_name, out_path, real_path, leaves, seeds, named_
     _dl_pb_raw = rb;
     _dl_pb_rawn = rn;
     var deps_path = _path_swap_ext(real_path, ".deps");
-    if (_distlib_write_requires(out_path, deps_path, leaves, named_deps) != 0) { return 0 - 1; }
-    _dl_pb_req = 1;
-    var r0 = _distlib_selfcheck(out_path, 0);
-    _dl_pb_sc = r0;
-    if (r0 != 1) { return 0; }   # compiles alone, or fails for a reason no base bundle changes
+    if (vr >= 0) {
+        if (_distlib_write_requires(out_path, deps_path, leaves, named_deps) != 0) { return 0 - 1; }
+        _dl_pb_req = 1;
+        var r0 = _distlib_selfcheck(out_path, 0);
+        _dl_pb_sc = r0;
+        if (r0 != 1) { return 0; }   # compiles alone, or fails for a reason no base bundle changes
+    }
     # The alone check's answer, kept: building the base bundle and the second check overwrite it.
     var a_names = _dl_vnames;
     var a_masks = _dl_vmasks;
     var a_skip = _dl_vskip;
     var a_buf = _dl_sc_buf;
     var a_n = _dl_sc_n;
-    var ek = _dl_embed_key;
-    var es = _dl_embed_sel;
-    var base = _distlib_profile_base(pkg_name);   # may build it (cmd_distlib(0)) — visible, before the capture
-    _dl_embed_key = ek;
-    _dl_embed_sel = es;
-    _distlib_alone_back(a_names, a_masks, a_skip, a_buf, a_n);
-    if (base == 0) { return 0; }
     var an = 0;
     var ab = file_read_whole(out_path, &an);       # the alone bundle, put back if the base does not help
     if (ab == 0 || an <= 0) {
         _err_ctx("distlib: cannot read the bundle back for its self-check", out_path);
         return 0 - 1;
     }
+    var r = _distlib_profile_retry(pkg_name, out_path, deps_path, seeds, named_deps, rb, rn);
+    if (r == 1) { return 1; }   # the base-bundle check stands
+    _distlib_alone_back(a_names, a_masks, a_skip, a_buf, a_n);
+    if (vr >= 0) { _dl_pb_sc = 1; }
+    if (r == 0) { return 0; }   # no base bundle: nothing was rewritten
+    if (_distlib_rewrite(out_path, ab, an) != 0) { return 0 - 1; }
+    return 0;
+}
+
+# The check behind the base bundle (_distlib_profile_on_base). The base bundle first (_distlib_profile_base, which
+# may build it — visibly, before the capture); then, under the capture, the raw bundle `rb[0, rn)` put back, the
+# verify of the profile's `seeds` minus the base sidecar's leaves with the base bundle in the unit, the requires
+# block of what it converges on, and the self-check behind the base. Answers 1 when that compiles (or fails only
+# on a RETIRED name): its words said, _dl_pb_* set. 0 when there is no base bundle (nothing touched); 2 when it
+# does not compile there: its words dropped, the bundle at `out_path` as that check left it (the caller puts the
+# alone one back). CHANGELOG [6.8.0]
+fn _distlib_profile_retry(pkg_name, out_path, deps_path, seeds, named_deps, rb, rn): i64 {
+    var ek = _dl_embed_key;
+    var es = _dl_embed_sel;
+    var base = _distlib_profile_base(pkg_name);   # may build it (cmd_distlib(0)) — visible, before the capture
+    _dl_embed_key = ek;
+    _dl_embed_sel = es;
+    if (base == 0) { return 0; }
     var bl = _dep_read_sidecar(_path_swap_ext(base, ".deps"));
     var own = vec_new();
     var i = 0;
@@ -928,14 +958,12 @@ fn _distlib_profile_on_base(pkg_name, out_path, real_path, leaves, seeds, named_
         _dl_pb_added = added;
         _dl_pb_base = base;
         _dl_pb_sc = r1;
+        _dl_pb_req = 1;
         return 1;
     }
     _distlib_quiet_end(q, 0);
     _err_count = e0;   # what the dropped check named is not this run's error
-    _distlib_alone_back(a_names, a_masks, a_skip, a_buf, a_n);
-    _dl_pb_sc = 1;
-    if (_distlib_rewrite(out_path, ab, an) != 0) { return 0 - 1; }
-    return 0;
+    return 2;
 }
 
 # Put the alone check's answer back (_distlib_profile_on_base): its verify's names, masks and agnos skip, and
@@ -1017,6 +1045,32 @@ fn _distlib_quiet_end(q, say): i64 {
     if (say == 1) { _cbt_relay_file(_dl_q_path); }
     sys_unlink(_dl_q_path);
     _cbt_scratch_untrack(_dl_q_path);
+    return 0;
+}
+
+# End the capture `q` began, keeping what it holds: answers the bytes (0 = none), their count at *np — said later
+# by _distlib_quiet_say, or dropped. A profile's verify is captured this way (cmd_distlib): its words are said
+# only once it is known that its base-bundle check does not stand, and no capture is open while the base bundle
+# is built. CHANGELOG [6.8.0]
+fn _distlib_quiet_take(q, np): i64 {
+    store64(np, 0);
+    if (q != 1) { return 0; }
+    sys_dup2(_dl_q_err, 2);
+    sys_close(_dl_q_err);
+    var b = file_read_whole(_dl_q_path, np);
+    sys_unlink(_dl_q_path);
+    _cbt_scratch_untrack(_dl_q_path);
+    if (b == 0 || load64(np) <= 0) {
+        store64(np, 0);
+        return 0;
+    }
+    return b;
+}
+
+# Say what _distlib_quiet_take kept: b[0, n) to stderr.
+fn _distlib_quiet_say(b, n): i64 {
+    if (b == 0 || n <= 0) { return 0; }
+    _io_write_full(STDERR_FD, b, n);
     return 0;
 }
 

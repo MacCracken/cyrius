@@ -407,6 +407,7 @@ fn _distlib_verify_fail(what, path): i64 {
 # the unit could not be built or compiled — the sidecar is then NOT verified and must not be
 # published as if it were. `named_deps` is the manifest's `[deps.<name>]` set (a cstr vec).
 fn _distlib_verify_leaves(leaves, out_path, named_deps): i64 {
+    _dl_vnosym = 0;
     var root = _distlib_stdlib_root();
     if (root == 0) {
         # 6.6.18 (D4): the verify is the ONLY authority now — nothing else can vouch for the set.

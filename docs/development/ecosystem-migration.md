@@ -38,7 +38,9 @@ does or builds; never a per-repo worklist.*
 
 - A profile whose modules use the base bundle's types, constants or fns — one that does not compile alone — is checked
   behind `dist/<pkg>.cyr`, as a consumer lists them, and passes `distlib --all`, `--check` and `distlib <P>` where 6.7.24
-  exited 1 with `the generated bundle does not compile`. One line says so (`... checked behind the base bundle ...`).
+  exited 1 with `the generated bundle does not compile` (or, for a qualified `Enum.NAME` of the base's enum, with the
+  sidecar verify's `... and no symbol is missing — sidecar NOT written`). One line says so (`... checked behind the base
+  bundle ...`).
 - Its sidecar `dist/<pkg>-<P>.deps` and its requires block now name only the leaves it adds beyond `dist/<pkg>.deps`:
   regenerate with `cyrius distlib --all` (`--check` reads the committed profile STALE until you do). A consumer keeps
   listing `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr` in `[deps.X] modules`.
