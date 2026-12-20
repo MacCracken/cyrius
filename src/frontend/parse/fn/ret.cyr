@@ -884,6 +884,7 @@ fn _PARSE_RETURN_ARMS(S): i64 {
     # stdlib convention: `Str` values are 16-byte heap structs
     # passed around as pointers, not by-value).
     if (_cur_fn_ret_sid > 0 && _ret_stash() > 0) { return _ret_struct_big(S); }   # 6.7.6: out of this body
+    if (_ret_dst() >= 0) { return _ret_struct_big(S); }   # 6.8.0: a replayed body's, into its call's receive
     # v5.10.45 Phase 1 — int-class 16B struct pair-return.
     # Fires when the current fn is annotated `: StructName` with
     # STRUCTSZ in [9,16] AND the struct sid != Str's sid AND the

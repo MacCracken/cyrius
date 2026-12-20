@@ -631,6 +631,8 @@ fn _fnst_save(S): i64 {
     store64(b + 256, _inl_xs);
     store64(b + 264, _inl_bytes);
     store64(b + 272, _lb_li);           # ... and the vector being built is the enclosing fn's: its slot names another here
+    store64(b + 280, _inl_dst);         # 6.8.0: ... and the aggregate a replayed `return` copies its struct into
+    store64(b + 288, _inl_rcls);
     store64(b + 304, _cur_fn_has_defer);
     store64(b + 312, _cur_iself_sid);   # 6.7.0 (A4): kept, not cleared — a closure inherits it
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
@@ -649,6 +651,8 @@ fn _fnst_save(S): i64 {
     _inl_end = 0 - 1;
     _inl_tk = 0;
     _lb_li = 0 - 1;
+    _inl_dst = 0 - 1;
+    _inl_rcls = 0;
     _cur_fn_has_defer = 0;
     S64(S + 0x18F840, 0);
     return b;
@@ -682,6 +686,8 @@ fn _fnst_restore(S, b): i64 {
     _inl_xs = load64(b + 256);
     _inl_bytes = load64(b + 264);
     _lb_li = load64(b + 272);
+    _inl_dst = load64(b + 280);
+    _inl_rcls = load64(b + 288);
     _cur_fn_has_defer = load64(b + 304);
     _cur_iself_sid = load64(b + 312);
     _tcp_base = load64(b + 320);

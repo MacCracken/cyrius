@@ -6850,17 +6850,26 @@ method takes it too (`c.at(i)`), and a generic passes it to its instances. The c
 arguments run once each, in order, before the body's work; a `return` leaves the body, not the caller; a local starts
 afresh each time; and the body's names are its own, not the caller's.
 
+**Struct parameters and struct results (6.8.0; they were refused, `struct/aggregate parameter` and `fn returns a struct
+over 8 bytes`):** a struct, `Str` or tuple parameter is taken, and so is a struct result of any size. The copy copies
+what the call copies: a struct parameter over 8 bytes is the body's own copy, made when its argument is reached (a later
+argument that writes the struct is not seen, and the body's writes never reach the caller's), and a result is copied
+into what receives the call — `var d: V3 = sub(a, b);`, `d = sub(a, b);`, an argument, a field `sub(a, b).x`, an
+operator's operand, `return sub(a, b);` — from any `return` the fn may write (a local, a parameter, a `*S` and its
+dereference, `&s`, a call or an operator giving the struct). On every target, PE included. What still stays a call:
+the operator form of an operator fn (`a - b`) and a method returning a struct over 8 bytes (`o.m()`), and in an `async
+fn` a fn returning 9 to 16 bytes.
+
 **What it refuses is still called, and warned** with `#inline ignored: ` and the reason: `fn takes more than 6
 parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `?` ``, `body has a defer/secret block`,
-`body has inline asm`, `body has an await`, `struct/aggregate parameter` (pass a `*T`), `fn returns a struct over 8
-bytes`, `fn has parameter defaults`, `fn is variadic`, `locals take more than 512 bytes`, `an array of the body has
-static storage`, and an `async fn`'s own.
+`body has inline asm`, `body has an await`, `fn has parameter defaults`, `fn is variadic`, `locals take more than 512
+bytes`, `an array of the body has static storage`, and an `async fn`'s own.
 
 A few calls of a fn it takes stay calls, with no warning: one at top level, one of a fn inside its own body, one
 written deeper than three copies inside each other, and, in a very large fn, those past 256 KB of copies. The address
 of an `#inline` fn (`&hmax`) is an ordinary fn's. Small generic fns and fns with a vector parameter are copied without
-being asked, within the limits of 6.7.22; one whose array has static storage is called since 6.7.23, for each copy had a
-buffer of its own.
+being asked, within the limits of 6.7.22 (a struct parameter keeps a small generic a call); one whose array has static
+storage is called since 6.7.23, for each copy had a buffer of its own.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression

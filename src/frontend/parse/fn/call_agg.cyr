@@ -91,26 +91,43 @@ fn _agg_temp_t(S, n, ty): i64 {
 # args; aarch64: X8, after them), every user arg through the callee gates, the call, and for a
 # rax:rdx return the pair store. The result lands in the aggregate whose field-0 slot is `dst`.
 # Shared by PARSE_VAR's two receives and every call site below that used to have no destination.
+# ⛔ 6.8.0 — OR THE CALLEE'S BODY, REPLAYED HERE, WHEN IT ASKED (`#inline`): every receive of a struct result comes through
+# here, so `var d: V3 = sub(a, b);`, `d = sub(a, b);`, `take(sub(a, b))`, `sub(a, b).x` and the expression's own temp
+# (`_fnc_agg`) replay it alike. Over 16 bytes the body's `return` copies its value into `dst` (`_inl_dst`); 9 to 16
+# bytes it leaves rax:rdx and 8 or less rax, stored below as after the call. A small generic, replayed unasked
+# elsewhere, stays a call here. CHANGELOG [6.8.0]
 fn _struct_call_emit(S, fi, noff, dst): i64 {
     var cls = _ret_agg_class(S, fi);
-    var n0 = 0;
-    if (cls == 2) { if (_AARCH64_BACKEND == 0) {
-            EFLADDR(S, dst);
-            EPUSHR(S);
-            n0 = 1;
-        } }
-    var n = _owncall_args(S, fi, noff, n0);
-    if (cls == 2) { if (_AARCH64_BACKEND == 1) { EFLADDR_X8(S, dst); } }
-    var tgt = L64(_fnt_offsets + fi * 8);
-    if (tgt >= 0) { ECALLTO(S, tgt); }
-    else { ECALLFIX(S, fi); }
-    ECALLCLEAN(S, n);
+    if (_sce_inl(S, fi, noff, dst) == 0) {
+        var n0 = 0;
+        if (cls == 2) { if (_AARCH64_BACKEND == 0) {
+                EFLADDR(S, dst);
+                EPUSHR(S);
+                n0 = 1;
+            } }
+        var n = _owncall_args(S, fi, noff, n0);
+        if (cls == 2) { if (_AARCH64_BACKEND == 1) { EFLADDR_X8(S, dst); } }
+        var tgt = L64(_fnt_offsets + fi * 8);
+        if (tgt >= 0) { ECALLTO(S, tgt); }
+        else { ECALLFIX(S, fi); }
+        ECALLCLEAN(S, n);
+    }
     SESTYPE(S, 0);   # 6.7.9: PARSE_FNCALL's D3 reset — `mk(1.5).a * 2` kept the f64 argument's type
     if (cls == 1) { EFLSTORE_STRUCT_INT_PAIR(S, dst); }
     # 6.6.12: a struct result in rax — a <= 8 B struct's bytes (`dst` inline), or a `Str` handle
     # (`dst` pointer-mode, see `_struct_call_into`). Only `_call_field` asks for this class.
     if (cls == 0) { if (GFRS(S, fi) > 0) { EFLSTORE(S, dst); } }
     return 0;
+}
+# 1 = the call of `fi` at the cursor (just past its `(`) was replayed, its struct result bound for `dst` (above).
+fn _sce_inl(S, fi, noff, dst): i64 {
+    if (fi < 0) { return 0; }
+    var rec = GFINL(S, fi);
+    if (rec == 0) { return 0; }
+    if ((_inl_w(rec, 0) & 1) == 0) { return 0; }
+    if (_inl_can(S, fi, 0) == 0) { return 0; }
+    _inl_call(S, fi, noff, 0, dst);
+    return 1;
 }
 
 # `IDENT ( args )` at the cursor, for a callee `_ret_agg_class` accepts: allocate a temp, emit

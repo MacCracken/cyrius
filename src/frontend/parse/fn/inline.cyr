@@ -12,8 +12,17 @@
 #   frame slots, 3 the frame slots and 4 the jump targets its body took, 5 `_cur_iself_sid`, 6 `_impl_tnoff`, 7 GMOD, 8 `_cur_ii`,
 #   9 `_fs_ever`;
 #   then from word 12, 8 for each parameter: 0 its name, 1 its width in slots, 2 its SLTYPE, 3 its slot's marks (GLMARKS), 4 its slice-width word
-#   (a pointer's step, a narrow integer's sign), 5 a declared scalar's name (`_dsc_tn`), 6 its slot from the first.
+#   (a pointer's step, a narrow integer's sign), 5 a declared scalar's name (`_dsc_tn`), 6 its slot from the first, 7 the
+#   slot its address arrives in when it is a struct the prologue copies (6.8.0), else -1.
 # CHANGELOG [6.7.23]
+# ⛔ 6.8.0 — A STRUCT PARAMETER IS BOUND AS ITS PROLOGUE LEFT IT. Over 8 bytes the caller passes the struct's address and
+# the prologue copies it into a frame aggregate that takes the parameter's name, the pointer's slot renamed -1
+# (`_sptr_params_localize`, which runs before this capture), so the record read that slot as a filler, counted one
+# parameter short and the fn was never replayed: `#inline` on `fn len2(a: V3): f64` was "#inline ignored:
+# struct/aggregate parameter". Such a parameter is recorded as its copy (word 6, with its span and type) and the slot its
+# address arrives in (word 7); word 2 is then the window the parameters and their copies take. The replay copies the
+# argument in as the prologue does (`_inl_param_in`). issues/2026-12-19-inlined-struct-returns-and-float-locals-in-
+# registers.md. CHANGELOG [6.8.0]
 fn _inl_w(rec, i): i64 { return load64(rec + i * 8); }
 fn _inl_pw(rec, k, w): i64 { return load64(rec + 96 + k * 64 + w * 8); }
 fn _inl_capture(S, pc): i64 {
@@ -22,7 +31,7 @@ fn _inl_capture(S, pc): i64 {
     var r = alloc(96 + np * 64);
     store64(r, 0);
     store64(r + 8, pc);
-    store64(r + 16, _cur_fn_pslots);
+    store64(r + 16, GFLC(S));   # 6.8.0: the parameters' slots and their copies
     store64(r + 24, 0);
     store64(r + 32, 0);
     store64(r + 40, _cur_iself_sid);
@@ -33,11 +42,18 @@ fn _inl_capture(S, pc): i64 {
     var k = 0;
     var li = 0;
     var w = 1;
+    var tq = _cur_fn_pslots;   # 6.8.0: where the next copy's slots start
     while (li < _cur_fn_pslots) {
         var nm = load64(S + 0x5D9D000 + li * 8);
-        if (nm == 0 - 1) { w = w + 1; }   # a wide parameter's anonymous filler
-        else {
-            if (k < np) { _inl_cap_one(S, r + 96 + k * 64, li, nm, w); }
+        if (nm == 0 - 1) {
+            if (_inl_cap_copied(S, li) == 1) {   # 6.8.0: a struct the prologue copied, named on its copy
+                tq = _inl_cap_copy(S, r, k, li, tq);
+                if (tq < 0) { store64(r + 8, 0 - 1); return r; }
+                k = k + 1;
+                w = 1;
+            } else { w = w + 1; }   # a wide parameter's anonymous filler
+        } else {
+            if (k < np) { _inl_cap_one(S, r + 96 + k * 64, li, nm, w); store64(r + 152 + k * 64, 0 - 1); }
             k = k + 1;
             w = 1;
         }
@@ -56,6 +72,25 @@ fn _inl_cap_one(S, p, li, nm, w): i64 {
     if (GLDSC(S, li) == 1) { store64(p + 40, L64(_dsc_tn + li * 8)); }
     store64(p + 48, li);
     return 0;
+}
+# 1 = parameter slot `li`, named -1, is a by-value struct the prologue copied (`_sptr_param_in`), not a filler.
+fn _inl_cap_copied(S, li): i64 {
+    if (_local_is_sptr_param(S, li) == 0) { return 0; }
+    if (_is_ptr_param(S, li) == 1) { return 0; }
+    return 1;
+}
+# Parameter `k` of record `r`, a struct whose address arrives in slot `li`: its copy is the next aggregate at or above
+# slot `tq` (the prologue copies them in order, each (n - 1) fillers then the slot that takes the name). The slot past
+# the copy, or -1 when there is none.
+fn _inl_cap_copy(S, r, k, li, tq): i64 {
+    var t = tq;
+    while (t < GFLC(S) && load64(S + 0x5D9D000 + t * 8) == 0 - 1) { t = t + 1; }
+    if (t >= GFLC(S)) { return 0 - 1; }
+    if (_inl_w(r, 1) <= 6) {   # the record holds the parameters (`np`)
+        _inl_cap_one(S, r + 96 + k * 64, t, load64(S + 0x5D9D000 + t * 8), GLSPAN(S, t));
+        store64(r + 152 + k * 64, li);
+    }
+    return t + 1;
 }
 # Parameter `k` of the body about to be replayed, bound in the window from slot `lo`.
 fn _inl_bind_param(S, rec, k, lo): i64 {
@@ -433,7 +468,7 @@ fn _ila_plan(S, fi, noff, rec, slot0, p0): i64 {
     var k = 0;
     while (k < pc) {
         var t = _inl_pw(rec, k, 2);
-        if (_is_simd_any(S, t) == 1) { return 0; }   # a vector: `_inl_simd_arg`
+        if (t < 0) { return 0; }   # a vector (`_inl_simd_arg`), or a struct (copied in, 6.8.0)
         if (t > 0) { if (t < 8) { return 0; } }      # `v: i8`: the read narrows the stored word
         k = k + 1;
     }
@@ -670,10 +705,40 @@ fn _ila_close(S, r): i64 {
 # where `pk` (a small generic or a fn with a vector parameter, replayed unasked, or an `#inline` one) reads
 # `load64(&x)`. Such an address is dead at the body's `return`, as the call's is, so the caller keeps the flag it had;
 # what an ARGUMENT takes the address of is the caller's, wherever it is read (`_ila_x`). CHANGELOG [6.7.23]
+# ⛔ 6.8.0 — AND A STRUCT OVER 8 BYTES IS ITS CALLEE'S RESULT, WHERE THE CALL'S RECEIVE PUTS IT. Such a fn was never
+# replayed ("#inline ignored: fn returns a struct over 8 bytes"). A replay carries its class: over 16 bytes the
+# `return` copies its value into the aggregate the call's receive gave it (`_inl_dst`, `_struct_call_emit`'s `dst`)
+# where the callee copies it through the hidden result pointer, and 9 to 16 bytes it loads rax:rdx as the callee does,
+# which the receive stores as after the call. Each `return` the definition takes (a local, a parameter, a handle, a
+# `*S` and its dereference, `&s`, a call or an operator returning the struct) is taken here by the same arms.
+# `_inl_dnext` hands `dst` from `_inl_call` to the body. CHANGELOG [6.8.0]
 var _inl_rfi = 0 - 1;
+var _inl_dst = 0 - 1;    # the replay being parsed returns a struct over 16 bytes into this aggregate; -1 = none
+var _inl_rcls = 0;       # its struct class carried (`_ret_agg_class`: 2 or 1), 0 = none
+var _inl_dnext = 0 - 1;
+# The aggregate a `return` of the body being replayed copies its struct into, or -1 (no replay, or a closure written in
+# its body, `_inl_end` -1 there, or a class it does not carry).
+fn _ret_dst(): i64 {
+    if (_inl_end < 0) { return 0 - 1; }
+    if (_inl_rcls != 2) { return 0 - 1; }
+    return _inl_dst;
+}
+# 1 = the `return` being parsed is a replayed body's whose struct class it carries (2 or 1), so the arms that judge a
+# struct value by the fn's class (`_ret_ptr_src`) serve it as they serve the definition.
+fn _ret_inl_cls(): i64 {
+    if (_inl_end < 0) { return 0; }
+    if (_inl_rcls == 0) { return 0; }
+    return 1;
+}
 fn _inl_replay_body(S, fi, lo, ilr): i64 {
     var cx[40];
     _inl_ctx(S, GFINL(S, fi), &cx);
+    var sdst = _inl_dst;
+    var scls = _inl_rcls;
+    _inl_rcls = _ret_agg_class(S, fi);
+    _inl_dst = _inl_dnext;
+    _inl_dnext = 0 - 1;
+    if (_inl_rcls == 2) { if (_inl_dst < 0) { _inl_rcls = 0; } }
     var slo = _inl_lo;
     var fsh = _fs_hide(S);
     _inl_lo = lo;
@@ -698,6 +763,8 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     _inl_tk = 0;
     _cur_fn_ret_sid = _inl_ret_sid(S, fi);
     _cur_fn_ret_pair = 0;
+    if (_inl_rcls != 0) { _cur_fn_ret_sid = GFRS(S, fi); }   # 6.8.0
+    if (_inl_rcls == 1) { _cur_fn_ret_pair = 1; }
     if (_is_simd_any(S, GFRS(S, fi)) == 0) { if (_is_simd_any(S, rs) == 1) { _cur_fn_ret_scalar = 0; } }
     # 6.7.21: nor an f32 caller's rounding; 6.7.23: nor an f64 caller's widening
     if (rs == 0 - 10 || rs == 0 - 9) {
@@ -719,6 +786,8 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     _cur_fn_ret_sid = sid;
     _cur_fn_ret_pair = pair;
     _cur_fn_ret_scalar = rs;
+    _inl_dst = sdst;
+    _inl_rcls = scls;
     if (pn == 1) { _panic = 1; }
     _ila_close(S, ilr);
     return tail;
@@ -775,10 +844,16 @@ fn _inl_flc_release(S, top): i64 {
 # Str into one warned (`_call_arg_one`), but with `#inline` on fc — or with fc a small generic, replayed unasked — the
 # argument was evaluated with neither: the number was read as an address (SIGSEGV). The value is left in the
 # accumulator. CHANGELOG [6.7.23]
+# 6.8.0: and the two a struct parameter meets — a string literal into a `: Str` one is wrapped by `str_from`
+# (`_try_push_str_literal_arg`; without it the body read the literal's bytes as a header) and a bare tag of an enum
+# into a struct is refused (`_eu_tagp`) — as `_call_arg_one` / `_arg_push_snap` meet them. Where the parameter is a
+# struct over 8 bytes the value left is its address, as the call passes it (`_inl_param_in` copies it).
 fn _inl_arg_ra(S, fi, k, noff): i64 {
     _check_int_lit_cstring_arg(S, fi, k, noff);
     _check_str_cstring_arg(S, fi, k, noff);
+    if (_try_push_str_literal_arg(S, fi, k) == 1) { EPOPR(S); return 0; }   # 6.8.0
     var t = GTI(S);
+    if (_eu_mk != 0) { _eu_tagp(S, fi, k); }   # 6.8.0
     if (_try_push_struct_addr_arg(S, fi, k, 0) == 1) { EPOPR(S); }   # `f(s)`, s a struct, into a `*S`: its address
     else { _bx_pcmpe_arg(S, fi, k, noff); }   # PCMPE + 6.7.3's bool check
     _pa_chk(S, fi, k, t, GTI(S));   # 6.7.16 (D97): a pointer to another struct
@@ -821,13 +896,30 @@ fn _inl_arg(S, fi, noff, rec, lo, k): i64 {
     var t = _inl_pw(rec, k, 2);
     if (_is_simd_any(S, t) == 1) { _inl_simd_arg(S, li, _inl_pw(rec, k, 1), t, fi); return 0; }
     _inl_arg_ra(S, fi, k, noff);
-    EFLSTORE(S, li);
+    return _inl_param_in(S, rec, lo, k);
+}
+# The value in the accumulator, what the call passes for parameter `k` of record `rec` (window from `lo`), stored where
+# the body reads it: its slot, or for a struct over 8 bytes (its address) copied into the parameter's copy now, before
+# the next argument is evaluated, as a call's prologue copies what was passed (a later argument that writes the struct
+# is not seen, as the call's `_sarg_snap` makes sure). Its span and type are set for the copy's slot stores; its name
+# waits for `_inl_bind_param`, so no later argument can see it. CHANGELOG [6.8.0]
+fn _inl_param_in(S, rec, lo, k): i64 {
+    var p = _inl_pw(rec, k, 7);
+    var li = lo + _inl_pw(rec, k, 6);
+    if (p < 0) { EFLSTORE(S, li); return 0; }
+    p = lo + p;
+    EFLSTORE(S, p);
+    var t = _inl_pw(rec, k, 2);
+    SLDEP(S, li, GSDEP(S) | _inl_pw(rec, k, 3));
+    SLTYPE(S, li, t);
+    _agc_copy_bytes(S, li, 0 - 1, _AGC_DREF(p), 0 - 1, STRUCTSZ(S, (0 - t) - 1));
     return 0;
 }
 # The call of fn `fi` (named `noff`) by replaying its body's tokens here, the cursor on the first argument; `self` 1: a
 # method's, its receiver in the accumulator and the arguments parameter 1's on. The value is in the accumulator (or the
 # vector / multi-value registers) as the call would leave it. 6.7.23: out of PARSE_FNCALL, for a method call too.
-fn _inl_call(S, fi, noff, self): i64 {
+# 6.8.0: `dst` is the aggregate a struct result over 16 bytes is copied into (`_struct_call_emit`'s), else -1.
+fn _inl_call(S, fi, noff, self, dst): i64 {
     var rec = GFINL(S, fi);
     var lo = GFLC(S);
     # v6.3.38 (A-broad) — the parameters' slots are RESERVED BEFORE the arguments are evaluated, so a nested inline call
@@ -840,10 +932,9 @@ fn _inl_call(S, fi, noff, self): i64 {
     # slot index cannot be matched again.
     _prov_reset();
     var win = GCP(S);
-    if (self == 1) { EFLSTORE(S, lo); }
     # v6.5.52 — the reserved slots are INVALIDATED BEFORE the arguments: those look names up over every slot below
     # GFLC, and an unwritten slot's stale word was read as a NAME OFFSET (measured: `rsi = 0xffffffff`, an old -1
-    # marker handed to STREQ).
+    # marker handed to STREQ). 6.8.0: before `self` too, which a struct's copy-in types (`_inl_param_in`).
     var i = lo;
     while (i < top) {
         SLNAME(S, i, 0 - 1);
@@ -851,6 +942,7 @@ fn _inl_call(S, fi, noff, self): i64 {
         SLTYPE(S, i, 0);
         i = i + 1;
     }
+    if (self == 1) { _inl_param_in(S, rec, lo, 0); }
     # 6.6.10: the call head's inference (by the parameter that carries each type parameter; a struct never gets here — it
     # instantiated), read before an argument's own call replaces it.
     var g0 = _gh_inf0;
@@ -885,6 +977,7 @@ fn _inl_call(S, fi, noff, self): i64 {
         i = i + 1;
     }
     var ti = GTI(S);
+    _inl_dnext = dst;
     _inl_body(S, fi, lo, ilr, g0, g1);
     # v6.5.66 — the whole body has been emitted, so "was this parameter's slot ever read?" is answerable: a copy neither
     # read nor written is NOP'd. That also makes a chain register-resident — the copy's load was the xmm0 clobber between
@@ -902,13 +995,14 @@ fn _inl_call(S, fi, noff, self): i64 {
 # the method's name token and `beg` the chain's first. 1 = done, what follows the call included. CHANGELOG [6.7.23]
 fn _inl_meth(S, fi, noff, nti, beg): i64 {
     if (GFINL(S, fi) == 0) { return 0; }
+    if (_ret_agg_class(S, fi) != 0) { return 0; }   # 6.8.0: `_sc_pre_m` gave a struct result over 8 B its call's temp
     var o = GTI(S);
     STI(S, o + 1);
     if (_inl_can(S, fi, 1) == 0) {
         STI(S, o);
         return 0;
     }
-    _inl_call(S, fi, noff, 1);
+    _inl_call(S, fi, noff, 1, 0 - 1);
     _callee_site_checks(S, fi, noff, nti);
     _pure_effect_warn(S, fi, noff);
     _sc_post(S, fi, noff, beg, 0 - 1);   # a struct of 8 bytes or less: recorded for what receives it
@@ -1026,20 +1120,20 @@ fn _inl_win_end(S, rec, lo, tn): i64 {
 #   - a postfix `?`: its early return would leave what the expression had pushed, for no frame drops it (6.7.20);
 #   - an `await`: in an `async fn` it would suspend the caller inside an expression;
 #   - `defer` / `secret var`, which belong to the fn that registers them (6.6.7), and inline asm, which reads its frame;
-#   - a result over 8 bytes that is a struct: every receive of one is its own call path;
 #   - locals over 512 bytes: the caller keeps them in its frame, recursion and all; and an array with static storage (over
 #     the frame's budget, or CYRIUS_STACK_ARRAYS=0), one buffer for every call, which would be one for every copy.
 # A small generic fn, or one with a vector parameter, is replayed unasked by the old limits (`_inl_auto`), so a program
 # that asks for nothing compiles to the same code - but for a fn whose array has static storage, no longer replayed: each
 # copy had a buffer of its own, so two calls that each add 1 to its first word gave 1 and 1. CHANGELOG [6.7.23]
+# 6.8.0: a struct parameter (it is copied in, `_inl_param_in`) and a struct result over 8 bytes (`_inl_dst`) are taken,
+# where both were refused; a small generic, replayed unasked, still takes no struct parameter (`_inl_param_why`).
+# CHANGELOG [6.8.0]
 fn _inl_ask_why(S, fi, pc, is_async, rec): i64 {
     if (is_async == 1) { return 8; }              # 6.7.14: first — never replayed
     if (_pd_row(fi) != 0) { return 7; }           # 6.7.7 (B6): a call may fill
     if (pc > 6) { return 1; }
     if (GFVA(S, fi) != 0) { return 13; }
     if (GTI(S) - GFBS(S, fi) > 64) { return 2; }
-    if (_inl_param_why(S, 1) != 0) { return 3; }
-    if (_ret_agg_class(S, fi) != 0) { return 11; }
     var i = GFBS(S, fi);
     var e = GTI(S);
     while (i < e) {
@@ -1075,7 +1169,7 @@ fn _inl_auto(S, fi, pc, is_async, rec): i64 {
     if (pc > 2 || is_async == 1) { return 0; }
     if (_pd_row(fi) != 0) { return 0; }
     if (GTI(S) - GFBS(S, fi) > 32) { return 0; }
-    if (_inl_param_why(S, 0) != 0) { return 0; }
+    if (_inl_param_why(S) != 0) { return 0; }
     if (_fs_ever != _inl_w(rec, 9)) { return 0; }   # 6.7.23: an array with static storage was one buffer per copy
     # v6.5.52: a local is allowed for a fn with a vector parameter — the value-form wrappers all declare a scratch
     # (`var r: f32v4; f32v_add(&r, &a, &b, 4); return r;`).
@@ -1129,7 +1223,6 @@ fn _inl_warn(S, why, anoff): i64 {
     if (why == 8) { _inl_async_warn(S, anoff); }
     if (why == 9) { WARN(S, "#inline ignored: body has a postfix `?`", 39); }
     if (why == 10) { WARN(S, "#inline ignored: body has inline asm", 36); }
-    if (why == 11) { WARN(S, "#inline ignored: fn returns a struct over 8 bytes", 49); }
     if (why == 12) { WARN(S, "#inline ignored: body has an await", 34); }
     if (why == 13) { WARN(S, "#inline ignored: fn is variadic", 31); }
     if (why == 14) { WARN(S, "#inline ignored: an array of the body has static storage", 56); }
@@ -1167,6 +1260,7 @@ fn _inl_can(S, fi, p0): i64 {
     if (rec == 0) { return 0; }
     if (GIDEP(S) >= 3 || GINFN(S) != 1) { return 0; }
     if (_fnc_no_inline(S, fi) == 1) { return 0; }
+    if (_inl_coro_pair(S, fi) == 1) { return 0; }   # 6.8.0
     if ((_inl_w(rec, 0) & 1) == 0) { return 1; }
     if (_had_error != 0 || _cur_fn_naked == 1) { return 0; }
     if (_CALL_ARGC_PEEK(S) + p0 != _inl_w(rec, 1)) { return 0; }
@@ -1179,6 +1273,16 @@ fn _inl_can(S, fi, p0): i64 {
     if (GFLC(S) + _inl_w(rec, 3) >= 15360) { return 0; }
     if (L64(S + 0x19E000) - _jie_t + _inl_w(rec, 4) > 1000) { return 0; }
     if (_inl_bytes > 262144 || _inl_xs > 256) { return 0; }
+    return 1;
+}
+
+# 1 = fn `fi` returns a struct of 9 to 16 bytes (rax:rdx) and the fn being parsed is a coroutine body: its replay's
+# `return` loads the pair from a frame slot, which a coroutine's heap frame refuses (EFLLOAD_STRUCT_INT_PAIR's
+# `_ECORO_REFUSE`), so a statement `mk2(4, 5);` that compiled as a call there would have been refused at the callee's
+# line. It stays the call. CHANGELOG [6.8.0]
+fn _inl_coro_pair(S, fi): i64 {
+    if (_cur_fn_coro != 1) { return 0; }
+    if (_ret_agg_class(S, fi) != 1) { return 0; }
     return 1;
 }
 

@@ -11,6 +11,9 @@
 # hop and an 8-byte `self`. The hand-inlined loop went from 135 instructions a pair to 114, the f64-fields form's.
 # A narrow or f32 field, an offset no slot starts at (a packed struct), a global, a capture, a pointer-mode local
 # and every local of a coroutine body (its heap frame ascends) keep the address form.
+# The other part is the call: a fn with a struct parameter or result was never replayed, whatever `#inline` asked. Since
+# 6.8.0 (B2) a marked one is (src/frontend/parse/fn/inline.cyr `_inl_param_in`, `_inl_dst`): its struct parameters and
+# result copied as the call copies them, so `V3_sub(..)` and `len2(..)` by name went from 186 instructions a pair to 157.
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
 #   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
@@ -18,14 +21,18 @@
 #   (2) aarch64, cross-built: the same fns' instruction counts (each fn's size by CYRIUS_SYMS / 4).
 #   (3) the pair loops (every pair takes the `r2 < h2` branch, so the loop is straight-line and its static
 #       instructions, plus those of each fn it calls, are what one pair executes): f64 locals, struct fields
-#       hand-inlined, struct values through an operator and `len2` — ceilings, and one digest for all three.
+#       hand-inlined, struct values through an operator and `len2`, and (6.8.0, B2) the same two fns marked `#inline`
+#       and called by name, replayed with their struct parameters and result copied (`named`: 186 a pair while they were
+#       calls) — ceilings, and one digest for all four.
 #       The 1.25x ratio of the issue's acceptance is printed, not judged, until its last bite.
-#   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos row.
-#   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr passes whole by default and under CYRIUS_IR=3, CYRIUS_DCE=1,
+#   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos rows.
+#   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr and (6.8.0, B2) inline_struct_values.tcyr pass whole by
+#       default and under CYRIUS_IR=3, CYRIUS_DCE=1,
 #       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
 #       their digest under each.
-#   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too.
-#   (7) the crossos row and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
+#   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
+#       replays of struct-valued fns there.
+#   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
 # field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
@@ -38,6 +45,11 @@
 # mutant: ptrmode_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (k >= GLSPAN(S, li)) { return 0 - 1; }" => "" -> "(5) default"
 # mutant: store_as_store_local src/frontend/parse/decl/field.cyr _fld_st_slot "    _IR_REC0(S, IR_RAW_EMIT);\n    _ir_enabled = 0;\n" => "" -> "(5) CYRIUS_IR=3"
 # mutant: coroutine_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (_cur_fn_coro != 0) { return 0 - 1; }\n" => "" -> "(6)"
+# The replay of a struct-valued fn (B2): its struct parameters refused again, so `named` is two calls a pair (3).
+# A replayed pair left as an operator's unstamped left operand (5); a pair fn replayed in a coroutine body (6).
+# mutant: lsc_unstamped src/frontend/parse/expr/term.cyr _lsc_free "    if (cls == 2) { if (t < 0) { return 0; } }" => "    if (cls == 2) { if (t < 0) { return 0; } }\n    if (cls == 1) { if (t < 0) { if (GFINL(S, fi) != 0) { return 0; } } }" -> "(5) default inline_struct_values"
+# mutant: coro_pair_replayed src/frontend/parse/fn/inline.cyr _inl_coro_pair "    if (_cur_fn_coro != 1) { return 0; }" => "    return 0;" -> "(6) replays in a coroutine body"
+# mutant: named_not_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_inl_param_why(S) == 3) { return 3; }" -> "(3) named"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -59,9 +71,13 @@ for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; b
     || { echo "FAIL: $G: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
 chmod +x "$T/cc"
 ROW=tests/tcyr/crossos/struct_field_frame_slots.tcyr
+ROW2=tests/tcyr/crossos/inline_struct_values.tcyr   # 6.8.0 (B2): the replay of struct parameters and results
 [ -f "$ROW" ] || { echo "FAIL: $G: $ROW is missing"; exit 1; }
+[ -f "$ROW2" ] || { echo "FAIL: $G: $ROW2 is missing"; exit 1; }
 N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW")
 [ "$N" -ge 48 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 48) - rows were lost"; exit 1; }
+N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW2")
+[ "$N" -ge 80 ] || { echo "FAIL: $G: only $N rows in $ROW2 (floor 80) - rows were lost"; exit 1; }
 
 # fn <name> of <syms>: "<lo> <hi>" (the next symbol's address), or nothing
 span() { awk -v f="$1" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2"; }
@@ -169,7 +185,11 @@ loop f64 '' 'var dx: f64 = xi - pj.pos.x; var dy: f64 = yi - pj.pos.y; var dz: f
 loop fields '' 'var d: V3; d.x = pi.pos.x - pj.pos.x; d.y = pi.pos.y - pj.pos.y; d.z = pi.pos.z - pj.pos.z; var r2: f64 = d.x * d.x + d.y * d.y + d.z * d.z;'
 loop values 'fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
 fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }' 'var d: V3 = pi.pos - pj.pos; var r2: f64 = len2(d);'
-LOOPS="f64 fields values"
+loop named '#inline
+fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+#inline
+fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }' 'var d: V3 = V3_sub(pi.pos, pj.pos); var r2: f64 = len2(d);'
+LOOPS="f64 fields values named"
 DIG=""
 # ── row 3: a pair's instructions, and one digest ────────────────────────────────────────────────
 for l in $LOOPS; do
@@ -211,13 +231,14 @@ done <<'WANT'
 f64 106
 fields 114
 values 187
+named 157
 WANT
 if [ "$N_f64" -gt 0 ]; then
     echo "  note: (3) struct values / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }') (the acceptance line is 1.25)"
 fi
 
 # ── row 4: CYRIUS_IR=1 builds the default's bytes ───────────────────────────────────────────────
-for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/shape.cyr" "$ROW"; do
+for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/named.cyr" "$T/shape.cyr" "$ROW" "$ROW2"; do
     "$T/cc" < "$s" > "$T/d" 2> /dev/null
     CYRIUS_IR=1 "$T/cc" < "$s" > "$T/i" 2> /dev/null
     if [ -s "$T/d" ] && cmp -s "$T/d" "$T/i"; then ok "(4) $(basename "$s"): CYRIUS_IR=1 builds the default's bytes"
@@ -228,14 +249,17 @@ done
 for mode in default CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_REGALLOC_PICKER_CAP=0; do
     m=$mode
     [ "$m" = default ] && m=CYRIUS_IR=0
-    if env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
-        chmod +x "$T/row"
-        rc=0; (cd "$T" && timeout 60 ./row > row.out 2>&1) || rc=$?
-        if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(5) $mode: $(tail -1 "$T/row.out")"
-        else bad "(5) $mode: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
-    else
-        bad "(5) $mode: $ROW does not compile: $(grep -m1 '^error' "$T/row.err")"
-    fi
+    for rw in "$ROW" "$ROW2"; do
+        rn=$(basename "$rw" .tcyr)
+        if env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$rw" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
+            chmod +x "$T/row"
+            rc=0; (cd "$T" && timeout 60 ./row > row.out 2>&1) || rc=$?
+            if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(5) $mode $rn: $(tail -1 "$T/row.out")"
+            else bad "(5) $mode $rn: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
+        else
+            bad "(5) $mode: $rw does not compile: $(grep -m1 '^error' "$T/row.err")"
+        fi
+    done
     for l in $LOOPS; do
         env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$T/$l.cyr" > "$T/lm" 2> /dev/null
         chmod +x "$T/lm" 2> /dev/null
@@ -285,6 +309,49 @@ if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro.cyr" > "$T/coro" 2> "$T/coro.err" && [ -s "
     else bad "(6) a struct local across awaits: exit $rc, want 0"; fi
 else
     bad "(6) the coroutine probe does not compile: $(grep -m1 '^error' "$T/coro.err")"
+fi
+# 6.8.0 (B2): replays in a coroutine body — a struct result over 16 bytes received, a struct parameter copied in, and a
+# fn returning 9-16 bytes kept a call (the pair's frame load refuses a coroutine frame: replayed, the statement
+# `mk2(4, 5);` was refused at mk2's line, where the call compiles).
+sed -n '1,6p' "$T/coro.cyr" > "$T/coro2.cyr"
+cat >> "$T/coro2.cyr" <<'PROBE'
+struct I3 { a: i64; b: i64; c: i64; }
+struct P2 { a: i64; b: i64; }
+#inline
+fn mk3(a): I3 { var r: I3; r.a = a; r.b = a + 1; r.c = a + 2; return r; }
+#inline
+fn mk2(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+#inline
+fn s3(p: I3): i64 { return p.a * 100 + p.b * 10 + p.c; }
+fn nopark(): i64 { return 0; }
+async fn steps(C): i64 {
+    var v: I3 = mk3(1);
+    var s1 = await nopark();
+    mk2(4, 5);
+    var k = s3(mk3(2));
+    var s2 = await nopark();
+    v = mk3(v.c);
+    return s3(v) + k * 1000;
+}
+fn main(): i64 {
+    alloc_init();
+    var C = steps(0);
+    var r1 = future_force(C);
+    var r2 = future_force(C);
+    var r3 = future_force(C);
+    if (r3 != 234345) { syscall(60, 1); }
+    syscall(60, 0);
+    return 0;
+}
+var e = main();
+PROBE
+if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro2.cyr" > "$T/coro2" 2> "$T/coro2.err" && [ -s "$T/coro2" ]; then
+    chmod +x "$T/coro2"
+    rc=0; timeout 20 "$T/coro2" || rc=$?
+    if [ "$rc" = 0 ]; then ok "(6) replays in a coroutine body: a struct result, a struct parameter, a pair fn kept a call"
+    else bad "(6) replays in a coroutine body: exit $rc, want 0"; fi
+else
+    bad "(6) replays in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro2.err")"
 fi
 
 # ── rows 2 and 7: aarch64, cx, PE ───────────────────────────────────────────────────────────────
@@ -343,11 +410,14 @@ fi
 [ -n "$CXCC" ] && LEGS="$LEGS cx"
 if [ "$WINE" = 1 ]; then LEGS="$LEGS pe"; else echo "  (7) NOT RUN: PE - wine is not installed (cass runs $ROW)"; fi
 for lg in $LEGS; do
-    leg "$lg" "$ROW" "$T/r_$lg"
-    last=$(printf '%s\n' "$OUT" | tail -1)
-    if [ "$RC" = -1 ]; then bad "(7) $lg: $ROW does not compile: $(grep -m1 '^error' "$T/r_$lg.err")"
-    elif [ "$RC" = 0 ] && printf '%s' "$last" | grep -q " passed, 0 failed"; then ok "(7) $lg: $last"
-    else bad "(7) $lg: exit $RC, $last"; printf '%s\n' "$OUT" | grep 'FAIL' | head -3; fi
+    for rw in "$ROW" "$ROW2"; do
+        rn=$(basename "$rw" .tcyr)
+        leg "$lg" "$rw" "$T/r_$lg"
+        last=$(printf '%s\n' "$OUT" | tail -1)
+        if [ "$RC" = -1 ]; then bad "(7) $lg: $rw does not compile: $(grep -m1 '^error' "$T/r_$lg.err")"
+        elif [ "$RC" = 0 ] && printf '%s' "$last" | grep -q " passed, 0 failed"; then ok "(7) $lg $rn: $last"
+        else bad "(7) $lg $rn: exit $RC, $last"; printf '%s\n' "$OUT" | grep 'FAIL' | head -3; fi
+    done
     for l in $LOOPS; do
         leg "$lg" "$T/$l.cyr" "$T/l_$lg"
         if [ "$RC" = 0 ] && [ "$OUT" = "$DIG" ]; then ok "(7) $lg: the $l loop's digest"
@@ -355,6 +425,6 @@ for lg in $LEGS; do
     done
 done
 
-if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — a frame struct's 8-byte fields are its slots ($GATE_ROWS rows)"; exit 0; fi
+if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — a frame struct's 8-byte fields are its slots, and a struct-valued #inline fn is replayed ($GATE_ROWS rows)"; exit 0; fi
 echo "FAIL: $G — $GATE_FAILS check(s) failed"
 exit 1

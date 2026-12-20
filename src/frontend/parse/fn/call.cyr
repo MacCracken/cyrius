@@ -677,13 +677,26 @@ fn _fnc_ptr_sib(S, noff): i64 {
 # reaches the last one. 6.7.7: nor a call that names an argument — the replay binds by position
 # (the one marshaller places names). Out of PARSE_FNCALL's body.
 # CHANGELOG [6.6.20] [6.7.7]
+# 6.8.0: the vector parameter is asked of the replay's record, not of the struct-address mask, which a struct parameter
+# over 8 B and a `*S` / `*V` one set too: on PE those kept every fn that has one a call, where the replay takes them on
+# every other target. CHANGELOG [6.8.0]
 fn _fnc_no_inline(S, fi): i64 {
     if (_TARGET_PE == 1) {
-        if (_smask_args(fi) != 0) { return 1; }
+        if (_fnc_vparam(S, fi) == 1) { return 1; }
         if (_is_simd_any(S, GFRS(S, fi)) == 1) { return 1; }
     }
     if ((GFLG(S, fi) & 2048) != 0) { return 1; }
     if (_pd_named_at(S, GTI(S) - 1) == 1) { return 1; }
+    return 0;
+}
+# 1 = a parameter of fn `fi` (its replay record) is a value-form vector.
+fn _fnc_vparam(S, fi): i64 {
+    var rec = GFINL(S, fi);
+    var k = _inl_w(rec, 1) - 1;
+    while (k >= 0) {
+        if (_is_simd_any(S, _inl_pw(rec, k, 2)) == 1) { return 1; }
+        k = k - 1;
+    }
     return 0;
 }
 
@@ -712,7 +725,7 @@ fn PARSE_FNCALL(S, noff): i64 {
     # local yields as an rvalue (`var k = r;`, `h(r)` into an untyped param), so the two agree.
     # At top level there is no frame to hold it: refused by name. CHANGELOG [6.6.6]
     if (_fnc_agg(S, fi, noff) == 1) { return 0; }   # 6.7.6: out of this body
-    if (_inl_can(S, fi, 0) == 1) { return _inl_call(S, fi, noff, 0); }   # the replay, parse/fn/inline.cyr
+    if (_inl_can(S, fi, 0) == 1) { return _inl_call(S, fi, noff, 0, 0 - 1); }   # the replay, parse/fn/inline.cyr
     # NORMAL CALL PATH — the one marshaller (6.7.7; the gates and their history are at
     # `_call_arg_one`). Args are pushed left to right; ECALLPOPS moves the last ones into the
     # argument registers and leaves the rest on the stack in order. The arity message names the

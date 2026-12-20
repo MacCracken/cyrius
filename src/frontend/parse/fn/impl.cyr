@@ -792,15 +792,17 @@ fn _ret_ann_alt(S, fi): i64 {
 # by NAME with a vector's or f64/f32's type alone, so a struct's SLTYPE was lost (`s.field`
 # mis-parsed) and so was a pointer's bit 56 and step mark (`_sl_marks`): an inlined `p + 1` stepped 1
 # whatever T, and on a `*f32` it was a FLOAT add of the pointer's bits. Such a fn falls back to a call, unless it asked
-# (6.7.23, `ptr` 1): its parameters are bound with every mark their definition gave them.
+# (6.7.23): its parameters are bound with every mark their definition gave them. 6.8.0: one that asked is not asked this
+# at all — a struct parameter is bound and copied in (`_inl_param_in`) — so only a small generic, replayed unasked
+# (`_inl_auto`), still reads it. CHANGELOG [6.8.0]
 # ⛔ 6.6.20 — this walks SLOTS 0.._cur_fn_pslots-1, not parameters 0..pc-1: a wide vector takes
 # GVEC_NSLOTS slots, so after `v: f64v2` the next parameter sits at slot 2 and a by-parameter
 # walk never saw it — `fn sx(v: f64v2, s: Pt)` was replayed and crashed the compiler. Fillers
 # are untyped and never carry bit 56 (every registration writes SLDEP first). CHANGELOG [6.6.20]
-fn _inl_param_why(S, ptr): i64 {
+fn _inl_param_why(S): i64 {
     var li = 0;
     while (li < _cur_fn_pslots) {
-        if (GLPTRP(S, li) == 1) { if (ptr == 0) { return 6; } }
+        if (GLPTRP(S, li) == 1) { return 6; }
         elif (GLTYPE(S, li) < 0) { if (_is_simd_any(S, GLTYPE(S, li)) == 0) { return 3; } }
         li = li + 1;
     }

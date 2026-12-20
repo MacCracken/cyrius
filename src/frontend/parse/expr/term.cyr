@@ -635,14 +635,14 @@ fn _lsc_note(S, fi, beg, t): i64 {
 }
 # A whole free call `name(..)` / `name<..>(..)` at token `ti` (its `(` at `o`) to fn `fi`: a >16 B
 # result is in the temp `_fnc_agg` gave it (none at top level, where the call refused itself); a
-# 9-16 B one in rax:rdx, unless the callee may have been replayed inline (no such pair then).
+# 9-16 B one in rax:rdx. 6.8.0: a replayed one's too — its replay carries the class (`_inl_rcls`), so the
+# pair is there; `mk2(1, 2) + q` with mk2 `#inline` handed the operator an unstamped word (SIGSEGV). CHANGELOG [6.8.0]
 fn _lsc_free(S, ti, o, fi): i64 {
     if (fi < 0) { return 0; }
     var cls = _ret_agg_class(S, fi);
     var t = 0 - 1;
     if (_fnc_lo == o) { if (_fnc_lcp == GCP(S)) { t = _fnc_lt; } }
     if (cls == 2) { if (t < 0) { return 0; } }
-    if (cls == 1) { if (t < 0) { if (GFINL(S, fi) != 0) { return 0; } } }
     return _lsc_note(S, fi, ti, t);
 }
 # The stamped result as operand 0 of operator fn `fi`: its encoding for `_OP_OPERAND_ADDR`. Of 8 B or

@@ -724,14 +724,17 @@ exits p02 96 "P2: copies are by value (a declaration, an assignment, a field)" "
 exits p03 23 "P3: a declaration-zone global copied from a struct literal's tuple field" "${TH}var GH = H { 1, 2, 3, 4 };\nvar G: (i64, i64) = GH.p;\nsyscall(60, G.0 * 10 + G.1);\n"
 exits p04 61 "P4: f64 and bool elements keep their kind" 'fn f(): i64 {\n    var t: (i64, f64, bool);\n    t.0 = 6;\n    t.1 = 0.5;\n    t.2 = true;\n    t.1 *= 2.0;\n    var k = 0;\n    if (t.2) { k = 1; }\n    if (t.1 == 1.0) { k = k + t.0 * 10; }\n    return k;\n}\nsyscall(60, f());\n'
 exits p05 64 "P5: a tuple parameter is the callee's copy (its write never reaches the caller)" 'fn take(t: (i64, i64), k): i64 {\n    t.0 = t.0 + 100;\n    return t.0 * 10 + t.1 + k;\n}\nfn f(): i64 {\n    var t: (i64, i64);\n    t.0 = 5;\n    t.1 = 9;\n    var r = take(t, 1000);\n    return r - 1000 + t.0;\n}\nsyscall(60, f() - 1000);\n'
-# P6: `#inline` on a fn with a tuple parameter falls back to a call (the struct rule, `_inl_param_why`)
+# P6: `#inline` on a fn with a tuple parameter is replayed, the tuple copied in as the prologue copies it (6.8.0: it was
+# a call, warned "#inline ignored: struct/aggregate parameter"); P6b: the copy is the replay's own (its write never
+# reaches the caller), as P5's is the callee's.
 printf '#inline\nfn ti(t: (i64, i64)): i64 { return t.0 * 10 + t.1; }\nfn f(): i64 {\n    var t: (i64, i64);\n    t.0 = 4;\n    t.1 = 2;\n    return ti(t) + ti((t));\n}\nsyscall(60, f());\n' > "$T/p06.cyr"
 build p06
 if [ "$rc" -ne 0 ]; then bad "P6: rc $rc: $(grep '^error' "$T/p06.err" | head -1)"
-elif ! grep -q "#inline ignored: struct/aggregate parameter" "$T/p06.err"; then bad "P6: no '#inline ignored' warning: $(head -1 "$T/p06.err")"
+elif grep -q "#inline ignored" "$T/p06.err"; then bad "P6: refused: $(grep -m1 '#inline' "$T/p06.err")"
 else chmod +x "$T/p06.bin"; got=0; timeout 10 "$T/p06.bin" || got=$?
-    if [ "$got" -eq 84 ]; then ok "P6: \`#inline\` with a tuple parameter: a call (warned), exit 84"; else bad "P6: exit $got, want 84"; fi
+    if [ "$got" -eq 84 ]; then ok "P6: \`#inline\` with a tuple parameter: replayed (no warning), exit 84"; else bad "P6: exit $got, want 84"; fi
 fi
+exits p06b 64 "P6b: an \`#inline\` fn's tuple parameter is its own copy (its write never reaches the caller)" '#inline\nfn take(t: (i64, i64), k): i64 {\n    t.0 = t.0 + 100;\n    return t.0 * 10 + t.1 + k;\n}\nfn f(): i64 {\n    var t: (i64, i64);\n    t.0 = 5;\n    t.1 = 9;\n    var r = take(t, 1000);\n    return r - 1000 + t.0;\n}\nsyscall(60, f() - 1000);\n'
 
 # ── T4: the literal `(a, b)` ───────────────────────────────────────────────────────────────────────
 # C — compatibility (the planners' q1 / q5 / q7 / q8). PARSE_RETURN's own paren-depth comma scan took

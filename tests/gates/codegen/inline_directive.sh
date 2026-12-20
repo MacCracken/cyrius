@@ -24,10 +24,15 @@
 # mutant: question_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 124) { return 9; }" => "" -> "axis2: a #inline with a postfix ?"
 # mutant: loop_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 16 || t == 55 || t == 172) { return 4; }" => "" -> "axis2: a #inline with a while"
 # mutant: warns_always src/frontend/parse/fn/inline.cyr _inl_decide "if (why != 0) {" => "_inl_warn(S, 1, 0);\n    if (why != 0) {" -> "axis2: an HONOURABLE #inline warned"
-# mutant: result_lost src/frontend/parse/fn/inline.cyr _inl_body "_ret_box_f64(S, cfrs);" => "if (_is_simd_any(S, cfrs) == 0) { EMOVI(S, 0); }" -> "axis7: the helpers inlined give"
+# (result_lost: since 6.8.0 the struct-result row of axis 2 meets the lost value first, its pair's rax zeroed.)
+# mutant: result_lost src/frontend/parse/fn/inline.cyr _inl_body "_ret_box_f64(S, cfrs);" => "if (_is_simd_any(S, cfrs) == 0) { EMOVI(S, 0); }" -> "axis2: a #inline with a struct result exits"
 # mutant: asm_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 48) { return 10; }" => "" -> "axis2: a #inline whose body holds inline asm was replayed"
 # mutant: literal_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_int_lit_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a literal, #inline"
 # mutant: str_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_str_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a Str, #inline"
+# mutant: struct_param_refused src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_inl_param_why(S) == 3) { return 3; }" -> "axis2: a #inline with a struct parameter was refused"
+# mutant: struct_result_refused src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_ret_agg_class(S, fi) != 0) { return 15; }" -> "axis2: a #inline with a struct result was refused"
+# mutant: copy_uncaptured src/frontend/parse/fn/inline.cyr _inl_cap_copied "    if (_local_is_sptr_param(S, li) == 0) { return 0; }" => "    return 0;" -> "axis2: a #inline with a struct parameter was refused"
+# mutant: generic_takes_struct src/frontend/parse/fn/inline.cyr _inl_auto "    if (_inl_param_why(S) != 0) { return 0; }" => "    if (_inl_param_why(S) == 6) { return 0; }" -> "axis2: a #inline with no #inline: a small generic given a struct is a call: 0 calls of f$P3 left, expected 1"
 # mutant: caller_pure src/frontend/parse/fn/inline.cyr _inl_ctx "_cur_fn_is_pure = 0;" => "" -> "axis5: a #pure caller is not judged by its own calls alone"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -146,16 +151,43 @@ fn fq(x) { return BOk(3 + bx(x)?); }
 fn main(): i64 { alloc_init(); return load64(fq(0)); }
 var e = main();
 syscall(60, e);'
-refuses "a struct result" "fn returns a struct over 8 bytes" 7 'struct P2 { a: i64; b: i64; }
+# 6.8.0 — a struct parameter and a struct result over 8 bytes are TAKEN, where both were refused ("struct/aggregate
+# parameter", "fn returns a struct over 8 bytes"): no warning, no call of `f` left, the value its call gives. A small
+# generic, replayed unasked, still takes no struct parameter: its struct instance stays a call while its i64 one is
+# replayed (the code a program that asks for nothing gets is unchanged). Values on every target:
+# tests/tcyr/crossos/inline_struct_values.tcyr; the cost: tests/gates/codegen/struct_value_loop_cost.sh.
+takes() { # <label> <expected exit> <fn> <calls of it left> <program>
+  printf '%s\n' "$5" > "$T/w.cyr"
+  CYRIUS_SYMS="$T/w.sym" "$CC" < "$T/w.cyr" > "$T/w" 2> "$T/w.err" || { echo "FAIL inline_directive axis2: a #inline with $1 did not compile: $(grep -m1 error "$T/w.err")"; exit 1; }
+  if grep -q "#inline ignored" "$T/w.err"; then echo "FAIL inline_directive axis2: a #inline with $1 was refused: $(grep -m1 '#inline' "$T/w.err")"; exit 1; fi
+  fa=$(awk -v f="$3" '$2 == f { sub(/^0+/, "", $1); print $1 }' "$T/w.sym")
+  [ -n "$fa" ] || { echo "FAIL inline_directive axis2: a #inline with $1: no symbol $3"; exit 1; }
+  nc=$(objdump -d "$T/w" 2> /dev/null | grep -cE "call +0x$fa\$" || true)
+  [ "$nc" -eq "$4" ] || { echo "FAIL inline_directive axis2: a #inline with $1: $nc calls of $3 left, expected $4"; exit 1; }
+  chmod +x "$T/w"; r=0; "$T/w" || r=$?
+  [ "$r" -eq "$2" ] || { echo "FAIL inline_directive axis2: a #inline with $1 exits $r, expected $2"; exit 1; }
+}
+takes "a struct result" 7 f 0 'struct P2 { a: i64; b: i64; }
 #inline
 fn f(a): P2 { var r: P2 = P2 { a, 4 }; return r; }
 fn main(): i64 { var p: P2 = f(3); return p.a + p.b; }
 var e = main();
 syscall(60, e);'
-refuses "a struct parameter" "struct/aggregate parameter" 7 'struct P2 { a: i64; b: i64; }
+takes "a struct parameter" 7 f 0 'struct P2 { a: i64; b: i64; }
 #inline
 fn f(p: P2): i64 { return p.a + p.b; }
 fn main(): i64 { var p: P2 = P2 { 3, 4 }; return f(p); }
+var e = main();
+syscall(60, e);'
+takes "a struct parameter and result over 16 bytes" 42 f 0 'struct P3 { a: i64; b: i64; c: i64; }
+#inline
+fn f(p: P3, k): P3 { var r: P3 = p; r.c = r.a * k + r.b; return r; }
+fn main(): i64 { var p: P3 = P3 { 4, 2, 0 }; var q: P3 = f(p, 10); return q.c; }
+var e = main();
+syscall(60, e);'
+takes "no #inline: a small generic given a struct is a call" 9 'f$P3' 1 'struct P3 { a: i64; b: i64; c: i64; }
+fn f<T>(x: T, k): i64 { return k + 1; }
+fn main(): i64 { var p: P3 = P3 { 4, 2, 0 }; return f(p, 3) + f(1, 4); }
 var e = main();
 syscall(60, e);'
 refuses "a static array" "an array of the body has static storage" 2 '#inline
