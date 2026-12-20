@@ -230,8 +230,12 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         if (_dl_vbase != 0 && _distlib_splice_file(esb, _dl_vbase) != 0) {
             return _distlib_verify_fail("distlib: sidecar verify cannot read the base bundle", _dl_vbase);
         }
+        # A file operation names the file it failed on — under --check the dist/.check- temp, as `cannot create`
+        # and `cannot read the bundle back` do — so not through _distlib_verify_fail, which says a verdict
+        # against the committed bundle. CHANGELOG [6.8.0]
         if (_distlib_splice_file(esb, out_path) != 0) {
-            return _distlib_verify_fail("distlib: sidecar verify cannot read the bundle", out_path);
+            _err_ctx("distlib: sidecar verify cannot read the bundle", out_path);
+            return 0 - 1;
         }
         var entry = make_path(m, "entry.cyr");
         var esrc = str_data(str_builder_build(esb));

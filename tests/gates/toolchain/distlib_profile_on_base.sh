@@ -71,6 +71,10 @@
 #   R12  (met while writing R11) `distlib --check` names the committed bundle in its verdicts — the [embed]
 #        refusal, the unowned warning, the agnos-only warning, a profile's and a base's sidecar line, a verify
 #        failure — never the dist/.check- temp it regenerates into and deletes
+#   R12b (the dist review of R12) a file operation on that temp still names the temp, the file it failed on: the
+#        verify's own read of dist/.check-<b>.cyr is said as `cannot create` / `cannot read the bundle back` are,
+#        not through _distlib_verify_fail's mapping. No run makes that read fail on demand (distlib writes the temp
+#        and renames it into place; a second run deleting it is a race), so the row reads its call site
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
@@ -81,7 +85,8 @@
 # bundle that failed this run lent to its profiles; the base's own undefined names left to the profile (the cut
 # dropped, or keeping every name); a10: the base's `[lib] embed` unread, every accessor taken as carried, a
 # carried accessor left in the unowned warning, the carrier note unsaid or always singular, a [build]-modules
-# base read as carrying nothing; R12: each --check verdict naming the temp again.
+# base read as carrying nothing; R12: each --check verdict naming the temp again; R12b: the verify's read failure
+# of the temp mapped to the committed bundle.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -109,6 +114,7 @@
 # mutant: check_temp_refusal cbt/commands/distlib/distlib.cyr _distlib_embed_unlisted "str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));" => "str_builder_add_cstr(sb, out_path);" -> "R12: --check: the [embed] refusal"
 # mutant: check_temp_sidecar cbt/commands/distlib/distlib.cyr cmd_distlib "_ow(_distlib_shown_bundle(sidecar_path));" => "_ow(sidecar_path);" -> "R12: --check on R1b's bp2: the base's sidecar line"
 # mutant: check_temp_agnos cbt/commands/distlib/targets.cyr _distlib_target_collect "str_builder_add_cstr(asb, _distlib_shown_bundle(out_path));" => "str_builder_add_cstr(asb, out_path);" -> "R12: --check on an agnos-only failure: the agnos warning"
+# mutant: check_temp_read_mapped cbt/commands/distlib/verify.cyr _distlib_verify_rounds "            _err_ctx(\"distlib: sidecar verify cannot read the bundle\", out_path);\n            return 0 - 1;" => "            return _distlib_verify_fail(\"distlib: sidecar verify cannot read the bundle\", out_path);" -> "R12b: the verify's read failure of the temp"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -709,6 +715,24 @@ grep -q '\.check-' "$W/o" && fail "R12: --check on an agnos-only failure: the wa
 grep -qF 'warn: distlib: dist/ag.cyr: the bundle with its leaves does not compile for x86_64-agnos' "$W/o" \
     || fail "R12: --check on an agnos-only failure: the agnos warning does not name dist/ag.cyr"
 [ "$FAIL" = "$x" ] && echo "  ok R12: --check's refusals, warnings, sidecar lines and verify failures name dist/<b>.cyr, never the dist/.check- temp"
+
+# ── R12b: a file operation on the temp names the temp ───────────────────────────────────────────────────
+# The dist review of R12 (6.8.0): _distlib_verify_fail maps every path it is given, so the verify's own read
+# failure of dist/.check-<b>.cyr — a file distlib wrote, gone only when something removed it — named
+# dist/<b>.cyr, a file the read never touched. It is said against out_path itself, as the other file operations
+# on the temp are (`cannot create`, `write failed`, `cannot read the bundle back for its self-check`). Nothing
+# makes that read fail on demand, so the row reads the call site: the error unmapped, and no mapped one left.
+x=$FAIL
+V=cbt/commands/distlib/verify.cyr
+grep -qF '_err_ctx("distlib: sidecar verify cannot read the bundle", out_path);' "$V" \
+    || fail "R12b: the verify's read failure of the temp is no longer said against out_path ($V)"
+grep -qF '_distlib_verify_fail("distlib: sidecar verify cannot read the bundle"' "$V" \
+    && fail "R12b: the verify's read failure of the temp goes through _distlib_verify_fail, which names dist/<b>.cyr ($V)"
+for e in '"cannot create", out_path' '"distlib: cannot read the bundle back for its self-check", out_path'; do
+    grep -qF "_err_ctx($e)" cbt/commands/distlib/distlib.cyr \
+        || fail "R12b: cbt/commands/distlib/distlib.cyr no longer says _err_ctx($e) — the sibling file operations this row matches"
+done
+[ "$FAIL" = "$x" ] && echo "  ok R12b: a file operation on the --check temp (the verify's read of it) names the temp, the file it failed on"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"
