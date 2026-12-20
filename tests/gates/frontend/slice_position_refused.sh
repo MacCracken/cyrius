@@ -14,7 +14,7 @@
 # got identifier 'u8'` (with an arity cascade at a forward call), a return / field / `*[T]`
 # `expected identifier, got '['`, a declaration-zone global `expected '=', got identifier 'u8'`,
 # `slice<T>` "unknown type 'slice'", a slice of slices `expected ']'`, a type argument "unknown type
-# 'enum'". (issues/2026-10-09-slice-type-outside-fn-local-misdiagnosed.md)
+# 'enum'". (issues/archived/2026-10-09-slice-type-outside-fn-local-misdiagnosed.md)
 #
 #   SR  the issue's repro file VERBATIM: its two declaration-zone lines, each its one named refusal
 #       (2 error lines, at 11 and 12); its parameter snippet verbatim: one error (no `s.len` cascade)

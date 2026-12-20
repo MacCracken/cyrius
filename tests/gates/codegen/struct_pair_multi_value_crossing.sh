@@ -2,7 +2,7 @@
 # tests/gates/codegen/struct_pair_multi_value_crossing.sh — 6.7.7
 #
 # A 9-16 B STRUCT RETURN AND A MULTI-VALUE RETURN MEET IN BOTH DIRECTIONS — ON aarch64 TOO.
-# (issues/2026-10-09-aarch64-struct-pair-and-multi-value-registers-disagree.md)
+# (issues/archived/2026-10-09-aarch64-struct-pair-and-multi-value-registers-disagree.md)
 #
 # cyrius hands back two machine words two ways: a 9-16 B struct (`fn mk(x): P`) in the struct PAIR's
 # registers, a multi-value return (`return (a, b);`, `ret2`) in the multi-value ones. x86_64 / PE /

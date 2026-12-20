@@ -5,7 +5,7 @@
 # does: no `{` / `}` on its inner lines moves the brace depth, and no inner line is a
 # declaration.
 #
-# THE DEFECT (docs/development/issues/2026-10-08-api-surface-multiline-string-desync.md).
+# THE DEFECT (docs/development/issues/archived/2026-10-08-api-surface-multiline-string-desync.md).
 # programs/cyrius_api_surface.cyr's _scan_file walked a file one LINE at a time and restarted
 # every line in code: its brace scan skipped strings, char literals and comments, but each skip
 # stopped at the line's end. A multi-line string (legal cyrius) exposed its inner lines as

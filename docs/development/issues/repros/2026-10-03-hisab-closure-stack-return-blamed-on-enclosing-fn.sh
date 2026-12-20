@@ -5,7 +5,7 @@
 #     a SINGLE value here" (a warning), and
 #   - every `var g = mk(...)` inside a fn is REFUSED: "a `: stack` enum returns two
 #     values — bind both" (an error), although mk returns one value, the closure.
-# Filed with: docs/development/issues/2026-10-03-hisab-closure-stack-return-blamed-on-enclosing-fn.md
+# Filed with: docs/development/issues/archived/2026-10-03-hisab-closure-stack-return-blamed-on-enclosing-fn.md
 # Discovered from hisab (roadmap D082), 2026-09-30; filed 2026-10-03.
 #
 # Usage:   sh 2026-10-03-hisab-closure-stack-return-blamed-on-enclosing-fn.sh <pin>

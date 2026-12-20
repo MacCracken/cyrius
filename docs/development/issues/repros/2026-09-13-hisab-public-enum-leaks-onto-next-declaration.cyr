@@ -22,7 +22,7 @@
 # following `var` leaks exactly like a following `fn`.
 # Filed 2026-09-13 by hisab: its public-surface gate found `_ad_pow` (the declaration after
 # `public enum AdPowLimit`) reachable from a consumer while its 456 private siblings were refused.
-# See docs/development/issues/2026-09-13-hisab-public-enum-leaks-onto-next-declaration.md
+# See docs/development/issues/archived/2026-09-13-hisab-public-enum-leaks-onto-next-declaration.md
 include "lib_min.cyr"
 
 fn main() { return _after_pub_enum(); }

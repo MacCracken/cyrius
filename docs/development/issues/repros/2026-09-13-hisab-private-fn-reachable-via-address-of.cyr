@@ -19,7 +19,7 @@
 # --- end lib_priv.cyr ---
 #
 # Filed 2026-09-13 by hisab while building its public-surface gate for 3.1.0. See
-# docs/development/issues/2026-09-13-hisab-private-fn-reachable-via-address-of.md
+# docs/development/issues/archived/2026-09-13-hisab-private-fn-reachable-via-address-of.md
 include "lib_priv.cyr"
 
 fn main() {

@@ -10,7 +10,7 @@
 # struct-returning call's field (`mkq(1.5).a`, `_struct_call_emit`) skipped the reset too. Both are
 # typed as a free call's now: the method arm runs `_mcall_ret` (the reset, then `_call_ret_marks`)
 # and `_struct_call_emit` the reset. 6.7.0 - 6.7.8, every target. Filed:
-# docs/development/issues/2026-10-09-method-call-result-keeps-last-arg-f64-type.md
+# docs/development/issues/archived/2026-10-09-method-call-result-keeps-last-arg-f64-type.md
 # And the binding (6.7.9, found beside the generic f64 bite): `var ua = p.area();` was an untyped
 # word where `var uf = fa(&p);` is an f64 (v6.5.21) — `_var_rhs_msid` now types it from the method;
 # a method ending a longer chain (`w.v.area()`, `self.v.area()`, `p.ms(1.5).area()`,

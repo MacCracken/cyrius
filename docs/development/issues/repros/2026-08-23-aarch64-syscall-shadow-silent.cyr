@@ -2,7 +2,7 @@
 # emits the WRONG syscall on ELF aarch64. The only diagnostic is a generic
 # "duplicate symbol ... (last definition wins)" warning that reads as cosmetic.
 #
-# Filed with: docs/development/issues/2026-08-23-darshana-aarch64-syscall-shadow-no-diagnostic.md
+# Filed with: docs/development/issues/archived/2026-08-23-darshana-aarch64-syscall-shadow-no-diagnostic.md
 # Discovered from darshana, 2026-08-23, on cycc 6.5.35.
 #
 # Build with `[deps] stdlib = ["syscalls"]`. Two variants, identical but for the

@@ -9,7 +9,7 @@
 # Pass 1's tail loop (`_prescan_tail_loop`, parse/fn/def.cyr) meets the same `}` at module depth — every
 # declaration and statement before it was consumed with its braces balanced — and now reports
 # "unmatched '}' at module scope" there (`_tl_stray_brace`) and stops the build before any body is
-# parsed: one positioned error, no cascade. (issues/2026-10-11-stray-top-level-brace-silently-ends-the-unit.md;
+# parsed: one positioned error, no cascade. (issues/archived/2026-10-11-stray-top-level-brace-silently-ends-the-unit.md;
 # the user's decision 3(a), 2026-10-11)
 #
 #   R  the issue's two files VERBATIM (a.cyr: `main` after the brace; b.cyr: a var, a fn and `main`

@@ -9,7 +9,7 @@
 # folded `5 + 10` = 15 and `~5 * 2` folded `5 * 2` = 10, and the rewind dropped the 0 unary minus had
 # pushed (`1 + -K * 2` was 10; a loop leaked a stack word a turn). 6.6.10 - 6.7.8, every target.
 # `_neg_int` / `_bnot_int` now disarm it (the user's decision 1(c)). Filed:
-# docs/development/issues/2026-10-10-unary-minus-and-not-folded-over-by-literal-operator.md
+# docs/development/issues/archived/2026-10-10-unary-minus-and-not-folded-over-by-literal-operator.md
 #
 #   R  the filed repro, verbatim, exits 0 (7 before the fix: seven wrong values) on x86_64, aarch64
 #      (qemu), cx (cxvm) and PE (wine)

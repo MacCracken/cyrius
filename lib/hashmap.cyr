@@ -81,21 +81,7 @@ enum KeyType {
     KeyTypeU64;
 }
 
-# FNV-1a hash for null-terminated string (cstr keys).
-fn hash_str(s): i64 {
-    if (s == 0) { return 0; }
-    # v6.5.39: seeded basis + finalizer — see lib/hashseed.cyr for why both are needed.
-    var h = 0xCBF29CE484222325 ^ _hm_seed_get();
-    var hi = 0;
-    while (load8(s + hi) != 0) {
-        h = h ^ load8(s + hi);
-        h = h * 0x100000001B3;
-        hi = hi + 1;
-    }
-    return _hm_mix(h);
-}
-
-# FNV-1a hash for Str struct (fat pointer keys).
+# FNV-1a hash for Str struct (fat pointer keys); `hash_str`, a cstr key's, is in lib/hashseed.cyr.
 # Walks str_data for str_len bytes — content-derived, not address-derived.
 # Added v5.4.14 as part of the majra-surfaced Str-key map fix.
 fn hash_str_v(s): i64 {

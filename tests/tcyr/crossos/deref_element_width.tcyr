@@ -36,7 +36,7 @@ fn zero(): i64 {
     return 0;
 }
 
-# ---- R0: the issue's repro (issues/2026-10-08-deref-store-through-narrow-typed-pointer-is-word-store.md)
+# ---- R0: the issue's repro (issues/archived/2026-10-08-deref-store-through-narrow-typed-pointer-is-word-store.md)
 # — it returned 14 (= 2 | 4 | 8). Its body verbatim; the fn is renamed from `main`, which the compiler
 # calls itself and whose return would become this file's exit code, hiding assert_summary's. The
 # program verbatim, `syscall(60, main());` included, is the gate's row DR. ----

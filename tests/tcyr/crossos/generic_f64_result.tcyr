@@ -14,7 +14,7 @@
 # from the fn it reaches; and a generic METHOD binds an f64 V the same way (`p.id(h)`). A bound is
 # met at the type bound: `gf_bnd(h)` calls the f64 impl (it called the i64 impl on the bits). The
 # user's decision 1(e). 6.6.20 - 6.7.8 measured, every target. Filed:
-# docs/development/issues/2026-10-10-generic-call-f64-result-untyped.md
+# docs/development/issues/archived/2026-10-10-generic-call-f64-result-untyped.md
 # Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/generic_f64_result.sh, on the
 # four hardware hosts by the release gate's cross-OS leg. Every f64 expectation is compared as a BIT
 # PATTERN (assert_eq on an f64-typed value), so a float literal on the right is exact; each inferred

@@ -120,7 +120,7 @@ fn _tn_slice_ngt(S, ti): i64 {
 # a struct field, a declaration-zone global (`expected '=', got identifier 'u8'` /
 # `unknown type 'slice'`), a pointer to a slice `*[T]`, a slice of slices and a type argument
 # met generic parse errors. Each is now refused at its `[` / `slice`, once, and the whole type is
-# consumed so nothing cascades. (issues/2026-10-09-slice-type-outside-fn-local-misdiagnosed.md)
+# consumed so nothing cascades. (issues/archived/2026-10-09-slice-type-outside-fn-local-misdiagnosed.md)
 # 1 when token `ti` begins a slice type: `[` or the word `slice` with its `<` (a program's own
 # `struct slice` keeps its name).
 fn _sl_ann_at(S, ti): i64 {

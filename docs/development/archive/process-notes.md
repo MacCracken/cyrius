@@ -8,16 +8,16 @@
 > is `cycc` — the permanent name per the binary-name rule in
 > CLAUDE.md.
 >
-> **For current process discipline**: [`CLAUDE.md`](../../CLAUDE.md)
+> **For current process discipline**: [`CLAUDE.md`](../../../CLAUDE.md)
 > "Doing tasks" / "P(-1)" / "Closeout Pass" sections +
-> [`cycle-discipline.md`](cycle-discipline.md) (evergreen
+> [`cycle-discipline.md`](../cycle-discipline.md) (evergreen
 > operating principles: slot acceptance, bottom-to-top
 > priority, premise-check, cross-host smoke, cycle-close
 > shape).
 >
-> **For current state**: [`state.md`](state.md) — volatile
+> **For current state**: [`state.md`](../state.md) — volatile
 > per-release status. **For shipped work**:
-> [`../CHANGELOG.md`](../../CHANGELOG.md) — canonical source
+> [`../CHANGELOG.md`](../../../CHANGELOG.md) — canonical source
 > of truth.
 
 Development observations across the pre-v5.0.0 phases.

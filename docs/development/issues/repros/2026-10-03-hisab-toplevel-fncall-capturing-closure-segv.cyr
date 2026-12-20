@@ -1,7 +1,7 @@
 # Repro: `fncallN(f, ...)` at TRUE TOP LEVEL dispatches a capturing closure as a
 # bare code pointer and SIGSEGVs. The closure is built and returned by a fn; the
 # same value called from inside ANY fn returns the right answer.
-# Filed with: docs/development/issues/2026-10-03-hisab-toplevel-fncall-capturing-closure-segv.md
+# Filed with: docs/development/issues/archived/2026-10-03-hisab-toplevel-fncall-capturing-closure-segv.md
 # Discovered from hisab, 2026-10-03 (3.3.4 work, cycc 6.6.14).
 #
 # Self-proving -- the exit code is the verdict:

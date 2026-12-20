@@ -285,7 +285,7 @@
 #   DRd pass: those legs' compilers are built from this tree's src); the value file: 64 of 120 fail
 #
 # PL / PLR / PLW / PLD — A POINTER'S STEP DIES WITH THE OPERATOR THAT CONSUMED IT (6.7.9; the user's
-# decision 1(a), 2026-10-11; issues/2026-10-10-pointer-step-leaks-through-operators.md). The step word
+# decision 1(a), 2026-10-11; issues/archived/2026-10-10-pointer-step-leaks-through-operators.md). The step word
 # is the last factor's and only `+` / `-` wrote theirs back, so with `q: *i32` `(x == q) + 100` was 401,
 # `(m & q) + 1` 4, `(-q) + 1` -q + 4, `mk(q).n + 1` 4 (6.6.17-6.7.8, every target). Now a comparison,
 # `&&` / `||`, `* / % << >> >>>`, `& | ^`, unary `-` / `~`, a postfix `?`, an operator fn's result and
@@ -1217,7 +1217,7 @@ rc=0; "$CC" --syntax-only < "$T/tps.cyr" > /dev/null 2> "$T/tps.so.err" || rc=$?
 if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/tps.so.err"; then ok "PL0s: --syntax-only (cyrius lint) reports no error"
 else bad "PL0s: --syntax-only rc $rc: $(grep '^error' "$T/tps.so.err" | head -1)"; fi
 legs tps PL "every operator that consumes a pointer leaves no step, at *i16 / *i32 / *i64 / *Pt; the controls step; a one-byte n + p keeps its values" full
-# PLR: the issue's repro VERBATIM (issues/2026-10-10-pointer-step-leaks-through-operators.md; it exited
+# PLR: the issue's repro VERBATIM (issues/archived/2026-10-10-pointer-step-leaks-through-operators.md; it exited
 # 255, every row wrong) on every leg.
 PLRP=docs/development/issues/repros/2026-10-10-pointer-step-leaks-through-operators.cyr
 [ -f "$PLRP" ] || { echo "FAIL: $G: $PLRP missing"; exit 1; }

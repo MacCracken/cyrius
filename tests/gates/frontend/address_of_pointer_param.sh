@@ -11,7 +11,7 @@
 # all of them). Since 6.6.16 a by-value parameter is copied into its own inline local, so the arm fired
 # only for `*P` parameters — and for a `#naked` fn's by-value one, which keeps it. Now the arm asks
 # `_addr_is_slot_content` (parse/fn/call_args.cyr). The user's decision 2(a). 6.6.6 - 6.7.8 measured, x86_64 /
-# aarch64 / cx / PE. Filed: docs/development/issues/2026-10-10-address-of-pointer-param-over-8b-is-pointee.md
+# aarch64 / cx / PE. Filed: docs/development/issues/archived/2026-10-10-address-of-pointer-param-over-8b-is-pointee.md
 #
 #   R1 the filed repro, verbatim, exits 0 (3 before) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
 #      cx (cxvm) and PE (wine)

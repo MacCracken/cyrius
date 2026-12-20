@@ -70,7 +70,7 @@ fn _fx_key_at_group(g, next): i64 {
     while (1 == 1) {
         var k = _fx_wk(alloc(24), i);
         i = i + 1;
-        if (((_fhm_hash(k) & 127) >> 4) == g) {
+        if (((hash_str(k) & 127) >> 4) == g) {
             store64(next, i);
             return k;
         }
@@ -119,7 +119,7 @@ fn _fx_unreachable(m): i64 {
         if (b != 0) {
             if (b != 255) {
                 var g = i & (0 - 16);
-                var t = (_fhm_hash(load64(keys + i * 8)) & (cap - 1)) & (0 - 16);
+                var t = (hash_str(load64(keys + i * 8)) & (cap - 1)) & (0 - 16);
                 while (t != g) {
                     if (_fhm_empty16(meta, t) != 0) {
                         bad = bad + 1;
@@ -140,7 +140,7 @@ fn _fx_unreachable(m): i64 {
 fn _fx_miss_walk(m, key): i64 {
     var meta = load64(m);
     var cap = fhm_cap(m);
-    var t = (_fhm_hash(key) & (cap - 1)) & (0 - 16);
+    var t = (hash_str(key) & (cap - 1)) & (0 - 16);
     var n = 1;
     while (n <= cap / 16) {
         if (_fhm_empty16(meta, t) != 0) { return n; }

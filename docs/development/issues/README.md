@@ -279,10 +279,13 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (0)
 
 
-**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (2)
+**6.8.0 — the first release after v6.7.x (roadmap_6.md)** (5)
 
 - [`pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates](2026-10-22-pam-nullok-empty-password-authenticates.md)
+- [A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused](2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
+- [An indirect call judges only a by-value struct argument as the direct call does](2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md)
 - [An inlined fn that returns a struct still calls, and a float local goes back to memory after each statement — open (performance)](2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
+- [Three small refactors the 6.7.x closeout could not take: each changes the compiler's bytes — open (refactor)](2026-12-19-three-refactors-that-change-the-compilers-bytes.md)
 
 **Open by design — placed arcs, not bugs** (6)
 
@@ -293,12 +296,10 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (4)
+**Unplaced** (2)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
-- [A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused](2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
-- [An indirect call judges only a by-value struct argument as the direct call does](2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md)
 
 ## Recommended security floor
 

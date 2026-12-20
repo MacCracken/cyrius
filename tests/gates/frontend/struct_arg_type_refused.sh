@@ -544,7 +544,7 @@ fn go(): i64 { ${PQ} var b: Box<Pt> = mk1(p); return gx<Pt>(&b) * 100 + vp(&b) *
 # The filed repro, verbatim (issues/archived/2026-10-08-generic-inference-through-generic-struct-param.md).
 RP="docs/development/issues/repros/2026-10-08-generic-inference-through-generic-struct-param.cyr"
 accept "R18f the filed repro, verbatim" "$(cat "$RP")" 8 "$(sed 's/gx(b)/gx<Pt>(b)/' "$RP")"
-# The 6.7.9 filed repro, verbatim (issues/2026-10-10-pointer-into-byvalue-generic-carrier-runs-base.md):
+# The 6.7.9 filed repro, verbatim (issues/archived/2026-10-10-pointer-into-byvalue-generic-carrier-runs-base.md):
 # `gx(&b)`, a `*Box<Pt>` local and a `*Box<Pt>` parameter — 128 before (each read 4).
 RP2="docs/development/issues/repros/2026-10-10-pointer-into-byvalue-generic-carrier-runs-base.cyr"
 accept "R18h the 6.7.9 filed repro, verbatim (was 128)" "$(cat "$RP2")" 248 "$(sed 's/ gx(/ gx<Pt>(/g' "$RP2")"

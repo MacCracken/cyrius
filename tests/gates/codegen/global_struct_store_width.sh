@@ -8,7 +8,7 @@
 # form of such a value overwrote the next 5 / 3 / 2 / 1 bytes of globals, silently, on every
 # backend. EVSTORE_W now stores those widths as 4 + 2 + 1 pieces (x86 `_ESTORE_ODD_RCX`, aarch64
 # `_ESTORE_ODD_X1`, cx `_CX_STORE_ODD`). Filed:
-# docs/development/issues/2026-10-09-global-odd-size-struct-store-overwrites-next-global.md
+# docs/development/issues/archived/2026-10-09-global-odd-size-struct-store-overwrites-next-global.md
 #
 # The runtime half is tests/tcyr/crossos/global_struct_store_width.tcyr — every struct size 1..16
 # and every store form (its header carries the analysis: which store path each form takes, and why
@@ -19,7 +19,7 @@
 #   R0 6.7.9 — the ZERO-size filing's repro, verbatim (`struct E { }`; G owns no bytes, so N1 starts
 #      AT G): exits 77 on the same legs. EVSTORE_W's width 0 took the 8-byte fallback; the store
 #      helper `_asg_store_slot` (parse/assign.cyr) now stores nothing at width 0. Filed:
-#      docs/development/issues/2026-10-09-zero-size-struct-global-store-overwrites-neighbour.md
+#      docs/development/issues/archived/2026-10-09-zero-size-struct-global-store-overwrites-neighbour.md
 #   T  the values file on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu),
 #      cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived from the file (one row per
 #      `gs_row(` call or top-level `assert_eq(`; on cx without the `#ifndef CYRIUS_TARGET_CX` blocks)

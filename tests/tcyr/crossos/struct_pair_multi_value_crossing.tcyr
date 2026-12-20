@@ -1,7 +1,7 @@
 # struct_pair_multi_value_crossing.tcyr — 6.7.7. A 9-16 BYTE STRUCT RETURN AND A MULTI-VALUE RETURN
 # MEET IN BOTH DIRECTIONS, AND EVERY CROSSING CARRIES THE SECOND WORD.
 #
-# ⛔ THE DEFECT (issues/2026-10-09-aarch64-struct-pair-and-multi-value-registers-disagree.md). cyrius
+# ⛔ THE DEFECT (issues/archived/2026-10-09-aarch64-struct-pair-and-multi-value-registers-disagree.md). cyrius
 # hands back two machine words two ways: a 9-16 B struct (`fn mk(x): P`) in the struct PAIR's
 # registers, a multi-value return (`return (a, b);`, `ret2`) in the multi-value ones. On x86_64 /
 # PE / Mach-O x86 both are rax:rdx; on aarch64 (ELF, Mach-O arm64, the native fork) the pair is

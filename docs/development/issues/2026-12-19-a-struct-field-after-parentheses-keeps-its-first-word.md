@@ -1,7 +1,7 @@
 # A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused
 
 **Status:** 🟡 **OPEN** — reproduced 2026-12-19 on the icall lane's last commit (`23367de37`), x86_64, aarch64 (qemu) and cx (cxvm).
-**Placement:** unplaced — the user's. Found by the fix step of 6.7.23's lane icall.
+**Placement:** 6.8.0 — placed at the 6.7.x closeout, 2026-12-19 (the agent's default, told to the user: it changes what compiles) — never 7.x. Found by the fix step of 6.7.23's lane icall.
 **Discovered:** 2026-12-19, by the fix step of 6.7.23's lane icall (the warning of a callee held in a variable missed `(h).e`). Older than that lane.
 **Severity:** Medium (a silent wrong value).
 **Needs the user's decision:** refuse it as `h.e` is. 6.7.17's D106 and D111 refuse the value and

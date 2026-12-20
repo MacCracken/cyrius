@@ -10,7 +10,7 @@
 # struct-returning call's field (`mkq(1.5).a`, `_struct_call_emit`) skipped the reset too. The method
 # arm now runs `_mcall_ret` (the reset, then `_call_ret_marks`) and `_struct_call_emit` the reset (the
 # user's decision 1(d)). 6.7.0 - 6.7.8, every target. Filed:
-# docs/development/issues/2026-10-09-method-call-result-keeps-last-arg-f64-type.md
+# docs/development/issues/archived/2026-10-09-method-call-result-keeps-last-arg-f64-type.md
 #
 #   R1 the filed repro, verbatim, exits 0 (1 before the fix: r = 0) on x86_64, x86_64 CYRIUS_IR=3,
 #      aarch64 (qemu), cx (cxvm) and PE (wine)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Repro for docs/development/issues/2026-10-10-axis9-trap-detector-matches-prose.md — run from the repo root.
+# Repro for docs/development/issues/archived/2026-10-10-axis9-trap-detector-matches-prose.md — run from the repo root.
 W=$(mktemp -d)
 awk '/^cat > "\$W\/wine9.awk" <<.AWK.$/{f=1;next} f&&/^AWK$/{exit} f{print}' \
     tests/gates/toolchain/gates_never_write_tree.sh > "$W/wine9.awk"

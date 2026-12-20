@@ -10,7 +10,7 @@
 # `&q` on a `*P` local, a `*Q` of 8 B or less and a `*i64` was the slot's address (as in 6.6.5). Since
 # 6.6.16 a by-value parameter is copied into its own inline local, so the arm was left firing only for
 # `*P` parameters (and for a `#naked` fn's by-value one, which keeps it). The user's decision 2(a).
-# Filed: docs/development/issues/2026-10-10-address-of-pointer-param-over-8b-is-pointee.md
+# Filed: docs/development/issues/archived/2026-10-10-address-of-pointer-param-over-8b-is-pointee.md
 # Run on x86_64 / IR / DCE / aarch64 / cx / PE by tests/gates/frontend/address_of_pointer_param.sh
 # (which also holds the `#naked` rows), on the four hardware hosts by the release gate's cross-OS leg.
 # Each row builds its own structs, so a wrong `&q` cannot spill into the next row.

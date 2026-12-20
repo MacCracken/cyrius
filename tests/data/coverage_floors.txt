@@ -35,8 +35,9 @@ lib/fnptr.cyr 9/9
 lib/freelist.cyr 18/18
 lib/fs.cyr 16/16
 lib/grp.cyr 7/10
-lib/hashmap.cyr 30/34
+lib/hashmap.cyr 29/33
 lib/hashmap_fast.cyr 12/12
+lib/hashseed.cyr 1/1
 lib/heap.cyr 21/21
 lib/http.cyr 6/6
 lib/io.cyr 39/43

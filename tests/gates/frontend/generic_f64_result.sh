@@ -14,7 +14,7 @@
 # `_call_ret_marks`, and a generic METHOD binds an f64 V the same way (`_mcall_gen`, and
 # `_var_rhs_msid` for `var w = p.id(h);`, `_var_rhs_mchain` for `var wf = gw.v.id(h);`). The user's
 # decision 1(e). 6.6.20 - 6.7.8 measured, every target.
-# Filed: docs/development/issues/2026-10-10-generic-call-f64-result-untyped.md
+# Filed: docs/development/issues/archived/2026-10-10-generic-call-f64-result-untyped.md
 #
 #   R1 the filed repro, verbatim, exits 0 (7 before: rows 1, 2, 4) on x86_64, x86_64 CYRIUS_IR=3,
 #      aarch64 (qemu), cx (cxvm) and PE (wine)

@@ -78532,7 +78532,7 @@ regenerated (`cyrius pulsar`), 2,042,184 → **1,323,392 B** (−718,792, −35.
   except one name D2 reports (`sys_recvmsg` on x86_64-windows, from mabda's named dep samvada). Base sidecars
   before → after: bayan 13→10, ganita 10→3, mabda 18→12, niyama 9→4, patra 14→14, sandhi 28→18, sankoch 8→7,
   sigil 26→19, vani 21→14, yantra 28→23, yukti 18→3; per profile, in
-  [ecosystem-migration-6.6.18.md](docs/development/ecosystem-migration-6.6.18.md). All 33 gates that invoke distlib
+  [ecosystem-migration-6.6.18.md](docs/development/archive/ecosystem-migration-6.6.18.md). All 33 gates that invoke distlib
   re-run green; `build_config_windows_arm.sh` axis 4 and `cli_pe_file_size_and_sibling_tools.sh` axis 2 now assert
   the named refusal (a snapshot-less run was the only way a non-x86-Linux CLI finished distlib).
 - **Every bundle carries a compile-verified REQUIRES BLOCK, so it is raw-includable** (D5). Most fold modules include
@@ -78556,7 +78556,7 @@ regenerated (`cyrius pulsar`), 2,042,184 → **1,323,392 B** (−718,792, −35.
 - ⚠ **Every producer's `distlib --check` reads STALE at its 6.6.18 pin bump** — that is the regeneration wave. Consumers
   that used `assert` / `bench` or a fold's own leaves only because a producer's sidecar vendored them must declare
   them in their own `[deps] stdlib` until 6.6.19 re-vendors the folds:
-  [docs/development/ecosystem-migration-6.6.18.md](docs/development/ecosystem-migration-6.6.18.md).
+  [docs/development/ecosystem-migration-6.6.18.md](docs/development/archive/ecosystem-migration-6.6.18.md).
 
 ### Poison — P6 (`cyrius fuzz --poison` through an allocator seam)
 

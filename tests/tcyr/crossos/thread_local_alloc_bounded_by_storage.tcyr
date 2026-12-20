@@ -1,7 +1,7 @@
 # thread_local_alloc_bounded_by_storage.tcyr — 6.7.9: the thread-local slot allocator, and every
 # loop over the slots, is bounded by the storage the slots live in, whatever the public var says.
 #
-# THE DEFECT (issues/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md, item 5). Since
+# THE DEFECT (issues/archived/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md, item 5). Since
 # 6.7.6 `const _TLOCAL_MAX_SLOTS` (128) sizes every slot store — the macOS / agnos / foreign-mode
 # arrays, the Windows per-thread block, agnos's `thread_create` stack snapshot — while the public
 # `var TLOCAL_MAX_SLOTS`, kept for the API, still bounded `thread_local_alloc` and the serial

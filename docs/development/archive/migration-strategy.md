@@ -7,17 +7,17 @@
 > v6.4.62; many waves shipped piecemeal — niyama fold v5.9.0, sandhi
 > 1.3.3 v5.10.34, mabda 3.0.1 fold v6.0.45, native TLS v6.0.x, the
 > AGNOS userspace target v6.0.x). For the **current** ecosystem /
-> consumer / pin state see [`docs/ecosystem.md`](../ecosystem.md) and
-> [`state.md`](state.md); for shipped-arc history see
-> [`completed-phases.md`](completed-phases.md) + [`CHANGELOG.md`](../../CHANGELOG.md).
+> consumer / pin state see [`docs/ecosystem.md`](../../ecosystem.md) and
+> [`state.md`](../state.md); for shipped-arc history see
+> [`completed-phases.md`](../completed-phases.md) + [`CHANGELOG.md`](../../../CHANGELOG.md).
 > Kept as a record of the original migration framing, not as live
 > guidance.
 
 > **107 Rust repos. ~980K lines. One language to replace them all.**
 >
 > This document tracks the Rust → Cyrius migration across the entire AGNOS ecosystem.
-> For language development, see [roadmap.md](roadmap.md).
-> For completed work, see [completed-phases.md](completed-phases.md).
+> For language development, see [roadmap.md](../roadmap.md).
+> For completed work, see [completed-phases.md](../completed-phases.md).
 
 ---
 
@@ -330,5 +330,5 @@ TypeScript/Python frontends talk to Cyrius backends over HTTP, JSON-RPC 2.0
 ---
 
 *This document is the source of truth for migration planning.*
-*Language features are tracked in [roadmap.md](roadmap.md).*
-*Completed ports are tracked in [completed-phases.md](completed-phases.md).*
+*Language features are tracked in [roadmap.md](../roadmap.md).*
+*Completed ports are tracked in [completed-phases.md](../completed-phases.md).*

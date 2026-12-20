@@ -13,7 +13,7 @@
 # a lock is only written when a git dep exists, which is every real consumer).
 #
 # Filed 2026-09-13 by hisab (3.0.1 bump). See
-# docs/development/issues/2026-09-13-hisab-deps-relocks-silently-under-unchanged-pin.md
+# docs/development/issues/archived/2026-09-13-hisab-deps-relocks-silently-under-unchanged-pin.md
 set -eu
 PIN="${PIN:-6.6.3}"
 SRC="$HOME/.cyrius/versions/$PIN"

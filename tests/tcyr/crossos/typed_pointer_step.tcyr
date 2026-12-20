@@ -252,7 +252,7 @@ fn generic_returns(): i64 {
 # (6.6.17 - 6.7.8, every target, silent). An operator that produces a plain integer leaves no step
 # (the user's decision 1(a), 2026-10-11): each row is such an integer `+ n` / `- n`, measured
 # against the same expression on `qq`, the untyped copy of q. The `ctl` rows are pointer arithmetic,
-# unchanged. issues/2026-10-10-pointer-step-leaks-through-operators.md
+# unchanged. issues/archived/2026-10-10-pointer-step-leaks-through-operators.md
 struct Hn { n; m; }
 struct Vo { x; }
 fn Vo_add(a, b): i64 { return 10; }
@@ -454,7 +454,7 @@ fn op_rows_Pt(): i64 {
 }
 
 # `p?` reads the Result p points at (tag 0 = Ok, then the payload) and yields the payload — a plain
-# value: `(p?) + 1` stepped sizeof(T) too. issues/2026-10-10-pointer-step-leaks-through-operators.md
+# value: `(p?) + 1` stepped sizeof(T) too. issues/archived/2026-10-10-pointer-step-leaks-through-operators.md
 var QMB[2];
 fn qm_rows(): i64 {
     store64(&QMB, 0);

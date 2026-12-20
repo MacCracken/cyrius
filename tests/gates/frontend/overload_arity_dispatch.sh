@@ -168,7 +168,7 @@ check "literal 0 (NULL) still legal" 11     "$(run "$LIT"'fn main(): i64 { retur
 # the same sibling above the call was judged and `h` ran. Routing hung on definition order.
 # One row per cell of the filing's table (2- / 1-parameter sibling, above / below), the
 # _int arm, both count bounds, a defaulted and a variadic sibling, and the filed repro
-# verbatim (docs/development/issues/2026-10-09-overload-router-forward-target-arity-unjudged.md).
+# verbatim (docs/development/issues/archived/2026-10-09-overload-router-forward-target-arity-unjudged.md).
 # Mutation: put back `if (L64(_fnt_offsets + fi * 8) < 0) { return 1; }` (the GFDS half
 # dropped) and every "below, not routed" row goes NOEMIT; judge the count without
 # `_pd_min` (min = the parameter count) and both defaulted rows drop to 11; move the

@@ -9,7 +9,7 @@
 # `for (i = 0; i < 3; i += 1 2)` built and ran 3 iterations, and with `a`, `b` 24-byte structs the
 # step `a = b 2` also defeated the whole-struct copy (it needs the `)` right after `b`) and stored
 # ONE word — `a` became {4, 2, 3}, not {4, 5, 6}. Each arm now checks its `)` where its value ends,
-# as the statement checks its `;`. (issues/2026-10-08-for-step-variable-subscript-close-paren-unchecked.md)
+# as the statement checks its `;`. (issues/archived/2026-10-08-for-step-variable-subscript-close-paren-unchecked.md)
 #
 #   J  junk before the `)` refused once, "expected ')'": J1-J6 the issue's six repros verbatim
 #      (local `i += 1 2`, a global, `i = i + 1 2`, `a[0] += 1 2`, `i += 1 ; junk`, the struct
@@ -24,7 +24,7 @@
 #      "undefined variable 'x'" — it compiled and stored nothing, so the loop never advanced: U1 the
 #      issue's repro verbatim (`j = i + 1`), `zz = 1`, `yy += 1`, a top-level step, a fn's name, a
 #      captured name in a closure's step (the guide: a captured NAME is not an lvalue there)
-#      (issues/2026-10-10-for-step-undeclared-name-compiles-silently.md)
+#      (issues/archived/2026-10-10-for-step-undeclared-name-compiles-silently.md)
 #   X  `--syntax-only` (what `cyrius lint` runs): a step on a global / struct the file cannot see
 #      stays silent (no invented "expected ')'", no "undefined variable", `+=` and `=`); junk is
 #      still reported there

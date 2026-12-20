@@ -13,7 +13,7 @@
 # and is initialised from a `const _NAME` twin (`const _X = N; var X = _X;`), which sizes the
 # buffer. (The TLOCAL_MAX_SLOTS family is pinned by tls_window_matches_max_slots.sh.)
 #
-# 6.7.9 (issues/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md) closed what 6.7.6 left:
+# 6.7.9 (issues/archived/2026-10-08-lib-literal-bounds-and-writable-public-bounds.md) closed what 6.7.6 left:
 # the agnos env blob's 1024 (now `_SPAWN_ENV_MAX`, with the public `SPAWN_ENV_MAX` twin), regex's
 # two split tables and their guards (`_RE_MAX_SPLITS`; since 6.7.22 the tables are gone and the bound
 # sizes nothing), two top-level arrays declared 8x their
