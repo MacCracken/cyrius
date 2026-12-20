@@ -237,7 +237,10 @@ fn _dep_lock_busy(r): i64 {
 # locked descriptor at `fdp` (the caller closes it once the directory is renamed or removed), or 0
 # with a negative errno at `fdp`. A filesystem with no flock (the lock answers anything but
 # EWOULDBLOCK) keeps its directory unlocked — a sweep there cannot lock one either, so it never
-# removes one. A directory a sweep took between the mkdir and the lock is gone: another is drawn.
+# removes one. A directory a sweep took between the mkdir and the lock (or the open: ENOENT) is
+# gone: another is drawn. One made but not openable (a umask leaving it unreadable: EACCES) is
+# removed and that errno answered — a new name each try left 64 such directories beside the entry,
+# which no sweep can open either, and answered EEXIST (17). CHANGELOG [6.8.0]
 fn _dep_priv_make(final, fdp): i64 {
     xmkdir_p(_dep_parent_dir(final), 0x1ED);      # a tag holding `/` nests: git made those levels
     var tries = 0;
@@ -247,6 +250,11 @@ fn _dep_priv_make(final, fdp): i64 {
         var r = sys_mkdir(p, 0x1FF);              # git's own mode for a clone: the umask decides
         if (r == 0) {
             var fd = sys_open(p, O_RDONLY, 0);
+            if (fd < 0 && fd != 0 - 2) {
+                xrmdir(p);
+                store64(fdp, fd);
+                return 0;
+            }
             if (fd >= 0) {
                 var lr = xflock(fd, LOCK_EX | LOCK_NB);
                 if (_dep_lock_busy(lr) == 0 && is_dir(str_from(p)) == 1) {

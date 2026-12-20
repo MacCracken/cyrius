@@ -41,6 +41,10 @@
 #       holds the old untagged entry aside (gdb stops the update at its rename-in and makes it fail):
 #       the sweep leaves the old entry and the swap puts it back whole (RED before: unlocked, the
 #       sweep removed it and the restore found nothing — the entry lost)
+#   R11 (not as root; named SKIP there) a cold resolve under umask 0477 — its private clone
+#       directory made, but mode 0300: not openable — fails naming the open's errno 13 and leaves
+#       nothing beside the entry (RED before: 64 directories left, which no sweep can open either,
+#       and errno 17)
 #
 # MUTANTS (programs/dev/mutate.cyr replays each; measured 2026-12-20, each red on its row):
 # mutant: clone_in_place cbt/deps/named.cyr _process_named_deps "store64(&gargv + gai * 8, priv);" => "store64(&gargv + gai * 8, clone_dir);" -> "R1 6 resolves at once on a cold cache"
@@ -52,6 +56,7 @@
 # mutant: turnstile_dropped cbt/deps/names.cyr _dep_entry_swap_begin "if (_dep_turn_fd >= 0) { xflock(_dep_turn_fd, LOCK_EX); }" => "if (_dep_turn_fd >= 7777) { xflock(_dep_turn_fd, LOCK_EX); }" -> "R7 a resolve that starts while the update waits"
 # mutant: aside_failure_swallowed cbt/deps/names.cyr _dep_cache_install "if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {" => "if (ra == 7777 && is_dir(str_from(final)) == 1) {" -> "R9 an update whose old entry cannot be renamed aside"
 # mutant: aside_unlocked cbt/deps/names.cyr _dep_cache_install "if (afd >= 0) { xflock(afd, LOCK_EX); }" => "if (afd >= 7777) { xflock(afd, LOCK_EX); }" -> "R10 a sweep while the update holds the old entry aside"
+# mutant: unopenable_priv_left cbt/deps/names.cyr _dep_priv_make "if (fd < 0 && fd != 0 - 2) {" => "if (fd < 0 && fd == 7777) {" -> "R11 a private clone directory the umask leaves unopenable"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_cache_concurrent_resolve
@@ -62,7 +67,7 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 SLOWPID=""
 . "$ROOT/tests/gates/gate.inc"
 WP="$W/wp"
-trap '[ -n "$SLOWPID" ] && kill -KILL -- "-$SLOWPID" 2>/dev/null; _wine_down "$WP"; chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
+trap '[ -n "$SLOWPID" ] && kill -KILL -- "-$SLOWPID" 2>/dev/null; _wine_down "$WP"; chmod -R u+rwX "$W" 2>/dev/null; rm -rf "$W"' EXIT
 unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY
 pass=0; fail=0
 ok()  { echo "  ok: $1"; pass=$((pass+1)); }
@@ -433,6 +438,24 @@ EOF
         fi
     else
         bad "R10 setup: rc=$rc entry=${OLDC:-none} $(grep -m1 error "$W/r10s.out")"
+    fi
+fi
+# ── R11: a private directory made but not openable (umask 0477: mode 0300) ──
+# RED before: each of 64 tries left its directory beside the entry (unopenable, so no sweep removes
+# it either) and the error named errno 17 (EEXIST), not the open's EACCES.
+if [ "$(id -u)" = 0 ]; then
+    echo "  SKIP: R11 — running as root, which opens a mode-0300 directory anyway; the row needs an unprivileged user"
+else
+    rm -rf "$H/deps/tg"; mkdir -p "$H/deps/tg" "$W/u11"
+    printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps.tg]\ngit = "file://%s/o/tg"\ntag = "1.0.0"\nmodules = ["dist/tg.cyr"]\n' "$V" "$W" > "$W/u11/cyrius.cyml"
+    rc=0; ( umask 0477 && cy "$W/u11" deps ) > "$W/r11.out" 2>&1 || rc=$?
+    chmod -R u+rwX "$W/u11" "$H/deps/tg" 2> /dev/null || true
+    left=$(ls -A "$H/deps/tg" | wc -l | tr -d ' ')
+    if [ "$rc" -eq 1 ] && grep -qF "error: cannot create a private clone directory beside $H/deps/tg/1.0.0 for dep 'tg' (errno 13)" "$W/r11.out" \
+       && [ "$left" -eq 0 ]; then
+        ok "R11 a private clone directory the umask leaves unopenable is removed and its EACCES named (rc 1, nothing left beside the entry)"
+    else
+        bad "R11 a private clone directory the umask leaves unopenable: rc=$rc left-beside-the-entry=$left $(grep -m1 error "$W/r11.out")"
     fi
 fi
 
