@@ -696,9 +696,10 @@ fn _distlib_selfcheck(out_path, base): i64 {
     # will use it" — and makes the check STRONGER, not weaker.
     var dl_saved_skip = _skip_deps;
     _skip_deps = 0;
-    # 6.6.19 (E3) — the bundle is checked ALONE: not beside the producer's [embed] prelude, and not
-    # beside its [build] modules (the base bundle IS those modules, so they compiled twice; a
-    # [lib.P] bundle borrowed their globals). Not a forked child — saved and restored.
+    # 6.6.19 (E3) — the bundle is checked ALONE, or (6.8.0, a9) behind its base BUNDLE only: never
+    # beside the producer's [embed] prelude, and never beside its [build] modules (the base bundle IS
+    # those modules, so they compiled twice; a [lib.P] bundle borrowed their globals). Not a forked
+    # child — saved and restored.
     var dl_saved_emb = _embeds;
     var dl_saved_bm = _build_modules;
     _embeds = 0;

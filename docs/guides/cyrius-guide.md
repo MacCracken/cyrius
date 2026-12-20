@@ -7724,10 +7724,11 @@ compile naming no symbol, or one that leaves names undefined with a bundle that 
 alone — is checked again behind the base bundle, the way a consumer compiles
 it: the verify with `dist/<pkg>.cyr` and its sidecar's leaves in the unit, then the self-check with
 `include "dist/<pkg>.cyr"` first. If that compiles it passes, its sidecar and requires block naming
-only the leaves it adds beyond `dist/<pkg>.deps`, and one line says so: `dist/<pkg>-<P>.cyr does not
-compile alone: checked behind the base bundle dist/<pkg>.cyr (written by this run), as a consumer
-lists them`. `--all` uses the base bundle it wrote first, `--check` the committed one, and
-`cyrius distlib <P>` the one on disk, or builds it first (`built by this run: it was not on disk`).
+only the leaves it adds beyond `dist/<pkg>.deps`, and one line, indented two spaces, says so:
+`dist/<pkg>-<P>.cyr does not compile alone: checked behind the base bundle dist/<pkg>.cyr (written by
+this run), as a consumer lists them — its sidecar names only the leaves it adds`. `--all` uses the
+base bundle it wrote first, `--check` the committed one (`(committed)`), and `cyrius distlib <P>` the
+one on disk (`(on disk)`), or builds it first (`(built by this run: it was not on disk)`).
 Behind the base its warnings and refusals name only what its own code uses: a name only the base
 bundle uses (a consumer hook of the base's, an `[embed]` accessor the base calls) is the base's, said
 when the base is checked.
