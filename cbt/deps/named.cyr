@@ -233,21 +233,29 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             # since 6.7.6 that happens only in local mode, which never writes cyrius.lock. A
             # default resolve always builds (and pins) the tag.
             var dep_fetched = 0;
+            var entlk = 0;          # 6.8.0: 1 while this dep's untagged entry is held shared
             if (need_clone == 1) {
                 var clone_dir = _dep_clone_dir(dep_name, dep_tag);
+                # 6.8.0: the private clone directories a killed resolve left beside it go first
+                _dep_cache_sweep(clone_dir);
+                # 6.8.0: an untagged entry is the one a resolve replaces: held shared while it is read
+                _dep_entry_unlock();
+                if (dep_tag == 0) { entlk = _dep_entry_lock(clone_dir); }
                 # 6.7.6 (R8): `cyrius update` re-fetches an UNTAGGED clone — it floats by design, and
                 # the cache froze it at its first fetch. A tag is immutable and is never re-fetched.
+                # 6.8.0: the old entry stays until the new clone is whole (`_dep_cache_install`).
+                var refetch = 0;
                 if (_dep_update_mode == 1 && dep_tag == 0 && is_dir(str_from(clone_dir)) == 1) {
                     _status(_cat2(_cat2(_cat2("  ", _shown(dep_name)), ": untagged — re-fetching "), _shown(dep_git)));
-                    _dep_rm_tree(clone_dir);
+                    refetch = 1;
                 }
-                if (is_dir(str_from(clone_dir)) == 0) { dep_fetched = 1; }
+                if (refetch == 1 || is_dir(str_from(clone_dir)) == 0) { dep_fetched = 1; }
                 # 6.7.13 (D41): a clone the pin-move dry pass fetched is this command's fetch too
                 if (_dep_dry_drop != 0 && dep_fetched == 1) { vec_push(_dep_dry_fetched, clone_dir); }
                 if (_dep_dry_drop == 0 && _dep_dry_fetched != 0) {
                     if (_dep_path_in(_dep_dry_fetched, clone_dir) == 1) { dep_fetched = 1; }
                 }
-                if (is_dir(str_from(clone_dir)) == 0) {
+                if (refetch == 1 || is_dir(str_from(clone_dir)) == 0) {
                     var git_ok = 1;
                     var gi2 = 0;
                     while (load8(dep_git + gi2) != 0) {
@@ -290,6 +298,30 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         git_ok = 0;
                         dep_pin_ok = 0;
                     }
+                    # 6.8.0: the clone is built in a private directory beside the entry and renamed
+                    # into place whole (`_dep_priv_make`, names.cyr) — never written in place.
+                    var priv = 0;
+                    var privfd = 0 - 1;
+                    if (git_ok == 1) {
+                        var pfd[8];
+                        store64(&pfd, 0);
+                        priv = _dep_priv_make(clone_dir, &pfd);
+                        if (priv == 0) {
+                            _ew("error: cannot create a private clone directory beside ");
+                            _ew(clone_dir);
+                            _ew(" for dep '");
+                            _ew_shown(dep_name);
+                            _ew("' (errno ");
+                            fmt_int_fd(STDERR_FD, 0 - load64(&pfd));
+                            _ew(")\n");
+                            errors = errors + 1;
+                            dep_pin_ok = 0;
+                            git_ok = 0;
+                        } else {
+                            privfd = load64(&pfd);
+                            _cbt_sig_cdir_set(priv);   # a SIGTERM removes it (cbt/sigclean.cyr)
+                        }
+                    }
                     if (git_ok == 1) {
                         # the git argument-quoting bug (v6.1.33): clone via ARGV — no /bin/sh string, no
                         # sys_system. Each field is a distinct argv element AND a
@@ -320,7 +352,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         }
                         store64(&gargv + gai * 8, "--");        gai = gai + 1;
                         store64(&gargv + gai * 8, dep_git);     gai = gai + 1;
-                        store64(&gargv + gai * 8, clone_dir);   gai = gai + 1;
+                        store64(&gargv + gai * 8, priv);        gai = gai + 1;
                         store64(&gargv + gai * 8, 0);
                         if (_verbose == 1) {
                             _ew("  git clone: ");
@@ -362,8 +394,26 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             # "not found at tag" against a directory that was never
                             # created. One failure, named once.
                             dep_pin_ok = 0;
+                            _dep_rm_tree(priv);
+                        } else {
+                            if (refetch == 1) { _dep_entry_swap_begin(clone_dir); }
+                            var ir = _dep_cache_install(priv, clone_dir, refetch);
+                            if (refetch == 1) { _dep_entry_swap_end(); }
+                            if (ir != 0) {
+                                _ew("error: cannot move the fresh clone of dep '");
+                                _ew_shown(dep_name);
+                                _ew("' into the cache: ");
+                                _ew(clone_dir);
+                                _ew(" (errno ");
+                                fmt_int_fd(STDERR_FD, 0 - ir);
+                                _ew(")\n");
+                                errors = errors + 1;
+                                dep_pin_ok = 0;
+                            }
                         }
                     }
+                    _cbt_sig_cdir_set(0);
+                    if (privfd >= 0) { sys_close(privfd); }
                 }
                 dep_path = clone_dir;
                 # the release-integrity hardening item (v6.2.30): pin the resolved commit for a TAGGED dep.
@@ -732,6 +782,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 _dep_vis_push(dep_name, dep_tag, dep_git, vpath, _dep_ctx_owner, dep_desc);
                 if (dep_path != 0) {
                     vec_push(_dep_queue, _abs_path(dep_path));
+                    # 6.8.0: a locked untagged entry's manifest is read under its lock (names.cyr)
+                    if (entlk == 1) { vec_push(_dep_queue_mf, _dep_entry_mf(_abs_path(dep_path))); }
+                    else { vec_push(_dep_queue_mf, 0); }
                     var qk = 1;
                     if (dep_local == 1) {
                         qk = 3;
@@ -743,6 +796,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             }
         }
     }
+    _dep_entry_unlock();             # 6.8.0: this manifest's deps are read (names.cyr)
     # The COUNT: the callers sum it into the `N errors` summary, and only `_deps_finish` turns
     # it into an exit status (the v6.5.37 clamp lives there). Clamped here too, two refused
     # sections printed two errors and a summary of `1 errors`. CHANGELOG [6.7.12]

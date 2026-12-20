@@ -346,7 +346,8 @@ fn _dep_print_switch(): i64 {
 }
 
 # Remove `p` and everything under it, never following a link (a link is unlinked, not entered).
-# For directories this CLI owns: build/local-deps/lib, the --locked scratch, an untagged clone.
+# For directories this CLI owns: build/local-deps/lib, the --locked scratch, a dep clone's private
+# directory beside its cache entry (a lost race, a killed resolve's leftover, an untagged entry swapped out).
 fn _dep_rm_tree(p): i64 {
     var ps = str_from(p);
     if (is_symlink(ps) == 1) { return sys_unlink(p); }
