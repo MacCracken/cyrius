@@ -16,6 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   axis 8 pins both halves, with four declared mutants.
 
 ### Fixed
+- `programs/release/place.cyr` keeps a Placement line's parenthetical and appends the placement to it, and names every lane and
+  unit an issue is placed in. It replaced the parenthetical, so placing 6.8.0's issues dropped what five of them carried (the user's
+  quoted words, who placed each and why), and an issue placed in several units was named for the last. A parenthetical that
+  already names this release's open is a re-run, and is replaced. `dev_helpers_match_golden.sh`: place's goldens are its own
+  output since (a fixture issue in three units of two lanes, one placed already), three mutants.
 - `scripts/bench-history.sh` and three gates sorted by the caller's locale: under `LANG=en_US.UTF-8` `BENCHMARKS.md` got its `str`
   section twice and the gates read a correct tree as RED. Every such sort is `LC_ALL=C`; `bench_history_size_rows.sh` row R6.
 - Two timing gates ran under their own too-fast floor on a faster CPU (`simd_valueform_no_avx_transition.sh`,

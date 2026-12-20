@@ -72,7 +72,11 @@ cyrius run programs/release/briefs.cyr --ver X.Y.Z --date YYYY-MM-DD [--dry] [--
 ```
 
 - **place** rewrites each planned issue's `**Placement:** X.Y.Z — <label> (…) — never 7.x.` line.
-  The new line names the issue's wave and unit, keeps `<label>`, and is dated `--date`. Under it,
+  The new line keeps `<label>` and the parenthetical's text, and appends to the parenthetical every lane,
+  wave and unit the issue is placed in (`<lane> lane, wave N, units U1, U2`, `; `-joined across lanes) and
+  `placed at the X.Y.Z open, <--date>`. A parenthetical that already names this release's open is a
+  re-run, and is replaced. (6.8.0: until then the parenthetical was replaced, which dropped what it
+  carried, and an issue in several units was named for the last.) Under it,
   place adds one `**Decision (user, <date>, at the X.Y.Z open):** D<n> — <answer>.` line per
   decision on that issue. Then it applies the plan's special items.
   - **The line's shape:** `<label>` sits on the `**Placement:**` line itself. The parenthetical may

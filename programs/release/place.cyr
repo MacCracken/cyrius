@@ -132,15 +132,99 @@ fn _find_place(s, ver, out): i64 {
     return 0;
 }
 
-fn _sub_place(f, s, line): i64 {
-    var mt: i64[4];
-    if (_find_place(s, RC_VER, &mt) == 0) {
+# The match of this release's Placement line in issue <f>, at <mt>; it ends the step when there is none.
+fn _need_place(f, s, mt): i64 {
+    if (_find_place(s, RC_VER, mt) == 0) {
         var tail = hc_s(" — … — never 7.x.\" line — nothing written");
         rc_exit(hc_cat(hc_cat3(f, hc_s(": no \"**Placement:** "), RC_VER), tail));
     }
+    return 0;
+}
+
+# A special re-placement: the plan's whole line, `{label}` filled with the old line's label.
+fn _sub_place(f, s, line): i64 {
+    var mt: i64[4];
+    _need_place(f, s, &mt);
     var label = hc_sub(s, mt[2], mt[3]);
     var rep = hc_replace(line, hc_s("{label}"), label);
     return hc_cat3(hc_sub(s, 0, mt[0]), rep, hc_sub(s, mt[1], hc_n(s)));
+}
+
+# A placement from the units: the line keeps its label and its parenthetical, and the units' text
+# (_place_text) is appended inside the parenthetical.
+fn _sub_place_units(f, s, line): i64 {
+    var mt: i64[4];
+    _need_place(f, s, &mt);
+    var label = hc_sub(s, mt[2], mt[3]);
+    # 6.8.0: the old parenthetical is KEPT and the placement appended to it. Replacing it dropped the
+    # provenance the line carried (a user's quoted words, who placed it and why); a parenthetical that
+    # already names this release's open is a re-run, and is replaced. CHANGELOG [6.8.0]
+    var inner = hc_sub(s, mt[3] + 2, mt[1] - hc_n(hc_s(") — never 7.x.")));
+    var opened = hc_cat3(hc_s("placed at the "), RC_VER, hc_s(" open"));
+    var sb = hc_sb();
+    hc_sbc(sb, "**Placement:** ");
+    hc_sba(sb, RC_VER);
+    hc_sbc(sb, " — ");
+    hc_sba(sb, label);
+    hc_sbc(sb, " (");
+    if (hc_n(inner) > 0 && hc_find(inner, opened, 0) < 0) {
+        hc_sba(sb, inner);
+        hc_sbc(sb, "; ");
+    }
+    hc_sba(sb, line);
+    hc_sbc(sb, ") — never 7.x.");
+    return hc_cat3(hc_sub(s, 0, mt[0]), hc_sbend(sb), hc_sub(s, mt[1], hc_n(s)));
+}
+
+# Record one unit an issue is placed in: units of one lane and wave are listed together, in order.
+# An entry is [wave, lane, vec of units].
+fn _place_unit(es, wave, lane, u): i64 {
+    var i = 0;
+    while (i < vec_len(es)) {
+        var e = vec_get(es, i);
+        if (vec_get(e, 0) == wave && hc_eq(vec_get(e, 1), lane) == 1) { vec_push(vec_get(e, 2), u); return 0; }
+        i = i + 1;
+    }
+    var n = vec_new();
+    vec_push(n, wave);
+    vec_push(n, lane);
+    vec_push(n, vec_new());
+    vec_push(vec_get(n, 2), u);
+    vec_push(es, n);
+    return 0;
+}
+
+# The placement text for an issue's units (6.8.0: every lane and unit, where only the last was named):
+#   "<lane> lane, wave N, unit U" | "..., units U1, U2", "; "-joined across lanes, then
+#   "; placed at the X.Y.Z open, <date>"; wave 0 is "on main, wave 0, before the lanes fork".
+fn _place_text(es, ver, date): i64 {
+    var sb = hc_sb();
+    var i = 0;
+    while (i < vec_len(es)) {
+        var e = vec_get(es, i);
+        var us = vec_get(e, 2);
+        if (i > 0) { hc_sbc(sb, "; "); }
+        if (vec_get(e, 0) == 0) {
+            hc_sbc(sb, "on main, wave 0, before the lanes fork");
+        } else {
+            hc_sba(sb, vec_get(e, 1));
+            hc_sbc(sb, " lane, wave ");
+            hc_sbi(sb, vec_get(e, 0));
+            if (vec_len(us) > 1) { hc_sbc(sb, ", units "); } else { hc_sbc(sb, ", unit "); }
+            var k = 0;
+            while (k < vec_len(us)) {
+                if (k > 0) { hc_sbc(sb, ", "); }
+                hc_sba(sb, vec_get(us, k));
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    hc_sbc(sb, "; placed at the ");
+    hc_sba(sb, ver);
+    hc_sbc(sb, " open, ");
+    hc_sba(sb, date);
+    return hc_sbend(sb);
 }
 
 # re.search(r'^' + re.escape(prefix) + r'.*(?:\n(?!\*\*)[^\n]+)*', s, re.M): insert the lines
@@ -210,7 +294,7 @@ fn main(): i64 {
     var ver = RC_VER;
     var date = RC_DATE;
 
-    var place = vec_new();   # [issue, placement text]
+    var place = vec_new();   # [issue, vec of [wave, lane, vec of units]]
     var waves = rc_jitems(U);
     var wi = 0;
     while (wi < vec_len(waves)) {
@@ -236,21 +320,9 @@ fn main(): i64 {
                 while (xi < rc_jlen(xs)) {
                     var x = rc_jstr(rc_jat(xs, xi));
                     xi = xi + 1;
-                    var sb = hc_sb();
-                    if (wave == 0) {
-                        hc_sbc(sb, "on main, wave 0, before the lanes fork; placed at the ");
-                    } else {
-                        hc_sba(sb, lane);
-                        hc_sbc(sb, " lane, wave ");
-                        hc_sbi(sb, wave);
-                        hc_sbc(sb, ", unit ");
-                        hc_sba(sb, u);
-                        hc_sbc(sb, "; placed at the ");
-                    }
-                    hc_sba(sb, ver);
-                    hc_sbc(sb, " open, ");
-                    hc_sba(sb, date);
-                    _m_set(place, x, hc_sbend(sb));
+                    var g = _m_get(place, x);
+                    if (g == 0) { _m_set(place, x, vec_new()); g = _m_get(place, x); }
+                    _place_unit(vec_get(g, 1), wave, lane, u);
                 }
             }
         }
@@ -296,13 +368,7 @@ fn main(): i64 {
         var o = _m_get(out, f);
         if (o != 0) { if (hc_n(vec_get(o, 1)) > 0) { s = vec_get(o, 1); } }
         if (s == 0) { s = rc_rd(hc_join2(I, f)); }
-        var line = hc_sb();
-        hc_sbc(line, "**Placement:** ");
-        hc_sba(line, ver);
-        hc_sbc(line, " — {label} (");
-        hc_sba(line, p);
-        hc_sbc(line, ") — never 7.x.");
-        s = _sub_place(f, s, hc_sbend(line));
+        s = _sub_place_units(f, s, _place_text(p, ver, date));
         var dl = _m_get(dec, f);
         if (dl != 0) {
             s = _add_after(s, vec_get(dl, 1), hc_s("**Placement:**"));

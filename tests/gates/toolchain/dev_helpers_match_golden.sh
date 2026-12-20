@@ -12,8 +12,9 @@
 # (docs/development/issues/archived/2026-10-19-dev-helper-scripts-converted-to-cyrius.md). A conversion is
 # only as good as its sameness: each golden under tests/fixtures/helpers/golden/ is the REPLACED
 # script's own output on the fixture input, captured before the script was removed, and each axis
-# runs the cyrius program on the same input and compares byte for byte. The one exception is named
-# where it stands: run_ci's YAML axis checks a repair of the old runner against an oracle.
+# runs the cyrius program on the same input and compares byte for byte. Two exceptions are named
+# where they stand: run_ci's YAML axis checks a repair of the old runner against an oracle, and place's
+# goldens are its own 6.8.0 output (below).
 #
 # Hermetic: every external the helpers drive is a stand-in from tests/fixtures/helpers/stub/ (a
 # compiler that writes shell scripts, qemu-aarch64, wine, cxvm, curl), the checkouts are scratch
@@ -97,6 +98,10 @@
 #   tomlcheck's frame limit 1001, not 1000                                         -> RED cymlcheck
 #   _hc_is_cyrius_checkout back to the filename probe (src/main.cyr + cyrius.cyml) -> RED default checkout
 #   release/common.cyr's prefix back to `hc_ccat(RC_PROG, ": ")` (a C string as a Str) -> RED place
+# 6.8.0's three, run by programs/dev/mutate.cyr: place keeps the old parenthetical, names every unit, replaces a re-run
+# mutant: inner_dropped programs/release/place.cyr _sub_place_units "        hc_sba(sb, inner);" => "" -> "place/run differs"
+# mutant: last_unit_wins programs/release/place.cyr _place_unit "vec_push(vec_get(e, 2), u); return 0; }" => "vec_set(e, 2, vec_new()); vec_push(vec_get(e, 2), u); return 0; }" -> "place/run differs"
+# mutant: rerun_appended programs/release/place.cyr _sub_place_units "hc_n(inner) > 0 && hc_find(inner, opened, 0) < 0" => "hc_n(inner) > 0" -> "place/run differs"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -332,7 +337,13 @@ _tree() { (cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C so
 
 # place: the units' and the plan's Placement and Decision lines (a wrapped parenthetical, text after
 # `never 7.x.`, decision_ids, a special re-placement after an earlier Decision line), --dry, and an
-# issue with no Placement line for the release
+# issue with no Placement line for the release.
+# 6.8.0 — a deliberate difference from place.py, so place/run and place/dry are place.cyr's own output
+# since: a placement from the units KEEPS the old parenthetical and appends to it (place.py replaced
+# it, which dropped the provenance it carried: a user's quoted words, who placed the issue and why), it
+# names EVERY lane and unit an issue is placed in (place.py named the last), and a parenthetical that
+# already names this release's open is replaced (a re-run). Fixture: c.md in three units of two lanes,
+# f.md placed once already. CHANGELOG [6.8.0]
 _axis_begin
 PL="$T/place_repo"
 for m in dry run; do
@@ -367,7 +378,7 @@ fi
 if [ "$rc" != 1 ] || [ "$(cat "$T/e")" != "place: KeyError: 'id'" ]; then
     _fail "place with a decision that has no id: rc $rc (place.py: 1), stderr: $(head -2 "$T/e" | tr '\n' ' ')"
 fi
-_axis_end "place: Placement and Decision lines, a special re-placement, --dry and the refusal match place.py"
+_axis_end "place: Placement and Decision lines, a special re-placement, --dry and the refusal match place.py, but for 6.8.0's kept parenthetical and every unit named"
 
 # briefs: every brief shape (a preamble, unit notes, an extra decision, a cross-lane note, a lane
 # with no triage group of its own, an issue triaged in another lane, list / str / null fields)
