@@ -50,6 +50,22 @@ does or builds; never a per-repo worklist.*
   and every profile of a manifest that declares `[build] modules` (6.6.19's E3: a [build] module lends no name).
 - A release script that ignored `distlib --all`'s exit status for such a profile can stop.
 
+#### `cyrius distlib`: a profile calling an `[embed]` accessor its base bundle carries passes (a10)
+
+- A `[lib.P]` module that calls `D()` / `D_len()` for an `[embed] D` that `[lib] embed` lists, and that `[lib.P] embed`
+  does not, is no longer refused (`... does not list D — a bundle carries only the embeds it names; add it there`,
+  exit 1): `dist/<pkg>.cyr` carries it, and a consumer lists that bundle first. One line names the carrier
+  (`dist/<pkg>-<P>.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/<pkg>.cyr carries it ([lib]
+  embed), as a consumer lists them`), and the accessor is not in the unowned warning.
+- A producer that listed `D` under `[lib.P] embed` to satisfy that refusal can drop it and rerun `cyrius distlib --all`:
+  the profile bundle then carries no copy, and a consumer of both bundles stops warning `duplicate fn 'D'` / `'D_len'`.
+  Keeping it changes nothing.
+- Unchanged: an accessor neither bundle carries is refused in the same words (a profile that mixes both is refused for
+  the uncarried one alone); the profile's sidecar is the alone check's.
+- `cyrius distlib --check` names the committed bundle (`dist/<b>.cyr`, `dist/<b>.deps`) in its refusals, warnings,
+  sidecar lines and verify failures, where it named the temp `dist/.check-<b>.cyr` it regenerates into. A CI step that
+  matched `.check-` in that output matches the committed name now.
+
 ## 6.7.x — the language minor
 
 ### 6.7.24
