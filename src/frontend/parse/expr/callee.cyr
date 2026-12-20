@@ -518,7 +518,7 @@ fn _icall_word(S, ord, t): i64 {
     _ssc_pay = 1;
     var r = _dsr_rec(S, t);
     _ssc_pay = 0;
-    if (r == 0) { return 0; }
+    if (r == 0) { return _icall_istr(S, ord, t); }   # 6.8.0 (D3): `_dsr_rec` leaves a `Str` out
     if (_warn_seen(_dsr_at, "_icall_word", ord) == 1) { return 0; }
     var sv = GTI(S);
     STI(S, _dsr_at);
@@ -536,6 +536,59 @@ fn _icall_word(S, ord, t): i64 {
     PRSTR("\n");
     _err_excerpt(S);
     STI(S, sv);
+    return 1;
+}
+# ⛔ 6.8.0 (D3, the user's decision, 2026-12-20: "same value, plus a warning") — AN INLINE `Str` GIVEN TO A
+# CALLEE THAT IS NOT KNOWN PASSES ITS FIRST WORD, AND SAYS SO. An inline `Str` (`var si: Str = *p;`, a bare
+# `var t: Str;`, an inline global, a closure's captured copy, `*(&t)`: 6.7.13's D7 (1)) is the header itself, and
+# `*p` of a `*Str` is the header p points at: the first word of either is the DATA pointer, where a `Str`
+# parameter takes the header's address — `callptr(fp, si, 2)` into `fn st(s: Str, k)` read the bytes as a header
+# (2 where 42 is meant), with nothing said: `_dsr_rec` leaves a `Str` out, because a handle's word IS the
+# header's address. The word is kept (an untyped parameter takes it, 6.7.13's D18 (c)) with one warning at the
+# argument [t, cursor), as a struct value gets, naming the address to pass: `&si`, or p for `*p`. A closure's
+# captured copy, read by its name, is already its environment words' address (`_istr_ra`): it passes the header,
+# and says nothing; read through `*(&si)` it is the data word again. 1 = said. CHANGELOG [6.8.0]
+fn _icall_istr(S, ord, t): i64 {
+    var e = GTI(S);
+    var k = _istr_at(S, t, e);
+    if (k == 3) { if (_istr_am == 0) { return 0; } }
+    var a = _ie_unparen(S, t, e);
+    var pe = _ie_pe;
+    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }
+    if (_warn_seen(a, "_icall_istr", ord) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("warning:", 8);
+    _err_head(S);
+    PRSTR(": '");
+    _ssv_a = a;
+    _ssv_e = pe;
+    _ssv_pr(S);
+    PRSTR("' is the struct '");
+    _sn_pr(S, _STR_SID(S));
+    PRSTR("', passed as its first word: the callee is a value, not `&f`, so its parameter is unknown");
+    PRSTR(" - to pass the struct, have it take a `Str` or `*Str` and pass ");
+    if (k == 0) {
+        _ssv_a = a + 1;
+        _ssv_pr(S);
+    } else {
+        PRSTR("&");
+        PRSTR(S + 0xEC00000 + TOKVAL(S, _istr_ti));
+    }
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    return 1;
+}
+# 1 = [a, pe) is one dereference `* E` (no operator after it) of E typed `*Str` — the header E points at, as
+# `_sarg_istr_dx` reads one.
+fn _istr_dref(S, a, pe): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    if (pe - a < 2) { return 0; }
+    if (TOKTYP(S, a) != 8) { return 0; }
+    if (_gz_split(S, a, pe) != 0 - 1) { return 0; }
+    if (_hl_psid(S, a + 1, pe) != ss) { return 0; }
     return 1;
 }
 # The argument to write for the struct `_dsr_rec` recorded: `&e`; `&h + offsetof(H, e)` for a struct value's field (its

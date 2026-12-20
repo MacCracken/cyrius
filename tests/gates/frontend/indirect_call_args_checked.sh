@@ -23,6 +23,12 @@
 #       a vec, a slice, an array, a pointer, a handle, `&e`, a struct's field. A known callee's pointer parameter and its
 #       word are F's since 6.8.0 (W17 - W20, W23, W26: through 6.7.24 its pointer parameter took the first word with this
 #       warning, and an integer one a 16-byte struct's in silence)
+#   S   6.8.0 (D3, the user's decision, 2026-12-20: "same value, plus a warning"): an inline `Str` (its first word is its
+#       data pointer) to a callee held in a variable keeps that word and gains the struct's one warning, naming `&si` (`p`
+#       for `*p` of a `*Str`): the filed repro verbatim (still 2), `*p`, in parentheses, `*(&si)`, a closure callee,
+#       through fncall2, an inline global at top level, `*(&si)` of a closure's captured copy. None for a closure's
+#       captured copy read by name (its environment words' address: the header), a handle, `&si`, `h.s`, `str_from(..)`,
+#       a `*Str`, or a known callee (whose `Str` parameter takes the header). Through 6.7.24 none was said anywhere
 #   F   6.8.0 (D2, the user's decision, 2026-12-20: "every argument, as f(..)"): the callee written `&f`, EVERY argument is
 #       the one `f(..)` passes, through `callptr` and `fncallN` alike — converted (an f64 into an `f32` rounds, an `f32`
 #       into an `f64` widens, a struct into a `*E` or an untyped `self` passes its address: `callptr(&walk, a)` 7, not 42),
@@ -44,7 +50,7 @@
 # mutant: nested_count_leaks src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "var _fe = _fncall_expect;               # this call's, taken before a call in its callee or arguments reads it\n    _fncall_expect = 0 - 1;\n    var cst = _icall_mark(S);\n    PCMPE(S);                               # eval callee → rax" => "var cst = _icall_mark(S);\n    PCMPE(S);\n    var _fe = _fncall_expect;" -> "N1 "
 # mutant: count_kept_for_arguments src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "    _fncall_expect = 0 - 1;\n    var cst" => "    var cst" -> "N6 "
 # mutant: count_unjudged src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_fe >= 0) {" => "if (0 == 1) {" -> "N3 "
-# mutant: word_unsaid src/frontend/parse/expr/callee.cyr _icall_word "if (r == 0) { return 0; }" => "if (r >= 0) { return 0; }" -> "W1 "
+# mutant: word_unsaid src/frontend/parse/expr/callee.cyr _icall_word "if (r == 0) { return _icall_istr(S, ord, t); }" => "if (r >= 0) { return _icall_istr(S, ord, t); }" -> "W1 "
 # mutant: one_word_struct_unsaid src/frontend/parse/expr/callee.cyr _icall_word "_ssc_pay = 1;" => "" -> "W2 "
 # mutant: own_error_then_word src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n == cp_en) { _icall_word(S, cp_argc, cp_at); }" => "_icall_word(S, cp_argc, cp_at);" -> "W16 "
 # mutant: said_per_instance src/frontend/parse/expr/callee.cyr _icall_word "if (_warn_seen(_dsr_at, \"_icall_word\", ord) == 1) { return 0; }" => "" -> "W15 "
@@ -54,6 +60,10 @@
 # mutant: pointer_field_advised src/frontend/parse/expr/callee.cyr _icall_word_fix "if (_ssv_e != _ssv_a + 1) { hold = 1; }" => "" -> "W24 "
 # mutant: other_struct_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (ps != sid || _pps_d != 1) { return 1; }" => "" -> "F6 "
 # mutant: other_pointer_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (t == 8 || t == 32) { return 1; }" => "" -> "W26 "
+# mutant: inline_str_unsaid src/frontend/parse/expr/callee.cyr _icall_word "if (r == 0) { return _icall_istr(S, ord, t); }" => "if (r == 0) { return 0; }" -> "S1 "
+# mutant: str_deref_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }" => "    if (k == 0) { return 0; }" -> "S2 "
+# mutant: capture_said src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 3) { if (_istr_am == 0) { return 0; } }" => "" -> "S4 "
+# mutant: str_said_per_instance src/frontend/parse/expr/callee.cyr _icall_istr "if (_warn_seen(a, \"_icall_istr\", ord) == 1) { return 0; }" => "" -> "S6 "
 # mutant: paren_field_unsaid src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "W25 "
 # mutant: refused_callee_warns src/frontend/parse/expr/callee.cyr _PINDIRECT_CALL_IN "if (_err_n + _tsc_n != ce_en) { ce_en = 0 - 1; }" => "" -> "R21 "
 # mutant: vector_judged_twice src/frontend/parse/decl/vector.cyr _vop_whole "if (ti0 == _icall_sa) { return 0; }" => "" -> "R18 "
@@ -100,7 +110,8 @@ refused() {
         else ok "$1 ($leg): $2"; fi
     done
 }
-# warns <row> <what> <the warning lines; none: ''> <source>: builds with those alone, from each compiler, and exits 9.
+# warns <row> <what> <the warning lines; none: ''> <source> [<exit>]: builds with those alone, from each compiler, and
+# exits 9 (or <exit>).
 warns() {
     printf '%b' "$4" > "$T/$1.cyr"
     printf '%b' "$3" > "$T/$1.want"
@@ -118,7 +129,8 @@ warns() {
             cx)      timeout 60 "$T/cxvm" < "$T/$1.$leg" > /dev/null 2>&1 || x=$? ;;
             pe)      x=9 ;;   # compiled only: tests/tcyr/ runs on real Windows
         esac
-        if [ "$x" -eq 9 ]; then ok "$1 ($leg): $2"; else bad "$1 ($leg): $2: exit $x, want 9"; fi
+        if [ "$leg" = pe ]; then x=${5:-9}; fi
+        if [ "$x" -eq "${5:-9}" ]; then ok "$1 ($leg): $2"; else bad "$1 ($leg): $2: exit $x, want ${5:-9}"; fi
     done
 }
 runs() { warns "$1" "$2" '' "$3"; }
@@ -216,6 +228,17 @@ runs W27 "the argument a warning names, written" "${V}fn rt(k: i64, x: *E): i64 
 refused W20 "a known callee's integer parameter given 16 bytes: f(..)'s refusal" "error:<source>:13:44: a struct value cannot be passed to an integer parameter - 'e' is the struct 'E', passed to parameter 'x' of 'iw'" "${V}${X}return callptr(&w, 3, e) + callptr(&iw, 3, e) + callptr(&iw, 3, a); }\n"
 runs W20k "... an untyped one and 8 bytes into an i64 take the word" "${N}${V}${X}return callptr(&w, 3, e) + callptr(&iw, 3, a) + fncall2(&iw, 3, a) - 0; }\n"
 runs W21 "what is no struct value" "include \"lib/alloc.cyr\"\ninclude \"lib/str.cyr\"\ninclude \"lib/vec.cyr\"\ninclude \"lib/slice.cyr\"\n${V}${X}alloc_init(); var hd: E = &e; var s = str_from(\"ab\"); var si: Str = *s; var vv = vec_new(); var fl = 1.5; var ar: i64[2]; ar[0] = 1; var sl: [i64] = 0;\nvar r = callptr(fp, 9, q) + callptr(fp, 9, &e) + callptr(fp, 9, hd) + callptr(fp, 9, s) + callptr(fp, 9, si) + callptr(fp, 9, vv) + callptr(fp, 9, fl) + callptr(fp, 9, e.t) + callptr(fp, 9, sl) + callptr(fp, 9, ar) + callptr(fp, 9, a.a == 7) + callptr(fp, 9, pp(q)) + callptr(fp, 9, \"x\") + callptr(&pe, 9, &e);\nreturn r - 117; }\n"
+
+echo "S. 6.8.0 (D3): an inline Str to a callee held in a variable: its word, with the struct's warning"
+SW5="is the struct 'Str', passed as its first word: the callee is a value, not \`&f\`, so its parameter is unknown - to pass the struct, have it take a \`Str\` or \`*Str\` and pass"
+istr() { printf '%s' "warning:<source>:$1: '$2' $SW5 $3"; }
+SH='include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\ninclude "lib/fnptr.cyr"\nfn sk(s: Str, k: i64): i64 { return k; }\nfn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }\nstruct HS { n: i64; s: Str; }\nvar gs: Str = Str { "abcd", 4 };\n'
+warns S1 "the filed repro verbatim: its value (2) and one warning" "$(istr 5:74 si '&si')" 'include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\nfn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }\nfn go(p: *Str): i64 { var si: Str = *p; var fp = &st; return callptr(fp, si, 2); }\nfn main(): i64 { alloc_init(); return go(str_from("abcd")); }\nsyscall(60, main());\n' 2
+warns S2 "\`*p\` of a \`*Str\`, in parentheses, \`*(&si)\`, a closure callee, through fncall2" "$(istr 10:21 '*p' p)\n$(istr 11:23 si '&si')\n$(istr 12:21 '*(&si)' '&si')\n$(istr 14:20 si '&si')\n$(istr 15:22 '*p' p)" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &sk;\nvar r = callptr(fp, *p, 1);\nr = r + callptr(fp, ((si)), 1);\nr = r + fncall2(fp, *(&si), 1);\nvar c = |s, k| k;\nr = r + fncall2(c, si, 1);\nr = r + callptr(fp, (*p), 5);\nreturn r; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
+warns S3 "an inline global, at top level" "$(istr 11:25 gs '&gs')" "${SH}var gf = &sk;\nalloc_init();\nsyscall(60, callptr(gf, gs, 9));\n"
+warns S4 "a closure's captured copy: the header, unsaid; through \`*(&si)\`: its word, said" "$(istr 9:114 '*(&si)' '&si')" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &st; var fq = &sk; var c = |k| callptr(fp, si, k) + callptr(fq, *(&si), 0) - 38; return fncall1(c, 7); }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
+runs S5 "none for a handle, \`&si\`, \`h.s\`, \`str_from(..)\`, a \`*Str\`, a known callee" "${SH}fn go(p: *Str): i64 { var s = str_from(\"abcd\"); var t: Str = str_from(\"abcd\"); var si: Str = *p; var h: HS; h.n = 1; h.s = t; var fp = &st;\nreturn callptr(fp, s, 2) + callptr(fp, t, 0) + callptr(fp, &si, 0) + callptr(fp, h.s, 0) + callptr(fp, str_from(\"abcd\"), 0) + callptr(fp, p, 0) + callptr(&st, si, 0) + fncall2(&st, *p, 0) - 313; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
+warns S6 "once in a generic called at two types" "$(istr 9:83 si '&si')" "${SH}fn gn<T>(k: T, p: *Str): i64 { var si: Str = *p; var fp = &sk; return callptr(fp, si, 9); }\nfn main(): i64 { alloc_init(); var s = str_from(\"ab\"); return (gn(5, s) + gn(s, s)) / 2; }\nsyscall(60, main());\n"
 
 echo "F. 6.8.0 (D2): a known callee's every argument is f(..)'s, through callptr and fncallN"
 F='include "lib/fnptr.cyr"\nstruct E { t: i64; p: i64; }\nstruct A { a: i64; b: i64; }\nstruct B { z: i64; y: i64; a: i64; }\nstruct N { next: *N; v: i64; }\nimpl E { fn us(self, k): i64 { return self.t + k; } }\n'
