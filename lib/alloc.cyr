@@ -105,8 +105,10 @@ var _alloc_lock = 0;
 #     critical-section load of _heap_ptr runs before the lock is held and no store to it lands
 #     after the lock is free (a stale bump pointer is an overlapping allocation).
 #   The spin and the store stand outside any arch ladder and the fences under
-#   `#ifndef CYRIUS_ARCH_X86`, so a target that is not x86 gets the fenced lock, never an empty
-#   one. tests/gates/concurrency/atomic_acquire_release_lowered.sh axis L holds both halves.
+#   `#ifndef CYRIUS_ARCH_X86`, so a target that is not x86 gets the spin and the store, never an
+#   empty lock, and atomic_fence's arm for it: cx has none (and no threads, so the lock is never
+#   taken); a new architecture needs lib/atomic.cyr's atomic_fence and atomic_cas arms.
+#   tests/gates/concurrency/atomic_acquire_release_lowered.sh axis L holds both halves.
 #
 # READ WITHOUT THE LOCK. Without the release fence a thread's own later LOAD may run before
 # the stores it made under the lock are seen by others; stores stay in order, and a thread
