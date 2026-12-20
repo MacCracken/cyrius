@@ -103,7 +103,9 @@ cp -R "$ROOT/lib" "$H/versions/6.7.24/lib"
 CY="$H/bin/cyrius"
 run() { d=$1; shift; ( cd "$d" && env -u CYRIUS_DCE -u CYRIUS_DEFINES HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 timeout 300 "$CY" "$@" ); }
 # The stdlib leaves a sidecar names, one per line (its comment lines dropped).
-leaves() { [ -f "$1" ] && grep -v '^#' "$1" | sed '/^$/d'; }
+leaves() { [ -f "$1" ] || return 0; grep -v '^#' "$1" | sed '/^$/d' || true; }
+# The first lines of `diff $1 $2`, indented: read from a file, so no reader stops early under pipefail.
+showdiff() { diff "$1" "$2" > "$W/dd" 2>&1 || true; sed -n '1,8s/^/      /p' "$W/dd"; }
 NOTE_TAIL='as a consumer lists them — its sidecar names only the leaves it adds'
 
 # ── the filed repro, verbatim ─────────────────────────────────────────────────────────────
@@ -165,7 +167,7 @@ grep -qF "  dist/baseprof-extra.cyr does not compile alone: checked behind the b
 grep -qE 'the generated bundle does not compile|still undefined' "$W/o" && fail "R1: distlib --all on the filed repro still blames the bundle: $(grep -E 'the generated bundle does not compile|still undefined' "$W/o" | head -1)"
 [ -f "$P/dist/baseprof-extra.deps" ] || fail "R1: no dist/baseprof-extra.deps"
 leaves "$P/dist/baseprof.deps" > "$W/bl"
-leaves "$P/dist/baseprof-extra.deps" | while read -r l; do grep -qx "$l" "$W/bl" && echo "$l"; done > "$W/dup"
+leaves "$P/dist/baseprof-extra.deps" | while read -r l; do grep -qx "$l" "$W/bl" && echo "$l"; done > "$W/dup" || true
 [ -s "$W/dup" ] && fail "R1: dist/baseprof-extra.deps names the base's leaves: $(tr '\n' ' ' < "$W/dup")"
 rc=0; run "$P" distlib --check > "$W/o" 2>&1 || rc=$?
 [ "$rc" = 0 ] && grep -qx '  current: dist/baseprof-extra.cyr' "$W/o" \
@@ -176,7 +178,7 @@ if [ "$rc" = 0 ]; then
 else fail "R1: the producer's build failed (exit $rc): $(grep error "$W/o" | head -1)"; fi
 C="$W/consumer"
 mkdir -p "$C/dist"
-cp "$P/dist/baseprof.cyr" "$P/dist/baseprof-extra.cyr" "$C/dist/" 2>/dev/null
+cp "$P/dist/baseprof.cyr" "$P/dist/baseprof-extra.cyr" "$C/dist/" 2>/dev/null || :
 printf '[package]\nname = "c"\n[build]\nentry = "main.cyr"\noutput = "build/c"\n[deps]\nstdlib = ["string", "alloc", "fmt", "io", "syscalls"]\n' > "$C/cyrius.cyml"
 printf 'include "dist/baseprof.cyr"\ninclude "dist/baseprof-extra.cyr"\n\nfn main(): i64 {\n    var p: Pair;\n    pair_set(&p, 2, 3);\n    fmt_int(pair_sum(&p));\n    println("");\n    return 0;\n}\nvar r = main();\nsyscall(60, r);\n' > "$C/main.cyr"
 rc=0; run "$C" build > "$W/o" 2>&1 || rc=$?
@@ -201,11 +203,11 @@ rc=0; run "$B" distlib --all > "$W/o" 2>&1 || rc=$?
 [ "$(leaves "$B/dist/bp2.deps" | tr '\n' ' ')" = "vec " ] || fail "R1b: dist/bp2.deps is not 'vec': $(leaves "$B/dist/bp2.deps" | tr '\n' ' ')"
 [ "$(leaves "$B/dist/bp2-extra.deps" | tr '\n' ' ')" = "string " ] \
     || fail "R1b: dist/bp2-extra.deps names $(leaves "$B/dist/bp2-extra.deps" | tr '\n' ' ')— not 'string' alone (vec is the base's)"
-sed -n '/^# Requires/,/^$/p' "$B/dist/bp2-extra.cyr" | grep '^include' > "$W/rq"
+sed -n '/^# Requires/,/^$/p' "$B/dist/bp2-extra.cyr" | grep '^include' > "$W/rq" || :
 [ "$(cat "$W/rq")" = 'include "lib/string.cyr"' ] || fail "R1b: the requires block of dist/bp2-extra.cyr is not lib/string.cyr alone: $(tr '\n' ' ' < "$W/rq")"
 C2="$W/consumer2"
 mkdir -p "$C2/dist"
-cp "$B/dist/bp2.cyr" "$B/dist/bp2-extra.cyr" "$C2/dist/" 2>/dev/null
+cp "$B/dist/bp2.cyr" "$B/dist/bp2-extra.cyr" "$C2/dist/" 2>/dev/null || :
 printf '[package]\nname = "c2"\n[build]\nentry = "main.cyr"\noutput = "build/c2"\n' > "$C2/cyrius.cyml"
 printf 'include "dist/bp2.cyr"\ninclude "dist/bp2-extra.cyr"\nvar b = bag_new();\nsyscall(60, bag_len(b) + 40);\n' > "$C2/main.cyr"
 rc=0; run "$C2" build > "$W/o" 2>&1 || rc=$?
@@ -249,7 +251,7 @@ EOF
 rc=0; run "$P2" distlib --all > "$W/o" 2>&1 || rc=$?
 grep -v '^cyrius.lock: ' "$W/o" > "$W/r2.got"
 [ "$rc" = 1 ] || fail "R2: a name neither the profile nor the base defines exited $rc, not 1"
-cmp -s "$W/r2.want" "$W/r2.got" || { fail "R2: the output is not the 6.7.24 CLI's:"; diff "$W/r2.want" "$W/r2.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/r2.want" "$W/r2.got" || { fail "R2: the output is not the 6.7.24 CLI's:"; showdiff "$W/r2.want" "$W/r2.got"; }
 [ "$FAIL" = "$x" ] && echo "  ok R2: a name neither defines still fails, exit 1, in the 6.7.24 CLI's words"
 x=$FAIL
 P3="$W/r2b"
@@ -272,7 +274,7 @@ EOF
 rc=0; run "$P3" distlib --all > "$W/o" 2>&1 || rc=$?
 grep -v '^cyrius.lock: ' "$W/o" > "$W/r2b.got"
 [ "$rc" = 1 ] || fail "R2b: a syntax error behind the base exited $rc, not 1"
-cmp -s "$W/r2b.want" "$W/r2b.got" || { fail "R2b: a syntax error behind the base: the output is not the 6.7.24 CLI's:"; diff "$W/r2b.want" "$W/r2b.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/r2b.want" "$W/r2b.got" || { fail "R2b: a syntax error behind the base: the output is not the 6.7.24 CLI's:"; showdiff "$W/r2b.want" "$W/r2b.got"; }
 [ "$FAIL" = "$x" ] && echo "  ok R2b: a syntax error behind the base: the 6.7.24 CLI's words, the second check's own unsaid"
 # R2c: the same on a base WITH a leaf (bp2's vec), so the alone requires block (vec string) and the one the
 # base-bundle check writes (string) differ: the alone bundle must be put back, its block equal to its sidecar.
@@ -281,7 +283,7 @@ B2C="$W/r2c"
 cp -R "$W/bp2_pristine" "$B2C"
 printf '\n[lib.bad]\nmodules = ["src/bad.cyr"]\n' >> "$B2C/cyrius.cyml"
 printf 'include "lib/vec.cyr"\nfn bag_bad(b: *Bag): i64 { return vec_len(b.items) + strlen("x") + NOPE_Y; }\n' > "$B2C/src/bad.cyr"
-run "$B2C" distlib > /dev/null 2>&1
+run "$B2C" distlib > /dev/null 2>&1 || :
 cat > "$W/r2c.want" <<'EOF'
 warn: distlib: dist/bp2-bad.cyr: 2 name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):
   Bag (every target)
@@ -299,7 +301,7 @@ printf '# cyrius dep sidecar - stdlib leaves this fold requires in scope.\n# Aut
 rc=0; run "$B2C" distlib bad > "$W/o" 2>&1 || rc=$?
 grep -v '^cyrius.lock: ' "$W/o" > "$W/r2c.got"
 [ "$rc" = 1 ] || fail "R2c: a name neither defines, on a base with a leaf: exited $rc, not 1"
-cmp -s "$W/r2c.want" "$W/r2c.got" || { fail "R2c: a name neither defines, on a base with a leaf: the output is not the 6.7.24 CLI's:"; diff "$W/r2c.want" "$W/r2c.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/r2c.want" "$W/r2c.got" || { fail "R2c: a name neither defines, on a base with a leaf: the output is not the 6.7.24 CLI's:"; showdiff "$W/r2c.want" "$W/r2c.got"; }
 cmp -s "$W/bp2-bad.cyr.want" "$B2C/dist/bp2-bad.cyr" || { fail "R2c: dist/bp2-bad.cyr is not the 6.7.24 CLI's bytes (its requires block: $(grep '^include "lib/' "$B2C/dist/bp2-bad.cyr" | head -2 | tr '\n' ' '))"; }
 cmp -s "$W/bp2-bad.deps.want" "$B2C/dist/bp2-bad.deps" || fail "R2c: dist/bp2-bad.deps is not the 6.7.24 CLI's bytes: $(leaves "$B2C/dist/bp2-bad.deps" | tr '\n' ' ')"
 [ "$FAIL" = "$x" ] && echo "  ok R2c: compiles neither way on a base with a leaf: the 6.7.24 CLI's words, bundle (requires vec string) and sidecar"
@@ -308,7 +310,7 @@ cmp -s "$W/bp2-bad.deps.want" "$B2C/dist/bp2-bad.deps" || fail "R2c: dist/bp2-ba
 x=$FAIL
 B3="$W/r3"
 cp -R "$W/bp2_pristine" "$B3"
-run "$B3" distlib > /dev/null 2>&1
+run "$B3" distlib > /dev/null 2>&1 || :
 cat > "$W/solo.want" <<'EOF'
 warn: distlib: dist/bp2-solo.cyr: 1 name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):
   host_hook (every target)
@@ -329,7 +331,7 @@ printf '# cyrius dep sidecar - stdlib leaves this fold requires in scope.\n# Aut
 for p in solo plain; do
     rc=0; run "$B3" distlib $p > "$W/$p.got" 2>&1 || rc=$?
     echo "rc=$rc" >> "$W/$p.got"
-    cmp -s "$W/$p.want" "$W/$p.got" || { fail "R3: distlib $p: the output is not the 6.7.24 CLI's:"; diff "$W/$p.want" "$W/$p.got" | head -6 | sed 's/^/      /'; }
+    cmp -s "$W/$p.want" "$W/$p.got" || { fail "R3: distlib $p: the output is not the 6.7.24 CLI's:"; showdiff "$W/$p.want" "$W/$p.got"; }
     cmp -s "$W/bp2-$p.cyr.want" "$B3/dist/bp2-$p.cyr" || fail "R3: distlib $p: dist/bp2-$p.cyr is not the 6.7.24 CLI's bytes"
     cmp -s "$W/vec.deps.want" "$B3/dist/bp2-$p.deps" || fail "R3: distlib $p: dist/bp2-$p.deps is not the 6.7.24 CLI's bytes"
 done
@@ -372,7 +374,7 @@ rc=0; run "$P" distlib extra > "$W/o" 2>&1 || rc=$?
 x=$FAIL
 B6="$W/r6"
 cp -R "$W/bp2_pristine" "$B6"
-run "$B6" distlib > /dev/null 2>&1
+run "$B6" distlib > /dev/null 2>&1 || :
 grep -v '^include "lib/vec.cyr"$\|^# Requires' "$B6/dist/bp2.cyr" > "$W/stripped" && cp "$W/stripped" "$B6/dist/bp2.cyr"
 # `bare` includes nothing: vec_len comes from the base's leaf, as at a consumer.
 rc=0; run "$B6" distlib bare > "$W/o" 2>&1 || rc=$?
@@ -391,7 +393,7 @@ printf '[package]\nname = "em"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\n
 printf 'struct Pair { a; b; }\nfn pair_set(p: *Pair, a, b): i64 { p.a = a; p.b = b; return 0; }\n' > "$E/src/core.cyr"
 printf 'fn extra_len(p: *Pair): i64 { return p.a + D_len(); }\n' > "$E/src/extra.cyr"
 printf 'fn other_len(p: *Pair): i64 { return p.a + E_len(); }\n' > "$E/src/other.cyr"
-run "$E" distlib > /dev/null 2>&1
+run "$E" distlib > /dev/null 2>&1 || :
 rc=0; run "$E" distlib extra > "$W/o" 2>&1 || rc=$?
 [ "$rc" = 0 ] && grep -qF 'dist/em-extra.cyr does not compile alone: checked behind the base bundle dist/em.cyr' "$W/o" \
     || fail "R7: a profile calling the base's embed D (on the base's Pair) exited $rc: $(grep error "$W/o" | head -1)"
@@ -425,7 +427,7 @@ rc=0; run "$Q" distlib --check > "$W/o" 2>&1 || rc=$?
     || fail "R8: a profile using the base's Err.E_BAD: distlib --check does not read it current (exit $rc): $(grep -E 'STALE|error' "$W/o" | head -1)"
 CQ="$W/consumer_qe"
 mkdir -p "$CQ/dist"
-cp "$Q/dist/qe.cyr" "$Q/dist/qe-extra.cyr" "$CQ/dist/" 2>/dev/null
+cp "$Q/dist/qe.cyr" "$Q/dist/qe-extra.cyr" "$CQ/dist/" 2>/dev/null || :
 printf '[package]\nname = "cq"\n[build]\nentry = "main.cyr"\noutput = "build/cq"\n' > "$CQ/cyrius.cyml"
 printf 'include "dist/qe.cyr"\ninclude "dist/qe-extra.cyr"\nsyscall(60, f(0));\n' > "$CQ/main.cyr"
 rc=0; run "$CQ" build > "$W/o" 2>&1 || rc=$?
@@ -447,7 +449,7 @@ printf '# qe.cyr -- bundled distribution\n# Version: 0.1.0\n# Profile: extra\n# 
 rc=0; run "$Q2" distlib --all > "$W/o" 2>&1 || rc=$?
 grep -v '^cyrius.lock: ' "$W/o" > "$W/r8b.got"
 [ "$rc" = 1 ] || fail "R8b: the alone verify fails both ways: exited $rc, not 1"
-cmp -s "$W/r8b.want" "$W/r8b.got" || { fail "R8b: the alone verify fails both ways: the output is not the 6.7.24 CLI's:"; diff "$W/r8b.want" "$W/r8b.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/r8b.want" "$W/r8b.got" || { fail "R8b: the alone verify fails both ways: the output is not the 6.7.24 CLI's:"; showdiff "$W/r8b.want" "$W/r8b.got"; }
 cmp -s "$W/qe-extra.cyr.want" "$Q2/dist/qe-extra.cyr" || fail "R8b: the alone verify fails both ways: dist/qe-extra.cyr is not the 6.7.24 CLI's bytes"
 [ -f "$Q2/dist/qe-extra.deps" ] && fail "R8b: the alone verify fails both ways: a sidecar was written (the 6.7.24 CLI writes none)"
 [ "$FAIL" = "$x" ] && echo "  ok R8b: an alone verify that fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1, no sidecar"
@@ -478,7 +480,7 @@ rc=0; run "$BF" distlib --all > "$W/o" 2>&1 || rc=$?
 grep -v '^cyrius.lock: ' "$W/o" > "$W/r9.got"
 [ "$rc" = 1 ] || fail "R9: a base bundle that failed this run: distlib --all exited $rc, not 1"
 grep -qF 'checked behind the base bundle' "$W/o" && fail "R9: a base bundle that failed this run: a profile was checked behind it"
-cmp -s "$W/r9.want" "$W/r9.got" || { fail "R9: a base bundle that failed this run: the output is not the 6.7.24 CLI's (the profile's alone failure):"; diff "$W/r9.want" "$W/r9.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/r9.want" "$W/r9.got" || { fail "R9: a base bundle that failed this run: the output is not the 6.7.24 CLI's (the profile's alone failure):"; showdiff "$W/r9.want" "$W/r9.got"; }
 [ "$FAIL" = "$x" ] && echo "  ok R9: --all whose base bundle failed lends it to no profile: the profile's alone failure, in the 6.7.24 CLI's words"
 # R9b: `distlib extra` behind that refused base, ON DISK: the D_len() call is the base's, never the profile's.
 x=$FAIL
