@@ -494,7 +494,8 @@ fn _var_rhs_post(S, sid0, pscale, sl, start, ann): i64 {
     if (sid0 == 0 - 10) { if (GESTYPE(S) != F32_TYID) { sid0 = 0; } }   # 6.7.21 (D8): an f32 instance's, alike
     var os = _sc_small_whole(S, start);
     if (os > 0) { return os; }
-    if (_var_rhs_if64(S, start) == 1) { return 0 - 9; }   # 6.7.14 (D25 (a)): `var a = fncall0(&f);` (not fncall0's `: i64`)
+    var ir = _var_rhs_if64(S, start);   # 6.7.14 (D25 (a)): `var a = fncall0(&f);` (not fncall0's `: i64`)
+    if (ir != 0) { return ir; }
     if (sid0 != 0) { return sid0; }
     return _var_rhs_mchain(S, start, GTI(S));
 }
@@ -502,16 +503,19 @@ fn _var_rhs_post(S, sid0, pscale, sl, start, ann): i64 {
 # is declared `: f64` — inside parentheses that wrap that call alone — and the whole initialiser is still an f64: the
 # f64 `var a = f();` / `var a = (f()) * 2.0;` take (`_var_rhs_csid` / `_var_rhs_wsid`'s -9). Judged after the parse,
 # as their -9 is: a comparison or D12's integer operators leave an integer. CHANGELOG [6.7.14]
+# The return code: -9, or (6.7.23, D20) -10 for `f` declared `: f32` and an initialiser that is still an f32; else 0.
 fn _var_rhs_if64(S, start): i64 {
-    if (GESTYPE(S) != F64_TYID) { return 0; }
+    var ft = _rs_ftype(0 - 10);
+    if (GESTYPE(S) != F64_TYID) { if (GESTYPE(S) != ft) { return 0; } }
     var pe = _pw_end;
     var k = _pwrap_k(S, start);
     _pw_end = pe;
     var c = start + k;
-    if (_icall_rs_at(S, c) != 0 - 9) { return 0; }
-    if (k == 0) { return 1; }
+    var rs = _icall_rs_at(S, c);
+    if (_rs_ftype(rs) != GESTYPE(S)) { return 0; }
+    if (k == 0) { return rs; }
     if (TOKTYP(S, _call_close(S, c + 1) + 1) != 11) { return 0; }
-    return 1;
+    return rs;
 }
 # ⛔ 6.7.10 — AN UNTYPED `var c = a + b;` WHOSE OPERATOR RETURNS A STRUCT TAKES ITS TYPE AT EVERY SIZE (the
 # user's decision 12, 2026-10-12), as over 8 B, where the result's temporary BECOMES `c` (`_sc_var_receive`).
@@ -622,7 +626,7 @@ var _fla_lit = 0 - 1;   # `_fla_want` when a struct literal armed it (6.6.12): `
 var _fla_arg = 0 - 1;   # `_fla_want` when a by-value struct ARGUMENT armed it (6.6.12): `,` / `)`
 var _fla_stp = 0 - 1;   # `_fla_want` when a classic-for STEP armed it (6.6.20): `)`
 var _fla_opd = 0 - 1;   # `_fla_want` when an operator's address-passed right OPERAND armed it (6.6.20, `_op_rhs`)
-var _fla_opdp = 0 - 1;  # ... and when that operand is parenthesised, `(h.p)`: it ends at its `)`
+var _fla_mt = 0 - 1;    # `_fla_want` when a `match` subject armed it (6.7.23, `_em_val`): it ends at the body's `{`
 
 fn _fsc_reset(): i64 {
     _fsc_li = 0 - 1;
@@ -1084,15 +1088,14 @@ fn _fst_odd(S, idx, sid, off, nb): i64 {
 # `;` follows — record it for `_fsc_copy` and emit nothing. Returns 1 when taken.
 # 6.6.12: a struct literal's nested-field source (`B2 { a.v, 5 }`) ends at `,` or `}`, and a
 # by-value struct argument (`take(r.v, 5)`) at `,` or `)`.
-# 6.6.20: an operator's right operand (a TERM) ends at any token that does not continue the term;
-# a parenthesised one at its `)`, when the token after it does not continue the term either.
+# 6.6.20: an operator's right operand ends at any token that does not continue it (6.7.23: a term, or a factor after
+# `*` / `/`, `_op_opd_cont`); one inside parentheses that wrap the whole operand (`_op_wrap`) at its `)`
+# (`_fla_inparen`).
 fn _fla_lit_end(S): i64 {
     if (_fla_arg == _fla_want) { if (PEEKT(S) == 31 || PEEKT(S) == 11) { return 1; } }
     if (_fla_stp == _fla_want) { if (PEEKT(S) == 11) { return 1; } }
-    if (_fla_opd == _fla_want) { if (_op_term_cont(PEEKT(S)) == 0) { return 1; } }
-    if (_fla_opdp == _fla_want) { if (PEEKT(S) == 11) {
-            if (_op_term_cont(TOKTYP(S, GTI(S) + 1)) == 0) { return 1; }
-        } }
+    if (_fla_opd == _fla_want) { if (_op_opd_cont(S, _fla_opd, PEEKT(S)) == 0) { return 1; } }
+    if (_fla_mt == _fla_want) { if (PEEKT(S) == 13) { return 1; } }
     if (_fla_lit != _fla_want) { return 0; }
     if (PEEKT(S) == 31) { return 1; }
     if (PEEKT(S) == 14) { return 1; }
@@ -2093,6 +2096,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
         # 6.7.3: `self` is ARGUMENT 0 — `impl Pt { fn weird(self: Q) }` with `p.weird()` read a Pt as
         # a Q (see `_sarg_type_err`). An untyped `self` records the impl's own struct.
         if (sid > 0) { _sarg_type_err(S, mfi, 0, sid, noff); }
+        if (_inl_meth(S, mfi, mname, m_nt, pfl_beg) == 1) { return 0; }   # 6.7.23: an #inline method's body, here
         EPUSHR(S);
         _self_snap(S, mfi, sid);   # 6.7.7: a by-value `self` an argument may write is copied here
         # The arguments: PARSE_FNCALL's own marshaller, `self` as parameter 0 (p0 = 1) and int
@@ -2265,7 +2269,7 @@ fn _field_load_type(S, si, fi): i64 {
 fn _fk_bx(S, si, fi): i64 { return GFFK(S, si, fi) + 16 * GFBOOL(S, si, fi); }
 fn _ifs_bx(S, k, ti, fnoff): i64 {
     _IFS_CHECK(S, k & 15, ti);
-    if ((k & 15) == 2) { _f32_init_round(S, F32_TYID); }   # 6.7.6 (D2): an f64 into an f32 field rounds
+    _flt_slot_k(S, k & 15);   # 6.7.6 (D2): an f64 into an f32 field rounds; 6.7.23 (D2): an f32 into an f64 one widens
     if (k < 16) { return 0; }
     if (_BX_IS(S) == 1) { return 0; }
     return _bx_refuse(S, ti, "cannot store a value that is not a bool into bool field ", fnoff, 0, 0 - 1);
@@ -2477,6 +2481,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     # 6.7.14: --syntax-only, a `.name` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_fld_tail(S, term); } }
     if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b = v`, n no struct
+    if (_eu_tag_store(S, _rlf_si, _rlf_fi) == 1) { return 0; }   # 6.7.23: `e.tag = v`, e an inline enum
     var hop = _rlf_hop;   # 6.6.17: saved before the RHS can re-resolve a field
     if (PEEKT(S) == 28) { return _fld_sub_store(S, idx, sid, off, hop, term); }   # 6.7.8: `h.p[i] = v`
     if (IS_ARR_FIELD(ft) == 1) { return _afd_store(S, idx, sid, off, term); }   # 6.7.22: `s.w = t.w`
@@ -2493,6 +2498,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
     var fsrc = GTI(S);   # 6.7.7: the source's first token (where a tuple field's refusal points)
+    _eu_tagv(S, fsrc, ft);   # 6.7.23: `h.e = W;`, before `_fsc_src` takes an if expression
     var fen = _err_n + _tsc_n;   # 6.7.21: what the source reports itself
     var fsc = _fsc_src(S, ft, lfn, term);   # 6.7.5: `term` — a for step's source ends at `)`
     if (fsc == 1) {

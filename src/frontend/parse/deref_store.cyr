@@ -26,6 +26,7 @@ fn _dst_struct(S, term, d): i64 {
         return 0;
     }
     STI(S, GTI(S) + 1);   # `=`
+    _eu_tagv(S, GTI(S), sid);   # 6.7.23: `*p = W;`
     var h = _HTEMP(S);
     _HTSTORE(S, h);
     if (_dst_arms(S, term, sid, h, nm) == 1) { return 1; }
@@ -654,13 +655,15 @@ fn _dsr_val(S, ti): i64 {
 # 'Q', passed to parameter 'x' of 'take'" (a call: "'mkp' returns the struct 'Q'"), ".. passed to 'syscall'", ".. cannot
 # be returned as i64 - ..", "a struct value cannot be used as an integer - ..". UNCHANGED, each by a written rule: an
 # untyped parameter and an indirect call's argument (`fncall1(&f, q)`, `callptr(f, q)`) take the word (guide § D5: "an
-# untyped parameter the word"); a fn with no declared return hands back both words (`var a, b = f();` of a struct
-# pair, crossos/struct_pair_multi_value_crossing.tcyr); an operand after an integer one or under a unary `-` / `~` /
-# `!` is word arithmetic (guide § "An integer operator's result is an integer", 6.7.11; unary minus the user's
-# decision of 2026-10-13). D106's carve-outs: 8 B or less, a `Str`, a handle, a `*T`, a field of the value; a struct,
-# pointer (D5's), bool (its own) or generic parameter. `_ssc_err` reports with the panic latch, the statement in sync,
+# untyped parameter the word"; 6.7.23: but for a known `&f`'s by-value struct parameter, `_icall_sarg`); a fn with no
+# declared return hands back both words (`var a, b = f();` of a struct pair,
+# crossos/struct_pair_multi_value_crossing.tcyr); an operand after an integer one or under a unary `-` / `~` / `!` is
+# word arithmetic (guide § "An integer operator's result is an integer", 6.7.11; unary minus the user's decision of
+# 2026-10-13). D106's carve-outs: 8 B or less, a `Str`, a handle, a `*T`, a field of the value; a struct, pointer
+# (D5's), bool (its own) or generic parameter. `_ssc_err` reports with the panic latch, the statement in sync,
 # as `_vsc_err` does. CHANGELOG [6.7.17]
 var _sop_rti = 0 - 1;   # the first token of a dispatching operator's right operand (EMIT_OP_DISPATCH)
+var _sop_rtx = 0;       # 1 = that operator refused itself (a struct result over 16 bytes at top level): said once
 var _sop_bo = 0 - 1;    # the `(` of the builtin / indirect call whose argument `_sop_ctx` found
 fn _ssc_err(S, kind, x, y): i64 {
     var sv = GTI(S);
@@ -673,7 +676,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         if (kind == 0) {
             PRSTR(": a struct value cannot be returned as ");
             _vsc_rtype(S);
-        } elif (kind == 3) {
+        } elif (kind == 3 || kind == 5) {
             PRSTR(": a struct value cannot be used as an integer");
         } elif (kind == 4) {
             PRSTR(": a struct value cannot be a variant's payload");
@@ -695,6 +698,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         if (kind == 1) { _vsc_pof(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
         if (kind == 4) { _ssc_ptail(S, x); }
+        if (kind == 5) { _ssc_gtail(x); }
         PRSTR("\n");
         _err_excerpt(S);
         _had_error = 1;
@@ -711,6 +715,15 @@ fn _ssc_ptail(S, fi): i64 {
     PRSTR("' - carry a pointer to a record that outlives the call, or pack its bytes into an integer");
     return 0;
 }
+# Kind 5's tail: ", the left operand of '%' - operators on structs group left to right, as on numbers: parenthesise the
+# right operand to compute it first" (`typ` the operator). CHANGELOG [6.7.23]
+fn _ssc_gtail(typ): i64 {
+    PRSTR(", the left operand of ");
+    if (typ == 152) { PRSTR("'>>>'"); } else { PRSTR(TOKNAME(typ)); }
+    PRSTR(" - operators on structs group left to right, as on numbers: ");
+    PRSTR("parenthesise the right operand to compute it first");
+    return 0;
+}
 # PARSE_FACTOR, the factor [ti0, cursor) just parsed: refused when it is a struct value or call over 8 B in a word
 # slot `_sop_ctx` finds. 0 / 1.
 fn _sop_rchk(S, ti0): i64 {
@@ -722,9 +735,39 @@ fn _sop_rchk(S, ti0): i64 {
     var k = _sop_ctx(S, ti0, e);
     if (k == 0) { return 0; }
     if (_dsr_rec(S, ti0) == 0) { return 0; }
-    if (_ssc_rown(S, ti0) == 1) { return 0; }
+    # 6.7.23: `return v + w % 4;` - the return judges the operator's result, never w
+    if (ti0 != _sop_rti) { if (_ssc_rown(S, ti0) == 1) { return 0; } }
+    # 6.7.23: at top level a call returning over 16 bytes refused itself (no frame): `syscall(60, mk());` said both
+    if (GINFN(S) != 1) { if (_dsr_isv == 0) { if (_ret_agg_class(S, _dsr_afi) == 2) { return 1; } } }
     if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }
     return _ssc_err(S, 3, 0, 0);
+}
+# ⛔ 6.7.23 — A STRUCT OPERATOR'S RESULT IS THE LEFT OPERAND OF THE NEXT OPERATOR. `_sop_rchk` judges a factor, so `(v *
+# n) % 4` and `(a + b) & 3` were refused over 8 B and the same without the parentheses was not: the first word went on
+# alone (`var r: W = a + b & 3;` 139, silent). Nor was it only an old hole: since a `*` / `/` chain on structs groups
+# left to right (a17), `v * n % 4` is `(v * n) % 4`, where 6.7.22 gave `v * (n % 4)`. The value [beg, cursor) before the
+# operator `typ`, one that does not dispatch: a struct over 8 B is refused in `_sop_rchk`'s words; with `opr` 1 (an
+# operator's own result in the `* /` tier, whose grouping moved) one of any size, so that no program changes its value
+# silently - at 8 B `(v * n) % 4` in parentheses is the word it was. Called between operators only: the stamp test
+# (`_lsc_cp`, the call or operator that just ended) comes first. CHANGELOG [6.7.23]
+fn _sop_lchk(S, beg, typ, opr): i64 {
+    if (_lsc_cp != GCP(S)) { return 0; }
+    if (_tal_binop(typ) == 0) { return 0; }
+    if (_is_op_dispatch_tok(typ) == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_syntax_only == 1) { return 0; }
+    if (_op_term_cont(typ) == 0) { opr = 0; }   # `v * n & 3` groups as it did: over 8 B alone
+    var pay = _ssc_pay;
+    _ssc_pay = opr;
+    var hit = _dsr_rec(S, beg);
+    _ssc_pay = pay;
+    if (hit == 0) { return 0; }
+    # `return a + b & 3;` from a fn of a struct over 8 B is refused by the return, in its own words; at 8 B it is not
+    if (opr == 0) { if (_ssc_rown(S, beg) == 1) {
+            if (_cur_fn_ret_sid == 0) { return 0; }
+            if (_ret_agg_class(S, _cur_fn_ix) != 0) { return 0; }
+        } }
+    return _ssc_err(S, 3 + opr * 2, typ, 0);
 }
 # 1 = the factor at `ti0` is in a `return`'s value (`_vop_ctx` 3) of a fn whose return judges it in its own words: a
 # struct fn (the 9-16 B pair's "takes a local of that struct or a call returning it - got `mk2`", 6.7.11's R16-R22),
@@ -739,8 +782,9 @@ fn _ssc_rown(S, ti0): i64 {
 # but `+ - * /`), a condition, an index, a range bound, a `match` subject, a `for` condition; 2 a builtin's whole
 # argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's parameter takes it); else 0.
 fn _sop_ctx(S, ti0, e): i64 {
-    if (ti0 == _sop_rti) { return 0; }
     var n = TOKTYP(S, e);
+    # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
+    if (ti0 == _sop_rti) { if (_sop_rtx == 1 || _tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; } }
     if (_tal_binop(n) == 1) {
         if (n >= 6) { if (n <= 9) { return 0; } }
         return 3;
@@ -1093,6 +1137,8 @@ fn _deref_store(S, term): i64 {
     if (ed == 0) { ed = _amp_ew(S, d + 1, GTI(S)); }   # 6.7.16 (D21): `*(&x)` of a narrow x, at x's width
     var iw = _pp_inner(S, _pk_word(S));   # 6.7.13 (D9 (a)): `*pp += n` steps a `**T`'s pointee
     if (iw == 0) { iw = _amp_pw(S, d + 1, GTI(S)); }   # `*(&pi)` is pi
+    var f8 = 0;   # 6.7.23 (D2): through a `*f64`, whose element `_deref_ed` leaves a word: `*p = x` is `p[0] = x`
+    if (ed == 0) { f8 = _flt_ek((_pk_word(S) >> 40) & 0xFF); }
     EPUSHR(S);            # the address
     var cop = _asg_compound_tok(S);
     if (cop == 0) {
@@ -1105,6 +1151,7 @@ fn _deref_store(S, term): i64 {
                 _sc_beg = 0 - 1;   # 6.7.16 (D99): only this value's own struct-call record may match
                 _istr_dsvc(S, d, ti, term);   # PCMPE; 6.7.17 (D18): a struct value of another type through a `*Str`
                 _dsr_sres(S, d, oe, ti);   # 6.7.16 (D99): a struct result over 8 B through a `*i64`
+                if (f8 == 1) { _ifs_bx(S, 1, ti, 0); }
                 _dst_fk_chk(S, ed, ti, d);   # an f32 element: the field's checks; 6.7.16 (D70): `*(&f)` / `*(&b)`
                 _istr_dsto(S, d, ti);   # 6.7.13 (D7 (1)): an inline `Str` through a `*Str`
             }

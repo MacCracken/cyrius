@@ -1,0 +1,6 @@
+# process_kill.txt — 6.7.23: proc_kill_tree refuses a pid that is no child's. A refused fork answers
+# -errno, and a signal to -1 reaches every process of the user. The killer asks with 0 from a child
+# that leads a process group of its own, so the mutant ends that child and nothing else.
+# ⛔ Never write a killer that asks with -1.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+kill_tree_no_child lib/process.cyr proc_kill_tree "    if (pid <= 1) { return 0 - 1; }\n" => "" -> crossos/process_deadline_tree.tcyr "proc_kill_tree(0, ..) is -1, its status buffer untouched, its caller alive"

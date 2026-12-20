@@ -1,4 +1,4 @@
-# unicode_categories.tcyr — v5.8.49 — Unicode 17.0.0 GeneralCategory
+# unicode_categories.tcyr — v5.8.49 — Unicode 18.0.0 GeneralCategory
 # lookup regression floor.
 #
 # Locks lib/unicode/categories.cyr behavior across:
@@ -14,13 +14,13 @@
 #  (10) Out-of-range sentinels (negative, > 0x10FFFF)
 #  (11) Cn (unassigned) fallthrough behavior
 #
-# Data source: Unicode 17.0.0 DerivedGeneralCategory.txt — locked at
-# 4144 merged ranges across 9 string-literal pieces.
+# Data source: Unicode 18.0.0 DerivedGeneralCategory.txt. Every code point
+# against the committed UCD is unicode_tables_ucd.tcyr's.
 #
 # All expected category values cross-checked against Python's
 # unicodedata.category() (which tracks Unicode 16.0 in stdlib but the
 # tested codepoints are stable across versions back to ~Unicode 5.0;
-# Unicode 17.0 newness is in additional codepoints, not in
+# 17.0's and 18.0's newness is in additional codepoints, not in
 # recategorizing the codepoints below).
 
 include "lib/syscalls.cyr"

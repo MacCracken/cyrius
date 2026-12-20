@@ -32,6 +32,152 @@ does or builds; never a per-repo worklist.*
 
 ## 6.7.x — the language minor
 
+### 6.7.23
+
+#### `lib/sigil.cyr` requires `lib/sakshi.cyr` (sigil 3.14.9)
+
+**A program on `lib/sigil.cyr` or `lib/tls.cyr` has sakshi's names in scope**
+- The two bring sakshi in themselves; nothing to add. A program that vendors one sigil profile gets the leaf with ed25519,
+  mldsa, x509, cms, authenticode, secureboot and tpm, not with argon2, sha, hmac, hkdf, aes, chacha or ecdsa.
+- 22 of sakshi's global names carry no prefix: `ERR_OK`, `ERR_UNKNOWN`, `ERR_INVALID`, `ERR_NOT_FOUND`, `ERR_PERMISSION`,
+  `ERR_TIMEOUT`, `ERR_OVERFLOW`, `ERR_BUSY`, nine `ERR_CAT_*`, `ErrCat`, `ErrCode`, `LogLevel`, `OutputTarget`,
+  `SpanAction`. A program with an `ERR_TIMEOUT` of its own meets sakshi's: a duplicate with another value only warns, and
+  the last definition wins. Rename yours.
+- A program built without `CYRIUS_DCE=1` grows by about 46 KB; with it, by nothing unless it calls a function that logs.
+
+**New and opt-in: why a certificate, a signature or a TLS peer was refused (the user's D31 and D32, 2026-12-19)**
+- `sigil_observability_enable();` once, before starting threads, and each refusal is one sakshi event: WARN for a refusal,
+  ERROR for a failure of the machine. Where events go, and from which level up, is sakshi's: stderr by default,
+  `sakshi_set_output`, `sakshi_set_level`, `SAKSHI_DISABLE_WARN`. Off, a program prints what it printed before.
+- Native TLS logs under the same switch: `tls_native server certificate: it does not name this host: example.com`. The
+  `TLS_ERR_*` codes are unchanged. The libssl backend logs nothing.
+
+#### f32 values beside other types (lane flang)
+
+**A float literal beside an `f32` is an `f32` (the user's D1, 2026-12-19)**
+- With `x: f32`, `x * 2.0`, `2.0 * x`, `x < 0.5`, `0.5 < x` and the same with a negated literal, one in parentheses or an
+  `f64` const's name compute the f32 result. They read the literal's low 32 bits: `x * 2.0` was 0, `x + 1.0` was `x`,
+  `x < 0.5` was `x < 0.0`, `2.0 * x` a subnormal. The warnings on `x * 2.0` and its kin are gone.
+- `x * f32_from(2.0)` computes what it did; nothing needs rewriting. Code that compensated for the old value changes: look
+  for a comparison of an `f32` with a literal other than 0.0.
+- `x * (0.5 + 0.25)` is still an f32 times an f64: it warns, and reads the sum's low 32 bits.
+
+**A decimal literal stored into an `f32` rounds once (the user's D3, 2026-12-19)**
+- `var x: f32 = 1.0000000596046448;` stores `0x3F800001`, the f32 nearest the decimal; it stored `0x3F800000`. It holds for
+  every f32 slot (a variable, a field, an element, an argument, a default, a return, an array list) and for a literal
+  beside an f32. Only a literal whose f64 lies exactly halfway between two f32s changes: rare, always by one unit in the
+  last place. `0.1`, `0.99` and the like keep their bits, and arithmetic on literals is still an f64 rounded once.
+- A bit pattern written in hex because `f32_from(literal)` rounds twice can be the decimal again. `f32_from` itself is
+  unchanged: it rounds the f64 it is given.
+
+**`f32` is a return type (the user's D20, 2026-12-19)**
+- `fn half(x: f32): f32` compiles, for a fn, a method, a trait member and a `const fn`, and the call is an `f32`. A library
+  that returns an f32's bits in an `i64` keeps working; declaring it `: f32` changes what its callers compute:
+  `var r = half(x); r * x` was integer arithmetic on the bits and is f32 arithmetic, while `load32(&r)`, `store32(p, r)`
+  and `var r: f32 = half(x);` read the same 32 bits. `var d: f64 = half(x);` holds the value widened, not the pattern.
+- A fn already declared `: (f32, i64)` hands back a real `f32` there: `var a, n = two(x); a * a` was 0. Code that treated
+  that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
+- An f64 value returned in such an element, or from a `: f32` fn, rounds. `a, b = f();` takes an f32 variable.
+
+**`const K: f32 = 0.99;` (the user's D21, 2026-12-19)**
+- Compiles, and K is an f32 wherever it is used: a `var K = 0x3F7D70A4;` or a typed global standing in for one can be the
+  const. `: f32` is the only annotation; the refusal of any other now names it, so a script that matches *a const takes no
+  type annotation: its type is its value's* changes to *.. but ': f32': its type is its value's*.
+- A float const's name as a generic's whole argument binds the float, as its literal does: `gid(KF)` with
+  `const KF = 1.5;` reached the i64 instance, so `gid(KF) * 2.0` was integer arithmetic on the bits.
+
+**An operator fn's `: f64` / `: f32` result is that float**
+- With `fn mul(self, o: V): f64` (a dot product), `(v * w) * 2.0`, `v * w + v * w`, `-(v * w)` and `v * w < 3.0` compute on
+  the value. Each worked on the double's bits as an integer, the sum and the negation without a warning. The fn called by
+  name or as a method was right, and so was `var r: f64 = v * w;`; none of those change.
+
+**`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
+- `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
+  `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
+
+**`var x = a[i];` of an `f64` / `f32` element is an `f64` / `f32` (6.7.22's f7, the user's, 2026-12-18)**
+- `x` was an integer holding the element's bits. It is a float now, as `var x = s.y;` has been since 6.6.11: `x * 2.0`,
+  `x < 0.5` and `-x` are float operations. Over an array, a `*T` name or field and an array field, in a fn and at top level.
+  The same for `var x = *p;` of a `*f64` / `*f32`, for a copy through a call (`f()[i]`, `s.m().y`), for one in parentheses
+  (`(a[i])`, `(y)`) and for `var G = K;` of an `f64` const in the declaration zone.
+- Code that wants the BITS changes meaning where it compares them or does arithmetic on them: `x == y` is a float
+  comparison (a NaN equals nothing, -0.0 equals 0.0) and `x + 1` adds to a float (it warns). Write `var x: i64 = a[i];`,
+  which keeps the word. Shifts, `&`, `|` and `load64(&x)` read the same bits as before.
+
+**An `f32` value stored into an `f64` is widened exactly (the user's D2, 2026-12-19)**
+- `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x`, a literal's field, an argument and a `return`
+  from a `: f64` fn give x's value. They stored its binary32 bits in the low word (0.5 was about 5.2e-315). A float
+  builtin's argument too: `f64_sqrt(x)`, `f64_to(x)`, `f64_add(x, d)`. No warning, then or now.
+- An explicit `f32_to(x)` computes what it did; nothing needs rewriting.
+- Code that kept an f32's BITS in an `f64` variable changes: `var b: f64 = f32_from(v);` holds v rounded to f32, not the
+  32-bit pattern. `f32_to(b)` reads the same number back; `load32(&b)`, `store32(p, b)` and `b & 0xFFFFFFFF` do not. Declare
+  the variable `: f32`, or leave it untyped, to keep the pattern.
+- `f32_to(d)` of a typed `f64` rounds d to f32. It read d's low 32 bits.
+
+**New warnings on the float mixes that stay (no value changes; `CYRIUS_TYPE_CHECK=0` silences them)**
+- An `f32` beside an integer or an `f64` variable: `x < 1`, `x < n`, `x < d`, `n < x`, `0 - x`, `n * x`, `n += x`, `d + x`.
+  Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
+- An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
+- An integer constant returned as a float: `return 1;` from a `: f64` / `: f32` fn, and a float element of
+  `return (1, 2);` / `ret2(1, 2)`. Write `1.0`. `return 0;`, a hex bit pattern and a run-time word stay silent.
+- `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
+- The same mixes in a const's value, an array list, `#assert` and a const fn's argument (`const A = 1.5 * 2;`, `sq(3)` with
+  `x: f64`), which were silent there.
+- `d < 0 - 1` with `d: f64`: only the literal 0 itself is exempt. It compared d with the integer -1's bits; write `-1.0`.
+- `d < x` with an `f32` x says "f64 and f32", not "f64 and integer", and `-c` on an untyped variable holding an `f32` says
+  "declare it f32": a script that matches those texts changes. `d < f64_sqrt(u)` with an untyped u no longer warns.
+
+#### `proc_kill_tree` refuses a pid that is no child's
+
+**`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**
+- A refused fork answers -errno, and -1 (EPERM) handed to `proc_kill_tree` signalled every process of the user. Check the
+  fork and nothing changes. The same holds for a plain `sys_kill(pid, 9)`, which passes -1 through: guard it with `pid > 1`.
+
+#### `#derive` — the JSON of an inline enum (lane codec)
+
+**New and opt-in: `#derive(Serialize)` on an `enum E: union { V(T); W(); }` (stage 2 of the inline enum, user 2026-12-18)**
+- A hand-written codec of serde's externally tagged form, `{"V":{..}}` and `"W"`, can go: declare the enum `: union`, derive its
+  payload structs and the enum, and give the document's names with `names = ".."`. `E_from_json_str` answers a pointer or 0,
+  and 0 for any document that is not one of the two shapes; a hand-written reader that let an unknown variant through as a
+  default must keep its own.
+- Nothing that compiled changes: the derive refused an enum with payloads before. A boxed or `: stack` one is still refused.
+
+**A derived enum's variant called `v`, `sb`, `a` or `json` is written and read by its name (no decision: a wrong value)**
+- `E_to_json` wrote one such variant's name for every value that followed it, and `E_from_json_str` could answer an address.
+  Data written by such a codec through 6.7.22 holds the wrong names. An enum itself called so, with such a variant, no longer
+  compiles under a `#derive`: rename one of them.
+
+#### `#derive(Debug)` (lane codec)
+
+**New and opt-in: `T_debug(p, sb, alternate)`, the text of Rust's derived `Debug` (the user's D29 and D30, 2026-12-19)**
+- A hand-written `debug(sb, alternate)` for each type can go: put `#derive(Debug)` above the declaration, with
+  `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float. A port of a
+  Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form.
+- ⚠ A `#derive(Debug)` line was a comment through 6.7.22. Left above a type whose `T_debug` the program writes by hand, it now
+  meets that fn. With three parameters the later of the two definitions wins, with a `duplicate fn` warning: the program's only
+  when it stands below the type, the derive's when it stands above. With another number the build stops. Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
+- What differs from rustc's text: the characters Rust escapes because they do not print, the control ones aside, stand as they
+  are; a 0 handle is `null`.
+
+#### agnos — the 1.57.20 peer (lane tz)
+
+**New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**
+- A raw `syscall(116, op, fd, 0, 0)` under `#ifdef CYRIUS_TARGET_AGNOS` can become `sys_boot_kernel(op, fd)`. There is no
+  equivalent on another target. Nothing that compiled changes, unless a program for agnos has a name of its own among
+  these: a `sys_boot_kernel` with another parameter count stops compiling, and with two it warns `duplicate fn` and wins
+  (`--strict` refuses it). Rename yours.
+
+#### `lib/chrono_tz.cyr` — local time (lane tz)
+
+**New and opt-in: the `tz_*` names (12 fns), `TzError`, `TZ_ERR_INVALID`, `TZ_ERR_GAP`**
+- `include "lib/chrono_tz.cyr"` brings them; it is not in `[deps].stdlib` or auto-prepended, `lib/chrono.cyr` stays UTC, and
+  nothing that compiled changes. A program that includes it and has a `tz_load` or the like of its own renames its own.
+- A program that prints or parses UTC because chrono had no zones can move: `tz_load()` once, then `tz_offset_at` (`%z`,
+  `%Z`), `tz_date_at`, and `tz_epoch_from_local` for a local time typed in (`touch -t`). 0 is UTC, so a host with no zone
+  data needs no `#ifdef`.
+- `%Z` on Windows is the system zone's long, localized name ("Pacific Standard Time"), not `PST`.
+- The bayan fold's `bayan_tz_*` is unchanged and can be in the same program; the two share no name.
+
 ### 6.7.13
 
 Break 2, repair 3 — struct values. Each block names its CHANGELOG [6.7.13] bite; the decisions are the user's (2026-10-15,
@@ -754,6 +900,39 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 **patra 1.16.2 → 1.16.3 — Windows only.** A contended `xflock` (-11) is read as contended, so a contended `patra_open`
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
+
+### 6.7.23
+
+#### `mod NAME;` prefixes a file's globals and constants too, and the file reads its own names short (the user's decisions D9, D10, D11, 2026-12-19; lane names)
+
+Only a project with a `mod` line sees any of this.
+
+- **Stops compiling:** code in another file that reads a module's global or constant by its short name. Below `mod us;`,
+  `var cnt` is `us_cnt` and `const K` is `us_K` to every other file: "undefined variable 'cnt'". Write the full name, or add
+  `use us.cnt;`, which binds a global or a constant since this release. If another file declares a plain `cnt`, the read
+  compiles and is that one's: search for the short names of each module's globals before you move the pin.
+- **Computes something else, with no message:** a short call inside a module whose own function shares its name with a plain
+  one of the program runs the module's own; it ran the plain one. `&name` the same.
+- **Two libraries' `var cnt` are two variables,** each with its own `mod`; they were one. A program that shared state that
+  way on purpose names one of them: `us_cnt`.
+- **Builds now:** a short call of a function of the same file (it needed `use us.f;` or `us_f()`); a `const K` in a library
+  and another in its user; a `private` `const fn` of one name in two files. A plain `fn f` beside `use us.f;` no longer
+  replaces `us_f`.
+- **Unchanged:** types and enum members keep their names, and so does what is declared below the first top-level
+  statement, but for a later `var` of a global the module declares above it: still `us_cnt`, the same variable.
+- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key. The LSP lists a
+  global as `us_cnt`, and inside the module's file goes from a short name to the module's own function or global.
+
+#### An `[embed]` key equal to a stdlib constant or type is refused (the user's decision D16, 2026-12-19; lane names)
+
+- **Stops building:** a manifest whose `[embed]` or `[test.embed]` has a key `NAME` when a file of the pinned stdlib
+  declares a `const`, `struct`, `union` or `enum` called `NAME` or `NAME_len`: "NAME is already declared by the stdlib leaf
+  ..., as a constant or a type; with the generated NAME() the name would mean two things". The program need not include that
+  file, as for a stdlib function's name. It built before, unless `[deps] stdlib` listed the file.
+- **The whole fix is another key,** and the calls of `NAME()` and `NAME_len()` with it. No value changes: the constant and
+  the accessor both worked.
+- **Unchanged:** a project's own fold is not compared (its `[package] name` is the stdlib file's), and a constant below a
+  stdlib file's `mod m;` is compared as `m_NAME`.
 
 ### 6.7.22
 
@@ -1915,7 +2094,7 @@ No block for TA-3 (tests only), TA-5 (a gate over this repo's own tests; a consu
   - A library that generates its f64 tier from an f32 one by a source transform (the issue's filers do) can write one
     generic body and instantiate it at both precisions. A formula that differs per precision branches on
     `sizeof(T) == 4` (the agent default a7; there is no specialization syntax).
-  - A `: f32` return type stays refused (6.7.16's D9). Only a `: T` at an f32 instance returns an f32: binary32 in the
+  - A `: f32` return type stays refused (6.7.16's D9; until 6.7.23). Only a `: T` at an f32 instance returns an f32: binary32 in the
     register an f64 return uses (xmm0 on the x86 family, x0 on aarch64, r0 on cx). ⚠ On aarch64 that is not AAPCS64's
     s0, so it is not a C-`float`-compatible return (beyond D8's text, "the float return register").
 

@@ -1,0 +1,262 @@
+# derive_struct_as_array.tcyr — 6.7.23: `#derive(Serialize, array)`, a struct whose JSON is the array of its fields in
+# order (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 1; the user's D23, 2026-12-19).
+#
+#   W  the filed shape: pravash's PvV3 is `[x,y,z]` through both writers, glam's DVec3 as serde_json writes it
+#   R  read back; blanks anywhere JSON has them
+#   L  any other length, a missing value or comma, an unclosed array, a value that is no array: 0
+#   N  nested in a struct, a Vec, an S[N] and another array-form struct: both decoders, byte for byte; a refused one
+#      refuses the whole document; a value that is no array is a nested field's 0, a Vec's skipped element
+#   K  every field kind as an element; an element of another shape is 0 and counts once; a name declared twice counts once
+#   O  an ordinary struct is still no array: at the top, as a field, in a Vec, in an S[N] (agent default a11)
+#   D  128 levels decode and 129 do not, in both decoders alike
+#   A  every allocation a decode makes refused alone: 0
+#   S  stacked with accessors and with `writer`
+#   V  the element walks at any value (`o` 0), which a tagged enum's elements need
+# In crossos/: the generated readers run on every target's loads, stores and float conversions.
+# The mutants: tests/data/mutants/derive_json.txt.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(accessors)
+#derive(Serialize, array)
+struct PvV3 { x: f64; y: f64; z: f64; }
+#derive(Serialize)
+struct Part { id; pos: PvV3; trail: Vec<PvV3>; box: PvV3[2]; k; }
+#derive(Serialize)
+enum Kd { KA; KB; }
+#derive(Serialize)
+struct Ob { m: i16; n; }
+#derive(Serialize, array)
+struct All {
+    u; a: i8; b: u16; c: u64; f: f64; g: f32; h: bool; s: Str; z: cstring; e: Kd; o: Ob; p: PvV3;
+    vi: Vec<i64>; vf: Vec<f64>; vo: Vec<Ob>; ve: Vec<Kd>; vp: Vec<PvV3>; ai: i16[2]; ap: PvV3[1];
+}
+#derive(Serialize)
+struct Hold { r: All; t; }
+#derive(Serialize, array)
+struct Node { n; kids: Vec<Node>; }
+#derive(Serialize)
+struct Root { r: Node; }
+#derive(Serialize)
+struct Obs { o: Ob; v: Vec<Ob>; two: Ob[2]; k; }
+#derive(Serialize, array)
+struct Dup { w; x; w; }
+#derive(Serialize, array, writer)
+struct Wo { a; p: PvV3; }
+fn Wo_from_json_str(t): i64 { return 77; }
+
+fn text(wr, p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    fncall2(wr, p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# 1 when the texts are equal; else both are printed.
+fn same(a, b): i64 {
+    if (streq(a, b) == 1) { return 1; }
+    println(a);
+    println(b);
+    return 0;
+}
+fn v3(j, want): i64 { return same(text(&PvV3_to_json, PvV3_from_json_str(j)), want); }
+fn refused(j): i64 { return PvV3_from_json_str(j) == 0; }
+# 1 when both decoders read `j` as the struct written `want` ("refused": both answer 0)
+fn both(sc, pr, wr, j, want): i64 {
+    return same(text(wr, fncall1(sc, j)), want) & same(text(wr, fncall1(pr, bayan_json_parse(str_from(j)))), want);
+}
+fn part(j, want): i64 { return both(&Part_from_json_str, &Part_from_json, &Part_to_json, j, want); }
+fn hold(j, want): i64 { return both(&Hold_from_json_str, &Hold_from_json, &Hold_to_json, j, want); }
+fn obs(j, want): i64 { return both(&Obs_from_json_str, &Obs_from_json, &Obs_to_json, j, want); }
+
+fn rows(): i64 {
+    test_group("W, R, L: the array");
+    var v: PvV3;
+    PvV3_set_x(&v, 1.0); PvV3_set_y(&v, 2.0); PvV3_set_z(&v, 3.5);
+    assert_eq(same(text(&PvV3_to_json, &v), "[1.0,2.0,3.5]"), 1, "W: T_to_json");
+    var sb = str_builder_new();
+    assert_eq(PvV3_to_json_a(default_alloc(), &v, sb), 0, "W: T_to_json_a answers 0");
+    assert_eq(str_eq(str_builder_build(sb), str_from("[1.0,2.0,3.5]")), 1, "W: ... and writes the same text");
+    var p = PvV3_from_json_str("[300.0,101325.0,-1.5]");
+    assert_eq(PvV3_y(p), 101325.0, "R: a field's bits");
+    assert_eq(v3("\t[ 1 ,\n2e1 , 3.5\r\n] ", "[1.0,20.0,3.5]"), 1, "R: blanks");
+    assert_eq(refused("[1.0,2.0]"), 1, "L: one short");
+    assert_eq(refused("[1.0,2.0,3.0,4.0]"), 1, "L: one long");
+    assert_eq(refused("[]"), 1, "L: empty");
+    assert_eq(refused("[1,,3]"), 1, "L: a value missing");
+    assert_eq(refused("[1 2,3]"), 1, "L: a comma missing");
+    assert_eq(refused("[1,2,3,]"), 1, "L: a trailing comma");
+    assert_eq(refused("[1,2,3"), 1, "L: not closed");
+    assert_eq(refused("[1,2,3}"), 1, "L: closed by a brace");
+    assert_eq(refused("[1,2,\"a"), 1, "L: a string not closed");
+    assert_eq(refused("{\"x\":1.0,\"y\":2.0,\"z\":3.5}"), 1, "L: an object, by its fields' names");
+    assert_eq(refused("{\"a\":[1,2,3]}"), 1, "L: an array inside an object");
+    assert_eq(refused("null"), 1, "L: null");
+    assert_eq(refused("x1,2,3]"), 1, "L: another first byte");
+    assert_eq(refused("\"[1,2,3]\""), 1, "L: a quoted array");
+    assert_eq(refused(""), 1, "L: no text");
+    assert_eq(refused(0), 1, "L: a NULL");
+
+    test_group("N: nested");
+    var full = "{\"id\":7,\"pos\":[1.0,2.0,3.0],\"trail\":[[4.0,5.0,6.0],[7.0,8.0,9.0]],\"box\":[[0.5,0.5,0.5],[1.5,1.5,1.5]],\"k\":9}";
+    assert_eq(part(full, full), 1, "N: a field, a Vec and an S[N], read and written back");
+    var none = "{\"id\":0,\"pos\":[0.0,0.0,0.0],\"trail\":[],\"box\":[[0.0,0.0,0.0],[0.0,0.0,0.0]],\"k\":5}";
+    assert_eq(part("{\"k\":5}", none), 1, "N: missing keys");
+    assert_eq(part("{\"pos\":null,\"trail\":{\"a\":[1,2,3]},\"box\":7,\"k\":5}", none), 1, "N: no arrays: zeros, the next key read");
+    assert_eq(part("{\"pos\":{\"x\":1,\"y\":2,\"z\":3},\"k\":5}", none), 1, "N: an object where the array belongs: zeros");
+    assert_eq(part("{\"trail\":[{\"x\":1},[1,2,3],null,\"[1,2,3]\" , [4,5,6][7,8,9]],\"k\":5}",
+        "{\"id\":0,\"pos\":[0.0,0.0,0.0],\"trail\":[[1.0,2.0,3.0],[4.0,5.0,6.0],[7.0,8.0,9.0]],\"box\":[[0.0,0.0,0.0],[0.0,0.0,0.0]],\"k\":5}"),
+      1, "N: a Vec takes its arrays, other elements skipped, a missing comma costing none");
+    assert_eq(part("{\"box\":[{\"x\":1},[1,2,3]],\"k\":5}",
+        "{\"id\":0,\"pos\":[0.0,0.0,0.0],\"trail\":[],\"box\":[[0.0,0.0,0.0],[1.0,2.0,3.0]],\"k\":5}"), 1, "N: an S[N]'s other element is 0 whole");
+    assert_eq(part("{\"pos\":[1,2],\"k\":5}", "refused"), 1, "N: a field of another length refuses the document");
+    assert_eq(part("{\"trail\":[[1,2,3],[1,2,3,4]],\"k\":5}", "refused"), 1, "N: a Vec's element does");
+    assert_eq(part("{\"box\":[[1,2,3],[1]],\"k\":5}", "refused"), 1, "N: an S[N]'s does");
+
+    test_group("K: every kind");
+    var each = "[-7,-100,65535,18446744073709551615,1.5,0.5,true,\"a\\\"],b\",\"c\",\"KB\",{\"m\":-3,\"n\":4},[1.0,2.0,3.0]," +
+        "[5,-6],[0.25],[{\"m\":7,\"n\":8}],[\"KB\",\"KA\"],[[1.0,1.0,1.0]],[9,-9],[[2.0,2.0,2.0]]]";
+    assert_eq(same(text(&All_to_json, All_from_json_str(each)), each), 1, "K: written back byte for byte");
+    var h = str_cstr(str_cat(str_cat(str_from("{\"r\":"), str_from(each)), str_from(",\"t\":3}")));
+    assert_eq(hold(h, h), 1, "K: ... inside a struct, through both decoders");
+    assert_eq(same(text(&All_to_json,
+          All_from_json_str("[\"1\",{},[2,3],null,\"1.5\",[1,2],1,7,null,\"KC\",[1,2],null,{\"a\":[1]},7,[[1],{\"m\":1}],[3],[{}],null,\"x\"]")),
+        "[0,0,0,0,0.0,0.0,false,\"7\",null,\"KA\",{\"m\":0,\"n\":0},[0.0,0.0,0.0],[],[],[{\"m\":1,\"n\":0}],[],[],[0,0],[[0.0,0.0,0.0]]]"),
+      1, "K: an element of another shape is its kind's zero and counts once");
+    assert_eq(same(text(&Dup_to_json, Dup_from_json_str("[5,6]")), "[5,6]"), 1, "K: a name declared twice is one element");
+    assert_eq(Dup_from_json_str("[5,6,7]"), 0, "K: ... not two");
+    return 0;
+}
+
+fn more(): i64 {
+    test_group("O: an ordinary struct is no array");
+    assert_eq(Ob_from_json_str("[1,2]"), 0, "O: at the top");
+    assert_eq(obs("{\"o\":[1,2],\"v\":[[1,2],{\"m\":3,\"n\":4}],\"two\":[[1,2],{\"m\":5,\"n\":6}],\"k\":7}",
+        "{\"o\":{\"m\":0,\"n\":0},\"v\":[{\"m\":3,\"n\":4}],\"two\":[{\"m\":0,\"n\":0},{\"m\":5,\"n\":6}],\"k\":7}"), 1, "O: nested");
+
+    test_group("D: depth");
+    assert_eq(deep(64) != 0, 1, "D: 128 levels");
+    assert_eq(deep(65), 0, "D: 130");
+    assert_eq(deep(20000), 0, "D: far past the cap");
+    assert_eq(skipped(127) != 0, 1, "D: an element of another shape, 128 levels with it");
+    assert_eq(skipped(128), 0, "D: ... 129");
+    assert_eq(rooted(63), 11, "D: 127 levels under an object, both decoders");
+    assert_eq(rooted(64), 0, "D: 129, neither");
+
+    test_group("A: a refused allocation");
+    var doc = "[3,[[4,[]],[5,[[6,[]]]]]]";
+    var t = test_allocator();
+    alloc_push(t);
+    var p = Node_from_json_str(doc);
+    alloc_pop();
+    assert_eq(p != 0, 1, "A: nothing refused");
+    var n = test_allocator_alloc_count(t);
+    assert(n >= 8, "A: a struct and a vec each");
+    var kept = 0;
+    for (var i = 1; i <= n; i += 1) {
+        alloc_push(once_allocator(i));
+        if (Node_from_json_str(doc) != 0) { kept = kept + 1; }
+        alloc_pop();
+    }
+    assert_eq(kept, 0, "A: each refused alone answers 0");
+
+    test_group("S: stacked");
+    var w: Wo;
+    memset(&w, 0, sizeof(Wo));
+    w.a = 3;
+    PvV3_set_z(&w + 8, 2.5);
+    assert_eq(same(text(&Wo_to_json, &w), "[3,[0.0,0.0,2.5]]"), 1, "S: the writer alone");
+    assert_eq(Wo_from_json_str("[]"), 77, "S: its reader is the file's own");
+
+    test_group("V: any value");
+    var j = "[ \"W\" , {\"k\":[4]}[5]\"a\\\"]\"true,-1 }2]tail";
+    var at = _cy_vecs_open(j, 0, 0);
+    var seen = 0;
+    while (_cy_vecs_at(j, at) == 1) {
+        seen = seen * 256 + load8(j + at);
+        at = _cy_vecs_ok(j, at, 1, 0);
+    }
+    # `"` `{` `[` `"` `t` `-` `}` `2`
+    assert_eq(seen, 0x227B5B22742D7D32, "V: a Vec's walk stops at each, whatever it opens with");
+    assert_eq(load8(j + at), 93, "V: ... and ends at the ]");
+    assert_eq(_cy_vecs_ok(j, 2, 0, 0), 0 - 1, "V: a refused element ends it");
+    assert_eq(_cy_vecs_open("7]", 0, 0), 0 - 1, "V: no array, no element");
+    var got: i64[4];
+    got[0] = 0; got[1] = 0; got[2] = 0; got[3] = 0;
+    assert_eq(_cy_arr_dst("[\"W\",{\"k\":4},-1]", &got, 3, 8, &first_byte, 0, 0, 0), 1, "V: an S[N]'s walk");
+    assert_eq(got[0] * 65536 + got[1] * 256 + got[2], 0x227B2D, "V: ... hands each element to its decoder");
+    return 0;
+}
+# the decoder of V's S[N]: a block holding the element's first byte
+fn first_byte(s): i64 {
+    var b = alloc(8);
+    store64(b, load8(s));
+    return b;
+}
+# An allocator that refuses its k-th request only, as derive_writer_refused.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc_via(heap0, size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    memcpy(np, old, osz);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+var heap0 = 0;
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# `d` Nodes, each the only kid of the one around it: 2 * d levels, the innermost kids array empty
+fn nodes(sb, d): i64 {
+    for (var i = 1; i < d; i += 1) { str_builder_add_cstr(sb, "[1,["); }
+    str_builder_add_cstr(sb, "[1,[]]");
+    for (var i = 1; i < d; i += 1) { str_builder_add_cstr(sb, "]]"); }
+    return 0;
+}
+fn deep(d): i64 {
+    var sb = str_builder_new();
+    nodes(sb, d);
+    return Node_from_json_str(str_cstr(str_builder_build(sb)));
+}
+# a Node whose `n` holds `d` nested arrays
+fn skipped(d): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "[");
+    for (var i = 0; i < d; i += 1) { str_builder_add_cstr(sb, "["); }
+    for (var i = 0; i < d; i += 1) { str_builder_add_cstr(sb, "]"); }
+    str_builder_add_cstr(sb, ",[]]");
+    return Node_from_json_str(str_cstr(str_builder_build(sb)));
+}
+# the same under `{"r":`, one level more: 10 for the scanner, 1 for the pairs form
+fn rooted(d): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"r\":");
+    nodes(sb, d);
+    str_builder_add_cstr(sb, "}");
+    var j = str_builder_build(sb);
+    return (Root_from_json_str(str_cstr(j)) != 0) * 10 + (Root_from_json(bayan_json_parse(j)) != 0);
+}
+
+alloc_init();
+heap0 = default_alloc();
+rows();
+more();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

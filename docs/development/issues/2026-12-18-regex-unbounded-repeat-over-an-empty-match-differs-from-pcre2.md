@@ -6,16 +6,17 @@
 **Discovered:** 2026-12-18, by 6.7.22's lane finds (f6, a repeated group's number), comparing 24,000 random patterns
 with PCRE2 10.50 and Python 3.14.10. The 20,683 in which no repeated body can match empty agree, every one.
 **Severity:** Low. A different match or group for a pattern few programs write.
-**Needs the user's decision:** a change alters what programs that work today compute.
+**The user's decision was needed** because a change alters what programs that work today compute: D8.
 
 ## Reproduction
 
-| pattern | text | `lib/regex.cyr` | PCRE2 |
+| pattern | text | `lib/regex.cyr` through 6.7.22 | PCRE2 |
 |---|---|---|---|
 | `(a*)*` | `""` | matches 0-0, group 1 unset | matches 0-0, group 1 is 0-0 |
 | `(a??)*` | `"a"` | matches 0-1 | matches 0-0 |
 
-`*`, `+` and `{n,}` agree with each other, and a golden row of `tests/tcyr/crossos/regex_one_pass.tcyr` pins `(a*)*`.
+`*`, `+` and `{n,}` did not agree with each other either: `(a??)+` over `"a"` gave 0-0, `(a??)*` and `(a??){2,}` 0-1.
+Golden rows of `tests/tcyr/crossos/regex_one_pass.tcyr` pinned the old answers of `(a*)*`, `(\b|a)+` and `(a*)+b`; they pin PCRE2's since 6.7.23.
 
 ## Acceptance
 

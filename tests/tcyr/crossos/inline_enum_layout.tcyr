@@ -1,0 +1,190 @@
+# inline_enum_layout.tcyr — `enum E: union { V(T); W(); }` is its tag and its payload, stored inline (6.7.23).
+#
+# THE CONTRACT the derives and foreign code read: the tag is an i64 at +0, the payload is at +8, sizeof(E) is 8 + the
+# largest payload, packed, and a constructor leaves every byte of the value defined: the bytes past its payload are 0.
+# Each constructor below is called from a fn whose frame was filled with 0xAA first (`dirty`), so a byte left as the
+# frame held it shows. Mutations (src/frontend/parse/types/enum_union.cyr): `_eu_init` without its clearing loop fails
+# the tail rows; without `EMOVI(S, L64(r + 24))` the tag rows.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct IlNone { }
+struct IlNine { a: i64; b: u8; }
+struct IlTwenty { a: i64; b: i64; c: i32; }
+struct IlBig { w: i64[8]; }
+struct IlKey { n: u16; b: u8[16]; }
+struct IlBox<T> { v: T; k: i64; }
+union IlRaw { i: i64; f: f64; }
+enum IlPlain { IL_A = 4; IL_B; }
+
+enum IlEmpty: union { Ie(IlNone) = 9; Iw(); }
+enum IlOne: union { Ob(u8); Oh(i16) = 40; On(); }
+enum IlSmall: union { Sn(IlNine); Sf(f64); Sz(); }
+enum IlMany: union {
+    Mi8(i8) = 1; Mu16(u16); Mi32(i32); Mu32(u32); Mi64(i64); Mu64(u64);
+    Mf32(f32); Mf64(f64); Mbool(bool); Mstr(Str); Mcstr(cstring); Mvec(Vec<i64>);
+    Mptr(*IlTwenty); Mpi(*i64); Mself(*IlMany); Mplain(IlPlain); Mraw(IlRaw);
+    M20(IlTwenty) = 100; M64(IlBig); Mkey(IlKey); Mbox(IlBox<i32>); Mnone(IlNone); M0();
+}
+# A value whose payloads differ by more than 16 words: its smaller variants clear theirs in a loop.
+struct IlHuge { w: i64[40]; }
+enum IlWide: union { Wh(IlHuge); Wb(u8); W0(); }
+
+#assert sizeof(IlEmpty) == 8, "a payload of no bytes adds none";
+#assert sizeof(IlOne) == 10, "8 + an i16";
+#assert sizeof(IlSmall) == 17, "8 + 9, packed";
+#assert sizeof(IlMany) == 72, "8 + 64";
+#assert sizeof(IlWide) == 328, "8 + 320";
+#assert offsetof(IlMany, tag) == 0, "the tag is first";
+
+fn dirty(): i64 {
+    var b: i64[96];
+    for (var i = 0; i < 96; i += 1) { b[i] = 0xAAAAAAAAAAAAAAAA; }
+    return b[95] & 1;
+}
+# The bytes [a, b) at p are 0: 1, else 0.
+fn zeroed(p, a, b): i64 {
+    while (a < b) { if (load8(p + a) != 0) { return 0; } a = a + 1; }
+    return 1;
+}
+
+fn t_empty(): i64 {
+    var z: IlNone;
+    dirty(); var e: IlEmpty = Ie(z);
+    assert_eq(load64(&e), 9, "an empty payload: the tag alone");
+    dirty(); var w = Iw();
+    assert_eq(w.tag, 10, "a tag counts on from an explicit one");
+    return 0;
+}
+fn t_one(): i64 {
+    dirty(); var b: IlOne = Ob(200);
+    assert_eq(load64(&b), 0, "Ob's tag");
+    assert_eq(load8(&b + 8), 200, "a u8 payload at +8");
+    assert_eq(load8(&b + 9), 0, "the byte past it");
+    dirty(); var h: IlOne = Oh(0 - 2);
+    assert_eq(h.tag, 40, "an explicit tag");
+    assert_eq(load16(&h + 8), 0xFFFE, "an i16 payload, its two bytes");
+    dirty(); var n = On();
+    assert_eq(n.tag, 41, "a variant with nothing");
+    assert_eq(load16(&n + 8), 0, "its payload bytes");
+    return 0;
+}
+fn t_small(): i64 {
+    var s: IlNine = IlNine { 0x1122334455667788, 0x99 };
+    dirty(); var e: IlSmall = Sn(s);
+    assert_eq(load64(&e), 0, "Sn's tag");
+    assert_eq(load64(&e + 8), 0x1122334455667788, "a 9-byte payload's first word");
+    assert_eq(load8(&e + 16), 0x99, "and its ninth byte");
+    dirty(); var f: IlSmall = Sf(1.5);
+    assert_eq(load64(&f + 8), 0x3FF8000000000000, "an f64 payload's bits");
+    assert_eq(load8(&f + 16), 0, "the byte past an f64");
+    dirty(); var z = Sz();
+    assert_eq(z.tag, 2, "Sz's tag");
+    assert_eq(zeroed(&z, 8, 17), 1, "Sz clears 9 bytes");
+    return 0;
+}
+
+fn chk(p, tag, word, from, what): i64 {
+    var ok = 0;
+    if (load64(p) == tag) { if (load64(p + 8) == word) { ok = zeroed(p, from, 72); } }
+    return assert_eq(ok, 1, what);
+}
+fn t_scalars(): i64 {
+    dirty(); var a: IlMany = Mi8(0 - 3);      chk(&a, 1, 0xFD, 9, "i8");
+    dirty(); var b: IlMany = Mu16(65535);     chk(&b, 2, 65535, 10, "u16");
+    dirty(); var c: IlMany = Mi32(0 - 4);     chk(&c, 3, 0xFFFFFFFC, 12, "i32");
+    dirty(); var d: IlMany = Mu32(0xFFFFFFFE); chk(&d, 4, 0xFFFFFFFE, 12, "u32");
+    dirty(); var e: IlMany = Mi64(0 - 5);     chk(&e, 5, 0 - 5, 16, "i64");
+    dirty(); var f: IlMany = Mu64(0xFFFFFFFFFFFFFFFE); chk(&f, 6, 0xFFFFFFFFFFFFFFFE, 16, "u64");
+    var h: f32 = 2.5;
+    dirty(); var g: IlMany = Mf32(h);         chk(&g, 7, 0x40200000, 12, "f32");
+    dirty(); var i: IlMany = Mf64(0.1);       chk(&i, 8, 0x3FB999999999999A, 16, "f64");
+    dirty(); var j: IlMany = Mbool(3 > 2);    chk(&j, 9, 1, 16, "bool");
+    dirty(); var k: IlMany = Mplain(IL_B);    chk(&k, 16, 5, 16, "a plain enum");
+    dirty(); var l = M0();                    chk(&l, 105, 0, 8, "no payload");
+    return 0;
+}
+fn il_20(p): *IlTwenty { return p; }
+fn il_many(p): *IlMany { return p; }
+fn t_words(): i64 {
+    var s: Str = str_from("bone");
+    dirty(); var a: IlMany = Mstr(s);
+    assert_eq(a.tag, 10, "a Str payload's tag");
+    var r: Str = load64(&a + 8);
+    assert_eq(str_len(r), 4, "a Str payload is its one word");
+    dirty(); var b: IlMany = Mcstr("rib");
+    assert_eq(strlen(load64(&b + 8)), 3, "a cstring");
+    var v: Vec<i64> = vec_new();
+    vec_push(v, 7);
+    dirty(); var c: IlMany = Mvec(v);
+    assert_eq(vec_get(load64(&c + 8), 0), 7, "a Vec");
+    var t: IlTwenty = IlTwenty { 1, 2, 3 };
+    dirty(); var d: IlMany = Mptr(&t);
+    var p: *IlTwenty = il_20(load64(&d + 8));
+    assert_eq(p.c, 3, "a *T");
+    var n = 12;
+    dirty(); var e: IlMany = Mpi(&n);
+    assert_eq(load64(load64(&e + 8)), 12, "a *i64");
+    dirty(); var f: IlMany = Mself(&e);
+    var q: *IlMany = il_many(load64(&f + 8));
+    assert_eq(q.tag, 14, "a pointer to another value of the enum");
+    assert_eq(zeroed(&f, 16, 72), 1, "the tail past a pointer");
+    return 0;
+}
+fn t_structs(): i64 {
+    var t: IlTwenty = IlTwenty { 11, 12, 13 };
+    dirty(); var a: IlMany = M20(t);
+    assert_eq(a.tag, 100, "a 20-byte payload's tag");
+    assert_eq(load64(&a + 8) * 10000 + load64(&a + 16) * 100 + load32(&a + 24), 111213, "its fields");
+    assert_eq(zeroed(&a, 28, 72), 1, "its tail, from byte 28");
+    var g: IlBig;
+    for (var i = 0; i < 8; i += 1) { g.w[i] = i + 1; }
+    dirty(); var b: IlMany = M64(g);
+    assert_eq(load64(&b + 8) + load64(&b + 64), 9, "a 64-byte payload, first and last word");
+    var k: IlKey; k.n = 513;
+    for (var i = 0; i < 16; i += 1) { k.b[i] = i + 100; }
+    dirty(); var c: IlMany = Mkey(k);
+    assert_eq(load16(&c + 8), 513, "a struct holding a u8[16]");
+    assert_eq(load8(&c + 10) + load8(&c + 25), 215, "its first and last element");
+    assert_eq(zeroed(&c, 26, 72), 1, "and its tail");
+    var x: IlBox<i32> = IlBox<i32> { 0 - 7, 8 };
+    dirty(); var d: IlMany = Mbox(x);
+    assert_eq(load32(&d + 8), 0xFFFFFFF9, "a generic's instance");
+    assert_eq(load64(&d + 12), 8, "packed as the instance is");
+    var u: IlRaw; u.f = 2.0;
+    dirty(); var e: IlMany = Mraw(u);
+    assert_eq(load64(&e + 8), 0x4000000000000000, "a union");
+    var z: IlNone;
+    dirty(); var f: IlMany = Mnone(z);
+    chk(&f, 104, 0, 8, "a struct of no fields");
+    return 0;
+}
+fn t_wide(): i64 {
+    dirty(); var a: IlWide = Wb(7);
+    assert_eq(a.tag, 1, "a small variant of a wide enum");
+    assert_eq(load64(&a + 8), 7, "its byte");
+    assert_eq(zeroed(&a, 16, 328), 1, "312 bytes cleared");
+    dirty(); var b = W0();
+    assert_eq(zeroed(&b, 8, 328), 1, "320 bytes cleared");
+    var h: IlHuge;
+    for (var i = 0; i < 40; i += 1) { h.w[i] = i; }
+    dirty(); var c: IlWide = Wh(h);
+    assert_eq(load64(&c + 8) + load64(&c + 320), 39, "the payload that fills it");
+    return 0;
+}
+
+alloc_init();
+test_group("inline enum: layout");
+t_empty();
+t_one();
+t_small();
+t_scalars();
+t_words();
+t_structs();
+t_wide();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

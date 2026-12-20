@@ -32,13 +32,13 @@
 #           assignment, field store, struct literal, global) warns once each; 0, an IEEE bit
 #           pattern in hex (>= 2^52), a float literal and a runtime value do not.
 #   axis 9  CYRIUS_TYPE_CHECK=0 silences kinds 3 and 4.
-#   axis 10 (6.6.11) kind 5: an f32 `+ - * /` whose right operand is not f32 (an f64 literal, an
-#           integer) warns once each — EMIT_F32_BINOP takes its LOW 32 BITS, so `x * 2.0` was 0,
+#   axis 10 (6.6.11) kind 5: an f32 `+ - * /` whose right operand is not f32 (an f64 variable, an
+#           integer; 6.7.23: no longer a float literal, which is an f32 there — c6..c10) warns once each — EMIT_F32_BINOP takes its LOW 32 BITS, so `x * 2.0` was 0,
 #           silently; f32/f32, an f32_from(..) right and a typed f32 field are clean, and
 #           CYRIUS_TYPE_CHECK=0 silences it. Red on 6.6.10 (0 of 9).
 #   axis 11 (6.6.11) compound assignment checks its right operand like `x = x op y`: `t += 1` on
 #           an f64 local, `G -= 2` on an f64 global and `x += 1` in a for step warn kind 1,
-#           `h *= 2.0` on an f32 kind 5; `+= 1.0`, `-= f64_sqrt(u)`, `+= f32_from(..)` and `%=`
+#           `h *= t` (an f64) on an f32 kind 5; `h *= 2.0` (6.7.23), `+= 1.0`, `-= f64_sqrt(u)`, `+= f32_from(..)` and `%=`
 #           do not. Red on 6.6.10 (0 of 3 kind 1, 0 of 1 kind 5).
 #   axis 12 (6.6.11) a plain assignment RE-JUDGES an untyped variable's kind-3 flag: `g = 0;
 #           g = 1.5; -g` warns and `h = 1.5; h = 7; -h` does not, for locals and globals; a
@@ -111,6 +111,16 @@
 #           spells one) is exempt in the same slots, and is stored as written (the run checks each). A finite f32
 #           pattern in hex (0x3F800000) still warns; f64 slots are unchanged. Mutation (2026-12-14): the fix
 #           reverted (the compiler before it, as CYCC) -> RED (warnings at lines 10 11 11 21 .. 31).
+#   axis 24 (6.7.23) a float builtin's result right of an f64 comparison is an f64 (`d < f64_sqrt(u)` with an untyped
+#           u): the value was right and it warned kind 0, "f64 and integer". Each row is silent and right; `d < u` (an
+#           untyped u) and `d < 5` still warn. Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED, the
+#           four builtin rows (kind 0: 1 each).
+#   axis 25 (6.7.23) the literal-0 exemption of an f64 comparison is for a right operand that IS the literal 0: `d < 0 -
+#           1` read as exempt (its first token is 0) and compared d with the integer -1's bits, silently (-5.0 < -1 was
+#           0). Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED sub add mul (0 warnings each).
+#   axis 26 (6.7.23) a hex IEEE pattern with the sign bit set is exempt from kind 4, as one without it is: a negative NaN
+#           (0xFFF8000000000000) was judged by its magnitude, 2^51, and warned, in a slot and (6.7.23) in a builtin's
+#           argument. Mutation (2026-12-19, as CYCC): the compiler before the fix -> RED nan nanp arg cst.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -335,33 +345,38 @@ cat > "$W/a10.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 struct F { a: f32; }
 fn main(): i64 {
-    var u = 2.5;
+    var u = 2.5; var d: f64 = 2.0;
     var x: f32 = f32_from(2.5);
     var y: f32 = f32_from(0.5);
     var f: F;
     f.a = f32_from(1.0);
-    var w1 = f32_from(u) + 1.0;
-    var w2 = x + 1.0;
+    var w1 = f32_from(u) + d;
+    var w2 = x + d;
     var w3 = x - 1;
-    var w4 = x * 2.0;
+    var w4 = x * d;
     var w5 = x / 2;
     var w6 = x + 1;
-    var w7 = x - 0.5;
+    var w7 = x - (0.5 + 0.25);
     var w8 = x * 3;
-    var w9 = x / 4.0;
+    var w9 = x / d;
     var c1 = x + y;
     var c2 = x - f32_from(1.0);
     var c3 = x * f.a;
     var c4 = x / y + y * x - y;
     var c5 = f.a + x;
+    var c6 = x * 2.0;
+    var c7 = 2.0 * x;
+    var c8 = f32_from(u) + 1.0;
+    var c9 = x - -0.5;
+    var c10 = x / (4.0);
     return 0;
 }
 var r = main();
 syscall(60, r);
 EOF
 build "$W/a10.cyr"
-n=$(count "$K5"); [ "$n" = 9 ] || { bad "axis 10: kind-5 warning count $n, want 9 (w1..w9; not c1..c5)"; sed -n 1,12p "$W/e"; }
-if grep "$K5" "$W/e" | grep -q ">:1[89]:\|>:2[0-2]:"; then bad "axis 10: kind 5 fired on an f32/f32 row (c1..c5)"; fi
+n=$(count "$K5"); [ "$n" = 9 ] || { bad "axis 10: kind-5 warning count $n, want 9 (w1..w9; not c1..c10)"; sed -n 1,12p "$W/e"; }
+if grep "$K5" "$W/e" | grep -q ">:1[89]:\|>:2[0-7]:"; then bad "axis 10: kind 5 fired on an f32/f32 row (c1..c10)"; fi
 n=$(count "$K1"); [ "$n" = 0 ] || bad "axis 10: $n kind-1 warning(s) on f32 arithmetic (the f32 arms are kind 5)"
 CYRIUS_TYPE_CHECK=0 "$CC" < "$W/a10.cyr" > "$W/o" 2> "$W/e" || true
 n=$(count "$K5"); [ "$n" = 0 ] || bad "axis 10: CYRIUS_TYPE_CHECK=0 still printed $n kind-5 warning(s)"
@@ -376,6 +391,7 @@ fn main(): i64 {
     var u = 4.0;
     t += 1;
     G -= 2;
+    h *= t;
     h *= 2.0;
     for (var x: f64 = 0.0; x < 3.0; x += 1) { }
     t += 1.0;
@@ -393,7 +409,7 @@ syscall(60, r);
 EOF
 build "$W/a11.cyr"
 n=$(count "$K1"); [ "$n" = 3 ] || { bad "axis 11: kind-1 warning count $n, want 3 (t += 1, G -= 2, the step x += 1)"; sed -n 1,8p "$W/e"; }
-n=$(count "$K5"); [ "$n" = 1 ] || { bad "axis 11: kind-5 warning count $n, want 1 (h *= 2.0)"; sed -n 1,8p "$W/e"; }
+n=$(count "$K5"); [ "$n" = 1 ] || { bad "axis 11: kind-5 warning count $n, want 1 (h *= t, not h *= 2.0)"; sed -n 1,8p "$W/e"; }
 n=$(count "$K4"); [ "$n" = 0 ] || bad "axis 11: kind 4 fired on a compound assignment ($n); kind 1 is its warning"
 
 # --- axis 12 (6.6.11): a plain assignment re-judges the kind-3 flag ---
@@ -842,5 +858,38 @@ got=$(grep "$K4" "$W/e" | sed -n 's/^warning:<source>:\([0-9]*\):.*/\1/p' | tr '
 rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
 [ "$rc" = 0 ] || bad "axis 23: exit $rc, want 0 (an exempt f32 slot does not hold the pattern written)"
 
+# --- axis 24 (6.7.23): a float builtin's result on the right of an f64 comparison is an f64 ---
+# <id>@<condition>@<exit>@<kind-0>; d = 1.0, the untyped u holds 4.0's bits.
+for spec in 'lt@d < f64_sqrt(u)@1@0' 'neg@d > -f64_sqrt(u)@1@0' 'wrap@d == (f64_floor(f64_div(u, u)))@1@0' \
+            'add@d >= f64_add(u, u)@0@0' 'word@d < u@1@1' 'int@d < 5@0@1'; do
+    id=${spec%%@*}; rest=${spec#*@}; cond=${rest%%@*}; rest=${rest#*@}; want=${rest%%@*}; w0=${rest#*@}
+    printf 'fn main(): i64 {\n    var u = 4.0;\n    var d: f64 = 1.0;\n    if (%s) { return 1; }\n    return 0;\n}\nsyscall(60, main());\n' "$cond" > "$W/a24_$id.cyr"
+    build "$W/a24_$id.cyr"; chmod +x "$W/o" 2>/dev/null || true
+    rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
+    [ "$rc" = "$want" ] || bad "axis 24 ($id: '$cond'): exit $rc, want $want"
+    n=$(count "$K0"); [ "$n" = "$w0" ] || { bad "axis 24 ($id: '$cond'): kind-0 warning count $n, want $w0"; sed -n 1,3p "$W/e"; }
+done
+
+# --- axis 25 (6.7.23): the integer literal 0 is exempt only as the whole right operand ---
+# <id>@<condition>@<kind-0>
+for spec in 'zero@d > 0@0' 'zeroand@d > 0 && n == 1@0' 'fzero@d >= 0.0@0' 'sub@d < 0 - 1@1' 'add@d < 0 + n@1' \
+            'mul@d == 0 * n@1' 'neg@d < -1@1' 'cast@d < 0.0 - 1.0@0'; do
+    id=${spec%%@*}; rest=${spec#*@}; cond=${rest%%@*}; w0=${rest#*@}
+    printf 'fn f(d: f64, n): i64 {\n    if (%s) { return 1; }\n    return 0;\n}\nsyscall(60, f(1.0, 1));\n' "$cond" > "$W/a25_$id.cyr"
+    build "$W/a25_$id.cyr"
+    n=$(count "$K0"); [ "$n" = "$w0" ] || { bad "axis 25 ($id: '$cond'): kind-0 warning count $n, want $w0"; sed -n 1,3p "$W/e"; }
+done
+
+# --- axis 26 (6.7.23): a negative NaN's hex pattern is no integer count ---
+# <id>@<statement>@<kind-4>
+for spec in 'nan@var d: f64 = 0xFFF8000000000000;@0' 'nanp@var d: f64 = 0xFFFFFFFFFFFFFFFF;@0' 'arg@var r = f64_to(0xFFF8000000000001);@0' \
+            'cst@var d: f64 = NN;@0' 'neg0@var d: f64 = 0x8000000000000000;@0' 'inf@var d: f64 = 0xFFF0000000000000;@0' \
+            'cnt@var d: f64 = -3;@1' 'cntc@var d: f64 = NC;@1' 'pos@var d: f64 = 0xFFFF;@1'; do
+    id=${spec%%@*}; rest=${spec#*@}; stmt=${rest%%@*}; w4=${rest#*@}
+    printf 'const NN = 0xFFF8000000000000;\nconst NC = -3;\nfn main(): i64 {\n    %s\n    return 0;\n}\nsyscall(60, main());\n' "$stmt" > "$W/a26_$id.cyr"
+    build "$W/a26_$id.cyr"
+    n=$(count "$K4"); [ "$n" = "$w4" ] || { bad "axis 26 ($id: '$stmt'): kind-4 warning count $n, want $w4"; sed -n 1,3p "$W/e"; }
+done
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3; kind 4 at an f32 slot on binary32 bits; a float builtin's result right of an f64 comparison silent; the literal 0 exempt only whole; a negative NaN's pattern exempt)"

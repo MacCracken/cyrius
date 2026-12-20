@@ -63,6 +63,7 @@ fn _pa_bv(S, fi, k): i64 {
 fn _pa_derr(S, fi, sa, sp, dp): i64 {
     var sv = GTI(S);
     STI(S, _pa_b);
+    _refuse_in_sync(S);   # 6.7.23: the argument is pushed: the next statement keeps its own error
     if (_err_once(S, ((sa * 31 + sp) * 31 + dp) * 8 + 6) == 0) { STI(S, sv); return 1; }
     _ew("error:", 6);
     _err_head(S);
@@ -202,6 +203,23 @@ fn _pps_param(S, fi, k): i64 {
     if (w <= 0) { return 0; }
     _pps_d = w >> 32;
     return w & 0xFFFFFFFF;
+}
+# 1 = pointer parameter `k` of `fi` points to another type than a struct `sid` (0: a vector), so `&x` of one is no
+# address to advise: a `*S` of another struct, a `*V`, any `**T`, a `*fn`. A `*i64` / `*u8` reads the struct's bytes
+# through its address (6.7.13's D5), and D27's `pass &v` into a `*S` stands. CHANGELOG [6.7.23]
+fn _pps_other(S, fi, k, sid): i64 {
+    if (sid > 0) {
+        var ps = _pps_param(S, fi, k);
+        if (ps > 0) {
+            if (ps != sid || _pps_d != 1) { return 1; }
+            return 0;
+        }
+        if (_pvec_param(S, fi, k) != 0) { return 1; }
+    }
+    if (_pptr_param(S, fi, k) == 0) { return 0; }
+    var t = TOKTYP(S, _dps_ts + 1);
+    if (t == 8 || t == 32) { return 1; }
+    return 0;
 }
 # 1 = parameter `k` of `fi` is an impl method's untyped `self` — a `*T` (6.7.0, A4): `Pt_m(&q)` calls it by name.
 fn _pps_uself(S, fi, k): i64 {

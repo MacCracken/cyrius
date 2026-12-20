@@ -1,0 +1,33 @@
+# struct_return_over_64k.tcyr — a struct of 64 KB or more is returned by value on every target (6.7.23).
+#
+# THE DEFECT (measured on 6.7.22): aarch64 loaded the return copy's byte count with one MOVZ, 16 bits, and refused a
+# larger struct by name ("struct >= 64 KB pending Phase 2c"), where x86_64, PE and cx returned it. Mutation: ESTRUCT_BYVAL_COPY
+# (src/backend/aarch64/emit.cyr) without its MOVK copies the low 16 bits of the count - the last-word rows fail there.
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+
+struct SrJust { w: i64[8192]; }
+struct SrOver { w: i64[8200]; }
+
+fn sr_just(x): SrJust { var s: SrJust; s.w[0] = x; s.w[8191] = x + 1; return s; }
+fn sr_over(x): SrOver { var s: SrOver; s.w[0] = x; s.w[8190] = x + 1; s.w[8199] = x + 2; return s; }
+
+fn t_just(): i64 {
+    var s: SrJust = sr_just(5);
+    assert_eq(s.w[0], 5, "65,536 bytes: the first word");
+    assert_eq(s.w[8191], 6, "65,536 bytes: the last word");
+    return 0;
+}
+fn t_over(): i64 {
+    var s: SrOver = sr_over(7);
+    assert_eq(s.w[0], 7, "65,600 bytes: the first word");
+    assert_eq(s.w[8190], 8, "65,600 bytes: a word below 64 KB");
+    assert_eq(s.w[8199], 9, "65,600 bytes: the last word, past 64 KB");
+    return 0;
+}
+
+test_group("struct return over 64 KB");
+t_just();
+t_over();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

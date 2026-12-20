@@ -1,0 +1,76 @@
+# float_parse_ok_gate.tcyr — f64_parse_ok answers 1 only when the text starts with a number.
+#
+# Its gate let any n / N / i / I start and a bare `.` through to f64_parse, whose strict words read
+# them as 0: "null", "north", "i" and "." answered 1 with 0.0 in *out, a success flag on text that
+# holds no number. The contract is a digit (or a `.` with a digit after it), or the strict `nan` /
+# `inf`, after spaces / tabs and one sign. CHANGELOG [6.7.23]
+
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var _pog_o = 0;
+
+# No number: 0, and *out keeps what it held.
+fn _pog_no(s) {
+    _pog_o = 0x1234567890;
+    assert_eq(f64_parse_ok(s, &_pog_o), 0, s);
+    return assert_eq(_pog_o, 0x1234567890, "... and *out unchanged");
+}
+# A number: 1, and *out is f64_parse's answer, `want`.
+fn _pog_yes(s, want) {
+    _pog_o = 0x1234567890;
+    assert_eq(f64_parse_ok(s, &_pog_o), 1, s);
+    assert_eq(_pog_o, want, "... and its bits");
+    return assert_eq(f64_parse(s), want, "... f64_parse's");
+}
+
+test_group("a word that is not nan / inf is no number");
+_pog_no("null");
+_pog_no("n");
+_pog_no("na");
+_pog_no("north");
+_pog_no("None");
+_pog_no("i");
+_pog_no("in");
+_pog_no("-i1");
+_pog_no("Idle");
+
+test_group("a point with no digit after it is no number");
+_pog_no(".");
+_pog_no("-.");
+_pog_no("+.x");
+_pog_no(".e5");
+_pog_no("..5");
+_pog_no(". 5");
+
+test_group("refused before, and still");
+_pog_no("");
+_pog_no("  \t");
+_pog_no("-");
+_pog_no("+");
+_pog_no("--1");
+_pog_no("- 5");
+_pog_no("x1");
+_pog_no("e5");
+_pog_no("/");
+_pog_no(":");
+
+test_group("numbers, the strict words, and what follows them ignored");
+_pog_yes("0", 0);
+_pog_yes("9", 0x4022000000000000);
+_pog_yes("-0", 0x8000000000000000);
+_pog_yes(".5", 0x3FE0000000000000);
+_pog_yes("-.5", 0xBFE0000000000000);
+_pog_yes("5.", 0x4014000000000000);
+_pog_yes(" \t+1.5xyz", 0x3FF8000000000000);
+_pog_yes("nan", 0x7FF8000000000000);
+_pog_yes("-NaN", 0x7FF8000000000000);
+_pog_yes("inf", 0x7FF0000000000000);
+_pog_yes("-Infinity", 0xFFF0000000000000);
+
+var r = assert_summary();

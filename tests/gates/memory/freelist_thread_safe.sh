@@ -264,6 +264,19 @@ gr=0; run_bounded "$TMP/good" || gr=$?
 [ "$gr" != "124" ] || fail "the pinned race probe HUNG (60 s) against the SHIPPED freelist — a lock is taken and not released; see axis E"
 [ "$gr" = "0" ] || fail "pinned race probe found corruption against the SHIPPED freelist (exit=$gr) — the lock is not holding"
 
+# Run the lock-stripped probe $1 until it shows its race: `mr` is the first non-zero answer, 0 when 20 runs show
+# none. One run proves nothing by exiting 0 — the scheduler may serialize all of its rounds: the large-cache probe
+# below missed its race in 6 of 40 runs on two CPUs (38 of 40 on one), and once in a pool at load 40, where the
+# gate read that as its own blindness. The SHIPPED freelist above is still judged on every run. CHANGELOG [6.7.23]
+race_shown() {
+    mr=0
+    _try=0
+    while [ "$mr" = 0 ] && [ "$_try" -lt 20 ]; do
+        run_bounded "$1" || mr=$?
+        _try=$((_try + 1))
+    done
+}
+
 # Anti-vacuous: same probe, same rounds, lock calls stripped out of a COPY of the
 # stdlib. Copies rather than symlinks on purpose — a lib/ symlink is the downstream
 # corruption antipattern CLAUDE.md forbids, and this tree is the one it corrupts.
@@ -277,7 +290,7 @@ nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 cp "$TMP/probe.cyr" "$TMP/mut/probe.cyr"
 ( cd "$TMP/mut" && "$CC" < probe.cyr > mut.bin 2> mut.err ) || fail "probe build against the stripped stdlib"
 chmod +x "$TMP/mut/mut.bin"
-mr=0; run_bounded "$TMP/mut/mut.bin" || mr=$?
+race_shown "$TMP/mut/mut.bin"
 [ "$mr" != "0" ] || fail "the pinned probe PASSED against a freelist with the lock stripped out — the gate cannot see the race it exists to catch (vacuous)"
 
 # The same for the large-block cache alone (6.7.22): only _fl_big_take / _fl_big_give unlocked. The
@@ -291,7 +304,7 @@ nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 [ "$nstrip" = 4 ] || fail "the large-cache strip matched $nstrip lock call sites (expected 4: _fl_big_take 2, _fl_big_give 2)"
 ( cd "$TMP/mut" && "$CC" < probe.cyr > mut2.bin 2> mut2.err ) || fail "probe build against the stdlib with the large cache unlocked"
 chmod +x "$TMP/mut/mut2.bin"
-mr=0; run_bounded "$TMP/mut/mut2.bin" || mr=$?
+race_shown "$TMP/mut/mut2.bin"
 [ "$mr" = 2 ] || [ "$mr" -gt 128 ] || fail "the pinned probe answered $mr with only the large-block cache unlocked (want 2, one mapping handed to two threads, or a signal) — the gate cannot see that race"
 
 echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init and the large-block cache locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy and on one with only the large cache stripped)"

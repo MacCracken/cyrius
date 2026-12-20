@@ -28,9 +28,20 @@
 # v5.10.39 (this slot) closes the arc with value-form wrappers
 # + parser-side `&IDENT → _ptr` overload routing.
 
+include "lib/cpuid.cyr"
+
+# --- Constructors and lane readers: inlined, and by their shape (6.7.23) ---
+# A `_make` is a vector declared, each lane stored once in order, and returned; a `_splat` the same with one value.
+# On x86 the compiler builds any body of that shape in registers (docs/guides/cyrius-guide.md, the SIMD section), so
+# a splat is written out: its value is worked out once and broadcast. `f32v8_make` has more parameters than `#inline`
+# takes, and `f32v8_splat` more tokens; both are called. A splat is inlined on x86 alone: elsewhere it is its stores,
+# and on two arm64 machines (a Raspberry Pi, an Apple M) a column of splats ran faster called than inlined.
+# CHANGELOG [6.7.23]
+
 # --- f64v2 constructor ---
 
 # Build an f64v2 from two i64 bit patterns.
+#inline
 fn f64v2_make(lo_bits, hi_bits): f64v2 {
     var v: f64v2;
     store64(&v + 0, lo_bits);
@@ -39,18 +50,26 @@ fn f64v2_make(lo_bits, hi_bits): f64v2 {
 }
 
 # Broadcast one f64 bit-pattern across both lanes: {x, x}.
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
 fn f64v2_splat(x_bits): f64v2 {
-    return f64v2_make(x_bits, x_bits);
+    var v: f64v2;
+    store64(&v + 0, x_bits);
+    store64(&v + 8, x_bits);
+    return v;
 }
 
 # --- f64v2 pointer-form (universal — all targets) ---
 
 # Extract lo half (pointer form). Parser routes `f64v2_lo(&x)` here.
+#inline
 fn f64v2_lo_ptr(p): i64 {
     return load64(p + 0);
 }
 
 # Extract hi half (pointer form).
+#inline
 fn f64v2_hi_ptr(p): i64 {
     return load64(p + 8);
 }
@@ -119,6 +138,7 @@ fn f64v2_sqrt_ptr(a_ptr): f64v2 {
 # --- f64v4 constructor ---
 
 # Build an f64v4 from four i64 bit patterns.
+#inline
 fn f64v4_make(b0, b1, b2, b3): f64v4 {
     var v: f64v4;
     store64(&v + 0, b0);
@@ -129,24 +149,37 @@ fn f64v4_make(b0, b1, b2, b3): f64v4 {
 }
 
 # Broadcast one f64 bit-pattern across all four lanes: {x, x, x, x}.
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
 fn f64v4_splat(x_bits): f64v4 {
-    return f64v4_make(x_bits, x_bits, x_bits, x_bits);
+    var v: f64v4;
+    store64(&v + 0, x_bits);
+    store64(&v + 8, x_bits);
+    store64(&v + 16, x_bits);
+    store64(&v + 24, x_bits);
+    return v;
 }
 
 # --- f64v4 pointer-form (universal — all targets) ---
 
 # Lane 0 extractor (pointer form).
+#inline
 fn f64v4_lane0_ptr(p): i64 { return load64(p + 0); }
 # Lane 1 extractor (pointer form).
+#inline
 fn f64v4_lane1_ptr(p): i64 { return load64(p + 8); }
 # Lane 2 extractor (pointer form).
+#inline
 fn f64v4_lane2_ptr(p): i64 { return load64(p + 16); }
 # Lane 3 extractor (pointer form).
+#inline
 fn f64v4_lane3_ptr(p): i64 { return load64(p + 24); }
 
 # --- f64v4 arithmetic: the 128-bit kernel, no per-call dispatch (v6.5.60 / v6.5.62) ---
 # All four ops (add/sub/mul/div), in BOTH the pointer and value forms below, call the 128-bit
-# `f64v_*` kernel (two iterations for four lanes) unconditionally. v6.5.24 had them pick the
+# `f64v_*` kernel (two iterations for four lanes; in a value form, on x86, two packed operations with no
+# loop since 6.7.23) unconditionally. v6.5.24 had them pick the
 # 256-bit `f64v256_*` kernel (one ymm iteration) when the host advertised AVX2 — 15.9 -> ~7.9 ns
 # in isolation — but a value-form f64v4 crossed the AVX<->SSE boundary on every call (v6.5.60),
 # and at a fixed 4 lanes the per-call dispatch CALL cost more than the kernel saved (v6.5.62, an
@@ -235,6 +268,7 @@ fn f64v4_sqrt_ptr(a_ptr): f64v4 {
 # lands in Phase 5). Consumers pass f32 values as their i32 bit patterns (f32_from).
 
 # Build an f32v4 from four i32 (f32-bit) patterns — 4-byte lanes.
+#inline
 fn f32v4_make(a, b, c, d): f32v4 {
     var v: f32v4;
     store32(&v + 0, a);
@@ -245,17 +279,29 @@ fn f32v4_make(a, b, c, d): f32v4 {
 }
 
 # Broadcast one f32 bit-pattern across all four lanes.
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
 fn f32v4_splat(x_bits): f32v4 {
-    return f32v4_make(x_bits, x_bits, x_bits, x_bits);
+    var v: f32v4;
+    store32(&v + 0, x_bits);
+    store32(&v + 4, x_bits);
+    store32(&v + 8, x_bits);
+    store32(&v + 12, x_bits);
+    return v;
 }
 
 # Extract lane 0 (pointer form). Parser routes f32v4_lane0(&v) here.
+#inline
 fn f32v4_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form). Parser routes f32v4_lane1(&v) here.
+#inline
 fn f32v4_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form). Parser routes f32v4_lane2(&v) here.
+#inline
 fn f32v4_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form). Parser routes f32v4_lane3(&v) here.
+#inline
 fn f32v4_lane3_ptr(p): i64 { return load32(p + 12); }
 
 # Packed f32v4 arithmetic — addps/subps/mulps. **CROSS-ARCH as of SIMD Phase 5
@@ -301,65 +347,9 @@ fn f32v4_mul_ptr(a_ptr, b_ptr): f32v4 {
 # `noxsave` or a hypervisor masking XSAVE both answered 1, and under a leaf capped below 7
 # simd_has_avx2 read the highest basic leaf's bit 5, and the ymm kernel died with SIGILL.
 # CHANGELOG [6.7.19]
-# 2 = uncached, 0 = no, 1 = yes. CPUID and XCR0 are fixed for the life of the process and each
-# probe writes the caller's stack buffer, so — unlike sha_ni / aes_ni — no CAS latch is needed: a
-# race runs CPUID twice and stores the same answer.
+# The probes and the OS-state rule are in lib/cpuid.cyr, which lib/math.cyr's f64_fma reads too
+# (CHANGELOG [6.7.23]). 2 = uncached, 0 = no, 1 = yes.
 var _avx2_cache = 2;
-var _simd_ymm_cache = 2;
-
-# CPUID leaf `leaf`, sub-leaf 0, into out[0] = EAX, out[1] = EBX, out[2] = ECX (x86 only; a no-op
-# elsewhere, so the caller's zeroed buffer reads 0 for every bit and every leaf).
-fn _simd_cpuid_probe(out, leaf): i64 {
-    #ifdef CYRIUS_ARCH_X86
-    asm {
-        param_load(rdi, 0);            # out
-        param_load(rax, 1);            # eax = leaf
-        0x53;                          # push rbx (callee-saved; CPUID clobbers it)
-        0x31; 0xC9;                    # xor ecx, ecx (sub-leaf 0)
-        0x0F; 0xA2;                    # cpuid (zero-extends eax / ebx / ecx / edx)
-        0x48; 0x89; 0x07;              # mov [rdi], rax
-        0x48; 0x89; 0x5F; 0x08;        # mov [rdi+8], rbx
-        0x48; 0x89; 0x4F; 0x10;        # mov [rdi+16], rcx
-        0x5B;                          # pop rbx
-    }
-    #endif
-    return 0;
-}
-
-# XCR0 bits 31:0 (eax of xgetbv with ecx = 0, zero-extended) into *out (x86 only). xgetbv #UDs
-# unless CR4.OSXSAVE is set: call it only once CPUID.1:ECX.OSXSAVE reads 1.
-fn _simd_xcr0_probe(out): i64 {
-    #ifdef CYRIUS_ARCH_X86
-    asm {
-        param_load(rdi, 0);            # out
-        0x31; 0xC9;                    # xor ecx, ecx (XCR0)
-        0x0F; 0x01; 0xD0;              # xgetbv       (edx:eax = XCR0)
-        0x48; 0x89; 0x07;              # mov [rdi], rax
-    }
-    #endif
-    return 0;
-}
-
-# Register `reg` (0 = EAX, 1 = EBX, 2 = ECX) of CPUID leaf `leaf`, sub-leaf 0; 0 off x86.
-fn _simd_cpuid(leaf, reg): i64 {
-    var out[24];
-    store64(&out, 0);
-    store64(&out + 8, 0);
-    store64(&out + 16, 0);
-    _simd_cpuid_probe(&out, leaf);
-    return load64(&out + reg * 8) & 0xFFFFFFFF;
-}
-
-# The OS-state rule over the raw values — CPUID.0:EAX, CPUID.1:ECX, XCR0 — 1 if the OS saves the
-# ymm state: leaf 1 exists, OSXSAVE (bit 27), AVX (bit 28), XCR0 bits 2:1 = 11b. Pure, so a test
-# can drive every bit (tests/tcyr/crossos/simd_has_avx2_consistent.tcyr).
-fn _simd_ymm_rule(max_leaf, ecx1, xcr0): i64 {
-    if (max_leaf < 1) { return 0; }
-    if (((ecx1 >> 27) & 1) == 0) { return 0; }   # OSXSAVE
-    if (((ecx1 >> 28) & 1) == 0) { return 0; }   # AVX
-    if ((xcr0 & 6) != 6) { return 0; }           # XCR0: the SSE and AVX state enabled
-    return 1;
-}
 
 # The AVX2 rule: the OS saves the ymm state, leaf 7 exists (CPUID.0:EAX >= 7) and CPUID.7.0:EBX
 # bit 5 is set. Pure, like `_simd_ymm_rule`.
@@ -367,21 +357,6 @@ fn _simd_avx2_rule(os_ymm, max_leaf, ebx7): i64 {
     if (os_ymm != 1) { return 0; }
     if (max_leaf < 7) { return 0; }
     return (ebx7 >> 5) & 1;
-}
-
-# 1 if the OS saves the ymm state, so VEX code (AVX, AVX2, FMA3) can run, else 0 (always 0 off
-# x86). Cached after the first probe.
-fn _simd_os_ymm(): i64 {
-    if (_simd_ymm_cache != 2) { return _simd_ymm_cache; }
-    var max_leaf = _simd_cpuid(0, 0);
-    var ecx = 0;
-    if (max_leaf >= 1) { ecx = _simd_cpuid(1, 2); }
-    var xcr0[8];
-    store64(&xcr0, 0);
-    if (((ecx >> 27) & 1) == 1) { _simd_xcr0_probe(&xcr0); }   # OSXSAVE: xgetbv is legal
-    var yes = _simd_ymm_rule(max_leaf, ecx, load64(&xcr0) & 0xFFFFFFFF);
-    _simd_ymm_cache = yes;
-    return yes;
 }
 
 # 1 if AVX2 code can run here — the OS saves the ymm state (`_simd_os_ymm`), leaf 7 exists and
@@ -415,24 +390,41 @@ fn f32v8_make(a, b, c, d, e, f, g, h): f32v8 {
 
 # Broadcast one f32 bit-pattern across all eight lanes.
 fn f32v8_splat(x_bits): f32v8 {
-    return f32v8_make(x_bits, x_bits, x_bits, x_bits, x_bits, x_bits, x_bits, x_bits);
+    var v: f32v8;
+    store32(&v + 0, x_bits);
+    store32(&v + 4, x_bits);
+    store32(&v + 8, x_bits);
+    store32(&v + 12, x_bits);
+    store32(&v + 16, x_bits);
+    store32(&v + 20, x_bits);
+    store32(&v + 24, x_bits);
+    store32(&v + 28, x_bits);
+    return v;
 }
 
 # Extract lane 0 (pointer form).
+#inline
 fn f32v8_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form).
+#inline
 fn f32v8_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form).
+#inline
 fn f32v8_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form).
+#inline
 fn f32v8_lane3_ptr(p): i64 { return load32(p + 12); }
 # Extract lane 4 (pointer form).
+#inline
 fn f32v8_lane4_ptr(p): i64 { return load32(p + 16); }
 # Extract lane 5 (pointer form).
+#inline
 fn f32v8_lane5_ptr(p): i64 { return load32(p + 20); }
 # Extract lane 6 (pointer form).
+#inline
 fn f32v8_lane6_ptr(p): i64 { return load32(p + 24); }
 # Extract lane 7 (pointer form).
+#inline
 fn f32v8_lane7_ptr(p): i64 { return load32(p + 28); }
 
 # Packed add (pointer form) — 2×SSE addps, no per-call dispatch (v6.5.62). Routes f32v8_add(&x, &y).
@@ -461,18 +453,12 @@ fn f32v8_mul_ptr(a_ptr, b_ptr): f32v8 {
 # leaf 1 ECX bit 12 (FMA), not leaf 7 EBX bit 5 (AVX2). Every shipping AVX2 x86 also has
 # FMA3 (both landed in Haswell), but the ISA bits are distinct, so we probe FMA precisely.
 # FMA3 is VEX-encoded, so it needs the same OS ymm state as AVX2 (SDM vol. 1 §14.5.3):
-# `_simd_os_ymm()` above, shared. CHANGELOG [6.7.19]
-var _fma_cache = 2;       # 2 = uncached, 0 = no, 1 = yes
+# lib/cpuid.cyr's `_simd_os_ymm()`, shared. CHANGELOG [6.7.19]
+# The answer and its cache (`_fma_cache`) are lib/cpuid.cyr's `_simd_fma3`.
 
 # 1 if FMA3 code can run here — the OS saves the ymm state (`_simd_os_ymm`) and CPUID.1:ECX
 # bit 12 is set — else 0 (always 0 off x86). Cached after the first probe.
-fn simd_has_fma(): i64 {
-    if (_fma_cache != 2) { return _fma_cache; }
-    var yes = 0;
-    if (_simd_os_ymm() == 1) { yes = (_simd_cpuid(1, 2) >> 12) & 1; }
-    _fma_cache = yes;
-    return yes;
-}
+fn simd_has_fma(): i64 { return _simd_fma3(); }
 
 # --- f32v8 fused multiply-add + horizontal dot (SIMD Phase 4 R2, v6.4.9) ---
 # Fused multiply-add (pointer form): dst[i] = a[i]*b[i] + c[i] over 8 lanes. AVX2+FMA
@@ -520,20 +506,35 @@ fn f32v4_dot_ptr(a_ptr, b_ptr): i64 {
 # tests/tcyr/crossos/simd_ints_neon.tcyr (ecb/ach/cass/pi).
 
 # Build an i32v4 from four i32 values.
+#inline
 fn i32v4_make(a, b, c, d): i32v4 {
     var v: i32v4;
     store32(&v + 0, a); store32(&v + 4, b); store32(&v + 8, c); store32(&v + 12, d);
     return v;
 }
 # Broadcast one i32 across all four lanes.
-fn i32v4_splat(x): i32v4 { return i32v4_make(x, x, x, x); }
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+fn i32v4_splat(x): i32v4 {
+    var v: i32v4;
+    store32(&v + 0, x);
+    store32(&v + 4, x);
+    store32(&v + 8, x);
+    store32(&v + 12, x);
+    return v;
+}
 # Extract lane 0 (pointer form). Routes i32v4_lane0(&v) here.
+#inline
 fn i32v4_lane0_ptr(p): i64 { return load32(p + 0); }
 # Extract lane 1 (pointer form).
+#inline
 fn i32v4_lane1_ptr(p): i64 { return load32(p + 4); }
 # Extract lane 2 (pointer form).
+#inline
 fn i32v4_lane2_ptr(p): i64 { return load32(p + 8); }
 # Extract lane 3 (pointer form).
+#inline
 fn i32v4_lane3_ptr(p): i64 { return load32(p + 12); }
 # Packed add (pointer form) — paddd over the 4 lanes.
 fn i32v4_add_ptr(a_ptr, b_ptr): i32v4 { var r: i32v4; iv_add(&r, a_ptr, b_ptr, 4, 4); return r; }
@@ -559,9 +560,18 @@ fn i8v16_add_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_add(&r, a_ptr, b_ptr, 1
 fn i8v16_sub_ptr(a_ptr, b_ptr): i8v16 { var r: i8v16; iv_sub(&r, a_ptr, b_ptr, 16, 1); return r; }
 
 # Build an i64v2 from two i64 values.
+#inline
 fn i64v2_make(a, b): i64v2 { var v: i64v2; store64(&v + 0, a); store64(&v + 8, b); return v; }
 # Broadcast one i64 across both lanes.
-fn i64v2_splat(x): i64v2 { return i64v2_make(x, x); }
+#ifdef CYRIUS_ARCH_X86
+#inline
+#endif
+fn i64v2_splat(x): i64v2 {
+    var v: i64v2;
+    store64(&v + 0, x);
+    store64(&v + 8, x);
+    return v;
+}
 # Packed add (pointer form) — paddq over the 2 lanes.
 fn i64v2_add_ptr(a_ptr, b_ptr): i64v2 { var r: i64v2; iv_add(&r, a_ptr, b_ptr, 2, 8); return r; }
 # Packed sub (pointer form) — psubq.

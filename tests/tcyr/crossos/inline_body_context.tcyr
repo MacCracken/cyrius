@@ -1,0 +1,70 @@
+# inline_body_context.tcyr — 6.7.23: the body of a fn replayed at its call (`#inline`) is read as that fn's, whatever
+# fn calls it: its impl's type and trait, and its own parameter named `self`.
+#
+# The replay parses the callee's tokens inside the caller, and the caller's method context stayed in force. In an impl
+# for a scalar `self.m()` resolves through the impl's type, which the caller has not: "no struct type in scope for
+# 'self'". Where two traits give the type an `m`, the impl's own is meant, and outside it the call was "ambiguous". And
+# an impl method with an untyped `self` refuses arithmetic on it, which met a replayed plain fn's own `self` parameter.
+# Each program below was refused with `#inline` and compiled without it; the twins (`_n`) have no attribute.
+# tests/gates/codegen/inline_directive.sh axis 5 holds the `#pure` half (a warning). CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+trait Scale { fn twice(self): i64; fn up(self): i64; fn up_n(self): i64; }
+impl Scale for i64 {
+    fn twice(self): i64 { return self * 2; }
+    #inline
+    fn up(self): i64 { return self.twice() + 1; }
+    fn up_n(self): i64 { return self.twice() + 1; }
+}
+
+trait Near { fn at(self): i64; fn near(self): i64; }
+trait Far { fn at(self): i64; fn far(self): i64; }
+impl Near for i64 {
+    fn at(self): i64 { return self + 10; }
+    #inline
+    fn near(self): i64 { return self.at(); }
+}
+impl Far for i64 {
+    fn at(self): i64 { return self + 1000; }
+    #inline
+    fn far(self): i64 { return self.at(); }
+}
+
+struct Pt { x: i64; y: i64; }
+var G: Pt = Pt { 3, 4 };
+#inline
+fn second(self) { return load64(self + 8); }
+fn second_n(self) { return load64(self + 8); }
+impl Pt {
+    fn gy(self): i64 { return second(&G) + self.x; }
+    fn gy_n(self): i64 { return second_n(&G) + self.x; }
+}
+
+# An argument parsed inside the body is the caller's again: `self.x` here is `pick`'s, not the replayed fn's.
+#inline
+fn addto(self, v) { return self + v; }
+impl Pt {
+    fn pick(self): i64 { return addto(self.x, self.y); }
+}
+
+fn main(): i64 {
+    var r = i64_up(20);
+    assert_eq(r, 41, "scalar impl: self.m() in an inlined method");
+    r = i64_up_n(20);
+    assert_eq(r, 41, "scalar impl: the plain twin");
+    r = i64_near(1);
+    assert_eq(r, 11, "two traits give at(): Near's method calls Near's");
+    r = i64_far(1);
+    assert_eq(r, 1001, "two traits give at(): Far's method calls Far's");
+    var p: Pt = Pt { 100, 200 };
+    assert_eq(p.gy(), 104, "a replayed fn's own `self` inside an impl method");
+    assert_eq(p.gy_n(), 104, "its plain twin");
+    r = p.pick();
+    assert_eq(r, 300, "the caller's self in the arguments");
+    return assert_summary();
+}
+var r = main();
+syscall(SYS_EXIT, r);

@@ -1,0 +1,89 @@
+# inline_vector_param_copy.tcyr — 6.7.23: the vector parameter of a replayed body is the value that was passed.
+#
+# A fn with a vector parameter is replayed at its call, `#inline` or not. On x86_64 the replay copies the
+# argument into the parameter's slot, reads the caller's variable in the copy's place where it can, and deletes a copy
+# nothing read. Three ways that gave another value, each here against the result computed by hand:
+#   - the body wrote the caller's variable first, through a pointer it was also given, through a field or in a fn it
+#     calls, and the read of its own parameter saw the new value;
+#   - the body copied the parameter a word at a time (`r = b;`), the first word read in the caller's variable and the
+#     second in the copy, which was deleted: lane 1 was stale;
+#   - the second word of a vector the body declared was given a register, because the replay's end had cleared its type.
+# Wrong on x86_64 Linux through 6.7.22; Windows, aarch64 and cx were right and are the control. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+var gp = 0;
+struct W { w; }
+fn zap() { store64(gp, 0); return 0; }
+fn l0(p: *f64) { return f64_to(p[0]); }
+fn l1(p: *f64) { return f64_to(p[1]); }
+
+fn by_store(a: f64v2, p): f64v2 { var r: f64v2; store64(p, 0); f64v_add(&r, &a, &a, 2); return r; }
+fn by_word(a: f64v2, p: *i64): f64v2 { var r: f64v2; *p = 0; f64v_add(&r, &a, &a, 2); return r; }
+fn by_field(a: f64v2, p: *W): f64v2 { var r: f64v2; p.w = 0; f64v_add(&r, &a, &a, 2); return r; }
+fn by_call(a: f64v2, f): f64v2 { var r: f64v2; fncall0(f); f64v_add(&r, &a, &a, 2); return r; }
+fn by_vec(a: f64v2, p): f64v2 { var r: f64v2; f64v_sub(p, &a, &a, 2); f64v_add(&r, &a, &a, 2); return r; }
+fn after(a: f64v2, p): f64v2 { var r: f64v2; f64v_add(&r, &a, &a, 2); store64(p, 0); return r; }
+fn assigned(a: f64v2, b: f64v2): f64v2 { var r = a; r = b; return r; }
+fn declared(a: f64v2): f64v2 { var r = a; return r; }
+fn own(a: f64v2, b: f64v2): f64v2 { a = b; return a; }
+#inline
+fn either(a: f64v2, b: f64v2, s, t): f64v2 { var r = a; if (s > t) { r = b; } return r; }
+#inline
+fn three(a: f64v2, b: f64v2, c: f64v2, k): f64v2 {
+    var r: f64v2;
+    if (k == 0) { f64v_add(&r, &a, &c, 2); return r; }
+    f64v_mul(&r, &b, &c, 2);
+    return r;
+}
+
+fn run(): i64 {
+    var a: f64v2 = f64v2_make(f64_from(1), f64_from(2));
+    var b: f64v2 = f64v2_make(f64_from(3), f64_from(4));
+    var c = by_store(a, &a);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "the caller's variable stored to first");
+    assert_eq(l0(&a) * 10 + l1(&a), 2, "... and it took the store");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    c = by_word(a, &a);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "... through a *i64");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    c = by_field(a, &a);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "... through a field");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    gp = &a;
+    c = by_call(a, &zap);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "... in a fn the body calls");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    c = by_vec(a, &a);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "... by a vector builtin");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    c = after(a, &a);
+    assert_eq(l0(&c) * 10 + l1(&c), 24, "stored to after the read");
+    a = f64v2_make(f64_from(1), f64_from(2));
+    c = assigned(a, b);
+    assert_eq(l0(&c) * 10 + l1(&c), 34, "a local assigned the second parameter");
+    c = declared(b);
+    assert_eq(l0(&c) * 10 + l1(&c), 34, "a local declared from the parameter");
+    c = own(a, b);
+    assert_eq(l0(&c) * 10 + l1(&c), 34, "a parameter assigned another");
+    c = either(a, b, 2, 1);
+    var d = either(a, b, 1, 2);
+    var s = 1000;   # a scalar in a slot the replay gave back
+    for (var i = 0; i < 4; i += 1) { s = s + i; }
+    assert_eq(l0(&c) * 1000 + l1(&c) * 100 + l0(&d) * 10 + l1(&d), 3412, "one of two, by a branch");
+    assert_eq(s, 1006, "... and the caller's scalars after it");
+    c = three(a, b, b, 0);
+    d = three(a, b, b, 1);
+    assert_eq(l0(&c) * 1000 + l1(&c) * 100 + l0(&d) * 10 + l1(&d), 4706, "three vector parameters");
+    return 0;
+}
+
+alloc_init();
+run();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

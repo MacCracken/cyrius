@@ -126,6 +126,13 @@
 # -> 2 FAIL. net_connect_nb with no epoll instance: its #47 fallback gone -> 3 FAIL (the connect is
 # refused); its clock test gone -> 1 FAIL; its 0 not made 1 ms -> 1 FAIL. The stash asked for a write
 # wait too -> 1 FAIL; sys_sock_connect_dl not clearing the peeked byte -> 1 FAIL, nor the accept mark -> 1 FAIL.
+# 6.7.23: axis 24 lib/chrono_tz.cyr (issues/archived/2026-11-03-chrono-has-no-local-time.md): agnos has no
+# zone database, so a POSIX string in TZ, else UTC. Re-runnable, as axis 25's below:
+# mutant: tz_open_any lib/chrono_tz.cyr _ctz_stat_ok "if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { return 0; }" => "" -> "nothing is opened, and it is UTC"
+# mutant: tz_env_unread lib/chrono_tz.cyr tz_load_a "getenv(\"TZ\")" => "0" -> "TZ a string: EDT"
+# 6.7.23: axis 25 boot_kernel#116 (issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md). Re-runnable
+# (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_peer_fake_kernel.sh`):
+# mutant: bootk_zeros lib/syscalls_x86_64_agnos.cyr sys_boot_kernel "op, fd, 0, 0)" => "op, fd)" -> "is one #116(1, 9, 0, 0) after a 7-argument call"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -1800,6 +1807,102 @@ run "$T/a23w.cyr" epnone
 check "  where the wait cannot be made (-12), http bounds the read by the socket's own timeout: 150 ms" "1 150000" "$(mark 340) $(mark 341)"
 run "$T/a23w.cyr" epold
 check "  and on a kernel before 1.57.18 (-38) too; the frame wait is WS_RECV_ERROR there" "1 150000 31" "$(mark 340) $(mark 341) $(mark 342)"
+
+# ── axis 24 (6.7.23) — lib/chrono_tz.cyr: agnos has no zone database, so a POSIX string in TZ or UTC ──
+# The envp is the child's own (cli mode). stat#33 answers 0 and fills nothing, so no path is a regular
+# file: it is asked with its length and never opened.
+echo "axis 24 — local time: a POSIX string in TZ, else UTC:"
+cat > "$T/a24.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/chrono_tz.cyr"
+alloc_init();
+var tz = tz_load();
+var o: i64[3];
+var e = 7;
+tz_offset_at(tz, 1751328000, &o);
+syscall(999, 350, o[0]);
+syscall(999, 351, o[1]);
+syscall(999, 352, load8(o[2]) * 65536 + load8(o[2] + 1) * 256 + load8(o[2] + 2));
+syscall(999, 353, tz_epoch_from_local(tz, 2025, 3, 9, 2, 30, 0, &e));
+syscall(999, 354, e);
+sys_exit(0);
+EOF
+if CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/a24.cyr" > "$T/a24.bin" 2> "$T/a24.err"; then
+    chmod +x "$T/a24.bin"
+    tzrun() { env -i "$1" "$T/sct" "$T/a24.bin" cli < /dev/null > "$T/run.log" 2> /dev/null 3> /dev/null || true; }
+    tzsays() { echo "$(mark 350) $(mark 351) $(mark 352) $(mark 353) $(mark 354)"; }
+    tzopens() { awk '$1 == "sc" && $2 == 7 { c++ } END { print c + 0 }' "$T/run.log"; }
+    tzrun "TZ=EST5EDT,M3.2.0,M11.1.0"
+    check "TZ a string: EDT (4539476) at -14400, and 02:30 on 2025-03-09 is the gap (-2, the out word kept)" \
+        "-14400 1 4539476 -2 7" "$(tzsays)"
+    tzrun "TZ=America/New_York"
+    check "TZ a zone name: stat#33 is handed the path's length (36)" "36" \
+        "$(awk '$1 == "sc" && $2 == 33 { print $4; exit }' "$T/run.log")"
+    check "  nothing is opened, and it is UTC (5592131)" "0 0 0 5592131 0 1741487400" "$(tzopens) $(tzsays)"
+    tzrun "PAD=1"
+    check "TZ unset: /etc/localtime asked by its length (14), not opened, UTC" "14 0 0 0 5592131 0 1741487400" \
+        "$(awk '$1 == "sc" && $2 == 33 { print $4; exit }' "$T/run.log") $(tzopens) $(tzsays)"
+else
+    echo "  FAIL: the agnos local-time probe did not build"; head -3 "$T/a24.err"; fails=$((fails + 1))
+fi
+
+# ── axis 25 — boot_kernel#116 (agnos 1.57.20; 6.7.23) ───────────────────────────────────────────
+# Each call runs straight after a 7-argument call, which leaves rdx = 3 and r10 = 5: the kernel does not
+# read a3 and a4 today, and the wrapper hands it zeros so a later use of them cannot meet residue. K1 is
+# the filed repro as filed, with the one line it needs and the stdlib does not have (`exit`). What only a
+# live agnos kernel can show is not run (no agnos host): the file written to the boot partition and read
+# back, the trial boot, the fallback to the previous kernel, and a real refusal.
+echo "axis 25 — sys_boot_kernel is #116(op, fd, 0, 0); its state word and its refusals come back whole (6.7.23):"
+cat > "$T/a25.cyr" <<'EOF'
+fn f7(a, b, c, d, e, f, g): i64 { return a + g; }
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 360, 0);
+var st = sys_boot_kernel(BKO_STATE, 0);
+syscall(999, 361, st);
+f7(1, 2, 3, 4, 5, 6, 5);
+syscall(999, 362, 0);
+var r = sys_boot_kernel(BKO_INSTALL, 9);
+syscall(999, 363, r);
+var n = 0;
+var fd = 12;
+while (fd <= 18) { n = n * 10 - sys_boot_kernel(BKO_INSTALL, fd); fd = fd + 1; }
+syscall(999, 364, n);
+syscall(999, 365, sys_boot_kernel(BKO_STATE, 0 - 1));
+syscall(999, 366, sys_boot_kernel(BKO_INSTALL, 5));
+syscall(999, 367, sys_boot_kernel(BKO_STATE, 0));
+syscall(999, 368, BKE_ARG * 10000000 + BKE_IMAGE * 1000000 + BKE_ESP * 100000 + BKE_TRIAL * 10000 + BKE_SPACE * 1000 + BKE_IO * 100 + BKE_BUSY * 10 + BKE_LOADER);
+syscall(999, 369, BKS_TRIAL * 100000000 + BKS_FALLBACK * 1000000 + BKS_CONFIRMED * 10000 + BKS_INSTALLED * 100 + BKS_CAPABLE);
+syscall(999, 370, SYS_BOOT_KERNEL * 100 + BKO_STATE * 10 + BKO_INSTALL);
+sys_exit(0);
+EOF
+run "$T/a25.cyr" k1720
+check "sys_boot_kernel(BKO_STATE, 0) is one #116(0, 0, 0, 0) after a 7-argument call, and answers 16" "1 0 0 0 0 / 16" \
+    "$(between 360 116) $(after 360 116) / $(mark 361)"
+check "sys_boot_kernel(BKO_INSTALL, 9) is one #116(1, 9, 0, 0) after a 7-argument call, and -1 comes back" "1 1 9 0 0 / -1" \
+    "$(between 362 116) $(after 362 116) / $(mark 363)"
+check "each other refusal of an install comes back as the kernel's: -2 to -8" "2345678" "$(mark 364)"
+check "an install that worked is 0, and the state word then has BKS_INSTALLED: 16, 0, 24" "16 0 24" "$(mark 365) $(mark 366) $(mark 367)"
+check "BKE_ARG, _IMAGE, _ESP, _TRIAL, _SPACE, _IO, _BUSY, _LOADER are 1 to 8" "12345678" "$(mark 368)"
+check "BKS_TRIAL, _FALLBACK, _CONFIRMED, _INSTALLED, _CAPABLE are 1, 2, 4, 8, 16" "102040816" "$(mark 369)"
+check "SYS_BOOT_KERNEL = 116, BKO_STATE = 0, BKO_INSTALL = 1" "11601" "$(mark 370)"
+for km in plain k1718 rg; do
+    run "$T/a25.cyr" "$km"
+    check "$km, a kernel before 1.57.20: the state word and an install are both -1" "-1 -1 -1" "$(mark 361) $(mark 363) $(mark 366)"
+done
+cat > "$T/a25r.cyr" <<'EOF'
+fn exit(code): i64 { return sys_exit(code); }
+var st = sys_boot_kernel(BKO_STATE, 0);
+if (st < 0) { exit(1); }                                        # -1 only before 1.57.20
+if ((st & BKS_CAPABLE) == 0) { exit(2); }                       # gnoboot 0.9.0 or older
+if (sys_boot_kernel(BKO_INSTALL, 0 - 1) != 0 - BKE_ARG) { exit(3); }   # no such fd
+if (sys_boot_kernel(2, 0) != 0 - BKE_ARG) { exit(4); }          # no such operation
+exit(0);
+EOF
+run "$T/a25r.cyr" k1720
+check "K1 the filed repro exits 0 on a 1.57.20 kernel" "exit 0" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
+run "$T/a25r.cyr" k1718
+check "K1   and 1 (its own \"before 1.57.20\") on an older one" "exit 1" "$(awk '$1 == "exit" { print $1, $2 }' "$T/run.log")"
 
 echo ""
 if [ "$fails" = "0" ]; then

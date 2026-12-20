@@ -167,14 +167,14 @@ fn PARSE_VAR(S): i64 {
             # var_types[0] at 8190, or the next alloc'd table at 16382 (a silent miscompile).
             # SVCNT may reallocate, so _varn_base/_vars_base are read after it. CHANGELOG [6.6.10]
             if (_dt_n == 3) { SVCNT(S, gi1 + 3); } else { SVCNT(S, gi1 + 2); }
-            S64(_varn_base + gi1 * 8, noff);
+            S64(_varn_base + gi1 * 8, _mod_dname(S, noff));
             S64(_vars_base + gi1 * 8, 8);
             if (_dt_t1 != 0) { SVTYPE(S, gi1, _dt_t1); }
-            S64(_varn_base + gi2 * 8, noff2);
+            S64(_varn_base + gi2 * 8, _mod_dname(S, noff2));
             S64(_vars_base + gi2 * 8, 8);
             if (_dt_t2 != 0) { SVTYPE(S, gi2, _dt_t2); }
             if (_dt_n == 3) {
-                S64(_varn_base + gi3 * 8, noff3);
+                S64(_varn_base + gi3 * 8, _mod_dname(S, noff3));
                 S64(_vars_base + gi3 * 8, 8);
                 if (_dt_t3 != 0) { SVTYPE(S, gi3, _dt_t3); }
             }
@@ -341,6 +341,7 @@ fn PARSE_VAR(S): i64 {
     }
     # v6.3.36 (issue [6]) — `var b: P = a;` struct-to-struct copy-init from a
     # local struct variable (as opposed to a fn call, handled by the asv paths).
+    if (_eu_gvar(S, noff, pscale, ann_ti) == 1) { return 0; }   # 6.7.23: at top level, an inline enum's constructor
     if (ann_ti == 0) { if (pscale == 0) { pscale = _uci_ps(S); } }   # 6.7.12 (D29): untyped `var q = p;`
     if (_try_struct_copy_init(S, noff, pscale) == 1) { return 0; }
     # A 16- / 32-byte vector receive — `var x: f64v2 = f();` (v5.10.28; f64v4 / f32v8 v5.10.37 / v6.4.8), on Win64
@@ -543,6 +544,7 @@ fn PARSE_VAR(S): i64 {
     # 6.6.6 (bite 14 review): armed, so a method / operator returning a struct stores it in a temp
     # this declaration can take — see `_sc_var_receive`. CHANGELOG [6.6.6]
     var scv_start = GTI(S);
+    if (pscale < 0) { _eu_tagv(S, scv_start, 0 - pscale); }   # 6.7.23: `var e: E = W;`
     var scv_prev = _scv_arm(S, pscale, scalar_type + lfloat + slice_elt_w + lbool);   # 6.6.11; 6.7.11: + an untyped wrap
     _var_value(S);   # PCMPE; 6.7.16: a bare declaration's 0
     _scv_disarm(S, scv_prev);
@@ -554,11 +556,15 @@ fn PARSE_VAR(S): i64 {
     _decl_float_init(S, lfloat, scv_start);
     _ti_inferred_sid = _var_rhs_post(S, _ti_inferred_sid, pscale, scalar_type + lbool, scv_start, ann_ti);   # 6.7.9; 6.7.10
     var ufv = 0;
-    if (pscale == 0) { if (scalar_type == 0) { if (lfloat == 0) { if (slice_elt_w == 0) { if (_ti_inferred_sid == 0) {
-                        ufv = _UFV_IS_FLOAT(S);
-                    } } } } }
     var dfc = 0;   # 6.6.11: a pure copy of a declared f64 / f32 value types the var (_decl_float_copy)
-    if (ufv == 1) { dfc = _decl_float_copy(S, scv_start, GTI(S)); if (dfc != 0) { ufv = 0; } }
+    if (pscale == 0) { if (scalar_type + lbool == 0) { if (lfloat == 0) { if (slice_elt_w == 0) {
+                    if (_ti_inferred_sid == 0) { ufv = _UFV_IS_FLOAT(S); }
+                    # a leading call's scalar return code (`gp()[i]`, gp `: *f64`) is no type for the whole initialiser
+                    if (_ti_inferred_sid <= 0 && _ti_inferred_sid > 0 - 9) {
+                        dfc = _decl_float_copy(S, scv_start, GTI(S));
+                    }
+                    if (dfc != 0) { ufv = 0; }
+                } } } }
     # Type check: warn if pointer/scalar mismatch (6.7.11; 6.7.13: not the literal 0; 6.7.21: a `*T` stepped)
     if (pscale > 0) { _tp_warn_decl(S, ann_ti, scv_start, pscale); }
     # Check if inside function → local variable
@@ -703,7 +709,7 @@ fn PARSE_VAR(S): i64 {
         if (ann_ti == 0) { pscale = _gu_late(S, pscale, scv_start, _ti_inferred_sid); }   # 6.7.14 (D29 / D30): `var x = mk1();`; 6.7.17 (D22): a `Str`
         lfloat = _gzf_late(lfloat, pscale, scalar_type + slice_elt_w + dfc, _ti_inferred_sid);   # 6.7.16 (D98)
         var vcnt = GVCNT(S);
-        S64(_varn_base + vcnt * 8, noff);
+        S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
         if (lfloat != 0) {
             # f64/f32 local: 8-byte slot + float type marker → PEXPR/PARSE_TERM
             # route operators to EMIT_F64_BINOP (f32 type-only, converted via f32_*).

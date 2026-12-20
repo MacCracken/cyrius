@@ -1,0 +1,202 @@
+# inline_keeps_tail_calls.tcyr — a call replayed in place costs its caller no tail call, and hides no frame address.
+#
+# THE BUG (fixed 6.7.23). A fn that takes the address of a local keeps no `jmp` for a later `return f(..);`: the callee
+# could read the freed frame. A replayed body (`#inline`, a small generic, a fn with a vector parameter) is parsed in its
+# caller, so `&x` of the body's own parameter or local counted as the caller's: every later tail call of the caller was
+# an ordinary call, and a self recursion that ran in constant stack overflowed it. Each deep row below is a million
+# levels: it crashes when the `jmp` is lost.
+# THE HAZARD THE FLAG STANDS FOR stays the caller's when the ADDRESS is: an argument's, copied or read where the body
+# reads its parameter (a derived setter). Those rows read a buffer of the caller's frame in the callee of `return f(..);`
+# after the callee has written over as much stack as the caller had: a wrong value when the `jmp` is kept. The buffer is
+# filled by subscript, so the argument is the one place its address is taken.
+# CHANGELOG [6.7.23]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+fn gpk<T>(x: T) { return load64(&x) + 1; }
+fn vlane(v: f64v2): i64 { return load64(&v) + 1; }
+#inline
+fn pk(x) { return load64(&x) + 1; }
+#inline
+fn scr(x) {
+    var r = x;
+    store64(&r, load64(&r) + 1);
+    return r;
+}
+#inline
+fn buf2(x) {
+    var b[16];
+    store64(&b, x);
+    store64(&b + 8, 1);
+    if (x < 0) { return 0; }
+    return load64(&b) + load64(&b + 8);
+}
+#inline
+fn nest(x) { return scr(x) + pk(x) - x - 1; }
+
+fn d_gen(n, acc) {
+    if (n == 0) { return acc; }
+    var y = gpk<i64>(acc);
+    return d_gen(n - 1, y);
+}
+fn d_vec(n, acc) {
+    if (n == 0) { return acc; }
+    var v: f64v2 = f64v2_splat(0);
+    var y = vlane(v);
+    return d_vec(n - 1, acc + y);
+}
+fn d_prm(n, acc) {
+    if (n == 0) { return acc; }
+    var y = pk(acc);
+    return d_prm(n - 1, y);
+}
+fn d_loc(n, acc) {
+    if (n == 0) { return acc; }
+    var y = scr(acc);
+    return d_loc(n - 1, y);
+}
+fn d_arr(n, acc) {
+    if (n == 0) { return acc; }
+    var y = buf2(acc);
+    return d_arr(n - 1, y);
+}
+fn d_nst(n, acc) {
+    if (n == 0) { return acc; }
+    var y = nest(acc);
+    return d_nst(n - 1, y);
+}
+# the replay among the tail call's own arguments
+fn d_arg(n, acc) {
+    if (n == 0) { return acc; }
+    return d_arg(n - 1, scr(acc));
+}
+# a tail call inside a loop waits for the loop's end: the replay after it must not turn it
+fn d_lop(n, acc) {
+    var i = 0;
+    while (i < 2) {
+        if (n == 0) { return acc; }
+        if (i == 1) { return d_lop(n - 1, acc); }
+        acc = scr(acc);
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# `return f(..);` of a fn whose own last call goes on: copied there, that call would be an ordinary one
+fn gnext<T>(n: T, acc) { return d_gnx(n - 1, acc + 1); }
+fn d_gnx(n, acc) {
+    if (n == 0) { return acc; }
+    return gnext(n, acc);
+}
+#inline
+fn anext(n, acc) {
+    if (n < 0) { return 0 - 1; }
+    return d_anx(n - 1, acc + 1);
+}
+fn d_anx(n, acc) {
+    if (n == 0) { return acc; }
+    return anext(n, acc);
+}
+fn deep() {
+    test_group("a replayed body's own frame addresses cost no tail call");
+    assert_eq(d_gen(1000000, 0), 1000000, "a small generic reading `&x`");
+    assert_eq(d_vec(1000000, 0), 1000000, "a fn with a vector parameter reading `&v`");
+    assert_eq(d_prm(1000000, 0), 1000000, "#inline, `&x` of a parameter");
+    assert_eq(d_loc(1000000, 0), 1000000, "#inline, `&r` of a local");
+    assert_eq(d_arr(1000000, 0), 1000000, "#inline, a local array");
+    assert_eq(d_nst(1000000, 0), 1000000, "#inline in #inline");
+    assert_eq(d_arg(1000000, 0), 1000000, "the replay is an argument of the tail call");
+    assert_eq(d_lop(1000000, 0), 1000000, "the replay is in a loop, after the tail call");
+    assert_eq(d_gnx(1000000, 0), 1000000, "a recursion through a small generic in tail position");
+    assert_eq(d_anx(1000000, 0), 1000000, "a recursion through an #inline fn in tail position");
+    return 0;
+}
+
+#derive(accessors)
+struct Cell { p; q; }
+#inline
+fn same(p) { return p; }
+#inline
+fn same2(p) {
+    var q = p;
+    if (q == 0) { return 0; }
+    return q;
+}
+#inline
+fn keep(c, p) {
+    var z = 0;
+    store64(&z, p);
+    store64(c, z);
+    return 0;
+}
+# Fills its own frame, then reads what `p` points at: 77 only while the frame `p` is in was not freed.
+fn rd(p) {
+    var w[256];
+    var i = 0;
+    while (i < 32) {
+        store64(&w + i * 8, 5);
+        i = i + 1;
+    }
+    return load64(p) + load64(&w + 8) - 5;
+}
+fn rdc(c) { return rd(load64(c)); }
+fn h_copy(k) {
+    var b: i64[2];
+    b[0] = k;
+    var x = same2(&b);
+    return rd(x);
+}
+fn h_read(k) {
+    var b: i64[2];
+    b[0] = k;
+    var x = same(&b);
+    return rd(x);
+}
+fn h_set(c, k) {
+    var b: i64[2];
+    b[0] = k;
+    Cell_set_p(c, &b);
+    return rdc(c);
+}
+fn h_keep(c, k) {
+    var b: i64[2];
+    b[0] = k;
+    keep(c, &b);
+    return rdc(c);
+}
+fn h_arg(k) {
+    var b: i64[2];
+    b[0] = k;
+    return rd(same(&b));
+}
+fn h_deep(c, k) {
+    var b: i64[2];
+    b[0] = k;
+    Cell_set_p(c, same(same2(&b)));
+    return rdc(c);
+}
+fn h_loop(c, k) {
+    var b: i64[2];
+    b[0] = k;
+    var i = 0;
+    while (i < 2) {
+        if (i == 1) { return rdc(c); }
+        Cell_set_p(c, &b);
+        i = i + 1;
+    }
+    return 0;
+}
+fn hazard() {
+    test_group("an argument's frame address is still the caller's");
+    var c[16];
+    assert_eq(h_copy(77), 77, "`var x = same2(&b); return rd(x);`, the argument copied");
+    assert_eq(h_read(77), 77, "`var x = same(&b); return rd(x);`, the argument read in place");
+    assert_eq(h_set(&c, 77), 77, "a derived setter stores `&b`, then a tail call");
+    assert_eq(h_keep(&c, 77), 77, "an #inline body with an address of its own stores `&b`");
+    assert_eq(h_arg(77), 77, "`return rd(same(&b));`");
+    assert_eq(h_deep(&c, 77), 77, "`Cell_set_p(c, same(same2(&b)))`");
+    assert_eq(h_loop(&c, 77), 77, "`Cell_set_p(c, &b)` after the tail call, in a loop");
+    return 0;
+}
+deep();
+hazard();
+var r = assert_summary();

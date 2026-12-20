@@ -234,10 +234,9 @@ fn _gvk_flt(S, sti, vi, ti): i64 {
     if (TOKTYP(S, lt) == 7) { neg = 1; lt = lt + 1; }
     if (TOKTYP(S, lt) != 61 || TOKTYP(S, lt + 1) != 5) { return _gvk_fx(S, t, ti); }   # 6.7.15
     _gai_ok = 1;
-    var bits = FLIT_NUM(TOKVAL(S, lt));
-    if (neg == 1) { bits = bits ^ (1 << 63); }
-    if (t == F32_TYID) { return _gai_f32(bits); }
-    return bits;
+    var fk = 1;
+    if (t == F32_TYID) { fk = 2; }
+    return _flit_k(TOKVAL(S, lt), neg, fk);   # 6.7.23 (D3): an f32's rounded once
 }
 # ⛔ 6.7.15 — AND A CONSTANT F64 EXPRESSION (issues/2026-10-16-kernel-float-global-constant-not-a-literal-left-
 # late.md): an f64 const (`var G: f64 = CF;`), a parenthesized literal (`= (1.5)`) and f64 arithmetic of them
@@ -254,10 +253,12 @@ fn _gvk_fx(S, t, ti): i64 {
     var o: i64[3];
     var v = _ce_top_quiet(S, ti, &o);
     if (load64(&o + 8) != 0) { return 0; }
-    if (load64(&o) != 1) { return 0; }
+    var k = load64(&o);
+    if (k != 1) { if (k != 5) { return 0; } }   # 6.7.23: 5 an f32
     if (TOKTYP(S, load64(&o + 16)) != 5) { return 0; }
     _gai_ok = 1;
-    if (t == F32_TYID) { return _gai_f32(v); }
+    if (t == F32_TYID) { return _ce_slot(v, k, 5, _ce_b32); }
+    if (t == F64_TYID) { return _ce_slot(v, k, 1, 0 - 1); }
     return v;
 }
 # ⛔ 6.7.16 — AND AN INTEGER OR ENUM OPERAND (the user's decision D15 (a), 2026-10-19; issues/2026-10-18-kernel-float-
@@ -298,17 +299,17 @@ fn _gvk_fname(S, k): i64 {
     if (nt == 10) { return 0; }   # a call
     if (nt == 41) { return _gvk_fqual(S, k); }
     if (_gvk_name_ok(S, k) == 0) { return 0; }
-    var ci = _cst_find(S, TOKVAL(S, k));
+    var ci = _cst_find_at(S, TOKVAL(S, k), k);
     if (ci < 0) { return _gvk_fenum(S, k); }
     var ck = _cst_kind_peek(S, ci);
-    if (ck != 0) { if (ck != 1) { return 0; } }
-    if (_findvar_core(S, TOKVAL(S, k)) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
+    if (ck != 0) { if (ck != 1) { if (ck != 5) { return 0; } } }
+    if (_findvar_at(S, TOKVAL(S, k), k) != L64(_cst_tab + ci * 64 + 24)) { return 0; }
     if (ck == 0) { _gvk_fmix = 1; }
     return 1;
 }
 # A bare enum constant: the global the name resolves to (as the replay's read) is one.
 fn _gvk_fenum(S, k): i64 {
-    var vi = _findvar_core(S, TOKVAL(S, k));
+    var vi = _findvar_at(S, TOKVAL(S, k), k);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) != 1) { return 0; }
     if (GVENUMID(S, vi) <= 0) { return 0; }
@@ -405,7 +406,7 @@ fn _gvk_names_ok(S, ti): i64 {
     return 1;
 }
 fn _gvk_name_ok(S, k): i64 {
-    var vi = _findvar_core(S, TOKVAL(S, k));
+    var vi = _findvar_at(S, TOKVAL(S, k), k);
     if (vi < 0) { return 1; }
     var owner = GVFI(S, vi);
     if (owner == 0) { return 1; }
@@ -527,6 +528,7 @@ fn _spc_fields(S, si, base, d): i64 {
         if (_spi_is_nested(S, ft) == 1) {
             if (_fld_zsz(S, ft) == 1) { fi = fi + 1; continue; }   # 6.7.22: no bytes and no element (below)
             if (_dyn_is(S, ft) == 1) { _spc_ok = 0; return 0; }   # 6.7.8 (V8): never baked; the replay refuses it
+            if (_eu_is(S, ft) == 1) { _spc_ok = 0; return 0; }    # 6.7.23: an inline enum's fields, the same
             _spc_fields(S, ft - 1, off, d);
         } elif (IS_ARR_FIELD(ft) == 1) { _spc_arr(S, ft, off, d); }   # 6.7.22
         else { _spc_leaf(S, si, fi, off, d); }
@@ -577,13 +579,12 @@ fn _spc_val(S, k, tm): i64 {
     var ti = _spc_ti;
     var v = 0;
     _gai_ok = 0;
-    if (k != 0) { v = _gai_flit(S, ti); }
+    # An f32 field holds binary32 bits (the replayed store rounds, _f32_init_round): an x86
+    # kernel runs that store after its program, so it read 1.5's binary64 bits (0.0). CHANGELOG [6.7.10]
+    if (k != 0) { v = _gai_flit(S, ti, k); }
     if (_gai_ok == 1) {
         ti = ti + 1;
         if (TOKTYP(S, ti - 1) == 7) { ti = ti + 1; }
-        # An f32 field holds binary32 bits (the replayed store rounds, _f32_init_round): an x86
-        # kernel runs that store after its program, so it read 1.5's binary64 bits (0.0). CHANGELOG [6.7.10]
-        if (k == 2) { v = _gai_f32(v); }
     } else {
         _cf_enum = 1;
         v = _CF_TRY(S, ti, tm);
@@ -712,11 +713,11 @@ fn _gvs_same(a, b): i64 {
     return 1;
 }
 # The emit state before the walk of a literal whose stores are dropped, and its undo: the code position, the
-# fixups and IR nodes it recorded, the jump sources (CYRIUS_IR / CYRIUS_DCE), the peephole trackers, the constant
-# folder's arming and the push depth go back to what they were, so the binary is the one the literal's absence
-# would give. A walk that made an IR basic block, a global or a string keeps its code (0).
+# fixups and IR nodes it recorded, the jump sources (CYRIUS_IR / CYRIUS_DCE), the jump targets, the peephole trackers,
+# the constant folder's arming and the push depth go back to what they were, so the binary is the one the literal's
+# absence would give. A walk that made an IR basic block, a global or a string keeps its code (0).
 fn _gvs_mark(S): i64 {
-    if (_gvs_m == 0) { _gvs_m = alloc(200); }
+    if (_gvs_m == 0) { _gvs_m = alloc(240); }
     var m = _gvs_m;
     store64(m, GCP(S));
     store64(m + 8, GFCNT(S));
@@ -743,6 +744,11 @@ fn _gvs_mark(S): i64 {
     store64(m + 176, _kmv_v);
     store64(m + 184, _kfold_st);
     store64(m + 192, _kfold_v);
+    store64(m + 200, _fx_cp);      # 6.7.23 (`_fx_at`, both backends)
+    store64(m + 208, _fx_len);
+    store64(m + 216, _fx_mr);
+    store64(m + 224, _fx_lbl);     # the landings a float operand waits for: aarch64's last one,
+    store64(m + 232, L64(S + 0x19E000));   # x86's jump-target count
     return 0;
 }
 fn _gvs_undo(S): i64 {
@@ -772,6 +778,11 @@ fn _gvs_undo(S): i64 {
     _kmv_v = load64(m + 176);
     _kfold_st = load64(m + 184);
     _kfold_v = load64(m + 192);
+    _fx_cp = load64(m + 200);
+    _fx_len = load64(m + 208);
+    _fx_mr = load64(m + 216);
+    _fx_lbl = load64(m + 224);
+    S64(S + 0x19E000, load64(m + 232));
     return 1;
 }
 # The current IR basic block's node count (ir_emit counts each node there), when IR is recording.
@@ -1541,6 +1552,7 @@ fn EMIT_GVAR_INITS(S): i64 {
         }
         if (did_struct == 0) {
             var pf0 = _gvp_open(S);   # 6.7.21: a lone string literal's fixups, for CYRIUS_DCE=1 (_gvp_close)
+            if (gps < 0) { _eu_tagv(S, GTI(S), 0 - gps); }   # 6.7.23: `var g: E = W;`
             if (_gvi_baked(S, gi, idx, gps) == 0) {   # 6.7.14: else the image holds it (_gvk_quiet)
                 if (_gci_init(S, idx, gps, noff) == 0) {   # 6.6.12: a whole struct source is copied
                     _bx_gvi_expr(S, gps, gi, noff);   # 6.7.3: _gvi_expr, and a bool global's value judged

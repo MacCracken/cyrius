@@ -1,0 +1,210 @@
+# f32_parse_correctly_rounded.tcyr — f32_parse_n / f32_parse / f32_parse_ok and f32_from_i64 /
+# f32_from_u64 round ONCE to binary32 (issues/2026-11-12-no-f32-decimal-parse.md).
+#
+# f32_from(f64_parse_n(s, n)) rounds twice and differs from the binary32 nearest the decimal
+# wherever the f64 lands exactly on a binary32 midpoint; f32_from(f64_from(n)) does the same past
+# 2^53. Every expected pattern below comes from exact rational arithmetic (Python's Fraction) and
+# is what rustc's `str::parse::<f32>` / `as f32` give
+# (tests/gates/stdlib/f32_parse_rustc_oracle.sh re-derives them over random rows). The parser's
+# tiers lean on f64 mul / div, f32_from's narrowing (a subnormal result included), logical `>>`
+# and 800-byte stack locals, so the file runs on every host. CHANGELOG [6.7.23]
+
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# The bounded form, the NUL-terminated one and the _ok one agree on `want`; so does the negation.
+fn _f3r(s, want) {
+    var n = strlen(s);
+    assert_eq(f32_parse_n(s, n), want, s);
+    assert_eq(f32_parse(s), want, "... f32_parse");
+    var o = 0x7777777777777777;
+    assert_eq(f32_parse_ok(s, &o), 1, "... f32_parse_ok answers 1");
+    assert_eq(o, want, "... and stores the whole word");
+    var neg = alloc(n + 2);
+    store8(neg, 45);
+    memcpy(neg + 1, s, n + 1);
+    return assert_eq(f32_parse_n(neg, n + 1), want | 0x80000000, "... negated");
+}
+
+test_group("the filed rows: the f64 is exactly a binary32 midpoint, the decimal is not");
+_f3r("1.0000000596046448", 0x3F800001);
+_f3r("3.4028235677973366e38", 0x7F7FFFFF);
+assert_eq(f32_from_i64(1152921573326323713), 0x5D800001, "1152921573326323713 (i64)");
+assert_eq(f32_from(f64_parse_n("1.0000000596046448", 18)), 0x3F800000, "two roundings still differ there");
+
+test_group("a binary32's own shortest text (bhava, serde_json's test_roundtrip_f32)");
+_f3r("7.038531e-26", 0x15AE43FD);
+
+test_group("subnormal midpoints: exact, just below, just above");
+_f3r("7.0064923216240853546186479164495806564013097093825788587853414194489554134293030074331909" +
+  "4181060791015625e-46", 0);
+_f3r("700649232162408535461864791644958065640130970938257885878534141944895541342930300743319094" +
+  "1810607910156249e-151", 0);
+_f3r("700649232162408535461864791644958065640130970938257885878534141944895541342930300743319094" +
+  "1810607910156251e-151", 1);
+_f3r("2.1019476964872256063855943749348741969203929128147736576356024258346866240287909022299572" +
+  "82543182373046875e-45", 2);
+_f3r("210194769648722560638559437493487419692039291281477365763560242583468662402879090222995728" +
+  "25431823730468749e-151", 1);
+_f3r("210194769648722560638559437493487419692039291281477365763560242583468662402879090222995728" +
+  "25431823730468751e-151", 2);
+_f3r("3.5032461608120426773093239582247903282006548546912894293926707097244777067146515037165954" +
+  "70905303955078125e-45", 2);
+_f3r("350324616081204267730932395822479032820065485469128942939267070972447770671465150371659547" +
+  "09053039550781251e-151", 3);
+_f3r("7.006492321624085e-46", 0);
+_f3r("7.0064923216240855e-46", 1);
+_f3r("1e-45", 1);
+_f3r("1.4e-45", 1);
+
+test_group("the normal / subnormal seam");
+_f3r("1.1754942807573642917278829910357665133228589927589904276829631184250030649651730385585324" +
+  "256680905818939208984375e-38", 0x00800000);
+_f3r("117549428075736429172788299103576651332285899275899042768296311842500306496517303855853242" +
+  "566809058189392089843749e-151", 0x007FFFFF);
+_f3r("1.1754944208872107242095900834087248423144721207851846153345402941318314539442813071445925" +
+  "743319094181060791015625e-38", 0x00800000);
+_f3r("117549442088721072420959008340872484231447212078518461533454029413183145394428130714459257" +
+  "433190941810607910156251e-151", 0x00800001);
+_f3r("1.17549435e-38", 0x00800000);
+_f3r("1.1754942e-38", 0x007FFFFF);
+
+test_group("the overflow threshold, 2^128 - 2^103");
+_f3r("3.4028235e38", 0x7F7FFFFF);
+_f3r("3.40282356779733661637539395458142568448e38", 0x7F800000);
+_f3r("340282356779733661637539395458142568447.9", 0x7F7FFFFF);
+_f3r("340282356779733661637539395458142568448.1", 0x7F800000);
+_f3r("3.4028236e38", 0x7F800000);
+_f3r("1e39", 0x7F800000);
+_f3r("1e400", 0x7F800000);
+_f3r("1e100000000", 0x7F800000);
+
+test_group("far below the smallest subnormal");
+_f3r("1e-46", 0);
+_f3r("1e-60", 0);
+_f3r("4.9e-324", 0);
+_f3r("1e-400", 0);
+
+test_group("ties to even, and just off a tie");
+_f3r("1.000000059604644775390625", 0x3F800000);
+_f3r("1.000000059604644775390624", 0x3F800000);
+_f3r("1.000000059604644775390626", 0x3F800001);
+_f3r("1.000000178813934326171875", 0x3F800002);
+_f3r("1.000000178813934326171874", 0x3F800001);
+_f3r("16777217", 0x4B800000);
+_f3r("16777217.0000000000000000000000001", 0x4B800001);
+_f3r("16777219", 0x4B800002);
+_f3r("16777218.9999999999999999999999999", 0x4B800001);
+
+test_group("ordinary decimals");
+_f3r("0", 0);
+_f3r("1", 0x3F800000);
+_f3r("0.1", 0x3DCCCCCD);
+_f3r("0.3", 0x3E99999A);
+_f3r("3.14159274", 0x40490FDB);
+_f3r("123456789", 0x4CEB79A3);
+_f3r("6.02214076e23", 0x66FF0C2E);
+_f3r(".5", 0x3F000000);
+_f3r("5.", 0x40A00000);
+
+test_group("past the 800 digits tier 3 keeps");
+# 1 + 2^-24, then `zeros` zeros, then `tail`: past 800 digits only "was a nonzero digit dropped"
+# tells the exact tie (-> 1.0) from a value just above it (-> 1.0 + 1 ulp).
+fn _f3l(zeros, tail, want) {
+    var mid = "1.000000059604644775390625";
+    var ml = strlen(mid);
+    var tl = strlen(tail);
+    var buf = alloc(ml + zeros + tl + 1);
+    memcpy(buf, mid, ml);
+    memset(buf + ml, 48, zeros);
+    memcpy(buf + ml + zeros, tail, tl + 1);
+    return assert_eq(f32_parse_n(buf, ml + zeros + tl), want, tail);
+}
+_f3l(700, "", 0x3F800000);
+_f3l(700, "1", 0x3F800001);
+_f3l(900, "", 0x3F800000);
+_f3l(900, "1", 0x3F800001);
+_f3l(900, "0", 0x3F800000);
+_f3l(5000, "7e0", 0x3F800001);
+
+test_group("strict nan / inf, empty, n <= 0, and a span the number ends inside");
+fn _f3n(s, n, want) { return assert_eq(f32_parse_n(s, n), want, s); }
+_f3n("nan", 3, 0x7FC00000);
+_f3n("-NaN", 4, 0x7FC00000);
+_f3n("nan", 2, 0);
+_f3n("inf", 3, 0x7F800000);
+_f3n("-Infinity", 9, 0xFF800000);
+_f3n("-inf", 3, 0);
+_f3n("null", 4, 0);
+_f3n("", 0, 0);
+_f3n("1.5", 0, 0);
+_f3n("1.5", 0 - 1, 0);
+_f3n("-", 1, 0);
+_f3n("-0", 2, 0x80000000);
+_f3n("2.57,", 3, 0x40200000);
+_f3n("2.57,", 5, 0x40247AE1);
+_f3n("1.0000000596046448]", 19, 0x3F800001);
+_f3n("1.0000000596046448", 17, 0x3F800000);       # ...4644: below the midpoint's decimal
+_f3n("1e57", 3, 0x47C35000);
+_f3n(" \t+1.5xyz", 9, 0x3FC00000);
+
+test_group("f32_parse_ok refuses what f64_parse_ok refuses");
+var _f3o = 0x55;
+assert_eq(f32_parse_ok("null", &_f3o), 0, "null");
+assert_eq(f32_parse_ok(".", &_f3o), 0, ".");
+assert_eq(f32_parse_ok("", &_f3o), 0, "empty");
+assert_eq(f32_parse_ok("x1", &_f3o), 0, "x1");
+assert_eq(_f3o, 0x55, "*out unchanged by a refusal");
+assert_eq(f32_parse_ok("-inf", &_f3o), 1, "-inf");
+assert_eq(_f3o, 0xFF800000, "-inf's pattern");
+
+test_group("f32_from_i64: 2^k + 2^(k - 24) is a midpoint, its neighbours are not");
+var _k = 25;
+while (_k <= 62) {
+    var mid = (1 << _k) + (1 << (_k - 24));       # between 2^k (even) and the next binary32
+    var even = (_k + 127) << 23;
+    assert_eq(f32_from_i64(mid), even, "the tie goes to even");
+    assert_eq(f32_from_i64(mid + 1), even + 1, "one above the tie");
+    assert_eq(f32_from_i64(mid - 1), even, "one below the tie");
+    assert_eq(f32_from_i64(0 - mid), even | 0x80000000, "the tie, negative");
+    assert_eq(f32_from_i64(0 - mid - 1), (even + 1) | 0x80000000, "one past the tie, negative");
+    assert_eq(f32_from_i64(0 - mid + 1), even | 0x80000000, "one short of the tie, negative");
+    # the next midpoint up lies above an odd value, so its tie rounds up
+    var odd = mid + (1 << (_k - 23));
+    assert_eq(f32_from_i64(odd), even + 2, "a tie above an odd value");
+    assert_eq(f32_from_i64(odd - 1), even + 1, "one below it");
+    assert_eq(f32_from_i64(0 - odd + 1), (even + 1) | 0x80000000, "one short of it, negative");
+    _k = _k + 1;
+}
+
+test_group("f32_from_i64: small values, 2^53 and the extremes");
+assert_eq(f32_from_i64(0), 0, "0");
+assert_eq(f32_from_i64(1), 0x3F800000, "1");
+assert_eq(f32_from_i64(0 - 1), 0xBF800000, "-1");
+assert_eq(f32_from_i64(16777216), 0x4B800000, "2^24");
+assert_eq(f32_from_i64(16777217), 0x4B800000, "2^24 + 1, a tie");
+assert_eq(f32_from_i64(9007199254740991), 0x5A000000, "2^53 - 1");
+assert_eq(f32_from_i64(9007199254740992), 0x5A000000, "2^53");
+assert_eq(f32_from_i64(0 - 9007199254740993), 0xDA000000, "-(2^53 + 1)");
+assert_eq(f32_from_i64(0x7FFFFFFFFFFFFFFF), 0x5F000000, "i64::MAX");
+assert_eq(f32_from_i64(0x8000000000000001), 0xDF000000, "i64::MIN + 1");
+assert_eq(f32_from_i64(0x8000000000000000), 0xDF000000, "i64::MIN");
+
+test_group("f32_from_u64: at and above 2^63");
+assert_eq(f32_from_u64(0), 0, "0");
+assert_eq(f32_from_u64(1152921573326323713), 0x5D800001, "below 2^63: f32_from_i64's");
+assert_eq(f32_from_u64(0x8000000000000000), 0x5F000000, "2^63");
+assert_eq(f32_from_u64(0x8000008000000000), 0x5F000000, "2^63 + 2^39, a tie");
+assert_eq(f32_from_u64(0x8000008000000001), 0x5F000001, "2^63 + 2^39 + 1");
+assert_eq(f32_from_u64(0x8000017FFFFFFFFF), 0x5F000001, "one below the next tie");
+assert_eq(f32_from_u64(0x8000018000000000), 0x5F000002, "the next tie");
+assert_eq(f32_from_u64(0xFFFFFF7FFFFFFFFF), 0x5F7FFFFF, "one below the tie under 2^64");
+assert_eq(f32_from_u64(0xFFFFFF8000000000), 0x5F800000, "the tie under 2^64");
+assert_eq(f32_from_u64(0xFFFFFFFFFFFFFFFF), 0x5F800000, "u64::MAX");
+
+var r = assert_summary();

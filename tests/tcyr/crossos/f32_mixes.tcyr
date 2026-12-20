@@ -1,0 +1,207 @@
+# f32_mixes.tcyr — 6.7.23 (D1, the user's decision, 2026-12-19): A FLOAT LITERAL BESIDE AN f32 IS AN f32, on either side
+# of `+ - * /` and of a comparison.
+#
+# With `x: f32`, the operator read its right operand's low 32 bits, so `x * 2.0` was 0 and `x < 0.5` compared x with
+# +0.0, and a literal on the left ran the binary64 operation over x's 32 bits: `2.0 * x` was a subnormal
+# (docs/development/issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md). The literal may be
+# negated, in parentheses or an f64 const's name; arithmetic on literals alone stays binary64. Every expected value is
+# the f32's bit pattern written by hand.
+#
+# A literal on the left is already loaded, and pushed or waiting in an xmm / d register, when the right operand turns
+# out to be an f32, so it is rewritten where it stands: what stands on the right — a plain load, a nested chain deeper
+# than the registers, a call, a branch — is a row. In this directory so every cross-OS leg runs it. The warnings are
+# tests/gates/diagnostics/f32_mix_warn.sh's. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+const K = 0.5;
+const KN = -0.5;
+const KSUM = 0.25 + 0.25;
+struct P { w: f64; s: f32; t: f32; }
+var G: f32 = 2.5;
+var GA: f32[3] = { 0.25, 2.5, -2.5 };
+
+fn b(v: f32): i64 { return load64(&v); }
+fn bd(v: f64): i64 { return load64(&v); }
+fn wide(v: f32): f64 { return f32_to(v); }
+
+# Tight callers: no local of their own, so a wrong push or slot shows.
+fn rmul(x: f32): i64 { return b(x * 2.0); }
+fn lmul(x: f32): i64 { return b(2.0 * x); }
+fn rlt(x: f32): i64 { return x < 0.5; }
+fn llt(x: f32): i64 { return 0.5 < x; }
+fn chain(x: f32): i64 { return b(1.0 + x * 2.0 - 0.5 * x); }
+
+# x = 2.5 throughout: 0x40200000.
+fn right(x: f32): i64 {
+    assert_eq(b(x + 0.5), 0x40400000, "R1: x + 0.5 is 3.0");
+    assert_eq(b(x - 0.5), 0x40000000, "R2: x - 0.5 is 2.0");
+    assert_eq(b(x * 2.0), 0x40A00000, "R3: x * 2.0 is 5.0");
+    assert_eq(b(x / 2.0), 0x3FA00000, "R4: x / 2.0 is 1.25");
+    assert_eq(b(x * 0.1), 0x3E800000, "R5: the literal rounds to f32, 0.1 is 0x3DCCCCCD");
+    assert_eq(b(x * -2.0), 0xC0A00000, "R6: negated");
+    assert_eq(b(x * (2.0)), 0x40A00000, "R7: in parentheses");
+    assert_eq(b(x * -((2.0))), 0xC0A00000, "R8: both");
+    assert_eq(b(x - -(-0.5)), 0x40000000, "R9: negated twice");
+    assert_eq(b(x * K), 0x3FA00000, "R10: an f64 const's name");
+    assert_eq(b(x * -K), 0xBFA00000, "R11: ... negated");
+    assert_eq(b(x * KN), 0xBFA00000, "R12: a const of a negated literal");
+    assert_eq(b(x * KSUM), 0x3FA00000, "R13: a const of arithmetic is one value");
+    const L = 4.0;
+    assert_eq(b(x * L), 0x41200000, "R14: a local const");
+    assert_eq(b(x + 0.0), 0x40200000, "R15: x + 0.0 is x");
+    assert_eq(b(x * 0.0), 0, "R16: x * 0.0 is +0");
+    assert_eq(b(x * -0.0), 0x80000000, "R17: the literal's sign of zero");
+    assert_eq(b(x * 2.0 + 0.5 - 0.25), 0x40A80000, "R18: a chain of literals, 5.25");
+    return 0;
+}
+fn left(x: f32): i64 {
+    assert_eq(b(0.5 + x), 0x40400000, "L1: 0.5 + x is 3.0");
+    assert_eq(b(0.5 - x), 0xC0000000, "L2: 0.5 - x is -2.0");
+    assert_eq(b(2.0 * x), 0x40A00000, "L3: 2.0 * x is 5.0");
+    assert_eq(b(1.0 / x), 0x3ECCCCCD, "L4: 1.0 / x is 0.4, rounded once");
+    assert_eq(b(0.1 * x), 0x3E800000, "L5: the literal rounds to f32");
+    assert_eq(b(-2.0 * x), 0xC0A00000, "L6: negated");
+    assert_eq(b((2.0) * x), 0x40A00000, "L7: in parentheses");
+    assert_eq(b(-((2.0)) * x), 0xC0A00000, "L8: both");
+    assert_eq(b(K * x), 0x3FA00000, "L9: an f64 const's name");
+    assert_eq(b(-K * x), 0xBFA00000, "L10: ... negated");
+    const L = 4.0;
+    assert_eq(b(L * x), 0x41200000, "L11: a local const");
+    assert_eq(b(0.0 - x), 0xC0200000, "L12: 0.0 - x negates");
+    assert_eq(b(0.0 * x), 0, "L13: 0.0 is one word on every backend");
+    assert_eq(b(-0.0 * x), 0x80000000, "L14: ... and -0.0 two");
+    return 0;
+}
+fn cmps(x: f32, y: f32): i64 {
+    assert_eq(x < 0.5, 0, "C1: 2.5 < 0.5");
+    assert_eq(x > 0.5, 1, "C2");
+    assert_eq(x <= 2.5, 1, "C3");
+    assert_eq(x >= 2.5, 1, "C4");
+    assert_eq(x == 2.5, 1, "C5");
+    assert_eq(x != 2.5, 0, "C6");
+    assert_eq(y < 0.5, 1, "C7: 0.25 < 0.5");
+    assert_eq(y == 0.25, 1, "C8");
+    assert_eq(0.5 < x, 1, "C9: 0.5 < 2.5");
+    assert_eq(0.5 > x, 0, "C10");
+    assert_eq(2.5 <= x, 1, "C11");
+    assert_eq(2.5 >= x, 1, "C12");
+    assert_eq(2.5 == x, 1, "C13");
+    assert_eq(2.5 != x, 0, "C14");
+    assert_eq(0.5 < y, 0, "C15: 0.5 < 0.25");
+    assert_eq(-y < -0.1, 1, "C16: two negatives, as floats");
+    assert_eq(-0.1 < -y, 0, "C17");
+    assert_eq(K < x, 1, "C18: a const");
+    assert_eq(x > -K, 1, "C19: a negated one");
+    assert_eq(x < 0.0, 0, "C20");
+    assert_eq(0.0 < x, 1, "C21");
+    assert_eq(x < 0, 0, "C22: the integer 0 is exact");
+    assert_eq((y < 0.5) * 3, 3, "C23: the result is an integer");
+    assert_eq((0.5 < x) * 3, 3, "C24");
+    assert_eq((-0.5 < x) + 1, 2, "C25");
+    var n = 0;
+    if (y < 0.5 && 0.5 < x) { n = n + 1; }
+    if (x < 0.5 || 2.5 == x) { n = n + 2; }
+    while (n < 3) { n = 99; }
+    assert_eq(n, 3, "C26: conditions");
+    return 0;
+}
+# 0.1 as an f32 is not 0.1 as an f64: the literal takes the f32's value.
+fn once(): i64 {
+    var t: f32 = 0.1;
+    assert_eq(t == 0.1, 1, "O1: an f32 holding 0.1 equals the literal");
+    assert_eq(0.1 == t, 1, "O2");
+    return 0;
+}
+fn places(): i64 {
+    var p = P { 1.5, 2.5, -2.5 };
+    var q: *P = &p;
+    var a: f32[4];
+    a[1] = 2.5;
+    var f: *f32 = &a;
+    var i = 1;
+    assert_eq(b(p.s * 2.0), 0x40A00000, "P1: a field");
+    assert_eq(b(2.0 * q.s), 0x40A00000, "P2: through a pointer");
+    assert_eq(b(a[i] * 2.0), 0x40A00000, "P3: an element");
+    assert_eq(b(2.0 * a[i]), 0x40A00000, "P4");
+    assert_eq(b(f[1] * 2.0), 0x40A00000, "P5: a *f32's element");
+    assert_eq(b(2.0 * *(f + 1)), 0x40A00000, "P6: a dereference");
+    assert_eq(b(G * 2.0), 0x40A00000, "P7: a global");
+    assert_eq(b(2.0 * G), 0x40A00000, "P8");
+    assert_eq(b(2.0 * GA[1]), 0x40A00000, "P9: a global's element");
+    assert_eq(GA[2] < -0.5, 1, "P10");
+    assert_eq(b(f32_from(2.5) * 2.0), 0x40A00000, "P11: f32_from's result");
+    assert_eq(b(2.0 * f32_from(2.5)), 0x40A00000, "P12");
+    assert_eq(b(-p.s * 2.0), 0xC0A00000, "P13: a negated f32");
+    assert_eq(b(2.0 * -p.s), 0xC0A00000, "P14");
+    return 0;
+}
+# The left literal while the right operand runs: in a register, on the stack, across a call and a branch.
+fn deep(x: f32, y: f32): i64 {
+    assert_eq(b(2.0 * (x + y)), 0x40B00000, "D1: a nested sum, 5.5");
+    assert_eq(b(1.0 + (2.0 * (x + (0.5 * (y + (1.0 - (0.25 * x))))))), 0x40D40000, "D2: six literals deep, 6.625");
+    var t: f32 = 1.0 - (2.0 - (4.0 - (8.0 - (16.0 - (32.0 - (64.0 - x))))));
+    assert_eq(b(t), 0x42220000, "D3: deeper than the registers, 40.5");
+    assert_eq(b(2.0 * f32_from(wide(x) + 0.5)), 0x40C00000, "D4: a call on the right, 6.0");
+    assert_eq(b(2.0 * (if (x > 0.5) { x } else { y })), 0x40A00000, "D5: a branch on the right");
+    assert_eq(0.5 < f32_from(wide(y)), 0, "D6: a compare across a call");
+    var c = |n| { return b(2.0 * x + 0.5); };
+    assert_eq(callptr(c, 0), 0x40B00000, "D7: a captured f32, 5.5");
+    assert_eq(b(x * 2.0 + y * 4.0 - 0.5 * (x - 1.0)), 0x40A80000, "D8: both sides in one expression, 5.25");
+    var i = 0;
+    var s: f32 = 0.0;
+    for (i = 0; i < 4; i = i + 1) { s = s + 0.5 * x; }
+    assert_eq(b(s), 0x40A00000, "D9: in a loop");
+    return 0;
+}
+# A generic body at T = f32: one source line, the literal of T's kind. (Its i64 base warns at both lines.)
+fn twice<T>(v: T): T { return v * 2.0; }
+fn half<T>(v: T): T { return 0.5 * v; }
+fn generic(x: f32, d: f64): i64 {
+    var r: f32 = twice(x);
+    assert_eq(b(r), 0x40A00000, "G1: v * 2.0 at f32");
+    r = half(x);
+    assert_eq(b(r), 0x3FA00000, "G2: 0.5 * v at f32");
+    assert_eq(bd(twice(d)), 0x4014000000000000, "G3: at f64, unchanged");
+    assert_eq(bd(half(d)), 0x3FF4000000000000, "G4");
+    return 0;
+}
+# An f64 beside a literal, and literals alone, are binary64 as ever.
+fn wides(d: f64): i64 {
+    assert_eq(bd(d * 0.1), 0x3FD0000000000000, "W1: 2.5 * 0.1 at f64");
+    assert_eq(bd(-0.5 * d), 0xBFF4000000000000, "W2: a negated literal on the left");
+    assert_eq(bd(-K + d), 0x4000000000000000, "W3");
+    assert_eq(bd(-(-1.5)), 0x3FF8000000000000, "W4");
+    assert_eq(bd(-0.0), 0x8000000000000000, "W5");
+    assert_eq(-0.5 < d, 1, "W6");
+    var r: f32 = 1.0 / 4.0;
+    assert_eq(b(r), 0x3E800000, "W7: literal arithmetic is rounded where it is stored");
+    return 0;
+}
+
+fn tmain(): i64 {
+    alloc_init();
+    var x: f32 = 2.5;
+    assert_eq(rmul(x), 0x40A00000, "T1: x * 2.0 in a fn with no local");
+    assert_eq(lmul(x), 0x40A00000, "T2: 2.0 * x");
+    assert_eq(rlt(f32_from(0.25)), 1, "T3: 0.25 < 0.5");
+    assert_eq(llt(x), 1, "T4: 0.5 < 2.5");
+    assert_eq(chain(x), 0x40980000, "T5: 1.0 + x * 2.0 - 0.5 * x is 4.75");
+    right(x);
+    left(x);
+    cmps(x, f32_from(0.25));
+    once();
+    places();
+    deep(x, f32_from(0.25));
+    generic(x, 2.5);
+    wides(2.5);
+    return 0;
+}
+tmain();
+# At top level, where an expression has no frame.
+assert_eq(b(G * 2.0), 0x40A00000, "Z1: a top-level expression");
+assert_eq(0.5 < G, 1, "Z2");
+var r = assert_summary();
+syscall(60, r);

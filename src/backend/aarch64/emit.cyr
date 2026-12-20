@@ -375,7 +375,7 @@ fn _a64_opnd_fold(S): i64 {
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
     _flags_cp = 0 - 1;
-    _a64_stamps_void(c - 8, c);
+    _cg_stamps_void(c - 8, c);
     return 1;
 }
 # 1 = `w` is `movz x0, #imm16` (no shift) or `ldur x0, [x29, #simm9]`.
@@ -384,36 +384,6 @@ fn _a64_opnd_word(w): i64 {
     if ((w & 0xFFE00FFF) == 0xF84003A0) { return 1; }
     return 0;
 }
-# ⛔ The frontend's result stamps (`_BX_MARK`, `_PK_MARK`, `_W128_MARK`, `_FBR_MARK`, the operand and
-# if-expression notes) say "the value in x0 is X's" while GCP still equals the CP recorded after X —
-# every operator emits after its right operand, so the result never ends there. The fold breaks that:
-# a one-word operator after it ends exactly where X did, and `x + ok` read as `ok`'s boolean
-# (`var b: bool = x + ok;` compiled). Every stamp inside the rewritten words [lo, hi] is dropped, and
-# so is a constant fold armed there (`_cfp`). Row A5 of
-# tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh keeps this list whole against the
-# frontend's `= GCP(S)` stamps. CHANGELOG [6.7.20]
-fn _a64_stamps_void(lo, hi): i64 {
-    if (_a64_in(_bxr_cp, lo, hi) == 1) { _bxr_cp = 0 - 1; }
-    if (_a64_in(_pk_cp, lo, hi) == 1) { _pk_cp = 0 - 1; }
-    if (_a64_in(_w128_cp, lo, hi) == 1) { _w128_cp = 0 - 1; }
-    if (_a64_in(_fbr_cp, lo, hi) == 1) { _fbr_cp = 0 - 1; }
-    if (_a64_in(_ifm_cp, lo, hi) == 1) { _ifm_cp = 0 - 1; }
-    if (_a64_in(_iep_cp, lo, hi) == 1) { _iep_cp = 0 - 1; }
-    if (_a64_in(_lsc_cp, lo, hi) == 1) { _lsc_cp = 0 - 1; }
-    if (_a64_in(_flo_cp, lo, hi) == 1) { _flo_cp = 0 - 1; }
-    if (_a64_in(_dlo_cp, lo, hi) == 1) { _dlo_cp = 0 - 1; }
-    if (_a64_in(_dvd_cp, lo, hi) == 1) { _dvd_cp = 0 - 1; }
-    if (_a64_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
-    if (_a64_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
-    if (_a64_in(_cfp, lo, hi) == 1) { _cfo = 0; }
-    return 0;
-}
-fn _a64_in(v, lo, hi): i64 {
-    if (v < lo) { return 0; }
-    if (v > hi) { return 0; }
-    return 1;
-}
-
 # v5.6.11: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*
 # EMOVCA, rewind 8 bytes (past `mov x1,x0; ldr x0,[sp],#16`) and
@@ -2981,13 +2951,11 @@ fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
 # ECALLFIX. When the polyfill is absent the op reports and RETURNS — ERR_MSG
 # does not exit, and the -1 it would otherwise pass on crashed FIXUP. CHANGELOG [6.6.9]
 
-# EF64_NEG — fmov d0, x0; fneg d0, d0; fmov x0, d0.
+# EF64_NEG — fneg d0, d0, the bits from x0 and back to it.
 fn EF64_NEG(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
-    EW(S, 0x9E670000);   # fmov d0, x0
+    EFARG(S, 1);
     EW(S, 0x1E614000);   # fneg d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
+    return _fx_out(S, 1);
 }
 
 # f64_sin / f64_cos — polyfill-dispatch (v6.4.16, mirrors EF64_LN/EF64_EXP).
@@ -3092,11 +3060,9 @@ fn EF64_LOG2(S): i64 {
 # 32-byte sequence (4× MOVK chain into x0 + push/EMOVCA-mov/pop/AND)
 # with 12 bytes — save 20 bytes per call site on aarch64.
 fn EF64_ABS(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
-    EW(S, 0x9E670000);   # fmov d0, x0
+    EFARG(S, 1);
     EW(S, 0x1E60C000);   # fabs d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
+    return _fx_out(S, 1);
 }
 
 # v5.11.39 path-A stubs — switch-table dispatch. aarch64 takes
@@ -3110,59 +3076,6 @@ fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
 
 fn ESWITCH_DISPATCH_TABLE(S, range): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
-    return 0;
-}
-
-# EF64_CMP — aarch64 f64 compare. Stack on entry: a in x1 (pushed
-# earlier as the second operand), b in x0 (current). Uses FCMP +
-# CSET with the ordered condition codes (MI for lt so unordered/
-# NaN yields 0).
-fn EF64_CMP(S, tok): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
-    EW(S, 0x9E670020);  # fmov d0, x1   — d0 = a
-    EPOPR(S);            # pop b back to x0 (stack now empty)
-    EW(S, 0x9E670001);  # fmov d1, x0   — d1 = b
-    EW(S, 0x1E612000);  # fcmp d0, d1
-    if (tok == 68) { EW(S, 0x9A9F17E0); }  # cset x0, eq
-    if (tok == 69) { EW(S, 0x9A9F57E0); }  # cset x0, mi  (ordered <)
-    if (tok == 70) { EW(S, 0x9A9FD7E0); }  # cset x0, gt  (ordered >)
-    # v6.2.19: f64 comparison-operator sugar (ops 17-22). Ordered conditions —
-    # matches the x86 setcc + the f64_lt/gt/eq builtin semantics.
-    if (tok == 17) { EW(S, 0x9A9F17E0); }  # ==  cset eq
-    if (tok == 18) { EW(S, 0x9A9F07E0); }  # !=  cset ne
-    if (tok == 19) { EW(S, 0x9A9F57E0); }  # <   cset mi
-    if (tok == 20) { EW(S, 0x9A9FD7E0); }  # >   cset gt
-    # v6.2.41 IEEE-754 NaN-correctness (issue 2026-06-24-f64-le-nan-comparison).
-    # `cset le` is true on unordered (LE = Z==1 || N!=V; fcmp NaN sets N=0,V=1 →
-    # N!=V → fires), so `NaN <= x` wrongly returned 1. `cset ls` (C clear || Z set)
-    # is false on unordered (fcmp NaN sets C=1,Z=0) while matching le on ordered
-    # operands. The other five conditions (eq/ne/mi/gt/ge) are already unordered-
-    # safe on aarch64, and the lt/gt/eq builtins use mi/gt/eq → f64_le/f64_ge in
-    # lib/math.cyr were already NaN-correct here; only the operator `<=` was wrong.
-    if (tok == 21) { EW(S, 0x9A9F87E0); }  # <=  cset ls  (was cset le — NaN bug)
-    if (tok == 22) { EW(S, 0x9A9FB7E0); }  # >=  cset ge
-    return 0;
-}
-
-# v6.4.56 (scalar-float D2) — f32 scalar compare. Mirror of EF64_CMP with S-regs:
-# fmov s,w + fcmp s0,s1 (0x1E212000). fcmp on S-regs sets the same NZCV as the
-# D-reg form, so the cset condition table (incl. the v6.2.41 `<=` = cset ls NaN
-# fix) is reused unchanged. Entry (from _PLOGIC_ATOM): a in x1, b in x0.
-fn EF32_CMP(S, tok): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
-    EW(S, 0x1E270020);  # fmov s0, w1   — s0 = a
-    EPOPR(S);            # pop b back to x0
-    EW(S, 0x1E270001);  # fmov s1, w0   — s1 = b
-    EW(S, 0x1E212000);  # fcmp s0, s1
-    if (tok == 68) { EW(S, 0x9A9F17E0); }  # cset x0, eq
-    if (tok == 69) { EW(S, 0x9A9F57E0); }  # cset x0, mi  (ordered <)
-    if (tok == 70) { EW(S, 0x9A9FD7E0); }  # cset x0, gt  (ordered >)
-    if (tok == 17) { EW(S, 0x9A9F17E0); }  # ==  cset eq
-    if (tok == 18) { EW(S, 0x9A9F07E0); }  # !=  cset ne
-    if (tok == 19) { EW(S, 0x9A9F57E0); }  # <   cset mi
-    if (tok == 20) { EW(S, 0x9A9FD7E0); }  # >   cset gt
-    if (tok == 21) { EW(S, 0x9A9F87E0); }  # <=  cset ls  (NaN-safe, matches EF64_CMP)
-    if (tok == 22) { EW(S, 0x9A9FB7E0); }  # >=  cset ge
     return 0;
 }
 
@@ -3997,7 +3910,7 @@ fn EFIELD_LOAD_W(S, width): i64 {
 # fires from the same call site. Encoding plan (8 instructions):
 #   x9  = fp + src_disp                  (via _EFP_ADDR_X9)
 #   x10 = ldur [fp + stash_disp]         (retptr)
-#   x11 = movz aligned_byte_count
+#   x11 = movz aligned_byte_count        (+ movk for 64 KB or more, 6.7.23)
 #   loop:
 #     ldrb w12, [x9], #1                 (post-incr src)
 #     strb w12, [x10], #1                (post-incr dst)
@@ -4010,6 +3923,7 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     var off9 = stash_disp & 0x1FF;
     EW(S, 0xF84003AA | (off9 << 12));               # ldur x10, [x29, #stash_disp]
     EW(S, 0xD280000B | ((aligned & 0xFFFF) << 5));  # movz x11, #aligned
+    if (aligned > 0xFFFF) { EW(S, 0xF2A0000B | (((aligned >> 16) & 0xFFFF) << 5)); }   # movk x11, #(aligned>>16), LSL #16
     EW(S, 0x3840152C);                              # ldrb w12, [x9], #1
     EW(S, 0x3800154C);                              # strb w12, [x10], #1
     EW(S, 0xF100056B);                              # subs x11, x11, #1
@@ -4265,99 +4179,243 @@ fn ESETCC_FUSE(S): i64 { return 0; }
 # output is bit-pattern in x0.
 
 # v5.7.30: EMOVQ_X0_A / EMOVQ_A_X0 are x86 bit-cast helpers that shared
-# parse code calls around f64 values; aarch64 inlines fmov d, x and
-# fmov x, d into EMIT_F64_BINOP / EMIT_F64_CMP / etc., so they are no-ops.
+# parse code calls around f64 values; aarch64 moves the bits inside its own emitters, so they are no-ops.
 fn EMOVQ_X0_A(S): i64 { return 0; }
 fn EMOVQ_A_X0(S): i64 { return 0; }
 
+# 6.7.23 — FLOAT TEMPORARIES STAY IN d REGISTERS WITHIN AN EXPRESSION, the aarch64 half of x86/float.cyr `_fx_opnds`
+# (which keeps the why). A float operation pushed its left operand, moved both through x0 and put the result back
+# there: 5 instructions and the push round one fadd. Now the right operand goes to d1, the left one waits in d0 (in
+# d2-d7 when the right one's code uses the float registers) instead of on the stack, a result still in d0 is used
+# from there, and an operand that ends in a plain load is loaded into its d register directly. The order of every
+# operation's operands is kept and nothing is fused. d0-d7 are volatile under AAPCS64, and a vector argument is
+# loaded after the last argument is evaluated. CHANGELOG [6.7.23]
+#
+# `k` is the operand's kind throughout: 1 f64, 2 f32.
+#
+# 4 (its length) when the move of d0 / s0 to x0 that `_fx_out` emitted ends at the cursor, so the value is still in d0;
+# else 0. An f32 is the low word of either; an f64 is not what `fmov w0, s0` left. EPATCH clears the record.
+fn _fx_at(S, k): i64 {
+    var c = GCP(S);
+    if (c != _fx_cp) { return 0; }
+    var w = load32(_codebuf_base + c - 4);
+    if (w == 0x9E660000) { return 4; }                     # fmov x0, d0
+    if (k == 2) { if (w == 0x1E260000) { return 4; } }     # fmov w0, s0
+    return 0;
+}
+# A float operation's result, d0 / s0, to x0 (an f32's bits zero-extended).
+fn _fx_out(S, k): i64 {
+    if (k == 1) { EW(S, 0x9E660000); } else { EW(S, 0x1E260000); }
+    _fx_cp = GCP(S);
+    return 0;
+}
+# The last word when it is a plain load into x0 / w0 (`ldr [xn, #imm]`, `ldur`) and no branch lands after it
+# (`_fx_lbl`, common/util.cyr), else 0. The same load into d<n> / s<n> is that word with bit 26 set and n in its low
+# bits; both zero what they do not load.
+fn _fx_ld(S): i64 {
+    var c = GCP(S);
+    if (c == _fx_lbl || c < 4) { return 0; }
+    var w = load32(_codebuf_base + c - 4);
+    if ((w & 0xBFC0001F) == 0xB9400000) { return w; }
+    if ((w & 0xBFE00C1F) == 0xB8400000) { return w; }
+    return 0;
+}
+# The value just computed into x0, to d<x> / s<x>. Nothing reads x0 after it.
+fn _fx_val(S, k, x): i64 {
+    var w = _fx_ld(S);
+    if (w != 0) { SCP(S, GCP(S) - 4); EW(S, w | 0x4000000 | x); return 0; }
+    EW(S, _fx_mov(k, x));
+    return 0;
+}
+# fmov d<x>, x0 / fmov s<x>, w0
+fn _fx_mov(k, x): i64 {
+    if (k == 1) { return 0x9E670000 | x; }
+    return 0x1E270000 | x;
+}
+# The instruction at code offset `at` writes d0: make it d<x>. Every `_fx_out` follows the one that made its value.
+fn _fx_dst(at, x): i64 {
+    var p = _codebuf_base + at;
+    store32(p, load32(p) | x);
+    return 0;
+}
+# Push a float operation's left operand (x0). The answer is what the operation needs to undo the push: the code position
+# after it, and whether the word before it was the move `_fx_at` found (4) or a load (8).
+fn EFSPILL(S, k): i64 {
+    var f = _fx_at(S, k);
+    if (f == 0) { if (_fx_ld(S) != 0) { f = 8; } }
+    EPUSHR(S);
+    return GCP(S) * 16 + f;
+}
+# The float operand of a unary operation, in x0, to d0.
+fn EFARG(S, k): i64 {
+    if (_fx_at(S, k) == 0) { _fx_val(S, k, 0); return 0; }
+    var c = GCP(S);
+    SCP(S, c - 4);
+    _cg_stamps_void(c, c);
+    return 0;
+}
+# The operands of a float operation into d registers: the left one in d<_fx_d>, the right one in d<_fx_s>. `tk` is
+# EFSPILL's answer for the left one; the right one is in x0 (and maybe still in d0).
+var _fx_d = 0;
+var _fx_s = 0;
+fn _fx_opnds(S, tk, k): i64 {
+    var c = GCP(S);
+    var t = _fx_scan(S, tk >> 4, c);
+    _fx_d = 0;
+    _fx_s = 1;
+    if (_fx_at(S, k) == 0) { _fx_val(S, k, 1); }
+    else {
+        SCP(S, c - 4);
+        if (t >= 0) { _fx_s = 0; } else { _fx_dst(c - 8, 1); }
+    }
+    if (t < 0) { EW(S, 0xFC4107E0); return 0; }            # ldr d0, [sp], #16
+    _fx_left(S, tk, k, t);
+    _fx_d = t;
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_cp = 0 - 1;
+    _cg_stamps_void((tk >> 4) - 12, c);
+    return 0;
+}
+# Take the left operand's push back and keep the operand in d<t> instead; the right operand's code, [p, cursor), moves
+# up over the words that go.
+fn _fx_left(S, tk, k, t): i64 {
+    var p = tk >> 4;
+    var f = tk & 15;
+    if (f == 4) { _fx_dst(p - 12, t); _fx_shift(S, p, 0 - 8); return 0; }
+    if (f == 8) { _fx_dst(p - 8, 0x4000000 | t); _fx_shift(S, p, 0 - 4); return 0; }
+    store32(_codebuf_base + p - 4, _fx_mov(k, t));
+    return 0;
+}
+# Where the left operand can wait while the right one's code, [p, hi), runs: 0 = d0 (the code uses no float register),
+# 2-7 = the lowest of d2-d7 above every one it uses, -1 = on the stack. Every word must be one `_fx_word` knows: no
+# call, no branch, no label, its pushes and pops balanced, no other use of sp. At most 1 KB is read, so a chain of
+# nested operands stays linear.
+var _fx_dep = 0;
+var _fx_mx = 0;
+fn _fx_scan(S, p, hi): i64 {
+    if (hi <= p || hi - p > 1024) { return 0 - 1; }
+    if (_fx_lbl >= p) { return 0 - 1; }
+    if (load32(_codebuf_base + p - 4) != 0xF81F0FE0) { return 0 - 1; }
+    _fx_dep = 0;
+    _fx_mx = 0;
+    var i = p;
+    while (i < hi) {
+        if (_fx_word(S, i) == 0 || _fx_mx > 7) { return 0 - 1; }
+        i = i + 4;
+    }
+    if (_fx_dep != 0) { return 0 - 1; }
+    if (_fx_mx == 1) { return 2; }
+    return _fx_mx;
+}
+# 1 = the instruction at code offset `i` may run, and may move, while a float waits in a d register; `_fx_mx` follows
+# the highest d register named, plus one. Register 31 is sp in an address and in the add / sub and logical immediates.
+fn _fx_word(S, i): i64 {
+    var w = load32(_codebuf_base + i);
+    var rd = w & 31;
+    var rn = (w >> 5) & 31;
+    if ((w & 0xFFFFFFE0) == 0xF81F0FE0) { _fx_dep = _fx_dep + 1; return 1; }       # str xn, [sp, #-16]!
+    if ((w & 0xFBFFFFE0) == 0xF84107E0) {                                          # ldr xn / dn, [sp], #16
+        if ((w & 0x4000000) != 0) { _fx_use(rd); }
+        _fx_dep = _fx_dep - 1;
+        if (_fx_dep < 0) { return 0; }
+        return 1;
+    }
+    if ((w & 0x1C000000) == 0x10000000) { return _fx_word_imm(S, i, w, rd, rn); }
+    if ((w & 0x0E000000) == 0x0A000000) {                                          # register operands
+        if ((w & 0x1F200000) == 0x0B200000) { return 0; }                          # extended: sp
+        return 1;
+    }
+    if ((w & 0x5F000000) == 0x1E000000) { return _fx_word_fp(w, rd, rn); }
+    if (rn == 31) { return 0; }
+    if ((w & 0x3F000000) == 0x39000000) { return 1; }                              # ldr / str [xn, #imm]
+    if ((w & 0x3F000000) == 0x38000000) {                                          # ldur, indexed; not the atomics
+        if ((w & 0x00200C00) == 0x00200000) { return 0; }
+        return 1;
+    }
+    if ((w & 0x3E000000) == 0x28000000) { return 1; }                              # ldp / stp
+    if ((w & 0xBFC00000) == 0xBD400000 || (w & 0xBFE00C00) == 0xBC400000) { return _fx_use(rd); }   # ldr / ldur d, s
+    return 0;
+}
+# The immediate group: add / sub, logical, movz / movn / movk, bitfields, extr; an adrp only with its fixup.
+fn _fx_word_imm(S, i, w, rd, rn): i64 {
+    if ((w & 0x1F000000) == 0x10000000) {
+        if ((w & 0x80000000) == 0) { return 0; }                                   # adr
+        return _fx_fixed(S, i);
+    }
+    if ((w & 0x1F000000) == 0x11000000) {
+        if (rn == 31) { return 0; }
+        if (rd == 31) { if ((w & 0x20000000) == 0) { return 0; } }
+        return 1;
+    }
+    if ((w & 0x1F800000) == 0x12000000) { if (rd == 31) { return 0; } }
+    return 1;
+}
+# The scalar float instructions: arithmetic, fmov / fsqrt / frint / fcvt, fcmp, and the moves and conversions from and
+# to the integer registers.
+fn _fx_word_fp(w, rd, rn): i64 {
+    if ((w & 0x00200C00) == 0x00200800) { _fx_use((w >> 16) & 31); _fx_use(rn); return _fx_use(rd); }
+    if ((w & 0x00207C00) == 0x00204000) { _fx_use(rn); return _fx_use(rd); }
+    if ((w & 0x0020FC07) == 0x00202000) { _fx_use((w >> 16) & 31); return _fx_use(rn); }
+    if ((w & 0x0020FC00) != 0x00200000) { return 0; }
+    var op = (w >> 16) & 31;
+    if (op == 7 || op == 2) { return _fx_use(rd); }                                # fmov d, x; scvtf
+    if (op == 6 || op == 24) { return _fx_use(rn); }                               # fmov x, d; fcvtzs
+    return 0;
+}
+fn _fx_use(x): i64 { if (x >= _fx_mx) { _fx_mx = x + 1; } return 1; }
+
 # v5.7.30: int → f64. Input: x0 = int. Output: x0 = f64 bit pattern.
 # scvtf d0, x0  (signed convert to double)
-# fmov x0, d0   (extract bits)
 # Replaces the previous `return 0;` stub which silently produced 0.
 fn EI2F(S): i64 {
     EW(S, 0x9E620000);   # scvtf d0, x0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
+    return _fx_out(S, 1);
 }
 
-# v5.7.30: f64 → int. Input: x0 = f64 bit pattern. Output: x0 = int.
-# fmov d0, x0   (interpret bits as double)
+# The unary operations take their operand in d0 (EFARG, which the caller emits first).
+# v5.7.30: f64 → int. Output: x0 = int.
 # fcvtzs x0, d0 (signed convert, round toward zero)
-fn EF2I(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
-    EW(S, 0x9E780000);   # fcvtzs x0, d0
-    return 0;
+fn EF2I(S): i64 { EW(S, 0x9E780000); return 0; }
+fn EF64SQRT(S): i64 { EW(S, 0x1E61C000); return _fx_out(S, 1); }    # fsqrt d0, d0
+fn EF64FLOOR(S): i64 { EW(S, 0x1E654000); return _fx_out(S, 1); }   # frintm d0, d0  (round toward -∞)
+fn EF64CEIL(S): i64 { EW(S, 0x1E64C000); return _fx_out(S, 1); }    # frintp d0, d0  (round toward +∞)
+fn EF64ROUND(S): i64 { EW(S, 0x1E644000); return _fx_out(S, 1); }   # frintn d0, d0  (to nearest, ties to even)
+fn EF64TRUNC(S): i64 { EW(S, 0x1E65C000); return _fx_out(S, 1); }   # frintz d0, d0  (toward zero; f64_trunc, 6.6.13)
+
+# a OP b, an f64's or an f32's bits: the left operand pushed (`tk`, EFSPILL's answer), the right one in x0; the result
+# in x0, and in d0. `fop`: 0 add, 1 sub, 2 mul, 3 div. The f32 forms (6.4.56) are the same on s registers.
+fn EMIT_F64_BINOP(S, fop, tk): i64 { return _fx_binop(S, fop, tk, 1); }
+fn EMIT_F32_BINOP(S, fop, tk): i64 { return _fx_binop(S, fop, tk, 2); }
+fn _fx_binop(S, fop, tk, k): i64 {
+    _fx_opnds(S, tk, k);
+    var w = 0x1E602800;               # fadd d0, dn, dm
+    if (fop == 1) { w = 0x1E603800; }
+    if (fop == 2) { w = 0x1E600800; }
+    if (fop == 3) { w = 0x1E601800; }
+    if (k == 2) { w = w - 0x400000; }   # s registers
+    EW(S, w | (_fx_s << 16) | (_fx_d << 5));
+    return _fx_out(S, k);
 }
 
-# fsqrt d0, d0  (single-source FP op; bits in x0 already → fmov to
-# d0, FSQRT, fmov back).
-fn EF64SQRT(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0   — interpret x0 bits as double
-    EW(S, 0x1E61C000);   # fsqrt d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0   — extract bit pattern
-    return 0;
-}
-
-# frintm d0, d0  (round toward -∞)
-fn EF64FLOOR(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
-    EW(S, 0x1E654000);   # frintm d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
-}
-
-# frintp d0, d0  (round toward +∞)
-fn EF64CEIL(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
-    EW(S, 0x1E64C000);   # frintp d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
-}
-
-# frintn d0, d0  (round to nearest, ties to even)
-fn EF64ROUND(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
-    EW(S, 0x1E644000);   # frintn d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
-}
-
-# frintz d0, d0  (round toward zero) — the f64_trunc builtin (6.6.13)
-fn EF64TRUNC(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
-    EW(S, 0x1E65C000);   # frintz d0, d0
-    EW(S, 0x9E660000);   # fmov x0, d0
-    return 0;
-}
-
-# Binop contract (matches x86 path):
-#   in:  stack TOS = first arg bits (a); x0 = second arg bits (b)
-#   out: x0 = (a OP b) bit pattern; stack popped.
-# fop: 0=add, 1=sub, 2=mul, 3=div.
-fn EMIT_F64_BINOP(S, fop): i64 {
-    EW(S, 0x9E670001);   # fmov d1, x0   — d1 = b (second arg)
-    EPOPR(S);            # pop a into x0
-    EW(S, 0x9E670000);   # fmov d0, x0   — d0 = a (first arg)
-    if (fop == 0) { EW(S, 0x1E612800); }   # fadd d0, d0, d1
-    if (fop == 1) { EW(S, 0x1E613800); }   # fsub d0, d0, d1
-    if (fop == 2) { EW(S, 0x1E610800); }   # fmul d0, d0, d1
-    if (fop == 3) { EW(S, 0x1E611800); }   # fdiv d0, d0, d1
-    EW(S, 0x9E660000);   # fmov x0, d0   — extract result bit pattern
-    return 0;
-}
-
-# v6.4.56 (scalar-float D2) — f32 scalar arith. Mirror of EMIT_F64_BINOP with
-# single-precision S-regs: fmov s,w (bits→reg) / fmov w,s (reg→bits) and the
-# f{add,sub,mul,div} s0,s0,s1 forms. All S-reg encodings llvm-mc-verified.
-fn EMIT_F32_BINOP(S, fop): i64 {
-    EW(S, 0x1E270001);   # fmov s1, w0   — s1 = b (second arg)
-    EPOPR(S);            # pop a into x0
-    EW(S, 0x1E270000);   # fmov s0, w0   — s0 = a (first arg)
-    if (fop == 0) { EW(S, 0x1E212800); }   # fadd s0, s0, s1
-    if (fop == 1) { EW(S, 0x1E213800); }   # fsub s0, s0, s1
-    if (fop == 2) { EW(S, 0x1E210800); }   # fmul s0, s0, s1
-    if (fop == 3) { EW(S, 0x1E211800); }   # fdiv s0, s0, s1
-    EW(S, 0x1E260000);   # fmov w0, s0   — extract result bit pattern (zero-ext into x0)
+# a CMP b as 0 / 1 in x0, the operands as for EMIT_F64_BINOP. tok: the operators 17-22 (== != < > <= >=), and the
+# f64_eq / f64_lt / f64_gt builtins 68 / 69 / 70. The conditions are the ones false on an unordered fcmp (a NaN: N 0,
+# Z 0, C 1, V 1) but != : `<` is mi and `<=` ls, not lt and le, which read V and fired on a NaN (6.2.41).
+fn EF64_CMP(S, tok, tk): i64 { return _fx_cmp(S, tok, tk, 1); }
+fn EF32_CMP(S, tok, tk): i64 { return _fx_cmp(S, tok, tk, 2); }
+fn _fx_cmp(S, tok, tk, k): i64 {
+    _fx_opnds(S, tk, k);
+    var f = 0x1E602000;                                         # fcmp dn, dm
+    if (k == 2) { f = 0x1E202000; }
+    EW(S, f | (_fx_s << 16) | (_fx_d << 5));
+    var w = 0x9A9F17E0;                                         # ==  cset x0, eq
+    if (tok == 18) { w = 0x9A9F07E0; }                          # !=  ne
+    if (tok == 19 || tok == 69) { w = 0x9A9F57E0; }             # <   mi
+    if (tok == 20 || tok == 70) { w = 0x9A9FD7E0; }             # >   gt
+    if (tok == 21) { w = 0x9A9F87E0; }                          # <=  ls
+    if (tok == 22) { w = 0x9A9FB7E0; }                          # >=  ge
+    EW(S, w);
     return 0;
 }
 
@@ -4371,20 +4429,36 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
     return 0;
 }
 
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`, as x86/float.cyr's: emitted anew at the
+# cursor; with code after it, in place, the words left over repeating the last one (a movz / movk again is the same
+# value). It fits because EMOVI ALWAYS emits the low movz, a zero halfword included: a nonzero binary64 has its exponent
+# in the top halfword, so its load is at least two words, and a binary32's is at most two. Counting nonzero halfwords it
+# would not (3 * 2^-134 has one as binary64, 0x37A8000000000000, and two as binary32, 0x00018000): an EMOVI that drops a
+# zero low movz must pad the load here, or a left literal overruns the next instruction. Nor does that f32 widened (`k`
+# 3, always at the same length, as x86/float.cyr's) need more: the binary64 of a literal whose two roundings differ lies
+# on a midpoint of two f32s, and it is that midpoint with its last bit carried away. CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    SCP(S, b);
+    EMOVI(S, v);
+    if (e == c) { if (k != 3) { _cg_stamps_void(b + 4, e); return 0; } }
+    while (GCP(S) < e) { EW(S, load32(_codebuf_base + GCP(S) - 4)); }
+    SCP(S, c);
+    return 0;
+}
+
 # f32_from(x): f64 (bit pattern in x0) → f32 (bit pattern in w0). v6.2.18.
 fn EF32_FROM(S): i64 {
-    EW(S, 0x9E670000);   # fmov d0, x0
+    EFARG(S, 1);
     EW(S, 0x1E624000);   # fcvt s0, d0    — narrow double → single
-    EW(S, 0x1E260000);   # fmov w0, s0    — w0 = f32 bits (zero-extends x0)
-    return 0;
+    return _fx_out(S, 2);
 }
 
 # f32_to(x): f32 (bit pattern in w0) → f64 (bit pattern in x0). v6.2.18.
 fn EF32_TO(S): i64 {
-    EW(S, 0x1E270000);   # fmov s0, w0
+    EFARG(S, 2);
     EW(S, 0x1E22C000);   # fcvt d0, s0    — widen single → double
-    EW(S, 0x9E660000);   # fmov x0, d0    — x0 = f64 bits
-    return 0;
+    return _fx_out(S, 1);
 }
 # Expression spill stubs
 fn ESPILL(S): i64 { EPUSHR(S); return 0; }
@@ -4971,6 +5045,12 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; 
 # needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
 # do NOT make this a partial implementation.
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
+fn EVLANE_LD(S, disp, w): i64 { return 0; }
+fn EVLANE_ST(S, disp, w): i64 { return 0; }
+fn EVLANES(S, w, n, z, d): i64 { return 0; }
+fn EVSPLAT(S, w, n): i64 { return 0; }
+fn EVLANES_ST(S, disp, by): i64 { return 0; }
 
 # v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
 # (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED

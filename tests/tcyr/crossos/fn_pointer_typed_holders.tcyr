@@ -30,6 +30,9 @@ struct FhH { cb: *fn(i64): i64; k; }
 struct FhH2 { a; f: *fn; g: **fn(i64): i64; b; }
 union FhU { cb: *fn(i64): i64; x; }
 struct FhB<T> { cb: *fn(T): T; v: T; }
+# 6.7.23: the derive's walk stopped at the `(`, and no field from there on had an accessor
+#derive(accessors)
+struct FhA { a; cb: *fn(i64, i64): (i64, i64); g: **fn(i64): *i64; h: *fn; z: i8; }
 
 fn _fh_via(cb: *fn(i64): i64, v) { return fncall1(cb, v); }
 
@@ -66,6 +69,14 @@ fn _fh_fields(): i64 {
     assert_eq(fncall1(u.cb, 3), 6, "a union's *fn( .. ) field");
     var gb: FhB<i64> = FhB { cb: &_fh_dbl, v: 4 };
     assert_eq(fncall1(gb.cb, gb.v), 8, "a generic struct's *fn(T): T field");
+    return 0;
+}
+
+fn _fh_accessors(): i64 {
+    var h: FhA;
+    FhA_set_a(&h, 1); FhA_set_cb(&h, &_fh_add); FhA_set_g(&h, 3); FhA_set_h(&h, &_fh_dbl); FhA_set_z(&h, 0 - 4);
+    assert_eq(fncall2(FhA_cb(&h), 5, 6) + fncall1(FhA_h(&h), 10), 31, "the accessors of a *fn( .. ) field and a bare *fn one");
+    assert_eq(h.a * 100 + h.g * 10 + FhA_z(&h), 126, "... and of the fields around them");
     return 0;
 }
 
@@ -106,7 +117,7 @@ fn _fh_pair(): i64 {
 
 var _a = _fh_locals();
 var G2: *fn(i64): i64 = &_fh_inc;   # after the first statement
-var _b = _fh_fields();
+var _b = _fh_fields() + _fh_accessors();
 assert_eq(sizeof(FhH), 16, "a *fn( .. ) field is one 8-byte word: FhH is 16 bytes");
 assert_eq(sizeof(FhH2), 32, "a bare *fn and a **fn( .. ) field: one word each");
 assert_eq(sizeof(FhU), 8, "a union's *fn( .. ) field: one word");

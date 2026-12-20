@@ -1,0 +1,82 @@
+# inline_struct_word_return.tcyr — 6.7.23: a fn returning a struct of 8 bytes or less, or a `Str`, gives the same value
+# replayed at its call as called.
+#
+# The replay of a body masked the caller's return class and put none in its place. `return gp();`, gp a `*S8`, in a fn
+# returning S8 copies the struct gp points at; replayed it handed back the pointer. `return gt;`, gt an inline `Str`
+# global, from a fn returning `Str` is gt's header's address; replayed it was gt's first word, its data pointer. Both
+# with `#inline` and from a small generic fn, which is replayed unasked. A caller that itself returns a large struct
+# keeps a result pointer in its frame, which the replayed `return` must not take for its own. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+struct S8 { a: i64; }
+struct N2 { a: i32; b: i16; }
+struct Big { a: i64; b: i64; c: i64; }
+var G: S8 = S8 { 7 };
+var GN: N2 = N2 { 5, 6 };
+var gt: Str = Str { "abcd", 4 };
+var gb: Str = Str { "xy", 2 };
+
+fn gp(x): *S8 { return &G; }
+fn gn(x): *N2 { return &GN; }
+
+#inline
+fn s_ptr(x): S8 { return gp(x); }
+#inline
+fn s_glob(x): S8 { return G; }
+#inline
+fn n_ptr(x): N2 { return gn(x); }
+#inline
+fn s_nest(x): S8 { return s_ptr(x); }
+fn s_gen<T>(x: T): S8 { return gp(0); }
+#inline
+fn str_glob(x): Str { return gt; }
+#inline
+fn str_deref(x): Str { return *(&gb); }
+#inline
+fn strp_addr(x): *Str { return &gb; }
+#inline
+fn strp_glob(x): *Str { return gt; }
+fn str_gen<T>(x: T): Str { return gt; }
+
+# The caller returns a struct over 16 bytes, through a pointer it keeps in its frame.
+fn big(x): Big {
+    var s: S8 = s_ptr(x);
+    var t: Str = str_glob(x);
+    var r: Big = Big { s.a, t.len, s_ptr(x).a };
+    return r;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var a: S8 = s_ptr(1);
+    assert_eq(a.a, 7, "a *S8 value returned as S8");
+    var b: S8 = s_glob(1);
+    assert_eq(b.a, 7, "an S8 global");
+    var c: N2 = n_ptr(1);
+    assert_eq(c.a * 10 + c.b, 56, "a *N2 value, two narrow fields");
+    var d: S8 = s_nest(1);
+    assert_eq(d.a, 7, "through two replays");
+    var e: S8 = s_gen(1);
+    assert_eq(e.a, 7, "a small generic");
+    assert_eq(s_ptr(1).a, 7, "a field of the call");
+    var f: Str = str_glob(1);
+    assert_eq(f.len, 4, "an inline Str global returned as Str");
+    var g: Str = str_deref(1);
+    assert_eq(g.len, 2, "a dereferenced *Str");
+    var h: *Str = strp_addr(1);
+    assert_eq(h.len, 2, "an address, as *Str");
+    var i: *Str = strp_glob(1);
+    assert_eq(i.len, 4, "an inline Str global returned as *Str");
+    var j: Str = str_gen(1);
+    assert_eq(j.len, 4, "an inline Str global from a small generic");
+    var k: Big = big(1);
+    assert_eq(k.a * 100 + k.b * 10 + k.c, 747, "in a caller that returns a large struct");
+    return assert_summary();
+}
+var r = main();
+syscall(SYS_EXIT, r);

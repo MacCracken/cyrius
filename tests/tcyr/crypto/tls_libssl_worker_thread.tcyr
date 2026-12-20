@@ -366,6 +366,7 @@ fn _wt_case_orphan_claim(arg): i64 {
 fn _wt_bounded(fp): i64 {
     var pid = sys_fork();
     if (pid == 0) { sys_exit(fncall1(fp, 0)); }
+    if (pid <= 1) { return 0 - 1; }                  # a refused fork's -1 is every process
     var st[8];
     store64(&st, 0);
     var waited = 0;

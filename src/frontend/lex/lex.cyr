@@ -8,6 +8,7 @@
 # CHANGELOG [6.7.20]
 include "src/frontend/lex/filemap.cyr"
 
+var _lx_mod = 0;   # 1 = the source says `mod` (parse/fn/def.cyr `_mod_prepass`). CHANGELOG [6.7.23]
 # Store a token. Its four cells are read and written directly (load64 / store64 at the offsets GTCNT, STCNT, GCLINE
 # and STLINE use, src/common/util.cyr — the token count S+0x18C118, the line S+0x18FCB8, the three arrays at
 # 0x8C00000 / 0xAC00000 / 0xCC00000), not through six accessor calls per token (STLINE and STCNT 748,436 calls each
@@ -128,6 +129,9 @@ include "src/frontend/lex/pp/directive.cyr"
 include "src/frontend/lex/pp/include.cyr"
 include "src/frontend/lex/pp/derive.cyr"
 include "src/frontend/lex/pp/serialize.cyr"
+include "src/frontend/lex/pp/matrix.cyr"
+include "src/frontend/lex/pp/tagged.cyr"
+include "src/frontend/lex/pp/debug.cyr"
 include "src/frontend/lex/pp/accessor.cyr"
 include "src/frontend/lex/pp/macro.cyr"
 include "src/frontend/lex/pp/pass.cyr"
@@ -136,10 +140,13 @@ include "src/frontend/lex/pp/preprocess.cyr"
 # The `#` attribute words (LEXATTRWORD, LEXATTRBOUND, _lex_attr_is): their own pure file, so the
 # source-scanning tools include the SAME list rather than a hand copy. CHANGELOG [6.7.11]
 include "src/frontend/lex/attr.cyr"
+# 6.7.23: and the reader of a `#derive(..)` line, which those tools share the same way. CHANGELOG [6.7.23]
+include "src/frontend/lex/derive_line.cyr"
 
 # Number literals: LEXNUM / LEXHEX / LEXOCT / LEXDEC and the compile-time float conversion.
 include "src/frontend/lex/number.cyr"
 
+var _lex_union_n = 0;   # 6.7.23: the `union` words read; a unit with none folds no enum (`_eu_fold`)
 # Extended keyword check (klen >= 4). Returns token or 0.
 fn LEXKW_EXT(kw, klen, S, ws): i64 {
     # ret2/rethi/sizeof
@@ -148,7 +155,7 @@ fn LEXKW_EXT(kw, klen, S, ws): i64 {
         if (kw & 0xFFFFFFFF == 0x38323175) { return 105; }
     }
     if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6968746572) { return 98; } }
-    if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6E6F696E75) { return 101; } }
+    if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x6E6F696E75) { _lex_union_n = _lex_union_n + 1; return 101; } }
     if (klen == 5) { if (kw & 0xFFFFFFFFFF == 0x7265666564) { return 106; } }
     # "stack" = 0x6B63617473 — v5.5.36 stack-local array qualifier:
     # `stack var buf[N];` inside a fn body reserves N bytes on the
@@ -489,7 +496,7 @@ fn LEXID(S, p, npos): i64 {
         if (kw & 0xFFFFFFFF == 0x006D7361) { ADDTOK(S, 48, 0); return p; }
         if (kw & 0xFFFFFFFF == 0x00726F66) { ADDTOK(S, 55, 0); return p; }
         # "mod" = 0x646F6D
-        if (kw & 0xFFFFFFFF == 0x00646F6D) { ADDTOK(S, 72, 0); return p; }
+        if (kw & 0xFFFFFFFF == 0x00646F6D) { _lx_mod = 1; ADDTOK(S, 72, 0); return p; }   # 6.7.23: `_mod_prepass` runs
         # "pub" = 0x627570
         if (kw & 0xFFFFFFFF == 0x00627570) { ADDTOK(S, 73, 0); return p; }
         # "use" = 0x657375

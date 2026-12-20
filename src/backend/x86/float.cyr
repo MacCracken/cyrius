@@ -2,12 +2,11 @@
 # SSE2 FLOAT EMISSION
 # ================================================================
 fn EMOVQ_X0_A(S): i64 { EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0); return 0; }
-fn EMOVQ_X1_C(S): i64 { EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC9); return 0; }
-fn EMOVQ_A_X0(S): i64 { EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xC0); return 0; }
-fn EF64ADD(S): i64 { EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x58); EB(S, 0xC1); return 0; }
-fn EF64SUB(S): i64 { EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x5C); EB(S, 0xC1); return 0; }
-fn EF64MUL(S): i64 { EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1); return 0; }
-fn EF64DIV(S): i64 { EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x5E); EB(S, 0xC1); return 0; }
+# `movq rax, xmm0` / `movd eax, xmm0` (an f32's bits, zero-extended): a float operation's result goes to rax, and the
+# code position just past the move says xmm0 still holds it (`_fx_at`). CHANGELOG [6.7.23]
+fn EMOVQ_A_X0(S): i64 { _EBN(S, 0xC07E0F4866, 5); return _fx_note(S, 5); }
+fn EMOVD_A_X0(S): i64 { _EBN(S, 0xC07E0F66, 4); return _fx_note(S, 4); }
+fn _fx_note(S, n): i64 { _fx_cp = GCP(S); _fx_len = n; _fx_mr = 0; return 0; }
 fn EI2F(S): i64 { EB(S, 0xF2); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x2A); EB(S, 0xC0); return 0; }
 # EF2I — f64 (xmm0) → i64 (rax), truncating, with aarch64 FCVTZS's out-of-range rule:
 # NaN → 0, x ≥ 2^63 → INT64_MAX, x < -2^63 → INT64_MIN. Bare `cvttsd2si` returns the
@@ -120,43 +119,302 @@ fn EF64TRUNC(S): i64 { EB(S, 0x66); EB(S, 0x0F); EB(S, 0x3A); EB(S, 0x0B); EB(S,
 # No SSE needed — value is already in rax as bit pattern
 # push rax; movabs rax, 0x7FFF...; mov rcx, rax; pop rax; and rax, rcx
 
-fn EMIT_F64_BINOP(S, fop): i64 {
-    EPOPC(S);
+# ⛔ 6.7.23 — FLOAT TEMPORARIES STAY IN XMM REGISTERS WITHIN AN EXPRESSION. Every float operation and comparison took
+# its left operand from the stack and its right one from rax, through two GPR moves each, and put its result back in
+# rax: `a * b + c` was 24 instructions for a multiply and an add. Three steps, none of which changes an operand's
+# order or fuses anything, so every bit of every result (a NaN's payload, a zero's sign) is what it was:
+#   1. the right operand goes to xmm1 from rax and the left one to xmm0 from the popped rax, with no shuffle;
+#   2. the left operand is not pushed at all when the code of the right one leaves the xmm registers it uses alone
+#      (`_fx_scan` reads that code back, instruction by instruction): it waits in xmm0 when the right operand uses no
+#      xmm register, else in the lowest of xmm2-xmm5 the right operand does not use. A call, a jump or an instruction
+#      the scan does not know keeps the push;
+#   3. a value still in xmm0 (`_fx_at`) is used from there, and the move of it to rax is taken back; so is the
+#      `movaps xmm0, xmm<n>` before it when the operation that made the value ran in xmm<n> (`_fx_mr`).
+# The plain `mov rax, [slot]` load stays, so the register picker still sees every local.
+# xmm2-xmm5 are volatile in both x86-64 ABIs, and nothing else holds a value in them across an expression: a vector
+# argument is loaded after the last argument is evaluated (`_simd_arg_second_pass`). CHANGELOG [6.7.23]
+#
+# `k` is the operand's kind throughout: 1 f64, 2 f32.
+#
+# The length of the `movq rax, xmm0` (5) / `movd eax, xmm0` (4) that ends at the cursor while xmm0 still holds the
+# value in rax, else 0. An f32 is the low word of either; an f64 is not what a movd left. A landing clears the record
+# (`_kfold_reset`), and the bytes are checked, never assumed.
+fn _fx_at(S, k): i64 {
+    var c = GCP(S);
+    if (c != _fx_cp) { return 0; }
+    var p = _codebuf_base + c - _fx_len;
+    if (_fx_len == 5) {
+        if (load32(p) != 0x7E0F4866 || load8(p + 4) != 0xC0) { return 0; }
+        return 5;
+    }
+    if (k == 1 || load32(p) != 0xC07E0F66) { return 0; }
+    return 4;
+}
+# The register the value `_fx_at` found (its move `l` bytes long) was computed in: xmm<n> when `movaps xmm0, xmm<n>`
+# precedes the move, else 0.
+fn _fx_made(S, l): i64 {
+    if (_fx_mr == 0) { return 0; }
+    var p = _codebuf_base + GCP(S) - l - 3;
+    if (load8(p) != 0x0F || load8(p + 1) != 0x28 || load8(p + 2) != (0xC0 | _fx_mr)) { return 0; }
+    return _fx_mr;
+}
+# Push a float operation's left operand (rax). The answer is what the operation needs to undo the push: the code
+# position after it, the register `_fx_made` names, and the length of the move `_fx_at` found before it.
+fn EFSPILL(S, k): i64 {
+    var l = _fx_at(S, k);
+    if (l != 0) { l = l + _fx_made(S, l) * 8; }
     EPUSHR(S);
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC8);
-    EMOVQ_X0_A(S);
+    return GCP(S) * 64 + l;
+}
+# The float operand of a unary operation, in rax, to xmm0. Nothing reads rax after it.
+fn EFARG(S, k): i64 {
+    var l = _fx_at(S, k);
+    if (l != 0) { SCP(S, GCP(S) - l); }
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (l == 0) { _fx_mov(S, k, 0); }
+    return 0;
+}
+# movq / movd xmm<x>, rax
+fn _fx_mov(S, k, x): i64 {
+    EB(S, 0x66);
+    if (k == 1) { EB(S, 0x48); }
+    EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0 | (x << 3));
+    return 0;
+}
+# movaps xmm<d>, xmm<s>
+fn _fx_movaps(S, d, s): i64 { EB(S, 0x0F); EB(S, 0x28); EB(S, 0xC0 | (d << 3) | s); return 0; }
+
+# The operands of a float operation into xmm registers: the left one in xmm<_fx_d>, the right one in xmm<_fx_s>.
+# `tk` is EFSPILL's answer for the left one; the right one is in rax (and maybe still in xmm0).
+# Under CYRIUS_IR the emission is the same: the moves are recorded as raw emits where they stand (the read of rax
+# before the pop, so nothing drops the load that fed it), and the push the left operand no longer needs goes from the
+# record with its byte (`_fx_left`).
+var _fx_d = 0;
+var _fx_s = 0;
+fn _fx_opnds(S, tk, k): i64 {
+    _fx_d = 0;
+    _fx_s = 1;
+    _flags_reflect_rax = 0;
+    var t = _fx_scan(S, tk >> 6, GCP(S));
+    # What was noted between the left operand's `movaps` (3 bytes), its `movq` (5), its push and here names a position
+    # that moves or goes: the operation may end at any of them.
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    _cg_stamps_void((tk >> 6) - 9, GCP(S));
+    var r = _fx_at(S, k);
+    if (r != 0) {
+        _fx_s = _fx_made(S, r);
+        if (_fx_s != 0) { r = r + 3; }
+        SCP(S, GCP(S) - r);
+    }
+    if (t >= 0) {
+        _fx_left(S, tk, k, t);
+        _fx_d = t;
+        _IR_REC0(S, IR_RAW_EMIT);
+        if (r == 0) { _fx_mov(S, k, 1); }
+        return 0;
+    }
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (r != 0) { _fx_movaps(S, 1, _fx_s); } else { _fx_mov(S, k, 1); }
+    _fx_s = 1;
     EPOPR(S);
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EMOVQ_X1_C(S);
-    if (fop == 0) { EF64ADD(S); }
-    if (fop == 1) { EF64SUB(S); }
-    if (fop == 2) { EF64MUL(S); }
-    if (fop == 3) { EF64DIV(S); }
-    EMOVQ_A_X0(S);
+    _IR_REC0(S, IR_RAW_EMIT);
+    _fx_mov(S, k, 0);
+    return 0;
+}
+# Take the left operand's push back and keep the operand in xmm<t> instead. The right operand's code, [p, cursor),
+# moves with it: `movq xmm<t>, rax` is longer than the push, and a `movaps` (or nothing, for a value made in xmm<t>)
+# shorter than the push and the moves before it.
+fn _fx_left(S, tk, k, t): i64 {
+    var p = tk >> 6;
+    var l = tk & 7;
+    var m = (tk >> 3) & 7;
+    var a = p - 1 - l;
+    var n = 3;
+    if (l == 0) { n = 6 - k; }
+    elif (t == 0) { n = 0; }
+    elif (m != 0) {
+        a = a - 3;
+        if (m == t) { n = 0; }
+    }
+    _fx_shift(S, p, a + n - p);
+    var c = GCP(S);
+    SCP(S, a);
+    if (n > 3) { _fx_mov(S, k, t); }
+    elif (n == 3) { _fx_movaps(S, t, m); }
+    SCP(S, c);
+    _xdepth = _xdepth - 1;
+    if (_ir_enabled != 0) { _fx_ir_left(S, p, a, n); }
+    return 0;
+}
+# The IR record of `_fx_left`: the push's node becomes the raw emit of what replaced it (`n` bytes at `a`), or goes
+# when nothing did; the nodes after it move with their code.
+fn _fx_ir_left(S, p, a, n): i64 {
+    var k = _fx_ir_push(S, p);
+    var i = IR_NCNT(S) - 1;
+    while (i > k) { IR_SNODE_CP(S, i, IR_NODE_CP(S, i) + a + n - p); i = i - 1; }
+    if (n == 0) { ir_drop(S, k); return 0; }
+    _ir_set_node(S, k, _ir_pack_op(IR_RAW_EMIT, 0), 0, 0);
+    IR_SNODE_CP(S, k, a);
+    return 0;
+}
+# The node of the push that ends at `p`, or -1.
+fn _fx_ir_push(S, p): i64 {
+    var k = IR_NCNT(S) - 1;
+    while (k >= 0) {
+        var q = IR_NODE_CP(S, k);
+        if (q < p - 1) { return 0 - 1; }
+        if (q == p - 1) { if (IR_NODE_OP(S, k) == IR_PUSH) { return k; } }
+        k = k - 1;
+    }
+    return 0 - 1;
+}
+
+# Where the left operand can wait while the right one's code, [p, hi), runs: 0 = xmm0 (the code uses no xmm register),
+# 2-5 = the lowest of xmm2-xmm5 above every one it uses, -1 = on the stack. The code is read back instruction by
+# instruction and every one must be known (`_fx_insn`): no call, no jump, no landing, its pushes and pops balanced, no
+# other use of rsp. At most 1 KB is read, so a chain of nested operands stays linear.
+var _fx_dep = 0;
+var _fx_mx = 0;
+fn _fx_scan(S, p, hi): i64 {
+    if (hi - p > 1024) { return 0 - 1; }
+    if (load8(_codebuf_base + p - 1) != 0x50) { return 0 - 1; }
+    _fx_dep = 0;
+    _fx_mx = 0;
+    var i = p;
+    while (i < hi) {
+        if (_fx_insn(S, i) == 0 || _fx_mx > 5) { return 0 - 1; }
+        i = i + DECODE_LEN(_codebuf_base, i);
+    }
+    if (i != hi || _fx_dep != 0) { return 0 - 1; }
+    var jtc = L64(S + 0x19E000);
+    if (jtc > 0) { if (L64(S + 0x19E008 + (jtc - 1) * 8) >= p) { return 0 - 1; } }
+    if (_ir_enabled != 0) { if (_fx_ir_push(S, p) < 0) { return 0 - 1; } }
+    if (_fx_mx == 1) { return 2; }
+    return _fx_mx;
+}
+# 1 = the instruction at code offset `i` may run while a float waits in an xmm register; `_fx_mx` follows the highest
+# xmm register named, plus one.
+fn _fx_insn(S, i): i64 {
+    var p = _codebuf_base + i;
+    var o = load8(p);
+    var q = 0;
+    if (o == 0x66 || o == 0xF2 || o == 0xF3) { q = o; p = p + 1; o = load8(p); }
+    var rex = 0;
+    if ((o & 0xF0) == 0x40) { rex = o; p = p + 1; o = load8(p); }
+    if (o == 0x0F) { return _fx_insn_0f(S, q, rex, p + 1); }
+    if (q != 0) { return 0; }
+    if (o >= 0x50 && o <= 0x5F) {
+        if (o < 0x58) { _fx_dep = _fx_dep + 1; } else { _fx_dep = _fx_dep - 1; }
+        if (_fx_dep < 0) { return 0; }
+        return _fx_reg(o, rex & 1);
+    }
+    if (o >= 0xB8 && o <= 0xBF) { return _fx_reg(o, rex & 1); }        # mov r, imm
+    if (o < 0x40) {                                                    # add or adc sbb and sub xor cmp
+        if ((o & 7) < 4) { return _fx_rm(S, p + 1, rex, 1); }
+        if ((o & 7) < 6) { return 1; }
+        return 0;
+    }
+    if (o == 0x90 || o == 0x98 || o == 0x99) { return 1; }             # nop, cdqe, cqo
+    if (o == 0x63 || o == 0x69 || o == 0x6B || o == 0x8D) { return _fx_rm(S, p + 1, rex, 1); }   # movsxd imul lea
+    if (o == 0x84 || o == 0x85) { return _fx_rm(S, p + 1, rex, 1); }   # test
+    if (o >= 0x88 && o <= 0x8B) { return _fx_rm(S, p + 1, rex, 1); }   # mov
+    if (o == 0x81 || o == 0x83 || o == 0xC1 || o == 0xD1 || o == 0xD3 || o == 0xF7) { return _fx_rm(S, p + 1, rex, 0); }
+    return 0;
+}
+# The 0F map, `p` at the byte after it: setcc, cmovcc, movzx / movsx, imul, the bit group; and the scalar float
+# instructions between registers.
+fn _fx_insn_0f(S, q, rex, p): i64 {
+    var o = load8(p);
+    var x = 0;                          # 1: the reg field is an xmm register, 2: the r/m one, 3: both
+    if (q == 0) {
+        if (o >= 0x90 && o <= 0x9F || o == 0xBA) { return _fx_rm(S, p + 1, rex, 0); }
+        if (o >= 0x40 && o <= 0x4F || o == 0xAF) { return _fx_rm(S, p + 1, rex, 1); }
+        if (o == 0xB6 || o == 0xB7 || o == 0xBE || o == 0xBF) { return _fx_rm(S, p + 1, rex, 1); }
+        if (o == 0x28 || o == 0x2E) { x = 3; }                         # movaps, ucomiss
+    } elif (q == 0x66) {
+        if (o == 0x6E || o == 0x7E) { x = 1; }                         # movd / movq
+        elif (o == 0x2E || o == 0x57) { x = 3; }                       # ucomisd, xorpd
+        elif (o == 0x3A) {
+            p = p + 1;
+            if (load8(p) == 0x0B) { x = 3; }                           # roundsd
+        }
+    } elif (o == 0x2A) { x = 1; }                                      # cvtsi2sd
+    elif (o == 0x2C) { x = 2; }                                        # cvttsd2si
+    elif (o == 0x51 || o == 0x58 || o == 0x59 || o == 0x5A || o == 0x5C || o == 0x5E) { x = 3; }
+    if (x == 0 || (rex & 7) != 0) { return 0; }
+    var m = load8(p + 1);
+    if ((m >> 6) != 3) { return 0; }
+    if ((x & 1) == 0) { if (_fx_reg(m >> 3, 0) == 0) { return 0; } } else { _fx_use((m >> 3) & 7); }
+    if ((x & 2) == 0) { return _fx_reg(m, 0); }
+    _fx_use(m & 7);
+    return 1;
+}
+fn _fx_use(x): i64 { if (x >= _fx_mx) { _fx_mx = x + 1; } return 0; }
+# 0 = the register field `r` (its low three bits; `e` its REX extension) is rsp or rbp.
+fn _fx_reg(r, e): i64 {
+    if (e == 0) { if ((r & 6) == 4) { return 0; } }
+    return 1;
+}
+# 1 = the ModR/M operand at `p` is neither rsp nor rbp as a register, nor a SIB address (rsp's only form); `g` 1: nor is
+# the register its reg field names. A rip-relative one must have its fixup: its displacement is then written last.
+fn _fx_rm(S, p, rex, g): i64 {
+    var m = load8(p);
+    if (g == 1) { if (_fx_reg(m >> 3, rex & 4) == 0) { return 0; } }
+    if ((m >> 6) == 3) { return _fx_reg(m, rex & 1); }
+    if ((m & 7) == 4) { return 0; }
+    if ((m & 0xC7) != 5) { return 1; }
+    return _fx_fixed(S, p + 1 - _codebuf_base);
+}
+
+# a OP b, an f64's or an f32's bits: the left operand pushed (`tk`, EFSPILL's answer), the right one in rax; the result
+# in rax, and in xmm0. `fop` 0 add, 1 sub, 2 mul, 3 div. The f32 forms (6.4.56) are the same with movd and the ss
+# operations; `movd eax, xmm0` zero-extends, keeping the stored slot's high half clean.
+fn EMIT_F64_BINOP(S, fop, tk): i64 { return _fx_binop(S, fop, tk, 1); }
+fn EMIT_F32_BINOP(S, fop, tk): i64 { return _fx_binop(S, fop, tk, 2); }
+fn _fx_binop(S, fop, tk, k): i64 {
+    _fx_opnds(S, tk, k);
+    _VK_OP(S, 0xF1 + k, _VK_ARITH(fop), 0xC0 | (_fx_d << 3) | _fx_s);   # F2 sd, F3 ss
+    if (_fx_d != 0) { _fx_movaps(S, 0, _fx_d); }
+    if (k == 1) { EMOVQ_A_X0(S); } else { EMOVD_A_X0(S); }
+    _fx_mr = _fx_d;
     return 0;
 }
 
-# v6.4.56 (scalar-float D2) — f32 scalar arith: dst = a OP b on IEEE-754 single
-# bit patterns. Mirror of EMIT_F64_BINOP but single-precision: transfer via movd
-# (f32 lives in the low 32 bits) instead of movq, and addss/subss/mulss/divss
-# (F3 0F 58/5C/59/5E C1) instead of the F2-prefixed sd forms. movd eax, xmm0 on
-# extract zero-extends rax, keeping the stored slot's high half clean (matching
-# the f32 storage convention: bits in low 32, high 32 = 0). fop 0=add 1=sub 2=mul
-# 3=div. All encodings llvm-mc-verified. cycc uses no scalar f32 → never emitted
-# on the self-host input (byte-identical).
-fn EMIT_F32_BINOP(S, fop): i64 {
-    EPOPC(S);
-    EPUSHR(S);
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC8);              # mov rax, rcx  (a)
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0); # movd xmm0, eax  (a)
-    EPOPR(S);
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);              # mov rcx, rax  (b)
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC9); # movd xmm1, ecx  (b)
-    if (fop == 0) { EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x58); EB(S, 0xC1); }  # addss
-    if (fop == 1) { EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x5C); EB(S, 0xC1); }  # subss
-    if (fop == 2) { EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1); }  # mulss
-    if (fop == 3) { EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x5E); EB(S, 0xC1); }  # divss
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xC0); # movd eax, xmm0  (result, zero-ext)
+# a CMP b as 0 / 1 in rax, the operands as for EMIT_F64_BINOP. tok: the operators 17-22 (== != < > <= >=), and the
+# f64_eq / f64_lt / f64_gt builtins 68 / 69 / 70. ucomisd / ucomiss set CF for a < b and ZF for a == b, and CF, ZF and
+# PF when either is a NaN, where IEEE 754 says every ordered comparison is false and != true: `==`, `<` and `<=` read
+# CF / ZF, so they AND with !PF, and != ORs with PF. `>` and `>=` (seta / setae) are already 0 there. CHANGELOG [6.2.41]
+fn EF64_CMP(S, tok, tk): i64 { return _fx_cmp(S, tok, tk, 1); }
+fn EF32_CMP(S, tok, tk): i64 { return _fx_cmp(S, tok, tk, 2); }
+fn _fx_cmp(S, tok, tk, k): i64 {
+    var op = tok;
+    if (tok == 68) { op = 17; }
+    elif (tok == 69) { op = 19; }
+    elif (tok == 70) { op = 20; }
+    _fx_opnds(S, tk, k);
+    if (k == 1) { EB(S, 0x66); }
+    EB(S, 0x0F); EB(S, 0x2E); EB(S, 0xC0 | (_fx_d << 3) | _fx_s);   # ucomisd / ucomiss
+    EB(S, 0xB8); EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);            # mov eax, 0
+    var cc = 0x94;                                                  # ==  sete
+    if (op == 18) { cc = 0x95; }                                    # !=  setne
+    elif (op == 19) { cc = 0x92; }                                  # <   setb
+    elif (op == 20) { cc = 0x97; }                                  # >   seta
+    elif (op == 21) { cc = 0x96; }                                  # <=  setbe
+    elif (op == 22) { cc = 0x93; }                                  # >=  setae
+    EB(S, 0x0F); EB(S, cc); EB(S, 0xC0);
+    if (op == 17 || op == 19 || op == 21) {
+        EB(S, 0x0F); EB(S, 0x9B); EB(S, 0xC1);                      # setnp cl
+        EB(S, 0x20); EB(S, 0xC8);                                   # and al, cl
+    }
+    if (op == 18) {
+        EB(S, 0x0F); EB(S, 0x9A); EB(S, 0xC1);                      # setp cl
+        EB(S, 0x08); EB(S, 0xC8);                                   # or al, cl
+    }
+    EB(S, 0x0F); EB(S, 0xB6); EB(S, 0xC0);                          # movzx eax, al
     return 0;
 }
 
@@ -175,6 +433,21 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
     return 0;
 }
 
+# The float literal whose load is [b, e) (EMIT_FLOAT_LIT's) reloaded as `v`: binary64 bits (`k` 1) or a binary32's (2).
+# One that ends at the cursor (a right operand) is emitted anew, an f32's as `mov eax, imm32`; one with code after it (a
+# left operand) keeps its length, so nothing moves. Its IR node stays. `k` 3 is binary64 bits at the same length wherever
+# it ends: jumps already land after it (an if-expression's branch, `_iel_f32`). CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    if (k == 2) { if (e == GCP(S)) {
+            SCP(S, b);
+            EB(S, 0xB8); _EBN(S, v, 4);   # mov eax, imm32
+            _cg_stamps_void(b + 1, e);
+            return 0;
+        } }
+    store64(_codebuf_base + b + 2, v);
+    return 0;
+}
+
 # f32_from(x): f64 (bit pattern in rax) → f32 (bit pattern in eax). v6.2.18.
 # movq xmm0, rax; cvtsd2ss xmm0, xmm0; movd eax, xmm0 (zero-extends rax).
 # ⛔ 6.7.6 — both conversions are IR-OPAQUE (IR_RAW_EMIT), as every other float builtin's raw bytes
@@ -183,18 +456,16 @@ fn EMIT_FLOAT_LIT(S, fval): i64 {
 # bits. Recorded here, in the emitter, so the builtin and the f32 initializer (_f32_init_round)
 # share it. x86 only (aarch64's IR passes do not rewrite around them — measured). CHANGELOG [6.7.6]
 fn EF32_FROM(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);
-    EMOVQ_X0_A(S);
+    EFARG(S, 1);
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x5A); EB(S, 0xC0);   # cvtsd2ss xmm0, xmm0
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xC0);   # movd eax, xmm0
+    EMOVD_A_X0(S);
     return 0;
 }
 
 # f32_to(x): f32 (bit pattern in eax) → f64 (bit pattern in rax). v6.2.18.
 # movd xmm0, eax; cvtss2sd xmm0, xmm0; movq rax, xmm0.
 fn EF32_TO(S): i64 {
-    _IR_REC0(S, IR_RAW_EMIT);   # 6.7.6: IR-opaque (see EF32_FROM)
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0);   # movd xmm0, eax
+    EFARG(S, 2);   # 6.7.6: IR-opaque (see EF32_FROM)
     EB(S, 0xF3); EB(S, 0x0F); EB(S, 0x5A); EB(S, 0xC0);   # cvtss2sd xmm0, xmm0
     EMOVQ_A_X0(S);
     return 0;
@@ -429,6 +700,7 @@ fn EMIT_F64V_LOOP(S, op, vbase): i64 {
 # move is the same operation either way, and the 66-prefixed form is the one SLASE matches.
 # op: 0 add, 1 sub, 2 mul, 3 div (div is f64v only; the f32v builtin has no div arm).
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
     var da = _F64V_DISP(a_li);
     var db = _F64V_DISP(b_li);
     var dr = _F64V_DISP(dst_li);
@@ -443,6 +715,115 @@ fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
     EB(S, 0xC1);
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x85); EDISP32(S, dr);   # movupd [rbp+dr],xmm0
     _flags_reflect_rax = 0;
+    return 0;
+}
+
+# `66 0F opc modrm disp32`: movupd between xmm`x` and [rbp+disp], opc 10 a load, 11 a store.
+fn _vmov_bp(S, opc, x, disp): i64 {
+    EB(S, 0x66); EB(S, 0x0F); EB(S, opc); EB(S, 0x85 + (x << 3));
+    EDISP32(S, disp);
+    return 0;
+}
+# ⛔ 6.7.23 — THE SAME ON THREE 256-BIT LOCALS, as two halves: `f64v_add(&r, &a, &b, 4)`, what every f64v4 wrapper is,
+# stored three addresses, loaded them back and ran a loop of two turns, 37 instructions for two `addpd`. Both halves
+# of both operands are loaded before either store, so the destination may be an operand. xmm0 and xmm1 hold the result
+# as a 256-bit value is returned and received, so `return r;` after it reloads nothing (`_fn_lase`). Legacy SSE, never a
+# ymm: see simd_valueform_no_avx_transition.sh. xmm0-xmm3 only (Win64 keeps xmm6 up). CHANGELOG [6.7.23]
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    var da = _F64V_DISP(a_li);
+    var db = _F64V_DISP(b_li);
+    var dr = _F64V_DISP(dst_li);
+    var pfx = 0;
+    if (dbl == 1) { pfx = 0x66; }
+    _vmov_bp(S, 0x10, 0, da);
+    _vmov_bp(S, 0x10, 1, da + 16);
+    _vmov_bp(S, 0x10, 2, db);
+    _vmov_bp(S, 0x10, 3, db + 16);
+    _VK_OP(S, pfx, _VK_ARITH(op), 0xC2);   # xmm0 OP= xmm2
+    _VK_OP(S, pfx, _VK_ARITH(op), 0xCB);   # xmm1 OP= xmm3
+    _vmov_bp(S, 0x11, 0, dr);
+    _vmov_bp(S, 0x11, 1, dr + 16);
+    _flags_reflect_rax = 0;
+    return 0;
+}
+
+# rax = the `w` bytes at [rbp+disp], zero-extended: a lane of a vector local (`_lane_ld`). CHANGELOG [6.7.23]
+fn EVLANE_LD(S, disp, w): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) { EB(S, 0x48); }
+    if (w >= 4) { EB(S, 0x8B); }
+    else {
+        EB(S, 0x0F);
+        if (w == 2) { EB(S, 0xB7); } else { EB(S, 0xB6); }
+    }
+    EB(S, 0x85);
+    EDISP32(S, disp);
+    _flags_reflect_rax = 0;
+    return 0;
+}
+
+# [rbp+disp] = the low `w` bytes (8 or 4) of rax: a lane's value, put by until every lane's is known (`_lb_stmt`).
+fn EVLANE_ST(S, disp, w): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) { EB(S, 0x48); }
+    EB(S, 0x89); EB(S, 0x85);
+    EDISP32(S, disp);
+    return 0;
+}
+# xmm`x` = the `w`-byte lane at [rbp+disp], the lanes above it 0 (movsd / movss), or 0 where the lane is (xorps).
+fn _vlane_in(S, w, x, zero, disp): i64 {
+    if (zero == 1) { EB(S, 0x0F); EB(S, 0x57); EB(S, 0xC0 + x * 9); return 0; }
+    if (w == 8) { EB(S, 0xF2); } else { EB(S, 0xF3); }
+    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x85 + (x << 3));
+    EDISP32(S, disp);
+    return 0;
+}
+# xmm`x` = the 16 bytes of lanes from lane `k` on: bit j of `z` = lane j is 0, else its value is at [rbp + d[j]]. Four
+# f32 lanes go through xmm3-xmm5.
+fn _vlane_half(S, w, x, k, z, d): i64 {
+    _vlane_in(S, w, x, (z >> k) & 1, load64(d + k * 8));
+    if (w == 8) {
+        if (((z >> (k + 1)) & 1) == 1) { return 0; }
+        EB(S, 0x66); EB(S, 0x0F); EB(S, 0x16); EB(S, 0x85 + (x << 3));   # movhpd
+        EDISP32(S, load64(d + k * 8 + 8));
+        return 0;
+    }
+    _vlane_in(S, w, 3, (z >> (k + 1)) & 1, load64(d + k * 8 + 8));
+    _vlane_in(S, w, 4, (z >> (k + 2)) & 1, load64(d + k * 8 + 16));
+    _vlane_in(S, w, 5, (z >> (k + 3)) & 1, load64(d + k * 8 + 24));
+    _VK_OP(S, 0, 0x14, 0xC3 + (x << 3));   # unpcklps x, xmm3
+    _VK_OP(S, 0, 0x14, 0xE5);              # unpcklps xmm4, xmm5
+    _VK_OP(S, 0, 0x16, 0xC4 + (x << 3));   # movlhps x, xmm4
+    return 0;
+}
+# xmm0 (and xmm1 for 32 bytes) = `n` lanes of `w` bytes, as a vector is returned. CHANGELOG [6.7.23]
+fn EVLANES(S, w, n, z, d): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _vlane_half(S, w, 0, 0, z, d);
+    if (w * n == 32) { _vlane_half(S, w, 1, 16 / w, z, d); }
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# The same, every lane the low `w` bytes of rax.
+fn EVSPLAT(S, w, n): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) {
+        EMOVQ_X0_A(S);
+        _VK_OP(S, 0x66, 0x14, 0xC0);            # unpcklpd xmm0, xmm0
+    } else {
+        _VK_OP(S, 0x66, 0x6E, 0xC0);            # movd xmm0, eax
+        _VK_OP(S, 0, 0xC6, 0xC0); EB(S, 0);     # shufps xmm0, xmm0, 0
+    }
+    if (w * n == 32) { _VK_OP(S, 0, 0x28, 0xC8); }   # movaps xmm1, xmm0
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# [rbp+disp] = the `by` bytes of xmm0 (and xmm1).
+fn EVLANES_ST(S, disp, by): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _vmov_bp(S, 0x11, 0, disp);
+    if (by == 32) { _vmov_bp(S, 0x11, 1, disp + 16); }
     return 0;
 }
 

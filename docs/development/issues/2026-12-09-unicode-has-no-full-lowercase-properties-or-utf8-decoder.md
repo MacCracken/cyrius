@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09 (x86_64 Linux; aarch64 under qemu-user; PE under
 wine 11.23).
-**Placement:** 6.7.23 — stdlib: local time and Unicode (uni lane, wave 2, unit U3; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
+**Placement:** 6.7.23 — stdlib: local time and Unicode (uni lane, wave 2, units U1 and U3; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D5 — Yes, str_lower_unicode becomes full lowercase.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D6 — Strict everywhere.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D7 — Move to 18.0.0.
@@ -10,7 +10,7 @@ wine 11.23).
 §14.12), which holds `lib/unicode` to bhava's Rust 1.100 reference (`scripts/oracle/text_ref.py`) over every code point.
 **Severity:** Medium. A port of Rust text code cannot use `lib/unicode` for lowercase, `is_alphabetic`,
 `is_whitespace` or `is_numeric`, and carries its own tables.
-**Affects:** `lib/unicode/*` at 6.7.18 (Unicode 17.0.0 data), every target.
+**Affects:** `lib/unicode/*` through 6.7.22 (Unicode 17.0.0 data), every target. What follows describes that state.
 
 ## Summary
 
@@ -27,15 +27,15 @@ White_Space table, and its decoder is not public and not strict.
 - general category N departs at 323 code points, all Age 18.0 (P5-05); a sweep of every code point finds no others;
 - the internal decoder (`lib/unicode/_decode.cyr`) decodes the overlongs C0 80 and E0 80 80 to U+0000, decodes the
   surrogate ED A0 80, F4 90 80 80 (past U+10FFFF) and the leads F5–F7, and gives one U+FFFD per byte of a truncated
-  sequence where Rust gives one per maximal subpart; F8 is the first lead refused (`_decode.cyr:121`) (P5-03).
+  sequence where Rust gives one per maximal subpart; F8 was the first lead refused (P5-03).
 
 ## Proposed fix
 
 Full lowercase with SpecialCasing's unconditional rows and Final_Sigma; tables for Alphabetic, Cased, Case_Ignorable,
 White_Space and N; data at Unicode 18.0.0 (Rust 1.100's); a public strict UTF-8 decoder (refuse overlongs,
 surrogates, values past U+10FFFF and F5–FF; one U+FFFD per maximal subpart, as Rust's `from_utf8_lossy`). A faster
-category lookup too: `unicode_category` takes 772 ns a call on x86_64 and 5,175 ns on a Raspberry Pi 4, `unicode_to_lower`
-420 and 2,898 ns (bhava P7-06.03/.04, §14.14). jantu's unfiled Grapheme_Extend draft asks for the same lookup speed.
+category lookup too: `unicode_category` took 772 ns a call on x86_64 and 5,175 ns on a Raspberry Pi 4, `unicode_to_lower`
+420 and 2,898 ns at 6.7.18 (bhava P7-06.03/.04, §14.14). jantu's unfiled Grapheme_Extend draft asks for the same lookup speed.
 A separate memory-safety defect in `lib/unicode` was reported privately through SECURITY.md.
 
 ## Consumer-side workaround

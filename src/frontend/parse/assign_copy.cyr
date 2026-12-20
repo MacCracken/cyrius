@@ -178,6 +178,7 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
             if (pr >= 0) { return pr; }
         } }
     var st = GTI(S);
+    if (_eu_mk != 0) { _eu_taga(S, noff); }   # 6.7.23: `e = W;`
     _agc_operand(S, noff);
     var dt = _agc_t;
     _fla_arm(st, _istr_hdt(S, noff, dt));   # 6.7.17 (D18): a struct field into a `Str` handle is recorded, refused
@@ -395,6 +396,8 @@ fn _asa_back(S, noff, k, loc): i64 {
                 lb = 1;
                 if (loc == 1) { if (_tok_is_closure_body(S, k) == 1) { return 0; } }
                 var h = _asa_for_hdr(S, noff, k);
+                if (h != 0 - 2) { return h; }
+                h = _em_ann(S, noff, k);   # 6.7.23: an arm's `V(x) => {`
                 if (h != 0 - 2) { return h; }
             }
         } elif (d == 0) {

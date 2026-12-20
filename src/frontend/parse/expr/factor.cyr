@@ -94,6 +94,7 @@ fn _pf_ident(S): i64 {
     if (GINFN(S) == 1) {
         var li = FINDLOCAL(S, noff);
         if (li >= 0) {
+            if (_ila_on != 0) { if (_ila_read(S, li) == 1) { return 0; } }   # 6.7.23: an inlined fn's argument
             if (_slice_sub_read(S, li) == 1) { return 0; }   # v5.8.15: `s[i]` on a slice local
             var lt = _load_lt(S, li);   # 6.6.17: a typed pointer's value is a plain word
             # v6.2.19 math arc: f64/f32 locals — load the 8-byte value and tag
@@ -303,7 +304,8 @@ fn _pf_amp(S): i64 {
             }
         } }
     # Global next.
-    var aidx = FINDVAR(S, anoff);
+    var aidx = 0 - 1;
+    if (_mod_fn_first(S, anoff) == 0) { aidx = FINDVAR(S, anoff); }   # 6.7.23 (D9): the file's own fn, before another's global
     if (aidx >= 0) {
         EVADDR(S, aidx);
         SPSC(S, 1);   # v6.5.29 — see the note above: `&global` is a pointer too.
@@ -862,6 +864,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
             STI(S, GTI(S) + 1);
             return 0;
         }
+        if (_flk_minus(S) == 1) { _cfo = 0; return 0; }   # 6.7.23: `-1.5`, `-K` is a literal too
         # General: parse factor, emit 0-rax via push/sub.
         # ⛔ A FLOAT operand (a float literal, an f64/f32-typed value) is negated by flipping
         # its SIGN BIT, never by integer `0 - bits`: that computed `-1.0` as -4.0, `-0.0` as
@@ -886,7 +889,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         _fac_q(S);   # 6.7.20: `~f()?` is `~(f()?)` (`_term_q`)
         return _bnot_int(S);
     }
-    if (typ == 61) { var fval = PEEKV(S); STI(S, GTI(S) + 1); EMIT_FLOAT_LIT(S, fval); SESTYPE(S, F64_TYID); return 0; }
+    if (typ == 61) { var fval = PEEKV(S); STI(S, GTI(S) + 1); _flk_load(S, fval); return 0; }
     # sizeof(Type) — compile-time constant (detected as IDENT "sizeof")
     # 6.6.11: the WHOLE name (_is_sizeof_word); a 6-byte prefix took `sizeofzz(..)` too.
     if (typ == 2) { if (_is_sizeof_word(S, PEEKV(S)) == 1) {
@@ -1007,6 +1010,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
     if (typ == 24) {
         return _pf_syscall(S);
     }
+    if (_lane_ld(S, typ) == 1) { return 0; }   # 6.7.23: a vector local's lane
     if (typ == 25) {
         # load8(addr)
         STI(S, GTI(S) + 1);

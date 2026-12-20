@@ -1033,6 +1033,42 @@ syscall(60, a + f() + zz);
 error:<source>:13:1: a \`struct\` declaration $IR a fn body
 error:<source>:14:12: $ZZ
 error:<source>:16:23: $ZZ"
+# DV4e - 6.7.23: an inline enum's constructors, then its codecs (`_<E>_from_json_ks`, `try` with `validate`) and the once-only
+# `_cy_tag_ws` / `_cy_tag_at` (PP_DERIVE_FAM bit 268435456), all on its closing line; the user's fn behind them is not
+# stepped. `_dl_dname` asking an enum for `_from_json_val` alone, or `_dl_dname_arr` without the bit -> RED DV4e.
+row5 DV4e "6.7.23: a refused inline enum's constructors and codecs stepped, the user's fn is not" "${DH}var a = 1;
+a = 2;
+#derive(Serialize, validate = f)
+enum ek: union { K1(i64); K2(); }
+fn f(): i64 {
+#derive(Serialize)
+enum eq: union { Q1(Vec<i64>); Q2(bool); } fn h(): i64 { return 1; }
+return 7 + zz;
+}
+syscall(60, a + f() + zz);
+" "error:<source>:10:1: an \`enum\` declaration must come before the first top-level statement (line 8)
+error:<source>:13:1: an \`enum\` declaration $IR a fn body
+error:<source>:13:44: fn 'h' is defined inside fn 'f'; define it at top level
+error:<source>:14:12: $ZZ
+error:<source>:16:23: $ZZ"
+# DV4f - 6.7.23: `#derive(Debug)`'s `<T>_debug`, `_<T>_debug_at` and every `_cy_dbg_*` helper (lex/pp/debug.cyr PP_DBG_HNAME), on the line
+# of the first type that needs each; the user's `Q_debug_x` is not stepped. `_dl_dname` without `_dl_dname_dbg` -> RED DV4f.
+row5 DV4f "6.7.23: a refused derive(Debug)'s fns and helpers stepped, the user's fn is not" "${DH}include \"lib/float_text.cyr\"
+var a = 1;
+a = 2;
+#derive(Debug)
+struct pd { x: i8; y: i16; z: i32; u: u8; v: u16; w: u32; q: u64; b: bool; f: f64; g: f32; s: Str; c: cstring; }
+fn f(): i64 {
+#derive(Debug)
+struct Q { n: pd; a: i8[2]; v: Vec<pd>; k; } fn Q_debug_x(): i64 { return 1; }
+return 7 + zz;
+}
+syscall(60, a + f() + zz);
+" "error:<source>:11:1: a \`struct\` declaration must come before the first top-level statement (line 9)
+error:<source>:14:1: a \`struct\` declaration $IR a fn body
+error:<source>:14:46: fn 'Q_debug_x' is defined inside fn 'f'; define it at top level
+error:<source>:15:12: $ZZ
+error:<source>:17:23: $ZZ"
 row5 DV5 "an enum derive: its codecs stepped, the user's fn after them is not" "${DH}fn f(): i64 {
 #derive(Serialize)
 enum E { A; B; } fn h(): i64 { return 1; }
@@ -1440,7 +1476,7 @@ error:<source>:1:33: $ZZ"
 
 # The five-leg rows' floor: a row or a leg lost reads RED, never green. (6.7.17's merge of lanes fea and feg left two
 # assignments, 330 then 220; the later one ruled, so 130 lost row-legs read green.)
-F5FLOOR=375
+F5FLOOR=385
 [ "$N5" -ge "$F5FLOOR" ] || { printf '  FAIL: %-46s\n' "the five-leg rows ran $N5 row-legs (floor $F5FLOOR)"; fail=$((fail+1)); }
 
 echo "decl_after_statement_named: $pass passed, $fail failed"

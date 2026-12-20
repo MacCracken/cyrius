@@ -1,0 +1,36 @@
+# unicode.txt — lib/unicode'S STRICT UTF-8 READER AND ITS TABLES, AS DECLARED MUTANTS (6.7.23). The syntax and what
+# the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# U1 - U6 each take one rule of the Unicode Standard's table 3-7 out of the decoder. U7 and U8 are the two traps a
+# strict decoder opens: a bad sequence told by its length, which a character cut after 3 bytes (as long as its U+FFFD)
+# gets past. U9 and U10 step over a bad sequence a byte at a time, as before. U12 is a list of pieces one short, as
+# the lowercase table's was when 18.0.0 gave it a fourth. U13 and U14 are the page index: a page past its end, and
+# the two digits a search compares spelled with capitals. U15 and U16 are a property range without its end, and the
+# ASCII letters taken from one byte too far. U17 - U21 are the full lowercase (D5): U+0130 as one character, the context
+# of a sigma read on one side only, a case-ignorable character taken for the end of a word, and the character before a
+# sigma read without asking whether it ends there.
+# ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+U1 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 < 0xC2) { return 0 - 1; }" => "if (b0 < 0xC0) { return 0 - 1; }" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U2 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xE0 && b1 < 0xA0) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U3 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xED && b1 >= 0xA0) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "a surrogate is not copied through"
+U4 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xF0 && b1 < 0x90) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "every two bytes"
+U5 lib/unicode/_decode.cyr _uc_utf8_step "if (b0 == 0xF4 && b1 >= 0x90) { return 0 - 1; }" => "" -> crossos/unicode_decode_strict.tcyr "past U+10FFFF"
+U6 lib/unicode/_decode.cyr _uc_utf8_step "if (left < 4) { return 0 - 3; }" => "if (left < 4) { return 0 - 1; }" -> crossos/unicode_decode_strict.tcyr "four bytes and three, each from 26: the ends of every range"
+U7 lib/unicode/normalize.cyr _uc_norm_walk "if (cls == 0 && step > 0) { i = i + step; continue; }" => "if (step < 0) { step = 0 - step; }\n        if (cls == 0 && step == _uc_utf8_len(load64(&cp_slot))) { i = i + step; continue; }" -> crossos/unicode_decode_strict.tcyr "F0 9F 98 normalizes to one U+FFFD"
+U8 lib/unicode/_decode.cyr _uc_utf8_ok "if (w < 0) { return 0; }" => "if (w < 0) { w = 0 - w; }\n        if (_uc_utf8_len(load64(&cp)) != w) { return 0; }" -> crossos/unicode_decode_strict.tcyr "F0 9F 98 is refused as a pattern"
+U9 lib/regex.cyr _re_run "if (w < 0) { w = 0 - w; }" => "if (w < 0) { w = 1; }" -> text/regex_codepoints.tcyr "I: a truncated character is one"
+U10 lib/unicode/casefold.cyr _uc_case_map "if (step < 0) { step = 0 - step; }" => "if (step < 0) { step = 1; }" -> crossos/unicode_decode_strict.tcyr "a character cut short is one U+FFFD"
+U11 lib/unicode/utf8.cyr unicode_decode_utf8 "if (off < 0 || off >= src_len)" => "if (off >= src_len)" -> crossos/unicode_decode_strict.tcyr "before the start: 0"
+U12 lib/unicode/_normalize_data.cyr _uc_canon_piece "    if (idx == 5) { return _UNICODE_CANON_PIECE_5; }\n" => "" -> text/unicode_tables_ucd.tcyr "canonical decompositions"
+U13 lib/unicode/_decode.cyr _uc_at "if (cp < 0x20000) {" => "if (cp < 0x20100) {" -> text/unicode_tables_ucd.tcyr "general categories that are not the file's"
+U14 lib/unicode/_decode.cyr _uc_at "((h + 6) >> 4) * 39) << 8" => "((h + 6) >> 4) * 7) << 8" -> text/unicode_tables_ucd.tcyr "simple case mappings that are not the file's"
+U15 lib/unicode/_decode.cyr _uc_in "return (cp <= _uc_u24(tab, off + 6));" => "return 1;" -> text/unicode_properties_ucd.tcyr "code points with an answer that is not the file's"
+U16 lib/unicode/properties.cyr unicode_is_alphabetic "(cp | 32) <= 122" => "(cp | 32) <= 123" -> crossos/unicode_properties.tcyr "@, [, ` and { beside them"
+U17 lib/unicode/casefold.cyr _uc_case_map "elif (cp == 0x130) {" => "elif (cp == 0x110000) {" -> crossos/unicode_lower_full.tcyr "İ is i and a combining dot above"
+U18 lib/unicode/casefold.cyr _uc_lower_sigma "if (beside == 0) { return 0x3C3; }" => "" -> crossos/unicode_lower_full.tcyr "a space before it ends the word"
+U19 lib/unicode/casefold.cyr _uc_lower_sigma "if (beside == 1) { return 0x3C3; }" => "" -> crossos/unicode_lower_full.tcyr "ΑΣΑ: medial"
+U20 lib/unicode/casefold.cyr _uc_sigma_beside "return 0 - 1;" => "return 0;" -> crossos/unicode_lower_full.tcyr "a mark between them"
+U21 lib/unicode/casefold.cyr _uc_lower_sigma "if (_uc_utf8_step(src, at, end, &cp) != end - at) { return 0x3C3; }" => "_uc_utf8_step(src, at, end, &cp);" -> crossos/unicode_lower_full.tcyr "a stray continuation byte before it"

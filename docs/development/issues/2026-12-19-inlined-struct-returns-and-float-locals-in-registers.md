@@ -37,7 +37,10 @@ struct fns inlined by hand; the `f64`-locals form 202 and 126. Part 2's gain is 
 
 - The struct-value loop costs at most 1.25x the `f64`-locals loop's instructions.
 - The `f64`-locals loop costs 100 instructions a pair or fewer.
-- The `f32v4` column product of sharira's measurement is at least 2x cheaper than the scalar one.
+- The `f32v4` column product of sharira's measurement stays at least 2x cheaper than the scalar one: 6.7.23 reached it on x86_64, 368
+  instructions against 2,396.
+- aarch64: a vector a body builds lane by lane still goes through its stores and loads (6.7.23 builds it in registers on x86 alone).
+  Measured there before it is changed: on a Raspberry Pi 4 and an Apple M a column of splats ran faster called than inlined.
 - Bit-identical digests on all five targets; `CYRIUS_IR=1` gives the default's bytes and `CYRIUS_IR=3` is green.
 - Nothing is fused or reassociated, and no documented calling convention changes.
 

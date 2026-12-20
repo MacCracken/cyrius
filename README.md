@@ -107,7 +107,7 @@ The language reference is [docs/guides/cyrius-guide.md](docs/guides/cyrius-guide
 - Phase O1–O6 optimizer: FNV-1a fn lookup, strength reduction, flag-result reuse, push/pop cancel, combine-shuttle elim, IR const-fold, DCE, DSE, linear-scan regalloc (default-on), NOP-harvest codebuf compaction
 - Explicit overflow operators: `+%`/`-%`/`*%` (wrap), `+|`/`-|`/`*|` (saturate), `+?`/`-?`/`*?` (checked-panic)
 - `>>>` arithmetic (sign-preserving) right-shift (v6.4.46; `>>` stays logical — reverse of JS/Java)
-- `#derive(Serialize)` for JSON serialization, `#derive(accessors)` for field getters/setters
+- `#derive(Serialize)` for JSON serialization, `#derive(Debug)` for Rust's `{:?}` text, `#derive(accessors)` for field getters/setters
 - `#ref "file.cyml"` directive for CYML config loading
 - `#must_use`, `#deprecated("msg")` (on a `var` / `const` too, 6.7.20), `@unsafe` attributes
 - `#else` / `#elif` / `#ifndef` / `#ifplat` preprocessor
@@ -244,7 +244,7 @@ networking (sovereign native TLS 1.3, HTTP/2, WebSockets), crypto, Unicode
 
 The twelve folded sibling libraries, at the versions `lib/` carries
 (each file's `# Version:` header): sakshi 2.7.1 (tracing) · patra 1.17.3
-(storage) · sigil 3.14.8 (security / crypto) · vani 1.3.2 (audio) ·
+(storage) · sigil 3.14.9 (security / crypto) · vani 1.3.2 (audio) ·
 yukti 2.5.1 (hardware) · sankoch 2.10.2 (compression) · sandhi 1.14.10
 (HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.2 (regex) · mabda 4.5.4
 (GPU / compute) · bayan 1.11.6 (data formats + big-int) and its second

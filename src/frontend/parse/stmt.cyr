@@ -206,6 +206,7 @@ fn _mu_qmark(S): i64 {
 fn _stmt_qmark(S, pair): i64 {
     if (PEEKT(S) == 28) { return _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `f(..)[i] = v;` (parse/expr/subscript.cyr)
     if (PEEKT(S) == 124) {
+        if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }   # 6.7.23
         STI(S, GTI(S) + 1);
         if (GINFN(S) == 0) {
             ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
@@ -244,7 +245,7 @@ fn _stmt_qmark(S, pair): i64 {
             # bare-statement convention)
             # Not inside an inline replay: its Err jump lands at the replay's end (the call's value), not
             # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13] (Since 6.7.20 no
-            # replayed body holds a `?`: `_fn_inline_decide` keeps it a call. CHANGELOG [6.7.20])
+            # replayed body holds a `?`: `_inl_decide` keeps it a call. CHANGELOG [6.7.20])
             if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
         } else {
             var qsidx = _HTEMP(S);
@@ -364,12 +365,12 @@ fn _masg_stmt(S, term): i64 {
     _tup_drain_push(S, n);
     if (n == 3) {
         EPOPR(S);
-        _masg_store(S, x2);
+        _masg_store(S, x2, fi, 2);
     }
     EPOPR(S);
-    _masg_store(S, x1);
+    _masg_store(S, x1, fi, 1);
     EPOPR(S);
-    _masg_store(S, x0);
+    _masg_store(S, x0, fi, 0);
     return _masg_end(S, term);
 }
 # The callee `fi` (-1: unknown) of `a, b = f();`, cursor on it: a struct- or vector-returning one is
@@ -395,8 +396,17 @@ fn _masg_callee(S, fi, n): i64 {
     _dt_arity_check(S, fi, n);
     return 0;
 }
-# rax into target `x` (`_masg_ix`'s encoding), at its width; none for -1.
-fn _masg_store(S, x): i64 {
+# rax, value `k` of callee `fi` (-1: unknown), into target `x` (`_masg_ix`'s encoding), at its width; none for -1. An
+# f32 element (GFRT -10) widens into an `f64` target and an f64 one rounds into an `f32` target, as any such value does
+# (6.7.23: D2; D20, whose `: (f32, i64)` made an f32 target worth taking — it was refused by name).
+fn _masg_store(S, x, fi, k): i64 {
+    var t = 0;
+    if (x >= 0) { t = GLTYPE(S, x); }
+    elif (x < 0 - 1) { t = GVTYPE(S, 0 - 2 - x); }
+    if (fi >= 0) { if (GFRS(S, fi) == MULTIRET_SID) {
+            if (t == F64_TYID) { if (GFRT(S, fi, k) == 0 - 10) { EF32_TO(S); } }
+            if (t == F32_TYID) { if (GFRT(S, fi, k) == 0 - 9) { EF32_FROM(S); } }
+        } }
     if (x >= 0) { return _asg_store_slot(S, x, 0); }
     if (x < 0 - 1) { return _asg_store_slot(S, 0 - 2 - x, 1); }
     return 0;
@@ -513,8 +523,8 @@ fn _masg_resolve(S, nm, ti, t0, i): i64 {
     if (_masg_kind(S, nm, 0 - 1, ti) == 1) { return 0 - 1; }
     return 0 - 2 - gi;
 }
-# A target that holds no one value: an aggregate, a vector, a u128 / slice pair, an array or an
-# f32 (a local `li`, else the global `nm`) — refused by name. 1 = refused.
+# A target that holds no one value: an aggregate, a vector, a u128 / slice pair or an array
+# (a local `li`, else the global `nm`) — refused by name. 1 = refused.
 fn _masg_kind(S, nm, li, ti): i64 {
     var k = 0;
     var tup = 0;
@@ -523,7 +533,6 @@ fn _masg_kind(S, nm, li, ti): i64 {
         if (GLAEW(S, li) != 0 || GLBARR(S, li) == 1) { k = 5; }
         elif (_is_simd_any(S, lt) == 1) { k = 2; }
         elif (lt < 0) { if (GLAGG(S, li) == 1) { k = 1; tup = _tup_is(S, 0 - lt); } }
-        elif (lt == F32_TYID) { k = 3; }
         elif (GLSPAN(S, li) > 1) { k = 4; if (_slice_lw(S, li) > 0) { k = 6; } }
     } else {
         var gi = _findvar_core(S, nm);
@@ -532,16 +541,14 @@ fn _masg_kind(S, nm, li, ti): i64 {
         if (_arr_gdesc(S, gi) != 0 || _arr_gbare(S, gi) == 1) { k = 5; }
         elif (GVVEC(S, gi) != 0) { k = 2; }
         elif (GVPM(S, gi) == 2) { k = 1; tup = _tup_is(S, gt); }
-        elif (gt == F32_TYID) { k = 3; }
         elif (GVW128(S, gi) == 1) { k = 4; }
         elif (GVPM(S, gi) == 0) { if (L64(_vars_base + gi * 8) == 16) { k = 6; } }
     }
     if (k == 0) { return 0; }
-    var tl = " from a multi-value call - its targets are i64, f64 or bool variables";
+    var tl = " from a multi-value call - its targets are i64, f32, f64 or bool variables";
     if (tup == 1) { _tup_err(S, ti, "cannot re-assign tuple ", nm, " from a multi-value call - capture the call into it whole: `t = f();`"); }
     elif (k == 1) { _tup_err(S, ti, "cannot re-assign struct ", nm, tl); }
     elif (k == 2) { _tup_err(S, ti, "cannot re-assign vector ", nm, tl); }
-    elif (k == 3) { _tup_err(S, ti, "cannot re-assign f32 ", nm, tl); }
     elif (k == 4) { _tup_err(S, ti, "cannot re-assign u128 ", nm, tl); }
     elif (k == 5) { _tup_err(S, ti, "cannot re-assign array ", nm, tl); }
     else { _tup_err(S, ti, "cannot re-assign slice ", nm, tl); }
@@ -1139,6 +1146,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # Expression statements: syscall(...); store8(...);
     # 6.7.14: their `;` through `_expect_step` — an unclosed `syscall(60, 0;` then a `for` stepped the `for`.
     if (typ == 24) { PCMPE(S); _expect_step(S, 5); return 0; }
+    if (_lb_stmt(S, typ) == 1) { return 0; }   # 6.7.23: a lane of a vector the body builds and returns
     if (typ == 26) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 45) { PCMPE(S); _expect_step(S, 5); return 0; }
     if (typ == 46) { PCMPE(S); _expect_step(S, 5); return 0; }
@@ -1357,6 +1365,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         _expect_step(S, 5);
         return 0;
     }
+    if (typ == 199) { _eu_init(S); return 0; }   # 6.7.23: an inline enum's constructor opens (`_eu_init_tok`)
     if (_refuse_nested_fn(S) == 1) { return 0; }   # 6.6.16: a `fn` / `async fn` in a fn body
     if (_stmt_paren_field(S) == 1) { return 0; }   # 6.7.14 (D24 (a)): `(s).m();`, `(s).a = v;` refused
     ERR(S);

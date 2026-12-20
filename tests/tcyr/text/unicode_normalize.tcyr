@@ -1,4 +1,4 @@
-# unicode_normalize.tcyr — v5.8.51 — Unicode 17.0.0 canonical
+# unicode_normalize.tcyr — v5.8.51 — Unicode 18.0.0 canonical
 # normalization (NFC + NFD) regression floor.
 #
 # v5.8.51 ships NFC + NFD only. NFKC + NFKD are NOT implemented at this
@@ -401,7 +401,7 @@ var k_nbsp = str_from("a\xC2\xA0b");                # U+00A0 NO-BREAK SPACE
 assert_eq(str_eq(str_normalize(k_nbsp, NFKC), str_from("a b")), 1, "NFKC: NBSP → SPACE");
 
 # 18-cp record (U+FDFA Arabic ligature صلى الله عليه وسلم) — exercises
-# the longest compat decomposition in UCD 17.0.0. Decomposes to 15
+# the longest compat decomposition in UCD 18.0.0. Decomposes to 15
 # Arabic letters (2 bytes each in UTF-8) + 3 ASCII spaces = 33 bytes.
 var k_fdfa = str_from("\xEF\xB7\xBA");              # U+FDFA
 var k_fdfa_nfkd = str_normalize(k_fdfa, NFKD);

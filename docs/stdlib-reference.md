@@ -321,6 +321,8 @@ Formatting and printing utilities. Includes: string, vec.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fmt_int` | `fmt_int(n)` | Print decimal to stdout |
+| `fmt_int_fd` | `fmt_int_fd(fd, n)` | Print decimal to a file descriptor |
+| `efmt_int` | `efmt_int(n)` | Print decimal to stderr |
 | `fmt_hex` | `fmt_hex(n)` | Print hex (no prefix) |
 | `fmt_hex0x` | `fmt_hex0x(n)` | Print hex with 0x prefix |
 | `fmt_bool` | `fmt_bool(b)` | Print "true" or "false" |
@@ -328,8 +330,41 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_byte` | `fmt_byte(b)` | Print byte as 2-digit hex |
 | `fmt_int_buf` | `fmt_int_buf(n, buf) → len` | Integer to buffer |
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
+| `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
+| `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
 | `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
 | `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
+
+`fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
+f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one
+(`0.2`, `0.4`), and a tie at 0 decimals did not go to the even number (3.5 was `3.0`, now `4.0`). The layout is their
+own and did not change; it differs from `{:.N}` (`fmt_float_fixed`, below) in four places:
+
+- there is always a point and a digit after it: 2.5 at 0 decimals is `2.0`, not `2`;
+- from 1e20 up the form is `1.0e+20`, not every integer digit;
+- digits past the 18th decimal are `0`: 0.1 at 20 is `0.10000000000000000600`;
+- a NaN prints its sign bit, `nan` or `-nan` (x86's `0.0 / 0.0` has it set), not `NaN`.
+
+### float_text.cyr (6.7.23)
+
+The decimal text of an f64 / f32, as Rust and serde_json write it: the value rounded ONCE, half to even, at any number
+of decimals, or the shortest digits that read back to it. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which
+brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer, with a layout of its own: at
+most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with its sign, and an exponent form from 1e20.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `fmt_float_fixed` | `fmt_float_fixed(sb, x, decimals) → 0` | Append `x` to a string builder as Rust's `{:.N}`: `2.5` at 0 is `2`, `0.1` at 20 is `0.10000000000000000555`, `1e20` at 1 is `100000000000000000000.0`. `-` before every negative value, `-0.0` and one that rounds to zero included; `NaN`, never signed; `inf` / `-inf`; no point at 0 decimals; `decimals < 0` reads as 0. A refused grow ends the process, as `str_builder_add`'s does |
+| `fmt_float_fixed_a` | `fmt_float_fixed_a(a, sb, x, decimals) → 0/-1` | The same through Allocator `a`: -1, the builder unchanged, when the grow is refused |
+| `fmt_float_fixed_buf` | `fmt_float_fixed_buf(x, buf, decimals) → len` | The same text at `buf`, no NUL. Touches exactly the bytes it returns, at most 311 + `decimals` |
+| `fmt_float_exp` / `_a` / `_buf` | as the fixed forms | Rust's `{:.Ne}`: `decimals` + 1 significant digits, `e`, the exponent with no `+` and no padding — `1.234e-5`, `1.000e3`, `0.00e0`; the same signs and specials. At most 8 + `decimals` bytes |
+| `fmt_f32_fixed` / `fmt_f32_exp`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern (the low 32 bits, what `f32_from` gives), printed from its own exact value: `0.1f32` at 10 is `0.1000000015`. At most 41 + `decimals` / 7 + `decimals` bytes |
+| `fmt_float_debug` | `fmt_float_debug(sb, x) → 0` | The shortest digits that read back to `x`, the closest to its value among them, as Rust's `{:?}`: positional from 1e-4 to below 1e16 with at least one fraction digit (`1.0`, `0.0001`), else `1e16`, `9.999999999999999e-5`, `5e-324`; `NaN`, never signed; `inf` / `-inf`; `-0.0`. An exact tie between the two closest goes up, as in Rust |
+| `fmt_float_display` | `fmt_float_display(sb, x) → 0` | The same digits as Rust's `{}`: always positional, no `.0` — `1`, `0.1`, `-0`, 327 bytes for `-5e-324` |
+| `fmt_float_serde` | `fmt_float_serde(sb, x) → 0` | serde_json's text: positional from 1e-5 to below 1e16 (an f32: 1e-6, 1e13) with the `.0`, else `1e+16`, `1.5e-6`; `null` for a NaN or an infinity. An exact tie goes to the even digit, so 2^-25 is `2.9802322387695312e-8` here and `...313e-8` above |
+| `_a` / `_buf` of the three | `(a, sb, x) → 0/-1` / `(x, buf) → len` | As the fixed forms. `_buf` writes at most 24 / 327 / 24 bytes |
+| `fmt_f32_debug` / `fmt_f32_display` / `fmt_f32_serde`, `_a` / `_buf` | as the f64 forms | `x` is a binary32 pattern, printed with its OWN shortest digits: 0.1f32 is `0.1`. At most 19 / 48 / 16 bytes |
+| `fmt_float_digits_buf` / `fmt_f32_digits_buf` | `(x, buf, tie_even, exp) → count` | The shortest digits of `x` without its sign, for another layout: at most 17 / 9, and `exp[0]` gets the first one's decimal exponent (12.5: `125`, 1; zero: `0`, 0). `tie_even`: 1 as serde_json, 0 as Rust. A NaN or an infinity: 0, nothing written |
 
 ### args.cyr
 
@@ -898,7 +933,8 @@ in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it li
 allocation. Two threads may compile at once, and match at once with a program each. To share one
 program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
 answer the groups in the caller's `caps`; every call takes a program of either compile. A pattern
-whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit).
+whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit; the two marks of a
+repeat whose body can match empty are not counted).
 
 A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
 is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
@@ -909,11 +945,19 @@ answers -1 (`(a){0,2}(b)` over `"b"`, and any group under `{0}`), and the groups
 numbers. A tenth `(` is refused. Through 6.7.21 each copy was a group of its own, so `b` was group 3
 there and `(a){10}` was refused.
 
+An iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there and keeps its groups (6.7.23, the
+user's decision D8, 2026-12-19; PCRE2's rule). `(a??)*` over `"a"` matches 0-0, as its first iteration takes
+nothing, and `(a*)*` over `""` has group 1 at 0-0; they were 0-1 and unset. `(a*)*b` over `"aab"` leaves group 1 at
+2-2, the last iteration, which took nothing. Only a repeat with no upper bound over something that can match empty
+is concerned. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
+is refused. The matcher's buffers and its time for a byte grow with that depth.
+
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
 class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.
 The pattern must be valid UTF-8, or the compile answers 0; the text is read as `lib/unicode` reads
-it, a byte that starts no character being U+FFFD, one for each byte.
+it, strictly: a bad sequence is one U+FFFD and one step (6.7.23; a character cut short was one step a
+byte).
 
 ---
 
@@ -1001,6 +1045,7 @@ peer is standalone, so these exist on no other target:
 | `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | 6.7.22 — Linux's four arguments (it took three and only polled): at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ agnos never frees an instance's watch list: keep one per process |
 | `sys_sock_connect_dl` | `sys_sock_connect_dl(dst_ip, dst_port, src_port, ms) → conn_id/-1` | 6.7.22 (agnos 1.57.18, #47 with `SC_TIMED`) — `sys_sock_connect` bounded by `ms`: > 0 at most that long (and ~8 s), < 0 the ~8 s alone, 0 no wait at all — the id at once, then `EPOLLOUT` on `EP_TCP \| id` is connected and `EPOLLERR` / `EPOLLHUP` refused. -1 is a refusal and a deadline alike; `net_connect_nb` tells them apart. An older kernel ignores `ms` |
 | `sys_power_source` | `sys_power_source() → word/-1` | 6.7.22 (agnos 1.57.18, #114) — what the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
+| `sys_boot_kernel` | `sys_boot_kernel(op, fd) → word / 0 / -1..-8` | 6.7.23 (agnos 1.57.20, #116) — the boot partition's kernel. `BKO_STATE`: a word of `BKS_*` bits (test a bit, never the whole word), negative only on a kernel before 1.57.20; `fd` is ignored. `BKO_INSTALL`: the kernel in the open regular file `fd` is written, read back and compared, and tried once at the next boot → 0, or the negative of a `BKE_*` (`BKE_ARG` 1, `BKE_IMAGE` 2, `BKE_ESP` 3, `BKE_TRIAL` 4, `BKE_SPACE` 5, `BKE_IO` 6, `BKE_BUSY` 7, `BKE_LOADER` 8). It becomes the default only if it comes up; nothing confirms it from user space |
 | `sys_getpeername` / `sys_getsockname` | `(fd, addr, addrlen) → 0/-1/-38` | v6.6.7 — the portable pair on agnos, via #106 (peer) and the bind stash (local; a client conn has no local port on agnos → -38) |
 
 The reverse direction (6.7.9): the agnos peer declares `sys_ioctl(fd, request, argp)` and
@@ -1338,10 +1383,10 @@ Scalar f64 math, SIMD vector types, matrices/linear algebra, and big numbers.
 Scalar f64 primitives that stayed in the stdlib after the v6.1.26 **ganita
 carve**: the `F64_*` bit-pattern constants, comparison / rounding / clamping
 ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
-binary32 forms, 6.7.21), Rust's f64 / f32 surface (the class tests, `copysign`,
+binary32 forms, 6.7.21), the fused multiply-add (`f64_fma`, 6.7.23), Rust's f64 / f32 surface (the class tests, `copysign`,
 `sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
 `u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
-gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values are f64 **bit
+gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f64 **bit
 patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
@@ -1389,6 +1434,7 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` |
 | `f32_fmod` | `f32_fmod(x, y) → i64` | 6.7.21 — binary32 (the bits in the low 32, as `f32_from` gives them; the high half is ignored): C's `fmodf`, the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact: both widen to f64, the f64 core runs, the result narrows without rounding |
 | `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) |
+| `f64_fma` | `f64_fma(a: f64, b: f64, c: f64) → f64` | 6.7.23 — C's `fma`, Rust's `mul_add`: a·b + c rounded ONCE, to nearest, ties to even, a subnormal result too (`a * b + c` rounds twice). The **same bits on every target**: FMA3's `vfmadd231sd` where the x86_64 CPU has it and the OS saves the AVX state, `fmadd` on aarch64, integer code elsewhere. An exact cancellation is +0; a negative product too small for a double, plus +0, is -0; every NaN result (a NaN operand, inf · 0, inf − inf) is `0xFFF8000000000000` |
 | `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal` | `(x) → 0 / 1` | 6.7.21 — Rust's class tests, on the bits: a NaN (quiet or signalling, either sign); neither infinite nor NaN; ±inf; normal (not ±0, a subnormal, ±inf or a NaN) |
 | `f64_copysign` | `f64_copysign(x, y) → i64` | 6.7.21 — \|x\| with y's sign bit (a NaN's sign too) — Rust's `copysign` |
 | `f64_sin_cos` | `f64_sin_cos(x) → (f64, f64)` | 6.7.21 — Rust's `sin_cos`: `var s, c = f64_sin_cos(x);` binds two `f64`s, the bits `f64_sin` / `f64_cos` give (the same polyfills, on every target) |
@@ -1406,7 +1452,10 @@ the `_f64_trig_*` fns — remain private.)
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
-| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag; on success `*out` is exactly `f64_parse(s)` |
+| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag: 1 and `*out` (8 bytes) is exactly `f64_parse(s)`, or 0 with `*out` unchanged when `s` does not start with a number — a digit, a `.` with a digit after it, or the strict `nan` / `inf`, after spaces / tabs and one sign (6.7.23: `"null"`, `"north"` and `"."` answered 1 with 0.0) |
+| `f32_parse` / `f32_parse_n` / `f32_parse_ok` | `(s)` / `(s, n)` / `(s, out) → i64` | 6.7.23 — the decimal rounded ONCE to the nearest binary32 (ties to even), as its pattern in the low 32 bits: serde_json's `float_roundtrip`, C's `strtof`, Rust's `parse::<f32>`. The grammar, the bounds and the `_ok` flag are `f64_parse*`'s; `nan` → `0x7FC00000`, `inf` → `0x7F800000` / `0xFF800000`; `f32_parse_ok` stores 8 bytes. `f32_from(f64_parse_n(s, n))` rounds twice: it reads `1.0000000596046448` as 1.0 (`0x3F800001` is nearer), `3.4028235677973366e38` as +inf (f32::MAX) and `7.038531e-26` one ulp high |
+| `f32_from_i64` / `f32_from_u64` | `(n) → i64` | 6.7.23 — Rust's `n as f32` from an i64 / a u64: rounded once, ties to even, the pattern. `f32_from(f64_from(n))` rounds twice past 2^53: 1152921573326323713 is `0x5D800001`, not `0x5D800000` |
+| `f16_from` / `f16_to` | `(x: f32) → i64` / `(h) → f32` | 6.7.23 — binary16 (half precision), for GPU image and vertex formats: an f32 rounded to the nearest binary16, ties to even, as its pattern in the low 16 bits, and the pattern's f32, exact and typed. Subnormals, infinities and signed zeros included; a NaN stays one, quieted. The same bits on every target. |
 | `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
 | `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
 | `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |
@@ -1460,7 +1509,7 @@ The surface spans four vector families plus flat-array packed verbs:
 - **f32v4 (4-lane) / f32v8 (8-lane, 256-bit AVX2 on x86)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. On aarch64, f32v8 routes through native f32v4 NEON (native 256-bit is x86-AVX2-only).
 - **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32/i64; there is no 8-bit vector multiply), the bitwise `iv_and`/`iv_or`/`iv_xor`, the logical shifts `iv_shr`/`iv_shl` by one count for every lane (1-byte lanes included; a count written as a number must be below the lane's bits, a computed one wraps at the lane width), the 16-entry byte lookup `iv_tbl8` (`dst[i] = table[idx[i] & 15]`; SSSE3 on x86, as `iv_dp8`) — these six since 6.7.22, with `_and`/`_or`/`_xor`/`_shr`/`_shl` wrappers on all eight signed and unsigned types and `i8v16_tbl`/`u8v16_tbl` — and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop; exact on every target, the i32 sum wrapping past ±2^31; on x86 it needs SSE4.1 — `pmovzxbw` / `pmovsxbw` since 6.7.19, as `iv_mul` on 32-bit lanes needs `pmulld` — where it needed SSSE3).
 - **flat-array packed verbs** — `f32v_*`/`f64v_*`/`iv_*` (and the 256-bit `f32v8_*`/`f64v256_*`) over `(&dst, &a, &b, n)` pointer+count arguments: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`, and for `iv_*` `and`/`or`/`xor`/`shr`/`shl`/`tbl8`. Every verb runs on every backend (the cx bytecode oracle lowers them to per-lane scalar loops), and `n` is exact on every target — the packed loop covers the whole registers and a scalar tail the rest, so exactly `n` elements are read and written and a dot sums exactly `n` products. A literal `n` that is a multiple of the lanes emits no tail. Until 6.7.19 x86 and aarch64 rounded `n` up to the lane count, writing up to 3 (`f64v256_*`) or 15 (`iv_*` on bytes) elements past `dst`. `iv_dp8` is exact on every target: until 6.7.19 x86 summed each adjacent pair of u8 × i8 products in a saturating i16 (`pmaddubsw`), so a pair sum past ±32767 clamped (sixteen 255 × 127 pairs gave 262136 on x86, 518160 on aarch64 and cx); and cx returned the whole i64 sum where x86 and aarch64 wrap the i32 (70000 × 255 × -128: -2284800000 on cx, 2010167296 natively). The float VALUES are not identical on every target — two known divergences:
-  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86 and cx; `f32v8_fma` is the reverse, fused (`vfmadd231ps`) on x86 and `fmul` + `fadd` on aarch64 and cx (see `docs/development/issues/2026-11-15-no-scalar-fma.md`).
+  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86 and cx; `f32v8_fma` is the reverse, fused (`vfmadd231ps`) on x86 and `fmul` + `fadd` on aarch64 and cx. For one scalar, `f64_fma` ([math.cyr](#mathcyr), 6.7.23) rounds once on every target.
   - **A float dot's summation order is the target's**: lane accumulators reduced at the end on x86 and aarch64, one running sum on cx, so its last bits can differ.
 
 | Function | Signature | Description |
@@ -1755,6 +1804,47 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 | `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
 | `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds, chrono's form |
 
+### chrono_tz.cyr (6.7.23)
+
+Local time: the zone `TZ` or `/etc/localtime` names, an instant's offset / daylight flag / abbreviation, and the
+conversion both ways. Opt-in (`include "lib/chrono_tz.cyr"`; not in the `[deps].stdlib` auto-prepend): `chrono.cyr`
+stays UTC. Includes: syscalls, alloc, string, io, chrono.
+
+A zone is a handle, and **0 is UTC**, which every call takes: a host with no zone data needs no `#ifdef`. `TZ` is read
+in POSIX's order and as glibc reads it: unset is `/etc/localtime`; empty is UTC; else, one leading `:` dropped, a TZif
+file (RFC 9636, versions 1 to 4; an absolute path, or a name under `$TZDIR` or `/usr/share/zoneinfo`) and, when none
+loads, a POSIX TZ string (`EST5EDT,M3.2.0,M11.1.0`, `<+0530>-5:30`); anything else is UTC. A zone is one block, read
+once and never written again, so threads may share it.
+
+| Target | `TZ` unset | `Area/City` | Abbreviation |
+|--------|------------|-------------|--------------|
+| Linux, macOS | `/etc/localtime` | the system's zone files | the zone's (`EDT`) |
+| Windows | the system zone, every year's rule as Windows itself applies it | UTC, unless `TZDIR` names a directory of zone files | the system zone's long, localized name (`Pacific Standard Time`): Windows has no short one |
+| agnos | UTC | UTC | a POSIX string's, else `UTC` |
+| cx | the host's, read through cxvm (UTC on a Windows host) | the same | the zone's |
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `tz_load` / `tz_load_a` | `tz_load() → tz` / `tz_load_a(a) → tz` | The zone this process's `TZ` names, on the default allocator / through `a`. Call it once, at start. 0 is UTC, and the answer when nothing usable is named or an allocation is refused |
+| `tz_load_spec` / `tz_load_spec_a` | `tz_load_spec(spec) → tz` / `tz_load_spec_a(a, spec) → tz` | The zone a `TZ` value names (0: as `TZ` unset), for a zone the program chose: `"Europe/Paris"`, a path, a POSIX string |
+| `tz_parse_tzif` / `tz_parse_tzif_a` | `tz_parse_tzif(buf, len) → tz/0` | A TZif file's bytes as a zone; 0 when they are not a usable one. Touches no file; `buf` may be freed after |
+| `tz_parse_posix` / `tz_parse_posix_a` | `tz_parse_posix(s, len) → tz/0` | A POSIX TZ string as a zone, or 0. One naming daylight time with no dates takes the US rules |
+| `tz_free_a` | `tz_free_a(a, tz) → 0` | The zone back to the Allocator that made it; its abbreviations go with it |
+| `tz_offset_at` | `tz_offset_at(tz, epoch, out) → 0` | `{offset, isdst, abbr}` at a UTC instant, in the 24 bytes at `out`: seconds east of UTC, 1 in daylight time, a C string that lives as long as the zone. That is `%z` and `%Z` |
+| `tz_date_at` | `tz_date_at(tz, epoch, out) → out` | The local `{year, month, day, hour, min, sec}`, `epoch_to_date`'s shape, in the caller's 48 bytes. Allocates nothing |
+| `tz_epoch_from_local` | `tz_epoch_from_local(tz, year, month, day, hour, min, sec, out) → 0/err` | The epoch of a local date and time (`touch -t`). A time that happens twice is the **first**, the earlier offset's; one the clock skipped is `TZ_ERR_GAP` (-2), as GNU `touch -t` refuses it; a field out of range (a second of 60, February 30) or an epoch past i64 is `TZ_ERR_INVALID` (-1). On an error `out` is unchanged |
+
+**Privilege and untrusted files.** In a set-id process (`AT_SECURE` on Linux, or a real id that is not the effective one)
+`tz_load` ignores `TZ` and `TZDIR`, which are the invoker's, and reads `/etc/localtime`; a spec the program passes to
+`tz_load_spec` there may name only `/etc/localtime` or a file under `/usr/share/zoneinfo`. Everywhere a file must be a
+regular one of 1 to 65,536 bytes and is opened non-blocking, so a FIFO, a device or a huge file in `TZ` is UTC at once.
+
+Differences from glibc: text after a complete TZ string, or a rule with no end date, is refused (UTC) where glibc keeps
+the part before it; the leap seconds of a `right/` file are skipped; a string naming daylight time with no dates
+(`XST8XDT`) keeps its own offsets and names past the last transition of `posixrules`, where glibc answers that file's
+zone (`EDT`). The bayan fold's `bayan_tz_*` is an older reader of the same formats without the abbreviation, the
+local-to-epoch direction or a Windows zone; the two share no name.
+
 ### flags.cyr
 
 getopt-long-shaped CLI flag parser with bool/int/string/list flag types. Includes: alloc, string, syscalls.
@@ -1839,23 +1929,34 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 
 ## Unicode
 
-### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr
+### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr · unicode/properties.cyr · unicode/utf8.cyr
 
-Unicode 17.0.0 data, from the UCD, as three modules over generated tables
-(`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_normalize_data.cyr`, decoded by
-`unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
+Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as four modules over generated tables
+(`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_cased_data.cyr`, `_normalize_data.cyr`,
+`_properties_data.cyr`, decoded by `unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
 forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str` themselves.
+
+UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
+`String::from_utf8_lossy` does: an overlong form, a surrogate, a value past U+10FFFF and a character
+cut short are not UTF-8, and each **bad sequence** — the bytes that could still have begun a character,
+1 to 3 of them, or one byte that could not — is one U+FFFD. Through 6.7.22 overlong forms, surrogates and
+leads up to F7 were decoded, and a character cut short gave one U+FFFD a byte. `utf8.cyr` has the decoder
+itself, with no tables and no allocation.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `unicode_decode_utf8` | `unicode_decode_utf8(src, off, src_len, cp_out) → n` | The code point at byte offset `off` into the i64 at `cp_out`: `n` is its bytes, 1..4. A bad sequence stores U+FFFD and returns `-n`, its bytes (1..3): go on at `off + n`. 0 when `off` is outside the text (6.7.23) |
+| `unicode_utf8_valid` | `unicode_utf8_valid(src, src_len) → 0/1` | Is the whole text well-formed UTF-8? (6.7.23) |
 | `unicode_category` | `unicode_category(cp) → gc` | GeneralCategory, 0..29 (`GeneralCategory` enum); `GC_CN` (29) for an unassigned code point |
+| `unicode_is_alphabetic` / `unicode_is_whitespace` / `unicode_is_numeric` | `(cp) → 0/1` | Alphabetic, White_Space, and the numbers (general category Nd, Nl or No): the answers of Rust's `char::is_alphabetic`, `is_whitespace` and `is_numeric`. 0 for a `cp` that is no code point. In `unicode/properties.cyr` (6.7.23) |
+| `unicode_is_cased` / `unicode_is_case_ignorable` | `(cp) → 0/1` | The Cased and Case_Ignorable properties, which settle a final sigma; `ʰ` has both. In `unicode/properties.cyr` (6.7.23) |
 | `unicode_to_upper` / `unicode_to_lower` / `unicode_to_title` | `(cp) → cp` | Simple 1:1 case mapping; `cp` unchanged when none |
 | `unicode_fold` | `unicode_fold(cp, out_buf, cap) → n` | Full case folding (CaseFolding.txt C + F, no Turkish `T`): 1–3 code points into `out_buf` (i64 slots); 0 if `cap < 3` |
-| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string, each code point simple-mapped (the byte length may change; an invalid byte becomes U+FFFD; `ß` stays `ß` — use `unicode_fold` for full folding); 0 when an allocation is refused |
+| `str_lower_unicode` / `str_upper_unicode` | `(s) → Str` | New string. `str_lower_unicode` is the full Unicode lowercase (6.7.23), as Rust's `str::to_lowercase`: `İ` becomes `i̇` (i, U+0307) and a `Σ` that ends a word `ς`; `unicode_to_lower` stays 1:1. `str_upper_unicode` maps each code point by `unicode_to_upper` (`ß` stays `ß` — use `unicode_fold` for full folding). The byte length may change; a bad sequence becomes one U+FFFD; 0 when an allocation is refused |
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |
-| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A byte that is not UTF-8 becomes U+FFFD |
+| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A bad sequence becomes one U+FFFD |
 | `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both; 0 too when an allocation is refused |
 
 ## Collections (additional)
@@ -2062,6 +2163,11 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_get_last_error` | `tls_native_get_last_error(ctx) → code` | Last error (`TLS_ERR_*`) |
 | `tls_native_get_key_algo` | `tls_native_get_key_algo(ctx) → algo` | Peer's signature algorithm (ECDSA/RSA/Ed25519) |
 | `tls_native_get_group` | `tls_native_get_group(ctx) → group` | Selected ECDH group — x25519, secp256r1 or secp384r1, both versions and roles (6.6.15; a TLS 1.2 client: the ServerKeyExchange's) |
+
+**Why a peer was refused (6.7.23).** After `sigil_observability_enable()` (off until then) each refused certificate, host
+name or handshake signature is one WARN event in sakshi's log with its reason, a client's naming the host it was given:
+`tls_native server certificate: a CA of its chain has expired or is not valid yet: example.com`. A failure of the machine (the
+clock, memory) is an ERROR. The `TLS_ERR_*` codes are the same either way; the libssl backend logs nothing.
 
 **Record layer:**
 
@@ -2463,16 +2569,17 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.7.9): **63 of the 106 `lib/*.cyr` modules** have their
-> own section here, plus the three public `lib/unicode/` modules (whose four data / decoder
+> **Coverage note** (re-derived at 6.7.23): **67 of the 113 `lib/*.cyr` modules** have their
+> own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 43 modules without a section are so by design:
-> - **Folded sibling distfiles** — all **12** (listed above); the canonical API for each lives in
->   its own repo.
-> - **Platform sub-modules** — 25 per-OS / per-target peers plus the six `tls_native_*` splits
+> not `lib/*.cyr` files. The 46 modules without a section are so by design:
+> - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
+>   canonical API for each lives in its own repo.
+> - **Platform sub-modules** — 26 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
+> - **An internal leaf** — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share: no public fn of its own.
 >
 > Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.
 >

@@ -3,14 +3,26 @@
 # ================================================================
 # Split from parse/expr.cyr at 6.7.18, unchanged; parse.cyr includes parse/expr/ in source order. CHANGELOG [6.7.18]
 
+# A float builtin's binary64 argument, in rax: an f32 value widens (6.7.23, the user's D2), as into a user fn's `f64`
+# parameter — `f64_sqrt(x)` with `x: f32` took the root of x's 32 bits. An integer constant warns, as it does there
+# (kind 4, 6.7.11): `f64_sqrt(4)` is 2^-536. Not f64_from's integer, nor f32_to's binary32, where a hex pattern is the
+# idiom. CHANGELOG [6.7.23]
+fn _fb_arg(S): i64 {
+    var t = GTI(S);
+    PCMPE(S);
+    _IFS_CHECK(S, 1, t);
+    if (_flt_slot(S, F64_TYID) == 1) { SESTYPE(S, F64_TYID); }
+    return 0;
+}
 # f64 binary ops
 fn PF64BIN(S, tok): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
-    PCMPE(S); EPUSHR(S);
+    _fb_arg(S);
+    var fa = EFSPILL(S, 1);
     _expect_step(S, 31);
-    PCMPE(S);
-    EMIT_F64_BINOP(S, tok - 62);
+    _fb_arg(S);
+    EMIT_F64_BINOP(S, tok - 62, fa);
     _expect_step(S, 11);
     return 0;
 }
@@ -18,15 +30,11 @@ fn PF64BIN(S, tok): i64 {
 fn PF64CMP(S, tok): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
-    PCMPE(S); EPUSHR(S);
+    _fb_arg(S);
+    var fa = EFSPILL(S, 1);
     _expect_step(S, 31);
-    PCMPE(S);
-    EPOPC(S); EPUSHR(S);
-    # At this point x1 = a, stack = [b], x0 (/ rax on x86) = b.
-    # v5.6.12: f64 compare — per-arch raw FCMP/UCOMISD + SETcc chain.
-    _IR_REC0(S, IR_RAW_EMIT);
-    # v5.11.38 path-A: f64 cmp dispatch lives in <backend>/emit.cyr.
-    EF64_CMP(S, tok);
+    _fb_arg(S);
+    EF64_CMP(S, tok, fa);
     _expect_step(S, 11);
     # v6.4.56 D3 — the result is an i64 BOOLEAN, not a float. Without this the
     # builtin leaked its last operand's F64_TYID, mis-routing an outer
@@ -144,7 +152,9 @@ fn _simd_tail(lanes): i64 {
 # vector intrinsic, which comes through here too. CHANGELOG [6.7.22]
 var _simd_kts = 0;
 var _simd_kte = 0;
-fn _simd_args(S, k): i64 {
+fn _simd_args(S, k): i64 { return _simd_args_f(S, k, 0 - 1); }
+# ... argument `fs` of them a scalar f64 (the factor of f64v_scale / f64v_axpy / f64v256_scale: `_fb_arg`), -1 none.
+fn _simd_args_f(S, k, fs): i64 {
     var vb = GFLC(S);
     _SIMD_RESERVE(S, vb, k);
     var i = 0;
@@ -152,7 +162,7 @@ fn _simd_args(S, k): i64 {
     var te = 0;
     while (i < k) {
         ts = GTI(S);
-        PCMPE(S);
+        if (i == fs) { _fb_arg(S); } else { PCMPE(S); }
         te = GTI(S);
         _SIMD_STASH(S, vb + i);
         _expect_step(S, 31);
@@ -260,6 +270,57 @@ fn _iv_shift(S, op): i64 {
 # ⚠ `_AARCH64_BACKEND == 0` IS NOT AN x86 TEST — cx sets it to 0 as well, which is why the
 # byte-pattern passes already run on cx. Both tests are required. PE and Mach-O are x86-64 with
 # the same rbp frame and share x86/float.cyr, so they take this path with no target-specific code.
+# (The body above reads the caller's local in place of the parameter only while nothing can have written that local.)
+# ⛔ 6.7.23 — A VECTOR PARAMETER IS THE VALUE THAT WAS PASSED. Only a store to the parameter's own slot dropped the
+# redirect, so a body that wrote the CALLER's variable first — through a pointer it was also given, or in a fn it calls —
+# read the new value: `fn g(a: f64v2, p): f64v2 { var r: f64v2; store64(p, 0); f64v_add(&r, &a, &a, 2); return r; }`
+# called `g(v, &v)` gave 0 for lane 0, on x86 alone, and with no `#inline`: a fn with a vector parameter is replayed
+# unasked. 1 = the replayed body's tokens before `e` write nothing but the body's own locals and globals by name: no
+# raw store, no syscall, no call, no store through a pointer, a field or a subscript, no vector builtin whose
+# destination is not `&name`. CHANGELOG [6.7.23]
+fn _prov_calm(S, e): i64 {
+    if (_inl_end < 0) { return 0; }
+    var i = GFBS(S, _inl_rfi);
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        if (t == 26 || t == 45 || t == 46 || t == 47) { return 0; }
+        if (t == 24 || t == 137) { return 0; }
+        if (t == 10) {
+            var p = TOKTYP(S, i - 1);
+            if (p == 2 || p == 20 || p == 39 || p == 152) { return 0; }   # `f(`, `f<T>(`
+            if (IS_VALUE_BUILTIN(p) == 0) { if (TOKNAME_BUILTIN(p) != 0) { if (_prov_dst_ok(S, i + 1) == 0) { return 0; } } }
+        }
+        if (t == 4) { if (_prov_named(S, i) == 0) { return 0; } }
+        i = i + 1;
+    }
+    return 1;
+}
+# ⛔ 6.7.23 — NOR A VECTOR BUILTIN WHOSE DESTINATION IS A REDIRECTED PARAMETER. `f64v_add(&a, &a, &b, 2);` written twice in a
+# body over its own `a` read the caller's variable both times, for `&a` was "a name of the body's own" and no store to
+# the slot went through `_prov_kill`: {11, 22} for {21, 42}, f64v2 and f32v4, and the same after `f64v_sqrt(&a, &a, 2)`.
+# 1 = the destination that starts at token `i` is `&name`, and the name no parameter read through. CHANGELOG [6.7.23]
+fn _prov_dst_ok(S, i): i64 {
+    if (TOKTYP(S, i) != 27) { return 0; }
+    if (TOKTYP(S, i + 1) != 2) { return 0; }
+    var li = FINDLOCAL(S, TOKVAL(S, i + 1));
+    if (li < 0) { return 1; }
+    if (li == _prov_s0 || li == _prov_s1) { return 0; }
+    return 1;
+}
+# 1 = the `=` at token `i` stores to a plain name: `var x =`, `var x: T =`, `x =`, `x op=`.
+fn _prov_named(S, i): i64 {
+    var k = i - 1;
+    while (k > 0) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 13 || t == 14) { k = k + 1; break; }
+        if (t == 3) { return 1; }
+        k = k - 1;
+    }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    var n = TOKTYP(S, k + 1);
+    if (n == 41 || n == 28 || n == 10) { return 0; }
+    return 1;
+}
 fn _try_vec_direct(S, op, dbl, lanes): i64 {
     if (_AARCH64_BACKEND != 0) { return 0; }
     if (_TARGET_CX != 0) { return 0; }
@@ -275,9 +336,11 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
     if (TOKTYP(S, d_t + 8) != 31) { return 0; }
     if (TOKTYP(S, d_t + 9) != 1) { return 0; }
     if (TOKTYP(S, d_t + 10) != 11) { return 0; }
-    # The lane count must be exactly the 16 bytes one xmm holds. Anything else is a real batch
-    # and must keep the loop.
-    if (TOKVAL(S, d_t + 9) != lanes) { return 0; }
+    # The lane count must be exactly the 16 bytes one xmm holds, or (6.7.23) the 32 of two: four f64 lanes or eight
+    # f32 ones, on 256-bit locals, took the pointers and the loop for two iterations. Anything else is a real batch and
+    # must keep the loop.
+    var n = TOKVAL(S, d_t + 9);
+    if (n != lanes && n != lanes * 2) { return 0; }
     var d_r = FINDLOCAL(S, TOKVAL(S, d_t + 1));
     var d_a = FINDLOCAL(S, TOKVAL(S, d_t + 4));
     var d_b = FINDLOCAL(S, TOKVAL(S, d_t + 7));
@@ -293,15 +356,24 @@ fn _try_vec_direct(S, op, dbl, lanes): i64 {
     # the copy rather than reading a stale value.
     # ⚠ SOURCES ONLY. The destination is the callee's own scratch, never a bound param, and
     # redirecting a WRITE would scribble on the caller's variable.
-    d_a = _prov_src(d_a);
-    d_b = _prov_src(d_b);
-    # ⚠ ALL THREE must be 128-bit vector locals. The loop form is bounded by `n` and merely
-    # over-reads a too-small slot; the direct form writes 16 bytes UNCONDITIONALLY, so a 1-slot
+    if (_prov_calm(S, d_t) == 1) {
+        d_a = _prov_src(d_a);
+        d_b = _prov_src(d_b);
+    }
+    # ⚠ ALL THREE must be vector locals of the width written. The loop form is bounded by `n` and merely
+    # over-reads a too-small slot; the direct form writes 16 (32) bytes UNCONDITIONALLY, so a 1-slot
     # i64 local would smash its neighbour.
-    if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
-    if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
-    EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    if (n == lanes) {
+        if (_is_simd128(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd128(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT(S, op, d_r, d_a, d_b, dbl);
+    } else {
+        if (_is_simd256(S, GLTYPE(S, d_r)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_a)) == 0) { return 0; }
+        if (_is_simd256(S, GLTYPE(S, d_b)) == 0) { return 0; }
+        EMIT_VEC_DIRECT2(S, op, d_r, d_a, d_b, dbl);
+    }
     STI(S, d_t + 11);   # consume `&r , &a , &b , N )`
     return 1;
 }
@@ -434,7 +506,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 129) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = _simd_args(S, 3);
+        var vbase = _simd_args_f(S, 3, 2);
         EMIT_F64V_SCALE(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -443,7 +515,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 130) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = _simd_args(S, 3);
+        var vbase = _simd_args_f(S, 3, 2);
         EMIT_F64V_AXPY(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -451,6 +523,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     # ret2(a, b) — return two values in rax:rdx
     if (ptyp == 97) {
         var r2ti = GTI(S);
+        var r2v = 0;
         var r2en = _err_n;
         var r2out = _ret2_ctx(S, r2ti);      # 6.7.13: no landing outside a fn
         _refuse_async_mv_body(S, GTI(S), 2);   # 6.7.11: a Future carries one i64
@@ -458,12 +531,14 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 10);
         # 6.7.21 (D8): an f32 instance's `(T, ..)` element rounds an f64 value here as `return (a, b);`'s does — ret2
         # handed back the f64's binary64 bits as the f32 (`_mret_f32_round`). CHANGELOG [6.7.21]
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 0);
+        _mret_f32_round(S, 0, r2v);
         EPUSHR(S);
         _expect_step(S, 31);
+        r2v = GTI(S);
         PCMPE(S);
-        _mret_f32_round(S, 1);
+        _mret_f32_round(S, 1, r2v);
         # rax = b, stack = a → mov rdx, rax; pop rax
         EMOVRDXRAX(S);
         EPOPR(S);
@@ -474,7 +549,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         return 0;
     }
     # f64_atan(x) — v5.11.37 path-A: dispatch lives in <backend>/emit.cyr.
-    if (ptyp == 99) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_ATAN(S); _expect_step(S, 11); return 0; }
+    if (ptyp == 99) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_ATAN(S); _expect_step(S, 11); return 0; }
     # rethi() — read rdx from last function call (mov rax, rdx)
     if (ptyp == 98) {
         STI(S, GTI(S) + 1);
@@ -849,41 +924,43 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     # arch-agnostic for these ops.
     if (ptyp >= 62) { if (ptyp <= 65) { PF64BIN(S, ptyp); return 1; } }
     if (ptyp == 66) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EI2F(S); EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
-    if (ptyp == 67) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF2I(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
+    if (ptyp == 67) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF2I(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
     if (ptyp >= 68) { if (ptyp <= 70) { PF64CMP(S, ptyp); return 1; } }
     # 6.6.13 — f64_le / f64_ge lower through the `<=` / `>=` operator compare (tok 21 / 22),
     # NaN-false on every backend; they were lib/math.cyr calls (lt, then eq). CHANGELOG [6.6.13]
     if (ptyp == 164) { PF64CMP(S, 21); return 1; }
     if (ptyp == 165) { PF64CMP(S, 22); return 1; }
-    if (ptyp == 71) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_NEG(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 71) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_NEG(S); _expect_step(S, 11); return 1; }
     # f64_sqrt(x) — sqrtsd xmm0, xmm0
     # v6.6.2: f64_sqrt 79 -> 136 (was double-assigned with `object`).
-    if (ptyp == 136) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF64SQRT(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 136) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64SQRT(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_abs(x) — v5.11.40 path-A peephole. Dispatch lives in
     # <backend>/emit.cyr::EF64_ABS: x86 movabs+and (saves 5 B vs
     # the prior 5-instr push/movabs/movca/pop/and = 18 B); aarch64
     # native fabs via fmov/fabs/fmov (saves 20 B vs the prior
     # MOVK-chain + shuttle); cx no-op stub. See CHANGELOG [5.11.40].
-    if (ptyp == 80) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_ABS(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 80) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_ABS(S); _expect_step(S, 11); return 1; }
     # f64_floor(x) — roundsd xmm0, xmm0, 1 (SSE4.1)
-    if (ptyp == 81) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF64FLOOR(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 81) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64FLOOR(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_ceil(x) — roundsd xmm0, xmm0, 2 (SSE4.1)
-    if (ptyp == 82) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF64CEIL(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 82) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64CEIL(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_trunc(x) — roundsd xmm0, xmm0, 3 / frintz (toward zero). 6.6.13, was a lib/math.cyr fn.
-    if (ptyp == 166) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF64TRUNC(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 166) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64TRUNC(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f64_round(x) — roundsd xmm0, xmm0, 0 (round to nearest)
-    if (ptyp == 92) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _IR_REC0(S, IR_RAW_EMIT); EMOVQ_X0_A(S); EF64ROUND(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 92) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EFARG(S, 1); EF64ROUND(S); EMOVQ_A_X0(S); _expect_step(S, 11); return 1; }
     # f32_from(x): f64 → f32 bit pattern (cvtsd2ss). f32_to(x): f32 → f64 (cvtss2sd).
     # v6.2.18 native-float math arc. Backend emit takes the value in rax, returns
     # the converted bits in rax (full move/cvt/move sequence lives per-arch).
-    if (ptyp == 131) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF32_FROM(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
-    if (ptyp == 132) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF32_TO(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
-    if (ptyp == 83) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_SIN(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 84) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_COS(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 85) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_EXP(S);  _expect_step(S, 11); return 1; }
-    if (ptyp == 86) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_LN(S);   _expect_step(S, 11); return 1; }
-    if (ptyp == 87) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_LOG2(S); _expect_step(S, 11); return 1; }
-    if (ptyp == 88) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); EF64_EXP2(S); _expect_step(S, 11); return 1; }
+    # 6.7.23: f32_to's parameter is a binary32, so a typed f64 rounds into it, as into any f32 (6.7.6's D2): an `f64`
+    # variable holding f32_from's bits holds the widened value now (D2), and reads back the same.
+    if (ptyp == 131) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF32_FROM(S); SESTYPE(S, 0); _expect_step(S, 11); return 1; }
+    if (ptyp == 132) { STI(S, GTI(S) + 1); _expect_step(S, 10); PCMPE(S); _f32_init_round(S, F32_TYID); EF32_TO(S); SESTYPE(S, F64_TYID); _expect_step(S, 11); return 1; }
+    if (ptyp == 83) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_SIN(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 84) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_COS(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 85) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_EXP(S);  _expect_step(S, 11); return 1; }
+    if (ptyp == 86) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_LN(S);   _expect_step(S, 11); return 1; }
+    if (ptyp == 87) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_LOG2(S); _expect_step(S, 11); return 1; }
+    if (ptyp == 88) { STI(S, GTI(S) + 1); _expect_step(S, 10); _fb_arg(S); EF64_EXP2(S); _expect_step(S, 11); return 1; }
     # f64v_add/sub/mul(dst, a, b, n) — SSE2 packed f64 batch operations.
     # v5.10.39 — route through _SIMD_STASH (was bare EFLSTORE pre-fix).
     # The v5.10.35 locname-staleness fix covered f64v_div/sqrt/abs/
@@ -967,7 +1044,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp == 160) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbs = _simd_args(S, 3);
+        var vbs = _simd_args_f(S, 3, 2);
         EMIT_F64V4_SCALE(S, vbs);
         _expect_step(S, 11);
         return 1;

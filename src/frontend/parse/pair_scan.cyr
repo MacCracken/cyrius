@@ -372,10 +372,113 @@ fn _tok_decl_sid(S, a, i, b): i64 {
     if (nt == 49) {
         var at = i + 2;
         if (TOKTYP(S, at) == 8) { _tds_ptr = 1; }
-        if (pt != 3) { if (TOKTYP(S, at) == 8) { at = at + 1; } }
-        if (TOKTYP(S, at) == 2) { r = FINDSTRUCT(S, TOKVAL(S, at)); }
+        if (pt != 3 || _pbw_on == 1) { if (TOKTYP(S, at) == 8) { at = at + 1; } }   # 6.7.23: a `*S` local's methods too
+        if (TOKTYP(S, at) == 2) {
+            if (_pbw_on == 1) { r = _tok_type_sid(S, at); }
+            else { r = FINDSTRUCT(S, TOKVAL(S, at)); }
+        }
     }
-    elif (pt == 3) { if (nt == 4) { r = _tok_init_sid(S, a, i, i + 2); } }
+    elif (pt == 3) {
+        if (nt == 4) {
+            r = _tok_init_sid(S, a, i, i + 2);
+            if (_pbw_on == 1) { r = _tok_vinit_sid(S, a, i + 2, r); }
+        }
+    }
+    return r;
+}
+# ⛔ 6.7.23 — WHAT THE PAIR WALKS TYPE THAT THE OTHER TOKEN PASSES DO NOT (met in the names review). A receiver the parser
+# types and the scan did not fell back to "the one `T_m` every struct agrees on", so with two structs whose `h` disagree
+# `var y = q; return y.h(d);` forwarded a pair no caller above knew of, whose `?` dereferenced the tag (rc 139): the same
+# for `(q)`, a global, a method's or an operator's result (`q.cp()`, `q + q`), `var y: *Q = &q;` and a generic struct's
+# field (`b.v.h(d)`, `b: Box<Q>`). Read only while `_pbw_on` is 1 (`_pair_body_scan` and the mixed-return walks): the
+# stub scan asks `_tok_decl_sid` too, and its answer decides what compiles. CHANGELOG [6.7.23]
+var _pbw_on = 0;
+var _pbw_dep = 0;
+# The struct an untyped `var`'s initializer from token j to its `;` holds: `r`, what `_tok_init_sid` read there, unless it
+# is none or a generic struct's base, whose instance the literal or call names.
+fn _tok_vinit_sid(S, a, j, r): i64 {
+    if (r > 0) { if (_gz_gbase(S, r) == 0) { return r; } }
+    if (TOKTYP(S, j) == 2 && TOKTYP(S, j + 1) == 19) {
+        var e0 = _tok_targs_close(S, j + 2);
+        if (e0 > 0) { if (TOKTYP(S, e0 + 1) == 13) { return _tok_type_sid(S, j); } }   # `Box<Q> { .. }`
+    }
+    if (_pbw_dep >= 64) { return r; }
+    var e = _tok_expr_end(S, j);
+    if (TOKTYP(S, e) != 5) { return r; }
+    _pbw_dep = _pbw_dep + 1;
+    var s = _tok_expr_sid(S, a, j, e);
+    _pbw_dep = _pbw_dep - 1;
+    if (s > 0) { return s; }
+    return r;
+}
+# The struct the expression [j, e) of the unit starting at token a holds: a name, a call or a chain, inside any
+# parentheses (`_mch_ty`, from the tokens), else an operator's result (`_gs_sres`). 0 = none.
+fn _tok_expr_sid(S, a, j, e): i64 {
+    var sk = _mch_tok;
+    var sa = _mch_ta;
+    var hx = _mch_hx;
+    var nh = _mch_nh;
+    var pe = _ie_pe;
+    _mch_tok = 1;
+    _mch_ta = a;
+    var b = _ie_unparen(S, j, e);
+    var be = _ie_pe;
+    var r = 0;
+    r = _mch_op_ty(S, b, be, 0);
+    _mch_tok = sk;
+    _mch_ta = sa;
+    _mch_hx = hx;
+    _mch_nh = nh;
+    _ie_pe = pe;
+    if (r > 0) { return r; }
+    var go = _gs_open;
+    _gs_open = _tr_paren(S, a);
+    if (_gs_open < 0) { _gs_open = a; }
+    r = _gs_sres(S, 0 - 1, a, b, be);
+    _gs_open = go;
+    return _gu_okc(r);
+}
+# The struct the type written from token k names: a type parameter's binding, a struct, or for `G<..>` its instance, read
+# as the parser reads the list (`_gtype_sid`, `_gu_inst`), quietly, and only once pass 1 has registered every struct (no
+# asker runs before that; G itself if one did). 0 = none.
+fn _tok_type_sid(S, k): i64 {
+    if (TOKTYP(S, k) != 2) { return 0; }
+    var r = _gpb_sid(TOKVAL(S, k));
+    if (r > 0) { return r; }
+    r = FINDSTRUCT(S, TOKVAL(S, k));
+    if (r <= 0) { return 0; }
+    if (TOKTYP(S, k + 1) != 19) { return r; }
+    if (_gz_gbase(S, r) == 0) { return r; }
+    if (_gs_p1end == 0) { return r; }
+    var sv = GTI(S);
+    var n0 = _tp_n0;
+    var n1 = _tp_n1;
+    var t0 = _tp_c0;
+    var t1 = _tp_c1;
+    var s0 = _inst_conc0;
+    var s1 = _inst_conc1;
+    var q = _bnd_quiet;
+    var qh = _bnd_quiet_hit;
+    _tp_n0 = 0;   # the parser may be inside an instance: its T is no name here
+    _tp_n1 = 0;
+    _bnd_quiet = 1;
+    STI(S, k);
+    if (_gpb_tp != 0) {
+        _inst_conc0 = _gpb_c0;
+        _inst_conc1 = _gpb_c1;
+        if (_inst_conc0 == 0) { _inst_conc0 = 0 - 8; }
+        if (_inst_conc1 == 0) { _inst_conc1 = 0 - 8; }
+        r = _gtype_sid(S, _gpb_fi, r);
+    } elif (_targs_resolvable(S, k + 2) == 1) { r = _ret_targ_parse(S, r); }
+    STI(S, sv);
+    _tp_n0 = n0;
+    _tp_n1 = n1;
+    _tp_c0 = t0;
+    _tp_c1 = t1;
+    _inst_conc0 = s0;
+    _inst_conc1 = s1;
+    _bnd_quiet = q;
+    _bnd_quiet_hit = qh;
     return r;
 }
 # 1 = the name at token i declares: `var NAME`, or a param `(NAME` / `, NAME` in the header (before
@@ -401,7 +504,7 @@ fn _tok_init_sid(S, a, i, j): i64 {
     if (nt == 13) { r = FINDSTRUCT(S, TOKVAL(S, j)); }
     elif (nt == 10) {
         if (TOKTYP(S, _call_close(S, e + 1) + 1) == 41) { return 0; }   # `f(..).field`: the field's value
-        var fi = FINDFN(S, TOKVAL(S, j));
+        var fi = _findfn_at(S, TOKVAL(S, j), j);
         if (fi < 0) { return 0; }
         var gen = GFTP(S, fi);
         if (e > j) { if (gen == 0) { return 0; } }   # `<` on a generic only
@@ -446,7 +549,8 @@ fn _tok_gen_tp_sid(S, a, i, j, fi, w): i64 {
         if (TOKTYP(S, k) != 2) { return 0; }
         var kt = TOKTYP(S, k + 1);
         if (kt != 20) { if (kt != 31) { return 0; } }   # a plain name, not `Box<..>`
-        r = FINDSTRUCT(S, TOKVAL(S, k));
+        r = _gpb_sid(TOKVAL(S, k));   # 6.7.23: a type parameter of the generic being judged (`_tok_gen_pair`)
+        if (r == 0) { r = FINDSTRUCT(S, TOKVAL(S, k)); }
         if (r > 0) { if (GSTP(S, r - 1) != 0) { r = 0; } }
         return r;
     }
@@ -585,7 +689,7 @@ fn _tpl_chain(S, a, i, at, e, d): i64 {
 # A call at token at whose callee's return is declared with d stars: its type (`0 - (k + 1)`), or for a generic's
 # `*..*U` (U its type parameter) what U binds at this call (`_tok_gen_tp_dep`).
 fn _tpl_call(S, a, i, at, d): i64 {
-    var fi = FINDFN(S, TOKVAL(S, at));
+    var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
     var k = _tok_ret_ann(S, fi);
     if (k < 0) { return 0; }
@@ -712,7 +816,7 @@ fn _tok_ta_addr(S, a, i, at): i64 {
     if (r <= 0) { return 0; }
     if (_ttd_ptr == 1) { return 0; }
     if (_dx_plain(S, r) == 0) { return 0; }
-    if (_tok_name_decl(S, a, i, TOKVAL(S, at)) < 0) { if (GVPM(S, _findvar_core(S, TOKVAL(S, at))) != 2) { return 0; } }
+    if (_tok_name_decl(S, a, i, TOKVAL(S, at)) < 0) { if (GVPM(S, _findvar_at(S, TOKVAL(S, at), at)) != 2) { return 0; } }
     return r;
 }
 # `*name` (token at on the name, the whole operand) through `x: T`: the struct a name declared `*S` points at.
@@ -800,7 +904,7 @@ fn _tok_ta_arith(S, a, i, b, e): i64 {
 # instance it reaches (`_ic_call_rs`): `var r = gd(gpi(&GP0)); r.pick(t)` in a generic answered 0, and the generic's
 # i64 base was refused naming the stub method `P.pick`. CHANGELOG [6.7.16]
 fn _tok_ta_pcall(S, a, i, at): i64 {
-    var fi = FINDFN(S, TOKVAL(S, at));
+    var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
     if (GFTP(S, fi) != 0) { return _tok_ta_gpcall(S, a, i, at, fi); }
     if (TOKTYP(S, at + 1) != 10) { return 0; }
@@ -893,7 +997,7 @@ fn _tok_sc_call(S, a, i, at, g, f): i64 {
     var slot = (f >> 8) & 1;
     var r = _tsp_conc(S, _tok_init_sid(S, a, i, at), g, f);
     if (r != 0) { return r; }
-    var fi = FINDFN(S, TOKVAL(S, at));
+    var fi = _findfn_at(S, TOKVAL(S, at), at);
     if (fi < 0) { return 0; }
     if (GFTP(S, fi) == 0) { return 0; }
     var w = _gen_ret_targ_tp(S, fi, g, slot);
@@ -1078,7 +1182,9 @@ fn _tok_sc_name(S, a, i, at, g, f): i64 {
     if (d < 0) { return _tsp_conc(S, _glob_name_sid(S, TOKVAL(S, at)), g, f); }
     if (TOKTYP(S, d + 1) == 4) {
         if (TOKTYP(S, d - 1) != 3) { return 0; }
-        var r = _tsp_conc(S, _tok_init_sid(S, a, d, d + 2), g, f);
+        var is = _tok_init_sid(S, a, d, d + 2);
+        if (_pbw_on == 1) { is = _tok_vinit_sid(S, a, d + 2, is); }   # 6.7.23: `var b = Box<Q> { .. };`
+        var r = _tsp_conc(S, is, g, f);
         if (r != 0) { return r; }
         return _tok_sc_init(S, a, d, d + 2, g, f);
     }
@@ -1141,7 +1247,7 @@ fn _tok_ret_callee(S, a, t): i64 {
     if (TOKTYP(S, t) != 2) { return 0 - 1; }
     var o = _pair_ret_open(S, t);
     if (o >= 0) {
-        var fi = FINDFN(S, TOKVAL(S, t));
+        var fi = _findfn_at(S, TOKVAL(S, t), t);
         if (o > t + 1) { if (fi >= 0) { if (GFTP(S, fi) == 0) { fi = 0 - 1; } } }   # `<` on a generic only
         return fi;
     }
@@ -1213,11 +1319,154 @@ fn _tok_iself(S, a, t): i64 {
     return _pbs_iself;
 }
 
+# ⛔ 6.7.23 — A GENERIC'S CALL IS JUDGED AT THE BINDING IT MAKES (met in the names review). `fn gen<T>(x: T, d) { return
+# x.h(d); }` is a pair at T = Q and one value at T = W when the two structs' `h` disagree, so its template carries no flag
+# (`_tok_method_any`), and `fn viag(d) { .. return gen<Q>(q, d); }` was no pair to the scans: a caller above it took
+# `viag(d)?` for a box and dereferenced the tag (rc 139), and viag drew a false mixed-return warning; the same with the
+# argument inferred, through `x: *T`, a second generic and a generic method. The parser asks the instance
+# (`_pair_callee_at`); none exists for a token pass, so the template's body is scanned with each type parameter read as
+# the struct the call at token t binds (`_gpb_sid`, which `_tok_decl_sid` and an explicit `<T>` ask). CHANGELOG [6.7.23]
+#
+# 1 = the call at token t, in the unit starting at token a, of fn `fi` (`_tok_ret_callee`'s answer) returns a pair.
+fn _tok_fn_pair(S, a, t, fi): i64 {
+    if ((GFLG(S, fi) & 256) != 0) { return 1; }
+    if (GFTP(S, fi) == 0) { return 0; }
+    return _tok_gen_pair(S, a, t, fi);
+}
+var _gpb_tp = 0;   # the generic being judged: its type parameters (GFTP's word) and the struct each is bound to, 0 = none
+var _gpb_c0 = 0;
+var _gpb_c1 = 0;
+var _gpb_fi = 0;
+fn _gpb_sid(noff): i64 {
+    if (_gpb_tp == 0) { return 0; }
+    if ((_gpb_tp & 0xFFFFFFFF) == noff + 1) { return _gpb_c0; }
+    if (((_gpb_tp >> 32) & 0xFFFFFFFF) == noff + 1) { return _gpb_c1; }
+    return 0;
+}
+# What is known of a generic at a binding, one entry a pair of them: the fn, the two structs, the answer (2 while it is
+# being judged: a recursive call adds nothing to it), the round it was made in, and the fn's next entry + 1. A 1 stands; a
+# 0 is asked again in a later round, when more fns carry the flag. A list per fn (`_gpb_m`, by its name).
+var _gpb_m = 0;
+var _gpb_v = 0;
+var _gpb_rnd = 0;
+fn _gpb_find(S, fi, c0, c1): i64 {
+    var e = _nm_get(S, _gpb_m, L64(_fnt_names + fi * 8));
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        if (vec_get(_gpb_v, b) == fi && vec_get(_gpb_v, b + 1) == c0 && vec_get(_gpb_v, b + 2) == c1) { return b; }
+        e = vec_get(_gpb_v, b + 5);
+    }
+    return 0 - 1;
+}
+fn _tok_gen_pair(S, a, t, fi): i64 {
+    if (_tok_gen_bind(S, a, t, fi) == 0) { return 0; }
+    var c0 = _tgb_c0;
+    var c1 = _tgb_c1;
+    if (_gpb_m == 0) { _gpb_m = _nm_new(64); _gpb_v = vec_new(); }
+    var b = _gpb_find(S, fi, c0, c1);
+    if (b >= 0) {
+        if (vec_get(_gpb_v, b + 3) != 0) { return vec_get(_gpb_v, b + 3) & 1; }
+        if (vec_get(_gpb_v, b + 4) == _gpb_rnd) { return 0; }
+    } else {
+        var nm = L64(_fnt_names + fi * 8);
+        b = vec_len(_gpb_v);
+        vec_push(_gpb_v, fi);
+        vec_push(_gpb_v, c0);
+        vec_push(_gpb_v, c1);
+        vec_push(_gpb_v, 0);
+        vec_push(_gpb_v, 0);
+        vec_push(_gpb_v, _nm_get(S, _gpb_m, nm));
+        _nm_put(S, _gpb_m, nm, b / 6 + 1);
+    }
+    vec_set(_gpb_v, b + 3, 2);
+    var r = _gpb_judge(S, fi, c0, c1, 0);
+    vec_set(_gpb_v, b + 3, r);
+    vec_set(_gpb_v, b + 4, _gpb_rnd);
+    return r;
+}
+# 1 = entry b is the first of its fn's that is a pair.
+fn _gpb_first(b): i64 {
+    var i = 0;
+    while (i < b) {
+        if (vec_get(_gpb_v, i) == vec_get(_gpb_v, b) && vec_get(_gpb_v, i + 3) == 1) { return 0; }
+        i = i + 6;
+    }
+    return 1;
+}
+# The body of generic `fi` scanned with its type parameters bound to c0 and c1, an impl method's `self` as its type's;
+# `warn` 1: for a return that is no pair (`_warn_mixed_body`).
+fn _gpb_judge(S, fi, c0, c1, warn): i64 {
+    var o = _gen_def_open(S, fi);
+    if (o < 0) { return 0; }
+    var j = _tok_body_open(S, _call_close(S, o) + 1);
+    if (j < 0) { return 0; }
+    var tp = _gpb_tp;
+    var s0 = _gpb_c0;
+    var s1 = _gpb_c1;
+    var sf = _gpb_fi;
+    var is = _pbs_iself;
+    _gpb_tp = GFTP(S, fi);
+    _gpb_fi = fi;
+    _gpb_c0 = c0;
+    _gpb_c1 = c1;
+    _pbs_iself = 0;
+    var isf = GFISELF(S, fi);
+    if (isf > 0) { _pbs_iself = FINDSTRUCT(S, isf - 1); }
+    var r = 0;
+    if (warn == 1) { r = _warn_mixed_body(S, GFDS(S, fi) - 1, j, 0, fi, 0); }
+    else { r = _pair_body_scan(S, GFDS(S, fi) - 1, j); }
+    _gpb_tp = tp;
+    _gpb_c0 = s0;
+    _gpb_c1 = s1;
+    _gpb_fi = sf;
+    _pbs_iself = is;
+    return r;
+}
+# The structs the call at token t binds generic `fi`'s type parameters to (`_tgb_c0`, `_tgb_c1`; 0 = a scalar, or not read
+# from the tokens): a free call's (`_tok_gen_tp_sid`), or a method's, single or ending a chain (`_mch_bind`). 0 when
+# neither is a struct.
+var _tgb_c0 = 0;
+var _tgb_c1 = 0;
+fn _tok_gen_bind(S, a, t, fi): i64 {
+    _tgb_c0 = 0;
+    _tgb_c1 = 0;
+    t = _pair_unwrap(S, t);
+    if (t < 0) { return 0; }
+    var c0 = 0;
+    var c1 = 0;
+    if (TOKTYP(S, t) == 2 && _pair_ret_open(S, t) >= 0 && _pc_mchain(S, t) == 0) {
+        c0 = _tok_gen_tp_sid(S, a, t, t, fi, 0);
+        if (_gs_tp2(S, fi) == 1) { c1 = _tok_gen_tp_sid(S, a, t, t, fi, 1); }
+    } else {
+        var o = _mcall_open(S, t, a);
+        if (o < 0) { return 0; }
+        var nt = _mco_mt;
+        var sid = _mco_rs;
+        if (_mco_ch == 0) {
+            sid = _tok_name_sid(S, a, t, TOKVAL(S, t));
+            if (sid == 0) { sid = _tok_iself(S, a, t); }
+        }
+        var sk = _mch_tok;
+        var sa = _mch_ta;
+        _mch_tok = 1;
+        _mch_ta = a;
+        c0 = _mch_bind(S, fi, sid, nt, o, 0);
+        if (_gs_tp2(S, fi) == 1) { c1 = _mch_bind(S, fi, sid, nt, o, 1); }
+        _mch_tok = sk;
+        _mch_ta = sa;
+    }
+    _tgb_c0 = _gu_okc(c0);
+    _tgb_c1 = _gu_okc(c1);
+    if (_tgb_c0 == 0 && _tgb_c1 == 0) { return 0; }
+    return 1;
+}
+
 fn _pair_prescan(S): i64 {
     var n = GTCNT(S);
     var round = 0;
     while (round < 6) {
         var changed = 0;
+        _gpb_rnd = _gpb_rnd + 1;
         var d = 0;
         var i = 0;
         while (i < n) {
@@ -1242,6 +1491,10 @@ fn _pair_prescan(S): i64 {
                         # invalidation on each new `: stack` ctor is. Skip what is not registered:
                         # a fn nothing has referenced yet cannot be the subject of a pending query.
                         var pnoff = TOKVAL(S, i + 1);
+                        # 6.7.23 (D9): the definition's name and its body's calls are read in its own file, whose
+                        # `mod` may own them, not in the one the parser stands in (a short `f(..)?` of a module's
+                        # own pair was taken for a box and its tag dereferenced: rc 139)
+                        _mod_rti = i + 1;
                         var pfi = FINDFN(S, pnoff);
                         if (pfi >= 0) {
                             if ((GFLG(S, pfi) & 256) == 0) {
@@ -1263,6 +1516,7 @@ fn _pair_prescan(S): i64 {
                                 }
                             }
                         }
+                        _mod_rti = 0 - 1;
                     }
                 }
             }
@@ -1365,11 +1619,26 @@ fn _tok_body_open(S, i): i64 {
 # ⛔ 6.7.14 — A `?` ON A PAIR CALL IS A PAIR ROUTE TOO (`_tok_q_is_pair`): pass 2 flags the fn 256
 # at its `?`, so a fn whose only pair route was a `?` was a pair only BELOW its definition — a
 # caller above took `qb(x)?` as boxed (rc 139) and `var v = qb(x);` kept the tag. CHANGELOG [6.7.14]
+# ⛔ 6.7.23 (D9) — ITS NAMES ARE READ WHERE THEY STAND (`_mod_rti`, the token the walk is at), not at the parser's cursor,
+# which may be in another file: a module's short `&half` or its own global `gs` is nobody's there. An impl method's or a
+# trait default's `return callptr(&half, ..);` / `return gs.m(..);` below a `mod` was no pair to a caller in a file above
+# the include, whose `?` dereferenced the tag (rc 139). At the token, not once per body: an `include` inside a body puts
+# another file's names in it. `_warn_mixed_body` and `_warn_closure_block` the same. CHANGELOG [6.7.23]
 fn _pair_body_scan(S, a, j): i64 {
+    var sv = _mod_rti;
+    var so = _pbw_on;
+    _pbw_on = 1;
+    var r = _pair_body_walk(S, a, j);
+    _pbw_on = so;
+    _mod_rti = sv;
+    return r;
+}
+fn _pair_body_walk(S, a, j): i64 {
     var n = GTCNT(S);
     var bd = 0;
     var k = j;
     while (k < n) {
+        _mod_rti = k;
         var t = TOKTYP(S, k);
         if (t == 13) {
             var sk = _skip_nested_body(S, k);   # a closure body — its returns are its own
@@ -1382,7 +1651,7 @@ fn _pair_body_scan(S, a, j): i64 {
         elif (t == 32) { k = _skip_nested_body(S, k); }   # a refused nested fn (header)
         elif (t == 33) {                  # `return`
             var rf = _tok_ret_callee(S, a, k + 1);   # `return f(`, `return g<..>(`, `return x.m(` (6.6.16)
-            if (rf >= 0) { if ((GFLG(S, rf) & 256) != 0) { return 1; } }
+            if (rf >= 0) { if (_tok_fn_pair(S, a, k + 1, rf) == 1) { return 1; } }
         }
         elif (t == 124) {                 # `f(..)?` on a pair: pass 2's `?` flag, seen before the body
             if (_tok_q_is_pair(S, a, k) == 1) { return 1; }   # CHANGELOG [6.7.14]

@@ -380,7 +380,39 @@ fn _mx_srv_hook(hctx, handle): i64 {
     return 0;
 }
 
+# 6.7.23: sigil's runtime log is on for the matrix. sakshi hands each event here; the last run of each
+# side keeps how many it made, and the last one's level and text (issue 2026-10-12-sigil-has-no-runtime-logging).
+var _mx_ev_n = 0;
+var _mx_ev_lv = 0;
+var _mx_ev_tx[256];
+var _mx_cl_n = 0;
+var _mx_cl_lv = 0;
+var _mx_cl_tx[256];
+var _mx_sl_n = 0;
+var _mx_sl_lv = 0;
+var _mx_sl_tx[256];
+
+fn _mx_ev_hook(ts, level, cat, msg, len, sixth): i64 {
+    _mx_ev_n = _mx_ev_n + 1;
+    _mx_ev_lv = level;
+    var n = len;
+    if (n > 255) { n = 255; }
+    memcpy(&_mx_ev_tx, msg, n);
+    store8(&_mx_ev_tx + n, 0);
+    return 0;
+}
+
+# One side's log after a row: nothing when `text` is 0, else exactly one event, at `level`, saying `text`.
+fn _mx_log(n, lv, tx, level, text, side): i64 {
+    if (text == 0) { return assert_eq(n, 0, side); }
+    assert_eq(n, 1, side);
+    if (n == 0) { return 0; }
+    assert_eq(lv, level, "  …at its level");
+    return assert_streq(tx, text, "  …with its reason");
+}
+
 fn _mx_client_run(v12, ccert, cclen, ckey, cklen): i64 {
+    _mx_ev_n = 0;
     reset_via(_mx_ca_arena);
     _mx_seed(0x2468ACE1);
     _mx_eof = 0;
@@ -430,6 +462,9 @@ fn _mx_client_run(v12, ccert, cclen, ckey, cklen): i64 {
     }
     _mx_obs[7] = load64(c + TLS_CTX_OFF_CERT_REQUESTED);
     _mx_c_eof = _mx_eof;
+    _mx_cl_n = _mx_ev_n;
+    _mx_cl_lv = _mx_ev_lv;
+    memcpy(&_mx_cl_tx, &_mx_ev_tx, 256);
     var t = _mx_cs;
     _mx_cs = _mx_cs_next;
     _mx_cs_next = t;
@@ -438,6 +473,7 @@ fn _mx_client_run(v12, ccert, cclen, ckey, cklen): i64 {
 }
 
 fn _mx_server_run(): i64 {
+    _mx_ev_n = 0;
     reset_via(_mx_sv_arena);
     _mx_seed(0x13579BDF);
     _mx_eof = 0;
@@ -489,6 +525,9 @@ fn _mx_server_run(): i64 {
         }
     }
     _mx_s_eof = _mx_eof;
+    _mx_sl_n = _mx_ev_n;
+    _mx_sl_lv = _mx_ev_lv;
+    memcpy(&_mx_sl_tx, &_mx_ev_tx, 256);
     var t = _mx_sc;
     _mx_sc = _mx_sc_next;
     _mx_sc_next = t;
@@ -559,12 +598,15 @@ fn _mx_ok(label, der_n): i64 {
         assert_eq(_mx_obs[11], 1, "  the 1.2 client's ephemeral private key is zeroised (6.6.15)");
         assert_eq(_mx_obs[12], 1, "  …and so is its premaster");
     }
+    _mx_log(_mx_sl_n, 0, 0, 0, 0, "  the server logs nothing");
+    _mx_log(_mx_cl_n, 0, 0, 0, 0, "  the client logs nothing");
     return 0;
 }
 
 # A row whose client is refused with `code`: the server fails, names nobody, and tells the client
-# (an alert: TLS 1.2 reads it in place of the server's CCS, TLS 1.3 on its first read).
-fn _mx_refused(v12, code, label): i64 {
+# (an alert: TLS 1.2 reads it in place of the server's CCS, TLS 1.3 on its first read). The server logs
+# why, in one event; the client, which refused nothing, logs none.
+fn _mx_refused(v12, code, why, label): i64 {
     assert_eq(_mx_obs[2], code, label);
     assert_eq(_mx_obs[4], 0, "  the server's peer getter names nobody");
     assert_eq(_mx_obs[5], 0, "  tls_get_peer_spki_der: none");
@@ -574,6 +616,10 @@ fn _mx_refused(v12, code, label): i64 {
         assert_eq(_mx_obs[0], TLS_OK, "  the 1.3 client finished its side");
         assert_eq(_mx_obs[1], TLS_ERR_ALERT, "  …and reads the server's alert");
     }
+    var level = SK_WARN;
+    if (code == TLS_ERR_CLOCK) { level = SK_ERROR; }
+    _mx_log(_mx_sl_n, _mx_sl_lv, &_mx_sl_tx, level, why, "  the server logs one event");
+    _mx_log(_mx_cl_n, 0, 0, 0, 0, "  the client logs none");
     return 0;
 }
 
@@ -590,7 +636,9 @@ fn test_matrix(v12): i64 {
     _mx_ok("SSL_VERIFY_PEER, an empty Certificate: accepted with no identity", 0);
     assert_eq(_mx_obs[7], 1, "  the server asked (the client saw a CertificateRequest)");
     _mx_row(v12, 0, 0, 0, 0, fail_mode, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "FAIL_IF_NO_PEER_CERT via tls_set_verify, an empty Certificate: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: the peer sent none",
+      "FAIL_IF_NO_PEER_CERT via tls_set_verify, an empty Certificate: CERT_INVALID");
 
     test_group("6.6.14 — a certificate that chains to the server's root");
     _mx_v(v12);
@@ -604,19 +652,33 @@ fn test_matrix(v12): i64 {
     test_group("6.6.14 — certificates the server must refuse");
     _mx_v(v12);
     _mx_row(v12, _mx_self, _mx_self_n, _mx_self_key, _mx_self_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "an UNTRUSTED self-signed leaf: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: its chain does not reach a trusted root",
+      "an UNTRUSTED self-signed leaf: CERT_INVALID");
     _mx_row(v12, _mx_cliOther, _mx_cliOther_n, _mx_cliOther_key, _mx_cliOther_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "a leaf from another CA: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: its chain does not reach a trusted root",
+      "a leaf from another CA: CERT_INVALID");
     _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "an EXPIRED leaf from the trusted CA: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: it has expired or is not valid yet",
+      "an EXPIRED leaf from the trusted CA: CERT_INVALID");
     _mx_row(v12, _mx_cliSrvEku, _mx_cliSrvEku_n, _mx_cliSrvEku_key, _mx_cliSrvEku_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "a leaf whose extendedKeyUsage is serverAuth only: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: its keyUsage or extendedKeyUsage does not allow this use",
+      "a leaf whose extendedKeyUsage is serverAuth only: CERT_INVALID");
     _mx_row(v12, _mx_cliKu, _mx_cliKu_n, _mx_cliKu_key, _mx_cliKu_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "a leaf whose keyUsage is keyEncipherment only: CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: its keyUsage or extendedKeyUsage does not allow this use",
+      "a leaf whose keyUsage is keyEncipherment only: CERT_INVALID");
     _mx_row(v12, _mx_cli, _mx_cli_n, _mx_self_key, _mx_self_key_n, PEER, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_AUTHN, "the trusted leaf with ANOTHER key's CertificateVerify: AUTHN");
+    _mx_refused(v12, TLS_ERR_AUTHN,
+      "tls_native client handshake: the signature does not verify under the certificate's key",
+      "the trusted leaf with ANOTHER key's CertificateVerify: AUTHN");
     _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, PEER, 0, 0);
-    _mx_refused(v12, TLS_ERR_CERT_INVALID, "a server with NO trust roots refuses a presented leaf (fail closed)");
+    _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: no trust roots are loaded",
+      "a server with NO trust roots refuses a presented leaf (fail closed)");
 
     # 6.6.16 (CYRIUS-2026-0026): a CA's extendedKeyUsage binds what it may vouch for. The same leaf and
     # key both times; only the trust anchor's EKU differs.
@@ -629,6 +691,7 @@ fn test_matrix(v12): i64 {
     _mx_row(v12, _mx_cliOfSrvCa, _mx_cliOfSrvCa_n, _mx_cliOfSrvCa_key, _mx_cliOfSrvCa_key_n, PEER, _mx_caSrvEku,
       _mx_caSrvEku_n);
     _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: a CA's keyUsage, extendedKeyUsage or pathLenConstraint does not allow its chain",
       "the same leaf, the server trusting the serverAuth-only CA: CERT_INVALID (openssl: error 26)");
 
     test_group("6.6.14 — a client that does not prove possession");
@@ -692,13 +755,20 @@ fn test_fail_after_premaster(): i64 {
 fn _mx_clock_dead(v12, t): i64 {
     _mx_clock = t;
     _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, 1, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CLOCK, "the server, an EXPIRED client leaf: TLS_ERR_CLOCK (it was authenticated)");
+    _mx_refused(v12, TLS_ERR_CLOCK,
+      "tls_native: the clock cannot be read, so no certificate's dates can be checked",
+      "the server, an EXPIRED client leaf: TLS_ERR_CLOCK (it was authenticated)");
     _mx_row(v12, _mx_cli, _mx_cli_n, _mx_cli_key, _mx_cli_key_n, 1, _mx_ca, _mx_ca_n);
-    _mx_refused(v12, TLS_ERR_CLOCK, "the server, a valid client leaf: TLS_ERR_CLOCK, not CERT_INVALID");
+    _mx_refused(v12, TLS_ERR_CLOCK,
+      "tls_native: the clock cannot be read, so no certificate's dates can be checked",
+      "the server, a valid client leaf: TLS_ERR_CLOCK, not CERT_INVALID");
     _mx_c_verify = 1;
     _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
     _mx_c_verify = 0;
     assert_eq(_mx_obs[0], TLS_ERR_CLOCK, "the client, the server's valid leaf: TLS_ERR_CLOCK");
+    _mx_log(_mx_cl_n, _mx_cl_lv, &_mx_cl_tx, SK_ERROR,
+      "tls_native: the clock cannot be read, so no certificate's dates can be checked: localhost",
+      "  the client logs one event, naming its host");
     _mx_clock = _MX_2030;
     return 0;
 }
@@ -721,6 +791,7 @@ fn test_unreadable_clock(v12): i64 {
     _mx_ok("the server, no clock, the expired leaf: authenticated", _mx_cliExp_n);
     _mx_row(v12, _mx_cliOther, _mx_cliOther_n, _mx_cliOther_key, _mx_cliOther_key_n, 1, _mx_ca, _mx_ca_n);
     _mx_refused(v12, TLS_ERR_CERT_INVALID,
+      "tls_native client certificate: its chain does not reach a trusted root",
       "the server, another CA's leaf: still CERT_INVALID (only the dates are skipped)");
     _mx_clock = _MX_2030;
     _mx_row(v12, _mx_cliExp, _mx_cliExp_n, _mx_cliExp_key, _mx_cliExp_key_n, 1, _mx_ca, _mx_ca_n);
@@ -742,6 +813,9 @@ fn test_unreadable_clock(v12): i64 {
     _mx_clock = 2524694400;                              # 2050-01-02, past every notAfter
     _mx_row(v12, 0, 0, 0, 0, 0, 0, 0);
     assert_eq(_mx_obs[0], TLS_ERR_CERT_INVALID, "the client, 2050: expired, CERT_INVALID");
+    _mx_log(_mx_cl_n, _mx_cl_lv, &_mx_cl_tx, SK_WARN,
+      "tls_native server certificate: it has expired or is not valid yet: localhost",
+      "  the client logs one event, naming its host");
     _mx_c_verify = 0;
     _mx_clock = 0;
     _mx_clock_reads = 0;
@@ -836,11 +910,15 @@ fn _mx_all(): i64 {
     tls_native_set_transport(&_mx_read, &_mx_write, &_mx_now);
     tls_native_set_entropy(&_mx_rand);
     test_set_verify_modes();
+    sakshi_set_emit_hook(&_mx_ev_hook);
+    sigil_observability_enable();
     test_matrix(0);
     test_matrix(1);
     test_fail_after_premaster();
     test_unreadable_clock(0);
     test_unreadable_clock(1);
+    sigil_observability_disable();
+    sakshi_clear_emit_hook();
     tls_native_set_entropy(0);
     tls_native_set_transport(0, 0, 0);
     test_default_clock();

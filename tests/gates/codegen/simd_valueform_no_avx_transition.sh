@@ -114,8 +114,10 @@ ratio_rounds() {
 }
 
 # ── axis 1 — the VALUE form must not be slower than a hand-written 128-bit reference ────────
-# 48,000,000 calls (2,000,000 until 6.7.16: ~9 ms): ~185 ms of CPU each on this box, 1.8x the
-# too-fast floor. Measured 2026-10-20 through this gate, three runs each: honest 100-101 % at load
+# 144,000,000 calls: ~195 ms of CPU each on this box, 1.9x the too-fast floor. 6.7.23: it was 48,000,000, which ran
+# in ~64 ms, under the floor, once four lanes on locals became two packed operations (EMIT_VEC_DIRECT2); the same
+# dispatch mutant now reads 726-815 % on every round of three runs at load ~8, honest 99-101 %. Before that (48,000,000
+# calls from 6.7.16, 2,000,000 until then: ~9 ms): measured 2026-10-20 through this gate, three runs each: honest 100-101 % at load
 # ~3-6 and 106-107 % at load ~31 (20 busy loops beside the usual load); the value form routed
 # through the ymm kernel behind a per-call dispatch (the pre-6.5.60 shape: `if (simd_has_avx2() ==
 # 1) { f64v256_add(&r, &a, &b, 4); }` in f64v4_add) 279-293 % and 183-189 % — over the bound on
@@ -127,7 +129,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 48000000) { var t: f64v4 = f64v4_add(a, b); i = i + 1; }
+    while (i < 144000000) { var t: f64v4 = f64v4_add(a, b); i = i + 1; }
     _cpu_report();
     syscall(60, 0, 0, 0, 0, 0);
     return 0;
@@ -141,7 +143,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 48000000) { var t: f64v4 = ref_add(a, b); i = i + 1; }
+    while (i < 144000000) { var t: f64v4 = ref_add(a, b); i = i + 1; }
     _cpu_report();
     syscall(60, 0, 0, 0, 0, 0);
     return 0;

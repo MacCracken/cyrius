@@ -1,0 +1,413 @@
+# derive_options.tcyr — 6.7.23: the options of a `#derive(..)` line, and the u64 fields that came with them
+# (issues/2026-12-11-derive-serialize-writer-only.md, the user's D28, 2026-12-19; issues/2026-11-11-derive-json-no-
+# vector-array-or-tagged-variant-shapes.md, agent default a12).
+#
+#   W  `#derive(Serialize, writer)`: `T_to_json` / `T_to_json_a` write a full derive's bytes, for every field kind, a
+#      struct and an enum; the type's readers under the natural names are the file's own
+#   O  the writer-only types come FIRST in the unit: the helpers a full derive below them needs are still written
+#   S  stacked: below and above `#derive(accessors)`, and merged with a plain `#derive(Serialize)`
+#   U  a `u64`, a `u64[N]` and a `Vec<u64>` are written unsigned and read exactly, at 2^63 and 2^64 - 1 too; a `Vec` of
+#      u8 / u16 / u32
+#   N  `names = ".."` (the user's D24, 2026-12-19): an enum's codecs write and read the names given, one a variant in
+#      order, and no longer the constants'
+#   C  `validate = T_check` (the user's D25, 2026-12-19): the check runs on the decoded struct; a nonzero answer is both
+#      readers' 0 and `T_try_from_json_str`'s `Err(answer)`, wherever the type stands; `Err(-1)` for any other refusal
+#   F  `serde_floats` (the user's D27, 2026-12-19): an f64 is written as serde_json writes it, an f32 with its own shortest
+#      digits, as a field, in a `Vec` and in an array, by both writers; a type without the option writes what it did
+# In crossos/: the derived writers load, store and print floats on every target.
+# The refusals and the mutants: tests/gates/frontend/derive_writer_only.sh.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize, writer)
+enum Cw { RED = 3; BLUE = 5; }
+#derive(Serialize, writer)
+struct Iw { x: i32; y: u8; }
+#derive(Serialize, writer)
+struct Aw {
+    a; b: i8; c: u32; d: i64; f: f64; g: f32; h: bool; s: Str; z: cstring; n: Iw; e: Cw;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<Iw>; ve: Vec<Cw>;
+    ai: i16[3]; af: f32[2]; ab: bool[2]; as: Iw[2];
+}
+# the readers a library writes for itself
+fn Aw_from_json_str(text): i64 { return 77; }
+fn Aw_from_json(pairs): i64 { return 78; }
+fn Cw_from_json_str(text): i64 { return 79; }
+
+#derive(Serialize)
+enum Cf { REDF = 3; BLUEF = 5; }
+#derive(Serialize)
+struct If { x: i32; y: u8; }
+#derive(Serialize)
+struct Af {
+    a; b: i8; c: u32; d: i64; f: f64; g: f32; h: bool; s: Str; z: cstring; n: If; e: Cf;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<If>; ve: Vec<Cf>;
+    ai: i16[3]; af: f32[2]; ab: bool[2]; as: If[2];
+}
+#derive(accessors)
+#derive(Serialize, writer)
+struct Sa { q; }
+#derive(Serialize, writer)
+#derive(accessors)
+struct Sb { q; }
+#derive(Serialize)
+#derive(Serialize, writer)
+struct Sm { q; }
+fn Sm_from_json_str(text): i64 { return 80; }
+
+#derive(accessors)
+#derive(Serialize)
+struct Uu { a: u64; i: i64; v: Vec<u64>; r: u64[4]; s: i64[2]; v8: Vec<u8>; v16: Vec<u16>; v32: Vec<u32>; k; }
+#derive(Serialize, writer)
+struct Uw { a: u64; v: Vec<u64>; r: u64[2]; }
+
+# the filed shape: ushma's Phase, whose constants carry a prefix, and serde's document
+#derive(Serialize, names = "Solid, Liquid, Gas")
+enum UsPhase { US_PHASE_SOLID = 4; US_PHASE_LIQUID; US_PHASE_GAS = 9; }
+#derive(Serialize, names="B,A , In Progress,Ölig, p)q")
+enum Nm { A; B; C; D; E; }
+#derive(Serialize)
+#derive(Serialize, writer, names = "red, blue")
+enum Nw { NW_RED; NW_BLUE; }
+#derive(Serialize)
+struct State { phase: UsPhase; all: Vec<UsPhase>; n: Nm; w: Vec<Nm>; k; }
+
+# the filed shape: pramana's Normal, refused when sigma is not positive
+#derive(Deserialize, validate = Normal_check)
+struct Normal { mu: f64; sigma: f64; }
+#derive(Serialize)
+struct Mix { w; n: Normal; k; }
+#derive(Serialize, array, validate = Span_check)
+struct Span { lo; hi; }
+#derive(Serialize, validate = Box_check)
+struct Box { v: Vec<Normal>; a: Normal[2]; r: Span; k; }
+#derive(accessors)
+#derive(Serialize)
+#derive(Deserialize, validate = Seen_check)
+struct Seen { at; }
+var checks = 0;
+fn Normal_check(p: *Normal): i64 {
+    checks = checks + 1;
+    if (p.sigma > 0.0) { return 0; }
+    return 7;
+}
+fn Box_check(p: *Box): i64 { if (p.k == 5) { return 0 - 9; } return 0; }
+fn Span_check(p: *Span): i64 { if (p.lo > p.hi) { return p.lo - p.hi; } return 0; }
+# a check may read and change the struct: the reader answers what it left
+fn Seen_check(p: *Seen): i64 { p.at = p.at + 1; return p.at == 1; }
+
+# the marked types come first: a plain type's float helpers below them are still written, and are its own
+#derive(accessors)
+#derive(Serialize, serde_floats)
+struct Fs { f: f64; g: f32; v: Vec<f64>; a: f64[2]; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize, array, writer, serde_floats)
+struct Fr { f: f64; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize)
+struct Fp { f: f64; g: f32; v: Vec<f64>; a: f64[2]; b: f32[2]; }
+#derive(accessors)
+#derive(Serialize)
+#derive(Serialize, serde_floats)
+struct Fh { f: f64; p: Fp; s: Fs; }
+
+var DOC = "{\"a\":7,\"b\":-2,\"c\":4000000000,\"d\":-9,\"f\":1.5,\"g\":0.5,\"h\":true," +
+    "\"s\":\"a\\\"b\",\"z\":null,\"n\":{\"x\":-4,\"y\":200},\"e\":\"BLUEF\"," +
+    "\"vi\":[1,-2],\"vf\":[0.25],\"vs\":[{\"x\":5,\"y\":6},{\"x\":7,\"y\":8}],\"ve\":[\"REDF\",\"BLUEF\"]," +
+    "\"ai\":[-1,2,300],\"af\":[1.5,-2.0],\"ab\":[false,true],\"as\":[{\"x\":9,\"y\":10},{\"x\":11,\"y\":12}]}";
+
+# 1 when the two C strings are one, `REDF` / `BLUEF` read as `RED` / `BLUE`.
+fn same(full, wr): i64 {
+    var i = 0;
+    var j = 0;
+    while (load8(full + i) != 0) {
+        if (load8(full + i) == 70 && load8(full + i + 1) == 34) { i = i + 1; }   # F"
+        if (load8(full + i) != load8(wr + j)) { return 0; }
+        i = i + 1;
+        j = j + 1;
+    }
+    return load8(wr + j) == 0;
+}
+fn af_text(p): i64 {
+    var sb = str_builder_new();
+    Af_to_json(p, sb);
+    return str_data(str_builder_build(sb));
+}
+
+fn uu_text(p): i64 {
+    if (p == 0) { return "refused"; }
+    var sb = str_builder_new();
+    Uu_to_json(p, sb);
+    return str_cstr(str_builder_build(sb));
+}
+# the u64 `v` as T_to_json writes it, then as T_to_json_a does
+fn u64_text(v): i64 {
+    var w: Uw;
+    memset(&w, 0, sizeof(Uw));
+    w.a = v;
+    var sb = str_builder_new();
+    Uw_to_json(&w, sb);
+    Uw_to_json_a(default_alloc(), &w, sb);
+    return str_builder_build(sb);
+}
+fn u64_is(v, digits): i64 {
+    var sb = str_builder_new();
+    for (var i = 0; i < 2; i += 1) {
+        str_builder_add_cstr(sb, "{\"a\":");
+        str_builder_add_cstr(sb, digits);
+        str_builder_add_cstr(sb, ",\"v\":[],\"r\":[0,0]}");
+    }
+    return str_eq(u64_text(v), str_builder_build(sb));
+}
+fn phase(t): i64 {
+    var g, v = UsPhase_from_json_str(t);
+    if (is_ok(g) == 0) { return 0 - 1; }
+    return result_unwrap(g, v);
+}
+fn names_rows(): i64 {
+    test_group("names");
+    var sb = str_builder_new();
+    UsPhase_to_json(US_PHASE_SOLID, sb);
+    UsPhase_to_json_a(default_alloc(), US_PHASE_GAS, sb);
+    UsPhase_to_json(7, sb);
+    Nw_to_json(NW_BLUE, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from("\"Solid\"\"Gas\"null\"blue\"")), 1, "N: written as given, by both writers");
+    assert_eq(phase("\"Solid\""), US_PHASE_SOLID, "N: read back, a variant's value");
+    assert_eq(phase("Gas"), US_PHASE_GAS, "N: ... a bare name");
+    assert_eq(phase("\"US_PHASE_SOLID\""), 0 - 1, "N: the constant's name is no name of it");
+    assert_eq(phase("\"solid\""), 0 - 1, "N: nor is another case");
+    assert_eq(phase("\"Soli\""), 0 - 1, "N: nor a part of one");
+    var d = "{\"phase\":\"Liquid\",\"all\":[\"Gas\",\"Solid\"],\"n\":\"A\",\"w\":[\"In Progress\",\"Ölig\",\"p)q\",\"B\"],\"k\":3}";
+    var p = State_from_json_str(d);
+    var q = State_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load64(p) * 10 + load64(p + 16), 51, "N: a struct's fields, A and B crossed");
+    assert_eq(vec_get(load64(q + 24), 0) * 100 + vec_get(load64(q + 24), 2) * 10 + vec_get(load64(q + 24), 3), 240, "N: a Vec's, through the pairs");
+    sb = str_builder_new();
+    State_to_json(p, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from(d)), 1, "N: written back");
+    sb = str_builder_new();
+    State_to_json(q, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from(d)), 1, "N: ... from the pairs form's struct");
+    d = "{\"phase\":\"US_PHASE_GAS\",\"all\":[\"US_PHASE_GAS\",\"Gas\"],\"k\":3}";
+    p = State_from_json_str(d);
+    q = State_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load64(p) + load64(q), 0, "N: a field holding the constant's name reads 0, in both decoders");
+    assert_eq(vec_len(load64(p + 8)) * 10 + vec_len(load64(q + 8)), 11, "N: a Vec skips it");
+    return 0;
+}
+# The scanner's answer: 1 a struct, 0 refused; tens the pairs form's.
+fn mix_both(t): i64 {
+    return (Mix_from_json_str(t) != 0) + (Mix_from_json(bayan_json_parse(str_from(t))) != 0) * 10;
+}
+# A `try` reader's answer: 1000 for an Ok, else the code.
+fn code(g, v): i64 { if (is_ok(g) == 1) { return 1000; } return v; }
+fn normal_code(t): i64 { var g, v = Normal_try_from_json_str(t); return code(g, v); }
+fn box_code(t): i64 { var g, v = Box_try_from_json_str(t); return code(g, v); }
+fn span_code(t): i64 { var g, v = Span_try_from_json_str(t); return code(g, v); }
+fn normal_sigma(t) { var p = Normal_try_from_json_str(t)?; return Ok(load64(p + 8)); }
+fn validate_rows(): i64 {
+    test_group("validate");
+    var good = "{\"mu\":1.5,\"sigma\":2.0}";
+    var bad = "{\"mu\":1.5,\"sigma\":-2.0}";
+    assert_eq((Normal_from_json_str(good) != 0) + (Normal_from_json(bayan_json_parse(str_from(good))) != 0), 2, "C: a document the check takes is read by both readers");
+    assert_eq(Normal_from_json_str(bad), 0, "C: one it refuses: the scanner's 0");
+    assert_eq(Normal_from_json(bayan_json_parse(str_from(bad))), 0, "C: ... the pairs form's");
+    assert_eq(normal_code(good), 1000, "C: the try reader's Ok");
+    assert_eq(normal_code(bad), 7, "C: its Err holds the check's answer");
+    var g, v = normal_sigma(good);
+    assert_eq(v, 0x4000000000000000, "C: the Ok is the struct's pointer, and `?` takes it");
+    checks = 0;
+    assert_eq(normal_code("{\"mu\":1.5,\"mu\":1.5}"), 0 - 1, "C: a duplicate key is no answer of the check's: Err(-1)");
+    assert_eq(normal_code("{\"mu\":1.5,\"sigma\":2.0"), 0 - 1, "C: ... a truncated document");
+    assert_eq(normal_code("[1]") + normal_code(0), 0 - 2, "C: ... no object, no text");
+    assert_eq(checks, 0, "C: the check never saw them");
+
+    assert_eq(mix_both("{\"w\":1,\"n\":{\"mu\":0,\"sigma\":1},\"k\":3}"), 11, "C: a struct holding one");
+    assert_eq(mix_both("{\"w\":1,\"n\":{\"mu\":0,\"sigma\":0},\"k\":3}"), 0, "C: ... is refused with it, by both readers");
+    assert_eq(mix_both("{\"w\":1,\"k\":3}"), 11, "C: a field the document lacks is not decoded, and not checked");
+    assert_eq(mix_both("{\"w\":1,\"n\":null}"), 11, "C: ... nor one of another shape");
+    assert_eq(box_code("{\"v\":[{\"sigma\":1}],\"a\":[{\"sigma\":1},{\"sigma\":2}],\"r\":[1,2],\"k\":4}"), 1000, "C: a Vec, an array and an array-form struct of checked types");
+    assert_eq(box_code("{\"v\":[{\"sigma\":1},{\"sigma\":0}],\"k\":5}"), 7, "C: a Vec's element refuses with its own code, before the holder's check");
+    assert_eq(box_code("{\"a\":[{\"sigma\":1},{\"sigma\":0}]}"), 7, "C: an array's");
+    assert_eq(box_code("{\"r\":[9,4]}"), 5, "C: an array-form struct's");
+    assert_eq(box_code("{\"v\":[{\"sigma\":0}],\"r\":[9,4]}"), 7, "C: of two, the first");
+    assert_eq(box_code("{\"k\":4,\"k\":4,\"r\":[9,4]}"), 0 - 1, "C: ... a duplicate key before it too");
+    assert_eq(box_code("{\"k\":5}"), 0 - 9, "C: the holder's own, a negative code");
+    assert_eq(span_code("[3,9]") * 10 + span_code("[9,3]"), 10006, "C: the array form's reader");
+    assert_eq(span_code("[3,9,1]"), 0 - 1, "C: ... an array of another length");
+    var p = Seen_from_json_str("{\"at\":41}");
+    var q = Seen_from_json(bayan_json_parse(str_from("{\"at\":6}")));
+    assert_eq(Seen_at(p) * 10 + Seen_at(q), 427, "C: the check's change to the struct is what the reader answers");
+    assert_eq(Seen_from_json_str("{\"at\":0}"), 0, "C: a true condition refuses");
+    return 0;
+}
+# The f64 bits `a` and the f32 bits `b` in every float field of an Fs and an Fp (`p`, one layout).
+fn floats_set(p, a, b): i64 {
+    var v = vec_new();
+    vec_push(v, a);
+    Fs_set_f(p, a);
+    Fs_set_g(p, b);
+    Fs_set_v(p, v);
+    Fs_set_a(p, 0, 0);
+    Fs_set_a(p, 1, a);
+    Fs_set_b(p, 0, b);
+    Fs_set_b(p, 1, 0);
+    return 0;
+}
+# The document of the two patterns: `wf` / `wg` their texts.
+fn floats_doc(wf, wg): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"f\":");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, ",\"g\":");
+    str_builder_add_cstr(sb, wg);
+    str_builder_add_cstr(sb, ",\"v\":[");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, "],\"a\":[0.0,");
+    str_builder_add_cstr(sb, wf);
+    str_builder_add_cstr(sb, "],\"b\":[");
+    str_builder_add_cstr(sb, wg);
+    str_builder_add_cstr(sb, ",0.0]}");
+    return str_cstr(str_builder_build(sb));
+}
+# 11 when Fs's two writers write serde's texts `wf` / `wg` everywhere, 1100 more when Fp's write `pf` / `pg`.
+fn floats_is(a, b, wf, wg, pf, pg): i64 {
+    var s: Fs;
+    var p: Fp;
+    floats_set(&s, a, b);
+    floats_set(&p, a, b);
+    var want = floats_doc(wf, wg);
+    var sb = str_builder_new();
+    Fs_to_json(&s, sb);
+    var r = streq(str_cstr(str_builder_build(sb)), want);
+    sb = str_builder_new();
+    Fs_to_json_a(default_alloc(), &s, sb);
+    r = r + streq(str_cstr(str_builder_build(sb)), want) * 10;
+    want = floats_doc(pf, pg);
+    sb = str_builder_new();
+    Fp_to_json(&p, sb);
+    r = r + streq(str_cstr(str_builder_build(sb)), want) * 100;
+    sb = str_builder_new();
+    Fp_to_json_a(default_alloc(), &p, sb);
+    return r + streq(str_cstr(str_builder_build(sb)), want) * 1000;
+}
+fn floats_rows(): i64 {
+    test_group("serde_floats");
+    assert_eq(sizeof(Fs), sizeof(Fp), "the two layouts are one");
+    assert_eq(floats_is(0x43E0000000000000, 0x3DCCCCCD, "9.223372036854776e+18", "0.1", "9223372036854776000.0", "0.10000000149011612"),
+        1111, "F: 2^63, the filed value, and 0.1f; a plain type as before");
+    assert_eq(floats_is(0x3FF8000000000000, 0xBFC00000, "1.5", "-1.5", "1.5", "-1.5"), 1111, "F: where the two texts agree");
+    assert_eq(floats_is(0x4341C37937E08000, 0x15AE43FD, "1e+16", "7.038531e-26", "10000000000000000.0", "7.038530691851209e-26"),
+        1111, "F: 1e16, and an f32's shortest digits where its f64's are seventeen");
+    assert_eq(floats_is(0x8000000000000000, 0x7FC00000, "-0.0", "null", "-0.0", "null"), 1111, "F: -0.0 and a NaN");
+    var r: Fr;
+    Fr_set_f(&r, 0x43E0000000000000);
+    Fr_set_b(&r, 0, 0x3DCCCCCD);
+    Fr_set_b(&r, 1, 0x7F7FFFFF);
+    var sb = str_builder_new();
+    Fr_to_json(&r, sb);
+    Fr_to_json_a(default_alloc(), &r, sb);
+    var row = "[9.223372036854776e+18,[0.1,3.4028235e+38]][9.223372036854776e+18,[0.1,3.4028235e+38]]";
+    assert_eq(streq(str_cstr(str_builder_build(sb)), row), 1, "F: beside array and writer");
+    var d = "{\"f\":1e+16,\"p\":{\"f\":10000000000000000.0,\"g\":0.5,\"v\":[],\"a\":[1.0,2.0],\"b\":[0.0,0.0]}," +
+        "\"s\":{\"f\":1e+16,\"g\":0.1,\"v\":[5e-324],\"a\":[1.7976931348623157e+308,2.0],\"b\":[0.2,1e-7]}}";
+    var h = Fh_from_json_str(d);
+    var k = Fh_from_json(bayan_json_parse(str_from(d)));
+    sb = str_builder_new();
+    Fh_to_json(h, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), d), 1, "F: read back and written again, each type by its own option");
+    sb = str_builder_new();
+    Fh_to_json(k, sb);
+    assert_eq(streq(str_cstr(str_builder_build(sb)), d), 1, "F: ... through the pairs form");
+    # the shortest text of an f32 is read back to it: rounded once, not through an f64 (0x15AE43FE)
+    d = floats_doc("1e+16", "7.038531e-26");
+    var m = Fs_from_json_str(d);
+    var n = Fs_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(load32(m + offsetof(Fs, g)), 0x15AE43FD, "F: an f32 field's own text, the scanner");
+    assert_eq(load32(n + offsetof(Fs, g)), 0x15AE43FD, "F: ... the pairs form");
+    assert_eq(load32(m + offsetof(Fs, b)), 0x15AE43FD, "F: ... an f32[N]'s element");
+    return 0;
+}
+fn u64_rows(): i64 {
+    test_group("u64");
+    assert_eq(u64_is(0, "0"), 1, "U: 0");
+    assert_eq(u64_is(0x7FFFFFFFFFFFFFFF, "9223372036854775807"), 1, "U: 2^63 - 1");
+    assert_eq(u64_is(1 << 63, "9223372036854775808"), 1, "U: 2^63");
+    assert_eq(u64_is((1 << 63) + 2, "9223372036854775810"), 1, "U: a last digit of 0");
+    assert_eq(u64_is(0 - 1, "18446744073709551615"), 1, "U: 2^64 - 1");
+    var d = "{\"a\":18446744073709551615,\"i\":-1,\"v\":[9223372036854775808,0,18446744073709551615]," +
+        "\"r\":[9223372036854775807,9223372036854775808,10,18446744073709551610],\"s\":[-1,9223372036854775807]," +
+        "\"v8\":[255,0],\"v16\":[65535],\"v32\":[4294967295,1],\"k\":-7}";
+    var p = Uu_from_json_str(d);
+    var q = Uu_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(streq(uu_text(p), d), 1, "U: the scanner reads every word back, the i64s beside them signed");
+    assert_eq(streq(uu_text(q), d), 1, "U: the pairs form too");
+    assert_eq(Uu_a(p), 0 - 1, "U: the word itself, all 64 bits");
+    assert_eq(vec_get(Uu_v(q), 0), 1 << 63, "U: a Vec's element");
+    assert_eq(Uu_r(p, 3), 0 - 6, "U: an array's element");
+    assert_eq(Uu_k(p), 0 - 7, "U: the field after them");
+    d = "{\"a\":12.9,\"r\":[\"1\",1e3,true,7]}";
+    p = Uu_from_json_str(d);
+    q = Uu_from_json(bayan_json_parse(str_from(d)));
+    assert_eq(Uu_a(p) * 100 + Uu_r(p, 1) * 10 + Uu_r(p, 3), 1217, "U: the integer prefix, 0 for a string or a bool");
+    assert_eq(streq(uu_text(p), uu_text(q)), 1, "U: ... in both decoders");
+    assert_eq(Uu_from_json_str("{\"r\":[1,2,3]}"), 0, "U: an array one short is refused");
+    return 0;
+}
+
+fn rows(): i64 {
+    test_group("the writer alone, first in the unit");
+    assert_eq(sizeof(Aw), sizeof(Af), "the two layouts are one");
+    var p = Af_from_json_str(DOC);
+    assert_eq(p != 0, 1, "O: the full derive below them reads the document (the scanner)");
+    var q = Af_from_json(bayan_json_parse(str_from(DOC)));
+    assert_eq(q != 0, 1, "O: and through the pairs");
+    assert_eq(streq(af_text(p), DOC), 1, "O: the scanner's struct is written back as it was");
+    assert_eq(streq(af_text(q), DOC), 1, "O: the pairs form's too");
+    var sb = str_builder_new();
+    assert_eq(Aw_to_json(p, sb), 0, "W: T_to_json answers 0");
+    assert_eq(same(DOC, str_data(str_builder_build(sb))), 1, "W: every field kind, the full derive's bytes");
+    sb = str_builder_new();
+    assert_eq(Aw_to_json_a(default_alloc(), p, sb), 0, "W: T_to_json_a answers 0");
+    assert_eq(same(DOC, str_data(str_builder_build(sb))), 1, "W: and writes them too");
+    sb = str_builder_new();
+    Cw_to_json(BLUE, sb);
+    Cw_to_json_a(default_alloc(), RED, sb);
+    Cw_to_json(4, sb);
+    assert_eq(str_eq(str_builder_build(sb), str_from("\"BLUE\"\"RED\"null")), 1, "W: an enum's two writers");
+    assert_eq(Aw_from_json_str(DOC), 77, "W: T_from_json_str is the file's own");
+    assert_eq(Aw_from_json(0), 78, "W: T_from_json too");
+    assert_eq(Cw_from_json_str("\"RED\""), 79, "W: and an enum's");
+
+    test_group("stacked");
+    var a: Sa;
+    Sa_set_q(&a, 41);
+    var b: Sb;
+    Sb_set_q(&b, Sa_q(&a) + 1);
+    sb = str_builder_new();
+    Sa_to_json(&a, sb);
+    Sb_to_json(&b, sb);
+    Sm_to_json(&b, sb);
+    var three = str_from("{\"q\":41}{\"q\":42}{\"q\":42}");
+    assert_eq(str_eq(str_builder_build(sb), three), 1, "S: accessors above, below; a plain line merged");
+    assert_eq(Sm_from_json_str(0), 80, "S: the merged derive has no reader either");
+    return 0;
+}
+alloc_init();
+rows();
+u64_rows();
+names_rows();
+validate_rows();
+floats_rows();
+var r = assert_summary();
+syscall(SYS_EXIT, r);

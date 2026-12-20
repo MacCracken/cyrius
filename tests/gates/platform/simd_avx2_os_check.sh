@@ -31,6 +31,9 @@
 #   N  the native answers equal the kernel's view in /proc/cpuinfo (the avx2 / fma flags, which
 #      Linux clears when it does not enable the ymm state) — an oracle independent of both probes
 #
+# Since 6.7.23 the probes, `_simd_ymm_rule`, `_simd_os_ymm` and the FMA answer (`_simd_fma3`, which simd_has_fma()
+# returns) are in lib/cpuid.cyr, which lib/simd.cyr includes; the AVX2 rule stays in lib/simd.cyr.
+#
 # MUTATION LEDGER (2026-12-11, each a copy of lib/ with ONE change, the tcyr / repro rebuilt from it):
 #   lib/simd.cyr as of 6.7.18 (the fix reverted) -> RED: R exits 132 under max,-xsave and
 #     Haswell,-xsave, 1 under Haswell,level=4,-avx2; T does not build (no `_simd_ymm_rule`), and

@@ -19,11 +19,16 @@
 #
 # Mutants (programs/dev/mutate.cyr), one per claim: the directive dropped from the admission test, its refusals
 # unsaid, a `?` body replayed, a warning on a fn that was inlined, a replay whose result is lost.
-# mutant: ignored src/frontend/parse/fn/def.cyr _fn_inline_decide "_INLINE_OK == 1 || _fn_inline_req == 1 ||" => "_INLINE_OK == 1 ||" -> "axis1: #inline removed no call sites"
-# mutant: unsaid src/frontend/parse/fn/def.cyr _fn_inline_decide "if (_fn_inline_req == 1) {" => "if (_fn_inline_req == 2) {" -> "axis2: a 3-param #inline was silently ignored"
-# mutant: question_replayed src/frontend/parse/fn/def.cyr _fn_inline_decide "if (st == 124) {" => "if (st == 0 - 124) {" -> "axis2: a #inline whose body holds a ? was replayed"
-# mutant: warns_always src/frontend/parse/fn/def.cyr _fn_inline_decide "if (can_inline == 0) {\n                if (_inl_why == 1) {" => "if (can_inline < 2) {\n                if (_inl_why < 2) {" -> "axis2: an HONOURABLE #inline warned"
-# mutant: result_lost src/frontend/parse/fn/call.cyr PARSE_FNCALL "_ret_box_f64(S, _cfrs);" => "if (_is_simd_any(S, _cfrs) == 0) { EMOVI(S, 0); }" -> "axis4: #inline CHANGED THE RESULT"
+# mutant: ignored src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "_INLINE_OK == 1 || _fn_inline_req == 1 ||" => "_INLINE_OK == 1 ||" -> "axis1: #inline removed no call sites"
+# mutant: unsaid src/frontend/parse/fn/inline.cyr _inl_decide "if (why != 0) { return _inl_warn(S, why, anoff); }" => "if (why != 0) { return 0; }" -> "axis2: a #inline whose body holds inline asm was replayed (no warning)"
+# mutant: question_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 124) { return 9; }" => "" -> "axis2: a #inline with a postfix ?"
+# mutant: loop_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 16 || t == 55 || t == 172) { return 4; }" => "" -> "axis2: a #inline with a while"
+# mutant: warns_always src/frontend/parse/fn/inline.cyr _inl_decide "if (why != 0) {" => "_inl_warn(S, 1, 0);\n    if (why != 0) {" -> "axis2: an HONOURABLE #inline warned"
+# mutant: result_lost src/frontend/parse/fn/inline.cyr _inl_body "_ret_box_f64(S, cfrs);" => "if (_is_simd_any(S, cfrs) == 0) { EMOVI(S, 0); }" -> "axis7: the helpers inlined give"
+# mutant: asm_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "if (t == 48) { return 10; }" => "" -> "axis2: a #inline whose body holds inline asm was replayed"
+# mutant: literal_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_int_lit_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a literal, #inline"
+# mutant: str_unchecked src/frontend/parse/fn/inline.cyr _inl_arg_ra "_check_str_cstring_arg(S, fi, k, noff);" => "" -> "axis6: a Str, #inline"
+# mutant: caller_pure src/frontend/parse/fn/inline.cyr _inl_ctx "_cur_fn_is_pure = 0;" => "" -> "axis5: a #pure caller is not judged by its own calls alone"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: inline_directive: cannot cd to $R"; exit 1; }
@@ -90,45 +95,181 @@ fi
 # `|| true`: grep -c prints 0 AND exits 1 on no match, and under `bash -e` the honourable fixture's
 # `W_OK=$(mkw ..)` (0 warnings, the expected answer) ended the gate at rc 1 with no message.
 mkw() { printf '%s\n' "$2" > "$T/w.cyr"; "$CC" < "$T/w.cyr" > /dev/null 2>"$T/w.err"; grep -c "#inline ignored" "$T/w.err" || true; }
-W_ARITY=$(mkw arity 'include "lib/syscalls.cyr"
-#inline
-fn f3(a, b, c) { return a + b + c; }
-fn main(): i64 { syscall(60, f3(1,2,3), 0,0,0,0); return 0; }
-var e = main();')
-W_CTL=$(mkw ctl 'include "lib/syscalls.cyr"
-#inline
-fn fc(a) { if (a > 1) { return 1; } return 0; }
-fn main(): i64 { syscall(60, fc(5), 0,0,0,0); return 0; }
-var e = main();')
-# 6.6.20: a `*T` parameter keeps a fn off the replay (it lost its pointer step there), so the
-# directive cannot be honoured and must say so — before 6.6.20 it was honoured, and miscompiled.
-W_PTR=$(mkw ptr 'include "lib/syscalls.cyr"
-var B[64];
-#inline
-fn fp(p: *i32) { return p + 1; }
-fn main(): i64 { syscall(60, fp(&B) - &B, 0,0,0,0); return 0; }
-var e = main();')
-# 6.7.20: a `?` is control flow too — an early return, and a replay's return lands at the replay's end, where no
-# frame drops the operand the expression had pushed (`3 + bx(x)?` handed the caller's next pop the 3). Before
-# 6.7.20 the directive was honoured here, silently, and miscompiled (crossos/question_operand_precedence.tcyr I).
-W_Q=$(mkw q 'include "lib/syscalls.cyr"
-include "lib/alloc.cyr"
-enum Bv { BOk(v); BErr(e); }
-fn bx(x) { if (x == 0) { return BErr(7); } return BOk(x); }
-#inline
-fn fq(x) { return BOk(3 + bx(x)?); }
-fn main(): i64 { alloc_init(); syscall(60, load64(fq(0)), 0,0,0,0); return 0; }
-var e = main();')
 W_OK=$(mkw ok 'include "lib/syscalls.cyr"
 #inline
 fn f2(a, b) { return a + b; }
 fn main(): i64 { syscall(60, f2(20,22), 0,0,0,0); return 0; }
 var e = main();')
-[ "$W_ARITY" -ge 1 ] || { echo "FAIL inline_directive axis2: a 3-param #inline was silently ignored (no warning)"; exit 1; }
-[ "$W_CTL" -ge 1 ]   || { echo "FAIL inline_directive axis2: a control-flow-bodied #inline was silently ignored (no warning)"; exit 1; }
-[ "$W_PTR" -ge 1 ]   || { echo "FAIL inline_directive axis2: a #inline with a *T parameter was silently ignored (no warning)"; exit 1; }
-[ "$W_Q" -ge 1 ]     || { echo "FAIL inline_directive axis2: a #inline whose body holds a ? was replayed (no warning) — its Err leaves the pushed operand"; exit 1; }
 [ "$W_OK" -eq 0 ]    || { echo "FAIL inline_directive axis2: an HONOURABLE #inline warned — the warning is firing indiscriminately"; exit 1; }
+# 6.7.23: inline asm reads its own fn's frame (`[rbp - 8]`, the first parameter); replayed it read the caller's, and the
+# fn returned 0 for 5, silently. x86 bytes, so it is a gate row. `#inline` and the same shape as a small generic, which
+# is replayed unasked.
+mkw asm 'include "lib/syscalls.cyr"
+#inline
+fn rd(x) { asm { 0x48; 0x8B; 0x45; 0xF8; } }
+fn gd<T>(x: T) { asm { 0x48; 0x8B; 0x45; 0xF8; } }
+fn main(): i64 { var z = 9; var r = rd(5) * 10 + gd(6); syscall(60, r + 0 * z, 0,0,0,0); return 0; }
+var e = main();' > /dev/null
+"$CC" < "$T/w.cyr" > "$T/w" 2>/dev/null; chmod +x "$T/w"; R_ASM=0; "$T/w" || R_ASM=$?
+grep -q "#inline ignored: body has inline asm" "$T/w.err" || { echo "FAIL inline_directive axis2: a #inline whose body holds inline asm was replayed (no warning)"; exit 1; }
+[ "$R_ASM" -eq 56 ]  || { echo "FAIL inline_directive axis2: fns with an inline asm body gave $R_ASM, expected 56 — the asm read the caller's frame"; exit 1; }
+# What `#inline` still refuses, each by its reason (6.7.23: the six below were one, "control flow or a var declaration"):
+# the fn is called, so the program exits as it does without the directive. A postfix `?` is an early return that would
+# leave what the expression had pushed (6.7.20: crossos/question_operand_precedence.tcyr I); a result over 8 bytes, an
+# array with static storage and a large frame cannot be copied into the caller. A loop, 7 parameters and a 65-token body
+# are past what it takes.
+refuses() { # <label> <reason> <expected exit> <program>
+  printf '%s\n' "$4" > "$T/w.cyr"
+  "$CC" < "$T/w.cyr" > "$T/w" 2> "$T/w.err" || { echo "FAIL inline_directive axis2: a #inline with $1 did not compile: $(grep -m1 error "$T/w.err")"; exit 1; }
+  [ "$(grep -c "#inline ignored" "$T/w.err" || true)" -eq 1 ] && grep -q "#inline ignored: $2\$" "$T/w.err" || { echo "FAIL inline_directive axis2: a #inline with $1: expected one warning, '#inline ignored: $2': $(grep "#inline" "$T/w.err" | head -2)"; exit 1; }
+  chmod +x "$T/w"; r=0; "$T/w" || r=$?
+  [ "$r" -eq "$3" ] || { echo "FAIL inline_directive axis2: a #inline with $1 exits $r, expected $3"; exit 1; }
+}
+refuses "7 parameters" "fn takes more than 6 parameters" 28 '#inline
+fn f(a, b, c, d, e, g, h) { return a + b + c + d + e + g + h; }
+syscall(60, f(1, 2, 3, 4, 5, 6, 7));'
+refuses "65 tokens" "body exceeds 64 tokens" 32 '#inline
+fn f(a) { return a + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + (1); }
+syscall(60, f(1));'
+refuses "a while" "body has a loop" 9 '#inline
+fn f(a) { while (a < 9) { a = a + 1; } return a; }
+syscall(60, f(1));'
+refuses "a for" "body has a loop" 10 '#inline
+fn f(a) { for (var i = 0; i < 9; i += 1) { a += 1; } return a; }
+syscall(60, f(1));'
+refuses "a postfix ?" 'body has a postfix `?`' 1 'include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+enum Bv { BOk(v); BErr(e); }
+fn bx(x) { if (x == 0) { return BErr(7); } return BOk(x); }
+#inline
+fn fq(x) { return BOk(3 + bx(x)?); }
+fn main(): i64 { alloc_init(); return load64(fq(0)); }
+var e = main();
+syscall(60, e);'
+refuses "a struct result" "fn returns a struct over 8 bytes" 7 'struct P2 { a: i64; b: i64; }
+#inline
+fn f(a): P2 { var r: P2 = P2 { a, 4 }; return r; }
+fn main(): i64 { var p: P2 = f(3); return p.a + p.b; }
+var e = main();
+syscall(60, e);'
+refuses "a struct parameter" "struct/aggregate parameter" 7 'struct P2 { a: i64; b: i64; }
+#inline
+fn f(p: P2): i64 { return p.a + p.b; }
+fn main(): i64 { var p: P2 = P2 { 3, 4 }; return f(p); }
+var e = main();
+syscall(60, e);'
+refuses "a static array" "an array of the body has static storage" 2 '#inline
+fn f(p) { var b[200000]; store64(&b + p, load64(&b + p) + 1); return load64(&b + p); }
+fn main(): i64 { var x = f(8); return f(8); }
+var e = main();
+syscall(60, e);'
+refuses "a large frame" "locals take more than 512 bytes" 5 '#inline
+fn f(p) { var b[1024]; store64(&b + 8, p); return load64(&b + 8); }
+fn main(): i64 { return f(5); }
+var e = main();
+syscall(60, e);'
+refuses "a variadic list" "fn is variadic" 4 '#inline
+fn f(a, ...) { return a; }
+fn main(): i64 { return f(4, 5, 6); }
+var e = main();
+syscall(60, e);'
+
+# ── axis 5 — a replayed body is judged as its own fn's (6.7.23) ─────────────────────────────
+# A `#pure` fn calling an `#inline` fn that calls an `#io` one was warned at the callee's line, about a call it does not
+# make; the fn in between is not `#pure` and out of line says nothing. The call it does make to an `#io` fn still is.
+# Values on every target: tests/tcyr/crossos/inline_body_context.tcyr.
+cat > "$T/pure.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+#io
+fn io2(x) { return x + 1; }
+#inline
+fn mid(x) { return io2(x); }
+#pure
+fn p1(x): i64 { var r = mid(x); return r; }
+#pure
+fn p2(x): i64 { var r = io2(x); return r; }
+fn main(): i64 { syscall(60, p1(4) + p2(4), 0, 0, 0, 0); return 0; }
+var e = main();
+EOF
+"$CC" < "$T/pure.cyr" > "$T/pure" 2> "$T/pure.err" || { echo "FAIL inline_directive axis5: the #pure probe did not compile"; exit 1; }
+[ "$(grep -c "#pure fn calls" "$T/pure.err" || true)" -eq 1 ] && grep -q ":9:29: #pure fn calls #io fn 'io2'" "$T/pure.err" || {
+  echo "FAIL inline_directive axis5: a #pure caller is not judged by its own calls alone:"; grep "warning" "$T/pure.err"; exit 1; }
+
+# ── axis 6 — a replayed call's arguments meet the call's own checks (6.7.23) ────────────────
+# An integer literal into a `: cstring` parameter is refused and a Str into one warned, where the call was written out;
+# with `#inline` on the callee, or a small generic, neither was said and the number was read as an address.
+argchk() { # <label> <callee's definition> <argument> <expected line>
+  printf 'include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\n%s\nfn main(): i64 { alloc_init(); var q: Str = str_from("a"); return fc(%s); }\nvar e = main();\nsyscall(60, e);\n' "$2" "$3" > "$T/c.cyr"
+  "$CC" < "$T/c.cyr" > /dev/null 2> "$T/c.err" || true
+  [ "$(grep -cF "$4" "$T/c.err" || true)" -eq 1 ] || { echo "FAIL inline_directive axis6: $1: expected once: $4"; grep -E "error|warning" "$T/c.err"; exit 1; }
+}
+INL=$(printf '#inline\nfn fc(s: cstring): i64 { return load8(s); }')
+CPY=$(printf '#inline\nfn fc(s: cstring): i64 { return load8(s) + load8(s); }')
+GEN='fn fc<T>(s: cstring, x: T): i64 { return load8(s); }'
+argchk "a literal, #inline" "$INL" 65 "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a literal, copied" "$CPY" 65 "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a literal, a small generic" "$GEN" "65, 1" "passing integer literal 65 to 'fc' which expects a cstring"
+argchk "a Str, #inline" "$INL" q "passing Str-typed 'q' to 'fc' which expects a cstring"
+argchk "a Str, a small generic" "$GEN" "q, 1" "passing Str-typed 'q' to 'fc' which expects a cstring"
+
+# ── axis 7 — the small numeric helpers are honoured, wherever the call stands (6.7.23) ──────
+# The issue's shapes (issues/2026-11-11-inline-refuses-small-numeric-helpers.md): no warning, no call left in the fn that
+# uses one — as a value, with an operand pending, as a statement, in tail position, as a method — and the plain twin's
+# exit code. Values on every target: tests/tcyr/crossos/inline_numeric_helpers.tcyr.
+cat > "$T/h.cyr" <<'EOF'
+struct V3 { x: f64; y: f64; z: f64; }
+struct Col { data: *i64; n: i64; }
+#inline
+fn hmax(x: f64, y: f64): f64 { if (x != x) { return y; } if (y != y) { return x; } if (x > y) { return x; } return y; }
+#inline
+fn upwind(f: *f64, i, vel: f64, stride, inv: f64): f64 { if (vel > 0.0) { return (f[i] - f[i - stride]) * inv; } return (f[i + stride] - f[i]) * inv; }
+#inline
+fn horner(c: f64, s: f64, acc: f64): f64 { return c + s * acc; }
+#inline
+fn clamp(x, lo, hi) { var r = x; if (r < lo) { r = lo; } elif (r > hi) { r = hi; } return r; }
+#inline
+fn v3_add(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
+#inline
+fn larger<T>(a: T, b: T, c: T): T { var m = a; if (b > m) { m = b; } if (c > m) { m = c; } return m; }
+impl Col {
+    #inline
+    fn at(self: *Col, i): i64 { return self.data[i]; }
+}
+fn probe(g: *f64, c: *Col, a: *V3, k): i64 {
+    var m: f64 = hmax(g[0], g[1]);
+    var u: f64 = 2.0 + upwind(g, 1, m, 1, 0.5) * horner(m, 2.0, horner(1.0, m, 3.0));
+    v3_add(a, a, a);
+    var t = 3 + clamp(k, 1, 5) * clamp(0 - k, 1, 5) + c.at(2) * c.at(clamp(k, 0, 1));
+    var z: f64 = larger(u, m, 4.0);
+    if (clamp(k, 0, 1) == 1) { t = t + larger(k, 7, 9); }
+    return clamp(t + f64_to(z) + f64_to(a.y), 0, 250);
+}
+var G: f64[4] = { 1.0, 3.0, 5.0, 7.0 };
+var W: i64[4] = { 2, 4, 6, 8 };
+fn main(): i64 {
+    var a: V3 = V3 { 1.0, 2.0, 3.0 };
+    var c: Col = Col { &W, 4 };
+    return probe(&G, &c, &a, 9);
+}
+var e = main();
+syscall(60, e);
+EOF
+sed 's/^\( *\)#inline$/\1/' "$T/h.cyr" > "$T/hn.cyr"
+for n in h hn; do
+  CYRIUS_SYMS="$T/$n.sym" "$CC" < "$T/$n.cyr" > "$T/$n" 2> "$T/$n.err" || { echo "FAIL inline_directive axis7: $n did not compile: $(grep -m1 error "$T/$n.err")"; exit 1; }
+  chmod +x "$T/$n"
+done
+if grep -q "#inline ignored" "$T/h.err"; then echo "FAIL inline_directive axis7: a helper was refused: $(grep -m1 '#inline' "$T/h.err")"; exit 1; fi
+probe_calls() { # <binary> <symbols>: the calls and jumps out of `probe`
+  lo=$(awk '$2 == "probe" { print $1 }' "$2"); hi=$(awk '$2 == "main" { print $1 }' "$2")
+  objdump -D -b binary -mi386:x86-64 --adjust-vma=0x400000 --start-address=0x"$lo" --stop-address=0x"$hi" "$1" | grep -cE '\bcall\b' || true
+}
+CH=$(probe_calls "$T/h" "$T/h.sym"); CHN=$(probe_calls "$T/hn" "$T/hn.sym")
+[ "$CHN" -ge 12 ] || { echo "FAIL inline_directive axis7: the plain twin makes $CHN calls, expected 12 or more — the count reads nothing"; exit 1; }
+[ "$CH" -eq 0 ] || { echo "FAIL inline_directive axis7: $CH calls left in a fn whose every helper is #inline (the plain twin makes $CHN)"; exit 1; }
+RH=0; "$T/h" || RH=$?
+RHN=0; "$T/hn" || RHN=$?
+[ "$RH" -eq "$RHN" ] && [ "$RH" -gt 0 ] || { echo "FAIL inline_directive axis7: the helpers inlined give $RH, called $RHN"; exit 1; }
 
 # ── axis 4 — CONTROL: results must be identical with and without, and right ─────────────────
 # 1,000,000 x (1 + .. + 8) = 36,000,000, mod 251 = 74. Until 6.7.22 the fixture exited `acc & 0xFF`, which is 0 for
@@ -154,5 +295,5 @@ else
   P="skipped(too-fast)"
 fi
 
-echo "PASS inline_directive: calls ${CN}->${CY} · warns on unhonourable, silent on honourable · ${TY}ms vs ${TN}ms (${P}%) · results identical (${RY})"
+echo "PASS inline_directive: calls ${CN}->${CY}, the numeric helpers ${CHN}->${CH} · warns on unhonourable, silent on honourable · ${TY}ms vs ${TN}ms (${P}%) · results identical (${RY})"
 exit 0

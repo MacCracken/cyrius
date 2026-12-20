@@ -1,0 +1,475 @@
+# float_expression_shapes.tcyr — 6.7.23: an f64 / f32 expression gives the same bits whatever surrounds its operands.
+#
+# A float operation's operands stay in xmm / d registers within one expression (src/backend/x86/float.cyr `_fx_opnds`,
+# src/backend/aarch64/emit.cyr `_fx_opnds`; docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-
+# pair-loops.md): the left operand waits in a register while the right one is computed, when the right one's code
+# leaves that register alone, and on the stack otherwise. So what stands on the right — a nested chain deeper than the
+# registers, a call, a closure, a branch, an index computation — decides where the left one waits, and each is a row
+# here. Every expected value is the same arithmetic done one operation at a time, each through its own call (A, S, M,
+# D below), compared as bits: an operand's order, a zero's sign and a NaN's payload count.
+#
+# In this directory so every cross-OS leg runs it. The instruction counts are tests/gates/codegen/
+# float_temporaries_in_xmm.sh's. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+# One operation at a time: the oracle.
+fn A(a: f64, b: f64): f64 { return a + b; }
+fn S(a: f64, b: f64): f64 { return a - b; }
+fn M(a: f64, b: f64): f64 { return a * b; }
+fn D(a: f64, b: f64): f64 { return a / b; }
+fn eq(got: f64, want: f64, label): i64 { assert_eq(got, want, label); return 0; }
+fn eqs(got: f32, want: f32, label): i64 { assert_eq(got, want, label); return 0; }
+
+struct P { x: f64; n: i64; y: f64; s: f32; t: f32; }
+var G: f64 = 0.3;
+var H: f64 = -7.25;
+var GF: f32 = f32_from(1.1);
+var GA: f64[4];
+
+fn twice(v: f64): f64 { return v + v; }
+fn lincomb(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, k: i64): f64 {
+    if (k > 1) { return a * b + c * d; }
+    return e - f * g;
+}
+fn idx(i, j) { return i * 2 + j; }
+#inline
+fn half(v: f64): f64 { return v * 0.5; }
+# More frame and register use than any caller here: an operand left in a register across the call would not survive.
+fn clobber(v: f64): f64 {
+    var t: f64[6];
+    t[0] = v; t[1] = v * v; t[2] = t[1] * v;
+    return (t[0] * 2.0 - t[1]) * (t[2] + (t[1] - (t[0] - (t[2] * 3.0 - v))));
+}
+
+# ── chains ─────────────────────────────────────────────────────────────────────────────────────
+fn left_chain(a: f64, b: f64, c: f64, d: f64, e: f64): i64 {
+    var r: f64 = a * b + c;
+    eq(r, A(M(a, b), c), "a * b + c");
+    r = a + b - c * d / e;
+    eq(r, S(A(a, b), D(M(c, d), e)), "a + b - c * d / e");
+    r = a / b / c / d / e;
+    eq(r, D(D(D(D(a, b), c), d), e), "a / b / c / d / e");
+    r = a * a + b * b + c * c + d * d;
+    eq(r, A(A(A(M(a, a), M(b, b)), M(c, c)), M(d, d)), "a sum of four products");
+    r = a * 2.5 - 1.25 * b + G * H;
+    eq(r, A(S(M(a, 2.5), M(1.25, b)), M(G, H)), "literals and globals on both sides");
+    return 0;
+}
+# One nested operand, then more than the registers hold (xmm2-xmm5): each operator's left operand waits while the
+# next level is computed.
+fn right_chain(a: f64, b: f64, c: f64, d: f64, e: f64): i64 {
+    var r: f64 = a - (b - c);
+    eq(r, S(a, S(b, c)), "a - (b - c)");
+    r = a - (b - (c - d));
+    var w3: f64 = S(a, S(b, S(c, d)));
+    eq(r, w3, "right-nested, 3 deep");
+    r = a - (b - (c - (d - e)));
+    var w4: f64 = S(a, S(b, S(c, S(d, e))));
+    eq(r, w4, "right-nested, 4 deep");
+    r = e - (a - (b - (c - (d - e))));
+    var w5: f64 = S(e, w4);
+    eq(r, w5, "right-nested, 5 deep");
+    r = d - (e - (a - (b - (c - (d - e)))));
+    var w6: f64 = S(d, w5);
+    eq(r, w6, "right-nested, 6 deep");
+    r = b / (c - (d - (e - (a - (b - (c - (d - e)))))));
+    eq(r, D(b, S(c, w6)), "right-nested, 8 deep, a division outermost");
+    r = 1.0 + a * (2.0 + a * (3.0 + a * (4.0 + a * (5.0 + a * 6.0))));
+    var h: f64 = M(a, 6.0);
+    h = M(a, A(5.0, h)); h = M(a, A(4.0, h)); h = M(a, A(3.0, h)); h = M(a, A(2.0, h));
+    eq(r, A(1.0, h), "Horner");
+    return 0;
+}
+fn balanced(a: f64, b: f64, c: f64, d: f64, e: f64): i64 {
+    var r: f64 = (a * b - c * d) * (a * c + b * d);
+    eq(r, M(S(M(a, b), M(c, d)), A(M(a, c), M(b, d))), "(ab - cd) * (ac + bd)");
+    r = ((a - b) / (c - d)) - ((b - c) / (d - e));
+    eq(r, S(D(S(a, b), S(c, d)), D(S(b, c), S(d, e))), "a difference of two quotients");
+    r = ((a - b) * (c - d) - (a - c) * (b - d)) / ((a - d) * (b - c) - (e - a) * (e - b));
+    var n: f64 = S(M(S(a, b), S(c, d)), M(S(a, c), S(b, d)));
+    var m: f64 = S(M(S(a, d), S(b, c)), M(S(e, a), S(e, b)));
+    eq(r, D(n, m), "four products under one division");
+    return 0;
+}
+
+# ── what the right operand may be ──────────────────────────────────────────────────────────────
+fn calls(a: f64, b: f64, c: f64, d: f64): i64 {
+    var r: f64 = a - twice(b);
+    eq(r, S(a, twice(b)), "a call on the right");
+    r = twice(a) - b;
+    eq(r, S(twice(a), b), "a call on the left");
+    r = twice(a) - twice(b);
+    eq(r, S(twice(a), twice(b)), "a call on both sides");
+    r = a * b - clobber(c * d) * a;
+    eq(r, S(M(a, b), M(clobber(M(c, d)), a)), "a product, then a call that uses every register");
+    r = (a - b) * (c - clobber(a - (b - (c - d))));
+    eq(r, M(S(a, b), S(c, clobber(S(a, S(b, S(c, d)))))), "a call at the bottom of a nest");
+    r = a - lincomb(a * b, c, d - a, b, c * d, a, b - c, 2) / d;
+    eq(r, S(a, D(lincomb(M(a, b), c, S(d, a), b, M(c, d), a, S(b, c), 2), d)), "an eight-argument call of expressions");
+    r = a * half(b - c) - half(a * d);
+    eq(r, S(M(a, M(S(b, c), 0.5)), M(M(a, d), 0.5)), "an #inline callee on the right");
+    var k: f64 = c - d;
+    var f = |x| { var xf: f64 = x; var q: f64 = xf * k - (k - xf * xf); return q; };
+    r = f64_add(a * b, callptr(f, b));
+    eq(r, A(M(a, b), S(M(b, k), S(k, M(b, b)))), "a capturing closure on the right");
+    return 0;
+}
+fn branches(a: f64, b: f64, c: f64, d: f64, k: i64): i64 {
+    # The join is reached with the value in the integer register and, from one side only, in the float one.
+    var r: f64 = (if (k == 1) { c } else { a * b }) - d;
+    var w: f64 = M(a, b);
+    if (k == 1) { w = c; }
+    eq(r, S(w, d), "an if-expression on the left: a load or a product");
+    r = (if (k == 1) { a * b } else { c }) - d;
+    var w2: f64 = c;
+    if (k == 1) { w2 = M(a, b); }
+    eq(r, S(w2, d), "an if-expression on the left: a product or a load");
+    # Both sides a load: the last one is not the value alone.
+    var ld: f64 = b;
+    if (k == 1) { ld = c; }
+    r = (if (k == 1) { c } else { b }) - d;
+    eq(r, S(ld, d), "an if-expression on the left: two loads");
+    r = d - (if (k == 1) { c } else { b });
+    eq(r, S(d, ld), "an if-expression on the right: two loads");
+    r = f64_sqrt(if (k == 1) { c } else { b });
+    eq(r, f64_sqrt(ld), "an if-expression of two loads under a unary builtin");
+    r = d * (if (k == 1) { c } else { a * b });
+    eq(r, M(d, w), "an if-expression on the right");
+    r = a * b - (if (a < b && c * d > a || k == 0) { c - d } else { d - (c - a) });
+    var w3: f64 = S(d, S(c, a));
+    if (k == 0) { w3 = S(c, d); }
+    elif (a < b) { if (M(c, d) > a) { w3 = S(c, d); } }
+    eq(r, S(M(a, b), w3), "&& and || in an operand's branch");
+    r = f64_sqrt(if (k == 1) { c } else { a * a });
+    var w4: f64 = M(a, a);
+    if (k == 1) { w4 = c; }
+    eq(r, f64_sqrt(w4), "an if-expression under a unary builtin");
+    r = a + f64_from(b < c) * d - f64_from(a * b > c - d && b > a);
+    var t1 = 0;
+    if (b < c) { t1 = 1; }
+    var t2 = 0;
+    if (M(a, b) > S(c, d)) { if (b > a) { t2 = 1; } }
+    eq(r, S(A(a, M(f64_from(t1), d)), f64_from(t2)), "a comparison's value as an operand");
+    return 0;
+}
+fn places(i: i64, j: i64): i64 {
+    var p: P;
+    p.x = 1.1; p.n = 3; p.y = -0.7; p.s = f32_from(2.3); p.t = f32_from(-0.9);
+    var q: *P = &p;
+    var la: f64[8];
+    var n = 0;
+    while (n < 8) { la[n] = f64_from(n * n) * 0.3 - 1.0; n = n + 1; }
+    GA[0] = 0.1; GA[1] = 0.2; GA[2] = 0.7; GA[3] = -1.3;
+    var r: *f64 = &la;
+    var v: f64 = p.x * p.y - q.x * q.y * p.y;
+    eq(v, S(M(1.1, -0.7), M(M(1.1, -0.7), -0.7)), "fields, directly and through a pointer");
+    v = la[i * 2 + 1] - la[j] * r[idx(i, j)];
+    eq(v, S(la[5], M(la[1], la[5])), "elements at computed indices");
+    v = la[(i + j) * 2] * GA[(i - j) & 3] - GA[i / j] / la[i % 3];
+    eq(v, S(M(la[6], GA[1]), D(GA[2], la[2])), "indices with their own multiply, mask, divide");
+    v = f64_mul(load64(&la + i * 8), load64(&GA + j * 8)) - f64_mul(load64(&la + (i + j) * 8), G);
+    eq(v, S(M(la[2], GA[1]), M(la[3], G)), "load64 operands");
+    v = G * (f64_from(i * 3 - j) - f64_from(f64_to(H * 2.0)));
+    eq(v, M(G, S(5.0, -14.0)), "conversions from and to integers");
+    v = G - f64_from(70000 * 3 + i);
+    eq(v, S(G, 210002.0), "a constant product converted");
+    v = f64_add(0.0, idx(i, j) == 5);
+    assert_eq(v, 1, "a call's comparison: the bits of the integer 1");
+    return 0;
+}
+fn unaries(a: f64, b: f64, c: f64): i64 {
+    var r: f64 = -a * b - -c;
+    eq(r, S(M(f64_neg(a), b), f64_neg(c)), "negated operands");
+    r = -(a * b) - c;
+    eq(r, S(f64_neg(M(a, b)), c), "a negated product");
+    r = f64_sqrt(a * a + b * b) - f64_abs(a - c) * f64_floor(b / a);
+    var t: f64 = f64_sqrt(A(M(a, a), M(b, b)));
+    eq(r, S(t, M(f64_abs(S(a, c)), f64_floor(D(b, a)))), "sqrt, abs, floor");
+    r = f64_ceil(a - b) + f64_round(b * c) * f64_trunc(c / a);
+    eq(r, A(f64_ceil(S(a, b)), M(f64_round(M(b, c)), f64_trunc(D(c, a)))), "ceil, round, trunc");
+    r = f64_div(f64_sub(a, b), f64_add(c, f64_mul(a, b)));
+    eq(r, D(S(a, b), A(c, M(a, b))), "the builtins, nested");
+    return 0;
+}
+
+# ── f32, and f32 with f64 ──────────────────────────────────────────────────────────────────────
+fn As(a: f32, b: f32): f32 { var r: f32 = a + b; return r; }
+fn Ss(a: f32, b: f32): f32 { var r: f32 = a - b; return r; }
+fn Ms(a: f32, b: f32): f32 { var r: f32 = a * b; return r; }
+fn Ds(a: f32, b: f32): f32 { var r: f32 = a / b; return r; }
+fn singles(x: f64, y: f64, z: f64): i64 {
+    var a: f32 = f32_from(x);
+    var b: f32 = f32_from(y);
+    var c: f32 = f32_from(z);
+    var p: P;
+    p.s = a; p.t = c;
+    var r: f32 = a * b + c;
+    eqs(r, As(Ms(a, b), c), "f32 a * b + c");
+    r = a - (b - (c - (a - (b - (c - a)))));
+    eqs(r, Ss(a, Ss(b, Ss(c, Ss(a, Ss(b, Ss(c, a)))))), "f32 right-nested, 6 deep");
+    r = (a * b - c / a) * (p.s + p.t * GF);
+    eqs(r, Ms(Ss(Ms(a, b), Ds(c, a)), As(a, Ms(c, GF))), "f32 products of differences, a field and a global");
+    r = -a * b - (if (a < b) { c } else { b * c });
+    var w: f32 = Ms(b, c);
+    if (a < b) { w = c; }
+    var na: f32 = -a;
+    eqs(r, Ss(Ms(na, b), w), "f32 negation and an if-expression");
+    var d: f64 = f32_to(a * b - c) * x - f32_to(c) / y;
+    eq(d, S(M(f32_to(Ss(Ms(a, b), c)), x), D(f32_to(c), y)), "f32 expressions widened into an f64 one");
+    r = f32_from(x * y - z) * a - f32_from(z / x);
+    eqs(r, Ss(Ms(f32_from(S(M(x, y), z)), a), f32_from(D(z, x))), "f64 expressions rounded into an f32 one");
+    # An f32 result handed to an f64 builtin widens (6.7.23's D2), on either side; beside an f64 variable the two mix
+    # (the one warning here), and the f64 operation takes its 32 bits, whatever the register held above them.
+    var pat = f32_from(x);
+    d = f64_add(f32_from(x), 0.0);
+    eq(d, f32_to(pat), "an f32 result widened into an f64's left operand");
+    d = f64_add(0.0, f32_from(x));
+    eq(d, f32_to(pat), "an f32 result widened into an f64's right operand");
+    var zero: f64 = 0.0;
+    d = zero + f32_from(x);
+    assert_eq(d, pat & 0xFFFFFFFF, "an f32's bits as an f64's right operand");
+    var n = 0;
+    if (a * b < c + a) { n = n + 1; }
+    if (Ms(a, b) == a * b) { n = n + 2; }
+    if (c - a >= b - c) { n = n + 4; }
+    var m = 2;
+    if (f32_to(Ms(a, b)) < f32_to(As(c, a))) { m = m + 1; }
+    if (f32_to(Ss(c, a)) >= f32_to(Ss(b, c))) { m = m + 4; }
+    assert_eq(n, m, "f32 comparisons of expressions");
+    return 0;
+}
+
+# ── compound assignment ────────────────────────────────────────────────────────────────────────
+fn compounds(a: f64, b: f64, c: f64): i64 {
+    var x: f64 = a;
+    x += b * c;
+    var w: f64 = A(a, M(b, c));
+    eq(x, w, "local += product");
+    x -= twice(b) - c;
+    w = S(w, S(twice(b), c));
+    eq(x, w, "local -= a call's difference");
+    x *= b - (c - a);
+    w = M(w, S(b, S(c, a)));
+    eq(x, w, "local *= nested");
+    x /= if (a < b) { c } else { b * c };
+    if (a < b) { w = D(w, c); } else { w = D(w, M(b, c)); }
+    eq(x, w, "local /= an if-expression");
+    var g0: f64 = G;
+    G += a * b;
+    eq(G, A(g0, M(a, b)), "global += product");
+    G = g0;
+    var p: P;
+    p.x = a; p.y = b;
+    p.x *= p.y - c;
+    eq(p.x, M(a, S(b, c)), "field *= a difference");
+    var q: *P = &p;
+    q.y -= q.x * a;
+    eq(p.y, S(b, M(M(a, S(b, c)), a)), "field through a pointer -= product");
+    var la: f64[4];
+    var i = 1;
+    la[2] = a;
+    la[i + 1] += b * la[i * 2];
+    eq(la[2], A(a, M(b, a)), "element += product of an element");
+    var s: f32 = f32_from(a);
+    var t: f32 = f32_from(b);
+    var u: f32 = s;
+    s += t * u;
+    eqs(s, As(u, Ms(t, u)), "f32 local += product");
+    return 0;
+}
+
+# ── loops: each local is used many times, so it sits in a register ─────────────────────────────
+fn pair_loop(): i64 {
+    var px: f64[16];
+    var py: f64[16];
+    var i = 0;
+    while (i < 16) { px[i] = f64_from(i * 7 % 16) * 0.37; py[i] = f64_from(i * 5 % 16) * -0.21; i = i + 1; }
+    var rho: f64 = 0.0;
+    var chk: f64 = 0.0;
+    var h2: f64 = 2.5;
+    var hits = 0;
+    var want = 0;
+    i = 0;
+    while (i < 16) {
+        var xi: f64 = px[i];
+        var yi: f64 = py[i];
+        var j = 0;
+        while (j < 16) {
+            var dx: f64 = xi - px[j];
+            var dy: f64 = yi - py[j];
+            var r2: f64 = dx * dx + dy * dy;
+            if (r2 < h2) {
+                var q: f64 = h2 - r2;
+                rho = rho + xi * (q * q * q);
+                hits = hits + 1;
+            }
+            var sx: f64 = S(px[i], px[j]);
+            var sy: f64 = S(py[i], py[j]);
+            var sr: f64 = A(M(sx, sx), M(sy, sy));
+            if (sr < h2) { want = want + 1; var sq: f64 = S(h2, sr); chk = A(chk, M(px[i], M(M(sq, sq), sq))); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    eq(rho, chk, "a pair loop's sum");
+    assert_eq(hits, want, "a pair loop's hits");
+    assert_eq(hits > 16 && hits < 256, 1, "the pair loop's branch goes both ways");
+    # The loop's top is reached from below with whatever the last statement left in the float registers.
+    var x: f64 = 1.0;
+    var n = 0;
+    while (x * x < 50.0) { x = x + (x * 0.5 - 0.25); n = n + 1; }
+    assert_eq(n, 7, "a condition that is an expression");
+    var y: f64 = 1.0;
+    n = 0;
+    do { y = y * 1.5 - 0.25; n = n + 1; } while (y * 2.0 - 1.0 < 20.0);
+    var w: f64 = 1.0;
+    while (n > 0) { w = S(M(w, 1.5), 0.25); n = n - 1; }
+    eq(y, w, "do .. while on an expression");
+    assert_eq(y > 10.5 && y < 16.0, 1, "do .. while stops at the first value past the bound");
+    return 0;
+}
+
+# ── comparisons, and NaN ───────────────────────────────────────────────────────────────────────
+fn six(a: f64, b: f64, c: f64): i64 {   # bits 0-5: == != < > <= >= of two expressions; 6-11 the same as values
+    var m = 0;
+    if (a * c == b + c) { m = m + 1; }
+    if (a * c != b + c) { m = m + 2; }
+    if (a * c < b + c) { m = m + 4; }
+    if (a * c > b + c) { m = m + 8; }
+    if (a * c <= b + c) { m = m + 16; }
+    if (a * c >= b + c) { m = m + 32; }
+    m = m + (a * c == b + c) * 64 + (a * c != b + c) * 128 + (a * c < b + c) * 256;
+    m = m + (a * c > b + c) * 512 + (a * c <= b + c) * 1024 + (a * c >= b + c) * 2048;
+    m = m + f64_eq(a * c, b + c) * 4096 + f64_lt(a * c, b + c) * 8192 + f64_gt(a * c, b + c) * 16384;
+    return m + f64_le(a * c, b + c) * 32768 + f64_ge(a * c, b + c) * 65536;
+}
+fn compares(): i64 {
+    var nan: f64 = bits(0x7FF8000000000000);
+    assert_eq(six(2.0, 1.0, 3.0), 2 + 8 + 32 + (2 + 8 + 32) * 64 + 16384 + 65536, "6 > 4, as branches and values");
+    assert_eq(six(1.0, 1.0, 3.0), 2 + 4 + 16 + (2 + 4 + 16) * 64 + 8192 + 32768, "3 < 4");
+    assert_eq(six(1.0, 0.0, 3.0), 1 + 16 + 32 + (1 + 16 + 32) * 64 + 4096 + 32768 + 65536, "3 == 3");
+    assert_eq(six(nan, 1.0, 3.0), 2 + 2 * 64, "a NaN on the left");
+    assert_eq(six(1.0, nan, 3.0), 2 + 2 * 64, "a NaN on the right");
+    assert_eq(six(nan, 1.0, nan), 2 + 2 * 64, "a NaN on both sides");
+    return 0;
+}
+# A comparison whose right operand ends in a float builtin, then an integer operator: the comparison can end at the code
+# position the builtin ended at once its left operand's push is gone, and its 0 / 1 was then multiplied as an f64
+# (x86_64). Each in a fn of its own: where the code ends is the shape.
+fn gt_sqrt(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = (a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) * 2;
+    return n;
+}
+fn gt_sqrt1(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = (a * b > (c - d * e) - (c - d * e) * f64_sqrt(f)) + 1;
+    return n;
+}
+fn gt_floor(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = ((a - b * c) > (a - b * c) - (a - (b - c * d)) * f64_floor(f)) * 2;
+    return n;
+}
+fn lt_floor(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): i64 {
+    var n: i64 = ((a - (b - c * d)) < (a - (b - c * d)) - a * b * f64_floor(f)) * 2;
+    return n;
+}
+# The same in an f64 expression: a nest under a square root, divided (it read a stale position and crashed).
+fn deep(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+    return a / ((c - (f - (a - (b - (b * d))))) /
+      (f64_sqrt((d - (a - (f - (e * h)))) - ((h - (a - (g * g))) + ((c - (c * f)) + (h * d * g))))));
+}
+fn deep_steps(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+    var n: f64 = S(c, S(f, S(a, S(b, M(b, d)))));
+    var x: f64 = S(d, S(a, S(f, M(e, h))));
+    var y: f64 = A(S(h, S(a, M(g, g))), A(S(c, M(c, f)), M(M(h, d), g)));
+    var q: f64 = f64_sqrt(S(x, y));
+    return D(a, D(n, q));
+}
+fn ends(): i64 {
+    assert_eq(gt_sqrt(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_sqrt(f)) * 2");
+    assert_eq(gt_sqrt(-3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 0, "the same, false");
+    assert_eq(gt_sqrt1(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_sqrt(f)) + 1");
+    assert_eq(gt_floor(3.0, 2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a > .. * f64_floor(f)) * 2");
+    assert_eq(lt_floor(3.0, -2.0, 5.0, 1.0, 2.0, 4.0), 2, "(a < .. * f64_floor(f)) * 2");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 7.0, 0.125),
+      "a nest under a square root, divided");
+    eq(deep(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125), deep_steps(1.5, 2.25, 0.5, 3.0, 1.75, 0.3, 1.0, 0.125),
+      "the same nest, the root of a positive number");
+    return 0;
+}
+fn payloads(p: f64, q: f64, one: f64): i64 {   # two quiet NaNs with different payloads
+    var r: f64 = p + q;
+    assert_eq(r, p, "NaN + NaN keeps the first one's payload");
+    r = q * p;
+    assert_eq(r, q, "NaN * NaN, the other way round");
+    r = p * one - q * one;
+    assert_eq(r, p, "two NaN products: the left one's");
+    r = one - (q - p * one);
+    assert_eq(r, q, "nested on the right: the first NaN met");
+    r = q / (p - (q * one + p));
+    assert_eq(r, q, "a NaN left operand waiting for a nest of them");
+    r = twice(q) + twice(p);
+    assert_eq(r, q, "through calls");
+    r = p;
+    r -= q * one;
+    assert_eq(r, p, "compound assignment");
+    return 0;
+}
+fn zeros(a: f64, z: f64): i64 {
+    var nz: f64 = -z;
+    var r: f64 = nz * a;
+    assert_eq(r, 0x8000000000000000, "-0.0 * a");
+    r = z - (z - nz * a);
+    assert_eq(r, 0, "0.0 - (0.0 - -0.0)");
+    r = nz * a + nz;
+    assert_eq(r, 0x8000000000000000, "-0.0 + -0.0");
+    r = nz - (a - a);
+    assert_eq(r, 0x8000000000000000, "-0.0 - 0.0");
+    r = a / nz + one_inf(a / z);
+    assert_eq(r & 0x7FF8000000000000, 0x7FF8000000000000, "-inf + inf is a NaN");
+    var d: f64 = bits(3);
+    r = d * 0.5 - d / 3.0;
+    assert_eq(r, S(M(d, 0.5), D(d, 3.0)), "subnormals");
+    return 0;
+}
+fn bits(v) { return v; }   # an f64's bit pattern from an integer
+fn one_inf(v: f64): f64 { return v; }
+
+# ── top level ──────────────────────────────────────────────────────────────────────────────────
+var TX: f64 = 1.7;
+var TY: f64 = -2.9;
+TX = TX * TY - (TY - TX * twice(TY));
+TY += TX * 2.0;
+
+alloc_init();
+test_group("left, right and balanced chains");
+left_chain(1.1, -2.3, 3.7, 0.9, 5.3);
+left_chain(0x7FEFFFFFFFFFFFFF, 2.0, -1.0, 0.1, 3.0);
+right_chain(1.1, -2.3, 3.7, 0.9, 5.3);
+right_chain(0.1, 0.2, 0.3, 0.4, 0.7);
+balanced(1.1, -2.3, 3.7, 0.9, 5.3);
+test_group("calls, branches and places in an operand");
+calls(1.1, -2.3, 3.7, 0.9);
+branches(1.1, 2.3, 3.7, 0.9, 1);
+branches(1.1, 2.3, 3.7, 0.9, 0);
+branches(2.3, 1.1, 3.7, 0.9, 2);
+places(2, 1);
+unaries(1.1, -2.3, 3.7);
+test_group("f32");
+singles(1.1, -2.3, 3.7);
+singles(2.5, 0.7, -0.3);
+test_group("compound assignment");
+compounds(1.1, -2.3, 3.7);
+compounds(0.3, 0.9, 0.7);
+test_group("loops");
+pair_loop();
+test_group("comparisons, NaN, zeros, top level");
+compares();
+ends();
+payloads(bits(0x7FF8000000000123), bits(0xFFF8000000000456), 1.0);
+zeros(2.5, 0.0);
+assert_eq(TX, S(M(1.7, -2.9), S(-2.9, M(1.7, twice(-2.9)))), "a top-level statement");
+assert_eq(TY, A(-2.9, M(S(M(1.7, -2.9), S(-2.9, M(1.7, twice(-2.9)))), 2.0)), "a top-level compound assignment");
+var r = assert_summary();

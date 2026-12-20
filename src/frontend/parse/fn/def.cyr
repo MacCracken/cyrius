@@ -449,6 +449,26 @@ fn _warn_large_static(totvar, dvb, dcn): i64 {
     return 0;
 }
 
+# `mod_name` written at GNPOS, uncommitted; the offset past its NUL.
+fn _mod_write(S, mmod, noff): i64 {
+    var _mmlen = 0; while (load8(S + 0xEC00000 + mmod + _mmlen) != 0) { _mmlen = _mmlen + 1; }
+    var _nflen = 0; while (load8(S + 0xEC00000 + noff + _nflen) != 0) { _nflen = _nflen + 1; }
+    NPOS_GUARD(S, _mmlen + 1 + _nflen + 1);
+    var mwp = GNPOS(S);
+    var mri = 0;
+    while (mri < _mmlen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + mmod + mri)); mwp = mwp + 1; mri = mri + 1; }
+    store8(S + 0xEC00000 + mwp, 95); mwp = mwp + 1;   # '_'
+    mri = 0;
+    while (mri < _nflen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + noff + mri)); mwp = mwp + 1; mri = mri + 1; }
+    store8(S + 0xEC00000 + mwp, 0); mwp = mwp + 1;
+    return mwp;
+}
+# ... and committed (6.7.23).
+fn _mod_mint(S, mmod, noff): i64 {
+    var r = GNPOS(S);
+    SNPOS(S, _mod_write(S, mmod, noff));
+    return r;
+}
 # 6.6.5 — intern `mod_name` ONCE. Writes the candidate at GNPOS WITHOUT committing; if an
 # fn of exactly that name is already registered (pass 1 minted it), reuse THAT entry's
 # string and leave the pool untouched, otherwise commit. mmod == 0 → noff unchanged, so
@@ -461,24 +481,32 @@ fn _warn_large_static(totvar, dvb, dcn): i64 {
 # walk included) so there is one mangler, not two. CHANGELOG [6.6.5]
 fn _mod_name_intern(S, mmod, noff): i64 {
     if (mmod == 0) { return noff; }
-    var _mmlen = 0; while (load8(S + 0xEC00000 + mmod + _mmlen) != 0) { _mmlen = _mmlen + 1; }
-    var _nflen = 0; while (load8(S + 0xEC00000 + noff + _nflen) != 0) { _nflen = _nflen + 1; }
-    NPOS_GUARD(S, _mmlen + 1 + _nflen + 1);
-    var mwp = GNPOS(S);
-    var mnoff = mwp;
-    var mri = 0;
-    while (mri < _mmlen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + mmod + mri)); mwp = mwp + 1; mri = mri + 1; }
-    store8(S + 0xEC00000 + mwp, 95); mwp = mwp + 1;   # '_'
-    mri = 0;
-    while (mri < _nflen) { store8(S + 0xEC00000 + mwp, load8(S + 0xEC00000 + noff + mri)); mwp = mwp + 1; mri = mri + 1; }
-    store8(S + 0xEC00000 + mwp, 0); mwp = mwp + 1;
-    var efi = FINDFN(S, mnoff);
+    if (_mod_shared(S, noff) == 1) { return noff; }
+    var mnoff = GNPOS(S);
+    var mwp = _mod_write(S, mmod, noff);
+    var efi = _findfn_def(S, mnoff);
     if (efi >= 0) {
         var en = L64(_fnt_names + efi * 8);
         if (en != mnoff) { if (STREQ(S, en, mnoff) == 1) { return en; } }
     }
     SNPOS(S, mwp);
     return mnoff;
+}
+
+# ⛔ 6.7.23 — 1 = `noff` names one of the derives' shared helpers (`_cy_json_key`, `_cy_dbg_at` ..), which no `mod` prefixes. The
+# derive writes each once a compilation, into the file of the first derive that needs it, for every later one to call:
+# below a `mod us;` it was `us__cy_json_key`, and a derive in any other file called a fn nobody defined. CHANGELOG [6.7.23]
+fn _mod_shared(S, noff): i64 {
+    var p = S + 0xEC00000 + noff;
+    if (load8(p) != 95) { return 0; }
+    if (load8(p + 1) != 99) { return 0; }
+    if (_dl_dname_pair(p, "_cy_enum_name_eq", "_cy_vecdec_int") == 1) { return 1; }
+    if (_dl_dname_pair(p, "_cy_vecdec_f64", "_cy_json_skipval") == 1) { return 1; }
+    if (PP_CSEQ(p, "_cy_json_key") == 1) { return 1; }
+    if (_dl_dname_jk(p) == 1) { return 1; }
+    if (_dl_dname_vec(p) == 1) { return 1; }
+    if (_dl_dname_dbgh(p, 0 - 1) == 1) { return 1; }
+    return _dl_dname_kind(p, 0 - 1);
 }
 
 # 6.6.5 — the ONE identity rule both passes use to pick the fn-table entry a DEFINITION
@@ -491,7 +519,8 @@ fn _mod_name_intern(S, mmod, noff): i64 {
 # adopted, never split. The carve-out the v6.5.38 pass-2 split had, in one place instead of
 # inline in PARSE_FN_DEF (its other one, a file past the map's cap, went with the cap: 6.7.22).
 fn _fn_def_slot(S, noff, vis_fid, this_priv): i64 {
-    var fi = FINDFN(S, noff);
+    if (_mod_on == 1) { if (noff < _mod_lx) { _mod_ent_plain(S, _mod_fm, noff); } }   # 6.7.23: a later plain `fn x`
+    var fi = _findfn_def(S, noff);   # 6.7.23: the name it registers, no module's and no `use`'s
     if (fi < 0) { return REGFN(S, noff); }
     var raw = GFFI(S, fi);
     if (raw == 0) { return fi; }              # registered by a call site: adopt
@@ -698,6 +727,7 @@ fn _prescan_skip_stmt(S): i64 {
     while (go == 1) {
         var t = PEEKT(S);
         if (t == 12) { return hasfn; }                              # EOF
+        if (_eu_here(S) == 1) { _eu_step(S); continue; }   # 6.7.23: a refused inner enum's constructors
         if (t == 32) {
             hasfn = 1;
             # 6.6.17 — a definition at statement position INSIDE the statement's block
@@ -769,6 +799,7 @@ fn _prescan_tail_loop(S): i64 {
         var t = PEEKT(S);
         _dl_fill(S, t);   # 6.7.16: a declaration PARSE_PROG will refuse here — its names, before any use is parsed
         if (t == 12) { go = 0; }                       # EOF
+        elif (_eu_here(S) == 1) { _eu_step(S); }       # 6.7.23: a refused late enum's constructors
         # ⚠ _IS_FN_KW, not a bare `t == 32`: the pass-1 scan (_tl_scan1) asks _IS_FN_KW, so a
         # bare test here would make the two scanners disagree about what a DEFINITION is and
         # an `async fn` after the first top-level statement would stay unstamped. Not
@@ -823,11 +854,15 @@ fn _tl_stray_brace(S): i64 {
 # forks with an object writer (main.cyr, main_win.cyr): there `object;` selects mode 3;
 # elsewhere it is not a declaration and ends the scan ("unexpected object"). CHANGELOG [6.6.17]
 fn _tl_pass1(S, objok): i64 {
+    _mod_lx = GNPOS(S);   # 6.7.23: every name the source writes is below it
     _eb_begin();      # 6.7.17: the parse's diagnostics held until its end, then printed in source order (util.cyr)
     _dyn_fold(S);     # 6.7.8: `dyn X` -> one identifier token, BEFORE any prepass records an index
+    _eu_fold(S);      # 6.7.23: an inline enum's constructors written after its `}`, likewise
+    _tpn_fold(S);     # 6.7.23: a type parameter named as a type is, given a name of its own
     _dl_inner_fill(S);   # 6.7.16: the names a declaration in a fn body or a block declares, before any use is read
     _tr_prepass(S);   # 6.7.0 (A1/A2): every trait and impl, before the first method is registered
     _dyn_prepass(S);  # 6.7.8: each folded `dyn X` registered (its struct) and checked where it stands
+    _mod_prepass(S);  # 6.7.23 (D9 - D11): what each file's `mod` owns, before any name is read
     _cst_prepass(S);  # 6.7.2 (B1): every top-level const, wherever it sits (a size-0 pending slot)
     STI(S, 0);
     _mod_reset();   # 6.7.22: no file has a `mod` yet
@@ -1133,7 +1168,7 @@ fn _dl_in_say(S, ti, infn): i64 {
 # the bodies, then PP_COPY_TAIL), and every NAME is the type's (`Q_to_json`, `Q_from_json`, `Q_from_json_str`,
 # `Q_<field>`, `Q_set_<field>`; an enum's `E_to_json`, `E_from_json_str`) or a shared helper's (`_cy_enum_name_eq`,
 # `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's `_cy_json_key`, the `Vec` and the field kinds'
-# (PP_DERIVE_FAM bits 32 .. 131072, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
+# (PP_DERIVE_FAM bits 32 .. 4194304, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
 # type (`PP_DERIVE_LAST`), only those units, each through its own balanced braces (`_skip_nested_body`): the walk
 # stops at anything else, and so never at a `}` that closes a brace opened before it. CHANGELOG [6.7.16] [6.7.19]
 var _dl_dv_a = 0;    # the derived declaration being stepped: its first token
@@ -1185,8 +1220,6 @@ fn _dl_dname_vec(p): i64 {
     if (PP_CSEQ(p, "_cy_vecs_step") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_vecs_next") == 1) { return 1; }
     if (_dl_dname_pair(p, "_cy_vecs_at", "_cy_vecs_ok") == 1) { return 1; }   # 6.7.21's a32
-    if (PP_CSEQ(p, "_cy_venc_more") == 1) { return 1; }
-    if (PP_CSEQ(p, "_cy_venc_more_a") == 1) { return 1; }   # 6.7.21's a8
     return 0;
 }
 # 1 = `p` names a field kind's helper the registration's PP_DERIVE_FAM bits `fam` say it emitted (64 .. 4096,
@@ -1202,22 +1235,58 @@ fn _dl_dname_kind(p, fam): i64 {
     return _dl_dname_arr(p, fam);
 }
 # 1 = `p` names an inline array field's helper (lex/pp/serialize.cyr PP_DARR_ONE): bits 8192 the walk, 16384 integers,
-# 32768 floats, 65536 bool, 131072 structs, each kind a writer, its `_a` twin and a decoder. CHANGELOG [6.7.22]
+# 32768 floats, 65536 bool, 131072 structs, each kind a decoder; its writer and that one's `_a` twin, `_dl_dname_enc`.
+# CHANGELOG [6.7.22] [6.7.23]
 fn _dl_dname_arr(p, fam): i64 {
     if ((fam & 8192) != 0) {
         if (_dl_dname_pair(p, "_cy_arr_src", "_cy_arr_ws") == 1) { return 1; }
         if (_dl_dname_pair(p, "_cy_arr_at", "_cy_arr_past") == 1) { return 1; }
         if (PP_CSEQ(p, "_cy_arr_end") == 1) { return 1; }
     }
-    if ((fam & 16384) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eint", "_cy_arr_eint_a", "_cy_arr_dint") == 1) { return 1; } }
-    if ((fam & 32768) != 0) { if (_dl_dname_arr3(p, "_cy_arr_eflt", "_cy_arr_eflt_a", "_cy_arr_dflt") == 1) { return 1; } }
-    if ((fam & 65536) != 0) { if (_dl_dname_arr3(p, "_cy_arr_ebool", "_cy_arr_ebool_a", "_cy_arr_dbool") == 1) { return 1; } }
-    if ((fam & 131072) != 0) { if (_dl_dname_arr3(p, "_cy_arr_est", "_cy_arr_est_a", "_cy_arr_dst") == 1) { return 1; } }
-    return 0;
+    if ((fam & 33554432) != 0) {   # 6.7.23 (D23): an array-form struct's walk
+        if (_dl_dname_pair(p, "_cy_row_open", "_cy_row_at") == 1) { return 1; }
+        if (PP_CSEQ(p, "_cy_row_past") == 1) { return 1; }
+    }
+    if ((fam & 268435456) != 0) { if (_dl_dname_pair(p, "_cy_tag_ws", "_cy_tag_at") == 1) { return 1; } }   # 6.7.23: tagged.cyr
+    if ((fam & 16384) != 0) { if (PP_CSEQ(p, "_cy_arr_dint") == 1) { return 1; } }
+    if ((fam & 32768) != 0) { if (PP_CSEQ(p, "_cy_arr_dflt") == 1) { return 1; } }
+    if ((fam & 65536) != 0) { if (PP_CSEQ(p, "_cy_arr_dbool") == 1) { return 1; } }
+    if ((fam & 131072) != 0) { if (PP_CSEQ(p, "_cy_arr_dst") == 1) { return 1; } }
+    return _dl_dname_enc(p, fam);
 }
-fn _dl_dname_arr3(p, a, b, c): i64 {
-    if (_dl_dname_pair(p, a, b) == 1) { return 1; }
-    return PP_CSEQ(p, c);
+# 1 = `p` names one of the writers' helpers, whose bits are their own since 6.7.23 (`#derive(Serialize, writer)` emits
+# these alone): 262144 the `Vec`s' pair (PP_DVENC_SHARED), 524288 .. 4194304, 536870912 and 2147483648 the arrays'
+# (PP_DARR_ENCS), 8388608 a u64's (PP_DU64_ONE). CHANGELOG [6.7.23]
+fn _dl_dname_enc(p, fam): i64 {
+    if ((fam & 262144) != 0) { if (_dl_dname_pair(p, "_cy_venc_more", "_cy_venc_more_a") == 1) { return 1; } }
+    if ((fam & 524288) != 0) { if (_dl_dname_pair(p, "_cy_arr_eint", "_cy_arr_eint_a") == 1) { return 1; } }
+    if ((fam & 1048576) != 0) { if (_dl_dname_pair(p, "_cy_arr_eflt", "_cy_arr_eflt_a") == 1) { return 1; } }
+    if ((fam & 2097152) != 0) { if (_dl_dname_pair(p, "_cy_arr_ebool", "_cy_arr_ebool_a") == 1) { return 1; } }
+    if ((fam & 4194304) != 0) { if (_dl_dname_pair(p, "_cy_arr_est", "_cy_arr_est_a") == 1) { return 1; } }
+    if ((fam & 8388608) != 0) { if (_dl_dname_pair(p, "_cy_enc_u64", "_cy_enc_u64_a") == 1) { return 1; } }
+    if ((fam & 536870912) != 0) { if (_dl_dname_pair(p, "_cy_arr_eu64", "_cy_arr_eu64_a") == 1) { return 1; } }
+    if ((fam & 2147483648) != 0) { if (_dl_dname_pair(p, "_cy_arr_esflt", "_cy_arr_esflt_a") == 1) { return 1; } }
+    return _dl_dname_mat(p, fam);
+}
+# 1 = `p` names a matrix's helper (lex/pp/matrix.cyr PP_DMAT_SHARED): bit 134217728 the decoders' walk, 2^32 .. 2^35 the
+# decoders, 2^36 .. 2^39, 2^46 and 2^48 the encoders. CHANGELOG [6.7.23]
+fn _dl_dname_mat(p, fam): i64 {
+    if ((fam & 134217728) != 0) {
+        if (_dl_dname_pair(p, "_cy_mat_len", "_cy_mat_cnt") == 1) { return 1; }
+        if (PP_CSEQ(p, "_cy_mat_new") == 1) { return 1; }
+    }
+    fam = fam >> 32;
+    if ((fam & 1) != 0) { if (PP_CSEQ(p, "_cy_mat_dint") == 1) { return 1; } }
+    if ((fam & 2) != 0) { if (PP_CSEQ(p, "_cy_mat_dflt") == 1) { return 1; } }
+    if ((fam & 4) != 0) { if (PP_CSEQ(p, "_cy_mat_dbool") == 1) { return 1; } }
+    if ((fam & 8) != 0) { if (PP_CSEQ(p, "_cy_mat_dst") == 1) { return 1; } }
+    if ((fam & 16) != 0) { if (_dl_dname_pair(p, "_cy_mat_eint", "_cy_mat_eint_a") == 1) { return 1; } }
+    if ((fam & 32) != 0) { if (_dl_dname_pair(p, "_cy_mat_eflt", "_cy_mat_eflt_a") == 1) { return 1; } }
+    if ((fam & 64) != 0) { if (_dl_dname_pair(p, "_cy_mat_ebool", "_cy_mat_ebool_a") == 1) { return 1; } }
+    if ((fam & 128) != 0) { if (_dl_dname_pair(p, "_cy_mat_est", "_cy_mat_est_a") == 1) { return 1; } }
+    if ((fam & 16384) != 0) { if (_dl_dname_pair(p, "_cy_mat_eu64", "_cy_mat_eu64_a") == 1) { return 1; } }
+    if ((fam & 65536) != 0) { if (_dl_dname_pair(p, "_cy_mat_esflt", "_cy_mat_esflt_a") == 1) { return 1; } }
+    return 0;
 }
 # 1 = `p` names one of the scanner's key-set helpers (lex/pp/serialize.cyr PP_DJK_HELPERS, 6.7.21's a21) or of its
 # object reader's (PP_DJV_HELPERS, 6.7.21's a30), emitted with `_cy_json_skipval` (PP_DERIVE_FAM bit 16).
@@ -1231,7 +1300,7 @@ fn _dl_dname_jk(p): i64 {
     if (_dl_dname_pair(p, "_cy_jvspan", "_cy_jvval") == 1) { return 1; }
     return PP_CSEQ(p, "_cy_jkdone");
 }
-# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's scanner body `_<T>_from_json_ks`
+# 1 = `p` is `_<T><sfx>`, `q` the type's name: a derived struct's or inline enum's scanner body `_<T>_from_json_ks`
 # (lex/pp/serialize.cyr, 6.7.21's a21) or a derived enum's field reader `_<E>_from_json_val` (lex/pp/derive.cyr,
 # 6.7.21's a29). CHANGELOG [6.7.21]
 fn _dl_dname_ks(p, q, sfx): i64 {
@@ -1243,6 +1312,26 @@ fn _dl_dname_ks(p, q, sfx): i64 {
     }
     return PP_CSEQ(p + 1 + j, sfx);
 }
+# 1 = `p` names a fn a `#derive(Debug)` wrote (lex/pp/debug.cyr): the type's `<T>_debug` and `_<T>_debug_at`, `q` its name, or a
+# shared helper among PP_DBG_HELP's bits `n`. CHANGELOG [6.7.23]
+fn _dl_dname_dbg(p, q, n): i64 {
+    if (_dl_dname_ks(p, q, "_debug_at") == 1) { return 1; }
+    var j = 0;
+    while (load8(q + j) != 0) { if (load8(p + j) != load8(q + j)) { break; } j = j + 1; }
+    if (load8(q + j) == 0) { if (PP_CSEQ(p + j, "_debug") == 1) { return 1; } }
+    return _dl_dname_dbgh(p, n);
+}
+fn _dl_dname_dbgh(p, n): i64 {
+    var b = 2;
+    while (b <= 262144) {
+        if ((n & b) != 0) {
+            var j = 0;
+            while (load8(PP_DBG_HNAME(b, j)) != 0) { if (PP_CSEQ(p, PP_DBG_HNAME(b, j)) == 1) { return 1; } j = j + 1; }
+        }
+        b = b * 2;
+    }
+    return 0;
+}
 fn _dl_dname_pair(p, a, b): i64 {
     if (PP_CSEQ(p, a) == 1) { return 1; }
     return PP_CSEQ(p, b);
@@ -1250,9 +1339,9 @@ fn _dl_dname_pair(p, a, b): i64 {
 # ⛔ 6.7.16 — 1 = fn name `noff` is EXACTLY one the derive of type `tnoff` (`_dl_derived`'s declaration) wrote: a shared
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
 # `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
-# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str` and a struct's
-# `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body), an enum's `_<E>_from_json_val` (6.7.21's a29: a
-# field's reader); when it emitted accessors, `<T>_<field>` /
+# when it emitted the codecs, `<T>_to_json`, `<T>_to_json_a` (6.7.21), `<T>_from_json_str`, with `validate` (6.7.23)
+# `<T>_try_from_json_str`, a struct's `<T>_from_json` and `_<T>_from_json_ks` (6.7.21: the scanner's body; an
+# `enum E: union`'s too, 6.7.23), a plain enum's `_<E>_from_json_val` (6.7.21's a29: a field's reader); when it emitted accessors, `<T>_<field>` /
 # `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so a user's
 # `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its errors lost).
 # CHANGELOG [6.7.16] [6.7.19] [6.7.21]
@@ -1269,9 +1358,12 @@ fn _dl_dname(S, noff, tnoff): i64 {
     if ((fam & 32) != 0) { if (_dl_dname_vec(p) == 1) { return 1; } }
     if (_dl_dname_kind(p, fam) == 1) { return 1; }
     var q = S + 0xEC00000 + tnoff;
+    var dbg = PP_DERIVE_DBG(_dl_dv_r);   # 6.7.23: `#derive(Debug)`'s
+    if (dbg != 0) { if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; } }
     if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
-        if (_dl_dv_en == 0) { if (_dl_dname_ks(p, q, "_from_json_ks") == 1) { return 1; } }
-        if (_dl_dv_en == 1) { if (_dl_dname_ks(p, q, "_from_json_val") == 1) { return 1; } }   # 6.7.21's a29
+        var ks = "_from_json_ks";   # a struct's, and an `enum E: union`'s (6.7.23)
+        if (_dl_dv_en == 1) { if (PP_DERIVE_UNION(_dl_dv_r) == 0) { ks = "_from_json_val"; } }   # 6.7.21's a29
+        if (_dl_dname_ks(p, q, ks) == 1) { return 1; }
     }
     var j = 0;
     while (load8(q + j) != 0) {
@@ -1280,11 +1372,14 @@ fn _dl_dname(S, noff, tnoff): i64 {
     }
     if (load8(p + j) != 95) { return 0; }
     j = j + 1;
-    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {
+    if (PP_DERIVE_CODEC(_dl_dv_r) != 0) {
         if (PP_CSEQ(p + j, "to_json") == 1) { return 1; }
         if (PP_CSEQ(p + j, "to_json_a") == 1) { return 1; }   # 6.7.21's a8
+    }
+    if (PP_DERIVE_CODEC(_dl_dv_r) == 1) {   # 2, the writer alone (6.7.23): a reader on the line is the user's
         if (PP_CSEQ(p + j, "from_json_str") == 1) { return 1; }
-        if (_dl_dv_en == 0) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } }
+        if (PP_DERIVE_CHECKED(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "try_from_json_str") == 1) { return 1; } }   # 6.7.23 (D25)
+        if (_dl_dv_en == 0) { if (PP_DERIVE_PAIRS(_dl_dv_r) == 1) { if (PP_CSEQ(p + j, "from_json") == 1) { return 1; } } }
     }
     if ((fam & 1) == 0) { return 0; }
     if (_dl_dfield(S, noff + j) == 1) { return 1; }
@@ -1470,6 +1565,12 @@ fn _dl_fn_quiet(S, noff, kw, meth): i64 {
     if (meth != 0) { if (GFMETH(S, fi) == 0) { SFMETH(S, fi, meth); } }   # named `T.m`, as a call would
     return 0;
 }
+# 1 = fn `fi` is one `_dl_fn_quiet` entered: its declaration was refused.
+fn _dl_fn_said(fi): i64 {
+    if (fi < 0) { return 0; }
+    if (L64(_fnt_offsets + fi * 8) == 0 - 2) { return 1; }
+    return 0;
+}
 # ⛔ 6.7.15 — AND WHAT IT NAMES: a refused declaration's struct, union and enum names and an enum's members are
 # entered as reported too (`_dl_names`, over the tokens the refusal stepped: a late declaration, a refused
 # inclusion, one in a fn body or a block), so a USE of one is not a second error after the declaration's —
@@ -1624,6 +1725,7 @@ fn _dl_brace_in(stk): i64 {
 fn _dl_inner_at(S, i, bk): i64 {
     var b = TOKTYP(S, i - 1);
     if (b != 13 && b != 14 && b != 5 && b != 49) { return 0; }
+    if (b == 49) { if (_eu_hdr(S, i) == 1) { return 0; } }   # 6.7.23: `enum E: union`, the enum's one error
     _dl_pw_rec(i, bk);
     var k = TOKTYP(S, i);
     if (k == 73) { k = TOKTYP(S, i + 1); }
@@ -1953,7 +2055,7 @@ fn _ann_refd_bind_l(S, li): i64 {
 # Global `vi`'s registration (`_ann_refd_bind`), its name read from the slot.
 fn _ann_refd_bind_g(S, vi): i64 {
     if (_dlv == 0) { return 0; }
-    return _ann_refd_bind(S, L64(_varn_base + vi * 8), vi);
+    return _ann_refd_bind(S, _mod_wname(S, L64(_varn_base + vi * 8)), vi);
 }
 # 1 = record `i` is scope `sc`'s and names `noff`, and its slot is `idx` or pending (-1): a use (`idx` a slot)
 # matches its bound variable or a pending record; a registration (`idx` -1) only a pending one.
@@ -2019,7 +2121,7 @@ fn _dl_skip_at(S, inner): i64 {
         if (k == 11 || k == 29 || k == 14) { d = d - 1; }
         if (d <= 0) {
             if (k == 5) { return 0; }
-            if (k == 14) { if (semi == 0) { return 0; } }
+            if (k == 14) { if (semi == 0) { _eu_step(S); return 0; } }   # 6.7.23: with its constructors
         }
     }
     return 0;
@@ -2048,6 +2150,7 @@ fn _dl_skip_mod(S): i64 {
 # token that is not one (the first statement). The arms only peek until they match.
 fn _tl_scan1(S, objok): i64 {
     _mod_sync(S);
+    if (_eu_ctor(S, 1) == 1) { return 1; }   # 6.7.23: an inline enum's constructors stand after its `}`
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2215,6 +2318,358 @@ fn _mod_set(S, ti, noff): i64 {
     vec_push(_mod_tab, noff);
     return 0;
 }
+# ⛔ 6.7.23 — A FILE READS ITS OWN NAMES SHORT (the user's D9, D10, D11, 2026-12-19): below `mod us;` a fn, a global and a
+# const are registered `us_NAME`, and inside their file NAME is still theirs — first, before a plain NAME of any file. A
+# short call of a fn of the same file was undefined, or ran another file's plain one; a global and a const took no prefix,
+# so two libraries' `var cnt` were one variable and two `const K` a refused build. What each `mod` owns is recorded here,
+# from the tokens, before anything is evaluated (a const is read in pass 1): per written name, the file, the module, the
+# declaring token and the registered name. A reference asks with the file and the `mod` in force where it STANDS:
+#   1. the module's own name   2. the plain name   3. a `use`'s   4. another module's of the same file, the nearest
+# declared above, else the first below (code above the `mod` line reads the names below it too).
+# The declarations a `mod` covers are those above the first top-level statement, as for fns since 6.6.5. A program with no
+# `mod` and no `use` pays one test per lookup. CHANGELOG [6.7.23]
+var _mod_vx = 0;        # 1 = a value's name may be a module's or an alias's (`_mod_vres`)
+var _mod_on = 0;        # 1 = some file says `mod NAME;`
+var _mod_lx = 0;        # the name pool's top after the lexer: an offset below it is a name the source writes
+var _mod_rti = 0 - 1;   # the reference's token when it is not the cursor (`_findvar_at`), else -1
+var _mod_secs = 0;      # a vec of (file, token, module name), in order: every `mod NAME;`
+var _mod_fm = 0;        # name map (`_nm_*`): a fn's written name -> its newest entry + 1
+var _mod_vm = 0;        # ... a global's or a const's
+# The entries: 6 words each - file, module name, declaring token, registered name, next entry + 1, and 1 when a later plain
+# declaration of the file has the short name (`_mod_ent_plain`).
+var _mod_ent = 0;
+fn _mod_prepass(S): i64 {
+    _mod_on = 0;
+    _mod_vx = 0;
+    if (_lx_mod == 0) { return 0; }
+    _mod_secs = vec_new();
+    _mod_ent = vec_new();
+    _mod_fm = _nm_new(256);
+    _mod_vm = _nm_new(256);
+    _mod_reset();
+    STI(S, 0);
+    var go = 1;
+    while (go == 1) { go = _mod_pre1(S); }
+    _mod_reset();
+    SMOD(S, 0);
+    STI(S, 0);
+    if (vec_len(_mod_secs) > 0) { _mod_on = 1; _mod_vx = 1; }
+    return 0;
+}
+# One top-level declaration stepped, silently, as `_tl_scan1` steps it: 1, or 0 at the first statement or the end.
+fn _mod_pre1(S): i64 {
+    _mod_sync(S);
+    var ti = GTI(S);
+    var t = TOKTYP(S, ti);
+    if (t == 72) {
+        var nt = _mod_step(S, ti, 0);
+        if (nt >= 0) { _mod_set(S, ti, TOKVAL(S, nt)); _mod_sec_add(S, ti, TOKVAL(S, nt)); }
+        return 1;
+    }
+    if (t == 73 || _tl_flag_tok(t) == 1) { STI(S, ti + 1); return 1; }
+    if (t == 153) { _tl_skip_mode(S); return 1; }
+    if (t == 74) { _use_step(S, 0, 0); return 1; }
+    if (t == 107) { _tl_assert(S, 0); return 1; }
+    if (t == 174) { if (_cst_dep_at(S, ti + 3) == 1) { STI(S, ti + 4); } else { STI(S, ti + 1); } return 1; }
+    if (_IS_FN_KW(S) == 1) { _mod_pre_fn(S, ti); return 1; }
+    if (t == 3) { _mod_pre_var(S, ti); _skip_gvar_decl(S, ti); return 1; }
+    if (t == 168) { _mod_rec(S, _mod_vm, ti + 1); _cst_skip_decl(S); return 1; }
+    if (t == 40 || t == 101 || t == 60 || t == 77 || t == 167) { _dl_skip(S); return 1; }
+    if (_TOK_IS_KERNEL(S) == 1 || t == 78 || t == 79) { if (TOKTYP(S, ti + 1) == 5) { _tl_skip_mode(S); return 1; } }
+    return 0;
+}
+fn _mod_pre_fn(S, ti): i64 {
+    while (TOKTYP(S, ti) != 32) { if (TOKTYP(S, ti) == 12) { return 0; } ti = ti + 1; }   # `const` / `async` before it
+    _mod_rec(S, _mod_fm, ti + 1);
+    _dl_skip(S);
+    return 0;
+}
+# `var a = ..;` or `var a, b, c = f();`
+fn _mod_pre_var(S, ti): i64 {
+    var k = ti + 1;
+    _mod_rec(S, _mod_vm, k);
+    while (TOKTYP(S, k + 1) == 31 && TOKTYP(S, k + 2) == 2) { k = k + 2; _mod_rec(S, _mod_vm, k); }
+    return 0;
+}
+fn _mod_sec_add(S, ti, nm): i64 {
+    vec_push(_mod_secs, _fm_file(S, GTLINE(S, ti)));
+    vec_push(_mod_secs, ti);
+    vec_push(_mod_secs, nm);
+    return 0;
+}
+# The name at token `k` declared below the `mod` in force (GMOD), entered once per file and module.
+fn _mod_rec(S, m, k): i64 {
+    var mn = GMOD(S);
+    if (mn == 0) { return 0; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (_mod_shared(S, TOKVAL(S, k)) == 1) { return 0; }
+    var f = _fm_file(S, GTLINE(S, k));
+    var head = _nm_get(S, m, TOKVAL(S, k));
+    if (_mod_ent_of(S, head, f, mn) != 0) { return 0; }
+    var n = vec_len(_mod_ent) / 6;
+    vec_push(_mod_ent, f);
+    vec_push(_mod_ent, mn);
+    vec_push(_mod_ent, k);
+    vec_push(_mod_ent, _mod_mint(S, mn, TOKVAL(S, k)));
+    vec_push(_mod_ent, head);
+    vec_push(_mod_ent, 0);
+    _nm_put(S, m, TOKVAL(S, k), n + 1);
+    return 0;
+}
+# The registered name among the entries from `e` of file `f` below `mod mn;`, or 0.
+fn _mod_ent_of(S, e, f, mn): i64 {
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        if (vec_get(_mod_ent, b) == f) {
+            var en = vec_get(_mod_ent, b + 1);
+            if (en == mn || STREQ(S, en, mn) == 1) {
+                # no `return f(..)` in a loop, here and in the two walks below: it keeps a `jmp +0` (jmp_to_next.sh)
+                var r = vec_get(_mod_ent, b + 3);
+                if (vec_get(_mod_ent, b + 5) == 1) { r = TOKVAL(S, vec_get(_mod_ent, b + 2)); }
+                return r;
+            }
+        }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return 0;
+}
+fn _mod_ref_ti(S): i64 {
+    if (_mod_rti >= 0) { return _mod_rti; }
+    return GTI(S);
+}
+# The module in force at token `ti` of file `f`: its last `mod` at or above it, or 0.
+fn _mod_sec_at(f, ti): i64 {
+    var i = vec_len(_mod_secs);
+    while (i > 0) {
+        i = i - 3;
+        if (vec_get(_mod_secs, i) == f) { if (vec_get(_mod_secs, i + 1) <= ti) { var m = vec_get(_mod_secs, i + 2); return m; } }
+    }
+    return 0;
+}
+# What the module in force at token `ti` registers the written name `noff` as, or 0: not one of its own.
+fn _mod_own(S, m, noff, ti): i64 {
+    var e = _nm_get(S, m, noff);
+    if (e == 0) { return 0; }
+    var f = _fm_file(S, GTLINE(S, ti));
+    var mn = _mod_sec_at(f, ti);
+    if (mn == 0) { return 0; }
+    return _mod_ent_of(S, e, f, mn);
+}
+# ... another module of the same file does: declared nearest above `ti`, else first below. 0 = none.
+fn _mod_other(S, m, noff, ti): i64 {
+    var e = _nm_get(S, m, noff);
+    if (e == 0) { return 0; }
+    var f = _fm_file(S, GTLINE(S, ti));
+    var up = 0 - 1;
+    var dn = 0 - 1;
+    var r = 0;
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        var k = vec_get(_mod_ent, b + 2);
+        if (vec_get(_mod_ent, b) == f && vec_get(_mod_ent, b + 5) == 0) {
+            if (k <= ti) { if (k > up) { up = k; r = vec_get(_mod_ent, b + 3); } }
+            elif (up < 0) { if (dn < 0 || k < dn) { dn = k; r = vec_get(_mod_ent, b + 3); } }
+        }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return r;
+}
+# FINDFN's name for the written `noff`: the module's own fn, or `noff` (a declaration's is its own).
+fn _mod_fname(S, noff): i64 {
+    if (_ffn_def == 1 || noff < 0) { return noff; }
+    var r = _mod_own(S, _mod_fm, noff, _mod_ref_ti(S));
+    if (r == 0) { return noff; }
+    return r;
+}
+# 1 = `noff` is a fn of the module in force at the cursor and no global of it: `&noff` is that fn, whatever global of the
+# name another file has.
+fn _mod_fn_first(S, noff): i64 {
+    if (_mod_on == 0) { return 0; }
+    if (noff < 0 || noff >= _mod_lx) { return 0; }
+    var ti = GTI(S);
+    if (_mod_own(S, _mod_fm, noff, ti) == 0) { return 0; }
+    if (_mod_own(S, _mod_vm, noff, ti) != 0) { return 0; }
+    return 1;
+}
+# FINDFN found no `noff`: a name the compiler built (`P_g`, for `p.g()`) below its file's `mod`, or another module's fn of
+# the same file. The fn, or -1.
+fn _mod_miss(S, noff): i64 {
+    if (_ffn_def == 1 || noff < 0) { return 0 - 1; }
+    var ti = _mod_ref_ti(S);
+    var r = 0;
+    if (noff >= _mod_lx) { r = _mod_own(S, _mod_fm, noff, ti); }
+    if (r == 0) { r = _mod_other(S, _mod_fm, noff, ti); }
+    if (r == 0) { return 0 - 1; }
+    return _findfn_def(S, r);
+}
+# The name the global or const written `noff` is registered under, in the order above. `noff` itself when none is.
+fn _mod_vres(S, noff): i64 {
+    var ti = _mod_ref_ti(S);
+    var w = 0;   # 1 = a name the source writes
+    if (_mod_on == 1) { if (noff >= 0 && noff < _mod_lx) { w = 1; } }
+    var r = 0;
+    if (w == 1) { r = _mod_own(S, _mod_vm, noff, ti); }
+    if (r != 0) { return r; }
+    if (_findvar_raw(S, noff) >= 0) { return noff; }
+    var uc = GUSEC(S);
+    var i = 0;
+    while (i < uc) {
+        if (STREQ(S, L64(S + 0x18FFD0 + i * 8), noff) == 1) {
+            r = L64(S + 0x1901D0 + i * 8);
+            if (_findvar_raw(S, r) >= 0) { return r; }
+        }
+        i = i + 1;
+    }
+    r = 0;
+    if (w == 1) { r = _mod_other(S, _mod_vm, noff, ti); }
+    if (r != 0) { return r; }
+    return noff;
+}
+# `_findvar_core` / FINDFN for the name written at token `ti`, wherever the cursor is.
+fn _findvar_at(S, noff, ti): i64 {
+    if (_mod_vx == 0) { return _findvar_raw(S, noff); }
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var vi = _findvar_core(S, noff);
+    _mod_rti = sv;
+    return vi;
+}
+# 6.7.23: in every program — of two files' private `const fn f` a const context took the one the parser's cursor stood in (at
+# the end of pass 1, neither's), and `pub const A = f();` was refused: "'f' is private to its file". CHANGELOG [6.7.23]
+fn _findfn_at(S, noff, ti): i64 {
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var fi = FINDFN(S, noff);
+    _mod_rti = sv;
+    return fi;
+}
+# The name the global or const DECLARED at token `ti` as `noff` is registered under: its module's, for one the module
+# owns — a later declaration of it too (a statement's `var`, a fn's static, a top-level block's), which hides it as it
+# hides a plain one. Any other keeps the name it is written with.
+fn _mod_dname_at(S, noff, ti): i64 {
+    if (_mod_on == 0) { return noff; }
+    if (noff < 0 || noff >= _mod_lx) { return noff; }
+    var r = _mod_own(S, _mod_vm, noff, ti);
+    if (r == 0) { return noff; }
+    return r;
+}
+fn _mod_dname(S, noff): i64 {
+    if (_mod_on == 0) { return noff; }
+    return _mod_dname_at(S, noff, GTI(S));
+}
+# An enum member keeps its plain name below a `mod` (agent default a14, 2026-12-19), so `enum E { A = 3; }` and `var A` of
+# one file are registered apart, and to other files they are `A` and `us_A`. INSIDE the file both are written `A`: the
+# pair is warned about, or refused, there as it is with no `mod`. CHKDUPVAL and CHK_ENUM_OVER_VAR hand each member over
+# (a written name; a module's global comes by its registered one): noted with its file, and the prior it meets, when no
+# plain one is, is the module's own global.
+var _mod_mem = 0;   # a vec of (name, file): the enum members declared in a file, made at the first
+fn _mod_enum_prior(S, noff, pi): i64 {
+    if (noff < 0 || noff >= _mod_lx) { return pi; }
+    var r = _mod_own(S, _mod_vm, noff, GTI(S));
+    if (r == 0) { return pi; }
+    if (_mod_mem == 0) { _mod_mem = vec_new(); }
+    vec_push(_mod_mem, noff);
+    vec_push(_mod_mem, _fm_file(S, GTLINE(S, GTI(S))));
+    var gi = _findvar_raw(S, r);
+    if (gi >= 0) { _mod_ent_plain(S, _mod_vm, noff); }   # declared above the enum: the last definition, the member, is `A` here
+    if (pi >= 0) { return pi; }
+    return gi;
+}
+# The module in force at the cursor reads `noff` as the plain name from here on (its own is still `us_A` elsewhere): an
+# enum member declared below a global of the name, or a fn below the first statement, which takes no prefix, below one
+# of the name above it. The last definition is the name's, as with no `mod`.
+fn _mod_ent_plain(S, m, noff): i64 {
+    var f = _fm_file(S, GTLINE(S, GTI(S)));
+    var mn = _mod_sec_at(f, GTI(S));
+    if (mn == 0) { return 0; }
+    var e = _nm_get(S, m, noff);
+    while (e != 0) {
+        var b = (e - 1) * 6;
+        if (vec_get(_mod_ent, b) == f) { if (STREQ(S, vec_get(_mod_ent, b + 1), mn) == 1) { vec_set(_mod_ent, b + 5, 1); } }
+        e = vec_get(_mod_ent, b + 4);
+    }
+    return 0;
+}
+# The module global `noff` being declared, after an enum of its own file that has a member of that name: CHK_ENUM_SHADOW's
+# refusal, or a literal's CHKDUPVAL warning.
+fn _mod_enum_chk(S, noff, rn, has, lit): i64 {
+    if (_mod_mem == 0) { return 0; }
+    if (_findvar_raw(S, rn) >= 0) { return 0; }   # its last definition is the global itself: compared with that one
+    var f = _fm_file(S, GTLINE(S, GTI(S)));
+    var n = vec_len(_mod_mem);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_mod_mem, i + 1) == f) { if (STREQ(S, vec_get(_mod_mem, i), noff) == 1) {
+                if (has == 0) { CHK_ENUM_SHADOW(S, noff); } else { CHKDUPVAL(S, noff, lit); }
+                return 0;
+            } }
+        i = i + 2;
+    }
+    return 0;
+}
+# The fn being defined, registered as `noff`, as its `fn` line writes it: the same below no `mod`, and for a method (GMOD is
+# its type's name there), which goes by its type below one too.
+fn _mod_def_wname(S, noff): i64 {
+    var mn = GMOD(S);
+    if (_mod_on == 0 || mn == 0 || _impl_tnoff != 0) { return noff; }
+    var i = 0;
+    while (load8(S + 0xEC00000 + mn + i) != 0) {
+        if (load8(S + 0xEC00000 + noff + i) != load8(S + 0xEC00000 + mn + i)) { return noff; }
+        i = i + 1;
+    }
+    if (load8(S + 0xEC00000 + noff + i) != 95) { return noff; }
+    return noff + i + 1;
+}
+# The registered name `nm` as the line at the cursor writes it, for a message about a call there: `f` for `app_f` inside
+# `mod app;`, and `app_f` where that line spells it whole.
+fn _mod_site_name(S, nm): i64 {
+    if (_mod_on == 0 || nm < _mod_lx) { return nm; }
+    var ti = GTI(S);
+    var ln = GTLINE(S, ti);
+    var mn = _mod_sec_at(_fm_file(S, ln), ti);
+    if (mn == 0) { return nm; }
+    var i = 0;
+    while (load8(S + 0xEC00000 + mn + i) != 0) {
+        if (load8(S + 0xEC00000 + nm + i) != load8(S + 0xEC00000 + mn + i)) { return nm; }
+        i = i + 1;
+    }
+    if (load8(S + 0xEC00000 + nm + i) != 95) { return nm; }
+    var k = ti;
+    while (k > 0 && GTLINE(S, k - 1) == ln) { k = k - 1; }
+    while (k < GTCNT(S) && GTLINE(S, k) == ln) {
+        if (TOKTYP(S, k) == 2) { if (STREQ(S, TOKVAL(S, k), nm) == 1) { return nm; } }
+        k = k + 1;
+    }
+    return nm + i + 1;
+}
+# The name a record keeps of the fn written `noff` at token `ti`, for a reader that stands in another file.
+fn _mod_rname(S, noff, ti): i64 {
+    if (_mod_on == 0) { return noff; }
+    var r = _mod_own(S, _mod_fm, noff, ti);
+    if (r == 0) { return noff; }
+    return r;
+}
+# ... read back: the fn of that very name, else (a `use`'s) FINDFN's answer.
+fn _mod_rfind(S, noff): i64 {
+    if (_mod_on == 1) {
+        var fi = _findfn_def(S, noff);
+        if (fi >= 0) { return fi; }
+    }
+    return FINDFN(S, noff);
+}
+# `name` as its declaration writes it: `cnt` for a global registered `us_cnt`. What a message about the slot prints.
+fn _mod_wname(S, name): i64 {
+    if (_mod_on == 0) { return name; }
+    if (name < _mod_lx) { return name; }
+    var n = vec_len(_mod_ent);
+    var b = 0;
+    while (b < n) {
+        if (vec_get(_mod_ent, b + 3) == name) { var w = TOKVAL(S, vec_get(_mod_ent, b + 2)); return w; }
+        b = b + 6;
+    }
+    return name;
+}
+
 # `mod name;` — the module prefix of its file from here (both passes).
 # ⛔ 6.7.22 — A `mod` WITH NO NAME IS REFUSED (the user's f3, 2026-12-18). `mod;` compiled and did nothing, so after `mod
 # us;` it read as the end of the module while the functions below it were still `us_..`. One error, at the `mod`, in pass
@@ -2228,7 +2683,7 @@ fn _tl_mod(S): i64 {
     elif (_tn_once(S, ti) == 1) {
         var e = GTI(S);
         STI(S, ti);
-        ERR_MSG(S, "`mod` needs a name: `mod NAME;` prefixes the functions of its file, to the file's end or to its next `mod NAME;`", 112);
+        ERR_MSG(S, "`mod` needs a name: `mod NAME;` prefixes the functions, globals and constants of its file, to the file's end or to its next `mod NAME;`", 135);
         STI(S, e);
         if (_mod_bare == 0) { _mod_bare = vec_new(); }
         if (GMOD(S) != 0) { vec_push(_mod_bare, GMOD(S)); }
@@ -2378,6 +2833,7 @@ fn _tl_use_alias(S, umod, ufn): i64 {
     SNPOS(S, apos);
     S64(S + 0x1901D0 + uc * 8, alias_noff);
     SUSEC(S, uc + 1);
+    _mod_vx = 1;   # 6.7.23: it binds a global or a const too
     return 0;
 }
 
@@ -2394,6 +2850,7 @@ fn _tl_pass2(S, objok): i64 {
 
 fn _tl_scan2(S, objok): i64 {
     _mod_sync(S);
+    if (_eu_ctor(S, 2) == 1) { return 1; }   # 6.7.23
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
@@ -2533,6 +2990,16 @@ fn _fn_def_prname(S, noff): i64 {
     }
     _ew(p, n);
     return 0;
+}
+
+# 6.7.23 — the same for the definition at token `ti` that repeats one of file `fid` (GFFI form): the name its `fn` line
+# writes when both are in that file (`f` twice below `mod app;` was reported as 'app_f', where a global is named 'a'),
+# else the registered one, which is all two files' definitions share. CHANGELOG [6.7.23]
+fn _fn_dup_prname(S, noff, ti, fid): i64 {
+    if (_mod_on == 1 && fid > 0) {
+        if (_fm_same_fid(S, fid, FM_FILEID(S, GTLINE(S, ti)) + 1) == 1) { noff = _mod_def_wname(S, noff); }
+    }
+    return _fn_def_prname(S, noff);
 }
 
 # 6.6.10 — THE ARGC WORD CARRIES TWO MARKERS, so `future_force` can tell the three Future
@@ -3055,7 +3522,7 @@ fn _dsg_report(S, noff, ti, what, fid): i64 {
     _ew("error:", 6);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    _fn_def_prname(S, noff);
+    _fn_dup_prname(S, noff, ti, fid);
     _ew("' disagrees about its ", 22);
     if (what == 1) { _ew("return type", 11); }
     if (what == 2) { _ew("parameter types", 15); }
@@ -3136,6 +3603,34 @@ fn _ar_trail_def(S, fi): i64 {
 # 6.7.18 — _PARSE_FN_DEF_IMPL's post-body x86 passes, each its own fn (LASE here, the register picker and the
 # NOP compaction below): that fn had saturated its own per-fn jump-source table (1024 — so cycc skipped its compaction)
 # and carried ~2,300 frame slots. Moved verbatim; the call sites keep their order. CHANGELOG [6.7.18]
+# The position after the NOPs from `p` on, where the SIMD arm of `_fn_lase` looks for a reload of the slot at `disp`.
+# ⛔ 6.7.23 — AND AFTER ANY VECTOR STORE TO ANOTHER SLOT. A 256-bit value is stored as two halves and reloaded as two, so
+# each half's reload had the other half's store before it and none was ever dropped. A store `66 0F 11` to [rbp+d']
+# writes no register, and not the slot when the two 16-byte ranges are apart: what the register-identity test below
+# needs is as true after it as after a NOP. Every byte passed over is asked for a landing, as before. At most 4 stores,
+# and 128 NOPs: two deleted 256-bit copies and the first half's dropped reload are 72.
+# CHANGELOG [6.7.23]
+fn _slase_past(S, p, disp, end): i64 {
+    var left = 4;
+    var nops = 0;
+    while (p + 8 <= end) {
+        var b = _codebuf_base + p;
+        if (load8(b) == 0x90) {
+            if (nops >= 128 || IS_JUMP_TARGET(S, p) == 1) { return p; }
+            p = p + 1;
+            nops = nops + 1;
+        } else {
+            if (left == 0 || load8(b) != 0x66 || load8(b + 1) != 0x0F) { return p; }
+            if (load8(b + 2) != 0x11 || (load8(b + 3) & 0xC7) != 0x85) { return p; }
+            var d = (load32(b + 4) - disp) & 0xFFFFFFFF;
+            if (d < 16 || d > 0xFFFFFFF0) { return p; }   # the two overlap (no emitter's do before such a load today)
+            if (IS_JUMP_TARGET(S, p) == 1) { return p; }
+            p = p + 8;
+            left = left - 1;
+        }
+    }
+    return p;
+}
 fn _fn_lase(S, fn_start, bp_x86): i64 {
     # LASE: eliminate store+load pairs where the load is NOT a jump target (x86-only)
     #
@@ -3259,14 +3754,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                         # arriving anywhere inside the run falls through to the load with the
                         # register holding something else — the same hazard IS_JUMP_TARGET guards
                         # at `slj`, one byte at a time across the gap.
-                        var _slnskip = 0;
-                        while (_slnskip < 64) {
-                            if (load8(_codebuf_base + slj) != 0x90) { _slnskip = 64; }
-                            else {
-                                if (IS_JUMP_TARGET(S, slj) == 1) { _slnskip = 64; }
-                                else { slj = slj + 1; _slnskip = _slnskip + 1; }
-                            }
-                        }
+                        slj = _slase_past(S, slj, load32(_codebuf_base + slase_i + 4), lase_cp);
                         if (load8(_codebuf_base + slj) == 0x66) {
                             if (load8(_codebuf_base + slj + 1) == 0x0F) {
                                 if (load8(_codebuf_base + slj + 2) == 0x10) {
@@ -3311,7 +3799,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     # written for is the defect this pass just had, in its purest form. The frame reservation
     # `_cur_fn_regalloc` implies is left alone — changing it would move every cx local. CHANGELOG [6.6.5]
     if (_cur_fn_regalloc > 0 && _cur_fn_has_closure == 0 && _TARGET_CX == 0) {
-        var ra_flc = GFLC(S);
+        var ra_flc = _ra_slots(S);
         if (pc < ra_flc) {
             var ra_start = fn_start;
             var ra_end = GCP(S);
@@ -3518,6 +4006,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                     ag_li = ag_li + 1;
                 }
 
+                _agg_ever_bar(&ra_unsafe);   # 6.7.23: and every slot that was part of one a replay has given back
                 var iv_li = ra_pslots;
                 while (iv_li < ra_flc) {
                     var iv_c = load64(&ra_counts + iv_li * 8);
@@ -3723,15 +4212,12 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                 # Dropping the pass is the ONLY safe response: compacting with an
                 # unrecorded table is the miscompile this stage exists to prevent.
                 #
-                # ⚠ IT IS UNREACHABLE TODAY — kept as a cap-coupling guard, not as a
-                # live limit, and it must not be quoted as one. A table switch costs 5
-                # jump targets, so the x86 LASE cap in backend/x86/jump.cyr bites first:
-                # measured on this build, 204 table switches in one fn compile and 205
-                # give `error: function exceeds 1023 jump targets`. 204 < 256, so `_swn`
-                # cannot reach 257. The test earns its place only because the two caps
-                # live in different modules — raise the LASE cap without resizing the
-                # 4096-byte sw_tbl region (main.cyr heap map) and this becomes the thing
-                # standing between that change and a silent miscompile.
+                # ⚠ A fn's OWN switches do not reach it: a table switch costs 5 jump targets, so the x86 LASE cap in
+                # backend/x86/jump.cyr bites first (204 in one fn compile, 205 give `error: function exceeds 1023
+                # jump targets`). Inlined ones do since 6.7.23, when a replay's targets stopped counting against that
+                # cap (`_jt_evict`): 300 `#inline` fns with one compile. In the shapes measured the NOP-run and
+                # jump-source tables are full by then and stop the pass as well, so this is the second guard; it is
+                # the only one that names the 4096-byte sw_tbl region (main.cyr heap map). CHANGELOG [6.7.23]
                 var _swn = L64(S + 0x1AC800);
                 if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
                     # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
@@ -3922,7 +4408,7 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
             _ew("warning:", 8);
             _err_head(S);
             _ew(": '", 3);
-            _fn_def_prname(S, noff);
+            _fn_def_prname(S, _mod_def_wname(S, noff));
             _ew("': #regalloc skipped — fn contains inline asm (hardcoded stack offsets)\n", 74);
         }
         _regalloc_pending = 0;
@@ -3983,8 +4469,13 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     # through a side channel rather than by emitting `#inline` — derive bodies are flattened
     # onto one line and `#` opens a comment, so the text route swallows the next `#derive`.
     if (_fn_inline_req == 0) {
-        if (_pp_inl_has(S + 0xEC00000 + noff) == 1) { _fn_inline_req = 1; }
+        # 6.7.23: by the name its text writes: below `mod net;` the accessor is registered `net_P_x`, which the
+        # preprocessor never recorded, and it was called, never inlined
+        if (_pp_inl_has(S + 0xEC00000 + _mod_def_wname(S, noff)) == 1) { _fn_inline_req = 1; }
     }
+    # 6.7.23: a generic's instance asks as the generic does — no pending attribute is the instance's, so `#inline fn
+    # max3<T>(..)` called at f64 was a call, silently.
+    if (_fn_inline_req == 0) { if (_inst_name != 0) { _fn_inline_req = _inl_asks_at(S, GFDS(S, _inst_base_fi) - 1); } }
     _attr_taken();   # 6.7.20 (D9): every pending attribute is this fn's
     return _fn_inline_req;
 }
@@ -4038,7 +4529,7 @@ fn _fn_ret_stash_scan(S, fi): i64 {
                     }
                 } else {
                     # The register-shaped returns (rax / rax:rdx / xmm0 — not the retptr stash, which takes arg-reg 0
-                    # and shifts every parameter): i8 .. i64, f64 (xmm0 on Win64 too), Result / Option / Tagged /
+                    # and shifts every parameter): i8 .. i64, f64 / f32 (xmm0 on Win64 too), Result / Option / Tagged /
                     # cstring (pointers), and off PE every vector: Win64 returns a vector through the retptr (MS x64,
                     # a composite over 8 B). The vector test asks the classifier, FINDSTRUCT first, so a new vector
                     # type never defaults to the stash (v6.4.6); f64v2 / f64v4 / f32v4 count by name alone, as they
@@ -4084,7 +4575,7 @@ fn _fn_dup_arity(S, noff, pc, _defstart_ti): i64 {
             _ew("error:", 6);
             _err_head_at(S, _defstart_ti);
             _ew(": duplicate fn '", 16);
-            _fn_def_prname(S, noff);
+            _fn_dup_prname(S, noff, _defstart_ti, _dup_prev_fid);
             _ew("' disagrees about arity: this one takes ", 40);
             PRNUM(pc);
             _ew(", the one in ", 13);
@@ -4110,7 +4601,7 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
     _ew("warning:", 8);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    _fn_def_prname(S, noff);
+    _fn_dup_prname(S, noff, ti, _dup_prev_fid);
     _ew("' (last definition wins; first defined in ", 42);
     _fm_print_fid(S, _dup_prev_fid);
     _ew(")\n", 2);
@@ -4284,7 +4775,7 @@ fn _fn_coro_dispatch(S): i64 {
         EMOVI(S, 0);
         vec_push(rp_vec, EJMP0(S));
         EPATCH(S, _coro_top_jmp);
-        _coro_flc = GFLC(S);
+        _coro_flc = _inl_slots(S);   # 6.7.23: and the windows replays gave back, which live in the same heap frame
         _coro_done_check(S);
         var _dk = 1;
         while (_dk <= _coro_nsusp) {
@@ -4311,98 +4802,6 @@ fn _fn_coro_dispatch(S): i64 {
         # (`_coro_flc` was taken at the top of this dispatch, before `_coro_done_check`.)
         _coro_was = 1;
         # 6.6.7: `_cur_fn_coro` stays 1 until the defer walker is emitted (see the epilogue).
-    }
-    return 0;
-}
-# The body's end recorded and fn `fi` classified as an inline candidate (and an #inline that cannot be honoured
-# warned). Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
-fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f): i64 {
-    # Record body end and classify inline candidate. v6.4.0 DECOUPLE: generic fns only.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
-        SFBE(S, fi, GTI(S));
-        var btokens = GTI(S) - GFBS(S, fi);
-        var can_inline = 1;
-        var _inl_why = 0;
-        if (pc > 2) { can_inline = 0; _inl_why = 1; }
-        if (_is_async == 1) { can_inline = 0; _inl_why = 8; }   # 6.7.14: first — never replayed
-        if (_pd_row(fi) != 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = 7; } }   # 6.7.7 (B6): a call may fill
-        # v6.3.9 (F-fns): ceiling 16->32 — admits slightly larger straight-line
-        # generic/inline bodies. pc<=2 (above) + the forbidden-token scan below
-        # (no control-flow / var-decl) are UNCHANGED, so inl_packed (2 param
-        # offsets) capacity is untouched. Only fires under _INLINE_OK/_MONOMORPH_OK
-        # (this whole block is gated) → default cycc self-host is byte-identical.
-        if (btokens > 32) { can_inline = 0; if (_inl_why == 0) { _inl_why = 2; } }
-        # v6.3.37 (C1) — a struct-typed or `*T` parameter cannot ride the inline replay;
-        # `_inl_param_why` says why and walks the parameter SLOTS.
-        if (can_inline == 1) {
-            var _pwhy = _inl_param_why(S);   # 6.6.20: by SLOT, and a `*T` parameter too (see there)
-            if (_pwhy != 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = _pwhy; } }
-        }
-        if (can_inline == 1) {
-            var sci = GFBS(S, fi);
-            while (sci < GTI(S)) {
-                var st = TOKTYP(S, sci);
-                if (st == 15) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                if (st == 16) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                if (st == 55) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # 6.7.5 (B5): `do`, and the contextual `loop {` — no token, so the three tests above
-                # never see it, and a body holding a `loop` was the one loop form replayed.
-                if (st == 172 || _TOK_IS_LOOP_AT(S, sci) == 1) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # A postfix `?` is control flow: its Err path is an early return, and a replay's return lands at the
-                # replay's end, where no frame unwinds what the expression had pushed — `3 + bx(x)?`, `3 * bx(x)?`,
-                # `-bx(x)?` left the operand on the stack and the caller's next pop read it. CHANGELOG [6.7.20]
-                if (st == 124) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
-                # 6.6.7 — a `defer` / `secret var` belongs to the fn that REGISTERS it, and the
-                # replay re-parses this body inside the CALLER, so the block would join the
-                # caller's defer table and run at the CALLER's return (measured: `g(5); seen =
-                # cran;` read 0, the block ran twice at the caller's end). Not opt-in: every small
-                # generic fn and SIMD-param fn is a candidate. It also has to stay out because
-                # the caller's `_body_has_defer` prescan cannot see a replayed block, so the
-                # caller could still tail-call past it. CHANGELOG [6.6.7]
-                if (st == 106 || st == 108) { can_inline = 0; if (_inl_why == 0) { _inl_why = 5; } }
-                # v6.5.52 — a body `var` decl is allowed for SIMD-param fns. The value-form
-                # wrappers all declare a scratch (`var r: f32v4; f32v_add(&r,&a,&b,4); return r;`),
-                # so the blanket exclusion kept out exactly the fns this arc needs. Body locals
-                # allocate at GFLC, which the replay has already advanced past the param slots,
-                # so they land above them. Kept for every other fn: this stays scoped to the
-                # targeted admission rather than widening general inlining.
-                if (st == 3) { if (_fn_has_simd_param(S, pc) == 0) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } } }
-                sci = sci + 1;
-            }
-        }
-        if (can_inline == 1) {
-            # v6.5.52: the replay needs param TYPES as well as names — GFINL carries only the
-            # two name offsets, which is why a wide param was bound into an 8-byte slot.
-            SFIPT(S, fi, _ipt_pack);
-            # v6.5.52 — pack the NAMED slot of each param, not slots 0 and 1.
-            # ⛔ THIS IS WHY WIDE PARAMS CRASHED THE COMPILER. A param occupies
-            # `_ipt_slots` slots with (n-1) ANON fillers BEFORE its named slot, so for a
-            # 16-byte param the name lives at slot 1, not slot 0 — and slot 0 holds the anon
-            # marker `0 - 1`. Packed through `& 0xFFFFFFFF` that becomes 0xFFFFFFFF, which is
-            # POSITIVE as an i64, so FINDLOCAL's `if (sn >= 0)` guard lets it through and hands
-            # 4294967295 to STREQ as a name offset. Measured at the fault: rsi = 0xffffffff.
-            var _n0 = _ipt_slots(S, _ipt_sltype(_ipt_pack, 0)) - 1;
-            var _n1 = _n0 + _ipt_slots(S, _ipt_sltype(_ipt_pack, 1));
-            if (pc == 2) { SFINL(S, fi, (L64(S + 0x5D9D000 + _n1 * 8) << 32) | (L64(S + 0x5D9D000 + _n0 * 8) & 0xFFFFFFFF)); }
-            elif (pc == 1) { SFINL(S, fi, L64(S + 0x5D9D000 + _n0 * 8)); }
-            elif (pc == 0) { SFINL(S, fi, 1); }
-        } else { SFINL(S, fi, 0); }
-        # v6.5.63 — AN IGNORED `#inline` MUST SAY SO. The whole reason this directive exists
-        # is that consumers were annotating for an optimisation that was not there; a request
-        # that silently does nothing is that same defect with a token in front of it. Name the
-        # constraint that refused it so the author can restructure or drop the marker.
-        if (_fn_inline_req == 1) {
-            if (can_inline == 0) {
-                if (_inl_why == 1) { WARN(S, "#inline ignored: fn takes more than 2 parameters", 48); }
-                if (_inl_why == 2) { WARN(S, "#inline ignored: body exceeds 32 tokens", 39); }
-                if (_inl_why == 3) { WARN(S, "#inline ignored: struct/aggregate parameter", 43); }
-                if (_inl_why == 4) { WARN(S, "#inline ignored: body has control flow or a var declaration", 59); }
-                if (_inl_why == 5) { WARN(S, "#inline ignored: body has a defer/secret block", 46); }
-                if (_inl_why == 6) { WARN(S, "#inline ignored: pointer (*T) parameter", 39); }
-                if (_inl_why == 7) { WARN(S, "#inline ignored: fn has parameter defaults", 42); }
-                if (_inl_why == 8) { _inl_async_warn(S, _async_noff_f); }
-            }
-        }
     }
     return 0;
 }
@@ -4679,6 +5078,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     SINFN(S, 1);
     SFLC(S, 0);
     _flc_hwm = 0;   # v6.3.37 (A3) — reset the inline param-slot high-water per fn
+    _inl_fn_start();   # 6.7.23
     _fn_local_addr = 0;   # v6.5.14 — reset the escaped-frame-address flag per fn
     # v6.0.7 — return-patch storage migrated from fixed array
     # (S + 0x18DA20, cap 256) to rp_vec. Per-fn reset is now
@@ -4772,11 +5172,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     #   10 = f64v4 (uses 2 SIMD-class arg regs)
     # 32 params per fn (cap matches existing param caps).
     var simd_mask = 0;
-    # v6.5.52 — packed SLTYPE descriptors for params 0/1, for the inline-replay path.
-    # Captured HERE rather than read back from GLTYPE later, because a SIMD param
-    # allocates (nslots-1) anon filler slots BEFORE its named slot — so GLTYPE(S, 0) is
-    # an anon slot with SLTYPE 0, not the param's type. See SFIPT in util.cyr.
-    var _ipt_pack = 0;
     # simd_pc tracks the SIMD-class arg-reg ordinal, INDEPENDENT
     # of the int-class pc. v5.10.38 cyrius-internal SysV-style
     # split-counter convention (NOT MS x64 single-counter): SIMD
@@ -5044,8 +5439,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 # local-load (lt == F64_TYID/F32_TYID) routes ops to the float
                 # emitters. pt_float is 0 for every non-float param (incl. all of
                 # cycc's) → self-host stays byte-identical.
-                _ipt_pack = _param_float(S, li, pc, pt_float, _ipt_pack);   # 6.6.17 (a9)
-                _ipt_pack = _pnw_apply(S, li, pc, _ipt_pack);   # 6.7.16 (D72): a narrow one's width and sign
+                if (pt_float != 0) { SLTYPE(S, li, pt_float); }
+                _pnw_apply(S, li);   # 6.7.16 (D72): a narrow one's width and sign
                 # 6.6.5 — RECORD THE PARAM ABI INSTEAD OF RE-DERIVING IT AT EVERY USE. A struct
                 # param over 8 B is ADDRESS-passed (`_param_wants_struct_ptr` sets structmask
                 # and the caller pushes `&local`), so its slot holds a pointer; one that fits in
@@ -5089,12 +5484,6 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 }
                 SFLC(S, li + 1);
                 int_pc = int_pc + 1;
-            }
-            # v6.5.52: record this param's vector descriptor (desc = sid - 2048, +1 so 0
-            # means "not a vector"). pt_simd_sid is only live inside this loop iteration.
-            if (pt_simd_sid != 0) {
-                if (pc == 0) { _ipt_pack = _ipt_pack | ((pt_simd_sid - 2048) + 1); }
-                if (pc == 1) { _ipt_pack = _ipt_pack | ((((pt_simd_sid - 2048) + 1)) << 16); }
             }
             if (PEEKT(S) == 4) { STI(S, _pl_dflt_end(S, GTI(S))); }   # 6.7.7 (B6): a default (pass 1 checked it)
             pc = pc + 1;
@@ -5237,7 +5626,11 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # single function toward 1023 jump targets the way whole-program inlining does. Consumers
     # were already writing `#inline` (svara has four in `src/formant.cyr`) against a directive
     # that did not exist and lexed as a comment.
-    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) { SFBS(S, fi, GTI(S)); }
+    var _inl_rec = 0;   # 6.7.23: what a replay needs of this fn (`_inl_capture`, parse/fn/inline.cyr)
+    if (_INLINE_OK == 1 || _fn_inline_req == 1 || (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) || _fn_has_simd_param(S, pc) == 1) {
+        SFBS(S, fi, GTI(S));
+        _inl_rec = _inl_capture(S, pc);
+    }
     # v6.3.9 (F-fns): a generic fn's body references type-param `T`s that are unbound
     # at definition. In an i64-everywhere language the dominant instantiation is i64,
     # so the BASE fn IS the i64 monomorphization: bind every `T -> i64` for the base
@@ -5278,7 +5671,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_coro_dispatch(S);
     if (_gen_base == 1) { _tp_clear(S); }
     _fn_body_close(S);   # 6.7.16: its `}`, or a refused `;` body's latch released
-    _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_noff_f);
+    _inl_decide(S, fi, pc, _is_async, _inl_rec, _fn_inline_req, _async_noff_f);
     STI(S, GTI(S) + 1);
     # Defer flag init (zeroing trampoline), return landing, LIFO defer walk — the shared
     # epilogue authority (parse/state.cyr `_defer_emit_init` / `_rp_patch_here` / `_defer_emit_walk`),
@@ -5706,6 +6099,7 @@ fn _gs_rebound(S, d, ni, noff): i64 {
         }
         elif (tt == 55) { if (_gs_forin_holds(S, t, ni, noff) == 1) { return 1; } }
         elif (tt == 3) { if (_gs_mvar_holds(S, t, ni, noff) == 1) { return 1; } }
+        elif (tt == 2) { if (_gs_arm_holds(S, t, ni, noff) == 1) { return 1; } }
         t = t + 1;
     }
     return 0;
@@ -5743,6 +6137,15 @@ fn _gs_forin_holds(S, t, ni, noff): i64 {
         k = k + 1;
     }
     return rng;
+}
+# 1 = a match arm's `V(x) => {` at token t (`_em_pat`) declares noff and its body holds ni. CHANGELOG [6.7.23]
+fn _gs_arm_holds(S, t, ni, noff): i64 {
+    var x = _em_pat(S, t);
+    if (x == 0) { return 0; }
+    if (STREQ(S, TOKVAL(S, x), noff) == 0) { return 0; }
+    if (ni < _em_pe) { return 0; }
+    if (_tok_skip_block(S, _em_pe, GTCNT(S)) > ni) { return 1; }
+    return 0;
 }
 # 1 = `var a, b[, c] = ..` at token t binds noff as a later name (`_tok_name_decl` reads only `a`), in a block still
 # open at ni. 6.7.17: the names bind after the right-hand side, so `var q, x = pr(x.b);` reads the enclosing x there.
@@ -5827,6 +6230,7 @@ fn _rbn_scan(S, o): i64 {
             if (TOKTYP(S, t + 1) == 2) { if (TOKTYP(S, t + 2) == 76) { _rbn_add(S, TOKVAL(S, t + 1)); } }
         }
         elif (tt == 3) { _rbn_mvar(S, t); }
+        elif (tt == 2) { var ax = _em_pat(S, t); if (ax > 0) { _rbn_add(S, TOKVAL(S, ax)); } }
         t = t + 1;
     }
     return 0;
@@ -6571,19 +6975,15 @@ fn _pnw_mark(S, li, code): i64 {
     else { SSLICE_W(S, li, 0); }
     return 0;
 }
-# The int-class parameter `pc` at slot `li`: the pending code applied, and the inline pack's field set. A suspending
+# The int-class parameter at slot `li`: the pending code applied. A suspending
 # `async fn`'s too (6.7.17's D27): its slot is in the coroutine frame, which EFLLOAD_W / EFLSTORE_W address at the
 # width (`_ECORO_LOAD_W`); the constructor copies the argument's whole word in, every read narrows it.
 # CHANGELOG [6.7.17]
-fn _pnw_apply(S, li, pc, pack): i64 {
+fn _pnw_apply(S, li): i64 {
     var code = _pnw_pend;
     _pnw_pend = 0;
-    if (code == 0) { return pack; }
     _pnw_mark(S, li, code);
-    var f = 0x8100 | code;
-    if (pc == 0) { return pack | f; }
-    if (pc == 1) { return pack | (f << 16); }
-    return pack;
+    return 0;
 }
 fn _gs_params_w(S, fi, open): i64 {
     _gsn_n = 0;
@@ -7009,12 +7409,13 @@ fn _op_gen_pick(S, fi, c0, c1): i64 {
     if (_gen_stub(S, fi) != 0) { _refuse_gen_stub(S, fi, noff); }
     return fi;
 }
-# The token after the right operand PARSE_TERM reads from token i (`_op_rhs`): factors joined by `* / % << >> >>> *%
-# *| *?` (`_op_term_cont`), each after its prefixes (`- * & ~ !`) with its `.name`, call, subscript and `?` steps. Each
-# shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain, a float literal) ends where the
-# parse ends it; any other operand binds nothing wherever its end is read.
+# The token after the right operand `_op_rhs` reads from token i: after `+` / `-` factors joined by `* / % << >> >>> *%
+# *| *?`, after `*` / `/` one factor (`_op_opd_cont`, 6.7.23), each after its prefixes (`- * & ~ !`) with its `.name`,
+# call, subscript and `?` steps. Each shape the readers judge whole (a name, a call, a wrap, `*E`, `&n`, a field chain,
+# a float literal) ends where the parse ends it; any other operand binds nothing wherever its end is read.
 fn _opr_end(S, i): i64 {
     var n = GTCNT(S);
+    var rb = i;
     var opd = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
@@ -7028,7 +7429,7 @@ fn _opr_end(S, i): i64 {
                 opd = 1;
             }
         } elif (t == 41) { i = i + 2; }
-        elif (_op_term_cont(t) == 1) {
+        elif (_op_opd_cont(S, rb, t) == 1) {
             if (t != 124) { opd = 0; }
             i = i + 1;
         } else { return i; }

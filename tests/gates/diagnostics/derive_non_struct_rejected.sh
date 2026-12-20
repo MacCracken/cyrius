@@ -25,6 +25,9 @@
 # rejecting "would be strictly better than the current silence, even if enum support never
 # lands". Enum support is a separate feature (a name<->value codec plus the parse direction)
 # whose JSON shape is a maintainer design call; this gate covers the end of the silence.
+#
+# mutant: both_named src/frontend/lex/pp/derive.cyr PP_DVCONST "if (_pp_dlocal(_pp_dsn) == 1) {" => "if (_pp_dlocal(_pp_dsn) == 2) {" -> "axis 9"
+# mutant: unread_is_empty src/frontend/lex/pp/serialize.cyr PP_DERIVE_SERIALIZE_BODY "    if (field_count + _pp_dfull == 0) { return op; }" => "" -> "axis 8"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # 6.6.8: honour $CYCC like the gates that can be pointed at a candidate compiler without
@@ -251,6 +254,24 @@ for spec in '#derive(Serialize)|struct nf_t { }' '#derive(Deserialize)|struct nf
         fail=1
     fi
 done
+# ... and a body the field walk read nothing of is not an empty one: the parser's error alone, at its place, as without
+# the derive. `struct nf_t { a; b;` said `nf_t has none`, and an unclosed enum's codec text was read as its members
+# (`got reserved keyword 'pub'/'public'`, then a second error). CHANGELOG [6.7.23]
+for spec in 'struct nf_t { a; b;|3:20: expected .}., got end of file' 'enum nf_t { NA; NB;|3:20: expected .}., got end of file' \
+    'struct nf_t { 5; a; }|3:15: expected identifier, got number 5' 'enum nf_t { 5; NA; }|3:13: expected identifier, got number 5' \
+    'struct nf_t {\n|3:14: expected .}., got end of file'; do
+    body=${spec%%|*}; want=${spec#*|}
+    for dv in '#derive(Serialize)' '#derive(Deserialize)'; do
+        printf 'include "lib/syscalls.cyr"\n%b\n%b' "$dv" "$body" > "$T"
+        build
+        if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$E")" -eq 1 ] && grep -q "^error:<source>:$want" "$E"; then
+            echo "  ok axis 8: '$dv $body' is the parser's error alone"
+        else
+            echo "  FAIL axis 8: '$dv $body' rc=$rc, want the parser's error alone at $want: $(grep '^error' "$E" | head -c 240)"
+            fail=1
+        fi
+    done
+done
 # anti-vacuous: accessors alone on an empty struct emit nothing and still build
 printf 'include "lib/syscalls.cyr"\n#derive(accessors)\nstruct nf_t { }\nsyscall(60, 0);\n' > "$T"
 build
@@ -260,6 +281,22 @@ if [ "$rc" -ne 0 ]; then
 else
     echo "  ok axis 8: #derive(accessors) alone on an empty struct still builds"
 fi
+
+# axis 9 - 6.7.23: an enum named as a codec's own parameter is (`sb`, `v`, `a`, `json`) with a variant named so too has no
+# spelling of that variant the codec could write, and is refused by name; either one alone builds
+# (tests/tcyr/derive/derive_enum_codec.tcyr has the variants). Through 6.7.22 it was written as another variant. CHANGELOG [6.7.23]
+printf 'include "lib/syscalls.cyr"\n#derive(Serialize)\nenum sb { a; B; }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$E")" -eq 1 ] && grep -qx "error:<source>:2:1: #derive: the enum 'sb' and its variant 'a' both have a name the derived codecs use themselves -- rename one of them" "$E"; then
+    echo "  ok axis 9: an enum 'sb' with a variant 'a' is refused by name"
+else
+    echo "  FAIL axis 9: an enum 'sb' with a variant 'a': rc=$rc, $(head -c 200 "$E")"
+    fail=1
+fi
+printf 'include "lib/syscalls.cyr"\n#derive(Serialize)\nenum sb { A; B; }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -ne 0 ]; then echo "  FAIL axis 9: an enum 'sb' with no such variant was refused: $(head -c 200 "$E")"; fail=1
+else echo "  ok axis 9: an enum 'sb' with no such variant builds"; fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: derive-declaration-kinds"; exit 1; }
 echo "PASS: derive-declaration-kinds — struct and enum derives generate codecs; a payload enum and anything else is rejected loudly"

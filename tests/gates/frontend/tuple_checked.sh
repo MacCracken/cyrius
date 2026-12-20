@@ -1130,7 +1130,7 @@ refused4 r17q "a multi-value call 'B.mk' $R17F" "R17q: a wrapped method \`h.p = 
 refused4 r17r "a multi-value call 'mk' $R17F" "R17r: a wrapped classic-for step's field" "${TH5}${MK}${F5}    var h: H;\n    for (var i = 0; i < 2; h.p = (mk(i))) { i = i + 1; }${E5}"
 # R18 — `a, b = f();` re-assigns plain variables: every other target refused by name (each was "expected '='").
 NP="a multi-value assignment \`a, b = f();\` re-assigns plain variables"
-TGT=" from a multi-value call - its targets are i64, f64 or bool variables"
+TGT=" from a multi-value call - its targets are i64, f32, f64 or bool variables"
 refused r18a "$NP - a field is not one" "R18a: a field first target \`h.x, b = ..\`" "struct H1 { x; }\n${MK}${F5V}    var h: H1;\n    h.x, b = mk(1);${E5}"
 refused r18b "$NP - an element is not one" "R18b: a subscript first target" "${MK}${F5V}    var arr: i64[2];\n    arr[0], b = mk(1);${E5}"
 refused r18c "$NP - \`*p\` is not one" "R18c: a deref first target" "${MK}${F5V}    var p = &a;\n    *p, b = mk(1);${E5}"
@@ -1149,7 +1149,8 @@ refused r18o "cannot re-assign vector 'v'$TGT" "R18o: a vector target" "${MK}${F
 refused r18p "cannot re-assign array 'arr'$TGT" "R18p: an array target" "${MK}${F5V}    var arr: i64[2];\n    arr, b = mk(1);${E5}"
 refused r18q "cannot re-assign u128 'u'$TGT" "R18q: a u128 target" "${MK}${F5V}    var u: u128 = 0;\n    u, b = mk(1);${E5}"
 refused r18r "cannot re-assign slice 's'$TGT" "R18r: a slice target" "${MK}${F5V}    var s: [u8] = 0;\n    s, b = mk(1);${E5}"
-refused r18s "cannot re-assign f32 'x'$TGT" "R18s: an f32 target" "${MK}${F5V}    var x: f32 = 0.0;\n    x, b = mk(1);${E5}"
+# 6.7.23 (D20): an f32 variable is a target, as an f64 one is — refused until a call could return an f32.
+exits r18s 12 "R18s: an f32 target takes an f32 element, and an f64 one rounds" "fn mf(x: f32): (f32, i64) { return (x, 7); }\nfn md(d: f64): (f64, i64) { return (d, 7); }\nfn f(): i64 { var x: f32 = 0.0; var b = 0; x, b = mf(2.5); var r = f64_to(f32_to(x * 2.0)); x, b = md(0.1); if (load32(&x) == 0x3DCCCCCD) { r = r + b; } return r; }\nsyscall(60, f());\n"
 refused r18t "cannot assign a value that is not a bool to bool 'k' - the call does not declare that value bool" "R18t: a bool target from a declared i64 value" "${MK}${F5V}    var k: bool = false;\n    k, b = mk(1);${E5}"
 refused r18u "cannot assign a value that is not a bool to bool 'k' - the call does not declare that value bool" "R18u: a bool target from an undeclared callee" "fn dm(a, b) { return (a / b, a % b); }\n${F5V}    var k: bool = false;\n    k, b = dm(1, 2);${E5}"
 refused r18v "undefined variable 'zz'" "R18v: an undefined target (as \`x = ..\` reports it)" "${MK}${F5V}    zz, b = mk(1);${E5}"

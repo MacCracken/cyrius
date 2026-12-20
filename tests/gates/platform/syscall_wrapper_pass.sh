@@ -451,6 +451,11 @@ for nn in CHDIR:112 GETCWD:113 POWER_SOURCE:114 FSYNC:115; do
     check "SYS_${nn%:*} = ${nn#*:} present (agnos 1.57.18)" 1 \
         "$(grep -cE "^    SYS_${nn%:*} = ${nn#*:};" lib/syscalls_x86_64_agnos.cyr || true)"
 done
+# #116 boot_kernel — agnos 1.57.20 (6.7.23). Behaviour: agnos_peer_fake_kernel.sh axis 25.
+check "SYS_BOOT_KERNEL = 116 present (agnos 1.57.20)" 1 \
+    "$(grep -cE '^    SYS_BOOT_KERNEL = 116;' lib/syscalls_x86_64_agnos.cyr || true)"
+check "sys_boot_kernel(op, fd) wrapper present" 1 \
+    "$(grep -c '^fn sys_boot_kernel(op, fd): i64' lib/syscalls_x86_64_agnos.cyr || true)"
 # CYRIUS-2026-0008 (v6.6.7): a LOOPBACK listen class lives in a per-slot table, so sys_close must clear
 # it with the port — a recycled slot must not inherit a stale class (the v6.2.22 recycled-slot
 # rule the port already follows). The class derivation itself is RUN by

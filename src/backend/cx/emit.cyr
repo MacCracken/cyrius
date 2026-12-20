@@ -544,12 +544,13 @@ fn EF64_EXP2(S): i64 { _cx_float_unsupported(S); return 0; }
 fn EF64_ATAN(S): i64 { _cx_float_unsupported(S); return 0; }
 
 # EF64_CMP — f64 comparison (cx arc B follow-up: RE-ENABLED). The frontend
-# (PF64CMP :1686 + the site-2 `== N` path :2690) leaves a (left) in r1 and b (right)
-# on the stack — mirror of x86 EF64_CMP. r0 = (a CMP b) ? 1 : 0 via the NaN-correct
+# (PF64CMP, _PLOGIC_ATOM) leaves a (left) on the stack and b (right) in r0, as for
+# EMIT_F64_BINOP. r0 = (a CMP b) ? 1 : 0 via the NaN-correct
 # cxvm float-compare opcodes 0x5A-0x5F. The result is a clean i64 0/1 in r0; the
 # "misbehaves in if()/==" symptom was NOT this emit — it was cx's flag-less EJCC
 # truthiness path (fixed in ETESTAZ above), so this is safe to re-enable.
-fn EF64_CMP(S, tok): i64 {
+fn EF64_CMP(S, tok, tk): i64 {
+    EPOPC(S); EPUSHR(S);            # r1 = a, the stack = b
     EPOPR(S);                       # r0 = b (right); r1 = a (left) from the frontend setup
     var op = 94;                    # default feq (== is tok 17, eq builtin tok 68)
     if (tok == 69) { op = 90; }     # lt builtin → flt
@@ -1560,9 +1561,26 @@ fn EMIT_FLOAT_LIT(S, v): i64 {
     CX_MOVI(S, 0, FLIT_NUM(v));     # r0 = f64 bit pattern
     return 0;
 }
+# The float literal whose load is [b, e) reloaded as `v`, as aarch64/emit.cyr's: the instructions left over repeat the
+# last one (a movi / movh* again is the same value). It fits for the reason given there: CX_MOVI ALWAYS emits the low
+# movi, so a nonzero binary64's load is at least two instructions and a binary32's at most two; one that drops a zero
+# low movi must pad the load here. CHANGELOG [6.7.23]
+fn EFLIT_AT(S, b, e, v, k): i64 {
+    var c = GCP(S);
+    if (c > _CX_CODE_CAP) { return 0; }   # past the cap nothing is stored (refused at the end)
+    SCP(S, b);
+    EMOVI(S, v);
+    if (e == c) { if (k != 3) { return 0; } }
+    while (GCP(S) < e) {
+        var w = load32(_cx_code_base + GCP(S) - 4);
+        CX_EMIT(S, w & 0xFF, (w >> 8) & 0xFF, (w >> 16) & 0xFF, (w >> 24) & 0xFF);
+    }
+    SCP(S, c);
+    return 0;
+}
 # f64 a OP b: the frontend leaves a (left) on the stack, b (right) in r0
 # (mirrors x86 EMIT_F64_BINOP). fop 0=add 1=sub 2=mul 3=div → opcodes 0x54..0x57.
-fn EMIT_F64_BINOP(S, op): i64 {
+fn EMIT_F64_BINOP(S, op, tk): i64 {
     EPOPC(S);                       # r1 = a (left)
     CX_EMIT(S, 84 + op, 0, 1, 0);   # f{add,sub,mul,div} r0, r1, r0  = a OP b
     return 0;
@@ -1570,7 +1588,7 @@ fn EMIT_F64_BINOP(S, op): i64 {
 # v6.4.56 (scalar-float D2) — f32 scalar arith. cxvm has no native f32 ALU op:
 # widen both operands to f64 (f32widen=102), do the f64 op (84+op), narrow the
 # result back to f32 bits (f32narrow=103). Frontend leaves a on stack, b in r0.
-fn EMIT_F32_BINOP(S, op): i64 {
+fn EMIT_F32_BINOP(S, op, tk): i64 {
     EPOPC(S);                       # r1 = a (left, f32 bits); r0 = b (right, f32 bits)
     CX_EMIT(S, 102, 1, 1, 0);       # f32widen r1  = (f64)a
     CX_EMIT(S, 102, 0, 0, 0);       # f32widen r0  = (f64)b
@@ -1579,8 +1597,9 @@ fn EMIT_F32_BINOP(S, op): i64 {
     return 0;
 }
 # v6.4.56 (scalar-float D2) — f32 scalar compare. Widen both to f64, then reuse
-# the exact fcmp opcode select from EF64_CMP. Frontend leaves a in r1, b on stack.
-fn EF32_CMP(S, tok): i64 {
+# the exact fcmp opcode select from EF64_CMP. Frontend leaves a on the stack, b in r0.
+fn EF32_CMP(S, tok, tk): i64 {
+    EPOPC(S); EPUSHR(S);            # r1 = a, the stack = b
     EPOPR(S);                       # r0 = b (right); r1 = a (left)
     CX_EMIT(S, 102, 1, 1, 0);       # f32widen r1  = (f64)a
     CX_EMIT(S, 102, 0, 0, 0);       # f32widen r0  = (f64)b
@@ -1604,6 +1623,9 @@ fn EF32_TO(S): i64 { CX_EMIT(S, 102, 0, 0, 0); return 0; }     # v6.4.32: f32wid
 # above operate on them), so both are no-ops.
 fn EMOVQ_X0_A(S): i64 { return 0; }
 fn EMOVQ_A_X0(S): i64 { return 0; }
+# A float operation's left operand pushed, and a unary one's operand: the float opcodes read r0 and the stack.
+fn EFSPILL(S, k): i64 { EPUSHR(S); return 0; }
+fn EFARG(S, k): i64 { _IR_REC0(S, IR_RAW_EMIT); return 0; }
 # ============================================================================
 # v6.4.32 — cx SIMD flat-array emitters (per-lane scalar bytecode loops).
 # cx is a scalar VM with no vector registers, so every packed SIMD builtin lowers
@@ -2201,6 +2223,12 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; 
 # needs the symbol. Returning 0 without emitting is correct precisely because it is unreachable —
 # do NOT make this a partial implementation.
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
+fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
+fn EVLANE_LD(S, disp, w): i64 { return 0; }
+fn EVLANE_ST(S, disp, w): i64 { return 0; }
+fn EVLANES(S, w, n, z, d): i64 { return 0; }
+fn EVSPLAT(S, w, n): i64 { return 0; }
+fn EVLANES_ST(S, disp, by): i64 { return 0; }
 
 # v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
 # (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED

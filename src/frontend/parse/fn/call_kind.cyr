@@ -48,7 +48,7 @@ fn _gv_rhs_call_sid(S, ri): i64 {
     if (TOKTYP(S, e + 1) == 41) { return _gvm_rec(S, a, k); }   # 6.7.16: `f(..).m(..)`
     if (_pair_unwrap_k(S, e + 1, k, a) < 0) { return 0; }
     if (TOKTYP(S, e + k + 1) != 5) { return 0; }
-    return TOKVAL(S, a) + 1;
+    return _mod_rname(S, TOKVAL(S, a), a) + 1;   # 6.7.23: the name f is registered under - the reader may stand in another file
 }
 # ⛔ 6.7.16 — A WHOLE METHOD CALL ROUTES ITS GLOBAL AS A FREE CALL DOES. `var s = BB.mks();` (a `: Str` method) at top
 # level recorded nothing — the record wanted `IDENT (` — so `println(s)` took the cstring base and printed the Str
@@ -185,7 +185,7 @@ fn _glob_name_sid(S, noff): i64 {
     var cn = GVDSID(S, vi);
     if (cn <= 0) { return 0; }
     if (cn >= _gvd_mtag) { return _gvm_sid(S, cn - _gvd_mtag); }   # 6.7.16: a method chain's record
-    var cfi = FINDFN(S, cn - 1);
+    var cfi = _mod_rfind(S, cn - 1);
     if (cfi < 0) { return 0; }
     var r = GFRS(S, cfi);
     if (r < 0) { r = 0; }

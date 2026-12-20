@@ -191,7 +191,7 @@ var _dl_snap_root = 0;
 var _dl_snap_names = 0;   # vec of cstr: the LEAF each entry answers for (`alloc`, `unicode`), byte order
 var _dl_snap_sets = 0;    # vec of i64: each leaf's _src_ids set of declared names
 var _dl_snap_made = 0;    # vec of i64: each leaf's _src_ids set of the fns the compiler makes of what it declares
-var _dl_snap_type = 0;    # vec of i64: each leaf's _src_ids set of its consts and types (the verify's alone)
+var _dl_snap_type = 0;    # vec of i64: each leaf's _src_ids set of its consts and types
 var _dl_snap_trait = 0;   # vec of { trait Str, fn Str }: each fn of a `trait` block of the snapshot
 var _dl_snap_impl = 0;    # vec of { trait Str, type Str, its leaf's set }: each `impl Tr for S`
 var _dl_snap_own = 0;     # vec of cstr: each leaf's dispatcher, 0 until asked (_distlib_snap_owner)
@@ -407,8 +407,9 @@ fn _distlib_made_method(made, ty: Str, tr: Str, nm, n): i64 {
 }
 
 # Add what the `#derive` lines above the struct or enum `w` stands on generate to `made`, the names of
-# src/frontend/lex/pp/'s emitters (PP_DERIVE_SERIALIZE_BODY, PP_DERIVE_ENUM_BODY, PP_DERIVE_ACCESSORS_BODY),
-# below a `mod` with its prefix: the codecs, and `S_x` / `S_set_x` for each field. 0, or -1 on OOM.
+# src/frontend/lex/pp/'s emitters (PP_DERIVE_SERIALIZE_BODY, PP_DERIVE_ENUM_BODY, PP_DERIVE_DEBUG_BODY,
+# PP_DERIVE_ACCESSORS_BODY), below a `mod` with its prefix: the codecs, `S_debug`, and `S_x` / `S_set_x` for each field.
+# 0, or -1 on OOM.
 fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     var dv = _src_derives(w);
     if (dv == 0) { return 0; }
@@ -417,24 +418,33 @@ fn _distlib_snap_derived(w: *SrcWalk, made): i64 {
     if ((dv & (SRC_DERIVE_SER | SRC_DERIVE_DE)) != 0) {
         if (_distlib_made(made, ty, "_to_json", "", 0) != 0) { return 0 - 1; }
         if (_distlib_made(made, ty, "_to_json_a", "", 0) != 0) { return 0 - 1; }
+    }
+    if ((dv & (SRC_DERIVE_SER | SRC_DERIVE_DE)) != 0 && (dv & SRC_DERIVE_WRITER) == 0) {
         if (_distlib_made(made, ty, "_from_json_str", "", 0) != 0) { return 0 - 1; }
-        if (w.kind == SRC_DECL_STRUCT) {
+        if ((dv & SRC_DERIVE_VALIDATE) != 0) {
+            if (_distlib_made(made, ty, "_try_from_json_str", "", 0) != 0) { return 0 - 1; }
+        }
+        if (w.kind == SRC_DECL_STRUCT && (dv & SRC_DERIVE_ARRAY) == 0) {
             if (_distlib_made(made, ty, "_from_json", "", 0) != 0) { return 0 - 1; }
         }
     }
+    if ((dv & SRC_DERIVE_DEBUG) != 0) { if (_distlib_made(made, ty, "_debug", "", 0) != 0) { return 0 - 1; } }
     if ((dv & SRC_DERIVE_ACC) == 0) { return 0; }
     var p = w.at + w.n;
     while (p < w.len && load8(b + p) != 123) { p = p + 1; }
     var prev = 59;                       # the last byte that is no blank: a type follows a `:`
+    var d = 0;                           # how many `(` and `<` are open: a name in one is a type's (`*fn(i64, i64)`, `Pair<A, B>`)
     while (p < w.len && load8(b + p) != 125) {
         var c = load8(b + p);
         if (_src_ident_char(c) == 0) {
             if (c != 32 && c != 9 && c != 10 && c != 13) { prev = c; }
+            if (c == 40 || c == 60) { d = d + 1; }
+            if (c == 41 || c == 62) { d = d - 1; }
             p = p + 1;
             continue;
         }
         var e = _src_ident_end(b, p, w.len);
-        if (prev == 59 || prev == 44 || prev == 123) {
+        if (d == 0 && (prev == 59 || prev == 44 || prev == 123)) {
             if (_distlib_made(made, ty, "_", b + p, e - p) != 0) { return 0 - 1; }
             if (_distlib_made(made, ty, "_set_", b + p, e - p) != 0) { return 0 - 1; }
         }

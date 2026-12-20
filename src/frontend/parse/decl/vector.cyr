@@ -341,7 +341,7 @@ fn _tok_mch_whead(S, a, ti): i64 {
         var b = _ie_unparen(S, ti + 1, c);
         var e = _ie_pe;
         if (TOKTYP(S, b) == 8) { t = _tok_mch_deref(S, a, ti, b, e); }
-        else { t = _mch_ty(S, b, e); }
+        else { t = _mch_wty(S, b, e); }
     }
     _mch_hx = c + 1;
     _mch_nh = 0;
@@ -387,7 +387,7 @@ fn _mch_whead(S, ti): i64 {
         if (TOKTYP(S, a) == 8) { t = _mch_dsid(S, a, pe); }
         else {
             t = _hl_psid(S, a, pe);
-            if (t <= 0) { t = _mch_ty(S, a, pe); }
+            if (t <= 0) { t = _mch_wty(S, a, pe); }
         }
     }
     _mch_hx = c + 1;
@@ -422,6 +422,30 @@ fn _mch_ty(S, a, e): i64 {
     if (i != e) { return 0; }
     if (sid >= 2048) { return 0; }
     return sid;
+}
+# ⛔ 6.7.23 — A RECEIVER THAT IS AN OPERATOR'S RESULT, `(a + b).m(..)`, for the pair askers (`_mco_chain`) and the pair
+# walks (met in the names review): they read no method there, so `(a + b).m(d)?` took the boxed `?` (rc 139), `var v =
+# (a + b).m(d);` kept a pair's tag in silence and `var t, v = (a + b).m(d);` was "needs a call". The struct [a, e) holds:
+# the one the last-applied `+ - * /` returns (`_gs_top_op`, the left operand's operator fn), else `_mch_ty`'s; `dep` is
+# its depth. A generic's binding asks with `_mch_opr` 0 and keeps its readings. CHANGELOG [6.7.23]
+var _mch_opr = 0;   # 1 = a pair asker's lookahead
+fn _mch_wty(S, a, e): i64 {
+    if (_mch_opr == 1) { return _mch_op_ty(S, a, e, 0); }
+    return _mch_ty(S, a, e);
+}
+fn _mch_op_ty(S, a, e, dep): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    var op = _gs_top_op(S, a, e);
+    if (op <= 0) { return _mch_ty(S, a, e); }
+    if (dep >= 32) { return 0; }
+    var ls = _mch_op_ty(S, a, op, dep + 1);
+    if (ls <= 0) { return 0; }
+    if (_dyn_is(S, ls) == 1) { return 0; }
+    var ofi = _gs_op_fn(S, ls, op);
+    if (ofi < 0) { return 0; }
+    if (GFTP(S, ofi) != 0) { return 0; }
+    return _gu_okc(GFRS(S, ofi));
 }
 # The struct field token `k` of struct `sid` leads to: a `*S` field's S, an inline struct field's own; else 0.
 fn _mch_hop(S, sid, k): i64 {
@@ -1472,7 +1496,10 @@ fn _vop_whole(S, ti0, e, a): i64 {
         }
     }
     var bo = _vsl_bopen(S, ti0, e);
-    if (bo >= 0) { return _vsc_err(S, a, 2, bo, 0); }
+    if (bo >= 0) {
+        if (ti0 == _icall_sa) { return 0; }   # 6.7.23: the known callee's parameter judges it (`_icall_sarg`)
+        return _vsc_err(S, a, 2, bo, 0);
+    }
     var sk = _vsl_slot(S, ti0, e);
     if (sk == 1) { return _vop_tyerr(S, a, 1); }   # a store into a field, an element, through a pointer to no vector
     if (sk == 2) { return _vop_tyerr(S, a, 0); }   # a condition, an index, a range bound, a literal's field

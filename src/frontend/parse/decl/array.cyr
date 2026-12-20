@@ -584,7 +584,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
         return 0;
     }
     var vcnt = GVCNT(S);
-    S64(_varn_base + vcnt * 8, noff);
+    S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
     S64(_vars_base + vcnt * 8, aligned);
     SVSGN(S, vcnt, _arr_gsgn(S, ew, sgn, ann_ti, ann_ti, asz));   # 6.6.12: the element descriptor (see _arr_gsgn); 6.7.6: + the typed mark; 6.7.8: + the kind, N
     _gav_set(S, vcnt, ann_ti);   # 6.7.17 (D103): an array of vectors

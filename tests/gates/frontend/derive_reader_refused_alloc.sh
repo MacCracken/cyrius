@@ -26,6 +26,8 @@
 #   W   tests/tcyr/crossos/derive_writer_refused.tcyr on every leg, cx included: `Name_to_json_a` (6.7.21's a8)
 #       returns -1 for each refused allocation of every field kind's arm and never exits, its bytes the plain
 #       writer's; every leg's total the first run's (floor 96).
+#   V   (6.7.23) tests/tcyr/crossos/derive_tagged_variants.tcyr on every leg, cx included: each allocation an inline enum's
+#       decode makes (its own, a payload's, a `Vec` of it) refused alone is 0, and `E_to_json_a`'s refused grow -1.
 #   R2  the filed real-heap repro VERBATIM under `ulimit -v 1048576` (x86_64 legs): the heap exhausted, the
 #       scanner prints `0 returned`, exit 0 (6.7.18: exit 139 in the memset; fixed in 6.7.19, kept as a row).
 #   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
@@ -319,6 +321,19 @@ t_leg() {
 TW=tests/tcyr/crossos/derive_writer_refused.tcyr
 WFLOOR=96
 WWANT=""
+# V (6.7.23): an inline enum's decode and writer, each allocation refused alone, on a leg.
+TV=tests/tcyr/crossos/derive_tagged_variants.tcyr
+VFLOOR=95
+v_leg() {
+    vb="$D/v.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$TV" "$vb"; then bad "V $1: $TV did not build: $(grep '^error' "$vb.err" | head -1)"; return 0; fi
+    run "$1" "$vb"
+    last=$(printf '%s\n' "$OUT" | tail -1)
+    tot=$(printf '%s\n' "$last" | sed -n 's/^\([0-9][0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p')
+    if [ "$RC" != 0 ] || [ -z "$tot" ]; then bad "V $1: exit $RC, '$last'"; printf '%s\n' "$OUT" | grep FAIL | head -5
+    elif [ "$tot" -lt "$VFLOOR" ]; then bad "V $1: $tot rows, the floor is $VFLOOR"
+    else ok; fi
+}
 w_leg() {
     wb="$D/w.$(echo "$1" | tr ':=' '__')"
     if ! build "$1" "$TW" "$wb"; then bad "W $1: $TW did not build: $(grep '^error' "$wb.err" | head -1)"; return 0; fi
@@ -380,6 +395,7 @@ r3_leg() {
 for leg in $LEGS; do
     t_leg "$leg"
     w_leg "$leg"
+    v_leg "$leg"
     b="$D/r1.$(echo "$leg" | tr ':=' '__')"
     if ! build "$leg" "$D/R1.cyr" "$b"; then
         bad "R1 $leg: the filed repro did not build: $(grep '^error' "$b.err" | head -1)"; continue
@@ -457,6 +473,7 @@ done
 
 [ -n "$CXC" ] && t_leg cx
 [ -n "$CXC" ] && w_leg cx
+[ -n "$CXC" ] && v_leg cx
 [ -n "$CXC" ] && r3_leg cx
 [ -n "$CXC" ] && d_leg cx
 

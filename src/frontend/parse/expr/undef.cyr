@@ -231,6 +231,9 @@ fn _slit_close(S, o): i64 {
 # replay of the body).
 fn _slit_err(S, ti, o): i64 {
     if (_panic == 1) { return 0; }
+    var eus = FINDSTRUCT(S, TOKVAL(S, ti));
+    if (_eu_is(S, eus) == 1) { return _eu_lit_err(S, ti, eus); }   # 6.7.23
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);

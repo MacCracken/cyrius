@@ -58,17 +58,6 @@ fn _dsc_param_slot(S, li): i64 {
     _dsc_pend = 0;
     return 0;
 }
-# The #inline replay re-registers parameters by name (`_inl_bind_param`): parameter `ord` of callee
-# `fi`, at `slot`, stamped from the callee's definition, as its out-of-line body is.
-fn _dsc_inl(S, fi, ord, slot): i64 {
-    if (_dyn_nx == 0) { return 0; }
-    var o = _gen_def_open(S, fi);
-    if (o < 0) { return 0; }
-    if (_dps_param(S, o, ord) == 0) { return 0; }
-    if (_dps_ts == _dps_te) { return 0; }
-    _dsc_stamp(S, slot, _dsc_name(S, _dps_ts));
-    return 0;
-}
 # A global's declaration (`_gv_last_marks`): its annotation's name + 1, or 0 — every declaration,
 # so a redeclaration folded onto the slot clears a stale one. Grown as the global table grows.
 fn _gv_tn_set(S, vi, ann): i64 {

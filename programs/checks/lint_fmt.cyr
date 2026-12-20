@@ -229,6 +229,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/state.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/vis.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/switch.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/match_enum.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/builtin.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/assign.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/deref_store.cyr"));
@@ -260,6 +261,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/undef.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/factor.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/intrin.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/lanes.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/term.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/pexpr.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/table.cyr"));
@@ -270,6 +272,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/call_kind.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/call_agg.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/call.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/inline.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/traits.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/const_eval.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/fn/impl.cyr"));
@@ -286,6 +289,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/slice_type.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/struct.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/enum.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/enum_union.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/struct_def.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/types/lookup.cyr"));
     if (fail == 0) {

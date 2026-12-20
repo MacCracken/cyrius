@@ -225,6 +225,7 @@ fn _PEXPR_IMPL(S): i64 {
     var go = 1;
     while (go == 1) {
         var typ = PEEKT(S);
+        _sop_lchk(S, _xbeg, typ, 0);   # 6.7.23: `a + b & 3`, `a * b == c` on structs over 8 B
         if (_w128_pexpr(S, typ) == 1) { continue; }   # 6.7.6 (D2): a u128 `+` / `-` carries
         # v5.6.2: `+%` / `-%` are semantically identical to bare `+` /
         # `-` (wrapping is the default on 2's-complement); collapse
@@ -237,8 +238,7 @@ fn _PEXPR_IMPL(S): i64 {
         if (typ == 6) {
             var addst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
-            if (addst == F64_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 0); SESTYPE(S, F64_TYID); _cfo = 0; }
-            elif (addst == F32_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 0); SESTYPE(S, F32_TYID); _cfo = 0; }
+            if (addst == F64_TYID || addst == F32_TYID) { _flt_arith(S, addst, 0); }
             elif (addst > 0) { EMIT_OP_DISPATCH(S, addst, "add", 3, _xbeg); _cfo = 0; ps = GPSC(S); }   # 6.7.9
             else {
                 # Fold a constant right term (6.7.14: a name, or a literal's whole term — _cf_can)
@@ -260,8 +260,7 @@ fn _PEXPR_IMPL(S): i64 {
         elif (typ == 7) {
             var subst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
-            if (subst == F64_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 1); SESTYPE(S, F64_TYID); _cfo = 0; }
-            elif (subst == F32_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 1); SESTYPE(S, F32_TYID); _cfo = 0; }
+            if (subst == F64_TYID || subst == F32_TYID) { _flt_arith(S, subst, 1); }
             elif (subst > 0) { EMIT_OP_DISPATCH(S, subst, "sub", 3, _xbeg); _cfo = 0; ps = GPSC(S); }   # 6.7.9
             else {
                 var sub_can_fold = _cf_can(S);   # 6.7.14
@@ -320,11 +319,19 @@ fn _PEXPR_IMPL(S): i64 {
 # reinterpreted. Warn-only, the same ADR-002 posture as kind 1. CHANGELOG [6.6.11]
 # kind 6 (6.7.20) is a truth test of a float (wide.cyr `_flt_truth`, at every `_w128_truth` site: -0.0 is true).
 # Warn-only. CHANGELOG [6.7.20]
+# kinds 7-13 (6.7.23) name an f32: 7 an f64 compared with an f32, either way round (it said "f64 and integer", or
+# nothing); 8 an f32 compared with an integer; 9 / 10 the f32 forms of kinds 2 / 1; 11 / 12 `%` with an f64 / f32
+# operand, the integer remainder of the bits; 13 kind 3 on a variable holding an f32. Warn-only: no value changes.
+# CHANGELOG [6.7.23]
 fn _FLT_TYPE_WARN(S, kind): i64 {
     if (_TYPE_CHECK_ENABLED() != 1) { return 0; }
     if (_panic == 1) { return 0; }   # 6.7.16: the statement has its error; its operands' types are that error's cascade
     if (_err_n != _flt_en) { return 0; }   # 6.7.16: and one that does not latch (`undefined variable`, a tuple's)
-    if (_unseen == 1) { if (kind < 3 || kind == 5) { return 0; } }   # 6.7.22: --syntax-only, an operand of no known type (`_synonly_unseen`)
+    # 6.7.22: --syntax-only, an operand of no known type (`_synonly_unseen`)
+    if (_unseen == 1) {
+        if (kind < 3 || kind == 5) { return 0; }
+        if (kind >= 7 && kind <= 12) { return 0; }
+    }
     if (_warn_seen(GTI(S), "_FLT_TYPE_WARN", kind) == 1) { return 0; }   # 6.7.15: once per token and kind
     _ew("warning:", 8);
     _err_head(S);
@@ -340,6 +347,20 @@ fn _FLT_TYPE_WARN(S, kind): i64 {
         _ew(": f32 arithmetic with a non-f32 right operand\n", 46);
     } elif (kind == 6) {   # 6.7.20: wide.cyr `_flt_truth`
         _ew(": a truth test of a float tests its bits (-0.0 is true) - compare with 0.0\n", 75);
+    } elif (kind == 7) {
+        _ew(": comparison mixes f64 and f32 operands\n", 40);
+    } elif (kind == 8) {
+        _ew(": comparison mixes f32 and integer operands\n", 44);
+    } elif (kind == 9) {
+        _ew(": integer arithmetic with an f32 right operand\n", 47);
+    } elif (kind == 10) {
+        _ew(": f64 arithmetic with an f32 right operand\n", 43);
+    } elif (kind == 11) {
+        _ew(": `%` on an f64 is the integer remainder of its bits (call f64_fmod)\n", 69);
+    } elif (kind == 12) {
+        _ew(": `%` on an f32 is the integer remainder of its bits (call f32_fmod)\n", 69);
+    } elif (kind == 13) {
+        _ew(": unary minus on an untyped variable holding a float is integer negation (declare it f32)\n", 90);
     } else {
         _ew(": f64 arithmetic with a non-f64 right operand\n", 46);
     }
@@ -358,18 +379,87 @@ fn _INT_F64_MIX(S): i64 {
     var fr = _fbr_rhs;
     _fbr_rhs = 0;
     if (GESTYPE(S) == F64_TYID) { fr = 1; }
-    if (fr == 1) { _ifm_warn(S); }
+    elif (GESTYPE(S) == F32_TYID) { fr = 2; }
+    if (fr == 1) { _ifm_warn(S, 2); }
+    elif (fr == 2) { _ifm_warn(S, 9); }   # 6.7.23: `n * x`, `0 - x` with an f32 x, silent through 6.7.22
     _ifm_rhs = 0;
     _int_st(S);   # 6.7.11: the `+ - * /` integer arms' result is no struct (`n - s + 10`)
     return 0;
 }
 # The result carries the mix on (`x - (x * (x + 1.5))`): re-stamped where it ends, reported or not.
-fn _ifm_warn(S): i64 {
-    if (_ifm_rhs == 0) { _FLT_TYPE_WARN(S, 2); }
+fn _ifm_warn(S, kind): i64 {
+    if (_ifm_rhs == 0) { _FLT_TYPE_WARN(S, kind); }
     _ifm_cp = GCP(S);
     return 0;
 }
 
+# Push the left operand (rax) of an operator whose left type is `st`: a float's through EFSPILL, whose answer the float
+# operation takes (x86 then keeps the operand in an xmm register); 0 for any other type. CHANGELOG [6.7.23]
+fn _flt_spill(S, st): i64 {
+    if (st == F64_TYID) { return EFSPILL(S, 1); }
+    if (st == F32_TYID) { return EFSPILL(S, 2); }
+    EPUSHR(S);
+    return 0;
+}
+# The type a float operation runs at, its left operand typed `st` and its right one just parsed: f32 when both are, or
+# when one is and the other is one float literal (the user's D1, 2026-12-19: the literal is made an f32 where it
+# stands — `_flk_f32` the right one, `_flk_lset` the left one, `l` / `e` its `_flk_left` and the position after its
+# load); else the left one's, with a warning. `c`: 0 arithmetic, 1 a comparison, 2 one with the integer literal 0,
+# whose bits are 0.0's. CHANGELOG [6.7.23]
+fn _flt_join(S, st, l, e, c): i64 {
+    var rt = _FBR_ST(S);
+    if (rt == st) { return st; }
+    if (st == F32_TYID) {
+        if (_flk_f32(S) == 1) { return st; }
+        if (c == 0) { _FLT_TYPE_WARN(S, 5); }
+        elif (rt == F64_TYID) { _FLT_TYPE_WARN(S, 7); }
+        elif (c == 1) { _FLT_TYPE_WARN(S, 8); }
+        return st;
+    }
+    if (rt == F32_TYID) {
+        if (l != 0) { _flk_lset(S, l, e); return rt; }
+        if (c == 0) { _FLT_TYPE_WARN(S, 10); } else { _FLT_TYPE_WARN(S, 7); }
+        return st;
+    }
+    if (c == 0) { _FLT_TYPE_WARN(S, 1); }
+    elif (c == 1) { _FLT_TYPE_WARN(S, 0); }
+    return st;
+}
+# `%` has no float form: an operand of type `lt` / `rt` that is a float gives the integer remainder of its bits (5.5 %
+# 2.0 is 0x00B00000 at f32). The value stays; the warning names the fn. CHANGELOG [6.7.23]
+fn _flt_mod_warn(S, lt, rt): i64 {
+    if (lt == F32_TYID || rt == F32_TYID) { return _FLT_TYPE_WARN(S, 12); }
+    if (lt == F64_TYID || rt == F64_TYID) { return _FLT_TYPE_WARN(S, 11); }
+    return 0;
+}
+# `left OP right`, the left operand an f64 or an f32 (`st`) in rax, the cursor past the operator: the right operand (a
+# term after `+ -`, a factor after `* /`) parsed, the operation emitted. `fop` 0 add, 1 sub, 2 mul, 3 div.
+fn _flt_arith(S, st, fop): i64 {
+    var l = _flk_left(S);
+    var e = GCP(S);
+    var fa = _flt_spill(S, st);
+    if (fop < 2) { PARSE_TERM(S); } else { _fac_q(S); }
+    st = _flt_join(S, st, l, e, 0);
+    if (st == F32_TYID) { EMIT_F32_BINOP(S, fop, fa); } else { EMIT_F64_BINOP(S, fop, fa); }
+    SESTYPE(S, st);
+    _cfo = 0;
+    return 0;
+}
+# ... and the comparison `op` (17-22), the integer 0 / 1 in rax. The integer literal 0 is exact on the right (0's bits
+# ARE 0.0's, so `d > 0` draws no warning) — as the whole operand: `d < 0 - 1` compared d with the integer -1's bits in
+# silence, because only the operand's first token was asked. CHANGELOG [6.7.23]
+fn _flt_cmp(S, st, op): i64 {
+    var l = _flk_left(S);
+    var e = GCP(S);
+    var fa = _flt_spill(S, st);
+    var b = GTI(S);
+    PEXPR(S);
+    var c = 1;
+    if (GTI(S) == b + 1) { if (TOKTYP(S, b) == 1) { if (TOKVAL(S, b) == 0) { c = 2; } } }
+    if (_flt_join(S, st, l, e, c) == F32_TYID) { EF32_CMP(S, op, fa); } else { EF64_CMP(S, op, fa); }
+    SESTYPE(S, 0);
+    return 0;
+}
 # One comparison "atom" for the logical-operator precedence levels: a value
 # expression plus an optional trailing comparison. v6.3.36 extracted this from
 # the old PCMPE prologue so EVERY && / || operand parses comparisons the same
@@ -380,36 +470,19 @@ fn _PLOGIC_ATOM(S): i64 {
     var op = PEEKT(S);
     if (op >= 17) {
         if (op <= 22) {
-            # v6.2.19: f64 comparison-operator sugar. Capture the lhs type BEFORE
-            # parsing the rhs (PEXPR(rhs) overwrites the expr-state-type). For an
-            # f64 lhs, route to EF64_CMP (ucomisd/fcmp + setcc) instead of the
-            # integer ESETCC; the operand setup (lhs→rcx, rhs on stack + in rax)
-            # mirrors PF64CMP's. Result is an i64 boolean (SESTYPE 0).
+            # v6.2.19: the comparison is typed by its left operand, read BEFORE the right one is
+            # parsed (PEXPR overwrites the expression type): a float's is `_flt_cmp` (ucomisd /
+            # fcmp and setcc), any other's the integer ESETCC. An i64 boolean either way (SESTYPE 0).
             if (_w128_cmp(S, op) == 1) { return 0; }   # 6.7.6 (D3): a u128 on the left, all 128 bits
             var cmpst = GESTYPE(S);
             STI(S, GTI(S) + 1);
-            # v6.4.57 (kind-0 compare-mix warn): peek the rhs FIRST token before it's
-            # parsed. Suppress the warning when the non-float operand is the integer
-            # LITERAL 0 (token type 1, value 0) — `if (x > 0)` is exact since 0's int
-            # bits ARE 0.0. `if (x > 5)` / `if (x > y)` are NOT suppressed and warn.
-            var _rhs_lit0 = 0;
-            if (PEEKT(S) == 1) { if (PEEKV(S) == 0) { _rhs_lit0 = 1; } }
             _cfo = 0;
-            EPUSHR(S);
-            PEXPR(S);
-            if (cmpst == F64_TYID) {
-                if (GESTYPE(S) != F64_TYID) { if (_rhs_lit0 == 0) { _FLT_TYPE_WARN(S, 0); } }
-                EPOPC(S); EPUSHR(S);
-                EF64_CMP(S, op);
-                SESTYPE(S, 0);
-            } elif (cmpst == F32_TYID) {
-                # v6.4.56 (scalar-float D2): f32 comparison sugar → EF32_CMP
-                # (ucomiss / fcmp s-reg). Same operand setup as f64.
-                EPOPC(S); EPUSHR(S);
-                EF32_CMP(S, op);
-                SESTYPE(S, 0);
-            } else {
-                if (GESTYPE(S) == F64_TYID) { if (_rhs_lit0 == 0) { _FLT_TYPE_WARN(S, 0); } }
+            if (cmpst == F64_TYID || cmpst == F32_TYID) { _flt_cmp(S, cmpst, op); }
+            else {
+                EPUSHR(S);
+                PEXPR(S);
+                if (GESTYPE(S) == F64_TYID) { _FLT_TYPE_WARN(S, 0); }
+                elif (GESTYPE(S) == F32_TYID) { _FLT_TYPE_WARN(S, 8); }
                 if (_w128_cmp_r(S, op) == 0) {   # 6.7.6 (D3): a u128 on the right, all 128 bits
                     EMOVCA(S);
                     EPOPR(S);

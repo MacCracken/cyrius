@@ -1081,6 +1081,10 @@ _chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
 # 6.7.20: a constant right operand reaches rcx without a trip round the stack (`push; mov eax, K; mov rcx, rax;
 # pop rax` is `mov ecx, K`), CYRIUS_IR=1 still emits the default bytes, and CYRIUS_IR=3 still folds over it.
 _chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
+# 6.7.23: an f64 / f32 expression's temporaries stay in xmm registers (`a * b + c` on locals was 24 instructions), no
+# float operand is pushed when the other one's code leaves the registers alone, and CYRIUS_IR=1 builds the same bytes
+# on float programs.
+_chk_gate "$ROOT/tests/gates/codegen/float_temporaries_in_xmm.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which
@@ -1268,6 +1272,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/crossos_runner_rejects_a_silent_binary.sh
 # crossos/derive_accessor_widths.tcyr printed `1 failed` and exited 0 on x86, aarch64 and PE.
 # The other shape is `assert_summary();` then a literal `syscall(60, 0)` (platform/pwd_grp).
 _chk_gate "$ROOT/tests/gates/toolchain/tcyr_epilogue_shape.sh"
+
+# 6.7.23: a test that signals a pid it never checked can send kill(-1, SIGKILL): every process of the user.
+_chk_gate "$ROOT/tests/gates/toolchain/kill_pid_guarded.sh"
 # 6.7.14: five ws tests kept the sandhi_server_find_header / base64_encode stand-ins they wrote
 # before lib/ws_server.cyr included sandhi and bayan itself (6.6.19 R2): every compile warned
 # `duplicate fn`, and in sock_send_all_short_write the stub bound last. Gone; each compiles clean.
@@ -1367,6 +1374,10 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_copy_source_type_refused.sh"
 # error), 9 acceptances against field-by-field controls. Mutation-proven (ledger in header). The
 # runtime half is tests/tcyr/crossos/struct_arg_type_accepted.tcyr (crossos).
 _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
+# 6.7.23 — the right operand of an operator on a struct: after `*` / `/` it is one factor (`a / b / c` was `a / (b / c)`),
+# parentheses count as its own only when they wrap the whole of it, another struct is refused inside any of them, and a
+# float or a constant given for a struct passed by value over 8 bytes is refused in any call.
+_chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
 
 # 6.7.11 (the struct lane, the user's decision 2026-10-13): the value a fn returning a struct of 8 B
 # or less returns is checked by its struct, as the 9-16 B and > 16 B classes check theirs: another
@@ -1487,6 +1498,9 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_valueform_no_avx_transition.sh"
 # state (OSXSAVE, AVX, XCR0 bits 2:1) and leaf 7 exists — or the ymm kernel they gate dies with
 # SIGILL (qemu-x86_64 -cpu max,-xsave / Haswell,level=4,-avx2 / max,level=0 rows).
 _chk_gate "$ROOT/tests/gates/platform/simd_avx2_os_check.sh"
+# 6.7.23: f64_fma (a·b + c rounded once) gives glibc's bits with FMA3 and without it, and never a SIGILL: the CPU
+# test is the one above (lib/cpuid.cyr), the fallback integer code (qemu-x86_64 -cpu Nehalem / max,-xsave rows).
+_chk_gate "$ROOT/tests/gates/platform/f64_fma_no_fma3.sh"
 # 6.7.20: sakshi's invariant-TSC probe answers 0 where the CPU answers no leaf 0x80000007 (sakshi 2.7.1,
 # refolded): under a capped `xlevel` EDX bit 8 was another leaf's (qemu-x86_64 level=1,xlevel=… rows).
 _chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
@@ -1553,6 +1567,11 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_scan_shared.sh"
 # is chosen by token lookahead, so a loosened precondition would emit a 16-byte op over a real
 # batch's extent.
 _chk_gate "$ROOT/tests/gates/codegen/simd_direct_form.sh"
+
+# 6.7.23: a body that declares a vector, stores each lane once in order and returns it is built in registers on x86, known by
+# its shape and never by a library name; a splat is a broadcast. The values on every target are
+# tests/tcyr/crossos/simd_lane_build_and_read.tcyr. CHANGELOG [6.7.23]
+_chk_gate "$ROOT/tests/gates/codegen/simd_lane_build.sh"
 
 # v6.5.67: a `: stack` enum value is TWO registers (rax=tag, rdx=payload). Consuming it where only
 # one survives must be a hard ERROR. v6.5.55 shipped the representation with nothing recording
@@ -1731,6 +1750,19 @@ _chk_gate "$ROOT/tests/gates/frontend/mode_line_entry_only.sh"
 # 20 rows, 5 mutants.
 _chk_gate "$ROOT/tests/gates/frontend/mod_scope_is_its_file.sh"
 
+# 6.7.23 (the user's D9, D10, D11): what a `mod` covers. Inside its file a fn, a global and a const go by the short name, the
+# file's own first; other files write `us_NAME`. A short call was undefined or ran another file's plain fn, and two
+# libraries' `var cnt` were one variable. 70 rows, 27 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/mod_covers_its_names.sh"
+# 6.7.23 — a type parameter hides a struct, union or enum of its name in its whole declaration: every generic test
+# compiles to the same bytes below a `struct T` of the program's own. 4 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/type_param_hides_a_type.sh"
+
+# 6.7.23: a `: stack` pair forwarded through a generic (`return gen<Q>(q, d);`) or a receiver the token scan did not type (a
+# copied name, a generic struct's field, an operator's result) was no pair to a caller above it: its `?` dereferenced the
+# tag. 59 rows, 15 mutants.
+_chk_gate "$ROOT/tests/gates/frontend/pair_scan_types_receivers.sh"
+
 # 6.7.22: a directive's operand that is not what the directive reads (`#ifdef AA;`, `#if L==2`, `== 0x10`, `&& B`) is warned
 _chk_gate "$ROOT/tests/gates/frontend/pp_operand_not_a_name_warns.sh"
 # 6.7.15 — include-once keys on the whole spelling: the table's 128 B entries kept 127 bytes and the lookup
@@ -1808,6 +1840,17 @@ _chk_gate "$ROOT/tests/gates/stdlib/f64_fmod_glibc_oracle.sh"
 # min / max / copysign / total_cmp / clamp, u64 as f64, u64 saturating add) is rustc's bit for bit: the crossos
 # row's 1,379-row table re-derived from rustc, 10^6 random rows recomputed by it (SKIP without rustc).
 _chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
+# 6.7.23 — lib/math.cyr's f32_parse_n is rustc's parse::<f32> and f32_from_i64 / f32_from_u64 its `as f32` (one
+# rounding), and f64_parse_n, which shares their tiers, still its parse::<f64>: 280,000 rows recomputed by rustc,
+# the midpoints where two roundings differ among them (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/f32_parse_rustc_oracle.sh"
+# 6.7.23 — lib/float_text.cyr's fmt_float_fixed / fmt_float_exp and their f32 forms are rustc's `{:.N}` / `{:.Ne}`
+# byte for byte: 200,000 rows reformatted by rustc, exact ties and decade carries among them (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/float_text_rustc_oracle.sh"
+# 6.7.23 — the shortest digits of an f64 / f32 that read back: fmt_float_debug / _display are rustc's `{:?}` / `{}`,
+# fmt_float_serde serde_json's text, 320,000 rows reprinted by rustc, exact ties among them; and lib/float_text.cyr
+# shares no name with lib/bayan.cyr, whose printers use the same method (SKIP without rustc, after that axis).
+_chk_gate "$ROOT/tests/gates/stdlib/float_shortest_rustc_oracle.sh"
 # 6.7.21 — lib/math.cyr's exp / exp2 polyfills (aarch64's f64_exp / f64_exp2) are Arm's table-driven design bit for
 # bit against a C port, within 1 ulp of MPFR, misrounding at most 0.2 % of normal / 0.01 % of subnormal results
 # (fdlibm's kernel: ~10 % and ~0.9 %); the 2^(j/128) table and the crossos row's pins re-derived (SKIP without MPFR).
@@ -2384,6 +2427,20 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_for_in.sh"
 # line and it) is refused by name: the derive's walk read it as a comment and counted the fields
 # of every branch, while the parser compiled one. Mutation-proven in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_directive_refused.sh"
+# 6.7.23 (D15) — a `#derive(..)` line the compiler does not know stops the build and names the word; it was a comment, so
+# `#derive(Sreialize)` derived nothing. One reader (lex/derive_line.cyr) answers for cycc and for api-surface, cyrdoc and
+# srcscan. Mutants declared in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_options_refused.sh"
+# 6.7.23 (D28) — `#derive(Serialize, writer)` emits T_to_json / T_to_json_a and no reader, in a unit that also holds full
+# derives (either first), and is refused by name where a reader is needed. Mutants declared in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_writer_only.sh"
+# 6.7.23 — `#derive(Serialize)` on an enum with payloads: an `enum E: union` alone, its payloads' types derived; each thing
+# it does not take is one error, by name. Mutants declared in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_tagged_refused.sh"
+# 6.7.23 — `#derive(Debug)` (D29, D30): what it does not take is one error, by name, a float without its printer's include
+# among them; and its text is rustc's own, byte for byte (SKIP without rustc). Mutants declared in both headers.
+_chk_gate "$ROOT/tests/gates/frontend/derive_debug_refused.sh"
+_chk_gate "$ROOT/tests/gates/frontend/derive_debug_rustc_oracle.sh"
 
 # 6.6.8 (bite 1b) — a forwarded type parameter (`inner<T>(p)` in a generic body) resolves to its
 # binding; it read as "no type" and silently hit the i64 base (outer<Pt> returned 2, want 16). A
@@ -2441,6 +2498,10 @@ _chk_gate "$ROOT/tests/gates/platform/fcntl_wrapper_only.sh"
 # _FLT_TYPE_WARN): `0 - 1.5` was integer arithmetic on 1.5's bits (-3.0), silently. WARN only,
 # the ADR-002 posture of kind 1; no false positive on unary minus, f64/f64 or int/int.
 _chk_gate "$ROOT/tests/gates/diagnostics/f64_int_mix_warn.sh"
+# 6.7.23 — an f32 beside another type: a float literal there is an f32 on either side (the user's D1), an f32 stored into
+# an f64 widens (D2), and every other mix warns, naming the types. The filed program (bhava's f32 port) on x86_64, aarch64
+# and cx, one form a line with its exact text, CYRIUS_TYPE_CHECK=0; mutants in the header.
+_chk_gate "$ROOT/tests/gates/diagnostics/f32_mix_warn.sh"
 # 6.7.20 — a TRUTH TEST of a float (`if (x)`, `while`, `for`, an if-expression, `&&` / `||` operands, `!x`) WARNS (kind 6
 # of _FLT_TYPE_WARN): it tests the word, so -0.0 is true. WARN only — the value stays the documented raw-bits test;
 # comparisons, integer / bool / u128 / pointer tests are silent. Five compile legs, four run legs; mutations in the header.
@@ -3183,7 +3244,19 @@ _chk_gate "$ROOT/tests/gates/frontend/array_field_refused.sh"
 # it compiled as a walk of a vec and crashed. (f2) A float subscript, `a[1.5]`, whose bits were the index, is one error at
 # the index. (f3) A `mod` with no name, which did nothing, is one error, and the reference tools keep the names below it.
 # (f5) A named struct literal may leave out a field of no size. Four compilers; what stays valid still gives its value.
+# 6.7.23 (the user's D12, D13) — and over a slice, a struct, a Str, a float, a narrow integer or a constant.
 _chk_gate "$ROOT/tests/gates/frontend/misread_forms_refused.sh"
+# 6.7.23 (the user's D14) — a `match` arm `Rect(w, h) =>` called the constructor and never matched a box: one error at the
+# arm, with the arm to write; a `: stack` enum's `None() =>` and a plain fn's call stay arms. Four compilers.
+_chk_gate "$ROOT/tests/gates/frontend/variant_call_arm_refused.sh"
+# 6.7.23 (the user's D19; `enum E: union { V(T); W(); }`) — what the inline enum refuses: a declaration with no payload, a
+# bare member, several types in a variant, itself by value, one tag twice; a literal, a store to `.tag`, a tag given for a
+# value, `?`. Each is one error at its token on four compilers; what stands beside it runs.
+_chk_gate "$ROOT/tests/gates/frontend/inline_enum_refused.sh"
+# 6.7.23 — `callptr(&f, .., s)` pushed the first word of a struct its callee takes by value, and crashed: a known callee's
+# argument is now taken or refused as the direct call's, a callee held in a variable keeps the word with one warning at
+# the argument, and fncallN's count is judged of its own call when another is nested in it. Four compilers.
+_chk_gate "$ROOT/tests/gates/frontend/indirect_call_args_checked.sh"
 # 6.7.8 (C2-1b) — a slice read `s[i]` is a whole value as a left operand: a constant index armed the
 # constant folder (`return s[0] + 10;` exited 134, `s[1] * 2` SIGSEGV'd), a `*T` / struct index left
 # its step / type. x86 (plain, IR=1, IR=3, DCE=1), aarch64, cx, PE legs; mutation ledger in the header.

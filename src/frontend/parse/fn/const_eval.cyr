@@ -136,20 +136,22 @@ fn _ce_step(S): i64 {
     return 0;
 }
 
-# ── frames: the const fn being run (5 words): name, value, kind (0 i64, 1 f64, 2 a string),
-# width (8, or 4 / 2 / 1 for a narrow integer), const (1 = a `const` inside the body) ──────────
+# ── frames: the const fn being run (6 words): name, value, kind (0 i64, 1 f64, 2 a string),
+# width (8, or 4 / 2 / 1 for a narrow integer), const (1 = a `const` inside the body), and (6.7.23)
+# `_ce_b32` of an argument or a body `const` that is one float literal, else -1 ────────────────
 fn _ce_fr_push(S, name, v, k, w): i64 {
-    if (_ce_st == 0) { _ce_st = alloc(65536 * 40); }
+    if (_ce_st == 0) { _ce_st = alloc(65536 * 48); }
     if (_ce_sp >= 65536) { _ce_bad(S, "compile-time evaluation: too many locals (max 65536)", 52); return 0 - 1; }
-    var e = _ce_st + _ce_sp * 40;
+    var e = _ce_st + _ce_sp * 48;
     store64(e, name); store64(e + 8, v); store64(e + 16, k); store64(e + 24, w); store64(e + 32, 0);
+    store64(e + 40, 0 - 1);
     _ce_sp = _ce_sp + 1;
     return _ce_sp - 1;
 }
 fn _ce_fr_find(S, name): i64 {
     var i = _ce_sp - 1;
     while (i >= _ce_fb) {
-        if (STREQ(S, load64(_ce_st + i * 40), name) == 1) { return i; }
+        if (STREQ(S, load64(_ce_st + i * 48), name) == 1) { return i; }
         i = i - 1;
     }
     return 0 - 1;
@@ -199,15 +201,19 @@ fn _ce_atom(S): i64 {
     if (op < 17) { return a; }
     if (op > 22) { return a; }
     var ak = _ce_k;
+    var ab = _ce_b32;
     _ce_ti = _ce_ti + 1;
     var b = _ce_add(S);
     var bk = _ce_k;
     _ce_k = 3;   # 6.7.3: a comparison is a bool
     if (_ce_err == 1) { return 0; }
+    var fk = _ce_fjoin(ak, ab, bk);
+    _ce_mix(S, _ce_mixk(ak, bk, b, _ce_b32, fk, 1), _ce_ti);
     if (_ce_skip > 0) { return 0; }
     if (ak == 2 || bk == 2) { _ce_bad(S, "a string in a comparison: a const string is a value to pass, not to compare", 75); return 0; }
     var c = 0;
-    if (ak == 1) {
+    if (fk == 5) { a = _ce_f32op(a, ak, ab); b = _ce_f32op(b, bk, _ce_b32); fk = 1; }   # 6.7.23
+    if (fk == 1) {
         _sf_err = 0;
         c = _sf_cmp(a, b);
         if (_sf_err == 1) { _ce_fault(S, "a NaN in a compile-time comparison (its result depends on the target)", 69); return 0; }
@@ -240,10 +246,11 @@ fn _ce_add(S): i64 {
         }
         if (t == 6 || t == 7 || t == 27 || t == 35 || t == 36) {
             var vk = _ce_k;
+            var vb = _ce_b32;
             _ce_ti = _ce_ti + 1;
             var r = _ce_term(S);
             var rk = _ce_k;
-            v = _ce_binop(S, t, v, vk, r, rk);
+            v = _ce_binop(S, t, v, vk, vb, r, rk);
         } else { go = 0; }
     }
     return v;
@@ -261,37 +268,92 @@ fn _ce_term(S): i64 {
         }
         if (t == 8 || t == 9 || t == 34 || t == 38 || t == 39 || t == 152) {
             var vk = _ce_k;
+            var vb = _ce_b32;
             _ce_ti = _ce_ti + 1;
             var r = _ce_unary(S);
             var rk = _ce_k;
-            v = _ce_binop(S, t, v, vk, r, rk);
+            v = _ce_binop(S, t, v, vk, vb, r, rk);
         } else { go = 0; }
     }
     return v;
 }
-# One binary operator, the left operand's static kind choosing int or float (as PEXPR / PARSE_TERM).
-fn _ce_binop(S, t, a, ak, b, bk): i64 {
-    _ce_k = 0;
-    if (_ce_err == 1) { return 0; }
-    if (_ce_skip > 0) {
-        if (ak == 1) { if (t == 6 || t == 7 || t == 8 || t == 9) { _ce_k = 1; } }
-        if (ak == 4) { if (t == 6 || t == 7 || t == 8 || t == 9) { _ce_k = 4; } }   # 6.7.4: still unknown
+# ⛔ 6.7.23 — A FLOAT MIX IN A CONST CONTEXT WARNS, AS THE SAME LINE IN RUN-TIME CODE DOES (6.6.8, 6.7.23's rules: `_flt_join`,
+# `_INT_F64_MIX`, `_flt_mod_warn`). The evaluator computes what the run-time arithmetic computes, an integer operand's raw
+# bits included, and said nothing: `const A = 1.5 * 2;` was 1.5e-323 (the bits 3) in silence, `const C = 1.5 < 2;` 0. The
+# value is unchanged.
+# An untaken branch or operand is judged too, as its calls are (6.7.14). Not a const fn's body, which the parser compiles
+# and judges once, nor the quiet probe's line, which is compiled too. `kind` as `_FLT_TYPE_WARN`'s, 0 - 1 none; at the token after the right operand,
+# where the run-time warning stands. CHANGELOG [6.7.23]
+fn _ce_mix(S, kind, ti): i64 {
+    if (kind < 0) { return 0; }
+    if (_ce_infn == 1) { return 0; }
+    if (_ce_quiet == 1 || _ce_err == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _FLT_TYPE_WARN(S, kind);
+    STI(S, sv);
+    return 0;
+}
+# The kind of the mix `left OP right`: arithmetic (`cmp` 0) or a comparison (1), where the integer 0's bits are 0.0's.
+# `fk` is the kind the operation works in (`_ce_fjoin`), `bb` the right operand's `_ce_b32`.
+fn _ce_mixk(ak, bk, b, bb, fk, cmp): i64 {
+    if (ak == 2 || bk == 2 || ak == 4 || bk == 4) { return 0 - 1; }
+    if (fk == 5) {
+        if (bk == 5) { return 0 - 1; }
+        if (bk == 1) { if (bb >= 0) { return 0 - 1; } if (cmp == 1) { return 7; } return 5; }
+        if (cmp == 0) { return 5; }
+        if (b == 0) { return 0 - 1; }
+        return 8;
+    }
+    if (fk == 1) {
+        if (bk == 1) { return 0 - 1; }
+        if (bk == 5) { if (cmp == 1) { return 7; } return 10; }
+        if (cmp == 0) { return 1; }
+        if (b == 0) { return 0 - 1; }
         return 0;
     }
+    if (bk == 1) { if (cmp == 1) { return 0; } return 2; }
+    if (bk == 5) { if (cmp == 1) { return 8; } return 9; }
+    return 0 - 1;
+}
+# One binary operator, the left operand's static kind choosing int or float (as PEXPR / PARSE_TERM); `ab` the left
+# operand's `_ce_b32`, the right one's still in it.
+fn _ce_binop(S, t, a, ak, ab, b, bk): i64 {
+    var bb = _ce_b32;
+    _ce_k = 0;
+    _ce_b32 = 0 - 1;
+    if (_ce_err == 1) { return 0; }
+    var fk = 0;
+    if (t == 6 || t == 7 || t == 8 || t == 9) { fk = _ce_fjoin(ak, ab, bk); }
+    if (t == 34) {
+        if (ak == 5 || bk == 5) { _ce_mix(S, 12, _ce_ti); }
+        elif (ak == 1 || bk == 1) { _ce_mix(S, 11, _ce_ti); }
+    }
+    if (t == 6 || t == 7 || t == 8 || t == 9) { _ce_mix(S, _ce_mixk(ak, bk, b, bb, fk, 0), _ce_ti); }
+    if (_ce_skip > 0) { _ce_k = fk; return 0; }   # 6.7.4: 4 is still unknown
     if (ak == 2 || bk == 2) { _ce_bad(S, "a string in arithmetic: a const string is a value to pass, not to compute with", 78); return 0; }
-    if (ak == 1) { if (t == 6 || t == 7 || t == 8 || t == 9) { return _ce_fbin(S, t, a, b); } }
+    if (fk == 5) { return _ce_f32bin(S, t, _ce_f32op(a, ak, ab), _ce_f32op(b, bk, bb)); }
+    if (fk == 1) { return _ce_fbin(S, t, a, b); }
     return _ce_ibin(S, t, a, b);
 }
+fn _ce_f32bin(S, t, a, b): i64 {
+    var r = _ce_sfop(t, a, b);
+    if (_sf_err == 1) { _ce_fault(S, "a NaN in compile-time f32 arithmetic (an operand, or 0/0, inf-inf, 0*inf): its bits depend on the target", 104); return 0; }
+    _ce_k = 5;
+    return _gai_f32(r);
+}
 fn _ce_fbin(S, t, a, b): i64 {
-    _sf_err = 0;
-    var r = 0;
-    if (t == 6) { r = _sf_add(a, b); }
-    elif (t == 7) { r = _sf_sub(a, b); }
-    elif (t == 8) { r = _sf_mul(a, b); }
-    else { r = _sf_div(a, b); }
+    var r = _ce_sfop(t, a, b);
     if (_sf_err == 1) { _ce_fault(S, "a NaN in compile-time f64 arithmetic (an operand, or 0/0, inf-inf, 0*inf): its bits depend on the target", 104); return 0; }
     _ce_k = 1;
     return r;
+}
+fn _ce_sfop(t, a, b): i64 {
+    _sf_err = 0;
+    if (t == 6) { return _sf_add(a, b); }
+    if (t == 7) { return _sf_sub(a, b); }
+    if (t == 8) { return _sf_mul(a, b); }
+    return _sf_div(a, b);
 }
 fn _ce_ibin(S, t, a, b): i64 {
     if (t == 6) { return a + b; }
@@ -317,7 +379,8 @@ fn _ce_unary(S): i64 {
         _ce_ti = _ce_ti + 1;
         var v = _ce_unary(S);
         if (_ce_k == 2) { _ce_bad(S, "a string in arithmetic: a const string is a value to pass, not to compute with", 78); return 0; }
-        if (_ce_k == 1) { return _sf_neg(v); }
+        if (_ce_k == 1) { _ce_b32_neg(); return _sf_neg(v); }
+        if (_ce_k == 5) { return v ^ 0x80000000; }
         if (_ce_k == 3) { _ce_k = 0; }   # 6.7.3: `-ok` is an integer, as at run time
         return 0 - v;
     }
@@ -339,14 +402,59 @@ fn _ce_unary(S): i64 {
     }
     return _ce_factor(S);
 }
+# ⛔ 6.7.23 (D3, the user's decision, 2026-12-19) — A DECIMAL LITERAL STORED INTO AN f32 ROUNDS ONCE, in a const context too.
+# The evaluator carries a float as its binary64 bits, which have already rounded the digits: an f32 slot took that value
+# and rounded it again. `_ce_b32` holds the once-rounded binary32 bits beside an f64 value that is ONE literal (negated,
+# in parentheses, an f64 const's name — what `_flk_is` stamps in run-time code), -1 beside any other, and `_ce_f32b` is
+# the f32 an f64 value `v` gives. Read before another expression is evaluated. CHANGELOG [6.7.23]
+fn _ce_f32b(v): i64 {
+    if (_ce_b32 >= 0) { return _ce_b32; }
+    return _gai_f32(v);
+}
+# ⛔ 6.7.23 (D20, the user's decision, 2026-12-19) — AN f32 IN THE EVALUATOR: kind 5, its value the binary32 bits. A const
+# fn's `: f32` result, parameter and local are one, and so is a const of it. Everything is what the run-time code does:
+# a slot converts (`_ce_slot`), a literal beside an f32 is an f32 (`_ce_fjoin`, D1), `+ - * /` round once — the
+# binary64 result of two binary32 operands, rounded to binary32, is the correctly rounded one. CHANGELOG [6.7.23]
+# Value `v` of kind `k` (`b` its `_ce_b32`) into a slot declared kind `dk`.
+fn _ce_slot(v, k, dk, b): i64 {
+    if (dk == 5) {
+        if (k != 1) { return v & 0xFFFFFFFF; }
+        if (b >= 0) { return b; }
+        return _gai_f32(v);
+    }
+    if (dk == 1) { if (k == 5) { return _sf_from_f32(v); } }
+    return v;
+}
+# The kind `+ - * /` and a comparison work in, by the operands' kinds and literals: 5, 1, 4 (unknown), else 0.
+fn _ce_fjoin(ak, ab, bk): i64 {
+    if (ak == 1) { if (bk == 5) { if (ab >= 0) { return 5; } } return 1; }
+    if (ak == 4 || ak == 5) { return ak; }
+    return 0;
+}
+# An operand of an f32 operation, as the binary64 of its binary32.
+fn _ce_f32op(v, k, b): i64 {
+    if (k == 1) { if (b >= 0) { v = b; } }
+    return _sf_from_f32(v & 0xFFFFFFFF);
+}
+# The float-literal index of a const value of kind `k` (an f64's or an f32's), -1 for any other.
+fn _ce_flit(k, v): i64 {
+    if (k == 1) { return FLIT_ADD(v, _ce_f32b(v)); }
+    if (k == 5) { return FLIT_ADD(_sf_from_f32(v), v); }
+    return 0 - 1;
+}
+fn _ce_b32_neg(): i64 {
+    if (_ce_b32 >= 0) { _ce_b32 = _ce_b32 ^ 0x80000000; }
+    return 0;
+}
 fn _ce_factor(S): i64 {
     _ce_k = 0;
+    _ce_b32 = 0 - 1;
     if (_ce_err == 1) { return 0; }
     var t = TOKTYP(S, _ce_ti);
     if (t == 1) { var v = TOKVAL(S, _ce_ti); _ce_ti = _ce_ti + 1; return v; }
     if (t == 169) { _ce_ti = _ce_ti + 1; _ce_k = 3; return 1; }   # true (6.7.3) — kind 3, a bool
     if (t == 170) { _ce_ti = _ce_ti + 1; _ce_k = 3; return 0; }   # false
-    if (t == 61) { var fv = FLIT_NUM(TOKVAL(S, _ce_ti)); _ce_ti = _ce_ti + 1; _ce_k = 1; return fv; }
+    if (t == 61) { var fx = TOKVAL(S, _ce_ti); _ce_ti = _ce_ti + 1; _ce_k = 1; _ce_b32 = FLIT_F32(fx); return FLIT_NUM(fx); }
     if (t == 30) {
         var sv = TOKVAL(S, _ce_ti);
         _ce_ti = _ce_ti + 1;
@@ -386,6 +494,7 @@ fn _ce_fcall(S, t): i64 {
     if (_ce_expect(S, 10) == 0) { return 0; }
     var a = _ce_expr(S);
     var ak = _ce_k;
+    if (t != 66) { a = _ce_slot(a, ak, 1, 0 - 1); }   # 6.7.23 (D2): an f32 argument widens; f64_from's is an integer
     var b = 0;
     var two = 0;
     if (t >= 62) { if (t <= 65) { two = 1; } }
@@ -394,9 +503,11 @@ fn _ce_fcall(S, t): i64 {
     if (two == 1) {
         _ce_expect(S, 31);
         b = _ce_expr(S);
+        b = _ce_slot(b, _ce_k, 1, 0 - 1);
     }
     _ce_expect(S, 11);
     _ce_k = 0;
+    _ce_b32 = 0 - 1;
     if (_ce_err == 1) { return 0; }
     if (_ce_skip > 0) { if (_ce_fres(t) == 1) { _ce_k = 1; } return 0; }
     if (ak == 2) { _ce_bad(S, "a string passed to an f64 builtin", 33); return 0; }
@@ -530,11 +641,12 @@ fn _ce_name(S): i64 {
     if (_ce_fb >= 0) { if (_ce_infn == 1) {
             var fi = _ce_fr_find(S, noff);
             if (fi >= 0) {
-                if (_ce_fld_refused(S, noff, load64(_ce_st + fi * 40 + 32)) == 1) { return 0; }   # 6.7.14
+                if (_ce_fld_refused(S, noff, load64(_ce_st + fi * 48 + 32)) == 1) { return 0; }   # 6.7.14
                 if (_ce_sub_refused(S) == 1) { return 0; }   # 6.7.15
                 _ce_ti = _ce_ti + 1;
-                var fe = _ce_st + fi * 40;
+                var fe = _ce_st + fi * 48;
                 _ce_k = load64(fe + 16);
+                _ce_b32 = load64(fe + 40);
                 return load64(fe + 8);
             }
         } }
@@ -544,6 +656,7 @@ fn _ce_name(S): i64 {
                 if (_ce_cst_refused(S, noff) == 1) { return 0; }   # 6.7.14, 6.7.16
                 _ce_ti = _ce_ti + 1;
                 _ce_k = L64(_lc_tab + lc * 48 + 24);
+                if (_ce_k == 1) { _ce_b32 = FLIT_F32(L64(_lc_tab + lc * 48 + 40)); }
                 return L64(_lc_tab + lc * 48 + 32);
             }
             if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) {
@@ -551,7 +664,7 @@ fn _ce_name(S): i64 {
                     return 0;
                 } }
         } }
-    var ci = _cst_find(S, noff);
+    var ci = _cst_find_at(S, noff, _ce_ti);
     if (ci >= 0) {
         if (_ce_cst_refused(S, noff) == 1) { return 0; }   # 6.7.14, 6.7.16
         # a `private` const of another file is refused here as a read of it is anywhere
@@ -565,6 +678,8 @@ fn _ce_name(S): i64 {
         if (_ce_skip > 0) { _ce_k = _cst_kind_peek(S, ci); return 0; }
         var cv = _cst_value(S, ci);
         _ce_k = _cst_kk;
+        _ce_b32 = 0 - 1;   # its evaluation may have just run
+        if (_ce_k == 1) { _ce_b32 = FLIT_F32(L64(_cst_tab + ci * 64 + 56)); }
         return cv;
     }
     return _ce_enum(S, noff);
@@ -589,7 +704,7 @@ fn _ce_enum(S, noff): i64 {
         if (vi >= 0) { if (GVECP(S, vi) == 1) { _ce_ti = ti + 3; _ce_k = 0; return L64(_vecv_base + vi * 8); } }
         return _ce_qual_unk(S, noff, ti);
     } else {
-        vi = _findvar_core(S, noff);
+        vi = _findvar_at(S, noff, ti);
         if (vi >= 0) { if (GVECP(S, vi) == 1) { _ce_ti = ti + 1; _ce_k = 0; return L64(_vecv_base + vi * 8); } }
     }
     if (vi >= 0) {
@@ -631,7 +746,7 @@ var _ce_zpend = 0;   # (token, name) pairs held by the zone scan, a vec made at 
 # 1 iff `noff` names a variable here (a local, or a global that is not a constant).
 fn _ce_is_var(S, noff): i64 {
     if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 1; } }
-    var vi = _findvar_core(S, noff);
+    var vi = _findvar_at(S, noff, _ce_ti);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) == 1) { return 0; }
     if (_vcst_ix(S, vi) >= 0) { return 0; }
@@ -694,7 +809,7 @@ fn _ce_site(S, fi, noff): i64 {
 # frame, bound by the callee's parameter names (and declared types) in a new frame, and the body
 # runs; the result carries the callee's declared return type (`: f64` -> f64).
 fn _ce_call(S, noff): i64 {
-    var fi = FINDFN(S, noff);
+    var fi = _findfn_at(S, noff, _ce_ti);
     if (fi < 0) { _ce_badn(S, "unknown fn ", noff, " in a const context"); return 0; }
     if (GFCFN(S, fi) != 1) { _ce_badn(S, "", noff, " is not a `const fn` - a const context calls only const fns"); return 0; }
     if (_ce_site(S, fi, noff) == 1) { return 0; }
@@ -707,10 +822,13 @@ fn _ce_call(S, noff): i64 {
     if (TOKTYP(S, _ce_ti) != 11) {
         var go = 1;
         while (go == 1) {
+            var at = _ce_ti;
             var av = _ce_expr(S);
             var ak = _ce_k;
             if (_ce_err == 1) { _ce_sp = base; return 0; }
-            _ce_fr_push(S, 0 - 1, av, ak, 8);
+            _ce_arg_mix(S, fi, n, av, ak, at);
+            var ae = _ce_fr_push(S, 0 - 1, av, ak, 8);
+            if (ae >= 0) { store64(_ce_st + ae * 48 + 40, _ce_b32); }
             n = n + 1;
             if (TOKTYP(S, _ce_ti) == 31) { _ce_ti = _ce_ti + 1; } else { go = 0; }
         }
@@ -721,6 +839,15 @@ fn _ce_call(S, noff): i64 {
     n = _ce_fill(S, fi, n);   # 6.7.7 (B6): a short call's parameter defaults
     if (_ce_err == 1) { _ce_sp = base; return 0; }
     return _ce_invoke(S, fi, base, n);
+}
+# An integer constant for a const fn's `f64` / `f32` parameter warns, as the run-time call's does (kind 4, 6.7.11):
+# `sq(3)` with `x: f64` computed on 3's bits in silence. CHANGELOG [6.7.23]
+fn _ce_arg_mix(S, fi, k, v, ak, ti): i64 {
+    if (ak != 0) { return 0; }
+    var pk = _pbool_get(fi, k);
+    if (pk != 3) { if (pk != 4) { return 0; } }
+    if (_ic_val_k(v, 5 - pk) == 1) { _ce_mix(S, 4, ti); }
+    return 0;
 }
 # 6.7.7 (B6) — a const fn call that names an argument (`const N = f(1, c: 3);`, `#assert`, an
 # array size, an enum value, a case label, a local const). Every parameter's frame entry is
@@ -756,7 +883,7 @@ fn _ce_call_named(S, fi): i64 {
                 return 0;
             }
         }
-        var e = _ce_st + (base + pi) * 40;
+        var e = _ce_st + (base + pi) * 48;
         if (load64(e + 16) != 0 - 1) {
             if (_ce_nopen(S) == 1) {
                 if (pi < k) { _pd_c4(S, at, fi, noff, pi, 0); } else { _pd_c3(S, at, fi); }
@@ -764,10 +891,13 @@ fn _ce_call_named(S, fi): i64 {
             _ce_sp = base;
             return 0;
         }
+        var vt = _ce_ti;
         var av = _ce_expr(S);
         if (_ce_err == 1) { _ce_sp = base; return 0; }
+        _ce_arg_mix(S, fi, pi, av, _ce_k, vt);
         store64(e + 8, av);
         store64(e + 16, _ce_k);
+        store64(e + 40, _ce_b32);
         if (TOKTYP(S, _ce_ti) == 31) { _ce_ti = _ce_ti + 1; } else { go = 0; }
     }
     var cl = _ce_ti;
@@ -776,7 +906,7 @@ fn _ce_call_named(S, fi): i64 {
     if (_ce_skip > 0) { _ce_sp = base; _ce_k = _ce_retkind(S, fi); return 0; }
     var p = 0;
     while (p < max) {
-        var e2 = _ce_st + (base + p) * 40;
+        var e2 = _ce_st + (base + p) * 48;
         if (load64(e2 + 16) == 0 - 1) {
             var en = _pd_value(S, fi, p);
             if (en == 0) {
@@ -787,6 +917,7 @@ fn _ce_call_named(S, fi): i64 {
             }
             store64(e2 + 8, L64(en + 32));
             store64(e2 + 16, L64(en + 24));
+            if (L64(en + 24) == 1) { store64(e2 + 40, FLIT_F32(L64(en + 40))); }
         }
         p = p + 1;
     }
@@ -827,16 +958,18 @@ fn _ce_invoke(S, fi, base, n): i64 {
         if (_ce_ret != 1) { rv = 0; rk = 0; }
     }
     var dk = _ce_retkind(S, fi);
-    if (rk != 2) { rk = dk; }
+    if (rk != 2) { rv = _ce_slot(rv, rk, dk, _ce_rb); rk = dk; }   # 6.7.23: an f64 into an f32 rounds, an f32 into an f64 widens
     _ce_ret = 0;
     _ce_depth = _ce_depth - 1;
     _ce_ti = sv_ti; _ce_fb = sv_fb; _ce_sp = base; _ce_infn = sv_in;
     _ce_k = rk;
+    _ce_b32 = 0 - 1;
     return rv;
 }
-# The declared return kind of const fn fi: 1 for `: f64`, else 0.
+# The declared return kind of const fn fi: 1 for `: f64`, 5 for `: f32`, 3 for `: bool`, else 0.
 fn _ce_retkind(S, fi): i64 {
     if (GFRS(S, fi) == 0 - 9) { return 1; }
+    if (GFRS(S, fi) == 0 - 10) { return 5; }   # 6.7.23 (D20)
     if (_bx_fn_is_bool(S, fi) == 1) { return 3; }   # 6.7.3: a `: bool` const fn
     return 0;
 }
@@ -862,13 +995,16 @@ fn _ce_bind_params(S, op, base, n, fi): i64 {
             var pk = 0;
             if (TOKTYP(S, i + 1) == 49) { w = _ce_type_w(S, i + 2); if (w == 9) { pk = 1; w = 8; } }
             if (w == 10) { w = 8; pk = 3; }   # 6.7.3: a bool parameter
+            if (w == 11) { w = 8; pk = 5; }   # 6.7.23: an f32 one
             if (k < n) {
-                var e = _ce_st + (base + k) * 40;
+                var e = _ce_st + (base + k) * 48;
                 var av = load64(e + 8);
                 if (pk == 3) { _ce_bool_arg(S, load64(e + 16), pn); }
                 if (load64(e + 16) == 2) { pk = 2; }
                 if (pk == 0) { av = _ce_narrow(av, w); }
+                av = _ce_slot(av, load64(e + 16), pk, load64(e + 40));
                 store64(e, pn); store64(e + 8, av); store64(e + 16, pk); store64(e + 24, w);
+                store64(e + 40, 0 - 1);
             }
             k = k + 1;
             # To its `,` / `)` by the parser's own parameter walker, `_pl_next`: the type balanced
@@ -888,12 +1024,13 @@ fn _ce_bind_params(S, op, base, n, fi): i64 {
     }
     return i;
 }
-# A type at token ti, for a const fn's locals and parameters: 9 = f64, 8 = i64 (or untyped), 4 /
+# A type at token ti, for a const fn's locals and parameters: 9 = f64, 11 = f32, 8 = i64 (or untyped), 4 /
 # 2 / 1 = i32 / i16 / i8; 0 = a type a const evaluation does not take.
 fn _ce_type_w(S, ti): i64 {
     if (TOKTYP(S, ti) != 2) { return 0; }
     var p = S + 0xEC00000 + TOKVAL(S, ti);
     if (load8(p) == 102) { if (load8(p + 1) == 54) { if (load8(p + 2) == 52) { if (load8(p + 3) == 0) { return 9; } } } }
+    if (load8(p) == 102) { if (load8(p + 1) == 51) { if (load8(p + 2) == 50) { if (load8(p + 3) == 0) { return 11; } } } }
     if (_bx_is_bool_name(S, TOKVAL(S, ti)) == 1) { return 10; }   # 6.7.3: bool — 8 bytes, kind 3
     if (load8(p) != 105) { return 0; }
     var c1 = load8(p + 1);
@@ -967,7 +1104,7 @@ fn _ce_cop(S): i64 {
     }
     return 0;
 }
-# `var NAME [: T] = e;` (isc 0) or `const NAME = e;` (isc 1) inside a const fn body.
+# `var NAME [: T] = e;` (isc 0) or `const NAME [: f32] = e;` (isc 1) inside a const fn body.
 fn _ce_var(S, isc): i64 {
     _ce_ti = _ce_ti + 1;
     if (TOKTYP(S, _ce_ti) != 2) { _ce_expect(S, 2); return 0; }
@@ -976,12 +1113,13 @@ fn _ce_var(S, isc): i64 {
     var w = 8;
     var dk = 0;
     if (TOKTYP(S, _ce_ti) == 49) {
-        if (isc == 1) { _ce_bad(S, "a const takes no type annotation: its type is its value's", 57); return 0; }
-        if (TOKTYP(S, _ce_ti + 1) == 10) { _ce_bad(S, "a tuple in a const fn: its locals are i64, i32, i16, i8, f64 or bool", 68); return 0; }   # 6.7.7 (R5)
+        if (isc == 1) { if (_cst_ann_f32(S, _ce_ti) == 0) { _ce_bad(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg())); return 0; } }
+        if (TOKTYP(S, _ce_ti + 1) == 10) { _ce_bad(S, "a tuple in a const fn: its locals are i64, i32, i16, i8, f32, f64 or bool", 73); return 0; }   # 6.7.7 (R5)
         w = _ce_type_w(S, _ce_ti + 1);
-        if (w == 0) { _ce_badn(S, "type ", TOKVAL(S, _ce_ti + 1), " in a const fn: its locals are i64, i32, i16, i8, f64 or bool"); return 0; }
+        if (w == 0) { _ce_badn(S, "type ", TOKVAL(S, _ce_ti + 1), " in a const fn: its locals are i64, i32, i16, i8, f32, f64 or bool"); return 0; }
         if (w == 9) { dk = 1; w = 8; }
         if (w == 10) { dk = 3; w = 8; }
+        if (w == 11) { dk = 5; w = 8; }
         _ce_ti = _ce_ti + 2;
     }
     if (TOKTYP(S, _ce_ti) != 4) { _ce_bad(S, "a local in a const fn needs an initial value", 44); return 0; }
@@ -990,12 +1128,13 @@ fn _ce_var(S, isc): i64 {
     var k = _ce_k;
     _ce_expect(S, 5);
     if (_ce_err == 1) { return 0; }
+    if (isc == 1) { if (dk == 5) { if (k != 2) { v = _ce_slot(v, k, 5, _ce_b32); k = 5; } } }   # its run-time body refuses a string
     if (isc == 0) {
-        if (k != 2) { k = dk; }
+        if (k != 2) { v = _ce_slot(v, k, dk, _ce_b32); k = dk; }
         if (k == 0) { v = _ce_narrow(v, w); }
     }
     var e = _ce_fr_push(S, name, v, k, w);
-    if (e >= 0) { if (isc == 1) { store64(_ce_st + e * 40 + 32, 1); } }
+    if (e >= 0) { if (isc == 1) { store64(_ce_st + e * 48 + 32, 1); store64(_ce_st + e * 48 + 40, _ce_b32); } }
     return 0;
 }
 fn _ce_assign(S, cop): i64 {
@@ -1005,7 +1144,7 @@ fn _ce_assign(S, cop): i64 {
         _ce_badn(S, "", name, " is not a local of this const fn - a const fn assigns only its own locals");
         return 0;
     }
-    var fe = _ce_st + fi * 40;
+    var fe = _ce_st + fi * 48;
     if (load64(fe + 32) == 1) { _ce_badn(S, "cannot assign to const ", name, ""); return 0; }
     if (cop == 0) { _ce_ti = _ce_ti + 2; } else { _ce_ti = _ce_ti + 3; }
     var r = _ce_expr(S);
@@ -1017,10 +1156,10 @@ fn _ce_assign(S, cop): i64 {
     var nv = r;
     var nk = rk;
     if (cop != 0) {
-        nv = _ce_binop(S, cop, load64(fe + 8), lk, r, rk);
+        nv = _ce_binop(S, cop, load64(fe + 8), lk, 0 - 1, r, rk);
         nk = _ce_k;
     }
-    if (nk != 2) { nk = lk; if (lk == 2) { nk = 0; } }
+    if (nk != 2) { nv = _ce_slot(nv, nk, lk, _ce_b32); nk = lk; if (lk == 2) { nk = 0; } }
     if (nk == 0) { nv = _ce_narrow(nv, load64(fe + 24)); }
     store64(fe + 8, nv);
     store64(fe + 16, nk);
@@ -1090,7 +1229,8 @@ fn _ce_ifx(S): i64 {
     var run = 0;
     if (_ce_skip == 0) { if (c == 1) { run = 1; done = 1; } }
     var v = _ce_xarm(S, run);
-    if (run == 1) { res = v; }
+    var rb = 0 - 1;   # 6.7.23: the taken arm's `_ce_b32`
+    if (run == 1) { res = v; rb = _ce_b32; }
     st = _ce_xmerge(S, st, _ce_k, _ce_xbt);
     var go = 1;
     var els = 0;
@@ -1105,14 +1245,14 @@ fn _ce_ifx(S): i64 {
             run = 0;
             if (_ce_skip == 0) { if (c2 == 1) { run = 1; done = 1; } }
             v = _ce_xarm(S, run);
-            if (run == 1) { res = v; }
+            if (run == 1) { res = v; rb = _ce_b32; }
             st = _ce_xmerge(S, st, _ce_k, _ce_xbt);
         } elif (t == 23) {
             _ce_ti = _ce_ti + 1;
             run = 0;
             if (_ce_skip == 0) { if (done == 0) { run = 1; } }
             v = _ce_xarm(S, run);
-            if (run == 1) { res = v; }
+            if (run == 1) { res = v; rb = _ce_b32; }
             st = _ce_xmerge(S, st, _ce_k, _ce_xbt);
             els = 1;
             go = 0;
@@ -1125,6 +1265,7 @@ fn _ce_ifx(S): i64 {
     if ((st & 255) == 0) { _ce_pend_n = p0; }
     _ce_xpend_class(p0, st & 255);
     _ce_k = _ce_xresk(st);
+    _ce_b32 = rb;
     return res;
 }
 # One arm `{ expr }`: run (1) or walked in skip mode (0); its kind in `_ce_k`, its first token in
@@ -1146,8 +1287,9 @@ fn _ce_xarm(S, run): i64 {
     _ce_xbt = bt;
     return v;
 }
-# A kind as a class: 1 an integer (a bool too), 2 an f64, 3 a string, 0 unknown.
+# A kind as a class: 1 an integer (a bool too), 2 an f64, 3 a string, 4 an f32, 0 unknown.
 fn _ce_xcls(k): i64 {
+    if (k == 5) { return 4; }
     if (k == 1) { return 2; }
     if (k == 2) { return 3; }
     if (k == 4) { return 0; }
@@ -1177,6 +1319,7 @@ fn _ce_xresk(st): i64 {
     if (c == 0) { if ((st & 512) != 0) { return 4; } }   # every arm unknown: still unknown
     if (c == 2) { return 1; }
     if (c == 3) { return 2; }
+    if (c == 4) { return 5; }
     if (c == 1) { if ((st & 256) == 0) { return 3; } }
     return 0;
 }
@@ -1184,6 +1327,7 @@ fn _ce_xkname(c): i64 {
     if (c == 1) { PRSTR("an integer"); }
     if (c == 2) { PRSTR("an f64"); }
     if (c == 3) { PRSTR("a string"); }
+    if (c == 4) { PRSTR("an f32"); }
     return 0;
 }
 fn _ce_xmix_err(S, ti, c0, cl): i64 {
@@ -1374,7 +1518,7 @@ fn _ce_assign_noterm(S): i64 {
     var name = TOKVAL(S, _ce_ti);
     var fi = _ce_fr_find(S, name);
     if (fi < 0) { _ce_badn(S, "", name, " is not a local of this const fn"); return 0; }
-    var fe = _ce_st + fi * 40;
+    var fe = _ce_st + fi * 48;
     var cop = _ce_cop(S);
     if (cop == 0) {
         if (TOKTYP(S, _ce_ti + 1) != 4) { _ce_bad(S, "a const fn's for-step is an assignment to one of its locals", 59); return 0; }
@@ -1386,7 +1530,8 @@ fn _ce_assign_noterm(S): i64 {
     if (_ce_skip > 0) { return 0; }
     var lk = load64(fe + 16);
     var nv = r;
-    if (cop != 0) { nv = _ce_binop(S, cop, load64(fe + 8), lk, r, rk); }
+    if (cop != 0) { nv = _ce_binop(S, cop, load64(fe + 8), lk, 0 - 1, r, rk); rk = _ce_k; }
+    nv = _ce_slot(nv, rk, lk, _ce_b32);
     if (lk == 0) { nv = _ce_narrow(nv, load64(fe + 24)); }
     store64(fe + 8, nv);
     return 0;
@@ -1407,7 +1552,7 @@ fn _ce_for_in(S): i64 {
     if (i >= hi) { go = 0; _ce_arm(S, 0); }
     while (go == 1) {
         if (_ce_err == 1) { return 0; }
-        store64(_ce_st + e * 40 + 8, i);
+        store64(_ce_st + e * 48 + 8, i);
         _ce_ti = body;
         _ce_arm(S, 1);
         if (_ce_ret == 1) { go = 0; }
@@ -1423,11 +1568,13 @@ fn _ce_return(S): i64 {
     _ce_ti = _ce_ti + 1;
     var v = 0;
     var k = 0;
+    _ce_b32 = 0 - 1;
     if (TOKTYP(S, _ce_ti) != 5) { v = _ce_expr(S); k = _ce_k; }
     _ce_expect(S, 5);
     if (_ce_skip > 0) { return 0; }
     _ce_rv = v;
     _ce_rk = k;
+    _ce_rb = _ce_b32;
     _ce_ret = 1;
     return 0;
 }
@@ -1516,6 +1663,7 @@ fn _ce_nparams(S, op): i64 {
 # ── top-level consts ──────────────────────────────────────────────────────────────────────────────
 # `_cst_tab` (8 words): name, initializer token, declaration token, var slot, state (0 new, 1
 # being evaluated, 2 done, 3 refused), kind, value, float-literal index (an f64 const's, else -1).
+# `const K: f32 = e;` is read by its tokens (`_cst_ann_f32`, 6.7.23).
 # A refused annotation, `const K: T = e;`, is recorded too (its initializer after the `=`, the
 # refusal reported once, by `_cst_record`): an unrecorded K made every read of it, above or below,
 # a second error, "undefined variable 'K'". CHANGELOG [6.7.13]
@@ -1559,13 +1707,47 @@ fn _cst_ann_eq(S, q): i64 {
     }
     return 0;
 }
-# "a const takes no type annotation" at the `:` (token q), once and in sync: the latch is left as
+# ⛔ 6.7.23 (D21, the user's decision, 2026-12-19) — `const K: f32 = 0.99;` IS AN f32 CONSTANT, and `: f32` is the only
+# annotation a const takes. Its value goes into an f32 slot as a `var`'s does (`_cst_f32_val`), so a literal is rounded
+# once from its digits, and K is an f32 wherever it is read. 1 = the `:` at token q opens that annotation, its `=`
+# following. A program's own `struct f32` is its struct here as everywhere. CHANGELOG [6.7.23]
+fn _cst_ann_f32(S, q): i64 {
+    if (TOKTYP(S, q) != 49) { return 0; }
+    if (TOKTYP(S, q + 1) != 2) { return 0; }
+    if (TOKTYP(S, q + 2) != 4) { return 0; }
+    var noff = TOKVAL(S, q + 1);
+    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFF) != 0x00323366) { return 0; }   # "f32\0"
+    if (_declared_any(S, noff) == 1) { return 0; }
+    return 1;
+}
+# The f32 const `name`'s value: `v` of kind `k`, just evaluated from token `ti`. An integer keeps its bits, with the
+# warning a `var` gives; a string or a bool is refused (`_ce_err` set). Its kind is 5. CHANGELOG [6.7.23]
+fn _cst_f32_val(S, k, v, ti, name): i64 {
+    if (k == 2 || k == 3) {
+        var pw = _panic;
+        _panic = 0;
+        if (k == 2) { _bnd_err_at(S, ti, "const ", name, " is an f32, and its value is a string", 0 - 1); }
+        else { _bnd_err_at(S, ti, "const ", name, " is an f32, and its value is a bool", 0 - 1); }
+        _panic = pw;
+        _ce_err = 1;
+        return 0;
+    }
+    if (k == 0) { if (_ic_val_k(v, 2) == 1) {
+            var sv = GTI(S);
+            STI(S, ti);
+            _FLT_TYPE_WARN(S, 4);
+            STI(S, sv);
+        } }
+    return _ce_slot(v, k, 5, _ce_b32);
+}
+fn _cst_ann_msg(): i64 { return "a const takes no type annotation but ': f32': its type is its value's"; }
+# "a const takes no type annotation .." at the `:` (token q), once and in sync: the latch is left as
 # it was, so the const is still bound and the statement after it reports its own errors.
 fn _cst_ann_err(S, q): i64 {
     var sv = GTI(S);
     var p0 = _panic;
     STI(S, q);
-    ERR_MSG(S, "a const takes no type annotation: its type is its value's", 57);
+    ERR_MSG(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg()));
     STI(S, sv);
     if (p0 == 0) { _panic = 0; }
     return 0;
@@ -1575,16 +1757,18 @@ fn _cst_record(S, p, ini): i64 {
     if (_cst_n >= 16384) { _tr_cap(S, p, "too many top-level consts (max 16384)", 37); return 0; }
     var name = TOKVAL(S, p + 1);
     _RSV_INTRINSIC_DECL(S, name, p + 1, 0);
-    var prior = _cst_find(S, name);
+    var wname = name;   # as written: what a message about the declaration names
+    name = _mod_dname_at(S, name, p + 1);   # 6.7.23 (D11): `us_K` below `mod us;`
+    var prior = _cst_find_raw(S, name);
     if (prior >= 0) {
-        _bnd_err_at(S, p + 1, "const ", name, " is declared twice", 0 - 1);
+        _bnd_err_at(S, p + 1, "const ", wname, " is declared twice", 0 - 1);
         return 0;
     }
     var e = _cst_tab + _cst_n * 64;
     S64(e, name);
     S64(e + 8, ini);
     S64(e + 16, p);
-    if (TOKTYP(S, p + 2) == 49) { _cst_ann_err(S, p + 2); }
+    if (TOKTYP(S, p + 2) == 49) { if (_cst_ann_f32(S, p + 2) == 0) { _cst_ann_err(S, p + 2); } }
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, name);
     S64(_vars_base + vcnt * 8, 0);
@@ -1662,7 +1846,23 @@ fn _vcst_ix(S, vi): i64 {
     if (vi < 0) { return 0 - 1; }
     return load32(_vcst + vi * 4) - 1;
 }
+# 6.7.23 (D11): the const `name` written at the cursor names, by its file's `mod` or a `use` (`_mod_vres`); a
+# declaration asks `_cst_find_raw` for the name it registers, the evaluator's reads the token they stand on
+# (`_cst_find_at`). CHANGELOG [6.7.23]
 fn _cst_find(S, name): i64 {
+    if (_cst_n == 0) { return 0 - 1; }
+    if (_mod_vx == 1) { name = _mod_vres(S, name); }
+    return _cst_find_raw(S, name);
+}
+fn _cst_find_at(S, name, ti): i64 {
+    if (_mod_vx == 0) { return _cst_find_raw(S, name); }
+    var sv = _mod_rti;
+    _mod_rti = ti;
+    var r = _cst_find(S, name);
+    _mod_rti = sv;
+    return r;
+}
+fn _cst_find_raw(S, name): i64 {
     var i = 0;
     while (i < _cst_n) {
         if (STREQ(S, L64(_cst_tab + i * 64), name) == 1) { return i; }
@@ -1675,7 +1875,7 @@ fn _cst_value(S, ci): i64 {
     var e = _cst_tab + ci * 64;
     var st = L64(e + 32);
     if (st == 1) {
-        _ce_badn(S, "const ", L64(e), " is defined in terms of itself");
+        _ce_badn(S, "const ", _mod_wname(S, L64(e)), " is defined in terms of itself");
         S64(e + 32, 3);
         _cst_kk = 0;
         return 0;
@@ -1745,6 +1945,14 @@ fn _cst_eval(S, ci): i64 {
             bad = 1;
         }
     }
+    if (bad == 0) { if (_cst_ann_f32(S, L64(e + 16) + 2) == 1) {   # 6.7.23 (D21)
+            var se = _ce_err;
+            _ce_err = 0;
+            v = _cst_f32_val(S, k, v, L64(e + 8), L64(e));
+            k = 5;
+            bad = _ce_err;
+            _ce_err = se;
+        } }
     var vi = L64(e + 24);
     if (bad == 1) {
         S64(e + 32, 3); S64(e + 40, 0); S64(e + 48, 0);
@@ -1757,7 +1965,7 @@ fn _cst_eval(S, ci): i64 {
     if (k == 0 || k == 3) { S64(_vecv_base + vi * 8, v); SVECP(S, vi, 1); }   # 6.7.3: a bool folds as an int
     else {
         SVECP(S, vi, 0);
-        if (k == 1) { S64(e + 56, FLIT_ADD(v)); }
+        S64(e + 56, _ce_flit(k, v));
     }
     return 0;
 }
@@ -1787,7 +1995,7 @@ fn _cst_sweep(S): i64 {
     _ce_xpend_check(S);   # 6.7.4: every const is known now
     return 0;
 }
-# The const kind of global var slot vi: 0 = not a const, 1 = int, 2 = f64, 3 = string, 4 = bool.
+# The const kind of global var slot vi: 0 = not a const, 1 = int, 2 = f64, 3 = string, 4 = bool, 6 = f32 (6.7.23).
 fn _cst_vkind(S, vi): i64 {
     var ci = _vcst_ix(S, vi);
     if (ci < 0) { return 0; }
@@ -1874,7 +2082,8 @@ fn _cstr_len(p): i64 {
 # Emit const value (kind k, value v, float-literal index fx) exactly as its literal would be.
 fn _cst_emit_val(S, k, v, fx): i64 {
     _cfo = 0;
-    if (k == 1) { EMIT_FLOAT_LIT(S, fx); SESTYPE(S, F64_TYID); return 0; }
+    if (k == 1) { _flk_load(S, fx); return 0; }
+    if (k == 5) { _flk_load(S, fx); _flk_f32(S); return 0; }   # 6.7.23: an f32's, typed f32
     if (k == 2) { ESADDR(S, v >> 32); return 0; }
     _cfp = GCP(S);
     EMOVI(S, v);
@@ -1901,6 +2110,26 @@ fn _cst_read_global(S, vi): i64 {
     _cst_emit_val(S, L64(e + 40), L64(e + 48), L64(e + 56));
     return 1;
 }
+# The float kind of the const `noff` reads here (1 f64, 2 f32), 0 for any other name, in the order a name's read resolves
+# it (`_pf_ident`): a local const, a local, a closure's capture, a top-level const. CHANGELOG [6.7.23]
+fn _cst_fkind(S, noff): i64 {
+    if (_lc_n > 0) {
+        var lc = _lc_find(S, noff);
+        if (lc >= 0) { return _cst_kfk(L64(_lc_tab + lc * 48 + 24)); }
+    }
+    if (_cst_n == 0) { return 0; }
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_cl_snap_find(S, noff) >= 0) { return 0; }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    return _cst_kfk(_cst_vkind(S, vi) - 1);
+}
+fn _cst_kfk(k): i64 {
+    if (k == 1) { return 1; }
+    if (k == 5) { return 2; }
+    return 0;
+}
+fn _cst_is_f64(S, noff): i64 { return _cst_fkind(S, noff) == 1; }
 # 1 iff `noff` here names a const (a local one, or a top-level one no local var hides).
 fn _cst_named(S, noff): i64 {
     if (_lc_n > 0) { if (_lc_find(S, noff) >= 0) { return 1; } }
@@ -2090,17 +2319,20 @@ fn _cst_stmt(S): i64 {
     var name = PEEKV(S);
     _RSV_INTRINSIC_DECL(S, name, GTI(S), 0);
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) == 49) {   # refused, then bound as `const NAME = e;` (6.7.13: no cascade at its reads)
+    var af = _cst_ann_f32(S, GTI(S));   # 6.7.23 (D21): `: f32`
+    if (PEEKT(S) == 49) {   # any other: refused, then bound as `const NAME = e;` (6.7.13: no cascade at its reads)
         var q = _cst_ann_eq(S, GTI(S));
-        if (q == 0) { ERR_MSG(S, "a const takes no type annotation: its type is its value's", 57); return 0; }
-        _cst_ann_err(S, GTI(S));
+        if (q == 0) { ERR_MSG(S, _cst_ann_msg(), _cstr_len(_cst_ann_msg())); return 0; }
+        if (af == 0) { _cst_ann_err(S, GTI(S)); }
         STI(S, q);
     }
     if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); return 0; }
     STI(S, GTI(S) + 1);
     _lc_dup_check(S, name, ti + 1);
+    var vt = GTI(S);
     var v = _ce_eval_here(S);
     var k = _ce_k;
+    if (_ce_err == 0) { if (af == 1) { v = _cst_f32_val(S, k, v, vt, name); k = 5; } }
     if (_ce_err == 1) { v = 0; k = 0; }
     _expect_step(S, 5);
     _lc_push(S, name, k, v, ti + 1);
@@ -2119,9 +2351,7 @@ fn _lc_push(S, name, k, v, nti): i64 {
     S64(e + 16, GIDEP(S));
     S64(e + 24, k);
     S64(e + 32, v);
-    var fx = 0 - 1;
-    if (k == 1) { fx = FLIT_ADD(v); }
-    S64(e + 40, fx);
+    S64(e + 40, _ce_flit(k, v));
     _lc_n = _lc_n + 1;
     return 0;
 }
@@ -2641,6 +2871,21 @@ fn _sf_cmp(a, b): i64 {
     if (ka < kb) { return 0 - 1; }
     if (ka > kb) { return 1; }
     return 0;
+}
+
+# The binary64 of binary32 bits `b` (zero-extended): exact, a subnormal normalised; a NaN keeps its payload. 6.7.23
+fn _sf_from_f32(b): i64 {
+    var s = (b >> 31) << 63;
+    var e = (b >> 23) & 0xFF;
+    var m = b & 0x7FFFFF;
+    if (e == 255) { return s | 0x7FF0000000000000 | (m << 29); }
+    if (e == 0) {
+        if (m == 0) { return s; }
+        e = 1;
+        while (m < 0x800000) { m = m << 1; e = e - 1; }
+        m = m & 0x7FFFFF;
+    }
+    return s | ((e + 896) << 52) | (m << 29);
 }
 
 # Sign-bit flip (a NaN keeps its payload; never refuses).

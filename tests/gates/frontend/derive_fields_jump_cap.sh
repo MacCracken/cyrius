@@ -33,6 +33,14 @@
 #   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
 #   enum `ev`   128 (6.7.21's a29: a field of a two-variant derived enum never built before; `ev` is
 #   Vec<ev>     128  `#derive(Serialize) enum ev { EA = 3; EB = 7; }`, a missing field `null`, 0 being no variant)
+#   u64, u64[2], Vec<u64>  128 each (6.7.23: no u64 field built before)
+#   pr, Vec<pr>, pr[2], and (`rb`) the structs themselves in the array form, their fields `pr`  128 each (6.7.23, D23:
+#               `#derive(Serialize, array) struct pr { x; y; }`)
+#   a matrix (6.7.23, D26: `#derive(Serialize, matrix = v0(n, n), ..)`, `*f64` blocks on one count): 255 and 128
+#   `t_<kind>` (6.7.23): an `enum E: union` of 256 variants that each carry that kind, and one of 128, their codecs an `if`
+#               a variant; `t_no` has one payload and 255 variants of none. Each variant's document there and back.
+#   `d_<kind>` (6.7.23, D29): the same struct under `#derive(Debug)` alone, and (a kind a variant carries) an `enum E: union` of
+#               256 variants of it: the text of both forms, every field's, every variant's.
 #   i16[2], f32[2], bool[2], pt[2]  128 each (6.7.22's inline arrays: no array field built before; a missing one is its zeros)
 # on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
 # run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
@@ -87,14 +95,27 @@ else echo "  SKIP: the PE rows' runs (wine not installed; the PE builds are stil
 #   document holds it (V) and as `T_to_json` writes it back (W, V when unset); isv 1 on a `Vec` row.
 gen() {
     k=$1; mid=$2
+    case $k in t_*) gen_tag "${k#t_}" "$mid"; return ;; d_*) gen_dbg "${k#d_}"; return ;; esac
     W=''
     isv=0
-    case $k in vi|vf|vp|ve) isv=1 ;; esac
+    case $k in vi|vf|vp|ve|vu|vr) isv=1 ;; esac
+    big=256; CNT=''; OB=''; OM=''
+    if [ "$k" = mx ]; then   # 255 blocks and the count they share, the first field
+        big=255; CNT='    n;\n'
+        i=0; while [ "$i" -lt "$big" ]; do OB="$OB, matrix = v$i(n, n)"; [ "$i" -lt "$mid" ] && OM="$OM, matrix = v$i(n, n)"; i=$((i + 1)); done
+    fi
+    arr=0; FORM=Serialize; PB="&Big_from_json"; PM="&Mid_from_json"
+    [ "$k" = rb ] && { arr=1; FORM="Serialize, array"; PB=0; PM=0; }
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i8)   ty=': i8';          z='0';     V='str_builder_add_int(sb, i % 200 - 100);' ;;
         u32)  ty=': u32';         z='0';     V='str_builder_add_int(sb, 4000000000 - i);' ;;
+        u64)  ty=': u64';         z='0';     V='str_builder_add_cstr(sb, "184467440737095510"); str_builder_add_int(sb, 10 + i % 90);' ;;
+        au)   ty=': u64[2]';      z='[0,0]'
+              V='str_builder_add_cstr(sb, "[9223372036854775808,"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "]");' ;;
+        vu)   ty=': Vec<u64>';    z='[]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",18446744073709551615]");' ;;
         f64)  ty=': f64';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
         f32)  ty=': f32';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
         bool) ty=': bool';        z='false'; V='if (i % 2 == 0) { str_builder_add_cstr(sb, "true"); } else { str_builder_add_cstr(sb, "false"); }' ;;
@@ -105,6 +126,12 @@ gen() {
               W='if (i == 1) { str_builder_add_cstr(sb, "null"); } elif (i == 2) { str_builder_add_cstr(sb, "\"5\""); } else { str_builder_add_cstr(sb, "\"s"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\""); }' ;;
         nest) ty=': pt';          z='{"x":0,"y":0}'
               V='str_builder_add_cstr(sb, "{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":"); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "}");' ;;
+        nr|rb) ty=': pr';         z='[0,0]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "]");' ;;
+        vr)   ty=': Vec<pr>';     z='[]'
+              V='str_builder_add_cstr(sb, "[["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",1],[2,3]]");' ;;
+        ar)   ty=': pr[2]';       z='[[0,0],[0,0]]'
+              V='str_builder_add_cstr(sb, "[["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",1],[2,3]]");' ;;
         vi)   ty=': Vec<i64>';    z='[]'
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, i + 1); str_builder_add_cstr(sb, "]");' ;;
         vf)   ty=': Vec<f64>';    z='[]'
@@ -115,6 +142,8 @@ gen() {
               V='if (i % 2 == 0) { str_builder_add_cstr(sb, "\"EA\""); } else { str_builder_add_cstr(sb, "\"EB\""); }' ;;
         ve)   ty=': Vec<ev>';     z='[]'
               V='str_builder_add_cstr(sb, "[\"EB\",\"EA\"]");' ;;
+        mx)   ty=': *f64';        z='[]'
+              V='str_builder_add_cstr(sb, "[[0.5,"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5],[1.0,2.0]]");' ;;
         ai)   ty=': i16[2]';      z='[0,0]'
               V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "]");' ;;
         af)   ty=': f32[2]';      z='[0.0,0.0]'
@@ -129,10 +158,11 @@ gen() {
     for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
     case $k in en|ve) printf '#derive(Serialize)\nenum ev { EA = 3; EB = 7; }\n' ;; esac
     printf '#derive(Serialize)\nstruct pt { x; y; }\n'
-    [ "$k" = as ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
-    printf '#derive(Serialize)\nstruct Big {\n'
-    i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
-    printf '}\n#derive(Serialize)\nstruct Mid {\n'
+    case $k in nr|rb|vr|ar) printf '#derive(Serialize, array)\nstruct pr { x; y; }\n' ;; esac
+    [ "$k" = as ] || [ "$k" = ar ] || printf '#derive(accessors)\n'   # an array of structs has no accessor (6.7.22)
+    printf '#derive(%s)\nstruct Big {\n' "$FORM$OB"; printf "$CNT"
+    i=0; while [ "$i" -lt "$big" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
+    printf '}\n#derive(%s)\nstruct Mid {\n' "$FORM$OM"; printf "$CNT"
     i=0; while [ "$i" -lt "$mid" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
     printf '}\n'
     cat <<EOF
@@ -146,12 +176,16 @@ fn doc(n, w, z): i64 {
     var sb = str_builder_new();
     var i = 0;
     while (i < n) {
-        if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
-        str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        if ($arr == 1) {
+            if (i == 0) { str_builder_add_cstr(sb, "["); } else { str_builder_add_cstr(sb, ","); }
+        } else {
+            if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
+            str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        }
         if (z == 1) { str_builder_add_cstr(sb, "$zq"); } else { val(sb, i, w); }
         i = i + 1;
     }
-    str_builder_add_cstr(sb, "}");
+    if ($arr == 1) { str_builder_add_cstr(sb, "]"); } else { str_builder_add_cstr(sb, "}"); }
     return str_builder_build(sb);
 }
 # T_to_json(p) through the writer at fn pointer \`enc\`, 0 for a 0 struct
@@ -182,6 +216,12 @@ fn empties(p, n): i64 {
 # one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1, and
 # (a Vec row) the empty-vec codes from \`rv\` + 1
 fn run(n, ds, dp, enc, r, rv): i64 {
+    if ($arr == 1) {   # the array form: no pairs form, no missing key
+        if (fncall1(ds, "[]") != 0) { return r + 1; }
+        if (fncall1(ds, str_data(doc(n - 1, 0, 0))) != 0) { return r + 2; }
+        if (same(back(enc, fncall1(ds, str_data(doc(n, 0, 0)))), doc(n, 1, 0)) != 1) { return r + 3; }
+        return 0;
+    }
     var zs = doc(n, 0, 1);
     var ps = fncall1(ds, "{}");
     if (same(back(enc, ps), zs) != 1) { return r + 1; }
@@ -199,10 +239,141 @@ fn run(n, ds, dp, enc, r, rv): i64 {
 }
 fn main(): i64 {
     alloc_init();
-    var r = run(256, &Big_from_json_str, &Big_from_json, &Big_to_json, 0, 8);
+    var r = run($big, &Big_from_json_str, $PB, &Big_to_json, 0, 8);
     if (r != 0) { return r; }
-    r = run($mid, &Mid_from_json_str, &Mid_from_json, &Mid_to_json, 4, 10);
+    r = run($mid, &Mid_from_json_str, $PM, &Mid_to_json, 4, 10);
     if (r != 0) { return r; }
+    println("ok");
+    return 0;
+}
+var rc = main();
+syscall(SYS_EXIT, rc);
+EOF
+}
+
+# gen_tag <kind> <mid>: `enum Big: union` of 256 variants of the kind, `Mid` of <mid>: every variant's document read and
+# written back (exit 1 / 2; Mid's 5 / 6), and its name alone refused where it has a payload (3 / 7).
+gen_tag() {
+    tmid=$2
+    for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    printf '#derive(Serialize)\nstruct pt { x; y; }\n'
+    case $1 in
+        no)   t=''; v='' ;;
+        f32)  t='f32'; v='0.5' ;;
+        bool) t='bool'; v='true' ;;
+        str)  t='Str'; v='\"s,}\"' ;;
+        nest) t='pt'; v='{\"x\":1,\"y\":-2}' ;;
+        vf)   t='Vec<f64>'; v='[0.5,1.5]' ;;
+        vp)   t='Vec<pt>'; v='[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]' ;;
+    esac
+    for e in "Big 256 b" "Mid $tmid m"; do
+        set -- $e
+        printf '#derive(Serialize)\nenum %s: union {\n' "$1"
+        i=0; while [ "$i" -lt "$2" ]; do
+            if [ "$i" -eq 0 ] && [ -z "$t" ]; then printf '    %s0(f64);\n' "$3"; else printf '    %s%d(%s);\n' "$3" "$i" "$t"; fi
+            i=$((i + 1))
+        done
+        printf '}\n'
+    done
+    n=1; [ -n "$t" ] && n=0
+    cat <<EOF
+fn add(sb, s: cstring): i64 { str_builder_add_cstr(sb, s); return 0; }
+# variant i's document: its payload, or (\`bare\` 1) its name alone
+fn doc(p: cstring, i, bare): i64 {
+    var sb = str_builder_new();
+    if (bare == 0) { add(sb, "{"); }
+    add(sb, "\""); add(sb, p); str_builder_add_int(sb, i); add(sb, "\"");
+    if (bare == 0) { add(sb, ":$v}"); }
+    return str_builder_build(sb);
+}
+fn run(p: cstring, n, ds, enc): i64 {
+    for (var i = $n; i < n; i += 1) {
+        var j = doc(p, i, $n);
+        var e = fncall1(ds, str_data(j));
+        if (e == 0) { return 1; }
+        var sb = str_builder_new();
+        fncall2(enc, e, sb);
+        if (str_eq(str_builder_build(sb), j) != 1) { return 2; }
+        if ($n == 0) { if (fncall1(ds, str_data(doc(p, i, 1))) != 0) { return 3; } }
+    }
+    return 0;
+}
+fn main(): i64 {
+    alloc_init();
+    var r = run("b", 256, &Big_from_json_str, &Big_to_json);
+    if (r != 0) { return r; }
+    r = run("m", $tmid, &Mid_from_json_str, &Mid_to_json);
+    if (r != 0) { return r + 4; }
+    println("ok");
+    return 0;
+}
+var rc = main();
+syscall(SYS_EXIT, rc);
+EOF
+}
+
+# gen_dbg <kind>: 'Big', 256 fields of the kind, all 0 but an i8's (field i holds i % 100): exit 1 / 2 when its text is not every
+# field's, without and with 'alternate'; 'Tag', 256 variants that carry the kind: 3 when one's is not its own.
+gen_dbg() {
+    u=1
+    case $1 in
+        i8)   t=i8; v=0 ;;
+        u64)  t=u64; v=0 ;;
+        f64)  t=f64; v=0.0 ;;
+        f32)  t=f32; v=0.0 ;;
+        bool) t=bool; v=false ;;
+        str)  t=Str; v=null ;;
+        cstr) t=cstring; v=null ;;
+        nest) t=pt; v='pt { x: 0, y: 0 }' ;;
+        en)   t=ev; v=0 ;;
+        vi)   t='Vec<i64>'; v='[]' ;;
+        vv)   t='Vec<Vec<pt>>'; v='[]' ;;
+        ai)   t='i16[2]'; v='[0, 0]'; u=0 ;;
+        as)   t='pt[2]'; v='[pt { x: 0, y: 0 }, pt { x: 0, y: 0 }]'; u=0 ;;
+        tup)  t='(i64, f64, bool)'; v='(0, 0.0, false)'; u=0 ;;
+    esac
+    for m in syscalls string str alloc vec fnptr io float_text; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    printf '#derive(Debug)\nstruct pt { x; y; }\n#derive(Debug)\nenum ev { EA = 3; EB = 7; }\n#derive(Debug)\nstruct Big {\n'
+    i=0; while [ "$i" -lt 256 ]; do printf '    v%d: %s;\n' "$i" "$t"; i=$((i + 1)); done
+    printf '}\n#derive(Debug)\nenum Tag: union {\n'
+    i=0; while [ "$i" -lt 256 ]; do if [ "$u" = 1 ]; then printf '    b%d(%s);\n' "$i" "$t"; else printf '    b%d(i64);\n' "$i"; fi; i=$((i + 1)); done
+    printf '}\n'
+    tv=$v; [ "$u" = 1 ] || tv=0
+    i8=0; [ "$1" = i8 ] && i8=1
+    cat <<EOF
+fn add(sb, s: cstring): i64 { return str_builder_add_cstr(sb, s); }
+fn main(): i64 {
+    alloc_init();
+    var p = alloc(sizeof(Big));
+    memset(p, 0, sizeof(Big));
+    if ($i8 == 1) { for (var i = 0; i < 256; i += 1) { store8(p + i, i % 100); } }
+    var w = str_builder_new();
+    add(w, "Big {");
+    for (var i = 0; i < 256; i += 1) {
+        if (i > 0) { add(w, ","); }
+        add(w, " v"); str_builder_add_int(w, i); add(w, ": ");
+        if ($i8 == 1) { str_builder_add_int(w, i % 100); } else { add(w, "$v"); }
+    }
+    add(w, " }");
+    var sb = str_builder_new();
+    if (Big_debug(p, sb, 0) != 0) { return 1; }
+    if (str_eq(str_builder_build(sb), str_builder_build(w)) != 1) { return 1; }
+    sb = str_builder_new();
+    if (Big_debug(p, sb, 1) != 0) { return 2; }
+    var a = str_builder_build(sb);
+    var n = 0;
+    for (var i = 0; i + 6 <= str_len(a); i += 1) { if (memeq(str_data(a) + i, "\n    v", 6) == 1) { n = n + 1; } }
+    if (n != 256) { return 2; }
+    var e = alloc(sizeof(Tag));
+    for (var i = 0; i < 256; i += 1) {
+        memset(e, 0, sizeof(Tag));
+        store64(e, i);
+        sb = str_builder_new();
+        if (Tag_debug(e, sb, 0) != 0) { return 3; }
+        w = str_builder_new();
+        add(w, "b"); str_builder_add_int(w, i); add(w, "($tv)");
+        if (str_eq(str_builder_build(sb), str_builder_build(w)) != 1) { return 3; }
+    }
     println("ok");
     return 0;
 }
@@ -254,6 +425,13 @@ row un 98 'untyped'
 row i64 98 'i64'
 row i8 98 'i8'
 row u32 98 'u32'
+row u64 128 'u64'
+row au 128 'u64[2]'
+row vu 128 'Vec<u64>'
+row nr 128 'nested array-form pr'
+row vr 128 'Vec<pr>'
+row ar 128 'pr[2]'
+row rb 128 'the array form, of pr'
 row f64 47 'f64'
 row f32 47 'f32'
 row bool 164 'bool'
@@ -269,10 +447,32 @@ row ai 128 'i16[2]'
 row af 128 'f32[2]'
 row ab 128 'bool[2]'
 row as 128 'pt[2]'
+row mx 128 'a matrix of *f64'
+row t_no 128 'an inline enum, no payload'
+row t_f32 128 'an inline enum of f32'
+row t_bool 128 'an inline enum of bool'
+row t_str 128 'an inline enum of Str'
+row t_nest 128 'an inline enum of pt'
+row t_vf 128 'an inline enum of Vec<f64>'
+row t_vp 128 'an inline enum of Vec<pt>'
+row d_i8 256 'Debug of i8'
+row d_u64 256 'Debug of u64'
+row d_f64 256 'Debug of f64'
+row d_f32 256 'Debug of f32'
+row d_bool 256 'Debug of bool'
+row d_str 256 'Debug of Str'
+row d_cstr 256 'Debug of cstring'
+row d_nest 256 'Debug of pt'
+row d_en 256 'Debug of enum ev'
+row d_vi 256 'Debug of Vec<i64>'
+row d_vv 256 'Debug of Vec<Vec<pt>>'
+row d_ai 256 'Debug of i16[2]'
+row d_as 256 'Debug of pt[2]'
+row d_tup 256 'Debug of a tuple'
 
 # anti-vacuous: every row reached a verdict on each of the four legs
 total=$((pass + fails))
-if [ "$total" -ne 76 ]; then bad "the rows reached $total verdicts (want 76: 19 rows x 4 legs)"; fi
+if [ "$total" -ne 192 ]; then bad "the rows reached $total verdicts (want 192: 48 rows x 4 legs)"; fi
 echo "$G: $pass passed, $fails failed"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

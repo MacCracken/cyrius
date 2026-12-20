@@ -665,7 +665,8 @@ fn _gs_mcall_sid(S, fi, a, r): i64 {
 # operands: the one applied last — the last `+` / `-`, else the last `*` / `/` (both loops are left-associative).
 # Anything else: -1. 6.7.16: a chain `a + b + c` was -1 (no struct read), so `var y: T = a + b + c;` with `Q_add`
 # returning a 16-byte Q left `g(5)` compiling and keeping the first word (D1's rule; met beside the user's D99).
-# CHANGELOG [6.7.16]
+# CHANGELOG [6.7.16] 6.7.23: `+% -% *%` are `+ - *` to the dispatch and were -1 here, so no reader knew their struct:
+# `(a +% b).h(d)?` with a `: stack` pair dereferenced the tag (139). CHANGELOG [6.7.23]
 fn _gs_top_op(S, lo, hi): i64 {
     var j = lo;
     var op = 0;
@@ -686,9 +687,9 @@ fn _gs_top_op(S, lo, hi): i64 {
             if (TOKTYP(S, e + 1) != 10) { return 0 - 1; }
             j = e;
         }
-        elif (t >= 6 && t <= 9) {
+        elif (_is_op_dispatch_tok(t) == 1) {   # 6.7.23: `+% -% *%` too
             if (prev == 0) { return 0 - 1; }
-            if (t <= 7) { op = j; } else { opm = j; }
+            if (t == 8 || t == 9 || t == 119) { opm = j; } else { op = j; }
             prev = 0;
         }
         else { return 0 - 1; }
@@ -704,15 +705,19 @@ fn _gs_op_sid(S, fi, a, lo, op, hi): i64 {
     else { ls = _gs_recv_sid(S, fi, a, op - 1, 0); }
     if (ls <= 0) { return 0; }
     if (_dyn_is(S, ls) == 1) { return 0; }
-    var t = TOKTYP(S, op);
-    var ofi = 0 - 1;
-    if (t == 6) { ofi = _op_fn_peek(S, ls, "add", 3); }
-    if (t == 7) { ofi = _op_fn_peek(S, ls, "sub", 3); }
-    if (t == 8) { ofi = _op_fn_peek(S, ls, "mul", 3); }
-    if (t == 9) { ofi = _op_fn_peek(S, ls, "div", 3); }
+    var ofi = _gs_op_fn(S, ls, op);
     if (ofi < 0) { return 0; }
     if (GFTP(S, ofi) != 0) { return _gs_opg(S, ofi, a, lo, op, hi); }   # 6.7.16 (D85 (a))
     return GFRS(S, ofi);
+}
+# The operator fn of struct `ls` for the `+ - * /` at token op, or -1.
+fn _gs_op_fn(S, ls, op): i64 {
+    var t = TOKTYP(S, op);
+    if (t == 6 || t == 113) { return _op_fn_peek(S, ls, "add", 3); }
+    if (t == 7 || t == 116) { return _op_fn_peek(S, ls, "sub", 3); }
+    if (t == 8 || t == 119) { return _op_fn_peek(S, ls, "mul", 3); }
+    if (t == 9) { return _op_fn_peek(S, ls, "div", 3); }
+    return 0 - 1;
 }
 # The `)` / `]` closing the group opened at token j (parentheses and brackets nest together).
 fn _gs_grp_close(S, j): i64 {
@@ -959,6 +964,7 @@ fn _gs_iself(S, fi, a, r): i64 {
     if (d < 0) { return 0; }
     if (TOKTYP(S, d - 1) != 10) { return 0; }
     if (TOKTYP(S, d + 1) == 49) { return 0; }
+    if (fi < 0) { return _tok_iself(S, a, r); }   # 6.7.23: a pair walk's unit (`_tok_expr_sid`)
     var t = GFISELF(S, fi);
     if (t == 0) { return 0; }
     return FINDSTRUCT(S, t - 1);
@@ -1035,14 +1041,17 @@ fn _gen_rescan(S): i64 {
     _gs_p1end = 1;
     if (_gsl_tab == 0) { return 0; }
     var n = vec_len(_gsl_tab);
+    var sv = GTI(S);
     var k = 0;
     while (k < n) {
         var fi = vec_get(_gsl_tab, k);
         var o = _gen_def_open(S, fi);
+        if (o >= 0) { STI(S, o); }   # 6.7.23: its names are read in its own file
         if (o >= 0) { if (GFBND(S, fi) > 1) { _bnd_sites(S, fi, o); } }   # 6.7.16 (D102): `var y = id(x);` below
         if (o >= 0) { _gen_record(S, fi, o); }
         k = k + 1;
     }
+    STI(S, sv);
     return 0;
 }
 # The `(` of fi's definition, from its recorded def-start.
@@ -1600,7 +1609,7 @@ fn _gen_call_head(S, fi, noff): i64 {
 # ⛔ 6.7.16 — A GENERIC OPERATOR fn IS CALLED AT THE INSTANCE ITS OPERANDS BIND, as its free call is (the user's
 # decision D85 (a), 2026-10-20): `b + p` with `fn P1_add<T>(l: P1, r: T): G1<T>` and p a `Pt` called the i64 base (y.v
 # held p's address) where `P1_add(b, p)` calls `P1_add$Pt`. The left operand [beg, opti) is argument 0 and the right
-# one (from the cursor to where PARSE_TERM ends it, `_opr_end`) argument 1, each read by the call's own readers
+# one (from the cursor to where `_op_rhs` ends it, `_opr_end`) argument 1, each read by the call's own readers
 # (`_gen_infer_tp`, through `_call_arg_pk`'s operator arm) with its end read as the call's `)` (`_opp_on`); then the
 # instance, or a scalar call of a stub or a base whose bound fails refused, as `_gen_call_head` decides — named at the
 # operator. Before the dispatch decides how the result returns and the operands pass: the instance's. `fi` the
@@ -1966,13 +1975,16 @@ fn _mint_generic_name(S, base_noff, conc, conc1): i64 {
 # all of its targets), and the table holds the fn's own targets only. CHANGELOG [6.7.16]
 fn _jt_snapshot(S): i64 {
     var n = L64(S + 0x19E000);
-    var buf = alloc((n + 3) * 8);
+    var buf = alloc((n + 5) * 8);
     store64(buf, n);
     store64(buf + 8, _jir_lo);
     store64(buf + 16, _jir_n);
     var i = 0;
-    while (i < n) { store64(buf + 24 + i * 8, L64(S + 0x19E008 + i * 8)); i = i + 1; }
+    while (i < n) { store64(buf + 40 + i * 8, L64(S + 0x19E008 + i * 8)); i = i + 1; }
     _jir_lo = _jir_n;   # the instance's own ranges start here
+    store64(buf + 24, _jie_lo);   # 6.7.23: and its replays' (`_jie_push`)
+    store64(buf + 32, _jie_t);
+    if (_jie_v != 0) { _jie_lo = vec_len(_jie_v); }
     return buf;
 }
 # After the instance (`jmp` the patch offset of the jump over it, the cursor at its end): the enclosing targets back
@@ -1982,10 +1994,13 @@ fn _jt_merge(S, buf, jmp): i64 {
     var cur = 0;
     var i = 0;
     while (i < saved) {
-        if (cur < 1023) { S64(S + 0x19E008 + cur * 8, load64(buf + 24 + i * 8)); cur = cur + 1; }
+        if (cur < 1023) { S64(S + 0x19E008 + cur * 8, load64(buf + 40 + i * 8)); cur = cur + 1; }
         i = i + 1;
     }
     S64(S + 0x19E000, cur);
+    if (_jie_v != 0) { vec_truncate(_jie_v, _jie_lo); }
+    _jie_lo = load64(buf + 24);
+    _jie_t = load64(buf + 32);
     _jir_lo = load64(buf + 8);
     _jir_n = load64(buf + 16);
     _jir_push(jmp + 4, GCP(S));
@@ -2129,7 +2144,12 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
     var sv_rd = _rd_inst_enter();     # 6.7.16: the instance's levels count from 0 (`_rd_enter`)
     var sv_opp = _opp_park(S);        # 6.7.16: the body parsed with no operand's end read as `)` (`_op_gen_head`)
     var sv_pn = _panic;               # 6.7.16: the enclosing statement's panic latch (`_inst_relatch`)
+    var sv_cap = _cl_capturing;       # 6.7.23: nor does its body see the enclosing fn's captures and static arrays
+    _cl_capturing = 0;
+    var sv_fsh = _fs_hide(S);
     PARSE_FN_DEF(S);
+    _fs_unhide(S, sv_fsh);
+    _cl_capturing = sv_cap;
     _inst_relatch(sv_pn);
     _opp_unpark(S, sv_opp);
     _rd_inst_exit(sv_rd);
@@ -2311,6 +2331,7 @@ fn _ta_xrefuse(S, at, np, n, gk, gi): i64 {
     if (_syntax_only == 1) { return 0; }   # as D6's `_ngt_refuse`
     if (_panic == 1) { return 0; }
     if (np == 2) { if (_ta_x3(S, gk, gi) == 1) { return 0; } }   # 6.7.16 (D8): refused at its declaration
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, at) == 0) { return 0; }
     var nm = gi;
     if (gk == 2) { nm = _fn_src_name(S, gi, L64(_fnt_names + gi * 8)); }   # `g`, a method's `P.m`
@@ -2478,7 +2499,6 @@ fn _type_arg_leaf(S, noff): i64 {
     var _c0 = 0;
     if (_tp_c0 != 0) { _c0 = _tp_resolve(S, noff); }
     if (_c0 == 0) { _c0 = _classify_return_type(S, noff); }
-    if (_c0 == 0) { _c0 = _targ_f32(S, noff); }   # 6.7.21 (D8): f32 is a type argument, its own code -10
     if (_c0 == 0) {
         if (_ta_chk == 1) { if (_targ_is_tp(S, noff) == 1) { _tck_nj = 1; return 0 - 8; } }   # 6.7.14: read unbound
         if (_ta_late == 1) { if (_declared_later(S, noff, 40, 101) == 1) {   # 6.7.15 (D8)
@@ -2498,14 +2518,10 @@ fn _type_arg_leaf(S, noff): i64 {
 # ⛔ 6.7.21 — `f32` IS A TYPE ARGUMENT (the user's decision D8, 2026-12-14: "Yes, bind T = f32"), with its own code
 # -10 beside f64's -9: `g<f32>(x)` is the instance whose `x: T` / `var r: T` are f32, whose arithmetic is single
 # precision, whose `Box<f32>` field is 4 packed bytes, whose sizeof(T) is 4 and whose `: T` return carries binary32 in
-# an f64's return register. It is matched here, NOT in the return-type classifier (`_crt_name`): `fn f(): f32` stays
-# refused (6.7.16's D9). A program's own `struct f32` is found first, as `struct f64` is. CHANGELOG [6.7.21]
-fn _targ_f32(S, noff): i64 {
-    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFF) == 0x00323366) { return 0 - 10; }   # "f32\0"
-    return 0;
-}
+# an f64's return register. The return-type classifier names it since 6.7.23 (D20: `_crt_name`). A program's own
+# `struct f32` is found first, as `struct f64` is. CHANGELOG [6.7.21] [6.7.23]
 # The refusal names the vocabulary: exactly the names a return type accepts (`_classify_return_type`)
-# plus f32 (6.7.21) and a bound type parameter. `u8`..`u64`, `bool`, `ptr` and an enum name are NOT in
+# and a bound type parameter. `u8`..`u64`, `bool`, `ptr` and an enum name are NOT in
 # it — a type argument picks a WIDTH and a layout, so an alias that silently chose one is the bug this
 # replaced. An enum gets its own line: its values are i64, and "unknown type" reads as a typo.
 fn _refuse_type_arg_name(S, noff): i64 {
@@ -2556,7 +2572,6 @@ fn _parse_one_type_arg(S): i64 {
             } } }
     if (base_sid <= 0 || GSTP(S, base_sid - 1) == 0) {
         var _c1 = _classify_return_type(S, noff);    # `<` but not a generic struct
-        if (_c1 == 0) { _c1 = _targ_f32(S, noff); }   # 6.7.21: `f32<..>` is f32's own refusal, as `f64<..>`'s
         if (_dyn_is(S, _c1) == 1) { _ta_refd = 1; _c1 = 0 - 8; }   # 6.7.15: `dyn Show<..>`, as `_type_arg_leaf`
         _reject_special_type_arg(S, _c1);
         if (_c1 == 0) {   # 6.7.14

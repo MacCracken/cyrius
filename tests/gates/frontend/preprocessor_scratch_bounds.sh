@@ -26,8 +26,9 @@
 # mutant: include_4095 src/frontend/lex/pp/pass.cyr _pp_include_line "if (fi >= 767)" => "if (fi >= 4095)" -> "the filename capture loops disagree on their bound"
 # mutant: macro_len_only src/frontend/lex/pp/pass.cyr PP_PASS "if (_pp_macro_text_pos + mlen + 1 >= mcap)" => "if (mlen + 1 >= mcap)" -> "does not test the ACCUMULATING write position"
 # mutant: map_4096 src/main.cyr - "include_fname [768] " => "include_fname [4096]" -> "the heap map does not declare include_fname as [768]"
-# mutant: derive_63 src/frontend/lex/pp/derive.cyr PP_DPUT "if (_pp_dlen >= 31) {" => "if (_pp_dlen >= 63) {" -> "the #derive name captures disagree on their bound"
-# mutant: dput_goes_on src/frontend/lex/pp/derive.cyr PP_DPUT "_die(1);" => "" -> "field name: compiled (rc 0)"
+# mutant: dput_unchecked src/frontend/lex/pp/derive.cyr PP_DPUT "if (_pp_dlen >= _pp_dtx_cap) {" => "if (_pp_dtx_cap == 0) {" -> "does not test its buffer's capacity"
+# mutant: dput_short src/frontend/lex/pp/derive.cyr PP_DPUT "_pp_dtx_cap = nc;" => "_pp_dtx_cap = nc * 4;" -> "names of "
+# mutant: dtake_cut src/frontend/lex/pp/derive.cyr PP_DTAKE "while (i < _pp_dlen) {" => "while (i < _pp_dlen && i < 31) {" -> "names of 32 bytes"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 MAIN="$ROOT/src/main.cyr"
@@ -78,66 +79,38 @@ grep -qE '^#   0x190400  include_fname \[768\]' "$MAIN" \
 grep -q '0x190700  pp_expand_outpos' "$MAIN" \
     || fail "the heap map does not declare the PP_EXPAND cursor slot at 0x190700 — the next reader re-derives the 768 the hard way, or gets it wrong"
 
-# ── axis 4 (v6.5.47, the derive name-capture overflow bug): every source-fed NAME capture in the `#derive` construct is
-# bounded, and they all agree. Three sit in one function — struct name, field name, type name —
-# and only the TYPE one had a guard. Nothing compared them, so the asymmetry survived inside a
-# single construct. ⚠ The ceiling is 31, not the 64 the `sname` scratch declares, because both
-# names are copied at a 32-BYTE STRIDE (`_pp_derive_names + dsi * 32`, `S+0x1FC000 + fc * 32`) —
-# the smaller limit governs, and reading only the scratch declaration is how 64 looked safe.
-# ⚠ The overflow is SILENT (71 bytes into a 32-byte stride renames the NEIGHBOURING field), so a
-# behavioural probe exits 0 pre-fix. This has to be a static check.
-# ⚠ 6.6.7 — the field-name and type-name captures are no longer two inline loops (`fni`, `tni`):
-# the body walk (PP_DERIVE_FIELDS) appends BOTH through one bounded helper, PP_DPUT, whose guard
-# is on `_pp_dlen`. So the captures are now the struct name (`sni`) and that one helper, and the
-# property becomes: both guards agree, and the field / type slots are written from source ONLY
-# through the helper. CHANGELOG [6.6.7]
-DERIVE_GUARDS=$(grep -oE '\((sni|_pp_dlen) >= [0-9]+\)' "$PP" | grep -oE '[0-9]+' | sort -u)
-NG4=$(printf '%s\n' "$DERIVE_GUARDS" | grep -c .)
-[ "$NG4" -eq 1 ] \
-    || fail "the #derive name captures disagree on their bound ($(printf '%s' "$DERIVE_GUARDS" | tr '\n' ' ')) — a disagreement means one of them is the hole"
-for v in sni _pp_dlen; do
-    grep -qE "\($v >= [0-9]+\)" "$PP" \
-        || fail "the #derive capture bounded by \`$v\` has no guard — it writes source text into a fixed-stride slot with no limit (the derive name-capture overflow bug)"
-done
-[ "$DERIVE_GUARDS" -lt 32 ] \
-    || fail "the #derive name guards are $DERIVE_GUARDS, but the names are copied at a 32-byte stride — the bound must leave room for the NUL"
-# The field-name and type-name slots are filled by the bounded appender, and by nothing else
-# from source: every other store into them writes a literal terminator.
-grep -q 'PP_DAPPEND_ID(base, p, end, S + 0x1FC000 + fc \* 32' "$PP" \
-    || fail "the #derive field-name capture no longer goes through PP_DAPPEND_ID / PP_DPUT — find its bound (the derive name-capture overflow bug)"
-grep -q 'PP_DTYPE(base, p + 1, end, S + 0x1FE000 + fc \* 32)' "$PP" \
-    || fail "the #derive type-name capture no longer goes through PP_DTYPE / PP_DPUT — find its bound (the derive name-capture overflow bug)"
-RAW=$(sed 's/#.*//' "$PP" | grep -E 'store8\(S \+ 0x1F[CE]000 \+' | grep -vE ', 0\);' || true)
+# ── axis 4 (v6.5.47, the derive name-capture overflow bug; 6.7.23): a source-fed NAME in the `#derive` construct — the
+# declaration's, a field's, a field's type — is captured through ONE appender, PP_DPUT, whose buffer GROWS, and is kept as
+# a copy of its own. Until 6.7.23 each was copied into a 32-byte slot and refused at its 32nd byte, so a legal name did not
+# build; before 6.5.47 two of the three had no bound at all and 71 bytes silently renamed the NEIGHBOURING field. So: no
+# store of source text into the tables, and a write that checks the buffer's capacity first. CHANGELOG [6.7.23]
+sed -n '/^fn PP_DPUT(c)/,/^}/p' "$PP" | grep -q '_pp_dlen >= _pp_dtx_cap' \
+    || fail "the #derive appender PP_DPUT does not test its buffer's capacity (the derive name-capture overflow bug)"
+RAW=$(sed 's/#.*//' "$PP" | grep -E 'store8\((S \+ 0x1F[CE]000|PP_DF[NT]\(|_pp_dsn)' || true)
 [ -z "$RAW" ] \
-    || fail "a store into the #derive field/type slots bypasses the bounded appender: $RAW"
+    || fail "a byte store into the #derive name / type tables bypasses the appender: $RAW"
+NCP=$(sed 's/#.*//' "$PP" | grep -cE 'PP_DAPPEND_ID\((base|src_base), ')
+[ "$NCP" -ge 4 ] || fail "found $NCP captures through PP_DAPPEND_ID (want the declaration's name, a field's, a type's and a type argument's) — the census is reading nothing"
 
-# ── axis 5 (6.6.7): the same bounds, BEHAVIOURALLY. Axis 4 reads the source, so a capture
-# that stops calling the bounded helper (or a helper that stops checking) can still read green
-# there; here a 40-byte struct name, field name and type name must each be REFUSED by name, and
-# a 31-byte one must still compile. The body walk skips trivia inside `Vec< ... >`, so the
-# spaced type is its own row. CC defaults to the tree's build/cycc.
+# ── axis 5 (6.6.7; 6.7.23): the same, BEHAVIOURALLY. A struct, field, type and `Vec< .. >` name of 31, 32, 64 and 5,000
+# bytes each builds and reads back through the generated fns: a name that ran into the next one gives an undefined
+# accessor. CC defaults to the tree's build/cycc.
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || fail "no compiler at $CC for the behavioural axis"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL preprocessor_scratch_bounds: mktemp -d failed for the behavioural axis" >&2; exit 1; }
 trap 'rm -rf "$T" "$PPD"' EXIT
-L40=aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd
-L31=aaaaaaaaaabbbbbbbbbbcccccccccc1
-refused() {   # <label> <expected message fragment> <source>
-    printf '%s\nvar r = 0;\n' "$3" > "$T/p.cyr"
-    if "$CC" < "$T/p.cyr" > "$T/p.bin" 2> "$T/p.err"; then
-        fail "$1: compiled (rc 0) — the 40-byte capture was not refused"
-    fi
-    grep -q "$2" "$T/p.err" || fail "$1: refused, but not by the capture bound: $(head -1 "$T/p.err")"
-}
-refused "struct name" "struct name too long" "#derive(accessors)
-struct S$L40 { a; }"
-refused "field name" "field name too long" "#derive(accessors)
-struct P { f$L40; }"
-refused "type name" "type name too long" "#derive(accessors)
-struct P { a: T$L40; }"
-refused "spaced Vec type name" "type name too long" "#derive(accessors)
-struct P { a: Vec< T$L40 >; }"
-printf '#derive(accessors)\nstruct P { %s: i64; }\nvar r = 0;\n' "$L31" > "$T/ok.cyr"
-"$CC" < "$T/ok.cyr" > "$T/ok.bin" 2> "$T/ok.err" || fail "a 31-byte field name was refused — the bound is off by one: $(head -1 "$T/ok.err")"
+nlong=0
+for n in 31 32 64 5000; do
+    Q=$(head -c $((n - 1)) /dev/zero | tr '\0' q)
+    printf '#derive(accessors)\nstruct I%s { x%s; }\n#derive(accessors)\nstruct T%s { f%s: i16; g%s: I%s; h%s: Vec< I%s >; k; }\n' \
+        "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" > "$T/n.cyr"
+    printf 'fn m(): i64 { var b: i64[8]; var p = &b; T%s_set_k(p, 30); T%s_set_f%s(p, 5); I%s_set_x%s(p + 2, 4); T%s_set_h%s(p, 3); return T%s_k(p) + T%s_f%s(p) + I%s_x%s(p + 2) + T%s_h%s(p); }\nsyscall(60, m());\n' \
+        "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" "$Q" >> "$T/n.cyr"
+    "$CC" < "$T/n.cyr" > "$T/n.bin" 2> "$T/n.err" || fail "names of $n bytes: refused: $(grep -m1 '^error' "$T/n.err" | cut -c1-200)"
+    chmod +x "$T/n.bin"; x=0; "$T/n.bin" || x=$?
+    [ "$x" -eq 42 ] || fail "names of $n bytes: the accessors read back $x, want 42"
+    nlong=$((nlong + 1))
+done
+[ "$nlong" -eq 4 ] || fail "$nlong of 4 name lengths ran"
 
-echo "PASS preprocessor_scratch_bounds (filename capture bounded at $GUARDS of $USABLE free bytes across $NG loops; #define body bounded on the accumulating position; the #derive struct-name capture and the field/type appender bounded at $DERIVE_GUARDS, and refused at 40 bytes in all four shapes; map declares both)"
+echo "PASS preprocessor_scratch_bounds (filename capture bounded at $GUARDS of $USABLE free bytes across $NG loops; #define body bounded on the accumulating position; the #derive names captured through one growing appender, $nlong lengths up to 5,000 bytes read back; map declares both)"

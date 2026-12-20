@@ -1,0 +1,16 @@
+# tls_refusal_log.txt — 6.7.23: native TLS says in sigil's runtime log why it refused its peer. Each reason
+# silenced or misnamed is caught by the row named here, in tls_native_refusal_log.tcyr (the chain, the name, the
+# certificate message) or tls_native_client_auth.tcyr (whole handshakes).
+# ⚠ An anchor names the module's text as it stands at 6.7.23. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+log_chain_silent lib/tls_native_hs12.cyr _tn_chain_refuse "    _tn_log_cert(ctx, purpose, reason);\n" => "" -> crossos/tls_native_refusal_log.tcyr "  one event"
+log_role_swapped lib/tls_native_hs12.cyr _tn_log_cert "if (purpose == _TN_PURPOSE_CLIENT)" => "if (purpose != _TN_PURPOSE_CLIENT)" -> crossos/tls_native_refusal_log.tcyr "  ...with its reason"
+log_arena_as_refusal lib/tls_native_hs12.cyr _tn_log_unparsed "if (st < 0) {" => "if (st < 0 - 1) {" -> crossos/tls_native_refusal_log.tcyr "  ...at its level"
+log_why_stale lib/tls_native_hs12.cyr _tn_chain_search "        var why = \"its chain does not reach a trusted root\";\n" => "        var why = 0;\n" -> crossos/tls_native_refusal_log.tcyr "  ...with its reason"
+log_nc_as_signature lib/tls_native_hs12.cyr _tn_why_link "if (_x509_link_nc_ok(cur, ca) == 0)" => "if (_x509_link_nc_ok(cur, ca) == 2)" -> crossos/tls_native_refusal_log.tcyr "  ...with its reason"
+log_budget_unsaid lib/tls_native_hs12.cyr _tn_why_budget "    _sigil_why(why, \"verifying its chain takes more work than the limit allows\");\n" => "" -> crossos/tls_native_refusal_log.tcyr "...and says so"
+log_name_silent lib/tls_native_conn.cyr tls_native_client_verify_hostname "    _tn_log_cert(ctx, _TN_PURPOSE_SERVER, \"it does not name this host\");\n" => "" -> crossos/tls_native_refusal_log.tcyr "  one event"
+log_client_sig_silent lib/tls_native_hs13.cyr tls_native_server_recv_client_certverify "    if (vr == TLS_ERR_AUTHN) { _tn_log_sig(ctx, _TN_PURPOSE_CLIENT); }\n" => "" -> crossos/tls_native_client_auth.tcyr "  the server logs one event"
+log_client_sig12_silent lib/tls_native_hs12.cyr - "    if (vr == TLS_ERR_AUTHN) { _tn_log_sig(ctx, _TN_PURPOSE_CLIENT); }\n" => "" -> crossos/tls_native_client_auth.tcyr "  the server logs one event"
+log_clock_as_refusal lib/tls_native_conn.cyr _tn_verify_now "_sigil_log_error(\"tls_native\"" => "_sigil_log_warn(\"tls_native\"" -> crossos/tls_native_client_auth.tcyr "  …at its level"

@@ -114,6 +114,11 @@ refused v04 "$MIX: an f64 here, an integer before it" "V4: a const-context mix i
 refused v05 "$MIX: an f64 here, an integer before it" "V5: a nested if-expression of later f64 consts is reported once" 'const A = if (true) { 1 } else { if (true) { B } else { C } };\nconst B = 1.5;\nconst C = 2.5;\nsyscall(60, A);\n'
 refused v06 "holds a value, not an assignment" "V6: { y += 1 }" "fn f(c): i64 { var y = 0; var x = if (c) { y += 1 } else { 2 }; return x; }$E"
 refused v07 "this one goes on past it" "V7: { 1 2 }" "fn f(c): i64 { var x = if (c) { 1 2 } else { 2 }; return x; }$E"
+# 6.7.23: a branch that reported an error of its own has no kind to differ in: that error is the one. Mutation: `_ie_branch`
+# classifying it all the same -> V14-V16 RED (two errors).
+refused v14 "undefined variable 'zz'" "V14: { zz } beside an f64" "fn f(c): i64 { var x: f64 = if (c) { zz } else { 2.0 }; return 0; }$E"
+refused v15 "undefined variable 'zz'" "V15: ... and in the else branch, beside a small struct" 'struct S1 { v; }\nfn f(c): i64 { var a: S1; a.v = 1; var z = if (c) { a } else { zz }; return 0; }\nsyscall(60, f(1));\n'
+refused v16 "$MIX: an integer here, an f64 before it" "V16: a nested if-expression's mix, beside an integer" "fn f(c): i64 { var x = if (c) { if (c) { 1.5 } else { 2 } } else { 3 }; return 0; }$E"
 # FE (6.7.6, the 6.7.6 review): a u128 `+` / `-` RESULT is a u128 value, refused as the name is (V2) —
 # it compiled and lost its high word (u9.cyr: hi = 0 where 9 is right).
 U8='fn f(c): i64 {\n    var b: u128 = 0;\n    store64(&b + 8, 9);\n    var n = 3;\n    '

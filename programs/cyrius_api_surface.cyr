@@ -195,17 +195,6 @@ fn _sort_entries(): i64 {
     return 0;
 }
 
-# 1 iff `filebuf[q]` ENDS a `#derive(...)` name: whitespace, or end of the line.
-# Mirrors PP_NAMEBOUND / ISDERIVE in src/frontend/lex/pp/include.cyr / derive.cyr — this scanner copies
-# the compiler's derive detection, so it must copy the word boundary too or it
-# reports accessors for a line the compiler reads as a comment. CHANGELOG [6.6.6]
-fn _api_derive_bound(filebuf, q, eol): i64 {
-    if (q >= eol) { return 1; }
-    var b = load8(filebuf + q);
-    if (b == 32 || b == 9 || b == 10 || b == 13) { return 1; }
-    return 0;
-}
-
 fn _is_idstart(c): i64 {
     if (c >= 65) { if (c <= 90) { return 1; } }
     if (c >= 97) { if (c <= 122) { return 1; } }
@@ -334,22 +323,51 @@ fn _asf_arr(b, p, end): i64 {
     return p + 1;
 }
 
-# A field type after `:` — ident, optionally `<` ident `>` (PP_DTYPE).
+# A field type after `:` (PP_DTYPE, PP_DPTR): any `*`s, then an ident with an optional `<..>`, or behind a `*` a `fn( .. ): R`.
+# ⛔ 6.7.23 — it read one ident and at most one more in `<..>`, so a `*T`, a `Vec<Vec<T>>` or a `Pair<A, B>` stopped the walk and
+# the accessors of every field after it were in no snapshot. CHANGELOG [6.7.23]
 fn _asf_type(b, p, end): i64 {
     p = _asf_triv(b, p, end);
+    var stars = 0;
+    while (p < end && load8(b + p) == 42) { stars = stars + 1; p = _asf_triv(b, p + 1, end); }
     if (p >= end) { _asf_stop = 1; return end; }
     if (_is_idstart(load8(b + p)) == 0) { _asf_stop = 1; return end; }
-    p = _asf_ident(b, p, end);
+    var e = _asf_ident(b, p, end);
+    if (stars > 0 && _drv_is(b, p, e - p, "fn") == 1) { return _asf_fnptr(b, e, end); }
+    var q = _asf_triv(b, e, end);
+    if (q >= end) { return e; }
+    if (load8(b + q) != 60) { return e; }
+    return _asf_group(b, q, end, 60, 62);
+}
+
+# Past the group whose opening byte `o` is at p, `c` its closing one (a `#` comment inside is no bracket).
+fn _asf_group(b, p, end, o, c): i64 {
+    var d = 0;
+    while (p < end) {
+        p = _asf_triv(b, p, end);
+        if (p >= end) { break; }
+        if (load8(b + p) == o) { d = d + 1; }
+        if (load8(b + p) == c) { d = d - 1; if (d == 0) { return p + 1; } }
+        p = p + 1;
+    }
+    _asf_stop = 1;
+    return end;
+}
+
+# Past a `*fn`'s list and its `: R`, from just past the `fn` (PP_DFNPTR).
+fn _asf_fnptr(b, p, end): i64 {
     var q = _asf_triv(b, p, end);
     if (q >= end) { return p; }
-    if (load8(b + q) != 60) { return p; }
+    if (load8(b + q) != 40) { return p; }
+    p = _asf_group(b, q, end, 40, 41);
+    q = _asf_triv(b, p, end);
+    if (q >= end) { return p; }
+    if (load8(b + q) != 58) { return p; }
     q = _asf_triv(b, q + 1, end);
-    if (q >= end) { _asf_stop = 1; return end; }
-    if (_is_idstart(load8(b + q)) == 0) { _asf_stop = 1; return end; }
-    q = _asf_triv(b, _asf_ident(b, q, end), end);
-    if (q >= end) { _asf_stop = 1; return end; }
-    if (load8(b + q) != 62) { _asf_stop = 1; return end; }
-    return q + 1;
+    if (q < end && load8(b + q) == 40) { return _asf_group(b, q, end, 40, 41); }
+    p = _asf_type(b, q, end);
+    if (p - q == 3 && _drv_is(b, q, 3, "dyn") == 1) { return _asf_type(b, p, end); }
+    return p;
 }
 
 # An enum member's value after `=` — optional `-`, then a number / identifier or a char
@@ -447,19 +465,27 @@ fn _asf_kw(b, p, n, lit, k): i64 {
 }
 
 # The declaration a `#derive` block sits on, at `p` (its first byte). `first` is the ENTRY
-# directive (the first `#derive` line: 1 Serialize, 2 Deserialize, 4 accessors) and
+# directive (the first `#derive` line: 1 Serialize, 2 Deserialize, 4 accessors, 8 Debug) and
 # `stacked` the OR of the ones below it. Returns the position after the body's `}`, or -1
 # when the declaration is not one the compiler accepts (it refuses the build).
 #
 # Which families are emitted is the ENTRY handler's rule (PP_DERIVE_SERIALIZE / _DESER /
-# _ACCESSORS): the codecs for a Serialize or Deserialize entry, or an accessors entry with
-# Serialize OR Deserialize stacked; the accessors for an accessors entry, or any entry with
-# accessors stacked — and, since 6.6.10, never for an ENUM: the compiler refuses the build
-# (PP_DERIVE_ACC_ENUM), so this returns -1 and lists nothing. (Before 6.6.10 an accessors
+# _ACCESSORS / _DEBUG): a family is emitted when any of the lines asks for it, but the accessors, since 6.6.10,
+# never for an ENUM: the compiler refuses the build (PP_DERIVE_ACC_ENUM), so this returns -1 and lists nothing. (Before 6.6.10 an accessors
 # entry ignored a stacked Deserialize and an enum got per-member "field" accessors; this
 # mirrored both, and the gate pinned them. The gate goes red when the two differ.)
 # CHANGELOG [6.6.10]
-fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
+# 6.7.23 (D28): `opts`, the lines' options merged (DERIVE_LINE's bits). `writer` lists the writers alone; with a
+# `#derive(Deserialize)` on the same declaration the compiler refuses the build (_pp_dwriter_both). D23: `array` has no
+# pairs form, and on an enum the build is refused (_pp_dopt_kind). D25: `validate` adds `_try_from_json_str`; on a plain
+# enum, or with `writer`, the build is refused. D27, D26: `serde_floats` and `matrix` add no name; on a plain enum, and
+# `matrix` on any, the build is refused. D24: `names` adds none; on a struct the build is refused. An `enum E: union`
+# (PP_DTAG_BODY) has a plain enum's names: no pairs form. D29: Debug is one fn, `_debug(p, sb, alternate)`, a struct's and an
+# enum's; D30: its `name` adds none, and on an enum the build is refused. CHANGELOG [6.7.23]
+fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked, opts) {
+    var wo = opts & 1;
+    if (wo == 1 && ((first | stacked) & 2) != 0) { return 0 - 1; }
+    if (wo == 1 && (opts & 8) != 0) { return 0 - 1; }
     var is_public = 0;
     if (_asf_kw(b, p, n, "public", 6) == 1) { is_public = 1; p = _asf_triv(b, p + 7, n); }
     elif (_asf_kw(b, p, n, "pub", 3) == 1) { is_public = 1; p = _asf_triv(b, p + 4, n); }
@@ -472,10 +498,16 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
     p = _asf_ident(b, p, n);
     var nlen = p - name;
     if (nlen == 0) { return 0 - 1; }
-    # PP_DERIVE_HEADER: an enum's optional `: stack`, then the `{`.
+    # PP_DERIVE_HEADER: an enum's optional `: stack` or (6.7.23) `: union`, then the `{`.
+    var is_union = 0;
     p = _asf_triv(b, p, n);
     if (is_enum == 1 && p < n) {
-        if (load8(b + p) == 58) { p = _asf_triv(b, _asf_ident(b, _asf_triv(b, p + 1, n), n), n); }
+        if (load8(b + p) == 58) {
+            p = _asf_triv(b, p + 1, n);
+            var m = _asf_ident(b, p, n);
+            is_union = _drv_is(b, p, m - p, "union");
+            p = _asf_triv(b, m, n);
+        }
     }
     if (p >= n) { return 0 - 1; }
     if (load8(b + p) != 123) { return 0 - 1; }
@@ -485,20 +517,34 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
     if (first == 4 || (stacked & 4) != 0) { acc = 1; }
     # PP_DERIVE_ACC_ENUM: accessors on an enum refuse the build, whatever the visibility.
     if (is_enum == 1 && acc == 1) { return 0 - 1; }
+    # `array` and `matrix` are a struct's; `validate` and `serde_floats` an `enum E: union`'s too
+    if (is_enum == 1 && (opts & 34) != 0) { return 0 - 1; }
+    if (is_enum > is_union && (opts & 24) != 0) { return 0 - 1; }
+    if (is_enum == 0 && (opts & 4) != 0) { return 0 - 1; }
+    if (is_enum == 1 && (opts & 64) != 0) { return 0 - 1; }
     # In a `private` file only a `public` declaration's generated fns are public (the
     # emitters prefix `public ` exactly when `_pp_decl_public` is set).
     if (_asf_file_private == 1 && is_public == 0) { return close + 1; }
     var codecs = 0;
-    if (first == 1 || first == 2) { codecs = 1; }
-    if (first == 4 && (stacked & 3) != 0) { codecs = 1; }
+    if (((first | stacked) & 3) != 0) { codecs = 1; }
+    if (((first | stacked) & 8) != 0) {   # PP_DERIVE_DEBUG_BODY
+        _push_synthesized(module_off, module_len, name, b + name, nlen, "_debug", 0, 0, 3);
+    }
     if (codecs == 1) {
         # PP_DERIVE_SERIALIZE_BODY: `_to_json(ptr, sb)`, `_to_json_a(a, ptr, sb)` (6.7.21's a8; an enum's
-        # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY) has no
-        # pairs form.
+        # `_to_json_a(a, v, sb)`), `_from_json(pairs)`, `_from_json_str(json)`; an enum (PP_DERIVE_ENUM_BODY,
+        # PP_DTAG_BODY) has no pairs form.
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json", 0, 0, 2);
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_to_json_a", 0, 0, 3);
-        if (is_enum == 0) { _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1); }
+    }
+    if (codecs == 1 && wo == 0) {
+        if (is_enum == 0 && (opts & 2) == 0) {
+            _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json", 0, 0, 1);
+        }
         _push_synthesized(module_off, module_len, name, b + name, nlen, "_from_json_str", 0, 0, 1);
+        if ((opts & 8) != 0) {
+            _push_synthesized(module_off, module_len, name, b + name, nlen, "_try_from_json_str", 0, 0, 1);
+        }
     }
     if (acc == 1) {
         # PP_DERIVE_FIELDS: identifiers and trivia, token by token; a shape it does not know
@@ -635,8 +681,11 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
     _scan_fns(filebuf, filelen, module_off, module_len);
     var pos = 0;
     var st = 0;          # the lexical state at `pos` — 0 code, 1/2 inside a string (_asf_lexst)
-    var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4), 0 = none
+    var d_first = 0;     # the pending `#derive` block's ENTRY directive (1/2/4/8), 0 = none
     var d_stacked = 0;   # the directives stacked below it
+    var d_opts = 0;      # ... and the options of them all
+    var d_bad = 0;       # 1 = one of its lines is refused, and the build with it
+    var dl[136];          # DERIVE_LINE's record
     while (pos < filelen) {
         var line_start = pos;
         var eol = pos;
@@ -658,37 +707,34 @@ fn _scan_file(filebuf, filelen, module_off, module_len) {
             if (memeq(filebuf + line_start, "include ", 8) == 1) { pos = eol + 1; continue; }
         }
         if (st == 0) {
-            # A `#derive(...)` line (ISDERIVE / ISDERIVE_DE / ISDERIVE_ACC, at the first
-            # non-blank, with the v6.6.6 word boundary — see _api_derive_bound). The FIRST one
-            # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG).
-            var dflag = 0;
-            if (eol - p >= 18) {
-                if (memeq(filebuf + p, "#derive(Serialize)", 18) == 1) {
-                    if (_api_derive_bound(filebuf, p + 18, eol) == 1) { dflag = 1; }
-                }
-                if (memeq(filebuf + p, "#derive(accessors)", 18) == 1) {
-                    if (_api_derive_bound(filebuf, p + 18, eol) == 1) { dflag = 4; }
-                }
-            }
-            if (eol - p >= 20) {
-                if (memeq(filebuf + p, "#derive(Deserialize)", 20) == 1) {
-                    if (_api_derive_bound(filebuf, p + 20, eol) == 1) { dflag = 2; }
-                }
-            }
-            if (dflag != 0) {
+            # A `#derive(...)` line, at the first non-blank, read by the compiler's own reader
+            # (src/frontend/lex/derive_line.cyr DERIVE_LINE; a hand copy until 6.7.23). The FIRST one
+            # is the entry; the rest are stacked flags (PP_DERIVE_SKIPDIRS / PP_DERIVE_FLAG). One the
+            # compiler refuses lists nothing of its declaration. CHANGELOG [6.7.23]
+            var dr = DERIVE_LINE(filebuf, p, filelen, &dl);
+            if (dr == 2) { d_bad = 1; if (d_first == 0) { d_first = 16; } }
+            if (dr == 1) {
+                var dflag = load64(&dl);
+                # `names`, `validate` or `name` on two of its lines: refused (the compiler's _pp_dopts_add)
+                if ((d_opts & load64(&dl + 8) & 76) != 0) { d_bad = 1; }
+                d_opts = d_opts | load64(&dl + 8);
                 if (d_first == 0) { d_first = dflag; } else { d_stacked = d_stacked | dflag; }
-                pos = eol + 1;
-                continue;
             }
+            if (dr != 0) { pos = eol + 1; continue; }
             if (d_first != 0) {
                 # Blank and `#` lines between the directives and the declaration are skipped —
                 # consumed whole, as PP_DERIVE_SKIPDIRS does, so the state stays 0 (code).
                 if (p == eol) { pos = eol + 1; continue; }
                 if (load8(filebuf + p) == 35) { pos = eol + 1; continue; }
-                var post = _scan_derive_decl(filebuf, filelen, module_off, module_len,
-                  p, d_first, d_stacked);
+                var post = 0 - 1;
+                if (d_bad == 0) {
+                    post = _scan_derive_decl(filebuf, filelen, module_off, module_len,
+                      p, d_first, d_stacked, d_opts);
+                }
                 d_first = 0;
                 d_stacked = 0;
+                d_opts = 0;
+                d_bad = 0;
                 if (post >= 0) {
                     # The declaration's own braces were consumed here; resume after its `}`,
                     # in code (_asf_body_close found that `}` in state 0).

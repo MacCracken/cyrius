@@ -37,6 +37,10 @@ trait Big { fn size(self): i64; fn tenfold(self): i64 { return self.size() * 10;
 trait Wide { fn size(self): i64; fn hundred(self): i64 { return self.size() * 100; } }
 impl Big for R { fn size(self): i64 { return self.n + 1; } }
 impl Wide for R { fn size(self): i64 { return self.n + 2; } }
+# 6.7.23: the same two for a scalar — `self.size()` in the impl was "no struct type in scope for 'self'" (its name's
+# scratch copy was read while the trait-qualified one was written over it).
+impl Big for i64 { fn size(self): i64 { return self + 1; } }
+impl Wide for i64 { fn size(self): i64 { return self + 2; } }
 
 trait Named { fn name(self): i64; }
 impl Named for Q { fn name(self): i64 { return 1; } }
@@ -70,6 +74,8 @@ fn run(): i64 {
     assert_eq(R_Wide_size(r), 6, "a collision: each trait's method by its qualified name (Wide)");
     assert_eq(r.tenfold(), 50, "Big's default calls self.size() -> Big's own size");
     assert_eq(r.hundred(), 600, "Wide's default calls self.size() -> Wide's own size");
+    assert_eq(i64_tenfold(4), 50, "a collision on a scalar: Big's default calls Big's size");
+    assert_eq(i64_hundred(4), 600, "a collision on a scalar: Wide's default calls Wide's size");
     assert_eq(q.name(), 2, "an inherent method wins the plain name over a trait's");
     assert_eq(Q_Named_name(q), 1, "the trait's method stays reachable qualified");
     var ra = R { 7 };

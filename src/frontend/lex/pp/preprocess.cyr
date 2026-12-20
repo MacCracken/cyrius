@@ -153,9 +153,7 @@ fn _bnd_lead_line(base, p, q, n): i64 {
     }
     if (PP_DISDIR(base, q, n) == 1) { return 0; }
     if (LEXATTRWORD(base, q, n) != 0) { return 0; }
-    if (ISDERIVE(base, q, n) == 1) { return 0; }
-    if (ISDERIVE_DE(base, q, n) == 1) { return 0; }
-    if (ISDERIVE_ACC(base, q, n) == 1) { return 0; }
+    if (_pp_dkind(base, q, n) != 0) { return 0; }
     return 1;
 }
 

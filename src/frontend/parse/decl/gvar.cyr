@@ -98,7 +98,7 @@ fn _gv_shape_err(S, noff): i64 {
     _ew("error:", 6);
     _err_head(S);
     _ew(": global '", 10);
-    PRSTR(S + 0xEC00000 + noff);
+    PRSTR(S + 0xEC00000 + _mod_wname(S, noff));
     _ew("' redeclared with a different type or size (a global has one definition; rename one)\n", 85);
     _had_error = 1;
     return 0;
@@ -167,7 +167,7 @@ fn _gv_fold_peek(S, vi, ti, b): i64 {
 # fold, stamp it and count it. Returns the slot.
 fn _gv_reg8(S, noff, ty, ti): i64 {
     var vi = GVCNT(S);
-    S64(_varn_base + vi * 8, noff);
+    S64(_varn_base + vi * 8, _mod_dname_at(S, noff, ti));
     S64(_vars_base + vi * 8, 8);
     if (ty != 0) { SVTYPE(S, vi, ty); }
     var gi = _gv_fold(S, vi, ti);
@@ -201,12 +201,18 @@ fn _gv_reg8(S, noff, ty, ti): i64 {
 # included: it wins whole. CHANGELOG [6.6.16]
 # 6.7.16: and marks it with bit 43 — a scalar constant came after it, so a later list's seed is that
 # constant's static init, not this entry's fold (_gai_seed). CHANGELOG [6.7.16]
-fn _gv_supersede(S, noff, lists): i64 {
+# `rn` = the name the declaration is registered under (`noff` itself below no `mod`).
+fn _gv_supersede(S, noff, rn, lists): i64 {
     if (_gvx_m == 0) { return 0; }
     var e = _nm_get(S, _gvx_m, noff);
     while (e != 0) {
         var v = load64(_gvx_rec + (e - 1) * 8);
         var a = _gvt(S) + (v >> 2) * 8;
+        # 6.7.23: the list is by the name as WRITTEN, and two modules' `cnt` are two globals (the other readers of
+        # the list check the entry's slot)
+        if (_mod_on == 1) {
+            if (_mod_dname_at(S, noff, _gv_tok(L64(a))) != rn) { e = load64(_gvx_nxt + (e - 1) * 8); continue; }
+        }
         var keep = 0;
         if (lists == 1) { keep = _gai_is_list(S, _gv_tok(L64(a))); }
         if (keep == 0) { S64(a, L64(a) | ((1 << (v & 3)) << 40)); }
@@ -335,7 +341,7 @@ fn _gv_store(S, vi): i64 {
 # constant prestore runs with no expression parsed. CHANGELOG [6.7.6]
 fn _gvi_store(S, vi): i64 {
     if (GVW128(S, vi) == 1) { _w128_init_place(S, 2, vi); _gv_slvar(S, vi); return 0; }   # 6.7.6 (D2)
-    _f32_init_round(S, GVTYPE(S, vi));
+    _flt_slot(S, GVTYPE(S, vi));   # 6.7.23 (D2): an f32 into an `f64` global widens
     _gv_store(S, vi);
     _gv_slvar(S, vi);
     return 0;
@@ -534,12 +540,13 @@ fn _gv_ufv(S, sti, typed): i64 {
     while (TOKTYP(S, ti) == 7 || TOKTYP(S, ti) == 10) { ti = ti + 1; }
     var t = TOKTYP(S, ti);
     if (t == 61) { return 1; }
-    if (_NEG_INTRIN_KIND(t) != 0) { return 1; }
+    if (_NEG_INTRIN_KIND(t) != 0) { return _NEG_INTRIN_KIND(t); }
     if (t != 2) { return 0; }
     if (TOKTYP(S, ti + 1) == 10) {
         var fi = FINDFN(S, TOKVAL(S, ti));
         if (fi < 0) { return 0; }
         if (GFRS(S, fi) == 0 - 9) { return 1; }
+        if (GFRS(S, fi) == 0 - 10) { return 2; }
         return 0;
     }
     if (TOKTYP(S, ti + 1) != 5) { if (TOKTYP(S, ti + 1) != 11) { return 0; } }
@@ -549,7 +556,7 @@ fn _gv_ufv(S, sti, typed): i64 {
     if (vi < 0) { return 0; }
     var gt = GVTYPE(S, vi);
     if (gt == F64_TYID) { return 1; }
-    if (gt == F32_TYID) { return 1; }
+    if (gt == F32_TYID) { return 2; }
     return GGFI(S, vi);
 }
 # ⛔ 6.6.11 — AN UNTYPED `var` COPIED FROM A DECLARED f64 / f32 VALUE STAYED i64. `var t = p.y;`
@@ -560,18 +567,61 @@ fn _gv_ufv(S, sti, typed): i64 {
 # F64/F32. Deliberately NARROW: a literal (`var z = 0.0;`), a float builtin (`f64_sqrt(u)`) and
 # any arithmetic stay untyped — inferring those would turn `==` / `<` on existing code into
 # float compares (NaN, ±0). Returns the type to stamp, else 0. CHANGELOG [6.6.11]
+# ⛔ 6.7.23 (f7 of 6.7.22's round, the user's decision, 2026-12-18) — AND FROM A DECLARED f64 / f32 ELEMENT: `var x =
+# a[i];`, over an array, a `*T` name or field, an array field, held an integer, so `x * 2.0` was integer arithmetic on
+# the element's bits where `var x = s.y;` is an f64. Agent defaults beside it, each the same copy in another spelling: a
+# dereference (`var x = *p;` — `*p` is `p[0]`; through a `*f64` the value is an untyped word, so the type is the
+# pointee's, `_flt_ptee`), a chain through a call (`f()[i]`, `s.m().y`) and parentheses round the whole. An operator, a
+# unary minus or a builtin still gives no type. CHANGELOG [6.7.23]
 fn _decl_float_copy(S, ti, end): i64 {
     var t = GESTYPE(S);
+    ti = _ie_unparen(S, ti, end);
+    end = _ie_pe;
+    if (TOKTYP(S, ti) == 8) {
+        if (_gz_split(S, ti, end) != 0 - 1) { return 0; }
+        if (t == 0) { t = _flt_kty(_flt_ptee(S, ti + 1, end)); }
+    } elif (_flt_chain(S, ti, end) == 0) { return 0; }
     if (t != F64_TYID) { if (t != F32_TYID) { return 0; } }
-    if (TOKTYP(S, ti) != 2) { return 0; }
-    ti = ti + 1;
-    while (ti < end) {
-        if (TOKTYP(S, ti) != 41) { return 0; }
-        if (TOKTYP(S, ti + 1) != 2) { return 0; }
-        ti = ti + 2;
-    }
-    if (ti != end) { return 0; }
     return t;
+}
+# 1 = [a, e) is a name, then `.field`, `[..]`, `(..)` / `<..>(..)` steps, the last one a field or an element (a call's
+# own result is its declared return's, `_var_rhs_csid`).
+fn _flt_chain(S, a, e): i64 {
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var i = a + 1;
+    var ok = 1;
+    while (i < e) {
+        var t = TOKTYP(S, i);
+        if (t == 41) { i = i + 2; ok = 1; }
+        elif (t == 28) { i = _gz_close(S, i, e) + 1; ok = 1; }
+        else {
+            if (t == 19) { i = _gcall_open(S, i - 1); t = 0; if (i > 0) { t = TOKTYP(S, i); } }
+            if (t != 10) { return 0; }
+            i = _gz_close(S, i, e) + 1;
+            ok = 0;
+        }
+    }
+    if (i != e) { return 0; }
+    return ok;
+}
+# The float kind (1 f64, 2 f32, 0 none) of what the pointer [a, e) points at, from its declared type; or of the variable
+# it is the address of (`*(&x)`).
+fn _flt_ptee(S, a, e): i64 {
+    var w = _hl_pw(S, a, e);
+    if (w > 0) { return _flt_ek((w >> 40) & 0xFF); }
+    return _flt_ek(_amp_ew(S, a, e));
+}
+# ... of element descriptor `ed`.
+fn _flt_ek(ed): i64 {
+    var k = _ek_fk(ed);
+    if (k > 2) { return 0; }
+    return k;
+}
+# A float kind's type, 0 for none.
+fn _flt_kty(k): i64 {
+    if (k == 1) { return F64_TYID; }
+    if (k == 2) { return F32_TYID; }
+    return 0;
 }
 # The same judgement for a global at REGISTRATION, where no code has been emitted and the shape
 # decides: `= G ;` with G an f64 / f32 global, or `= G.f(.f)* ;` through a struct global whose
@@ -821,7 +871,7 @@ fn _vecg_init_ok(S, has, v, noff, rhs): i64 {
 # A value-form read or write of global `vi`: refused when it is a vector global (see above).
 fn _vecg_refuse(S, vi): i64 {
     if (GVVEC(S, vi) == 0) { return 0; }
-    ERR_IDENT(S, "vector global ", L64(_varn_base + vi * 8), " is read and written through its address (`&g` with a `*_ptr` form); a value-form vector is a local", 0 - 1);
+    ERR_IDENT(S, "vector global ", _mod_wname(S, L64(_varn_base + vi * 8)), " is read and written through its address (`&g` with a `*_ptr` form); a value-form vector is a local", 0 - 1);
     return 1;
 }
 # ⛔ 6.7.16 — `var c: S;` AT TOP LEVEL (PARSE_VAR, after the first statement; an uninitialized struct or vector, which
@@ -1124,7 +1174,7 @@ fn _var_paren_refd(S, st): i64 {
 fn _gv_dup_folded(S, noff, has, v, is_struct): i64 {
     if (has == 0) { return 0; }
     if (is_struct != 0) { return 0; }
-    var pi = _findvar_core(S, noff);
+    var pi = _findvar_raw(S, noff);
     if (pi < 0) { return 0; }
     if (GVENUMID(S, pi) != 0) { return 0; }
     if (_vcst_ix(S, pi) >= 0) { return 0; }
@@ -1189,7 +1239,8 @@ fn PARSE_GVAR_REG(S): i64 {
     var noff = PEEKV(S);
     _RSV_INTRINSIC_DECL(S, noff, GTI(S), 0);   # 6.6.20: a global `var sizeof` / `mulh64` / `fncallN`
     # 6.7.2 (B1): one top-level name is a const OR a global, never both.
-    if (_cst_n > 0) { if (_cst_find(S, noff) >= 0) { ERR_IDENT(S, "", noff, " is already declared as a top-level const", 0 - 1); } }
+    var rn = _mod_dname(S, noff);   # 6.7.23 (D10): what it is registered under, `us_cnt` below `mod us;`
+    if (_cst_n > 0) { if (_cst_find_raw(S, rn) >= 0) { ERR_IDENT(S, "", noff, " is already declared as a top-level const", 0 - 1); } }
     STI(S, GTI(S) + 1);
     _dt_ann1(S);   # 6.7.17: `var a: i64, b = f();` refused, its annotation stepped
     # v6.6.0 — TOP-LEVEL DESTRUCTURE, pass 1. `var t, v = f();` is the only correct way to
@@ -1309,7 +1360,7 @@ fn PARSE_GVAR_REG(S): i64 {
     # 6.6.6: _findvar_core, not FINDVAR — "does this name already exist?" asked while
     # REGISTERING this global is not a reference to the prior one, and running the cross-file
     # `private` check here refused a file its own re-declaration. See _findvar_core.
-    if (_findvar_core(S, noff) >= 0) { sit_shadow = 1; }
+    if (_findvar_raw(S, rn) >= 0) { sit_shadow = 1; }
     if (PEEKT(S) == 4) {
         STI(S, GTI(S) + 1);
         # v5.9.33: only treat this as a struct-typed gvar if the RHS is a real struct
@@ -1373,10 +1424,11 @@ fn PARSE_GVAR_REG(S): i64 {
     # ABI offset (patra `DbOff.DB_PATH`). Hard-error. An int-literal shadow stays a
     # CHKDUPVAL warning above (e.g. chrono's harmless `var CLOCK_MONOTONIC = 1`
     # aliasing the syscall enum, same value). See CHK_ENUM_SHADOW in parse/types/lookup.cyr.
-    if (chk_has == 0) { CHK_ENUM_SHADOW(S, noff); }
+    if (chk_has == 0) { CHK_ENUM_SHADOW(S, rn); }
+    if (rn != noff) { _mod_enum_chk(S, noff, rn, chk_has, chk_lit); }   # 6.7.23: inside the file both are `A`
     # Register
     var vcnt = GVCNT(S);
-    S64(_varn_base + vcnt * 8, noff);
+    S64(_varn_base + vcnt * 8, rn);
     if (is_struct == 1) {
         S64(_vars_base + vcnt * 8, STRUCTSZ(S, ssid - 1));
         SVTYPE(S, vcnt, ssid);
@@ -1431,8 +1483,8 @@ fn PARSE_GVAR_REG(S): i64 {
     # (_gv_dup_later). The cursor is still the declaration's `=`.
     var gpi = _gv_fold_peek(S, vcnt, sti, ann_bool);
     if (_gv_dup_later(S, gpi, cf_has * (1 - is_struct), cf_val) == 0) {
-        if (chk_has == 1 && sit_shadow == 1) { CHKDUPVAL(S, noff, chk_lit); }
-        if (chk_has == 0 && sit_shadow == 1) { _gv_dup_folded(S, noff, cf_has, cf_val, is_struct); }   # 6.7.14
+        if (chk_has == 1 && sit_shadow == 1) { CHKDUPVAL(S, rn, chk_lit); }
+        if (chk_has == 0 && sit_shadow == 1) { _gv_dup_folded(S, rn, cf_has, cf_val, is_struct); }   # 6.7.14
     }
     var gvi = _gv_fold_b(S, vcnt, sti, ann_bool);   # 6.6.6: a redeclaration reuses the global's slot; 6.7.14: + bool
     _gz_reg(S, gvi, is_struct, ssid, ann_sid, rhs_ti);   # 6.7.10 (B7-1g): judged at the end of pass 1
@@ -1460,7 +1512,7 @@ fn PARSE_GVAR_REG(S): i64 {
         if (cf_has == 1 && is_struct == 0) {
             sit_lit = 1;
             sit_val = cf_val;
-            _gv_supersede(S, noff, 0);
+            _gv_supersede(S, noff, rn, 0);
         }
     }
     # v5.11.64: static-init path — record literal value, skip gvar_toks

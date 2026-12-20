@@ -1,0 +1,276 @@
+# unicode_decode_strict.tcyr — 6.7.23: lib/unicode and lib/regex.cyr read UTF-8 strictly.
+#
+# WHY. The decoder took overlong forms, surrogates, values past U+10FFFF and leads up to F7, and gave
+# a character cut short one U+FFFD for each byte. It refuses them now, one U+FFFD a maximal subpart
+# (the Unicode Standard, chapter 3; Rust's String::from_utf8_lossy).
+# Strictness opened two traps, both from telling a bad sequence by its length: a 4-byte character cut
+# after 3 bytes is as long as the U+FFFD it becomes, so str_normalize would have copied the bad bytes
+# through, and regex_compile_a would have taken them for a pattern. The decoder's sign says it now.
+# (issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+# CHANGELOG [6.7.23]
+#
+# The expected answers are this file's own: a table of the second byte's range for each lead (the
+# Standard's table 3-7), walked by a loop, where the library has a chain of ifs.
+#
+# Rows
+#   D   every text of 1 and 2 bytes, and of 4 from 26 boundary bytes, whole and cut after each
+#       byte: each step, the answer past the end, the validity check
+#   S   every text of 4 from 14 bytes, one a class: str_lower / str_upper_unicode, the four normal
+#       forms and a code-point regex give what they give the same text with its U+FFFDs written out;
+#       both passes of the case mapping agree, and nothing is written past what was counted
+#   T   the two traps by name, and the filed shapes
+# cxvm interprets: there D and S take 1 text in 101.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/utf8.cyr"
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/normalize.cyr"
+include "lib/regex.cyr"
+
+alloc_init();
+
+# The second byte's range for a lead: lead from, to, the character's bytes, second from, to.
+var ds_leads: i64[45] = {
+    0x00, 0x7F, 1, 0, 0,
+    0xC2, 0xDF, 2, 0x80, 0xBF,
+    0xE0, 0xE0, 3, 0xA0, 0xBF,
+    0xE1, 0xEC, 3, 0x80, 0xBF,
+    0xED, 0xED, 3, 0x80, 0x9F,
+    0xEE, 0xEF, 3, 0x80, 0xBF,
+    0xF0, 0xF0, 4, 0x90, 0xBF,
+    0xF1, 0xF3, 4, 0x80, 0xBF,
+    0xF4, 0xF4, 4, 0x80, 0x8F
+};
+
+var ds_cp = 0;          # the code point _ds_step read
+
+# The step at p[i .. n): the bytes of the character there, or 0 - the bytes of its bad sequence.
+fn _ds_step(p, i, n): i64 {
+    var b = load8(p + i);
+    ds_cp = 0xFFFD;
+    var r = 0;
+    while (r < 9) {
+        if (b >= ds_leads[r * 5] && b <= ds_leads[r * 5 + 1]) { break; }
+        r = r + 1;
+    }
+    if (r == 9) { return 0 - 1; }
+    var need = ds_leads[r * 5 + 2];
+    var v = b;
+    if (need > 1) { v = b & (0x7F >> need); }
+    var lo = ds_leads[r * 5 + 3];
+    var hi = ds_leads[r * 5 + 4];
+    var k = 1;
+    while (k < need) {
+        if (i + k >= n) { return 0 - k; }
+        var c = load8(p + i + k);
+        if (c < lo || c > hi) { return 0 - k; }
+        v = v * 64 + (c & 63);
+        lo = 0x80;
+        hi = 0xBF;
+        k = k + 1;
+    }
+    ds_cp = v;
+    return need;
+}
+
+# The text p[0 .. n) with each bad sequence written as U+FFFD, at out; its length. ds_bad counts them
+# and ds_first is the first step.
+var ds_bad = 0;
+var ds_first = 0;
+fn _ds_repair(p, n, out): i64 {
+    var i = 0;
+    var o = 0;
+    ds_bad = 0;
+    while (i < n) {
+        var s = _ds_step(p, i, n);
+        if (i == 0) { ds_first = s; }
+        if (s < 0) {
+            store8(out + o, 0xEF); store8(out + o + 1, 0xBF); store8(out + o + 2, 0xBD);
+            o = o + 3;
+            s = 0 - s;
+            ds_bad = ds_bad + 1;
+        } else {
+            memcpy(out + o, p + i, s);
+            o = o + s;
+        }
+        i = i + s;
+    }
+    return o;
+}
+
+var ds_wrong = 0;       # texts with a wrong answer, and the first of them as a number
+var ds_where = 0 - 1;
+var ds_seen = 0;
+fn _ds_miss(p, n): i64 {
+    if (ds_where < 0) { ds_where = (n << 32) | (load32(p) & 0xFFFFFFFF); }
+    ds_wrong = ds_wrong + 1;
+    return 0;
+}
+
+# Is every step over p[0 .. n) the model's, and the validity answer?
+fn _ds_decode(p, n): i64 {
+    ds_seen = ds_seen + 1;
+    var cp = 0;
+    var i = 0;
+    var bad = 0;
+    while (i < n) {
+        var want = _ds_step(p, i, n);
+        if (unicode_decode_utf8(p, i, n, &cp) != want || cp != ds_cp) { return _ds_miss(p, n); }
+        var took = want;
+        if (want < 0) { took = 0 - want; bad = 1; }
+        if (_uc_decode_utf8(p, i, n, &cp) != took || cp != ds_cp) { return _ds_miss(p, n); }
+        i = i + took;
+    }
+    if (i != n) { return _ds_miss(p, n); }
+    if (unicode_utf8_valid(p, n) != 1 - bad) { return _ds_miss(p, n); }
+    return 0;
+}
+
+# The text with the low `n` bytes of `w`, then two continuation bytes past its end: a step that read
+# them would take a character that is not there.
+var ds_text: i64[2];
+fn _ds_set(w, n): i64 {
+    store64(&ds_text, 0x8080808080808080);
+    var i = 0;
+    while (i < n) { store8(&ds_text + i, (w >> (i * 8)) & 255); i = i + 1; }
+    return &ds_text;
+}
+
+# How far to the next text: all of them natively.
+fn _ds_stride(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 101;
+    #endif
+    return 1;
+}
+
+test_group("D: the decoder, at every shape");
+var da = 0;
+while (da < 256) { _ds_decode(_ds_set(da, 1), 1); da = da + 1; }
+assert_eq(ds_wrong, 0, "every byte alone");
+da = 0;
+while (da < 65536) { _ds_decode(_ds_set(da, 2), 2); da = da + _ds_stride(); }
+assert_eq(ds_wrong, 0, "every two bytes");
+# The ends of every range in the table, and the bytes beside them.
+var ds_edges: i64[26] = {
+    0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF,
+    0xE0, 0xE1, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xF8, 0xFF
+};
+var db = 0;
+while (db < 26 * 26 * 26 * 26) {
+    var dw = ds_edges[db % 26] | (ds_edges[db / 26 % 26] << 8) | (ds_edges[db / 676 % 26] << 16)
+    | (ds_edges[db / 17576] << 24);
+    _ds_decode(_ds_set(dw, 4), 4);
+    if (db < 17576) { _ds_decode(_ds_set(dw, 3), 3); }      # each text of three once
+    db = db + _ds_stride();
+}
+assert_eq(ds_wrong, 0, "four bytes and three, each from 26: the ends of every range");
+assert_eq(ds_where, 0 - 1, "the first text with a wrong step (its length, then its bytes)");
+assert_gt(ds_seen, 5000, "texts were read");
+var dc = 7;
+assert_eq(unicode_decode_utf8("A", 1, 1, &dc), 0, "at the end: 0");
+assert_eq(dc, 0xFFFD, "... and U+FFFD");
+assert_eq(unicode_decode_utf8("A", 0 - 1, 1, &dc), 0, "before the start: 0");
+assert_eq(unicode_decode_utf8("\xEF\xBF\xBD", 0, 3, &dc), 3, "a U+FFFD in the text is a character: 3");
+assert_eq(unicode_utf8_valid("", 0), 1, "the empty text is UTF-8");
+assert_eq(unicode_utf8_valid("plain ASCII, past a word\xE2\x82\xAC and on", 31), 1, "ASCII around a character");
+assert_eq(unicode_utf8_valid("plain ASCII, past a word\xE2\x82 and on", 30), 0, "... which cut short is not");
+assert_eq(unicode_utf8_valid("0123456789abcdef\xFF", 17), 0, "a bad byte after two words of ASCII");
+
+# The texts S runs over: 14 bytes, one of each class of the table's bytes, in every order of four.
+var ds_kinds: i64[14] = {
+    0x41, 0x80, 0x90, 0xA0, 0xC0, 0xCC, 0xE0, 0xE1, 0xED, 0xEF, 0xF0, 0xF1, 0xF4, 0xF5
+};
+var ds_fixed: i64[4];       # the repaired text
+var ds_out: i64[8];         # the mapping's two passes
+var ds_grow = 0;            # the most bytes a text of n became, over n: times 12, so it stays whole
+var ds_re = 0;
+
+# 1 when Str a holds what Str b does, NUL-terminated.
+fn _ds_same(a, b): i64 {
+    if (a == 0 || b == 0) { return 0; }
+    if (load8(str_data(a) + str_len(a)) != 0) { return 0; }
+    return str_eq(a, b);
+}
+
+fn _ds_strs(p, n): i64 {
+    if (ds_seen % 1024 == 0) {      # an empty heap, and the program again: the texts are globals
+        alloc_reset();
+        ds_re = regex_compile_a(default_alloc(), "^.", REGEX_UNICODE);
+    }
+    ds_seen = ds_seen + 1;
+    var s = str_new(p, n);
+    var m = _ds_repair(p, n, &ds_fixed);
+    var f = str_new(&ds_fixed, m);
+    var ok = 1;
+    var up = 0;
+    while (up < 2) {
+        memset(&ds_out, 0xA5, 64);
+        var count = _uc_case_map(p, n, 0, up);
+        if (_uc_case_map(p, n, &ds_out, up) != count) { ok = 0; }
+        if (load8(&ds_out + count) != 0xA5) { ok = 0; }
+        if (count * 12 / n > ds_grow) { ds_grow = count * 12 / n; }
+        up = up + 1;
+    }
+    if (_ds_same(str_lower_unicode(s), str_lower_unicode(f)) != 1) { ok = 0; }
+    if (_ds_same(str_upper_unicode(s), str_upper_unicode(f)) != 1) { ok = 0; }
+    var form = 0;
+    while (form < 4) {
+        var r = str_normalize(s, form);
+        if (_ds_same(r, str_normalize(f, form)) != 1) { ok = 0; }
+        elif (unicode_utf8_valid(str_data(r), str_len(r)) != 1) { ok = 0; }
+        form = form + 1;
+    }
+    var took = ds_first;
+    if (took < 0) { took = 0 - took; }
+    var caps: i64[20];
+    if (regex_match_a(default_alloc(), ds_re, p, n, &caps) != 1) { ok = 0; }
+    elif (load64(&caps + 8) != took) { ok = 0; }
+    if (ok == 0) { _ds_miss(p, n); }
+    return 0;
+}
+
+test_group("S: the mappings, the normal forms and a regex, at every shape");
+ds_seen = 0;
+var dd = 0;
+while (dd < 14 * 14 * 14 * 14) {
+    var de = ds_kinds[dd % 14] | (ds_kinds[dd / 14 % 14] << 8) | (ds_kinds[dd / 196 % 14] << 16)
+    | (ds_kinds[dd / 2744] << 24);
+    # Each text once: a shorter one is the same whatever the bytes past it would be.
+    if (dd < 14) { _ds_strs(_ds_set(de, 1), 1); }
+    if (dd < 196) { _ds_strs(_ds_set(de, 2), 2); }
+    if (dd < 2744) { _ds_strs(_ds_set(de, 3), 3); }
+    _ds_strs(_ds_set(de, 4), 4);
+    dd = dd + _ds_stride();
+}
+assert_eq(ds_wrong, 0, "each gives what the text with its U+FFFDs written out gives");
+assert_eq(ds_where, 0 - 1, "the first text with a wrong answer");
+assert_gt(ds_seen, 400, "texts were mapped");
+assert_eq(ds_grow, 36, "the most a text grows is three times: a bad byte to a U+FFFD");
+
+fn _ds_is(got, want, what): i64 {
+    assert_eq(str_eq(got, str_from(want)), 1, what);
+    return 0;
+}
+
+test_group("T: a bad sequence as long as the U+FFFD it becomes");
+var dg = 0;
+while (dg < 4) {
+    _ds_is(str_normalize(str_from("\xF0\x9F\x98"), dg), "\uFFFD", "F0 9F 98 normalizes to one U+FFFD");
+    _ds_is(str_normalize(str_from("a\xF0\x9F\x98b"), dg), "a\uFFFDb", "... inside a text");
+    _ds_is(str_normalize(str_from("\xF0\x9F\x98\u0301"), dg), "\uFFFD\u0301", "... with a mark after it");
+    dg = dg + 1;
+}
+assert_eq(regex_compile_a(default_alloc(), "\xF0\x9F\x98", REGEX_UNICODE), 0, "F0 9F 98 is refused as a pattern");
+assert_eq(regex_compile_a(default_alloc(), "[a-\xF0\x9F\x98]", REGEX_UNICODE), 0, "... and in a class");
+_ds_is(str_lower_unicode(str_from("\xC0\xAF")), "\uFFFD\uFFFD", "an overlong slash is no slash");
+_ds_is(str_normalize(str_from("\xC1\x81"), NFC), "\uFFFD\uFFFD", "an overlong A is no A");
+_ds_is(str_normalize(str_from("\xED\xA0\x80"), NFC), "\uFFFD\uFFFD\uFFFD", "a surrogate is not copied through");
+_ds_is(str_upper_unicode(str_from("\xF4\x90\x80\x80")), "\uFFFD\uFFFD\uFFFD\uFFFD", "past U+10FFFF");
+_ds_is(str_upper_unicode(str_from("\xE2\x82")), "\uFFFD", "a character cut short is one U+FFFD");
+_ds_is(str_lower_unicode(str_from("\xE2\x82\xAC")), "\u20AC", "a whole one is itself");
+
+var r = assert_summary();

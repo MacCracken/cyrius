@@ -36,9 +36,9 @@
 #      f32 beside f64, a nested derived struct, accessors stacked, `#derive(Deserialize)`; each
 #      through `_to_json`, `_from_json_str` and the pairs form) on x86_64 (default, IR=1, IR=3, DCE=1),
 #      aarch64 and PE — no cx leg: the cx compiler's code buffer overflows on lib/bayan.cyr (a filed cx
-#      issue) — every leg the x86 run's total (floor 113); S2 a `u64` field stays outside the codecs,
-#      as through 6.7.9 (refused: u64_to_json / u64_from_json undefined, nothing else); S3 the same
-#      program with a u32 builds and round-trips (exit 29)
+#      issue) — every leg the x86 run's total (floor 113); S2 a `u64` field round-trips at 2^64 - 1 and 2^63,
+#      unsigned (6.7.23's agent default a12: refused through 6.7.22, u64_to_json / u64_from_json
+#      undefined); S3 the same program with a u32 builds and round-trips (exit 29)
 #
 # MUTATION LEDGER (2026-10-12; each a scratch copy of the tree with the one change, its compiler built
 # from that copy, this gate run from the copy with CYCC=<that compiler>):
@@ -74,7 +74,7 @@
 #   M24 PP_DFIELD_FLT not answering f32 (the f32 arm dropped) -> RED 6: S1 x6 (undefined f32_to_json)
 #   M25 the `_dfb` pre-scan counting f64 only        -> RED 6: S1 x6 (undefined variable '_dfb': a struct
 #                                                      whose only float is an f32)
-#   M23u PP_DFIELD_INT without the u64 exclusion     -> RED 1: S2 (a u64 field builds, written signed)
+#   M23u PP_DSER_FIELD's u64 arm dropped (6.7.23)    -> RED 1: S2 (written signed)
 #   M23d the decoders' f32 store without f32_from (store32 of the f64 bits) -> RED 6: S1 x6 (35 checks)
 # The B7-2 review fix (2026-10-12, the same method): a struct VALUE global under 8 B as an operator's
 # operand (`OGA + OGB` with `C4` / `C3` / `{ u16; u16 }` / `{ f32 }` / `{ i32 }` globals) dispatches:
@@ -272,17 +272,17 @@ else
         else ok "S1 $leg: $LAST"; fi
     done
 fi
-# S2: a u64 field stays outside the codecs, as through 6.7.9 — no unsigned 64-bit printer, and
-# `str_builder_add_int` would write 2^63 and over as negative. Refused by the undefined-function
-# check, naming u64_to_json / u64_from_json and nothing else. S3 is the same program with u32: it builds.
+# S2: a u64 field is written unsigned (6.7.23: `_cy_enc_u64`; `str_builder_add_int` writes 2^63 and over as
+# negative) and read back exactly, by both decoders. S3 is S1's shape with u32.
 SHDR='include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fmt.cyr"\ninclude "lib/vec.cyr"\ninclude "lib/hashmap.cyr"\ninclude "lib/result.cyr"\ninclude "lib/fnptr.cyr"\ninclude "lib/io.cyr"\ninclude "lib/math.cyr"\ninclude "lib/bayan.cyr"\n'
 SBODY='fn main(): i64 { alloc_init(); var w = W { 7, 9 }; var sb = str_builder_new(); W_to_json(&w, sb); var s = str_builder_build(sb); var r = W_from_json_str(str_data(s)); return load32(r) + load64(r + sizeof(W) - 8) + str_len(s); }\nsyscall(60, main());\n'
-printf "${SHDR}"'#derive(Serialize)\nstruct W { a: u64; n; }\n'"${SBODY}" > "$D/s2.cyr"
+printf "${SHDR}"'#derive(Serialize)\nstruct W { a: u64; b: u64; n; }\nfn tx(p): i64 { var sb = str_builder_new(); W_to_json(p, sb); return str_builder_build(sb); }\nfn main(): i64 { alloc_init(); var w = W { 0 - 1, 1 << 63, 9 }; var s = tx(&w); str_println(s); var r = W_from_json_str(str_cstr(s)); var q = W_from_json(bayan_json_parse(s)); if (str_eq(tx(r), s) == 0) { return 1; } if (str_eq(tx(q), s) == 0) { return 2; } if (load64(r) != 0 - 1) { return 3; } return 0; }\nsyscall(60, main());\n' > "$D/s2.cyr"
 build s2
-und=$( (grep -o "undefined function '[A-Za-z0-9_]*'" "$D/s2.err" || true) | sort -u | tr '\n' ' ')
-if [ "$rc" -eq 0 ]; then bad "S2: a u64 field in #derive(Serialize) BUILT (it would print 2^63 and over negative)"
-elif [ "$und" != "undefined function 'u64_from_json' undefined function 'u64_to_json' " ]; then bad "S2: refused, but not as expected: [$und] $(grep '^error' "$D/s2.err" | head -1)"
-else ok "S2 a u64 field: refused, u64_to_json / u64_from_json undefined (as through 6.7.9)"; fi
+if [ "$rc" -ne 0 ]; then bad "S2: a u64 field in #derive(Serialize) did not build: $(grep '^error\|undefined' "$D/s2.err" | head -1)"
+else chmod +x "$D/s2.bin"; got=0; out=$(timeout 10 "$D/s2.bin") || got=$?
+    if [ "$got" -eq 0 ] && [ "$out" = '{"a":18446744073709551615,"b":9223372036854775808,"n":9}' ]; then ok "S2 a u64 field: 2^64 - 1 and 2^63 written unsigned, read back by both decoders"
+    else bad "S2: exit $got, '$out'"; fi
+fi
 printf "${SHDR}"'#derive(Serialize)\nstruct W { a: u32; n; }\n'"${SBODY}" > "$D/s3.cyr"
 build s3
 if [ "$rc" -ne 0 ]; then bad "S3: the u32 control did not build: $(grep '^error\|undefined' "$D/s3.err" | head -1)"

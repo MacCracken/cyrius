@@ -150,12 +150,16 @@ fn _cl_lfi_copy(dst, src, n): i64 {
 # the enclosing slot whose name matches `noff`, searching backward so an inner
 # scope shadows an outer (same convention as FINDLOCAL). -1 if not an enclosing
 # local.
+# 6.7.23: an inline replay's body captures nothing (`_inl_lo`), and a closure written in one captures only that body's
+# own locals, from slot `_cl_snap_lo` up. CHANGELOG [6.7.23]
+var _cl_snap_lo = 0;
 fn _cl_snap_find(S, noff): i64 {
     if (_cl_snap == 0) { return 0 - 1; }
+    if (_inl_lo > 0) { return 0 - 1; }
     # 6.6.17: the enclosing fn's locals first — one of them shadows a capture of the same name —
     # then the enclosing closure's captures (`_cl_snap_nl`).
-    var r = _cl_snap_find_in(S, noff, 0, _cl_snap_nl);
-    if (r < 0) { r = _cl_snap_find_in(S, noff, _cl_snap_nl, _cl_snap_n); }
+    var r = _cl_snap_find_in(S, noff, _cl_snap_lo, _cl_snap_nl);
+    if (r < 0) { if (_cl_snap_lo == 0) { r = _cl_snap_find_in(S, noff, _cl_snap_nl, _cl_snap_n); } }
     return r;
 }
 fn _cl_snap_find_in(S, noff, lo, hi): i64 {
@@ -432,7 +436,8 @@ fn _cl_prescan_body(S, is_block): i64 {
             if (t == 3 || t == 168) { prev_var = 1; }   # a local `const` (6.7.11) names one here
             elif (t == 2) {
                 var noff = PEEKV(S);
-                if (prev_var == 1) { _cl_shadow_add(S, noff); prev_var = 0; }
+                if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }     # 6.7.23
+                elif (prev_var == 1) { _cl_shadow_add(S, noff); prev_var = 0; }
                 else { _cl_prescan_ident(S, noff); }
             }
             else { prev_var = 0; }
@@ -495,6 +500,16 @@ fn _cl_prescan_forin(S): i64 {
         _cl_prescan_body(S, 3);
     }
     if (PEEKT(S) == 13) { _cl_prescan_nested(S); }
+    _cl_nshadow = mk;
+    return 0;
+}
+# 6.7.23: cursor at a match arm's `V(x) => {`, V an inline enum's variant (`_em_pat`): x is the arm's own in its body.
+# Leaves the cursor past the body. CHANGELOG [6.7.23]
+fn _cl_prescan_arm(S): i64 {
+    var mk = _cl_nshadow;
+    _cl_shadow_add(S, TOKVAL(S, GTI(S) + 2));
+    STI(S, _em_pe);
+    _cl_prescan_nested(S);
     _cl_nshadow = mk;
     return 0;
 }
@@ -698,7 +713,7 @@ fn _cl_prescan_ident(S, noff): i64 {
 # enclosing closure's env (`_cl_emit_cap_word`) — by value, at construction, like any capture.
 # Block layout: [0] _cl_capturing, [8] _cl_env_lidx, [16] _cl_snap, [24] _cl_snap_n,
 # [32] _cl_snap_nl, [40] _cl_ncap, then _cl_ncap slots, then _cl_ncap widths, then (6.7.16) _cl_host_fn and
-# _cl_ctx_up (`_cl_ctx_tail`). CHANGELOG [6.6.17]
+# _cl_ctx_up (`_cl_ctx_tail`), then (6.7.23) _cl_snap_lo. CHANGELOG [6.6.17]
 # ⛔ 6.7.16 — `_cl_host_fn`: the fn whose locals are the closure being parsed's snapshot entries [0, _cl_snap_nl)
 # (the `_cur_fn_ix` its `_fnst_save` saved; -1 outside a fn); `_cl_ctx_up`: the context `_cl_ctx_enter` saved, which
 # holds the enclosing closure's capture list (0 below a fn's own level). With them a capture resolves to the variable
@@ -707,7 +722,7 @@ var _cl_host_fn = 0 - 1;
 var _cl_ctx_up = 0;
 fn _cl_ctx_tail(b): i64 { return b + 48 + load64(b + 40) * 16; }
 fn _cl_ctx_save(): i64 {
-    var b = alloc(64 + _cl_ncap * 16);
+    var b = alloc(72 + _cl_ncap * 16);
     store64(b, _cl_capturing);
     store64(b + 8, _cl_env_lidx);
     store64(b + 16, _cl_snap);
@@ -722,6 +737,7 @@ fn _cl_ctx_save(): i64 {
     }
     store64(_cl_ctx_tail(b), _cl_host_fn);
     store64(_cl_ctx_tail(b) + 8, _cl_ctx_up);
+    store64(_cl_ctx_tail(b) + 16, _cl_snap_lo);
     return b;
 }
 fn _cl_ctx_restore(b): i64 {
@@ -739,6 +755,7 @@ fn _cl_ctx_restore(b): i64 {
     }
     _cl_host_fn = load64(_cl_ctx_tail(b));
     _cl_ctx_up = load64(_cl_ctx_tail(b) + 8);
+    _cl_snap_lo = load64(_cl_ctx_tail(b) + 16);
     return 0;
 }
 # The variable capture `capi` of the closure being parsed reads, as `0 - 2 - li` (local slot li of the fn
@@ -798,6 +815,7 @@ fn _cl_ctx_enter(S, locsnap, n, st): i64 {
     _cl_snap = x;
     _cl_snap_n = ln + m;
     _cl_snap_nl = ln;
+    _cl_snap_lo = _fnst_inl_lo(st);
     return b;
 }
 # A copy of snapshot `ls` (n entries, `_cl_save_locals`' layout) with one entry appended per

@@ -93,6 +93,7 @@ fn _fn_src_name(S, fi, noff): i64 {
     if (fi < 0) { return noff; }
     var nm = L64(_fnt_names + fi * 8);
     if (noff != nm) { if (STREQ(S, noff, nm) == 0) { return noff; } }
+    if (_mod_on == 1) { if (GFMETH(S, fi) == 0) { nm = _mod_site_name(S, nm); } }   # 6.7.23: `f`, as a call inside `mod app;` writes it
     return _fsn_spell(S, nm, GFMETH(S, fi), GFIC(S, fi, 0), GFIC(S, fi, 1));
 }
 # The fn being parsed (`_cur_fn_ix`) as the source spells it — inside a generic instance's body, whose own records
@@ -424,7 +425,11 @@ fn _ess_anm(S, anoff): i64 {
 # ERR_IDENT for an argument refusal: the argument `anoff` — the result of a call to fn `afi`, or (-1) a name — and the
 # callee `fi`, each as the source spells it (`_fn_src_name`). The helper writes at one scratch, so the two names are
 # printed one after the other, not passed as ERR_IDENT's two offsets. CHANGELOG [6.7.14]
+# 6.7.23: the argument is pushed all the same, so the call parses on to its `;` and the next statement's own error is
+# reported (`a = f(p); b = zz;` lost the second), and an argument judged after its parse is reported at its first token,
+# where the caller puts the cursor (it was the token after it). CHANGELOG [6.7.23]
 fn _sarg_ident_err(S, msg, anoff, afi, tail, fi): i64 {
+    _refuse_in_sync(S);
     var cn = L64(_fnt_names + fi * 8);
     if (afi < 0) { return ERR_IDENT(S, msg, anoff, tail, _fn_src_name(S, fi, cn)); }
     if (_err_once(S, (((msg * 31 + anoff) * 31 + tail) * 31 + cn) * 8 + 3) == 0) { return 0; }
@@ -641,7 +646,9 @@ fn _sarg_vec_ptr(S, fi, argc, lt): i64 {
 fn _svp_rule(S, fi, argc, lt): i64 {
     var pv = _pvec_param(S, fi, argc);
     if (pv == 0) {
-        if (_pptr_param(S, fi, argc) == 1) { return _vec_kind_err(S, PEEKV(S), fi); }   # 6.7.12 (D27)
+        if (_pptr_param(S, fi, argc) == 1) {   # 6.7.12 (D27)
+            return _vec_kind_err(S, PEEKV(S), fi, _pps_other(S, fi, argc, 0));
+        }
         if (_vk_param(S, fi, argc) == 2) { return _vec_val_err(S, 0, PEEKV(S), fi, 2); }   # 6.7.13 (D31): a by-value struct
         return 0 - 1;
     }
@@ -803,11 +810,13 @@ fn _pptr_param(S, fi, k): i64 {
 # vector's lane 0 as the address (139 on x86_64 and aarch64, a cx guest fault, exit 5 on PE; PE's `rp(b)`
 # pushed `&b` by accident, 42): a vector is no `*Pt`, as a struct of another type is no `*S` (6.7.3). The
 # name `noff` as an argument of `fi`; 0 (the value push keeps the parse in step, no binary is written).
-fn _vec_kind_err(S, noff, fi): i64 {
-    return _agg_kind_err(S, noff, fi, "vector");
+fn _vec_kind_err(S, noff, fi, other): i64 {
+    return _agg_kind_err(S, noff, fi, "vector", other);
 }
-# ... `kind` "vector" or "struct" (6.7.13 D5 (a), `_sarg_struct_other`).
-fn _agg_kind_err(S, noff, fi, kind): i64 {
+# ... `kind` "vector" or "struct" (6.7.13 D5 (a), `_sarg_struct_other`); `other` 1 where `&x` is no address for the
+# parameter either (`_pps_other`: `ppe(e)` into a `**E` said "pass &e", refused in turn): the hint is left out.
+# CHANGELOG [6.7.23]
+fn _agg_kind_err(S, noff, fi, kind, other): i64 {
     if (_panic == 1) { return 0; }
     if (_derr_seen(GTI(S), "_agg_kind_err", (noff * 31 + fi) * 31 + kind, 0) == 1) { return 0; }   # 6.7.15: once
     _ew("error:", 6);
@@ -818,9 +827,13 @@ fn _agg_kind_err(S, noff, fi, kind): i64 {
     PRSTR(kind);
     PRSTR(" type in a call to '");
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
-    PRSTR("' - pass &");
-    PRSTR(S + 0xEC00000 + noff);
-    PRSTR(" for its address\n");
+    PRSTR("'");
+    if (other == 0) {
+        PRSTR(" - pass &");
+        PRSTR(S + 0xEC00000 + noff);
+        PRSTR(" for its address");
+    }
+    PRSTR("\n");
     _err_excerpt(S);
     _had_error = 1;   # no `_panic`: the parse is in step, so one compile reports every such argument
     return 0;
@@ -880,19 +893,19 @@ fn _sarg_vec_other(S, fi, argc): i64 {
         if (li >= 0) { lt = GLTYPE(S, li); }
         else { lt = _cl_cap_vec(S, TOKVAL(S, ti)); }   # 6.7.13 (D32): a closure's captured vector too
         if (_is_simd_any(S, lt) == 0) { return 0; }
-        if (kd == 1) { return _svo_err(S, ti, 2, TOKVAL(S, ti), fi, kd); }
+        if (kd == 1) { return _svo_err(S, ti, 2 + _pps_other(S, fi, argc, 0), TOKVAL(S, ti), fi, kd); }
         return _svo_err(S, ti, 0, TOKVAL(S, ti), fi, kd);
     }
     var c = _svo_inner(S);
     if (_svc_rs(S, c) != 0) { return _svo_err(S, c, 0, _svc_nm, fi, kd); }
     return 0;   # (6.7.14: a dereference is `_sarg_vdo`'s, once it is parsed)
 }
-# Report at token `ti`: `how` 2 = D27's local words (`_vec_kind_err`, with its `&` hint), 1 = a dereference, 0 = a name
-# or call (`_vec_val_err`). 1.
+# Report at token `ti`: `how` 2 = D27's local words (`_vec_kind_err`, with its `&` hint; 3 without it), 1 = a
+# dereference, 0 = a name or call (`_vec_val_err`). 1.
 fn _svo_err(S, ti, how, noff, fi, kd): i64 {
     var sv = GTI(S);
     STI(S, ti);
-    if (how == 2) { _vec_kind_err(S, noff, fi); }
+    if (how >= 2) { _vec_kind_err(S, noff, fi, how - 2); }
     else { _vec_val_err(S, how, noff, fi, kd); }
     STI(S, sv);
     return 1;
@@ -972,7 +985,7 @@ fn _sarg_struct_other(S, fi, argc): i64 {
     if (GFPSID(S, fi, argc) > 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);
-    _agg_kind_err(S, noff, fi, "struct");
+    _agg_kind_err(S, noff, fi, "struct", _pps_other(S, fi, argc, _hl_amp_sid(S, noff)));
     STI(S, sv);
     return 1;
 }
@@ -1118,6 +1131,7 @@ fn _svc_kind(S, fi, argc): i64 {
 }
 fn _svc_toplevel_err(S): i64 {
     if (_panic == 1) { return 0; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": '");
@@ -1182,7 +1196,11 @@ fn _dro_take(S, b): i64 {
 # `_dlo_h` (`_HTLOAD`; the right operand's through `_opd_operand`).
 fn _dro_check(S, fi, k): i64 {
     if (_dlo_sid >= 2048) { return _dro_vcheck(S, fi, k); }   # 6.7.12: a vector's (`_dlo_vec`)
-    return _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    var en = GTI(S);
+    STI(S, _dlo_beg);
+    var r = _sarg_type_err(S, fi, k, _dlo_sid, _dro_nm(S, _dlo_beg));
+    STI(S, en);
+    return r;
 }
 # The taken dereference's tokens from `a` (its `*`, or past it) to its end, as the source spells them; else (6.7.11) the
 # operand's last name: `*gu<U>()` names `gu`.
@@ -1295,6 +1313,133 @@ fn _tal_end(ints, bools, opnd): i64 {
     if (opnd == 0) { return 0; }
     if (ints == 1) { return 1; }
     if (bools == 1) { return 2; }
+    return 0;
+}
+# ⛔ 6.7.23 (a17, an agent default) — A FLOAT OR A CONSTANT IS NO STRUCT (issues/2026-12-19-struct-operators-star-and-
+# slash-group-to-the-right.md, repro 2). A by-value struct parameter over 8 B takes an address, and a value no struct
+# arm took was pushed as one: `q * 2.0`, `q * 5`, `q.mul(d)`, `take(2.0)`, `take(K)`, an inline enum's alike compiled,
+# and the callee copied from the number (139 / 139 / a guest fault / 5 on x86_64 / aarch64 / cx / PE). Refused by name
+# at the argument, as a literal into a tuple is (6.7.14's D44): an f64 or f32 value, and an integer or bool constant
+# (`_sfs_const`). An address stays one: `&q`, a handle, a `*T`, an untyped word, a string. A TUPLE parameter keeps its
+# own rule, `_tup_arg_lit`'s: a name there, a const's too, is an address (6.7.15's D36, the user's). Below, argument
+# `ord` of `fi`, the tokens [b, cursor) just parsed; `en` the errors before it, so its own is the only one. 1 = refused
+# (pushed all the same, the parse in step; no binary is written). CHANGELOG [6.7.23]
+fn _sfs_arg(S, fi, ord, b, en): i64 {
+    if (fi < 0) { return 0; }   # an operator no fn defines (`_op_rhs`): no row to read, its own error is the only one
+    if (_pm_struct(fi, ord) == 0) { return 0; }
+    if (_err_n + _tsc_n != en) { return 0; }
+    var ps = _pa_bv(S, fi, ord);
+    if (ps == 0) { return 0; }
+    if (_tup_is(S, ps) == 1) { return 0; }
+    var st = _FBR_ST(S);
+    var w = 0;
+    if (st == F64_TYID) { w = "an f64"; }
+    elif (st == F32_TYID) { w = "an f32"; }
+    elif (_sfs_const(S, b, GTI(S)) == 1) {
+        w = "an integer";
+        if (_BX_IS(S) == 1) { w = "a bool"; }
+    }
+    if (w == 0) { return 0; }
+    if (_eu_tagd(S, b) == 1) { return 1; }   # an inline enum's bare tag, in an if expression too: `_eu_tagv` said it
+    if (_dyn_ebeg(S, b) == 0) { return 1; }
+    PRSTR("cannot pass ");
+    PRSTR(w);
+    _sfs_tail(S, fi, ord, ps);
+    _dyn_eend(S);
+    return 1;
+}
+# ... " to struct parameter 'o' of 'R.mul' - it takes the struct 'R'" (" to the payload of 'V'" for a variant's
+# constructor): the parameter, the fn and what it takes.
+fn _sfs_tail(S, fi, ord, ps): i64 {
+    var k = " struct ";
+    if (_eu_is(S, ps) == 1) { k = " enum "; }
+    if (_eu_is_ctor(S, fi) == 1) { PRSTR(" to the payload "); }   # a variant's constructor
+    else {
+        PRSTR(" to");
+        PRSTR(k);
+        PRSTR("parameter ");
+        var pn = _bx_pname(S, fi, ord);
+        if (pn >= 0) {
+            _dyn_pq(S, pn);
+            PRSTR(" ");
+        }
+    }
+    PRSTR("of ");
+    _dyn_pq(S, _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR(" - it takes the");
+    PRSTR(k);
+    PRSTR("'");
+    _dyn_ps(S, ps);
+    PRSTR("'");
+    return 0;
+}
+# 1 = the value [b, e) is a constant: integer and float literals, `true` / `false`, const and enum constant names
+# (`_sfs_name`; a string's is an address), `sizeof` / `offsetof` and if-expressions whose every branch is one, joined by
+# operators and parentheses. A float one is judged by its type before this: here it stands in a comparison, whose value
+# is a bool. `*` and `&` only between two operands, as `_tal_scan` has them.
+fn _sfs_const(S, b, e): i64 {
+    var opnd = 0;
+    while (b < e) {
+        var t = TOKTYP(S, b);
+        if (opnd == 1) {
+            if (t != 11) { if (_tal_binop(t) == 0) { return 0; } opnd = 0; }
+            b = b + 1;
+        } elif (t == 10 || t == 7 || t == 37 || t == 171) { b = b + 1; }
+        else {
+            opnd = 1;
+            if (t == 1 || t == 61 || t == 169 || t == 170) { b = b + 1; }
+            elif (t == 15) { b = _sfs_ifc(S, b); }
+            elif (t != 2) { return 0; }
+            elif (_gs_sizeof_at(S, b) == 1) { b = _call_close(S, b + 1) + 1; }
+            else { b = _sfs_name(S, b); }
+            if (b == 0) { return 0; }
+        }
+    }
+    return opnd;
+}
+# The token after the constant named at `i`, 0 when that name is none, in the order a read resolves it (`_pf_ident`).
+# `_cf_fac_at` folds an integer const and an enum constant, bare or `E.A`, but none in a closure that captures: there a
+# name is a capture or what it is outside. A bool or a float const it does not fold.
+fn _sfs_name(S, i): i64 {
+    var cc = _cl_capturing;
+    if (cc == 1) { if (_cl_snap_find(S, TOKVAL(S, i)) >= 0) { return 0; } }
+    _cl_capturing = 0;
+    var r = _cf_fac_at(S, i);
+    _cl_capturing = cc;
+    if (r == 1) { return _cf_e; }
+    if (_cf_tail(TOKTYP(S, i + 1)) == 0) { return 0; }
+    var k = _sfs_nkind(S, i, TOKVAL(S, i));
+    if (k < 2 || k == 3) { return 0; }
+    return i + 1;
+}
+# The kind (`_cst_vkind`'s: 2 f64, 3 string, 4 bool, 6 f32) of the const `noff` names at token `i`, 0 for a local's
+# name, another file's private const (refused where it is read) and any other name.
+fn _sfs_nkind(S, i, noff): i64 {
+    if (_lc_n > 0) {
+        var lc = _lc_find(S, noff);
+        if (lc >= 0) { return L64(_lc_tab + lc * 48 + 24) + 1; }
+    }
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_gvk_name_ok(S, i) == 0) { return 0; }
+    var vi = _findvar_core(S, noff);
+    if (vi < 0) { return 0; }
+    return _cst_vkind(S, vi);
+}
+# The token after the if-expression at `i` when its every branch is a constant, else 0.
+fn _sfs_ifc(S, i): i64 {
+    var t = 15;
+    while (t == 15 || t == 50 || t == 23) {
+        i = i + 1;
+        if (t != 23) { i = _hdr_brace(S, i); }
+        if (i < 0) { return 0; }
+        if (TOKTYP(S, i) != 13) { return 0; }
+        var c = _tok_skip_block(S, i, GTCNT(S) - 1);
+        if (_sfs_const(S, i + 1, c) == 0) { return 0; }
+        i = c + 1;
+        if (t == 23) { return i; }
+        t = TOKTYP(S, i);
+        if (t == 15) { return 0; }
+    }
     return 0;
 }
 # A binary operator `_tal_scan` takes: + - * / == != < > <= >= & % | ^ << >> && || >>> and the wrapping /
@@ -1483,6 +1628,7 @@ var _tamv_fld = 0;   # 6.7.7 (T5): 1 = the field form, `h.p = f();` (`_tup_fsc_c
 fn _tup_arg_mv_err(S, ti, ps, noff, tail): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 1; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 1; }
     var sv = GTI(S);
     STI(S, ti);
@@ -1560,6 +1706,7 @@ fn _mv_named(S, sid): i64 {
 fn _mv_struct_err(S, ti, sid, noff, fi, kind, free): i64 {
     if (_syntax_only == 1) { return 0; }
     if (_panic == 1) { return 1; }
+    _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 1; }
     var sv = GTI(S);
     STI(S, ti);
@@ -1790,6 +1937,7 @@ fn _sarg_byval_small(S, fi, argc): i64 {
     if (GFPSID(S, fi, argc) <= 0) { return 0; }
     if (_sarg_istr_dx(S, fi, argc) == 1) { return 1; }   # 6.7.15: `str_len(*p)` passes the header p points at
     var st = GTI(S);
+    var eb = _err_n + _tsc_n;   # 6.7.23: what the argument reports itself (a tuple or a dyn used as a value)
     var asid = _expr_struct_sid(S, st);
     var ps = GPSC(S);
     var an = _ess_nm;
@@ -1800,7 +1948,10 @@ fn _sarg_byval_small(S, fi, argc): i64 {
         af = 0 - 1;
     }
     _mv_small_arg(S, fi, argc, st);   # 6.7.11: a multi-value call is no struct value
-    _sarg_type_errf(S, fi, argc, asid, an, af);
+    var en = GTI(S);
+    STI(S, st);
+    if (_err_n + _tsc_n == eb) { _sarg_type_errf(S, fi, argc, asid, an, af); }
+    STI(S, en);
     if (_hl_byval(S, fi, argc) == 1) { _hl_byval_arg(S, fi, argc, st, ps); }
     else { _istr_arg(S, fi, argc, st); }   # 6.7.13 (D7 (1)): an inline `Str` into `s: Str` passes its header
     EPUSHR(S);

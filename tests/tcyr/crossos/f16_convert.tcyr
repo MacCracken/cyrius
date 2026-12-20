@@ -1,0 +1,106 @@
+# f16_convert.tcyr — 6.7.23: lib/math.cyr's f16_from / f16_to (docs/development/issues/
+# 2026-11-15-f32-returns-consts-and-f16.md, item 3): correctly rounded, NaN and subnormals included, the same bits on
+# every target.
+#
+# EXHAUSTIVE. f16_to is checked on all 65,536 patterns against the value the format defines, (1024 + m) * 2^(e - 25) or
+# m * 2^-24, computed in f64 (exact). f16_from has one boundary between each two neighbouring binary16 values, their
+# midpoint: the f32 on it goes to the even one, the f32s beside it to their own side, for every pair and both signs. That
+# fixes it for every finite f32. In this directory so every cross-OS leg runs it. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+fn w(x: f32): i64 { return load32(&x); }
+# f16_from of a binary32 pattern.
+fn fb(b): i64 { var x: f32 = 0.0; store32(&x, b); return f16_from(x); }
+
+# The f64 2^n.
+fn p2(n): f64 { return (n + 1023) << 52; }
+# The value binary16 pattern h (finite) defines, as an f64.
+fn val(h): f64 {
+    var e = (h >> 10) & 31;
+    var m = h & 0x3FF;
+    var v: f64 = 0.0;
+    if (e == 0) { v = f64_from(m) * p2(-24); } else { v = f64_from(m + 1024) * p2(e - 25); }
+    if ((h & 0x8000) != 0) { return -v; }
+    return v;
+}
+
+fn all_values(): i64 {
+    var h = 0;
+    var bad = 0;
+    var nan = 0;
+    var back = 0;
+    while (h < 65536) {
+        var x = f16_to(h);
+        if ((h & 0x7C00) == 0x7C00) {
+            if ((h & 0x3FF) == 0) { if (w(x) != (((h & 0x8000) << 16) | 0x7F800000)) { bad = bad + 1; } }
+            else {
+                nan = nan + 1;
+                if (x == x) { bad = bad + 1; }
+                if (f16_from(x) != (h | 0x200)) { back = back + 1; }
+            }
+        } else {
+            var v = val(h);
+            var d: f64 = x;
+            if (load64(&d) != load64(&v)) { bad = bad + 1; }
+        }
+        if ((h & 0x7C00) != 0x7C00 || (h & 0x3FF) == 0) { if (f16_from(x) != h) { back = back + 1; } }
+        h = h + 1;
+    }
+    assert_eq(bad, 0, "A1: f16_to on all 65,536 patterns is the value the format defines");
+    assert_eq(back, 0, "A2: f16_from gives each back, a NaN quieted");
+    assert_eq(nan, 2046, "A3: ... 2,046 of them NaNs");
+    return 0;
+}
+fn all_midpoints(): i64 {
+    var h = 0;
+    var tie = 0;
+    var below = 0;
+    var above = 0;
+    while (h < 0x7C00) {
+        var lo: f32 = f16_to(h);
+        var hi: f32 = 65536.0;
+        if (h < 0x7BFF) { hi = f16_to(h + 1); }
+        var mid: f32 = (lo + hi) * 0.5;
+        var m = w(mid);
+        var even = h + (h & 1);
+        if (fb(m) != even) { tie = tie + 1; }
+        if (fb(m - 1) != h) { below = below + 1; }
+        if (fb(m + 1) != h + 1) { above = above + 1; }
+        if (fb(m | 0x80000000) != (even | 0x8000)) { tie = tie + 1; }
+        if (fb((m - 1) | 0x80000000) != (h | 0x8000)) { below = below + 1; }
+        if (fb((m + 1) | 0x80000000) != ((h + 1) | 0x8000)) { above = above + 1; }
+        h = h + 1;
+    }
+    assert_eq(tie, 0, "B1: the midpoint of every two neighbours goes to the even one, both signs");
+    assert_eq(below, 0, "B2: the f32 just below it goes down");
+    assert_eq(above, 0, "B3: the f32 just above it goes up");
+    return 0;
+}
+
+all_values();
+all_midpoints();
+assert_eq(f16_from(1.5), 0x3E00, "C1: 1.5");
+assert_eq(f16_from(-2.0), 0xC000, "C2: -2.0");
+assert_eq(f16_from(0.1), 0x2E66, "C3: 0.1");
+assert_eq(f16_from(65504.0), 0x7BFF, "C4: the greatest finite");
+assert_eq(f16_from(65519.0), 0x7BFF, "C5: below the overflow threshold");
+assert_eq(f16_from(65520.0), 0x7C00, "C6: at it, infinity");
+assert_eq(f16_from(340282346638528859811704183484516925440.0), 0x7C00, "C7: the greatest f32");
+assert_eq(f16_from(-0.0), 0x8000, "C8: -0.0");
+assert_eq(f16_from(0.00006103515625), 0x400, "C9: 2^-14, the least normal");
+assert_eq(f16_from(0.000000059604644775390625), 1, "C10: 2^-24, the least subnormal");
+assert_eq(f16_from(0.0000000298023223876953125), 0, "C11: 2^-25, the tie with 0");
+assert_eq(fb(0x7F800000), 0x7C00, "C12: infinity");
+assert_eq(fb(0xFF800000), 0xFC00, "C13: -infinity");
+assert_eq(fb(0x7FC00000), 0x7E00, "C14: a quiet NaN");
+assert_eq(fb(0xFFC00000), 0xFE00, "C15: a negative one");
+assert_eq(fb(0x7F800001), 0x7E00, "C16: a signalling NaN whose top payload bits are 0 is still a NaN");
+assert_eq(fb(1), 0, "C17: an f32 subnormal");
+assert_eq(w(f16_to(0x3E00) * 2.0), 0x40400000, "C18: f16_to's result is an f32");
+assert_eq(w(f16_to(0x3C00 | (0x7FFF << 16))), 0x3F800000, "C19: f16_to reads the low 16 bits");
+var u = f16_to(0xC100);
+assert_eq(w(u * u), 0x40C80000, "C20: ... into an untyped variable");
+var r = assert_summary();
+syscall(60, r);

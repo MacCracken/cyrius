@@ -1,0 +1,248 @@
+# derive_accessor_argument_values.tcyr — 6.7.23: an inlined fn's argument is read where the body reads its parameter, so
+# a `#derive(accessors)` accessor is the load or store it stands for (issues/2026-11-16-derived-accessor-costs-more-
+# than-load-store.md). What must not change is every value and the order the arguments run in. Each row is a shape that
+# could tell: an argument that is a capture, a narrow or marked local, a pointer, a global, a call, the same local
+# twice; a later argument that changes an earlier one; a body that stores, loads or returns before it reads a
+# parameter; a parameter read twice, or never, or out of order. In crossos/: the replay runs on every target.
+# CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+#derive(accessors)
+struct Rec { a; b; c; }
+#derive(accessors)
+struct Mix { n8: i8; n16: i16; n32: i32; u: u8; ok: bool; h: f32; d: f64; w: i16[4]; t: bool[2]; }
+
+const OFF_B = 8;
+var log = 0;     # the calls made, in order, one digit each
+var buf: i64[8];
+var gp = 0;
+var gv = 33;
+
+fn note(d, v) { log = log * 10 + d; return v; }
+fn bump(p) { store64(p, load64(p) + 8); return 9; }
+fn poke(p, v) { store64(p, v); return v; }
+
+# ── the filed caveat and its relatives: the body, or a later argument, changes what an argument names ──
+#inline
+fn st_first(p, v) { store64(p, 5); return v; }
+#inline
+fn st_mid(p, v) { return store64(p, 5) + v; }
+#inline
+fn ld_first(p, v) { return load64(p) * 100 + v; }
+#inline
+fn sub_rev(a, b) { return b - a; }
+#inline
+fn sq(x) { return x * x; }
+#inline
+fn first(a, b) { return a; }
+#inline
+fn pick(a, b) { return a != 0 && b != 0; }
+#inline
+fn either(a, b) { return a != 0 || b != 0; }
+#inline
+fn gfirst(v) { return gv * 100 + v; }
+#inline
+fn off_store(p, v) { store64(p + OFF_B, v); return 0; }
+#inline
+fn narrow(v: i8) { return v; }
+#inline
+fn addr_of(v) { return load64(&v) + v; }
+#inline
+fn twice_ret(a, b) { return a; return b; }
+#inline
+fn neg(x) { return -x; }
+#inline
+fn inv(x) { return ~x; }
+#inline
+fn poly(x: f64, y: f64): f64 { return x * x + y * 2.0; }
+#inline
+fn f_lt(x: f64, y: f64): bool { return x < y; }
+#inline
+fn rt(x: f64): f64 { return f64_sqrt(x); }
+#inline
+fn isq(x: i64, y: i64): i64 { return x * x - y; }
+#inline
+fn both(a, b): (i64, i64) { return (a, b + 1); }
+
+fn aliasing() {
+    var x = 3;
+    assert_eq(st_first(&x, x), 3, "f(&x, x): the body stores first, the old x");
+    assert_eq(x, 5, "... and x is stored");
+    x = 3;
+    assert_eq(st_mid(&x, x), 3, "... in one expression");
+    x = 3;
+    assert_eq(ld_first(&x, bump(&x)), 1109, "a load before the last read: the argument's call ran first");
+    var r = &buf;
+    store64(&buf, 0);
+    store64(&buf + 8, 0);
+    Rec_set_a(r, bump(&r));
+    assert_eq(load64(&buf) * 10 + load64(&buf + 8), 90, "a later argument moves the pointer: the one passed is used");
+    assert_eq(r - &buf, 8, "... and it is moved");
+    x = 4;
+    assert_eq(sub_rev(x, bump(&x)), 5, "read out of order, a later argument changes the first");
+    x = 4;
+    assert_eq(sub_rev(poke(&x, 7), x), 0, "an earlier argument's effect is seen by a later one");
+}
+fn order() {
+    log = 0;
+    Rec_set_b(note(1, &buf), note(2, 70));
+    assert_eq(log * 1000 + Rec_b(&buf), 12070, "a setter's arguments run left to right, once");
+    log = 0;
+    assert_eq(sub_rev(note(1, 10), note(2, 30)) + log, 32, "read out of order: they still run left to right");
+    log = 0;
+    assert_eq(sq(note(1, 6)) + log, 37, "read twice: it runs once");
+    log = 0;
+    assert_eq(first(note(1, 6), note(2, 7)) * 100 + log, 612, "never read: it still runs");
+    log = 0;
+    assert_eq(pick(note(1, 0), note(2, 7)) * 100 + log, 12, "read under &&: it runs whatever the left side is");
+    log = 0;
+    assert_eq(either(note(1, 5), note(2, 7)) * 100 + log, 112, "... and under ||");
+    log = 0;
+    assert_eq(twice_ret(note(1, 6), note(2, 7)) * 100 + log, 612, "read after a return: it still runs");
+    gv = 33;
+    assert_eq(gfirst(poke(&gv, 44)), 4444, "a global read before the parameter: the argument ran first");
+    gv = 33;
+    off_store(&buf, note(3, 71));
+    assert_eq(load64(&buf + 8), 71, "an offset written as a const");
+}
+fn arguments() {
+    var r = &buf;
+    var i = 6;
+    Rec_set_a(r, i);
+    Rec_set_b(r, i + 1);
+    Rec_set_c(r, Rec_a(r) * Rec_b(r));
+    assert_eq(Rec_a(r) + Rec_b(r) * 10 + Rec_c(r) * 100, 4276, "a local, an expression, a nested accessor");
+    Rec_set_a(r, r);
+    assert_eq(Rec_a(r) == r, 1, "the same local twice");
+    assert_eq(sq(i) + isq(i, i), 66, "one local read several times");
+    assert_eq(sq(7) + isq(3, 1), 57, "a literal read several times");
+    assert_eq(sq(i + 1), 49, "an expression read twice");
+    gp = r;
+    Rec_set_b(gp, gv);
+    assert_eq(Rec_b(gp), 33, "globals");
+    Rec_set_b(r, -5);
+    assert_eq(Rec_b(r), 0 - 5, "a negative literal");
+    Rec_set_b(gp + 8 - 8, (i));
+    assert_eq(Rec_b(&buf + 0), 6, "pointer expressions, parentheses");
+    var q: *i64 = &buf;
+    Rec_set_c(q, 12);
+    assert_eq(Rec_c(q), 12, "a typed pointer steps bytes in the accessor");
+    var n: i8 = 300;
+    Rec_set_c(r, n);
+    assert_eq(Rec_c(r), 44, "a narrow local is its value");
+    assert_eq(sq(n), 44 * 44, "... read twice");
+    var u: u32 = 0 - 1;
+    Rec_set_c(r, u);
+    assert_eq(Rec_c(r), 0xFFFFFFFF, "an unsigned narrow local");
+    assert_eq(narrow(300), 44, "a narrow parameter narrows");
+    assert_eq(addr_of(i), 12, "a parameter whose address is taken");
+    assert_eq(neg(i) + inv(i), 0 - 13, "unary operators on a parameter");
+    var rec: Rec;
+    Rec_set_a(&rec, 1);
+    Rec_set_c(&rec, 3);
+    assert_eq(rec.a * 10 + Rec_c(&rec), 13, "the address of a struct local");
+    assert_eq(Rec_set_a(r, 99), 0, "a setter's value is 0");
+    assert_eq(Rec_set_a(r, 98) + 7, 7, "... in an expression");
+    assert_eq(Rec_a(r), 98, "... and it stored");
+    var a, b = both(i, i);
+    assert_eq(a * 10 + b, 67, "a multi-value return");
+}
+fn fields() {
+    var m = alloc(sizeof(Mix));
+    var ok: bool = 3 > 2;
+    var h: f32 = 1.5;
+    Mix_set_n8(m, 0 - 1);
+    Mix_set_n16(m, 0 - 2);
+    Mix_set_n32(m, 0 - 3);
+    Mix_set_u(m, 255);
+    Mix_set_ok(m, ok);
+    Mix_set_h(m, h);
+    Mix_set_d(m, 2.5);
+    assert_eq(Mix_n8(m) + Mix_n16(m) * 10 + Mix_n32(m) * 100, 0 - 321, "narrow fields sign-extend");
+    assert_eq(Mix_u(m), 255, "a u8 field zero-extends");
+    assert_eq(Mix_ok(m), 1, "a bool local into a bool field");
+    Mix_set_ok(m, Mix_n8(m) > 0);
+    assert_eq(Mix_ok(m), 0, "a comparison into a bool field");
+    if (Mix_ok(m)) { assert_eq(1, 0, "a bool getter as a condition"); }
+    Mix_set_ok(m, true);
+    var seen = 0;
+    if (Mix_ok(m) && Mix_u(m) > 200) { seen = 1; }
+    if (!Mix_ok(m)) { seen = 2; }
+    assert_eq(seen, 1, "bool getters in a condition");
+    assert_eq(Mix_h(m), 0x3FC00000, "an f32 field's bits");
+    assert_eq(Mix_d(m), 0x4004000000000000, "an f64 field's bits");
+    var i = 2;
+    Mix_set_w(m, i, 0 - 7);
+    Mix_set_w(m, i + 1, 8);
+    assert_eq(Mix_w(m, i) * 10 + Mix_w(m, note(1, 3)), 0 - 62, "an array field's element");
+    Mix_set_t(m, 1, ok);
+    assert_eq(Mix_set_t(m, 0, false) + Mix_t(m, 1), 1, "a bool array's, and its setter's value");
+}
+fn floats() {
+    var x: f64 = 1.5;
+    var y: f64 = 2.0;
+    assert_eq(poly(x, y), 0x4019000000000000, "f64 locals: 1.5 * 1.5 + 2.0 * 2.0");
+    assert_eq(poly(x + 0.5, y), 0x4020000000000000, "an f64 expression read twice");
+    assert_eq(f_lt(x, y), 1, "a bool result from f64 parameters");
+    assert_eq(rt(x * x), x, "a float builtin in the body");
+    var bits = 0x4000000000000000;
+    assert_eq(poly(bits, bits), 0x4020000000000000, "an untyped word into f64 parameters");
+}
+fn closures() {
+    var r = &buf;
+    var k = 5;
+    var f = |v| { Rec_set_a(r, v + k); Rec_set_b(r, k); return Rec_a(r) * 10 + Rec_b(r) + sq(k); };
+    assert_eq(fncall1(f, 2), 100, "captures as arguments");
+}
+# In tail position: a leaf is replayed there too; a fn that calls on is not, so a recursion through it keeps its stack.
+fn t_get(r) { return Rec_b(r); }
+fn t_set(r, v) { return Rec_set_b(r, v); }
+fn t_bool(m): bool { return Mix_ok(m); }
+fn t_poly(x: f64): f64 { return poly(x, x); }
+fn t_loop(r, n) { while (n > 0) { if (n == 3) { return Rec_b(r); } n = n - 1; } return sq(n); }
+#inline
+fn hop(n) { return count(n - 1); }
+fn count(n) { if (n <= 0) { return n; } return hop(n); }
+fn tails() {
+    var m = alloc(sizeof(Mix));
+    Mix_set_ok(m, true);
+    assert_eq(t_set(&buf, 61) + t_get(&buf), 61, "return of a setter, return of a getter");
+    assert_eq(t_bool(m), 1, "return of a bool getter from a bool fn");
+    assert_eq(t_poly(2.0), 0x4020000000000000, "return of an f64 fn from an f64 fn");
+    assert_eq(t_loop(&buf, 5) * 10 + t_loop(&buf, 2), 610, "return of a getter in a loop");
+    assert_eq(count(3000000), 0, "three million calls through an inlined fn that calls on: constant stack");
+}
+fn deep(r) {
+    store64(r, r);
+    return Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(Rec_a(r))))))))))));
+}
+fn looped() {
+    var s = 0;
+    var i = 0;
+    while (i < 10) {
+        Rec_set_a(&buf, i);
+        if (Rec_a(&buf) == 3) { i = i + 1; continue; }
+        if (Rec_a(&buf) == 8) { break; }
+        s = s * 2 + Rec_a(&buf);
+        i = i + 1;
+    }
+    return s;
+}
+
+alloc_init();
+aliasing();
+order();
+arguments();
+fields();
+floats();
+closures();
+tails();
+assert_eq(deep(&buf) == &buf, 1, "twelve accessors deep");
+assert_eq(looped(), 135, "in a loop with break and continue");
+var r = assert_summary();
+syscall(60, r);

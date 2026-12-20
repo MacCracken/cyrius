@@ -1,0 +1,185 @@
+# chrono_tz_set_id.tcyr — CROSS-HOST, 6.7.23: a real set-id program takes no zone from its invoker
+# (lib/chrono_tz.cyr, issues/archived/2026-11-03-chrono-has-no-local-time.md).
+#
+# TZ and TZDIR are the invoker's, and either can name a file that a set-id program would then open and
+# parse with the rights its invoker lacks. chrono_tz.tcyr pins the rule through a test seam; this file
+# runs it: a copy of this program, its group one of this user's OTHER groups and its set-group-id bit
+# on, so it needs no root. The child is handed TZ (a string no system zone is) and TZDIR=. with a zone
+# file there, and answers by its exit code.
+#
+# ROWS
+#   C1  the control: the same copy without the bit is not privileged and takes TZ and TZDIR
+#   C2  with the bit: tz_load is the system's zone, and a name is not looked up under TZDIR
+#   C3  (Linux) the same once the child gave its group id back (real == effective): AT_SECURE alone
+#       still says so
+# What cannot run is named: no second group, a filesystem that ignores the bit (nosuid), a runner
+# that starts no child (qemu-user), and the targets with no set-id files (Windows, agnos, cx).
+# MUTATION: _ctz_privileged answering 0 -> C2 and C3 RED; its auxv_get line removed -> C3 RED; its id
+# checks removed -> C2 RED on macOS (which has no AT_SECURE). The child reads its own ids: until it did,
+# the first and the last of these read as a filesystem that ignores the bit.
+# CHANGELOG [6.7.23]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/chrono_tz.cyr"
+include "lib/process.cyr"
+
+alloc_init();
+args_init();
+
+const SI_OBEYED = 70;       # an ordinary process: TZ and TZDIR taken
+const SI_REFUSED = 60;      # a privileged one: neither
+const SI_HALF = 61;         # a privileged one that took TZ
+const SI_DIR = 62;          # a privileged one that took TZDIR
+
+# `a` + `b` as one cstr.
+fn si_cat(a, b): i64 {
+    var n = strlen(a);
+    var m = strlen(b);
+    var p = alloc(n + m + 1);
+    memcpy(p, a, n);
+    memcpy(p + n, b, m + 1);
+    return p;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+const SI_HOST = 1;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+const SI_HOST = 1;
+#endif
+#ifdef CYRIUS_TARGET_WIN
+const SI_HOST = 0;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+const SI_HOST = 0;
+#endif
+#ifdef CYRIUS_TARGET_CX
+const SI_HOST = 0;
+#endif
+
+if (SI_HOST == 0) {
+    assert_skip("no file of this target runs with another's rights");
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+# The child: argv[1] is --si=<0|1><fixture name>.
+fn si_child(arg): i64 {
+    var fix = arg + 6;
+    var o: i64[3];
+    var set_id = sys_getgid() != sys_getegid();      # asked here, never of the module under test
+    #ifdef CYRIUS_TARGET_LINUX
+    if (load8(arg + 5) == 49) {                      # 1: the real group id made the effective one
+        if (sys_setresgid(sys_getegid(), sys_getegid(), sys_getegid()) < 0) { return 50; }
+        if (sys_getgid() != sys_getegid()) { return 51; }
+    }
+    #endif
+    tz_offset_at(tz_load(), 1751328000, &o);
+    var tz_taken = o[0] == 20700 && streq(o[2], "SETID") == 1;
+    var dir_taken = tz_load_spec(fix) != 0;
+    if (set_id == 0) {
+        if (tz_taken && dir_taken) { return SI_OBEYED; }
+        return 52;
+    }
+    if (tz_taken) { return SI_HALF; }
+    if (dir_taken) { return SI_DIR; }
+    return SI_REFUSED;
+}
+if (argc() == 2) {
+    if (memeq(argv(1), "--si=", 5) == 1) { sys_exit(si_child(argv(1))); }
+}
+
+# A version-1 TZif file of one type, UTC, at `path`.
+fn si_fixture(path): i64 {
+    var b[54];
+    memset(&b, 0, 54);
+    memcpy(&b, "TZif", 4);
+    store8(&b + 39, 1);                              # typecnt
+    store8(&b + 43, 4);                              # charcnt
+    memcpy(&b + 50, "FIX\0", 4);
+    return file_write_all(path, &b, 54);
+}
+
+# This user's first group that is not its own, as decimal text, or 0.
+fn si_group(): i64 {
+    var a = vec_new();
+    vec_push(a, "/usr/bin/id");
+    vec_push(a, "-G");
+    var buf = alloc(4096);
+    var n = exec_capture(a, buf, 4095);
+    if (n <= 0) { return 0; }
+    store8(buf + n, 0);
+    var own = sys_getgid();
+    var i = 0;
+    while (i < n) {
+        var v = 0;
+        var s = i;
+        while (load8(buf + i) >= 48 && load8(buf + i) <= 57) { v = v * 10 + load8(buf + i) - 48; i = i + 1; }
+        if (i > s && v != own) { store8(buf + i, 0); return buf + s; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Run the copy at `prog` as child case `c`, with the invoker's TZ and TZDIR.
+fn si_run(prog, c, fix): i64 {
+    var a = vec_new();
+    vec_push(a, prog);
+    vec_push(a, si_cat(si_cat("--si=", c), fix));
+    var e = vec_new();
+    vec_push(e, "TZ=SETID-5:45");
+    vec_push(e, "TZDIR=.");
+    return exec_env(a, e);
+}
+
+fn si_all(): i64 {
+    var fix = test_scratch("chrono_tz_sid_zone");
+    var prog = si_cat("./", test_scratch("chrono_tz_sid_prog"));
+    si_fixture(fix);
+    var len = 0;
+    var me = file_read_whole(argv(0), &len);
+    if (me == 0) { return assert_skip("C this program cannot read its own file"); }
+    assert_eq(file_write_all(prog, me, len), len, "C (a copy of this program)");
+    assert_eq(sys_chmod(prog, 493), 0, "C (0755)");
+    var plain = si_run(prog, "0", fix);
+    if (plain < 0 || plain == 127) { assert_skip("C this runner starts no child process"); }
+    else {
+        assert_eq(plain, SI_OBEYED, "C1 without the bit TZ and TZDIR are taken");
+        var g = si_group();
+        if (g == 0) { assert_skip("C2 this user has no second group, and only root can set the bit for one"); }
+        else {
+            var a = vec_new();
+            vec_push(a, "/usr/bin/chgrp");
+            vec_push(a, g);
+            vec_push(a, prog);
+            assert_eq(exec_vec(a), 0, "C (the second group)");
+            assert_eq(sys_chmod(prog, 1517), 0, "C (02755)");
+            var got = si_run(prog, "0", fix);
+            if (got == SI_OBEYED) { assert_skip("C2 this filesystem ignores the set-group-id bit (nosuid)"); }
+            else {
+                assert_eq(got, SI_REFUSED, "C2 a set-group-id program takes neither TZ nor TZDIR");
+                #ifdef CYRIUS_TARGET_LINUX
+                assert_eq(si_run(prog, "1", fix), SI_REFUSED, "C3 nor once its group ids are equal again (AT_SECURE)");
+                #endif
+            }
+        }
+    }
+    xunlink(prog);
+    xunlink(fix);
+    return 0;
+}
+si_all();
+#endif
+#endif
+#endif
+
+var r = assert_summary();
+sys_exit(r);

@@ -220,7 +220,7 @@ error:<source>:2:15: $F"
 refuse P5 "its stack: enum E: 5 { A }" 'enum E: 5 { A }
 struct Q { a: Foo; }
 syscall(60, 0);
-' "error:<source>:1:9: expected stack, got number 5
+' "error:<source>:1:9: expected stack or union, got number 5
 error:<source>:2:15: $F"
 refuse P6 "its brace: enum E A }; a reserved word as a member; pub" 'enum E A }
 enum G { match, B }

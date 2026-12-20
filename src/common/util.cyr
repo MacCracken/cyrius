@@ -566,21 +566,47 @@ var _asg_ufv = 0 - 1;
 var _flit_base = 0;
 var _flit_n = 0;
 var _FLIT_CAP = 16384;
+# 6.7.23 (D3, the user's decision, 2026-12-19) — the same literal's binary32 bits (u32 a slot), rounded ONCE from its
+# digits: an f32 slot given `1.0000000596046448` took its binary64, which is exactly halfway between two f32 values, and
+# rounded that (0x3F800000; the nearest f32 is 0x3F800001). CHANGELOG [6.7.23]
+var _flit_b32 = 0;
 
-# Intern a float literal (its binary64 `bits`), returning its index (the token value). Fails
-# CLOSED: past the cap it returns -1 and the caller emits a hard error rather than aliasing
+# Intern a float literal (its binary64 `bits`, its binary32 `b32`), returning its index (the token value). The lexer
+# refuses a file past the cap (`_flit_full`), a hard error rather than aliasing
 # slot 0, which is the v6.4.75 fn_table lesson (index N aliasing index 0 of the neighbour was a
 # SILENT miscompile, and silence is exactly what this whole fix is removing).
-fn FLIT_ADD(bits): i64 {
-    if (_flit_base == 0) { _flit_base = alloc(_FLIT_CAP * 8); }
-    if (_flit_n >= _FLIT_CAP) { return 0 - 1; }
+# 6.7.23: a float CONST's value is interned here too, after the lexer's literals, and the table grows for it: past the cap
+# this answered -1, which no const asked, so its read loaded the 8 bytes before the table as its value, silently.
+fn FLIT_ADD(bits, b32): i64 {
+    if (_flit_n >= _flit_slots) { _flit_grow(); }
     var i = _flit_n;
     store64(_flit_base + i * 8, bits);
+    store32(_flit_b32 + i * 4, b32);
     _flit_n = i + 1;
     return i;
 }
+var _flit_slots = 0;
+fn _flit_full(): i64 { if (_flit_n >= _FLIT_CAP) { return 1; } return 0; }
+fn _flit_grow(): i64 {
+    var c = _flit_slots * 2;
+    if (c == 0) { c = _FLIT_CAP; }
+    var b = alloc(c * 8);
+    var s = alloc(c * 4);
+    var i = 0;
+    while (i < _flit_n) {
+        store64(b + i * 8, load64(_flit_base + i * 8));
+        store32(s + i * 4, load32(_flit_b32 + i * 4));
+        i = i + 1;
+    }
+    _flit_base = b;
+    _flit_b32 = s;
+    _flit_slots = c;
+    return 0;
+}
 # The binary64 bits of interned float literal `i`.
 fn FLIT_NUM(i): i64 { if (_flit_base == 0) { return 0; } return load64(_flit_base + i * 8); }
+# ... and its binary32 bits.
+fn FLIT_F32(i): i64 { if (_flit_base == 0) { return 0; } return load32(_flit_b32 + i * 4) & 0xFFFFFFFF; }
 # v6.3.5 AR-01 — monomorphization substrate (gated proof). Opt-in flag that
 # re-enables the inline body-token CAPTURE (SFBS/SFBE/SFINL in PARSE_FN_DEF) so
 # the still-intact emit-time replay path (PARSE_FNCALL, GFINL!=0 branch) fires.
@@ -642,7 +668,16 @@ var _kmv_st = 0 - 1;
 var _kmv_v = 0;
 var _kfold_st = 0 - 1;
 var _kfold_v = 0;
-fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; return 0; }
+# 6.7.23 the float-result tracker (shared home for the same reason): `_fx_cp`, the CP just past the last move of a float
+# result to the integer register (x86 `movq rax, xmm0` / `movd eax, xmm0`, aarch64 `fmov x0, d0` / `fmov w0, s0`). While
+# nothing follows it, xmm0 / d0 holds that value too, so a float operation reads it there (`_fx_at`, x86/float.cyr and
+# aarch64/emit.cyr). A landing clears it with the two above: the code that jumps there has its own xmm0 / d0. x86 only:
+# `_fx_len`, the move's length, and `_fx_mr`, the xmm register the value was made in (0: xmm0).
+var _fx_cp = 0 - 1;
+var _fx_len = 5;
+var _fx_mr = 0;
+var _fx_lbl = 0 - 1;   # aarch64 only: the CP of the last landing (EPATCH); no float operand is moved across one
+fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; return 0; }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when
@@ -1142,9 +1177,10 @@ fn GVW128(S, vi): i64 { return _gbt_at(_gvw_base, vi); }
 # tables — fn_local_names/local_depths/local_types/local_slice_widths, relocated
 # to S+0x5D9D000.. (4×128 KB) — hold 16384 slots each. Fire before the
 # 16384th-slot write overflows the table.
+var _slots_said = 0;   # 6.7.23: 1 = a type too large for a frame was refused by name (`_eu_big`)
 fn SFLC(S, v): i64 {
     if (v >= 16384) {
-        _ew("error: too many stack slots in one function (max 16384)\n", 56);
+        if (_slots_said == 0) { _ew("error: too many stack slots in one function (max 16384)\n", 56); }
         _die(1);
     }
     if (_lfi_base != 0) { _lfi_clear(S, v); }
@@ -1155,71 +1191,18 @@ fn SFLC(S, v): i64 {
 # 256-slot array at S + 0x18DA20 and onto rp_vec (lib/vec.cyr). The 2 KB
 # array region [0x18DA20..0x18E220) and the counter slot at S + 0x18E220
 # were FREED at v6.0.88 (dead init writes removed) — see CHANGELOG [6.0.88].
-# Inline metadata accessors (GFBE getter removed — unused;
-# SFBE is the only direction the inliner needs.)
+# Inline metadata accessors. GFBE: the body's `}`, read by the replay since 6.7.23 (parse/fn/inline.cyr).
 fn GFBS(S, fi): i64 { return load64(_fnt_bodystart + fi * 8); }
 fn SFBS(S, fi, v): i64 { store64(_fnt_bodystart + fi * 8, v); return 0; }
+fn GFBE(S, fi): i64 { return load64(_fnt_bodyend + fi * 8); }
 fn SFBE(S, fi, v): i64 { store64(_fnt_bodyend + fi * 8, v); return 0; }
+# 6.7.23: `fi`'s inline record (parse/fn/inline.cyr `_inl_capture`), 0 = its calls are never replayed.
 fn GFINL(S, fi): i64 { return load64(_fnt_inline + fi * 8); }
 fn SFINL(S, fi, v): i64 { store64(_fnt_inline + fi * 8, v); return 0; }
 # v6.3.9 (F-fns): per-fn generic type-param accessors. GFTP returns 0 (no tparams)
 # when the table is unallocated (the non-generic default), so callers never special-
 # case. SFTP lazy-allocs the table (max fn cap) on first use — only ever reached under
 # _MONOMORPH_OK with a `fn foo<T>` definition present.
-# v6.5.52 — per-fn INLINE PARAM TYPES, for the inline-replay path.
-#
-# WHY THIS EXISTS. The replay re-registers a callee's params as temporary locals BY NAME
-# ONLY (`GFINL` packs the two name offsets and nothing else), so the param loses its type
-# inside the inlined body — and it binds them to ADJACENT 8-BYTE SLOTS, which silently
-# overruns for anything wider. Both defects are invisible until a 16-byte param arrives:
-# ONE SIMD param inlines fine, TWO SIGSEGV the compiler, and one-SIMD-plus-one-int reports
-# a bogus "value-form SIMD arg type mismatch". This table is what lets the replay allocate
-# slots by WIDTH and re-apply the SLTYPE.
-#
-# ⚠ `_fnt_simdmask` was checked first and is NOT sufficient, though it is close: its 2 bits
-# per param give the ABI class (128b / 256b / f32v4) and therefore the slot width, but not
-# the sentinel — code 1 covers f64v2 AND every 16-byte integer vector, which have different
-# sids. Re-applying the wrong sentinel is a wrong-type bug rather than a crash, so it would
-# have been the worse failure. Widths could come from the mask; the sentinel could not.
-#
-# Encoding: two 16-bit fields, param 0 low. Each holds `desc + 1`, where
-# `desc = (0 - sltype) - 2048` is the vector descriptor (0..255 per the band layout above);
-# 0 means "this param is not a vector". Storing desc rather than the raw negative sentinel
-# keeps the pack sign-free.
-#
-# Lazy-alloc'd at the max fn cap exactly like _fnt_tparams — deliberately NOT a fixed heap
-# region, so this adds no heap-map entry, no fork edit and no `_fnt_grow` copy row.
-var _fnt_inlpt = 0;
-fn GFIPT(S, fi): i64 { if (_fnt_inlpt == 0) { return 0; } return load64(_fnt_inlpt + fi * 8); }
-fn SFIPT(S, fi, v): i64 { if (_fnt_inlpt == 0) { _fnt_inlpt = alloc(131072 * 8); } store64(_fnt_inlpt + fi * 8, v); return 0; }
-
-# Unpack param `which` (0|1) from a GFIPT word -> SLTYPE sentinel, or 0 if not a vector.
-# 6.6.17: `0x8001` / `0x8002` is an f64 / f32 scalar param (`_param_float`, parse/fn/impl.cyr) -> its
-# positive float tag; a vector's descriptor field never exceeds 256.
-fn _ipt_sltype(packed, which): i64 {
-    var f = packed & 0xFFFF;
-    if (which == 1) { f = (packed >> 16) & 0xFFFF; }
-    if (f == 0) { return 0; }
-    if (f == 0x8001) { return F64_TYID; }
-    if (f == 0x8002) { return F32_TYID; }
-    if ((f & 0xFF00) == 0x8100) { return f & 7; }   # 6.7.16 (D72): a narrow integer's width (`_pnw_apply`)
-    return 0 - ((f - 1) + 2048);
-}
-# 6.7.16 (D72): param `which`'s narrow code in a GFIPT word (the width, | 8 when signed), else 0.
-fn _ipt_ncode(packed, which): i64 {
-    var f = packed & 0xFFFF;
-    if (which == 1) { f = (packed >> 16) & 0xFFFF; }
-    if ((f & 0xFF00) != 0x8100) { return 0; }
-    return f & 15;
-}
-
-# Slot count for a param SLTYPE: vectors are 2 (128-bit) or 4 (256-bit), everything else 1.
-fn _ipt_slots(S, sltype): i64 {
-    if (sltype == 0) { return 1; }
-    if (_vec_desc(S, sltype) == 1) { return GVEC_NSLOTS(S); }
-    return 1;
-}
-
 fn GFTP(S, fi): i64 { if (_fnt_tparams == 0) { return 0; } return load64(_fnt_tparams + fi * 8); }
 fn SFTP(S, fi, v): i64 { if (_fnt_tparams == 0) { _fnt_tparams = alloc(131072 * 8); } store64(_fnt_tparams + fi * 8, v); return 0; }
 # 6.6.10 — per-GENERIC-fn facts a CALL SITE needs, recorded in pass 1 (`_gen_record`) so they do
@@ -1722,7 +1705,7 @@ var _ctp_closed = 0;   # `_ctp_bounds` met a `>>` that closed the parameter list
 # 6.7.2 (B1, C1) — compile-time constants and `const fn` (src/frontend/parse/fn/const_eval.cyr, the const module).
 var _cst_tab = 0;      # top-level consts (8 words): name, init token, decl token, var slot, state, kind, value, float index
 var _cst_n = 0;
-var _cst_kk = 0;       # `_cst_value`'s second result: the const's kind (0 i64, 1 f64, 2 string, 3 bool)
+var _cst_kk = 0;       # `_cst_value`'s second result: the const's kind (0 i64, 1 f64, 2 string, 3 bool, 5 f32)
 var _vcst = 0;         # per global var slot: its `_cst_tab` index + 1 (u32), 0 = not a const
 var _lc_tab = 0;       # local consts (6 words): name, scope depth, inline depth, kind, value, float index
 var _lc_decl = 0;      # 6.7.15: per `_lc_tab` entry (u32): its name token's source offset + 1 (where it was declared)
@@ -1731,12 +1714,13 @@ var _lc_floor = 0;     # entries below it belong to an enclosing fn (invisible h
 var _fnt_cfn = 0;      # per fn: 1 = a `const fn`
 var _pending_cfn = 0;  # a `const` prefix consumed before PARSE_FN_DEF
 var _ce_ti = 0;        # the evaluator's cursor
-var _ce_k = 0;         # the kind of the last value (0 i64, 1 f64, 2 string, 3 bool — 6.7.3)
+var _ce_k = 0;         # the kind of the last value (0 i64, 1 f64, 2 string, 3 bool — 6.7.3, 4 unknown, 5 f32 — 6.7.23)
+var _ce_b32 = 0 - 1;   # 6.7.23: the last f64 value's binary32 bits when it is ONE literal (rounded once), else -1
 var _ce_err = 0;       # one evaluation's error latch (the first error is reported)
 var _ce_skip = 0;      # > 0: walk without executing (an untaken arm, a short-circuit, the definition check)
 var _ce_top = 0;       # 1 while a TOP-LEVEL const's initializer runs (no locals of any fn)
 var _ce_infn = 0;      # 1 while a const fn's body runs (its frame, then globals)
-var _ce_st = 0;        # frame stack (5 words per local)
+var _ce_st = 0;        # frame stack (6 words per local)
 var _ce_sp = 0;
 var _ce_fb = 0;        # the current frame's first entry
 var _ce_depth = 0;
@@ -1744,6 +1728,7 @@ var _ce_steps = 0;
 var _ce_ret = 0;       # 0 normal, 1 returned, 2 break, 3 continue
 var _ce_rv = 0;
 var _ce_rk = 0;
+var _ce_rb = 0 - 1;    # 6.7.23: ... and its `_ce_b32`
 var _sf_err = 0;       # the software-float module's error flag (a NaN, or an out-of-range conversion)
 var _clm = 0;          # case-label / enum-value memo (3 words): token, value, end token
 var _clm_n = 0;
@@ -2171,11 +2156,38 @@ fn SLDEP(S, li, v): i64 { store64(S + 0x5DBD000 + li * 8, v); _ldx_upd(S, li); r
 # Storing the width rather than one bit is what lets the coroutine emitters answer
 # exactly (a heap coroutine frame is laid out in the OPPOSITE direction to the stack, so
 # `&agg + k*8` walks off a multi-word aggregate there) without a second table.
-fn SLAGG(S, li, n): i64 { store64(S + 0x5DBD000 + li * 8, (load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) | (n << 32)); return 0; }
+fn SLAGG(S, li, n): i64 {
+    if (n > 1) { _agg_ever_note(li, n); }
+    store64(S + 0x5DBD000 + li * 8, (load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) | (n << 32));
+    return 0;
+}
+# 6.7.23 — one byte for each of a fn's first 256 slots (the register picker's reach): it was part of an aggregate of more
+# than one word at some point. An inline replay clears its slots' types and may give the slots back, so what a slot says at
+# the fn's end is its last owner's only (`_agg_ever_bar`). CHANGELOG [6.7.23]
+var _agg_ever[32];
+var _agg_ever_n = 0;
+fn _agg_ever_note(li, n): i64 {
+    while (n > 0) {
+        if (li >= 0) { if (li < 256) { store8(&_agg_ever + li, 1); _agg_ever_n = 1; } }
+        li = li - 1;
+        n = n - 1;
+    }
+    return 0;
+}
+fn _agg_ever_reset(): i64 {
+    if (_agg_ever_n == 0) { return 0; }
+    _agg_ever_n = 0;
+    var i = 0;
+    while (i < 32) { store64(&_agg_ever + i * 8, 0); i = i + 1; }
+    return 0;
+}
 fn GLSPAN(S, li): i64 {
     if (li < 0) { return 0; }
     return (load64(S + 0x5DBD000 + li * 8) >> 32) & 0xFFFF;
 }
+# Every mark of slot `li` at once (bits 32..63, in place): what an inline replay gives its copy of a parameter, with
+# SLDEP, so the body reads the slot its definition registered. CHANGELOG [6.7.23]
+fn GLMARKS(S, li): i64 { return (load64(S + 0x5DBD000 + li * 8) >> 32) << 32; }
 # 6.6.12 — a typed array local's ELEMENT descriptor, bits 48..55 of the same word, above the
 # span (16 bits: a span is at most the 16384-slot frame table): width in bytes (1/2/4/8/16)
 # | 0x40 when signed; 0 = no element type (a bare `var a[N]`, a `stack var`, any non-array).
@@ -2833,7 +2845,7 @@ fn PRNUM(n): i64 {
 # Print a null-terminated string to stderr
 fn PRSTR(s): i64 {
     var i = 0;
-    while (load8(s + i) != 0) { i = i + 1; }
+    while (load8(s + i) > 1) { i = i + 1; }   # 6.7.23: a byte 1 ends a type parameter's own name (`_tpn_mint`)
     _ew(s, i);
     return 0;
 }
@@ -3146,6 +3158,7 @@ fn TOKNAME(typ): i64 {
     # resolve. Before v6.4.77 it was worse — it named the WRONG keyword outright.
     if (typ == 79) { return "object"; }
     if (typ == 111) { return "stack"; }
+    if (typ == 200) { return "stack or union"; }   # no token: what may follow `enum E:` (6.7.23)
     if (typ == 136) { return "f64_sqrt"; }
     if (typ == 137) { return "callptr"; }
     # v6.4.77: the builtin/intrinsic names live in TOKNAME_BUILTIN, the table IS_KEYWORD_TOK
@@ -3957,6 +3970,24 @@ fn _err_head(S): i64 {
 fn _err_ti(S, ti): i64 {
     var n = GTCNT(S);
     if (n > 0) { if (ti >= n) { return n - 1; } }
+    if (_eu_n > 0) { if (_eu_hold == 0) { return _eu_src(ti); } }   # 6.7.23: a token of an inline enum's constructor is its variant's
+    return ti;
+}
+# 6.7.23 — the constructors `enum E: union { .. }` has written as tokens (parse/types/enum_union.cyr), in token order, 8
+# words each: its variant's name token, its `fn` token, the token past its last, the tag, the payload's bytes, 1 = it is
+# to be defined, the enum's struct, what declares a match arm's variable (`_eu_arm`). `_eu_src` is the token a diagnostic
+# at token ti stands at; `_eu_hold` 1 while an arm's variable is declared, whose tokens have its place. CHANGELOG [6.7.23]
+var _eu_rec = 0;
+var _eu_n = 0;
+var _eu_hold = 0;
+fn _eu_src(ti): i64 {
+    var k = 0;
+    while (k < _eu_n) {
+        var r = _eu_rec + k * 64;
+        # no `return f(..)` in a loop: it keeps a `jmp +0` (jmp_to_next.sh)
+        if (ti >= L64(r + 8)) { if (ti < L64(r + 16)) { var v = L64(r); return v; } }
+        k = k + 1;
+    }
     return ti;
 }
 

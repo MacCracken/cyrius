@@ -1,0 +1,272 @@
+# f32_return.tcyr — 6.7.23 (D20, the user's decision, 2026-12-19): f32 IS A RETURN TYPE EVERYWHERE f64 IS.
+#
+# `fn half(x: f32): f32` was refused ("type 'f32' cannot be a fn return type"), so every f32 library handed its results
+# back as bits in an i64, which the caller multiplied as an integer without a word from the compiler
+# (docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md). The value is binary32 in an f64's return register,
+# typed f32 at every call. An f64 returned there rounds once, and a `: f32` call returned from a `: f64` fn widens, which
+# a tail jump would skip. A `: (f32, i64)` element, an untyped word until now, is an f32.
+# The fns here are TIGHT (no locals of their own) where a return's code is the row. CHANGELOG [6.7.23]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "lib/assert.cyr"
+
+struct P { v: f32; n: i64; }
+struct H { p: P; m: i64; }
+struct R { a: f32; b: f32; }
+
+fn w(a): i64 { return load32(a) & 0xFFFFFFFF; }
+fn w8(a): i64 { return load64(a); }
+
+# The declaration zone: a call, arithmetic on one, a wrapped one, one to a fn below, a method, a destructure.
+var ZP = P { 2.5, 0 };
+var ZA = half(5.0);
+var ZB = half(5.0) * 2.0;
+var ZC = (half(5.0));
+var ZD: f64 = half(5.0);
+var ZE: f32 = half(5.0);
+var ZF = ZP.get();
+var ZG, ZH = two(2.5);
+var ZI = fncall1(&half, f32_from(5.0));
+var ZJ = half(5.0) < 3.0;
+
+fn half(x: f32): f32 { return x * 0.5; }
+fn same(x: f32): f32 { return x; }
+fn lit(): f32 { return 1.5; }
+fn once(): f32 { return 1.0000000596046448; }
+fn neg(): f32 { return -1.5; }
+fn fromd(d: f64): f32 { return d; }
+fn fromdx(d: f64): f32 { return d * d; }
+fn frombu(d: f64): f32 { return f64_sqrt(d); }
+fn bare(): f32 { return; }
+fn word(p): f32 { return load32(p); }
+fn fld(p: *P): f32 { return p.v; }
+fn elt(p: *f32): f32 { return p[1]; }
+fn pick(c, a: f32, b: f32): f32 { return if (c == 1) { a } else { b }; }
+# Tail position: an f32 callee keeps its class, an f64 one rounds, and into an f64 fn an f32 one widens.
+fn tailf(x: f32): f32 { return half(x); }
+fn taild(d: f64): f32 { return dbl(d); }
+fn tailw(x: f32): f64 { return half(x); }
+fn tailfw(x: f32): f64 { return later(x); }
+fn dbl(d: f64): f64 { return d + d; }
+fn rec(x: f32, n): f32 { if (n == 0) { return x; } return rec(x + 1.0, n - 1); }
+fn recx(x: f32, n): f32 { if (n == 0) { return x; } return recx(x, n - 1) * 2.0; }
+var gdef = 0;
+fn deferred(x: f32): f32 { defer { gdef = gdef + 1; var t = half(9.0); if (t == 0.0) { gdef = 99; } } return x * 2.0; }
+#inline
+fn inl(x: f32): f32 { return x + 1.0; }
+#inline
+fn inld(d: f64): f32 { return d; }
+#inline
+fn inlw(x: f32): f64 { return half(x); }
+fn viainl(x: f32): f32 { return inl(x); }
+fn six(a, b, c, d, e, f, x: f32): f32 { return x; }
+fn mixed(a: f64, x: f32, n, b: f64): f32 { return x; }
+fn struct1(r: R): f32 { return r.a + r.b; }
+impl P { fn get(self): f32 { return self.v; } fn scale(self, k: f32): f32 { return self.v * k; } fn me(self): *P { return self; } }
+trait Area { fn area(self): f32; fn grow(self, k: f32): f32; }
+impl Area for P { fn area(self): f32 { return self.v * self.v; } fn grow(self, k: f32): f32 { return self.v + k; } }
+trait Dfl { fn dv(self): f32 { return 1.5; } }
+impl Dfl for P { }
+fn ga<T: Area>(x: T): f32 { return x.area(); }
+fn gid<T>(x: T): T { return x; }
+impl R { fn mul(self, o: R): f32 { return self.a * o.a + self.b * o.b; } fn minus(self): f32 { return -self.a; } }
+# Several values.
+fn two(x: f32): (f32, i64) { return (x, 7); }
+fn twol(): (f32, i64) { return (1.0000000596046448, 7); }
+fn twod(d: f64): (f32, i64) { return (d, 7); }
+fn two2(x: f32): (i64, f32) { ret2(7, x); }
+fn three(x: f32): (f32, f64, f32) { return (x, x, x * 2.0); }
+fn fwd(x: f32): (f32, i64) { return two(x); }
+fn fwdd(d: f64): (f32, i64) { return pd(d); }
+fn fwdw(x: f32): (f64, i64) { return two(x); }
+fn pd(d: f64): (f64, i64) { return (d, 7); }
+#inline
+fn itwo(x: f32): (f32, i64) { return (x, 7); }
+
+# The call's value is an f32: typed in arithmetic, comparison, negation, an untyped variable, an argument.
+fn typed(x: f32): i64 {
+    var r: f32 = half(x); assert_eq(w(&r), 0x40200000, "T1: half(5.0) is 2.5");
+    r = half(x) * x; assert_eq(w(&r), 0x41480000, "T2: the call on the left");
+    r = x * half(x); assert_eq(w(&r), 0x41480000, "T3: on the right");
+    r = half(x) + half(x); assert_eq(w(&r), 0x40A00000, "T4: on both sides");
+    r = half(x) * 2.0; assert_eq(w(&r), 0x40A00000, "T5: beside a literal");
+    r = 2.0 * half(x); assert_eq(w(&r), 0x40A00000, "T6: a literal on the left");
+    r = -half(x); assert_eq(w(&r), 0xC0200000, "T7: negated");
+    assert_eq(half(x) < 3.0, 1, "T8: compared");
+    assert_eq(3.0 > half(x), 1, "T9: compared, on the right");
+    assert_eq(half(x) == 2.5, 1, "T10: equal");
+    var u = half(x); var v: f32 = u * 2.0; assert_eq(w(&v), 0x40A00000, "T11: an untyped variable is an f32");
+    var y = half(x) * 2.0; v = y * 2.0; assert_eq(w(&v), 0x41200000, "T12: ... of arithmetic on the call");
+    var z = (half(x)); v = z * 2.0; assert_eq(w(&v), 0x40A00000, "T13: ... in parentheses");
+    var c = half(x) < 3.0; assert_eq(c + 1, 2, "T14: a comparison leaves an integer");
+    r = half(half(half(x))); assert_eq(w(&r), 0x3F200000, "T15: as its own argument");
+    var d: f64 = half(x); assert_eq(w8(&d), 0x4004000000000000, "T16: into an f64, widened");
+    d = f64_sqrt(half(x) * 2.5); assert_eq(w8(&d), 0x4004000000000000, "T17: into a float builtin");
+    var p: P; p.v = half(x); assert_eq(w(&p), 0x40200000, "T18: into a field");
+    var a: f32[2]; a[1] = half(x); assert_eq(w(&a + 4), 0x40200000, "T19: into an element");
+    r = half(x); r += half(x); assert_eq(w(&r), 0x40A00000, "T20: on the right of OP=");
+    r = if (x > 1.0) { half(x) } else { x }; assert_eq(w(&r), 0x40200000, "T21: a branch of an if-expression");
+    var i = 0; for (r = half(x); r > 1.0; r = half(r)) { i = i + 1; } assert_eq(i, 2, "T22: in a for's init and step");
+    var f = |k| { var q: f32 = half(x); return load32(&q) + k; }; assert_eq(callptr(f, 0), 0x40200000, "T23: in a closure");
+    return 0;
+}
+fn returns(x: f32): i64 {
+    var r: f32 = same(x); assert_eq(w(&r), 0x40A00000, "R1: return x");
+    r = lit(); assert_eq(w(&r), 0x3FC00000, "R2: return 1.5");
+    r = once(); assert_eq(w(&r), 0x3F800001, "R3: a literal rounds once");
+    r = neg(); assert_eq(w(&r), 0xBFC00000, "R4: a negated one");
+    r = fromd(0.1); assert_eq(w(&r), 0x3DCCCCCD, "R5: an f64 rounds");
+    r = fromdx(0.1); assert_eq(w(&r), 0x3C23D70A, "R6: f64 arithmetic, rounded once");
+    r = frombu(6.25); assert_eq(w(&r), 0x40200000, "R7: a float builtin's result");
+    r = 9.0; r = bare(); assert_eq(w(&r), 0, "R8: a bare return is 0");
+    var b = 0x3FC00000; r = word(&b); assert_eq(w(&r), 0x3FC00000, "R10: a word is kept (the boxed idiom)");
+    var p: P; p.v = 2.5; p.n = 1; r = fld(&p); assert_eq(w(&r), 0x40200000, "R11: a field");
+    var a: f32[2]; a[0] = 1.0; a[1] = 2.5; r = elt(&a); assert_eq(w(&r), 0x40200000, "R12: an element");
+    r = pick(1, 2.5, x); assert_eq(w(&r), 0x40200000, "R13: an if-expression");
+    r = pick(0, 2.5, x); assert_eq(w(&r), 0x40A00000, "R14: ... its else");
+    r = tailf(x); assert_eq(w(&r), 0x40200000, "R15: an f32 call in tail position");
+    r = taild(0.05); assert_eq(w(&r), 0x3DCCCCCD, "R16: an f64 call there rounds");
+    var d: f64 = tailw(x); assert_eq(w8(&d), 0x4004000000000000, "R17: an f32 call from a : f64 fn widens");
+    d = tailfw(x); assert_eq(w8(&d), 0x4004000000000000, "R18: ... of a fn defined below");
+    r = rec(0.0, 40); assert_eq(w(&r), 0x42200000, "R19: tail recursion");
+    r = recx(1.0, 5); assert_eq(w(&r), 0x42000000, "R20: recursion in an expression");
+    gdef = 0; r = deferred(x); assert_eq(w(&r), 0x41200000, "R21: a defer that calls an f32 fn keeps the result");
+    assert_eq(gdef, 1, "R22: ... and ran once");
+    r = six(1, 2, 3, 4, 5, 6, x); assert_eq(w(&r), 0x40A00000, "R23: past the argument registers");
+    r = mixed(1.0, x, 3, 2.0); assert_eq(w(&r), 0x40A00000, "R24: among f64 parameters");
+    var q: R; q.a = 1.5; q.b = 2.5; r = struct1(q); assert_eq(w(&r), 0x40800000, "R25: from a struct parameter");
+    return 0;
+}
+fn replayed(x: f32): i64 {
+    var r: f32 = inl(x); assert_eq(w(&r), 0x40C00000, "I1: an #inline fn");
+    r = inl(x) * 2.0; assert_eq(w(&r), 0x41400000, "I2: in an expression");
+    r = inld(0.1); assert_eq(w(&r), 0x3DCCCCCD, "I3: an f64 it returns rounds");
+    var d: f64 = inlw(x); assert_eq(w8(&d), 0x4004000000000000, "I4: an f64 one returning an f32 call");
+    r = viainl(x); assert_eq(w(&r), 0x40C00000, "I5: inside an f32 fn");
+    var u = inl(x); r = u * 2.0; assert_eq(w(&r), 0x41400000, "I6: an untyped variable of it");
+    var a, n = itwo(x); r = a * 2.0; assert_eq(w(&r) + n - 7, 0x41200000, "I7: a multi-value one");
+    return 0;
+}
+fn methods(): i64 {
+    var p: P; p.v = 2.5; p.n = 1;
+    var r: f32 = p.get(); assert_eq(w(&r), 0x40200000, "M1: a method");
+    r = p.get() * p.scale(2.0); assert_eq(w(&r), 0x41480000, "M2: in an expression");
+    var u = p.get(); r = u * 2.0; assert_eq(w(&r), 0x40A00000, "M3: an untyped variable of it");
+    u = 0; var h: H; h.p.v = 2.5; var t = h.p.get(); r = t * 2.0; assert_eq(w(&r), 0x40A00000, "M4: ending a chain");
+    var s = p.me().get(); r = s * 2.0; assert_eq(w(&r), 0x40A00000, "M5: on a call's result");
+    r = p.area(); assert_eq(w(&r), 0x40C80000, "M6: a trait method");
+    var o: dyn Area = &p;
+    r = o.area(); assert_eq(w(&r), 0x40C80000, "M7: through a dyn");
+    r = o.grow(0.5) * 2.0; assert_eq(w(&r), 0x40C00000, "M8: ... with an argument, in an expression");
+    var e = o.area(); r = e * 2.0; assert_eq(w(&r), 0x41480000, "M9: ... into an untyped variable");
+    r = ga(p); assert_eq(w(&r), 0x40C80000, "M10: through a bounded type parameter");
+    r = p.dv(); assert_eq(w(&r), 0x3FC00000, "M11: a default method");
+    var q: R; q.a = 1.5; q.b = 0.0; r = q * q; assert_eq(w(&r), 0x40100000, "M12: an operator method");
+    r = q.minus(); assert_eq(w(&r), 0xBFC00000, "M16: a negated field");
+    r = gid(half(5.0)); assert_eq(w(&r), 0x40200000, "M13: an inferred generic binds T = f32");
+    r = gid(half(5.0)) * 2.0; assert_eq(w(&r), 0x40A00000, "M14: ... and returns an f32");
+    return 0;
+}
+fn pointers(x: f32): i64 {
+    var b = load32(&x);
+    var r: f32 = fncall1(&half, b); assert_eq(w(&r), 0x40200000, "F1: through fncall1(&f, ..)");
+    r = fncall1(&half, b) * 2.0; assert_eq(w(&r), 0x40A00000, "F2: ... an f32 in an expression");
+    r = callptr(&half, b) * 2.0; assert_eq(w(&r), 0x40A00000, "F3: callptr");
+    var u = fncall1(&half, b); r = u * 2.0; assert_eq(w(&r), 0x40A00000, "F4: an untyped variable of it");
+    var v = (callptr(&half, b)); r = v * 2.0; assert_eq(w(&r), 0x40A00000, "F5: ... in parentheses");
+    var fp = &half; r = fncall1(fp, b); assert_eq(w(&r), 0x40200000, "F6: through a variable, its word");
+    var d: f64 = fncall1(&half, b); assert_eq(w8(&d), 0x4004000000000000, "F7: into an f64, widened");
+    return 0;
+}
+fn several(x: f32): i64 {
+    var r: f32 = 0.0;
+    var a, n = two(x); r = a * a; assert_eq(w(&r) + n - 7, 0x41C80000, "V1: a * a is f32 arithmetic (it was 0)");
+    var b, k = twol(); r = b; assert_eq(w(&r) + k - 7, 0x3F800001, "V2: a literal element");
+    var c, l = twod(0.1); r = c; assert_eq(w(&r) + l - 7, 0x3DCCCCCD, "V3: an f64 element rounds");
+    var m, e = two2(x); r = e * 2.0; assert_eq(w(&r) + m - 7, 0x41200000, "V4: ret2, the second");
+    var f, g, h = three(x); r = h * f; assert_eq(w(&r), 0x42480000, "V5: the first and third of three");
+    var d: f64 = g; assert_eq(w8(&d), 0x4014000000000000, "V6: the f64 between them");
+    a, n = fwd(x); r = a * 2.0; assert_eq(w(&r) + n - 7, 0x41200000, "V7: forwarded");
+    c, l = fwdd(0.1); r = c; assert_eq(w(&r) + l - 7, 0x3DCCCCCD, "V8: an f64 element forwarded rounds");
+    var i, j = fwdw(x); d = i; assert_eq(w8(&d) + j - 7, 0x4014000000000000, "V9: an f32 one into an f64 widens");
+    r = 0.0; r, n = two(x); assert_eq(w(&r) + n - 7, 0x40A00000, "V10: assigned to an f32");
+    r = 0.0; r, n = pd(0.1); assert_eq(w(&r) + n - 7, 0x3DCCCCCD, "V11: an f64 element assigned to an f32 rounds");
+    d = 0.0; d, n = two(x); assert_eq(w8(&d) + n - 7, 0x4014000000000000, "V12: an f32 one assigned to an f64 widens");
+    return 0;
+}
+# A `const fn ... : f32` is an f32 constant, and the run-time call gives the same bits.
+const fn ch(x: f32): f32 { return x * 0.5; }
+const fn cl(): f32 { return 1.0000000596046448; }
+const fn cd(d: f64): f32 { return d; }
+const fn cw(x: f32): f64 { return x; }
+const fn csum(n): f32 { var s: f32 = 0.0; for (var i = 0; i < n; i = i + 1) { s += 0.1; } return s; }
+const fn cpick(c): f32 { return if (c == 1) { ch(5.0) } else { cl() }; }
+const CH = ch(5.0);
+const CL = cl();
+const CD = cd(0.1);
+const CW = cw(0.1);
+const CS = csum(10);
+const CP = cpick(1);
+const CQ = CH * 2.0;
+const CN = -CH;
+const CT = if (CH == 2.5) { 1 } else { 0 };
+var ZCH: f32 = CH;
+var ZCU = CH;
+var ZCD: f64 = CH;
+var ZCL: f32[4] = { CH, CQ, -CH, CL };
+var ZCM: f64[2] = { CH, 0.5 };
+fn consts(x: f32): i64 {
+    var r: f32 = CH; assert_eq(w(&r), 0x40200000, "K1: a const of a const fn");
+    r = CH * x; assert_eq(w(&r), 0x41480000, "K2: it is an f32 in arithmetic");
+    r = x * CH; assert_eq(w(&r), 0x41480000, "K3: on the right");
+    r = CL; assert_eq(w(&r), 0x3F800001, "K4: a literal it returns, once");
+    r = CD; assert_eq(w(&r), 0x3DCCCCCD, "K5: an f64 it returns rounds");
+    var d: f64 = CW; assert_eq(w8(&d), 0x3FB99999A0000000, "K6: an f32 a : f64 one returns widens");
+    r = CS; var s: f32 = csum(10); assert_eq(w(&r), w(&s), "K7: ten sums, compile time == run time");
+    assert_eq(w(&r), 0x3F800001, "K8: ... single precision (0x3F800001, not 1.0)");
+    r = CP; assert_eq(w(&r), 0x40200000, "K9: an if-expression of f32s");
+    r = CQ; assert_eq(w(&r), 0x40A00000, "K10: a const of arithmetic on it");
+    r = CN; assert_eq(w(&r), 0xC0200000, "K11: negated");
+    assert_eq(CT, 1, "K12: compared");
+    var u = CH; r = u * 2.0; assert_eq(w(&r), 0x40A00000, "K13: an untyped variable of it");
+    r = -CH; assert_eq(w(&r), 0xC0200000, "K14: negated at the use");
+    const L = ch(3.0);
+    r = L * x; assert_eq(w(&r), 0x40F00000, "K15: a local const");
+    return 0;
+}
+
+alloc_init();
+var zr: f32 = 0.0;
+zr = ZA * 2.0; assert_eq(w(&zr), 0x40A00000, "Z1: an untyped zone global of a call is an f32");
+zr = ZB * 2.0; assert_eq(w(&zr), 0x41200000, "Z2: ... of arithmetic on it");
+zr = ZC * 2.0; assert_eq(w(&zr), 0x40A00000, "Z3: ... in parentheses");
+assert_eq(w8(&ZD), 0x4004000000000000, "Z4: an f64 one, widened");
+assert_eq(w(&ZE), 0x40200000, "Z5: an f32 one");
+zr = ZF * 2.0; assert_eq(w(&zr), 0x40A00000, "Z6: ... of a method");
+zr = ZG * 2.0; assert_eq(w(&zr) + ZH - 7, 0x40A00000, "Z7: a zone destructure's element");
+zr = ZI * 2.0; assert_eq(w(&zr), 0x40A00000, "Z8: ... through fncall1(&f, ..)");
+assert_eq(ZJ + 1, 2, "Z9: a comparison is an integer");
+assert_eq(w(&ZCH), 0x40200000, "Z10: a const");
+zr = ZCU * 2.0; assert_eq(w(&zr), 0x40A00000, "Z11: an untyped global of one");
+assert_eq(w8(&ZCD), 0x4004000000000000, "Z12: into an f64, widened");
+assert_eq(w(&ZCL), 0x40200000, "Z13: in an f32 list");
+assert_eq(w(&ZCL + 4), 0x40A00000, "Z14: ... a const of arithmetic");
+assert_eq(w(&ZCL + 8), 0xC0200000, "Z15: ... negated");
+assert_eq(w(&ZCL + 12), 0x3F800001, "Z16: ... rounded once");
+assert_eq(w8(&ZCM), 0x4004000000000000, "Z17: in an f64 list, widened");
+var LA = half(5.0);
+zr = LA * 2.0; assert_eq(w(&zr), 0x40A00000, "Z18: an untyped global after the first statement");
+var LB, LC = two(2.5);
+zr = LB * 2.0; assert_eq(w(&zr) + LC - 7, 0x40A00000, "Z19: a destructure there");
+typed(5.0);
+returns(5.0);
+replayed(5.0);
+methods();
+pointers(5.0);
+several(5.0);
+consts(5.0);
+fn later(x: f32): f32 { return x * 0.5; }
+var r = assert_summary();
+syscall(60, r);
