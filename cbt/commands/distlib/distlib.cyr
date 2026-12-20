@@ -954,6 +954,7 @@ fn _distlib_profile_retry(pkg_name, out_path, deps_path, seeds, named_deps, rb, 
     }
     if (r1 == 0 || r1 == 2) {
         _distlib_quiet_end(q, 1);
+        _distlib_vnames_own(out_path);
         _dl_pb_leaves = own;
         _dl_pb_added = added;
         _dl_pb_base = base;
@@ -964,6 +965,36 @@ fn _distlib_profile_retry(pkg_name, out_path, deps_path, seeds, named_deps, rb, 
     _distlib_quiet_end(q, 0);
     _err_count = e0;   # what the dropped check named is not this run's error
     return 2;
+}
+
+# The names the base-bundle check's verify left undefined (_dl_vnames / _dl_vmasks), cut to those the profile
+# bundle at `out_path` uses in its code. A name only the base bundle uses is the base's, said when the base is
+# checked: never the profile's unowned warning, and never an [embed] accessor the profile is refused for calling
+# (a base on disk that calls one its [lib] does not list blamed `dist/<pkg>-<P>.cyr`, with the advice to list it
+# under [lib.P]). A bundle that cannot be read or tokenised keeps every name. CHANGELOG [6.8.0]
+fn _distlib_vnames_own(out_path): i64 {
+    if (_dl_vnames == 0 || vec_len(_dl_vnames) == 0) { return 0; }
+    var n = 0;
+    var b = file_read_whole(out_path, &n);
+    if (b == 0 || n <= 0) { return 0; }
+    _src_blank_noncode(b, n);
+    var ids = _src_ids_new(0);
+    if (ids == 0) { return 0; }
+    if (_src_ids_add_text(ids, b, n) != 0) { return 0; }
+    var names = vec_new();
+    var masks = vec_new();
+    var i = 0;
+    while (i < vec_len(_dl_vnames)) {
+        var nm = vec_get(_dl_vnames, i);
+        if (_src_ids_has(ids, nm, strlen(nm)) == 1) {
+            vec_push(names, nm);
+            vec_push(masks, vec_get(_dl_vmasks, i));
+        }
+        i = i + 1;
+    }
+    _dl_vnames = names;
+    _dl_vmasks = masks;
+    return 0;
 }
 
 # Put the alone check's answer back (_distlib_profile_on_base): its verify's names, masks and agnos skip, and

@@ -50,6 +50,8 @@
 #        no sidecar
 #   R9   `distlib --all` whose base bundle was written and then refused (an [embed] accessor its [lib] does not
 #        list) checks no profile behind it: the profile on its Pair fails alone, in the 6.7.24 CLI's words
+#   R9b  `distlib extra` behind that refused base on disk: the base's D_len() call is not blamed on the profile
+#   R10  a base calling a consumer hook: behind it, the profile's unowned warning names only its own hook
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
@@ -57,7 +59,8 @@
 # words said; no retry after an alone verify that names no symbol (the trigger, and the flag the verify sets);
 # the alone verify's words unsaid when its check stands, and said when the base-bundle check stands; --check
 # blind to the committed base bundle; the alone bundle not put back after a failed base-bundle check; a base
-# bundle that failed this run lent to its profiles.
+# bundle that failed this run lent to its profiles; the base's own undefined names left to the profile (the cut
+# dropped, or keeping every name).
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -72,6 +75,8 @@
 # mutant: check_no_base cbt/commands/distlib/distlib.cyr _distlib_profile_base "if (file_exists(bp) == 1) { return bp; }" => "if (file_exists(bp) == 99) { return bp; }" -> "R1b: distlib --check"
 # mutant: alone_not_put_back cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (_distlib_rewrite(out_path, ab, an) != 0) { return 0 - 1; }" => "" -> "R2c: dist/bp2-bad.cyr"
 # mutant: all_base_failed_lent cbt/commands/distlib/all.cyr cmd_distlib_all "_dl_all_base = 2;" => "" -> "R9: a base bundle that failed this run"
+# mutant: base_names_blamed cbt/commands/distlib/distlib.cyr _distlib_profile_retry "        _distlib_vnames_own(out_path);\n" => "" -> "R9b: a base on disk calling an unlisted embed"
+# mutant: base_names_kept cbt/commands/distlib/distlib.cyr _distlib_vnames_own "if (_src_ids_has(ids, nm, strlen(nm)) == 1) {" => "if (1 == 1) {" -> "R10: base_hook"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -475,6 +480,29 @@ grep -v '^cyrius.lock: ' "$W/o" > "$W/r9.got"
 grep -qF 'checked behind the base bundle' "$W/o" && fail "R9: a base bundle that failed this run: a profile was checked behind it"
 cmp -s "$W/r9.want" "$W/r9.got" || { fail "R9: a base bundle that failed this run: the output is not the 6.7.24 CLI's (the profile's alone failure):"; diff "$W/r9.want" "$W/r9.got" | head -8 | sed 's/^/      /'; }
 [ "$FAIL" = "$x" ] && echo "  ok R9: --all whose base bundle failed lends it to no profile: the profile's alone failure, in the 6.7.24 CLI's words"
+# R9b: `distlib extra` behind that refused base, ON DISK: the D_len() call is the base's, never the profile's.
+x=$FAIL
+rc=0; run "$BF" distlib extra > "$W/o" 2>&1 || rc=$?
+grep -qF 'dist/bf-extra.cyr calls D_len()' "$W/o" && fail "R9b: a base on disk calling an unlisted embed: the profile was blamed for the base's D_len() call"
+[ "$rc" = 0 ] && grep -qF "  dist/bf-extra.cyr does not compile alone: checked behind the base bundle dist/bf.cyr (on disk), $NOTE_TAIL" "$W/o" \
+    || fail "R9b: a base on disk calling an unlisted embed: distlib extra (exit $rc): $(grep -E 'error|checked behind' "$W/o" | head -1)"
+[ "$FAIL" = "$x" ] && echo "  ok R9b: behind a base on disk that calls an unlisted embed, the profile is not blamed for the base's call"
+
+# ── R10: a name only the base bundle uses is the base's ──────────────────────────────────
+# The base calls a consumer hook (base_hook), the profile one of its own (extra_hook): checked behind the base,
+# the profile's unowned warning names extra_hook alone — base_hook is warned once, for dist/hk.cyr.
+x=$FAIL
+HK="$W/hk"
+mkdir -p "$HK/src"
+printf '[package]\nname = "hk"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/core.cyr"]\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > "$HK/cyrius.cyml"
+printf 'struct Pair { a; b; }\nfn pair_hooked(p: *Pair): i64 { return p.a + base_hook(); }\n' > "$HK/src/core.cyr"
+printf 'fn pair_sum(p: *Pair): i64 { return p.a + p.b + extra_hook(); }\n' > "$HK/src/extra.cyr"
+rc=0; run "$HK" distlib --all > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "R10: a base calling a consumer hook: distlib --all exited $rc: $(grep error "$W/o" | head -1)"
+[ "$(grep -c '^  base_hook (every target)$' "$W/o")" = 1 ] || fail "R10: base_hook, used only by the base, is warned $(grep -c '^  base_hook ' "$W/o") time(s), not once (for dist/hk.cyr)"
+grep -qF 'warn: distlib: dist/hk-extra.cyr: 1 name(s) still undefined' "$W/o" && grep -qx '  extra_hook (every target)' "$W/o" \
+    || fail "R10: the profile's unowned warning is not extra_hook alone: $(grep 'dist/hk-extra.cyr: ' "$W/o" | head -1 | cut -c1-80)"
+[ "$FAIL" = "$x" ] && echo "  ok R10: checked behind the base, a profile's unowned warning names only what it uses (extra_hook), not the base's base_hook"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"

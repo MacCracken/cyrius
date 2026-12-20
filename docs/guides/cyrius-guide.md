@@ -7728,6 +7728,9 @@ only the leaves it adds beyond `dist/<pkg>.deps`, and one line says so: `dist/<p
 compile alone: checked behind the base bundle dist/<pkg>.cyr (written by this run), as a consumer
 lists them`. `--all` uses the base bundle it wrote first, `--check` the committed one, and
 `cyrius distlib <P>` the one on disk, or builds it first (`built by this run: it was not on disk`).
+Behind the base its warnings and refusals name only what its own code uses: a name only the base
+bundle uses (a consumer hook of the base's, an `[embed]` accessor the base calls) is the base's, said
+when the base is checked.
 If it compiles neither way, the alone check stands — the same bundle, sidecar, words and exit 1.
 A name only a `[build]` module defines still fails (6.6.19's E3): with `[build] modules` declared,
 the base bundle is made of them and no profile is checked behind it.
