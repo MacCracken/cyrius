@@ -398,7 +398,7 @@ fn _distlib_show_errors(buf, n): i64 {
 
 # Name why the verify could not run, and answer -1. `what` is a cstr; `path` may be 0.
 fn _distlib_verify_fail(what, path): i64 {
-    if (path != 0) { _err_ctx(what, path); } else { _err(what); }
+    if (path != 0) { _err_ctx(what, _distlib_shown_bundle(path)); } else { _err(what); }
     return 0 - 1;
 }
 

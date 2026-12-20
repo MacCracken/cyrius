@@ -66,6 +66,16 @@ var _distlib_modular = 0;   # v6.2.50 Phase C: `--modular` → per-module dist +
 var _distlib_check = 0;
 var _distlib_drift = 0;     # names of bundles that differed, for the final report
 
+# The bundle a verdict names. Under `--check` cmd_distlib regenerates `dist/<b>.cyr` into the sibling temp
+# `dist/.check-<b>.cyr` and deletes it before it returns, so a verdict on what that bundle calls, leaves undefined
+# or fails to compile names the bundle it stands for, `dist/<b>.cyr`, as `current:` and `STALE:` do: it named the
+# temp, a file no one can open after the run. Any other path is itself. CHANGELOG [6.8.0]
+fn _distlib_shown_bundle(p): i64 {
+    if (_distlib_check != 1 || p == 0) { return p; }
+    if (strlen(p) > 12 && memeq(p, "dist/.check-", 12) == 1) { return _cat2("dist/", p + 12); }
+    return p;
+}
+
 # v6.5.8: enumerate every `[lib.<name>]` profile declared in the manifest.
 #
 # WHY THIS DID NOT EXIST AND WHY IT MATTERS. `cyrius distlib` regenerates exactly ONE

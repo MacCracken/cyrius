@@ -230,8 +230,12 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         if (_dl_vbase != 0 && _distlib_splice_file(esb, _dl_vbase) != 0) {
             return _distlib_verify_fail("distlib: sidecar verify cannot read the base bundle", _dl_vbase);
         }
+        # A file operation names the file it failed on — under --check the dist/.check- temp, as `cannot create`
+        # and `cannot read the bundle back` do — so not through _distlib_verify_fail, which says a verdict
+        # against the committed bundle. CHANGELOG [6.8.0]
         if (_distlib_splice_file(esb, out_path) != 0) {
-            return _distlib_verify_fail("distlib: sidecar verify cannot read the bundle", out_path);
+            _err_ctx("distlib: sidecar verify cannot read the bundle", out_path);
+            return 0 - 1;
         }
         var entry = make_path(m, "entry.cyr");
         var esrc = str_data(str_builder_build(esb));
@@ -433,7 +437,7 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
     if (_dl_vskip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }   # as the verify that left them did
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "warn: distlib: ");
-    str_builder_add_cstr(sb, out_path);
+    str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));
     str_builder_add_cstr(sb, ": ");
     str_builder_add_int(sb, n);
     str_builder_add_cstr(sb, " name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):\n");
