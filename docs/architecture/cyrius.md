@@ -81,7 +81,7 @@ not control:
    ran exit=42 cleanly on macOS Sonoma may exit=1 on Sequoia not
    because our bytes changed but because dyld's posture did.
 
-**Status per platform (as of 6.7.22 — the release gate re-verifies every self-host row on real hardware):**
+**Status per platform (as of 6.7.23 — the release gate re-verifies every self-host row on real hardware):**
 
 | Target | Narrow scope | Broad scope | Notes |
 |--------|--------------|-------------|-------|

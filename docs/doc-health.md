@@ -6,6 +6,12 @@ type: state
 
 # Documentation Health — cyrius
 
+> **2026-12-19 (6.7.23, after its tag) — the public figures.** The same set as at 6.7.22, from the tagged 6.7.23 slot and
+> the tree (cycc 2,281,552 → 2,509,040 B; 872 → 922 `.tcyr`; 703 → 723 gates; 6,863 → 6,919 API fns; 110 → 113 modules),
+> the method first checked by reproducing the 6.7.22 totals from that slot. README's feature list gained 6.7.23's enums,
+> `f32`, `mod` and derive options, the enum, `f32` and derive examples compiled and run with the installed 6.7.23. Not re-read:
+> README's *Caps + heap* paragraph (dated 6.7.21) and `platform-status.md`'s other claims.
+
 > **2026-12-19 (6.7.22, after its tag) — the public figures, at the release this time.** README's metrics, trust-chain
 > and toolchain tables, `size-comparisons.md`'s self-host section and `platform-status.md`'s two compiler sizes re-derived
 > from the tagged 6.7.22 slot and the tree (cycc 2,227,056 → 2,281,552 B; 830 → 872 `.tcyr`; 678 → 703 gates; 6,730 →
@@ -411,7 +417,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 
 | File | Last touched | Status | Action |
 |---|---|---|---|
-| `README.md` | 2026-12-19 | ✅ Fresh (re-derived 6.7.22; *Caps + heap* dated 6.7.21) | Every figure re-derived from the tagged 6.7.22 slot and the tree (cycc 2,281,552 B, the cross / cybs / LSP / linker / toolchain sizes, 872 `.tcyr` / 526 crossos / 20 fuzz / 27 bench, 703 gates in 9 buckets, 6,863 API fns, 114 heap regions); the reserved-word table re-derived at 6.7.22's integration; the feature list runs through 6.7.22. |
+| `README.md` | 2026-12-19 | ✅ Fresh (re-derived 6.7.23; *Caps + heap* dated 6.7.21) | Every figure re-derived from the tagged 6.7.23 slot and the tree (cycc 2,509,040 B, the cross / cybs / LSP / linker / toolchain sizes, 922 `.tcyr` / 572 crossos / 21 fuzz / 27 bench, 723 gates in 9 buckets, 6,919 API fns, 114 heap regions); the reserved-word table re-derived at 6.7.22's integration; the feature list runs through 6.7.23. |
 | `CHANGELOG.md` | 2026-12-15 | ✅ Fresh | **Source of truth per CLAUDE.md.** Through **6.7.21** (its entry ~14,500 lines: 34 lane sections as the lanes drafted them). |
 | `CLAUDE.md` | 2026-12-15 | ✅ Fresh (Version line 6.7.21 by version-bump; rules not audited here) | Version 6.7.21 (version-bump). Derived counts re-derived (CLN-06: lib 106, programs 85, the reserved class 107 with `f64_sqrt` / `callptr`, the src listing), the `vr01_` instruction replaced (CLN-04), stale `file:line` cites cited by name. |
 | `VERSION` | 2026-12-15 | ✅ Fresh | `6.7.21`. Single source of truth; bumped only by `scripts/version-bump.sh`. |
@@ -424,8 +430,8 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 | `docs/benchmarks.md` | 2026-10-12 | ✅ Fresh (re-verified 6.7.9) | Pointer hub for the three bench surfaces; its current figures come from the recorded bench history. |
 | `docs/ecosystem.md` | 2026-12-18 | ✅ Fresh (verified 6.7.22) | The 13 fold rows (12 folds; bayan ships two files since 6.7.22) name what each fold is tagged at (`fold_table_matches_vendored` gates the versions); the 6.7.20 – 6.7.21 fold record corrected 2026-12-15. |
 | `docs/guides/editor-integration.md` | 2026-10-19 | ✅ Fresh (server section re-verified 6.7.16) | Matches what `programs/cyrius-lsp.cyr` implements: every cyrius extension, each diagnostic at its column on the URI of the file it names, and (6.7.16) each project file checked through its unit — how the unit is chosen, `[lsp] skip`; covers Neovim. The `cyrius-plugins` marketplace claims were not checked (another repo). |
-| `docs/size-comparisons.md` | 2026-12-19 | ✅ Fresh (self-host figures re-measured 6.7.22) | The self-host section (compiler, cross-compilers, toolchain, `bin/`, growth) re-measured from the tagged 6.7.22 slot; the Linux exit42 rows re-measured at 6.7.22 (4,520 / 704; aarch64 65,960 / 752 B), the PE row 6.7.20's (1,536); the other toolchains' rows are 6.7.9's. |
-| `docs/platform-status.md` | 2026-12-19 | 🟡 Figures fresh (6.7.22), rows re-read at 6.7.9 | The two compiler sizes re-measured at 6.7.22 and the 6.7.22 gate's four-host result cited; the rows' other claims were last re-read against the tree at 6.7.9 (later releases edited rows in place). |
+| `docs/size-comparisons.md` | 2026-12-19 | ✅ Fresh (self-host figures re-measured 6.7.23) | The self-host section (compiler, cross-compilers, toolchain, `bin/`, growth) re-measured from the tagged 6.7.23 slot; the Linux exit42 rows re-measured at 6.7.23 (4,520 / 704; aarch64 65,960 / 752 B), the PE row too (1,536); the other toolchains' rows are 6.7.9's. |
+| `docs/platform-status.md` | 2026-12-19 | 🟡 Figures fresh (6.7.23), rows re-read at 6.7.9 | The two compiler sizes re-measured at 6.7.23 and the 6.7.23 gate's four-host result cited; the rows' other claims were last re-read against the tree at 6.7.9 (later releases edited rows in place). |
 | `docs/api-surface.snapshot` | 2026-12-15 | ✅ Generated | 6,730 lines. Regenerated by `cyrius_api_surface`; gated in `check.sh`. |
 
 ---
