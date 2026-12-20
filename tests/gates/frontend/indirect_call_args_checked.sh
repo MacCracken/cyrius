@@ -191,12 +191,10 @@ runs N6 "a statement, a callptr among its arguments" "${N}${C}fn main(): i64 {\n
 echo "W. a struct passed as its first word"
 V='struct A { a: i64; }\nstruct E { t: i64; p: i64; }\nstruct H { z: i64; e: E; f: i64; }\nimpl E { fn tw(self): E { var r: E; r.t = self.t; r.p = 1; return r; } fn us(self, k): i64 { return k; } }\nfn E_add(x: E, y: E): E { var r: E; r.t = x.t + y.t; r.p = 1; return r; }\nfn w(k, x) { return k; }\nfn iw(k: i64, x: i64): i64 { return k; }\nfn pe(k: i64, x: *E): i64 { return k; }\nfn pw(k: i64, x: *i64): i64 { return k; }\nfn me(x): E { var r: E; r.t = x; r.p = 1; return r; }\nfn pp(e: *E): *E { return e; }\n'
 X='fn main(): i64 { var a: A; a.a = 7; var e: E; e.t = 7; e.p = 1; var h: H; h.e = e; var q: *E = &e; var fp = &w; h.f = fp;\n'
-# word <line:col> <the value> <its struct> <what to pass>; from <line:col> <the fn> <its struct>: a call's; ptr <line:col>
-# <the value> <its struct> <the fn>: a known callee's pointer.
+# word <line:col> <the value> <its struct> <what to pass>; from <line:col> <the fn> <its struct>: a call's.
 TO=": the callee is a value, not \`&f\`, so its parameter is unknown - to pass the struct, have it take a \`*"
 word() { printf '%s' "warning:<source>:$1: '$2' is the struct '$3', passed as its first word${TO}$3\` and pass $4"; }
 from() { printf '%s' "warning:<source>:$1: '$2' returns the struct '$3', passed as its first word${TO}$3\` and pass the address of a variable that holds it"; }
-ptr() { printf '%s' "warning:<source>:$1: '$2' is the struct '$3', passed as its first word to a pointer parameter of '$4' - pass ${5:-&$2}"; }
 warns W1 "a local" "$(word 13:23 e E '&e')" "${V}${X}return callptr(fp, 9, e); }\n"
 warns W2 "... of 8 bytes" "$(word 13:23 a A '&a')" "${V}${X}return callptr(fp, 9, a); }\n"
 warns W3 "a field, the callee in one" "$(word 13:24 h.e E '&h + offsetof(H, e)')" "${V}${X}return callptr(h.f, 9, h.e); }\n"
