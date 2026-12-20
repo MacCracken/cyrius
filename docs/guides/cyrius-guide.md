@@ -7297,8 +7297,14 @@ every embed** — each test binary of the project, each program, even one that n
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`
 for the base bundle, `[lib.PROFILE] embed` for a profile, nothing by default. A profile may be
 embed-only (`[lib.face]` with `embed = ["FACE"]` and no modules is a bundle of the bytes). A
-bundle module that calls an embed the bundle does not carry is refused by name (a profile checked
-behind its base bundle — see *A profile on its base bundle* below — may call one the base carries), and
+bundle module that calls an embed the bundle does not carry is refused by name — unless a profile
+calls an embed its base bundle carries (6.8.0): `[lib] embed` puts it in `dist/<pkg>.cyr`, which a
+consumer lists first, so the profile passes and one line, indented two spaces, names the carrier:
+`dist/<pkg>-<P>.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/<pkg>.cyr carries it
+([lib] embed), as a consumer lists them`. Through 6.7.24 it was refused, advising `[lib.P] embed`;
+listing it there as well puts the bytes in both bundles, and a consumer of both warns `duplicate fn
+'D'`. A profile that does not compile alone is checked behind its base bundle, where the base's
+accessors are defined (see *A profile on its base bundle* below).
 `cyrius distlib --check` names a bundle STALE once its data file changes — so a committed bundle
 gets the freshness check a generator script never had. `--modular` writes each carried embed as
 its own `embed_<NAME>` sub-module.

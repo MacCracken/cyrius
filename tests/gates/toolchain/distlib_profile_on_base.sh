@@ -20,6 +20,7 @@
 # ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
 # the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
 # and R8 are RED; R2, R2b, R2c, R3, R4, R8b and R9 are green before it (regression rows: what must not move).
+# Before a10 (the dist review's find, below) R11, R11b and R11c are RED; R7's added line is green before it.
 #   R1   the filed repro VERBATIM (its cyrius.cyml, src/core.cyr, src/extra.cyr; a src/main.cyr including both):
 #        `distlib --all` exits 0 and says the profile was checked behind dist/baseprof.cyr; its sidecar names
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
@@ -42,8 +43,9 @@
 #        the one it builds first, each said
 #   R6   an on-disk base bundle without its requires block: its sidecar's leaves are still in the check's unit
 #        (no `vec_new` / `vec_len` left undefined)
-#   R7   [embed]: a profile on the base's type calling the accessor of the embed the base carries passes; one
-#        calling an embed neither carries is refused naming it, as 6.6.19 refuses it
+#   R7   [embed]: a profile on the base's type calling the accessor of the embed the base carries passes, with no
+#        word of the alone check's names (Pair, D_len); one calling an embed neither carries is refused naming it,
+#        as 6.6.19 refuses it
 #   R8   a profile whose alone VERIFY fails naming no symbol (the base's `Err.E_BAD`): `distlib --all` passes
 #        behind the base, the alone verify's words unsaid; `--check` reads it current; a consumer exits 5
 #   R8b  the same with a syntax error, so it fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1,
@@ -52,6 +54,18 @@
 #        list) checks no profile behind it: the profile on its Pair fails alone, in the 6.7.24 CLI's words
 #   R9b  `distlib extra` behind that refused base on disk: the base's D_len() call is not blamed on the profile
 #   R10  a base calling a consumer hook: behind it, the profile's unowned warning names only its own hook
+#   R11  (a10; the dist review's find, 2026-12-20, staged as "distlib: a profile calling only its base's embed is
+#        refused") its repro VERBATIM — `[lib] embed = ["D"]`, a profile calling only D_len(), compiling alone:
+#        `distlib --all` exits 0 with one note naming dist/em.cyr as the carrier (it was refused, "add it there",
+#        and the advice carried the bytes twice); its bundle has no [embed] section, its sidecar is the alone
+#        check's; `--check` reads both current; a consumer of both builds with no `duplicate fn` and exits 4;
+#        `distlib extra` with no dist/ the same
+#   R11b every spelling and mix: D(), D_len(), F_len() of two carried embeds in one note, the base fn beside them
+#        still warned unowned (6.7.24's warning); an accessor neither carries refused in the 6.7.24 CLI's words
+#        (regression row); a profile mixing both refused for the uncarried one alone; `[lib.P] embed` listing it
+#        too unchanged — output and bundle bytes the 6.7.24 CLI's (regression row); no note carried over to
+#        the next profile of the run; a consumer of the base and the profile exits 105
+#   R11c a base bundle made of [build] modules carries `[lib] embed` too: its profile's call is noted
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
@@ -60,7 +74,9 @@
 # the alone verify's words unsaid when its check stands, and said when the base-bundle check stands; --check
 # blind to the committed base bundle; the alone bundle not put back after a failed base-bundle check; a base
 # bundle that failed this run lent to its profiles; the base's own undefined names left to the profile (the cut
-# dropped, or keeping every name).
+# dropped, or keeping every name); a10: the base's `[lib] embed` unread, every accessor taken as carried, a
+# carried accessor left in the unowned warning, the carrier note unsaid or always singular, a [build]-modules
+# base read as carrying nothing.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -77,6 +93,12 @@
 # mutant: all_base_failed_lent cbt/commands/distlib/all.cyr cmd_distlib_all "_dl_all_base = 2;" => "" -> "R9: a base bundle that failed this run"
 # mutant: base_names_blamed cbt/commands/distlib/distlib.cyr _distlib_profile_retry "        _distlib_vnames_own(out_path);\n" => "" -> "R9b: a base on disk calling an unlisted embed"
 # mutant: base_names_kept cbt/commands/distlib/distlib.cyr _distlib_vnames_own "if (_src_ids_has(ids, nm, strlen(nm)) == 1) {" => "if (1 == 1) {" -> "R10: base_hook"
+# mutant: base_embeds_unread cbt/commands/distlib/distlib.cyr cmd_distlib "if (profile != 0) { bemb = _distlib_base_embeds(); }" => "" -> "R11: the find's repro: distlib --all exited"
+# mutant: carried_any cbt/commands/distlib/distlib.cyr _distlib_embed_unlisted "if (_distlib_vec_has(carried, en) == 1) {" => "if (1 == 1) {" -> "R11b: [lib] embed = D, F: the output"
+# mutant: carried_warned cbt/commands/distlib/distlib.cyr cmd_distlib "    _distlib_vnames_drop_carried();\n" => "" -> "R11: the find's repro: the output"
+# mutant: carrier_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "    _distlib_embed_base_note(real_path, _distlib_bundle_path(pkg_name, 0));\n" => "" -> "R11: the find's repro: the output"
+# mutant: note_singular cbt/commands/distlib/distlib.cyr _distlib_embed_base_note "if (vec_len(_dl_eb_calls) > 1) { many = 1; }" => "" -> "R11b: [lib] embed = D, F: the output"
+# mutant: build_base_carries_none cbt/commands/distlib/distlib.cyr _distlib_base_embeds "    var v = _mf_strs(\"lib\", \"embed\");\n" => "    if (_mf_strs(\"build\", \"modules\") != 0) { return 0; }\n    var v = _mf_strs(\"lib\", \"embed\");\n" -> "R11c: a [build]-modules base"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -397,6 +419,8 @@ run "$E" distlib > /dev/null 2>&1 || :
 rc=0; run "$E" distlib extra > "$W/o" 2>&1 || rc=$?
 [ "$rc" = 0 ] && grep -qF 'dist/em-extra.cyr does not compile alone: checked behind the base bundle dist/em.cyr' "$W/o" \
     || fail "R7: a profile calling the base's embed D (on the base's Pair) exited $rc: $(grep error "$W/o" | head -1)"
+# Behind the base, the base bundle defines Pair and D_len: neither is warned or noted (the alone check named both).
+grep -qE 'D_len|Pair|warn:' "$W/o" && fail "R7: a profile calling the base's embed D (on the base's Pair): behind the base, the alone check's names were said: $(grep -E 'D_len|Pair|warn:' "$W/o" | head -1 | cut -c1-100)"
 rc=0; run "$E" distlib other > "$W/o" 2>&1 || rc=$?
 [ "$rc" != 0 ] && grep -qF 'error: distlib: dist/em-other.cyr calls E_len(), the accessor of [embed] E, but cyrius.cyml [lib.other] embed does not list E' "$W/o" \
     || fail "R7: a profile calling an embed neither carries was not refused naming E (exit $rc)"
@@ -505,6 +529,126 @@ rc=0; run "$HK" distlib --all > "$W/o" 2>&1 || rc=$?
 grep -qF 'warn: distlib: dist/hk-extra.cyr: 1 name(s) still undefined' "$W/o" && grep -qx '  extra_hook (every target)' "$W/o" \
     || fail "R10: the profile's unowned warning is not extra_hook alone: $(grep 'dist/hk-extra.cyr: ' "$W/o" | head -1 | cut -c1-80)"
 [ "$FAIL" = "$x" ] && echo "  ok R10: checked behind the base, a profile's unowned warning names only what it uses (extra_hook), not the base's base_hook"
+
+# ── R11 / R11b / R11c: a profile calling an [embed] accessor its BASE bundle carries (a10) ──────────────
+# 6.8.0 (a10; the dist review's find, 2026-12-20). A consumer lists dist/<pkg>.cyr first, and `[lib] embed` puts the
+# accessor there; a profile that calls it and compiles alone was refused ("add it there"), and following that advice
+# carried the bytes twice (the consumer warned `duplicate fn 'D'` / `'D_len'`). Now it is not refused: one note
+# names the base bundle as the carrier, the unowned warning leaves the accessor out, and the profile keeps the alone
+# check's sidecar. An accessor neither bundle carries is refused in 6.7.24's words.
+# R11: the find's repro VERBATIM (its commands, `cyrius distlib --all` run through this home's CLI).
+x=$FAIL
+mkdir -p "$W/emr"
+( cd "$W/emr" || exit 1
+mkdir -p em/src em/data && cd em
+printf 'abc\n' > data/d.bin
+printf '[package]\nname = "em"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\n\n[lib]\nmodules = ["src/core.cyr"]\nembed = ["D"]\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > cyrius.cyml
+printf 'struct Pair { a; b; }\nfn pair_set(p: *Pair, a, b): i64 { p.a = a; p.b = b; return 0; }\n' > src/core.cyr
+printf 'fn extra_len(): i64 { return D_len(); }\n' > src/extra.cyr
+) || fail "R11: the find's repro: setup failed"
+ER="$W/emr/em"
+cat > "$W/r11.want" <<'EOF'
+dist/em.cyr: 2 lines (v0.1.0)
+dist/em-extra.deps: 0 stdlib leaf requirements
+  dist/em-extra.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/em.cyr carries it ([lib] embed), as a consumer lists them
+dist/em-extra.cyr: 1 lines (v0.1.0)
+  2 bundle(s) regenerated (base + profiles)
+EOF
+rc=0; run "$ER" distlib --all > "$W/o" 2>&1 || rc=$?
+grep -v '^cyrius.lock: ' "$W/o" > "$W/r11.got"
+[ "$rc" = 0 ] || fail "R11: the find's repro: distlib --all exited $rc: $(grep error "$W/o" | head -1 | cut -c1-120)"
+cmp -s "$W/r11.want" "$W/r11.got" || { fail "R11: the find's repro: the output is not the base-carrier note:"; showdiff "$W/r11.want" "$W/r11.got"; }
+grep -q '^# --- \[embed\] ---$' "$ER/dist/em-extra.cyr" 2>/dev/null && fail "R11: the find's repro: dist/em-extra.cyr carries an [embed] section (the base carries D)"
+grep -q '^# --- \[embed\] ---$' "$ER/dist/em.cyr" 2>/dev/null || fail "R11: the find's repro: dist/em.cyr carries no [embed] section"
+[ -f "$ER/dist/em-extra.deps" ] && [ -z "$(leaves "$ER/dist/em-extra.deps")" ] \
+    || fail "R11: the find's repro: dist/em-extra.deps is not the alone check's empty sidecar"
+rc=0; run "$ER" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qx '  current: dist/em.cyr' "$W/o" && grep -qx '  current: dist/em-extra.cyr' "$W/o" \
+    || fail "R11: the find's repro: distlib --check does not read both bundles current (exit $rc): $(grep -E 'STALE|error' "$W/o" | head -1 | cut -c1-120)"
+CE="$W/consumer_em"
+mkdir -p "$CE/dist"
+cp "$ER/dist/em.cyr" "$ER/dist/em-extra.cyr" "$CE/dist/" 2>/dev/null || :
+printf '[package]\nname = "ce"\n[build]\nentry = "main.cyr"\noutput = "build/ce"\n' > "$CE/cyrius.cyml"
+printf 'include "dist/em.cyr"\ninclude "dist/em-extra.cyr"\nsyscall(60, extra_len());\n' > "$CE/main.cyr"
+rc=0; run "$CE" build > "$W/o" 2>&1 || rc=$?
+if [ "$rc" = 0 ]; then
+    grep -q 'duplicate fn' "$W/o" && fail "R11: the find's repro: a consumer of dist/em.cyr + dist/em-extra.cyr warns: $(grep 'duplicate fn' "$W/o" | head -1)"
+    rc=0; "$CE/build/ce" || rc=$?
+    [ "$rc" = 4 ] || fail "R11: the find's repro: a consumer of dist/em.cyr + dist/em-extra.cyr exits $rc, not 4 (D_len)"
+else fail "R11: the find's repro: a consumer of the two bundles does not build (exit $rc): $(grep error "$W/o" | head -1)"; fi
+rm -rf "$ER/dist"
+rc=0; run "$ER" distlib extra > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qxF '  dist/em-extra.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/em.cyr carries it ([lib] embed), as a consumer lists them' "$W/o" \
+    || fail "R11: the find's repro: distlib extra (no dist/ on disk) exited $rc: $(grep error "$W/o" | head -1 | cut -c1-120)"
+[ "$FAIL" = "$x" ] && echo "  ok R11: the find's repro: a profile calling only its base's D_len() passes with one note; no [embed] section of its own; a consumer of both exits 4, no duplicate fn"
+# R11b: every spelling and mix. [lib] embed = D, F; [embed] E is carried by no bundle.
+#   both   D(), D_len(), F_len() and the base fn pair_one(): one note (plural) for the three accessors; the unowned
+#          warning names pair_one alone (the base fns' warning is 6.7.24's); a consumer of both bundles exits 105
+#   plain  no undefined name: no note (none carried over from `both` in the same run)
+#   other  E_len() alone: refused in the 6.7.24 CLI's words — regression row
+#   mixed  D_len() + E_len(): refused for E_len alone (the 6.7.24 CLI refused both)
+#   own    `[lib.own] embed = ["D"]`: carries D itself, as in 6.7.24 — output and bundle bytes the 6.7.24 CLI's
+#          (measured 2026-12-20 on this fixture with this home's lib and compilers) — regression row
+x=$FAIL
+E2="$W/em2"
+mkdir -p "$E2/src" "$E2/data"
+printf 'abc\n' > "$E2/data/d.bin"
+printf 'xy\n' > "$E2/data/f.bin"
+printf '[package]\nname = "em2"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\nE = "data/d.bin"\nF = "data/f.bin"\n\n[lib]\nmodules = ["src/core.cyr"]\nembed = ["D", "F"]\n\n' > "$E2/cyrius.cyml"
+for pr in both plain other mixed; do printf '[lib.%s]\nmodules = ["src/%s.cyr"]\n\n' "$pr" "$pr" >> "$E2/cyrius.cyml"; done
+printf '[lib.own]\nmodules = ["src/own.cyr"]\nembed = ["D"]\n' >> "$E2/cyrius.cyml"
+printf 'struct Pair { a; b; }\nfn pair_set(p: *Pair, a, b): i64 { p.a = a; p.b = b; return 0; }\nfn pair_one(): i64 { return 1; }\n' > "$E2/src/core.cyr"
+printf 'fn both_sum(): i64 { return load8(D()) + D_len() + F_len() + pair_one(); }\n' > "$E2/src/both.cyr"
+printf 'fn plain_one(): i64 { return 1; }\n' > "$E2/src/plain.cyr"
+printf 'fn other_len(): i64 { return E_len(); }\n' > "$E2/src/other.cyr"
+printf 'fn mixed_len(): i64 { return D_len() + E_len(); }\n' > "$E2/src/mixed.cyr"
+printf 'fn own_len(): i64 { return D_len(); }\n' > "$E2/src/own.cyr"
+cat > "$W/r11b.want" <<'EOF'
+dist/em2.cyr: 3 lines (v0.1.0)
+warn: distlib: dist/em2-both.cyr: 1 name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):
+  pair_one (every target)
+dist/em2-both.deps: 0 stdlib leaf requirements
+  dist/em2-both.cyr calls D(), D_len(), F_len(), the accessors of [embed] D, F: the base bundle dist/em2.cyr carries them ([lib] embed), as a consumer lists them
+dist/em2-both.cyr: 1 lines (v0.1.0)
+dist/em2-plain.deps: 0 stdlib leaf requirements
+dist/em2-plain.cyr: 1 lines (v0.1.0)
+error: distlib: dist/em2-other.cyr calls E_len(), the accessor of [embed] E, but cyrius.cyml [lib.other] embed does not list E — a bundle carries only the embeds it names; add it there
+error: distlib: dist/em2-mixed.cyr calls E_len(), the accessor of [embed] E, but cyrius.cyml [lib.mixed] embed does not list E — a bundle carries only the embeds it names; add it there
+dist/em2-own.deps: 0 stdlib leaf requirements
+dist/em2-own.cyr: 1 lines (v0.1.0)
+  6 bundle(s) regenerated (base + profiles)
+EOF
+printf '# em2.cyr -- bundled distribution\n# Version: 0.1.0\n# Profile: own\n# Generated by: cyrius distlib\n# Do not edit -- rebuild with: cyrius distlib\n\n# --- [embed] ---\n\n# [embed] D <- data/d.bin (4 bytes). Generated by cyrius from the file; edit the file.\nfn D(): i64 {\n    return "abc\\x0a"; #skip-lint\n}\nfn D_len(): i64 { return 4; }\n\n# --- own.cyr ---\n\nfn own_len(): i64 { return D_len(); }\n' > "$W/em2-own.cyr.want"
+rc=0; run "$E2" distlib --all > "$W/o" 2>&1 || rc=$?
+grep -v '^cyrius.lock: ' "$W/o" > "$W/r11b.got"
+[ "$rc" = 1 ] || fail "R11b: [lib] embed = D, F: distlib --all exited $rc, not 1 (other and mixed call E)"
+cmp -s "$W/r11b.want" "$W/r11b.got" || { fail "R11b: [lib] embed = D, F: the output is not the notes, warnings and refusals above:"; showdiff "$W/r11b.want" "$W/r11b.got"; }
+cmp -s "$W/em2-own.cyr.want" "$E2/dist/em2-own.cyr" || fail "R11b: [lib.own] embed = D: dist/em2-own.cyr is not the 6.7.24 CLI's bytes"
+CE2="$W/consumer_em2"
+mkdir -p "$CE2/dist"
+cp "$E2/dist/em2.cyr" "$E2/dist/em2-both.cyr" "$CE2/dist/" 2>/dev/null || :
+printf '[package]\nname = "ce2"\n[build]\nentry = "main.cyr"\noutput = "build/ce2"\n' > "$CE2/cyrius.cyml"
+printf 'include "dist/em2.cyr"\ninclude "dist/em2-both.cyr"\nsyscall(60, both_sum());\n' > "$CE2/main.cyr"
+rc=0; run "$CE2" build > "$W/o" 2>&1 || rc=$?
+if [ "$rc" = 0 ]; then
+    grep -q 'duplicate fn' "$W/o" && fail "R11b: a consumer of dist/em2.cyr + dist/em2-both.cyr warns: $(grep 'duplicate fn' "$W/o" | head -1)"
+    rc=0; "$CE2/build/ce2" || rc=$?
+    [ "$rc" = 105 ] || fail "R11b: a consumer of dist/em2.cyr + dist/em2-both.cyr exits $rc, not 105 (a 97 + 4 + 3 + 1)"
+else fail "R11b: a consumer of dist/em2.cyr + dist/em2-both.cyr does not build (exit $rc): $(grep error "$W/o" | head -1)"; fi
+[ "$FAIL" = "$x" ] && echo "  ok R11b: D(), D_len() and F_len() of the base's embeds noted once; E refused as in 6.7.24; [lib.own] embed unchanged"
+# R11c: the base bundle made of [build] modules still carries `[lib] embed` (cmd_distlib(0) reads it): the note too.
+x=$FAIL
+EB="$W/emb"
+mkdir -p "$EB/src" "$EB/data"
+printf 'abc\n' > "$EB/data/d.bin"
+printf '[package]\nname = "emb"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\n\n[build]\nmodules = ["src/core.cyr"]\n\n[lib]\nembed = ["D"]\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > "$EB/cyrius.cyml"
+printf 'fn core_one(): i64 { return 1; }\n' > "$EB/src/core.cyr"
+printf 'fn extra_len(): i64 { return D_len(); }\n' > "$EB/src/extra.cyr"
+rc=0; run "$EB" distlib --all > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qxF '  dist/emb-extra.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/emb.cyr carries it ([lib] embed), as a consumer lists them' "$W/o" \
+    || fail "R11c: a [build]-modules base with [lib] embed = D: distlib --all exited $rc: $(grep -E 'error|calls' "$W/o" | head -1 | cut -c1-120)"
+grep -q '^fn D_len(): i64' "$EB/dist/emb.cyr" 2>/dev/null || fail "R11c: a [build]-modules base with [lib] embed = D: dist/emb.cyr does not carry D"
+[ "$FAIL" = "$x" ] && echo "  ok R11c: a base bundle made of [build] modules carries [lib] embed: its profile's D_len() call is noted, not refused"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"
