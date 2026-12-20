@@ -71,6 +71,7 @@
 #                                                             ("expected '=', got .."; FS1's lines 2-4; FS10's later
 #                                                             statement's error swallowed by the latch), FS8
 #   `_pf_store_err` silent under --syntax-only (= the tree before) -> RED 2: N8, FS11 (rc 0)
+# mutant: M-SO1 src/frontend/parse/expr/postfix.cyr _pf_value "    _pf_e = e;" => "" -> "SO1 --syntax-only"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -547,6 +548,19 @@ rows=$((rows + 1))
 crc=0; "$CC" --syntax-only < "$T/FS11.cyr" > /dev/null 2> "$T/FS11.err" || crc=$?
 if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/FS11.err" || true)" -eq 1 ] && grep -qF "<source>:2:69: $FA" "$T/FS11.err"; then ok "FS11 --syntax-only refuses the step (s).a = 3"
 else bad "FS11 --syntax-only: rc $crc: $(grep '^error' "$T/FS11.err" | head -2 | tr '\n' '|')"; fi
+
+# SO1 (6.8.0, met landing AGENT DEFAULT a12): a refused value inside a wrap that itself holds a wrap — `((b).v).z`,
+# `(((b)).v).z` with `b` untyped — skips the rest of the chain from the OUTER wrap's `.`: `_pf_skip` read `_pf_e`, which
+# the inner wrap's `_paren_field` had moved to its own `.`, so the skip ended on the outer `)`. The build's refusal
+# latched the panic and hid it; --syntax-only (and the read of a never-called stub generic's body, `_unp_run`) said a
+# false "expected ';', got ')'" on a file that parses. `_pf_value` puts its `.` back after the inside's parse.
+# The fix reverted -> RED 1: SO1 (rc 1, "expected ';', got ')'" twice).
+printf '%s\n' 'fn f(b): i64 { return ((b).v).z + 40; }' 'fn g(b): i64 { return (((b)).v).z + 40; }' \
+  'fn main(): i64 { return 42; }' 'syscall(60, main());' > "$T/SO1.cyr"
+rows=$((rows + 1))
+crc=0; "$CC" --syntax-only < "$T/SO1.cyr" > /dev/null 2> "$T/SO1.err" || crc=$?
+if [ "$crc" -eq 0 ] && [ "$(grep -c '^error' "$T/SO1.err" || true)" -eq 0 ]; then ok "SO1 --syntax-only: ((b).v).z and (((b)).v).z parse (no false \"expected ';'\")"
+else bad "SO1 --syntax-only: rc $crc: $(grep '^error' "$T/SO1.err" | head -2 | tr '\n' '|')"; fi
 
 # 6.7.20 (met by the fe lane landing issues/archived/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
 # parenthesised method call STATEMENT propagates as the unwrapped `s.m(x)?;` does — `(s).chk(x)?;`, `(*p).chk(x)?;`,

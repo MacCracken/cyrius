@@ -352,6 +352,7 @@ fn _pf_value(S, st, a, k): i64 {
     PCMPE(S);
     _sc_want = w;
     _fla_want = fw;
+    _pf_e = e;   # 6.8.0: a wrap the inside held moved it, and a refusal's skip starts here (`_pf_skip`)
     if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); return _pf_skip(S); }
     if (_fla_hit == 1) { return _pf_fld(S, st, k); }
     var nm = _hl_lastnm(S, a, GTI(S), TOKVAL(S, a));
