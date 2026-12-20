@@ -19,7 +19,7 @@
 #
 # ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
 # the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
-# and R8 are RED; R2, R2b, R2c, R3, R4 and R8b are green before it (regression rows: what must not move).
+# and R8 are RED; R2, R2b, R2c, R3, R4, R8b and R9 are green before it (regression rows: what must not move).
 #   R1   the filed repro VERBATIM (its cyrius.cyml, src/core.cyr, src/extra.cyr; a src/main.cyr including both):
 #        `distlib --all` exits 0 and says the profile was checked behind dist/baseprof.cyr; its sidecar names
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
@@ -48,13 +48,16 @@
 #        behind the base, the alone verify's words unsaid; `--check` reads it current; a consumer exits 5
 #   R8b  the same with a syntax error, so it fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1,
 #        no sidecar
+#   R9   `distlib --all` whose base bundle was written and then refused (an [embed] accessor its [lib] does not
+#        list) checks no profile behind it: the profile on its Pair fails alone, in the 6.7.24 CLI's words
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
 # the base's leaves left out of the unit; the embed refusal judged on the alone check's names; the dropped check's
 # words said; no retry after an alone verify that names no symbol (the trigger, and the flag the verify sets);
 # the alone verify's words unsaid when its check stands, and said when the base-bundle check stands; --check
-# blind to the committed base bundle; the alone bundle not put back after a failed base-bundle check.
+# blind to the committed base bundle; the alone bundle not put back after a failed base-bundle check; a base
+# bundle that failed this run lent to its profiles.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -68,6 +71,7 @@
 # mutant: alone_verify_said cbt/commands/distlib/distlib.cyr cmd_distlib "            _err_count = e0;   # the alone check's words are dropped: what they named is not this run's error\n" => "            _distlib_quiet_say(qab, qan);\n" -> "R8: a profile using the base's Err.E_BAD: distlib --all said the alone verify's words"
 # mutant: check_no_base cbt/commands/distlib/distlib.cyr _distlib_profile_base "if (file_exists(bp) == 1) { return bp; }" => "if (file_exists(bp) == 99) { return bp; }" -> "R1b: distlib --check"
 # mutant: alone_not_put_back cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (_distlib_rewrite(out_path, ab, an) != 0) { return 0 - 1; }" => "" -> "R2c: dist/bp2-bad.cyr"
+# mutant: all_base_failed_lent cbt/commands/distlib/all.cyr cmd_distlib_all "_dl_all_base = 2;" => "" -> "R9: a base bundle that failed this run"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -442,6 +446,35 @@ cmp -s "$W/r8b.want" "$W/r8b.got" || { fail "R8b: the alone verify fails both wa
 cmp -s "$W/qe-extra.cyr.want" "$Q2/dist/qe-extra.cyr" || fail "R8b: the alone verify fails both ways: dist/qe-extra.cyr is not the 6.7.24 CLI's bytes"
 [ -f "$Q2/dist/qe-extra.deps" ] && fail "R8b: the alone verify fails both ways: a sidecar was written (the 6.7.24 CLI writes none)"
 [ "$FAIL" = "$x" ] && echo "  ok R8b: an alone verify that fails behind the base too: the 6.7.24 CLI's words and bundle, exit 1, no sidecar"
+
+# ── R9: --all whose base bundle FAILED this run lends it to no profile ─────────────────
+# The base module calls the accessor of an [embed] its [lib] does not list: dist/bf.cyr is written, then refused.
+# Its profile uses the base's Pair, so it does not compile alone; behind that rejected base it would. The 6.7.24
+# CLI's output (measured 2026-12-20 on this fixture with this home's lib and compilers): the profile's alone failure.
+x=$FAIL
+BF="$W/bf"
+mkdir -p "$BF/src" "$BF/data"
+printf 'abc\n' > "$BF/data/d.bin"
+printf '[package]\nname = "bf"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\n\n[lib]\nmodules = ["src/core.cyr"]\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > "$BF/cyrius.cyml"
+printf 'struct Pair { a; b; }\nfn pair_data(p: *Pair): i64 { return p.a + D_len(); }\n' > "$BF/src/core.cyr"
+printf 'fn pair_sum(p: *Pair): i64 { return p.a + p.b; }\n' > "$BF/src/extra.cyr"
+cat > "$W/r9.want" <<'EOF'
+error: distlib: dist/bf.cyr calls D_len(), the accessor of [embed] D, but cyrius.cyml [lib] embed does not list D — a bundle carries only the embeds it names; add it there
+warn: distlib: dist/bf-extra.cyr: 1 name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):
+  Pair (every target)
+dist/bf-extra.deps: 0 stdlib leaf requirements
+  error:dist/bf-extra.cyr:9:17: unknown type 'Pair' for parameter 'p'
+error: distlib: the generated bundle does not compile: dist/bf-extra.cyr
+      (undefined fns are already downgraded — this is a REAL defect
+       in the bundle, not the consumer's missing stdlib).
+  2 bundle(s) regenerated (base + profiles)
+EOF
+rc=0; run "$BF" distlib --all > "$W/o" 2>&1 || rc=$?
+grep -v '^cyrius.lock: ' "$W/o" > "$W/r9.got"
+[ "$rc" = 1 ] || fail "R9: a base bundle that failed this run: distlib --all exited $rc, not 1"
+grep -qF 'checked behind the base bundle' "$W/o" && fail "R9: a base bundle that failed this run: a profile was checked behind it"
+cmp -s "$W/r9.want" "$W/r9.got" || { fail "R9: a base bundle that failed this run: the output is not the 6.7.24 CLI's (the profile's alone failure):"; diff "$W/r9.want" "$W/r9.got" | head -8 | sed 's/^/      /'; }
+[ "$FAIL" = "$x" ] && echo "  ok R9: --all whose base bundle failed lends it to no profile: the profile's alone failure, in the 6.7.24 CLI's words"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"
