@@ -4216,6 +4216,24 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     }
     return 0;
 }
+# The fn's frame in bytes, without the float class's save area (`_fr_saves_fix` puts it below this; 6.8.0): its
+# slots, rounded to 16. Out of PARSE_FN_DEF's end so the saves and the frame patch read one formula. CHANGELOG [6.8.0]
+fn _fn_frame_bytes(S): i64 {
+    var flc = GFLC(S);
+    # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a
+    # live runtime `push` can't alias it (inert on default builds — _flc_hwm stays 0).
+    if (_flc_hwm > flc) { flc = _flc_hwm; }
+    # v4.8.4-alpha6: #regalloc fns reserve an extra 8-byte slot at
+    # [rbp-8] for the saved rbx. Bumping flc by 1 pre-rounding keeps
+    # the 16-byte alignment formula valid — call-site rsp stays 16-
+    # aligned for SSE-safe callees.
+    if (_cur_fn_regalloc > 0) { flc = flc + _cur_fn_regalloc; }
+    # v5.5.36 Phase 2b — struct-returning fns reserve one extra
+    # 8-byte slot for the hidden retptr stash (between regalloc
+    # saves and regular locals).
+    if (_cur_fn_ret_stash > 0) { flc = flc + 1; }
+    return (flc * 8 + 15) & (0 - 16);
+}
 # 6.7.18 — _PARSE_FN_DEF_IMPL's signature-side and body-side pieces, each its own fn (this one and the eight below),
 # so that fn keeps headroom under the per-fn x86 jump tables (see _fn_lase). Moved verbatim; each call site keeps its
 # place. CHANGELOG [6.7.18]
@@ -4979,6 +4997,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
     if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
+    _fr_saves_begin();   # 6.8.0: and the float class's save blocks (parse/fn/body_pass.cyr)
     if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }       # 6.7.20: and its NOP fills (`_nopf_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline
@@ -5611,22 +5630,12 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
     _fn_lase(S, fn_start, bp_x86);
     _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
+    # 6.8.0 — Win64: the float class's callee saves, in a save area below the locals (parse/fn/body_pass.cyr
+    # `_fr_saves_fix`): the frame grows by their bytes. CHANGELOG [6.8.0]
+    var fr_save = _fr_saves_fix(S, _fn_frame_bytes(S));
     _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86);
     # Patch frame size
-    var flc = GFLC(S);
-    # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a
-    # live runtime `push` can't alias it (inert on default builds — _flc_hwm stays 0).
-    if (_flc_hwm > flc) { flc = _flc_hwm; }
-    # v4.8.4-alpha6: #regalloc fns reserve an extra 8-byte slot at
-    # [rbp-8] for the saved rbx. Bumping flc by 1 pre-rounding keeps
-    # the 16-byte alignment formula valid — call-site rsp stays 16-
-    # aligned for SSE-safe callees.
-    if (_cur_fn_regalloc > 0) { flc = flc + _cur_fn_regalloc; }
-    # v5.5.36 Phase 2b — struct-returning fns reserve one extra
-    # 8-byte slot for the hidden retptr stash (between regalloc
-    # saves and regular locals).
-    if (_cur_fn_ret_stash > 0) { flc = flc + 1; }
-    var fsz = (flc * 8 + 15) & (0 - 16);
+    var fsz = _fn_frame_bytes(S) + fr_save;
     # v6.2.27: #naked emitted no ESUBRSP (frame_patch stayed 0) → nothing to patch.
     if (_cur_fn_naked == 0) { EPATCHFRAME(S, frame_patch, fsz); }
     # Record fn code end (v4.4.0 DCE) — this is GCP after epilogue + LASE + frame patch.

@@ -1523,18 +1523,151 @@ fn EMIT_F64V_FMADD(S, vbase): i64 {
 }
 
 # ================================================================
-# THE FLOAT REGISTER CLASS — x86 System V: float locals in xmm6-xmm15 (6.8.0)
+# THE FLOAT REGISTER CLASS — x86: float locals in xmm6-xmm15 (6.8.0)
 # ================================================================
 # The x86 half of the contract written down above `_fr_pick` (parse/fn/body_pass.cyr). System V saves no xmm register
-# across a call, so an interval holding one is refused; Win64 saves xmm6-xmm15, and the class waits there for those
-# saves (the class is off under `_TARGET_PE`, which covers UEFI). xmm0-xmm5 stay the float temporaries'; the only
-# emitters naming xmm6 or xmm7 are the 7th and 8th vector arguments' (`ELOAD_F64V2_TO_XMM` and kin), and an interval
-# holding any instruction that names xmm6-xmm15 is refused (`EFREG_SCAN`). CHANGELOG [6.8.0]
+# across a call; Win64 (PE, and UEFI under it) keeps xmm6-xmm15, so there a fn saves the ones it used (`EFREG_SAVES`)
+# and the class is on only when every save and restore block is in place (`_frx_ready`). An interval holding a call is
+# refused on both (`_fr_pick`). xmm0-xmm5 stay the float temporaries'; the only emitters naming xmm6 or xmm7 are the
+# 7th and 8th vector arguments' (`ELOAD_F64V2_TO_XMM` and kin; System V only — Win64 passes a vector by address), and
+# an interval holding any instruction that names xmm6-xmm15 is refused (`EFREG_SCAN`). CHANGELOG [6.8.0]
 fn EFREG_NREG(S): i64 {
-    if (_TARGET_PE != 0) { return 0; }
+    if (_TARGET_PE != 0) { if (_frx_ready(S) == 0) { return 0; } }
     return 10;
 }
-fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
+fn EFREG_CALLEE_SAVED(S): i64 {
+    if (_TARGET_PE != 0) { return 1; }
+    return 0;
+}
+
+# ── Win64: the save and restore blocks (6.8.0; the why: `_fr_saves_fix`, parse/fn/body_pass.cyr) ───────────────────
+# A block is ten instructions, register xmm(6 + j) at offset `_frx_off(j)`: `movups [rbp+d], xmmK` in the prologue,
+# `movups xmmK, [rbp+d]` at an exit — 0F 11 / 0F 10, REX 44 from xmm8, ModR/M mod 10 rm 101, disp32: 7 bytes for xmm6
+# and xmm7, 8 for the rest, 78 in all. It is laid down as NOPs of the same lengths (`0F 1F 80 d32`, `0F 1F 84 00 d32`)
+# and the fn's end writes the used registers' moves over the first ones. movups, not movaps: the save area is only as
+# aligned as rbp.
+fn _frx_off(j): i64 {
+    if (j < 2) { return j * 7; }
+    return j * 8 - 2;
+}
+# Lay a block down here (EREGALLOC_SAVE: `rst` 0, the save block; EREGALLOC_RESTORE / ETAILJMP: `rst` 1). None once
+# the fn's range holds another's code (`_cur_fn_has_closure`: the class is off there and nothing compacts the fn), and
+# none at an exit while the fn has no float slot (`_fr_any`: the class has nothing to give a register; `_frx_gap`).
+fn _frx_emit(S, rst): i64 {
+    if (_cur_fn_has_closure != 0) { return 0; }
+    if (rst == 1) { if (_fr_any(S, _ra_slots(S)) == 0) { _frx_gap = 1; return 0; } }
+    if (rst == 0) { _frx_save_at = GCP(S); _frx_on = 1; } else { vec_push(_frx_rst, GCP(S)); }
+    E8(S, 0x0F00000000801F0F);   # nop [rax+0] (xmm6's slot), and the first byte of xmm7's
+    E3(S, 0x00801F);             # the rest of xmm7's
+    E3(S, 0);
+    var j = 2;
+    while (j < 10) {
+        E8(S, 0x0000000000841F0F);   # nop [rax+rax+0] (xmm8 to xmm15)
+        j = j + 1;
+    }
+    return 0;
+}
+# 1 when the 78 bytes at `cp` are still the NOP block `_frx_emit` laid down.
+fn _frx_intact(S, cp): i64 {
+    if (cp < 0 || cp + 78 > GCP(S)) { return 0; }
+    var j = 0;
+    while (j < 10) {
+        var b = _codebuf_base + cp + _frx_off(j);
+        if (load8(b) != 0x0F || load8(b + 1) != 0x1F) { return 0; }
+        var q = 3;
+        if (j < 2) {
+            if (load8(b + 2) != 0x80) { return 0; }
+        } else {
+            if (load8(b + 2) != 0x84 || load8(b + 3) != 0) { return 0; }
+            q = 4;
+        }
+        if (load32(b + q) != 0) { return 0; }
+        j = j + 1;
+    }
+    return 1;
+}
+# 1 when this fn laid down its save block and every block it laid down is still in place (no emission was rewound
+# over one).
+fn _frx_blocks_ok(S): i64 {
+    if (_frx_on == 0) { return 0; }
+    if (_frx_intact(S, _frx_save_at) == 0) { return 0; }
+    var n = vec_len(_frx_rst);
+    var i = 0;
+    while (i < n) {
+        if (_frx_intact(S, vec_get(_frx_rst, i)) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# 1 when the class may give out a register: the blocks are in place and every exit has one (none was passed by while
+# the fn had no float slot), so each exit restores what the prologue saved.
+fn _frx_ready(S): i64 {
+    if (_frx_gap != 0) { return 0; }
+    if (vec_len(_frx_rst) == 0) { return 0; }
+    return _frx_blocks_ok(S);
+}
+# Write the first `k` instructions of the block at `cp` (`op` 0x11 a save, 0x10 a restore) for a save area below
+# `base`: register xmm(6 + j) at [rbp - base - 16 (j + 1)].
+fn _frx_fill(cp, k, base, op): i64 {
+    var j = 0;
+    while (j < k) {
+        var b = _codebuf_base + cp + _frx_off(j);
+        if (j >= 2) { store8(b, 0x44); b = b + 1; }
+        store8(b, 0x0F);
+        store8(b + 1, op);
+        store8(b + 2, 0x85 + ((j + 6) & 7) * 8);
+        var d = 0 - (base + 16 * (j + 1));
+        store8(b + 3, d & 0xFF);
+        store8(b + 4, (d >> 8) & 0xFF);
+        store8(b + 5, (d >> 16) & 0xFF);
+        store8(b + 6, (d >> 24) & 0xFF);
+        j = j + 1;
+    }
+    return 0;
+}
+# The rest of the block at `cp` past the first `k` instructions is one NOP run the compactor deletes, while its table
+# has room (left in place, the NOPs are still a valid block).
+fn _frx_run(S, cp, k): i64 {
+    var a = cp + _frx_off(k);
+    var ln = 78 - _frx_off(k);
+    if (ln <= 0) { return 0; }
+    var nc = L64(S + 0x1A2008);
+    if (nc >= 1023) { return 0; }
+    S64(S + 0x1A2010 + nc * 16, a);
+    S64(S + 0x1A2010 + nc * 16 + 8, ln);
+    S64(S + 0x1A2008, nc + 1);
+    return 0;
+}
+# 1 when an entry of `_frx_rst` before index `i` holds position `r` (a block laid down again where a rewound one stood
+# is recorded twice; it is written once and its run recorded once).
+fn _frx_seen(i, r): i64 {
+    var j = 0;
+    while (j < i) {
+        if (vec_get(_frx_rst, j) == r) { return 1; }
+        j = j + 1;
+    }
+    return 0;
+}
+# The saves (see the contract): the used registers [0, k) saved and restored, the rest of each block a NOP run.
+# Returns the bytes the frame grows by: 16 a register. A fn the class was off for (`EFREG_NREG`: `_frx_ready` 0) has
+# `k` 0 — its blocks are all NOP runs; one whose blocks are not all in place keeps them as NOPs.
+fn EFREG_SAVES(S, k, base): i64 {
+    if (_frx_blocks_ok(S) == 0) { return 0; }
+    if (_frx_ready(S) == 0) { k = 0; }
+    _frx_fill(_frx_save_at, k, base, 0x11);
+    _frx_run(S, _frx_save_at, k);
+    var n = vec_len(_frx_rst);
+    var i = 0;
+    while (i < n) {
+        var r = vec_get(_frx_rst, i);
+        if (_frx_seen(i, r) == 0) {
+            _frx_fill(r, k, base, 0x10);
+            _frx_run(S, r, k);
+        }
+        i = i + 1;
+    }
+    return k * 16;
+}
 
 # The float emitters' records (`_frk_vec`, parse/fn/body_pass.cyr): `cp * 4 + kind` for the move into an xmm register
 # that starts at `cp` — kind 1: rax is dead after it; kind 2: so is the xmm1 it fills, read once by the operation

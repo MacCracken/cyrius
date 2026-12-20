@@ -28,7 +28,7 @@
 #   (7) a global literal whose stores are dropped leaves no landing behind (`_gvs_undo`, parse/decl/gvar_init.cyr): the
 #       float code after it is the same bytes whether an element is spelled `1` or as an if-expression, on both
 #       backends.
-#   (8) 6.8.0 — the float register class (x86 System V: float locals in xmm6-xmm15; parse/fn/body_pass.cyr
+#   (8) 6.8.0 — the float register class (x86: float locals in xmm6-xmm15; parse/fn/body_pass.cyr
 #       `_fr_pick`, backend/x86/float.cyr EFREG_*). (8a) the issue's f64-locals pair kernel: its inner loop, which a
 #       pair executes whole, is at most 78 instructions (106 through 6.7.24; the issue's acceptance is 100), and holds
 #       its floats in xmm6-xmm15. (8b) tests/tcyr/crossos/float_locals_in_registers.tcyr, whose values row (3) runs:
@@ -42,6 +42,14 @@
 #       lands on an instruction start, in the ELF and in the Mach-O x86_64 build: a NOP run the class left inside a
 #       batch kernel's loop, whose `jge` the compactor does not repair, was deleted and the loop's exit landed inside
 #       the next instruction (a SIGSEGV on ach; the slot numbering there put the class on the kernel's stash).
+#  (11) 6.8.0 — Win64 (PE, and UEFI under it): xmm6-xmm15 are nonvolatile, so a fn that uses the class saves the ones
+#       it used and restores them at each epilogue and tail jump (parse/fn/body_pass.cyr `_fr_saves_fix`, x86/float.cyr
+#       EFREG_SAVES). (11a) the PE build of tests/tcyr/crossos/float_registers_win64_nonvolatile.tcyr: each fn under
+#       test names xmm6-xmm15, `ten` saves all ten and restores them, each one saves as many registers as it restores
+#       at each exit and keeps no NOP of an unused one, an integer fn and a fn holding a closure lay down no block at
+#       an exit (the class is off there and nothing compacts them), `gap` (an exit before its first float local) saves
+#       none, CYRIUS_IR=1 builds the default bytes, and a UEFI build of `ten` saves and restores ten. (11b) the row passes under wine (a private prefix), and under
+#       CYRIUS_IR=3; real Windows is cass's leg.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -55,7 +63,9 @@
 # (8b); a slot with a reference the class cannot rewrite taken (3); the evicted interval the one ending last (8c); a
 # move into a float operation taken as leaving rax dead without its record (3); a store's shortcut taken while rax is
 # read after it (3); the emitters' records not moved with their code (8a); the IR nodes left as slot accesses (9);
-# the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10).
+# the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10). Win64: the class
+# off on PE (11a); its exit blocks laid down in a fn holding a closure (11a); the saves missing, the frame not grown
+# for them, the tail jump's restore missing, the class on in a fn with an exit that laid down no block (11b).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -79,7 +89,7 @@
 # mutant: a64_dropped_literal_keeps_label src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    _fx_lbl = load64(m + 224);\n" => "" -> "(7) cca:"
 # mutant: freg_class_off src/backend/x86/float.cyr EFREG_NREG "    return 10;" => "    return 0;" -> "(8a)"
 # mutant: freg_x6_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_fr_hit(_frs_x6, f, e) == 0) {" => "if (1 == 1) {" -> "(8b) vec8"
-# mutant: freg_call_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (cs == 1 || _fr_hit(_frs_calls, f, e) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_call_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_fr_hit(_frs_calls, f, e) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: freg_defer_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "_cur_fn_naked != 0 || _cur_fn_has_defer != 0 ||" => "_cur_fn_naked != 0 ||" -> "(8b) with_defer"
 # mutant: freg_other_ref_taken src/frontend/parse/fn/body_pass.cyr _fr_cand "    if (c != _frs_get(3, li)) { return 0; }\n" => "" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: freg_spill_by_end src/frontend/parse/fn/body_pass.cyr _fr_pick "iv_reg, iv_cnt, nreg, 0, 1);" => "iv_reg, iv_cnt, nreg, 0, 0);" -> "(8c)"
@@ -89,6 +99,12 @@
 # mutant: freg_ir_not_retagged src/common/ir.cyr ir_retag_raw "    if (_ir_enabled == 0) { return 0; }" => "    return 0;" -> "(9)"
 # mutant: freg_no_loop_extension src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_frs_bn > 0) { e = _ra_loop_extend" => "if (_frs_bn < 0) { e = _ra_loop_extend" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: freg_run_in_raw_jump src/backend/x86/float.cyr _fr_fill "    if (_fr_in_uj(a, e) == 1) { return 0; }\n" => "" -> "(10) macho f32_into_f64_widens.tcyr"
+# mutant: freg_pe_class_off src/backend/x86/float.cyr EFREG_NREG "if (_TARGET_PE != 0) { if (_frx_ready(S) == 0) { return 0; } }" => "if (_TARGET_PE != 0) { return 0; }" -> "(11a) PE ten"
+# mutant: freg_pe_blocks_after_closure src/backend/x86/float.cyr _frx_emit "    if (_cur_fn_has_closure != 0) { return 0; }\n" => "" -> "(11a) PE with_closure"
+# mutant: freg_pe_saves_missing src/backend/x86/float.cyr EFREG_SAVES "    if (_frx_ready(S) == 0) { k = 0; }" => "    k = 0;" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
+# mutant: freg_pe_gap_ignored src/backend/x86/float.cyr _frx_ready "    if (_frx_gap != 0) { return 0; }\n" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
+# mutant: freg_pe_frame_not_grown src/backend/x86/float.cyr EFREG_SAVES "    return k * 16;" => "    return 0;" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
+# mutant: freg_pe_tail_restore_missing src/backend/x86/emit.cyr ETAILJMP "    if (_cur_fn_regalloc >= 1) { if (_frx_on == 1) { _frx_emit(S, 1); } }" => "" -> "(11b) wine float_registers_win64_nonvolatile.tcyr"
 # CHANGELOG [6.7.23] [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -96,7 +112,11 @@ CC=${CYCC:-"$R/build/cycc"}
 case $CC in /*) ;; *) CC=$(pwd)/$CC ;; esac
 cd "$R" || { echo "FAIL: float_temporaries_in_xmm: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: float_temporaries_in_xmm: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -rf "$T"' EXIT
+# Row 11's wine prefix is PRIVATE, under $T (never ~/.wine), torn down with its server dir on exit (gate.inc).
+WP="$T/wine"
+WHM="$T/whome"
+. "$R/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 OD=""
 for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; break; }; done
 [ -n "$OD" ] || { echo "FAIL: float_temporaries_in_xmm: neither objdump nor llvm-objdump is installed - the instructions cannot be counted"; exit 1; }
@@ -178,9 +198,11 @@ elif [ "$diffs" = 0 ]; then ok "(2) CYRIUS_IR=1 builds the default build's bytes
 # ── row 3: the crossos rows under the modes that rewrite or drop code ──────────────────────────
 src=tests/tcyr/crossos/float_expression_shapes.tcyr
 flr=tests/tcyr/crossos/float_locals_in_registers.tcyr
+fnv=tests/tcyr/crossos/float_registers_win64_nonvolatile.tcyr
 [ -f "$src" ] || { echo "FAIL: float_temporaries_in_xmm: $src is missing"; exit 1; }
 [ -f "$flr" ] || { echo "FAIL: float_temporaries_in_xmm: $flr is missing"; exit 1; }
-for f in "$src" "$flr"; do
+[ -f "$fnv" ] || { echo "FAIL: float_temporaries_in_xmm: $fnv is missing"; exit 1; }
+for f in "$src" "$flr" "$fnv"; do
   for mode in CYRIUS_IR=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
     if env "$mode" "$T/cc" < "$f" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
         chmod +x "$T/row"
@@ -266,7 +288,7 @@ for c in cc cca; do
     else bad "(7) $c: the code after a dropped literal depends on how the literal is spelled"; fi
 done
 
-# ── row 8: the float register class (x86 System V) ─────────────────────────────────────────────
+# ── row 8: the float register class (x86) ──────────────────────────────────────────────────────
 # One line per instruction (no raw bytes: GNU objdump wraps a long one), Intel syntax in both objdumps.
 dis() { "$OD" -d -M intel --no-show-raw-insn "$1" 2> /dev/null | grep -E '^ *[0-9a-f]+:'; }
 # the instructions of fn $3 (dis $1, syms $2) that match the awk regex $4
@@ -400,6 +422,75 @@ else
             if [ "$nb" = 0 ]; then ok "(10) $fmt $(basename "$src"): every jump of its fns lands on an instruction"
             else bad "(10) $fmt $(basename "$src"): $nb jump(s) land inside an instruction"; printf '%s\n' "$out" | sed '$d' | head -3; fi
         done
+    done
+fi
+
+# ── row 11: Win64 — the class's callee saves ──────────────────────────────────────────────────
+# PE's xmm6-xmm15 are nonvolatile: a fn that gives one out saves it in its prologue and restores it at each epilogue
+# and tail jump, from a save area below its locals; the unused registers' moves were laid down as NOPs and the
+# compactor deleted them. Intel syntax, one line per instruction (`dis`), symbols from CYRIUS_SYMS.
+SV='movups[ \t]+[^,]*rbp[^,]*, *xmm([6-9]|1[0-5])$'
+RS='movups[ \t]+xmm([6-9]|1[0-5]), *[^,]*rbp'
+if CYRIUS_TARGET_WIN=1 CYRIUS_SYMS="$T/nsyms" "$T/cc" < "$fnv" > "$T/nv.exe" 2> "$T/nv.err" && [ -s "$T/nv.exe" ]; then
+    dis "$T/nv.exe" > "$T/nv.dis"
+    # fn: <saves> <restores> <nops> <xmm6-15>; the restores are one block per exit: an exact multiple of the saves
+    for f in one ten via_tail loop_tail with_call; do
+        sv=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$SV")
+        rs=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$RS")
+        np=$(fcount "$T/nv.dis" "$T/nsyms" "$f" '\tnop')
+        x=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$X6")
+        if [ "$sv" -gt 0 ] && [ "$rs" -ge "$sv" ] && [ $((rs % sv)) = 0 ] && [ "$np" = 0 ]; then
+            ok "(11a) PE $f: saves $sv of xmm6-xmm15, restores them at $((rs / sv)) exit(s), no NOP left ($x instructions name them)"
+        else bad "(11a) PE $f: $sv saves, $rs restores (want a multiple of the saves), $np NOPs (want 0)"; fi
+    done
+    sv=$(fcount "$T/nv.dis" "$T/nsyms" ten "$SV")
+    if [ "$sv" = 10 ]; then ok "(11a) PE ten: all ten saved"; else bad "(11a) PE ten: $sv saves (want 10: twelve float locals live together)"; fi
+    for f in plain gap; do
+        sv=$(fcount "$T/nv.dis" "$T/nsyms" "$f" "$SV"); np=$(fcount "$T/nv.dis" "$T/nsyms" "$f" '\tnop')
+        if [ "$sv" = 0 ] && [ "$np" = 0 ]; then ok "(11a) PE $f: neither saves nor keeps a NOP (an integer fn; an exit before the first float local)"
+        else bad "(11a) PE $f: $sv saves, $np NOPs (want 0, 0)"; fi
+    done
+    CYRIUS_IR=1 CYRIUS_TARGET_WIN=1 "$T/cc" < "$fnv" > "$T/nv1.exe" 2> /dev/null
+    if cmp -s "$T/nv.exe" "$T/nv1.exe"; then ok "(11a) PE: CYRIUS_IR=1 builds the default bytes"
+    else bad "(11a) PE: the CYRIUS_IR=1 build differs from the default build"; fi
+else
+    bad "(11a) $fnv does not compile for PE: $(grep -m1 '^error' "$T/nv.err")"
+fi
+# A fn whose range holds a closure keeps the class off and nothing compacts it: its exits lay down no block (only the
+# prologue's save block stays, ten NOPs).
+printf 'include "lib/fnptr.cyr"\nfn with_closure(a: f64): f64 {\n    var x: f64 = a + 0.5;\n    var f = |v| v + 1;\n    if (a > 2.0) { return x; }\n    return x * x + f64_from(fncall1(f, 2));\n}\nfn after(): i64 { return 0; }\nsyscall(60, f64_to(with_closure(1.5)));\n' > "$T/clo.cyr"
+if CYRIUS_TARGET_WIN=1 CYRIUS_SYMS="$T/csyms" "$T/cc" < "$T/clo.cyr" > "$T/clo.exe" 2> "$T/clo.err" && [ -s "$T/clo.exe" ]; then
+    dis "$T/clo.exe" > "$T/clo.dis"
+    np=$(fcount "$T/clo.dis" "$T/csyms" with_closure '\tnop')
+    if [ "$np" -le 10 ]; then ok "(11a) PE with_closure: $np NOPs (the save block's at most; its exits lay down none)"
+    else bad "(11a) PE with_closure: $np NOPs (want <= 10: an exit block in a fn the compactor cannot touch)"; fi
+else
+    bad "(11a) the closure probe does not compile for PE: $(grep -m1 '^error' "$T/clo.err")"
+fi
+# UEFI is PE too: the twelve-local loop saves and restores ten.
+sed -n '/^fn ten(/,/^}/p' "$fnv" > "$T/efi.cyr"
+printf 'fn bits(v) { return v; }\nfn after(): i64 { return 0; }\nsyscall(60, ten(0.3, 5) & 63);\n' >> "$T/efi.cyr"
+if CYRIUS_TARGET_EFI=1 CYRIUS_SYMS="$T/esyms" "$T/cc" < "$T/efi.cyr" > "$T/efi" 2> "$T/efi.err" && [ -s "$T/efi" ]; then
+    dis "$T/efi" > "$T/efi.dis"
+    sv=$(fcount "$T/efi.dis" "$T/esyms" ten "$SV"); rs=$(fcount "$T/efi.dis" "$T/esyms" ten "$RS")
+    if [ "$sv" = 10 ] && [ "$rs" -ge 10 ]; then ok "(11a) UEFI ten: saves ten, restores $rs"
+    else bad "(11a) UEFI ten: $sv saves, $rs restores (want 10, >= 10)"; fi
+else
+    bad "(11a) the UEFI build does not compile: $(grep -m1 '^error' "$T/efi.err")"
+fi
+# (11b) the row itself: a caller's xmm6-xmm15 survive each fn, every value right
+if ! command -v wine > /dev/null 2>&1; then echo "  (11b) NOT RUN: no wine here - cass runs $fnv"
+else
+    for mode in CYRIUS_IR=0 CYRIUS_IR=3; do
+        if env "$mode" CYRIUS_TARGET_WIN=1 "$T/cc" < "$fnv" > "$T/nvr.exe" 2> "$T/nvr.err" && [ -s "$T/nvr.exe" ]; then
+            rc=0; (cd "$T" && timeout 120 env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' wine ./nvr.exe > nvr.out 2>&1) || rc=$?
+            last=$(tail -1 "$T/nvr.out" | tr -d '\r')
+            if [ "$rc" = 0 ] && printf '%s\n' "$last" | grep -q " passed, 0 failed"; then ok "(11b) wine float_registers_win64_nonvolatile.tcyr $mode: $last"
+            else bad "(11b) wine float_registers_win64_nonvolatile.tcyr $mode: exit $rc, $last"; grep 'FAIL' "$T/nvr.out" | head -5; fi
+        else
+            bad "(11b) $fnv $mode does not compile for PE: $(grep -m1 '^error' "$T/nvr.err")"
+        fi
     done
 fi
 

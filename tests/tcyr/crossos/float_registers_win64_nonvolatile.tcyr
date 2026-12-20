@@ -1,0 +1,357 @@
+# float_registers_win64_nonvolatile.tcyr — 6.8.0: a fn whose float locals the register picker keeps in xmm6-xmm15
+# hands its caller those registers back on Win64, and no fn keeps a float local there across a call.
+#
+# Win64 makes xmm6-xmm15 NONVOLATILE: a callee returns all 128 bits of each unchanged. The float register class
+# (src/frontend/parse/fn/body_pass.cyr `_fr_pick`, x86: float locals in xmm6-xmm15) is on for PE since 6.8.0, so a
+# fn that uses it saves the registers it used in its prologue and restores them at its epilogue and at every tail
+# jump, from a save area below its locals (`_fr_saves_fix`; docs/development/issues/2026-12-19-inlined-struct-
+# returns-and-float-locals-in-registers.md, part 2, B7). Without the saves a Windows caller of a cyrius callback, or
+# a C caller, would find its own xmm6-xmm15 changed.
+#
+# HOW. `_xs_set` keeps the caller's xmm6-xmm15 in XB and loads a mark into each (both halves); the fn under test runs
+# as the very next statement; `_xs_get` reads the ten registers back and puts the caller's own in place again. The
+# row is the set of registers whose 128 bits changed (0: none). The CONTROL row runs the same sequence round an
+# integer fn, so a harness that changed a register itself is red there, not blamed on the class. The fns under test
+# end in each way a fn can: the epilogue with one register and with all ten, a tail jump, a tail jump inside a loop,
+# a fn that pushes and calls after its intervals end (a save area the frame did not grow for lies under rsp, where
+# those writes land), and a tail jump inside a loop reached before the fn's first float local (that exit lays down no
+# restore block, so the class stays off for the fn). Each fn's value is checked against the same arithmetic through
+# calls on every target; the harness rows are PE-only (System V's xmm6-xmm15 are volatile), and a named SKIP
+# elsewhere.
+#
+# THE CALL ROW (every target). Win64 says a callee keeps xmm6-xmm15, but cyrius never asked inline asm to:
+# lib/sigil.cyr's SHA-NI block writes xmm6 and xmm7 on Windows too. So no float local stays in one across a call:
+# `across` holds an accumulator across a call into asm that writes all ten (`clobber`), on every x86 target.
+#
+# MUTATION (6.8.0, wine): with the class on and the saves missing (`EFREG_SAVES` writing none) the rows of the fns
+# under test are red and the control green; with the frame not grown for them, their rows; with the tail jump's
+# restore missing, the two tail-jump rows; with the class on despite an exit without a block, the gap row; with an
+# interval allowed to hold a call, the call row (on every x86 target). 6.7.24 (the class off on PE): every row
+# green. tests/gates/codegen/float_temporaries_in_xmm.sh row (11) replays them. CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+
+fn bits(v) { return v; }
+fn A(a: f64, b: f64): f64 { return a + b; }
+fn S(a: f64, b: f64): f64 { return a - b; }
+fn M(a: f64, b: f64): f64 { return a * b; }
+fn pack(v: f64, k: i64): i64 { return bits(v) + k; }
+fn noop(v) { return v; }
+
+# ── the fns under test: float locals the class keeps in xmm6 and up ───────────────────────────
+fn one(a: f64): i64 {
+    var x: f64 = a * 3.0;
+    var y: f64 = x + a;
+    var z: f64 = y * x - a;
+    var r = bits(z);
+    return r;
+}
+fn one_oracle(a: f64): i64 {
+    var x: f64 = M(a, 3.0);
+    var y: f64 = A(x, a);
+    return bits(S(M(y, x), a));
+}
+fn ten(a: f64, n: i64): i64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var c1: f64 = a + 1.0; var c2: f64 = c1 * a; var c3: f64 = c2 - c1; var c4: f64 = c3 * 0.5;
+        var c5: f64 = c4 + c2; var c6: f64 = c5 * c1; var c7: f64 = c6 - c3; var c8: f64 = c7 * 0.25;
+        var c9: f64 = c8 + c4; var c10: f64 = c9 * c5; var c11: f64 = c10 - c6; var c12: f64 = c11 * 0.125;
+        acc = acc * 0.5 + acc * c12 + c1 * c8 - c2 * c9 + c3 * c10 - c4 * c11 + c5 * c7 - acc * 0.25;
+        i = i + 1;
+    }
+    var r = bits(acc);
+    return r;
+}
+fn ten_oracle(a: f64, n: i64): i64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var c1: f64 = A(a, 1.0); var c2: f64 = M(c1, a); var c3: f64 = S(c2, c1); var c4: f64 = M(c3, 0.5);
+        var c5: f64 = A(c4, c2); var c6: f64 = M(c5, c1); var c7: f64 = S(c6, c3); var c8: f64 = M(c7, 0.25);
+        var c9: f64 = A(c8, c4); var c10: f64 = M(c9, c5); var c11: f64 = S(c10, c6); var c12: f64 = M(c11, 0.125);
+        var t1: f64 = S(A(A(M(acc, 0.5), M(acc, c12)), M(c1, c8)), M(c2, c9));
+        acc = S(A(S(A(t1, M(c3, c10)), M(c4, c11)), M(c5, c7)), M(acc, 0.25));
+        i = i + 1;
+    }
+    return bits(acc);
+}
+# Leaves through a tail jump (`return f(..);`): the restore at ETAILJMP.
+fn via_tail(a: f64): i64 {
+    var x: f64 = a * 2.0;
+    var y: f64 = x * x + a;
+    var z: f64 = y - x;
+    return pack(z, 3);
+}
+fn via_tail_oracle(a: f64): i64 {
+    var x: f64 = M(a, 2.0);
+    return pack(S(A(M(x, x), a), x), 3);
+}
+# Leaves through a tail jump inside a loop (an in-loop tail call, kept at the loop's end).
+fn loop_tail(a: f64, n: i64): i64 {
+    var x: f64 = a;
+    var y: f64 = a * 0.5;
+    var i = 0;
+    while (i < n) {
+        x = x * 1.5 + y;
+        y = y + x * 0.25;
+        if (i == 3) { return pack(x - y, 7); }
+        i = i + 1;
+    }
+    return pack(y, 0);
+}
+fn loop_tail_oracle(a: f64, n: i64): i64 {
+    var x: f64 = a;
+    var y: f64 = M(a, 0.5);
+    var i = 0;
+    while (i < n) {
+        x = A(M(x, 1.5), y);
+        y = A(y, M(x, 0.25));
+        if (i == 3) { return pack(S(x, y), 7); }
+        i = i + 1;
+    }
+    return pack(y, 0);
+}
+# Pushes and calls after its intervals end: the save area is below its locals, inside the frame.
+fn with_call(a: f64): i64 {
+    var x: f64 = a * 5.0;
+    var y: f64 = x * x - a;
+    var z: f64 = y * 0.5 + x;
+    var w: f64 = z * z - y;
+    var r = noop(bits(w)) + noop(bits(z)) * 2 + noop(bits(y));
+    return r;
+}
+fn with_call_oracle(a: f64): i64 {
+    var x: f64 = M(a, 5.0);
+    var y: f64 = S(M(x, x), a);
+    var z: f64 = A(M(y, 0.5), x);
+    var w: f64 = S(M(z, z), y);
+    return bits(w) + bits(z) * 2 + bits(y);
+}
+# Leaves through a tail jump reached before its first float local (inside a loop: a register given out on an earlier
+# iteration would be live there). That exit lays down no restore block, so on Win64 the class stays off for the fn.
+fn pack_i(v, k) { return v * 10 + k; }
+fn gap(n: i64): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        if (i == 3) { return pack_i(s, 7); }
+        var x: f64 = f64_from(i) * 1.5 + 0.25;
+        var y: f64 = x * x - x;
+        s = s + f64_to(y);
+        i = i + 1;
+    }
+    return s;
+}
+fn gap_oracle(n: i64): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        if (i == 3) { return pack_i(s, 7); }
+        var x: f64 = A(M(f64_from(i), 1.5), 0.25);
+        s = s + f64_to(S(M(x, x), x));
+        i = i + 1;
+    }
+    return s;
+}
+fn plain(n: i64): i64 { var s = 0; var i = 0; while (i < n) { s = s + i * 3; i = i + 1; } return s; }
+
+# ── a callee whose asm writes xmm6-xmm15 ──────────────────────────────────────────────────────
+fn clobber(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        0x66; 0x0F; 0x76; 0xF6;                                           # pcmpeqd xmm6, xmm6 (all ones)
+        0x66; 0x0F; 0x76; 0xFF;                                           # pcmpeqd xmm7, xmm7 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xC0;                                     # pcmpeqd xmm8, xmm8 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xC9;                                     # pcmpeqd xmm9, xmm9 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xD2;                                     # pcmpeqd xmm10, xmm10 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xDB;                                     # pcmpeqd xmm11, xmm11 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xE4;                                     # pcmpeqd xmm12, xmm12 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xED;                                     # pcmpeqd xmm13, xmm13 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xF6;                                     # pcmpeqd xmm14, xmm14 (all ones)
+        0x66; 0x45; 0x0F; 0x76; 0xFF;                                     # pcmpeqd xmm15, xmm15 (all ones)
+    }
+    #endif
+    return 0;
+}
+fn across(a: f64, n: i64): f64 {
+    var acc: f64 = a;
+    var i = 0;
+    while (i < n) {
+        acc = acc * 2.0;
+        clobber();
+        acc = acc + 1.0;
+        i = i + 1;
+    }
+    return acc;
+}
+
+test_group("the fns under test give their values");
+assert_eq(one(1.5), one_oracle(1.5), "one: the epilogue");
+assert_eq(ten(0.3, 5), ten_oracle(0.3, 5), "ten: twelve float locals and an accumulator in a loop");
+assert_eq(via_tail(1.25), via_tail_oracle(1.25), "via_tail: a tail jump");
+assert_eq(loop_tail(0.75, 9), loop_tail_oracle(0.75, 9), "loop_tail: a tail jump inside a loop");
+assert_eq(loop_tail(0.75, 2), loop_tail_oracle(0.75, 2), "loop_tail: the loop's end");
+assert_eq(with_call(1.5), with_call_oracle(1.5), "with_call: pushes and calls after its intervals");
+assert_eq(gap(9), gap_oracle(9), "gap: a tail jump before the first float local");
+assert_eq(gap(2), gap_oracle(2), "gap: the loop's end");
+test_group("no float local stays in xmm6-xmm15 across a call");
+var across_want: f64 = A(M(A(M(A(M(A(M(1.5, 2.0), 1.0), 2.0), 1.0), 2.0), 1.0), 2.0), 1.0);
+assert_eq(across(1.5, 4), across_want, "an accumulator across a call into asm that writes xmm6-xmm15");
+
+test_group("Win64: a caller's xmm6-xmm15 survive a call into a fn that uses the class");
+#ifndef CYRIUS_TARGET_WIN
+assert_skip("not PE: System V's xmm6-xmm15 are volatile, a callee may change them");
+#endif
+#ifdef CYRIUS_TARGET_WIN
+# XB: the marks [0, 20), what came back [20, 40), the caller's own registers [40, 60) — two words a register.
+var XB: i64[60];
+fn _xs_set(buf): i64 {
+    asm {
+        param_load(rax, 0);
+        0xF3; 0x0F; 0x7F; 0xB0; 0x40; 0x01; 0x00; 0x00;                   # movdqu [rax+320], xmm6   the caller's own
+        0xF3; 0x0F; 0x7F; 0xB8; 0x50; 0x01; 0x00; 0x00;                   # movdqu [rax+336], xmm7   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0x80; 0x60; 0x01; 0x00; 0x00;             # movdqu [rax+352], xmm8   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0x88; 0x70; 0x01; 0x00; 0x00;             # movdqu [rax+368], xmm9   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0x90; 0x80; 0x01; 0x00; 0x00;             # movdqu [rax+384], xmm10   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0x98; 0x90; 0x01; 0x00; 0x00;             # movdqu [rax+400], xmm11   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0xA0; 0xA0; 0x01; 0x00; 0x00;             # movdqu [rax+416], xmm12   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0xA8; 0xB0; 0x01; 0x00; 0x00;             # movdqu [rax+432], xmm13   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0xB0; 0xC0; 0x01; 0x00; 0x00;             # movdqu [rax+448], xmm14   the caller's own
+        0xF3; 0x44; 0x0F; 0x7F; 0xB8; 0xD0; 0x01; 0x00; 0x00;             # movdqu [rax+464], xmm15   the caller's own
+        0xF3; 0x0F; 0x6F; 0xB0; 0x00; 0x00; 0x00; 0x00;                   # movdqu xmm6, [rax+0]   the mark
+        0xF3; 0x0F; 0x6F; 0xB8; 0x10; 0x00; 0x00; 0x00;                   # movdqu xmm7, [rax+16]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0x80; 0x20; 0x00; 0x00; 0x00;             # movdqu xmm8, [rax+32]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0x88; 0x30; 0x00; 0x00; 0x00;             # movdqu xmm9, [rax+48]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0x90; 0x40; 0x00; 0x00; 0x00;             # movdqu xmm10, [rax+64]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0x98; 0x50; 0x00; 0x00; 0x00;             # movdqu xmm11, [rax+80]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0xA0; 0x60; 0x00; 0x00; 0x00;             # movdqu xmm12, [rax+96]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0xA8; 0x70; 0x00; 0x00; 0x00;             # movdqu xmm13, [rax+112]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0xB0; 0x80; 0x00; 0x00; 0x00;             # movdqu xmm14, [rax+128]   the mark
+        0xF3; 0x44; 0x0F; 0x6F; 0xB8; 0x90; 0x00; 0x00; 0x00;             # movdqu xmm15, [rax+144]   the mark
+    }
+    return 0;
+}
+fn _xs_get(buf): i64 {
+    asm {
+        param_load(rax, 0);
+        0xF3; 0x0F; 0x7F; 0xB0; 0xA0; 0x00; 0x00; 0x00;                   # movdqu [rax+160], xmm6   what came back
+        0xF3; 0x0F; 0x7F; 0xB8; 0xB0; 0x00; 0x00; 0x00;                   # movdqu [rax+176], xmm7   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0x80; 0xC0; 0x00; 0x00; 0x00;             # movdqu [rax+192], xmm8   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0x88; 0xD0; 0x00; 0x00; 0x00;             # movdqu [rax+208], xmm9   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0x90; 0xE0; 0x00; 0x00; 0x00;             # movdqu [rax+224], xmm10   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0x98; 0xF0; 0x00; 0x00; 0x00;             # movdqu [rax+240], xmm11   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0xA0; 0x00; 0x01; 0x00; 0x00;             # movdqu [rax+256], xmm12   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0xA8; 0x10; 0x01; 0x00; 0x00;             # movdqu [rax+272], xmm13   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0xB0; 0x20; 0x01; 0x00; 0x00;             # movdqu [rax+288], xmm14   what came back
+        0xF3; 0x44; 0x0F; 0x7F; 0xB8; 0x30; 0x01; 0x00; 0x00;             # movdqu [rax+304], xmm15   what came back
+        0xF3; 0x0F; 0x6F; 0xB0; 0x40; 0x01; 0x00; 0x00;                   # movdqu xmm6, [rax+320]   the caller's again
+        0xF3; 0x0F; 0x6F; 0xB8; 0x50; 0x01; 0x00; 0x00;                   # movdqu xmm7, [rax+336]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0x80; 0x60; 0x01; 0x00; 0x00;             # movdqu xmm8, [rax+352]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0x88; 0x70; 0x01; 0x00; 0x00;             # movdqu xmm9, [rax+368]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0x90; 0x80; 0x01; 0x00; 0x00;             # movdqu xmm10, [rax+384]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0x98; 0x90; 0x01; 0x00; 0x00;             # movdqu xmm11, [rax+400]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0xA0; 0xA0; 0x01; 0x00; 0x00;             # movdqu xmm12, [rax+416]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0xA8; 0xB0; 0x01; 0x00; 0x00;             # movdqu xmm13, [rax+432]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0xB0; 0xC0; 0x01; 0x00; 0x00;             # movdqu xmm14, [rax+448]   the caller's again
+        0xF3; 0x44; 0x0F; 0x6F; 0xB8; 0xD0; 0x01; 0x00; 0x00;             # movdqu xmm15, [rax+464]   the caller's again
+    }
+    return 0;
+}
+fn _xs_marks(): i64 {
+    var j = 0;
+    while (j < 10) {
+        XB[j * 2] = 0x5A00000000000060 + j;
+        XB[j * 2 + 1] = 0x00A5000000006000 + j * 0x100;
+        XB[20 + j * 2] = 0;
+        XB[21 + j * 2] = 0;
+        j = j + 1;
+    }
+    return 0;
+}
+# Bit j set: xmm(6 + j) came back changed (either half).
+fn _xs_lost(): i64 {
+    var m = 0;
+    var j = 0;
+    while (j < 10) {
+        if (XB[20 + j * 2] != XB[j * 2] || XB[21 + j * 2] != XB[j * 2 + 1]) { m = m | (1 << j); }
+        j = j + 1;
+    }
+    return m;
+}
+var XR = 0;
+fn row_control(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = plain(9);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_one(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = one(1.5);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_ten(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = ten(0.3, 5);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_via_tail(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = via_tail(1.25);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_loop_tail(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = loop_tail(0.75, 9);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_gap(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = gap(9);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+fn row_with_call(): i64 {
+    _xs_marks();
+    _xs_set(&XB);
+    var got = with_call(1.5);
+    _xs_get(&XB);
+    XR = got;
+    return _xs_lost();
+}
+
+assert_eq(row_control(), 0, "control: the harness keeps every register round an integer fn");
+assert_eq(XR, 108, "control: plain ran");
+assert_eq(row_one(), 0, "one: xmm6-xmm15 kept (bit j: xmm(6 + j) changed)");
+assert_eq(XR, one_oracle(1.5), "one: its value");
+assert_eq(row_ten(), 0, "ten: all ten kept");
+assert_eq(XR, ten_oracle(0.3, 5), "ten: its value");
+assert_eq(row_via_tail(), 0, "via_tail: kept through the tail jump");
+assert_eq(XR, via_tail_oracle(1.25), "via_tail: its value");
+assert_eq(row_loop_tail(), 0, "loop_tail: kept through the tail jump inside the loop");
+assert_eq(XR, loop_tail_oracle(0.75, 9), "loop_tail: its value");
+assert_eq(row_with_call(), 0, "with_call: kept by a fn that pushes and calls after its intervals");
+assert_eq(XR, with_call_oracle(1.5), "with_call: its value");
+assert_eq(row_gap(), 0, "gap: kept by a fn whose tail jump comes before its first float local");
+assert_eq(XR, gap_oracle(9), "gap: its value");
+#endif
+
+var r = assert_summary();

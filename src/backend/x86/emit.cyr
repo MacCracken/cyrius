@@ -5072,6 +5072,7 @@ fn EREGALLOC_SAVE(S, n): i64 {
     if (n >= 3) { E3(S, 0x6D894C); EB(S, 0xE8); }  # mov [rbp-24], r13
     if (n >= 4) { E3(S, 0x75894C); EB(S, 0xE0); }  # mov [rbp-32], r14
     if (n >= 5) { E3(S, 0x7D894C); EB(S, 0xD8); }  # mov [rbp-40], r15
+    if (n >= 1) { if (_TARGET_PE == 1) { _frx_emit(S, 0); } }   # 6.8.0: Win64's xmm6-xmm15 (x86/float.cyr `_frx_emit`)
     return 0;
 }
 
@@ -5092,6 +5093,7 @@ fn EREGALLOC_RESTORE(S, n): i64 {
     if (n >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]
     if (n >= 2) { E3(S, 0x658B4C); EB(S, 0xF0); }  # mov r12, [rbp-16]
     if (n >= 1) { E3(S, 0x5D8B48); EB(S, 0xF8); }  # mov rbx, [rbp-8]
+    if (n >= 1) { if (_frx_on == 1) { _frx_emit(S, 1); } }   # 6.8.0: Win64's xmm6-xmm15 (x86/float.cyr `_frx_emit`)
     return 0;
 }
 
@@ -6022,6 +6024,7 @@ fn ETAILJMP(S, fnidx): i64 {
     if (_cur_fn_regalloc >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]
     if (_cur_fn_regalloc >= 2) { E3(S, 0x658B4C); EB(S, 0xF0); }  # mov r12, [rbp-16]
     if (_cur_fn_regalloc >= 1) { E3(S, 0x5D8B48); EB(S, 0xF8); }  # mov rbx, [rbp-8]
+    if (_cur_fn_regalloc >= 1) { if (_frx_on == 1) { _frx_emit(S, 1); } }   # 6.8.0: Win64's xmm6-xmm15 (x86/float.cyr `_frx_emit`)
     # Emit epilogue: mov rsp, rbp; pop rbp (match EFNEPI)
     E3(S, 0xEC8948);  # mov rsp, rbp
     EB(S, 0x5D);       # pop rbp

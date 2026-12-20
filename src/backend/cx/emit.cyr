@@ -2230,6 +2230,7 @@ fn EFREG_NREG(S): i64 { return 0; }
 fn EFREG_CALLEE_SAVED(S): i64 { return 0; }
 fn EFREG_SCAN(S, lo, hi, nslot): i64 { return 0 - 1; }
 fn EFREG_PATCH(S, lo, hi, nslot): i64 { return 0; }
+fn EFREG_SAVES(S, k, base): i64 { return 0; }
 
 # v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
 # gates the whole detection on `_AARCH64_BACKEND == 0 && _TARGET_CX == 0` and never reaches this,

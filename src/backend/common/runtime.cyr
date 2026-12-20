@@ -1392,9 +1392,16 @@ fn _cg_in(v, lo, hi): i64 {
 # scan (`_ra_lscan`, shared with the callee-saved general class) and the refusals; each backend supplies the rest.
 # The class is OPTIONAL; a backend that supplies none of it has the class off. What it supplies
 # (x86: src/backend/x86/float.cyr; aarch64 and cx: stubs that answer "off"; the rv64 port writes against this list):
-#   EFREG_NREG(S)          how many float registers are free for locals (x86 System V: xmm6-xmm15, 10). 0 = class off.
-#   EFREG_CALLEE_SAVED(S)  1 when a callee saves them (its prologue, every epilogue and every tail jump then save and
-#                          restore the ones a fn used), 0 when not: then an interval holding a call is refused.
+#   EFREG_NREG(S)          how many float registers are free for locals in this fn (x86: xmm6-xmm15, 10; on Win64 only
+#                          when every save and restore block below is in place). 0 = class off.
+#   EFREG_CALLEE_SAVED(S)  1 when the ABI makes them callee-saved (x86 Win64): a fn then gives its caller back the ones
+#                          it used — the backend lays down a block in its prologue and at every epilogue and tail jump,
+#                          as long as the moves of all of them, and EFREG_SAVES(S, k, base) writes the moves of the
+#                          first k (the class hands out a prefix: `_fr_nused`) for a save area below the frame's `base`
+#                          bytes, leaves the rest a NOP run, and returns the bytes the frame grows by. 0: no saves.
+#                          Either way an interval holding a call is refused: cyrius never asked inline asm to keep the
+#                          registers (lib/sigil.cyr's SHA-NI block writes xmm6 / xmm7 on Win64), so no fn relies on a
+#                          callee's saves (parse/fn/body_pass.cyr `_fr_saves_fix`).
 #   EFREG_SCAN(S, lo, hi, n)  one walk over the fn's code [lo, hi), instruction by instruction, filling these tables:
 #                          per slot (fields of `_frs`): 0 the slot's whole-word moves to or from a general register
 #                          found at instruction starts, 1 / 2 the first and last of them, 3 every reference to the slot
@@ -1412,8 +1419,8 @@ fn _cg_in(v, lo, hi): i64 {
 # not). The frontend (`_fr_pick`) does the rest: the candidates, the intervals, the linear scan (`_ra_lscan`, shared
 # with the general class), and the refusals — a fn with a closure, inline asm (the picker is off there), a defer or
 # `secret var`, a coroutine body (off as for a closure) or `#naked`; a slot with any reference the scan cannot
-# rewrite (`&x`, a field, a narrower move); an interval holding a call (unless the callee saves), an instruction that
-# names one of the class's registers, or a first reference that is no store.
+# rewrite (`&x`, a field, a narrower move); an interval holding a call, an instruction that names one of the class's
+# registers, or a first reference that is no store.
 # CHANGELOG [6.8.0]
 
 # ================================================================

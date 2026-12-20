@@ -1078,14 +1078,14 @@ fn _fr_pick(S, lo, hi, n, uns): i64 {
     var iv_reg = _frs_at(8);
     var iv_cnt = _frs_at(9);
     var ivn = 0;
-    var cs = EFREG_CALLEE_SAVED(S);
     var li = 0;
     while (li < n) {
         if (_fr_cand(S, li, agg) == 1) {
             var f = _frs_get(1, li);
             var e = _frs_get(2, li);
             if (_frs_bn > 0) { e = _ra_loop_extend(_frs_at(10), _frs_at(11), _frs_bn, f, e, hi); }
-            if (_fr_hit(_frs_x6, f, e) == 0) { if (cs == 1 || _fr_hit(_frs_calls, f, e) == 0) {
+            # An interval holding a call is refused on every target, callee-saved registers or not (`_fr_saves_fix`).
+            if (_fr_hit(_frs_x6, f, e) == 0) { if (_fr_hit(_frs_calls, f, e) == 0) {
                     store64(iv_lidx + ivn * 8, li);
                     store64(iv_first + ivn * 8, f);
                     store64(iv_last + ivn * 8, e);
@@ -1107,6 +1107,7 @@ fn _fr_pick(S, lo, hi, n, uns): i64 {
             _frs_set(4, l, 16 - nreg + r);
             store8(uns + l, 1);
             got = got + 1;
+            if (r >= _fr_nused) { _fr_nused = r + 1; }
             if (_ra_dump_enabled == 1) {
                 _fr_dump(l, 16 - nreg + r, load64(iv_cnt + k * 8), load64(iv_first + k * 8), load64(iv_last + k * 8));
             }
@@ -1146,4 +1147,48 @@ fn _fr_patch(S, lo, hi, n): i64 {
     EFREG_PATCH(S, lo, hi, n);
     ir_retag_raw(S, _frs_rw, lo);
     return 0;
+}
+
+# ⭐ 6.8.0 — THE CLASS'S CALLEE SAVES (x86 Win64: xmm6-xmm15 are nonvolatile). A fn that gives out one of the class's
+# registers must hand its caller the value back, so its prologue saves the registers the class used and every
+# epilogue and every tail jump restores them, from a save area below the locals that the frame grows by (16 bytes a
+# register, the whole xmm register: Win64 keeps all 128 bits). Which registers is known only once the body is
+# compiled, so the backend lays down, in the prologue (EREGALLOC_SAVE) and at each epilogue and tail jump
+# (EREGALLOC_RESTORE, ETAILJMP), a block of NOPs as long as the ten saves or restores would be; at the fn's end
+# (`_fr_saves_fix`) it writes the used registers' moves into the blocks and records the rest as NOP runs, which the
+# compactor deletes (`_fn_nop_compact`) as it deletes the general class's unused saves (`_ra_frame_trim`). A block
+# not found intact at the pick (an emission rewound over it) keeps the class off for the fn (x86 `EFREG_NREG`); a fn
+# whose range holds another's code (`_cur_fn_has_closure`: a closure, a generic instance, a coroutine) keeps its
+# blocks as NOPs, the class off there anyway. An exit lays its block down only when the fn has a float slot by then
+# (`_fr_any`, the class's own test): every pass that walks the body reads its bytes, and a PE self-compile executed
+# 3.4% more instructions with a block at every exit (0.4% as it is). An exit reached before the fn's first float slot
+# leaves none (`_frx_gap`), and the class is off for that fn: a register it gave out later could be live there (a
+# loop's next iteration).
+#
+# ⛔ AN INTERVAL HOLDING A CALL IS STILL REFUSED (`_fr_pick`). The ABI says a callee keeps these registers, but cyrius
+# never asked inline asm to: lib/sigil.cyr's SHA-NI block writes xmm6 and xmm7, on Windows too, and a float local
+# kept there across a call to it would come back changed. So the saves serve the CALLER of a fn that uses the class
+# (a Windows callback, a C caller), and no fn relies on a callee's. CHANGELOG [6.8.0]
+var _frx_on = 0;        # 1 when this fn's prologue laid down the save block (x86 EREGALLOC_SAVE, under PE)
+var _frx_save_at = 0;   # its position
+var _frx_rst = 0;       # the restore blocks' positions, in emission order (EREGALLOC_RESTORE, ETAILJMP)
+var _frx_gap = 0;       # 1 when an exit laid down no block (no float slot yet): the class stays off for the fn
+var _fr_nused = 0;      # the float registers this fn's pick gave out: the highest one's index + 1 (they are a prefix)
+# Each fn starts with no block and no register given out (PARSE_FN_DEF, beside `_ra_rst_vec`).
+fn _fr_saves_begin(): i64 {
+    _frx_on = 0;
+    _frx_gap = 0;
+    _frx_save_at = 0 - 1;
+    if (_frx_rst == 0) { _frx_rst = vec_new(); }
+    vec_truncate(_frx_rst, 0);
+    _fr_nused = 0;
+    return 0;
+}
+# The saves of the registers this fn used, where the ABI makes them callee-saved (EFREG_SAVES; `base` is the frame's
+# size without them): returns the bytes the frame grows by.
+fn _fr_saves_fix(S, base): i64 {
+    if (EFREG_CALLEE_SAVED(S) == 0) { return 0; }
+    if (_frx_on == 0) { return 0; }
+    if (_cur_fn_has_closure != 0) { return 0; }
+    return EFREG_SAVES(S, _fr_nused, base);
 }

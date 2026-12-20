@@ -1,7 +1,7 @@
 # float_locals_in_registers.tcyr — 6.8.0: a float local the register picker keeps in a float register gives the bits
 # it gave in memory.
 #
-# The float register class (src/frontend/parse/fn/body_pass.cyr `_fr_pick`; x86 System V: xmm6-xmm15) keeps an f64 /
+# The float register class (src/frontend/parse/fn/body_pass.cyr `_fr_pick`; x86: xmm6-xmm15) keeps an f64 /
 # f32 local or parameter in a register from its first reference to its last, and drops the trip through rax where a
 # float emitter records rax dead (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-
 # registers.md, part 2). Every shape it must take or refuse is a row: loops nested and with calls inside, a value
@@ -11,8 +11,8 @@
 # arguments in xmm6 / xmm7). Each expected value is the same arithmetic one operation at a time through calls (A, S,
 # M, D), whose locals cannot stay in a register across them, compared as bits.
 #
-# In this directory so every cross-OS leg runs it (the class is x86 System V's; every other target must give the same
-# bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's row (8).
+# In this directory so every cross-OS leg runs it (the class is x86's — System V and, with its callee saves, Win64:
+# crossos/float_registers_win64_nonvolatile.tcyr; every other target must give the same bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's row (8).
 # CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
