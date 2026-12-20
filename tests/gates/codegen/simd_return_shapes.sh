@@ -454,6 +454,9 @@
 #   M-VA2 `_vsc_arg` judging nothing                   -> RED 45: VA3 VA4 VA15-VA19 VA27 VA29 on five legs
 #   M-VA3 `_vop_whole` without the builtin / indirect argument (`_vsl_bopen`) -> RED 25: VA20-VA23 VA26 on five legs
 #   M-VA4 the closure body never marked (`_vop_clb`)   -> RED 5: VA24 on five legs
+#   6.8.0 (D2: a known `&f` callee's argument is f(..)'s): VA23 `callptr(&takei, callptr(&mk2, 41, 7))` is judged by
+#   takei's parameter (`_vsc_arg`, "passed to parameter 'n' of 'takei'" where it said "passed to 'callptr'"), so M-VA2
+#   reddens it and M-VA3 no longer does
 #   M-VA5 `_vsc_ret` asking a whole call (`start` 0)   -> RED 15: VA5 VA13 VA14 on five legs
 #   M-VA6 `_vsc_err` not marked in sync (`_refuse_in_sync`) -> RED 5: VAS1 on five legs (the declaration's resync skipped
 #       the next statement, `x = zz9;` unreported)
@@ -2463,8 +2466,8 @@ sx_msg() {
 # VA1-VA5 the filed rows verbatim (VA5 `return mk2(41, 7) + 1;`); VA6-VA12 the return's spellings and types (a wrap, `&f`
 # through callptr, an explicit instance, a chain's method, `: f64` / f64v4, an untyped fn, `: *i64`, a multiplied
 # method, a wrapped start); VA13-VA18 the parameter's kinds and call paths (`f64`, a method's, a named argument, the 7th
-# (stack) argument, a callee below its call, an #inline callee); VA19-VA22 a builtin's or an indirect call's argument;
-# VA23 / VA24 a closure's value (an expression body, a block's `return`); VA25 / VA26 at top level; VA27 a generic's
+# (stack) argument, a callee below its call, an #inline callee); VA19-VA23 a builtin's or an indirect call's argument
+# (VA23 a known `&f` callee's, judged by its parameter since 6.8.0); VA24 a closure's value; VA25 / VA26 at top level; VA27 a generic's
 # body at two instances (once); VA28 f32v4.
 VAH="$OPH"'fn take(t): i64 { return t; }
 fn takei(n: i64): i64 { return n; }
@@ -2586,7 +2589,7 @@ va_msg() {
     VA20|VA26) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'syscall'";;
     VA21) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'store64'";;
     VA22) echo "$VAM passed to an integer parameter - 'mk4' returns a vector, passed to 'fncall1'";;
-    VA23) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'callptr'";;
+    VA23) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to parameter 'n' of 'takei'";;   # 6.8.0 (D2): f(..)'s words
     VA27) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to parameter 't' of 'take'";;
     VA29) echo "$VAM passed to an integer parameter - 'mkf' returns a vector, passed to parameter 't' of 'take'";;
     esac

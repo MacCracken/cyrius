@@ -1,4 +1,5 @@
-# indirect_struct_args.tcyr — a struct passed BY VALUE through `callptr(&f, .., s)` / `fncallN(&f, .., s)` (6.7.23).
+# indirect_struct_args.tcyr — a struct passed BY VALUE through `callptr(&f, .., s)` / `fncallN(&f, .., s)` (6.7.23), and
+# (6.8.0, `t_every`) every other argument of a known `&f` callee.
 #
 # Where the callee is written `&f`, the argument is the direct call's: through 6.7.22 its first word was pushed where the
 # callee takes an address, so every struct over 8 bytes crashed. Each row gives the value `f(.., s)` gives. The fns that
@@ -301,6 +302,45 @@ fn t_unchanged() {
     assert_eq(c_kword(), 52, "an 8-byte struct into an i64 parameter is its word");
 }
 
+# 6.8.0 (D2, the user's decision, 2026-12-20: "every argument, as f(..)") — every argument of a known `&f` callee is
+# the one `f(..)` passes, through callptr and fncallN. Through 6.7.24 every argument but a by-value struct was its word:
+# the f32 read the f64's bits (0), the f64 read the f32's (0), the `*E` read the struct's first word as its address (a
+# crash), `walk` read through a's first word (42 where walk(a) is 7), and a vector local was refused.
+struct Nd { next: *Nd; v: i64; }
+impl E { fn us(self, k): i64 { return self.tag * 10 + k; } }
+fn d2_f32(x: f32): i64 { return f64_to(f32_to(x) * 28.0); }
+fn d2_f64(x: f64): i64 { return f64_to(x * 10.0); }
+fn d2_pe(k: i64, e: *E): i64 { return e.tag * 10 + k; }
+fn d2_walk(n: *Nd): i64 { return n.v; }
+fn d2_mkv(a, b): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, b); return v; }
+fn d2_gv(k: i64, x: f64v2): i64 { return k + load64(&x) * 10 + load64(&x + 8); }
+fn c_f32(): i64 { return callptr(&d2_f32, 1.5); }
+fn c_f32n(): i64 { return fncall1(&d2_f32, 1.5); }
+fn c_f32d(d: f64): i64 { return callptr(&d2_f32, d); }
+fn c_wide(): i64 { var h: f32 = 1.5; return callptr(&d2_f64, h); }
+fn c_widen(): i64 { var h: f32 = 1.5; return fncall1(&d2_f64, h); }
+fn c_pe(): i64 { var e: E; e.tag = 4; e.p = 0; return callptr(&d2_pe, 2, e); }
+fn c_pen(): i64 { var e: E; e.tag = 4; e.p = 0; return fncall2(&d2_pe, 2, e); }
+fn c_walk(): i64 { var a: Nd; var b: Nd; a.next = &b; a.v = 7; b.v = 42; return callptr(&d2_walk, a); }
+fn c_walkn(): i64 { var a: Nd; var b: Nd; a.next = &b; a.v = 7; b.v = 42; return fncall1(&d2_walk, a); }
+fn c_uself(): i64 { var e: E; e.tag = 4; e.p = 0; return callptr(&E_us, e, 2); }
+fn c_vec(): i64 { var v: f64v2 = d2_mkv(4, 0); return callptr(&d2_gv, 2, v); }
+fn c_vecn(): i64 { return fncall2(&d2_gv, 2, d2_mkv(4, 0)); }
+fn t_every() {
+    assert_eq(c_f32(), 42, "an f64 into an f32 rounds");
+    assert_eq(c_f32n(), 42, "... through fncall1");
+    assert_eq(c_f32d(1.5), 42, "... a typed f64");
+    assert_eq(c_wide(), 15, "an f32 into an f64 widens");
+    assert_eq(c_widen(), 15, "... through fncall1");
+    assert_eq(c_pe(), 42, "a struct into a *E: its address");
+    assert_eq(c_pen(), 42, "... through fncall2");
+    assert_eq(c_walk(), 7, "walk(a): its address, not its first word");
+    assert_eq(c_walkn(), 7, "... through fncall1");
+    assert_eq(c_uself(), 42, "an untyped self: its address");
+    assert_eq(c_vec(), 42, "a vector local in its register");
+    assert_eq(c_vecn(), 42, "a vector call through fncall2");
+}
+
 t_locals();
 t_sources();
 t_pointers();
@@ -309,6 +349,7 @@ t_semantics();
 t_positions();
 t_places();
 t_unchanged();
+t_every();
 
 # At top level, where the call brings its own frame.
 assert_eq(callptr(&r8, 2, g8), 5002, "top level: 8 bytes");

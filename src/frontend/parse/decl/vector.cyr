@@ -1855,12 +1855,11 @@ fn _arr_parg(S, fi, ord, t): i64 {
     _arr_parg_err(S, a, _bx_pname(S, fi, ord), _fn_src_name(S, fi, L64(_fnt_names + fi * 8)), ord);
     return 0;
 }
-# An indirect call's argument [t, cursor) for parameter `ord`: the known `&f` callee `cfi`, else the callee
-# expression [cst, ce) when it is a name declared `*fn( .. )`. 0.
-fn _arr_iarg(S, cfi, ord, t, cst, ce): i64 {
+# An indirect call's argument [t, cursor) for parameter `ord` of the callee expression [cst, ce) when it is a name
+# declared `*fn( .. )` (a known `&f` callee's argument is `_arr_parg`'s, through the direct call's arm, 6.8.0). 0.
+fn _arr_iarg(S, ord, t, cst, ce): i64 {
     var a = _arr_name_at(S, t, GTI(S));
     if (a < 0) { return 0; }
-    if (cfi >= 0) { return _arr_parg(S, cfi, ord, t); }
     var c = _ie_unparen(S, cst, ce);
     if (_ie_pe != c + 1) { return 0; }
     if (TOKTYP(S, c) != 2) { return 0; }

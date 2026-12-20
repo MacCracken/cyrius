@@ -1961,7 +1961,8 @@ echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherev
 # `if`, `while`, an index, a range bound, `match`, a for condition, `return` from `: i64`, `Ok(..)`, at top level, in
 # the declaration zone and after it); SPH 17 heads by seven readers; SPU an inline union enum field (16 B) and SP8
 # an 8-byte struct at a variant's payload, as `Ok(h.o)` (6.7.21's D6); SPN a pointer parameter (refused in its own
-# words through 6.7.24 too: a regression row); SPK what keeps its word or its struct (the values on every backend:
+# words through 6.7.24 too: a regression row); SP29 a known `&f` callee's integer parameter (6.8.0's D2: f(..)'s argument,
+# so refused as SP10 is; SPK9 kept the word before it); SPK what keeps its word or its struct (the values on every backend:
 # tests/tcyr/crossos/paren_struct_field_value.tcyr); SPX SP0 / SP10 / SPH `(h + h)` / SP8 on aarch64 / cx / PE.
 # (the tree before it: a `git archive` of 8431d9a6e with this gate laid over it, its own build/cycc; each mutant: its
 # `# mutant:` line in this header, programs/dev/mutate.cyr; 2026-12-20:)
@@ -2055,6 +2056,9 @@ refuse_at "SP27 the declaration zone: var GZ: i32 = (gh).e;" "27:15: cannot init
 syscall(60, GZ);
 '
 sp "SP28 a by-value parameter's field (hp).e" "cannot assign 'y' from '(hp)\.e', which is the struct 'E'" 'y = (hp).e;'
+# 6.8.0 (D2): a known `&f` callee's argument is f(..)'s, so its integer parameter refuses it as `w(2, (h).e)` does (it was
+# SPK9 through T1, 42: the word, by w's declaration; indirect_call_args_checked.sh F)
+sp "SP29 callptr(&w, 2, (h).e), a known callee's i64 parameter (6.8.0, D2)" "$SWP - $SPI, passed to parameter 'x' of 'w'" 'y = callptr(&w, 2, (h).e);'
 # SPH — each head the refusal types, by seven readers: a name (`_asa_sval`), a typed declaration before the value is
 # parsed (`_svin_val`), a field store (`_dsr_val`), an i64 argument (`_ssc_arg`), a condition (`_sop_rchk`), a return
 # before the value is parsed (`_ssc_tok`), a variant's payload (`_ssc_vpay`).
@@ -2106,7 +2110,6 @@ spk "SPK5 e = (h).e; into an E" 'var e: E; e.t = 0; e.p = 0; e = (h).e; y = e.t 
 spk "SPK6 by-value and *E arguments" 'y = fe(1, (h).e) + fpe(1, (h).e) - 42;' 42
 spk "SPK7 (h).e + (h).e, (h).e.sum()" 'var r = (h).e + (h).e; y = r.t + r.p + (h).e.sum() - 41;' 82
 spk "SPK8 a field store, a literal's element" 'var a: H2; a.k = 0; a.e = (h).e; var b = H2 { 1, (h).e }; y = a.e.t + b.e.p + b.k;' 42
-spk "SPK9 callptr(&w, 2, (h).e): the word, by w's declaration" 'y = callptr(&w, 2, (h).e);' 42
 spk "SPK10 (h + h).e, (*(&h)).e where an E is taken" 'var a: E = (h + h).e; y = fe(0, (*(&h)).e) + a.p;' 42
 spk "SPK11 (h).pe, a *E field, its word" 'var ee: E; ee.t = 7; h.pe = &ee; y = (h).pe.t + take((h).pe) - take(&ee);' 7
 # SPC (6.8.0, met beside D1) — THE SAME FIELD OF A KNOWN `&f` CALL SPELLED `callptr`. `fncall0(&mk).e` was refused in

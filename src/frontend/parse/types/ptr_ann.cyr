@@ -205,8 +205,10 @@ fn _pps_param(S, fi, k): i64 {
     return w & 0xFFFFFFFF;
 }
 # 1 = pointer parameter `k` of `fi` points to another type than a struct `sid` (0: a vector), so `&x` of one is no
-# address to advise: a `*S` of another struct, a `*V`, any `**T`, a `*fn`. A `*i64` / `*u8` reads the struct's bytes
-# through its address (6.7.13's D5), and D27's `pass &v` into a `*S` stands. CHANGELOG [6.7.23]
+# address to advise: a `**S`, any `**T`, a `*fn`. A `*i64` / `*u8` reads the struct's bytes through its address
+# (6.7.13's D5), and D27's `pass &v` into a `*S` stands. (A `*V` and a `*S` take an address, their own arms refuse
+# another type; 6.7.23's known-callee warning, which read them here, is the direct call's refusal since 6.8.0.)
+# CHANGELOG [6.7.23]
 fn _pps_other(S, fi, k, sid): i64 {
     if (sid > 0) {
         var ps = _pps_param(S, fi, k);
@@ -214,7 +216,6 @@ fn _pps_other(S, fi, k, sid): i64 {
             if (ps != sid || _pps_d != 1) { return 1; }
             return 0;
         }
-        if (_pvec_param(S, fi, k) != 0) { return 1; }
     }
     if (_pptr_param(S, fi, k) == 0) { return 0; }
     var t = TOKTYP(S, _dps_ts + 1);
