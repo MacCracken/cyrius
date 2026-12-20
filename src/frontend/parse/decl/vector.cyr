@@ -1729,9 +1729,10 @@ fn _vnm_arr(S, noff, k): i64 {
 # closure's capture, a bare `var b[N]` the same). The whole argument [t, cursor) a name of an array — a local
 # (element-typed or bare), a closure's captured one, a global — into a parameter declared a pointer (`p: *T`, `**T`, a
 # generic's `*T`): "cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass
-# &a for its address". A direct call, a method, a generic, a known `&f` through callptr / fncallN (`_arr_iarg`) and a fn
-# pointer held in a name declared `*fn( .. )` (its parameter read from the annotation, `_fpt_ptr_param`). Once per
-# argument, no latch (the next argument is judged). CHANGELOG [6.7.17]
+# &a for its address". A direct call, a method, a generic and a known `&f` through callptr / fncallN (`_arr_parg`; the
+# indirect one through the direct call's arm since 6.8.0) and a fn pointer held in a name declared `*fn( .. )`
+# (`_arr_iarg`, its parameter read from the annotation, `_fpt_ptr_param`). Once per argument, no latch (the next
+# argument is judged). CHANGELOG [6.7.17]
 fn _arr_name_at(S, t, e): i64 {
     var a = _ie_unparen(S, t, e);
     if (_ie_pe != a + 1) { return 0 - 1; }
