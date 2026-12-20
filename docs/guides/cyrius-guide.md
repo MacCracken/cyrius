@@ -2715,7 +2715,10 @@ user's decision D16 (a), 2026-10-15): `fncall1(&mk, 5).b`, `callptr(&mk, 1).dbl(
 `fncall1(&gp, 5).b` through a `*P3` callee, and the statement `fncall1(&mk, 5).total();`. At top level a struct
 result's field is refused by name, as `mk(5).b`'s is, and a callee held in a variable followed by `.name` is refused
 by name (*its callee is a value, not `&f`, so the result is a word*). Through 6.7.12 the `.` was `expected ';',
-got '.'`. A statement storing into a field of the result — `fncall1(&gp, 5).b = 40;`, `+= 40` — stores through a
+got '.'`. A struct-typed field of the result over 8 bytes in a one-word slot is refused as `mk(5).e`'s is (D106 /
+D111 above), whichever spelling: through 6.7.24 `y = callptr(&mk, 5).e;` passed the field's first word while
+`fncall1(&mk, 5).e` was refused (6.8.0).
+A statement storing into a field of the result — `fncall1(&gp, 5).b = 40;`, `+= 40` — stores through a
 `*T` callee's result and is refused by name for a by-value one (*cannot assign to a field of a call result: the
 result is a temporary*), whichever spelling: through 6.7.13 the `callptr(&gp, 5).b = 40;` statement was `expected
 ';', got '='` (6.7.14), and through 6.7.21 the classic-for step `callptr(&gp, 5).b += 1` was `expected '=', got '('`.

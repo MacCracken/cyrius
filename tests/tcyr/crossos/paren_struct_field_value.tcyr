@@ -86,6 +86,8 @@ fn k_more(): i64 {
 fn k_param(hp: H): i64 { return fe(0, (hp).e) + (hp).e.sum(); }
 fn k_param0(): i64 { return k_param(hv()); }
 fn k_glob(): i64 { var y: E = (gh).e; return y.t + y.p + (gh).e.t; }
+# --- 6.8.0, met beside D1: `callptr(&f).e` is refused where `fncall1(&f).e` is; where an E is taken it keeps ---
+fn k_icall(): i64 { var e: E = callptr(&mkh).e; return e.t + e.p + callptr(&mkh).e.t + take(callptr(&mkh).w); }
 var GK = take((gh).e.t);
 
 assert_eq(k_word(), 16, "(h).w, a word field");
@@ -105,5 +107,6 @@ assert_eq(k_more(), 45, "(h + h).e, (*(&h)).e, (h.me()).e");
 assert_eq(k_param0(), 82, "(hp).e, a by-value parameter");
 assert_eq(k_glob(), 81, "(gh).e, a global");
 assert_eq(GK, 40, "top level: take((gh).e.t)");
+assert_eq(k_icall(), 88, "var e: E = callptr(&mkh).e; callptr(&mkh).e.t, callptr(&mkh).w");
 
 var r = assert_summary();

@@ -223,6 +223,7 @@
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
 # mutant: M-SP5 src/frontend/parse/deref_store.cyr _ssv_lty "if (k == 2) { return _hl_amp_sid(S, TOKVAL(S, b)); }" => "if (k == 2) { t = _hl_pchain(S, b, e); }" -> "SPN3"
+# mutant: M-SPC src/frontend/parse/deref_store.cyr _ssv_at "        sid = _ssv_fld(S, a, pe);   # 6.8.0" => "        sid = 0;   # 6.8.0" -> "SPC1 "
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
 
@@ -1971,6 +1972,7 @@ echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherev
 #   M-SP4 `_ssv_pfld` without its `_hl_cp` test        -> RED 1: SPK11 (a `*E` field's word refused as the struct)
 #   M-SP5 `_ssv_lty` reading a handle's struct         -> RED 2: SPN3 SPN4 (a handle's `+` refused as a struct value,
 #                                                         before the parse refuses it)
+#   M-SPC `_ssv_at` without its `t == 137` arm          -> RED 7: SPC1-SPC4, SPCX x3 (the tree at 41eadfa8a)
 SPS='include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"
@@ -1987,7 +1989,7 @@ impl E { fn sum(self): i64 { return self.t + self.p; } }
 impl H { fn me(self): H { var r: H; r.z = 0; r.e.t = 40; r.e.p = 1; r.w = 5; return r; } }
 fn E_add(x: E, y: E): E { var r: E; r.t = x.t + y.t; r.p = x.p + y.p; return r; }
 fn H_add(x: H, y: H): H { var r: H; r.z = 0; r.e.t = x.e.t; r.e.p = 1; r.w = 3; return r; }
-fn mk(): H { var r: H; r.z = 0; r.e.t = 40; r.e.p = 1; return r; }
+fn mk(): H { var r: H; r.z = 0; r.e.t = 40; r.e.p = 1; r.w = 2; return r; }
 fn take(x: i64): i64 { return x; }
 fn tf(x: f64): i64 { return 0; }
 fn tp(x: *i64): i64 { return 0; }
@@ -2107,6 +2109,16 @@ spk "SPK8 a field store, a literal's element" 'var a: H2; a.k = 0; a.e = (h).e; 
 spk "SPK9 callptr(&w, 2, (h).e): the word, by w's declaration" 'y = callptr(&w, 2, (h).e);' 42
 spk "SPK10 (h + h).e, (*(&h)).e where an E is taken" 'var a: E = (h + h).e; y = fe(0, (*(&h)).e) + a.p;' 42
 spk "SPK11 (h).pe, a *E field, its word" 'var ee: E; ee.t = 7; h.pe = &ee; y = (h).pe.t + take((h).pe) - take(&ee);' 7
+# SPC (6.8.0, met beside D1) — THE SAME FIELD OF A KNOWN `&f` CALL SPELLED `callptr`. `fncall0(&mk).e` was refused in
+# each slot (a name heads its chain: `_ssv_fld`, `_hl_pchain`'s 6.7.16 known-callee arm) and `callptr(&mk).e` in none:
+# `callptr` is a keyword token, so `_ssv_at` read no chain from it and the field's first word went on (`y = 40`). Its
+# `t == 137` arm reads it as the name's (D106's words, D111's). RED on 41eadfa8a: SPC1-SPC4, SPCX x3.
+sp "SPC1 y = callptr(&mk).e;" "cannot assign 'y' from 'callptr(&mk)\.e', which is the struct 'E'" 'y = callptr(&mk).e;'
+sp "SPC2 var z: i64 = callptr(&mk).e;" "cannot initialise 'z: i64' from 'callptr(&mk)\.e', which is the struct 'E'" 'var z: i64 = callptr(&mk).e;'
+sp "SPC3 take(callptr(&mk).e)" "$SWP - 'callptr(&mk)\.e' is the struct 'E', passed to parameter 'x' of 'take'" 'y = take(callptr(&mk).e);'
+sp "SPC4 return callptr(&mk).e;" "$SWR - 'callptr(&mk)\.e' is the struct 'E'" 'return callptr(&mk).e;'
+sp "SPC5 y = fncall0(&mk).e; (as through 6.7.24: a regression row)" "cannot assign 'y' from 'fncall0(&mk)\.e', which is the struct 'E'" 'y = fncall0(&mk).e;'
+spk "SPCK callptr(&mk).e.t, callptr(&mk).w, var e: E = callptr(&mk).e" 'var e: E = callptr(&mk).e; y = e.p + callptr(&mk).e.t + take(callptr(&mk).w) - 1;' 42
 
 # TV (6.7.16, the user's D102, 2026-10-20; issues/archived/2026-10-20-generic-untyped-local-from-type-parameter-value-refused.md)
 # — AN UNTYPED `var y = x;` HOLDING A VALUE OF T TAKES T'S TYPE IN EACH INSTANCE. The stub scan saw no T-typed name in y,
@@ -2672,6 +2684,7 @@ fn g(): i64 { var z = 1; return gc(&z); }'"$FTE" one
     sp "SPX [$1] SP10" "$SWP - $SPI, passed to parameter 'x' of 'take'" 'y = take((h).e);'
     sp "SPX [$1] SPH if ((h + h).e)" "$SWU - '(h + h)\.e' is the struct 'E'" 'if ((h + h).e) { y = 1; }'
     sp "SPX [$1] SP8" "a struct value cannot be a variant's payload - '(h)\.o' is the struct 'S8', passed to 'Ok'" 'var tg, vl = Ok((h).o);'
+    sp "SPCX [$1] SPC3" "$SWP - 'callptr(&mk)\.e' is the struct 'E', passed to parameter 'x' of 'take'" 'y = take(callptr(&mk).e);'
     refuse "FEX [$1] FE1" "cannot assign 'pw\.n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; var pw: *W = &w; pw.n = mkp(); return w.n; }'"$FTE" one
     refuse "FEX [$1] FE15b" "cannot assign 'b\[1\]: u8' from 'mkp'" "$FQ"'fn g(): i64 { var b: u8[4]; b[1] = mkp(); return b[1]; }'"$FTE" one
     refuse "FEX [$1] FE17" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { mkp(), 0 }; return w.n; }'"$FTE" one

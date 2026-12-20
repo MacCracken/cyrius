@@ -593,6 +593,8 @@ fn _ssv_at(S, a0, e): i64 {
         if (pe - a >= 2) { if (_gz_split(S, a, pe) == 0 - 1) { sid = _hl_dpsid(S, a + 1, pe); } }
     } elif (t == 10) {
         sid = _ssv_pfld(S, a, pe);
+    } elif (t == 137) {
+        sid = _ssv_fld(S, a, pe);   # 6.8.0: `callptr(&f, ..).q`, as `fncall1(&f, ..).q` (a name) is
     }
     if (sid <= 0) { return 0; }
     if (sid >= 2048) { return 0; }

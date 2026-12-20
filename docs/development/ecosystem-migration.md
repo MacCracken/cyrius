@@ -41,8 +41,9 @@ A struct-typed field over 8 bytes written after a head in parentheses — `(h).e
 untyped or scalar name, `var z: i64 = (h).e;`, a scalar field, element or `*p` store, an integer or float argument, a
 builtin's argument, a condition, an index, a range bound, `return (h).e;` from a scalar fn, and `Ok((h).o)` at any
 size. Through 6.7.24 it compiled and used the field's first word. The error is `h.e`'s, naming the value as written.
-Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`). No
-file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
+Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`). The
+same field of a known callee's result spelled `callptr(&f, ..).e` is refused in those slots too, as `fncall1(&f, ..).e`
+already was. No file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
 
 ---
 
