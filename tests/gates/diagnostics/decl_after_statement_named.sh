@@ -224,7 +224,7 @@ runs() {
 
 R='must come before the first top-level statement'
 # The line of lib/str.cyr's `struct Str`, which the refusal names: derived, not pinned (6.8.0: an include added
-# above it moved it from 24 and turned ten rows red with nothing else changed).
+# above it moved it from 24 and turned nine rows red with nothing else changed).
 SL=$(awk '/^struct Str / { print NR; exit }' "$ROOT/lib/str.cyr")
 [ -n "$SL" ] || { echo "FAIL: decl_after_statement_named: lib/str.cyr declares no \`struct Str\` (the rows below name its line)"; exit 1; }
 
