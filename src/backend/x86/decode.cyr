@@ -450,11 +450,25 @@ fn _cf_jump_target(buf, off): i64 {
 # information", and every caller must then fall back to the conservative
 # whole-function extent** — a partial edge list is worse than none, because the
 # picker would time-share across the loop this function failed to see.
+#
+# 6.8.0 — THE SAME WALK COUNTS THE PICKER'S PLAIN MOVES WHERE AN INSTRUCTION STARTS: with `_rasl_mode` 1 or 2 it
+# counts in `_rasl_all` every `48 8B|89 85 <disp32>` with a negative displacement at an instruction start, and with 2
+# also writes each one's position into `_rasl_pos` (`_rasl_cap` of them at most); `_rasl_ok` says whether the walk
+# reached `hi` (past the edge cap it walks on for the count and still answers -1). The picker's own scan reads a byte
+# at a time, and a `movabs` immediate spelling those bytes was counted and rewritten (`_ra_scan_aligned`,
+# parse/fn/body_pass.cyr). The globals are this file's: a harness includes it alone. CHANGELOG [6.8.0]
+var _rasl_mode = 0;
+var _rasl_all = 0;
+var _rasl_ok = 0;
+var _rasl_pos = 0;
+var _rasl_cap = 0;
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
+    _rasl_ok = 0;
     _dw_tbl = tbl;   # 6.7.20: the fn's switch tables (`_dw_begin`)
     _dw_tn = tn;
     if (_dw_begin(lo, hi) < 0) { return 0 - 1; }
     var n = 0;
+    var over = 0;
     var p = lo;
     while (p < hi) {
         if (_dw_ti < _dw_n) {   # 6.7.20: a switch table is data — stepped over, never decoded
@@ -468,14 +482,29 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
         if (_dl_c >= 0x80) { tg = _cf_jump_target(base, p); }   # 6.7.20: may be a jump (`_dlt`)
         if (tg >= lo) {
             if (tg < p) {
-                if (n >= cap) { return 0 - 1; }
-                store64(out_t + n * 8, tg);
-                store64(out_s + n * 8, p);
-                n = n + 1;
+                if (n >= cap) {
+                    if (_rasl_mode == 0) { return 0 - 1; }
+                    over = 1;
+                } else {
+                    store64(out_t + n * 8, tg);
+                    store64(out_s + n * 8, p);
+                    n = n + 1;
+                }
             }
         }
+        if (ilen == 7) { if (_rasl_mode != 0) {
+                if (load8(base + p) == 0x48 && load8(base + p + 2) == 0x85 && load8(base + p + 6) >= 0x80) {
+                    var mo = load8(base + p + 1);
+                    if (mo == 0x8B || mo == 0x89) {
+                        if (_rasl_mode == 2) { if (_rasl_all < _rasl_cap) { store64(_rasl_pos + _rasl_all * 8, p); } }
+                        _rasl_all = _rasl_all + 1;
+                    }
+                }
+            } }
         p = p + ilen;
     }
+    if (p == hi) { _rasl_ok = 1; }
+    if (over == 1) { return 0 - 1; }
     return n;
 }
 

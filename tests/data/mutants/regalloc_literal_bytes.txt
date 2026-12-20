@@ -1,0 +1,7 @@
+# regalloc_literal_bytes.txt — 6.8.0: the register picker counts a local's plain frame moves only where an instruction
+# starts (src/frontend/parse/fn/body_pass.cyr `_ra_scan_aligned`; x86/decode.cyr RA_SCAN_LOOPS), so a constant whose
+# bytes spell one is never rewritten; each defect killed by a row of crossos/regalloc_literal_bytes.tcyr. The format
+# and the runner: lib_sample.txt's header.
+ra_count_mismatch_kept src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "                if (load64(_ra_acnt + li * 8) != load64(cnt + li * 8)) { store8(uns + li, 1); }" => "" -> crossos/regalloc_literal_bytes.tcyr "a store's bytes at the immediate's first byte"
+ra_totals_trusted src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "        if (_rasl_all == _ra_plain_all) { return 0; }" => "        return 0;" -> crossos/regalloc_literal_bytes.tcyr "a load's bytes at the immediate's first byte"
+ra_imm_cover_off src/frontend/parse/fn/body_pass.cyr _ra_imm_covered "            if ((x == 0x48 || x == 0x49) && o >= 0xB8 && o <= 0xBF) { return 1; }" => "" -> crossos/regalloc_literal_bytes.tcyr "in a fn the length decoder cannot walk"

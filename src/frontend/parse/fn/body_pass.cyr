@@ -594,6 +594,7 @@ fn _ra_plain_slot_mov(p): i64 {
 # picker). tests/gates/codegen/simd_intrinsic_operand_slots.sh axis F pins that census. An aggregate's non-base
 # words are reached through `lea`, never by an rbp disp, so `_fn_ra_pick` marks those separately (v6.5.57).
 fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
+    _ra_plain_all = 0;
     var p = lo;
     while (p + 7 <= hi) {
         if ((load8(_codebuf_base + p + 2) & 0xC7) == 0x85) {
@@ -608,6 +609,7 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
                 var k = 0;
                 if (load8(_codebuf_base + p) == 0x48) { k = _ra_plain_slot_mov(p); }
                 if (k != 0) {
+                    _ra_plain_all = _ra_plain_all + 1;   # 6.8.0: the total `_ra_scan_aligned` compares
                     if (li >= pc) { if (li < flc) {
                             store64(cnt + li * 8, load64(cnt + li * 8) + 1);
                             if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, p); }
@@ -619,6 +621,115 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
             }
         }
         p = p + 1;
+    }
+    return 0;
+}
+
+# ⛔ 6.8.0 — A MATCH IS A MOVE ONLY WHERE AN INSTRUCTION STARTS. The scan above reads a byte at a time, so the seven
+# bytes of a plain move inside another instruction counted too — `var k = 0x7FFFFFFFC8858948;` is `movabs rax, imm64`
+# whose immediate spells `mov [rbp-0x38], rax`, local `a`'s store: `a` got a register, the patch pass rewrote the
+# constant into `mov r12, rax` and a NOP, and the code after it ran out of step (a wrong value or a SIGILL; the
+# picker off gave the right one). So the loop finder's walk (RA_SCAN_LOOPS, x86/decode.cyr; `_ra_count_walk`) counts
+# the same moves at instruction starts only: when its total is the byte scan's (`_ra_plain_all`), no match lies
+# inside another instruction; when not (rare), a second walk counts them per local, and a local whose two counts
+# differ is barred. A fn the length decoder cannot walk (an AVX
+# instruction) bars instead a local any of whose matches lies inside a `movabs` immediate (`_ra_imm_covered`) — the
+# one instruction that carries seven bytes of the program's own data. tests/tcyr/crossos/regalloc_literal_bytes.tcyr.
+# CHANGELOG [6.8.0]
+var _ra_acnt = 0;
+var _ra_plain_all = 0;   # the byte scan's plain moves with a negative displacement, every local's (`_ra_scan_refs`)
+var _ra_posb = 0;        # the positions RA_SCAN_LOOPS writes in mode 2 (`_rasl_pos`), `_ra_posc` of them
+var _ra_posc = 0;
+# RA_SCAN_LOOPS over the fn counting in `mode` (x86/decode.cyr: 1 the total, 2 the positions too); its answer (the
+# backward edges, or -1).
+fn _ra_count_walk(S, lo, hi, be_t, be_s, tn, mode): i64 {
+    _rasl_all = 0;
+    if (mode == 2) {
+        if (_ra_posc < _ra_plain_all) {
+            _ra_posc = _ra_plain_all + 256;
+            _ra_posb = alloc(_ra_posc * 8);
+        }
+        _rasl_pos = _ra_posb;
+        _rasl_cap = _ra_posc;
+    }
+    _rasl_mode = mode;
+    var r = RA_SCAN_LOOPS(_codebuf_base, lo, hi, be_t, be_s, 128, S + 0x1AC808, tn);
+    _rasl_mode = 0;
+    return r;
+}
+# After `_ra_count_walk` (mode 1): when the walk's total is short of the byte scan's, count again per local and bar
+# every candidate of [pc, flc) whose byte-scan count (`cnt`) is not its count at instruction starts; where the walk
+# could not reach the end, bar every candidate with a match inside a `movabs` immediate.
+fn _ra_scan_aligned(S, lo, hi, pc, flc, cnt, uns, be_t, be_s, tn): i64 {
+    var li = 0;
+    if (_rasl_ok == 1) {
+        if (_rasl_all == _ra_plain_all) { return 0; }
+        _ra_count_walk(S, lo, hi, be_t, be_s, tn, 2);
+        _ra_count_slots(flc);
+        li = pc;
+        while (li < flc) {
+            if (load64(cnt + li * 8) > 1) {
+                if (load64(_ra_acnt + li * 8) != load64(cnt + li * 8)) { store8(uns + li, 1); }
+            }
+            li = li + 1;
+        }
+        return 0;
+    }
+    var p = lo;
+    while (p + 7 <= hi) {
+        if (load8(_codebuf_base + p) == 0x48) {
+            if (_ra_plain_slot_mov(p) != 0) {
+                var d = load32(_codebuf_base + p + 3);
+                if (d >= 0x80000000) { d = d - 0x100000000; }
+                if (d < 0) {
+                    var m = (0 - d - _cur_fn_ret_stash) / 8 - 1 - _cur_fn_regalloc;   # the slot formula, as the scan
+                    if (m >= pc && m < flc) {
+                        if (load64(cnt + m * 8) > 1) { if (_ra_imm_covered(lo, p) == 1) { store8(uns + m, 1); } }
+                    }
+                }
+            }
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+# The positions of the second walk, counted per local (an exact slot) into `_ra_acnt`.
+fn _ra_count_slots(flc): i64 {
+    if (_ra_acnt == 0) { _ra_acnt = alloc(2048); }
+    var li = 0;
+    while (li < 256) { store64(_ra_acnt + li * 8, 0); li = li + 1; }
+    var n = _rasl_all;
+    if (n > _rasl_cap) { n = _rasl_cap; }
+    var i = 0;
+    while (i < n) {
+        var p = load64(_rasl_pos + i * 8);
+        var s = _fr_slot(load32(_codebuf_base + p + 3), 1);
+        if (s >= 0 && s < flc) { store64(_ra_acnt + s * 8, load64(_ra_acnt + s * 8) + 1); }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 when a local of [lo, hi) is a candidate (a use count above 1 in `cnt`).
+fn _ra_candidates_ge1(cnt, lo, hi): i64 {
+    var li = lo;
+    while (li < hi) {
+        if (load64(cnt + li * 8) > 1) { return 1; }
+        li = li + 1;
+    }
+    return 0;
+}
+# 1 when code offset `p` lies inside the immediate of a `movabs r64, imm64` (REX.W B8+r, 10 bytes) starting in
+# [lo, p): the bytes there are a constant.
+fn _ra_imm_covered(lo, p): i64 {
+    var k = 2;
+    while (k <= 9) {
+        var a = p - k;
+        if (a >= lo) {
+            var x = load8(_codebuf_base + a);
+            var o = load8(_codebuf_base + a + 1);
+            if ((x == 0x48 || x == 0x49) && o >= 0xB8 && o <= 0xBF) { return 1; }
+        }
+        k = k + 1;
     }
     return 0;
 }

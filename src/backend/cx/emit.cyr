@@ -2216,6 +2216,12 @@ fn _pe_user_import(S, dti, sti): i64 { return 0; }
 # this exists so the shared frontend RESOLVES, the same reason the E*_PE reroutes carry
 # return-0 stubs in these two files.)
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; }
+# 6.8.0 — and its count of the x86 picker's plain moves (`_ra_count_walk`, parse/fn/body_pass.cyr): never asked here.
+var _rasl_mode = 0;
+var _rasl_all = 0;
+var _rasl_ok = 0;
+var _rasl_pos = 0;
+var _rasl_cap = 0;
 
 # 6.8.0 — the float register class is OFF on this fork: no float register is free for locals (`EFREG_NREG` 0), so the
 # frontend (`_fr_pick`, parse/fn/body_pass.cyr, whose comment holds the contract) never scans or rewrites. Stubs so
