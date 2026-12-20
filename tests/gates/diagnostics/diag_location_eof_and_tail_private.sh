@@ -25,6 +25,9 @@
 #      and caret, where every other error carries them (v6.4.60's format; 6.7.17's "as every error has"): a call
 #      (stamped and deferred, `_vis_check` / `_vis_report_late`) and a global's read (`_vis_check_var`) now print
 #      the excerpt. Each P row wants its line's text and a caret. RED on the lane's 2b541fca9: P1-P3 (no excerpt).
+#   P7 (6.8.0) — the late sweep's report (`_vis_report_late`), which the P1-P3 note above names and no row reached: a
+#      refused program whose missing `;` makes pass 1 step over the private fn. GREEN on 6.7.24 (a regression row); its
+#      mutants are the late path's own head and excerpt.
 #   P4-P6 (6.7.21, met with P1-P3) — a private GLOBAL's refusal named the cursor, which the resolution had moved past
 #      the name: `return pg + 1;` at the `+` (3:15), `var q: P = gs;` at the `=`, `gs.b` at the `.`. It names the
 #      global's own token now (`_gref_ti`, the `#deprecated` warning's `_gdep_near`). RED on the lane's 73aa67da6:
@@ -35,6 +38,8 @@
 # mutant: tail_at_cursor src/frontend/parse/fn/call.cyr _vis_check "_err_head_at(S, ti);" => "_err_head(S);" -> "P1 cycc"
 # mutant: forward_open src/frontend/parse/fn/call.cyr _vis_check "if (GFFI(S, fi) == 0) {" => "if (L64(_fnt_offsets + fi * 8) < 0) { return 0; } if (GFFI(S, fi) == 0) {" -> "P3 cycc: rc 0"
 # mutant: call_no_excerpt src/frontend/parse/fn/call.cyr _vis_check "_err_excerpt_at(S, ti);" => "" -> "P2 cycc: the excerpt does not show"
+# mutant: late_at_cursor src/frontend/parse/fn/call.cyr _vis_report_late "_err_head_at(S, ti);" => "_err_head(S);" -> "P7 cycc"
+# mutant: late_no_excerpt src/frontend/parse/fn/call.cyr _vis_report_late "_err_excerpt_at(S, ti);" => "" -> "P7 cycc: the excerpt does not show"
 # mutant: global_at_cursor src/frontend/parse/types/lookup.cyr _vis_check_var "var ti = _gref_ti(S, noff);" => "var ti = GTI(S);" -> "P4 cycc"
 # mutant: global_no_excerpt src/frontend/parse/types/lookup.cyr _vis_check_var "_err_excerpt_at(S, ti);" => "" -> "P6 cycc: the excerpt does not show"
 # mutant: eof_line_past_end src/frontend/lex/string.cyr _lex_eof_tok "SCLINE(S, sv - nl);" => "" -> "E1 cycc"
@@ -60,6 +65,11 @@ printf 'include "pv.cyr"\nfn f(x): i64 {\n    return pv(x);\n}\nfn g(x): i64 {\n
 # P3 a forward call: the caller is parsed before the private file is included. Pass 1 stamps the callee, so the call
 # is judged where it stands; the sweep that re-judges one at the end of the parse (`_vis_report_late`) is not reached by it.
 printf 'fn f(x): i64 {\n    return pv(x);\n}\ninclude "pv.cyr"\nvar a = f(1);\n' > p3.cyr
+# P7 (6.8.0) the sweep's own report: a forward call to a private fn pass 1 never stamped. The one shape measured to get
+# there is a refused program — a statement missing its `;` just above the fn, which pass 1's tail walk steps over (a
+# `;`-less `#assert` or `#pe_import` did the same to a VALID program until 6.8.0, D4). Its head and excerpt are the call's.
+printf 'private\nvar a = 1;\na = 2\nfn pl(x): i64 { return x + 1; }\n' > pl.cyr
+printf 'fn f(x): i64 {\n    return pl(x);\n}\ninclude "pl.cyr"\nvar b = f(1);\n' > p7.cyr
 # P4-P6 a private GLOBAL's reads: an operand, a whole-struct copy, a field's base
 printf 'private\npublic struct P { a; b; }\nvar pg = 5;\nvar gs = P { 1, 2 };\n' > pg.cyr
 printf 'include "pg.cyr"\nfn f(): i64 {\n    return pg + 1;\n}\nfn g(): i64 {\n    var q: P = gs;\n    return q.a;\n}\nfn h(): i64 {\n    return gs.b;\n}\nvar a = f() + g() + h();\n' > p4.cyr
@@ -100,6 +110,7 @@ for cc in "$CC" "$D/xa64"; do
   row "P1 $l" "$cc" p1.cyr "<source>:3:15: 'pv' is private to its file" "    return pv(x);"
   row "P2 $l" "$cc" p1.cyr "<source>:6:16: 'pv' is private to its file" "    var r = pv(x);"
   row "P3 $l" "$cc" p3.cyr "<source>:2:15: 'pv' is private to its file" "    return pv(x);"
+  row "P7 $l" "$cc" p7.cyr "<source>:2:15: 'pl' is private to its file" "    return pl(x);"
   row "P4 $l" "$cc" p4.cyr "<source>:3:12: 'pg' is private to its file" "    return pg + 1;"
   row "P5 $l" "$cc" p4.cyr "<source>:6:16: 'gs' is private to its file" "    var q: P = gs;"
   row "P6 $l" "$cc" p4.cyr "<source>:10:12: 'gs' is private to its file" "    return gs.b;"
@@ -113,7 +124,7 @@ done
 # F — anti-vacuous: no error line anywhere above lacks its file
 if grep -E '^error:[0-9]' all.err > /dev/null; then bad "F: an error line has no file name: $(grep -m1 -E '^error:[0-9]' all.err)"; fi
 grep -q '#@file' all.err && bad "F: a preprocessor marker was shown as a source excerpt"
-[ "$rows" -ge 24 ] || bad "only $rows rows ran"
+[ "$rows" -ge 26 ] || bad "only $rows rows ran"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL diag_location_eof_and_tail_private: $fail of $rows row(s) red"; exit 1; fi
 echo "PASS diag_location_eof_and_tail_private: $rows rows — a tail call's private error names its own line (backward and forward) and every private error shows its source line and caret, a private global's at its own name (6.7.21), and end of file is reported at <file>:line:col just past the last source byte (with or without a final newline, inside an include; every block a missing \`}\` leaves open, 6.7.14), x86 + aarch64 cross"

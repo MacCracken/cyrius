@@ -6883,6 +6883,13 @@ before 6.6.11 it swallowed the whole NEXT line (`#assert 1 == 1` then
 `return 42;` dropped the return). A refused `#assert` ends there too: the
 statement on the next line is parsed and its own error reported (6.7.16;
 through 6.7.15, with no `;`, that statement was skipped, its error unreported).
+A `;`-less `#assert` after the first top-level statement is the same as one with
+its `;` (6.8.0, the user's D4; so is a `;`-less `#pe_import(..)`): through 6.7.24 the
+compiler's first pass ran it on into the fn below and never registered that fn, so a
+call written above the fn passed a struct over 8 bytes by value into a callee reading a
+pointer (rc 139, sometimes with nothing on stderr), read an `: f64` result as an
+integer, missed a `_str` overload and built a call with too few arguments, and a call
+filling a parameter default or naming an explicit generic instance did not build.
 In a block, a `}` on the assert's line closes the block: `{ #assert 1 == 1, "m" }`
 is refused once, *#assert: expected `;` or a line break before `}`* (through
 6.7.15 the assert ate the `}` and the error was an invented *expected '}', got
@@ -12391,6 +12398,9 @@ error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no D
 ```
 
 - **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
+- **Its `;` is optional**, after the first top-level statement too (6.8.0): through 6.7.24 a
+  `;`-less line there hid the fn below it from the compiler's first pass, as a `;`-less `#assert`
+  did (see `#assert`).
 
 An import gives the program no name to call: reach the function through the slot the loader bound
 (walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through
