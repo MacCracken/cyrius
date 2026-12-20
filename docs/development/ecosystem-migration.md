@@ -62,6 +62,9 @@ does or builds; never a per-repo worklist.*
   Keeping it changes nothing.
 - Unchanged: an accessor neither bundle carries is refused in the same words (a profile that mixes both is refused for
   the uncarried one alone); the profile's sidecar is the alone check's.
+- This qualifies a9's "Unchanged" bullet above: a profile that compiles alone and calls such an accessor now passes, and
+  so does one of a manifest that declares `[build] modules` — `dist/<pkg>.cyr` carries `[lib] embed` whatever modules
+  make it.
 - `cyrius distlib --check` names the committed bundle (`dist/<b>.cyr`, `dist/<b>.deps`) in its refusals, warnings,
   sidecar lines and verify failures, where it named the temp `dist/.check-<b>.cyr` it regenerates into. A CI step that
   matched `.check-` in that output matches the committed name now.
