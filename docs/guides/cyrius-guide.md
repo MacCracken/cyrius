@@ -6887,9 +6887,10 @@ A `;`-less `#assert` after the first top-level statement is the same as one with
 its `;` (6.8.0, the user's D4; so is a `;`-less `#pe_import(..)`): through 6.7.24 the
 compiler's first pass ran it on into the fn below and never registered that fn, so a
 call written above the fn passed a struct over 8 bytes by value into a callee reading a
-pointer (rc 139, sometimes with nothing on stderr), read an `: f64` result as an
-integer, missed a `_str` overload and built a call with too few arguments, and a call
-filling a parameter default or naming an explicit generic instance did not build.
+pointer (SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
+Windows; sometimes with nothing on stderr), read an `: f64` result as an integer,
+missed a `_str` overload and built a call with too few arguments, and a call filling a
+parameter default or naming an explicit generic instance did not build.
 In a block, a `}` on the assert's line closes the block: `{ #assert 1 == 1, "m" }`
 is refused once, *#assert: expected `;` or a line break before `}`* (through
 6.7.15 the assert ate the `}` and the error was an invented *expected '}', got

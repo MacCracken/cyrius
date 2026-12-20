@@ -47,10 +47,11 @@ does or builds; never a per-repo worklist.*
 - **The file behaves as it does with the `;`** (the user's D4, 2026-12-20). The compiler's first pass stepped over the
   fn just below such a line, so a call written above that fn was compiled against no signature. Now: a call there with
   the wrong number of arguments **stops compiling** (`'f' expects 2 arguments, got 1`); a struct over 8 bytes passed by
-  value reaches the callee (it crashed, rc 139); an `: f64` result is read as an f64; a `_str` overload below is chosen;
-  a `#deprecated` one warns; a parameter default is filled and an explicit generic instance found (both refused
-  before). A file with the `;`, or with the line above its first statement, is unchanged; none in the repo or its
-  stdlibs changes. Fix a refusal by passing the arguments the fn declares.
+  value reaches the callee (it crashed: SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
+  Windows); an `: f64` result is read as an f64; a `_str` overload below is chosen; a `#deprecated` one warns; a
+  parameter default is filled and an explicit generic instance found (both refused before). A file with the `;`, or
+  with the line above its first statement, is unchanged; none in the repo or its stdlibs changes. Fix a refusal by
+  passing the arguments the fn declares.
 
 #### `lib/fatal.cyr` — one fatal exit; ARENA_FULL_ABORT exits 70 on agnos (lane base)
 
