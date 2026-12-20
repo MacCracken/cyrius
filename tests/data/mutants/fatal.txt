@@ -1,0 +1,6 @@
+# fatal.txt — 6.8.0: every target-neutral stdlib abort ends the process through lib/fatal.cyr's _fatal_exit
+# (issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md, refactor 1). The hosts' row is
+# crossos/fatal_exit_codes.tcyr (a REGRESSION row: the arena exited 70 on every host but agnos before 6.8.0); the agnos
+# run and the one-definition census, with their own mutants in its header, are
+# tests/gates/stdlib/fatal_exit_one_definition.sh. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+arena_exit_gone lib/alloc.cyr arena_alloc "        _fatal_exit(70);\n" => "" -> crossos/fatal_exit_codes.tcyr "an arena under ARENA_FULL_ABORT exits 70"

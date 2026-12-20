@@ -1,7 +1,7 @@
 # Standard Library — Module Index
 
-> Categorized inventory of the Cyrius standard library: **113 `lib/*.cyr`
-> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.7.23 —
+> Categorized inventory of the Cyrius standard library: **114 `lib/*.cyr`
+> modules** plus the `lib/unicode/` family (5 modules and 6 data / decoder sidecars, 6.7.23), at 6.8.0 —
 > the twelve folded stdlibs vendored byte-identical among them (sandhi-pattern), with **0 git
 > deps**. Every module appears once in the category table below, the per-OS / per-target peers
 > and the `tls_native_*` splits in a row of their own (their public surface IS the parent's).
@@ -84,6 +84,9 @@ the category table is the *initial* fold, not the current pin (see
   `f16_from` / `f16_to`, binary16.
 - **6.7.23** — `lib/cpuid.cyr`, included by `simd` and `math`: the CPUID / XCR0 / FMA3 probes that were in
   `lib/simd.cyr`, which `math`'s new `f64_fma` reads too.
+- **6.8.0** — `lib/fatal.cyr`, a leaf with no public fn: `_fatal_exit(code)`, the one fatal exit (agnos's exit 0,
+  every other target's 60) that the aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and
+  `alloc`'s `ARENA_FULL_ABORT` call, each including it.
 
 ## Categories
 
@@ -91,7 +94,7 @@ the category table is the *initial* fold, not the current pin (see
 |----------|---------|
 | Core | string, fmt, **float_text** (an f64 / f32 as Rust's `{:.N}` / `{:.Ne}`, exact at any precision, and as its `{:?}` / `{}` or serde_json's text, the shortest digits that read back; opt-in, 6.7.23), **alloc** (global bump + arenas + the `Allocator` vtable; growable arenas + `ARENA_FULL_*` exhaustion policy since v6.5.9), io, vec, **heap** (binary heap / priority queue, word or sized elements, min-first; opt-in, 6.7.21), **sort** (stable sorts — vec, word array, stride records, f64 total order — in one fixed bottom-up merge order; opt-in, 6.7.21), slice, str, args, fnptr, flags |
 | Types | **boxed** (runtime-tagged BOX primitives; v6.6.2), tagged (Option / Either), result (Result + `?` operator; v5.8.28-.32 — **all three are the value form since v6.6.0**: a payload variant returns `(tag, payload)` in a register pair, so construction allocates zero bytes), hashmap, hashmap_fast, **hashseed** (per-process hash seed + finalizer shared by both hashmap variants — closes a HashDoS where an attacker precomputes a colliding key set offline from published constants; measured 934× degradation on 8192 keys before it landed), trait, assert, bounds |
-| System | syscalls, callback, process, bench, **sys** (uname / sysinfo / is_root introspection; v6.1.28) |
+| System | syscalls, callback, process, bench, **sys** (uname / sysinfo / is_root introspection; v6.1.28), **fatal** (the one fatal exit the stdlib's aborts call; no public fn of its own; 6.8.0) |
 | Concurrency | thread (OS threads on Linux, macOS and Windows + a bounded MPMC channel), thread_local (128 per-thread slots + a slot allocator), atomic, async, sync (portable mutex with trylock / timedlock: futex / `__ulock` / WaitOnAddress), freelist (size-class allocator with individual free) |
 | Testing & bench tooling | **test** (assertion/test-runner primitives), **regression** (the check-driver primitives carved from `programs/checks/`: process runs with deadlines, buffer scans, SSH / cross-host helpers), **audit_walk** (source-tree audit walker), **poison** (the `--poison` core: fill byte, redzones, `poison_allocator()`; 6.6.18) |
 | Math/regex (stdlib primitives) | regex, math (F64 constants + basic ops + gcd/lcm + correctly rounded `f64_parse` / `f64_parse_n` and their binary32 twins `f32_parse` / `f32_parse_n` (6.7.23) + f64-builtin polyfills + `f64_fma` (6.7.23)), **cpuid** (which x86 instructions the CPU and the OS allow, behind `simd_has_fma` and `f64_fma`; no public fn of its own; 6.7.23), **overflow** (the saturating `+\| -\| *\|` and checked `+? -? *?` operators' call targets) |

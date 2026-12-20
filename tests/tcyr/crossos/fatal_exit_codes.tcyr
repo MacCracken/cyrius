@@ -1,0 +1,239 @@
+# fatal_exit_codes.tcyr — 6.8.0: every stdlib abort that cannot return an error ends the process through
+# lib/fatal.cyr's one exit, with its own code and its own line, on every host: a vec abort, a map abort, a string
+# builder's refused grow, unwrap on None, result_unwrap on an Err, a checked overflow, the two bounds aborts, and
+# an arena under ARENA_FULL_ABORT.
+#
+# WHY. The nine sites each carried their own copy of the exit (agnos's syscall 0, 60 elsewhere) until 6.8.0, and the
+# arena's copy had no agnos arm: it printed its message and returned 0 there (60 is SYS_WINSIZE on agnos). The agnos
+# half is tests/gates/stdlib/fatal_exit_one_definition.sh, which runs these aborts against the fake agnos kernel. This
+# file is the hosts' half: ⚠ REGRESSION ROWS — each was green before the fix, on the hosts where 60 is the exit (the
+# backend lowers it to Darwin's exit, PE's ExitProcess, aarch64's). Its mutant (that gate's header) deletes the arena's
+# exit, and the arena row then reads the child's "ran on" code. CHANGELOG [6.8.0]
+#
+# THE MECHANISM (checked_overflow_exit.tcyr's): the test spawns ITSELF, through exec_feed, which keeps the child's
+# stderr. With no argument it is the PARENT; with one it is a CHILD that commits the one abort its mode names. A child
+# whose abort did not end it exits 11; the `ok` child exits 65. Not under cx (no process spawn) nor qemu-user without
+# binfmt (a runner passes `nospawn`): there each death row prints `not run:` with its name (6.7.16's D28) and the
+# in-process rows run.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/hashmap.cyr"
+include "lib/tagged.cyr"
+include "lib/result.cyr"
+include "lib/overflow.cyr"
+include "lib/bounds.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/args.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#endif
+
+# ── in process: the paths beside each abort run on ──
+fn add_ck(a, b): i64 { return a +? b; }
+
+fn beside(): i64 {
+    test_group("beside each abort: the path that does not die runs on");
+    var a = arena_new(64);
+    assert_eq(arena_alloc(a, 128), 0, "an arena under ARENA_FULL_NULL answers 0 when full");
+    var st, sv = Ok(7);
+    assert_eq(result_unwrap(st, sv), 7, "result_unwrap on an Ok is its payload");
+    var ot, ov = Some(9);
+    assert_eq(unwrap(ot, ov), 9, "unwrap on a Some is its payload");
+    var buf: i64[2];
+    store64(&buf + 8, 33);
+    assert_eq(checked_load64(&buf, 2, 1), 33, "checked_load64 in range");
+    assert_eq(add_ck(0x7FFFFFFFFFFFFFFE, 1), 0x7FFFFFFFFFFFFFFF, "(MAX - 1) +? 1 == MAX");
+    return 0;
+}
+
+# ── the death rows ──
+var NDEATH = 9;
+fn death_mode(k): i64 {
+    if (k == 0) { return "vec"; }
+    if (k == 1) { return "map"; }
+    if (k == 2) { return "builder"; }
+    if (k == 3) { return "none"; }
+    if (k == 4) { return "err"; }
+    if (k == 5) { return "overflow"; }
+    if (k == 6) { return "bounds_hi"; }
+    if (k == 7) { return "bounds_neg"; }
+    return "arena";
+}
+fn death_code(k): i64 {
+    if (k == 5) { return 57; }
+    if (k == 8) { return 70; }
+    return 1;
+}
+fn death_line(k): i64 {
+    if (k == 0) { return "vec: index out of bounds\n"; }
+    if (k == 1) { return "map: capacity overflow\n"; }
+    if (k == 2) { return "str_builder: alloc failed\n"; }
+    if (k == 3) { return "unwrap called on None\n"; }
+    if (k == 4) { return "result_unwrap on Err(7)\n"; }
+    if (k == 5) { return ""; }
+    if (k == 6) { return "bounds: index 2 >= len 2\n"; }
+    if (k == 7) { return "bounds: index < 0\n"; }
+    return "arena exhausted: allocation refused (ARENA_FULL_ABORT)\n";
+}
+fn death_what(k): i64 {
+    if (k == 0) { return "vec_get past the end exits 1 (_vec_die)"; }
+    if (k == 1) { return "map_set past MAP_CAP_MAX exits 1 (_hm_die)"; }
+    if (k == 2) { return "a builder's refused grow exits 1 (_sb_die)"; }
+    if (k == 3) { return "unwrap on None exits 1 (_tagged_die)"; }
+    if (k == 4) { return "result_unwrap on an Err exits 1"; }
+    if (k == 5) { return "MAX +? 1 exits 57 (_overflow_die)"; }
+    if (k == 6) { return "checked_load64 past the end exits 1 (_bounds_fail)"; }
+    if (k == 7) { return "checked_load64 below 0 exits 1 (_bounds_neg)"; }
+    return "an arena under ARENA_FULL_ABORT exits 70";
+}
+
+# Not under cx / qemu-user: each death row is named, not run (6.7.16's D28).
+fn not_run(why): i64 {
+    var k = 0;
+    while (k < NDEATH) {
+        var a = "  not run: ";
+        var c = ": ";
+        var w = death_what(k);
+        sys_write(1, a, strlen(a));
+        sys_write(1, why, strlen(why));
+        sys_write(1, c, strlen(c));
+        sys_write(1, w, strlen(w));
+        sys_write(1, "\n", 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+# The child: the one abort its mode names. Each ends it inside the library; 11 says it did not.
+fn child(mode): i64 {
+    if (streq(mode, "ok") == 1) { return 65; }
+    if (streq(mode, "vec") == 1) {
+        var v = vec_new();
+        vec_push(v, 1);
+        vec_get(v, 1);
+    }
+    if (streq(mode, "map") == 1) {
+        MAP_CAP_MAX = 16;
+        var m = map_new();
+        var keys = "k0\0k1\0k2\0k3\0k4\0k5\0k6\0k7\0k8\0k9\0kA\0kB\0kC\0";
+        var i = 0;
+        while (i < 13) { map_set(m, keys + i * 3, i); i = i + 1; }
+    }
+    if (streq(mode, "builder") == 1) {
+        var sb = str_builder_new_a(arena_allocator(128));
+        str_builder_add_cstr(sb, "0123456789012345678901234567890123456789012345678901234567890123");
+        str_builder_add_cstr(sb, "!");
+    }
+    if (streq(mode, "none") == 1) {
+        var nt = None();
+        unwrap(nt, 0);
+    }
+    if (streq(mode, "err") == 1) {
+        var et, ev = Err(7);
+        result_unwrap(et, ev);
+    }
+    if (streq(mode, "overflow") == 1) { add_ck(0x7FFFFFFFFFFFFFFF, 1); }
+    if (streq(mode, "bounds_hi") == 1) {
+        var hb: i64[2];
+        checked_load64(&hb, 2, 2);
+    }
+    if (streq(mode, "bounds_neg") == 1) {
+        var nb: i64[2];
+        checked_load64(&nb, 2, 0 - 1);
+    }
+    if (streq(mode, "arena") == 1) {
+        var a = arena_new(64);
+        arena_set_on_full(a, ARENA_FULL_ABORT);
+        arena_alloc(a, 32);
+        arena_alloc(a, 128);
+    }
+    return 11;
+}
+
+# This program as a PATH (exec_feed looks a bare name up on PATH only; cmd.exe hands a program it found in the
+# current directory its bare name).
+fn self_path(): i64 {
+    var a0 = argv(0);
+    #ifdef CYRIUS_TARGET_WIN
+    if (_pwh_name_len(a0) >= 0) {
+        var n = strlen(a0);
+        var p = alloc(n + 3);
+        memcpy(p, ".\\", 2);
+        memcpy(p + 2, a0, n + 1);
+        return p;
+    }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    if (_pwh_name_len(a0) >= 0) {
+        var w = path_which(a0);
+        if (w != 0) { return w; }
+    }
+    #endif
+    return a0;
+}
+
+var ERRCAP = 512;
+fn spawn_run(mode, err, el, st): i64 {
+    var av = vec_new();
+    vec_push(av, self_path());
+    vec_push(av, mode);
+    return exec_feed(av, "", 0, err, ERRCAP, el, st);
+}
+
+# 1 when err[0..n) is the line `want`, byte for byte.
+fn line_is(err, n, want): i64 {
+    var w = strlen(want);
+    if (n != w) { return 0; }
+    if (w == 0) { return 1; }
+    return memeq(err, want, w);
+}
+
+fn spawned(): i64 {
+    test_group("each abort ends the program with its own code and its own line");
+    var err = alloc(ERRCAP);
+    var st = alloc(16);
+    var el = 0;
+    spawn_run("ok", err, &el, st);
+    assert_eq(load64(st), 65, "the ok child runs on: exit 65");
+    assert_eq(el, 0, "... and writes nothing to stderr");
+    var k = 0;
+    while (k < NDEATH) {
+        el = 0;
+        spawn_run(death_mode(k), err, &el, st);
+        assert_eq(load64(st), death_code(k), death_what(k));
+        assert_eq(load64(st + 8), 0, "... by its exit, not a signal");
+        assert_eq(line_is(err, el, death_line(k)), 1, "... and its stderr is its one line");
+        k = k + 1;
+    }
+    return 0;
+}
+#endif
+
+fn fatal_exit_main(): i64 {
+    alloc_init();
+    var sp = 1;
+    #ifndef CYRIUS_TARGET_CX
+    args_init();
+    if (argc() > 1) {
+        if (streq(argv(1), "nospawn") == 0) { return child(argv(1)); }
+        sp = 0;
+    }
+    #endif
+    beside();
+    #ifdef CYRIUS_TARGET_CX
+    sp = 0;
+    not_run("cx has no process spawn");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    if (sp == 1) { spawned(); }
+    if (sp == 0) { not_run("nospawn (qemu-user cannot exec a foreign binary)"); }
+    #endif
+    return assert_summary();
+}
+var r = fatal_exit_main();
+syscall(60, r);

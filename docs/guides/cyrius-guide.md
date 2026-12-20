@@ -11242,7 +11242,7 @@ the next block on the heap). `0` is a valid capacity.
 | `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
 | `ARENA_FULL_GROW` (1) | chain another chunk (`arena_new_growable` / `arena_allocator_growable`) |
 | `ARENA_FULL_SPILL` (2) | serve overflow from the global allocator — spilled bytes are never reclaimed by reset |
-| `ARENA_FULL_ABORT` (3) | die loudly at the allocation instead of faulting three layers away |
+| `ARENA_FULL_ABORT` (3) | die loudly at the allocation (its line on stderr, exit 70, on every target — until 6.8.0 agnos printed and returned 0) instead of faulting three layers away |
 
 Why the policy matters: a returned 0 is **indistinguishable from a valid `Str`** — there is
 no option type and no error channel through the `_a` families — so it flows on and the first

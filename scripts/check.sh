@@ -1858,6 +1858,10 @@ _chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
 # 6.7.22 (P3) — a short line or field from println / println_int / str_println / fmt_hex0x / fmt_pad / fmt_float is
 # one write with 6.7.21's bytes: the write calls in each helper's body, the crossos row here and on cxvm, 4 mutants.
 _chk_gate "$ROOT/tests/gates/stdlib/print_helpers_one_write.sh"
+# 6.8.0 — one fatal exit: the nine target-neutral stdlib aborts (vec, map, builder, unwrap, result_unwrap, checked
+# overflow, both bounds aborts, ARENA_FULL_ABORT) call lib/fatal.cyr's _fatal_exit, and on agnos each is exit#0 (the
+# arena's was 60, SYS_WINSIZE there: it printed and returned 0), run against the fake agnos kernel; plus the census.
+_chk_gate "$ROOT/tests/gates/stdlib/fatal_exit_one_definition.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured

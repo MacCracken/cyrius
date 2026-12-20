@@ -20,6 +20,7 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/vec.cyr"
+include "lib/fatal.cyr"   # _sb_die's exit (6.8.0)
 
 struct Str { data; len; }
 
@@ -738,13 +739,9 @@ fn _sb_alloc_failed(): i64 {
 # CYRIUS-2026-0004 (v6.1.38): abort on a string-builder grow OOM, mirroring _vec_die — the
 # back-compat builders have no error return, so (like vec_push) they write the
 # diagnostic + exit(1) rather than corrupt the heap past the old allocation.
+# Its exit, 1, on every target: lib/fatal.cyr's one fatal exit. CHANGELOG [6.8.0]
 fn _sb_die(): i64 {
-    #ifdef CYRIUS_TARGET_AGNOS
-    syscall(0, 1);
-    #endif
-    #ifndef CYRIUS_TARGET_AGNOS
-    syscall(60, 1);
-    #endif
+    _fatal_exit(1);
     return 0;
 }
 

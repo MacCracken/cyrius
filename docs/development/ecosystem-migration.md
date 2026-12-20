@@ -52,6 +52,16 @@ does or builds; never a per-repo worklist.*
   before). A file with the `;`, or with the line above its first statement, is unchanged; none in the repo or its
   stdlibs changes. Fix a refusal by passing the arguments the fn declares.
 
+#### `lib/fatal.cyr` — one fatal exit; ARENA_FULL_ABORT exits 70 on agnos (lane base)
+
+- **An arena under `ARENA_FULL_ABORT` exits 70 on agnos too.** Its abort was a bare `syscall(60, 70)`, which is
+  SYS_WINSIZE on agnos: it printed its line and returned 0. Every other target is unchanged (exit 70). An agnos program
+  that ran on past a full ABORT arena now ends there, as the policy says.
+- **The stdlib's aborts share one exit, `_fatal_exit(code)` in the new leaf `lib/fatal.cyr`**, which `vec`, `hashmap`,
+  `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc` include. Exit codes and lines are unchanged. A program that
+  defines its own `fn _fatal_exit` beside one of them now gets `warning: duplicate fn '_fatal_exit'`, and its definition
+  wins — rename yours.
+
 ---
 
 ## 6.7.x — the language minor
