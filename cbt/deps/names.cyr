@@ -303,11 +303,23 @@ fn _dep_priv_sweep_one(p): i64 {
 # between the two renames, and a resolve that looks then clones its own. 0, or a rename's negative
 # errno — after which `priv` is removed and the old entry is back. A rename that finds `final`
 # there (another resolve won): 0, `priv` removed, the winner's verified by the caller.
+# An old entry that cannot be renamed aside (EXDEV from an overlayfs lower layer, EBUSY from a
+# mount on it) is that rename's errno, the entry kept: under the swap's exclusive lock nothing can
+# have cloned into a gap, so `final` still there means nothing was replaced — read as "another
+# resolve won", the update vendored the OLD checkout and exited 0. A missing one (ENOENT: on a
+# filesystem with no flock a concurrent swap may have moved it) goes on as before. CHANGELOG [6.8.0]
 fn _dep_cache_install(priv, final, refetch): i64 {
     var aside = 0;
     if (refetch == 1) {
         aside = _dep_priv_name(final);
-        if (file_rename(final, aside) != 0) { aside = 0; }
+        var ra = file_rename(final, aside);
+        if (ra != 0) {
+            aside = 0;
+            if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {
+                _dep_rm_tree(priv);
+                return ra;
+            }
+        }
     }
     var r = file_rename(priv, final);
     if (r != 0) {

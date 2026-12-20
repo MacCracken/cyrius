@@ -8095,8 +8095,11 @@ being cloned (through 6.7.24 the second resolve on a cold cache failed with `git
 of that dep and is never read as an entry. `cyrius update`'s re-fetch of an untagged dep builds
 the new clone beside the old one and swaps it in while no resolve is reading the entry: a resolve
 already inside it finishes on the checkout it began with, and one that starts meanwhile waits for
-the swap (through 6.7.24 the update removed the entry first and cloned in its place). On a
-filesystem without `flock` the clone is still built aside and renamed in, without the locks.
+the swap (through 6.7.24 the update removed the entry first and cloned in its place). An update
+whose old entry cannot be moved aside (a mount on it, or a pre-warmed cache in an overlayfs lower
+layer) fails by name — `cannot move the fresh clone of dep '<name>' into the cache: <path> (errno
+N)` — vendors nothing and keeps the entry. On a filesystem without `flock` the clone is still
+built aside and renamed in, without the locks.
 
 ⚠ This is not a proof that the objects came from the remote: everything it reads lives inside
 the cache, so someone who can write it can also make it self-consistent. The `cyrius.lock`

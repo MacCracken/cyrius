@@ -33,6 +33,10 @@
 #   R8  (wine; named SKIP without it — cass runs it on hardware) the PE CLI's `update` refuses an
 #       untagged re-fetch by name, as before, and keeps the entry put in place by hand (RED before:
 #       it removed the entry first — no git on PE, so nothing could put it back)
+#   R9  (a user + mount namespace; named SKIP without one) `cyrius update` whose old untagged entry
+#       cannot be renamed aside (a mount on it: EBUSY; an overlayfs lower layer gives EXDEV) fails by
+#       name, rc 1, keeps the entry and vendors nothing (RED before: read as "another resolve won",
+#       the update vendored the OLD checkout and exited 0)
 #
 # MUTANTS (programs/dev/mutate.cyr replays each; measured 2026-12-20, each red on its row):
 # mutant: clone_in_place cbt/deps/named.cyr _process_named_deps "store64(&gargv + gai * 8, priv);" => "store64(&gargv + gai * 8, clone_dir);" -> "R1 6 resolves at once on a cold cache"
@@ -42,6 +46,7 @@
 # mutant: reader_unlocked cbt/deps/named.cyr _process_named_deps "if (dep_tag == 0) { entlk = _dep_entry_lock(clone_dir); }" => "if (dep_tag == 7) { entlk = _dep_entry_lock(clone_dir); }" -> "R6 cyrius update while a resolve is inside its verify"
 # mutant: swap_not_exclusive cbt/deps/names.cyr _dep_entry_swap_begin "    xflock(_dep_entry_fd, LOCK_EX);" => "    xflock(_dep_entry_fd, LOCK_SH);" -> "R6 cyrius update while a resolve is inside its verify"
 # mutant: turnstile_dropped cbt/deps/names.cyr _dep_entry_swap_begin "if (_dep_turn_fd >= 0) { xflock(_dep_turn_fd, LOCK_EX); }" => "if (_dep_turn_fd >= 7777) { xflock(_dep_turn_fd, LOCK_EX); }" -> "R7 a resolve that starts while the update waits"
+# mutant: aside_failure_swallowed cbt/deps/names.cyr _dep_cache_install "if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {" => "if (ra == 7777 && is_dir(str_from(final)) == 1) {" -> "R9 an update whose old entry cannot be renamed aside"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_cache_concurrent_resolve
@@ -326,6 +331,36 @@ if command -v wine > /dev/null 2>&1; then
     else bad "R8 wine: rc=$rc entry-kept=$([ -f "$H/deps/fl/.untagged/dist/fl.cyr" ] && echo yes || echo no) $(grep -m1 error "$W/r8.txt")"; fi
 else
     echo "  SKIP: R8 — wine not found; the PE leg runs where wine is installed, and on cass"
+fi
+# ── R9: `cyrius update` whose old untagged entry cannot be renamed aside ──
+# A mount on the entry (a bind mount here; an overlayfs lower layer gives EXDEV the same way) makes
+# its rename fail. Under the swap's exclusive lock nothing else can have put an entry there, so the
+# update must fail by name and keep the old one — RED before: the failure was read as "another
+# resolve won", the fresh clone dropped, the OLD checkout vendored and the update exited 0.
+if unshare --user --map-root-user --mount true 2> /dev/null; then
+    rm -rf "$H/deps/fl" "$W/p0/lib" "$W/p0/cyrius.lock"
+    rc=0; cy "$W/p0" deps > "$W/r9s.out" 2>&1 || rc=$?
+    OLDC=$(git -C "$H/deps/fl/.untagged" rev-parse HEAD 2> /dev/null || true)
+    cp "$W/p0/lib/fl.cyr" "$W/r9.old" 2> /dev/null || true
+    printf 'fn fl_v(): i64 { return 9; }\n' > "$W/o/fl/dist/fl.cyr"
+    git -C "$W/o/fl" commit -qam r9
+    rm -rf "$W/p0/lib" "$W/p0/cyrius.lock"
+    if [ "$rc" -eq 0 ] && [ -n "$OLDC" ] && [ -s "$W/r9.old" ]; then
+        rc=0; ( cd "$W/p0" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
+            exec unshare --user --map-root-user --mount sh -c 'mount --bind "$1" "$1" || exit 98; shift; exec "$@"' \
+            sh "$H/deps/fl/.untagged" timeout 60 "$CY" update ) > "$W/r9.out" 2>&1 || rc=$?
+        oldv=no; cmp -s "$W/p0/lib/fl.cyr" "$W/r9.old" && oldv=yes
+        if [ "$rc" -eq 1 ] && grep -qF "error: cannot move the fresh clone of dep 'fl' into the cache: $H/deps/fl/.untagged (errno " "$W/r9.out" \
+           && [ "$oldv" = no ] && entry_ok "$H/deps/fl/.untagged" "$OLDC" && [ -z "$(tmpleft)" ]; then
+            ok "R9 an update whose old untagged entry cannot be renamed aside (a mount on it) fails by name, rc 1, keeps the entry, vendors nothing"
+        else
+            bad "R9 an update whose old entry cannot be renamed aside: rc=$rc old-bytes-vendored=$oldv entry-kept=$(entry_ok "$H/deps/fl/.untagged" "$OLDC" && echo yes || echo no) tmp-left=[$(tmpleft | head -1)] $(grep -m1 -e error -e re-fetching "$W/r9.out")"
+        fi
+    else
+        bad "R9 setup: rc=$rc entry=${OLDC:-none} $(grep -m1 error "$W/r9s.out")"
+    fi
+else
+    echo "  SKIP: R9 — unshare --user --map-root-user --mount is not permitted here (unprivileged user namespaces off); the row needs a mount on the entry"
 fi
 
 echo "$G: $pass passed, $fail failed"
