@@ -2,7 +2,7 @@
 # Gate: `mod NAME;` prefixes the functions of the file that says it and no other — not the file that includes it, not
 # the files it includes (the user's D3, 2026-12-18, 6.7.22; the rule `private` follows).
 #
-# THE DEFECT (docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md, ushma). The prefix
+# THE DEFECT (docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md, ushma). The prefix
 # was one cell that both top-level scans set and nothing put back, so an included library's `mod us;` ran on to the end
 # of the program: the includer's `fn main` was `us_main` and the build "undefined function 'main'", its own `mod app;`
 # was replaced, and a later file with no `mod` was prefixed too. `mod` could not namespace a library.

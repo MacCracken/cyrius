@@ -1,7 +1,7 @@
 # f32_const.tcyr — 6.7.23 (D21, the user's decision, 2026-12-19): `const K: f32 = 0.99;` IS AN f32 WHEREVER IT IS USED.
 #
 # A const took no annotation, so an f32 constant was a `var` holding a bit pattern computed elsewhere
-# (docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md). Its literal is rounded once from its digits; an f64
+# (docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md). Its literal is rounded once from its digits; an f64
 # value rounds, an f32 one is kept. The refusals and warnings are tests/gates/frontend/const_checked.sh's F rows.
 # CHANGELOG [6.7.23]
 include "lib/syscalls.cyr"

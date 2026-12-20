@@ -4,7 +4,7 @@
 #
 # WHY. `a * b + c` on f64 locals was 24 instructions for a multiply and an add: each operation took its left operand
 # from the stack and its right one from rax, through two GPR moves each, and put the result back in rax, where the
-# next operation pushed it (docs/development/issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md;
+# next operation pushed it (docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md;
 # sharira's and pravash's loops). x86 now reads the operands straight into xmm0 / xmm1, keeps a left operand in xmm0
 # or xmm2-xmm5 while the right one is computed, and uses a value still in xmm0 from there (src/backend/x86/float.cyr
 # `_fx_opnds`); aarch64 does the same in d0-d7 (src/backend/aarch64/emit.cyr), where an operation was the push and

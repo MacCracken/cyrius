@@ -1,5 +1,5 @@
 # derive_debug.tcyr — 6.7.23: `#derive(Debug)`, the text of Rust's `{:?}` and `{:#?}`
-# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30).
+# (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30).
 #
 #   T  every row of the issue's table, in both forms: a struct, a unit struct, a tuple struct, a Vec and an array, a variant
 #      that carries nothing and one with fields, a bool, an integer

@@ -1,6 +1,6 @@
 #!/bin/sh
 # derive_writer_only.sh — 6.7.23: `#derive(Serialize, writer)` writes `T_to_json` and `T_to_json_a` and no reader
-# (issues/2026-12-11-derive-serialize-writer-only.md; the user's D28, 2026-12-19).
+# (issues/archived/2026-12-11-derive-serialize-writer-only.md; the user's D28, 2026-12-19).
 #
 # ⛔ WHY. A `#derive(Serialize)` on a `public struct` of a `private` library exports `T_from_json_str` and `T_from_json`,
 # which zero-fill a document's missing or ill-typed fields. A library that wants refusing readers could not give them the

@@ -1,7 +1,7 @@
 #!/bin/sh
 # derive_tagged_refused.sh — 6.7.23: what `#derive(Serialize)` does not take of an enum with payloads, each refused once and by
-# name (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 2; stage 2 of
-# proposals/2026-12-02-data-carrying-enum-variants.md). What it takes: tests/tcyr/crossos/derive_tagged_variants.tcyr.
+# name (issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 2; stage 2 of
+# proposals/archived/2026-12-02-data-carrying-enum-variants.md). What it takes: tests/tcyr/crossos/derive_tagged_variants.tcyr.
 #
 # ⛔ WHY. The codecs read and write a payload at +8 of an inline value. A boxed enum's value is an address and a `: stack`
 # one's two registers, so a codec written for either would write `null` or another allocation's bytes; a payload whose type

@@ -3,7 +3,7 @@
 #
 # With `x: f32`, the operator read its right operand's low 32 bits, so `x * 2.0` was 0 and `x < 0.5` compared x with
 # +0.0, and a literal on the left ran the binary64 operation over x's 32 bits: `2.0 * x` was a subnormal
-# (docs/development/issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md). The literal may be
+# (docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md). The literal may be
 # negated, in parentheses or an f64 const's name; arithmetic on literals alone stays binary64. Every expected value is
 # the f32's bit pattern written by hand.
 #

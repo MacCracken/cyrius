@@ -105,7 +105,7 @@ fn _inl_ctx_end(S, b): i64 {
 
 # ⛔ 6.7.23 — THE LAST `return` OF A REPLAYED BODY FALLS THROUGH. Each `return` there jumps to the end of the replay,
 # and a body's last statement is already at it: `jmp +0`, one branch on every inlined call, derived accessors first
-# (issues/2026-11-16-derived-accessor-costs-more-than-load-store.md). So that one is not emitted — nothing is taken
+# (issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md). So that one is not emitted — nothing is taken
 # back, so it holds on every target. It is the last one when the cursor, past its `;`, is on the body's own `}`
 # (`_inl_end`) and the statement is written directly in the body (`_inl_rd`): a `return` under an `if` with no braces
 # may end there too, and keeps its jump. `_inl_tail` then says no path runs off the body's end, and the zeroes a
@@ -1019,7 +1019,7 @@ fn _inl_win_end(S, rec, lo, tn): i64 {
 # ⛔ 6.7.23 — WHAT `#inline` TAKES: up to 6 parameters, a `*T` one included, and a body of up to 64 tokens with `if` /
 # `elif` / `else`, early `return`s and locals. It was 2 parameters, none a pointer, and one straight line of 32 tokens,
 # which no three-way max, clamp, range check, upwind difference, Horner step or out-pointer vector helper fits
-# (issues/2026-11-11-inline-refuses-small-numeric-helpers.md), so each stayed a call costing 12 to 20 instructions.
+# (issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md), so each stayed a call costing 12 to 20 instructions.
 # What is still refused says so (v6.5.63), by its reason here; 0 = taken. Read once the body is parsed, the cursor on its
 # `}`:
 #   - a loop: its back edge and `break` / `continue` targets are the caller's fn-wide state;

@@ -1,6 +1,6 @@
 # mod_covers_its_names.tcyr — inside its file a module's fns, globals and constants go by their short names, the file's own
 # first; to every other file they are `us_NAME` (6.7.23, the user's D9, D10, D11;
-# issues/2026-11-11-mod-scope-runs-past-the-included-file.md).
+# issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md).
 #   C  a short call runs the file's own fn, with a plain fn of that name in the program: direct, recursive, by `&`, in a
 #      closure
 #   G  two libraries' `var cnt` are two variables; a parameter of that name is the parameter; an array sized by a const

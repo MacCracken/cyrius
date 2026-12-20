@@ -1,6 +1,8 @@
-# `lib/chrono.cyr` has no local time (no tzfile, no `TZ`), so kriya's `date`, `ls -l`, `stat` and `touch -t` are UTC-only — OPEN
+# `lib/chrono.cyr` has no local time (no tzfile, no `TZ`), so kriya's `date`, `ls -l`, `stat` and `touch -t` are UTC-only — RESOLVED
 
-**Status:** 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18. `lib/chrono.cyr` has no `TZif`, tzfile,
+> ✅ **RESOLVED in v6.7.23** (lane tz, wave 1; TZ-1, commit `6a16d3c9a`, with the review fixes `7a59b028c`, `e3263e6c7`, `91f1e87d2`, `c1ae37393`, `8b9697c62` and `eca2466ef`. The five needs are in a new opt-in `lib/chrono_tz.cyr`; `lib/chrono.cyr` stays UTC. `tz_load()` resolves `TZ` in POSIX's order and answers 0 for UTC, `tz_offset_at` gives the offset, the daylight flag and the abbreviation, `tz_date_at` the local date, and `tz_epoch_from_local` the way back. The filed figure, 1751328000 in America/New_York, is 2025-06-30 20:00:00 -0400 EDT on x86_64, qemu-aarch64, pi, ecb, ach and cx. By target: Windows with `TZ` unset is the system zone, whose `%Z` is its long, localized name, and an `Area/City` name there is UTC unless `TZDIR` names a directory of zone files; agnos takes a POSIX string, else UTC, as the filing expects. No user decision was needed; the agent default a5 applies: a time that happens twice takes the earlier offset, one the clock skipped is `TZ_ERR_GAP`, no zone data is UTC, and a set-id program ignores `TZ` and `TZDIR`. Not run: real agnos hardware. Rows: tests/tcyr/crossos/chrono_tz.tcyr (192 on x86_64), crossos/chrono_tz_set_id.tcyr (a real set-group-id run), tests/gates/platform/agnos_peer_fake_kernel.sh axis 24 and fuzz/chrono_tz.fcyr. kriya's own switch to local time is kriya's. CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18. `lib/chrono.cyr` has no `TZif`, tzfile,
 `TZ` or localtime code (grep count 0). Its only 6.7.10–6.7.18 change is a cx sleep.
 **Placement:** 6.7.23 — stdlib: local time and Unicode (tz lane, wave 1, unit Z1; placed at the 6.7.23 open, 2026-12-19) — never 7.x. A stdlib
 addition: `lib/chrono.cyr`, or a sibling `lib/chrono_tz.cyr`.

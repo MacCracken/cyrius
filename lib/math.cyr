@@ -1313,7 +1313,7 @@ fn f64_from_u64(u): i64 {
 # folded into bit 11 as a sticky bit first: what is left fits an f64 exactly (|n| <= 2^63 is 52 bits
 # above bit 11) and lies on n's side of every f32 midpoint (bit 29 and up). A negative n folds
 # toward the odd multiple of 2^11 as well, in two's complement.
-# (issues/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
+# (issues/archived/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
 fn f32_from_i64(n): i64 {
     var a = n >> 63;                        # 1 for a negative n; |n| below, as a u64
     a = (n ^ (0 - a)) + a;
@@ -1453,7 +1453,7 @@ fn f32_to_u64_sat(x): i64 { return f64_to_u64_sat(f32_to(x)); }
 # ================================================================
 # The half-precision float a GPU image or vertex buffer holds (16 bits: sign, 5 of exponent, 10 of
 # fraction). Every port that fills one kept its own conversion
-# (issues/2026-11-15-f32-returns-consts-and-f16.md). Integer operations only, so every target gives
+# (issues/archived/2026-11-15-f32-returns-consts-and-f16.md). Integer operations only, so every target gives
 # the same bits; no CPU dispatch (x86's F16C gives these answers too, a NaN's included).
 
 # x rounded to the nearest binary16, ties to even, as its pattern in the low 16 bits. From 65520 up it
@@ -2163,7 +2163,7 @@ fn f64_parse(s): i64 { return _f64p_strict_n(s, 2147483647, 0); }
 # (for f32::MAX) and 7.038531e-26, a binary32's own shortest text, one ulp high. The grammar and the
 # bounds are f64_parse_n's: strict `nan` -> 0x7FC00000, strict `inf` -> 0x7F800000 / 0xFF800000, no
 # digits or n <= 0 -> 0, "-0" -> 0x80000000; past 2^128 - 2^103 (a tie there included) -> +/-inf.
-# (issues/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
+# (issues/archived/2026-11-12-no-f32-decimal-parse.md) CHANGELOG [6.7.23]
 fn f32_parse_n(s, n): i64 { return _f64p_strict_n(s, n, 1); }
 
 # The NUL-terminated form of f32_parse_n, as f64_parse is f64_parse_n's.

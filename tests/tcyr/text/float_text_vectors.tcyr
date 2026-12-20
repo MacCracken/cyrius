@@ -1,5 +1,5 @@
 # float_text_vectors.tcyr — lib/float_text.cyr's shortest texts over 5,774 recorded floats
-# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md).
+# (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
 #
 # ⭐ EVERY EXPECTED TEXT COMES FROM OUTSIDE THE CODE UNDER TEST: tests/data/floattext/{f64,f32}.vec hold
 # `<hexbits> <serde_json> <{:?}> <{}>`, printed by serde_json 1.0.154 and rustc 1.100.1 (`=`: `{:?}` is serde_json's

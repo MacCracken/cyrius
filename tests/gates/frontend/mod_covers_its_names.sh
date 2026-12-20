@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gate: what a `mod NAME;` covers, read from inside its file and from outside (6.7.23, the user's D9, D10, D11, 2026-12-19).
 #
-# THE DEFECT (docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md, ushma). Below `mod us;` a fn was
+# THE DEFECT (docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md, ushma). Below `mod us;` a fn was
 # `us_f` even to its own file: a short call was an undefined function, or ran another file's plain `f` with no message. A
 # global and a const took no prefix: two libraries' `var cnt` were one variable, two `const K` a refused build.
 #

@@ -1,5 +1,5 @@
 # derive_debug.txt — 6.7.23: `#derive(Debug)` (D29, D30), each defect killed by a row of crossos/derive_debug.tcyr
-# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md). What its two gates kill is in their headers. The format and
+# (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md). What its two gates kill is in their headers. The format and
 # the runner: lib_sample.txt's header.
 debug_name_lost src/frontend/lex/pp/debug.cyr PP_DBG_FIELDS "if (nm == 0) { nm = _pp_dsn; }" => "nm = _pp_dsn;" -> crossos/derive_debug.tcyr "T: a struct"
 debug_array_named src/frontend/lex/pp/debug.cyr PP_DBG_FIELDS "{ c = 40; }" => "{ c = 123; }" -> crossos/derive_debug.tcyr "T: a tuple struct"

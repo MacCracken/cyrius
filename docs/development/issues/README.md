@@ -276,27 +276,8 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.22 — repair release 4; the stdlib pass P2b – P5 and the test-suite pass C – F (roadmap.md, D5 of 6.7.20)** (0)
 
 
-**6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (19)
+**6.7.23 — repair release 5: the remaining unplaced issues (the user, 2026-12-18)** (0)
 
-- [sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi](2026-10-12-sigil-has-no-runtime-logging.md)
-- [`lib/chrono.cyr` has no local time (no tzfile, no `TZ`), so kriya's `date`, `ls -l`, `stat` and `touch -t` are UTC-only](2026-11-03-chrono-has-no-local-time.md)
-- [`#derive(Serialize)` can't write serde's array form for a vector struct or its tagged form for a data-carrying variant — open](2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md)
-- [`#inline` refuses the small helpers numeric kernels are made of (more than 2 parameters, a pointer parameter) — open (performance request)](2026-11-11-inline-refuses-small-numeric-helpers.md)
-- [`mod NAME;` in an included file stays in force to the end of the compilation unit, so it mangles the includer's own functions — open](2026-11-11-mod-scope-runs-past-the-included-file.md)
-- [Struct values cost 2.5× and f64v4 lanes 3.5× over f64 locals in a particle-pair loop — open (performance finding)](2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
-- [No f32 decimal parse: `f32_from(f64_parse_n(..))` rounds twice, and a reader can't get serde's f32 — open](2026-11-12-no-f32-decimal-parse.md)
-- [No `#derive(Debug)`, and no shortest round-trip float printer — open](2026-11-13-derive-debug-and-shortest-float-digits.md)
-- [f32 as a first-class type for GPU-facing code: `fn f(): f32` and `const K: f32` are refused, and there are no f16 helpers](2026-11-15-f32-returns-consts-and-f16.md)
-- [No scalar fused multiply-add: correctly rounded code that relies on fma must emulate it, at 6.5–20× the cost — open](2026-11-15-no-scalar-fma.md)
-- [A `#derive(accessors)` accessor is inlined but costs more than the load64 / store64 it stands for — open (performance)](2026-11-16-derived-accessor-costs-more-than-load-store.md)
-- [`fmt_float_buf` is not Rust's `{:.N}`: no point-free `{:.0}`, a signed `nan`, exponent form from 1e20, and zeros past 18 decimals — open](2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md)
-- [`x < 0.5` on an f32, and four other float mixes, compile with no diagnostic and compute on the bits — open](2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
-- [`lib/unicode` has no full lowercase, the properties Rust's text functions read, or a strict UTF-8 decoder — open](2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
-- [`lib/syscalls_x86_64_agnos.cyr` has no `sys_boot_kernel`#116 peer](2026-12-11-agnos-sys-boot-kernel-116-peer.md)
-- [`#derive(Serialize)` has no writer-only form — a library's public struct exports zero-filling decoders it may not want — open](2026-12-11-derive-serialize-writer-only.md)
-- [An `[embed]` key equal to a stdlib leaf's `const` or type name builds — open](2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md)
-- [`for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes at run time — open](2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
-- [`lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — open](2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
 
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (2)
 
@@ -312,10 +293,12 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (2)
+**Unplaced** (4)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
+- [A struct field after parentheses, `(h).e`, keeps its first word in silence where `h.e` is refused](2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md)
+- [An indirect call judges only a by-value struct argument as the direct call does](2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md)
 
 ## Recommended security floor
 

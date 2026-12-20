@@ -1,5 +1,5 @@
 # derive_options.tcyr — 6.7.23: the options of a `#derive(..)` line, and the u64 fields that came with them
-# (issues/2026-12-11-derive-serialize-writer-only.md, the user's D28, 2026-12-19; issues/2026-11-11-derive-json-no-
+# (issues/archived/2026-12-11-derive-serialize-writer-only.md, the user's D28, 2026-12-19; issues/2026-11-11-derive-json-no-
 # vector-array-or-tagged-variant-shapes.md, agent default a12).
 #
 #   W  `#derive(Serialize, writer)`: `T_to_json` / `T_to_json_a` write a full derive's bytes, for every field kind, a

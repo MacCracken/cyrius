@@ -1,5 +1,5 @@
 # mod_scope_is_its_file.tcyr — `mod NAME;` prefixes the fns of the file that says it, no other (6.7.22, the user's D3,
-# issues/2026-11-11-mod-scope-runs-past-the-included-file.md).
+# issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md).
 #   L  a library's fns below its `mod us;` are `us_*`, the one above it is not, below a nested include they still are
 #   N  a file the library includes, with no `mod`, keeps its names
 #   T  a second library's `mod them;` is its own: the same fn name in both is two fns

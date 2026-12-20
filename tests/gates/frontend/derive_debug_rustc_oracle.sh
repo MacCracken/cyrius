@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/frontend/derive_debug_rustc_oracle.sh — 6.7.23
-# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30).
+# (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30).
 #
 # `#derive(Debug)` writes what rustc's `#[derive(Debug)]` prints for the same type and value, `{:?}` and `{:#?}`, BYTE FOR
 # BYTE. No expected text is written here: the two programs declare the same types, build the same values from the same

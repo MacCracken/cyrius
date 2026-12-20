@@ -1,6 +1,6 @@
 #!/bin/sh
 # f32_mix_warn.sh — 6.7.23: what an f32 meets beside another type is an f32, is widened exactly, or is diagnosed.
-# issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md (bhava's f32 port).
+# issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md (bhava's f32 port).
 #
 # THE DEFECT. The float diagnostics covered an f64 on either side and an f32's `+ - * /`. Every other mix with an f32
 # compiled in silence and computed on the bits: `x < 0.5` compared x with +0.0, the low 32 bits of 0.5's binary64.

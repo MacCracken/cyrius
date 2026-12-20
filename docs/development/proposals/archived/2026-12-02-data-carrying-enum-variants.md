@@ -26,9 +26,9 @@ boxed enum, and on a `: stack` enum it matches but binds nothing (below).
 future slot" (`vidya/content/cyrius/language/features.cyml:2188`).
 
 **Related:**
-- `issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md`, ask 2: "derive support for a tagged
+- `issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md`, ask 2: "derive support for a tagged
   union";
-- `issues/2026-11-13-derive-debug-and-shortest-float-digits.md`: "a data-carrying variant can wait for the tagged
+- `issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md`: "a data-carrying variant can wait for the tagged
   shapes".
 
 No proposal, archived proposal or roadmap entry designs inline payloads or payload binding.

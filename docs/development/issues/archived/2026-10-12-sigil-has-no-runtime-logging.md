@@ -1,6 +1,8 @@
-# sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi — OPEN
+# sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi — RESOLVED
 
-**Status:** 🟡 **OPEN** — found 2026-10-11 during the 6.7.9 fold wave (sigil 3.13.12's agent, reported in passing).
+> ✅ **RESOLVED in v6.7.23** (sigil 3.14.9 logs each refusal and each failure of the machine through sakshi once a program calls `sigil_observability_enable()`, off by default (the user's D31 and D32, 2026-12-19); the refused handshake and the host name, which sigil does not see, are logged by native TLS under the same switch. Rows: sigil's `runtime_log.tcyr` and `runtime_log_trust.tcyr`, cyrius's `crossos/tls_native_refusal_log.tcyr` and `crossos/tls_native_client_auth.tcyr`. CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** — found 2026-10-11 during the 6.7.9 fold wave (sigil 3.13.12's agent, reported in passing).
 Verified 2026-10-12 at sigil 3.13.12 (`cf03996`): `grep -rn 'sakshi_' src/` in `~/Repos/sigil` is empty across all 68
 source files; the only log in sigil is `src/audit.cyr`'s `alog_*`, an append-only audit-event record the caller keeps
 and saves, not runtime logging. sakshi is in sigil's `[deps] stdlib` (since its 6.5.17 pin) and is used only by

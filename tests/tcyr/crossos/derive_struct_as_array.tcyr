@@ -1,5 +1,5 @@
 # derive_struct_as_array.tcyr — 6.7.23: `#derive(Serialize, array)`, a struct whose JSON is the array of its fields in
-# order (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 1; the user's D23, 2026-12-19).
+# order (issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 1; the user's D23, 2026-12-19).
 #
 #   W  the filed shape: pravash's PvV3 is `[x,y,z]` through both writers, glam's DVec3 as serde_json writes it
 #   R  read back; blanks anywhere JSON has them

@@ -1,6 +1,6 @@
 # derive_tagged_variants.tcyr — 6.7.23: `#derive(Serialize)` on an `enum E: union { V(T); W(); }`, serde's externally tagged
-# JSON (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 2; stage 2 of
-# proposals/2026-12-02-data-carrying-enum-variants.md).
+# JSON (issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md, ask 2; stage 2 of
+# proposals/archived/2026-12-02-data-carrying-enum-variants.md).
 #
 #   W  the filed shapes: pravash's `{"NeoHookean":{..}}` and `"Fluid"`, through both writers, from a constructor's value
 #   R  read back: both shapes, `{"W":null}`, blanks anywhere JSON has them; `match` binds what was read

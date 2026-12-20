@@ -1,5 +1,5 @@
 # f32_parse_correctly_rounded.tcyr — f32_parse_n / f32_parse / f32_parse_ok and f32_from_i64 /
-# f32_from_u64 round ONCE to binary32 (issues/2026-11-12-no-f32-decimal-parse.md).
+# f32_from_u64 round ONCE to binary32 (issues/archived/2026-11-12-no-f32-decimal-parse.md).
 #
 # f32_from(f64_parse_n(s, n)) rounds twice and differs from the binary32 nearest the decimal
 # wherever the f64 lands exactly on a binary32 midpoint; f32_from(f64_from(n)) does the same past

@@ -213,7 +213,7 @@ argchk "a Str, #inline" "$INL" q "passing Str-typed 'q' to 'fc' which expects a 
 argchk "a Str, a small generic" "$GEN" "q, 1" "passing Str-typed 'q' to 'fc' which expects a cstring"
 
 # ── axis 7 — the small numeric helpers are honoured, wherever the call stands (6.7.23) ──────
-# The issue's shapes (issues/2026-11-11-inline-refuses-small-numeric-helpers.md): no warning, no call left in the fn that
+# The issue's shapes (issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md): no warning, no call left in the fn that
 # uses one — as a value, with an operand pending, as a statement, in tail position, as a method — and the plain twin's
 # exit code. Values on every target: tests/tcyr/crossos/inline_numeric_helpers.tcyr.
 cat > "$T/h.cyr" <<'EOF'

@@ -1,6 +1,8 @@
-# No f32 decimal parse: `f32_from(f64_parse_n(..))` rounds twice, and a reader can't get serde's f32 — open
+# No f32 decimal parse: `f32_from(f64_parse_n(..))` rounds twice, and a reader can't get serde's f32 — RESOLVED
 
-**Status:** 🟡 **OPEN** (feature request), verified on cyrius 6.7.18 (x86_64), 2026-11-12.
+> ✅ **RESOLVED in v6.7.23** (lane ftext, wave 1; commit `f6922c445`, FT-2. Both asks are in. `f32_parse_n(s, n)`, with `f32_parse(s)` and `f32_parse_ok(s, out)`, gives the binary32 nearest the decimal in one rounding, ties to even, with `f64_parse_n`'s grammar and bounds; `f32_from_i64(n)` does the same from an integer, and `f32_from_u64(u)`, which was not asked for, from a u64. All are in lib/math.cyr and answer the pattern as an i64, as `f32_from` does: agent default a4 of 2026-12-19, not a user decision. The three filed inputs read 0x3F800001, 0x7F7FFFFF and 0x5D800001, and bhava's `7.038531e-26` 0x15AE43FD, on every target. The filed repro calls `f32_from(f64_parse_n(..))` itself, which still rounds twice, so verbatim it prints the same three rows and exits 1; its header asks for the new call. `f64_parse*` results are bit-identical. The integration (`c81930aba`) has a derived JSON reader read an f32 in one rounding too. Rows: tests/tcyr/crossos/f32_parse_correctly_rounded.tcyr (651) and tests/gates/stdlib/f32_parse_rustc_oracle.sh (280,000 rows recomputed by rustc, 5 mutants). CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** (feature request), verified on cyrius 6.7.18 (x86_64), 2026-11-12.
 **Placement:** 6.7.23 — floats: f32, fma and float text (ftext lane, wave 1, unit T1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Discovered:** 2026-11-12, by pravash's Rust → Cyrius port (M7 part a: the f32 fields of `SphKernelParams`,
 `GridKernelParams` and `ShallowKernelParams`, which pravash's JSON reads as serde_json does).

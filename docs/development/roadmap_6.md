@@ -124,7 +124,7 @@ name — [issue](issues/archived/2026-10-08-u128-params-returns-fields-captures.
 
 ### The test-suite pass's long tail (placed 2026-12-12)
 
-What 6.7.21 – 6.7.22's test-suite pass ([roadmap.md](roadmap.md) § 6.7.20 – 6.7.23) leaves by design: the 503 prose
+What 6.7.21 – 6.7.22's test-suite pass ([roadmap.md](roadmap.md) § 6.7.20 – 6.7.23) leaves by design: the 496 prose
 mutation ledgers in gate headers become re-runnable mutants under its ratchet (the prose-only count can only fall; a
 gate converts when it is next touched), and line / branch coverage joins phase E's executed-fn coverage. Acceptance:
 the prose-only count at 0, and a branch-coverage figure per core `lib/` module recorded with a ratchet floor.

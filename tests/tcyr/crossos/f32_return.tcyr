@@ -2,7 +2,7 @@
 #
 # `fn half(x: f32): f32` was refused ("type 'f32' cannot be a fn return type"), so every f32 library handed its results
 # back as bits in an i64, which the caller multiplied as an integer without a word from the compiler
-# (docs/development/issues/2026-11-15-f32-returns-consts-and-f16.md). The value is binary32 in an f64's return register,
+# (docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md). The value is binary32 in an f64's return register,
 # typed f32 at every call. An f64 returned there rounds once, and a `: f32` call returned from a `: f64` fn widens, which
 # a tail jump would skip. A `: (f32, i64)` element, an untyped word until now, is an f32.
 # The fns here are TIGHT (no locals of their own) where a return's code is the row. CHANGELOG [6.7.23]

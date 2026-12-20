@@ -2,7 +2,7 @@
 # which x86 compiles without the vector's address, a copy or a loop. Every value here is the one the source says, on
 # every target: the rows hold on 6.7.22 too, so a red one is a wrong value and not a slower one. What the code must
 # look like is tests/gates/codegen/simd_direct_form.sh and simd_lane_build.sh.
-# issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
+# issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
 include "lib/fnptr.cyr"

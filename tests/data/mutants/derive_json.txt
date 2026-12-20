@@ -1,5 +1,5 @@
 # derive_json.txt — 6.7.23: the derive's u64 fields, the array form (D23), an enum's names (D24), a type's check (D25), serde's floats (D27), a matrix (D26) and an inline enum's tagged form, each defect killed by a row of the .tcyr named
-# (issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
+# (issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md). The format and the
 # runner: lib_sample.txt's header.
 u64_signed src/frontend/lex/pp/serialize.cyr PP_DSER_FIELD "if (PP_DFIELD_U64(S, fi) == 1) {" => "if (PP_DFIELD_U64(S, fi) == 2) {" -> crossos/derive_options.tcyr "U: 2^63"
 u64_vec_signed src/frontend/lex/pp/serialize.cyr PP_DVEC_SER "if (vk == 65) {" => "if (vk == 66) {" -> crossos/derive_options.tcyr "U: the scanner reads every word back, the i64s beside them signed"

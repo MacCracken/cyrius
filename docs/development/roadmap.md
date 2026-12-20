@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.22** (2026-12-19) — repair release 4: the two proposals (integer-vector bitwise, shift and byte-lookup operations; inline fixed-size array fields), 30 issues, the stdlib pass P2b – P5 and the test-suite pass C (driver) – F, the six finds the user decided (f1 – f6), PDF split out of bayan (D5), the refold (yukti 2.5.1, mabda 4.5.4, vani 1.3.2, ganita 1.5.1, bayan 1.11.6, patra 1.17.3, sigil 3.14.8); 20 lanes over three waves; CYRIUS-2026-0058 – 0060 · cycc **2,281,552 B** · `cycc-native-aarch64` **2,600,560 B** · **872** `.tcyr`, **526** in `crossos/` · **110** `lib/*.cyr` · **699** shell gates under `tests/gates/<bucket>/` · api-surface **6,863** · **28** open issues (19 placed at 6.7.23) · **1** open proposal · next ledger id **CYRIUS-2026-0061**
+**Current head: v6.7.23** (2026-12-19) — repair release 5: an enum that carries its data inline (`enum E: union`, with `match`, JSON and `#derive(Debug)`), 21 issues, `f32` as a full type, sigil 3.14.9 refolded; 13 lanes over four waves; no ledger id spent · cycc **2,509,040 B** · `cycc-native-aarch64` **2,815,704 B** · **922** `.tcyr`, **572** in `crossos/` · **113** `lib/*.cyr` · **719** shell gates under `tests/gates/<bucket>/` · api-surface **6,919** · `release-gate.sh` GREEN on `c0e8e3dbc`: check.sh 723 / 723 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -52,7 +52,7 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 |---|---|
 | 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
 | 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) — all three ✅ shipped |
-| 6.7.23 | repair release 5: the data-carrying enum variants proposal and the issues no release held (the user, 2026-12-18) — next |
+| 6.7.23 | repair release 5: the data-carrying enum variants proposal and the issues no release held (the user, 2026-12-18) — ✅ shipped |
 | closeout | **after 6.7.23** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
@@ -125,41 +125,19 @@ user's, the other a-numbers agent defaults): the proposals
 resolved, all archived in [issues/archived/](issues/archived/); the stdlib pass P2b – P5 and the test-suite pass C (driver)
 – F, ✅ in the tables below; PDF out of bayan's full bundle (`lib/bayan-pdf.cyr`, D5); and the refold of yukti 2.5.1, mabda
 4.5.4, vani 1.3.2, ganita 1.5.1, bayan 1.11.6, patra 1.17.3 and sigil 3.14.8. 20 lanes over three waves; three issues filed
-for 6.7.23's decision round; CYRIUS-2026-0058 – 0060 spent. Still open from its list: agnos's `boot_kernel` #116 peer
-(waits for agnos's 1.57.20 tag) and the globals / constants / enum members / short calls half of the `mod` issue.
+for 6.7.23's decision round; CYRIUS-2026-0058 – 0060 spent. What it left,
+agnos's `boot_kernel` #116 peer and the other half of the `mod` issue, shipped in 6.7.23.
 
-**6.7.23** — repair release 5 (the user, 2026-12-18: "lets add 6.7.23 as repair release 5 for the remaining unplaced
-issues, before the closeout"). It takes one proposal, the 14 issues no release held, and whatever 6.7.22 files (at most
-five):
-
-- **The proposal:** [data-carrying enum variants](proposals/2026-12-02-data-carrying-enum-variants.md), stages 1 and 2
-  (the user, 2026-12-18: "Yes, include it"). Stage 2, its derives, is the tagged-variant half of the JSON-shapes issue
-  below, so the two are built once, together. Stage 3's items stay later.
-- **Floats:** [the f32 decimal parse](issues/2026-11-12-no-f32-decimal-parse.md) ·
-  [f32 returns, f32 constants and f16](issues/2026-11-15-f32-returns-consts-and-f16.md) (its constants need that parse) ·
-  [the undiagnosed f32 mixes](issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) ·
-  [a scalar fma](issues/2026-11-15-no-scalar-fma.md) ·
-  [the fixed-precision float text](issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
-- **The derives:** [`#derive(Debug)` and the shortest float digits](issues/2026-11-13-derive-debug-and-shortest-float-digits.md)
-  (its printer shares a bignum with the fixed-precision one) ·
-  [the JSON array and tagged-variant shapes](issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md) ·
-  [the writer-only `Serialize`](issues/2026-12-11-derive-serialize-writer-only.md).
-- **Performance:** [`#inline`'s limits](issues/2026-11-11-inline-refuses-small-numeric-helpers.md) ·
-  [struct values and f64v4 lanes](issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md) ·
-  [the derived accessors' cost](issues/2026-11-16-derived-accessor-costs-more-than-load-store.md).
-- **Stdlib:** [local time](issues/2026-11-03-chrono-has-no-local-time.md) ·
-  [Unicode lowercase, properties and the UTF-8 decoder](issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md).
-- **sigil, in its own repo:** [runtime logging](issues/2026-10-12-sigil-has-no-runtime-logging.md), released and refolded.
-- **Carried over from 6.7.22:** agnos's [`boot_kernel` #116 peer](issues/2026-12-11-agnos-sys-boot-kernel-116-peer.md) (agnos's
-  1.57.20 is tagged) · [what else a `mod` covers](issues/2026-11-11-mod-scope-runs-past-the-included-file.md) (globals,
-  constants, enum members, a module's own short calls; D3 took the functions).
-- **Filed by 6.7.22 (three of its five):**
-  [`for x in` over a struct, a slice or a scalar](issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md) ·
-  [an `[embed]` key equal to a leaf's `const` or type](issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md) ·
-  [a repeat over a group that can match empty](issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md).
-
-Its one decision round was answered 2026-12-19 (D1 – D33, "Take all picks"); each answer is on its issue. D33 moves two parts of
-the struct-values issue to 6.8.0: [inlined struct returns and float locals in registers](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+**6.7.23** ✅ shipped 2026-12-19 ([CHANGELOG [6.7.23]](../../CHANGELOG.md); decisions D1 – D33 the user's ("Take all picks"), a1 – a17
+agent defaults): repair release 5, the last before the closeout. The proposal
+[data-carrying enum variants](proposals/archived/2026-12-02-data-carrying-enum-variants.md), stages 1 and 2 (stage 3's items stay
+later); 21 issues resolved, all archived in [issues/archived/](issues/archived/): `f32` as a full type, `f16`, `f64_fma`,
+exact and shortest float text, float expressions in registers, `#inline` for real helpers, the options of `#derive` and
+`#derive(Debug)`, `mod` over globals and constants, local time, Unicode 18, PCRE2's empty repeats, the agnos #116 wrapper, sigil's
+log; and the refold of sigil 3.14.9. 13 lanes over four waves. Five issues filed: two closed in it, the
+[6.8.0 performance part](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md) (D33), and two for the user to
+place: [what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md) and
+[a struct field after parentheses](issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md).
 
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two
@@ -250,7 +228,6 @@ checked `dyn`, sigil 3.14.0's cbank retirement, …; sandhi's libssl session-res
 - [No `sock_set_nodelay`, and Windows `sys_setsockopt` is a -38 stub although net.cyr reaches ws2_32 setsockopt — `TCP_NODELAY` is never set on PE (asked by yantra)](issues/archived/2026-10-08-sock-set-nodelay-windows-route.md)
 - [`xflock` has no Windows route (`LockFileEx` not wired) — patra's crash recovery never runs on Windows (asked by patra)](issues/archived/2026-10-08-xflock-windows-lockfileex-not-wired.md)
 - [yantra: nine test files include `src/web.cyr` / `src/mobile.cyr` without `src/security.cyr` (undefined-function warnings)](issues/archived/2026-10-08-yantra-tests-miss-security-include.md)
-- [sigil has no runtime logging: none of its `src/` files calls sakshi](issues/2026-10-12-sigil-has-no-runtime-logging.md) — 6.7.23 (the user, 2026-12-18)
 - **Adoptions 6.7.9 opened** — prepared 2026-10-11 as fold patches pinned to cyrius 6.7.9, refolded in 6.7.10
   (CHANGELOG [6.7.10], with the sakshi and sigil fixes): yukti → `sys_ppoll`; bayan → `f64_parse_n`; yantra → `sock_set_nodelay`.
 - **Constraints on any fold release**: never change the fold API cyrius's own `lib/` calls (sigil's 73 fns, 8 of them

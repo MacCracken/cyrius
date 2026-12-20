@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/frontend/derive_debug_refused.sh — 6.7.23: what `#derive(Debug)` does not take, each refused once, by name, and
-# what it does not bring (issues/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30). What it writes:
+# what it does not bring (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md; D29, D30). What it writes:
 # tests/tcyr/crossos/derive_debug.tcyr; rustc's own text: derive_debug_rustc_oracle.sh.
 #
 #   F  a float with no lib/float_text.cyr: refused where the type stands, the include in the message; built with the include, or

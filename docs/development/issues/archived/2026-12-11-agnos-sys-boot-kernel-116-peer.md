@@ -1,6 +1,8 @@
-# `lib/syscalls_x86_64_agnos.cyr` has no `sys_boot_kernel`#116 peer
+# `lib/syscalls_x86_64_agnos.cyr` has no `sys_boot_kernel`#116 peer — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed by agnos (2026-12-11). agnos has assigned and built the number in its 1.57.20 cut, where
+> ✅ **RESOLVED in v6.7.23** (lane tz, wave 1; TZ-2, commit `607ea0a98`: `SYS_BOOT_KERNEL` = 116, `enum BootKernelOp`, `enum BootKernelState`, `enum BootKernelErr` and `sys_boot_kernel(op, fd)` are in `lib/syscalls_x86_64_agnos.cyr` as asked, with a3 and a4 passed as zeros and no operation that confirms a kernel. The filed repro, with the one-line `exit` it needs, did not compile; it exits 0 on the fake 1.57.20 kernel and 1, its own "before 1.57.20", on the fake 1.57.18 one. No user decision was needed; the names are the filing's (a6, an agent default). The filing's `agnos_abi_doc_parity` row has no gate to go in: cyrius removed that gate on 2026-10-19, and the comparison with the kernel is agnos's own CI's. cyrius has no agnos host, so the rows run against the scripted fake kernel; a kernel written to the boot partition and read back, the trial boot, the fallback, a real refusal and an older kernel's real -1 were not run. Rows: tests/gates/platform/agnos_peer_fake_kernel.sh axis 25 (12 rows, with the mutant `bootk_zeros`) and two in tests/gates/platform/syscall_wrapper_pass.sh axis 5. CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** — filed by agnos (2026-12-11). agnos has assigned and built the number in its 1.57.20 cut, where
 it is reviewed and gated (`scripts/smoke/esp-trial-smoke.sh`). Do not mint it here before agnos's `1.57.20` tag.
 **Placement:** 6.7.23 — the agnos syscall peers (tz lane, wave 1, unit Z2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Where:** `lib/syscalls_x86_64_agnos.cyr`. The `SysNrAgnos` constant in number order after `#112`–`#115` (filed

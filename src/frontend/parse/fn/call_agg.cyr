@@ -988,7 +988,7 @@ fn _op_fac_cont(t): i64 {
     return 0;
 }
 # ⛔ 6.7.23 (a17, an agent default) — `*` AND `/` ON STRUCTS GROUP LEFT TO RIGHT, as `+` / `-` on structs and every
-# scalar operator do (issues/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md). The right operand was a
+# scalar operator do (issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md). The right operand was a
 # whole TERM whatever the operator, so it took the rest of a `*` / `/` chain: `a / b / c` was `a / (b / c)` (50 for 100,
 # 10, 5), and `q * q * 2.0` with a dot-product `mul` gave 2.0's bits to R_mul as its struct (139). The operand of `*`,
 # `*%` and `/` is one factor; that of `+` / `-` stays a term. 1 = the operand whose first token is `rb` follows one of

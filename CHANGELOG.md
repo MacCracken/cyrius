@@ -4,6 +4,3069 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.7.23] — 2026-12-19
+
+**Repair release 5, the last before the v6.7.x closeout — the data-carrying enum variants and the 19 placed issues (the
+user, 2026-12-18: "lets add 6.7.23 as repair release 5 for the remaining unplaced issues, before the closeout"; of the
+proposal: "Yes, include it").** An enum can carry its data inline, `enum E: union { V(T); W(); }`, and `match` binds the
+payload (stage 1), with the JSON and Debug derives for it (stage 2). `#derive` takes options, `f32` is a type like any other,
+float expressions stay in registers, `#inline` takes real helpers, and the stdlib gains local time, exact and shortest float
+text, a fused multiply-add and Unicode 18. sigil 3.14.9 is refolded. The work landed on `l6723-integ` (cut from `84e7ca6d1`):
+- wave 1 (4 lanes): fxmm, inline, ftext, tz
+- wave 2 (5 lanes): enum, derive, uni, names, fnum; beside it sigil, in its own repo
+- wave 3 (3 lanes): flang, codec, and icall, which the enum review found
+- wave 4 (1 lane): sops, which flang found
+
+Decisions, all the user's of 2026-12-19 ("Take all picks"):
+- **Floats:** **D1** a float literal beside an `f32` is an `f32` · **D2** an `f32` stored into an `f64` is widened exactly ·
+  **D3** a decimal literal stored into an `f32` rounds once · **D4** `fmt_float` prints the right digits in the layout it had ·
+  **D20** `f32` is a return type wherever `f64` is · **D21** `const K: f32 = 0.99;` · **D22** `f64_fma` is a function of
+  `lib/math.cyr`, not a reserved word
+- **Enums:** **D12** `for x in s` over a slice is refused, with the loop to write · **D13** and over any value that can be no
+  vec · **D14** a match arm that calls its variant is refused where it misleads · **D17** a one-word payload is bound by value ·
+  **D18** a variant left out is a warning, an error under `--strict` · **D19** one payload type a variant
+- **Derives:** **D15** a `#derive(..)` line the compiler does not know stops the build · **D23** `array` · **D24** `names` ·
+  **D25** `validate`, and `T_try_from_json_str` · **D26** `matrix` · **D27** `serde_floats` · **D28** `writer` · **D29**
+  `T_debug(p, sb, alternate)` · **D30** `#derive(Debug, name = "..")`
+- **Text:** **D5** `str_lower_unicode` is the full lowercase · **D6** invalid UTF-8 is read strictly everywhere · **D7** Unicode
+  18.0.0 · **D8** a regex repeat over an empty match gives PCRE2's answers
+- **Names:** **D9** a short call in a `mod` file is the file's own · **D10** `mod` covers globals · **D11** and constants ·
+  **D16** an `[embed]` key equal to a stdlib constant or type is refused
+- **D31** sigil is silent until a program turns its log on · **D32** a refusal is WARN, a failure of the machine ERROR · **D33**
+  inlined struct returns and float locals in registers move to 6.8.0
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **a1** an explicit `#inline` takes 6 parameters, `*T`, 64 tokens, `if` / `else`, early returns and locals
+- **a2** every float speedup gives the same bits: nothing fused, nothing reassociated
+- **a3** the exact float printers are opt-in, `lib/float_text.cyr` · **a4** the `f32` parse answers a binary32 pattern in an `i64`
+- **a5** local time is opt-in, `lib/chrono_tz.cyr`; a time that happens twice takes the earlier offset · **a6** the agnos #116 names
+- **a7** – **a10** the inline enum's spelling, its cleared unused bytes, a match on a call's result, a global's initialiser
+- **a11** an ordinary derived struct refuses a positional array · **a12** a `u64` field is exact · **a13** no strict reading form
+- **a14** an enum member keeps its plain name below a `mod`
+- **a15** `callptr(&f, .., s)` passes a struct as `f(.., s)` does; a callee held in a variable keeps the first word, with a warning
+- **a16** a type parameter hides a type of its name in its whole declaration
+- **a17** a chain of `*` / `/` on structs groups left to right; a float or a constant for a by-value struct over 8 bytes is refused;
+  `v * n % 4` or a shift on a struct product is refused by name
+
+**⚠ Behaviour changes** (each lane's sections say more; "beyond" marks an agent's step past a decision's text):
+
+*A value changes with no message:*
+- `x * 2.0` and `x < 0.5` with `x: f32` are float operations on an `f32`; they were 0 and `x < 0.0` (D1); `OP=` too (6.7.22's f8)
+- an `f32` stored into an `f64` is widened exactly; 0.5 was about 5.2e-315 (D2); beyond: an element, `*p`, a multi-value return's
+  element, a float builtin's argument, and `f32_to` of a typed `f64` rounds
+- `var x = a[i];` and, beyond, `var x = *p;` of a float element is that float, not an integer holding its bits (6.7.22's f7)
+- a decimal literal stored into an `f32` rounds once (D3), and a derived reader reads one off its decimal
+- an operator fn declared `: f64` / `: f32` gives that float, and a float const's name binds a generic's type as its literal does
+- `fmt_float` prints the exact value's digits, 0.15 at 1 decimal `0.1` (D4); beyond: a tie at 0 decimals goes to the even number
+- `f64_parse_ok` answers 0, and leaves its target alone, for text that starts with no number (`null`)
+- `str_lower_unicode` is the full lowercase (D5); invalid UTF-8 is read strictly, in `lib/regex.cyr` and `lib/niyama.cyr` too (D6);
+  the tables are Unicode 18.0.0 (D7); a regex repeat ends at its first empty iteration and keeps its groups (D8)
+- inside a `mod us;` file `helper()`, `cnt` and `K` are the file's own (D9 – D11); to other files they are `us_*`, and a plain `cnt`
+  of another file is read there with no message
+- a derived `u64` field is a bare unsigned number and its hand-written codec is no longer called (a12); beyond: a `Vec` of `u8` –
+  `u32`; a derived struct's JSON has the fields after a `*fn(..)` one
+- inlined code gives what the call gives, in eleven places it did not (lane inline), with no `#inline` written in several
+- through `callptr(&f, ..)`, beyond a15: `&s` into a struct of 8 bytes or less passes the struct, and a string literal is a `Str`
+- a chain of `*` / `/` on structs groups left to right: `a / b / c` was `a / (b / c)`, `v * n / 4` was `v * (n / 4)` (a17)
+
+*Stops compiling:*
+- a `#derive(..)` line with an unknown word or option (D15); beyond: anywhere in compiled code
+- a leftover `#derive(Debug)`, a comment through 6.7.22, where the derive cannot stand: a float field without
+  `lib/float_text.cyr`, a field `debug` beside accessors, a `T_debug` of another number of parameters
+- `for x in` over a slice (D12) or a value that can be no vec (D13); a match arm that calls its variant (D14)
+- a read of `cnt` or `K` that a `mod us;` file declares and no other file does (D10, D11); one name bound to a forwarded pair
+- an `[embed]` key equal to a stdlib constant's or type's name (D16), or to a module's registered global or constant
+- through `callptr(&f, ..)`, another struct than the callee declares (a15), also where the value came out right
+- a number into a `: cstring` parameter of an inlined fn, as into a called one
+- a fn of the program's own beside a new one of `lib/math.cyr`, with another return type or parameter count (`f64_fma`, `f16_from`,
+  `f16_to`, `f32_parse`, `f32_parse_n`, `f32_parse_ok`, `f32_from_i64`, `f32_from_u64`)
+- a regex whose empty-capable repeats nest more than 250 deep
+- a float or a constant given for a by-value struct parameter over 8 bytes; nearly every such call crashed (a17)
+- `v * n % 4`, a shift, `*|` or `*?` after a struct's `*` or `/`: write `v * (n % 4)`; and over 8 bytes a struct operator's
+  result before any operator structs do not have, `a + b & 3`, `a + b == c`: the first word, or a crash (beyond a17: SO-8)
+
+*Warns where it was silent:* the float mixes that stay, at run time and in a const context; a struct passed to a callee held in a
+variable; `#inline` on a variadic fn, on a struct result over 8 bytes and on a body with inline asm.
+
+*Also:* a float expression may use `xmm2` – `xmm5` (`d2` – `d7` on aarch64), so an `asm` block cannot leave a value there for a later
+one; a program on `lib/sigil.cyr` or `lib/tls.cyr` has sakshi's names in scope; `lib/math.cyr` and `lib/simd.cyr` include the new
+`lib/cpuid.cyr`, which `cyrius deps` brings.
+
+What a program meets at this pin is in [ecosystem-migration.md § 6.7.23](docs/development/ecosystem-migration.md).
+
+Release-gate GREEN on `c0e8e3dbc`: check.sh 723 / 723 shell gates and the driver 128 / 128, 0 SKIPs; the stub sweep; 1,366 of 1,366
+declared gate mutants killed; ecb, ach, cass and pi self-host and run the whole corpus of 922 files with 0 failed.
+cycc 2,281,552 → 2,509,040 B (+227,488, +10.0 %: the inline enum +55,992, its derives +40,768, `#inline` +37,272, the derive options +34,896, `mod` +20,512, `f32` +17,072), `cycc-native-aarch64` 2,600,560 → 2,815,704 B, the dead-code floor
+82 fns / 12,600 B → the same.
+self_compile 549 ms in the gate's run. Head to head on the same box (min of 11), 6.7.22 compiles its own source in 496 ms and 6.7.23 its
+own in 542 ms, +9.3 %, for 10 % more compiler; on the same input 496 and 495 ms.
+
+**What got faster**, 6.7.22's release against this one, each with its own compiler and stdlib (Ryzen 7 5800H, a quiet box, one
+core, interleaved, the minimum of 5 runs):
+
+| row | 6.7.22 | 6.7.23 |
+|---|---|---|
+| `simd/f32_gemm_48_scalar` | 839.6 µs | 456.3 µs |
+| `array_field/named_unrolled` | 589 ns | 368 ns |
+| `array_field/local_array` | 746 ns | 584 ns |
+| `array_field/ptr_helper` | 818 ns | 630 ns |
+| `array_field/side_buffer` | 898 ns | 670 ns |
+| `array_field/load64` | 892 ns | 713 ns |
+| `array_field/inline_array` | 791 ns | 669 ns |
+
+Of the 155 rows timed on both, four read slower by more than 5 % and 2 ns, and each was timed again at eight offsets. One is
+slower at all eight: `regex/compile_email`, median 1,492 → 1,595 ns, +7 %, the price of compiling a pattern with this release's
+regex. `dispatch/chain_16`, `regalloc/sum_plain` and `alloc/burst_100x64` overlap: it is where the loop lands, as in 6.7.22.
+
+**Security:** no vulnerability by CLAUDE.md's test, and no ledger id; the next is `CYRIUS-2026-0061`.
+
+### Float expressions in registers (lane fxmm, wave 1)
+
+Lane fxmm, wave 1 (branch `l6723-fxmm`, cut from `84e7ca6d1`; head `b79ec31f2`): three bites and five review fixes. It is
+part A of one issue, the cost of a scalar float operation; parts D and E are lane inline's, and float locals kept in
+registers across statements, with inlined struct returns, are 6.8.0's (D33, user 2026-12-19). One agent default applies, a2,
+not the user's decision: the same bits, operand order kept, nothing fused or reassociated, no calling convention changed.
+cycc 2,281,552 -> 2,285,672 B at the lane's head (+4,120); its own source has no scalar float, so the growth is the emitter.
+
+#### XM-1 — x86_64 keeps a float expression's temporaries in xmm registers (lane fxmm, commit de37eb216)
+
+- **Was:** each f64 / f32 operation and comparison pushed its left operand, moved both through `rax` / `rcx` and put the
+  result back in `rax`: `var r: f64 = a * b + c;` was 24 instructions.
+- **Now** (ELF, PE, Mach-O, agnos) it is 10. The right operand goes from `rax` to xmm1. The left one is pushed only when the
+  right one's code makes a call, branches, uses rsp, holds an instruction the compiler does not know there, is over 1 KB or
+  nests deeper than the registers; otherwise it waits in xmm0, or in xmm2 - xmm5. A result still in xmm0 is used from there,
+  by `f64_sqrt`, `f64_floor`, `f64_ceil`, `f64_round`, `f64_trunc`, `f64_to`, `f32_from` and `f32_to` too.
+- **Every result keeps its bits** (a2), NaN payloads and signed zeros included. cx emits the bytecode it did.
+- **Can change:** a float expression used xmm0 and xmm1 alone. An `asm` block that leaves a value in xmm2 - xmm5 for a later
+  block loses it to a float expression between the two. Those registers were never promised.
+- **Executed instructions**, loop included (x86_64, perf_event_open):
+
+| shape | before | after |
+|---|---|---|
+| `r = a * b + c` | 31.0 | 17.0 |
+| pair loop on `f64` locals, a pair | 192.5 | 112.5 |
+| pair loop on struct values, a pair | 352.6 | 272.7 |
+| `Mat4 * Mat4`, f32 scalar | 2,443 | 1,611 |
+
+- **Bit identity**, old compiler against new over generated f64 / f32 programs (NaN payloads, signed zeros, infinities,
+  subnormals), 0 differences: x86_64 560 programs by default, under `CYRIUS_IR=3` and under `CYRIUS_DCE=1`; PE under wine 40;
+  ach and cass 24 each. `CYRIUS_IR=1` builds the default's bytes on all 560.
+- **Rows:** new `crossos/float_expression_shapes.tcyr` (128; 144 at the lane's head), each value checked against the same
+  arithmetic done one call at a time; new gate `float_temporaries_in_xmm.sh`: exact instruction ceilings, `CYRIUS_IR=1` equal
+  to the default on 35 float programs, the row under DCE and IR=3 (11 mutants; 21 at the lane's head, all killed).
+
+Part A, x86_64, of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-2 — aarch64 keeps them in d registers (lane fxmm, commit 9821d1123)
+
+- **Was:** the push of the left operand and five instructions an operation.
+- **Now** (Linux and Mach-O arm64) the right operand goes to d1 and the left one waits in d0, or in d2 - d7 when the right
+  one's code uses the float registers; a result still in d0 is used from there, and an operand that ends in a plain load is
+  loaded straight into its d register. The same cases as on x86_64 keep the push, and the results keep their bits (a2).
+- **Can change:** an `asm` block's value in d2 - d7, as in XM-1; d0 and d1 were the only two used.
+- **Whole fns, frame included:** `a * b + c` 28 -> 19 instructions, a sum of three products 47 -> 23, a nest of five 47 -> 23,
+  a comparison 28 -> 17, a pair loop 152 -> 101.
+- **On pi** (idle, min of 6 interleaved): the pair loop on `f64` locals 949 -> 477 ms, on struct values 1,917 -> 1,223 ms,
+  `Mat4 * Mat4` 186 -> 107 ms, `a * b + c` 146 -> 63 ms.
+- **Bit identity:** 350 generated programs under qemu-aarch64, 32 on pi and 32 on ecb, 0 differences.
+- **Rows:** `float_expression_shapes.tcyr` +9; `float_temporaries_in_xmm.sh` counts aarch64's instructions, runs the test under
+  qemu-aarch64 and holds `var b: bool = a * c * ok;` refused on both backends (+7 mutants).
+
+Part A, aarch64, of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-3 — `compiler_coverage_helper.sh`'s row V3 names `EMIT_F64_BINOP` (lane fxmm, commit 5b01f9db9)
+
+- The row needs a compiler fn entered only when a program multiplies two f64. It named `EF64MUL`, which XM-1 removed: one
+  emitter serves the four operations now. The gate was RED at XM-2 and is green again, 10 rows. Test only.
+
+Met in [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-1r — a comparison that ends in a float builtin is still an integer on x86_64 (lane fxmm, review fix, commit d648529a5)
+
+- **Was, in XM-1 alone (never shipped):** an operation takes back up to 17 bytes of code and can emit fewer, so it could end
+  where its right operand had, and the operand's type was read for the result. `(a * b > (c - d * e) - (c - d * e) *
+  f64_sqrt(f)) * 2` multiplied floats and gave 0, not 2; the same comparison `+ 1` drew a false warning; some nests crashed.
+- **Now** both backends void every such note in the code they rewrite, through one list, `_cg_stamps_void` in
+  `src/backend/common/runtime.cyr`. aarch64 already did, with its own copy; x86_64 drops its position trackers there as well.
+- **Rows:** `float_expression_shapes.tcyr` +7 (144); `float_temporaries_in_xmm.sh` row (6) wants no warning on either backend,
+  with the mutant `stamps_kept`; `aarch64_stack_shuttle_peepholes.sh` row A5 reads the shared list and requires both backends to
+  call it. Against the base compiler, 11,352 shapes each of `(comparison) * 2` and `+ 1` and 400 deep nests: 0 wrong.
+
+Review of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-1r2 — a dropped global literal takes its landings back with its code (lane fxmm, review fix, commit d5288198a)
+
+- A global struct literal whose stores are dropped must leave the binary its absence would give. Its undo kept the branch
+  targets the float operands look at, on both backends, so the float code after `P { (if (1 < 2) { 1 } else { 1 }), 2 }` kept
+  its pushes and after `P { 1, 2 }` did not. The results were right; the bytes differed. Both are restored now.
+- **Rows:** `float_temporaries_in_xmm.sh` row (7) compares the two spellings' bytes on both backends, a mutant for each.
+
+Review of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-1r3 — the float-result tracker's comments name both backends (lane fxmm, review fix, commit a5d1addb0)
+
+- Comments only, and long lines re-wrapped: the compiler is byte-identical.
+
+Review of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-1r4 — the shuttle gate's header records mutation M10 (lane fxmm, review fix, commit 3da1474c2)
+
+- M10 removes x86_64's call of the shared list: row A5 RED. M2 and M3 were re-run against that list and are RED as the header
+  says. Comment only.
+
+Review of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### XM-1r5 — the new rows' long lines are wrapped (lane fxmm, review fix, commit b79ec31f2)
+
+- Layout only: `float_expression_shapes.tcyr` builds to the same binary on every target. cyrlint 3 warnings -> 0.
+
+Review of [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### fxmm lane — the lane gate
+
+Head `b79ec31f2`. The review raised three must-fix items (XM-1r, XM-1r2, XM-1r3). No issue was filed or staged.
+
+- **Fixpoint:** `build/cycc` == cycc(src/main.cyr), 2,285,672 B. **Seed-derive:** OK on the final `src/` (run at `a5d1addb0`; only
+  a gate's header and a test's layout changed after it).
+- **check.sh: NOT run on the final head;** the integration runs it. At XM-2 (`9821d1123`) all 704 shell gates gave a result:
+  `compiler_coverage_helper.sh` was RED (XM-3), the driver's one RED row was `state.md`'s cycc size, which the integration
+  stamps, and `header_spellings_and_size.sh` was the one SKIP (two legs this box cannot run).
+- **Gates on the final tree:** 28 (every one the lane edited or that names a changed fn), each under `sh` and
+  `bash -eo pipefail`: 56 of 56 exit 0, without check.sh's staged `CYRIUS_HOME`.
+- **Mutants:** `float_temporaries_in_xmm.sh` 21 of 21, each by its named row. The shuttle gate's M2, M3 and M10 are RED; M1 and
+  M4 - M9 were not re-run.
+- **Per-file exit codes:** the 10 changed `.tcyr` on x86_64 (default, `CYRIUS_IR=3`, `CYRIUS_DCE=1`), qemu-aarch64, PE under wine
+  for the crossos ones, and cx for the float one: all exit 0 but `exec_feed.tcyr` under qemu-aarch64, 30 of 49 failed. The
+  base compiler's build fails the same 30 there, and the lane's passes 49 of 49 on pi. `tls_libssl_idle_timeout.tcyr` skips
+  under qemu-aarch64.
+- **Hardware:** `float_expression_shapes.tcyr`, cross-built, 144 of 144 on pi, ecb, ach and cass. The compiler's self-host on
+  the hosts was not run.
+- **Compile cost:** the self-compile executes 4,768.5 M instructions, 4,767.1 M before (at XM-2).
+
+### `#inline`, derived accessors, vectors built in registers (lane inline, wave 1)
+
+Branch `l6723-inline` (cut from `84e7ca6d1`; head `9dfb445a6`, merged `e358a233d`), 28 commits: 22 bites in three units (P1:
+IN-1 – IN-3; P2: IN-4 – IN-15; P3: IN-16 – IN-22), five review fixes and IN-23, a gate's own defect the lane gate met. It
+closes two issue files, and parts D and E of a third (part A is lane fxmm's; the rest is 6.8.0's by D33, user 2026-12-19).
+a1 and a2 are agent defaults, not the user's decisions. cycc 2,281,552 -> 2,318,824 B at the lane's head (+37,272).
+
+The compiler inlines a call by parsing the fn's body again inside the caller. That happens under `#inline`, for a derived
+accessor, and unasked for a small generic fn and for a fn with a vector parameter; so most of the wrong values below needed
+no attribute.
+
+#### IN-1 — an inlined body and a generic's instance read their own names (lane inline, commit f41446534)
+
+- **Was:** a name that is not the body's own was looked up among the caller's locals, captures and static arrays first. With
+  `var g = 5;` and a local `g = 100` in the caller, `#inline fn f(x) { return x + g; }` gave 101 for `f(1)`. A write, an
+  element or a field through such a name went to the caller's variable, and a call through one faulted. A generic's
+  instance, emitted in the middle of the fn that asked for it, saw that fn's captures and static arrays.
+- **Now (no decision needed: a wrong value)** it reads what the ordinary call reads: 6.
+- **Rows:** `crossos/inline_body_names.tcyr` (23 here, 33 after IN-1r), red on 6.7.22 on x86_64, aarch64, cx and PE.
+- Met with
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md)
+  (no issue of its own).
+
+#### IN-2 — an inlined call's value has its fn's declared type (lane inline, commit 71c33b7dd)
+
+- **Was:** the value kept the type of the expression the body returned. `#inline fn f(x: f64) { return x * 2.0; }`, untyped
+  or `: i64`, handed its caller a float: `f(1.0) + 1` was a float add of the integer's bits, with a warning. A body that
+  returned a struct's name sent the caller's `+` to that struct's operator fn.
+- **Now (no decision needed: the ordinary call's rule)** the result is a float only where the fn says `: f64` or `: f32`. ⚠
+  An inlined fn with a float body and no such return type hands back a word, as it does without `#inline`.
+- **Rows:** `crossos/inline_result_type.tcyr` (9; 8 red on 6.7.22 on x86_64, aarch64, cx and PE).
+- Met with
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md)
+  (no issue of its own).
+
+#### IN-3 — a derived accessor costs what its load or store costs (a2) (lane inline, commit b89fafded)
+
+- **Was:** inside a fn a `#derive(accessors)` setter retired 6 instructions and a getter 2 more than the `store64` /
+  `load64` it stands for, and each one a branch. Every argument was copied to a frame slot and loaded back, the body's last
+  `return` jumped to the next byte, and a setter's text produced its 0 twice.
+- **Now (a2, agent default 2026-12-19: same values, order kept)** an accessor of one field, or an array field's getter,
+  compiles to the same instructions as the load or store written out, whatever its arguments are (an array field's setter:
+  IN-13):
+  - an argument is read where the body reads its parameter, wherever the order of evaluation cannot be told apart; anywhere
+    else it is copied, as before. `f(&x, x)` with a body that stores first returns the old x, and `R_set_a(r, bump(&r))`
+    writes through the old r;
+  - the last `return` of any inlined body emits no jump, on every target;
+  - `return f(..);` of an inlined fn that makes no call is inlined too. One that calls on keeps its tail call;
+  - a setter's text is `return storeW(..);`. Its value is still 0.
+- **Measured (the filed repro, per iteration):** each of the four loops 25.00 instructions and 2.00 branches. The 6.7.22
+  compiler gives the setters 37.00 / 4.00, the getters 29.00 / 4.00, the plain loads and stores 25.00 / 2.00. The repro
+  compares raw counts with a strict `>`, so at parity its exit code follows the counter's jitter (up to 6 counts in 25
+  million): 0 in 3 of 4 runs at the lane gate.
+- **Rows:** `derive_accessors_inlined.sh` axis 4 (the accessor's mnemonics equal the load's or store's on x86_64 and
+  aarch64: 38 comparisons here, 46 at the head) and axis 5 (the values by default and under `CYRIUS_IR=1`, `CYRIUS_IR=3` and
+  `CYRIUS_DCE=1`), 14 mutants here, 25 at the head; `crossos/derive_accessor_argument_values.tcyr` (59).
+  `simd_intrinsic_operand_slots.sh` and `crossos/simd_intrinsic_inline_arg.tcyr` need an inlined call that stores an
+  argument, so their helpers force one now.
+- Closes, with IN-13,
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md).
+
+#### IN-4 — a scalar's `impl` calls its own trait's method where two traits give one (lane inline, commit a3c559e4b)
+
+- **Was:** with `size` in two traits that both have an `impl` for i64, `self.size()` inside one of them was refused, *no
+  struct type in scope for 'self'*. **Now** it is that impl's own method, as it is for a struct (no decision needed: valid
+  code was refused).
+- **Rows:** two in `crossos/traits_checked.tcyr`, which 6.7.22 does not compile on any target.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-5 — an inlined body is read in its own fn's context (lane inline, commit 5fa22aa2d)
+
+- **Was:** the caller's `#pure`, its untyped `self` and its impl's type and trait stayed in force inside an `#inline` body.
+  A `#pure` caller was warned about a call it does not make, and valid programs were refused: `self.m()` in an inlined
+  method of a scalar's `impl`, and a plain fn's own `self` parameter called from a method.
+- **Now** both compile, and a `#pure` fn is judged by its own calls (no decision needed: what the ordinary call says).
+- **Rows:** `crossos/inline_body_context.tcyr` (7; 6.7.22 does not compile it on any target), `inline_directive.sh` axis 5
+  and one mutant. Every other program compiled to the same bytes (875 of 875 `.tcyr`).
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-6 — a fn whose body holds inline asm is never inlined (lane inline, commit 7f47a9fb6)
+
+- **Was:** `#inline` on one, or a small generic with an asm body, ran the asm in the caller's frame: `[rbp - 8]`, the fn's
+  first parameter, read the caller's saved register, 0 where the argument was 5.
+- **Now (no decision needed: a wrong value)** it is an ordinary call, and `#inline` on it warns
+  `#inline ignored: body has inline asm`.
+- **Rows:** `inline_directive.sh` axis 2; one mutant.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-7 — an inlined call's arguments meet the call's cstring checks (lane inline, commit c4732136c)
+
+- **Was:** with `fn fc(s: cstring)`, `fc(65)` is refused and `fc(q)` with a `Str` q is warned, but not where fc had
+  `#inline` or was a small generic: the number was read as an address (SIGSEGV).
+- **Now (no decision needed: the ordinary call's rule)** both are said there too. ⚠ Newly refused, also where the body never
+  reads the parameter and the program ran: *passing integer literal 65 to 'fc' which expects a cstring (a POINTER, not a
+  number)*.
+- **Rows:** `inline_directive.sh` axis 6 (5 shapes); two mutants.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-8 — an inlined `return` of a one-word struct or a `Str` is the struct, not its address (lane inline, commit f36e8ce62)
+
+- **Was:** in a fn returning a struct of 8 bytes or less, `return gp();` with gp a `*S8` copies the struct; inlined, it
+  handed back the pointer. `return gt;` of an inline `Str` global gave its data word for its header. With `#inline`, and
+  from any small generic.
+- **Now (no decision needed: a wrong value)** both give what the call gives.
+- **Rows:** `crossos/inline_struct_word_return.tcyr` (12; 9 red on 6.7.22 on each of x86_64, aarch64, cx and PE).
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-9 — an inlined body's own frame addresses cost its caller no tail call (lane inline, commit 7c4d7becf)
+
+- **Was:** a fn that takes the address of a local makes no tail call after it. `&x` of an inlined body's own parameter or
+  local counted as the caller's, so each later `return f(..);` there was an ordinary call, and a recursion that ran in
+  constant stack overflowed it. 6.7.22 did it unasked, with a small generic or a vector parameter; IN-12 would have brought
+  it to every `#inline` that had been ignored.
+- **Now (no decision needed)** the body keeps its own mark. An argument's address is still the caller's.
+- **Rows:** `crossos/inline_keeps_tail_calls.tcyr` (15 here, 17 after IN-14), recursions a million levels deep; 6.7.22
+  overflows the stack on x86_64, aarch64, cx and PE.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-10 — a struct result passed through an inlined call is not written over (lane inline, commit fee323589)
+
+- **Was:** in `gid<i64>(idp(mk3(5)))`, with idp returning the `*S3` it was given, the frame slots of `mk3`'s result went
+  back to the caller before the body ran. The body's locals, or the caller's next ones, were written over the struct the
+  pointer still names.
+- **Now (no decision needed: a wrong value)** they stay taken when an argument passed their address, as after an ordinary
+  call.
+- **Rows:** `crossos/inline_temp_addresses.tcyr` (11; red on 6.7.22: 3 on x86_64, aarch64 and cx, 2 on PE).
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-11 — an inlined body's vector parameter is the value that was passed (lane inline, commit eedb98be9)
+
+- **Was, on x86_64 Linux alone, with no `#inline`:** three wrong values. A body that first wrote the caller's variable,
+  through a pointer or in a fn it calls, then read the new value through its own parameter; after `var r = a; r = b;` over
+  two vector parameters r's second word was stale; and the second word of a vector the body declared was given a register.
+- **Now (no decision needed)** the parameter is what was passed, as it was on PE, aarch64 and cx. IN-16 and IN-18 are two
+  more ways to the same wrong value.
+- **Rows:** `crossos/inline_vector_param_copy.tcyr` (13; 3 red on 6.7.22 on x86_64).
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-12 — `#inline` takes 6 parameters, `*T`, 64 tokens, `if` / `else`, early returns and locals (a1) (lane inline, commit c0e370c26)
+
+- **Was:** 2 parameters, none a `*T`, and one straight line of 32 tokens. A NaN-aware max, a clamp, a range check, an upwind
+  difference, a Horner step and every out-pointer vector helper stayed calls.
+- **Now (a1, agent default 2026-12-19):** up to 6 parameters, `*T` ones included, and a body of up to 64 tokens with `if` /
+  `elif` / `else`, early `return`s and locals. `switch` is taken, as it was. There is no `#inline(always)`. Past a1's text,
+  a method call (`c.at(i)`) and a generic's instance are inlined as a plain call is.
+- **What is still refused is called, and warned by its own reason** (a loop, a postfix `?` and any body with a local were
+  one text, *body has control flow or a var declaration*): more than 6 parameters, more than 64 tokens, a loop, a postfix
+  `?`, a defer or `secret var`, inline asm, an await, a struct parameter, defaults, an `async fn`, and, past a1's text, a
+  variadic fn, a struct result over 8 bytes (both silent before), locals over 512 bytes and an array with static storage.
+- **A fn whose ignored `#inline` compiled still compiles:** a call is an ordinary one where the copy has no room. That is
+  one nested deeper than three copies, one of a fn inside its own body, and those past 256 KB of copies in one fn. The
+  copies' jump targets no longer count against the fn's 1,023, and their frame slots are used again.
+- **Unasked inlining keeps its 2 parameters, 32 tokens and one straight line.** ⚠ One change there: a fn with a vector
+  parameter whose array has static storage is called now. Each copy had a buffer of its own, where the compiler warns *one
+  buffer shared by all calls*: two calls that each add 1 to it gave 1 and 1, and give 1 and 2.
+- **Measured (x86_64, instructions a call, the empty loop subtracted):**
+
+| helper | called | `#inline` | written out |
+|---|---|---|---|
+| NaN-aware max, 2 parameters | 70 | 60 | 54 |
+| Horner step, 3 parameters | 44 | 26 | 24 |
+| vec3 add through `*V3`, 3 parameters | 87 | 75 | 69 |
+| finite and above a bound, an `if` | 54 | 42 | 37 |
+| integer clamp, 3 parameters | 41 | 27 | 10 (another branch layout) |
+
+- **Limits that stay:** from about 100 copies of a branchy helper in one fn, that fn's own loops carry NOPs (25 -> 37
+  instructions an iteration in the case measured), because the NOP compactor leaves a fn alone past 1,023 runs.
+  Straight-line helpers do not reach it at 1,000 copies.
+- **Rows:** `crossos/inline_numeric_helpers.tcyr` (24: each helper against its plain twin, NaN, -0.0 and infinities
+  included); `inline_directive.sh` axis 2 (every refusal by its text) and axis 7 (the twin's 13 calls are 0), 10 mutants;
+  `jump_target_cap.sh` (1,100 inlined clamps, 900 branches among 900 clamps, 5,000 struct temps), 2 mutants; the gates that
+  quoted the old texts. The filed repro exits 0 (1 before).
+- Closes
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md).
+
+#### IN-13 — a derived array field's setter costs what its store costs (a2) (lane inline, commit 09c652b34)
+
+- `P_set_w(p, i, v)` has three parameters, so it was the one accessor still called inside a fn. It is inlined now, and
+  compiles to the `storeW(p + i * N + OFF, v)` written out. At top level an accessor is a call, as every fn is.
+- **Rows:** `derive_accessors_inlined.sh` axis 4, 38 -> 42 comparisons; one mutant.
+- Closes, with IN-3,
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md).
+
+#### IN-14 — rows and mutants for the tail calls and temps of an inlined call (lane inline, commit be1fb12d2)
+
+- **Tests only.** Two recursions a million levels deep, through a small generic and through an `#inline` fn in tail
+  position; axis 5 of `derive_accessors_inlined.sh` runs the files of IN-9 and IN-10 in each mode (12 -> 20 runs). Five
+  mutants are new, and one was declared again: it had begun to survive once `#inline` took bodies with calls.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-15 — 300 inlined table switches in one fn compile to the right values (lane inline, commit 84efb2cbf)
+
+- **A row and a comment.** The jump-target cap held a fn to 204 table switches, so the NOP compactor's guard at 256 of them
+  was called unreachable. Inlined ones are past that cap since IN-12, and the guard holds. `jump_target_cap.sh` runs 300.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-16 — a vector parameter that a vector builtin writes is read as written (lane inline, commit dfb430b18)
+
+- **Was, on x86_64 ELF and Mach-O, with no `#inline`:** `f64v_add(&a, &a, &b, 2);` twice in a body over its own parameter
+  `a` read the caller's variable both times: {11, 22} for {21, 42}. The same for f32v4, and after `f64v_sqrt(&a, &a, 2)`.
+- **Now (no decision needed: a wrong value)** the second operation reads what the first one wrote.
+- **Rows:** `crossos/simd_inline_param_provenance.tcyr` (8 red before); `simd_direct_form.sh` axis 10, one mutant.
+- Met with
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+  (no issue of its own).
+
+#### IN-17 — a vector call inside a fn that returns a large struct gives its vector (lane inline, commit f16b9d267)
+
+- **Was:** in a fn returning a struct over 16 bytes, an inlined `return r;` of a vector used the caller's result pointer.
+  The vector was copied into the struct being returned, 32 bytes into a 24-byte one, and the call's value was never loaded.
+  `f64v4_sqrt(a)` there gave three wrong lanes, and a local beside the result was overwritten. x86_64, aarch64 and cx; PE
+  never inlines a vector call.
+- **Now (no decision needed: a wrong value)** the call gives its vector, and the struct is written by its own `return`
+  alone.
+- **Rows:** `crossos/simd_value_return_binding.tcyr` group L (red before: 3 on x86_64, 3 on aarch64, 4 on cx, 0 on PE).
+- Met with
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+  (no issue of its own).
+
+#### IN-18 — a vector argument is the value passed, whatever a later argument writes (lane inline, commit cfdeb6de9)
+
+- **Was, on x86_64 ELF and Mach-O:** in `dbl(v, bump(&v))` the second argument writes v after the first was passed, and the
+  body doubled the lanes `bump` stored. **Now (no decision needed)** it doubles the ones that were passed.
+- **Rows:** `crossos/simd_inline_param_provenance.tcyr` (4 red before); `simd_direct_form.sh` axis 10, one mutant.
+- Met with
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+  (no issue of its own).
+
+#### IN-19 — a 256-bit operation on locals and a lane read cost what they name on x86 (a2) (lane inline, commit 9da9b65a6)
+
+- **Was:** `f64v_add(&r, &a, &b, 4)` on three `f64v4` locals stored three addresses and ran a loop of two turns, and so did
+  the `f32v_*` form on 8 lanes. `load64(&v + 8)` of a vector local took the vector's address, and an inlined lane reader
+  first copied the whole vector.
+- **Now (a2, agent default: same bits, order kept)** the operation is two packed operations with no address and no loop:
+  add, sub, mul, and div for f64. The destination may be an operand. A lane read is one load. Both are known by the code's
+  shape, never by a library name.
+- A particle-pair loop on `f64v4`: 292 -> 202 instructions a pair (159 with IN-20).
+- **Rows:** `simd_direct_form.sh` axes 9 and 10 (7 mutants); `crossos/simd_lane_build_and_read.tcyr`, new, which 6.7.22
+  passes too, so a red row is a wrong value.
+- Part D of
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### IN-20 — a vector built lane by lane is built in registers on x86 (a2) (lane inline, commit e8a59044e)
+
+- **Was:** every `_make` and `_splat` stored its lanes through the vector's address and read the narrow stores back as 16
+  bytes, which a processor cannot forward.
+- **Now (a2, agent default: same values, order kept)** a body that declares a vector, stores each lane once, in order, and
+  returns it is built in registers, inlined or called, whoever wrote it. One value in every lane is a broadcast, and a
+  written 0 takes no code. A lane left out, stored twice or out of order is the stores it was. Win64 returns a vector
+  through memory, so there it is written 16 bytes at a time.
+- **`lib/simd.cyr`:** the `_make`s, the splats and the pointer-form lane readers are `#inline`, but for `f32v8_make` (8
+  parameters) and `f32v8_splat` (its body is too long), which stay calls; the splats are written out as the shape.
+- **Measured (x86_64, instructions; without lane fxmm's part, which shortens the scalar arithmetic; cycles under load,
+  indicative only):**
+
+| loop | before | after | cycles |
+|---|---|---|---|
+| particle pair on `f64v4`: make, sub, mul, 3 lane reads | 292 | 159 | ~191 -> ~69 |
+| the same pair on f64 locals (not changed here) | 202 | 202 | ~60 |
+| `f32v4` column product, 4 splats a column | 1,308 | 368 | ~674 -> ~125 |
+| the same product, scalar (not changed here) | 2,396 | 2,396 | ~572 |
+
+- aarch64 and cx keep the stores and loads.
+- **Rows:** the new gate `simd_lane_build.sh` (four axes; 10 mutants here, 11 after IN-20r);
+  `crossos/simd_lane_build_and_read.tcyr` (88 at IN-21, 98 after IN-20r). 760 generated vector programs give the same output
+  by default, under `CYRIUS_IR=3` and under `CYRIUS_DCE=1`.
+- Part E of
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### IN-21 — a splat is inlined on x86 alone (lane inline, commit c45334618)
+
+- **Changed:** the five splats (`f64v2`, `f64v4`, `f32v4`, `i32v4`, `i64v2`) are `#inline` only under `CYRIUS_ARCH_X86`.
+  Elsewhere an inlined splat is its stores through an address and a wide load, and it ran slower inlined than called.
+- **aarch64, where only `lib/simd.cyr` changed (minimum of 8 runs, interleaved):** on the Apple machine the column loop 208
+  -> 160 ms and the pair loop 377 -> 374 ms; on the Raspberry Pi the pair loop 2.62 -> 2.42 s and the column loop 2.61 ->
+  2.75 s. That last one is 5 % slower, on a board that drifted by up to 20 % between sessions, so it is not settled. On cx
+  cxvm runs 3.2 % and 11.3 % fewer host instructions.
+- **Rows:** `crossos/simd_lane_build_and_read.tcyr`, a lane that reads a written 0.
+- [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+
+#### IN-22 — the value-form timing gate runs long enough to judge the direct form (lane inline, commit 3c5c4640a)
+
+- **A gate only.** The 48,000,000 calls of `simd_valueform_no_avx_transition.sh` fell from about 185 ms to 64, under the
+  gate's own floor of 100 ms. It runs 144,000,000; floor and bound are unchanged. Honest 99 – 101 %, a per-call AVX2
+  dispatch 726 – 815 %, three runs each.
+- [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+
+#### IN-20r — another fn's body inside a lane's value keeps its own locals (lane inline, review fix, commit 4e91a4fb3)
+
+- IN-20 hid the vector being built by its slot, and a generic's first instance, or a closure, emitted inside a lane's value
+  has slots of its own: one of its locals was refused as undefined, or a global of its name was read. The mark is saved with
+  the rest of the enclosing fn's state now. Never shipped.
+- **Rows:** 10 in `crossos/simd_lane_build_and_read.tcyr`; one mutant.
+- [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+
+#### IN-20r2 — aarch64's one-word fold drops the lane build's code position too (lane inline, review fix, commit 7115962b1)
+
+- IN-20 records a code position, and every peephole that takes code back has to drop such a record. Row A5 of
+  `aarch64_stack_shuttle_peepholes.sh` was red without it. Since the merge with lane fxmm the list is one for both backends.
+- [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md)
+
+#### IN-1r — an inlined body reads no type parameter of its caller's (lane inline, review fix, commit a1e5ab40f)
+
+- **Was, through 6.7.22:** with a struct `T` and an `#inline` fn that says `sizeof(T)` or `*T`, a call inside a generic
+  `g<T>` read the generic's T: 1 for 24 at `g<i8>`, with no diagnostic. A fn with a vector parameter did it unasked. **Now
+  (no decision needed: a wrong value)** the name is the struct.
+- **Rows:** 10 in `crossos/inline_body_names.tcyr`; one mutant in `derive_accessors_inlined.sh`.
+- Found by the lane's review, beside IN-1's
+  [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md)
+  (no issue of its own).
+
+#### IN-3r — an argument the body may not come to is evaluated, as a call's is (lane inline, review fix, commit 540a67ba5)
+
+- IN-3 read an argument in place even after `&&`, `||` or a `return`, so it was skipped when the body did not get there, and
+  one that faults (`100 / z` or `load64(z)` with z = 0) no longer did. There only a bare local or a literal is read in
+  place; anything else is copied before the body runs. Never shipped.
+- **Rows:** `derive_accessors_inlined.sh` axis 6 (13 probes, called and inlined) and two shapes of axis 4 (46 comparisons);
+  four mutants.
+- [2026-11-16-derived-accessor-costs-more-than-load-store.md](docs/development/issues/archived/2026-11-16-derived-accessor-costs-more-than-load-store.md)
+
+#### IN-5r — two mutation ledgers name what marks an inlined parameter now (lane inline, review fix, commit c0fd3ee47)
+
+- IN-5 replaced the fn that `silent_values_checked.sh` (M8) and `crossos/narrow_param_width.tcyr` name in their mutation
+  ledgers. Both name `_inl_bind_param` now, and each mutation was run again on x86_64: row R11 alone is red, and 3 `#inline`
+  rows. Text only.
+- Met with
+  [2026-11-11-inline-refuses-small-numeric-helpers.md](docs/development/issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md)
+  (no issue of its own).
+
+#### IN-23 — the bench census sees a check at the top of a long bench under pipefail (lane inline, commit 9dfb445a6)
+
+- **Fixed (a gate only), met by the lane gate:** row 8 of `bench_rows_pass_and_check.sh` piped `grep -v` into `grep -q`,
+  which leaves at its first match. Under `bash -eo pipefail` on a loaded box the first grep died of SIGPIPE, and 2 benches
+  of 27 read as unchecked. A self-test with a 20,000-line bench holds it.
+- No issue file. Met while closing
+  [2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md](docs/development/issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+
+#### inline lane — the lane gate
+
+At `9dfb445a6`, whose `src/` is `c0fd3ee47`'s:
+- **Fixpoint and seed-derive:** `build/cycc` is the fixpoint of the lane's src, 2,318,824 B (not committed: the integration
+  rebuilds it), and `scripts/seed-derive-cycc.sh` is OK.
+- **check.sh: not run in the lane**, so there is no summary line from it. In its place 181 gates ran (every one the lane
+  edited, and every one that names a changed fn, file or row), each under `sh` and under `bash -eo pipefail`, the 5 serial
+  timing gates alone after the rest: all green. `header_spellings_and_size.sh` skips without clang on `PATH` and passes with
+  it; `bench_rows_pass_and_check.sh` was red once under bash, which IN-23 fixes.
+- **Mutants:** 59 of 59 declared ones killed, in the six gates that hold them.
+- **Per-file exit codes:** the 24 `.tcyr` the lane added or changed, on x86_64, qemu-aarch64, cx and PE under wine, 96 runs:
+  89 green. The other 7 are red on the base as well: `exec_feed` under qemu (49 of 49 on pi), `process_deadline_tree` and
+  `regression_terminate_children` on cx, and four TLS files that cx refuses by name.
+- **Hardware:** `cross-os-selfhost.sh <host> crossos` with `CYRIUS_CROSS_OS_FULL=0`: `SELFHOST_OK` and `LIBTEST_OK` on ecb
+  (532 files), ach (532), pi (531) and cass (526).
+- **The filed repros, verbatim:** the `#inline` one exits 0; the accessor one counts 25.00 instructions and 2.00 branches
+  for each loop in 4 of 4 runs, and exits 0 in 3 of them (IN-3 says why).
+- **Not run in the lane:** the whole check.sh, the whole corpus on the hosts, agnos.
+- **For a bisect:** `c4732136c` (IN-7) does not build by itself; its new fn sits inside another, and the next commit,
+  `f36e8ce62`, moves it out.
+- **Filed:** nothing by the lane. What D33 moves to 6.8.0 is
+  [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+
+### Exact and shortest float text, `f32` parsing (lane ftext, wave 1)
+
+Branch `l6723-ftext` (cut from main `84e7ca6d1`), head `8fd69e30d`: five bites and five review fixes. Two agent defaults of
+2026-12-19 apply, neither the user's decision: a3 (the float printers live in a new opt-in file) and a4 (the f32 parsers' names
+and their answer, the binary32 pattern as an i64). One change was decided by nobody: FT-1, `f64_parse_ok`'s answer. Closes one
+issue, and one half each of two more, which lanes fnum and codec close. Nothing was filed. No `src/`, `bootstrap/`, `cbt/` or
+`programs/` change.
+
+#### FT-1 — `f64_parse_ok` answers 0 for text that starts with no number (lane ftext, commit efb00127f)
+
+- **Was:** any start of `n`, `N`, `i` or `I`, and a bare `.`, passed its check, and `f64_parse` read the text as 0. So `null`,
+  `north`, `Idle`, `n`, `i`, `.`, `-.` and `.e5` answered 1, with 0.0 in `*out`.
+- **Now:** 0, with `*out` unchanged. A number starts, after spaces / tabs and one sign, with a digit, with a `.` that has a digit
+  after it, or with `nan` / `inf` in any case. `.5`, `5.`, `1.5xyz`, `-NaN` and `-Infinity` answer 1 as before, and
+  `f64_parse` / `f64_parse_n` are unchanged.
+- ⚠ No user decision was taken on it. The fn's own comment promised 0 and an unchanged `*out` on a failure, and a check for a
+  digit or a NaN / Inf.
+- **Rows:** `crossos/float_parse_ok_gate.tcyr` (83; 30 RED on 6.7.22's parser), green on x86_64, qemu-aarch64, wine, cxvm, ecb,
+  ach, cass and pi. Met while adding `f32_parse_ok`, which shares the check; no issue file.
+
+#### FT-2 — `f32_parse` / `f32_parse_n` / `f32_parse_ok` and `f32_from_i64` / `f32_from_u64` round once to binary32 (a4) (lane ftext, commit f6922c445)
+
+- **Was:** `lib/math.cyr` read a decimal to an f64 only. `f32_from(f64_parse_n(s, n))` and `f32_from(f64_from(n))` round twice, and
+  differ from the nearest f32 wherever the f64 lands exactly halfway between two of them.
+- **Now:** Rust's `parse::<f32>`, C's `strtof` and Rust's `n as f32`, as the pattern in the low 32 bits. The grammar, the bounds and
+  the `_ok` flag are `f64_parse*`'s; `f32_parse_ok` stores 8 bytes. The same on every target:
+
+  | input | the two-step route | one rounding |
+  |---|---|---|
+  | `1.0000000596046448` | 0x3F800000 | 0x3F800001 |
+  | `3.4028235677973366e38` | 0x7F800000 (+inf) | 0x7F7FFFFF (f32::MAX) |
+  | `7.038531e-26`, serde_json's own text of 0x15AE43FD | 0x15AE43FE | 0x15AE43FD |
+  | 1152921573326323713, an i64 | 0x5D800000 | 0x5D800001 |
+
+- One scanner and one exact tier serve both formats: the f64 is narrowed unless it is a binary32 midpoint, and only there is the
+  decimal read again, off 24 bits. `f64_parse*` is bit-identical to 6.7.22's on 291,198 rows. `f32_from_u64` is beyond a4's four
+  names: the same double rounding at the other integer type.
+- The filed repro calls the two-step route itself, so verbatim it still prints its three rows and exits 1; the new fns give its
+  "nearest f32" column.
+- **Rows:** `crossos/f32_parse_correctly_rounded.tcyr` (651), green on the same eight; new gate `f32_parse_rustc_oracle.sh`
+  (280,000 rows recomputed by rustc; the two roundings differ on 27,624 parse and 2,145 integer rows; 5 mutants, all killed; exit
+  77 by name without rustc).
+- Closes [2026-11-12-no-f32-decimal-parse.md](docs/development/issues/archived/2026-11-12-no-f32-decimal-parse.md).
+
+#### FT-3 — `lib/float_text.cyr`: a float's exact text at any precision, Rust's `{:.N}` and `{:.Ne}` (a3) (lane ftext, commit 820cdaa46)
+
+- **New, opt-in:** `fmt_float_fixed(sb, x, decimals)` and `fmt_float_exp(sb, x, decimals)` append to a string builder the exact
+  value rounded once, half to even. The `_a` forms take an Allocator and answer -1, the builder unchanged, when it cannot grow;
+  the `_buf` forms return the byte count and touch exactly those bytes. `fmt_f32_fixed` / `fmt_f32_exp` take a binary32 pattern.
+- Bounds in bytes, N the decimals: fixed 311 + N for an f64 and 41 + N for an f32; exponent 8 + N and 7 + N.
+
+  | value, decimals | 6.7.22's `fmt_float_buf` | `fmt_float_fixed` |
+  |---|---|---|
+  | 2.5, 0 | `2.0` | `2` |
+  | 0.5, 0 | `0.0` | `0` |
+  | 0.0 / 0.0, 2 | `-nan` | `NaN` |
+  | 1e20, 1 | `1.0e+20` | `100000000000000000000.0` |
+  | f32::MAX, 2 | `3.40e+38` | `340282346638528859811704183484516925440.00` |
+  | 0.1, 20 | `0.10000000000000000000` | `0.10000000000000000555` |
+
+- `fmt_float` and `fmt_float_buf` print here what they printed. Their wrong last digit (0.15 at 1 decimal was `0.2`) is D4, lane
+  fnum's; the issue's "No value is wrong in the range most callers print" is not so.
+- A program that does not include the file pays nothing.
+- **Rows:** `crossos/float_text_fixed.tcyr` (852): the repro's eight values, bhava's 12.5 at 0 (`12`), falak's `{:.3e}`, tara's
+  `{:.2e}` / `{:.4e}`, f32s, DBL_MAX, 5e-324, 1080 decimals, signed zeros. `text/float_text_bounds.tcyr` (187): canaries at every
+  bound and a refused grow. New gate `float_text_rustc_oracle.sh`: 200,000 rows reformatted by rustc, 20,375 exact ties and 12,645
+  decade carries among them; 5 mutants, all killed. Beside them 541,743 rows against Python's exact text on x86_64, aarch64 and
+  PE, 125,943 on cx: no mismatch.
+- The printers asked for in
+  [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md);
+  lane fnum closes it.
+
+#### FT-4 — `freelist_thread_safe.sh` runs its lock-stripped probes until they show their race (lane ftext, commit 80e66f5e3)
+
+- **Was:** the gate ran each probe built on a stdlib with the locks removed once, and read an exit 0 as its own blindness. The
+  scheduler can run every round one after another: the large-cache probe missed its race in 6 of 40 runs on two CPUs and 38 of 40
+  on one.
+- **Now:** up to 20 runs, ending at the first that shows the race; a probe that never shows one still fails the gate. The shipped
+  freelist is judged as before. The gate only. Met running the gates; no issue file.
+
+#### FT-5 — `lib/float_text.cyr`: a float's shortest text that reads back, Rust's `{:?}` and `{}` and serde_json's (a3) (lane ftext, commit 3b46e633b)
+
+- **New:** `fmt_float_debug(sb, x)` is Rust's `{:?}` (`1.0`, `1e16`, `5e-324`), `fmt_float_display` its `{}` (`1`, never an
+  exponent) and `fmt_float_serde` serde_json's text (`1e+16`; `null` for a NaN or an infinity). Each has the `_a` and `_buf` forms,
+  and `fmt_f32_*` prints a binary32 with its own digits: `0.1`, where its value as an f64 is `0.10000000149011612`.
+- `fmt_float_digits_buf(x, buf, tie_even, exp)` / `fmt_f32_digits_buf`, beyond a3's names, give the digits and the first one's
+  decimal exponent. The tie rule is an argument because the two disagree: 2^-25 is `2.9802322387695313e-8` in Rust and
+  `2.9802322387695312e-8` in serde_json.
+- Bounds in bytes, f64 / f32: debug 24 / 19, display 327 / 48, serde 24 / 16, digits 17 / 9. Each is reached by a row.
+- The stdlib had no `{:?}` text, and `{}` and serde_json's needed `lib/bayan.cyr`. The search is bayan's method, exact integer
+  arithmetic, under private names, at about bayan's speed and not the Ryu-class speed the issue hopes for; a faster first tier
+  can go behind the same functions. `lib/bayan.cyr` is unchanged, so until a later bayan calls this file a fix to one copy is
+  owed to the other.
+- **Rows:** `crossos/float_text_shortest.tcyr` (2,344); `text/float_text_vectors.tcyr` (5,774 values reprinted by serde_json 1.0.154
+  and rustc 1.100.1); `float_text_bounds.tcyr` 187 -> 363. New gate `float_shortest_rustc_oracle.sh`: no name shared with
+  `lib/bayan.cyr`, in either include order, then 320,000 rows reprinted by rustc, 190 exact ties among them; 7 mutants, all killed.
+  Beside them 13,428,992 rows on x86_64, 600,000 each on aarch64 and PE and 160,000 on cx against the real serde_json and rustc:
+  no mismatch.
+- The printer half of
+  [2026-11-13-derive-debug-and-shortest-float-digits.md](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md);
+  `#derive(Debug)`, which closes it, is lane codec's.
+
+#### FT-3r — `fmt_float_buf` is described by the layout it keeps (lane ftext, review fix, commit 39414ab4e)
+
+- Five descriptions (lib/fmt.cyr, lib/float_text.cyr, the guide, the reference, the test's header) said the last digit can be
+  wrong, which D4 ends in this same release. They name the layout D4 keeps: at most 18 decimals computed and zeros past them, `N.0`
+  at 0 decimals, a signed `nan`, an exponent form from 1e20.
+- **Rows:** `float_text_fixed.tcyr` 852 -> 860: `nan`, `-nan`, and 3 * 2^-20 at 20 decimals, `...921900` from `fmt_float_buf` and
+  `...921875` from the exact form. Docs and rows only.
+- For [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+
+#### FT-5r — the shortest search's size comment states its bound (lane ftext, review fix, commit f4c8e619e)
+
+- The largest number built stays below 2^1082 (34 limbs of the 40 words); the comment said 2^1081. A replay of the digit loop over
+  about 157,000 values stores at most 1082 bits. A comment.
+- For [2026-11-13-derive-debug-and-shortest-float-digits.md](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### FT-3r2 — `float_text_fixed.tcyr`'s header gives the printers' frames as 1.6 KB (lane ftext, review fix, commit 2829ea41d)
+
+- They are 0x640 and 0x650 bytes, disassembled; the header said 11 KB. A comment.
+- For [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+
+#### FT-1r — `f64_parse_rounding.tcyr`'s `f64_parse_ok` group is labelled by what it checks (lane ftext, review fix, commit 3be37e34c)
+
+- It was called "gate is unchanged", which FT-1 made untrue; it points at `float_parse_ok_gate.tcyr` now. No assertion changed
+  (226). A label; no issue file.
+
+#### FT-5r2 — the coverage floors name `lib/float_text.cyr` and `lib/math.cyr`'s five new functions (lane ftext, review fix, commit 8fd69e30d)
+
+- `tests/data/coverage_floors.txt`: `lib/float_text.cyr 32/32` is new and `lib/math.cyr` goes from 53/53 to 58/58. Without the first,
+  `coverage_mode_corpus.sh` is RED: "no floor; add `lib/float_text.cyr 32/32`".
+- For [2026-11-12-no-f32-decimal-parse.md](docs/development/issues/archived/2026-11-12-no-f32-decimal-parse.md) and
+  [2026-11-13-derive-debug-and-shortest-float-digits.md](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### ftext lane — the lane gate
+
+Head `8fd69e30d`.
+
+- **Fixpoint and seed:** `build/cycc` is the fixpoint of the lane's src and the tagged binary. **Seed-derive:** not run, and not
+  owed: no `src/`, `bootstrap/`, `cbt/` or `programs/` change.
+- **check.sh:** not run in the lane, so there is no summary line; the merged tree's is in § The integration.
+- **Gates:** 24, each under `sh` and `bash -eo pipefail`: 48 runs, all exit 0. `gates_verdict_under_pipefail.sh`, RED earlier in the
+  lane on FT-4's flake and on two tools the bare worktree had not built, is among them. `coverage_mode_corpus.sh` counts 878
+  `.tcyr`, with lib core at 90.0 % against its floor of 89.7.
+- **Per-file exit codes:** the lane's seven `.tcyr` (six new, and `f64_parse_rounding`) on x86_64, qemu-aarch64, wine and cxvm: 28 of
+  28 exit 0.
+- **Hardware:** the same seven on ecb, ach, cass and pi: 28 of 28. `f64_parse_rounding` first read 2 failures on all four, because its
+  data files had not been copied there; with them it is 226 of 226. The compiler's self-host was not run on them by the lane.
+- Filed: nothing.
+
+### Local time, the agnos #116 wrapper (lane tz, wave 1)
+
+Lane tz, wave 1: branch `l6723-tz` (cut from `84e7ca6d1`), two bites and six review fixes; lane head `eca2466ef`, merged
+`f88399692`. It closes two issues. Neither needed the user's decision; two agent defaults apply, a5 (local time) and a6
+(the names of the agnos wrapper). Nothing under `src/`, `bootstrap/` or `build/` changed.
+⚠ No agnos host exists: every agnos answer below is the scripted fake kernel's (tests/fixtures/agnos_sctrace.cyr).
+
+#### TZ-1 — `lib/chrono_tz.cyr`: local time (a5) (lane tz, commit 6a16d3c9a)
+
+- **Was:** `lib/chrono.cyr` has only UTC. The one zone reader, the bayan fold's `bayan_tz_*`, had no abbreviation, no
+  local to epoch direction and no Windows zone, read every zone file as UTC on cx, and added 375 KB to a small program.
+  So kriya's `date`, `ls -l`, `stat` and `touch -t` print and read UTC.
+- **New, opt-in:** `include "lib/chrono_tz.cyr"`; `lib/chrono.cyr` is unchanged and stays UTC. `tz_load()` reads `TZ` as
+  glibc does: unset is `/etc/localtime`, empty is UTC, else a TZif file (versions 1 to 4; a path, or a name under
+  `$TZDIR` or `/usr/share/zoneinfo`), else a POSIX TZ string. It answers 0 for UTC, which every call takes, so a host
+  with no zone data needs no `#ifdef`.
+- `tz_offset_at(tz, epoch, out)` gives the offset, the daylight flag and the abbreviation (`%z`, `%Z`), `tz_date_at` the
+  local date, and `tz_epoch_from_local` the way back. `tz_load_spec`, `tz_parse_tzif` and `tz_parse_posix` read a zone
+  the program names or holds; they, `tz_load` and `tz_free_a` take an Allocator in their `_a` form. 12 functions, and
+  `TZ_ERR_INVALID` (-1) and `TZ_ERR_GAP` (-2).
+- **a5, an agent default, not the user's decision:** a local time that happens twice is the first of the two, the
+  earlier offset's; one the clock skipped is `TZ_ERR_GAP` with the out word kept, as GNU `touch -t` refuses it; no zone
+  data is UTC; a set-id program ignores `TZ` and `TZDIR` and reads `/etc/localtime` (`AT_SECURE` on Linux, or a real id
+  that is not the effective one; macOS has the ids alone). glibc would take a `TZ` that names a system zone there. A
+  spec such a program itself passes to `tz_load_spec` may name only `/etc/localtime` or a file under
+  `/usr/share/zoneinfo`.
+- **Per target:** Windows with `TZ` unset is the system zone, converting as Windows does, and its abbreviation is the
+  long, localized name (`Pacific Standard Time`). Windows has no `Area/City` files, so such a name is UTC unless `TZDIR`
+  names a directory of them. agnos takes a POSIX string, else UTC. cx reads its host's files.
+- **Untrusted input:** a zone file must be a regular one of 1 to 65,536 bytes and is opened non-blocking, so a FIFO, a
+  device or a huge file in `TZ` is UTC at once. A TZif file's counts are checked against its length before anything is
+  read.
+- **The filed figure:** 1751328000 in America/New_York is 2025-06-30 20:00:00 -0400 EDT on x86_64, qemu-aarch64, pi,
+  ecb, ach and cx. There was no API for it.
+- **Against the system's own conversion:** Linux, 610 zones (the host's files and 11 strings), 947,099 instants and
+  682,663 local times, none different from glibc. Windows, 144 zones from 1970 to 2045 on cass, none different from
+  `SystemTimeToTzSpecificLocalTimeEx`. With automatic daylight time off but the change dates still set, a state
+  `GetDynamicTimeZoneInformation` never returns, 4 zones differ in the hours between 00:00 UTC and local midnight on
+  January 1.
+- **Size:** a small x86_64 program with `chrono` and `io` is 108,440 B, with `chrono_tz` 124,928 B, and 37,504 B under
+  `CYRIUS_DCE=1`. On Windows a load costs one registry read (about 80 us on cass) for each year the zone's rules cover;
+  a lookup makes no call.
+- **Differences from glibc:** text after a complete TZ string, or a rule with no end date, is refused (UTC) where glibc
+  keeps the part before it; the leap seconds of a `right/` file are skipped. TZ-1r2 names a third.
+- **Rows:** tests/tcyr/crossos/chrono_tz.tcyr (x86_64 and pi 184, ecb and ach 181, qemu-aarch64 177, cass 191, wine 185,
+  cx 171); crossos/chrono_tz_set_id.tcyr, a real set-group-id run that needs no root (x86_64 and pi 7, ecb and ach 6; a
+  named skip elsewhere); axis 24 of `agnos_peer_fake_kernel.sh` (4 rows); fuzz/chrono_tz.fcyr, 120,000 hostile inputs
+  against a page no one may read, 0 wrong.
+- **Mutations:** 33 of the module, 32 RED (the Windows ones on cass, the macOS id check on ecb). The path's stat skipped
+  is green on Linux, where the open file is checked again, and RED in the agnos axis.
+- **Not run, by name:** real agnos hardware; six zones' Windows rows under wine, whose own conversion differs from
+  Windows' at a new year (cass runs them).
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-2 — agnos: `sys_boot_kernel(op, fd)`, boot_kernel#116 (a6) (lane tz, commit 607ea0a98)
+
+- **Was:** agnos 1.57.20 installs a kernel on its boot partition through #116, and the peer had no name for it. A
+  program wrote `syscall(116, ..)` by hand, and a two-argument one hands the kernel a stale a3: after a 7-argument call
+  `syscall(116, 1, 9)` reaches it as `116 1 9 3 0`.
+- **New:** `sys_boot_kernel(op, fd)`, which passes a3 and a4 as zeros (`116 1 9 0 0`), `SYS_BOOT_KERNEL`, and the enums
+  `BootKernelOp`, `BootKernelState` and `BootKernelErr`. `BKO_STATE` answers a word of `BKS_*` bits, negative only on a
+  kernel before 1.57.20: test a bit, never the whole word. `BKO_INSTALL` writes the kernel in an open regular file to
+  the boot partition and answers 0 or the negative of a `BKE_*`.
+- No operation confirms a kernel, as the filing asks: the kernel confirms itself once the system has come up.
+- The names are the filing's (a6, an agent default, not the user's decision).
+- **The fake kernel** answered 0 to #116 in every mode, which is a 1.57.20 kernel's answer. It answers -1 now, in every
+  mode but the new `k1720`.
+- **Rows:** axis 25 of `agnos_peer_fake_kernel.sh` (12 rows) and two in axis 5 of `syscall_wrapper_pass.sh`. The filed
+  repro, with the one-line `exit` it needs, stopped the build (`undefined variable 'BKO_STATE'`); it exits 0 on the fake
+  1.57.20 kernel and 1, its own "before 1.57.20", on the fake 1.57.18 one. Mutant `bootk_zeros`, the zeros dropped, is
+  declared in the gate's header and killed by its named row.
+- No `tests/tcyr/crossos/` file: the guide's recorded exception for agnos-only wrappers names this one now.
+- **Not run, by name:** a live agnos kernel. Only one can show the kernel written to the boot partition and read back,
+  the trial boot, the fallback to the previous kernel, a real refusal, and an older kernel's real -1.
+- [docs/development/issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md](docs/development/issues/archived/2026-12-11-agnos-sys-boot-kernel-116-peer.md)
+
+#### TZ-1r — a local time past an end of i64 is `TZ_ERR_INVALID`, not a gap (lane tz, review fix, commit 7a59b028c)
+
+- In a zone that is not UTC, any other offset of the zone that still gave an instant turned "there is no epoch" into
+  `TZ_ERR_GAP`. The offset in force at that end of i64 decides now. A real gap in i64's last hour, whose standard
+  reading is past i64, stays `TZ_ERR_GAP`.
+- **Rows:** 8 in chrono_tz.tcyr, 3 of them RED before; the real gap's row is RED with the check dropped. Never shipped.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-1r2 — the stdlib reference names the third difference from glibc (lane tz, review fix, commit e3263e6c7)
+
+- A string that names daylight time with no dates (`XST8XDT`) keeps its own offsets and names past the last transition
+  of `posixrules`, where glibc answers that file's zone (`EDT`). Docs only.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-1r3 — the stdlib reference's coverage note re-derived (lane tz, review fix, commit 91f1e87d2)
+
+- It still gave 6.7.9's figures, 63 of 106 modules. On the lane's tree 66 of the 111 `lib/*.cyr` modules have a section
+  and 45 do not: 12 folds in 13 files, 26 platform peers and six `tls_native_*` splits. Docs only.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-1r4 — the issue's "nobody upstream" carries a dated correction (lane tz, review fix, commit c1ae37393)
+
+- It was true when filed and went stale on 2026-12-07, when bayan 1.11.2 began to read zones. The correction names what
+  bayan's reader lacked. Docs only.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-1r5 — the migration page has the `lib/chrono_tz.cyr` block (lane tz, review fix, commit 8b9697c62)
+
+- It names the opt-in include, the public names, and how a program that prints UTC moves to local time. Docs only.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### TZ-1r6 — axis 24's two mutants are declared, so the driver replays them (lane tz, review fix, commit eca2466ef)
+
+- `tz_open_any` and `tz_env_unread` were prose beside the axis. They are `# mutant:` lines in the header of
+  `agnos_peer_fake_kernel.sh` now: `programs/dev/mutate.cyr` kills 4 of the gate's 4, each by its named row.
+- [docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md](docs/development/issues/archived/2026-11-03-chrono-has-no-local-time.md)
+
+#### tz lane — the lane gate
+
+On `eca2466ef`. The review raised seven must-fix items: the six commits above and one line of the lane's own notes.
+Nothing was filed or staged.
+- **Fixpoint:** `build/cycc` equals cycc(src), 2,281,552 B, the size before the lane too. **Seed-derive:** not run, and
+  not owed: nothing under `src/`, `bootstrap/` or `build/` changed, and the two `lib/` files the compiler includes
+  (`alloc`, `vec`) are untouched.
+- **check.sh:** not run in the lane, so it has no summary line here; the integration runs it on the merged tree.
+- **Gates:** 64, each under `sh` and `bash -eo pipefail`: 128 runs, 128 exit 0, none skipped.
+  `gates_verdict_under_pipefail.sh` and `coverage_mode_corpus.sh`, which run other gates or the whole corpus, were left
+  to the integration's check.sh.
+- **Per-file loop:** the lane's two `.tcyr`, not the whole corpus. chrono_tz.tcyr: x86_64 and pi 192, ecb and ach 189,
+  qemu-aarch64 185 (1 not run), cass 199 (2), wine 193 (8), cx 179 (2). chrono_tz_set_id.tcyr: x86_64 and pi 7, ecb and
+  ach 6, qemu-aarch64 2 (1 not run), a named skip on cass, wine and cx. 0 failed, every exit code 0.
+- **Hardware:** those two files on ecb, ach, cass and pi. The lane records no self-host leg on the hosts; nothing the
+  compiler is built from changed.
+- **Also:** fuzz/chrono_tz.fcyr 120,000 inputs, 0 wrong; `api-surface` equals its snapshot (6,876 public fns); `cyrdoc`
+  finds all 12 new functions documented.
+
+### Enums that carry their data inline: `enum E: union` (lane enum, wave 2)
+
+Branch `l6723-enum` (cut from `cdbaeb42d`; head `84e1e7246`, merged `4ffe68726`), 23 commits of the lane's own: fifteen
+bites in three units (E1: EN-1 – EN-5; E2: EN-6 – EN-12; E3: EN-13 – EN-15) and eight review fixes. It ships stage 1 of
+[the data-carrying enum variants proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md):
+the declaration, the layout, the constructors and the `match`. Stage 2, the derives, is lane codec's. It closes one issue
+file, `for x in` over a value that is no vec.
+
+The user's decisions here are D12, D13, D14, D17, D18 and D19 (2026-12-19); a7 – a10 are agent defaults and not the
+user's. Where what shipped departs from the proposal's text:
+- a one-word payload is bound as the value, not as a pointer (its rule 8; D17);
+- a call's result can be matched inside a fn (its rule 11 refused it; a9);
+- a `: stack` enum's payload-less `None() =>` stays valid (its rule 12 refused it; D14);
+- a tuple payload is refused (its rule 2 took one), as a union's field is;
+- an untyped parameter given a value of E takes its first word, the tag, as it does of any struct (its rule 11 refused it).
+
+cycc 2,281,552 → 2,337,544 B at the lane's head (+55,992). No frame, heap or IR change.
+
+#### EN-1 — `for x in` over a slice, or any value that can be no vec, is refused by name (lane enum, commit fcec5ad49)
+
+- **⚠ Changed (D12 and D13, the user, 2026-12-19).** Each compiled with no message as a walk of a vec. The filed struct,
+  `i32`, `u128`, `f64` and slice exited 139 on x86_64 and aarch64, and on cx ran on to a wrong exit (0 or 1). A `Str` ran
+  `len` times over eight bytes each, on all three. Now each is one error at the collection, no binary, the same on the
+  x86_64, aarch64, cx and PE compilers:
+  - `` `for .. in` walks a range or a vec, and 's' is a slice - write `for i in 0..s.len { .. s[i] .. }` ``
+  - `` `for .. in` walks a range or a vec, and 'q' is the struct 'Q' ``
+  - `` `for .. in` walks a range or a vec, and 't' is an i32 - write `for i in 0..t { .. }` to count to it ``
+- The value's type is what counts: a local, a parameter, a global, a capture, a field, an element, `*p`, a call, a method,
+  an operator's result and a generic's instance (once) are judged alike. The loop variable adds no error in the body, and
+  the next statement reports its own.
+- **⚠ Beyond the decisions' text,** agent defaults that extend them:
+  - an integer constant (a literal, a const, an enum constant, `sizeof`, `offsetof`), a string literal and a vector value;
+  - a one-word struct whose word can hold no address: under 8 bytes, or only an `f64`, a `bool`, a `Str` or narrower
+    fields;
+  - `for x in &s` over a slice whose elements are not 8 bytes. Each step read 8 bytes, so two `u8`s of 1 summed to 1.
+- **Walked as before:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, an enum-typed variable,
+  a one-word struct that may hold a vec's address, `&s` over 8-byte elements, and `&hdr` of a vec header kept in a struct.
+- **Not judged:** an integer operator's result (`k + 1` with `k` an `i32` is an `i64`), `&x` of a scalar, an if expression
+  with integer branches, and, under `--syntax-only` (`cyrius lint`), a struct-typed field and `*p` of a struct.
+- **Rows:** `misread_forms_refused.sh` G1 – G63, GV1 – GV32 and LG1 – LG4 (346 → 731 rows, 26 new mutants). With EN-1r
+  in, 1,252 sources of the tree compile on x86_64 to the same bytes and diagnostics as before the lane, so nothing in it is
+  over-refused.
+
+[docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
+
+#### EN-2 — a `match` arm that calls its variant is refused, with the arm to write (lane enum, commit c5f99b4ad)
+
+- **⚠ Changed (D14, the user, 2026-12-19).** `Rect(w, h) =>` was an expression. Over a boxed enum it built a new box at
+  each test and never matched: a Rect took `_`. Over a `: stack` one, `Pt(x) =>` matched on the tag and left `x` as it was.
+  The same on x86_64, aarch64 and cx. Now it is one error at the arm:
+  `` a match arm names a variant, and `Rect(w, h)` calls its constructor - write `Rect =>`; a box b has its tag at load64(b) and its payload from load64(b + 8) ``.
+  For a `: stack` payload the tail is `` the payload is v of `var t, v = ..;` ``.
+- **Refused:** an arm with names, literals or no arguments on a payload variant, and a boxed enum's `None() =>`; in any
+  parentheses, as `E.V(..)`, in a closure, nested, at top level, with the enum below the match. `lib/result.cyr`'s
+  `Ok(v) =>` and `Err(e) =>` are such arms. The names it would have bound add no error in the arm's body.
+- **Still an arm:** a `: stack` enum's payload-less `None() =>`, which returns its tag; a plain fn's or a method's call; a
+  constructor inside a larger value (`load64(Circ(4)) =>`).
+- **⚠ Beyond D14's text** (agent default): a plain member's `A(x) =>` gets the same refusal, worded "is a call". With `x` not
+  in scope it was already refused, as an undefined variable.
+- **Rows:** new gate `variant_call_arm_refused.sh`, A1 – A20 and K1 – K10 (120 rows, 12 mutants), on the four compilers.
+
+The arm refusal (rule 12) of [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-3 — a match arm is counted by the variant it names, written `B`, `(B)` or `E.B` (lane enum, commit 3ad97f83b)
+
+- **Warnings only; no decision needed: nothing compiles or computes differently.** The coverage and duplicate checks looked
+  up an arm's first token. `(B) =>` and `E.B =>` named no variant, so a complete match with one was "covers 2 of 3
+  variants", a match written with `E.A`, `E.B` alone was never checked, and a second `E.A =>` was no duplicate. `A + 1 =>`
+  counted as A, and so did an arm naming a local that hides it.
+- A match written with `E.A` arms can draw its first "non-exhaustive match" warning. None in the tree does.
+- **Rows:** `variant_call_arm_refused.sh` C1 – C11 (120 → 164 rows, 15 mutants).
+
+Met with D14; no issue file.
+
+#### EN-1r — `for x in callptr(&g)` with an f64 `g` is refused as the direct call is (lane enum, review fix, commit e5d6d027d)
+
+- Two guards kept a call's float type from being read when it might be its last argument's. A call resets that type
+  already, so they caught nothing, and the one on an indirect call dropped a known callee's declared float. Both are gone.
+- **Rows:** `misread_forms_refused.sh` G31b, G31c (739 rows, 67 mutants).
+
+[docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
+
+#### EN-4 — unit E1's comments fit the line width (lane enum, commit 355e21967)
+
+- Comments and one continuation line; cycc is byte-identical.
+
+No issue file.
+
+#### EN-5 — the arm gate holds an arm that opens with a constructor and goes on (lane enum, commit 0cf24ca14)
+
+- `Pt(7) + 0 =>` is a larger value, not a call of the variant, and compiles. The mutant that refuses it
+  (`larger_value_refused`) had survived; row K11 kills it (168 rows).
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-6 — aarch64 returns a struct of 64 KB or more by value (lane enum, commit 892361cbb)
+
+- **Fixed (no decision needed: valid cyrius was refused on one target).** The return copy's byte count was one MOVZ, 16
+  bits, and a larger struct was refused there by name, *struct return by value: struct >= 64 KB pending Phase 2c*. x86_64,
+  PE and cx returned it. The count is MOVZ + MOVK past 16 bits now, and the refusal is gone.
+- **Rows:** new `tests/tcyr/crossos/struct_return_over_64k.tcyr`, 5 / 5 on x86_64, aarch64 (qemu), cx, PE (wine), ecb, ach,
+  cass and pi.
+
+Met with the inline enum's constructors; no issue file.
+
+#### EN-7 — `enum E: union { V(T); W(); }`: a tag and a payload stored inline (lane enum, commit 73b9a5ddd)
+
+- **New (the user's D19, 2026-12-19, for one payload type per variant; a7 and a8, agent defaults, for the spelling and the
+  cleared bytes).** `enum E: union` was *expected stack, got union* on every target, so no program changes. Nothing
+  allocates: the value is an i64 tag at +0 and the payload at +8, and `sizeof(E)` is 8 + the largest payload, packed.
+- **`V(x)` and `W()` build a value;** the bytes past the payload are 0. E is a struct wherever a type is read: a local, a
+  parameter, a return, a field, an array, a copy, `impl E`. `e.tag` reads the tag. `V` alone is the tag, an integer.
+- Each constructor is an ordinary fn, written as tokens after the enum's `}`, so there is no backend code for it. Its name
+  is the variant's, never prefixed by `mod` nor made `private` (a14).
+- **Refused by name, one error each on the four compilers:**
+  - in the declaration: no variant with a payload; a bare member (*declared `W()`*); several types or named fields in a
+    variant (D19: *name a struct that holds them*); type parameters; E inside itself by value, through a generic too; an
+    inline array, tuple, slice, `u128`, `dyn` or vector payload; an unknown type or one declared below; two variants of one
+    tag or one name; E declared again with other variants, or over a struct;
+  - in use: a literal `E { .. }`, a store to `.tag`, `?` on a value.
+- **Agent defaults nobody named:** a variant's bare name where a value of E belongs is *'W' alone is a tag, not a value of
+  'E' - write `W()`* (EN-7r finishes it); an enum whose value would not fit a fn's frame (about 120 KB) is refused, with `*T`
+  as the advice; two inline enums that share a variant name are an error, one constructor per name.
+- `enum E: foo` says *expected stack or union*. `cyrius lint` takes a payload type that another file declares.
+- **Rows:** new `crossos/inline_enum_layout.tcyr` (51) and `inline_enum_values.tcyr` (36 here, 48 at the head), all green on
+  x86_64, aarch64 (qemu), cx, PE (wine), ecb, ach, cass and pi; on x86_64 also under DCE, IR=1, IR=3, bounds, poison and PIE,
+  and with frame trimming, reload elimination or the register picker off. New gate `inline_enum_refused.sh` (352 rows and 32
+  mutants here, 595 and 74 at the head).
+- ⚠ Under `CYRIUS_MONOMORPH=0` one layout row fails by that mode's own rule: a `Box<i32>` is its i64 base there.
+- With EN-8 and EN-9 in, 1,771 compiles of the tree's programs (x86_64, and `crossos/` on aarch64) against the compiler
+  before this unit: exit status, bytes and diagnostics, 0 differ.
+
+Stage 1's declaration, layout and constructors, of
+[the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-8 — the closure gate's `for x in` row walks a global, not the literal 10 (lane enum, commit b94135c30)
+
+- `closure_declared_names_not_captured.sh` was red on three legs since EN-1, which refuses `for x in 10`. Row IC1 walks a
+  global that holds 10: 168 / 168.
+
+[docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
+
+#### EN-9 — a struct field refused as an argument no longer hides the next statement's error (lane enum, commit 664d452b6)
+
+- **Diagnostics only.** `s(h.b); t(7);` with both calls wrong reported the first alone: the refusal left the panic latch set
+  past its own `;`, and the resync stepped over the second call. Both are reported now. The same loss for a whole struct,
+  `s(b); t(7);`, was lane inline's file; the lane's one-line patch was applied at that lane's merge (`e358a233d`).
+- **Rows:** `in_sync_refusal_next_statement.sh` FA1, FA2 (floor 480 → 490).
+
+Met with the inline enum; no issue file.
+
+#### EN-10 — the arm gate's `own_fn_refused` mutant follows the line EN-7 changed (lane enum, commit 04bfb882f)
+
+- The mutant's anchor alone; no row changes.
+
+No issue file.
+
+#### EN-11 — the inline enum gate's K4 holds a local's address too (lane enum, commit d4cb2cf69)
+
+- The mutant `hidden_constant_refused` had survived the gate's first run. K4, a local that hides a variant's name, now passes
+  an address as well as a value, and kills it.
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-12 — the compiler has no `jmp +0` more than its ceiling (lane enum, commit e0619b6e0)
+
+- EN-7's lookup of a constructor's variant returned a call from inside its loop, which left a `jmp +0` in cycc: 66 over
+  `jmp_to_next.sh`'s ceiling of 65. It returns a variable.
+
+No issue file.
+
+#### EN-13 — `match` over an inline enum reads the tag and binds the payload, `V(x) =>` (lane enum, commit 33fab2926)
+
+- **New (the user's D17 and D18, 2026-12-19; a9, an agent default, for a call's result).** A `match` over a value of E was *a
+  struct value cannot be used as an integer*, and over a `*E` such an arm was EN-2's refusal. It reads the tag once now, and
+  `V(x) =>` names the payload for that arm.
+- **D17:** a payload of one word (a number, a `bool`, a `cstring`, a `Str`, a `Vec`, an enum, a pointer) is the value itself,
+  a copy. A struct's or a union's is a pointer into the subject, so `x.v = 1.0` updates it. `x` has the type a declaration
+  would give it.
+- **The subject** is a local, a parameter, `self`, a global, a capture, a field, `*p`, a `*E`, `&e`, or in a fn the result of
+  a call or a method, kept in the frame. An if expression is one only at 8 bytes (EN-13r).
+- **The arms** are E's variants. `V =>`, `W() =>` and `V(_) =>` test the tag alone; `E.V(x)` and `(V(x))` are the same arm. A
+  variant's name is looked up in E, whatever local or enum shares it.
+- **Refused at the arm, one error each:** `V()`, `V(a, b)`, `V(5)`, `W(x)`, another enum's variant, an unknown name, an
+  integer or an expression. A call's result as the subject is refused at top level.
+- **D18:** a variant left out with no `_ =>` is a warning, and under `--strict` an error, over the value or over `e.tag`. A
+  plain, boxed or `: stack` enum's match stays a warning there.
+- **Rows:** new `crossos/inline_enum_match.tcyr` (53 here, 54 at the lane's head), green on the four local targets and on
+  ecb, ach, cass and pi; `inline_enum_refused.sh` groups M, V, N and K13 – K16 (352 → 471 rows); 3 mutants in new
+  `tests/data/mutants/inline_enum_match.txt`. The guide has both the form and the match.
+
+Stage 1's match, of [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-14 — at top level `var g: P = (mk());` is refused as `var g: P = mk();` is (lane enum, commit 92a58ac99)
+
+- **⚠ Changed (no decision needed: it crashed, and the unwrapped call was already refused).** A struct result of 9 to 16 bytes
+  in parentheses compiled, before and after the first statement, and the first field read was a SIGSEGV (x86_64). Now:
+  *'mk' returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn*.
+- **Messages:** after the first statement the unwrapped call's refusal stood at the `=` and stands at the call.
+  `syscall(60, mk())` with over 16 bytes was two errors at one place and is one. `mk() + 1` with no `P_add` said "the left
+  operand of 'struct'", the program's first word, and says "of the operator".
+- **Rows:** `struct_result_type_refused.sh` SW21 – SW24 (floor 753 → 757).
+
+Met with the inline enum; no issue file.
+
+#### EN-15 — a variant's constructor initialises a global, `var g: E = V(5);` (lane enum, commit e39f6f1ba)
+
+- **New (a10, an agent default).** It was *a struct result needs storage in a fn's frame*. `var g: E = V(5);` and
+  `var g = V(5);` work before and after the first statement, in a block and in parentheses. ⚠ Beyond a10's text: a top-level
+  `g = V(6);` and a `for` step's work too.
+- The call runs in the frame a top-level indirect call already opens and is copied into the global; no emitter changed. Any
+  other fn's struct result stays refused there, and so does a constructor's call as an argument, a field's value, `*p = V(5)`
+  or a match subject.
+- **Rows:** `inline_enum_values.tcyr` (36 → 48), green on the eight targets; `inline_enum_refused.sh` group G and K17 – K19
+  (471 → 507 rows).
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-7r — a variant's bare name is refused wherever a value of the enum belongs (lane enum, review fix, commit eb6f54152)
+
+- EN-7 refused it in a fn's declaration, assignment, argument, `return`, field and `*p`. Ten more forms compiled and crashed,
+  or changed the tag and kept the old payload: `var g: E = W;`, `g = W;` at top level and in a fn (also over a global that
+  holds an address), a top-level `for` step, `e + W`, and each branch of `if (c) { W } else { V }` as any of these.
+- Each value is judged before it is parsed, so a refused branch is not also "branches differ in type". Over 8 bytes the
+  branch's message says to write `W()` in an if statement: an if expression gives no struct over 8 bytes.
+- **Left as they are:** `W + e`, since no operator fn is picked by an integer left operand, and a tag stored into a `*E`, the
+  warning every `*T` gives.
+- **Rows:** `inline_enum_refused.sh` T12 – T22, K20 – K23 (507 → 567 rows); 14 mutants new or re-anchored.
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-1r2 — `for x in` over an inline enum is refused at every size, and so is its tag (lane enum, review fix, commit 5bcfb9d33)
+
+- An inline enum of 8 bytes (no payload has a size) was taken for a one-word struct that may hold a vec's address, and
+  `for x in e.tag` for an i64 that may: both compiled and crashed. They are *the enum 'E'* and *the tag of the enum 'E'*
+  now. A larger one, refused before, was called "the struct 'E'".
+- **Rows:** `misread_forms_refused.sh` G64 – G72 and two run rows (739 → 783); 3 mutants.
+
+[docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md)
+
+#### EN-7r2 — a refused variant is one error (lane enum, review fix, commit 1cade96be)
+
+- **Diagnostics only.** A refused constructor was entered as a fn with no return type, so `f(&e)` was "a pointer of another
+  depth" and `return V(1);` a wrong return class. It returns the enum now, and stands down where top level refuses a struct
+  result. A refused redeclaration's own variants were "undefined function", and a local of an enum refused as too large for
+  a frame added "too many stack slots". Neither is said any more.
+- **Rows:** `inline_enum_refused.sh` D33 – D37, P11, P12 (567 → 595 rows); 5 mutants.
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-13r — the guide's `match` subject is an if expression of 8 bytes only (lane enum, review fix, commit c98b66299)
+
+- The guide, the test's header and a comment promised a subject no if expression can give: its branch is no struct over 8
+  bytes. The guide gives the form to write, `var p: *E = if (c) { &a } else { &b };` and then `match p`, and a row runs it
+  (`inline_enum_match.tcyr`, 53 → 54).
+
+Under [the proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md).
+
+#### EN-13r2 — a comment names `_eu_arm` (lane enum, review fix, commit 29635b04c)
+
+- The fn that writes an arm's declaration. Comment only.
+
+No issue file.
+
+#### EN-15r — the global census names `_gci_reg` (lane enum, review fix, commit e78b754c5)
+
+- EN-15 moved the registration of a top-level struct global out of `_gci_toplevel`, and `hidden_temp_census.sh` axis 5 still
+  listed the old fn. Both callers are top level only. Found red by the lane gate.
+
+No issue file.
+
+#### EN-13r3 — an arm over an inline enum asks whether its variant is a constant before it reads the value (lane enum, review fix, commit 84e1e7246)
+
+- `enum_negative_value.sh` axis 5c holds every read of the constant table to that test, and EN-13's arm had none. What
+  compiles and what it computes are unchanged. Found red by the lane gate.
+
+No issue file.
+
+#### enum lane — the lane gate
+
+At `84e1e7246`. Nothing under `build/` was committed on the lane.
+- **Bootstrap:** `build/cycc` is the fixpoint of the lane's src, 2,337,544 B. Seed derive: OK.
+- **check.sh: not run on the lane** (the integration runs the one full suite). Instead 116 gates, those the lane edited, those
+  naming a fn it changed and those that read the guide or the source's shape, each under `sh` and `bash -eo pipefail`: 232
+  verdicts, 230 green.
+- **The two that were not green** are `coverage_mode_corpus.sh` in both shells, 2 of its 22 rows
+  (`crossos/fdlopen_dynlib_decline.tcyr`, `platform/fdlopen_trusted.tcyr`). The lane's base fails the same two in the same
+  wrapper, an unprivileged user namespace where root's files read as uid 65534 and fdlopen trusts root's alone. The gate was
+  not seen green on the lane; its verdict is § The integration's.
+- **Mutants:** 110 of 110 killed by their named rows on `29635b04c`: the 74 of `inline_enum_refused.sh`, the 3 of
+  `inline_enum_match.txt`, and the 33 of `misread_forms_refused.sh` on the for-in judge. The 3 on the one fn changed after it
+  were run again on the last commit.
+- **Per-file exit codes,** the lane's 13 `.tcyr`: x86_64 13 of 13. aarch64 under qemu 12 of 13: `exec_feed.tcyr` re-executes
+  itself, which qemu-user cannot do here, and it is 49 / 49 on pi. The four `inline_enum_*` / `struct_return` files pass on cx
+  and PE (wine) too.
+- **Hardware:** ecb, ach, cass and pi each `SELFHOST_OK`, with 12 passed, 0 failed and 1 skipped
+  (`tls_libssl_idle_timeout.tcyr`, which makes no assertion on any of the four). The lane did not run the whole corpus there.
+- **Differential:** 1,779 compiles of the tree's programs on EN-15's compiler and the last one's, and 504 more that store a
+  tag in every other type of destination: bytes and diagnostics, 0 differ.
+- **Staged:** one find older than the lane, a struct passed by value through `callptr(&f, ..)` / `fncallN(&f, ..)`, which
+  compiles with no message and crashes. It is lane icall's, in this release.
+
+### `#derive(Serialize, ..)`: its options, arrays, names, checks, matrices (lane derive, wave 2)
+
+Branch `l6723-derive` (cut from `cdbaeb42d`, head `33035c7a3`, merged `b0f95615f`): twelve bites in three units, then
+nine review fixes. One more commit on the branch, `b57e068d9`, is the coordinator's and is described with the
+integration. The user's decisions are D15 and D23 – D28 (2026-12-19). `a11` and `a12` are agent defaults taken at the
+open. The forks nobody named are marked below as agent defaults too.
+
+The lane closes the writer-only issue. The JSON-shapes issue closes in this release with lane codec's tagged form, its
+ask 2. Two of its smaller items are left as they were by default: an ordinary struct still refuses its fields by
+position (a11), and there is no strict reading form (a13).
+
+#### DV-1 — a `#derive(..)` line the compiler does not know stops the build (D15) (lane derive, commit f140988c4)
+
+- **Changed (D15, the user, 2026-12-19).** `#derive(Sreialize)` was read as a comment through 6.7.22: nothing was
+  derived, rc 0, and the missing codec came up at its first call or never. Now
+  `error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize, accessors and Debug`.
+- **Refused the same way, at the file, line and column:**
+  - an option the derive does not have, `#derive(Serialize, arry)`;
+  - two derives in one line, `#derive(Serialize, accessors)`: *one derive a line*;
+  - a line with no word, with no `,` before an option, or with no `)`.
+- **Still comments:** `# derive(..)`, `#derive (..)` with a blank before the `(`, and text glued to the `)`
+  (`#derive(Serialize)x note`). Each compiles to its spaced twin's bytes.
+- ⚠ **Beyond D15's text**, agent defaults: the line is refused wherever it stands, not only above a declaration, and
+  `#derive( accessors )`, with blanks inside the parentheses, derives. It was a comment.
+- **Fixed with it (no decision needed):** in an INCLUDED file, a known `#derive` line inside a derived declaration was
+  dropped without a word, rc 0, where the entry file's was refused. Both are refused by name now. So is a preprocessor
+  directive between `public` / `struct` and a derived type's name, which built in an included file.
+- **One reader.** `DERIVE_LINE` (src/frontend/lex/derive_line.cyr) replaces three byte ladders in the preprocessor and
+  the copies in cbt/srcscan.cyr (distlib, `[embed]`), api-surface and cyrdoc. api-surface lists nothing of a declaration
+  whose derive is refused.
+- **Rows:** the new gate frontend/derive_options_refused.sh (40 rows and 14 mutants here, 101 and 33 at the lane's head);
+  crossos/attribute_word_boundary.tcyr. The compiler before it fails 26 of the 40.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-2 — `#derive(Serialize, writer)` derives the JSON writer alone (D28) (lane derive, commit e4c1baacd)
+
+- **New (D28, the user, 2026-12-19).** `T_to_json` and `T_to_json_a`, or an enum's `E_to_json` and `E_to_json_a`, and no
+  reader. A `private` library's `public struct` no longer exports decoders that fill a document's missing fields with
+  zeros, and the library defines its own `T_from_json_str` under that name. Through 6.7.22 its own was a second
+  definition, with a warning on every build. Plain `#derive(Serialize)` still gives both directions.
+- **Agent defaults:**
+  - a struct that derives a reader and holds a writer-only type is refused: *field 's' of T has no reader: S derives the
+    writer alone*. A field, a `Vec`, an `S[N]` and an enum derived below count alike; the other way round builds;
+  - `writer` beside `#derive(Deserialize)` is refused, the two contradict each other;
+  - stacked with a plain `#derive(Serialize)`, it is the writer alone.
+- The helpers a derive writes once per compilation are split into encoders and decoders, so a writer-only type may stand
+  above a full one or below it.
+- **Rows:** the new gate frontend/derive_writer_only.sh (26 rows and 14 mutants here, 37 and 23 at the head);
+  crossos/derive_options.tcyr (new, 15 here, 74 at the head: the bytes equal a full derive's);
+  api_surface_derive_matches_emitter.sh `dv_wo`, `dv_wa`, `dv_we`, `dv_wp`, `dv_wh`; embed_registered_names.sh B22, B23;
+  cx R57.
+- **Measured:** 15 / 15 on x86_64, cxvm, ecb, ach, pi and cass. Of the 40 `.tcyr` that derive, 39 compile to the bytes
+  they had before the lane; the 40th is the test DV-1 changed.
+- [The writer-only issue](docs/development/issues/archived/2026-12-11-derive-serialize-writer-only.md), closed.
+
+#### DV-3 — a derived declaration's names may be of any length (lane derive, commit d8632d084)
+
+- **Fixed (no decision needed: a legal name must compile).** A struct, enum, field or variant name of 32 bytes or more,
+  or a field type's, stopped the build under a `#derive`: `#derive field name too long (max 31 bytes)`. The language
+  takes such a name. Names of 2 to 33,000 bytes now build and round-trip.
+- The scanner's key table holds a name's length in base 32. As the byte `0` + n it would have been a backslash at 44
+  bytes. A name of 1 to 31 bytes keeps the byte it had.
+- No heap region moves: two bands shrink from 8 KB to 2 KB, and S+0x197020 is free.
+- **Rows:** derive/derive_cap.tcyr (names of 32, 44 and 70 bytes, as every kind of name); preprocessor_scratch_bounds.sh
+  axes 4 and 5, which required the cap.
+- **Cost:** one compare more for each key looked up. The first form cost 1.06 % more executed instructions on cxvm over
+  derive_decoders_agree.tcyr. The committed form does the longer work only past 31 bytes, and was not counted again.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-4 — a `u64` field is written unsigned and read exactly (a12) (lane derive, commit 79b325e91)
+
+- **New (a12, an agent default, not the user's decision).** A derived `u64` field was *undefined function
+  'u64_to_json'*. It is now a bare unsigned number, exact up to 2^64 - 1 in both directions, and so are a `u64[N]` and a
+  `Vec<u64>`.
+- `Vec<u8>`, `Vec<u16>` and `Vec<u32>` have a codec with it. Their element type was taken for a struct's, the same
+  cause.
+- ⚠ A `u64_to_json` or `u8_to_json` the program wrote by hand for such a field is no longer called.
+- **Rows:** derive_options.tcyr group U; derive_writer_refused.tcyr; derive_fields_jump_cap.sh `u64`, `u64[2]` and
+  `Vec<u64>` at 256 fields. narrow_fields_checked.sh S2 and array_field_refused.sh D4 required the refusal: S2 now
+  round-trips 2^64 - 1 and 2^63, and D4 is a `Str[3]`.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-5 — `#derive(Serialize, array)`: a struct as the JSON array of its fields (D23) (lane derive, commit 1f634dd07)
+
+- **New (D23, the user, 2026-12-19).** `struct PvV3 { x: f64; y: f64; z: f64; }` writes `[1.0,2.0,3.0]`, serde's form of
+  a tuple struct, and reads it back. The reader takes only an array of exactly that many values. A struct, a `Vec` or an
+  `S[N]` that holds one nests the array, and one of another length refuses the whole document.
+- **Agent defaults:**
+  - there is no `T_from_json`, since `bayan_json_parse` has no pairs for an array;
+  - a nested value that is no array leaves the field 0, and a `Vec` skips it, as for a nested object;
+  - the option is Serialize's alone, and on an enum the build stops.
+- **Rows:** crossos/derive_struct_as_array.tcyr (new, 55); derive_options_refused.sh O4 – O7; derive_writer_only.sh D4,
+  D5; derive_fields_jump_cap.sh `pr`, `Vec<pr>`, `pr[2]` and a 256-field struct; api-surface `dv_rw`; cx R58.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-6 — `#derive(Serialize, names = "..")`: the names an enum's document uses (D24) (lane derive, commit eb07fa9fb)
+
+- **New (D24, the user, 2026-12-19).** Enum constants are global, so a library prefixes them, and the codec wrote
+  `"US_PHASE_SOLID"` where serde's document says `"Solid"`. `names = "Solid, Liquid, Gas"` gives one name a variant, in
+  order. Every codec of the enum writes and reads exactly those, and no longer the constants' own.
+- **Refused at its place:** a wrong count (*2 names for 3 variants of E*) and a name given twice.
+- **Agent defaults:** blanks around a name are dropped, so a name may hold a blank or any UTF-8 and no comma. An empty
+  name, a backslash, a control byte, `names` on two stacked lines and `names` on a struct stop the build.
+- **Rows:** derive_options.tcyr group N; derive_options_refused.sh N1 – N8.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-7 — a comment of the registration tables is rewrapped (lane derive, commit e1434232e)
+
+- Comment only, in src/frontend/lex/pp/derive.cyr. The compiler's bytes are the same.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-8 — `validate = T_check`: a check of the type's own, and a reader that answers its code (D25) (lane derive, commit d24d36c90)
+
+- **New (D25, the user, 2026-12-19).** With `#derive(Deserialize, validate = T_check)`, or the same option of
+  `Serialize`, the readers call `fn T_check(p: *T): i64` on the struct they decoded. 0 accepts it. Any other answer
+  refuses the document, and both readers return 0. `T_try_from_json_str` is new with it: `Ok(pointer)` or `Err(answer)`,
+  as serde's `try_from`.
+- A nested field, a `Vec<T>` element or a `T[N]` element its check refuses refuses the whole document, and the outer
+  type's `try` reader answers the first refusal's code.
+- **Agent defaults:** `Err(-1)` is a document refused for any other reason. A nested field the document lacks, or holds
+  in another shape, is not checked. The option on a plain enum, beside `writer`, or on two stacked lines stops the build;
+  an inline enum takes it (lane codec).
+  Only a checked type has the third reader.
+- **Rows:** derive_options.tcyr group C (25); derive_options_refused.sh V1 – V6; derive_writer_only.sh T1, T2, D6;
+  api-surface `dv_ck`; one row of embed_registered_names.sh; 12 mutants, 12 killed.
+- **Measured:** derive_options.tcyr, 66 / 66 here, on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, pi and cass.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-9 — `serde_floats`: a type's floats in serde_json's text (D27) (lane derive, commit 0b2f919eb)
+
+- **New (D27, the user, 2026-12-19).** `#derive(Serialize, serde_floats)` writes 2^63 as `9.223372036854776e+18`, where
+  a derived writer prints `9223372036854776000.0`. It covers the type's own `f64` and `f32` fields, its `Vec<f64>` and
+  its arrays of either. Every other type writes the bytes it wrote.
+- **Agent defaults:** an `f32` has its own shortest digits, `0.1` for 0.1f and not `0.10000000149011612`, as serde
+  writes one. A nested type follows its own derive. On a plain enum the build stops (an inline enum takes it, lane
+  codec), and `Deserialize` has no such option.
+- The shortest text of an `f32` is read back exactly only with DV-14 below.
+- **Rows:** derive_options.tcyr group F (8); derive_options_refused.sh F1 – F3; derive_writer_only.sh D7; 7 mutants, 7
+  killed.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-10 — `matrix = cov(rows, cols)`: a flat block and its counts as an array of rows (D26) (lane derive, commit 3d61a48a1)
+
+- **New (D26, the user, 2026-12-19).** A struct that holds a matrix flat, as a pointer and two counts, writes serde's
+  `Vec<Vec<f64>>`: `{"mean":0.5,"cov":[[1.5,-2.0,3.0],[4.0,5.0,6.25]],"k":7}`. The three fields are one key, the
+  block's. Both decoders allocate the block, fill it and set the counts. Rows of unequal length refuse the document.
+- **Agent defaults:**
+  - the block is a `*T`, T any element an inline array takes, or an untyped, `i64` or `u64` field, then of `f64`;
+  - a count is an integer or untyped field, and one too narrow for the document refuses it;
+  - the option repeats, once a block, and matrices that share a count must agree on it;
+  - a row that is no array refuses the document; `[]` is no rows and says nothing of the columns;
+  - a missing key, or a value that is no array, leaves the block and the counts 0;
+  - on an enum the build stops.
+- The codecs are in a file of their own, src/frontend/lex/pp/matrix.cyr. Each matrix is one call in each codec.
+- **Rows:** crossos/derive_matrix.tcyr (new, 63); derive_options_refused.sh M1 – M9 (24); derive_writer_only.sh W6, D8;
+  derive_fields_jump_cap.sh `mx` (255 matrices on one count); cx R59; 20 mutants, 20 killed.
+- **Measured:** derive_options (74), derive_matrix (63) and derive_struct_as_array (55) pass on x86_64, qemu-aarch64,
+  cxvm, wine, ecb, ach, pi and cass. The 41 deriving `.tcyr` that use no new option compile byte-identical across DV-9
+  and DV-10.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-11 — the architecture page names the two new files (lane derive, commit 49fc4f03c)
+
+- docs/architecture/cyrius.md lists `lex/derive_line.cyr` and `lex/pp/matrix.cyr`. Docs only.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-12 — lib_mutants_killed.sh's floor counts process_kill.txt's mutant (lane derive, commit b085ffc62)
+
+- The floor, 88, did not count the one mutant the coordinator's commit on this branch had added, so the gate stayed
+  green with a mutant gone. It is 89.
+- Met in the lane (no issue of its own).
+
+#### DV-6r — `names = ".."` above an enum with a syntax error crashed the compiler (lane derive, review fix, commit d6f2682bf)
+
+- **A defect of DV-6, never released.** An enum whose body is a syntax error, below a `names` option, ended the compiler
+  with rc 139 or took an earlier enum's names. The option is dropped when the field walk stops, and the parser reports
+  the error.
+- **Rows:** derive_options_refused.sh N9 (five bodies), mutant `names_unfilled`.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-10r — seven declared mutants named text the `matrix` option had moved (lane derive, review fix, commit e820fed41)
+
+- Five of derive_options_refused.sh's and two of derive_writer_only.sh's answered STALE ANCHOR to
+  `programs/dev/mutate.cyr`. Their anchors name the code as it is, and both lists, replayed whole, are killed by the
+  rows they name.
+- Tests only. Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-13r — a derived declaration that is never closed gets the parser's error alone (lane derive, review fix, commit 86d17a0e3)
+
+- **Older than the lane (messages only: such a program never built).**
+  - `#derive(Serialize)` above `struct P { a; b;` with no `}` said *applies to a struct with fields; P has none*.
+  - Above an unclosed enum, the generated codec was read as the enum's members: *got reserved keyword 'pub'/'public'*,
+    then a second error.
+  - Now each has one error, `error:<source>:2:17: expected '}', got end of file` for that struct. The same for a body
+    that opens with no name.
+- **Rows:** derive_non_struct_rejected.sh axis 8 (10; the compiler before the lane fails 8), mutant `unread_is_empty`.
+- Met beside DV-6r (no issue of its own).
+
+#### DV-10r2 — the guide's list of options names all six, and whose each is (lane derive, review fix, commit e40dee9f4)
+
+- It named `writer`, `array` and `names`, and gave them all to `Serialize`. `validate` is `Deserialize`'s too, and only
+  `matrix` may repeat. Docs only.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-10r3 — the guide's `private` section names the new generated functions (lane derive, review fix, commit f72c9506e)
+
+- The derive's shared helpers are always public: `_cy_arr_*` (6.7.22), `_cy_arr_eu64`, `_cy_arr_esflt` and `_cy_mat_*`
+  were missing from the list. `T_try_from_json_str` was missing from a public struct's public codecs. Docs only.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-10r4 — what a matrix block of 0 is written as, said right (lane derive, review fix, commit 673263408)
+
+- A 0 block is written `[]`, or as that many empty rows when its column count is 0: `[[],[]]` reads as two rows of none
+  and is written back so (derive_matrix.tcyr group E). Wording only, in the guide and matrix.cyr's header.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-5r — the `Vec` element walk's comment describes the walk as it is (lane derive, review fix, commit fc52c324c)
+
+- It still said an element opens with a `{` alone. Since DV-5 the byte is the element type's own. Comment only.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-4r — `_pp_vec_elem` reads four bytes of a `Vec<uN>`'s element name (lane derive, review fix, commit f9897b630)
+
+- `Vec<u8>` is kept in 8 bytes since DV-3, and a load of 8 at +4 ran four bytes past them. Every compare masked the
+  rest, so no answer was wrong and no row can tell the two apart. derive_options.tcyr group U and
+  derive_fields_jump_cap.sh cover the four widths.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-6r2 — api-surface lists nothing of a declaration whose options are refused (lane derive, review fix, commit 33035c7a3)
+
+- `names = ".."` on a struct, and `names` or `validate` on two lines of one declaration, stop the build.
+  `cyrius api-surface` listed the codecs all the same.
+- **Rows:** api_surface_derive_matches_emitter.sh axis 9 (18 checks; the tool before it fails 3), 3 mutants.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### DV-14 — a derived reader rounds an `f32` once (lanes ftext and derive, at the integration, commit c81930aba)
+
+- **Fixed (no decision needed: the answer was not the nearest `f32`).** Both derived readers took an `f32` through an
+  `f64`, two roundings. `7.038531e-26`, the text serde_json writes for 0x15AE43FD and `serde_floats` now writes too,
+  read back as 0x15AE43FE. The decimal is now rounded once, for a field, an `f32[N]`'s element and a `*f32` matrix's.
+- ⚠ Only a decimal whose `f64` lies halfway between two `f32`s changes, by one unit in the last place. `null` is still
+  NaN, and what a derived writer wrote reads back as it did. D3, the same rule for literals, does not name a document.
+- Lane ftext wrote the patch on its own `_f64_parse_n` (lib/math.cyr), which the derive's branch did not have.
+- **Rows:** derive_options.tcyr group F, three more (74 → 77): a field through each reader, and an array's element; two
+  mutants in derive_json.txt (33 → 35). No row reads a matrix's.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### derive lane — the lane gate
+
+- **Fixpoint:** build/cycc is the fixpoint of the lane's head, 2,316,448 B (the lane's base: 2,281,552 B). DV-1 added
+  480 B, DV-2 4,400, DV-3 to DV-6 9,968, DV-8 656, DV-9 4,416 and DV-10 14,976. The review fixes left the size as it
+  was. Not committed: the integration rebuilds it.
+- **Seed-derive:** OK on the final tree, gen2 == build/cycc. No heap region moved, and no `lib/` file changed.
+- **check.sh: NOT run in the lane**, nor the fuzz and bench suites, nor the rest of the corpus on the hosts. In its
+  place, 154 gates (those the lane edited, those naming a function or a file it changed, or a `#derive`), each under
+  `sh` and under `bash -eo pipefail`: 308 of 308 at rc 0, no SKIP.
+- **Mutants:** replayed whole on the final tree, derive_options_refused.sh 33 of 33 and derive_writer_only.sh 23 of 23.
+  At their own commits, derive_non_struct_rejected.sh 1 of 1 and api_surface_derive_matches_emitter.sh 6 of 6.
+  lib_mutants_killed.sh is green.
+- **Per-file exit-code loop:** of the 15 `.tcyr` the lane changed, 15 pass on x86_64 and wine, 14 on qemu-aarch64 and 9
+  on cxvm. The rest need a kernel or a process those two do not have, and the base's compilers give the same counts.
+  Every other deriving `.tcyr` passes on x86_64.
+- **Hardware:** ecb, ach, cass and pi reproduce the compiler (SELFHOST_OK), and 11 of 11 files pass on each: the ten
+  crossos files and derive_cap.
+- **Broken input:** 450 compiles of 15 option lines over 15 broken bodies, each with and without a derived declaration
+  above, all end at rc 1 with an error.
+
+### Unicode 18, the strict UTF-8 decoder, regex empty iterations (lane uni, wave 2)
+
+Nine bites and seven review fixes; two issues close. No `src/` or `bootstrap/` file changed. The decisions are D5 – D8
+(the user, 2026-12-19). "Before" is 6.7.22. The costs are counted instructions, not times: the box was shared.
+
+#### UN-1 — `gen_unicode_data.cyr` gives the same tables whatever the order of UnicodeData.txt's lines (lane uni, commit d29da00ce)
+
+- **Was:** its two sorts moved a record through a buffer of 8 slots. A compatibility record has 20, so each copy wrote
+  96 bytes past it. The committed tables were right only because the UCD's lines are already in order. **Now** the
+  buffer holds a whole record. No committed table changes.
+- No decision: a defect of the generator that the lane met.
+- **Rows:** axis 1c of `tests/gates/toolchain/tool_writes_never_truncate.sh`: UnicodeData.txt cut in two and swapped
+  gives the same tables (`_normalize_data.cyr` differed from byte 69,408). Mutant `sort_slots`.
+
+Met in [docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-2 — `lib/unicode`'s tables are Unicode 18.0.0 (lane uni, commit e5b8e1b54)
+
+- **Was** 17.0.0. 13,007 newly assigned characters get their category, case and normalization, and none is removed. Of
+  the characters that already existed only four change, each gaining a capital: U+0277 → U+A7DD, U+027C → U+A7E2,
+  U+AB4B → U+AB6C, U+AB4C → U+AB6D. Decision **D7** (the user, 2026-12-19).
+- It was no plain data drop. The lowercase table grew a fourth piece, and the hand-written list that answers a piece had
+  three: with the new tables and the old list a lookup crashed (exit 139). The generator writes that list beside each
+  table now.
+- The generator also has the version in one place, refuses a UCD file of another revision by name, and sizes its records
+  by the file's lines (4,096 compatibility records fitted; 18.0.0 has 3,901).
+- The UCD files in `tests/data/` were compared byte for byte with unicode.org's on 2026-12-19.
+- **Rows:** `tests/tcyr/text/unicode_tables_ucd.tcyr` (new): category, combining class and simple case mappings of all
+  1,114,112 code points against UnicodeData.txt, read by the test's own parser. Axes 1d and 1e of
+  `tool_writes_never_truncate.sh`, mutants `two_revisions`, `fixed_records` and `piece_list`. Re-derived from the UCD:
+  six digests of `unicode_normalize_fast_path.tcyr`, and the 22 code points (20) that grow in uppercase.
+  NormalizationTest-18.0.0 passes whole (322,739 assertions).
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-3 — UTF-8 is read strictly, and the decoder is public: `lib/unicode/utf8.cyr` (lane uni, commit f034793fb)
+
+- **Was:** the decoder behind `str_normalize`, `str_lower_unicode`, `str_upper_unicode` and `REGEX_UNICODE` took
+  overlong forms, surrogates, values past U+10FFFF and leads up to F7, and gave a character cut short one U+FFFD a
+  byte. **Now** each bad sequence is one U+FFFD, its maximal subpart, as Rust's `String::from_utf8_lossy`. Decision
+  **D6** (the user, 2026-12-19). Valid text is unchanged. The same on every target:
+
+  | call | bytes | 6.7.22 | 6.7.23 |
+  |---|---|---|---|
+  | `str_normalize` | C1 81 | `A` | two U+FFFD |
+  | `str_normalize` | ED A0 80 | copied through | three U+FFFD |
+  | `str_normalize` | F0 9F 98 | three U+FFFD | one |
+  | `str_lower_unicode` | E2 82 | two U+FFFD | one |
+  | `str_lower_unicode` | C0 AF | `/` | two U+FFFD |
+  | `.` under `REGEX_UNICODE` | E6 BC | takes one byte | takes both |
+
+- **New:** `unicode_decode_utf8(src, off, src_len, cp_out)` answers the bytes of the character at `off`, or minus the
+  bytes of a bad sequence with U+FFFD stored, or 0 outside the text. `unicode_utf8_valid(src, src_len)` is 1 or 0. No
+  tables and no allocation. That they are a module of their own, and the minus sign, are agent defaults.
+- **Two traps, closed in the same commit.** `str_normalize` and the regex compiler told a bad sequence by its length,
+  and F0 9F 98 is as long as the U+FFFD it becomes: a strict decoder alone would have copied the bad bytes through,
+  and taken them for a pattern. Both read the sign now. Which patterns compile does not change.
+- The niyama fold steps with the same decoder: its re2 `.` over E6 BC matches 0-2 (0-1). Its own tests and fuzz
+  harnesses give the same counts.
+- Executed instructions on valid text: NFC of 2, 3 and 4-byte text 5 % fewer, `str_lower_unicode` 0.7 to 0.9 % more, a
+  code-point regex 1.2 to 1.5 % more, ASCII unchanged.
+- **Rows:** `tests/tcyr/crossos/unicode_decode_strict.tcyr` (new, 37): every lead and continuation class against the
+  file's own model, every text of four bytes from 14 classes through all the callers, and the two traps by name. Twelve
+  declared mutants, U1 – U12 of `tests/data/mutants/unicode.txt`. The overlong, cut-short and surrogate rows of
+  `unicode_normalize_fast_path`, `unicode_case_map_bounds` and `regex_codepoints` are re-derived.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-4 — an iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat and keeps its groups (lane uni, commit b59d42c9e)
+
+- **Was** a rule of no kind: over "a", `(a??)+` gave 0-0 and `(a??)*` and `(a??){2,}` gave 0-1. **Now** `lib/regex.cyr`
+  answers as PCRE2 does. Decision **D8** (the user, 2026-12-19).
+
+  | pattern | text | 6.7.22 | 6.7.23 |
+  |---|---|---|---|
+  | `(a??)*` | `a` | 0-1 | 0-0 |
+  | `(\|a)*` | `aa` | 0-2 | 0-0 |
+  | `(a*)*` | empty | 0-0, group 1 unset | 0-0, group 1 at 0-0 |
+  | `(a*)*b` | `aab` | 0-3, group 1 at 0-2 | 0-3, group 1 at 2-2 |
+
+- Only a repeat with no upper bound over something that can match empty changes. Any other pattern compiles to the same
+  program, to the byte.
+- Agent defaults:
+  - Such repeats nest at most 250 deep, and a deeper pattern is **refused**; 6.7.22 compiled it. PCRE2 refuses groups
+    nested past 250 too.
+  - The two marks the compiler puts around such a body are not held against the 4,096-instruction cap, so no pattern
+    that fitted is refused for them.
+  - `(?:)*`, `(?:)+` and `(?:){n,}`, a repeat of nothing at all, compile and match empty; they were refused. The bounded
+    ones, `(?:)?` and `(?:){2}`, are still refused, where PCRE2 compiles them.
+- 340,000 random cases against PCRE2 10.50 (search, search from an offset, anchored match; bytes and code points): 0
+  differences. The old engine differs on 3 %.
+- **Cost**, executed instructions: a search with no such repeat 0.4 to 3.1 % more, a compile 8 to 11 % more. Over 4 KB,
+  `(a*)*b` takes 30 % more and `((a*)*)*b` 69 %. A program with such a repeat is larger (`(a*)*b`: 1,520 → 1,928 B), and
+  grows with the nesting: 250 nested `(?:a?)*` take 4.6 MB.
+- **Rows:** `tests/tcyr/crossos/regex_empty_iteration.tcyr` (new, 3,411; 2,084 on cx): 38 named patterns and 300
+  random ones with PCRE2's answers through five entry points, program sizes, the cap, and the nesting bound. Nine
+  declared mutants, `tests/data/mutants/regex.txt`. Three golden rows of `regex_one_pass.tcyr` are re-derived from
+  PCRE2: `(a*)*`, `(\b|a)+` and `(a*)+b`.
+
+[docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
+
+#### UN-5 — a category or case lookup searches one page of 256 code points, not the table (lane uni, commit e1248ae8a)
+
+- **Was:** a table was pieces of 500 records behind a chain of ifs, searched whole. **Now** it is one string beside an
+  index by page, up to U+20000. No answer changes, and no decision was needed.
+- Executed instructions a lookup, the tree before this bite → after it:
+
+  | call | ASCII | Latin-1 | Greek | Cyrillic | CJK | emoji |
+  |---|---|---|---|---|---|---|
+  | `unicode_category` | 3392 → 613 | 3543 → 611 | 3473 → 615 | 3639 → 678 | 3569 → 384 | 4020 → 425 |
+  | `unicode_to_lower` | 1613 → 674 | 1649 → 722 | 1652 → 732 | 1648 → 787 | 2016 → 437 | 1237 → 437 |
+  | `unicode_fold` | 2040 → 697 | 2110 → 768 | 2127 → 789 | 2129 → 828 | 2249 → 434 | 2349 → 434 |
+
+- `str_lower_unicode` and `str_upper_unicode` of 4 KB, UN-7 included: 46 to 49 % fewer on Latin, Greek and Cyrillic,
+  67 to 69 % on CJK and Hangul, 52 to 57 % on emoji, the same on ASCII.
+- A category record holds no end any more: the UCD's ranges cover every code point, and the generator refuses a file
+  that leaves one out. `_categories_data.cyr` is 59,010 → 36,492 bytes and `_casefold_data.cyr` 96,988 → 105,854,
+  against 6.7.22.
+- **Rows:** `unicode_tables_ucd.tcyr` holds each index entry to the records counted one by one; axis 1f of
+  `tool_writes_never_truncate.sh`, mutant `gap_kept`; U12 re-derived, U13 and U14 new; `bench_unicode`'s
+  `category_4096` and `to_lower_4096`, whose sums are the UCD's.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-6 — `lib/unicode/properties.cyr`: alphabetic, white space, numeric, cased, case-ignorable (lane uni, commit ee7d21bb8)
+
+- **New:** `unicode_is_alphabetic`, `unicode_is_whitespace` and `unicode_is_numeric`, the answers of Rust's `char`
+  methods of those names, with `unicode_is_cased` and `unicode_is_case_ignorable`. Each takes a code point and answers
+  1 or 0, from Unicode 18.0.0's data.
+- It needs neither the category nor the case tables: its own two files are 16,316 and 12,457 bytes. The second, Cased
+  and Case_Ignorable, is apart so that `casefold.cyr` can take it alone (UN-7).
+- No user decision: the filing's ask. The names, and a module of its own, are agent defaults.
+- **Rows:** `tests/tcyr/text/unicode_properties_ucd.tcyr` (new): each property at all 1,114,112 code points against
+  the committed UCD files, by the test's own parser. `tests/tcyr/crossos/unicode_properties.tcyr` (new, 29), by name.
+  Axis 1g of `tool_writes_never_truncate.sh`, mutant `empty_property`; U15 and U16; `bench_unicode`'s
+  `alpha_space_num_4096`. The coverage floor is 5 / 5.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-7 — `str_lower_unicode` gives Unicode's full lowercase (lane uni, commit b8108f4d8)
+
+- **Was** one character to one. **Now**, as Rust's `str::to_lowercase`, `İ` (U+0130) becomes `i̇`, i and U+0307 (it
+  was `i`), and a `Σ` that ends a word becomes `ς` (it was `σ`): ΟΔΥΣΣΕΥΣ is οδυσσευς. Decision **D5** (the user,
+  2026-12-19). Every other character maps as before. `unicode_to_lower` and both uppercase calls stay one to one.
+- A Σ ends a word when the nearest character before it that is not case-ignorable is cased, and the nearest after it is
+  not. Agent defaults: a character that is both (ʰ) is passed over, as Rust, ICU and CPython do, and bytes that are not
+  UTF-8 end a word.
+- 600,000 random texts against CPython 3.14, 234,631 final sigmas among them: 0 differences. They use the code points
+  whose mapping is the same in its Unicode 16.0 data.
+- A program that includes `casefold.cyr` is larger: 178,264 → 199,360 bytes, or 52,848 → 69,096 with `CYRIUS_DCE=1`
+  and a call to `str_lower_unicode` (x86_64, 6.7.22's lib against this one, one compiler).
+- **Rows:** `tests/tcyr/crossos/unicode_lower_full.tcyr` (new, 37): each rule by name, and every text of one to five
+  of eleven characters against the file's own model. SpecialCasing.txt's 104 unconditional rows in
+  `unicode_properties_ucd.tcyr`, which goes red for a later revision with another such row. U17 – U21.
+  `unicode_case_map_bounds.tcyr`: three code points grow by a byte in lowercase (two). The filed repro, verbatim,
+  exits 0 (12).
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-8 — the reference counts five public `lib/unicode` modules and six sidecars (lane uni, commit 7ba4d8ef7)
+
+- It said three and four. A comment in `_decode.cyr` says which searches still decode six digits a step: the
+  normalizer's. Text only.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-9 — `lib_mutants_killed.sh`'s header counts `lib/unicode`'s 21 mutants (lane uni, commit 01c9a36f2)
+
+- It said 12, the number before UN-5, UN-6 and UN-7. Text only.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-4r — the `copies_renumbered` mutant names the line `_re_copy` has now (lane uni, review fix, commit 0e6c27a26)
+
+- UN-4 rewrote the line this mutant of `cx_crossos_rows_run.sh` anchors on, so the driver answered STALE ANCHOR and ran
+  nothing. R55 on cxvm kills it again. No gate reads the anchors in that header: only running `mutate.cyr` on it shows a
+  stale one.
+
+[docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
+
+#### UN-4r2 — the regex issue says what 6.7.22's `*`, `+` and `{n,}` gave (lane uni, review fix, commit 52ae1d9e0)
+
+- It said the three agreed with each other. They did not, and three golden rows moved, not one. Docs only.
+
+[docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
+
+#### UN-4r3 — `regex_empty_iteration.tcyr` cites its issue where it will be archived (lane uni, review fix, commit 8f0bccbb3)
+
+- Comment only. The lane's other new tests already did.
+
+[docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md)
+
+#### UN-5r — `_decode.cyr`'s header describes the tables as they are (lane uni, review fix, commit 36b309d9b)
+
+- It gave every table one 14-digit record. Only the normalizer's class tables have that since UN-5. Comment only.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-6r — `tool_writes_never_truncate`'s two texts count no tables (lane uni, review fix, commit 2aad49382)
+
+- They said three; the gate compares five since UN-6. Text only.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-3r — three lines of the lane are within 120 characters (lane uni, review fix, commit 451834aa7)
+
+- `cyrlint` warned in `normalize.cyr` and `gen_unicode_data.cyr`, which had no warning before the lane. No behaviour
+  changes.
+
+[docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md](docs/development/issues/archived/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md)
+
+#### UN-9r — `lib_mutants_killed.sh`'s header names every list it reads (lane uni, review fix, commit 23242d1f5)
+
+- It left out `process_kill.txt` and called its own seven mutants four. Comment only.
+
+Met in the lane's review; no issue file.
+
+#### uni lane — the lane gate
+
+Head `23242d1f5`. The review fixes are text only: no table and no `lib/` behaviour changes by them. One issue was
+staged, not filed: bayan's markdown still reads Unicode 17.0.0 tables and its own copy of the old decoder.
+
+- **Fixpoint:** `build/cycc` is the fixpoint of the lane's source. **Seed-derive:** not run, and not owed: no `src/` or
+  `bootstrap/` change, and the compiler includes none of these files.
+- **check.sh:** not run in the lane; the merged run is in § The integration.
+- **Gates:** 77, each under `sh` and `bash -eo pipefail`, in a PID namespace: 76 green.
+  - `coverage_mode_corpus` is red there on `fdlopen_dynlib_decline` and `fdlopen_trusted`, whose `/etc/passwd` belongs
+    to uid 65534 in the namespace. The base fails the same two. It was not seen green at this head.
+  - Five more were red or skipped on the first run and are green since: one needed clang on PATH, and four needed a
+    shell, not `timeout`, as PID 1.
+- **Mutants:** `lib_mutants_killed` 86 of 86, `tool_writes_never_truncate`'s own 10 of 10. api-surface matches its
+  snapshot, which does not read `lib/unicode/`: none of the new public names is in it.
+- **Per-file exit codes**, the 23 changed `.tcyr` (the kill fix's among them): all exit 0 on x86_64, wine and the real
+  ecb, ach, cass and pi.
+  - qemu-aarch64: 22 of 23. `exec_feed` fails there as on the base, and passes on pi.
+  - cxvm: 16 exit 0, and the four TLS files are refused by name. `unicode_normconf` runs out of cx's heap and
+    `regression_terminate_children` fails, both as on the base. `process_deadline_tree` fails the base's rows and the
+    one the kill fix added, whose child needs a `setsid` cxvm does not serve.
+- **Not registered on cx:** `unicode_decode_strict` (37 rows natively, 37 on cx), `regex_empty_iteration` (3,411 and
+  2,084), `unicode_lower_full` (37 and 37) and `unicode_properties` (29 and 29).
+
+### `mod` covers globals and constants, `[embed]` names (lane names, wave 2)
+
+Branch `l6723-names`, base `d2cb72c51`, head `92b267e68`, merged `6bb54a817`: 13 commits, seven bites and six review fixes, in two
+units (N1: MN-1 – MN-3; N2: MN-4) and their review. It closes two issue files: what a `mod` covers, which 6.7.22's D3 left open for
+all but the functions, and an `[embed]` key equal to a stdlib constant or type. D9, D10, D11 and D16 are the user's (2026-12-19); a14
+and the defaults MN-1 names are agent defaults, not the user's decisions. cycc 2,281,552 -> 2,302,064 B at the lane's head (+20,512).
+
+#### MN-1 — a `mod` covers its file's globals and constants, and the file reads its own names short (lane names, commit cfc0fa717)
+
+- **Was:** below `mod us;` only a fn took the prefix, and its own file had to write it too. A short call `helper()` was an undefined
+  function, or ran another file's plain `helper` with no message. Two libraries that each said `var cnt = 1;` shared one variable, and
+  a library and its user could not both have a `const K` (*const 'K' is declared twice*).
+- **⚠ Now (D9, D10, D11, the user, 2026-12-19):** `var cnt` and `const K` are `us_cnt` and `us_K` to every other file, as a fn is, and
+  inside the file `helper()`, `cnt` and `K` are its own, before a plain one of the program. `&helper`, a recursive call, a closure, an
+  `impl` method, an array's size, a `case` label and a parameter's default follow the same order. Another file that writes `cnt` is
+  refused, *undefined variable 'cnt'*, unless some file declares a plain `cnt`: then it compiles and reads that one.
+- **Measured (x86_64):** the module's `go()` calling `helper()`, beside a plain one: 1 -> 7. Two libraries' `cnt` after two
+  `us_bump()`: `them_get()` 3 -> 1. Three `const K`, two libraries' and the program's: refused -> each reads its own.
+- **`use us.NAME;` binds a global and a constant too** (beyond the decisions' text, from the lane's brief). A plain one of the name
+  comes first, as for a fn.
+- **Agent defaults:** enum members keep their plain names, `E.A` is the exact spelling (a14). The order inside a file is the module in
+  force, a plain name of any file, a `use`, another `mod` of the same file, so code above the `mod` line reads the names below it.
+  Nothing below the first top-level statement is prefixed, as for fns. An enum member and a global of one name in ONE file keep their
+  warning or refusal, and the last wins there; to other files they are `A` and `us_A`. `p.g()` finds a type's method first, then the
+  file's own `P_g`.
+- **Met and fixed in it:** a plain `fn f` beside `use us.f;` replaced the library's `us_f` with no word: 11 -> 71.
+- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so `cnt` is free for a key and `us_cnt` is refused. The LSP lists a
+  global as `us_cnt`; it lists no constants.
+- **Two patches landed with the merge, `6bb54a817`,** in files lanes enum and inline own. Without them a top-level `for i in 0..3` in a
+  file whose `mod` owns a global `i` read the global (exit 150 for 3), and a short `w(&k)` with a `w_ptr` sibling ran `w` (1 for 2).
+- **Rows:** the new gate `mod_covers_its_names.sh` (49 rows and 16 mutants here; 66 and 27 at the lane's head; the merge adds a row for
+  each patch, 68) and `crossos/mod_covers_its_names.tcyr` (17 assertions, 18 since MN-1r). `embed_registered_names.sh` A8 and A9 are
+  turned round (D10), A27 and A28 added (D11), A3 and A4 read the accessor from another file (D9): 47 -> 49 rows.
+  `use_alias_table_cap.sh` writes its fixtures `fn m_f` with no `mod`, because below one its rows no longer asked the alias table.
+- **No program without a `mod` changes:** 1,045 files of `tests/tcyr`, `programs`, `benches` and `fuzz` give the same status, image and
+  messages as before. Of 872 `.tcyr` compiled with and without `mod zz;` on the first line, 868 are the same image; three declare an
+  enum member and a global of one name (two slots now, same output), and in one an included file reads the entry's name (refused, D10).
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-2 — a const context takes the private `const fn` of the file it is written in (lane names, commit cfa1e5a4a)
+
+- **Fixed, with or without a `mod` (no decision needed: valid code was refused).** Two files with a `private` `const fn f` each:
+  `pub const PA = f();` was refused, *'f' is private to its file*. The lookup chose between the two by the parser's cursor, which at the
+  end of pass 1 stands in neither; it reads the call's own token. 35 for `PA * 10 + PB`. Nothing that compiled changes.
+- **Rows:** `mod_covers_its_names.sh` P, two mutants.
+- Met with [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md) (no issue of its own).
+
+#### MN-3 — a `#derive`'s accessor is inlined below a `mod` too (lane names, commit 4b6f5c302)
+
+- **Fixed (no decision needed: the same values).** The preprocessor records the accessor as `P_x` and the definition asked for
+  `net_P_x`, so below any `mod` a `#derive(accessors)` getter or setter was called, never inlined (6.7.22 too). The image is the one the
+  program has with no `mod`.
+- **Rows:** `mod_covers_its_names.sh` I, one mutant.
+- Met with [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md) (no issue of its own).
+
+#### MN-4 — an `[embed]` key equal to a stdlib constant or type is refused (lane names, commit e46a0aea7)
+
+- **Was:** with `const LEAFK = 5;` in a stdlib file, `[embed] LEAFK = "b.txt"` built, and `LEAFK` and `LEAFK()` both answered. It was
+  refused once `[deps] stdlib` had copied that file into `lib/`, so the key built or not by how the file reached the program.
+- **⚠ Now (D16, the user, 2026-12-19):** a stdlib file's `const`, `struct`, `union` and `enum` names are compared as its functions are,
+  for `NAME` and `NAME_len`, in `[embed]` and `[test.embed]`, whether the program includes the file or not: *LEAFK is already declared by
+  the stdlib leaf leafk (..), as a constant or a type; with the generated LEAFK() the name would mean two things*.
+- **The project's own constants and types** were refused already, with the claim that one would replace the other; they get the same
+  new words. A function's, variable's and enum member's refusal keeps its own.
+- **Unchanged:** the project's own fold stays free, and a constant below a stdlib file's `mod m;` is compared as `m_NAME`. A `trait`'s
+  own name is compared nowhere, so such a key builds.
+- **Rows:** `embed_registered_names.sh`, 49 -> 72 (A29 – A31, C1 – C20; each refusal row checks the reason too), 20 of them red on the old
+  CLI; its mutants 10 -> 15. The CLI alone changes: no `src/`, `lib/` or `bootstrap/` line.
+- [2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md](docs/development/issues/archived/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md)
+
+#### MN-1r — a `?` above a module takes the pair its method, trait default or closure forwards (lane names, review fix, commit 1ea3caf1f)
+
+- **Corrects MN-1.** The walks that tell a caller above what a fn returns read its body at the parser's cursor, which is in the caller's
+  file. Below `mod us;`, `return callptr(&half, self.a, d);`, or a method of the module's own global, was no pair there: the caller's `?`
+  dereferenced the tag and crashed (139), or a valid single bind was refused, with a false mixed-return warning beside it.
+- **Now** each name is read at its own token. At the token, not once per body: an `include` inside a fn's body puts another file's
+  names there.
+- **Rows:** `mod_covers_its_names.sh`, 51 -> 58, four mutants; one assertion in the crossos file.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-1r2 — the LSP takes a short name inside a module's file to the module's own declaration (lane names, review fix, commit d53a4a730)
+
+- **Corrects MN-1.** In the file that says `mod net;`, definition and hover on `cnt` or `helper()` went to another file's plain one, and
+  semantic tokens coloured a module's fn as the includer's variable. The three answer the module's own function or global first, as the
+  compiler does; below the file's first top-level statement too, where a fn declared down there has the short name.
+- **Rows:** `lsp_indexes_every_decl_spelling.sh` axis 7 (12 checks with one added to axis 6), six new mutants.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-1r3 — the migration note says what the LSP lists below a `mod` (lane names, review fix, commit bd830ce8a)
+
+- **Documentation only.** It said the LSP lists globals and constants by the module's name. It lists globals; it has no constants.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-1r4 — a bare `mod;`'s refusal names what the line prefixes (lane names, review fix, commit 2fc524391)
+
+- The error said *prefixes the functions of its file*; it says *prefixes the functions, globals and constants of its file*. What is refused
+  is unchanged (6.7.22's f3). A script that matches the old text changes.
+- **Rows:** `misread_forms_refused.sh`'s M rows.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-1r5 — the guide says a later `var` of the module's own global is the same variable (lane names, review fix, commit 0a2bb5a49)
+
+- **Documentation only.** Nothing declared below a file's first top-level statement takes the prefix, but for one thing the guide and the
+  migration note left out: a later `var cnt` where the module declares `cnt` above is `us_cnt` again, a redeclaration, as with no `mod`.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-1r6 — a function defined twice in a module's file is reported as written (lane names, review fix, commit e5d48d322)
+
+- **Fixed (diagnostics).** Below `mod app;`, the duplicate-fn warning, the arity, return type, parameter and `async` errors beside it, and a
+  skipped `#regalloc` said 'app_f' where the source writes `f`. They say 'f'. Two files' definitions are still 'us_f', the one name
+  they share, and a method goes by its type (`P_g`).
+- **Rows:** `mod_covers_its_names.sh` M, 58 -> 66, four mutants.
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
+
+#### MN-5 — an `[embed]` key with the bare name of a module's global builds when the file declares it again (lane names, commit 65a52599b)
+
+- **Fixed (met in the review fixes; a build that was refused).** With `mod net; var q = 3;`, a statement and a later `var q = 5;`, the
+  tools named the later one `q`, where the compiler registers `net_q` again, so the key `q` was refused. Any other `var` below the first
+  statement keeps its own name, and its key is refused.
+- **Rows:** `embed_registered_names.sh` A32 – A34 (75 rows), two mutants.
+- Met with [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md) (no issue of its own).
+
+#### MN-6 — a `: stack` pair forwarded through a generic, a copied name or an operator's result is a pair to the callers above it (lane names, commit cf82708fa)
+
+- **Was (6.7.22 too, with or without a `mod`):** where two structs have a method of one name and only one returns a pair,
+  `fn viag(d) { var q = Q { 8 }; return gen<Q>(q, d); }` was no pair to a caller defined above it. `viag(d)?` dereferenced the tag and
+  crashed (139), and `var v = viag(d);` kept the tag in silence. The same through a copied name (`var y = q; return y.h(d);`), a `*Q`
+  local, a generic struct's field and an operator's result. `(a + b).m(d)?` crashed wherever it stood, and
+  `var t, v = (a + b).m(d);` was refused.
+- **Now** a generic's call is judged at the binding it makes, and the scan types the receivers the parser types, so both spellings work
+  and the order of the definitions decides nothing.
+- **⚠ Stops compiling:** a one-name bind of such a pair, `var v = viag(d);` or `var v = (a + b).m(d);`: *a `: stack` enum returns two
+  values — bind both*. No new decision: it is the rule of 6.7.7, 6.7.16 and 6.7.17's D26, at receivers it had missed.
+- **Added: a warning** where a generic returns a pair on one path and one value on another at some binding, once, by the generic's name.
+- **Rows:** the new gate `pair_scan_types_receivers.sh` (59 rows, 47 of the first 58 red before; 15 mutants) and five assertions in
+  `crossos/pair_question_forward.tcyr`. Old against new on 1,051 files: status, image and messages are the same in all but that test.
+- Met in the lane's review; no issue file.
+
+#### MN-7 — `enum_shadow_error.sh`'s two mutants follow the registered name (lane names, commit 92b267e68)
+
+- **Tests only.** MN-1 renamed the variable both were anchored on, so neither applied any more, which step 3c of the release gate reports.
+  Both are killed again.
+- Met with [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md) (no issue of its own).
+
+#### names lane — the lane gate
+
+- **Fixpoint and seed (head `92b267e68`):** cycc is the fixpoint of the lane's src, 2,302,064 B (not committed: the integration rebuilds
+  it and the ARM binary). `sh scripts/seed-derive-cycc.sh`: OK on these sources. With the two patches applied the tree reaches its own
+  fixpoint, and `mod_covers_its_names`, `pair_scan_types_receivers` and `stack_enum_lossy_context` pass on it.
+- **check.sh: not run in the lane**, so there is no summary line from it. In its place 93 gates, each the lane edited or added and each
+  that names a fn it changed, ran alone under `sh` and under `bash -eo pipefail`: 186 runs, 186 PASS. `header_spellings_and_size.sh` is a
+  named SKIP (77) without clang on `PATH`; with it there, it passes under both. `cx_crossos_rows_run.sh` passes too.
+- **Mutants:** 107 of 107 killed: `mod_covers_its_names` 27, `embed_registered_names` 17, `lsp_indexes_every_decl_spelling` 11,
+  `declarations_read_by_every_tool` 35, `pair_scan_types_receivers` 15, `enum_shadow_error` 2. The 228 others anchored in a file the lane
+  changed were read, not replayed: each anchor occurs exactly once.
+- **Per-file exit codes** of the branch's 11 changed `.tcyr` (two are the lane's own, nine came with the branch's first commit) on x86_64,
+  qemu-aarch64, cxvm and wine: the lane's two exit 0 on all four. Of the nine, `exec_feed` under qemu-aarch64 and wine and
+  `process_deadline_tree` and `regression_terminate_children` on cxvm fail rows there, as each did on the base, and the four TLS tests do
+  not compile for cx, which refuses `lib/tls.cyr` by name.
+- **Hardware:** `mod_covers_its_names.tcyr` 18 / 18 and `pair_question_forward.tcyr` 10 / 10 on ecb, ach, cass and pi, as on x86_64,
+  qemu-aarch64, cxvm and wine. The self-host on the four hosts, agnos and the benches were not run in the lane.
+- **Filed:** none.
+
+### `f64_fma`, the digits of `fmt_float` (lane fnum, wave 2)
+
+Branch `l6723-fnum`, head `8fcf14069`, merged `cd566f9bc`: five bites and three review fixes. Two decisions of the user
+(2026-12-19) apply: D22 (where the fma lives) and D4 (what `fmt_float` prints). Two agent defaults, neither the user's
+decision: the one NaN pattern of `f64_fma`, and a tie at 0 decimals in `fmt_float`. Closes two issues, the second together
+with lane ftext's `lib/float_text.cyr`. No `src/` or `bootstrap/` change. Nothing was filed.
+
+#### FM-1 — `f64_fma(a, b, c)` is a·b + c rounded once, the same bits on every target (lane fnum, commit 9e59a5e7d)
+
+- **Was:** there was no scalar fused multiply-add, and `a * b + c` rounds twice: with a = 1 + 2^-30, b = 1 − 2^-30 and
+  c = −1 it is 0, where one rounding gives −2^-60. The filed repro was refused (`undefined function 'f64_fma'`).
+- **Now** (D22, the user, 2026-12-19: a function in `lib/math.cyr`, not a reserved word): C's `fma` and Rust's `mul_add`,
+  to nearest, ties to even, for every input, a subnormal result and a product past `DBL_MAX` that c brings back included.
+  The filed repro, verbatim, builds and exits 0 with `0xbc30000000000000`. There is no f32 form; none was asked for.
+- **Which code runs:** `vfmadd231sd` on an x86_64 whose CPU has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64,
+  and integer code on any other x86_64 and on cx.
+
+  | target | path taken |
+  |---|---|
+  | x86_64 Linux; qemu Haswell and max; ach (Mach-O x86_64); PE under wine | `vfmadd231sd` |
+  | aarch64 under qemu, pi, ecb (Mach-O arm64) | `fmadd` |
+  | qemu Nehalem, `max,-xsave` and `Haswell,-xsave`; cass (its Celeron J4125 has no AVX); cx | integer code |
+
+- **Agent default:** every NaN result is `0xFFF8000000000000`, `f64_fmod`'s pattern, whatever NaN went in. x86 and ARM
+  disagree on the sign and payload of the one they make.
+- **New `lib/cpuid.cyr`**, included by `lib/simd.cyr` and `lib/math.cyr`: the CPUID and XCR0 probes that were in
+  `lib/simd.cyr`, under the names they had, and `_simd_fma3()`, which was `simd_has_fma()`'s body. It has no public
+  function; `simd_has_avx2()` and `simd_has_fma()` answer as before. `cyrius deps` brings it in with either module.
+- ⚠ **Beyond D22's text**, which names `--strict` alone: a program's own `f64_fma` beside `lib/math.cyr` is refused without
+  `--strict` too when its return type or its parameter count differs. With the same signature it is the `duplicate fn`
+  warning, and the last definition wins.
+- **Cost** (x86_64, load about 12, min of 9, interleaved, the loop included): 6.6 ns a call, 20 ns on the integer path, and
+  9.0 ns for a function that does `a * b + c`. Not re-measured on a quiet box.
+- **Rows:** `crossos/f64_fma.tcyr` (116): each literal and the checksum of 20,000 generated triples are glibc's `fma()`,
+  read through `f64_fma`, the integer path and the forced dispatch; two roundings differ from one on 3,580 of the triples.
+  New gate `f64_fma_no_fma3.sh`: the repro and the file natively and under five qemu CPU models, which path each takes, and
+  the literals derived again from glibc; 5 declared mutants, all killed. `cx_crossos_rows_run.sh` R60.
+- Closes [2026-11-15-no-scalar-fma.md](docs/development/issues/archived/2026-11-15-no-scalar-fma.md).
+
+#### FM-2 — the cx row gate's header names the `f64_fma` row and quotes no count (lane fnum, commit 30feb0092)
+
+- The header of `cx_crossos_rows_run.sh` said 131 rows where the gate wanted 137, and its list had no entry for
+  `f64_fma.tcyr` (R60 on the merged tree). It now says that the count is checked against `WANT`. Comments only. No issue file.
+
+#### FM-3 — the stdlib reference lists `fmt_int_fd` and `efmt_int` (lane fnum, commit f919f02e7)
+
+- Both are public and documented in `lib/fmt.cyr`; the reference's table left them out. Docs only. No issue file.
+
+#### FM-4 — `fmt_float` and `fmt_float_buf` print the exact value's digits, rounded half to even (lane fnum, commit fcf9addb8)
+
+- **Was:** the fraction was multiplied by 10^decimals in binary64, which rounds, and the product was rounded again. Of the
+  1000 values x.xx5 below 10, 109 printed a wrong last digit at 2 decimals. The issue says no value is wrong in the range
+  most callers print; that is not so.
+- **Now** (D4, the user, 2026-12-19: the right digits, the same layout): the fraction's bits are multiplied by 10^decimals in
+  128 bits and rounded once. The digits are those of C's `%.*f` and Rust's `{:.N}`.
+
+  | value, decimals | 6.7.22 | 6.7.23 |
+  |---|---|---|
+  | 0.15, 1 / 0.35, 1 / 0.45, 1 | `0.2` / `0.4` / `0.4` | `0.1` / `0.3` / `0.5` |
+  | 0.015, 2 / 0.005, 2 | `0.02` / `0.00` | `0.01` / `0.01` |
+  | 0.3, 17 | `0.30000000000000000` | `0.29999999999999999` |
+  | 1.5, 0 / 3.5, 0 / 9.5, 0 | `1.0` / `3.0` / `9.0` | `2.0` / `4.0` / `10.0` |
+  | 0.1, 20 | `0.10000000000000000000` | `0.10000000000000000600` |
+
+- ⚠ **Beyond D4's text, an agent default:** a tie at 0 decimals goes to the even number, so 1.5 prints `2.0` and 3.5 prints
+  `4.0`. The tie read the fraction's parity, which is always even there, and not the number's. D4 names only 2.5, which
+  still prints `2.0`.
+- **Unchanged:** the point and digit at 0 decimals (`2.0`), `1.0e+20` from 1e20 up, zeros past the 18th decimal, `nan` /
+  `-nan` with the sign bit, and the buffer bound. `lib/fmt.cyr`'s header and the stdlib reference, which had no row for
+  either function, list these four differences from `{:.N}`. Rust's own text is `lib/float_text.cyr`'s `fmt_float_fixed`
+  (lane ftext).
+- **Checked in scratch runs, not shipped**, against a model of the decided text that agrees with rustc on 603,168 rows:
+  1,854,146 rows on x86_64, 384,146 on aarch64 (qemu), 261,646 on PE (wine) and 114,646 on cx, 0 wrong. 6.7.22's `lib/` has
+  11,675 wrong of 261,646.
+- **Cost** (x86_64, load about 28, interleaved, min of 9): 80 -> 89 ns at 2 decimals, 98 -> 100 at 6, 169 -> 152 at 18. Too
+  noisy to call, and not re-measured on a quiet box.
+- **Rows:** `crossos/fmt_float_exact_digits.tcyr` (126; 30 fail on 6.7.22's `lib/`), whose four checksums over 80,000 texts
+  were each computed in C, Python and Rust; `tests/data/mutants/fmt_float.txt`, 8 mutants, all killed;
+  `cx_crossos_rows_run.sh` R61. `fmt_float_carry`, `fmt_int_buf_bounded`, `print_one_write` and `fmt` pass unedited.
+- Closes, with lane ftext's `820cdaa46`,
+  [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+
+#### FM-4r — `fmt_float_exact_digits.tcyr` runs at the top level (lane fnum, review fix, commit eb8aa31a3)
+
+- Its rows were inside a `fn main`. The same 126 rows, with the labels the mutants name. The test only.
+- For [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+
+#### FM-1r — `lib/simd.cyr`'s FMA comment names `lib/cpuid.cyr` (lane fnum, review fix, commit b2239babb)
+
+- It said `_simd_os_ymm()` was above in the same file, which FM-1 had moved. A comment.
+- For [2026-11-15-no-scalar-fma.md](docs/development/issues/archived/2026-11-15-no-scalar-fma.md).
+
+#### FM-4r2 — `lib_mutants_killed.sh`'s header lists the `fmt_float` mutants (lane fnum, review fix, commit 398f69a0f)
+
+- And the one of `process_kill.txt`, which row L reads too. A comment; the merge reworded it to take in the other lanes' lists.
+- For [2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md](docs/development/issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+
+#### FM-5 — two fdlopen tests hold in a user namespace that does not map root (lane fnum, commit 8fcf14069)
+
+- **Fixed (met in the lane gate; older than the lane).** `fdlopen_dynlib_decline.tcyr` and `fdlopen_trusted.tcyr` required
+  `/etc/passwd` to be trusted as root's. Under `unshare --user --map-current-user` it reads as the overflow uid, the trust
+  check rightly refuses it, and `ir3_dce_corpus.sh` and `coverage_mode_corpus.sh` were RED there.
+- **Now** `/proc/self/uid_map` says which answer is required: the initial namespace still requires trusted, and an owner that
+  is not mapped requires the refusal. Without `lib/fdlopen.cyr`'s owner check the new arm is RED (1 and 3 rows). The tests
+  only: no library change. No issue file.
+
+#### fnum lane — the lane gate
+
+At `8fcf14069`:
+
+- **Fixpoint and seed-derive:** `build/cycc` is the fixpoint of the lane's src and the tracked binary. Seed-derive was not
+  needed and not run: no `src/` or `bootstrap/` file changed.
+- **check.sh:** not run as a whole; the integration runs it on the merged tree. In its place 37 gates ran, each under `sh`
+  and under `bash -eo pipefail`, in a PID namespace against a hand-staged `CYRIUS_HOME`: the last run of all 74 exits 0.
+  Among them `lib_mutants_killed` (64 of 64 killed), `cx_crossos_rows_run` (139 / 139 on the lane's tree), `ir3_dce_corpus`
+  and `coverage_mode_corpus` (874 `.tcyr` each).
+- **RED on an earlier run:** `gates_verdict_under_pipefail`, because the worktree had no `build/cyrius-init`, `cyaudit` and
+  other release tools, green once they were built; and the two corpus gates, FM-5. `header_spellings_and_size` exits 77
+  without clang on `PATH` and passes with it.
+- **Per-file `.tcyr`, by exit code:** `f64_fma` (116), `fmt_float_exact_digits` (126) and `simd_has_avx2_consistent` exit 0
+  on x86_64, qemu-aarch64, cxvm and wine. The whole corpus ran only inside the two corpus gates, on x86_64.
+- **Hardware:** the same three files exit 0 on ecb, ach, pi and cass. The self-host leg was not run in the lane.
+- `cyrfmt --check`, `cyrlint` and `cyrdoc --check` are clean on the lane's `lib/` files, and the API surface equals the
+  snapshot (6,864).
+- **Not run:** a timing on a quiet box.
+- **Filed:** nothing.
+
+### `f32` beside other types, as a return type and a constant; `f16` (lane flang, wave 3)
+
+Branch `l6723-flang` (cut from `b14e7d775`; head `777349add`, merged `48be0273a` / `dd071e3c6`), 27 commits: nineteen bites in
+two units (F1: FL-1 – FL-9; F2: FL-10 – FL-19) and eight review fixes. It closes two issue files. The user's decisions are D1,
+D2, D3, D20 and D21 (2026-12-19) and 6.7.22's f7 and f8 (2026-12-18); what a bite took beyond their text is named there as an
+agent default, not the user's. cycc 2,285,672 -> 2,302,744 B at the lane's head (+17,072). Speed was not measured: other lanes
+were running.
+
+#### FL-1 — a float builtin's result right of an `f64` comparison draws no "f64 and integer" warning (lane flang, commit 5817a84b8)
+
+- **Was:** `d < f64_sqrt(u)` with an untyped `u` compared right and warned *comparison mixes f64 and integer operands*: the check
+  read the right operand's type and not the builtin's result mark, which the `+ - * /` arms read.
+- **Now:** silent. `d < u` and `d < 5` still warn. Warning only, so no decision was needed.
+- **Rows:** `f64_int_mix_warn.sh` axis 24 (6 forms; four red before).
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-2 — a float literal beside an `f32` is an `f32`, on either side and in `OP=` (D1, f8) (lane flang, commit 875bc0da0)
+
+- **Was:** the operator read the low 32 bits of the literal's binary64. With `x: f32`, `x * 2.0` was 0, `x + 1.0` was
+  `x`, `2.0 * x` multiplied 2.0 by a subnormal and `x *= 2.0` made x 0.0, each under a warning; `x < 0.5` compared x with +0.0 in
+  silence, and `0.5 < x` warned of an integer.
+- **Now (D1, user 2026-12-19; 6.7.22's f8, user 2026-12-18):** the literal is an f32 on either side of `+ - * /` and of a
+  comparison, and in `+= -= *= /=` on a variable, a field, an element, a `*f32` and a `for` step. `for (x = 0.0; x < 1.0; x += 0.25)`
+  on an f32 runs four times; it ran none. None of them warns.
+- **The literal may be negated, in parentheses or an `f64` const's name** (the const's name is an agent default). One literal only:
+  `x * (0.5 + 0.25)` is still an f32 times an f64, and warns.
+- The literal is rewritten where its load stands, so nothing is converted at run time and a left literal may be in a register or
+  on the stack. `-1.5` and `-K` are one load, where they were a load and a sign flip.
+- **Rows:** `crossos/f32_mixes.tcyr` (101 assertions, 26 of them right before) and `crossos/f32_compound_literal.tcyr` (39, 8 before);
+  the new gate `f32_mix_warn.sh`. Five gates that quoted the f32 warning on a literal quote it on an `f64` variable, and
+  `misread_forms_refused.sh` SV3 held the old value of `y > 2.0`.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-3 — an untyped variable copied from a float element takes its type (f7) (lane flang, commit b3363ce42)
+
+- **Was:** `var x = a[i];` of an `f64` / `f32` element held an integer, so `x * 2.0` was integer arithmetic on the bits: 0 for 2.5,
+  under a warning. `var x = s.y;` of a float field has been a float since 6.6.11.
+- **Now (6.7.22's f7, user 2026-12-18):** x is an f64 or f32, over an array, a `*T` name, a `*T` field and an array field, in a fn, at
+  late top level and in the declaration zone. An expression (`var x = a[i] * 2.0;`) stays untyped.
+- **Agent defaults, the same copy in another spelling:** `var x = *p;`, a chain through a call (`f()[i]`, `s.m().y`, `mk().y`),
+  parentheses (`(a[i])`, `(y)`), and `var G = K;` of an `f64` const in the zone. `*p * 2.0` itself is still an untyped word.
+- **Rows:** `crossos/float_element_copy.tcyr` (65 assertions, 13 of them right before).
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-4 — the kernel image gate's control holds a negated literal's bits once (lane flang, commit 6223c419e)
+
+- **Tests only.** `-2.25` is one load since FL-2, so the control of `kmode_enum_initializer_baked.sh` row KF holds its binary64
+  once and the baked image one less, as 1.5's always did.
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-5 — an `f32` value stored into an `f64` is widened exactly (D2) (lane flang, commit fbfaa30ff)
+
+- **Was:** `var e: f64 = x;` with `x: f32` holding 0.5 stored x's 32 bits in the low word, about 5.2e-315, in silence.
+- **Now (D2, user 2026-12-19):** e is 0.5: a declaration, an assignment, an argument, a field and `return x;` from a `: f64` fn. No
+  warning, since widening loses nothing. A `: f64` fn no longer tail-jumps to an f32 callee on aarch64 and cx: a jump would skip
+  the conversion.
+- **Agent defaults, beyond D2's list:** an element, `*p = x` through a `*f64`, an `f64` element of a multi-value return, and a float
+  builtin's binary64 argument (`f64_sqrt(x)`, `f64_to(x)`, the factor of `f64v_scale`). And `f32_to(d)` of a typed `f64` rounds d
+  first, where it read d's low 32 bits: without that, D2 would have broken `var b: f64 = f32_from(v); .. f32_to(b)`, which worked.
+- **Rows:** `crossos/f32_into_f64_widens.tcyr` (79 assertions, 10 of them right before). `float_expression_shapes.tcyr` read f32 bits
+  through an `f64` slot in two rows and was corrected.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-6 — an `f64` comparison's literal-0 exemption is for the literal 0 alone (lane flang, commit a17b99128)
+
+- **Was:** `d < 0 - 1` compared d with the integer -1's bits and said nothing, where `d < -1` warns: the exemption asked the right
+  operand's first token only.
+- **Now:** it warns; `d > 0` does not. Warning only, no value changes, no decision needed.
+- **Rows:** `f64_int_mix_warn.sh` axis 25 (8 forms; three red before).
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-7 — the float mixes that stay warn, and name the `f32` (lane flang, commit c85aed353)
+
+- **Added, warnings only (agent defaults under ADR-002; every value is what it was, `CYRIUS_TYPE_CHECK=0` silences them):**
+  - an f32 compared with an integer or an `f64`, either way round: `x < 1`, `x < n`, `n < x`, `x < d`. `x < 0` stays silent
+  - an f32 right of an integer: `0 - x`, `n * x`, `n += x`
+  - an integer constant for a float builtin's binary64 argument (`f64_sqrt(4)` is 2^-536) and in `*p = 3` through a `*f64`
+  - `%` and `%=` with a float on either side, the integer remainder of the bits; the text names `f64_fmod` / `f32_fmod`
+- **Changed texts:** `d < x` with an f32 x says *comparison mixes f64 and f32 operands*; it said "f64 and integer". `d + x`
+  says *f64 arithmetic with an f32 right operand*, where it said "a non-f64". `-c` on an untyped variable that holds an f32 says
+  *declare it f32*; it said f64.
+- **Rows:** `f32_mix_warn.sh` holds the filed program, byte for byte (27 forms on x86_64 default, `CYRIUS_IR=3`, `CYRIUS_DCE=1`, aarch64
+  and cx), and 82 forms with the exact text each draws. Of the filed script's 22 open forms none is left. ⚠ Run unedited it still
+  exits 2, *a control is silent*: its control C5, `x + 0.25` must warn, is right and silent by D1, and the gate judges it by value.
+- **Census:** 1,060 in-tree files. Nothing in `lib/` or in derived code gains a warning; four existing tests do, on lines that mix on
+  purpose or hold a pattern.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-8 — a negative NaN's hex pattern is no integer count in an `f64` slot (lane flang, commit 9779e0b4d)
+
+- **Was:** `var d: f64 = 0xFFF8000000000000;` warned *an integer stored into an f64/f32 slot*: a pattern with the sign bit set was
+  judged by its magnitude, 2^51, and the exemption starts at 2^52.
+- **Now:** silent, in a slot and in a builtin's argument; `= -3` and `= 0xFFFF` still warn. Warning only, no decision needed.
+- **Rows:** `f64_int_mix_warn.sh` axis 26 (9 forms; four red before).
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-9 — the `f32` mix gate writes the filed `f32_from(7)` through a placeholder (lane flang, commit 751eca964)
+
+- **Tests only.** `guide_examples_compile.sh` refuses `f32_from` of an integer literal in any test's text, and the filed form F4c is
+  exactly that. The gate fills the digit in as it runs, so the program it builds is still the filed one.
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-10 — a decimal literal stored into an `f32` rounds once (D3) (lane flang, commit 42543d8c0)
+
+- **Was:** the literal was rounded to an f64 and that to an f32. `var x: f32 = 1.0000000596046448;` stored `0x3F800000`: the f64 lies
+  exactly halfway between two f32s, and the tie went to the even one.
+- **Now (D3, user 2026-12-19):** `0x3F800001`, the f32 nearest the decimal. The lexer rounds the digits to both formats from one
+  quotient, and every f32 slot takes the second: a variable, a field, an element, an argument, a default, a return, an array list,
+  and a literal beside an f32. `0.1` and `0.99` keep their bits, and `0.1 * 0.1` is still an f64 rounded once.
+- **Agent defaults:** the name of an `f64` const that is one literal, and a literal that is a branch of an if-expression. `f32_from(v)`
+  still rounds the f64 it is given.
+- **Rows:** `crossos/f32_literal_once.tcyr` (95 assertions, of the first 85 of which 21 were right before; 100 since FL-10r). The
+  200-literal list of `global_array_initializer.tcyr` is checked against exact patterns: 26 of its old ones were the second
+  rounding's. `kmode_enum_initializer_baked.sh` KF counts by form.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-11 — `f32` is a return type everywhere `f64` is (D20) (lane flang, commit b9fa73296)
+
+- **Was:** *type 'f32' cannot be a fn return type* (6.7.16's D9). A library handed back the bits in an `i64`, and its caller multiplied
+  them as an integer with no warning. `: (f32, i64)` compiled, and its first value was an untyped word: `a * a` on it was 0.
+- **Now (D20, user 2026-12-19):** `fn half(x: f32): f32` compiles for a fn, a method, a trait member and a `const fn`, and an element of
+  `: (f32, i64)` is an f32. `half(x) * x` and `var r = half(x);` are f32 arithmetic, at top level too; an `f64` returned there rounds
+  once, and a `: f64` fn's `return half(x);` widens. The value travels in an f64's return register, so on aarch64 in `x0`, which is
+  not the C ABI's `s0`.
+- The const evaluator carries an f32 as run-time code does, so `const K = f();` of a `: f32` const fn is an f32, and an f32
+  parameter's arithmetic inside a const fn computes the f32 result.
+- **Agent default:** `a, b = f();` takes an f32 variable as a target, as it takes an `f64` one. It was refused by name.
+- **Rows:** `crossos/f32_return.tcyr` (122 assertions; it did not compile before). `type_name_refused.sh` ret_f32 and `tuple_checked.sh`
+  R18s run now, and `traits_checked.sh`'s refused return type is `u32`.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-12 — an operator fn declared `: f64` or `: f32` gives that float (lane flang, commit 012b3712e)
+
+- **Was:** the dispatch of `+ - * /` on a struct left its result an untyped word. With `fn mul(self, o: V): f64` (a dot product),
+  `v * w + v * w` added the two doubles' bits as integers and `-(v * w)` negated them, both in silence; `(v * w) * 2.0` was 0 under a
+  warning. The bare result and `2.0 * (v * w)` were right.
+- **Now:** the result is the float the fn declares, as it is when the fn is called by name or as a method. No decision was needed:
+  the two spellings of one call disagreed.
+- **Rows:** `crossos/operator_float_result.tcyr` (31 assertions, at 4, 8 and 16 bytes).
+- Met with [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md) (no issue of its own).
+
+#### FL-13 — `const K: f32 = 0.99;` is an `f32` constant (D21) (lane flang, commit 83168a170)
+
+- **Was:** *a const takes no type annotation: its type is its value's*. An f32 constant was a `var` holding a bit pattern.
+- **Now (D21, user 2026-12-19):** K is an f32 wherever it is read, at top level, in a fn and in a const fn, its literal rounded once.
+  An `f64` value rounds; a string and a bool are refused by name, *const 'K' is an f32, and its value is a string*. `: f32` is the only
+  annotation: `const N: i32 = 5;` and `const D: f64 = 0.5;` stay refused, and the text says *but ': f32'*.
+- **Agent defaults:** a const computed from f32s is an f32 (`const A = K * 2.0;`); `const K: f32 = 1;` keeps the integer's bits with the
+  warning a `var` gives; and a float const's name as a generic's whole argument binds `f64` / `f32`, as its literal does: `gid(K) * 2.0`
+  with an `f64` K was integer arithmetic on its bits.
+- **Rows:** `crossos/f32_const.tcyr` (77 assertions; it did not compile before); `const_checked.sh` F1 – F16.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-14 — a float mix in a const context warns as it does in run-time code (lane flang, commit 0f83aa640)
+
+- **Was:** `const A = 1.5 * 2;` multiplied 1.5 by the integer 2's bits, as a fn does, and only the fn said so. A is about 1.5e-323
+  (bits `0x3`).
+- **Now:** a const's value, an array list, `#assert`, a local const and a const fn's argument draw the same texts at the same place.
+  No value changes (so no decision was needed) and no file of the tree gains a warning.
+- **Rows:** `const_checked.sh` FM1 (24 forms; 17 of them silent before) and FM2 (`CYRIUS_TYPE_CHECK=0`: silent, the same binary).
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-15 — `f16_from` and `f16_to`: binary16 in `lib/math.cyr` (lane flang, commit d83cd91e5)
+
+- **Added, item 3 of the issue:** `f16_from(x: f32): i64` answers the nearest binary16's pattern, ties to even, subnormals and
+  infinities included; `f16_to(h): f32` is exact. A NaN is quieted, as `f32_from` quiets one.
+- **Functions, not the builtins the issue names** (its placement follows D22's for `f64_fma`), and integer operations only, with no
+  CPU dispatch: the same bits on every target (an agent default). ⚠ The two names are new in `lib/math.cyr`: a program's own
+  `f16_to` that returns an `i64` stops compiling beside it.
+- **Rows:** `crossos/f16_convert.tcyr` (26 assertions, exhaustive): `f16_to` on all 65,536 patterns, `f16_from` on the midpoint of every
+  two neighbouring values and the f32 on each side of it, both signs. The algorithm was also compared with Python's `struct`
+  'e' format on 3,000,000 random patterns: 0 differences.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-16 — the `f32` mix gate's const mutant names the fn its line moved to (lane flang, commit fef66d215)
+
+- **Tests only.** FL-13 moved the line `const_is_no_literal` edits into `_cst_kfk`; the declared anchor no longer occurred in the fn
+  it named.
+- Met with [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md) (no issue of its own).
+
+#### FL-17 — float consts past the literal table's 16,384 slots keep their values (lane flang, commit 031d40880)
+
+- **Was:** a float const's value is kept in the lexer's literal table. In a file that had filled it, the const got no slot, and
+  a read of it in a fn loaded the 8 bytes before the table, in silence.
+- **Now:** the table grows for consts. A file with more literals than the cap is still refused by the lexer. No decision was needed.
+- **Rows:** `const_checked.sh` FM3 (6.7.22's compiler: exit 2) and FM4 (a 16,385th literal is refused, once).
+- Met with [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md) (no issue of its own).
+
+#### FL-18 — the float shapes row's `f32` helpers return `f32` (lane flang, commit b2edfc4c0)
+
+- **Tests only.** Four helpers of `float_expression_shapes.tcyr` handed an f32's bits back in an `i64`, the only way until FL-11. They
+  are `: f32`, and one warning of FL-7's is gone with them.
+- Met with [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md) (no issue of its own).
+
+#### FL-19 — the operator result row says which forms were right before (lane flang, commit f9cb7d945)
+
+- **A comment** of FL-12's test: `2.0 * (q * q)` was right too, under a warning.
+- Met with [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md) (no issue of its own).
+
+#### FL-7r — an integer constant returned as an `f64` / `f32` warns (lane flang, review fix, commit 053771596)
+
+- **Was:** `return 1;` from a `: f64` or `: f32` fn, and a float element of `return (1, 2);` or `ret2(1, 2)`, handed back the integer's
+  bits (`0x1`) in silence. A declaration has warned since 6.6.10 and an argument since 6.7.11.
+- **Now:** *an integer stored into an f64/f32 slot keeps its integer bits*, in a method, a generic, an `#inline` fn and a const fn too.
+  `return 0;`, a run-time word and an `f64` pattern at or above 2^52 stay silent; from a `: f32` fn only an infinity or NaN pattern
+  does (`0x7F800000`), so `return 0x3F800000;` warns, as `var x: f32 = 0x3F800000;` does. No value changes.
+- **Rows:** `f32_mix_warn.sh` axis R (24 fns) and three mutants. It is the one review fix that changes what the compiler does.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-11r — the guide says a fn may be declared `: f32` (lane flang, review fix, commit abbbcdd4f)
+
+- Two guide lines on generics still said a `: f32` return is refused, and the migration notes' 6.7.21 section says *until 6.7.23* now.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-2r — the guide's array field takes a float literal in `OP=` as an `f32` (lane flang, review fix, commit a414d93a6)
+
+- It told the reader to write `l.mult[i] *= f32_from(0.5)`. `l.mult[i] *= 0.5` is right since FL-2; an `f64` variable there is still
+  warned.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-10r — the in-place literal names what it rests on (lane flang, review fix, commit deb52d574)
+
+- **Comments and rows.** A left literal is rewritten where its load stands, so its binary32 must not need a longer load than its
+  binary64. That holds on aarch64 and cx because the low move is always emitted, a zero one included; the old comment gave another
+  reason, and 3 * 2^-134 breaks it (one nonzero halfword as binary64, two as binary32).
+- **Rows:** `f32_literal_once.tcyr` B7 – B11, 95 -> 100 assertions; an emitter that drops a zero low move, made by hand in a scratch
+  copy, turns them red.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-14r — `_ce_arg_mix` stands above `_ce_call_named`'s comment, with its own (lane flang, review fix, commit 049e9649b)
+
+- A comment in `const_eval.cyr` had been left above the wrong fn. No code changes.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-11r2 — the comments on return code -10 name a `: f32` fn (lane flang, review fix, commit bcfaf508a)
+
+- They named a generic instance alone, which was all that had the code before FL-11. Six files; no code changes.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### FL-7r2 — the `f32` mix gate's `ret2` mutant names the fn its line is in (lane flang, review fix, commit e09a63b0f)
+
+- **Tests only.** `PARSE_SIMD_EXT`, not `PARSE_INTRIN`.
+- [2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md](docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md)
+
+#### FL-11r3 — the review fixes' comments wrap at 120 columns (lane flang, review fix, commit 777349add)
+
+- Comments only, in the eight files FL-10r, FL-11r2, FL-14r and FL-7r touched.
+- [2026-11-15-f32-returns-consts-and-f16.md](docs/development/issues/archived/2026-11-15-f32-returns-consts-and-f16.md)
+
+#### flang lane — the lane gate
+
+- **Fixpoint and seed (head `777349add`):** `build/cycc` is the fixpoint of the lane's src, 2,302,744 B (not committed: the integration
+  rebuilds it and the ARM binary). `sh scripts/seed-derive-cycc.sh`: OK, *build/cycc is machine-derivable from the 29024-byte seed*.
+- **check.sh: not run by the lane**, so there is no summary line from it; the merged tree's is in § The integration. In its place 170
+  gates ran at the final head, each in a PID namespace with a throwaway `HOME`, under `sh` and under `bash -eo pipefail`: 340 of 340
+  runs green. `header_spellings_and_size.sh` first skipped two legs by name (clang is off `PATH`) and passes whole with it.
+- **Left out by name:** `ir3_dce_corpus.sh`. In a user namespace it is red on `chrono_tz_set_id`, `fdlopen_dynlib_decline` and
+  `fdlopen_trusted`, where `/etc/passwd` is not root-owned and a default build fails too; the lane's compiler builds the same
+  `IR=3 DCE=1` binary for each as the one before it. It was not run outside a namespace.
+- **Mutants:** `programs/dev/mutate.cyr` on `f32_mix_warn.sh`, 11 of 11 killed, each by its named row.
+- **Per-file exit codes:** the 12 `.tcyr` the lane added or changed, on x86_64 (default, `IR=1`, `IR=3`, DCE, `IR=3` + DCE, PIE, bounds),
+  qemu-aarch64 and cxvm: 108 of 108 exit 0; PE under wine, 12 of 12.
+- **Generated expressions (unit F1's compiler):** 100 programs of 400 f32 / f64 / literal expressions, the expected bits computed by
+  Python, on x86_64 (default, `IR=1`, `IR=3`, DCE), qemu-aarch64 and cx: 0 differences.
+- **Hardware:** the same 12 on pi, ecb, ach and cass, 48 of 48. The compiler's self-host on the hosts was not run by the lane: it is
+  the integration's.
+- **Not taken:** `var y: f32 = if (c == 1) { x } else { 2.0 };` with `x: f32` is still refused by name, *if expression branches differ
+  in type: an f64 here, an f32 before it*, as it was on 6.7.22. D1 speaks of operators, not branches. Write `f32_from(2.0)`.
+- **Filed:** one, staged by the lane and placed in lane sops.
+
+### The derives of an inline enum, `#derive(Debug)` (lane codec, wave 3)
+
+Branch `l6723-codec` (cut from `6be4060f6`, head `d44b5d79e`, merged `3b7896dd9`), 20 commits: ten bites and ten review
+fixes. It ships stage 2 of
+[the data-carrying enum variants proposal](docs/development/proposals/archived/2026-12-02-data-carrying-enum-variants.md), whose
+stage 1 is lane enum's, and closes two issue files, each with another lane: the JSON shapes with lane derive, and `Debug`
+with lane ftext, whose printers it calls. The user's decisions are D29 and D30 (2026-12-19), and stage 2 itself ("Yes,
+include it", 2026-12-18). The forks nobody named are marked below as agent defaults, not the user's.
+
+Two points are left open, and neither has an issue file:
+- **A tuple struct that derives `Debug` alone has no spelling.** The text `DVec3(1.0, 2.0)` needs
+  `#derive(Serialize, array)` beside the `#derive(Debug)`, and so the JSON codecs and `lib/bayan.cyr`.
+  `#derive(Debug, array)` is refused: *unknown option 'array' (it takes name)*.
+- **A struct in another file that holds a type derived below a `mod` needs `use`** (CD-7).
+
+#### CD-1 — a struct that holds a derived type the parser refuses adds no error of its own (lane codec, commit c5ce94a8b)
+
+- **Diagnostics only.** `struct Q { a; b = 4; }` held by a derived `struct T { p: Q; }` gave the parser's error about `Q`,
+  then *#derive: field offsets disagree with the struct layout* about `T`. The refused type has no size to hold a layout
+  against, so `T`'s check stands down. CD-1r does the same for the fields the derive's walk reads past.
+- **Rows:** `derive_layout_backstop.sh` E2.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-2 — a derived enum's variant called `v`, `sb`, `a` or `json` is written and read by its name (lane codec, commit 00bb5e65c)
+
+- **Was:** the codecs compared the value with their own parameter of that name. `enum Key { a = 1; v; sb; json; }` wrote
+  `"a""v""v""v"` for 1 to 4, and `Key_from_json_str("\"json\"")` was `Ok` of an address. In a struct's field a variant called
+  `_ep` or `_ea` was read wrong for the same reason.
+- **Now** (no decision needed: wrong values): the variant is written `E.V` in the generated code, which no parameter hides.
+- ⚠ **Stops compiling, an agent's choice:** an enum that has such a name itself and such a variant, `enum sb { a; B; }`,
+  which has no spelling left: *the enum 'sb' and its variant 'a' both have a name the derived codecs use themselves -- rename
+  one of them*. On 6.7.22 its `sb_to_json` and `sb_from_json_str` were right and only `sb_to_json_a` was wrong.
+- **Rows:** `derive/derive_enum_codec.tcyr` (24 → 27), `derive_non_struct_rejected.sh` axis 9; 2 mutants.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-3 — `#derive(Serialize)` on an `enum E: union`: serde's externally tagged JSON (the proposal's stage 2) (lane codec, commit 4e8ebba97)
+
+- **New (the proposal's stage 2, which the user included, 2026-12-18).** A variant that carries a payload is
+  `{"V":<payload>}` and one that carries nothing is `"W"`; both are read back, and `{"W":null}` too. The issue's
+  `{"NeoHookean":{"youngs_modulus":..,"poisson_ratio":..}}` and `"Fluid"` go there and back. Through 6.7.22 a derive refused
+  any variant with a payload, and `enum E: union` was no syntax.
+- **The functions** take and return a pointer, as a struct's do: `E_to_json(p, sb)`, `E_to_json_a(a, p, sb)` and
+  `E_from_json_str(text)`, a new E or 0.
+- **Held** by a struct's field, a `Vec<E>`, an `E[N]`, a matrix, a payload's struct or its own `V(Vec<E>)`, E goes through
+  both decoders.
+- **One payload type a variant** (D19, the user, 2026-12-19): several fields are a struct's, and the JSON is serde's all the
+  same.
+- **Agent defaults:**
+  - an unknown variant, two keys, none, or any other shape refuses the document, and so does the document that holds it: a
+    tag of 0 would read as the first variant. A missing key leaves the field 0;
+  - the bytes a payload does not fill are 0, as a constructor leaves them;
+  - there is no `E_from_json(pairs)`, as a plain enum and an `array` struct have none;
+  - a payload of another shape reads as a struct's field of its type does: `{"V":5}` with a struct payload is that struct
+    of zeros;
+  - a payload type with no codec stops the build and is named;
+  - a comma with nothing to part is refused; a tag no variant has is written `null`, which no reader takes back.
+- **The options:** `names`, `writer`, `validate` (with `E_try_from_json_str`) and `serde_floats` apply to an inline enum. The
+  last two still stop the build on a plain enum, and `array`, `matrix` and `#derive(accessors)` on any enum.
+- **Still refused:** a boxed or `: stack` enum with a payload, with the form to write: *a derive takes one in an
+  `enum E: union` alone*. A variant the parser refuses has the parser's error alone.
+- The codecs are in a new file, src/frontend/lex/pp/tagged.cyr. No heap region moved and no `lib/` file changed.
+- **Rows:** `crossos/derive_tagged_variants.tcyr` (new, 93 here, 95 at the head); the new gate
+  `frontend/derive_tagged_refused.sh` (31 rows and 8 mutants here, 39 and 10 at the head); `derive_fields_jump_cap.sh`, 256
+  variants of 7 kinds (108 → 136 verdicts); `derive_reader_refused_alloc.sh` leg V; `decl_after_statement_named.sh` DV4e;
+  `derive_layout_backstop.sh` J; api-surface `dv_un`, `dv_uw` and axis 9; `embed_registered_names.sh` B25 – B27; cx R62; 14
+  mutants in derive_json.txt.
+- **Measured:** 93 / 93 on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, pi and cass. Of the 55 sources of the tree that
+  derive, 53 gave the same exit status, bytes and diagnostics as with the lane's base; the other two are the tests the unit
+  changed and added.
+- Closes, with lane derive's options,
+  [2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-4 — `cyrius lint` takes a `#derive` over a struct that another file of the project derives (lane codec, commit a65cc17a8)
+
+- **Was:** lint reads one file alone. With `Pt` in a sibling file, a derived `two: Pt[2]` (since 6.7.22), a matrix of `*Pt`
+  or a payload `V(Pt)` (new in this release) was reported as not compiling, in a project that builds.
+- **Now** (no decision needed): under `--syntax-only` the derive passes over a type this file does not know, as the parser
+  does. A type that has a codec in no file (`Str[2]`, a `u128`) is still refused, and an error below the derive is found.
+- **Rows:** `lint_reports_unparseable.sh` axis 20; 2 mutants.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-5 — `#derive(Debug)`: the text of Rust's derived `Debug` (D29, D30) (lane codec, commit dd7448c1d)
+
+- **New (D29, the user, 2026-12-19).** One function a type, `T_debug(p, sb, alternate)`: 0 writes `T { a: 1.0, b: 2 }`, any
+  other value Rust's indented `{:#?}` form. Also `t.debug(sb, 1)`. It answers 0, or -1 when the text cannot grow, and never
+  ends the process. On a plain enum it is `E_debug(v, sb, alternate)`, `v` the value.
+- **The type's name** is the declared one, or the one given with `#derive(Debug, name = "DVec3")` (D30, the user, 2026-12-19).
+- **Was:** through 6.7.22 the line was a comment, and `T_debug` an undefined function.
+- **A field** is an integer, `f64`, `f32`, `bool`, `Str`, `cstring`, a pointer (its number), a tuple, a `Vec` of any depth, a
+  `T[N]`, or a struct or enum that derives `Debug` itself. A tuple field is `Debug`'s alone: the JSON codecs and the accessors
+  still refuse one.
+- **A float's text** is lib/float_text.cyr's (lane ftext). A type that holds one needs that include, and the build stops and
+  names it. A type with no float does not, and `lib/bayan.cyr` is never needed.
+- ⚠ **One row of the issue's table is not met: a variant with named fields.** Rust prints
+  `PowerLaw { consistency: 0.5, power_index: 0.8 }`. A variant here carries one payload type (D19), so the text has the
+  struct's name as well: `Law(PowerLaw { consistency: 0.5, power_index: 0.8 })`. D19's own text says so.
+- **Agent defaults:**
+  - an enum prints its declared variant name: D24's `names` are the JSON's, as serde's rename leaves Rust's `Debug` alone;
+  - a struct that also derives `Serialize, array` prints the tuple form, and beside `matrix = cov(rows, cols)` the block is
+    its rows and the counts are left out;
+  - strings stand in quotes, escaped as Rust's. Every control character is escaped; what Rust escapes because it does not
+    print for another reason stands as it is;
+  - a 0 `Str`, `cstring` or struct pointer is `null`, a 0 `Vec` `[]`, a value no variant has its number; a `u64` is unsigned;
+  - a nested type with no `#derive(Debug)`, and a `dyn`, are refused by name;
+  - `name` is refused on an enum, when empty, given twice, or holding a backslash or a control byte;
+  - the text grows through the builder's own Allocator.
+- The new file is src/frontend/lex/pp/debug.cyr. No heap region moved and no `lib/` file changed.
+- **Rows:** `crossos/derive_debug.tcyr` (new, 43 here, 47 at the head); the new gate `frontend/derive_debug_refused.sh` (44
+  rows and 9 mutants here, 70 and 19 at the head); the new gate `frontend/derive_debug_rustc_oracle.sh`: 2,011 values in both
+  forms, 2,126,525 bytes, equal to rustc 1.100.1's (7 mutants; exit 77 without rustc); derive_debug.txt (8 mutants, 9 at the
+  head); `derive_fields_jump_cap.sh`, 256 fields and 256 variants of 14 kinds (136 → 192 verdicts);
+  `decl_after_statement_named.sh` DV4f; api-surface `dv_d*` and axis 9; `embed_registered_names.sh` B28; cx R63.
+- **Measured:** derive_debug.tcyr passes on x86_64, qemu-aarch64, cxvm, wine, ecb, ach, pi and cass.
+- Closes, with lane ftext's printers,
+  [2026-11-13-derive-debug-and-shortest-float-digits.md](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-6 — the parse-drift and heap-cap audits read the inline enum's two parse files (lane codec, commit c5974baa6)
+
+- Gates only. match_enum.cyr and enum_union.cyr (lane enum) were in neither audit's list, and
+  `check_parse_drift_reads_whole.sh` was RED on this lane's base.
+- Met in
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-7 — a `#derive` below a `mod` no longer breaks the derives of every other file (lane codec, commit 6236a3dc7, and its named patch in the merge 3b7896dd9)
+
+- **Was:** a derive writes its shared helpers (`_cy_json_key`, `_cy_dbg_top` ..) once, into the first file that needs them.
+  Below a `mod us;` they were registered `us__cy_..`, so a derive in any other file called functions nobody defined, and the
+  build stopped.
+- **Now** (no decision needed: the helpers are no file's own names, which are what D9 – D11 cover): no `mod` prefixes them.
+  6236a3dc7 gives `Debug`'s helper names one function to ask. The rule itself is in lane names' part of parse/fn/def.cyr, so
+  it landed as this lane's named patch, with the merge.
+- ⚠ **Left as it is:** a struct in ANOTHER file that holds a type derived below `mod dm;` calls the plain `N_to_json`, which is
+  `dm_N_to_json` there: undefined function, and the build stops. Write `use` above the holder: `use dm._N_debug_at;` for
+  `Debug`; `use dm.N_to_json;` to write JSON; `use dm.N_to_json_a;`, `use dm.N_from_json;` and `use dm._N_from_json_ks;` as
+  well to read it.
+- **Rows:** `mod_covers_its_names.sh` (68 → 70), one row for JSON and one for `Debug`, both RED without the patch.
+- Met in
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-5r — a derive reads a `*fn( .. )` field or payload, and every field after it (lane codec, review fix, commit 912b009e6)
+
+- **Older than the lane, since the type came in 6.7.17.** The derive's walk stopped at the `(`, and nothing said so.
+  `#derive(Serialize)` on `struct T { a; f: *fn(i64): i64; z: i64; }` wrote `{"a":1,"f":0}`, and `#derive(accessors)` never
+  defined `T_z`. `Debug` and an inline enum's codecs, new here, compiled clean and wrote nothing.
+- **Now** (no decision needed: lost fields): `{"a":1,"f":0,"z":9}`, in both directions, and every accessor. The field is the
+  number it holds, as every pointer is, whatever the function returns.
+- ⚠ The JSON of such a struct gains the keys it had lost.
+- **Rows:** derive_debug.tcyr K, derive_tagged_variants.tcyr K, `crossos/fn_pointer_typed_holders.tcyr` (the accessors),
+  derive_debug_refused.sh L3, derive_options_refused.sh M4 and M5 (101 → 106 rows); 4 mutants.
+- Met in
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-5r2 — a byte that opens a character, with no second half behind it, stands as it is in a `Debug` text (lane codec, review fix, commit 54a43d61e)
+
+- **A defect of CD-5, never released.** The bytes C2 41 printed `\u{41}A`: the C2 was lost and the next byte written twice.
+  Only 0x80 to 0x9F is the second half of a control character.
+- **Rows:** derive_debug.tcyr Q; 1 mutant.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-5r3 — `#derive(Debug)` looks for the printer a float field needs, an `f32`'s or an `f64`'s (lane codec, review fix, commit b3853beaf)
+
+- **A defect of CD-5, never released.** The check looked for `fmt_float_debug_a` for an `f32` field too. A program with its own
+  `fmt_f32_debug_a` alone was refused, and one with only the `f64` printer got *undefined function* in place of the message
+  that names the include.
+- **Rows:** derive_debug_refused.sh F3; 1 mutant.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-1r — a derived struct the parser refuses is one error (lane codec, review fix, commit 685b04f8d)
+
+- **Diagnostics only.** Behind the parser's error the struct said *field offsets disagree with the struct layout*, and so did
+  each struct that held it: three errors for `struct Q { a: i64, b; }` and one holder, one now. The same for
+  `f: *dyn X`, `f: *const i64` and `q: Vec<i64>[2]`, and the JSON codecs add none of their own. The parser marks a struct it
+  refused a field of, and one that holds such a one by value.
+- A program's own `#assert` over the `sizeof` of a refused type says nothing either. Any other still fails, and the build
+  stops in both cases.
+- **A type the parser takes and the walk cannot read now stops the build:** *#derive cannot read the declaration of T*. No
+  such type is known; it keeps CD-5r's silence from coming back with the next new type.
+- **Rows:** derive_layout_backstop.sh K, K2, K3; derive_debug_refused.sh P7, L4, X; derive_tagged_refused.sh P11; 11 mutants.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-5r4 — a field whose getter is another derive's function is refused by name (lane codec, review fix, commit 3f20ea8ca)
+
+- `debug` beside `#derive(accessors)` and `#derive(Debug)`, `to_json` or `to_json_a` beside a JSON derive, and a `set_x` beside
+  a field `x` stopped the build with *duplicate fn .. disagrees about arity*, about functions the program never wrote. Now:
+  *field 'debug' of T has the getter T_debug, which is #derive(Debug)'s fn -- rename the field or drop one derive*.
+- Against 6.7.22 the `debug` case is new: the `#derive(Debug)` line was a comment there, and such a struct built.
+- **Left as it is:** where the two functions take as many parameters, the build goes on with the duplicate-fn warning and one
+  of them is lost. That is a field `from_json`, `from_json_str` or `try_from_json_str`, or an array field `to_json`. Refusing
+  it would stop programs that compile, which is the user's call.
+- **Rows:** derive_debug_refused.sh G (8; G4 pins the case left); 3 mutants.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-5r5 — the guide says which of two `T_debug` wins: the later definition (lane codec, review fix, commit 74cb70fab)
+
+- The guide and the migration note said a program's own three-parameter `T_debug` replaces the derive's. It does below the
+  type only. The paragraph on `T_to_json_a` said the same, and is corrected with it.
+- **Rows:** derive_debug_refused.sh U: both orders, and both with another parameter count.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-4r — `cyrius lint` passes a derive over `Vec[2]` and `V(Vec)`, pinned (lane codec, review fix, commit 70bbf23f5)
+
+- Gate only. The review asked lint to refuse a bare `Vec` there, as a type no project can derive. A project can: with
+  `#derive(Serialize) struct Vec { x: f64; y: f64; }` in a sibling file both build. The change was not made, and it is the
+  mutant these rows kill.
+- What stays true: lint passes such a file when no file declares a `Vec`, and the build refuses it.
+- **Rows:** lint_reports_unparseable.sh axis 20 `d_vec`, `d_vpay`; 1 mutant.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-3r — the comment above `_scan_derive_decl` says which functions an enum never has (lane codec, review fix, commit 592a41ef3)
+
+- The accessors, not every family. Comment only, in programs/cyrius_api_surface.cyr.
+- Part of
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-8 — `cyrius api-surface` lists the accessors of every field (lane codec, commit 6db73c5a3)
+
+- **Was:** the tool's reader of a field's type stopped at a `*T`, a `Vec<Vec<T>>` or a `Pair<A, B>`, and no accessor from that
+  field on was in the snapshot.
+- **Now** (no decision needed) it reads what the compiler's walk reads, `*fn( .. )` too. ⚠ A project's snapshot grows at its next
+  `--update`; until then the new names are reported as added, which is not a failure.
+- `cyrius distlib`'s walk of the same fields no longer takes a type's name in `*fn(i64, i64)` or `Pair<A, B>` for a field.
+- **Rows:** api_surface_derive_matches_emitter.sh `dv_ty`; distlib_profile_sidecar.sh axis 26; 3 mutants.
+- Met in
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-9 — `#derive(Serialize)` names the field it cannot write (lane codec, commit 2064995b4)
+
+- **Diagnostics only.** A field typed with a generic's instance (`G<i64>`), or a `Vec` of one or of `Vec`s, gave five to nine
+  errors of generated code and no word of the field. Now one: *field 'f' of S holds G<i64>, which has no JSON codec*. Nothing
+  that built is refused.
+- **Rows:** derive_tagged_refused.sh T9, T10; 1 mutant.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-10 — a `const` or an `enum` as an inline enum's payload type is one error (lane codec, commit 907f41f87)
+
+- **Diagnostics only, on lane enum's form, never released.** `enum E: union { V(*const i64); W(i64); }` gave two to four
+  errors, *'the subject' is not an enum* among them.
+- The commit also puts right two lines that CD-1r left in the wrong functions of enum_union.cyr. Until it, the compiler does not build:
+  the seven commits from 685b04f8d to 2064995b4 have to be skipped in a bisect.
+- **Rows:** inline_enum_refused.sh D38 and D39, on four compilers (its floor 595 → 603); 1 mutant.
+- Met in
+  [the JSON-shapes issue](docs/development/issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md).
+
+#### CD-5r6 — the mutant gate's floor is what the tree declares (lane codec, review fix, commit b244f22c1)
+
+- lib_mutants_killed.sh said 89 and did not name `Debug`'s list, so every mutant the lane declared could have gone with the
+  gate green. It is 128 on this lane. Gate only.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### CD-5r7 — derive_debug.tcyr's wrapped `*fn( .. )` in the formatter's form (lane codec, review fix, commit d44b5d79e)
+
+- Test layout only.
+- Part of
+  [the `Debug` issue](docs/development/issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
+
+#### codec lane — the lane gate
+
+At `d44b5d79e`. Nothing under `build/` was committed on the lane.
+- **Fixpoint:** build/cycc is the fixpoint of the lane's head, 2,421,424 B (the lane's base: 2,380,656 B). CD-1 to CD-4 added
+  10,168 B, CD-5 to CD-7 26,048 and the rest 4,552.
+- **Seed-derive:** OK, gen2 == build/cycc. No heap region moved, no `lib/` file changed, no public `lib/` function added.
+- **check.sh: NOT run on the lane**, nor the fuzz and bench suites, nor any timing. In its place, the 33 gates the lane edited
+  or that name a function it changed: 33 of 33 under `sh` and under `bash -eo pipefail`, lib_mutants_killed.sh (128 of 128)
+  among them. 28 neighbours under `sh`: 28 green. header_spellings_and_size.sh exits 77 without clang on `PATH`, and passes
+  whole with it.
+- **Mutants:** those of the edited gates all killed by their named rows. Three declarations that did not build or had a stale
+  anchor were repaired and run again.
+- **Per-file exit-code loop:** every `.tcyr` the lane touched or that derives, 132 runs on x86_64, qemu-aarch64, cxvm and wine,
+  all 0. The three the review fixes changed pass under `CYRIUS_DCE`, `PIE`, `BOUNDS` and `POISON` too.
+- **Hardware:** ecb, ach, pi and cass each SELFHOST_OK and LIBTEST_OK on `tests/tcyr/crossos/` (539, 539, 538 and 532 tests).
+  The rest of the corpus was not run there.
+- **Differential:** the compiler before the review fixes against the last one, over the 57 sources that derive: 54 the same in
+  exit status, bytes and diagnostics; the other three are the tests the fixes extended.
+- **Filed:** nothing.
+
+### A struct through a function pointer (lane icall, wave 3)
+
+Branch `l6723-icall` (cut from `6be4060f6`; head `23367de37`, merged `0da001490`), 14 commits: five bites and nine review
+fixes. It closes one issue file, which lane enum's review filed and which is older than that lane. The rule applied is a15, an
+agent default and not the user's decision: the callee written `&f`, a struct argument is passed as the direct call passes it;
+a callee held in a variable keeps passing the first word, with a warning. Beyond a15's text: the warning at a known callee's
+pointer parameter (IC-4), `&s`, a `*T` and a handle into a by-value struct of 8 bytes or less (IC-2), and a string literal into a
+`Str` parameter (IC-5). cycc 2,380,656 -> 2,385,040 B at the lane's head (+4,384). No heap region moves.
+
+#### IC-1 — a refused struct argument is reported at the argument, with the next statement's own error (lane icall, commit 88199bc98)
+
+- **Diagnostics only, in the direct call** (no decision needed: programs refused before and after). With `s(b);` and `t(7);` both
+  wrong, *cannot pass 'b' to a parameter of a different struct type* was reported alone and the second statement's error was lost.
+  Both are reported now.
+- **The place:** an argument judged after its parse (8 bytes or less, a field, a method's result, a dereference) was reported at
+  the token after it. It is reported at its own first token: `sc(d)` at 13:12, where 6.7.22 said 13:13. An operator's operand
+  is too.
+- The lost error is the one EN-9 fixed for a struct field. Lane enum's patch for a whole struct was applied at lane inline's merge
+  (`e358a233d`), after this lane was cut, so both lanes carry that line.
+- **Rows:** `in_sync_refusal_next_statement.sh` SA1 - SA7 (floor 490 -> 525). The columns pinned in its FA1 and FA2, in
+  `simd_pointer_param.sh` SM1 and SM2 and in `struct_arg_type_refused.sh` DS1 moved.
+- Met with [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md) (no issue of its own).
+
+#### IC-2 — a struct passed by value through `callptr(&f, ..)` or `fncallN(&f, ..)` is the direct call's argument (lane icall, commit 6d4c386b4)
+
+- **Was:** the call pushed the struct's first word where the callee takes a struct, with no message. Over 8 bytes the callee read
+  that word as an address.
+- **Now (a15, an agent default):** with the callee written `&f`, an argument for a by-value struct parameter goes through the direct
+  call's own path (`_arg_push_snap`). It is evaluated once, left to right, and the callee's writes stay in its copy. The filed
+  forms:
+
+| form | x86_64, aarch64, before | cx, before | all three, now |
+|---|---|---|---|
+| `callptr(&t, 2, e)`, 16 bytes | 139 | guest fault (1) | 42 |
+| `callptr(&t, 2, W())`, a call's result | 139 | guest fault (1) | 42 |
+| `fncall2(&t, 2, e)`, 24 bytes | 139 | guest fault (1) | 42 |
+| `callptr(&t, 2, &e)` | 42 | 42 | 42 |
+| `callptr(&t, 2, W)`, an inline enum's bare tag | built, 139 on x86_64 | not measured | one error, the direct call's |
+
+- **Also wrong before, from the same cause:** an inline `Str` and `*ps` into a `Str` parameter (length 0 where it is 4); `&x` into a
+  `dyn` parameter (139); a tuple or a `dyn` value into a parameter of its own type, refused as *used as a value*, which builds now.
+- **⚠ Stops compiling:** what `f(..)` refuses there, in its words and at the argument: another struct, its address, a pointer of another
+  depth, an inline enum's bare tag (*'W' alone is a tag, not a value of 'E' - write `W()`*). Where the two structs' first fields
+  line up such a call gave the right value: a 16-byte `E` into `struct A { a: i64; }` ran to 42 on 6.7.22.
+- **⚠ Beyond a15's text:** `&s`, a `*T` and a handle into a by-value struct of 8 bytes or less pass the struct, as the direct call
+  does since 6.7.10. They passed the address, which the callee read as the struct. The issue's acceptance said these keep what
+  they do.
+- **Unchanged:** every other parameter (a word, a float, a vector, a `*T`, an untyped one) and an untyped value's word. A method
+  called through a `dyn` was already right. A closure is a value, so it is IC-4's unknown callee.
+- **Rows:** the new `crossos/indirect_struct_args.tcyr` (89 assertions here, 93 after IC-5) and the new gate
+  `indirect_call_args_checked.sh`, R1 - R17 and K1 - K4 on the x86_64, aarch64, cx and PE compilers; two mutants.
+- **Differential** over the whole lane's five bites, 1,354 files: 1,353 give the same bytes and diagnostics, and the other is the new
+  test. The 231 that make an indirect call are also the same from the aarch64, cx and PE compilers. A matrix of 108 argument
+  shapes, `f(..)` beside both spellings, agrees in every by-value row on x86_64, aarch64 and cx.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-3 — `fncallN`'s argument count is judged of its own call, not of one nested in it (lane icall, commit c6bda242e)
+
+- **Was:** the count sat in a global that an indirect call nested in the arguments or the callee read first.
+  `fncall2(&add, 1, callptr(&one, 5))` was refused, *fncallN argument count does not match the N in its name*, and
+  `fncall2(&add, fncall1(&one, 5))`, one argument short, built and returned 44, its second argument whatever the register held.
+- **Now (no decision needed: 6.5.46's rule, applied to the right call)** the first gives 7 and the second is refused.
+- **Rows:** `indirect_call_args_checked.sh` N1 - N6; three mutants.
+- Met with [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md): the old count refused a valid row of the new test.
+
+#### IC-4 — a struct given to a callee held in a variable, or to a known callee's pointer, warns (lane icall, commit d84190b47)
+
+- **A callee that is a value** (a variable, a field, a parameter, a closure, a word read from memory) cannot be judged by its
+  parameters. The call still passes the struct's first word and the binary is unchanged; now it says so, once, at the argument (a15):
+  ``'e' is the struct 'E', passed as its first word: the callee is a value, not `&f`, so its parameter is unknown - to pass the
+  struct, have it take a `*E` and pass &e``. A by-value struct over 8 bytes still crashes there.
+- **⚠ It fires on a struct of 8 bytes too,** as a15 is written. Its first word is the whole struct, so such a program can be right:
+  pass the field, `a.a`, to say the word is meant.
+- **⚠ Beyond a15's text:** the same warning where a known callee's parameter is a pointer, ``passed as its first word to a pointer
+  parameter of 'pe' - pass &e``. `callptr(&pe, 2, e)` crashed in silence, where `pe(2, e)` passes the address.
+- **No warning** for a word, a float, a bool, a string, a `Str`, a vec, a slice, an array, a pointer, a handle, `&e`, a field that
+  is a word, or a struct into a known callee's integer or untyped parameter. It fires nowhere in the tree's 1,354 files.
+- **Rows:** `indirect_call_args_checked.sh` W1 - W22 (196 rows here); eight mutants.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-5 — a string literal through `callptr(&f, ..)` into a `Str` parameter is its header (lane icall, commit b552b4cc3)
+
+- **Was:** `callptr(&f, 2, "abcd")` with `s: Str` passed the text's address as the header, so `str_len(s)` read 0. **Now** it is
+  wrapped as `f(2, "abcd")` wraps it, and reads 4.
+- **⚠ Beyond a15's text** (a literal is no struct value). A callee that read the raw text through that parameter computes something
+  else: `load8(s)` gave the first character and gives a byte of the header's address word.
+- **Rows:** three in `crossos/indirect_struct_args.tcyr` (93).
+- Met with [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md) (no issue of its own).
+
+#### IC-2r — a vector into a known callee's by-value struct is refused once (lane icall, review fix, commit 89fba1173)
+
+- **Diagnostics:** since IC-2, `callptr(&fe, 2, v)` printed the parameter's refusal and then *a vector value cannot be passed to an
+  integer parameter*, and `*pv` the second alone. It is one error, *cannot pass 'v' to a by-value struct parameter in a call to 'fe' -
+  a vector is not a struct*.
+- **Rows:** `indirect_call_args_checked.sh` R18; one mutant.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-1r — a tuple or a `dyn` into a struct of 8 bytes or less, or a `Str`, is refused once (lane icall, review fix, commit dc2d6bbe2)
+
+- **Diagnostics, in the direct call too:** the value refused itself (*tuple 'q' used as a value - ..*) and the parameter's check
+  refused its type as well. Only the first is printed.
+- **Rows:** R19, both calls; one mutant.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-1r2 — a pointer of another depth keeps the next statement's error (lane icall, review fix, commit 371e5a35b)
+
+- **Diagnostics, in the direct call too:** after *cannot pass '&q', a '**A', to a 'A' parameter in a call to 's' - a pointer of another
+  depth*, the next statement's own error was lost, as in IC-1. Both are reported.
+- **Rows:** `in_sync_refusal_next_statement.sh` SA8 (floor 530) and `indirect_call_args_checked.sh` R20; one mutant.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-4r — a callee with an error of its own gets no warning at the argument (lane icall, review fix, commit 632dd80ac)
+
+- `callptr(&rd<i64>, 5, e)` was refused at the callee, a generic instance, and then told that the callee *is a value, not `&f`*. The
+  error stands alone now.
+- **Rows:** R21; one mutant.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-4r2 — the warning names an address that compiles for a field (lane icall, review fix, commit 0a3e2d559)
+
+- For `h.e` it said *pass &h.e*, which is refused. It says `&h + offsetof(H, e)`. A field behind a pointer or a handle has no
+  address to write, so there it is *the address of a variable that holds it*, as for a call's result.
+- **Rows:** W3 and W18 had pinned the wrong advice; W24, and W27, which compiles and runs the advice; two mutants.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-4r3 — no address is advised for a pointer to another type (lane icall, review fix, commit 8e63d5a3b)
+
+- **Diagnostics, in the direct call too:** into a `**T` or a `*fn(..)` parameter the refusal of a struct or a vector no longer ends
+  *pass &s for its address*, because `&s` is no such pointer either (a `**S` refused it in turn). Into a `*i64` or a `*u8` it still
+  does. The warning says *to a pointer parameter of 'pe', which points to another type* there, and for a pointer to another struct or
+  to a vector.
+- **Rows:** `indirect_call_args_checked.sh` W23 and W26, `struct_arg_type_refused.sh` P18 - P20, `simd_pointer_param.sh` Y13, Y14 and
+  CRX; three mutants.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-4r4 — a field after parentheses warns as well (lane icall, review fix, commit 9cbc07a75)
+
+- `callptr(fp, 2, (h).e)` and `(*ph).e` passed the first word with no message, and crashed where fp's fn takes the struct; `h.e`
+  warned. They warn now. The same gap outside an indirect call is filed (the lane gate, below).
+- **Rows:** W25; one mutant.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-2r2 — a comment of `deref_store.cyr` is re-wrapped (lane icall, review fix, commit 6e6f8765e)
+
+- A comment line IC-2 edited was 300 columns wide; `cyrlint`'s count is the base's again. No code change.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### IC-4r5 — the guide says what an inline `Str` passes to a callee held in a variable (lane icall, review fix, commit 23367de37)
+
+- **Documentation only:** it passes its data pointer, with no warning, so write `&s`. The guide also gives the address to write for a
+  field. The behaviour is not repaired here; it is form 5 of the first issue below.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md)
+
+#### icall lane — the lane gate
+
+At `23367de37`. Nothing under `build/` was committed on the lane.
+- **Bootstrap:** `build/cycc` is the fixpoint of the lane's src, 2,385,040 B. `sh scripts/seed-derive-cycc.sh`: OK. Each of the seven
+  source commits among the review fixes also reaches its fixpoint alone and passes the four gates its change touches.
+- **check.sh: not run on the lane** (the integration runs the one full suite), nor the release gate, nor a timing. Instead 123 gates,
+  those that name a fn the lane changed, those that mention `callptr` / `fncallN` and those it edited, each under `sh` and
+  `bash -eo pipefail`: 121 pass under both. `linux_auxv_without_proc.sh` skips by name (77: no `setpriv`), and
+  `jmp_to_next.sh` was red. Of 30 more that read the guide, the gate files or the sources, 28 pass.
+- **The three red gates were red on the lane's base too,** with the same message, and none is the lane's:
+  - `jmp_to_next.sh`, 68 `jmp +0` against the ceiling 65. The integration brought it to 65 (`1aed524ae`, and the merge of lane
+    codec).
+  - `aarch64_stack_shuttle_peepholes.sh` A5: the integration branch already had the line.
+  - `check_parse_drift_reads_whole.sh`: two parse files missing from its list, added by lane codec's `c5974baa6`.
+- **Mutants:** 23 of 23 of `indirect_call_args_checked.sh` (232 rows), each killed by its named row.
+- **Per-file exit code,** the lane's one new `.tcyr`, 93 / 0 and exit 0: x86_64 (plain, `CYRIUS_IR=1`, `CYRIUS_IR=3`,
+  `CYRIUS_DCE=1`, PIE and the bounds mode), qemu-aarch64, cxvm and wine.
+- **Hardware:** the same file is 93 / 0 on ecb, ach, cass and pi. The self-host there and the whole corpus are the integration's.
+- **Differential of the review fixes** against IC-5's compilers, 1,504 files: the same bytes and diagnostics from the x86_64,
+  aarch64, cx and PE compilers.
+- **Filed, the user's to place;** each is older than the lane and each would stop programs that compile today or change what one
+  computes:
+  - [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
+    through `&f` an f64 is not rounded to an `f32` parameter, a `bool` is not judged, a pointer to another struct is taken, a `*E`
+    parameter given the struct takes its first word, and an `i64` one takes a struct over 8 bytes. An inline `Str` to a callee held in
+    a variable passes its data pointer.
+  - [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
+    `y = (h).e;` and `w(2, (h).e)` keep the first word in silence, where `h.e` is refused.
+
+### Struct operators group left to right (lane sops, wave 4)
+
+Branch `l6723-sops` (cut from `45083f9b4`; head `c28114676`, merged `ee12e6fe3`), 13 commits: seven bites and six review
+fixes. It closes one issue file, which lane flang's review filed and which is older than this release. The rule applied
+is a17, an agent default and not the user's decision: a chain of `*` / `/` on structs groups left to right, as `+` / `-`
+and every operator on numbers do, and a float or a constant given for a by-value struct over 8 bytes is refused by name.
+Beyond a17's text: a chain that goes on with `%` or a shift (SO-1), another struct inside parentheses (SO-2) and the
+wrapping forms in a generic (SO-6). SO-8 was added at the integration: the lane let `v * n % 4` on a struct crash with
+no message, where 6.7.22 was right; it is refused now.
+cycc 2,455,512 -> 2,459,656 B at the lane's head (+4,144). No heap region moves. Speed was not measured: other lanes
+were running.
+
+#### SO-1 — a chain of `*` and `/` on structs groups left to right (lane sops, commit 39440e3b0)
+
+- **Was:** the right operand of `*`, `*%` and `/` took the rest of the chain, so `a / b / c` was `a / (b / c)`, with no
+  message. `q * q * 2.0` with a dot-product `fn mul(self, o: R): f64` ran `q * 2.0` first, read 2.0's bits as an address
+  and crashed.
+- **Now (a17, an agent default)** the right operand of those three is one factor, and the chain goes on with the result:
+  a struct picks the next operator from its own struct, a `: f64`, `: f32` or integer result goes on as that number.
+  That of `+` and `-` is still a term, so `a + b * c` is unchanged. The filed table, with 100, 10 and 5:
+
+| expression | before, every target | now |
+|---|---|---|
+| `a / b / c` | 50 | 2 |
+| `a / b * c` | 2 | 50 |
+| `a * b / c`, `a - b - c`, `a - b + c`, `(a / b) / c` | 200, 85, 95, 2 | the same |
+| `q * q * 2.0`, the second repro verbatim | 139 on x86_64 and aarch64, a guest fault on cx | 4 |
+
+- **One predicate says where the operand ends** (`_op_fac`, `_op_opd_cont`), for the parse, a whole field as an operand,
+  a generic operator fn's binding and an inline enum's bare tag. The readers that type a chain from its tokens already
+  read it left to right.
+- **⚠ Beyond a17's text, a number on the right:** the operand also ends before `%`, `<<`, `>>` and `>>>`. `i * j % 4`
+  with an integer `mul` is `(i * j) % 4`. With `fn W_mul(l: W, k: i64): W`, `v * n / 4` was `v * (n / 4)` and is
+  `(v * n) / 4`: 8 becomes 12 for 8 and 6, and a `W` with no `W_div` does not build.
+- **⚠ `v * n % 4` where `v * n` is a struct** was `v * (n % 4)` and right. Nothing refused it on the lane, and it crashed
+  with no message; SO-8 refuses it by name.
+- **Rows:** the new `crossos/struct_operator_grouping.tcyr` (136 assertions here, 169 at the lane's end): the filed
+  table and program, every pair of `*` `/` with `+` `-`, three to six operands, 8, 16 and 24 bytes, by value and `*S`,
+  every kind of operand in the middle, a float or integer result, a generic operator fn, an inline enum, both zones.
+  None has a struct result before `%` or a shift: SO-8's rows do.
+- **Measured:** 20,456 generated expressions, each beside its parenthesised twin, and 1,920 random chains against a
+  model: 0 wrong, where the lane's base had 5,952 wrong and at least 802 crashes. Over the tree's 1,543 sources, base
+  against the lane's last compiler, 0 differ in bytes, exit code or diagnostics: none of them holds such a chain.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-2 — parentheses in a struct operator's right operand (lane sops, commit 6cc6bdc40)
+
+- **Was,** older than this release: `a + (b) * c` read the `(b)` as parentheses around the whole operand.
+
+| form, 16-byte structs on x86_64, `add` 2l + r, `mul` 3l + r, 1, 10, 100 | 6.7.22 | now |
+|---|---|---|
+| `a + (b) * c` | 102 | 132 |
+| `a + (h.f) * c`: the `* c` was dropped | 12 | 132 |
+| `a + ((h.f))` | 139 | 12 |
+| `a + ((p))`, `a + (mkp())` of another struct | built, 139 | refused |
+
+- A call in two pairs into a `*S` crashed too, and `s * ((t))` into a `*S` of 8 bytes or less wrote to a copy of t.
+- **Now** a pair counts as the operand's own only when it wraps the whole of it, however many there are (`_op_wrap`,
+  `_op_in`).
+- **⚠ Stops compiling:** another struct in parentheses, as without them, at the operand: *cannot pass 'mkp' to a
+  parameter of a different struct type in a call to 'D_add'*. No new decision: 6.7.3's rule for a struct argument.
+- **Rows:** the new gate `struct_operand_refused.sh`, G1 - G7, B1 - B4 and T1 - T6 on the x86_64, aarch64, cx and PE
+  compilers (68 rows, 10 mutants); 24 assertions in `struct_operator_grouping.tcyr`.
+- Met with [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md) (no issue of its own).
+
+#### SO-3 — the inline enum layout test compares what it computed (lane sops, commit 85c752bfc)
+
+- **Tests only.** A helper of `inline_enum_layout.tcyr` asserted `assert_eq(1, 1, what)` on success, so
+  `tcyr_no_tautological_asserts.sh` was red on this lane's base. It asserts the value it read.
+- Part of the data-carrying enum proposal (lane enum).
+
+#### SO-4 — a float or a constant given for a struct passed by value over 8 bytes is refused (lane sops, commit ef3f1c543)
+
+- **Was:** such a parameter takes an address, and a number was passed as one. With a 16-byte `R`, each of `q * 2.0`,
+  `q * d`, `q * 5`, `q.mul(2.0)`, `R_mul(q, 2.0)`, `take(2.0)` and `take(5)` compiled with no message and exited 139.
+- **⚠ Now (a17, an agent default) it stops compiling,** one error at the argument: *cannot pass an f64 to struct
+  parameter 'o' of 'R.mul' - it takes the struct 'R'*. Refused: an `f64` or `f32` value, and a constant: an integer or
+  bool literal, a number's or a bool's `const` (SO-4r), an enum constant, `sizeof`, operators on them, an if expression
+  whose every branch is one. In an operator, a method, a free, named, tail and generic call; an inline enum's parameter
+  and a variant's payload too.
+- **`0` is refused as well.** a17 left room for a 0 that the guide or the tree uses as a null address; neither does for
+  a struct passed by value. Into a `*S` it passes as before.
+- **Not refused:** `&q`, a pointer, a handle, an untyped word, a string and a string `const`, and a number into a struct
+  of 8 bytes or less. A tuple parameter keeps its own rule (6.7.15's D36, the user's): a name there is an address, only
+  a literal is refused.
+- **One refused shape did not crash:** `q * (w * w)` with an `f64` `mul` gave `q * w`, 11 for (1, 2) and (3, 4), on
+  6.7.22.
+- **Through `callptr(&f, ..)` and `fncallN` too,** once lane icall is merged: `callptr(&fe, 2, 4)`,
+  `callptr(&fe, 2, 1.5)` and `fncall2(&fe, 2, 4)` are one error each, in the direct call's words, where they built and
+  exited 139. Rows R22 - R24 of `indirect_call_args_checked.sh` (floor 232 -> 244), added at the integration, commit
+  `4424bc587`.
+- **Rows:** `struct_operand_refused.sh` S1 - S13, S15, S16 and K1 - K6 (152 rows, 21 mutants here).
+  `inline_enum_refused.sh` G3 passed a number to a struct payload and passes a struct; what it expects is unchanged.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-5 — the operator result test reads its chains without parentheses too (lane sops, commit 577298efb)
+
+- **Tests only.** Nine assertions in `operator_float_result.tcyr` (31 -> 40) beside those lane flang wrote in
+  parentheses because of the old grouping: `f64` and `f32`, structs of 16, 8 and 4 bytes, an argument, top level.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-6 — the wrapping forms of an operator fn are typed as the plain ones (lane sops, commit 9669147c9)
+
+- **Was:** `a +% b`, `a -% b` and `a *% b` call the operator fns of `+`, `-` and `*`, but the readers that type an
+  operator's result did not know them. `(a +% b).h(d)?` with a `(tag, payload)` result took the tag for an address and
+  crashed.
+- **Now** it is what `(a + b).h(d)?` is.
+- **⚠ Stops compiling:** `var y: T = a +% b;` (also `-%`, `*%`) in a generic called at a scalar `T`, where the operator
+  fn returns a struct of 9 to 16 bytes. It kept the first word; `a + b` there was refused already. No new decision:
+  6.7.16's D1 for the plain form.
+- **Rows:** `struct_operand_refused.sh` G8 and G9 (160 rows, 23 mutants); seven assertions in
+  `struct_operator_grouping.tcyr` (169).
+- Met with [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md) (no issue of its own).
+
+#### SO-7 — the lane's comments wrap at 120 columns (lane sops, commit dacc6b743)
+
+- Comments only, in three files; the compiler is byte-identical.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-4r — a bool `const`, and a constant's name in a closure that captures, are refused (lane sops, review fix, commit be09e8fc9)
+
+- SO-4 read a constant's name through the run-time fold's reader, which knows integer consts alone, and none in a
+  closure that captures. Each of these still built and exited 139 with a by-value struct over 8 bytes: a bool `const`
+  (`tw(1, KB)`, `w + KB`, `!KB`); any constant's name in such a closure (`|x| tw(x, K) + cap`); a comparison of float
+  constants (`KF > 1.0`); an if expression of constants as an operand, `(if (c) { 1 } else { 2 }) + 3`.
+- **Now** the name is read as the program reads it, and all four are refused (a17). A local, a parameter or a capture
+  that hides the constant passes.
+- **Rows:** S8, S9, S17 - S19, K5 and K7 of `struct_operand_refused.sh` (176 rows); eight mutants.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-4r2 — an argument that reports its own error is not refused a second time (lane sops, review fix, commit 7c4c6a1c4)
+
+- **Diagnostics:** `take(if (c) { d } else { 5 })` was the branches' error and *cannot pass an f64 to struct parameter*
+  as well. Fourteen refusals made inside an expression did not count as errors, so SO-4's check did not stand down after
+  them; they count now. The doubled error never shipped.
+- Other checks that ask the count stand down after those fourteen too: one warning fewer after a refused `u128`
+  operator.
+- **Rows:** S20 - S27 (208 rows); fourteen mutants.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-4r3 — one error for an if expression's branch that has one (lane sops, review fix, commit cdb308a57)
+
+- **Diagnostics,** older than this release: `if (c) { zz } else { 2.0 }` was *undefined variable 'zz'* and then *if
+  expression branches differ in type: an f64 here, an integer before it*. Only the first is printed.
+- **Rows:** `if_expr_checked.sh` V14 - V16.
+- Met with [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md) (no issue of its own).
+
+#### SO-6r — rows for a generic's `var y: T = a +% b;` at a scalar `T` (lane sops, review fix, commit 86cb9905b)
+
+- **Tests only.** SO-6 made that line stop compiling and no row said so: G10 - G12 (`+%`, `-%`, `*%`), G13 (`+`, the
+  same words) and G14, the same generic at that struct, which runs (228 rows).
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-4r4 — a comment of `ctrl.cyr` within 120 columns (lane sops, review fix, commit 96b6dd0e8)
+
+- A comment only; the compiler is byte-identical.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-4r5 — the branch error's count needs no arm for an inline replay (lane sops, review fix, commit c28114676)
+
+- SO-4r2 had added an arm for a body replayed by `#inline`. Its mutant survived and no body reaches it, so the arm is
+  gone, and row S22 also holds a generic small enough to be replayed. 44 mutants are left.
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### SO-8 — an operator's struct result before `%`, a shift or any operator a struct does not have (integration, commits e7072186b, c6baa420b)
+
+- **Was, on the lane alone:** `var r: W = v * n % 4;` with `fn W_mul(l: W, k: i64): W` compiled with no message and exited
+  139; 6.7.22 gives 16. Found while these notes were written. The refusal of a struct value used as an integer (6.7.17's
+  D111) judges a factor, so it saw `(v * n) % 4` and not `v * n % 4`.
+- **Was, older than this release:** the same hole before every other operator, over 8 bytes. `a + b & 3`, `a + b == c`
+  and `v * n < 9` went on with the first word alone, and `v + w % 4` took w's word: silent, and 139 into a struct or as
+  a return value.
+- **⚠ Now each stops compiling,** one error at the operator's left operand: *a struct value cannot be used as an integer -
+  'W_mul' returns the struct 'W'*. Where the grouping moved (`%`, `<<`, `>>`, `>>>`, `*|`, `*?` after `*` or `/`) it is
+  refused at every size, 8 bytes and less too, and the message says what to write: *the left operand of '%' - operators
+  on structs group left to right, as on numbers: parenthesise the right operand to compute it first*. An agent default:
+  it completes a17 and D111, and no program changes its value silently.
+- **Not refused:** a number an operator returns (`q * q % 4` with an integer `mul`); the word of an 8-byte result before
+  the operators whose grouping did not move, and in parentheses, `(e * n) % 5`, as in 6.7.22.
+- **Still silent, older:** `var r: E = (e * n) % 5;`, an integer into an 8-byte struct's declaration, builds and crashes.
+- **In a return** of a struct over 8 bytes the return's own refusal still speaks for `return a + b & 3;`, one error.
+- **Rows:** `struct_operand_refused.sh` R1 - R9 (264 rows, 53 mutants).
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md)
+
+#### sops lane — the lane gate
+
+At `c28114676`. Nothing under `build/` was committed on the lane.
+- **Bootstrap:** `build/cycc` is the fixpoint of the lane's src, 2,459,656 B. `sh scripts/seed-derive-cycc.sh`: OK,
+  there and on each `src/` change before it.
+- **check.sh: not run on the lane,** so there is no summary line, nor the release gate, nor a timing. Instead:
+  - the 28 gates the lane edited or that name a function it changed, on the final head: 28 of 28 under `sh` and under
+    `bash -eo pipefail`;
+  - all of `frontend` and `diagnostics` with those 28, at `86cb9905b`: 215 of 215. After it `src/` lost one arm and
+    changed a comment;
+  - the six timing gates, alone, one at a time: 6 green.
+- **The three gates the lane reports red were red on its base too,** with the same lines, and are green on the
+  integration: `cond_branch_shapes.sh` (30, ceiling 29), `dead_code_floor.sh` and `jmp_to_next.sh` (72, ceiling 65).
+- **Left out by name:** `ir3_dce_corpus.sh`, which is red in a user namespace (lane flang's gate says why).
+- **Mutants:** 44 of 44 of `struct_operand_refused.sh` (228 rows), each killed by its named row.
+- **Per-file exit code,** the three `.tcyr` the lane added or changed: 169, 40 and 51 pass on x86_64, qemu-aarch64, cxvm
+  and wine.
+- **Hardware:** `struct_operator_grouping` 169 of 169 and `operator_float_result` 40 of 40 on ecb, ach, cass and pi, at
+  `9669147c9`. The hosts were not run again after the review fixes: the three tests compile to the same bytes on the
+  final head for all six targets. The compiler's self-host there is the integration's.
+- **Differential,** the lane's base against its final head, 1,543 sources on x86_64: 0 differ in bytes, exit code or
+  diagnostics.
+- **Found while these notes were written, not by the lane:** the struct result before `%` or a shift, repaired at the
+  integration (SO-8).
+- **Left to the user and filed nowhere;** each is older than the lane, and each repair changes what compiles:
+  - `a +% b`, `a -% b` and `a *% b` on a struct over 8 bytes are refused, *a struct value cannot be used as an integer*,
+    though the guide calls `+%` an alias of `+`.
+  - A run-time bool for a by-value struct over 8 bytes, `tw(1, n == 5)`, compiles and crashes. A constant one is
+    refused.
+  - So do a float or a constant for a `*S` parameter, `tp(2.0)` and `tp(5)`.
+  - So does an `f64` variable for a tuple parameter, `tt(d)`, which 6.7.15's D36 lets through.
+- **Filed:** nothing.
+
+### sigil 3.14.9 refolded, and why a TLS peer was refused (wave 2)
+
+#### RF-1 — sigil says why it refused something (commit 9fd68073f, sigil `0088b1f`)
+
+- **Was:** a refused certificate, signature, quote or boot component gave a code and nothing else.
+- **Now (the user's D31 and D32, 2026-12-19)** `sigil_observability_enable()` turns on one sakshi event per refusal, at the
+  outermost sigil function called, with its reason: WARN for a refusal (a chain, a signature, a quote, a pin, a trust file, a
+  boot component, a tool that said no), ERROR for a failure of the machine (no random bytes, no memory, a tool that did not
+  run or finish). It is off by default: a program that calls nothing prints what it printed before. No event holds a key, a
+  nonce, a tag, a shared secret or a plaintext.
+- ⚠ `lib/sigil.cyr` requires `lib/sakshi.cyr` now, so every program on `lib/sigil.cyr` or `lib/tls.cyr` has sakshi's names in
+  scope. A program built without `CYRIUS_DCE=1` grows by about 46 KB; with it, by nothing unless it calls a function that logs
+  (`secureboot`'s profile by one page).
+- Vendored byte-identical from the tag (sha256 `41bdb1f8…d7bfbd`); the fold's own CI copy was green at that commit, 153 of 153
+  test files. Three public functions are new, none changed or removed.
+
+#### RF-2 — native TLS logs why it refused its peer, under the same switch (commit 7c1fdbcaf)
+
+- **Was:** native TLS builds its certificate path itself, so a refused handshake had only its `TLS_ERR_*` code.
+- **Now** one WARN per refused certificate, host name or handshake signature (`tls_native server certificate: it does not name
+  this host: example.com`), and one ERROR for an unreadable clock or an arena with no room. No verdict, code or alert changed.
+  The libssl backend logs nothing.
+- **Rows:** `crossos/tls_native_refusal_log.tcyr` (new, 200 assertions: the chain's reasons with the log off, on and off again),
+  every refused handshake of `crossos/tls_native_client_auth.tcyr`, and 10 mutants (`tests/data/mutants/tls_refusal_log.txt`).
+- Closes, with RF-1, [2026-10-12-sigil-has-no-runtime-logging.md](docs/development/issues/archived/2026-10-12-sigil-has-no-runtime-logging.md).
+
+### The integration
+
+#### IG-1 — no test can signal every process any more (commit f413d17a1)
+
+- **Was:** `tests/tcyr/crossos/exec_feed.tcyr` (6.7.22) read a process id from what its child wrote, and its reader answered -1
+  when the child wrote none. Where no child can start, it then sent `kill(-1, SIGKILL)`: run under `qemu-aarch64` on
+  2026-12-19 it ended every process of the user, each login and every build on the machine. ⚠ Do not run that test from a
+  6.7.22 checkout under an emulator.
+- **Now** the test checks the pid. `proc_kill_tree` (both peers) answers -1 for a pid of 1 or below and signals nothing: a
+  refused fork's -errno could reach it as a pid. Seven more tests and two gates checked no fork and do.
+- **Rows:** `kill_pid_guarded.sh` (new) refuses the shape across the corpus and finds all 11 old sites on the unfixed tree;
+  `process_deadline_tree.tcyr` asks with a pid of 0 from a group of its own; 3 mutants.
+
+#### IG-2 — a type parameter hides a type of its name (commit b284b7201)
+
+- **Was:** `struct W { a: i64; b: i64; }` beside `fn f<W>(x: W): i64 { return 7; }` compiled with no message and crashed at
+  `f(5)`: the body read `W` as the parameter; the signature, a generic struct's fields and a call read it as the struct. A
+  program with a `struct T` of its own could use few generics: of 120 generic tests, 107 were refused, ran wrong or compiled to
+  other bytes below one. Older than this release.
+- **Now (agent default a16)** the parameter hides a struct, union or enum of its name in its whole declaration, and all 120
+  compile to the same bytes with and without it. Of 1,132 sources compiled before and after, two changed, each with such a
+  name, and both pass.
+- **Rows:** `crossos/type_param_named_as_type.tcyr` (14; x86_64, aarch64, cx, PE) and `type_param_hides_a_type.sh` (4 mutants).
+- Met in lane inline's review.
+
+#### IG-3 — the gate mutants see rustc, and five rows have a witness again (commit c0e8e3dbc)
+
+- **Tests and tools only.** Release-gate step 3c gave each gate a scratch `HOME`, below which rustup finds no toolchain, so
+  the four gates that compare with `rustc` skipped and their 24 mutants were not measured. `mutate.cyr` and `stub-sweep.sh`
+  name `RUSTUP_HOME` first.
+- Two mutants of `cap_errors_stop_storing.sh` survived: its witness was an `#assert` on a refused struct, which says nothing
+  since lane codec. The rows ask for the field itself now. `array_field_refused.sh` gains row D6d; three rows and an anchor
+  follow the merged code; one mutant is withdrawn, since a16 makes the line it removed a second guard.
+
+#### Where the lanes met
+
+- **The inline replay and float registers.** Lane flang's widening of an `f64` caller's and callee's return had to move into
+  `parse/fn/inline.cyr`, where lane inline put the replay. 120 mixed `f32` / `f64` programs, called against inlined, and 210
+  `f64` programs against 6.7.22 gave the same bits on x86_64 and aarch64.
+- **A derived array setter was called, not inlined,** for one merge: its name was hashed from cells lane derive had moved, and the
+  compiler read freed memory. `derive_accessors_inlined.sh` caught it (`0fed37a00`); it never shipped.
+- **An inline enum's `f32` and `f64` payloads** convert as a parameter does; neither lane could write the rows alone
+  (`abc1e57c6`, 5 rows).
+- **`v * n % 4` on a struct crashed after lane sops' merge,** where 6.7.22 was right: the new grouping handed a struct to
+  an operator with no struct form. Found while the release notes were written, refused by name now (SO-8).
+- **A derive's shared helpers take no `mod` prefix** (lane codec's patch to lane names' code, `3b7896dd9`): a derive below a
+  `mod` had broken the derives of every other file.
+
+### Filed
+
+Five issues, the most a release files:
+- [2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md](docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md):
+  the part of the pair-loop issue D33 moves to 6.8.0.
+- [2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md](docs/development/issues/archived/2026-12-19-a-struct-passed-by-value-through-callptr-compiles-and-crashes.md),
+  closed here (lane icall).
+- [2026-12-19-struct-operators-star-and-slash-group-to-the-right.md](docs/development/issues/archived/2026-12-19-struct-operators-star-and-slash-group-to-the-right.md),
+  closed here (lane sops).
+- [2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md](docs/development/issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md):
+  the other arguments of `callptr(&f, ..)`; the user's to decide and place.
+- [2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md](docs/development/issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md):
+  `(h).e`; the user's to decide and place.
+
 ## [6.7.22] — 2026-12-19
 
 **Repair release 4 — two proposals, the placed issues, the stdlib pass P2b – P5 and the test-suite pass C (driver) – F
@@ -1548,7 +4611,7 @@ and a11 are agent defaults, not the user's decisions. cycc 2,227,056 -> 2,239,98
   assertions: x86_64, qemu-aarch64, cxvm, wine and the four hosts). The filed repro prints *main returned 7*, rc 0, run with
   `CYRIUS_RESOLVED=1` (its manifest pins 6.7.18 too).
 - **The issue stays open** for what D3 did not ask: globals, consts and enum members under `mod`, and a module calling its own fn
-  by the short name. [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md)
+  by the short name. [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md)
 
 #### LG-7 — a preprocessor error in the entry names the entry (lane lang, commit b05b02aa3)
 
@@ -1612,7 +4675,7 @@ and a11 are agent defaults, not the user's decisions. cycc 2,227,056 -> 2,239,98
 #### LG-6r — the `mod` gate and its crossos test cite the issue where it stays (lane lang, review fix, commit ee9f6f1ef)
 
 - Both named it under `issues/archived/`. It is not archived: D3 left part of it unasked.
-- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/2026-11-11-mod-scope-runs-past-the-included-file.md) (open)
+- [2026-11-11-mod-scope-runs-past-the-included-file.md](docs/development/issues/archived/2026-11-11-mod-scope-runs-past-the-included-file.md) (open)
 
 #### LG-8r — arithmetic behind a directive's operand is warned (lane lang, review fix, commit 28d1757e6)
 
@@ -2177,7 +5240,7 @@ aarch64, cx and PE compilers. cycc 2,276,984 → 2,281,552 B.
   before.
 - **Stops compiling though it worked:** a vec header kept by hand in an array (`for x in &hdr`), a handle in element 0.
 - **Rows:** new gate `misread_forms_refused.sh`, F1 – F16. A struct, a slice and a scalar still compile and crash:
-  [issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md),
+  [issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md),
   open, 6.7.23.
 
 #### FD-2 — `--syntax-only` gives an unseen method's result no type (lane finds, commit 8a4219e43)
@@ -2266,7 +5329,7 @@ aarch64, cx and PE compilers. cycc 2,276,984 → 2,281,552 B.
   PCRE2 10.50.
 - **Measured:** of 24,000 random patterns, the 20,683 whose repeated bodies cannot match empty agree with both engines.
   The others can differ from PCRE2, as before:
-  [issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md),
+  [issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md),
   open, 6.7.23.
 
 #### FD-4r — `decl_after_statement_named.sh`'s own programs write no bare `mod;` (lane finds, review fix, commit c2af0a62d)
@@ -2319,7 +5382,7 @@ aarch64, cx and PE compilers. cycc 2,276,984 → 2,281,552 B.
 
 - No behaviour change. They are its functions, variables and enum members. A key equal to a leaf's `const` or type
   builds:
-  [issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md](docs/development/issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md),
+  [issues/archived/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md](docs/development/issues/archived/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md),
   open, 6.7.23.
 
 #### FD-4r3 — `cbt/srcscan.cyr`'s new comments fit 120 columns (lane finds, review fix, commit 7772cbe91)
@@ -2630,11 +5693,11 @@ The docs pass, which checks each lane's text against its commits, found these, a
 
 Three issues, of the five the release may file. Each is older than 6.7.22, was met by wave 3's lane finds, and waits for a
 decision only the user can make, at 6.7.23's open:
-- [`for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes](docs/development/issues/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md):
+- [`for x in` over a struct, a slice or a typed scalar compiles as a vec walk and crashes](docs/development/issues/archived/2026-12-18-for-in-over-a-struct-slice-or-scalar-compiles-and-crashes.md):
   refuse it by name, as f1 does a fixed array, or walk a slice
-- [an `[embed]` key equal to a stdlib leaf's `const` or type name builds](docs/development/issues/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md):
+- [an `[embed]` key equal to a stdlib leaf's `const` or type name builds](docs/development/issues/archived/2026-12-18-embed-key-equal-to-a-leafs-const-or-type-name-builds.md):
   refuse it, or keep it
-- [a regex repeat with no upper bound over a group that can match empty differs from PCRE2](docs/development/issues/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md):
+- [a regex repeat with no upper bound over a group that can match empty differs from PCRE2](docs/development/issues/archived/2026-12-18-regex-unbounded-repeat-over-an-empty-match-differs-from-pcre2.md):
   PCRE2's answers, or today's
 
 Every other find that the lanes, their reviews and the integration met is repaired in this release. Still open from its
@@ -6810,7 +9873,7 @@ rule below holds at top level too.
   - cx: r0, for the same reason.
 
   The triage's brief guessed "d0 / cx's float slot". The implementation follows the f64 convention as it exists, and
-  `issues/2026-11-15-f32-returns-consts-and-f16.md` will reuse it.
+  `issues/archived/2026-11-15-f32-returns-consts-and-f16.md` will reuse it.
 
   The result is typed f32 at every call spelling (`_call_ret_flt`: `_call_ret_marks`, `_gcall_ret_f64`,
   `_icall_scalar`):
@@ -19951,7 +23014,7 @@ Met by the lane and handled elsewhere in this release:
   - `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused (`fmla`, one rounding) on aarch64, where `f64v256_fmadd` /
     `f64v256_dot` delegate to them. On x86 and cx they round twice (`mulpd` + `addpd`, `vmulpd` + `vaddpd`).
   - `f32v8_fma` is the reverse: fused (`vfmadd231ps`) on x86, `fmul` + `fadd` on aarch64 and cx
-    ([2026-11-15-no-scalar-fma.md](docs/development/issues/2026-11-15-no-scalar-fma.md)).
+    ([2026-11-15-no-scalar-fma.md](docs/development/issues/archived/2026-11-15-no-scalar-fma.md)).
   - A float dot sums in its target's order: lane accumulators reduced at the end on x86 and aarch64, one running sum on
     cx. So its last bits can differ.
 - **The guide:** *Packed-op builtins* carries the same paragraph. Its *Portability* bullet no longer says NEON rounds
@@ -21618,7 +24681,7 @@ derive2 lane (its own section), which replaces D-6r's comment and D-4r2's guide 
   `{"x":1.0,"y":2.0,"z":3.0}` / `{"re":1.0,"im":2.0}`, on x86_64, qemu-aarch64 (the native compiler), wine (the PE
   compiler), pi, ecb, ach and cass. The filing's related note — a writer-only `#derive(Serialize, writer)` — is a new
   directive form, the user's call, and not part of this fix; integration filed it as its own issue, unplaced:
-  [docs/development/issues/2026-12-11-derive-serialize-writer-only.md](docs/development/issues/2026-12-11-derive-serialize-writer-only.md).
+  [docs/development/issues/archived/2026-12-11-derive-serialize-writer-only.md](docs/development/issues/archived/2026-12-11-derive-serialize-writer-only.md).
 - Closes [docs/development/issues/archived/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md](docs/development/issues/archived/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md).
 
 #### D-11 — the `#derive` registrations have no 512 cap (lane derive, commit 1130af7ac)
@@ -25470,7 +28533,7 @@ refold — a fold is never patched in `lib/`.
 - [A struct may declare two fields of the same name](docs/development/issues/archived/2026-12-11-struct-duplicate-field-name-compiles.md)
   — Low: `struct D { x; x; }` compiles, and the two `#derive` decoders disagree on the second. Refusing it changes
   what compiles: the user's call. Placed 6.7.20.
-- [`#derive(Serialize)` has no writer-only form](docs/development/issues/2026-12-11-derive-serialize-writer-only.md)
+- [`#derive(Serialize)` has no writer-only form](docs/development/issues/archived/2026-12-11-derive-serialize-writer-only.md)
   — Low, a feature ask carried out of the 2026-11-12 issue this release closed; what the attribute is spelled and does
   is the user's call. Unplaced (the 6.x backlog).
 
@@ -71297,7 +74360,7 @@ line, struct copies and the execution-coverage mode.
 - [A pointer into a by-value struct parameter of 8 B or less is still passed as the pointer word when the pointer typing calls it no pointer: an if-expression of two different steps, an integer on the LEFT of the pointer](docs/development/issues/archived/2026-10-12-pointer-into-small-byvalue-param-untyped-edges.md) — 6.7.11
 - [The "cannot be a fn return type" note lists an incomplete return-type set: `bool`, a multi-value `(T1, T2)`, `dyn Tr` and a generic's `T` are accepted but not named](docs/development/issues/archived/2026-10-12-return-type-refusal-note-incomplete.md) — 6.7.11
 - [Every build that includes `lib/sandhi.cyr` (so every `lib/yantra.cyr` build) prints the large-static-data advisory](docs/development/issues/archived/2026-10-12-sandhi-include-prints-large-static-advisory.md) — 6.7.11
-- [sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi](docs/development/issues/2026-10-12-sigil-has-no-runtime-logging.md) — Unplaced
+- [sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi](docs/development/issues/archived/2026-10-12-sigil-has-no-runtime-logging.md) — Unplaced
 - [A dereference `*p` of a struct under 8 bytes is read as a whole word: a global initialised or assigned from it, a local assigned from it, a by-value argument and a `return *p` read past the object (SIGSEGV when it ends a mapping); only a local declaration copies byte-exact](docs/development/issues/archived/2026-10-12-small-struct-dereference-reads-past-the-object.md) — 6.7.11
 - [A fn returning a struct of 8 B or less returns a local of ANOTHER struct type (its word) with no refusal, and a `*T` local or a `*U` parameter as its ADDRESS](docs/development/issues/archived/2026-10-12-small-struct-return-takes-another-structs-value.md) — 6.7.11
 - [The stdlib builds an `epoll_event` per arch (`epoll_event_new`) but offers nothing to read one back, so consumers hand-gate the data offset](docs/development/issues/archived/2026-10-12-stdlib-epoll-event-has-a-writer-but-no-reader.md) — Unplaced

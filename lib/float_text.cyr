@@ -46,8 +46,8 @@
 # >>> var b[64];
 # >>> var r = fmt_float_fixed_buf(2.5, &b, 0);
 # === 1
-# (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md,
-# issues/2026-11-13-derive-debug-and-shortest-float-digits.md) CHANGELOG [6.7.23]
+# (issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md,
+# issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md) CHANGELOG [6.7.23]
 include "lib/str.cyr"
 
 # The digit scratch: an f64 has at most 309 integer digits and 1074 fraction digits, and rounding

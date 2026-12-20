@@ -16,7 +16,7 @@ which is how library code holds records, and neither wrong reading is diagnosed.
   Cyrius, refused by name;
 - `proposals/archived/2026-12-02-inline-fixed-array-struct-fields.md`, rule 7 and open question 1: `&s.f` for an array field,
   "the one exception to D3 (b)", or another spelling;
-- `proposals/2026-12-02-data-carrying-enum-variants.md`: a payload's address, `&n.p.lif`, is the same refusal, so
+- `proposals/archived/2026-12-02-data-carrying-enum-variants.md`: a payload's address, `&n.p.lif`, is the same refusal, so
   mastishk writes `lif_tick(&n + 8)` by hand;
 - the guide on typed pointer arithmetic (`p + n` steps n · sizeof(T)) and on D18 (a), the warning on a non-pointer
   stored into a `*T`. Both behave as documented; this issue is about how they combine with the refusal's advice.

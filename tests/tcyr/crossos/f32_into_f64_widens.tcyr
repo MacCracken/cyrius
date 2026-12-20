@@ -2,7 +2,7 @@
 # EXACTLY, at every place an f64 value stored into an `f32` rounds (6.7.6, 6.7.21).
 #
 # `var e: f64 = x;` with `x: f32` holding 0.5 stored x's binary32 bits in the low word: 0x000000003F000000, about
-# 5.2e-315, silently (docs/development/issues/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md,
+# 5.2e-315, silently (docs/development/issues/archived/2026-12-09-f32-comparison-and-other-float-mixes-are-not-diagnosed.md,
 # item 3). x is 2.5 here, so every place must hold 0x4004000000000000. A tail call is a row because a jump skips the
 # conversion, and an #inline body because it is replayed inside its caller, whose own return class must not apply to it.
 # In this directory so every cross-OS leg runs it. CHANGELOG [6.7.23]

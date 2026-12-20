@@ -1,5 +1,5 @@
 # float_text_shortest.tcyr — lib/float_text.cyr's shortest texts are Rust's `{:?}` and `{}` and serde_json's, byte
-# for byte, for an f64 and an f32 (issues/2026-11-13-derive-debug-and-shortest-float-digits.md).
+# for byte, for an f64 and an f32 (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
 #
 # The fewest digits that read back to the same float, the closest to its exact value among them, in three
 # layouts. The rows: both sides of every threshold (1e-4 and 1e16 for `{:?}`, 1e-5 and 1e16 for serde_json, 1e-6

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/gates/stdlib/f32_parse_rustc_oracle.sh — 6.7.23 (issues/2026-11-12-no-f32-decimal-parse.md).
+# tests/gates/stdlib/f32_parse_rustc_oracle.sh — 6.7.23 (issues/archived/2026-11-12-no-f32-decimal-parse.md).
 #
 # lib/math.cyr's f32_parse_n is rustc's `str::parse::<f32>` and f32_from_i64 / f32_from_u64 are its
 # `as f32`, BIT FOR BIT; f64_parse_n, which shares their tiers, is still `str::parse::<f64>`. Every

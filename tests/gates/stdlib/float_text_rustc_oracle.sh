@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/stdlib/float_text_rustc_oracle.sh — 6.7.23
-# (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+# (issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
 #
 # lib/float_text.cyr's fmt_float_fixed / fmt_float_exp and their f32 twins write rustc's `{:.N}` and `{:.Ne}`
 # BYTE FOR BYTE. Every expected text comes from rustc, through a Rust oracle built here.

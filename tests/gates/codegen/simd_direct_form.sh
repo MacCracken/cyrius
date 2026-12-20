@@ -27,7 +27,7 @@
 # 16-byte op over the wrong extent. A real batch MUST keep its loop and MUST stay correct over
 # all n elements.
 #
-# AXES 9 AND 10 (6.7.23, issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). Four f64 or eight f32
+# AXES 9 AND 10 (6.7.23, issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). Four f64 or eight f32
 # lanes on 256-bit locals took three addresses, stored them, and ran the loop twice; a lane read took the vector's
 # address, and through an inlined reader a 32-byte copy of the vector for one word of it. Axis 9 counts what one
 # fn's operations and lane reads compile to; axis 10 holds the values where the destination is an operand and where

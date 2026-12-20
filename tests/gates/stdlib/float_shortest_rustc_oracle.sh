@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/gates/stdlib/float_shortest_rustc_oracle.sh — 6.7.23
-# (issues/2026-11-13-derive-debug-and-shortest-float-digits.md).
+# (issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md).
 #
 # lib/float_text.cyr's shortest texts: fmt_float_debug is rustc's `{:?}`, fmt_float_display its `{}`,
 # fmt_float_serde serde_json's text, fmt_float_digits_buf their digits, and the fmt_f32_* twins an f32's, BYTE FOR

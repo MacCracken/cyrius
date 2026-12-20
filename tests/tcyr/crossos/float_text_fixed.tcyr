@@ -1,5 +1,5 @@
 # float_text_fixed.tcyr — lib/float_text.cyr's fixed and exponent printers write Rust's `{:.N}` and
-# `{:.Ne}` byte for byte (issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
+# `{:.Ne}` byte for byte (issues/archived/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md).
 #
 # fmt_float_buf computes at most 18 decimals and writes zeros past them, prints `N.0` at 0 decimals, signs a
 # NaN and turns to an exponent form at 1e20, so a port could not write Rust's text with it. The rows: the

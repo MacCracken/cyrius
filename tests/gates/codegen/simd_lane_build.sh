@@ -1,6 +1,6 @@
 #!/bin/sh
 # simd_lane_build.sh — 6.7.23. A body that declares a vector, stores each of its lanes once in order and returns it is
-# built in registers on x86, whoever wrote it (issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
+# built in registers on x86, whoever wrote it (issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md).
 #
 # WHY. Every `_make` and `_splat` of lib/simd.cyr is that body. Each lane took the vector's address, pushed it and stored
 # through it, and the narrow stores were read back as 16 bytes, which a processor cannot forward: measured on the f64v4

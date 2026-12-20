@@ -1,6 +1,8 @@
-# No scalar fused multiply-add: correctly rounded code that relies on fma must emulate it, at 6.5–20× the cost — open
+# No scalar fused multiply-add: correctly rounded code that relies on fma must emulate it, at 6.5–20× the cost — RESOLVED
 
-**Status:** 🟡 **OPEN** (feature request) — verified on cyrius 6.7.18 (x86_64), 2026-11-15: no scalar fma in the stdlib
+> ✅ **RESOLVED in v6.7.23** (lane fnum, wave 2; FM-1, commit `9e59a5e7d`, with the review fix `b2239babb`. `f64_fma(a, b, c)` in `lib/math.cyr` is a·b + c rounded once for every input, subnormal products included, with the same bits on every target: `vfmadd231sd` on an x86_64 whose CPU has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, integer code on any other x86_64 and on cx. The filed repro, verbatim, builds and exits 0 with `0xbc30000000000000` (-2^-60); it was refused as an undefined function. Decision D22 (the user, 2026-12-19): a library function, not a reserved word. Agent default: every NaN result is `0xFFF8000000000000`. No f32 form, which the filing does not ask for; `f64v_fmadd` still rounds twice on x86_64 and once on aarch64. The CPU and OS probes behind it are in the new `lib/cpuid.cyr`, which `lib/simd.cyr` reads too. Rows: tests/tcyr/crossos/f64_fma.tcyr (116, glibc's `fma()` as the oracle; run on ecb, ach, pi and cass), tests/gates/platform/f64_fma_no_fma3.sh (the repro and the rows under five qemu CPU models, 5 mutants) and cx row R60. CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** (feature request) — verified on cyrius 6.7.18 (x86_64), 2026-11-15: no scalar fma in the stdlib
 or in ganita.
 **Placement:** 6.7.23 — floats: f32, fma and float text (fnum lane, wave 2, unit M1; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D22 — A function in lib/math.cyr.

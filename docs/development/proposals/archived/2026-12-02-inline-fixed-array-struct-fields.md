@@ -20,7 +20,7 @@ kept by hand, and, for the nested-struct form, the open High-severity field-stor
 **Related:**
 - `proposals/archived/2026-07-06-array-typed-struct-fields-design.md`, the `Vec<T>` handle field (see below);
 - `issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`;
-- `issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md`.
+- `issues/archived/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md`.
 
 No open issue, proposal or roadmap entry asks for inline array fields. The only earlier mention is
 `proposals/archived/2026-07-03-derive-json-codec.md`. It found that `struct { x: T[]; }` doesn't parse and filed the
@@ -305,7 +305,7 @@ This proposal is the case it set aside. N is fixed at compile time and the eleme
 - **derive JSON:** serde writes `[T; N]` as a JSON array and refuses any other length ("invalid length"). The derive
   should match, with the float-text caveats of `issues/2026-11-11-derive-json-…`. Most ports hand-write their codecs,
   so bite C is not on mastishk's critical path.
-- **Debug:** no `#derive(Debug)` exists at 6.7.18 (`issues/2026-11-13-derive-debug-and-shortest-float-digits.md`). When
+- **Debug:** no `#derive(Debug)` exists at 6.7.18 (`issues/archived/2026-11-13-derive-debug-and-shortest-float-digits.md`). When
   it lands, an array prints `[a, b, …]`, as Rust's `{:?}` does.
 - **Generics:** refused in a generic struct and with a parameter T, as `Vec<T>` was in its R1. Without const generics, a
   generic N is out of scope.

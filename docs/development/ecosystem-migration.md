@@ -34,6 +34,638 @@ does or builds; never a per-repo worklist.*
 
 ### 6.7.23
 
+Repair release 5. Most of it changes no program; what follows is what can. The user's decisions are D1 – D33, the a-numbers are
+agent defaults (CHANGELOG [6.7.23]'s head). Each lane's block below says what stops compiling, what computes something different,
+and how to migrate.
+
+These need care at the pin bump. **A value changes with no message:**
+- **A chain of `*` / `/` on structs groups left to right (a17):** `a / b / c` was `a / (b / c)`, and `v * n / 4` was `v * (n / 4)`.
+- **An `f32` beside a float literal, or stored into an `f64`, is a real `f32` (D1, D2):** `x * 2.0` was 0.
+- **`fmt_float` prints the exact value's digits (D4):** 0.15 at 1 decimal is `0.1`, and a tie at 0 decimals goes to the even number.
+- **Below `mod us;`, a file's globals and constants are `us_NAME` to every other file (D10, D11):** where another file declares a
+  plain `NAME`, a read of it compiles and means that one.
+- **`str_lower_unicode`, invalid UTF-8 and empty regex iterations (D5, D6, D8).**
+
+**These stop compiling:**
+- **`#derive(..)` with a word or an option the compiler does not know (D15);** it was a comment.
+- **`for x in` over a slice or any value that can be no vec (D12, D13),** and a match arm that calls its variant (D14).
+- **A read of `cnt` or `K` that a `mod us;` file declares,** where no other file has the name: write `us_cnt`, `us_K`.
+- **An `[embed]` key equal to a stdlib constant's or type's name (D16).**
+- **A function of your own beside a new one of `lib/math.cyr`** (`f64_fma`, `f16_from`, `f16_to`, `f32_parse*`, `f32_from_i64`,
+  `f32_from_u64`) with another return type or another number of parameters.
+
+
+#### Float expressions in registers (lane fxmm)
+
+**XM-1, XM-2 — a float expression may use `xmm2` - `xmm5` (`d2` - `d7` on aarch64), not only the first two registers (no decision: those registers were never promised)**
+- **Only hand-written `asm` can see it.** Every f64 / f32 result keeps its bits, NaN payloads and signed zeros included, and no
+  calling convention changes.
+- **An `asm` block that leaves a value in one of those registers for a LATER block** loses it when a float expression stands
+  between the two. After `movq xmm2, rax`, the statement `var r: f64 = a * b + c * a;` overwrites xmm2; on 6.7.22 the value was
+  still there. Keep it in a local or a global between the blocks, or do the whole step in one block.
+- **An interrupt or context-switch path written in `asm`** that saves only `xmm0` / `xmm1` (`d0` / `d1`) round scalar float code
+  saves `xmm0` - `xmm5` (`d0` - `d7`) now.
+- cx has no inline `asm`, and its bytecode is unchanged.
+
+#### `#inline`, derived accessors, vectors built in registers (lane inline)
+
+The compiler copies a call's body into the caller under `#inline`, for a derived accessor, and unasked for a small generic
+function and for a function with a vector parameter. Most blocks below are a copy that computed something other than the
+call: the program now computes what its source says, and there is nothing to change unless it made up for the old value.
+
+**IN-7 — A number passed to an inlined function's `cstring` parameter is refused (no decision: the ordinary call's rule)**
+
+- **Stops compiling:** `fc(65)` with `fn fc(s: cstring)`, where fc has `#inline` or is a small generic:
+  `passing integer literal 65 to 'fc' which expects a cstring (a POINTER, not a number)`. An ordinary call was refused so
+  already; this one compiled, and crashed if the body read the parameter. Pass a string, or declare the parameter `i64` if
+  it is a number.
+- **New warning:** a `Str` passed there, as for an ordinary call. Pass `str_cstr(s)`, or declare the parameter `Str`.
+
+**IN-12 — `#inline` is honoured on more functions, and its warnings read differently (an agent default, a1)**
+
+- **An `#inline` that was ignored can take effect:** up to 6 parameters, `*T` ones included, and 64 tokens, with `if` /
+  `else`, early returns and locals; methods and generics too. The values are the same. The program is faster there and a
+  little larger.
+- **A script that matches the warnings changes:** `fn takes more than 2 parameters` is `more than 6`,
+  `body exceeds 32 tokens` is `64`, and `body has control flow or a var declaration` is one text for each reason
+  (`body has a loop`, ``body has a postfix `?` ``, `body has an await`). `pointer (*T) parameter` is gone.
+- **New warnings where nothing was said, the same call as before:** `#inline` on a variadic function, or on one that returns
+  a struct over 8 bytes. Drop the marker.
+- **Changes what it computes, with no `#inline`:** a small function with a vector parameter whose local array has static
+  storage (the compiler warns `one buffer shared by all calls and all threads`) had one buffer for each call written in the
+  source. It has the one the warning names. Use `alloc()` for per-call storage, or clear the array.
+- **Very rare:** a function within 2 KB of the 128 KB frame limit that passes a struct result's address to many honoured
+  `#inline` calls can meet the limit. Split it, or drop the marker. None was found.
+
+**IN-2 — An inlined call's value has the type the function declares (no decision: the ordinary call's rule)**
+
+- **Changes what it computes:** `#inline fn f(x: f64) { return x * 2.0; }`, with no return type or with `: i64`, handed its
+  caller a float. It hands back a word, as it does without `#inline`, so `f(1.0) * 2.0` is integer arithmetic on the bits
+  (warned: `integer arithmetic with an f64 right operand`), and `f(1.0) + 1` adds integers. Declare the return type, `: f64`
+  or `: f32`, and it is a float either way. Look for `#inline` functions with a float body and no return type.
+- A body that returns a struct's name no longer sends the caller's `+` to that struct's operator function.
+
+**IN-1 — An inlined body reads its own names, not the caller's (no decision: a wrong value)**
+
+- **Changes what it computes:** a global, constant or function named in an inlined body, where the caller has a local, a
+  captured variable or a static array of that name. The body read, wrote or called the caller's: `x + g` with a global
+  `g = 5` gave 101 where the caller's own `g` was 100. It is the global now, as in an ordinary call. Code that relied on
+  seeing the caller's variable passes it as an argument.
+
+**IN-1r — An inlined body reads no type parameter of its caller's (no decision: a wrong value)**
+
+- **Changes what it computes:** with a struct `T`, an `#inline` function that says `sizeof(T)` or `*T`, called inside a
+  generic `g<T>`, read the generic's T: 1 for 24 at `g<i8>`. It is the struct. A size or an offset written to make up for it
+  goes.
+
+**IN-6 — A function with inline asm is never inlined (no decision: a wrong value)**
+
+- **Changes what it computes:** `#inline`, or a small generic, with an asm body that reads `[rbp - 8]` got the caller's
+  saved register. It is an ordinary call and reads its own parameter.
+- **New warning:** `#inline ignored: body has inline asm`. Drop the marker. An asm block that counted on the caller's frame
+  belongs in the caller.
+
+**IN-8 — An inlined function that returns a one-word struct or a `Str` returns the struct (no decision: a wrong value)**
+
+- **Changes what it computes:** `return p;` with p a `*S` of 8 bytes or less, in a function returning `S`, handed back the
+  address; `return g;` of an inline `Str` global handed back its data pointer. With `#inline`, or from a small generic. Both
+  give what the ordinary call gives. Remove a dereference added after such a call.
+
+**IN-10 — A struct result passed on by address through an inlined call keeps its bytes (no decision: a wrong value)**
+
+- **Changes what it computes:** `var x = gid<i64>(idp(mk3(5)));`, where x points at the struct `mk3` returned, read locals
+  that were declared after it. It reads the struct. Nothing to change.
+
+**IN-11 — A function's vector parameter is the value that was passed (no decision: a wrong value; x86_64 Linux)**
+
+- **Changes what it computes:** a function that writes the caller's vector through a pointer, or in a function it calls, and
+  then reads its own vector parameter got the new lanes. It gets the ones that were passed. `r = b;` of a vector parameter
+  copies both words. Nothing to change.
+
+**IN-16 — A vector parameter written by a vector builtin is read as written (no decision: a wrong value; x86_64 Linux and
+macOS)**
+
+- **Changes what it computes:** `f64v_add(&a, &a, &b, 2);` twice over the function's own parameter `a` added b once. It adds
+  it twice. Remove a local copy of the parameter made to work around it, or keep it: both are right.
+
+**IN-17 — A vector call inside a function that returns a struct over 16 bytes gives its vector (no decision: a wrong
+value)**
+
+- **Changes what it computes:** `var c: f64v4 = f64v4_sqrt(a);` there had wrong lanes, and a local beside the returned
+  struct was overwritten. x86_64 Linux and macOS, aarch64 and cx; Windows was right. Nothing to change.
+
+**IN-18 — A vector argument is the value passed, whatever a later argument writes (no decision: a wrong value; x86_64 Linux
+and macOS)**
+
+- **Changes what it computes:** `dbl(v, bump(&v))`, where `bump` writes v, doubled the new lanes. It doubles the ones v had
+  when it was passed. To pass the new ones, call `bump(&v)` first.
+
+#### Exact and shortest float text, `f32` parsing (lane ftext, wave 1)
+
+**FT-1 — `f64_parse_ok` answers 0 for text that starts with no number (no decision: its own comment promised it)**
+- **Computes something else:** `f64_parse_ok(s, &x)` on `null`, `north`, `Idle`, `n`, `i`, `.`, `-.`, `.e5` and the like: any text
+  that, after spaces / tabs and one sign, starts with `n` or `i` but not with `nan` / `inf`, or with a `.` that has no digit after
+  it. It answered 1 with 0.0 in `x`. It answers 0 and leaves `x` as it was.
+- **Migrate:** a caller that checks the answer needs nothing, and now refuses that text. One that wants a JSON `null` to read as
+  0.0 sets `x = 0.0;` before the call, or tests for the word first. One that ignores the answer reads whatever `x` held: give it a
+  value first.
+- **Unchanged:** empty text and `x1` were refused already. `nan`, `inf` and `Infinity` in any case, `.5`, `5.` and text after a number
+  (`1.5xyz` is 1.5) are taken as before. `f64_parse` / `f64_parse_n` still read text with no number as 0.
+
+**FT-2 — new public names in `lib/math.cyr`: `f32_parse`, `f32_parse_n`, `f32_parse_ok`, `f32_from_i64`, `f32_from_u64` (a4, an agent default)**
+- **Stops compiling:** a program that includes `lib/math.cyr` and defines one of these with another parameter count: "duplicate fn
+  'f32_parse' disagrees about arity". With the same count it compiles, warns `duplicate fn`, and its own definition wins
+  (`--strict` refuses it), inside the library too: `f32_parse_ok` calls `f32_parse`, and `f32_from_u64` calls `f32_from_i64`. Rename
+  yours, or delete it and use the library's.
+- **To adopt:** replace `f32_from(f64_parse_n(s, n))`, with any midpoint step of your own, by `f32_parse_n(s, n)`, and
+  `f32_from(f64_from(n))` by `f32_from_i64(n)`. The two-step routes compute what they did. `f32_parse_ok` stores 8 bytes at `out`:
+  give it an i64, never the address of a 4-byte f32 element or field.
+
+Nothing to migrate: FT-3 and FT-5 (`lib/float_text.cyr` is new and opt-in. A private `{:.N}`, `{:.Ne}`, `{:?}`, `{}` or serde_json
+printer can be replaced by `fmt_float_fixed`, `_exp`, `_debug`, `_display` or `_serde`, and by `fmt_f32_*` for a binary32), FT-4 (a gate)
+and the review fixes. What `fmt_float` / `fmt_float_buf` print changes in lane fnum's block.
+
+#### Local time, the agnos #116 wrapper (lane tz, wave 1)
+
+Neither bite changes what a program computes today. TZ-2 can stop an agnos build that has a name of its own among the
+new ones; TZ-1 is opt-in. Both follow agent defaults (a5, a6), not a decision of the user's.
+
+**TZ-1 — `lib/chrono_tz.cyr`: local time, new and opt-in (a5, agent default 2026-12-19)**
+- `include "lib/chrono_tz.cyr"` brings 12 `tz_*` functions, `TzError`, `TZ_ERR_INVALID` and `TZ_ERR_GAP`. It is not in
+  `[deps].stdlib` and not auto-prepended, `lib/chrono.cyr` stays UTC, and nothing that compiled changes.
+- A program that prints or parses UTC because `chrono` had no zones can move: `tz_load()` once, at start, then
+  `tz_offset_at` (`%z`, `%Z`), `tz_date_at`, and `tz_epoch_from_local` for a local time typed in (`touch -t`). A zone of
+  0 is UTC, so a host with no zone data needs no `#ifdef`.
+- A local time that happens twice is the first of the two. One the clock skipped is `TZ_ERR_GAP`, a field out of range
+  `TZ_ERR_INVALID`; on both the out word is unchanged.
+- In a set-id program `tz_load` ignores `TZ` and `TZDIR` and reads `/etc/localtime`, also where glibc would take a `TZ`
+  that names a system zone.
+- On Windows `TZ` unset is the system zone and `%Z` is its long, localized name (`Pacific Standard Time`), not `PST`.
+  `TZ=America/New_York` is UTC there unless `TZDIR` names a directory of zone files. On agnos a POSIX string works and
+  any other value is UTC.
+- A program that adds the include and has a function of one of those names: with another parameter count it stops
+  compiling; with the same one it warns `duplicate fn` and wins, inside the module too (`tz_load()` calls `tz_load_a`).
+  Rename yours.
+- The bayan fold's `bayan_tz_*`, with its `tz_init` and `tz_offset`, is unchanged and can be in the same program: the
+  two share no name.
+
+**TZ-2 — agnos: `sys_boot_kernel(op, fd)` and its constants are new public names (a6, agent default 2026-12-19)**
+- `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*` and `BKE_*`, with the enums `BootKernelOp`, `BootKernelState`
+  and `BootKernelErr`, exist on agnos only; no other target has an equivalent.
+- **Can stop compiling, for agnos:** a program's own `sys_boot_kernel` with another parameter count. With two parameters
+  it warns `duplicate fn` and wins (`--strict` refuses it). A constant of its own under one of these names with another
+  value warns `duplicate symbol`, under `--strict` too. Rename yours.
+- A raw `syscall(116, op, fd, 0, 0)` under `#ifdef CYRIUS_TARGET_AGNOS` can become `sys_boot_kernel(op, fd)`. One
+  written with fewer arguments hands the kernel a stale a3: change it.
+- `sys_boot_kernel(BKO_STATE, 0) < 0` is a kernel before 1.57.20. Otherwise test the `BKS_*` bits, never the whole word.
+
+#### Enums that carry their data inline: `enum E: union` (lane enum, wave 2)
+
+`enum E: union { V(T); W(); }` itself is new and changes no program. These change one that exists:
+
+**EN-1 — `for x in` over a value that can be no vec is refused (the user's decisions D12 and D13, 2026-12-19)**
+- **Stops compiling:** `for x in q` where `q` is a slice, a struct or union of more than one word, a `Str`, a float, a `bool`,
+  a `u128`, or an integer narrower than 64 bits: `` `for .. in` walks a range or a vec, and 'q' is the struct 'Q' ``. It
+  compiled and crashed, or for a `Str` read wrong values.
+- **Refused with them, as agent defaults:** an integer constant (`10`, a const, an enum constant, `sizeof(T)`), a string
+  literal, a vector value, and a one-word struct that can hold no address (one `f64`, one `Str`, two `i32`s).
+- **Write instead:** over a slice, `for i in 0..s.len { .. s[i] .. }`; over a `Str`,
+  `for i in 0..str_len(s) { .. load8(str_data(s) + i) .. }`; to count, `for i in 0..n { .. }`. The message gives the loop.
+- **`for x in &s` over a slice** is walked as before when the elements are 8 bytes, and refused at any other width: each step
+  read 8 bytes, so over a `[u8]` the sum was wrong with no message.
+- **The one use that worked:** a vec's address kept in a variable or field typed `Str`, or narrower than the address. Declare
+  it untyped, `i64` or `Vec<T>`.
+- **Unchanged:** an untyped, `i64`, `u64`, `cstring`, `Vec` or `*T` value, a struct handle, and a one-word struct that may hold
+  a vec's address.
+
+**EN-2 — a `match` arm that calls its variant is refused (the user's decision D14, 2026-12-19)**
+- **Stops compiling:** an arm `V(..) =>`, with names, literals or nothing between the parentheses, over a boxed or a `: stack`
+  enum, `lib/result.cyr`'s `Ok(v) =>` and `Err(e) =>` included; and a boxed enum's `None() =>`. Over a box the arm never
+  matched. Over a `: stack` enum it matched on the tag and left the names unset.
+- **Write `V =>` and read the payload:** for a box `b`, `match load64(b) { V => { var x = load64(b + 8); .. } }`; for a
+  `: stack` enum, the second name of `var t, v = f();`. ⚠ Over a box the arm starts to match: code that came to rely on the `_`
+  arm takes the variant's own.
+- **Unchanged:** a `: stack` enum's payload-less `None() =>`, and a call of a plain fn or a method as an arm's value.
+
+**EN-3 — an arm counts for the variant it names, written `B`, `(B)` or `E.B` (no decision: warnings only)**
+- **A new warning, the binary unchanged:** a match written with `E.A` arms was never checked, and can draw its first
+  "non-exhaustive match" or "duplicate match arm" warning. So can one with an arm such as `A + 1 =>`, which counted as A. Add
+  the missing arm, or `_ =>`.
+- A false "covers 2 of 3 variants", on a complete match that mixes `B` and `E.B`, is gone.
+
+**EN-14 — at top level `var g: P = (mk());` is refused, as `var g: P = mk();` is (no decision: it crashed)**
+- **Stops compiling:** a top-level variable initialised by a call in parentheses that returns a struct of 9 to 16 bytes: *'mk'
+  returns a struct by value, and a struct result needs storage in a fn's frame*. It compiled, and the first field read
+  crashed. Call it inside a fn, or initialise the global from a literal.
+
+#### `#derive(Serialize, ..)`: its options, arrays, names, checks, matrices (lane derive, wave 2)
+
+The six options of `#derive(Serialize, ..)` are opt-in, and a type that uses none of them keeps its document's shape.
+Three things reach a program that uses no option.
+
+**DV-1 — a `#derive(..)` line the compiler does not know stops the build (the user's decision D15, 2026-12-19)**
+- **Stops compiling:** a line that opens `#derive(` and is not a derive, anywhere in compiled code, above a declaration
+  or not:
+  `error:<source>:1:9: #derive: unknown word 'Sreialize' -- the derives are Serialize, Deserialize, accessors and Debug`. It
+  was a comment through 6.7.22.
+  - A misspelt derive: fix the word.
+  - Two derives in one line, `#derive(Serialize, accessors)`: write a line each.
+  - Prose: put a space after the `#`. `# derive(..)`, `#derive (..)` and `#derive(Serialize)x note` are still comments.
+- **Derives now:** a derive with blanks inside the parentheses, `#derive( accessors )`. It was a comment (an agent
+  default, not the user's). Delete the line if the program defines those functions itself.
+- **Stops compiling, in an INCLUDED file (no decision: the entry file already refused it):** a known `#derive` line
+  inside a declaration that is itself derived, and any preprocessor directive (`#define`, `#ifdef`, a `#derive` line)
+  between `public` or `struct` and the type's name below a `#derive`. The inner derive was dropped without a word and
+  the rest built. Move the line above the whole `#derive` and declaration.
+
+**DV-4 — the derive writes and reads a `u64` itself (an agent default, a12)**
+- **Changes what it computes:** a program that hand-wrote `u64_to_json` and `u64_from_json` so that a derived struct's
+  `u64` field would build. The derive no longer calls them. Delete them.
+- The field is a bare unsigned number, `{"id":18446744073709551615}`. A document that holds it in another shape, a
+  string or an object such a writer wrote, reads 0: convert the document, or keep a hand-written codec for that struct.
+- The same for `u8_to_json` and `u8_from_json_str`, written for a `Vec<u8>`, and their `u16` and `u32` twins.
+
+**DV-14 — a derived reader rounds an `f32` once (no decision: the reader gave a neighbour of the nearest `f32`)**
+- **Changes what it computes:** an `f32` field or an `f32[N]` element whose decimal, read as an `f64` first, lands
+  halfway between two `f32`s. It reads the `f32` nearest the decimal, always one unit in the last place from the old
+  answer: `7.038531e-26` is 0x15AE43FD (it was 0x15AE43FE), and `3.4028235677973366e38` is the largest `f32` (it was an
+  infinity).
+- A document a derived writer wrote reads back as it did, and so does every ordinary decimal. `null` is still NaN.
+  Nothing to change, unless a test pins the old bits.
+
+#### Unicode 18, the strict UTF-8 decoder, regex empty iterations (lane uni)
+
+**UN-2 — `lib/unicode` answers Unicode 18.0.0 (the user's decision D7, 2026-12-19)**
+- **Answers differently:** `unicode_category`, `unicode_to_upper` / `_lower` / `_title`, `unicode_fold`,
+  `str_lower_unicode`, `str_upper_unicode` and `str_normalize`, for the 13,007 characters 18.0.0 added. They were
+  unassigned (`GC_CN`) and mapped to themselves.
+- Of the characters that already existed only four change. U+0277, U+027C, U+AB4B and U+AB4C have a capital now:
+  `unicode_to_upper(0x277)` is U+A7DD, and it was U+0277.
+- **Migrate:** re-derive a table, a digest or a stored uppercase key you made from 17.0.0's answers.
+
+**UN-3 — text that is not UTF-8 is read strictly (the user's decision D6, 2026-12-19)**
+- **Answers differently, for invalid UTF-8 only:** `str_normalize`, `str_eq_normalized`, `str_lower_unicode` and
+  `str_upper_unicode`.
+  - An overlong form, a surrogate and a value past U+10FFFF are one U+FFFD for each byte. They were decoded:
+    `str_normalize` of C1 81 was `A`.
+  - A character cut short is one U+FFFD. It was one for each byte.
+- **Other offsets from a `REGEX_UNICODE` program,** for the same reason: `.` takes E6 BC, a character cut after two
+  bytes, in one step. A pattern no longer matches an overlong spelling: `A` matched C1 81. Which patterns compile does
+  not change.
+- **`lib/niyama.cyr` uses the same decoder:** its re2 `.` over E6 BC matches 0-2 (0-1). The pcre, vim and fuzzy
+  engines call it too.
+- **Migrate:** to refuse such text, call `unicode_utf8_valid(p, n)` first. A decoder of your own can be
+  `unicode_decode_utf8`; both are in `lib/unicode/utf8.cyr`. Test its answer for below 0, a bad sequence of that many
+  bytes, before you add it to an offset.
+
+**UN-4 — `lib/regex.cyr`: an iteration that matches nothing ends the repeat (the user's decision D8, 2026-12-19)**
+- **Answers differently:** a pattern that repeats with `*`, `+` or `{n,}` something that can match empty, such as
+  `(a*)*`, `(a|)+` or `(|a)*`.
+  - The groups are those of the last iteration, the one that matched nothing: group 1 of `(a*)*b` over "aab" is 2-2, and
+    it was 0-2.
+  - A match whose first choice is to take nothing ends at once: `(|a)*` over "aa" is 0-0, and it was 0-2.
+- **Migrate:** repeat something that takes a character. `(a+)*b` keeps group 1 at 0-2.
+- **Refused now (the compile answers 0):** more than 250 such repeats inside each other (an agent default).
+- **Compiles now:** `(?:)*`, `(?:)+` and `(?:){n,}`, which match empty (an agent default).
+- A row that pins `alloc_used()` across the compile of such a pattern re-measures: `(a*)*b` takes 1,928 bytes (1,520).
+  Every other pattern takes what it took.
+
+**UN-5 — internal names of `lib/unicode` are gone (no decision: no answer changes)**
+- **Stops compiling:** a program that names `_uc_piece`, `_uc_find`, `_uc_upper_piece`, `_uc_lower_piece`,
+  `_uc_title_piece`, `_uc_fold_piece`, or one of the `_PIECE_*`, `_PER_PIECE`, `_RANGE_COUNT` and `_RECORD_COUNT`
+  variables of the `_UNICODE_CAT`, `_UPPER`, `_LOWER`, `_TITLE` and `_FOLD` tables. UN-3 removed `lib/regex.cyr`'s
+  `_re_utf8_ok`.
+- **Migrate:** call the public function. A script that parses `_categories_data.cyr` or `_casefold_data.cyr` needs a new
+  reader: each table is one string with an index by page, and a category record is 8 digits with no end.
+
+**UN-6 — new files and names in `lib/unicode`**
+- **A project that lists `unicode` in `[deps] stdlib`** gets four more files: `utf8.cyr`, `properties.cyr`,
+  `_properties_data.cyr` and `_cased_data.cyr`. Seven public names come with them: `unicode_decode_utf8`,
+  `unicode_utf8_valid`, `unicode_is_alphabetic`, `unicode_is_whitespace`, `unicode_is_numeric`, `unicode_is_cased` and
+  `unicode_is_case_ignorable`.
+- **Migrate:** rename a function of your own with one of those names. At another parameter count it stops compiling.
+  At the same one it warns `duplicate fn` and wins (`--strict` refuses it).
+- A program that includes `casefold.cyr`, `categories.cyr` or `normalize.cyr` by name gets no new public name. It gets
+  new internal ones, `_uc_utf8_step`, `_uc_utf8_ok`, `_uc_at` and `_uc_in` among them, and so does one that includes
+  `lib/regex.cyr`.
+
+**UN-7 — `str_lower_unicode` is the full lowercase (the user's decision D5, 2026-12-19)**
+- **Answers differently:** a text with `İ` (U+0130), which becomes i and U+0307 (it was `i`), or with a `Σ` that ends
+  a word, which becomes `ς` (it was `σ`).
+- **Migrate:** a key stored in the old lowercase no longer matches such a text. Lowercase the stored keys again, or keep
+  the old answer by mapping each code point with `unicode_to_lower`, which is unchanged.
+- A program that includes `casefold.cyr` is about 21 KB larger (178,264 → 199,360 bytes), or 16 KB with `CYRIUS_DCE=1`
+  and a call to `str_lower_unicode`.
+
+#### `mod` covers globals and constants, `[embed]` names (lane names, wave 2)
+
+**MN-1 — `mod NAME;` prefixes a file's globals and constants too, and the file reads its own names short (the user's D9, D10, D11, 2026-12-19)**
+
+Only a project with a `mod` line sees any of this.
+
+- **Stops compiling:** code in another file that reads a module's global or constant by its short name. Below `mod us;`,
+  `var cnt` is `us_cnt` and `const K` is `us_K` to every other file: `undefined variable 'cnt'`. Write the full name, or add
+  `use us.cnt;`, which binds a global or a constant since this release.
+- **⚠ Or compiles and means another one:** if any file declares a plain `cnt`, that read is the plain one's, with no message.
+  Search for the short names of each module's globals and constants before you move the pin.
+- **Computes something else, with no message:** a short call inside a module whose own function shares its name with a plain
+  one of the program runs the module's own; it ran the plain one. `&name` the same.
+- **Two libraries' `var cnt` are two variables,** each with its own `mod`; they were one. A program that shared state that
+  way on purpose names one of them: `us_cnt`.
+- **An enum member and a global of one name in a module's file:** `enum E { A = 3; } var A = 9;` warns as before, and inside the
+  file `A` is still the last one. To another file `A` is the member, 3, and the global is `us_A`; it read 9. Rename one.
+- **A plain `fn f` beside `use us.f;`** no longer replaces `us_f`: `us_f()` runs the library's function, where it ran yours.
+- **A `cyrius distlib` bundle is one file:** a `mod` line in one module now prefixes the globals and constants of the modules
+  bundled after it, as it does their functions. Give each module its own line, or the source build and the bundle disagree.
+- **Builds now:** a short call of a function of the same file (it needed `use us.f;` or `us_f()`); a `const K` in a library
+  and another in its user; a `private` `const fn` of one name in two files.
+- **Unchanged:** types and enum members keep their names, and so does what is declared below the first top-level
+  statement, but for a later `var` of a global the module declares above it: still `us_cnt`, the same variable.
+- **`[embed]`:** a key is compared with the registered names, so a key `us_cnt` or `us_K` stops building
+  (`us_cnt is already declared by src/us.cyr`): choose another. The bare `cnt` and `K` are free for a key.
+- **The LSP** lists a global as `us_cnt`, and inside the module's file goes from a short name to the module's own function or
+  global. It lists no constants.
+
+**MN-4 — An `[embed]` key equal to a stdlib constant or type is refused (the user's D16, 2026-12-19)**
+
+- **Stops building:** a manifest whose `[embed]` or `[test.embed]` has a key `NAME` when a file of the pinned stdlib
+  declares a `const`, `struct`, `union` or `enum` called `NAME` or `NAME_len`: `NAME is already declared by the stdlib leaf
+  .., as a constant or a type; with the generated NAME() the name would mean two things`. The program need not include that
+  file, as for a stdlib function's name. It built before, unless `[deps] stdlib` listed the file.
+- **The whole fix is another key,** and the calls of `NAME()` and `NAME_len()` with it. No value changes: the constant and
+  the accessor both worked.
+- **Unchanged:** a project's own fold is not compared (its `[package] name` is the stdlib file's), and a constant below a
+  stdlib file's `mod m;` is compared as `m_NAME`.
+
+**MN-6 — One name bound to a forwarded `: stack` pair is refused where it kept the tag (no new decision: the rule of 6.7.7, 6.7.16 and 6.7.17's D26)**
+
+- **Stops compiling:** `var v = f(d);` where `f` is defined below and forwards a pair through a generic (`return gen<Q>(q, d);`), a
+  copied name, a `*Q` local, a generic struct's field or an operator's result, when another struct's method of that name returns
+  one value; and `var v = (a + b).m(d);` wherever it stands:
+  ``a `: stack` enum returns two values — bind both: `var tag, val = f();` ``. `v` was the tag, never the value. Write `var t, v = f(d);`, or `f(d)?` in a fn that returns the pair.
+- **Works now:** `f(d)?` at such a call, which crashed, and `var t, v = (a + b).m(d);`, which was refused.
+- **New warning, same binary:** a generic that returns a pair on one path and one value on another for some type it is called with.
+
+#### `f64_fma`, the digits of `fmt_float` (lane fnum)
+
+**FM-1 — `lib/math.cyr` defines `f64_fma`, and includes `lib/cpuid.cyr` (the user's D22, 2026-12-19)**
+- **A program with an `f64_fma` of its own beside `lib/math.cyr`:**
+  - the same signature, `fn f64_fma(a: f64, b: f64, c: f64): f64`: `duplicate fn 'f64_fma' (last definition wins; first
+    defined in lib/math.cyr)`, and the last definition answers every call. `--strict` refuses it.
+  - another return type, `fn f64_fma(a, b, c): i64` or no annotation at all: **stops compiling, without `--strict` too**,
+    "duplicate fn 'f64_fma' disagrees about its return type with the one in lib/math.cyr".
+  - another parameter count: stops compiling the same way, "disagrees about arity".
+  - Either way, delete yours and call the stdlib's, or rename it.
+- **A `lib/` copied by hand stops compiling** without the new file: `cannot open include file: lib/cpuid.cyr`, from
+  `lib/math.cyr` and from `lib/simd.cyr`. Run `cyrius deps`, which brings it in with either module.
+- **What can go:** an exact emulation of a fused multiply-add (Dekker's product and a round-to-odd sum). `f64_fma` rounds
+  once for every input, so a correct emulation gives the same bits. Two things to check: a NaN result is always
+  `0xFFF8000000000000`, and a negative product too small for a double, plus +0, is -0 where `a * b + c` gives +0.
+
+**FM-4 — `fmt_float` and `fmt_float_buf` print the exact value's digits (the user's D4, 2026-12-19)**
+- **Changes what it prints:** the last digit, where it was wrong, and the carry from it. 0.15 at 1 decimal is `0.1` (was
+  `0.2`), 0.45 is `0.5` (`0.4`), 0.005 at 2 is `0.01` (`0.00`), 0.3 at 17 is `0.29999999999999999`
+  (`0.30000000000000000`). Of the 1000 values x.xx5 below 10, 109 change at 2 decimals.
+- **At 0 decimals every k + 0.5 with k odd moves to the even number above it** (an agent default, the same cause): 1.5 prints
+  `2.0` (was `1.0`), 3.5 `4.0` (`3.0`), -1.5 `-2.0` (`-1.0`). 2.5 is still `2.0`.
+- **The length changes only where the carry reaches a new integer digit**, in either direction: 9.5 at 0 is `10.0` (was
+  `9.0`), and 9.9999999995 at 9 is `9.999999999` (was `10.000000000`).
+- **To migrate:** nothing stops compiling. Correct the expected text of a test that compares such output: the digits are those
+  of C's `%.*f` and Rust's `{:.N}`. Remove a workaround that nudged a value before printing it.
+- **Unchanged:** `2.0` at 0 decimals, `1.0e+20` from 1e20 up, zeros past the 18th decimal, `nan` / `-nan`, and the buffer
+  bound, max(43, decimals + 24) bytes. For Rust's `{:.N}` text itself include `lib/float_text.cyr` and call
+  `fmt_float_fixed`.
+
+#### `f32` beside other types, as a return type and a constant; `f16` (lane flang, wave 3)
+
+Only code that uses `f32`, copies a float array element, or returns a float from an operator fn computes anything new. What can stop
+compiling is a program's own `f16_from` or `f16_to` (FL-15).
+
+**FL-2 — a float literal beside an `f32` is an `f32` (the user's D1, 2026-12-19; 6.7.22's f8, the user's, 2026-12-18)**
+- With `x: f32`, `x * 2.0`, `2.0 * x`, `x < 0.5`, `0.5 < x` and the same with a negated literal, one in parentheses or an
+  `f64` const's name compute the f32 result. They read the literal's low 32 bits: `x * 2.0` was 0, `x + 1.0` was `x`,
+  `x < 0.5` was `x < 0.0`, `2.0 * x` a subnormal. The warnings on `x * 2.0` and its kin are gone.
+- `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
+  `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
+- `x * f32_from(2.0)` computes what it did; nothing needs rewriting. Code that compensated for the old value changes: look
+  for a comparison of an `f32` with a literal other than 0.0.
+- `x * (0.5 + 0.25)` is still an f32 times an f64: it warns, and reads the sum's low 32 bits. Name it:
+  `const C = 0.5 + 0.25;`, then `x * C`.
+
+**FL-3 — `var x = a[i];` of an `f64` / `f32` element is an `f64` / `f32` (6.7.22's f7, the user's, 2026-12-18)**
+- `x` was an integer holding the element's bits. It is a float now, as `var x = s.y;` has been since 6.6.11: `x * 2.0`,
+  `x < 0.5` and `-x` are float operations. Over an array, a `*T` name or field and an array field, in a fn and at top level.
+  The same, as agent defaults, for `var x = *p;` of a `*f64` / `*f32`, for a copy through a call (`f()[i]`, `s.m().y`), for one
+  in parentheses (`(a[i])`, `(y)`) and for `var G = K;` of an `f64` const in the declaration zone.
+- Code that wants the BITS changes meaning where it compares them or does arithmetic on them: `x == y` is a float
+  comparison (a NaN equals nothing, -0.0 equals 0.0) and `x + 1` adds to a float (it warns). Write `var x: i64 = a[i];`,
+  which keeps the word. Shifts, `&`, `|` and `load64(&x)` read the same bits as before.
+
+**FL-5 — an `f32` value stored into an `f64` is widened exactly (the user's D2, 2026-12-19)**
+- `var e: f64 = x;` with `x: f32`, `e = x`, a field, a literal's field, an argument and a `return` from a `: f64` fn give x's
+  value. They stored its binary32 bits in the low word (0.5 was about 5.2e-315). No warning, then or now. The same, as agent
+  defaults, for an element, `*p = x`, an `f64` element of a multi-value return and a float builtin's argument: `f64_sqrt(x)`,
+  `f64_to(x)`, `f64_add(x, d)`.
+- An explicit `f32_to(x)` computes what it did; nothing needs rewriting.
+- Code that kept an f32's BITS in an `f64` variable changes: `var b: f64 = f32_from(v);` holds v rounded to f32, not the
+  32-bit pattern. `f32_to(b)` reads the same number back; `load32(&b)`, `store32(p, b)` and `b & 0xFFFFFFFF` do not. Declare
+  the variable `: f32`, or leave it untyped, to keep the pattern.
+- `f32_to(d)` of a typed `f64` rounds d to f32 (an agent default). It read d's low 32 bits.
+
+**FL-7 — new warnings on the float mixes that stay (agent defaults; no value changes; `CYRIUS_TYPE_CHECK=0` silences them)**
+- An `f32` beside an integer or an `f64` variable: `x < 1`, `x < n`, `x < d`, `n < x`, `0 - x`, `n * x`, `n += x`.
+  Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
+- An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
+- An integer constant returned as a float: `return 1;` from a `: f64` / `: f32` fn, and a float element of
+  `return (1, 2);` / `ret2(1, 2)`. Write `1.0`. `return 0;` and a run-time word stay silent, and so does a hex bit pattern at or
+  above 2^52 from a `: f64` fn. From a `: f32` fn only an infinity or NaN pattern does (`0x7F800000`): `return 0x3F800000;`
+  warns, as `var x: f32 = 0x3F800000;` has. Write `1.0`.
+- `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
+- The same mixes in a const's value, an array list, `#assert` and a const fn's argument (`const A = 1.5 * 2;`, `sq(3)` with
+  `x: f64`), which were silent there.
+- `d < 0 - 1` with `d: f64`: only the literal 0 itself is exempt. It compared d with the integer -1's bits; write `-1.0`.
+- `d < x` with an `f32` x says "f64 and f32", not "f64 and integer"; `d + x` says "an f32 right operand", not "a non-f64 right
+  operand"; and `-c` on an untyped variable holding an `f32` says "declare it f32": a script that matches those texts changes.
+- No longer warned: `d < f64_sqrt(u)` with an untyped u, and a negative NaN's pattern in an `f64` slot (`0xFFF8000000000000`).
+
+**FL-10 — a decimal literal stored into an `f32` rounds once (the user's D3, 2026-12-19)**
+- `var x: f32 = 1.0000000596046448;` stores `0x3F800001`, the f32 nearest the decimal; it stored `0x3F800000`. It holds for
+  every f32 slot (a variable, a field, an element, an argument, a default, a return, an array list), for a literal beside an
+  f32 and, as agent defaults, for the name of an `f64` const that is one literal and for a branch of an if-expression. Only a
+  literal whose f64 lies exactly halfway between two f32s changes: rare, always by one unit in the last place. `0.1`, `0.99`
+  and the like keep their bits, and arithmetic on literals is still an f64 rounded once.
+- A bit pattern written in hex because `f32_from(literal)` rounds twice can be the decimal again. `f32_from` itself is
+  unchanged: it rounds the f64 it is given.
+
+**FL-11 — `f32` is a return type (the user's D20, 2026-12-19)**
+- `fn half(x: f32): f32` compiles, for a fn, a method, a trait member and a `const fn`, and the call is an `f32`. A library
+  that returns an f32's bits in an `i64` keeps working; declaring it `: f32` changes what its callers compute:
+  `var r = half(x); r * x` was integer arithmetic on the bits and is f32 arithmetic, while `load32(&r)`, `store32(p, r)`
+  and `var r: f32 = half(x);` read the same 32 bits. `var d: f64 = half(x);` holds the value widened, not the pattern.
+- A fn already declared `: (f32, i64)` hands back a real `f32` there: `var a, n = two(x); a * a` was 0. Code that treated
+  that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
+- An f64 value returned in such an element rounds; it came back as the f64's bits. `a, b = f();` takes an f32 variable.
+
+**FL-12 — an operator fn's `: f64` / `: f32` result is that float (a fix, no decision)**
+- With `fn mul(self, o: V): f64` (a dot product), `(v * w) * 2.0`, `v * w + v * w`, `-(v * w)` and `v * w < 3.0` compute on
+  the value. Each worked on the double's bits as an integer, the sum and the negation without a warning. The fn called by
+  name or as a method was right, and so was `var r: f64 = v * w;`; none of those change.
+
+**FL-13 — `const K: f32 = 0.99;` (the user's D21, 2026-12-19)**
+- Compiles, and K is an f32 wherever it is used: a `var K = 0x3F7D70A4;` or a typed global standing in for one can be the
+  const. `: f32` is the only annotation; the refusal of any other now names it, so a script that matches *a const takes no
+  type annotation: its type is its value's* changes to *.. but ': f32': its type is its value's*.
+- A float const's name as a generic's whole argument binds the float, as its literal does (an agent default): `gid(KF)` with
+  `const KF = 1.5;` reached the i64 instance, so `gid(KF) * 2.0` was integer arithmetic on the bits.
+
+**FL-15 — new public names in `lib/math.cyr`: `f16_from`, `f16_to`**
+- A program with a binary16 conversion of its own under one of these names meets the stdlib's. A `f16_to` that returns its
+  bits (`: i64`, or no annotation) stops compiling, *duplicate fn 'f16_to' disagrees about its return type with the one in
+  lib/math.cyr*, and so does either name at another parameter count. A `f16_from` with one parameter that returns an `i64` warns
+  `duplicate fn` and wins; `--strict` refuses it. Drop yours for the stdlib's, or rename it.
+
+**FL-17 — a float const in a file of 16,384 float literals keeps its value (a fix, no decision)**
+- Read in a fn, a const past that count gave the 8 bytes before the compiler's table. Nothing to migrate.
+
+#### The derives of an inline enum, `#derive(Debug)` (lane codec, wave 3)
+
+**CD-5 — `#derive(Debug)` is a derive: `T_debug(p, sb, alternate)` (the user's decisions D29 and D30, 2026-12-19)**
+- **New and opt-in.** A hand-written `debug(sb, alternate)` for each type can go. Put `#derive(Debug)` above the declaration,
+  with `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float.
+- A port of a Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form and
+  needs `lib/bayan.cyr`. `Debug` alone has no spelling for it.
+- ⚠ **May stop compiling: a `#derive(Debug)` line was a comment through 6.7.22.** Left in a source, it derives now. The build
+  stops when:
+  - the type holds a float and the program does not include `lib/float_text.cyr`: add the include;
+  - a field's type has no Debug text, a struct or an enum without a `#derive(Debug)` of its own: derive it too;
+  - the program defines `T_debug` itself with another number of parameters than three: remove one of the two;
+  - `#derive(accessors)` stands beside it and a field is called `debug`: rename the field;
+  - the line stands above anything but a struct or an enum.
+
+  Delete the line, or write it `# derive(Debug)`, to have the old program back.
+- ⚠ **Can change what it computes:** with three parameters, the later of the two `T_debug` definitions wins, under a
+  `duplicate fn` warning. The program's own is called only when it stands below the type. Remove one of the two.
+- **What differs from rustc's text:** a variant with several fields carries a struct, so it prints
+  `Law(PowerLaw { consistency: 0.5, power_index: 0.8 })` where Rust prints `PowerLaw { .. }`; the characters Rust escapes
+  because they do not print, the control ones aside, stand as they are; a 0 handle is `null`.
+
+**CD-3 — `#derive(Serialize)` on an `enum E: union { V(T); W(); }` (stage 2 of the inline enum, the user, 2026-12-18)**
+- **New and opt-in.** A hand-written codec of serde's externally tagged form, `{"V":{..}}` and `"W"`, can go: declare the enum
+  `: union`, derive its payload structs and the enum, and give the document's names with `names = ".."`.
+- `E_from_json_str` answers a pointer, or 0 for any document that is not one of the two shapes. A hand-written reader that let
+  an unknown variant through as a default must stay.
+- Nothing that compiled changes. A boxed or `: stack` enum with a payload is refused under a derive, as before.
+
+**CD-2 — a derived enum's variant called `v`, `sb`, `a`, `json`, `_ep` or `_ea` is written and read by its name (no decision: a wrong value)**
+- **Changes what it computes:** through 6.7.22 the codecs compared such a variant with their own parameter. `E_to_json` wrote
+  one variant's name for every value after it, and `E_from_json_str` could answer an address. Data written so holds the wrong
+  names.
+- **Stops compiling:** an enum that has one of these names itself, with a variant that has one too, under a `#derive`:
+  `enum sb { a; B; }`. Rename one of them. This reaches a program whose output was right: for that enum only `sb_to_json_a`
+  was wrong.
+
+**CD-5r — a derive reads a `*fn( .. )` field, and every field after it (no decision: the fields were lost)**
+- **Changes what it computes:** the JSON of a derived struct with a `*fn( .. )` field ended at that field. It has the later
+  fields now, and both readers fill them. A document stored by 6.7.22 lacks those keys and reads them as 0, as any missing key.
+- The field itself is written as the number it holds, an address that means nothing in another process. Keep it out of the
+  derived struct if the document leaves the program.
+- `#derive(accessors)` defines the getters and setters of those fields. A program that wrote them by hand meets the derive's:
+  remove its own.
+
+**CD-8 — `cyrius api-surface` lists the accessors of every field (no decision: they were missing)**
+- A struct with `#derive(accessors)` and a `*T`, a `Vec<Vec<T>>` or a `Pair<A, B>` field had no accessor from that field on in
+  the snapshot. The check reports them as added, which is no failure. Run `cyrius api-surface --update` once.
+
+#### A struct through a function pointer (lane icall, wave 3)
+
+**IC-2 — Through `&f`, an argument for a by-value struct parameter is the direct call's (agent default a15, 2026-12-19)**
+
+Only `callptr(&f, ..)` and `fncallN(&f, ..)`, the callee written `&f`, with an `f` whose parameter takes a struct by value.
+
+- **Stops compiling:** an argument `f(..)` refuses there: another struct than `f` declares, the address of one, or a pointer of
+  another depth: `cannot pass 'p' to a parameter of a different struct type in a call to 'f'`. The old call passed one word, so it
+  often crashed. ⚠ Where the two structs' first fields line up, it computed the right value and now stops building: a 16-byte `E`
+  into `struct A { a: i64; }`, or `&p` of a `P` into an `E`.
+  - Pass the struct `f` declares: fill one from the fields you mean. To keep reading one struct through another's layout, pass an
+    untyped address: `var u = &p; callptr(&f, 2, u)` compiles and gives what it gave.
+- **Computes something else, with no message:** `&s`, a `*T` or a handle into a by-value struct of 8 bytes or less passes the
+  struct. The callee read the address as the struct's field.
+- **Works now:** every struct over 8 bytes (it crashed), an inline `Str`, `&x` into a `dyn` parameter, a tuple and a `dyn` value.
+- **Unchanged:** every other parameter, and an untyped value, which is still the parameter's word.
+
+**IC-3 — `fncallN` with another indirect call among its arguments is counted by itself (no decision needed: 6.5.46's rule)**
+
+- **Stops compiling:** a `fncallN` with too few or too many arguments whose arguments or callee hold another `fncallN` or
+  `callptr`: `fncallN argument count does not match the N in its name`. `fncall2(&add, fncall1(&one, 5))` built, with its second
+  argument whatever the register held. Write the missing argument, or the `N` you mean.
+- **Builds now:** a right call such as `fncall2(&add, 1, callptr(&one, 5))`, which was refused.
+
+**IC-4 — A struct given to a callee held in a variable warns (agent default a15, 2026-12-19)**
+
+- **New warning, same binary:** `callptr(fp, 2, e)` passes e's first word, as before, and says so. If fp's fn takes the struct, the
+  program crashes over 8 bytes: declare its parameter `*E` and pass the address the warning names, `&e`, or
+  `&h + offsetof(H, e)` for a field.
+- A struct of 8 bytes is its one word, so such a call can be right. Pass the field, `a.a`, and the warning is gone.
+- The same warning where the callee is written `&f` and its parameter is a pointer: `callptr(&pe, 2, e)` needs `&e`, although the
+  direct call `pe(2, e)` takes the address itself.
+- **No warning** for an inline `Str` (`var s: Str = *p;`): to a callee held in a variable it passes its data pointer. Write `&s`.
+
+**IC-5 — A string literal through `&f` into a `Str` parameter is a `Str` (extends agent default a15)**
+
+- **Computes something else, with no message:** `callptr(&f, "text")` and `fncallN(&f, ..)` with `s: Str` pass a `Str`, as
+  `f("text")` does, where they passed the raw text: `str_len(s)` is right now and `load8(s)` no longer reads the first character. A callee
+  that wants the raw text declares the parameter `cstring`; that call is unchanged.
+
+#### Struct operators group left to right (lane sops, wave 4)
+
+**SO-1 — A chain of `*` and `/` on structs groups left to right (agent default a17, 2026-12-19)**
+
+- ⚠ **Computes another value, with no message:** two or more `*` / `/` in a row on structs, without parentheses.
+  `a / b / c` was `a / (b / c)` and is `(a / b) / c`; `a / b * c` was `a / (b * c)` and is `(a / b) * c`. A chain of `*`
+  alone differs where the operator is not associative, and can differ in its last bits where it rounds.
+  - To keep the old value, write the old grouping: `a / (b / c)`. Parentheses written to get left to right are no longer
+    needed.
+- ⚠ **The same with numbers on the right,** for an operator fn that takes one, `fn W_mul(l: W, k: i64): W`. `v * n / 4`
+  was `v * (n / 4)` and is `(v * n) / 4`: for 8 and 6 it was 8 and is 12.
+  - **Stops compiling** where the struct has no `W_div`: `undefined function 'W_div'`. Write `v * (n / 4)`.
+- **Stops compiling:** `v * n % 4`, and `<<`, `>>`, `>>>`, `*|` or `*?` there, where `v * n` is a struct of any size:
+  `a struct value cannot be used as an integer - 'W_mul' returns the struct 'W', the left operand of '%'`. The operator
+  applied to `n` and would now apply to the struct. Write `v * (n % 4)`, which means the same on every release.
+- **Unchanged:** `+` and `-`, `a + b * c`, `a * b + c`, and a chain that has its parentheses.
+- **Works now:** a number after a dot product, `q * q * 2.0`, which crashed.
+
+**SO-8 — A struct operator's result is no integer before another operator (agent default; D111's rule without the parentheses)**
+
+- **Stops compiling,** over 8 bytes: `a + b & 3`, `a + b == c`, `v * n < 9`, `if (a + b && n)`, and a struct inside the
+  right operand, `a + b % 4`. Each went on with the struct's first word, or crashed. `(a + b) & 3` was refused already.
+  Compare or combine fields, or give the struct an operator fn that returns a number.
+
+**SO-2 — Another struct in parentheses is refused in an operator (no new decision: 6.7.3's rule)**
+
+- **Stops compiling:** `q + (mkp())` and `q + ((p))` with another struct than the operator fn takes:
+  `cannot pass 'mkp' to a parameter of a different struct type in a call to 'Q_add'`. The fn read past the struct, so it
+  crashed or gave a wrong value. Pass the struct the operator takes.
+- **Computes something else, with no message:** `a + (h.f) * c` and `a + (b) * c` on structs passed by address. The
+  first dropped the `* c`. They give what `a + h.f * c` and `a + b * c` give.
+
+**SO-4 — A float or a constant is no struct over 8 bytes (agent default a17, 2026-12-19)**
+
+- **Stops compiling:** an `f64` or `f32` value, or a constant, given for a struct or an inline enum passed by value over
+  8 bytes: `q * 2.0`, `q.mul(d)`, `take(5)`, `take(0)`, `take(K)` with a number's or a bool's `const`, in a closure too,
+  and through `callptr(&f, ..)` and `fncallN(&f, ..)`. The error is at the argument:
+  `cannot pass an f64 to struct parameter 'o' of 'R.mul' - it takes the struct 'R'`.
+- Such a call crashed when it ran, so it can stand only in code that never ran. One form gave a number, a wrong one:
+  `q * (w * w)` with an `f64` `mul` computed `q * w`.
+- Pass the struct, or its address `&s`. For "no value" declare the parameter `*S`, which takes 0.
+- **Unchanged:** an address, a pointer, a handle, an untyped variable, a string, and a number into a struct of 8 bytes
+  or less.
+
+**SO-6 — `var y: T = a +% b;` in a generic at a scalar `T` (no new decision: 6.7.16's D1 for `a + b`)**
+
+- **Stops compiling:** that line (also `-%`, `*%`) where the operator fn returns a struct of 9 to 16 bytes and the
+  generic is called at an integer or a float: `generic 'g' has no i64 (or other scalar) instance`. `y` held the struct's
+  first word. Declare `y` as that struct.
+
 #### `lib/sigil.cyr` requires `lib/sakshi.cyr` (sigil 3.14.9)
 
 **A program on `lib/sigil.cyr` or `lib/tls.cyr` has sakshi's names in scope**
@@ -52,887 +684,19 @@ does or builds; never a per-repo worklist.*
 - Native TLS logs under the same switch: `tls_native server certificate: it does not name this host: example.com`. The
   `TLS_ERR_*` codes are unchanged. The libssl backend logs nothing.
 
-#### f32 values beside other types (lane flang)
-
-**A float literal beside an `f32` is an `f32` (the user's D1, 2026-12-19)**
-- With `x: f32`, `x * 2.0`, `2.0 * x`, `x < 0.5`, `0.5 < x` and the same with a negated literal, one in parentheses or an
-  `f64` const's name compute the f32 result. They read the literal's low 32 bits: `x * 2.0` was 0, `x + 1.0` was `x`,
-  `x < 0.5` was `x < 0.0`, `2.0 * x` a subnormal. The warnings on `x * 2.0` and its kin are gone.
-- `x * f32_from(2.0)` computes what it did; nothing needs rewriting. Code that compensated for the old value changes: look
-  for a comparison of an `f32` with a literal other than 0.0.
-- `x * (0.5 + 0.25)` is still an f32 times an f64: it warns, and reads the sum's low 32 bits.
-
-**A decimal literal stored into an `f32` rounds once (the user's D3, 2026-12-19)**
-- `var x: f32 = 1.0000000596046448;` stores `0x3F800001`, the f32 nearest the decimal; it stored `0x3F800000`. It holds for
-  every f32 slot (a variable, a field, an element, an argument, a default, a return, an array list) and for a literal
-  beside an f32. Only a literal whose f64 lies exactly halfway between two f32s changes: rare, always by one unit in the
-  last place. `0.1`, `0.99` and the like keep their bits, and arithmetic on literals is still an f64 rounded once.
-- A bit pattern written in hex because `f32_from(literal)` rounds twice can be the decimal again. `f32_from` itself is
-  unchanged: it rounds the f64 it is given.
-
-**`f32` is a return type (the user's D20, 2026-12-19)**
-- `fn half(x: f32): f32` compiles, for a fn, a method, a trait member and a `const fn`, and the call is an `f32`. A library
-  that returns an f32's bits in an `i64` keeps working; declaring it `: f32` changes what its callers compute:
-  `var r = half(x); r * x` was integer arithmetic on the bits and is f32 arithmetic, while `load32(&r)`, `store32(p, r)`
-  and `var r: f32 = half(x);` read the same 32 bits. `var d: f64 = half(x);` holds the value widened, not the pattern.
-- A fn already declared `: (f32, i64)` hands back a real `f32` there: `var a, n = two(x); a * a` was 0. Code that treated
-  that element as a word (`f32_to(a)`, `store32(p, a)`) reads what it did; integer arithmetic on it does not.
-- An f64 value returned in such an element, or from a `: f32` fn, rounds. `a, b = f();` takes an f32 variable.
-
-**`const K: f32 = 0.99;` (the user's D21, 2026-12-19)**
-- Compiles, and K is an f32 wherever it is used: a `var K = 0x3F7D70A4;` or a typed global standing in for one can be the
-  const. `: f32` is the only annotation; the refusal of any other now names it, so a script that matches *a const takes no
-  type annotation: its type is its value's* changes to *.. but ': f32': its type is its value's*.
-- A float const's name as a generic's whole argument binds the float, as its literal does: `gid(KF)` with
-  `const KF = 1.5;` reached the i64 instance, so `gid(KF) * 2.0` was integer arithmetic on the bits.
-
-**An operator fn's `: f64` / `: f32` result is that float**
-- With `fn mul(self, o: V): f64` (a dot product), `(v * w) * 2.0`, `v * w + v * w`, `-(v * w)` and `v * w < 3.0` compute on
-  the value. Each worked on the double's bits as an integer, the sum and the negation without a warning. The fn called by
-  name or as a method was right, and so was `var r: f64 = v * w;`; none of those change.
-
-**`OP=` on an `f32` with a float literal computes the f32 result (6.7.22's f8, the user's, 2026-12-18)**
-- `a *= 2.0;` with `a: f32` made `a` 0.0 under a warning. It is `a = a * 2.0` now, for a variable, a field, an element, a
-  `*f32` and a `for` step: `for (x = 0.0; x < 1.0; x += 0.25)` on an `f32` runs four times, where it ran none.
-
-**`var x = a[i];` of an `f64` / `f32` element is an `f64` / `f32` (6.7.22's f7, the user's, 2026-12-18)**
-- `x` was an integer holding the element's bits. It is a float now, as `var x = s.y;` has been since 6.6.11: `x * 2.0`,
-  `x < 0.5` and `-x` are float operations. Over an array, a `*T` name or field and an array field, in a fn and at top level.
-  The same for `var x = *p;` of a `*f64` / `*f32`, for a copy through a call (`f()[i]`, `s.m().y`), for one in parentheses
-  (`(a[i])`, `(y)`) and for `var G = K;` of an `f64` const in the declaration zone.
-- Code that wants the BITS changes meaning where it compares them or does arithmetic on them: `x == y` is a float
-  comparison (a NaN equals nothing, -0.0 equals 0.0) and `x + 1` adds to a float (it warns). Write `var x: i64 = a[i];`,
-  which keeps the word. Shifts, `&`, `|` and `load64(&x)` read the same bits as before.
-
-**An `f32` value stored into an `f64` is widened exactly (the user's D2, 2026-12-19)**
-- `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x`, a literal's field, an argument and a `return`
-  from a `: f64` fn give x's value. They stored its binary32 bits in the low word (0.5 was about 5.2e-315). A float
-  builtin's argument too: `f64_sqrt(x)`, `f64_to(x)`, `f64_add(x, d)`. No warning, then or now.
-- An explicit `f32_to(x)` computes what it did; nothing needs rewriting.
-- Code that kept an f32's BITS in an `f64` variable changes: `var b: f64 = f32_from(v);` holds v rounded to f32, not the
-  32-bit pattern. `f32_to(b)` reads the same number back; `load32(&b)`, `store32(p, b)` and `b & 0xFFFFFFFF` do not. Declare
-  the variable `: f32`, or leave it untyped, to keep the pattern.
-- `f32_to(d)` of a typed `f64` rounds d to f32. It read d's low 32 bits.
-
-**New warnings on the float mixes that stay (no value changes; `CYRIUS_TYPE_CHECK=0` silences them)**
-- An `f32` beside an integer or an `f64` variable: `x < 1`, `x < n`, `x < d`, `n < x`, `0 - x`, `n * x`, `n += x`, `d + x`.
-  Write `0.0 - x` or `-x`, `f32_from(f64_from(n)) * x`, `f32_to(x) < d`. `x < 0` stays silent.
-- An integer constant passed to a float builtin: `f64_sqrt(4)` is 2^-536. Write `4.0`.
-- An integer constant returned as a float: `return 1;` from a `: f64` / `: f32` fn, and a float element of
-  `return (1, 2);` / `ret2(1, 2)`. Write `1.0`. `return 0;`, a hex bit pattern and a run-time word stay silent.
-- `%` and `%=` with a float operand: the integer remainder of the bits. Call `f64_fmod` / `f32_fmod` (`lib/math.cyr`).
-- The same mixes in a const's value, an array list, `#assert` and a const fn's argument (`const A = 1.5 * 2;`, `sq(3)` with
-  `x: f64`), which were silent there.
-- `d < 0 - 1` with `d: f64`: only the literal 0 itself is exempt. It compared d with the integer -1's bits; write `-1.0`.
-- `d < x` with an `f32` x says "f64 and f32", not "f64 and integer", and `-c` on an untyped variable holding an `f32` says
-  "declare it f32": a script that matches those texts changes. `d < f64_sqrt(u)` with an untyped u no longer warns.
-
 #### `proc_kill_tree` refuses a pid that is no child's
 
 **`proc_kill_tree(pid, st)` with `pid` 1 or below returns -1 and signals nothing (no decision: it is never a child)**
 - A refused fork answers -errno, and -1 (EPERM) handed to `proc_kill_tree` signalled every process of the user. Check the
   fork and nothing changes. The same holds for a plain `sys_kill(pid, 9)`, which passes -1 through: guard it with `pid > 1`.
 
-#### `#derive` — the JSON of an inline enum (lane codec)
-
-**New and opt-in: `#derive(Serialize)` on an `enum E: union { V(T); W(); }` (stage 2 of the inline enum, user 2026-12-18)**
-- A hand-written codec of serde's externally tagged form, `{"V":{..}}` and `"W"`, can go: declare the enum `: union`, derive its
-  payload structs and the enum, and give the document's names with `names = ".."`. `E_from_json_str` answers a pointer or 0,
-  and 0 for any document that is not one of the two shapes; a hand-written reader that let an unknown variant through as a
-  default must keep its own.
-- Nothing that compiled changes: the derive refused an enum with payloads before. A boxed or `: stack` one is still refused.
-
-**A derived enum's variant called `v`, `sb`, `a` or `json` is written and read by its name (no decision: a wrong value)**
-- `E_to_json` wrote one such variant's name for every value that followed it, and `E_from_json_str` could answer an address.
-  Data written by such a codec through 6.7.22 holds the wrong names. An enum itself called so, with such a variant, no longer
-  compiles under a `#derive`: rename one of them.
-
-#### `#derive(Debug)` (lane codec)
-
-**New and opt-in: `T_debug(p, sb, alternate)`, the text of Rust's derived `Debug` (the user's D29 and D30, 2026-12-19)**
-- A hand-written `debug(sb, alternate)` for each type can go: put `#derive(Debug)` above the declaration, with
-  `name = "DVec3"` where the Rust type's name is another, and include `lib/float_text.cyr` when a field holds a float. A port of a
-  Rust tuple struct also takes `#derive(Serialize, array)`, which gives its text the `DVec3(1.0, 2.0)` form.
-- ⚠ A `#derive(Debug)` line was a comment through 6.7.22. Left above a type whose `T_debug` the program writes by hand, it now
-  meets that fn. With three parameters the later of the two definitions wins, with a `duplicate fn` warning: the program's only
-  when it stands below the type, the derive's when it stands above. With another number the build stops. Remove one of the two. A type under such a line must also hold only types that derive Debug themselves.
-- What differs from rustc's text: the characters Rust escapes because they do not print, the control ones aside, stand as they
-  are; a 0 handle is `null`.
-
-#### agnos — the 1.57.20 peer (lane tz)
-
-**New public names on agnos: `sys_boot_kernel`, `SYS_BOOT_KERNEL`, `BKO_*`, `BKS_*`, `BKE_*`**
-- A raw `syscall(116, op, fd, 0, 0)` under `#ifdef CYRIUS_TARGET_AGNOS` can become `sys_boot_kernel(op, fd)`. There is no
-  equivalent on another target. Nothing that compiled changes, unless a program for agnos has a name of its own among
-  these: a `sys_boot_kernel` with another parameter count stops compiling, and with two it warns `duplicate fn` and wins
-  (`--strict` refuses it). Rename yours.
-
-#### `lib/chrono_tz.cyr` — local time (lane tz)
-
-**New and opt-in: the `tz_*` names (12 fns), `TzError`, `TZ_ERR_INVALID`, `TZ_ERR_GAP`**
-- `include "lib/chrono_tz.cyr"` brings them; it is not in `[deps].stdlib` or auto-prepended, `lib/chrono.cyr` stays UTC, and
-  nothing that compiled changes. A program that includes it and has a `tz_load` or the like of its own renames its own.
-- A program that prints or parses UTC because chrono had no zones can move: `tz_load()` once, then `tz_offset_at` (`%z`,
-  `%Z`), `tz_date_at`, and `tz_epoch_from_local` for a local time typed in (`touch -t`). 0 is UTC, so a host with no zone
-  data needs no `#ifdef`.
-- `%Z` on Windows is the system zone's long, localized name ("Pacific Standard Time"), not `PST`.
-- The bayan fold's `bayan_tz_*` is unchanged and can be in the same program; the two share no name.
-
-### 6.7.13
-
-Break 2, repair 3 — struct values. Each block names its CHANGELOG [6.7.13] bite; the decisions are the user's (2026-10-15,
-D1–D45). The changes that went beyond a decision's text are filed for confirmation in 6.7.14
-(`docs/development/issues/archived/2026-10-16-6713-behaviour-changes-beyond-the-decisions-text.md`). Decision ids are 6.7.13's
-unless a block names another release ("6.7.12's D19").
-
-
-#### Language — struct values (the structs lane)
-
-The decisions are the user's at the 6.7.13 open (2026-10-15, D1 – D11). "6.7.12's Dn" / "6.7.11's Dn" are those opens'
-ids. Each block names its CHANGELOG [6.7.13] bite.
-
-**ST-4 — the `#derive` scanner walks a scalar field's value whole (no decision: the scanner now reads what the pairs form reads)**
-- Changes what it computes: `T_from_json_str` on a document whose scalar field (an integer, `f64` / `f32`, `bool`, `Str`
-  or `cstring`) holds an object, an array or a string where a number was expected. The scanner read that value's inner
-  keys as the outer struct's — `{"a":{"q":7,"b":9},"b":4}` decoded `b` as 9; it decodes 4 now, as
-  `P_from_json(bayan_json_parse(..))` does, and the mismatched field gets what its type can take (0 for an object; a
-  `cstring` its text).
-- Well-formed documents decode as before. If a caller relied on the old values, it was reading keys from inside another
-  field's value; validate the document's shape, or decode it with the pairs form.
-
-**ST-5 — `*(&p)` / `*&p` of an inline struct is the struct `p` names (no decision: 6.7.10's decision 6, a dereference is a struct value)**
-- Changes what it computes: with `p` an inline struct (a local, a by-value parameter, a value global, a closure's
-  captured copy), `l = *(&p)`, `G = *(&p)`, `o.s = *(&p)` and `*(&p) = v` copy the WHOLE struct — through 6.7.12 one word
-  (with a 16-byte `P`, `l = *(&s)` left `l`'s second field as it was). `*(&p) + a` calls `S_add` where it added to p's
-  first word (and is refused when there is no `S_add`). `take(*(&p))` / `var q: S = *(&p);` over 8 B now work (they
-  faulted). An untyped `var w = *(&p);` is unchanged.
-- Stops compiling: `*(&u)` with `u` of ANOTHER struct type where an S is taken — `take8(*(&u))`, `var s: S = *(&u);`,
-  `l = *(&u)`, `o.s = *(&u)`, `*(&l) = u` — now refused with the existing another-struct message (`cannot pass 'u' to a
-  parameter of a different struct type in a call to 'take8'`). They compiled and moved U's bytes or first word. Pass or
-  copy a value of the right type.
-- Starts working: `return *(&s)` / `return *(&s) + q` in a fn returning a struct over 8 B (refused through 6.7.12).
-- Unchanged: `&h` of a handle or a `*T` is its slot, so `*(&h)` is still the slot's word; `&x + n` is still a byte
-  pointer; `*(&s) OP= v` still operates on s's first word (filed, 6.7.14).
-
-**ST-6 — a struct dereference as an if-expression branch is a struct value; over 8 B refused (D1 (a), the user 2026-10-15)**
-- Stops compiling: `var v: S = if (c) { *p } else { *q };` (or `{ *p } else { s }`, `{ (*p) }`, `{ *gp() }`,
-  `{ *(&t) }`) with S over 8 bytes — "an if expression branch cannot be a struct value over 8 bytes: struct 'S' - branch
-  on a pointer (`&x`, or a `*T` value)", at each branch. It compiled and crashed. Branch on the pointers and copy:
-  `var v: S = if (c) { p } else { q };`.
-- Stops compiling: two dereferences of DIFFERENT small structs as branches (`if (c) { *pu } else { *ps }`), as
-  `{ u } else { s }` already was. Pick one struct type.
-- Changes what it computes: an untyped `var x = if (c) { *p } else { *q };` of a struct of 8 bytes or less is now the
-  struct S (it was the integer word): `x.f` works, and `x + 1` dispatches `S_add` (or is refused when there is none) —
-  write `x.f + 1`, or annotate `: i64` to keep the word.
-- Starts working (no change needed): of 8 bytes or less, `var v: S = if (c) { *p } else { *q };` copies (it crashed:
-  SIGSEGV on x86_64 / aarch64, exit 5 on Windows), and `{ *p } else { s }` compiles (refused as two kinds).
-
-**ST-7 — a whole dereference of a `*S` as a tuple literal element is refused (D2 (a), the user 2026-10-15)**
-- Stops compiling: a tuple element `*ps` with `ps` a `*S` — `(*ps, *pw)`, `((*ps), 1)`, `(*gp(), 1)`, `(1, *w.p)`,
-  `(*(&s), 1)`, at top level and as a tuple argument — now "a tuple element is i64, f64 or bool, not struct 'P8'", once
-  per element, as `(s, w)` already was. It compiled and stored the struct's first word. Write the field you meant,
-  `(ps.a, ..)`, or the pointer, `(ps, ..)`.
-
-**ST-10 — `return &s;` in a fn declared `: S` returns the struct (D4 (a), the user 2026-10-15)**
-- Changes what it computes: `return &s;` (or `return (&s);`, `&G` of a value global, `&p` of a by-value parameter) in a fn
-  returning a struct of 8 bytes or less now returns the struct `s` is. Through 6.7.12 it returned s's ADDRESS as the
-  struct's word — for a local, a dead frame's — so the caller's fields read the address's bytes. Code that read that
-  word back as an address read a dead frame; return the struct (as now) or declare the fn `: *S` and return a pointer
-  to storage that outlives it.
-- Stops compiling: `return &u;` with `u` of ANOTHER struct type at 8 bytes or less — "a fn returning the struct `S` takes
-  a value of that struct, or a pointer to one — got `&u` (a `*U`)". It compiled and returned u's address. Return a value
-  of the fn's struct.
-- `return &w.s;` (the address of a field) is refused at every size — "the address of a field is not taken - write
-  `&x + offset` or reach it through a `*T`" (it never compiled; over 8 B the message was another).
-- Starts working: `return &s;` over 8 bytes (refused through 6.7.12 in other words).
-- Unchanged: `return &h;` of a handle, a `*S` local or an untyped `self` still returns the slot's address as the word at
-  8 bytes (filed, 6.7.14, a decision) — write `return h;` (a handle or a `*S` returns its pointee, 6.7.11's D1).
-
-**ST-11 — a top-level scalar global from a 9-16 B struct call is refused (no new decision: 6.7.12's D28, "D24 at every path")**
-- Stops compiling: a top-level `var G: <scalar> = f(..);` — `: i64`, `: u8`, `: f64`, `: cstring`, `: bool`, any
-  annotation that names no struct — with `f` returning a 9-16 byte struct, directly, in parentheses or through
-  `fncallN(&f, ..)` / `callptr(&f, ..)`, in the declaration zone or after the first statement (a redeclared global too):
-  "cannot initialise 'G: i64' from 'f', which returns the struct 'P2' - declare 'G: P2' or bind a field". It compiled and
-  stored the struct's first field. Make the call inside a fn (a struct result needs a frame) and store the field you
-  want, or call a fn that returns that scalar. As in a fn since 6.7.11.
-- Unchanged: a struct of 8 bytes or less and a `Str` still give their word; over 16 bytes the one no-frame refusal stays.
-
-**ST-12 — a struct value passed to a pointer of another kind is refused (D5 (a), the user 2026-10-15)**
-- Stops compiling: `f(s)` with `s` an inline struct — a local of any size, a by-value parameter, a value global (in a fn
-  and at top level), a closure's captured copy, wrapped or not — passed to a `*i64` / `*u8` / `*f64` / `**T` parameter
-  (any `*T` whose T is no struct and no vector): "cannot pass 's' to a parameter that is not a pointer to its struct type
-  in a call to 'ri' - pass &s for its address". It passed s's first field as the pointer (a fault, or a read through
-  whatever that field held). Write `f(&s)`.
-- A struct into a `*V` parameter (`p: *f64v2`) is refused too, by the vectors lane's D33, in its own words: "cannot pass
-  's' to a parameter that is a pointer to a vector type in a call to 'rd'" (see that block). `rd(&s)` still converts.
-- Unchanged: a handle, a `*Pt` and a `Str` pass their word (the address); a `*Pt` parameter still takes `&s` itself; an
-  untyped parameter takes the word. Still not refused (filed, 6.7.14): a field, a call result or a dereference
-  (`ri(w.s)`, `ri(mk())`, `ri(*pp)`) — pass their address yourself.
-
-**ST-13 — an untyped `var q = G;` in a fn copies the struct global (D6 (b), the user 2026-10-15: the global copies, a handle keeps the word)**
-- Changes what it computes: `var q = G;` (or `var q = (G);`) in a fn, with `G` an inline struct global, declares `q` a
-  copy of G, as `var q: P = G;` does. Through 6.7.12 `q` was G's first word. An arithmetic operator on `q` (`q + n`,
-  `q - n`, …) now dispatches `P_add` / `P_sub` / … and is refused when the struct has none; `take(q)` passes the struct.
-  Code that used `var q = G;` to read G's first word as an integer should write `G.x` (or `load64(&G)`).
-- Starts working: `q.y` (read and write; G is untouched) and `take(q)` (it faulted).
-- Unchanged — still a word: a handle (`var q = h;`, a handle global, a local or captured handle that shadows G) is the
-  address, as a `*T` is, so `q.y` on it is still "no struct type in scope for 'q'" (annotate: `var q: P = h;`); every
-  top-level `var H = G;`; a bare `q` as a value (`return q;`, `raw(q)`).
-
-**ST-14 — an inline `Str` (`Str { .. }`) is its header's address where a `Str` is taken (D7 (1), the user 2026-10-15)**
-- Changes what it computes: with `var t: Str = Str { p, n };` (or an inline `Str` global), `f(t)` into a `s: Str`
-  parameter (stdlib ones — `str_len(t)`, `str_eq(h, t)`, `str_builder_add_json_str(sb, t)` — included), `fp(t)` into
-  `p: *Str` and `h = t` into a `Str` handle now pass t's header; through 6.7.12 they passed its `data` word as the header
-  (the length read from the bytes after the string). `var h: Str = t;` and `var h = t;` now BIND h to t's header — a write
-  through h (`h.len = 3`) changes t — where they copied it. If a copy is wanted, copy the fields
-  (`var h: Str = Str { t.data, t.len };`) or build a handle (`str_new(t.data, t.len)`).
-- Stops compiling: `return t;` from a fn returning `Str`, and `G = t` (a `Str` global), `w.s = t` (a `Str` field),
-  `W { t, .. }` (a literal's `Str` field) and `*ps = t` (through a `*Str`) with a frame's inline `Str` — "cannot return
-  the inline Str 't' from a fn returning Str - its header lives in this frame and would dangle (return a handle:
-  str_new(data, len))" / "cannot store the inline Str 't' into a global / into a field / through a pointer - …". They
-  returned or stored the data word. Build the `Str` with `str_new(p, n)`. A global's inline `Str` and a closure's
-  captured copy are never refused.
-- Unchanged: a `var t: Str;` declared with no initialiser — its bare name, and a copy of it, is still its first word, so
-  6.6.16's pun `var t: Str; t = a; str_len(t)` reads a's string as before (except that `h = t` into an inline `Str`
-  declared from a literal copies t's half-written header, which `str_len(h)` now reads — an open question, 6.7.14).
-  Positions that take no `Str` by their type (an untyped parameter such as `Str_eq`'s `other`, `fncallN(&f, t)`, a `*Str`
-  local, `vec_push(v, t)`, a tuple element, an if-expression branch) still take the data word — pass `&t` there (filed,
-  6.7.14). A handle bound to t (`var h: Str = t; return h;`) is not refused when it escapes the frame (filed, 6.7.14):
-  never return or store a handle to a frame's inline `Str`.
-
-**ST-16 — a bare `Vec` field whose own `struct Vec` is declared below it is refused (D10 (b), the user 2026-10-15)**
-- Stops compiling: a file that declares its own `struct Vec` (or `union Vec`) BELOW a struct, union or generic struct
-  with a bare `Vec` field — "struct field type 'Vec' is declared after its use; declare it before 'Ray'", one error per
-  field. Through 6.7.12 that field was silently lib's 8-byte handle (the same text with `struct Vec` above gave another
-  layout). Move the declaration above the field — the field then becomes that struct, a LAYOUT change (sizeof, offsets
-  and the return class with it) — or write `Vec<T>` for lib's 8-byte handle.
-- `cyrius header` refuses such a field by name instead of sizing it 8.
-- Unchanged: declared above, the field is that struct; with no `Vec` of the file's own (an `enum Vec` included), the
-  handle.
-
-**ST-19 — `*pp` of a `pp: **T` is a `*T` (D9 (a), the user 2026-10-15)**
-- Changes what it computes: with a `**T` / `***T` local, parameter, global, field, closure capture or `: **T` return,
-  `*pp + n`, `*pp - n` and `*pp += n` now step `n * sizeof(T)` bytes (through 6.7.12 `n` bytes), and `*pp - *qq` is an
-  element count. For a byte step, copy it untyped first: `var a = *pp; a + n`.
-- Changes what it computes: `**pp`, `**pp = v` and `**pp OP= v` through `**u8` .. `**u32`, `**i8` .. `**i32` or `**f32`
-  read and write the element at its width (sign- / zero-extended; an f32 in single precision); through 6.7.12 they read
-  and wrote 8 bytes. For the word, write `load64(*pp)` / `store64(*pp, v)`.
-- Stops compiling: `*pp - q` with `q` a pointer of another element size — a `*u8`, or `&x` (a byte pointer) —
-  "pointer difference of pointers with different element sizes; for a byte count subtract plain addresses
-  (`var a = p;`)". Subtract untyped copies for a byte count.
-- A warning goes away: `var q: *T = *pp;` / `q = *pp;` no longer warn "assigning non-pointer to typed pointer".
-- A program may name at most 126 distinct pointee types of a pointer to a pointer ("too many pointer-to-pointer pointee
-  types (max 126)").
-- Still not supported: a declaration-zone `var G: **T` (filed, 6.7.14 — declare it after the first statement);
-  `**pp` through a `**S` as a struct value in a declaration (`var t: P = **pp;`: filed, 6.7.14).
-
-Nothing to migrate (a wrong value, a fault or a compiler crash becomes the right answer, or refused code compiles):
-ST-1 (a small struct's word has padding 0 — only bytes past `sizeof(S)` change, which held frame garbage), ST-2 (a
-zero-size struct moves no byte: no neighbour clobbered, no read past a mapping), ST-3 (a 3 / 5 / 6 / 7 B field value is
-read byte-exact: its padding 0), ST-8 (`&x.f` never compiled; only its message changes — D3 (b), the user 2026-10-15),
-ST-15 (`gp().n = v` / `OP= v` through a `: *T` call now stores — D8 (a); nothing that compiled changes), ST-17
-(`struct Vec { v: Vec; }` is refused where the compiler crashed), ST-18 (D4's untyped store through a `*S` keeps its
-reading — D11 (a)).
-
-#### Language — multi-value returns (the multi-value lane)
-
-The decisions are the user's at the 6.7.13 open (2026-10-15, D19 – D28). "6.7.11's Dn" is the 6.7.11 open's id
-(2026-10-13). Each block names its CHANGELOG [6.7.13] bite. Every refusal below is a frontend diagnostic, the same on
-x86_64, aarch64, cx, PE and Mach-O.
-
-**MV-1 — an undeclared multi-value call into a tuple parameter is refused (no decision: it crashed)**
-- **Stops compiling:** `take(mku(..))` or `take(b.mku(..))`, where `take` has a tuple parameter (`fn take(t: (i64,
-  i64))`) and `mku` is undeclared with every `return` `(a, b)` (counted by pass 1). The error is "a multi-value call
-  'mku' is not a tuple argument - bind it first: `var t: (i64, i64) = mku(..);`, then pass `t`", as for a callee
-  declared `: (i64, i64)`.
-- It passed the first value as the tuple's address and crashed: SIGSEGV on x86_64 and aarch64, a cx guest error, exit
-  5 on Windows.
-- **Migrate:** `var t: (i64, i64) = mku(..); take(t);`. A callee whose returns mix arities is still not judged.
-
-**MV-2 — an inherited `: stack` pair default above its trait / impl is a pair (no decision; 6.7.11's D23 rule)**
-- **Stops compiling:** `var v = p.m(..);` where `m` is a `: stack` pair-returning method that the impl INHERITS from
-  its trait's default body (`impl Tr for P { }`), and the trait / impl sit below the call. The error is "a `: stack`
-  enum returns two values — bind both". It bound the TAG and dropped the payload. Write `var t, v = p.m(..);`.
-- **Starts working (no change needed):** `p.m(..)?` there propagates. It crashed (SIGSEGV / cx guest error / exit 5).
-  The workaround, keeping the trait and impl above every caller, still works.
-
-**MV-3 — an inline-replayed pair generic no longer makes its caller a pair fn (no decision: false refusals lifted)**
-- **Starts working (no change needed):** take a fn that calls a one-statement `: stack` pair generic, such as `fn
-  main(): i64 { var t, v = gg<i64>(7); return v; }`.
-  - Its callers' `var x = main();` is no longer refused "bind both".
-  - Its `return v;` no longer warns "returns a `: stack` pair on another path but a SINGLE value here".
-- **Stops compiling:** a DESTRUCTURE of such a caller, `var a, b = main();`. It bound `b` to a stale second register.
-  It is now "multi-value destructure binds 2 names, but 'main' returns 1 value". Bind one name: `var x = main();`.
-
-**MV-4 — the same for a replayed `?` (no decision: false refusals lifted)**
-- **Starts working (no change needed):** a fn whose replayed one-statement generic uses `?` (`fn gq<T>(v: T) { return
-  SOk(inner(v)? + 1); }`, called `var t, x = gq<i64>(v);`) is no longer a pair fn to its callers. `var y = mid(3);`
-  compiles, and the false mixed-return warning is gone.
-- **Stops compiling:** a destructure of such a caller, `var a, b = mid(3);`. It bound a stale second register. It is
-  now "multi-value destructure binds 2 names, but 'mid' returns 1 value". Bind one name.
-
-**MV-8 — parentheses around a whole `: stack` pair call are transparent (D19, the user 2026-10-15)**
-- **Stops compiling,** "a `: stack` enum returns two values — bind both", as the unwrapped spelling is: every one-slot
-  store of a parenthesised pair call. These kept the tag and dropped the payload (an `Err`'s code) in silence:
-  - `var v = (f(7));`, `x = (f(7));`, `h.a = (f(7));`, `a[0] = (f(7));`, `x += (f(7));`, `*p = (f(7));`;
-  - `store64(&s, (f(7)))`;
-  - `P { (f(7)), 3 }` (positional, named or a nested leaf);
-  - a global's initializer, in either zone.
-
-  **Migrate:** bind both (`var t, v = f(7);`), or consume the pair with `?` (`var v = (f(7))?;` now works).
-- **Stops compiling:** `var v = fw(..);` on a fn whose only spelling of the pair is `return (f(x));`. The forwarder is
-  now pair-returning, as `return f(x);` makes it. Write `var t, v = fw(..);`.
-- **Starts working (no change needed):** `var v = (f(7))?;` and `fw(..)?` propagate, through a free, generic or
-  method call at any depth. They took the boxed `?` and crashed. The mixed-return warning no longer calls `return
-  (f(x));` a single value.
-- **Unchanged:** `g((f(7)))` into an untyped parameter still receives the tag (6.7.11's D22). An operand that starts
-  with a pair call inside a wrap, `var v = (f(7) + 1);`, still keeps the tag (filed, 6.7.14): do not rely on it.
-  `var a, b = (f(7));` is still refused "needs a call on the right-hand side" (filed, 6.7.14): drop the parentheses.
-
-**MV-9 — `ret2(a, b)` outside a fn body is refused (D20, the user 2026-10-15)**
-- **Stops compiling:** a `ret2(..)` at top level, in a top-level block (`if`, a loop, a `switch` case) or in a
-  global's initializer. The error is "ret2 outside a fn body". It returned on no target: x86_64 and Windows ran on
-  past it, and aarch64 and cx hung at it.
-- **Migrate:** put it in a fn, or end the program with `syscall(60, v);`. A ret2 in a fn, a closure or an `#inline` fn
-  is unchanged.
-
-**MV-10 — `ret2(a, b)` in a three-value fn is refused (D21, the user 2026-10-15)**
-- **Stops compiling:** `ret2(a, b)` (and `return ret2(..);`) in a fn declared `: (T1, T2, T3)`. The error is "'f'
-  returns 3 values - return (a, b, c)". The caller's third value read whatever an earlier call left.
-- **Migrate:** `return (a, b, c);`. In a fn declared `: (T1, T2)` ret2 still works.
-
-**MV-11 — `ret2(a, b)` in a fn declared to return a named struct is refused, in every class (D22, the user 2026-10-15)**
-- **Stops compiling:** `ret2(a, b);` or `return ret2(..);` in a fn declared `: S`, at any size. The error is "a fn
-  returning the struct `S` returns that struct — `ret2` writes two values". It compiled with a different outcome in
-  each class:
-  - over 16 B the caller's struct was 0, 0, 0 (the hidden result pointer was never written);
-  - at 8 B or less the second value was dropped;
-  - at 9 – 16 B the two words came back only because that class's registers are the multi-value ones.
-
-  This includes the 9 – 16 B form that returned the right words.
-- **Migrate:** build the struct and return it: `var p: S = S { a, b }; return p;`. This is the migration cyrius's own
-  tree made: about 13 pinned 9 – 16 B ret2 producers in 2 crossos files and 5 gates now say `return p;`. A fn meant to
-  return two values declares `: (i64, i64)` (or nothing) and keeps its ret2. A fn returning a `dyn` keeps its own
-  refusal.
-- **Starts working (no change needed):** an `#inline` fn whose body is `return ret2(..);`, replayed inside a 9 – 16 B
-  struct fn. It was refused "got `this expression`" through 6.7.12, because the replay was judged by the caller's
-  class. A closure's ret2 and an `#inline` fn's `ret2(..);` statement inside a struct fn are unchanged.
-- **Unchanged, not yet judged:** `ret2(a, b)` in a fn declared to return a vector (`: f64v2`, `f32v4`, `f64v4`) still
-  compiles and returns no vector (filed, 6.7.14). Return the vector itself.
-
-**MV-13 — an async fn's `return h(..);` of a multi-value call is refused (D24, the user 2026-10-15)**
-- **Stops compiling:** `return h(..);` in an `async fn` not declared with several values, when `h` returns several
-  values: declared `: (T1, T2[, T3])`, undeclared with every `return` `(a, b)`, a method or a generic instance,
-  wrapped or not. The error, at the call, is "`async fn g` returns 2 values, and a Future carries one i64 - return a
-  pointer to a struct holding them". A `: i64`-declared async fn is refused the same way.
-- The Future memoised the first value, and `rethi()` after the `await` read whatever the last call left.
-- **Migrate:** return a pointer to a struct holding the values: `var p = alloc(16); var a, b = h(); store64(p, a);
-  store64(p + 8, b); return p;`. Or bind the values and return the one the awaiter needs. `return callptr(fp, ..);`
-  (callee unknown) and a one-value forward are unchanged.
-
-**MV-14 — `return mk(..);` of a multi-value call from a struct fn of 8 B or less is refused (D25, the user 2026-10-15)**
-- **Stops compiling:** in a fn declared `: P1` (a struct of 8 bytes or less), `return mk(..);` (also `return
-  (mk(..));` or `return b.mk(..);`) where `mk` returns several values: declared, counted by pass 1, a method or a
-  generic. The error is "a multi-value call 'mk' is not returned as struct 'P1' - bind it first: `var a, b =
-  mk(..);`". It returned the call's first value as the struct's word.
-- **Migrate:** bind, build and return: `var a, b = mk(..); var p = P1 { a }; return p;`. The 9 – 16 B and over-16 B
-  classes already refused it, with their texts unchanged.
-
-**MV-15 — `*p = mk(..);` of a multi-value call through a `*S` is refused (D26, the user 2026-10-15)**
-- **Stops compiling:** `*p = mk(..);` with `p: *S` (any struct size) and `mk` returning several values, in a fn, a
-  classic-for step or at top level, through a method or wrapped. The error is "a multi-value call 'mk' is not assigned
-  to struct 'S' - bind it first: `var a, b = mk(..);`", as `G = mk(..);` into a struct has been since 6.7.11. It
-  stored the first value as the struct's first word and left the rest.
-- **Migrate:** `var a, b = mk(..); var t = S { a, b }; *p = t;`. Through a `*i64` the first value is still stored.
-
-**MV-16 — a fn ending in `while (true)` is proved to end in its returns (D27, the user 2026-10-15)**
-- **Stops compiling:** `var a, b = one(..);` (or a two-tuple capture) against a ONE-value fn whose body ends in `while
-  (true) { .. }` or `do { .. } while (true);` that no `break` leaves. The error is "multi-value destructure binds 2
-  names, but 'one' returns 1 value", as with `while (1)` since 6.7.11. It bound a stale register.
-- **Migrate:** bind one name. The same proof now counts an undeclared fn whose every `return` is `(a, b)` and that
-  ends in such a loop, so binding another count of names to it is refused too.
-
-**MV-17 — off the end of a declared multi-value fn every value is 0 (D28, the user 2026-10-15)**
-- **Behaves differently (nothing stops compiling):** a fn declared `: (T1, T2[, T3])` whose body reaches its closing
-  `}` without a `return` now returns 0 for every value, as a bool fn returns `false` there. Every `return` is
-  untouched. It returned stale registers: the first value was whatever the last expression left, the second and third
-  an earlier call's. The rule also covers a method, a generic instance, a defer and an `#inline` replay of such a fn;
-  `rethi()` after it reads 0.
-- **Migrate:** a caller that relied on the leftover value has the fn return it explicitly (`return (a, b);` on that
-  path). A body that returns on every path (if / else, an infinite loop) is unaffected.
-
-**No block — a newly accepted shape, a diagnostic or a kept rule (nothing that compiled changes what it does):**
-- **MV-5:** a refused parameter default is one error, at the default. Short calls are no longer refused a second time
-  by arity. A call over the maximum names the range ("expects 0 to 3 arguments").
-- **MV-6:** `var a, b = callptr(fp, ..);` (also `a, b = ..`, a for step, a top-level zone) now destructures, as
-  `fncall1(fp, ..)` does; it was refused "needs a call on the right-hand side". A tuple capture `var t: (i64, i64) =
-  callptr(fp, ..);` is still refused (filed, 6.7.14): use `fncall1` there.
-- **MV-7:** `const k: i64 = 3;` is one error, at the `:`, and the const is bound, so reads of `k` add no "undefined
-  variable". Drop the annotation: a const's type is its value's.
-- **MV-12, MV-12r, MV-19:** no behaviour change. The aarch64 struct-pair sync is gone with its last producer, and the
-  corpus is byte-identical. The other two are a comment, and a lane-only compile-time regression fixed before merge.
-- **MV-18 (D23, the user 2026-10-15: B, kept):** a sync fn declared ONE type that returns several values (`fn g2():
-  i64 { return (1, 2); }`, `ret2(1, 2);`) compiles and runs as before. The guide recommends re-declaring it `: (T1,
-  T2)`, which names each value's type and checks every return.
-  - A `ret2` body is not counted by pass 1 (filed, 6.7.14), so `var a, b, c = g2();` on `fn g2(): i64 { ret2(1, 2); }`
-    still binds a stale third value.
-  - A tuple parameter does not refuse such a call: `take(g2(3))` still crashes (filed, 6.7.14). Bind it first.
-
-#### Tools and the CLI
-
-Each block names its CHANGELOG [6.7.13] bite (the tools lane, TL-*). D39 and D41 – D43 are the user's decisions at the
-6.7.13 open (2026-10-15). "6.7.12's Dn" is an id from the 6.7.12 open.
-
-**TL-2 — the aarch64 Linux CLI refuses `--win`; `--aarch64` and aarch64 bare metal run the host's cycc**
-- On an aarch64 Linux host, `cyrius build --win` (and `cyrius run --win`) exits 1 with
-  `error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)`,
-  and nothing is written. It used to write an aarch64 ELF named `.exe` at rc 0, never a PE. Build Windows images on an
-  x86_64 Linux host or on Windows.
-- On that host, `--aarch64`, `--target=aarch64-bare-metal-elf` and `cyrius run` / `test --aarch64` now work. They used
-  to fail by name, rc 1, looking for `cycc_aarch64`, an x86_64 binary.
-  - `--aarch64` builds what a plain build builds.
-  - The bare-metal target writes the aarch64 kernel image.
-  - `run` and `test` exec the program directly.
-
-  Nothing to change. A workaround that built these on another host can go.
-- ⚠ Not changed yet (filed, 6.7.14):
-  - On a macOS host, `cyrius build --win` still writes a Mach-O named `.exe` at rc 0. Do not build Windows images
-    there.
-  - On a plain build, the aarch64 Linux CLI still resolves `[deps.X] target = "x86_64"` and skips
-    `target = "aarch64"`.
-
-**TL-3 — `cyrius build --pie` on macOS (D43)**
-- On an Intel Mac, `cyrius build --pie` exits 1:
-  `error: --pie is not available from the macOS x86_64 CLI: its cycc writes a fixed-address Mach-O (no MH_PIE mode)`,
-  and nothing is written. It used to write the plain build's fixed-address image at rc 0. Drop the flag there; the
-  image does not change.
-- On Apple Silicon, `--pie` is accepted, unchanged. It builds the image a plain build writes, which is already
-  position-independent (MH_PIE).
-- Only the flag is refused, not an exported `CYRIUS_PIE=1`. Neither Mac's compiler reads that variable.
-
-**TL-4 — `cyrius header` refuses a SIMD vector parameter**
-- `cyrius header` now exits 1 on a public fn that takes a vector by value: `fn pv(v: f64v2)`, or any of the twelve
-  vector types, in any parameter position. It prints
-  ``error: cyrius header: '<f>' takes '<param>: <type>': a SIMD vector parameter, which no C11 type carries; no prototype written``,
-  and the rest of the header still prints. It used to print `cyr_val <name>`, which a C caller passes in the wrong
-  register.
-  - To migrate, make the fn private (`_`-named), or take a pointer instead (`p: *f64v2`, which stays `cyr_val`).
-  - A build step `cyrius header f.cyr > f.h` under `set -e` now fails on such a file.
-  - In this tree, only lib/simd.cyr has such fns, and it already exited 1 because of its vector returns.
-- ⚠ A parameter list wrapped over several lines is still read from its first line only (filed, 6.7.14). A vector
-  parameter on a continuation line is not refused, and the prototype drops the continuation parameters. Keep a public
-  signature on one line, or check its header by hand.
-
-**TL-5 — `cyrius header` refuses a pair propagated by `?` under a word signature**
-- Take a public fn whose signature says a word: no annotation, or a word type such as `: i64`. If its body applies `?`
-  to a call of a pair-returning fn (`var v = parse(x)?;`), `cyrius header` now exits 1:
-  ``error: cyrius header: '<f>' returns a `: stack` enum's (tag, payload) pair through '<callee>(..)?', which its signature does not declare (its `?` returns the Err pair, in rax:rdx, aarch64 x0:x2); declare it `: Result`, `: Option` or `: Tagged`; no prototype written``.
-  It used to print `cyr_val f(..)`. On the `?` path a C caller then read only the Err tag.
-  - To migrate, declare the fn `: Result`, `: Option` or `: Tagged`, or make it private.
-  - A closure's `?` and a method call's `?` do not count.
-  - Nothing in lib/ meets this.
-
-**TL-9 — `cyrius deps` drops the lock row of a file removed from `lib/`**
-- This affects a stdlib-only project whose cyrius.lock lists a file that is no longer in lib/: a leaf dropped from
-  `[deps] stdlib` and `rm`'d. The next `cyrius deps` / `cyrius build` re-writes the lock once, without that row. Before,
-  the row stayed, and `deps --verify` failed with `cannot hash`. Commit the re-written lock.
-- `cyrius deps --verify` now names such a row `FAIL: lib/<f>.cyr (missing from lib/)`.
-- The § 6.7.12 advice, `rm lib/<file> && cyrius deps --lock`, still works, and a plain `cyrius deps` now does the same.
-
-**TL-11 — at a moved pin, `deps --lock` and a scoped `lib sync` / `update` are held to 6.7.12's D19 (D42)**
-- After you bump `[package].cyrius`, a bare `cyrius deps --lock` exits 1 while any lib/ file differs from the new pin's
-  snapshot. It prints `error: cyrius.lock not re-locked: … (a bare re-lock vendors nothing):` and the files, and leaves
-  cyrius.lock unchanged. It used to stamp the new pin over the old pin's rows at rc 0.
-  - To migrate, run `cyrius deps`, which re-vendors the declared closure and re-locks.
-  - In a project that vendors the whole snapshot, run `cyrius lib sync --full` instead.
-  - A closure-only project that ran `cyrius deps --lock` after a pin bump now gets rc 1, naming its closure files,
-    until it runs `cyrius deps`.
-- `cyrius publish` at a moved pin, with such files in lib/, stops at its lock step:
-  `error: publish: cyrius.lock could not be written — not tagging`. Run `cyrius deps` or `cyrius lib sync --full`
-  first.
-- In a project that vendors the whole snapshot, a scoped `cyrius lib sync` (or `cyrius update`) at a moved pin exits 1
-  before copying anything, while a file outside the declared `[deps].stdlib` subset differs:
-  `error: lib sync: nothing was copied: …`. lib/ and the lock are unchanged.
-  - To migrate, run `cyrius lib sync --full` or `cyrius update --full`.
-  - `--dry-run` refuses the same way.
-  - `--no-lock`, which writes no lock, is not refused.
-- Two caveats from § 6.7.12's TL-12 block are gone:
-  - A refused `deps` / `build` now writes nothing: lib/ stays at the old pin, and `--verify` stays green (TL-12, D41).
-  - `deps --locked` names the same remedy as the refusal (TL-10).
-
-  The recipe is unchanged: in a full-vendored project, run `cyrius lib sync --full` first after a pin bump.
-
-**TL-13 — distlib no longer records a named dep's kept fold as the bundle's need**
-- This affects a producer that declares a stdlib leaf L and depends on a named dep whose manifest selects a thin profile
-  of L, as a `modules` file or a `modular` sub-module. At its next `cyrius distlib`, the producer gets a smaller
-  `dist/<pkg>.deps` and requires block: the leaves recorded for that dep's uses of L, and for what L includes, are gone.
-  In the filed case those were `sigil` and `ct`.
-- Until the bundle is regenerated, `cyrius distlib --check` reads the committed bundle as stale. Regenerate with
-  `cyrius distlib` (every profile) and commit dist/.
-- A consumer then gets the dep's needs through the dep's own resolution.
-
-**TL-16 — `cyrius header lib/result.cyr` writes a header again (D37)**
-- lib/result.cyr's `ok_via` and `err_via` are now declared `: Result`; under `: i64` they already returned the pair.
-  `cyrius header lib/result.cyr` gives rc 0 and prints `cyr_val2 ok_via(..)` and `cyr_val2 err_via(..)` under the
-  x86_64 SysV guard. 6.7.12 refused both; 6.7.11 printed `cyr_val`.
-  - Callers compile byte-identical, so there is nothing to change.
-  - Regenerate any checked-in header generated from lib/result.cyr.
-- § 6.7.12's TL-22 line naming lib/result.cyr is history. 6.7.12's D23 reach stays: your own `: i64` fn that returns a
-  pair is still refused, so declare it `: Result`.
-- The folds' `: i64` wrappers (bayan, mabda, sigil, vani, yukti) stay refused until each fold's own release.
-
-**TL-18 — a signalled `cyrius` dies by the signal again (D39)**
-- A `cyrius` run stopped by SIGTERM, SIGINT or SIGHUP still stops its children and removes its scratch and temp dir.
-  Then it DIES OF THE SIGNAL (WIFSIGNALED, WTERMSIG N), which is what 6.7.11 and every non-cyrius tool report. 6.7.12
-  alone exited 128+N (WIFEXITED).
-- A shell's `$?` is unchanged: 143, 130 or 129.
-- A program or script that waits on `cyrius` and read 6.7.12's WIFEXITED 128+N now sees a signal death.
-  `exec_capture_status` gives st = (128+N, 1) instead of (128+N, 0). Test the signal bit (st[1]), or the wait status's
-  WIFSIGNALED, where you tested WIFEXITED.
-- bash's rule — "the child died of SIGINT, so stop the script" — fires again for a Ctrl-C'd `cyrius` in a
-  non-interactive loop. The `[ $? -eq 130 ]` check that § 6.7.12 suggested still works, and is no longer needed.
-- A signal ignored at start (nohup) stays ignored. Windows is unchanged.
-
-No block for the lane's other bites:
-- TL-1: on Windows, a drive-rooted, rooted or UNC `[deps.X] path` now resolves; it used to fail by name.
-- TL-6, TL-7, TL-8: a killed `capacity`, git query or distlib verify leaves nothing behind, and a child forked just
-  before the signal is stopped too.
-- TL-10: only the text of `--locked`'s failure changes.
-- TL-12: a refused resolve now leaves lib/ unchanged. Its refusal and remedies are unchanged; see TL-11 for the
-  § 6.7.12 caveat it removes.
-- TL-14: editor diagnostics only. A loose file's sibling `include` resolves. One side effect is filed for 6.7.14: under
-  a working-directory project whose pin is not installed, that pin's error now shows.
-- TL-15, TL-17, TL-19: D36, D38 and D40 keep 6.7.12's behaviour, and § 6.7.12 stands.
-- TL-18r: a gate.
-
-#### Language — receives and closures (the receives lane)
-
-The decisions are the user's at the 6.7.13 open (2026-10-15, D12 – D18 and D35, each as recommended). "6.7.11's Dn" is
-the 6.7.11 open's id (2026-10-13) and "6.7.12's Dn" the 6.7.12 open's; 6.7.13's own D24 and D28 are multi-value
-decisions, not these. Each block names its CHANGELOG [6.7.13] bite.
-
-**RC-1 — a parenthesised `&f` callee is the known callee (6.7.12's D28, the user 2026-10-15, for the refusal)**
-- Stops compiling: inside a fn, `var n: <scalar> = fncallN((&f), ..);` / `= callptr((&f), ..);` — the callee `&f`
-  inside parentheses, `f` returning a struct over 8 bytes (not `Str`), `<scalar>` any annotation that names no struct —
-  is "cannot initialise 'n: i64' from 'f', which returns the struct 'P3' - declare 'n: P3' or bind a field", as the
-  unwrapped `fncall1(&f, ..)` has been since 6.7.12. It compiled and faulted (exit 139 on x86_64). Declare the struct
-  (`var p: P3 = fncall1((&mk3), 5);`) and read its field, or write `fncall1(&mk3, 5).a` (RC-9).
-- Stops compiling: at top level, `var G: <scalar> = fncallN((&f), ..);` (it read the struct's first field) and
-  `var G: <struct over 8 B> = fncallN((&f), ..);` (it faulted) are refused as the unwrapped `&f` is — the scalar with
-  the words above, the struct "'f' returns a struct by value, and a struct result needs storage in a fn's frame — call
-  it inside a fn". Move the call into a fn.
-- Starts working (no change needed): inside a fn, a wrapped `&f` callee's struct or vector result reaches a
-  declaration, an assignment, a field store, a by-value / `*T` / `*V` argument, `return`, an untyped receive and a
-  value-form vector local, as the unwrapped spelling does. Through 6.7.12 these faulted (139 on x86_64 / aarch64, a cx
-  guest error, exit 5 on Windows) or were refused; the 6.7.12 workaround — write `&f` unwrapped — still works.
-- Unchanged: a callee held in a variable, wrapped or not (`callptr((fp), 5)`), is one word; an 8 B result is its word.
-
-**RC-2 — `var x = (mk1());` binds an 8 B struct, a wrapped `: f64` call an f64 (no new decision: 6.7.10's decision 12 / 6.7.11's D42)**
-- Changes what compiles: `var x = (mk1());` (also `((mk1()))`, a generic `(mkg(..))`) in a fn, with `mk1` returning a
-  struct of 8 bytes or less, now declares `x` of that struct, as `var x = mk1();` does. Through 6.7.12 `x` was an
-  untyped word. An arithmetic operator on `x` (`x + 1`, `x * 2`, …) now dispatches the struct's operator fn (`P1_add`,
-  `P1_mul`, …) and is refused when there is none (the "undefined function 'P1_add'" warning, then "refusing to emit
-  binary with 1 reachable undefined function(s)"); it computed on the word (`x + 1` was 34 for a 33). Write the field
-  (`x.a + 1`), or annotate `: i64` to keep the word (`var x: i64 = (mk1());`).
-- Changes what it computes: `var x = (f());` with `f` declared `: f64` is now an f64, as `var x = f();` is: `x + 1.5`
-  adds floats (it added the bit patterns, with a kind-2 warning), and `x + 1` is a kind-1 f64 add with its warning.
-- Starts working: `x.a` on such a binding (it was "no struct type in scope for 'x'").
-- Unchanged — still the word: `return x;` from an `i64` fn, `x == 33`. Over 8 B the wrapped receive is 6.7.11's; a
-  wrapped dyn call stays refused (`var x = (pass(o));`). Not yet (filed): a wrapped `: Str` call (`var s = (mks());`)
-  is still an untyped word — drop the parentheses; `var a = (f()) * 2.0;` is still untyped — drop the parentheses.
-
-**RC-4 — a comparison, `&&` / `||` and `& | ^ % << >> >>>` give an integer whatever their right operand (D12 (a), the user 2026-10-15)**
-- Changes what it computes: with an integer left operand and an `f64` / `f32` right operand, a comparison, an `&&` /
-  `||` link and `& | ^ % << >> >>>` now give an integer. `(n < x) * 3` is 3 (it was 0, the next operator taking the f64
-  arm, with a false kind-1 warning); `(n & x) * 3` multiplies integers. An expression like `(n & x) + 1.0`,
-  `(n % x) * 2.0` or `(n < x) + 0.5` is now an integer operation followed by a kind-2 mix (and its warning), where it was
-  an f64 operation on the integer result's bits. Write the float side explicitly (`f64_from(n % k) * 2.0`).
-- Unchanged: `+ - * /` keep an f64 right operand's type (kind 2); an f64 LEFT operand behaves as before.
-
-**RC-5 — `var c = f() < 1.0;` with a `: f64` leading call binds an integer (no decision needed)**
-- Changes what it computes: an untyped `var c = f() <cmp> ..;` (`<`, `==`, `<=`, `>=`, `f() > 0.1 && k == 1`) with `f`
-  declared `: f64` now binds the integer 0 / 1, not an f64: `-c` is -1 for true (it flipped the sign bit:
-  0x8000000000000001), and `0 - c` no longer warns. Code that used c's f64 type was reading a 0 / 1 as float bits.
-- Unchanged: `var x = f() * 2.0;` and `var x = f();` are f64s.
-
-**RC-6 — a method or operator result over 8 B into an annotation that names no struct is refused (D13 (A), the user 2026-10-15)**
-- Stops compiling: `var x: <scalar> = s.m(..);` or `var x: <scalar> = a + b;` (an overloaded operator fn), with the
-  method or the operator fn returning a struct over 8 bytes (not `Str`), `<scalar>` any annotation that names no struct
-  (`i64`, `u8`, `f64`, `bool`, `cstring`, an enum, …), direct or in parentheses, through a generic method, in a closure
-  or a chain, in a fn or at top level (the declaration zone and after the first statement): "cannot initialise 'x: i64'
-  from 'Q_mk', which returns the struct 'Q' - declare 'x: Q' or bind a field" (a method by its compiler name). It kept
-  the struct's first word narrowed to the annotation (`var y: u8 = a + c;` held 77 of 333); a `: f64` read the word as
-  a float; a `: cstring` or an enum received the struct behind its annotation; a `: bool` was refused as "not a bool".
-  Declare the struct (`var x: Q = s.m();`) or bind the field you want (`var x: i64 = s.m().a;`).
-- Unchanged: a struct of 8 bytes or less and a `Str` keep their one word; an untyped receive and a struct annotation
-  take the struct. Not judged yet (filed): the ASSIGNMENT `x = s.m();` / `x = a + c;` / `x = mkp();` into a scalar
-  still stores the first word silently — write the field.
-
-**RC-7 — a by-value struct over 8 B into a pointer annotation is refused in a fn (D14 (A), the user 2026-10-15)**
-- Stops compiling: inside a fn, `var p: *T = f(..);` — or `= s.m(..)`, `= a + b`, `= fncall1(&f, ..)`, wrapped or
-  generic — with the result a struct over 8 bytes and `*T` any pointer annotation (`*P2`, `*i64`, `*u8`, `*T` in a
-  generic fn): "cannot initialise 'p: *P2' from 'mkp', which returns the struct 'P2' - declare 'p: P2' and take `&p`".
-  It compiled with only "assigning non-pointer to typed pointer" and held the struct's first field as an address (`p.b`
-  faulted: 139 on x86_64 / aarch64, 14 on cx, 5 on Windows). Write `var s: S = f(..);` and use `&s`.
-- Unchanged: a struct of 8 bytes or less still stores its word, with the warning; `p = mkp();` into a `*P2` local copies
-  through it. Not judged yet (filed): at top level `var P: *P2 = mkp();` after the first statement still compiles under
-  the warning and faults — move it into a fn, or declare the struct and take its address.
-
-**RC-11 — the typed-pointer warning at every `*T` site; a literal `0` exempt (D18 (a), the user 2026-10-15)**
-- A warning only: nothing stops compiling, and no binary or exit code changes.
-- New warnings: "assigning non-pointer to typed pointer" now fires for a declaration-zone `*T` global given a
-  non-pointer (`var P: *i64 = SOME_INT;` before the first top-level statement, `= x + 1`, `= 3`) and for an assignment
-  of a non-pointer to a `*T` local or a `p: *T` parameter of a scalar `T` (`p = x;`, `p = 3;`, `p = load64(q);`). Give
-  the value a pointer type (a `: *T` fn, `&x`), or drop the `*T` annotation if the slot is not a pointer.
-- Gone: `var p: *T = 0;`, `p = 0;` and `G = 0;` (the literal `0` alone, a null pointer) no longer warn anywhere. `0 - 0`
-  and `(0)` still do.
-- ⚠ A string literal into a `*u8` now warns at the new sites too (`t = "xyz";`, the zone `var s: *u8 = "abc";`), as
-  the in-fn declaration already did; the code is right (filed as a false positive).
-
-**RC-12 — a closure's capture of a narrow scalar local reads its value (no decision needed)**
-- Changes what it computes: a closure that reads a captured `i8` / `i16` / `i32` / `u8` / `u16` / `u32` local now gets
-  its value, sign-extended for a signed type: a captured `i8` holding -3 reads -3, not 253 (65533 / 4294967293 at 16 /
-  32 bits), and a positive one no longer carries the slot's stale upper bytes (-249 for 7 on aarch64 / cx). Code that
-  masked the read (`b & 0xFF`) gets the same result; code that used the raw word was reading garbage on aarch64 / cx.
-
-**RC-13 — in a closure, a `var`'s initializer reads the enclosing name it declares (D35 A, the user 2026-10-15)**
-- Changes what it computes: in a closure whose `var x = x ..` (or `var x: T = x ..`, `for (var x = x; ..)`, or a
-  destructure's first name `var x, y = f(x);`) shares its name with an enclosing local, the initializer now reads that
-  local (and captures it), where it read a same-named GLOBAL: a different value (the filed repro 101 → 6).
-- Stops compiling: such a closure in a translation unit without lib/alloc.cyr, which compiled only because the read went
-  to the global (or was refused "undefined variable 'x'" without one), is now refused as a capture — 'a capturing
-  closure needs include "lib/alloc.cyr" for its heap env'. Include lib/alloc.cyr and call `alloc_init()`, or rename the
-  closure's local.
-
-**No block — refused source now compiles, or a message changes (nothing that compiled does anything else):**
-- **RC-3:** a 9-16 B method or operator result in parentheses (`HE { 7, (q0.dupe()), 8 }`) and a wrapped struct-typed
-  field (`(h.q)`) are nested-literal elements; they were "unexpected '}'". A wrapped struct NAME `(q0)` is still refused
-  (filed) — drop the parentheses.
-- **RC-8 (D15 (a), the user 2026-10-15):** `var a: dyn Shape = fncall1(&mkd, &q);` (callptr, the callee or the call
-  wrapped) forms the dyn, as `mkd(&q)` does; it was refused. A callee held in a variable stays refused.
-- **RC-9 (D16 (a), the user 2026-10-15):** `fncall1(&mk3, 5).b`, `callptr(&mk3, 1).dbl().c`, `fncall1(&gp, 5).b = 40;`
-  and the statement `fncall1(&mk3, 5).tot();` work, as `mk3(5).b` does; they were "expected ';', got '.'". A variable
-  callee's `.b` is now refused by name ("its callee is a value, not `&f`, so the result is a word"). Not yet (filed):
-  `callptr(&gp, 5).b = 40;` is "expected ';', got '='" — write `fncall1(&gp, 5).b = 40;`.
-- **RC-10 (D17 (a), the user 2026-10-15):** `H { 7, (pass(o)), 8 }` takes the dyn element as the unwrapped call does;
-  it was refused twice. `var x = (pass(o));` stays refused.
-- **RC-14:** a nested closure literal's parameters are its own — `|n| { var g = |m| m + 1; .. }` beside an enclosing `m`
-  builds without lib/alloc.cyr (it was refused), and a closure that captured needlessly builds no heap env (its value is
-  a bare fn pointer, dispatched the same way).
-- **RC-15:** the captured-name refusal's fix-it reads `` (`var x_l = x;`) ``, where it always named the local `y`. A
-  tool that matched the old text must match the new one.
-
-#### Language — vector values (the vectors lane)
-
-The decisions are the user's at the 6.7.13 open (2026-10-15, D29 – D34, each A); "6.7.12's D27" is the 6.7.12 open's
-(a vector value into a `*V` parameter is an address; a vector into another pointer kind is refused by name). Each block
-names its CHANGELOG [6.7.13] bite.
-
-**VC-2 — a value-form `v: f32v8` parameter is its 32 bytes (no decision: a codegen fix)**
-- ABI: a fn with a `v: f32v8` parameter, called from C or through `fncallN`, now takes it as a `v: f64v4` parameter is
-  taken — two XMM registers (SysV), two V registers (aarch64), four cx slots, a pointer to a 32-byte copy on Win64 —
-  where it took one integer register. A caller outside cyrius's own direct calls passes it that way, or the fn takes
-  `p: *f32v8` (a pointer, one word) instead. No in-tree user: lib/simd.cyr's f32v8 wrappers are `_ptr` forms.
-- Stops compiling, every target: an argument to a `v: f32v8` parameter that is not an f32v8 — a scalar or a literal
-  (`lanes8(5)`), an f64v4 local ("value-form SIMD arg type mismatch (callee expects f32v8)"), `&e` (off Windows). Through
-  6.7.12 each compiled — the parameter was one integer word — and the callee read past it (exit 0 for the measured
-  repros on x86_64). Pass an f32v8 local or a call declared to return one. On Windows `lanes8(&e)` still compiles and now
-  reads the vector (it read 0).
-- Stops compiling, Windows only (the other targets already refused it): an f64v2 / f32v4 / integer-vector / f32v8 local
-  passed to a `v: f64v4` parameter. Pass a local of the parameter's type. (A 16-byte value-form parameter is still
-  unchecked on Windows — filed, 6.7.14.)
-- Stops compiling: `async fn f(v: f32v8)` — as every value-form vector parameter of an async fn already was ("pass a
-  pointer to it").
-- Stops compiling: a program's own `struct f32v8 { .. }` used as a VALUE parameter type is now the vector type ("SIMD
-  vector has no named fields"), as `struct f32v4` / `f64v2` / `f64v4` already were. Rename the struct; `*f32v8` to such
-  a struct is unchanged. (Filed as the user's call: such a struct is a struct as a local and the vector as a parameter.)
-
-**VC-3 — an explicit-instance vector call is a call by name; a vector annotation is never dropped (no decision: 6.7.11's D32, a call declared to return the vector)**
-- Stops compiling (each compiled to a dropped type or a wrong value), with `fn mkg<T>(a: T, b: T): f64v2`:
-  `var v: f64v4 = mkg<i64>(..)` and `var x: i64 = mkg<i64>(..)` ("vector return type does not match the declared
-  type"); `x = mkg<i64>(..)` into a scalar or another vector's local (".. the assigned variable"); `var v: f64v2 =
-  idg<i64>(5)` with a generic returning a scalar ("a value-form vector local is initialised only from .."). Each is what
-  the same source with a non-generic call already met. Declare the local with the type the generic returns, or bind a
-  scalar from it explicitly (`load64(&v)`).
-- Behaves differently: an unannotated `var v = mkg<i64>(..)` is now an `f64v2` local; it was one word (the declaration
-  dropped the type), so `v + 1` read 1 on x86_64 where it now reads lane 0 + 1. A program that used `v` as a word now
-  uses a vector local's value / operator rules — write `load64(&v)` for the first lane's bits.
-- Starts working (no change needed): the declaration and the assignment receive the whole vector (`load64(&v + 8)`
-  read 0 on x86_64 / aarch64, 154 on cx, 195 on Windows), `return mkg<i64>(a, b)` from a `: f64v2` fn, and
-  `rd(mkg<i64>(42, 7))` into a `p: *f64v2` parameter (it faulted).
-
-**VC-4 — a vector method result, an untyped `var v = callptr(&f, ..)` and `return callptr(&f, ..)` are the vector (D29, the user 2026-10-15)**
-- Behaves differently: an unannotated `var v = callptr(&f, ..);` / `var v = fncallN(&f, ..);` — the whole
-  initialiser, the callee written `&f`, `f` declared to return a vector — is now that vector's local, as `var v =
-  f(..);` is. It was one word: on x86_64 and aarch64 the integer return register (0 in the measured repro), on cx and
-  Windows lane 0. A program that used `v` as a word (`v + 1`, `v == 0`, `raw(v)` into an untyped parameter) now uses a
-  vector local: `raw(v)` passes lane 0's bits (41 where it passed 0 on x86_64), `v + 1` is lane 0 + 1, and `lanes(v)`
-  into a value-form parameter now compiles (it was refused on x86_64 / aarch64 / cx and faulted on Windows). If the word
-  was meant, declare it: `var w: i64 = load64(&v);`. Through a callee held in a variable (`callptr(fp, ..)`) the
-  declaration stays one word.
-- Starts compiling (was refused by name): a vector METHOD result into a vector local (`var v: f64v2 = s.mv();`,
-  `v = s.mv();` — on Windows the local's address is the method's hidden result pointer); `return callptr(&f, ..)` /
-  `return fncallN(&f, ..)` from a vector fn. A method declared to return another vector is refused as a by-name call is.
-- Not covered yet (filed, 6.7.14): an unannotated `var v = s.mv();` still binds one word (wrong lanes,
-  silently), `var x: i64 = s.mv()` compiles, `return s.mv();` is refused — annotate a method receive (`var v: f64v2 =
-  s.mv();`).
-
-**VC-6 — a vector call result into a value-form vector parameter is passed; Windows refuses a word there (D30, the user 2026-10-15)**
-- Stops compiling, Windows only (x86_64 / aarch64 / cx already refused each): a word passed to a value-form vector
-  parameter (`fn lanes(x: f64v2)`). A scalar local or a literal (`var x = 5; lanes(x)`, `lanes(5)`) faulted there. A
-  pointer word holding a vector's address — `var pv: *f64v2 = &w; lanes(pv)`, `var p = &w; lanes(p)`,
-  `lanes(load64(&pv))` — RAN there (42 under wine on the 6.7.13 lane base): Win64 passes the parameter by address, so
-  the callee copied the vector the word pointed at. Pass the vector local, `lanes(w)`, which every target accepts; `&w`
-  is still accepted on Windows only (filed: the user's call which way).
-- Stops compiling, Windows only: a closure's captured vector passed to a value-form parameter, `var c = |k| lanes(b) +
-  k;` — it ran there (42), and x86_64 / aarch64 / cx refused it. Copy the capture into a local inside the closure first
-  (`var c = |k| { var w: f64v2 = b; return lanes(w) + k; };`). (Whether a capture should be accepted as the local is
-  filed for the user.)
-- Message change, x86_64 / aarch64 / cx: a value-form argument that is no local and no vector call is now refused on one
-  line — "a value-form vector argument to 'lanes' is a local of its type or a call declared to return it (by name, a
-  method, or fncallN / callptr with the callee written `&f`) - got `5`" — where "value-form SIMD arg: IDENT not found as
-  a local" / "must be a local IDENT (..)" and a cascaded "expected ';'" stood. A tool matching the old text re-matches.
-- Starts compiling: a vector call result into a value-form parameter — `lanes(mkv(4, 2))`, `f64v2_add(a, mkv(3, 4))`,
-  `lanes(s.mv())`, `mkg<i64>(..)`, `fncallN(&f, ..)` / `callptr(&f, ..)`; the workaround (bind it to a local first)
-  still works. ⚠ On x86_64, with a callee the compiler replays inline (a small fn, or `#inline`) taking one vector,
-  `lanes(callptr(&f, ..))` / `lanes(fncallN(&f, ..))` reads a wrong first lane (found after the lane; see CHANGELOG
-  VC-6) — bind the call to a local first there.
-- Unchanged on Windows (filed): `lanes(&w)`, a parenthesised argument `lanes((v))`, a struct local `lanes(p)` and an
-  identifier-led expression `lanes(q + 1)` still compile there (the last reads garbage), and `lanes(*pb)` compiles and
-  faults — the other targets refuse each.
-
-**VC-7 — a vector call result or `*pv` into another pointer kind, and a vector into a by-value struct parameter, are refused (D31, the user 2026-10-15)**
-- Stops compiling (each faulted or read a wrong value): a vector call result — by name, a method, an explicit instance,
-  `callptr(&f, ..)` — or a `*pv` dereference passed to a `*S` / `*i64` / `*u8` / `**T` parameter: "cannot pass 'mkv' to
-  a parameter that is not a pointer to its vector type in a call to 'rp'" (naming the callee, or `*pb`). Pass a pointer
-  of the right type (`&b`, `pv`) if the callee really reads the vector's bytes through it, or give the parameter the
-  vector's own pointer type (`p: *f64v2`).
-- Stops compiling: a vector local, call result or `*pv` passed to a by-value struct parameter of any size ("cannot pass
-  'b' to a by-value struct parameter in a call to 'bv' - a vector is not a struct") — `Str` too, when lib/str.cyr's
-  `struct Str` is in scope. On Windows `bv(b)` with `p: Pt` (16 B) passed `&b` by accident and RAN; it stops there too.
-  Copy the lanes into a struct and pass that.
-- Not covered yet (filed): a `*V` dereference spelled other than `*name` — `ri(**ppb)`, `ri(*gp(pb))`, `ri(*h.pv)`,
-  `ri(*GPV)`, `ri(*(pb + 0))`, `ri(*&b)` — into `*i64` / `*u8` / `**T` still compiles and faults.
-
-**VC-8 — a closure's captured vector meets the vector local's argument rules (D32, the user 2026-10-15)**
-- Stops compiling (each ran: the capture's address was passed unchecked, 42 on every target): inside a closure, a
-  captured vector passed to a pointer of another kind (`*S`, `*i64`, `*u8`, `**T`) — "cannot pass 'b' to a parameter
-  that is not a pointer to its vector type in a call to 'ri' - pass &b for its address" — to a `*V` of another vector
-  type (A2's words), or to a by-value struct parameter (D31's words). Pass `&b` (a plain pointer converts freely), or
-  copy the lanes. A captured vector into a `*V` of its own type is unchanged: it passes the captured copy's address.
-
-**VC-9 — a struct value into a `*V` parameter is refused (D33, the user 2026-10-15)**
-- Stops compiling (each ran, reading the struct's bytes as the vector): a struct value passed to a `*f64v2` / `*f32v4` /
-  .. parameter — a local, a call or method result, `*ps`, a global, a closure's capture, parenthesised or not — "cannot
-  pass 's' to a parameter that is a pointer to a vector type in a call to 'rd'". Pass `&s` (or a `*S`), the explicit view
-  of its bytes. A struct FIELD (`rd(w.s)`) is still accepted silently (filed).
-
-**VC-11 — a dereference through `&` or `**` is the value it names (no decision: the source names the value; `**pps` follows D9 (a))**
-- Stops compiling (each faulted): `take(**ppq)` of a `**Q3` into a `*P3` parameter ("cannot pass 'ppq' to a parameter of
-  a different struct type in a call to 'take'"); `rd(*&f)` of another vector type into a `*V` (A2's words); `rp(*&b)` of a
-  vector into a pointer of another kind (D31's words). Pass a pointer of the parameter's type.
-- Starts working (each faulted): `rd(*&b)` / `rd(*(&b))` into a `*V` pass `&b`; `take(**pps)` into a `*S` passes `*pps`;
-  `take(**pp)` into a by-value struct over 8 B passes the struct. `&b` itself is still a byte pointer (`&b + 8` is
-  lane 1).
-
-**No block** — newly compiling shapes, a crash fixed into the right answer, or a message on code that never compiled:
-- **VC-5:** `rd(s.mv(42, 7))` into a `*V` parameter passes a temporary's address (it faulted).
-- **VC-10 (D34, the user 2026-10-15):** `var v: V = *p;` / `v = *p;` with `p: *V` compile and copy the vector (refused
-  since 6.7.11). Message change: a `*q` of another vector type into a vector local now reads "cannot copy 'q' into a
-  variable of a different struct/vector type: 'v'" (was the receive refusal "got `*q`"). Not covered yet (filed):
-  `return *p;` from a vector fn is refused, and an unannotated `var v = *p;` binds one word silently — annotate it.
-- **VC-12:** the vector local's refusal text — its accepted list gains "or a dereference of a pointer to its type
-  (`*p`)", and the out-pointer tail appears only for a callee held in a variable (`callptr(fp, ..)`); a tool matching the
-  whole 6.7.11 / 6.7.12 line re-matches. A call to a missing fn (`var v: f64v2 = f64v2_splat(1.0);` without the include)
-  is reported by the undefined-function diagnostic again, and under `--allow-undef` builds and traps at the call (132), as
-  through 6.7.10.
-- **VC-1, VC-6r, VC-5r, VC-6r2:** a gate floor, a one-line refusal on Windows inside this release, a comment, docs.
-
-#### The standard library — Windows `xflock` (the stdlib lane)
-
-**LIB-1 — Windows `xflock`: a re-lock to the mode the handle holds keeps the lock**
-- Windows only. `xflock(fd, LOCK_SH)` / `xflock(fd, LOCK_EX)` (with or without `LOCK_NB`) on a handle that already holds
-  that mode now returns 0 and keeps the lock, as `flock(2)` does. Under 6.7.12 the lock was dropped and re-taken, so a
-  handle waiting for it could get in between (patra lost a second handle's acknowledged writes that way), and a re-lock
-  with `LOCK_NB` could fail -11 and leave the handle holding nothing.
-- Unchanged: a mode change (SH ↔ EX) still drops the old lock first, then takes the new one — flock's conversion, not
-  atomic (a waiter may get in, and `LOCK_NB` may then fail -11). `LOCK_UN` of a lock not held is still 0; the other
-  results are 6.7.12's.
-- A held lock now also locks one byte beside the sentinel (2^63 − 1): byte 2^63 − 2 while the handle holds `LOCK_EX`,
-  byte 2^63 − 3 while it holds `LOCK_SH` — never the file's data. A lock taken by a 6.7.12-built process still excludes
-  on the shared sentinel.
-- **Migrate:**
-  - Code that follows flock's contract needs no change; patra needs none (it relied on that contract all along).
-  - Code that re-locked to let a waiter through (flock never allowed that) must `LOCK_UN` first.
-
-No block for LIB-1r (a gate script).
-
-#### Folds — patra 1.16.3, bayan 1.9.0, sandhi 1.13.1
-
-Each fold is byte-identical to its tag; its own CHANGELOG is the full record.
-
-**bayan 1.6.0 → 1.9.0 — csv, json, yaml and cyml answers change (bayan's "What to re-check" notes)**
-- **csv (1.7.0).** `bayan_csv_parse_line` returns one more field for a line ending in a comma (`a,` is two fields), no
-  longer keeps the line's own CR, LF or CRLF in its last field, and keeps the text after a closing quote in that field
-  (`"a"b,c` is `ab`, `c`). `bayan_csv_write_line` ends a record in **CRLF**, not LF, and writes a row of one empty field
-  as `""`; `bayan_csv_escape` quotes a field holding a CR. Drop any code that compensated for the old answers (a
-  trailing `\n` stripped from the last field, a column re-added). 1.7.1: the csv entry points return 0 on a refused
-  allocation — never a short row, a fault or an exit.
-- **json (1.7.0).** `bayan_json_build` writes a parsed number, `true`, `false`, `null`, object or array unquoted, as it
-  was read, and escapes a hand-built pair's key and value. **A pair is 24 bytes (`JSON_PAIR_SIZE`), up from 16**: code
-  that allocated a pair itself, or assumed its size, must change. Pairs read through the accessors are unaffected.
-- **yaml (1.8.0).** A quoted value, key or flow element comes back decoded (`"a\nb"` holds a newline, `"C:\\tmp"` one
-  backslash): remove any code that decoded bayan's output itself, or it decodes twice. An escape YAML does not define,
-  a malformed `\x` / `\u` / `\U`, or a code point past U+10FFFF / a surrogate is now refused; duplicate keys are
-  compared decoded.
-- **cyml (1.7.0 / 1.8.0).** Markers and `---` delimiters are whole lines wherever they fall (two adjacent `[[entries]]`
-  lines are two entries; a `---` beside a marker or after a blank first line is a delimiter; a last line without its
-  newline still counts), and a CRLF document parses into its entries (it gave no entries and one block of header text).
-- **markdown (1.9.0, new).** `bayan_markdown_*` (CommonMark 0.31.2, GFM by flag) needs `lib/unicode/categories.cyr`
-  and `lib/unicode/casefold.cyr` before `lib/bayan.cyr` in a hand-written include list; a program that never calls it
-  builds without them (three undefined-function warnings).
-
-**sandhi 1.10.9 → 1.13.1 — no API change for a caller.** A failed serve says why and closes its listen socket; pooled
-servers check their workers; a shared client pool owns a mutex (one HTTP/2 connection used by several threads at once
-is still not safe — sandhi's roadmap); the client and server transports dispatch through traits internally (the
-`SANDHI_CONN_*` record layout is unchanged); pin 6.7.12.
-
-**patra 1.16.2 → 1.16.3 — Windows only.** A contended `xflock` (-11) is read as contended, so a contended `patra_open`
-defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
-a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
-
-### 6.7.23
-
-#### `mod NAME;` prefixes a file's globals and constants too, and the file reads its own names short (the user's decisions D9, D10, D11, 2026-12-19; lane names)
-
-Only a project with a `mod` line sees any of this.
-
-- **Stops compiling:** code in another file that reads a module's global or constant by its short name. Below `mod us;`,
-  `var cnt` is `us_cnt` and `const K` is `us_K` to every other file: "undefined variable 'cnt'". Write the full name, or add
-  `use us.cnt;`, which binds a global or a constant since this release. If another file declares a plain `cnt`, the read
-  compiles and is that one's: search for the short names of each module's globals before you move the pin.
-- **Computes something else, with no message:** a short call inside a module whose own function shares its name with a plain
-  one of the program runs the module's own; it ran the plain one. `&name` the same.
-- **Two libraries' `var cnt` are two variables,** each with its own `mod`; they were one. A program that shared state that
-  way on purpose names one of them: `us_cnt`.
-- **Builds now:** a short call of a function of the same file (it needed `use us.f;` or `us_f()`); a `const K` in a library
-  and another in its user; a `private` `const fn` of one name in two files. A plain `fn f` beside `use us.f;` no longer
-  replaces `us_f`.
-- **Unchanged:** types and enum members keep their names, and so does what is declared below the first top-level
-  statement, but for a later `var` of a global the module declares above it: still `us_cnt`, the same variable.
-- **The tools:** `[embed]` compares a key with `us_cnt` and `us_K`, so the bare name is free for a key. The LSP lists a
-  global as `us_cnt`, and inside the module's file goes from a short name to the module's own function or global.
-
-#### An `[embed]` key equal to a stdlib constant or type is refused (the user's decision D16, 2026-12-19; lane names)
-
-- **Stops building:** a manifest whose `[embed]` or `[test.embed]` has a key `NAME` when a file of the pinned stdlib
-  declares a `const`, `struct`, `union` or `enum` called `NAME` or `NAME_len`: "NAME is already declared by the stdlib leaf
-  ..., as a constant or a type; with the generated NAME() the name would mean two things". The program need not include that
-  file, as for a stdlib function's name. It built before, unless `[deps] stdlib` listed the file.
-- **The whole fix is another key,** and the calls of `NAME()` and `NAME_len()` with it. No value changes: the constant and
-  the accessor both worked.
-- **Unchanged:** a project's own fold is not compared (its `[package] name` is the stdlib file's), and a constant below a
-  stdlib file's `mod m;` is compared as `m_NAME`.
+#### A type parameter hides a type of its name
+
+**A generic's `W` is its parameter in the whole declaration, not the program's `struct W` (agent default a16)**
+- Nothing that ran right changes. `fn f<W>(x: W)` beside a `struct W` crashed at `f(5)` or was refused; it is the generic now,
+  and a program's own `struct T` changes no library's `fn id<T>`.
+- A body that wrote a literal of the hidden struct (`W { 3, 4 }` inside `fn f<W>`) is refused, *undefined variable 'W'*; at a
+  scalar instance it crashed. Rename the parameter.
 
 ### 6.7.22
 
@@ -9377,6 +9141,729 @@ Each block names its CHANGELOG [6.7.14] bite.
   an `#inline` fn inside a closure, reads the right value. So do integer-only nested inline calls in a closure. They
   read a clobbered frame slot (or faulted).
 - **VC-17:** a gate's PASS line.
+
+### 6.7.13
+
+Break 2, repair 3 — struct values. Each block names its CHANGELOG [6.7.13] bite; the decisions are the user's (2026-10-15,
+D1–D45). The changes that went beyond a decision's text are filed for confirmation in 6.7.14
+(`docs/development/issues/archived/2026-10-16-6713-behaviour-changes-beyond-the-decisions-text.md`). Decision ids are 6.7.13's
+unless a block names another release ("6.7.12's D19").
+
+
+#### Language — struct values (the structs lane)
+
+The decisions are the user's at the 6.7.13 open (2026-10-15, D1 – D11). "6.7.12's Dn" / "6.7.11's Dn" are those opens'
+ids. Each block names its CHANGELOG [6.7.13] bite.
+
+**ST-4 — the `#derive` scanner walks a scalar field's value whole (no decision: the scanner now reads what the pairs form reads)**
+- Changes what it computes: `T_from_json_str` on a document whose scalar field (an integer, `f64` / `f32`, `bool`, `Str`
+  or `cstring`) holds an object, an array or a string where a number was expected. The scanner read that value's inner
+  keys as the outer struct's — `{"a":{"q":7,"b":9},"b":4}` decoded `b` as 9; it decodes 4 now, as
+  `P_from_json(bayan_json_parse(..))` does, and the mismatched field gets what its type can take (0 for an object; a
+  `cstring` its text).
+- Well-formed documents decode as before. If a caller relied on the old values, it was reading keys from inside another
+  field's value; validate the document's shape, or decode it with the pairs form.
+
+**ST-5 — `*(&p)` / `*&p` of an inline struct is the struct `p` names (no decision: 6.7.10's decision 6, a dereference is a struct value)**
+- Changes what it computes: with `p` an inline struct (a local, a by-value parameter, a value global, a closure's
+  captured copy), `l = *(&p)`, `G = *(&p)`, `o.s = *(&p)` and `*(&p) = v` copy the WHOLE struct — through 6.7.12 one word
+  (with a 16-byte `P`, `l = *(&s)` left `l`'s second field as it was). `*(&p) + a` calls `S_add` where it added to p's
+  first word (and is refused when there is no `S_add`). `take(*(&p))` / `var q: S = *(&p);` over 8 B now work (they
+  faulted). An untyped `var w = *(&p);` is unchanged.
+- Stops compiling: `*(&u)` with `u` of ANOTHER struct type where an S is taken — `take8(*(&u))`, `var s: S = *(&u);`,
+  `l = *(&u)`, `o.s = *(&u)`, `*(&l) = u` — now refused with the existing another-struct message (`cannot pass 'u' to a
+  parameter of a different struct type in a call to 'take8'`). They compiled and moved U's bytes or first word. Pass or
+  copy a value of the right type.
+- Starts working: `return *(&s)` / `return *(&s) + q` in a fn returning a struct over 8 B (refused through 6.7.12).
+- Unchanged: `&h` of a handle or a `*T` is its slot, so `*(&h)` is still the slot's word; `&x + n` is still a byte
+  pointer; `*(&s) OP= v` still operates on s's first word (filed, 6.7.14).
+
+**ST-6 — a struct dereference as an if-expression branch is a struct value; over 8 B refused (D1 (a), the user 2026-10-15)**
+- Stops compiling: `var v: S = if (c) { *p } else { *q };` (or `{ *p } else { s }`, `{ (*p) }`, `{ *gp() }`,
+  `{ *(&t) }`) with S over 8 bytes — "an if expression branch cannot be a struct value over 8 bytes: struct 'S' - branch
+  on a pointer (`&x`, or a `*T` value)", at each branch. It compiled and crashed. Branch on the pointers and copy:
+  `var v: S = if (c) { p } else { q };`.
+- Stops compiling: two dereferences of DIFFERENT small structs as branches (`if (c) { *pu } else { *ps }`), as
+  `{ u } else { s }` already was. Pick one struct type.
+- Changes what it computes: an untyped `var x = if (c) { *p } else { *q };` of a struct of 8 bytes or less is now the
+  struct S (it was the integer word): `x.f` works, and `x + 1` dispatches `S_add` (or is refused when there is none) —
+  write `x.f + 1`, or annotate `: i64` to keep the word.
+- Starts working (no change needed): of 8 bytes or less, `var v: S = if (c) { *p } else { *q };` copies (it crashed:
+  SIGSEGV on x86_64 / aarch64, exit 5 on Windows), and `{ *p } else { s }` compiles (refused as two kinds).
+
+**ST-7 — a whole dereference of a `*S` as a tuple literal element is refused (D2 (a), the user 2026-10-15)**
+- Stops compiling: a tuple element `*ps` with `ps` a `*S` — `(*ps, *pw)`, `((*ps), 1)`, `(*gp(), 1)`, `(1, *w.p)`,
+  `(*(&s), 1)`, at top level and as a tuple argument — now "a tuple element is i64, f64 or bool, not struct 'P8'", once
+  per element, as `(s, w)` already was. It compiled and stored the struct's first word. Write the field you meant,
+  `(ps.a, ..)`, or the pointer, `(ps, ..)`.
+
+**ST-10 — `return &s;` in a fn declared `: S` returns the struct (D4 (a), the user 2026-10-15)**
+- Changes what it computes: `return &s;` (or `return (&s);`, `&G` of a value global, `&p` of a by-value parameter) in a fn
+  returning a struct of 8 bytes or less now returns the struct `s` is. Through 6.7.12 it returned s's ADDRESS as the
+  struct's word — for a local, a dead frame's — so the caller's fields read the address's bytes. Code that read that
+  word back as an address read a dead frame; return the struct (as now) or declare the fn `: *S` and return a pointer
+  to storage that outlives it.
+- Stops compiling: `return &u;` with `u` of ANOTHER struct type at 8 bytes or less — "a fn returning the struct `S` takes
+  a value of that struct, or a pointer to one — got `&u` (a `*U`)". It compiled and returned u's address. Return a value
+  of the fn's struct.
+- `return &w.s;` (the address of a field) is refused at every size — "the address of a field is not taken - write
+  `&x + offset` or reach it through a `*T`" (it never compiled; over 8 B the message was another).
+- Starts working: `return &s;` over 8 bytes (refused through 6.7.12 in other words).
+- Unchanged: `return &h;` of a handle, a `*S` local or an untyped `self` still returns the slot's address as the word at
+  8 bytes (filed, 6.7.14, a decision) — write `return h;` (a handle or a `*S` returns its pointee, 6.7.11's D1).
+
+**ST-11 — a top-level scalar global from a 9-16 B struct call is refused (no new decision: 6.7.12's D28, "D24 at every path")**
+- Stops compiling: a top-level `var G: <scalar> = f(..);` — `: i64`, `: u8`, `: f64`, `: cstring`, `: bool`, any
+  annotation that names no struct — with `f` returning a 9-16 byte struct, directly, in parentheses or through
+  `fncallN(&f, ..)` / `callptr(&f, ..)`, in the declaration zone or after the first statement (a redeclared global too):
+  "cannot initialise 'G: i64' from 'f', which returns the struct 'P2' - declare 'G: P2' or bind a field". It compiled and
+  stored the struct's first field. Make the call inside a fn (a struct result needs a frame) and store the field you
+  want, or call a fn that returns that scalar. As in a fn since 6.7.11.
+- Unchanged: a struct of 8 bytes or less and a `Str` still give their word; over 16 bytes the one no-frame refusal stays.
+
+**ST-12 — a struct value passed to a pointer of another kind is refused (D5 (a), the user 2026-10-15)**
+- Stops compiling: `f(s)` with `s` an inline struct — a local of any size, a by-value parameter, a value global (in a fn
+  and at top level), a closure's captured copy, wrapped or not — passed to a `*i64` / `*u8` / `*f64` / `**T` parameter
+  (any `*T` whose T is no struct and no vector): "cannot pass 's' to a parameter that is not a pointer to its struct type
+  in a call to 'ri' - pass &s for its address". It passed s's first field as the pointer (a fault, or a read through
+  whatever that field held). Write `f(&s)`.
+- A struct into a `*V` parameter (`p: *f64v2`) is refused too, by the vectors lane's D33, in its own words: "cannot pass
+  's' to a parameter that is a pointer to a vector type in a call to 'rd'" (see that block). `rd(&s)` still converts.
+- Unchanged: a handle, a `*Pt` and a `Str` pass their word (the address); a `*Pt` parameter still takes `&s` itself; an
+  untyped parameter takes the word. Still not refused (filed, 6.7.14): a field, a call result or a dereference
+  (`ri(w.s)`, `ri(mk())`, `ri(*pp)`) — pass their address yourself.
+
+**ST-13 — an untyped `var q = G;` in a fn copies the struct global (D6 (b), the user 2026-10-15: the global copies, a handle keeps the word)**
+- Changes what it computes: `var q = G;` (or `var q = (G);`) in a fn, with `G` an inline struct global, declares `q` a
+  copy of G, as `var q: P = G;` does. Through 6.7.12 `q` was G's first word. An arithmetic operator on `q` (`q + n`,
+  `q - n`, …) now dispatches `P_add` / `P_sub` / … and is refused when the struct has none; `take(q)` passes the struct.
+  Code that used `var q = G;` to read G's first word as an integer should write `G.x` (or `load64(&G)`).
+- Starts working: `q.y` (read and write; G is untouched) and `take(q)` (it faulted).
+- Unchanged — still a word: a handle (`var q = h;`, a handle global, a local or captured handle that shadows G) is the
+  address, as a `*T` is, so `q.y` on it is still "no struct type in scope for 'q'" (annotate: `var q: P = h;`); every
+  top-level `var H = G;`; a bare `q` as a value (`return q;`, `raw(q)`).
+
+**ST-14 — an inline `Str` (`Str { .. }`) is its header's address where a `Str` is taken (D7 (1), the user 2026-10-15)**
+- Changes what it computes: with `var t: Str = Str { p, n };` (or an inline `Str` global), `f(t)` into a `s: Str`
+  parameter (stdlib ones — `str_len(t)`, `str_eq(h, t)`, `str_builder_add_json_str(sb, t)` — included), `fp(t)` into
+  `p: *Str` and `h = t` into a `Str` handle now pass t's header; through 6.7.12 they passed its `data` word as the header
+  (the length read from the bytes after the string). `var h: Str = t;` and `var h = t;` now BIND h to t's header — a write
+  through h (`h.len = 3`) changes t — where they copied it. If a copy is wanted, copy the fields
+  (`var h: Str = Str { t.data, t.len };`) or build a handle (`str_new(t.data, t.len)`).
+- Stops compiling: `return t;` from a fn returning `Str`, and `G = t` (a `Str` global), `w.s = t` (a `Str` field),
+  `W { t, .. }` (a literal's `Str` field) and `*ps = t` (through a `*Str`) with a frame's inline `Str` — "cannot return
+  the inline Str 't' from a fn returning Str - its header lives in this frame and would dangle (return a handle:
+  str_new(data, len))" / "cannot store the inline Str 't' into a global / into a field / through a pointer - …". They
+  returned or stored the data word. Build the `Str` with `str_new(p, n)`. A global's inline `Str` and a closure's
+  captured copy are never refused.
+- Unchanged: a `var t: Str;` declared with no initialiser — its bare name, and a copy of it, is still its first word, so
+  6.6.16's pun `var t: Str; t = a; str_len(t)` reads a's string as before (except that `h = t` into an inline `Str`
+  declared from a literal copies t's half-written header, which `str_len(h)` now reads — an open question, 6.7.14).
+  Positions that take no `Str` by their type (an untyped parameter such as `Str_eq`'s `other`, `fncallN(&f, t)`, a `*Str`
+  local, `vec_push(v, t)`, a tuple element, an if-expression branch) still take the data word — pass `&t` there (filed,
+  6.7.14). A handle bound to t (`var h: Str = t; return h;`) is not refused when it escapes the frame (filed, 6.7.14):
+  never return or store a handle to a frame's inline `Str`.
+
+**ST-16 — a bare `Vec` field whose own `struct Vec` is declared below it is refused (D10 (b), the user 2026-10-15)**
+- Stops compiling: a file that declares its own `struct Vec` (or `union Vec`) BELOW a struct, union or generic struct
+  with a bare `Vec` field — "struct field type 'Vec' is declared after its use; declare it before 'Ray'", one error per
+  field. Through 6.7.12 that field was silently lib's 8-byte handle (the same text with `struct Vec` above gave another
+  layout). Move the declaration above the field — the field then becomes that struct, a LAYOUT change (sizeof, offsets
+  and the return class with it) — or write `Vec<T>` for lib's 8-byte handle.
+- `cyrius header` refuses such a field by name instead of sizing it 8.
+- Unchanged: declared above, the field is that struct; with no `Vec` of the file's own (an `enum Vec` included), the
+  handle.
+
+**ST-19 — `*pp` of a `pp: **T` is a `*T` (D9 (a), the user 2026-10-15)**
+- Changes what it computes: with a `**T` / `***T` local, parameter, global, field, closure capture or `: **T` return,
+  `*pp + n`, `*pp - n` and `*pp += n` now step `n * sizeof(T)` bytes (through 6.7.12 `n` bytes), and `*pp - *qq` is an
+  element count. For a byte step, copy it untyped first: `var a = *pp; a + n`.
+- Changes what it computes: `**pp`, `**pp = v` and `**pp OP= v` through `**u8` .. `**u32`, `**i8` .. `**i32` or `**f32`
+  read and write the element at its width (sign- / zero-extended; an f32 in single precision); through 6.7.12 they read
+  and wrote 8 bytes. For the word, write `load64(*pp)` / `store64(*pp, v)`.
+- Stops compiling: `*pp - q` with `q` a pointer of another element size — a `*u8`, or `&x` (a byte pointer) —
+  "pointer difference of pointers with different element sizes; for a byte count subtract plain addresses
+  (`var a = p;`)". Subtract untyped copies for a byte count.
+- A warning goes away: `var q: *T = *pp;` / `q = *pp;` no longer warn "assigning non-pointer to typed pointer".
+- A program may name at most 126 distinct pointee types of a pointer to a pointer ("too many pointer-to-pointer pointee
+  types (max 126)").
+- Still not supported: a declaration-zone `var G: **T` (filed, 6.7.14 — declare it after the first statement);
+  `**pp` through a `**S` as a struct value in a declaration (`var t: P = **pp;`: filed, 6.7.14).
+
+Nothing to migrate (a wrong value, a fault or a compiler crash becomes the right answer, or refused code compiles):
+ST-1 (a small struct's word has padding 0 — only bytes past `sizeof(S)` change, which held frame garbage), ST-2 (a
+zero-size struct moves no byte: no neighbour clobbered, no read past a mapping), ST-3 (a 3 / 5 / 6 / 7 B field value is
+read byte-exact: its padding 0), ST-8 (`&x.f` never compiled; only its message changes — D3 (b), the user 2026-10-15),
+ST-15 (`gp().n = v` / `OP= v` through a `: *T` call now stores — D8 (a); nothing that compiled changes), ST-17
+(`struct Vec { v: Vec; }` is refused where the compiler crashed), ST-18 (D4's untyped store through a `*S` keeps its
+reading — D11 (a)).
+
+#### Language — multi-value returns (the multi-value lane)
+
+The decisions are the user's at the 6.7.13 open (2026-10-15, D19 – D28). "6.7.11's Dn" is the 6.7.11 open's id
+(2026-10-13). Each block names its CHANGELOG [6.7.13] bite. Every refusal below is a frontend diagnostic, the same on
+x86_64, aarch64, cx, PE and Mach-O.
+
+**MV-1 — an undeclared multi-value call into a tuple parameter is refused (no decision: it crashed)**
+- **Stops compiling:** `take(mku(..))` or `take(b.mku(..))`, where `take` has a tuple parameter (`fn take(t: (i64,
+  i64))`) and `mku` is undeclared with every `return` `(a, b)` (counted by pass 1). The error is "a multi-value call
+  'mku' is not a tuple argument - bind it first: `var t: (i64, i64) = mku(..);`, then pass `t`", as for a callee
+  declared `: (i64, i64)`.
+- It passed the first value as the tuple's address and crashed: SIGSEGV on x86_64 and aarch64, a cx guest error, exit
+  5 on Windows.
+- **Migrate:** `var t: (i64, i64) = mku(..); take(t);`. A callee whose returns mix arities is still not judged.
+
+**MV-2 — an inherited `: stack` pair default above its trait / impl is a pair (no decision; 6.7.11's D23 rule)**
+- **Stops compiling:** `var v = p.m(..);` where `m` is a `: stack` pair-returning method that the impl INHERITS from
+  its trait's default body (`impl Tr for P { }`), and the trait / impl sit below the call. The error is "a `: stack`
+  enum returns two values — bind both". It bound the TAG and dropped the payload. Write `var t, v = p.m(..);`.
+- **Starts working (no change needed):** `p.m(..)?` there propagates. It crashed (SIGSEGV / cx guest error / exit 5).
+  The workaround, keeping the trait and impl above every caller, still works.
+
+**MV-3 — an inline-replayed pair generic no longer makes its caller a pair fn (no decision: false refusals lifted)**
+- **Starts working (no change needed):** take a fn that calls a one-statement `: stack` pair generic, such as `fn
+  main(): i64 { var t, v = gg<i64>(7); return v; }`.
+  - Its callers' `var x = main();` is no longer refused "bind both".
+  - Its `return v;` no longer warns "returns a `: stack` pair on another path but a SINGLE value here".
+- **Stops compiling:** a DESTRUCTURE of such a caller, `var a, b = main();`. It bound `b` to a stale second register.
+  It is now "multi-value destructure binds 2 names, but 'main' returns 1 value". Bind one name: `var x = main();`.
+
+**MV-4 — the same for a replayed `?` (no decision: false refusals lifted)**
+- **Starts working (no change needed):** a fn whose replayed one-statement generic uses `?` (`fn gq<T>(v: T) { return
+  SOk(inner(v)? + 1); }`, called `var t, x = gq<i64>(v);`) is no longer a pair fn to its callers. `var y = mid(3);`
+  compiles, and the false mixed-return warning is gone.
+- **Stops compiling:** a destructure of such a caller, `var a, b = mid(3);`. It bound a stale second register. It is
+  now "multi-value destructure binds 2 names, but 'mid' returns 1 value". Bind one name.
+
+**MV-8 — parentheses around a whole `: stack` pair call are transparent (D19, the user 2026-10-15)**
+- **Stops compiling,** "a `: stack` enum returns two values — bind both", as the unwrapped spelling is: every one-slot
+  store of a parenthesised pair call. These kept the tag and dropped the payload (an `Err`'s code) in silence:
+  - `var v = (f(7));`, `x = (f(7));`, `h.a = (f(7));`, `a[0] = (f(7));`, `x += (f(7));`, `*p = (f(7));`;
+  - `store64(&s, (f(7)))`;
+  - `P { (f(7)), 3 }` (positional, named or a nested leaf);
+  - a global's initializer, in either zone.
+
+  **Migrate:** bind both (`var t, v = f(7);`), or consume the pair with `?` (`var v = (f(7))?;` now works).
+- **Stops compiling:** `var v = fw(..);` on a fn whose only spelling of the pair is `return (f(x));`. The forwarder is
+  now pair-returning, as `return f(x);` makes it. Write `var t, v = fw(..);`.
+- **Starts working (no change needed):** `var v = (f(7))?;` and `fw(..)?` propagate, through a free, generic or
+  method call at any depth. They took the boxed `?` and crashed. The mixed-return warning no longer calls `return
+  (f(x));` a single value.
+- **Unchanged:** `g((f(7)))` into an untyped parameter still receives the tag (6.7.11's D22). An operand that starts
+  with a pair call inside a wrap, `var v = (f(7) + 1);`, still keeps the tag (filed, 6.7.14): do not rely on it.
+  `var a, b = (f(7));` is still refused "needs a call on the right-hand side" (filed, 6.7.14): drop the parentheses.
+
+**MV-9 — `ret2(a, b)` outside a fn body is refused (D20, the user 2026-10-15)**
+- **Stops compiling:** a `ret2(..)` at top level, in a top-level block (`if`, a loop, a `switch` case) or in a
+  global's initializer. The error is "ret2 outside a fn body". It returned on no target: x86_64 and Windows ran on
+  past it, and aarch64 and cx hung at it.
+- **Migrate:** put it in a fn, or end the program with `syscall(60, v);`. A ret2 in a fn, a closure or an `#inline` fn
+  is unchanged.
+
+**MV-10 — `ret2(a, b)` in a three-value fn is refused (D21, the user 2026-10-15)**
+- **Stops compiling:** `ret2(a, b)` (and `return ret2(..);`) in a fn declared `: (T1, T2, T3)`. The error is "'f'
+  returns 3 values - return (a, b, c)". The caller's third value read whatever an earlier call left.
+- **Migrate:** `return (a, b, c);`. In a fn declared `: (T1, T2)` ret2 still works.
+
+**MV-11 — `ret2(a, b)` in a fn declared to return a named struct is refused, in every class (D22, the user 2026-10-15)**
+- **Stops compiling:** `ret2(a, b);` or `return ret2(..);` in a fn declared `: S`, at any size. The error is "a fn
+  returning the struct `S` returns that struct — `ret2` writes two values". It compiled with a different outcome in
+  each class:
+  - over 16 B the caller's struct was 0, 0, 0 (the hidden result pointer was never written);
+  - at 8 B or less the second value was dropped;
+  - at 9 – 16 B the two words came back only because that class's registers are the multi-value ones.
+
+  This includes the 9 – 16 B form that returned the right words.
+- **Migrate:** build the struct and return it: `var p: S = S { a, b }; return p;`. This is the migration cyrius's own
+  tree made: about 13 pinned 9 – 16 B ret2 producers in 2 crossos files and 5 gates now say `return p;`. A fn meant to
+  return two values declares `: (i64, i64)` (or nothing) and keeps its ret2. A fn returning a `dyn` keeps its own
+  refusal.
+- **Starts working (no change needed):** an `#inline` fn whose body is `return ret2(..);`, replayed inside a 9 – 16 B
+  struct fn. It was refused "got `this expression`" through 6.7.12, because the replay was judged by the caller's
+  class. A closure's ret2 and an `#inline` fn's `ret2(..);` statement inside a struct fn are unchanged.
+- **Unchanged, not yet judged:** `ret2(a, b)` in a fn declared to return a vector (`: f64v2`, `f32v4`, `f64v4`) still
+  compiles and returns no vector (filed, 6.7.14). Return the vector itself.
+
+**MV-13 — an async fn's `return h(..);` of a multi-value call is refused (D24, the user 2026-10-15)**
+- **Stops compiling:** `return h(..);` in an `async fn` not declared with several values, when `h` returns several
+  values: declared `: (T1, T2[, T3])`, undeclared with every `return` `(a, b)`, a method or a generic instance,
+  wrapped or not. The error, at the call, is "`async fn g` returns 2 values, and a Future carries one i64 - return a
+  pointer to a struct holding them". A `: i64`-declared async fn is refused the same way.
+- The Future memoised the first value, and `rethi()` after the `await` read whatever the last call left.
+- **Migrate:** return a pointer to a struct holding the values: `var p = alloc(16); var a, b = h(); store64(p, a);
+  store64(p + 8, b); return p;`. Or bind the values and return the one the awaiter needs. `return callptr(fp, ..);`
+  (callee unknown) and a one-value forward are unchanged.
+
+**MV-14 — `return mk(..);` of a multi-value call from a struct fn of 8 B or less is refused (D25, the user 2026-10-15)**
+- **Stops compiling:** in a fn declared `: P1` (a struct of 8 bytes or less), `return mk(..);` (also `return
+  (mk(..));` or `return b.mk(..);`) where `mk` returns several values: declared, counted by pass 1, a method or a
+  generic. The error is "a multi-value call 'mk' is not returned as struct 'P1' - bind it first: `var a, b =
+  mk(..);`". It returned the call's first value as the struct's word.
+- **Migrate:** bind, build and return: `var a, b = mk(..); var p = P1 { a }; return p;`. The 9 – 16 B and over-16 B
+  classes already refused it, with their texts unchanged.
+
+**MV-15 — `*p = mk(..);` of a multi-value call through a `*S` is refused (D26, the user 2026-10-15)**
+- **Stops compiling:** `*p = mk(..);` with `p: *S` (any struct size) and `mk` returning several values, in a fn, a
+  classic-for step or at top level, through a method or wrapped. The error is "a multi-value call 'mk' is not assigned
+  to struct 'S' - bind it first: `var a, b = mk(..);`", as `G = mk(..);` into a struct has been since 6.7.11. It
+  stored the first value as the struct's first word and left the rest.
+- **Migrate:** `var a, b = mk(..); var t = S { a, b }; *p = t;`. Through a `*i64` the first value is still stored.
+
+**MV-16 — a fn ending in `while (true)` is proved to end in its returns (D27, the user 2026-10-15)**
+- **Stops compiling:** `var a, b = one(..);` (or a two-tuple capture) against a ONE-value fn whose body ends in `while
+  (true) { .. }` or `do { .. } while (true);` that no `break` leaves. The error is "multi-value destructure binds 2
+  names, but 'one' returns 1 value", as with `while (1)` since 6.7.11. It bound a stale register.
+- **Migrate:** bind one name. The same proof now counts an undeclared fn whose every `return` is `(a, b)` and that
+  ends in such a loop, so binding another count of names to it is refused too.
+
+**MV-17 — off the end of a declared multi-value fn every value is 0 (D28, the user 2026-10-15)**
+- **Behaves differently (nothing stops compiling):** a fn declared `: (T1, T2[, T3])` whose body reaches its closing
+  `}` without a `return` now returns 0 for every value, as a bool fn returns `false` there. Every `return` is
+  untouched. It returned stale registers: the first value was whatever the last expression left, the second and third
+  an earlier call's. The rule also covers a method, a generic instance, a defer and an `#inline` replay of such a fn;
+  `rethi()` after it reads 0.
+- **Migrate:** a caller that relied on the leftover value has the fn return it explicitly (`return (a, b);` on that
+  path). A body that returns on every path (if / else, an infinite loop) is unaffected.
+
+**No block — a newly accepted shape, a diagnostic or a kept rule (nothing that compiled changes what it does):**
+- **MV-5:** a refused parameter default is one error, at the default. Short calls are no longer refused a second time
+  by arity. A call over the maximum names the range ("expects 0 to 3 arguments").
+- **MV-6:** `var a, b = callptr(fp, ..);` (also `a, b = ..`, a for step, a top-level zone) now destructures, as
+  `fncall1(fp, ..)` does; it was refused "needs a call on the right-hand side". A tuple capture `var t: (i64, i64) =
+  callptr(fp, ..);` is still refused (filed, 6.7.14): use `fncall1` there.
+- **MV-7:** `const k: i64 = 3;` is one error, at the `:`, and the const is bound, so reads of `k` add no "undefined
+  variable". Drop the annotation: a const's type is its value's.
+- **MV-12, MV-12r, MV-19:** no behaviour change. The aarch64 struct-pair sync is gone with its last producer, and the
+  corpus is byte-identical. The other two are a comment, and a lane-only compile-time regression fixed before merge.
+- **MV-18 (D23, the user 2026-10-15: B, kept):** a sync fn declared ONE type that returns several values (`fn g2():
+  i64 { return (1, 2); }`, `ret2(1, 2);`) compiles and runs as before. The guide recommends re-declaring it `: (T1,
+  T2)`, which names each value's type and checks every return.
+  - A `ret2` body is not counted by pass 1 (filed, 6.7.14), so `var a, b, c = g2();` on `fn g2(): i64 { ret2(1, 2); }`
+    still binds a stale third value.
+  - A tuple parameter does not refuse such a call: `take(g2(3))` still crashes (filed, 6.7.14). Bind it first.
+
+#### Tools and the CLI
+
+Each block names its CHANGELOG [6.7.13] bite (the tools lane, TL-*). D39 and D41 – D43 are the user's decisions at the
+6.7.13 open (2026-10-15). "6.7.12's Dn" is an id from the 6.7.12 open.
+
+**TL-2 — the aarch64 Linux CLI refuses `--win`; `--aarch64` and aarch64 bare metal run the host's cycc**
+- On an aarch64 Linux host, `cyrius build --win` (and `cyrius run --win`) exits 1 with
+  `error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)`,
+  and nothing is written. It used to write an aarch64 ELF named `.exe` at rc 0, never a PE. Build Windows images on an
+  x86_64 Linux host or on Windows.
+- On that host, `--aarch64`, `--target=aarch64-bare-metal-elf` and `cyrius run` / `test --aarch64` now work. They used
+  to fail by name, rc 1, looking for `cycc_aarch64`, an x86_64 binary.
+  - `--aarch64` builds what a plain build builds.
+  - The bare-metal target writes the aarch64 kernel image.
+  - `run` and `test` exec the program directly.
+
+  Nothing to change. A workaround that built these on another host can go.
+- ⚠ Not changed yet (filed, 6.7.14):
+  - On a macOS host, `cyrius build --win` still writes a Mach-O named `.exe` at rc 0. Do not build Windows images
+    there.
+  - On a plain build, the aarch64 Linux CLI still resolves `[deps.X] target = "x86_64"` and skips
+    `target = "aarch64"`.
+
+**TL-3 — `cyrius build --pie` on macOS (D43)**
+- On an Intel Mac, `cyrius build --pie` exits 1:
+  `error: --pie is not available from the macOS x86_64 CLI: its cycc writes a fixed-address Mach-O (no MH_PIE mode)`,
+  and nothing is written. It used to write the plain build's fixed-address image at rc 0. Drop the flag there; the
+  image does not change.
+- On Apple Silicon, `--pie` is accepted, unchanged. It builds the image a plain build writes, which is already
+  position-independent (MH_PIE).
+- Only the flag is refused, not an exported `CYRIUS_PIE=1`. Neither Mac's compiler reads that variable.
+
+**TL-4 — `cyrius header` refuses a SIMD vector parameter**
+- `cyrius header` now exits 1 on a public fn that takes a vector by value: `fn pv(v: f64v2)`, or any of the twelve
+  vector types, in any parameter position. It prints
+  ``error: cyrius header: '<f>' takes '<param>: <type>': a SIMD vector parameter, which no C11 type carries; no prototype written``,
+  and the rest of the header still prints. It used to print `cyr_val <name>`, which a C caller passes in the wrong
+  register.
+  - To migrate, make the fn private (`_`-named), or take a pointer instead (`p: *f64v2`, which stays `cyr_val`).
+  - A build step `cyrius header f.cyr > f.h` under `set -e` now fails on such a file.
+  - In this tree, only lib/simd.cyr has such fns, and it already exited 1 because of its vector returns.
+- ⚠ A parameter list wrapped over several lines is still read from its first line only (filed, 6.7.14). A vector
+  parameter on a continuation line is not refused, and the prototype drops the continuation parameters. Keep a public
+  signature on one line, or check its header by hand.
+
+**TL-5 — `cyrius header` refuses a pair propagated by `?` under a word signature**
+- Take a public fn whose signature says a word: no annotation, or a word type such as `: i64`. If its body applies `?`
+  to a call of a pair-returning fn (`var v = parse(x)?;`), `cyrius header` now exits 1:
+  ``error: cyrius header: '<f>' returns a `: stack` enum's (tag, payload) pair through '<callee>(..)?', which its signature does not declare (its `?` returns the Err pair, in rax:rdx, aarch64 x0:x2); declare it `: Result`, `: Option` or `: Tagged`; no prototype written``.
+  It used to print `cyr_val f(..)`. On the `?` path a C caller then read only the Err tag.
+  - To migrate, declare the fn `: Result`, `: Option` or `: Tagged`, or make it private.
+  - A closure's `?` and a method call's `?` do not count.
+  - Nothing in lib/ meets this.
+
+**TL-9 — `cyrius deps` drops the lock row of a file removed from `lib/`**
+- This affects a stdlib-only project whose cyrius.lock lists a file that is no longer in lib/: a leaf dropped from
+  `[deps] stdlib` and `rm`'d. The next `cyrius deps` / `cyrius build` re-writes the lock once, without that row. Before,
+  the row stayed, and `deps --verify` failed with `cannot hash`. Commit the re-written lock.
+- `cyrius deps --verify` now names such a row `FAIL: lib/<f>.cyr (missing from lib/)`.
+- The § 6.7.12 advice, `rm lib/<file> && cyrius deps --lock`, still works, and a plain `cyrius deps` now does the same.
+
+**TL-11 — at a moved pin, `deps --lock` and a scoped `lib sync` / `update` are held to 6.7.12's D19 (D42)**
+- After you bump `[package].cyrius`, a bare `cyrius deps --lock` exits 1 while any lib/ file differs from the new pin's
+  snapshot. It prints `error: cyrius.lock not re-locked: … (a bare re-lock vendors nothing):` and the files, and leaves
+  cyrius.lock unchanged. It used to stamp the new pin over the old pin's rows at rc 0.
+  - To migrate, run `cyrius deps`, which re-vendors the declared closure and re-locks.
+  - In a project that vendors the whole snapshot, run `cyrius lib sync --full` instead.
+  - A closure-only project that ran `cyrius deps --lock` after a pin bump now gets rc 1, naming its closure files,
+    until it runs `cyrius deps`.
+- `cyrius publish` at a moved pin, with such files in lib/, stops at its lock step:
+  `error: publish: cyrius.lock could not be written — not tagging`. Run `cyrius deps` or `cyrius lib sync --full`
+  first.
+- In a project that vendors the whole snapshot, a scoped `cyrius lib sync` (or `cyrius update`) at a moved pin exits 1
+  before copying anything, while a file outside the declared `[deps].stdlib` subset differs:
+  `error: lib sync: nothing was copied: …`. lib/ and the lock are unchanged.
+  - To migrate, run `cyrius lib sync --full` or `cyrius update --full`.
+  - `--dry-run` refuses the same way.
+  - `--no-lock`, which writes no lock, is not refused.
+- Two caveats from § 6.7.12's TL-12 block are gone:
+  - A refused `deps` / `build` now writes nothing: lib/ stays at the old pin, and `--verify` stays green (TL-12, D41).
+  - `deps --locked` names the same remedy as the refusal (TL-10).
+
+  The recipe is unchanged: in a full-vendored project, run `cyrius lib sync --full` first after a pin bump.
+
+**TL-13 — distlib no longer records a named dep's kept fold as the bundle's need**
+- This affects a producer that declares a stdlib leaf L and depends on a named dep whose manifest selects a thin profile
+  of L, as a `modules` file or a `modular` sub-module. At its next `cyrius distlib`, the producer gets a smaller
+  `dist/<pkg>.deps` and requires block: the leaves recorded for that dep's uses of L, and for what L includes, are gone.
+  In the filed case those were `sigil` and `ct`.
+- Until the bundle is regenerated, `cyrius distlib --check` reads the committed bundle as stale. Regenerate with
+  `cyrius distlib` (every profile) and commit dist/.
+- A consumer then gets the dep's needs through the dep's own resolution.
+
+**TL-16 — `cyrius header lib/result.cyr` writes a header again (D37)**
+- lib/result.cyr's `ok_via` and `err_via` are now declared `: Result`; under `: i64` they already returned the pair.
+  `cyrius header lib/result.cyr` gives rc 0 and prints `cyr_val2 ok_via(..)` and `cyr_val2 err_via(..)` under the
+  x86_64 SysV guard. 6.7.12 refused both; 6.7.11 printed `cyr_val`.
+  - Callers compile byte-identical, so there is nothing to change.
+  - Regenerate any checked-in header generated from lib/result.cyr.
+- § 6.7.12's TL-22 line naming lib/result.cyr is history. 6.7.12's D23 reach stays: your own `: i64` fn that returns a
+  pair is still refused, so declare it `: Result`.
+- The folds' `: i64` wrappers (bayan, mabda, sigil, vani, yukti) stay refused until each fold's own release.
+
+**TL-18 — a signalled `cyrius` dies by the signal again (D39)**
+- A `cyrius` run stopped by SIGTERM, SIGINT or SIGHUP still stops its children and removes its scratch and temp dir.
+  Then it DIES OF THE SIGNAL (WIFSIGNALED, WTERMSIG N), which is what 6.7.11 and every non-cyrius tool report. 6.7.12
+  alone exited 128+N (WIFEXITED).
+- A shell's `$?` is unchanged: 143, 130 or 129.
+- A program or script that waits on `cyrius` and read 6.7.12's WIFEXITED 128+N now sees a signal death.
+  `exec_capture_status` gives st = (128+N, 1) instead of (128+N, 0). Test the signal bit (st[1]), or the wait status's
+  WIFSIGNALED, where you tested WIFEXITED.
+- bash's rule — "the child died of SIGINT, so stop the script" — fires again for a Ctrl-C'd `cyrius` in a
+  non-interactive loop. The `[ $? -eq 130 ]` check that § 6.7.12 suggested still works, and is no longer needed.
+- A signal ignored at start (nohup) stays ignored. Windows is unchanged.
+
+No block for the lane's other bites:
+- TL-1: on Windows, a drive-rooted, rooted or UNC `[deps.X] path` now resolves; it used to fail by name.
+- TL-6, TL-7, TL-8: a killed `capacity`, git query or distlib verify leaves nothing behind, and a child forked just
+  before the signal is stopped too.
+- TL-10: only the text of `--locked`'s failure changes.
+- TL-12: a refused resolve now leaves lib/ unchanged. Its refusal and remedies are unchanged; see TL-11 for the
+  § 6.7.12 caveat it removes.
+- TL-14: editor diagnostics only. A loose file's sibling `include` resolves. One side effect is filed for 6.7.14: under
+  a working-directory project whose pin is not installed, that pin's error now shows.
+- TL-15, TL-17, TL-19: D36, D38 and D40 keep 6.7.12's behaviour, and § 6.7.12 stands.
+- TL-18r: a gate.
+
+#### Language — receives and closures (the receives lane)
+
+The decisions are the user's at the 6.7.13 open (2026-10-15, D12 – D18 and D35, each as recommended). "6.7.11's Dn" is
+the 6.7.11 open's id (2026-10-13) and "6.7.12's Dn" the 6.7.12 open's; 6.7.13's own D24 and D28 are multi-value
+decisions, not these. Each block names its CHANGELOG [6.7.13] bite.
+
+**RC-1 — a parenthesised `&f` callee is the known callee (6.7.12's D28, the user 2026-10-15, for the refusal)**
+- Stops compiling: inside a fn, `var n: <scalar> = fncallN((&f), ..);` / `= callptr((&f), ..);` — the callee `&f`
+  inside parentheses, `f` returning a struct over 8 bytes (not `Str`), `<scalar>` any annotation that names no struct —
+  is "cannot initialise 'n: i64' from 'f', which returns the struct 'P3' - declare 'n: P3' or bind a field", as the
+  unwrapped `fncall1(&f, ..)` has been since 6.7.12. It compiled and faulted (exit 139 on x86_64). Declare the struct
+  (`var p: P3 = fncall1((&mk3), 5);`) and read its field, or write `fncall1(&mk3, 5).a` (RC-9).
+- Stops compiling: at top level, `var G: <scalar> = fncallN((&f), ..);` (it read the struct's first field) and
+  `var G: <struct over 8 B> = fncallN((&f), ..);` (it faulted) are refused as the unwrapped `&f` is — the scalar with
+  the words above, the struct "'f' returns a struct by value, and a struct result needs storage in a fn's frame — call
+  it inside a fn". Move the call into a fn.
+- Starts working (no change needed): inside a fn, a wrapped `&f` callee's struct or vector result reaches a
+  declaration, an assignment, a field store, a by-value / `*T` / `*V` argument, `return`, an untyped receive and a
+  value-form vector local, as the unwrapped spelling does. Through 6.7.12 these faulted (139 on x86_64 / aarch64, a cx
+  guest error, exit 5 on Windows) or were refused; the 6.7.12 workaround — write `&f` unwrapped — still works.
+- Unchanged: a callee held in a variable, wrapped or not (`callptr((fp), 5)`), is one word; an 8 B result is its word.
+
+**RC-2 — `var x = (mk1());` binds an 8 B struct, a wrapped `: f64` call an f64 (no new decision: 6.7.10's decision 12 / 6.7.11's D42)**
+- Changes what compiles: `var x = (mk1());` (also `((mk1()))`, a generic `(mkg(..))`) in a fn, with `mk1` returning a
+  struct of 8 bytes or less, now declares `x` of that struct, as `var x = mk1();` does. Through 6.7.12 `x` was an
+  untyped word. An arithmetic operator on `x` (`x + 1`, `x * 2`, …) now dispatches the struct's operator fn (`P1_add`,
+  `P1_mul`, …) and is refused when there is none (the "undefined function 'P1_add'" warning, then "refusing to emit
+  binary with 1 reachable undefined function(s)"); it computed on the word (`x + 1` was 34 for a 33). Write the field
+  (`x.a + 1`), or annotate `: i64` to keep the word (`var x: i64 = (mk1());`).
+- Changes what it computes: `var x = (f());` with `f` declared `: f64` is now an f64, as `var x = f();` is: `x + 1.5`
+  adds floats (it added the bit patterns, with a kind-2 warning), and `x + 1` is a kind-1 f64 add with its warning.
+- Starts working: `x.a` on such a binding (it was "no struct type in scope for 'x'").
+- Unchanged — still the word: `return x;` from an `i64` fn, `x == 33`. Over 8 B the wrapped receive is 6.7.11's; a
+  wrapped dyn call stays refused (`var x = (pass(o));`). Not yet (filed): a wrapped `: Str` call (`var s = (mks());`)
+  is still an untyped word — drop the parentheses; `var a = (f()) * 2.0;` is still untyped — drop the parentheses.
+
+**RC-4 — a comparison, `&&` / `||` and `& | ^ % << >> >>>` give an integer whatever their right operand (D12 (a), the user 2026-10-15)**
+- Changes what it computes: with an integer left operand and an `f64` / `f32` right operand, a comparison, an `&&` /
+  `||` link and `& | ^ % << >> >>>` now give an integer. `(n < x) * 3` is 3 (it was 0, the next operator taking the f64
+  arm, with a false kind-1 warning); `(n & x) * 3` multiplies integers. An expression like `(n & x) + 1.0`,
+  `(n % x) * 2.0` or `(n < x) + 0.5` is now an integer operation followed by a kind-2 mix (and its warning), where it was
+  an f64 operation on the integer result's bits. Write the float side explicitly (`f64_from(n % k) * 2.0`).
+- Unchanged: `+ - * /` keep an f64 right operand's type (kind 2); an f64 LEFT operand behaves as before.
+
+**RC-5 — `var c = f() < 1.0;` with a `: f64` leading call binds an integer (no decision needed)**
+- Changes what it computes: an untyped `var c = f() <cmp> ..;` (`<`, `==`, `<=`, `>=`, `f() > 0.1 && k == 1`) with `f`
+  declared `: f64` now binds the integer 0 / 1, not an f64: `-c` is -1 for true (it flipped the sign bit:
+  0x8000000000000001), and `0 - c` no longer warns. Code that used c's f64 type was reading a 0 / 1 as float bits.
+- Unchanged: `var x = f() * 2.0;` and `var x = f();` are f64s.
+
+**RC-6 — a method or operator result over 8 B into an annotation that names no struct is refused (D13 (A), the user 2026-10-15)**
+- Stops compiling: `var x: <scalar> = s.m(..);` or `var x: <scalar> = a + b;` (an overloaded operator fn), with the
+  method or the operator fn returning a struct over 8 bytes (not `Str`), `<scalar>` any annotation that names no struct
+  (`i64`, `u8`, `f64`, `bool`, `cstring`, an enum, …), direct or in parentheses, through a generic method, in a closure
+  or a chain, in a fn or at top level (the declaration zone and after the first statement): "cannot initialise 'x: i64'
+  from 'Q_mk', which returns the struct 'Q' - declare 'x: Q' or bind a field" (a method by its compiler name). It kept
+  the struct's first word narrowed to the annotation (`var y: u8 = a + c;` held 77 of 333); a `: f64` read the word as
+  a float; a `: cstring` or an enum received the struct behind its annotation; a `: bool` was refused as "not a bool".
+  Declare the struct (`var x: Q = s.m();`) or bind the field you want (`var x: i64 = s.m().a;`).
+- Unchanged: a struct of 8 bytes or less and a `Str` keep their one word; an untyped receive and a struct annotation
+  take the struct. Not judged yet (filed): the ASSIGNMENT `x = s.m();` / `x = a + c;` / `x = mkp();` into a scalar
+  still stores the first word silently — write the field.
+
+**RC-7 — a by-value struct over 8 B into a pointer annotation is refused in a fn (D14 (A), the user 2026-10-15)**
+- Stops compiling: inside a fn, `var p: *T = f(..);` — or `= s.m(..)`, `= a + b`, `= fncall1(&f, ..)`, wrapped or
+  generic — with the result a struct over 8 bytes and `*T` any pointer annotation (`*P2`, `*i64`, `*u8`, `*T` in a
+  generic fn): "cannot initialise 'p: *P2' from 'mkp', which returns the struct 'P2' - declare 'p: P2' and take `&p`".
+  It compiled with only "assigning non-pointer to typed pointer" and held the struct's first field as an address (`p.b`
+  faulted: 139 on x86_64 / aarch64, 14 on cx, 5 on Windows). Write `var s: S = f(..);` and use `&s`.
+- Unchanged: a struct of 8 bytes or less still stores its word, with the warning; `p = mkp();` into a `*P2` local copies
+  through it. Not judged yet (filed): at top level `var P: *P2 = mkp();` after the first statement still compiles under
+  the warning and faults — move it into a fn, or declare the struct and take its address.
+
+**RC-11 — the typed-pointer warning at every `*T` site; a literal `0` exempt (D18 (a), the user 2026-10-15)**
+- A warning only: nothing stops compiling, and no binary or exit code changes.
+- New warnings: "assigning non-pointer to typed pointer" now fires for a declaration-zone `*T` global given a
+  non-pointer (`var P: *i64 = SOME_INT;` before the first top-level statement, `= x + 1`, `= 3`) and for an assignment
+  of a non-pointer to a `*T` local or a `p: *T` parameter of a scalar `T` (`p = x;`, `p = 3;`, `p = load64(q);`). Give
+  the value a pointer type (a `: *T` fn, `&x`), or drop the `*T` annotation if the slot is not a pointer.
+- Gone: `var p: *T = 0;`, `p = 0;` and `G = 0;` (the literal `0` alone, a null pointer) no longer warn anywhere. `0 - 0`
+  and `(0)` still do.
+- ⚠ A string literal into a `*u8` now warns at the new sites too (`t = "xyz";`, the zone `var s: *u8 = "abc";`), as
+  the in-fn declaration already did; the code is right (filed as a false positive).
+
+**RC-12 — a closure's capture of a narrow scalar local reads its value (no decision needed)**
+- Changes what it computes: a closure that reads a captured `i8` / `i16` / `i32` / `u8` / `u16` / `u32` local now gets
+  its value, sign-extended for a signed type: a captured `i8` holding -3 reads -3, not 253 (65533 / 4294967293 at 16 /
+  32 bits), and a positive one no longer carries the slot's stale upper bytes (-249 for 7 on aarch64 / cx). Code that
+  masked the read (`b & 0xFF`) gets the same result; code that used the raw word was reading garbage on aarch64 / cx.
+
+**RC-13 — in a closure, a `var`'s initializer reads the enclosing name it declares (D35 A, the user 2026-10-15)**
+- Changes what it computes: in a closure whose `var x = x ..` (or `var x: T = x ..`, `for (var x = x; ..)`, or a
+  destructure's first name `var x, y = f(x);`) shares its name with an enclosing local, the initializer now reads that
+  local (and captures it), where it read a same-named GLOBAL: a different value (the filed repro 101 → 6).
+- Stops compiling: such a closure in a translation unit without lib/alloc.cyr, which compiled only because the read went
+  to the global (or was refused "undefined variable 'x'" without one), is now refused as a capture — 'a capturing
+  closure needs include "lib/alloc.cyr" for its heap env'. Include lib/alloc.cyr and call `alloc_init()`, or rename the
+  closure's local.
+
+**No block — refused source now compiles, or a message changes (nothing that compiled does anything else):**
+- **RC-3:** a 9-16 B method or operator result in parentheses (`HE { 7, (q0.dupe()), 8 }`) and a wrapped struct-typed
+  field (`(h.q)`) are nested-literal elements; they were "unexpected '}'". A wrapped struct NAME `(q0)` is still refused
+  (filed) — drop the parentheses.
+- **RC-8 (D15 (a), the user 2026-10-15):** `var a: dyn Shape = fncall1(&mkd, &q);` (callptr, the callee or the call
+  wrapped) forms the dyn, as `mkd(&q)` does; it was refused. A callee held in a variable stays refused.
+- **RC-9 (D16 (a), the user 2026-10-15):** `fncall1(&mk3, 5).b`, `callptr(&mk3, 1).dbl().c`, `fncall1(&gp, 5).b = 40;`
+  and the statement `fncall1(&mk3, 5).tot();` work, as `mk3(5).b` does; they were "expected ';', got '.'". A variable
+  callee's `.b` is now refused by name ("its callee is a value, not `&f`, so the result is a word"). Not yet (filed):
+  `callptr(&gp, 5).b = 40;` is "expected ';', got '='" — write `fncall1(&gp, 5).b = 40;`.
+- **RC-10 (D17 (a), the user 2026-10-15):** `H { 7, (pass(o)), 8 }` takes the dyn element as the unwrapped call does;
+  it was refused twice. `var x = (pass(o));` stays refused.
+- **RC-14:** a nested closure literal's parameters are its own — `|n| { var g = |m| m + 1; .. }` beside an enclosing `m`
+  builds without lib/alloc.cyr (it was refused), and a closure that captured needlessly builds no heap env (its value is
+  a bare fn pointer, dispatched the same way).
+- **RC-15:** the captured-name refusal's fix-it reads `` (`var x_l = x;`) ``, where it always named the local `y`. A
+  tool that matched the old text must match the new one.
+
+#### Language — vector values (the vectors lane)
+
+The decisions are the user's at the 6.7.13 open (2026-10-15, D29 – D34, each A); "6.7.12's D27" is the 6.7.12 open's
+(a vector value into a `*V` parameter is an address; a vector into another pointer kind is refused by name). Each block
+names its CHANGELOG [6.7.13] bite.
+
+**VC-2 — a value-form `v: f32v8` parameter is its 32 bytes (no decision: a codegen fix)**
+- ABI: a fn with a `v: f32v8` parameter, called from C or through `fncallN`, now takes it as a `v: f64v4` parameter is
+  taken — two XMM registers (SysV), two V registers (aarch64), four cx slots, a pointer to a 32-byte copy on Win64 —
+  where it took one integer register. A caller outside cyrius's own direct calls passes it that way, or the fn takes
+  `p: *f32v8` (a pointer, one word) instead. No in-tree user: lib/simd.cyr's f32v8 wrappers are `_ptr` forms.
+- Stops compiling, every target: an argument to a `v: f32v8` parameter that is not an f32v8 — a scalar or a literal
+  (`lanes8(5)`), an f64v4 local ("value-form SIMD arg type mismatch (callee expects f32v8)"), `&e` (off Windows). Through
+  6.7.12 each compiled — the parameter was one integer word — and the callee read past it (exit 0 for the measured
+  repros on x86_64). Pass an f32v8 local or a call declared to return one. On Windows `lanes8(&e)` still compiles and now
+  reads the vector (it read 0).
+- Stops compiling, Windows only (the other targets already refused it): an f64v2 / f32v4 / integer-vector / f32v8 local
+  passed to a `v: f64v4` parameter. Pass a local of the parameter's type. (A 16-byte value-form parameter is still
+  unchecked on Windows — filed, 6.7.14.)
+- Stops compiling: `async fn f(v: f32v8)` — as every value-form vector parameter of an async fn already was ("pass a
+  pointer to it").
+- Stops compiling: a program's own `struct f32v8 { .. }` used as a VALUE parameter type is now the vector type ("SIMD
+  vector has no named fields"), as `struct f32v4` / `f64v2` / `f64v4` already were. Rename the struct; `*f32v8` to such
+  a struct is unchanged. (Filed as the user's call: such a struct is a struct as a local and the vector as a parameter.)
+
+**VC-3 — an explicit-instance vector call is a call by name; a vector annotation is never dropped (no decision: 6.7.11's D32, a call declared to return the vector)**
+- Stops compiling (each compiled to a dropped type or a wrong value), with `fn mkg<T>(a: T, b: T): f64v2`:
+  `var v: f64v4 = mkg<i64>(..)` and `var x: i64 = mkg<i64>(..)` ("vector return type does not match the declared
+  type"); `x = mkg<i64>(..)` into a scalar or another vector's local (".. the assigned variable"); `var v: f64v2 =
+  idg<i64>(5)` with a generic returning a scalar ("a value-form vector local is initialised only from .."). Each is what
+  the same source with a non-generic call already met. Declare the local with the type the generic returns, or bind a
+  scalar from it explicitly (`load64(&v)`).
+- Behaves differently: an unannotated `var v = mkg<i64>(..)` is now an `f64v2` local; it was one word (the declaration
+  dropped the type), so `v + 1` read 1 on x86_64 where it now reads lane 0 + 1. A program that used `v` as a word now
+  uses a vector local's value / operator rules — write `load64(&v)` for the first lane's bits.
+- Starts working (no change needed): the declaration and the assignment receive the whole vector (`load64(&v + 8)`
+  read 0 on x86_64 / aarch64, 154 on cx, 195 on Windows), `return mkg<i64>(a, b)` from a `: f64v2` fn, and
+  `rd(mkg<i64>(42, 7))` into a `p: *f64v2` parameter (it faulted).
+
+**VC-4 — a vector method result, an untyped `var v = callptr(&f, ..)` and `return callptr(&f, ..)` are the vector (D29, the user 2026-10-15)**
+- Behaves differently: an unannotated `var v = callptr(&f, ..);` / `var v = fncallN(&f, ..);` — the whole
+  initialiser, the callee written `&f`, `f` declared to return a vector — is now that vector's local, as `var v =
+  f(..);` is. It was one word: on x86_64 and aarch64 the integer return register (0 in the measured repro), on cx and
+  Windows lane 0. A program that used `v` as a word (`v + 1`, `v == 0`, `raw(v)` into an untyped parameter) now uses a
+  vector local: `raw(v)` passes lane 0's bits (41 where it passed 0 on x86_64), `v + 1` is lane 0 + 1, and `lanes(v)`
+  into a value-form parameter now compiles (it was refused on x86_64 / aarch64 / cx and faulted on Windows). If the word
+  was meant, declare it: `var w: i64 = load64(&v);`. Through a callee held in a variable (`callptr(fp, ..)`) the
+  declaration stays one word.
+- Starts compiling (was refused by name): a vector METHOD result into a vector local (`var v: f64v2 = s.mv();`,
+  `v = s.mv();` — on Windows the local's address is the method's hidden result pointer); `return callptr(&f, ..)` /
+  `return fncallN(&f, ..)` from a vector fn. A method declared to return another vector is refused as a by-name call is.
+- Not covered yet (filed, 6.7.14): an unannotated `var v = s.mv();` still binds one word (wrong lanes,
+  silently), `var x: i64 = s.mv()` compiles, `return s.mv();` is refused — annotate a method receive (`var v: f64v2 =
+  s.mv();`).
+
+**VC-6 — a vector call result into a value-form vector parameter is passed; Windows refuses a word there (D30, the user 2026-10-15)**
+- Stops compiling, Windows only (x86_64 / aarch64 / cx already refused each): a word passed to a value-form vector
+  parameter (`fn lanes(x: f64v2)`). A scalar local or a literal (`var x = 5; lanes(x)`, `lanes(5)`) faulted there. A
+  pointer word holding a vector's address — `var pv: *f64v2 = &w; lanes(pv)`, `var p = &w; lanes(p)`,
+  `lanes(load64(&pv))` — RAN there (42 under wine on the 6.7.13 lane base): Win64 passes the parameter by address, so
+  the callee copied the vector the word pointed at. Pass the vector local, `lanes(w)`, which every target accepts; `&w`
+  is still accepted on Windows only (filed: the user's call which way).
+- Stops compiling, Windows only: a closure's captured vector passed to a value-form parameter, `var c = |k| lanes(b) +
+  k;` — it ran there (42), and x86_64 / aarch64 / cx refused it. Copy the capture into a local inside the closure first
+  (`var c = |k| { var w: f64v2 = b; return lanes(w) + k; };`). (Whether a capture should be accepted as the local is
+  filed for the user.)
+- Message change, x86_64 / aarch64 / cx: a value-form argument that is no local and no vector call is now refused on one
+  line — "a value-form vector argument to 'lanes' is a local of its type or a call declared to return it (by name, a
+  method, or fncallN / callptr with the callee written `&f`) - got `5`" — where "value-form SIMD arg: IDENT not found as
+  a local" / "must be a local IDENT (..)" and a cascaded "expected ';'" stood. A tool matching the old text re-matches.
+- Starts compiling: a vector call result into a value-form parameter — `lanes(mkv(4, 2))`, `f64v2_add(a, mkv(3, 4))`,
+  `lanes(s.mv())`, `mkg<i64>(..)`, `fncallN(&f, ..)` / `callptr(&f, ..)`; the workaround (bind it to a local first)
+  still works. ⚠ On x86_64, with a callee the compiler replays inline (a small fn, or `#inline`) taking one vector,
+  `lanes(callptr(&f, ..))` / `lanes(fncallN(&f, ..))` reads a wrong first lane (found after the lane; see CHANGELOG
+  VC-6) — bind the call to a local first there.
+- Unchanged on Windows (filed): `lanes(&w)`, a parenthesised argument `lanes((v))`, a struct local `lanes(p)` and an
+  identifier-led expression `lanes(q + 1)` still compile there (the last reads garbage), and `lanes(*pb)` compiles and
+  faults — the other targets refuse each.
+
+**VC-7 — a vector call result or `*pv` into another pointer kind, and a vector into a by-value struct parameter, are refused (D31, the user 2026-10-15)**
+- Stops compiling (each faulted or read a wrong value): a vector call result — by name, a method, an explicit instance,
+  `callptr(&f, ..)` — or a `*pv` dereference passed to a `*S` / `*i64` / `*u8` / `**T` parameter: "cannot pass 'mkv' to
+  a parameter that is not a pointer to its vector type in a call to 'rp'" (naming the callee, or `*pb`). Pass a pointer
+  of the right type (`&b`, `pv`) if the callee really reads the vector's bytes through it, or give the parameter the
+  vector's own pointer type (`p: *f64v2`).
+- Stops compiling: a vector local, call result or `*pv` passed to a by-value struct parameter of any size ("cannot pass
+  'b' to a by-value struct parameter in a call to 'bv' - a vector is not a struct") — `Str` too, when lib/str.cyr's
+  `struct Str` is in scope. On Windows `bv(b)` with `p: Pt` (16 B) passed `&b` by accident and RAN; it stops there too.
+  Copy the lanes into a struct and pass that.
+- Not covered yet (filed): a `*V` dereference spelled other than `*name` — `ri(**ppb)`, `ri(*gp(pb))`, `ri(*h.pv)`,
+  `ri(*GPV)`, `ri(*(pb + 0))`, `ri(*&b)` — into `*i64` / `*u8` / `**T` still compiles and faults.
+
+**VC-8 — a closure's captured vector meets the vector local's argument rules (D32, the user 2026-10-15)**
+- Stops compiling (each ran: the capture's address was passed unchecked, 42 on every target): inside a closure, a
+  captured vector passed to a pointer of another kind (`*S`, `*i64`, `*u8`, `**T`) — "cannot pass 'b' to a parameter
+  that is not a pointer to its vector type in a call to 'ri' - pass &b for its address" — to a `*V` of another vector
+  type (A2's words), or to a by-value struct parameter (D31's words). Pass `&b` (a plain pointer converts freely), or
+  copy the lanes. A captured vector into a `*V` of its own type is unchanged: it passes the captured copy's address.
+
+**VC-9 — a struct value into a `*V` parameter is refused (D33, the user 2026-10-15)**
+- Stops compiling (each ran, reading the struct's bytes as the vector): a struct value passed to a `*f64v2` / `*f32v4` /
+  .. parameter — a local, a call or method result, `*ps`, a global, a closure's capture, parenthesised or not — "cannot
+  pass 's' to a parameter that is a pointer to a vector type in a call to 'rd'". Pass `&s` (or a `*S`), the explicit view
+  of its bytes. A struct FIELD (`rd(w.s)`) is still accepted silently (filed).
+
+**VC-11 — a dereference through `&` or `**` is the value it names (no decision: the source names the value; `**pps` follows D9 (a))**
+- Stops compiling (each faulted): `take(**ppq)` of a `**Q3` into a `*P3` parameter ("cannot pass 'ppq' to a parameter of
+  a different struct type in a call to 'take'"); `rd(*&f)` of another vector type into a `*V` (A2's words); `rp(*&b)` of a
+  vector into a pointer of another kind (D31's words). Pass a pointer of the parameter's type.
+- Starts working (each faulted): `rd(*&b)` / `rd(*(&b))` into a `*V` pass `&b`; `take(**pps)` into a `*S` passes `*pps`;
+  `take(**pp)` into a by-value struct over 8 B passes the struct. `&b` itself is still a byte pointer (`&b + 8` is
+  lane 1).
+
+**No block** — newly compiling shapes, a crash fixed into the right answer, or a message on code that never compiled:
+- **VC-5:** `rd(s.mv(42, 7))` into a `*V` parameter passes a temporary's address (it faulted).
+- **VC-10 (D34, the user 2026-10-15):** `var v: V = *p;` / `v = *p;` with `p: *V` compile and copy the vector (refused
+  since 6.7.11). Message change: a `*q` of another vector type into a vector local now reads "cannot copy 'q' into a
+  variable of a different struct/vector type: 'v'" (was the receive refusal "got `*q`"). Not covered yet (filed):
+  `return *p;` from a vector fn is refused, and an unannotated `var v = *p;` binds one word silently — annotate it.
+- **VC-12:** the vector local's refusal text — its accepted list gains "or a dereference of a pointer to its type
+  (`*p`)", and the out-pointer tail appears only for a callee held in a variable (`callptr(fp, ..)`); a tool matching the
+  whole 6.7.11 / 6.7.12 line re-matches. A call to a missing fn (`var v: f64v2 = f64v2_splat(1.0);` without the include)
+  is reported by the undefined-function diagnostic again, and under `--allow-undef` builds and traps at the call (132), as
+  through 6.7.10.
+- **VC-1, VC-6r, VC-5r, VC-6r2:** a gate floor, a one-line refusal on Windows inside this release, a comment, docs.
+
+#### The standard library — Windows `xflock` (the stdlib lane)
+
+**LIB-1 — Windows `xflock`: a re-lock to the mode the handle holds keeps the lock**
+- Windows only. `xflock(fd, LOCK_SH)` / `xflock(fd, LOCK_EX)` (with or without `LOCK_NB`) on a handle that already holds
+  that mode now returns 0 and keeps the lock, as `flock(2)` does. Under 6.7.12 the lock was dropped and re-taken, so a
+  handle waiting for it could get in between (patra lost a second handle's acknowledged writes that way), and a re-lock
+  with `LOCK_NB` could fail -11 and leave the handle holding nothing.
+- Unchanged: a mode change (SH ↔ EX) still drops the old lock first, then takes the new one — flock's conversion, not
+  atomic (a waiter may get in, and `LOCK_NB` may then fail -11). `LOCK_UN` of a lock not held is still 0; the other
+  results are 6.7.12's.
+- A held lock now also locks one byte beside the sentinel (2^63 − 1): byte 2^63 − 2 while the handle holds `LOCK_EX`,
+  byte 2^63 − 3 while it holds `LOCK_SH` — never the file's data. A lock taken by a 6.7.12-built process still excludes
+  on the shared sentinel.
+- **Migrate:**
+  - Code that follows flock's contract needs no change; patra needs none (it relied on that contract all along).
+  - Code that re-locked to let a waiter through (flock never allowed that) must `LOCK_UN` first.
+
+No block for LIB-1r (a gate script).
+
+#### Folds — patra 1.16.3, bayan 1.9.0, sandhi 1.13.1
+
+Each fold is byte-identical to its tag; its own CHANGELOG is the full record.
+
+**bayan 1.6.0 → 1.9.0 — csv, json, yaml and cyml answers change (bayan's "What to re-check" notes)**
+- **csv (1.7.0).** `bayan_csv_parse_line` returns one more field for a line ending in a comma (`a,` is two fields), no
+  longer keeps the line's own CR, LF or CRLF in its last field, and keeps the text after a closing quote in that field
+  (`"a"b,c` is `ab`, `c`). `bayan_csv_write_line` ends a record in **CRLF**, not LF, and writes a row of one empty field
+  as `""`; `bayan_csv_escape` quotes a field holding a CR. Drop any code that compensated for the old answers (a
+  trailing `\n` stripped from the last field, a column re-added). 1.7.1: the csv entry points return 0 on a refused
+  allocation — never a short row, a fault or an exit.
+- **json (1.7.0).** `bayan_json_build` writes a parsed number, `true`, `false`, `null`, object or array unquoted, as it
+  was read, and escapes a hand-built pair's key and value. **A pair is 24 bytes (`JSON_PAIR_SIZE`), up from 16**: code
+  that allocated a pair itself, or assumed its size, must change. Pairs read through the accessors are unaffected.
+- **yaml (1.8.0).** A quoted value, key or flow element comes back decoded (`"a\nb"` holds a newline, `"C:\\tmp"` one
+  backslash): remove any code that decoded bayan's output itself, or it decodes twice. An escape YAML does not define,
+  a malformed `\x` / `\u` / `\U`, or a code point past U+10FFFF / a surrogate is now refused; duplicate keys are
+  compared decoded.
+- **cyml (1.7.0 / 1.8.0).** Markers and `---` delimiters are whole lines wherever they fall (two adjacent `[[entries]]`
+  lines are two entries; a `---` beside a marker or after a blank first line is a delimiter; a last line without its
+  newline still counts), and a CRLF document parses into its entries (it gave no entries and one block of header text).
+- **markdown (1.9.0, new).** `bayan_markdown_*` (CommonMark 0.31.2, GFM by flag) needs `lib/unicode/categories.cyr`
+  and `lib/unicode/casefold.cyr` before `lib/bayan.cyr` in a hand-written include list; a program that never calls it
+  builds without them (three undefined-function warnings).
+
+**sandhi 1.10.9 → 1.13.1 — no API change for a caller.** A failed serve says why and closes its listen socket; pooled
+servers check their workers; a shared client pool owns a mutex (one HTTP/2 connection used by several threads at once
+is still not safe — sandhi's roadmap); the client and server transports dispatch through traits internally (the
+`SANDHI_CONN_*` record layout is unchanged); pin 6.7.12.
+
+**patra 1.16.2 → 1.16.3 — Windows only.** A contended `xflock` (-11) is read as contended, so a contended `patra_open`
+defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
+a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
 ### 6.7.12
 

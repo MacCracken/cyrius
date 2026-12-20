@@ -1,6 +1,8 @@
-# `lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — open
+# `lib/regex.cyr`: an unbounded repeat over a group that can match empty differs from PCRE2 — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's finds lane (`fa09b6f7b`); 6.7.21 gives the same.
+> ✅ **RESOLVED in v6.7.23** (lane uni, wave 2; UN-4, commit `b59d42c9e`, with the review fixes `0e6c27a26`, `52ae1d9e0`, `8f0bccbb3`. The user picked PCRE2's answers (D8, 2026-12-19): an iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there and keeps its groups. Both filed rows give PCRE2's answer: `(a*)*` over "" has group 1 at 0-0, and `(a??)*` over "a" matches 0-0. A pattern with no such repeat compiles to the same program. The random comparison was repeated with bodies that can match empty: 340,000 cases against PCRE2 10.50, 0 differences. Agent defaults: such repeats nested more than 250 deep are refused (6.7.22 compiled them), and `(?:)*`, `(?:)+` and `(?:){n,}` compile; a bounded repeat of nothing at all, such as `(?:)?`, is still refused. Rows: tests/tcyr/crossos/regex_empty_iteration.tcyr (3,411), three golden rows of regex_one_pass.tcyr re-derived from PCRE2, and the nine mutants of tests/data/mutants/regex.txt. CHANGELOG [6.7.23])
+
+**Status:** ✅ **RESOLVED in v6.7.23** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-18 on 6.7.22's finds lane (`fa09b6f7b`); 6.7.21 gives the same.
 **Placement:** 6.7.23 — the regex engine (uni lane, wave 2, unit U2; placed at the 6.7.23 open, 2026-12-19) — never 7.x.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D8 — Yes, PCRE2's answers.
 **Discovered:** 2026-12-18, by 6.7.22's lane finds (f6, a repeated group's number), comparing 24,000 random patterns

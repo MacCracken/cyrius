@@ -3,7 +3,7 @@
 #
 # `#inline` took 2 parameters, none a pointer, and one straight line of 32 tokens, so a NaN-aware max, an upwind
 # difference, a clamp, a range check, a Horner step, a method's unchecked load and every out-pointer vector helper stayed
-# a call (issues/2026-11-11-inline-refuses-small-numeric-helpers.md). It takes 6 parameters, `*T` ones included, and 64
+# a call (issues/archived/2026-11-11-inline-refuses-small-numeric-helpers.md). It takes 6 parameters, `*T` ones included, and 64
 # tokens with `if` / `elif` / `else`, early `return`s and locals. Each helper here has a plain twin (`_n`) of the same
 # text, and each row compares the two on every input pair, bits and all: NaN, -0.0 and the infinities included. What a
 # replay can get wrong that a call cannot is below them: an early return with operands pending, a local that must start

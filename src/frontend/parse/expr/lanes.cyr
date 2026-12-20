@@ -36,7 +36,7 @@ fn _lane_at(S, i, z): i64 {
 # ⛔ 6.7.23 — A LANE IS READ FROM THE FRAME, NOT THROUGH THE VECTOR'S ADDRESS. `load64(&v + 8)`, what every lane reader in
 # lib/simd.cyr is, took v's address, added to it and loaded through it; and an inlined reader's `v` was a copy of the
 # caller's vector made for that one word, two 16-byte loads and two stores for an f64v4
-# (issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). The word is at a known place in the frame:
+# (issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md). The word is at a known place in the frame:
 # one load. A parameter the body has not written is read in the caller's variable, as a vector builtin reads it
 # (`_prov_calm`), so its copy is dead and goes. The address is not taken, so it costs the fn no tail call.
 # `typ` is the load's token, the cursor on it. 1 = done. x86; elsewhere, and for any other address, the ordinary load.
@@ -74,7 +74,7 @@ fn _lane_ld(S, typ): i64 {
 # parameter of
 # this fn is read from its slot, a written 0 takes no code, and one value in every lane is a broadcast from rax.
 # Anything else (a lane left out, out of order, of another width) is the stores it was. x86.
-# issues/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
+# issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
 var _lb_li = 0 - 1;   # the vector whose stores are being parsed; -1 = none
 var _lb_nx = 0;       # the token its next store starts at
 var _lb_k = 0;        # that store's lane
