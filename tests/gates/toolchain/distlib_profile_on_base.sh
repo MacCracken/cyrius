@@ -25,7 +25,8 @@
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
 #        build and a consumer of the two bundles both print 5
 #   R1b  a base with a leaf (vec) and a profile that includes it too and adds one (string): the profile's
-#        sidecar and requires block name string alone; a consumer of the two bundles runs
+#        sidecar and requires block name string alone; a consumer of the two bundles runs; `distlib --check`
+#        then reads the profiles current, checked behind the COMMITTED base (alone, their sidecars differ)
 #   R2   a name neither the profile nor the base defines: exit 1, the 6.7.24 CLI's words (below), no line
 #        about the base bundle
 #   R2b  a profile on the base with a syntax error: the 6.7.24 CLI's words — the second check's own messages
@@ -50,7 +51,8 @@
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
 # the base's leaves left out of the unit; the embed refusal judged on the alone check's names; the dropped check's
 # words said; no retry after an alone verify that names no symbol (the trigger, and the flag the verify sets);
-# the alone verify's words unsaid when its check stands, and said when the base-bundle check stands.
+# the alone verify's words unsaid when its check stands, and said when the base-bundle check stands; --check
+# blind to the committed base bundle.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -62,6 +64,7 @@
 # mutant: nosym_unset cbt/commands/distlib/targets.cyr _distlib_target_collect "        _dl_vnosym = 1;\n" => "" -> "R8: a profile using the base's Err.E_BAD: distlib --all exited"
 # mutant: alone_verify_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "            _distlib_quiet_say(qab, qan);\n" => "" -> "R8b: the alone verify fails both ways: the output"
 # mutant: alone_verify_said cbt/commands/distlib/distlib.cyr cmd_distlib "            _err_count = e0;   # the alone check's words are dropped: what they named is not this run's error\n" => "            _distlib_quiet_say(qab, qan);\n" -> "R8: a profile using the base's Err.E_BAD: distlib --all said the alone verify's words"
+# mutant: check_no_base cbt/commands/distlib/distlib.cyr _distlib_profile_base "if (file_exists(bp) == 1) { return bp; }" => "if (file_exists(bp) == 99) { return bp; }" -> "R1b: distlib --check"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -198,7 +201,16 @@ if [ "$rc" = 0 ]; then
     rc=0; "$C2/build/c2" || rc=$?
     [ "$rc" = 41 ] || fail "R1b: a consumer of dist/bp2.cyr + dist/bp2-extra.cyr exits $rc, not 41"
 else fail "R1b: a consumer of the two bundles does not build (exit $rc): $(grep error "$W/o" | head -1)"; fi
-[ "$FAIL" = "$x" ] && echo "  ok R1b: a profile on a base with leaves names only the leaf it adds (string, not the base's vec), and a consumer of both runs"
+# --check checks such a profile behind the COMMITTED base bundle: here its sidecar (string) differs from the
+# alone one (vec string), so a --check that read it alone would call it STALE.
+rc=0; run "$B" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qx '  current: dist/bp2-extra.cyr' "$W/o" && grep -qx '  current: dist/bp2-bare.cyr' "$W/o" \
+    || fail "R1b: distlib --check after --all does not read dist/bp2-extra.cyr and dist/bp2-bare.cyr current (exit $rc): $(grep -E 'STALE|error' "$W/o" | head -1)"
+for p in extra bare; do
+    grep -qF "  dist/bp2-$p.cyr does not compile alone: checked behind the base bundle dist/bp2.cyr (committed), $NOTE_TAIL" "$W/o" \
+        || fail "R1b: distlib --check did not check dist/bp2-$p.cyr behind the committed base bundle"
+done
+[ "$FAIL" = "$x" ] && echo "  ok R1b: a profile on a base with leaves names only the leaf it adds (string, not the base's vec), a consumer of both runs, and --check reads it current behind the committed base"
 
 # ── R2 / R2b: compiles neither way — the 6.7.24 CLI's words ─────────────────────────────
 # Its output (the cyrius.lock line, which counts the resolved stdlib, left out), measured 2026-12-20.
