@@ -4,6 +4,26 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- **`lib/sync.cyr`, `lib/sync_macos.cyr`: an uncontended `mutex_lock` / `mutex_unlock` pair is four to six times faster on x86_64**
+  (the user, 2026-12-19). The Linux and macOS mutex put an `atomic_fence` (`mfence`) beside each `atomic_cas`, which is a
+  `lock cmpxchg` there and already a full barrier; 6.7.21's Windows mutex leaves it out. The five fences are now aarch64's alone,
+  where the generated code is unchanged. A pair went from 44 to 8 ns on a Ryzen 7 5800H and from 68 to 16 ns on a Ryzen AI 9 HX PRO
+  370. Found there: `crossos/sync_mutex_contended` allows a pair two bare CAS plus half a syscall, and the fences alone cost more than
+  that where a syscall takes 60 ns. `sync_mutex_three_state.sh` axis 8 pins both halves, with four declared mutants.
+
+### Fixed
+- `scripts/bench-history.sh` and three gates sorted by the caller's locale: under `LANG=en_US.UTF-8` `BENCHMARKS.md` got its `str`
+  section twice and the gates read a correct tree as RED. Every such sort is `LC_ALL=C`; `bench_history_size_rows.sh` row R6.
+- Two timing gates ran under their own too-fast floor on a faster CPU (`simd_valueform_no_avx_transition.sh`,
+  `tls13_key_share_scan_linear.sh`): longer fixtures, the same bounds.
+
+### Docs
+- `docs/development/dev-tools-linux.md` lists what three sets of gates need and it did not name: `qemu-system-aarch64`, `rustup`, an
+  installed cyrius older than 6.6.4.
+
 ## [6.7.24] — 2026-12-19
 
 **The v6.7.x closeout** ([cycle-discipline.md](docs/development/cycle-discipline.md)'s checklist, one light pass an item; its ledger

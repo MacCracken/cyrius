@@ -1,0 +1,28 @@
+# The global allocator's spinlock still runs two `mfence`s on x86_64 — open (performance)
+
+**Status:** 🔴 **OPEN**, read on `ef1785ed2`, x86_64, 2026-12-19.
+**Placement:** 6.8.0 — with [the three refactors that change the compiler's bytes](2026-12-19-three-refactors-that-change-the-compilers-bytes.md):
+lib/alloc.cyr is compiler source — never 7.x.
+**Discovered:** 2026-12-19, by the review of the mutex's fences (CHANGELOG [6.8.0]).
+**Severity:** Low. Correct, only slower, and only in a program that has started a thread (`_threads_active`).
+
+`_alloc_lock_acquire` (lib/alloc.cyr) calls `atomic_fence()` after its winning `atomic_cas`, and `_alloc_lock_release` before its
+`atomic_store(&_alloc_lock, 0)`, on both architectures. On x86_64 neither orders anything the lock needs: the CAS is `lock cmpxchg`, a
+full barrier, and a plain store is a release under TSO. lib/freelist.cyr's lock dropped the same two for that reason, and lib/sync.cyr's
+mutex did in 6.8.0. One `atomic_fence()` measured 16 ns on a Ryzen 7 5800H and 25 ns on a Ryzen AI 9 HX PRO 370, so every allocation in
+a threaded program pays about 32 and 50 ns.
+
+The comment above `_alloc_lock_acquire` is out of date on both counts: the fence is not "a cheap near-no-op", and the aarch64 CAS is
+ldaxr / stlxr, not "plain ldxr/stxr (NO ordering)" (v6.1.38).
+
+⚠ One difference from the mutex: without the release fence, a store made under the lock may become visible after a later load by the same
+thread. That matters only to a lock-free reader of the allocator's state. The reads of `_heap_ptr` in `alloc_reset` and
+`_poison_is_top` are under the lock; the others were not read.
+
+## Acceptance
+
+- No `atomic_fence()` in the two functions on x86_64; aarch64's generated code unchanged.
+- Every read of the allocator's state outside the lock listed and judged.
+- 8 threads of tagged allocations, 20 runs clean, and the same test RED on a lock whose CAS is a load and a store (both held in a
+  scratch copy on 2026-12-19).
+- Fixpoint, seed-derive, both tracked compilers; the threaded allocation bench before and after.

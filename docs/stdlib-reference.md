@@ -1330,7 +1330,9 @@ chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 The third state is what removes the syscall from the uncontended release path:
 an uncontended lock/unlock pair went **392 ns → 48 ns** (against ~7 ns for a bare
 `atomic_cas`), and that tax compounded through every lock-guarded structure in
-the stdlib.
+the stdlib. On x86_64 the `lock cmpxchg` is the barrier and no `mfence` stands beside
+it (Windows since 6.7.21, Linux and macOS since 6.8.0): **44 ns → 8 ns** on a Ryzen 7
+5800H. aarch64 keeps its explicit fences.
 
 ### async.cyr
 
