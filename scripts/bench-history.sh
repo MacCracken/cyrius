@@ -68,7 +68,7 @@ fmt_bytes() {
 
 render_md() {
     # The last 3 distinct runs (timestamp, commit)
-    RUNS=$(awk -F, 'NR>1 {print $1","$2}' "$HISTORY_FILE" | sort -u | tail -3)
+    RUNS=$(awk -F, 'NR>1 {print $1","$2}' "$HISTORY_FILE" | LC_ALL=C sort -u | tail -3)
 
     RUN1_TS=""; RUN1_C=""
     RUN2_TS=""; RUN2_C=""
@@ -112,7 +112,9 @@ render_md() {
         elif [ -n "$RUN2_C" ]; then LATEST_C="$RUN2_C"
         else LATEST_C="$RUN1_C"; fi
 
-        BENCHMARKS=$(awk -F, -v c="$LATEST_C" '$2 == c {print $4}' "$HISTORY_FILE" | sort -u)
+        # LC_ALL=C: en_US collation ignores the `/`, so `string/…` sorted between the `str/…` rows
+        # and the loop below printed `## str` twice. Gate row R6 of bench_history_size_rows.sh.
+        BENCHMARKS=$(awk -F, -v c="$LATEST_C" '$2 == c {print $4}' "$HISTORY_FILE" | LC_ALL=C sort -u)
 
         CURRENT_GROUP=""
         for bench in $BENCHMARKS; do

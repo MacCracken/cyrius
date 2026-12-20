@@ -19,7 +19,9 @@
 #      bytes, grouped by thousands (999 / 1,000 / 1,000,000 B), each timed row in ms / us / ns
 #      exactly as before, every cell of the size section bytes-shaped and none outside it; the CSV
 #      is left byte-for-byte and nothing but BENCHMARKS.md is written; with no CSV it is refused
-#      by name and writes nothing.
+#      by name and writes nothing. R6: the row order does not follow the caller's locale — one
+#      heading per group under en_US.UTF-8 too (where that locale is installed), and no bare `sort`
+#      in the script on any host.
 #   E  the WHOLE script (every tier) with a stub build/cycc of exactly 4,096 bytes: the console
 #      line release-gate step 5 greps (`size/cycc … 4096 bytes`), one appended `size/cycc_bytes`
 #      row of 4096 and no `size/cc5_bytes` row, the fixture's rows untouched, and BENCHMARKS.md's
@@ -31,7 +33,7 @@
 #      BENCHMARKS.md's committed size section bytes-shaped.
 #
 # MUTATION PROOF (each a scratch root holding this gate, the script and the tree's CSV /
-# BENCHMARKS.md, one of them mutated; all RED, "checks failed"; GREEN 33/33 on the real tree):
+# BENCHMARKS.md, one of them mutated; all RED, "checks failed"; GREEN on the real tree):
 #   m1  the size group routed back through fmt_ns (`FMT=fmt_bytes` dropped)          5
 #   m2  the writer's name back to `size/cc5_bytes`                                     4
 #   m3  fmt_bytes without the thousands grouping                                       5
@@ -39,6 +41,7 @@
 #   m5  --report not recognised (it falls through to a bench run)                     14
 #   m6  the 6.7.10 bench-history.csv (the 417 rows not renamed)                        2
 #   m7  the 6.7.10 BENCHMARKS.md (`| cc5_bytes | 2ms | 2ms | 2ms |`)                   2
+#   m8  a bare `sort -u` for the row list (the script until 2026-12-19)                 2 (1 without en_US)
 set -u
 G=bench_history_size_rows
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -117,7 +120,7 @@ check "R3 no timed row is formatted as bytes" 0 "$other"
 check "R3 the header no longer says size/* is timed" 0 "$(grep -c 'and `size/\*` are timed' "$M" || :)"
 check "R3 the header says size/* rows are byte counts" 1 "$(grep -c '`size/\*` rows are' "$M" || :)"
 cmp -s "$T/fixture.csv" "$R/bench-history.csv"; check "R4 --report leaves the CSV byte-for-byte" 0 "$?"
-check "R4 --report writes nothing but BENCHMARKS.md" "BENCHMARKS.md bench-history.csv scripts" "$(ls "$R" | paste -sd' ' -)"
+check "R4 --report writes nothing but BENCHMARKS.md" "BENCHMARKS.md bench-history.csv scripts" "$(ls "$R" | LC_ALL=C sort | paste -sd' ' -)"
 N="$T/n"
 mkdir -p "$N/scripts" && cp "$ROOT/scripts/bench-history.sh" "$N/scripts/"
 rc=0
@@ -126,6 +129,16 @@ rc=0
 check "R5 --report with no CSV is refused" refused "$rc"
 check "R5 the refusal names the missing CSV" 1 "$(grep -c "error: no .*bench-history.csv" "$T/n.err" || :)"
 check "R5 the refusal writes nothing" "scripts" "$(ls "$N" | paste -sd' ' -)"
+
+# R6 — three groups whose `/`-blind order (str/a, string/b, str/z) splits `str` in two.
+O="$T/o"
+awk -F, 'NR == 1 {print; next} {k = $1 FS $2; if (k != p) {p = k; n = split("str/a string/b str/z", w, " "); for (i = 1; i <= n; i++) {$4 = w[i]; OFS = ","; print $0}}}' "$T/fixture.csv" > "$T/order.csv"
+mkroot "$O" "$T/order.csv" || { echo "FAIL: $G — could not stage $O"; exit 1; }
+if locale -a 2> /dev/null | grep -qiE '^en_US\.utf-?8$'; then loc=en_US.UTF-8; else loc=C; echo "  note: R6 runs under C only — no en_US.UTF-8 on this host"; fi
+rc=0
+(cd "$T" && LC_ALL='' LANG=$loc LC_COLLATE=$loc timeout 30 sh "$O/scripts/bench-history.sh" --report) > "$T/o.out" 2> "$T/o.err" || rc=$?
+check "R6 one heading per group, in order (LANG=$loc)" "str string" "$(sed -n 's/^## //p' "$O/BENCHMARKS.md" 2> /dev/null | grep -E '^str' | paste -sd' ' -)"
+check "R6 no bare sort in the script" 0 "$(grep -vE '^ *#' "$ROOT/scripts/bench-history.sh" | grep -E '(^|[|(;]) *sort( |$)' | grep -vc 'LC_ALL=C sort' || :)"
 
 echo "== E: the whole script, stub build/cycc of 4,096 bytes =="
 E="$T/e"

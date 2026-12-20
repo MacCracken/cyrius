@@ -151,7 +151,7 @@ echo "L — what Debug alone brings"
 runs L1 "a type with no float: neither lib/float_text.cyr nor bayan" 'T { n: 1, s: "x", v: [2] }' \
     "${D}struct T { n: i8; s: Str; v: Vec<i64>; }\n${SHOW}fn m(): i64 { var t: T; t.n = 1; t.s = str_from(\"x\"); t.v = vec_new(); vec_push(t.v, 2); var sb = str_builder_new(); T_debug(&t, sb, 0); return show(sb); }\nsyscall(60, m());\n"
 comp "${D}struct T { n: i8; s: Str; v: Vec<i64>; }\n${D}enum E: union { V(T); W(); }\n${D}enum K { A; }\n$END"
-g=$(CYRIUS_DCE_VERBOSE=1 "$CC" < "$T/r.cyr" 2>&1 > /dev/null | sed -n 's/^  dead: \(.*\)$/\1/p' | grep -E '^(_?(T|E|K)_|_cy_)' | sort | paste -sd' ' -)
+g=$(CYRIUS_DCE_VERBOSE=1 "$CC" < "$T/r.cyr" 2>&1 > /dev/null | sed -n 's/^  dead: \(.*\)$/\1/p' | grep -E '^(_?(T|E|K)_|_cy_)' | LC_ALL=C sort | paste -sd' ' -)
 w='E_debug K_debug T_debug _E_debug_at _K_debug_at _T_debug_at _cy_dbg_at _cy_dbg_end _cy_dbg_esc _cy_dbg_i64 _cy_dbg_i8 _cy_dbg_nl _cy_dbg_ptr _cy_dbg_quote _cy_dbg_str _cy_dbg_top _cy_dbg_vec'
 if [ "$g" = "$w" ]; then ok "L2: the fns written, and no other"; else bad "L2: the fns written are '$g', want '$w'"; fi
 

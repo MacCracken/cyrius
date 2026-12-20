@@ -92,7 +92,7 @@ N=$(wc -l < "$WORK/paths")
 # Guard against a vacuous pass: one entry is sorted by definition.
 [ "$N" -ge 2 ] || fail "only $N lib/ entries locked — too few to test ordering"
 
-sort "$WORK/paths" > "$WORK/paths.sorted"
+LC_ALL=C sort "$WORK/paths" > "$WORK/paths.sorted"
 if ! cmp -s "$WORK/paths" "$WORK/paths.sorted"; then
     echo "  lock is NOT in sorted path order; first divergence:"
     diff "$WORK/paths" "$WORK/paths.sorted" | head -6 | sed 's/^/    /'
