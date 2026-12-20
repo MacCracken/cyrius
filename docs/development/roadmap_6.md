@@ -31,9 +31,8 @@ for the active minor.
 | v6.5.x | Perf / quality: IR substrate, regalloc, SIMD register residency, `: stack` enums | **v6.5.73** (no `.74` — cut in error and re-cut as v6.6.0) |
 | v6.6.x | Value-form `Result`, then repair; the tooling tail (manifest, distlib, `[embed]`) | **v6.6.20** (the closeout, 2026-10-07) |
 | v6.7.x | The language minor (traits, `dyn`, tuples, `const fn`, `bool`, inline arrays and enums, `f32`), its repairs, the stdlib and test-suite passes | **v6.7.24** (the closeout, 2026-12-19) |
-| v6.7.x | **ACTIVE** — the language minor; see [roadmap.md](roadmap.md) | — (opened v6.7.0, 2026-10-07) |
 
-Close numbers are the per-minor max `## [6.Y.N]` heading of the CHANGELOG. **When v6.7.x closes:** add its close
+Close numbers are the per-minor max `## [6.Y.N]` heading of the CHANGELOG. **When v6.8.x closes:** add its close
 number here, and do not copy its detail back.
 
 **Cycle budgeting.** Large minors are the norm (v6.0.x ran to .91, v6.4.x to .86, v6.5.x to .73): read any slot budget
@@ -198,8 +197,9 @@ conflict with it (the user, 2026-12-19: "a couple of repairs can be included, sh
 work"): one that changes a backend the port is being written against waits for the repair releases.
 
 **Re-homed 2026-10-01 (user)** behind the v6.7.x language minor — the third deferral of the same shape (v6.2.x → v6.6.x
-→ v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. **The hardware is in hand** (user, 2026-06-10), so the real-hardware self-host gate is live from the start —
-wire the rv64 box into the SSH verification fleet beside pi / ecb / ach / cass at the arc's open.
+→ v6.7/6.8 → v6.8/6.9), each a deferral of worry, not intent. **The hardware**: an Orange Pi RV2 with 8 GB (8 cores, RVA22 + vector, Ubuntu 24.04), chosen
+by the user on 2026-12-20 and on its way; the user's ESP32 boards are 32-bit or Xtensa and cannot serve. Wire it into the SSH
+verification fleet beside pi / ecb / ach / cass when it arrives. Gates 1 – 3 below run under qemu and do not wait for it; gate 4 does.
 
 The 4th platform peer after x86_64 / aarch64 / PE-x86_64. Substrate already landed: the typed-SIMD ABI, the real type
 system and the struct-byval ABI (v5.10.x), the parser-to-emit named-op refactor (v5.11.x), and the v6.2.0
