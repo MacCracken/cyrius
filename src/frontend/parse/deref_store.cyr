@@ -834,7 +834,7 @@ fn _sop_rchk(S, ti0): i64 {
 # (`_lsc_cp`, the call or operator that just ended) comes first. CHANGELOG [6.7.23]
 fn _sop_lchk(S, beg, typ, opr): i64 {
     if (_lsc_cp != GCP(S)) { return 0; }
-    if (_tal_binop(typ) == 0) { return 0; }
+    if (_tal_binop(typ) == 0) { return _sop_xchk(S, beg); }   # 6.8.0 (a11): the expression ends here
     if (_is_op_dispatch_tok(typ) == 1) { return 0; }
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
@@ -851,6 +851,42 @@ fn _sop_lchk(S, beg, typ, opr): i64 {
         } }
     return _ssc_err(S, 3 + opr * 2, typ, 0);
 }
+# ⛔ 6.8.0 (a11, AGENT DEFAULT: 6.7.17's D111 where an operator applies last) — A WHOLE STRUCT OPERATOR RESULT OVER 8 B
+# IS NO WORD THERE EITHER. `_sop_rchk` judges a factor, so `if (h.me())` and `if ((h + h))` were refused and `if (h +
+# h)`, `while`, an if-expression's condition, `b[h + h]`, a range bound, `match h + h`, a for condition and a builtin's
+# argument (`store64(p, h + h)`) took the result's first word in silence: no factor spans it. The expression [beg,
+# cursor) at the token that ends it, no operator continuing it (`_sop_lchk`'s caller, at each loop's end), with an
+# operator applied last (`_gz_split`; a lone factor is `_sop_rchk`'s): its operator fn's struct result over 8 B
+# (`_dsr_rec`) in `_sop_ctx`'s slot is refused in `_sop_rchk`'s words ("'H_add' returns the struct 'H'"), and so is a
+# scalar fn's whole `return` value (`_sop_xret`); 8 B or less keeps its word. CHANGELOG [6.8.0]
+fn _sop_xchk(S, beg): i64 {
+    if (_panic == 1) { return 0; }
+    if (_syntax_only == 1) { return 0; }
+    if (beg < 2) { return 0; }
+    var e = GTI(S);
+    if (_gz_split(S, beg, e) < 0) { return 0; }
+    var k = _sop_ctx(S, beg, e);
+    if (k == 0) { return _sop_xret(S, beg, e); }
+    if (_dsr_rec(S, beg) == 0) { return 0; }   # (at top level a result over 16 B refused itself: no record)
+    if (k == 2) { return _ssc_err(S, 2, _sop_bo, 0); }
+    return _ssc_err(S, 3, 0, 0);
+}
+# ... [beg, e) the whole value of a `return`, inside any parentheses that wrap all of it (`return (h + h);`), in a fn
+# `_ssc_ret` judges: refused in its words (".. cannot be returned as i64 - 'H_add' returns the struct 'H'"). After the
+# parse, as a condition is: `_ssc_ret` reads tokens before it, and no token typing of every scalar return is paid.
+fn _sop_xret(S, beg, e): i64 {
+    var k = 0;
+    while (k + 1 < beg) {
+        if (TOKTYP(S, beg - k - 1) != 10) { break; }
+        if (TOKTYP(S, e + k) != 11) { return 0; }
+        k = k + 1;
+    }
+    if (TOKTYP(S, beg - k - 1) != 33) { return 0; }
+    if (TOKTYP(S, e + k) != 5) { return 0; }
+    if (_ssc_rscal(S, beg - k) == 0) { return 0; }
+    if (_dsr_rec(S, beg) == 0) { return 0; }
+    return _ssc_err(S, 0, 0, 0);
+}
 # 1 = the factor at `ti0` is in a `return`'s value (`_vop_ctx` 3) of a fn whose return judges it in its own words: a
 # struct fn (the 9-16 B pair's "takes a local of that struct or a call returning it - got `mk2`", 6.7.11's R16-R22),
 # a vector, multi-value or refused return (`_vsc_rskip`).
@@ -860,9 +896,10 @@ fn _ssc_rown(S, ti0): i64 {
     if (_cur_fn_ret_sid != 0) { return 1; }
     return _vsc_rskip(S);
 }
-# The word slot the factor [ti0, e) fills, by its tokens: 3 the left operand of an operator that does not dispatch (all
-# but `+ - * /`), a condition, an index, a range bound, a `match` subject, a `for` condition; 2 a builtin's whole
-# argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's parameter takes it); else 0.
+# The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 3 the left
+# operand of an operator that does not dispatch (all but `+ - * /`), a condition, an index, a range bound, a `match`
+# subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's
+# parameter takes it); else 0.
 fn _sop_ctx(S, ti0, e): i64 {
     var n = TOKTYP(S, e);
     # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
@@ -939,6 +976,14 @@ fn _ssc_vpay(S, fi, t): i64 {
 fn _ssc_ret(S, st): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
+    if (_ssc_rscal(S, st) == 0) { return 0; }
+    var e = _hl_dx_end(S, st, 5);
+    if (e < 0) { return 0; }
+    if (_ssc_tok(S, st, e) == 0) { return 0; }
+    return _ssc_err(S, 0, 0, 0);
+}
+# 1 = a `return` whose value starts at `st` is judged: in a fn declared to return a scalar, the value no tuple literal.
+fn _ssc_rscal(S, st): i64 {
     if (GINFN(S) != 1) { return 0; }
     if (_vsc_rskip(S) == 1) { return 0; }
     if (_bx_cur_is_bool(S) == 1) { return 0; }
@@ -948,10 +993,7 @@ fn _ssc_ret(S, st): i64 {
     if (TOKTYP(S, c + 1) == 8) { return 0; }
     if (_ssc_rtp(S, c) == 1) { return 0; }
     if (_tup_lit_at(S, st) >= 0) { return 0; }
-    var e = _hl_dx_end(S, st, 5);
-    if (e < 0) { return 0; }
-    if (_ssc_tok(S, st, e) == 0) { return 0; }
-    return _ssc_err(S, 0, 0, 0);
+    return 1;
 }
 # 1 = the fn being parsed is a generic whose return type (after the `:` at token `c`) is one of its type parameters
 # (`: T`), or no plain name: a struct `T` returns the struct. 6.7.21: only that — a generic declared `: i64` returning

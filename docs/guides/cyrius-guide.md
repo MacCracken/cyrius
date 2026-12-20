@@ -2563,7 +2563,13 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
+first word. A whole OVERLOADED-OPERATOR result over 8 bytes is judged there as a method's is (6.8.0; a11, an agent
+default): `if (h + h)`, `while`, `elif`, `switch`, an if-expression's or a `for` condition, `b[h * h]`, a range bound,
+`match h - h`, a builtin's argument (`store64(p, h + h)`) and `return h + h;` / `return (h + h);` from a scalar fn are
+refused naming the operator's fn (*a struct value cannot be used as an integer - 'H_add' returns the struct 'H'*), as
+`if (h.me())` already was; through 6.7.24 each used the result's first word (`if ((h + h))` and `take(h + h)` were
+refused). A result of 8 bytes or less, a `: *T` operator fn's pointer and a struct destination (`var r: H = h + h;`)
+keep their meaning. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
 and the argument of a callee held in a variable take the word (a known `&f`'s argument is `f(..)`'s: its by-value struct
 parameter since 6.7.23, every parameter since 6.8.0)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =

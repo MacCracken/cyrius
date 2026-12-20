@@ -97,6 +97,19 @@ constant into a float warn as the direct call does. An untyped parameter, 8 byte
 pointer and `&e` into a `*E` are unchanged, and so is a callee held in a variable. Fix a refused call as you would
 `f(..)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A whole overloaded-operator struct result is refused in a word slot, as a method's result is (a11)
+
+With `fn H_add(x: H, y: H): H` and `H` over 8 bytes, `if (h + h)`, `while (h + h)`, `elif`, `switch`, an
+if-expression's or a `for` condition, `b[h * h]` (a read or a store's index), a range bound (`0..h + h`), `match h - h`,
+a builtin's argument (`store64(p, h + h)`, `syscall(n, h + h)`, `load64(h + h)`) and `return h + h;` / `return (h + h);`
+from a fn declared a scalar stop compiling, in the words `if (h.me())` already gets: *a struct value cannot be used as an
+integer - 'H_add' returns the struct 'H'* (*… cannot be returned as i64 - …*, *… passed to 'store64'*). Through 6.7.24
+each compiled and used the result's first word, silently (`if ((h + h))` and `take(h + h)` were already refused). Bind
+the result to its struct (`var r: H = h + h;`) and read a field (`if (r.a != 0)`), or read the field directly
+(`(h + h).a`). Unchanged: a result of 8 bytes or less, a `: *H` operator fn's pointer, a struct destination, an operand
+after an integer one (`1 + h + h`) or under `!`, and a fn with no declared return. No file in the cyrius repo or in the
+twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor
