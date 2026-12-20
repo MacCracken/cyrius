@@ -37,10 +37,11 @@ does or builds; never a per-repo worklist.*
 #### `cyrius distlib`: a `[lib.P]` profile that stands on its base bundle passes (kana's filing; a9)
 
 - A profile whose modules use the base bundle's types, constants or fns — one that does not compile alone — is checked
-  behind `dist/<pkg>.cyr`, as a consumer lists them, and passes `distlib --all`, `--check` and `distlib <P>` where 6.7.24
-  exited 1 with `the generated bundle does not compile` (or, for a qualified `Enum.NAME` of the base's enum, with the
-  sidecar verify's `... and no symbol is missing — sidecar NOT written`). One line says so (`... checked behind the base
-  bundle ...`).
+  behind `dist/<pkg>.cyr`, as a consumer lists them, and passes `distlib --all` and `distlib <P>` where 6.7.24 exited 1
+  with `the generated bundle does not compile` (or, for a qualified `Enum.NAME` of the base's enum, with the sidecar
+  verify's `... and no symbol is missing — sidecar NOT written`). One line says so (`... checked behind the base bundle
+  ...`). `--check` already passed such a profile (it runs no self-check), unless the sidecar verify refused it; it now
+  checks it behind the committed `dist/<pkg>.cyr`, and reads it STALE until `--all` is rerun when its sidecar shrinks.
 - Its sidecar `dist/<pkg>-<P>.deps` and its requires block now name only the leaves it adds beyond `dist/<pkg>.deps`:
   regenerate with `cyrius distlib --all` (`--check` reads the committed profile STALE until you do). A consumer keeps
   listing `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr` in `[deps.X] modules`.
