@@ -272,6 +272,11 @@
 # grep: with that test gone `-e` ended the gate before the row saying so, and before axes S and CC. check_gate_census.sh
 # (its axis 6 victim) and release-gate.sh's list of the gates with a mutant had the shape too. In GASSIGN. Mutation:
 # any of the three at its pre-fix text -> axis 4 RED naming the line.
+# 6.8.0 (dist lane gate, met): distlib_profile_on_base.sh (new at 6.8.0) at its first text, run as `bash -eo pipefail
+# <gate>` -> rc 1 and NO output: its `leaves` helper was `[ -f "$1" ] && grep … | sed …`, so the filed repro's base, which
+# has no sidecar (the PASSING case), ended it at R1; behind that, a failing row's `diff … | head -8 | sed`, a `cp` of a
+# bundle the failure left unwritten and its setup runs `run … distlib > /dev/null` stopped it before its verdict. Each
+# is `|| true` / `|| :` / a file read (`showdiff`) now; axis 2 reads the first text STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
@@ -352,7 +357,8 @@ tests/gates/ir-opt/ir3_switch_dce.sh
 tests/gates/codegen/inline_replay_indirect_call_spill.sh
 tests/gates/platform/kmode_array_initializer_baked.sh
 tests/gates/toolchain/fork_shared_blocks_single_copy.sh
-tests/gates/toolchain/fork_flag_parity.sh"
+tests/gates/toolchain/fork_flag_parity.sh
+tests/gates/toolchain/distlib_profile_on_base.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
