@@ -307,16 +307,27 @@ fn _dep_priv_sweep_one(p): i64 {
 # mount on it) is that rename's errno, the entry kept: under the swap's exclusive lock nothing can
 # have cloned into a gap, so `final` still there means nothing was replaced — read as "another
 # resolve won", the update vendored the OLD checkout and exited 0. A missing one (ENOENT: on a
-# filesystem with no flock a concurrent swap may have moved it) goes on as before. CHANGELOG [6.8.0]
+# filesystem with no flock a concurrent swap may have moved it) goes on as before.
+# The old entry is held with an exclusive flock from before it is renamed aside until it is removed
+# or renamed back: aside it carries a private `.untagged.tmp-<n>` name, and a sweep (which runs
+# before the entry lock, on every resolve of the dep, tagged ones too) removes any such directory it
+# can lock — unheld, a sweeper could take it mid-swap, and the restore below put back a half-removed
+# entry every later resolve refuses as tampered. The flock follows the inode through the rename; the
+# blocking take waits at most for a sweeper's moment (one that opened the entry under its private
+# name just before it was renamed in): no installer can hold it under the swap's lock. CHANGELOG [6.8.0]
 fn _dep_cache_install(priv, final, refetch): i64 {
     var aside = 0;
+    var afd = 0 - 1;
     if (refetch == 1) {
+        afd = _dep_lock_open(final);
+        if (afd >= 0) { xflock(afd, LOCK_EX); }
         aside = _dep_priv_name(final);
         var ra = file_rename(final, aside);
         if (ra != 0) {
             aside = 0;
             if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {
                 _dep_rm_tree(priv);
+                if (afd >= 0) { sys_close(afd); }
                 return ra;
             }
         }
@@ -330,6 +341,7 @@ fn _dep_cache_install(priv, final, refetch): i64 {
         }
     }
     if (aside != 0) { _dep_rm_tree(aside); }
+    if (afd >= 0) { sys_close(afd); }
     return r;
 }
 

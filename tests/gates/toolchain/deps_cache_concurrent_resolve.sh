@@ -37,6 +37,10 @@
 #       cannot be renamed aside (a mount on it: EBUSY; an overlayfs lower layer gives EXDEV) fails by
 #       name, rc 1, keeps the entry and vendors nothing (RED before: read as "another resolve won",
 #       the update vendored the OLD checkout and exited 0)
+#   R10 (x86-64 + gdb; named SKIP without) a resolve of the dep at a tag sweeps while `cyrius update`
+#       holds the old untagged entry aside (gdb stops the update at its rename-in and makes it fail):
+#       the sweep leaves the old entry and the swap puts it back whole (RED before: unlocked, the
+#       sweep removed it and the restore found nothing — the entry lost)
 #
 # MUTANTS (programs/dev/mutate.cyr replays each; measured 2026-12-20, each red on its row):
 # mutant: clone_in_place cbt/deps/named.cyr _process_named_deps "store64(&gargv + gai * 8, priv);" => "store64(&gargv + gai * 8, clone_dir);" -> "R1 6 resolves at once on a cold cache"
@@ -47,6 +51,7 @@
 # mutant: swap_not_exclusive cbt/deps/names.cyr _dep_entry_swap_begin "    xflock(_dep_entry_fd, LOCK_EX);" => "    xflock(_dep_entry_fd, LOCK_SH);" -> "R6 cyrius update while a resolve is inside its verify"
 # mutant: turnstile_dropped cbt/deps/names.cyr _dep_entry_swap_begin "if (_dep_turn_fd >= 0) { xflock(_dep_turn_fd, LOCK_EX); }" => "if (_dep_turn_fd >= 7777) { xflock(_dep_turn_fd, LOCK_EX); }" -> "R7 a resolve that starts while the update waits"
 # mutant: aside_failure_swallowed cbt/deps/names.cyr _dep_cache_install "if (ra != 0 - 2 && is_dir(str_from(final)) == 1) {" => "if (ra == 7777 && is_dir(str_from(final)) == 1) {" -> "R9 an update whose old entry cannot be renamed aside"
+# mutant: aside_unlocked cbt/deps/names.cyr _dep_cache_install "if (afd >= 0) { xflock(afd, LOCK_EX); }" => "if (afd >= 7777) { xflock(afd, LOCK_EX); }" -> "R10 a sweep while the update holds the old entry aside"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_cache_concurrent_resolve
@@ -361,6 +366,74 @@ if unshare --user --map-root-user --mount true 2> /dev/null; then
     fi
 else
     echo "  SKIP: R9 — unshare --user --map-root-user --mount is not permitted here (unprivileged user namespaces off); the row needs a mount on the entry"
+fi
+# ── R10: a sweep while the swap holds the old entry aside ──
+# gdb stops `cyrius update` at its rename of the new clone into place (the old entry already renamed
+# aside, under a private `.untagged.tmp-<n>` name) and makes that rename fail, so the swap must put
+# the old entry back. Meanwhile a resolve of the same dep at a tag sweeps `<deps>/fl/`. The swap
+# holds the old entry locked, so the sweep leaves it and it is restored whole — RED before: unheld,
+# the sweep removed it and the update's restore found nothing (the entry lost; met mid-removal, a
+# half-removed entry put back).
+gdbok=""
+command -v gdb > /dev/null 2>&1 && gdbok=$(gdb -batch -nx -ex 'set startup-with-shell off' -ex 'set disable-randomization off' \
+    -ex run -ex 'print $_streq("a", "a")' --args /bin/true 2>&1 || true)
+if [ "$(uname -m)" != x86_64 ]; then
+    echo "  SKIP: R10 — the row stops the CLI at x86-64's rename syscall (82); this host is $(uname -m)"
+elif ! command -v gdb > /dev/null 2>&1; then
+    echo "  SKIP: R10 — gdb not found; the row needs it to stop the update between its two renames"
+elif case "$gdbok" in *"exited normally"*"= 1"*) false ;; *) true ;; esac; then
+    echo "  SKIP: R10 — gdb cannot run a program under ptrace here, or has no \$_streq; the row needs both"
+else
+    rm -rf "$H/deps/fl" "$W/p0/lib" "$W/p0/cyrius.lock" "$W/r10.paused" "$W/r10.go"
+    rc=0; cy "$W/p0" deps > "$W/r10s.out" 2>&1 || rc=$?
+    OLDC=$(git -C "$H/deps/fl/.untagged" rev-parse HEAD 2> /dev/null || true)
+    printf 'fn fl_v(): i64 { return 10; }\n' > "$W/o/fl/dist/fl.cyr"
+    git -C "$W/o/fl" commit -qam r10 && git -C "$W/o/fl" tag t10
+    mkdir -p "$W/s10"
+    printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps.fl]\ngit = "file://%s/o/fl"\ntag = "t10"\nmodules = ["dist/fl.cyr"]\n' "$V" "$W" > "$W/s10/cyrius.cyml"
+    FIN="$H/deps/fl/.untagged"
+    cat > "$W/r10.gdb" <<EOF
+set pagination off
+set confirm off
+set print inferior-events off
+set startup-with-shell off
+set disable-randomization off
+set \$hit = 0
+catch syscall 82
+condition 1 \$_streq((char *) \$rsi, "$FIN")
+commands 1
+silent
+if \$hit == 0
+set \$hit = 1
+shell : > "$W/r10.paused"; k=0; while [ ! -e "$W/r10.go" ] && [ \$k -lt 600 ]; do sleep 0.1; k=\$((k+1)); done
+set \$rdi = 0
+end
+continue
+end
+run
+quit \$_exitcode
+EOF
+    if [ "$rc" -eq 0 ] && [ -n "$OLDC" ]; then
+        rm -rf "$W/p0/lib" "$W/p0/cyrius.lock"
+        ( cd "$W/p0" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
+            exec timeout 120 gdb -batch -nx -x "$W/r10.gdb" --args "$CY" update ) > "$W/r10u.out" 2>&1 &
+        upid=$!
+        k=0; while [ ! -e "$W/r10.paused" ] && kill -0 "$upid" 2> /dev/null && [ $k -lt 600 ]; do sleep 0.1; k=$((k+1)); done
+        pz=no; [ -e "$W/r10.paused" ] && pz=yes
+        aside=$(find "$H/deps/fl" -maxdepth 1 -name '.untagged.tmp-*' 2> /dev/null | wc -l | tr -d ' ')
+        src=0; cy "$W/s10" deps > "$W/r10w.out" 2>&1 || src=$?
+        : > "$W/r10.go"
+        urc=0; wait "$upid" || urc=$?
+        if [ "$pz" = yes ] && [ "$aside" -eq 2 ] && [ "$src" -eq 0 ] && [ "$urc" -eq 1 ] \
+           && grep -qF "error: cannot move the fresh clone of dep 'fl' into the cache: $FIN (errno 14)" "$W/r10u.out" \
+           && entry_ok "$FIN" "$OLDC" && [ -z "$(tmpleft)" ]; then
+            ok "R10 a resolve sweeping while the update holds the old untagged entry aside leaves it, and the failed swap puts it back whole"
+        else
+            bad "R10 a sweep while the update holds the old entry aside: paused=$pz private-dirs-then=$aside sweeper rc=$src update rc=$urc entry-restored=$(entry_ok "$FIN" "$OLDC" && echo yes || echo no) tmp-left=[$(tmpleft | head -1)] $(grep -h -m1 error "$W/r10u.out" "$W/r10w.out" | head -1)"
+        fi
+    else
+        bad "R10 setup: rc=$rc entry=${OLDC:-none} $(grep -m1 error "$W/r10s.out")"
+    fi
 fi
 
 echo "$G: $pass passed, $fail failed"
