@@ -7,12 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
-- **`lib/sync.cyr`, `lib/sync_macos.cyr`: an uncontended `mutex_lock` / `mutex_unlock` pair is four to six times faster on x86_64**
+- **`lib/sync.cyr`, `lib/sync_macos.cyr`: an uncontended `mutex_lock` / `mutex_unlock` pair is three to six times faster on x86_64**
   (the user, 2026-12-19). The Linux and macOS mutex put an `atomic_fence` (`mfence`) beside each `atomic_cas`, which is a
   `lock cmpxchg` there and already a full barrier; 6.7.21's Windows mutex leaves it out. The five fences are now aarch64's alone,
-  where the generated code is unchanged. A pair went from 44 to 8 ns on a Ryzen 7 5800H and from 68 to 16 ns on a Ryzen AI 9 HX PRO
-  370. Found there: `crossos/sync_mutex_contended` allows a pair two bare CAS plus half a syscall, and the fences alone cost more than
-  that where a syscall takes 60 ns. `sync_mutex_three_state.sh` axis 8 pins both halves, with four declared mutants.
+  where the generated code is unchanged. A pair went from 44 to 8 ns on a Ryzen 7 5800H, from 68 to 16 ns on a Ryzen AI 9 HX PRO 370 and
+  from 62 to 20 ns on ach (an Intel Core i7-7820HQ, macOS). Found on the second: `crossos/sync_mutex_contended` allows a pair two
+  bare CAS plus half a syscall, and the fences alone cost more than that where a syscall takes 60 ns. `sync_mutex_three_state.sh`
+  axis 8 pins both halves, with four declared mutants.
 
 ### Fixed
 - `scripts/bench-history.sh` and three gates sorted by the caller's locale: under `LANG=en_US.UTF-8` `BENCHMARKS.md` got its `str`

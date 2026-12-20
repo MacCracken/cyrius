@@ -51,8 +51,9 @@ where these arcs sit around it is decided at the v6.7.x close.
 (the user, 2026-10-22, at the 6.7.18 audit). Both stay at 6.8.0, ahead of the RISC-V
 platform work (the user, 2026-12-19: "Keep it at 6.8.0"). Placed there by the 6.7.x closeout, each the agent's default until the user
 says otherwise: [`(h).e` keeps a struct's first word](issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md),
-[what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md) and
-[three refactors that change the compiler's bytes](issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
+[what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md),
+[three refactors that change the compiler's bytes](issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md) and
+[the allocator lock's two x86 fences](issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
 
 ### The DCE compaction arc
 
