@@ -62,8 +62,9 @@
 # mutant: coro_pair_replayed src/frontend/parse/fn/inline.cyr _inl_coro_pair "    if (_cur_fn_coro != 1) { return 0; }" => "    return 0;" -> "(6) replays in a coroutine body"
 # mutant: named_not_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_inl_param_why(S) == 3) { return 3; }" -> "(3) named"
 # Struct parameters read in place (B3): never (3, 8); each refusal dropped — a call, a store builtin, a later
-# argument's effect, a field store into a global the body does not declare, a block's local taken for the global past
-# it, a declared struct local with an initialiser (a handle) — gives a wrong value (5); a write to the parameter or an
+# argument's effect (and a struct operator in it, a call of its fn), a field store into a global the body does not
+# declare, a block's local taken for the global past it, a declared struct local with an initialiser (a handle) — gives
+# a wrong value (5); a write to the parameter or an
 # `OP=` on it, a block's local of its name, a closure, and PARSE_FIELD_LOAD's redirect lost leave a read the scan
 # counted unserved, which is refused by name, never read from the copy no one wrote (5); the read through a null
 # address on a path not taken (8); the per-word rule (8); the offset of a field argument (5).
@@ -71,7 +72,8 @@
 # mutant: write_ok src/frontend/parse/fn/inline.cyr _ilsp_read "    if (t == 10 || t == 28 || t == 4) { return 0 - 1; }" => "    if (t == 10 || t == 28) { return 0 - 1; }" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # mutant: call_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (c == 3) { if (un == 0) { return 0 - 1; } }" => "" -> "(5) default inline_struct_values"
 # mutant: store_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (c == 0 || c == 8) { return 0 - 1; }" => "    if (c == 0) { return 0 - 1; }" -> "(5) default inline_struct_values"
-# mutant: later_effect src/frontend/parse/fn/inline.cyr _ilsp_plan "        if (_ila_arg(S, load64(q + 32), load64(q + 40)) != 2) { calm = 0; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: later_effect src/frontend/parse/fn/inline.cyr _ilsp_plan "        if (_ilsp_calm(S, load64(q + 32), load64(q + 40)) == 0) { calm = 0; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: operator_effect src/frontend/parse/fn/inline.cyr _ilsp_calm "    if (_span_may_write(S, b, e) == 1) { return 0; }\n" => "" -> "(5) default inline_struct_values"
 # mutant: own_any src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (d < 0) { return 0 - 1; }" => "    if (d < 0) { return 0; }" -> "(5) default inline_struct_values"
 # mutant: scope_flat src/frontend/parse/fn/inline.cyr _ilsp_decl "        if (t == 14) { d = d + 1; }\n" => "" -> "(5) default inline_struct_values"
 # mutant: init_ok src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (TOKTYP(S, d + 2) != 49 || TOKTYP(S, d + 4) != 5) { return 0 - 1; }" => "    if (TOKTYP(S, d + 2) != 49) { return 0 - 1; }" -> "(5) default inline_struct_values"

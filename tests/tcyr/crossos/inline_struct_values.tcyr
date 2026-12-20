@@ -13,7 +13,8 @@
 # `inplace` rows give each base an argument may name (a local, a field of one, a field through a `*T`, a global, a
 # field through a global pointer, a pointer local, one local for two parameters, the destination as an argument), and
 # each body that must keep its copy (a written parameter, `OP=`, `&param`, a call writing the argument, stores through
-# a pointer, a store to the global argument, a later argument writing it), against the unmarked twin.
+# a pointer, a store to the global argument, a later argument writing it, a struct operator in a later argument, whose
+# fn may write it), against the unmarked twin.
 #
 # In this directory so every cross-OS leg runs it. The cost of the replayed loop is
 # tests/gates/codegen/struct_value_loop_cost.sh's.
@@ -246,6 +247,12 @@ fn np_shadow(a: I3, k, q: *I3): i64 { if (k > 0) { var a: I3 = q; return a.b + 4
 #inline
 fn ip_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
 fn np_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
+
+# A struct operator in a later argument is a call of its fn, which may write an earlier argument: that one is copied
+# where it stands, as the call copies it (`_ilsp_calm`). In place it read the written field (102 for 3).
+struct Wq { k: i64; m: i64; }
+var GW: *I3 = 0;
+fn Wq_add(a: Wq, b: Wq): i64 { GW.a = 500; return a.k + b.k; }
 
 fn sum3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
 fn sumq(a: Q4): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
@@ -504,6 +511,14 @@ fn inplace(): i64 {
     d.a = 1;
     assert_eq(a1, np_ak(d, bump(&d)), "copied: a later argument writes it (twin)");
     assert_eq(a1, 1001, "copied: a later argument writes it");
+    d.a = 1;
+    var wq: Wq; wq.k = 3; wq.m = 0;
+    GW = &d;
+    a1 = ip_ak(d, wq + wq);
+    d.a = 1;
+    assert_eq(a1, np_ak(d, wq + wq), "copied: a later argument's struct operator writes it (twin)");
+    assert_eq(a1, 1006, "copied: a later argument's struct operator writes it");
+    d.a = 1;
     d.a = 1;
     assert_eq(ip_cmp(d), np_cmp(d), "copied: OP= (twin)");
     assert_eq(d.b, 2, "copied: OP=, the argument unwritten");

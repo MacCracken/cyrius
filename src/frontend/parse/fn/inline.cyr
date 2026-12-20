@@ -963,10 +963,20 @@ fn _ilsp_plan(S, fi, rec, p0, sp): i64 {
         k = k - 1;
         var q = _ilsp_q(sp, k);
         if (calm == 1) { m = m | _ilsp_one(S, fi, rec, k, q); }
-        if (_ila_arg(S, load64(q + 32), load64(q + 40)) != 2) { calm = 0; }
+        if (_ilsp_calm(S, load64(q + 32), load64(q + 40)) == 0) { calm = 0; }
     }
     store64(sp, m);
     return m;
+}
+# 1 = the argument [b, e) can change nothing a body reads in place: it has no effect by its tokens (`_ila_arg`: a call,
+# a store builtin, an assignment), and no operator in it dispatches a struct's operator fn — a call `_ila_arg` cannot
+# see, whose fn may write what an earlier argument names (`_span_may_write`'s rule, by which the call copies that
+# argument where it stands). `fx(a, b + b)` with a `V3_add` that wrote `a.x` read the written `a.x` in place: 102 where
+# the call gives 3. CHANGELOG [6.8.0]
+fn _ilsp_calm(S, b, e): i64 {
+    if (_ila_arg(S, b, e) != 2) { return 0; }
+    if (_span_may_write(S, b, e) == 1) { return 0; }
+    return 1;
 }
 # 1 = a parameter from `p0` is a struct the prologue copies.
 fn _ilsp_any(rec, p0, pc): i64 {
