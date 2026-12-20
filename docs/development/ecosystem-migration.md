@@ -60,8 +60,9 @@ does or builds; never a per-repo worklist.*
 - A producer that listed `D` under `[lib.P] embed` to satisfy that refusal can drop it and rerun `cyrius distlib --all`:
   the profile bundle then carries no copy, and a consumer of both bundles stops warning `duplicate fn 'D'` / `'D_len'`.
   Keeping it changes nothing.
-- Unchanged: an accessor neither bundle carries is refused in the same words (a profile that mixes both is refused for
-  the uncarried one alone); the profile's sidecar is the alone check's.
+- Unchanged: an accessor neither bundle carries is refused in the same words; the profile's sidecar is the alone
+  check's.
+- A profile that mixes a carried and an uncarried accessor is refused for the uncarried one alone (6.7.24 refused both).
 - This qualifies a9's "Unchanged" bullet above: a profile that compiles alone and calls such an accessor now passes, and
   so does one of a manifest that declares `[build] modules` — `dist/<pkg>.cyr` carries `[lib] embed` whatever modules
   make it.
