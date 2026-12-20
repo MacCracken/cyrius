@@ -433,7 +433,7 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
     if (_dl_vskip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }   # as the verify that left them did
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "warn: distlib: ");
-    str_builder_add_cstr(sb, out_path);
+    str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));
     str_builder_add_cstr(sb, ": ");
     str_builder_add_int(sb, n);
     str_builder_add_cstr(sb, " name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):\n");

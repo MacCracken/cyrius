@@ -66,6 +66,9 @@
 #        too unchanged — output and bundle bytes the 6.7.24 CLI's (regression row); no note carried over to
 #        the next profile of the run; a consumer of the base and the profile exits 105
 #   R11c a base bundle made of [build] modules carries `[lib] embed` too: its profile's call is noted
+#   R12  (met while writing R11) `distlib --check` names the committed bundle in its verdicts — the [embed]
+#        refusal, the unowned warning, the agnos-only warning, a profile's and a base's sidecar line, a verify
+#        failure — never the dist/.check- temp it regenerates into and deletes
 #
 # MUTATION (programs/dev/mutate.cyr runs these): the base-bundle retry dropped; the profile's sidecar keeping the
 # base's leaves; the retry applied to a profile that compiles alone; a [build] modules base lent to a profile;
@@ -76,7 +79,7 @@
 # bundle that failed this run lent to its profiles; the base's own undefined names left to the profile (the cut
 # dropped, or keeping every name); a10: the base's `[lib] embed` unread, every accessor taken as carried, a
 # carried accessor left in the unowned warning, the carrier note unsaid or always singular, a [build]-modules
-# base read as carrying nothing.
+# base read as carrying nothing; R12: each --check verdict naming the temp again.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -99,6 +102,11 @@
 # mutant: carrier_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "    _distlib_embed_base_note(real_path, _distlib_bundle_path(pkg_name, 0));\n" => "" -> "R11: the find's repro: the output"
 # mutant: note_singular cbt/commands/distlib/distlib.cyr _distlib_embed_base_note "if (vec_len(_dl_eb_calls) > 1) { many = 1; }" => "" -> "R11b: [lib] embed = D, F: the output"
 # mutant: build_base_carries_none cbt/commands/distlib/distlib.cyr _distlib_base_embeds "    var v = _mf_strs(\"lib\", \"embed\");\n" => "    if (_mf_strs(\"build\", \"modules\") != 0) { return 0; }\n    var v = _mf_strs(\"lib\", \"embed\");\n" -> "R11c: a [build]-modules base"
+# mutant: check_temp_verify cbt/commands/distlib/unit.cyr _distlib_verify_fail "_err_ctx(what, _distlib_shown_bundle(path));" => "_err_ctx(what, path);" -> "R12: --check on R8b's profile: the verify's failure"
+# mutant: check_temp_unowned cbt/commands/distlib/verify.cyr _distlib_report_unowned "str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));" => "str_builder_add_cstr(sb, out_path);" -> "R12: --check: the unowned warning"
+# mutant: check_temp_refusal cbt/commands/distlib/distlib.cyr _distlib_embed_unlisted "str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));" => "str_builder_add_cstr(sb, out_path);" -> "R12: --check: the [embed] refusal"
+# mutant: check_temp_sidecar cbt/commands/distlib/distlib.cyr cmd_distlib "_ow(_distlib_shown_bundle(sidecar_path));" => "_ow(sidecar_path);" -> "R12: --check on R1b's bp2: the base's sidecar line"
+# mutant: check_temp_agnos cbt/commands/distlib/targets.cyr _distlib_target_collect "str_builder_add_cstr(asb, _distlib_shown_bundle(out_path));" => "str_builder_add_cstr(asb, out_path);" -> "R12: --check on an agnos-only failure: the agnos warning"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -649,6 +657,44 @@ rc=0; run "$EB" distlib --all > "$W/o" 2>&1 || rc=$?
     || fail "R11c: a [build]-modules base with [lib] embed = D: distlib --all exited $rc: $(grep -E 'error|calls' "$W/o" | head -1 | cut -c1-120)"
 grep -q '^fn D_len(): i64' "$EB/dist/emb.cyr" 2>/dev/null || fail "R11c: a [build]-modules base with [lib] embed = D: dist/emb.cyr does not carry D"
 [ "$FAIL" = "$x" ] && echo "  ok R11c: a base bundle made of [build] modules carries [lib] embed: its profile's D_len() call is noted, not refused"
+
+# ── R12: `--check`'s verdicts name the committed bundle, never its `dist/.check-` temp ──────────────────
+# Met while writing R11 (6.8.0): under --check, distlib regenerates dist/<b>.cyr into dist/.check-<b>.cyr, deletes
+# it before it returns, and its refusals, unowned warnings, sidecar lines and verify failures named that temp —
+# `error: distlib: dist/.check-em2-other.cyr calls E_len() ...`, a file no one can open after the run. They name
+# dist/<b>.cyr now, as `current:` / `STALE:` do (the refusal, the unowned and the agnos-only warnings, the sidecar
+# line of a profile and of a base, a verify failure). RED before on every name below.
+x=$FAIL
+rc=0; run "$E2" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 1 ] || fail "R12: --check on [lib] embed = D, F: exited $rc, not 1 (other and mixed call E)"
+grep -q '\.check-' "$W/o" && fail "R12: --check on [lib] embed = D, F: a verdict names the temp: $(grep '\.check-' "$W/o" | head -1 | cut -c1-100)"
+grep -qF 'error: distlib: dist/em2-other.cyr calls E_len(), the accessor of [embed] E' "$W/o" \
+    || fail "R12: --check: the [embed] refusal does not name dist/em2-other.cyr"
+grep -qF 'warn: distlib: dist/em2-both.cyr: 1 name(s) still undefined' "$W/o" \
+    || fail "R12: --check: the unowned warning does not name dist/em2-both.cyr"
+grep -qx 'dist/em2-both.deps: 0 stdlib leaf requirements' "$W/o" \
+    || fail "R12: --check: the sidecar line does not name dist/em2-both.deps"
+rc=0; run "$Q2" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 1 ] || fail "R12: --check on R8b's profile: exited $rc, not 1"
+grep -q '\.check-' "$W/o" && fail "R12: --check on R8b's profile: a verdict names the temp: $(grep '\.check-' "$W/o" | head -1 | cut -c1-100)"
+grep -qF 'and no symbol is missing — sidecar NOT written: dist/qe-extra.cyr' "$W/o" \
+    || fail "R12: --check on R8b's profile: the verify's failure does not name dist/qe-extra.cyr"
+rc=0; run "$B" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "R12: --check on R1b's bp2 (a base with a leaf): exited $rc"
+grep -q '\.check-' "$W/o" && fail "R12: --check on R1b's bp2: a sidecar line names the temp: $(grep '\.check-' "$W/o" | head -1 | cut -c1-100)"
+grep -qx 'dist/bp2.deps: 1 stdlib leaf requirements' "$W/o" || fail "R12: --check on R1b's bp2: the base's sidecar line does not name dist/bp2.deps"
+# The agnos-only warning (distlib_sidecar_agnos_target.sh's axis c shape: an agnos-only include of a missing file).
+AG="$W/ag"
+mkdir -p "$AG/src"
+printf '[package]\nname = "ag"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr"]\n' > "$AG/cyrius.cyml"
+printf '#ifdef CYRIUS_TARGET_AGNOS\ninclude "lib/no_such_leaf_agnos_zz.cyr"\n#endif\nfn ag_one(): i64 { return 1; }\n' > "$AG/src/a.cyr"
+run "$AG" distlib > /dev/null 2>&1 || :
+rc=0; run "$AG" distlib --check > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "R12: --check on an agnos-only failure: exited $rc: $(grep -E 'error|STALE' "$W/o" | head -1 | cut -c1-100)"
+grep -q '\.check-' "$W/o" && fail "R12: --check on an agnos-only failure: the warning names the temp: $(grep '\.check-' "$W/o" | head -1 | cut -c1-100)"
+grep -qF 'warn: distlib: dist/ag.cyr: the bundle with its leaves does not compile for x86_64-agnos' "$W/o" \
+    || fail "R12: --check on an agnos-only failure: the agnos warning does not name dist/ag.cyr"
+[ "$FAIL" = "$x" ] && echo "  ok R12: --check's refusals, warnings, sidecar lines and verify failures name dist/<b>.cyr, never the dist/.check- temp"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G ($FAIL)"; exit 1; }
 echo "PASS: $G"

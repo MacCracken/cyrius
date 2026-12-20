@@ -194,7 +194,7 @@ fn _distlib_target_collect(out_path, t, pid, verr, names, masks, quiet): i64 {
             if (ebuf != 0 && elen > 0) { _distlib_show_errors(ebuf, elen); }
             var asb = str_builder_new();
             str_builder_add_cstr(asb, "warn: distlib: ");
-            str_builder_add_cstr(asb, out_path);
+            str_builder_add_cstr(asb, _distlib_shown_bundle(out_path));
             str_builder_add_cstr(asb, ": the bundle with its leaves does not compile for x86_64-agnos (above), and no symbol is missing — agnos is checked but not required, so the sidecar does not cover agnos-only needs\n");
             var am = str_data(str_builder_build(asb));
             sys_write(STDERR_FD, am, strlen(am));

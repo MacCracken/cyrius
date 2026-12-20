@@ -87,7 +87,7 @@ fn _distlib_embed_unlisted(out_path, names, carried): i64 {
                 }
                 var sb = str_builder_new();
                 str_builder_add_cstr(sb, "distlib: ");
-                str_builder_add_cstr(sb, out_path);
+                str_builder_add_cstr(sb, _distlib_shown_bundle(out_path));
                 str_builder_add_cstr(sb, " calls ");
                 str_builder_add_cstr(sb, u);
                 str_builder_add_cstr(sb, "(), the accessor of [embed] ");
@@ -614,7 +614,7 @@ fn cmd_distlib(profile): i64 {
                 li = li + 1;
             }
             if (_aw_commit(dfd) != 0) { _err_ctx("distlib: write failed (previous sidecar left as it was)", sidecar_path); return 1; }
-            sys_write(STDOUT_FD, sidecar_path, strlen(sidecar_path));
+            _ow(_distlib_shown_bundle(sidecar_path));   # under --check, the committed sidecar it is compared with
             _ow(": ");
             fmt_int(written);
             println(" stdlib leaf requirements");
