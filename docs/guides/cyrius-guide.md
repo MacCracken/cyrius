@@ -6860,6 +6860,15 @@ dereference, `&s`, a call or an operator giving the struct). On every target, PE
 the operator form of an operator fn (`a - b`) and a method returning a struct over 8 bytes (`o.m()`), and in an `async
 fn` a fn returning 9 to 16 bytes.
 
+No one can tell the copy of a struct parameter from its argument when the body only reads it (6.8.0), so then none is
+made: each `a.x` reads the argument's field where it lives. That holds when the argument names a local, a global or a
+field of either (`d`, `h.v`, `p.v` through a `*H`), no later argument can change it, and the body reads the parameter
+only as `a.f` (or `a.f.g`, through struct, `*T` and `Str` fields), makes no call, and writes only its own locals and
+parameters (no store builtin, no `*p = e`, no field of a pointer, a handle or a global). An argument that is not a
+local struct of the frame is read in place only when the body reads it at most once a word, and one reached through
+a pointer only when the body reads it first on every path, so a null pointer still faults where the copy read it.
+Values never change: this only drops the copy.
+
 **What it refuses is still called, and warned** with `#inline ignored: ` and the reason: `fn takes more than 6
 parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `?` ``, `body has a defer/secret block`,
 `body has inline asm`, `body has an await`, `fn has parameter defaults`, `fn is variadic`, `locals take more than 512

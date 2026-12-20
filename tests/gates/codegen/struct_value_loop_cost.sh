@@ -14,6 +14,12 @@
 # The other part is the call: a fn with a struct parameter or result was never replayed, whatever `#inline` asked. Since
 # 6.8.0 (B2) a marked one is (src/frontend/parse/fn/inline.cyr `_inl_param_in`, `_inl_dst`): its struct parameters and
 # result copied as the call copies them, so `V3_sub(..)` and `len2(..)` by name went from 186 instructions a pair to 157.
+# Since 6.8.0 (B3) a struct parameter the body only reads is not copied: each `a.f` reads its argument's field where it
+# lives (`_ilsp_*`) — at its slot for a frame struct, through the pointer for `pi.pos` — when no later argument may
+# have an effect and the body makes no call and stores only into its own locals: 157 a pair -> 122 (aarch64 132 -> 94).
+# An argument that is no frame struct is read in place only where the body reads at most once a word (each read
+# computes its address again), and through an address only where a read comes first on every path (a null one faults
+# as the copy did).
 #
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
 #   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
@@ -23,7 +29,7 @@
 #       instructions, plus those of each fn it calls, are what one pair executes): f64 locals, struct fields
 #       hand-inlined, struct values through an operator and `len2`, and (6.8.0, B2) the same two fns marked `#inline`
 #       and called by name, replayed with their struct parameters and result copied (`named`: 186 a pair while they were
-#       calls) — ceilings, and one digest for all four.
+#       calls; 157 copying their struct parameters, B2) — ceilings, and one digest for all four.
 #       The 1.25x ratio of the issue's acceptance is printed, not judged, until its last bite.
 #   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos rows.
 #   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr and (6.8.0, B2) inline_struct_values.tcyr pass whole by
@@ -33,6 +39,11 @@
 #   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
 #       replays of struct-valued fns there.
 #   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
+#   (8) (6.8.0, B3) a struct parameter read in place: x86 and aarch64 instruction ceilings for an argument that is a
+#       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
+#       once a word (no lea on x86), and the copy kept where the body reads a global or a pointer's struct twice a word
+#       (in place it cost more); a null `*T`'s field passed to a body that reads it only on a path not taken faults, as
+#       the copy did, and one read first faults too.
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
 # field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
@@ -50,6 +61,27 @@
 # mutant: lsc_unstamped src/frontend/parse/expr/term.cyr _lsc_free "    if (cls == 2) { if (t < 0) { return 0; } }" => "    if (cls == 2) { if (t < 0) { return 0; } }\n    if (cls == 1) { if (t < 0) { if (GFINL(S, fi) != 0) { return 0; } } }" -> "(5) default inline_struct_values"
 # mutant: coro_pair_replayed src/frontend/parse/fn/inline.cyr _inl_coro_pair "    if (_cur_fn_coro != 1) { return 0; }" => "    return 0;" -> "(6) replays in a coroutine body"
 # mutant: named_not_replayed src/frontend/parse/fn/inline.cyr _inl_ask_why "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }" => "    if (GTI(S) - GFBS(S, fi) > 64) { return 2; }\n    if (_inl_param_why(S) == 3) { return 3; }" -> "(3) named"
+# Struct parameters read in place (B3): never (3, 8); each refusal dropped — a call, a store builtin, a later
+# argument's effect, a field store into a global the body does not declare, a block's local taken for the global past
+# it, a declared struct local with an initialiser (a handle) — gives a wrong value (5); a write to the parameter or an
+# `OP=` on it, a block's local of its name, a closure, and PARSE_FIELD_LOAD's redirect lost leave a read the scan
+# counted unserved, which is refused by name, never read from the copy no one wrote (5); the read through a null
+# address on a path not taken (8); the per-word rule (8); the offset of a field argument (5).
+# mutant: inplace_off src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (pc < 1 || pc > 6) { return 0; }" => "    return 0;" -> "(3) named"
+# mutant: write_ok src/frontend/parse/fn/inline.cyr _ilsp_read "    if (t == 10 || t == 28 || t == 4) { return 0 - 1; }" => "    if (t == 10 || t == 28) { return 0 - 1; }" -> "internal: an inlined fn's struct parameter was not read where its argument is"
+# mutant: call_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (c == 3) { if (un == 0) { return 0 - 1; } }" => "" -> "(5) default inline_struct_values"
+# mutant: store_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (c == 0 || c == 8) { return 0 - 1; }" => "    if (c == 0) { return 0 - 1; }" -> "(5) default inline_struct_values"
+# mutant: later_effect src/frontend/parse/fn/inline.cyr _ilsp_plan "        if (_ila_arg(S, load64(q + 32), load64(q + 40)) != 2) { calm = 0; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: own_any src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (d < 0) { return 0 - 1; }" => "    if (d < 0) { return 0; }" -> "(5) default inline_struct_values"
+# mutant: scope_flat src/frontend/parse/fn/inline.cyr _ilsp_decl "        if (t == 14) { d = d + 1; }\n" => "" -> "(5) default inline_struct_values"
+# mutant: init_ok src/frontend/parse/fn/inline.cyr _ilsp_own_agg "    if (TOKTYP(S, d + 2) != 49 || TOKTYP(S, d + 4) != 5) { return 0 - 1; }" => "    if (TOKTYP(S, d + 2) != 49) { return 0 - 1; }" -> "(5) default inline_struct_values"
+# mutant: opeq_ok src/frontend/parse/fn/inline.cyr _ilsp_read "    if (c == 5 || c == 6) { if (TOKTYP(S, j + 1) == 4) { return 0 - 1; } }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
+# mutant: shadow_ok src/frontend/parse/fn/inline.cyr _ilsp_var "    if (STREQ(S, TOKVAL(S, i + 1), _inl_pw(rec, k, 0)) == 1) { return 0 - 1; }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
+# mutant: closure_ok src/frontend/parse/fn/inline.cyr _ilsp_tk "    if (un == 1) { if (t == 35) { return 0 - 1; } }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
+# mutant: late_null src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_addr(S, q) == 1) { if (_ilsp_early == 0) { return 0; } }" => "" -> "(8) a null"
+# mutant: per_word_off src/frontend/parse/fn/inline.cyr _ilsp_one "    if (_ilsp_slot(S, q) == 0) { if (n > AGG_NSLOTS(S, _inl_pw(rec, k, 2))) { return 0; } }" => "" -> "(8) aarch64 pglob"
+# mutant: offset_lost src/frontend/parse/decl/field.cyr _field_load_on "    var off = FIELDOFF(S, si, fi) + xo;" => "    var off = FIELDOFF(S, si, fi);" -> "(5) default inline_struct_values"
+# mutant: redirect_lost src/frontend/parse/decl/field.cyr PARSE_FIELD_LOAD "    if (_ilsp_cur != 0) { idx = _ilsp_base(S, idx); }" => "" -> "internal: an inlined fn's struct parameter was not read where its argument is"
 # CHANGELOG [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -231,7 +263,7 @@ done <<'WANT'
 f64 106
 fields 114
 values 187
-named 157
+named 122
 WANT
 if [ "$N_f64" -gt 0 ]; then
     echo "  note: (3) struct values / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }') (the acceptance line is 1.25)"
@@ -354,6 +386,85 @@ else
     bad "(6) replays in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro2.err")"
 fi
 
+# ── row 8 (6.8.0, B3): a struct parameter the body only reads is read where its argument lives ────────────
+cat > "$T/ips.cyr" <<'PROBE'
+struct V3 { x: f64; y: f64; z: f64; }
+struct H { k: i64; v: V3; }
+var G = V3 { 1.0, 2.0, 3.0 };
+var GH: *H = 0;
+#inline
+fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }
+#inline
+fn sum(a: V3): f64 { return a.x + a.y + a.z; }
+fn ploc(h: f64): f64 { var d: V3; d.x = h; d.y = h; d.z = h; return len2(d); }
+fn pfld(h: f64): f64 { var w: H; w.k = 1; w.v.x = h; w.v.y = h; w.v.z = h; return len2(w.v); }
+fn pptr(p: *H): f64 { return sum(p.v); }
+fn pgptr(): f64 { return sum(GH.v); }
+fn pglob1(): f64 { return sum(G); }
+fn pglob(): f64 { return len2(G); }
+fn pmany(p: *H): f64 { return len2(p.v); }
+fn after(): i64 { return 0; }
+fn main(): i64 {
+    var w: H; w.k = 1; w.v.x = 1.0; w.v.y = 2.0; w.v.z = 3.0;
+    GH = &w;
+    var s: f64 = ploc(2.0) + pfld(1.0) + pptr(&w) + pgptr() + pglob1() + pglob() + pmany(&w);
+    return f64_to(s);
+}
+syscall(60, main());
+PROBE
+if CYRIUS_SYMS="$T/ips.syms" "$T/cc" < "$T/ips.cyr" > "$T/ips" 2> "$T/ips.err" && [ -s "$T/ips" ] && [ -s "$T/ips.syms" ]; then
+    dis "$T/ips" "$T/ips.dis"
+    while read -r f ceil; do
+        set -- $(span "$f" "$T/ips.syms")
+        n=0; l=0
+        if [ $# = 2 ]; then
+            set -- $(awk -v lo="$1" -v hi="$2" '
+                function pad(h) { while (length(h) < 16) h = "0" h; return h }
+                { a = $1; sub(/:$/, "", a); a = pad(a) }
+                a >= pad(lo) && a < pad(hi) { n++; if ($2 == "lea") l++ }
+                END { print n + 0, l + 0 }' "$T/ips.dis")
+            n=$1; l=$2
+        fi
+        if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ] && [ "$l" = 0 ]; then ok "(8) $f: $n instructions, no lea"
+        else bad "(8) $f: $n instructions (want 1..$ceil), $l lea (want 0)"; fi
+    done <<'WANT'
+ploc 35
+pfld 37
+pptr 27
+pgptr 29
+pglob1 22
+pglob 45
+pmany 50
+WANT
+    chmod +x "$T/ips"
+    rc=0; timeout 20 "$T/ips" || rc=$?
+    if [ "$rc" = 61 ]; then ok "(8) the shapes exit 61"; else bad "(8) the shapes exit $rc, want 61"; fi
+else
+    bad "(8) the shapes do not compile: $(grep -m1 '^error' "$T/ips.err")"
+fi
+# A null `*H`'s field passed by value: the copy read it at the call and faulted. A body that reads it only on a path not
+# taken keeps its copy (and its fault); one that reads it first is read in place and faults at that read.
+for w in late early; do
+    cat > "$T/nul_$w.cyr" <<PROBE
+struct V3 { x: f64; y: f64; z: f64; }
+struct H { k: i64; v: V3; }
+#inline
+fn late(a: V3, k): i64 { if (k > 0) { return f64_to(a.x); } return 7; }
+#inline
+fn early(a: V3, k): i64 { var t: f64 = a.y; if (k > 0) { return f64_to(t); } return 7; }
+fn go(): i64 { var p: *H = 0; return $w(p.v, 0); }
+syscall(60, go());
+PROBE
+    if "$T/cc" < "$T/nul_$w.cyr" > "$T/nul_$w" 2> "$T/nul_$w.err" && [ -s "$T/nul_$w" ]; then
+        chmod +x "$T/nul_$w"
+        rc=0; (cd "$T" && exec timeout 20 "./nul_$w" > /dev/null 2>&1) || rc=$?
+        if [ "$rc" = 139 ]; then ok "(8) a null pointer's field, read $w: SIGSEGV, as the copy faulted"
+        else bad "(8) a null pointer's field, read $w: exit $rc, want 139 (the copy's fault)"; fi
+    else
+        bad "(8) the null probe ($w) does not compile: $(grep -m1 '^error' "$T/nul_$w.err")"
+    fi
+done
+
 # ── rows 2 and 7: aarch64, cx, PE ───────────────────────────────────────────────────────────────
 A64=""; CXCC=""; WINE=0
 if "$T/cc" < src/main_aarch64.cyr > "$T/cca" 2> /dev/null && [ -s "$T/cca" ]; then chmod +x "$T/cca"; A64="$T/cca"
@@ -383,6 +494,25 @@ packed 32
 WANT
     else
         bad "(2) the shapes do not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
+    fi
+    if CYRIUS_SYMS="$T/ipsa.syms" "$A64" < "$T/ips.cyr" > "$T/ipsa" 2> "$T/ipsa.err" && [ -s "$T/ipsa" ] && [ -s "$T/ipsa.syms" ]; then
+        while read -r f ceil; do
+            set -- $(span "$f" "$T/ipsa.syms")
+            n=0
+            [ $# = 2 ] && n=$(((0x$2 - 0x$1) / 4))
+            if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(8) aarch64 $f: $n instructions"
+            else bad "(8) aarch64 $f: $n instructions (want 1..$ceil)"; fi
+        done <<'WANT'
+ploc 27
+pfld 29
+pptr 24
+pgptr 32
+pglob1 25
+pglob 38
+pmany 41
+WANT
+    else
+        bad "(8) the in-place shapes do not compile for aarch64: $(grep -m1 '^error' "$T/ipsa.err")"
     fi
 fi
 

@@ -9,6 +9,11 @@
 # 12, 16, 24 and 32 bytes, every receive of a struct result, every `return` a struct fn takes, a written parameter,
 # `&param`, an argument a later argument writes, nested replays, generics, methods, a closure in a replayed body, and
 # a replayed result as an operator's operand.
+# Since bite B3 a struct parameter the body only reads is read where its argument lives, no copy made (`_ilsp_*`): the
+# `inplace` rows give each base an argument may name (a local, a field of one, a field through a `*T`, a global, a
+# field through a global pointer, a pointer local, one local for two parameters, the destination as an argument), and
+# each body that must keep its copy (a written parameter, `OP=`, `&param`, a call writing the argument, stores through
+# a pointer, a store to the global argument, a later argument writing it), against the unmarked twin.
 #
 # In this directory so every cross-OS leg runs it. The cost of the replayed loop is
 # tests/gates/codegen/struct_value_loop_cost.sh's.
@@ -156,6 +161,91 @@ impl I3 { fn add(self: I3, o: I3): I3 { var r: I3; r.a = self.a + o.a; r.b = sel
 # A small generic returning the pair, replayed unasked (no `#inline`): `u_w(6) + q` read its result as an unstamped word
 # and faulted on 6.7.24; its replay carries the pair now, as a marked one's does.
 fn u_w<T>(a: T): P2 { return n_p2(a, 1); }
+
+# ── a struct parameter read where its argument lives (B3) ──────────────────────────────────────────
+struct Hv { k: i64; v: I3; w: I3; }
+struct Hq { k: i64; p: *I3; }
+struct Nm { s: Str; k: i64; v: i64; }
+struct Pk { s: i32; v: I3; }
+var GH = Hv { 0, 0, 0, 0, 0, 0, 0 };
+var GPH: *Hv = 0;
+#inline
+fn ip_s3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
+fn np_s3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
+#inline
+fn ip_d3(a: I3, b: I3): I3 { var r: I3; r.a = a.a - b.a; r.b = a.b - b.b; r.c = a.c - b.c; return r; }
+fn np_d3(a: I3, b: I3): I3 { var r: I3; r.a = a.a - b.a; r.b = a.b - b.b; r.c = a.c - b.c; return r; }
+#inline
+fn ip_rot(a: I3, b: I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+fn np_rot(a: I3, b: I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+#inline
+fn ip_rotp(a: I3, b: *I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+fn np_rotp(a: I3, b: *I3): I3 { var r: I3; r.a = a.b * b.c - b.b; r.b = a.c * b.a - b.c; r.c = a.a * b.b - b.a; return r; }
+#inline
+fn ip_ak(a: I3, k): i64 { return a.a * 1000 + k; }         # a later argument writes it: copied
+fn np_ak(a: I3, k): i64 { return a.a * 1000 + k; }
+#inline
+fn ip_cmp(a: I3): i64 { a.b += 3; return a.b; }            # OP= on it: copied
+fn np_cmp(a: I3): i64 { a.b += 3; return a.b; }
+fn wglob(): i64 { GI.b = 55; return 1; }
+#inline
+fn ip_call(a: I3): i64 { var t = wglob(); return a.b + t; }   # a call that writes the argument: copied
+fn np_call(a: I3): i64 { var t = wglob(); return a.b + t; }
+#inline
+fn ip_st(a: I3, p: *I3): i64 { store64(p, 77); return a.a; }   # a store through a pointer: copied
+fn np_st(a: I3, p: *I3): i64 { store64(p, 77); return a.a; }
+#inline
+fn ip_pst(a: I3, p: *I3): i64 { p.a = 66; return a.a; }        # a field store through a `*T` parameter: copied
+fn np_pst(a: I3, p: *I3): i64 { p.a = 66; return a.a; }
+#inline
+fn ip_dst(a: I3, p: *I3): i64 { *p = 44; return a.a; }         # a store through a dereference: copied
+fn np_dst(a: I3, p: *I3): i64 { *p = 44; return a.a; }
+#inline
+fn ip_gst(a: I3): i64 { GI.c = 33; return a.c; }               # a store to a global's field: copied
+fn np_gst(a: I3): i64 { GI.c = 33; return a.c; }
+#inline
+fn ip_sc(a: I3, k): i64 { if (k > 0) { var GI: I3; GI.a = a.a; } GI.c = 33; return a.c; }   # the global, past the block
+fn np_sc(a: I3, k): i64 { if (k > 0) { var GI: I3; GI.a = a.a; } GI.c = 33; return a.c; }
+#inline
+fn ip_hw(a: I3, pp: *i64): i64 { var r: I3 = load64(pp); r.a = 5; return a.a * 10 + r.a; }   # a handle's field: copied
+fn np_hw(a: I3, pp: *i64): i64 { var r: I3 = load64(pp); r.a = 5; return a.a * 10 + r.a; }
+#inline
+fn ip_own(a: I3, k): i64 { var r: I3; r.a = a.a + k; var t = r.a * 2; k = k + 1; t += a.b; return t + k; }   # its own locals
+fn np_own(a: I3, k): i64 { var r: I3; r.a = a.a + k; var t = r.a * 2; k = k + 1; t += a.b; return t + k; }
+#inline
+fn ip_br(a: I3, k): i64 { if (k > 0) { return a.a; } elif (k < 0) { return a.b; } else { return a.c; } }
+fn np_br(a: I3, k): i64 { if (k > 0) { return a.a; } elif (k < 0) { return a.b; } else { return a.c; } }
+#inline
+fn ip_h(h: Hv): i64 { return h.v.a * 100 + h.w.c + h.k; }      # fields of its fields
+fn np_h(h: Hv): i64 { return h.v.a * 100 + h.w.c + h.k; }
+#inline
+fn ip_hp(h: Hq): i64 { return h.p.b + h.k; }                   # through a `*T` field
+fn np_hp(h: Hq): i64 { return h.p.b + h.k; }
+#inline
+fn ip_nl(a: Nm): i64 { return a.s.len * 100 + a.k; }           # through a `Str` field
+fn np_nl(a: Nm): i64 { return a.s.len * 100 + a.k; }
+#inline
+fn ip_pk(a: Pk): i64 { return a.s * 1000 + a.v.b; }            # packed: its struct field at offset 4
+fn np_pk(a: Pk): i64 { return a.s * 1000 + a.v.b; }
+#inline
+fn ip_ws(a: I3, b: I3): i64 { b.a = 9; return a.a + b.a; }     # b written (copied), a read in place
+fn np_ws(a: I3, b: I3): i64 { b.a = 9; return a.a + b.a; }
+#inline
+fn ip_unused(a: I3, k): i64 { return k * 2; }
+fn np_unused(a: I3, k): i64 { return k * 2; }
+#inline
+fn ip_outer(h: Hv): i64 { return ip_s3(h.v) + h.k; }           # a call in it: h copied, its field read in place
+fn np_outer(h: Hv): i64 { return np_s3(h.v) + h.k; }
+#inline
+fn ip_clof(a: I3): i64 { var f = |q| q + a.b; return f; }    # a closure reads its capture, the copy: copied
+fn np_clof(a: I3): i64 { var f = |q| q + a.b; return f; }
+struct Hw { k: i64; q: *Hv; }
+#inline
+fn ip_shadow(a: I3, k, q: *I3): i64 { if (k > 0) { var a: I3 = q; return a.b + 40; } return a.c; }   # a block's local of its name
+fn np_shadow(a: I3, k, q: *I3): i64 { if (k > 0) { var a: I3 = q; return a.b + 40; } return a.c; }
+#inline
+fn ip_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
+fn np_cmp2(a: I3, b: I3): i64 { if (a.a < b.a) { return 1; } if (a.b == b.b) { return 2; } return 3; }
 
 fn sum3(a: I3): i64 { return a.a * 10000 + a.b * 100 + a.c; }
 fn sumq(a: Q4): i64 { return a.a * 1000000 + a.b * 10000 + a.c * 100 + a.d; }
@@ -351,6 +441,139 @@ fn opers(): i64 {
     return 0;
 }
 
+fn inplace(): i64 {
+    var d: I3; d.a = 1; d.b = 2; d.c = 3;
+    var e: I3; e.a = 10; e.b = 20; e.c = 30;
+    assert_eq(ip_s3(d), np_s3(d), "in place: a local (twin)");
+    assert_eq(ip_s3(d), 10203, "in place: a local");
+    var h: Hv; h.k = 4; h.v = d; h.w = e;
+    assert_eq(ip_s3(h.v), np_s3(h.v), "in place: a field of a local (twin)");
+    assert_eq(ip_s3(h.w), 102030, "in place: a second field of a local");
+    var ph: *Hv = &h;
+    assert_eq(ip_s3(ph.w), np_s3(ph.w), "in place: a field through a pointer (twin)");
+    assert_eq(ip_s3(ph.v), 10203, "in place: a field through a pointer");
+    assert_eq(ip_s3(GI), np_s3(GI), "in place: a global (twin)");
+    GH.v = e;
+    assert_eq(ip_s3(GH.v), 102030, "in place: a global's field");
+    GPH = &h;
+    assert_eq(ip_s3(GPH.v), 10203, "in place: a field through a global pointer");
+    var pd: *I3 = &d;
+    assert_eq(ip_s3(pd), np_s3(pd), "in place: a pointer local (twin)");
+    var x: I3 = ip_d3(e, d);
+    var y: I3 = np_d3(e, d);
+    assert_eq(sum3(x), sum3(y), "in place: two parameters (twin)");
+    x = ip_d3(d, d);
+    assert_eq(sum3(x), 0, "in place: one local for both");
+    d = ip_d3(e, d);
+    assert_eq(sum3(d), 91827, "in place: the destination is the second argument");
+    d.a = 1; d.b = 2; d.c = 3;
+    d = ip_d3(d, e);
+    assert_eq(sum3(d), 0 - 91827, "in place: the destination is the first argument");
+    # a declaration in a loop reads the previous pass's struct as its argument (a3: today's value kept)
+    var s = 0;
+    var i = 0;
+    while (i < 4) {
+        var dd: I3 = ip_rot(e, dd);
+        if (i == 0) { dd.a = 3; dd.b = 1; dd.c = 2; }
+        s = s * 7 + dd.a + dd.b * 2 + dd.c * 3;
+        i = i + 1;
+    }
+    var s2 = 0;
+    i = 0;
+    while (i < 4) {
+        var de: I3 = np_rot(e, de);
+        if (i == 0) { de.a = 3; de.b = 1; de.c = 2; }
+        s2 = s2 * 7 + de.a + de.b * 2 + de.c * 3;
+        i = i + 1;
+    }
+    assert_eq(s, s2, "in place: `var d: I3 = rot(e, d);` in a loop (twin)");
+    assert_eq(s, 101473, "in place: `var d: I3 = rot(e, d);` in a loop");
+    var f: I3; f.a = 3; f.b = 1; f.c = 2;
+    var q: *I3 = &f;
+    s = 0;
+    i = 0;
+    while (i < 4) { var dq: I3 = ip_rotp(e, q); q = &dq; s = s * 7 + dq.a + dq.b * 2 + dq.c * 3; i = i + 1; }
+    q = &f;
+    s2 = 0;
+    i = 0;
+    while (i < 4) { var dr: I3 = np_rotp(e, q); q = &dr; s2 = s2 * 7 + dr.a + dr.b * 2 + dr.c * 3; i = i + 1; }
+    assert_eq(s, s2, "in place: `q = &d` and `var d: I3 = rot(e, q);` in a loop (twin)");
+    assert_eq(s, 1805604, "in place: `q = &d` and `var d: I3 = rot(e, q);` in a loop");
+    d.a = 1; d.b = 2; d.c = 3;
+    var a1 = ip_ak(d, bump(&d));
+    d.a = 1;
+    assert_eq(a1, np_ak(d, bump(&d)), "copied: a later argument writes it (twin)");
+    assert_eq(a1, 1001, "copied: a later argument writes it");
+    d.a = 1;
+    assert_eq(ip_cmp(d), np_cmp(d), "copied: OP= (twin)");
+    assert_eq(d.b, 2, "copied: OP=, the argument unwritten");
+    GI.b = 8;
+    var c1 = ip_call(GI);
+    GI.b = 8;
+    assert_eq(c1, np_call(GI), "copied: a call writes the argument (twin)");
+    assert_eq(c1, 9, "copied: a call writes the argument");
+    GI.b = 8;
+    var t1 = ip_st(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_st(d, &d), "copied: a store through a pointer (twin)");
+    d.a = 1;
+    assert_eq(t1, 1, "copied: a store through a pointer");
+    t1 = ip_pst(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_pst(d, &d), "copied: a field store through a `*T` parameter (twin)");
+    d.a = 1;
+    t1 = ip_dst(d, &d);
+    d.a = 1;
+    assert_eq(t1, np_dst(d, &d), "copied: a dereference store (twin)");
+    assert_eq(t1, 1, "copied: a dereference store");
+    d.a = 1; d.b = 2; d.c = 3;
+    GI.c = 9;
+    t1 = ip_gst(GI);
+    GI.c = 9;
+    assert_eq(t1, np_gst(GI), "copied: a store to the global argument (twin)");
+    assert_eq(t1, 9, "copied: a store to the global argument");
+    GI.c = 9;
+    t1 = ip_sc(GI, 1);
+    GI.c = 9;
+    assert_eq(t1, np_sc(GI, 1), "copied: a global written past a block whose local had its name (twin)");
+    assert_eq(t1, 9, "copied: a global written past a block whose local had its name");
+    GI.c = 9;
+    var dp = &d;
+    t1 = ip_hw(d, &dp);
+    assert_eq(d.a, 5, "a handle's field store writes the struct it holds");
+    d.a = 1;
+    assert_eq(t1, np_hw(d, &dp), "copied: a field store through a handle local (twin)");
+    assert_eq(t1, 15, "copied: a field store through a handle local");
+    d.a = 1;
+    assert_eq(ip_own(d, 2), np_own(d, 2), "in place: stores into its own locals (twin)");
+    assert_eq(ip_br(d, 1) * 100 + ip_br(d, 0 - 1) * 10 + ip_br(d, 0), np_br(d, 1) * 100 + np_br(d, 0 - 1) * 10 + np_br(d, 0), "in place: branches (twin)");
+    assert_eq(ip_h(h), np_h(h), "in place: fields of its fields (twin)");
+    var hq: Hq; hq.k = 1; hq.p = &e;
+    assert_eq(ip_hp(hq), np_hp(hq), "in place: through a `*T` field (twin)");
+    assert_eq(ip_hp(hq), 21, "in place: through a `*T` field");
+    var nm: Nm; nm.s = str_from("abcd"); nm.k = 7; nm.v = 0;
+    assert_eq(ip_nl(nm), np_nl(nm), "in place: through a `Str` field (twin)");
+    assert_eq(ip_nl(nm), 407, "in place: through a `Str` field");
+    var pk: Pk; pk.s = 3; pk.v = d;
+    assert_eq(ip_pk(pk), np_pk(pk), "in place: a packed struct (twin)");
+    assert_eq(ip_ws(d, e), np_ws(d, e), "in place and copied: one written, one read (twin)");
+    assert_eq(e.a, 10, "the written one's argument unwritten");
+    assert_eq(ip_unused(d, 4), np_unused(d, 4), "in place: never read (twin)");
+    assert_eq(ip_outer(h), np_outer(h), "in place: a field of the enclosing replay's copy (twin)");
+    assert_eq(ip_outer(h), 10207, "in place: a field of the enclosing replay's copy");
+    assert_eq(ip_s3(i_mk3(5)), 50607, "copied: a replayed result as the argument");
+    assert_eq(ip_cmp2(d, e) * 100 + ip_cmp2(e, d) * 10 + ip_cmp2(d, d), np_cmp2(d, e) * 100 + np_cmp2(e, d) * 10 + np_cmp2(d, d), "in place: comparisons (twin)");
+    assert_eq(d.i_dot(e), 140, "in place: a method's struct argument");
+    assert_eq(fncall1(ip_clof(d), 40), fncall1(np_clof(d), 40), "copied: a closure in the body (twin)");
+    assert_eq(fncall1(ip_clof(d), 40), 42, "copied: a closure in the body");
+    assert_eq(ip_shadow(d, 1, &e) * 100 + ip_shadow(d, 0, &e), np_shadow(d, 1, &e) * 100 + np_shadow(d, 0, &e), "copied: a block's local takes its name (twin)");
+    assert_eq(ip_shadow(d, 1, &e) * 100 + ip_shadow(d, 0, &e), 6003, "copied: a block's local takes its name");
+    var hw: Hw; hw.k = 0; hw.q = &h;
+    assert_eq(ip_s3(hw.q.w), np_s3(hw.q.w), "copied: an argument through a `*T` field (twin)");
+    assert_eq(ip_s3(hw.q.w), 102030, "copied: an argument through a `*T` field");
+    return 0;
+}
+
 alloc_init();
 small();
 pair();
@@ -360,4 +583,5 @@ params();
 wide();
 others();
 opers();
+inplace();
 var r = assert_summary();

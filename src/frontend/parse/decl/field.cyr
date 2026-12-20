@@ -1493,6 +1493,7 @@ fn PARSE_FIELD_LOAD(S, noff): i64 {
         }
         else { sid = _gv_recv_sid(S, idx); }   # 6.6.17: a `*T` global's T
     }
+    if (_ilsp_cur != 0) { idx = _ilsp_base(S, idx); }   # 6.8.0: a struct parameter read where its argument is (inline.cyr)
     _field_load_on(S, noff, fnoff, pfl_beg, idx, sid);
     return 0;
 }
@@ -2101,6 +2102,7 @@ fn _store_hop(S, noff, idx, sid, off): i64 {
 # `pfl_beg` is its first token. 6.6.12: a separate entry so a CALL RESULT's field (`mk(p).v.x`,
 # `_call_field`) takes the same body from its frame temp. CHANGELOG [6.6.12]
 fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
+    var xo = _ilsp_take();   # 6.8.0: the offset of a struct parameter read in place, in its argument (`_ilsp_base`)
     var si = 0;
     if (sid > 0) { si = sid - 1; }
 
@@ -2243,7 +2245,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
         ERR_IDENT(S, "unknown field ", fnoff, " on struct ", _ei_sid(si + 1));
         return 0;
     }
-    var off = FIELDOFF(S, si, fi);
+    var off = FIELDOFF(S, si, fi) + xo;
     # Check for chained access: s.inner.field — leaf retype (R1, v6.4.15).
     var ft = _resolve_leaf_field(S, si, fi, off);
     off = _rlf_off;

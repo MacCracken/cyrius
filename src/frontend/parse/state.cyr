@@ -611,7 +611,8 @@ fn _fnst_get_coro(b): i64 {
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
-# Words 280..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
+# Words 280..303 were free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36); 6.8.0's replay
+# state takes them.
 fn _fnst_save(S): i64 {
     var b = alloc(328);
     store64(b, GLVAR(S));
@@ -633,6 +634,7 @@ fn _fnst_save(S): i64 {
     store64(b + 272, _lb_li);           # ... and the vector being built is the enclosing fn's: its slot names another here
     store64(b + 280, _inl_dst);         # 6.8.0: ... and the aggregate a replayed `return` copies its struct into
     store64(b + 288, _inl_rcls);
+    store64(b + 296, _ilsp_cur);        # 6.8.0: ... and the struct parameters a replayed body reads in place
     store64(b + 304, _cur_fn_has_defer);
     store64(b + 312, _cur_iself_sid);   # 6.7.0 (A4): kept, not cleared — a closure inherits it
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
@@ -653,6 +655,7 @@ fn _fnst_save(S): i64 {
     _lb_li = 0 - 1;
     _inl_dst = 0 - 1;
     _inl_rcls = 0;
+    _ilsp_cur = 0;
     _cur_fn_has_defer = 0;
     S64(S + 0x18F840, 0);
     return b;
@@ -688,6 +691,7 @@ fn _fnst_restore(S, b): i64 {
     _lb_li = load64(b + 272);
     _inl_dst = load64(b + 280);
     _inl_rcls = load64(b + 288);
+    _ilsp_cur = load64(b + 296);
     _cur_fn_has_defer = load64(b + 304);
     _cur_iself_sid = load64(b + 312);
     _tcp_base = load64(b + 320);
