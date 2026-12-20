@@ -97,6 +97,7 @@
 #   `_crt_name` taking `f32` (-10) as the      -> RED ret_f32 (`fn f(): f32` compiled, exit 0, a binary) —
 #   type-argument leaf takes it                  6.7.16's D9 lost (6.7.23's D20 decided the other way: ret_f32 runs)
 #   the slot-open compiler (dfa5614ea)        -> RED targ_u32 / targ_bool (the vocabulary said `f64` alone)
+# mutant: M-SZV src/frontend/parse/types/slice_type.cyr _sizeof_type "    if (sz == 0) { if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); } }" => "" -> "sz_value_plus: error lines"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -286,6 +287,18 @@ refused four_names    "${FN}    var a: Nope = 1;\n    var b: i8x = 2;\n    var c
 # name in the same signature or expression is reported rather than swallowed by the resync.
 refused one_signature 'fn f(a: Nope1, b: Nope2): Nope3 { return a + b; }\nsyscall(60, f(1, 2));\n' "unknown type 'Nope3' as a fn return type" 3
 refused one_expression "${FN}    return sizeof(Nope1) + sizeof(Nope2);\n}\nsyscall(60, f());\n" "unknown type 'Nope2' in sizeof" 2
+# 6.8.0 (met by the typing lane, T3) — a VALUE in sizeof is its one error: `sizeof(h + h)`, `sizeof(p.x)`, `sizeof(f(1))`,
+# `sizeof(*nope + 1)`, a const's `sizeof(g + g)` said "unknown type 'h' in sizeof" AND "expected ')', got '+'" (the rest
+# of the operand). `_sizeof_type` steps to the operand's `)` once the name is refused (`_sizeof_unk`, `_sizeof_rest`);
+# the next statement's own error is still reported (sz_value_next), a known type followed by more keeps its one
+# "expected ')'" (sz_known_plus, green before: a regression row). The tree before it (d1e3ebd1b): RED 6, sz_value_*.
+refused sz_value_plus  "${FN}    var h = 1;\n    return sizeof(h + h);\n}\nsyscall(60, f());\n" "unknown type 'h' in sizeof"
+refused sz_value_field "struct Pt { x; y; }\n${FN}    var p: Pt;\n    p.x = 1;\n    return sizeof(p.x);\n}\nsyscall(60, f());\n" "unknown type 'p' in sizeof"
+refused sz_value_call  "${FN}    return sizeof(foo(1, 2));\n}\nsyscall(60, f());\n" "unknown type 'foo' in sizeof"
+refused sz_value_ptr   "${FN}    return sizeof(*nope + 1);\n}\nsyscall(60, f());\n" "unknown type 'nope' in sizeof"
+refused sz_value_const 'var g = 1;\nconst C = sizeof(g + g);\nsyscall(60, C);\n' "unknown type 'g' in sizeof"
+refused sz_value_next  "${FN}    var h = 1;\n    var a = sizeof(h + h);\n    var b = zz9;\n    return a;\n}\nsyscall(60, f());\n" "undefined variable 'zz9'" 2
+refused sz_known_plus  "${FN}    return sizeof(i64 + 1);\n}\nsyscall(60, f());\n" "expected ')', got '+'"
 
 echo "axis 2 - every name of the vocabulary still compiles where it is taken:"
 PRE='enum Color { RED = 1; BLUE = 2; }\nstruct Pt { x; y; }\nstruct u8pair { a; b; }\n'

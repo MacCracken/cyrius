@@ -321,12 +321,41 @@ fn _sizeof_type(S, asrt): i64 {
     var ti = GTI(S);
     var sz = _tn_sizeof(S, ti, asrt);
     STI(S, ti + 1);
+    if (sz == 0) { if (_sizeof_unk(S, ti) == 1) { return _sizeof_rest(S); } }   # 6.8.0: a value, its one error
     if (PEEKT(S) != 19) { return sz; }
     var sid = 0;
     if (TOKTYP(S, ti) == 2) { sid = FINDSTRUCT(S, TOKVAL(S, ti)); }
     var g = _gen_ann_sid(S, sid);
     if (g > 0) { if (g != sid) { sz = STRUCTSZ(S, g - 1); } }
     return sz;
+}
+# 1 = the name at `ti` is no type sizeof can read (`_tn_sizeof` refused it, "unknown type 'h' in sizeof"): the operand is
+# a value — `sizeof(h + h)`, `sizeof(p.x)`, `sizeof(f(1))` — and the rest of it is no second error. 6.8.0: each said
+# "expected ')', got '+'" after it (and an `#assert` operand swallowed it only through its latch). CHANGELOG [6.8.0]
+fn _sizeof_unk(S, ti): i64 {
+    if (TOKTYP(S, ti) != 2) { return 0; }
+    if (_tp_resolve(S, TOKVAL(S, ti)) != 0) { return 0; }
+    if (_tn_resolve_at(S, ti) != 0) { return 0; }
+    return 1;
+}
+# The cursor onto the `)` that closes sizeof's operand (over nested groups; a `;` `{` `}` first leaves it): 0.
+fn _sizeof_rest(S): i64 {
+    var n = GTCNT(S);
+    var d = 0;
+    var i = GTI(S);
+    while (i < n) {
+        var t = TOKTYP(S, i);
+        if (t == 10 || t == 28) { d = d + 1; }
+        elif (t == 11 || t == 29) {
+            if (d == 0) {
+                STI(S, i);
+                return 0;
+            }
+            d = d - 1;
+        } elif (t == 5 || t == 13 || t == 14) { return 0; }
+        i = i + 1;
+    }
+    return 0;
 }
 # ⛔ 6.7.17 (the user's D94, 2026-10-22) — sizeof(*T) IS 8: a pointer type — `*i64`, `**T`, `*Pt`, `*Box<i64>`, a
 # `*fn( .. )` (a bare `*fn` too) — is the one 8-byte word it declares everywhere else. sizeof read a name only:
