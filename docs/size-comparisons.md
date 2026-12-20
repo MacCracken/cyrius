@@ -105,7 +105,7 @@ verified on real Windows 11 (`cass`) by every release gate.
 ## Cyrius self-host context
 
 For perspective, the Cyrius compiler itself (cycc) is **2,509,040 B**
-(~2.51 MB) on Linux ELF at 6.7.23. It compiles itself byte-identically, and every
+(~2.51 MB) on Linux ELF at 6.7.24. It compiles itself byte-identically, and every
 release gate re-checks that fixpoint on real macOS (arm64 and Intel), Windows and
 aarch64 Linux hardware as well.
 That's the whole self-hosting compiler — TLS / atomics / dynlib /
@@ -120,23 +120,23 @@ mode, enums that carry their data inline — in under three fifths of
 the bytes of an unstripped Rust exit42
 (4,347,296 B).
 
-- Cyrius cycc (Linux ELF): **2,509,040 B** (6.7.23; `.text` 2,376,544 B)
-- cycc_aarch64 (Linux aarch64 cross): **2,365,320 B** (6.7.23)
-- cycc_win (the PE32+ compiler): **3,120,128 B** (6.7.23)
-- cycc_cx (cyrius-x bytecode cross): **2,121,472 B** (6.7.23)
-- cycc-native-aarch64 (aarch64-hosted, verified on pi): **2,815,704 B** (6.7.23)
-- cycc compiles itself in ~0.55 s (no cache, no incremental build —
-  just `cat src/main.cyr | cycc > cycc_new`; 549 ms in the `bench-history.csv`
-  row the 6.7.23 release gate recorded). Read one run with suspicion: see
+- Cyrius cycc (Linux ELF): **2,509,040 B** (6.7.24; `.text` 2,376,544 B)
+- cycc_aarch64 (Linux aarch64 cross): **2,365,320 B** (6.7.24)
+- cycc_win (the PE32+ compiler): **3,120,128 B** (6.7.24)
+- cycc_cx (cyrius-x bytecode cross): **2,121,472 B** (6.7.24)
+- cycc-native-aarch64 (aarch64-hosted, verified on pi): **2,815,704 B** (6.7.24)
+- cycc compiles itself in ~0.56 s (no cache, no incremental build —
+  just `cat src/main.cyr | cycc > cycc_new`; 556 ms in the `bench-history.csv`
+  row the 6.7.24 release gate recorded). Read one run with suspicion: see
   [benchmarks.md](benchmarks.md).
 - Core toolchain: **14,403,464 B (~14.4 MB)** across compiler
   + 4 cross-compilers + linker (cyrld) + LSP (cyrius-lsp) + formatter
   (cyrfmt) + linter (cyrlint) + doc tool (cyrdoc) + CLI (cyrius)
-  + init/port (cyrius-init), from the tagged 6.7.23 install slot. The installed
-  `bin/` directory measures 17,631,414 B in total, ~2.4 MB of which is the two
-  `cyrsign*` Authenticode helpers (1,207,840 B and 1,203,504 B).
+  + init/port (cyrius-init), from the tagged 6.7.24 install slot. The installed
+  `bin/` directory measures 17,631,846 B in total, ~2.4 MB of which is the two
+  `cyrsign*` Authenticode helpers (1,208,056 B and 1,203,720 B).
 
-Whole-history growth to 6.7.23 (2026-04-25 → 2026-12-19):
+Whole-history growth to 6.7.24 (2026-04-25 → 2026-12-19):
 531,888 → 2,509,040 B, +1,977,152 B / +372%. Across the v6.4.x SIMD
 arc, the v6.5.x visibility + perf work, the v6.7.x language features
 (traits, `dyn`, tuples, `const fn`, the bounds-checked mode) and

@@ -10,7 +10,8 @@ type: state
 > the tree (cycc 2,281,552 → 2,509,040 B; 872 → 922 `.tcyr`; 703 → 723 gates; 6,863 → 6,919 API fns; 110 → 113 modules),
 > the method first checked by reproducing the 6.7.22 totals from that slot. README's feature list gained 6.7.23's enums,
 > `f32`, `mod` and derive options, the enum, `f32` and derive examples compiled and run with the installed 6.7.23. Not re-read:
-> README's *Caps + heap* paragraph (dated 6.7.21) and `platform-status.md`'s other claims.
+> README's *Caps + heap* paragraph (dated 6.7.21) and `platform-status.md`'s other claims. Compared again after 6.7.24's tag:
+> 24 of 26 tools have the same size, the two `cyrsign*` helpers grew 216 B each, and the stamps name 6.7.24.
 
 > **2026-12-19 (6.7.22, after its tag) — the public figures, at the release this time.** README's metrics, trust-chain
 > and toolchain tables, `size-comparisons.md`'s self-host section and `platform-status.md`'s two compiler sizes re-derived
