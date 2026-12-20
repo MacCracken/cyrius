@@ -1,0 +1,360 @@
+#!/bin/sh
+# struct_value_loop_cost.sh — 6.8.0: what a struct value costs in a pair loop, against the same loop on f64 locals
+# (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md).
+#
+# WHY. pravash's density loop on struct values (`var d: V3 = pi.pos - pj.pos;`, `len2(d)`) ran 2.33x the
+# instructions of its f64-locals form. Part of it was the fields: an 8-byte field of a struct in the frame was read
+# through a lea, an add and a load, and written through a push, lea, add, pop and store, where a local is one mov. A
+# struct local named at frame slot li has its word k at slot li - k, so since 6.8.0 such a field (8 bytes, 8-aligned)
+# is read and written at its slot: one EFLLOAD / EFLSTORE on every backend (src/frontend/parse/decl/field.cyr
+# `_fld_slot`), in loads, stores, `OP=`, struct copies into and out of a field, a `*T` field's hop, a `Str` field's
+# hop and an 8-byte `self`. The hand-inlined loop went from 135 instructions a pair to 114, the f64-fields form's.
+# A narrow or f32 field, an offset no slot starts at (a packed struct), a global, a capture, a pointer-mode local
+# and every local of a coroutine body (its heap frame ascends) keep the address form.
+#
+# ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads x86: FAIL by name without one).
+#   (1) x86: `a.x += h` and the other field forms on a frame struct emit no lea, at instruction ceilings (a ratchet:
+#       lower one when the code shrinks); an f32 field and a packed i64 keep theirs.
+#   (2) aarch64, cross-built: the same fns' instruction counts (each fn's size by CYRIUS_SYMS / 4).
+#   (3) the pair loops (every pair takes the `r2 < h2` branch, so the loop is straight-line and its static
+#       instructions, plus those of each fn it calls, are what one pair executes): f64 locals, struct fields
+#       hand-inlined, struct values through an operator and `len2` — ceilings, and one digest for all three.
+#       The 1.25x ratio of the issue's acceptance is printed, not judged, until its last bite.
+#   (4) CYRIUS_IR=1 builds the default build's bytes on the loops and the crossos row.
+#   (5) tests/tcyr/crossos/struct_field_frame_slots.tcyr passes whole by default and under CYRIUS_IR=3, CYRIUS_DCE=1,
+#       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
+#       their digest under each.
+#   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too.
+#   (7) the crossos row and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
+#
+# MUTATION PROOF (re-run by programs/dev/mutate.cyr): no field at its slot (1, 3); word k at slot li + k, a narrow
+# field at its slot, a packed i64 at a slot, a pointer-mode local's field at a slot (5); a field store recorded to
+# CYRIUS_IR=3 as a STORE_LOCAL, whose dead-store pass then deletes a store read through `&a` (5); a coroutine's
+# field at its stack slot (6).
+# mutant: no_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    return 0 - 1;" -> "(1) cadd"
+# mutant: slot_order src/frontend/parse/decl/field.cyr _fld_slot "    return li - k;" => "    return li + k;" -> "(5) default"
+# mutant: narrow_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (w != 8) { return 0 - 1; }" => "    if (w == 0) { return 0 - 1; }" -> "(5) default"
+# mutant: packed_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if ((off & 7) != 0) { return 0 - 1; }\n" => "" -> "(5) default"
+# mutant: ptrmode_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (k >= GLSPAN(S, li)) { return 0 - 1; }" => "" -> "(5) default"
+# mutant: store_as_store_local src/frontend/parse/decl/field.cyr _fld_st_slot "    _IR_REC0(S, IR_RAW_EMIT);\n    _ir_enabled = 0;\n" => "" -> "(5) CYRIUS_IR=3"
+# mutant: coroutine_at_slot src/frontend/parse/decl/field.cyr _fld_slot "    if (_cur_fn_coro != 0) { return 0 - 1; }\n" => "" -> "(6)"
+# CHANGELOG [6.8.0]
+set -u
+R=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$R/build/cycc"}
+case $CC in /*) ;; *) CC=$(pwd)/$CC ;; esac
+cd "$R" || { echo "FAIL: struct_value_loop_cost: cannot cd to $R"; exit 1; }
+G=struct_value_loop_cost
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+WP="$T/wine"
+WHM="$T/whome"
+. "$R/tests/gates/gate.inc"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
+ulimit -c 0 2> /dev/null
+OD=""
+for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; break; }; done
+[ -n "$OD" ] || { echo "FAIL: $G: neither objdump nor llvm-objdump is installed - the instructions cannot be counted"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+"$CC" < src/main.cyr > "$T/cc" 2> "$T/cc.err" && [ -s "$T/cc" ] \
+    || { echo "FAIL: $G: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
+chmod +x "$T/cc"
+ROW=tests/tcyr/crossos/struct_field_frame_slots.tcyr
+[ -f "$ROW" ] || { echo "FAIL: $G: $ROW is missing"; exit 1; }
+N=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$ROW")
+[ "$N" -ge 48 ] || { echo "FAIL: $G: only $N rows in $ROW (floor 48) - rows were lost"; exit 1; }
+
+# fn <name> of <syms>: "<lo> <hi>" (the next symbol's address), or nothing
+span() { awk -v f="$1" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2"; }
+# the disassembly's instruction lines, `<address>: <mnemonic> <operands>` (Intel syntax, no bytes)
+dis() { "$OD" -d --no-show-raw-insn -M intel "$1" 2> /dev/null | grep -E '^ *[0-9a-f]+:' > "$2"; }
+
+# ── row 1: the field forms on a frame struct, x86 ───────────────────────────────────────────────
+cat > "$T/shape.cyr" <<'PROBE'
+struct V3 { x: f64; y: f64; z: f64; }
+struct I3 { a: i64; b: i64; c: i64; }
+struct Fm { f: f32; g: f32; d: f64; }
+struct Pk { s: i32; w: i64; }
+struct Ov { v: V3; n: i64; }
+fn cadd(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; a.x += h; a.z -= a.y; return a.x + a.z; }
+fn iadd(k: i64): i64 { var a: I3; a.a = k; a.b = k; a.c = 3; a.b += k; a.c *= a.b; return a.c; }
+fn fcpy(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var o: Ov; o.v = a; o.n = 2; var q: V3 = o.v; q = o.v; return q.y; }
+fn narrow(k: i64): i64 { var f: Fm; f.f = f32_from(1.5); f.g = f.f; f.d = 2.0; return f.g; }
+fn packed(k: i64): i64 { var p: Pk; p.s = 1; p.w = k; p.w += 1; return p.w; }
+fn after(): i64 { return 0; }
+syscall(60, iadd(2) + packed(3) - 22);
+PROBE
+if CYRIUS_SYMS="$T/syms" "$T/cc" < "$T/shape.cyr" > "$T/shape" 2> "$T/shape.err" && [ -s "$T/shape" ] && [ -s "$T/syms" ]; then
+    dis "$T/shape" "$T/shape.dis"
+    # count <fn>: "<instructions> <leas>"
+    count() {
+        set -- $(span "$1" "$T/syms")
+        [ $# = 2 ] || { echo "0 0"; return; }
+        awk -v lo="$1" -v hi="$2" '
+            function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            { a = $1; sub(/:$/, "", a); a = pad(a) }
+            a >= pad(lo) && a < pad(hi) { n++; if ($2 == "lea") l++ }
+            END { print n + 0, l + 0 }' "$T/shape.dis"
+    }
+    while read -r f ceil leas; do
+        set -- $(count "$f")
+        if [ "$leas" = "+" ]; then
+            if [ "$1" -gt 0 ] && [ "$2" -gt 0 ]; then ok "(1) $f keeps its address form: $2 lea"
+            else bad "(1) $f: $1 instructions, $2 lea (want its address form: a lea)"; fi
+        elif [ "$1" -gt 0 ] && [ "$1" -le "$ceil" ] && [ "$2" = "$leas" ]; then ok "(1) $f: $1 instructions, $2 lea"
+        else bad "(1) $f: $1 instructions (want 1..$ceil), $2 lea (want $leas)"; fi
+    done <<'WANT'
+cadd 33 0
+iadd 24 0
+fcpy 34 0
+narrow 0 +
+packed 0 +
+WANT
+    chmod +x "$T/shape"
+    rc=0; timeout 20 "$T/shape" || rc=$?
+    if [ "$rc" = 250 ]; then ok "(1) the shapes exit 250"; else bad "(1) the shapes exit $rc, want 250"; fi
+else
+    bad "(1) the shapes do not compile: $(grep -m1 '^error' "$T/shape.err")"
+fi
+
+# ── the pair loops ──────────────────────────────────────────────────────────────────────────────
+loop() {   # loop <name> <declarations> <inner-loop body>
+    cat > "$T/$1.cyr" <<EOF
+struct V3 { x: f64; y: f64; z: f64; }
+struct P { pos: V3; m: f64; }
+var buf[4096];
+$2
+fn fill(n: i64): i64 {
+    var i = 0;
+    while (i < n) {
+        var p: *P = &buf + i * 32;
+        var t: f64 = f64_from(i);
+        p.pos.x = t * 0.013; p.pos.y = t * 0.007 - 0.1; p.pos.z = 0.3 - t * 0.011; p.m = 1.0 + t * 0.001;
+        i = i + 1;
+    }
+    return 0;
+}
+fn kern(n: i64, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var pi: *P = &buf + i * 32;
+        var xi: f64 = pi.pos.x; var yi: f64 = pi.pos.y; var zi: f64 = pi.pos.z;
+        var j = 0;
+        while (j < n) {
+            var pj: *P = &buf + j * 32;
+            $3
+            if (r2 < h2) { var q: f64 = h2 - r2; rho = rho + pj.m * (q * q * q); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+fn main(): i64 {
+    fill(60);
+    var k = 0;
+    var d = 0;
+    while (k < 4) { var r: f64 = kern(60, 9.0); d = (d * 31) ^ r; k = k + 1; }
+    var b[24];
+    var s = 0;
+    while (s < 16) { var q = (d >> (s * 4)) & 15; store8(&b + s, 48 + q + (q > 9) * 39); s = s + 1; }
+    store8(&b + 16, 10);
+    syscall(1, 1, &b, 17);
+    return 0;
+}
+syscall(60, main());
+EOF
+}
+loop f64 '' 'var dx: f64 = xi - pj.pos.x; var dy: f64 = yi - pj.pos.y; var dz: f64 = zi - pj.pos.z; var r2: f64 = dx * dx + dy * dy + dz * dz;'
+loop fields '' 'var d: V3; d.x = pi.pos.x - pj.pos.x; d.y = pi.pos.y - pj.pos.y; d.z = pi.pos.z - pj.pos.z; var r2: f64 = d.x * d.x + d.y * d.y + d.z * d.z;'
+loop values 'fn V3_sub(a: V3, b: V3): V3 { var r: V3; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+fn len2(a: V3): f64 { return a.x * a.x + a.y * a.y + a.z * a.z; }' 'var d: V3 = pi.pos - pj.pos; var r2: f64 = len2(d);'
+LOOPS="f64 fields values"
+DIG=""
+# ── row 3: a pair's instructions, and one digest ────────────────────────────────────────────────
+for l in $LOOPS; do
+    if CYRIUS_SYMS="$T/$l.syms" "$T/cc" < "$T/$l.cyr" > "$T/$l" 2> "$T/$l.err" && [ -s "$T/$l" ]; then
+        chmod +x "$T/$l"
+        dg=$(timeout 60 "$T/$l" 2> /dev/null)
+        [ -z "$DIG" ] && DIG=$dg
+        dis "$T/$l" "$T/$l.dis"
+        set -- $(span kern "$T/$l.syms")
+        # the innermost loop of kern: from the highest backward jump's target to that jump, plus each called fn
+        n=$(awk -v lo="$1" -v hi="$2" -v symsf="$T/$l.syms" '
+            function pad(h) { while (length(h) < 16) h = "0" h; return h }
+            BEGIN { while ((getline ln < symsf) > 0) { split(ln, s, " "); k++; sa[k] = pad(s[1]); sn[k] = s[2] }
+                    for (i = 1; i < k; i++) { st[sa[i]] = sa[i]; en[sa[i]] = sa[i + 1] } }
+            { a = $1; sub(/:$/, "", a); m++; A[m] = pad(a); OP[m] = $2; t = $3; sub(/^0x/, "", t); TG[m] = pad(t) }
+            END {
+                L = pad(lo); H = pad(hi); top = ""; bj = ""
+                for (i = 1; i <= m; i++) if (A[i] >= L && A[i] < H && OP[i] == "jmp" && TG[i] < A[i] && TG[i] >= L && TG[i] > top) { top = TG[i]; bj = A[i] }
+                if (top == "") { print 0; exit }
+                c = 0
+                for (i = 1; i <= m; i++) if (A[i] >= top && A[i] <= bj) {
+                    c++
+                    if (OP[i] == "call" && (TG[i] in en)) for (j = 1; j <= m; j++) if (A[j] >= TG[i] && A[j] < en[TG[i]]) c++
+                }
+                print c
+            }' "$T/$l.dis")
+        eval "N_$l=\$n"
+        if [ "$dg" = "$DIG" ] && [ -n "$dg" ]; then ok "(3) $l: digest $dg"; else bad "(3) $l: digest '$dg', want '$DIG' (the f64 loop's)"; fi
+    else
+        eval "N_$l=0"
+        bad "(3) the $l loop does not compile: $(grep -m1 '^error' "$T/$l.err")"
+    fi
+done
+while read -r l ceil; do
+    eval "n=\$N_$l"
+    if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(3) $l: $n instructions a pair"
+    else bad "(3) $l: $n instructions a pair (want 1..$ceil)"; fi
+done <<'WANT'
+f64 106
+fields 114
+values 187
+WANT
+if [ "$N_f64" -gt 0 ]; then
+    echo "  note: (3) struct values / f64 locals = $N_values / $N_f64 = $(awk -v a="$N_values" -v b="$N_f64" 'BEGIN { printf "%.2f", a / b }') (the acceptance line is 1.25)"
+fi
+
+# ── row 4: CYRIUS_IR=1 builds the default's bytes ───────────────────────────────────────────────
+for s in "$T/f64.cyr" "$T/fields.cyr" "$T/values.cyr" "$T/shape.cyr" "$ROW"; do
+    "$T/cc" < "$s" > "$T/d" 2> /dev/null
+    CYRIUS_IR=1 "$T/cc" < "$s" > "$T/i" 2> /dev/null
+    if [ -s "$T/d" ] && cmp -s "$T/d" "$T/i"; then ok "(4) $(basename "$s"): CYRIUS_IR=1 builds the default's bytes"
+    else bad "(4) $(basename "$s"): the CYRIUS_IR=1 build differs from the default build"; fi
+done
+
+# ── row 5: the crossos row and the loops under the modes that rewrite or drop code ──────────────
+for mode in default CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_REGALLOC_PICKER_CAP=0; do
+    m=$mode
+    [ "$m" = default ] && m=CYRIUS_IR=0
+    if env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$ROW" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
+        chmod +x "$T/row"
+        rc=0; (cd "$T" && timeout 60 ./row > row.out 2>&1) || rc=$?
+        if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(5) $mode: $(tail -1 "$T/row.out")"
+        else bad "(5) $mode: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
+    else
+        bad "(5) $mode: $ROW does not compile: $(grep -m1 '^error' "$T/row.err")"
+    fi
+    for l in $LOOPS; do
+        env "$m" CYRIUS_COVERAGE_FILE="$T/cov.out" "$T/cc" < "$T/$l.cyr" > "$T/lm" 2> /dev/null
+        chmod +x "$T/lm" 2> /dev/null
+        dg=$(cd "$T" && timeout 60 ./lm 2> /dev/null)
+        [ "$dg" = "$DIG" ] || bad "(5) $mode: the $l loop's digest is '$dg', want '$DIG'"
+    done
+done
+
+# ── row 6: a coroutine's struct local keeps its address form ────────────────────────────────────
+cat > "$T/coro.cyr" <<'PROBE'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/syscalls.cyr"
+include "lib/async.cyr"
+struct I3 { a: i64; b: i64; c: i64; }
+fn nopark(): i64 { return 0; }
+async fn steps(C): i64 {
+    var k = 3;
+    var v: I3;
+    v.a = 1; v.b = 2; v.c = 4;
+    var w = 5;
+    var s1 = await nopark();
+    v.b += v.c;
+    v.c = v.a + w;
+    var s2 = await nopark();
+    var p: *I3 = &v;
+    return v.a * 1000 + v.b * 100 + v.c * 10 + k + p.c * 10000 + p.a * 100000;
+}
+fn main(): i64 {
+    alloc_init();
+    var C = steps(0);
+    var r1 = future_force(C);
+    var r2 = future_force(C);
+    var r3 = future_force(C);
+    if (r3 != 161663) { syscall(60, 1); }
+    syscall(60, 0);
+    return 0;
+}
+var e = main();
+PROBE
+if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro.cyr" > "$T/coro" 2> "$T/coro.err" && [ -s "$T/coro" ]; then
+    chmod +x "$T/coro"
+    rc=0; timeout 20 "$T/coro" || rc=$?
+    if [ "$rc" = 0 ]; then ok "(6) a struct local across awaits, read at its slot and through &v"
+    else bad "(6) a struct local across awaits: exit $rc, want 0"; fi
+else
+    bad "(6) the coroutine probe does not compile: $(grep -m1 '^error' "$T/coro.err")"
+fi
+
+# ── rows 2 and 7: aarch64, cx, PE ───────────────────────────────────────────────────────────────
+A64=""; CXCC=""; WINE=0
+if "$T/cc" < src/main_aarch64.cyr > "$T/cca" 2> /dev/null && [ -s "$T/cca" ]; then chmod +x "$T/cca"; A64="$T/cca"
+else bad "(2) the aarch64 cross compiler does not build"; fi
+if "$T/cc" < src/main_cx.cyr > "$T/ccx" 2> /dev/null && [ -s "$T/ccx" ] \
+   && "$T/cc" < programs/cxvm.cyr > "$T/cxvm" 2> /dev/null && [ -s "$T/cxvm" ]; then
+    chmod +x "$T/ccx" "$T/cxvm"; CXCC="$T/ccx"
+else bad "(7) src/main_cx.cyr or programs/cxvm.cyr does not build"; fi
+command -v wine > /dev/null 2>&1 && WINE=1
+Q=""
+for q in qemu-aarch64 qemu-aarch64-static; do command -v "$q" > /dev/null 2>&1 && { Q=$q; break; }; done
+
+if [ -n "$A64" ]; then
+    if CYRIUS_SYMS="$T/symsa" "$A64" < "$T/shape.cyr" > "$T/shapea" 2> "$T/shape.err" && [ -s "$T/shapea" ] && [ -s "$T/symsa" ]; then
+        while read -r f ceil; do
+            set -- $(span "$f" "$T/symsa")
+            n=0
+            [ $# = 2 ] && n=$(((0x$2 - 0x$1) / 4))
+            if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(2) aarch64 $f: $n instructions"
+            else bad "(2) aarch64 $f: $n instructions (want 1..$ceil)"; fi
+        done <<'WANT'
+cadd 29
+iadd 24
+fcpy 36
+narrow 31
+packed 32
+WANT
+    else
+        bad "(2) the shapes do not compile for aarch64: $(grep -m1 '^error' "$T/shape.err")"
+    fi
+fi
+
+# leg <name> <src> <out>: compile for the leg and run it; RC (-1 = no build), OUT (its output)
+leg() {
+    RC=-1; OUT=''
+    case "$1" in
+        a64) "$A64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
+        cx)  "$CXCC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
+        pe)  CYRIUS_TARGET_WIN=1 "$T/cc" < "$2" > "$3.exe" 2> "$3.err" || return 0 ;;
+    esac
+    RC=0
+    case "$1" in
+        a64) chmod +x "$3"; (cd "$T" && timeout 300 "$Q" "$3" > "$3.out" 2>&1) || RC=$? ;;
+        cx)  (cd "$T" && timeout 300 "$T/cxvm" < "$3" > "$3.out" 2>&1) || RC=$? ;;
+        pe)  (cd "$T" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
+    esac
+    OUT=$(tr -d '\r' < "$3.out")
+}
+LEGS=""
+if [ -n "$A64" ]; then
+    if [ -n "$Q" ]; then LEGS="$LEGS a64"; else echo "  (7) NOT RUN: aarch64 - no qemu-aarch64 here (pi and ecb run $ROW)"; fi
+fi
+[ -n "$CXCC" ] && LEGS="$LEGS cx"
+if [ "$WINE" = 1 ]; then LEGS="$LEGS pe"; else echo "  (7) NOT RUN: PE - wine is not installed (cass runs $ROW)"; fi
+for lg in $LEGS; do
+    leg "$lg" "$ROW" "$T/r_$lg"
+    last=$(printf '%s\n' "$OUT" | tail -1)
+    if [ "$RC" = -1 ]; then bad "(7) $lg: $ROW does not compile: $(grep -m1 '^error' "$T/r_$lg.err")"
+    elif [ "$RC" = 0 ] && printf '%s' "$last" | grep -q " passed, 0 failed"; then ok "(7) $lg: $last"
+    else bad "(7) $lg: exit $RC, $last"; printf '%s\n' "$OUT" | grep 'FAIL' | head -3; fi
+    for l in $LOOPS; do
+        leg "$lg" "$T/$l.cyr" "$T/l_$lg"
+        if [ "$RC" = 0 ] && [ "$OUT" = "$DIG" ]; then ok "(7) $lg: the $l loop's digest"
+        else bad "(7) $lg: the $l loop: exit $RC, digest '$OUT', want '$DIG'"; fi
+    done
+done
+
+if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G — a frame struct's 8-byte fields are its slots ($GATE_ROWS rows)"; exit 0; fi
+echo "FAIL: $G — $GATE_FAILS check(s) failed"
+exit 1

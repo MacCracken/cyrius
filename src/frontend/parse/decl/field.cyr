@@ -182,6 +182,51 @@ fn _resolve_field_base_addr(S, idx, sid): i64 {
     return 0;
 }
 
+# ⛔ 6.8.0 — AN 8-BYTE FIELD OF AN INLINE AGGREGATE IN THIS FRAME IS ITS OWN SLOT. The frame descends: the aggregate
+# named at slot li has its word k at `&li + 8k`, which is slot li - k (`_try_struct_copy_init`'s `named - i`). So a
+# field at an 8-aligned offset is read and written at that slot, one EFLLOAD / EFLSTORE on every backend, where the
+# address form cost a lea, an add and a load (a push, lea, add, pop and store to write it). The slot of the field at
+# `off` of aggregate `idx` (PARSE_FIELD_LOAD's encoding), `w` its width (`_fld_lw`), or -1 for the address form: a
+# narrow or f32 field, one at an offset no slot starts at (a packed struct), a global's, a capture's, a pointer-mode
+# local's (its slot holds the address), a vector's, a word outside the span the register picker bars
+# (`_fn_ra_pick`'s aggregate span: no field slot is ever promoted), and in a coroutine body, whose heap frame
+# ascends (`_ECORO_AGG_OFF`). CHANGELOG [6.8.0]
+fn _fld_slot(S, idx, off, w): i64 {
+    if (w != 8) { return 0 - 1; }
+    if ((off & 7) != 0) { return 0 - 1; }
+    if (idx >= 0 - 1) { return 0 - 1; }
+    if (idx <= 0 - 1000000) { return 0 - 1; }
+    if (GINFN(S) != 1) { return 0 - 1; }
+    if (_cur_fn_coro != 0) { return 0 - 1; }
+    var li = 0 - 2 - idx;
+    var lt = GLTYPE(S, li);
+    if (lt >= 0) { return 0 - 1; }
+    if (lt <= 0 - 2048) { return 0 - 1; }
+    var k = off / 8;
+    if (k >= GLSPAN(S, li)) { return 0 - 1; }   # a pointer-mode local's span is 0
+    if (k >= AGG_NSLOTS(S, lt)) { return 0 - 1; }
+    return li - k;
+}
+# rax = the word at `off` of aggregate `idx` when it is a frame slot (`_fld_slot`): 1 = loaded, 0 = nothing emitted.
+fn _fld_ld_slot(S, idx, off, w): i64 {
+    var s = _fld_slot(S, idx, off, w);
+    if (s < 0) { return 0; }
+    EFLLOAD(S, s);
+    return 1;
+}
+# The store of rax into field slot `s`. Recorded as raw bytes to CYRIUS_IR=3, as the address form's lea was: its
+# dead-store pass deletes a STORE_LOCAL by slot index, and an aggregate's word can be read through an address taken
+# before the store (`p = &a; a.x = 1; t = p.x; a.x = 2;`), which that pass cannot see. The bytes are EFLSTORE's in
+# every mode. CHANGELOG [6.8.0]
+fn _fld_st_slot(S, s): i64 {
+    var m = _ir_enabled;
+    _IR_REC0(S, IR_RAW_EMIT);
+    _ir_enabled = 0;
+    EFLSTORE(S, s);
+    _ir_enabled = m;
+    return 0;
+}
+
 # ⛔ 6.7.5 (B8) — COMPOUND ASSIGNMENT ON A FIELD, `x.f OP= e` (BACKLOG-13): it was `expected '=',
 # got '+'` on every field lvalue. The field's ADDRESS is computed ONCE, BEFORE the right-hand side,
 # as `a[i] OP= v` does (`_arr_sub_assign`) — the user's decision (2026-10-08). A plain `x.f = e`
@@ -245,27 +290,43 @@ fn _fld_compound(S, idx, sid, off, hop, cop): i64 {
     if (k == 1) { lt = F64_TYID; }
     if (k == 2) { lt = F32_TYID; }
     var ps = _ps_step(_fld_ps_get(S, si, fi));   # 6.7.8: the step alone (the word carries T's kind)
-    _fld_addr_ra(S, idx, sid, off, hop);
-    EPUSHR(S);                  # the field's address
-    _arr_sub_load(S, w);        # rax = the field (clears the flags tracker)
+    var fs = 0 - 1;
+    if (hop < 0) { fs = _fld_slot(S, idx, off, w); }   # 6.8.0: a frame slot's word, no address
+    if (fs >= 0) {
+        EFLLOAD(S, fs);
+        _flags_reflect_rax = 0;
+    } else {
+        _fld_addr_ra(S, idx, sid, off, hop);
+        EPUSHR(S);                  # the field's address
+        _arr_sub_load(S, w);        # rax = the field (clears the flags tracker)
+    }
     _cop_dst = 1;               # 6.7.17 (D15): a field, for `_cop_sres`
     _cop_fd = ((si + 1) << 16) | fi;
     _asg_cstep = ps;            # last, right before the op that reads it
     _asg_compound_op(S, cop, lt);
+    if (fs >= 0) {
+        _asg_narrow_warn(S, w);
+        return _fld_st_slot(S, fs);
+    }
     return _asg_store_w(S, w);
 }
 # The store of `_fld_compound` and `_arr_sub_assign` (`a[i] = v` / `a[i] OP= v`): rax = the value,
 # the address on the stack; `w` the load width (negative = signed). Warns on a narrowing store.
 fn _asg_store_w(S, w): i64 {
-    var aw = w;
-    if (aw < 0) { aw = 0 - aw; }
-    if (aw > 0) { if (GEXW(S) > aw) { WARN(S, "narrowing assignment (value may truncate)", 41); } }
+    var aw = _asg_narrow_warn(S, w);
     EPOPC(S);                   # rcx = the address, rax = the value
     if (aw == 1) { ESTORE8(S); }
     elif (aw == 2) { ESTORE16(S); }
     elif (aw == 4) { ESTORE32(S); }
     else { ESTORE64(S); }
     return 0;
+}
+# Its narrowing warning, shared with a field slot's store (`_fld_compound`): the store's width, unsigned.
+fn _asg_narrow_warn(S, w): i64 {
+    var aw = w;
+    if (aw < 0) { aw = 0 - aw; }
+    if (aw > 0) { if (GEXW(S) > aw) { WARN(S, "narrowing assignment (value may truncate)", 41); } }
+    return aw;
 }
 
 # ⛔ 6.6.5 — COPYING AN INLINE AGGREGATE WHEN EITHER SIDE IS A GLOBAL. Two facts make this
@@ -307,6 +368,15 @@ fn _agc_addr_x1(S, li, gv, boff): i64 {
     if (boff > 0) { EADDIMM_X1(S, boff); }
     return 0;
 }
+# 6.8.0 — the frame slot of the `w` bytes at `boff` of copy side (li, gv) (`_agc_addr_x1`'s encoding) when they are
+# one (`_fld_slot`: an inline local's word, or a recorded field source's), else -1. CHANGELOG [6.8.0]
+fn _agc_slot(S, li, gv, boff, w): i64 {
+    if (gv >= 0) { return 0 - 1; }
+    if (gv <= 0 - 1000) { return 0 - 1; }
+    if (li == 0 - 2) { return _fsc_src_slot(S, boff, w); }
+    if (li < 0) { return 0 - 1; }
+    return _fld_slot(S, 0 - 2 - li, boff, w);
+}
 fn _agc_copy_bytes(S, dli, dgv, sli, sgv, nb): i64 {
     var off = 0;
     while (off < nb) {
@@ -315,18 +385,31 @@ fn _agc_copy_bytes(S, dli, dgv, sli, sgv, nb): i64 {
         if (rem < 8) { w = 4; }
         if (rem < 4) { w = 2; }
         if (rem < 2) { w = 1; }
-        _agc_addr_x1(S, sli, sgv, off);
-        EFIELD_LOAD_W(S, w);
-        EPUSHR(S);
-        _agc_addr_x1(S, dli, dgv, off);
-        EPOPR(S);
-        if (w == 1) { ESTORE8(S); }
-        elif (w == 2) { ESTORE16(S); }
-        elif (w == 4) { ESTORE32(S); }
-        else { ESTOC(S); }
+        if (_agc_ld_slot(S, sli, sgv, off, w) == 0) {
+            _agc_addr_x1(S, sli, sgv, off);
+            EFIELD_LOAD_W(S, w);
+        }
+        var ds = _agc_slot(S, dli, dgv, off, w);
+        if (ds >= 0) { _fld_st_slot(S, ds); }   # 6.8.0
+        else {
+            EPUSHR(S);
+            _agc_addr_x1(S, dli, dgv, off);
+            EPOPR(S);
+            if (w == 1) { ESTORE8(S); }
+            elif (w == 2) { ESTORE16(S); }
+            elif (w == 4) { ESTORE32(S); }
+            else { ESTOC(S); }
+        }
         off = off + w;
     }
     return 0;
+}
+# rax = the copy source's word at `boff` when it is a frame slot (`_agc_slot`): 1 = loaded. CHANGELOG [6.8.0]
+fn _agc_ld_slot(S, li, gv, boff, w): i64 {
+    var s = _agc_slot(S, li, gv, boff, w);
+    if (s < 0) { return 0; }
+    EFLLOAD(S, s);
+    return 1;
 }
 
 # Chained-access leaf retype: for `s.inner.field`, walk one nesting level so the
@@ -652,6 +735,13 @@ fn _fsc_src_x1(S, boff): i64 {
     _agc_addr_x1(S, _fsc_li, _fsc_gv, boff);
     return 0;
 }
+# 6.8.0 — the frame slot of the recorded source's `w` bytes at `boff`, as `_fsc_src_x1` addresses them, or -1
+# (`_agc_slot`). CHANGELOG [6.8.0]
+fn _fsc_src_slot(S, boff, w): i64 {
+    if (_fsc_foff >= 0) { return _fld_slot(S, _fsc_fidx, _fsc_foff + boff, w); }
+    if (_fsc_gdr == 1) { return 0 - 1; }
+    return _agc_slot(S, _fsc_li, _fsc_gv, boff, w);
+}
 # 6.6.20 — 1 = the recorded FIELD source's base is an inline aggregate in this frame: the same
 # question `_resolve_field_base_addr` answers when it takes `&slot` rather than loading the slot.
 # A global's base, a closure capture's (the heap env) and a pointer-mode local's are not.
@@ -691,8 +781,14 @@ fn _fsc_copy(S, idx, sid, off, nb): i64 {
 }
 # Its `w` bytes at `o`.
 fn _fsc_word(S, idx, sid, off, o, w): i64 {
-    _fsc_src_x1(S, o);
-    EFIELD_LOAD_W(S, w);
+    var ss = _fsc_src_slot(S, o, w);   # 6.8.0: the source's frame slot
+    if (ss >= 0) { EFLLOAD(S, ss); }
+    else {
+        _fsc_src_x1(S, o);
+        EFIELD_LOAD_W(S, w);
+    }
+    var ds = _fld_slot(S, idx, off + o, w);
+    if (ds >= 0) { return _fld_st_slot(S, ds); }   # 6.8.0: the destination's
     EPUSHR(S);
     _resolve_field_base_addr(S, idx, sid);
     if (off + o > 0) { EADDIMM_X1(S, off + o); }
@@ -1248,6 +1344,7 @@ fn _self_value_ra(S, idx, sid): i64 {
         _hl_pval_ra(S, sid);
         return 0;
     }
+    if (_fld_ld_slot(S, idx, 0, sz) == 1) { return 0; }   # 6.8.0: an 8-byte one's frame slot
     _resolve_field_base_addr(S, idx, sid);
     EFIELD_LOAD_W(S, sz);
     return 0;
@@ -1557,9 +1654,11 @@ fn _fld_hop_sid(S): i64 {
 # rax = the field at `off` of receiver (idx, sid) — the pointer — then park it: a frame slot in a
 # fn, a dead pointer-mode global at top level (`_HTEMP`). Returns the receiver's encoding.
 fn _ptr_hop(S, idx, sid, off, psid): i64 {
-    _resolve_field_base_addr(S, idx, sid);
-    if (off > 0) { EADDIMM_X1(S, off); }
-    EFIELD_LOAD_W(S, 8);
+    if (_fld_ld_slot(S, idx, off, 8) == 0) {   # 6.8.0: a frame slot's word
+        _resolve_field_base_addr(S, idx, sid);
+        if (off > 0) { EADDIMM_X1(S, off); }
+        EFIELD_LOAD_W(S, 8);
+    }
     return _ptr_park(S, psid);
 }
 # rax = a pointer to struct `psid`: park it as a pointer-mode receiver (see `_ptr_hop`).
@@ -1617,9 +1716,8 @@ fn _fld_bs_site(S): i64 {
 # its width (`_fld_leaf_load`), parked in an anonymous frame slot, and the method arm entered on that slot with
 # no struct. A struct T keeps `_load_inline_hop`'s address. CHANGELOG [6.7.14]
 fn _load_bs_field(S, noff, beg, idx, sid, off): i64 {
-    _resolve_field_base_addr(S, idx, sid);
-    if (off > 0) { EADDIMM_X1(S, off); }
-    _fld_leaf_load(S, beg, idx, sid);
+    var lr = _fld_leaf_at(S, idx, sid, off, 0 - 1);   # 6.8.0: or its frame slot
+    _fld_leaf_load(S, beg, idx, sid, lr);
     var t = GFLC(S);
     SLNAME(S, t, 0 - 1);
     SLDEP(S, t, GSDEP(S));
@@ -2165,19 +2263,35 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
     # Pointer-vs-inline struct-base resolution: v5.5.36 local-encoded idx
     # (lea rcx,[rbp-disp] via EFLADDR_X1 vs global EVADDR_X1), v5.8.17 -1-sentinel
     # predecessor test, v6.3.16 <=8B-single-slot-inline rule (not on cx — it boxes).
+    var lr = _fld_leaf_at(S, idx, sid, off, hop);   # 6.8.0: or a frame slot's word, in rax
+    return _fld_leaf_load(S, pfl_beg, idx, sid, lr);   # 6.7.10: the leaf at its width and signedness, typed
+}
+# x1 = the address of the leaf `_resolve_leaf_field` published, at `off` of receiver (idx, sid) and past a `Str` hop
+# (`hop` >= 0, `h.name.len`: through the Str field's pointer, 6.6.17) — 0; or rax = the leaf itself, an 8-byte field
+# of an inline aggregate in this frame read at its slot (`_fld_slot`) — 1. A hop's Str field is read at its slot
+# too, and the hop taken from there. CHANGELOG [6.8.0]
+fn _fld_leaf_at(S, idx, sid, off, hop): i64 {
+    if (hop < 0) {
+        if (_fld_ld_slot(S, idx, off, _fld_lw(S, _rlf_si, _rlf_fi)) == 1) { return 1; }
+    } elif (_fld_ld_slot(S, idx, off, 8) == 1) {
+        EMOVCA(S);
+        if (hop > 0) { EADDIMM_X1(S, hop); }
+        return 0;
+    }
     _resolve_field_base_addr(S, idx, sid);
     if (off > 0) { EADDIMM_X1(S, off); }
-    _rlf_emit_hop(S, hop);   # 6.6.17: `h.name.len` — through the Str field's pointer
-    return _fld_leaf_load(S, pfl_beg, idx, sid);   # 6.7.10: the leaf at its width and signedness, typed
+    _rlf_emit_hop(S, hop);
+    return 0;
 }
 
 # The leaf field `_resolve_leaf_field` published (`_rlf_si` / `_rlf_fi`), its address in x1: loaded
 # through the per-backend `EFIELD_LOAD_W` (v5.9.40) at its width — negative (movsx) for an i8 / i16 /
 # i32 field, zero-extended for u8 / u16 / u32 / f32 (`_fld_lw`; through 6.7.9 a negative ftype was
-# always signed) — then typed (`_field_load_type`). Out of `_field_load_on`.
+# always signed) — then typed (`_field_load_type`). Out of `_field_load_on`. `inrax` 1: `_fld_leaf_at` read it
+# already, at its slot (6.8.0).
 # CHANGELOG [6.7.10]
-fn _fld_leaf_load(S, beg, idx, sid): i64 {
-    if (_fld_sval_ra(S, idx, sid) == 0) { EFIELD_LOAD_W(S, _fld_lw(S, _rlf_si, _rlf_fi)); }
+fn _fld_leaf_load(S, beg, idx, sid, inrax): i64 {
+    if (inrax == 0) { if (_fld_sval_ra(S, idx, sid) == 0) { EFIELD_LOAD_W(S, _fld_lw(S, _rlf_si, _rlf_fi)); } }
     _field_load_type(S, _rlf_si, _rlf_fi);
     _flo_note(S, beg, idx, sid);   # 6.7.10: an operator's left operand, maybe
     return 0;
@@ -2526,10 +2640,18 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     # PARSE_FIELD_LOAD; v5.5.36 Phase 2). v5.8.17 §9: same
     # pointer-vs-inline disambiguation as PARSE_FIELD_LOAD —
     # see that fn for the sentinel-based detection rationale.
+    if (hop < 0) {   # 6.8.0: an 8-byte field of an inline aggregate in this frame is its slot
+        var fs = _fld_slot(S, idx, off, fst_sz);
+        if (fs >= 0) {
+            _fld_st_slot(S, fs);
+            return _fst_end(S, term);
+        }
+    }
     EPUSHR(S);
-    _resolve_field_base_addr(S, idx, sid);
-    if (off > 0) { EADDIMM_X1(S, off); }
-    _rlf_emit_hop(S, hop);   # 6.6.17: `h.name.len = n;` — through the Str field's pointer
+    if (hop < 0) {
+        _resolve_field_base_addr(S, idx, sid);
+        if (off > 0) { EADDIMM_X1(S, off); }
+    } else { _fld_leaf_at(S, idx, sid, off, hop); }   # 6.6.17: `h.name.len = n;` — through the Str field's pointer
     EPOPR(S);
     if (fst_sz == 1) { ESTORE8(S); }
     elif (fst_sz == 2) { ESTORE16(S); }
