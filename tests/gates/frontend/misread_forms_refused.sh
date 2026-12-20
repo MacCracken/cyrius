@@ -102,7 +102,7 @@
 # mutant: malformed_index_said src/frontend/parse/expr/subscript.cyr _sub_index "if (PEEKT(S) != 29) { return 0; }" => "" -> "S26 "
 # mutant: own_error_said src/frontend/parse/expr/subscript.cyr _sub_index "if (_own_err(en, he) == 1) { return 0; }" => "" -> "S27 "
 # mutant: bare_mod_taken src/frontend/parse/fn/def.cyr _tl_mod "elif (_tn_once(S, ti) == 1) {" => "elif (0 == 1) {" -> "M1 "
-# mutant: bare_name_lost src/frontend/parse/fn/table.cyr FINDFN "if (_mod_bare_on == 1) {" => "if (0 == 1) {" -> "M2 "
+# mutant: bare_name_lost src/frontend/parse/fn/table.cyr FINDFN "if (_mod_bare_on == 1) {" => "if (0 == 1) {" -> "M11"
 # mutant: wrong_name_left src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "" -> "M8 "
 # mutant: next_line_stepped src/frontend/parse/fn/def.cyr _mod_step "if (GTLINE(S, k) == GTLINE(S, ti)) { k = k + 1; }" => "k = k + 1;" -> "M5:"
 # mutant: dotted_name_ends src/frontend/parse/fn/def.cyr _mod_step "if (TOKTYP(S, k) == 41) {" => "if (0 == 1) {" -> "M12 "

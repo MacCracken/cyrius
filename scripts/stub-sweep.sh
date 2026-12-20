@@ -317,6 +317,7 @@ _t0=$(date +%s)
 rc=0
 ( cd "$SW_W/$S/tree" && exec env -i PATH="$SW_W/shim:$SW_W/$S/home/bin:$SW_PATH0" HOME="$T/home" TMPDIR="$T/tmp" \
     WINEPREFIX="$T/wine" CYRIUS_HOME="$SW_W/$S/home" CYCC="$SW_W/$S/tree/build/cycc" \
+    RUSTUP_HOME="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}" \
     STUB_SWEEP_LOG="$SW_W/$S/inv/$i" USER="${USER:-sweep}" LOGNAME="${LOGNAME:-sweep}" LANG="${LANG:-C.UTF-8}" \
     timeout -k 10 "$SW_TO" sh "$g" ) < /dev/null > "$SW_W/$S/out/$i" 2>&1 &
 _p=$!

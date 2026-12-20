@@ -39,7 +39,7 @@
 # mutant: instance_public src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if ((GFLG(S, _inst_base_fi) & 64) != 0) { _this_priv = 1; }" => "" -> "[gen_i32]: expected 1 x"
 # mutant: instance_private src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if ((GFLG(S, _inst_base_fi) & 64) != 0) { _this_priv = 1; }" => "_this_priv = 1;" -> "[pgen_i32]: expected 0 x"
 # mutant: array_open src/frontend/parse/decl/tuple_lit.cyr PARSE_GVAR_ARR "_GVAR_VIS(S, vc, sti);" => "" -> "[arr_name]: expected 1 x"
-# mutant: replay_repeats src/frontend/parse/fn/call.cyr _vis_check "if (_vis_seen(ti, fi) == 1) { _had_error = 1; return 1; }" => "" -> "[replay:rp_inline]: expected 1 x"
+# mutant: replay_repeats src/frontend/parse/fn/call.cyr _vis_check "if (_vis_seen(ti, fi) == 1) { _had_error = 1; return 1; }" => "" -> "[replay:rp_generic]: expected 1 x"
 
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"

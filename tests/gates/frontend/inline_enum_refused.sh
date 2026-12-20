@@ -72,7 +72,7 @@
 # mutant: nested_branch_differs_too src/frontend/parse/types/enum_union.cyr _eu_tagd "if (TOKTYP(S, i) == 15) {" => "if (0 == 1) {" -> "T20 "
 # mutant: part_of_a_value_refused src/frontend/parse/types/enum_union.cyr _eu_tagv "if (_eu_whole(S, _eu_ifx(S, i, 0), k) == 0) { return 0; }" => "" -> "K21 "
 # mutant: tag_as_an_operand src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_eu_mk != 0) { _eu_tago(S, fi); }" => "" -> "T21 "
-# mutant: part_of_an_operand_refused src/frontend/parse/types/enum_union.cyr _eu_whole "if (_op_term_cont(t) == 0) { return 1; }" => "return 1;" -> "K22 "
+# mutant: part_of_an_operand_refused src/frontend/parse/types/enum_union.cyr _eu_whole "if (_op_opd_cont(S, _eu_opd, t) == 0) { return 1; }" => "return 1;" -> "K22 "
 # mutant: hidden_constant_refused src/frontend/parse/types/enum_union.cyr _eu_const "if (FINDLOCAL(S, n) >= 0) { return 0 - 1; }" => "" -> "K4 "
 # mutant: question_mark_on_a_call src/frontend/parse/expr/term.cyr _term_q "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q1 "
 # mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "if (_eu_qmark(S) == 1) { STI(S, GTI(S) + 1); return 0; }" => "" -> "Q2 "

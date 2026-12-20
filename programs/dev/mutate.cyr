@@ -566,6 +566,11 @@ fn _mu_env(k): i64 {
     }
     hc_env_set(e, "PATH", hc_sbend(sb));
     hc_env_setc(e, "PWD", _mu_wp(k, "tree"));
+    # A rustup `rustc` finds its toolchains below HOME: four gates compare with one, and a scratch HOME made each a SKIP, so
+    # their 24 mutants were NOT MEASURED. Their place is named before HOME moves. CHANGELOG [6.7.23]
+    if (hc_getenv("RUSTUP_HOME") == 0) { if (hc_getenv("HOME") != 0) {
+            hc_env_set(e, "RUSTUP_HOME", hc_catc(hc_getenv("HOME"), "/.rustup"));
+        } }
     hc_env_setc(e, "HOME", _mu_wp(k, "h"));
     hc_env_setc(e, "TMPDIR", _mu_wp(k, "t"));
     hc_env_setc(e, "WINEPREFIX", _mu_wp(k, "h/wine"));

@@ -168,24 +168,29 @@ n=$(grep -c 'too many struct definitions' "$D/err")
     echo 'struct After { x; y; }'
     echo '#assert sizeof(Big) == 2048;'
     echo '#assert sizeof(After) == 16;'
+    echo 'fn last(): i64 { var b: Big; return b.f299; }'
     echo 'syscall(60, 0);'
 } > "$D/fl.cyr"
 comp "$CC" "$D/fl.cyr"
 [ "$rc" = 1 ] || bad "fields: rc $rc, want 1"
 grep -q 'too many struct fields' "$D/err" || bad "fields: cap message missing"
-grep -q '#assert failed' "$D/err" && bad "fields: fields 257+ were stored (sizeof(Big) != 256 x 8)"
+# 6.7.23: an `#assert` on a struct the parser refused a field of says nothing, so the field itself is asked for
+grep -q "unknown field 'f299' on struct 'Big'" "$D/err" || bad "fields: fields 257+ were stored (b.f299 reads)"
+grep -q '#assert failed' "$D/err" && bad "fields: the next struct's layout moved (sizeof(After) != 16)"
 
 # ── ADDFIELD pool: 40 x 250 = 10000 entries (pool 8192), then one more struct ─────
 {
     awk 'BEGIN { for (s = 0; s < 40; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
     echo 'struct TPast { a; b; }'
-    echo '#assert sizeof(TPast) == 0;'
+    echo 'fn past(): i64 { var t: TPast; return t.b; }'
+    echo 'fn first(): i64 { var t: T0; return t.f249; }'
     echo 'syscall(60, 0);'
 } > "$D/pool.cyr"
 comp "$CC" "$D/pool.cyr"
 [ "$rc" = 1 ] || bad "pool: rc $rc, want 1"
 grep -q 'struct field pool exhausted' "$D/err" || bad "pool: cap message missing"
-grep -q '#assert failed' "$D/err" && bad "pool: entries past 8192 were stored (over the field-name pool)"
+grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "pool: entries past 8192 were stored (t.b reads)"
+grep -q "unknown field 'f249' on struct 'T0'" "$D/err" && bad "pool: entries past 8192 were stored (over the field-name pool: T0 lost f249)"
 
 # ── union flag: a union keeps bit 63 in its field count (6.6.11) ────────────────────
 # Read raw, that count was negative, so a union's 256 cap never fired, and the flag rode the
@@ -206,13 +211,13 @@ grep -q 'too many struct fields' "$D/err" || bad "union fields: cap message miss
     echo 'union U0 { a; b; }'
     awk 'BEGIN { for (s = 0; s < 40; s++) { printf "struct T%d {\n", s; for (i = 0; i < 250; i++) printf "  f%d;\n", i; print "}" } }'
     echo 'struct TPast { a; b; }'
-    echo '#assert sizeof(TPast) == 0;'
+    echo 'fn past(): i64 { var t: TPast; return t.b; }'
     echo 'syscall(60, 0);'
 } > "$D/upool.cyr"
 comp "$CC" "$D/upool.cyr"
 [ "$rc" = 1 ] || bad "union-first pool: rc $rc, want 1"
 grep -q 'struct field pool exhausted' "$D/err" || bad "union-first pool: cap message missing (the union flag disabled the 8192 cap)"
-grep -q '#assert failed' "$D/err" && bad "union-first pool: entries past 8192 were stored"
+grep -q "unknown field 'b' on struct 'TPast'" "$D/err" || bad "union-first pool: entries past 8192 were stored"
 {
     echo 'union UA { a; b: i64; }'
     echo 'struct SB { x; y; z; }'

@@ -19,7 +19,7 @@
 # No rustc (on PATH or ~/.cargo/bin), or one that cannot build: SKIP by name (exit 77). Honours $CYCC.
 #
 # MUTATION PROOF (`cyrius run programs/dev/mutate.cyr tests/gates/stdlib/f32_parse_rustc_oracle.sh`
-# replays it; its HOME is a scratch one, so a rustup rustc needs RUSTUP_HOME set to the real ~/.rustup), each
+# replays it; its HOME is a scratch one, so the driver sets RUSTUP_HOME to the real ~/.rustup), each
 # one alone; tests/tcyr/crossos/f32_parse_correctly_rounded.tcyr is RED on each too:
 # mutant: f32p-twice lib/math.cyr _f64_parse_n "if (_f32p_mid(r) == 0) { return f32_from(r); }" => "return f32_from(r);" -> "axis 1"
 # mutant: f32p-subnormal lib/math.cyr _f32p_mid "if (be < 897) { k = 925 - be; }" => "" -> "axis 1"

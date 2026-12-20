@@ -14,7 +14,7 @@
 # in the guide, and no row holds one. Rust prints no raw pointer and no `null`: tests/tcyr/crossos/derive_debug.tcyr does.
 #
 # MUTATION PROOF (`cyrius run programs/dev/mutate.cyr tests/gates/frontend/derive_debug_rustc_oracle.sh`; its HOME is a scratch
-# one, so a rustup rustc needs RUSTUP_HOME set to the real ~/.rustup):
+# one, so the driver sets RUSTUP_HOME to the real ~/.rustup):
 # mutant: dbg-no-comma src/frontend/lex/pp/debug.cyr PP_DBG_LAYOUT "elif (alt != 0) { r = str_builder_putc_a(a, sb, 44); r" => "elif (alt != 0) { r" -> "axis 1"
 # mutant: dbg-flat src/frontend/lex/pp/debug.cyr PP_DBG_BYADDR "_alt, _lv + 1" => "_alt, _lv" -> "axis 1"
 # mutant: dbg-unsigned src/frontend/lex/pp/debug.cyr PP_DBG_HELPER "PP_DLOAD_EXPR(out, op, \"p\", w, 0, b > 32)" => "PP_DLOAD_EXPR(out, op, \"p\", w, 0, 1)" -> "axis 1"

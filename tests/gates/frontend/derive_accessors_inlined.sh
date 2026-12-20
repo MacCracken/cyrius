@@ -38,7 +38,8 @@
 # mutant: skipped_after_return src/frontend/parse/fn/inline.cyr _ila_body "if (ret == 1) { seen = 1; br = 0; }" => "if (ret == 1) { seen = 1; }" -> "axis6 after_a_return inlined"
 # mutant: branch_never_joins src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "" -> "axis4 x86_64 read_after_the_join"
 # mutant: branch_joins_early src/frontend/parse/fn/inline.cyr _ila_body "if (d < br) { br = 0 - 1; }" => "br = 0 - 1;" -> "axis6 inside_parentheses inlined"
-# mutant: callers_types_seen src/frontend/parse/fn/inline.cyr _inl_body "_tp_clear(S);" => "" -> "axis5 inline_body_names"
+# No mutant for `_inl_body`'s `_tp_clear(S)`: since a type parameter hides a type of its name by its own spelling (`_tpn_fold`,
+# parse/types/type.cyr; type_param_hides_a_type.sh), a body names no type parameter of its caller's, cleared or not.
 # mutant: later_effect_ignored src/frontend/parse/fn/inline.cyr _ila_plan "if (calm == 1)" => "if (0 == 0)" -> "read out of order, a later argument changes the first"
 # mutant: order_ignored src/frontend/parse/fn/inline.cyr _ila_body "if (k != due || seen == 1) { st = 0; }" => "" -> "a load before the last read"
 # mutant: expression_reread src/frontend/parse/fn/inline.cyr _ila_atom "if (e != b + 1) { return 0; }" => "if (e != b + 1) { return 1; }" -> "axis4 x86_64 read_twice"

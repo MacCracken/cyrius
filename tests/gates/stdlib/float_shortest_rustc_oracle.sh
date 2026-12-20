@@ -20,7 +20,7 @@
 # No rustc (on PATH or ~/.cargo/bin), or one that cannot build: axis 1 alone, then SKIP by name (exit 77). Honours $CYCC.
 #
 # MUTATION PROOF (`cyrius run programs/dev/mutate.cyr tests/gates/stdlib/float_shortest_rustc_oracle.sh` replays it; its
-# HOME is a scratch one, so a rustup rustc needs RUSTUP_HOME set to the real ~/.rustup), each one alone;
+# HOME is a scratch one, so the driver sets RUSTUP_HOME to the real ~/.rustup), each one alone;
 # tests/tcyr/crossos/float_text_shortest.tcyr is RED on every one of axis 2's too:
 # mutant: fts-tie-up lib/float_text.cyr _ftx_shortest "if (half == 0 && tie_even == 1) { next = d & 1; }" => "" -> "axis 2"
 # mutant: fts-even-gap lib/float_text.cyr _ftx_shortest "if (f == hidden && e > emin) {" => "if (f == 0) {" -> "axis 2"

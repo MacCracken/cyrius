@@ -16,7 +16,7 @@
 # No rustc (on PATH or ~/.cargo/bin), or one that cannot build: SKIP by name (exit 77). Honours $CYCC.
 #
 # MUTATION PROOF (`cyrius run programs/dev/mutate.cyr tests/gates/stdlib/float_text_rustc_oracle.sh` replays it; its
-# HOME is a scratch one, so a rustup rustc needs RUSTUP_HOME set to the real ~/.rustup), each one alone;
+# HOME is a scratch one, so the driver sets RUSTUP_HOME to the real ~/.rustup), each one alone;
 # tests/tcyr/crossos/float_text_fixed.tcyr is RED on each too:
 # mutant: ftx-half-up lib/float_text.cyr _ftx_round "if ((load8(out + n - 1) & 1) == 0) { return n; }" => "" -> "axis 1"
 # mutant: ftx-cut-sticky lib/float_text.cyr _ftx_cut "if (rem != 0) { return 3; }" => "" -> "axis 1"
