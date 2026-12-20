@@ -31,15 +31,15 @@
 # compiler's error line, or its whole capture, not relayed; an undefined fn fatal; the header's and the tag's version;
 # the self-check's entry over the stdin cap (the two 'input exceeds' rows grepped until 6.7.22 for words cycc no
 # longer prints).
-# mutant: verdict_dropped cbt/commands/distlib/distlib.cyr cmd_distlib "if (check_r != 0) {\n        _err_ctx(\"distlib: the generated" => "if (check_r == 99) {\n        _err_ctx(\"distlib: the generated" -> "it says the bundle does not compile"
-# mutant: entry_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        _distlib_mirror_drop();" -> "no distchk entry after the self-check itself failed"
-# mutant: retired_ok cbt/commands/distlib/distlib.cyr cmd_distlib "dl_retired = _distlib_scan_retired_file(dl_errf);" => "dl_retired = 0;" -> "a bundle calling the deleted 'payload' self-checked CLEAN"
+# mutant: verdict_dropped cbt/commands/distlib/distlib.cyr _distlib_selfcheck "if (check_r != 0) { return 1; }" => "if (check_r == 99) { return 1; }" -> "it says the bundle does not compile"
+# mutant: entry_left cbt/commands/distlib/distlib.cyr _distlib_selfcheck "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        _distlib_mirror_drop();" -> "no distchk entry after the self-check itself failed"
+# mutant: retired_ok cbt/commands/distlib/distlib.cyr _distlib_selfcheck "dl_retired = _distlib_scan_retired_file(dl_errf);" => "dl_retired = 0;" -> "a bundle calling the deleted 'payload' self-checked CLEAN"
 # mutant: scan_256k cbt/commands/publish.cyr _distlib_scan_retired_file "if (n <= 0) { return 0; }" => "if (n <= 0) { return 0; }\n    if (n > 262143) { n = 262143; }" -> "refused as a RETIRED stdlib name"
 # mutant: live_is_retired cbt/commands/publish.cyr _distlib_retired_name "    return 0;" => "    return 1;" -> "a bundle of LIVE names"
-# mutant: undef_fatal cbt/commands/distlib/distlib.cyr cmd_distlib "_cc_allow_undef = 1;" => "" -> "exit 0 despite the undefined fn"
-# mutant: error_unrelayed cbt/commands/distlib/distlib.cyr cmd_distlib "{ _distlib_relay_selfcheck(dl_errf); }" => "{ }" -> "and relays the compiler's own error line"
-# mutant: crash_unrelayed cbt/commands/publish.cyr _distlib_relay_selfcheck "_cbt_relay_file(path);" => "" -> "no error line: the whole capture is relayed"
-# mutant: entry_over_cap cbt/commands/distlib/distlib.cyr cmd_distlib "str_builder_add_cstr(dl_sb, \"include \\\"\");" => "var zpad = 0; while (zpad < 500000) { str_builder_add_cstr(dl_sb, \"# a comment line of some fifty-six bytes of padding ....\\n\"); zpad += 1; } str_builder_add_cstr(dl_sb, \"include \\\"\");" -> "no 'input exceeds' error (the stdin-cap tell)"
+# mutant: undef_fatal cbt/commands/distlib/distlib.cyr _distlib_selfcheck "_cc_allow_undef = 1;" => "" -> "exit 0 despite the undefined fn"
+# mutant: error_unrelayed cbt/commands/distlib/distlib.cyr _distlib_selfcheck_verdict "    _distlib_relay_selfcheck(_dl_sc_buf, _dl_sc_n);\n" => "" -> "and relays the compiler's own error line"
+# mutant: crash_unrelayed cbt/commands/publish.cyr _distlib_relay_selfcheck "    sys_write(STDERR_FD, b, n);\n" => "" -> "no error line: the whole capture is relayed"
+# mutant: entry_over_cap cbt/commands/distlib/distlib.cyr _distlib_selfcheck "str_builder_add_cstr(dl_sb, \"include \\\"\");" => "var zpad = 0; while (zpad < 500000) { str_builder_add_cstr(dl_sb, \"# a comment line of some fifty-six bytes of padding ....\\n\"); zpad += 1; } str_builder_add_cstr(dl_sb, \"include \\\"\");" -> "no 'input exceeds' error (the stdin-cap tell)"
 # mutant: header_version cbt/commands/distlib/distlib.cyr cmd_distlib "var pkg_ver = _project_version();" => "var pkg_ver = _version;" -> "the header stamps [package] version"
 # mutant: versions_disagree cbt/commands/publish.cyr _publish_version "if (streq(mver, fver) == 0) {" => "if (streq(mver, fver) == 2) {" -> "refused by name"
 # mutant: version_runs cbt/commands/publish.cyr _publish_version "if (good == 0) { ok = 0; }" => "" -> "the shell never ran it"

@@ -7297,7 +7297,8 @@ every embed** — each test binary of the project, each program, even one that n
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`
 for the base bundle, `[lib.PROFILE] embed` for a profile, nothing by default. A profile may be
 embed-only (`[lib.face]` with `embed = ["FACE"]` and no modules is a bundle of the bytes). A
-bundle module that calls an embed the bundle does not carry is refused by name, and
+bundle module that calls an embed the bundle does not carry is refused by name (a profile checked
+behind its base bundle — see *A profile on its base bundle* below — may call one the base carries), and
 `cyrius distlib --check` names a bundle STALE once its data file changes — so a committed bundle
 gets the freshness check a generator script never had. `--modular` writes each carried embed as
 its own `embed_<NAME>` sub-module.
@@ -7711,6 +7712,22 @@ older bundle says `the committed bundle predates cyrius 6.6.18's requires block 
 distlib --all`. A name the converged verify could attribute to no leaf, named dep or bundled module
 is printed as a warning with the targets it fails on (a deliberate consumer hook shows up there).
 A non-symbol failure on agnos alone is a warning too.
+**A profile on its base bundle** (6.8.0). A consumer lists `dist/<pkg>.cyr` before
+`dist/<pkg>-<P>.cyr` (`[deps.X] modules`), so a `[lib.P]` module may use the base's types, constants
+and fns. Such a profile does not compile alone — an unknown type or an undefined variable stops the
+parse — and through 6.7.24 `distlib` failed it: `the generated bundle does not compile ... a REAL
+defect in the bundle`, exit 1. Now a profile that compiles alone is checked exactly as before (its
+bundle, sidecar, output and verdict unchanged). One whose verify leaves names undefined and whose
+bundle does not compile alone is checked again behind the base bundle, the way a consumer compiles
+it: the verify with `dist/<pkg>.cyr` and its sidecar's leaves in the unit, then the self-check with
+`include "dist/<pkg>.cyr"` first. If that compiles it passes, its sidecar and requires block naming
+only the leaves it adds beyond `dist/<pkg>.deps`, and one line says so: `dist/<pkg>-<P>.cyr does not
+compile alone: checked behind the base bundle dist/<pkg>.cyr (written by this run), as a consumer
+lists them`. `--all` uses the base bundle it wrote first, `--check` the committed one, and
+`cyrius distlib <P>` the one on disk, or builds it first (`built by this run: it was not on disk`).
+If it compiles neither way, the alone check stands — the same bundle, sidecar, words and exit 1.
+A name only a `[build]` module defines still fails (6.6.19's E3): with `[build] modules` declared,
+the base bundle is made of them and no profile is checked behind it.
 **Both checks read the stdlib the manifest pins** (6.7.14): the sidecar verify and the bundle
 self-check compile with `lib/` read first from a copy of `versions/<pin>/lib` in
 `dist/.dlverify-<pid>/` (the compiler's lib/ overlay), minus the files the project's own `./lib`

@@ -30,6 +30,23 @@ does or builds; never a per-repo worklist.*
 
 ---
 
+## 6.8.x — the RISC-V minor
+
+### 6.8.0
+
+#### `cyrius distlib`: a `[lib.P]` profile that stands on its base bundle passes (kana's filing; a9)
+
+- A profile whose modules use the base bundle's types, constants or fns — one that does not compile alone — is checked
+  behind `dist/<pkg>.cyr`, as a consumer lists them, and passes `distlib --all`, `--check` and `distlib <P>` where 6.7.24
+  exited 1 with `the generated bundle does not compile`. One line says so (`... checked behind the base bundle ...`).
+- Its sidecar `dist/<pkg>-<P>.deps` and its requires block now name only the leaves it adds beyond `dist/<pkg>.deps`:
+  regenerate with `cyrius distlib --all` (`--check` reads the committed profile STALE until you do). A consumer keeps
+  listing `dist/<pkg>.cyr` before `dist/<pkg>-<P>.cyr` in `[deps.X] modules`.
+- `cyrius distlib <P>` for such a profile builds `dist/<pkg>.cyr` first when it is not on disk.
+- Unchanged: a profile that compiles alone (bundle, sidecar, output), one that compiles neither way (the same failure),
+  and every profile of a manifest that declares `[build] modules` (6.6.19's E3: a [build] module lends no name).
+- A release script that ignored `distlib --all`'s exit status for such a profile can stop.
+
 ## 6.7.x — the language minor
 
 ### 6.7.24

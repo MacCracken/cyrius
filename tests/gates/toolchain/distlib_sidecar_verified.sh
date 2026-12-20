@@ -46,9 +46,9 @@
 # mutant: ours_left_to_them cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (_src_ids_has(own, nm, strlen(nm)) == 0) {" => "if (_src_ids_has(own, nm, strlen(nm)) >= 0) {" -> "axis 10b: ["
 # mutant: peers_not_ours cbt/commands/distlib/unit.cyr _distlib_own_ids "_distlib_own_peers(paths, lib, lf, flat);" => "" -> "axis 10c: ["
 # mutant: scope_kept cbt/commands/distlib/verify.cyr _distlib_verify_rounds "if (recorded_here > 0) { scope = vec_new(); }" => "" -> "axis 10c: ["
-# mutant: mirror_left cbt/commands/distlib/distlib.cyr cmd_distlib "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        xunlink(dl_entry);" -> "axis 12: "
+# mutant: mirror_left cbt/commands/distlib/distlib.cyr _distlib_selfcheck "        xunlink(dl_entry);\n        _distlib_mirror_drop();" => "        xunlink(dl_entry);" -> "axis 12: "
 # mutant: cap_converges cbt/commands/distlib/verify.cyr _distlib_verify_rounds "return _distlib_verify_fail(\"distlib: sidecar verify did not converge in 6 rounds — sidecar NOT written\", out_path);" => "return added_total;" -> "axis 13: distlib exited 0"
-# mutant: unowned_unsaid cbt/commands/distlib/verify.cyr _distlib_verify_rounds "_distlib_report_unowned(out_path, names, masks);" => "" -> "axis 15: the unowned name"
+# mutant: unowned_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "if (_dl_vnames != 0) { _distlib_report_unowned(out_path, _dl_vnames, _dl_vmasks); }" => "" -> "axis 15: the unowned name"
 # CHANGELOG [6.7.22]
 set -eu
 

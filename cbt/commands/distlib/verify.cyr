@@ -34,6 +34,20 @@
 var _dl_own_raw = 0;
 var _dl_own_owner = 0;
 
+# ⭐ 6.8.0 (a9) — A PROFILE CHECKED BEHIND ITS BASE BUNDLE (cmd_distlib's _distlib_profile_on_base). With
+# `_dl_vbase` set, every round's unit is the leaves, the base bundle's sidecar leaves (`_dl_vbase_leaves`), the
+# named deps' modules, the base bundle `_dl_vbase` and then the profile — the order a consumer lists them in.
+# A base leaf is in the unit, so the owner rule skips it as it skips any in-unit declarer, and the profile's
+# sidecar records only what it adds. The converged verify leaves its verdicts on the names still undefined
+# (an unlisted [embed] accessor refused, the unowned warning) to cmd_distlib, which says them for the check
+# that stands: `_dl_vnames` / `_dl_vmasks` hold the last round's names, `_dl_vskip` its _dl_agnos_skip.
+# CHANGELOG [6.8.0]
+var _dl_vbase = 0;
+var _dl_vbase_leaves = 0;
+var _dl_vnames = 0;
+var _dl_vmasks = 0;
+var _dl_vskip = 0;
+
 # 1 when snapshot leaf root/<raw>.cyr is a fold BUNDLE (a `cyrius distlib` / bundle.sh header in
 # its first 2 KB). Read through a stack buffer: this runs per candidate, and a whole-file read
 # of a 1 MB fold would be retained by the arena for every call.
@@ -115,6 +129,9 @@ fn _distlib_symbol_owner(root, nm, mask, all_mask, leaves, named_deps, scope, un
         if (_distlib_vec_has(named_deps, owner) == 1) { continue; }
         if (_distlib_vec_has_n(leaves, unit_n, owner) == 1 || _distlib_vec_has_n(leaves, unit_n, raw) == 1) { continue; }
         if (_distlib_vec_has(scope0, owner) == 1 || _distlib_vec_has(scope0, raw) == 1) { continue; }
+        # 6.8.0 (a9): a base bundle's sidecar leaf is in the unit too (_dl_vbase_leaves). CHANGELOG [6.8.0]
+        if (_distlib_vec_has(_dl_vbase_leaves, owner) == 1) { continue; }
+        if (_distlib_vec_has(_dl_vbase_leaves, raw) == 1) { continue; }
         # Recorded this round, not compiled yet: the next round's unit answers.
         if (_distlib_vec_has(leaves, owner) == 1 || _distlib_vec_has(leaves, raw) == 1) { return 1; }
         # In the unit-only scope this round: the caller's scope rule decides (it never outranks "ours").
@@ -200,6 +217,7 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
             _distlib_unit_leaf(esb, root, vec_get(scope, si));
             si = si + 1;
         }
+        _distlib_unit_base_leaves(esb, root, named_deps);
         if (_dep_nd_modules != 0) {
             var mi = 0;
             while (mi < vec_len(_dep_nd_modules)) {
@@ -208,6 +226,9 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
                 str_builder_add_cstr(esb, "\"\n");
                 mi = mi + 1;
             }
+        }
+        if (_dl_vbase != 0 && _distlib_splice_file(esb, _dl_vbase) != 0) {
+            return _distlib_verify_fail("distlib: sidecar verify cannot read the base bundle", _dl_vbase);
         }
         if (_distlib_splice_file(esb, out_path) != 0) {
             return _distlib_verify_fail("distlib: sidecar verify cannot read the bundle", out_path);
@@ -229,6 +250,9 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         xunlink(entry);
         _cbt_scratch_untrack(entry);
         if (vt != 0) { return 0 - 1; }
+        _dl_vnames = names;
+        _dl_vmasks = masks;
+        _dl_vskip = _dl_agnos_skip;
         if (vec_len(names) == 0) { return added_total; }
         var all_mask = (1 << _DL_TGT_N) - 1;
         # D3: an agnos compile that failed without a symbol reported nothing, so "every
@@ -310,11 +334,9 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
             recorded_here = recorded_here + 1;
             added_total = added_total + 1;
         }
-        if (added_here == 0) {                           # fixpoint: nothing new to add
-            if (_distlib_embed_unlisted(out_path, names) > 0) { return 0 - 1; }
-            _distlib_report_unowned(out_path, names, masks);
-            return added_total;
-        }
+        # Fixpoint: nothing new to add. Its verdicts on what is left (_dl_vnames: an unlisted [embed]
+        # accessor refused, the unowned warning) are cmd_distlib's, for the check that stands. CHANGELOG [6.8.0]
+        if (added_here == 0) { return added_total; }
         if (recorded_here > 0) { scope = vec_new(); }   # (2) above
     }
     # ⛔ THE CAP IS NOT A FIXPOINT. Falling out of the loop means the last round ADDED leaves that
@@ -408,7 +430,7 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
     var n = vec_len(names);
     if (n == 0 || _quiet == 1) { return 0; }
     var all_mask = (1 << _DL_TGT_N) - 1;
-    if (_dl_agnos_skip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }   # as the rounds do
+    if (_dl_vskip == 1) { all_mask = all_mask - (1 << _DL_TGT_AGNOS); }   # as the verify that left them did
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "warn: distlib: ");
     str_builder_add_cstr(sb, out_path);

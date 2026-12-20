@@ -55,14 +55,12 @@ fn _distlib_scan_retired_file(path): i64 {
 # per hook the consumer supplies; relaying it whole buried the line that matters. Shown the way
 # the sidecar verify shows its failures — the `error` lines, at most 8 (_distlib_show_errors) —
 # and the WHOLE capture only when it holds no `error` line (a crash, a bare refusal), so the
-# compiler's last word is never dropped.
-fn _distlib_relay_selfcheck(path): i64 {
-    var n = 0;
-    var b = file_read_whole(path, &n);
-    if (b != 0 && n > 0) {
-        if (_distlib_show_errors(b, n) > 0) { return 0; }
-    }
-    _cbt_relay_file(path);
+# compiler's last word is never dropped. Since 6.8.0 from the capture read into b[0, n) (0 = none): a
+# profile's second check reuses the capture's name (_distlib_selfcheck). CHANGELOG [6.8.0]
+fn _distlib_relay_selfcheck(b, n): i64 {
+    if (b == 0 || n <= 0) { return 0; }
+    if (_distlib_show_errors(b, n) > 0) { return 0; }
+    sys_write(STDERR_FD, b, n);
     return 0;
 }
 

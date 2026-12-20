@@ -272,6 +272,21 @@ fn _distlib_unit_leaf(esb, lib, lf): i64 {
     return added;
 }
 
+# The include lines of the base bundle's sidecar leaves (`_dl_vbase_leaves`, 0 = none) onto `esb`, named deps
+# skipped: what `cyrius deps` pulls for a consumer listing that bundle, so the unit has them whether or not the
+# bundle on disk carries its requires block. CHANGELOG [6.8.0]
+fn _distlib_unit_base_leaves(esb, root, named_deps): i64 {
+    if (_dl_vbase_leaves == 0) { return 0; }
+    var i = 0;
+    while (i < vec_len(_dl_vbase_leaves)) {
+        var lf = vec_get(_dl_vbase_leaves, i);
+        i = i + 1;
+        if (_distlib_vec_has(named_deps, lf) == 1) { continue; }
+        _distlib_unit_leaf(esb, root, lf);
+    }
+    return 0;
+}
+
 # (6.6.10: the `_dl_ids_*` identifier set moved to cbt/srcscan.cyr as `_src_ids_*`, shared
 # with `cyrius coverage`. It keeps each token and confirms a hash hit byte for byte, and it
 # grows instead of saturating — a saturated set answered PRESENT for every name. CHANGELOG [6.6.10])
@@ -403,6 +418,8 @@ fn _distlib_verify_leaves(leaves, out_path, named_deps): i64 {
     if (m == 0) { return 0 - 1; }
     var e0 = _err_count;
     _dl_agnos_warned = 0;
+    _dl_vnames = 0;
+    _dl_vmasks = 0;
     var r = _distlib_verify_rounds(leaves, out_path, named_deps, root, m);
     _distlib_mirror_drop();
     # 6.6.10: a directory the verify could not list (named where it happened) means it
