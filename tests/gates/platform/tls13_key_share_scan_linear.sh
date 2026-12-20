@@ -12,7 +12,7 @@
 # 32 groups answers membership from a one-pass 8 KB bitmap (_tn_sg_set / _tn_sg_member).
 #
 # Two fixtures, built from one source: `adv` (the 16,166-byte hello above) and `ctl` (the same
-# 4,025 groups, 1 share). Each makes 1,000 fresh servers and times ONLY the
+# 4,025 groups, 1 share). Each makes 3,000 fresh servers and times ONLY the
 # tls_native_server_respond_hello calls by CLOCK_PROCESS_CPUTIME_ID, summed in µs (the wall clock
 # counts waiting for a CPU — simd_valueform_no_avx_transition.sh's 6.7.16 lesson), checks every
 # call refused the hello with handshake_failure (no shared group; exit 2/3 otherwise — a fixture
@@ -26,6 +26,9 @@
 # test that still scans 150 entries per share — 941-948 % on every round (RED). ⛔ x86_64 Linux
 # only (the fixtures read the clock by raw syscall 228); elsewhere exit 77, by name.
 # CHANGELOG [6.7.17]
+# 3,000 servers since 2026-12-19 (the figures above are 1,000's): 1,000 ran the control in 36 ms on a Ryzen AI 9
+# HX PRO 370, under the floor; 3,000 takes 106 ms there (117 %) and 203 ms on a Ryzen 7 5800H (121 %),
+# where the quadratic scan would take ~40 s per adv run.
 #
 # MUTATION (programs/dev/mutate.cyr runs these; alone, as the gate runs): the two mutants measured above —
 # _tn_sg_has per share again, and a lookup that still walks 150 entries. CHANGELOG [6.7.22]
@@ -124,7 +127,7 @@ fn main(): i64 {
     var key = hex_decode(KEY23, strlen(KEY23));
     var tot = 0;
     var i = 0;
-    while (i < 1000) {
+    while (i < 3000) {
         var srv = tls_native_new_server(cert, strlen(CERT23) / 2, key, strlen(KEY23) / 2);
         tls_native_server_load_creds(srv);
         var t0 = _cpu_us();
@@ -180,5 +183,5 @@ if [ "$RR" -gt 500 ]; then
   echo "  The key_share loop's membership check is no longer O(1) per share (CYRIUS-2026-0037)."
   exit 1
 fi
-echo "PASS $G: 1,610 shares ${RA}us vs 1 share ${RB}us of respond_hello CPU over 1,000 hellos (${RR}%, bound 500%, round ${RN})"
+echo "PASS $G: 1,610 shares ${RA}us vs 1 share ${RB}us of respond_hello CPU over 3,000 hellos (${RR}%, bound 500%, round ${RN})"
 exit 0

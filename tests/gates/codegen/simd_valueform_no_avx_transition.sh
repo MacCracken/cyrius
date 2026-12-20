@@ -1,5 +1,5 @@
 #!/bin/sh
-# check: serial — a timing measurement (value form vs a 128-bit reference); under the parallel pool's load it read 190% once (6.7.6), alone 100%; ~190 ms fixtures read by their own CPU time, re-measured up to 3 rounds, since 6.7.16
+# check: serial — a timing measurement (value form vs a 128-bit reference); under the parallel pool's load it read 190% once (6.7.6), alone 100%; ~120-400 ms fixtures (by CPU) read by their own CPU time, re-measured up to 3 rounds, since 6.7.16
 # simd_valueform_no_avx_transition.sh — v6.5.60, REWRITTEN v6.5.62.
 #
 # The fixed-lane SIMD wrappers must not pay a per-call AVX2 dispatch, and the ymm kernel must
@@ -40,7 +40,7 @@
 # ⚠ RATIOS, not absolute times, measured back-to-back on the same box so load moves both halves
 # together.
 #
-# ⚠ AND EVERY TIMED FIXTURE RUNS ~180 ms AND REPORTS ITS OWN CPU TIME, IN MICROSECONDS, BEST OF 5
+# ⚠ AND EVERY TIMED FIXTURE RUNS ~120-400 ms (by CPU) AND REPORTS ITS OWN CPU TIME, IN MICROSECONDS, BEST OF 5
 # (6.7.16). Axes 1 and 2a timed 8-35 ms fixtures by the wall clock in whole ms, where 1 ms is ~7 %
 # of a ratio and a few ms of preemption on one side crosses a bound: axis 2a read `_ptr chain 27ms
 # vs dispatch-free reference 18ms (150%, bound 135%)` on a correct tree at load ~20 (axis 1 read
@@ -114,7 +114,8 @@ ratio_rounds() {
 }
 
 # ── axis 1 — the VALUE form must not be slower than a hand-written 128-bit reference ────────
-# 144,000,000 calls: ~195 ms of CPU each on this box, 1.9x the too-fast floor. 6.7.23: it was 48,000,000, which ran
+# 288,000,000 calls: ~345-370 ms of CPU each on a Ryzen 7 5800H, ~198 ms on a Ryzen AI 9 HX PRO 370, 1.9x the too-fast
+# floor; 144,000,000 (6.7.23) ran in 99.7 ms on the latter, under it. 6.7.23: it was 48,000,000, which ran
 # in ~64 ms, under the floor, once four lanes on locals became two packed operations (EMIT_VEC_DIRECT2); the same
 # dispatch mutant now reads 726-815 % on every round of three runs at load ~8, honest 99-101 %. Before that (48,000,000
 # calls from 6.7.16, 2,000,000 until then: ~9 ms): measured 2026-10-20 through this gate, three runs each: honest 100-101 % at load
@@ -129,7 +130,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 144000000) { var t: f64v4 = f64v4_add(a, b); i = i + 1; }
+    while (i < 288000000) { var t: f64v4 = f64v4_add(a, b); i = i + 1; }
     _cpu_report();
     syscall(60, 0, 0, 0, 0, 0);
     return 0;
@@ -143,7 +144,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 144000000) { var t: f64v4 = ref_add(a, b); i = i + 1; }
+    while (i < 288000000) { var t: f64v4 = ref_add(a, b); i = i + 1; }
     _cpu_report();
     syscall(60, 0, 0, 0, 0, 0);
     return 0;
@@ -168,7 +169,8 @@ fi
 # axis CANNOT FIRE FOR ITS OWN TARGET, which is the vacuous-gate trap this file's header warns
 # about. Measured with a 6-link chain: dispatch-free 100 %, per-call dispatch 160 %. Bound 135 %
 # sits between them.
-# 6.7.16: 7,000,000 passes (500,000 until then: ~15 ms), ~195 ms of CPU each on this box.
+# 14,000,000 passes: ~380-430 ms of CPU each on a Ryzen 7 5800H, ~186-191 ms on a Ryzen AI 9 HX PRO 370, where the
+# 7,000,000 of 6.7.16 (500,000 until then: ~15 ms) would be ~93 ms, under the floor.
 # Re-measured 2026-10-20 through this gate, three runs each: dispatch-free 96-100 % at load ~3-6 and
 # 98-100 % at load ~31; the per-call dispatch mutant (`if (simd_has_avx2() == 1) {
 # f64v256_add(&r, a_ptr, b_ptr, 4); }` in f64v4_add_ptr, the v6.5.24-.61 shape) 161-169 % on every
@@ -182,7 +184,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 7000000) {
+    while (i < 14000000) {
         var t1: f64v4 = f64v4_add_ptr(&a, &b);
         var t2: f64v4 = f64v4_add_ptr(&t1, &b);
         var t3: f64v4 = f64v4_add_ptr(&t2, &b);
@@ -204,7 +206,7 @@ fn main(): i64 {
     var a: f64v4 = f64v4_splat(0x3FF0000000000000);
     var b: f64v4 = f64v4_splat(0x4000000000000000);
     var i = 0;
-    while (i < 7000000) {
+    while (i < 14000000) {
         var t1: f64v4 = pref_add(&a, &b);
         var t2: f64v4 = pref_add(&t1, &b);
         var t3: f64v4 = pref_add(&t2, &b);
