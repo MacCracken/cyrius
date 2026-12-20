@@ -27,8 +27,10 @@ When these were missing, platform debugging stalled — install them first.
 
 ```sh
 sudo pacman -S --needed \
-  qemu-user qemu-system-x86 wine llvm binutils gcc clang gdb lldb openssh python python-yaml \
-  tinyxxd file coreutils diffutils cpio parted mtools edk2-ovmf openssl curl git tar gzip
+  qemu-user qemu-system-x86 qemu-system-aarch64 wine llvm binutils gcc clang gdb lldb openssh \
+  python python-yaml tinyxxd file coreutils diffutils cpio parted mtools edk2-ovmf openssl curl \
+  git tar gzip rustup
+rustup default stable
 ```
 
 Arch has no `xxd` package: `xxd` comes from `tinyxxd` (above) or from `vim`.
@@ -37,8 +39,10 @@ Ubuntu/Debian (`pi`, CI images):
 
 ```sh
 sudo apt-get install -y \
-  qemu-user qemu-system-x86 wine llvm binutils gcc clang gdb lldb openssh-client python3 \
-  python3-yaml xxd file coreutils diffutils cpio parted mtools ovmf openssl curl git tar gzip
+  qemu-user qemu-system-x86 qemu-system-arm wine llvm binutils gcc clang gdb lldb openssh-client \
+  python3 python3-yaml xxd file coreutils diffutils cpio parted mtools ovmf openssl curl git tar \
+  gzip rustup
+rustup default stable
 ```
 
 The gates read nothing beyond these packages and the cyrius checkout: since 6.7.16 no other
@@ -92,11 +96,13 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 |---|---|---|---|
 | `qemu-user` | `qemu-aarch64` | ~110 gates (aarch64 builds run locally) | per gate: SKIP or a named SKIP leg |
 | `qemu-system-x86` | `qemu-system-x86_64` | `scripts/qemu-boot-gate.sh`, `tests/gates/codegen/dce_kernel_compaction_boots.sh`, the driver's EFI rows (`programs/checks/platform_efi.cyr`); the opt-in row 4 of `tests/gates/memory/alloc_first_chunk_small_board.sh` | SKIP (the two shell gates FAIL under `CYRIUS_REQUIRE_BOOT=1`) |
+| `qemu-system-aarch64` / `qemu-system-arm` | `qemu-system-aarch64` | `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh` (boots a bare-metal aarch64 image) | SKIP |
 | `wine` | `wine`, `winepath`, `wineserver` | ~100 gates (PE builds run locally) | per gate: SKIP or a named SKIP leg |
 | `llvm` | `llvm-objdump` | 9 gates (e.g. `ir_nop_harvest.sh`, `lazy_init_release_fence.sh`) | FAIL or SKIP, per gate |
 | `binutils` | `objdump`, `readelf`, `ld` | `objdump` in 25 gate files (disassembly checks, `agnos-crossbuild-gate.sh` among them), `readelf` in 11 (`object_hides_libc_names.sh`, `dyn_checked.sh`, …), `ld` in `dyn_checked.sh` | per gate: SKIP, a named SKIP leg, or a disassembly check not run |
 | `gcc` | `gcc`, `cc` | `call_site_stack_alignment.sh`, `ffi_stack_protected_extern_c.sh` (gcc), `default_named_args_checked.sh`, `header_spellings_and_size.sh` (cc); `scripts/install.sh` builds the dlopen helper into check.sh's staged `CYRIUS_HOME`, which the driver's libssl `.tcyr` groups, its live TLS row and `tls_libssl_hostname_binding.sh`'s libssl legs read (`$CYRIUS_HOME/dlopen-helper`, else `$HOME/.cyrius/dlopen-helper`) | SKIP |
 | `clang` | `clang` | `header_spellings_and_size.sh` (the aarch64 / Darwin / Win64 header rows) | those three rows are not run (no SKIP is reported) |
+| `rustup` (then `rustup default stable`) | `rustc` (on PATH or in `~/.cargo/bin`) | the five rustc oracles: `derive_debug_rustc_oracle.sh`, `f32_parse_rustc_oracle.sh`, `f64_rust_surface_oracle.sh`, `float_shortest_rustc_oracle.sh`, `float_text_rustc_oracle.sh`; `release-gate.sh` step 3c re-runs their mutants | SKIP |
 | `parted`, `mtools`, `edk2-ovmf` / `ovmf` | `parted`, `mformat` / `mcopy` / `mmd`, `OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd` | the driver's EFI rows: boot an EFI image under qemu + OVMF | SKIP. ⚠ The rows read OVMF at Arch's path, `/usr/share/edk2-ovmf/x64/`; Ubuntu's `ovmf` installs elsewhere, so there they SKIP |
 | `cpio` | `cpio` | `alloc_first_chunk_small_board.sh`'s OPT-IN row 4 (`CYRIUS_ALLOC_VM=1`: packs the initramfs it boots); the default run does not need it | FAIL when the row is asked for |
 | `diffutils` (base on Ubuntu) | `diff`, `cmp` | ~330 byte-identity lines across the gates (the tarball gates probe for them and SKIP) | FAIL, or SKIP where probed |
@@ -108,6 +114,10 @@ invoked in a non-comment line. Packages are Arch / apt; "base" ships in a minima
 | `tar`, `gzip` | `tar`, `gzip` | the release-tarball gates (`ci_installs_the_release_tarball.sh`, `install_paths_ship_init_templates.sh`, `aarch64_tarball_ships_release_bins.sh`) | SKIP |
 | `openssh` / `openssh-client` | `ssh`, `scp` | `release-gate.sh` step 4 (`scripts/cross-os-selfhost.sh`: ecb, ach, cass, pi) | step 4 RED |
 | base (`coreutils`, `util-linux`, `findutils`, `procps`, `gawk`/`mawk`, `sed`, `grep`, `bash`) | `timeout`, `sha256sum`, `od`, `dd`, `truncate`, `mkfifo`, `stat`; `setsid`, `setarch`, `unshare`, `mount`; `find`, `xargs`; `ps`; `awk`; `sed`; `grep`; `bash` | everywhere (`bash` also runs the pipefail checks, `gates_verdict_under_pipefail.sh`) | FAIL |
+
+`tests/gates/toolchain/deps_relock_refused.sh` also wants one installed cyrius older than 6.6.4 and SKIPs
+without it: `cyriusly install 6.6.3`, then `cyriusly use <the current version> --global` (an install
+switches the active version).
 
 No gate reads another project's checkout (6.7.16 — `tests/gates/toolchain/gates_read_only_the_tree.sh`
 refuses one), so nothing beyond these packages, the cyrius checkout and the network below is
