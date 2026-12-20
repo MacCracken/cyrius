@@ -800,7 +800,10 @@ for f in $(grep -rlE '[A-Za-z0-9_)]\[[^]]' tests/tcyr --include='*.tcyr' | grep 
     [ "$rc" -eq 0 ] || continue
     CYRIUS_BOUNDS=0 "$CC" < "$f" > "$T/off.b" 2> /dev/null || true
     if ! cmp -s "$T/off.a" "$T/off.b"; then bad "OFF: $f: CYRIUS_BOUNDS=0 and unset differ"; continue; fi
-    if grep -q 'bounds: index' "$T/off.a"; then bad "OFF: $f: the checker's text is in a mode-off binary"; fi
+    # The checker's own literal, `"bounds: index "` and its NUL: a test may hold the message it expects in a literal of
+    # its own (crossos/fatal_exit_codes.tcyr, lib/bounds.cyr's aborts' lines) without holding the checker. CHANGELOG [6.8.0]
+    nchk=$(LC_ALL=C tr '\000' '\n' < "$T/off.a" | grep -c 'bounds: index $' || true)
+    if [ "${nchk:-0}" != 0 ]; then bad "OFF: $f: the checker's text is in a mode-off binary"; fi
 done
 if [ "$noff" -lt 30 ]; then bad "OFF: only $noff subscript-using .tcyr found (floor 30)"
 else ok "OFF: $noff subscript-using .tcyr: mode off holds no checker, unset == CYRIUS_BOUNDS=0"; fi
