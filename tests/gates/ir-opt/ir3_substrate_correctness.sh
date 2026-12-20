@@ -194,7 +194,10 @@ done
 # block, which ASLR moves on every run) is masked, nothing else; each file's binaries get their
 # own names (a test whose child outlives it kept `a` busy, and the next file's compile into it
 # failed and was SKIPPED — 49 files in one sweep); and an IR=3 build that fails where the
-# default compiles is a divergence, not a skip.
+# default compiles is a divergence, not a skip. 6.8.0: and the run's OWN pid, where it prints it (a `test_scratch`
+# name, `cyr_mfu.<pid>/t2`: tests/tcyr/crossos/cli_manifest_unreadable.tcyr prints the refusal it tests, so it diverged
+# from itself on every sweep) — the shell that records `$$` execs the test, so `$$` is the test's pid; no other number
+# is masked.
 if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
     echo "axis 5 — FULL corpus sweep, default vs CYRIUS_IR=3:"
     total=0; div=0; nodef=0
@@ -207,14 +210,15 @@ if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
             div=$((div + 1)); echo "  DIVERGES: $f (the default build compiles, CYRIUS_IR=3 does not)"; continue
         fi
         chmod +x "$a" "$b"
-        timeout 60 "$a" > "$D/ao" 2>&1; ea=$?
-        timeout 60 "$b" > "$D/bo" 2>&1; eb=$?
-        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/ao" > "$D/aom"
-        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/bo" > "$D/bom"
+        timeout 60 sh -c 'echo $$ > "$1.pid"; exec "$1"' _ "$a" > "$D/ao" 2>&1; ea=$?
+        timeout 60 sh -c 'echo $$ > "$1.pid"; exec "$1"' _ "$b" > "$D/bo" 2>&1; eb=$?
+        pa=$(cat "$a.pid" 2> /dev/null); pb=$(cat "$b.pid" 2> /dev/null)
+        sed -E -e 's/0x[0-9a-f]{12}/0xADDR/g' -e "s/\\.${pa:-PID}([^0-9]|\$)/.PID\\1/g" "$D/ao" > "$D/aom"
+        sed -E -e 's/0x[0-9a-f]{12}/0xADDR/g' -e "s/\\.${pb:-PID}([^0-9]|\$)/.PID\\1/g" "$D/bo" > "$D/bom"
         if [ "$ea" != "$eb" ] || ! cmp -s "$D/aom" "$D/bom"; then
             div=$((div + 1)); echo "  DIVERGES: $f (exit $ea vs $eb)"
         fi
-        rm -f "$a" "$b" 2>/dev/null
+        rm -f "$a" "$b" "$a.pid" "$b.pid" 2>/dev/null
     done
     echo "  ($nodef of $total do not compile in the default mode either — not an IR=3 question)"
     check "full-corpus divergences (of $total)" 0 "$div"
