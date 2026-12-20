@@ -1,0 +1,380 @@
+# float_locals_in_registers.tcyr — 6.8.0: a float local the register picker keeps in a float register gives the bits
+# it gave in memory.
+#
+# The float register class (src/frontend/parse/fn/body_pass.cyr `_fr_pick`; x86 System V: xmm6-xmm15) keeps an f64 /
+# f32 local or parameter in a register from its first reference to its last, and drops the trip through rax where a
+# float emitter records rax dead (docs/development/issues/2026-12-19-inlined-struct-returns-and-float-locals-in-
+# registers.md, part 2). Every shape it must take or refuse is a row: loops nested and with calls inside, a value
+# copied local to local, NaN payloads and zeros' signs, f32 (read as an integer too: its 32 bits, zero-extended), a
+# local read both as an integer and as a float, more float locals than registers, parameters on the stack, a struct
+# result, a switch, and the fns the class leaves alone (a defer, a closure, a tail call, the 7th and 8th vector
+# arguments in xmm6 / xmm7). Each expected value is the same arithmetic one operation at a time through calls (A, S,
+# M, D), whose locals cannot stay in a register across them, compared as bits.
+#
+# In this directory so every cross-OS leg runs it (the class is x86 System V's; every other target must give the same
+# bits without it). Which fns the class engages on is tests/gates/codegen/float_temporaries_in_xmm.sh's row (8).
+# CHANGELOG [6.8.0]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+fn A(a: f64, b: f64): f64 { return a + b; }
+fn S(a: f64, b: f64): f64 { return a - b; }
+fn M(a: f64, b: f64): f64 { return a * b; }
+fn D(a: f64, b: f64): f64 { return a / b; }
+fn As(a: f32, b: f32): f32 { var r: f32 = a + b; return r; }
+fn Ms(a: f32, b: f32): f32 { var r: f32 = a * b; return r; }
+fn eq(got: f64, want: f64, label): i64 { assert_eq(got, want, label); return 0; }
+fn bits(v) { return v; }
+# The identity, through float locals of its own — in xmm6 and up where the class is on: a caller's float local that
+# stayed in one of those registers across a call to it would come back changed.
+fn ident(v: f64): f64 { var a: f64 = v * 4.0; var b: f64 = a * 0.25; var c: f64 = b + 0.0; return c; }
+
+# ── a pair loop: nested loops, a branch, an accumulator ───────────────────────────────────────
+var PB: f64[64];
+fn fill(n: i64): i64 {
+    var i = 0;
+    while (i < n) {
+        var t: f64 = f64_from(i);
+        PB[i * 4] = t * 0.013; PB[i * 4 + 1] = t * 0.007 - 0.1;
+        PB[i * 4 + 2] = 0.3 - t * 0.011; PB[i * 4 + 3] = 1.0 + t * 0.001;
+        i = i + 1;
+    }
+    return 0;
+}
+fn kern(n: i64, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var xi: f64 = PB[i * 4]; var yi: f64 = PB[i * 4 + 1]; var zi: f64 = PB[i * 4 + 2];
+        var j = 0;
+        while (j < n) {
+            var dx: f64 = xi - PB[j * 4]; var dy: f64 = yi - PB[j * 4 + 1]; var dz: f64 = zi - PB[j * 4 + 2];
+            var r2: f64 = dx * dx + dy * dy + dz * dz;
+            if (r2 < h2) { var q: f64 = h2 - r2; rho = rho + PB[j * 4 + 3] * (q * q * q); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+fn kern_oracle(n: i64, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var j = 0;
+        while (j < n) {
+            var dx: f64 = S(PB[i * 4], PB[j * 4]); var dy: f64 = S(PB[i * 4 + 1], PB[j * 4 + 1]);
+            var dz: f64 = S(PB[i * 4 + 2], PB[j * 4 + 2]);
+            var r2: f64 = A(A(M(dx, dx), M(dy, dy)), M(dz, dz));
+            if (r2 < h2) { var q: f64 = S(h2, r2); rho = A(rho, M(PB[j * 4 + 3], M(M(q, q), q))); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+
+# ── calls inside a loop: a local live across the call stays out of the class, one that is not stays in ──
+fn with_calls(a: f64, b: f64, n: i64): f64 {
+    var s: f64 = 0.0;
+    var t: f64 = a;
+    var i = 0;
+    while (i < n) {
+        var u: f64 = t * b + a;
+        var v: f64 = u - t;
+        t = ident(v * 0.5);       # a call inside the loop: s and t are live across it
+        s = s + t * u;
+        i = i + 1;
+    }
+    return s + t;
+}
+fn with_calls_oracle(a: f64, b: f64, n: i64): f64 {
+    var s: f64 = 0.0;
+    var t: f64 = a;
+    var i = 0;
+    while (i < n) {
+        var u: f64 = A(M(t, b), a);
+        var v: f64 = S(u, t);
+        t = M(v, 0.5);
+        s = A(s, M(t, u));
+        i = i + 1;
+    }
+    return A(s, t);
+}
+
+# ── copies, NaN payloads, zeros ────────────────────────────────────────────────────────────────
+fn copies(a: f64, b: f64): f64 {
+    var x: f64 = a;
+    var y: f64 = x;
+    var z: f64 = y;
+    x = b;
+    y = x;
+    var w: f64 = z;
+    z = y;
+    return w * 2.0 + z;   # a * 2 + b
+}
+# A NaN goes through stores, copies and loads as its 64 bits: nothing here is arithmetic on it.
+fn nan_keep(p: f64, q: f64): i64 {
+    var a: f64 = p;
+    var b: f64 = q;
+    var c: f64 = a;
+    var i = 0;
+    while (i < 3) { var t: f64 = a; a = b; b = c; c = t; i = i + 1; }
+    var ra = a;
+    var rb = b;
+    var rc = c;
+    assert_eq(ra, p, "a NaN's payload survives three rotations (a)");
+    assert_eq(rb, q, "a NaN's payload survives three rotations (b)");
+    assert_eq(rc, p, "a NaN's payload survives three rotations (c)");
+    return 0;
+}
+fn nan_ops(p: f64, x: f64): i64 {
+    var s: f64 = x + p;        # a quiet NaN operand gives its own payload
+    var m: f64 = s * 2.0;
+    var lt = 0;
+    if (m < x) { lt = 1; }
+    var ne = 0;
+    if (m != m) { ne = 1; }
+    assert_eq(m, M(A(x, p), 2.0), "a NaN through a sum and a product, as bits");
+    assert_eq(lt, 0, "a NaN is not less than anything");
+    assert_eq(ne, 1, "a NaN is not equal to itself");
+    return 0;
+}
+fn zeros(a: f64): i64 {
+    var n: f64 = a * (0.0 - 1.0);   # -0.0 for a = +0.0
+    var p: f64 = a * 1.0;
+    var c: f64 = n;
+    assert_eq(c, bits(0x8000000000000000), "a negative zero keeps its sign through a copy");
+    assert_eq(p, bits(0), "a positive zero is all zero bits");
+    return 0;
+}
+
+# A local whose address is taken has a reference the class cannot rewrite: the store through the pointer, inline.
+fn addr_taken(a: f64): f64 {
+    var x: f64 = a * 2.0;
+    var p: *f64 = &x;
+    *p = 1.5;
+    var y: f64 = x + a;
+    return y;
+}
+# A float local returned as it is (read twice, so it is a candidate): the return moves it into xmm0 from rax, and a
+# caller through a function pointer reads the result from rax.
+fn ret_local(a: f64, b: f64): f64 {
+    var x: f64 = a * b;
+    var y: f64 = x + a;
+    var z: f64 = y * 2.0;
+    x = z - y;
+    return y;
+}
+fn ret_row(): i64 {
+    var r = ret_local(1.5, 2.0);
+    assert_eq(r, A(M(1.5, 2.0), 1.5), "a float local returned as it is, read as the result's bits");
+    var s: f64 = ret_local(0.5, 4.0) * 2.0;
+    eq(s, M(A(M(0.5, 4.0), 0.5), 2.0), "a float local returned as it is, used as a float");
+    var fp = &ret_local;
+    assert_eq(fncall2(fp, bits(1.5), bits(2.0)), A(M(1.5, 2.0), 1.5), "a float local returned through a fn pointer");
+    return 0;
+}
+
+# ── f32: arithmetic, and the 32 bits read as an integer ────────────────────────────────────────
+fn singles(a: f32, b: f32): i64 {
+    var x: f32 = a * b;
+    var y: f32 = x + a;
+    var z: f32 = y * y + x;
+    var c: f32 = z;
+    assert_eq(c, As(Ms(As(Ms(a, b), a), As(Ms(a, b), a)), Ms(a, b)), "an f32 chain in registers");
+    var w = c;
+    assert_eq(w >> 32, 0, "an f32 local read as an integer has its upper 32 bits clear");
+    return 0;
+}
+# An f32 made by narrowing an f64 (cvtsd2ss leaves the f64's upper half in xmm0 above the f32).
+fn narrowed(y: f64): i64 {
+    var g: f32 = f32_from(y);
+    var h: f32 = g + g;
+    var k: f32 = h;
+    var gi = g;
+    var ki = k;
+    assert_eq(gi >> 32, 0, "a narrowed f32's word is zero-extended");
+    assert_eq(ki >> 32, 0, "a doubled f32's word is zero-extended");
+    assert_eq(ki, As(f32_from(y), f32_from(y)), "a narrowed f32 doubled");
+    return 0;
+}
+fn loop_f32(n: i64): i64 {
+    var acc: f32 = f32_from(0.0);
+    var step: f32 = f32_from(0.25);
+    var i = 0;
+    while (i < n) { acc = acc + step * step; i = i + 1; }
+    var want: f32 = f32_from(0.0);
+    i = 0;
+    while (i < n) { want = As(want, Ms(step, step)); i = i + 1; }
+    assert_eq(acc, want, "an f32 accumulator in a loop");
+    return 0;
+}
+
+# ── one local read as an integer and as a float ────────────────────────────────────────────────
+fn int_and_float(a: f64): i64 {
+    var x: f64 = a * 3.0;
+    var i = x;                  # its bits
+    var y: f64 = x + 1.0;
+    x = i ^ 0x8000000000000000; # the sign flipped through the integer view
+    var z: f64 = x + y;
+    assert_eq(i, M(a, 3.0), "an f64 local's bits read as an integer");
+    assert_eq(z, A(bits(M(a, 3.0) ^ 0x8000000000000000), A(M(a, 3.0), 1.0)), "an f64 local written from an integer");
+    return 0;
+}
+
+# ── more float locals than registers: the accumulator, read three times an iteration and live past the loop, keeps
+# its register (the class spills by use count; spilling the interval that ends last would send it to memory) ─────
+fn many(a: f64, n: i64): f64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var c1: f64 = a + 1.0; var c2: f64 = c1 * a; var c3: f64 = c2 - c1; var c4: f64 = c3 * 0.5;
+        var c5: f64 = c4 + c2; var c6: f64 = c5 * c1; var c7: f64 = c6 - c3; var c8: f64 = c7 * 0.25;
+        var c9: f64 = c8 + c4; var c10: f64 = c9 * c5; var c11: f64 = c10 - c6; var c12: f64 = c11 * 0.125;
+        acc = acc * 0.5 + acc * c12 + c1 * c8 - c2 * c9 + c3 * c10 - c4 * c11 + c5 * c7 - acc * 0.25;
+        i = i + 1;
+    }
+    return acc;
+}
+fn many_oracle(a: f64, n: i64): f64 {
+    var acc: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var c1: f64 = A(a, 1.0); var c2: f64 = M(c1, a); var c3: f64 = S(c2, c1); var c4: f64 = M(c3, 0.5);
+        var c5: f64 = A(c4, c2); var c6: f64 = M(c5, c1); var c7: f64 = S(c6, c3); var c8: f64 = M(c7, 0.25);
+        var c9: f64 = A(c8, c4); var c10: f64 = M(c9, c5); var c11: f64 = S(c10, c6); var c12: f64 = M(c11, 0.125);
+        var t1: f64 = S(A(A(M(acc, 0.5), M(acc, c12)), M(c1, c8)), M(c2, c9));
+        acc = S(A(S(A(t1, M(c3, c10)), M(c4, c11)), M(c5, c7)), M(acc, 0.25));
+        i = i + 1;
+    }
+    return acc;
+}
+
+# ── parameters: eight f64 (two on the stack), a struct result, a switch ────────────────────────
+fn eight(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+    var s: f64 = a * b + c * d;
+    var t: f64 = e * f - g * h;
+    return s * t + h;
+}
+struct V2 { x: f64; y: f64; }
+fn rot(p: f64, q: f64, c: f64, s: f64): V2 {
+    var x: f64 = p * c - q * s;
+    var y: f64 = p * s + q * c;
+    var r: V2 = V2 { x, y };
+    return r;
+}
+fn sw(a: f64, k: i64): f64 {
+    var x: f64 = a * 2.0;
+    var y: f64 = x + 1.0;
+    switch (k) {
+        case 0: { y = y * x; }
+        case 1: { y = y - x; }
+        case 2: { y = x / y; }
+        case 3: { y = y + y; }
+        default: { y = 0.0 - y; }
+    }
+    return y + x;
+}
+
+# ── the fns the class leaves alone ─────────────────────────────────────────────────────────────
+var DG = 0;
+fn with_defer(a: f64): f64 {
+    defer { DG = DG + 1; }
+    var x: f64 = a * a;
+    var y: f64 = x + a;
+    return y * x;
+}
+fn with_closure(a: f64): f64 {
+    var x: f64 = a + 0.5;
+    var y: f64 = x * x;
+    var f = |v| v + 1;
+    return y + f64_from(fncall1(f, 2));
+}
+fn tail_to(a: f64, b: f64): f64 { return a * 10.0 + b; }
+fn tail(a: f64, b: f64): f64 {
+    var x: f64 = a + b;
+    var y: f64 = x * x;
+    return tail_to(y, x);
+}
+# Two f64 parameters, then eight f64v2: the prologue homes the f64s, then the vectors from xmm0-xmm7 — xmm6 and
+# xmm7 hold the 7th and 8th vectors until then, so the f64s' intervals, which start before, may not take either.
+#ifdef CYRIUS_HAS_VAL_SIMD_PARAMS
+var V6L = 0;
+var V7H = 0;
+fn vec8(a: f64, b: f64, v0: f64v2, v1: f64v2, v2: f64v2, v3: f64v2, v4: f64v2, v5: f64v2, v6: f64v2, v7: f64v2): f64 {
+    var s: f64 = a * b;
+    var t: f64 = s + a;
+    V6L = f64v2_lo(v6);
+    V7H = f64v2_hi(v7);
+    return t * 100.0 + s;
+}
+fn vec8_row(): i64 {
+    var w6: f64v2 = f64v2_make(bits(3.0), bits(4.0));
+    var w7: f64v2 = f64v2_make(bits(5.0), bits(7.0));
+    var wz: f64v2 = f64v2_make(0, 0);
+    var got: f64 = vec8(1.5, 2.0, wz, wz, wz, wz, wz, wz, w6, w7);
+    eq(got, A(M(A(3.0, 1.5), 100.0), 3.0), "two f64 parameters before eight vectors");
+    assert_eq(V6L, bits(3.0), "the 7th vector argument arrives (xmm6)");
+    assert_eq(V7H, bits(7.0), "the 8th vector argument arrives (xmm7)");
+    return 0;
+}
+#endif
+fn struct_row(): i64 {
+    var rv: V2 = rot(3.0, 4.0, 0.6, 0.8);
+    eq(rv.x, S(M(3.0, 0.6), M(4.0, 0.8)), "a struct result's first field");
+    eq(rv.y, A(M(3.0, 0.8), M(4.0, 0.6)), "a struct result's second field");
+    return 0;
+}
+
+fill(16);
+test_group("a pair loop");
+eq(kern(16, 0.09), kern_oracle(16, 0.09), "nested loops, a branch, an accumulator");
+eq(kern(16, 9.0), kern_oracle(16, 9.0), "every pair taking the branch");
+test_group("calls inside a loop");
+eq(with_calls(1.5, 0.75, 9), with_calls_oracle(1.5, 0.75, 9), "locals live across a call and locals that are not");
+test_group("copies, NaN, zeros");
+eq(copies(1.25, -3.5), A(M(1.25, 2.0), -3.5), "a value copied local to local");
+nan_keep(bits(0x7FF8000000000123), bits(0xFFF4000000000456));
+nan_ops(bits(0x7FF800000000ABCD), 2.5);
+zeros(0.0);
+eq(addr_taken(2.25), A(1.5, 2.25), "a float local whose address is taken");
+ret_row();
+test_group("f32");
+singles(f32_from(1.1), f32_from(-2.3));
+narrowed(0.1);
+narrowed(-123456789.123);
+loop_f32(7);
+test_group("int and float");
+int_and_float(1.7);
+test_group("more locals than registers");
+eq(many(0.3, 5), many_oracle(0.3, 5), "twelve float locals and an accumulator in a loop");
+test_group("parameters");
+var e8: f64 = eight(1.5, 2.0, 3.0, 0.5, 4.0, 0.25, 6.0, 0.125);
+var e8w: f64 = A(M(A(M(1.5, 2.0), M(3.0, 0.5)), S(M(4.0, 0.25), M(6.0, 0.125))), 0.125);
+eq(e8, e8w, "eight f64 parameters, two on the stack");
+struct_row();
+var k = 0;
+while (k < 5) {
+    var x0: f64 = M(1.25, 2.0);
+    var y0: f64 = A(x0, 1.0);
+    var want: f64 = S(0.0, y0);
+    if (k == 0) { want = M(y0, x0); }
+    if (k == 1) { want = S(y0, x0); }
+    if (k == 2) { want = D(x0, y0); }
+    if (k == 3) { want = A(y0, y0); }
+    eq(sw(1.25, k), A(want, x0), "a switch arm");
+    k = k + 1;
+}
+test_group("fns the class leaves alone");
+eq(with_defer(1.5), M(A(M(1.5, 1.5), 1.5), M(1.5, 1.5)), "a fn with a defer");
+assert_eq(DG, 1, "its defer ran once");
+eq(with_closure(1.5), A(M(2.0, 2.0), 3.0), "a fn with a closure");
+eq(tail(1.5, 2.5), A(M(M(4.0, 4.0), 10.0), 4.0), "a tail call");
+#ifdef CYRIUS_HAS_VAL_SIMD_PARAMS
+vec8_row();
+#endif
+var r = assert_summary();

@@ -352,6 +352,189 @@ fn _ra_candidates_ge2(cnt, lo, hi): i64 {
     return 0;
 }
 
+# ⭐ 6.8.0 — THE LINEAR SCAN BOTH REGISTER CLASSES SHARE, split out of `_fn_ra_pick` (parse/fn/def.cyr) when the float
+# class (`_fr_pick` below) joined the callee-saved general one. An interval table is five i64 arrays of `n` entries:
+# `lidx` (the local), `first` / `last` (its live range, already loop-extended), `reg` (-1 until assigned) and `cnt`
+# (its references). The scan and its rules are the v5.6.20 Poletto-Sarkar scan, unchanged for the general class (`fl`
+# 0): sorted by first position, expire what ended before this one starts, take the lowest free register, else evict
+# the active interval that ends last when it ends after this one. The float class (`fl` 1) evicts by USE COUNT
+# instead: the active interval with the fewest references gives way when it has fewer than this one, so a loop's
+# accumulator, which ends last of all, is not the one sent back to memory. `uns` (a byte per local, 0 = none) bars a
+# local; `_ra_picker_cap` (CYRIUS_REGALLOC_PICKER_CAP) caps each class's assignments. CHANGELOG [6.8.0]
+#
+# Sort by first position ascending (tie: lidx ascending). Insertion sort — n is at most 256.
+fn _ra_iv_sort(n, lidx, first, last, cnt): i64 {
+    var s = 1;
+    while (s < n) {
+        var kl = load64(lidx + s * 8);
+        var kf = load64(first + s * 8);
+        var ke = load64(last + s * 8);
+        var kc = load64(cnt + s * 8);
+        var j = s - 1;
+        var done = 0;
+        while (j >= 0 && done == 0) {
+            var pf = load64(first + j * 8);
+            var pl = load64(lidx + j * 8);
+            var sh = 0;
+            if (pf > kf) { sh = 1; }
+            elif (pf == kf) {
+                if (pl > kl) { sh = 1; }
+            }
+            if (sh == 1) {
+                store64(lidx + (j + 1) * 8, pl);
+                store64(first + (j + 1) * 8, pf);
+                store64(last + (j + 1) * 8, load64(last + j * 8));
+                store64(cnt + (j + 1) * 8, load64(cnt + j * 8));
+                j = j - 1;
+            } else { done = 1; }
+        }
+        store64(lidx + (j + 1) * 8, kl);
+        store64(first + (j + 1) * 8, kf);
+        store64(last + (j + 1) * 8, ke);
+        store64(cnt + (j + 1) * 8, kc);
+        s = s + 1;
+    }
+    return 0;
+}
+# The general class's interval counts (`_fn_ra_pick`'s fifth table): allocated once, as a fn's own array is static data.
+var _ra_ivc = 0;
+fn _ra_ivc_buf(): i64 {
+    if (_ra_ivc == 0) { _ra_ivc = alloc(2048); }
+    return _ra_ivc;
+}
+# The linear scan over a sorted interval table (see above); `nreg` registers, at most 16. Returns the assignments.
+fn _ra_lscan(n, lidx, first, last, reg, cnt, nreg, uns, fl): i64 {
+    var act[128];   # the interval each register holds, -1 = free
+    var i = 0;
+    while (i < nreg) { store64(&act + i * 8, 0 - 1); i = i + 1; }
+    var pick_cap = 0 - 1;
+    if (_ra_picker_cap >= 0) { pick_cap = _ra_picker_cap; }
+    var picked = 0;
+    var pi = 0;
+    while (pi < n) {
+        var cf = load64(first + pi * 8);
+        var cli = load64(lidx + pi * 8);
+        _ra_expire(&act, nreg, last, cf);
+        var fr = _ra_free_reg(&act, nreg);
+        var cap_block = 0;
+        if (pick_cap >= 0) {
+            if (picked >= pick_cap) { cap_block = 1; }
+        }
+        var safe = 1;
+        if (cap_block == 0 && uns != 0) {
+            if (cli >= 0) {
+                if (cli < 256) {
+                    if (load8(uns + cli) == 1) { safe = 0; }
+                } else { safe = 0; }
+            }
+        }
+        if (cap_block == 0 && safe == 1) {
+            if (fr >= 0) {
+                store64(&act + fr * 8, pi);
+                store64(reg + pi * 8, fr);
+                picked = picked + 1;
+            } else {
+                var sr = _ra_spill_reg(&act, nreg, last, cnt, fl);
+                var sv = load64(&act + sr * 8);
+                var evict = 0;
+                if (fl == 0) {
+                    if (load64(last + sv * 8) > load64(last + pi * 8)) { evict = 1; }
+                } elif (load64(cnt + sv * 8) < load64(cnt + pi * 8)) { evict = 1; }
+                if (evict == 1) {
+                    # the active one goes back to memory whole; this one takes its register (picked stays)
+                    store64(reg + sv * 8, 0 - 1);
+                    store64(&act + sr * 8, pi);
+                    store64(reg + pi * 8, sr);
+                }
+                # else: this one stays in memory, reg[pi] stays -1
+            }
+        }
+        pi = pi + 1;
+    }
+    return picked;
+}
+# The highest register an interval table's `n` entries hold, plus one (0 for none) — the general class's
+# `_ra_used_n` (v6.3.29 frame-trim): an evicted interval's register always went to the one that evicted it, so the
+# registers held at the end are every register the scan ever gave.
+fn _ra_regs_used(n, reg): i64 {
+    var u = 0;
+    var i = 0;
+    while (i < n) {
+        var r = load64(reg + i * 8);
+        if (r + 1 > u) { u = r + 1; }
+        i = i + 1;
+    }
+    return u;
+}
+# Free every register whose interval ended before position `cf`.
+fn _ra_expire(act, nreg, last, cf): i64 {
+    var r = 0;
+    while (r < nreg) {
+        var a = load64(act + r * 8);
+        if (a != (0 - 1)) {
+            if (load64(last + a * 8) < cf) { store64(act + r * 8, 0 - 1); }
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+# The lowest free register (deterministic), or -1.
+fn _ra_free_reg(act, nreg): i64 {
+    var r = 0;
+    while (r < nreg) {
+        if (load64(act + r * 8) == (0 - 1)) { return r; }
+        r = r + 1;
+    }
+    return 0 - 1;
+}
+# The register whose interval a full scan would evict: the one ending last (`fl` 0), or the one with the fewest
+# references (`fl` 1; a tie goes to the one ending last); a tie after that, the lowest register.
+fn _ra_spill_reg(act, nreg, last, cnt, fl): i64 {
+    var sr = 0;
+    var a0 = load64(act);
+    var bl = load64(last + a0 * 8);
+    var bc = load64(cnt + a0 * 8);
+    var r = 1;
+    while (r < nreg) {
+        var a = load64(act + r * 8);
+        var l = load64(last + a * 8);
+        var c = load64(cnt + a * 8);
+        var take = 0;
+        if (fl == 0) {
+            if (l > bl) { take = 1; }
+        } elif (c < bc) { take = 1; }
+        elif (c == bc) { if (l > bl) { take = 1; } }
+        if (take == 1) { sr = r; bl = l; bc = c; }
+        r = r + 1;
+    }
+    return sr;
+}
+# The aggregate bar (v6.5.57 / 6.6.5; moved here from `_fn_ra_pick` at 6.8.0 so the float class asks it too): every
+# slot an aggregate local spans, by its recorded layout, is marked in `uns` — a field or a lane is reached through
+# `lea`, never by an rbp disp, so the reference scans cannot see it. Then every slot that ever was part of one
+# (`_agg_ever_bar`). CHANGELOG [6.8.0]
+fn _ra_agg_mark(S, n, uns): i64 {
+    var ag_li = 0;
+    while (ag_li < n) {
+        var ag_t = GLTYPE(S, ag_li);
+        if (ag_t < 0) {
+            # 6.6.5: span the RECORDED layout. A pointer-mode struct local occupies ONE slot; the width-derived span
+            # used here before reached down over a NEIGHBOUR's slots and barred them from the picker for no reason.
+            var ag_n = 1;
+            if (GLAGG(S, ag_li) == 1) { ag_n = AGG_NSLOTS(S, ag_t); }
+            var ag_k = 0;
+            while (ag_k < ag_n) {
+                var ag_s = ag_li - ag_k;
+                if (ag_s >= 0) { if (ag_s < 256) { store8(uns + ag_s, 1); } }
+                ag_k = ag_k + 1;
+            }
+        }
+        ag_li = ag_li + 1;
+    }
+    _agg_ever_bar(uns);   # 6.7.23: and every slot that was part of one a replay has given back
+    return 0;
+}
+
 # THE ONE DEFINITION OF "A FRAME REFERENCE THE REGISTER PICKER CAN REWRITE".
 #
 # Returns the opcode (0x8B = load, 0x89 = store) when the bytes at codebuf offset `p` are
@@ -658,5 +841,198 @@ fn _ra_rst_seen(i, r): i64 {
         if (vec_get(_ra_rst_vec, j) == r) { return 1; }
         j = j + 1;
     }
+    return 0;
+}
+
+# ================================================================
+# ⭐ 6.8.0 — THE FLOAT REGISTER CLASS: a float local held in a float register for its live interval
+# ================================================================
+# A float local lived in its frame slot: every use was `mov rax, [slot]` and a move into an xmm register, every
+# assignment the move back and `mov [slot], rax`, and the callee-saved general registers the picker above hands out
+# are five. This class keeps an `f64` / `f32` local or parameter in a float register from its first reference to its
+# last (loop-extended, as the general class's), where the backend has registers to spare: a reference becomes a move
+# between the register and the general register the instruction named, and three shapes lose their rax trip — the
+# operand of a float operation (`movaps xmmN, xmmK`, or the operation reading xmmK itself), a result stored
+# (`movaps xmmK, xmm0`), a local copied to another (`movaps xmmD, xmmK`). Every value keeps its 64 bits: a register of
+# the class always holds, in its low quadword, exactly the word the slot would. CHANGELOG [6.8.0]
+#
+# ⭐ THE BACKEND CONTRACT — what a backend supplies for the class, and what the frontend here does with it — is written
+# down in src/backend/common/runtime.cyr, above `_fx_shift` (x86: backend/x86/float.cyr; aarch64 and cx: stubs that
+# answer "off"). The rv64 port writes against it.
+
+# The float emitters' records (x86 `_fx_opnds`, `EFARG`, `_fx_left`): `cp * 4 + kind` for the `movq` / `movd` into an
+# xmm register that starts at `cp` — kind 1: rax is dead after it; kind 2: so is the xmm1 it fills, read once by the
+# operation right after it. Emptied at the end of each fn's `_fn_ra_pick`; moved with its code by `_fx_shift`. Noted
+# and read by the x86 backend alone (`_frk_note`, `_frk_kind`: backend/x86/float.cyr).
+var _frk_vec = 0;
+var _frk_sorted = 0;
+fn _frk_clear(): i64 {
+    if (_frk_vec != 0) { vec_truncate(_frk_vec, 0); }
+    _frk_sorted = 0;
+    return 0;
+}
+# The scan's tables (EFREG_SCAN fills them, `_frs_reset` empties them), one block allocated once (a fn's own array is
+# static data): per slot, five i64 fields of 256 each (`_frs`: 0 moves, 1 first, 2 last, 3 byte-search references,
+# 4 register or -1); the pick's interval table, five more (5-9: lidx, first, last, reg, count); the backward branches
+# (10, 11: targets and branches, 128 at most, `_frs_bn`); a byte per slot (12: the aggregate bar). And the fn's calls,
+# its instructions naming a class register and its rewritten references: vectors of positions, ascending.
+var _frs = 0;
+var _frs_calls = 0;
+var _frs_x6 = 0;
+var _frs_rw = 0;
+var _frs_uj = 0;   # the spans of the jumps the NOP compactor cannot repair, (from, to) pairs (x86 `_fr_uj_note`)
+var _frs_bn = 0;
+fn _frs_reset(): i64 {
+    if (_frs == 0) {
+        _frs = alloc(12 * 2048 + 256);
+        _frs_calls = vec_new();
+        _frs_x6 = vec_new();
+        _frs_rw = vec_new();
+        _frs_uj = vec_new();
+    }
+    var i = 0;
+    while (i < 256) {
+        store64(_frs + i * 8, 0);
+        store64(_frs + 2048 + i * 8, 0 - 1);
+        store64(_frs + 4096 + i * 8, 0 - 1);
+        store64(_frs + 6144 + i * 8, 0);
+        store64(_frs + 8192 + i * 8, 0 - 1);
+        i = i + 1;
+    }
+    vec_truncate(_frs_calls, 0);
+    vec_truncate(_frs_x6, 0);
+    vec_truncate(_frs_rw, 0);
+    vec_truncate(_frs_uj, 0);
+    _frs_bn = 0;
+    return 0;
+}
+fn _frs_get(f, li): i64 { return load64(_frs + f * 2048 + li * 8); }
+fn _frs_at(f): i64 { return _frs + f * 2048; }
+fn _frs_set(f, li, v): i64 { store64(_frs + f * 2048 + li * 8, v); return 0; }
+# The local slot a `[rbp+disp32]` displacement falls in (the slot formula of `_ra_scan_refs`, rounded so a byte inside
+# a slot names that slot), or -1 for a positive one and the save area; with `exact` 1, -1 unless it is the slot's
+# first byte.
+fn _fr_slot(d32, exact): i64 {
+    var d = d32;
+    if (d >= 0x80000000) { d = d - 0x100000000; }
+    if (d >= 0) { return 0 - 1; }
+    var q = 0 - d - _cur_fn_ret_stash;
+    if (q <= 0) { return 0 - 1; }
+    if (exact == 1) { if ((q & 7) != 0) { return 0 - 1; } }
+    return (q + 7) / 8 - 1 - _cur_fn_regalloc;
+}
+# 1 when a slot of [0, n) is typed `f64` or `f32` (a parameter's too): only then is the class asked.
+fn _fr_any(S, n): i64 {
+    var li = 0;
+    while (li < n && li < 256) {
+        if (_fr_fty(S, li) == 1) { return 1; }
+        li = li + 1;
+    }
+    return 0;
+}
+fn _fr_fty(S, li): i64 {
+    var t = GLTYPE(S, li);
+    if (t == F64_TYID || t == F32_TYID) { return 1; }
+    return 0;
+}
+# 1 when one of the ascending positions in vector `v` lies in [lo, hi].
+fn _fr_hit(v, lo, hi): i64 {
+    var a = 0;
+    var b = vec_len(v);
+    while (a < b) {
+        var mid = (a + b) >> 1;
+        if (vec_get(v, mid) < lo) { a = mid + 1; } else { b = mid; }
+    }
+    if (a < vec_len(v)) { if (vec_get(v, a) <= hi) { return 1; } }
+    return 0;
+}
+
+# The float class's pick for the fn whose code is [lo, hi), slots [0, n): returns how many locals it gave a register,
+# each marked in `uns` (the general class then leaves it alone) and in `_frs` field 4. CHANGELOG [6.8.0]
+fn _fr_pick(S, lo, hi, n, uns): i64 {
+    var nreg = EFREG_NREG(S);
+    if (nreg <= 0) { return 0; }
+    if (_cur_fn_naked != 0 || _cur_fn_has_defer != 0 || _cur_fn_has_closure != 0) { return 0; }
+    if (n > 256) { return 0; }
+    if (_fr_any(S, n) == 0) { return 0; }
+    _frs_reset();
+    if (EFREG_SCAN(S, lo, hi, n) < 0) { return 0; }
+    var agg = _frs_at(12);
+    var i = 0;
+    while (i < 256) { store8(agg + i, 0); i = i + 1; }
+    _ra_agg_mark(S, n, agg);
+    var iv_lidx = _frs_at(5);
+    var iv_first = _frs_at(6);
+    var iv_last = _frs_at(7);
+    var iv_reg = _frs_at(8);
+    var iv_cnt = _frs_at(9);
+    var ivn = 0;
+    var cs = EFREG_CALLEE_SAVED(S);
+    var li = 0;
+    while (li < n) {
+        if (_fr_cand(S, li, agg) == 1) {
+            var f = _frs_get(1, li);
+            var e = _frs_get(2, li);
+            if (_frs_bn > 0) { e = _ra_loop_extend(_frs_at(10), _frs_at(11), _frs_bn, f, e, hi); }
+            if (_fr_hit(_frs_x6, f, e) == 0) { if (cs == 1 || _fr_hit(_frs_calls, f, e) == 0) {
+                    store64(iv_lidx + ivn * 8, li);
+                    store64(iv_first + ivn * 8, f);
+                    store64(iv_last + ivn * 8, e);
+                    store64(iv_reg + ivn * 8, 0 - 1);
+                    store64(iv_cnt + ivn * 8, _frs_get(0, li));
+                    ivn = ivn + 1;
+                } }
+        }
+        li = li + 1;
+    }
+    _ra_iv_sort(ivn, iv_lidx, iv_first, iv_last, iv_cnt);
+    _ra_lscan(ivn, iv_lidx, iv_first, iv_last, iv_reg, iv_cnt, nreg, 0, 1);
+    var got = 0;
+    var k = 0;
+    while (k < ivn) {
+        var r = load64(iv_reg + k * 8);
+        if (r >= 0) {
+            var l = load64(iv_lidx + k * 8);
+            _frs_set(4, l, 16 - nreg + r);
+            store8(uns + l, 1);
+            got = got + 1;
+            if (_ra_dump_enabled == 1) {
+                _fr_dump(l, 16 - nreg + r, load64(iv_cnt + k * 8), load64(iv_first + k * 8), load64(iv_last + k * 8));
+            }
+        }
+        k = k + 1;
+    }
+    return got;
+}
+# 1 when slot `li` may have a float register: typed `f64` / `f32`, no aggregate's, two whole-word moves or more and no
+# other reference, the first of them a store.
+fn _fr_cand(S, li, agg): i64 {
+    if (_fr_fty(S, li) == 0) { return 0; }
+    if (load8(agg + li) != 0) { return 0; }
+    var c = _frs_get(0, li);
+    if (c < 2) { return 0; }
+    if (c != _frs_get(3, li)) { return 0; }
+    if (load8(_codebuf_base + _frs_get(1, li) + 1) != 0x89) { return 0; }
+    return 1;
+}
+# CYRIUS_REGALLOC_DUMP=1: one line per float local given a register.
+fn _fr_dump(li, reg, c, f, e): i64 {
+    _ew("fr:   lidx=", 11);
+    PRNUM(li);
+    _ew(" xmm=", 5);
+    PRNUM(reg);
+    _ew(" count=", 7);
+    PRNUM(c);
+    _ew(" first=", 7);
+    PRNUM(f);
+    _ew(" last=", 6);
+    PRNUM(e);
+    _ew("\n", 1);
+    return 0;
+}
+# The float class's rewrite (EFREG_PATCH), then the IR's view of what it rewrote.
+fn _fr_patch(S, lo, hi, n): i64 {
+    EFREG_PATCH(S, lo, hi, n);
+    ir_retag_raw(S, _frs_rw, lo);
     return 0;
 }

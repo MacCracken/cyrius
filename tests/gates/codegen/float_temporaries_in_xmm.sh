@@ -28,6 +28,20 @@
 #   (7) a global literal whose stores are dropped leaves no landing behind (`_gvs_undo`, parse/decl/gvar_init.cyr): the
 #       float code after it is the same bytes whether an element is spelled `1` or as an if-expression, on both
 #       backends.
+#   (8) 6.8.0 — the float register class (x86 System V: float locals in xmm6-xmm15; parse/fn/body_pass.cyr
+#       `_fr_pick`, backend/x86/float.cyr EFREG_*). (8a) the issue's f64-locals pair kernel: its inner loop, which a
+#       pair executes whole, is at most 78 instructions (106 through 6.7.24; the issue's acceptance is 100), and holds
+#       its floats in xmm6-xmm15. (8b) tests/tcyr/crossos/float_locals_in_registers.tcyr, whose values row (3) runs:
+#       the fns the class must engage on name xmm6-xmm15, a fn with a defer or a closure names none, and two f64
+#       parameters homed before the 7th and 8th vector arguments' xmm6 / xmm7 are never moved there. (8c) its loop
+#       of twelve float locals and an accumulator is at most 128 instructions (6.7.24: 158; spilling the interval that
+#       ends last rather than the one used least: 130).
+#   (9) CYRIUS_IR=2's node dump: each slot reference the class rewrote is a raw emit (`ir_retag_raw`), so no IR pass
+#       reads it as a slot access; the fn still exits 48.
+#  (10) every jump of the fns of the two float rows (crossos/f32_into_f64_widens.tcyr, float_locals_in_registers.tcyr)
+#       lands on an instruction start, in the ELF and in the Mach-O x86_64 build: a NOP run the class left inside a
+#       batch kernel's loop, whose `jge` the compactor does not repair, was deleted and the loop's exit landed inside
+#       the next instruction (a SIGSEGV on ach; the slot numbering there put the class on the kernel's stash).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -36,7 +50,12 @@
 # d0 record kept across a landing, a load before a landing made a float load, the operands swapped, the waiting
 # register taken from under a nested operand, a push inside the right operand left unbalanced (5); the scan refusing
 # everything (4); the stamps kept (6). x86: the stamps kept (3).
-# The landings of a dropped literal left in place, on each backend (7).
+# The landings of a dropped literal left in place, on each backend (7). 6.8.0, the float register class: off (8a); an
+# interval holding an instruction that names xmm6+ not refused (8b), nor one holding a call (3), nor a fn with a defer
+# (8b); a slot with a reference the class cannot rewrite taken (3); the evicted interval the one ending last (8c); a
+# move into a float operation taken as leaving rax dead without its record (3); a store's shortcut taken while rax is
+# read after it (3); the emitters' records not moved with their code (8a); the IR nodes left as slot accesses (9);
+# the loop extension dropped (3); a NOP run inside a jump the compactor cannot repair recorded (10).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -58,7 +77,19 @@
 # mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 6) - 9, GCP(S));\n" => "" -> "(3)"
 # mutant: dropped_literal_keeps_targets src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    S64(S + 0x19E000, load64(m + 232));\n" => "" -> "(7) cc:"
 # mutant: a64_dropped_literal_keeps_label src/frontend/parse/decl/gvar_init.cyr _gvs_undo "    _fx_lbl = load64(m + 224);\n" => "" -> "(7) cca:"
-# CHANGELOG [6.7.23]
+# mutant: freg_class_off src/backend/x86/float.cyr EFREG_NREG "    return 10;" => "    return 0;" -> "(8a)"
+# mutant: freg_x6_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_fr_hit(_frs_x6, f, e) == 0) {" => "if (1 == 1) {" -> "(8b) vec8"
+# mutant: freg_call_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "if (cs == 1 || _fr_hit(_frs_calls, f, e) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_defer_not_refused src/frontend/parse/fn/body_pass.cyr _fr_pick "_cur_fn_naked != 0 || _cur_fn_has_defer != 0 ||" => "_cur_fn_naked != 0 ||" -> "(8b) with_defer"
+# mutant: freg_other_ref_taken src/frontend/parse/fn/body_pass.cyr _fr_cand "    if (c != _frs_get(3, li)) { return 0; }\n" => "" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_spill_by_end src/frontend/parse/fn/body_pass.cyr _fr_pick "iv_reg, iv_cnt, nreg, 0, 1);" => "iv_reg, iv_cnt, nreg, 0, 0);" -> "(8c)"
+# mutant: freg_l2_unrecorded src/backend/x86/float.cyr _fr_rw_load "    if (kind == 0) { return 0; }" => "    if (kind == 0) { kind = 1; }" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_s1_rax_live src/backend/x86/float.cyr _fr_s1 "    if (_fx_wrax(p + 7) == 0) { return 0; }\n" => "" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_records_not_moved src/backend/common/runtime.cyr _fx_shift "    _fx_shift_frk(p, d);" => "" -> "(8a)"
+# mutant: freg_ir_not_retagged src/common/ir.cyr ir_retag_raw "    if (_ir_enabled == 0) { return 0; }" => "    return 0;" -> "(9)"
+# mutant: freg_no_loop_extension src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_frs_bn > 0) { e = _ra_loop_extend" => "if (_frs_bn < 0) { e = _ra_loop_extend" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
+# mutant: freg_run_in_raw_jump src/backend/x86/float.cyr _fr_fill "    if (_fr_in_uj(a, e) == 1) { return 0; }\n" => "" -> "(10) macho f32_into_f64_widens.tcyr"
+# CHANGELOG [6.7.23] [6.8.0]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$R/build/cycc"}
@@ -118,14 +149,14 @@ if CYRIUS_SYMS="$T/syms" "$T/cc" < "$T/shape.cyr" > "$T/shape" 2> "$T/shape.err"
         if [ "$1" -gt 0 ] && [ "$1" -le "$ceil" ] && [ "$2" = "$pp" ]; then ok "(1) $f: $1 instructions, $2 pushes / pops"
         else bad "(1) $f: $1 instructions (want 1..$ceil), $2 pushes / pops (want $pp)"; fi
     done <<'WANT'
-mad 19 0
-mads 18 0
-dot3 29 0
-dot3s 29 0
-nest 28 0
-less 21 0
-lesss 21 0
-pair 133 8
+mad 14 0
+mads 13 0
+dot3 20 0
+dot3s 20 0
+nest 21 0
+less 16 0
+lesss 16 0
+pair 102 8
 WANT
 else
     bad "(1) the shapes do not compile: $(grep -m1 '^error' "$T/shape.err")"
@@ -144,18 +175,22 @@ done
 if [ "$n" -lt 30 ]; then bad "(2) only $n crossos files are named for a float (want >= 30)"
 elif [ "$diffs" = 0 ]; then ok "(2) CYRIUS_IR=1 builds the default build's bytes on $n float programs"; fi
 
-# ── row 3: the crossos row under the modes that rewrite or drop code ───────────────────────────
+# ── row 3: the crossos rows under the modes that rewrite or drop code ──────────────────────────
 src=tests/tcyr/crossos/float_expression_shapes.tcyr
+flr=tests/tcyr/crossos/float_locals_in_registers.tcyr
 [ -f "$src" ] || { echo "FAIL: float_temporaries_in_xmm: $src is missing"; exit 1; }
-for mode in CYRIUS_IR=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
-    if env "$mode" "$T/cc" < "$src" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
+[ -f "$flr" ] || { echo "FAIL: float_temporaries_in_xmm: $flr is missing"; exit 1; }
+for f in "$src" "$flr"; do
+  for mode in CYRIUS_IR=0 CYRIUS_DCE=1 CYRIUS_IR=3; do
+    if env "$mode" "$T/cc" < "$f" > "$T/row" 2> "$T/row.err" && [ -s "$T/row" ]; then
         chmod +x "$T/row"
         rc=0; (cd "$T" && timeout 60 ./row > row.out 2>&1) || rc=$?
-        if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(3) $mode: $(tail -1 "$T/row.out")"
-        else bad "(3) $mode: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
+        if [ "$rc" = 0 ] && tail -1 "$T/row.out" | grep -q " passed, 0 failed"; then ok "(3) $(basename "$f") $mode: $(tail -1 "$T/row.out")"
+        else bad "(3) $(basename "$f") $mode: exit $rc, $(tail -1 "$T/row.out")"; grep 'FAIL' "$T/row.out" | head -3; fi
     else
-        bad "(3) $mode: $src does not compile: $(grep -m1 '^error' "$T/row.err")"
+        bad "(3) $(basename "$f") $mode: it does not compile: $(grep -m1 '^error' "$T/row.err")"
     fi
+  done
 done
 
 # ── row 4: aarch64's instruction counts ────────────────────────────────────────────────────────
@@ -230,6 +265,143 @@ for c in cc cca; do
     elif cmp -s "$T/lit1" "$T/lit2"; then ok "(7) $c: a dropped literal's spelling does not change the code after it"
     else bad "(7) $c: the code after a dropped literal depends on how the literal is spelled"; fi
 done
+
+# ── row 8: the float register class (x86 System V) ─────────────────────────────────────────────
+# One line per instruction (no raw bytes: GNU objdump wraps a long one), Intel syntax in both objdumps.
+dis() { "$OD" -d -M intel --no-show-raw-insn "$1" 2> /dev/null | grep -E '^ *[0-9a-f]+:'; }
+# the instructions of fn $3 (dis $1, syms $2) that match the awk regex $4
+fcount() {
+    set -- "$1" "$2" "$3" "$4" $(awk -v f="$3" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2")
+    [ $# = 6 ] || { echo "-1"; return; }
+    awk -v lo="$5" -v hi="$6" -v re="$4" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) && $0 ~ re { n++ } END { print n + 0 }' "$1"
+}
+# the instructions of fn $3's innermost loop: its shortest range [target, branch] of a backward jump
+inner() {
+    set -- "$1" "$2" "$3" $(awk -v f="$3" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2")
+    [ $# = 5 ] || { echo "-1"; return; }
+    awk -v lo="$4" -v hi="$5" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a) }
+        a >= pad(lo) && a < pad(hi) { n++; ad[n] = a; ln[n] = $0 }
+        END { best = -1
+            for (i = 1; i <= n; i++) if (ln[i] ~ /\tj[a-z]+[ \t]+(0x)?[0-9a-f]+/) {
+                t = ln[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
+                if (t < ad[i]) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; if (best < 0 || c < best) best = c } }
+            print best }' "$1"
+}
+X6='xmm([6-9]|1[0-5])([^0-9]|$)'
+# (8a) the issue's f64-locals pair kernel: every pair takes the branch, so the inner loop's instructions are what a
+# pair executes (106 through 6.7.24; the acceptance is 100 or fewer)
+cat > "$T/kern.cyr" <<'PROBE'
+struct V3 { x: f64; y: f64; z: f64; }
+struct P { pos: V3; m: f64; }
+var buf[4096];
+fn kern(n: i64, h2: f64): f64 {
+    var rho: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var pi: *P = &buf + i * 32;
+        var xi: f64 = pi.pos.x; var yi: f64 = pi.pos.y; var zi: f64 = pi.pos.z;
+        var j = 0;
+        while (j < n) {
+            var pj: *P = &buf + j * 32;
+            var dx: f64 = xi - pj.pos.x; var dy: f64 = yi - pj.pos.y; var dz: f64 = zi - pj.pos.z;
+            var r2: f64 = dx * dx + dy * dy + dz * dz;
+            if (r2 < h2) { var q: f64 = h2 - r2; rho = rho + pj.m * (q * q * q); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return rho;
+}
+fn after(): i64 { return 0; }
+syscall(60, f64_to(kern(4, 9.0)));
+PROBE
+if CYRIUS_SYMS="$T/ksyms" "$T/cc" < "$T/kern.cyr" > "$T/kern" 2> "$T/kern.err" && [ -s "$T/kern" ]; then
+    dis "$T/kern" > "$T/kern.dis"
+    n=$(inner "$T/kern.dis" "$T/ksyms" kern)
+    x=$(fcount "$T/kern.dis" "$T/ksyms" kern "$X6")
+    if [ "$n" -gt 0 ] && [ "$n" -le 78 ] && [ "$x" -gt 0 ]; then ok "(8a) the f64-locals pair kernel: $n instructions a pair, $x naming xmm6-xmm15"
+    else bad "(8a) the f64-locals pair kernel: $n instructions a pair (want 1..78), $x naming xmm6-xmm15 (want > 0)"; fi
+else
+    bad "(8a) the pair kernel does not compile: $(grep -m1 '^error' "$T/kern.err")"
+fi
+# (8b) the crossos row: the fns the class must engage on, and those it must leave alone (a defer, a closure; the two
+# f64 parameters homed before the 7th and 8th vector arguments' xmm6 / xmm7)
+if CYRIUS_SYMS="$T/fsyms" "$T/cc" < "$flr" > "$T/flr" 2> "$T/flr.err" && [ -s "$T/flr" ]; then
+    dis "$T/flr" > "$T/flr.dis"
+    for f in kern copies nan_keep nan_ops zeros singles narrowed int_and_float many eight rot sw tail; do
+        x=$(fcount "$T/flr.dis" "$T/fsyms" "$f" "$X6")
+        if [ "$x" -gt 0 ]; then ok "(8b) $f holds float locals in xmm6-xmm15 ($x instructions)"
+        else bad "(8b) $f: no instruction names xmm6-xmm15 ($x)"; fi
+    done
+    for f in with_defer with_closure; do
+        x=$(fcount "$T/flr.dis" "$T/fsyms" "$f" "$X6")
+        if [ "$x" = 0 ]; then ok "(8b) $f: the class leaves it alone"
+        else bad "(8b) $f: $x instructions name xmm6-xmm15 (a fn with a defer or a closure is refused)"; fi
+    done
+    x=$(fcount "$T/flr.dis" "$T/fsyms" vec8 'movq +(xmm[67], *r[sd]i|r[sd]i, *xmm[67])')
+    if [ "$x" = 0 ]; then ok "(8b) vec8: its f64 parameters stay out of xmm6 / xmm7 until the vectors there are homed"
+    else bad "(8b) vec8: $x moves between rdi / rsi and xmm6 / xmm7 (an interval holding an instruction that names the class's register)"; fi
+    # (8c) more float locals than registers: the use-count spill keeps the accumulator in its register (6.7.24: 158;
+    # spilling the interval that ends last: 130)
+    x=$(fcount "$T/flr.dis" "$T/fsyms" many '.')
+    if [ "$x" -gt 0 ] && [ "$x" -le 128 ]; then ok "(8c) many: $x instructions (6.7.24: 158)"
+    else bad "(8c) many: $x instructions (want 1..128)"; fi
+else
+    bad "(8b) $flr does not compile: $(grep -m1 '^error' "$T/flr.err")"
+fi
+
+# ── row 9: under CYRIUS_IR the rewritten references are raw emits ─────────────────────────────
+# CYRIUS_IR=2 prints the IR nodes: with the class, each slot reference it rewrote is no LOAD_L / STORE_L / ST_PARM
+# any more; CYRIUS_REGALLOC_PICKER_CAP=0 (no register given) keeps all eight of this fn's and the top level's.
+printf 'fn f(a: f64, b: f64): f64 { var x: f64 = a * b; var y: f64 = x + a; return y * x; }\nsyscall(60, f64_to(f(2.0, 3.0)));\n' > "$T/ir.cyr"
+on=$(CYRIUS_IR=2 "$T/cc" < "$T/ir.cyr" 2>&1 > "$T/ir" | grep -cE 'LOAD_L|STORE_L|ST_PARM')
+off=$(CYRIUS_REGALLOC_PICKER_CAP=0 CYRIUS_IR=2 "$T/cc" < "$T/ir.cyr" 2>&1 > "$T/ir0" | grep -cE 'LOAD_L|STORE_L|ST_PARM')
+chmod +x "$T/ir" 2> /dev/null
+rc=0; [ -s "$T/ir" ] && { "$T/ir" || rc=$?; }
+if [ "$off" -gt "$on" ] && [ "$rc" = 48 ]; then ok "(9) the class's rewritten references are raw IR nodes ($on slot nodes, $off without the class), exit 48"
+else bad "(9) slot nodes: $on with the class, $off without (want fewer with it); exit $rc (want 48)"; fi
+
+# ── row 10: every jump in the class's fns lands on an instruction ────────────────────────────
+# A rewrite's NOP run is deleted by the compactor, which repairs only the jumps their emitters recorded: one inside a
+# batch kernel's loop (whose `jge` `_VK_HEAD` writes as bytes) moved the loop's exit into the next instruction on
+# x86_64 macOS. The ELF and the Mach-O x86_64 builds of the two float rows, each named fn's jumps checked against its
+# instruction starts. llvm-objdump reads both formats (GNU objdump no Mach-O): RED by name without it.
+jcheck() {
+    D=$1; Y=$2; shift 2
+    awk -v want=" $* " 'NR == FNR { s[NR] = $1; n[NR] = $2; ns = NR; next }
+        function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a); A[++N] = a; L[N] = $0; st[a] = 1 }
+        END { bad = 0
+            for (k = 1; k < ns; k++) if (index(want, " " n[k] " ") > 0) {
+                lo = pad(s[k]); hi = pad(s[k + 1])
+                for (i = 1; i <= N; i++) if (A[i] >= lo && A[i] < hi && L[i] ~ /\tj[a-z]+[ \t]+(0x)?[0-9a-f]+/) {
+                    t = L[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
+                    if (t >= lo && t < hi && !(t in st)) { bad++; print "      " n[k] ": " L[i] } } }
+            print bad }' "$Y" "$D"
+}
+if ! command -v llvm-objdump > /dev/null 2>&1; then
+    bad "(10) llvm-objdump is not installed - the Mach-O x86_64 build's jumps cannot be read"
+else
+    w1=tests/tcyr/crossos/f32_into_f64_widens.tcyr
+    f1="slots args rets builtins classes words"
+    f2="kern with_calls copies nan_keep nan_ops zeros singles narrowed loop_f32 int_and_float many eight rot sw tail vec8"
+    for fmt in elf macho; do
+        for pair in "$w1|$f1" "$flr|$f2"; do
+            src=${pair%%|*}; fns=${pair#*|}
+            if [ "$fmt" = macho ]; then CYRIUS_MACHO=1 CYRIUS_SYMS="$T/jsyms" "$T/cc" < "$src" > "$T/jbin" 2> "$T/jbin.err"
+            else CYRIUS_SYMS="$T/jsyms" "$T/cc" < "$src" > "$T/jbin" 2> "$T/jbin.err"; fi
+            if [ ! -s "$T/jbin" ]; then bad "(10) $fmt $(basename "$src") does not compile: $(grep -m1 '^error' "$T/jbin.err")"; continue; fi
+            sort "$T/jsyms" > "$T/jssyms"
+            llvm-objdump -d -M intel --no-show-raw-insn "$T/jbin" 2> /dev/null | grep -E '^ *[0-9a-f]+:' > "$T/jdis"
+            out=$(jcheck "$T/jdis" "$T/jssyms" $fns)
+            nb=$(printf '%s\n' "$out" | tail -1)
+            if [ "$nb" = 0 ]; then ok "(10) $fmt $(basename "$src"): every jump of its fns lands on an instruction"
+            else bad "(10) $fmt $(basename "$src"): $nb jump(s) land inside an instruction"; printf '%s\n' "$out" | sed '$d' | head -3; fi
+        done
+    done
+fi
 
 if [ "$fails" = 0 ]; then echo "PASS: float_temporaries_in_xmm — float temporaries stay in xmm / d registers, with the same bits and the same build under CYRIUS_IR=1"; exit 0; fi
 echo "FAIL: float_temporaries_in_xmm — $fails check(s) failed"

@@ -32,6 +32,12 @@
 # cap, and -1 means "no information", NOT "no loops". The caller must then extend to the
 # whole function, i.e. exactly the pre-v6.5.35 behaviour. A partial edge list would be worse
 # than none — the picker would time-share across precisely the loop the scan failed to see.
+#
+# 6.8.0 — AXIS 5: THE FLOAT REGISTER CLASS EXTENDS ITS INTERVALS THE SAME WAY. Float locals time-share xmm6-xmm15
+# (parse/fn/body_pass.cyr `_fr_pick`, with its own walk's backward branches): an f64 whose last textual reference is
+# inside a loop body, read again at the body's top, must keep its register past that reference — a later float local
+# in the body would otherwise take it, and the next iteration read that one's value (213 for 108).
+# mutant: freg_xbb_no_loop_extension src/frontend/parse/fn/body_pass.cyr _fr_pick "if (_frs_bn > 0) { e = _ra_loop_extend" => "if (_frs_bn < 0) { e = _ra_loop_extend" -> "a float register lives across the loop"
 set -u
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -171,6 +177,35 @@ fm_off=$(frame_movs "$D/loop_off.bin")
 echo "    frame accesses: regalloc ON=$fm_on  OFF=$fm_off"
 if [ -s "$D/loop.bin" ] && [ "$fm_on" -lt "$fm_off" ]; then check "premise: the picker engaged on this loop" "yes" "yes"
 else check "premise: the picker engaged on this loop" "yes" "no"; fi
+
+# ── AXIS 5 (6.8.0): a float interval across a backward branch.
+cat > "$D/floop.cyr" <<'FLOOP'
+fn t(): i64 {
+    var acc: f64 = 0.5;
+    var g = 0;
+    var i = 0;
+    while (i < 30) {
+        g = g + f64_to(acc);
+        var a1: f64 = f64_from(i) * 0.5;
+        acc = acc + a1;
+        var b1: f64 = a1 * 3.0 + 1.0;
+        var b2: f64 = b1 * 0.25 + a1;
+        g = g + f64_to(b2);
+        i = i + 1;
+    }
+    return g;
+}
+var z = t();
+syscall(60, z & 255);
+FLOOP
+echo "axis 5 — a float register lives across the loop its local is read in:"
+"$CC" < "$D/floop.cyr" > "$D/floop.bin" 2>/dev/null || true; chmod +x "$D/floop.bin" 2>/dev/null
+CYRIUS_REGALLOC_PICKER_CAP=0 "$CC" < "$D/floop.cyr" > "$D/floop_off.bin" 2>/dev/null || true; chmod +x "$D/floop_off.bin" 2>/dev/null
+check "a float register lives across the loop (regalloc ON agrees with OFF)" "$(ran "$D/floop_off.bin")" "$(ran "$D/floop.bin")"
+check "and the shared answer is the correct one" 108 "$(ran "$D/floop_off.bin")"
+nfr=$(CYRIUS_REGALLOC_DUMP=1 "$CC" < "$D/floop.cyr" 2>&1 > /dev/null | grep -c '^fr:')
+if [ "$nfr" -ge 3 ]; then check "premise: the float class gave the three f64 locals registers" "yes" "yes"
+else check "premise: the float class gave the three f64 locals registers" "yes" "no ($nfr)"; fi
 
 # ── AXIS 4: the capstone. A compiler this pass rewrote must still reproduce itself
 # byte-identically — the strongest statement available, on the largest program in the tree.

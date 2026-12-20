@@ -1385,6 +1385,38 @@ fn _cg_in(v, lo, hi): i64 {
 }
 
 # ================================================================
+# ⭐ THE FLOAT REGISTER CLASS — THE BACKEND CONTRACT (6.8.0)
+# ================================================================
+# The register picker's second class (src/frontend/parse/fn/body_pass.cyr `_fr_pick`) keeps an f64 / f32 local or
+# parameter in a float register for its live interval. The frontend owns the candidates, the intervals, the linear
+# scan (`_ra_lscan`, shared with the callee-saved general class) and the refusals; each backend supplies the rest.
+# The class is OPTIONAL; a backend that supplies none of it has the class off. What it supplies
+# (x86: src/backend/x86/float.cyr; aarch64 and cx: stubs that answer "off"; the rv64 port writes against this list):
+#   EFREG_NREG(S)          how many float registers are free for locals (x86 System V: xmm6-xmm15, 10). 0 = class off.
+#   EFREG_CALLEE_SAVED(S)  1 when a callee saves them (its prologue, every epilogue and every tail jump then save and
+#                          restore the ones a fn used), 0 when not: then an interval holding a call is refused.
+#   EFREG_SCAN(S, lo, hi, n)  one walk over the fn's code [lo, hi), instruction by instruction, filling these tables:
+#                          per slot (fields of `_frs`): 0 the slot's whole-word moves to or from a general register
+#                          found at instruction starts, 1 / 2 the first and last of them, 3 every reference to the slot
+#                          a byte search finds (a slot is a candidate only when 0 == 3: nothing else names it); and
+#                          the positions of every call (`_frs_calls`), every instruction naming one of the class's
+#                          registers (`_frs_x6`), every backward branch (fields 10 / 11, `_frs_bn` of them, 128 at
+#                          most). -1 = the code cannot be walked (class off for the fn).
+#   EFREG_PATCH(S, lo, hi, n)  rewrite every reference of a slot given a register (field 4: the register's number), in
+#                          place, the rest of the old instruction a recorded NOP run — none inside a jump the NOP
+#                          compactor cannot repair (x86 `_fr_uj_note`); each rewritten reference's position into
+#                          `_frs_rw` (the IR re-tag, `ir_retag_raw`).
+# and the facts the shortcuts rest on, which only its float emitters know: where a move into a float register leaves
+# the integer register dead (`_frk_note`). A slot's word must read back the same 64 bits however it was written: an
+# `f32` local read as an integer word gives its 32 bits zero-extended (rv64's fmv.x.w sign-extends — its rewrite must
+# not). The frontend (`_fr_pick`) does the rest: the candidates, the intervals, the linear scan (`_ra_lscan`, shared
+# with the general class), and the refusals — a fn with a closure, inline asm (the picker is off there), a defer or
+# `secret var`, a coroutine body (off as for a closure) or `#naked`; a slot with any reference the scan cannot
+# rewrite (`&x`, a field, a narrower move); an interval holding a call (unless the callee saves), an instruction that
+# names one of the class's registers, or a first reference that is no store.
+# CHANGELOG [6.8.0]
+
+# ================================================================
 # FLOAT OPERANDS IN REGISTERS — what x86/float.cyr and aarch64/emit.cyr `_fx_left` share (6.7.23)
 # ================================================================
 # Move the code [p, cursor) by `d` bytes, with everything that holds a position in it: the fixups (recorded in
@@ -1410,6 +1442,7 @@ fn _fx_shift(S, p, d): i64 {
         f = f - 1;
     }
     if (_prov_p0 >= p || _prov_p1 >= p) { _prov_reset(); }
+    _fx_shift_frk(p, d);   # 6.8.0: the float emitters' records (`_frk_note`) move with their code
     if (_nopf_vec == 0) { return 0; }
     var v = vec_len(_nopf_vec) - 2;
     while (v >= 0) {
@@ -1417,6 +1450,17 @@ fn _fx_shift(S, p, d): i64 {
         if (vc >= p) { vec_set(_nopf_vec, v, vc + d); }
         v = v - 2;
     }
+    return 0;
+}
+fn _fx_shift_frk(p, d): i64 {
+    if (_frk_vec == 0) { return 0; }
+    var w = vec_len(_frk_vec) - 1;
+    while (w >= 0) {
+        var e = vec_get(_frk_vec, w);
+        if ((e >> 2) >= p) { vec_set(_frk_vec, w, e + d * 4); }
+        w = w - 1;
+    }
+    _frk_sorted = 0;
     return 0;
 }
 # 1 = a fixup is recorded at code offset `at`: the address there is written last, so its instruction may move.
