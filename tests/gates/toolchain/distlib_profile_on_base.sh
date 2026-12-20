@@ -19,7 +19,7 @@
 #
 # ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
 # the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
-# and R8 are RED; R2, R2b, R3, R4 and R8b are green before it (regression rows: what must not move).
+# and R8 are RED; R2, R2b, R2c, R3, R4 and R8b are green before it (regression rows: what must not move).
 #   R1   the filed repro VERBATIM (its cyrius.cyml, src/core.cyr, src/extra.cyr; a src/main.cyr including both):
 #        `distlib --all` exits 0 and says the profile was checked behind dist/baseprof.cyr; its sidecar names
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
@@ -31,6 +31,8 @@
 #        about the base bundle
 #   R2b  a profile on the base with a syntax error: the 6.7.24 CLI's words — the second check's own messages
 #        (its verify's "no symbol is missing — sidecar NOT written") are not said
+#   R2c  R2 on a base with a leaf (bp2's vec): `distlib bad` gives the 6.7.24 CLI's words, bundle and sidecar —
+#        the alone requires block (vec string) put back, equal to the sidecar, not the base-bundle check's (string)
 #   R3   two STANDALONE profiles (one calling a consumer hook, so its verify leaves a name undefined): bundle,
 #        sidecar and output byte-identical to the 6.7.24 CLI's (`~/.cyrius/versions/6.7.24/bin/cyrius distlib`
 #        on this fixture with this home's lib and compilers, 2026-12-20, below)
@@ -52,7 +54,7 @@
 # the base's leaves left out of the unit; the embed refusal judged on the alone check's names; the dropped check's
 # words said; no retry after an alone verify that names no symbol (the trigger, and the flag the verify sets);
 # the alone verify's words unsaid when its check stands, and said when the base-bundle check stands; --check
-# blind to the committed base bundle.
+# blind to the committed base bundle; the alone bundle not put back after a failed base-bundle check.
 # mutant: retry_dropped cbt/commands/distlib/distlib.cyr _distlib_profile_retry "var base = _distlib_profile_base(pkg_name);" => "var base = 0;" -> "R1: distlib --all on the filed repro"
 # mutant: base_leaves_kept cbt/commands/distlib/distlib.cyr _distlib_profile_retry "if (_distlib_vec_has(bl, sd) == 0) { vec_push(own, sd); }" => "vec_push(own, sd);" -> "R1b: dist/bp2-extra.deps"
 # mutant: retry_standalone cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (r0 != 1) { return 0; }" => "if (r0 > 1) { return 0; }" -> "R3: distlib solo"
@@ -65,6 +67,7 @@
 # mutant: alone_verify_unsaid cbt/commands/distlib/distlib.cyr cmd_distlib "            _distlib_quiet_say(qab, qan);\n" => "" -> "R8b: the alone verify fails both ways: the output"
 # mutant: alone_verify_said cbt/commands/distlib/distlib.cyr cmd_distlib "            _err_count = e0;   # the alone check's words are dropped: what they named is not this run's error\n" => "            _distlib_quiet_say(qab, qan);\n" -> "R8: a profile using the base's Err.E_BAD: distlib --all said the alone verify's words"
 # mutant: check_no_base cbt/commands/distlib/distlib.cyr _distlib_profile_base "if (file_exists(bp) == 1) { return bp; }" => "if (file_exists(bp) == 99) { return bp; }" -> "R1b: distlib --check"
+# mutant: alone_not_put_back cbt/commands/distlib/distlib.cyr _distlib_profile_on_base "if (_distlib_rewrite(out_path, ab, an) != 0) { return 0 - 1; }" => "" -> "R2c: dist/bp2-bad.cyr"
 # CHANGELOG [6.8.0]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -262,6 +265,35 @@ grep -v '^cyrius.lock: ' "$W/o" > "$W/r2b.got"
 [ "$rc" = 1 ] || fail "R2b: a syntax error behind the base exited $rc, not 1"
 cmp -s "$W/r2b.want" "$W/r2b.got" || { fail "R2b: a syntax error behind the base: the output is not the 6.7.24 CLI's:"; diff "$W/r2b.want" "$W/r2b.got" | head -8 | sed 's/^/      /'; }
 [ "$FAIL" = "$x" ] && echo "  ok R2b: a syntax error behind the base: the 6.7.24 CLI's words, the second check's own unsaid"
+# R2c: the same on a base WITH a leaf (bp2's vec), so the alone requires block (vec string) and the one the
+# base-bundle check writes (string) differ: the alone bundle must be put back, its block equal to its sidecar.
+x=$FAIL
+B2C="$W/r2c"
+cp -R "$W/bp2_pristine" "$B2C"
+printf '\n[lib.bad]\nmodules = ["src/bad.cyr"]\n' >> "$B2C/cyrius.cyml"
+printf 'include "lib/vec.cyr"\nfn bag_bad(b: *Bag): i64 { return vec_len(b.items) + strlen("x") + NOPE_Y; }\n' > "$B2C/src/bad.cyr"
+run "$B2C" distlib > /dev/null 2>&1
+cat > "$W/r2c.want" <<'EOF'
+warn: distlib: dist/bp2-bad.cyr: 2 name(s) still undefined after the sidecar verify converged — the bundle, its leaves and its named deps' modules use them, and no stdlib leaf defines them there (a consumer must supply them, or something is short):
+  Bag (every target)
+  NOPE_Y (every target)
+  sidecar: 2 leaf(s), compile-verified (1 derived by the verify)
+dist/bp2-bad.deps: 2 stdlib leaf requirements
+  error:dist/bp2-bad.cyr:14:16: unknown type 'Bag' for parameter 'b'
+  error:dist/bp2-bad.cyr:14:68: undefined variable 'NOPE_Y' (missing include or enum?)
+error: distlib: the generated bundle does not compile: dist/bp2-bad.cyr
+      (undefined fns are already downgraded — this is a REAL defect
+       in the bundle, not the consumer's missing stdlib).
+EOF
+printf '# bp2.cyr -- bundled distribution\n# Version: 0.1.0\n# Profile: bad\n# Generated by: cyrius distlib\n# Do not edit -- rebuild with: cyrius distlib\n\n# Requires (compile-verified; the leaves of dist/bp2-bad.deps):\ninclude "lib/vec.cyr"\ninclude "lib/string.cyr"\n\n# --- bad.cyr ---\n\ninclude "lib/vec.cyr"\nfn bag_bad(b: *Bag): i64 { return vec_len(b.items) + strlen("x") + NOPE_Y; }\n' > "$W/bp2-bad.cyr.want"
+printf '# cyrius dep sidecar - stdlib leaves this fold requires in scope.\n# Auto-generated by `cyrius distlib`; consumed by `cyrius deps`.\nvec\nstring\n' > "$W/bp2-bad.deps.want"
+rc=0; run "$B2C" distlib bad > "$W/o" 2>&1 || rc=$?
+grep -v '^cyrius.lock: ' "$W/o" > "$W/r2c.got"
+[ "$rc" = 1 ] || fail "R2c: a name neither defines, on a base with a leaf: exited $rc, not 1"
+cmp -s "$W/r2c.want" "$W/r2c.got" || { fail "R2c: a name neither defines, on a base with a leaf: the output is not the 6.7.24 CLI's:"; diff "$W/r2c.want" "$W/r2c.got" | head -8 | sed 's/^/      /'; }
+cmp -s "$W/bp2-bad.cyr.want" "$B2C/dist/bp2-bad.cyr" || { fail "R2c: dist/bp2-bad.cyr is not the 6.7.24 CLI's bytes (its requires block: $(grep '^include "lib/' "$B2C/dist/bp2-bad.cyr" | head -2 | tr '\n' ' '))"; }
+cmp -s "$W/bp2-bad.deps.want" "$B2C/dist/bp2-bad.deps" || fail "R2c: dist/bp2-bad.deps is not the 6.7.24 CLI's bytes: $(leaves "$B2C/dist/bp2-bad.deps" | tr '\n' ' ')"
+[ "$FAIL" = "$x" ] && echo "  ok R2c: compiles neither way on a base with a leaf: the 6.7.24 CLI's words, bundle (requires vec string) and sidecar"
 
 # ── R3: standalone profiles — the 6.7.24 CLI's bytes and words ───────────────────────────
 x=$FAIL
