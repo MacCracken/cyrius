@@ -1966,8 +1966,9 @@ echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherev
 # tests/tcyr/crossos/paren_struct_field_value.tcyr); SPX SP0 / SP10 / SPH `(h + h)` / SP8 on aarch64 / cx / PE.
 # (the tree before it: a `git archive` of 8431d9a6e with this gate laid over it, its own build/cycc; each mutant: its
 # `# mutant:` line in this header, programs/dev/mutate.cyr; 2026-12-20:)
-#   M-SP1 the tree before it (8431d9a6e)               -> RED 163: SP0-SP28 SP8 SPU1 SPU2 (compiled), SPH x119, SPX x12
-#   M-SP2 `_ssv_at` without its `t == 10` arm          -> RED 163: the same rows
+#   M-SP1 the tree before it (8431d9a6e)               -> RED 171: SP0-SP29 SP8 SPU1 SPU2 (compiled), SPH x119,
+#                                                         SPX x12, SPC1-SPC4 SPCX x3 (SP29 kept the word there, SPK9)
+#   M-SP2 `_ssv_at` without its `t == 10` arm          -> RED 164: SP0-SP29 SP8 SPU1 SPU2 (compiled), SPH x119, SPX x12
 #   M-SP3 `_ssv_pty` without its `_ssv_ety` fallback   -> RED 24: SPH `(h + h).e` `(*(&h)).e` `((h + h).me()).e` x7 each,
 #                                                         SPX `if ((h + h).e)` x3
 #   M-SP4 `_ssv_pfld` without its `_hl_cp` test        -> RED 1: SPK11 (a `*E` field's word refused as the struct)
