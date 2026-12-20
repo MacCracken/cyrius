@@ -105,7 +105,8 @@
 #       token across generic instances; silent under --syntax-only; an in-range constant emits no
 #       call (CYRIUS_DCE_VERBOSE lists the checker dead), a run-time index does
 #   OFF every subscript-using .tcyr (floor 30): mode off holds no checker bytes, unset ==
-#       CYRIUS_BOUNDS=0 byte for byte
+#       CYRIUS_BOUNDS=0 byte for byte; OFFa (anti-vacuous) the same pattern finds the checker's
+#       literal in a CYRIUS_BOUNDS=1 build
 #   N1  a folded global (`var A: u8[5]; var A: u8[6];`) checks against the FIRST declaration's N
 #   R14 a checked subscript in a `#naked` fn under the mode is refused by name (inside @unsafe, or
 #       with the mode off, it compiles)
@@ -155,6 +156,8 @@
 #   M19  the checker exits with syscall(60, …) on agnos                     -> RED AG (exit 134)
 #   M30  the checker injected with the mode off                             -> RED OFF (every file),
 #        the M4 EFI control (its write import refused)
+#   M30b the checker's literal reworded (preprocess.cyr `"bounds: index "` -> `"bounds: idx "`) -> RED OFFa
+#        (OFF itself stays green: it is the vacuous pass OFFa exists to catch) and the V rows' message
 #   M31a the checker exits 1, not 134                                        -> RED V1-V4 every leg,
 #        bounds_mode_violation.tcyr 20 of 63
 #   M31b the site's line off by one                                          -> RED V1-V4 every leg,
@@ -793,6 +796,16 @@ else bad "K5b: the dead list: $(grep 'dead:' "$T/k5b.err" | tr '\n' '|')"; fi
 
 # ── OFF: with the mode off not a byte of the checker exists — every subscript-using .tcyr compiles
 # with no `bounds: index` bytes in it, and `CYRIUS_BOUNDS=0` / unset are byte-identical ───────────
+# The checker's own literal, `"bounds: index "` and its NUL (src/frontend/lex/pp/preprocess.cyr): a test may hold the
+# message it expects in a literal of its own (crossos/fatal_exit_codes.tcyr, lib/bounds.cyr's aborts' lines) without
+# holding the checker. OFFa first shows the pattern finds the checker where it IS, so a reworded literal turns this
+# red rather than OFF passing over every file having tested nothing. CHANGELOG [6.8.0]
+CHK_LIT='bounds: index $'
+rc=0; CYRIUS_BOUNDS=1 "$CC" < tests/tcyr/crossos/bounds_mode_in_range.tcyr > "$T/offa.bin" 2> /dev/null || rc=$?
+nchk=0
+if [ "$rc" -eq 0 ]; then nchk=$(LC_ALL=C tr '\000' '\n' < "$T/offa.bin" | grep -c "$CHK_LIT" || true); fi
+if [ "$rc" -eq 0 ] && [ "${nchk:-0}" -ge 1 ]; then ok "OFFa the OFF pattern finds the checker's literal in a CYRIUS_BOUNDS=1 build ($nchk)"
+else bad "OFFa (anti-vacuous): the checker's literal is not found in a CYRIUS_BOUNDS=1 build (rc $rc; the OFF pattern tests nothing)"; fi
 noff=0
 for f in $(grep -rlE '[A-Za-z0-9_)]\[[^]]' tests/tcyr --include='*.tcyr' | grep -v 'bounds_mode_' | sort); do
     noff=$((noff + 1))
@@ -800,9 +813,7 @@ for f in $(grep -rlE '[A-Za-z0-9_)]\[[^]]' tests/tcyr --include='*.tcyr' | grep 
     [ "$rc" -eq 0 ] || continue
     CYRIUS_BOUNDS=0 "$CC" < "$f" > "$T/off.b" 2> /dev/null || true
     if ! cmp -s "$T/off.a" "$T/off.b"; then bad "OFF: $f: CYRIUS_BOUNDS=0 and unset differ"; continue; fi
-    # The checker's own literal, `"bounds: index "` and its NUL: a test may hold the message it expects in a literal of
-    # its own (crossos/fatal_exit_codes.tcyr, lib/bounds.cyr's aborts' lines) without holding the checker. CHANGELOG [6.8.0]
-    nchk=$(LC_ALL=C tr '\000' '\n' < "$T/off.a" | grep -c 'bounds: index $' || true)
+    nchk=$(LC_ALL=C tr '\000' '\n' < "$T/off.a" | grep -c "$CHK_LIT" || true)
     if [ "${nchk:-0}" != 0 ]; then bad "OFF: $f: the checker's text is in a mode-off binary"; fi
 done
 if [ "$noff" -lt 30 ]; then bad "OFF: only $noff subscript-using .tcyr found (floor 30)"
