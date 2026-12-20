@@ -1,0 +1,109 @@
+# paren_struct_field_value.tcyr — 6.8.0 (D1, the user's decision, 2026-12-20: "refuse it as h.e is"). A STRUCT FIELD
+# AFTER PARENTHESES KEEPS ITS VALUE WHERE THE STRUCT IS TAKEN.
+#
+# ⛔ THE DEFECT (issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md): `(h).e`, a 16-byte
+# struct field after a head in parentheses, passed its FIRST WORD in every one-word slot where `h.e` is refused —
+# `y = (h).e;` 40, `w(2, (h).e)` 42, silently. Those slots now refuse it in h.e's words
+# (tests/gates/frontend/struct_result_type_refused.sh, SP / SPX). What stays is pinned here: a word field, a `Str`, a
+# field of the field, an 8-byte struct in a word slot, and every slot that takes the struct — a declaration and an
+# assignment of its type, a by-value and a `*E` argument, an operator's operand, a method's receiver, a field store, a
+# literal's element — after each head the refusal types: a name, a pointer, `*p`, a call, a method, a field, a
+# by-value parameter, a global, `*(&h)`, an operator's result.
+#
+# ⚠ WHY crossos/: each kept value is a struct copy or a word read that every backend lowers on its own (the 9-16 B
+# pair, a field's address); this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct E { t: i64; p: i64; }
+struct S8 { v: i64; }
+struct H { z: i64; e: E; o: S8; s: Str; w: i64; }
+struct H2 { k: i64; e: E; }
+struct O { h: H; }
+struct HG { z: i64; e: E; }
+impl E { fn sum(self): i64 { return self.t + self.p; } }
+impl H { fn me(self): H { var r: H; r.z = 0; r.e.t = self.e.t + 2; r.e.p = 1; r.w = 5; return r; } }
+fn E_add(x: E, y: E): E { var r: E; r.t = x.t + y.t; r.p = x.p + y.p; return r; }
+fn H_add(x: H, y: H): H { var r: H; r.z = 0; r.e.t = x.e.t + 1; r.e.p = 1; r.w = 3; return r; }
+fn mkh(): H { var r: H; r.z = 0; r.e.t = 40; r.e.p = 1; r.w = 7; return r; }
+fn fe(k: i64, s: E): i64 { return s.t + s.p + k; }
+fn fpe(k: i64, s: *E): i64 { return s.t + s.p + k; }
+fn take(x: i64): i64 { return x; }
+fn hv(): H {
+    var h: H;
+    h.z = 1;
+    h.e.t = 40;
+    h.e.p = 1;
+    h.o.v = 20;
+    h.s = str_from("abcdef");
+    h.w = 16;
+    return h;
+}
+
+var ge = E { 40, 1 };
+var gh = HG { 0, ge };
+
+# --- a word, a `Str`, a field of the field, 8 bytes: their word, as unwrapped ---
+fn k_word(): i64 { var h = hv(); return take((h).w); }
+fn k_str(): i64 { var h = hv(); return str_len((h).s); }
+fn k_sub(): i64 { var h = hv(); var y = 0; y = (h).e.t; return y + take((h).e.p); }
+fn k_s8(): i64 { var h = hv(); var y = 0; y = (h).o; return take((h).o) + y; }
+# --- the slots that take the struct ---
+fn k_decl(): i64 { var h = hv(); var y: E = (h).e; return y.t + y.p; }
+fn k_asg(): i64 { var h = hv(); var y: E; y.t = 0; y.p = 0; y = (h).e; return y.t + y.p; }
+fn k_byval(): i64 { var h = hv(); return fe(1, (h).e); }
+fn k_ptr(): i64 { var h = hv(); return fpe(1, (h).e); }
+fn k_op(): i64 { var h = hv(); var r = (h).e + (h).e; return r.t + r.p; }
+fn k_meth(): i64 { var h = hv(); return (h).e.sum(); }
+fn k_fstore(): i64 { var h = hv(); var h2: H2; h2.k = 0; h2.e = (h).e; return h2.e.t + h2.e.p; }
+fn k_lit(): i64 { var h = hv(); var h2 = H2 { 1, (h).e }; return h2.e.t + h2.k; }
+# --- each head the refusal types, where the struct is taken ---
+fn k_heads(): i64 {
+    var h = hv();
+    var ph: *H = &h;
+    var o: O;
+    o.h = h;
+    var a: E = (ph).e;
+    var b: E = (*ph).e;
+    var c: E = (mkh()).e;
+    var d: E = ((h)).e;
+    var f: E = (o.h).e;
+    var g: E = (o).h.e;
+    return a.t + b.t + c.t + d.t + f.t + g.t + a.p + g.p - 200;
+}
+fn k_more(): i64 {
+    var h = hv();
+    var a: E = (h + h).e;
+    var b: E = (*(&h)).e;
+    var c: E = (h.me()).e;
+    return fe(0, (h + h).e) + a.t + b.t + c.t - 120;
+}
+fn k_param(hp: H): i64 { return fe(0, (hp).e) + (hp).e.sum(); }
+fn k_param0(): i64 { return k_param(hv()); }
+fn k_glob(): i64 { var y: E = (gh).e; return y.t + y.p + (gh).e.t; }
+var GK = take((gh).e.t);
+
+assert_eq(k_word(), 16, "(h).w, a word field");
+assert_eq(k_str(), 6, "(h).s, a Str field");
+assert_eq(k_sub(), 41, "(h).e.t and (h).e.p, a field of the field");
+assert_eq(k_s8(), 40, "(h).o, an 8-byte struct, its word in a word slot");
+assert_eq(k_decl(), 41, "var y: E = (h).e;");
+assert_eq(k_asg(), 41, "y = (h).e; into an E");
+assert_eq(k_byval(), 42, "fe(1, (h).e), a by-value E");
+assert_eq(k_ptr(), 42, "fpe(1, (h).e), a *E");
+assert_eq(k_op(), 82, "(h).e + (h).e, E_add");
+assert_eq(k_meth(), 41, "(h).e.sum()");
+assert_eq(k_fstore(), 41, "h2.e = (h).e;, a field store");
+assert_eq(k_lit(), 41, "H2 { 1, (h).e }, a literal's element");
+assert_eq(k_heads(), 42, "(ph).e, (*ph).e, (mkh()).e, ((h)).e, (o.h).e, (o).h.e");
+assert_eq(k_more(), 45, "(h + h).e, (*(&h)).e, (h.me()).e");
+assert_eq(k_param0(), 82, "(hp).e, a by-value parameter");
+assert_eq(k_glob(), 81, "(gh).e, a global");
+assert_eq(GK, 40, "top level: take((gh).e.t)");
+
+var r = assert_summary();

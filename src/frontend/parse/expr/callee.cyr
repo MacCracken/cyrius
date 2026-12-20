@@ -517,7 +517,6 @@ fn _icall_word(S, cfi, ord, t): i64 {
     if (cfi >= 0) { if (_pptr_param(S, cfi, ord) == 0) { if (_pps_uself(S, cfi, ord) == 0) { return 0; } } }
     _ssc_pay = 1;
     var r = _dsr_rec(S, t);
-    if (r == 0) { r = _icall_word_pfld(S, t); }
     _ssc_pay = 0;
     if (r == 0) { return 0; }
     if (_warn_seen(_dsr_at, "_icall_word", ord) == 1) { return 0; }
@@ -548,29 +547,9 @@ fn _icall_word(S, cfi, ord, t): i64 {
     STI(S, sv);
     return 1;
 }
-# ... a struct-typed field after a head in parentheses, `(h).e` / `(*ph).e` (`_ssv_at` reads a chain from its first
-# name): `_dsr_rec`'s records for the argument [t, cursor), 1 = it is one.
-fn _icall_word_pfld(S, t): i64 {
-    var a = _ie_unparen(S, t, GTI(S));
-    var pe = _ie_pe;
-    if (TOKTYP(S, a) != 10) { return 0; }
-    if (TOKTYP(S, pe - 1) != 2) { return 0; }
-    if (TOKTYP(S, pe - 2) != 41) { return 0; }
-    var sid = _pf_ty(S, a, pe);
-    if (_hl_cp == 1) { return 0; }
-    if (_ssc_big(S, sid) == 0) { return 0; }
-    _ssv_a = a;
-    _ssv_e = pe;
-    _dsr_sid = sid;
-    _dsr_fno = TOKVAL(S, pe - 1);
-    _dsr_at = a;
-    _dsr_afi = 0 - 1;
-    _dsr_isv = 1;
-    return 1;
-}
 # The argument to write for the struct `_dsr_rec` recorded: `&e`; `&h + offsetof(H, e)` for a struct value's field (its
-# `&h.e` is refused); a dereference's own pointer, `q` for `*q`. A field behind a pointer or a handle, a call's result
-# and an if expression's value have no address to write until a variable holds them.
+# `&h.e` is refused); a dereference's own pointer, `q` for `*q`. A field behind a pointer, a handle or parentheses
+# (`(h).e`), a call's result and an if expression's value have no address to write until a variable holds them.
 fn _icall_word_fix(S): i64 {
     var hold = 0;
     if (_dsr_isv == 0) { hold = 1; }

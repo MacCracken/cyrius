@@ -30,6 +30,22 @@ does or builds; never a per-repo worklist.*
 
 ---
 
+## 6.8.x — the RISC-V minor
+
+### 6.8.0
+
+#### A struct field after parentheses is refused where the unwrapped field is (the user's D1)
+
+A struct-typed field over 8 bytes written after a head in parentheses — `(h).e`, `(*ph).e`, `(mk()).e`, `(o).h.e`,
+`(h.me()).e`, `(a + b).e` — stops compiling in every one-word slot where `h.e` already does: `y = (h).e;` into an
+untyped or scalar name, `var z: i64 = (h).e;`, a scalar field, element or `*p` store, an integer or float argument, a
+builtin's argument, a condition, an index, a range bound, `return (h).e;` from a scalar fn, and `Ok((h).o)` at any
+size. Through 6.7.24 it compiled and used the field's first word. The error is `h.e`'s, naming the value as written.
+Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`). No
+file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
+
+---
+
 ## 6.7.x — the language minor
 
 ### 6.7.24

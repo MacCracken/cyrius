@@ -2549,7 +2549,14 @@ literal's element, is refused in that slot's words with *which is the struct 'Q'
 is the struct 'Q' - declare 'y: Q' or bind a field*; in a generic, into a destination typed by `T`, it has no scalar
 instance (D1's rule). Through 6.7.16 each kept the struct's first word, silently. A struct of 8 bytes or less, a `Str`,
 a handle (its word is the address), a `*T`, a field of the value (`y = q.a`) and a struct destination (a copy) keep
-their meaning. So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
+their meaning. The field written after parentheses is the same value in every one of these slots and D111's below
+(6.8.0; the user's decision D1, 2026-12-20: refused as `h.e` is, 6.7.14's D24 (a) making the wrap transparent):
+`y = (h).e;`, `w(2, (h).e)`, `if ((h).e)`, `return (h).e;` — after any head, `(*ph).e`, `(mk()).e`, `(o).h.e`,
+`(h.me()).e`, `(a + b).e`, `(*(&h)).e` — are refused in `h.e`'s words naming the value as written (*cannot assign 'y'
+from '(h).e', which is the struct 'E' - declare 'y: E' or bind a field*), and `Ok((h).o)` at every size, as `Ok(h.o)`;
+through 6.7.24 each kept the field's first word, silently. `(h).w`, `(h).e.t`, an 8-byte field and a struct
+destination keep their meaning.
+So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
 an agent default for the user's review, the struct twin of D24 / D101): an argument to a parameter declared an
 integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
 struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument

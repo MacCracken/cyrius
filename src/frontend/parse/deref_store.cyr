@@ -564,10 +564,11 @@ fn _dsr_iex(S): i64 {
 # a dyn, 8 B or less, which keep their word as the call's result does; not a tuple): an inline local, a by-value
 # parameter, a captured copy or an inline global (`_hl_amp_sid` — a handle, a `*T` and a `Str` hold an address), a
 # dereference of a pointer to a struct (`*pq`, `**ppq`, `*(&q)`, `*w.pq`: `_hl_dpsid`) or a chain ending in a
-# struct-typed field (`w.q`, `pw.v.q`: `_hl_pchain`). Its struct, `_ssv_a` / `_ssv_e` the span a refusal names
-# (`_ssv_pr`), else 0. Each struct-call refusal reads it beside its call record (`_dsr_rec`, `_dsr_isv` 1), and the
-# name assignment (`_asa_sval`) and the typed declaration (`_svin_val`, the zone's `_svin_zval`) ask it: the call's
-# words with "which is the struct 'Q'" for "which returns the struct 'Q'". CHANGELOG [6.7.17]
+# struct-typed field (`w.q`, `pw.v.q`: `_hl_pchain`; after a head in parentheses, `(h).e`: `_ssv_pfld`, 6.8.0). Its
+# struct, `_ssv_a` / `_ssv_e` the span a refusal names (`_ssv_pr`), else 0. Each struct-call refusal reads it beside
+# its call record (`_dsr_rec`, `_dsr_isv` 1), and the name assignment (`_asa_sval`) and the typed declaration
+# (`_svin_val`, the zone's `_svin_zval`) ask it: the call's words with "which is the struct 'Q'" for "which returns the
+# struct 'Q'". CHANGELOG [6.7.17]
 var _dsr_isv = 0;
 var _ssv_a = 0;
 var _ssv_e = 0;
@@ -590,6 +591,8 @@ fn _ssv_at(S, a0, e): i64 {
         else { sid = _ssv_fld(S, a, pe); }
     } elif (t == 8) {
         if (pe - a >= 2) { if (_gz_split(S, a, pe) == 0 - 1) { sid = _hl_dpsid(S, a + 1, pe); } }
+    } elif (t == 10) {
+        sid = _ssv_pfld(S, a, pe);
     }
     if (sid <= 0) { return 0; }
     if (sid >= 2048) { return 0; }
@@ -623,6 +626,83 @@ fn _ssv_fld(S, a, pe): i64 {
     var t = _hl_pchain(S, a, pe);
     if (t <= 0) { return 0; }
     if (_hl_cp != 0) { return 0; }
+    return t;
+}
+# ⛔ 6.8.0 (D1, the user's decision, 2026-12-20: "refuse it as h.e is") — ... the same field after a head in PARENTHESES,
+# `(h).e`, `(*ph).e`, `(mk()).e`, `(o).h.e`, `(a + b).e`: `_hl_pchain` reads a chain from its first name, so every word
+# slot that refuses `h.e` took `(h).e`'s first word in silence (`y = (h).e;` 40, `w(2, (h).e)` 42) — the wrap is
+# transparent (6.7.14's D24 (a)). The chain [a, pe) ends `. name`; typed by its tokens, a value, not a `*T`. Some slots
+# judge before the value is parsed (a typed declaration, a `return`), so no parse record is read. CHANGELOG [6.8.0]
+fn _ssv_pfld(S, a, pe): i64 {
+    if (TOKTYP(S, pe - 1) != 2) { return 0; }
+    if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    var t = _ssv_pty(S, a, pe);
+    if (t <= 0) { return 0; }
+    if (_hl_cp != 0) { return 0; }
+    return t;
+}
+# ... a chain [a, pe) whose head `( X )` closes at c: X typed as `_pf_ty` types it (a name, a call, a method, a field,
+# `*E` of a `*S`, a known `&f` call), else (`_ssv_ety`) an operator's result or another dereference, then the
+# `.field` / `.method(..)` steps (`_hl_psteps`); `_hl_cp` 1 for a `*S`. The head is typed once, so a word field
+# (`(h).x`, the common read) costs one head and one step. 0 = none.
+fn _ssv_pty(S, a, pe): i64 {
+    var c = _call_close(S, a);
+    if (c + 1 >= pe) { return 0; }
+    var t = _pf_ty(S, a, c + 1);
+    var p = _hl_cp;
+    if (t <= 0) {
+        t = _ssv_ety(S, a + 1, c);
+        p = 0;
+    }
+    if (t <= 0) { return 0; }
+    return _hl_psteps(S, t, p, c + 1, pe);
+}
+# ... the struct value [b, e) inside a head's parentheses `_pf_ty` reads none from: an overloaded `+ - * /` applied
+# last (`_gz_split`: its operator fn's struct return, `_ssv_opty`), a dereference (`*(&h)`: `_hl_dpsid`), a chain in
+# parentheses again. 0 = none.
+fn _ssv_ety(S, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (b >= e) { return 0; }
+    var p = _gz_split(S, b, e);
+    if (p >= 0) { return _ssv_opty(S, b, p); }
+    if (p != 0 - 1) { return 0; }
+    if (TOKTYP(S, b) == 8) { return _hl_dpsid(S, b + 1, e); }
+    if (TOKTYP(S, b) == 10) { return _ssv_pty(S, b, e); }
+    return 0;
+}
+# ... `l OP r`, OP the `+ - * /` at token p and [b, p) its left operand: the struct its operator fn (`L_add`, as the
+# dispatch looks it up) returns, by value or through a `: *T`; 0 when the left operand dispatches on no struct.
+fn _ssv_opty(S, b, p): i64 {
+    var ls = _ssv_lty(S, b, p);
+    if (ls <= 0) { return 0; }
+    if (ls >= 2048) { return 0; }
+    if (_dyn_is(S, ls) == 1) { return 0; }
+    var ofi = _gs_op_fn(S, ls, p);
+    if (ofi < 0) { return 0; }
+    var r = GFRS(S, ofi);
+    if (r <= 0) { r = _hl_fn_psid(ofi); }
+    if (r >= 2048) { return 0; }
+    return r;
+}
+# ... an operator's left operand [b, e): the struct it dispatches on, as the parse does — an inline struct value (a
+# local, a by-value parameter, a capture, a global: `_hl_amp_sid`), a call's, a method's or an operator's result, a
+# struct-typed field, a dereference, a head in parentheses. A handle, a `*T` (pointer arithmetic), a `Str`: 0.
+fn _ssv_lty(S, b, e): i64 {
+    b = _ie_unparen(S, b, e);
+    e = _ie_pe;
+    if (b >= e) { return 0; }
+    var p = _gz_split(S, b, e);
+    if (p >= 0) { return _ssv_opty(S, b, p); }
+    if (p != 0 - 1) { return 0; }
+    var t = 0;
+    var k = TOKTYP(S, b);
+    if (k == 8) { t = _hl_dpsid(S, b + 1, e); }
+    elif (k == 10) { t = _ssv_pty(S, b, e); }
+    elif (e == b + 1) { if (k == 2) { return _hl_amp_sid(S, TOKVAL(S, b)); } }
+    else { t = _hl_pchain(S, b, e); }
+    if (k != 8) { if (_hl_cp != 0) { return 0; } }
+    if (t == _STR_SID(S)) { return 0; }
     return t;
 }
 # The span `_ssv_at` read, as the source spells it, on stderr.
