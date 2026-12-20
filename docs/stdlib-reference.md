@@ -1154,11 +1154,16 @@ Legacy return constants:
 | Constant | Value | Meaning |
 |----------|-------|---------|
 | `PAM_AUTH_OK` | `0` | Password verified |
-| `PAM_AUTH_FAIL` | `1` | Rejected (wrong password, locked, disabled) |
+| `PAM_AUTH_FAIL` | `1` | Rejected (wrong password, locked, disabled, no password set) |
 | `PAM_AUTH_HELPER_MISSING` | `-2` | `unix_chkpwd` not on system |
 | `PAM_AUTH_PIPE_FAILED` | `-3` | `sys_pipe` errored |
 | `PAM_AUTH_FORK_FAILED` | `-4` | `sys_fork` errored |
 | `PAM_AUTH_EXEC_FAILED` | `-5` | Helper present but couldn't run |
+
+The helper runs as `unix_chkpwd <user> nonull` (6.8.0): an account with no password never authenticates —
+an empty field in `/etc/shadow` or `/etc/passwd`, or a stored hash of the empty string, is `PAM_AUTH_FAIL`
+for the empty password as for any other. There is no opt-in for passwordless accounts. Through 6.7.24 the
+mode was `nullok`, and all three took the empty password.
 
 `PAM_MAX_PASSWORD` (`512`, 6.7.18): the longest password `pam_unix_authenticate` passes on —
 `unix_chkpwd` reads at most `PAM_MAX_RESP_SIZE` (512) bytes, so a longer one is `PAM_AUTH_FAIL`

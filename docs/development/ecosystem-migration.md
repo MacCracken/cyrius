@@ -30,6 +30,20 @@ does or builds; never a per-repo worklist.*
 
 ---
 
+## 6.8.x — the RISC-V minor
+
+### 6.8.0
+
+#### `lib/pam.cyr` — an account with no password never authenticates (lane base)
+
+- **`pam_unix_authenticate` and `pam_unix_authenticate_r` run unix_chkpwd with `nonull`** (the user, 2026-10-22; it was
+  `nullok`). An account whose `/etc/shadow` field is empty, whose `/etc/passwd` field is empty, or whose stored hash is
+  the hash of the empty string now answers PAM_AUTH_FAIL / `Err(PamAuthFail)` for the empty password, where it answered
+  PAM_AUTH_OK. A set password verifies as before. There is no opt-in for passwordless accounts: a login path that let
+  one in gives it a password.
+
+---
+
 ## 6.7.x — the language minor
 
 ### 6.7.24
@@ -4796,7 +4810,7 @@ folds are the last block.
   reads) before anything runs, and a helper that exits unread is an authentication failure, never a SIGPIPE. The
   password is now sent NUL-terminated: a correct password verifies (before, unix_chkpwd read NO password, so it never
   did), and an account with an empty hash no longer accepts ANY password — with `nullok` kept, it still accepts the
-  empty one (refusing that is placed at 6.8.0). `PAM_MAX_PASSWORD` (512) tells the bound; writing it changes nothing.
+  empty one (6.8.0 refuses that too). `PAM_MAX_PASSWORD` (512) tells the bound; writing it changes nothing.
   Re-test a login path that relied on what pam answered before.
 - **The release workflow signs in `environment: release` (Finding 22):** release.yml is `contents: read`, and only
   the job holding CYRIUS_RELEASE_SK writes. Releases are signed with the same key and verified as before; a fork that

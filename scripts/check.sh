@@ -2357,6 +2357,11 @@ _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
 # repro in a real set-id exec (cycc, --pie, cyrld-linked), no syscall added to an ordinary start, aarch64
 # under qemu through a forged entry stack, and the three mutants that reopen the hole.
 _chk_gate "$ROOT/tests/gates/platform/secure_exec_reopens_std_fds.sh"
+# 6.8.0 — pam_unix_authenticate runs unix_chkpwd with `nonull`: through the REAL helper, in a private user +
+# mount namespace with a literal passwd and shadow, the empty password never authenticates (an empty shadow or
+# passwd field, a $6$ or yescrypt hash of ""), a set one does, and the mode put back to nullok reopens all four.
+# A named SKIP where unshare -Urm is refused (pi) or the helper is missing.
+_chk_gate "$ROOT/tests/gates/platform/pam_refuses_empty_password.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_next` (the reader coverage and distlib use): pub/public, attributes, indentation,

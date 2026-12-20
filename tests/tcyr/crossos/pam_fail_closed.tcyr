@@ -52,6 +52,15 @@ fn _pam_script(name, body): i64 {   # an executable stand-in helper; its path
     sys_close(fd);
     return p;
 }
+fn _pam_cat(a, b): i64 {   # "<a><b>", a fresh copy
+    var al = strlen(a);
+    var bl = strlen(b);
+    var p = alloc(al + bl + 1);
+    memcpy(p, a, al);
+    memcpy(p + al, b, bl);
+    store8(p + al + bl, 0);
+    return p;
+}
 fn _pam_pw(n): i64 {   # n bytes of 'A', NUL-terminated
     var b = alloc(n + 1);
     memset(b, 65, n);
@@ -114,8 +123,8 @@ fn _pam_sigpipe_rows(): i64 {
     assert_eq(_pam_answer(_pam_run(early, 1, &_pam_nap)), PAM_AUTH_FAIL, "... with a 1-byte password too");
     # The bytes the helper reads: the password and ONE NUL (unix_chkpwd's pam_read_passwords takes
     # a password only up to a NUL; unterminated bytes read as no password at all, so a correct
-    # password never verified and, with nullok, an empty-hash account took any password).
-    # CHANGELOG [6.7.18]
+    # password never verified and, under the nullok mode of then, an empty-hash account took any
+    # password). CHANGELOG [6.7.18]
     var recf = _pam_join("rec");
     var rsb = alloc(256);
     memcpy(rsb, "#!/bin/sh\n/bin/cat > ", 21);
@@ -154,8 +163,33 @@ fn _pam_sigpipe_rows(): i64 {
     gn = 0 - 1;
     gfd = sys_open(recf, 0, 0);
     if (gfd >= 0) { gn = sys_read(gfd, got, 64); sys_close(gfd); }
-    assert_eq(gn, 1, "an empty password is one NUL (the blank password nullok checks, as pam_unix sends it)");
+    assert_eq(gn, 1, "an empty password is one NUL, as pam_unix sends it (the helper's nonull refuses it)");
     sys_unlink(recf);
+    # The mode the helper is run with is `nonull`: an account with no password never authenticates. It
+    # was `nullok`, so an empty field in /etc/shadow or /etc/passwd, or a stored hash of the empty
+    # string, took the empty password. The stand-in records its arguments; what the real helper answers
+    # is tests/gates/platform/pam_refuses_empty_password.sh's (a private namespace). CHANGELOG [6.8.0]
+    var argf = _pam_join("args");
+    var asb = _pam_cat(_pam_cat("#!/bin/sh\nprintf '%s %s %s\\n' \"$#\" \"$1\" \"$2\" > ", argf), "\nexit 1\n");
+    var asc = _pam_script("args.sh", asb);
+    assert(asc != 0, "the stand-in that records its arguments is written");
+    var pida = sys_fork();
+    if (pida == 0) {
+        _pam_chkpwd_test = asc;
+        sys_exit(10 + pam_unix_authenticate("cy-no-such-user", ""));
+    }
+    store64(&st7, 0);
+    sys_waitpid(pida, &st7, 0);
+    assert_eq(_pam_answer(load32(&st7)), PAM_AUTH_FAIL, "the recording stand-in's exit 1 is PAM_AUTH_FAIL");
+    gn = 0 - 1;
+    gfd = sys_open(argf, 0, 0);
+    if (gfd >= 0) { gn = sys_read(gfd, got, 63); sys_close(gfd); }
+    if (gn < 0) { gn = 0; }
+    store8(got + gn, 0);
+    assert_eq(streq(got, "2 cy-no-such-user nonull\n"), 1,
+      "the helper runs as `unix_chkpwd <user> nonull`: an account with no password never authenticates");
+    sys_unlink(argf);
+    sys_unlink(asc);
     sys_unlink(rec);
     sys_unlink(early);
     sys_unlink(drain);
