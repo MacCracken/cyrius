@@ -1,8 +1,8 @@
 # `pam_unix_authenticate` passes `nullok`: an account with an empty password field authenticates — OPEN
 
 **Status:** 🟡 **OPEN** — kept as is in 6.7.18 by the user's decision; the refusal is planned.
-**Placement:** 6.8.0 (the user, 2026-10-22: "keep nullok but plan it refuse empty as a part of 2.8.0 work", then "6.8.0
-sorry") — never 7.x.
+**Placement:** 6.8.0 — the PAM default (the user, 2026-10-22: "keep nullok but plan it refuse empty as a part of 2.8.0
+work", then "6.8.0 sorry"; base lane, wave 1, unit A1, placed at the 6.8.0 open, 2026-12-20) — never 7.x.
 **Discovered:** 2026-10-22, the 6.7.18 security audit (`docs/audit/2026-10-22-security-audit.md`, the auth-secrets
 surface; hardening, no ledger id).
 **Severity:** Low (hardening) — a policy default, not a bypass: unix_chkpwd's `nullok` is what interactive PAM stacks

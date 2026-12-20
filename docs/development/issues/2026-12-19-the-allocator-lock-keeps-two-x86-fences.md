@@ -1,8 +1,8 @@
 # The global allocator's spinlock still runs two `mfence`s on x86_64 — open (performance)
 
 **Status:** 🔴 **OPEN**, read on `ef1785ed2`, x86_64, 2026-12-19.
-**Placement:** 6.8.0 — with [the three refactors that change the compiler's bytes](2026-12-19-three-refactors-that-change-the-compilers-bytes.md):
-lib/alloc.cyr is compiler source — never 7.x.
+**Placement:** 6.8.0 — with [the three refactors that change the compiler's bytes](2026-12-19-three-refactors-that-change-the-compilers-bytes.md)
+(lib/alloc.cyr is compiler source; base lane, wave 1, unit A5, placed at the 6.8.0 open, 2026-12-20) — never 7.x.
 **Discovered:** 2026-12-19, by the review of the mutex's fences (CHANGELOG [6.8.0]).
 **Severity:** Low. Correct, only slower, and only in a program that has started a thread (`_threads_active`).
 

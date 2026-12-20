@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — split out of
 [the struct values and f64v4 lanes issue](archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md) at the 6.7.23 open, 2026-12-19.
-**Placement:** 6.8.0 — performance: inlined struct returns and float locals in registers (the user, 2026-12-19, 6.7.23's D33) — never 7.x.
+**Placement:** 6.8.0 — performance: inlined struct returns and float locals in registers (the user, 2026-12-19, 6.7.23's D33; wave 1: part 1 in lane inl, units P1 - P4, part 2 in lane freg, units R1 - R2; the
+last bites (fields of a struct that never escapes, aarch64's measurement) in wave 2; placed at the 6.8.0 open, 2026-12-20) — never 7.x.
 **Decision (user, 2026-12-19, at the 6.7.23 open):** D33 — both parts move to 6.8.0, as one issue with numbers.
 **Discovered:** 2026-11-11 by pravash's port, with impetus's and sharira's measurements; measured again at the 6.7.23 triage.
 **Severity:** Medium (performance). Every form gives the same bits.

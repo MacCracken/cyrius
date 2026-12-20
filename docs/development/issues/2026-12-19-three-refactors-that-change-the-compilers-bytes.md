@@ -1,8 +1,10 @@
 # Three small refactors the 6.7.x closeout could not take: each changes the compiler's bytes — open (refactor)
 
 **Status:** 🔴 **OPEN**, measured on 6.7.23 (`9499af48f`), x86_64, 2026-12-19.
-**Placement:** 6.8.0 — its first patch: a closeout refactor lands only when the compiler stays byte-identical, else it is the next
-minor's first patch (CLAUDE.md, *Closeout Pass*) — never 7.x.
+**Placement:** 6.8.0 — its first patch (a closeout refactor lands only when the compiler stays byte-identical, else it is the
+next minor's first patch: CLAUDE.md, *Closeout Pass*; base lane, wave 1: refactor 2 with the #assert hole it found in unit A2,
+refactor 3 in A3, refactor 1 in A4; placed at the 6.8.0 open, 2026-12-20) — never 7.x.
+**Decision (user, 2026-12-20, at the 6.8.0 open):** D4 — Fix it.
 **Discovered:** 2026-12-19, by the 6.7.x closeout's refactor and dead-code passes.
 **Severity:** Low. No program behaves wrongly; each is a second copy of one rule, or a guard nothing needs.
 

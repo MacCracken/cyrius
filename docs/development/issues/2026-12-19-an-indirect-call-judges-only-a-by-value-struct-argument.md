@@ -1,7 +1,9 @@
 # An indirect call judges only a by-value struct argument as the direct call does
 
 **Status:** 🟡 **OPEN** — each form reproduced 2026-12-19 on 6.7.23's lane icall (`23367de37`), x86_64, aarch64 (qemu) and cx (cxvm).
-**Placement:** 6.8.0 — placed at the 6.7.x closeout, 2026-12-19 (the agent's default, told to the user: it changes what compiles) — never 7.x. Found by 6.7.23's icall review, all older than that lane.
+**Placement:** 6.8.0 — placed at the 6.7.x closeout, 2026-12-19 (the agent's default, told to the user: it changes what compiles; typing lane, wave 1, unit T2, placed at the 6.8.0 open, 2026-12-20) — never 7.x. Found by 6.7.23's icall review, all older than that lane.
+**Decision (user, 2026-12-20, at the 6.8.0 open):** D2 — Every argument, as f(..).
+**Decision (user, 2026-12-20, at the 6.8.0 open):** D3 — Same value, plus a warning.
 **Severity:** Medium (silent wrong values and one crash).
 **Needs the user's decision:** does `callptr(&f, ..)` / `fncallN(&f, ..)`, the callee written `&f`, judge and convert EVERY argument as
 `f(..)` does? 6.7.23 made it so for a by-value struct parameter alone (its agent default a15), because the rest stops programs that
