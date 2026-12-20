@@ -89,6 +89,33 @@ fn in_generic2<Wa, Wb>(x: Wa, y: Wb, n): i64 {
     if (n == 1) { r = size_own<Wa>(x) * 10000 + size_both(0); }
     return r + sizeof(Wa) * 100000 + sizeof(Wb) * 1000000;
 }
+# A type parameter spelled like a builtin type keeps its spelling: `_tpn_fold` gives one a name of its own only when the
+# program declares a struct, union or enum of it. So the body's `i32` would read the caller's type parameter `i32` but
+# for the clear in `_inl_body` (202 for 401, 2 for 8, no diagnostic). Regression rows: green on 6.7.24. CHANGELOG [6.8.0]
+#inline
+fn size_scalars(x): i64 { return x + sizeof(i32) * 100 + sizeof(u8); }
+#inline
+fn size_f64(x): i64 { return x + sizeof(f64); }
+#inline
+fn size_cstr(x): i64 { return x + sizeof(cstring); }
+fn named_like_scalars<i32, u8>(x: i32, y: u8, n): i64 {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    if (n == 0) { return size_scalars(0); }
+    var r = 0;
+    if (n == 1) { r = size_scalars(0); }
+    return r;
+}
+fn named_like_f64<f64>(x: f64): i64 {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return size_f64(0);
+}
+fn named_like_cstring<cstring>(x: cstring): i64 {
+    var i = 0;
+    while (i < 1) { i = i + 1; }
+    return size_cstr(0);
+}
 fn type_parameters() {
     var w: Wa = Wa { 1, 2, 3 };
     var b: i8 = 1;
@@ -103,6 +130,10 @@ fn type_parameters() {
     assert_eq(size_passed<i16>(h), 44, "a generic that passes its type parameter on");
     assert_eq(in_generic2<i8, i16>(b, h, 0), 2102416, "two type parameters");
     assert_eq(in_generic2<i8, i16>(b, h, 1), 2112416, "a callee with one of its own, in a caller with two");
+    assert_eq(named_like_scalars<i16, i16>(h, h, 0), 401, "a type parameter spelled like a builtin type: the body's i32 and u8, in tail position");
+    assert_eq(named_like_scalars<i16, i16>(h, h, 1), 401, "... as a value");
+    assert_eq(named_like_f64<i16>(h), 8, "... the body's f64");
+    assert_eq(named_like_cstring<i16>(h), 8, "... the body's cstring");
 }
 
 fn locals() {
