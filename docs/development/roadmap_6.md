@@ -217,6 +217,46 @@ growable-region foundation (the new backend inherits the vec-backed pattern — 
 
 Premise-check the rv64 substrate at the arc's entry (CLAUDE.md *Planning & slots*); only the user re-orders it.
 
+**The release outline** (the 6.8.0 open's scoping, 2026-12-20, refuted once; the plan and its evidence are in
+`~/.cache/c6/680_rv64_partial.json`). 6.8.0 carries none of it: its performance issue changes the call / return paths and
+the register picker the rv64 emitters are written against, so the port starts after it.
+- **6.8.1** — the rv64 compiler self-hosts under qemu. First the shared seams, each with every existing compiler's OUTPUT
+  byte-identical (their own bytes change): the 95 PE stubs aarch64 and cx each carry move into one shared file; the 26
+  `_AARCH64_BACKEND` lines in 15 shared files become named target questions (16 mean "not x86"; 8 place the hidden result
+  pointer, where rv64 takes x86's answer, a0); runtime.cyr's `a64` flag becomes a target id; the fork-list gates read one
+  driver list derived from `src/main*.cyr`, with a census. Then one `src/main_riscv64.cyr` for both hosts (shown for aarch64
+  under qemu), `src/backend/riscv64/`, the syscall peer and map, the 70 self-host emitters, the DCE scan. Gates 1 – 3, and
+  a qemu rehearsal of gate 4 (r1 == r2 under qemu-riscv64).
+- **6.8.2** — rv64 whole under qemu and shipped as a cross compiler (gate 5): scalar float, SIMD (per-lane scalar under
+  RV64GC), u128, struct pairs, the remaining emitters, the CLI and install plumbing, a CI arm, the corpus column.
+- **6.8.3** — the board (gate 4), whenever it arrives; its probes run in whatever release is open when it does.
+- Its four questions are asked at 6.8.1's open: the baseline ISA, what a raw syscall number means on rv64, what ships
+  before the board, and what follows if the board is late.
+
+## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
+
+The user, 2026-12-20: "also wanted to include in the 6.8.x arc was review of non folded stdlibs and making sure we go
+through a do refactors / hardening / optimization passes. since we already did the compiler in 6.7". **Placement (the
+user, 2026-12-20): beside RISC-V, as lanes** — each RISC-V release from 6.8.1 carries one phase of it as lanes of its own,
+as 6.7.20 – 6.7.22 carried the stdlib and test-suite passes; the library's per-architecture code is hardened once, for x86,
+aarch64 and rv64 together. Speed timings are taken in quiet moments between lanes, pinned to anshan's fast cores.
+
+**Scope**: the non-folded stdlib, 111 files under `lib/` and `lib/unicode/` (about 74,000 lines at 6.8.0's open; the twelve
+folds are their own repos, each released and refolded under its own discipline). 6.7.x's stdlib pass (P0 – P6,
+[roadmap.md](roadmap.md)) measured speed and growth paths, and the test-suite pass (A – F) coverage; neither reviewed the
+modules one by one for hardening or their API.
+
+| Phase | Scope | Acceptance |
+|---|---|---|
+| S0 inventory | every module: lines, public fns, callers in lib / cbt / programs, `.tcyr` rows and executed-fn coverage (6.7.22's phase E), fuzz harness, bench rows; grouped into families (memory; strings, text, Unicode; collections; files, processes, syscalls; network, HTTP, WebSocket, TLS; encodings; time; threads and async; math and SIMD; test and bench support) | the table recorded; a family per lane; no `lib/` diff |
+| S1 hardening | per family: lengths and sizes a caller or peer controls (overflow in size math, truncation), allocation failure paths, ignored error returns, per-architecture ladders that fail closed on a third architecture (absorbs the RISC-V plan's fail-closed sweep: the locks in alloc / freelist / poison, the 12 own-lib fences, `atomic_load_acquire` / `atomic_store_release`, dynlib / fdlopen declining off x86_64), parsers of outside input fuzzed, secrets cleared | every finding fixed in its release with its row (at most five filings a release); a census gate that fails on an architecture ladder with no arm or `#else` for a third architecture, mutation-proven; each parser has a fuzz harness |
+| S2 refactor | duplicate helpers dissolved (the P6 kind), one error convention per family where they differ, DCE-dead fns checked against external API before removal, the public API read against `docs/api-surface.snapshot` | the differential corpus identical; `removed_symbol_census.sh` accounts for every removal (each one the user's call); `docs/retired-symbols.allow` updated |
+| S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
+| S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
+
+S0 opens at 6.8.1 beside the seams; the phases after it ride the following RISC-V releases in order, sized at each
+release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
+
 ---
 
 ## What comes after v6.x
