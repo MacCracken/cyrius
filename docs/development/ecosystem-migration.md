@@ -70,6 +70,35 @@ does or builds; never a per-repo worklist.*
   sidecar lines and verify failures, where it named the temp `dist/.check-<b>.cyr` it regenerates into. A CI step that
   matched `.check-` in that output matches the committed name now.
 
+#### A struct field after parentheses is refused where the unwrapped field is (the user's D1)
+
+A struct-typed field over 8 bytes written after a head in parentheses — `(h).e`, `(*ph).e`, `(mk()).e`, `(o).h.e`,
+`(h.me()).e`, `(a + b).e` — stops compiling in every one-word slot where `h.e` already does: `y = (h).e;` into an
+untyped or scalar name, `var z: i64 = (h).e;`, a scalar field, element or `*p` store, an integer or float argument, a
+builtin's argument, a condition, an index, a range bound, `return (h).e;` from a scalar fn, and `Ok((h).o)` at any
+size. Through 6.7.24 it compiled and used the field's first word. The error is `h.e`'s, naming the value as written.
+Bind the field to its struct (`var e: E = (h).e;`), pass its address, or read one of its own fields (`(h).e.t`). The
+same field of a known callee's result spelled `callptr(&f, ..).e` is refused in those slots too, as `fncall1(&f, ..).e`
+already was. No file in the cyrius repo or in the twelve folded stdlib libraries is affected (measured).
+
+#### A known `&f` callee's every argument is the direct call's (the user's D2)
+
+`callptr(&walk, a)` with `fn walk(n: *N)` and `a` a struct now passes `&a`, as `walk(a)` does: it returned the value read
+through a's first word (42 where `walk(a)` gives 7), with a warning. Where the callee is written `&f`, `callptr(&f, ..)`
+and `fncallN(&f, ..)` check and convert every argument as `f(..)` does — through 6.7.24 only a struct passed by value
+was: an f64 into an `f32` parameter rounds (`callptr(&f, 1.5)` 42 where it read 0), an `f32` into an `f64` widens, a
+struct into a `*E` or an untyped `self` passes its address (it passed the first word and crashed), and a vector local
+or call goes in its register into a value-form vector parameter (it was refused). These stop compiling, in `f(..)`'s
+words: a `bool` parameter given a non-bool (`callptr(&b, 5)`), a pointer to another struct or of another depth
+(`callptr(&pa, &x)`, `callptr(&pa, &q)`), a struct into an integer parameter (over 8 bytes), a `*i64`, a `**E` or a
+`*fn`, an integer literal into a `cstring`, an integer into a value-form vector, and the wrong argument count
+(`callptr(&iw, 3)` into two parameters: *'iw' expects 2 arguments, got 1*). A `Str` into a `cstring` and an integer
+constant into a float warn as the direct call does. An untyped parameter, 8 bytes or less into an `i64`, `0` into a
+pointer and `&e` into a `*E` are unchanged, and so is a callee held in a variable. Fix a refused call as you would
+`f(..)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
+---
+
 ## 6.7.x — the language minor
 
 ### 6.7.24

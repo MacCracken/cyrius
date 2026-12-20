@@ -2549,7 +2549,14 @@ literal's element, is refused in that slot's words with *which is the struct 'Q'
 is the struct 'Q' - declare 'y: Q' or bind a field*; in a generic, into a destination typed by `T`, it has no scalar
 instance (D1's rule). Through 6.7.16 each kept the struct's first word, silently. A struct of 8 bytes or less, a `Str`,
 a handle (its word is the address), a `*T`, a field of the value (`y = q.a`) and a struct destination (a copy) keep
-their meaning. So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
+their meaning. The field written after parentheses is the same value in every one of these slots and D111's below
+(6.8.0; the user's decision D1, 2026-12-20: refused as `h.e` is, 6.7.14's D24 (a) making the wrap transparent):
+`y = (h).e;`, `w(2, (h).e)`, `if ((h).e)`, `return (h).e;` — after any head, `(*ph).e`, `(mk()).e`, `(o).h.e`,
+`(h.me()).e`, `(a + b).e`, `(*(&h)).e` — are refused in `h.e`'s words naming the value as written (*cannot assign 'y'
+from '(h).e', which is the struct 'E' - declare 'y: E' or bind a field*), and `Ok((h).o)` at every size, as `Ok(h.o)`;
+through 6.7.24 each kept the field's first word, silently. `(h).w`, `(h).e.t`, an 8-byte field and a struct
+destination keep their meaning.
+So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
 an agent default for the user's review, the struct twin of D24 / D101): an argument to a parameter declared an
 integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
 struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
@@ -2557,7 +2564,8 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
 first word. Unchanged by their own rules: an UNTYPED parameter (not a variant's payload, 6.7.21's D6 and a19)
-and an indirect call's argument take the word (not into a known `&f`'s by-value struct parameter, 6.7.23)
+and the argument of a callee held in a variable take the word (a known `&f`'s argument is `f(..)`'s: its by-value struct
+parameter since 6.7.23, every parameter since 6.8.0)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
 operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
@@ -2708,7 +2716,10 @@ user's decision D16 (a), 2026-10-15): `fncall1(&mk, 5).b`, `callptr(&mk, 1).dbl(
 `fncall1(&gp, 5).b` through a `*P3` callee, and the statement `fncall1(&mk, 5).total();`. At top level a struct
 result's field is refused by name, as `mk(5).b`'s is, and a callee held in a variable followed by `.name` is refused
 by name (*its callee is a value, not `&f`, so the result is a word*). Through 6.7.12 the `.` was `expected ';',
-got '.'`. A statement storing into a field of the result — `fncall1(&gp, 5).b = 40;`, `+= 40` — stores through a
+got '.'`. A struct-typed field of the result over 8 bytes in a one-word slot is refused as `mk(5).e`'s is (D106 /
+D111 above), whichever spelling: through 6.7.24 `y = callptr(&mk, 5).e;` passed the field's first word while
+`fncall1(&mk, 5).e` was refused (6.8.0).
+A statement storing into a field of the result — `fncall1(&gp, 5).b = 40;`, `+= 40` — stores through a
 `*T` callee's result and is refused by name for a by-value one (*cannot assign to a field of a call result: the
 result is a temporary*), whichever spelling: through 6.7.13 the `callptr(&gp, 5).b = 40;` statement was `expected
 ';', got '='` (6.7.14), and through 6.7.21 the classic-for step `callptr(&gp, 5).b += 1` was `expected '=', got '('`.
@@ -9453,17 +9464,25 @@ call its own micro-frame, so `callptr` works there too.
 A call through a pointer passes exactly the arguments written: parameter defaults and named
 arguments belong to direct calls (6.7.7, see *Default and named arguments*). So
 `callptr(&f, 1)` or `fncall1(&f, 1)` with fewer arguments than `f`'s parameters is refused by
-name when `f` declares defaults, and so is a `name:` argument. A struct result comes back only
+name when `f` declares defaults, and so is a `name:` argument; any other count `f(..)` refuses is refused
+in its words (6.8.0: `callptr(&iw, 3)` into two parameters, *'iw' expects 2 arguments, got 1*). A struct result comes back only
 when the callee is written `&f` (6.7.11): a callee held in a variable returns one word (see
 *Returning a struct by value*).
 
-**A struct argument (6.7.23).** Where the callee is written `&f`, an argument for a parameter that takes a struct by value
-is the one `f(..)` passes: `callptr(&f, 2, e)` and `fncall2(&f, 2, e)` give f its own copy of `e`, of any size and from
-any source — a variable, a field, `*p`, a call's result, an inline enum's value — and refuse what `f(2, e)` refuses
-(another struct, an inline enum's bare tag). So it is for a tuple, a `dyn` and a `Str` parameter, a string literal into a
-`Str` included. Through 6.7.22 the struct's first word was passed, and one over 8 bytes crashed. A callee held in a
-variable is unknown: the struct is passed as its first word, with a warning at the argument (an inline `Str` passes its
-data pointer, with no warning: pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
+**Arguments (6.7.23, 6.8.0).** Where the callee is written `&f`, every argument is the one `f(..)` passes, checked and
+converted as `f(..)` does, in its words (6.8.0; the user's decision D2, 2026-12-20: "every argument, as f(..)"): an f64
+into an `f32` parameter rounds (`callptr(&f, 1.5)`), an `f32` into an `f64` widens, a `bool` parameter takes only a
+bool, a `*S` / `**S` refuses a pointer to another struct or of another depth, a struct given to a `*S` parameter passes
+its address, a struct over 8 bytes into an integer parameter is refused, so is an integer literal into a `cstring`, a
+value-form vector goes in its register (an integer there is refused), and the argument count is `f`'s. A parameter that
+takes a struct by value gives f its own copy, of any size and from any source — a variable, a field, `*p`, a call's
+result, an inline enum's value — and refuses what `f(2, e)` refuses (another struct, an inline enum's bare tag); so does
+a tuple, a `dyn` and a `Str` parameter, a string literal into a `Str` included (6.7.23). Through 6.7.22 a struct's
+first word was passed and one over 8 bytes crashed; through 6.7.24 every argument but a by-value struct was pushed as a
+word: `callptr(&f, 1.5)` passed the f64's bits to an `f32` (0 where `f(1.5)` gives 42), and `callptr(&walk, a)` into
+`n: *N` read through a's first word (42 where `walk(a)` gives 7). A callee held in a variable is unknown: a struct is
+passed as its first word, with a warning at the argument, and so is an inline `Str` (6.8.0; the user's D3: its first
+word is its data pointer — pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
 address the warning names — `&a`, or `&h + offsetof(H, e)` for a field:
 
 ```
@@ -9472,8 +9491,7 @@ fn norm(p: *Pt): i64 { return p.x * p.x + p.y * p.y; }
 fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&norm) is 25; callptr(fp, a) warns
 ```
 
-⚠ A known callee's `p: *Pt` parameter takes the address you write, `callptr(&norm, &a)`: unlike the direct call `norm(a)`,
-`callptr(&norm, a)` passes the first word as the pointer, with the same warning.
+A known callee's `p: *Pt` parameter takes `a` as `norm(a)` does: `callptr(&norm, a)` passes `&a` (6.8.0).
 
 A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
 bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the

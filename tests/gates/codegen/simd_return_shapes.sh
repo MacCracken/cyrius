@@ -451,9 +451,12 @@
 # win64. Mutations (2026-10-21, measured):
 #   M-VA0 the tree before                              -> RED 171: VA1-VA29 VAS1-VAS5 on five legs, and the message self-check
 #   M-VA1 `_vsc_ret` judging nothing                   -> RED 70: VA1 VA2 VA5-VA14 VA25 VA28 on five legs
-#   M-VA2 `_vsc_arg` judging nothing                   -> RED 45: VA3 VA4 VA15-VA19 VA27 VA29 on five legs
-#   M-VA3 `_vop_whole` without the builtin / indirect argument (`_vsl_bopen`) -> RED 25: VA20-VA23 VA26 on five legs
+#   M-VA2 `_vsc_arg` judging nothing                   -> RED 50: VA3 VA4 VA15-VA19 VA23 VA27 VA29 on five legs
+#   M-VA3 `_vop_whole` without the builtin / indirect argument (`_vsl_bopen`) -> RED 20: VA20-VA22 VA26 on five legs
 #   M-VA4 the closure body never marked (`_vop_clb`)   -> RED 5: VA24 on five legs
+#   6.8.0 (D2: a known `&f` callee's argument is f(..)'s): VA23 `callptr(&takei, callptr(&mk2, 41, 7))` is judged by
+#   takei's parameter (`_vsc_arg`, "passed to parameter 'n' of 'takei'" where it said "passed to 'callptr'"), so M-VA2
+#   reddens it and M-VA3 no longer does
 #   M-VA5 `_vsc_ret` asking a whole call (`start` 0)   -> RED 15: VA5 VA13 VA14 on five legs
 #   M-VA6 `_vsc_err` not marked in sync (`_refuse_in_sync`) -> RED 5: VAS1 on five legs (the declaration's resync skipped
 #       the next statement, `x = zz9;` unreported)
@@ -2463,8 +2466,8 @@ sx_msg() {
 # VA1-VA5 the filed rows verbatim (VA5 `return mk2(41, 7) + 1;`); VA6-VA12 the return's spellings and types (a wrap, `&f`
 # through callptr, an explicit instance, a chain's method, `: f64` / f64v4, an untyped fn, `: *i64`, a multiplied
 # method, a wrapped start); VA13-VA18 the parameter's kinds and call paths (`f64`, a method's, a named argument, the 7th
-# (stack) argument, a callee below its call, an #inline callee); VA19-VA22 a builtin's or an indirect call's argument;
-# VA23 / VA24 a closure's value (an expression body, a block's `return`); VA25 / VA26 at top level; VA27 a generic's
+# (stack) argument, a callee below its call, an #inline callee); VA19-VA23 a builtin's or an indirect call's argument
+# (VA23 a known `&f` callee's, judged by its parameter since 6.8.0); VA24 a closure's value; VA25 / VA26 at top level; VA27 a generic's
 # body at two instances (once); VA28 f32v4.
 VAH="$OPH"'fn take(t): i64 { return t; }
 fn takei(n: i64): i64 { return n; }
@@ -2586,7 +2589,7 @@ va_msg() {
     VA20|VA26) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'syscall'";;
     VA21) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'store64'";;
     VA22) echo "$VAM passed to an integer parameter - 'mk4' returns a vector, passed to 'fncall1'";;
-    VA23) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to 'callptr'";;
+    VA23) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to parameter 'n' of 'takei'";;   # 6.8.0 (D2): f(..)'s words
     VA27) echo "$VAM passed to an integer parameter - 'mk2' returns a vector, passed to parameter 't' of 'take'";;
     VA29) echo "$VAM passed to an integer parameter - 'mkf' returns a vector, passed to parameter 't' of 'take'";;
     esac
@@ -4141,21 +4144,22 @@ vyds_msg() {
 # parameter — rows AP refused once, APC the controls (161) ---------------------------------------------------------------
 # An array's name read as a word is its first word (a typed array's element 0), so `fn tp(p: *i64)`, `var a: i64[4];
 # a[0] = 5; tp(a)` passed 5 as the address: a fault on every target (139; cxvm's guest fault; a Windows access
-# violation). Refused at the argument now ("cannot pass
-# array 'a' to pointer parameter 'p' of 'tp' - an array's name is its first element; pass &a for its address",
-# `_arr_parg` / `_arr_iarg`). AP1 the decision's spelling, AP2 a method, AP3 a generic's `*T`, AP4 / AP5 `callptr(&tp,
-# a)` / `fncall1(&tp, a)`, AP6-AP8 a fn pointer declared `*fn(*i64): i64` (a local, a parameter, a global), AP9 the
-# second parameter (fncall2 through `*fn(i64, *i64)`), AP10 a callee defined below, AP11 a struct-element array into
-# `*Pt`, AP12 an array of vectors into `*f64v2`, AP13 a global array, AP14 a closure's capture, AP15 a bare `var b[16]`,
-# AP16 wrapped, AP17 an array of pointers of ANOTHER type (`*Pt[4]` into `*i64`), AP18 of more stars (`**i64[2]` into
-# `*i64`). ⛔ D109 NARROWED (the user, 2026-10-22: "refuse only when the array's element isn't the parameter's pointer
-# type; an array of matching pointers passes element 0 as in 6.7.16"): APC2 runs an array whose element IS the
-# parameter's type — `*i64[4]` into `*i64` (direct, a method, callptr / fncall1, a `*fn(*i64)` local, a global, a
-# closure's capture, a generic's `*T`) and `*Pt[2]` into `*Pt` — each element 0, as 6.7.16 ran them (the first D109
-# refused them all, an agent default the user reversed). AP19 the depth hole met with it: `tpt(&pa)` (`pa: *Pt[2]`, a
-# `**Pt`) into `p: *Pt` read element 0's address as the Pt (40) — refused now as D11 refuses `&hp`. APC1: `&a`, an
-# untyped parameter's `take(a)` (its element 0, unchanged), a callee held in an untyped variable. Mutation (measured): the tree before -> RED AP1-AP16 (each compiled) on five legs; `_bx_pcmpe_arg` without
-# `_arr_parg` -> RED AP1-AP3 AP10-AP16 (AP4 AP5 are `_arr_iarg`'s); `_fpt_ptr_param` answering 0 -> RED AP6-AP9.
+# violation). Refused at the argument now ("cannot pass array 'a' to pointer parameter 'p' of 'tp' - an array's name is
+# its first element; pass &a for its address", `_arr_parg`; `_arr_iarg` for a `*fn( .. )` name). AP1 the decision's
+# spelling, AP2 a method, AP3 a generic's `*T`, AP4 / AP5 `callptr(&tp, a)` / `fncall1(&tp, a)`, AP6-AP8 a fn pointer
+# declared `*fn(*i64): i64` (a local, a parameter, a global), AP9 the second parameter (fncall2 through `*fn(i64,
+# *i64)`), AP10 a callee defined below, AP11 a struct-element array into `*Pt`, AP12 an array of vectors into `*f64v2`,
+# AP13 a global array, AP14 a closure's capture, AP15 a bare `var b[16]`, AP16 wrapped, AP17 an array of pointers of
+# ANOTHER type (`*Pt[4]` into `*i64`), AP18 of more stars (`**i64[2]` into `*i64`). ⛔ D109 NARROWED (the user,
+# 2026-10-22: "refuse only when the array's element isn't the parameter's pointer type; an array of matching pointers
+# passes element 0 as in 6.7.16"): APC2 runs an array whose element IS the parameter's type — `*i64[4]` into `*i64`
+# (direct, a method, callptr / fncall1, a `*fn(*i64)` local, a global, a closure's capture, a generic's `*T`) and
+# `*Pt[2]` into `*Pt` — each element 0, as 6.7.16 ran them (the first D109 refused them all, an agent default the user
+# reversed). AP19 the depth hole met with it: `tpt(&pa)` (`pa: *Pt[2]`, a `**Pt`) into `p: *Pt` read element 0's address
+# as the Pt (40) — refused now as D11 refuses `&hp`. APC1: `&a`, an untyped parameter's `take(a)` (its element 0,
+# unchanged), a callee held in an untyped variable. Mutation (measured): the tree before -> RED AP1-AP16 (each compiled)
+# on five legs; `_bx_pcmpe_arg` without `_arr_parg` -> RED AP1-AP5 AP10-AP16 (AP4 / AP5, a known `&f`, are the direct
+# call's since 6.8.0's D2); `_fpt_ptr_param` answering 0 -> RED AP6-AP9.
 APH='include "lib/fnptr.cyr"
 include "lib/alloc.cyr"
 fn tp(p: *i64): i64 { return load64(p); }

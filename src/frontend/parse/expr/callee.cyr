@@ -478,51 +478,48 @@ fn _icall_slot(S): i64 {
     if (t + 1 > _flc_hwm) { _flc_hwm = t + 1; }
     return t;
 }
-# ⛔ 6.7.23 — A KNOWN CALLEE'S BY-VALUE STRUCT ARGUMENT IS THE DIRECT CALL'S. `callptr(&t, 2, e)` with `fn t(a, e: E)`
-# pushed e's first word where t takes a struct's address: a SIGSEGV with no diagnostic (cx: a guest fault). The same for
-# every source of a struct, for an inline `Str` into a `Str` parameter and `&x` into a `dyn` one; `&s` of 8 bytes or
-# less was read as the struct itself; another struct and an inline enum's bare tag were not refused. The argument at
-# the cursor, for parameter `ord` of the callee written `&f` (`cfi`, -1: not known), that takes a struct by value
-# (`_pa_bv`; a `dyn`): evaluated, checked, copied where a later argument may write it, and pushed by the direct call's
-# own arm (`_arg_push_snap`) — 1. Any other parameter — a word, a float, a vector, a `*T` — is the caller's: 0.
-# CHANGELOG [6.7.23]
+# ⛔ 6.8.0 (D2, the user's decision, 2026-12-20: "every argument, as f(..)") — A KNOWN CALLEE'S EVERY ARGUMENT IS THE
+# DIRECT CALL'S. 6.7.23 routed a parameter that takes a struct by value alone (its agent default a15) and pushed every
+# other argument as a word: `callptr(&f, 1.5)` into an `f32` passed the f64's bits (0 where `f(1.5)` gives 42), a `bool`
+# took 5, a `*A` a `*B` or a `**A`, a `*E` e's first word (a crash; `callptr(&walk, a)` read through it, 42 where
+# `walk(a)` gives 7), an `i64` a 16-byte struct, a `cstring` an integer literal, a value-form vector an integer (the
+# callee read 0) and a vector local was refused. The argument at the cursor, argument `ord` of the callee written `&f`
+# (`cfi`, -1: not known), goes through the direct call's own arm, `_call_arg_one`: its checks in its words, its
+# conversions, its copy and its push, a value-form vector recorded in `tbl` / `st` for its register — 1. A callee not
+# known is the caller's: 0. CHANGELOG [6.8.0]
 var _icall_sa = 0 - 1;   # the first token of the argument being passed: `_vop_whole` leaves a vector there to its judge
-fn _icall_sarg(S, cfi, ord): i64 {
+fn _icall_sarg(S, cfi, ord, tbl, st): i64 {
     if (cfi < 0) { return 0; }
-    if (_try_push_str_literal_arg(S, cfi, ord) == 1) { return 1; }   # `"abc"` into a `Str` parameter: its header
-    if (_pa_bv(S, cfi, ord) <= 0) { if (_icall_dynp(S, cfi, ord) == 0) { return 0; } }
     var sa = _icall_sa;
     _icall_sa = GTI(S);
-    _arg_push_snap(S, cfi, ord, _bx_fname(S, cfi), 0);
+    _call_arg_one(S, cfi, ord, _bx_fname(S, cfi), tbl, st);
     _icall_sa = sa;
     return 1;
 }
-# 1 = parameter `ord` of fn `fi` is a `dyn S` (a two-word struct by value; `_pa_bv` leaves it out: `&x` forms one).
-fn _icall_dynp(S, fi, ord): i64 {
-    var ps = GFPSID(S, fi, ord);
-    if (ps <= 0) { return 0; }
-    if (ps >= 2048) { return 0; }
-    if (_pptr_param(S, fi, ord) == 1) { return 0; }
-    return _dyn_is(S, ps);
+# 6.8.0 (D2): the count of a known callee `cfi` judged as `f(..)` judges it (`_CHECK_ARITY`, at the line of the call's
+# first token `cst`): `callptr(&iw, 3)` and `callptr(&iw, 3, 4, 5)` into `fn iw(k: i64, x: i64)` built, the missing
+# parameter whatever its register held. A callee declaring defaults keeps C15's refusal of a short call (no default
+# fills an indirect one, `_pd_icall_short`). CHANGELOG [6.8.0]
+fn _icall_arity(S, cfi, argc, cst): i64 {
+    if (cfi < 0) { return 0; }
+    var row = _pd_row(cfi);
+    if (row != 0) { if (argc < L64(row)) { return _pd_icall_short(S, cfi, argc, cst); } }
+    return _check_arity_p0(S, GTLINE(S, cst), _bx_fname(S, cfi), cfi, argc, 1, 0);
 }
 # ⛔ 6.7.23 — A STRUCT GIVEN TO A CALLEE THAT IS NOT KNOWN PASSES ITS FIRST WORD, AND SAYS SO. `callptr(fp, 2, e)` cannot
 # read fp's parameters: it passes e's first word, which an integer parameter takes and one that takes the struct (over 8
 # bytes) or a `*E` reads as an address — a crash with no message. It keeps the word, with one warning at the argument
-# that names the form that works on every callee: `&e` to a `*E` parameter. The argument [t, cursor) just parsed is a
-# struct value, or a call's struct result, of any size (`_dsr_rec` as a variant's payload reads one: no handle, `*T`,
-# `Str`, vector or scalar). The same for a known callee's pointer parameter, whose word is the pointer it reads through;
-# a known callee's other parameters take the word by their declaration. 1 = said. CHANGELOG [6.7.23]
-fn _icall_word(S, cfi, ord, t): i64 {
+# `ord` that names the form that works on every callee: `&e` to a `*E` parameter. The argument [t, cursor) just parsed
+# is a struct value, or a call's struct result, of any size (`_dsr_rec` as a variant's payload reads one: no handle,
+# `*T`, `Str`, vector or scalar). A known callee's argument is the direct call's (`_icall_sarg`, 6.8.0). 1 = said.
+# CHANGELOG [6.7.23]
+fn _icall_word(S, ord, t): i64 {
     if (_panic + _syntax_only != 0) { return 0; }
-    if (cfi >= 0) { if (_pptr_param(S, cfi, ord) == 0) { if (_pps_uself(S, cfi, ord) == 0) { return 0; } } }
     _ssc_pay = 1;
     var r = _dsr_rec(S, t);
-    if (r == 0) { r = _icall_word_pfld(S, t); }
     _ssc_pay = 0;
-    if (r == 0) { return 0; }
+    if (r == 0) { return _icall_istr(S, ord, t); }   # 6.8.0 (D3): `_dsr_rec` leaves a `Str` out
     if (_warn_seen(_dsr_at, "_icall_word", ord) == 1) { return 0; }
-    var other = 0;   # 1: a known callee's pointer to another type: `&e` is no address for it either
-    if (cfi >= 0) { other = _pps_other(S, cfi, ord, _dsr_sid); }
     var sv = GTI(S);
     STI(S, _dsr_at);
     _ew("warning:", 8);
@@ -531,46 +528,72 @@ fn _icall_word(S, cfi, ord, t): i64 {
     if (_dsr_isv == 1) { _ssv_pr(S); PRSTR("' is the struct '"); }
     else { PRSTR(S + 0xEC00000 + _fn_src_name(S, _dsr_afi, _dsr_fno)); PRSTR("' returns the struct '"); }
     _sn_pr(S, _dsr_sid);
-    PRSTR("', passed as its first word");
-    if (cfi >= 0) {
-        PRSTR(" to a pointer parameter of '");
-        PRSTR(S + 0xEC00000 + _fn_src_name(S, cfi, _bx_fname(S, cfi)));
-        if (other == 1) { PRSTR("', which points to another type"); }
-        else { PRSTR("' - pass "); }
-    } else {
-        PRSTR(": the callee is a value, not `&f`, so its parameter is unknown - to pass the struct, have it take a `*");
-        _sn_pr(S, _dsr_sid);
-        PRSTR("` and pass ");
-    }
-    if (other == 0) { _icall_word_fix(S); }
+    PRSTR("', passed as its first word: the callee is a value, not `&f`, so its parameter is unknown");
+    PRSTR(" - to pass the struct, have it take a `*");
+    _sn_pr(S, _dsr_sid);
+    PRSTR("` and pass ");
+    _icall_word_fix(S);
     PRSTR("\n");
     _err_excerpt(S);
     STI(S, sv);
     return 1;
 }
-# ... a struct-typed field after a head in parentheses, `(h).e` / `(*ph).e` (`_ssv_at` reads a chain from its first
-# name): `_dsr_rec`'s records for the argument [t, cursor), 1 = it is one.
-fn _icall_word_pfld(S, t): i64 {
-    var a = _ie_unparen(S, t, GTI(S));
+# ⛔ 6.8.0 (D3, the user's decision, 2026-12-20: "same value, plus a warning") — AN INLINE `Str` GIVEN TO A
+# CALLEE THAT IS NOT KNOWN PASSES ITS FIRST WORD, AND SAYS SO. An inline `Str` (`var si: Str = *p;`, a bare
+# `var t: Str;`, an inline global, a closure's captured copy, `*(&t)`: 6.7.13's D7 (1)) is the header itself, and
+# `*p` of a `*Str` is the header p points at: the first word of either is the DATA pointer, where a `Str`
+# parameter takes the header's address — `callptr(fp, si, 2)` into `fn st(s: Str, k)` read the bytes as a header
+# (2 where 42 is meant), with nothing said: `_dsr_rec` leaves a `Str` out, because a handle's word IS the
+# header's address. The word is kept (an untyped parameter takes it, 6.7.13's D18 (c)) with one warning at the
+# argument [t, cursor), as a struct value gets, naming the address to pass: `&si`, or p for `*p`. A closure's
+# captured copy, read by its name, is already its environment words' address (`_istr_ra`): it passes the header,
+# and says nothing; read through `*(&si)` it is the data word again. 1 = said. CHANGELOG [6.8.0]
+fn _icall_istr(S, ord, t): i64 {
+    var e = GTI(S);
+    var k = _istr_at(S, t, e);
+    if (k == 3) { if (_istr_am == 0) { return 0; } }
+    var a = _ie_unparen(S, t, e);
     var pe = _ie_pe;
-    if (TOKTYP(S, a) != 10) { return 0; }
-    if (TOKTYP(S, pe - 1) != 2) { return 0; }
-    if (TOKTYP(S, pe - 2) != 41) { return 0; }
-    var sid = _pf_ty(S, a, pe);
-    if (_hl_cp == 1) { return 0; }
-    if (_ssc_big(S, sid) == 0) { return 0; }
+    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }
+    if (_warn_seen(a, "_icall_istr", ord) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("warning:", 8);
+    _err_head(S);
+    PRSTR(": '");
     _ssv_a = a;
     _ssv_e = pe;
-    _dsr_sid = sid;
-    _dsr_fno = TOKVAL(S, pe - 1);
-    _dsr_at = a;
-    _dsr_afi = 0 - 1;
-    _dsr_isv = 1;
+    _ssv_pr(S);
+    PRSTR("' is the struct '");
+    _sn_pr(S, _STR_SID(S));
+    PRSTR("', passed as its first word: the callee is a value, not `&f`, so its parameter is unknown");
+    PRSTR(" - to pass the struct, have it take a `Str` or `*Str` and pass ");
+    if (k == 0) {
+        _ssv_a = a + 1;
+        _ssv_pr(S);
+    } else {
+        PRSTR("&");
+        PRSTR(S + 0xEC00000 + TOKVAL(S, _istr_ti));
+    }
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    return 1;
+}
+# 1 = [a, pe) is one dereference `* E` (no operator after it) of E typed `*Str` — the header E points at, as
+# `_sarg_istr_dx` reads one.
+fn _istr_dref(S, a, pe): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    if (pe - a < 2) { return 0; }
+    if (TOKTYP(S, a) != 8) { return 0; }
+    if (_gz_split(S, a, pe) != 0 - 1) { return 0; }
+    if (_hl_psid(S, a + 1, pe) != ss) { return 0; }
     return 1;
 }
 # The argument to write for the struct `_dsr_rec` recorded: `&e`; `&h + offsetof(H, e)` for a struct value's field (its
-# `&h.e` is refused); a dereference's own pointer, `q` for `*q`. A field behind a pointer or a handle, a call's result
-# and an if expression's value have no address to write until a variable holds them.
+# `&h.e` is refused); a dereference's own pointer, `q` for `*q`. A field behind a pointer, a handle or parentheses
+# (`(h).e`), a call's result and an if expression's value have no address to write until a variable holds them.
 fn _icall_word_fix(S): i64 {
     var hold = 0;
     if (_dsr_isv == 0) { hold = 1; }
@@ -620,17 +643,23 @@ fn _PINDIRECT_CALL_IN(S): i64 {
     }
     var cp_t = _icall_sret(S, cfi, cst - 2);   # 6.7.11: a known callee's struct result
     var cp_n0 = _sc_n0;
+    var tbl: i64[24];                       # 6.8.0 (D2): a known callee's value-form vectors, for their registers
+    var st: i64[3];                         # [int-class args pushed, vectors recorded, next XMM / V ordinal]
+    store64(&st, 0);
+    store64(&st + 8, 0);
+    store64(&st + 16, 0);
     while (PEEKT(S) == 31) {                # ',' → another arg
         STI(S, GTI(S) + 1);                 # consume ','
         if (_pd_label_at(S, GTI(S)) == 1) { _pd_icall_named(S, cst); }   # 6.7.7 (B6): C7
         var cp_at = GTI(S);
-        if (_icall_sarg(S, cfi, cp_argc) == 0) {   # 6.7.23: a known callee's by-value struct parameter
+        if (_icall_sarg(S, cfi, cp_argc, &tbl, &st) == 0) {   # 6.8.0 (D2): a known callee's, as f(..)'s
             var cp_en = _err_n + _tsc_n;
             PCMPE(S);                       # eval arg → rax
-            _arr_iarg(S, cfi, cp_argc, cp_at, cst, cp_ce);   # 6.7.17 (D109): an array's name into a pointer parameter
+            _arr_iarg(S, cp_argc, cp_at, cst, cp_ce);   # 6.7.17 (D109): an array's name into a pointer parameter
             # 6.7.23: a struct's first word
-            if (ce_en >= 0) { if (_err_n + _tsc_n == cp_en) { _icall_word(S, cfi, cp_argc, cp_at); } }
+            if (ce_en >= 0) { if (_err_n + _tsc_n == cp_en) { _icall_word(S, cp_argc, cp_at); } }
             EPUSHR(S);                      # push arg
+            store64(&st, load64(&st) + 1);
         }
         cp_argc = cp_argc + 1;
     }
@@ -641,19 +670,22 @@ fn _PINDIRECT_CALL_IN(S): i64 {
     # the two were never compared. The result is not a miscompile of correct code — it is the
     # ABSENCE of a diagnostic, so a caller that miscounts gets a callee reading an argument slot
     # nobody wrote (too few) or silently ignoring a value (too many), with no message either way.
-    # ⚠ `callptr` is deliberately NOT checked: its callee is a runtime value whose arity the call
+    # ⚠ `callptr` names no count: a callee held in a variable is a runtime value whose arity the call
     # site cannot know. That is why the expectation is carried in `_fncall_expect` rather than
     # derived here — the two callers of this function want different rules.
     # 6.7.23: and it is this call's alone (`_fe`, taken at the entry). Read here, after the arguments, it was the
     # last nested call's: `fncall2(&f, 1, callptr(&g, 5))` was refused at the callptr, and a short `fncall2(&f,
     # fncall1(&g, 5))` compiled, its second argument whatever the register held. CHANGELOG [6.7.23]
+    # 6.8.0 (D2): a known callee's count is f(..)'s (`_icall_arity`) — after the name's own, one error a call.
+    var cp_cnt = 0;
     if (_fe >= 0) {
         if (cp_argc != _fe) {
             ERR_MSG(S, "fncallN argument count does not match the N in its name", 55);
+            cp_cnt = 1;
         }
     }
-    _pd_icall_short(S, cfi, cp_argc, cst);   # 6.7.7 (B6): C15 — defaults fill only a direct call
-    cp_argc = cp_argc + cp_n0;              # 6.7.11: + the result's address (int arg 0)
+    if (cp_cnt == 0) { _icall_arity(S, cfi, cp_argc, cst); }   # 6.7.7 (B6): C15 — defaults fill only a direct call
+    cp_argc = load64(&st) + cp_n0;          # the int-class args (a vector is recorded) + the result's address (6.7.11)
     # The env rides in an argument REGISTER or not at all. Under SysV the caller
     # places stack arguments anchored on the LAST one (ECALLPOPS puts a_n at
     # [rsp+0]) and the callee reads them back the same way (ESTORESTACKPARM's
@@ -689,6 +721,7 @@ fn _PINDIRECT_CALL_IN(S): i64 {
         cp_idx = _icall_slot(S);            # fresh frame slot for the callee ptr
         EFLSTORE(S, cp_idx);                # spill callee → [rbp-disp(cp_idx)]
         ECALLPOPS(S, cp_argc);              # marshal args into arg regs (+ Win64 shadow)
+        _simd_arg_second_pass(S, &tbl, load64(&st + 8));   # 6.8.0 (D2): after ECALLPOPS, as `_owncall_args_at`
         _sc_x8(S, cfi, cp_t);               # 6.7.11: aarch64's result pointer
         ECALLIND(S, cp_idx);                # load callee from the slot + call/blr
         ECALLCLEAN(S, cp_argc);             # unwind the arg frame
