@@ -93,13 +93,17 @@ fn _at_alloc_worker(arg): i64 {
     return 0;
 }
 
-# Start _AT_THREADS threads on `fp`, thread t given t, then join them all.
+# Start _AT_THREADS threads on `fp`, thread t given t, then join them all. Returns how many
+# thread_create refused (a 0 handle).
 fn _at_run(fp): i64 {
     var hs = alloc(_AT_THREADS * 8);
     _at_ready = 0;
+    var refused = 0;
     var t = 0;
     while (t < _AT_THREADS) {
-        store64(hs + t * 8, thread_create(fp, t));
+        var h = thread_create(fp, t);
+        if (h == 0) { refused = refused + 1; }
+        store64(hs + t * 8, h);
         t = t + 1;
     }
     t = 0;
@@ -107,7 +111,18 @@ fn _at_run(fp): i64 {
         thread_join(load64(hs + t * 8));
         t = t + 1;
     }
-    return 0;
+    return refused;
+}
+
+# 1 where thread_create starts no thread and runs nothing: THREADS_CONCURRENT 0 and a refused
+# handle (cx: one guest thread, lib/thread.cyr). There is no race to test, so the rows are named
+# skips, never a FAIL or a pass. A serial peer that runs the body inline (agnos) gets a handle and
+# runs the rows; a refused thread_create where threads are real is a failure the rows report (its
+# blocks read 0). CHANGELOG [6.8.0]
+fn _at_no_threads(refused): i64 {
+    if (THREADS_CONCURRENT != 0) { return 0; }
+    if (refused == 0) { return 0; }
+    return 1;
 }
 
 # Worker: hammer default_alloc() concurrently (the lazy-init race).
@@ -128,10 +143,16 @@ fn test_concurrent_alloc_no_overlap() {
     test_group("8-thread concurrent bare alloc() — no overlap, no corruption");
     # Pre-allocate the record array single-threaded (before spawn).
     _at_ptrs = alloc(_AT_ROUNDS * _AT_THREADS * _AT_PER * 8);
+    var refused = 0;
     _at_round = 0;
     while (_at_round < _AT_ROUNDS) {
-        _at_run(&_at_alloc_worker);
+        refused = refused + _at_run(&_at_alloc_worker);
         _at_round = _at_round + 1;
+    }
+    if (_at_no_threads(refused) == 1) {
+        assert_skip("concurrent bare alloc(), live blocks: thread_create starts no thread on this target");
+        assert_skip("concurrent bare alloc(), overlap: thread_create starts no thread on this target");
+        return 0;
     }
 
     # Verify: no alloc returned 0, and every word of every block still
@@ -167,7 +188,11 @@ fn test_concurrent_alloc_no_overlap() {
 fn test_concurrent_default_alloc() {
     test_group("8-thread concurrent default_alloc() — single published allocator");
     _at_dflt = alloc(_AT_THREADS * 8);
-    _at_run(&_at_dflt_worker);
+    if (_at_no_threads(_at_run(&_at_dflt_worker)) == 1) {
+        assert_skip("concurrent default_alloc(), nonzero: thread_create starts no thread on this target");
+        assert_skip("concurrent default_alloc(), one allocator: thread_create starts no thread on this target");
+        return 0;
+    }
 
     var a0 = load64(_at_dflt + 0);
     var same = 1;
