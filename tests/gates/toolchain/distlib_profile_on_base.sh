@@ -20,7 +20,8 @@
 # ROWS (a throwaway CYRIUS_HOME with this tree's CLI, cycc, cycc_aarch64 and lib — also as versions/6.7.24/lib,
 # the slot the filed manifest pins — HOME pointed away, CYRIUS_RESOLVED=1). Before the fix R1, R1b, R5, R6, R7
 # and R8 are RED; R2, R2b, R2c, R3, R4, R8b and R9 are green before it (regression rows: what must not move).
-# Before a10 (the dist review's find, below) R11, R11b and R11c are RED; R7's added line is green before it.
+# Before a10 (the dist review's find, below) R11, R11b, R11c and R11d are RED; R7's added line is green before it;
+# R12 is RED before the --check naming fix.
 #   R1   the filed repro VERBATIM (its cyrius.cyml, src/core.cyr, src/extra.cyr; a src/main.cyr including both):
 #        `distlib --all` exits 0 and says the profile was checked behind dist/baseprof.cyr; its sidecar names
 #        no leaf dist/baseprof.deps names; `distlib --check` then reads both bundles current; the producer's
@@ -66,6 +67,7 @@
 #        too unchanged — output and bundle bytes the 6.7.24 CLI's (regression row); no note carried over to
 #        the next profile of the run; a consumer of the base and the profile exits 105
 #   R11c a base bundle made of [build] modules carries `[lib] embed` too: its profile's call is noted
+#   R11d `[lib] embed = "D"`, a NAME rather than a list: the same
 #   R12  (met while writing R11) `distlib --check` names the committed bundle in its verdicts — the [embed]
 #        refusal, the unowned warning, the agnos-only warning, a profile's and a base's sidecar line, a verify
 #        failure — never the dist/.check- temp it regenerates into and deletes
@@ -657,6 +659,18 @@ rc=0; run "$EB" distlib --all > "$W/o" 2>&1 || rc=$?
     || fail "R11c: a [build]-modules base with [lib] embed = D: distlib --all exited $rc: $(grep -E 'error|calls' "$W/o" | head -1 | cut -c1-120)"
 grep -q '^fn D_len(): i64' "$EB/dist/emb.cyr" 2>/dev/null || fail "R11c: a [build]-modules base with [lib] embed = D: dist/emb.cyr does not carry D"
 [ "$FAIL" = "$x" ] && echo "  ok R11c: a base bundle made of [build] modules carries [lib] embed: its profile's D_len() call is noted, not refused"
+# R11d: `[lib] embed = "D"`, the NAME spelling of the list (6.6.19 reads both): the base carries D all the same.
+x=$FAIL
+ES="$W/ems"
+mkdir -p "$ES/src" "$ES/data"
+printf 'abc\n' > "$ES/data/d.bin"
+printf '[package]\nname = "ems"\nversion = "0.1.0"\n\n[embed]\nD = "data/d.bin"\n\n[lib]\nmodules = ["src/core.cyr"]\nembed = "D"\n\n[lib.extra]\nmodules = ["src/extra.cyr"]\n' > "$ES/cyrius.cyml"
+printf 'fn core_one(): i64 { return 1; }\n' > "$ES/src/core.cyr"
+printf 'fn extra_len(): i64 { return D_len(); }\n' > "$ES/src/extra.cyr"
+rc=0; run "$ES" distlib --all > "$W/o" 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -qxF '  dist/ems-extra.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/ems.cyr carries it ([lib] embed), as a consumer lists them' "$W/o" \
+    || fail "R11d: [lib] embed = \"D\" (a NAME, not a list): distlib --all exited $rc: $(grep -E 'error|calls' "$W/o" | head -1 | cut -c1-120)"
+[ "$FAIL" = "$x" ] && echo "  ok R11d: [lib] embed = \"D\", the NAME spelling: its profile's D_len() call is noted, not refused"
 
 # ── R12: `--check`'s verdicts name the committed bundle, never its `dist/.check-` temp ──────────────────
 # Met while writing R11 (6.8.0): under --check, distlib regenerates dist/<b>.cyr into dist/.check-<b>.cyr, deletes
