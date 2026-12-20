@@ -4,6 +4,61 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.7.24] — 2026-12-19
+
+**The v6.7.x closeout** ([cycle-discipline.md](docs/development/cycle-discipline.md)'s checklist, one light pass an item; its ledger
+entry has the figures of the minor). Two folds are refolded, one duplicate is gone from `lib/`, and the backlog is placed. No
+language change, and no byte of the compiler but its version string.
+
+**What a program can meet** comes with the two folds; each changes answers on text that is not UTF-8, as the stdlib did in 6.7.23:
+- `lib/bayan.cyr`: markdown reads Unicode 18.0.0 and strict UTF-8. `[` C1 81 `]` is no reference to `[a]: /u`, and an autolink
+  whose host starts with bytes that are not UTF-8 is text.
+- `lib/niyama.cyr`: nothing new against 6.7.23, whose decoder its engines already used. Its bundle includes four more
+  `lib/unicode/` files.
+
+### Changed
+
+- **bayan 1.11.6 → 1.11.7** (`bad6553`, pin 6.7.23; `lib/bayan.cyr` and `lib/bayan-pdf.cyr`) **and niyama 1.2.2 → 1.2.3** (`bb3c85a`,
+  pin 6.7.23), each byte-identical to its tag. Each fold's own CHANGELOG is the full record.
+- **`hash_str` has one definition**, in `lib/hashseed.cyr`, which both maps include. `lib/hashmap_fast.cyr` had a second copy under a
+  private name. A program that includes `lib/hashmap.cyr` finds it as before. (P6 of the stdlib pass.)
+- Comments and documents: 37 comments named an archived issue by its old path, and 20 links in archived documents and in this
+  file were dead.
+
+### The closeout's passes
+
+- **P6, the after-bench:** every row of the 6.7.21 baseline, its own bench sources built by 6.7.21 and by this tree (150 rows, the
+  minimum of 5, interleaved, one core of a quiet Ryzen 7 5800H). None is slower beyond its spread: `str/builder` and
+  `str/contains_4k` read 5 to 7 % slower and overlap at eight offsets. 19 rows are at least 20 % faster, among them:
+
+| row | 6.7.21 | 6.7.24 |
+|---|---|---|
+| `unicode/nfc_ascii_4k` | 6.19 ms | 2.26 µs |
+| `unicode/nfc_latin1_4k` | 5.70 ms | 30.0 µs |
+| `regex/a_star_b_1k` | 88.1 ms | 68.7 µs |
+| `regex/search_64` | 24.5 µs | 3.84 µs |
+| `fmt/pad_16` | 5.78 µs | 409 ns |
+| `fs/find_files_128` | 760 µs | 183 µs |
+| `simd/f32_gemm_48_scalar` | 898 µs | 489 µs |
+| `keccak/shake256/4KB` | 245 µs | 142 µs |
+| `fmt/int_large` | 58 ns | 25 ns |
+
+- **Heap map:** 114 regions, 0 overlaps, none moved. The compiler's own build uses 5.5 % of the fn table and 7.8 % of the string data.
+- **Dead code:** 82 fns / 12,600 B on x86_64, as at 6.7.23 (6.6.20: 52 / 10,597).
+- **Code review and cleanup:** no raw x86 bytes in a shared front-end file, no stale TODO, no `#ifdef` of a name nothing defines
+  but the documented switches of sakshi and sigil.
+- **Security re-scan** of what the minor added since the 6.7.18 audit (spawns, created files, shell lines, environment reads,
+  verification paths): no vulnerability by CLAUDE.md's test, and no ledger id. The next is `CYRIUS-2026-0061`.
+- **Folds:** 13 files, each byte-identical to its tag.
+- **Backlog:** 13 open issues, none of 6.7.x. Five are placed at 6.8.0, six are open by design, two wait for a seed-rotation minor.
+  Those probed this pass still reproduce. Filed here:
+  [three refactors that change the compiler's bytes](docs/development/issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md),
+  which a closeout does not take: the shared fatal exit (the rest of P6), `_vis_report_late` and `_tp_clear` in `_inl_body`.
+
+Release-gate GREEN on `7d2b033fe`: check.sh 723 / 723 shell gates and the driver 128 / 128, 0 SKIPs; the stub sweep; 1,366 of 1,366 declared
+gate mutants killed; ecb, ach, cass and pi self-host and run the whole corpus of 922 files with 0 failed. self_compile 556 ms in the
+gate's run. cycc 2,509,040 B and `cycc-native-aarch64` 2,815,704 B, as at 6.7.23.
+
 ## [6.7.23] — 2026-12-19
 
 **Repair release 5, the last before the v6.7.x closeout — the data-carrying enum variants and the 19 placed issues (the

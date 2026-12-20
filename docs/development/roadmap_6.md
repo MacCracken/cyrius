@@ -30,6 +30,7 @@ for the active minor.
 | v6.4.x | Staging minor → long reactive minor | **v6.4.86** (closeout cut at .85; .86 the post-closeout sandhi fold) |
 | v6.5.x | Perf / quality: IR substrate, regalloc, SIMD register residency, `: stack` enums | **v6.5.73** (no `.74` — cut in error and re-cut as v6.6.0) |
 | v6.6.x | Value-form `Result`, then repair; the tooling tail (manifest, distlib, `[embed]`) | **v6.6.20** (the closeout, 2026-10-07) |
+| v6.7.x | The language minor (traits, `dyn`, tuples, `const fn`, `bool`, inline arrays and enums, `f32`), its repairs, the stdlib and test-suite passes | **v6.7.24** (the closeout, 2026-12-19) |
 | v6.7.x | **ACTIVE** — the language minor; see [roadmap.md](roadmap.md) | — (opened v6.7.0, 2026-10-07) |
 
 Close numbers are the per-minor max `## [6.Y.N]` heading of the CHANGELOG. **When v6.7.x closes:** add its close
@@ -48,7 +49,10 @@ where these arcs sit around it is decided at the v6.7.x close.
 **Placed at 6.8.0** (the first release after v6.7.x): [inlined struct returns and float locals in registers](issues/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/2026-10-22-pam-nullok-empty-password-authenticates.md)
 (the user, 2026-10-22, at the 6.7.18 audit). Both stay at 6.8.0, ahead of the RISC-V
-platform work (the user, 2026-12-19: "Keep it at 6.8.0").
+platform work (the user, 2026-12-19: "Keep it at 6.8.0"). Placed there by the 6.7.x closeout, each the agent's default until the user
+says otherwise: [`(h).e` keeps a struct's first word](issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md),
+[what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md) and
+[three refactors that change the compiler's bytes](issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md).
 
 ### The DCE compaction arc
 

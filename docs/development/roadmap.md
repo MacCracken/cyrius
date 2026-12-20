@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.23** (2026-12-19) — repair release 5: an enum that carries its data inline (`enum E: union`, with `match`, JSON and `#derive(Debug)`), 21 issues, `f32` as a full type, sigil 3.14.9 refolded; 13 lanes over four waves; no ledger id spent · cycc **2,509,040 B** · `cycc-native-aarch64` **2,815,704 B** · **922** `.tcyr`, **572** in `crossos/` · **113** `lib/*.cyr` · **719** shell gates under `tests/gates/<bucket>/` · api-surface **6,919** · `release-gate.sh` GREEN on `c0e8e3dbc`: check.sh 723 / 723 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi on the whole corpus
+**Current head: v6.7.24** (2026-12-19) — the v6.7.x closeout: bayan 1.11.7 and niyama 1.2.3 refolded, one `hash_str`, the backlog placed; no ledger id spent · cycc **2,509,040 B** · `cycc-native-aarch64` **2,815,704 B** · **922** `.tcyr`, **572** in `crossos/` · **113** `lib/*.cyr` · **719** shell gates under `tests/gates/<bucket>/` · api-surface **6,919** · `release-gate.sh` GREEN on `7d2b033fe`: check.sh 723 / 723 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -53,7 +53,7 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 | 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
 | 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) — all three ✅ shipped |
 | 6.7.23 | repair release 5: the data-carrying enum variants proposal and the issues no release held (the user, 2026-12-18) — ✅ shipped |
-| closeout | **after 6.7.23** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
+| 6.7.24 | the closeout: the checklist ([cycle-discipline.md](cycle-discipline.md)), its ledger entry, and the refold of bayan and niyama — ✅ shipped. v6.7.x is closed; 6.8.0 is next ([roadmap_6.md](roadmap_6.md)) |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
 release runs its lanes in waves, at most two `src/` lanes at a time. Each lane owns its files, and a cross-lane hunk
@@ -91,7 +91,7 @@ Sized from every open issue and the three remaining features (the 6.7.x release-
 
 6.7.19 — repair release 1 after the audit — ✅ shipped: its record (the decisions D1 – D9 and the agent defaults a1 – a13, the eight wave-1 lanes and the refold, the four integration waves, CYRIUS-2026-0051 – 0054, the twelve folds) is CHANGELOG [6.7.19], one line in [completed-phases.md](completed-phases.md); its resolved issues are in [issues/archived/](issues/archived/).
 
-### 6.7.20 – 6.7.23 — repair releases 2 – 5, then the closeout (number open)
+### 6.7.20 – 6.7.24 — repair releases 2 – 5, then the closeout
 
 The user, 2026-12-11: ".20-.22 will do the same thing, pickup two proposed items and repair 25-30 issues" — each release picks two proposals from [proposals/](proposals/) and repairs 25 – 30 issues from the open queue, fixing what
 its lanes meet and filing at most five finds for a later one (the user, 2026-12-12: "gain ground on the open issues do
@@ -139,6 +139,8 @@ log; and the refold of sigil 3.14.9. 13 lanes over four waves. Five issues filed
 place: [what an indirect call does not judge](issues/2026-12-19-an-indirect-call-judges-only-a-by-value-struct-argument.md) and
 [a struct field after parentheses](issues/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md).
 
+**6.7.24** ✅ shipped 2026-12-19 ([CHANGELOG [6.7.24]](../../CHANGELOG.md)): the closeout, v6.7.x's last release.
+
 **The stdlib pass and the test-suite pass, before the closeout** (the user, 2026-12-12: "where the stdlib and
 test-suite passes go on the roadmap - before closeout of 6.7.x"). Each phase runs as lanes beside its release's two
 proposals and 25 – 30 issues; the issues a phase absorbs count toward that release's 25 – 30, and their Placement lines
@@ -160,7 +162,7 @@ load stated.
 | P3 print + walk syscalls | ✅ 6.7.22 | the print helpers (one write on the short path); the fs lister / walker (`audit_walk`'s folded in, every name kept); chrono + the syscalls leaf | stdout / stderr byte-identical (golden rows); walking tests/ issues no stat / readlink; every walk returns the parent's list on all four hosts | the coarse epoch clock; the monotonic clock |
 | P4 algorithmic hot spots | ✅ 6.7.22 (the Unicode bound holds for ASCII and Latin-1 text; `fmt/int_small` is 1.2x, `int_large` 2.4x) | the regex engine (one pass, no module globals, the code-point mode); unicode normalize / casefold; keccak; `fmt_int_buf` | `a*b` over 4 KB from 10.6 s to < 10 ms and linear; NFC / NFKC on 64 KB ≤ 5 ms and ≤ 2× heap; keccak ≥ 1.5×; fmt int ≥ 1.3×; outputs identical | bote's quadratic regex; keccak's rho-pi division |
 | P5 include weight | ✅ 6.7.22 (D2: the ws includes stay; this repo's `[deps]` stdlib is lighter) | `ws.cyr` / `ws_server.cyr`'s fold includes; this repo's `[deps]` stdlib | `include "lib/ws.cyr"` ~69 ms / 132 KB (today 401 ms / 1.0 MB); ws_server < 150 ms; ws tests identical | — |
-| P6 after-bench + consolidations | the closeout | every P0 row re-run; one agnos-or-other fatal-exit helper; hashmap_fast's FNV twin | no row slower than its baseline beyond its spread; the figures in the closeout's CHANGELOG | — |
+| P6 after-bench + consolidations | ✅ 6.7.24 (150 rows, none slower beyond its spread; the shared fatal exit changes the compiler: [6.8.0](issues/2026-12-19-three-refactors-that-change-the-compilers-bytes.md)) | every P0 row re-run; one agnos-or-other fatal-exit helper; hashmap_fast's FNV twin | no row slower than its baseline beyond its spread; the figures in the closeout's CHANGELOG | — |
 
 *Test-suite pass* — coverage and tests that are demonstrably correct (745 `.tcyr`, 607 gates, 17 fuzz, 19 bench at the
 open). None of it changes what compiles or what a program does.

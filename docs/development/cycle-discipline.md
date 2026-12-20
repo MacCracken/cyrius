@@ -117,6 +117,33 @@ floor, a re-triage that keeps re-pinning the same item).
 - Follow-ups spawned: <issues / patches>
 -->
 
+### v6.7.x → v6.8.0 closeout — 2026-12-19 (ran 6.7.24)
+
+- **How it ran**: one light pass an item, by one agent, with the gate run once on the commit. No audit campaign.
+- **Gates**: GREEN on `7d2b033fe`: check.sh 723 / 723 and the driver 128 / 128, 0 SKIPs · stub sweep 0 VACUOUS · 1,366 gate
+  mutants, all killed · ecb / ach / cass / pi `SELFHOST_OK` + `LIBTEST_OK` on 922 of 922 files · self_compile 556 ms · cycc 2,509,040 B
+- **The minor in figures** (6.6.20 → 6.7.23, read from the tags): cycc 1,575,984 → 2,509,040 B · `cycc-native-aarch64` 1,325,704 →
+  2,815,704 B · `.tcyr` 506 → 922 (`crossos/` 215 → 572) · shell gates 411 → 719 · `lib/*.cyr` 106 → 113 · api-surface 5,827 → 6,919 ·
+  24 releases, 4,038 commits · issues archived 452 → 1,341 · open proposals 2 → 0.
+- **Heap map**: 114 regions, 0 overlaps (123 at 6.6.20). No cap under pressure: the compiler's build uses 7,204 of 131,072 fns,
+  31,507 of 1,048,576 fixups and 162,833 of 2,097,152 bytes of string data.
+- **Dead code**: 82 fns / 12,600 B on x86 (52 / 10,597 at 6.6.20); aarch64 158 / 42,500, PE 83 / 12,712, x86 macOS 95 / 15,444, arm64
+  macOS 168 / 46,128, cx 160 / 43,771. `dead_code_floor.sh` names each one. Two candidates found by earlier lanes wait for 6.8.0,
+  since removing them changes the compiler.
+- **Refactor**: one `hash_str` (it was in two maps). The shared fatal exit did not pass the byte-identical rule: lib/vec.cyr is in the
+  compiler.
+- **Code review, cleanup**: clean; 37 stale issue paths in comments, 20 dead links, one 279 MB core file in the root.
+- **Security re-scan**: no finding, no id. Read: `exec_feed`, the CLI's own stderr capture (a file in its private directory), `TZDIR`
+  (not read in a privileged process), the TLS refusal log.
+- **Folds**: 13 of 13 files equal their tags. `verify-store.sh`: 29 of 45 slots OK; 16 slots of 6.6.x differ from their tag in
+  `bin/cybs` alone, the same 16 as before this release. Left to the user (`--restore <v>`).
+- **P6 after-bench**: 150 rows against 6.7.21, none slower beyond its spread.
+- **Backlog re-triage**: 13 open, 0 of them 6.7.x: 6.8.0 5 · open by design 6 · the seed-rotation minor 2. Nothing codegen is parked at
+  7.x.
+- **Docs**: vidya at 6.7.23 and its tag; the published skills `writing-cyrius` and `cyrius-language-dev` name the rules 6.7.23 changed
+  (cyrius-agent 0.1.1).
+- **Follow-ups spawned**: one issue, the three refactors, 6.8.0.
+
 ### v6.6.x → v6.7.0 closeout — 2026-10-06 (ran 6.6.20)
 
 > The audit figures below are from the closeout audit at `e696746d` (the 6.6.20 slot open); the merged-tree

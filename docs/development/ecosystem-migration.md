@@ -32,6 +32,21 @@ does or builds; never a per-repo worklist.*
 
 ## 6.7.x — the language minor
 
+### 6.7.24
+
+The v6.7.x closeout. Nothing stops compiling, and a value changes only for a program that gives `lib/bayan.cyr`'s markdown text that
+is not UTF-8, or letters Unicode 18.0.0 added.
+
+#### `lib/bayan.cyr` 1.11.7 — markdown reads Unicode 18.0.0 and strict UTF-8 (the fold of the stdlib's 6.7.23 change, D6 and D7)
+
+- An overlong form, a surrogate and a value past U+10FFFF are no characters in a link label, beside an emphasis delimiter or at
+  the start of an autolink's host: `[` C1 81 `]` no longer finds `[a]: /u`. The bytes are written out as before.
+- `lib/niyama.cyr` 1.2.3 answers as 1.2.2 did with cyrius 6.7.23.
+
+#### `hash_str` is in `lib/hashseed.cyr`
+
+- Nothing to do: `lib/hashmap.cyr` includes it. A vendored `lib/` takes both files from the same release, as `cyrius deps` does.
+
 ### 6.7.23
 
 Repair release 5. Most of it changes no program; what follows is what can. The user's decisions are D1 – D33, the a-numbers are
