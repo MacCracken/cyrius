@@ -1,0 +1,7 @@
+# alloc_lock.txt — 6.8.0: the global allocator's spinlock (lib/alloc.cyr _alloc_lock_acquire / _alloc_lock_release)
+# keeps a second thread out of alloc()'s critical section (issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md).
+# The lock's codegen (no fence on x86_64, one in each fn on aarch64) is axis L of
+# tests/gates/concurrency/atomic_acquire_release_lowered.sh, with its own mutants in its header. The row below needs two
+# or more cores: on one, a CAS split into a load and a store breaks only on a preemption between them (0 of 10 runs RED,
+# measured). Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+alloc_lock_cas_split lib/alloc.cyr _alloc_lock_acquire "    while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }\n" => "    while (load64(&_alloc_lock) != 0) { }\n    store64(&_alloc_lock, 1);\n" -> memory/alloc_thread_safe.tcyr "no block clobbered by an overlapping concurrent alloc"

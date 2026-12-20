@@ -150,14 +150,14 @@ var _fl_lock = 0;
 
 # Acquire the freelist spinlock (busy-wait until the 0→1 CAS wins).
 #
-# ⚠ NO `atomic_fence()` here, unlike alloc.cyr's twin — and that is a correction,
-# not an omission. `atomic_cas` carries ACQUIRE-RELEASE ordering on BOTH arches
-# since the aarch64 atomics-barrier bug/v6.1.38 (x86 `lock cmpxchg` is seq-cst; aarch64 uses ldaxr/stlxr),
-# so an acquire fence after a winning CAS is pure cost. alloc.cyr:59 still calls it
-# "a cheap near-no-op": measured on this hardware, `atomic_fence()` is ~22 ns — an
-# out-of-line call emitting `mfence`, about 2× the whole CAS, and 83 % of the cost
-# of the lock. Fenced both sides the alloc/free pair costs 142.6 ns against 25.4 ns
-# unlocked (5.6×); without the redundant fences, 49.3 ns (1.94×).
+# ⚠ NO `atomic_fence()` here — a correction, not an omission. What orders the lock is
+# atomic_cas itself, as lib/sync.cyr's header puts it: on x86_64 `lock cmpxchg` is a full
+# barrier, and on aarch64 it is ldaxr / stlxr, acquire-release since the aarch64
+# atomics-barrier bug (v6.1.38). A fence after a winning CAS is pure cost: atomic_fence is an
+# out-of-line call emitting `mfence` on x86, measured at ~22 ns, about 2× the whole CAS and
+# 83 % of the cost of the lock. Fenced both sides the alloc/free pair cost 142.6 ns against
+# 25.4 ns unlocked (5.6×); without the redundant fences, 49.3 ns (1.94×). lib/alloc.cyr's lock
+# lost its two x86 fences in 6.8.0 and keeps its aarch64 `dmb ish` pair. CHANGELOG [6.8.0]
 fn _fl_lock_acquire(): i64 {
     #ifdef CYRIUS_ARCH_X86
     while (atomic_cas(&_fl_lock, 0, 1) == 0) { }

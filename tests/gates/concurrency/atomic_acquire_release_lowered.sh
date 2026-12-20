@@ -28,6 +28,16 @@
 #       trip answers 42.
 #   X1  x86_64 (native run): neither fn holds an `mfence` (0F AE F0) or a `call` to atomic_fence;
 #       calibrated the same way (atomic_fence's body: one mfence; _calib: one call). Round trip 42.
+#   L   the global allocator's spinlock (6.8.0, issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md),
+#       in the same probe, which includes lib/alloc.cyr: on x86_64 (native run) neither
+#       _alloc_lock_acquire nor _alloc_lock_release holds an `mfence` or a `call` to atomic_fence
+#       (`lock cmpxchg` is the barrier, and a plain store is a release under TSO); on aarch64 (the A3
+#       run, skipped with it) each `bl`s atomic_fence exactly once and holds no `dmb ish` of its own.
+#       On both, acquire calls atomic_cas once and release atomic_store once, and the lock is taken
+#       and given back with `_threads_active` set (alloc twice, alloc_fork_prepare holds it,
+#       alloc_fork_release frees it). Source: the spin and the store stand outside every #if, each
+#       fence alone under `#ifndef CYRIUS_ARCH_X86` (agent default a6, the form 6.8.1's fail-closed
+#       sweep keeps).
 #   D   the documented ordering: atomic_cas's comment and the stdlib reference's atomic_cas /
 #       atomic_fetch_add rows name aarch64's acquire-release, not a "full memory barrier".
 #   S   source: lib/freelist.cyr's _fl_lock_release is atomic_store_release(&_fl_lock, 0), and
@@ -40,6 +50,12 @@
 # either fn -> X1; `ldar` swapped into atomic_store_release's word -> A3; _fl_lock_release back to
 # `#ifdef CYRIUS_ARCH_AARCH64 atomic_fence(); #endif atomic_store(&_fl_lock, 0)` -> S; the tls
 # acquire fence restored after the loop -> S; either "full memory barrier" claim restored -> D.
+# Axis L's (6.8.0), re-runnable with `cyrius run programs/dev/mutate.cyr tests/gates/concurrency/atomic_acquire_release_lowered.sh`:
+# mutant: alloc_acq_fence_x86 lib/alloc.cyr _alloc_lock_acquire "    #ifndef CYRIUS_ARCH_X86\n    atomic_fence();   # acquire barrier\n" => "    atomic_fence();   # acquire barrier\n    #ifndef CYRIUS_ARCH_X86\n" -> "L x86_64: _alloc_lock_acquire calls atomic_fence"
+# mutant: alloc_rel_fence_x86 lib/alloc.cyr _alloc_lock_release "    #ifndef CYRIUS_ARCH_X86\n    atomic_fence();   # release barrier\n" => "    atomic_fence();   # release barrier\n    #ifndef CYRIUS_ARCH_X86\n" -> "L x86_64: _alloc_lock_release calls atomic_fence"
+# mutant: alloc_acq_fence_a64_gone lib/alloc.cyr _alloc_lock_acquire "    atomic_fence();   # acquire barrier\n" => "" -> "L aarch64: _alloc_lock_acquire calls atomic_fence"
+# mutant: alloc_rel_fence_a64_gone lib/alloc.cyr _alloc_lock_release "    atomic_fence();   # release barrier\n" => "" -> "L aarch64: _alloc_lock_release calls atomic_fence"
+# mutant: alloc_spin_in_ladder lib/alloc.cyr _alloc_lock_acquire "    while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }\n    #ifndef CYRIUS_ARCH_X86\n" => "    #ifndef CYRIUS_ARCH_X86\n    while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }\n" -> "L x86_64: _alloc_lock_acquire calls atomic_cas"
 set -u
 NAME=atomic_acquire_release_lowered
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -54,6 +70,7 @@ cat > "$D/probe.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/atomic.cyr"
+include "lib/alloc.cyr"
 
 var payload = 0;
 var flag = 0;
@@ -157,6 +174,36 @@ fn main(): i64 {
     _kv("fcall_x86_calib=", _calls_x86(ca, wr, fe));
     _kv("fcall_a64_new=", _calls_a64(la, cs, fe));
     _kv("fcall_a64_calib=", _calls_a64(ca, wr, fe));
+    # L: the allocator lock, bounded by the fn after it in lib/alloc.cyr.
+    var aq = &_alloc_lock_acquire;
+    var rl = &_alloc_lock_release;
+    var fp = &alloc_fork_prepare;
+    var st = &atomic_store;
+    var lordered = 0;
+    if (cs < aq && aq < rl && rl < fp) { lordered = 1; }
+    _kv("lordered=", lordered);
+    _kv("mfence_lock=", _mfences(aq, fp));
+    _kv("dmb_lock=", _words(aq, fp, 0xD5033BBF));
+    _kv("fcall_x86_acq=", _calls_x86(aq, rl, fe));
+    _kv("fcall_x86_rel=", _calls_x86(rl, fp, fe));
+    _kv("fcall_a64_acq=", _calls_a64(aq, rl, fe));
+    _kv("fcall_a64_rel=", _calls_a64(rl, fp, fe));
+    _kv("cas_x86_acq=", _calls_x86(aq, rl, cs));
+    _kv("cas_a64_acq=", _calls_a64(aq, rl, cs));
+    _kv("store_x86_rel=", _calls_x86(rl, fp, st));
+    _kv("store_a64_rel=", _calls_a64(rl, fp, st));
+    # Taken and given back as in a threaded program.
+    _threads_active = 1;
+    var p1 = alloc(16);
+    var p2 = alloc(16);
+    var after = _alloc_lock;
+    alloc_fork_prepare();
+    var held = _alloc_lock;
+    alloc_fork_release();
+    _threads_active = 0;
+    var lrt = 0;
+    if (p1 != 0 && p2 >= p1 + 16 && after == 0 && held == 1 && _alloc_lock == 0) { lrt = 1; }
+    _kv("lock_rt=", lrt);
     writer();
     _kv("rt=", reader());
     _kv("rt2=", atomic_load_acquire(&payload));
@@ -206,8 +253,15 @@ if [ -s "$D/cc_a64" ]; then
         want "$D/pa.out" fcall_a64_calib 1 "A3 calibration (_calib's bl atomic_fence)"
         want "$D/pa.out" rt 42 "A3 the filed writer / reader round trip"
         want "$D/pa.out" rt2 42 "A3 atomic_load_acquire of the payload"
+        want "$D/pa.out" lordered 1 "L aarch64 (the lock's fns in source order, after atomic_cas)"
+        want "$D/pa.out" fcall_a64_acq 1 "L aarch64: _alloc_lock_acquire calls atomic_fence (the acquire barrier)"
+        want "$D/pa.out" fcall_a64_rel 1 "L aarch64: _alloc_lock_release calls atomic_fence (the release barrier)"
+        want "$D/pa.out" dmb_lock 0 "L aarch64: the lock holds no dmb ish of its own"
+        want "$D/pa.out" cas_a64_acq 1 "L aarch64: _alloc_lock_acquire calls atomic_cas"
+        want "$D/pa.out" store_a64_rel 1 "L aarch64: _alloc_lock_release calls atomic_store"
+        want "$D/pa.out" lock_rt 1 "L aarch64: the lock taken and given back"
     else
-        echo "SKIP: $NAME axis A3 (aarch64 attribution) — no qemu-aarch64 on this host; A1 / A2 still ran"
+        echo "SKIP: $NAME axes A3 and L's aarch64 half (aarch64 attribution) — no qemu-aarch64 on this host; A1 / A2 still ran"
     fi
 fi
 
@@ -225,6 +279,13 @@ if [ -s "$D/px" ]; then
     want "$D/px.out" fcall_x86_calib 1 "X1 calibration (_calib's call atomic_fence)"
     want "$D/px.out" rt 42 "X1 the filed writer / reader round trip"
     want "$D/px.out" rt2 42 "X1 atomic_load_acquire of the payload"
+    want "$D/px.out" lordered 1 "L x86_64 (the lock's fns in source order, after atomic_cas)"
+    want "$D/px.out" fcall_x86_acq 0 "L x86_64: _alloc_lock_acquire calls atomic_fence (lock cmpxchg is the barrier)"
+    want "$D/px.out" fcall_x86_rel 0 "L x86_64: _alloc_lock_release calls atomic_fence (a plain store is a release under TSO)"
+    want "$D/px.out" mfence_lock 0 "L x86_64: the lock holds an mfence"
+    want "$D/px.out" cas_x86_acq 1 "L x86_64: _alloc_lock_acquire calls atomic_cas"
+    want "$D/px.out" store_x86_rel 1 "L x86_64: _alloc_lock_release calls atomic_store"
+    want "$D/px.out" lock_rt 1 "L x86_64: the lock taken and given back"
 else
     bad "X1: no x86_64 probe binary"
 fi
@@ -244,6 +305,21 @@ nacq=$(grep -c 'atomic_load_acquire(st)' "$D/tn" || true)
 grep -q 'atomic_load(st)' "$D/tn" && bad "S: _tn_ca_load_into still reads the state with a plain atomic_load"
 grep -q 'atomic_fence()' "$D/tn" && bad "S: _tn_ca_load_into still calls atomic_fence()"
 
+# ── L (source): the form 6.8.1's fail-closed sweep keeps ──────────────────────────────────
+# depth FILE TEXT — the #if nesting depth at the first line of FILE holding TEXT (empty: none).
+depth() { awk -v t="$2" 'index($0, t) && !done { print d + 0; done = 1 } /^[ \t]*#if/ { d++ } /^[ \t]*#endif/ { d-- }' "$1"; }
+body lib/alloc.cyr _alloc_lock_acquire > "$D/aq"
+body lib/alloc.cyr _alloc_lock_release > "$D/rl"
+[ "$(depth "$D/aq" 'while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }')" = 0 ] \
+    || bad "L source: _alloc_lock_acquire's spin is not outside every #if (a target outside the ladder would get no lock)"
+[ "$(depth "$D/rl" 'atomic_store(&_alloc_lock, 0);')" = 0 ] \
+    || bad "L source: _alloc_lock_release's store is not outside every #if (a target outside the ladder would never free the lock)"
+for f in aq:_alloc_lock_acquire rl:_alloc_lock_release; do
+    n=$(grep -c 'atomic_fence()' "$D/${f%%:*}" || true)
+    g=$(grep -B1 'atomic_fence()' "$D/${f%%:*}" | grep -c '^ *#ifndef CYRIUS_ARCH_X86$' || true)
+    [ "$n" = 1 ] && [ "$g" = 1 ] || bad "L source: ${f##*:}'s atomic_fence() is not one call alone under \`#ifndef CYRIUS_ARCH_X86\` ($n call(s), $g so guarded)"
+done
+
 # ── D: the documented ordering ─────────────────────────────────────────────────────────
 # 6.7.20 (met beside the issue): atomic_cas's comment said "Full memory barrier on both arches" and
 # docs/stdlib-reference.md said "full memory barrier" for atomic_cas and atomic_fetch_add, while the
@@ -257,4 +333,4 @@ grep -qi 'full memory barrier)' "$D/rows" && bad "D: docs/stdlib-reference.md ca
 grep -c 'Acquire-release on aarch64' "$D/rows" | grep -qx 2 || bad "D: the atomic_cas / atomic_fetch_add rows do not name aarch64's acquire-release ordering"
 
 [ "$fail" = 0 ] || exit 1
-echo "PASS: $NAME — atomic_load_acquire / atomic_store_release are ldar / stlr on aarch64 (ELF + Mach-O), carry no fence on x86_64, the freelist / tls fenced halves use them, and atomic_cas / atomic_fetch_add are documented acquire-release on aarch64 (6.7.20)"
+echo "PASS: $NAME — atomic_load_acquire / atomic_store_release are ldar / stlr on aarch64 (ELF + Mach-O), carry no fence on x86_64, the freelist / tls fenced halves use them, and atomic_cas / atomic_fetch_add are documented acquire-release on aarch64 (6.7.20); the allocator lock has no fence on x86_64 and one in each half on aarch64 (6.8.0)"

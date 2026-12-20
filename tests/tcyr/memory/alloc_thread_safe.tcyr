@@ -4,11 +4,17 @@
 # Distinct from thread_safety.tcyr: that test wraps every container
 # mutation in an EXTERNAL mutex, so only one worker is ever inside
 # alloc() at a time — it never exercises concurrent allocation. THIS
-# test calls the BARE global alloc()/default_alloc() from 4 worker
+# test calls the BARE global alloc()/default_alloc() from 8 worker
 # threads with NO external serialization, which is exactly the race
 # the v6.0.64 alloc-lock closes (issue
 # 2026-06-04-cyrius-global-allocator-not-thread-safe: concurrent
 # alloc corrupts memory — ~5000 corruptions across 4 threads).
+#
+# 6.8.0, when the lock lost its two x86 fences
+# (issues/2026-12-19-the-allocator-lock-keeps-two-x86-fences.md): 8
+# threads, from 4, held until all have started, in 4 rounds. A lock whose
+# CAS is a load and a store is RED here: the declared mutant
+# alloc_lock_cas_split in tests/data/mutants/alloc_lock.txt. CHANGELOG [6.8.0]
 #
 # Mechanism under test (issue "Root cause"):
 #   1. bump-pointer race — two threads read _heap_ptr=X, both return
@@ -21,7 +27,9 @@
 # nonzero sentinel in EVERY word. After join, main re-reads every word
 # of every block and asserts the sentinel survived. If any two blocks
 # overlapped, at least one block's sentinel is clobbered → caught.
-# Total ~2 MB forces heap growth, so the grow path is exercised too.
+# Total ~8 MB (4 rounds x 8 threads x 1000 x 256 B): inside the first
+# heap chunk on Linux and macOS (256 MB) and Windows (16 MB), so the grow
+# path (2.) is not reached here.
 #
 # See CHANGELOG [6.0.64].
 
@@ -34,22 +42,42 @@ include "lib/syscalls.cyr"
 include "lib/atomic.cyr"
 include "lib/thread.cyr"
 
-var _AT_THREADS = 4;
+var _AT_THREADS = 8;
+var _AT_ROUNDS = 4;       # alloc phases, each with _AT_THREADS fresh threads
 var _AT_PER = 1000;       # allocs per thread
 var _AT_BLK = 256;        # bytes per block (8-byte-word stamped)
-var _at_ptrs = 0;         # base of the N*K pointer-record array
+var _at_ptrs = 0;         # base of the ROUNDS*N*K pointer-record array
+var _at_round = 0;        # the alloc phase running (set before its threads start)
 var _at_dflt = 0;         # base of the N default_alloc()-result array
+var _at_ready = 0;        # workers started in this phase (_at_start)
 
-# Globally-unique nonzero sentinel for thread t's i-th block.
+# Globally-unique nonzero sentinel for thread t's i-th block (t counts
+# across rounds: round r's thread k is r * _AT_THREADS + k).
 fn _at_sentinel(t, i): i64 {
     return (t * _AT_PER + i) + 1;
+}
+
+# Hold each worker until all _AT_THREADS have started, so they allocate
+# AT ONCE: a thread finishes its 1000 allocations in about the time the
+# next one takes to start. Measured on two cores against a lock whose CAS
+# is a load and a store (the declared mutant): RED in 8 of 20 runs with no
+# hold and one round, 17 of 20 with the hold, 40 of 40 with the hold and
+# 4 rounds. On ONE core no run went RED: there only a preemption between
+# that load and store breaks the lock. Not where thread_create runs the
+# body inline (THREADS_CONCURRENT 0): the first worker would wait for ever.
+fn _at_start(): i64 {
+    atomic_fetch_add(&_at_ready, 1);
+    if (THREADS_CONCURRENT == 0) { return 0; }
+    while (atomic_load(&_at_ready) < _AT_THREADS) { }
+    return 0;
 }
 
 # Worker: K concurrent bare alloc() calls. Stamp every word of each
 # block with its unique sentinel, then record the pointer. No external
 # mutex — relies entirely on alloc()'s internal lock.
 fn _at_alloc_worker(arg): i64 {
-    var tid = arg;
+    var tid = _at_round * _AT_THREADS + arg;
+    _at_start();
     var i = 0;
     while (i < _AT_PER) {
         var p = alloc(_AT_BLK);
@@ -65,9 +93,27 @@ fn _at_alloc_worker(arg): i64 {
     return 0;
 }
 
+# Start _AT_THREADS threads on `fp`, thread t given t, then join them all.
+fn _at_run(fp): i64 {
+    var hs = alloc(_AT_THREADS * 8);
+    _at_ready = 0;
+    var t = 0;
+    while (t < _AT_THREADS) {
+        store64(hs + t * 8, thread_create(fp, t));
+        t = t + 1;
+    }
+    t = 0;
+    while (t < _AT_THREADS) {
+        thread_join(load64(hs + t * 8));
+        t = t + 1;
+    }
+    return 0;
+}
+
 # Worker: hammer default_alloc() concurrently (the lazy-init race).
 fn _at_dflt_worker(arg): i64 {
     var tid = arg;
+    _at_start();
     var i = 0;
     var last = 0;
     while (i < 200) {
@@ -79,24 +125,21 @@ fn _at_dflt_worker(arg): i64 {
 }
 
 fn test_concurrent_alloc_no_overlap() {
-    test_group("4-thread concurrent bare alloc() — no overlap, no corruption");
+    test_group("8-thread concurrent bare alloc() — no overlap, no corruption");
     # Pre-allocate the record array single-threaded (before spawn).
-    _at_ptrs = alloc(_AT_THREADS * _AT_PER * 8);
-    var t0 = thread_create(&_at_alloc_worker, 0);
-    var t1 = thread_create(&_at_alloc_worker, 1);
-    var t2 = thread_create(&_at_alloc_worker, 2);
-    var t3 = thread_create(&_at_alloc_worker, 3);
-    thread_join(t0);
-    thread_join(t1);
-    thread_join(t2);
-    thread_join(t3);
+    _at_ptrs = alloc(_AT_ROUNDS * _AT_THREADS * _AT_PER * 8);
+    _at_round = 0;
+    while (_at_round < _AT_ROUNDS) {
+        _at_run(&_at_alloc_worker);
+        _at_round = _at_round + 1;
+    }
 
     # Verify: no alloc returned 0, and every word of every block still
     # holds that block's unique sentinel (no overlapping write).
     var zero_ptrs = 0;
     var clobbered = 0;
     var t = 0;
-    while (t < _AT_THREADS) {
+    while (t < _AT_ROUNDS * _AT_THREADS) {
         var i = 0;
         while (i < _AT_PER) {
             var p = load64(_at_ptrs + (t * _AT_PER + i) * 8);
@@ -122,16 +165,9 @@ fn test_concurrent_alloc_no_overlap() {
 }
 
 fn test_concurrent_default_alloc() {
-    test_group("4-thread concurrent default_alloc() — single published allocator");
+    test_group("8-thread concurrent default_alloc() — single published allocator");
     _at_dflt = alloc(_AT_THREADS * 8);
-    var t0 = thread_create(&_at_dflt_worker, 0);
-    var t1 = thread_create(&_at_dflt_worker, 1);
-    var t2 = thread_create(&_at_dflt_worker, 2);
-    var t3 = thread_create(&_at_dflt_worker, 3);
-    thread_join(t0);
-    thread_join(t1);
-    thread_join(t2);
-    thread_join(t3);
+    _at_run(&_at_dflt_worker);
 
     var a0 = load64(_at_dflt + 0);
     var same = 1;
