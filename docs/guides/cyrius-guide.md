@@ -7725,10 +7725,11 @@ parse — and through 6.7.24 `distlib` failed it: `the generated bundle does not
 defect in the bundle`, exit 1 (or, for a qualified `Err.E_BAD` of the base's enum, which stops the
 compile without naming a symbol, the sidecar verify's `... and no symbol is missing — sidecar NOT
 written`). Now a profile that compiles alone is checked exactly as before (its bundle, sidecar,
-output and verdict unchanged). One whose verify or self-check fails alone — a verify that stops on a
-compile naming no symbol, or one that leaves names undefined with a bundle that does not compile
-alone — is checked again behind the base bundle, the way a consumer compiles
-it: the verify with `dist/<pkg>.cyr` and its sidecar's leaves in the unit, then the self-check with
+output and verdict unchanged — save a call of an `[embed]` accessor its base bundle carries, noted
+rather than refused; see *Bundles*). One whose verify or self-check fails alone — a verify that
+stops on a compile naming no symbol, or one that leaves names undefined with a bundle that does not
+compile alone — is checked again behind the base bundle, the way a consumer compiles it: the verify
+with `dist/<pkg>.cyr` and its sidecar's leaves in the unit, then the self-check with
 `include "dist/<pkg>.cyr"` first. If that compiles it passes, its sidecar and requires block naming
 only the leaves it adds beyond `dist/<pkg>.deps`, and one line, indented two spaces, says so:
 `dist/<pkg>-<P>.cyr does not compile alone: checked behind the base bundle dist/<pkg>.cyr (written by
