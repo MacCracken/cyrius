@@ -263,6 +263,9 @@ fn _pf_ty(S, a, e): i64 {
     a = _ie_unparen(S, a, e);
     e = _ie_pe;
     if (a >= e) { return 0; }
+    # 6.8.0: a head in parentheses with no pointer arithmetic after it is `_hl_pchain`'s own reading (`_hl_ppchain`),
+    # read once — through `_hl_psid` first it was read twice at each level of nesting. CHANGELOG [6.8.0]
+    if (TOKTYP(S, a) == 10) { if (_hl_addop(S, a, e) < 0) { return _hl_pchain(S, a, e); } }
     var t = _hl_psid(S, a, e);
     if (t > 0) { _hl_cp = 1; return t; }
     if (TOKTYP(S, a) == 8) {   # `*E`, E a `*S`: the struct value
@@ -270,13 +273,6 @@ fn _pf_ty(S, a, e): i64 {
         if (t <= 0) { t = _hl_hstr(S, a + 1, e); }   # 6.8.0 (a13): `*u` of a `Str` handle
         _hl_cp = 0;
         return t;
-    }
-    if (TOKTYP(S, a) == 10) {
-        var c = _call_close(S, a);
-        if (c + 1 >= e) { return 0; }
-        t = _pf_ty(S, a, c + 1);
-        if (t <= 0) { return 0; }
-        return _hl_psteps(S, t, _hl_cp, c + 1, e);
     }
     return _hl_pchain(S, a, e);
 }

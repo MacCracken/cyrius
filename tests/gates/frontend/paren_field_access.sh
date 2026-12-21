@@ -86,6 +86,10 @@
 # mutant: M-DR4 src/frontend/parse/fn/def.cyr _gs_cb_carr "    if (TOKTYP(S, a) == 8) {" => "    if (TOKTYP(S, a) == 0) {" -> "GDR8 "
 # mutant: M-DR5 src/frontend/parse/fn/def.cyr _gs_cfv_by "    return p;" => "    return 1 - p;" -> "GPD1 "
 # mutant: M-DR6 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }" => "        if (_gs_nm_stars(S, fi, b, 1) == 1) { return 1; }" -> "GDR6 "
+# mutant: M-PC1 src/frontend/parse/decl/handle.cyr _hl_pchain "{ if (ko < 0) { return _hl_ppchain(S, b, e); } }" => "{ if (ko < 0) { return 0; } }" -> "PD1 "
+# mutant: M-PC2 src/frontend/parse/decl/handle.cyr _hl_cw "{ if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }" => "{ if (ko < 0) { return 0; } }" -> "PD9 "
+# mutant: M-PC3 src/frontend/parse/decl/handle.cyr _hl_psrc "{ if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }" => "{ if (_icall_open_at(S, a) < 0) { return 0; } }" -> "PD8 "
+# mutant: M-PC4 src/frontend/parse/decl/handle.cyr _hl_ppchain "    if (c + 1 == e) { return _pf_ty(S, b, e); }" => "    if (c + 1 == e) { return 0; }" -> "PD10 "
 # mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
@@ -811,6 +815,63 @@ esrc GDK5 'fn gg<T>(h: *T): i64 { var y = h; return rdb(*y) + 40; } fn main(): i
 refused GDK5 "<source>:13:46: $GDK" "regression: rdb(*y) of an untyped var y = h;"
 esrc GDK6 'fn gg<T>(h: *T): i64 { var f = |h| rdb(*h); return 40; } fn main(): i64 { return 42; } syscall(60, main());'
 refused GDK6 "<source>:13:40: $GDK" "regression: |h| rdb(*h), the closure's own h"
+# PD (6.8.0, met beside a19; 6.7.14's D24 (a)): A CHAIN AFTER A HEAD IN PARENTHESES IS A POINTER SOURCE AS UNWRAPPED —
+# `*(b).v` is `*b.v`. The typed-pointer reader every dereference, pointer source and `Str` handle consumer asks
+# (`_hl_pchain`, parse/decl/handle.cyr) read a chain only from a name or a call, so with `v: *H` the wrapped spellings
+# were typed as an untyped word: PD1 / PD3 / PD7 / PD9 bound a handle to H's first word (SIGSEGV, 139), PD2 / PD8 stored
+# a word (49; PD2 with a false *assigning non-pointer to typed pointer*), PD4 / PD5 / PD6 were refused, PD10 (`*(w).s`
+# of a `Str` field) bound the data pointer, PD11 (`rdb(*(b).v)` in a generic) bound i64, and PDK1 / PDK2 compiled a
+# `*H` into a `*Q` / an H into a Q where `b.v` is refused. Each now reads as its unwrapped spelling (`_hl_ppchain`: the
+# head typed as `_pf_ty` types it, then its steps; `_hl_cw` and `_hl_psrc` let a head in parentheses through). PDA the
+# crossos values file. Measured before (the a19 commit 0226d02b5 and its compiler, this gate): RED PD1-PD11, PDK1,
+# PDK2, PDA on every leg.
+PDH='include "lib/alloc.cyr"
+include "lib/str.cyr"
+struct H { x: i64; y: i64; z: i64; }
+struct Q { a: i64; b: i64; c: i64; d: i64; }
+struct QB { v: *H; pp: **H; k: i64; }
+struct W { s: Str; k: i64; }
+struct PBox<T> { v: *T; k: i64; }
+fn take(h: H): i64 { return h.z; }
+fn takeq(p: *Q): i64 { return p.a; }
+fn mk(): H { var h: H = H { 7, 7, 9 }; return h; }
+fn rdb<T>(x: T): i64 { return x.z; }
+'
+PDM='fn main(): i64 { var h: H = H { 1, 1, 2 }; var hp: *H = &h; var b: QB; b.v = &h; b.pp = &hp; b.k = 0; return f(b, &b); } syscall(60, main());'
+psrc() { printf '%sfn f(b: QB, pb: *QB): i64 { %s }\n%s\n' "$PDH" "$2" "$PDM" > "$T/$1.cyr"; }
+psrc PD1 'var y: H = *(b).v; var u: H = *((b)).v; var w: H = *(*pb).v; var q: H = *(pb).v; return y.z + u.z + w.z + q.z + 34;'
+runs PD1 42 "var y: H = *(b).v; *((b)).v; *(*pb).v; *(pb).v (139 before)"
+psrc PD2 'var y: H = mk(); y = *(b).v; return y.z + 40;'
+runs PD2 42 "y = *(b).v; (49 and a false warning before)"
+for leg in $(legs); do
+    if grep -q '^warning' "$T/PD2.$leg.err"; then bad "PD2 ($leg): a warning: $(grep '^warning' "$T/PD2.$leg.err" | head -1)"; fi
+done
+psrc PD3 'return take(*(b).v) + 40;'
+runs PD3 42 "take(*(b).v), a by-value H (139 before)"
+psrc PD4 'return (*(b).v).z + (*(*pb).v).y + 39;'
+runs PD4 42 "(*(b).v).z, (*(*pb).v).y (refused 'not a struct' before)"
+psrc PD5 'var g: H = H { 5, 5, 2 }; *(b).v = g; return b.v.x + 37;'
+runs PD5 42 "*(b).v = g; stores the whole H (refused before)"
+psrc PD6 'var y: H = gh(b); return y.z + 40; } fn gh(b: QB): H { return *(b).v;'
+runs PD6 42 "return *(b).v; from a : H fn (refused before)"
+psrc PD7 'var y: H = *((b).v + 0); var u: H = *((b).v); return y.z + u.z + 38;'
+runs PD7 42 "*((b).v + 0), *((b).v) (139 before)"
+psrc PD8 'var l: H = mk(); l = (b).v; return l.z + 40;'
+runs PD8 42 "l = (b).v; copies the H it points at, as l = b.v; (49 before)"
+psrc PD9 'var y: H = **(b).pp; var q: *H = *(b).pp; return y.z + q.z + 38;'
+runs PD9 42 "**(b).pp, *(b).pp with pp: **H (139 before)"
+printf '%sfn f(w: W, pw: *W): i64 { var t: Str = *(w).s; return str_len(t) + str_len(*(w).s) + (*(*pw).s).len + 33; }\nfn main(): i64 { var w: W; w.s = str_from("abc"); w.k = 0; return f(w, &w); } syscall(60, main());\n' "$PDH" > "$T/PD10.cyr"
+runs PD10 42 "*(w).s, *(*pw).s of a Str field: the header (6.8.0's a13 through a wrap)"
+psrc PD11 'var p2: PBox<H>; p2.v = b.v; p2.k = 0; return gg(p2) + g2(&p2) + 38; }
+fn gg<T>(b: PBox<T>): i64 { return rdb(*(b).v); }
+fn g2<T>(pb: *PBox<T>): i64 { return rdb(*(*pb).v);'
+runs PD11 42 "rdb(*(b).v), rdb(*(*pb).v) in a generic: T = H (a19's forward, its instance)"
+cp tests/tcyr/crossos/paren_chain_pointer_source.tcyr "$T/PDA.cyr"
+runs PDA 0 "tests/tcyr/crossos/paren_chain_pointer_source.tcyr"
+psrc PDK1 'return takeq((b).v) + 41;'
+refused PDK1 "cannot pass '(b).v' to a parameter of a different struct type in a call to 'takeq'" "takeq((b).v), a *H into a *Q: refused as takeq(b.v) is (compiled before)"
+psrc PDK2 'var y: Q = *(b).v; return 40;'
+refused PDK2 "cannot copy '*(b).v' into a variable of a different struct/vector type: 'y'" "var y: Q = *(b).v; refused as *b.v is (compiled before)"
 # GR (6.8.0, met beside a12): 6.7.17's D1 refuses, at the definition, called or not, a use of a T-typed name REBOUND where
 # it sits (`|x| x.z`, `for x in ..`) in a stub's skipped base, at the parser's token in its words (`_rbs_use`); the
 # wrapped spelling was read nowhere, so a never-called stub compiled `|x| (x).z`, `((x)).z`, `(x).m()`, `(x).z;`,

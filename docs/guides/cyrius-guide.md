@@ -3367,7 +3367,12 @@ value in these parentheses is not a struct*, while `((s).cp()).a`, a struct valu
 (6.8.0): a `: Str` method's result or a `Str` field in parentheses — `(u.clone()).len`, `(w.s).len`, `(pw.s).len`,
 `(o.w.s).len`, `(w.s.clone()).len`, `(w.s).eq(u)`, `((*u).clone()).len`, `((w).s).len` — reads as without them, as `(u).len`
 and `(str_from(..)).len` already did; through 6.7.24 each was refused *the value in these parentheses is not a
-struct*. A postfix `?` on that
+struct*. Such a chain is a pointer source as unwrapped too (6.8.0, 6.7.14's D24 (a)): with `v: *H`, `*(b).v`,
+`*((b)).v`, `*(*pb).v` and `*(pb).v` are `*b.v` — `var y: H = *(b).v;`, `y = *(b).v;`, `take(*(b).v)`,
+`(*(b).v).z`, `*(b).v = g;`, `return *(b).v;` and `l = (b).v;` copy the H it points at, `**(b).pp` reads through a
+`pp: **H`, `*(w).s` of a `Str` field is the header, and `takeq((b).v)` into a `*Q` or `var y: Q = *(b).v;` is refused
+as `b.v` is; through 6.7.24 each read the chain as an untyped word (a SIGSEGV, a wrong value, a false refusal, or a
+mismatch that compiled). A postfix `?` on that
 statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
 — when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
 stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation

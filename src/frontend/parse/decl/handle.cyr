@@ -3194,7 +3194,7 @@ fn _hl_pw(S, a, e): i64 {
 # ... of a name or a chain [b, e) (`_hl_pchain`'s shapes): its last step's declared word.
 fn _hl_cw(S, b, e): i64 {
     var ko = _icall_open_at(S, b);   # 6.7.16: a known `&f` callee's, as `_hl_pchain`'s
-    if (TOKTYP(S, b) != 2) { if (ko < 0) { return 0; } }
+    if (TOKTYP(S, b) != 2) { if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }   # 6.8.0: `(b).pp` (`_hl_ppchain`)
     var dot = _hl_lastdot(S, b, e);
     if (dot < 0) {
         if (ko >= 0) {
@@ -3427,7 +3427,7 @@ var _hl_cp = 0;
 fn _hl_pchain(S, b, e): i64 {
     _hl_cp = 0;
     var ko = _icall_open_at(S, b);   # 6.7.16: `fncallN(&f, ..)` / `callptr(&f, ..)` (`_hl_ic_psid`)
-    if (TOKTYP(S, b) != 2) { if (ko < 0) { return 0; } }
+    if (TOKTYP(S, b) != 2) { if (ko < 0) { return _hl_ppchain(S, b, e); } }   # 6.8.0: `(b).v`, a head in parentheses
     var t = 0;
     var p = 0;
     var i = b + 1;
@@ -3457,6 +3457,27 @@ fn _hl_pchain(S, b, e): i64 {
         p = _hl_cp;
     }
     return _hl_psteps(S, t, p, i, e);
+}
+# ⛔ 6.8.0 (met beside AGENT DEFAULT a19) — A CHAIN AFTER A HEAD IN PARENTHESES IS READ AS UNWRAPPED HERE TOO. 6.7.14's
+# D24 (a) makes the wrap transparent (`(b).v` is `b.v`), and the field and method access reads it so (`_paren_field`,
+# 6.7.20's `_pf_ty`), but this reader — the typed-pointer and struct-value typing every dereference, pointer source and
+# `Str` handle consumer asks (`_hl_psid`, `_hl_cw`, `_hl_psrc`, `_hl_hstr_ch`) — read a chain only from a name or a
+# call: with `v: *H`, `var y: H = *(b).v;`, `take(*(b).v)` and `*((b)).v` / `*(*pb).v` bound a handle to H's first
+# word (SIGSEGV), `y = *(b).v;` and `l = (b).v;` stored a word (a wrong value, with a false warning), `(*(b).v).z`,
+# `*(b).v = g;` and `return *(b).v;` were refused, `takeq((b).v)` into a `*Q` and `var y: Q = *(b).v;` compiled where
+# `b.v` is refused, and `*(w).s` of a `Str` field bound its data pointer. The chain [b, e) whose head `( X )` closes at
+# c: X typed as `_pf_ty` types it (a name, a call, a method, a field, `*E` of a `*S`, another head in parentheses), then
+# its steps (`_hl_psteps`); `_hl_cp` as for the unwrapped chain. [b, e) wrapped whole (the head before a last `.`,
+# `_hl_cw`'s and `_hl_hstr_ch`'s `(b)` of `(b).pp` / `(w).s`) is its inside. CHANGELOG [6.8.0]
+fn _hl_ppchain(S, b, e): i64 {
+    if (TOKTYP(S, b) != 10) { return 0; }
+    var c = _call_close(S, b);
+    if (c >= e) { return 0; }
+    if (c + 1 == e) { return _pf_ty(S, b, e); }
+    if (TOKTYP(S, c + 1) != 41) { return 0; }   # `(a + b) * c`: no chain, so no head to type
+    var t = _pf_ty(S, b, c + 1);
+    if (t <= 0) { return 0; }
+    return _hl_psteps(S, t, _hl_cp, c + 1, e);
 }
 # The chain's steps [i, e) — `.field` / `.method(..)` — after a head of struct `t` (`p` 1: a `*T`), read as
 # `_hl_pchain` reads them: the struct at the end, `_hl_cp` its `p`; 0 = no struct. Also `_pf_ty`'s, after a head in
@@ -3508,7 +3529,8 @@ fn _hl_psrc(S, a, e): i64 {
         if (pt > 0) { _hl_dnm = _hl_pnm(S, a, e); _hl_dna = 0 - 1; _hl_pspan(S, a, e); }
         return pt;
     }
-    if (TOKTYP(S, a) != 2) { if (_icall_open_at(S, a) < 0) { return 0; } }   # 6.7.16: `callptr(&f)` (`_hl_ic_psid`)
+    # 6.7.16: `callptr(&f)` (`_hl_ic_psid`); 6.8.0: `(b).v`, a head in parentheses (`_hl_ppchain`)
+    if (TOKTYP(S, a) != 2) { if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }
     if (e == a + 1) { if (GINFN(S) == 1) {
             if (FINDLOCAL(S, TOKVAL(S, a)) >= 0) { return 0; }
             if (_hl_capn(S, TOKVAL(S, a)) == 1) { return 0; }

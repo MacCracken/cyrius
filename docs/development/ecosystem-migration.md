@@ -200,6 +200,17 @@ instance*. A call passing a pointer to a scalar (`gg(&v)`, `gg<i64>(..)`, `&gg`)
 at the forward. Nothing stops compiling, and no program that compiled changes. No file in the cyrius repo or in the
 twelve folded stdlib libraries changes (measured).
 
+#### `*(b).v` is `*b.v`: a chain after parentheses is a pointer source as unwrapped (6.7.14's D24 (a))
+
+With `v: *H` (and `(b)`, `((b))`, `(*pb)`, `(pb)` heads), `var y: H = *(b).v;`, `take(*(b).v)`, `*((b).v + 0)`,
+`**(b).pp` and `*((b).v)` crashed (SIGSEGV: a handle bound to H's first word); `y = *(b).v;` and `l = (b).v;` stored one
+word (`y = ..` with a false *assigning non-pointer to typed pointer*); `*(w).s` of a `Str` field bound its data
+pointer. Each now behaves as its unwrapped spelling. These compile now: `(*(b).v).z`, `*(b).v = g;`, `return *(b).v;`
+(they were refused). These stop compiling, as `b.v` does: a wrapped `*H` passed to a `*Q` parameter (`takeq((b).v)`,
+*cannot pass '(b).v' to a parameter of a different struct type*) and `var y: Q = *(b).v;` (*cannot copy '*(b).v' into a
+variable of a different struct/vector type*) — fix the type, as for `b.v`. No file in the cyrius repo or in the twelve
+folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -1,0 +1,84 @@
+# paren_chain_pointer_source.tcyr — 6.8.0 (met beside AGENT DEFAULT a19). A CHAIN AFTER A HEAD IN PARENTHESES IS A
+# POINTER SOURCE AS UNWRAPPED: `*(b).v` IS `*b.v`.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing lane, older than 6.8.0): 6.7.14's D24 (a) makes the wrap transparent — `(b).v` is
+# `b.v` — and the field access reads it so, but the typed-pointer reader every dereference, pointer source and `Str`
+# handle consumer asks (`_hl_pchain`, parse/decl/handle.cyr) read a chain only from a name or a call. With `v: *H`,
+# `var y: H = *(b).v;`, `take(*(b).v)`, `*((b)).v` and `*(*pb).v` bound a handle to H's first word and crashed (139);
+# `y = *(b).v;` and `l = (b).v;` stored a word (49 here, with a false warning); `**(b).pp` crashed; `*(w).s` of a `Str`
+# field bound its data pointer (a length of 0). Each now reads as its unwrapped spelling (the refusals that read wrong
+# before — `(*(b).v).z`, `*(b).v = g;`, `return *(b).v;` — and the mismatches that compiled: paren_field_access.sh, PD).
+#
+# ⚠ WHY crossos/: each value is a struct copied through a pointer a frame holds — a by-value parameter's field, a
+# pointer parameter's — that every backend lowers on its own; this file runs on pi, ecb, ach and cass at the release
+# gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct H { x: i64; y: i64; z: i64; }
+struct QB { v: *H; pp: **H; k: i64; }
+struct W { s: Str; k: i64; }
+fn take(h: H): i64 { return h.z; }
+fn mk(): H { var h: H = H { 7, 7, 9 }; return h; }
+fn rdb<T>(x: T): i64 { return x.z; }
+
+fn p_decl(b: QB): i64 { var y: H = *(b).v; return y.z; }
+fn p_twice(b: QB): i64 { var y: H = *((b)).v; return y.z; }
+fn p_ptr(pb: *QB): i64 { var y: H = *(*pb).v; return y.z; }
+fn p_pname(pb: *QB): i64 { var y: H = *(pb).v; return y.z; }
+fn p_asg(b: QB): i64 { var y: H = mk(); y = *(b).v; return y.z; }
+fn p_arg(b: QB): i64 { return take(*(b).v); }
+fn p_field(b: QB): i64 { return (*(b).v).y; }
+fn p_store(b: QB): i64 { var g: H = H { 5, 6, 7 }; *(b).v = g; return b.v.x + b.v.y + b.v.z; }
+fn p_ret(b: QB): H { return *(b).v; }
+fn p_arith(b: QB): i64 { var y: H = *((b).v + 0); return y.z; }
+fn p_src(b: QB): i64 { var l: H = mk(); l = (b).v; return l.z; }
+fn p_pp(b: QB): i64 { var y: H = **(b).pp; return y.z; }
+fn p_ppw(b: QB): i64 { var q: *H = *(b).pp; return q.z; }
+fn p_whole(b: QB): i64 { var y: H = *((b).v); return y.z; }
+fn p_gen<T>(b: QB): i64 { return rdb(*(b).v); }
+fn s_decl(w: W): i64 { var t: Str = *(w).s; return str_len(t); }
+fn s_arg(w: W): i64 { return str_len(*(w).s); }
+fn s_field(w: W): i64 { return (*(w).s).len; }
+fn s_ptr(pw: *W): i64 { var t: Str = *(*pw).s; return str_len(t); }
+
+fn run_values(): i64 {
+    var h: H = H { 1, 1, 2 };
+    var hp: *H = &h;
+    var b: QB;
+    b.v = &h;
+    b.pp = &hp;
+    b.k = 0;
+    assert_eq(p_decl(b), 2, "var y: H = *(b).v;");
+    assert_eq(p_twice(b), 2, "var y: H = *((b)).v;");
+    assert_eq(p_ptr(&b), 2, "var y: H = *(*pb).v;");
+    assert_eq(p_pname(&b), 2, "var y: H = *(pb).v; with pb: *QB");
+    assert_eq(p_asg(b), 2, "y = *(b).v;");
+    assert_eq(p_arg(b), 2, "take(*(b).v), a by-value H");
+    assert_eq(p_field(b), 1, "(*(b).v).y");
+    assert_eq(p_arith(b), 2, "*((b).v + 0)");
+    assert_eq(p_src(b), 2, "l = (b).v; copies the H it points at");
+    assert_eq(p_pp(b), 2, "**(b).pp with pp: **H");
+    assert_eq(p_ppw(b), 2, "var q: *H = *(b).pp;");
+    assert_eq(p_whole(b), 2, "*((b).v)");
+    assert_eq(p_gen<i64>(b), 2, "rdb(*(b).v) in a generic body");
+    var r: H = p_ret(b);
+    assert_eq(r.z, 2, "return *(b).v; from a : H fn");
+    assert_eq(p_store(b), 18, "*(b).v = g; stores the whole H");
+    assert_eq(h.z, 7, "the store reached h");
+    var w: W;
+    w.s = str_from("abc");
+    w.k = 0;
+    assert_eq(s_decl(w), 3, "var t: Str = *(w).s; copies the header");
+    assert_eq(s_arg(w), 3, "str_len(*(w).s)");
+    assert_eq(s_field(w), 3, "(*(w).s).len");
+    assert_eq(s_ptr(&w), 3, "*(*pw).s");
+    return 0;
+}
+var z = run_values();
+var r = assert_summary();
