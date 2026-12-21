@@ -275,6 +275,7 @@ refused F13 "a callee with defaults: long is f(..)'s count, short is C15's" "err
 runs F14 "kept: an untyped parameter, 8 bytes into an i64, 0 into a pointer, &e into a \`*E\`" "${F}struct W { w: i64; }\nfn un(x): i64 { return 2; }\nfn iw(x: i64): i64 { return x; }\nfn pe(e: *E): i64 { if (e == 0) { return 1; } return e.t; }\nfn main(): i64 { var e: E; e.t = 3; e.p = 1; var w: W; w.w = 1;\nreturn callptr(&un, e) + fncall1(&un, 5) + callptr(&iw, w) + fncall1(&pe, 0) + callptr(&pe, &e) - 0; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((244 - SKIPS))
+# FLOOR: the rows the 6.8.0 integration counted on the merged tree (332; 244 at the lane): a lost block is RED.
+FLOOR=$((332 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"
