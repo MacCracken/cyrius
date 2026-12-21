@@ -671,6 +671,7 @@ fn _gs_sres_big(S, fi, j): i64 {
     var e = _gs_expr_end(S, j);
     if (_rcv_big(S, _gs_sres(S, fi, _gs_open, j, e)) == 1) { return 1; }
     if (_gs_sval_big(S, j, e) == 1) { return 1; }   # 6.7.17 (D106): a struct value that is no call
+    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }   # 6.8.0: a struct-typed field (`GO.s`, `o.s`)
     return _gs_dx_big(S, fi, j);   # 6.8.0: a dereference of a pointer to a concrete one (`*p` of a `p: *Q`)
 }
 # The struct the expression [lo, hi) results in, as D24 / D27 / D32 read it: a whole call — free, generic (at the

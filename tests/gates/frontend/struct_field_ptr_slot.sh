@@ -60,6 +60,14 @@
 #      D16's words now: E1 a call, E2 named `(mkp3())`, E3 a method's and an operator's, E4 a nested leaf, E5 a generic
 #      struct's `*T` at T = P3, E6 a 16-byte result (rax:rdx), E7 `fncall0(&mkp3)`. Each RED before. Kept: EK1 an
 #      8-byte result keeps its word; EK2 `w.p = mkp3();` copies into the pointee (D14).
+#   G  (met beside a34, pre-existing) the D1 stub scan (6.7.16's D1, the user's) did not read a struct-typed FIELD of a
+#      concrete struct over 8 B as a struct value: `var h: *T = GO.s;`, `var y: T = GO.s;`, `return o.s;` through `: *T`
+#      and `: T`, `return w.o.s;` / `return gpo().s;`, `Bx<T> { GO.s, 1 }` handed the field's FIRST WORD to the T = i64
+#      instance, silently, where a name of the struct (`GL`) makes the generic a stub; and a generic only ever called at
+#      a struct T warned "assigning non-pointer to typed pointer" at its base for `var h: *T = o.s;`. `_gs_sfld_big`
+#      (handle.cyr), asked beside `_gs_sval_big` by `_gs_sres_big` and `_gs_tval_big`: G1-G6 the i64 call refused (*generic
+#      'dg' has no i64 (or other scalar) instance*), G7 the P3-only generic runs with no warning. Each RED before. Kept:
+#      GK1 a T-typed field (`b.v` of a `*Bx<T>`) is no stub; GK2 an 8-byte field keeps its word at T = i64.
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
@@ -88,6 +96,10 @@
 #   the E commit's parent (8a7624c7d, this gate laid over it) -> RED: E1-E7 on every leg (EK1, EK2 green)
 #   M-FE1 `_dsr_lit` exempting the own struct's call again  -> E1
 #   M-FE2 `_dsr_lit` refusing the own struct's value too    -> F1
+#   the G commit's parent (a0a81255c, this gate laid over it) -> RED: G1-G7 on every leg (GK1, GK2 green)
+#   M-FG1 `_gs_tval_big` without `_gs_sfld_big`           -> G3
+#   M-FG2 `_gs_sres_big` without it                       -> G4
+#   M-FG3 `_gs_sfld_big` without the 8-byte test          -> GK2
 # mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "            _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F1 "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, ps, sid, start, ann); }" => "{ return 0; }" -> "F5 "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
@@ -108,6 +120,9 @@
 # mutant: M-FT1 src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "    _tn_once(S, ti);" => "" -> "T1 "
 # mutant: M-FE1 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ return 0; }" -> "E1 "
 # mutant: M-FE2 src/frontend/parse/deref_store.cyr _dsr_lit "{ if (_dsr_isv == 1) { return 0; } }" => "{ }" -> "F1 "
+# mutant: M-FG1 src/frontend/parse/decl/handle.cyr _gs_tval_big "    if (_gs_sfld_big(S, fi, j, _gs_expr_end(S, j)) == 1) { return 1; }" => "" -> "G3 "
+# mutant: M-FG2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_sfld_big(S, fi, j, e) == 1) { return 1; }" => "" -> "G4 "
+# mutant: M-FG3 src/frontend/parse/decl/handle.cyr _gs_sfld_big "    return _rcv_big(S, ft);" => "    return 1;" -> "GK2 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -512,7 +527,49 @@ runs EK1 42 "kept: an 8-byte result keeps its word in a *P1 element, as D14 keep
 esrc EK2 'fn main(): i64 { alloc_init(); var w: W = W { rawq(), 1 }; var w0 = w.p; w.p = mkp3(); return (w.p == w0) * 36 + w.p.x + w.p.y + w.p.z; }'
 runs EK2 42 "kept: w.p = mkp3(); copies into the pointee (6.7.17's D14; a regression row)"
 
-FLOOR=52
+echo "=== G (met): the D1 stub scan reads a struct-typed field of a concrete struct as a struct value ==="
+GH="$FH"'struct Bx<T> { v: T; n; }
+'
+gsrc() { printf '%s%s\nsyscall(60, main());\n' "$GH" "$2" > "$T/$1.cyr"; }
+NI="has no i64 (or other scalar) instance: it uses its type parameter as a struct"
+gsrc G1 'fn dg<T>(x: T): i64 { var h: *T = GO.s; return h; }
+fn main(): i64 { return dg<i64>(1); }'
+refused G1 "24:33: generic 'dg' $NI" "var h: *T = GO.s; at T = i64 (it took the field's first word)"
+gsrc G2 'fn dg<T>(x: T): i64 { var y: T = GO.s; return y; }
+fn main(): i64 { return dg<i64>(1); }'
+refused G2 "24:33: generic 'dg' $NI" "var y: T = GO.s; at T = i64"
+gsrc G3 'fn rg<T>(o: *O): *T { return o.s; }
+fn main(): i64 { var h: *i64 = rg<i64>(&GO); return h; }'
+refused G3 "24:40: generic 'rg' $NI" "return o.s; through a *T return at T = i64"
+gsrc G4 'fn rg<T>(o: *O): T { return o.s; }
+fn main(): i64 { return rg<i64>(&GO); }'
+refused G4 "24:33: generic 'rg' $NI" "return o.s; through a : T return at T = i64"
+gsrc G5 'fn rw<T>(w: *WW): *T { return w.o.s; }
+fn rc<T>(x: T): *T { return gpo().s; }
+fn main(): i64 { var h: *i64 = rw<i64>(&GWW); var k: *i64 = rc(5); return h + k; }'
+rows=$((rows + 1))
+for leg in $(legs); do
+    compile "$leg" G5
+    n=$(grep -c '^error' "$T/G5.$leg.err" || true)
+    if [ "$crc" -ne 0 ] && [ "$n" -eq 2 ] && grep -qF "25:40: generic 'rw' $NI" "$T/G5.$leg.err" \
+       && grep -qF "25:64: generic 'rc' $NI" "$T/G5.$leg.err" && [ ! -s "$T/G5.$leg" ]; then
+        ok "G5 return w.o.s; and return gpo().s; through a *T at T = i64: both refused ($leg)"
+    else bad "G5 ($leg): rc $crc, $n error lines (want 2): $(grep '^error' "$T/G5.$leg.err" | head -2 | tr '\n' ' ')"; fi
+done
+gsrc G6 'fn bl<T>(x: T): i64 { var b: Bx<T> = Bx<T> { GO.s, 1 }; return b.n; }
+fn main(): i64 { return bl<i64>(1); }'
+refused G6 "24:33: generic 'bl' $NI" "a generic struct's T element Bx<T> { GO.s, 1 } at T = i64"
+gsrc G7 'fn dg<T>(o: *O): i64 { var h: *T = o.s; return (h == gs()) * 42; }
+fn main(): i64 { return dg<P3>(&GO); }'
+runs G7 42 "a generic only called at T = P3: var h: *T = o.s; is the field's address, no warning at its base (it warned)"
+gsrc GK1 'fn gv<T>(b: *Bx<T>): T { return b.v; }
+fn main(): i64 { var b: Bx<i64> = Bx<i64> { 40, 2 }; return gv<i64>(&b) + b.n; }'
+runs GK1 42 "kept: a T-typed field b.v of a *Bx<T> through : T is no stub (a regression row)"
+gsrc GK2 'fn g1<T>(x: T): T { return GO.m; }
+fn main(): i64 { return g1<i64>(1) * 14; }'
+runs GK2 42 "kept: an 8-byte field (GO.m, a P1) through : T keeps its word at T = i64 (a regression row)"
+
+FLOOR=61
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once; a struct call into a *S element of its own struct is refused; the D1 stub reads a struct-typed field ($skips legs skipped)"

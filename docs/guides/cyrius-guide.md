@@ -2519,7 +2519,11 @@ struct is sized by its base record, its layout at `T = i64` (`Box<T> { v: T; n; 
 }` 8). The same reader takes a dereference as the struct value it is in every store above (6.8.0), and an inline
 global's value as a local's (6.7.17's D106): `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) with `p: *P3` (or
 `*GP`), `var y: T = GL;`, `y = GL;`, and `var h: *T = *p;` / `= q;` (a struct T takes its address) — `var h: *T =
-*p;` warned *assigning non-pointer to typed pointer* at the base even when every call bound `T = P3`.
+*p;` warned *assigning non-pointer to typed pointer* at the base even when every call bound `T = P3`. And a
+struct-typed FIELD of a concrete struct as the struct value it is (6.8.0): `return o.s;` through `: T` / `: *T`,
+`return w.o.s;`, `return gpo().s;`, `var y: T = GO.s;`, `var h: *T = GO.s;`, `Bx<T> { GO.s, 1 }` (through 6.7.24 the
+`T = i64` instance took the field's first word, and `var h: *T = o.s;` warned at the base); a `T`-typed field (`b.v`
+of a `*Bx<T>`) and a field of 8 bytes or less stay words.
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`

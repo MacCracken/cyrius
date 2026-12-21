@@ -453,6 +453,17 @@ a pointer that outlives the literal. An 8-byte result keeps its word, and `w.p =
 (D14). No file in the cyrius repo but the release's own test rows, and none in the twelve folded stdlib libraries,
 changes (measured).
 
+#### A generic storing or returning a struct-typed field through its type parameter has no scalar instance (met beside a34)
+
+`fn rg<T>(o: *O): *T { return o.s; }` — and `return GO.s;` / `return w.o.s;` / `return gpo().s;` through `: T` or `:
+*T`, `var y: T = GO.s;`, `var h: *T = GO.s;`, `Bx<T> { GO.s, 1 }`, with `s` a struct field over 8 B of a concrete struct
+— is a stub at a scalar T now, as the same spelling with a name of the struct (`return GL;`) already is (6.7.16's D1):
+`rg<i64>(&GO)` is refused at the call (*generic 'rg' has no i64 (or other scalar) instance*), its note naming the value.
+Through 6.7.24 the `T = i64` instance used the field's first word, silently, and `var h: *T = o.s;` warned *assigning
+non-pointer to typed pointer* at the base of a generic only ever called at a struct T (it no longer does). Call it at a
+struct T. A `T`-typed field and a field of 8 B or less keep their word. No file in the cyrius repo but the release's own
+test rows, and none in the twelve folded stdlib libraries, changes (measured).
+
 ---
 
 ## 6.7.x — the language minor
