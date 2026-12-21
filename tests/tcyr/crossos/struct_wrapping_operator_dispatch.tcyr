@@ -1,0 +1,127 @@
+# struct_wrapping_operator_dispatch.tcyr — 6.8.0 (AGENT DEFAULT a17). `+% -% *%` ON A STRUCT CALL ITS OPERATOR FN,
+# AS `+ - *` DO.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing lane beside a11; older than 6.8.0 — 6.7.17's D111): the parse dispatches `+%`,
+# `-%` and `*%` to `S_add` / `S_sub` / `S_mul` exactly as the bare operators (the guide: "alias for bare + - *"), but
+# D111's word-slot judge (`_sop_ctx`) counted only `+ - * /` as dispatching, so a struct over 8 bytes before `+%` was
+# refused as an integer use: `var r: H = h +% h;` said "a struct value cannot be used as an integer - 'h' is the struct
+# 'H'" where `h + h` compiles. Each spelling below was refused (an 8-byte struct's `s +% s` always compiled); each now
+# gives the bare operator's value (the refusals: tests/gates/frontend/struct_operand_binding.sh).
+#
+# ⚠ WHY crossos/: each value is an operator fn's struct result received into a frame — a retptr temp (24 B), rax:rdx
+# (16 B), a generic instance's — that every backend lowers on its own; this file runs on pi, ecb, ach and cass at the
+# release gate, and the gate runs it on aarch64 (qemu), cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct H { a: i64; b: i64; c: i64; }
+struct P { a: i64; b: i64; }
+struct S8 { v: i64; }
+struct B<T> { a: T; b: T; c: T; }
+struct W { n: i64; h: H; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = x.b + y.b; r.c = 7; return r; }
+fn H_sub(x: H, y: H): H { var r: H; r.a = x.a - y.a + 42; r.b = 0; r.c = 7; return r; }
+fn H_mul(x: H, y: H): H { var r: H; r.a = x.a * 2 + y.b; r.b = 0; r.c = 7; return r; }
+fn P_add(x: P, y: P): P { var r: P; r.a = x.a + y.a; r.b = 5; return r; }
+fn P_mul(x: P, y: P): P { var r: P; r.a = x.a * 2; r.b = 5; return r; }
+fn S8_add(x: S8, y: S8): S8 { var r: S8; r.v = x.v + y.v; return r; }
+fn B_add<T>(x: B<T>, y: B<T>): B<T> { var r: B<T>; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn B_mul<T>(x: B<T>, y: B<T>): B<T> { var r: B<T>; r.a = x.a * 2; r.b = 0; r.c = 0; return r; }
+impl H { fn me(self): H { return self; } }
+fn mkh(): H { var r: H; r.a = 21; r.b = 0; r.c = 0; return r; }
+fn takeh(x: H): i64 { return x.a + x.c; }
+fn addw(x: H, y: H): H { return x +% y; }
+fn gadd<T>(v: T, w: T): i64 { var r: T = v +% w; return r.a; }
+fn bypar(hp: H): i64 { var r: H = hp +% hp; return r.a; }
+var gh = H { 21, 0, 0 };
+var gs8 = S8 { 21 };
+var gk: S8 = gs8 +% gs8;   # top level, 8 bytes: compiled before too (a regression row)
+
+fn run_values(): i64 {
+    var h: H;
+    h.a = 21;
+    h.b = 0;
+    h.c = 0;
+    var p: P;
+    p.a = 21;
+    p.b = 0;
+    var bb: B<i64>;
+    bb.a = 21;
+    bb.b = 0;
+    bb.c = 0;
+    var s: S8;
+    s.v = 21;
+    var ph: *H = &h;
+    var w: W;
+    w.n = 0;
+    w.h = h;
+    var r1: H = h +% h;
+    assert_eq(r1.a + r1.c, 49, "var r: H = h +% h; (refused as an integer use before)");
+    var c1: H = h + h;
+    assert_eq(r1.a, c1.a, "h +% h is h + h");
+    var r2: H = h -% h;
+    assert_eq(r2.a, 42, "var r: H = h -% h;");
+    var r3: H = h *% h;
+    assert_eq(r3.a, 42, "var r: H = h *% h;");
+    var r4: H;
+    r4 = h +% h;
+    assert_eq(r4.a, 42, "r = h +% h; (an assignment)");
+    assert_eq(takeh(h +% h), 49, "takeh(h +% h), a by-value argument");
+    assert_eq(bypar(h), 42, "hp +% hp, a by-value parameter");
+    var r5: H = h.me() +% h;
+    assert_eq(r5.a, 42, "h.me() +% h, a method's result");
+    var r6: H = mkh() *% h;
+    assert_eq(r6.a, 42, "mkh() *% h, a call's result");
+    var r7: H = (h) +% (h);
+    assert_eq(r7.a, 42, "(h) +% (h)");
+    var r8: H = gh +% gh;
+    assert_eq(r8.a, 42, "gh +% gh, a global");
+    var r9: H = *ph +% *ph;
+    assert_eq(r9.a, 42, "*ph +% *ph, a dereference of a *H");
+    var ra: H = w.h +% w.h;
+    assert_eq(ra.a, 42, "w.h +% w.h, a struct-typed field");
+    var rp: P = p +% p;
+    assert_eq(rp.a + rp.b, 47, "p +% p, 16 bytes");
+    var rq: P = p *% p;
+    assert_eq(rq.a, 42, "p *% p, 16 bytes");
+    var rb: B<i64> = bb +% bb;
+    assert_eq(rb.a, 42, "bb +% bb, a generic struct");
+    var rc: B<i64> = bb *% bb;
+    assert_eq(rc.a, 42, "bb *% bb, a generic struct");
+    var rd: H = h +% h +% h;
+    assert_eq(rd.a, 63, "h +% h +% h, a chain");
+    var re: H = h *% h *% h;
+    assert_eq(re.a, 84, "h *% h *% h, a chain");
+    var rf: H = h +% h *% h;
+    assert_eq(rf.a, 63, "h +% h *% h, mixed tiers");
+    var rg: H = h -% h +% h;
+    assert_eq(rg.a, 63, "h -% h +% h");
+    var rh: H = (h +% h).me();
+    assert_eq(rh.a, 42, "(h +% h).me()");
+    assert_eq((h +% h).a, 42, "(h +% h).a, a field of the result");
+    var ri: H = addw(h, h);
+    assert_eq(ri.a, 42, "return x +% y; from a struct fn");
+    assert_eq(gadd(h, h), 42, "var r: T = v +% w; at T = H");
+    var rs: S8 = s +% s;
+    assert_eq(rs.v, 42, "s +% s, 8 bytes (compiled before: a regression row)");
+    assert_eq(gk.v, 42, "a top-level 8-byte s +% s (a regression row)");
+    return 0;
+}
+fn run_closure(): i64 {
+    var h: H;
+    h.a = 21;
+    h.b = 0;
+    h.c = 0;
+    var f = || { var r: H = h +% h; return r.a; };
+    assert_eq(fncall0(f), 42, "h +% h in a closure, h captured");
+    return 0;
+}
+alloc_init();
+var z = run_values();
+var z2 = run_closure();
+var r = assert_summary();

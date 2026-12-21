@@ -170,6 +170,16 @@ an untyped position (`var x = *u;`, an untyped parameter) takes the data word, a
 reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
 folded stdlib libraries changes (measured).
 
+#### `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do (a17)
+
+With `fn H_add(x: H, y: H): H` (`H_sub`, `H_mul`) and `H` over 8 bytes, `var r: H = h +% h;`, `r = h -% h;`,
+`take(h *% h)` into an `H` parameter, `(h +% h).a` and a generic's `var r: T = v +% w;` at T = H compile and call the
+operator fn, as `h + h` does; through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'h' is the
+struct 'H'* (an 8-byte struct's `s +% s` always compiled). Nothing stops compiling. Where the result is refused (a word
+slot: `if (h +% h)`, `return h *% h;` from a scalar fn, `h +% h == 1`) the message now names the operator's fn, as for
+`h + h`: *... - 'H_add' returns the struct 'H'*. A saturating or checked operator (`+|`, `+?`, ...) does not dispatch and
+keeps its refusal. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -1317,7 +1317,9 @@ low word and kept the old high word, and a `u128` local initializer stored its v
 halves.
 
 Wrapping ops (`+%` etc.) document intent at the call site that a wrap is
-expected — bytes are identical to the bare operator. Saturating and
+expected — bytes are identical to the bare operator. On a struct, `+% -% *%` call its operator fn as
+`+ - *` do (`var r: H = h +% h;` is `H_add`; 6.8.0, a17 — through 6.7.24 a struct over 8 bytes was
+refused there as an integer). Saturating and
 checked variants compile to calls into `lib/overflow.cyr` helpers
 (`_sat_add_i64`, `_chk_add_i64`, etc.). Checked-panic uses `syscall(60, 57)`;
 exit code 57 is reserved to distinguish overflow panics from POSIX signal
@@ -2561,10 +2563,11 @@ an agent default for the user's review, the struct twin of D24 / D101): an argum
 integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
 struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
-as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
-range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. A whole OVERLOADED-OPERATOR result over 8 bytes is judged there as a method's is (6.8.0; a11, an agent
-default): `if (h + h)`, `while`, `elif`, `switch`, an if-expression's or a `for` condition, `b[h * h]`, a range bound,
+as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as
+`+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a `match` subject (*a struct value cannot be used as
+an integer - …*); through 6.7.16 each passed the first word. A whole OVERLOADED-OPERATOR result over 8 bytes is
+judged there as a method's is (6.8.0; a11, an agent default): `if (h + h)`, `while`, `elif`, `switch`, an
+if-expression's or a `for` condition, `b[h * h]`, a range bound,
 `match h - h`, a builtin's argument (`store64(p, h + h)`) and `return h + h;` / `return (h + h);` from a scalar fn are
 refused naming the operator's fn (*a struct value cannot be used as an integer - 'H_add' returns the struct 'H'*), as
 `if (h.me())` already was; through 6.7.24 each used the result's first word (`if ((h + h))` and `take(h + h)` were

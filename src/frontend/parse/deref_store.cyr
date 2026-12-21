@@ -897,15 +897,17 @@ fn _ssc_rown(S, ti0): i64 {
     return _vsc_rskip(S);
 }
 # The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 3 the left
-# operand of an operator that does not dispatch (all but `+ - * /`), a condition, an index, a range bound, a `match`
-# subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` / fncallN, whose callee's
-# parameter takes it); else 0.
+# operand of an operator that does not dispatch (all but `+ - * /` and `+% -% *%`), a condition, an index, a range
+# bound, a `match` subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` / fncallN,
+# whose callee's parameter takes it); else 0. 6.8.0 (a17, AGENT DEFAULT): the dispatch set is the parse's own,
+# `_is_op_dispatch_tok` — a copy of `+ - * /` alone refused `var r: H = h +% h;` over 8 B as an integer use, where the
+# guide makes `+% -% *%` an alias for the bare operator. CHANGELOG [6.8.0]
 fn _sop_ctx(S, ti0, e): i64 {
     var n = TOKTYP(S, e);
     # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
     if (ti0 == _sop_rti) { if (_sop_rtx == 1 || _tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; } }
     if (_tal_binop(n) == 1) {
-        if (n >= 6) { if (n <= 9) { return 0; } }
+        if (_is_op_dispatch_tok(n) == 1) { return 0; }   # 6.8.0 (a17): `h +% h` calls H_add as `h + h` does
         return 3;
     }
     var p = TOKTYP(S, ti0 - 1);

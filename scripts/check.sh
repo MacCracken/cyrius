@@ -1383,6 +1383,10 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
 # parentheses count as its own only when they wrap the whole of it, another struct is refused inside any of them, and a
 # float or a constant given for a struct passed by value over 8 bytes is refused in any call.
 _chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
+# 6.8.0 (a17, agent default) — `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do: D111's word-slot
+# judge took them for integer operators (`var r: H = h +% h;` refused); its result in a word slot is refused naming the
+# fn. Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_operand_binding.sh"
 
 # 6.7.11 (the struct lane, the user's decision 2026-10-13): the value a fn returning a struct of 8 B
 # or less returns is checked by its struct, as the 9-16 B and > 16 B classes check theirs: another
