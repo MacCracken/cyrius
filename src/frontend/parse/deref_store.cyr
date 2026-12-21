@@ -817,6 +817,7 @@ fn _sop_rchk(S, ti0): i64 {
     var k = _sop_ctx(S, ti0, e);
     if (k == 0) { return 0; }
     if (_dsr_rec(S, ti0) == 0) { return 0; }
+    if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }   # 6.8.0 (a18): `1 + q == 22`
     # 6.7.23: `return v + w % 4;` - the return judges the operator's result, never w
     if (ti0 != _sop_rti) { if (_ssc_rown(S, ti0) == 1) { return 0; } }
     # 6.7.23: at top level a call returning over 16 bytes refused itself (no frame): `syscall(60, mk());` said both
@@ -844,6 +845,7 @@ fn _sop_lchk(S, beg, typ, opr): i64 {
     var hit = _dsr_rec(S, beg);
     _ssc_pay = pay;
     if (hit == 0) { return 0; }
+    if (_sop_prec(S, beg, typ) == 1) { return 0; }   # 6.8.0 (a18): `x + a * b == c`, the right operand of `x +`
     # `return a + b & 3;` from a fn of a struct over 8 B is refused by the return, in its own words; at 8 B it is not
     if (opr == 0) { if (_ssc_rown(S, beg) == 1) {
             if (_cur_fn_ret_sid == 0) { return 0; }
@@ -896,19 +898,20 @@ fn _ssc_rown(S, ti0): i64 {
     if (_cur_fn_ret_sid != 0) { return 1; }
     return _vsc_rskip(S);
 }
-# The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 3 the left
-# operand of an operator that does not dispatch (all but `+ - * /` and `+% -% *%`), a condition, an index, a range
-# bound, a `match` subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` / fncallN,
-# whose callee's parameter takes it); else 0. 6.8.0 (a17, AGENT DEFAULT): the dispatch set is the parse's own,
-# `_is_op_dispatch_tok` — a copy of `+ - * /` alone refused `var r: H = h +% h;` over 8 B as an integer use, where the
-# guide makes `+% -% *%` an alias for the bare operator. CHANGELOG [6.8.0]
+# The word slot the factor [ti0, e) fills (6.8.0: or the whole expression, `_sop_xchk`), by its tokens: 4 the left
+# operand of an operator that does not dispatch (all but `+ - * /` and `+% -% *%`; 6.8.0, a18: unless the operator
+# before it binds it, `_sop_prec`, asked by `_sop_rchk` once the value is a struct), 3 a condition, an index, a range
+# bound, a `match` subject, a `for` condition; 2 a builtin's whole argument (`_sop_bo` its `(`; not `callptr` /
+# fncallN, whose callee's parameter takes it); else 0. 6.8.0 (a17, AGENT DEFAULT): the dispatch set is the parse's
+# own, `_is_op_dispatch_tok` — a copy of `+ - * /` alone refused `var r: H = h +% h;` over 8 B as an integer use, where
+# the guide makes `+% -% *%` an alias for the bare operator. CHANGELOG [6.8.0]
 fn _sop_ctx(S, ti0, e): i64 {
     var n = TOKTYP(S, e);
     # 6.7.23: `v + w % 4` is `v + (w % 4)`, w's word - only a whole right operand is the operator fn's argument
     if (ti0 == _sop_rti) { if (_sop_rtx == 1 || _tal_binop(n) == 0 || _op_opd_cont(S, ti0, n) == 0) { return 0; } }
     if (_tal_binop(n) == 1) {
         if (_is_op_dispatch_tok(n) == 1) { return 0; }   # 6.8.0 (a17): `h +% h` calls H_add as `h + h` does
-        return 3;
+        return 4;
     }
     var p = TOKTYP(S, ti0 - 1);
     if (p == 28) {
@@ -928,6 +931,40 @@ fn _sop_ctx(S, ti0, e): i64 {
         _sop_bo = bo;
         return 2;
     }
+    return 0;
+}
+# ⛔ 6.8.0 (a18, AGENT DEFAULT: a false refusal older than 6.8.0, 6.7.17's D111) — THE OPERATOR AFTER A VALUE DECIDES
+# ITS SLOT ONLY WHEN IT TAKES THE VALUE AS ITS LEFT OPERAND. `_sop_ctx` read the token after the value with no
+# precedence, so `if (1 + q == 22)`, `x * q == 21`, `x + q & 3` and `-q == 1` (q a struct over 8 B) refused q as the
+# next operator's left operand where q is the operand of the tighter `+` / `*` / unary `-` before it: word arithmetic,
+# as D111 has it for `if (x + q)` and `y = 1 + q;`. `_sop_lchk` read a term or an operator's result the same way (`x +
+# h * h == 1`). 1 = the value starting at `ti0` belongs to the operator before it: a unary `-` / `~` / `!` (a factor is
+# its whole operand), or a binary operator that binds at least as tightly as `n` (both tiers group left to right). A
+# prefix `*` / `&` keeps the test it had: `*p % 2` is the dereference's own value, judged where it ends. CHANGELOG [6.8.0]
+fn _sop_prec(S, ti0, n): i64 {
+    if (ti0 < 2) { return 0; }
+    var p = TOKTYP(S, ti0 - 1);
+    if (p == 37 || p == 171) { return 1; }
+    if (p == 7 || p == 8 || p == 27) {
+        if (_tok_opnd_end(TOKTYP(S, ti0 - 2)) == 0) {
+            if (p == 7) { return 1; }
+            return 0;
+        }
+    }
+    var lp = _sop_lvl(p);
+    if (lp == 0) { return 0; }
+    if (lp >= _sop_lvl(n)) { return 1; }
+    return 0;
+}
+# Binary operator token `t`'s tier, tightest highest: 5 `* / % << >> >>> *% *| *?` (PARSE_TERM's loop), 4 `+ - & | ^`
+# and `+% +| +? -% -| -?` (PEXPR's; both `_gz_bin`'s), 3 a comparison, 2 `&&`, 1 `||`; 0 no binary operator.
+fn _sop_lvl(t): i64 {
+    var g = _gz_bin(t);
+    if (g == 2) { return 5; }
+    if (g == 1) { return 4; }
+    if (t >= 17) { if (t <= 22) { return 3; } }
+    if (t == 53) { return 2; }
+    if (t == 54) { return 1; }
     return 0;
 }
 # `_bx_pcmpe_arg`, the argument [t, cursor) for parameter `ord` of fn `fi` just parsed: a struct value or call over 8

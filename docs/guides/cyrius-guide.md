@@ -2577,7 +2577,9 @@ and the argument of a callee held in a variable take the word (a known `&f`'s ar
 parameter since 6.7.23, every parameter since 6.8.0)
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
-operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
+operator's result is an integer*) whatever operator follows it (6.8.0; a18, an agent default: `if (1 + q == 22)`,
+`x * q % 2`, `-q == 1` and `x + h * h == 1` read the word `y = 1 + q;` reads; through 6.7.24 each was refused as the
+next operator's left operand). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
 the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) is that struct in every slot above
 (D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
 i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or

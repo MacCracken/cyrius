@@ -1,10 +1,10 @@
 #!/bin/sh
-# Gate: which operator a struct operand over 8 bytes belongs to — 6.8.0 (AGENT DEFAULT a17, the coordinator's,
-# 2026-12-20; a false refusal older than 6.8.0, met by 6.8.0's typing lane beside a11).
+# Gate: which operator a struct operand over 8 bytes belongs to — 6.8.0 (AGENT DEFAULTS a17 and a18, the coordinator's,
+# 2026-12-20; two false refusals older than 6.8.0, met by 6.8.0's typing lane beside a11).
 #
 # 6.7.17's D111 refuses a struct value or call over 8 bytes as the LEFT operand of an operator that does not dispatch
 # (`q == r`, `q % 2`) and keeps an operand after an integer one, or under a unary `-` / `~` / `!`, as word arithmetic
-# (`if (x + q)`, `y = 1 + q;`). Its judge (`_sop_ctx`, src/frontend/parse/deref_store.cyr) reads the token after the value:
+# (`if (x + q)`, `y = 1 + q;`). Its judge (`_sop_ctx`, src/frontend/parse/deref_store.cyr) read the token after the value:
 #
 #   W  (a17) it counted only `+ - * /` as dispatching, where the parse dispatches `+% -% *%` too (the guide: an alias for
 #      the bare operator), so `var r: H = h +% h;` was refused "a struct value cannot be used as an integer - 'h' is the
@@ -13,15 +13,35 @@
 #      result is refused as `gp + gp` is; WA tests/tcyr/crossos/struct_wrapping_operator_dispatch.tcyr; WK1-WK4 the a11
 #      / 6.7.23 refusals in their words, naming the operator's fn (RED before: the 'h' words); WK5 a saturating `+|`
 #      does not dispatch (a regression row, green before).
+#   P  (a18) it read that token with no precedence, so `if (1 + q == 22)` refused q as the comparison's left operand
+#      where q is the right operand of the tighter `+`: and `x * q == 21`, `x + q & 3`, `-q == 1`, `!q == 0`, and an
+#      operator's result after an integer one (`x + h * h == 43`, `_sop_lchk`). Now the value an operator before it
+#      binds at least as tightly is that operator's (`_sop_prec`). P1-P5 the reported shapes, P6-P10 (each refused
+#      before); PA tests/tcyr/crossos/struct_word_arithmetic_precedence.tcyr; PK1-PK8 what stays refused, the value the
+#      left operand (regression rows, green before; PK6 a prefix `*` keeps its test — 6.8.0's a22 may re-pin its words).
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
 #
 # MUTATION LEDGER (2026-12-20; each mutant a scratch copy of the tree with the one change, its 2-stage cycc, this gate
 # run from the copy with CYCC=, every leg the mutant's; replayed by programs/dev/mutate.cyr from the lines below):
-#   the tree before (b6e3637f0, this gate laid over it) -> RED 44: W0-W5, WA, WK1-WK4 on every leg
+#   the tree before (b6e3637f0, this gate laid over it) -> RED 88: W0-W5, WA, WK1-WK4, P1-P10, PA on every leg
+#   the a17 commit (d1a294edc, this gate laid over it) -> RED 44: P1-P10, PA on every leg
 #   M-OB1 `_sop_ctx` with `+ - * /` alone dispatching   -> RED 44: W0-W5, WA, WK1-WK4 on every leg (the 'h' words)
+#   M-OB2 `_sop_rchk` without its precedence test       -> RED 40: P1-P8 P10, PA on every leg
+#   M-OB3 `_sop_lchk` without its precedence test       -> RED 12: P9, P4 (`q.me()` is a term `_sop_lchk` judges too),
+#                                                         PA on every leg
+#   M-OB4 `_sop_prec` without its `~` / `!` arm         -> RED 8: P6, PA on every leg
+#   M-OB5 `_sop_prec` without its unary `-` arm         -> RED 8: P5, PA on every leg
+#   M-OB6 `_sop_prec` letting a prefix `*` bind by tier -> RED 4: PK6 on every leg (`x * *q % 2` compiled)
+#   M-OB7 `_sop_prec` taking an equal tier as looser   -> RED 12: P7 P8, PA on every leg
 # mutant: M-OB1 src/frontend/parse/deref_store.cyr _sop_ctx "if (_is_op_dispatch_tok(n) == 1) { return 0; }" => "if (n >= 6) { if (n <= 9) { return 0; } }" -> "W0 "
+# mutant: M-OB2 src/frontend/parse/deref_store.cyr _sop_rchk "    if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }" => "" -> "P1 "
+# mutant: M-OB3 src/frontend/parse/deref_store.cyr _sop_lchk "if (_sop_prec(S, beg, typ) == 1) { return 0; }" => "" -> "P9 "
+# mutant: M-OB4 src/frontend/parse/deref_store.cyr _sop_prec "    if (p == 37 || p == 171) { return 1; }\n" => "" -> "P6 "
+# mutant: M-OB5 src/frontend/parse/deref_store.cyr _sop_prec "            if (p == 7) { return 1; }\n" => "" -> "P5 "
+# mutant: M-OB6 src/frontend/parse/deref_store.cyr _sop_prec "            if (p == 7) { return 1; }\n            return 0;\n" => "            if (p == 7) { return 1; }\n" -> "PK6 "
+# mutant: M-OB7 src/frontend/parse/deref_store.cyr _sop_prec "    if (lp >= _sop_lvl(n)) { return 1; }" => "    if (lp > _sop_lvl(n)) { return 1; }" -> "P7 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -171,7 +191,55 @@ printf '%s%s\nsyscall(60, main());\n' "$WH" 'include "lib/overflow.cyr"
 fn main(): i64 { var h: H; h.a = 21; h.b = 0; h.c = 0; return h +| h; }' > "$T/WK5.cyr"
 refused WK5 "7:63: $SWU - 'h' is the struct 'H'" "h +| h: a saturating operator does not dispatch (a regression row)"
 
-FLOOR=12
+echo "=== P (a18): an operand after an integer one, or under a unary operator, is word arithmetic whatever follows ==="
+PH='include "lib/syscalls.cyr"
+struct Q { a: i64; b: i64; c: i64; }
+struct H { a: i64; b: i64; c: i64; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn H_mul(x: H, y: H): H { var r: H; r.a = x.a * 2; r.b = 0; r.c = 0; return r; }
+impl Q { fn me(self): Q { return self; } }
+'
+PB='var q: Q; q.a = 21; q.b = 2; q.c = 3; var x = 1; var h: H; h.a = 21; h.b = 0; h.c = 0; var pq: *Q = &q;'
+psrc() { printf '%sfn main(): i64 { %s\n%s\nreturn 0; }\nsyscall(60, main());\n' "$PH" "$PB" "$2" > "$T/$1.cyr"; }
+psrc P1 'if (1 + q == 22) { return 42; }'
+runs P1 42 "if (1 + q == 22) (refused as the comparison's left operand before)"
+psrc P2 'if (x + q < 50) { return 42; }'
+runs P2 42 "if (x + q < 50)"
+psrc P3 'if (x * q == 21) { return 42; }'
+runs P3 42 "if (x * q == 21)"
+psrc P4 'if (1 + q.me() == 22) { return 42; }'
+runs P4 42 "if (1 + q.me() == 22)"
+psrc P5 'q.a = 0 - 1; if (-q == 1) { return 42; }'
+runs P5 42 "if (-q == 1)"
+psrc P6 'if (!q == 0) { if (~q == 0 - 22) { return 42; } }'
+runs P6 42 "!q == 0, ~q == -22"
+psrc P7 'return 40 + (x + q & 3);'
+runs P7 42 "x + q & 3 is (x + q) & 3"
+psrc P8 'return 41 + x * q % 4;'
+runs P8 42 "x * q % 4 is (x * q) % 4"
+psrc P9 'if (x + h * h == 43) { return 42; }'
+runs P9 42 "x + h * h == 43: an operator's result after an integer one"
+psrc P10 'if (21 == q && x + *pq || 0) { return 42; }'
+runs P10 42 "21 == q && x + *pq || 0"
+tcyr PA tests/tcyr/crossos/struct_word_arithmetic_precedence.tcyr
+psrc PK1 'if (q == 1) { return 1; }'
+refused PK1 "$SWU - 'q' is the struct 'Q'" "q == 1: q the left operand (a regression row)"
+psrc PK2 'return x + q % 2;'
+refused PK2 "$SWU - 'q' is the struct 'Q'" "x + q % 2: q the left operand of the tighter %"
+psrc PK3 'if (x == q % 2) { return 1; }'
+refused PK3 "$SWU - 'q' is the struct 'Q'" "x == q % 2"
+psrc PK4 'if ((q) == 1) { return 1; }'
+refused PK4 "$SWU - 'q' is the struct 'Q'" "(q) == 1"
+psrc PK5 'if (q.me() < 1) { return 1; }'
+refused PK5 "$SWU - 'Q.me' returns the struct 'Q'" "q.me() < 1"
+psrc PK6 'return x * *q % 2;'
+refused PK6 "$SWU - 'q' is the struct 'Q'" "x * *q % 2: a prefix * keeps its test"
+psrc PK7 'return x + h * h % 2;'
+refused PK7 "$SWU - 'H_mul' returns the struct 'H', the left operand of '%'" "x + h * h % 2: the product the left operand of %"
+psrc PK8 'if (q && 1) { return 1; }'
+refused PK8 "$SWU - 'q' is the struct 'Q'" "q && 1"
+
+FLOOR=31
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); its result in a word slot is refused naming that fn ($skips legs skipped)"
+echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the value an operator takes as its left operand stays refused ($skips legs skipped)"

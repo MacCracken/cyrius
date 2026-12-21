@@ -1,0 +1,139 @@
+# struct_word_arithmetic_precedence.tcyr — 6.8.0 (AGENT DEFAULT a18). A STRUCT OPERAND AFTER AN INTEGER ONE, OR UNDER
+# A UNARY `-` / `~` / `!`, IS WORD ARITHMETIC WHATEVER OPERATOR FOLLOWS.
+#
+# ⛔ THE DEFECT (met by 6.8.0's typing lane beside a11; older than 6.8.0 — 6.7.17's D111): D111 refuses a struct over 8
+# bytes as the LEFT operand of an operator that does not dispatch (`q == r`, `q % 2`) and keeps an operand after an
+# integer one, or under a unary operator, as word arithmetic (`if (x + q)`, `y = 1 + q;`, `-q`). Its judge read the
+# token after the value with no precedence, so `if (1 + q == 22)` refused q as the comparison's left operand — where q
+# is the right operand of the tighter `+` — and so `x * q == 21`, `x + q & 3`, `x * q % 4`, `-q == 1`, `!q == 0` and
+# an operator's result after an integer one (`x + h * h == 43`). Each row below was refused; each now gives the value
+# its split spelling gives (`var t = 1 + q; t == 22`): the word arithmetic `y = 1 + q;` does — q's first word, a call's
+# or an operator result's first word. The refusals that stay (q the left operand: `q == 1`, `x + q % 2`, `x == q % 2`):
+# tests/gates/frontend/struct_operand_binding.sh.
+#
+# ⚠ WHY crossos/: each value is a struct operand's word read from its frame slot, a parameter's copy, a global, a
+# dereference or an operator fn's received result, then an integer operator and a comparison — every backend lowers
+# them on its own; this file runs on pi, ecb, ach and cass at the release gate, and the gate runs it on aarch64
+# (qemu), cx (cxvm) and PE (wine).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+struct Q { a: i64; b: i64; c: i64; }
+struct H { a: i64; b: i64; c: i64; }
+struct P { a: i64; b: i64; }
+struct B<T> { a: T; b: T; c: T; }
+struct W { n: i64; q: Q; }
+fn H_add(x: H, y: H): H { var r: H; r.a = x.a + y.a; r.b = 0; r.c = 0; return r; }
+fn H_mul(x: H, y: H): H { var r: H; r.a = x.a * 2; r.b = 0; r.c = 0; return r; }
+fn H_div(x: H, y: H): H { var r: H; r.a = 42; r.b = 0; r.c = 0; return r; }
+fn P_mul(x: P, y: P): P { var r: P; r.a = x.a * 2; r.b = 0; return r; }
+fn B_mul<T>(x: B<T>, y: B<T>): B<T> { var r: B<T>; r.a = x.a * 2; r.b = 0; r.c = 0; return r; }
+impl Q { fn me(self): Q { return self; } }
+fn mk(): Q { var r: Q; r.a = 21; r.b = 2; r.c = 3; return r; }
+fn take(x: i64): i64 { return x; }
+fn bypar(qp: Q): i64 { return 1 + qp == 22; }
+fn gg<T>(v: T): i64 { if (1 + v == 22) { return 1; } return 0; }
+fn gret(q: Q): i64 { return 1 + q == 22; }
+var gq = Q { 21, 2, 3 };
+var gtop = 1 + gq == 22;   # top level, the declaration zone
+
+fn run_values(): i64 {
+    var q: Q;
+    q.a = 21;
+    q.b = 2;
+    q.c = 3;
+    var n: Q;
+    n.a = 0 - 1;
+    n.b = 0;
+    n.c = 0;
+    var pq: *Q = &q;
+    var w: W;
+    w.n = 0;
+    w.q = q;
+    var h: H;
+    h.a = 21;
+    h.b = 0;
+    h.c = 0;
+    var p: P;
+    p.a = 21;
+    p.b = 0;
+    var bb: B<i64>;
+    bb.a = 21;
+    bb.b = 0;
+    bb.c = 0;
+    var x = 1;
+    var t = 1 + q;
+    assert_eq(t, 22, "the split spelling: var t = 1 + q; is q's first word plus 1");
+    # the reported shapes (each refused before: "'q' is the struct 'Q'")
+    var r = 0;
+    if (1 + q == 22) { r = 1; }
+    assert_eq(r, 1, "if (1 + q == 22)");
+    r = 0;
+    if (x + q < 50) { r = 1; }
+    assert_eq(r, 1, "if (x + q < 50)");
+    r = 0;
+    if (x * q == 21) { r = 1; }
+    assert_eq(r, 1, "if (x * q == 21)");
+    r = 0;
+    if (1 + q.me() == 22) { r = 1; }
+    assert_eq(r, 1, "if (1 + q.me() == 22)");
+    r = 0;
+    if (-n == 1) { r = 1; }
+    assert_eq(r, 1, "if (-n == 1)");
+    # every operator after: a comparison, `& | ^`, `* / %` tiers, `&&` / `||`, each against its split spelling
+    assert_eq(x - q != 0, 1, "x - q != 0");
+    assert_eq(42 / q >= 2, 1, "42 / q >= 2");
+    assert_eq(43 % q == 1, 1, "43 % q == 1");
+    assert_eq(x & q == 1, 1, "x & q == 1");
+    assert_eq(x | q == 21, 1, "x | q == 21");
+    assert_eq(x ^ q == 20, 1, "x ^ q == 20");
+    assert_eq(x << q == 2097152, 1, "x << q == 2097152");
+    assert_eq(4194304 >> q == 2, 1, "4194304 >> q == 2");
+    assert_eq(x + q & 3, 2, "x + q & 3, the same tier: (x + q) & 3");
+    assert_eq(x * q % 4, 1, "x * q % 4, the same tier: (x * q) % 4");
+    assert_eq(x + q && 1, 1, "x + q && 1");
+    assert_eq(x - q || 0, 1, "x - q || 0");
+    assert_eq(21 == q && 1, 1, "21 == q && 1, a comparison's right operand");
+    assert_eq(x < q || 0, 1, "x < q || 0");
+    assert_eq(~q == 0 - 22, 1, "~q == -22");
+    assert_eq(!q == 0, 1, "!q == 0");
+    var tn = -q;
+    assert_eq(-q % 4, tn % 4, "-q % 4 is (-q) % 4");
+    assert_eq(~q & 1, 0, "~q & 1");
+    assert_eq(!q && 1, 0, "!q && 1");
+    assert_eq(x + -q == 0 - 20, 1, "x + -q == -20");
+    # every source of the operand
+    assert_eq(x + q.me() & 3, 2, "x + q.me() & 3, a method's result");
+    assert_eq(x + mk() == 22, 1, "x + mk() == 22, a call's result");
+    assert_eq(x + (q) == 22, 1, "x + (q) == 22");
+    assert_eq(bypar(q), 1, "1 + qp == 22, a by-value parameter");
+    assert_eq(x + gq == 22, 1, "x + gq == 22, a global");
+    assert_eq(x + *pq == 22, 1, "x + *pq == 22, a dereference of a *Q");
+    assert_eq(x * *pq % 4, 1, "x * *pq % 4");
+    assert_eq(x + w.q == 22, 1, "x + w.q == 22, a struct-typed field");
+    assert_eq(x +% q == 22, 1, "x +% q == 22");
+    assert_eq(x *% q == 21, 1, "x *% q == 21");
+    assert_eq(x -% q == 0 - 20, 1, "x -% q == -20");
+    assert_eq(take(1 + q == 22), 1, "take(1 + q == 22), an argument");
+    assert_eq(gret(q), 1, "return 1 + q == 22; from an i64 fn");
+    assert_eq(gg(q), 1, "if (1 + v == 22) at T = Q, a generic's instance");
+    assert_eq(gtop, 1, "a top-level 1 + gq == 22");
+    # an operator's struct result after an integer operand: its first word (`var t = x + h * h;` gives the same)
+    var th = x + h * h;
+    assert_eq(th, 43, "the split spelling: var t = x + h * h;");
+    assert_eq(x + h * h == 43, 1, "x + h * h == 43");
+    assert_eq(x + h * h & 3, 3, "x + h * h & 3");
+    assert_eq(42 == h + h && 1, 1, "42 == h + h && 1");
+    assert_eq(x + h / h != 0, 1, "x + h / h != 0");
+    assert_eq(x + p * p == 43, 1, "x + p * p == 43, 16 bytes");
+    assert_eq(x + bb * bb == 43, 1, "x + bb * bb == 43, a generic struct");
+    return 0;
+}
+alloc_init();
+var z = run_values();
+var r = assert_summary();

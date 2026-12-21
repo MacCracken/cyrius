@@ -1385,7 +1385,10 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
 _chk_gate "$ROOT/tests/gates/frontend/struct_operand_refused.sh"
 # 6.8.0 (a17, agent default) — `+% -% *%` on a struct over 8 bytes call its operator fn, as `+ - *` do: D111's word-slot
 # judge took them for integer operators (`var r: H = h +% h;` refused); its result in a word slot is refused naming the
-# fn. Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven (header).
+# fn. (a18, agent default) a struct operand after an integer one, or under a unary `-` / `~` / `!`, is word arithmetic
+# whatever operator follows (`if (1 + q == 22)`, `x * q % 4`, `-q == 1`, `x + h * h == 43` were refused as the next
+# operator's left operand); `q == 1`, `x + q % 2` stay refused. Each row on x86_64 / aarch64 / cx / PE, the crossos
+# values files on every leg, mutation-proven (header).
 _chk_gate "$ROOT/tests/gates/frontend/struct_operand_binding.sh"
 
 # 6.7.11 (the struct lane, the user's decision 2026-10-13): the value a fn returning a struct of 8 B

@@ -180,6 +180,16 @@ slot: `if (h +% h)`, `return h *% h;` from a scalar fn, `h +% h == 1`) the messa
 `h + h`: *... - 'H_add' returns the struct 'H'*. A saturating or checked operator (`+|`, `+?`, ...) does not dispatch and
 keeps its refusal. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### A struct operand after an integer one is word arithmetic whatever operator follows (a18)
+
+With `q` a struct over 8 bytes, `if (1 + q == 22)`, `x + q < 50`, `x * q == 21`, `1 + q.me() == 22`, `-q == 1`, `!q ==
+0`, `x + q & 3` (`(x + q) & 3`), `x * q % 4`, `21 == q && ok` and an operator's struct result after an integer one (`x +
+h * h == 43`) compile and read the word `y = 1 + q;` reads (q's first word; a call's or an operator result's first
+word); through 6.7.24 each was refused, *a struct value cannot be used as an integer - 'q' is the struct 'Q'*, as if q
+were the comparison's left operand. Nothing stops compiling. Still refused: q as the next operator's left operand
+(`q == 1`, `(q) == 1`, `x + q % 2`, `x == q % 2`, `q && ok`). No file in the cyrius repo or in the twelve folded stdlib
+libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor
