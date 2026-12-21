@@ -86,6 +86,8 @@
 # mutant: M-DR4 src/frontend/parse/fn/def.cyr _gs_cb_carr "    if (TOKTYP(S, a) == 8) {" => "    if (TOKTYP(S, a) == 0) {" -> "GDR8 "
 # mutant: M-DR5 src/frontend/parse/fn/def.cyr _gs_cfv_by "    return p;" => "    return 1 - p;" -> "GPD1 "
 # mutant: M-DR6 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }" => "        if (_gs_nm_stars(S, fi, b, 1) == 1) { return 1; }" -> "GDR6 "
+# mutant: M-DR7 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gcr_live(S, b) == 0) { return 0; }\n" => "" -> "GDK7 "
+# mutant: M-DR8 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gcr_live(S, b) == 0) { return 0; }\n" => "" -> "GDK8 "
 # mutant: M-PC1 src/frontend/parse/decl/handle.cyr _hl_pchain "{ if (ko < 0) { return _hl_ppchain(S, b, e); } }" => "{ if (ko < 0) { return 0; } }" -> "PD1 "
 # mutant: M-PC2 src/frontend/parse/decl/handle.cyr _hl_cw "{ if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }" => "{ if (ko < 0) { return 0; } }" -> "PD9 "
 # mutant: M-PC3 src/frontend/parse/decl/handle.cyr _hl_psrc "{ if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }" => "{ if (_icall_open_at(S, a) < 0) { return 0; } }" -> "PD8 "
@@ -715,6 +717,10 @@ runs GPK2 42 "regression: (h) with no field after it (green before)"
 # at the definition: `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: no instance binds a `p: *U` through it), `*b.v`
 # of a `v: T` field, `*h + 0`, `*y` of an untyped `var y = h;`, a closure's own `|h|`. Measured before (T6's head
 # 039200b0d and its compiler, this gate): RED GPD1-GPD5, GDR0-GDR12 and GDRA on every leg; GDK1-GDK6 green.
+# GDK7 / GDK8 (regression rows, green before): `*p` in a carrier position is a value of T only when p is one of the
+# scan's carriers where it sits (`_gs_dref`'s `_gcr_live` test) — `gx(*p)` with `p: *Box<H>`, a CONCRETE carrier, is
+# no forward: gg keeps its i64 base and runs (GDK7: without the test gg became a stub and `gg(5, &b)` was refused), and
+# with `p: *i64` stays refused naming gx at the definition (GDK8: without the test it compiled). M-DR7 / M-DR8.
 GD='struct H { z: i64; w: i64; }
 struct Box<T> { v: *T; k: i64; }
 fn rdb<T>(x: T): i64 { return x.z; }
@@ -815,6 +821,11 @@ esrc GDK5 'fn gg<T>(h: *T): i64 { var y = h; return rdb(*y) + 40; } fn main(): i
 refused GDK5 "<source>:13:46: $GDK" "regression: rdb(*y) of an untyped var y = h;"
 esrc GDK6 'fn gg<T>(h: *T): i64 { var f = |h| rdb(*h); return 40; } fn main(): i64 { return 42; } syscall(60, main());'
 refused GDK6 "<source>:13:40: $GDK" "regression: |h| rdb(*h), the closure's own h"
+esrc GDK7 'fn gg<T>(h: T, p: *Box<H>): i64 { return gx(*p) + 40; }
+fn main(): i64 { var hh: H = H { 0, 2, 0 }; var b: Box<H>; b.v = hh; b.k = 0; return gg(5, &b); } syscall(60, main());'
+runs GDK7 42 "regression: gx(*p) with p: *Box<H>, a concrete carrier — no forward of T (gg keeps its i64 base)"
+esrc GDK8 'fn gg<T>(h: T, p: *i64): i64 { return gx(*p) + h; } fn main(): i64 { return 42; } syscall(60, main());'
+refused GDK8 "<source>:13:42: generic 'gx' has no i64 (or other scalar) instance" "regression: gx(*p) with p: *i64 — no carrier, refused at the definition"
 # PD (6.8.0, met beside a19; 6.7.14's D24 (a)): A CHAIN AFTER A HEAD IN PARENTHESES IS A POINTER SOURCE AS UNWRAPPED —
 # `*(b).v` is `*b.v`. The typed-pointer reader every dereference, pointer source and `Str` handle consumer asks
 # (`_hl_pchain`, parse/decl/handle.cyr) read a chain only from a name or a call, so with `v: *H` the wrapped spellings
