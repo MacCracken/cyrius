@@ -56,7 +56,8 @@
 #       CYRIUS_PIE=1, CYRIUS_BOUNDS=1, CYRIUS_COVERAGE=1 and CYRIUS_REGALLOC_PICKER_CAP=0, and the loops keep
 #       their digest under each.
 #   (6) a struct local across awaits in a suspending `async fn` (CYRIUS_ASYNC=1), read through `&v` too; and (B2)
-#       replays of struct-valued fns there, and (B4) of an operator and a method.
+#       replays of struct-valued fns there, and (B4) of an operator and a method; and (B6, a regression row) a struct
+#       local's i64 and f64 words accumulated around a suspend in a loop against its address-taken twin.
 #   (7) the crossos rows and the loops on aarch64 (qemu), cx (cxvm) and PE (wine).
 #   (8) (6.8.0, B3) a struct parameter read in place: x86 and aarch64 instruction ceilings for an argument that is a
 #       local, a local's field, a field through a `*T` parameter and through a global pointer, and a global, each read
@@ -558,6 +559,71 @@ if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro3.cyr" > "$T/coro3" 2> "$T/coro3.err" && [ -
     else bad "(6) operators and methods in a coroutine body: exit $rc, want 0"; fi
 else
     bad "(6) operators and methods in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro3.err")"
+fi
+
+# 6.8.0 (B6; a regression row, green before it): a coroutine body's struct local accumulating its i64 and f64 words
+# around a suspend, in a loop, against its twin with the struct's address taken (`var kp: *H3 = &a;`, read through kp).
+# A coroutine body is off for both register classes (`_cur_fn_has_closure`) and its fields keep the heap frame's address
+# form (`_fld_slot`), so B6's bar must change neither: the same 69112000. Here, not in inline_struct_values.tcyr with
+# the other B6 shapes, because an `async fn` needs CYRIUS_ASYNC=1, which a .tcyr cannot set; x86 only (aarch64 has no
+# coroutine frame: "`async fn` mid-body suspend is x86-only so far").
+sed -n '1,6p' "$T/coro.cyr" > "$T/coro4.cyr"
+cat >> "$T/coro4.cyr" <<'PROBE'
+struct H3 { k: i64; v: f64; w: f64; }
+fn nopark(): i64 { return 0; }
+async fn b6coro_r(C): i64 {
+    var a: H3;
+    a.k = 2; a.v = 1.5; a.w = 0.25;
+    var i = 0;
+    while (i < 3) {
+        a.k = a.k * 3 + i;
+        a.v = a.v * 1.5 + a.w;
+        var s = await nopark();
+        a.w = a.w + a.v * 0.5;
+        a.k = a.k + s;
+        i = i + 1;
+    }
+    return a.k * 1000000 + f64_to(a.v * 1000.0) + f64_to(a.w * 10.0) * 100000;
+}
+async fn b6coro_m(C): i64 {
+    var a: H3;
+    var kp: *H3 = &a;
+    a.k = 2; a.v = 1.5; a.w = 0.25;
+    var i = 0;
+    while (i < 3) {
+        a.k = a.k * 3 + i;
+        a.v = a.v * 1.5 + a.w;
+        var s = await nopark();
+        a.w = a.w + a.v * 0.5;
+        a.k = a.k + s;
+        i = i + 1;
+    }
+    return kp.k * 1000000 + f64_to(kp.v * 1000.0) + f64_to(kp.w * 10.0) * 100000;
+}
+fn drive(C): i64 {
+    var r = 0;
+    var n = 0;
+    while (n < 8) { r = future_force(C); n = n + 1; }
+    return r;
+}
+fn main(): i64 {
+    alloc_init();
+    var r1 = drive(b6coro_r(0));
+    var r2 = drive(b6coro_m(0));
+    if (r1 != r2) { syscall(60, 1); }
+    if (r1 != 69112000) { syscall(60, 2); }
+    syscall(60, 0);
+    return 0;
+}
+var e = main();
+PROBE
+if CYRIUS_ASYNC=1 "$T/cc" < "$T/coro4.cyr" > "$T/coro4" 2> "$T/coro4.err" && [ -s "$T/coro4" ]; then
+    chmod +x "$T/coro4"
+    rc=0; timeout 20 "$T/coro4" || rc=$?
+    if [ "$rc" = 0 ]; then ok "(6) B6 in a coroutine body: a struct local's i64 and f64 words around a suspend, its twin's value (69112000)"
+    else bad "(6) B6 in a coroutine body: exit $rc, want 0 (1: the twin differs; 2: not 69112000)"; fi
+else
+    bad "(6) B6 in a coroutine body: the probe does not compile: $(grep -m1 '^error' "$T/coro4.err")"
 fi
 
 # ── row 8 (6.8.0, B3): a struct parameter the body only reads is read where its argument lives ────────────

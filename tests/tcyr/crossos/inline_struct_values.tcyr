@@ -1008,7 +1008,9 @@ fn b4recv(): i64 {
 # fields at the exit, a tail call passing them, a closure in the fn, the struct passed by value to a call and to a
 # replayed fn, a field read through a pointer the struct's address made, a copy, a union's word, a 16-byte pair result,
 # more f64 words than registers, a struct returned, a `*T` field's hop, an 8-byte struct, a field written in a branch, a
-# literal initialiser, `OP=` on fields, an f64 word live across a call.
+# literal initialiser, `OP=` on fields, an f64 word live across a call. A coroutine body's struct (`b6coro_r` /
+# `b6coro_m`) is tests/gates/codegen/struct_value_loop_cost.sh's row (6): an `async fn` needs CYRIUS_ASYNC=1, which a
+# .tcyr cannot set.
 struct B6v { x: f64; y: f64; z: f64; }
 struct B6p { pos: B6v; m: f64; }
 struct B6i { a: i64; b: i64; c: i64; }
