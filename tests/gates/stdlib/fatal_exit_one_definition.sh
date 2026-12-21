@@ -34,7 +34,9 @@
 # mutant: yantra_raw_exit lib/yantra.cyr yantra_exit "sys_exit_group(code);" => "syscall(60, code);" -> "A yantra"
 # Measured 2026-12-20 (x86_64 Linux): each RED by its named row; the 6.7.24 lib/ is RED on A arena and on B.
 #
-# Exit 77 = could not run (the SKIP protocol): off x86_64 Linux, or where the tracer cannot build.
+# Exit 77 = could not run (the SKIP protocol): off x86_64 Linux. A tracer that does not build is a FAIL: the compiler
+# under test builds it, so a skip there would pass on a compiler that does nothing (the stub sweep's rule).
+# CHANGELOG [6.8.0]
 set -u
 unset CYRIUS_POISON   # the normal build, under `CYRIUS_POISON=1 sh scripts/check.sh` too
 G=fatal_exit_one_definition
@@ -129,7 +131,7 @@ if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
     exit 77
 fi
 "$CC" < tests/fixtures/agnos_sctrace.cyr > "$D/sct" 2> "$D/sct.err" && chmod +x "$D/sct" || {
-    echo "SKIP: $G axis A — the fake-kernel tracer did not build: $(grep -v '^note' "$D/sct.err" | head -2)"; exit 77; }
+    echo "FAIL: $G axis A — the fake-kernel tracer did not build: $(grep -v '^note' "$D/sct.err" | head -2)"; exit 1; }
 
 # arow <name> <include> <code> <line> <body>: the agnos probe, its trace, the verdict. <line> is everything the probe
 # wrote to fd 2, as the tracer logs it (a newline is `|`); empty: nothing.
