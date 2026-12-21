@@ -1649,6 +1649,10 @@ fn _async_mv_say(S, noff, cut, n): i64 {
 # ⛔ 6.7.21 — at the CALL, with its source line and caret (met in issues/archived/2026-12-06-return-of-a-dyn-field-is-refused.md's
 # lane): it printed its head alone, at the cursor — inside the arguments (`G = mkb(3);` at the `3`) or past the `(`
 # — where the vector twin (`_svc_toplevel_err`) shows the line with the caret under the callee. `_rtsc_ti`.
+# ⛔ 6.8.0 (met by the fval lane) — AND ONCE AT ITS TOKEN: a top-level struct literal's element (`var GW: WX = WX {
+# mkp(), 1 };` into an `i64` or a `*Q` field) was refused here and then again by 6.7.17's D16 store refusal at the same
+# call ("cannot assign 'n: i64' from 'mkp', ..."), a second error about a value that has no storage. The token is marked
+# (`_tn_once`), which every such refusal asks first. CHANGELOG [6.8.0]
 var _tsc_n = 0;
 fn _refuse_toplevel_struct_call(S, noff): i64 {
     if (_panic == 1) { return 0; }
@@ -1662,6 +1666,7 @@ fn _refuse_toplevel_struct_call(S, noff): i64 {
     _err_excerpt_at(S, ti);
     _had_error = 1;
     _tsc_n = _tsc_n + 1;
+    _tn_once(S, ti);   # 6.8.0: the call's one error — a slot's own refusal of its result at it stays quiet (`_dsr_err`)
     return 0;
 }
 # The call the cursor is in or just past: the innermost `(` at or before the cursor whose `)` is at or after the token

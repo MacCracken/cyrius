@@ -48,6 +48,12 @@
 # first word, an `i64` fn's D111's refusal; FK7 `--syntax-only` judges none of it; FK8 a `Str` field into a `*Str`
 # slot keeps its handle (D19 / D20). FA tests/tcyr/crossos/struct_field_ptr_slot.tcyr.
 #
+#   T  (met beside a34, pre-existing) a top-level struct literal whose element is a struct call over 16 B (`WX { mk(),
+#      1 }` into an `i64` field, `WQ { mk(), 1 }` into another struct's `*P2`) said its call's refusal (*'mk' returns a
+#      struct by value, and a struct result needs storage in a fn's frame*) and then 6.7.17's D16 store refusal at the
+#      same call: `_refuse_toplevel_struct_call` marks its token once (`_tn_once`), which `_dsr_err` asks. T1 / T2 one
+#      error each (two before).
+#
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
 #
@@ -70,6 +76,8 @@
 #   M-FS15 `_psv_rvf` without the 8-byte test            -> FK2
 #   M-FS16 `_sfv_ra` ignoring the stamp's struct         -> F1
 #   M-FS17 `_sfv_rret` without the field's address       -> F7
+#   the T commit's parent (24176037d, this gate laid over it) -> RED: T1, T2 on every leg
+#   M-FT1 `_refuse_toplevel_struct_call` not marking its token -> T1
 # mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "            _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F1 "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, ps, sid, start, ann); }" => "{ return 0; }" -> "F5 "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
@@ -87,6 +95,7 @@
 # mutant: M-FS15 src/frontend/parse/decl/struct_copy.cyr _psv_rvf "        if (_rcv_big(S, t) == 0) { return 0; }" => "" -> "FK2 "
 # mutant: M-FS16 src/frontend/parse/decl/struct_copy.cyr _sfv_ra "    if (_flo_sid != sid) { return 0; }" => "    if (_flo_sid == sid) { return 0; }" -> "F1 "
 # mutant: M-FS17 src/frontend/parse/decl/struct_copy.cyr _sfv_rret "    _fld_addr_ra(S, _fsc_fidx, _fsc_fsid, _fsc_foff, 0 - 1);" => "" -> "F7 "
+# mutant: M-FT1 src/frontend/parse/fn/call_agg.cyr _refuse_toplevel_struct_call "    _tn_once(S, ti);" => "" -> "T1 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -436,7 +445,20 @@ fn main(): i64 { alloc_init(); var o: OS = OS { 0, 1 }; o.t = str_from("ab"); va
 runs FK8 42 "kept: a Str field (a handle) into a *Str element, declaration and return is its handle (6.7.16's D19 / D20; a regression row)"
 tcyr FA tests/tcyr/crossos/struct_field_ptr_slot.tcyr
 
-FLOOR=41
+echo "=== T (met): a top-level literal's struct call element over 16 B is refused once, at the call ==="
+TS="'mk' returns a struct by value, and a struct result needs storage in a fn's frame"
+printf '%s%s\n' "$FH" 'struct WX { n; m; }
+var GX: WX = WX { mk(), 1 };
+fn main(): i64 { return 0; }
+syscall(60, main());' > "$T/T1.cyr"
+refused T1 "23:19: $TS" "WX { mk(), 1 } into an i64 field: the call's refusal alone (D16's followed it)"
+printf '%s%s\n' "$FH" 'struct WQ { p: *P2; n; }
+var a = 1;
+var GQ: WQ = WQ { n: 1, p: (mk()) };
+syscall(60, 0);' > "$T/T2.cyr"
+refused T2 "24:29: $TS" "after a statement, WQ { n: 1, p: (mk()) } into another struct's *P2: the call's refusal alone"
+
+FLOOR=43
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34) ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a struct-typed field value into a *S slot of its own S is its address, a frame's return and a temporary's refused (a34); a top-level literal's struct call is refused once ($skips legs skipped)"
