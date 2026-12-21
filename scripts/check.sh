@@ -1410,6 +1410,10 @@ _chk_gate "$ROOT/tests/gates/frontend/small_struct_return_type_refused.sh"
 # 6.7.14 (D20 (a), 2026-10-16): `t = a` into an inline `Str` from a `Str` handle (a name, a `: Str` call or
 # method, a `Str` field) copies the header (it stored the handle into t.data), and a bare `var t: Str;` is D7 (1)'s.
 _chk_gate "$ROOT/tests/gates/frontend/inline_str_value.sh"
+# 6.8.0 (a20, agent default) — `*q` of a struct HANDLE (`var q: P3 = alloc(24);`, a pointer-mode global, a capture of
+# one) is the struct q points at, as `*p` of a `*P3` is: `var l: P3 = *q;` SIGSEGV'd, `l = *q` stored the first word.
+# Each row on x86_64 / aarch64 / cx / PE, the crossos values file on every leg, mutation-proven (header).
+_chk_gate "$ROOT/tests/gates/frontend/struct_handle_deref.sh"
 
 # 6.7.13 (the struct lane, the user's decision D8 (a), 2026-10-15): a field of a `: *T` call's result is an
 # lvalue — `gp().n = 5;`, `gp().m += 5;` (the address once), `gp().h.n = 5;`, `gpg<H>().n = 5;` and a

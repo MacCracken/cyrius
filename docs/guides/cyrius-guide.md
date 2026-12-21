@@ -2211,6 +2211,15 @@ a fn declared `: S8`, an operator's right operand, an if-expression branch, and 
 copy (below), in a fn and at top level. A closure captures the handle and reads through it. As
 an operator's LEFT operand a handle is pointer arithmetic (no dispatch), and `&q` is its slot.
 
+**Under `*` a struct handle is the `*S` its word is (6.8.0; an agent default, a20, of 2026-12-20).** `*q` of a handle
+— a struct local declared from no struct value (`var q: P3 = alloc(24);`), a pointer-mode global, a closure's capture
+of one; `*u` of a `Str` handle since a13 — is the struct q points at, exactly as `*p` of a `p: *P3` is: `var l: P3 =
+*q;` is l's own copy, `l = *q` and `o.s = *q` copy, `sz(*q)` passes the record, `return *q;`, `O { *q, 1 }`, `(*q).y`,
+`*q + l` (the operator fn) and `gg<P3>(*q)` take it, a handle of 1..7 bytes reads its bytes alone, and in a word slot
+`*q` is refused as `*p` is (`if (*q)`, `*q % 2`: *a struct value cannot be used as an integer - '\*q' is the struct
+'P3'*), as is `*q` into another struct; an untyped `var x = *q;` takes the first word, as `*p` does. Through 6.7.24
+`*q` read the record's first word and each struct slot took that word as the record (`var l: P3 = *q;` SIGSEGV'd).
+
 An operator whose LEFT operand is a struct-typed FIELD or a DEREFERENCE dispatches (6.7.10): `var q:
 S8 = w.s + a;` calls `S8_add` and copies its result, as `l + a` with a struct variable `l` does
 (see *Parentheses, struct operands and `Str` fields*). Through 6.7.9 the first words were added,

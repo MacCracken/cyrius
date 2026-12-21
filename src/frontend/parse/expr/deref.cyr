@@ -168,8 +168,8 @@ fn _dvd_whole(S, a, b): i64 {
 # CHANGELOG [6.7.13]
 fn _deref_small(S, d): i64 {
     var st = _ps_step(GPSC(S));
-    if (st < 1) { return 0; }
     if (st > 8) { return 0; }
+    if (st < 1) { if (_hl_hst(S, d + 1, GTI(S)) <= 0) { return 0; } }   # 6.8.0 (a20): a handle's word has no step
     var sid = _hl_dpsid(S, d + 1, GTI(S));
     if (sid <= 0) { return 0; }
     if (sid == _STR_SID(S)) { return 0; }

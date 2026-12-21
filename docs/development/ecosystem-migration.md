@@ -211,6 +211,20 @@ pointer. Each now behaves as its unwrapped spelling. These compile now: `(*(b).v
 variable of a different struct/vector type*) — fix the type, as for `b.v`. No file in the cyrius repo or in the twelve
 folded stdlib libraries changes (measured).
 
+#### `*q` of a struct handle is the struct q points at, as `*p` of a `*P3` is (a20)
+
+With `var q: P3 = alloc(24);` (or a pointer-mode global, a closure's capture of a handle), `var l: P3 = *q;` is l's own
+copy and `l.x + l.y + l.z` reads the record; through 6.7.24 `*q` read the record's first word and l bound it as the
+record (SIGSEGV). The same in every slot `*p` of a `*P3` fills: `l = *q` and `o.s = *q` copy (they stored the word,
+`l = *q` with a false *assigning non-pointer to typed pointer*), `sz(*q)` passes the record (SIGSEGV), and `return
+*q;`, `O { *q, 1 }`, `(*q).y`, `*(*n).p` and `*q + l` compile (refused or SIGSEGV before); a handle of 1..7 bytes reads
+its own bytes (it read 8, past the record). These stop compiling, as for `*p`: `*q` into another struct (`var l: P2 =
+*q;`, *cannot copy '*q' into a variable of a different struct/vector type*), and `*q` in a word slot — `if (*q)`, `*q %
+2`, `*q == 1`, `y = *q` into an untyped `y` (*a struct value cannot be used as an integer - '\*q' is the struct 'P3'*
+/ *cannot assign 'y' from '\*q', which is the struct 'P3'*): read a field (`q.x`), or `load64(q)` for the first word.
+Unchanged: an untyped `var x = *q;` takes the first word, as `*p` does. No file in the cyrius repo or in the twelve
+folded stdlib libraries changes (measured).
+
 ---
 
 ## 6.7.x — the language minor

@@ -55,13 +55,14 @@ fn _hl_call_whole(S, start, sid): i64 {
 # 2026-10-12) and is copied through p at every size, as `var q: T = p;` is (6.7.0). Over 8 B the
 # scalar init bound q as a handle holding the word `*p` read (the first field), and the first `q.a = 9`
 # SIGSEGV'd. 1 = the initialiser at token `ti` is `* IDENT ;`.
-# 6.8.0 (AGENT DEFAULT a13): IDENT a `Str` handle is the general dereference arm's (`_sci_dexpr`: `_hl_hstr`), copied
-# through the handle — `var w: Str = *u;` bound w to the header's data word. CHANGELOG [6.8.0]
+# 6.8.0 (AGENT DEFAULTS a13, a20): IDENT a struct handle is the general dereference arm's (`_sci_dexpr`: `_hl_hdl`),
+# copied through the handle — `var w: Str = *u;` bound w to the header's data word, `var l: P3 = *q;` l to the record's
+# first word (SIGSEGV). CHANGELOG [6.8.0]
 fn _sci_star(S, ti): i64 {
     if (TOKTYP(S, ti) != 8) { return 0; }
     if (TOKTYP(S, ti + 1) != 2) { return 0; }
     if (TOKTYP(S, ti + 2) != 5) { return 0; }
-    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }
+    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (D12, the user's decision, 2026-10-22) — A POINTER OF ANOTHER DEPTH INTO A STRUCT DECLARATION IS REFUSED BY
@@ -3256,20 +3257,22 @@ fn _hl_name_pw(S, noff): i64 {
 # parentheses, naming a struct `&` takes the address of (`_hl_amp_sid`) — `_hl_damp` 1: its step word is 1,
 # not the struct's size (`_hl_dstep`) — else `_hl_psid`'s typing. Asked by the dereference consumers only:
 # `&x + n` stays the byte pointer (6.7.11 D15). CHANGELOG [6.7.13]
+# 6.8.0 (AGENT DEFAULTS a13, a20): and a struct HANDLE's name, field or call (`_hl_hdl`), read as the `*S` its word is —
+# `_hl_dhs` 1. CHANGELOG [6.8.0]
 var _hl_damp = 0;
-var _hl_dhs = 0;   # 6.8.0: 1 = the dereference `_hl_dpsid` typed last is a `Str` handle's (`_hl_hstr`)
+var _hl_dhs = 0;   # 6.8.0: 1 = the dereference `_hl_dpsid` typed last is a struct handle's (`_hl_hdl`)
 fn _hl_dpsid(S, a, e): i64 {
-    _hl_dhs = 0;
     var t = _hl_dpsid_p(S, a, e);
     if (t > 0) { return t; }
-    t = _hl_hstr(S, a, e);
+    t = _hl_hdl(S, a, e);
     if (t > 0) { _hl_dhs = 1; }
     return t;
 }
-# ... a typed pointer's or an address-of's alone (no `Str` handle): a store THROUGH the dereference (`*u = v`, `_dst_*`,
+# ... a typed pointer's or an address-of's alone (no handle): a store THROUGH the dereference (`*u = v`, `_dst_*`,
 # `_dsr_*`, `_istr_ds*`) and the write scan (`_deref_struct_at`) ask this one, so they keep the word a handle's `*u`
 # stores. CHANGELOG [6.8.0]
 fn _hl_dpsid_p(S, a, e): i64 {
+    _hl_dhs = 0;
     _hl_damp = 0;
     var b = _ie_unparen(S, a, e);
     if (TOKTYP(S, b) == 27) { if (_ie_pe == b + 2) { if (TOKTYP(S, b + 1) == 2) {
@@ -3278,6 +3281,13 @@ fn _hl_dpsid_p(S, a, e): i64 {
                 return t;
             } } }
     return _hl_psid(S, a, e);
+}
+# The struct a HANDLE operand [a, e) points at — a `Str` handle (`_hl_hstr`) or a plain struct's (`_hl_hst`) — `_hl_cp`
+# 1 (read as a `*S`); else 0. CHANGELOG [6.8.0]
+fn _hl_hdl(S, a, e): i64 {
+    var t = _hl_hstr(S, a, e);
+    if (t > 0) { return t; }
+    return _hl_hst(S, a, e);
 }
 # ⛔ 6.8.0 (AGENT DEFAULT a13) — `*u` OF A `Str` HANDLE IS THE HEADER u POINTS AT, as `*p` of a `*Str` is (6.7.10's
 # decision 6, 6.7.15's D14): a handle's word is the header's address. A handle is typed `Str`, not `*Str`, so the
@@ -3380,6 +3390,56 @@ fn _hl_hstr_mt(S, b, pe, ss): i64 {
     if (GFRS(S, mf) != ss) { return 0; }
     return 1;
 }
+# ⛔ 6.8.0 (AGENT DEFAULT a20) — `*q` OF A STRUCT HANDLE IS THE STRUCT q POINTS AT, as `*p` of a `*S` is (6.7.10's
+# decision 6) and as a13 made `*u` of a `Str` handle: a handle's word is the record's address (6.7.10's handle
+# line), but it is typed `S`, not `*S`, so `*q` read the record's FIRST WORD and every struct slot took that word as
+# the record: with `var q: P3 = alloc(24);` `var l: P3 = *q;`, `sz(*q)`, `return *q;` and `(*q).y` faulted or were
+# refused, `l = *q` and `o.s = *q` stored the word (12 where 42 is meant, a false "assigning non-pointer to typed
+# pointer"). The operand [a, e), inside any balanced parentheses, one name that is a plain struct's HANDLE (no `Str`,
+# tuple or dyn: `_hl_hstr` takes a `Str`): a local that is no inline copy and no parameter (a by-value parameter is a
+# copy), a closure's capture of one (no copy in the environment), a pointer-mode global (GVPM 1) — S, `_hl_cp` 1;
+# else 0. CHANGELOG [6.8.0]
+fn _hl_hst(S, a, e): i64 {
+    var b = _ie_unparen(S, a, e);
+    if (_ie_pe != b + 1) { return 0; }
+    if (TOKTYP(S, b) != 2) { return 0; }
+    var t = _hl_hst_nm(S, TOKVAL(S, b));
+    if (t <= 0) { return 0; }
+    _hl_cp = 1;
+    return t;
+}
+# ... name `noff`, resolved as the factor resolves it (a local, a closure capture, a global): its struct, else 0.
+fn _hl_hst_nm(S, noff): i64 {
+    var t = 0;
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (li < _cur_fn_pslots) { return 0; }
+            if (GLAGG(S, li) != 0) { return 0; }
+            if (GLPTRP(S, li) != 0) { return 0; }
+            t = 0 - GLTYPE(S, li);
+            return _hl_hst_sid(S, t);
+        }
+        if (_hl_capn(S, noff) == 1) {
+            var esl = _cl_snap_find(S, noff);
+            if (_cl_snap_ptrp(esl) != 0) { return 0; }
+            if (_cl_snap_span(esl) != 0) { return 0; }
+            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));
+        }
+    }
+    var gvi = _findvar_core(S, noff);
+    if (gvi < 0) { return 0; }
+    if (_gv_ptr_sid(S, gvi) != 0) { return 0; }
+    if (GVPM(S, gvi) != 1) { return 0; }
+    return _hl_hst_sid(S, GVTYPE(S, gvi));
+}
+# `t` when it is a plain struct's id (no `Str`, tuple or dyn, no vector), else 0.
+fn _hl_hst_sid(S, t): i64 {
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    if (_dx_plain(S, t) == 0) { return 0; }
+    return t;
+}
 # The struct `&noff` takes the address of, resolved as the `&` factor resolves it (a local, a closure
 # capture, a global): an inline local (a by-value parameter of 8 B or less too), an address-passed by-value
 # parameter (its `&q` is the struct, 6.6.6), a capture of an inline struct, an inline global — not a `Str`,
@@ -3416,6 +3476,7 @@ fn _hl_amp_in(S, noff, t): i64 {
 # arm's step 1 (`_hl_damp`), else `_ps_is_sz`.
 fn _hl_dstep(st, sz): i64 {
     if (_hl_damp == 1) { return 1; }
+    if (_hl_dhs == 1) { return 1; }   # 6.8.0 (a20): a handle's word steps 1, its struct is the dereference's
     return _ps_is_sz(st, sz);
 }
 # The chain [b, e) — a name or a call `f(..)`, then `.field` / `.method(..)` steps — read from its tokens:
@@ -3747,7 +3808,7 @@ fn _gz_dx_init(S, dgv, gps, dnoff): i64 {
     }
     _hl_dpp = dpp;
     if (GVPM(S, dgv) != 2) {
-        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff); }
+        if (_hl_dhs == 1) { return _gz_dx_late(S, dnoff, sid); }
         return _gz_dx_below(S, dnoff);
     }
     var h = _hl_dx_src(S);
@@ -3766,9 +3827,17 @@ fn _gz_dx_below(S, dnoff): i64 {
 # ... a `Str` handle global the end of pass 1 typed (6.7.17's D22) when pass 1 could not read its initialiser's type (a
 # method on another untyped global, a fn declared below): G was laid out a handle, so `*U` has no inline header to be
 # copied into (6.8.0, AGENT DEFAULT a13 — it bound G to the header's data word). 1. CHANGELOG [6.8.0]
-fn _gz_dx_late(S, dnoff): i64 {
-    ERR_IDENT(S, "cannot copy-init ", dnoff,
-      " from a dereference of a Str global the zone types only after this line (annotate it `: Str`): ", _hl_dnm);
+# 6.8.0 (a20): a plain struct `sid`'s handle the zone types late is a whole call's result over 8 B, refused at its own
+# call (no frame): 0, the one error — else refused here in the same words. CHANGELOG [6.8.0]
+fn _gz_dx_late(S, dnoff, sid): i64 {
+    if (sid != _STR_SID(S)) {
+        if (_had_error == 1) { return 0; }
+        ERR_IDENT(S, "cannot copy-init ", dnoff,
+          " from a dereference of a struct global the zone types only after this line (annotate it): ", _hl_dnm);
+    } else {
+        ERR_IDENT(S, "cannot copy-init ", dnoff,
+          " from a dereference of a Str global the zone types only after this line (annotate it `: Str`): ", _hl_dnm);
+    }
     while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
     return 1;
 }
