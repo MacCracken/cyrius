@@ -2316,6 +2316,9 @@ SWAA='p: *P3, pp: **P3, q: P3, o: *O, n: *N, b: Bx<P3>, c: i64'
 SWAC='&GL, &GP, GL, &GO, &GN, GB, 1'
 SWAV="is the struct 'P3'\|is the struct 'Bx<P3>'\|returns the struct 'P3'\|returns the struct 'Bx<P3>'"
 swa() {  # $1 label  $2 the body, its `return` last  [$3 the returns, `T *T **T`]  [$4 the prelude, $SWAP]
+    # The returns hold `*`: unquoted, `*T` / `**T` would name the files of the root ending in `T` (the gate runs there)
+    # wherever a caller left file-name expansion on. Off here, and put back as the caller had it.
+    case $- in *f*) swa_glob=0 ;; *) swa_glob=1; set -f ;; esac
     for ty in ${3:-T *T **T}; do
         refuse "$1 [plain ${ty%T}i64]" "$SWAV" "${4:-$SWAP}"'fn g('"$SWAA"'): '"${ty%T}"'i64 { '"$2"' }
 fn main(): i64 { alloc_init(); GH = alloc(24); var r = g('"$SWAC"'); return 0; }
@@ -2326,6 +2329,7 @@ fn main(): i64 { alloc_init(); GH = alloc(24); var r = g<i64>('"$SWAC"'); return
 syscall(60, main());
 ' one
     done
+    if [ "$swa_glob" = 1 ]; then set +f; fi
 }
 set -f   # the lists below hold `*`
 # the value itself: a dereference's operand in any parentheses, `& NAME`, arithmetic either way round, a generic's `: *U`
