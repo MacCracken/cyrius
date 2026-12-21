@@ -17,8 +17,9 @@
 #      where q is the right operand of the tighter `+`: and `x * q == 21`, `x + q & 3`, `-q == 1`, `!q == 0`, and an
 #      operator's result after an integer one (`x + h * h == 43`, `_sop_lchk`). Now the value an operator before it
 #      binds at least as tightly is that operator's (`_sop_prec`). P1-P5 the reported shapes, P6-P10 (each refused
-#      before); PA tests/tcyr/crossos/struct_word_arithmetic_precedence.tcyr; PK1-PK8 what stays refused, the value the
-#      left operand (regression rows, green before). PK6 `x * *q % 2` (q an inline Q) is refused at its `*` since 6.8.0's
+#      before); PA tests/tcyr/crossos/struct_word_arithmetic_precedence.tcyr; PK1-PK10 what stays refused, the value the
+#      left operand (regression rows, green before; PK9 `x && q == 21` and PK10 `x || q && 1` pin the comparison, `&&`
+#      and `||` tiers: a looser operator before the value, a tighter one after it). PK6 `x * *q % 2` (q an inline Q) is refused at its `*` since 6.8.0's
 #      a22 (an inline struct value is no pointer): re-pinned to that message (it said 'q' is the struct 'Q').
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
@@ -37,12 +38,16 @@
 #   M-OB6 `_sop_prec` letting a prefix `*` bind by tier -> retired at 6.8.0's a22: every struct value a prefix `*` can
 #         take is an inline one, refused at the `*` first (struct_handle_deref.sh I1k), so it is an equivalent mutant
 #   M-OB7 `_sop_prec` taking an equal tier as looser   -> RED 12: P7 P8, PA on every leg
+#   M-OB8 `_sop_lvl` with `&&` at `||`'s tier           -> PK10 (`x || q && 1` compiled)
+#   M-OB9 `_sop_lvl` with comparisons at `&&`'s tier    -> PK9 (`x && q == 21` compiled)
 # mutant: M-OB1 src/frontend/parse/deref_store.cyr _sop_ctx "if (_is_op_dispatch_tok(n) == 1) { return 0; }" => "if (n >= 6) { if (n <= 9) { return 0; } }" -> "W0 "
 # mutant: M-OB2 src/frontend/parse/deref_store.cyr _sop_rchk "    if (k == 4) { if (_sop_prec(S, ti0, TOKTYP(S, GTI(S))) == 1) { return 0; } }" => "" -> "P1 "
 # mutant: M-OB3 src/frontend/parse/deref_store.cyr _sop_lchk "if (_sop_prec(S, beg, typ) == 1) { return 0; }" => "" -> "P9 "
 # mutant: M-OB4 src/frontend/parse/deref_store.cyr _sop_prec "    if (p == 37 || p == 171) { return 1; }\n" => "" -> "P6 "
 # mutant: M-OB5 src/frontend/parse/deref_store.cyr _sop_prec "            if (p == 7) { return 1; }\n" => "" -> "P5 "
 # mutant: M-OB7 src/frontend/parse/deref_store.cyr _sop_prec "    if (lp >= _sop_lvl(n)) { return 1; }" => "    if (lp > _sop_lvl(n)) { return 1; }" -> "P7 "
+# mutant: M-OB8 src/frontend/parse/deref_store.cyr _sop_lvl "    if (t == 53) { return 2; }" => "    if (t == 53) { return 1; }" -> "PK10 "
+# mutant: M-OB9 src/frontend/parse/deref_store.cyr _sop_lvl "    if (t >= 17) { if (t <= 22) { return 3; } }" => "    if (t >= 17) { if (t <= 22) { return 2; } }" -> "PK9 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -239,8 +244,12 @@ psrc PK7 'return x + h * h % 2;'
 refused PK7 "$SWU - 'H_mul' returns the struct 'H', the left operand of '%'" "x + h * h % 2: the product the left operand of %"
 psrc PK8 'if (q && 1) { return 1; }'
 refused PK8 "$SWU - 'q' is the struct 'Q'" "q && 1"
+psrc PK9 'if (x && q == 21) { return 1; }'
+refused PK9 "$SWU - 'q' is the struct 'Q'" "x && q == 21: q the left operand of the tighter =="
+psrc PK10 'if (x || q && 1) { return 1; }'
+refused PK10 "$SWU - 'q' is the struct 'Q'" "x || q && 1: q the left operand of the tighter &&"
 
-FLOOR=31
+FLOOR=33
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the value an operator takes as its left operand stays refused ($skips legs skipped)"
