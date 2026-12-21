@@ -353,17 +353,17 @@ the twelve folded stdlib libraries changes (measured).
 
 #### A generic returning a struct through its type parameter has no scalar instance (met beside a32)
 
-`fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q` or of an inline global `GQ`, `return *p;` of a `p:
-*Q` (`*w.p`, `*gp()`, `*fncall0(&gp)`, a generic's `*gg(1)` of a `: *Q`, a handle's `*h`, `*GP` of a `*Q` global or a
-handle global, `**pp`, `*(*pp)` and `**GPP` of a `**Q`, `**gpp()` of a `: **Q`, `*p` of a `p: *Box<T>`), through `:
-T`, and a struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T` — is a stub at a scalar T, as `var y: T
-= mkp();` is since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call (*generic 'g' has no i64 (or other
-scalar) instance*), the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and
-`var h: *T = *p;` with `p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global. Through 6.7.24 the T
-= i64 instance used the struct's first word (and `var h: *T = *p;` warned at the base even when every call bound a
-struct). `return mkp();` through `: *T` is refused at the
-definition: a temporary at every T. Call it at a struct T, or return a value of T. One file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr,
-whose `rxo<T>` (called only at a struct T) is a stub now; none in the twelve folded stdlib libraries (measured).
+`fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q` or of an inline global `GQ`, `return *p;` of a `p: *Q`
+(`*w.p`, `*gp()`, `*fncall0(&gp)`, a generic's `*gg(1)` of a `: *Q`, a handle's `*h`, `*GP` of a `*Q` global or a handle
+global, `**pp`, `*(*pp)` and `**GPP` of a `**Q`, `**gpp()` of a `: **Q`, `*p` of a `p: *Box<T>`), through `: T`, and a
+struct value (`return *p;`, `return GQ;`) through `: *T` or `: **T` — is a stub at a scalar T, as `var y: T = mkp();` is
+since 6.7.16's D1: `g(5)`, `g<i64>(..)` are refused at the call (*generic 'g' has no i64 (or other scalar) instance*),
+the note naming the returned value; so are `var y: T = *p;`, `y = *p;`, `*d = *p;` (d: `*T`) and `var h: *T = *p;` with
+`p: *Q` (or `*GP`), and `var y: T = GQ;` / `y = GQ;` of an inline global. Through 6.7.24 the T = i64 instance used the
+struct's first word (and `var h: *T = *p;` warned at the base even when every call bound a struct). `return mkp();`
+through `: *T` is refused at the definition: a temporary at every T. Call it at a struct T, or return a value of T. One
+file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr, whose `rxo<T>` (called
+only at a struct T) is a stub now; none in the twelve folded stdlib libraries (measured).
 
 #### An inline struct value into a literal's `*S` element or a `*S` return is its address; a frame's return stops compiling (a33)
 

@@ -2613,9 +2613,10 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
 mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
 struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
-pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s) — the left operand of an operator that does not dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as
-`+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a `match` subject (*a struct value cannot be used as
-an integer - …*); through 6.7.16 each passed the first word. A whole OVERLOADED-OPERATOR result over 8 bytes is
+pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s) — the left operand of an operator that does not
+dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a
+`match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. A whole
+OVERLOADED-OPERATOR result over 8 bytes is
 judged there as a method's is (6.8.0; a11, an agent default): `if (h + h)`, `while`, `elif`, `switch`, an
 if-expression's or a `for` condition, `b[h * h]`, a range bound,
 `match h - h`, a builtin's argument (`store64(p, h + h)`) and `return h + h;` / `return (h + h);` from a scalar fn are
