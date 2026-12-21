@@ -170,6 +170,19 @@ an untyped position (`var x = *u;`, an untyped parameter) takes the data word, a
 reads, and a store through a handle (`*u = t`) still stores one word. No file in the cyrius repo or in the twelve
 folded stdlib libraries changes (measured).
 
+#### A type parameter spelled like a builtin type hides it in its whole declaration (a14)
+
+In `fn g<i32>(x: i32)` (and `<u8>`, `<f64>`, `<bool>`, `<cstring>`, `<Result>`, a vector, any builtin type's name) the
+name means the type parameter everywhere in the declaration, the signature included, as a name spelled like a struct,
+union or enum has since 6.7.23; an `#inline` body replayed inside it keeps the builtin. A struct bound to such a
+parameter now gives what the `<T>` spelling gives: through 6.7.24 the signature read the builtin, so a call built with
+no message and crashed (`g(p)` with `p: P3` exited 139 for i8 / i16 / i32 / u8 / u16 / u32, and a `: i32` return
+crashed too), or was refused (`<bool>`, every vector, a `: u8` return). A scalar bound computes what it computed. What
+stops compiling: a generic whose builtin-spelled parameter is its return type and whose body returns a word while a
+struct is bound (`fn ig<i64>(x: i64): i64 { .. return y.c; }` at `ig(p)`), refused as its `<T>` spelling is (*struct-
+return fn: return must be a bare local identifier ..*) — rename the parameter. No file in the cyrius repo changes
+(measured: every git-tracked source, x86_64 and the aarch64 cross, the same status, bytes and messages).
+
 ---
 
 ## 6.7.x — the language minor

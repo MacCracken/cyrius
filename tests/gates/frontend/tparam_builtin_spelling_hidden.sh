@@ -1,0 +1,106 @@
+#!/bin/sh
+# tests/gates/frontend/tparam_builtin_spelling_hidden.sh — 6.8.0 (agent default a14)
+#
+# A TYPE PARAMETER SPELLED LIKE A BUILTIN TYPE HIDES IT, as one spelled like a struct, union or enum does since 6.7.23
+# (src/frontend/parse/types/type.cyr `_tpn_fold`, `_tpn_bi`). Through 6.7.24 `fn g<i32>(x: i32)` read the signature's
+# `i32` as the builtin and the body's as the parameter: a struct bound to it built with no message and crashed (139),
+# and an #inline body's `sizeof(i32)` replayed in the generic was kept from the caller's binding only by a clear.
+#
+#   R1  the filed reproduction 1, verbatim: a struct bound to `<i32>` gives 33, as `<T>` does (139 through 6.7.24)
+#   R2  the filed reproduction 2, verbatim: the replayed body's `sizeof(i32)` is the builtin's, 4
+#   S   reproduction 1 for every spelling of the builtin type set (`_tn_resolve`'s vocabulary), no include: 33
+#   N   the same with the parameter the return type (`fn id<i32>(x: i32): i32`): 33
+#   I   reproduction 2 for every spelling: the builtin's own size
+#   B   a refusal that names the parameter writes it as the source does (the minted name's byte 1 never printed)
+#
+# The rows of every position (a return type, a pointer, an #inline generic, a generic struct) on every target are
+# tests/tcyr/crossos/tparam_builtin_spelling.tcyr.
+# mutant: spelling_kept src/frontend/parse/types/type.cyr _tpn_decl "else { if (_tpn_bi(S, TOKVAL(S, k)) == 1) { _tpn_put(S, lt, kw, TOKVAL(S, k)); } }" => "" -> "R1 "
+# mutant: scalars_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 1; }" => "" -> "S u8 "
+# mutant: names_kept src/frontend/parse/types/type.cyr _tpn_bi "if (_crt_name(S, noff) != 0) { return 1; }" => "" -> "N cstring "
+# CHANGELOG [6.8.0]
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+G=tparam_builtin_spelling_hidden
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$T"' EXIT INT TERM
+ulimit -c 0 2>/dev/null || true
+cd "$ROOT" || exit 1
+fail=0
+rows=0
+bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
+
+# run <row> <want>: compile $T/p.cyr, run it, want exit <want> with no error
+run() {
+    rows=$((rows + 1))
+    rc=0; "$CC" < "$T/p.cyr" > "$T/p" 2> "$T/p.err" || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -s "$T/p" ]; then
+        bad "$1: does not compile (rc $rc): $(grep -am1 '^error' "$T/p.err" | cut -c1-140)"; return 0
+    fi
+    chmod +x "$T/p"
+    x=0; sh -c "'$T/p'; exit \$?" > /dev/null 2>&1 || x=$?
+    [ "$x" -eq "$2" ] || bad "$1: exit $x, want $2"
+}
+
+cat > "$T/p.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+fn g<i32>(x: i32): i64 { var y: i32 = x; return y.c; }
+fn main(): i64 { var p: P3 = P3 { 1, 2, 33 }; return g(p); }
+var r = main(); syscall(60, r);
+EOF
+run "R1 reproduction 1, a struct bound to <i32>" 33
+
+cat > "$T/p.cyr" <<'EOF'
+#inline
+fn sz(x): i64 { return x + sizeof(i32); }
+fn g<i32>(x: i32): i64 { var i = 0; while (i < 1) { i = i + 1; } return sz(0); }
+fn main(): i64 { var h: i16 = 1; return g<i16>(h); }
+var r = main(); syscall(60, r);
+EOF
+run "R2 reproduction 2, the replayed body's sizeof(i32)" 4
+
+for e in i8:1 u8:1 i16:2 i32:4 i64:8 u16:2 u32:4 u64:8 f32:4 f64:8 bool:8 Vec:8 cstring:8 Result:8 Option:8 Tagged:8 \
+    f64v2:16 f64v4:32 f32v4:16 f32v8:32 i32v4:16 u32v4:16 i16v8:16 u16v8:16 i8v16:16 u8v16:16 i64v2:16 u64v2:16; do
+    X=${e%%:*}
+    W=${e##*:}
+    sed "s/@/$X/g" > "$T/p.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+fn g<@>(x: @) { var y: @ = x; return y.c; }
+fn main(): i64 { var p: P3 = P3 { 1, 2, 33 }; return g(p); }
+var r = main(); syscall(60, r);
+EOF
+    run "S $X a struct bound: the signature, a local, a field" 33
+    sed "s/@/$X/g" > "$T/p.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+fn id<@>(x: @): @ { return x; }
+fn main(): i64 { var p: P3 = P3 { 1, 2, 33 }; var q: P3 = id(p); return q.c; }
+var r = main(); syscall(60, r);
+EOF
+    run "N $X a struct bound: the return type" 33
+    sed "s/@/$X/g" > "$T/p.cyr" <<'EOF'
+#inline
+fn sz(x): i64 { return x + sizeof(@); }
+fn g<@>(x: @) { var i = 0; while (i < 1) { i = i + 1; } return sz(0); }
+fn main(): i64 { var h: i16 = 1; return g<i16>(h); }
+var r = main(); syscall(60, r);
+EOF
+    run "I $X the replayed body's sizeof($X)" "$W"
+done
+
+# B: a bound that names no trait is refused naming the parameter, spelled as the source spells it
+for X in i32 cstring f64v2; do
+    rows=$((rows + 1))
+    printf 'fn f<%s: Nope>(x: %s): i64 { return 7; }\nsyscall(60, f(5));\n' "$X" "$X" | "$CC" > /dev/null 2> "$T/b.err" || true
+    l=$(grep -am1 '^error' "$T/b.err" | cat -v)
+    case $l in
+        *"^A"*) bad "B $X: the minted name's byte is printed: $l" ;;
+        *"type parameter '$X'"*) ;;
+        *) bad "B $X: $l, want the refusal naming type parameter '$X'" ;;
+    esac
+done
+
+if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail of $rows row(s) red"; exit 1; fi
+echo "PASS: $G — $rows rows: a type parameter spelled like a builtin type hides it"
