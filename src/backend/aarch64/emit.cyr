@@ -3440,6 +3440,7 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 # Encoding (STUR Q0, [X29, #imm9]):
 #   Same as LDUR but opc = 10 (128-bit store). Base: 0x3C8003A0.
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
+    if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -3492,6 +3493,7 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
 # _cur_fn_ret_stash > 0 (PARSE_RETURN routes to
 # ESTRUCT_BYVAL_COPY instead).
 fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
+    if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
         disp_lo = disp_lo - _cur_fn_ret_stash;
@@ -5564,19 +5566,101 @@ fn _a64fr_xuse(w, t): i64 {
 # do NOT make this a partial implementation.
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
 fn EMIT_VEC_DIRECT2(S, op, dst_li, a_li, b_li, dbl): i64 { return 0; }
+# `_lane_ld` (a lane read without the vector's address) is x86's; this stub only resolves it.
 fn EVLANE_LD(S, disp, w): i64 { return 0; }
-fn EVLANE_ST(S, disp, w): i64 { return 0; }
-fn EVLANES(S, w, n, z, d): i64 { return 0; }
-fn EVSPLAT(S, w, n): i64 { return 0; }
-fn EVLANES_ST(S, disp, by): i64 { return 0; }
 
-# v6.5.66 — symbol-resolution stub. `_F64V_DISP` is the x86 frame-displacement helper
-# (backend/x86/float.cyr), which this fork does not include. `_inl_simd_arg` in the SHARED
-# frontend references it, and although that reference is gated behind a runtime
-# `_AARCH64_BACKEND`/`_TARGET_CX` test — so it is never executed here — the CALL SITE still has
-# to resolve: an undefined fn has been a hard error since v6.3.2, and without this the three
-# aarch64 forks and main_cx.cyr fail to build outright (measured rc=256 on main_aarch64_macho).
-# Returning 0 is correct precisely because it is unreachable; do NOT make it a real
-# implementation, since this fork's frame displacement uses a DIFFERENT formula (positive
-# magnitude, ret_stash only, no regalloc term — see the note above ADDR_FP).
-fn _F64V_DISP(idx): i64 { return 0; }
+# ⭐ 6.8.0 — A VECTOR A BODY BUILDS LANE BY LANE IS BUILT IN v0 (AND v1), the aarch64 half of parse/expr/lanes.cyr
+# `_lb_stmt` (which keeps the why). Every `_make` and `_splat` stored its lanes through the vector's address and read
+# them back as one 16-byte load, which neither the A72 nor an Apple core forwards from narrower stores: `f32v4_splat`
+# was 42 instructions and a stall. Now a lane value is put by in its own slot (EVLANE_ST) and loaded back at its own
+# width, then inserted (`ins v0.T[j], v2.T[0]`); one value in every lane is one `dup`. MEASURED before it landed (6.8.0's
+# B9; the f32v4 column product of agent default a7, 4 x 4, its splats called): 231 -> 153 ms on a Raspberry Pi 4, 130 ->
+# 85 ms on an Apple M5 Pro (medians of 25 interleaved runs), 2,934 -> 2,334 instructions a product. CHANGELOG [6.8.0]
+#
+# The vector load of `return v;`: 1 = v0 (v1) hold v already. Nothing is emitted between the last lane and it; if that
+# ever stops being true, v is not in memory either, so it is refused by name, never a wrong value (x86/emit.cyr's twin).
+fn _lb_held(S, li): i64 {
+    if (_lb_ri < 0 || li != _lb_ri) { return 0; }
+    _lb_ri = 0 - 1;
+    if (_lb_cp != GCP(S)) { if (_had_error == 0) {
+            ERR_MSG(S, "internal: code between a vector's last lane and its return", 58);
+        } }
+    return 1;
+}
+# [x29+disp] = the low `w` bytes (8 or 4) of x0: a lane's value, put by until every lane's is known (`_lb_stmt`).
+fn EVLANE_ST(S, disp, w): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (disp >= 0 - 256) {
+        if (w == 8) { EW(S, 0xF80003A0 | ((disp & 0x1FF) << 12)); }    # stur x0, [x29, #disp]
+        else { EW(S, 0xB80003A0 | ((disp & 0x1FF) << 12)); }           # stur w0, [x29, #disp]
+        return 0;
+    }
+    _EFP_ADDR_X9(S, disp);
+    if (w == 8) { EW(S, 0xF9000120); } else { EW(S, 0xB9000120); }      # str x0 / w0, [x9]
+    return 0;
+}
+# d<x> / s<x> = the `w`-byte lane at [x29+disp], the rest of v<x> zero.
+fn _vla_in(S, w, x, disp): i64 {
+    if (disp >= 0 - 256) {
+        if (w == 8) { EW(S, 0xFC4003A0 | ((disp & 0x1FF) << 12) | x); }    # ldur d<x>, [x29, #disp]
+        else { EW(S, 0xBC4003A0 | ((disp & 0x1FF) << 12) | x); }           # ldur s<x>, [x29, #disp]
+        return 0;
+    }
+    _EFP_ADDR_X9(S, disp);
+    if (w == 8) { EW(S, 0xFD400120 | x); } else { EW(S, 0xBD400120 | x); }   # ldr d<x> / s<x>, [x9]
+    return 0;
+}
+# v<x> = the 16 bytes of lanes from lane `k` on: bit j of `z` = lane j is 0, else its value is at [x29 + d[j]]. The
+# first lane's load zeroes the rest of v<x> (a zero first lane is `movi`), so a zero lane after it takes no code.
+fn _vla_half(S, w, x, k, z, d): i64 {
+    if (((z >> k) & 1) == 1) { EW(S, 0x6F00E400 | x); }                    # movi v<x>.2d, #0
+    else { _vla_in(S, w, x, load64(d + k * 8)); }
+    var j = 1;
+    while (j < 16 / w) {
+        if (((z >> (k + j)) & 1) == 0) {
+            _vla_in(S, w, 2, load64(d + (k + j) * 8));
+            var imm5 = (j << 3) | 4;
+            if (w == 8) { imm5 = (j << 4) | 8; }
+            EW(S, 0x6E000440 | (imm5 << 16) | x);                          # ins v<x>.T[j], v2.T[0]
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+# v0 (and v1 for 32 bytes) = `n` lanes of `w` bytes, as a vector is returned (q0, q0:q1).
+fn EVLANES(S, w, n, z, d): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _vla_half(S, w, 0, 0, z, d);
+    if (w * n == 32) { _vla_half(S, w, 1, 16 / w, z, d); }
+    return 0;
+}
+# The same, every lane the low `w` bytes of x0.
+fn EVSPLAT(S, w, n): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (w == 8) { EW(S, 0x4E080C00); } else { EW(S, 0x4E040C00); }       # dup v0.2d, x0 / dup v0.4s, w0
+    if (w * n == 32) { EW(S, 0x4EA01C01); }                               # mov v1.16b, v0.16b
+    return 0;
+}
+# [x29+disp] = the `by` bytes of v0 (and v1): v written, where the fn returns it through memory.
+fn EVLANES_ST(S, disp, by): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    if (disp >= 0 - 256) {
+        EW(S, 0x3C8003A0 | ((disp & 0x1FF) << 12));                       # stur q0, [x29, #disp]
+        if (by == 32) { EW(S, 0x3C8003A1 | (((disp + 16) & 0x1FF) << 12)); }   # stur q1, [x29, #disp + 16]
+        return 0;
+    }
+    _EFP_ADDR_X9(S, disp);
+    EW(S, 0x3D800120);                                                    # str q0, [x9]
+    if (by == 32) { EW(S, 0x3D800521); }                                  # str q1, [x9, #16]
+    return 0;
+}
+
+# The frame displacement of local `idx`'s first byte (EFLLOAD's formula): x86/float.cyr's `_F64V_DISP` for this fork.
+# Since 6.8.0 the lane build reads it (`_lb_stmt`: where a lane's value is put by, a parameter's slot); `_inl_simd_arg`'s
+# reference stays behind its runtime `_AARCH64_BACKEND` / `_TARGET_CX` test. No regalloc term: this fork reserves no
+# callee-saved slots (see the note above EFLADDR). CHANGELOG [6.8.0]
+fn _F64V_DISP(idx): i64 {
+    var d = 0 - ((idx + 1) * 8);
+    if (_cur_fn_ret_stash > 0) { d = d - _cur_fn_ret_stash; }
+    return d;
+}

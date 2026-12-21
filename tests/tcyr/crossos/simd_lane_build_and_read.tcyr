@@ -1,8 +1,9 @@
 # simd_lane_build_and_read.tcyr — 6.7.23: a vector built lane by lane, its lanes read, and a 256-bit operation on locals,
 # which x86 compiles without the vector's address, a copy or a loop. Every value here is the one the source says, on
 # every target: the rows hold on 6.7.22 too, so a red one is a wrong value and not a slower one. What the code must
-# look like is tests/gates/codegen/simd_direct_form.sh and simd_lane_build.sh.
-# issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23]
+# look like is tests/gates/codegen/simd_direct_form.sh and simd_lane_build.sh. Since 6.8.0 aarch64 builds such a vector
+# in v0 (v1) too (`ins` / `dup`); a vector past an unscaled offset's reach is a row of its own.
+# issues/archived/2026-11-11-struct-values-and-f64v4-lanes-cost-in-pair-loops.md. CHANGELOG [6.7.23] [6.8.0]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
 include "lib/fnptr.cyr"
@@ -226,6 +227,35 @@ fn wide8(a, b): f32v8 {
 }
 
 # --- lane readers ---
+# 6.8.0: a build whose vector lies past an unscaled offset's reach on aarch64 (below x29 - 256): its lanes are put by
+# and gathered through x9 (aarch64/emit.cyr EVLANE_ST, `_vla_in`). Computed lanes, so each is put by in its slot.
+fn far4(a, b, c, d): f32v4 {
+    var pad: i64[40];
+    pad[0] = 1;
+    pad[39] = 2;
+    var v: f32v4;
+    store32(&v, a + pad[0] - 1);
+    store32(&v + 4, b + pad[39] - 2);
+    store32(&v + 8, c * pad[0]);
+    store32(&v + 12, d + 0);
+    return v;
+}
+fn far2(a, b): f64v2 {
+    var pad: i64[40];
+    pad[3] = 0;
+    var v: f64v2;
+    store64(&v, a + pad[3]);
+    store64(&v + 8, b - pad[3]);
+    return v;
+}
+fn far8(a, b): f32v8 {
+    var pad: i64[40];
+    pad[1] = 0;
+    var v: f32v8;
+    store32(&v, a + pad[1]); store32(&v + 4, b + pad[1]); store32(&v + 8, 0); store32(&v + 12, a + 1);
+    store32(&v + 16, b + 1); store32(&v + 20, 0); store32(&v + 24, a + 2); store32(&v + 28, b + 2);
+    return v;
+}
 fn sum_ends(v: f64v4): i64 { return f64_to(f64_add(load64(&v), load64(&v + 24))); }
 #inline
 fn read_after_write(v: f64v4, x): i64 { var a = load64(&v + 8); store64(&v + 8, x); return load64(&v + 8) ^ a; }
@@ -292,6 +322,16 @@ fn builds(): i64 {
     e = f32v8_splat(0x40000000);
     assert_eq(w4(&e, 0x40000000, 0x40000000, 0x40000000, 0x40000000), 0, "f32v8_splat, the low half");
     assert_eq(w4(&e + 16, 0x40000000, 0x40000000, 0x40000000, 0x40000000), 0, "f32v8_splat, the high half");
+
+    test_group("a vector past an unscaled offset's reach");
+    s = far4(0x3F800000, 0x40000000, 0x7FA00001, 0x80000000);
+    assert_eq(w4(&s, 0x3F800000, 0x40000000, 0x7FA00001, 0x80000000), 0, "four f32 lanes, each put by and gathered");
+    d = far2(two, one);
+    assert_eq(load64(&d), two, "two f64 lanes, lane 0");
+    assert_eq(load64(&d + 8), one, "two f64 lanes, lane 1");
+    e = far8(10, 20);
+    assert_eq(w4(&e, 10, 20, 0, 11), 0, "eight f32 lanes, the low half");
+    assert_eq(w4(&e + 16, 21, 0, 12, 22), 0, "eight f32 lanes, the high half");
     return 0;
 }
 
