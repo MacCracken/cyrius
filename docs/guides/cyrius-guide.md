@@ -10386,11 +10386,13 @@ is an f64 there). An operand typed without `T` warns at the definition, called o
 `T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
 half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its return without `T`
 (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
-with a `: *U` return, read as the pointer), a subscript's index (`arr[a] += half(1.0)`), and a `*T` (or `T[4]`) read as
-the pointer or through `*` (`p + half(4.0)`, `*p - half(4.0)`: the untyped word, as **Every other operand is a WORD**
-says). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p, 0)` with `fn gen2<U>(x: *U, k: i64): U`,
-`mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`. Through 6.7.24 each such mix warned at the definition, called at f64
-or never (the values were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
+with a `: *U` return, read as the pointer), a builtin's call (`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
+a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
+2)`, `a % 2`, `a << 1`, `(a & 1)`, `&a`, `!a`). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p,
+0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
+`*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
+of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
+were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
 
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`

@@ -37,9 +37,9 @@
 # mutant: M-GW5 src/frontend/parse/expr/pexpr.cyr _PLOGIC_ATOM "if (GESTYPE(S) == F64_TYID) { _mix_warn(S, 0, ab, ot); }" => "if (GESTYPE(S) == F64_TYID) { _FLT_TYPE_WARN(S, 0); }" -> "A1 "
 # mutant: M-GW6 src/frontend/parse/assign.cyr _asg_compound_op "if (rt == F64_TYID) { _mix_warn(S, 2, _cop_dst_b(S, cti - 1), cti - 1); }" => "if (rt == F64_TYID) { _FLT_TYPE_WARN(S, 2); }" -> "A1 "
 # mutant: M-GW7 src/frontend/parse/assign.cyr _asg_compound_float "    if (q == 0) { _flt_join(S, lt, 0, 0, 0, rb); }" => "    if (q == 0) { _flt_join(S, lt, 0, 0, 0, 0 - 1); }" -> "A1 "
-# mutant: M-GW8 src/frontend/parse/expr/pexpr.cyr _gtw_use "            if (_cur_fn_ix != fi) { _gtw_push(_cur_fn_ix, 0 - 1, fi); }\n            return 0;" => "" -> "A1 "
+# mutant: M-GW8 src/frontend/parse/expr/pexpr.cyr _gtw_use "            if (cb != fi) { _gtw_push(cb, 0 - 1, fi); }\n            return 0;" => "" -> "A1 "
 # mutant: M-GW9 src/frontend/parse/fn/call.cyr _callee_site_checks "    if (_fnt_tparams != 0) { _gtw_use(S, fi); }" => "" -> "W1 "
-# mutant: M-GW10 src/frontend/parse/fn/generic.cyr _gtd_name "if (_is_tparam_of(S, fi, v) == 1) { if (_gtd_szof(S, i) == 0) { return 1; } }" => "if (_is_tparam_of(S, fi, v) == 1) { return 1; }" -> "W8 "
+# mutant: M-GW10 src/frontend/parse/fn/generic.cyr _gtd_skip "        if (g < 0) { return _call_close(S, o); }" => "" -> "W8 "
 # mutant: M-GW11 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gsn_n) { vec_push(_gtd_v, load64(_gsn + i * 8)); i = i + 1; }" => "" -> "R0 "
 # mutant: M-GW12 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gcr_n) { vec_push(_gtd_v, load64(_gcr + i * 24)); i = i + 1; }" => "" -> "A1 "
 # mutant: M-GW13 src/frontend/parse/fn/generic.cyr _gtd_walk "        if (t == 3) { _gs_var(S, fi, i); }" => "" -> "A1 "
@@ -48,32 +48,44 @@
 #
 # I1 I2 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, green on d2e154eba's): an instance's body
 # is no base, even after a call in it mints another instance (`_gtw_base`) — `_inst_conc0` reads 0 again then, so the
-# rest of `g$f64` was taken for a base and its own true warning held on it for ever (I1), and a base it binds by
-# literals held on it rather than said (I2).
-# mutant: M-GW16 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_inst_base_fi >= 0) { return 0 - 1; }" => "" -> "I1 "
+# rest of `g$f64` was taken for a base and its own true warning held on it for ever (I1; `szt(a)` is also typed
+# without T since D1-D6), and a base it binds by literals held on it rather than said (I2).
+# mutant: M-GW16 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_inst_base_fi >= 0) { return 0 - 1; }" => "" -> "I2 "
 #
-# D1-D6 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, each warning at d2e154eba's line and
-# column): an operand whose type is declared without T warns at the definition, called or not, though its tokens name
-# a T-typed name — a field's name equal to one (`s.a` beside `a: T`, D1, D2 a compound place), the arguments of a
-# callee that declares its return without T (`isf(a)`, D3; a method `s.m(a)`, `szt(a)` / `szt<T>(a)` with `: i64`, an
-# untyped return `idu(a)`, `id(isf(a))`, a `*U` return read as the pointer `mkp(p)`, D6), a subscript's index
-# (`arr[a] +=`, D4), a pointer-like name read as the pointer or through `*` (`p`, `*p`, `(*p)` of a `p: *T`, `q` of a
-# `var q: T[4]`, D6), a field on the right of a float comparison (`half(1.0) < s.a`, D6). D5: called at f64, said once.
-# K1-K3 (green before and after — the hold is not undone): `gen2(p, 0)` (a generic's argument binds it), `mkp(p)[0]`,
-# `s.gm(a)` (a generic method), `id(a)`, `p[isf(1.0) - 7]` at f64 (silent, 12) and never called (silent); `k4(3)` says.
+# D1-D6, O1 (the gen lane's review fix, 2026-12-21; RED on 23fae2e6b's compiler, each warning at d2e154eba's line and
+# column): an operand typed without T warns at the definition, called or not, though its tokens name a T-typed name.
+# The operand is read as the instance types it (`_gtd_x`): a field's name equal to one (`s.a` beside `a: T`, D1, D2 a
+# compound place), the arguments of a callee that declares its return without T (`isf(a)`, D3; a method `s.m(a)`,
+# `szt(a)` / `szt<T>(a)` with `: i64`, an untyped return `idu(a)`, `id(isf(a))`, a `*U` return read as the pointer
+# `mkp(p)`, D6; a builtin `f64_to(a)`, O1), a subscript's index (`arr[a] +=`, D4), a pointer-like name read as the
+# pointer (`p` of a `p: *T`, `q` of a `var q: T[4]`, D6), a field on the right of a float comparison (`half(1.0) <
+# s.a`, D6), an operator whose result is an integer at every T (O1: a comparison, `&&`, `% & <<`, `&a`, `!a`, `~a`).
+# D5: called at f64, said once. F1 F2 (RED on e3e4969f3's compiler, the first cut of this fix; `**pp` on 23fae2e6b's
+# too): a dereference is the element through a narrow pointer (an f32 at T = f32, the guide's rule), so `*p`,
+# `*(p + 0)`, `*mkp(p)` and `**pp` of a `pp: **T` stay held — at f32 only the instance's own kind 5 (F1), never
+# called nothing (F2). K1-K3 (green before and after — the hold is not undone): `gen2(p, 0)` (a generic's argument
+# binds it), `mkp(p)[0]`, `s.gm(a)` (a generic method), `id(a)`, `p[isf(1.0) - 7]`, `0.0 - a`, `(a * 1.0)`,
+# `id<T>(a)` at f64 (silent, 13) and never called (silent); `k4(3)` says.
 # mutant: M-GW17 src/frontend/parse/fn/generic.cyr _gtd_name "    if (TOKTYP(S, i - 1) == 41) { return 0; }" => "" -> "D1 "
-# mutant: M-GW18 src/frontend/parse/fn/generic.cyr _gtd_call "        if (r == 0) { return c; }" => "" -> "D3 "
-# mutant: M-GW19 src/frontend/parse/fn/generic.cyr _gtd_dep "        } elif (t == 28) { i = _gtd_sub(S, i); }" => "        }" -> "D4 "
+# mutant: M-GW18 src/frontend/parse/fn/generic.cyr _gtd_skip "    if (_gtd_ret_t(S, g) == 0) { return _call_close(S, o); }" => "" -> "D3 "
+# mutant: M-GW19 src/frontend/parse/fn/generic.cyr _gtd_any "        } elif (t == 28) { i = _gtd_sub(S, i); }" => "        }" -> "D4 "
 # mutant: M-GW20 src/frontend/parse/fn/generic.cyr _gtd_ptr "                if (k == 2) { r = 1; }" => "" -> "D6 "
-# mutant: M-GW21 src/frontend/parse/fn/generic.cyr _gtd_name "        if (i < _gtd_ge) { return 1; }" => "" -> "K1 "
+# mutant: M-GW21 src/frontend/parse/fn/generic.cyr _gtd_call "    if (c == b - 1) { if (_gtd_ret_t(S, FINDFN(S, TOKVAL(S, a))) == 2) { return 0; } }" => "" -> "D6 "
 # mutant: M-GW22 src/frontend/parse/fn/generic.cyr _gtd_ret_t "    if (GFTP(S, g) == 0) { return 0; }" => "    if (GFTP(S, g) == 0) { return 1; }" -> "D3 "
-# mutant: M-GW23 src/frontend/parse/fn/generic.cyr _gtd_call "        if (TOKTYP(S, o) == 10) { g = _call_meth_fn(S, i, o); }" => "" -> "D6 "
+# mutant: M-GW23 src/frontend/parse/fn/generic.cyr _gtd_skip "        g = _call_meth_fn(S, i, o);" => "        g = 0 - 1;" -> "D6 "
 # mutant: M-GW24 src/frontend/parse/fn/generic.cyr _gtd_ret_t "    if (TOKTYP(S, j + 1) != 49) { return 0; }" => "    if (TOKTYP(S, j + 1) != 49) { return 1; }" -> "D6 "
 # mutant: M-GW25 src/frontend/parse/fn/generic.cyr _gtd_ret_t "                if (_is_tparam_of(S, g, TOKVAL(S, j + 1)) == 1) { return 2; }" => "" -> "D6 "
-# mutant: M-GW26 src/frontend/parse/fn/generic.cyr _gtd_call "        if (r == 2) { if (_gtd_pread(S, c) == 0) { return c; } }" => "" -> "D6 "
+# mutant: M-GW26 src/frontend/parse/fn/generic.cyr _gtd_bare "    if (_gtd_in(_gtd_pv, TOKVAL(S, i)) == 1) { return 0; }" => "" -> "D6 "
 # mutant: M-GW27 src/frontend/parse/fn/generic.cyr _gtd_decl "    if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }" => "" -> "D6 "
-# mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_pread "    if (nt == 28 || nt == 41) { return 1; }" => "" -> "K1 "
-# mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targs "    return o + 1;" => "    return 0 - 1;" -> "D6 "
+# mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_split "            if (t == 2) { j = _gtd_targ_skip(S, j); }" => "" -> "K1 "
+# mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targ_skip "    return k;" => "    return j;" -> "D6 "
+# mutant: M-GW33 src/frontend/parse/fn/generic.cyr _gtd_x "    if (lv <= 1) { return 0; }" => "" -> "O1 "
+# mutant: M-GW34 src/frontend/parse/fn/generic.cyr _gtd_x "    if (_gtd_iop(TOKTYP(S, k)) == 1) { return 0; }" => "" -> "O1 "
+# mutant: M-GW35 src/frontend/parse/fn/generic.cyr _gtd_f "    if (t == 27 || t == 171 || t == 37) { return 0; }" => "" -> "O1 "
+# mutant: M-GW36 src/frontend/parse/fn/generic.cyr _gtd_any "        elif (TOKTYP(S, i + 1) == 10) { if (TOKNAME_BUILTIN(t) != 0) { i = _call_close(S, i + 1); } }" => "" -> "O1 "
+# mutant: M-GW37 src/frontend/parse/fn/generic.cyr _gtd_dref "    return _gtd_any(S, fi, a, b);" => "    return 0;" -> "F1 "
+# mutant: M-GW38 src/frontend/parse/fn/generic.cyr _gtd_pp "                        if (_gtd_ppt(S, fi, j + 3) == 1) { vec_push(_gtd_p2, TOKVAL(S, j - 1)); }" => "" -> "F1 "
+# mutant: M-GW39 src/frontend/parse/fn/generic.cyr _gtd_x "    if (_gtd_x(S, fi, a, k) == 1) { return 1; }" => "" -> "K1 "
 #
 # C1-C7 (the gen lane's review fix, 2026-12-21; C1 C2 C4 C5 RED on 23fae2e6b's compiler): a closure literal in a
 # generic's base is that base's (`_gtw_cl_enter` from `_pf_closure`, `_gtw_base`'s fallback) — it is its own fn, so a
@@ -314,7 +326,7 @@ fn S_m(self: *S, x: i64): i64 { return x; }
 fn g1<T>(a: T, s: *S): i64 { var w = s.m(a) + half(1.0); return 0; }
 fn g2<T>(a: T): i64 { var w = szt(a) + half(1.0); var v = szt<T>(a) - half(1.0); return 0; }
 fn g3<T>(a: T): i64 { var w = idu(a) + half(1.0); return 0; }
-fn g4<T>(p: *T): i64 { var w = p + half(4.0); var v = *p - half(4.0); var u = (*p) * half(4.0); return 0; }
+fn g4<T>(p: *T): i64 { var w = p + half(4.0); return 0; }
 fn g5<T>(a: T): i64 { var q: T[4]; var w = q + half(1.0); return 0; }
 fn g6<T>(p: *T): i64 { var w = mkp(p) + half(1.0); return 0; }
 fn g7<T>(a: T): i64 { var w = id(isf(a)) + half(1.0); return 0; }
@@ -323,10 +335,51 @@ fn main(): i64 { return 0; }
 syscall(60, main());
 EOF6
 printf '%s\n' "warning:<source>:9:56: $MIX" "warning:<source>:10:49: $MIX" "warning:<source>:10:80: $MIX" \
-  "warning:<source>:11:49: $MIX" "warning:<source>:12:45: $MIX" "warning:<source>:12:69: $MIX" \
-  "warning:<source>:12:95: $MIX" "warning:<source>:13:57: $MIX" "warning:<source>:14:50: $MIX" \
-  "warning:<source>:15:53: $MIX" "warning:<source>:16:49: comparison mixes f64 and integer operands" > "$T/D6.want"
-warns D6 0 "a method's, szt's, an untyped return's, a *U return's operand, p / *p / (*p) of a *T, a T[4], id(isf(a)), s.a in a comparison — never called, said"
+  "warning:<source>:11:49: $MIX" "warning:<source>:12:45: $MIX" "warning:<source>:13:57: $MIX" \
+  "warning:<source>:14:50: $MIX" "warning:<source>:15:53: $MIX" \
+  "warning:<source>:16:49: comparison mixes f64 and integer operands" > "$T/D6.want"
+warns D6 0 "a method's, szt's, an untyped return's, a *U return's operand, p of a *T, a T[4], id(isf(a)), s.a in a comparison — never called, said"
+# O1 — operators whose result is an integer at every T, and a builtin's call, never called: said at the definition.
+cat > "$T/O1.cyr" <<'EOFO'
+fn half(x: f64): f64 { return x * 0.5; }
+fn g<T>(a: T): i64 {
+    var w1 = (a < 2) + half(1.0);
+    var w2 = a % 2 + half(1.0);
+    var w3 = &a + half(1.0);
+    var w4 = !a + half(1.0);
+    var w5 = f64_to(a) + half(1.0);
+    var w6 = (a & 1) + half(1.0);
+    var w7 = a << 1 + half(1.0);
+    var w8 = (a == a) * half(1.0);
+    var w9 = ~a - half(1.0);
+    var w10 = (a > 1 && a < 3) + half(1.0);
+    return 0;
+}
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOFO
+printf '%s\n' "warning:<source>:3:33: $MIX" "warning:<source>:4:31: $MIX" "warning:<source>:5:28: $MIX" \
+  "warning:<source>:6:28: $MIX" "warning:<source>:7:35: $MIX" "warning:<source>:8:33: $MIX" \
+  "warning:<source>:9:32: $MIX" "warning:<source>:10:34: $MIX" "warning:<source>:11:28: $MIX" \
+  "warning:<source>:12:43: $MIX" > "$T/O1.want"
+warns O1 0 "(a < 2), a % 2, &a, !a, f64_to(a), (a & 1), a << 1, (a == a), ~a, (a > 1 && a < 3) — an integer at every T, never called: said"
+# F1 F2 — a dereference is the element through a narrow pointer: held, so at f32 only the instance's own mix (F1, 4).
+cat > "$T/F.cyr" <<'EOFF'
+fn half(x: f64): f64 { return x * 0.5; }
+fn mkp<U>(x: *U): *U { return x; }
+fn g<T>(p: *T): T { var u = *mkp(p) + half(4.0); var v = *(p + 0) + half(4.0); return *p + half(4.0); }
+fn h<T>(pp: **T): T { return **pp + half(4.0); }
+EOFF
+cp "$T/F.cyr" "$T/F1.cyr"
+printf '%s\n' 'fn main(): i64 { var x: f32 = 2.0; var p: *f32 = &x; var r: f32 = g(&x); var s: f32 = h(&p); return f64_to(f32_to(r)) + f64_to(f32_to(s)); }' \
+  'syscall(60, main());' >> "$T/F1.cyr"
+F32M='f32 arithmetic with a non-f32 right operand'
+printf '%s\n' "warning:<source>:3:48: $F32M" "warning:<source>:3:78: $F32M" "warning:<source>:3:101: $F32M" \
+  "warning:<source>:4:46: $F32M" > "$T/F1.want"
+warns F1 4 "*mkp(p), *(p + 0), *p of a *T and **pp of a **T at f32 — the f32 instance's own mixes, no base warning"
+cp "$T/F.cyr" "$T/F2.cyr"
+printf '%s\n' 'fn main(): i64 { return 0; }' 'syscall(60, main());' >> "$T/F2.cyr"
+runs F2 0 "the same never called — held, silent"
 # K1-K3 — operands typed by T stay held: at f64 (12 = five 2.5s), never called, and k4 at i64 (said there).
 cat > "$T/K.cyr" <<'EOFK'
 fn half(x: f64): f64 { return x * 0.5; }
@@ -341,12 +394,13 @@ fn k2<T>(p: *T): T { return mkp(p)[0] + half(1.0); }
 fn k3<T>(a: T, s: *S): T { return s.gm(a) + half(1.0); }
 fn k4<T>(a: T): T { return id(a) + half(1.0); }
 fn k5<T>(p: *T): T { return p[isf(1.0) - 7] + half(1.0); }
+fn k6<T>(a: T): T { return 0.0 - a + half(1.0) + (a * 1.0) * half(2.0) + id<T>(a) - a; }
 EOFK
 cp "$T/K.cyr" "$T/K1.cyr"
 printf '%s\n' 'fn main(): i64 {' '    var x: f64 = 2.0;' '    var s: S;' '    s.a = 1;' '    var r1: f64 = k1(&x);' \
   '    var r2: f64 = k2(&x);' '    var r3: f64 = k3(x, &s);' '    var r4: f64 = k4(x);' '    var r5: f64 = k5(&x);' \
-  '    return f64_to(r1 + r2 + r3 + r4 + r5);' '}' 'syscall(60, main());' >> "$T/K1.cyr"
-runs K1 12 "gen2(p, 0), mkp(p)[0], s.gm(a), id(a), p[isf(1.0) - 7] at f64 — typed by T, silent"
+  '    var r6: f64 = k6(x);' '    return f64_to(r1 + r2 + r3 + r4 + r5 + r6);' '}' 'syscall(60, main());' >> "$T/K1.cyr"
+runs K1 13 "gen2(p, 0), mkp(p)[0], s.gm(a), id(a), p[isf(1.0) - 7], 0.0 - a, (a * 1.0), id<T>(a) at f64 — typed by T, silent"
 cp "$T/K.cyr" "$T/K2.cyr"
 printf '%s\n' 'fn main(): i64 { return 0; }' 'syscall(60, main());' >> "$T/K2.cyr"
 runs K2 0 "the same never called — silent"
@@ -398,7 +452,7 @@ syscall(60, main());' "warning:<source>:4:62: f32 arithmetic with a non-f32 righ
 "
 warns C7 2 "the same closure at f32 — the instance's own mix, true there, stays"
 
-FLOOR=34
+FLOOR=37
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays ($skips legs skipped)"
