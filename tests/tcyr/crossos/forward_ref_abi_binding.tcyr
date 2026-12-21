@@ -125,6 +125,24 @@ fn bwd_vret_prewrapped(): i64 {
 include "tests/fixtures/forward_ref_abi/priv_a.cyr"
 include "tests/fixtures/forward_ref_abi/priv_b.cyr"
 
+# ── 6.8.0 (D4): a `;`-less `#assert` or `#pe_import(..)` after the first top-level statement ──
+# Each one's `;` is optional (the guide writes `#pe_import` without it), and pass 1's tail walk stepped one with its
+# statement skipper, which ran on into the NEXT fn and stepped over it: that fn was never registered, so every call
+# parsed before its definition was compiled against no signature. Measured on 6.7.24, against the same file with a
+# `;` after each directive: the by-value struct rows SIGSEGV (rc 139, x86_64 and qemu-aarch64; from below the first
+# statement with NOTHING on stderr), the `: f64` result was read as an integer (0 for 9), `fra_pr(s)` never reached
+# its `_str` sibling (1 for 2), and the default-argument and explicit-generic calls did not build ("pass 1 did not
+# record its definition (internal)", "undefined function"). One directive skips one fn, so each fn below has its own.
+# ⚠ `_fra_arm = 1;` is the real top-level statement this needs: above the first statement pass 1's own scan steps
+# both directives, and every row here is green on the broken compiler.
+fn fra_pr(x): i64 { return 1; }   # the base `fra_pr(s)` redirects from, to `fra_pr_str` (below), on a Str argument
+fn fwd_asrt_sum(): i64 { var b: FwdBig; b.a = 4; b.b = 8; b.c = 12; return fra_asrt_sum(b); }
+fn fwd_pe_sum(): i64 { var b: FwdBig; b.a = 5; b.b = 6; b.c = 7; return fra_pe_sum(b); }
+fn fwd_asrt_f64(): i64 { var x = fra_nine() * 2.0; return f64_to(x) / 2; }
+fn fwd_asrt_str(): i64 { var s = str_from("ab"); return fra_pr(s); }
+fn fwd_asrt_dflt(): i64 { return fra_dflt(1); }
+fn fwd_asrt_gen(): i64 { var v: i32 = fra_gen<i32>(42); return v; }
+
 # ── a fn defined after a top-level STATEMENT (relaxed ordering), called forward ────────
 # `var _fra_arm = 0;` alone does NOT stop the pass-1 scan (it has a `var` arm); the bare
 # assignment below it does. Without that the row tests nothing.
@@ -135,6 +153,24 @@ fn fwd_relaxed(): i64 {
 var _fra_arm = 0;
 _fra_arm = 1;
 fn fra_relaxed(b: FwdBig): i64 { return b.a + b.b + b.c; }
+
+# The same calls from BELOW the first statement (the empty-stderr crash on 6.7.24).
+fn mid_asrt_sum(): i64 { var b: FwdBig; b.a = 4; b.b = 8; b.c = 12; return fra_asrt_sum(b); }
+fn mid_pe_sum(): i64 { var b: FwdBig; b.a = 5; b.b = 6; b.c = 7; return fra_pe_sum(b); }
+fn mid_asrt_f64(): i64 { var x = fra_nine() * 2.0; return f64_to(x) / 2; }
+fn mid_asrt_str(): i64 { var s = str_from("ab"); return fra_pr(s); }
+#assert sizeof(FwdBig) == 24, "FwdBig is three words"
+fn fra_asrt_sum(b: FwdBig): i64 { return b.a + b.b + b.c; }
+#assert 1 == 1, "a `;`-less #assert before a `: f64` fn"
+fn fra_nine(): f64 { return 9.0; }
+#assert 1 == 1, "a `;`-less #assert before a `_str` sibling"
+fn fra_pr_str(s: Str): i64 { return 2; }
+#assert 1 == 1, "a `;`-less #assert before a fn with a parameter default"
+fn fra_dflt(a, b = 2): i64 { return a + b; }
+#assert 1 == 1, "a `;`-less #assert before a generic fn"
+fn fra_gen<T>(x: T): T { return x; }
+#pe_import("kernel32.dll", "Sleep")
+fn fra_pe_sum(b: FwdBig): i64 { return b.a + b.b + b.c; }
 
 test_group("forward call == backward call, same ABI");
 assert_eq(fwd_method(), bwd_method(), "mangled method call with a >8B struct param");
@@ -151,6 +187,20 @@ assert_eq(fwd_scale(), (1 + 2 + 4) * 6, "the scalar after the struct arg lands i
 assert_eq(fwd_free(), 10 + 20 + 12, "a plain fn's struct param, forward-called");
 assert_eq(fwd_generic(), 42, "fwd_gen<i32>(42)");
 assert_eq(fwd_relaxed(), 7 + 8 + 9, "a fn defined after a top-level statement, called forward");
+
+test_group("a fn just below a `;`-less #assert or #pe_import after the first statement is registered (6.8.0, D4)");
+assert_eq(fwd_asrt_sum(), 4 + 8 + 12,
+  "a >8B struct by value into a fn below a `;`-less #assert, called above the first statement");
+assert_eq(mid_asrt_sum(), 4 + 8 + 12, "the same call from below the first statement");
+assert_eq(fwd_pe_sum(), 5 + 6 + 7,
+  "a >8B struct by value into a fn below a `;`-less #pe_import, called above the first statement");
+assert_eq(mid_pe_sum(), 5 + 6 + 7, "the #pe_import call from below the first statement");
+assert_eq(fwd_asrt_f64(), 9, "a `: f64` result is read as an f64, called above the first statement");
+assert_eq(mid_asrt_f64(), 9, "the `: f64` result, called from below the first statement");
+assert_eq(fwd_asrt_str(), 2, "a Str argument reaches the `_str` sibling below, called above the first statement");
+assert_eq(mid_asrt_str(), 2, "the `_str` sibling, called from below the first statement");
+assert_eq(fwd_asrt_dflt(), 1 + 2, "a parameter default is filled");
+assert_eq(fwd_asrt_gen(), 42, "an explicit generic instantiation builds");
 
 # ── POINTER-mode struct locals: the arg push must LOAD the slot, not take its address ──
 # A struct-typed local is either INLINE (the slot IS the struct) or POINTER-mode (the slot

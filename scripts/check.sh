@@ -1858,6 +1858,10 @@ _chk_gate "$ROOT/tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh"
 # 6.7.22 (P3) — a short line or field from println / println_int / str_println / fmt_hex0x / fmt_pad / fmt_float is
 # one write with 6.7.21's bytes: the write calls in each helper's body, the crossos row here and on cxvm, 4 mutants.
 _chk_gate "$ROOT/tests/gates/stdlib/print_helpers_one_write.sh"
+# 6.8.0 — one fatal exit: the nine target-neutral stdlib aborts (vec, map, builder, unwrap, result_unwrap, checked
+# overflow, both bounds aborts, ARENA_FULL_ABORT) call lib/fatal.cyr's _fatal_exit, and on agnos each is exit#0 (the
+# arena's was 60, SYS_WINSIZE there: it printed and returned 0), run against the fake agnos kernel; plus the census.
+_chk_gate "$ROOT/tests/gates/stdlib/fatal_exit_one_definition.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured
@@ -2357,6 +2361,11 @@ _chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
 # repro in a real set-id exec (cycc, --pie, cyrld-linked), no syscall added to an ordinary start, aarch64
 # under qemu through a forged entry stack, and the three mutants that reopen the hole.
 _chk_gate "$ROOT/tests/gates/platform/secure_exec_reopens_std_fds.sh"
+# 6.8.0 — pam_unix_authenticate runs unix_chkpwd with `nonull`: through the REAL helper, in a private user +
+# mount namespace with a literal passwd and shadow, the empty password never authenticates (an empty shadow or
+# passwd field, a $6$ or yescrypt hash of ""), a set one does, and the mode put back to nullok reopens all four.
+# A named SKIP where unshare -Urm is refused (pi) or the helper is missing.
+_chk_gate "$ROOT/tests/gates/platform/pam_refuses_empty_password.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_next` (the reader coverage and distlib use): pub/public, attributes, indentation,

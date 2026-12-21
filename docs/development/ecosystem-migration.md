@@ -97,6 +97,35 @@ constant into a float warn as the direct call does. An untyped parameter, 8 byte
 pointer and `&e` into a `*E` are unchanged, and so is a callee held in a variable. Fix a refused call as you would
 `f(..)`. No file in the cyrius repo or in the twelve folded stdlib libraries changes (measured).
 
+#### `lib/pam.cyr` — an account with no password never authenticates (lane base)
+
+- **`pam_unix_authenticate` and `pam_unix_authenticate_r` run unix_chkpwd with `nonull`** (the user, 2026-10-22; it was
+  `nullok`). An account whose `/etc/shadow` field is empty, whose `/etc/passwd` field is empty, or whose stored hash is
+  the hash of the empty string now answers PAM_AUTH_FAIL / `Err(PamAuthFail)` for the empty password, where it answered
+  PAM_AUTH_OK. A set password verifies as before. There is no opt-in for passwordless accounts: a login path that let
+  one in gives it a password.
+
+#### A `;`-less `#assert` or `#pe_import(..)` after the first top-level statement no longer hides the fn below it (lane base)
+
+- **The file behaves as it does with the `;`** (the user's D4, 2026-12-20). The compiler's first pass stepped over the
+  fn just below such a line, so a call written above that fn was compiled against no signature. Now: a call there with
+  the wrong number of arguments **stops compiling** (`'f' expects 2 arguments, got 1`); a struct over 8 bytes passed by
+  value reaches the callee (it crashed: SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
+  Windows); an `: f64` result is read as an f64; a `_str` overload below is chosen; a `#deprecated` one warns; a
+  parameter default is filled and an explicit generic instance found (both refused before). A file with the `;`, or
+  with the line above its first statement, is unchanged; none in the repo or its stdlibs changes. Fix a refusal by
+  passing the arguments the fn declares.
+
+#### `lib/fatal.cyr` — one fatal exit; ARENA_FULL_ABORT exits 70 on agnos (lane base)
+
+- **An arena under `ARENA_FULL_ABORT` exits 70 on agnos too.** Its abort was a bare `syscall(60, 70)`, which is
+  SYS_WINSIZE on agnos: it printed its line and returned 0. Every other target is unchanged (exit 70). An agnos program
+  that ran on past a full ABORT arena now ends there, as the policy says.
+- **The stdlib's aborts share one exit, `_fatal_exit(code)` in the new leaf `lib/fatal.cyr`**, which `vec`, `hashmap`,
+  `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc` include. Exit codes and lines are unchanged. A program that
+  defines its own `fn _fatal_exit` beside one of them now gets `warning: duplicate fn '_fatal_exit'`, and its definition
+  wins — rename yours.
+
 ---
 
 ## 6.7.x — the language minor
@@ -4865,7 +4894,7 @@ folds are the last block.
   reads) before anything runs, and a helper that exits unread is an authentication failure, never a SIGPIPE. The
   password is now sent NUL-terminated: a correct password verifies (before, unix_chkpwd read NO password, so it never
   did), and an account with an empty hash no longer accepts ANY password — with `nullok` kept, it still accepts the
-  empty one (refusing that is placed at 6.8.0). `PAM_MAX_PASSWORD` (512) tells the bound; writing it changes nothing.
+  empty one (6.8.0 refuses that too). `PAM_MAX_PASSWORD` (512) tells the bound; writing it changes nothing.
   Re-test a login path that relied on what pam answered before.
 - **The release workflow signs in `environment: release` (Finding 22):** release.yml is `contents: read`, and only
   the job holding CYRIUS_RELEASE_SK writes. Releases are signed with the same key and verified as before; a fork that

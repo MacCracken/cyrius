@@ -6894,6 +6894,14 @@ before 6.6.11 it swallowed the whole NEXT line (`#assert 1 == 1` then
 `return 42;` dropped the return). A refused `#assert` ends there too: the
 statement on the next line is parsed and its own error reported (6.7.16;
 through 6.7.15, with no `;`, that statement was skipped, its error unreported).
+A `;`-less `#assert` after the first top-level statement is the same as one with
+its `;` (6.8.0, the user's D4; so is a `;`-less `#pe_import(..)`): through 6.7.24 the
+compiler's first pass ran it on into the fn below and never registered that fn, so a
+call written above the fn passed a struct over 8 bytes by value into a callee reading a
+pointer (SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
+Windows; sometimes with nothing on stderr), read an `: f64` result as an integer,
+missed a `_str` overload and built a call with too few arguments, and a call filling a
+parameter default or naming an explicit generic instance did not build.
 In a block, a `}` on the assert's line closes the block: `{ #assert 1 == 1, "m" }`
 is refused once, *#assert: expected `;` or a line break before `}`* (through
 6.7.15 the assert ate the `}` and the error was an invented *expected '}', got
@@ -11303,7 +11311,7 @@ the next block on the heap). `0` is a valid capacity.
 | `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
 | `ARENA_FULL_GROW` (1) | chain another chunk (`arena_new_growable` / `arena_allocator_growable`) |
 | `ARENA_FULL_SPILL` (2) | serve overflow from the global allocator — spilled bytes are never reclaimed by reset |
-| `ARENA_FULL_ABORT` (3) | die loudly at the allocation instead of faulting three layers away |
+| `ARENA_FULL_ABORT` (3) | die loudly at the allocation (its line on stderr, exit 70, on every target — until 6.8.0 agnos printed and returned 0) instead of faulting three layers away |
 
 Why the policy matters: a returned 0 is **indistinguishable from a valid `Str`** — there is
 no option type and no error channel through the `_a` families — so it flows on and the first
@@ -12459,6 +12467,9 @@ error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no D
 ```
 
 - **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
+- **Its `;` is optional**, after the first top-level statement too (6.8.0): through 6.7.24 a
+  `;`-less line there hid the fn below it from the compiler's first pass, as a `;`-less `#assert`
+  did (see `#assert`).
 
 An import gives the program no name to call: reach the function through the slot the loader bound
 (walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through

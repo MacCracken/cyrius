@@ -85,6 +85,15 @@
 #         rows read the raw cstr back while the `var r = f(...)` rows beside them stay correct
 #   M16 drop the EOF carve-out in _PRIV_PRESCAN_TOK       -> private_per_item_rejected axis 3b red
 #         (the carve-out is `_priv_is_item`'s since 6.7.16, the test factored out for `_dl_priv`)
+#   (6.8.0, re-runnable by programs/dev/mutate.cyr from the `# mutant:` lines below)
+#   assert_arm_gone / pe_arm_gone  pass 1's tail walk without its `#assert` / `#pe_import` arm -> axis 4's rows for
+#         that directive red (the arity refusal gone, an `undefined function` warning printed beside the one private
+#         report); the crossos tcyr then does not build (its default-argument and generic rows)
+#   late_report_off  `_vis_report_late` reports nothing -> axis 4 [late] red: no private report at all
+#
+# mutant: assert_arm_gone src/frontend/parse/fn/def.cyr _prescan_tail_loop "elif (t == 107) { _tl_assert(S, 0); }" => "" -> "axis4 [asrt_arity]"
+# mutant: pe_arm_gone src/frontend/parse/fn/def.cyr _prescan_tail_loop "elif (t == 110) { _tl_pe_step(S); }" => "" -> "axis4 [pe_arity]"
+# mutant: late_report_off src/frontend/parse/fn/call.cyr _vis_report_late "var callee = GFFI(S, fi);" => "var callee = 0;" -> "axis4 [late]"
 #
 # ⚠ TWO CHANGES IN THIS BITE THAT THIS LEDGER DOES **NOT** COVER, written out rather than
 #   implied by silence:
@@ -277,10 +286,13 @@ ok() {
 # into a block, so a forward cross-file call to one in a `private` file resolved with no owner
 # and only `_vis_check`'s deferral caught it (re-judged once the definition was stamped).
 # 6.6.17: the prescan stamps it (`_prescan_block_fn`), so the call is judged directly; the row
-# still pins EXACTLY one report either way. ⚠ The deferral (`_vis_defer`) is now reached by NO
-# legal program: measured with a compiler printing at `_vis_defer`, 0 hits over the 455 tcyr,
-# programs/, this row and c2's tail-call P3 row — every definition PARSE_PROG accepts is
-# prescanned (`async fn` / `case:` fns inside a block are refused). It stays as the backstop.
+# still pins EXACTLY one report either way. ⚠ 6.8.0 corrected both halves of what stood here ("the deferral is
+# reached by NO legal program ... every definition PARSE_PROG accepts is prescanned"). The DEFERRAL is reached all the
+# time: every call to a name with no owner and no body yet (an undefined fn, an enum constructor, a stub) is deferred
+# and stays silent — measured with a compiler printing at `_vis_defer` and in `_vis_report_late`'s report, 326 of the
+# 1,783 git-tracked sources defer (100 of them build) and none is reported late. And not every definition was
+# prescanned: a fn just below a `;`-less `#assert` or `#pe_import` after the first statement was not, until 6.8.0
+# (axis 4). The late REPORT is now reached only by axis 4's `late` row, a refused program; it stays as the backstop.
 #
 # ⚠ 6.6.16 PORTED THE FIXTURE. Until then it nested `inner_secret` inside another fn's
 # body — the other shape pass 1 cannot stamp, measured accepted + SIGSEGV (rc 139) on 6.6.4.
@@ -530,6 +542,70 @@ else echo "  FAIL: private_forward_reference axis3 [struct_targ] — two<Pt, i64
 sw=$(grep -c "warning: undefined function" "$T/selfw.err" 2>/dev/null || true)
 [ "$sw" = "0" ] || { echo "  FAIL: private_forward_reference axis3 [self] — $sw 'undefined function' warnings compiling cycc's own source"; grep "undefined function" "$T/selfw.err" | head -3 | sed 's/^/      /' || true; fail=1; }
 
+# ─────────────────────────────────────────────────────────────────────────────────────
+# AXIS 4 (6.8.0, D4) — a fn just below a `;`-less `#assert` or `#pe_import(..)` AFTER THE FIRST TOP-LEVEL
+# STATEMENT is registered by pass 1, so the file behaves as it does with the `;`.
+#
+# Each directive's `;` is optional (the guide writes `#pe_import` without it), and pass 1's tail walk
+# (`_prescan_tail_loop`) had an arm for neither: its statement skipper looked for a `;`, ran on into the next fn and
+# stepped over it. That fn was never registered, so a call parsed before it was compiled against no signature (the
+# crossos tcyr's by-value struct rows SIGSEGV'd), and in a private file the callee had no owner at the call:
+# `_vis_check` deferred it and only the late sweep refused it, after a false `undefined function` warning. RED on
+# 6.7.24: every row but `late`.
+#   asrt_priv / pe_priv    a private fn below the directive, called from another file above the first statement:
+#                          exactly one private report, NO `undefined function` warning, no binary; the control (the
+#                          same files without `private`) builds with no warning or error and exits 42
+#   asrt_arity / pe_arity  a public fn below it called with one argument of two: refused (6.7.24 built it, rc 0)
+#   asrt_dep / pe_dep      a `#deprecated` fn below it: the call warns that, and nothing else (6.7.24 printed
+#                          `undefined function` instead)
+#   late                   ⚠ A REGRESSION ROW, green on 6.7.24: a REFUSED program whose statement lacks its `;`
+#                          before a private fn. The skipper still steps over that fn (the build stops anyway:
+#                          "expected ';', got fn"), so its forward call reaches the late sweep, `_vis_report_late`:
+#                          exactly one private report. The one shape measured to reach the sweep at 6.8.0, and the
+#                          row that keeps it (mutant late_report_off: no private report at all).
+# ─────────────────────────────────────────────────────────────────────────────────────
+# a4lib <file> <private-line, or ''> <directive> <fn definition>: the library, its first statement above the directive
+a4lib() {
+  { [ -z "$2" ] || printf '%s\n' "$2"; printf 'var a4_on = 1;\na4_on = 2;\n%s\n%s\n' "$3" "$4"; } > "$T/w/lib/$1"
+}
+# a4main <name> <lib> <main's body>: the caller above, the library included below it; compiled, `a4rc` its status
+a4main() {
+  printf 'include "lib/syscalls.cyr"\nfn main(): i64 { %s }\ninclude "lib/%s"\nvar rc = main();\nsys_exit_group(rc);\n' "$3" "$2" > "$T/w/$1.cyr"
+  a4rc=0; ( cd "$T/w" && "$CC" < "$1.cyr" > "$1.bin" 2> "$1.err" ) || a4rc=$?
+}
+a4bad() { echo "  FAIL: private_forward_reference axis4 [$1] — $2"; head -4 "$T/w/$3.err" | sed 's/^/      /' || true; fail=1; }
+for d in asrt pe; do
+  if [ "$d" = asrt ]; then dir='#assert 1 == 1, "m"'; else dir='#pe_import("kernel32.dll", "Sleep")'; fi
+  a4lib "a4p_$d.cyr" private "$dir" 'fn a4_sec(): i64 { return 42; }'
+  a4main "a4p_$d" "a4p_$d.cyr" 'return a4_sec();'
+  np=$(grep -c "'a4_sec' is private to its file" "$T/w/a4p_$d.err" 2>/dev/null || true); [ -n "$np" ] || np=0
+  [ "$np" = 1 ] || a4bad "${d}_priv" "$np private report(s), want exactly 1" "a4p_$d"
+  if grep -q "undefined function" "$T/w/a4p_$d.err"; then a4bad "${d}_priv" "an 'undefined function' warning: pass 1 never registered a4_sec" "a4p_$d"; fi
+  if [ -s "$T/w/a4p_$d.bin" ]; then a4bad "${d}_priv" "a binary was emitted" "a4p_$d"; fi
+  a4lib "a4c_$d.cyr" '' "$dir" 'fn a4_sec(): i64 { return 42; }'
+  a4main "a4c_$d" "a4c_$d.cyr" 'return a4_sec();'
+  if [ -s "$T/w/a4c_$d.bin" ] && ! grep -qE "^(warning|error)" "$T/w/a4c_$d.err"; then
+    chmod +x "$T/w/a4c_$d.bin"; a4x=0; ( cd "$T/w" && "./a4c_$d.bin" ) || a4x=$?
+    [ "$a4x" = 42 ] || a4bad "${d}_priv control" "exit $a4x, want 42" "a4c_$d"
+  else a4bad "${d}_priv control" "the same files without \`private\` did not build, or warned (rc $a4rc)" "a4c_$d"; fi
+  a4lib "a4a_$d.cyr" '' "$dir" 'fn a4_two(a, b): i64 { return a + b; }'
+  a4main "a4a_$d" "a4a_$d.cyr" 'return a4_two(1);'
+  if [ "$a4rc" = 0 ] || [ -s "$T/w/a4a_$d.bin" ]; then a4bad "${d}_arity" "a4_two(1) built (rc $a4rc): a call with one argument of two" "a4a_$d"
+  elif ! grep -q "'a4_two' expects 2 arguments, got 1" "$T/w/a4a_$d.err"; then a4bad "${d}_arity" "refused, but not as one argument of two" "a4a_$d"; fi
+  a4lib "a4d_$d.cyr" '' "$dir" "$(printf '#deprecated("use a4_new")\nfn a4_old(): i64 { return 7; }')"
+  a4main "a4d_$d" "a4d_$d.cyr" 'return a4_old();'
+  nw=$(grep -c "warning" "$T/w/a4d_$d.err" 2>/dev/null || true); [ -n "$nw" ] || nw=0
+  if ! grep -q "'a4_old' is deprecated: use a4_new" "$T/w/a4d_$d.err" || [ "$nw" != 1 ] || [ "$a4rc" != 0 ]; then
+    a4bad "${d}_dep" "want rc 0 and the one warning 'a4_old' is deprecated (rc $a4rc, $nw warning line(s))" "a4d_$d"
+  fi
+done
+printf 'private\nvar a4_on = 1;\na4_on = 2\nfn a4_lsec(): i64 { return 42; }\n' > "$T/w/lib/a4l.cyr"
+a4main a4l a4l.cyr 'return a4_lsec();'
+nl=$(grep -c "'a4_lsec' is private to its file" "$T/w/a4l.err" 2>/dev/null || true); [ -n "$nl" ] || nl=0
+grep -q "expected ';', got fn" "$T/w/a4l.err" || a4bad late "the fixture no longer stops at its missing ';' — it tests nothing" a4l
+[ "$nl" = 1 ] || a4bad late "$nl private report(s) for the call the late sweep judges, want exactly 1" a4l
+if [ -s "$T/w/a4l.bin" ]; then a4bad late "a binary was emitted" a4l; fi
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS private_forward_reference: 7/7 forks run the shared pass-1 scan, which carries both pass-1 calls; 10 refusal rows match forward==backward over a hard-coded symbol floor; a violation on a fn defined inside a top-level block is reported exactly once; 9 legal programs run (6 with exit codes computed in the shell from the fixture literals, 3 against a literal, one of them the axis-2b no-private control) plus 1 build-only control; last-definition visibility holds both ways; diagnostics name the right symbol"
+echo "PASS private_forward_reference: 7/7 forks run the shared pass-1 scan, which carries both pass-1 calls; 10 refusal rows match forward==backward over a hard-coded symbol floor; a violation on a fn defined inside a top-level block is reported exactly once; 9 legal programs run (6 with exit codes computed in the shell from the fixture literals, 3 against a literal, one of them the axis-2b no-private control) plus 1 build-only control; last-definition visibility holds both ways; diagnostics name the right symbol; a fn below a \`;\`-less #assert or #pe_import after the first statement is registered (private reported once with no false warning, arity refused, #deprecated warned, 2 controls run), and a missing \`;\` still reaches the late private report once"
 exit 0

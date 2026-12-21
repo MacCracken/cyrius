@@ -62,6 +62,7 @@ include "lib/syscalls.cyr"
 #endif
 
 include "lib/atomic.cyr"
+include "lib/fatal.cyr"   # ARENA_FULL_ABORT's exit (6.8.0)
 
 # 6.6.18 — POISON MODE reaches alloc(). Under `#define CYRIUS_POISON` (what `cyrius fuzz
 # --poison` sets) every alloc() block gets a leading and a trailing redzone and sits on the
@@ -77,7 +78,7 @@ include "lib/poison.cyr"
 
 var _alloc_lock = 0;
 
-# v6.3.17 (PF-02): single-threaded fast path. The v6.0.64 spinlock+2-fences is only
+# v6.3.17 (PF-02): single-threaded fast path. The v6.0.64 spinlock is only
 # needed once REAL threads share the heap; the dominant case (cycc itself, and every
 # non-threaded consumer) is single-threaded and paid a 3-6× alloc tax for a lock it
 # never contends. `_threads_active` is armed to 1 by thread_create/_thread_spawn
@@ -92,42 +93,59 @@ var _alloc_lock = 0;
 # alloc.cyr / freelist.cyr / thread.cyr already share. Nothing about its semantics
 # changed. See CHANGELOG [6.5.19].
 
-# Acquire the global alloc spinlock (busy-wait until the 0→1 CAS wins), then an
-# ACQUIRE barrier. Mirrors lib/thread.cyr mutex_lock: on x86 the CAS (lock
-# cmpxchg) is already a full barrier so atomic_fence is a cheap near-no-op, but
-# on aarch64 the CAS is plain ldxr/stxr (NO ordering) — without this fence the
-# critical-section _heap_ptr read can be observed before the lock is held,
-# yielding a stale bump pointer → overlap-allocation on a weak memory model.
+# THE LOCK. `_alloc_lock` is one word, 0 free and 1 held: taken by spinning on atomic_cas, given
+# back by storing 0. While `_threads_active` is 0 both halves return at once (above).
+# What orders the critical section, as lib/sync.cyr's header puts it for the mutex (6.8.0):
+#   - x86_64 (Linux, macOS, Windows, agnos): atomic_cas itself. `lock cmpxchg` is a full barrier,
+#     and the plain store of 0 is a release under TSO. ⚠ No fence beside them: atomic_fence is an
+#     `mfence`, 16 ns on a Ryzen 7 5800H and 25 ns on a Ryzen AI 9 HX PRO 370, and the two that
+#     stood here cost every allocation of a threaded program twice that.
+#   - aarch64 (Linux, macOS): atomic_cas is ldaxr / stlxr, and the lock adds an atomic_fence
+#     (`dmb ish`) after the winning CAS (acquire) and before the store (release), so no
+#     critical-section load of _heap_ptr runs before the lock is held and no store to it lands
+#     after the lock is free (a stale bump pointer is an overlapping allocation).
+#   The spin and the store stand outside any arch ladder and the fences under
+#   `#ifndef CYRIUS_ARCH_X86`, so a target that is not x86 gets the spin and the store, never an
+#   empty lock, and atomic_fence's arm for it: cx has none (and no threads, so the lock is never
+#   taken); a new architecture needs lib/atomic.cyr's atomic_fence and atomic_cas arms.
+#   tests/gates/concurrency/atomic_acquire_release_lowered.sh axis L holds both halves.
+#
+# READ WITHOUT THE LOCK. Without the release fence a thread's own later LOAD may run before
+# the stores it made under the lock are seen by others; stores stay in order, and a thread
+# always sees its own. Nothing read outside the lock needs more than that:
+#   - alloc_used() (each backend's _heap_used; _poison_hidden under poison): a count, which may
+#     miss another thread's latest allocation, as it always could.
+#   - the tests of _alloc_scope and _threads_active ahead of the lock (every backend's alloc(),
+#     _alloc_routes): alloc_push refuses once a thread has started, so nothing routes then.
+#   - _threads_active in the lock itself: set 0 -> 1 once, before the first child exists.
+#   - alloc_init()'s test of _heap_base, unlocked from thread_create, mutex_new, chan_new and
+#     their peers: every thread start calls it before it sets _threads_active, and _heap_base
+#     never returns to 0.
+#   - lib/sankoch.cyr's stranded-arena test: under sankoch's own mutex (a CAS) but for
+#     _sankoch_arena_quiet, which sees a reset its own thread made, or one it learned of
+#     through a later store; sankoch's arm reads _heap_ptr just after its own alloc().
+#   - _agnos_heap_resets / _cx_heap_resets: counts alloc_reset bumps; a reset while other
+#     threads hold blocks is already outside its contract.
+#   - _default_allocator: published by its own CAS and fence (default_alloc).
+# Read only under the lock: the _heap_* words in alloc, alloc_reset and _alloc_top_resize,
+# _linux_grain, the arena spare list, _poison_is_top. CHANGELOG [6.8.0]
 fn _alloc_lock_acquire(): i64 {
     if (_threads_active == 0) { return 0; }   # v6.3.17 PF-02: single-threaded → no lock
-    #ifdef CYRIUS_ARCH_X86
     while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }
-    atomic_fence();
-    return 0;
-    #endif
-    #ifdef CYRIUS_ARCH_AARCH64
-    while (atomic_cas(&_alloc_lock, 0, 1) == 0) { }
-    atomic_fence();
-    return 0;
+    #ifndef CYRIUS_ARCH_X86
+    atomic_fence();   # acquire barrier
+    return 0;         # with the one below, aarch64's code is byte-identical to 6.7.24's
     #endif
     return 0;
 }
 
-# Release the global alloc spinlock. The fence is a RELEASE barrier:
-# without it on aarch64's weak model the critical-section _heap_ptr /
-# _heap_end writes can reorder AFTER the lock-release store, so the next
-# acquirer reads a stale bump pointer and overlap-allocates. Mirrors
-# lib/thread.cyr mutex_unlock.
+# Release the global alloc spinlock (see THE LOCK above).
 fn _alloc_lock_release(): i64 {
     if (_threads_active == 0) { return 0; }   # v6.3.17 PF-02: single-threaded → no lock
-    #ifdef CYRIUS_ARCH_X86
-    atomic_fence();
-    atomic_store(&_alloc_lock, 0);
+    #ifndef CYRIUS_ARCH_X86
+    atomic_fence();   # release barrier
     #endif
-    #ifdef CYRIUS_ARCH_AARCH64
-    atomic_fence();
     atomic_store(&_alloc_lock, 0);
-    #endif
     return 0;
 }
 
@@ -779,7 +797,9 @@ fn arena_alloc(a, size): i64 {
         # ⛔ Die HERE, where the size is known, rather than letting a 0 propagate into
         # a Str and fault three layers away with no indication which allocator ran out.
         syscall(1, 2, "arena exhausted: allocation refused (ARENA_FULL_ABORT)\n", 55);
-        syscall(60, 70);
+        # Exit 70 through lib/fatal.cyr: a bare syscall(60, 70) is SYS_WINSIZE on agnos, so the abort printed its
+        # message and returned 0 there. CHANGELOG [6.8.0]
+        _fatal_exit(70);
     }
     return 0;
 }

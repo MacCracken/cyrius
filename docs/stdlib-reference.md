@@ -92,7 +92,7 @@ pre-existing arena behaves exactly as before:
 | `ARENA_FULL_NULL` | `0` | Return 0 (the historical behaviour, still the default) |
 | `ARENA_FULL_GROW` | `1` | Chain another chunk |
 | `ARENA_FULL_SPILL` | `2` | Serve from the global allocator — spilled bytes are **never** reclaimed by `arena_reset` |
-| `ARENA_FULL_ABORT` | `3` | Write a diagnostic to stderr and exit at the allocation site |
+| `ARENA_FULL_ABORT` | `3` | Write a diagnostic to stderr and exit 70 at the allocation site, on every target (6.8.0: on agnos it printed and returned 0) |
 
 **Allocator interface** (v5.8.33) — a 40-byte vtable `{alloc_fn, realloc_fn,
 free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
@@ -124,7 +124,7 @@ call): `alloc_via` went 15.1 ns → 11 ns. The accessors remain public API.
 
 ### str.cyr
 
-Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
+Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fatal.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -201,7 +201,7 @@ after the first statement uses the helper API.
 
 ### vec.cyr
 
-Dynamic array. Elements are i64. Includes: alloc, fnptr.
+Dynamic array. Elements are i64. Includes: alloc, fnptr, fatal.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -397,7 +397,7 @@ route through a C shim — [`docs/ffi/fncall-abi.md`](ffi/fncall-abi.md) has the
 
 Tagged-union primitives + `Option` / `Either` (`Result` carved out
 into its own module — see `result.cyr` below). Includes: result, boxed,
-fmt (for `option_print`) — so callers that include only `tagged.cyr`
+fmt (for `option_print`), fatal — so callers that include only `tagged.cyr`
 keep getting the `Result` and box symbols.
 
 ⭐ **`Option` and `Either` are the VALUE FORM** (`: stack`, since v6.6.0). A payload variant
@@ -451,7 +451,7 @@ plain (non-`: stack`) `enum Foo { A(v); }` still emits, so a box built either wa
 `Result<T, E>` typed sum type plus the Result-specific helpers,
 carved out of `lib/tagged.cyr` so consumers that only need
 `Result` can include just this module. `Ok = 0`, `Err = 1`.
-Includes: fmt (which brings string + vec).
+Includes: fmt (which brings string + vec), fatal.
 
 ⭐ **v6.6.0 — the VALUE FORM.** `Ok(v)` / `Err(e)` return a `(tag, payload)` register pair and
 allocate **zero bytes** (previously a 16-byte box per construction from the global bump
@@ -481,7 +481,7 @@ the operator's parse + emit shape.
 
 ### hashmap.cyr
 
-Hash table with string keys and i64 values. FNV-1a hash, seeded per process and finalized (`hashseed.cyr`, below — iteration order differs between runs), open addressing. Includes: alloc, string, str, vec, fmt, fnptr, hashseed.
+Hash table with string keys and i64 values. FNV-1a hash, seeded per process and finalized (`hashseed.cyr`, below — iteration order differs between runs), open addressing. Includes: alloc, string, str, vec, fmt, fnptr, hashseed, fatal.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -614,7 +614,7 @@ A sub-floor row, which is the one that reports 0:
 ### bounds.cyr
 
 Opt-in runtime bounds checking by explicit call: a violation prints a `bounds:` line naming the
-index and the length to stderr and exits 1. Includes: fmt, string. This is a library, separate from the compiler's
+index and the length to stderr and exits 1. Includes: fmt, string, fatal. This is a library, separate from the compiler's
 bounds-checked MODE (`--bounds` / `CYRIUS_BOUNDS=1` / `[build] bounds` / `#bounds`, 6.7.8), which
 checks every subscript and exits 134 — the guide's
 [*The bounds-checked mode*](guides/cyrius-guide.md#the-bounds-checked-mode-678).
@@ -1154,11 +1154,16 @@ Legacy return constants:
 | Constant | Value | Meaning |
 |----------|-------|---------|
 | `PAM_AUTH_OK` | `0` | Password verified |
-| `PAM_AUTH_FAIL` | `1` | Rejected (wrong password, locked, disabled) |
+| `PAM_AUTH_FAIL` | `1` | Rejected (wrong password, locked, disabled, no password set) |
 | `PAM_AUTH_HELPER_MISSING` | `-2` | `unix_chkpwd` not on system |
 | `PAM_AUTH_PIPE_FAILED` | `-3` | `sys_pipe` errored |
 | `PAM_AUTH_FORK_FAILED` | `-4` | `sys_fork` errored |
 | `PAM_AUTH_EXEC_FAILED` | `-5` | Helper present but couldn't run |
+
+The helper runs as `unix_chkpwd <user> nonull` (6.8.0): an account with no password never authenticates —
+an empty field in `/etc/shadow` or `/etc/passwd`, or a stored hash of the empty string, is `PAM_AUTH_FAIL`
+for the empty password as for any other. There is no opt-in for passwordless accounts. Through 6.7.24 the
+mode was `nullok`, and all three took the empty password.
 
 `PAM_MAX_PASSWORD` (`512`, 6.7.18): the longest password `pam_unix_authenticate` passes on —
 `unix_chkpwd` reads at most `PAM_MAX_RESP_SIZE` (512) bytes, so a longer one is `PAM_AUTH_FAIL`
@@ -1499,7 +1504,7 @@ a program that uses one must `include "lib/overflow.cyr"` (or list `overflow` in
 without it the build fails naming the missing helper (`_sat_add_i64`, …) and the stdlib leaf
 that defines it. The operators are
 not compile-time: a `const` initialiser refuses them. The helpers (`_sat_*_i64`, `_chk_*_i64`) are
-private; there is no public fn. Includes nothing.
+private; there is no public fn. Includes: fatal (the exit, a leaf of one fn; 6.8.0).
 
 ### simd.cyr
 
@@ -2571,17 +2576,19 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.7.23): **67 of the 113 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.8.0): **67 of the 114 `lib/*.cyr` modules** have their
 > own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
 > into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 46 modules without a section are so by design:
+> not `lib/*.cyr` files. The 47 modules without a section are so by design:
 > - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
 >   canonical API for each lives in its own repo.
 > - **Platform sub-modules** — 26 per-OS / per-target peers plus the six `tls_native_*` splits
 >   (listed above); their public surface is the parent module's.
-> - **An internal leaf** — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share: no public fn of its own.
+> - **Two internal leaves**, no public fn of their own — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share;
+>   `fatal` (6.8.0), the one fatal exit (`_fatal_exit(code)`: agnos's exit 0, every other target's 60) that the
+>   aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc`'s `ARENA_FULL_ABORT` call.
 >
 > Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.
 >

@@ -223,6 +223,10 @@ runs() {
 }
 
 R='must come before the first top-level statement'
+# The line of lib/str.cyr's `struct Str`, which the refusal names: derived, not pinned (6.8.0: an include added
+# above it moved it from 24 and turned nine rows red with nothing else changed).
+SL=$(awk '/^struct Str / { print NR; exit }' "$ROOT/lib/str.cyr")
+[ -n "$SL" ] || { echo "FAIL: decl_after_statement_named: lib/str.cyr declares no \`struct Str\` (the rows below name its line)"; exit 1; }
 
 # ── K: each kind after three first statements ───────────────────────────────────────────────────────────────
 # kind label | the declaration (one line) | its article+keyword as reported
@@ -265,7 +269,7 @@ runs "R2 filed control: impl before the statement" "$(printf 'struct P { x; }\nv
 runs "R3 filed: fn after syscall(39);" "$(printf 'syscall(39);\nfn g(): i64 { return 5; }\nsyscall(60, g());\n')
 " 5
 one "R4 filed: include lib/str.cyr after code" "$(printf 'syscall(39);\ninclude "lib/str.cyr"\nsyscall(60, 3);\n')
-" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 1)"
+" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 1)"
 runs "R5 filed: async fn after syscall(39);" "$(printf 'include "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\ninclude "lib/async.cyr"\nsyscall(39);\nasync fn af(): i64 { return 1; }\nsyscall(60, 3);\n')
 " 3 CYRIUS_ASYNC=1
 
@@ -274,23 +278,23 @@ one "I1 include after a = 2;" 'var a = 1;
 a = 2;
 include "lib/str.cyr"
 syscall(60, a);
-' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 2)"
+' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 2)"
 one "I2 include after a block statement" 'var a = 1;
 if (a == 1) { a = 2; }
 include "lib/str.cyr"
 syscall(60, a);
-' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 2)"
+' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 2)"
 printf 'fn ia(): i64 { return 1; }\ninclude "lib/str.cyr"\nfn ib(): i64 { return 2; }\n' > "$D/inc_a.cyr"
 printf 'syscall(39);\ninclude "%s"\nsyscall(60, ia());\n' "$D/inc_a.cyr" > "$D/i3.cyr"
 CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1; export CYRIUS_ALLOW_ABSOLUTE_INCLUDES   # the nested file lives in the scratch dir
 one "I3 a nested include: named at the outer one" "$(cat "$D/i3.cyr")
-" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 1)"
+" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 1)"
 unset CYRIUS_ALLOW_ABSOLUTE_INCLUDES
 one "I4 two includes: the declaring one named" 'syscall(39);
 include "lib/alloc.cyr"
 include "lib/str.cyr"
 syscall(60, 3);
-' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 1)"
+' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 1)"
 runs "I5 control: a non-declaring include after code" 'syscall(39);
 include "lib/alloc.cyr"
 alloc_init();
@@ -318,7 +322,7 @@ alloc_init();
 include "lib/str.cyr"
 var s = str_from("x");
 syscall(60, str_len(s));
-' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) $R (line 2)"
+' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) $R (line 2)"
 one "Q3 a derived struct, its accessor called" 'include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -761,7 +765,7 @@ one "UF4 filed 3: var q: Q; with no initializer" "$(printf "${FH}struct Q { y; }
 one "UF5 filed 4: a use before the declaration" "$(printf "${FH}fn g(q: *Q): i64 { return q.y; }\nstruct Q { y; }\nsyscall(60, 0);\n")
 " "error:<source>:4:1: a \`struct\` declaration $L"
 one "UF6 filed 5: a refused inclusion's by-name *Str parameter" "$(printf 'syscall(39);\ninclude "lib/str.cyr"\nfn f(s: *Str): i64 { return s.len; }\nsyscall(60, 3);\n')
-" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) must come before the first top-level statement (line 1)"
+" "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) must come before the first top-level statement (line 1)"
 one "UF7 a bare member in a const, a const of that; then a mistake" "${UH}enum E { A, B }
 const C = B;
 const K = C + 1;
@@ -823,7 +827,7 @@ include "lib/str.cyr"
 fn f(s: Str): i64 { return s.len; }
 fn g(s: *Str): i64 { s.len = 3; return s.m(); }
 syscall(60, 3);
-' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) must come before the first top-level statement (line 1)"
+' "error:<source>:3:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) must come before the first top-level statement (line 1)"
 for u in 1 2 3 4 5; do
     case $u in
         1) us="$(printf "${FH}enum E { A, B }\nfn g(x): i64 { switch (x) { case E.A: return 1; } return 0; }\nsyscall(60, g(1));\n")"; uw="error:<source>:3:1: an \`enum\` declaration $L";;
@@ -853,7 +857,7 @@ include "lib/str.cyr"
 fn h(s: *Str): i64 { return s.len; }
 fn f(r: *Result): i64 { return r.len; }
 syscall(60, 3);
-' "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:24) must come before the first top-level statement (line 1)
+' "error:<source>:2:1: an include of a file that declares a \`struct\` (lib/str.cyr:$SL) must come before the first top-level statement (line 1)
 error:<source>:4:37: no struct type in scope for 'r'; a '.field' access needs its struct declaration (missing include?)"
 runs "UC control: the declarations before the statement" 'struct Q { y; }
 enum E { A, B }
