@@ -63,7 +63,9 @@
 #       and moves fewer vectors through the frame than its twin `_m` (the same code, its vectors' addresses taken).
 #       (13c) a vector no move reads is stored nowhere (`vunread`); a word-by-word copy (`vcopy`) names none of them,
 #       and a vector whose upper word is read alone (`vhi`) keeps its store. Values: row (3); on PE the value forms
-#       hold their vector parameters and save them: row (11a) `f64v2_add`.
+#       hold their vector parameters and save them: row (11a) `f64v2_add`. (13d) the issue's line: one f32v4 column
+#       product (`vprod_r`) costs at most half the scalar product's instructions (`sprod_v`), counted from their loops
+#       (6.8.0's review: the line had no judged row).
 #
 # MUTATION PROOF (re-run by programs/dev/mutate.cyr): the xmm0 record kept across a landing, the operands swapped, the
 # waiting register taken from under a nested operand, a moved fixup left where it was, the read of rax unrecorded
@@ -84,7 +86,7 @@
 # move it would undo — a body ending in a load then returns what xmm0 held (3). 16-byte vectors (B8): the class off for
 # them (13a); a vector named by another reference taken anyway, and one whose upper word is read alone (3); the general
 # class's flags on a judged vector kept, which bars it through its own span (13b); a vector some move reads taken for
-# dead (3).
+# dead (3); the direct value form off, so a column runs the 4-lane kernel loop (13d).
 # mutant: landing_keeps_xmm0 src/common/util.cyr _kfold_reset " _fx_cp = 0 - 1; return 0;" => " return 0;" -> "(3)"
 # mutant: operands_swapped src/backend/x86/float.cyr _fx_binop "0xC0 | (_fx_d << 3) | _fx_s);" => "0xC0 | (_fx_s << 3) | _fx_d);" -> "(3)"
 # mutant: nested_register_reused src/backend/x86/float.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(3)"
@@ -130,6 +132,7 @@
 # mutant: vec_other_ref_taken src/frontend/parse/fn/body_pass.cyr _fr_vec_ok "if (v == _frs_get(3, li)) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: vec_filler_unchecked src/frontend/parse/fn/body_pass.cyr _fr_vec_ok "if (_frs_get(3, li - 1) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # mutant: vec_flags_kept src/frontend/parse/fn/body_pass.cyr _fr_vec_unbar "        if (load8(ok + li) != 0) { store8(uns + li, 0); }\n" => "" -> "(13b) vacc_r"
+# mutant: vec_direct_off src/frontend/parse/expr/intrin.cyr _try_vec_direct "    if (n != lanes && n != lanes * 2) { return 0; }" => "    return 0;" -> "(13d)"
 # mutant: vec_read_taken_for_dead src/frontend/parse/fn/body_pass.cyr _fr_vec_dead "if (load8(_frs + 25344 + li) == 0) {" => "if (1 == 1) {" -> "(3) float_locals_in_registers.tcyr CYRIUS_IR=0"
 # CHANGELOG [6.7.23] [6.8.0]
 set -u
@@ -336,6 +339,22 @@ inner() {
                 t = ln[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
                 if (t < ad[i]) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; if (best < 0 || c < best) best = c } }
             print best }' "$1"
+}
+# fn $3's instruction count, then the sizes of its loops (each backward jump to a target inside the fn: [target,
+# jump]), smallest first
+loops() {
+    set -- "$1" "$2" "$3" $(awk -v f="$3" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$2")
+    [ $# = 5 ] || return 0
+    awk -v lo="$4" -v hi="$5" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a) }
+        a >= pad(lo) && a < pad(hi) { n++; ad[n] = a; ln[n] = $0 }
+        END { printf "%d", n; m = 0
+            for (i = 1; i <= n; i++) if (ln[i] ~ /\tj[a-z]+[ \t]+(0x)?[0-9a-f]+/) {
+                t = ln[i]; sub(/.*\tj[a-z]+[ \t]+(0x)?/, "", t); sub(/[^0-9a-f].*/, "", t); t = pad(t)
+                if (t < ad[i] && t >= pad(lo)) { c = 0; for (j = 1; j <= i; j++) if (ad[j] >= t) c++; m++; sz[m] = c } }
+            for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (sz[j] < sz[i]) { x = sz[i]; sz[i] = sz[j]; sz[j] = x }
+            for (i = 1; i <= m; i++) printf " %d", sz[i]
+            print "" }' "$1"
 }
 X6='xmm([6-9]|1[0-5])([^0-9]|$)'
 # (8a) the issue's f64-locals pair kernel: every pair takes the branch, so the inner loop's instructions are what a
@@ -574,6 +593,22 @@ if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$
     st=$(fcount "$T/vec.dis" "$T/vsyms" vhi "$FS")
     if [ "$st" -ge 1 ]; then ok "(13c) vhi: a vector whose upper word is read alone keeps its store"
     else bad "(13c) vhi: no vector store to the frame (want >= 1: its upper word is read there)"; fi
+    # (13d) the issue's acceptance line "the f32v4 column product stays at least 2x cheaper than the scalar one", judged
+    # on one product's instructions (every turn of both runs its whole loop body): vprod_r's column loop (its largest) 4
+    # times, the rest of the fn once and its four `vcol` calls' bodies; sprod_v's inner loop (its smallest) 16 times, its
+    # outer loop's (its largest) own words 4 times and the rest once (both end in the same `vdig`, not counted). A loop
+    # inside the column is a value form's 4-lane kernel loop (the direct form off): 16 bytes a turn, one turn.
+    lv=$(loops "$T/vec.dis" "$T/vsyms" vprod_r) || true
+    ls=$(loops "$T/vec.dis" "$T/vsyms" sprod_v) || true
+    nc=$(fcount "$T/vec.dis" "$T/vsyms" vcol '.')
+    set -- $lv; vn=$#; vt=${1:-0}; eval "vc=\${$#}"
+    set -- $ls; sn=$#; st=${1:-0}; si=${2:-0}; eval "so=\${$#}"
+    if [ "$vn" -ge 2 ] && [ "$sn" -ge 3 ] && [ "$nc" -gt 0 ]; then
+        vp=$((vt - vc + 4 * vc + 4 * nc)); sp=$((st - so + 4 * (so - si) + 16 * si)); rr=$((sp * 100 / vp))
+        rr="$((rr / 100)).$((rr / 10 % 10))$((rr % 10))x"
+        if [ "$sp" -ge $((2 * vp)) ]; then ok "(13d) the f32v4 column product: $vp instructions, the scalar one $sp ($rr cheaper; the issue's line: at least 2x)"
+        else bad "(13d) the f32v4 column product: $vp instructions against the scalar one's $sp (only $rr cheaper; the issue's line: at least 2x)"; fi
+    else bad "(13d) cannot read the products' loops (vprod_r '$lv', want its size and a loop; sprod_v '$ls', want its size and two; vcol $nc)"; fi
 else
     bad "(13) $flr does not compile: $(grep -m1 '^error' "$T/vec.err")"
 fi

@@ -20,7 +20,8 @@
 #       none there, moves none from v16-v31 into a temporary (each operation reads its register in place: the
 #       temporary is proven dead on every path after it, `_a64fr_ddead`), and holds at most 10 frame references (j and
 #       pj, i64; 33 before), at its 80 instructions.
-#   (2) the struct-value loop (operator and len2 `#inline`, a2): the same, 14 frame references at most (41 before).
+#   (2) the struct-value loop (operator and len2 `#inline`, a2): the same, 14 frame references at most (41 before);
+#       its inner loop at most 1.25x the f64-locals loop's (the issue's line, judged here as on x86).
 #   (3) the shapes: S1 (`fmov d16+, d0`), L (`ldr d16+` / `ldr s16+`), O (an operation reading v16-v31).
 #   (4) the refusals: a local waiting across a call keeps its slot (`rc`), as does one whose address is taken (`ad`), and
 #       every float local of a fn with inline asm (`asmf`); a store where a branch lands keeps `fmov dR, x0` (`lnd`).
@@ -36,12 +37,14 @@
 # MUTATION PROOF (programs/dev/mutate.cyr): the landing ignored (S1 across an if-expression's join, 4, 5); a call not
 # recorded (a local kept in v16+ across one, 4); an address taken not counted (4); the class off (1); a branch's
 # target not walked for an operand's deadness (it then proves less, 1); the knobs unread by the cross or native fork (6);
-# a compare's left operand not walked, a tail call's placeholder `b` followed (7).
+# a compare's left operand not walked, a tail call's placeholder `b` followed (7); the struct operator's right operand
+# copied in the replay, not read in place (2: the 1.25x line, 109 / 80).
 # mutant: landing_ignored src/backend/aarch64/emit.cyr _a64fr_tidy "if (q > lo) { if (_a64fr_landed(q) == 0) {" => "if (q > lo) { if (1 == 1) {" -> "(4) lnd"
 # mutant: call_unrecorded src/backend/aarch64/emit.cyr _a64fr_word "    if ((w & 0xFC000000) == 0x94000000) { vec_push(_frs_calls, p); return 0; }" => "    if ((w & 0xFC000000) == 0x94000000) { return 0; }" -> "(4) rc"
 # mutant: address_uncounted src/backend/aarch64/emit.cyr _a64fr_imm "        if ((w & 0x40000000) != 0) { return _a64fr_ref(0 - imm, 1, nslot); }" => "        if ((w & 0x40000000) != 0) { return 0; }" -> "(4) ad"
 # mutant: class_off src/backend/aarch64/emit.cyr EFREG_NREG "fn EFREG_NREG(S): i64 { return 16; }" => "fn EFREG_NREG(S): i64 { return 0; }" -> "(1) f64"
 # mutant: branch_unwalked src/backend/aarch64/emit.cyr _a64fr_dd "                vec_push(_a64fr_stk, tg);\n" => "                return 0;\n" -> "(1) f64"
+# mutant: op_rhs_copied_a64 src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (TOKTYP(S, rb) != 2) { return 0 - 1; }" => "    return 0 - 1;" -> "(2) opinl / f64"
 # mutant: knobs_unread src/main_aarch64.cyr - "_ra_knobs();\nPREPROCESS(S);" => "PREPROCESS(S);" -> "(6) PICKER_CAP=0"
 # mutant: fcmp_left_unwalked src/backend/aarch64/emit.cyr _a64fr_opnd "if ((w & 0x5F203C00) == 0x1E202000 || (w & 31) != x) {" => "if ((w & 31) != x) {" -> "(7) fcc"
 # mutant: tail_b_followed src/backend/aarch64/emit.cyr _a64fr_dd "        if (tg == q) { return 0; }\n" => "" -> "(7) ftc"
@@ -147,6 +150,7 @@ while read -r l ninsn nref rw; do
                              if (L[i] ~ /stur[ \t]+d[0-9]+, \[x29/ || L[i] ~ /fmov[ \t]+x0, d0/) s++
                              if (L[i] ~ /fmov[ \t]+d[0-9], d(1[6-9]|2[0-9]|3[01])$/ || L[i] ~ /fmov[ \t]+d1[0-5], d(1[6-9]|2[0-9]|3[01])$/) m++ }
                          print c, f, d, s, m }' "$T/$l.dis")
+        [ $# = 5 ] && eval "NI_$l=$1"
         if [ $# = 5 ] && [ "$1" -gt 0 ] && [ "$1" -le "$ninsn" ]; then ok "($rw) $l: $1 instructions in the inner loop (at most $ninsn: word for word)"
         else bad "($rw) $l: '$*' (want an inner loop of 1..$ninsn instructions)"; fi
         if [ $# = 5 ] && [ "$3" = 0 ] && [ "$4" = 0 ]; then ok "($rw) $l: no float operand loaded from the frame, none stored there"
@@ -162,6 +166,14 @@ done <<'WANT'
 f64 80 10 1
 opinl 98 14 2
 WANT
+# The issue's line, judged on aarch64 as struct_value_loop_cost.sh (3) judges it on x86: the struct-value loop's inner
+# loop at most 1.25x the f64-locals loop's (98 / 80 = 1.225). Its two ceilings above do not imply it: f64 at 78 with
+# opinl at 98 reads 1.256, every ceiling green (6.8.0's review).
+NI_f64=${NI_f64:-0}; NI_opinl=${NI_opinl:-0}
+if [ "$NI_f64" -gt 0 ] && [ "$NI_opinl" -gt 0 ] && [ $((NI_opinl * 100)) -le $((NI_f64 * 125)) ]; then
+    rr=$((NI_opinl * 1000 / NI_f64)); rr="$((rr / 1000)).$(printf '%03d' $((rr % 1000)))x"
+    ok "(2) opinl / f64: $NI_opinl / $NI_f64 instructions a pair ($rr; the issue's line: at most 1.25x)"
+else bad "(2) opinl / f64: $NI_opinl / $NI_f64 instructions a pair (the issue's line: the struct-value loop at most 1.25x the f64-locals loop)"; fi
 
 # ── rows 3, 4: the shapes and the refusals ──────────────────────────────────────────────────────
 # qemu-aarch64 runs the probes' values (rows 4-7); without it each says NOT RUN by name.
