@@ -255,6 +255,10 @@
 # mutant: M-SWD4 src/frontend/parse/decl/handle.cyr _gs_sval_big "    if (d < 0) { return _gs_sval_glob(S, TOKVAL(S, a)); }" => "    if (d < 0) { return 0; }" -> "SWD6 gd(5)"
 # mutant: M-SWD5 src/frontend/parse/decl/handle.cyr _gs_sval_glob "    if (_rbn_has(S, _gs_open, noff) == 1) { return 0; }" => "" -> "SWSK4 kept"
 # mutant: M-SWD6 src/frontend/parse/decl/handle.cyr _gs_sval_glob "    if (GVPM(S, gvi) != 2) { return 0; }" => "" -> "SWSK4 kept"
+# SWN / SWA / SWAO / SWB / SWV (6.8.0, the dstub lane, 2026-12-21; AGENT DEFAULT a36 and what it met): their blocks, before SW21.
+# mutant: M-SWN1 src/frontend/parse/deref_store.cyr _ssc_err "        _sn_pr(S, _dsr_sid);" => "        PRSTR(S + 0xEC00000 + L64(S + 0x1A6018 + (_dsr_sid - 1) * 8));" -> "SWN4 return b;"
+# mutant: M-SWN2 src/frontend/parse/deref_store.cyr _ssc_cnm "    if (o > 0) { if (_call_close(S, o) == pe - 1) { return TOKVAL(S, a); } }" => "" -> "SWN1 return mk1(c);"
+# mutant: M-SWN3 src/frontend/parse/deref_store.cyr _ssc_cnm "    if (f > 0) { return TOKVAL(S, f); }" => "" -> "SWN3 return fncall1(&mk1, c);"
 # mutant: M-SP2 src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "SP0 the filed repro"
 # mutant: M-SP3 src/frontend/parse/deref_store.cyr _ssv_pty "        t = _ssv_ety(S, a + 1, c);" => "        t = 0;" -> "SPH y = (h + h).e"
 # mutant: M-SP4 src/frontend/parse/deref_store.cyr _ssv_pfld "    if (_hl_cp != 0) { return 0; }" => "" -> "SPK11"
@@ -2157,6 +2161,31 @@ fn k8<T>(p: *W1<T>, x: T): T { return *p; }
 fn g(): i64 { setg(); var w: W1<i64>; w.v = 9; return (k1(5, 6) == 6) + (k2(5) == 1) + (k3(5) == 5) + (k4(5) == &GQ) + (k5(5) == &GQ) + (k6(5) == 5) + (k7(1) == 5) + (k8(&w, 1) == 9) + 34; }'"$FTE" 42 'fn main(): i64 { return 42; }
 syscall(60, main());
 '
+# SWN (6.8.0, met by the dstub lane beside AGENT DEFAULT a36) — a refused return names the callee and the struct as the
+# source spells them: `return mk1(c);` said "'c' returns the struct 'P3'" (the last name in the call, an argument's:
+# `_ssc_tok`, now `_ssc_cnm`), and a generic struct's instance was its table name, 'Bx$P3' (`_ssc_err`, now `_sn_pr`).
+# SWN1-SWN5 RED on 5d558852d; SWNK a regression row (green before).
+SWNP='include "lib/fnptr.cyr"
+struct P3 { x; y; z; }
+struct Bx<U> { v: U; n; }
+var GL: P3 = P3 { 7, 8, 9 };
+var GB: Bx<P3> = Bx<P3> { GL, 1 };
+fn mk1(a: i64): P3 { var r: P3 = P3 { a, 2, 3 }; return r; }
+fn mkb(): Bx<P3> { var r: Bx<P3>; r.v = GL; r.n = 1; return r; }
+fn take(x: i64): i64 { return x; }
+'
+refuse "SWN1 return mk1(c); names the callee" "$SWR - 'mk1' returns the struct 'P3'" "$SWNP"'fn f(c: i64): i64 { return mk1(c); }
+fn g(): i64 { return f(1); }'"$FTE" one
+refuse "SWN2 return (mk1(c + 1)); from a *u8 fn" "a struct value cannot be returned as \*u8 - 'mk1' returns the struct 'P3'" "$SWNP"'fn f(c: i64): *u8 { return (mk1(c + 1)); }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWN3 return fncall1(&mk1, c); names mk1" "$SWR - 'mk1' returns the struct 'P3'" "$SWNP"'fn f(c: i64): i64 { return fncall1(&mk1, c); }
+fn g(): i64 { return f(1); }'"$FTE" one
+refuse "SWN4 return b; of a b: Bx<P3>" "$SWR - 'b' is the struct 'Bx<P3>'" "$SWNP"'fn f(b: Bx<P3>): i64 { return b; }
+fn g(): i64 { return 0; }'"$FTE" one
+refuse "SWN5 take(mkb())" "$SWP - 'mkb' returns the struct 'Bx<P3>', passed to parameter 'x' of 'take'" "$SWNP"'fn g(): i64 { return take(mkb()); }'"$FTE" one
+refuse "SWNK return GL.dup(c); a method keeps its name" "$SWR - 'P3\.dup' returns the struct 'P3'" "$SWNP"'impl P3 { fn dup(self, c): P3 { var r: P3 = P3 { c, 2, 3 }; return r; } }
+fn f(c: i64): i64 { return GL.dup(c); }
+fn g(): i64 { return f(1); }'"$FTE" one
 # SW21 - SW24 (6.7.23, met beside the inline enum) - AT TOP LEVEL. `syscall(60, mr());` with mr over 16 B said its frame
 # refusal and D111's, two errors at one place (`_sop_rchk`). `var e: Q = (mq());` of 9-16 B COMPILED, in both zones, and
 # read `e.b` through the first word (SIGSEGV): `_refuse_toplevel_pair_init` did not look inside the parentheses; after the
@@ -3130,8 +3159,8 @@ echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals,
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 1105 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1105"; exit 1
+if [ $((nrefuse + naccept)) -lt 1111 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 1111"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

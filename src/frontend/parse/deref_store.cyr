@@ -792,7 +792,7 @@ fn _ssc_err(S, kind, x, y): i64 {
             PRSTR(S + 0xEC00000 + _fn_src_name(S, _dsr_afi, _dsr_fno));
             PRSTR("' returns the struct '");
         }
-        PRSTR(S + 0xEC00000 + L64(S + 0x1A6018 + (_dsr_sid - 1) * 8));
+        _sn_pr(S, _dsr_sid);   # 6.8.0: a generic struct's instance as written, `Bx<P3>` (it said `Bx$P3`)
         PRSTR("'");
         if (kind == 1) { _vsc_pof(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
@@ -1122,7 +1122,7 @@ fn _ssc_tok(S, a0, e): i64 {
     if (_rcv_big(S, t) == 0) { return 0; }
     _dsr_sid = t;
     _dsr_at = a;
-    _dsr_fno = _hl_lastnm(S, a, pe, TOKVAL(S, a));
+    _dsr_fno = _ssc_cnm(S, a, pe);
     _dsr_afi = 0 - 1;
     _dsr_isv = 0;
     var mf = _ssc_tmeth(S, a, pe);
@@ -1131,6 +1131,16 @@ fn _ssc_tok(S, a0, e): i64 {
         _dsr_fno = L64(_fnt_names + mf * 8);
     }
     return 1;
+}
+# The callee the call [a, pe) names in that refusal: a free call's fn, a known `&f`'s f, else the chain's last name (a
+# method's is `_ssc_tmeth`'s). 6.8.0: it was the last name in the whole span, an ARGUMENT's: `return mk1(c);` said *'c'
+# returns the struct 'P3'*. CHANGELOG [6.8.0]
+fn _ssc_cnm(S, a, pe): i64 {
+    var f = _icall_fti(S, a);
+    if (f > 0) { return TOKVAL(S, f); }
+    var o = _gcall_open(S, a);
+    if (o > 0) { if (_call_close(S, o) == pe - 1) { return TOKVAL(S, a); } }
+    return _hl_lastnm(S, a, pe, TOKVAL(S, a));
 }
 # ⛔ 6.8.0 — A METHOD'S RESULT A `return` REFUSES BY ITS TOKENS IS NAMED AS THE SOURCE SPELLS IT, `Q.dup`: `return
 # q.dup();` from a scalar fn (6.7.17's D111) — and from a pointer fn — said *'dup' returns the struct 'Q'*, where the
