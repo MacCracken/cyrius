@@ -351,6 +351,15 @@ pointer to it outlives the return: return a pointer to a record that does (`allo
 to return the struct. Unchanged: a result of 8 B or less and a `Str` keep their word. No file in the cyrius repo or in
 the twelve folded stdlib libraries changes (measured).
 
+#### A generic returning a struct through its type parameter has no scalar instance (met beside a32)
+
+`fn g<T>(x: T): T { return mkp(); }` — or `return q;` of a `q: Q`, `return *p;` of a `p: *Q` (`*w.p`, `*gp()`, a
+handle's `*h`), through `: T`, `: *T` or `: **T` — is a stub at a scalar T, as `var y: T = mkp();` is since 6.7.16's
+D1: `g(5)`, `g<i64>(..)` are refused at the call (*generic 'g' has no i64 (or other scalar) instance*), the note naming
+the returned value. Through 6.7.24 the T = i64 instance returned the struct's first word. Call it at a struct T, or
+return a value of T. One file in the cyrius repo changes bytes, none its run: tests/tcyr/crossos/struct_handle_deref.tcyr,
+whose `rxo<T>` (called only at a struct T) is a stub now; none in the twelve folded stdlib libraries (measured).
+
 ---
 
 ## 6.7.x — the language minor

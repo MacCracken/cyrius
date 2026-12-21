@@ -1184,15 +1184,14 @@ fn _psv_rtp(S): i64 {
     if (c < 0) { return 1; }
     return _rt_tdep(S, c);
 }
-# 1 = in a generic's base parse, the return type after the `:` at token `c` names one of its type parameters.
+# 1 = in a generic's base parse, the return type after the `:` at token `c` is one of its type parameters behind any
+# `*` (`: *T`, `: T`): a struct T makes a struct there valid, so the instance judges it (and the D1 stub scan, kind 8,
+# the base). `: *Box<T>` is a pointer to a struct at every T: judged here.
 fn _rt_tdep(S, c): i64 {
-    var e = _vsc_rt_end(S, c);
-    var i = c + 1;
-    while (i < e) {
-        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }
-        i = i + 1;
-    }
-    return 0;
+    var k = c + 1;
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    return _rcv_tp_base(S, k);
 }
 # The refusal at the dereference's `*` (token `a`, spelled [a, pe); its struct `ds`), once: "cannot return '*p', which
 # is the struct 'P3', from 'rpo', which returns '*P2' - return 'p' itself, or bind a field".
@@ -1211,7 +1210,7 @@ fn _psv_rx_err(S, a, pe, ds): i64 {
     PRSTR("', from '");
     _psv_fnm(S, fi);
     PRSTR("', which returns '");
-    _psv_rtn(S, fi);
+    _psv_rty(S, fi);
     PRSTR("' - return '");
     PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
     PRSTR("' itself, or bind a field\n");
@@ -1225,6 +1224,12 @@ fn _psv_rx_err(S, a, pe, ds): i64 {
 fn _psv_fnm(S, fi): i64 {
     if (fi == _cur_fn_ix) { return PRSTR(S + 0xEC00000 + _cur_fn_src(S)); }
     return PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+}
+# Fn `fi`'s return type in the refusal: as written (`_vsc_rtype`: `*P2`, `*Box<T>`), a generic instance's or a replayed
+# fn's from its record (`_psv_rtn`: `*P2` for `rgo<P2>`'s `*T`).
+fn _psv_rty(S, fi): i64 {
+    if (fi == _cur_fn_ix) { if (_inst_name == 0) { return _vsc_rtype(S); } }
+    return _psv_rtn(S, fi);
 }
 # Fn `fi`'s `*T` return: `*` and T's struct (an instance's bound one, `_fn_rpsid`), else the type its step word names.
 fn _psv_rtn(S, fi): i64 {

@@ -84,10 +84,12 @@
 #      verbatim (exit 10 before); R1a-R1f `((*p))`, `**pp`, a handle's `*q`, an `#inline` fn's, `*n.p`, `*gx()`; R2a /
 #      R2b a generic's instance (its `*T` at T = P2, its `p: *T` at T = P3), named as written; R2c once per return (an
 #      `#inline` fn replayed twice; a generic's base with a concrete `*P2` and its P3 instance); R3a-R3g into a `*Str`, a
-#      `**P2`, a `**P3`, a `*u8`, a `*i64`, a `*S1`, a later return. Each compiled before (RED). Kept (regression rows,
+#      `**P2`, a `**P3`, a `*u8`, a `*i64`, a `*S1`, a later return; R3h a generic's base into a `*Box<T>` (a pointer to a
+#      struct at every T: judged in the base, named as written). Each compiled before (RED). Kept (regression rows,
 #      green before): RK1 an untyped return of `*p` is the first word, `*pp` of a `**P3` is the pointer, a 1-word
 #      struct's and a `*Str`'s `*p` keep their word (as the element does), a closure's return is its own, a generic's
-#      `*T` at T = P3 is p (a24) and its base is not judged by its `*T`; RK2 an `i64` return keeps 6.7.17's D111
+#      `*T` at T = P3 is p (a24) and its base is not judged by its `*T` (a spelling the D1 stub reader does not read,
+#      `*(*pp)`: struct_result_type_refused.sh SWS has the ones it does); RK2 an `i64` return keeps 6.7.17's D111
 #      refusal; RK3 a `Str` fn's keeps its own; RK4 `--syntax-only` does not judge it.
 #
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
@@ -136,8 +138,9 @@
 #   M-PR5 `_psv_rxs` without the 8-byte / `Str` test      -> RK1
 #   M-PR6 `_psv_rx_err` without its once-test             -> R2c
 #   M-PR7 `_psv_fnm` without the instance's spelling      -> R2a
-#   M-PR8 `_psv_rtn` without the struct record            -> R0
+#   M-PR8 `_psv_rtn` without the struct record            -> R2a
 #   M-PR9 `_psv_rxs` under --syntax-only                  -> RK4
+#   M-PR10 `_psv_rty` naming the base's return by record  -> R3h
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -169,12 +172,13 @@
 # mutant: M-PR1 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "    return _psv_rxs(S, ti, e);" => "    return 0;" -> "R0 "
 # mutant: M-PR2 src/frontend/parse/decl/struct_copy.cyr _istr_rdx "    } elif (_fn_ret_ps(_ret_fi()) <= 0) { return 0; }" => "    } elif (1 == 1) { return 0; }" -> "R0 "
 # mutant: M-PR3 src/frontend/parse/decl/struct_copy.cyr _psv_rtp "    if (GFTP(S, fi) == 0) { return 0; }\n    if (fi != _cur_fn_ix) { return 1; }" => "    if (GFTP(S, fi) == 0) { return 0; }\n    return 1;" -> "R2c "
-# mutant: M-PR4 src/frontend/parse/decl/struct_copy.cyr _rt_tdep "        if (TOKTYP(S, i) == 2) { if (_rcv_tp_base(S, i) == 1) { return 1; } }" => "" -> "RK1 "
+# mutant: M-PR4 src/frontend/parse/decl/struct_copy.cyr _rt_tdep "    return _rcv_tp_base(S, k);" => "    return 0;" -> "RK1 "
 # mutant: M-PR5 src/frontend/parse/decl/struct_copy.cyr _psv_rxs "    if (_rcv_big(S, ds) == 0) { return 0; }" => "" -> "RK1 "
 # mutant: M-PR6 src/frontend/parse/decl/struct_copy.cyr _psv_rx_err "    if (_tn_once(S, a) == 0) { return 0; }" => "" -> "R2c "
 # mutant: M-PR7 src/frontend/parse/decl/struct_copy.cyr _psv_fnm "    if (fi == _cur_fn_ix) { return PRSTR(S + 0xEC00000 + _cur_fn_src(S)); }" => "" -> "R2a "
-# mutant: M-PR8 src/frontend/parse/decl/struct_copy.cyr _psv_rtn "        if (ps > 0) { return _sn_pr(S, ps); }" => "" -> "R0 "
+# mutant: M-PR8 src/frontend/parse/decl/struct_copy.cyr _psv_rtn "        if (ps > 0) { return _sn_pr(S, ps); }" => "" -> "R2a "
 # mutant: M-PR9 src/frontend/parse/decl/struct_copy.cyr _psv_rxs "    if (_syntax_only == 1) { return 0; }\n    if (e < 0)" => "    if (e < 0)" -> "RK4 "
+# mutant: M-PR10 src/frontend/parse/decl/struct_copy.cyr _psv_rty "    if (fi == _cur_fn_ix) { if (_inst_name == 0) { return _vsc_rtype(S); } }" => "" -> "R3h "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -807,6 +811,8 @@ rrow R3d 17:30 "'*p', $RX 'rpu', which returns '*u8'" 'fn rpu(p: *P3): *u8 { ret
 rrow R3e 17:31 "'*p', $RX 'rpi', which returns '*i64'" 'fn rpi(p: *P3): *i64 { return *p; }' "into a *i64"
 rrow R3f 17:30 "'*p', $RX 'rp1', which returns '*S1'" 'fn rp1(p: *P3): *S1 { return *p; }' "into a *S1 (a 1-word struct)"
 rrow R3g 17:56 "'*p', $RX 'rpe', which returns '*P2'" 'fn rpe(p: *P3): *P2 { if (p == 0) { return 0; } return *p; }' "a later return of the fn"
+rrow R3h 18:42 "'*p', $RX 'gb', which returns '*Box<T>'" 'struct Box<T> { v: T; n; }
+fn gb<T>(p: *P3, x: T): *Box<T> { return *p; }' "a generic's base into a *Box<T> (judged there, named as written)"
 psrc RK1 'fn ru(p: *P3) { return *p; }
 fn rpd(pp: **P3): *P2 { return *pp; }
 fn rp1(p: *S1): *P2 { return *p; }
@@ -815,6 +821,7 @@ fn rss(s: *Str): *P2 { return *s; }
 fn rc(p: *P3): *P2 { var c = |k| { return *p; }; return fncall1(c, 0); }
 fn rgo<T>(p: *P3): *T { return *p; }
 fn rnv<T>(p: *P3): *T { return *p; }
+fn rnx<T>(pp: **P3): *T { return *(*pp); }
 fn r1(): *S1 { return alloc(8); }
 fn main(): i64 {
     alloc_init();
@@ -825,7 +832,7 @@ fn main(): i64 {
     var r = (ru(p) == 10) + (rpd(&p) == p) + (rp1(p1) == 5) + (rp1u(p1) == 5) + (rss(s) == s.data);
     return r + (rc(p) == 10) + (rgo<P3>(p) == p) + 35;
 }'
-runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P2 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles (a regression row)"
+runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P2 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles, its base unjudged by its *T (a regression row)"
 psrc RK2 'fn ri(p: *P3): i64 { return *p; }
 fn main(): i64 { alloc_init(); return ri(mkp()); }'
 refused RK2 "17:29: a struct value cannot be returned as i64 - '*p' is the struct 'P3'" "kept: an i64 return of *p of a P3 is 6.7.17's D111 refusal (a regression row)"
@@ -837,7 +844,7 @@ if "$CC" --syntax-only < "$T/R0.cyr" > /dev/null 2> "$T/RK4.err" && ! grep -q '^
     ok "RK4 --syntax-only does not judge the return by type, as D111 is not (a regression row)"
 else bad "RK4 --syntax-only refused the R0 source: $(grep '^error' "$T/RK4.err" | head -1 || true)"; fi
 
-FLOOR=107
+FLOOR=108
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: *q of a struct handle is the struct q points at, as *p of a *S is (a20); a store through a handle is the store through a *S / *Str (a21); *t of an inline struct value is refused at the * (a22); *p of a *S into a *S slot is p (a24); return *p of another struct from a typed-pointer fn is refused (a32) ($skips legs skipped)"

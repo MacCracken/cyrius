@@ -637,6 +637,112 @@ fn _gs_lit_els(S, fi, i, nm): i64 {
     }
     return 0;
 }
+# ⛔ 6.8.0 (met beside AGENT DEFAULT a32; the user's 6.7.16 D1 read at a `return`) — A `return` HANDING A CONCRETE STRUCT
+# OVER 8 B THROUGH A RETURN TYPE NAMED BY A TYPE PARAMETER (`: T`, `: *T`, `: **T`): `fn g<T>(x: T): T { return mkp();
+# }`, `return q;` of a `q: Q`, `return *p;` of a `p: *Q` (a handle's `*q`), `fn g<T>(p: *Q): *T { return *p; }`. At
+# a scalar T — the base, which is the T = i64 instance — it handed back the struct's FIRST WORD (`g(5)` 77, silently),
+# which a plain fn refuses (6.7.17's D111; 6.8.0's a32 and the pointer return's call arm), and the base parse leaves a
+# return typed by T to its instances (`_ssc_rtp`, `_psv_rtp`); at T the struct it is the struct (or p). So the generic
+# has no scalar instance: its scalar calls are refused by name, the note naming the value (kind 8). The `return` at
+# token i, not in a closure literal's body. 1 = met. CHANGELOG [6.8.0]
+fn _gs_ret_sres(S, fi, i): i64 {
+    if (TOKTYP(S, i + 1) == 5) { return 0; }
+    if (_gs_fret_tp(S, _gs_open, fi) == 0) { return 0; }
+    if (_gs_sres_big(S, fi, i + 1) == 0) { if (_gs_dx_big(S, fi, i + 1) == 0) { return 0; } }
+    if (_tok_in_cl(S, _gs_open, i) == 1) { return 0; }
+    _gsw_k = 8;
+    _gsw_ti = i + 1;
+    return 1;
+}
+# 1 = fi's return type (after its parameter list, whose `(` is token o) is one of its type parameters behind any `*`.
+fn _gs_fret_tp(S, o, fi): i64 {
+    if (o < 0) { return 0; }
+    var c = _tok_close_paren(S, o);
+    if (c < 0) { return 0; }
+    if (TOKTYP(S, c + 1) != 49) { return 0; }
+    var k = c + 2;
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    return _is_tparam_of(S, fi, TOKVAL(S, k));
+}
+# 1 = the expression from token j, inside any parentheses, is a dereference of a pointer to a concrete struct over 8 B:
+# `*`s and a name the generic declares at that depth (`p: *Q` for `*p`, `pp: **Q` for `**pp`), a handle's `*q` (`var
+# q: Q = alloc(..)`, `_gs_sval_hdl`), `*` and a field chain ending in a `*Q` field (`*n.p`, `_gs_recv_sid`) or a
+# free call declared `: *Q` (`*gx()`).
+fn _gs_dx_big(S, fi, j): i64 {
+    _gs_late = 1;   # a struct's size and a fn's `*T` record, which pass 1 may not know yet
+    var a = _ie_unparen(S, j, _gs_expr_end(S, j));
+    var pe = _ie_pe;
+    var n = 0;
+    while (TOKTYP(S, a + n) == 8) { n = n + 1; }
+    if (n == 0) { return 0; }
+    var nm = a + n;
+    if (pe == nm + 1) { return _gs_dx_name(S, nm, n); }
+    if (n != 1) { return 0; }
+    return _rcv_big(S, _gs_dx_chain(S, fi, nm, pe));
+}
+# ... `*`s (n) and the name at token nm.
+fn _gs_dx_name(S, nm, n): i64 {
+    if (TOKTYP(S, nm) != 2) { return 0; }
+    var d = _tok_name_decl(S, _gs_open, nm, TOKVAL(S, nm));
+    if (d < 0) { return 0; }
+    if (_rbn_has(S, _gs_open, TOKVAL(S, nm)) == 1) { if (_gs_rebound(S, d, nm, TOKVAL(S, nm)) == 1) { return 0; } }
+    if (TOKTYP(S, d + 1) != 49) { return 0; }
+    var k = d + 2;
+    var st = 0;
+    while (TOKTYP(S, k) == 8) {
+        st = st + 1;
+        k = k + 1;
+    }
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (TOKTYP(S, k + 1) == 19) { return 0; }   # `*Box<..>`: its arguments may name T
+    var sid = FINDSTRUCT(S, TOKVAL(S, k));
+    if (sid <= 0) { return 0; }
+    if (st == n) { return _rcv_big(S, sid); }
+    if (st != 0) { return 0; }
+    if (n != 1) { return 0; }
+    if (_gs_sval_hdl(S, d, sid) == 0) { return 0; }
+    return _rcv_big(S, sid);
+}
+# The struct a `*` reads through the operand [b, pe): a field chain whose last field is a `*Q` field, a free call or a
+# method declared `: *Q`, or `(p + n)` / `(p - n)` of a name declared `*Q`; else 0.
+fn _gs_dx_chain(S, fi, b, pe): i64 {
+    if (TOKTYP(S, pe - 1) == 11) {
+        var o = _tok_open_back(S, pe - 1);
+        if (o == b) { return _gs_dx_arith(S, b + 1, pe - 1); }
+        if (TOKTYP(S, o - 1) != 2) { return 0; }
+        if (o == b + 1) {
+            var cf = FINDFN(S, TOKVAL(S, b));
+            if (cf < 0) { return 0; }
+            if (GFTP(S, cf) != 0) { return 0; }
+            return _hl_fn_psid(cf);
+        }
+        if (TOKTYP(S, o - 2) != 41) { return 0; }
+        var xs = _gs_recv_sid(S, fi, _gs_open, o - 3, 0);
+        if (xs <= 0) { return 0; }
+        if (xs >= 2048) { return 0; }
+        return _hl_fn_psid(_meth_fn_at(S, xs, TOKVAL(S, o - 1), o - 1));
+    }
+    if (TOKTYP(S, pe - 1) != 2) { return 0; }
+    if (TOKTYP(S, pe - 2) != 41) { return 0; }
+    var bs = _gs_recv_sid(S, fi, _gs_open, pe - 3, 0);
+    if (bs <= 0) { return 0; }
+    if (bs >= 2048) { return 0; }
+    var fx = FINDFIELD(S, bs - 1, TOKVAL(S, pe - 1));
+    if (fx < 0) { return 0; }
+    return _fld_ptr_sid(S, bs - 1, fx);
+}
+# ... `p + n` / `p - n` inside the parentheses [b, e), p a name declared `*Q` (one `*`).
+fn _gs_dx_arith(S, b, e): i64 {
+    if (e < b + 3) { return 0; }
+    var op = TOKTYP(S, b + 1);
+    if (op != 6) { if (op != 7) { return 0; } }
+    if (_gs_dx_name(S, b, 1) == 0) { return 0; }
+    var d = _tok_name_decl(S, _gs_open, b, TOKVAL(S, b));
+    var k = d + 2;
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    return FINDSTRUCT(S, TOKVAL(S, k));
+}
 # ⛔ 6.7.17 (D106, the user's decision, 2026-10-22) — THE D1 STUB SCAN READS A STRUCT VALUE THAT IS NO CALL AS IT
 # READS A STRUCT RESULT (`_gs_sres_big`): at a scalar T, `y = q;` (y: T), `var y: T = q;`, `*p = q;` / `p[0] += q;`
 # (p: *T) and `b.v = q;` (b: *Box<T>) kept q's first word, silently — the base parse leaves a T-typed store to the

@@ -1633,6 +1633,10 @@ fn _gs_note(S, g): i64 {
         PRSTR("', typed by its type parameter\n");
         return 0;
     }
+    if (_gsw_k == 8) {   # 6.8.0: `_gsw_ti` the returned value's first token
+        PRSTR(" returns a struct over 8 bytes through its return type, which names its type parameter\n");
+        return 0;
+    }
     if (_gsw_k == 6) {   # 6.7.21 (D7)
         PRSTR(" takes `offsetof` of its type parameter '");
         PRSTR(S + 0xEC00000 + TOKVAL(S, _gsw_ti + 2));
