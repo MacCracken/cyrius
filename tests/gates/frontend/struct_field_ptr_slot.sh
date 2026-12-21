@@ -166,7 +166,12 @@
 # mutant: M-FG7 src/frontend/parse/fn/generic.cyr _gs_recv_pnm "    if (TOKTYP(S, d + 1) != 49) { return 0; }" => "    return 0;" -> "G14 "
 # M-FG8 (`_gs_recv_dot` typing an operand too -> GK4) was withdrawn by the dstub lane (2026-12-21): an operator's left
 # operand is read by `_gs_opd_sid`, which takes a `*S` for a word first (struct_result_type_refused.sh M-SWB1 -> SWBK1),
-# so the receiver test had no input left; it went, and `_gs_recv_pnm` types the name wherever it is asked.
+# so the test went from `_gs_recv_sid`, and `_gs_recv_pnm` types the name wherever it is asked. `_gs_recv_dot` still
+# guards `_gs_recv_wrap`'s stepped-pointer arm (src/frontend/parse/fn/def.cyr), where its always-1 mutant SURVIVES AS AN
+# EQUIVALENT ONE (the dstub review, 2026-12-21): the one wrap that arm meets not before a `.` is an operator's left
+# operand, `(p + 1) + x`, which `_gs_opd_sid` answers as a word (a plain `*S` stepped) before it asks the wrap; for a
+# `Str` or a dyn the judge counts no operator result (`_rcv_big`), and a tuple's name starts with `(`: no operator fn
+# is its.
 # was: M-FG8 src/frontend/parse/fn/generic.cyr _gs_recv_dot "    if (TOKTYP(S, k) == 41) { return 1; }\n    return 0;" => "    return 1;" -> "GK4 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
