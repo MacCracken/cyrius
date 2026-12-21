@@ -1053,7 +1053,7 @@ fn _return_struct_expr(S): i64 {
     var t = _sc_whole(S, st);
     if (t >= 0) { if (_sc_sid == _cur_fn_ret_sid) { return t; } }
     if (_err_n != en) { return 0; }
-    ERR_MSG(S, "struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct", 101);
+    ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
     return 0;
 }
 
@@ -1398,6 +1398,7 @@ fn _refuse_struct_tuple_return(S): i64 {
     return 0;
 }
 
+# 6.8.0: what `return` takes names a global and a field beside a local and a call, as a35 takes them. CHANGELOG [6.8.0]
 fn _refuse_pair_return(S): i64 {
     if (_panic == 1) { return 0; }
     if (_slit_at(S, GTI(S)) == 1) { return 0; }   # 6.7.14 (D12 (a)): the factor refuses the literal, once
@@ -1406,7 +1407,7 @@ fn _refuse_pair_return(S): i64 {
     _err_head(S);
     _ew(": a fn returning the 9-16 byte struct `", 39);
     _sn_pr(S, _cur_fn_ret_sid);
-    _ew("` is returned in two registers, so `return` takes a local of that struct or a call returning it — got `", 105);
+    _ew("` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got `", 127);
     _pair_ret_offender(S);
     _ew("`\n", 2);
     _err_excerpt(S);   # 6.7.17: the source line and caret, as every error has

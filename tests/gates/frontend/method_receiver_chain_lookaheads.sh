@@ -309,7 +309,7 @@ crow C17c 'fn t24(q: Q24): i64 { return q.a; }' 't24(@.m2());' "a multi-value ca
 crow C19 'fn tk(t: (i64, i64)): i64 { return t.0; }' 'tk(@.m2());' "is not a tuple argument" "tk(@.m2()) into a tuple parameter"
 crow C20 'fn g3(@W): (i64, i64) { return @.m3(); }' '' "'g3' returns 2 values - return (a, b)" "return @.m3(); from a (i64, i64) fn"
 crow C21 'fn g4(@W): (i64, i64) { return @.one(); }' '' "'g4' returns 2 values - return (a, b)" "return @.one(); from a (i64, i64) fn"
-SRF='struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct'
+SRF="struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it"
 crow C22 'fn g5(@W): Q16 { return @.r16(); }' '' "$SRF" "return @.r16(); (another 16 B struct) from a : Q16 fn"
 crow C23 'fn g6(@W): Q16 { return @.m2(); }' '' "$SRF" "return @.m2(); (2 values) from a : Q16 fn"
 crow C24 'fn g7(@W): Q24 { return @.one(); }' '' "$SRF" "return @.one(); (one value) from a : Q24 fn"

@@ -252,7 +252,7 @@ fn g(): i64 { var s: S8 = f(); return s.v; }
 syscall(60, g());
 '
 # The 9-16 B twin keeps its own class's refusal (unchanged).
-refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "is returned in two registers, so .return. takes a local of that struct or a call returning it — got .k." 'struct H { a; b; }
+refuse "R1b r16.cyr: the 9-16 B twin (unchanged)" "is returned in two registers, so .return. takes a local, a global or a field of that struct, or a call returning it — got .k." 'struct H { a; b; }
 struct K { c; d; }
 fn f(): H { var k: K; k.c = 3; k.d = 4; return k; }
 fn g(): i64 { var s: H = f(); return s.a; }
@@ -812,7 +812,7 @@ PM='
 fn main(): i64 { var s: Q; var r: Q = mk(&s); return r.v; }
 syscall(60, main());
 '
-PR='a fn returning the 9-16 byte struct `Q` is returned in two registers, so `return` takes a local of that struct or a call returning it — got'
+PR='a fn returning the 9-16 byte struct `Q` is returned in two registers, so `return` takes a local, a global or a field of that struct, or a call returning it — got'
 UZ="undefined variable 'zz' (missing include or enum?)"
 errs4 "P1 the filed repro verbatim (pr2): return zz;" 'struct Q { v; w; }
 fn mk(q: *Q): Q { return zz; }
@@ -865,7 +865,7 @@ fn mk2(q: *Q): Q { return 6 + ; }'"$PM" "error:<source>:2:42: $UZ" "error:<sourc
 errs4 "PC8 control: the 8 B class's return zz;" 'struct Q { v; }
 fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: $UZ"
 errs4 "PC9 control: the 24 B class's return zz;" 'struct Q { v; w; x; }
-fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identifier is not a local"
+fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identifier is not a local or a global of the fn's struct"
 
 # ... and the method / operator arm both struct classes share (`_return_struct_expr`): its refusal ("struct-return fn:
 # return must be a bare local identifier ...") followed a value that had reported its own error — `return zz + 1;`,
@@ -873,7 +873,7 @@ fn mk(q: *Q): Q { return zz; }'"$PM" "error:<source>:2:26: struct-return: identi
 SX='impl Q { fn e(self, n): i64 { return n; } }
 fn mk2(n): i64 { return n; }
 '
-SR='struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct'
+SR="struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it"
 for sxz in 16 24; do
     if [ "$sxz" = 16 ]; then SQ="$PQ$SX"; else SQ='struct Q { v; w; x; }
 '"$SX"; fi

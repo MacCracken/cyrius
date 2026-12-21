@@ -2786,7 +2786,12 @@ was; in an `#inline` fn, a generic's instance at `T = S` (`fn g<T>(x: T): T { re
 self.s;`) alike. Through 6.7.24 a fn over 16 bytes refused them (*struct-return: identifier is not a local*,
 *struct-return fn: return must be a bare local identifier …*) and one of 9-16 bytes too (*… two registers … got `GL`*);
 8 bytes or less returned the value already. A global or field of ANOTHER struct is refused by name at every size, in
-the words the 8-byte class uses (*… takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*).
+the words the 8-byte class uses (*… takes a value of that struct, or a pointer to one — got `GO.q` (a `P2`)*). The
+refusals of what no class takes say so (6.8.0): *struct-return: identifier is not a local or a global of the fn's
+struct* (`return G;` of an integer global, over 16 bytes), *struct-return fn: return must be a local, a global or a
+field of the fn's struct, or a call to a fn returning it* (`return 5;`), *… two registers, so `return` takes a local, a
+global or a field of that struct, or a call returning it — got `G`* (9-16 bytes); through 6.7.24 they said *a local*
+or *a bare local identifier* and *a call*.
 
 ⚠ **Through a fn pointer (6.7.11), the callee written `&f`.** `fncall1(&mk, 5)` and `callptr(&mk, 5)`
 know their callee, and carry its struct result as `mk(5)` does — the hidden pointer over 16 bytes,

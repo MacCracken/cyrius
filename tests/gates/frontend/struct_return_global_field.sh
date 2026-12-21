@@ -37,12 +37,22 @@
 # returning `Str` is its header's address and a frame's inline `Str` is refused (6.7.16's D19 / D20); K3 a scalar
 # global into a struct fn stays refused. RA tests/tcyr/crossos/struct_return_global_field.tcyr.
 #
+#   M  (met beside a35, pre-existing) the three refusals that state what a struct fn's `return` takes said "a local or a
+#      call" — *struct-return: identifier is not a local*, *struct-return fn: return must be a bare local identifier, or
+#      a call to a fn returning the same struct*, *... two registers, so `return` takes a local of that struct or a call
+#      returning it* — and a35 takes a global and a field too: each names them now. K3 a scalar global into a 24-byte
+#      fn (*struct-return: identifier is not a local or a global of the fn's struct*), K3b into a 16-byte fn (*... takes
+#      a local, a global or a field of that struct, or a call returning it — got `G`*), K3c `return 5;` from a 24-byte
+#      fn (*struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn
+#      returning it*). Each RED before (the old words); the rows of the other gates that quote them are re-pinned.
+#
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
 #
 # MUTATION LEDGER (2026-12-21; replayed by programs/dev/mutate.cyr from the lines below):
 #   the tree before (53be25e89, this gate laid over it) -> RED: R0, R0b, R1, R2, R4, R5, R7, R8b, R9, X1, X2, RA on every
 #   leg (R0c, R3, R6, R8, X3, K1-K3 green)
+#   the M commit's parent (4c4bad7df, this gate laid over it) -> RED: R8, K3, K3b, K3c on every leg
 #   M-RV1 `_ret_ptr_src` without `_ret_sval`              -> R0
 #   M-RV2 `_ret_sval` without the field arm               -> R1
 #   M-RV3 `_ret_sval` copying another struct              -> X1a
@@ -50,6 +60,9 @@
 #   M-RV5 `_ret_gsid` before the file's own fn             -> R8
 #   M-RV6 `_ret_sval` without the global's address        -> R0
 #   M-RV7 `_ret_sval` naming no value                     -> X1c
+#   M-RM1 the retptr name refusal's old words             -> K3
+#   M-RM2 the pair refusal's old words                    -> K3b
+#   M-RM3 the retptr value refusal's old words            -> K3c
 # mutant: M-RV1 src/frontend/parse/fn/ret_agg.cyr _ret_ptr_src "{ return _ret_sval(S, a, pe, e); }" => "{ return 0 - 1; }" -> "R0 "
 # mutant: M-RV2 src/frontend/parse/fn/ret_agg.cyr _ret_sval "    else { t = _sfv_ty(S, a, pe); }" => "" -> "R1 "
 # mutant: M-RV3 src/frontend/parse/fn/ret_agg.cyr _ret_sval "    if (t != _cur_fn_ret_sid) {" => "    if (t == 0 - 7) {" -> "X1a "
@@ -57,6 +70,9 @@
 # mutant: M-RV5 src/frontend/parse/fn/ret_agg.cyr _ret_gsid "    if (_mod_fn_first(S, noff) == 1) { return 0; }" => "" -> "R8 "
 # mutant: M-RV6 src/frontend/parse/fn/ret_agg.cyr _ret_sval "        EVADDR(S, FINDVAR(S, TOKVAL(S, a)));" => "        PCMPE(S);" -> "R0 "
 # mutant: M-RV7 src/frontend/parse/fn/ret_agg.cyr _ret_sval "_src_span_nm(S, a, pe, TOKVAL(S, pe - 1))" => "TOKVAL(S, a)" -> "X1c "
+# mutant: M-RM1 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "is not a local or a global of the fn's struct\", 71" => "is not a local\", 40" -> "K3 "
+# mutant: M-RM2 src/frontend/parse/fn/call_agg.cyr _refuse_pair_return "takes a local, a global or a field of that struct, or a call returning it — got `\", 127" => "takes a local of that struct or a call returning it — got `\", 105" -> "K3b "
+# mutant: M-RM3 src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "            ERR_MSG(S, \"struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it\", 112);\n        }\n        var srn_noff" => "            ERR_MSG(S, \"struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct\", 101);\n        }\n        var srn_noff" -> "K3c "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -363,7 +379,7 @@ printf '%s\n' 'struct P3 { x; y; z; }' 'var gl: P3 = P3 { 77, 8, 9 };' "include 
   'fn main(): i64 { var t: P3 = us_r3(); return t.x; }' 'syscall(60, main());' > "$T/R8.cyr"
 sed "s#$T/m8/fns.cyr#$T/m8b/fns.cyr#" "$T/R8.cyr" > "$T/R8b.cyr"
 export CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1   # the module files live in $T
-refused R8 "fns.cyr:3:22: struct-return: identifier is not a local" "the module's own fn gl before another file's global gl: no global value (a regression row)"
+refused R8 "fns.cyr:3:22: struct-return: identifier is not a local or a global of the fn's struct" "the module's own fn gl before another file's global gl: no global value (a regression row)"
 runs R8b 77 "without that fn the other file's global gl is the value (refused before)"
 unset CYRIUS_ALLOW_ABSOLUTE_INCLUDES
 rows=$((rows + 1))
@@ -450,9 +466,13 @@ printf '%s\n' 'include "lib/alloc.cyr"' 'include "lib/string.cyr"' 'include "lib
   'fn rt(): Str { var t: Str = Str { "abc", 3 }; return t; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K2b.cyr"
 refused K2b "cannot return the inline Str" "a frame's inline Str returned stays refused (D19)"
 printf '%s\n' 'struct P3 { x; y; z; }' 'var G = 5;' 'fn r(): P3 { return G; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3.cyr"
-refused K3 "3:21: struct-return: identifier is not a local" "a scalar global into a 24-byte struct fn stays refused"
+refused K3 "3:21: struct-return: identifier is not a local or a global of the fn's struct" "a scalar global into a 24-byte struct fn stays refused, naming what return takes (met)"
+printf '%s\n' 'struct P2 { x; y; }' 'var G = 5;' 'fn r(): P2 { return G; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3b.cyr"
+refused K3b "3:21: a fn returning the 9-16 byte struct \`P2\` is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`G\`" "a scalar global into a 16-byte struct fn: the pair refusal names what return takes (met)"
+printf '%s\n' 'struct P3 { x; y; z; }' 'fn r(): P3 { return 5; }' 'fn main(): i64 { return 0; }' 'syscall(60, main());' > "$T/K3c.cyr"
+refused K3c "2:21: struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it" "return 5; from a 24-byte struct fn names what return takes (met)"
 
-FLOOR=31
+FLOOR=33
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a struct-returning fn takes a global's value and a struct-typed field's value and returns a copy, at every size, inline and generic (a35); another struct's value refused by name ($skips legs skipped)"

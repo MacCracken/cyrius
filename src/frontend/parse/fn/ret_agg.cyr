@@ -64,18 +64,19 @@ fn _ret_struct_big(S): i64 {
     if (srn_lli < 0) { srn_lli = _return_struct_call(S); }
     if (srn_lli < 0) { srn_lli = _return_struct_expr(S); }   # a method / operator (bite 14 review)
     if (srn_lli < 0) { srn_lli = _slit_ret(S); }   # 6.7.14 (D12 (a)): `return P { .. };`, by name
+    # 6.8.0: the refusals name a global and a field beside a local and a call, as a35 takes them. CHANGELOG [6.8.0]
     if (srn_lli < 0) {
         if (PEEKT(S) != 2) {
             _deref_inl_tok(S, GTI(S), _hl_dx_end(S, GTI(S), _ret_term));   # 6.8.0 (a22): `return *t;` names its `*`
-            ERR_MSG(S, "struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct", 101);
+            ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
         }
         var srn_noff = PEEKV(S);
         if (TOKTYP(S, GTI(S) + 1) != _ret_term) {
-            ERR_MSG(S, "struct-return fn: return must be a bare local identifier, or a call to a fn returning the same struct", 101);
+            ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
         }
         srn_lli = FINDLOCAL(S, srn_noff);
         if (srn_lli < 0) {
-            ERR_MSG(S, "struct-return: identifier is not a local", 40);
+            ERR_MSG(S, "struct-return: identifier is not a local or a global of the fn's struct", 71);
         }
         var srn_lt = GLTYPE(S, srn_lli);
         if (srn_lt >= 0) {
