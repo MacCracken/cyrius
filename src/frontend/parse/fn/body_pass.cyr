@@ -1406,9 +1406,10 @@ fn _fr_patch(S, lo, hi, n): i64 {
 # loop's next iteration).
 #
 # ⛔ AN INTERVAL HOLDING A CALL IS STILL REFUSED (`_fr_pick`). The ABI says a callee keeps these registers, but cyrius
-# never asked inline asm to: lib/sigil.cyr's SHA-NI block writes xmm6 and xmm7, on Windows too, and a float local
-# kept there across a call to it would come back changed. So the saves serve the CALLER of a fn that uses the class
-# (a Windows callback, a C caller), and no fn relies on a callee's. CHANGELOG [6.8.0]
+# never asked inline asm to: a program's own asm may write them (lib/sigil.cyr's SHA-NI block wrote xmm6 and xmm7 on
+# Windows until sigil 3.14.10), and a float local kept there across a call to it would come back changed. So the saves
+# serve the CALLER of a fn that uses the class (a Windows callback, a C caller), and no fn relies on a callee's.
+# CHANGELOG [6.8.0]
 var _frx_on = 0;        # 1 when this fn's prologue laid down the save block (x86 EREGALLOC_SAVE, under PE)
 var _frx_save_at = 0;   # its position
 var _frx_rst = 0;       # the restore blocks' positions, in emission order (EREGALLOC_RESTORE, ETAILJMP)

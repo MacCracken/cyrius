@@ -1439,8 +1439,8 @@ fn _cg_in(v, lo, hi): i64 {
 #                          first k (the class hands out a prefix: `_fr_nused`) for a save area below the frame's `base`
 #                          bytes, leaves the rest a NOP run, and returns the bytes the frame grows by. 0: no saves.
 #                          Either way an interval holding a call is refused: cyrius never asked inline asm to keep the
-#                          registers (lib/sigil.cyr's SHA-NI block writes xmm6 / xmm7 on Win64), so no fn relies on a
-#                          callee's saves (parse/fn/body_pass.cyr `_fr_saves_fix`).
+#                          registers (lib/sigil.cyr's SHA-NI block wrote xmm6 / xmm7 on Win64 until sigil 3.14.10), so
+#                          no fn relies on a callee's saves (parse/fn/body_pass.cyr `_fr_saves_fix`).
 #   EFREG_SCAN(S, lo, hi, n)  one walk over the fn's code [lo, hi), instruction by instruction, filling these tables:
 #                          per slot (fields of `_frs`): 0 the slot's whole-word moves to or from a general register
 #                          found at instruction starts, 1 / 2 the first and last of them, 3 every reference to the slot
