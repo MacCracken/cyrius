@@ -10,8 +10,8 @@
 # for 120. A stub `idp<U>(p: *U)` refused `idp(*pp)` ("no i64 instance"); a generic forwarding `*pp` of its `**T`
 # into one was refused at its definition, called or not (a19's scan took `*` k times of a name declared with k only);
 # `s2(*ppp)` through a `pp: **U` ran the i64 instance; `gx(*ppb)` into a `*Box<U>` / `Box<U>` carrier was refused "a
-# different struct type"; and a generic typing `var r = gd(*pp);` (`gd<U>(p: *U): U`) left r untyped to the stub
-# scan, so `r.pick(t)` into a stub method was refused naming `P.pick`.
+# different struct type"; and in a generic `var r = gd(*pp);` (`gd<U>(p: *U): U`) left r untyped, so `r.pick(t)` was
+# refused at the definition ("no struct type in scope for 'r'"; with the binding alone, naming the stub `P.pick`).
 #
 # THE RULE (a23): a whole dereference `*` k times (through any wraps) into a parameter `*` d times then U binds U as
 # the pointer it reads does — `_ic_arg`'s `p: *U` arm types it as pointer arithmetic is typed (`_ic_parith`: a struct
@@ -228,7 +228,7 @@ printf '%s\n' 'struct H { a: i64; b: i64; z: i64; }' 'struct P { k: i64; }' 'str
   'fn main(): i64 { var q: P; q.k = 40; var p0: *P = &q; var pp: **P = &p0; var b: Box<P>; b.v = q; b.n = 0;' \
   '    var pb: *Box<P> = &b; var h: H; h.z = 2; return g1(h, pp) + g2(h, &pp) + g3(h, &pb) - 84; }' \
   'syscall(60, main());' > "$T/GS5.cyr"
-runs GS5 42 "var r = gd(*pp); r.pick(t) — gd2(*ppp), gb(*ppb) too: the scan types r (refused naming P.pick before)"
+runs GS5 42 "var r = gd(*pp); r.pick(t) — gd2(*ppp), gb(*ppb) too: the scan types r (refused at the definition before)"
 # GS10 the carrier twin's other shapes: `gb(*w.ppb)` of a `**Box<P>` field (a value head and a pointer head), and
 # `gv(**ppb)` — the `Box<P>` value — into a by-value carrier (refused "a different struct type" / naming P.pick before).
 printf '%s\n' 'struct H { a: i64; b: i64; z: i64; }' 'struct P { k: i64; }' 'struct Box<T> { v: T; n: i64; }' \
