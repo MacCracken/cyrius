@@ -21,8 +21,8 @@
 # position, and its token twins (`_tok_ta_pderef`, `_tok_pp_arg`, `_tok_sc_pderef`) type what the parser binds.
 #
 # ROWS — each on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix; a missing tool is a SKIP
-# that names it): R0 the brief's repro verbatim (120); V1-V7 the call-site spellings and positions; GS1-GS8 a generic
-# forwarding or typing through them; A1 the crossos values file (tests/tcyr/crossos/generic_deref_pointer_param.tcyr,
+# that names it): R0 the brief's repro verbatim (120); V1-V7 the call-site spellings and positions; GS1-GS8 and GS10 a
+# generic forwarding or typing through them; A1 the crossos values file (tests/tcyr/crossos/generic_deref_pointer_param.tcyr,
 # the release gate's real-hardware carrier); GS9 a scalar call refused as the stub, with its note. K1-K6 (regression
 # rows, green before): `sz(*p)` with `p: *H` (a VALUE of H through a `p: *U`) stays refused in today's words, `sz(p)`
 # and the explicit `sz<i64>(*pp)` unchanged, `*pp` through an `x: U` binds nothing, `*ppp` of a `***H` (a `**H`) binds
@@ -44,6 +44,8 @@
 # mutant: M-PD11 src/frontend/parse/pair_scan.cyr _tok_ta_pderef "    var r = _tpl_as_sid(S, _tok_pp_arg(S, a, i, b, _gdr_k + 1));" => "    var r = 0;" -> "GS5 "
 # mutant: M-PD12 src/frontend/parse/pair_scan.cyr _tok_pp_arg "        return _tok_pp_arg(S, a, i, b, d + _gdr_k);" => "        return 0;" -> "GS5 "
 # mutant: M-PD13 src/frontend/parse/pair_scan.cyr _tok_sc_pderef "    var r = _tok_ann_walk(S, h, g, f);" => "    var r = 0;" -> "GS5 "
+# mutant: M-PD14 src/frontend/parse/pair_scan.cyr _tok_sc_pderef "        if (_acv_is == 0) { return 0; }\n        return _tok_sc_cv(S, cv, g, f);" => "        return 0;" -> "GS10 "
+# mutant: M-PD15 src/frontend/parse/pair_scan.cyr _tok_sc_pderef "    if (n != k) { if (n != k + 1) { return 0; } }" => "    if (n != k + 1) { return 0; }" -> "GS10 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -227,6 +229,17 @@ printf '%s\n' 'struct H { a: i64; b: i64; z: i64; }' 'struct P { k: i64; }' 'str
   '    var pb: *Box<P> = &b; var h: H; h.z = 2; return g1(h, pp) + g2(h, &pp) + g3(h, &pb) - 84; }' \
   'syscall(60, main());' > "$T/GS5.cyr"
 runs GS5 42 "var r = gd(*pp); r.pick(t) — gd2(*ppp), gb(*ppb) too: the scan types r (refused naming P.pick before)"
+# GS10 the carrier twin's other shapes: `gb(*w.ppb)` of a `**Box<P>` field (a value head and a pointer head), and
+# `gv(**ppb)` — the `Box<P>` value — into a by-value carrier (refused "a different struct type" / naming P.pick before).
+printf '%s\n' 'struct H { a: i64; b: i64; z: i64; }' 'struct P { k: i64; }' 'struct Box<T> { v: T; n: i64; }' \
+  'struct W { ppb: **Box<P>; }' 'impl P { fn pick<T>(self, x: T): i64 { return x.z + self.k; } }' \
+  'fn gb<U>(b: *Box<U>): U { return b.v; }' 'fn gv<U>(b: Box<U>): U { return b.v; }' \
+  'fn g1<T>(t: T, w: W): i64 { var r = gb(*w.ppb); return r.pick(t); }' \
+  'fn g2<T>(t: T, ppb: **Box<P>): i64 { var r = gv(**ppb); return r.pick(t); }' \
+  'fn g3<T>(t: T, w: *W): i64 { var r = gb(*w.ppb); return r.pick(t); }' \
+  'fn main(): i64 { var b: Box<P>; b.v.k = 40; b.n = 0; var pb: *Box<P> = &b; var w: W; w.ppb = &pb; var h: H;' \
+  '    h.z = 2; return g1(h, w) + g2(h, &pb) + g3(h, &w) - 84; }' 'syscall(60, main());' > "$T/GS10.cyr"
+runs GS10 42 "var r = gb(*w.ppb) (a **Box<P> field, w a value and a *W), var r = gv(**ppb): r typed"
 src GS6 "$F$M return g_carr(ppb) + g_tbox(&pb) - 42; }
 syscall(60, main());"
 runs GS6 42 "gxp(*ppb), gxv(*ppb) with ppb: **Box<T>; gxv(*pp) at T = Box<H>"
@@ -267,7 +280,7 @@ $M return gg(&h); }
 syscall(60, main());"
 refused K6 "<source>:25:35: generic 'idp' has no i64 (or other scalar) instance" "regression: idp(*h) with h: *T at T = H — a value of H through a p: *U, refused at the instance"
 
-FLOOR=24
+FLOOR=25
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a dereference into a generic's pointer parameter (p: *U, pp: **U, a *Box<U> / Box<U> carrier) binds as the pointer it reads, a forwarder of one is a stub, its result typed (AGENT DEFAULT a23); a value through p: *U, *pp through x: U and a **H through p: *U unchanged ($skips legs skipped)"
