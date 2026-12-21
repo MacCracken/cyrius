@@ -431,11 +431,31 @@ fn _flt_iwarn(S, k, a, t): i64 {
 }
 # The generic base the cursor is parsing, or -1. Never an instance's body: `_inst_conc0` reads 0 again after a call in
 # it mints another instance (`_instantiate_generic_fn`), so `_ret_gen_base` alone took the rest of `g$f64` for a base
-# and held its own true warning on it for ever (`szt(a) + half(1.0)` at f64, szt minted there). CHANGELOG [6.8.0]
+# and held its own true warning on it for ever (`szt(a) + half(1.0)` at f64, szt minted there). A closure literal's
+# body in a base is that base's (`_gtw_cl_enter`): it is its own fn, so `_ret_gen_base` read 0 there, and a mix on a
+# captured `a: T` (`|x| { var s: f64 = a + half(1.0); .. }`) warned at the definition, called at f64 or never.
+# CHANGELOG [6.8.0]
+var _gtw_cfi = 0 - 1;     # the closure literal being parsed (`_gtw_cl_enter`), -1 none
+var _gtw_cbase = 0 - 1;   # ... the base it is in, -1 none
 fn _gtw_base(S): i64 {
     if (_inst_base_fi >= 0) { return 0 - 1; }
     if (_ret_gen_base(S) == 1) { return _cur_fn_ix; }
+    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_cbase; } }
     return 0 - 1;
+}
+# The closure literal clfi opens (`_pf_closure`, before it becomes the fn being parsed): its base is the one around it
+# (a closure in a closure: the outer one's). Returns the enclosing pair, packed, for `_gtw_cl_exit`.
+fn _gtw_cl_enter(S, clfi): i64 {
+    var sv = (_gtw_cfi + 1) * 0x100000000 + (_gtw_cbase + 1);
+    var b = _gtw_base(S);
+    _gtw_cfi = clfi;
+    _gtw_cbase = b;
+    return sv;
+}
+fn _gtw_cl_exit(sv): i64 {
+    _gtw_cfi = sv / 0x100000000 - 1;
+    _gtw_cbase = sv % 0x100000000 - 1;
+    return 0;
 }
 # 1 = held: the cursor is in a generic's base not yet used, and the integer operand is typed by its type parameter
 # (`_gtd_dep`, read from the tokens of the fn being parsed — a replayed body's own).

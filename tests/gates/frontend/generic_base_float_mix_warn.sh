@@ -74,6 +74,16 @@
 # mutant: M-GW27 src/frontend/parse/fn/generic.cyr _gtd_decl "    if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }" => "" -> "D6 "
 # mutant: M-GW28 src/frontend/parse/fn/generic.cyr _gtd_pread "    if (nt == 28 || nt == 41) { return 1; }" => "" -> "K1 "
 # mutant: M-GW29 src/frontend/parse/fn/generic.cyr _gtd_targs "    return o + 1;" => "    return 0 - 1;" -> "D6 "
+#
+# C1-C7 (the gen lane's review fix, 2026-12-21; C1 C2 C4 C5 RED on 23fae2e6b's compiler): a closure literal in a
+# generic's base is that base's (`_gtw_cl_enter` from `_pf_closure`, `_gtw_base`'s fallback) — it is its own fn, so a
+# mix on a captured `a: T` (`|x| { var s: f64 = a + half(1.0); .. }`) warned at the definition, called at f64 (C1, 2)
+# or never (C2); a closure in a closure, its mix inside and after the inner one (C4, 6); a base bound in one is held on
+# the generic (C5: `ou<T>`'s closure calling `blend(a, a)`, ou at f64 only — blend's base unbound). Said where the base
+# is bound: `g(3)` (C3), `ou(3)` (C6); an f32 instance's own true mix stays (C7).
+# mutant: M-GW30 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_cbase; } }" => "" -> "C1 "
+# mutant: M-GW31 src/frontend/parse/expr/pexpr.cyr _gtw_cl_exit "    _gtw_cfi = sv / 0x100000000 - 1;" => "" -> "C4 "
+# mutant: M-GW32 src/frontend/parse/expr/pexpr.cyr _gtw_use "    var cb = _gtw_base(S);" => "    var cb = 0 - 1;\n    if (_ret_gen_base(S) == 1) { cb = _cur_fn_ix; }" -> "C5 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -345,7 +355,50 @@ printf '%s\n' 'fn main(): i64 { return k4(3); }' 'syscall(60, main());' >> "$T/K
 printf '%s\n' "warning:<source>:11:45: $MIX" > "$T/K3.want"
 warns K3 3 "k4(3), its base bound at i64 — said there"
 
-FLOOR=27
+# C1-C7 — a closure literal in a generic's base: its mixes on a captured value of T are the base's.
+CH='include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+fn half(x: f64): f64 { return x * 0.5; }'
+srcc() { printf '%s\n%s\n' "$CH" "$2" > "$T/$1.cyr"; printf '%s' "$3" > "$T/$1.want"; }
+CG='fn g<T>(a: T): f64 { var f = |x| { var s: f64 = a + half(1.0); return f64_to(s); }; return f64_from(fncall1(f, 0)); }'
+srcc C1 "$CG
+fn main(): i64 { alloc_init(); var x: f64 = 2.0; var r: f64 = g(x); return f64_to(r); }
+syscall(60, main());" ''
+warns C1 2 "a closure in g's base mixing its captured a: T, g at f64 — silent (warned at 4:62 before)"
+srcc C2 "$CG
+fn main(): i64 { alloc_init(); return 0; }
+syscall(60, main());" ''
+warns C2 0 "the same, g never called — silent"
+srcc C3 "$CG
+fn main(): i64 { alloc_init(); return f64_to(g(3)); }
+syscall(60, main());" "warning:<source>:4:62: $MIX
+"
+warns C3 0 "g(3) binds the base — the closure's mix said once, at its line and column"
+srcc C4 'fn g<T>(a: T): i64 {
+    var f = |x| { var h = |y| { var s: f64 = a + half(1.0); return f64_to(s); }; var t: f64 = a * half(4.0); return fncall1(h, 0) + f64_to(t); };
+    return fncall1(f, 0);
+}
+fn main(): i64 { alloc_init(); var x: f64 = 2.0; return g(x); }
+syscall(60, main());' ''
+warns C4 6 "a closure in a closure: the inner one's mix and the outer one's after it, g at f64 — silent"
+CB='fn blend<T>(a: T, b: T): T { var d: T = b - a; return a + half(d) * 2.0; }
+fn ou<T>(a: T): T { var f = |x| { return blend(a, a); }; return a; }'
+srcc C5 "$CB
+fn main(): i64 { alloc_init(); var x: f64 = 2.0; var r: f64 = ou(x); return f64_to(r); }
+syscall(60, main());" ''
+warns C5 2 "ou's closure calling blend(a, a), ou at f64 only — blend's base unbound, silent (said before)"
+srcc C6 "$CB
+fn main(): i64 { alloc_init(); return ou(3); }
+syscall(60, main());" "warning:<source>:4:72: $MIX
+"
+warns C6 3 "ou(3) binds ou's base, and through its closure blend's — said once"
+srcc C7 'fn g<T>(a: T): i64 { var f = |x| { var s: f64 = a + half(1.0); return f64_to(s); }; return fncall1(f, 0); }
+fn main(): i64 { alloc_init(); var x: f32 = 2.0; return g(x); }
+syscall(60, main());' "warning:<source>:4:62: f32 arithmetic with a non-f32 right operand
+"
+warns C7 2 "the same closure at f32 — the instance's own mix, true there, stays"
+
+FLOOR=34
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a generic base's mix of a value typed by T with a declared float is said where the base is bound, not at the definition (AGENT DEFAULT a30); a true one stays ($skips legs skipped)"

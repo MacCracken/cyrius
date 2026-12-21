@@ -10378,18 +10378,19 @@ whose integer operand is typed by `T` — `return a + half(d) * 2.0;` in `fn ble
 f64): f64`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`,
 and their f32 forms — warns (*integer arithmetic with an f64 right operand* and its kin) only where the base is bound:
 `blend(3, 5)`, `blend<i64>(..)`, `&blend`, a method or an operator at i64, a global's initializer, or a generic whose
-own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). Called only at `f64`, or never, `blend` warns
-nothing, and each instance judges its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a
-non-f32 right operand*: `half(d)` is an f64 there). An operand typed without `T` warns at the definition, called or not,
-though its tokens name a `T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a +
-half(1.0)`, `s.a += half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its
-return without `T` (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an
-untyped return, `mkp(p)` with a `: *U` return, read as the pointer), a subscript's index (`arr[a] += half(1.0)`), and a
-`*T` (or `T[4]`) read as the pointer or through `*` (`p + half(4.0)`, `*p - half(4.0)`: the untyped word, as **Every
-other operand is a WORD** says). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p, 0)` with `fn
-gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`. Through 6.7.24 each such mix warned at
-the definition, called at f64 or never (the values were right). Pinned by
-`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). A closure literal in the body is the base's too:
+`|x| { var s: f64 = a + half(1.0); .. }` with a captured `a: T` warns only where the generic's base is bound, and a base
+bound inside one is held on the generic. Called only at `f64`, or never, `blend` warns nothing, and each instance judges
+its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
+is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
+`T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
+half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its return without `T`
+(`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
+with a `: *U` return, read as the pointer), a subscript's index (`arr[a] += half(1.0)`), and a `*T` (or `T[4]`) read as
+the pointer or through `*` (`p + half(4.0)`, `*p - half(4.0)`: the untyped word, as **Every other operand is a WORD**
+says). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p, 0)` with `fn gen2<U>(x: *U, k: i64): U`,
+`mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`. Through 6.7.24 each such mix warned at the definition, called at f64
+or never (the values were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
 
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
