@@ -455,13 +455,24 @@ fn _cf_jump_target(buf, off): i64 {
 # counts in `_rasl_all` every `48 8B|89 85 <disp32>` with a negative displacement at an instruction start, and with 2
 # also writes each one's position into `_rasl_pos` (`_rasl_cap` of them at most); `_rasl_ok` says whether the walk
 # reached `hi` (past the edge cap it walks on for the count and still answers -1). The picker's own scan reads a byte
-# at a time, and a `movabs` immediate spelling those bytes was counted and rewritten (`_ra_scan_aligned`,
-# parse/fn/body_pass.cyr). The globals are this file's: a harness includes it alone. CHANGELOG [6.8.0]
+# at a time, and a `movabs` immediate spelling those bytes, or an instruction's last 0x48 joined to a 32-bit move, was
+# counted and rewritten (`_ra_scan_aligned`, parse/fn/body_pass.cyr: a walk that cannot reach `hi` bars every
+# candidate). The counting walk also steps over x87 instructions (`_rasl_x87_len`). The globals are this file's: a
+# harness includes it alone. CHANGELOG [6.8.0]
 var _rasl_mode = 0;
 var _rasl_all = 0;
 var _rasl_ok = 0;
 var _rasl_pos = 0;
 var _rasl_cap = 0;
+# The length of the x87 instruction at `p` for the counting walk (`_rasl_mode` != 0), 0 for any other byte. DECODE_LEN
+# answers 0 for x87 (its subset), so every fn holding an x87 builtin (the `fld` / `fstp` around f64_sin, f64_exp, ..)
+# would have every register candidate barred (`_ra_scan_aligned`). An x87 instruction is D8-DF, a ModR/M and that
+# ModR/M's SIB / displacement: no immediate. A walk that met one answers -1 for its edges, as before. CHANGELOG [6.8.0]
+fn _rasl_x87_len(base, p): i64 {
+    var b = load8(base + p);
+    if (b < 0xD8 || b > 0xDF) { return 0; }
+    return 2 + _MODRM_FOLLOW(base, p + 1);
+}
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
     _rasl_ok = 0;
     _dw_tbl = tbl;   # 6.7.20: the fn's switch tables (`_dw_begin`)
@@ -469,6 +480,7 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
     if (_dw_begin(lo, hi) < 0) { return 0 - 1; }
     var n = 0;
     var over = 0;
+    var x87 = 0;
     var p = lo;
     while (p < hi) {
         if (_dw_ti < _dw_n) {   # 6.7.20: a switch table is data — stepped over, never decoded
@@ -477,9 +489,12 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
             if (tl > 0) { p = p + tl; continue; }
         }
         var ilen = DECODE_LEN(base, p);
-        if (ilen <= 0) { return 0 - 1; }
         var tg = 0 - 1;
-        if (_dl_c >= 0x80) { tg = _cf_jump_target(base, p); }   # 6.7.20: may be a jump (`_dlt`)
+        if (ilen <= 0) {
+            if (_rasl_mode != 0) { ilen = _rasl_x87_len(base, p); }   # 6.8.0: counted through, never a jump
+            if (ilen <= 0) { return 0 - 1; }
+            x87 = 1;
+        } elif (_dl_c >= 0x80) { tg = _cf_jump_target(base, p); }   # 6.7.20: may be a jump (`_dlt`)
         if (tg >= lo) {
             if (tg < p) {
                 if (n >= cap) {
@@ -504,7 +519,7 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
         p = p + ilen;
     }
     if (p == hi) { _rasl_ok = 1; }
-    if (over == 1) { return 0 - 1; }
+    if (over == 1 || x87 == 1) { return 0 - 1; }
     return n;
 }
 

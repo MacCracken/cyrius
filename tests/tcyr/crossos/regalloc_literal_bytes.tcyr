@@ -5,15 +5,18 @@
 # rewrote every match of a local it gave a register. A 64-bit literal is emitted as `movabs rax, imm64`, so a literal
 # whose eight bytes hold `48 89 85` and a local's displacement was counted as that local's store and then rewritten
 # into `mov r12, rax` and a NOP: the constant changed and the code after it ran out of step (0x7FFFFFFFC8858948 came out
-# as 0x48C589497FC38948, a silent wrong value; CYRIUS_REGALLOC_PICKER_CAP=0 gave the right one). Since 6.8.0 a match
-# counts only where an instruction starts (`_ra_scan_aligned`); a fn the length decoder cannot walk bars a local any
-# of whose matches lies inside a `movabs` immediate.
+# as 0x48C589497FC38948, a silent wrong value; CYRIUS_REGALLOC_PICKER_CAP=0 gave the right one). An instruction's last
+# byte joined to the next instruction spells one too: `add rax, 0x48` (48 83 C0 48) then the 32-bit store
+# `mov [rbp+d], eax` (89 85 d32) reads as a 64-bit store of that local, and its rewrite put the REX in the add's
+# immediate: `add rax, 0x49; mov esp, eax`, a SIGSEGV. Since 6.8.0 a match counts only where an instruction starts
+# (`_ra_scan_aligned`; the walk steps over x87); a fn the walk cannot read to its end bars every candidate.
 #
-# Each row puts such a constant in a fn whose locals the picker takes, at the immediate's first and second byte,
-# as a store and as a load, as an integer and as a float's bits, and in a fn holding an AVX instruction the decoder
-# cannot walk. The displacements are this target family's (x86: five callee-saved registers, then the locals from
-# [rbp-0x30]); every other target must give the same values. In this directory so every cross-OS leg runs it.
-# CHANGELOG [6.8.0]
+# Each row puts such bytes in a fn whose locals the picker takes: a constant at the immediate's first and second
+# byte, as a store and as a load, as an integer and as a float's bits; an instruction's tail joined to a 32-bit move,
+# also in a fn holding an x87 instruction; and both in a fn holding an AVX instruction the decoder cannot walk. The
+# constants' displacements are this target family's (x86: five callee-saved registers, then the locals from
+# [rbp-0x30]); the tail rows need none. Every other target must give the same values. In this directory so every
+# cross-OS leg runs it. CHANGELOG [6.8.0]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -57,8 +60,37 @@ fn nan_bits(n: i64): i64 {
     b = b + a;
     return (y >> 32) + a + b;
 }
-# A fn holding AVX instructions (f64v256_add's loop, emitted in place), which the length decoder cannot walk. It is
-# compiled on every target and run where the CPU has AVX (cass's Celeron has none: an illegal instruction there).
+# An instruction's last byte and a 32-bit move: `p + 72` ends in the byte 0x48 (`add rax, 0x48`) and the next
+# instruction is x's 32-bit store (89 85 d32), so the bytes read `48 89 85 d32`, a 64-bit store of x — twice, so x
+# was a candidate. RED (SIGSEGV) through 6.7.24; the walk counts no move there, and x is barred.
+fn _h1(v: i64): i64 { return v + 1; }
+fn straddle(p: i64): i64 {
+    var a = p * 3;
+    var x: i32 = p + 72;
+    a = a + _h1(p);
+    x = p + 72;
+    a = a + _h1(a);
+    return a;
+}
+# The same in a fn holding an x87 instruction (f64_ln's `fyl2x`): the length decoder reads no x87, and the count walk
+# steps over it. RED (SIGSEGV) through 6.7.24, and while a fn holding one barred only a constant's match. x86 only:
+# f64_ln is x87 there (aarch64 takes lib/math.cyr's polyfill, cx has none), and only x86 has the picker.
+#ifdef CYRIUS_ARCH_X86
+var LN: f64 = 0.0;
+fn straddle_x87(p: i64): i64 {
+    var a = p * 3;
+    LN = f64_ln(f64_from(p));
+    var x: i32 = p + 72;
+    a = a + _h1(p);
+    x = p + 72;
+    a = a + _h1(a);
+    return a;
+}
+#endif
+# Fns holding AVX instructions (f64v256_add's loop, emitted in place), which the length decoder cannot walk: every
+# candidate is barred there. Compiled on every target and run where the CPU has AVX (cass's Celeron has none: an
+# illegal instruction there). `straddle_avx` is `straddle` with the AVX line: RED (SIGSEGV) through 6.7.24, and while
+# a failed walk barred only a local with a match inside a `movabs` immediate.
 var AV: f64[4];
 var AW: f64[4];
 fn with_avx(n: i64): i64 {
@@ -70,17 +102,37 @@ fn with_avx(n: i64): i64 {
     b = b + a;
     return (k >> 32) + a + b + (load64(&AW) >> 52);
 }
+fn straddle_avx(p: i64): i64 {
+    var a = p * 3;
+    f64v256_add(&AW, &AV, &AV, 4);
+    var x: i32 = p + 72;
+    a = a + _h1(p);
+    x = p + 72;
+    a = a + _h1(a);
+    return a;
+}
 
 test_group("a constant whose bytes spell a local's frame move");
 assert_eq(store_at0(3), 0x7FFFFFFF + 32, "a store's bytes at the immediate's first byte");
 assert_eq(store_at1(3), 0xFFFFFF + 32, "a store's bytes at the immediate's second byte");
 assert_eq(load_at0(3), 0x7FFFFFFF + 32, "a load's bytes at the immediate's first byte");
 assert_eq(nan_bits(3), 0x7FFFFFFF + 32, "a NaN's payload");
+assert_eq(straddle(5), 43, "an instruction's last byte joined to a 32-bit move");
+#ifdef CYRIUS_ARCH_X86
+assert_eq(straddle_x87(5), 43, "an instruction's tail in a fn holding an x87 instruction");
+#else
+assert_skip("an instruction's tail in a fn holding an x87 instruction (x86 only)");
+#endif
 store64(&AV, 0x3FF0000000000000);
 var avx = 1;
 #ifdef CYRIUS_ARCH_X86
 avx = simd_has_avx2();
 #endif
-if (avx == 1) { assert_eq(with_avx(3), 0x7FFFFFFF + 32 + 0x400, "in a fn the length decoder cannot walk"); }
-else { assert_skip("in a fn the length decoder cannot walk (no AVX on this CPU)"); }
+if (avx == 1) {
+    assert_eq(with_avx(3), 0x7FFFFFFF + 32 + 0x400, "in a fn the length decoder cannot walk");
+    assert_eq(straddle_avx(5), 43, "an instruction's tail in a fn the length decoder cannot walk");
+} else {
+    assert_skip("in a fn the length decoder cannot walk (no AVX on this CPU)");
+    assert_skip("an instruction's tail in a fn the length decoder cannot walk (no AVX on this CPU)");
+}
 var r = assert_summary();

@@ -3957,7 +3957,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 var be_n = 0;
                 # 6.8.0: the walk also counts each candidate's plain moves where an instruction starts, so it runs for
                 # one candidate too (its edges are then not read), and a local whose byte-scan count differs is barred
-                # (`_ra_scan_aligned`: a `movabs` immediate spelling a move was rewritten). CHANGELOG [6.8.0]
+                # (`_ra_scan_aligned`: a constant's bytes, or an instruction's tail, spelling a move was rewritten; a
+                # walk that cannot reach the end bars every candidate). CHANGELOG [6.8.0]
                 if (_ra_candidates_ge1(&ra_counts, ra_pslots, ra_flc) == 1) {
                     var be_w = _ra_count_walk(S, ra_start, ra_end, &be_t, &be_s, be_tn, 1);
                     if (_ra_candidates_ge2(&ra_counts, ra_pslots, ra_flc) == 1) { be_n = be_w; }

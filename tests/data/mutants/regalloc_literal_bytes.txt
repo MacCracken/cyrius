@@ -1,7 +1,12 @@
 # regalloc_literal_bytes.txt — 6.8.0: the register picker counts a local's plain frame moves only where an instruction
 # starts (src/frontend/parse/fn/body_pass.cyr `_ra_scan_aligned`; x86/decode.cyr RA_SCAN_LOOPS), so a constant whose
-# bytes spell one is never rewritten; each defect killed by a row of crossos/regalloc_literal_bytes.tcyr. The format
-# and the runner: lib_sample.txt's header.
+# bytes spell one, or an instruction's last byte joined to a 32-bit move, is never rewritten, the walk steps over x87,
+# and a fn the walk cannot read to its end has every candidate barred. Killed by crossos/regalloc_literal_bytes.tcyr's
+# rows, and — where the miscompile is a SIGSEGV, which no row of a .tcyr can name — by regalloc_cross_bb.sh's axes 6
+# and 7 (the AVX row runs where the CPU has AVX2, as on the boxes check.sh runs on). The format and the runner:
+# lib_sample.txt's header.
 ra_count_mismatch_kept src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "                if (load64(_ra_acnt + li * 8) != load64(cnt + li * 8)) { store8(uns + li, 1); }" => "" -> crossos/regalloc_literal_bytes.tcyr "a store's bytes at the immediate's first byte"
 ra_totals_trusted src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "        if (_rasl_all == _ra_plain_all) { return 0; }" => "        return 0;" -> crossos/regalloc_literal_bytes.tcyr "a load's bytes at the immediate's first byte"
-ra_imm_cover_off src/frontend/parse/fn/body_pass.cyr _ra_imm_covered "            if ((x == 0x48 || x == 0x49) && o >= 0xB8 && o <= 0xBF) { return 1; }" => "" -> crossos/regalloc_literal_bytes.tcyr "in a fn the length decoder cannot walk"
+ra_tail_count_mismatch_kept src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "                if (load64(_ra_acnt + li * 8) != load64(cnt + li * 8)) { store8(uns + li, 1); }" => "" -> tests/gates/ir-opt/regalloc_cross_bb.sh "an instruction's tail in a plain fn"
+ra_failed_walk_bar_off src/frontend/parse/fn/body_pass.cyr _ra_scan_aligned "        if (load64(cnt + li * 8) > 1) { store8(uns + li, 1); }" => "" -> tests/gates/ir-opt/regalloc_cross_bb.sh "an instruction's tail in a fn holding an AVX instruction"
+ra_x87_walk_off src/backend/x86/decode.cyr _rasl_x87_len "    return 2 + _MODRM_FOLLOW(base, p + 1);" => "    return 0;" -> tests/gates/ir-opt/regalloc_cross_bb.sh "a fn holding an x87 instruction keeps its locals in registers"
